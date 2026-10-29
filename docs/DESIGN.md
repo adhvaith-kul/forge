@@ -133,3 +133,26 @@ Every screen uses only these components and tokens. A one-off style needs a comm
   - **Rows:** three radio rows with descriptions and a trailing check mark on the active one.
   - **Settings:** a settings group below a separator, with the turn limit as a number stepper and "Ask before each automatic turn" as a switch.
 - **Document ⋯, sources, knowledge, dialogs:** the same Menu, Select and confirmAction. No native widgets remain.
+
+## Typography review (2026-10-30)
+
+**Decision (owner, 2026-10-30):** keep IBM Plex for now and revisit later. The three alternative directions that were reviewed (A, B, C) were removed. The hygiene fixes below apply to the Plex set and stay.
+
+### Findings (current IBM Plex set)
+1. **The voice reads as "default techy".** Plex Sans is a corporate engineering face. At 13–15px on macOS its wide, mechanical letters make the UI feel like a developer console rather than a calm workspace.
+2. **No real scale.** There were 10 different small sizes (10, 11, 11.5, 12, 12.5, 13, 14 and 15px) and line heights in three units (px, unitless, em). Chat headings were em-relative (1.25 / 1.12 / 1em), so they barely stood out from the body text.
+3. **About 30 values bypassed the tokens.** Raw font sizes, line heights and font shorthands were scattered across app.css, base.css and ui.css, plus 54 raw font-weight numbers.
+4. **No tracking.** Small text (11–12px) and large headings (20–26px) used the same letter spacing as body text, so small labels looked cramped and headings loose.
+5. **Code was set inconsistently.** Inline code was a fixed .88em in both chat and documents, but a mono face sets larger than a sans or serif at the same size, so code inside sentences looked oversized and patchy. Code-block sizes varied between 12, 12.5 and 13px. Ligatures weren't turned off for code.
+6. **Faux italics.** Code comments were italicised although no mono italic was bundled, so the browser slanted the upright letters.
+7. **Tabular figures applied too widely.** In some faces, tabular figures also widen commas and full stops (seen with Schibsted: "1 , 200"). Chromium also sets list numbers ("1.") in tabular figures by default.
+8. **Fallbacks and features.** Fallback stacks were minimal, only kerning was enabled, optical sizing and `font-synthesis: none` weren't set, and loading was the browser default.
+
+### Fixed (type-system hygiene)
+- **One token system** (`tokens.css`) covering families, weights (`--w-*`), a nine-step scale, tracking for every role (`--track-*`), and the feature settings `--ff-text`, `--ff-doc` and `--ff-code`.
+  - **Scale:** micro, small, UI, title, chat, chat h2/h3, document body and h1–h3, plus a relaxed UI line height.
+  - **Code sizes:** code and code-small, plus inline-code ratios set separately for chat and for documents.
+  - **Every component uses tokens.** The only exceptions are `line-height: 1` for vertical centring in buttons and avatars.
+- **Code:** ligatures off and no synthesized italics.
+- **Rendering:** `font-synthesis: none` and `font-optical-sizing: auto` (the document serifs have optical sizes).
+- **Tabular figures** are used only for counters, badges and version lists. List numbers are forced to proportional figures.

@@ -66,6 +66,34 @@ const SYNTH = `## Conclusions
 ## Next steps
 - Draft the rubric versioning section and review it next session.`;
 
+const LONG_REPLY = `Short answer: keep attempts **append-only** and pin every score to the exact \`QuestionVersion\` and \`RubricVersion\` it used — that's what makes 12-month-old results explainable.
+
+## What changes in the data model
+1. \`Attempt\` gains \`rubric_version_id\` (non-null, FK) alongside \`question_version_id\`.
+2. Deleting a question becomes a soft delete: \`deleted_at\` is set, versions stay readable.
+3. Scores are written once at submission; re-scoring writes a *new* \`Score\` row with \`supersedes_id\`.
+
+| Concern | Today | Proposed | Cost |
+|---|---|---|---|
+| Historical render | Breaks after edits | Exact (version pinned) | +1 FK per attempt |
+| Re-scoring | Overwrites in place | New row, old kept | ~2.4 GB/yr at 1,200 req/s |
+| Deletion | Cascades | Soft delete | Index on \`deleted_at\` |
+
+\`\`\`sql
+CREATE TABLE score (
+  id            uuid PRIMARY KEY,
+  attempt_id    uuid NOT NULL REFERENCES attempt(id),
+  rubric_version_id uuid NOT NULL,
+  value         numeric(5,2),          -- 0.00–100.00
+  supersedes_id uuid NULL,             -- previous score, if re-scored
+  created_at    timestamptz NOT NULL DEFAULT now()
+);
+\`\`\`
+
+> Open question for the owner: do we need re-scoring in v1, or is "score at submit" enough until Q3?
+
+Risks I'd watch: write amplification on \`score\` (fine below ~5k req/s), and migrations on 40M existing attempts — backfill \`rubric_version_id\` in batches of 10,000.`;
+
 // Dev-only switches for exercising the provider banner (A4) without real providers.
 let chatgptSignedOut = false;
 const devSwitch = (req: TurnRequest): FakeReply | undefined => {
@@ -75,6 +103,10 @@ const devSwitch = (req: TurnRequest): FakeReply | undefined => {
     chatgptSignedOut = true;
     setTimeout(() => app.bus.emit({ type: 'provider.status', provider: 'chatgpt', detail: 'signed-out' }), 50);
     return { text: 'Simulated: ChatGPT now reports "not signed in".' };
+  }
+  // Dev-only: '[simulate long reply]' returns a long technical answer (typography review).
+  if (t.lastIndexOf('[simulate long reply]') > t.lastIndexOf('<message ')) {
+    return { text: LONG_REPLY, chunkDelayMs: 2 };
   }
   if (t.includes('[simulate usage limit]') && !t.includes('[simulate signed out]')) {
     return { error: { code: 'usage_limit', message: "You've hit your ChatGPT usage limit · resets 3:45 PM. See ChatGPT Settings → Usage." } };
