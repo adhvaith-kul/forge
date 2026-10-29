@@ -24,18 +24,35 @@
   --danger-tint: color-mix(in srgb, var(--danger) 8%, var(--canvas));
   --scrim: rgba(18, 21, 27, .32);
 
-  /* type */
-  --font-sans: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  --font-serif: "IBM Plex Serif", Georgia, "Times New Roman", serif;
-  --font-mono: "IBM Plex Mono", ui-monospace, Menlo, monospace;
-  --text-small: 12px;   --lh-small: 16px;
-  --text-ui: 13px;      --lh-ui: 18px;
-  --text-chat: 15px;    --lh-chat: 24px;
-  --text-title: 16px;   --lh-title: 22px;
-  --text-doc: 16px;     --lh-doc: 27px;
-  --text-h1: 26px;      --lh-h1: 32px;
-  --text-h2: 20px;      --lh-h2: 28px;
-  --text-h3: 17px;      --lh-h3: 24px;
+  /* type — every font-family, size, line-height, weight, tracking and feature setting comes from here.
+     The IBM Plex set (owner decision 2026-10-30). */
+  --font-sans: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
+  --font-serif: "IBM Plex Serif", "Iowan Old Style", Georgia, serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  --w-regular: 400; --w-medium: 500; --w-strong: 600; --w-heading: 600; --w-doc-heading: 600;
+  /* interface */
+  --text-micro: 11px;   --lh-micro: 14px;   --track-micro: .02em;    /* counters, badges, avatar initials */
+  --text-small: 12px;   --lh-small: 16px;   --track-small: .005em;   /* metadata, hints */
+  --text-ui: 13px;      --lh-ui: 18px;      --track-ui: 0em;         /* controls, lists, tables */
+  --lh-ui-relaxed: 20px;                                             /* multi-line UI prose: dialogs, empty states */
+  --text-title: 15px;   --lh-title: 20px;   --track-title: -.006em;  /* group, dialog and panel titles */
+  /* conversation */
+  --text-chat: 15px;    --lh-chat: 24px;    --track-chat: 0em;
+  --text-chat-h2: 17px; --lh-chat-h2: 24px; --text-chat-h3: 15px; --lh-chat-h3: 24px;
+  /* documents */
+  --text-doc: 16px;     --lh-doc: 27px;     --track-doc: 0em;
+  --text-h1: 26px;      --lh-h1: 32px;      --track-h1: -.015em;
+  --text-h2: 20px;      --lh-h2: 28px;      --track-h2: -.01em;
+  --text-h3: 17px;      --lh-h3: 24px;      --track-h3: -.005em;
+  /* code: inline code is sized relative to its sentence; mono faces run large, so each direction tunes the ratio */
+  --text-code: 13px;    --lh-code: 20px;
+  --text-code-sm: 12px; --lh-code-sm: 18px;
+  --code-inline: .86em;
+  --code-inline-doc: .82em;   /* relative to the document serif, whose x-height differs from the sans */
+  /* OpenType features */
+  --ff-text: "kern" 1, "liga" 1, "calt" 1;
+  --ff-doc: "kern" 1, "liga" 1, "calt" 1;
+  --ff-code: "kern" 0, "liga" 0, "calt" 0;
   --measure-chat: 72ch;
   --measure-doc: 68ch;
 

@@ -46,7 +46,7 @@ export function Status({ kind, children, dot, tip }: { kind: StatusKind; childre
 export function Avatar({ name, color, size = 28, owner }: { name: string; color?: string; size?: number; owner?: boolean }) {
   return (
     <span className={cx('avatar', owner && 'avatar-owner')} aria-hidden="true"
-      style={{ width: size, height: size, fontSize: Math.round(size * 0.4), background: owner ? undefined : color }}>
+      style={{ width: size, height: size, fontSize: Math.round(size * (owner ? 0.34 : 0.4)), background: owner ? undefined : color }}>
       {owner ? 'You' : initials(name)}
     </span>
   );
