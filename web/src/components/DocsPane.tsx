@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { ApiError, api, download } from '../api.ts';
 import { attempt, clearDocFocus, loadDocs, openMessage, selectDoc, setRightTab, toast, toggleDocs, useStore } from '../store.ts';
 import type { DocDetail, DocVersion, Participant, Proposal } from '../types.ts';
-import { timeLabel } from '../lib.ts';
+import { participantInk, timeLabel } from '../lib.ts';
 import { Banner, Button, Checkbox, EmptyState, Icon, IconButton, Menu, MenuItem, MenuSeparator, Segmented, Select, Status, Tabs } from '../ui/index.ts';
 import { Markdown } from './Markdown.tsx';
 import { DiffView } from './DiffView.tsx';
@@ -13,7 +13,6 @@ import { hunkLabel, undoHunk, type Hunk } from '../docDiff.ts';
 import { KnowledgeTab } from './Knowledge.tsx';
 import { SourcesTab } from './Sources.tsx';
 import { ReviewTab } from './Review.tsx';
-import { OrgChartMock, RoadmapMock } from './TermPreview.tsx';
 
 export function DocsPane() {
   const open = useStore(s => s.docsOpen);
@@ -21,27 +20,21 @@ export function DocsPane() {
   const toReview = useStore(s => s.review?.count ?? 0);
   const project = useStore(s => s.paneProjectId);
   const processing = useStore(s => s.sources.filter(x => x.status === 'pending').length + s.repos.filter(r => r.status === 'cloning' || r.status === 'syncing').length);
-  // Terminal-aesthetic preview only: two mock tabs for the upcoming roadmap and org chart (local state, never persisted).
-  const [mock, setMock] = useState<'roadmap' | 'org' | null>(null);
-  const preview = document.documentElement.dataset.term !== undefined;
   if (!open) return null;
   return (
     <aside className="docs" aria-label="Documents and knowledge">
       <header className="docs-head">
-        <Tabs<string> className="pane-tabs" label="Side pane" value={preview && mock ? mock : tab}
-          onChange={id => { if (id === 'roadmap' || id === 'org') setMock(id); else { setMock(null); setRightTab(id as typeof tab); } }} items={[
+        <Tabs className="pane-tabs" label="Side pane" value={tab} onChange={setRightTab} items={[
           { id: 'review', label: 'Review', count: toReview },
           { id: 'docs', label: 'Documents' },
           { id: 'knowledge', label: 'Knowledge' },
           { id: 'sources', label: <>Sources{processing > 0 && <span className="spinner" aria-label={`${processing} processing`} />}</> },
-          ...(preview ? [{ id: 'roadmap', label: 'Roadmap' }, { id: 'org', label: 'Org chart' }] : []),
         ]} />
         {/* Only shown when the pane overlays the chat (narrow windows), where the header toggle is covered. */}
         <IconButton label="Close pane" icon="close" className="pane-close" onClick={toggleDocs} />
       </header>
       {!project
         ? <EmptyState>Open a group chat to see its documents and project knowledge.</EmptyState>
-        : preview && mock === 'roadmap' ? <RoadmapMock /> : preview && mock === 'org' ? <OrgChartMock />
         : tab === 'review' ? <ReviewTab /> : tab === 'docs' ? <DocumentsTab /> : tab === 'knowledge' ? <KnowledgeTab /> : <SourcesTab />}
     </aside>
   );
@@ -305,7 +298,7 @@ function ProposalCard({ p, author }: { p: Proposal; author?: Participant }) {
   return (
     <article className="proposal">
       <header>
-        <span className="proposal-author" style={author ? ({ '--pc': author.color } as React.CSSProperties) : undefined}>{author?.name ?? 'Participant'}</span>
+        <span className="proposal-author" style={author ? ({ '--pc': participantInk(author.color) } as React.CSSProperties) : undefined}>{author?.name ?? 'Participant'}</span>
         <span className="hint">proposes a change to <strong>{p.sectionPath || 'the whole document'}</strong></span>
         {preview?.stale && <Status kind="draft">Out of date</Status>}
         {p.messageId && <Button variant="link" size="sm" onClick={() => void openMessage(p.messageId!)}>Show in chat</Button>}
