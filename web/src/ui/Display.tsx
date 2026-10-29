@@ -2,7 +2,7 @@
 import { useRef, type KeyboardEvent, type ReactNode } from 'react';
 import { cx } from './Button.tsx';
 import { Icon } from './Icon.tsx';
-import { initials } from '../lib.ts';
+import { initials, participantFill } from '../lib.ts';
 
 /** Tabs with roving tabindex: one tab stop, arrow keys move between tabs. */
 export function Tabs<T extends string>({ items, value, onChange, label, className }: {
@@ -46,7 +46,7 @@ export function Status({ kind, children, dot, tip }: { kind: StatusKind; childre
 export function Avatar({ name, color, size = 28, owner }: { name: string; color?: string; size?: number; owner?: boolean }) {
   return (
     <span className={cx('avatar', owner && 'avatar-owner')} aria-hidden="true"
-      style={{ width: size, height: size, fontSize: Math.round(size * (owner ? 0.34 : 0.4)), background: owner ? undefined : color }}>
+      style={{ width: size, height: size, fontSize: Math.round(size * (owner ? 0.34 : 0.4)), background: owner ? undefined : participantFill(color) }}>
       {owner ? 'You' : initials(name)}
     </span>
   );

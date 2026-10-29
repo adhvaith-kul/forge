@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { ApiError, api, type NewParticipant } from '../api.ts';
 import { attempt, loadUsage, createProject, getState, lastModelFor, loadGroups, newDiscussion, refreshGroup, refreshProviders, rememberModel, selectGroup, setState, toast, useStore } from '../store.ts';
 import type { Effort, Mode, ModelCatalog, OpenRouterAccountView, Participant } from '../types.ts';
-import { EFFORT_LABEL, LIMIT_RESET_LABEL, MODE_DESC, MODE_LABEL, PALETTE, ROLE_PRESETS, defaultDiscussionName, providerLabel, usd } from '../lib.ts';
+import { EFFORT_LABEL, LIMIT_RESET_LABEL, MODE_DESC, MODE_LABEL, PALETTE, ROLE_PRESETS, defaultDiscussionName, participantFill, providerLabel, usd } from '../lib.ts';
 import { Avatar, Button, Checkbox, Dialog, Field, Select, Status, Stepper, Tabs, confirmAction, type ListOption } from '../ui/index.ts';
 
 // ------------------------------------------------------------------ catalogs
@@ -229,7 +229,7 @@ export function CreateGroupDialog({ projectId, onClose }: { projectId: string; o
                 </Field>
                 <Field label="Color">
                   <div className="swatches">
-                    {PALETTE.map(c => <button key={c} type="button" className={`swatch${c === d.color ? ' on' : ''}`} style={{ background: c }}
+                    {PALETTE.map(c => <button key={c} type="button" className={`swatch${c === d.color ? ' on' : ''}`} style={{ background: participantFill(c) }}
                       onClick={() => patch(d.key, { color: c })} aria-label={`Color ${c}`} />)}
                   </div>
                 </Field>

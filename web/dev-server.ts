@@ -13,6 +13,7 @@ import { OpenRouterAccount } from '../server/providers/openrouter/account.ts';
 import { OpenRouterAdapter } from '../server/providers/openrouter/adapter.ts';
 import { FileStore } from '../server/secrets/store.ts';
 import { claudeLimitsFromEvents, codexLimitsFromResult } from '../server/usage/limits.ts';
+import { Roadmap, type Actor, type Level, type Status } from '../server/core/roadmap.ts';
 
 const dataDir = process.env.AL_DATA_DIR ?? fs.mkdtempSync(path.join(os.tmpdir(), 'al-dev-'));
 const port = Number(process.env.AL_PORT ?? 4318);
@@ -113,11 +114,39 @@ const devSwitch = (req: TurnRequest): FakeReply | undefined => {
   if (t.lastIndexOf('[simulate long reply]') > t.lastIndexOf('<message ')) {
     return { text: LONG_REPLY, chunkDelayMs: 2 };
   }
+  // Dev-only: '[simulate roadmap]' makes the participant plan work through the roadmap tools (live roadmap updates + chip).
+  if (t.lastIndexOf('[simulate roadmap]') > t.lastIndexOf('<message ')) return roadmapReply(req);
   if (t.includes('[simulate usage limit]') && !t.includes('[simulate signed out]')) {
     return { error: { code: 'usage_limit', message: "You've hit your ChatGPT usage limit · resets 3:45 PM. See ChatGPT Settings → Usage." } };
   }
   return undefined;
 };
+
+/** Tool calls against the seeded roadmap (ids looked up when the reply is scripted). */
+function roadmapReply(req: TurnRequest): FakeReply {
+  const projectId = app.store.group(app.store.discussion(req.sessionKey.split(':')[0])!.groupId)!.projectId;
+  const rm = new Roadmap(app.db);
+  const find = (title: string) => rm.items(projectId).find(i => i.title === title);
+  const adaptive = find('Adaptive learning');
+  if (!adaptive) {
+    return { toolCalls: [{ name: 'roadmap_add_item', arguments: { level: 'phase', title: 'Adaptive learning', reason: 'Agreed as the next phase' } }],
+      text: 'Added an **Adaptive learning** phase to the roadmap.', chunkDelayMs: 10 };
+  }
+  const plans = find('Study plans');
+  return {
+    toolCalls: [
+      { name: 'roadmap_add_item', arguments: { level: 'feature', parent_id: adaptive.id, title: 'Learner profile',
+        summary: 'Per-learner mastery estimates that the difficulty model and study plans read from.',
+        acceptance: ['Mastery is stored per skill', 'Profiles rebuild from attempts alone'], reason: 'Both study plans and difficulty need it' } },
+      { name: 'roadmap_add_item', arguments: { level: 'feature', parent_id: adaptive.id, title: 'Spaced repetition',
+        summary: 'Resurface questions a learner is likely to forget.', reason: 'Raised in the review as a retention lever' } },
+      ...(plans ? [{ name: 'roadmap_update_item', arguments: { item_id: plans.id,
+        summary: 'Weekly plans built from the learner profile; owners can pin a target exam date.', reason: 'Depends on the new learner profile' } }] : []),
+    ],
+    text: 'Planned the adaptive phase on the roadmap: a **Learner profile** feature (the shared foundation), **Spaced repetition**, and a sharper summary for *Study plans*. Nothing is marked ready — that is your call.',
+    chunkDelayMs: 10,
+  };
+}
 
 const gpt = (req: TurnRequest, n: number): FakeReply => {
   const dev = devSwitch(req);
@@ -241,8 +270,8 @@ void app.usage.refresh('openrouter');
 if (!app.store.projects().length) {
   const project = app.store.createProject({ name: 'Learning Platform', description: 'An adaptive learning product for professional certification.' });
   const group = app.store.createGroup({ projectId: project.id, name: 'Architecture', defaultMode: 'manual' });
-  app.store.addParticipant({ groupId: group.id, name: 'GPT', provider: 'chatgpt', model: 'fake-large', effort: 'high', roleTitle: 'Product Manager', color: '#2f6f5e' });
-  app.store.addParticipant({ groupId: group.id, name: 'Claude', provider: 'claude-cli', model: 'fake-large', effort: 'high', roleTitle: 'Technical Lead', color: '#b4532a' });
+  app.store.addParticipant({ groupId: group.id, name: 'GPT', provider: 'chatgpt', model: 'fake-large', effort: 'high', roleTitle: 'Product Manager', color: '#2F7478' });
+  app.store.addParticipant({ groupId: group.id, name: 'Claude', provider: 'claude-cli', model: 'fake-large', effort: 'high', roleTitle: 'Technical Lead', color: '#A24D37' });
   const firstDisc = app.store.createDiscussion({ groupId: group.id, topic: 'Assessment engine' });
   seedUsageHistory(firstDisc.id, group.id);
   // Dev-only (AL_DEV_SEED=two): a second, separate project with its own group, document, knowledge and a turn waiting
@@ -254,8 +283,8 @@ if (!app.store.projects().length) {
     const billing = app.store.createProject({ name: 'Billing Platform', description: 'Usage-based billing for the API.',
       instructions: 'Invoices must be reproducible from raw usage events.' });
     const payments = app.store.createGroup({ projectId: billing.id, name: 'Payments', defaultMode: 'manual' });
-    const pg = app.store.addParticipant({ groupId: payments.id, name: 'GPT', provider: 'chatgpt', model: 'fake-large', effort: 'high', roleTitle: 'Product Manager', color: '#2f6f5e' });
-    app.store.addParticipant({ groupId: payments.id, name: 'Claude', provider: 'claude-cli', model: 'fake-large', effort: 'high', roleTitle: 'Technical Lead', color: '#b4532a' });
+    const pg = app.store.addParticipant({ groupId: payments.id, name: 'GPT', provider: 'chatgpt', model: 'fake-large', effort: 'high', roleTitle: 'Product Manager', color: '#2F7478' });
+    app.store.addParticipant({ groupId: payments.id, name: 'Claude', provider: 'claude-cli', model: 'fake-large', effort: 'high', roleTitle: 'Technical Lead', color: '#A24D37' });
     const pd = app.store.createDiscussion({ groupId: payments.id, topic: 'Invoice generation' });
     app.artifacts.create({ projectId: billing.id, groupId: payments.id, discussionId: pd.id, title: 'Invoicing spec', authorKind: 'owner',
       content: '# Invoicing\n\n## Usage events\nEvents are immutable and idempotent by event id.\n' });
@@ -264,6 +293,7 @@ if (!app.store.projects().length) {
     app.store.createRun({ discussionId: pd.id, participantId: pg.id, triggerMessageId: message.id, rootId: message.id, automatic: true,
       status: 'awaiting_approval', epoch: 0, provider: 'chatgpt', model: 'fake-large', effort: 'high' });
   }
+  seedRoadmap(project.id, group.id, firstDisc.id);
 }
 
 console.log(`Assembly Line (fake providers) → ${app.url}\nData: ${dataDir}`);
@@ -273,7 +303,7 @@ function seedUsageHistory(discussionId: string, groupId: string) {
   const people = app.store.participants(groupId);
   const research = app.store.createGroup({ projectId: app.store.group(groupId)!.projectId, name: 'Research', defaultMode: 'manual' });
   const orP = app.store.addParticipant({ groupId: research.id, name: 'Scout', provider: 'openrouter', model: 'openai/gpt-test', effort: 'low',
-    roleTitle: 'Researcher', color: '#6b5bd2' });
+    roleTitle: 'Researcher', color: '#7D4F84' });
   const orD = app.store.createDiscussion({ groupId: research.id, topic: 'Market scan' });
   const plan: [string, string, string, string, number, number, number | null][] = [];
   for (let day = 13; day >= 0; day--) {
@@ -291,6 +321,69 @@ function seedUsageHistory(discussionId: string, groupId: string) {
     }
   }
 }
+/**
+ * Dev-only: a realistic roadmap for the first project — a finished phase, one in progress and one not started, with
+ * acceptance criteria, a spec link and a dependency. Everything up to the first model edits is marked seen; the last few
+ * changes by GPT and Claude stay unseen so "Changes since you last looked" has content.
+ */
+function seedRoadmap(projectId: string, groupId: string, discussionId: string) {
+  const rm = new Roadmap(app.db);
+  const [gptP, claudeP] = app.store.participants(groupId);
+  const owner: Actor = { kind: 'owner' };
+  const model = (p: { id: string }): Actor => ({ kind: 'model', participantId: p.id, discussionId, runId: 'seed' });
+  const spec = app.artifacts.list(projectId).find(a => a.title === 'Assessment engine spec')
+    ?? app.artifacts.create({ projectId, groupId, discussionId: null, title: 'Assessment engine spec', authorKind: 'owner', content: SPEC }).artifact;
+  type Node = { t: string; s?: Status; sum?: string; acc?: string[]; kids?: Node[] };
+  const ids = new Map<string, string>();
+  const LEVELS: Level[] = ['phase', 'feature', 'subfeature', 'step'];
+  const add = (n: Node, depth: number, parentId: string | null, by: Actor) => {
+    const item = rm.add(projectId, by, { level: LEVELS[depth], parentId, title: n.t, summary: n.sum, acceptance: n.acc, reason: 'Initial plan' });
+    ids.set(n.t, item.id);
+    for (const k of n.kids ?? []) add(k, depth + 1, item.id, by);
+    if (n.s && n.s !== 'planned' && !n.kids?.length) rm.setStatus(item.id, owner, n.s, 'Seeded');
+  };
+  const plan: Node[] = [
+    { t: 'Foundations', kids: [
+      { t: 'Question bank', kids: [
+        { t: 'Versioning', kids: [{ t: 'Immutable question versions', s: 'done' }, { t: 'Soft delete for questions', s: 'done' }] },
+        { t: 'Authoring', kids: [{ t: 'Markdown editor with preview', s: 'done' }, { t: 'Bulk import from CSV', s: 'dropped' }] },
+      ] },
+      { t: 'Accounts', kids: [{ t: 'Sign-in', kids: [{ t: 'Email magic links', s: 'done' }, { t: 'SSO for teams', s: 'in_review' }] }] },
+    ] },
+    { t: 'Assessment engine', kids: [
+      { t: 'Attempts', kids: [
+        { t: 'Recording', kids: [
+          { t: 'Append-only attempt log', s: 'in_progress', sum: 'Every submission is written once; corrections are new rows.',
+            acc: ['No UPDATE or DELETE on attempt rows', 'Each attempt references a QuestionVersion'] },
+          { t: 'Pin rubric version on each score', s: 'ready', acc: ['Score rows carry rubric_version_id'] },
+        ] },
+        { t: 'Scoring', kids: [
+          { t: 'Score at submission', sum: 'Compute and store the score synchronously when an attempt is submitted.',
+            acc: ['Score stored with the attempt', 'p95 submit latency under 300 ms'] },
+          { t: 'Partial credit for multi-select' },
+        ] },
+      ] },
+      { t: 'Feedback', kids: [{ t: 'Explanations', kids: [{ t: 'Show worked solution after submit' }] }] },
+    ] },
+    { t: 'Adaptive learning', kids: [
+      { t: 'Difficulty model', kids: [{ t: 'Calibration', kids: [{ t: 'Item response model v1' }] }] },
+      { t: 'Study plans' },
+    ] },
+  ];
+  for (const n of plan) add(n, 0, null, n.t === 'Adaptive learning' ? model(gptP) : owner);
+  const id = (t: string) => ids.get(t)!;
+  rm.update(id('Pin rubric version on each score'), owner, { dependsOn: [id('Append-only attempt log')] });
+  rm.addLink(id('Append-only attempt log'), owner, { type: 'spec', ref: spec.id, section: 'Data model', version: 1 });
+  rm.markSeen(projectId, rm.lastSeq(projectId));
+  // Unseen: what the participants did in the last discussion.
+  rm.addLink(id('Score at submission'), model(gptP), { type: 'spec', ref: spec.id, section: 'Scoring', version: 1 }, 'Spec section agreed');
+  rm.setStatus(id('Score at submission'), model(gptP), 'specified', 'Acceptance criteria and spec section are in place');
+  rm.update(id('Partial credit for multi-select'), model(claudeP), { summary: 'Open question: proportional credit or all-or-nothing per option.' },
+    'Captured the open question from the review');
+  rm.add(projectId, model(claudeP), { level: 'step', parentId: id('Scoring'), title: 'Re-score job when a rubric changes',
+    summary: 'Batch job that writes new score rows; originals are kept.', reason: 'Needed so rubric edits stay explainable' });
+}
+
 const stop = async () => { await app.close(); process.exit(0); };
 process.on('SIGINT', stop);
 process.on('SIGTERM', stop);

@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { ApiError, api, download } from '../api.ts';
 import { attempt, clearDocFocus, loadDocs, openMessage, selectDoc, setRightTab, toast, toggleDocs, useStore } from '../store.ts';
 import type { DocDetail, DocVersion, Participant, Proposal } from '../types.ts';
-import { timeLabel } from '../lib.ts';
+import { participantInk, timeLabel } from '../lib.ts';
 import { Banner, Button, Checkbox, EmptyState, Icon, IconButton, Menu, MenuItem, MenuSeparator, Segmented, Select, Status, Tabs } from '../ui/index.ts';
 import { Markdown } from './Markdown.tsx';
 import { DiffView } from './DiffView.tsx';
@@ -13,11 +13,13 @@ import { hunkLabel, undoHunk, type Hunk } from '../docDiff.ts';
 import { KnowledgeTab } from './Knowledge.tsx';
 import { SourcesTab } from './Sources.tsx';
 import { ReviewTab } from './Review.tsx';
+import { RoadmapTab } from './Roadmap.tsx';
 
 export function DocsPane() {
   const open = useStore(s => s.docsOpen);
   const tab = useStore(s => s.rightTab);
   const toReview = useStore(s => s.review?.count ?? 0);
+  const roadmapNew = useStore(s => s.roadmap?.unseen.length ?? 0);
   const project = useStore(s => s.paneProjectId);
   const processing = useStore(s => s.sources.filter(x => x.status === 'pending').length + s.repos.filter(r => r.status === 'cloning' || r.status === 'syncing').length);
   if (!open) return null;
@@ -27,6 +29,7 @@ export function DocsPane() {
         <Tabs className="pane-tabs" label="Side pane" value={tab} onChange={setRightTab} items={[
           { id: 'review', label: 'Review', count: toReview },
           { id: 'docs', label: 'Documents' },
+          { id: 'roadmap', label: 'Roadmap', count: roadmapNew },
           { id: 'knowledge', label: 'Knowledge' },
           { id: 'sources', label: <>Sources{processing > 0 && <span className="spinner" aria-label={`${processing} processing`} />}</> },
         ]} />
@@ -35,7 +38,7 @@ export function DocsPane() {
       </header>
       {!project
         ? <EmptyState>Open a group chat to see its documents and project knowledge.</EmptyState>
-        : tab === 'review' ? <ReviewTab /> : tab === 'docs' ? <DocumentsTab /> : tab === 'knowledge' ? <KnowledgeTab /> : <SourcesTab />}
+        : tab === 'review' ? <ReviewTab /> : tab === 'docs' ? <DocumentsTab /> : tab === 'roadmap' ? <RoadmapTab /> : tab === 'knowledge' ? <KnowledgeTab /> : <SourcesTab />}
     </aside>
   );
 }
@@ -298,7 +301,7 @@ function ProposalCard({ p, author }: { p: Proposal; author?: Participant }) {
   return (
     <article className="proposal">
       <header>
-        <span className="proposal-author" style={author ? ({ '--pc': author.color } as React.CSSProperties) : undefined}>{author?.name ?? 'Participant'}</span>
+        <span className="proposal-author" style={author ? ({ '--pc': participantInk(author.color) } as React.CSSProperties) : undefined}>{author?.name ?? 'Participant'}</span>
         <span className="hint">proposes a change to <strong>{p.sectionPath || 'the whole document'}</strong></span>
         {preview?.stale && <Status kind="draft">Out of date</Status>}
         {p.messageId && <Button variant="link" size="sm" onClick={() => void openMessage(p.messageId!)}>Show in chat</Button>}

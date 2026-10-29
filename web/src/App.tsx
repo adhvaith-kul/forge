@@ -3,10 +3,11 @@ import { Sidebar } from './components/Sidebar.tsx';
 import { Chat } from './components/Chat.tsx';
 import { DocsPane } from './components/DocsPane.tsx';
 import { CreateGroupDialog, CreateProjectDialog, GroupSettingsDialog, NewDiscussionDialog, ProvidersDialog } from './components/Dialogs.tsx';
-import { ProjectSettingsDialog, QuickSwitcher, useProjectShortcuts } from './components/Projects.tsx';
+import { ProjectSettingsDialog, QuickSwitcher, usePaneShortcuts, useProjectShortcuts } from './components/Projects.tsx';
 import { activeProject, connectEvents, loadInitial, setState, toast, toggleDocs, useStore } from './store.ts';
 import { BriefingDialog } from './components/Knowledge.tsx';
 import { UsageDashboard } from './components/Usage.tsx';
+import { RoadmapFull } from './components/Roadmap.tsx';
 import { token } from './api.ts';
 import { ConfirmHost, Toast, TooltipLayer } from './ui/index.ts';
 
@@ -31,10 +32,11 @@ export function App() {
 
   const openQuick = useCallback(() => setDialog({ kind: 'quick' }), []);
   useProjectShortcuts(openQuick, dialog !== null);
+  usePaneShortcuts(dialog !== null);
 
   const close = () => setDialog(null);
   return (
-    <div className={`app${docsOpen && appView !== 'usage' ? ' with-docs' : ''}${appView === 'usage' ? ' is-usage' : ''}`}>
+    <div className={`app${docsOpen && appView === 'main' ? ' with-docs' : ''}${appView === 'usage' ? ' is-usage' : ''}${appView === 'roadmap' ? ' is-roadmap' : ''}`}>
       <Sidebar onNewProject={() => setDialog({ kind: 'project' })} onNewGroup={pid => setDialog({ kind: 'group', projectId: pid })}
         onProviders={() => setDialog({ kind: 'providers' })} onNewDiscussion={() => setDialog({ kind: 'discussion' })}
         onProjectSettings={() => setDialog({ kind: 'projectSettings' })} onQuickSwitch={openQuick} />
@@ -42,6 +44,9 @@ export function App() {
       {appView === 'usage' ? (
         // App-wide usage dashboard (not project-scoped); the project view underneath keeps its state.
         <UsageDashboard onProviders={() => setDialog({ kind: 'providers' })} />
+      ) : appView === 'roadmap' ? (
+        // The active project's roadmap, full width in place of the discussion; Back returns to it.
+        <RoadmapFull key={`roadmap-${projectId ?? 'none'}`} />
       ) : (<>
         {/* Keyed by project: local UI state (open forms, filters, expanded rows) never carries over to another project. */}
         <Chat key={`chat-${projectId ?? 'none'}`} onSettings={participantId => setDialog({ kind: 'settings', participantId })}
