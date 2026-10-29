@@ -24,12 +24,21 @@ Open **Providers** in the sidebar and choose **Sign in with ChatGPT**. Claude wo
 > In ChatGPT → Settings → Usage, keep "let apps use credits after the limit" **off** so this app can never spend money. You can also cap the share of your weekly usage it may use.
 
 ## Everyday use
-- **Projects** contain **groups**. A group is a persistent chat with chosen participants. Each group holds **discussions**: bounded sessions that start with fresh model sessions and the project briefing.
-- Address participants with `@GPT` / `@Claude` / `@all`. With no mention, the "To" chip shows who will receive the message.
-- Modes: **Manual** (only the participants you address reply), **Bounded auto** (agents can address each other, up to N automatic turns), and **Until settled** (continues until they settle, hand a decision to you, repeat themselves, or hit the ceiling). All limits are enforced by the app.
-- **Stop** cancels everything. **Wrap up** (or `/wrap`, or "wrap it up") ends the debate and produces one synthesis. **End** closes the discussion and turns the synthesis into knowledge proposals for you to review.
-- Documents (right pane): models propose section edits; you accept them and approve versions. Knowledge items work the same way: models propose, you approve.
-- Skills: `/product-discovery`, `/architecture-review`, `/critical-review`, `/spec-finalization` in a message. Models can also activate a skill themselves. Add your own skills in `~/Library/Application Support/FoundersOffice/skills/<name>/SKILL.md`.
+- **Structure.** Projects contain **groups**: persistent chats with chosen participants. Groups contain **discussions**: bounded sessions that start with fresh model sessions and the project briefing. A new discussion asks for a topic; left empty, it is named with the date and time.
+- **Addressing.** Use `@GPT`, `@Claude` or `@all`. A message that starts with @mentions goes only to those participants. With no mention, the "To" chip shows who will get it.
+- **Modes** (the menu in the header):
+  - **Only who I address:** agents' questions to each other wait for your click.
+  - **Let them discuss:** agents can ask each other, up to N automatic turns.
+  - **Until they agree:** continues until every agent marks [settled], one needs you, or the ceiling is reached.
+
+  All limits are enforced by the app.
+- **While models work**, one line above the composer shows who is replying, who is next, the automatic-turn count, and Stop.
+- **Documents.** Each discussion has one living document for its spec or plan. The models write and edit it directly and summarise their changes in the chat. Each change becomes a draft version (the chips under messages open the diff). You approve versions, and the document highlights everything changed since the last approved version, with undo per change.
+- **Finish.** The Finish button writes the wrap-up, then shows a review sheet: the document version and the proposed decisions, open questions and disagreements, all pre-ticked. "Approve selected & end" closes the discussion. `/wrap` writes a wrap-up mid-discussion without ending it.
+- **Review tab.** Everything waiting for your approval across the project.
+- **Participants.** Click an avatar to change its model, effort or role, for this discussion or always.
+- **Skills.** Type `/product-discovery`, `/architecture-review`, `/critical-review` or `/spec-finalization` in a message; models can also activate a skill themselves. Your own skills go in `~/Library/Application Support/FoundersOffice/skills/<name>/SKILL.md`.
+- **No guessing.** The app uses explicit rules only. It never infers intent from your wording, never matches text by similarity, and never parses free-form model output into decisions.
 
 ## Development
 ```sh
