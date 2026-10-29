@@ -5,7 +5,7 @@ import {
   toast, toggleDocs, useStore,
 } from '../store.ts';
 import type { Discussion, DiscussionView, Effort, Message, Mode, Participant, Run } from '../types.ts';
-import { EFFORT_LABEL, MODE_DESC, MODE_LABEL, REASON_LABEL, providerLabel, relativeDay } from '../lib.ts';
+import { CTO_PERSON, EFFORT_LABEL, MODE_DESC, MODE_LABEL, REASON_LABEL, providerLabel, relativeDay } from '../lib.ts';
 import {
   Avatar, Banner, Button, EmptyState, Icon, IconButton, Listbox, Menu, MenuGroup, MenuItem, MenuItemRadio, MenuSeparator, Popover, PopoverSection,
   RadioGroup, Stepper, Submenu, Switch, confirmAction, type ListOption,
@@ -36,7 +36,8 @@ export function Chat(actions: ChatActions) {
   const [editing, setEditing] = useState<Message | null>(null);
   const [finishing, setFinishing] = useState(false);
 
-  const people = useMemo(() => new Map((groupView?.participants ?? []).map(p => [p.id, p])), [groupView]);
+  // The project's CTO answers @CTO in discussions under its own id; it renders like a participant.
+  const people = useMemo(() => new Map([[CTO_PERSON.id, CTO_PERSON], ...(groupView?.participants ?? []).map(p => [p.id, p] as const)]), [groupView]);
   const activePeople = useMemo(() => (groupView?.participants ?? []).filter(p => p.active), [groupView]);
   const messages = view?.messages ?? [];
   const byId = useMemo(() => new Map(messages.map(m => [m.id, m])), [messages]);

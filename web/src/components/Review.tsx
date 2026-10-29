@@ -2,12 +2,13 @@
 // grouped by the discussion it came from. The list is computed by the server (GET /projects/:id/review).
 import { useEffect, useState } from 'react';
 import { api } from '../api.ts';
-import { attempt, loadKb, loadReview, openDocVersion, toast, useStore } from '../store.ts';
+import { attempt, loadKb, loadReview, openDocVersion, openWork, toast, useStore } from '../store.ts';
 import type { KbItem, ReviewDocument } from '../types.ts';
 import { timeLabel } from '../lib.ts';
 import { ChangesView } from './Changes.tsx';
 import { Markdown } from './Markdown.tsx';
 import { KbCard } from './Knowledge.tsx';
+import { QuestionCard } from './Work.tsx';
 import { Button, EmptyState, Icon, confirmAction } from '../ui/index.ts';
 
 interface Group { key: string; discussionId: string | null; label: string; documents: ReviewDocument[]; knowledge: KbItem[] }
@@ -16,6 +17,7 @@ export function ReviewTab() {
   const review = useStore(s => s.review);
   const projectId = useStore(s => s.paneProjectId);
   const current = useStore(s => s.selectedDiscussionId);
+  const tickets = useStore(s => s.work?.tickets ?? undefined);
   useEffect(() => { void loadReview().catch(() => {}); }, [projectId]);
   if (!review) return <div className="docs-body"><p className="hint">Loading…</p></div>;
 
@@ -35,7 +37,18 @@ export function ReviewTab() {
       <p className="hint review-intro">
         Nothing here counts as decided until you approve it. Approved document versions and knowledge go into the briefing for future discussions.
       </p>
-      {list.length === 0 && (
+      {(review.questions ?? []).length > 0 && (
+        <section className="review-group">
+          <header className="review-group-head">
+            <span className="kb-group-name">Questions from the CTO</span>
+            <span className="spacer" />
+            <Button variant="link" size="sm" onClick={() => openWork()}>Open Work</Button>
+            <span className="hint num">{review.questions!.length}</span>
+          </header>
+          {review.questions!.map(q => <QuestionCard key={q.id} q={q} tickets={tickets} />)}
+        </section>
+      )}
+      {list.length === 0 && !(review.questions ?? []).length && (
         <EmptyState icon="doc" title="Nothing to review">
           Document versions written by participants, and knowledge they propose, appear here.
         </EmptyState>

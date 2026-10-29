@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { openMessage, openUsage, selectDiscussion, selectGroup, useStore, attempt } from '../store.ts';
+import { openMessage, openUsage, openWork, selectDiscussion, selectGroup, useStore, attempt } from '../store.ts';
 import { ProjectSwitcher } from './Projects.tsx';
 import { api } from '../api.ts';
 import type { SearchResult } from '../types.ts';
@@ -18,6 +18,9 @@ export function Sidebar({ onNewProject, onNewGroup, onProviders, onNewDiscussion
   const providers = useStore(s => s.providers);
   const open = useStore(s => s.sidebarOpen);
   const appView = useStore(s => s.appView);
+  const workMode = useStore(s => s.projects.find(p => p.id === s.activeProjectId)?.workMode === true);
+  // Open CTO questions, as listed by the server for the Review inbox (explicit count).
+  const ctoQuestions = useStore(s => s.review?.questions?.length ?? 0);
   const [showEnded, setShowEnded] = useState(false);
 
   // A4 (explicit rule): the footer shows only while a provider used by the open group (or any provider, with no group
@@ -80,6 +83,15 @@ export function Sidebar({ onNewProject, onNewGroup, onProviders, onNewDiscussion
         )}
       </div>
       <div className="sidebar-foot">
+        {/* Work belongs to the open project: its org chart, tickets and CTO. */}
+        {projectId && (
+          <button type="button" className={`provider-btn${appView === 'work' ? ' active' : ''}`} onClick={() => openWork()} aria-current={appView === 'work' ? 'page' : undefined}>
+            <Icon name="org" size={14} />
+            <span>Work</span>
+            <span className={`work-flag${workMode ? ' is-on' : ''}`}>{workMode ? 'on' : 'off'}</span>
+            {ctoQuestions > 0 && <Status kind="review" dot tip="Open questions from the CTO">{ctoQuestions}</Status>}
+          </button>
+        )}
         {/* Usage is app-wide, so it lives here rather than in a project's menus. */}
         <button type="button" className={`provider-btn${appView === 'usage' ? ' active' : ''}`} onClick={openUsage} aria-current={appView === 'usage' ? 'page' : undefined}>
           <Icon name="gauge" size={14} />

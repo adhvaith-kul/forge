@@ -10,6 +10,8 @@ export interface Project {
   lastActivityAt?: string;
   /** Queued, waiting or running model turns in the project (server-computed). */
   activeRuns?: number;
+  /** Work mode (docs/ORCHESTRATOR.md §6): when on, the CTO takes messages and may start agents. Off by default. */
+  workMode?: boolean;
 }
 export interface Group {
   id: string; projectId: string; name: string; instructions: string; defaultRoute: string; defaultMode: Mode;
@@ -37,6 +39,10 @@ export interface MessageMeta {
   documentEdits?: DocumentEdit[];
   /** Roadmap changes made by the run that produced this message (server/core/roadmap.ts summarizeEvents). */
   roadmapChanges?: { count: number; summary: string };
+  /** The owner addressed @CTO in this message (server engine). */
+  askedCto?: boolean;
+  /** Written by the project's CTO (participantId is CTO_PARTICIPANT_ID). */
+  cto?: boolean;
 }
 export interface DocumentEdit { artifactId: string; title: string; versionId: string; number: number; created: boolean }
 /** The discussion's one living document. */
@@ -75,7 +81,11 @@ export type AppEvent =
   | { type: 'kb.updated'; projectId: string }
   | { type: 'sources.updated'; projectId: string }
   | { type: 'usage.updated'; provider: string }
-  | { type: 'roadmap.updated'; projectId: string };
+  | { type: 'roadmap.updated'; projectId: string }
+  | { type: 'agent.updated'; projectId: string; nodes: AgentNode[] }
+  | { type: 'ticket.updated'; projectId: string; ticketId: string }
+  | { type: 'work_mode.updated'; projectId: string; on: boolean }
+  | { type: 'cto.updated'; projectId: string; what: string };
 
 // ---------- usage (server/usage) ----------
 /** One plan-limit window, exactly as the provider reported it. */
@@ -166,7 +176,12 @@ export interface ReviewDocument {
   head: { id: string; number: number; note: string; authorKind: 'owner' | 'agent'; participantId: string | null; createdAt: string };
   approved: { id: string; number: number } | null;
 }
-export interface ReviewData { knowledge: KbItem[]; documents: ReviewDocument[]; count: number }
+export interface ReviewData {
+  knowledge: KbItem[]; documents: ReviewDocument[];
+  /** The CTO's open questions (project-wide; absent when the listing is for one discussion). */
+  questions?: CtoQuestion[];
+  count: number;
+}
 
 // ---------- roadmap (server/core/roadmap.ts) ----------
 export const ROADMAP_LEVELS = ['phase', 'feature', 'subfeature', 'step'] as const;
@@ -193,3 +208,74 @@ export interface RoadmapEvent {
   evidence: Record<string, unknown>; runId: string | null; discussionId: string | null; undoOf: string | null; undoneBy: string | null; at: string;
 }
 export interface RoadmapView { tree: RoadmapNode[]; nextUp: RoadmapNode[]; lastSeq: number; seenSeq: number; unseen: RoadmapEvent[] }
+
+// ---------- orchestrator (server/orchestrator/types.ts, tickets.ts, attempts.ts) ----------
+export type NodeKind = 'cto' | 'worker' | 'reviewer' | 'subagent';
+export type NodeState = 'queued' | 'starting' | 'running' | 'waiting_input' | 'idle' | 'completed' | 'failed' | 'stopped' | 'interrupted';
+export const TERMINAL_STATES: NodeState[] = ['completed', 'failed', 'stopped', 'interrupted'];
+export interface Tokens { input: number; output: number; cacheRead: number; cacheWrite: number; total: number }
+/** One org-chart node. Every value is set by the app or copied from a provider event field (server reducer). */
+export interface AgentNode {
+  id: string; projectId: string; rootId: string; parentId: string | null; externalKey: string; kind: NodeKind; harness: 'claude_code' | 'codex';
+  location: 'local' | 'cloud'; role: string | null; name: string; sessionId: string | null; spawnDepth: number;
+  modelRequested: string | null; modelObserved: string | null; effortRequested: string | null; effortObserved: string | null;
+  taskLabel: string;
+  /** Written by the model itself; always shown labelled as such. */
+  modelSummary: string | null;
+  lastToolName: string | null; state: NodeState; waitingFor: string | null; startedAt: string | null; endedAt: string | null;
+  durationMs: number | null; tokens: Tokens; toolUses: number; ticketId: string | null; worktreePath: string | null; branch: string | null;
+  cwd: string | null; error: string | null; cliVersion: string | null; stateEventSeq: number | null; meta: Record<string, unknown>;
+  createdAt: string; updatedAt: string;
+}
+/** One stored agent event: raw provider messages verbatim, plus the app's own lifecycle events (type 'al'). */
+export interface AgentEvent { seq: number; rootId: string; projectId: string; type: string; subtype: string | null; payload: Record<string, any>; receivedAt: string }
+export interface AgentsView { workMode: boolean; nodes: AgentNode[]; running: string[] }
+
+export type TicketPhase = 'open' | 'working' | 'checking' | 'reviewing' | 'cto_revision' | 'awaiting_merge' | 'merged' | 'escalated' | 'cancelled';
+export interface TicketState {
+  phase: TicketPhase; attempt: number; output: number;
+  paused: null | { reason: 'usage_limit' | 'owner_stopped' | 'waiting_for_owner'; resumePhase: TicketPhase };
+  reachedReview: boolean;
+}
+export interface EscalationPackage { reason: string; at: string; attempts: { number: number; outcome: string | null; failureReason: string | null; findings: string[]; branch: string | null }[] }
+export interface Ticket {
+  id: string; projectId: string; roadmapItemId: string; title: string; state: TicketState; instructions: string;
+  escalation: EscalationPackage | null; createdAt: string; updatedAt: string;
+}
+export interface Attempt {
+  id: string; ticketId: string; number: number; workerNodeId: string | null; worktreePath: string | null; branch: string | null;
+  baseSha: string | null; outcome: 'approved' | 'failed' | null; failureReason: string | null; findings: string[]; createdAt: string; endedAt: string | null;
+}
+export interface TicketLogEntry { seq: number; event: { type: string } & Record<string, unknown>; before: TicketState; after: TicketState; at: string }
+export interface TicketDetail { ticket: Ticket; attempts: Attempt[]; log: TicketLogEntry[] }
+
+// ---------- the CTO (server/orchestrator/cto/memory.ts, service.ts view) ----------
+export interface CtoMessage { id: string; projectId: string; role: 'owner' | 'cto' | 'app'; text: string; turnId: string | null; createdAt: string }
+export interface CtoDecision {
+  id: string; projectId: string; text: string; rationale: string; decidedBy: 'owner' | 'cto'; pinned: boolean;
+  supersedes: string | null; supersededBy: string | null; turnId: string | null; createdAt: string;
+}
+export interface CtoNote { key: string; body: string; updatedBy: 'owner' | 'cto'; updatedAt: string }
+export interface CtoNoteLog { seq: number; key: string; before: string | null; after: string | null; actor: string; turnId: string | null; at: string }
+export interface CtoQuestion {
+  id: string; projectId: string; text: string; options: string[]; blocksTickets: string[]; status: 'open' | 'answered';
+  answerOption: number | null; answerText: string | null; turnId: string | null; createdAt: string; answeredAt: string | null;
+}
+export interface CtoStatusPost { id: string; projectId: string; text: string; turnId: string | null; eventSeqs: number[]; createdAt: string }
+export interface CtoReviewRequest { id: string; projectId: string; ticketId: string; harness: string; model: string; effort: string | null; status: string; turnId: string | null; createdAt: string }
+export interface CtoTurn { id: string; projectId: string; rootId: string; sessionId: string; fresh: boolean; startSeq: number; status: 'running' | 'done' | 'failed'; createdAt: string; endedAt: string | null }
+export interface CtoSettings { model: string; effort: string; maxCompactions: number | null; repoId: string | null }
+export interface CtoView {
+  settings: CtoSettings;
+  session: {
+    sessionId: string | null; generation: number; compactions: number; rotatePending: string | null; lastError: string | null;
+    /** A CTO process is alive. */
+    running: boolean; rootId: string | null;
+    /** A turn is starting or in progress. */
+    busy: boolean;
+  };
+  /** Events queued for the CTO's next turn. */
+  pendingEvents: number;
+  messages: CtoMessage[]; questions: CtoQuestion[]; decisions: CtoDecision[]; notes: CtoNote[]; statusPosts: CtoStatusPost[];
+  reviewRequests: CtoReviewRequest[]; turns: CtoTurn[];
+}
