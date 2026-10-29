@@ -33,10 +33,11 @@ export const api = {
   signIn: (id: string) => call<{ authorizeUrl: string }>('POST', `/providers/${id}/signin`, {}),
   signOut: (id: string) => call('POST', `/providers/${id}/signout`, {}),
 
-  projects: () => call<{ projects: Project[] }>('GET', '/projects'),
+  projects: (includeArchived = false) => call<{ projects: Project[] }>('GET', `/projects${includeArchived ? '?include=archived' : ''}`),
   project: (id: string) => call<{ project: Project; groups: GroupView['group'][] }>('GET', `/projects/${id}`),
   createProject: (b: { name: string; description?: string }) => call<Project>('POST', '/projects', b),
-  updateProject: (id: string, b: Partial<Project>) => call<Project>('PATCH', `/projects/${id}`, b),
+  updateProject: (id: string, b: { name?: string; description?: string; instructions?: string; archived?: boolean }) =>
+    call<Project>('PATCH', `/projects/${id}`, b),
 
   createGroup: (projectId: string, b: { name: string; defaultMode: Mode; autoLimit: number; settleCeiling?: number;
     participants: NewParticipant[]; topic?: string; instructions?: string }) => call<GroupView>('POST', `/projects/${projectId}/groups`, b),

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api } from '../api.ts';
 import {
-  attempt, dismissOptimistic, refreshGroup, refreshProviders, rememberModel, retryOptimistic, reviewCount, setDiscussionRepo, setRightTab, setState,
+  activeProject, attempt, dismissOptimistic, refreshGroup, refreshProviders, rememberModel, retryOptimistic, reviewCount, setDiscussionRepo, setRightTab, setState,
   toast, toggleDocs, useStore,
 } from '../store.ts';
 import type { Discussion, DiscussionView, Effort, Message, Mode, Participant, Run } from '../types.ts';
@@ -20,6 +20,8 @@ export interface ChatActions {
   onSettings: (participantId?: string) => void;
   onBriefing: () => void;
   onProviders: () => void;
+  onNewProject?: () => void;
+  onNewGroup?: () => void;
   onNewDiscussion: () => void;
 }
 
@@ -59,7 +61,7 @@ export function Chat(actions: ChatActions) {
   useEffect(() => { atBottom.current = true; setUnseen(false); setReplyTo(null); setEditing(null); setFinishing(false); requestAnimationFrame(() => toBottom()); },
     [view?.discussion.id, toBottom]);
 
-  if (!groupView) return <EmptyMain />;
+  if (!groupView) return <EmptyMain onNewProject={actions.onNewProject} onNewGroup={actions.onNewGroup} />;
   if (!view) {
     return (
       <main className="chat">
@@ -478,17 +480,27 @@ function Welcome({ people, mode }: { people: Participant[]; mode: Mode }) {
   );
 }
 
-function EmptyMain() {
-  const projects = useStore(s => s.projects);
+function EmptyMain({ onNewProject, onNewGroup }: { onNewProject?: () => void; onNewGroup?: () => void }) {
+  const project = useStore(activeProject);
+  const groups = useStore(s => (s.activeProjectId ? s.groupsByProject[s.activeProjectId] : undefined));
   const loaded = useStore(s => s.loaded);
   return (
     <main className="chat">
       <div className="chat-head minimal">
         <IconButton label="Open sidebar" icon="menu" className="mobile-only" onClick={() => setState({ sidebarOpen: true })} />
       </div>
-      {!loaded ? <EmptyState>Loading…</EmptyState> : projects.length === 0
-        ? <EmptyState icon="plus" title="Welcome to Assembly Line">Create a project with the + in the sidebar, then a group chat with your AI colleagues.</EmptyState>
-        : <EmptyState icon="menu" title="No group open">Pick a group chat in the sidebar, or create one with the + next to a project.</EmptyState>}
+      {!loaded ? <EmptyState>Loading…</EmptyState>
+        : !project
+          ? <EmptyState icon="plus" title="Welcome to Assembly Line">
+              Each project is a separate workspace with its own discussions, documents and knowledge.
+              {onNewProject && <div><Button variant="primary" onClick={onNewProject}>New project</Button></div>}
+            </EmptyState>
+          : groups && groups.length === 0
+            ? <EmptyState icon="plus" title={`${project.name} has no group chats yet`}>
+                A group chat holds the participants you discuss this project with.
+                {onNewGroup && <div><Button variant="primary" onClick={onNewGroup}>New group chat</Button></div>}
+              </EmptyState>
+            : <EmptyState icon="menu" title="No group open">Pick a group chat in the sidebar.</EmptyState>}
     </main>
   );
 }

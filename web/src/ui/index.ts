@@ -7,6 +7,6 @@ export { Icon } from './Icon.tsx';
 // Overlays (docs/DESIGN.md → Overlays)
 export { Popover, Menu, MenuItem, MenuItemRadio, MenuItemCheckbox, MenuSeparator, MenuGroup, Submenu, PopoverSection, RowContent, Check,
   type TriggerProps } from './overlay/Popover.tsx';
-export { Listbox, Select, MultiSelect, ComboboxPopup, listKey, optionText, type ListOption } from './overlay/Listbox.tsx';
+export { Listbox, ListboxView, Select, MultiSelect, ComboboxPopup, listKey, optionText, type ListOption } from './overlay/Listbox.tsx';
 export { confirmAction, ConfirmHost } from './overlay/Confirm.tsx';
 export { TooltipLayer } from './overlay/Tooltip.tsx';

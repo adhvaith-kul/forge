@@ -1,15 +1,16 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Sidebar } from './components/Sidebar.tsx';
 import { Chat } from './components/Chat.tsx';
 import { DocsPane } from './components/DocsPane.tsx';
 import { CreateGroupDialog, CreateProjectDialog, GroupSettingsDialog, NewDiscussionDialog, ProvidersDialog } from './components/Dialogs.tsx';
-import { connectEvents, loadInitial, setState, toast, toggleDocs, useStore } from './store.ts';
+import { ProjectSettingsDialog, QuickSwitcher, useProjectShortcuts } from './components/Projects.tsx';
+import { activeProject, connectEvents, loadInitial, setState, toast, toggleDocs, useStore } from './store.ts';
 import { BriefingDialog } from './components/Knowledge.tsx';
 import { token } from './api.ts';
 import { ConfirmHost, Toast, TooltipLayer } from './ui/index.ts';
 
 type Dialog = { kind: 'project' } | { kind: 'group'; projectId: string } | { kind: 'settings'; participantId?: string } | { kind: 'providers' } | { kind: 'briefing' }
-  | { kind: 'discussion' } | null;
+  | { kind: 'discussion' } | { kind: 'projectSettings' } | { kind: 'quick' } | null;
 
 export function App() {
   const [dialog, setDialog] = useState<Dialog>(null);
@@ -17,6 +18,8 @@ export function App() {
   const connection = useStore(s => s.connection);
   const sidebarOpen = useStore(s => s.sidebarOpen);
   const docsOpen = useStore(s => s.docsOpen);
+  const projectId = useStore(s => s.activeProjectId);
+  const project = useStore(activeProject);
 
   useEffect(() => {
     if (!token) { toast('Missing session token. Open the app from the URL printed by the server.'); return; }
@@ -24,25 +27,34 @@ export function App() {
     loadInitial().catch(e => toast((e as Error).message));
   }, []);
 
+  const openQuick = useCallback(() => setDialog({ kind: 'quick' }), []);
+  useProjectShortcuts(openQuick, dialog !== null);
+
   const close = () => setDialog(null);
   return (
     <div className={`app${docsOpen ? ' with-docs' : ''}`}>
-      <Sidebar onNewProject={() => setDialog({ kind: 'project' })} onNewGroup={projectId => setDialog({ kind: 'group', projectId })}
-        onProviders={() => setDialog({ kind: 'providers' })} onNewDiscussion={() => setDialog({ kind: 'discussion' })} />
+      <Sidebar onNewProject={() => setDialog({ kind: 'project' })} onNewGroup={pid => setDialog({ kind: 'group', projectId: pid })}
+        onProviders={() => setDialog({ kind: 'providers' })} onNewDiscussion={() => setDialog({ kind: 'discussion' })}
+        onProjectSettings={() => setDialog({ kind: 'projectSettings' })} onQuickSwitch={openQuick} />
       {sidebarOpen && <div className="scrim" onClick={() => setState({ sidebarOpen: false })} aria-hidden="true" />}
-      <Chat onSettings={participantId => setDialog({ kind: 'settings', participantId })} onBriefing={() => setDialog({ kind: 'briefing' })}
-        onProviders={() => setDialog({ kind: 'providers' })} onNewDiscussion={() => setDialog({ kind: 'discussion' })} />
+      {/* Keyed by project: local UI state (open forms, filters, expanded rows) never carries over to another project. */}
+      <Chat key={`chat-${projectId ?? 'none'}`} onSettings={participantId => setDialog({ kind: 'settings', participantId })}
+        onBriefing={() => setDialog({ kind: 'briefing' })} onProviders={() => setDialog({ kind: 'providers' })}
+        onNewDiscussion={() => setDialog({ kind: 'discussion' })} onNewProject={() => setDialog({ kind: 'project' })}
+        onNewGroup={() => projectId && setDialog({ kind: 'group', projectId })} />
       {docsOpen && <div className="pane-scrim" onClick={toggleDocs} aria-hidden="true" />}
-      <DocsPane />
+      <DocsPane key={`pane-${projectId ?? 'none'}`} />
       {connection === 'down' && <div className="conn-banner" role="status">Reconnecting to the local server…</div>}
       {toastMsg && <Toast kind={toastMsg.kind} text={toastMsg.text} />}
       {/* E4: a new project goes straight on to creating its first group. */}
-      {dialog?.kind === 'project' && <CreateProjectDialog onClose={close} onCreated={projectId => setDialog({ kind: 'group', projectId })} />}
+      {dialog?.kind === 'project' && <CreateProjectDialog onClose={close} onCreated={pid => setDialog({ kind: 'group', projectId: pid })} />}
       {dialog?.kind === 'discussion' && <NewDiscussionDialog onClose={close} />}
       {dialog?.kind === 'group' && <CreateGroupDialog projectId={dialog.projectId} onClose={close} />}
       {dialog?.kind === 'settings' && <GroupSettingsDialog onClose={close} participantId={dialog.participantId} />}
       {dialog?.kind === 'providers' && <ProvidersDialog onClose={close} />}
       {dialog?.kind === 'briefing' && <BriefingDialog onClose={close} />}
+      {dialog?.kind === 'projectSettings' && project && <ProjectSettingsDialog project={project} onClose={close} />}
+      {dialog?.kind === 'quick' && <QuickSwitcher onClose={close} />}
       <ConfirmHost />
       <TooltipLayer />
     </div>

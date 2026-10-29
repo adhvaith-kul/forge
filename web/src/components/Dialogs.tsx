@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api, type NewParticipant } from '../api.ts';
-import { attempt, getState, lastModelFor, loadGroups, newDiscussion, refreshGroup, refreshProviders, rememberModel, selectGroup, setState, toast, useStore } from '../store.ts';
+import { attempt, createProject, getState, lastModelFor, loadGroups, newDiscussion, refreshGroup, refreshProviders, rememberModel, selectGroup, setState, toast, useStore } from '../store.ts';
 import type { Effort, Mode, ModelCatalog, Participant } from '../types.ts';
 import { EFFORT_LABEL, MODE_DESC, MODE_LABEL, PALETTE, ROLE_PRESETS, defaultDiscussionName, providerLabel } from '../lib.ts';
 import { Avatar, Button, Checkbox, Dialog, Field, Select, Status, Stepper, Tabs, type ListOption } from '../ui/index.ts';
@@ -88,10 +88,10 @@ export function CreateProjectDialog({ onClose, onCreated }: { onClose: () => voi
   const submit = async () => {
     if (!name.trim()) return;
     setBusy(true);
-    const p = await attempt(() => api.createProject({ name: name.trim(), description }));
+    // The new project becomes the active one at once.
+    const p = await attempt(() => createProject({ name: name.trim(), description }));
     setBusy(false);
     if (!p) return;
-    setState(s => ({ projects: [...s.projects, p], expanded: { ...s.expanded, [p.id]: true }, groupsByProject: { ...s.groupsByProject, [p.id]: [] } }));
     if (onCreated) onCreated(p.id); else onClose();
   };
   return (
@@ -135,8 +135,9 @@ const TEMPLATES: { id: TemplateId; title: string; desc: string; participants: { 
 
 export function CreateGroupDialog({ projectId, onClose }: { projectId: string; onClose: () => void }) {
   const providers = useStore(s => s.providers);
-  const projects = useStore(s => s.projects);
-  const [project, setProject] = useState(projectId);
+  // Groups are always created in the active project (the one this dialog was opened from).
+  const project = projectId;
+  const projectName = useStore(s => s.projects.find(p => p.id === projectId)?.name);
   const [template, setTemplate] = useState<TemplateId>('product');
   const [name, setName] = useState('');
   const [topic, setTopic] = useState('');
@@ -168,7 +169,6 @@ export function CreateGroupDialog({ projectId, onClose }: { projectId: string; o
     if (!view) return;
     for (const d of drafts) rememberModel(d.provider, d.model, d.effort);
     await loadGroups(project);
-    setState(s => ({ expanded: { ...s.expanded, [project]: true } }));
     await selectGroup(view.group.id);
     onClose();
   };
@@ -188,14 +188,9 @@ export function CreateGroupDialog({ projectId, onClose }: { projectId: string; o
           </button>
         ))}
       </div>
-      <div className={projects.length > 1 ? 'grid-2' : ''}>
-        <Field label="Group name"><input value={name} onChange={e => setName(e.target.value)} placeholder="Architecture" maxLength={200} /></Field>
-        {projects.length > 1 && (
-          <Field label="Project">
-            <Select label="Project" value={project} onChange={setProject} options={projects.map(p => ({ value: p.id, label: p.name }))} />
-          </Field>
-        )}
-      </div>
+      <Field label="Group name" hint={projectName ? `In ${projectName}` : undefined}>
+        <input value={name} onChange={e => setName(e.target.value)} placeholder="Architecture" maxLength={200} />
+      </Field>
       <Field label="First discussion topic (optional)" hint="Left empty, the discussion is named with the date and time.">
         <input value={topic} onChange={e => setTopic(e.target.value)} placeholder={defaultDiscussionName()} />
       </Field>

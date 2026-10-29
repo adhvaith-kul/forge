@@ -1,16 +1,17 @@
 import { useEffect, useState } from 'react';
-import { getState, loadGroups, openMessage, selectDiscussion, selectGroup, setState, useStore, attempt } from '../store.ts';
+import { openMessage, selectDiscussion, selectGroup, useStore, attempt } from '../store.ts';
+import { ProjectSwitcher } from './Projects.tsx';
 import { api } from '../api.ts';
 import type { SearchResult } from '../types.ts';
 import { Button, Icon, IconButton, Status } from '../ui/index.ts';
 import { relativeDay } from '../lib.ts';
 
-export function Sidebar({ onNewProject, onNewGroup, onProviders, onNewDiscussion }: {
+export function Sidebar({ onNewProject, onNewGroup, onProviders, onNewDiscussion, onProjectSettings, onQuickSwitch }: {
   onNewProject: () => void; onNewGroup: (projectId: string) => void; onProviders: () => void; onNewDiscussion: () => void;
+  onProjectSettings: () => void; onQuickSwitch: () => void;
 }) {
-  const projects = useStore(s => s.projects);
-  const groupsByProject = useStore(s => s.groupsByProject);
-  const expanded = useStore(s => s.expanded);
+  const projectId = useStore(s => s.activeProjectId);
+  const groups = useStore(s => (s.activeProjectId ? s.groupsByProject[s.activeProjectId] : undefined));
   const selectedGroupId = useStore(s => s.selectedGroupId);
   const selectedDiscussionId = useStore(s => s.selectedDiscussionId);
   const groupView = useStore(s => s.groupView);
@@ -18,11 +19,6 @@ export function Sidebar({ onNewProject, onNewGroup, onProviders, onNewDiscussion
   const open = useStore(s => s.sidebarOpen);
   const [showEnded, setShowEnded] = useState(false);
 
-  const toggle = (id: string) => {
-    const next = !getState().expanded[id];
-    setState(s => ({ expanded: { ...s.expanded, [id]: next } }));
-    if (next && !getState().groupsByProject[id]) void attempt(() => loadGroups(id));
-  };
   // A4 (explicit rule): the footer shows only while a provider used by the open group (or any provider, with no group
   // open) reports not ready. Providers stays reachable from the ⋯ menu.
   const used = groupView ? new Set(groupView.participants.filter(p => p.active).map(p => p.provider)) : null;
@@ -32,64 +28,55 @@ export function Sidebar({ onNewProject, onNewGroup, onProviders, onNewDiscussion
   const endedCount = discussions.filter(d => d.status === 'ended').length;
 
   return (
-    <nav className={`sidebar${open ? ' open' : ''}`} aria-label="Projects and groups">
+    <nav className={`sidebar${open ? ' open' : ''}`} aria-label="Project">
       <div className="sidebar-head">
-        <span className="brand"><span className="brand-mark" aria-hidden="true" />Assembly Line</span>
-        <IconButton label="New project" icon="plus" onClick={onNewProject} />
+        <ProjectSwitcher onNewProject={onNewProject} onSettings={onProjectSettings} onQuickSwitch={onQuickSwitch} />
+        {projectId && <IconButton label="New group chat" icon="plus" onClick={() => onNewGroup(projectId)} />}
       </div>
-      <HistorySearch />
+      {/* Keyed by project so a query or its results never carry over to another project. */}
+      {projectId && <HistorySearch key={projectId} projectId={projectId} />}
       <div className="sidebar-scroll">
-        {projects.length === 0 && <p className="sidebar-empty">No projects yet.</p>}
-        {projects.map(p => (
-          <section key={p.id} className="proj">
-            <div className="proj-row">
-              <button type="button" className={`proj-toggle${expanded[p.id] ? ' expanded' : ''}`} onClick={() => toggle(p.id)}
-                aria-expanded={!!expanded[p.id]}>
-                <Icon name="chevron" size={14} />
-                <span className="proj-name">{p.name}</span>
-              </button>
-              <IconButton label={`New group in ${p.name}`} tip="New group chat" icon="plus" size="sm" className="on-hover" onClick={() => onNewGroup(p.id)} />
-            </div>
-            {expanded[p.id] && (
-              <ul className="group-list">
-                {(groupsByProject[p.id] ?? []).length === 0 && (
-                  <li><Button variant="link" size="sm" onClick={() => onNewGroup(p.id)}>Create a group chat</Button></li>
-                )}
-                {(groupsByProject[p.id] ?? []).map(g => (
-                  <li key={g.id}>
-                    <button type="button" className={`group-item${g.id === selectedGroupId ? ' active' : ''}`}
-                      onClick={() => void attempt(() => selectGroup(g.id))}>
-                      <span className="group-hash">#</span>
-                      <span className="group-name">{g.name}</span>
-                    </button>
-                    {g.id === selectedGroupId && groupView && (
-                      <ul className="disc-list" aria-label="Discussions">
-                        {visible.map(d => (
-                          <li key={d.id}>
-                            <button type="button" className={`disc-item${d.id === selectedDiscussionId ? ' active' : ''}`}
-                              onClick={() => void attempt(() => selectDiscussion(d.id))}>
-                              <span className={`disc-dot ${d.status}`} data-tip={d.status === 'ended' ? 'Ended' : d.status === 'wrapping' ? 'Wrapping up' : 'Open'} aria-hidden="true" />
-                              <span className="disc-topic">{d.topic || 'Untitled discussion'}</span>
-                              <span className="disc-date">{relativeDay(d.createdAt)}</span>
-                            </button>
-                          </li>
-                        ))}
-                        <li className="disc-actions">
-                          <Button variant="link" size="sm" onClick={onNewDiscussion}>New discussion</Button>
-                          {endedCount > 0 && (
-                            <Button variant="link" size="sm" className="is-muted" onClick={() => setShowEnded(v => !v)}>
-                              {showEnded ? 'Hide ended' : `Show ended (${endedCount})`}
-                            </Button>
-                          )}
-                        </li>
-                      </ul>
-                    )}
-                  </li>
-                ))}
-              </ul>
+        {!projectId && <p className="sidebar-empty">No projects yet.</p>}
+        {projectId && (
+          <ul className="group-list" aria-label="Group chats">
+            {groups && groups.length === 0 && (
+              <li><Button variant="link" size="sm" onClick={() => onNewGroup(projectId)}>Create a group chat</Button></li>
             )}
-          </section>
-        ))}
+            {(groups ?? []).map(g => (
+              <li key={g.id}>
+                <button type="button" className={`group-item${g.id === selectedGroupId ? ' active' : ''}`}
+                  aria-current={g.id === selectedGroupId ? 'true' : undefined}
+                  onClick={() => void attempt(() => selectGroup(g.id))}>
+                  <span className="group-hash">#</span>
+                  <span className="group-name">{g.name}</span>
+                </button>
+                {g.id === selectedGroupId && groupView && (
+                  <ul className="disc-list" aria-label="Discussions">
+                    {visible.map(d => (
+                      <li key={d.id}>
+                        <button type="button" className={`disc-item${d.id === selectedDiscussionId ? ' active' : ''}`}
+                          aria-current={d.id === selectedDiscussionId ? 'true' : undefined}
+                          onClick={() => void attempt(() => selectDiscussion(d.id))}>
+                          <span className={`disc-dot ${d.status}`} data-tip={d.status === 'ended' ? 'Ended' : d.status === 'wrapping' ? 'Wrapping up' : 'Open'} aria-hidden="true" />
+                          <span className="disc-topic">{d.topic || 'Untitled discussion'}</span>
+                          <span className="disc-date">{relativeDay(d.createdAt)}</span>
+                        </button>
+                      </li>
+                    ))}
+                    <li className="disc-actions">
+                      <Button variant="link" size="sm" onClick={onNewDiscussion}>New discussion</Button>
+                      {endedCount > 0 && (
+                        <Button variant="link" size="sm" className="is-muted" onClick={() => setShowEnded(v => !v)}>
+                          {showEnded ? 'Hide ended' : `Show ended (${endedCount})`}
+                        </Button>
+                      )}
+                    </li>
+                  </ul>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
       </div>
       {notReady > 0 && (
         <div className="sidebar-foot">
@@ -105,9 +92,8 @@ export function Sidebar({ onNewProject, onNewGroup, onProviders, onNewDiscussion
 }
 
 /** Full-text search over every discussion in the current project. */
-function HistorySearch() {
-  const projectId = useStore(s => s.paneProjectId ?? s.projects[0]?.id ?? null);
-  const projectName = useStore(s => s.projects.find(p => p.id === (s.paneProjectId ?? s.projects[0]?.id))?.name);
+function HistorySearch({ projectId }: { projectId: string }) {
+  const projectName = useStore(s => s.projects.find(p => p.id === projectId)?.name);
   const [q, setQ] = useState('');
   const [results, setResults] = useState<SearchResult[] | null>(null);
   const [busy, setBusy] = useState(false);
@@ -123,7 +109,6 @@ function HistorySearch() {
     }, 250);
     return () => { live = false; clearTimeout(t); };
   }, [q, projectId]);
-  if (!projectId) return null;
   return (
     <div className="search">
       <div className="search-box">
