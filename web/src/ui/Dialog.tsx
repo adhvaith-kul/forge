@@ -1,9 +1,10 @@
-// Dialog (centred) and Sheet (right edge). Focus moves in on open, stays trapped, Escape closes, focus returns on close.
+// Dialog (centred) and Sheet (right edge). Focus moves in on open (an element marked `data-autofocus`, else the first
+// control in the body, else the dialog itself), stays trapped, Escape closes the topmost layer only, and focus returns
+// to where it was on close.
 import { useEffect, useRef, type ReactNode } from 'react';
 import { cx } from './Button.tsx';
 import { IconButton } from './Button.tsx';
-
-const FOCUSABLE = 'button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
+import { FOCUSABLE, LayerContext, isTopLayer, pushLayer, useLayerOwnership } from './overlay/layers.ts';
 
 export interface DialogProps {
   title: ReactNode;
@@ -12,44 +13,51 @@ export interface DialogProps {
   onClose: () => void;
   children: ReactNode;
   footer?: ReactNode;
-  size?: 'md' | 'lg';
+  size?: 'sm' | 'md' | 'lg';
   /** 'sheet' slides in from the right edge (long review content); 'dialog' is centred. */
   variant?: 'dialog' | 'sheet';
+  role?: 'dialog' | 'alertdialog';
 }
 
-export function Dialog({ title, label, onClose, children, footer, size = 'md', variant = 'dialog' }: DialogProps) {
+export function Dialog({ title, label, onClose, children, footer, size = 'md', variant = 'dialog', role = 'dialog' }: DialogProps) {
   const ref = useRef<HTMLDivElement>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+  const layer = useRef(Symbol('dialog')).current;
+  const { owner } = useLayerOwnership(ref, true);
   useEffect(() => {
+    const pop = pushLayer(layer);
     const prev = document.activeElement as HTMLElement | null;
     const box = ref.current!;
-    // First control in the body; otherwise the dialog itself (so the close button isn't focused by default).
-    const first = box.querySelector('.dialog-body')?.querySelector<HTMLElement>(FOCUSABLE) ?? box;
-    first.focus();
+    const first = box.querySelector<HTMLElement>('[data-autofocus]')
+      ?? box.querySelector('.dialog-body')?.querySelector<HTMLElement>(FOCUSABLE) ?? box;
+    first.focus({ preventScroll: true });
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') { e.stopPropagation(); onCloseRef.current(); return; }
+      if (!isTopLayer(layer)) return;
+      if (e.key === 'Escape') { e.stopImmediatePropagation(); onCloseRef.current(); return; }
       if (e.key !== 'Tab') return;
       const items = [...box.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(el => el.offsetParent !== null);
       if (!items.length) return;
       const firstEl = items[0], lastEl = items[items.length - 1];
-      if (e.shiftKey && document.activeElement === firstEl) { e.preventDefault(); lastEl.focus(); }
+      if (e.shiftKey && (document.activeElement === firstEl || document.activeElement === box)) { e.preventDefault(); lastEl.focus(); }
       else if (!e.shiftKey && document.activeElement === lastEl) { e.preventDefault(); firstEl.focus(); }
     };
-    window.addEventListener('keydown', onKey);
-    return () => { window.removeEventListener('keydown', onKey); prev?.focus(); };
-  }, []);
+    document.addEventListener('keydown', onKey);
+    return () => { pop(); document.removeEventListener('keydown', onKey); if (prev?.isConnected) prev.focus({ preventScroll: true }); };
+  }, [layer]);
   return (
-    <div className={cx('dialog-backdrop', variant === 'sheet' && 'is-sheet')} onMouseDown={e => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className={cx('dialog', `dialog-${size}`, variant === 'sheet' && 'sheet')} role="dialog" aria-modal="true"
-        aria-label={label ?? (typeof title === 'string' ? title : undefined)} ref={ref} tabIndex={-1}>
-        <header className="dialog-head">
-          <h2 className="dialog-title">{title}</h2>
-          <IconButton label="Close" icon="close" className="dialog-close" onClick={onClose} />
-        </header>
-        <div className="dialog-body">{children}</div>
-        {footer && <footer className="dialog-foot">{footer}</footer>}
+    <LayerContext.Provider value={owner}>
+      <div className={cx('dialog-backdrop', variant === 'sheet' && 'is-sheet')} onMouseDown={e => { if (e.target === e.currentTarget) onClose(); }}>
+        <div className={cx('dialog', `dialog-${size}`, variant === 'sheet' && 'sheet')} role={role} aria-modal="true"
+          aria-label={label ?? (typeof title === 'string' ? title : undefined)} ref={ref} tabIndex={-1}>
+          <header className="dialog-head">
+            <h2 className="dialog-title">{title}</h2>
+            <IconButton label="Close" icon="close" className="dialog-close" onClick={onClose} />
+          </header>
+          <div className="dialog-body">{children}</div>
+          {footer && <footer className="dialog-foot">{footer}</footer>}
+        </div>
       </div>
-    </div>
+    </LayerContext.Provider>
   );
 }

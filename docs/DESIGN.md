@@ -116,7 +116,7 @@ Every screen uses only these components and tokens. A one-off style needs a comm
 
 ### Specific screens
 - **Participant popover** (the avatars in the header):
-  - **Layout:** a header with avatar, name, role and provider. Then Model (a Select showing display name with the ID as secondary text) and Reasoning effort (a Select whose options come from the model's list, untested ones marked). Then an "Applies to" choice of **This discussion** or **All discussions in this group**, placed right above the actions. Then Cancel and Save.
+  - **Layout:** a header with avatar, name, role and provider. Then Model (a Select showing display name with the ID as secondary text) and Reasoning effort (a Select whose options come from the model's list, untested ones marked). Then "Applies to" as a vertical radio group (the two labels do not fit side by side at 320px): **This discussion** or **All discussions in this group**, placed right above the actions. Then Cancel and Save.
   - **Override indicator:** when this discussion overrides the group default, a line says "This discussion uses its own settings" with a "Reset" link.
   - **Role:** "Edit role…" opens the group settings dialog at that participant. The popover holds no role text box.
   - **Placement:** anchored to the avatar clicked, `bottom-end`, 320px wide.

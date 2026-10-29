@@ -1,7 +1,12 @@
 // The component set (docs/DESIGN.md). Screens use only these, plus layout classes from styles/app.css.
 export { Button, IconButton, cx } from './Button.tsx';
-export { Field, Checkbox, Switch } from './Field.tsx';
-export { Popover, Menu, MenuItem, MenuSeparator, MenuSection } from './Popover.tsx';
+export { Field, Checkbox, Switch, RadioGroup, Stepper, Segmented } from './Field.tsx';
 export { Dialog } from './Dialog.tsx';
 export { Tabs, Status, Avatar, Banner, Toast, EmptyState, type StatusKind } from './Display.tsx';
 export { Icon } from './Icon.tsx';
+// Overlays (docs/DESIGN.md → Overlays)
+export { Popover, Menu, MenuItem, MenuItemRadio, MenuItemCheckbox, MenuSeparator, MenuGroup, Submenu, PopoverSection, RowContent, Check,
+  type TriggerProps } from './overlay/Popover.tsx';
+export { Listbox, Select, MultiSelect, ComboboxPopup, listKey, optionText, type ListOption } from './overlay/Listbox.tsx';
+export { confirmAction, ConfirmHost } from './overlay/Confirm.tsx';
+export { TooltipLayer } from './overlay/Tooltip.tsx';

@@ -48,7 +48,7 @@ export function Sidebar({ onNewProject, onNewGroup, onProviders, onNewDiscussion
                 <Icon name="chevron" size={14} />
                 <span className="proj-name">{p.name}</span>
               </button>
-              <IconButton label={`New group in ${p.name}`} title="New group chat" icon="plus" size="sm" className="on-hover" onClick={() => onNewGroup(p.id)} />
+              <IconButton label={`New group in ${p.name}`} tip="New group chat" icon="plus" size="sm" className="on-hover" onClick={() => onNewGroup(p.id)} />
             </div>
             {expanded[p.id] && (
               <ul className="group-list">
@@ -68,7 +68,7 @@ export function Sidebar({ onNewProject, onNewGroup, onProviders, onNewDiscussion
                           <li key={d.id}>
                             <button type="button" className={`disc-item${d.id === selectedDiscussionId ? ' active' : ''}`}
                               onClick={() => void attempt(() => selectDiscussion(d.id))}>
-                              <span className={`disc-dot ${d.status}`} title={d.status === 'ended' ? 'Ended' : d.status === 'wrapping' ? 'Wrapping up' : 'Open'} aria-hidden="true" />
+                              <span className={`disc-dot ${d.status}`} data-tip={d.status === 'ended' ? 'Ended' : d.status === 'wrapping' ? 'Wrapping up' : 'Open'} aria-hidden="true" />
                               <span className="disc-topic">{d.topic || 'Untitled discussion'}</span>
                               <span className="disc-date">{relativeDay(d.createdAt)}</span>
                             </button>

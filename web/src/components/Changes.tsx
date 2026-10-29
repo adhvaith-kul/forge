@@ -54,7 +54,7 @@ function HunkBlock({ hunk, onUndo, busy }: { hunk: Hunk; onUndo?: (h: Hunk) => v
         <span className="spacer" />
         {onUndo && (
           <Button variant="link" size="sm" disabled={busy} onClick={() => onUndo(hunk)}
-            title={hunk.kind === 'added' ? 'Remove this addition' : hunk.kind === 'removed' ? 'Put the removed text back' : 'Restore the approved text'}>
+            data-tip={hunk.kind === 'added' ? 'Remove this addition' : hunk.kind === 'removed' ? 'Put the removed text back' : 'Restore the approved text'}>
             {busy ? 'Undoing…' : 'Undo this change'}
           </Button>
         )}

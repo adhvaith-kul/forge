@@ -59,12 +59,12 @@ export const MessageItem = memo(function MessageItem({ m, people, byId, onReply,
           {!owner && <span className="msg-name" style={p ? ({ '--pc': p.color } as React.CSSProperties) : undefined}>{name}</span>}
           {!owner && p?.roleTitle && <span className="msg-role">{p.roleTitle}</span>}
           {showTo && <span className="msg-to">→ {toNames.join(', ')}</span>}
-          {!owner && <span className="msg-time" title={new Date(m.createdAt).toLocaleString()}>{timeLabel(m.createdAt)}</span>}
+          {!owner && <span className="msg-time" data-tip={new Date(m.createdAt).toLocaleString()}>{timeLabel(m.createdAt)}</span>}
           {/* Details on hover / keyboard focus only. */}
           <span className="msg-hover">
-            {owner && <span className="msg-time" title={new Date(m.createdAt).toLocaleString()}>{timeLabel(m.createdAt)}</span>}
-            {!owner && model && <span className="msg-meta" title="Model that produced this reply">{model}</span>}
-            {!owner && model && m.meta.effort && <span className="msg-meta" title="Reasoning effort">{m.meta.effort} effort</span>}
+            {owner && <span className="msg-time" data-tip={new Date(m.createdAt).toLocaleString()}>{timeLabel(m.createdAt)}</span>}
+            {!owner && model && <span className="msg-meta" data-tip="Model that produced this reply">{model}</span>}
+            {!owner && model && m.meta.effort && <span className="msg-meta" data-tip="Reasoning effort">{m.meta.effort} effort</span>}
             <span className="msg-meta msg-seq">#{m.seq}</span>
             {auto && cause && (
               <button type="button" className="provenance" onClick={() => scrollToMessage(cause.id)}>
@@ -97,7 +97,7 @@ export const MessageItem = memo(function MessageItem({ m, people, byId, onReply,
           <div className="doc-edits">
             {edits.map(e => (
               <button key={e.versionId} type="button" className="doc-chip" onClick={() => void openDocVersion(e.artifactId, e.versionId)}
-                title="Show what changed in this version">
+                data-tip="Show what changed in this version">
                 <Icon name="doc" size={14} /><span>{e.created ? 'Created' : 'Edited'} <strong>{e.title}</strong></span>
                 <span className="doc-chip-version">version {e.number}</span>
               </button>
@@ -172,7 +172,7 @@ export function LiveRun({ run, text, p }: { run: Run; text: string | undefined; 
       <Avatar name={name} color={p?.color} />
       <div className="msg-main">
         <header className="msg-head">
-          <span className="msg-name" style={p ? ({ '--pc': p.color } as React.CSSProperties) : undefined} title={`${run.modelRequested}${run.effort ? `, ${run.effort} effort` : ''}`}>{name}</span>
+          <span className="msg-name" style={p ? ({ '--pc': p.color } as React.CSSProperties) : undefined} data-tip={`${run.modelRequested}${run.effort ? `, ${run.effort} effort` : ''}`}>{name}</span>
           {p?.roleTitle && <span className="msg-role">{p.roleTitle}</span>}
           {run.automatic && <span className="msg-meta">Automatic</span>}
           {run.kind === 'synthesis' && <span className="msg-meta">Writing the wrap-up</span>}

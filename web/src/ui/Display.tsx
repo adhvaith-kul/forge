@@ -34,9 +34,9 @@ export function Tabs<T extends string>({ items, value, onChange, label, classNam
 export type StatusKind = 'draft' | 'approved' | 'review' | 'error' | 'neutral' | 'progress';
 
 /** A short status word in its status colour, optionally with a dot. Status colour is used for status only. */
-export function Status({ kind, children, dot, title }: { kind: StatusKind; children: ReactNode; dot?: boolean; title?: string }) {
+export function Status({ kind, children, dot, tip }: { kind: StatusKind; children: ReactNode; dot?: boolean; tip?: string }) {
   return (
-    <span className={cx('status', `status-${kind}`)} title={title}>
+    <span className={cx('status', `status-${kind}`)} data-tip={tip}>
       {kind === 'progress' ? <span className="spinner" aria-hidden="true" /> : dot && <span className="status-dot" aria-hidden="true" />}
       {children}
     </span>

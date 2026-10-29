@@ -5,7 +5,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api.ts';
 import { attempt, loadReview, markWrapAccepted, refreshGroup, scheduleRefetch, toast, useStore } from '../store.ts';
 import type { KbItem, ReviewDocument } from '../types.ts';
-import { Banner, Button, Checkbox, Dialog, cx } from '../ui/index.ts';
+import { Banner, Button, Checkbox, Dialog, confirmAction, cx } from '../ui/index.ts';
 import { Markdown } from './Markdown.tsx';
 import { ChangesView } from './Changes.tsx';
 import { KIND_SINGULAR } from './Knowledge.tsx';
@@ -83,7 +83,8 @@ export function FinishSheet({ onClose }: { onClose: () => void }) {
     onClose();
   };
   const endWithoutReview = async () => {
-    if (!confirm('End this discussion without approving anything? Proposed items stay in the Review tab.')) return;
+    if (!(await confirmAction({ title: 'End without approving anything?', confirmLabel: 'End discussion', danger: true,
+      body: 'The transcript stays and nothing is approved. Proposed items stay in the Review tab.' }))) return;
     const ok = await attempt(() => api.end(d.id));
     if (ok) { await refreshGroup(); onClose(); }
   };

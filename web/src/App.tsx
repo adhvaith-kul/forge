@@ -6,9 +6,9 @@ import { CreateGroupDialog, CreateProjectDialog, GroupSettingsDialog, NewDiscuss
 import { connectEvents, loadInitial, setState, toast, toggleDocs, useStore } from './store.ts';
 import { BriefingDialog } from './components/Knowledge.tsx';
 import { token } from './api.ts';
-import { Toast } from './ui/index.ts';
+import { ConfirmHost, Toast, TooltipLayer } from './ui/index.ts';
 
-type Dialog = { kind: 'project' } | { kind: 'group'; projectId: string } | { kind: 'settings' } | { kind: 'providers' } | { kind: 'briefing' }
+type Dialog = { kind: 'project' } | { kind: 'group'; projectId: string } | { kind: 'settings'; participantId?: string } | { kind: 'providers' } | { kind: 'briefing' }
   | { kind: 'discussion' } | null;
 
 export function App() {
@@ -30,7 +30,7 @@ export function App() {
       <Sidebar onNewProject={() => setDialog({ kind: 'project' })} onNewGroup={projectId => setDialog({ kind: 'group', projectId })}
         onProviders={() => setDialog({ kind: 'providers' })} onNewDiscussion={() => setDialog({ kind: 'discussion' })} />
       {sidebarOpen && <div className="scrim" onClick={() => setState({ sidebarOpen: false })} aria-hidden="true" />}
-      <Chat onSettings={() => setDialog({ kind: 'settings' })} onBriefing={() => setDialog({ kind: 'briefing' })}
+      <Chat onSettings={participantId => setDialog({ kind: 'settings', participantId })} onBriefing={() => setDialog({ kind: 'briefing' })}
         onProviders={() => setDialog({ kind: 'providers' })} onNewDiscussion={() => setDialog({ kind: 'discussion' })} />
       {docsOpen && <div className="pane-scrim" onClick={toggleDocs} aria-hidden="true" />}
       <DocsPane />
@@ -40,9 +40,11 @@ export function App() {
       {dialog?.kind === 'project' && <CreateProjectDialog onClose={close} onCreated={projectId => setDialog({ kind: 'group', projectId })} />}
       {dialog?.kind === 'discussion' && <NewDiscussionDialog onClose={close} />}
       {dialog?.kind === 'group' && <CreateGroupDialog projectId={dialog.projectId} onClose={close} />}
-      {dialog?.kind === 'settings' && <GroupSettingsDialog onClose={close} />}
+      {dialog?.kind === 'settings' && <GroupSettingsDialog onClose={close} participantId={dialog.participantId} />}
       {dialog?.kind === 'providers' && <ProvidersDialog onClose={close} />}
       {dialog?.kind === 'briefing' && <BriefingDialog onClose={close} />}
+      <ConfirmHost />
+      <TooltipLayer />
     </div>
   );
 }
