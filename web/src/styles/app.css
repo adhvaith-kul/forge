@@ -982,3 +982,7 @@ button.pbadge:hover .avatar { outline: 1px solid var(--ink-2); outline-offset: 1
   .dialog-head, .dialog-body, .dialog-foot { padding-left: 1ch; padding-right: 1ch; }
   .usage-inner { padding: var(--s-4) 2ch; }
 }
+
+/* Question text in the Needs you strip renders its inline formatting on one line. */
+.needs-quote :is(p, div) { display: inline; margin: 0; }
+.needs-quote * { font: inherit; font-style: revert; font-weight: revert; }

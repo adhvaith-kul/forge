@@ -162,7 +162,7 @@ function NeedsYou({ nodes, tickets, cto, onQuestions, onTicket }: {
   const items: { key: string; tone: 'review' | 'error' | 'approved'; text: ReactNode; action: ReactNode }[] = [];
   const open = cto.questions.filter(q => q.status === 'open');
   if (open.length) {
-    items.push({ key: 'q', tone: 'review', text: <>The CTO asked {open.length === 1 ? 'a question' : `${open.length} questions`}: <span className="needs-quote">{open[0].text}</span></>,
+    items.push({ key: 'q', tone: 'review', text: <>The CTO asked {open.length === 1 ? 'a question' : `${open.length} questions`}: <span className="needs-quote"><Markdown text={open[0].text} /></span></>,
       action: <Button size="sm" variant="link" onClick={onQuestions}>Answer</Button> });
   }
   for (const n of nodes.filter(x => x.state === 'waiting_input')) {
