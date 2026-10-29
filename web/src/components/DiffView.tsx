@@ -34,7 +34,7 @@ export function DiffView({ before, after, context = 3 }: { before: string; after
   const all = useMemo(() => rows(before, after), [before, after]);
   const [expanded, setExpanded] = useState<Set<number>>(new Set());
   const changed = all.some(r => r.kind !== 'same');
-  if (!changed) return <p className="muted small">No changes.</p>;
+  if (!changed) return <p className="hint">No changes.</p>;
 
   // Mark rows near changes as visible; group the rest into collapsible gaps.
   const near = new Array(all.length).fill(false);

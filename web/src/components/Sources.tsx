@@ -4,7 +4,7 @@ import { api, download, uploadSource, UPLOAD_EXTENSIONS } from '../api.ts';
 import { attempt, loadRepos, loadSources, toast, useStore } from '../store.ts';
 import type { Repo, Source, SourceChunk, SourceHit, SourceOutline } from '../types.ts';
 import { timeLabel } from '../lib.ts';
-import { Icon } from './ui.tsx';
+import { Button, Icon, IconButton, Status } from '../ui/index.ts';
 import { Markdown } from './Markdown.tsx';
 
 const fmtSize = (n: number) => n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${(n / 1024).toFixed(0)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`;
@@ -38,9 +38,9 @@ export function SourcesTab() {
       {!q.trim() && <>
         {sources.length === 0 ? <Uploader u={uploader} /> : <CompactUploader u={uploader} />}
         <section className="kb-section">
-          <h3>Sources {sources.length > 0 && <span className="muted">({sources.length})</span>}</h3>
-          {sources.length === 0 && <p className="muted small">No sources yet. Uploaded files are stored and indexed on this Mac; participants retrieve only the passages they need.</p>}
-          {uploader.busy.length > 0 && <p className="small">Uploading {uploader.busy.join(', ')}…</p>}
+          <h3>Sources {sources.length > 0 && <span className="hint num">{sources.length}</span>}</h3>
+          {sources.length === 0 && <p className="hint">No sources yet. Uploaded files are stored and indexed on this Mac; participants retrieve only the passages they need.</p>}
+          {uploader.busy.length > 0 && <p className="hint">Uploading {uploader.busy.join(', ')}…</p>}
           <ul className="source-list">
             {sources.map(s => <SourceRow key={s.id} s={s} onOpen={() => setOpenId(s.id)} />)}
           </ul>
@@ -71,15 +71,15 @@ function SourceSearch({ q, setQ, onOpen }: { q: string; setQ: (v: string) => voi
         <Icon name="search" size={14} />
         <input value={q} onChange={e => setQ(e.target.value)} placeholder="Search sources…" aria-label="Search sources"
           onKeyDown={e => { if (e.key === 'Escape') setQ(''); }} />
-        {q && <button type="button" className="icon-btn subtle" onClick={() => setQ('')} aria-label="Clear search"><Icon name="close" size={12} /></button>}
+        {q && <IconButton label="Clear search" icon="close" size="sm" onClick={() => setQ('')} />}
       </div>
       {hits && (
         <ul className="source-hits" aria-label="Source search results">
-          {hits.length === 0 && <li className="muted small">No matches in ready sources.</li>}
+          {hits.length === 0 && <li className="hint">No matches in ready sources.</li>}
           {hits.map(h => (
             <li key={h.chunk.id}>
               <button type="button" className="search-hit" onClick={() => onOpen(h.source.id, h.chunk.id)}>
-                <span className="search-where">{h.source.title} · {h.chunk.locator}</span>
+                <span className="search-where"><span>{h.source.title}</span><span>{h.chunk.locator}</span></span>
                 <span className="search-snippet">{renderSnippet(h.snippet)}</span>
               </button>
             </li>
@@ -123,7 +123,7 @@ function useUploader() {
 
 function ScopeSelect({ u }: { u: UploaderState }) {
   return (
-    <select value={u.scope} onChange={e => u.setScope(e.target.value as 'project' | 'group')} aria-label="Source scope">
+    <select className="control control-sm" value={u.scope} onChange={e => u.setScope(e.target.value as 'project' | 'group')} aria-label="Source scope">
       <option value="project">the whole project</option>
       {u.groupId && <option value="group">#{u.groupName} only</option>}
     </select>
@@ -137,11 +137,11 @@ function Uploader({ u }: { u: UploaderState }) {
     <div className="dropzone">
       <Icon name="upload" size={20} />
       <p>Drop PDF, Word, Markdown or text files here, or{' '}
-        <button type="button" className="link-btn" onClick={() => input.current?.click()}>choose files</button>.
+        <Button variant="link" onClick={() => input.current?.click()}>choose files</Button>.
       </p>
       <input ref={input} type="file" multiple hidden accept={UPLOAD_EXTENSIONS.join(',')} onChange={e => { void u.upload([...(e.target.files ?? [])]); e.target.value = ''; }} />
       <label className="scope-pick"><span>Available to</span><ScopeSelect u={u} /></label>
-      <p className="muted small">Up to 50 MB each. Processed locally; scanned PDFs without a text layer can't be read (no OCR).</p>
+      <p className="hint">Up to 50 MB each. Processed locally; scanned PDFs without a text layer can't be read (no OCR).</p>
     </div>
   );
 }
@@ -151,7 +151,7 @@ function CompactUploader({ u }: { u: UploaderState }) {
   const input = useRef<HTMLInputElement>(null);
   return (
     <div className="compact-upload">
-      <button type="button" className="btn small" onClick={() => input.current?.click()}><Icon name="upload" size={13} /> Add files</button>
+      <Button size="sm" onClick={() => input.current?.click()}><Icon name="upload" size={13} /> Add files</Button>
       <label className="scope-pick"><span>for</span><ScopeSelect u={u} /></label>
       <input ref={input} type="file" multiple hidden accept={UPLOAD_EXTENSIONS.join(',')} onChange={e => { void u.upload([...(e.target.files ?? [])]); e.target.value = ''; }} />
     </div>
@@ -159,25 +159,26 @@ function CompactUploader({ u }: { u: UploaderState }) {
 }
 
 function StatusBadge({ s }: { s: Source }) {
-  if (s.status === 'pending') return <span className="badge warn"><span className="spinner" aria-hidden="true" /> processing</span>;
-  if (s.status === 'failed') return <span className="badge danger">failed</span>;
-  return <span className="badge ok">ready</span>;
+  if (s.status === 'pending') return <Status kind="progress">Processing</Status>;
+  if (s.status === 'failed') return <Status kind="error" dot>Failed</Status>;
+  return <Status kind="approved" dot>Ready</Status>;
 }
 
 function ScopeBadge({ s }: { s: Source }) {
   const groupName = useStore(st => st.groupView?.group.id === s.groupId ? st.groupView?.group.name : undefined);
-  return s.groupId ? <span className="badge">#{groupName ?? 'group'} only</span> : <span className="badge muted-badge">project</span>;
+  return <span className="hint">{s.groupId ? `#${groupName ?? 'group'} only` : 'Whole project'}</span>;
 }
 
 function SourceRow({ s, onOpen }: { s: Source; onOpen: () => void }) {
   return (
     <li>
       <button type="button" className="source-row" onClick={onOpen}>
-        <span className={`file-icon ${kind(s)}`} aria-hidden="true">{kind(s).toUpperCase()}</span>
+        <span className="file-icon" aria-hidden="true">{kind(s)}</span>
         <span className="source-main">
           <span className="source-title">{s.title}</span>
           <span className="source-meta">
-            {fmtSize(s.size)}{s.pages ? ` · ${s.pages} pages` : ''}{s.status === 'ready' ? ` · ${s.chunkCount} passages` : ''} · {timeLabel(s.createdAt)}
+            <span>{fmtSize(s.size)}</span>{s.pages ? <span>{s.pages} pages</span> : null}
+            {s.status === 'ready' ? <span>{s.chunkCount} passages</span> : null}<span>{timeLabel(s.createdAt)}</span>
           </span>
           {(s.error || s.note) && <span className={`source-note${s.status === 'failed' ? ' error-text' : ''}`}>{s.error ?? s.note}</span>}
         </span>
@@ -215,27 +216,27 @@ function SourceDetail({ source, initialChunk, onBack }: { source: Source; initia
 
   return (
     <div className="docs-body sources">
-      <button type="button" className="link-btn small back" onClick={onBack}>← All sources</button>
+      <Button variant="ghost" size="sm" className="back-btn" onClick={onBack}><Icon name="chevron" size={14} />All sources</Button>
       <input className="doc-title" value={title} aria-label="Source title" onChange={e => setTitle(e.target.value)}
         onBlur={() => { if (title.trim() && title !== source.title) void attempt(async () => { await api.updateSource(source.id, { title: title.trim() }); await loadSources(); }); else setTitle(source.title); }}
         onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }} />
       <div className="doc-status">
         <StatusBadge s={source} />
-        <span className="muted small">{source.filename} · {fmtSize(source.size)}{source.pages ? ` · ${source.pages} pages` : ''}</span>
+        <span className="meta-line"><span>{source.filename}</span><span>{fmtSize(source.size)}</span>{source.pages ? <span>{source.pages} pages</span> : null}</span>
       </div>
-      {(source.error || source.note) && <p className={`small ${source.status === 'failed' ? 'error-text' : 'muted'}`}>{source.error ?? source.note}</p>}
+      {(source.error || source.note) && <p className={source.status === 'failed' ? 'error-text' : 'hint'}>{source.error ?? source.note}</p>}
       <div className="doc-actions">
         <label className="scope-pick">
           <span>Available to</span>
-          <select value={source.groupId ? 'group' : 'project'} aria-label="Source scope"
+          <select className="control control-sm" value={source.groupId ? 'group' : 'project'} aria-label="Source scope"
             onChange={e => void attempt(async () => { await api.updateSource(source.id, { groupId: e.target.value === 'group' ? groupId : null }); await loadSources(); })}>
             <option value="project">the whole project</option>
             {(groupId || source.groupId) && <option value="group">#{source.groupId && source.groupId !== groupId ? 'another group' : groupName} only</option>}
           </select>
         </label>
         <span className="spacer" />
-        <button type="button" className="btn small ghost" onClick={() => void attempt(() => download(api.sourceOriginalUrl(source.id), source.filename))}>Download</button>
-        <button type="button" className="btn small ghost danger-text" onClick={() => void remove()}>Delete</button>
+        <Button variant="ghost" size="sm" onClick={() => void attempt(() => download(api.sourceOriginalUrl(source.id), source.filename))}>Download</Button>
+        <Button variant="danger" size="sm" onClick={() => void remove()}>Delete source</Button>
       </div>
       {outline && outline.length > 0 && (
         <div className="source-split">
@@ -250,13 +251,13 @@ function SourceDetail({ source, initialChunk, onBack }: { source: Source; initia
           </ol>
           {chunk && (
             <div className="chunk">
-              <div className="chunk-head"><strong>{chunk.locator}</strong><span className="muted small">passage {chunk.ord + 1} of {outline.length}</span></div>
+              <div className="chunk-head"><strong>{chunk.locator}</strong><span className="hint">passage {chunk.ord + 1} of {outline.length}</span></div>
               {isMarkdown(source) ? <Markdown text={chunk.text} /> : <div className="chunk-text">{chunk.text}</div>}
             </div>
           )}
         </div>
       )}
-      {outline && outline.length === 0 && source.status === 'ready' && <p className="muted small">No text could be extracted from this file.</p>}
+      {outline && outline.length === 0 && source.status === 'ready' && <p className="hint">No text could be extracted from this file.</p>}
     </div>
   );
 }
@@ -279,7 +280,7 @@ function Repositories() {
         {busy && <span className="spinner" aria-label="Working" />}
       </button>
       {expanded && <>
-      <p className="muted small">
+      <p className="hint">
         Cloned locally and opened read-only — participants can read and search the code, never change it.
         {gh ? ' GitHub CLI detected: issue and PR metadata is available.' : ' Install and sign in to the GitHub CLI (gh) for issue and PR metadata.'}
       </p>
@@ -288,7 +289,7 @@ function Repositories() {
       </ul>
       {adding && projectId
         ? <ConnectRepo projectId={projectId} onDone={() => setAdding(false)} />
-        : <button type="button" className="btn small" onClick={() => setAdding(true)}><Icon name="plus" size={12} /> Connect repository</button>}
+        : <Button size="sm" onClick={() => setAdding(true)}><Icon name="plus" size={12} /> Connect repository</Button>}
       </>}
     </section>
   );
@@ -298,24 +299,25 @@ function RepoRow({ r }: { r: Repo }) {
   const busy = r.status === 'cloning' || r.status === 'syncing';
   return (
     <li className="repo-row">
-      <span className="file-icon repo" aria-hidden="true">GIT</span>
+      <span className="file-icon" aria-hidden="true"><Icon name="branch" size={16} /></span>
       <span className="source-main">
         <span className="source-title">{r.name}</span>
-        <span className="source-meta mono">
-          {r.branch ?? 'default branch'}{r.shortSha ? `@${r.shortSha}` : ''}{r.syncedAt ? ` · synced ${timeLabel(r.syncedAt)}` : ''}
+        <span className="source-meta">
+          <span>{r.branch ?? 'default branch'}{r.shortSha && <> at <code>{r.shortSha}</code></>}</span>
+          {r.syncedAt && <span>Synced {timeLabel(r.syncedAt)}</span>}
         </span>
         <span className="source-meta">{r.githubRepo ?? r.remoteUrl ?? 'local folder'}</span>
         {r.error && <span className="source-note error-text">{r.error}</span>}
         <span className="row-actions">
-          <button type="button" className="link-btn small" disabled={busy} onClick={() => void attempt(async () => { await api.syncRepo(r.id); await loadRepos(); })}>Sync</button>
-          <button type="button" className="link-btn small danger-text" disabled={busy} onClick={() => {
+          <Button variant="link" size="sm" disabled={busy} onClick={() => void attempt(async () => { await api.syncRepo(r.id); await loadRepos(); })}>Sync</Button>
+          <Button variant="link" size="sm" className="is-danger" disabled={busy} onClick={() => {
             if (confirm(`Remove ${r.name}? The local clone is deleted; the original repository is untouched.`)) void attempt(async () => { await api.deleteRepo(r.id); await loadRepos(); });
-          }}>Remove</button>
+          }}>Remove</Button>
         </span>
       </span>
       <span className="source-badges">
-        {busy ? <span className="badge warn"><span className="spinner" aria-hidden="true" /> {r.status}</span>
-          : r.status === 'failed' ? <span className="badge danger">failed</span> : <span className="badge ok">ready</span>}
+        {busy ? <Status kind="progress">{r.status === 'cloning' ? 'Cloning' : 'Syncing'}</Status>
+          : r.status === 'failed' ? <Status kind="error" dot>Failed</Status> : <Status kind="approved" dot>Ready</Status>}
       </span>
     </li>
   );
@@ -342,17 +344,17 @@ function ConnectRepo({ projectId, onDone }: { projectId: string; onDone: () => v
         <button type="button" role="radio" aria-checked={kindSel === 'remote'} className={kindSel === 'remote' ? 'on' : ''} onClick={() => setKind('remote')}>GitHub / remote URL</button>
         <button type="button" role="radio" aria-checked={kindSel === 'local'} className={kindSel === 'local' ? 'on' : ''} onClick={() => setKind('local')}>Local folder</button>
       </div>
-      <input autoFocus value={where} onChange={e => setWhere(e.target.value)} aria-label={kindSel === 'remote' ? 'Repository URL' : 'Local path'}
+      <input className="control" autoFocus value={where} onChange={e => setWhere(e.target.value)} aria-label={kindSel === 'remote' ? 'Repository URL' : 'Local path'}
         placeholder={kindSel === 'remote' ? 'https://github.com/owner/repo' : '/Users/you/code/project'} />
       <div className="grid-2">
         <input value={name} onChange={e => setName(e.target.value)} placeholder="Name (optional)" aria-label="Name" />
         <input value={branch} onChange={e => setBranch(e.target.value)} placeholder="Branch (default)" aria-label="Branch" />
       </div>
       <div className="row">
-        <span className="muted small">{kindSel === 'local' ? 'A separate read-only clone is made; your working copy is never touched.' : 'Uses your existing git / gh credentials.'}</span>
+        <span className="hint">{kindSel === 'local' ? 'A separate read-only clone is made; your working copy is never touched.' : 'Uses your existing git / gh credentials.'}</span>
         <span className="spacer" />
-        <button type="button" className="btn small ghost" onClick={onDone}>Cancel</button>
-        <button type="submit" className="btn small primary" disabled={!where.trim() || busy}>Connect</button>
+        <Button variant="ghost" size="sm" onClick={onDone}>Cancel</Button>
+        <Button variant="primary" size="sm" type="submit" disabled={!where.trim() || busy}>Connect</Button>
       </div>
     </form>
   );

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { getState, loadGroups, openMessage, selectDiscussion, selectGroup, setState, useStore, attempt } from '../store.ts';
 import { api } from '../api.ts';
 import type { SearchResult } from '../types.ts';
-import { Icon } from './ui.tsx';
+import { Button, Icon, IconButton, Status } from '../ui/index.ts';
 import { relativeDay } from '../lib.ts';
 
 export function Sidebar({ onNewProject, onNewGroup, onProviders, onNewDiscussion }: {
@@ -35,7 +35,7 @@ export function Sidebar({ onNewProject, onNewGroup, onProviders, onNewDiscussion
     <nav className={`sidebar${open ? ' open' : ''}`} aria-label="Projects and groups">
       <div className="sidebar-head">
         <span className="brand"><span className="brand-mark" aria-hidden="true" />Founders Office</span>
-        <button type="button" className="icon-btn" onClick={onNewProject} title="New project" aria-label="New project"><Icon name="plus" /></button>
+        <IconButton label="New project" icon="plus" onClick={onNewProject} />
       </div>
       <HistorySearch />
       <div className="sidebar-scroll">
@@ -48,14 +48,12 @@ export function Sidebar({ onNewProject, onNewGroup, onProviders, onNewDiscussion
                 <Icon name="chevron" size={14} />
                 <span className="proj-name">{p.name}</span>
               </button>
-              <button type="button" className="icon-btn subtle" onClick={() => onNewGroup(p.id)} title="New group chat" aria-label={`New group in ${p.name}`}>
-                <Icon name="plus" size={14} />
-              </button>
+              <IconButton label={`New group in ${p.name}`} title="New group chat" icon="plus" size="sm" className="on-hover" onClick={() => onNewGroup(p.id)} />
             </div>
             {expanded[p.id] && (
               <ul className="group-list">
                 {(groupsByProject[p.id] ?? []).length === 0 && (
-                  <li><button type="button" className="link-btn small" onClick={() => onNewGroup(p.id)}>Create a group chat</button></li>
+                  <li><Button variant="link" size="sm" onClick={() => onNewGroup(p.id)}>Create a group chat</Button></li>
                 )}
                 {(groupsByProject[p.id] ?? []).map(g => (
                   <li key={g.id}>
@@ -70,18 +68,18 @@ export function Sidebar({ onNewProject, onNewGroup, onProviders, onNewDiscussion
                           <li key={d.id}>
                             <button type="button" className={`disc-item${d.id === selectedDiscussionId ? ' active' : ''}`}
                               onClick={() => void attempt(() => selectDiscussion(d.id))}>
-                              <span className={`disc-dot ${d.status}`} aria-hidden="true" />
+                              <span className={`disc-dot ${d.status}`} title={d.status === 'ended' ? 'Ended' : d.status === 'wrapping' ? 'Wrapping up' : 'Open'} aria-hidden="true" />
                               <span className="disc-topic">{d.topic || 'Untitled discussion'}</span>
                               <span className="disc-date">{relativeDay(d.createdAt)}</span>
                             </button>
                           </li>
                         ))}
                         <li className="disc-actions">
-                          <button type="button" className="link-btn small" onClick={onNewDiscussion}>+ New discussion</button>
+                          <Button variant="link" size="sm" onClick={onNewDiscussion}>New discussion</Button>
                           {endedCount > 0 && (
-                            <button type="button" className="link-btn small muted" onClick={() => setShowEnded(v => !v)}>
+                            <Button variant="link" size="sm" className="is-muted" onClick={() => setShowEnded(v => !v)}>
                               {showEnded ? 'Hide ended' : `Show ended (${endedCount})`}
-                            </button>
+                            </Button>
                           )}
                         </li>
                       </ul>
@@ -98,7 +96,7 @@ export function Sidebar({ onNewProject, onNewGroup, onProviders, onNewDiscussion
           <button type="button" className="provider-btn" onClick={onProviders}>
             <Icon name="plug" size={14} />
             <span>Providers</span>
-            <span className="badge warn">{notReady} need{notReady === 1 ? 's' : ''} attention</span>
+            <Status kind="review" dot>{notReady} need{notReady === 1 ? 's' : ''} attention</Status>
           </button>
         </div>
       )}
@@ -132,15 +130,15 @@ function HistorySearch() {
         <Icon name="search" size={14} />
         <input value={q} onChange={e => setQ(e.target.value)} placeholder={`Search ${projectName ?? 'history'}…`} aria-label="Search discussion history"
           onKeyDown={e => { if (e.key === 'Escape') setQ(''); }} />
-        {q && <button type="button" className="icon-btn subtle" onClick={() => setQ('')} aria-label="Clear search"><Icon name="close" size={12} /></button>}
+        {q && <IconButton label="Clear search" icon="close" size="sm" onClick={() => setQ('')} />}
       </div>
       {results && (
         <ul className="search-results" aria-label="Search results" aria-busy={busy}>
-          {results.length === 0 && !busy && <li className="muted small">No matches.</li>}
+          {results.length === 0 && !busy && <li className="hint">No matches.</li>}
           {results.map(r => (
             <li key={r.message.id}>
               <button type="button" className="search-hit" onClick={() => { void openMessage(r.message.id, r.message.discussionId); }}>
-                <span className="search-where">#{r.groupName} · {r.discussionTopic || 'Untitled'} · #{r.message.seq}</span>
+                <span className="search-where"><span>#{r.groupName}</span><span>{r.discussionTopic || 'Untitled'}</span></span>
                 <span className="search-snippet">{renderSnippet(r.snippet)}</span>
               </button>
             </li>

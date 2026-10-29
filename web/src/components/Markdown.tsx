@@ -17,6 +17,7 @@ import rust from 'highlight.js/lib/languages/rust';
 import java from 'highlight.js/lib/languages/java';
 import diff from 'highlight.js/lib/languages/diff';
 import markdown from 'highlight.js/lib/languages/markdown';
+import { Button } from '../ui/index.ts';
 
 for (const [name, lang] of Object.entries({ typescript, javascript, json, bash, python, sql, yaml, xml, css, go, rust, java, diff, markdown })) {
   hljs.registerLanguage(name, lang);
@@ -38,9 +39,9 @@ function CodeBlock({ lang, code }: { lang: string; code: string }) {
     <div className="codeblock">
       <div className="codeblock-bar">
         <span>{lang || 'text'}</span>
-        <button type="button" className="link-btn" onClick={() => {
+        <Button variant="link" onClick={() => {
           void navigator.clipboard.writeText(code).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1200); });
-        }}>{copied ? 'Copied' : 'Copy'}</button>
+        }}>{copied ? 'Copied' : 'Copy'}</Button>
       </div>
       <pre>{html != null ? <code className="hljs" dangerouslySetInnerHTML={{ __html: html }} /> : <code>{code}</code>}</pre>
     </div>

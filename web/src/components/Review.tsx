@@ -8,6 +8,7 @@ import { timeLabel } from '../lib.ts';
 import { ChangesView } from './Changes.tsx';
 import { Markdown } from './Markdown.tsx';
 import { KbCard } from './Knowledge.tsx';
+import { Button, EmptyState, Icon } from '../ui/index.ts';
 
 interface Group { key: string; discussionId: string | null; label: string; documents: ReviewDocument[]; knowledge: KbItem[] }
 
@@ -16,7 +17,7 @@ export function ReviewTab() {
   const projectId = useStore(s => s.paneProjectId);
   const current = useStore(s => s.selectedDiscussionId);
   useEffect(() => { void loadReview().catch(() => {}); }, [projectId]);
-  if (!review) return <div className="docs-body"><p className="muted small">Loading…</p></div>;
+  if (!review) return <div className="docs-body"><p className="hint">Loading…</p></div>;
 
   const groups = new Map<string, Group>();
   const group = (discussionId: string | null, topic: string | null | undefined) => {
@@ -31,14 +32,13 @@ export function ReviewTab() {
 
   return (
     <div className="docs-body review">
-      <p className="muted small review-intro">
+      <p className="hint review-intro">
         Nothing here counts as decided until you approve it. Approved document versions and knowledge go into the briefing for future discussions.
       </p>
       {list.length === 0 && (
-        <div className="docs-empty">
-          <p><strong>Nothing waiting for review</strong></p>
-          <p className="muted small">Document versions written by participants and knowledge they propose appear here.</p>
-        </div>
+        <EmptyState icon="doc" title="Nothing to review">
+          Document versions written by participants, and knowledge they propose, appear here.
+        </EmptyState>
       )}
       {list.map(g => <ReviewSection key={g.key} g={g} projectId={projectId!} isCurrent={g.discussionId === current} />)}
     </div>
@@ -63,18 +63,20 @@ function ReviewSection({ g, projectId, isCurrent }: { g: Group; projectId: strin
   return (
     <section className="review-group">
       <header className="review-group-head">
-        <span className="kb-group-name">{g.label}{isCurrent ? ' (this discussion)' : ''}</span>
-        <span className="muted small">{g.documents.length + g.knowledge.length}</span>
+        <span className="kb-group-name">{g.label}</span>
+        {isCurrent && <span className="hint">This discussion</span>}
+        <span className="spacer" />
+        <span className="hint num">{g.documents.length + g.knowledge.length}</span>
       </header>
       {g.documents.map(d => <DocReviewCard key={d.document.id} d={d} />)}
       {g.knowledge.length > 0 && (
         <div className="review-kb">
           <div className="kb-group-head">
-            <span className="muted small">Knowledge ({g.knowledge.length})</span>
+            <span className="subhead">Knowledge</span>
             <span className="spacer" />
             {g.knowledge.length > 1 && <>
-              <button type="button" className="btn small ghost" disabled={busy} onClick={() => void rejectAll()}>Reject all</button>
-              <button type="button" className="btn small primary" disabled={busy} onClick={() => void approveAll()}>Approve all</button>
+              <Button variant="ghost" size="sm" disabled={busy} onClick={() => void rejectAll()}>Reject all</Button>
+              <Button variant="primary" size="sm" disabled={busy} onClick={() => void approveAll()}>Approve all</Button>
             </>}
           </div>
           {g.knowledge.map(i => <KbCard key={i.id} item={i} review />)}
@@ -99,30 +101,31 @@ function DocReviewCard({ d }: { d: ReviewDocument }) {
   const who = d.head.authorKind === 'owner' ? 'You' : groupView?.participants.find(p => p.id === d.head.participantId)?.name ?? 'A participant';
   const approve = () => void attempt(async () => {
     await api.approveVersion(d.document.id, d.head.id);
-    toast(`Approved ${d.document.title} v${d.head.number}`, 'info');
+    toast('Approved', 'info');
     void loadReview();
   });
   return (
     <article className="kb-item review-doc">
       <header>
-        <span className="chip">Document</span>
+        <Icon name="doc" size={14} />
         <button type="button" className="kb-title" onClick={() => void openDocVersion(d.document.id, d.head.id)} title="Open in the Documents tab">
           {d.document.title}
         </button>
       </header>
-      <p className="kb-meta muted small">
-        v{d.head.number} by {who} · {timeLabel(d.head.createdAt)} · {d.approved ? `last approved v${d.approved.number}` : 'never approved'}
-        {d.head.note ? ` — ${d.head.note}` : ''}
+      <p className="meta-line">
+        <span>Version {d.head.number} by {who}</span><span>{timeLabel(d.head.createdAt)}</span>
+        <span>{d.approved ? `Version ${d.approved.number} is approved` : 'Never approved'}</span>
       </p>
-      {open && (diff ? <div className="finish-diff">{d.approved
+      {d.head.note && <p className="hint">{d.head.note}</p>}
+      {open && (diff ? <div className="review-preview">{d.approved
         ? <ChangesView approved={diff.before} head={diff.after} />
-        : <Markdown text={diff.after} />}</div> : <p className="muted small">Loading…</p>)}
+        : <div className="doc-prose"><Markdown text={diff.after} /></div>}</div> : <p className="hint">Loading…</p>)}
       <div className="row kb-actions">
-        <button type="button" className="btn small ghost" aria-expanded={open} onClick={() => setOpen(v => !v)}>
-          {open ? 'Hide changes' : d.approved ? `Changes since v${d.approved.number}` : 'View document'}
-        </button>
+        <Button variant="ghost" size="sm" aria-expanded={open} onClick={() => setOpen(v => !v)}>
+          {open ? 'Hide' : d.approved ? 'Show changes' : 'View document'}
+        </Button>
         <span className="spacer" />
-        <button type="button" className="btn small primary" onClick={approve}>Approve v{d.head.number}</button>
+        <Button size="sm" onClick={approve}>Approve version</Button>
       </div>
     </article>
   );

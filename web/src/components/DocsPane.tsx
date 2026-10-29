@@ -1,10 +1,11 @@
+import type React from 'react';
 // Right pane: durable documents (versioned, with proposals and diffs) and the project knowledge base.
 import { useEffect, useMemo, useState } from 'react';
 import { ApiError, api, download } from '../api.ts';
 import { attempt, clearDocFocus, loadDocs, openMessage, selectDoc, setRightTab, toast, toggleDocs, useStore } from '../store.ts';
 import type { DocDetail, DocVersion, Participant, Proposal } from '../types.ts';
 import { timeLabel } from '../lib.ts';
-import { Icon, Popover } from './ui.tsx';
+import { Banner, Button, Checkbox, EmptyState, Icon, IconButton, MenuItem, MenuSeparator, Popover, Status, Tabs } from '../ui/index.ts';
 import { Markdown } from './Markdown.tsx';
 import { DiffView } from './DiffView.tsx';
 import { ChangesView } from './Changes.tsx';
@@ -23,25 +24,17 @@ export function DocsPane() {
   return (
     <aside className="docs" aria-label="Documents and knowledge">
       <header className="docs-head">
-        <div className="pane-tabs" role="tablist">
-          <button type="button" role="tab" aria-selected={tab === 'review'} className={tab === 'review' ? 'on' : ''} onClick={() => setRightTab('review')}>
-            Review{toReview > 0 && <span className="count">{toReview}</span>}
-          </button>
-          <button type="button" role="tab" aria-selected={tab === 'docs'} className={tab === 'docs' ? 'on' : ''} onClick={() => setRightTab('docs')}>
-            Documents
-          </button>
-          <button type="button" role="tab" aria-selected={tab === 'knowledge'} className={tab === 'knowledge' ? 'on' : ''} onClick={() => setRightTab('knowledge')}>
-            Knowledge
-          </button>
-          <button type="button" role="tab" aria-selected={tab === 'sources'} className={tab === 'sources' ? 'on' : ''} onClick={() => setRightTab('sources')}>
-            Sources{processing > 0 && <span className="spinner" aria-label={`${processing} processing`} />}
-          </button>
-        </div>
+        <Tabs className="pane-tabs" label="Side pane" value={tab} onChange={setRightTab} items={[
+          { id: 'review', label: 'Review', count: toReview },
+          { id: 'docs', label: 'Documents' },
+          { id: 'knowledge', label: 'Knowledge' },
+          { id: 'sources', label: <>Sources{processing > 0 && <span className="spinner" aria-label={`${processing} processing`} />}</> },
+        ]} />
         {/* Only shown when the pane overlays the chat (narrow windows), where the header toggle is covered. */}
-        <button type="button" className="icon-btn pane-close" onClick={toggleDocs} aria-label="Close pane" title="Close"><Icon name="close" /></button>
+        <IconButton label="Close pane" icon="close" className="pane-close" onClick={toggleDocs} title="Close" />
       </header>
       {!project
-        ? <div className="docs-empty"><p className="muted small">Open a group chat to see its documents and project knowledge.</p></div>
+        ? <EmptyState>Open a group chat to see its documents and project knowledge.</EmptyState>
         : tab === 'review' ? <ReviewTab /> : tab === 'docs' ? <DocumentsTab /> : tab === 'knowledge' ? <KnowledgeTab /> : <SourcesTab />}
     </aside>
   );
@@ -73,28 +66,26 @@ function DocumentsTab() {
   return (
     <div className="docs-body">
       <div className="doc-picker">
-        <select value={selected ?? ''} onChange={e => void attempt(() => selectDoc(e.target.value || null))} aria-label="Document" disabled={!docs.length}>
+        <select className="control" value={selected ?? ''} onChange={e => void attempt(() => selectDoc(e.target.value || null))} aria-label="Document" disabled={!docs.length}>
           {!docs.length && <option value="">No documents yet</option>}
           {docs.map(d => (
             <option key={d.id} value={d.id}>
-              {d.title}{d.discussionId && d.discussionId === discussionId ? ' (this discussion)' : ''} — {docState(d.headNumber, d.approvedNumber)}
+              {d.title}{d.discussionId && d.discussionId === discussionId ? ' (this discussion)' : ''}, {docState(d.headNumber, d.approvedNumber)}
             </option>
           ))}
         </select>
-        <button type="button" className="btn small" onClick={() => setCreating(v => !v)}><Icon name="plus" size={12} /> New</button>
+        <IconButton label="New document" icon="plus" onClick={() => setCreating(v => !v)} aria-expanded={creating} />
       </div>
       {creating && (
         <form className="inline-form" onSubmit={e => { e.preventDefault(); void create(); }}>
-          <input autoFocus value={title} onChange={e => setTitle(e.target.value)} placeholder="Document title, e.g. Assessment engine spec" aria-label="New document title" />
-          <button type="submit" className="btn primary small" disabled={!title.trim()}>Create</button>
+          <input className="control" autoFocus value={title} onChange={e => setTitle(e.target.value)} placeholder="Document title, e.g. Assessment engine spec" aria-label="New document title" />
+          <Button variant="primary" size="sm" type="submit" disabled={!title.trim()}>Create</Button>
         </form>
       )}
       {!docs.length && !creating && (
-        <div className="docs-empty">
-          <div className="docs-empty-icon" aria-hidden="true"><Icon name="doc" size={28} /></div>
-          <p><strong>No documents yet</strong></p>
-          <p className="muted small">Each discussion has one living document. When a participant drafts a spec or plan it appears here; you approve the versions you're happy with.</p>
-        </div>
+        <EmptyState icon="doc" title="No documents yet">
+          Each discussion has one living document. When a participant drafts a spec or plan it appears here, and you approve the versions you're happy with.
+        </EmptyState>
       )}
       {detail && detail.document.id === selected && (focus && focus.artifactId === selected
         ? <FocusedVersion key={focus.versionId} detail={detail} versionId={focus.versionId} />
@@ -108,7 +99,7 @@ type DocMode = 'read' | 'edit' | 'history';
 /** Status in words; version numbers stay inside History. */
 function docState(headNumber?: number | null, approvedNumber?: number | null) {
   if (!approvedNumber) return 'draft';
-  return approvedNumber === headNumber ? 'approved' : 'approved · newer draft';
+  return approvedNumber === headNumber ? 'approved' : 'unapproved changes';
 }
 
 function DocumentView({ detail }: { detail: DocDetail }) {
@@ -120,7 +111,8 @@ function DocumentView({ detail }: { detail: DocDetail }) {
   const pending = detail.proposals.filter(p => p.status === 'pending');
   const headApproved = !!approved && approved.id === head.id;
   const shown = viewing === 'approved' && approved ? approved : head;
-  const pill = !approved ? { cls: 'warn', text: 'Draft' } : headApproved ? { cls: 'ok', text: 'Approved' } : { cls: 'mixed', text: 'Approved · newer draft' };
+  const status = !approved ? <Status kind="draft" dot>Draft</Status> : headApproved ? <Status kind="approved" dot>Approved</Status>
+    : <Status kind="draft" dot title={`Version ${approved.number} is approved; the latest draft has changes since then`}>Unapproved changes</Status>;
 
   const approve = () => void attempt(async () => { await api.approveVersion(doc.id, head.id); toast('Approved', 'info'); });
   // D4: show changes since the last approved version (default on whenever the draft is newer than the approval).
@@ -147,41 +139,43 @@ function DocumentView({ detail }: { detail: DocDetail }) {
   return (
     <div className="doc">
       <div className="doc-head">
-        <DocTitle id={doc.id} title={doc.title} />
+        <div className="doc-title-row">
+          <DocTitle id={doc.id} title={doc.title} />
+            <Popover trigger={({ open, toggle }) => (
+              <IconButton label="Document actions" icon="more" onClick={toggle} aria-haspopup="menu" aria-expanded={open} />
+            )}>
+              {close => <>
+                <MenuItem onClick={() => { close(); setMode('history'); }}>Version history</MenuItem>
+                {approved && !headApproved && (
+                  <MenuItem onClick={() => { close(); setMode('read'); setViewing(v => v === 'approved' ? 'head' : 'approved'); }}>
+                    {viewing === 'approved' ? 'Show latest draft' : 'Show approved version'}
+                  </MenuItem>
+                )}
+                <MenuSeparator />
+                <MenuItem onClick={() => { close(); exportAs('head'); }}>Export latest as Markdown</MenuItem>
+                <MenuItem disabled={!approved} onClick={() => { close(); exportAs('approved'); }}>Export approved as Markdown</MenuItem>
+                {approved && !headApproved && <>
+                  <MenuSeparator />
+                  <MenuItem onClick={() => {
+                    close();
+                    void attempt(async () => { await api.restoreVersion(doc.id, approved.id); toast('Restored the approved version as the latest draft', 'info'); });
+                  }}>Restore approved version</MenuItem>
+                </>}
+              </>}
+            </Popover>
+        </div>
         <div className="doc-actions">
-          <span className={`pill ${pill.cls}`}>{pill.text}</span>
-          {viewing === 'approved' && <span className="muted small">showing the approved version</span>}
+          {status}
+          {viewing === 'approved' && <span className="hint">Showing the approved version</span>}
           <span className="spacer" />
           {mode !== 'history' && (
-            <button type="button" className={`btn small${mode === 'edit' ? ' on' : ' ghost'}`} onClick={() => setMode(m => m === 'edit' ? 'read' : 'edit')}
-              aria-pressed={mode === 'edit'}>{mode === 'edit' ? 'Done editing' : 'Edit'}</button>
+            <Button size="sm" variant="ghost" pressed={mode === 'edit'} onClick={() => setMode(m => m === 'edit' ? 'read' : 'edit')}>
+              {mode === 'edit' ? 'Done editing' : 'Edit'}</Button>
           )}
-          {mode === 'history' && <button type="button" className="btn small ghost" onClick={() => setMode('read')}>Back to document</button>}
+          {mode === 'history' && <Button variant="ghost" size="sm" onClick={() => setMode('read')}>Back to document</Button>}
           {!headApproved && mode !== 'edit' && (
-            <button type="button" className="btn small primary" onClick={approve} title="Approve the latest version">Approve</button>
+            <Button variant="primary" size="sm" onClick={approve} title="Approve the latest version">Approve version</Button>
           )}
-          <Popover trigger={({ open, toggle }) => (
-            <button type="button" className="icon-btn" onClick={toggle} aria-haspopup="menu" aria-expanded={open} aria-label="Document actions" title="More">
-              <Icon name="more" />
-            </button>
-          )}>
-            {close => <>
-              <button type="button" role="menuitem" onClick={() => { close(); setMode('history'); }}>History</button>
-              {approved && !headApproved && (
-                <button type="button" role="menuitem" onClick={() => { close(); setMode('read'); setViewing(v => v === 'approved' ? 'head' : 'approved'); }}>
-                  {viewing === 'approved' ? 'Show latest draft' : 'Show approved version'}
-                </button>
-              )}
-              <button type="button" role="menuitem" onClick={() => { close(); exportAs('head'); }}>Export latest (.md)</button>
-              <button type="button" role="menuitem" disabled={!approved} onClick={() => { close(); exportAs('approved'); }}>Export approved (.md)</button>
-              {approved && !headApproved && (
-                <button type="button" role="menuitem" onClick={() => {
-                  close();
-                  void attempt(async () => { await api.restoreVersion(doc.id, approved.id); toast('Restored the approved version as the latest draft', 'info'); });
-                }}>Restore approved version</button>
-              )}
-            </>}
-          </Popover>
         </div>
       </div>
 
@@ -193,18 +187,14 @@ function DocumentView({ detail }: { detail: DocDetail }) {
       )}
 
       {mode === 'read' && viewing === 'head' && (canCompare ? (
-        <div className="changes-toggle">
-          <label className="check small">
-            <input type="checkbox" checked={showChanges} onChange={() => setShowChanges(v => !v)} />
-            <span>Changes since approved v{approved!.number}</span>
-          </label>
-        </div>
+        <Checkbox className="changes-toggle" label={`Highlight changes since approved version ${approved!.number}`} checked={showChanges}
+          onChange={() => setShowChanges(v => !v)} />
       ) : !approved && head.content?.trim() ? (
-        <p className="muted small changes-note">Not approved yet — approve a version to track changes from it.</p>
+        <p className="hint changes-note">Not approved yet. Approve a version to track changes from it.</p>
       ) : null)}
 
       {mode === 'read' && (
-        <div className={`doc-content${shown.status === 'approved' ? ' approved' : ' draft'}${canCompare && showChanges && viewing === 'head' ? ' comparing' : ''}`}>
+        <div className={`doc-content doc-prose${shown.status === 'approved' ? ' approved' : ' draft'}${canCompare && showChanges && viewing === 'head' ? ' comparing' : ''}`}>
           {canCompare && showChanges && viewing === 'head'
             ? <ChangesView approved={approved!.content!} head={head.content!} onUndo={h => void undo(h)} busyHunk={undoing} />
             : shown.content?.trim() ? <Markdown text={shown.content} /> : <p className="muted">This document is empty. Choose Edit to start writing.</p>}
@@ -233,16 +223,16 @@ function FocusedVersion({ detail, versionId }: { detail: DocDetail; versionId: s
   return (
     <div className="doc">
       <div className="doc-head">
-        <button type="button" className="btn small ghost back-btn" onClick={clearDocFocus}><Icon name="chevron" size={12} /> Back to document</button>
+        <Button variant="ghost" size="sm" className="back-btn" onClick={clearDocFocus}><Icon name="chevron" size={14} />Back to document</Button>
         <h3 className="focus-title">{detail.document.title}</h3>
         {pair && (
-          <p className="muted small">
-            {pair.parent ? 'Changes' : 'Created'} by {who(pair.v)} · {timeLabel(pair.v.createdAt)} · v{pair.v.number}
-            {pair.v.id !== detail.head.id && ' (a newer version exists)'}
+          <p className="meta-line">
+            <span>{pair.parent ? 'Changes' : 'Created'} by {who(pair.v)}</span><span>{timeLabel(pair.v.createdAt)}</span><span>Version {pair.v.number}</span>
+            {pair.v.id !== detail.head.id && <span>A newer version exists</span>}
           </p>
         )}
       </div>
-      {!pair ? <p className="muted small">Loading…</p>
+      {!pair ? <p className="hint">Loading…</p>
         : <DiffView before={pair.parent?.content ?? ''} after={pair.v.content ?? ''} />}
     </div>
   );
@@ -279,15 +269,15 @@ function DocEditor({ detail, onDone }: { detail: DocDetail; onDone: () => void }
   };
   return (
     <div className="doc-editor">
-      {stale && <div className="banner small">A newer version (v{detail.head.number}) arrived while you were editing. Saving will be refused until you reload.</div>}
+      {stale && <Banner tone="warn">A newer version (version {detail.head.number}) arrived while you were editing. Copy your text, reload, and apply it again.</Banner>}
       <textarea className="md-source" value={text} onChange={e => setText(e.target.value)} spellCheck aria-label="Document Markdown source"
         onKeyDown={e => { if ((e.metaKey || e.ctrlKey) && e.key === 's') { e.preventDefault(); if (dirty && !stale) void save(); } }} />
       <div className="row">
-        <input className="note-input" value={note} onChange={e => setNote(e.target.value)} placeholder="Change note (optional)" aria-label="Change note" />
-        <button type="button" className="btn small ghost" onClick={onDone}>Cancel</button>
-        <button type="button" className="btn small primary" disabled={!dirty || busy || stale} onClick={() => void save()}>Save draft</button>
+        <input className="control note-input" value={note} onChange={e => setNote(e.target.value)} placeholder="Change note (optional)" aria-label="Change note" />
+        <Button variant="ghost" size="sm" onClick={onDone}>Cancel</Button>
+        <Button variant="primary" size="sm" disabled={!dirty || busy || stale} onClick={() => void save()}>Save draft</Button>
       </div>
-      <p className="muted small">Saving creates a new draft version. Approving it is a separate step. ⌘S saves.</p>
+      <p className="hint">Saving creates a new draft version; approving it is a separate step. Press ⌘S to save.</p>
     </div>
   );
 }
@@ -311,28 +301,27 @@ function ProposalCard({ p, author }: { p: Proposal; author?: Participant }) {
   return (
     <article className="proposal">
       <header>
-        <span className="proposal-author" style={author ? { color: author.color } : undefined}>{author?.name ?? 'Participant'}</span>
-        <span className="muted small">proposes changes to</span>
-        <span className="chip">{p.sectionPath || 'whole document'}</span>
-        {preview?.stale && <span className="badge warn">stale</span>}
-        {p.messageId && <button type="button" className="link-btn small" onClick={() => void openMessage(p.messageId!)}>context</button>}
+        <span className="proposal-author" style={author ? ({ '--pc': author.color } as React.CSSProperties) : undefined}>{author?.name ?? 'Participant'}</span>
+        <span className="hint">proposes a change to <strong>{p.sectionPath || 'the whole document'}</strong></span>
+        {preview?.stale && <Status kind="draft">Out of date</Status>}
+        {p.messageId && <Button variant="link" size="sm" onClick={() => void openMessage(p.messageId!)}>Show in chat</Button>}
       </header>
       {p.rationale && <p className="proposal-why">{p.rationale}</p>}
-      <button type="button" className="link-btn small" onClick={() => setOpen(v => !v)}>{open ? 'Hide changes' : 'Show changes'}</button>
+      <Button variant="link" size="sm" onClick={() => setOpen(v => !v)}>{open ? 'Hide changes' : 'Show changes'}</Button>
       {open && (preview
         ? preview.stale
-          ? <p className="muted small">The section changed since this was proposed, so it can't be applied automatically. Ask the participant to re-propose against the latest version.</p>
+          ? <p className="hint">The section changed since this was proposed, so it can't be applied automatically. Ask the participant to re-propose against the latest version.</p>
           : <DiffView before={preview.base} after={preview.result} />
-        : <p className="muted small">Loading…</p>)}
+        : <p className="hint">Loading…</p>)}
       {editing && (
         <textarea className="md-source small" value={edited} onChange={e => setEdited(e.target.value)} aria-label="Edit proposed text" />
       )}
       <div className="row">
-        <button type="button" className="btn small ghost" onClick={() => void act(() => api.rejectProposal(p.id), 'Proposal rejected')} disabled={busy}>Reject</button>
-        <button type="button" className="btn small ghost" onClick={() => setEditing(v => !v)} disabled={busy || preview?.stale}>{editing ? 'Discard edits' : 'Edit first'}</button>
+        <Button variant="ghost" size="sm" onClick={() => void act(() => api.rejectProposal(p.id), 'Proposal rejected')} disabled={busy}>Reject</Button>
+        <Button variant="ghost" size="sm" onClick={() => setEditing(v => !v)} disabled={busy || preview?.stale}>{editing ? 'Discard edits' : 'Edit first'}</Button>
         <span className="spacer" />
-        <button type="button" className="btn small primary" disabled={busy || preview?.stale}
-          onClick={() => void act(() => api.acceptProposal(p.id, editing ? edited : undefined), 'Accepted as a new draft version')}>Accept</button>
+        <Button variant="primary" size="sm" disabled={busy || preview?.stale}
+          onClick={() => void act(() => api.acceptProposal(p.id, editing ? edited : undefined), 'Accepted as a new draft version')}>Accept</Button>
       </div>
     </article>
   );
@@ -361,11 +350,12 @@ function History({ detail, people }: { detail: DocDetail; people: Map<string, Pa
         {versions.map(v => (
           <li key={v.id}>
             <button type="button" className={`version${sel === v.id ? ' on' : ''}`} onClick={() => setSel(v.id)}>
-              <span className="version-num">v{v.number}</span>
-              <span className={`badge ${v.status === 'approved' ? 'ok' : 'warn'}`}>{v.status}</span>
-              {v.id === detail.head.id && <span className="badge">latest</span>}
+              <span className="version-num">Version {v.number}</span>
+              {v.status === 'approved' ? <Status kind="approved" dot>Approved</Status> : <Status kind="draft" dot>Draft</Status>}
+              {v.id === detail.head.id && <Status kind="neutral">Latest</Status>}
               <span className="version-meta">
-                {v.authorKind === 'owner' ? 'You' : people.get(v.participantId ?? '')?.name ?? 'Participant'} · {timeLabel(v.createdAt)}
+                <span>{v.authorKind === 'owner' ? 'You' : people.get(v.participantId ?? '')?.name ?? 'Participant'}</span>
+                <span>{timeLabel(v.createdAt)}</span>
                 {v.note && <span className="version-note">{v.note}</span>}
               </span>
             </button>
@@ -375,23 +365,23 @@ function History({ detail, people }: { detail: DocDetail; people: Map<string, Pa
       {pair && pair.v.id === sel && (
         <div className="version-detail">
           <div className="row">
-            <strong>v{pair.v.number}</strong>
+            <strong>Version {pair.v.number}</strong>
             <div className="segmented small">
-              <button type="button" className={showDiff ? 'on' : ''} onClick={() => setShowDiff(true)}>Changes{pair.parent ? ` vs v${pair.parent.number}` : ''}</button>
+              <button type="button" className={showDiff ? 'on' : ''} onClick={() => setShowDiff(true)}>Changes{pair.parent ? ` since version ${pair.parent.number}` : ''}</button>
               <button type="button" className={!showDiff ? 'on' : ''} onClick={() => setShowDiff(false)}>Full text</button>
             </div>
             <span className="spacer" />
             {pair.v.status !== 'approved' && (
-              <button type="button" className="btn small" onClick={() => void attempt(async () => { await api.approveVersion(detail.document.id, pair.v.id); toast(`Approved v${pair.v.number}`, 'info'); })}>Approve</button>
+              <Button size="sm" onClick={() => void attempt(async () => { await api.approveVersion(detail.document.id, pair.v.id); toast('Approved', 'info'); })}>Approve version</Button>
             )}
             {pair.v.id !== detail.head.id && (
-              <button type="button" className="btn small" title="Create a new latest version with this content"
-                onClick={() => void attempt(async () => { await api.restoreVersion(detail.document.id, pair.v.id); toast(`Restored v${pair.v.number} as a new version`, 'info'); })}>Restore</button>
+              <Button size="sm" title="Create a new latest version with this content"
+                onClick={() => void attempt(async () => { await api.restoreVersion(detail.document.id, pair.v.id); toast(`Restored v${pair.v.number} as a new version`, 'info'); })}>Restore</Button>
             )}
           </div>
           {showDiff
             ? <DiffView before={pair.parent?.content ?? ''} after={pair.v.content ?? ''} />
-            : <div className="doc-content"><Markdown text={pair.v.content ?? ''} /></div>}
+            : <div className="doc-content doc-prose"><Markdown text={pair.v.content ?? ''} /></div>}
         </div>
       )}
       {resolved.length > 0 && (
@@ -399,7 +389,11 @@ function History({ detail, people }: { detail: DocDetail; people: Map<string, Pa
           <summary>{resolved.length} resolved proposal{resolved.length === 1 ? '' : 's'}</summary>
           <ul>
             {resolved.map(p => (
-              <li key={p.id}><span className={`badge ${p.status === 'accepted' ? 'ok' : 'muted'}`}>{p.status}</span> {people.get(p.participantId ?? '')?.name ?? 'Participant'} · {p.sectionPath || 'whole document'}{p.rationale ? ` — ${p.rationale.slice(0, 120)}` : ''}</li>
+              <li key={p.id}>
+                <Status kind={p.status === 'accepted' ? 'approved' : 'neutral'}>{p.status === 'accepted' ? 'Accepted' : p.status === 'rejected' ? 'Rejected' : 'Out of date'}</Status>
+                <span>{people.get(p.participantId ?? '')?.name ?? 'Participant'}, {p.sectionPath || 'whole document'}</span>
+                {p.rationale && <span className="hint">{p.rationale.slice(0, 120)}</span>}
+              </li>
             ))}
           </ul>
         </details>

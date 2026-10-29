@@ -6,6 +6,7 @@ import { CreateGroupDialog, CreateProjectDialog, GroupSettingsDialog, NewDiscuss
 import { connectEvents, loadInitial, setState, toast, toggleDocs, useStore } from './store.ts';
 import { BriefingDialog } from './components/Knowledge.tsx';
 import { token } from './api.ts';
+import { Toast } from './ui/index.ts';
 
 type Dialog = { kind: 'project' } | { kind: 'group'; projectId: string } | { kind: 'settings' } | { kind: 'providers' } | { kind: 'briefing' }
   | { kind: 'discussion' } | null;
@@ -34,7 +35,7 @@ export function App() {
       {docsOpen && <div className="pane-scrim" onClick={toggleDocs} aria-hidden="true" />}
       <DocsPane />
       {connection === 'down' && <div className="conn-banner" role="status">Reconnecting to the local server…</div>}
-      {toastMsg && <div className={`toast ${toastMsg.kind}`} role="alert">{toastMsg.text}</div>}
+      {toastMsg && <Toast kind={toastMsg.kind} text={toastMsg.text} />}
       {/* E4: a new project goes straight on to creating its first group. */}
       {dialog?.kind === 'project' && <CreateProjectDialog onClose={close} onCreated={projectId => setDialog({ kind: 'group', projectId })} />}
       {dialog?.kind === 'discussion' && <NewDiscussionDialog onClose={close} />}
