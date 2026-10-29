@@ -4,7 +4,7 @@ import { api } from '../api.ts';
 import { attempt, loadKb, openMessage, setRightTab, toast, useStore } from '../store.ts';
 import { KB_KINDS, type KbHistory, type KbItem, type KbKind } from '../types.ts';
 import { timeLabel } from '../lib.ts';
-import { Button, Dialog, EmptyState, Icon, Status } from '../ui/index.ts';
+import { Button, Dialog, EmptyState, Icon, Select, Status, confirmAction, type ListOption } from '../ui/index.ts';
 import { Markdown } from './Markdown.tsx';
 
 export const KIND_LABELS: Record<KbKind, string> = {
@@ -16,6 +16,8 @@ export const KIND_SINGULAR: Record<KbKind, string> = {
   objective: 'Objective', requirement: 'Requirement', constraint: 'Constraint', decision: 'Decision', rejected: 'Rejected alternative',
   question: 'Open question', disagreement: 'Disagreement', discovery: 'Discovery', status: 'Status',
 };
+
+const KIND_OPTIONS: ListOption<KbKind>[] = KB_KINDS.map(k => ({ value: k, label: KIND_SINGULAR[k] }));
 
 /** D5: the nine stored kinds shown under four headings (storage unchanged). */
 const KIND_GROUPS: { title: string; kinds: KbKind[] }[] = [
@@ -93,7 +95,8 @@ export function ReviewGroup({ projectId, discussionId, items }: { projectId: str
   const d = discussions.find(x => x.id === discussionId);
   const label = !discussionId ? 'Added outside a discussion' : d?.topic || items[0]?.discussionTopic || 'Discussion';
   const bulk = async (status: 'approved' | 'rejected') => {
-    if (status === 'rejected' && !confirm(`Reject all ${items.length} proposed item${items.length === 1 ? '' : 's'} from “${label}”?`)) return;
+    if (status === 'rejected' && !(await confirmAction({ title: `Reject ${items.length} proposed item${items.length === 1 ? '' : 's'}?`,
+      body: `From “${label}”. Rejected items stay in the project history and can be reconsidered later.`, confirmLabel: 'Reject all', danger: true }))) return;
     setBusy(true);
     const ok = await attempt(() => api.bulkKnowledge(projectId, items.map(i => i.id), status));
     setBusy(false);
@@ -126,9 +129,7 @@ function AddItem({ projectId, onDone }: { projectId: string; onDone: () => void 
   };
   return (
     <form className="kb-form" onSubmit={e => { e.preventDefault(); if (title.trim()) void save(); }}>
-      <select className="control" value={kind} onChange={e => setKind(e.target.value as KbKind)} aria-label="Kind">
-        {KB_KINDS.map(k => <option key={k} value={k}>{KIND_SINGULAR[k]}</option>)}
-      </select>
+      <Select label="Kind" value={kind} onChange={setKind} options={KIND_OPTIONS} />
       <input className="control" autoFocus value={title} onChange={e => setTitle(e.target.value)} placeholder="Title" aria-label="Title" />
       <textarea className="control" rows={3} value={body} onChange={e => setBody(e.target.value)} placeholder="Details and rationale (Markdown)" aria-label="Details" />
       <div className="row">
@@ -167,9 +168,7 @@ export function KbCard({ item, review, showKind }: { item: KbItem; review?: bool
       </header>
       {editing ? (
         <div className="kb-form">
-          <select className="control" value={d.kind} onChange={e => setD({ ...d, kind: e.target.value as KbKind })} aria-label="Kind">
-            {KB_KINDS.map(k => <option key={k} value={k}>{KIND_SINGULAR[k]}</option>)}
-          </select>
+          <Select label="Kind" value={d.kind} onChange={k => setD({ ...d, kind: k })} options={KIND_OPTIONS} />
           <input className="control" value={d.title} onChange={e => setD({ ...d, title: e.target.value })} aria-label="Title" />
           <textarea className="control" rows={4} value={d.body} onChange={e => setD({ ...d, body: e.target.value })} aria-label="Details" />
           <div className="row">
@@ -192,7 +191,7 @@ export function KbCard({ item, review, showKind }: { item: KbItem; review?: bool
               <span className="hint">Evidence</span>
               {item.evidence.map((e, n) => e.type === 'message'
                 ? <Button key={n} variant="link" size="sm" onClick={() => void openMessage(e.ref)}>{e.note ? `Message (${e.note})` : 'Message'}</Button>
-                : <span key={n} className="hint" title={e.ref}>{e.type}{e.note ? ` (${e.note})` : ''}</span>)}
+                : <span key={n} className="hint" data-tip={e.ref}>{e.type}{e.note ? ` (${e.note})` : ''}</span>)}
             </div>
           )}
           {history && (

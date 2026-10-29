@@ -117,6 +117,11 @@ export const ROLE_PRESETS: Record<string, { title: string; prompt: string }> = {
   },
 };
 
+/** Display names for reasoning-effort values (the API values stay lowercase). */
+export const EFFORT_LABEL: Record<string, string> = {
+  none: 'None', minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max',
+};
+
 export const MODE_LABEL = { manual: 'Only who I address', auto: 'Let them discuss', settle: 'Until they agree' } as const;
 export const MODE_DESC = {
   manual: 'Agents answer you; their questions to each other wait for your click.',

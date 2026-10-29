@@ -29,21 +29,23 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
 });
 
 export interface IconButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'children'> {
-  /** Accessible name, also shown as the tooltip. */
+  /** Accessible name, also shown as the tooltip (see TooltipLayer). */
   label: string;
   icon: string;
   size?: 'sm' | 'md';
   pressed?: boolean;
   /** Small count shown on the button (e.g. items to review). */
   count?: number;
+  /** Tooltip text (defaults to `label`). */
+  tip?: string;
   children?: ReactNode;
 }
 
 export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(function IconButton(
-  { label, icon, size = 'md', pressed, count, className, type = 'button', title, children, ...rest }, ref,
+  { label, icon, size = 'md', pressed, count, className, type = 'button', tip, children, ...rest }, ref,
 ) {
   return (
-    <button ref={ref} type={type} aria-label={label} title={title ?? label}
+    <button ref={ref} type={type} aria-label={label} data-tip={tip ?? label}
       aria-pressed={pressed === undefined ? undefined : pressed}
       className={cx('icon-btn', size === 'sm' && 'icon-btn-sm', pressed && 'is-pressed', className)} {...rest}>
       <Icon name={icon} size={size === 'sm' ? 14 : 16} />

@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import type { Discussion, Message, Participant } from '../types.ts';
 import { defaultTargets, ownerRecipients, isCommand } from '../lib.ts';
 import { attempt, sendMessage } from '../store.ts';
 import { api } from '../api.ts';
-import { Avatar, Button, Icon, IconButton, Popover } from '../ui/index.ts';
+import { Avatar, Button, ComboboxPopup, Icon, IconButton, MultiSelect, Popover, listKey, type ListOption } from '../ui/index.ts';
 
 interface Props {
   people: Participant[];
@@ -21,9 +21,10 @@ interface Suggest { start: number; query: string; index: number }
 export function Composer({ people, discussion, defaultRoute, replyTo, onClearReply, editing, onClearEdit, onSent }: Props) {
   const [text, setText] = useState('');
   const [picked, setPicked] = useState<string[] | null>(null);  // manual recipient override
-  const [picker, setPicker] = useState(false);
   const [suggest, setSuggest] = useState<Suggest | null>(null);
   const ta = useRef<HTMLTextAreaElement>(null);
+  const inputWrap = useRef<HTMLDivElement>(null);
+  const mentionId = useId();
   const draftKey = `fo.draft.${discussion.id}`;
 
   // Restore / persist drafts per discussion.
@@ -49,14 +50,18 @@ export function Composer({ people, discussion, defaultRoute, replyTo, onClearRep
   const recipients = mentioned.length ? mentioned : (picked ?? fallback);
   const byId = new Map(people.map(p => [p.id, p]));
 
-  const options = useMemo(() => {
+  const options = useMemo<ListOption[]>(() => {
     if (!suggest) return [];
     const q = suggest.query.toLowerCase();
-    const list = [
-      ...people.map(p => ({ handle: p.handle, label: p.name, sub: p.roleTitle, p })),
-      ...(people.length > 1 ? [{ handle: 'all', label: 'Everyone', sub: 'all participants', p: undefined }] : []),
+    const list: ListOption[] = [
+      ...people.map(p => ({ value: p.handle, label: `@${p.handle}`, text: p.handle, secondary: p.roleTitle || p.name,
+        leading: <Avatar name={p.name} color={p.color} size={20} /> })),
+      ...(people.length > 1 ? [{ value: 'all', label: '@all', text: 'all', secondary: 'Everyone',
+        leading: <span className="avatar avatar-all" aria-hidden="true">@</span> }] : []),
     ];
-    return list.filter(o => o.handle.toLowerCase().startsWith(q) || o.label.toLowerCase().startsWith(q));
+    // Exact prefix match on the handle or the participant's name.
+    return list.filter(o => o.value.toLowerCase().startsWith(q)
+      || people.find(p => p.handle === o.value)?.name.toLowerCase().startsWith(q) || (o.value === 'all' && 'everyone'.startsWith(q)));
   }, [suggest, people]);
 
   const updateSuggest = (value: string, caret: number) => {
@@ -97,13 +102,24 @@ export function Composer({ people, discussion, defaultRoute, replyTo, onClearRep
 
   const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (suggest && options.length) {
-      if (e.key === 'ArrowDown') { e.preventDefault(); setSuggest({ ...suggest, index: (suggest.index + 1) % options.length }); return; }
-      if (e.key === 'ArrowUp') { e.preventDefault(); setSuggest({ ...suggest, index: (suggest.index - 1 + options.length) % options.length }); return; }
-      if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); choose(options[Math.min(suggest.index, options.length - 1)].handle); return; }
-      if (e.key === 'Escape') { e.preventDefault(); setSuggest(null); return; }
+      const setActive = (i: number) => setSuggest({ ...suggest, index: i });
+      if (e.key === 'Tab') { e.preventDefault(); choose(options[Math.max(0, suggest.index)].value); return; }
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setSuggest(null); return; }
+      if (e.key !== ' ' && e.key !== 'Home' && e.key !== 'End' && listKey(e, options, suggest.index, setActive, i => choose(options[i].value))) return;
     }
     if (e.key === 'Escape') { if (editing) { onClearEdit(); setText(''); } else if (replyTo) onClearReply(); return; }
     if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void submit(); }
+  };
+
+  const recipientOptions: ListOption[] = [
+    ...(people.length > 1 ? [{ value: '__all', label: 'Everyone', leading: <span className="avatar avatar-all" aria-hidden="true">@</span> }] : []),
+    ...people.map(p => ({ value: p.id, label: p.name, secondary: `@${p.handle}`, leading: <Avatar name={p.name} color={p.color} size={20} /> })),
+  ];
+  const everyone = people.length > 1 && people.every(p => recipients.includes(p.id));
+  const toggleRecipient = (v: string) => {
+    if (v === '__all') { setPicked(everyone ? fallback : people.map(p => p.id)); return; }
+    const next = recipients.includes(v) ? recipients.filter(x => x !== v) : [...recipients, v];
+    setPicked(next.length ? people.map(p => p.id).filter(id => next.includes(id)) : recipients);
   };
 
   const wrapping = discussion.status === 'wrapping';
@@ -130,20 +146,35 @@ export function Composer({ people, discussion, defaultRoute, replyTo, onClearRep
         <div className="recipients">
           {command ? (
             <span className="to-chip command">Command: {command === 'wrap' ? 'wrap up' : 'stop everything'}</span>
-          ) : (
-            <button type="button" className={`to-chip${mentioned.length ? ' fixed' : ''}`} disabled={!!mentioned.length || editing != null}
-              onClick={() => setPicker(v => !v)} aria-haspopup="true" aria-expanded={picker}
-              title={mentioned.length ? 'Recipients come from your @mentions' : 'Choose who receives this message'}>
+          ) : mentioned.length || editing ? (
+            <span className="to-chip fixed" data-tip={mentioned.length ? 'Recipients come from your @mentions' : undefined}>
               <span className="to-label">To</span>
               {recipients.map(id => byId.get(id)).filter(Boolean).map(p => (
                 <span key={p!.id} className="to-name"><Avatar name={p!.name} color={p!.color} size={16} />{p!.name}</span>
               ))}
-              {!mentioned.length && <Icon name="chevron" size={12} />}
-            </button>
+            </span>
+          ) : (
+            <MultiSelect label="Recipients" placement="top-start" options={recipientOptions}
+              values={everyone ? ['__all', ...recipients] : recipients} onToggle={toggleRecipient}
+              trigger={({ triggerProps }) => (
+                <button type="button" className="to-chip" {...triggerProps} aria-label={`To: ${joinNames(recipientNames)}. Change recipients`}>
+                  <span className="to-label">To</span>
+                  {recipients.map(id => byId.get(id)).filter(Boolean).map(p => (
+                    <span key={p!.id} className="to-name"><Avatar name={p!.name} color={p!.color} size={16} />{p!.name}</span>
+                  ))}
+                  <Icon name="chevronDown" size={12} />
+                </button>
+              )}
+              footer={close => (
+                <>
+                  <span className="hint">{picked ? 'Chosen for this message' : 'Default recipients'}</span>
+                  <Button variant="link" size="sm" disabled={!picked} onClick={() => { setPicked(null); close(); }}>Use default</Button>
+                </>
+              )} />
           )}
           <span className="spacer" />
-          <Popover kind="dialog" label="Keyboard shortcuts" align="right" up trigger={({ open, toggle }) => (
-            <IconButton label="Keyboard shortcuts and commands" icon="help" size="sm" className="help-btn" onClick={toggle} aria-expanded={open} title="Shortcuts" />
+          <Popover kind="dialog" label="Keyboard shortcuts" placement="top-end" width={340} trigger={({ triggerProps }) => (
+            <IconButton label="Keyboard shortcuts and commands" icon="help" size="sm" className="help-btn" {...triggerProps} tip="Shortcuts" />
           )}>
             {() => (
               <dl className="shortcuts">
@@ -156,45 +187,19 @@ export function Composer({ people, discussion, defaultRoute, replyTo, onClearRep
               </dl>
             )}
           </Popover>
-          {picker && !mentioned.length && (
-            <div className="picker" role="menu">
-              {people.map(p => {
-                const on = recipients.includes(p.id);
-                return (
-                  <label key={p.id} className="picker-item">
-                    <input type="checkbox" checked={on} onChange={() => {
-                      const next = on ? recipients.filter(x => x !== p.id) : [...recipients, p.id];
-                      setPicked(next.length ? next : recipients);
-                    }} />
-                    <Avatar name={p.name} color={p.color} size={18} /> {p.name} <span className="muted">@{p.handle}</span>
-                  </label>
-                );
-              })}
-              <div className="picker-foot">
-                <Button variant="link" size="sm" onClick={() => { setPicked(null); setPicker(false); }}>Reset to default</Button>
-                <Button variant="link" size="sm" onClick={() => setPicker(false)}>Done</Button>
-              </div>
-            </div>
-          )}
         </div>
-        <div className="input-wrap">
-          {suggest && options.length > 0 && (
-            <ul className="suggest" role="listbox" aria-label="Mention suggestions">
-              {options.map((o, i) => (
-                <li key={o.handle} role="option" aria-selected={i === suggest.index} className={i === suggest.index ? 'on' : ''}
-                  onMouseDown={e => { e.preventDefault(); choose(o.handle); }}>
-                  {o.p ? <Avatar name={o.p.name} color={o.p.color} size={20} /> : <span className="avatar all" aria-hidden="true">@</span>}
-                  <strong>@{o.handle}</strong><span className="muted">{o.sub}</span>
-                </li>
-              ))}
-            </ul>
-          )}
+        <div className="input-wrap" ref={inputWrap}>
+          <ComboboxPopup id={mentionId} label="Mention suggestions" anchor={() => inputWrap.current} open={!!suggest} options={options}
+            active={suggest?.index ?? -1} onHover={i => suggest && setSuggest({ ...suggest, index: i })} onPick={i => choose(options[i].value)} />
           <textarea ref={ta} value={text} rows={1} aria-label="Message"
             placeholder={placeholder}
+            aria-autocomplete="list" aria-expanded={!!suggest && options.length > 0}
+            aria-controls={suggest && options.length ? mentionId : undefined}
+            aria-activedescendant={suggest && options.length && suggest.index >= 0 ? `${mentionId}-o${suggest.index}` : undefined}
             onChange={e => { setText(e.target.value); updateSuggest(e.target.value, e.target.selectionStart); }}
             onKeyDown={onKey}
             onClick={e => updateSuggest(text, (e.target as HTMLTextAreaElement).selectionStart)}
-            onBlur={() => setTimeout(() => setSuggest(null), 120)} />
+            onBlur={() => setSuggest(null)} />
           <IconButton label={editing ? 'Save and resend' : 'Send'} icon="send" className="send-btn" onClick={() => void submit()} disabled={!text.trim()} />
         </div>
       </div>

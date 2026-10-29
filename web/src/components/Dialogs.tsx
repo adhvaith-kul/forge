@@ -2,8 +2,8 @@ import { useEffect, useState } from 'react';
 import { api, type NewParticipant } from '../api.ts';
 import { attempt, getState, lastModelFor, loadGroups, newDiscussion, refreshGroup, refreshProviders, rememberModel, selectGroup, setState, toast, useStore } from '../store.ts';
 import type { Effort, Mode, ModelCatalog, Participant } from '../types.ts';
-import { MODE_DESC, MODE_LABEL, PALETTE, ROLE_PRESETS, defaultDiscussionName, providerLabel } from '../lib.ts';
-import { Avatar, Button, Checkbox, Dialog, Field, Status, Tabs } from '../ui/index.ts';
+import { EFFORT_LABEL, MODE_DESC, MODE_LABEL, PALETTE, ROLE_PRESETS, defaultDiscussionName, providerLabel } from '../lib.ts';
+import { Avatar, Button, Checkbox, Dialog, Field, Select, Status, Stepper, Tabs, type ListOption } from '../ui/index.ts';
 
 // ------------------------------------------------------------------ catalogs
 
@@ -25,40 +25,56 @@ function useCatalog(provider: string | undefined, refreshKey = 0) {
 
 const ALL_EFFORTS: Effort[] = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
 
+const DEFAULT_EFFORT = '__default';
+const FIRST = '__first';
+const MODE_OPTIONS: ListOption<Mode>[] = (['manual', 'auto', 'settle'] as Mode[]).map(m => ({ value: m, label: MODE_LABEL[m], description: MODE_DESC[m] }));
+
 /**
  * Model + effort selects. No automatic choice: the caller supplies the value (e.g. the owner's last-used model), and an
  * empty model shows "Choose a model". Effort defaults to what the provider reports as the model's default, else none.
+ * layout: 'full' (dialogs; with the catalog source and refresh), 'compact' (side by side), 'stack' (popovers).
  */
-export function ModelPicker({ provider, model, effort, onChange, compact }: {
-  provider: string; model: string; effort: Effort | null; onChange: (model: string, effort: Effort | null) => void; compact?: boolean;
+export function ModelPicker({ provider, model, effort, onChange, compact, layout }: {
+  provider: string; model: string; effort: Effort | null; onChange: (model: string, effort: Effort | null) => void;
+  compact?: boolean; layout?: 'full' | 'compact' | 'stack';
 }) {
+  const mode = layout ?? (compact ? 'compact' : 'full');
   const [refresh, setRefresh] = useState(0);
   const { cat, err } = useCatalog(provider, refresh);
   const info = cat?.models.find(m => m.id === model);
   const effortsKnown = !!info?.efforts;
-  const effortOptions = info?.efforts ?? (model ? ALL_EFFORTS : []);
+  const effortValues = info?.efforts ?? (model ? ALL_EFFORTS : []);
+  const modelOptions: ListOption[] = [
+    ...(model && !cat?.models.some(m => m.id === model) ? [{ value: model, label: model, secondary: cat ? 'not in the current list' : undefined }] : []),
+    ...(cat?.models ?? []).map(m => ({
+      value: m.id, label: m.displayName, text: m.displayName,
+      secondary: m.displayName !== m.id ? m.id : undefined,
+      description: m.notes?.length ? m.notes.join(' ') : undefined,
+    })),
+  ];
+  const effortOptions: ListOption[] = [
+    { value: DEFAULT_EFFORT, label: 'Provider default' },
+    ...effortValues.map(x => ({ value: x, label: EFFORT_LABEL[x] ?? x, secondary: effortsKnown ? undefined : 'untested' })),
+  ];
+  const modelHint = err ? <span className="error-text">Couldn't load models: {err}</span>
+    : mode !== 'full' ? undefined
+      : cat ? <>{cat.source === 'static-fallback' ? 'From a built-in list (the provider did not report its models). ' : `Fetched from the provider ${new Date(cat.fetchedAt).toLocaleString()}. `}
+        <Button variant="link" size="sm" onClick={() => setRefresh(r => r + 1)}>Refresh</Button></> : 'Loading models…';
   return (
-    <div className={`model-picker${compact ? ' compact' : ''}`}>
-      <Field label="Model" hint={compact ? (err ? <span className="error-text">Couldn't load models: {err}</span> : undefined) :
-        err ? <span className="error-text">Couldn't load models: {err}</span>
-          : cat ? <>{cat.source === 'static-fallback' ? 'Source: static fallback list (provider did not report its models). ' : `Fetched from provider ${new Date(cat.fetchedAt).toLocaleString()}. `}
-            <Button variant="link" size="sm" onClick={() => setRefresh(r => r + 1)}>Refresh</Button></> : 'Loading models…'}>
-        <select value={model} onChange={e => {
-          const m = cat?.models.find(x => x.id === e.target.value);
-          onChange(e.target.value, m?.efforts ? (m.efforts.includes(effort as Effort) ? effort : m.defaultEffort ?? null) : null);
-        }}>
-          {!model && <option value="">Choose a model…</option>}
-          {!cat?.models.some(m => m.id === model) && model && <option value={model}>{model} (not in current list)</option>}
-          {cat?.models.map(m => <option key={m.id} value={m.id} title={m.id}>{m.displayName}{!compact && m.displayName !== m.id ? ` (${m.id})` : ''}</option>)}
-        </select>
+    <div className={`model-picker is-${mode}`}>
+      <Field label="Model" hint={modelHint}>
+        <Select label="Model" value={model || null} options={modelOptions} placeholder={cat ? 'Choose a model…' : 'Loading models…'}
+          showSecondary={mode !== 'compact'} mono
+          onChange={id => {
+            const m = cat?.models.find(x => x.id === id);
+            onChange(id, m?.efforts ? (m.efforts.includes(effort as Effort) ? effort : m.defaultEffort ?? null) : null);
+          }} />
       </Field>
-      <Field label="Reasoning effort" hint={model && !effortsKnown && info ? 'Not yet tested with this provider. It is sent as chosen; if unsupported, the turn fails with a clear message.' : undefined}>
-        <select value={effort ?? ''} onChange={e => onChange(model, (e.target.value || null) as Effort | null)} disabled={!model}>
-          <option value="">Provider default</option>
-          {effortOptions.map(x => <option key={x} value={x}>{x}{!effortsKnown ? ' (untested)' : ''}</option>)}
-        </select>
+      <Field label="Reasoning effort" hint={model && !effortsKnown && info && mode !== 'compact'
+        ? 'Not yet tested with this provider. It is sent as chosen; if unsupported, the turn fails with a clear message.' : undefined}>
+        <Select label="Reasoning effort" value={effort ?? DEFAULT_EFFORT} options={effortOptions} disabled={!model}
+          onChange={v => onChange(model, v === DEFAULT_EFFORT ? null : v as Effort)} />
       </Field>
-      {!compact && (info?.notes ?? []).length > 0 && <ul className="notes">{info!.notes!.map(n => <li key={n}>{n}</li>)}</ul>}
     </div>
   );
 }
@@ -176,9 +192,7 @@ export function CreateGroupDialog({ projectId, onClose }: { projectId: string; o
         <Field label="Group name"><input value={name} onChange={e => setName(e.target.value)} placeholder="Architecture" maxLength={200} /></Field>
         {projects.length > 1 && (
           <Field label="Project">
-            <select value={project} onChange={e => setProject(e.target.value)}>
-              {projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
-            </select>
+            <Select label="Project" value={project} onChange={setProject} options={projects.map(p => ({ value: p.id, label: p.name }))} />
           </Field>
         )}
       </div>
@@ -210,13 +224,13 @@ export function CreateGroupDialog({ projectId, onClose }: { projectId: string; o
                   <input value={d.name} onChange={e => patch(d.key, { name: e.target.value })} maxLength={60} />
                 </Field>
                 <Field label="Provider">
-                  <select value={d.provider} onChange={e => {
-                    const last = lastModelFor(e.target.value);
-                    patch(d.key, { provider: e.target.value, model: last?.model ?? '', effort: last?.effort ?? null });
-                  }}>
-                    {!configured.has(d.provider as never) && <option value={d.provider}>{providerLabel(d.provider)} (not available)</option>}
-                    {providers.map(p => <option key={p.provider} value={p.provider}>{providerLabel(p.provider)}{p.ready ? '' : ' (not ready)'}</option>)}
-                  </select>
+                  <Select label="Provider" value={d.provider} onChange={v => {
+                    const last = lastModelFor(v);
+                    patch(d.key, { provider: v, model: last?.model ?? '', effort: last?.effort ?? null });
+                  }} options={[
+                    ...(!configured.has(d.provider as never) ? [{ value: d.provider, label: providerLabel(d.provider), secondary: 'not available' }] : []),
+                    ...providers.map(p => ({ value: p.provider, label: providerLabel(p.provider), secondary: p.ready ? undefined : 'not ready' })),
+                  ]} />
                 </Field>
                 <Field label="Color">
                   <div className="swatches">
@@ -227,15 +241,13 @@ export function CreateGroupDialog({ projectId, onClose }: { projectId: string; o
               </div>
               <div className="grid-2">
                 <Field label="Role preset">
-                  <select value={d.preset} onChange={e => {
-                    const pr = ROLE_PRESETS[e.target.value];
-                    patch(d.key, pr ? { preset: e.target.value, roleTitle: pr.title, rolePrompt: pr.prompt } : { preset: 'custom' });
-                  }}>
-                    <option value="pm">Product Manager</option>
-                    <option value="tl">Technical Lead</option>
-                    <option value="critic">Critical Reviewer</option>
-                    <option value="custom">Custom</option>
-                  </select>
+                  <Select label="Role preset" value={d.preset} onChange={v => {
+                    const pr = ROLE_PRESETS[v];
+                    patch(d.key, pr ? { preset: v, roleTitle: pr.title, rolePrompt: pr.prompt } : { preset: 'custom' });
+                  }} options={[
+                    { value: 'pm', label: 'Product Manager' }, { value: 'tl', label: 'Technical Lead' },
+                    { value: 'critic', label: 'Critical Reviewer' }, { value: 'custom', label: 'Custom' },
+                  ]} />
                 </Field>
                 <Field label="Role title"><input value={d.roleTitle} onChange={e => patch(d.key, { roleTitle: e.target.value, preset: 'custom' })} maxLength={100} /></Field>
               </div>
@@ -258,12 +270,10 @@ export function CreateGroupDialog({ projectId, onClose }: { projectId: string; o
         {groupCustom && (
           <div className="grid-2">
             <Field label="Default discussion mode" hint={MODE_DESC[mode]}>
-              <select value={mode} onChange={e => setMode(e.target.value as Mode)}>
-                {(['manual', 'auto', 'settle'] as Mode[]).map(m => <option key={m} value={m}>{MODE_LABEL[m]}</option>)}
-              </select>
+              <Select label="Default discussion mode" value={mode} onChange={setMode} options={MODE_OPTIONS} />
             </Field>
             <Field label="Automatic turns per message" hint={`Used by “${MODE_LABEL.auto}”; enforced by the app.`}>
-              <input type="number" min={0} max={50} value={autoLimit} onChange={e => setAutoLimit(parseInt(e.target.value, 10) || 0)} />
+              <Stepper label="Automatic turns per message" value={autoLimit} min={0} max={50} onChange={setAutoLimit} />
             </Field>
           </div>
         )}
@@ -274,10 +284,17 @@ export function CreateGroupDialog({ projectId, onClose }: { projectId: string; o
 
 // ------------------------------------------------------------------ settings
 
-export function GroupSettingsDialog({ onClose }: { onClose: () => void }) {
+/** `participantId`: open on that participant's card with its role title focused ("Edit role…" in the participant popover). */
+export function GroupSettingsDialog({ onClose, participantId }: { onClose: () => void; participantId?: string }) {
   const groupView = useStore(s => s.groupView);
   const view = useStore(s => s.discussionView);
   const [tab, setTab] = useState<'participants' | 'discussion' | 'group'>('participants');
+  useEffect(() => {
+    if (!participantId) return;
+    const card = document.getElementById(`participant-${participantId}`);
+    card?.scrollIntoView({ block: 'start' });
+    card?.querySelector<HTMLInputElement>('[data-role-title]')?.focus({ preventScroll: true });
+  }, [participantId]);
   if (!groupView) return null;
   const g = groupView.group;
   return (
@@ -288,7 +305,7 @@ export function GroupSettingsDialog({ onClose }: { onClose: () => void }) {
       {tab === 'participants' && groupView.participants.map(p => <ParticipantEditor key={p.id} p={p} />)}
       {tab === 'participants' && <AddParticipant groupId={g.id} />}
       {tab === 'discussion' && view && (
-        <div>
+        <div className="form-stack">
           <p className="hint">Temporarily use a different model or effort in this discussion only. Changing a Claude participant's settings starts a new native session with a catch-up of the discussion.</p>
           {groupView.participants.filter(p => p.active).map(p => <OverrideEditor key={p.id} p={p} discussionId={view.discussion.id} override={view.discussion.overrides[p.id]} />)}
         </div>
@@ -306,11 +323,11 @@ function ParticipantEditor({ p }: { p: Participant }) {
     if (ok) { rememberModel(p.provider, d.model, d.effort); await refreshGroup(); toast('Saved', 'info'); }
   };
   return (
-    <fieldset className="participant-card">
+    <fieldset className="participant-card" id={`participant-${p.id}`}>
       <legend><Avatar name={d.name} color={d.color} size={22} /><span>{d.name}</span><span className="meta-line"><span>@{p.handle}</span><span>{providerLabel(p.provider)}</span></span></legend>
       <div className="grid-2">
         <Field label="Name"><input value={d.name} onChange={e => setD({ ...d, name: e.target.value })} /></Field>
-        <Field label="Role title"><input value={d.roleTitle} onChange={e => setD({ ...d, roleTitle: e.target.value })} /></Field>
+        <Field label="Role title"><input data-role-title value={d.roleTitle} onChange={e => setD({ ...d, roleTitle: e.target.value })} /></Field>
       </div>
       <ModelPicker provider={p.provider} model={d.model} effort={d.effort} onChange={(model, effort) => setD(x => ({ ...x, model, effort }))} />
       <Field label="Role instructions"><textarea rows={4} value={d.rolePrompt} onChange={e => setD({ ...d, rolePrompt: e.target.value })} /></Field>
@@ -335,9 +352,8 @@ function AddParticipant({ groupId }: { groupId: string }) {
       <div className="grid-2">
         <Field label="Name"><input value={d.name} onChange={e => setD({ ...d, name: e.target.value })} /></Field>
         <Field label="Provider">
-          <select value={d.provider} onChange={e => setD({ ...d, provider: e.target.value, model: '', effort: null })}>
-            {providers.map(p => <option key={p.provider} value={p.provider}>{providerLabel(p.provider)}</option>)}
-          </select>
+          <Select label="Provider" value={d.provider} onChange={v => setD({ ...d, provider: v, model: '', effort: null })}
+            options={providers.map(p => ({ value: p.provider, label: providerLabel(p.provider), secondary: p.ready ? undefined : 'not ready' }))} />
         </Field>
       </div>
       <ModelPicker provider={d.provider} model={d.model} effort={d.effort} onChange={(model, effort) => setD(x => x && ({ ...x, model, effort }))} />
@@ -389,34 +405,31 @@ function GroupDefaults() {
     if (ok) { setState({ groupView: ok }); await loadGroups(g.projectId); toast('Saved', 'info'); }
   };
   return (
-    <div>
+    <div className="form-stack">
       <Field label="Group name"><input value={d.name} onChange={e => setD({ ...d, name: e.target.value })} /></Field>
       <Field label="Group instructions" hint="Standing instructions every participant in this group receives.">
         <textarea rows={4} value={d.instructions} onChange={e => setD({ ...d, instructions: e.target.value })} />
       </Field>
       <div className="grid-2">
         <Field label="Messages without an @mention go to">
-          <select value={d.defaultRoute} onChange={e => setD({ ...d, defaultRoute: e.target.value })}>
-            <option value="last">Whoever I addressed last</option>
-            <option value="all">Everyone</option>
-            {people.map(p => <option key={p.id} value={`participant:${p.id}`}>Always {p.name}</option>)}
-          </select>
+          <Select label="Messages without an @mention go to" value={d.defaultRoute} onChange={v => setD({ ...d, defaultRoute: v })} options={[
+            { value: 'last', label: 'Whoever I addressed last' }, { value: 'all', label: 'Everyone' },
+            ...people.map(p => ({ value: `participant:${p.id}`, label: `Always ${p.name}` })),
+          ]} />
         </Field>
         <Field label="Wrap-up synthesis written by">
-          <select value={d.synthesizerId} onChange={e => setD({ ...d, synthesizerId: e.target.value })}>
-            <option value="">First participant ({people[0]?.name})</option>
-            {people.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
-          </select>
+          <Select label="Wrap-up synthesis written by" value={d.synthesizerId || FIRST} onChange={v => setD({ ...d, synthesizerId: v === FIRST ? '' : v })} options={[
+            { value: FIRST, label: 'First participant', secondary: people[0]?.name },
+            ...people.map(p => ({ value: p.id, label: p.name })),
+          ]} />
         </Field>
       </div>
       <div className="grid-3">
         <Field label="Default mode for new discussions">
-          <select value={d.defaultMode} onChange={e => setD({ ...d, defaultMode: e.target.value as Mode })}>
-            {(['manual', 'auto', 'settle'] as Mode[]).map(m => <option key={m} value={m}>{MODE_LABEL[m]}</option>)}
-          </select>
+          <Select label="Default mode for new discussions" value={d.defaultMode} onChange={v => setD({ ...d, defaultMode: v })} options={MODE_OPTIONS} />
         </Field>
-        <Field label={`“${MODE_LABEL.auto}” turn limit`}><input type="number" min={0} max={50} value={d.autoLimit} onChange={e => setD({ ...d, autoLimit: parseInt(e.target.value, 10) || 0 })} /></Field>
-        <Field label={`“${MODE_LABEL.settle}” maximum turns`}><input type="number" min={1} max={100} value={d.settleCeiling} onChange={e => setD({ ...d, settleCeiling: parseInt(e.target.value, 10) || 1 })} /></Field>
+        <Field label={`“${MODE_LABEL.auto}” turn limit`}><Stepper label="Automatic turn limit" value={d.autoLimit} min={0} max={50} onChange={n => setD({ ...d, autoLimit: n })} /></Field>
+        <Field label={`“${MODE_LABEL.settle}” maximum turns`}><Stepper label="Maximum automatic turns" value={d.settleCeiling} min={1} max={100} onChange={n => setD({ ...d, settleCeiling: n })} /></Field>
       </div>
       <div className="row"><span className="spacer" /><Button variant="primary" onClick={() => void save()}>Save group settings</Button></div>
     </div>

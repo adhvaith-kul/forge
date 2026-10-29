@@ -4,7 +4,7 @@ import { api, download, uploadSource, UPLOAD_EXTENSIONS } from '../api.ts';
 import { attempt, loadRepos, loadSources, toast, useStore } from '../store.ts';
 import type { Repo, Source, SourceChunk, SourceHit, SourceOutline } from '../types.ts';
 import { timeLabel } from '../lib.ts';
-import { Button, Icon, IconButton, Status } from '../ui/index.ts';
+import { Button, Icon, IconButton, Segmented, Select, Status, confirmAction } from '../ui/index.ts';
 import { Markdown } from './Markdown.tsx';
 
 const fmtSize = (n: number) => n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${(n / 1024).toFixed(0)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`;
@@ -123,10 +123,10 @@ function useUploader() {
 
 function ScopeSelect({ u }: { u: UploaderState }) {
   return (
-    <select className="control control-sm" value={u.scope} onChange={e => u.setScope(e.target.value as 'project' | 'group')} aria-label="Source scope">
-      <option value="project">the whole project</option>
-      {u.groupId && <option value="group">#{u.groupName} only</option>}
-    </select>
+    <Select size="sm" label="Available to" value={u.scope} onChange={u.setScope} options={[
+      { value: 'project' as const, label: 'The whole project' },
+      ...(u.groupId ? [{ value: 'group' as const, label: `#${u.groupName} only` }] : []),
+    ]} />
   );
 }
 
@@ -209,7 +209,8 @@ function SourceDetail({ source, initialChunk, onBack }: { source: Source; initia
 
   const openChunk = (cid: string) => void attempt(async () => setChunk(await api.sourceChunk(source.id, cid)));
   const remove = async () => {
-    if (!confirm(`Delete "${source.title}"? The original file and its index are removed. Past messages that cited it are kept.`)) return;
+    if (!(await confirmAction({ title: `Delete “${source.title}”?`, confirmLabel: 'Delete source', danger: true,
+      body: 'The original file and its index are removed. Past messages that cited it are kept.' }))) return;
     const ok = await attempt(() => api.deleteSource(source.id));
     if (ok !== undefined) { await loadSources(); onBack(); }
   };
@@ -226,14 +227,15 @@ function SourceDetail({ source, initialChunk, onBack }: { source: Source; initia
       </div>
       {(source.error || source.note) && <p className={source.status === 'failed' ? 'error-text' : 'hint'}>{source.error ?? source.note}</p>}
       <div className="doc-actions">
-        <label className="scope-pick">
+        <div className="scope-pick">
           <span>Available to</span>
-          <select className="control control-sm" value={source.groupId ? 'group' : 'project'} aria-label="Source scope"
-            onChange={e => void attempt(async () => { await api.updateSource(source.id, { groupId: e.target.value === 'group' ? groupId : null }); await loadSources(); })}>
-            <option value="project">the whole project</option>
-            {(groupId || source.groupId) && <option value="group">#{source.groupId && source.groupId !== groupId ? 'another group' : groupName} only</option>}
-          </select>
-        </label>
+          <Select size="sm" label="Available to" value={source.groupId ? 'group' : 'project'}
+            onChange={v => void attempt(async () => { await api.updateSource(source.id, { groupId: v === 'group' ? groupId : null }); await loadSources(); })}
+            options={[
+              { value: 'project', label: 'The whole project' },
+              ...((groupId || source.groupId) ? [{ value: 'group', label: `#${source.groupId && source.groupId !== groupId ? 'another group' : groupName} only` }] : []),
+            ]} />
+        </div>
         <span className="spacer" />
         <Button variant="ghost" size="sm" onClick={() => void attempt(() => download(api.sourceOriginalUrl(source.id), source.filename))}>Download</Button>
         <Button variant="danger" size="sm" onClick={() => void remove()}>Delete source</Button>
@@ -243,7 +245,7 @@ function SourceDetail({ source, initialChunk, onBack }: { source: Source; initia
           <ol className="outline" aria-label="Passages">
             {outline.map(c => (
               <li key={c.id}>
-                <button type="button" className={chunk?.id === c.id ? 'on' : ''} onClick={() => openChunk(c.id)} title={`${c.chars.toLocaleString()} characters`}>
+                <button type="button" className={chunk?.id === c.id ? 'on' : ''} onClick={() => openChunk(c.id)} data-tip={`${c.chars.toLocaleString()} characters`}>
                   {c.locator || `Passage ${c.ord + 1}`}
                 </button>
               </li>
@@ -310,8 +312,9 @@ function RepoRow({ r }: { r: Repo }) {
         {r.error && <span className="source-note error-text">{r.error}</span>}
         <span className="row-actions">
           <Button variant="link" size="sm" disabled={busy} onClick={() => void attempt(async () => { await api.syncRepo(r.id); await loadRepos(); })}>Sync</Button>
-          <Button variant="link" size="sm" className="is-danger" disabled={busy} onClick={() => {
-            if (confirm(`Remove ${r.name}? The local clone is deleted; the original repository is untouched.`)) void attempt(async () => { await api.deleteRepo(r.id); await loadRepos(); });
+          <Button variant="link" size="sm" className="is-danger" disabled={busy} onClick={async () => {
+            if (await confirmAction({ title: `Remove ${r.name}?`, confirmLabel: 'Remove repository', danger: true,
+              body: 'The local clone is deleted. The original repository is untouched.' })) void attempt(async () => { await api.deleteRepo(r.id); await loadRepos(); });
           }}>Remove</Button>
         </span>
       </span>
@@ -340,10 +343,9 @@ function ConnectRepo({ projectId, onDone }: { projectId: string; onDone: () => v
   };
   return (
     <form className="kb-form" onSubmit={e => { e.preventDefault(); if (where.trim()) void submit(); }}>
-      <div className="segmented small" role="radiogroup" aria-label="Repository location">
-        <button type="button" role="radio" aria-checked={kindSel === 'remote'} className={kindSel === 'remote' ? 'on' : ''} onClick={() => setKind('remote')}>GitHub / remote URL</button>
-        <button type="button" role="radio" aria-checked={kindSel === 'local'} className={kindSel === 'local' ? 'on' : ''} onClick={() => setKind('local')}>Local folder</button>
-      </div>
+      <Segmented label="Repository location" value={kindSel} onChange={setKind} options={[
+        { value: 'remote', label: 'GitHub or remote URL' }, { value: 'local', label: 'Local folder' },
+      ]} />
       <input className="control" autoFocus value={where} onChange={e => setWhere(e.target.value)} aria-label={kindSel === 'remote' ? 'Repository URL' : 'Local path'}
         placeholder={kindSel === 'remote' ? 'https://github.com/owner/repo' : '/Users/you/code/project'} />
       <div className="grid-2">

@@ -5,7 +5,7 @@ import { ApiError, api, download } from '../api.ts';
 import { attempt, clearDocFocus, loadDocs, openMessage, selectDoc, setRightTab, toast, toggleDocs, useStore } from '../store.ts';
 import type { DocDetail, DocVersion, Participant, Proposal } from '../types.ts';
 import { timeLabel } from '../lib.ts';
-import { Banner, Button, Checkbox, EmptyState, Icon, IconButton, MenuItem, MenuSeparator, Popover, Status, Tabs } from '../ui/index.ts';
+import { Banner, Button, Checkbox, EmptyState, Icon, IconButton, Menu, MenuItem, MenuSeparator, Segmented, Select, Status, Tabs } from '../ui/index.ts';
 import { Markdown } from './Markdown.tsx';
 import { DiffView } from './DiffView.tsx';
 import { ChangesView } from './Changes.tsx';
@@ -31,7 +31,7 @@ export function DocsPane() {
           { id: 'sources', label: <>Sources{processing > 0 && <span className="spinner" aria-label={`${processing} processing`} />}</> },
         ]} />
         {/* Only shown when the pane overlays the chat (narrow windows), where the header toggle is covered. */}
-        <IconButton label="Close pane" icon="close" className="pane-close" onClick={toggleDocs} title="Close" />
+        <IconButton label="Close pane" icon="close" className="pane-close" onClick={toggleDocs} />
       </header>
       {!project
         ? <EmptyState>Open a group chat to see its documents and project knowledge.</EmptyState>
@@ -66,14 +66,12 @@ function DocumentsTab() {
   return (
     <div className="docs-body">
       <div className="doc-picker">
-        <select className="control" value={selected ?? ''} onChange={e => void attempt(() => selectDoc(e.target.value || null))} aria-label="Document" disabled={!docs.length}>
-          {!docs.length && <option value="">No documents yet</option>}
-          {docs.map(d => (
-            <option key={d.id} value={d.id}>
-              {d.title}{d.discussionId && d.discussionId === discussionId ? ' (this discussion)' : ''}, {docState(d.headNumber, d.approvedNumber)}
-            </option>
-          ))}
-        </select>
+        <Select label="Document" value={selected} placeholder={docs.length ? 'Choose a document…' : 'No documents yet'} disabled={!docs.length}
+          onChange={id => void attempt(() => selectDoc(id))}
+          options={docs.map(d => ({
+            value: d.id, label: d.title, text: d.title, secondary: docState(d.headNumber, d.approvedNumber),
+            group: d.discussionId && d.discussionId === discussionId ? 'This discussion' : 'Other documents in the project',
+          }))} />
         <IconButton label="New document" icon="plus" onClick={() => setCreating(v => !v)} aria-expanded={creating} />
       </div>
       {creating && (
@@ -112,7 +110,7 @@ function DocumentView({ detail }: { detail: DocDetail }) {
   const headApproved = !!approved && approved.id === head.id;
   const shown = viewing === 'approved' && approved ? approved : head;
   const status = !approved ? <Status kind="draft" dot>Draft</Status> : headApproved ? <Status kind="approved" dot>Approved</Status>
-    : <Status kind="draft" dot title={`Version ${approved.number} is approved; the latest draft has changes since then`}>Unapproved changes</Status>;
+    : <Status kind="draft" dot tip={`Version ${approved.number} is approved; the latest draft has changes since then`}>Unapproved changes</Status>;
 
   const approve = () => void attempt(async () => { await api.approveVersion(doc.id, head.id); toast('Approved', 'info'); });
   // D4: show changes since the last approved version (default on whenever the draft is newer than the approval).
@@ -141,28 +139,27 @@ function DocumentView({ detail }: { detail: DocDetail }) {
       <div className="doc-head">
         <div className="doc-title-row">
           <DocTitle id={doc.id} title={doc.title} />
-            <Popover trigger={({ open, toggle }) => (
-              <IconButton label="Document actions" icon="more" onClick={toggle} aria-haspopup="menu" aria-expanded={open} />
+            <Menu label="Document actions" placement="bottom-end" trigger={({ triggerProps }) => (
+              <IconButton label="Document actions" icon="more" {...triggerProps} />
             )}>
-              {close => <>
-                <MenuItem onClick={() => { close(); setMode('history'); }}>Version history</MenuItem>
+              {() => <>
+                <MenuItem onSelect={() => setMode('history')}>Version history</MenuItem>
                 {approved && !headApproved && (
-                  <MenuItem onClick={() => { close(); setMode('read'); setViewing(v => v === 'approved' ? 'head' : 'approved'); }}>
+                  <MenuItem onSelect={() => { setMode('read'); setViewing(v => v === 'approved' ? 'head' : 'approved'); }}>
                     {viewing === 'approved' ? 'Show latest draft' : 'Show approved version'}
                   </MenuItem>
                 )}
                 <MenuSeparator />
-                <MenuItem onClick={() => { close(); exportAs('head'); }}>Export latest as Markdown</MenuItem>
-                <MenuItem disabled={!approved} onClick={() => { close(); exportAs('approved'); }}>Export approved as Markdown</MenuItem>
+                <MenuItem onSelect={() => exportAs('head')}>Export latest as Markdown</MenuItem>
+                <MenuItem disabled={!approved} onSelect={() => exportAs('approved')}>Export approved as Markdown</MenuItem>
                 {approved && !headApproved && <>
                   <MenuSeparator />
-                  <MenuItem onClick={() => {
-                    close();
-                    void attempt(async () => { await api.restoreVersion(doc.id, approved.id); toast('Restored the approved version as the latest draft', 'info'); });
-                  }}>Restore approved version</MenuItem>
+                  <MenuItem onSelect={() => void attempt(async () => {
+                    await api.restoreVersion(doc.id, approved.id); toast('Restored the approved version as the latest draft', 'info');
+                  })}>Restore approved version</MenuItem>
                 </>}
               </>}
-            </Popover>
+            </Menu>
         </div>
         <div className="doc-actions">
           {status}
@@ -174,7 +171,7 @@ function DocumentView({ detail }: { detail: DocDetail }) {
           )}
           {mode === 'history' && <Button variant="ghost" size="sm" onClick={() => setMode('read')}>Back to document</Button>}
           {!headApproved && mode !== 'edit' && (
-            <Button variant="primary" size="sm" onClick={approve} title="Approve the latest version">Approve version</Button>
+            <Button variant="primary" size="sm" onClick={approve}>Approve version</Button>
           )}
         </div>
       </div>
@@ -366,16 +363,15 @@ function History({ detail, people }: { detail: DocDetail; people: Map<string, Pa
         <div className="version-detail">
           <div className="row">
             <strong>Version {pair.v.number}</strong>
-            <div className="segmented small">
-              <button type="button" className={showDiff ? 'on' : ''} onClick={() => setShowDiff(true)}>Changes{pair.parent ? ` since version ${pair.parent.number}` : ''}</button>
-              <button type="button" className={!showDiff ? 'on' : ''} onClick={() => setShowDiff(false)}>Full text</button>
-            </div>
+            <Segmented label="Version view" value={showDiff ? 'diff' : 'full'} onChange={v => setShowDiff(v === 'diff')} options={[
+              { value: 'diff', label: pair.parent ? `Changes since version ${pair.parent.number}` : 'Changes' }, { value: 'full', label: 'Full text' },
+            ]} />
             <span className="spacer" />
             {pair.v.status !== 'approved' && (
               <Button size="sm" onClick={() => void attempt(async () => { await api.approveVersion(detail.document.id, pair.v.id); toast('Approved', 'info'); })}>Approve version</Button>
             )}
             {pair.v.id !== detail.head.id && (
-              <Button size="sm" title="Create a new latest version with this content"
+              <Button size="sm" data-tip="Create a new latest version with this content"
                 onClick={() => void attempt(async () => { await api.restoreVersion(detail.document.id, pair.v.id); toast(`Restored v${pair.v.number} as a new version`, 'info'); })}>Restore</Button>
             )}
           </div>

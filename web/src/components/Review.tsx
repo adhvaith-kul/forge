@@ -8,7 +8,7 @@ import { timeLabel } from '../lib.ts';
 import { ChangesView } from './Changes.tsx';
 import { Markdown } from './Markdown.tsx';
 import { KbCard } from './Knowledge.tsx';
-import { Button, EmptyState, Icon } from '../ui/index.ts';
+import { Button, EmptyState, Icon, confirmAction } from '../ui/index.ts';
 
 interface Group { key: string; discussionId: string | null; label: string; documents: ReviewDocument[]; knowledge: KbItem[] }
 
@@ -54,7 +54,8 @@ function ReviewSection({ g, projectId, isCurrent }: { g: Group; projectId: strin
     if (ok) { toast(`Approved ${g.knowledge.length} — included in future briefings`, 'info'); void loadKb(); void loadReview(); }
   };
   const rejectAll = async () => {
-    if (!confirm(`Reject all ${g.knowledge.length} proposed item${g.knowledge.length === 1 ? '' : 's'} from “${g.label}”?`)) return;
+    if (!(await confirmAction({ title: `Reject ${g.knowledge.length} proposed item${g.knowledge.length === 1 ? '' : 's'}?`,
+      body: `From “${g.label}”. Rejected items stay in the project history and can be reconsidered later.`, confirmLabel: 'Reject all', danger: true }))) return;
     setBusy(true);
     const ok = await attempt(() => api.bulkKnowledge(projectId, g.knowledge.map(i => i.id), 'rejected'));
     setBusy(false);
@@ -108,7 +109,7 @@ function DocReviewCard({ d }: { d: ReviewDocument }) {
     <article className="kb-item review-doc">
       <header>
         <Icon name="doc" size={14} />
-        <button type="button" className="kb-title" onClick={() => void openDocVersion(d.document.id, d.head.id)} title="Open in the Documents tab">
+        <button type="button" className="kb-title" onClick={() => void openDocVersion(d.document.id, d.head.id)} data-tip="Open in the Documents tab">
           {d.document.title}
         </button>
       </header>
