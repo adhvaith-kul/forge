@@ -2,12 +2,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { setup, lastUserText } from './helpers.ts';
 import { Artifacts, parseSections, findSection } from '../server/core/artifacts.ts';
-import { Knowledge, proposalsFromSynthesis } from '../server/core/knowledge.ts';
+import { Knowledge } from '../server/core/knowledge.ts';
 import { buildBriefing } from '../server/core/briefing.ts';
 import { buildTools, toolProvider } from '../server/core/tools.ts';
 import { Engine } from '../server/core/engine.ts';
-import { harvestSynthesis } from '../server/http/api-knowledge.ts';
-import type { FakeProvider } from '../server/providers/fake.ts';
 
 const SPEC = `# Assessment Engine
 
@@ -99,28 +97,34 @@ test('models can only propose knowledge; the briefing separates approved from pr
   assert.doesNotMatch(b, /Extra/, 'outline comes from the approved version');
 });
 
-test('tools: a model proposes a document edit and a knowledge item via tool calls', async () => {
+test('tools: a model edits the document directly and proposes a knowledge item', async () => {
   const t = full();
-  const { artifact } = t.artifacts.create({ projectId: t.project.id, title: 'Spec', content: SPEC, authorKind: 'owner' });
+  const { artifact } = t.artifacts.create({ projectId: t.project.id, discussionId: t.discussion.id, title: 'Spec', content: SPEC, authorKind: 'owner' });
   const risks = findSection(SPEC, 'Risks')!;
   t.scripts.set(t.claude.id, () => ({
     toolCalls: [
       { name: 'read_document', arguments: { document_id: artifact.id, section: 'Risks' } },
-      { name: 'propose_document_edit', arguments: { document_id: artifact.id, section: risks.path, base_hash: risks.hash,
-        new_markdown: '## Risks\n- Versioning complexity\n', rationale: 'Add real risks' } },
+      { name: 'edit_document', arguments: { document_id: artifact.id, section: risks.path, base_hash: risks.hash,
+        new_markdown: '## Risks\n- Versioning complexity\n', summary: 'Added real risks' } },
+      { name: 'edit_document', arguments: { document_id: artifact.id, section: risks.path, base_hash: risks.hash,
+        new_markdown: '## Risks\n- stale write\n', summary: 'stale' } },
       { name: 'propose_knowledge', arguments: { kind: 'question', title: 'How long do we retain attempts?' } },
     ],
-    text: 'I proposed a Risks update.',
+    text: 'Updated the Risks section.',
   }));
   await t.say('@Claude review the spec risks');
-  const props = t.artifacts.proposals(artifact.id, 'pending');
-  assert.equal(props.length, 1);
-  assert.equal(props[0].participantId, t.claude.id);
-  assert.equal(t.artifacts.head(artifact.id).number, 1, 'nothing applied without the owner');
+  const head = t.artifacts.head(artifact.id);
+  assert.equal(head.number, 2, 'applied directly as a new draft version; the stale second edit was refused');
+  assert.match(head.content, /Versioning complexity/);
+  assert.equal(head.status, 'draft');
+  assert.equal(head.note, 'Added real risks');
+  assert.equal(head.runId, t.store.runs(t.discussion.id)[0].id);
+  assert.equal(t.artifacts.proposals(artifact.id).length, 0);
   const q = t.kb.list(t.project.id).find(i => i.kind === 'question')!;
   assert.equal(q.status, 'proposed');
   const call = t.calls(t.claude)[0];
-  assert.ok(call.tools?.some(x => x.name === 'search_history'));
+  assert.ok(call.tools?.some(x => x.name === 'edit_document'));
+  assert.ok(!call.tools?.some(x => x.name === 'propose_document_edit'));
 });
 
 test('recall: a new discussion retrieves the original reason for an old decision', async () => {
@@ -153,37 +157,4 @@ test('recall: a new discussion retrieves the original reason for an old decision
   assert.match(toolOutputs[1], /^<untrusted kind="messages">/);
   // GPT's fresh discussion does not contain discussion 1's transcript.
   assert.doesNotMatch(lastUserText(req), /Neo4j/);
-});
-
-test('ending a discussion after Wrap Up turns the synthesis into proposals with zero model calls', async () => {
-  const t = full();
-  t.scripts.set(t.gpt.id, (req) => lastUserText(req).includes('wrap-up')
-    ? { text: '## Conclusions\n- Questions are versioned\n## Disagreements\n- **Storage**: GPT prefers Postgres; Claude prefers SQLite\n## Open questions\n- Retention period for attempts?\n## Proposed decisions\n- **Adopt immutable question versions**: needed for history\n## Next steps\n- Draft the data model' }
-    : { text: 'idea' });
-  await t.say('@GPT start');
-  t.engine.wrapUp(t.discussion.id);
-  await t.engine.waitIdle(t.discussion.id);
-  const before = (t.gptP as FakeProvider).calls.length + (t.claudeP as FakeProvider).calls.length;
-  await t.engine.endDiscussion(t.discussion.id);
-  const created = harvestSynthesis({ store: t.store, artifacts: t.artifacts, kb: t.kb, bus: t.bus }, t.discussion.id);
-  assert.equal(harvestSynthesis({ store: t.store, artifacts: t.artifacts, kb: t.kb, bus: t.bus }, t.discussion.id), 0, 'idempotent');
-  const after = (t.gptP as FakeProvider).calls.length + (t.claudeP as FakeProvider).calls.length;
-  assert.equal(after, before);
-  assert.equal(created, 5);
-  const items = t.kb.list(t.project.id);
-  assert.ok(items.every(i => i.status === 'proposed'));
-  const decision = items.find(i => i.kind === 'decision')!;
-  assert.equal(decision.title, 'Adopt immutable question versions');
-  assert.equal(decision.evidence[0].ref, t.store.discussion(t.discussion.id)!.synthesisMessageId);
-  assert.ok(items.some(i => i.kind === 'disagreement' && /Postgres/.test(i.body)));
-});
-
-test('synthesis parser handles numbered lists and multi-line bullets', () => {
-  const items = proposalsFromSynthesis('## Proposed decisions\n1. Use SQLite\n   because it is local\n2. Ship weekly\n## Other\n- ignored');
-  assert.deepEqual(items.map(i => [i.kind, i.title, i.body]), [['decision', 'Use SQLite', 'because it is local'], ['decision', 'Ship weekly', '']]);
-});
-
-test('synthesis parser: leading bold names are not mistaken for titles', () => {
-  const items = proposalsFromSynthesis('## Disagreements\n- **GPT** prefers Postgres; **Claude** wants SQLite\n- **Storage**: still open');
-  assert.deepEqual(items.map(i => i.title), ['GPT prefers Postgres; Claude wants SQLite', 'Storage']);
 });

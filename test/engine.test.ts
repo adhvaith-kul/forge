@@ -44,20 +44,16 @@ test('bounded auto: exactly N automatic launches even when agents keep asking fo
   for (const m of t.transcript().filter(m => m.authorKind === 'agent')) assert.equal(m.rootId, root.id);
 });
 
-test('bounded auto: answer to a direct question returns to the asker without an explicit mention', async () => {
+test('only explicit @mentions route: an answer without a mention does not start another turn', async () => {
   const t = setup({ mode: 'auto', autoLimit: 4 });
   t.scripts.set(t.claude.id, () => ({ text: '@GPT how will versioned questions work?' }));
-  t.scripts.set(t.gpt.id, (_r, n) => ({ text: n === 0 ? 'Each question has immutable versions.' : 'ok' }));
+  t.scripts.set(t.gpt.id, () => ({ text: 'Each question has immutable versions.' }));
   await t.say('@Claude review the spec');
-  const texts = t.transcript().filter(m => m.authorKind === 'agent').map(m => m.text);
-  // 1 owner-addressed turn + 4 automatic turns (the limit).
-  assert.deepEqual(texts, ['@GPT how will versioned questions work?', 'Each question has immutable versions.',
-    '@GPT how will versioned questions work?', 'ok', '@GPT how will versioned questions work?']);
-  // GPT's answer was routed back to Claude.
-  const answer = t.transcript().find(m => m.text === 'Each question has immutable versions.')!;
-  assert.deepEqual(answer.targets, [t.claude.id]);
+  const agent = t.transcript().filter(m => m.authorKind === 'agent');
+  assert.deepEqual(agent.map(m => m.text), ['@GPT how will versioned questions work?', 'Each question has immutable versions.']);
+  assert.deepEqual(agent[1].targets, [], 'no implicit answer-return');
+  assert.equal(t.store.runs(t.discussion.id).filter(r => r.automatic).length, 1);
 });
-
 test('until settled: stops when both agents mark [settled]', async () => {
   const t = setup({ mode: 'settle', settleCeiling: 10 });
   t.scripts.set(t.gpt.id, (_r, n) => ({ text: n === 0 ? '@Claude proposal A' : 'Agreed. [settled]' }));
@@ -87,20 +83,14 @@ test('until settled: [needs-owner] pauses automatic turns', async () => {
   assert.ok(t.transcript().some(m => m.kind === 'notice' && /needs your input/.test(m.text)));
 });
 
-test('until settled: repetition stops the loop; the server ceiling is a hard cap', async () => {
-  const t = setup({ mode: 'settle', settleCeiling: 50 });
+test('until settled: no similarity heuristic; only the server ceiling stops a repeating exchange', async () => {
+  const t = setup({ mode: 'settle', settleCeiling: 5 });
   t.scripts.set(t.gpt.id, () => ({ text: '@Claude I still think the event store is the right approach for attempts history' }));
-  t.scripts.set(t.claude.id, (_r, n) => ({ text: `@GPT objection number ${n} with different words ${'x'.repeat(n)}` }));
+  t.scripts.set(t.claude.id, () => ({ text: '@GPT I still think the event store is the wrong approach for attempts history' }));
   await t.say('@GPT go');
-  assert.equal(t.store.budget(t.transcript()[0].id)!.closeReason, 'repetitive');
-
-  const u = setup({ mode: 'settle', settleCeiling: 5 });
-  u.scripts.set(u.gpt.id, (_r, n) => ({ text: `@Claude new idea ${n} ${'alpha beta gamma '.repeat(n)}` }));
-  u.scripts.set(u.claude.id, (_r, n) => ({ text: `@GPT new objection ${n} ${'delta epsilon '.repeat(n * 2)}` }));
-  await u.say('@GPT go');
-  assert.equal(u.store.runs(u.discussion.id).filter(r => r.automatic).length, 5);
+  assert.equal(t.store.runs(t.discussion.id).filter(r => r.automatic).length, 5);
+  assert.equal(t.store.budget(t.transcript()[0].id)!.closeReason, 'limit');
 });
-
 test('mentions inside code blocks, inline code and quotes are not routed', async () => {
   const t = setup({ mode: 'auto' });
   t.scripts.set(t.gpt.id, () => ({ text: 'Example:\n```\n@Claude not me\n```\nand `@Claude` and\n> @Claude quoted' }));
@@ -164,13 +154,15 @@ test('Wrap Up: running turn finishes, no more debate, exactly one unrouted synth
   assert.equal(synthMsg.meta.pendingTargets, undefined);
 });
 
-test('"wrap it up" typed as a message triggers Wrap Up', async () => {
+test('only /wrap wraps up: "wrap it up" is an ordinary message', async () => {
   const t = setup({ mode: 'manual' });
   await t.say('@GPT idea?');
   await t.say('ok, wrap it up');
+  assert.equal(t.store.runs(t.discussion.id).filter(r => r.kind === 'synthesis').length, 0);
+  assert.equal(t.calls(t.gpt).length, 2);
+  await t.say('/wrap');
   assert.equal(t.store.runs(t.discussion.id).filter(r => r.kind === 'synthesis').length, 1);
 });
-
 test('duplicate submission with the same clientId creates one message and one run', async () => {
   const t = setup();
   const a = await t.say('@GPT hello', { clientId: 'c-1' });
@@ -338,4 +330,11 @@ test('owner recipients: a leading @group addresses only those; later mentions ar
   const v = setup();
   await v.say('thoughts on this, @Claude?');
   assert.deepEqual(v.transcript()[0].targets, [v.claude.id]);
+});
+
+test('a discussion without a topic is named with the date and time', () => {
+  const t = setup();
+  const d = t.store.createDiscussion({ groupId: t.group.id, topic: '  ' });
+  assert.match(d.topic, /^Discussion · \d{1,2} [A-Z][a-z]{2}, \d{2}:\d{2}$/);
+  assert.equal(t.store.createDiscussion({ groupId: t.group.id, topic: 'Auth' }).topic, 'Auth');
 });

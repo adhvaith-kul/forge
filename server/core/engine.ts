@@ -7,7 +7,7 @@ import { nowIso } from '../db/index.ts';
 import { buildTurn, type ContextDeps } from './context.ts';
 import { findMentions, ownerRecipients, parseControlTokens, parseOwnerCommand } from './mentions.ts';
 import type { EventBus } from './events.ts';
-import type { Discussion, Message, Mode, Participant, Run, Store } from './store.ts';
+import type { Discussion, Message, MessageMeta, Mode, Participant, Run, Store } from './store.ts';
 
 export class EngineError extends Error {
   readonly status: number;
@@ -30,6 +30,10 @@ export interface EngineOptions {
   /** Optional deterministic project briefing (KB + artifacts). */
   briefing?: (projectId: string, discussionId: string) => string;
   tools?: ToolProvider;
+  /** One line telling the model about the discussion's document (exists / version / state). */
+  documentLine?: (discussionId: string) => string | undefined;
+  /** Extra metadata for an agent's message, e.g. the document versions its run wrote. */
+  annotate?: (run: Run) => Partial<MessageMeta>;
   /** Owner-explicit skills (`/skill-name` in the triggering owner message) → text added to the turn. */
   expandSkills?: (ownerText: string) => string | undefined;
   /** Read-only repository dir for a participant's run, if repo access is enabled. */
@@ -371,7 +375,7 @@ export class Engine {
       const budgetLeft = budget && !budget.closed && budget.mode !== 'manual' ? Math.max(0, budget.maxAuto - budget.launches) : undefined;
       const repoDir = this.opts.repoDir?.(project.id, d.id);
       const messages = this.store.messages(d.id);
-      const probe = buildTurn(deps, { messages, cursorSeq: 0, stateful, freshSession: true, note: { run, trigger, budgetLeft } });
+      const probe = buildTurn(deps, { messages, cursorSeq: 0, stateful, freshSession: true, note: { run, trigger, budgetLeft, documentLine: this.opts.documentLine?.(d.id) } });
       const repoKey = repoDir ? `${repoDir}@${this.opts.repoRevision?.(project.id, d.id) ?? ''}` : undefined;
       const fp = sessionFingerprint(probe.fingerprint, run.modelRequested, run.effort, repoKey);
       const freshSession = !existing || existing.fingerprint !== fp;
@@ -381,7 +385,7 @@ export class Engine {
       }
       const packet = buildTurn(deps, {
         messages, cursorSeq: freshSession ? 0 : existing!.cursorSeq, stateful, freshSession,
-        note: { run, trigger, budgetLeft }, maxChars: this.opts.transcriptChars,
+        note: { run, trigger, budgetLeft, documentLine: this.opts.documentLine?.(d.id) }, maxChars: this.opts.transcriptChars,
       });
       if (trigger.authorKind === 'owner' && this.opts.expandSkills) {
         const extra = this.opts.expandSkills(trigger.text);
@@ -479,13 +483,14 @@ export class Engine {
     const trigger = this.store.message(run.triggerMessageId)!;
     const base = { discussionId: d.id, authorKind: 'agent' as const, participantId: p.id, causeId: trigger.id,
       rootId: run.rootId, runId: run.id, replyToId: trigger.authorKind === 'owner' ? trigger.id : null };
+    const extra: Partial<MessageMeta> = this.opts.annotate?.(run) ?? {};
 
     if (outcome !== 'done') {
       const status = outcome === 'cancelled' ? 'stopped' as const : 'failed' as const;
       let message: Message | undefined;
       if (text.trim() || status === 'failed') {
         message = this.store.appendMessage({ ...base, kind: run.kind === 'synthesis' ? 'synthesis' : 'chat', status, text,
-          meta: err ? { error: err, modelReported: reported ?? undefined } : {} }).message;
+          meta: { ...extra, ...(err ? { error: err, modelReported: reported ?? undefined } : {}) } }).message;
         this.emitMessage(message, true);
       }
       this.emitRun(this.store.updateRun(run.id, {
@@ -503,7 +508,7 @@ export class Engine {
     const tokens = parseControlTokens(text);
     const people = this.store.participants(d.groupId);
     if (run.kind === 'synthesis') {
-      const { message } = this.store.appendMessage({ ...base, kind: 'synthesis', text: tokens.cleaned || text, meta: { modelReported: reported ?? undefined } });
+      const { message } = this.store.appendMessage({ ...base, kind: 'synthesis', text: tokens.cleaned || text, meta: { ...extra, modelReported: reported ?? undefined } });
       this.emitMessage(message, true);
       this.emitRun(this.store.updateRun(run.id, { status: 'done', endedAt: nowIso(), messageId: message.id, partialText: null, modelReported: reported }));
       // Back to manual after a wrap-up so the debate cannot restart on its own.
@@ -513,22 +518,18 @@ export class Engine {
     }
 
     if (tokens.pass) {
-      const { message } = this.store.appendMessage({ ...base, text: '', meta: { passed: true, modelReported: reported ?? undefined } });
+      const { message } = this.store.appendMessage({ ...base, text: '', meta: { ...extra, passed: true, modelReported: reported ?? undefined } });
       this.emitMessage(message, true);
       this.emitRun(this.store.updateRun(run.id, { status: 'done', endedAt: nowIso(), messageId: message.id, partialText: null, modelReported: reported }));
       return;
     }
 
+    // Only explicit @mentions route (no implicit answer-return).
     const others = people.filter(x => x.id !== p.id);
-    let targets = findMentions(tokens.cleaned, others);
-    // Answer return: a direct question from another agent gets its answer routed back.
-    if (!targets.length && trigger.authorKind === 'agent' && trigger.participantId && trigger.participantId !== p.id &&
-      trigger.targets.includes(p.id) && !tokens.settled && !tokens.needsOwner && others.some(o => o.id === trigger.participantId)) {
-      targets = [trigger.participantId];
-    }
+    const targets = findMentions(tokens.cleaned, others);
     const { message } = this.store.appendMessage({
       ...base, text: tokens.cleaned, targets,
-      meta: { settled: tokens.settled || undefined, needsOwner: tokens.needsOwner || undefined, modelReported: reported ?? undefined },
+      meta: { ...extra, settled: tokens.settled || undefined, needsOwner: tokens.needsOwner || undefined, modelReported: reported ?? undefined },
     });
     this.emitRun(this.store.updateRun(run.id, { status: 'done', endedAt: nowIso(), messageId: message.id, partialText: null, modelReported: reported }));
     this.route(d, message, run, tokens);
@@ -552,7 +553,6 @@ export class Engine {
       if (budget.mode === 'settle') {
         if (tokens.needsOwner) this.store.closeBudget(run.rootId, 'needs_owner');
         else if (this.allSettled(d.id, run.rootId, d.groupId)) this.store.closeBudget(run.rootId, 'settled');
-        else if (this.isRepetitive(d.id, run.rootId, msg)) this.store.closeBudget(run.rootId, 'repetitive');
       }
       const created: Run[] = [];
       for (const t of msg.targets) {
@@ -577,7 +577,6 @@ export class Engine {
         ? `Automatic turn limit reached (${b?.launches}/${b?.maxAuto}). ${names} was not invoked. Mention them yourself to continue.`
         : reason === 'settled' ? `The participants marked this exchange settled. ${names} was not invoked.`
           : reason === 'needs_owner' ? `A participant needs your input. Automatic turns paused.`
-            : reason === 'repetitive' ? `The exchange started repeating itself, so automatic turns stopped. ${names} was not invoked.`
               : reason === 'wrap_up' ? `Wrapping up. ${names} was not invoked.`
                 : `${names} was not invoked (${reason.replace(/_/g, ' ')}).`;
       this.notice(d.id, text, msg.rootId ?? undefined);
@@ -598,12 +597,6 @@ export class Engine {
     for (const m of chain) latest.set(m.participantId!, m);
     const required = Math.min(2, this.store.participants(groupId).length);
     return latest.size >= required && [...latest.values()].every(m => m.meta.settled);
-  }
-
-  private isRepetitive(discussionId: string, rootId: string, msg: Message) {
-    const prev = this.store.messages(discussionId)
-      .filter(m => m.rootId === rootId && m.participantId === msg.participantId && m.id !== msg.id && m.status === 'complete').at(-1);
-    return !!prev && similarity(prev.text, msg.text) >= 0.8;
   }
 
   private interruptAutomaticChains(discussionId: string, reason: string) {
@@ -694,19 +687,4 @@ function mergeUsage(a: Run['usage'], b: NonNullable<Run['usage']>): NonNullable<
   const out: Record<string, number> = { ...(a ?? {}) } as Record<string, number>;
   for (const [k, v] of Object.entries(b)) if (typeof v === 'number') out[k] = (out[k] ?? 0) + v;
   return out;
-}
-
-/** Word-trigram Jaccard similarity, 0..1. */
-export function similarity(a: string, b: string) {
-  const grams = (s: string) => {
-    const w = s.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
-    const g = new Set<string>();
-    for (let i = 0; i + 2 < w.length; i++) g.add(`${w[i]} ${w[i + 1]} ${w[i + 2]}`);
-    return g;
-  };
-  const A = grams(a), B = grams(b);
-  if (!A.size || !B.size) return a.trim().toLowerCase() === b.trim().toLowerCase() ? 1 : 0;
-  let inter = 0;
-  for (const x of A) if (B.has(x)) inter++;
-  return inter / (A.size + B.size - inter);
 }

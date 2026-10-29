@@ -230,7 +230,7 @@ Sections are ordered from most stable to most changing, which maximises prompt-p
 | `search_sources(query)` / `read_source(id, page\|section)` | Uploaded documents, with page/section refs. |
 | `read_artifact(id, section?, version?)` | Current or historical artifact text. |
 | `list_knowledge(filter)` / `read_knowledge(id)` | KB items and their evidence. |
-| `propose_artifact_edit(artifact, section_path, base_hash, new_markdown, rationale)` | Creates a draft revision. Rejected if `base_hash` is stale. |
+| `create_document(title, markdown)` / `edit_document(document, section, base_hash, new_markdown, summary)` | The discussion's one living document. Edits apply directly as new draft versions; a stale `base_hash` is refused. |
 | `propose_knowledge(kind, title, body, evidence)` | Creates a *proposed* KB item. |
 | `repo_tree / repo_grep / repo_read(path, lines)` | GPT's read-only repo access. Results are stamped with `repo@sha`. Claude uses native Read/Grep/Glob. |
 | `activate_skill(name)` | Loads a SKILL.md body on demand. |
@@ -247,9 +247,9 @@ Sections are ordered from most stable to most changing, which maximises prompt-p
 - A Claude `compact_boundary` event is recorded and shown. The durable record is unaffected.
 
 ### 6.5 Finalization
-**End discussion** reuses the Wrap-Up synthesis if one exists (no extra model call).
-1. The synthesis is parsed into KB *proposals*: decisions, rejections, open questions, disagreements.
-2. The owner reviews them: approve, edit or reject.
+**Wrap Up**: the synthesizing model writes the synthesis and proposes knowledge items itself, through `propose_knowledge`. In a synthesis turn the tool accepts only `decision`, `question` and `disagreement`, and this is enforced in code. The app never parses the synthesis text.
+1. **End discussion** makes no model call. It reports how many of the discussion's items are still awaiting review.
+2. The owner reviews them: approve, edit, reject, or Approve all.
 3. Approved items join future briefings.
 
 ---
@@ -263,6 +263,8 @@ Sections are ordered from most stable to most changing, which maximises prompt-p
 
 **Agent-to-agent:**
 - A mention in an agent message, outside code or quotes, creates a **routed request** linked by `cause_id` and `root_id`.
+- Only explicit @mentions route. An answer without a mention starts no further turn, and the models' rules tell them to @mention whoever should respond.
+- **Owner recipients:** a message that starts with @mentions goes to exactly those participants; otherwise every mention in it counts. With no mention, the group's routing rule applies.
 
 **Modes:** a run is permitted only if the discussion mode and the root's budget ledger allow it. The scheduler checks before every launch, so prompts cannot extend a limit.
 
@@ -270,7 +272,7 @@ Sections are ordered from most stable to most changing, which maximises prompt-p
 |---|---|---|
 | Manual (default) | runs | **not launched.** Shown as a "Claude asked GPT — send?" chip. |
 | Bounded Auto | runs | launched while `launches < limit` (default 4 per root message) |
-| Until Settled | runs | launched until every agent signals `[settled]` or `[needs-owner]`, a repetition detector trips, the hard ceiling (default 12) is hit, or the owner intervenes |
+| Until Settled | runs | launched until every agent signals `[settled]` or one signals `[needs-owner]`, the hard ceiling (default 12) is hit, or the owner intervenes. There is no similarity heuristic. |
 
 - One run per participant at a time. Different participants may run in parallel.
 - **Stop:**
@@ -278,7 +280,7 @@ Sections are ordered from most stable to most changing, which maximises prompt-p
   2. Interrupt running ones (Claude control request, GPT fetch abort).
   3. Bump the discussion epoch, so late events are discarded.
   4. Keep partial text, marked "stopped".
-- **Wrap Up** (`/wrap`, the button, or "wrap it up" with a confirm chip):
+- **Wrap Up** (`/wrap` or the button only; there is no phrase detection):
   1. The discussion enters `wrapping`. No new agent-to-agent launches.
   2. Running turns finish.
   3. Exactly one synthesis run from the designated synthesizer (default: the first participant). It produces Conclusions / Disagreements / Open questions / Proposed decisions / Proposed artifact changes / Next steps.
@@ -289,7 +291,7 @@ Sections are ordered from most stable to most changing, which maximises prompt-p
 
 ## 8. Artifacts
 - Markdown documents scoped to a project or a discussion. Versions are immutable rows.
-- Models edit through `propose_artifact_edit` (section-level, with a base hash). Proposals show as a diff in the right pane (CodeMirror merge view, accept or reject per chunk).
+- **One living document per discussion.** The models' rules say to write specs, plans and designs into it (`create_document`, then `edit_document`) and to give only a short summary in the chat. Every turn note states whether the document exists and its version. Agent edits apply directly as new draft versions, tagged with the run that wrote them, and each agent message lists the versions its run wrote. The owner approves versions. (Section proposals from Milestone 3 remain readable for older documents.)
 - Owner edits create new versions directly.
 - Versions are marked `draft` or `approved`. Briefings use the latest approved version, and the latest draft is offered via tools.
 - Export as `.md`. Links back to the conversation are stored as `[^m142]` footnotes that resolve to message permalinks.

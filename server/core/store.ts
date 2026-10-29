@@ -37,6 +37,8 @@ export interface MessageMeta {
   notice?: string;
   error?: { code: string; message: string };
   modelReported?: string;
+  /** Document versions this message's run wrote (B3). */
+  documentEdits?: { artifactId: string; title: string; versionId: string; number: number; created: boolean }[];
 }
 export interface Message {
   id: string; discussionId: string; seq: number; authorKind: 'owner' | 'agent' | 'system';
@@ -185,8 +187,9 @@ export class Store {
   createDiscussion(d: { groupId: string; topic?: string; mode?: Mode }): Discussion {
     const g = this.group(d.groupId); if (!g) throw new Error('group not found');
     const id = newId('d_');
+    const topic = d.topic?.trim() || defaultDiscussionName(new Date());
     this.db.prepare(`INSERT INTO discussions (id, group_id, topic, mode, auto_limit, settle_ceiling, approve_each, created_at)
-      VALUES (?,?,?,?,?,?,?,?)`).run(id, g.id, d.topic ?? '', d.mode ?? g.defaultMode, g.autoLimit, g.settleCeiling, g.approveEach ? 1 : 0, nowIso());
+      VALUES (?,?,?,?,?,?,?,?)`).run(id, g.id, topic, d.mode ?? g.defaultMode, g.autoLimit, g.settleCeiling, g.approveEach ? 1 : 0, nowIso());
     this.touchGroup(g.id);
     return this.discussion(id)!;
   }
@@ -322,6 +325,15 @@ export class Store {
       ORDER BY rank LIMIT ?`).all(ftsQuery(query), projectId, excludeDiscussionId, limit)
       .map(r => ({ message: mapMessage(r), snippet: r.snip as string, discussionTopic: r.d_topic as string, groupName: r.g_name as string }));
   }
+}
+
+/** Deterministic default name when the owner gives no topic: "Discussion · 29 Oct, 14:05" (local time). */
+export function defaultDiscussionName(at: Date): string {
+  const day = at.getDate();
+  const month = at.toLocaleString('en-GB', { month: 'short' });
+  const hh = String(at.getHours()).padStart(2, '0');
+  const mm = String(at.getMinutes()).padStart(2, '0');
+  return `Discussion · ${day} ${month}, ${hh}:${mm}`;
 }
 
 /** Turn free text into a safe FTS5 query: quoted terms joined by OR, prefix match on the last word. */

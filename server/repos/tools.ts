@@ -107,7 +107,7 @@ export function withRunTools(base: ToolProvider,
       const inner = base.forRun(c);
       const added = extra(c);
       if (!added.length) return inner;
-      const ctx: ToolCtx = { projectId: c.projectId, groupId: c.discussion.groupId, discussionId: c.discussion.id, participantId: c.participant.id, runId: c.run.id };
+      const ctx: ToolCtx = { projectId: c.projectId, groupId: c.discussion.groupId, discussionId: c.discussion.id, participantId: c.participant.id, runId: c.run.id, runKind: c.run.kind };
       const byName = new Map(added.map(t => [t.spec.name, t]));
       return {
         tools: [...(inner?.tools ?? []), ...added.map(t => t.spec)],

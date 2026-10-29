@@ -9,7 +9,7 @@ export interface Artifact {
 }
 export interface ArtifactVersion {
   id: string; artifactId: string; number: number; parentId: string | null; content: string; authorKind: 'owner' | 'agent';
-  participantId: string | null; messageId: string | null; status: 'draft' | 'approved'; note: string; createdAt: string;
+  participantId: string | null; messageId: string | null; runId: string | null; status: 'draft' | 'approved'; note: string; createdAt: string;
 }
 export interface Proposal {
   id: string; artifactId: string; baseVersionId: string; sectionPath: string; baseHash: string; newText: string; rationale: string;
@@ -27,7 +27,8 @@ type Row = Record<string, any>;
 const mapA = (r: Row): Artifact => ({ id: r.id, projectId: r.project_id, groupId: r.group_id, discussionId: r.discussion_id, title: r.title,
   kind: r.kind, headVersionId: r.head_version_id, approvedVersionId: r.approved_version_id, createdAt: r.created_at, updatedAt: r.updated_at });
 const mapV = (r: Row): ArtifactVersion => ({ id: r.id, artifactId: r.artifact_id, number: r.number, parentId: r.parent_id, content: r.content,
-  authorKind: r.author_kind, participantId: r.participant_id, messageId: r.message_id, status: r.status, note: r.note, createdAt: r.created_at });
+  authorKind: r.author_kind, participantId: r.participant_id, messageId: r.message_id, runId: r.run_id ?? null, status: r.status, note: r.note,
+  createdAt: r.created_at });
 const mapP = (r: Row): Proposal => ({ id: r.id, artifactId: r.artifact_id, baseVersionId: r.base_version_id, sectionPath: r.section_path,
   baseHash: r.base_hash, newText: r.new_text, rationale: r.rationale, participantId: r.participant_id, messageId: r.message_id, runId: r.run_id,
   status: r.status, resultVersionId: r.result_version_id, createdAt: r.created_at, resolvedAt: r.resolved_at });
@@ -86,22 +87,22 @@ export class Artifacts {
   constructor(db: Db) { this.db = db; }
 
   create(a: { projectId: string; groupId?: string | null; discussionId?: string | null; title: string; content: string; kind?: string;
-    authorKind: 'owner' | 'agent'; participantId?: string | null; messageId?: string | null; note?: string }): { artifact: Artifact; version: ArtifactVersion } {
+    authorKind: 'owner' | 'agent'; participantId?: string | null; messageId?: string | null; runId?: string | null; note?: string }): { artifact: Artifact; version: ArtifactVersion } {
     return tx(this.db, () => {
       const id = newId('art_'); const now = nowIso();
       this.db.prepare(`INSERT INTO artifacts (id, project_id, group_id, discussion_id, title, kind, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?)`)
         .run(id, a.projectId, a.groupId ?? null, a.discussionId ?? null, a.title.trim() || 'Untitled', a.kind ?? 'spec', now, now);
-      const version = this.addVersion(id, null, a.content, a.authorKind, a.participantId ?? null, a.messageId ?? null, a.note ?? 'Created');
+      const version = this.addVersion(id, null, a.content, a.authorKind, a.participantId ?? null, a.messageId ?? null, a.note ?? 'Created', a.runId ?? null);
       return { artifact: this.get(id)!, version };
     });
   }
 
   private addVersion(artifactId: string, parentId: string | null, content: string, authorKind: 'owner' | 'agent',
-    participantId: string | null, messageId: string | null, note: string): ArtifactVersion {
+    participantId: string | null, messageId: string | null, note: string, runId: string | null = null): ArtifactVersion {
     const n = (this.db.prepare('SELECT COALESCE(MAX(number),0)+1 n FROM artifact_versions WHERE artifact_id=?').get(artifactId) as Row).n;
     const id = newId('ver_'); const now = nowIso();
-    this.db.prepare(`INSERT INTO artifact_versions (id, artifact_id, number, parent_id, content, author_kind, participant_id, message_id, note, created_at)
-      VALUES (?,?,?,?,?,?,?,?,?,?)`).run(id, artifactId, n, parentId, content, authorKind, participantId, messageId, note, now);
+    this.db.prepare(`INSERT INTO artifact_versions (id, artifact_id, number, parent_id, content, author_kind, participant_id, message_id, note, created_at, run_id)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?)`).run(id, artifactId, n, parentId, content, authorKind, participantId, messageId, note, now, runId);
     this.db.prepare('UPDATE artifacts SET head_version_id=?, updated_at=? WHERE id=?').run(id, now, artifactId);
     // Pending proposals against older versions may now be stale; they are re-checked when accepted.
     return this.version(id)!;
@@ -129,6 +130,36 @@ export class Artifacts {
     const a = this.mustGet(artifactId);
     return this.version(a.headVersionId!)!;
   }
+  /** The discussion's living document (one per discussion; the oldest if several exist). */
+  forDiscussion(discussionId: string) {
+    const r = this.db.prepare('SELECT * FROM artifacts WHERE discussion_id=? ORDER BY created_at LIMIT 1').get(discussionId);
+    return r ? mapA(r) : undefined;
+  }
+  versionsByRun(runId: string) {
+    return this.db.prepare('SELECT * FROM artifact_versions WHERE run_id=? ORDER BY created_at, number').all(runId).map(mapV);
+  }
+
+  /**
+   * Agent edit applied directly to the draft (owner approves versions later). The section must still match the
+   * hash the agent read, so concurrent edits are never overwritten.
+   */
+  agentEdit(e: { artifactId: string; sectionPath: string; baseHash: string; newText: string; participantId: string | null;
+    runId: string | null; summary?: string }): ArtifactVersion {
+    return tx(this.db, () => {
+      const head = this.head(e.artifactId);
+      const sec = findSection(head.content, e.sectionPath);
+      if (!sec) throw new ArtifactError(`Section "${e.sectionPath}" not found. Call read_document to see the current sections.`);
+      if (sec.hash !== e.baseHash) {
+        throw new ArtifactError(`Section "${sec.path || '(whole document)'}" changed since you read it (hash is now ${sec.hash}). Re-read it with read_document and edit again.`, 409);
+      }
+      if (!e.newText.trim()) throw new ArtifactError('new_markdown must not be empty.');
+      const content = replaceSection(head.content, sec, e.newText);
+      if (content === head.content) return head;
+      return this.addVersion(e.artifactId, head.id, content, 'agent', e.participantId, null,
+        e.summary?.trim() ? e.summary.trim().slice(0, 300) : `Edited "${sec.path || 'whole document'}"`, e.runId);
+    });
+  }
+
   approved(artifactId: string) {
     const a = this.mustGet(artifactId);
     return a.approvedVersionId ? this.version(a.approvedVersionId) : undefined;

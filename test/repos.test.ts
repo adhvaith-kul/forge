@@ -56,7 +56,7 @@ async function connected(opts: { gh?: GitHub } = {}) {
   const ready = await done;
   assert.equal(ready.status, 'ready', ready.error ?? '');
   e.repos.setDiscussionRepo(e.discussion.id, ready.id);
-  const ctx: ToolCtx = { projectId: e.project.id, groupId: e.group.id, discussionId: e.discussion.id, participantId: e.gpt.id, runId: 'run_1' };
+  const ctx: ToolCtx = { projectId: e.project.id, groupId: e.group.id, discussionId: e.discussion.id, participantId: e.gpt.id, runId: 'run_1', runKind: 'reply' };
   const tools = new Map(repoToolsFor({ repos: e.repos, gh: e.gh }, e.gpt, e.discussion.id).map(x => [x.spec.name, x]));
   const call = async (name: string, args: unknown) => String(await tools.get(name)!.run(args, ctx));
   return { ...e, repo: ready, tools, call, ctx };
@@ -145,7 +145,8 @@ test('planted instructions in a repo file are returned only inside the untrusted
   ].map(t => t.spec.name);
   assert.deepEqual(all.filter(n => n.startsWith('repo_')).sort(), ['repo_grep', 'repo_read', 'repo_tree']);
   for (const n of all) {
-    if (/^(propose_|create_document$)/.test(n)) continue;   // proposals for owner review; never touch the repo
+    // App-side writes only (knowledge proposals, the discussion's draft document); none touch the repo.
+    if (/^(propose_|create_document$|edit_document$)/.test(n)) continue;
     assert.doesNotMatch(n, /write|exec|run|shell|bash|command|delete|push|commit|edit|checkout|sync/i, n);
   }
   // The file on disk is unchanged, and the clone's worktree is clean.

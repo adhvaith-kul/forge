@@ -2,31 +2,15 @@
 import { HttpError, type Router } from './server.ts';
 import type { Store } from '../core/store.ts';
 import type { Artifacts } from '../core/artifacts.ts';
-import { KB_KINDS, proposalsFromSynthesis, type Knowledge, type KbKind } from '../core/knowledge.ts';
+import { KB_KINDS, type Knowledge, type KbKind } from '../core/knowledge.ts';
 import { buildBriefing } from '../core/briefing.ts';
 import type { EventBus } from '../core/events.ts';
 
 export interface KnowledgeDeps { store: Store; artifacts: Artifacts; kb: Knowledge; bus: EventBus }
 
-/** Turn the discussion's wrap-up synthesis into proposed knowledge items (once, no model call). */
-export function harvestSynthesis(deps: KnowledgeDeps, discussionId: string): number {
-  const { store, kb } = deps;
-  const d = store.discussion(discussionId);
-  if (!d?.synthesisMessageId) return 0;
-  const key = `harvested:${d.id}:${d.synthesisMessageId}`;
-  if (store.db.prepare('SELECT 1 FROM settings WHERE key=?').get(key)) return 0;
-  const msg = store.message(d.synthesisMessageId)!;
-  const group = store.group(d.groupId)!;
-  const items = proposalsFromSynthesis(msg.text);
-  store.tx(() => {
-    for (const i of items) {
-      kb.create({ projectId: group.projectId, kind: i.kind, title: i.title, body: i.body, proposedBy: msg.participantId ?? 'synthesis',
-        discussionId: d.id, evidence: [{ type: 'message', ref: msg.id, note: 'wrap-up synthesis' }] });
-    }
-    store.db.prepare('INSERT INTO settings (key, value) VALUES (?, ?)').run(key, JSON.stringify({ count: items.length }));
-  });
-  if (items.length) deps.bus.emit({ type: 'kb.updated', projectId: group.projectId });
-  return items.length;
+/** Knowledge items still awaiting the owner's review that came from this discussion. */
+export function pendingKnowledgeCount(deps: KnowledgeDeps, discussionId: string): number {
+  return (deps.store.db.prepare(`SELECT COUNT(*) n FROM kb_items WHERE discussion_id=? AND status='proposed'`).get(discussionId) as { n: number }).n;
 }
 
 export function registerKnowledgeRoutes(r: Router, deps: KnowledgeDeps) {
@@ -141,5 +125,12 @@ export function registerKnowledgeRoutes(r: Router, deps: KnowledgeDeps) {
     must(store.project(params.id), 'project');
     return { text: buildBriefing(kb, artifacts, params.id, { groupId: query.get('group') ?? undefined }) };
   });
-  r.post('/discussions/:id/harvest', ({ params }) => ({ created: harvestSynthesis(deps, must(store.discussion(params.id), 'discussion').id) }));
+  r.post('/projects/:id/knowledge/bulk', ({ params, body }) => wrap(() => {
+    must(store.project(params.id), 'project');
+    const ids = Array.isArray(body.ids) ? body.ids.map((x: unknown) => text(x, 'id', 100)).slice(0, 500) : [];
+    if (body.status !== 'approved' && body.status !== 'rejected') throw new HttpError(400, 'status must be approved or rejected');
+    const items = kb.setStatusMany(params.id, ids, body.status);
+    bus.emit({ type: 'kb.updated', projectId: params.id });
+    return { items };
+  }));
 }

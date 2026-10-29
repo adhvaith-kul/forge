@@ -7,7 +7,10 @@ import { KB_KINDS, type Knowledge, type KbKind } from './knowledge.ts';
 import type { ToolProvider } from './engine.ts';
 import { frameMessage } from './context.ts';
 
-export interface ToolCtx { projectId: string; groupId: string; discussionId: string; participantId: string; runId: string }
+export interface ToolCtx { projectId: string; groupId: string; discussionId: string; participantId: string; runId: string; runKind: 'reply' | 'synthesis' }
+
+/** Knowledge kinds a wrap-up synthesis may propose (owner decision D2). */
+export const SYNTHESIS_KINDS = ['decision', 'question', 'disagreement'];
 
 export interface AppTool {
   spec: ToolSpec;
@@ -144,31 +147,34 @@ export function buildTools(deps: { store: Store; artifacts: Artifacts; kb: Knowl
     },
     {
       spec: {
-        name: 'propose_document_edit',
-        description: 'Propose replacing one section of a document (including its heading line). The owner reviews and accepts or rejects it, so describe the change in your message too. Use section "" with the whole-document hash only for a full rewrite.',
+        name: 'edit_document',
+        description: 'Edit one section of a document directly (including its heading line). The change becomes a new draft version immediately; the owner approves versions later. Read the section first with read_document to get its path and hash. Use section "" with the whole-document hash only for a full rewrite.',
         parameters: obj({
           document_id: S('Document id'), section: S('Section path from read_document'), base_hash: S('Hash of that section from read_document'),
-          new_markdown: S('Full replacement Markdown for the section, starting with its heading'), rationale: S('Why this change'),
-        }, ['document_id', 'section', 'base_hash', 'new_markdown']),
+          new_markdown: S('Full replacement Markdown for the section, starting with its heading'), summary: S('One line: what you changed and why'),
+        }, ['document_id', 'section', 'base_hash', 'new_markdown', 'summary']),
       },
       run(a, ctx) {
         const d = artifacts.get(String(a.document_id));
         if (!d || d.projectId !== ctx.projectId) return `Document ${a.document_id} not found.`;
-        const p = artifacts.propose({ artifactId: d.id, sectionPath: String(a.section ?? ''), baseHash: String(a.base_hash ?? ''),
-          newText: String(a.new_markdown ?? ''), rationale: String(a.rationale ?? ''), participantId: ctx.participantId, runId: ctx.runId });
-        return `Proposal ${p.id} recorded for "${p.sectionPath || 'whole document'}". It is pending the owner's review; it is not applied yet.`;
+        const v = artifacts.agentEdit({ artifactId: d.id, sectionPath: String(a.section ?? ''), baseHash: String(a.base_hash ?? ''),
+          newText: String(a.new_markdown ?? ''), participantId: ctx.participantId, runId: ctx.runId, summary: String(a.summary ?? '') });
+        return `Saved "${d.title}" as draft v${v.number}. In the chat, summarise what changed; do not paste the document.`;
       },
     },
     {
       spec: {
         name: 'create_document',
-        description: 'Create a new Markdown document (spec, report, plan) in the project. It starts as an unapproved draft shown in the owner\'s document pane.',
+        description: 'Create this discussion\'s living document (spec, plan, design) when it has none yet. Each discussion has exactly one; once it exists, use edit_document instead. It starts as an unapproved draft in the owner\'s document pane.',
         parameters: obj({ title: S('Document title'), markdown: S('Initial Markdown content, with headings') }, ['title', 'markdown']),
       },
       run(a, ctx) {
+        const existing = artifacts.forDiscussion(ctx.discussionId);
+        if (existing) return `This discussion already has its document [${existing.id}] "${existing.title}". Use read_document and edit_document to change it.`;
         const { artifact, version } = artifacts.create({ projectId: ctx.projectId, groupId: ctx.groupId, discussionId: ctx.discussionId,
-          title: String(a.title ?? 'Untitled'), content: String(a.markdown ?? ''), authorKind: 'agent', participantId: ctx.participantId, note: 'Created by agent' });
-        return `Created document [${artifact.id}] "${artifact.title}" v${version.number} (draft).`;
+          title: String(a.title ?? 'Untitled'), content: String(a.markdown ?? ''), authorKind: 'agent', participantId: ctx.participantId,
+          runId: ctx.runId, note: 'Created' });
+        return `Created document [${artifact.id}] "${artifact.title}" v${version.number} (draft). In the chat, summarise it briefly; do not paste the document.`;
       },
     },
     {
@@ -181,6 +187,9 @@ export function buildTools(deps: { store: Store; artifacts: Artifacts; kb: Knowl
         }, ['kind', 'title']),
       },
       run(a, ctx) {
+        if (ctx.runKind === 'synthesis' && !SYNTHESIS_KINDS.includes(a.kind)) {
+          return `During a wrap-up only ${SYNTHESIS_KINDS.join(', ')} items may be proposed. Keep other points in the synthesis text.`;
+        }
         const evidence = (Array.isArray(a.evidence_message_ids) ? a.evidence_message_ids : []).slice(0, 10)
           .filter((id: string) => store.message(String(id))).map((id: string) => ({ type: 'message' as const, ref: String(id) }));
         const i = kb.create({ projectId: ctx.projectId, kind: a.kind as KbKind, title: String(a.title ?? ''), body: String(a.body ?? ''),
@@ -201,7 +210,8 @@ export function toolProvider(store: Store, tools: () => AppTool[], onChange?: (c
   return {
     forRun({ run, discussion, participant, projectId }: { run: Run; discussion: Discussion; participant: Participant; projectId: string }) {
       const list = tools();
-      const ctx: ToolCtx = { projectId, groupId: discussion.groupId, discussionId: discussion.id, participantId: participant.id, runId: run.id };
+      const ctx: ToolCtx = { projectId, groupId: discussion.groupId, discussionId: discussion.id, participantId: participant.id, runId: run.id,
+        runKind: run.kind };
       const byName = new Map(list.map(t => [t.spec.name, t]));
       return {
         tools: list.map(t => t.spec),
@@ -211,7 +221,7 @@ export function toolProvider(store: Store, tools: () => AppTool[], onChange?: (c
           try {
             const args = typeof call.arguments === 'string' ? JSON.parse(call.arguments || '{}') : call.arguments ?? {};
             const output = await t.run(args, ctx);
-            if (/^(propose_|create_)/.test(t.spec.name)) onChange?.(ctx, t.spec.name);
+            if (/^(propose_|create_|edit_)/.test(t.spec.name)) onChange?.(ctx, t.spec.name);
             return { callId: call.id, output };
           } catch (e) {
             return { callId: call.id, output: `Error: ${(e as Error).message}`, isError: true };

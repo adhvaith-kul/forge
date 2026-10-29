@@ -288,4 +288,9 @@ CREATE INDEX source_chunks_source ON source_chunks(source_id, ord);
 CREATE INDEX repos_project ON repos(project_id);
 CREATE INDEX discussions_repo ON discussions(repo_id);
 `,
+  /* 3 — Phase 1: document versions record the run that wrote them */ `
+ALTER TABLE artifact_versions ADD COLUMN run_id TEXT;
+CREATE INDEX artifact_versions_run ON artifact_versions(run_id);
+CREATE INDEX artifacts_discussion ON artifacts(discussion_id);
+`,
 ];
