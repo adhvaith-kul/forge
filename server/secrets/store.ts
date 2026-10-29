@@ -40,7 +40,10 @@ export class KeychainStore implements SecretStore {
     await run('security', ['add-generic-password', '-U', '-s', SERVICE, '-a', key, '-w', value]);
   }
   async delete(key: string) {
-    try { await run('security', ['delete-generic-password', '-s', SERVICE, '-a', key]); } catch { /* absent */ }
+    // Remove the pre-rename entry too, otherwise get() would migrate it straight back.
+    for (const service of [SERVICE, LEGACY_SERVICE]) {
+      try { await run('security', ['delete-generic-password', '-s', service, '-a', key]); } catch { /* absent */ }
+    }
   }
 }
 
