@@ -322,3 +322,13 @@ The UI labels each value as **measured**, **provider-reported** or **estimated**
 | Claude CLI flags change quickly | Flags centralized; startup self-check of `system/init` (tools, mcp_servers, model); contract tests |
 | Prompt injection via sources or repos | Untrusted framing, plus enforcement in the tool layer rather than in prompts |
 | Model claims "settled" while wrong | The owner approves KB items and artifacts; disagreements are preserved as their own items |
+
+---
+
+## 13. Implementation notes and known limitations (2026-10-29)
+- **Briefing timing.** Claude receives the project briefing when its session starts. Knowledge approved later in the same discussion reaches it through the tools (`list_knowledge`), not a re-sent briefing. GPT is stateless and gets the current briefing on every turn.
+- **Session restarts.** A Claude session restarts (with a catch-up of the discussion) when a participant's model, effort, instructions or connected repo commit changes. The chat shows a notice when this happens.
+- **History search** covers past discussions in the project and excludes the current discussion by default. The current discussion is already in context.
+- **GPT usage.** OpenAI exposes no rate-limit headers on the Sign in with ChatGPT route. The app shows measured tokens and usage-limit errors only.
+- **Claude's repo access** is limited to the clone directory, with Read/Grep/Glob only. Claude can read `.git/` metadata there, which holds no credentials because none are stored.
+- **Not yet built:** OpenRouter provider, Codex fallback adapter, semantic (embedding) retrieval, OCR for scanned PDFs, a desktop wrapper. All are optional and off by default when added.
