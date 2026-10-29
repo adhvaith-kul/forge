@@ -9,12 +9,12 @@ import { Markdown } from './Markdown.tsx';
 import { DiffView } from './DiffView.tsx';
 import { KnowledgeTab } from './Knowledge.tsx';
 import { SourcesTab } from './Sources.tsx';
+import { ReviewTab } from './Review.tsx';
 
 export function DocsPane() {
   const open = useStore(s => s.docsOpen);
   const tab = useStore(s => s.rightTab);
-  const pendingKb = useStore(s => s.kb.filter(i => i.status === 'proposed').length);
-  const pendingDocs = useStore(s => s.docs.filter(d => (d.pendingProposals ?? 0) > 0 || (d.headNumber != null && d.approvedNumber !== d.headNumber)).length);
+  const toReview = useStore(s => s.review?.count ?? 0);
   const project = useStore(s => s.paneProjectId);
   const processing = useStore(s => s.sources.filter(x => x.status === 'pending').length + s.repos.filter(r => r.status === 'cloning' || r.status === 'syncing').length);
   if (!open) return null;
@@ -22,11 +22,14 @@ export function DocsPane() {
     <aside className="docs" aria-label="Documents and knowledge">
       <header className="docs-head">
         <div className="pane-tabs" role="tablist">
+          <button type="button" role="tab" aria-selected={tab === 'review'} className={tab === 'review' ? 'on' : ''} onClick={() => setRightTab('review')}>
+            Review{toReview > 0 && <span className="count">{toReview}</span>}
+          </button>
           <button type="button" role="tab" aria-selected={tab === 'docs'} className={tab === 'docs' ? 'on' : ''} onClick={() => setRightTab('docs')}>
-            Documents{pendingDocs > 0 && <span className="count">{pendingDocs}</span>}
+            Documents
           </button>
           <button type="button" role="tab" aria-selected={tab === 'knowledge'} className={tab === 'knowledge' ? 'on' : ''} onClick={() => setRightTab('knowledge')}>
-            Knowledge{pendingKb > 0 && <span className="count">{pendingKb}</span>}
+            Knowledge
           </button>
           <button type="button" role="tab" aria-selected={tab === 'sources'} className={tab === 'sources' ? 'on' : ''} onClick={() => setRightTab('sources')}>
             Sources{processing > 0 && <span className="spinner" aria-label={`${processing} processing`} />}
@@ -37,7 +40,7 @@ export function DocsPane() {
       </header>
       {!project
         ? <div className="docs-empty"><p className="muted small">Open a group chat to see its documents and project knowledge.</p></div>
-        : tab === 'docs' ? <DocumentsTab /> : tab === 'knowledge' ? <KnowledgeTab /> : <SourcesTab />}
+        : tab === 'review' ? <ReviewTab /> : tab === 'docs' ? <DocumentsTab /> : tab === 'knowledge' ? <KnowledgeTab /> : <SourcesTab />}
     </aside>
   );
 }

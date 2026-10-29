@@ -1,13 +1,16 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api } from '../api.ts';
 import {
-  attempt, dismissOptimistic, retryOptimistic, reviewCount, setDiscussionRepo, setRightTab, setState, toast, toggleDocs, useStore,
+  attempt, dismissOptimistic, refreshGroup, refreshProviders, rememberModel, retryOptimistic, reviewCount, setDiscussionRepo, setRightTab, setState,
+  toast, toggleDocs, useStore,
 } from '../store.ts';
-import type { Discussion, Message, Mode, Participant } from '../types.ts';
-import { MODE_DESC, MODE_LABEL, REASON_LABEL, relativeDay } from '../lib.ts';
-import { Avatar, Icon, Popover } from './ui.tsx';
+import type { Discussion, DiscussionView, Effort, Message, Mode, Participant, Run } from '../types.ts';
+import { MODE_DESC, MODE_LABEL, REASON_LABEL, providerLabel, relativeDay } from '../lib.ts';
+import { Avatar, Field, Icon, Popover } from './ui.tsx';
 import { LiveRun, MessageItem } from './MessageItem.tsx';
 import { Composer } from './Composer.tsx';
+import { ModelPicker } from './Dialogs.tsx';
+import { FinishSheet } from './Finish.tsx';
 
 export interface ChatActions {
   onSettings: () => void;
@@ -23,6 +26,7 @@ export function Chat(actions: ChatActions) {
   const optimisticAll = useStore(s => s.optimistic);
   const [replyTo, setReplyTo] = useState<Message | null>(null);
   const [editing, setEditing] = useState<Message | null>(null);
+  const [finishing, setFinishing] = useState(false);
 
   const people = useMemo(() => new Map((groupView?.participants ?? []).map(p => [p.id, p])), [groupView]);
   const activePeople = useMemo(() => (groupView?.participants ?? []).filter(p => p.active), [groupView]);
@@ -48,14 +52,14 @@ export function Chat(actions: ChatActions) {
   useLayoutEffect(() => {
     if (atBottom.current) toBottom(); else setUnseen(true);
   }, [messages.length, liveLen, runs.length, optimistic.length, toBottom]);
-  useEffect(() => { atBottom.current = true; setUnseen(false); setReplyTo(null); setEditing(null); requestAnimationFrame(() => toBottom()); },
+  useEffect(() => { atBottom.current = true; setUnseen(false); setReplyTo(null); setEditing(null); setFinishing(false); requestAnimationFrame(() => toBottom()); },
     [view?.discussion.id, toBottom]);
 
   if (!groupView) return <EmptyMain />;
   if (!view) {
     return (
       <main className="chat">
-        <ChatHeader {...actions} />
+        <ChatHeader {...actions} onFinish={() => {}} />
         <div className="empty-state">
           <p>No discussion selected.</p>
           <button type="button" className="btn primary" onClick={actions.onNewDiscussion}>Start a discussion</button>
@@ -83,8 +87,8 @@ export function Chat(actions: ChatActions) {
 
   return (
     <main className="chat" aria-label="Conversation">
-      <ChatHeader {...actions} />
-      {d.status === 'wrapping' && <div className="banner">Wrapping up — no further debate. Waiting for the synthesis…</div>}
+      <ChatHeader {...actions} onFinish={() => setFinishing(true)} />
+      <ProviderBanner view={view} people={activePeople} onProviders={actions.onProviders} />
       <div className="chat-scroll" ref={scroller} onScroll={onScroll}>
         <div className="chat-inner">
           {messages.length === 0 && optimistic.length === 0 && <Welcome people={activePeople} mode={d.mode} />}
@@ -104,7 +108,8 @@ export function Chat(actions: ChatActions) {
               </div>
             </article>
           ))}
-          {runs.map(r => <LiveRun key={r.id} run={r} text={live[r.id]} p={people.get(r.participantId)} />)}
+          {/* B4: only replies that are streaming text appear in the transcript; who is running or next shows in the activity line. */}
+          {runs.filter(r => r.status === 'running' && live[r.id]).map(r => <LiveRun key={r.id} run={r} text={live[r.id]} p={people.get(r.participantId)} />)}
         </div>
       </div>
       {unseen && (
@@ -112,6 +117,7 @@ export function Chat(actions: ChatActions) {
           <Icon name="arrowDown" size={14} /> New messages
         </button>
       )}
+      {active && <ActivityLine view={view} people={people} />}
       {active ? (
         <Composer people={activePeople} discussion={d} defaultRoute={groupView.group.defaultRoute}
           replyTo={replyTo} onClearReply={() => setReplyTo(null)} editing={editing} onClearEdit={() => setEditing(null)}
@@ -122,23 +128,19 @@ export function Chat(actions: ChatActions) {
           <button type="button" className="btn primary small" onClick={actions.onNewDiscussion}>Start a new discussion</button>
         </div>
       )}
+      {finishing && <FinishSheet onClose={() => setFinishing(false)} />}
     </main>
   );
 }
 
 /** One row: "# Group · Topic" on the left; participants, mode, run controls, pane toggle and ⋯ on the right. */
-function ChatHeader({ onSettings, onBriefing, onProviders }: ChatActions) {
+function ChatHeader({ onSettings, onBriefing, onProviders, onFinish }: ChatActions & { onFinish: () => void }) {
   const groupView = useStore(s => s.groupView)!;
   const view = useStore(s => s.discussionView);
   const d = view?.discussion;
   const [topic, setTopic] = useState(d?.topic ?? '');
   useEffect(() => setTopic(d?.topic ?? ''), [d?.id, d?.topic]);
-  const busy = (view?.runs ?? []).length > 0;
   const people = groupView.participants.filter(p => p.active);
-
-  // Turn counter for the latest owner-started chain.
-  const lastRoot = [...(view?.messages ?? [])].reverse().find(m => m.authorKind === 'owner' && !m.meta.command);
-  const budget = lastRoot ? view?.budgets.find(b => b.rootId === lastRoot.id) : undefined;
 
   return (
     <header className="chat-head">
@@ -157,29 +159,18 @@ function ChatHeader({ onSettings, onBriefing, onProviders }: ChatActions) {
       </div>
       <div className="head-right">
         <div className="avatar-stack" aria-label="Participants">
-          {people.map(p => <ParticipantBadge key={p.id} p={p} override={d?.overrides[p.id]} />)}
+          {people.map(p => <ParticipantBadge key={p.id} p={p} d={d} override={d?.overrides[p.id]} />)}
         </div>
         {d && <ModeMenu d={d} />}
-        {d && budget && budget.maxAuto > 0 && d.status !== 'ended' && (
-          <span className={`turns${budget.closed ? ' closed' : ''}`}
-            title={budget.closeReason ? `Automatic turns stopped: ${REASON_LABEL[budget.closeReason] ?? budget.closeReason}` : 'Automatic turns used for your last message'}>
-            {budget.launches}/{budget.maxAuto}
-          </span>
-        )}
         {view?.repo && (
           <span className="repo-chip-head" title={`Participants can read ${view.repo.name}@${view.repo.shortSha ?? ''} (read-only). Change it in the ⋯ menu.`}>
             <Icon name="branch" size={12} />{view.repo.name}{view.repo.shortSha ? `@${view.repo.shortSha}` : ''}
           </span>
         )}
-        {d && busy && (
-          <button type="button" className="btn danger small" onClick={() => void attempt(() => api.stop(d.id))} title="Stop all running and queued turns">
-            <Icon name="stop" size={12} /> Stop
-          </button>
-        )}
-        {d && d.status === 'active' && (
-          <button type="button" className="btn small" onClick={() => void attempt(() => api.wrap(d.id))}
-            title="Finish current replies, stop debate and write a synthesis">
-            <Icon name="wrap" size={14} /> Wrap up
+        {d && d.status !== 'ended' && (
+          <button type="button" className="btn small" onClick={onFinish}
+            title="Wrap up the discussion, review what came out of it, and end it">
+            <Icon name="wrap" size={14} /> Finish
           </button>
         )}
         <PaneToggle />
@@ -264,15 +255,15 @@ function MoreMenu({ d, onSettings, onBriefing, onProviders }: { d?: Discussion }
           <div className="menu-sep" role="separator" />
           <button type="button" role="menuitem" className="danger-text" onClick={() => {
             close();
-            if (!confirm('End this discussion? The transcript stays; new messages will need a new discussion.')) return;
+            if (!confirm('End this discussion without the wrap-up review? The transcript stays; nothing is approved; new messages will need a new discussion.')) return;
             void attempt(async () => {
               const res = await api.end(d.id);
               if (res.knowledgeProposals > 0) {
-                setRightTab('knowledge');
+                setRightTab('review');
                 toast(`${res.knowledgeProposals} knowledge item${res.knowledgeProposals === 1 ? '' : 's'} from this discussion await your review.`, 'info');
               }
             });
-          }}>End discussion</button>
+          }}>End without review</button>
         </>}
       </>}
     </Popover>
@@ -299,16 +290,189 @@ function RepoSection({ d }: { d: Discussion }) {
   );
 }
 
-function ParticipantBadge({ p, override }: { p: Participant; override?: { model?: string; effort?: string | null } }) {
+/** E2: click an avatar to change that participant's model, effort or role — for this discussion only, or always. */
+function ParticipantBadge({ p, d, override }: { p: Participant; d?: Discussion; override?: { model?: string; effort?: Effort | null } }) {
   const model = override?.model ?? p.model;
   const effort = override && 'effort' in override ? override.effort : p.effort;
   return (
-    <span className="pbadge" title={`${p.name}${p.roleTitle ? ` — ${p.roleTitle}` : ''}\n@${p.handle} · ${model}${effort ? ` · ${effort}` : ''}${override ? ' (override for this discussion)' : ''}`}>
-      <Avatar name={p.name} color={p.color} size={26} />
-      {override && <span className="pbadge-dot" aria-hidden="true" />}
-    </span>
+    <Popover className="pbadge-wrap" trigger={({ open, toggle }) => (
+      <button type="button" className="pbadge" onClick={toggle} aria-haspopup="dialog" aria-expanded={open}
+        title={`${p.name}${p.roleTitle ? ` — ${p.roleTitle}` : ''}\n@${p.handle} · ${model}${effort ? ` · ${effort}` : ''}${override ? ' (override for this discussion)' : ''}`}
+        aria-label={`${p.name} settings`}>
+        <Avatar name={p.name} color={p.color} size={26} />
+        {override && <span className="pbadge-dot" aria-hidden="true" />}
+      </button>
+    )}>
+      {close => <ParticipantPopover p={p} d={d} override={override} close={close} />}
+    </Popover>
   );
 }
+
+function ParticipantPopover({ p, d, override, close }: { p: Participant; d?: Discussion; override?: { model?: string; effort?: Effort | null }; close: () => void }) {
+  const ended = !d || d.status === 'ended';
+  const [scope, setScope] = useState<'discussion' | 'always'>(override || !ended ? 'discussion' : 'always');
+  const [model, setModel] = useState(override?.model ?? p.model);
+  const [effort, setEffort] = useState<Effort | null>(override && 'effort' in override ? override.effort ?? null : p.effort);
+  const [roleOpen, setRoleOpen] = useState(false);
+  const [roleTitle, setRoleTitle] = useState(p.roleTitle);
+  const [rolePrompt, setRolePrompt] = useState(p.rolePrompt);
+  const [busy, setBusy] = useState(false);
+  const discussionScope = scope === 'discussion' && !ended;
+  const save = async () => {
+    setBusy(true);
+    const ok = await attempt(async () => {
+      if (discussionScope) {
+        await api.setOverride(d!.id, p.id, { model, effort });
+      } else {
+        await api.updateParticipant(p.id, { model, effort, roleTitle, rolePrompt });
+        await refreshGroup();
+      }
+      rememberModel(p.provider, model, effort);
+      return true;
+    });
+    setBusy(false);
+    if (ok) { toast(discussionScope ? `${p.name}: applies to this discussion from the next turn` : `${p.name} updated for the whole group`, 'info'); close(); }
+  };
+  const reset = async () => {
+    if (!d) return;
+    const ok = await attempt(() => api.clearOverride(d.id, p.id));
+    if (ok) { toast(`${p.name} is back to the group default`, 'info'); close(); }
+  };
+  return (
+    <div className="participant-pop" role="dialog" aria-label={`${p.name} settings`} onMouseDown={e => e.stopPropagation()}>
+      <header className="pp-head">
+        <Avatar name={p.name} color={p.color} size={28} />
+        <div><strong>{p.name}</strong><span className="muted small">@{p.handle} · {providerLabel(p.provider)}</span></div>
+      </header>
+      <div className="seg" role="radiogroup" aria-label="Apply to">
+        <button type="button" role="radio" aria-checked={discussionScope} className={discussionScope ? 'on' : ''} disabled={ended}
+          onClick={() => setScope('discussion')}>This discussion only</button>
+        <button type="button" role="radio" aria-checked={!discussionScope} className={!discussionScope ? 'on' : ''} onClick={() => setScope('always')}>Always</button>
+      </div>
+      <ModelPicker compact provider={p.provider} model={model} effort={effort} onChange={(m, e) => { setModel(m); setEffort(e); }} />
+      {!discussionScope && (
+        <div className="pp-role">
+          <button type="button" className="link-btn small" aria-expanded={roleOpen} onClick={() => setRoleOpen(v => !v)}>
+            {roleOpen ? 'Hide role' : `Role: ${roleTitle || 'none'}`}
+          </button>
+          {roleOpen && <>
+            <Field label="Role title"><input value={roleTitle} onChange={e => setRoleTitle(e.target.value)} maxLength={100} /></Field>
+            <Field label="Role instructions"><textarea rows={5} value={rolePrompt} onChange={e => setRolePrompt(e.target.value)} /></Field>
+          </>}
+        </div>
+      )}
+      {discussionScope && <p className="muted small">Group default: {p.model}{p.effort ? ` · ${p.effort}` : ''}. {p.provider === 'claude-cli' ? 'Changing it starts a new Claude session with a catch-up of this discussion.' : ''}</p>}
+      <div className="row">
+        {discussionScope && override && <button type="button" className="link-btn small" onClick={() => void reset()}>Reset to group default</button>}
+        <span className="spacer" />
+        <button type="button" className="btn small ghost" onClick={close}>Cancel</button>
+        <button type="button" className="btn small primary" disabled={busy || !model} onClick={() => void save()}>Save</button>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * B4: one line above the composer while anything is queued, waiting for approval or running (from the server's runs).
+ * The automatic-turn counter comes from the active chain's budget.
+ */
+function ActivityLine({ view, people }: { view: DiscussionView; people: Map<string, Participant> }) {
+  const runs = view.runs;
+  if (!runs.length) return null;
+  const d = view.discussion;
+  const name = (r: Run) => people.get(r.participantId)?.name ?? 'Participant';
+  const ordered = [...runs].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  const running = ordered.filter(r => r.status === 'running');
+  const waiting = ordered.filter(r => r.status === 'awaiting_approval');
+  const queued = ordered.filter(r => r.status === 'queued');
+  const chainRoot = ordered[0]?.rootId;
+  const budget = chainRoot ? view.budgets.find(b => b.rootId === chainRoot) : undefined;
+  // Order: who is replying, who waits for approval, who is next, then the automatic-turn counter.
+  const parts: ReactNode[] = [];
+  for (const r of running) parts.push(<span key={r.id}><strong>{name(r)}</strong> {r.kind === 'synthesis' ? 'is writing the wrap-up' : 'is replying'}</span>);
+  for (const r of waiting) {
+    parts.push(
+      <span key={r.id} className="approval">
+        <strong>{name(r)}</strong> wants an automatic turn
+        <button type="button" className="btn small primary" onClick={() => void attempt(() => api.approveRun(r.id))}>Approve</button>
+        <button type="button" className="btn small ghost" onClick={() => void attempt(() => api.rejectRun(r.id))}>Skip</button>
+      </span>,
+    );
+  }
+  if (queued.length) parts.push(<span key="q">{queued.map(name).join(', ')} next</span>);
+  if (d.mode !== 'manual' && budget && budget.maxAuto > 0) {
+    parts.push(<span key="b" className={`counter${budget.closed ? ' muted' : ''}`}
+      title={budget.closeReason ? `Automatic turns stopped: ${REASON_LABEL[budget.closeReason] ?? budget.closeReason}` : 'Automatic turns used in this exchange'}>
+      auto turns {budget.launches} of {budget.maxAuto}</span>);
+  }
+  return (
+    <div className="activity" role="status" aria-live="polite">
+      <span className="typing" aria-hidden="true"><i /><i /><i /></span>
+      <div className="activity-parts">
+        {parts.map((p, i) => <span key={i} className="activity-part">{i > 0 && <span className="sep" aria-hidden="true">·</span>}{p}</span>)}
+      </div>
+      <button type="button" className="btn danger small" onClick={() => void attempt(() => api.stop(d.id))} title="Stop all running and queued turns">
+        <Icon name="stop" size={12} /> Stop
+      </button>
+    </div>
+  );
+}
+
+/**
+ * A4: a banner only on explicit conditions — a provider used by this group reports not ready, or a participant's latest
+ * message failed with a usage-limit or authentication error.
+ */
+function ProviderBanner({ view, people, onProviders }: { view: DiscussionView; people: Participant[]; onProviders: () => void }) {
+  const providers = useStore(s => s.providers);
+  const [dismissed, setDismissed] = useState<string[]>(() => readDismissed());
+  const [signingIn, setSigningIn] = useState(false);
+  useEffect(() => {
+    if (!signingIn) return;
+    const t = setInterval(() => void refreshProviders(), 2000);
+    const stop = setTimeout(() => setSigningIn(false), 5 * 60_000);
+    return () => { clearInterval(t); clearTimeout(stop); };
+  }, [signingIn]);
+  const used = [...new Set(people.map(p => p.provider))];
+  const down = providers.filter(p => used.includes(p.provider) && !p.ready);
+  useEffect(() => { if (signingIn && !down.some(p => p.provider === 'chatgpt')) setSigningIn(false); }, [signingIn, down]);
+  const errors: Message[] = [];
+  for (const p of people) {
+    const last = [...view.messages].reverse().find(m => m.authorKind === 'agent' && m.participantId === p.id);
+    const code = last?.meta.error?.code;
+    if (last && (code === 'usage_limit' || code === 'auth') && !dismissed.includes(last.id)) errors.push(last);
+  }
+  if (!down.length && !errors.length) return null;
+  const dismiss = (id: string) => { const next = [...dismissed, id].slice(-200); setDismissed(next); writeDismissed(next); };
+  return (
+    <div className="provider-banners">
+      {down.map(p => (
+        <div key={p.provider} className="banner warn" role="alert">
+          <span><strong>{providerLabel(p.provider)}</strong> isn't ready{p.detail ? `: ${p.detail}` : '.'}</span>
+          <span className="spacer" />
+          {p.provider === 'chatgpt'
+            ? <button type="button" className="btn small primary" onClick={() => void attempt(async () => {
+              const { authorizeUrl } = await api.signIn('chatgpt');
+              window.open(authorizeUrl, '_blank', 'noopener,noreferrer');
+              setSigningIn(true);
+            })}>{signingIn ? 'Waiting for sign-in…' : 'Sign in with ChatGPT'}</button>
+            : <button type="button" className="btn small" onClick={onProviders}>Providers</button>}
+        </div>
+      ))}
+      {errors.map(m => (
+        <div key={m.id} className="banner warn" role="alert">
+          <span><strong>{people.find(p => p.id === m.participantId)?.name}</strong>: {m.meta.error!.message}</span>
+          <span className="spacer" />
+          <button type="button" className="icon-btn subtle" onClick={() => dismiss(m.id)} aria-label="Dismiss" title="Dismiss"><Icon name="close" size={14} /></button>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function readDismissed(): string[] {
+  try { return JSON.parse(localStorage.getItem('fo.dismissedBanners') ?? '[]') as string[]; } catch { return []; }
+}
+function writeDismissed(ids: string[]) { try { localStorage.setItem('fo.dismissedBanners', JSON.stringify(ids)); } catch { /* ignore */ } }
 
 function Welcome({ people, mode }: { people: Participant[]; mode: Mode }) {
   return (

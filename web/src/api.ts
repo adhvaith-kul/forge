@@ -1,7 +1,7 @@
 // Thin API client. The per-launch token is injected by the server into <meta name="fo-token">.
 import type {
   Discussion, DiscussionView, DocDetail, DocVersion, DocumentSummary, Effort, GroupView, KbHistory, KbItem, KbKind, Message, Mode,
-  ModelCatalog, Participant, Project, Proposal, ProviderStatus, Repo, Run, SearchResult, Source, SourceChunk, SourceHit, SourceOutline,
+  ModelCatalog, Participant, Project, Proposal, ProviderStatus, Repo, ReviewData, Run, SearchResult, Source, SourceChunk, SourceHit, SourceOutline,
 } from './types.ts';
 
 export const token = document.querySelector<HTMLMetaElement>('meta[name="fo-token"]')?.content ?? '';
@@ -56,6 +56,12 @@ export const api = {
   stop: (id: string) => call('POST', `/discussions/${id}/stop`, {}),
   wrap: (id: string, synthesizerId?: string) => call('POST', `/discussions/${id}/wrap`, synthesizerId ? { synthesizerId } : {}),
   end: (id: string) => call<{ discussion: Discussion; knowledgeProposals: number }>('POST', `/discussions/${id}/end`, {}),
+  /** C2: apply the owner's review-sheet selections atomically, then end the discussion. */
+  finish: (id: string, b: { approveKnowledge: string[]; rejectKnowledge?: string[]; approveVersionId?: string | null }) =>
+    call<{ discussion: Discussion; remaining: number }>('POST', `/discussions/${id}/finish`, b),
+  /** D1: everything awaiting the owner's approval in a project (optionally one discussion). */
+  review: (projectId: string, discussionId?: string) =>
+    call<ReviewData>('GET', `/projects/${projectId}/review${discussionId ? `?discussion=${encodeURIComponent(discussionId)}` : ''}`),
 
   message: (id: string) => call<{ message: Message; discussion: Discussion; groupId: string; projectId: string }>('GET', `/messages/${id}`),
   retry: (messageId: string) => call<Run>('POST', `/messages/${messageId}/retry`, {}),

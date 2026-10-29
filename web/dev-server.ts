@@ -66,7 +66,25 @@ const SYNTH = `## Conclusions
 ## Next steps
 - Draft the rubric versioning section and review it next session.`;
 
+// Dev-only switches for exercising the provider banner (A4) without real providers.
+let chatgptSignedOut = false;
+const devSwitch = (req: TurnRequest): FakeReply | undefined => {
+  const t = lastText(req);
+  // Checked newest-first: a stateless participant's input also contains earlier owner messages.
+  if (t.lastIndexOf('[simulate signed out]') > t.lastIndexOf('[simulate usage limit]')) {
+    chatgptSignedOut = true;
+    setTimeout(() => app.bus.emit({ type: 'provider.status', provider: 'chatgpt', detail: 'signed-out' }), 50);
+    return { text: 'Simulated: ChatGPT now reports "not signed in".' };
+  }
+  if (t.includes('[simulate usage limit]') && !t.includes('[simulate signed out]')) {
+    return { error: { code: 'usage_limit', message: "You've hit your ChatGPT usage limit · resets 3:45 PM. See ChatGPT Settings → Usage." } };
+  }
+  return undefined;
+};
+
 const gpt = (req: TurnRequest, n: number): FakeReply => {
+  const dev = devSwitch(req);
+  if (dev) return dev;
   if (isWrap(req)) return { toolCalls: wrapKnowledge, text: SYNTH, chunkDelayMs: 8 };
   if (!discDoc(req)) {
     return {
@@ -119,9 +137,14 @@ const scripted = (fn: (req: TurnRequest, n: number) => FakeReply) => (req: TurnR
   return fn(req, n);
 };
 
+const chatgptFake = new FakeProvider(scripted(gpt), 'chatgpt');
+const fakeStatus = chatgptFake.status.bind(chatgptFake);
+chatgptFake.status = async () => chatgptSignedOut
+  ? { provider: 'chatgpt', ready: false, detail: 'Not signed in with ChatGPT (simulated)' }
+  : fakeStatus();
 app = await createApp({
   config: { dataDir, port },
-  providers: [new FakeProvider(scripted(gpt), 'chatgpt'), new FakeProvider(scripted(claude), 'claude-cli')],
+  providers: [chatgptFake, new FakeProvider(scripted(claude), 'claude-cli')],
 });
 
 if (!app.store.projects().length) {

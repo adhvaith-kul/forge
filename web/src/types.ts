@@ -107,3 +107,11 @@ export interface Repo {
   syncedSha: string | null; shortSha: string | null; syncedAt: string | null; status: 'cloning' | 'syncing' | 'ready' | 'failed';
   error: string | null; githubRepo: string | null; createdAt: string;
 }
+
+// ---------- review (D1) ----------
+export interface ReviewDocument {
+  document: { id: string; title: string; discussionId: string | null; discussionTopic: string | null };
+  head: { id: string; number: number; note: string; authorKind: 'owner' | 'agent'; participantId: string | null; createdAt: string };
+  approved: { id: string; number: number } | null;
+}
+export interface ReviewData { knowledge: KbItem[]; documents: ReviewDocument[]; count: number }

@@ -23,7 +23,10 @@ export function Sidebar({ onNewProject, onNewGroup, onProviders, onNewDiscussion
     setState(s => ({ expanded: { ...s.expanded, [id]: next } }));
     if (next && !getState().groupsByProject[id]) void attempt(() => loadGroups(id));
   };
-  const notReady = providers.filter(p => !p.ready && p.provider !== 'fake').length;
+  // A4 (explicit rule): the footer shows only while a provider used by the open group (or any provider, with no group
+  // open) reports not ready. Providers stays reachable from the ⋯ menu.
+  const used = groupView ? new Set(groupView.participants.filter(p => p.active).map(p => p.provider)) : null;
+  const notReady = providers.filter(p => !p.ready && (used ? used.has(p.provider) : p.provider !== 'fake')).length;
   const discussions = groupView?.discussions ?? [];
   const visible = showEnded ? discussions : discussions.filter(d => d.status !== 'ended' || d.id === selectedDiscussionId);
   const endedCount = discussions.filter(d => d.status === 'ended').length;
@@ -90,13 +93,15 @@ export function Sidebar({ onNewProject, onNewGroup, onProviders, onNewDiscussion
           </section>
         ))}
       </div>
-      <div className="sidebar-foot">
-        <button type="button" className="provider-btn" onClick={onProviders}>
-          <Icon name="plug" size={14} />
-          <span>Providers</span>
-          {notReady > 0 ? <span className="badge warn">{notReady} need attention</span> : <span className="badge ok">ready</span>}
-        </button>
-      </div>
+      {notReady > 0 && (
+        <div className="sidebar-foot">
+          <button type="button" className="provider-btn" onClick={onProviders}>
+            <Icon name="plug" size={14} />
+            <span>Providers</span>
+            <span className="badge warn">{notReady} need{notReady === 1 ? 's' : ''} attention</span>
+          </button>
+        </div>
+      )}
     </nav>
   );
 }
