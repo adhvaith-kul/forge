@@ -12,6 +12,7 @@ import { buildBriefing } from './core/briefing.ts';
 import { buildTools, toolProvider, type AppTool } from './core/tools.ts';
 import { buildApi } from './http/api.ts';
 import { registerKnowledgeRoutes, pendingKnowledgeCount } from './http/api-knowledge.ts';
+import { registerReviewRoutes } from './http/api-review.ts';
 import { startServer } from './http/server.ts';
 import { defaultSecretStore } from './secrets/store.ts';
 import { createMcpRegistry } from './mcp/registry.ts';
@@ -146,6 +147,7 @@ export async function createApp(opts: AppOptions = {}) {
     discussionExtras: withDocumentView(discussionRepoHooks(repos), artifacts),
     extend: r => {
       registerKnowledgeRoutes(r, kdeps);
+      registerReviewRoutes(r, { ...kdeps, engine });
       registerSourceRoutes(r, { store, sources, repos, gh });
       r.get('/skills', () => ({ skills: skills.map(({ body: _b, dir: _d, ...rest }) => rest) }));
       r.post('/skills/reload', () => { const res = reloadSkills(); return { count: res.skills.length, warnings: res.warnings }; });
