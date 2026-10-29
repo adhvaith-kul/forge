@@ -142,8 +142,8 @@ export function UsageDashboard({ onProviders }: { onProviders: () => void }) {
   );
 }
 
-function CardHead({ title, from, fetchedAt, now, busy, onRefresh, extra }: {
-  title: string; from: string; fetchedAt?: string; now: number; busy: boolean; onRefresh: () => void; extra?: ReactNode;
+function CardHead({ title, from, note, fetchedAt, now, busy, onRefresh, extra }: {
+  title: string; from: string; note?: string; fetchedAt?: string; now: number; busy: boolean; onRefresh: () => void; extra?: ReactNode;
 }) {
   return (
     <header className="ucard-head">
@@ -153,6 +153,7 @@ function CardHead({ title, from, fetchedAt, now, busy, onRefresh, extra }: {
         {fetchedAt && <span title={new Date(fetchedAt).toLocaleString()}>updated {span(now - Date.parse(fetchedAt))} ago</span>}
         <IconButton label={`Refresh ${title}`} icon="retry" size="sm" onClick={onRefresh} disabled={busy} />
       </div>
+      {note && <p className="ucard-note">{note}</p>}
     </header>
   );
 }
@@ -163,7 +164,8 @@ function LimitsCard({ provider, title, from, snap, now, busy, onRefresh }: {
   const extra = snap?.extra as Record<string, unknown> | null | undefined;
   return (
     <article className="ucard" aria-label={`${title} plan limits`}>
-      <CardHead title={title} from={from} fetchedAt={snap?.fetchedAt} now={now} busy={busy} onRefresh={onRefresh}
+      <CardHead title={title} from={from} fetchedAt={snap?.fetchedAt}
+        note={provider === 'chatgpt' ? 'From your Codex login. OpenAI states Sign in with ChatGPT apps draw on this same plan usage.' : undefined} now={now} busy={busy} onRefresh={onRefresh}
         extra={snap?.plan ? <span className="ucard-plan">{snap.plan.charAt(0).toUpperCase() + snap.plan.slice(1)} plan</span> : undefined} />
       {!snap && <p className="hint">Not available{provider === 'chatgpt' ? ' — limits are read through your local Codex login.' : '.'}</p>}
       {snap?.error && <p className="ucard-error" role="status">{snap.error}</p>}
