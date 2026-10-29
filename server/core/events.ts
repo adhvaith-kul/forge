@@ -1,0 +1,45 @@
+// In-process event bus with monotonically increasing ids and a replay buffer for SSE reconnects.
+import type { Discussion, Message, Run } from './store.ts';
+
+export type AppEvent =
+  | { type: 'message.created'; discussionId: string; message: Message }
+  | { type: 'message.updated'; discussionId: string; message: Message }
+  | { type: 'run.updated'; discussionId: string; run: Run }
+  | { type: 'run.delta'; discussionId: string; runId: string; delta: string }
+  | { type: 'discussion.updated'; discussionId: string; discussion: Discussion }
+  | { type: 'provider.status'; discussionId?: undefined; provider: string; detail: unknown }
+  | { type: 'artifact.updated'; discussionId?: string; projectId: string; artifactId: string }
+  | { type: 'kb.updated'; discussionId?: undefined; projectId: string };
+
+export interface StampedEvent { id: number; event: AppEvent }
+type Listener = (e: StampedEvent) => void;
+
+export class EventBus {
+  private nextId = 1;
+  private buffer: StampedEvent[] = [];
+  private listeners = new Set<Listener>();
+  private readonly capacity: number;
+  constructor(capacity = 5000) { this.capacity = capacity; }
+
+  emit(event: AppEvent) {
+    const stamped = { id: this.nextId++, event };
+    this.buffer.push(stamped);
+    if (this.buffer.length > this.capacity) this.buffer.splice(0, this.buffer.length - this.capacity);
+    for (const l of this.listeners) { try { l(stamped); } catch { /* listener errors never break the engine */ } }
+  }
+
+  subscribe(l: Listener): () => void {
+    this.listeners.add(l);
+    return () => this.listeners.delete(l);
+  }
+
+  /** Events after `lastId`, or `null` if the gap is no longer in the buffer (client must refetch). */
+  since(lastId: number): StampedEvent[] | null {
+    if (lastId >= this.nextId - 1) return [];
+    const first = this.buffer[0]?.id ?? this.nextId;
+    if (lastId + 1 < first) return null;
+    return this.buffer.filter(e => e.id > lastId);
+  }
+
+  get lastId() { return this.nextId - 1; }
+}

@@ -1,0 +1,21 @@
+{
+  "name": "founders-office",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "UNLICENSED",
+  "engines": {
+    "node": ">=26"
+  },
+  "scripts": {
+    "start": "node server/main.ts",
+    "dev": "node --watch server/main.ts",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "node --test --test-concurrency=1 'test/**/*.test.ts'",
+    "test:live": "FO_LIVE=1 node --test --test-concurrency=1 'test/live/*.live.ts'"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.6",
+    "typescript": "^7.0.2"
+  }
+}

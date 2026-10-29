@@ -1,0 +1,702 @@
+// Conversation engine: routing, scheduling, budgets, Stop / Wrap Up, crash recovery.
+// Every automatic (agent-to-agent) launch is gated here, in code — never by prompt alone.
+// Budget and stop semantics adapted from Parley (MIT, see NOTICE).
+import { createHash } from 'node:crypto';
+import type { Effort, ProviderAdapter, ProviderId, ToolSpec, ToolExecutor, TurnEvent } from '../providers/types.ts';
+import { nowIso } from '../db/index.ts';
+import { buildTurn, type ContextDeps } from './context.ts';
+import { findMentions, parseControlTokens, parseOwnerCommand } from './mentions.ts';
+import type { EventBus } from './events.ts';
+import type { Discussion, Message, Mode, Participant, Run, Store } from './store.ts';
+
+export class EngineError extends Error {
+  readonly status: number;
+  constructor(message: string, status = 400) { super(message); this.status = status; }
+}
+
+/** Providers whose native session keeps conversation state between turns. */
+const STATEFUL: ReadonlySet<ProviderId> = new Set(['claude-cli']);
+
+export interface ToolProvider {
+  /** Tools available to a participant for this run (retrieval, proposals...). */
+  forRun(ctx: { run: Run; discussion: Discussion; participant: Participant; projectId: string }): { tools: ToolSpec[]; execute: ToolExecutor } | undefined;
+}
+
+export interface EngineOptions {
+  transcriptChars?: number;
+  runTimeoutMs?: number;
+  checkpointMs?: number;
+  maxToolRounds?: number;
+  /** Optional deterministic project briefing (KB + artifacts). */
+  briefing?: (projectId: string, discussionId: string) => string;
+  tools?: ToolProvider;
+  /** Read-only repository dir for a participant's run, if repo access is enabled. */
+  repoDir?: (projectId: string, discussionId: string) => string | undefined;
+}
+
+interface Active { controller: AbortController; run: Run; partial: string; timer?: NodeJS.Timeout }
+
+export class Engine {
+  readonly store: Store;
+  readonly bus: EventBus;
+  private providers: Map<ProviderId, ProviderAdapter>;
+  private opts: Required<Pick<EngineOptions, 'transcriptChars' | 'runTimeoutMs' | 'checkpointMs' | 'maxToolRounds'>> & EngineOptions;
+  private active = new Map<string, Active>();            // runId → active run
+  private wrapPending = new Set<string>();               // discussions waiting to launch the synthesis run
+  private idleWaiters = new Map<string, (() => void)[]>();
+
+  constructor(store: Store, bus: EventBus, providers: ProviderAdapter[], opts: EngineOptions = {}) {
+    this.store = store;
+    this.bus = bus;
+    this.providers = new Map(providers.map(p => [p.id, p]));
+    this.opts = { transcriptChars: 48_000, runTimeoutMs: 15 * 60_000, checkpointMs: 1500, maxToolRounds: 8, ...opts };
+  }
+
+  provider(id: ProviderId) { return this.providers.get(id); }
+
+  // ------------------------------------------------------------------ recovery
+
+  /** Call once at startup. Runs interrupted by a crash become `unknown`; nothing re-runs automatically. */
+  recover() {
+    for (const run of this.store.runsByStatus(['running', 'queued', 'awaiting_approval'])) {
+      if (run.status === 'running') {
+        const { message } = this.store.appendMessage({
+          discussionId: run.discussionId, authorKind: 'agent', participantId: run.participantId, causeId: run.triggerMessageId,
+          rootId: run.rootId, runId: run.id, status: 'unknown', text: run.partialText ?? '',
+          meta: { error: { code: 'interrupted', message: 'The app stopped while this reply was being written. Partial text was kept; use Retry to run it again.' } },
+        });
+        this.store.updateRun(run.id, { status: 'unknown', messageId: message.id, endedAt: nowIso(), errorCode: 'interrupted' });
+      } else {
+        this.store.updateRun(run.id, { status: 'cancelled', endedAt: nowIso(), errorCode: 'interrupted', errorMessage: 'App restarted before this turn started' });
+      }
+    }
+    for (const row of this.store.db.prepare(`SELECT id FROM discussions WHERE status='wrapping'`).all() as { id: string }[]) {
+      this.store.updateDiscussion(row.id, { status: 'active' });
+      this.notice(row.id, 'Wrap-up was interrupted by an app restart. Choose Wrap Up again to finish it.');
+    }
+  }
+
+  // ------------------------------------------------------------------ owner actions
+
+  postOwnerMessage(input: { discussionId: string; text: string; clientId?: string; replyToId?: string; targets?: string[] }) {
+    const d = this.mustDiscussion(input.discussionId);
+    if (d.status === 'ended') throw new EngineError('This discussion has ended. Start a new discussion to continue.', 409);
+    const text = input.text.trim();
+    if (!text) throw new EngineError('Message is empty');
+
+    if (input.clientId) {
+      const existing = this.store.db.prepare('SELECT id FROM messages WHERE client_id=?').get(input.clientId) as { id: string } | undefined;
+      if (existing) return { message: this.store.message(existing.id)!, duplicate: true, runs: [] as Run[] };
+    }
+
+    const command = parseOwnerCommand(text);
+    if (command) {
+      const { message, duplicate } = this.store.appendMessage({
+        discussionId: d.id, authorKind: 'owner', text, clientId: input.clientId, meta: { command: command.kind },
+      });
+      if (!duplicate) {
+        this.emitMessage(message, true);
+        if (command.kind === 'wrap') this.wrapUp(d.id); else this.stop(d.id);
+      }
+      return { message, duplicate, runs: [] as Run[] };
+    }
+
+    const people = this.store.participants(d.groupId);
+    const targets = this.resolveOwnerTargets(d, text, people, input.targets);
+    if (!targets.length) throw new EngineError('No participant to send this to. Add a participant or @mention one.');
+
+    // The owner speaking interrupts any automatic chain still in progress.
+    this.interruptAutomaticChains(d.id, 'owner_intervened');
+
+    const { message, duplicate, runs } = this.store.tx(() => {
+      const { message, duplicate } = this.store.appendMessage({
+        discussionId: d.id, authorKind: 'owner', text, targets, replyToId: input.replyToId ?? null, clientId: input.clientId,
+      });
+      if (duplicate) return { message, duplicate, runs: [] as Run[] };
+      const mode = d.mode;
+      const maxAuto = mode === 'auto' ? d.autoLimit : mode === 'settle' ? d.settleCeiling : 0;
+      this.store.createBudget({ rootId: message.id, discussionId: d.id, mode, maxAuto });
+      const runs = targets.map(pid => this.createRunFor(d, pid, message, message.id, false));
+      this.store.updateDiscussion(d.id, { lastAddressedId: targets.length === 1 ? targets[0] : d.lastAddressedId });
+      return { message, duplicate, runs };
+    });
+    if (!duplicate) {
+      this.emitMessage(message, true);
+      for (const r of runs) this.emitRun(r);
+      this.emitDiscussion(d.id);
+      this.store.touchGroup(d.groupId);
+      this.pump(d.id);
+    }
+    return { message, duplicate, runs };
+  }
+
+  /** Owner edits a previous message: the old one is superseded, its chain stopped, and the new text sent. */
+  editAndResend(messageId: string, text: string, clientId?: string) {
+    const old = this.store.message(messageId);
+    if (!old || old.authorKind !== 'owner') throw new EngineError('Only your own messages can be edited', 400);
+    this.cancelRoot(old.discussionId, old.rootId ?? old.id, 'edited');
+    const res = this.postOwnerMessage({ discussionId: old.discussionId, text, clientId, replyToId: old.replyToId ?? undefined, targets: undefined });
+    this.store.patchMessageMeta(res.message.id, { editOf: old.id });
+    this.store.patchMessageMeta(old.id, { supersededBy: res.message.id });
+    this.emitMessage(this.store.message(old.id)!, false);
+    this.emitMessage(this.store.message(res.message.id)!, false);
+    return res;
+  }
+
+  /** Manual mode: owner forwards an agent's @mention to its target. */
+  sendPending(messageId: string, participantId: string) {
+    const m = this.store.message(messageId);
+    if (!m || m.authorKind !== 'agent') throw new EngineError('Not an agent message');
+    const pending = m.meta.pendingTargets ?? [];
+    if (!pending.includes(participantId)) throw new EngineError('No pending request for that participant');
+    const d = this.mustDiscussion(m.discussionId);
+    if (d.status !== 'active') throw new EngineError('Discussion is not active', 409);
+    const run = this.store.tx(() => {
+      this.store.patchMessageMeta(m.id, { pendingTargets: pending.filter(p => p !== participantId) });
+      return this.createRunFor(d, participantId, m, m.rootId ?? m.id, false);
+    });
+    this.emitMessage(this.store.message(m.id)!, false);
+    this.emitRun(run);
+    this.pump(d.id);
+    return run;
+  }
+
+  approveRun(runId: string) {
+    const run = this.store.run(runId);
+    if (!run || run.status !== 'awaiting_approval') throw new EngineError('Run is not awaiting approval');
+    this.emitRun(this.store.updateRun(runId, { status: 'queued' }));
+    this.pump(run.discussionId);
+  }
+
+  rejectRun(runId: string) {
+    const run = this.store.run(runId);
+    if (!run || run.status !== 'awaiting_approval') throw new EngineError('Run is not awaiting approval');
+    this.emitRun(this.store.updateRun(runId, { status: 'cancelled', endedAt: nowIso(), errorCode: 'rejected' }));
+    this.checkIdle(run.discussionId);
+  }
+
+  /** Retry a failed/stopped/unknown agent reply. Owner-initiated, so it does not consume the automatic budget. */
+  retry(messageId: string) {
+    const m = this.store.message(messageId);
+    if (!m?.runId || m.authorKind !== 'agent') throw new EngineError('Nothing to retry');
+    const prev = this.store.run(m.runId)!;
+    const d = this.mustDiscussion(m.discussionId);
+    if (d.status === 'ended') throw new EngineError('Discussion has ended', 409);
+    const trigger = this.store.message(prev.triggerMessageId)!;
+    const run = this.createRunFor(d, prev.participantId, trigger, prev.rootId, false, prev.kind);
+    this.store.patchMessageMeta(m.id, { supersededBy: `run:${run.id}` });
+    this.emitMessage(this.store.message(m.id)!, false);
+    this.emitRun(run);
+    this.pump(d.id);
+    return run;
+  }
+
+  setMode(discussionId: string, patch: { mode?: Mode; autoLimit?: number; settleCeiling?: number; approveEach?: boolean }) {
+    const d = this.mustDiscussion(discussionId);
+    if (patch.autoLimit != null && (patch.autoLimit < 0 || patch.autoLimit > 50)) throw new EngineError('autoLimit must be 0–50');
+    if (patch.settleCeiling != null && (patch.settleCeiling < 1 || patch.settleCeiling > 100)) throw new EngineError('settleCeiling must be 1–100');
+    const next = this.store.updateDiscussion(d.id, patch);
+    // Switching to manual stops any chain in progress from launching more automatic turns.
+    if (patch.mode === 'manual') this.interruptAutomaticChains(d.id, 'mode_manual');
+    this.emitDiscussion(d.id);
+    return next;
+  }
+
+  /** Per-discussion model/effort override for a participant. Takes effect on that participant's next turn. */
+  setOverride(discussionId: string, participantId: string, o: { model?: string; effort?: Effort | null } | null) {
+    const d = this.mustDiscussion(discussionId);
+    const overrides = { ...d.overrides };
+    if (o) overrides[participantId] = o; else delete overrides[participantId];
+    this.store.updateDiscussion(d.id, { overrides });
+    this.emitDiscussion(d.id);
+  }
+
+  /** Stop: cancel queued work, interrupt running work, and fence off late events. */
+  stop(discussionId: string) {
+    const d = this.mustDiscussion(discussionId);
+    this.store.bumpEpoch(d.id);
+    this.store.closeAllBudgets(d.id, 'stopped');
+    this.wrapPending.delete(d.id);
+    for (const r of this.store.runs(d.id, ['queued', 'awaiting_approval'])) {
+      this.emitRun(this.store.updateRun(r.id, { status: 'cancelled', endedAt: nowIso(), errorCode: 'stopped' }));
+    }
+    for (const a of this.active.values()) if (a.run.discussionId === d.id) a.controller.abort();
+    if (d.status === 'wrapping') this.store.updateDiscussion(d.id, { status: 'active' });
+    this.emitDiscussion(d.id);
+    this.checkIdle(d.id);
+  }
+
+  /** Stop a single running or queued run. */
+  stopRun(runId: string) {
+    const a = this.active.get(runId);
+    if (a) { a.controller.abort(); return; }
+    const run = this.store.run(runId);
+    if (run && (run.status === 'queued' || run.status === 'awaiting_approval')) {
+      this.emitRun(this.store.updateRun(runId, { status: 'cancelled', endedAt: nowIso(), errorCode: 'stopped' }));
+      this.checkIdle(run.discussionId);
+    }
+  }
+
+  /**
+   * Wrap Up: no new automatic turns; running turns finish; then exactly one synthesis turn.
+   * Synthesis output is never routed, so it cannot restart the debate.
+   */
+  wrapUp(discussionId: string, synthesizerId?: string) {
+    const d = this.mustDiscussion(discussionId);
+    if (d.status === 'ended') throw new EngineError('Discussion has ended', 409);
+    if (d.status === 'wrapping') return;
+    const people = this.store.participants(d.groupId);
+    if (!people.length) throw new EngineError('No participants to write the synthesis');
+    const group = this.store.group(d.groupId)!;
+    const synth = synthesizerId ?? group.synthesizerId ?? people[0].id;
+    if (!people.some(p => p.id === synth)) throw new EngineError('Synthesizer is not a participant');
+    this.store.updateDiscussion(d.id, { status: 'wrapping' });
+    this.store.closeAllBudgets(d.id, 'wrap_up');
+    for (const r of this.store.runs(d.id, ['queued', 'awaiting_approval'])) {
+      if (r.automatic) this.emitRun(this.store.updateRun(r.id, { status: 'cancelled', endedAt: nowIso(), errorCode: 'wrap_up' }));
+    }
+    this.wrapSynth.set(d.id, synth);
+    this.wrapPending.add(d.id);
+    this.emitDiscussion(d.id);
+    this.pump(d.id);
+  }
+  private wrapSynth = new Map<string, string>();
+
+  /** End the discussion: native sessions closed; the transcript and synthesis stay. */
+  async endDiscussion(discussionId: string) {
+    const d = this.mustDiscussion(discussionId);
+    if (this.store.runs(d.id, ['running', 'queued', 'awaiting_approval']).length) this.stop(d.id);
+    await this.waitIdle(d.id);
+    for (const s of this.store.sessions(d.id)) {
+      await this.providers.get(s.provider)?.closeSession(sessionKey(d.id, s.participantId, s.fingerprint)).catch(() => {});
+    }
+    this.store.updateDiscussion(d.id, { status: 'ended', endedAt: nowIso() });
+    this.emitDiscussion(d.id);
+  }
+
+  /** Resolves once the discussion has no queued, waiting or running runs (and no pending synthesis). */
+  waitIdle(discussionId: string): Promise<void> {
+    if (this.isIdle(discussionId)) return Promise.resolve();
+    return new Promise(res => {
+      const list = this.idleWaiters.get(discussionId) ?? [];
+      list.push(res);
+      this.idleWaiters.set(discussionId, list);
+    });
+  }
+
+  // ------------------------------------------------------------------ scheduling
+
+  private resolveOwnerTargets(d: Discussion, text: string, people: Participant[], explicit?: string[]): string[] {
+    const ids = new Set(people.map(p => p.id));
+    const mentioned = findMentions(text, people);
+    if (mentioned.length) return mentioned;
+    if (explicit?.length) return explicit.filter(id => ids.has(id));
+    const group = this.store.group(d.groupId)!;
+    return defaultTargets(group.defaultRoute, d.lastAddressedId, people);
+  }
+
+  private createRunFor(d: Discussion, participantId: string, trigger: Message, rootId: string, automatic: boolean,
+    kind: Run['kind'] = 'reply'): Run {
+    const p = this.store.participant(participantId);
+    if (!p) throw new EngineError('Unknown participant');
+    const { model, effort } = effectiveSettings(d, p);
+    const fresh = this.store.discussion(d.id)!;
+    return this.store.createRun({
+      discussionId: d.id, participantId, triggerMessageId: trigger.id, rootId, kind, automatic,
+      status: automatic && fresh.approveEach ? 'awaiting_approval' : 'queued',
+      epoch: fresh.epoch, provider: p.provider, model, effort,
+    });
+  }
+
+  /** Start every runnable queued run: one run per participant at a time. */
+  pump(discussionId: string) {
+    const d = this.store.discussion(discussionId);
+    if (!d) return;
+    const busy = new Set([...this.active.values()].filter(a => a.run.discussionId === d.id).map(a => a.run.participantId));
+    const queued = this.store.runs(d.id, ['queued']);
+    for (const run of queued) {
+      if (run.epoch < d.epoch || d.status === 'ended') {
+        this.emitRun(this.store.updateRun(run.id, { status: 'cancelled', endedAt: nowIso(), errorCode: 'stale' }));
+        continue;
+      }
+      if (d.status === 'wrapping' && run.kind !== 'synthesis') continue; // owner turns wait until the synthesis is done
+      if (busy.has(run.participantId)) continue;
+      busy.add(run.participantId);
+      void this.execute(run);
+    }
+    // Wrap-up: once nothing else is running, launch exactly one synthesis run.
+    if (d.status === 'wrapping' && this.wrapPending.has(d.id) && ![...this.active.values()].some(a => a.run.discussionId === d.id)) {
+      this.wrapPending.delete(d.id);
+      const synthId = this.wrapSynth.get(d.id)!;
+      const last = this.store.messages(d.id).filter(m => m.kind !== 'notice').at(-1);
+      if (!last) { this.store.updateDiscussion(d.id, { status: 'active' }); this.emitDiscussion(d.id); this.checkIdle(d.id); return; }
+      const run = this.createRunFor(d, synthId, last, last.rootId ?? last.id, false, 'synthesis');
+      this.emitRun(run);
+      void this.execute(run);
+      return;
+    }
+    this.checkIdle(d.id);
+  }
+
+  private async execute(queuedRun: Run) {
+    const run = this.store.updateRun(queuedRun.id, { status: 'running', startedAt: nowIso() });
+    const active: Active = { controller: new AbortController(), run, partial: '' };
+    this.active.set(run.id, active);
+    this.emitRun(run);
+    let finalText = '';
+    let outcome: 'done' | 'cancelled' | 'error' = 'error';
+    let errorInfo: { code: string; message: string } | undefined;
+    let reported: string | null = null;
+    let packetSeq = 0;
+    let sess: { key: string; fingerprint: string } | undefined;
+    try {
+      const d = this.mustDiscussion(run.discussionId);
+      const p = this.store.participant(run.participantId)!;
+      const adapter = this.providers.get(p.provider);
+      if (!adapter) throw Object.assign(new Error(`Provider "${p.provider}" is not available`), { code: 'provider_unavailable' });
+      const group = this.store.group(d.groupId)!;
+      const project = this.store.project(group.projectId)!;
+      const people = this.store.participants(d.groupId);
+      const stateful = STATEFUL.has(p.provider);
+      const existing = this.store.session(d.id, p.id);
+      const deps: ContextDeps = {
+        project, group, discussion: d, participants: people, self: p, briefing: this.opts.briefing?.(project.id, d.id),
+      };
+      const trigger = this.store.message(run.triggerMessageId)!;
+      const budget = this.store.budget(run.rootId);
+      const budgetLeft = budget && !budget.closed && budget.mode !== 'manual' ? Math.max(0, budget.maxAuto - budget.launches) : undefined;
+      const repoDir = this.opts.repoDir?.(project.id, d.id);
+      const messages = this.store.messages(d.id);
+      const probe = buildTurn(deps, { messages, cursorSeq: 0, stateful, freshSession: true, note: { run, trigger, budgetLeft } });
+      const fp = sessionFingerprint(probe.fingerprint, run.modelRequested, run.effort, repoDir);
+      const freshSession = !existing || existing.fingerprint !== fp;
+      if (existing && existing.fingerprint !== fp) {
+        await adapter.closeSession(sessionKey(d.id, p.id, existing.fingerprint)).catch(() => {});
+        if (stateful) this.notice(d.id, `${p.name}'s settings changed, so a new ${providerLabel(p.provider)} session was started with a catch-up of this discussion.`);
+      }
+      const packet = buildTurn(deps, {
+        messages, cursorSeq: freshSession ? 0 : existing!.cursorSeq, stateful, freshSession,
+        note: { run, trigger, budgetLeft }, maxChars: this.opts.transcriptChars,
+      });
+      packetSeq = packet.deliveredSeq;
+      sess = { key: sessionKey(d.id, p.id, fp), fingerprint: fp };
+      if (freshSession) {
+        this.store.upsertSession({ discussionId: d.id, participantId: p.id, provider: p.provider, providerSessionId: null,
+          model: run.modelRequested, effort: run.effort, cursorSeq: 0, fingerprint: fp });
+      }
+      const tools = this.opts.tools?.forRun({ run, discussion: d, participant: p, projectId: project.id });
+      active.timer = setTimeout(() => {
+        errorInfo = { code: 'timeout', message: `No result after ${Math.round(this.opts.runTimeoutMs / 60000)} min` };
+        active.controller.abort();
+      }, this.opts.runTimeoutMs);
+      let lastCheckpoint = Date.now();
+
+      const events: AsyncIterable<TurnEvent> = adapter.runTurn({
+        sessionKey: sess.key, model: run.modelRequested, effort: run.effort ?? undefined, instructions: packet.instructions,
+        input: packet.input, tools: tools?.tools, executeTool: tools?.execute, maxToolRounds: this.opts.maxToolRounds,
+        repoDir, signal: active.controller.signal,
+      });
+      for await (const ev of events) {
+        if (this.store.discussion(d.id)!.epoch !== run.epoch && !active.controller.signal.aborted) active.controller.abort();
+        switch (ev.type) {
+          case 'session':
+            this.store.updateRun(run.id, { providerSessionId: ev.providerSessionId });
+            break;
+          case 'model':
+            reported = ev.reported;
+            break;
+          case 'text':
+            active.partial += ev.delta;
+            if (this.store.discussion(d.id)!.epoch === run.epoch) this.bus.emit({ type: 'run.delta', discussionId: d.id, runId: run.id, delta: ev.delta });
+            if (Date.now() - lastCheckpoint > this.opts.checkpointMs) {
+              this.store.updateRun(run.id, { partialText: active.partial });
+              lastCheckpoint = Date.now();
+            }
+            break;
+          case 'usage':
+            this.store.updateRun(run.id, { usage: mergeUsage(this.store.run(run.id)!.usage, ev.usage) });
+            break;
+          case 'limits':
+            this.store.updateRun(run.id, { limits: ev.limits });
+            break;
+          case 'notice':
+            if (ev.level === 'warn') this.notice(d.id, `${p.name}: ${ev.message}`);
+            break;
+          case 'done':
+            finalText = ev.text || active.partial;
+            outcome = 'done';
+            break;
+          case 'cancelled':
+            finalText = ev.partialText || active.partial;
+            outcome = errorInfo ? 'error' : 'cancelled';
+            break;
+          case 'error':
+            finalText = active.partial;
+            errorInfo = { code: ev.code, message: ev.message };
+            outcome = 'error';
+            break;
+        }
+      }
+      if (outcome === 'error' && !errorInfo) {
+        errorInfo = { code: 'no_result', message: 'The provider ended the turn without a result' };
+      }
+    } catch (e) {
+      outcome = 'error';
+      errorInfo = { code: (e as { code?: string }).code ?? 'internal', message: (e as Error).message };
+      finalText = active.partial;
+    } finally {
+      if (active.timer) clearTimeout(active.timer);
+    }
+
+    // Deliveries count as seen when the provider processed the turn (done or interrupted mid-stream).
+    if ((outcome === 'done' || outcome === 'cancelled') && sess) {
+      const cur = this.store.session(run.discussionId, run.participantId);
+      if (cur) this.store.upsertSession({ ...cur, cursorSeq: Math.max(cur.cursorSeq, packetSeq),
+        providerSessionId: this.store.run(run.id)!.providerSessionId ?? cur.providerSessionId });
+    }
+    this.active.delete(run.id);
+    try {
+      this.finish(run, outcome, finalText, errorInfo, reported);
+    } finally {
+      this.pump(run.discussionId);
+    }
+  }
+
+  private finish(run: Run, outcome: 'done' | 'cancelled' | 'error', text: string, err: { code: string; message: string } | undefined,
+    reported: string | null) {
+    const d = this.mustDiscussion(run.discussionId);
+    const p = this.store.participant(run.participantId)!;
+    const trigger = this.store.message(run.triggerMessageId)!;
+    const base = { discussionId: d.id, authorKind: 'agent' as const, participantId: p.id, causeId: trigger.id,
+      rootId: run.rootId, runId: run.id, replyToId: trigger.authorKind === 'owner' ? trigger.id : null };
+
+    if (outcome !== 'done') {
+      const status = outcome === 'cancelled' ? 'stopped' as const : 'failed' as const;
+      let message: Message | undefined;
+      if (text.trim() || status === 'failed') {
+        message = this.store.appendMessage({ ...base, kind: run.kind === 'synthesis' ? 'synthesis' : 'chat', status, text,
+          meta: err ? { error: err, modelReported: reported ?? undefined } : {} }).message;
+        this.emitMessage(message, true);
+      }
+      this.emitRun(this.store.updateRun(run.id, {
+        status: status === 'stopped' ? 'cancelled' : 'failed', endedAt: nowIso(), messageId: message?.id ?? null,
+        partialText: null, modelReported: reported, errorCode: err?.code ?? (status === 'stopped' ? 'stopped' : null), errorMessage: err?.message ?? null,
+      }));
+      if (err?.code === 'usage_limit' || err?.code === 'model_mismatch' || err?.code === 'billing_source') this.store.closeBudget(run.rootId, err.code);
+      if (run.kind === 'synthesis') {
+        this.store.updateDiscussion(d.id, { status: 'active' });
+        this.emitDiscussion(d.id);
+      }
+      return;
+    }
+
+    const tokens = parseControlTokens(text);
+    const people = this.store.participants(d.groupId);
+    if (run.kind === 'synthesis') {
+      const { message } = this.store.appendMessage({ ...base, kind: 'synthesis', text: tokens.cleaned || text, meta: { modelReported: reported ?? undefined } });
+      this.emitMessage(message, true);
+      this.emitRun(this.store.updateRun(run.id, { status: 'done', endedAt: nowIso(), messageId: message.id, partialText: null, modelReported: reported }));
+      // Back to manual after a wrap-up so the debate cannot restart on its own.
+      this.store.updateDiscussion(d.id, { status: 'active', mode: 'manual', synthesisMessageId: message.id });
+      this.emitDiscussion(d.id);
+      return;
+    }
+
+    if (tokens.pass) {
+      const { message } = this.store.appendMessage({ ...base, text: '', meta: { passed: true, modelReported: reported ?? undefined } });
+      this.emitMessage(message, true);
+      this.emitRun(this.store.updateRun(run.id, { status: 'done', endedAt: nowIso(), messageId: message.id, partialText: null, modelReported: reported }));
+      return;
+    }
+
+    const others = people.filter(x => x.id !== p.id);
+    let targets = findMentions(tokens.cleaned, others);
+    // Answer return: a direct question from another agent gets its answer routed back.
+    if (!targets.length && trigger.authorKind === 'agent' && trigger.participantId && trigger.participantId !== p.id &&
+      trigger.targets.includes(p.id) && !tokens.settled && !tokens.needsOwner && others.some(o => o.id === trigger.participantId)) {
+      targets = [trigger.participantId];
+    }
+    const { message } = this.store.appendMessage({
+      ...base, text: tokens.cleaned, targets,
+      meta: { settled: tokens.settled || undefined, needsOwner: tokens.needsOwner || undefined, modelReported: reported ?? undefined },
+    });
+    this.emitRun(this.store.updateRun(run.id, { status: 'done', endedAt: nowIso(), messageId: message.id, partialText: null, modelReported: reported }));
+    this.route(d, message, run, tokens);
+    this.emitMessage(this.store.message(message.id)!, true);
+  }
+
+  /** Agent → agent routing. All limits are enforced here. */
+  private route(d0: Discussion, msg: Message, run: Run, tokens: { settled: boolean; needsOwner: boolean }) {
+    const d = this.mustDiscussion(d0.id);
+    if (!msg.targets.length && !tokens.needsOwner && !tokens.settled) return;
+    const budget = this.store.budget(run.rootId);
+    const unrouted: { participantId: string; reason: string }[] = [];
+    const block = (reason: string) => { for (const t of msg.targets) unrouted.push({ participantId: t, reason }); };
+
+    if (d.status !== 'active') block(d.status === 'wrapping' ? 'wrap_up' : 'ended');
+    else if (run.epoch !== d.epoch) block('stopped');
+    else if (d.mode === 'manual' || !budget || budget.mode === 'manual') {
+      if (msg.targets.length) this.store.patchMessageMeta(msg.id, { pendingTargets: msg.targets });
+      return;
+    } else {
+      if (budget.mode === 'settle') {
+        if (tokens.needsOwner) this.store.closeBudget(run.rootId, 'needs_owner');
+        else if (this.allSettled(d.id, run.rootId, d.groupId)) this.store.closeBudget(run.rootId, 'settled');
+        else if (this.isRepetitive(d.id, run.rootId, msg)) this.store.closeBudget(run.rootId, 'repetitive');
+      }
+      const created: Run[] = [];
+      for (const t of msg.targets) {
+        const b = this.store.budget(run.rootId)!;
+        if (b.closed) { unrouted.push({ participantId: t, reason: b.closeReason ?? 'closed' }); continue; }
+        if (!this.store.reserveLaunch(run.rootId)) {
+          this.store.closeBudget(run.rootId, 'limit');
+          unrouted.push({ participantId: t, reason: 'limit' });
+          continue;
+        }
+        created.push(this.createRunFor(d, t, msg, run.rootId, true));
+      }
+      for (const r of created) this.emitRun(r);
+    }
+    if (unrouted.length) {
+      this.store.patchMessageMeta(msg.id, { unrouted });
+      const b = this.store.budget(run.rootId);
+      const reason = unrouted[0].reason;
+      const people = this.store.participants(d.groupId);
+      const names = unrouted.map(u => people.find(p => p.id === u.participantId)?.name).filter(Boolean).join(', ');
+      const text = reason === 'limit'
+        ? `Automatic turn limit reached (${b?.launches}/${b?.maxAuto}). ${names} was not invoked. Mention them yourself to continue.`
+        : reason === 'settled' ? `The participants marked this exchange settled. ${names} was not invoked.`
+          : reason === 'needs_owner' ? `A participant needs your input. Automatic turns paused.`
+            : reason === 'repetitive' ? `The exchange started repeating itself, so automatic turns stopped. ${names} was not invoked.`
+              : reason === 'wrap_up' ? `Wrapping up. ${names} was not invoked.`
+                : `${names} was not invoked (${reason.replace(/_/g, ' ')}).`;
+      this.notice(d.id, text, msg.rootId ?? undefined);
+    } else if (tokens.needsOwner || (budget?.mode === 'settle' && this.store.budget(run.rootId)?.closed)) {
+      const b = this.store.budget(run.rootId)!;
+      if (b.closeReason === 'needs_owner') this.notice(d.id, 'A participant needs your input. Automatic turns paused.', msg.rootId ?? undefined);
+      else if (b.closeReason === 'settled') this.notice(d.id, 'The participants marked this exchange settled.', msg.rootId ?? undefined);
+    }
+  }
+
+  /**
+   * Settled = every agent that spoke in this chain has its latest message marked [settled], and at least
+   * two agents have spoken (one agent declaring itself settled does not end a debate the other hasn't joined).
+   */
+  private allSettled(discussionId: string, rootId: string, groupId: string) {
+    const chain = this.store.messages(discussionId).filter(m => m.rootId === rootId && m.authorKind === 'agent' && !m.meta.passed);
+    const latest = new Map<string, Message>();
+    for (const m of chain) latest.set(m.participantId!, m);
+    const required = Math.min(2, this.store.participants(groupId).length);
+    return latest.size >= required && [...latest.values()].every(m => m.meta.settled);
+  }
+
+  private isRepetitive(discussionId: string, rootId: string, msg: Message) {
+    const prev = this.store.messages(discussionId)
+      .filter(m => m.rootId === rootId && m.participantId === msg.participantId && m.id !== msg.id && m.status === 'complete').at(-1);
+    return !!prev && similarity(prev.text, msg.text) >= 0.8;
+  }
+
+  private interruptAutomaticChains(discussionId: string, reason: string) {
+    this.store.closeAllBudgets(discussionId, reason);
+    for (const r of this.store.runs(discussionId, ['queued', 'awaiting_approval'])) {
+      if (r.automatic) this.emitRun(this.store.updateRun(r.id, { status: 'cancelled', endedAt: nowIso(), errorCode: reason }));
+    }
+  }
+
+  private cancelRoot(discussionId: string, rootId: string, reason: string) {
+    this.store.closeBudget(rootId, reason);
+    for (const r of this.store.runs(discussionId, ['queued', 'awaiting_approval', 'running'])) {
+      if (r.rootId !== rootId) continue;
+      const a = this.active.get(r.id);
+      if (a) a.controller.abort();
+      else this.emitRun(this.store.updateRun(r.id, { status: 'cancelled', endedAt: nowIso(), errorCode: reason }));
+    }
+  }
+
+  // ------------------------------------------------------------------ helpers
+
+  private isIdle(discussionId: string) {
+    return ![...this.active.values()].some(a => a.run.discussionId === discussionId)
+      && !this.wrapPending.has(discussionId)
+      && this.store.runs(discussionId, ['queued']).length === 0;
+  }
+
+  private checkIdle(discussionId: string) {
+    if (!this.isIdle(discussionId)) return;
+    const waiters = this.idleWaiters.get(discussionId);
+    if (!waiters) return;
+    this.idleWaiters.delete(discussionId);
+    for (const w of waiters) w();
+  }
+
+  private mustDiscussion(id: string) {
+    const d = this.store.discussion(id);
+    if (!d) throw new EngineError('Discussion not found', 404);
+    return d;
+  }
+
+  notice(discussionId: string, text: string, rootId?: string) {
+    const { message } = this.store.appendMessage({ discussionId, authorKind: 'system', kind: 'notice', text, rootId: rootId ?? null });
+    this.emitMessage(message, true);
+  }
+
+  private emitMessage(message: Message, created: boolean) {
+    this.bus.emit({ type: created ? 'message.created' : 'message.updated', discussionId: message.discussionId, message });
+  }
+  private emitRun(run: Run) { this.bus.emit({ type: 'run.updated', discussionId: run.discussionId, run }); }
+  private emitDiscussion(id: string) {
+    const discussion = this.store.discussion(id);
+    if (discussion) this.bus.emit({ type: 'discussion.updated', discussionId: id, discussion });
+  }
+
+  async shutdown() {
+    for (const a of this.active.values()) a.controller.abort();
+    for (const p of this.providers.values()) await p.shutdown().catch(() => {});
+  }
+}
+
+export function defaultTargets(route: string, lastAddressed: string | null, people: Participant[]): string[] {
+  if (!people.length) return [];
+  if (route === 'all') return people.map(p => p.id);
+  if (route.startsWith('participant:')) {
+    const id = route.slice('participant:'.length);
+    return people.some(p => p.id === id) ? [id] : [people[0].id];
+  }
+  return lastAddressed && people.some(p => p.id === lastAddressed) ? [lastAddressed] : [people[0].id];
+}
+
+export function effectiveSettings(d: Discussion, p: Participant): { model: string; effort: Effort | null } {
+  const o = d.overrides[p.id];
+  return { model: o?.model ?? p.model, effort: o && 'effort' in o ? o.effort ?? null : p.effort };
+}
+
+function sessionFingerprint(instructionsFp: string, model: string, effort: Effort | null, repoDir?: string) {
+  return createHash('sha256').update([instructionsFp, model, effort ?? '', repoDir ?? ''].join('|')).digest('hex').slice(0, 16);
+}
+
+export function sessionKey(discussionId: string, participantId: string, fingerprint: string) {
+  return `${discussionId}:${participantId}:${fingerprint}`;
+}
+
+function providerLabel(p: ProviderId) { return p === 'claude-cli' ? 'Claude' : p === 'chatgpt' ? 'ChatGPT' : p; }
+
+function mergeUsage(a: Run['usage'], b: NonNullable<Run['usage']>): NonNullable<Run['usage']> {
+  const out: Record<string, number> = { ...(a ?? {}) } as Record<string, number>;
+  for (const [k, v] of Object.entries(b)) if (typeof v === 'number') out[k] = (out[k] ?? 0) + v;
+  return out;
+}
+
+/** Word-trigram Jaccard similarity, 0..1. */
+export function similarity(a: string, b: string) {
+  const grams = (s: string) => {
+    const w = s.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+    const g = new Set<string>();
+    for (let i = 0; i + 2 < w.length; i++) g.add(`${w[i]} ${w[i + 1]} ${w[i + 2]}`);
+    return g;
+  };
+  const A = grams(a), B = grams(b);
+  if (!A.size || !B.size) return a.trim().toLowerCase() === b.trim().toLowerCase() ? 1 : 0;
+  let inter = 0;
+  for (const x of A) if (B.has(x)) inter++;
+  return inter / (A.size + B.size - inter);
+}

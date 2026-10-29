@@ -1,0 +1,324 @@
+// Typed data access for the conversation domain. All writes are synchronous SQLite calls.
+import { type Db, newId, nowIso, json, tx } from '../db/index.ts';
+import type { Effort, LimitsReported, ProviderId, UsageMeasured } from '../providers/types.ts';
+
+export type Mode = 'manual' | 'auto' | 'settle';
+export type DiscussionStatus = 'active' | 'wrapping' | 'ended';
+export type MessageStatus = 'complete' | 'stopped' | 'failed' | 'unknown';
+export type RunStatus = 'queued' | 'awaiting_approval' | 'running' | 'done' | 'failed' | 'cancelled' | 'unknown';
+
+export interface Project { id: string; name: string; description: string; instructions: string; createdAt: string; archivedAt: string | null }
+export interface Group {
+  id: string; projectId: string; name: string; instructions: string;
+  defaultRoute: string; defaultMode: Mode; autoLimit: number; settleCeiling: number; approveEach: boolean;
+  synthesizerId: string | null; createdAt: string; lastActivityAt: string;
+}
+export interface Participant {
+  id: string; groupId: string; name: string; handle: string; provider: ProviderId; model: string;
+  effort: Effort | null; roleTitle: string; rolePrompt: string; color: string; position: number; active: boolean; createdAt: string;
+}
+export interface Discussion {
+  id: string; groupId: string; topic: string; status: DiscussionStatus; mode: Mode; autoLimit: number;
+  settleCeiling: number; approveEach: boolean; epoch: number; lastAddressedId: string | null;
+  overrides: Record<string, { model?: string; effort?: Effort | null }>;
+  synthesisMessageId: string | null; createdAt: string; endedAt: string | null;
+}
+export interface MessageMeta {
+  settled?: boolean;
+  needsOwner?: boolean;
+  passed?: boolean;
+  /** Manual-mode agent mentions awaiting the owner's go-ahead. */
+  pendingTargets?: string[];
+  /** Agent mentions that were not routed, with the reason. */
+  unrouted?: { participantId: string; reason: string }[];
+  editOf?: string;
+  supersededBy?: string;
+  command?: string;
+  notice?: string;
+  error?: { code: string; message: string };
+  modelReported?: string;
+}
+export interface Message {
+  id: string; discussionId: string; seq: number; authorKind: 'owner' | 'agent' | 'system';
+  participantId: string | null; kind: 'chat' | 'synthesis' | 'notice'; targets: string[];
+  replyToId: string | null; causeId: string | null; rootId: string | null; runId: string | null;
+  status: MessageStatus; text: string; meta: MessageMeta; clientId: string | null; createdAt: string;
+}
+export interface Run {
+  id: string; discussionId: string; participantId: string; triggerMessageId: string; rootId: string;
+  kind: 'reply' | 'synthesis'; automatic: boolean; status: RunStatus; epoch: number; provider: ProviderId;
+  modelRequested: string; modelReported: string | null; effort: Effort | null; providerSessionId: string | null;
+  messageId: string | null; partialText: string | null; usage: UsageMeasured | null; limits: LimitsReported | null;
+  errorCode: string | null; errorMessage: string | null; createdAt: string; startedAt: string | null; endedAt: string | null;
+}
+export interface ProviderSession {
+  discussionId: string; participantId: string; provider: ProviderId; providerSessionId: string | null;
+  model: string; effort: Effort | null; cursorSeq: number; fingerprint: string;
+}
+export interface Budget {
+  rootId: string; discussionId: string; mode: Mode; maxAuto: number; launches: number; closed: boolean; closeReason: string | null;
+}
+
+type Row = Record<string, any>;
+
+const mapProject = (r: Row): Project => ({
+  id: r.id, name: r.name, description: r.description, instructions: r.instructions, createdAt: r.created_at, archivedAt: r.archived_at,
+});
+const mapGroup = (r: Row): Group => ({
+  id: r.id, projectId: r.project_id, name: r.name, instructions: r.instructions, defaultRoute: r.default_route,
+  defaultMode: r.default_mode, autoLimit: r.auto_limit, settleCeiling: r.settle_ceiling, approveEach: !!r.approve_each,
+  synthesizerId: r.synthesizer_id, createdAt: r.created_at, lastActivityAt: r.last_activity_at,
+});
+const mapParticipant = (r: Row): Participant => ({
+  id: r.id, groupId: r.group_id, name: r.name, handle: r.handle, provider: r.provider, model: r.model, effort: r.effort,
+  roleTitle: r.role_title, rolePrompt: r.role_prompt, color: r.color, position: r.position, active: !!r.active, createdAt: r.created_at,
+});
+const mapDiscussion = (r: Row): Discussion => ({
+  id: r.id, groupId: r.group_id, topic: r.topic, status: r.status, mode: r.mode, autoLimit: r.auto_limit,
+  settleCeiling: r.settle_ceiling, approveEach: !!r.approve_each, epoch: r.epoch, lastAddressedId: r.last_addressed_id,
+  overrides: json(r.overrides, {}), synthesisMessageId: r.synthesis_message_id, createdAt: r.created_at, endedAt: r.ended_at,
+});
+const mapMessage = (r: Row): Message => ({
+  id: r.id, discussionId: r.discussion_id, seq: r.seq, authorKind: r.author_kind, participantId: r.participant_id,
+  kind: r.kind, targets: json(r.targets, []), replyToId: r.reply_to_id, causeId: r.cause_id, rootId: r.root_id,
+  runId: r.run_id, status: r.status, text: r.text, meta: json(r.meta, {}), clientId: r.client_id, createdAt: r.created_at,
+});
+const mapRun = (r: Row): Run => ({
+  id: r.id, discussionId: r.discussion_id, participantId: r.participant_id, triggerMessageId: r.trigger_message_id,
+  rootId: r.root_id, kind: r.kind, automatic: !!r.automatic, status: r.status, epoch: r.epoch, provider: r.provider,
+  modelRequested: r.model_requested, modelReported: r.model_reported, effort: r.effort, providerSessionId: r.provider_session_id,
+  messageId: r.message_id, partialText: r.partial_text, usage: json(r.usage, null), limits: json(r.limits, null),
+  errorCode: r.error_code, errorMessage: r.error_message, createdAt: r.created_at, startedAt: r.started_at, endedAt: r.ended_at,
+});
+const mapSession = (r: Row): ProviderSession => ({
+  discussionId: r.discussion_id, participantId: r.participant_id, provider: r.provider, providerSessionId: r.provider_session_id,
+  model: r.model, effort: r.effort, cursorSeq: r.cursor_seq, fingerprint: r.fingerprint,
+});
+const mapBudget = (r: Row): Budget => ({
+  rootId: r.root_id, discussionId: r.discussion_id, mode: r.mode, maxAuto: r.max_auto, launches: r.launches,
+  closed: !!r.closed, closeReason: r.close_reason,
+});
+
+export class Store {
+  readonly db: Db;
+  constructor(db: Db) { this.db = db; }
+
+  tx<T>(fn: () => T): T { return tx(this.db, fn); }
+
+  // ---------- projects ----------
+  createProject(p: { name: string; description?: string; instructions?: string }): Project {
+    const id = newId('p_');
+    this.db.prepare('INSERT INTO projects (id, name, description, instructions, created_at) VALUES (?,?,?,?,?)')
+      .run(id, p.name, p.description ?? '', p.instructions ?? '', nowIso());
+    return this.project(id)!;
+  }
+  project(id: string) { const r = this.db.prepare('SELECT * FROM projects WHERE id=?').get(id); return r ? mapProject(r) : undefined; }
+  projects() { return this.db.prepare('SELECT * FROM projects WHERE archived_at IS NULL ORDER BY created_at').all().map(mapProject); }
+  updateProject(id: string, patch: Partial<Pick<Project, 'name' | 'description' | 'instructions'>>) {
+    const cur = this.project(id); if (!cur) throw new Error('project not found');
+    const n = { ...cur, ...patch };
+    this.db.prepare('UPDATE projects SET name=?, description=?, instructions=? WHERE id=?').run(n.name, n.description, n.instructions, id);
+    return this.project(id)!;
+  }
+
+  // ---------- groups ----------
+  createGroup(g: { projectId: string; name: string; instructions?: string; defaultRoute?: string; defaultMode?: Mode;
+    autoLimit?: number; settleCeiling?: number; approveEach?: boolean }): Group {
+    const id = newId('g_'); const now = nowIso();
+    this.db.prepare(`INSERT INTO groups (id, project_id, name, instructions, default_route, default_mode, auto_limit,
+      settle_ceiling, approve_each, created_at, last_activity_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)`)
+      .run(id, g.projectId, g.name, g.instructions ?? '', g.defaultRoute ?? 'last', g.defaultMode ?? 'manual',
+        g.autoLimit ?? 4, g.settleCeiling ?? 12, g.approveEach ? 1 : 0, now, now);
+    return this.group(id)!;
+  }
+  group(id: string) { const r = this.db.prepare('SELECT * FROM groups WHERE id=?').get(id); return r ? mapGroup(r) : undefined; }
+  groups(projectId: string) {
+    return this.db.prepare('SELECT * FROM groups WHERE project_id=? ORDER BY last_activity_at DESC').all(projectId).map(mapGroup);
+  }
+  updateGroup(id: string, patch: Partial<Omit<Group, 'id' | 'projectId' | 'createdAt' | 'lastActivityAt'>>) {
+    const cur = this.group(id); if (!cur) throw new Error('group not found');
+    const n = { ...cur, ...patch };
+    this.db.prepare(`UPDATE groups SET name=?, instructions=?, default_route=?, default_mode=?, auto_limit=?, settle_ceiling=?,
+      approve_each=?, synthesizer_id=? WHERE id=?`)
+      .run(n.name, n.instructions, n.defaultRoute, n.defaultMode, n.autoLimit, n.settleCeiling, n.approveEach ? 1 : 0, n.synthesizerId, id);
+    return this.group(id)!;
+  }
+  touchGroup(id: string) { this.db.prepare('UPDATE groups SET last_activity_at=? WHERE id=?').run(nowIso(), id); }
+
+  // ---------- participants ----------
+  addParticipant(p: { groupId: string; name: string; handle?: string; provider: ProviderId; model: string; effort?: Effort | null;
+    roleTitle?: string; rolePrompt?: string; color?: string }): Participant {
+    const id = newId('a_');
+    const handle = (p.handle ?? p.name).replace(/[^A-Za-z0-9_-]/g, '');
+    if (!handle) throw new Error('participant needs a handle made of letters, digits, _ or -');
+    if (/^(all|everyone|owner|me|you)$/i.test(handle)) throw new Error(`"${handle}" is reserved`);
+    const pos = (this.db.prepare('SELECT COALESCE(MAX(position),-1)+1 n FROM participants WHERE group_id=?').get(p.groupId) as Row).n;
+    const clash = this.db.prepare('SELECT 1 FROM participants WHERE group_id=? AND lower(handle)=lower(?)').get(p.groupId, handle);
+    if (clash) throw new Error(`handle @${handle} already used in this group`);
+    this.db.prepare(`INSERT INTO participants (id, group_id, name, handle, provider, model, effort, role_title, role_prompt, color,
+      position, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`)
+      .run(id, p.groupId, p.name, handle, p.provider, p.model, p.effort ?? null, p.roleTitle ?? '', p.rolePrompt ?? '',
+        p.color ?? '#6b7280', pos, nowIso());
+    return this.participant(id)!;
+  }
+  participant(id: string) { const r = this.db.prepare('SELECT * FROM participants WHERE id=?').get(id); return r ? mapParticipant(r) : undefined; }
+  participants(groupId: string, includeInactive = false) {
+    return this.db.prepare(`SELECT * FROM participants WHERE group_id=? ${includeInactive ? '' : 'AND active=1'} ORDER BY position`)
+      .all(groupId).map(mapParticipant);
+  }
+  updateParticipant(id: string, patch: Partial<Pick<Participant, 'name' | 'model' | 'effort' | 'roleTitle' | 'rolePrompt' | 'color' | 'active' | 'provider'>>) {
+    const cur = this.participant(id); if (!cur) throw new Error('participant not found');
+    const n = { ...cur, ...patch };
+    this.db.prepare(`UPDATE participants SET name=?, provider=?, model=?, effort=?, role_title=?, role_prompt=?, color=?, active=? WHERE id=?`)
+      .run(n.name, n.provider, n.model, n.effort, n.roleTitle, n.rolePrompt, n.color, n.active ? 1 : 0, id);
+    return this.participant(id)!;
+  }
+
+  // ---------- discussions ----------
+  createDiscussion(d: { groupId: string; topic?: string; mode?: Mode }): Discussion {
+    const g = this.group(d.groupId); if (!g) throw new Error('group not found');
+    const id = newId('d_');
+    this.db.prepare(`INSERT INTO discussions (id, group_id, topic, mode, auto_limit, settle_ceiling, approve_each, created_at)
+      VALUES (?,?,?,?,?,?,?,?)`).run(id, g.id, d.topic ?? '', d.mode ?? g.defaultMode, g.autoLimit, g.settleCeiling, g.approveEach ? 1 : 0, nowIso());
+    this.touchGroup(g.id);
+    return this.discussion(id)!;
+  }
+  discussion(id: string) { const r = this.db.prepare('SELECT * FROM discussions WHERE id=?').get(id); return r ? mapDiscussion(r) : undefined; }
+  discussions(groupId: string) {
+    return this.db.prepare('SELECT * FROM discussions WHERE group_id=? ORDER BY created_at DESC').all(groupId).map(mapDiscussion);
+  }
+  updateDiscussion(id: string, patch: Partial<Pick<Discussion, 'topic' | 'status' | 'mode' | 'autoLimit' | 'settleCeiling' | 'approveEach' |
+    'lastAddressedId' | 'overrides' | 'synthesisMessageId' | 'endedAt'>>) {
+    const cur = this.discussion(id); if (!cur) throw new Error('discussion not found');
+    const n = { ...cur, ...patch };
+    this.db.prepare(`UPDATE discussions SET topic=?, status=?, mode=?, auto_limit=?, settle_ceiling=?, approve_each=?,
+      last_addressed_id=?, overrides=?, synthesis_message_id=?, ended_at=? WHERE id=?`)
+      .run(n.topic, n.status, n.mode, n.autoLimit, n.settleCeiling, n.approveEach ? 1 : 0, n.lastAddressedId,
+        JSON.stringify(n.overrides), n.synthesisMessageId, n.endedAt, id);
+    return this.discussion(id)!;
+  }
+  bumpEpoch(id: string): number {
+    this.db.prepare('UPDATE discussions SET epoch = epoch + 1 WHERE id=?').run(id);
+    return this.discussion(id)!.epoch;
+  }
+
+  // ---------- messages ----------
+  /** Appends a message, assigning the next seq atomically. Returns existing message if clientId was already used. */
+  appendMessage(m: { discussionId: string; authorKind: Message['authorKind']; participantId?: string | null; kind?: Message['kind'];
+    targets?: string[]; replyToId?: string | null; causeId?: string | null; rootId?: string | null; runId?: string | null;
+    status?: MessageStatus; text: string; meta?: MessageMeta; clientId?: string | null }): { message: Message; duplicate: boolean } {
+    return this.tx(() => {
+      if (m.clientId) {
+        const dup = this.db.prepare('SELECT * FROM messages WHERE client_id=?').get(m.clientId);
+        if (dup) return { message: mapMessage(dup), duplicate: true };
+      }
+      const seqRow = this.db.prepare('SELECT next_seq FROM discussions WHERE id=?').get(m.discussionId) as Row | undefined;
+      if (!seqRow) throw new Error('discussion not found');
+      const seq = seqRow.next_seq as number;
+      this.db.prepare('UPDATE discussions SET next_seq = next_seq + 1 WHERE id=?').run(m.discussionId);
+      const id = newId('m_'); const now = nowIso();
+      this.db.prepare(`INSERT INTO messages (id, discussion_id, seq, author_kind, participant_id, kind, targets, reply_to_id, cause_id,
+        root_id, run_id, status, text, meta, client_id, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+        .run(id, m.discussionId, seq, m.authorKind, m.participantId ?? null, m.kind ?? 'chat', JSON.stringify(m.targets ?? []),
+          m.replyToId ?? null, m.causeId ?? null, m.rootId ?? null, m.runId ?? null, m.status ?? 'complete', m.text,
+          JSON.stringify(m.meta ?? {}), m.clientId ?? null, now, now);
+      // Owner messages are their own root.
+      if (m.authorKind === 'owner' && !m.rootId) this.db.prepare('UPDATE messages SET root_id=id WHERE id=?').run(id);
+      return { message: this.message(id)!, duplicate: false };
+    });
+  }
+  message(id: string) { const r = this.db.prepare('SELECT * FROM messages WHERE id=?').get(id); return r ? mapMessage(r) : undefined; }
+  messages(discussionId: string, opts: { afterSeq?: number; limit?: number } = {}) {
+    return this.db.prepare('SELECT * FROM messages WHERE discussion_id=? AND seq > ? ORDER BY seq LIMIT ?')
+      .all(discussionId, opts.afterSeq ?? 0, opts.limit ?? 1_000_000).map(mapMessage);
+  }
+  patchMessageMeta(id: string, patch: Partial<MessageMeta>) {
+    const m = this.message(id); if (!m) return;
+    this.db.prepare('UPDATE messages SET meta=?, updated_at=? WHERE id=?').run(JSON.stringify({ ...m.meta, ...patch }), nowIso(), id);
+  }
+
+  // ---------- runs ----------
+  createRun(r: { discussionId: string; participantId: string; triggerMessageId: string; rootId: string; kind?: Run['kind'];
+    automatic: boolean; status?: RunStatus; epoch: number; provider: ProviderId; model: string; effort: Effort | null }): Run {
+    const id = newId('r_');
+    this.db.prepare(`INSERT INTO runs (id, discussion_id, participant_id, trigger_message_id, root_id, kind, automatic, status, epoch,
+      provider, model_requested, effort, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+      .run(id, r.discussionId, r.participantId, r.triggerMessageId, r.rootId, r.kind ?? 'reply', r.automatic ? 1 : 0,
+        r.status ?? 'queued', r.epoch, r.provider, r.model, r.effort, nowIso());
+    return this.run(id)!;
+  }
+  run(id: string) { const r = this.db.prepare('SELECT * FROM runs WHERE id=?').get(id); return r ? mapRun(r) : undefined; }
+  runs(discussionId: string, statuses?: RunStatus[]) {
+    const rows = this.db.prepare('SELECT * FROM runs WHERE discussion_id=? ORDER BY created_at, id').all(discussionId).map(mapRun);
+    return statuses ? rows.filter(r => statuses.includes(r.status)) : rows;
+  }
+  runsByStatus(statuses: RunStatus[]) {
+    const ph = statuses.map(() => '?').join(',');
+    return this.db.prepare(`SELECT * FROM runs WHERE status IN (${ph}) ORDER BY created_at, id`).all(...statuses).map(mapRun);
+  }
+  updateRun(id: string, patch: Partial<Pick<Run, 'status' | 'modelReported' | 'providerSessionId' | 'messageId' | 'partialText' |
+    'usage' | 'limits' | 'errorCode' | 'errorMessage' | 'startedAt' | 'endedAt'>>) {
+    const cur = this.run(id); if (!cur) throw new Error('run not found');
+    const n = { ...cur, ...patch };
+    this.db.prepare(`UPDATE runs SET status=?, model_reported=?, provider_session_id=?, message_id=?, partial_text=?, usage=?, limits=?,
+      error_code=?, error_message=?, started_at=?, ended_at=? WHERE id=?`)
+      .run(n.status, n.modelReported, n.providerSessionId, n.messageId, n.partialText, n.usage ? JSON.stringify(n.usage) : null,
+        n.limits ? JSON.stringify(n.limits) : null, n.errorCode, n.errorMessage, n.startedAt, n.endedAt, id);
+    return this.run(id)!;
+  }
+
+  // ---------- provider sessions ----------
+  session(discussionId: string, participantId: string) {
+    const r = this.db.prepare('SELECT * FROM provider_sessions WHERE discussion_id=? AND participant_id=?').get(discussionId, participantId);
+    return r ? mapSession(r) : undefined;
+  }
+  sessions(discussionId: string) {
+    return this.db.prepare('SELECT * FROM provider_sessions WHERE discussion_id=?').all(discussionId).map(mapSession);
+  }
+  upsertSession(s: ProviderSession) {
+    const now = nowIso();
+    this.db.prepare(`INSERT INTO provider_sessions (discussion_id, participant_id, provider, provider_session_id, model, effort, cursor_seq,
+      fingerprint, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)
+      ON CONFLICT (discussion_id, participant_id) DO UPDATE SET provider=excluded.provider, provider_session_id=excluded.provider_session_id,
+      model=excluded.model, effort=excluded.effort, cursor_seq=excluded.cursor_seq, fingerprint=excluded.fingerprint, updated_at=excluded.updated_at`)
+      .run(s.discussionId, s.participantId, s.provider, s.providerSessionId, s.model, s.effort, s.cursorSeq, s.fingerprint, now, now);
+  }
+  deleteSession(discussionId: string, participantId: string) {
+    this.db.prepare('DELETE FROM provider_sessions WHERE discussion_id=? AND participant_id=?').run(discussionId, participantId);
+  }
+
+  // ---------- budgets ----------
+  createBudget(b: { rootId: string; discussionId: string; mode: Mode; maxAuto: number }) {
+    this.db.prepare('INSERT OR IGNORE INTO budgets (root_id, discussion_id, mode, max_auto, created_at) VALUES (?,?,?,?,?)')
+      .run(b.rootId, b.discussionId, b.mode, b.maxAuto, nowIso());
+    return this.budget(b.rootId)!;
+  }
+  budget(rootId: string) { const r = this.db.prepare('SELECT * FROM budgets WHERE root_id=?').get(rootId); return r ? mapBudget(r) : undefined; }
+  /** Atomically reserves one automatic launch. Returns false if the budget is closed or exhausted. */
+  reserveLaunch(rootId: string): boolean {
+    const res = this.db.prepare('UPDATE budgets SET launches = launches + 1 WHERE root_id=? AND closed=0 AND launches < max_auto').run(rootId);
+    return res.changes === 1;
+  }
+  closeBudget(rootId: string, reason: string) {
+    this.db.prepare('UPDATE budgets SET closed=1, close_reason=COALESCE(close_reason, ?) WHERE root_id=? AND closed=0').run(reason, rootId);
+  }
+  closeAllBudgets(discussionId: string, reason: string) {
+    this.db.prepare('UPDATE budgets SET closed=1, close_reason=COALESCE(close_reason, ?) WHERE discussion_id=? AND closed=0').run(reason, discussionId);
+  }
+
+  // ---------- search ----------
+  searchMessages(projectId: string, query: string, limit = 20) {
+    return this.db.prepare(`SELECT m.*, d.topic AS d_topic, g.name AS g_name, snippet(messages_fts, 0, '[', ']', '…', 24) AS snip
+      FROM messages_fts JOIN messages m ON m.rowid = messages_fts.rowid
+      JOIN discussions d ON d.id = m.discussion_id JOIN groups g ON g.id = d.group_id
+      WHERE messages_fts MATCH ? AND g.project_id = ? ORDER BY rank LIMIT ?`).all(ftsQuery(query), projectId, limit)
+      .map(r => ({ message: mapMessage(r), snippet: r.snip as string, discussionTopic: r.d_topic as string, groupName: r.g_name as string }));
+  }
+}
+
+/** Turn free text into a safe FTS5 query: quoted terms joined by OR, prefix match on the last word. */
+export function ftsQuery(q: string): string {
+  const terms = q.toLowerCase().match(/[\p{L}\p{N}_]+/gu) ?? [];
+  if (!terms.length) return '""';
+  return terms.map(t => `"${t}"`).join(' OR ');
+}
