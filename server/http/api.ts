@@ -1,0 +1,198 @@
+// JSON API routes. Thin: validation + delegation to Store / Engine.
+import { HttpError, Router, type Ctx } from './server.ts';
+import type { Engine } from '../core/engine.ts';
+import type { Store, Mode } from '../core/store.ts';
+import type { Effort, ProviderAdapter, ProviderId } from '../providers/types.ts';
+
+export interface SignInCapable {
+  beginSignIn(): Promise<{ authorizeUrl: string }>;
+  signOut(): Promise<void>;
+}
+
+export interface ApiDeps {
+  store: Store;
+  engine: Engine;
+  providers: ProviderAdapter[];
+  signIn?: Partial<Record<ProviderId, SignInCapable>>;
+  /** Extra routes registered by later milestones (artifacts, knowledge, sources...). */
+  extend?: (r: Router) => void;
+}
+
+const MODES: Mode[] = ['manual', 'auto', 'settle'];
+const EFFORTS: Effort[] = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
+
+const str = (v: unknown, name: string, opts: { max?: number; optional?: boolean; allowEmpty?: boolean } = {}): string | undefined => {
+  if (v == null) { if (opts.optional) return undefined; throw new HttpError(400, `${name} is required`); }
+  if (typeof v !== 'string') throw new HttpError(400, `${name} must be a string`);
+  if (!opts.allowEmpty && !v.trim() && !opts.optional) throw new HttpError(400, `${name} must not be empty`);
+  if (v.length > (opts.max ?? 200_000)) throw new HttpError(400, `${name} is too long`);
+  return v;
+};
+const int = (v: unknown, name: string): number | undefined => {
+  if (v == null) return undefined;
+  if (!Number.isInteger(v)) throw new HttpError(400, `${name} must be an integer`);
+  return v as number;
+};
+const oneOf = <T extends string>(v: unknown, list: readonly T[], name: string): T | undefined => {
+  if (v == null) return undefined;
+  if (!list.includes(v as T)) throw new HttpError(400, `${name} must be one of ${list.join(', ')}`);
+  return v as T;
+};
+const effortOrNull = (v: unknown): Effort | null | undefined => (v === null ? null : oneOf(v, EFFORTS, 'effort'));
+
+export function buildApi(deps: ApiDeps): Router {
+  const { store, engine } = deps;
+  const r = new Router();
+  const providerIds = () => deps.providers.map(p => p.id);
+  const must = <T>(v: T | undefined, what: string): T => { if (!v) throw new HttpError(404, `${what} not found`); return v; };
+
+  // ---------- providers ----------
+  r.get('/providers', async () => ({
+    providers: await Promise.all(deps.providers.map(async p => {
+      try { return await p.status(); } catch (e) { return { provider: p.id, ready: false, detail: (e as Error).message }; }
+    })),
+  }));
+  r.get('/providers/:id/models', async ({ params, query }) => {
+    const p = must(deps.providers.find(x => x.id === params.id), 'provider');
+    return p.listModels({ refresh: query.get('refresh') === '1' });
+  });
+  r.post('/providers/:id/signin', async ({ params }) => {
+    const s = deps.signIn?.[params.id as ProviderId];
+    if (!s) throw new HttpError(400, 'This provider does not use in-app sign-in');
+    return s.beginSignIn();
+  });
+  r.post('/providers/:id/signout', async ({ params }) => {
+    const s = deps.signIn?.[params.id as ProviderId];
+    if (!s) throw new HttpError(400, 'This provider does not use in-app sign-in');
+    await s.signOut();
+    return { ok: true };
+  });
+
+  // ---------- projects ----------
+  r.get('/projects', () => ({ projects: store.projects() }));
+  r.post('/projects', ({ body }) => store.createProject({
+    name: str(body.name, 'name', { max: 200 })!, description: str(body.description, 'description', { optional: true }),
+    instructions: str(body.instructions, 'instructions', { optional: true }),
+  }));
+  r.get('/projects/:id', ({ params }) => {
+    const project = must(store.project(params.id), 'project');
+    return { project, groups: store.groups(project.id) };
+  });
+  r.patch('/projects/:id', ({ params, body }) => store.updateProject(must(store.project(params.id), 'project').id, {
+    name: str(body.name, 'name', { optional: true, max: 200 }), description: str(body.description, 'description', { optional: true, allowEmpty: true }),
+    instructions: str(body.instructions, 'instructions', { optional: true, allowEmpty: true }),
+  }));
+  r.get('/projects/:id/search', ({ params, query }) => ({
+    results: store.searchMessages(must(store.project(params.id), 'project').id, str(query.get('q'), 'q', { max: 500 })!, 30),
+  }));
+
+  // ---------- groups ----------
+  r.post('/projects/:id/groups', ({ params, body }) => {
+    const project = must(store.project(params.id), 'project');
+    const participants = Array.isArray(body.participants) ? body.participants : [];
+    return store.tx(() => {
+      const g = store.createGroup({
+        projectId: project.id, name: str(body.name, 'name', { max: 200 })!, instructions: str(body.instructions, 'instructions', { optional: true }),
+        defaultMode: oneOf(body.defaultMode, MODES, 'defaultMode'), autoLimit: int(body.autoLimit, 'autoLimit'),
+        settleCeiling: int(body.settleCeiling, 'settleCeiling'), defaultRoute: str(body.defaultRoute, 'defaultRoute', { optional: true }),
+      });
+      for (const p of participants) addParticipant(g.id, p);
+      store.createDiscussion({ groupId: g.id, topic: str(body.topic, 'topic', { optional: true, allowEmpty: true }) ?? '' });
+      return groupView(g.id);
+    });
+  });
+  const groupView = (id: string) => {
+    const group = must(store.group(id), 'group');
+    return { group, participants: store.participants(id, true), discussions: store.discussions(id) };
+  };
+  r.get('/groups/:id', ({ params }) => groupView(params.id));
+  r.patch('/groups/:id', ({ params, body }) => {
+    must(store.group(params.id), 'group');
+    if (body.synthesizerId != null) must(store.participant(body.synthesizerId), 'participant');
+    store.updateGroup(params.id, {
+      name: str(body.name, 'name', { optional: true, max: 200 }), instructions: str(body.instructions, 'instructions', { optional: true, allowEmpty: true }),
+      defaultMode: oneOf(body.defaultMode, MODES, 'defaultMode'), autoLimit: int(body.autoLimit, 'autoLimit'),
+      settleCeiling: int(body.settleCeiling, 'settleCeiling'), defaultRoute: str(body.defaultRoute, 'defaultRoute', { optional: true }),
+      synthesizerId: body.synthesizerId, approveEach: typeof body.approveEach === 'boolean' ? body.approveEach : undefined,
+    } as never);
+    return groupView(params.id);
+  });
+
+  const addParticipant = (groupId: string, b: any) => {
+    const provider = oneOf(b.provider, providerIds(), 'provider')!;
+    if (!provider) throw new HttpError(400, 'provider is required');
+    return store.addParticipant({
+      groupId, name: str(b.name, 'name', { max: 60 })!, handle: str(b.handle, 'handle', { optional: true, max: 40 }), provider,
+      model: str(b.model, 'model', { max: 200 })!, effort: effortOrNull(b.effort) ?? null,
+      roleTitle: str(b.roleTitle, 'roleTitle', { optional: true, max: 100 }), rolePrompt: str(b.rolePrompt, 'rolePrompt', { optional: true, max: 20_000 }),
+      color: str(b.color, 'color', { optional: true, max: 20 }),
+    });
+  };
+  r.post('/groups/:id/participants', ({ params, body }) => { must(store.group(params.id), 'group'); return addParticipant(params.id, body); });
+  r.patch('/participants/:id', ({ params, body }) => {
+    must(store.participant(params.id), 'participant');
+    return store.updateParticipant(params.id, {
+      name: str(body.name, 'name', { optional: true, max: 60 }), model: str(body.model, 'model', { optional: true, max: 200 }),
+      effort: effortOrNull(body.effort), roleTitle: str(body.roleTitle, 'roleTitle', { optional: true, allowEmpty: true, max: 100 }),
+      rolePrompt: str(body.rolePrompt, 'rolePrompt', { optional: true, allowEmpty: true, max: 20_000 }),
+      color: str(body.color, 'color', { optional: true, max: 20 }), active: typeof body.active === 'boolean' ? body.active : undefined,
+      provider: oneOf(body.provider, providerIds(), 'provider'),
+    } as never);
+  });
+
+  // ---------- discussions ----------
+  r.post('/groups/:id/discussions', ({ params, body }) => {
+    const g = must(store.group(params.id), 'group');
+    return store.createDiscussion({ groupId: g.id, topic: str(body.topic, 'topic', { optional: true, allowEmpty: true, max: 300 }) ?? '',
+      mode: oneOf(body.mode, MODES, 'mode') });
+  });
+  r.get('/discussions/:id', ({ params }) => {
+    const discussion = must(store.discussion(params.id), 'discussion');
+    return {
+      discussion, messages: store.messages(discussion.id),
+      runs: store.runs(discussion.id).filter(x => ['queued', 'awaiting_approval', 'running'].includes(x.status)),
+      sessions: store.sessions(discussion.id).map(s => ({ ...s, providerSessionId: s.providerSessionId ? 'set' : null })),
+      budgets: store.db.prepare('SELECT root_id rootId, max_auto maxAuto, launches, closed, close_reason closeReason FROM budgets WHERE discussion_id=?').all(discussion.id),
+    };
+  });
+  r.get('/discussions/:id/runs', ({ params }) => ({ runs: store.runs(must(store.discussion(params.id), 'discussion').id) }));
+  r.patch('/discussions/:id', ({ params, body }) => {
+    must(store.discussion(params.id), 'discussion');
+    if (body.topic != null) store.updateDiscussion(params.id, { topic: str(body.topic, 'topic', { allowEmpty: true, max: 300 }) });
+    return engine.setMode(params.id, {
+      mode: oneOf(body.mode, MODES, 'mode'), autoLimit: int(body.autoLimit, 'autoLimit'),
+      settleCeiling: int(body.settleCeiling, 'settleCeiling'), approveEach: typeof body.approveEach === 'boolean' ? body.approveEach : undefined,
+    });
+  });
+  r.put('/discussions/:id/overrides/:pid', ({ params, body }) => {
+    must(store.participant(params.pid), 'participant');
+    engine.setOverride(params.id, params.pid, { model: str(body.model, 'model', { optional: true, max: 200 }), effort: effortOrNull(body.effort) });
+    return store.discussion(params.id);
+  });
+  r.delete('/discussions/:id/overrides/:pid', ({ params }) => { engine.setOverride(params.id, params.pid, null); return store.discussion(params.id); });
+  r.post('/discussions/:id/messages', ({ params, body }) => engine.postOwnerMessage({
+    discussionId: params.id, text: str(body.text, 'text', { max: 100_000 })!, clientId: str(body.clientId, 'clientId', { optional: true, max: 100 }),
+    replyToId: str(body.replyToId, 'replyToId', { optional: true, max: 100 }),
+    targets: Array.isArray(body.targets) ? body.targets.map((t: unknown) => str(t, 'target', { max: 100 })!) : undefined,
+  }));
+  r.post('/discussions/:id/stop', ({ params }) => { engine.stop(params.id); return { ok: true }; });
+  r.post('/discussions/:id/wrap', ({ params, body }) => {
+    engine.wrapUp(params.id, str(body?.synthesizerId, 'synthesizerId', { optional: true, max: 100 }));
+    return { ok: true };
+  });
+  r.post('/discussions/:id/end', async ({ params }) => { await engine.endDiscussion(params.id); return store.discussion(params.id); });
+
+  // ---------- messages & runs ----------
+  r.post('/messages/:id/retry', ({ params }) => engine.retry(params.id));
+  r.post('/messages/:id/edit', ({ params, body }) => engine.editAndResend(params.id, str(body.text, 'text', { max: 100_000 })!,
+    str(body.clientId, 'clientId', { optional: true, max: 100 })));
+  r.post('/messages/:id/send-pending', ({ params, body }) => engine.sendPending(params.id, str(body.participantId, 'participantId', { max: 100 })!));
+  r.post('/runs/:id/stop', ({ params }) => { engine.stopRun(params.id); return { ok: true }; });
+  r.post('/runs/:id/approve', ({ params }) => { engine.approveRun(params.id); return { ok: true }; });
+  r.post('/runs/:id/reject', ({ params }) => { engine.rejectRun(params.id); return { ok: true }; });
+
+  deps.extend?.(r);
+  return r;
+}
+
+export type { Ctx };
