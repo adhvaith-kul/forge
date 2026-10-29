@@ -19,6 +19,9 @@ import { createMcpRegistry } from './mcp/registry.ts';
 import { SiwcAuth } from './providers/siwc/oauth.ts';
 import { ChatGptAdapter, jsonFileCapabilities } from './providers/siwc/adapter.ts';
 import { ClaudeCliAdapter } from './providers/claude-cli/index.ts';
+import { OpenRouterAccount } from './providers/openrouter/account.ts';
+import { OpenRouterAdapter } from './providers/openrouter/adapter.ts';
+import { registerOpenRouterRoutes } from './http/api-openrouter.ts';
 import type { ProviderAdapter } from './providers/types.ts';
 import { loadSkills, skillTools, explicitSkills, skillContent, type Skill } from './skills/loader.ts';
 import { registerSourceRoutes, discussionRepoHooks } from './http/api-sources.ts';
@@ -39,6 +42,8 @@ export interface AppOptions {
   extraTools?: (deps: { store: Store; artifacts: Artifacts; kb: Knowledge }) => AppTool[];
   /** Replace the GitHub (gh CLI) client (tests). */
   gh?: GitHub;
+  /** OpenRouter account for the key/account routes (tests; created automatically with the real providers). */
+  openrouter?: OpenRouterAccount;
 }
 
 export async function createApp(opts: AppOptions = {}) {
@@ -63,6 +68,7 @@ export async function createApp(opts: AppOptions = {}) {
   if (db.prepare('SELECT 1 FROM repos WHERE github_repo IS NOT NULL LIMIT 1').get()) gh.refresh().catch(() => {});
 
   let siwc: SiwcAuth | undefined;
+  let openrouter = opts.openrouter;
   let providers = opts.providers;
   if (!providers) {
     const secrets = defaultSecretStore(config.dataDir);
@@ -78,7 +84,9 @@ export async function createApp(opts: AppOptions = {}) {
         return s && s.fingerprint === fp ? s.providerSessionId ?? undefined : undefined;
       },
     });
-    providers = [chatgpt, claude];
+    // Optional: reports not-ready until the owner adds an OpenRouter API key, so it never runs by itself.
+    openrouter ??= new OpenRouterAccount({ secrets });
+    providers = [chatgpt, claude, new OpenRouterAdapter({ account: openrouter })];
   }
 
   // Skills: built-in (<repo>/skills) and the owner's own (<dataDir>/skills, overrides built-ins). Reloaded on demand.
@@ -154,6 +162,7 @@ export async function createApp(opts: AppOptions = {}) {
     extend: r => {
       registerKnowledgeRoutes(r, kdeps);
       registerReviewRoutes(r, { ...kdeps, engine });
+      if (openrouter) registerOpenRouterRoutes(r, { account: openrouter, changed: () => bus.emit({ type: 'provider.status', provider: 'openrouter', detail: 'key-changed' }) });
       registerSourceRoutes(r, { store, sources, repos, gh, changed: projectId => bus.emit({ type: 'sources.updated', projectId }) });
       r.get('/skills', () => ({ skills: skills.map(({ body: _b, dir: _d, ...rest }) => rest) }));
       r.post('/skills/reload', () => { const res = reloadSkills(); return { count: res.skills.length, warnings: res.warnings }; });
