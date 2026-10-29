@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import type { Discussion, Message, Participant } from '../types.ts';
-import { defaultTargets, ownerRecipients, isCommand } from '../lib.ts';
-import { attempt, sendMessage } from '../store.ts';
+import { CTO_PARTICIPANT_ID, defaultTargets, ownerRecipients, isCommand, withCto } from '../lib.ts';
+import { attempt, openWork, sendMessage, useStore } from '../store.ts';
 import { api } from '../api.ts';
 import { Avatar, Button, ComboboxPopup, Icon, IconButton, MultiSelect, Popover, listKey, type ListOption } from '../ui/index.ts';
 import { SHORTCUT } from './Projects.tsx';
@@ -23,6 +23,10 @@ export function Composer({ people, discussion, defaultRoute, replyTo, onClearRep
   const [text, setText] = useState('');
   const [picked, setPicked] = useState<string[] | null>(null);  // manual recipient override
   const [suggest, setSuggest] = useState<Suggest | null>(null);
+  /** A message the server refused before storing it (e.g. @CTO while Work mode is off), shown here with the text restored. */
+  const [refused, setRefused] = useState<string | null>(null);
+  const workMode = useStore(s => s.projects.find(p => p.id === s.activeProjectId)?.workMode === true);
+  const addressable = useMemo(() => withCto(people), [people]);
   const ta = useRef<HTMLTextAreaElement>(null);
   const inputWrap = useRef<HTMLDivElement>(null);
   const mentionId = useId();
@@ -45,11 +49,11 @@ export function Composer({ people, discussion, defaultRoute, replyTo, onClearRep
     el.style.height = `${Math.min(el.scrollHeight, 260)}px`;
   }, [text]);
 
-  const mentioned = useMemo(() => ownerRecipients(text, people), [text, people]);
+  const mentioned = useMemo(() => ownerRecipients(text, addressable), [text, addressable]);
   const command = isCommand(text);
   const fallback = defaultTargets(defaultRoute, discussion.lastAddressedId, people);
   const recipients = mentioned.length ? mentioned : (picked ?? fallback);
-  const byId = new Map(people.map(p => [p.id, p]));
+  const byId = new Map(addressable.map(p => [p.id, p]));
 
   const options = useMemo<ListOption[]>(() => {
     if (!suggest) return [];
@@ -59,11 +63,14 @@ export function Composer({ people, discussion, defaultRoute, replyTo, onClearRep
         leading: <Avatar name={p.name} color={p.color} size={20} /> })),
       ...(people.length > 1 ? [{ value: 'all', label: '@all', text: 'all', secondary: 'Everyone',
         leading: <span className="avatar avatar-all" aria-hidden="true">@</span> }] : []),
+      ...(addressable.length > people.length ? [{ value: 'CTO', label: '@CTO', text: 'CTO',
+        secondary: workMode ? 'Your CTO · answers in this thread' : 'Your CTO · Work mode is off',
+        leading: <Avatar name="CTO" color="var(--ink)" size={20} /> }] : []),
     ];
     // Exact prefix match on the handle or the participant's name.
     return list.filter(o => o.value.toLowerCase().startsWith(q)
       || people.find(p => p.handle === o.value)?.name.toLowerCase().startsWith(q) || (o.value === 'all' && 'everyone'.startsWith(q)));
-  }, [suggest, people]);
+  }, [suggest, people, addressable, workMode]);
 
   const updateSuggest = (value: string, caret: number) => {
     const before = value.slice(0, caret);
@@ -98,7 +105,10 @@ export function Composer({ people, discussion, defaultRoute, replyTo, onClearRep
     const reply = replyTo?.id ?? null;
     onClearReply();
     onSent();
-    await sendMessage(value, { targets, replyToId: reply });
+    setRefused(null);
+    const asksCto = mentioned.includes(CTO_PARTICIPANT_ID);
+    const res = await sendMessage(value, { targets, replyToId: reply, inlineErrors: asksCto });
+    if (res?.error) { setText(value); setRefused(res.error); requestAnimationFrame(() => ta.current?.focus()); }
   };
 
   const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -134,6 +144,13 @@ export function Composer({ people, discussion, defaultRoute, replyTo, onClearRep
         <div className="composer-bar">
           <Icon name="edit" size={14} /><span>Editing message #{editing.seq}. Sending will replace it and stop its replies.</span>
           <IconButton label="Cancel edit" icon="close" size="sm" onClick={() => { onClearEdit(); setText(''); }} />
+        </div>
+      )}
+      {refused && (
+        <div className="composer-bar is-error" role="alert">
+          <Icon name="close" size={14} /><span className="clip">Not sent: {refused}</span>
+          {!workMode && <Button variant="link" size="sm" onClick={() => openWork()}>Open Work</Button>}
+          <IconButton label="Dismiss" icon="close" size="sm" onClick={() => setRefused(null)} />
         </div>
       )}
       {replyTo && !editing && (

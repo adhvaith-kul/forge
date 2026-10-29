@@ -5,7 +5,7 @@ import { Avatar, Button, Icon, IconButton, Status } from '../ui/index.ts';
 import { Markdown } from './Markdown.tsx';
 import { REASON_LABEL, participantInk, startsWithMention, timeLabel } from '../lib.ts';
 import { api } from '../api.ts';
-import { attempt, openDocVersion, openRoadmapChanges, toast } from '../store.ts';
+import { attempt, openDocVersion, openRoadmapChanges, openWork, toast } from '../store.ts';
 
 export function scrollToMessage(id: string) {
   const el = document.getElementById(`m-${id}`);
@@ -112,6 +112,8 @@ export const MessageItem = memo(function MessageItem({ m, people, byId, onReply,
           </div>
         )}
         <div className="msg-badges">
+          {m.meta.askedCto && <Status kind="neutral" tip="The CTO answers in this thread">Sent to the CTO</Status>}
+          {m.meta.cto && <Button variant="link" size="sm" onClick={() => openWork()}>Open Work</Button>}
           {m.meta.settled && <Status kind="approved" dot>Settled</Status>}
           {m.meta.needsOwner && <Status kind="review" dot>Needs your input</Status>}
           {superseded && <Status kind="neutral">{m.meta.supersededBy?.startsWith('run:') ? 'Retried' : 'Edited'}</Status>}

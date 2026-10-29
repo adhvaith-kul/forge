@@ -8,6 +8,7 @@ import { activeProject, connectEvents, loadInitial, setState, toast, toggleDocs,
 import { BriefingDialog } from './components/Knowledge.tsx';
 import { UsageDashboard } from './components/Usage.tsx';
 import { RoadmapFull } from './components/Roadmap.tsx';
+import { WorkView } from './components/Work.tsx';
 import { token } from './api.ts';
 import { ConfirmHost, Toast, TooltipLayer } from './ui/index.ts';
 
@@ -36,7 +37,7 @@ export function App() {
 
   const close = () => setDialog(null);
   return (
-    <div className={`app${docsOpen && appView === 'main' ? ' with-docs' : ''}${appView === 'usage' ? ' is-usage' : ''}${appView === 'roadmap' ? ' is-roadmap' : ''}`}>
+    <div className={`app${docsOpen && appView === 'main' ? ' with-docs' : ''}${appView === 'usage' ? ' is-usage' : ''}${appView === 'roadmap' ? ' is-roadmap' : ''}${appView === 'work' ? ' is-work' : ''}`}>
       <Sidebar onNewProject={() => setDialog({ kind: 'project' })} onNewGroup={pid => setDialog({ kind: 'group', projectId: pid })}
         onProviders={() => setDialog({ kind: 'providers' })} onNewDiscussion={() => setDialog({ kind: 'discussion' })}
         onProjectSettings={() => setDialog({ kind: 'projectSettings' })} onQuickSwitch={openQuick} />
@@ -44,6 +45,9 @@ export function App() {
       {appView === 'usage' ? (
         // App-wide usage dashboard (not project-scoped); the project view underneath keeps its state.
         <UsageDashboard onProviders={() => setDialog({ kind: 'providers' })} />
+      ) : appView === 'work' ? (
+        // The active project's Work view (org chart, tickets, the CTO), full width in place of the discussion.
+        <WorkView key={`work-${projectId ?? 'none'}`} />
       ) : appView === 'roadmap' ? (
         // The active project's roadmap, full width in place of the discussion; Back returns to it.
         <RoadmapFull key={`roadmap-${projectId ?? 'none'}`} />
