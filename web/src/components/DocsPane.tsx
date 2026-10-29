@@ -13,6 +13,7 @@ import { hunkLabel, undoHunk, type Hunk } from '../docDiff.ts';
 import { KnowledgeTab } from './Knowledge.tsx';
 import { SourcesTab } from './Sources.tsx';
 import { ReviewTab } from './Review.tsx';
+import { OrgChartMock, RoadmapMock } from './TermPreview.tsx';
 
 export function DocsPane() {
   const open = useStore(s => s.docsOpen);
@@ -20,21 +21,27 @@ export function DocsPane() {
   const toReview = useStore(s => s.review?.count ?? 0);
   const project = useStore(s => s.paneProjectId);
   const processing = useStore(s => s.sources.filter(x => x.status === 'pending').length + s.repos.filter(r => r.status === 'cloning' || r.status === 'syncing').length);
+  // Terminal-aesthetic preview only: two mock tabs for the upcoming roadmap and org chart (local state, never persisted).
+  const [mock, setMock] = useState<'roadmap' | 'org' | null>(null);
+  const preview = document.documentElement.dataset.term !== undefined;
   if (!open) return null;
   return (
     <aside className="docs" aria-label="Documents and knowledge">
       <header className="docs-head">
-        <Tabs className="pane-tabs" label="Side pane" value={tab} onChange={setRightTab} items={[
+        <Tabs<string> className="pane-tabs" label="Side pane" value={preview && mock ? mock : tab}
+          onChange={id => { if (id === 'roadmap' || id === 'org') setMock(id); else { setMock(null); setRightTab(id as typeof tab); } }} items={[
           { id: 'review', label: 'Review', count: toReview },
           { id: 'docs', label: 'Documents' },
           { id: 'knowledge', label: 'Knowledge' },
           { id: 'sources', label: <>Sources{processing > 0 && <span className="spinner" aria-label={`${processing} processing`} />}</> },
+          ...(preview ? [{ id: 'roadmap', label: 'Roadmap' }, { id: 'org', label: 'Org chart' }] : []),
         ]} />
         {/* Only shown when the pane overlays the chat (narrow windows), where the header toggle is covered. */}
         <IconButton label="Close pane" icon="close" className="pane-close" onClick={toggleDocs} />
       </header>
       {!project
         ? <EmptyState>Open a group chat to see its documents and project knowledge.</EmptyState>
+        : preview && mock === 'roadmap' ? <RoadmapMock /> : preview && mock === 'org' ? <OrgChartMock />
         : tab === 'review' ? <ReviewTab /> : tab === 'docs' ? <DocumentsTab /> : tab === 'knowledge' ? <KnowledgeTab /> : <SourcesTab />}
     </aside>
   );

@@ -14,5 +14,9 @@ import './styles/base.css';
 import './ui/ui.css';
 import './styles/app.css';
 import { App } from './App.tsx';
+import { loadTermTheme, termTheme } from './termPreview.ts';
 
-createRoot(document.getElementById('root')!).render(<StrictMode><App /></StrictMode>);
+const render = () => createRoot(document.getElementById('root')!).render(<StrictMode><App /></StrictMode>);
+// Dev-only preview of the terminal-aesthetic proposal; the default UI is unchanged without ?theme=.
+const theme = termTheme();
+if (theme) void loadTermTheme(theme).finally(render); else render();

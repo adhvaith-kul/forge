@@ -1,0 +1,55 @@
+/* Direction B — "Phosphor": an amber CRT, restrained. Warm off-white text for long reading, true amber
+   (#FFB000) only for the accent, prompt and headings, a faint glow on those alone; square corners,
+   double-ruled dialog frames, full reverse-video selection. IBM Plex Mono (IBM terminal lineage).
+   Dark only — a phosphor screen has no light mode. */
+:root[data-term="b"] {
+  --term-font: "IBM Plex Mono", ui-monospace, Menlo, monospace;
+  --term-desk: #090806;
+  --canvas: #100E0A;
+  --surface: #17140E;
+  --line: #2E2717;
+  --line-strong: #4A3F25;
+  --ink: #F3DDB5;
+  --ink-2: #BFA273;
+  --ink-3: #94794D;
+  --accent: #FFB000;
+  --approved: #B5D67A;
+  --draft: #FFB000;
+  --danger: #FF7A59;
+  --approved-tint: color-mix(in srgb, var(--approved) 8%, var(--canvas));
+  --draft-tint: color-mix(in srgb, var(--draft) 8%, var(--canvas));
+  --danger-tint: color-mix(in srgb, var(--danger) 9%, var(--canvas));
+  --term-frame: #5C4D2B;
+  --term-frame-label: #FFB000;
+  --term-sel-bg: #FFB000;
+  --term-sel-fg: #100E0A;
+  --term-sel-soft: color-mix(in srgb, #FFB000 12%, var(--canvas));
+  --term-radius: 0px;
+  --term-radius-pane: 0px;
+  --term-avatar-radius: 0px;
+  --term-dialog-border: 3px double #8A7038;
+  --term-titlebar-bg: #FFB000;
+  --term-titlebar-fg: #100E0A;
+  --term-brand: "█";
+  --term-prompt: ">";
+  --term-code-ink: #FFD27A;
+  --text-doc: 14px; --lh-doc: 23px; --text-h1: 15px; --lh-h1: 23px; --text-h2: 14px; --lh-h2: 23px; --text-h3: 14px; --lh-h3: 23px;
+  --measure-doc: 76ch;
+  --term-section-mark: "═ ";
+  color-scheme: dark;
+}
+:root[data-term="b"] .dialog-title::before { color: var(--term-titlebar-fg); }
+:root[data-term="b"] .dialog-head .icon-btn { color: var(--term-titlebar-fg); }
+/* glow: only the amber elements, never body text */
+:root[data-term="b"] :is(.brand-mark, .group-title, .md h1, .md h2, .doc-prose .md h1, .doc-prose .md h2, .tab.is-selected, .btn-primary) {
+  text-shadow: 0 0 6px rgba(255, 176, 0, .35);
+}
+:root[data-term="b"] .md h1, :root[data-term="b"] .md h2, :root[data-term="b"] .doc-prose .md :is(h1, h2, h3) { color: var(--accent); text-transform: uppercase; }
+:root[data-term="b"] .md h1::before, :root[data-term="b"] .md h2::before, :root[data-term="b"] .md h3::before { content: none; }
+/* a static block cursor after the prompt glyph */
+:root[data-term="b"] .input-wrap::before { content: ">"; }
+:root[data-term="b"] .msg-agent .msg-head::after { border-top: 1px solid var(--line); }
+:root[data-term="b"] .msg-name { text-transform: uppercase; }
+
+:root[data-term="b"] .msg-owner .bubble::before, :root[data-term="b"] .input-wrap::before { text-shadow: 0 0 6px rgba(255, 176, 0, .45); }
+:root[data-term="b"] .dialog-head .dialog-sub { color: var(--term-titlebar-fg); opacity: .7; }
