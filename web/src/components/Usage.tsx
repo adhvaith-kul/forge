@@ -165,7 +165,7 @@ function LimitsCard({ provider, title, from, snap, now, busy, onRefresh }: {
   return (
     <article className="ucard" aria-label={`${title} plan limits`}>
       <CardHead title={title} from={from} fetchedAt={snap?.fetchedAt}
-        note={provider === 'chatgpt' ? 'From your Codex login. OpenAI states Sign in with ChatGPT apps draw on this same plan usage.' : undefined} now={now} busy={busy} onRefresh={onRefresh}
+        note={provider === 'chatgpt' ? 'OpenAI states Sign in with ChatGPT apps draw on this same plan usage.' : undefined} now={now} busy={busy} onRefresh={onRefresh}
         extra={snap?.plan ? <span className="ucard-plan">{snap.plan.charAt(0).toUpperCase() + snap.plan.slice(1)} plan</span> : undefined} />
       {!snap && <p className="hint">Not available{provider === 'chatgpt' ? ' — limits are read through your local Codex login.' : '.'}</p>}
       {snap?.error && <p className="ucard-error" role="status">{snap.error}</p>}
