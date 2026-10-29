@@ -4,6 +4,7 @@ import { defaultTargets, ownerRecipients, isCommand } from '../lib.ts';
 import { attempt, sendMessage } from '../store.ts';
 import { api } from '../api.ts';
 import { Avatar, Button, ComboboxPopup, Icon, IconButton, MultiSelect, Popover, listKey, type ListOption } from '../ui/index.ts';
+import { SHORTCUT } from './Projects.tsx';
 
 interface Props {
   people: Participant[];
@@ -173,7 +174,7 @@ export function Composer({ people, discussion, defaultRoute, replyTo, onClearRep
               )} />
           )}
           <span className="spacer" />
-          <Popover kind="dialog" label="Keyboard shortcuts" placement="top-end" width={340} trigger={({ triggerProps }) => (
+          <Popover kind="dialog" label="Keyboard shortcuts" placement="top-end" width={400} trigger={({ triggerProps }) => (
             <IconButton label="Keyboard shortcuts and commands" icon="help" size="sm" className="help-btn" {...triggerProps} tip="Shortcuts" />
           )}>
             {() => (
@@ -184,6 +185,10 @@ export function Composer({ people, discussion, defaultRoute, replyTo, onClearRep
                 <dt><code>/wrap</code></dt><dd>Stop the debate and write a synthesis</dd>
                 <dt><code>/stop</code></dt><dd>Stop everything that is running or queued</dd>
                 <dt><kbd>Esc</kbd></dt><dd>Cancel a reply or edit</dd>
+                <dt className="shortcuts-head">Anywhere</dt><dd hidden />
+                <dt><kbd>{SHORTCUT.quick}</kbd></dt><dd>Switch project</dd>
+                <dt><kbd>{SHORTCUT.nth(1)}</kbd>–<kbd>{SHORTCUT.nth(9)}</kbd></dt><dd>Open the Nth project</dd>
+                <dt><kbd>{SHORTCUT.pane(1)}</kbd> <kbd>{SHORTCUT.pane(2)}</kbd> <kbd>{SHORTCUT.pane(3)}</kbd></dt><dd>Focus [1] workspace, [2] discussion, [3] pane</dd>
               </dl>
             )}
           </Popover>

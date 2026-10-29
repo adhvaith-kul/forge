@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { ApiError, api, download } from '../api.ts';
 import { attempt, clearDocFocus, loadDocs, openMessage, selectDoc, setRightTab, toast, toggleDocs, useStore } from '../store.ts';
 import type { DocDetail, DocVersion, Participant, Proposal } from '../types.ts';
-import { timeLabel } from '../lib.ts';
+import { participantInk, timeLabel } from '../lib.ts';
 import { Banner, Button, Checkbox, EmptyState, Icon, IconButton, Menu, MenuItem, MenuSeparator, Segmented, Select, Status, Tabs } from '../ui/index.ts';
 import { Markdown } from './Markdown.tsx';
 import { DiffView } from './DiffView.tsx';
@@ -298,7 +298,7 @@ function ProposalCard({ p, author }: { p: Proposal; author?: Participant }) {
   return (
     <article className="proposal">
       <header>
-        <span className="proposal-author" style={author ? ({ '--pc': author.color } as React.CSSProperties) : undefined}>{author?.name ?? 'Participant'}</span>
+        <span className="proposal-author" style={author ? ({ '--pc': participantInk(author.color) } as React.CSSProperties) : undefined}>{author?.name ?? 'Participant'}</span>
         <span className="hint">proposes a change to <strong>{p.sectionPath || 'the whole document'}</strong></span>
         {preview?.stale && <Status kind="draft">Out of date</Status>}
         {p.messageId && <Button variant="link" size="sm" onClick={() => void openMessage(p.messageId!)}>Show in chat</Button>}

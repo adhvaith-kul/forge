@@ -3,7 +3,7 @@ import { Sidebar } from './components/Sidebar.tsx';
 import { Chat } from './components/Chat.tsx';
 import { DocsPane } from './components/DocsPane.tsx';
 import { CreateGroupDialog, CreateProjectDialog, GroupSettingsDialog, NewDiscussionDialog, ProvidersDialog } from './components/Dialogs.tsx';
-import { ProjectSettingsDialog, QuickSwitcher, useProjectShortcuts } from './components/Projects.tsx';
+import { ProjectSettingsDialog, QuickSwitcher, usePaneShortcuts, useProjectShortcuts } from './components/Projects.tsx';
 import { activeProject, connectEvents, loadInitial, setState, toast, toggleDocs, useStore } from './store.ts';
 import { BriefingDialog } from './components/Knowledge.tsx';
 import { UsageDashboard } from './components/Usage.tsx';
@@ -31,6 +31,7 @@ export function App() {
 
   const openQuick = useCallback(() => setDialog({ kind: 'quick' }), []);
   useProjectShortcuts(openQuick, dialog !== null);
+  usePaneShortcuts(dialog !== null);
 
   const close = () => setDialog(null);
   return (

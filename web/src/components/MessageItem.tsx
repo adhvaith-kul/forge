@@ -3,7 +3,7 @@ import { memo, useState } from 'react';
 import type { Message, Participant, Run } from '../types.ts';
 import { Avatar, Button, Icon, IconButton, Status } from '../ui/index.ts';
 import { Markdown } from './Markdown.tsx';
-import { REASON_LABEL, startsWithMention, timeLabel } from '../lib.ts';
+import { REASON_LABEL, participantInk, startsWithMention, timeLabel } from '../lib.ts';
 import { api } from '../api.ts';
 import { attempt, openDocVersion, toast } from '../store.ts';
 
@@ -56,7 +56,7 @@ export const MessageItem = memo(function MessageItem({ m, people, byId, onReply,
       {!owner && <Avatar name={name} color={p?.color} />}
       <div className="msg-main">
         <header className="msg-head">
-          {!owner && <span className="msg-name" style={p ? ({ '--pc': p.color } as React.CSSProperties) : undefined}>{name}</span>}
+          {!owner && <span className="msg-name" style={p ? ({ '--pc': participantInk(p.color) } as React.CSSProperties) : undefined}>{name}</span>}
           {!owner && p?.roleTitle && <span className="msg-role">{p.roleTitle}</span>}
           {showTo && <span className="msg-to">→ {toNames.join(', ')}</span>}
           {!owner && <span className="msg-time" data-tip={new Date(m.createdAt).toLocaleString()}>{timeLabel(m.createdAt)}</span>}
@@ -172,7 +172,7 @@ export function LiveRun({ run, text, p }: { run: Run; text: string | undefined; 
       <Avatar name={name} color={p?.color} />
       <div className="msg-main">
         <header className="msg-head">
-          <span className="msg-name" style={p ? ({ '--pc': p.color } as React.CSSProperties) : undefined} data-tip={`${run.modelRequested}${run.effort ? `, ${run.effort} effort` : ''}`}>{name}</span>
+          <span className="msg-name" style={p ? ({ '--pc': participantInk(p.color) } as React.CSSProperties) : undefined} data-tip={`${run.modelRequested}${run.effort ? `, ${run.effort} effort` : ''}`}>{name}</span>
           {p?.roleTitle && <span className="msg-role">{p.roleTitle}</span>}
           {run.automatic && <span className="msg-meta">Automatic</span>}
           {run.kind === 'synthesis' && <span className="msg-meta">Writing the wrap-up</span>}
