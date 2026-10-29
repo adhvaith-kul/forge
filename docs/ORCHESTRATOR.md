@@ -274,6 +274,91 @@ The closest prior art:
 2. **No dates.** The order of phases and items is the plan.
 3. **Layout:** a vertical rail with a node per phase. Features, subfeatures and steps nest beneath it like a CLI task list: ✓ and struck through when Done, struck through and muted when Dropped, "← next" on Next up items.
 
+## 8. Milestones
+Each milestone ends with automated tests on fake CLIs (no subscription use), plus a small owner-approved live check where noted. The server work starts before its interface, and the interfaces use the terminal design system.
+
+### O1: Foundations (server)
+- **Work mode flag per project:** off by default. Ordinary discussions are unaffected.
+- **Agent supervisor:**
+  - **What it runs:** Claude Code processes (`-p` with stream-json and the flags in §4.1) and `codex app-server` threads, owned by the app.
+  - **What it can do:** start, send a message, interrupt, stop, and resume by session ID. Every event is recorded.
+  - **Child environments:** scrubbed of API keys, and never given an API-key fallback.
+- **Event store and reducer:**
+  - **Raw events:** `agent_events` stores the raw stream.
+  - **Reducer output:** it maintains `agent_nodes`, the org-chart data in §4.2: the tree from task and parent IDs, the model actually used, effort, task label, last tool, state, start and end times, tokens, local or cloud, and the transcript reference.
+  - **Updates:** it pushes `agent.updated` events.
+  - **Rebuildable:** the tree can be rebuilt from the stored events.
+- **Worktree manager:**
+  - **Create:** `git worktree add` per attempt on branch `al/<ticket>-<attempt>`.
+  - **Track and clean up:** it records the path and base SHA, and removes worktrees only under the app's own folder.
+- **Tickets and the attempt procedure (§6, item 6):**
+  - **Tickets:** created from **Ready** roadmap items.
+  - **State machine:** attempts and outputs (output → checks → review → revise, up to output 3), attempt failure, CTO revision, escalation after attempt 2.
+  - **Exclusions:** pauses, owner stops and owner waits don't count as failures.
+  - **Wiring:** the roadmap moves Ready → In progress → In review → Done through the orchestrator actor, with evidence.
+- **Merge-policy evaluation:** a pure function of the checks in §6, item 5: reviewers, CI, clean apply, protected paths, the "needs owner" flag and reviewer flags. It returns *eligible* or a list of reasons.
+- **Usage-limit gating:** no new agent starts while a provider reports a limit reached or a warning state.
+- **Acceptance:**
+  - fake-CLI tests reproduce a three-level tree (worker → subagent → subagent) with exact tokens and states;
+  - interrupt and stop work;
+  - after a crash, nodes are marked `interrupted`;
+  - the attempt procedure follows every path, including both escalations;
+  - merge eligibility covers every check;
+  - nothing ever runs with an API key.
+
+### O2: The CTO
+- **Running the CTO:** one CTO session per project, on Claude Code with read-only repo tools (no Edit or Write). It talks to the app through the CTO tools in §3.3, delivered over the app's MCP server.
+- **Memory:** tables for decisions, notes, questions and status posts. A fresh session's opening brief is built by code from these tables.
+- **Waking:** an event queue that combines events arriving mid-turn and handles each exactly once (§3.4).
+- **Interface:**
+  - **CTO chat:** a chat in Work mode.
+  - **In discussions:** `@CTO` in any discussion.
+  - **Questions:** the CTO's questions appear in the Review / Needs you inbox with answer options.
+- **Acceptance:**
+  - the CTO cannot write files;
+  - a burst of events produces a single CTO turn;
+  - a fresh session's brief contains exactly the expected sections;
+  - questions round-trip through the inbox.
+
+### O3: Workers and reviewers
+- **Workers:** the CTO's `worker.spawn` starts Claude or Codex workers in their own worktrees. Each finishes with a structured report (`--json-schema`).
+- **Checks:** the project's test and CI command, configured per project, runs before each review.
+- **Reviewers:**
+  - **Who:** the per-project set the owner chose (GPT through Codex or Sign in with ChatGPT, OpenRouter models, another Claude model).
+  - **Different model:** the app makes sure a reviewer differs from the author's model.
+  - **Approval:** all must approve.
+  - **Verdicts:** structured.
+- **Attempt procedure end to end,** with the roadmap updated and evidence recorded.
+- **Acceptance:**
+  - a full ticket succeeds on fake CLIs;
+  - "requires changes" loops are capped at output 3;
+  - attempt 2 starts with a fresh worker on a clean worktree;
+  - escalation produces the Needs you package.
+
+### O4: Merging
+- **Merge policy setting:** a toggle, plus a protected-paths editor.
+- **Owner approvals:** bound to the commit SHA.
+- **CTO merges:** for eligible changes only. They appear in a "Merged by CTO" feed with one-click revert.
+- **Pushing:** pushes go to the project repository's remote, as a branch plus merge or a PR, per project setting. Never force-pushed.
+- **Acceptance:**
+  - an ineligible change cannot be merged by the CTO;
+  - revert restores the previous state;
+  - the protected-path check blocks auto-merge.
+
+### O5: Org chart and transcripts (interface)
+- **Org chart tab:**
+  - **Needs you strip:** at the top, for agents waiting on input, ready for review, or failed.
+  - **Each node shows:** state, name, model and effort, task, live age, tokens, a local/cloud icon, and a PR or CI badge.
+  - **Peek:** the latest output or pending question, with an inline reply.
+  - **Click:** the full transcript, with a reply box that writes to that agent.
+- **Notifications:** for needs you, failure and ready-for-review.
+- **Acceptance:** the chart updates live as agents start and finish, and matches the reducer's data exactly.
+
+### O6: Hardening and live verification
+- **Restarts:** crash recovery and resume.
+- **Usage limits:** limit pauses checked against real Claude and Codex readings.
+- **Live checks:** owner-approved, small: one Claude worker on a toy repo, one GPT reviewer, one merge under each policy.
+
 ## Sources (checked 2026-10-29/30)
 - **Claude Code docs:** code.claude.com/docs (agents, headless, hooks, agent-sdk, claude-projects, claude-code-on-the-web, legal-and-compliance, monitoring-usage), and the anthropics/claude-code CHANGELOG (2.1.312).
 - **Anthropic terms:** anthropic.com/legal/consumer-terms; support.claude.com articles 15036540 and 17154008.
