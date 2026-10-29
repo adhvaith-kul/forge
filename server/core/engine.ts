@@ -30,6 +30,8 @@ export interface EngineOptions {
   /** Optional deterministic project briefing (KB + artifacts). */
   briefing?: (projectId: string, discussionId: string) => string;
   tools?: ToolProvider;
+  /** Owner-explicit skills (`/skill-name` in the triggering owner message) → text added to the turn. */
+  expandSkills?: (ownerText: string) => string | undefined;
   /** Read-only repository dir for a participant's run, if repo access is enabled. */
   repoDir?: (projectId: string, discussionId: string) => string | undefined;
 }
@@ -378,6 +380,11 @@ export class Engine {
         messages, cursorSeq: freshSession ? 0 : existing!.cursorSeq, stateful, freshSession,
         note: { run, trigger, budgetLeft }, maxChars: this.opts.transcriptChars,
       });
+      if (trigger.authorKind === 'owner' && this.opts.expandSkills) {
+        const extra = this.opts.expandSkills(trigger.text);
+        const last = packet.input[packet.input.length - 1];
+        if (extra && last) last.text += `\n\nThe owner explicitly invoked these skills for this turn:\n${extra}`;
+      }
       packetSeq = packet.deliveredSeq;
       sess = { key: sessionKey(d.id, p.id, fp), fingerprint: fp };
       if (freshSession) {

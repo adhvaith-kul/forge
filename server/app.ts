@@ -19,6 +19,7 @@ import { SiwcAuth } from './providers/siwc/oauth.ts';
 import { ChatGptAdapter, jsonFileCapabilities } from './providers/siwc/adapter.ts';
 import { ClaudeCliAdapter } from './providers/claude-cli/index.ts';
 import type { ProviderAdapter } from './providers/types.ts';
+import { loadSkills, skillTools, explicitSkills, skillContent, type Skill } from './skills/loader.ts';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -59,8 +60,23 @@ export async function createApp(opts: AppOptions = {}) {
     providers = [chatgpt, claude];
   }
 
-  const tools = buildTools({ store, artifacts, kb, extra: opts.extraTools?.({ store, artifacts, kb }) });
+  // Skills: built-in (<repo>/skills) and the owner's own (<dataDir>/skills, overrides built-ins). Reloaded on demand.
+  let skills: Skill[] = [];
+  const reloadSkills = () => {
+    const res = loadSkills([{ path: path.join(ROOT, 'skills'), origin: 'builtin' }, { path: path.join(config.dataDir, 'skills'), origin: 'user' }]);
+    skills = res.skills;
+    for (const w of res.warnings) console.warn('[skills]', w);
+    return res;
+  };
+  reloadSkills();
+
+  const tools = buildTools({ store, artifacts, kb,
+    extra: [...skillTools(() => skills), ...(opts.extraTools?.({ store, artifacts, kb }) ?? [])] });
   const engine = new Engine(store, bus, providers, {
+    expandSkills: text => {
+      const picked = explicitSkills(text, skills);
+      return picked.length ? picked.map(skillContent).join('\n') : undefined;
+    },
     briefing: (projectId, discussionId) =>
       buildBriefing(kb, artifacts, projectId, { groupId: store.discussion(discussionId)?.groupId }),
     tools: toolProvider(store, () => tools, (ctx, name) => {
@@ -85,7 +101,11 @@ export async function createApp(opts: AppOptions = {}) {
       },
     } : undefined,
     onDiscussionEnded: id => harvestSynthesis(kdeps, id),
-    extend: r => registerKnowledgeRoutes(r, kdeps),
+    extend: r => {
+      registerKnowledgeRoutes(r, kdeps);
+      r.get('/skills', () => ({ skills: skills.map(({ body: _b, dir: _d, ...rest }) => rest) }));
+      r.post('/skills/reload', () => { const res = reloadSkills(); return { count: res.skills.length, warnings: res.warnings }; });
+    },
   });
   const http = await startServer({
     port: config.port, bus, router, token: opts.token,
