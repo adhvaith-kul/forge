@@ -106,7 +106,7 @@ export function startServer(opts: ServerOptions): Promise<{ server: http.Server;
         return sse(req, res, url);
       }
       if (url.pathname.startsWith('/api/')) {
-        if (!tokenOk(req.headers['x-fo-token'] as string | undefined)) throw new HttpError(401, 'Bad token');
+        if (!tokenOk(req.headers['x-al-token'] as string | undefined)) throw new HttpError(401, 'Bad token');
         const m = opts.router.match(req.method ?? 'GET', url.pathname.slice(4));
         if (!m) throw new HttpError(404, 'Not found');
         const body = req.method === 'GET' || req.method === 'HEAD' ? undefined
@@ -149,7 +149,7 @@ export function startServer(opts: ServerOptions): Promise<{ server: http.Server;
     const dir = opts.staticDir;
     if (!dir || !fs.existsSync(dir)) {
       res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
-      res.end('Founders Office server is running. The UI has not been built yet (npm run build:web).');
+      res.end('Assembly Line server is running. The UI has not been built yet (npm run build:web).');
       return;
     }
     const rel = path.normalize(decodeURIComponent(pathname)).replace(/^(\.\.[/\\])+/, '');
@@ -162,7 +162,7 @@ export function startServer(opts: ServerOptions): Promise<{ server: http.Server;
     if (ext === '.html') {
       headers['Content-Security-Policy'] = CSP;
       headers['Cache-Control'] = 'no-store';
-      const html = fs.readFileSync(file, 'utf8').replace('</head>', `<meta name="fo-token" content="${token}"></head>`);
+      const html = fs.readFileSync(file, 'utf8').replace('</head>', `<meta name="al-token" content="${token}"></head>`);
       res.writeHead(200, headers);
       res.end(html);
       return;

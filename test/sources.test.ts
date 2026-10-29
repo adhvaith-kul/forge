@@ -15,7 +15,7 @@ import { buildTools, type ToolCtx } from '../server/core/tools.ts';
 
 function env() {
   const t = setup();
-  const dataDir = tmpDir('fo-src-');
+  const dataDir = tmpDir('al-src-');
   const sources = new Sources(t.db, dataDir);
   const tools = new Map(sourceTools(sources).map(x => [x.spec.name, x]));
   const ctx: ToolCtx = { projectId: t.project.id, groupId: t.group.id, discussionId: t.discussion.id, participantId: t.gpt.id, runId: 'run_x', runKind: 'reply' };

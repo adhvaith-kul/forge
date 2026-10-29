@@ -164,7 +164,7 @@ export function jwkThumbprintUri(jwk: Jwk): string {
 }
 
 function callbackPage(message: string): string {
-  return '<!doctype html><html><head><meta charset="utf-8"><title>Founders Office</title>'
+  return '<!doctype html><html><head><meta charset="utf-8"><title>Assembly Line</title>'
     + '<meta name="viewport" content="width=device-width,initial-scale=1"></head>'
     + '<body style="font-family:system-ui,sans-serif;display:grid;place-items:center;height:90vh;margin:0">'
     + `<p>${message}</p></body></html>`;
@@ -214,7 +214,7 @@ export class SiwcAuth extends EventEmitter {
   constructor(opts: SiwcAuthOptions) {
     super();
     this.secrets = opts.secrets;
-    this.appName = opts.appName ?? 'Founders Office';
+    this.appName = opts.appName ?? 'Assembly Line';
     this.oauthPort = opts.oauthPort ?? 1455;
     this.issuer = (opts.issuer ?? DEFAULT_ISSUER).replace(/\/+$/, '');
     this.discoveryUrl = opts.discoveryUrl ?? `${this.issuer}/.well-known/openid-configuration`;
@@ -470,7 +470,7 @@ export class SiwcAuth extends EventEmitter {
     const q = url.searchParams;
     if (!q.get('state') || !timingSafeEqualStr(q.get('state')!, attempt.state)) {
       // Stale or forged callback: reject it, keep waiting for the real one.
-      send(400, 'This sign-in link is not valid any more. Return to Founders Office and try again.');
+      send(400, 'This sign-in link is not valid any more. Return to Assembly Line and try again.');
       return;
     }
     // From here on the attempt is consumed; the listener is one-shot.
@@ -498,10 +498,10 @@ export class SiwcAuth extends EventEmitter {
       result = { status: 'error', code: se.code, message: this.redact(se.message) };
     }
     send(200, result.status === 'signed_in'
-      ? 'You are signed in. You can close this tab and return to Founders Office.'
+      ? 'You are signed in. You can close this tab and return to Assembly Line.'
       : result.status === 'plan_not_enabled'
         ? 'Signed in, but ChatGPT plan usage was not granted. You can close this tab.'
-        : 'Sign-in did not complete. You can close this tab and return to Founders Office.');
+        : 'Sign-in did not complete. You can close this tab and return to Assembly Line.');
     this.endAttempt(attempt, result);
   }
 

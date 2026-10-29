@@ -15,7 +15,7 @@ after(async () => { await Promise.all(adapters.map((a) => a.shutdown())); });
 interface Spawn { argv: string[]; env: Record<string, string>; envKeys: string[]; cwd: string; pid: number }
 
 function setup(opts: Partial<ClaudeCliOptions> = {}, env: Record<string, string> = {}) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fo-claude-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'al-claude-'));
   const log = path.join(dir, 'log.jsonl');
   const adapter = new ClaudeCliAdapter({
     dataDir: dir, bin: process.execPath, binArgs: [FAKE], interruptGraceMs: 300, killGraceMs: 300,

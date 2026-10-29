@@ -60,7 +60,7 @@ export async function createApp(opts: AppOptions = {}) {
   let providers = opts.providers;
   if (!providers) {
     const secrets = defaultSecretStore(config.dataDir);
-    siwc = new SiwcAuth({ secrets, appName: 'Founders Office', oauthPort: config.oauthPort });
+    siwc = new SiwcAuth({ secrets, appName: 'Assembly Line', oauthPort: config.oauthPort });
     const chatgpt = new ChatGptAdapter({ auth: siwc, capabilities: jsonFileCapabilities(config.dataDir) });
     const claude = new ClaudeCliAdapter({
       dataDir: config.dataDir, bin: config.claudeBin,

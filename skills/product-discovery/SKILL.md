@@ -2,7 +2,7 @@
 name: product-discovery
 description: Clarify a product idea before designing it. Use when requirements are vague, scope is unclear, or the owner asks what to build, for whom, and why. Produces problem statement, users, journeys, scope and non-goals, success criteria and open questions.
 metadata:
-  author: founders-office
+  author: assembly-line
   version: "1.0"
 ---
 # Product discovery

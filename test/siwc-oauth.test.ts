@@ -12,7 +12,7 @@ let auth: SiwcAuth;
 function makeAuth(extra: Partial<ConstructorParameters<typeof SiwcAuth>[0]> = {}) {
   return new SiwcAuth({
     secrets: store, issuer: fake.base, discoveryUrl: fake.discoveryUrl, oauthPort: 0,
-    revokeRetryDelayMs: 1, appName: 'Founders Office', ...extra,
+    revokeRetryDelayMs: 1, appName: 'Assembly Line', ...extra,
   });
 }
 
@@ -47,7 +47,7 @@ test('full PKCE sign-in with dynamic registration', async () => {
   assert.equal(u.origin + u.pathname, `${fake.base}/api/accounts/authorize`);
   const q = u.searchParams;
   assert.equal(q.get('client_id'), 'dynamic_agent_client');
-  assert.equal(q.get('agent_name_hint'), 'Founders Office');
+  assert.equal(q.get('agent_name_hint'), 'Assembly Line');
   assert.match(q.get('ext_agent_host_id')!, /^urn:ietf:params:oauth:jwk-thumbprint:sha-256:[A-Za-z0-9_-]{43}$/);
   assert.equal(q.get('scope'), 'openid profile email offline_access resource.invoke chatgpt.tokens.use.direct');
   assert.equal(q.get('resource'), 'https://api.openai.com/v1');

@@ -6,7 +6,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const run = promisify(execFile);
-const SERVICE = 'FoundersOffice';
+const SERVICE = 'AssemblyLine';
+/** Keychain service used before the rename to Assembly Line; entries are moved on first read. */
+const LEGACY_SERVICE = 'FoundersOffice';
 
 export interface SecretStore {
   get(key: string): Promise<string | undefined>;
@@ -14,12 +16,23 @@ export interface SecretStore {
   delete(key: string): Promise<void>;
 }
 
+async function read(service: string, key: string): Promise<string | undefined> {
+  try {
+    const { stdout } = await run('security', ['find-generic-password', '-s', service, '-a', key, '-w']);
+    return stdout.replace(/\n$/, '');
+  } catch { return undefined; }
+}
+
 export class KeychainStore implements SecretStore {
   async get(key: string) {
-    try {
-      const { stdout } = await run('security', ['find-generic-password', '-s', SERVICE, '-a', key, '-w']);
-      return stdout.replace(/\n$/, '');
-    } catch { return undefined; }
+    const current = await read(SERVICE, key);
+    if (current !== undefined) return current;
+    // One-time migration from the pre-rename service name.
+    const legacy = await read(LEGACY_SERVICE, key);
+    if (legacy === undefined) return undefined;
+    await this.set(key, legacy);
+    try { await run('security', ['delete-generic-password', '-s', LEGACY_SERVICE, '-a', key]); } catch { /* already gone */ }
+    return legacy;
   }
   async set(key: string, value: string) {
     // -U updates if it exists. The value is passed as an argv item, which is visible to
@@ -48,6 +61,6 @@ export class FileStore implements SecretStore {
 }
 
 export function defaultSecretStore(dataDir: string): SecretStore {
-  if (process.platform === 'darwin' && process.env.FO_SECRET_STORE !== 'file') return new KeychainStore();
+  if (process.platform === 'darwin' && process.env.AL_SECRET_STORE !== 'file') return new KeychainStore();
   return new FileStore(dataDir);
 }

@@ -26,7 +26,7 @@ test('frontmatter: quoted values, folded blocks and metadata maps', () => {
 });
 
 test('user skills override built-ins; invalid ones are skipped with a warning', () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fo-skills-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'al-skills-'));
   fs.mkdirSync(path.join(dir, 'critical-review'));
   fs.writeFileSync(path.join(dir, 'critical-review', 'SKILL.md'), '---\nname: critical-review\ndescription: My own stricter critical review process for decisions.\n---\nBe harsh.');
   fs.mkdirSync(path.join(dir, 'Bad_Name'));

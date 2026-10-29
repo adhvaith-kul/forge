@@ -1,4 +1,4 @@
-# Founders Office
+# Assembly Line
 
 A local-first workspace where you, GPT and Claude work through product ideas, requirements and architecture in persistent group chats. It runs on your existing **ChatGPT** and **Claude** subscriptions and needs no API keys.
 
@@ -17,7 +17,7 @@ npm install
 npm run build:web
 npm start            # → http://127.0.0.1:4317/
 ```
-The app is reachable only from this Mac (127.0.0.1). Data lives in `~/Library/Application Support/FoundersOffice`, and ChatGPT tokens are stored in the macOS Keychain under "FoundersOffice".
+The app is reachable only from this Mac (127.0.0.1). Data lives in `~/Library/Application Support/AssemblyLine`, and ChatGPT tokens are stored in the macOS Keychain under "AssemblyLine".
 
 Open **Providers** in the sidebar and choose **Sign in with ChatGPT**. Claude works through your existing Claude Code login.
 
@@ -37,7 +37,7 @@ Open **Providers** in the sidebar and choose **Sign in with ChatGPT**. Claude wo
 - **Finish.** The Finish button writes the wrap-up, then shows a review sheet: the document version and the proposed decisions, open questions and disagreements, all pre-ticked. "Approve selected & end" closes the discussion. `/wrap` writes a wrap-up mid-discussion without ending it.
 - **Review tab.** Everything waiting for your approval across the project.
 - **Participants.** Click an avatar to change its model, effort or role, for this discussion or always.
-- **Skills.** Type `/product-discovery`, `/architecture-review`, `/critical-review` or `/spec-finalization` in a message; models can also activate a skill themselves. Your own skills go in `~/Library/Application Support/FoundersOffice/skills/<name>/SKILL.md`.
+- **Skills.** Type `/product-discovery`, `/architecture-review`, `/critical-review` or `/spec-finalization` in a message; models can also activate a skill themselves. Your own skills go in `~/Library/Application Support/AssemblyLine/skills/<name>/SKILL.md`.
 - **No guessing.** The app uses explicit rules only. It never infers intent from your wording, never matches text by similarity, and never parses free-form model output into decisions.
 
 ## Development

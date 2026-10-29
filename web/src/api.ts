@@ -1,10 +1,10 @@
-// Thin API client. The per-launch token is injected by the server into <meta name="fo-token">.
+// Thin API client. The per-launch token is injected by the server into <meta name="al-token">.
 import type {
   Discussion, DiscussionView, DocDetail, DocVersion, DocumentSummary, Effort, GroupView, KbHistory, KbItem, KbKind, Message, Mode,
   ModelCatalog, Participant, Project, Proposal, ProviderStatus, Repo, ReviewData, Run, SearchResult, Source, SourceChunk, SourceHit, SourceOutline,
 } from './types.ts';
 
-export const token = document.querySelector<HTMLMetaElement>('meta[name="fo-token"]')?.content ?? '';
+export const token = document.querySelector<HTMLMetaElement>('meta[name="al-token"]')?.content ?? '';
 
 export class ApiError extends Error {
   status: number;
@@ -14,7 +14,7 @@ export class ApiError extends Error {
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
   const res = await fetch(`/api${path}`, {
     method,
-    headers: { 'X-FO-Token': token, ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
+    headers: { 'x-al-token': token, ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
     body: body !== undefined ? JSON.stringify(body) : undefined,
   });
   const text = await res.text();
@@ -127,7 +127,7 @@ export async function uploadSource(projectId: string, file: File, groupId?: stri
   if (!UPLOAD_EXTENSIONS.includes(ext)) throw new ApiError(415, `${file.name}: unsupported file type. Use PDF, Word (.docx), Markdown or plain text.`);
   if (file.size > MAX_UPLOAD_BYTES) throw new ApiError(413, `${file.name} is larger than 50 MB.`);
   const headers: Record<string, string> = {
-    'Content-Type': 'application/octet-stream', 'X-Filename': encodeURIComponent(file.name), 'X-FO-Token': token,
+    'Content-Type': 'application/octet-stream', 'X-Filename': encodeURIComponent(file.name), 'x-al-token': token,
   };
   if (groupId) headers['X-Group-Id'] = groupId;
   const res = await fetch(`/api/projects/${projectId}/sources`, { method: 'POST', headers, body: file });
@@ -143,7 +143,7 @@ export async function uploadSource(projectId: string, file: File, groupId?: stri
 
 /** Downloads need the token header, so fetch the file and save it via a blob URL. */
 export async function download(url: string, fallbackName: string) {
-  const res = await fetch(url, { headers: { 'X-FO-Token': token } });
+  const res = await fetch(url, { headers: { 'x-al-token': token } });
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
     throw new ApiError(res.status, (body as { error?: string }).error ?? `Download failed (${res.status})`);

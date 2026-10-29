@@ -487,7 +487,7 @@ function EmptyMain() {
         <IconButton label="Open sidebar" icon="menu" className="mobile-only" onClick={() => setState({ sidebarOpen: true })} />
       </div>
       {!loaded ? <EmptyState>Loading…</EmptyState> : projects.length === 0
-        ? <EmptyState icon="plus" title="Welcome to Founders Office">Create a project with the + in the sidebar, then a group chat with your AI colleagues.</EmptyState>
+        ? <EmptyState icon="plus" title="Welcome to Assembly Line">Create a project with the + in the sidebar, then a group chat with your AI colleagues.</EmptyState>
         : <EmptyState icon="menu" title="No group open">Pick a group chat in the sidebar, or create one with the + next to a project.</EmptyState>}
     </main>
   );

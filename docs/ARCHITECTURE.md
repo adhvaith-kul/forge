@@ -1,4 +1,4 @@
-# Founders Office — Architecture
+# Assembly Line — Architecture
 
 Status: **approved by owner** (2026-10-29): fresh build, porting Parley ideas
 
@@ -305,7 +305,7 @@ Sections are ordered from most stable to most changing, which maximises prompt-p
 - Binds to `127.0.0.1` only. Host and Origin checks guard against DNS rebinding and CSRF. A per-launch random token is required on the API and SSE. Strict CSP.
 - The MCP endpoint uses per-session bearer tokens and only works while that session is alive.
 - Credentials live in the Keychain and never reach the browser or the logs. Child-process environments are scrubbed.
-- No telemetry. Data lives in `~/Library/Application Support/FoundersOffice` (configurable). Backup means exporting the SQLite DB plus the source files.
+- No telemetry. Data lives in `~/Library/Application Support/AssemblyLine` (configurable). Backup means exporting the SQLite DB plus the source files.
 
 ## 11. Usage accounting
 Each run records:

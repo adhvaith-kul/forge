@@ -34,7 +34,7 @@ export function Sidebar({ onNewProject, onNewGroup, onProviders, onNewDiscussion
   return (
     <nav className={`sidebar${open ? ' open' : ''}`} aria-label="Projects and groups">
       <div className="sidebar-head">
-        <span className="brand"><span className="brand-mark" aria-hidden="true" />Founders Office</span>
+        <span className="brand"><span className="brand-mark" aria-hidden="true" />Assembly Line</span>
         <IconButton label="New project" icon="plus" onClick={onNewProject} />
       </div>
       <HistorySearch />

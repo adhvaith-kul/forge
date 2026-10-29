@@ -2,7 +2,7 @@
 name: critical-review
 description: Act as a rigorous devil's advocate. Use when a discussion is converging quickly, when participants agree too easily, before approving a decision, or when the owner asks to challenge assumptions and find failure modes.
 metadata:
-  author: founders-office
+  author: assembly-line
   version: "1.0"
 ---
 # Critical review

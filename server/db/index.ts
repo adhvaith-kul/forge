@@ -1,17 +1,27 @@
 // SQLite storage (node:sqlite). WAL + synchronous=FULL: every committed message/run survives a crash.
 import { DatabaseSync } from 'node:sqlite';
 import { randomBytes } from 'node:crypto';
+import fs from 'node:fs';
 import path from 'node:path';
 import { MIGRATIONS } from './migrations.ts';
 
 export type Db = DatabaseSync;
 
 export function openDb(dataDir: string | ':memory:'): Db {
-  const file = dataDir === ':memory:' ? ':memory:' : path.join(dataDir, 'founders-office.db');
+  const file = dataDir === ':memory:' ? ':memory:' : path.join(dataDir, 'assembly-line.db');
+  if (dataDir !== ':memory:') migrateLegacyDbFile(dataDir, file);
   const db = new DatabaseSync(file);
   db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
   migrate(db);
   return db;
+}
+
+/** One-time rename of the database file from before the rename to Assembly Line (with its WAL/SHM side files). */
+function migrateLegacyDbFile(dataDir: string, file: string) {
+  const legacy = path.join(dataDir, 'founders-office.db');
+  if (fs.existsSync(file) || !fs.existsSync(legacy)) return;
+  for (const suffix of ['-wal', '-shm']) if (fs.existsSync(legacy + suffix)) fs.renameSync(legacy + suffix, file + suffix);
+  fs.renameSync(legacy, file);
 }
 
 function migrate(db: Db) {

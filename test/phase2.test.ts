@@ -97,7 +97,7 @@ test('source uploads emit sources.updated for live refresh', async () => {
   const unsub = t.app.bus.subscribe(e => { if (e.event.type === 'sources.updated') seen.push(e.event.projectId); });
   try {
     const res = await fetch(`http://127.0.0.1:${t.app.http.port}/api/projects/${t.project.id}/sources`, {
-      method: 'POST', headers: { 'x-fo-token': 'tok', 'content-type': 'application/octet-stream', 'x-filename': 'notes.md' },
+      method: 'POST', headers: { 'x-al-token': 'tok', 'content-type': 'application/octet-stream', 'x-filename': 'notes.md' },
       body: '# Notes\n\nHello world.',
     });
     assert.equal(res.status, 200);

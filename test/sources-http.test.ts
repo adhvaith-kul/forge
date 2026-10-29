@@ -16,7 +16,7 @@ const TOKEN = 'test-token-123';
 
 async function boot() {
   const t = setup();
-  const dataDir = tmpDir('fo-http-');
+  const dataDir = tmpDir('al-http-');
   const sources = new Sources(t.db, dataDir);
   const repos = new Repos(t.db, dataDir);
   const router = buildApi({ store: t.store, engine: t.engine, providers: [t.gptP, t.claudeP],
@@ -24,9 +24,9 @@ async function boot() {
   const srv = await startServer({ port: 0, bus: t.bus, router, token: TOKEN });
   const base = `http://127.0.0.1:${srv.port}/api`;
   const api = (p: string, init: RequestInit = {}) => fetch(base + p, {
-    ...init, headers: { 'content-type': 'application/json', 'x-fo-token': TOKEN, ...(init.headers ?? {}) } });
+    ...init, headers: { 'content-type': 'application/json', 'x-al-token': TOKEN, ...(init.headers ?? {}) } });
   const upload = (data: Buffer, filename: string, headers: Record<string, string> = {}) => fetch(`${base}/projects/${t.project.id}/sources`, {
-    method: 'POST', body: new Uint8Array(data), headers: { 'content-type': 'application/octet-stream', 'x-fo-token': TOKEN, 'x-filename': encodeURIComponent(filename), ...headers } });
+    method: 'POST', body: new Uint8Array(data), headers: { 'content-type': 'application/octet-stream', 'x-al-token': TOKEN, 'x-filename': encodeURIComponent(filename), ...headers } });
   return { t, srv, api, upload, sources, repos, dataDir };
 }
 
@@ -35,7 +35,7 @@ test('upload requires the token and application/octet-stream; JSON routes stay J
   const url = `http://127.0.0.1:${srv.port}/api/projects/${t.project.id}/sources`;
   const body = Buffer.from('# Notes\n\nhello');
   assert.equal((await fetch(url, { method: 'POST', body, headers: { 'content-type': 'application/octet-stream', 'x-filename': 'n.md' } })).status, 401);
-  assert.equal((await fetch(url, { method: 'POST', body, headers: { 'content-type': 'application/octet-stream', 'x-filename': 'n.md', 'x-fo-token': 'wrong' } })).status, 401);
+  assert.equal((await fetch(url, { method: 'POST', body, headers: { 'content-type': 'application/octet-stream', 'x-filename': 'n.md', 'x-al-token': 'wrong' } })).status, 401);
   assert.equal((await upload(body, 'n.md', { 'content-type': 'multipart/form-data; boundary=x' })).status, 415);
   assert.equal((await upload(body, 'n.md', { 'content-type': 'text/plain' })).status, 415);
   assert.equal((await upload(body, 'n.md', { 'content-type': 'application/x-www-form-urlencoded' })).status, 415);
@@ -100,7 +100,7 @@ test('upload → list → detail → search → download original → delete', a
 
 test('repos API: connect (wait), list, set on a discussion, sync, delete', async () => {
   const { t, srv, api } = await boot();
-  const base = tmpDir('fo-up-');
+  const base = tmpDir('al-up-');
   const G = ['-c', 'core.hooksPath=/dev/null', '-c', 'user.name=F', '-c', 'user.email=f@e.com', '-c', 'commit.gpgsign=false'];
   execFileSync('git', [...G, 'init', '-q', '-b', 'main', base]);
   fs.writeFileSync(path.join(base, 'a.txt'), 'hello\n');

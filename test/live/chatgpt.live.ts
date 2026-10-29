@@ -1,5 +1,5 @@
-// Live contract test for Sign in with ChatGPT plan usage. Skipped unless FO_LIVE=1.
-//   npm run test:live            (or: FO_LIVE=1 node --test test/live/chatgpt.live.ts)
+// Live contract test for Sign in with ChatGPT plan usage. Skipped unless AL_LIVE=1.
+//   npm run test:live            (or: AL_LIVE=1 node --test test/live/chatgpt.live.ts)
 // Interactive: prints the authorize URL (and opens it on macOS) if not yet signed in.
 // Uses the app's real SecretStore (Keychain on macOS) and data dir, consumes a small amount
 // of ChatGPT plan usage (one tiny turn plus one probe request per effort value).
@@ -13,11 +13,11 @@ import { SiwcAuth } from '../../server/providers/siwc/oauth.ts';
 import { ChatGptAdapter, jsonFileCapabilities } from '../../server/providers/siwc/adapter.ts';
 import type { TurnEvent } from '../../server/providers/types.ts';
 
-const LIVE = process.env.FO_LIVE === '1';
+const LIVE = process.env.AL_LIVE === '1';
 
-test('ChatGPT (SIWC) live: sign in, list models, one turn, probe effort', { skip: !LIVE && 'set FO_LIVE=1 to run', timeout: 10 * 60 * 1000 }, async () => {
+test('ChatGPT (SIWC) live: sign in, list models, one turn, probe effort', { skip: !LIVE && 'set AL_LIVE=1 to run', timeout: 10 * 60 * 1000 }, async () => {
   const config = loadConfig();
-  const auth = new SiwcAuth({ secrets: defaultSecretStore(config.dataDir), oauthPort: config.oauthPort, appName: 'Founders Office' });
+  const auth = new SiwcAuth({ secrets: defaultSecretStore(config.dataDir), oauthPort: config.oauthPort, appName: 'Assembly Line' });
   const adapter = new ChatGptAdapter({ auth, capabilities: jsonFileCapabilities(config.dataDir) });
   try {
     let st = await auth.status();
@@ -38,7 +38,7 @@ test('ChatGPT (SIWC) live: sign in, list models, one turn, probe effort', { skip
     for (const m of catalog.models) console.log(`  ${m.id}  "${m.displayName}"`);
     assert.ok(catalog.models.length > 0, 'account lists at least one model');
 
-    const model = process.env.FO_LIVE_MODEL ?? catalog.models.at(-1)!.id;
+    const model = process.env.AL_LIVE_MODEL ?? catalog.models.at(-1)!.id;
     console.log(`turn with ${model}`);
     const events: TurnEvent[] = [];
     for await (const ev of adapter.runTurn({

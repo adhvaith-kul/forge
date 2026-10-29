@@ -2,7 +2,7 @@
 name: spec-finalization
 description: Consolidate a discussion into an implementation-ready specification. Use when the owner asks to finalize, clean up, or produce the deliverable from approved decisions: PRD, feature spec, system design, data model, API design, implementation plan, acceptance criteria or decision records.
 metadata:
-  author: founders-office
+  author: assembly-line
   version: "1.0"
 ---
 # Specification finalization
