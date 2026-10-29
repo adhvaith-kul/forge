@@ -1,0 +1,324 @@
+# Founders Office — Architecture
+
+Status: **proposed, awaiting owner approval** (2026-10-29)
+
+A local-first macOS app where the owner, GPT and Claude collaborate in persistent
+group chats to produce product and architecture specifications.
+
+This document records the technical assessment, the architecture, and the
+reasoning behind each major choice. Evidence comes from four research passes
+done on 2026-10-29 (Parley source review and test run, OpenAI SIWC docs and
+DevKit, Claude Code CLI docs plus live tests, dependency evaluation).
+
+---
+
+## 1. Assessment summary
+
+| Question | Answer |
+|---|---|
+| Is Parley the right foundation? | **No to a fork; yes as a reference.** Port its proven ideas into a fresh TypeScript build. See §2. |
+| GPT via subscription? | **Feasible and official.** OpenAI "Sign in with ChatGPT" (SIWC) plan usage explicitly covers "personal projects that run locally". No API key, no registration approval, Plus eligible. See §4.1. |
+| Claude via subscription? | **Feasible for personal use.** Spawn the user's own unmodified `claude` CLI under their Max login. Current Anthropic terms permit this "individual usage"; they forbid extracting the OAuth token or offering claude.ai login in a distributed product. See §4.2. |
+| DevKit license | **Confirmed noncommercial** ("SIWC DevKit Noncommercial License v1.0", with share-alike on modifications). We implement the documented protocol ourselves and copy no DevKit code. |
+| Biggest risk | GPT over SIWC is **stateless** (`store:false`, no `previous_response_id`), so every GPT turn resends its context. Context assembly must be bounded and deliberate (§6). Plus usage limits are tight on top models. |
+
+---
+
+## 2. Foundation decision: fresh build, porting Parley's ideas
+
+Parley (MIT, v1.2.1, about 8k LOC server, 837/837 smoke tests pass) solves several
+hard problems well:
+- causal routing;
+- per-seat delta cursors;
+- server-enforced automatic-turn caps;
+- runId-pinned Stop with epoch fences;
+- speaker-framed relays;
+- a fake-CLI test harness.
+
+It is a poor base for *this* product:
+
+- **Data model mismatch.** It has flat rooms stored as JSONL plus a mutable `state.json`, with the whole history held in memory. It has no projects, discussions, artifacts, knowledge base or sources. "New conversation" just renames log files.
+- **Hard-coded two seats.** It uses `slice(0,2)` and `otherSeat()` throughout. More participants would need a rewrite.
+- **A 7.7k-line single JS file** with many interacting state machines for features we don't need: work mode, pair review, lurk, sleep, and legacy exchange accounting.
+- **Gaps in our hard requirements:**
+  - No Wrap Up.
+  - The queue is lost on restart.
+  - Context deltas have no size cap (about 775k tokens measured in one case).
+  - No tool lockdown: users' MCP servers, hooks and CLAUDE.md leak into every turn.
+  - API-key environment variables are inherited, so turns could be billed to the API.
+- It has a single maintainer, is two months old and is mostly AI-written. Forking means re-learning all of it anyway.
+
+**Ported from Parley (MIT, attributed in `NOTICE`):**
+1. CLI adapter specifics (stream-json parsing, process-group kill, stdin caps).
+2. The cursor/delta context protocol with speaker framing.
+3. The budget policy:
+   - every automatic launch counts;
+   - failures are not refunded;
+   - the policy is snapshotted when the message is accepted;
+   - usage is persisted per root;
+   - a safety ceiling caps "until settled".
+4. Mention masking (ignore `@` inside code and quotes) and the `[pass]` token.
+5. Stop semantics (runId-pinned, stop-before-spawn, epoch fence).
+6. The fake-CLI integration-test approach.
+
+---
+
+## 3. Stack
+
+| Layer | Choice | Why |
+|---|---|---|
+| Runtime | Node 26, TypeScript | Already installed. One language front to back. |
+| Storage | `node:sqlite` (built-in, SQLite 3.54, FTS5 verified) in WAL mode | No native build dependency, transactional, and full-text search included. |
+| Server | `node:http` + a small router, SSE with event ids | Minimal surface. SSE replay via `Last-Event-ID`. |
+| UI | React + Vite | Custom group-chat components (assistant-ui assumes a single assistant). |
+| Markdown | `streamdown` / `react-markdown` + `remark-gfm`, `shiki` | Streaming-safe and sanitized. No raw HTML from models. |
+| Doc editor | CodeMirror 6 + `@codemirror/merge`; `diff` for stored patches | Byte-faithful Markdown, so diffs are real. Milkdown was rejected because its round-trip normalization creates false diffs. |
+| Ingestion | `unpdf` (per-page text), `mammoth` → `turndown` (DOCX keeps headings) | Pure Node, keeps page and section refs. MarkItDown was rejected: it needs Python and loses page boundaries. |
+| Retrieval | SQLite FTS5 (BM25) | Enough to start. `sqlite-vec` plus local embeddings only if FTS proves insufficient. |
+| GitHub | local `git` clones + `gh api` for issues/PRs | `github-mcp-server --read-only` deferred until it adds clear value. |
+| Skills | Agent Skills spec (SKILL.md), own ~150-line loader | Progressive disclosure via an `activate_skill` tool, shared by both providers. |
+| Packaging | Localhost web app (`127.0.0.1`), opened in the browser | Electron/Tauri add weight and attack surface with no benefit now. |
+
+**Explicitly not used:**
+- the paid `@anthropic-ai/sdk` or `openai` API clients for inference;
+- assistant-ui, Milkdown, MarkItDown, Mem0 (LLM-driven, telemetry on by default), OpenViking (AGPL), agent-room, and any vector DB.
+
+---
+
+## 4. Providers
+
+All providers implement one interface:
+
+```ts
+interface ProviderAdapter {
+  listModels(): Promise<ModelInfo[]>           // live, never hard-coded
+  startTurn(req: TurnRequest): TurnHandle      // streams TurnEvents
+}
+type TurnEvent =
+  | {type:'text', delta}
+  | {type:'tool_call', ...}
+  | {type:'usage', measured: Usage}
+  | {type:'limits', providerReported: ...}
+  | {type:'model', id}
+  | {type:'done' | 'error' | 'cancelled', ...}
+```
+
+**Invariant:** the adapter verifies that the model it reports matches the model it was
+asked for. A mismatch is an error, never a silent substitution.
+
+### 4.1 GPT — Sign in with ChatGPT (primary)
+
+- **Sign-in:** OAuth/OIDC with PKCE S256.
+  - Loopback redirect `http://127.0.0.1:<port>/auth/callback` (`localhost` is not allowed).
+  - On first sign-in we send dynamic client registration (`client_id=dynamic_agent_client`, `agent_name_hint`, a stable `ext_agent_host_id` JWK-thumbprint URN). OpenAI returns an `oaiapp_…` client id, which we persist.
+  - Scopes: `openid profile email offline_access resource.invoke chatgpt.tokens.use.direct`, with `resource=https://api.openai.com/v1`.
+  - The app **checks that `chatgpt.tokens.use.direct` was granted** before enabling GPT.
+- **Tokens:**
+  - Access tokens last 1 hour. Refresh tokens last 30 days and rotate on every use.
+  - Stored in the macOS Keychain (via `security`), with a `0600` file fallback.
+  - Never logged and never sent to the browser.
+- **Models:** `GET /v1/models` lists the models this account can use (`visibility=="list"`), cached with a timestamp. The UI shows exactly that list. Models that ChatGPT itself has but third-party apps do not (for example `gpt-6-chat-thinking`) are noted as unavailable.
+- **Inference:** `POST https://api.openai.com/v1/responses` with `stream:true` and `store:false`.
+  - Persona and rules go in `instructions`. Context is passed as input items.
+  - **Not allowed by OpenAI on this route:** `temperature`, `max_output_tokens`, `previous_response_id`, system messages.
+  - Function tools must be in namespaces.
+- **Reasoning effort:** undocumented on this route. Probed live once per model and cached as "supported / unsupported / values". A 400 `subscription_sharing_unsupported_capability` disables the control for that model; it is never silently dropped mid-conversation.
+- **Errors:**
+  - `subscription_sharing_usage_limit_exceeded` (429) appears as a limit notice with a link to ChatGPT usage settings.
+  - Other `subscription_sharing_*` errors are mapped to clear messages.
+  - **There is never a fallback to another provider or to paid billing.**
+- **Owner action (outside the app):** in ChatGPT → Settings → Usage, keep "allow apps to use credits after limit" **off**, and optionally set a per-app weekly cap.
+- **Optional, off by default:** a Codex CLI adapter. It costs about 15k overhead tokens per turn and has a coding-agent persona. It is enabled only when the owner explicitly selects it on a participant.
+
+### 4.2 Claude — Claude Code CLI (primary)
+
+- **One long-lived process per (discussion, participant):**
+  - `claude -p --input-format stream-json --output-format stream-json --verbose --include-partial-messages`, plus the lockdown flags.
+  - Each turn is one stdin message. Stop is an `interrupt` control request.
+- **Lockdown, applied on every spawn:**
+  - `--setting-sources ""`, `--strict-mcp-config`, `--disable-slash-commands`, `--permission-mode dontAsk`, `--permission-prompts none`.
+  - Environment: `CLAUDE_CODE_DISABLE_CLAUDE_MDS=1` and `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`. The child environment is scrubbed of `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `OPENAI_API_KEY` and similar.
+  - `--settings '{"switchModelsOnFlag":false}'`, so the safety-classifier fallback cannot switch models silently.
+  - `--fallback-model` is never passed.
+  - `CLAUDE_CODE_DISABLE_1M_CONTEXT=1`, and Fable is blocked unless explicitly enabled, because both can bill usage credits without asking.
+  - Discussion turns: `--tools ""` plus our MCP server (`--mcp-config` → `http://127.0.0.1:<port>/mcp/<session-token>`). The process runs in an empty working directory.
+  - Repository turns: `--restricted --tools "Read,Grep,Glob"`, with the working directory at the read-only checkout and `--disallowedTools "Agent,Bash,Edit,Write,NotebookEdit,WebFetch,WebSearch"`.
+  - `--system-prompt-snapshot off`, `--max-turns` to cap tool loops, and `--session-id <uuid>` (`--resume` after a restart).
+- **Models:** aliases plus full IDs, checked against `system/init.model` and each `assistant.message.model`. The model list comes from the Agent SDK `supportedModels()` call (run once and cached), with the CLI aliases as a documented fallback list.
+- **Effort:** `--effort low|medium|high|xhigh|max`.
+- **Usage:**
+  - Token counts from `usage` and `modelUsage` are labelled **measured**.
+  - `rate_limit_event` utilization for the 5-hour and weekly windows is labelled **provider-reported**.
+  - `total_cost_usd` is a list-price estimate. It is ignored, and never shown as cost.
+
+### 4.3 OpenRouter (optional, later)
+
+Disabled by default and needs an explicit key. Before every turn we check `GET /api/v1/key` `limit_remaining`. A 402 response is a hard stop. The app never tops up credits and never substitutes models.
+
+---
+
+## 5. Domain model
+
+```
+Project ─┬─ Sources (project-scoped)          Knowledge items (KB) ── evidence refs
+         ├─ Repos (local clone, synced SHA)    Artifacts ── versions ── proposals
+         └─ Group chat ─┬─ Participants (name, handle, provider, model, effort, role)
+                        ├─ Sources (group-scoped)
+                        └─ Discussion ─┬─ Messages (append-only, seq)
+                                       ├─ Runs (one model invocation each)
+                                       ├─ Provider sessions (per participant, lazy)
+                                       └─ Budget ledger (per root message)
+```
+
+SQLite tables (abridged):
+- `projects`, `groups`, `participants`, `discussions(status: active|wrapping|ended, mode, budget)`.
+- `messages(id, discussion_id, seq, author, targets, reply_to, cause_id, root_id, run_id, status, text, created_at)`, plus an FTS5 mirror.
+- `runs(id, participant, discussion, trigger_msg, status: queued|running|done|failed|cancelled|unknown, model_requested, model_reported, usage_measured, limits_reported, error)`. Runs serve as the crash journal.
+- `provider_sessions(discussion, participant, provider_session_id, model, effort, cursor_seq, prompt_fingerprint)`.
+- `budget_ledger(root_id, launches, limit, policy_snapshot)`.
+- `artifacts`, `artifact_versions(content, parent_version, author, kind: draft|approved, source_refs)`, `artifact_proposals(section_path, base_hash, new_text, rationale, status)`.
+- `kb_items(kind, title, body, status: proposed|approved|rejected|superseded, evidence_refs)`, `kb_history(old, new, actor, at)`.
+- `sources(original_path, sha256, mime)`, `source_chunks(page|heading_path, text)`, plus FTS5.
+- `repos(clone_path, remote, synced_sha, synced_at)`.
+
+**Rule:** only the owner can move a KB item or artifact version to `approved`. Models can only *propose*.
+
+**Durability:**
+- WAL mode with `synchronous=FULL` for message and run writes.
+- Message submission is idempotent (a client-generated id).
+- SSE events carry ids, and clients replay with `Last-Event-ID`.
+- On startup, runs left `running` are marked `unknown`. Their partial text is kept and flagged. Nothing re-runs automatically.
+
+---
+
+## 6. Context management (the core problem)
+
+**Principle:** store everything, send only what is relevant, and always leave a path back to the original record.
+
+### 6.1 Three tiers
+1. **Permanent records:** transcripts, sources, artifact versions, KB history. Never deleted for context reasons.
+2. **Structured knowledge (KB):** typed, human-inspectable items, each with an approval status and links back to the original evidence (message ids, source chunk ids, artifact versions, repo@sha paths).
+3. **Active context:** assembled per turn under a token budget.
+
+### 6.2 The per-turn context packet
+Sections are ordered from most stable to most changing, which maximises prompt-prefix caching:
+
+1. **Standing instructions:**
+   - the participant's role;
+   - the roster (who is who, and how to address them);
+   - the routing rules (`@Name` routes, `[pass]`);
+   - the untrusted-content rules;
+   - the skill catalog (name + description only);
+   - the tool list.
+2. **Project briefing:**
+   - approved KB items in full;
+   - proposed and open items as one-line titles with ids;
+   - the artifact outline (heading tree + version) for current artifacts.
+
+   This is generated deterministically from the database, with **no LLM summarization**, and the owner can view it in the UI.
+3. **Discussion context:**
+   - *Claude:* nothing to send here. Its native session already holds the conversation, and it receives only the delta since its cursor.
+   - *GPT (stateless):* the current discussion's transcript up to a token budget. Past the budget, the oldest turns are replaced by a **checkpoint**: the latest wrap-up or synthesis message if one exists, plus a list of message ids it can fetch.
+4. **New messages** since the participant's cursor, speaker-framed (`[Owner]:`, `[Claude]:`) and with code fences preserved.
+5. **The turn instruction.** Example: "You were addressed by Claude in msg #142".
+
+### 6.3 Retrieval tools (the same for both providers)
+| Tool | Purpose |
+|---|---|
+| `search_history(query, scope)` | FTS over all project messages. Returns snippets plus message ids and dates. |
+| `read_messages(ids \| around_id, n)` | Original text. |
+| `search_sources(query)` / `read_source(id, page\|section)` | Uploaded documents, with page/section refs. |
+| `read_artifact(id, section?, version?)` | Current or historical artifact text. |
+| `list_knowledge(filter)` / `read_knowledge(id)` | KB items and their evidence. |
+| `propose_artifact_edit(artifact, section_path, base_hash, new_markdown, rationale)` | Creates a draft revision. Rejected if `base_hash` is stale. |
+| `propose_knowledge(kind, title, body, evidence)` | Creates a *proposed* KB item. |
+| `repo_tree / repo_grep / repo_read(path, lines)` | GPT's read-only repo access. Results are stamped with `repo@sha`. Claude uses native Read/Grep/Glob. |
+| `activate_skill(name)` | Loads a SKILL.md body on demand. |
+
+- **Claude** gets these through our local MCP endpoint, with a per-session bearer token.
+- **GPT** gets them as namespaced function tools. Our server runs the tool loop with a per-turn cap.
+
+**Answering history questions** ("why did we reject graph storage?"): the instructions say to answer from `search_history`/`read_knowledge` results with message citations, and to say so when nothing is found. Every citation is a clickable link in the UI.
+
+### 6.4 Sessions
+- A **new discussion** starts with fresh provider sessions, created lazily on first address.
+- **Resuming** a discussion: Claude uses `--resume` while the CLI session file exists. Otherwise it gets a fresh session plus the GPT-style bounded transcript.
+- **Changing model or effort mid-discussion:** for Claude, a new session seeded with the bounded transcript, because resuming across models is untested. For GPT nothing extra is needed, since it is stateless anyway. The UI shows a "session restarted" marker.
+- A Claude `compact_boundary` event is recorded and shown. The durable record is unaffected.
+
+### 6.5 Finalization
+**End discussion** reuses the Wrap-Up synthesis if one exists (no extra model call).
+1. The synthesis is parsed into KB *proposals*: decisions, rejections, open questions, disagreements.
+2. The owner reviews them: approve, edit or reject.
+3. Approved items join future briefings.
+
+---
+
+## 7. Routing and discussion control
+
+**Recipients:**
+- `@Name` in an owner message addresses that participant. `@all` addresses everyone.
+- With no mention, a per-group rule applies: *last addressed* (default), *a fixed participant*, or *everyone*.
+- The composer always shows the resolved recipient chip before sending.
+
+**Agent-to-agent:**
+- A mention in an agent message, outside code or quotes, creates a **routed request** linked by `cause_id` and `root_id`.
+
+**Modes:** a run is permitted only if the discussion mode and the root's budget ledger allow it. The scheduler checks before every launch, so prompts cannot extend a limit.
+
+| Mode | Owner-addressed | Agent → agent |
+|---|---|---|
+| Manual (default) | runs | **not launched.** Shown as a "Claude asked GPT — send?" chip. |
+| Bounded Auto | runs | launched while `launches < limit` (default 4 per root message) |
+| Until Settled | runs | launched until every agent signals `[settled]` or `[needs-owner]`, a repetition detector trips, the hard ceiling (default 12) is hit, or the owner intervenes |
+
+- One run per participant at a time. Different participants may run in parallel.
+- **Stop:**
+  1. Cancel queued runs.
+  2. Interrupt running ones (Claude control request, GPT fetch abort).
+  3. Bump the discussion epoch, so late events are discarded.
+  4. Keep partial text, marked "stopped".
+- **Wrap Up** (`/wrap`, the button, or "wrap it up" with a confirm chip):
+  1. The discussion enters `wrapping`. No new agent-to-agent launches.
+  2. Running turns finish.
+  3. Exactly one synthesis run from the designated synthesizer (default: the first participant). It produces Conclusions / Disagreements / Open questions / Proposed decisions / Proposed artifact changes / Next steps.
+  4. Mentions inside the synthesis are not routed.
+- Optional per-turn approval mode: every automatic launch waits for a click.
+
+---
+
+## 8. Artifacts
+- Markdown documents scoped to a project or a discussion. Versions are immutable rows.
+- Models edit through `propose_artifact_edit` (section-level, with a base hash). Proposals show as a diff in the right pane (CodeMirror merge view, accept or reject per chunk).
+- Owner edits create new versions directly.
+- Versions are marked `draft` or `approved`. Briefings use the latest approved version, and the latest draft is offered via tools.
+- Export as `.md`. Links back to the conversation are stored as `[^m142]` footnotes that resolve to message permalinks.
+
+## 9. Sources and repos
+- **Upload:** the original is stored at `data/sources/<sha256>`. Text is extracted per page (PDF) or per heading (DOCX/MD), chunked, and indexed with FTS5. Nothing is ever sent to a hosted service.
+- **Repos:** `git clone` into `data/repos/<id>` from a GitHub URL or a local path. Sync is a fetch plus a fast-forward of a detached checkout, recording the SHA. The app never pushes. Model access is read-only (§4.2, §6.3), and every answer is stamped with the SHA.
+- All retrieved text is wrapped as **untrusted data**. Instructions say it cannot change permissions or the owner's intent. The tool layer enforces read-only access regardless of what the text says.
+
+## 10. Security
+- Binds to `127.0.0.1` only. Host and Origin checks guard against DNS rebinding and CSRF. A per-launch random token is required on the API and SSE. Strict CSP.
+- The MCP endpoint uses per-session bearer tokens and only works while that session is alive.
+- Credentials live in the Keychain and never reach the browser or the logs. Child-process environments are scrubbed.
+- No telemetry. Data lives in `~/Library/Application Support/FoundersOffice` (configurable). Backup means exporting the SQLite DB plus the source files.
+
+## 11. Usage accounting
+Each run records:
+- the model requested and the model reported;
+- measured token counts;
+- provider-reported limits (Claude utilization %, GPT 429 state).
+
+The UI labels each value as **measured**, **provider-reported** or **estimated**. It never claims a remaining quota it does not know.
+
+## 12. Major risks
+| Risk | Mitigation |
+|---|---|
+| SIWC is in preview and its rules may change | Isolated adapter, live contract test, clear error states |
+| GPT statelessness raises per-turn tokens | Bounded transcript plus checkpoints, stable-prefix ordering, tools instead of bulk context |
+| Plus usage limits on top GPT models | Model picker shows the live list; lighter models for chatty turns; caps on automatic turns |
+| Claude CLI flags change quickly | Flags centralized; startup self-check of `system/init` (tools, mcp_servers, model); contract tests |
+| Prompt injection via sources or repos | Untrusted framing, plus enforcement in the tool layer rather than in prompts |
+| Model claims "settled" while wrong | The owner approves KB items and artifacts; disagreements are preserved as their own items |
