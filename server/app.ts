@@ -20,6 +20,12 @@ import { ChatGptAdapter, jsonFileCapabilities } from './providers/siwc/adapter.t
 import { ClaudeCliAdapter } from './providers/claude-cli/index.ts';
 import type { ProviderAdapter } from './providers/types.ts';
 import { loadSkills, skillTools, explicitSkills, skillContent, type Skill } from './skills/loader.ts';
+import { registerSourceRoutes, discussionRepoHooks } from './http/api-sources.ts';
+import { Sources, type Source } from './sources/sources.ts';
+import { sourceTools } from './sources/tools.ts';
+import { Repos } from './repos/repos.ts';
+import { GitHub } from './repos/gh.ts';
+import { repoToolsFor, withRunTools } from './repos/tools.ts';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -30,6 +36,8 @@ export interface AppOptions {
   token?: string;
   staticDir?: string;
   extraTools?: (deps: { store: Store; artifacts: Artifacts; kb: Knowledge }) => AppTool[];
+  /** Replace the GitHub (gh CLI) client (tests). */
+  gh?: GitHub;
 }
 
 export async function createApp(opts: AppOptions = {}) {
@@ -40,6 +48,12 @@ export async function createApp(opts: AppOptions = {}) {
   const artifacts = new Artifacts(db);
   const kb = new Knowledge(db);
   const mcp = createMcpRegistry();
+  const sources = new Sources(db, config.dataDir);
+  const repos = new Repos(db, config.dataDir);
+  const gh = opts.gh ?? new GitHub();
+  repos.recover();
+  await sources.recover();
+  if (db.prepare('SELECT 1 FROM repos WHERE github_repo IS NOT NULL LIMIT 1').get()) gh.refresh().catch(() => {});
 
   let siwc: SiwcAuth | undefined;
   let providers = opts.providers;
@@ -71,18 +85,28 @@ export async function createApp(opts: AppOptions = {}) {
   reloadSkills();
 
   const tools = buildTools({ store, artifacts, kb,
-    extra: [...skillTools(() => skills), ...(opts.extraTools?.({ store, artifacts, kb }) ?? [])] });
+    extra: [...skillTools(() => skills), ...sourceTools(sources), ...(opts.extraTools?.({ store, artifacts, kb }) ?? [])] });
   const engine = new Engine(store, bus, providers, {
     expandSkills: text => {
       const picked = explicitSkills(text, skills);
       return picked.length ? picked.map(skillContent).join('\n') : undefined;
     },
-    briefing: (projectId, discussionId) =>
-      buildBriefing(kb, artifacts, projectId, { groupId: store.discussion(discussionId)?.groupId }),
-    tools: toolProvider(store, () => tools, (ctx, name) => {
+    briefing: (projectId, discussionId) => {
+      const groupId = store.discussion(discussionId)?.groupId;
+      const repo = repos.forDiscussion(discussionId);
+      return buildBriefing(kb, artifacts, projectId, {
+        groupId,
+        sources: groupId ? sources.list(projectId, { groupId }).map(s => ({ id: s.id, title: s.title, line: sourceLine(s) })) : undefined,
+        repo: repo ? { name: repo.name, sha: repo.syncedSha!, branch: repo.branch, syncedAt: repo.syncedAt } : undefined,
+      });
+    },
+    tools: withRunTools(toolProvider(store, () => tools, (ctx, name) => {
       if (name === 'propose_knowledge') bus.emit({ type: 'kb.updated', projectId: ctx.projectId });
       else bus.emit({ type: 'artifact.updated', projectId: ctx.projectId, artifactId: '', discussionId: ctx.discussionId });
-    }),
+    }), c => repoToolsFor({ repos, gh }, c.participant, c.discussion.id)),
+    // Claude CLI runs read the discussion's repo natively (--restricted, Read/Grep/Glob only) inside its checkout.
+    repoDir: (_projectId, discussionId) => repos.forDiscussion(discussionId)?.clonePath,
+    repoRevision: (_projectId, discussionId) => repos.forDiscussion(discussionId)?.syncedSha ?? undefined,
   });
   engine.recover();
 
@@ -101,8 +125,10 @@ export async function createApp(opts: AppOptions = {}) {
       },
     } : undefined,
     onDiscussionEnded: id => harvestSynthesis(kdeps, id),
+    discussionExtras: discussionRepoHooks(repos),
     extend: r => {
       registerKnowledgeRoutes(r, kdeps);
+      registerSourceRoutes(r, { store, sources, repos, gh });
       r.get('/skills', () => ({ skills: skills.map(({ body: _b, dir: _d, ...rest }) => rest) }));
       r.post('/skills/reload', () => { const res = reloadSkills(); return { count: res.skills.length, warnings: res.warnings }; });
     },
@@ -114,7 +140,7 @@ export async function createApp(opts: AppOptions = {}) {
   });
 
   return {
-    config, db, store, bus, engine, artifacts, kb, providers, http,
+    config, db, store, bus, engine, artifacts, kb, providers, http, sources, repos, gh,
     url: `http://127.0.0.1:${http.port}/`,
     async close() {
       await engine.shutdown();
@@ -122,4 +148,12 @@ export async function createApp(opts: AppOptions = {}) {
       db.close();
     },
   };
+}
+
+/** One line of metadata (never content) for the briefing's source list. */
+function sourceLine(s: Source): string {
+  const kind = s.mime === 'application/pdf' ? 'PDF' : s.mime.includes('wordprocessing') ? 'DOCX' : s.mime === 'text/markdown' ? 'Markdown' : 'text';
+  const size = s.pages ? `${s.pages} pages` : `${s.chunkCount} sections`;
+  const state = s.status === 'ready' ? (s.note ? ` — ${s.note}` : '') : s.status === 'failed' ? ' — extraction failed' : ' — processing';
+  return `${kind}, ${size}, file ${s.filename}${s.groupId ? ', this group only' : ''}${state}`;
 }

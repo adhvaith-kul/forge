@@ -19,20 +19,24 @@ export interface Ctx {
   body: any;
 }
 export type Handler = (ctx: Ctx) => unknown | Promise<unknown>;
-interface Route { method: string; parts: string[]; handler: Handler }
+/** A route that takes a raw (non-JSON) body, e.g. file uploads. Still requires the API token. */
+export interface RawBodyOptions { maxBytes: number; contentTypes: string[] }
+interface Route { method: string; parts: string[]; handler: Handler; raw?: RawBodyOptions }
 
 export class Router {
   private routes: Route[] = [];
-  add(method: string, pattern: string, handler: Handler) {
-    this.routes.push({ method, parts: pattern.split('/').filter(Boolean), handler });
+  add(method: string, pattern: string, handler: Handler, raw?: RawBodyOptions) {
+    this.routes.push({ method, parts: pattern.split('/').filter(Boolean), handler, raw });
     return this;
   }
+  /** POST route whose body is delivered as a Buffer (only these content types, at most maxBytes). */
+  postRaw(p: string, h: Handler, raw: RawBodyOptions) { return this.add('POST', p, h, raw); }
   get(p: string, h: Handler) { return this.add('GET', p, h); }
   post(p: string, h: Handler) { return this.add('POST', p, h); }
   patch(p: string, h: Handler) { return this.add('PATCH', p, h); }
   put(p: string, h: Handler) { return this.add('PUT', p, h); }
   delete(p: string, h: Handler) { return this.add('DELETE', p, h); }
-  match(method: string, pathname: string): { handler: Handler; params: Record<string, string> } | undefined {
+  match(method: string, pathname: string): { handler: Handler; params: Record<string, string>; raw?: RawBodyOptions } | undefined {
     const segs = pathname.split('/').filter(Boolean);
     for (const r of this.routes) {
       if (r.method !== method || r.parts.length !== segs.length) continue;
@@ -42,7 +46,7 @@ export class Router {
         if (r.parts[i].startsWith(':')) params[r.parts[i].slice(1)] = decodeURIComponent(segs[i]);
         else if (r.parts[i] !== segs[i]) { ok = false; break; }
       }
-      if (ok) return { handler: r.handler, params };
+      if (ok) return { handler: r.handler, params, raw: r.raw };
     }
     return undefined;
   }
@@ -105,7 +109,8 @@ export function startServer(opts: ServerOptions): Promise<{ server: http.Server;
         if (!tokenOk(req.headers['x-fo-token'] as string | undefined)) throw new HttpError(401, 'Bad token');
         const m = opts.router.match(req.method ?? 'GET', url.pathname.slice(4));
         if (!m) throw new HttpError(404, 'Not found');
-        const body = req.method === 'GET' || req.method === 'HEAD' ? undefined : await readJson(req, opts.maxBodyBytes ?? 2_000_000);
+        const body = req.method === 'GET' || req.method === 'HEAD' ? undefined
+          : m.raw ? await readRaw(req, m.raw) : await readJson(req, opts.maxBodyBytes ?? 2_000_000);
         const out = await m.handler({ req, res, params: m.params, query: url.searchParams, body });
         if (res.headersSent || res.writableEnded) return;
         sendJson(res, 200, out ?? { ok: true });
@@ -209,6 +214,25 @@ function readJson(req: http.IncomingMessage, max: number): Promise<any> {
       if (!ct.includes('application/json')) return reject(new HttpError(415, 'Expected application/json'));
       try { resolve(JSON.parse(Buffer.concat(chunks).toString('utf8'))); } catch { reject(new HttpError(400, 'Invalid JSON')); }
     });
+    req.on('error', reject);
+  });
+}
+
+/** Read a raw body for routes that opted in. The content type must be on the route's list (blocks form CSRF). */
+function readRaw(req: http.IncomingMessage, o: RawBodyOptions): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const ct = String(req.headers['content-type'] ?? '').split(';')[0].trim().toLowerCase();
+    if (!o.contentTypes.includes(ct)) { reject(new HttpError(415, `Expected ${o.contentTypes.join(' or ')}`)); req.resume(); return; }
+    const declared = Number(req.headers['content-length'] ?? NaN);
+    if (Number.isFinite(declared) && declared > o.maxBytes) { reject(new HttpError(413, 'Request body too large')); req.resume(); return; }
+    let size = 0;
+    const chunks: Buffer[] = [];
+    req.on('data', (c: Buffer) => {
+      size += c.length;
+      if (size > o.maxBytes) { reject(new HttpError(413, 'Request body too large')); req.destroy(); return; }
+      chunks.push(c);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks)));
     req.on('error', reject);
   });
 }

@@ -34,6 +34,8 @@ export interface EngineOptions {
   expandSkills?: (ownerText: string) => string | undefined;
   /** Read-only repository dir for a participant's run, if repo access is enabled. */
   repoDir?: (projectId: string, discussionId: string) => string | undefined;
+  /** Revision (commit SHA) of that repo dir; a change starts a fresh, caught-up native session so citations stay current. */
+  repoRevision?: (projectId: string, discussionId: string) => string | undefined;
 }
 
 interface Active { controller: AbortController; run: Run; partial: string; timer?: NodeJS.Timeout }
@@ -370,7 +372,8 @@ export class Engine {
       const repoDir = this.opts.repoDir?.(project.id, d.id);
       const messages = this.store.messages(d.id);
       const probe = buildTurn(deps, { messages, cursorSeq: 0, stateful, freshSession: true, note: { run, trigger, budgetLeft } });
-      const fp = sessionFingerprint(probe.fingerprint, run.modelRequested, run.effort, repoDir);
+      const repoKey = repoDir ? `${repoDir}@${this.opts.repoRevision?.(project.id, d.id) ?? ''}` : undefined;
+      const fp = sessionFingerprint(probe.fingerprint, run.modelRequested, run.effort, repoKey);
       const freshSession = !existing || existing.fingerprint !== fp;
       if (existing && existing.fingerprint !== fp) {
         await adapter.closeSession(sessionKey(d.id, p.id, existing.fingerprint)).catch(() => {});

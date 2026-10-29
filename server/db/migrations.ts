@@ -277,4 +277,15 @@ CREATE TABLE repos (
   created_at TEXT NOT NULL
 );
 `,
+  /* 2 — sources & repositories (M5) */ `
+ALTER TABLE discussions ADD COLUMN repo_id TEXT REFERENCES repos(id) ON DELETE SET NULL;
+ALTER TABLE sources ADD COLUMN note TEXT;            -- e.g. "no extractable text (OCR not available)"
+ALTER TABLE sources ADD COLUMN pages INTEGER;        -- PDFs only
+ALTER TABLE repos ADD COLUMN origin_kind TEXT NOT NULL DEFAULT 'remote';  -- remote | local
+ALTER TABLE repos ADD COLUMN github_repo TEXT;       -- "owner/name" when the origin is on github.com
+CREATE INDEX sources_project ON sources(project_id, sha256);
+CREATE INDEX source_chunks_source ON source_chunks(source_id, ord);
+CREATE INDEX repos_project ON repos(project_id);
+CREATE INDEX discussions_repo ON discussions(repo_id);
+`,
 ];
