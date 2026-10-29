@@ -182,3 +182,8 @@ test('synthesis parser handles numbered lists and multi-line bullets', () => {
   const items = proposalsFromSynthesis('## Proposed decisions\n1. Use SQLite\n   because it is local\n2. Ship weekly\n## Other\n- ignored');
   assert.deepEqual(items.map(i => [i.kind, i.title, i.body]), [['decision', 'Use SQLite', 'because it is local'], ['decision', 'Ship weekly', '']]);
 });
+
+test('synthesis parser: leading bold names are not mistaken for titles', () => {
+  const items = proposalsFromSynthesis('## Disagreements\n- **GPT** prefers Postgres; **Claude** wants SQLite\n- **Storage**: still open');
+  assert.deepEqual(items.map(i => i.title), ['GPT prefers Postgres; Claude wants SQLite', 'Storage']);
+});

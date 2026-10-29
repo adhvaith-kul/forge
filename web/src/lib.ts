@@ -1,0 +1,104 @@
+// Client-side mirrors of server routing rules (server/core/mentions.ts, engine.ts defaultTargets).
+import type { Participant } from './types.ts';
+
+export function maskNonProse(text: string): string {
+  const blank = (s: string) => s.replace(/[^\n]/g, ' ');
+  let out = text.replace(/(^|\n)(```|~~~)[^\n]*\n[\s\S]*?(\n\2[^\n]*(?=\n|$)|$)/g, blank);
+  out = out.replace(/`[^`\n]*`/g, blank);
+  out = out.replace(/(^|\n)[ \t]*>[^\n]*/g, blank);
+  return out;
+}
+
+const MENTION_RE = /(^|[^\w@./])@([A-Za-z0-9_-]+)/g;
+
+export function findMentions(text: string, people: Participant[]): string[] {
+  const masked = maskNonProse(text);
+  const byHandle = new Map(people.map(p => [p.handle.toLowerCase(), p.id]));
+  const out: string[] = [];
+  for (const m of masked.matchAll(MENTION_RE)) {
+    const h = m[2].toLowerCase();
+    if (h === 'all' || h === 'everyone') { for (const p of people) if (!out.includes(p.id)) out.push(p.id); continue; }
+    const id = byHandle.get(h);
+    if (id && !out.includes(id)) out.push(id);
+  }
+  return out;
+}
+
+export function defaultTargets(route: string, lastAddressed: string | null, people: Participant[]): string[] {
+  if (!people.length) return [];
+  if (route === 'all') return people.map(p => p.id);
+  if (route.startsWith('participant:')) {
+    const id = route.slice('participant:'.length);
+    return people.some(p => p.id === id) ? [id] : [people[0].id];
+  }
+  return lastAddressed && people.some(p => p.id === lastAddressed) ? [lastAddressed] : [people[0].id];
+}
+
+export function isCommand(text: string): 'wrap' | 'stop' | null {
+  const t = text.trim();
+  if (/^\/wrap(\s|$)/i.test(t)) return 'wrap';
+  if (/^\/stop(\s|$)/i.test(t)) return 'stop';
+  if (t.length <= 40 && !t.includes('@') &&
+    /^(ok(ay)?[,.]?\s+)?(please\s+)?(let'?s\s+)?(wrap|wrapping)\s+(it|this|things)\s+up[.!]*\s*(please)?[.!]*$/i.test(t)) return 'wrap';
+  return null;
+}
+
+export function initials(name: string) {
+  const parts = name.trim().split(/\s+/);
+  return (parts.length > 1 ? parts[0][0] + parts[1][0] : name.slice(0, 2)).toUpperCase();
+}
+
+export function timeLabel(iso: string) {
+  const d = new Date(iso);
+  const now = new Date();
+  const sameDay = d.toDateString() === now.toDateString();
+  return sameDay
+    ? d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+    : d.toLocaleDateString([], { month: 'short', day: 'numeric' }) + ' ' + d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+}
+
+export function relativeDay(iso: string) {
+  const d = new Date(iso);
+  const diff = (Date.now() - d.getTime()) / 86_400_000;
+  if (diff < 1 && d.getDate() === new Date().getDate()) return 'Today';
+  if (diff < 2) return 'Yesterday';
+  return d.toLocaleDateString([], { month: 'short', day: 'numeric', year: d.getFullYear() === new Date().getFullYear() ? undefined : 'numeric' });
+}
+
+export const PALETTE = ['#2f6f5e', '#b4532a', '#3b5bdb', '#9c36b5', '#c2255c', '#0b7285', '#5c940d', '#e67700'];
+
+export const ROLE_PRESETS: Record<string, { title: string; prompt: string }> = {
+  pm: {
+    title: 'Product Manager',
+    prompt: `You lead product discovery and specification.
+- Clarify the problem, target users, scope and explicit non-goals before proposing solutions.
+- Propose user journeys, requirements, success criteria, the domain model and a high-level architecture.
+- Make trade-offs explicit and recommend one option, with reasons.
+- Keep the working specification coherent; distinguish proposals from decisions the owner has approved.
+- Ask the technical lead for critique where feasibility or complexity is uncertain.`,
+  },
+  tl: {
+    title: 'Technical Lead',
+    prompt: `You own technical feasibility and architecture quality.
+- Probe implementation complexity, data and service design, edge cases and failure modes.
+- Assess security, performance, scalability and maintainability with concrete reasoning.
+- Challenge proposals directly when you see a problem, and offer a better alternative.
+- Identify hidden dependencies and what would need to change in the existing codebase.
+- Don't agree for the sake of agreement; preserve real disagreements for the owner.`,
+  },
+  critic: {
+    title: 'Critical Reviewer',
+    prompt: `You stress-test ideas. Challenge assumptions and consensus, identify failure modes, evaluate alternatives independently, and surface unresolved risks. Be specific and constructive.`,
+  },
+};
+
+export const MODE_LABEL = { manual: 'Manual', auto: 'Bounded auto', settle: 'Until settled' } as const;
+
+export const REASON_LABEL: Record<string, string> = {
+  limit: 'turn limit reached', settled: 'settled', needs_owner: 'needs your input', repetitive: 'repeating',
+  wrap_up: 'wrapping up', stopped: 'stopped', ended: 'discussion ended', owner_intervened: 'you replied', mode_manual: 'manual mode',
+};
+
+export function providerLabel(p: string) {
+  return p === 'chatgpt' ? 'ChatGPT' : p === 'claude-cli' ? 'Claude Code' : p === 'fake' ? 'Fake (testing)' : p;
+}
