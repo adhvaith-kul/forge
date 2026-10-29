@@ -18,7 +18,7 @@ function env() {
   const dataDir = tmpDir('fo-src-');
   const sources = new Sources(t.db, dataDir);
   const tools = new Map(sourceTools(sources).map(x => [x.spec.name, x]));
-  const ctx: ToolCtx = { projectId: t.project.id, groupId: t.group.id, discussionId: t.discussion.id, participantId: t.gpt.id, runId: 'run_x' };
+  const ctx: ToolCtx = { projectId: t.project.id, groupId: t.group.id, discussionId: t.discussion.id, participantId: t.gpt.id, runId: 'run_x', runKind: 'reply' };
   const call = async (name: string, args: unknown, c: ToolCtx = ctx) => String(await tools.get(name)!.run(args, c));
   return { ...t, dataDir, sources, ctx, call };
 }

@@ -11,7 +11,7 @@ import { Knowledge } from './core/knowledge.ts';
 import { buildBriefing } from './core/briefing.ts';
 import { buildTools, toolProvider, type AppTool } from './core/tools.ts';
 import { buildApi } from './http/api.ts';
-import { registerKnowledgeRoutes, harvestSynthesis } from './http/api-knowledge.ts';
+import { registerKnowledgeRoutes, pendingKnowledgeCount } from './http/api-knowledge.ts';
 import { startServer } from './http/server.ts';
 import { defaultSecretStore } from './secrets/store.ts';
 import { createMcpRegistry } from './mcp/registry.ts';
@@ -107,6 +107,24 @@ export async function createApp(opts: AppOptions = {}) {
     // Claude CLI runs read the discussion's repo natively (--restricted, Read/Grep/Glob only) inside its checkout.
     repoDir: (_projectId, discussionId) => repos.forDiscussion(discussionId)?.clonePath,
     repoRevision: (_projectId, discussionId) => repos.forDiscussion(discussionId)?.syncedSha ?? undefined,
+    // B3: every turn states whether the discussion's living document exists and its current version.
+    documentLine: discussionId => {
+      const doc = artifacts.forDiscussion(discussionId);
+      if (!doc) return 'Discussion document: none yet. Create it with create_document when you produce a spec, plan or design.';
+      const head = artifacts.version(doc.headVersionId!)!;
+      const approved = doc.approvedVersionId ? artifacts.version(doc.approvedVersionId) : undefined;
+      const state = approved ? (approved.id === head.id ? 'approved' : `draft; v${approved.number} approved`) : 'draft, never approved';
+      return `Discussion document: "${doc.title}" [${doc.id}], v${head.number} (${state}). Edit it with read_document + edit_document.`;
+    },
+    // Tag each agent message with the document versions its run wrote.
+    annotate: run => {
+      const versions = artifacts.versionsByRun(run.id);
+      if (!versions.length) return {};
+      return {
+        documentEdits: versions.map(v => ({ artifactId: v.artifactId, title: artifacts.get(v.artifactId)?.title ?? 'Document',
+          versionId: v.id, number: v.number, created: v.parentId === null })),
+      };
+    },
   });
   engine.recover();
 
@@ -124,8 +142,8 @@ export async function createApp(opts: AppOptions = {}) {
         signOut: async () => { await siwc!.signOut(); },
       },
     } : undefined,
-    onDiscussionEnded: id => harvestSynthesis(kdeps, id),
-    discussionExtras: discussionRepoHooks(repos),
+    onDiscussionEnded: id => pendingKnowledgeCount(kdeps, id),
+    discussionExtras: withDocumentView(discussionRepoHooks(repos), artifacts),
     extend: r => {
       registerKnowledgeRoutes(r, kdeps);
       registerSourceRoutes(r, { store, sources, repos, gh });
@@ -156,4 +174,21 @@ function sourceLine(s: Source): string {
   const size = s.pages ? `${s.pages} pages` : `${s.chunkCount} sections`;
   const state = s.status === 'ready' ? (s.note ? ` — ${s.note}` : '') : s.status === 'failed' ? ' — extraction failed' : ' — processing';
   return `${kind}, ${size}, file ${s.filename}${s.groupId ? ', this group only' : ''}${state}`;
+}
+
+/** Adds the discussion's living document (B3) to GET/PATCH /discussions/:id responses. */
+function withDocumentView(inner: { patch(id: string, body: any): void; view(id: string): Record<string, unknown> }, artifacts: Artifacts) {
+  return {
+    patch: inner.patch,
+    view(discussionId: string) {
+      const doc = artifacts.forDiscussion(discussionId);
+      const head = doc ? artifacts.version(doc.headVersionId!) : undefined;
+      const approved = doc?.approvedVersionId ? artifacts.version(doc.approvedVersionId) : undefined;
+      return {
+        ...inner.view(discussionId),
+        document: doc ? { id: doc.id, title: doc.title, headNumber: head?.number ?? null, approvedNumber: approved?.number ?? null,
+          headVersionId: doc.headVersionId } : null,
+      };
+    },
+  };
 }

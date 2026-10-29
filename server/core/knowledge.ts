@@ -73,6 +73,15 @@ export class Knowledge {
     return after;
   }
 
+  /** Owner-only bulk transition (e.g. Approve all for a discussion's proposals). */
+  setStatusMany(projectId: string, ids: string[], status: 'approved' | 'rejected') {
+    return tx(this.db, () => ids.map(id => {
+      const i = this.get(id);
+      if (!i || i.projectId !== projectId) throw new KbError(`Knowledge item ${id} not found in this project`, 404);
+      return this.setStatus(id, status);
+    }));
+  }
+
   edit(id: string, patch: { title?: string; body?: string; kind?: KbKind; evidence?: Evidence[] }, actor = 'owner') {
     const before = this.mustGet(id);
     if (patch.kind && !KB_KINDS.includes(patch.kind)) throw new KbError('invalid kind');
@@ -108,45 +117,4 @@ export class Knowledge {
   }
 
   private mustGet(id: string) { const i = this.get(id); if (!i) throw new KbError('Knowledge item not found', 404); return i; }
-}
-
-/**
- * Parse a wrap-up synthesis into knowledge proposals (no model call). Bullets under known headings
- * become items; every item cites the synthesis message.
- */
-export function proposalsFromSynthesis(markdown: string): { kind: KbKind; title: string; body: string }[] {
-  const headingKinds: [RegExp, KbKind][] = [
-    [/proposed decisions?|decisions?/i, 'decision'],
-    [/open questions?|unresolved questions?/i, 'question'],
-    [/disagreements?|differences of opinion/i, 'disagreement'],
-    [/conclusions?|findings?/i, 'discovery'],
-    [/rejected|alternatives considered/i, 'rejected'],
-    [/next steps?/i, 'status'],
-  ];
-  const out: { kind: KbKind; title: string; body: string }[] = [];
-  let kind: KbKind | null = null;
-  let current: { kind: KbKind; title: string; body: string } | null = null;
-  const flush = () => { if (current) out.push({ ...current, body: current.body.trim() }); current = null; };
-  for (const line of markdown.split('\n')) {
-    const h = line.match(/^#{1,6}\s+(.*)$/);
-    if (h) {
-      flush();
-      kind = headingKinds.find(([re]) => re.test(h[1]))?.[1] ?? null;
-      continue;
-    }
-    if (!kind) continue;
-    const b = line.match(/^\s{0,3}(?:[-*+]|\d+[.)])\s+(.*)$/);
-    if (b) {
-      flush();
-      const text = b[1].trim();
-      // "**Title**: details" / "**Title** — details" → title + body; other bold usage stays part of the title.
-      const m = text.match(/^\*\*(.+?)\*\*\s*(?::|—|–|-\s)\s*(.*)$/);
-      const title = (m ? m[1] : text).replace(/[*_`]/g, '').slice(0, 200);
-      current = { kind, title, body: m ? m[2] : (text.length > 200 ? text : '') };
-    } else if (current && line.trim()) {
-      current.body += `\n${line.trim()}`;
-    }
-  }
-  flush();
-  return out.filter(i => i.title.length > 2);
 }

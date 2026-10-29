@@ -67,14 +67,10 @@ export function parseControlTokens(text: string): ControlTokens {
 
 export type OwnerCommand = { kind: 'wrap' } | { kind: 'stop' } | null;
 
-/** Owner commands: `/wrap`, `/stop`, or a short standalone "wrap it up". */
+/** Owner commands: exactly `/wrap` or `/stop` at the start of the message. */
 export function parseOwnerCommand(text: string): OwnerCommand {
   const t = text.trim();
   if (/^\/wrap(\s|$)/i.test(t)) return { kind: 'wrap' };
   if (/^\/stop(\s|$)/i.test(t)) return { kind: 'stop' };
-  if (t.length <= 40 && !t.includes('@') &&
-    /^(ok(ay)?[,.]?\s+)?(please\s+)?(let'?s\s+)?(wrap|wrapping)\s+(it|this|things)\s+up[.!]*\s*(please)?[.!]*$/i.test(t)) {
-    return { kind: 'wrap' };
-  }
   return null;
 }
