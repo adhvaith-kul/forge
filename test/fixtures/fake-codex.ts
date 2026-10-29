@@ -34,6 +34,24 @@ function runTurn(text: string) {
   note('turn/completed', { threadId: 'th_main', turn: { id: 'turn1', status: 'completed' } });
 }
 
+/**
+ * Turns with an output schema (reviews, reports) under FAKE_SCRIPT: the next entry of the script's `codex` list,
+ * shared across processes. Entry: { message?: string | object, status?: 'completed' | 'failed', errorInfo?: string }.
+ * Exhausted: an approving verdict.
+ */
+function scriptedTurn() {
+  const script = JSON.parse(fs.readFileSync(env.FAKE_SCRIPT!, 'utf8'));
+  const counter = `${env.FAKE_SCRIPT}.codex.count`;
+  fs.appendFileSync(counter, 'x');
+  const e = (script.codex ?? [])[fs.statSync(counter).size - 1] ?? { message: { verdict: 'approve', findings: [], flag_for_owner: false, flag_reason: null } };
+  note('turn/started', { threadId: 'th_main', turn: { id: 'turn1', status: 'inProgress' } });
+  if (e.message !== undefined) {
+    note('item/completed', { threadId: 'th_main', turnId: 'turn1', item: { type: 'agentMessage', id: 'a1', text: typeof e.message === 'string' ? e.message : JSON.stringify(e.message) } });
+  }
+  const status = e.status ?? 'completed';
+  note('turn/completed', { threadId: 'th_main', turn: { id: 'turn1', status, ...(status === 'failed' ? { error: { message: 'failed', codexErrorInfo: e.errorInfo ?? 'other' } } : {}) } });
+}
+
 const rl = readline.createInterface({ input: process.stdin });
 rl.on('line', (line) => {
   let m: any; try { m = JSON.parse(line); } catch { return; }
@@ -50,6 +68,7 @@ rl.on('line', (line) => {
       return note('thread/started', { thread: thread('th_main') });
     case 'turn/start':
       reply({ turn: { id: 'turn1', status: 'inProgress' } });
+      if (m.params.outputSchema && env.FAKE_SCRIPT) return scriptedTurn();
       return runTurn(m.params.input?.[0]?.text ?? '');
     case 'turn/interrupt':
       reply({});

@@ -9,7 +9,7 @@ import { newId } from '../db/index.ts';
 import { ClaudeProcess } from '../providers/claude-cli/process.ts';
 import { runCli } from '../providers/claude-cli/flags.ts';
 import { isCreditModel, isIgnorableReportedModel, modelMatches } from '../providers/claude-cli/models.ts';
-import { agentEnv, buildAgentArgs, checkAgentHelp, type ToolProfile } from './claudeArgs.ts';
+import { agentEnv, buildAgentArgs, checkAgentHelp, checkSandboxReport, type ToolProfile, type WorkerSandbox } from './claudeArgs.ts';
 import { CodexAppServer, CodexRefusal } from './codex.ts';
 import type { GateResult } from './gating.ts';
 import type { AgentStore } from './store.ts';
@@ -57,11 +57,20 @@ export interface SpawnRequest {
   /** Claude Code only: continue this existing session (--resume) instead of starting a new one. */
   resumeSessionId?: string;
   maxTurns?: number;
+  /** Claude Code workers (worktree_write): the OS sandbox for their Bash commands. Required; checked live before the first message. */
+  sandbox?: WorkerSandbox;
+  /** Codex only: JSON Schema constraining each turn's final message (typed reports and review verdicts). */
+  outputSchema?: Record<string, unknown>;
+  /**
+   * Start the process but do not send `prompt`: the caller records the returned node first (so no event of the first
+   * turn can arrive before the app knows whose process it is), then calls send(node.id, prompt).
+   */
+  deferPrompt?: boolean;
 }
 
 type Live =
   | { harness: 'claude_code'; projectId: string; proc: ClaudeProcess }
-  | { harness: 'codex'; projectId: string; proc: CodexAppServer; turnId?: string; effort?: string };
+  | { harness: 'codex'; projectId: string; proc: CodexAppServer; turnId?: string; effort?: string; outputSchema?: Record<string, unknown> };
 
 export class AgentSupervisor {
   private readonly o: SupervisorOptions;
@@ -82,6 +91,7 @@ export class AgentSupervisor {
       throw new SpawnRefused('credit_model', `Model ${req.model} may bill usage credits; orchestrator agents never use it.`);
     }
     if (!fs.existsSync(req.cwd)) throw new SpawnRefused('bad_cwd', `Working directory does not exist: ${req.cwd}`);
+    if (req.harness === 'claude_code' && req.profile === 'worktree_write' && !req.sandbox) throw new SpawnRefused('sandbox_unavailable', 'Workers run only inside the OS sandbox.');
   }
 
   async spawn(req: SpawnRequest): Promise<AgentNode> {
@@ -126,6 +136,7 @@ export class AgentSupervisor {
     const args = buildAgentArgs({
       sessionId, name: req.name, model: req.model, effort: req.effort, profile: req.profile, bashAllow: req.bashAllow,
       systemPromptFile, resume: !!req.resumeSessionId, maxTurns: req.maxTurns, mcpConfigFile: req.mcp?.configFile, mcpTools: req.mcp?.tools,
+      sandbox: req.sandbox,
     });
     const proc = new ClaudeProcess(this.o.claudeBin, [...(this.o.claudeBinArgs ?? []), ...args], { cwd: req.cwd, env: agentEnv() });
     const l: Live = { harness: 'claude_code', projectId: req.projectId, proc };
@@ -169,7 +180,18 @@ export class AgentSupervisor {
       fail(`claude did not start: ${proc.stderr.trim().split('\n')[0] || 'no output'}`);
       return store.node(rootId)!;
     }
-    this.send(rootId, req.prompt);
+    // Workers: prove the OS sandbox is running with no unsandboxed fallback before any command can run (fail closed).
+    if (req.profile === 'worktree_write') {
+      let report: Record<string, any> | undefined;
+      try { report = await proc.control({ subtype: 'get_sandbox_dialog' }, this.o.initTimeoutMs ?? 30_000) as Record<string, any>; } catch { report = undefined; }
+      const ok = checkSandboxReport(report);
+      store.ingest(rootId, req.projectId, 'al', 'sandbox', { ok: ok.ok, reason: ok.ok ? null : ok.reason });
+      if (!ok.ok) {
+        fail(`Refusing to run: ${ok.reason}`);
+        throw new SpawnRefused('sandbox_unavailable', ok.reason);
+      }
+    }
+    if (!req.deferPrompt) this.send(rootId, req.prompt);
     return store.node(rootId) ?? node;
   }
 
@@ -184,7 +206,7 @@ export class AgentSupervisor {
       worktreePath: req.worktreePath ?? null, branch: req.branch ?? null, cwd: req.cwd,
     });
     const proc = new CodexAppServer(this.o.codexBin, this.o.codexBinArgs ?? [], req.cwd);
-    const l: Live = { harness: 'codex', projectId: req.projectId, proc, effort: req.effort };
+    const l: Live = { harness: 'codex', projectId: req.projectId, proc, effort: req.effort, outputSchema: req.outputSchema };
     this.live.set(rootId, l);
     proc.onNotification = (method, params) => {
       store.ingest(rootId, req.projectId, 'codex', method, params);
@@ -202,7 +224,7 @@ export class AgentSupervisor {
         developerInstructions: req.systemPrompt,
       });
       store.ingest(rootId, req.projectId, 'al', 'session', { sessionId: res?.thread?.id ?? null, model: res?.model ?? null, reasoningEffort: res?.reasoningEffort ?? null });
-      await proc.startTurn(req.prompt, req.effort);
+      if (!req.deferPrompt) await proc.startTurn(req.prompt, req.effort, req.outputSchema);
     } catch (e) {
       const msg = e instanceof CodexRefusal ? e.message : `codex did not start: ${(e as Error).message}${proc.stderr ? ` (${proc.stderr.trim().split('\n')[0]})` : ''}`;
       store.ingest(rootId, req.projectId, 'al', 'failed', { error: msg });
@@ -220,7 +242,7 @@ export class AgentSupervisor {
     if (l.harness === 'claude_code') {
       return l.proc.write({ type: 'user', session_id: '', parent_tool_use_id: null, message: { role: 'user', content: [{ type: 'text', text }] } });
     }
-    void l.proc.startTurn(text, l.effort).catch(e => this.o.store.ingest(rootId, l.projectId, 'al', 'error', { error: (e as Error).message }));
+    void l.proc.startTurn(text, l.effort, l.outputSchema).catch(e => this.o.store.ingest(rootId, l.projectId, 'al', 'error', { error: (e as Error).message }));
     return true;
   }
 

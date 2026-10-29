@@ -119,9 +119,29 @@ function renderEvent(e: CtoEvent, lookup: { topic: (discussionId: string) => str
     case 'question_answered':
       return `Owner answered your question [${p.questionId}] "${p.question}": ` +
         `${p.option !== null && p.option !== undefined ? `option ${Number(p.option) + 1} "${p.optionText}"` : ''}${p.text ? `${p.option !== null && p.option !== undefined ? ' — ' : ''}${p.text}` : ''}`;
-    case 'review_verdict':
     case 'ci_completed':
+      return `Checks on ticket ${p.ticketId} (attempt ${p.attempt}, output ${p.output}, commit ${String(p.commitSha).slice(0, 12)}): ${p.status}.` +
+        `${Array.isArray(p.results) && p.results.length ? '\n' + p.results.map((r: any) => `- ${r.command}: ${r.timedOut ? 'timed out' : `exit ${r.exitCode}`}`).join('\n') : ''}`;
+    case 'review_verdict': {
+      const rows = (Array.isArray(p.reviews) ? p.reviews : []).map((r: any) => `- ${r.reviewer} (${r.model}): ${r.status}${r.flagForOwner ? ' · flagged for the owner' : ''}${r.error ? ` — ${r.error}` : ''}`);
+      const findings = Array.isArray(p.findings) && p.findings.length ? `\nFindings:\n${untrusted('review-findings', p.findings.join('\n'))}` : '';
+      return `${p.advisory ? 'Extra review you requested' : 'Review round'} on ticket ${p.ticketId} (attempt ${p.attempt}, output ${p.output}): ${p.outcome}.\n${rows.join('\n')}${findings}`;
+    }
+    case 'review_failed':
+      return `Reviews on ticket ${p.ticketId} (attempt ${p.attempt}, output ${p.output}) could not complete: ${p.reason}. The ticket is paused (not a failure); resume it with ticket_resume once the cause is fixed, or escalate.`;
+    case 'attempt_failed':
+      return `Attempt ${p.attempt} of ticket ${p.ticketId} failed: ${p.reason}. Its branch ${p.branch ?? ''} is kept.` +
+        `${Array.isArray(p.findings) && p.findings.length ? `\nUnresolved findings:\n${untrusted('review-findings', p.findings.join('\n'))}` : ''}` +
+        `\nThis was the first attempt: review what happened, revise the ticket (ticket_update) and/or pick another model or a higher effort, then start attempt 2 with worker_spawn. If attempt 2 fails it goes to the owner.`;
+    case 'ticket_escalated':
+      return `Ticket ${p.ticketId} was escalated to the owner: ${p.reason}. Their Needs you inbox has question [${p.questionId}]. Add your diagnosis with status_post if useful.`;
+    case 'ticket_paused':
+      return `Ticket ${p.ticketId} is paused (${String(p.reason).replace(/_/g, ' ')}): ${p.detail}. Pauses never count as failures.`;
+    case 'merge_readiness':
+      return p.eligible
+        ? `Ticket ${p.ticketId} (attempt ${p.attempt}, output ${p.output}, commit ${String(p.commitSha).slice(0, 12)}) passed every check and is ready to merge under the owner's policy.`
+        : `Ticket ${p.ticketId} (attempt ${p.attempt}, output ${p.output}, commit ${String(p.commitSha).slice(0, 12)}) was approved by every reviewer and waits for the owner's merge approval:\n${(p.reasons ?? []).map((r: string) => `- ${r}`).join('\n')}`;
     case 'schedule':
-      return `${e.kind.replace('_', ' ')}: ${JSON.stringify(p)}`;
+      return `schedule: ${JSON.stringify(p)}`;
   }
 }

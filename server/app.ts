@@ -44,6 +44,9 @@ import { Worktrees } from './orchestrator/worktrees.ts';
 import { CtoMemory } from './orchestrator/cto/memory.ts';
 import { CtoService } from './orchestrator/cto/service.ts';
 import { registerCtoRoutes } from './http/api-cto.ts';
+import { OrchSettingsStore } from './orchestrator/settings.ts';
+import { TicketController } from './orchestrator/controller.ts';
+import { registerWorkerRoutes } from './http/api-workers.ts';
 import type { LimitsSnapshot } from './usage/limits.ts';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -224,11 +227,25 @@ export async function createApp(opts: AppOptions = {}) {
   // The CTO (docs/ORCHESTRATOR.md §3, §8 O2): one read-only Claude Code session per project, woken by events.
   const ctoMemory = new CtoMemory(db);
   let httpPort = config.port;
+  const worktrees = new Worktrees(config.dataDir);
+  let controller: TicketController | undefined;
   const ctoService = cto = new CtoService({
-    store, roadmap, tickets, agents, supervisor, memory: ctoMemory, repos, worktrees: new Worktrees(config.dataDir), bus, engine, mcp,
+    store, roadmap, tickets, agents, supervisor, memory: ctoMemory, repos, worktrees, bus, engine, mcp,
     mcpUrl: () => `http://127.0.0.1:${httpPort}/mcp`, dataDir: config.dataDir, gate: gateFor,
     usage: () => ({ claude: usage.snapshot('claude') ?? null, chatgpt: usage.snapshot('chatgpt') ?? null, openrouter: usage.snapshot('openrouter') ?? null }),
+    controller: () => controller,
   });
+
+  // Workers and reviewers (docs/ORCHESTRATOR.md §8 O3): the attempt procedure's checks, reviews and merge readiness.
+  const orchSettings = new OrchSettingsStore(db);
+  controller = new TicketController({
+    db, roadmap, tickets, agents, supervisor, repos, worktrees, settings: orchSettings, bus, mcp,
+    mcpUrl: () => `http://127.0.0.1:${httpPort}/mcp`, dataDir: config.dataDir, gate: gateFor, providers,
+    repoFor: projectId => { const id = ctoMemory.state(projectId).repoId; const r = id ? repos.get(id) : undefined; return r ? { clonePath: r.clonePath, syncedSha: r.syncedSha, branch: r.branch } : undefined; },
+    notify: (projectId, kind, payload, key) => ctoService.notify(projectId, kind, payload, key),
+    askOwner: (projectId, q) => { const question = ctoMemory.ask(projectId, q); bus.emit({ type: 'cto.updated', projectId, what: 'questions' }); return question.id; },
+  });
+  const ticketController = controller;
 
   const kdeps = { store, artifacts, kb, bus };
   const router = buildApi({
@@ -254,10 +271,12 @@ export async function createApp(opts: AppOptions = {}) {
         return usage.view();
       });
       registerKnowledgeRoutes(r, kdeps);
-      registerReviewRoutes(r, { ...kdeps, engine, ctoMemory });
+      registerReviewRoutes(r, { ...kdeps, engine, ctoMemory, merges: projectId => ticketController.merges(projectId, 'awaiting_owner') });
       registerRoadmapRoutes(r, { store, roadmap, bus });
       registerOrchestratorRoutes(r, { store, bus, supervisor, tickets });
       registerCtoRoutes(r, { store, bus, cto: ctoService, memory: ctoMemory });
+      registerWorkerRoutes(r, { store, bus, tickets, controller: ticketController, settings: orchSettings,
+        openrouterReady: async () => { const p = providers.find(x => x.id === 'openrouter'); return p ? (await p.status()).ready : false; } });
       if (openrouter) registerOpenRouterRoutes(r, { account: openrouter, changed: () => bus.emit({ type: 'provider.status', provider: 'openrouter', detail: 'key-changed' }) });
       registerSourceRoutes(r, { store, sources, repos, gh, changed: projectId => bus.emit({ type: 'sources.updated', projectId }) });
       r.get('/skills', () => ({ skills: skills.map(({ body: _b, dir: _d, ...rest }) => rest) }));
@@ -271,14 +290,17 @@ export async function createApp(opts: AppOptions = {}) {
   });
   httpPort = http.port;
   cto.start();
+  void ticketController.recover();
 
   return {
     config, db, store, bus, engine, usage, roadmap, artifacts, kb, providers, http, sources, repos, gh, agents, supervisor, tickets, cto: ctoService, ctoMemory,
+    controller: ticketController, orchSettings, worktrees,
     url: `http://127.0.0.1:${http.port}/`,
     async close() {
       usage.stop();
       codexLimits?.stop();
       await ctoService.close();
+      ticketController.close();
       await supervisor.stopAll();
       await engine.shutdown();
       await http.close();

@@ -103,9 +103,10 @@ export class CodexAppServer {
     return res;
   }
 
-  startTurn(text: string, effort?: string): Promise<J> {
+  /** `outputSchema` constrains the turn's final assistant message (app-server TurnStartParams.outputSchema). */
+  startTurn(text: string, effort?: string, outputSchema?: Record<string, unknown>): Promise<J> {
     if (!this.threadId) return Promise.reject(new Error('no thread'));
-    return this.request('turn/start', { threadId: this.threadId, input: [{ type: 'text', text }], ...(effort ? { effort } : {}) });
+    return this.request('turn/start', { threadId: this.threadId, input: [{ type: 'text', text }], ...(effort ? { effort } : {}), ...(outputSchema ? { outputSchema } : {}) });
   }
 
   interrupt(turnId: string): Promise<J> {

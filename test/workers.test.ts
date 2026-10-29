@@ -1,0 +1,350 @@
+// Orchestrator O3: workers and reviewers through the whole attempt procedure, with fake Claude Code / Codex CLIs,
+// a fake OpenRouter provider, real git and the real macOS sandbox for check commands.
+import { test, after } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { createApp } from '../server/app.ts';
+import { FakeProvider } from '../server/providers/fake.ts';
+import { runSandboxed, sandboxAvailable } from '../server/orchestrator/sandbox.ts';
+import { validateVerdict, verdictFromSchemaOutput } from '../server/orchestrator/contracts.ts';
+
+const FAKE_CLAUDE = path.resolve(import.meta.dirname, 'fixtures/fake-agent-claude.ts');
+const FAKE_CODEX = path.resolve(import.meta.dirname, 'fixtures/fake-codex.ts');
+const tmp = (p: string) => fs.mkdtempSync(path.join(os.tmpdir(), p));
+
+const APPROVE = { verdict: 'approve', findings: [], flag_for_owner: false, flag_reason: null };
+const CHANGES = (s: string) => ({ verdict: 'request_changes', findings: [{ file: 'app.txt', line: 1, severity: 'major', summary: s }], flag_for_owner: false, flag_reason: null });
+
+let openrouterReply: () => { toolCalls?: { name: string; arguments: unknown }[]; text?: string } = () => ({ toolCalls: [{ name: 'review_submit', arguments: APPROVE }] });
+const openrouter = new FakeProvider(() => openrouterReply(), 'openrouter');
+const dataDir = tmp('al-workers-');
+const app = await createApp({
+  config: { dataDir, port: 0 }, token: 'tok', staticDir: dataDir,
+  providers: [new FakeProvider(() => ({ text: 'gpt' }), 'chatgpt'), new FakeProvider(() => ({ text: 'claude' }), 'claude-cli'), openrouter],
+  orchestrator: { claudeBin: process.execPath, claudeBinArgs: [FAKE_CLAUDE], codexBin: process.execPath, codexBinArgs: [FAKE_CODEX], initTimeoutMs: 10_000 },
+});
+after(async () => { await app.close(); });
+
+const api = async (p: string, init: { method?: string; body?: unknown } = {}) => {
+  const res = await fetch(`http://127.0.0.1:${app.http.port}/api${p}`, {
+    method: init.method ?? 'GET', headers: { 'x-al-token': 'tok', 'content-type': 'application/json' },
+    body: init.body === undefined ? undefined : JSON.stringify(init.body),
+  });
+  return { status: res.status, body: await res.json() as any };
+};
+async function until<T>(fn: () => T | undefined | false, what: string, ms = 20_000): Promise<T> {
+  const end = Date.now() + ms;
+  for (;;) {
+    const v = fn();
+    if (v) return v;
+    if (Date.now() > end) {
+      if (process.env.DEBUG_O3) console.error(JSON.stringify({ tickets: app.db.prepare('SELECT id, state, resume_action FROM tickets').all(),
+        reviews: app.db.prepare('SELECT ticket_id, reviewer, status, error, output FROM ticket_reviews').all(), checks: app.db.prepare('SELECT ticket_id, status, output FROM ticket_checks').all(),
+        outputs: app.db.prepare('SELECT ticket_id, attempt, output FROM ticket_outputs').all() }, null, 1));
+      throw new Error(`timed out waiting for ${what}`);
+    }
+    await new Promise(r => setTimeout(r, 25));
+  }
+}
+const readLog = (f: string): any[] => fs.existsSync(f) ? fs.readFileSync(f, 'utf8').trim().split('\n').filter(Boolean).map(l => JSON.parse(l)) : [];
+
+/** A project in Work mode with a small repository, a Ready leaf item, its ticket, the given settings and a fresh fake script. */
+async function setup(name: string, settings: Record<string, unknown>, script: Record<string, unknown[]>) {
+  const scriptFile = path.join(tmp('al-script-'), 'script.json');
+  fs.writeFileSync(scriptFile, JSON.stringify(script));
+  process.env.FAKE_SCRIPT = scriptFile;
+  const logFile = path.join(path.dirname(scriptFile), 'log.jsonl');
+  process.env.FAKE_LOG = logFile;
+  const project = app.store.createProject({ name });
+  app.store.setWorkMode(project.id, true);
+  const src = tmp('al-src-');
+  const g = (...a: string[]) => execFileSync('git', a, { cwd: src, stdio: 'pipe' });
+  g('init', '-q', '-b', 'main'); g('config', 'user.email', 't@t'); g('config', 'user.name', 't');
+  fs.writeFileSync(path.join(src, 'README.md'), 'hi\n'); g('add', '.'); g('commit', '-qm', 'init');
+  const { repo, done } = app.repos.connect(project.id, { localPath: src });
+  await done;
+  await app.cto.updateSettings(project.id, { repoId: repo.id });
+  const rm = app.roadmap;
+  const phase = rm.add(project.id, { kind: 'owner' }, { level: 'phase', title: 'Core' });
+  const item = rm.add(project.id, { kind: 'owner' }, { parentId: phase.id, level: 'feature', title: `${name} feature`, acceptance: ['It works'] });
+  rm.setStatus(item.id, { kind: 'owner' }, 'ready');
+  const ticket = app.tickets.create(project.id, item.id);
+  if (Object.keys(settings).length) {
+    const r = await api(`/projects/${project.id}/orchestrator/settings`, { method: 'PATCH', body: settings });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+  }
+  const tool = async (name: string, args: Record<string, unknown>) => {
+    const r = await app.cto['execute'](project.id, { id: 'x', name, arguments: args });
+    return r.output;
+  };
+  const spawn = (args: Record<string, unknown> = {}) => tool('worker_spawn', { ticket_id: ticket.id, harness: 'claude_code', model: 'claude-sonnet-5-5', instructions: 'Build it', ...args });
+  const t = () => app.tickets.get(ticket.id)!;
+  const work = () => app.controller.view(ticket.id);
+  const ctoKinds = () => app.ctoMemory.events(project.id, { limit: 500 }).map(e => e.kind);
+  return { project, repo, item, ticket, spawn, tool, t, work, log: () => readLog(logFile), ctoKinds, scriptFile };
+}
+
+test('happy path: failing check → findings → output 2 passes checks; every reviewer approves; owner approves the merge', async () => {
+  const s = await setup('Happy', {
+    reviewers: [{ kind: 'claude', model: 'claude-opus-5-5' }, { kind: 'gpt', model: 'gpt-5.5', effort: 'high' }],
+    checkCommands: ['grep -q v2 app.txt'],
+  }, {
+    worker: [{ write: { 'app.txt': 'v1\n' }, report: { summary: 'first cut', tests_run: [{ command: 'grep', result: 'not run' }], known_gaps: ['v2'] } }, { write: { 'app.txt': 'v2\n' } }],
+    reviewer: [{ verdict: APPROVE }],
+    codex: [{ message: APPROVE }],
+  });
+  assert.match(await s.spawn(), /^Started worker ag_\w+ \(attempt 1\)/);
+  await until(() => s.t().state.phase === 'awaiting_merge' && s.work().merges.length, 'awaiting merge');
+  await app.controller.idle();
+
+  const t = s.t();
+  assert.equal(t.state.attempt, 1); assert.equal(t.state.output, 2);
+  const w = s.work();
+  assert.equal(w.outputs.length, 2);
+  assert.equal(w.outputs[0].report!.summary, 'first cut', 'the worker\'s typed report is kept with its output');
+  assert.deepEqual(w.checks.map(c => c.status), ['failed', 'passed']);
+  assert.equal(w.checks[0].results[0].exitCode, 1);
+  assert.deepEqual(w.reviews.map(r => [r.reviewer, r.output, r.status]).sort(), [['claude', 2, 'approved'], ['gpt', 2, 'approved']]);
+  assert.equal(app.roadmap.item(s.item.id)!.status, 'in_review');
+  assert.deepEqual(w.merges[0].reasons, ['Merge policy: the owner approves every merge.']);
+  assert.equal(w.merges[0].status, 'awaiting_owner');
+  const inbox = (await api(`/projects/${s.project.id}/review`)).body;
+  assert.equal(inbox.merges.length, 1);
+  assert.equal(inbox.merges[0].commitSha, w.outputs[1].commitSha);
+
+  // The worker: OS sandbox, the exact check command, its report tool; its second turn carries the check failure.
+  const log = s.log();
+  const worker = log.find(l => l.argv && l.role === 'worker');
+  const a: string[] = worker.argv;
+  assert.equal(JSON.parse(a[a.indexOf('--settings') + 1]).sandbox.enabled, true);
+  assert.ok(a[a.indexOf('--allowedTools') + 1].split(',').includes('Bash(grep -q v2 app.txt)'));
+  assert.ok(a[a.indexOf('--allowedTools') + 1].split(',').includes('mcp__app__worker_report'));
+  const turn2 = log.filter(l => l.role === 'worker' && l.turn === 2)[0];
+  assert.match(turn2.text, /Revise your work for output 2/);
+  assert.match(turn2.text, /grep -q v2 app\.txt exited with 1/);
+  // Claude reviewer: read-only, confined, verdict tool only, in a throwaway checkout of the exact commit.
+  const rev = log.find(l => l.argv && l.role === 'reviewer');
+  const ra: string[] = rev.argv;
+  assert.equal(ra[ra.indexOf('--tools') + 1], 'Read,Grep,Glob');
+  assert.ok(ra.includes('--restricted'));
+  assert.ok(ra[ra.indexOf('--allowedTools') + 1].split(',').includes('mcp__app__review_submit'));
+  assert.match(rev.cwd, /review-rv_/);
+  assert.equal(fs.existsSync(rev.cwd), false, 'the review checkout is removed afterwards');
+  // GPT reviewer: Codex read-only sandbox, verdict via the turn's output schema.
+  const codexStart = log.find(l => l.method === 'turn/start');
+  assert.equal(codexStart.params.outputSchema.required.includes('verdict'), true);
+  assert.equal(log.find(l => l.method === 'thread/start').params.sandbox, 'read-only');
+  // The app made one commit per output on the attempt branch.
+  const att = app.tickets.attempts(s.ticket.id)[0];
+  const subjects = execFileSync('git', ['log', '--format=%an|%s', `${att.baseSha}..${att.branch}`], { cwd: s.repo.clonePath }).toString().trim().split('\n');
+  assert.deepEqual(subjects, [`Assembly Line|Assembly Line: ticket ${s.ticket.id}, attempt 1, output 2`, `Assembly Line|Assembly Line: ticket ${s.ticket.id}, attempt 1, output 1`]);
+  // The CTO hears each step.
+  await until(() => ['ci_completed', 'review_verdict', 'merge_readiness'].every(k => s.ctoKinds().includes(k as any)), 'CTO events');
+  await app.supervisor.stopAll();
+});
+
+test('requires-changes loops stop at output 3; attempt 2 is a fresh worker on a clean worktree; then the owner gets the escalation', async () => {
+  const changes = Array.from({ length: 6 }, (_, i) => ({ message: CHANGES(`still wrong ${i + 1}`) }));
+  const s = await setup('Escalate', { reviewers: [{ kind: 'gpt', model: 'gpt-5.5' }] }, { worker: [{ write: { 'a1.txt': 'attempt 1' } }], codex: changes });
+  await s.spawn();
+  await until(() => s.t().state.phase === 'cto_revision', 'attempt 1 failed');
+  await app.controller.idle();
+  const [a1] = app.tickets.attempts(s.ticket.id);
+  assert.equal(a1.outcome, 'failed');
+  assert.equal(a1.failureReason, 'Output 3 still required changes');
+  assert.deepEqual(a1.findings, ['gpt (gpt-5.5): [major] app.txt:1 — still wrong 3']);
+  assert.equal(s.work().outputs.length, 3);
+  assert.ok(s.ctoKinds().includes('attempt_failed'));
+  await until(() => !fs.existsSync(a1.worktreePath!), 'attempt 1 worktree removed');
+  assert.ok(execFileSync('git', ['branch', '--list', a1.branch!], { cwd: s.repo.clonePath }).toString().includes(a1.branch!), 'failed branch kept');
+  // Output 2's message carried output 1's findings.
+  assert.match(s.log().find(l => l.role === 'worker' && l.turn === 2).text, /still wrong 1/);
+
+  // The CTO revises and starts attempt 2 on another model.
+  assert.match(await s.spawn({ model: 'claude-opus-5-5', effort: 'high' }), /\(attempt 2\)/);
+  const a2 = await until(() => { const x = app.tickets.attempts(s.ticket.id)[1]; return x?.workerNodeId ? x : undefined; }, 'attempt 2');
+  assert.notEqual(a2.workerNodeId, a1.workerNodeId);
+  assert.notEqual(a2.worktreePath, a1.worktreePath);
+  assert.equal(a2.baseSha, a1.baseSha);
+  assert.equal(fs.existsSync(path.join(a2.worktreePath!, 'a1.txt')), false, 'clean worktree');
+  assert.equal(a2.model, 'claude-opus-5-5');
+
+  await until(() => s.t().state.phase === 'escalated', 'escalated to the owner');
+  await app.controller.idle();
+  const t = s.t();
+  assert.equal(t.escalation!.attempts.length, 2);
+  assert.deepEqual(t.escalation!.attempts.map(x => x.outcome), ['failed', 'failed']);
+  const q = (await api(`/projects/${s.project.id}/review`)).body.questions.find((x: any) => x.blocksTickets.includes(s.ticket.id));
+  assert.ok(q, 'escalation in the Needs you inbox');
+  assert.deepEqual(q.options, ['Clarify the requirement', 'Relax an acceptance criterion', 'Change the approach', 'Drop the item']);
+  assert.match(q.text, /Attempt 1 \(claude_code claude-sonnet-5-5\): failed/);
+  assert.match(q.text, /Attempt 2 \(claude_code claude-opus-5-5, high\): failed/);
+  assert.ok(s.ctoKinds().includes('ticket_escalated'));
+  assert.equal(s.work().outputs.length, 6);
+  await app.supervisor.stopAll();
+});
+
+test('a reviewer that ends without a verdict fails the review (paused, not counted); invalid verdicts are refused; resume → eligible → ready to merge', async () => {
+  const s = await setup('NoVerdict', { reviewers: [{ kind: 'claude', model: 'claude-opus-5-5' }], mergePolicy: 'cto_merges_eligible', checkCommands: ['test -f ok.txt'] }, {
+    worker: [{ write: { 'ok.txt': '1' } }],
+    reviewer: [{}, { invalid: { verdict: 'request_changes', findings: [], flag_for_owner: false, flag_reason: null }, verdict: APPROVE }],
+  });
+  await s.spawn();
+  await until(() => s.t().state.paused?.reason === 'review_failed', 'paused for the failed review');
+  await app.controller.idle();
+  const failed = s.work().reviews[0];
+  assert.equal(failed.status, 'failed');
+  assert.match(failed.error!, /^no_verdict/);
+  assert.equal(s.t().state.output, 1, 'the output is not counted');
+  assert.equal(app.tickets.attempts(s.ticket.id)[0].outcome, null);
+  assert.ok(s.ctoKinds().includes('review_failed'));
+
+  const r = await api(`/tickets/${s.ticket.id}/resume`, { method: 'POST' });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  await until(() => s.t().state.phase === 'awaiting_merge' && s.work().merges.length, 'approved after resume');
+  await app.controller.idle();
+  const refused = s.log().find(l => l.tool === 'review_submit' && l.isError);
+  assert.match(refused.output, /request_changes needs at least one finding/);
+  const m = s.work().merges[0];
+  assert.equal(m.eligible, true); assert.equal(m.status, 'ready_to_merge'); assert.deepEqual(m.reasons, []);
+  assert.equal((await api(`/projects/${s.project.id}/review`)).body.merges.length, 0, 'eligible changes do not wait for the owner');
+  assert.equal(s.t().state.output, 1);
+  await app.supervisor.stopAll();
+});
+
+test('different model: a reviewer on the worker\'s model is refused at spawn and skipped at review; no reviewers or no sandbox → refused', async () => {
+  const none = await setup('NoReviewers', {}, {});
+  assert.match(await none.spawn(), /^refused: not_configured/);
+
+  const s = await setup('SameModel', { reviewers: [{ kind: 'claude', model: 'claude-opus-5-5' }] }, { worker: [{}] });
+  assert.match(await s.spawn({ model: 'claude-opus-5-5' }), /^refused: reviewer_conflict/);
+  process.env.FAKE_SANDBOX = 'off';
+  try {
+    assert.match(await s.spawn({ model: 'claude-sonnet-5-5' }), /^refused: sandbox_unavailable — .*not running/);
+  } finally { delete process.env.FAKE_SANDBOX; }
+  assert.equal(execFileSync('git', ['branch', '--list', 'al/*'], { cwd: s.repo.clonePath }).toString().trim(), '', 'the refused attempt left no branch');
+  assert.equal(s.t().state.phase, 'open');
+  // No model given: the CLI's default turns out to be the reviewer's model → skipped, and the ticket waits (not a failure).
+  assert.match(await s.spawn({ model: undefined }), /^Started worker/);
+  await until(() => s.t().state.paused?.reason === 'review_failed', 'no eligible reviewer');
+  const [rv] = s.work().reviews;
+  assert.equal(rv.status, 'skipped');
+  assert.match(rv.error!, /Same model as the author \(claude-opus-5-5\)/);
+  await app.supervisor.stopAll();
+});
+
+test('pauses never count: a usage limit mid-turn and an owner stop both resume the same output', async () => {
+  const s = await setup('Pauses', { reviewers: [{ kind: 'gpt', model: 'gpt-5.5' }] }, { worker: [{ api429: true }, { write: { 'x.txt': '1' } }] });
+  await s.spawn();
+  await until(() => s.t().state.paused?.reason === 'usage_limit', 'usage pause');
+  assert.equal(s.t().state.output, 1);
+  assert.equal(s.work().outputs.length, 0);
+  // The provider reports usage again (and nothing blocks starts): the worker continues the same output.
+  app.bus.emit({ type: 'usage.updated', provider: 'claude' } as any);
+  await until(() => s.t().state.phase === 'awaiting_merge', 'approved after the pause');
+  assert.equal(s.t().state.output, 1, 'the pause did not use up an output');
+  assert.match(s.log().filter(l => l.role === 'worker' && l.turn === 2)[0].text, /usage limit that stopped you has reset/);
+
+  const s2 = await setup('OwnerStop', { reviewers: [{ kind: 'gpt', model: 'gpt-5.5' }] }, { worker: [{ sleep: 3000 }, { write: { 'y.txt': '1' } }] });
+  await s2.spawn();
+  const first = await until(() => app.tickets.attempts(s2.ticket.id)[0]?.workerNodeId ?? undefined, 'worker');
+  await until(() => s2.log().some(l => l.role === 'worker' && l.turn === 1), 'worker busy');
+  assert.match(await s2.tool('worker_stop', { run_id: first }), /^Stopped/);
+  await until(() => s2.t().state.paused?.reason === 'owner_stopped', 'owner-stop pause');
+  assert.match(await s2.tool('ticket_resume', { ticket_id: s2.ticket.id }), /only the owner resumes it/);
+  assert.equal((await api(`/tickets/${s2.ticket.id}/resume`, { method: 'POST' })).status, 200);
+  await until(() => s2.t().state.phase === 'awaiting_merge', 'approved after the owner resumed');
+  const second = app.tickets.attempts(s2.ticket.id)[0].workerNodeId;
+  assert.notEqual(second, first, 'a new worker process');
+  const restarted = s2.log().filter(l => l.argv && l.role === 'worker').at(-1);
+  assert.equal(restarted.argv[restarted.argv.indexOf('--resume') + 1], app.agents.node(first)!.sessionId, 'it continues the same session');
+  assert.equal(s2.t().state.output, 1);
+  assert.equal(app.tickets.attempts(s2.ticket.id)[0].outcome, 'approved');
+  await app.supervisor.stopAll();
+});
+
+test('merge readiness: protected paths and "needs owner" send an approved change to the owner, with reasons; OpenRouter reviews through its tool', async () => {
+  const s = await setup('Protected', {
+    reviewers: [{ kind: 'gpt', model: 'gpt-5.5' }, { kind: 'openrouter', model: 'anthropic/claude-sonnet-x' }],
+    mergePolicy: 'cto_merges_eligible', checkCommands: ['true'],
+  }, { worker: [{ write: { 'package.json': '{"name":"x"}' } }] });
+  assert.equal((await api(`/tickets/${s.ticket.id}/needs-owner`, { method: 'POST', body: { on: true } })).status, 200);
+  await s.spawn();
+  await until(() => s.t().state.phase === 'awaiting_merge' && s.work().merges.length, 'approved');
+  await app.controller.idle();
+  const m = s.work().merges[0];
+  assert.equal(m.status, 'awaiting_owner');
+  assert.deepEqual(m.reasons, ['Touches protected path package.json (rule "package.json").', 'The roadmap item is marked "needs owner".']);
+  const or = s.work().reviews.find(r => r.reviewer === 'openrouter')!;
+  assert.equal(or.status, 'approved');
+  const call = openrouter.calls.at(-1)!.req;
+  assert.deepEqual(call.tools!.map(t => t.name), ['review_submit']);
+  assert.equal(call.model, 'anthropic/claude-sonnet-x');
+  assert.match(call.input[0].text, /package\.json/, 'the diff is in the prompt');
+
+  // An OpenRouter reviewer that answers in prose only: the review fails; nothing is read from its text.
+  openrouterReply = () => ({ text: 'Looks good to me, approve!' });
+  try {
+    const s2 = await setup('ProseOnly', { reviewers: [{ kind: 'openrouter', model: 'openai/gpt-x' }] }, { worker: [{}] });
+    await s2.spawn();
+    await until(() => s2.t().state.paused?.reason === 'review_failed', 'failed review');
+    assert.match(s2.work().reviews[0].error!, /without calling review_submit/);
+  } finally { openrouterReply = () => ({ toolCalls: [{ name: 'review_submit', arguments: APPROVE }] }); }
+  await app.supervisor.stopAll();
+});
+
+test('settings: validated, audited; OpenRouter only with a key', async () => {
+  const p = app.store.createProject({ name: 'Settings' });
+  const patch = (body: unknown) => api(`/projects/${p.id}/orchestrator/settings`, { method: 'PATCH', body });
+  assert.deepEqual((await api(`/projects/${p.id}/orchestrator/settings`)).body.reviewers, []);
+  assert.equal((await api(`/projects/${p.id}/orchestrator/settings`)).body.mergePolicy, 'owner_approves_all');
+  assert.equal((await patch({ nope: 1 })).status, 400);
+  assert.equal((await patch({ reviewers: [{ kind: 'gpt' }] })).status, 400, 'explicit model required');
+  assert.equal((await patch({ reviewers: [{ kind: 'gpt', model: 'gpt-5.5' }, { kind: 'gpt', model: 'gpt-5.4' }] })).status, 400, 'one per kind');
+  assert.equal((await patch({ reviewers: [{ kind: 'claude', model: 'claude-fable-5-1' }] })).status, 400, 'credit models never review');
+  assert.equal((await patch({ reviewers: [{ kind: 'openrouter', model: 'gpt-5' }] })).status, 400, 'provider/model ids');
+  assert.equal((await patch({ checkCommands: ['npm test (all)'] })).status, 400);
+  assert.equal((await patch({ mergePolicy: 'yolo' })).status, 400);
+  assert.equal((await patch({ allowedDomains: ['not a domain'] })).status, 400);
+  assert.equal((await patch({ workerMaxTurns: 0 })).status, 400);
+  const ok = await patch({ reviewers: [{ kind: 'gpt', model: 'gpt-5.5', effort: 'high' }, { kind: 'claude', model: 'claude-sonnet-5-5' }], checkCommands: ['npm test'], workerMaxTurns: 40, allowedDomains: ['registry.npmjs.org'] });
+  assert.equal(ok.status, 200, JSON.stringify(ok.body));
+  const log = (await api(`/projects/${p.id}/orchestrator/settings/log`)).body.log;
+  assert.equal(log.length, 1);
+  assert.deepEqual(log[0].before.reviewers, []);
+  assert.equal(log[0].after.workerMaxTurns, 40);
+  // Without an OpenRouter key: refused (a provider that reports not ready).
+  const status = openrouter.status.bind(openrouter);
+  openrouter.status = async () => ({ provider: 'openrouter', ready: false });
+  try { assert.equal((await patch({ reviewers: [{ kind: 'openrouter', model: 'openai/gpt-x' }] })).status, 409); }
+  finally { openrouter.status = status; }
+});
+
+test('check commands run in the OS sandbox: no writes outside the worktree or to .git, no secrets or app data, no network', { skip: !sandboxAvailable().ok }, async () => {
+  const wt = tmp('al-sbx-wt-');
+  fs.writeFileSync(path.join(wt, '.git'), 'gitdir: /somewhere\n');
+  const secret = path.join(dataDir, 'secret.txt');
+  fs.writeFileSync(secret, 'shh');
+  const run = (c: string) => runSandboxed(c, { worktree: wt, dataDir });
+  assert.equal((await run('echo ok > inside.txt')).exitCode, 0);
+  assert.equal(fs.readFileSync(path.join(wt, 'inside.txt'), 'utf8'), 'ok\n');
+  const outside = path.join(path.dirname(wt), `escape-${path.basename(wt)}.txt`);
+  assert.notEqual((await run(`echo x > ${outside}`)).exitCode, 0);
+  assert.equal(fs.existsSync(outside), false);
+  assert.notEqual((await run('echo "gitdir: /tmp/evil" > .git')).exitCode, 0, 'the .git pointer is protected');
+  assert.equal(fs.readFileSync(path.join(wt, '.git'), 'utf8'), 'gitdir: /somewhere\n');
+  assert.notEqual((await run(`cat ${secret}`)).exitCode, 0, 'app data is unreadable');
+  assert.notEqual((await run(`/usr/bin/curl -s -m 3 http://127.0.0.1:${app.http.port}/`)).exitCode, 0, 'no network, localhost included');
+});
+
+test('verdict contract: strict validation, schema output parsed only as exact JSON', () => {
+  assert.deepEqual(validateVerdict(APPROVE), { verdict: 'approve', findings: [], flag_for_owner: false });
+  assert.throws(() => validateVerdict({ ...APPROVE, verdict: 'lgtm' }), /verdict must be/);
+  assert.throws(() => validateVerdict({ ...APPROVE, extra: 1 }), /Unknown field/);
+  assert.throws(() => validateVerdict({ ...APPROVE, flag_for_owner: true }), /flag_reason is required/);
+  assert.throws(() => verdictFromSchemaOutput('Approve. {"verdict":"approve"}'), /not the JSON/);
+  assert.equal(verdictFromSchemaOutput(JSON.stringify(CHANGES('x'))).findings[0].summary, 'x');
+});

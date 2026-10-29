@@ -22,7 +22,9 @@ export interface CtoState {
 }
 export type CtoEventKind =
   | 'owner_message' | 'discussion_mention' | 'worker_finished' | 'worker_failed' | 'worker_waiting'
-  | 'review_verdict' | 'ci_completed' | 'question_answered' | 'schedule';
+  | 'review_verdict' | 'ci_completed' | 'question_answered' | 'schedule'
+  // O3: the ticket procedure reports each step (all written by the app from recorded facts).
+  | 'review_failed' | 'attempt_failed' | 'ticket_escalated' | 'ticket_paused' | 'merge_readiness';
 export interface CtoEvent { seq: number; projectId: string; kind: CtoEventKind; payload: Record<string, any>; createdAt: string; turnId: string | null; deliveredAt: string | null }
 export interface CtoTurn { id: string; projectId: string; rootId: string; sessionId: string; fresh: boolean; startSeq: number; status: 'running' | 'done' | 'failed'; createdAt: string; endedAt: string | null }
 export interface CtoMessage { id: string; projectId: string; role: 'owner' | 'cto' | 'app'; text: string; turnId: string | null; createdAt: string }

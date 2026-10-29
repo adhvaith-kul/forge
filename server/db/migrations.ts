@@ -544,4 +544,77 @@ CREATE TABLE cto_discussion_mentions (
   created_at TEXT NOT NULL
 );
 `,
+  /* 8 — Orchestrator O3: owner settings, outputs, checks, reviews, merge readiness */ `
+CREATE TABLE orch_settings (
+  project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+  settings TEXT NOT NULL,                   -- JSON OrchSettings
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE orch_settings_log (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  before TEXT NOT NULL,
+  after TEXT NOT NULL,
+  at TEXT NOT NULL
+);
+ALTER TABLE tickets ADD COLUMN needs_owner INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE tickets ADD COLUMN resume_action TEXT;      -- JSON: what to redo when a pause ends
+ALTER TABLE ticket_attempts ADD COLUMN git_dir TEXT;     -- the worktree's own git dir (never read from the worktree's .git file)
+ALTER TABLE ticket_attempts ADD COLUMN harness TEXT;
+ALTER TABLE ticket_attempts ADD COLUMN model TEXT;
+ALTER TABLE ticket_attempts ADD COLUMN effort TEXT;
+ALTER TABLE ticket_attempts ADD COLUMN prompt TEXT;      -- the worker's first message (to restart it after a stop or an app restart)
+CREATE TABLE ticket_outputs (
+  id TEXT PRIMARY KEY,
+  ticket_id TEXT NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
+  attempt INTEGER NOT NULL,
+  output INTEGER NOT NULL,
+  commit_sha TEXT NOT NULL,
+  worker_node_id TEXT,
+  report TEXT,                              -- JSON from the worker's typed report, or NULL
+  created_at TEXT NOT NULL,
+  UNIQUE (ticket_id, attempt, output)
+);
+CREATE TABLE ticket_checks (
+  id TEXT PRIMARY KEY,
+  ticket_id TEXT NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
+  attempt INTEGER NOT NULL,
+  output INTEGER NOT NULL,
+  commit_sha TEXT NOT NULL,
+  status TEXT NOT NULL,                     -- running | passed | failed | not_configured
+  results TEXT NOT NULL DEFAULT '[]',       -- JSON [{command, exitCode, timedOut, tail}]
+  created_at TEXT NOT NULL,
+  ended_at TEXT
+);
+CREATE TABLE ticket_reviews (
+  id TEXT PRIMARY KEY,
+  ticket_id TEXT NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
+  attempt INTEGER NOT NULL,
+  output INTEGER NOT NULL,
+  commit_sha TEXT NOT NULL,
+  round TEXT,                               -- the procedure round id; NULL for the CTO's extra (advisory) reviews
+  reviewer TEXT NOT NULL,                   -- gpt | claude | openrouter
+  model TEXT NOT NULL,
+  effort TEXT,
+  node_id TEXT,
+  status TEXT NOT NULL,                     -- running | approved | changes | failed | skipped | cancelled
+  verdict TEXT,                             -- JSON verdict from review_submit / the output schema
+  error TEXT,
+  created_at TEXT NOT NULL,
+  ended_at TEXT
+);
+CREATE INDEX ticket_reviews_ticket ON ticket_reviews(ticket_id, attempt, output);
+CREATE TABLE ticket_merges (
+  id TEXT PRIMARY KEY,
+  ticket_id TEXT NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
+  project_id TEXT NOT NULL,
+  attempt INTEGER NOT NULL,
+  output INTEGER NOT NULL,
+  commit_sha TEXT NOT NULL,
+  eligible INTEGER NOT NULL,
+  reasons TEXT NOT NULL,                    -- JSON string[] (empty when eligible)
+  status TEXT NOT NULL,                     -- ready_to_merge | awaiting_owner
+  created_at TEXT NOT NULL
+);
+`,
 ];

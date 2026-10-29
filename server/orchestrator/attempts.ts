@@ -21,11 +21,17 @@ export type Phase =
   | 'escalated'       // waiting for the owner's decision
   | 'cancelled';
 
+/**
+ * Why a ticket is paused. None of these counts as a failure. `review_failed`: a reviewer could not deliver a verdict
+ * (process error, no verdict submitted, no eligible reviewer); the worker's output is not judged until it is resumed.
+ */
+export type PauseReason = 'usage_limit' | 'owner_stopped' | 'waiting_for_owner' | 'review_failed';
+
 export interface TicketState {
   phase: Phase;
   attempt: number;          // 0 before the first start
   output: number;           // 0 before the first output
-  paused: null | { reason: 'usage_limit' | 'owner_stopped' | 'waiting_for_owner'; resumePhase: Phase };
+  paused: null | { reason: PauseReason; resumePhase: Phase };
   reachedReview: boolean;   // the ticket has gone to review at least once (roadmap → In review)
 }
 
@@ -39,7 +45,7 @@ export type TicketEvent =
   | { type: 'worker_failed'; reason: string }
   | { type: 'cto_revised' }
   | { type: 'escalate'; reason: string }          // the CTO may escalate at any time
-  | { type: 'pause'; reason: 'usage_limit' | 'owner_stopped' | 'waiting_for_owner' }
+  | { type: 'pause'; reason: PauseReason }
   | { type: 'resume' }
   | { type: 'merged'; mergeCommit: string; checksPassed: boolean }
   | { type: 'cancel' };

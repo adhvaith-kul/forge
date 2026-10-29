@@ -57,7 +57,7 @@ async function until(id: string, ok: (n: AgentNode) => boolean, ms = 8000): Prom
 }
 const req = (o: Partial<SpawnRequest> = {}): SpawnRequest => ({
   projectId: project.id, kind: 'worker', harness: 'claude_code', name: 'Worker 1', model: 'opus', effort: 'high', taskLabel: 'Build X',
-  cwd, prompt: 'go', profile: 'worktree_write', ...o,
+  cwd, prompt: 'go', profile: 'worktree_write', sandbox: { allowedDomains: ['registry.npmjs.org'], denyRead: ['~/.ssh'], allowRead: [cwd] }, ...o,
 });
 const readLog = (f: string) => fs.readFileSync(f, 'utf8').trim().split('\n').map(l => JSON.parse(l));
 
@@ -118,6 +118,47 @@ test('Claude Code worker: locked-down flags and env, org-chart nodes from task/h
   await assert.rejects(app.supervisor.spawn(req()), (e: SpawnRefused) => e.code === 'work_mode_off');
   assert.equal((await api(`/projects/${project.id}/work-mode`, { method: 'POST', body: { on: true } })).body.workMode, true);
   off();
+});
+
+test('Claude Code workers run only inside the OS sandbox: sandbox settings, file tools confined, .git protected; fail closed', async () => {
+  const log = path.join(tmp('al-log-'), 'claude.jsonl');
+  const root = await withEnv({ FAKE_LOG: log }, () => app.supervisor.spawn(req({ bashAllow: ['Bash(npm test)'] })));
+  await until(root.id, n => n.state === 'idle');
+  const [inv] = readLog(log).filter((l: any) => !l.argv.includes('--help') && !l.argv.includes('--version'));
+  const a: string[] = inv.argv;
+  assert.ok(a.includes('--restricted'), 'file tools confined to the worktree');
+  assert.deepEqual(JSON.parse(a[a.indexOf('--settings') + 1]), {
+    switchModelsOnFlag: false,
+    sandbox: {
+      enabled: true, failIfUnavailable: true, allowUnsandboxedCommands: false, autoAllowBashIfSandboxed: false,
+      network: { allowedDomains: ['registry.npmjs.org'], strictAllowlist: true, allowLocalBinding: false, allowAllUnixSockets: false },
+      filesystem: { denyRead: ['~/.ssh'], allowRead: [cwd] },
+    },
+  });
+  const denied = a[a.indexOf('--disallowedTools') + 1].split(',');
+  for (const d of ['Edit(./.git)', 'Edit(./.git/**)', 'Write(./.git)', 'Write(./.git/**)']) assert.ok(denied.includes(d), d);
+  assert.ok(a[a.indexOf('--allowedTools') + 1].split(',').includes('Bash(npm test)'));
+  assert.equal(app.agents.events(root.id).find(e => e.type === 'al' && e.subtype === 'sandbox')!.payload.ok, true);
+  await app.supervisor.stop(root.id);
+
+  // Read-only agents get no sandbox settings, but their file tools are confined too.
+  const ro = await withEnv({ FAKE_LOG: log }, () => app.supervisor.spawn(req({ kind: 'reviewer', profile: 'read_only', sandbox: undefined, name: 'Reviewer' })));
+  await until(ro.id, n => n.state === 'idle');
+  const roArgs: string[] = readLog(log).filter((l: any) => l.argv.includes('Reviewer')).at(-1).argv;
+  assert.ok(roArgs.includes('--restricted'));
+  assert.deepEqual(JSON.parse(roArgs[roArgs.indexOf('--settings') + 1]), { switchModelsOnFlag: false });
+  await app.supervisor.stop(ro.id);
+
+  // Fail closed: no sandbox configured → refused before any process starts.
+  await assert.rejects(app.supervisor.spawn(req({ sandbox: undefined })), (e: SpawnRefused) => e.code === 'sandbox_unavailable');
+  // Claude Code reports its sandbox is not running → the worker is stopped before its first message.
+  const log2 = path.join(tmp('al-log-'), 'claude.jsonl');
+  await assert.rejects(withEnv({ FAKE_SANDBOX: 'off', FAKE_LOG: log2 }, () => app.supervisor.spawn(req({ name: 'NoSandbox' }))),
+    (e: SpawnRefused) => e.code === 'sandbox_unavailable' && /not running: sandbox dependencies missing/.test(e.message));
+  const n = app.agents.nodes(project.id).find(x => x.name === 'NoSandbox')!;
+  const failedNode = await until(n.id, x => x.state === 'failed');
+  assert.match(failedNode.error!, /Refusing to run/);
+  assert.equal(app.agents.events(n.id).some(e => e.type === 'assistant' || e.type === 'result'), false, 'no turn ran');
 });
 
 test('Claude Code refusals: API-key billing, credit models, overage, missing flags, usage gate, crash', async () => {

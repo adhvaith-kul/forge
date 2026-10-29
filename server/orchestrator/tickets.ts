@@ -10,21 +10,32 @@ export interface Ticket {
   /** Written by the CTO (ticket_create / ticket_update); given to every worker on the ticket. */
   instructions: string;
   escalation: EscalationPackage | null; createdAt: string; updatedAt: string;
+  /** The owner (or the CTO) marked this ticket "needs owner": it is never merge-eligible (§6.5). */
+  needsOwner: boolean;
+  /** What the controller redoes when the current pause ends (set together with the pause). */
+  resumeAction: ResumeAction | null;
 }
+export type ResumeAction =
+  | { type: 'run_checks' }
+  | { type: 'request_reviews' }
+  | { type: 'resume_worker'; message: string };
 export interface Attempt {
   id: string; ticketId: string; number: number; workerNodeId: string | null; worktreePath: string | null; branch: string | null;
   baseSha: string | null; outcome: 'approved' | 'failed' | null; failureReason: string | null; findings: string[];
   createdAt: string; endedAt: string | null;
+  gitDir: string | null; harness: 'claude_code' | 'codex' | null; model: string | null; effort: string | null; prompt: string | null;
 }
 export interface EscalationPackage { reason: string; at: string; attempts: { number: number; outcome: string | null; failureReason: string | null; findings: string[]; branch: string | null }[] }
 export interface LogEntry { seq: number; event: TicketEvent; before: TicketState; after: TicketState; at: string }
 
 type Row = Record<string, any>;
 const mapTicket = (r: Row): Ticket => ({ id: r.id, projectId: r.project_id, roadmapItemId: r.roadmap_item_id, title: r.title, instructions: r.instructions ?? '',
-  state: json(r.state, initialTicketState()), escalation: json(r.escalation, null), createdAt: r.created_at, updatedAt: r.updated_at });
+  state: json(r.state, initialTicketState()), escalation: json(r.escalation, null), createdAt: r.created_at, updatedAt: r.updated_at,
+  needsOwner: r.needs_owner === 1, resumeAction: json(r.resume_action, null) });
 const mapAttempt = (r: Row): Attempt => ({ id: r.id, ticketId: r.ticket_id, number: r.number, workerNodeId: r.worker_node_id,
   worktreePath: r.worktree_path, branch: r.branch, baseSha: r.base_sha, outcome: r.outcome, failureReason: r.failure_reason,
-  findings: json(r.findings, []), createdAt: r.created_at, endedAt: r.ended_at });
+  findings: json(r.findings, []), createdAt: r.created_at, endedAt: r.ended_at,
+  gitDir: r.git_dir ?? null, harness: r.harness ?? null, model: r.model ?? null, effort: r.effort ?? null, prompt: r.prompt ?? null });
 
 export class TicketError extends Error {
   readonly status: number;
@@ -35,6 +46,11 @@ export class Tickets {
   readonly db: Db;
   readonly roadmap: Roadmap;
   onChange: (t: Ticket) => void = () => {};
+  /**
+   * Every applied event's side effects, after its transaction commits, whoever applied it (CTO tools, the controller,
+   * the owner). The controller performs them; create_worktree/spawn_worker are done by the CTO's worker_spawn itself.
+   */
+  readonly effectListeners: ((t: Ticket, effects: Effect[], event: TicketEvent) => void)[] = [];
   constructor(db: Db, roadmap: Roadmap) { this.db = db; this.roadmap = roadmap; }
 
   get(id: string): Ticket | undefined { const r = this.db.prepare('SELECT * FROM tickets WHERE id=?').get(id); return r ? mapTicket(r) : undefined; }
@@ -93,9 +109,11 @@ export class Tickets {
       this.db.prepare('UPDATE tickets SET state=?, escalation=?, updated_at=? WHERE id=?').run(JSON.stringify(r.state), escalation ? JSON.stringify(escalation) : null, now, t.id);
       this.db.prepare('INSERT INTO ticket_log (ticket_id, event, before, after, at) VALUES (?,?,?,?,?)')
         .run(t.id, JSON.stringify(event), JSON.stringify(t.state), JSON.stringify(r.state), now);
+      if (event.type === 'resume' || ['merged', 'cancelled', 'escalated'].includes(r.state.phase)) this.db.prepare('UPDATE tickets SET resume_action=NULL WHERE id=?').run(t.id);
       return { ticket: this.get(t.id)!, effects: r.effects.filter(fx => fx.type !== 'roadmap') };
     });
     this.onChange(out.ticket);
+    for (const l of this.effectListeners) l(out.ticket, out.effects, event);
     return out;
   }
 
@@ -111,11 +129,32 @@ export class Tickets {
     return out;
   }
 
-  /** Records what the controller created for an attempt (worktree, branch, base commit, worker node). */
-  recordAttempt(ticketId: string, number: number, patch: { workerNodeId?: string; worktreePath?: string; branch?: string; baseSha?: string }) {
+  /** Records what the controller created for an attempt (worktree, branch, base commit, worker node, how it was started). */
+  recordAttempt(ticketId: string, number: number, patch: {
+    workerNodeId?: string; worktreePath?: string; branch?: string; baseSha?: string; gitDir?: string;
+    harness?: 'claude_code' | 'codex'; model?: string | null; effort?: string | null; prompt?: string;
+  }) {
     const a = this.attempts(ticketId).find(x => x.number === number);
     if (!a) throw new TicketError(`Attempt ${number} does not exist.`, 404);
-    this.db.prepare('UPDATE ticket_attempts SET worker_node_id=?, worktree_path=?, branch=?, base_sha=? WHERE id=?').run(
-      patch.workerNodeId ?? a.workerNodeId, patch.worktreePath ?? a.worktreePath, patch.branch ?? a.branch, patch.baseSha ?? a.baseSha, a.id);
+    this.db.prepare('UPDATE ticket_attempts SET worker_node_id=?, worktree_path=?, branch=?, base_sha=?, git_dir=?, harness=?, model=?, effort=?, prompt=? WHERE id=?').run(
+      patch.workerNodeId ?? a.workerNodeId, patch.worktreePath ?? a.worktreePath, patch.branch ?? a.branch, patch.baseSha ?? a.baseSha,
+      patch.gitDir ?? a.gitDir, patch.harness ?? a.harness, patch.model !== undefined ? patch.model : a.model, patch.effort !== undefined ? patch.effort : a.effort,
+      patch.prompt ?? a.prompt, a.id);
+  }
+
+  attempt(ticketId: string, number: number): Attempt | undefined { return this.attempts(ticketId).find(a => a.number === number); }
+
+  /** Sets what to redo when the ticket's pause ends (only while paused). */
+  setResumeAction(ticketId: string, action: ResumeAction) {
+    this.db.prepare('UPDATE tickets SET resume_action=? WHERE id=?').run(JSON.stringify(action), ticketId);
+  }
+
+  setNeedsOwner(ticketId: string, on: boolean): Ticket {
+    const t = this.get(ticketId);
+    if (!t) throw new TicketError('Ticket not found.', 404);
+    this.db.prepare('UPDATE tickets SET needs_owner=?, updated_at=? WHERE id=?').run(on ? 1 : 0, nowIso(), t.id);
+    const out = this.get(t.id)!;
+    this.onChange(out);
+    return out;
   }
 }
