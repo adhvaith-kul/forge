@@ -22,6 +22,8 @@ export interface Discussion {
   settleCeiling: number; approveEach: boolean; epoch: number; lastAddressedId: string | null;
   overrides: Record<string, { model?: string; effort?: Effort | null }>;
   synthesisMessageId: string | null; createdAt: string; endedAt: string | null;
+  /** Why the most recent wrap-up did not produce a synthesis (null when none failed since the last request). */
+  wrapError: string | null;
 }
 export interface MessageMeta {
   settled?: boolean;
@@ -90,6 +92,7 @@ const mapDiscussion = (r: Row): Discussion => ({
   id: r.id, groupId: r.group_id, topic: r.topic, status: r.status, mode: r.mode, autoLimit: r.auto_limit,
   settleCeiling: r.settle_ceiling, approveEach: !!r.approve_each, epoch: r.epoch, lastAddressedId: r.last_addressed_id,
   overrides: json(r.overrides, {}), synthesisMessageId: r.synthesis_message_id, createdAt: r.created_at, endedAt: r.ended_at,
+  wrapError: r.wrap_error ?? null,
 });
 const mapMessage = (r: Row): Message => ({
   id: r.id, discussionId: r.discussion_id, seq: r.seq, authorKind: r.author_kind, participantId: r.participant_id,
@@ -202,13 +205,13 @@ export class Store {
     return this.db.prepare('SELECT * FROM discussions WHERE group_id=? ORDER BY created_at DESC').all(groupId).map(mapDiscussion);
   }
   updateDiscussion(id: string, patch: Partial<Pick<Discussion, 'topic' | 'status' | 'mode' | 'autoLimit' | 'settleCeiling' | 'approveEach' |
-    'lastAddressedId' | 'overrides' | 'synthesisMessageId' | 'endedAt'>>) {
+    'lastAddressedId' | 'overrides' | 'synthesisMessageId' | 'endedAt' | 'wrapError'>>) {
     const cur = this.discussion(id); if (!cur) throw new Error('discussion not found');
     const n = merge(cur, patch);
     this.db.prepare(`UPDATE discussions SET topic=?, status=?, mode=?, auto_limit=?, settle_ceiling=?, approve_each=?,
-      last_addressed_id=?, overrides=?, synthesis_message_id=?, ended_at=? WHERE id=?`)
+      last_addressed_id=?, overrides=?, synthesis_message_id=?, ended_at=?, wrap_error=? WHERE id=?`)
       .run(n.topic, n.status, n.mode, n.autoLimit, n.settleCeiling, n.approveEach ? 1 : 0, n.lastAddressedId,
-        JSON.stringify(n.overrides), n.synthesisMessageId, n.endedAt, id);
+        JSON.stringify(n.overrides), n.synthesisMessageId, n.endedAt, n.wrapError, id);
     return this.discussion(id)!;
   }
   bumpEpoch(id: string): number {

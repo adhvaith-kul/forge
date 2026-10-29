@@ -9,7 +9,8 @@ export type AppEvent =
   | { type: 'discussion.updated'; discussionId: string; discussion: Discussion }
   | { type: 'provider.status'; discussionId?: undefined; provider: string; detail: unknown }
   | { type: 'artifact.updated'; discussionId?: string; projectId: string; artifactId: string }
-  | { type: 'kb.updated'; discussionId?: undefined; projectId: string };
+  | { type: 'kb.updated'; discussionId?: undefined; projectId: string }
+  | { type: 'sources.updated'; discussionId?: undefined; projectId: string };
 
 export interface StampedEvent { id: number; event: AppEvent }
 type Listener = (e: StampedEvent) => void;

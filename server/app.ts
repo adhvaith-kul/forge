@@ -148,7 +148,7 @@ export async function createApp(opts: AppOptions = {}) {
     extend: r => {
       registerKnowledgeRoutes(r, kdeps);
       registerReviewRoutes(r, { ...kdeps, engine });
-      registerSourceRoutes(r, { store, sources, repos, gh });
+      registerSourceRoutes(r, { store, sources, repos, gh, changed: projectId => bus.emit({ type: 'sources.updated', projectId }) });
       r.get('/skills', () => ({ skills: skills.map(({ body: _b, dir: _d, ...rest }) => rest) }));
       r.post('/skills/reload', () => { const res = reloadSkills(); return { count: res.skills.length, warnings: res.warnings }; });
     },

@@ -6,7 +6,7 @@ import { MAX_SOURCE_BYTES, Sources, type Source } from '../sources/sources.ts';
 import type { Repos, Repo } from '../repos/repos.ts';
 import type { GitHub } from '../repos/gh.ts';
 
-export interface SourcesDeps { store: Store; sources: Sources; repos: Repos; gh?: GitHub }
+export interface SourcesDeps { store: Store; sources: Sources; repos: Repos; gh?: GitHub; changed?: (projectId: string) => void }
 
 /** Repo as shown to the UI (never includes credentials; the clone path is informational). */
 export const repoView = (r: Repo) => ({ ...r, shortSha: r.syncedSha?.slice(0, 7) ?? null });
@@ -15,6 +15,7 @@ const DOWNLOAD_TYPES = new Set(['application/pdf', 'application/vnd.openxmlforma
 
 export function registerSourceRoutes(r: Router, deps: SourcesDeps) {
   const { store, sources, repos } = deps;
+  const changed = (projectId: string) => deps.changed?.(projectId);
   const must = <T>(v: T | undefined, what: string): T => { if (!v) throw new HttpError(404, `${what} not found`); return v; };
   const wrap = async <T>(fn: () => T | Promise<T>): Promise<T> => {
     try { return await fn(); } catch (e) { const s = (e as { status?: number }).status; throw s && !(e instanceof HttpError) ? new HttpError(s, (e as Error).message) : e; }
@@ -33,6 +34,7 @@ export function registerSourceRoutes(r: Router, deps: SourcesDeps) {
     try { title = decodeURIComponent(title); } catch { /* use as-is */ }
     const groupId = header(req.headers['x-group-id']) || null;
     const res = await sources.ingest({ data: body as Buffer, filename, projectId: params.id, groupId, title: title || undefined });
+    changed(params.id);
     return { source: sourceView(res.source), duplicate: res.duplicate };
   }), { maxBytes: MAX_SOURCE_BYTES, contentTypes: ['application/octet-stream'] });
 
@@ -62,7 +64,9 @@ export function registerSourceRoutes(r: Router, deps: SourcesDeps) {
     must(sources.get(params.id), 'source');
     if (body.title != null && (typeof body.title !== 'string' || body.title.length > 200)) throw new HttpError(400, 'title must be a string (≤200)');
     if (body.groupId !== undefined && body.groupId !== null && typeof body.groupId !== 'string') throw new HttpError(400, 'groupId must be a string or null');
-    return sourceView(sources.update(params.id, { title: body.title ?? undefined, groupId: body.groupId }));
+    const updated = sources.update(params.id, { title: body.title ?? undefined, groupId: body.groupId });
+    changed(updated.projectId);
+    return sourceView(updated);
   }));
   r.get('/sources/:id/original', ({ params, res }) => {
     const s = must(sources.get(params.id), 'source');
@@ -79,8 +83,9 @@ export function registerSourceRoutes(r: Router, deps: SourcesDeps) {
     fs.createReadStream(s.storedPath).pipe(res);
   });
   r.delete('/sources/:id', ({ params }) => {
-    must(sources.get(params.id), 'source');
+    const src = must(sources.get(params.id), 'source');
     sources.delete(params.id);
+    changed(src.projectId);
     return { ok: true };
   });
 
@@ -91,7 +96,8 @@ export function registerSourceRoutes(r: Router, deps: SourcesDeps) {
     const s = (v: unknown, n: string) => { if (v != null && typeof v !== 'string') throw new HttpError(400, `${n} must be a string`); return (v as string | undefined) || undefined; };
     const { repo, done } = repos.connect(params.id, { remoteUrl: s(body.remoteUrl, 'remoteUrl'), localPath: s(body.localPath, 'localPath'),
       name: s(body.name, 'name'), branch: s(body.branch, 'branch') });
-    done.then(() => deps.gh?.refresh().catch(() => {}));
+    changed(params.id);
+    done.then(() => deps.gh?.refresh().catch(() => {})).finally(() => changed(params.id));
     return settle(done, body.wait === true, repo);
   }));
   r.get('/projects/:id/repos', ({ params }) => {
@@ -100,13 +106,16 @@ export function registerSourceRoutes(r: Router, deps: SourcesDeps) {
   });
   r.get('/repos/:id', ({ params }) => repoView(must(repos.get(params.id), 'repository')));
   r.post('/repos/:id/sync', ({ params, body }) => wrap(async () => {
-    must(repos.get(params.id), 'repository');
+    const before = must(repos.get(params.id), 'repository');
     const p = repos.sync(params.id);
+    changed(before.projectId);
+    p.finally(() => changed(before.projectId)).catch(() => {});
     return settle(p, body?.wait === true, repos.get(params.id)!);
   }));
   r.delete('/repos/:id', ({ params }) => wrap(() => {
-    must(repos.get(params.id), 'repository');
+    const repo = must(repos.get(params.id), 'repository');
     repos.delete(params.id);
+    changed(repo.projectId);
     return { ok: true };
   }));
   r.get('/discussions/:id/repo', ({ params }) => {
