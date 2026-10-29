@@ -1,0 +1,12 @@
+Founders Office — third-party notices
+
+Parley (https://github.com/auspex0/parley), MIT License, Copyright (c) auspex0.
+  Ideas and small adapted pieces: mention masking, automatic-turn budget semantics,
+  run/epoch-pinned Stop, cursor-based context deltas, fake-CLI test approach.
+
+Parallax (https://github.com/Houchen181/parallax), MIT License, Copyright (c) Houchen181.
+  Consulted as a reference for the Sign in with ChatGPT flow (busy-port fallback,
+  revocation retries, earliest_refresh_at handling). No code copied.
+
+The OpenAI "Sign in with ChatGPT" DevKit (noncommercial license) was NOT used or consulted;
+the ChatGPT integration is implemented from OpenAI's public documentation.
