@@ -1,4 +1,9 @@
 // Small external store (useSyncExternalStore) holding UI + server state, fed by REST and SSE.
+//
+// Projects are separate workspaces. Exactly one project is active; every project-scoped field below (groups, the open
+// group and discussion, the side pane's documents / knowledge / review / sources) belongs to it. Switching projects
+// saves the active project's slice into a per-project snapshot and restores the target's slice at once, then refreshes
+// it in the background. Events carry `projectId`; events for other projects never touch the visible state.
 import { useSyncExternalStore } from 'react';
 import { api, token } from './api.ts';
 import type {
@@ -8,10 +13,15 @@ import type {
 
 export interface Optimistic { clientId: string; discussionId: string; text: string; targets: string[]; replyToId: string | null; error?: string }
 
+export type RightTab = 'review' | 'docs' | 'knowledge' | 'sources';
+
 export interface State {
+  /** Non-archived projects, ordered by last activity (newest first). */
   projects: Project[];
+  /** Loaded on demand for "Archived projects". */
+  archivedProjects: Project[] | null;
+  activeProjectId: string | null;
   groupsByProject: Record<string, Group[]>;
-  expanded: Record<string, boolean>;
   selectedGroupId: string | null;
   selectedDiscussionId: string | null;
   groupView: GroupView | null;
@@ -24,7 +34,7 @@ export interface State {
   sidebarOpen: boolean;
   toast: { kind: 'error' | 'info'; text: string } | null;
   loaded: boolean;
-  rightTab: 'review' | 'docs' | 'knowledge' | 'sources';
+  rightTab: RightTab;
   /** D1: everything awaiting the owner's approval in the open project (server-computed). */
   review: ReviewData | null;
   sources: Source[];
@@ -34,26 +44,53 @@ export interface State {
   selectedDocId: string | null;
   docDetail: DocDetail | null;
   kb: KbItem[];
+  /** Always the active project once one is open (kept as its own field for the pane components). */
   paneProjectId: string | null;
   paneGroupId: string | null;
   /** When set, the documents tab shows this version's changes (opened from a message's document chip). */
   docFocus: { artifactId: string; versionId: string } | null;
 }
 
-let state: State = {
-  projects: [], groupsByProject: {}, expanded: {}, selectedGroupId: null, selectedDiscussionId: null,
-  groupView: null, discussionView: null, live: {}, optimistic: [], providers: [], connection: 'connecting',
+/** The fields that belong to one project and are swapped on a project switch. */
+const SLICE_KEYS = ['selectedGroupId', 'selectedDiscussionId', 'groupView', 'discussionView', 'live', 'docsOpen', 'rightTab', 'review',
+  'sources', 'repos', 'ghAvailable', 'docs', 'selectedDocId', 'docDetail', 'kb', 'paneGroupId', 'docFocus'] as const;
+type SliceKey = typeof SLICE_KEYS[number];
+type Slice = Pick<State, SliceKey>;
+
+const blankSlice = (projectId: string | null): Slice => ({
+  selectedGroupId: null, selectedDiscussionId: null, groupView: null, discussionView: null, live: {},
   // The pane is closed by default; it is opened per discussion (see paneFor / maybeAutoOpen).
-  docsOpen: false, sidebarOpen: false, toast: null, loaded: false,
-  rightTab: readPref('rightTab', 'docs'), review: null, sources: [], repos: [], ghAvailable: false, docs: [], selectedDocId: null, docDetail: null, kb: [], paneProjectId: null, paneGroupId: null,
-  docFocus: null,
+  docsOpen: false, rightTab: projectId ? readPref<RightTab>(`rightTab.${projectId}`, 'docs') : 'docs',
+  review: null, sources: [], repos: [], ghAvailable: false, docs: [], selectedDocId: null, docDetail: null, kb: [], paneGroupId: null, docFocus: null,
+});
+
+let state: State = {
+  projects: [], archivedProjects: null, activeProjectId: null, groupsByProject: {}, optimistic: [], providers: [],
+  connection: 'connecting', sidebarOpen: false, toast: null, loaded: false, paneProjectId: null, ...blankSlice(null),
 };
 const listeners = new Set<() => void>();
 
+/** Saved slices of projects that are not active. */
+const snapshots = new Map<string, Slice>();
+
+// ---------------------------------------------------------------- preferences (localStorage, best effort)
+
+const PREFIX = 'al.';
+/** Prefix used before the rename to Assembly Line; read as a fallback so existing preferences carry over. */
+const LEGACY_PREFIX = 'fo.';
+
 function readPref<T>(k: string, d: T): T {
-  try { const v = localStorage.getItem(`fo.${k}`); return v == null ? d : JSON.parse(v) as T; } catch { return d; }
+  try {
+    const v = localStorage.getItem(PREFIX + k) ?? localStorage.getItem(LEGACY_PREFIX + k);
+    return v == null ? d : JSON.parse(v) as T;
+  } catch { return d; }
 }
-function writePref(k: string, v: unknown) { try { localStorage.setItem(`fo.${k}`, JSON.stringify(v)); } catch { /* ignore */ } }
+function writePref(k: string, v: unknown) { try { localStorage.setItem(PREFIX + k, JSON.stringify(v)); } catch { /* ignore */ } }
+
+/** Where the owner was in a project: restored when switching back. */
+interface Place { groupId?: string | null; discussionId?: string | null }
+const placeFor = (projectId: string) => readPref<Place>(`place.${projectId}`, {});
+const writePlace = (projectId: string, p: Place) => writePref(`place.${projectId}`, p);
 
 export function getState() { return state; }
 
@@ -84,26 +121,124 @@ export async function attempt<T>(fn: () => Promise<T>): Promise<T | undefined> {
   try { return await fn(); } catch (e) { toast((e as Error).message); return undefined; }
 }
 
+// ---------------------------------------------------------------- projects
+
+/** Explicit order used by the switcher and the ⌃1–⌃9 shortcuts: last activity, newest first; ties by name. */
+export function orderProjects(list: Project[]): Project[] {
+  return [...list].sort((a, b) => (b.lastActivityAt ?? b.createdAt).localeCompare(a.lastActivityAt ?? a.createdAt) || a.name.localeCompare(b.name));
+}
+export const activeProject = (s: State) => s.projects.find(p => p.id === s.activeProjectId) ?? null;
+
+export async function refreshProjects() {
+  const { projects } = await api.projects();
+  setState({ projects: orderProjects(projects) });
+  return projects;
+}
+let projectsTimer: ReturnType<typeof setTimeout> | undefined;
+/** Debounced refresh of the project list (activity order and the "working" counts come from the server). */
+function scheduleProjectsRefresh() {
+  clearTimeout(projectsTimer);
+  projectsTimer = setTimeout(() => void refreshProjects().catch(() => {}), 400);
+}
+
+export async function loadArchivedProjects() {
+  const { projects } = await api.projects(true);
+  setState({ archivedProjects: projects.filter(p => p.archivedAt) });
+}
+
+function sliceOf(s: State): Slice {
+  const out = {} as Record<SliceKey, unknown>;
+  for (const k of SLICE_KEYS) out[k] = s[k];
+  return out as Slice;
+}
+
+/**
+ * Make `projectId` the active project. The target's saved slice (or an empty one) renders immediately; its data is
+ * then refreshed in the background. `place` opens a specific group/discussion (from a URL, a link or a search hit);
+ * otherwise the project's remembered place is restored.
+ */
+export async function switchProject(projectId: string, place?: Place, opts: { history?: HistoryMode } = {}) {
+  if (!state.projects.some(p => p.id === projectId)) await refreshProjects();
+  if (!state.projects.some(p => p.id === projectId)) throw new Error('That project is not available (it may be archived).');
+  const same = state.activeProjectId === projectId;
+  if (!same) {
+    if (state.activeProjectId) snapshots.set(state.activeProjectId, sliceOf(state));
+    const saved = snapshots.get(projectId);
+    setState({ activeProjectId: projectId, paneProjectId: projectId, sidebarOpen: false, ...(saved ?? blankSlice(projectId)) });
+    writePref('project', projectId);
+  }
+  const wanted = place && (place.groupId || place.discussionId) ? place : null;
+  const restored = !same && !wanted && snapshots.has(projectId) && state.selectedGroupId;
+  await loadGroups(projectId);
+  if (state.activeProjectId !== projectId) return;
+  if (restored) {
+    // Instant view from the snapshot; bring it up to date quietly.
+    syncUrl(opts.history ?? 'push');
+    await refreshGroup();
+    if (state.selectedDiscussionId) scheduleRefetch(0);
+    if (state.paneGroupId) void loadPane(projectId, state.paneGroupId);
+    return;
+  }
+  const groups = state.groupsByProject[projectId] ?? [];
+  const remembered = placeFor(projectId);
+  const groupId = [wanted?.groupId, same ? state.selectedGroupId : null, remembered.groupId].find(g => g && groups.some(x => x.id === g))
+    ?? [...groups].sort((a, b) => b.lastActivityAt.localeCompare(a.lastActivityAt))[0]?.id;
+  const discussionId = wanted?.discussionId ?? (groupId === remembered.groupId ? remembered.discussionId ?? undefined : undefined);
+  if (groupId) await selectGroup(groupId, discussionId ?? undefined, { history: opts.history });
+  else {
+    setState({ ...blankSlice(projectId) });
+    syncUrl(opts.history ?? 'push');
+  }
+}
+
+// ---------------------------------------------------------------- URL routing: /p/<project>/g/<group>/d/<discussion>
+
+type HistoryMode = 'push' | 'replace' | 'none';
+
+export function pathFor(projectId: string | null, groupId?: string | null, discussionId?: string | null) {
+  if (!projectId) return '/';
+  return `/p/${encodeURIComponent(projectId)}${groupId ? `/g/${encodeURIComponent(groupId)}` : ''}${discussionId ? `/d/${encodeURIComponent(discussionId)}` : ''}`;
+}
+export function parsePath(path: string): { projectId?: string; groupId?: string; discussionId?: string } {
+  const m = path.match(/^\/p\/([^/]+)(?:\/g\/([^/]+)(?:\/d\/([^/]+))?)?\/?$/);
+  if (!m) return {};
+  const dec = (v?: string) => (v ? decodeURIComponent(v) : undefined);
+  return { projectId: dec(m[1]), groupId: dec(m[2]), discussionId: dec(m[3]) };
+}
+function syncUrl(mode: HistoryMode = 'push') {
+  if (mode === 'none' || typeof history === 'undefined') return;
+  const path = pathFor(state.activeProjectId, state.selectedGroupId, state.selectedDiscussionId);
+  if (location.pathname === path) return;
+  if (mode === 'replace') history.replaceState(null, '', path); else history.pushState(null, '', path);
+}
+
+/** Back / Forward: open what the URL names without adding history entries. */
+async function onPopState() {
+  const target = parsePath(location.pathname);
+  await attempt(async () => {
+    if (!target.projectId) return;
+    if (target.projectId === state.activeProjectId && target.groupId === state.selectedGroupId) {
+      if (target.discussionId && target.discussionId !== state.selectedDiscussionId) await selectDiscussion(target.discussionId, { history: 'none' });
+      return;
+    }
+    await switchProject(target.projectId, { groupId: target.groupId, discussionId: target.discussionId }, { history: 'none' });
+    syncUrl('replace');
+  });
+}
+
 // ---------------------------------------------------------------- loading
 
 export async function loadInitial() {
-  const [{ projects }, prov] = await Promise.all([api.projects(), api.providers().catch(() => ({ providers: [] }))]);
-  setState({ projects, providers: prov.providers, loaded: true });
-  const lastGroup = readPref<string | null>('group', null);
-  const lastDisc = readPref<string | null>('discussion', null);
-  for (const p of projects) await loadGroups(p.id);
-  const owner = Object.entries(state.groupsByProject).find(([, gs]) => gs.some(g => g.id === lastGroup));
-  if (lastGroup && owner) {
-    setState(s => ({ expanded: { ...s.expanded, [owner[0]]: true } }));
-    await selectGroup(lastGroup, lastDisc ?? undefined);
-  } else if (projects[0]) {
-    // Open the most recently active group, like a messaging app.
-    const recent = projects.flatMap(p => (state.groupsByProject[p.id] ?? []).map(g => ({ p, g })))
-      .sort((x, y) => y.g.lastActivityAt.localeCompare(x.g.lastActivityAt))[0];
-    const pid = recent?.p.id ?? projects[0].id;
-    setState(s => ({ expanded: { ...s.expanded, [pid]: true } }));
-    if (recent) await selectGroup(recent.g.id);
-  }
+  const [projects, prov] = await Promise.all([refreshProjects(), api.providers().catch(() => ({ providers: [] }))]);
+  setState({ providers: prov.providers, loaded: true });
+  window.addEventListener('popstate', () => void onPopState());
+  const ordered = orderProjects(projects);
+  if (!ordered.length) { syncUrl('replace'); return; }
+  const fromUrl = parsePath(location.pathname);
+  const known = (id?: string | null) => (id && ordered.some(p => p.id === id) ? id : undefined);
+  const projectId = known(fromUrl.projectId) ?? known(readPref<string | null>('project', null)) ?? ordered[0].id;
+  const place = projectId === fromUrl.projectId ? { groupId: fromUrl.groupId, discussionId: fromUrl.discussionId } : undefined;
+  await switchProject(projectId, place, { history: 'replace' });
 }
 
 export async function refreshProviders() {
@@ -116,14 +251,22 @@ export async function loadGroups(projectId: string) {
   setState(s => ({ groupsByProject: { ...s.groupsByProject, [projectId]: groups } }));
 }
 
-export async function selectGroup(groupId: string, discussionId?: string) {
+export async function selectGroup(groupId: string, discussionId?: string, opts: { history?: HistoryMode } = {}) {
   const view = await api.group(groupId);
+  // A group always opens inside its own project.
+  if (view.group.projectId !== state.activeProjectId) {
+    await switchProject(view.group.projectId, { groupId, discussionId }, opts);
+    return;
+  }
   const disc = view.discussions.find(d => d.id === discussionId) ?? view.discussions.find(d => d.status !== 'ended') ?? view.discussions[0];
   setState({ selectedGroupId: groupId, groupView: view, sidebarOpen: false });
-  writePref('group', groupId);
   void loadPane(view.group.projectId, groupId);
-  if (disc) await selectDiscussion(disc.id);
-  else setState({ selectedDiscussionId: null, discussionView: null });
+  if (disc) await selectDiscussion(disc.id, opts);
+  else {
+    setState({ selectedDiscussionId: null, discussionView: null });
+    writePlace(view.group.projectId, { groupId, discussionId: null });
+    syncUrl(opts.history ?? 'push');
+  }
 }
 
 export async function refreshGroup() {
@@ -133,9 +276,10 @@ export async function refreshGroup() {
   if (state.selectedGroupId === id) setState({ groupView: view });
 }
 
-export async function selectDiscussion(id: string) {
+export async function selectDiscussion(id: string, opts: { history?: HistoryMode } = {}) {
   setState({ selectedDiscussionId: id, docsOpen: paneFor(id).open && wideScreen(), docFocus: null });
-  writePref('discussion', id);
+  if (state.activeProjectId) writePlace(state.activeProjectId, { groupId: state.selectedGroupId, discussionId: id });
+  syncUrl(opts.history ?? 'push');
   const view = await api.discussion(id);
   if (state.selectedDiscussionId !== id) return;
   const live: Record<string, string> = {};
@@ -174,8 +318,8 @@ export function maybeAutoOpen() {
   if (!hasDoc && !hasReview) return;
   if (!wideScreen()) { writePane(id, { auto: true }); return; }
   writePane(id, { auto: true, open: true });
-  const tab: State['rightTab'] = hasDoc ? 'docs' : 'review';
-  writePref('rightTab', tab);
+  const tab: RightTab = hasDoc ? 'docs' : 'review';
+  if (state.activeProjectId) writePref(`rightTab.${state.activeProjectId}`, tab);
   setState({ docsOpen: true, rightTab: tab });
   if (view.document && state.selectedDocId !== view.document.id) void selectDoc(view.document.id).catch(() => {});
 }
@@ -189,7 +333,7 @@ export function reviewCount(s: State): number {
 export async function openDocVersion(artifactId: string, versionId: string) {
   const id = state.selectedDiscussionId;
   if (id) writePane(id, { open: true });
-  writePref('rightTab', 'docs');
+  if (state.activeProjectId) writePref(`rightTab.${state.activeProjectId}`, 'docs');
   setState({ docsOpen: true, rightTab: 'docs', docFocus: { artifactId, versionId } });
   if (state.selectedDocId !== artifactId || !state.docDetail) await attempt(() => selectDoc(artifactId));
 }
@@ -205,7 +349,7 @@ export function scheduleRefetch(delay = 250) {
     try {
       const view = await api.discussion(id);
       if (state.selectedDiscussionId !== id) return;
-      setState(s => ({ discussionView: { ...view, messages: mergeMessages(s.discussionView?.messages ?? [], view.messages) } }));
+      setState(s => ({ discussionView: { ...view, messages: mergeMessages(s.discussionView?.discussion.id === id ? s.discussionView.messages : [], view.messages) } }));
       maybeAutoOpen();
     } catch { /* transient */ }
   }, delay);
@@ -220,6 +364,7 @@ function mergeMessages(a: Message[], b: Message[]) {
 // ---------------------------------------------------------------- right pane: documents & knowledge
 
 export async function loadPane(projectId: string, groupId: string) {
+  if (projectId !== state.activeProjectId) return;
   const changed = state.paneProjectId !== projectId || state.paneGroupId !== groupId;
   setState(changed ? { paneProjectId: projectId, paneGroupId: groupId, docs: [], kb: [], review: null, selectedDocId: null, docDetail: null, sources: [], repos: [] } : {});
   await Promise.all([loadDocs(), loadKb(), loadReview(), loadSources(), loadRepos()]).catch(e => toast((e as Error).message));
@@ -228,9 +373,10 @@ export async function loadPane(projectId: string, groupId: string) {
 export async function loadDocs() {
   const pid = state.paneProjectId;
   if (!pid) return;
-  const { documents } = await api.documents(pid, state.paneGroupId ?? undefined);
-  if (state.paneProjectId !== pid) return;
-  const lastDoc = readPref<string | null>(`doc.${state.paneGroupId}`, null);
+  const gid = state.paneGroupId;
+  const { documents } = await api.documents(pid, gid ?? undefined);
+  if (state.paneProjectId !== pid || state.paneGroupId !== gid) return;
+  const lastDoc = readPref<string | null>(`doc.${gid}`, null);
   let sel = state.selectedDocId;
   if (!sel || !documents.some(d => d.id === sel)) sel = documents.find(d => d.id === lastDoc)?.id ?? documents[0]?.id ?? null;
   setState({ docs: documents });
@@ -239,11 +385,12 @@ export async function loadDocs() {
 }
 
 export async function selectDoc(id: string | null) {
+  const pid = state.paneProjectId;
   setState({ selectedDocId: id, docDetail: id && state.docDetail?.document.id === id ? state.docDetail : null });
   if (state.paneGroupId) writePref(`doc.${state.paneGroupId}`, id);
   if (!id) return;
   const detail = await api.document(id);
-  if (state.selectedDocId === id) setState({ docDetail: detail });
+  if (state.selectedDocId === id && state.paneProjectId === pid) setState({ docDetail: detail });
 }
 
 export async function loadKb() {
@@ -262,8 +409,8 @@ export async function loadReview() {
   maybeAutoOpen();
 }
 
-export function setRightTab(tab: State['rightTab']) {
-  writePref('rightTab', tab);
+export function setRightTab(tab: RightTab) {
+  if (state.activeProjectId) writePref(`rightTab.${state.activeProjectId}`, tab);
   if (state.selectedDiscussionId) writePane(state.selectedDiscussionId, { open: true });
   setState({ rightTab: tab, docsOpen: true, docFocus: null });
 }
@@ -275,8 +422,7 @@ function scheduleReview() {
   clearTimeout(reviewTimer);
   reviewTimer = setTimeout(() => void loadReview().catch(() => {}), 150);
 }
-function onArtifactUpdated(projectId: string, artifactId: string) {
-  if (projectId !== state.paneProjectId) return;
+function onArtifactUpdated(artifactId: string) {
   clearTimeout(docTimer);
   docTimer = setTimeout(() => {
     void loadDocs().catch(() => {});
@@ -285,14 +431,11 @@ function onArtifactUpdated(projectId: string, artifactId: string) {
   scheduleReview();
 }
 let sourcesTimer: ReturnType<typeof setTimeout> | undefined;
-function onSourcesUpdated(projectId: string) {
-  if (projectId !== state.paneProjectId) return;
+function onSourcesUpdated() {
   clearTimeout(sourcesTimer);
   sourcesTimer = setTimeout(() => { void loadSources().catch(() => {}); void loadRepos().catch(() => {}); }, 150);
 }
-
-function onKbUpdated(projectId: string) {
-  if (projectId !== state.paneProjectId) return;
+function onKbUpdated() {
   clearTimeout(kbTimer);
   kbTimer = setTimeout(() => void loadKb().catch(() => {}), 150);
   scheduleReview();
@@ -319,15 +462,9 @@ export async function openMessage(messageId: string, discussionHint?: string) {
       groupId = info.groupId;
       projectId = info.projectId;
     }
-    if (groupId && groupId !== state.selectedGroupId) {
-      if (projectId) {
-        if (!state.groupsByProject[projectId]) await loadGroups(projectId);
-        setState(s => ({ expanded: { ...s.expanded, [projectId!]: true } }));
-      }
-      await selectGroup(groupId, discussionId);
-    } else if (discussionId !== state.selectedDiscussionId) {
-      await selectDiscussion(discussionId!);
-    }
+    if (projectId && projectId !== state.activeProjectId) await switchProject(projectId, { groupId, discussionId });
+    else if (groupId && groupId !== state.selectedGroupId) await selectGroup(groupId, discussionId);
+    else if (discussionId !== state.selectedDiscussionId) await selectDiscussion(discussionId!);
     for (let i = 0; i < 25 && !scroll(); i++) await new Promise(r => setTimeout(r, 80));
   });
 }
@@ -386,10 +523,32 @@ export function toggleDocs() {
 
 // ---------------------------------------------------------------- events
 
+/** The project an event belongs to (every event except provider.status carries it). */
+const eventProject = (e: AppEvent): string | undefined => (e as { projectId?: string }).projectId;
+
+/**
+ * An event for a project that is not active only updates that project's saved snapshot where it is exact to do so
+ * (streamed text of its open discussion's runs); everything else is refetched when the owner switches back.
+ */
+function applyToSnapshot(projectId: string, e: AppEvent) {
+  const snap = snapshots.get(projectId);
+  if (!snap) return;
+  if (e.type === 'run.delta' && snap.selectedDiscussionId === e.discussionId) {
+    snap.live = { ...snap.live, [e.runId]: (snap.live[e.runId] ?? '') + e.delta };
+  } else if (e.type === 'run.updated' && !['queued', 'awaiting_approval', 'running'].includes(e.run.status) && snap.live[e.run.id] != null) {
+    const live = { ...snap.live };
+    delete live[e.run.id];
+    snap.live = live;
+  }
+}
+
 function applyEvent(e: AppEvent) {
-  if (e.type === 'artifact.updated') { onArtifactUpdated(e.projectId, e.artifactId); return; }
-  if (e.type === 'kb.updated') { onKbUpdated(e.projectId); return; }
-  if (e.type === 'sources.updated') { onSourcesUpdated(e.projectId); return; }
+  if (e.type === 'run.updated') scheduleProjectsRefresh();
+  const pid = eventProject(e);
+  if (pid && pid !== state.activeProjectId) { applyToSnapshot(pid, e); return; }
+  if (e.type === 'artifact.updated') { onArtifactUpdated(e.artifactId); return; }
+  if (e.type === 'kb.updated') { onKbUpdated(); return; }
+  if (e.type === 'sources.updated') { onSourcesUpdated(); return; }
   const view = state.discussionView;
   if (e.type === 'discussion.updated') {
     setState(s => ({
@@ -400,6 +559,7 @@ function applyEvent(e: AppEvent) {
     }));
     return;
   }
+  if (e.type === 'run.delta') { pendingDeltas.push(e); if (!frame) frame = requestAnimationFrame(flush); return; }
   if (!view || view.discussion.id !== e.discussionId) return;
   switch (e.type) {
     case 'message.created':
@@ -432,9 +592,6 @@ function applyEvent(e: AppEvent) {
       scheduleRefetch();
       break;
     }
-    case 'run.delta':
-      setState(s => ({ live: { ...s.live, [e.runId]: (s.live[e.runId] ?? '') + e.delta } }));
-      break;
   }
 }
 
@@ -446,13 +603,12 @@ function upsertDiscussion(list: Discussion[], d: Discussion) {
   return copy;
 }
 
-// Batch high-frequency deltas into one render per animation frame.
+// Batch high-frequency deltas for the active project into one render per animation frame.
 let pendingDeltas: AppEvent[] = [];
 let frame = 0;
 function enqueue(e: AppEvent) {
-  if (e.type !== 'run.delta') { flush(); applyEvent(e); return; }
-  pendingDeltas.push(e);
-  if (!frame) frame = requestAnimationFrame(flush);
+  if (e.type !== 'run.delta') flush();
+  applyEvent(e);
 }
 function flush() {
   if (frame) cancelAnimationFrame(frame);
@@ -478,7 +634,7 @@ export function connectEvents() {
   source.addEventListener('hello', () => {
     const wasDown = state.connection === 'down';
     setState({ connection: 'open' });
-    if (wasDown) { scheduleRefetch(0); void loadDocs().catch(() => {}); void loadKb().catch(() => {}); void loadReview().catch(() => {}); }
+    if (wasDown) { void resyncAll(); }
   });
   source.addEventListener('resync', () => { void resyncAll(); });
   // Provider sign-in/limit changes: refresh the status shown in the banner and the Providers dialog.
@@ -492,9 +648,12 @@ export function connectEvents() {
 }
 
 async function resyncAll() {
+  // Saved snapshots may have missed events while disconnected; they are refreshed when switched back to anyway.
   await attempt(async () => {
+    await refreshProjects();
+    if (state.activeProjectId) await loadGroups(state.activeProjectId);
     if (state.selectedGroupId) await refreshGroup();
-    if (state.selectedDiscussionId) await selectDiscussion(state.selectedDiscussionId);
+    if (state.selectedDiscussionId) await selectDiscussion(state.selectedDiscussionId, { history: 'none' });
     await Promise.all([loadDocs(), loadKb(), loadReview(), loadSources(), loadRepos()]);
   });
 }
@@ -515,6 +674,7 @@ export async function sendMessage(text: string, opts: { targets?: string[]; repl
         ? { ...s.discussionView, messages: mergeMessages(s.discussionView.messages, [res.message]) } : s.discussionView,
     }));
     scheduleRefetch(50);
+    scheduleProjectsRefresh();
   } catch (e) {
     setState(s => ({ optimistic: s.optimistic.map(x => x.clientId === clientId ? { ...x, error: (e as Error).message } : x) }));
   }
@@ -538,6 +698,41 @@ export async function newDiscussion(topic = '') {
   if (!d) return;
   await refreshGroup();
   await selectDiscussion(d.id);
+}
+
+/** Create a project and make it the active one. */
+export async function createProject(b: { name: string; description?: string }) {
+  const p = await api.createProject(b);
+  await refreshProjects();
+  await switchProject(p.id);
+  return p;
+}
+
+/** Save project settings (name, description, instructions). */
+export async function updateProject(id: string, b: { name?: string; description?: string; instructions?: string }) {
+  await api.updateProject(id, b);
+  await refreshProjects();
+}
+
+/** Archive a project; the next project in switcher order becomes active (or none). */
+export async function archiveProject(id: string) {
+  await api.updateProject(id, { archived: true });
+  snapshots.delete(id);
+  const remaining = orderProjects((await refreshProjects()).filter(p => p.id !== id));
+  setState({ archivedProjects: null });
+  if (state.activeProjectId !== id) return;
+  if (remaining[0]) await switchProject(remaining[0].id);
+  else {
+    setState({ activeProjectId: null, paneProjectId: null, ...blankSlice(null) });
+    syncUrl('push');
+  }
+}
+
+export async function unarchiveProject(id: string) {
+  await api.updateProject(id, { archived: false });
+  await refreshProjects();
+  setState({ archivedProjects: null });
+  await switchProject(id);
 }
 
 export function participantsById(): Map<string, NonNullable<State['groupView']>['participants'][number]> {

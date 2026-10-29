@@ -3,7 +3,14 @@ export type Mode = 'manual' | 'auto' | 'settle';
 export type Effort = 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 export type ProviderId = 'chatgpt' | 'claude-cli' | 'fake';
 
-export interface Project { id: string; name: string; description: string; instructions: string; createdAt: string }
+export interface Project {
+  id: string; name: string; description: string; instructions: string; createdAt: string;
+  archivedAt?: string | null;
+  /** Latest activity anywhere in the project (server-computed; used for ordering). */
+  lastActivityAt?: string;
+  /** Queued, waiting or running model turns in the project (server-computed). */
+  activeRuns?: number;
+}
 export interface Group {
   id: string; projectId: string; name: string; instructions: string; defaultRoute: string; defaultMode: Mode;
   autoLimit: number; settleCeiling: number; approveEach: boolean; synthesizerId: string | null; createdAt: string; lastActivityAt: string;
@@ -56,11 +63,12 @@ export interface DiscussionView {
   document?: DiscussionDocument | null;
 }
 
+/** Every event carries the project it belongs to (provider.status, handled separately, has none). */
 export type AppEvent =
-  | { type: 'message.created' | 'message.updated'; discussionId: string; message: Message }
-  | { type: 'run.updated'; discussionId: string; run: Run }
-  | { type: 'run.delta'; discussionId: string; runId: string; delta: string }
-  | { type: 'discussion.updated'; discussionId: string; discussion: Discussion }
+  | { type: 'message.created' | 'message.updated'; projectId?: string; discussionId: string; message: Message }
+  | { type: 'run.updated'; projectId?: string; discussionId: string; run: Run }
+  | { type: 'run.delta'; projectId?: string; discussionId: string; runId: string; delta: string }
+  | { type: 'discussion.updated'; projectId?: string; discussionId: string; discussion: Discussion }
   | { type: 'artifact.updated'; discussionId?: string; projectId: string; artifactId: string }
   | { type: 'kb.updated'; projectId: string }
   | { type: 'sources.updated'; projectId: string };

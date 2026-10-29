@@ -204,6 +204,25 @@ if (!app.store.projects().length) {
   app.store.addParticipant({ groupId: group.id, name: 'GPT', provider: 'chatgpt', model: 'fake-large', effort: 'high', roleTitle: 'Product Manager', color: '#2f6f5e' });
   app.store.addParticipant({ groupId: group.id, name: 'Claude', provider: 'claude-cli', model: 'fake-large', effort: 'high', roleTitle: 'Technical Lead', color: '#b4532a' });
   app.store.createDiscussion({ groupId: group.id, topic: 'Assessment engine' });
+  // Dev-only (AL_DEV_SEED=two): a second, separate project with its own group, document, knowledge and a turn waiting
+  // for approval (so the switcher shows it as working). Exercises project isolation in screenshots.
+  if (process.env.AL_DEV_SEED === 'two') {
+    app.artifacts.create({ projectId: project.id, groupId: group.id, title: 'Assessment engine spec', authorKind: 'owner',
+      content: '# Assessment engine\n\n## Goals\nAdaptive quizzes with immediate feedback.\n' });
+    app.kb.create({ projectId: project.id, kind: 'decision', title: 'Questions are versioned', proposedBy: 'owner' });
+    const billing = app.store.createProject({ name: 'Billing Platform', description: 'Usage-based billing for the API.',
+      instructions: 'Invoices must be reproducible from raw usage events.' });
+    const payments = app.store.createGroup({ projectId: billing.id, name: 'Payments', defaultMode: 'manual' });
+    const pg = app.store.addParticipant({ groupId: payments.id, name: 'GPT', provider: 'chatgpt', model: 'fake-large', effort: 'high', roleTitle: 'Product Manager', color: '#2f6f5e' });
+    app.store.addParticipant({ groupId: payments.id, name: 'Claude', provider: 'claude-cli', model: 'fake-large', effort: 'high', roleTitle: 'Technical Lead', color: '#b4532a' });
+    const pd = app.store.createDiscussion({ groupId: payments.id, topic: 'Invoice generation' });
+    app.artifacts.create({ projectId: billing.id, groupId: payments.id, discussionId: pd.id, title: 'Invoicing spec', authorKind: 'owner',
+      content: '# Invoicing\n\n## Usage events\nEvents are immutable and idempotent by event id.\n' });
+    app.kb.create({ projectId: billing.id, kind: 'constraint', title: 'Invoices must be reproducible', proposedBy: 'owner' });
+    const { message } = app.store.appendMessage({ discussionId: pd.id, authorKind: 'owner', text: '@GPT Draft the invoice data model.', targets: [pg.id] });
+    app.store.createRun({ discussionId: pd.id, participantId: pg.id, triggerMessageId: message.id, rootId: message.id, automatic: true,
+      status: 'awaiting_approval', epoch: 0, provider: 'chatgpt', model: 'fake-large', effort: 'high' });
+  }
 }
 
 console.log(`Assembly Line (fake providers) → ${app.url}\nData: ${dataDir}`);
