@@ -1,38 +1,32 @@
-/* Base: reset, type, content (Markdown), utilities. Tokens only — see tokens.css. */
+/* Base: reset, type, content (Markdown), utilities, the activity spinner. Tokens only — see tokens.css. */
 *, *::before, *::after { box-sizing: border-box; }
 html, body, #root { height: 100%; margin: 0; }
 body {
-  font: var(--w-regular) var(--text-ui)/var(--lh-ui) var(--font-sans);
-  letter-spacing: var(--track-ui);
-  color: var(--ink); background: var(--canvas);
-  -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; text-rendering: optimizeLegibility;
-  font-feature-settings: var(--ff-text); font-optical-sizing: auto; font-synthesis: none;
+  font: var(--w-regular) var(--text-ui)/var(--lh-ui) var(--font-ui);
+  color: var(--ink); background: var(--desk);
+  -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale;
+  font-feature-settings: var(--ff-text); font-variant-ligatures: none; font-synthesis: none;
 }
 button, input, select, textarea { font: inherit; color: inherit; letter-spacing: inherit; }
 button { cursor: pointer; background: none; border: 0; padding: 0; }
 button:disabled { cursor: default; }
 h1, h2, h3, h4, p, ul, ol, dl { margin: 0; }
 :focus { outline: none; }
-:focus-visible { outline: none; box-shadow: var(--focus); border-radius: var(--r-control); }
-::selection { background: var(--accent-tint-2); }
-code, kbd, pre { font-family: var(--font-mono); font-feature-settings: var(--ff-code); font-variant-ligatures: none; letter-spacing: 0; }
-code { font-size: var(--code-inline); }
+:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
+::selection { background: var(--sel-bg); color: var(--sel-ink); }
+* { scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
+code, kbd, pre { font-family: var(--font-mono); font-feature-settings: var(--ff-text); font-variant-ligatures: none; }
 pre code { font-size: inherit; }
-kbd {
-  font-size: var(--text-micro); line-height: var(--lh-micro); padding: 1px 5px; border-radius: 4px;
-  border: 1px solid var(--line-strong); border-bottom-width: 2px; background: var(--canvas); color: var(--ink-2);
-}
-mark { background: var(--draft-tint); color: inherit; border-radius: 2px; padding: 0 1px; }
+kbd { font-size: var(--text-small); line-height: var(--lh-micro); padding: 0 .5ch; border: 1px solid var(--line-strong); border-radius: var(--r-control); color: var(--ink-2); }
+mark { background: var(--draft-tint); color: inherit; padding: 0 1px; }
 input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 
 /* ---------- utilities ---------- */
 .muted { color: var(--ink-2); }
-.hint { font-size: var(--text-small); line-height: var(--lh-small); letter-spacing: var(--track-small); color: var(--ink-2); }
-.subhead { font-size: var(--text-ui); font-weight: var(--w-medium); color: var(--ink); }
-/* Tabular figures only where digits must line up or change in place (counters, badges, version lists).
-   Not in prose, times or tables: some faces widen commas and full stops under tnum. */
+.hint { font-size: var(--text-small); line-height: var(--lh-small); color: var(--ink-2); }
+.subhead { font-size: var(--text-ui); font-weight: var(--w-strong); color: var(--ink); }
 .num, .tab-count, .icon-btn-count, .version-num { font-variant-numeric: tabular-nums; }
-.small { font-size: var(--text-small); line-height: var(--lh-small); letter-spacing: var(--track-small); }
+.small { font-size: var(--text-small); line-height: var(--lh-small); }
 .spacer { flex: 1; }
 .pre-wrap { white-space: pre-wrap; }
 .error-text { color: var(--danger); font-size: var(--text-small); }
@@ -45,69 +39,76 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--s-3); }
 form { display: flex; flex-direction: column; gap: var(--s-3); }
 /* Metadata as separate spaced items (no joining punctuation). */
-.meta-line { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 2px var(--s-3); font-size: var(--text-small); line-height: var(--lh-small); letter-spacing: var(--track-small); color: var(--ink-2); }
-.spinner {
-  display: inline-block; width: 10px; height: 10px; flex: none; border-radius: 50%;
-  border: 1.5px solid currentColor; border-right-color: transparent; animation: spin .8s linear infinite;
-}
-@keyframes spin { to { transform: rotate(360deg); } }
-.typing { display: inline-flex; gap: 3px; align-items: center; }
-.typing i { width: 5px; height: 5px; border-radius: 50%; background: var(--ink-3); animation: blink 1.2s infinite both; }
-.typing i:nth-child(2) { animation-delay: .2s; }
-.typing i:nth-child(3) { animation-delay: .4s; }
-@keyframes blink { 0%, 80%, 100% { opacity: .3; } 40% { opacity: 1; } }
+.meta-line { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 2px 2ch; font-size: var(--text-small); line-height: var(--lh-small); color: var(--ink-2); }
 
-/* ---------- rendered Markdown (chat) ---------- */
-.md { font-size: var(--text-chat); line-height: var(--lh-chat); letter-spacing: var(--track-chat); overflow-wrap: anywhere; }
+/* ---------- activity: a braille spinner (one glyph cycling through ten frames), never a rotating ring ---------- */
+@keyframes spin-frames {
+  0% { content: "⠋"; } 10% { content: "⠙"; } 20% { content: "⠹"; } 30% { content: "⠸"; } 40% { content: "⠼"; }
+  50% { content: "⠴"; } 60% { content: "⠦"; } 70% { content: "⠧"; } 80% { content: "⠇"; } 90% { content: "⠏"; }
+}
+.spinner, .typing { display: inline-block; flex: none; color: var(--accent); line-height: 1; }
+.spinner::before, .typing::before { content: "⠋"; display: inline-block; width: 1ch; animation: spin-frames 1s steps(1) infinite; }
+.typing i { display: none; }
+@media (prefers-reduced-motion: reduce) { .spinner::before, .typing::before, .proj-dot::before { animation: none; content: "⠿"; } }
+
+/* ---------- rendered Markdown (chat): monospace, markdown-flavoured headings, boxed tables and code ---------- */
+.md { font-size: var(--text-chat); line-height: var(--lh-chat); overflow-wrap: anywhere; }
 .md > :first-child { margin-top: 0; }
 .md > :last-child { margin-bottom: 0; }
 .md p { margin: .55em 0; }
-.md h1, .md h2, .md h3, .md h4 { font-weight: var(--w-heading); margin: 1.1em 0 .35em; letter-spacing: var(--track-title); }
-.md h1, .md h2 { font-size: var(--text-chat-h2); line-height: var(--lh-chat-h2); }
-.md h3, .md h4 { font-size: var(--text-chat-h3); line-height: var(--lh-chat-h3); }
-.md ul, .md ol { padding-left: 1.35em; margin: .45em 0; }
-.md li { margin: .2em 0; }
-.md li::marker { color: var(--ink-3); font-variant-numeric: proportional-nums; }  /* browsers default markers to tnum */
+.md h1, .md h2, .md h3, .md h4 { font-size: inherit; line-height: inherit; font-weight: var(--w-strong); margin: 1.1em 0 .3em; color: var(--ink); }
+.md h1::before, .md h2::before { content: "## "; color: var(--ink-3); font-weight: var(--w-regular); }
+.md h3::before, .md h4::before { content: "### "; color: var(--ink-3); font-weight: var(--w-regular); }
+.md ul { list-style: none; padding-left: 2ch; margin: .45em 0; }
+.md ul > li { position: relative; }
+.md ul > li::before { content: "•"; position: absolute; left: -2ch; color: var(--ink-3); }
+.md ol { padding-left: 3ch; margin: .45em 0; }
+.md li { margin: .15em 0; }
+.md li::marker { color: var(--ink-3); }
 .md strong { font-weight: var(--w-strong); }
-.md blockquote { margin: .6em 0; padding: 0 0 0 var(--s-3); border-left: 2px solid var(--line-strong); color: var(--ink-2); }
-.md a { color: var(--accent); text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--accent) 35%, transparent); text-underline-offset: 2px; }
-.md a:hover { text-decoration-color: currentColor; }
-.md hr { border: 0; border-top: 1px solid var(--line); margin: 1.2em 0; }
-.inline-code { background: var(--surface); padding: 1px 3px; border-radius: 4px; }
+.md blockquote { position: relative; margin: .6em 0; padding-left: 2ch; color: var(--ink-2); }
+.md blockquote::before { content: ">"; position: absolute; left: 0; color: var(--ink-3); }
+.md a { color: var(--accent); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
+.md a:hover { color: var(--ink); }
+.md hr { border: 0; border-top: 1px dashed var(--line-strong); margin: 1.2em 0; }
+.md :not(pre) > code { padding: 0 .3ch; background: var(--surface); color: var(--syn-string); }
 .table-wrap { overflow-x: auto; margin: .7em 0; }
-.md table { border-collapse: collapse; font-size: var(--text-ui); line-height: var(--lh-ui); letter-spacing: var(--track-ui); overflow-wrap: normal; }
-.md th, .md td { border-bottom: 1px solid var(--line); padding: 7px var(--s-3) 7px 0; text-align: left; vertical-align: top; }
-.md th { font-weight: var(--w-medium); color: var(--ink-2); border-bottom-color: var(--line-strong); }
-.codeblock { margin: .7em 0; border-radius: var(--r-float); background: var(--surface); overflow: hidden; }
-.codeblock-bar { display: flex; align-items: center; justify-content: space-between; padding: 2px var(--s-1) 2px var(--s-3);
-  font-size: var(--text-small); line-height: var(--lh-small); color: var(--ink-2); border-bottom: 1px solid var(--line); }
-.codeblock pre { margin: 0; padding: var(--s-3); overflow-x: auto; font-size: var(--text-code); line-height: var(--lh-code); }
+.md table { border-collapse: collapse; border: 1px solid var(--line-strong); font-size: var(--text-ui); line-height: var(--lh-ui); overflow-wrap: normal; }
+.md th, .md td { border: 1px solid var(--line); padding: 3px 1ch; text-align: left; vertical-align: top; }
+.md th { font-weight: var(--w-strong); color: var(--ink); border-bottom-color: var(--line-strong); }
+.codeblock { margin: .7em 0; border: 1px solid var(--line-strong); border-radius: var(--r-control); background: var(--surface); overflow: hidden; }
+.codeblock-bar { display: flex; align-items: center; justify-content: space-between; padding: 0 var(--s-1) 0 1ch; min-height: 26px;
+  font-size: var(--text-small); line-height: var(--lh-small); color: var(--ink-2); border-bottom: 1px dashed var(--line-strong); }
+.codeblock-bar > :first-child::before { content: "─ "; color: var(--ink-3); }
+.codeblock pre { margin: 0; padding: var(--s-2) 1ch; overflow-x: auto; font-size: var(--text-code); line-height: var(--lh-code); }
 .dead-link { text-decoration: underline dotted; }
-.hljs-keyword, .hljs-selector-tag, .hljs-built_in { color: #7A3E8F; }
-.hljs-string, .hljs-attr-value, .hljs-regexp { color: #3B6E35; }
-.hljs-number, .hljs-literal { color: #9A5A12; }
-/* No italics in code: none of the bundled monos ship an italic, and synthesized italics look broken. */
-.hljs-comment, .hljs-quote { color: var(--ink-2); }
-.hljs-title, .hljs-section, .hljs-function .hljs-title { color: var(--accent); }
-.hljs-type, .hljs-attr, .hljs-variable, .hljs-template-variable { color: #93452C; }
+/* Syntax colours come from the active palette (palettes.css). */
+.hljs-keyword, .hljs-selector-tag, .hljs-built_in { color: var(--syn-keyword); }
+.hljs-string, .hljs-attr-value, .hljs-regexp { color: var(--syn-string); }
+.hljs-number, .hljs-literal { color: var(--syn-number); }
+.hljs-comment, .hljs-quote { color: var(--syn-comment); font-style: italic; }
+.hljs-title, .hljs-section, .hljs-function .hljs-title { color: var(--syn-function); }
+.hljs-type, .hljs-variable, .hljs-template-variable { color: var(--syn-type); }
+.hljs-attr, .hljs-attribute, .hljs-property { color: var(--syn-attr); }
 .hljs-addition { color: var(--approved); } .hljs-deletion { color: var(--danger); }
-@media (prefers-color-scheme: dark) {
-  .hljs-keyword, .hljs-selector-tag, .hljs-built_in { color: #C9A3E0; }
-  .hljs-string, .hljs-attr-value, .hljs-regexp { color: #A6CF9C; }
-  .hljs-number, .hljs-literal { color: #E8B77A; }
-  .hljs-type, .hljs-attr, .hljs-variable, .hljs-template-variable { color: #E9A188; }
-}
 
-/* ---------- document prose (serif; the pane's one distinctive element) ---------- */
-.doc-prose .md, .doc-prose.md { font-family: var(--font-serif); font-size: var(--text-doc); line-height: var(--lh-doc); letter-spacing: var(--track-doc);
-  font-feature-settings: var(--ff-doc); max-width: var(--measure-doc); }
-.doc-prose .md h1, .doc-prose .md h2, .doc-prose .md h3, .doc-prose .md h4 { font-family: var(--font-serif); font-weight: var(--w-doc-heading); }
+/* ---------- document prose: a proportional serif inside the terminal frame ---------- */
+.doc-prose .md, .doc-prose.md { font-family: var(--font-serif); font-size: var(--text-doc); line-height: var(--lh-doc);
+  font-feature-settings: var(--ff-doc); font-variant-ligatures: normal; max-width: var(--measure-doc); }
+.doc-prose .md :is(h1, h2, h3, h4) { font-family: var(--font-serif); font-weight: var(--w-doc-heading); color: var(--ink); }
+/* signature: the heading level as dimmed markdown hashes, set in the interface mono */
+.doc-prose .md :is(h1, h2, h3, h4)::before { font-family: var(--font-ui); font-size: var(--text-ui); font-weight: var(--w-regular); color: var(--ink-3);
+  vertical-align: .12em; }
+.doc-prose .md h1::before { content: "# "; }
+.doc-prose .md h2::before { content: "## "; }
+.doc-prose .md :is(h3, h4)::before { content: "### "; }
 .doc-prose .md h1 { font-size: var(--text-h1); line-height: var(--lh-h1); letter-spacing: var(--track-h1); margin: 0 0 .6em; }
-.doc-prose .md h2 { font-size: var(--text-h2); line-height: var(--lh-h2); letter-spacing: var(--track-h2); margin: 1.5em 0 .45em; }
-.doc-prose .md h3 { font-size: var(--text-h3); line-height: var(--lh-h3); letter-spacing: var(--track-h3); margin: 1.3em 0 .35em; }
+.doc-prose .md h2 { font-size: var(--text-h2); line-height: var(--lh-h2); letter-spacing: var(--track-h2); margin: 1.5em 0 .4em; }
+.doc-prose .md h3 { font-size: var(--text-h3); line-height: var(--lh-h3); margin: 1.3em 0 .3em; }
 .doc-prose .md h4 { font-size: var(--text-doc); line-height: var(--lh-doc); margin: 1.2em 0 .3em; }
 .doc-prose .md p { margin: .7em 0; }
+.doc-prose .md ul > li::before, .doc-prose .md blockquote::before { font-family: var(--font-ui); }
 /* Tables and code inside documents use the interface and code faces at their own sizes. */
-.doc-prose .md table { font-family: var(--font-sans); font-feature-settings: var(--ff-text); letter-spacing: var(--track-ui); }
+.doc-prose .md table { font-family: var(--font-ui); font-feature-settings: var(--ff-text); font-variant-ligatures: none; }
 .doc-prose .md pre { font-size: var(--text-code); line-height: var(--lh-code); }
 .doc-prose .md :not(pre) > code { font-size: var(--code-inline-doc); }

@@ -89,8 +89,24 @@ export function relativeDay(iso: string) {
   return d.toLocaleDateString([], { month: 'short', day: 'numeric', year: d.getFullYear() === new Date().getFullYear() ? undefined : 'numeric' });
 }
 
-/** Participant colours (docs/DESIGN.md): slate-blue, teal, plum, ochre, moss, brick — muted, AA with white initials. */
+/**
+ * Participant colours (docs/DESIGN.md): six slots stored by these identifiers (unchanged, so existing groups keep their
+ * colour) and drawn from the active palette — blue, teal, violet, yellow, green, orange. A colour outside the six slots
+ * (older data) is used as stored.
+ */
 export const PALETTE = ['#4F6A9A', '#2F7478', '#7D4F84', '#8E6420', '#557236', '#A24D37'];
+const slot = (color?: string) => (color ? PALETTE.indexOf(color.toUpperCase()) : -1);
+/** Fill for an avatar or swatch. */
+export function participantFill(color?: string): string | undefined {
+  const i = slot(color);
+  return i < 0 ? color : `var(--avatar-${i + 1})`;
+}
+/** Text colour for a participant's name (the slot's AA-checked text variant). */
+export function participantInk(color?: string): string | undefined {
+  const i = slot(color);
+  if (i >= 0) return `var(--avatar-${i + 1}-name)`;
+  return color ? `color-mix(in srgb, ${color} 55%, var(--ink))` : undefined;
+}
 
 export const ROLE_PRESETS: Record<string, { title: string; prompt: string }> = {
   pm: {
