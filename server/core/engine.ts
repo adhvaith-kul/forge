@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import type { Effort, ProviderAdapter, ProviderId, ToolSpec, ToolExecutor, TurnEvent } from '../providers/types.ts';
 import { nowIso } from '../db/index.ts';
 import { buildTurn, type ContextDeps } from './context.ts';
-import { findMentions, parseControlTokens, parseOwnerCommand } from './mentions.ts';
+import { findMentions, ownerRecipients, parseControlTokens, parseOwnerCommand } from './mentions.ts';
 import type { EventBus } from './events.ts';
 import type { Discussion, Message, Mode, Participant, Run, Store } from './store.ts';
 
@@ -292,7 +292,7 @@ export class Engine {
 
   private resolveOwnerTargets(d: Discussion, text: string, people: Participant[], explicit?: string[]): string[] {
     const ids = new Set(people.map(p => p.id));
-    const mentioned = findMentions(text, people);
+    const mentioned = ownerRecipients(text, people);
     if (mentioned.length) return mentioned;
     if (explicit?.length) return explicit.filter(id => ids.has(id));
     const group = this.store.group(d.groupId)!;

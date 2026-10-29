@@ -420,17 +420,18 @@ export class ChatGptAdapter implements ProviderAdapter {
     };
     const usageEvent = (): TurnEvent[] => haveUsage ? [{ type: 'usage', usage: { ...totals } }] : [];
 
-    // Effort: only send when verified; never silently drop a chosen effort.
+    // Effort: send the chosen effort. Unknown efforts are learned from the response (accepted → supported;
+    // 400 unsupported_capability → unsupported + clear error). Never silently drop a chosen effort.
     let reasoning: Item | undefined;
+    let effortUnverified = false;
     if (req.effort !== undefined) {
       const st = this.effortState(req.model, req.effort);
-      if (st !== 'supported') {
+      if (st === 'unsupported') {
         yield { type: 'error', code: 'effort_unsupported', retryable: false,
-          message: st === 'unsupported'
-            ? `Reasoning effort "${req.effort}" is not supported for ${req.model} on ChatGPT plan usage. Choose another effort or none.`
-            : `Reasoning effort "${req.effort}" has not been verified for ${req.model} on ChatGPT plan usage yet (run the effort probe first).` };
+          message: `Reasoning effort "${req.effort}" is not supported for ${req.model} on ChatGPT plan usage. Choose another effort.` };
         return;
       }
+      effortUnverified = st === undefined;
       reasoning = { effort: req.effort };
     }
 
@@ -484,6 +485,7 @@ export class ChatGptAdapter implements ProviderAdapter {
         return;
       }
       addUsage(round.usage);
+      if (effortUnverified && reasoning) { this.record(req.model, req.effort!, 'supported'); effortUnverified = false; }
 
       const calls = round.outputItems.filter((it) => it.type === 'function_call');
       if (calls.length === 0) {

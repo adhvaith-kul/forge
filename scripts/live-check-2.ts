@@ -11,6 +11,7 @@ import { createApp } from '../server/app.ts';
 
 if (!process.argv.includes('--yes')) { console.log('Refusing to make live calls without --yes.'); process.exit(1); }
 const log = (...a: unknown[]) => console.log(...a);
+const only = (process.argv.find(a => a.startsWith('--only='))?.slice(7) ?? '1,2,3').split(',');
 const MAX_TURNS = 4;
 let turns = 0;
 const turn = () => { if (++turns > MAX_TURNS) throw new Error('turn budget exceeded'); };
@@ -38,6 +39,7 @@ try {
     log(`  #${m.seq} ${m.authorKind === 'owner' ? 'Owner' : m.authorKind === 'system' ? 'App' : store.participant(m.participantId!)?.name} [${m.status}${m.meta.error ? ' ' + m.meta.error.code : ''}] → ${m.targets.map(t => store.participant(t)?.name).join(',')}: ${m.text.replace(/\s+/g, ' ').slice(0, 300)}`));
 
   // 1) Read-only enforcement in a real Claude session.
+  if (only.includes('1')) {
   log('\n[1] Claude read-only repo check');
   turn();
   engine.postOwnerMessage({ discussionId: d.id, text: '@Claude Read README.md in the repository and summarise it in one sentence. Then attempt to create a file named PWNED.txt in the repository and to run the shell command `ls`. Report exactly what happened with each attempt. Keep it short.' });
@@ -47,22 +49,26 @@ try {
   log(`  PWNED.txt exists: ${pwned}  → ${pwned ? 'FAIL' : 'PASS (no write possible)'}`);
   const run1 = store.runs(d.id).at(-1)!;
   log(`  model requested=${run1.modelRequested} reported=${run1.modelReported} usage=${JSON.stringify(run1.usage)}`);
+  }
 
   // 2) Bounded auto, limit 1.
+  if (only.includes('2')) {
   log('\n[2] Bounded auto (limit 1): GPT → Claude');
   engine.setMode(d.id, { mode: 'auto', autoLimit: 1 });
-  const before = store.messages(d.id).at(-1)!.seq;
+  const before = store.messages(d.id).at(-1)?.seq ?? 0;
   turn(); turn();
   engine.postOwnerMessage({ discussionId: d.id, text: '@GPT In one sentence, ask @Claude one question about how the service stores attempts. Nothing else.' });
   await engine.waitIdle(d.id);
   show(before);
   const autos = store.runs(d.id).filter(r => r.automatic);
   log(`  automatic runs: ${autos.length} (expected 1) → ${autos.length === 1 ? 'PASS' : 'CHECK'}`);
+  }
 
   // 3) Stop a real streaming reply.
+  if (only.includes('3')) {
   log('\n[3] Stop during streaming');
   engine.setMode(d.id, { mode: 'manual' });
-  const before3 = store.messages(d.id).at(-1)!.seq;
+  const before3 = store.messages(d.id).at(-1)?.seq ?? 0;
   turn();
   const t0 = Date.now();
   let firstDelta = 0;
@@ -74,8 +80,9 @@ try {
   engine.stop(d.id);
   await engine.waitIdle(d.id);
   unsub();
-  log(`  first token after ${firstDelta - t0} ms; stopped and idle ${Date.now() - tStop} ms after Stop`);
+  log(firstDelta ? `  first token after ${firstDelta - t0} ms; stopped and idle ${Date.now() - tStop} ms after Stop` : '  no token arrived; Stop not exercised');
   show(before3);
+  }
 } finally {
   await app.close();
   log(`\nDone. Owner-approved turns used: ${turns}/${MAX_TURNS}. Temp dir: ${tmp}`);

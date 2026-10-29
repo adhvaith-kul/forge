@@ -286,11 +286,21 @@ test('401 triggers exactly one refresh and retry; second 401 → auth error', as
   assert.equal(fake.refreshCount, before + 2);
 });
 
-test('effort: unknown or unsupported → effort_unsupported with no request; supported → sent', async () => {
-  // Unknown: never sent, never silently dropped.
+test('effort: unknown is sent and learned; unsupported → effort_unsupported with no request; supported → sent', async () => {
+  // Unknown and accepted: sent, then recorded as supported.
+  fake.effortSupport['gpt-test-1'] = ['high'];
+  fake.script = [{ kind: 'text', chunks: ['ok'] }];
   let t = terminal(await collect(adapter.runTurn(req({ effort: 'high' }))));
+  assert.equal(t.type, 'done');
+  assert.deepEqual(fake.responsesRequests.at(-1)!.body.reasoning, { effort: 'high' });
+  assert.equal(caps['gpt-test-1'].efforts?.high, 'supported');
+  // Unknown and rejected: surfaced as effort_unsupported (never silently dropped) and recorded.
+  t = terminal(await collect(adapter.runTurn(req({ effort: 'xhigh' }))));
   assert.equal(t.type === 'error' && t.code, 'effort_unsupported');
-  assert.equal(fake.responsesRequests.length, 0);
+  assert.equal(caps['gpt-test-1'].efforts?.xhigh, 'unsupported');
+  delete caps['gpt-test-1'];
+  (adapter as unknown as { capabilities: Record<string, unknown> }).capabilities = {};
+  delete fake.effortSupport['gpt-test-1'];
 
   // Probe against the fake: low+medium supported, others rejected.
   fake.effortSupport['gpt-test-1'] = ['low', 'medium'];

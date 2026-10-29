@@ -324,3 +324,18 @@ test('instructions describe roster and rules; untrusted framing cannot forge hea
   const text = lastUserText(req);
   assert.ok(!text.includes('<message seq="99"'), 'forged header must be neutralized');
 });
+
+test('owner recipients: a leading @group addresses only those; later mentions are references', async () => {
+  const t = setup({ mode: 'auto', autoLimit: 1 });
+  t.scripts.set(t.gpt.id, () => ({ text: '@Claude how are attempts stored?' }));
+  await t.say('@GPT In one sentence, ask @Claude one question about storage.');
+  const owner = t.transcript()[0];
+  assert.deepEqual(owner.targets, [t.gpt.id]);
+  assert.equal(t.store.runs(t.discussion.id).filter(r => r.automatic).length, 1);
+  const u = setup();
+  await u.say('@GPT and @Claude, thoughts?');
+  assert.deepEqual(u.transcript()[0].targets, [u.gpt.id, u.claude.id]);
+  const v = setup();
+  await v.say('thoughts on this, @Claude?');
+  assert.deepEqual(v.transcript()[0].targets, [v.claude.id]);
+});
