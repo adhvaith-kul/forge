@@ -241,8 +241,8 @@ void app.usage.refresh('openrouter');
 if (!app.store.projects().length) {
   const project = app.store.createProject({ name: 'Learning Platform', description: 'An adaptive learning product for professional certification.' });
   const group = app.store.createGroup({ projectId: project.id, name: 'Architecture', defaultMode: 'manual' });
-  app.store.addParticipant({ groupId: group.id, name: 'GPT', provider: 'chatgpt', model: 'fake-large', effort: 'high', roleTitle: 'Product Manager', color: '#2f6f5e' });
-  app.store.addParticipant({ groupId: group.id, name: 'Claude', provider: 'claude-cli', model: 'fake-large', effort: 'high', roleTitle: 'Technical Lead', color: '#b4532a' });
+  app.store.addParticipant({ groupId: group.id, name: 'GPT', provider: 'chatgpt', model: 'fake-large', effort: 'high', roleTitle: 'Product Manager', color: '#2F7478' });
+  app.store.addParticipant({ groupId: group.id, name: 'Claude', provider: 'claude-cli', model: 'fake-large', effort: 'high', roleTitle: 'Technical Lead', color: '#A24D37' });
   const firstDisc = app.store.createDiscussion({ groupId: group.id, topic: 'Assessment engine' });
   seedUsageHistory(firstDisc.id, group.id);
   // Dev-only (AL_DEV_SEED=two): a second, separate project with its own group, document, knowledge and a turn waiting
@@ -254,8 +254,8 @@ if (!app.store.projects().length) {
     const billing = app.store.createProject({ name: 'Billing Platform', description: 'Usage-based billing for the API.',
       instructions: 'Invoices must be reproducible from raw usage events.' });
     const payments = app.store.createGroup({ projectId: billing.id, name: 'Payments', defaultMode: 'manual' });
-    const pg = app.store.addParticipant({ groupId: payments.id, name: 'GPT', provider: 'chatgpt', model: 'fake-large', effort: 'high', roleTitle: 'Product Manager', color: '#2f6f5e' });
-    app.store.addParticipant({ groupId: payments.id, name: 'Claude', provider: 'claude-cli', model: 'fake-large', effort: 'high', roleTitle: 'Technical Lead', color: '#b4532a' });
+    const pg = app.store.addParticipant({ groupId: payments.id, name: 'GPT', provider: 'chatgpt', model: 'fake-large', effort: 'high', roleTitle: 'Product Manager', color: '#2F7478' });
+    app.store.addParticipant({ groupId: payments.id, name: 'Claude', provider: 'claude-cli', model: 'fake-large', effort: 'high', roleTitle: 'Technical Lead', color: '#A24D37' });
     const pd = app.store.createDiscussion({ groupId: payments.id, topic: 'Invoice generation' });
     app.artifacts.create({ projectId: billing.id, groupId: payments.id, discussionId: pd.id, title: 'Invoicing spec', authorKind: 'owner',
       content: '# Invoicing\n\n## Usage events\nEvents are immutable and idempotent by event id.\n' });
@@ -273,7 +273,7 @@ function seedUsageHistory(discussionId: string, groupId: string) {
   const people = app.store.participants(groupId);
   const research = app.store.createGroup({ projectId: app.store.group(groupId)!.projectId, name: 'Research', defaultMode: 'manual' });
   const orP = app.store.addParticipant({ groupId: research.id, name: 'Scout', provider: 'openrouter', model: 'openai/gpt-test', effort: 'low',
-    roleTitle: 'Researcher', color: '#6b5bd2' });
+    roleTitle: 'Researcher', color: '#7D4F84' });
   const orD = app.store.createDiscussion({ groupId: research.id, topic: 'Market scan' });
   const plan: [string, string, string, string, number, number, number | null][] = [];
   for (let day = 13; day >= 0; day--) {
