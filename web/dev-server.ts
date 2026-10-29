@@ -14,6 +14,8 @@ import { OpenRouterAdapter } from '../server/providers/openrouter/adapter.ts';
 import { FileStore } from '../server/secrets/store.ts';
 import { claudeLimitsFromEvents, codexLimitsFromResult } from '../server/usage/limits.ts';
 import { Roadmap, type Actor, type Level, type Status } from '../server/core/roadmap.ts';
+import { newId } from '../server/db/index.ts';
+import type { RootSpec } from '../server/orchestrator/types.ts';
 
 const dataDir = process.env.AL_DATA_DIR ?? fs.mkdtempSync(path.join(os.tmpdir(), 'al-dev-'));
 const port = Number(process.env.AL_PORT ?? 4318);
@@ -116,6 +118,12 @@ const devSwitch = (req: TurnRequest): FakeReply | undefined => {
   }
   // Dev-only: '[simulate roadmap]' makes the participant plan work through the roadmap tools (live roadmap updates + chip).
   if (t.lastIndexOf('[simulate roadmap]') > t.lastIndexOf('<message ')) return roadmapReply(req);
+  // Dev-only: '[simulate work]' animates a worker and a reviewer on the next open ticket (Work view, live org chart).
+  if (t.lastIndexOf('[simulate work]') > t.lastIndexOf('<message ')) {
+    const projectId = app.store.group(app.store.discussion(req.sessionKey.split(':')[0])!.groupId)!.projectId;
+    const started = animateWork(projectId);
+    return { text: started ? `Simulating agent work on *${started}* — open **Work** to watch the org chart.` : 'Nothing to simulate: no open ticket.', chunkDelayMs: 10 };
+  }
   if (t.includes('[simulate usage limit]') && !t.includes('[simulate signed out]')) {
     return { error: { code: 'usage_limit', message: "You've hit your ChatGPT usage limit · resets 3:45 PM. See ChatGPT Settings → Usage." } };
   }
@@ -237,10 +245,23 @@ const orMode = process.env.AL_DEV_OPENROUTER ?? 'credits';
 if (orMode !== 'none' && !(await orAccount.hasKey())) await orAccount.setKey('sk-or-v1-dev');
 if (orMode === 'credits') await orAccount.setManagementKey('sk-or-v1-dev-mgmt').catch(() => {});
 
+// The CTO runs on a scripted fake Claude Code CLI (web/dev-cto-claude.ts): real app tools over the local MCP endpoint, no model.
+const FAKE_CTO = path.resolve(import.meta.dirname, 'dev-cto-claude.ts');
 app = await createApp({
   config: { dataDir, port },
   providers: [chatgptFake, new FakeProvider(scripted(claude), 'claude-cli'), new OpenRouterAdapter({ account: orAccount, baseUrl: fakeOr.apiBase })],
   openrouter: orAccount,
+  orchestrator: { claudeBin: process.execPath, claudeBinArgs: [FAKE_CTO], codexBin: process.execPath, codexBinArgs: [FAKE_CTO] },
+});
+// '[simulate work]' in the CTO chat also animates the next open ticket.
+const handledCto = new Set<string>();
+app.bus.subscribe(({ event }) => {
+  if (event.type !== 'cto.updated' || !event.projectId) return;
+  for (const m of app.ctoMemory.messages(event.projectId)) {
+    if (m.role !== 'owner' || handledCto.has(m.id) || !m.text.includes('[simulate work]')) continue;
+    handledCto.add(m.id);
+    setTimeout(() => animateWork(event.projectId!), 2500);
+  }
 });
 
 // Dev-only plan limits (the real app reads these from Claude Code and Codex). AL_DEV_USAGE sets Claude's 5-hour percentage
@@ -353,7 +374,7 @@ function seedRoadmap(projectId: string, groupId: string, discussionId: string) {
     { t: 'Assessment engine', kids: [
       { t: 'Attempts', kids: [
         { t: 'Recording', kids: [
-          { t: 'Append-only attempt log', s: 'in_progress', sum: 'Every submission is written once; corrections are new rows.',
+          { t: 'Append-only attempt log', s: 'ready', sum: 'Every submission is written once; corrections are new rows.',
             acc: ['No UPDATE or DELETE on attempt rows', 'Each attempt references a QuestionVersion'] },
           { t: 'Pin rubric version on each score', s: 'ready', acc: ['Score rows carry rubric_version_id'] },
         ] },
@@ -374,6 +395,7 @@ function seedRoadmap(projectId: string, groupId: string, discussionId: string) {
   const id = (t: string) => ids.get(t)!;
   rm.update(id('Pin rubric version on each score'), owner, { dependsOn: [id('Append-only attempt log')] });
   rm.addLink(id('Append-only attempt log'), owner, { type: 'spec', ref: spec.id, section: 'Data model', version: 1 });
+  seedWork(projectId, rm, id);
   rm.markSeen(projectId, rm.lastSeq(projectId));
   // Unseen: what the participants did in the last discussion.
   rm.addLink(id('Score at submission'), model(gptP), { type: 'spec', ref: spec.id, section: 'Scoring', version: 1 }, 'Spec section agreed');
@@ -387,3 +409,217 @@ function seedRoadmap(projectId: string, groupId: string, discussionId: string) {
 const stop = async () => { await app.close(); process.exit(0); };
 process.on('SIGINT', stop);
 process.on('SIGTERM', stop);
+
+// ------------------------------------------------------------------ Work: tickets, an org chart and the CTO's memory (dev only)
+
+function minutes(n: number) { return n * 60_000; }
+type Ev = { type: 'al' | 'codex' | 'claude'; subtype?: string; payload: Record<string, unknown> };
+/**
+ * Records one root agent's events through the real reducer, then spreads their timestamps over `spanMin` minutes ending
+ * `endMinAgo` minutes ago and rebuilds the nodes, so ages and durations look like a real run.
+ */
+function seedAgent(spec: Omit<RootSpec, 'id' | 'cwd'> & { cwd?: string }, events: Ev[], spanMin: number, endMinAgo = 0): string {
+  const id = newId('ag_');
+  app.agents.begin({ ...spec, id, cwd: spec.cwd ?? spec.worktreePath ?? path.join(dataDir, 'orchestrator', 'cto', spec.projectId, 'workspace') });
+  for (const e of events) {
+    if (e.type === 'claude') app.agents.ingestClaude(id, spec.projectId, e.payload);
+    else app.agents.ingest(id, spec.projectId, e.type, e.subtype ?? null, e.payload);
+  }
+  const rows = app.db.prepare('SELECT seq FROM agent_events WHERE root_id=? ORDER BY seq').all(id) as { seq: number }[];
+  const end = Date.now() - minutes(endMinAgo);
+  rows.forEach((r, i) => {
+    const at = new Date(end - minutes(spanMin) + (rows.length > 1 ? (minutes(spanMin) * i) / (rows.length - 1) : 0)).toISOString();
+    app.db.prepare('UPDATE agent_events SET received_at=? WHERE seq=?').run(at, r.seq);
+  });
+  app.agents.rebuild(id);
+  app.db.prepare('UPDATE agent_nodes SET created_at=started_at WHERE root_id=?').run(id);
+  return id;
+}
+function cl(payload: Record<string, unknown>): Ev { return { type: 'claude', payload }; }
+function sysEv(subtype: string, o: Record<string, unknown> = {}): Ev { return cl({ type: 'system', subtype, session_id: 's', ...o }); }
+function say(text: string, model: string, tool?: { name: string; input: Record<string, unknown> }, extra: Record<string, unknown> = {}): Ev {
+  return cl({ type: 'assistant', parent_tool_use_id: null, ...extra, message: { model, content: [...(text ? [{ type: 'text', text }] : []), ...(tool ? [{ type: 'tool_use', id: newId('tu_'), ...tool }] : [])] } });
+}
+function toolResult(content: string, isError = false): Ev { return cl({ type: 'user', parent_tool_use_id: null, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'x', content, is_error: isError }] } }); }
+function result(text: string, input: number, output: number, cacheRead: number, isError = false): Ev {
+  return cl({ type: 'result', subtype: isError ? 'error_during_execution' : 'success', is_error: isError, num_turns: 12, result: text,
+    usage: { input_tokens: input, output_tokens: output, cache_read_input_tokens: cacheRead, cache_creation_input_tokens: Math.round(input / 8) } });
+}
+function cxEv(subtype: string, payload: Record<string, unknown>): Ev { return { type: 'codex', subtype, payload }; }
+function alEv(subtype: string, payload: Record<string, unknown> = {}): Ev { return { type: 'al', subtype, payload }; }
+
+function reviewerEvents(thread: string, verdict: string, tokens: number): Ev[] {
+  return [
+    cxEv('thread/started', { thread: { id: thread, model: 'gpt-6.1-sol', reasoningEffort: 'high', cliVersion: '0.80.0' } }),
+    cxEv('turn/started', { threadId: thread }),
+    cxEv('item/started', { threadId: thread, item: { type: 'commandExecution', command: 'git diff --stat main...HEAD' } }),
+    cxEv('item/completed', { threadId: thread, item: { type: 'commandExecution', command: 'git diff --stat main...HEAD', exitCode: 0 } }),
+    cxEv('item/started', { threadId: thread, item: { type: 'commandExecution', command: 'npm test -- attempts' } }),
+    cxEv('item/completed', { threadId: thread, item: { type: 'commandExecution', command: 'npm test -- attempts', exitCode: 0 } }),
+    cxEv('item/completed', { threadId: thread, item: { type: 'agentMessage', text: verdict } }),
+    cxEv('thread/tokenUsage/updated', { threadId: thread, tokenUsage: { total: { inputTokens: Math.round(tokens * 0.8), outputTokens: Math.round(tokens * 0.05), cachedInputTokens: Math.round(tokens * 0.15), totalTokens: tokens } } }),
+    cxEv('turn/completed', { threadId: thread, turn: { status: 'completed' } }),
+  ];
+}
+
+/** Four tickets in different phases, the agents that worked on them, and the CTO's memory. Work mode is on for this project. */
+function seedWork(projectId: string, rm: Roadmap, id: (t: string) => string) {
+  const owner: Actor = { kind: 'owner' };
+  const t = app.tickets;
+  const wt = (ticket: string, n: number) => ({ worktreePath: path.join(dataDir, 'worktrees', `${ticket}-${n}`), branch: `al/${ticket}-${n}` });
+  for (const item of ['Show worked solution after submit', 'Item response model v1']) rm.setStatus(id(item), owner, 'ready', 'Ready for the CTO');
+
+  // CTO: two earlier processes (each exits when idle long enough or on restart).
+  for (const [ago, text] of [[190, 'Cut tickets for the four Ready steps and started workers on three of them.'], [35, 'Sent output 1 of *Append-only attempt log* back with the reviewer\'s findings.']] as const) {
+    seedAgent({ projectId, kind: 'cto', harness: 'claude_code', name: 'CTO', role: 'cto', modelRequested: 'claude-opus-5-5', effortRequested: 'high', taskLabel: 'CTO' }, [
+      sysEv('init', { model: 'claude-opus-5-5', claude_code_version: '2.1.400' }),
+      say('Reading the roadmap and open tickets.', 'claude-opus-5-5', { name: 'mcp__app__roadmap_get', input: {} }),
+      toolResult('- [rm_…] phase: Assessment engine — in progress · 0/6 done …'),
+      say(text, 'claude-opus-5-5', { name: 'mcp__app__status_post', input: { text } }),
+      result(text, 38_000, 2_900, 112_000),
+      alEv('exit', { code: 0, signal: null }),
+    ], 6, ago);
+  }
+
+  // A — Append-only attempt log: output 1 needed changes; the worker is on output 2.
+  const a = t.create(projectId, id('Append-only attempt log'));
+  t.setInstructions(a.id, '1. Route every write to `attempt` through `AttemptRepository.append`.\n2. Remove UPDATE/DELETE paths (submit handler, import job, admin fix-up script).\n3. Add a migration test that asserts no UPDATE privilege on `attempt`.');
+  for (const e of [{ type: 'start' }, { type: 'output_ready' }, { type: 'checks_passed' },
+    { type: 'review_changes', findings: ['scripts/fix-attempt.ts still updates attempt rows in place', 'No test covers the import job'] }] as const) t.apply(a.id, e as never, 'seed');
+  const aw = wt(a.id, 1);
+  const a1 = seedAgent({ projectId, kind: 'worker', harness: 'claude_code', name: 'Worker', role: 'worker', modelRequested: 'claude-sonnet-5-5', effortRequested: 'medium',
+    taskLabel: 'Append-only attempt log', ticketId: a.id, ...aw }, [
+    sysEv('init', { model: 'claude-sonnet-5-5', claude_code_version: '2.1.400' }),
+    sysEv('session_state_changed', { state: 'running' }),
+    say('Reading the attempt write paths first.', 'claude-sonnet-5-5', { name: 'Grep', input: { pattern: 'INSERT INTO attempt|UPDATE attempt' } }),
+    toolResult('server/attempts/store.ts:41: INSERT INTO attempt …\nscripts/fix-attempt.ts:12: UPDATE attempt SET score …'),
+    sysEv('task_started', { task_id: 'explore-1', tool_use_id: 'tu_explore_1', subagent_type: 'Explore', description: 'Find every write to the attempt table', task_type: 'local_agent', model: 'claude-haiku-5-5' }),
+    cl({ type: 'assistant', agent_id: 'explore-1', parent_tool_use_id: 'tu_explore_1', message: { model: 'claude-haiku-5-5', content: [{ type: 'tool_use', id: 'g1', name: 'Grep', input: { pattern: 'attempt' } }] } }),
+    sysEv('task_progress', { task_id: 'explore-1', usage: { total_tokens: 18_400, tool_uses: 6, duration_ms: 41_000 }, last_tool_name: 'Grep' }),
+    sysEv('task_notification', { task_id: 'explore-1', status: 'completed', summary: 'Three writers: the submit handler, the CSV import job and the admin fix-up script.', usage: { total_tokens: 21_650, tool_uses: 7, duration_ms: 52_000 } }),
+    say('Three writers. Routing all of them through an append-only repository.', 'claude-sonnet-5-5', { name: 'Edit', input: { file_path: 'server/attempts/repository.ts' } }),
+    result('Output 1: AttemptRepository.append replaces direct writes in the submit handler and import job. Tests: attempts.test.ts (12 passing).', 41_000, 6_200, 120_000),
+    sysEv('session_state_changed', { state: 'running' }),
+    say('Addressing the review: the admin fix-up script still updated rows in place.', 'claude-sonnet-5-5', { name: 'Edit', input: { file_path: 'scripts/fix-attempt.ts' } }),
+    sysEv('task_started', { task_id: 'tests-2', tool_use_id: 'tu_tests_2', subagent_type: 'general-purpose', description: 'Write a test for the import job using the repository', task_type: 'local_agent', model: 'claude-sonnet-5-5' }),
+    sysEv('task_progress', { task_id: 'tests-2', usage: { total_tokens: 9_100, tool_uses: 3 }, last_tool_name: 'Write' }),
+  ], 26, 0);
+  t.recordAttempt(a.id, 1, { workerNodeId: a1, ...aw, baseSha: '3f9c2e1' });
+  seedAgent({ projectId, kind: 'reviewer', harness: 'codex', name: 'Reviewer', role: 'reviewer', modelRequested: 'gpt-6.1-sol', effortRequested: 'high',
+    taskLabel: 'Review output 1 · Append-only attempt log', ticketId: a.id, sessionId: 'thr_review_a1', ...aw }, [
+    ...reviewerEvents('thr_review_a1', '**Requires changes.**\n- `scripts/fix-attempt.ts` still runs `UPDATE attempt` — route it through the repository.\n- The CSV import job has no test.', 84_200),
+    alEv('exit', { code: 0, signal: null }),
+  ], 4, 12);
+
+  // B — Pin rubric version on each score: ticket cut, waiting for its dependency.
+  const b = t.create(projectId, id('Pin rubric version on each score'));
+  t.setInstructions(b.id, 'Add `rubric_version_id` (non-null) to `score`; backfill in batches of 10,000. Starts after *Append-only attempt log* merges.');
+
+  // C — Show worked solution after submit: approved, waiting to merge.
+  const c = t.create(projectId, id('Show worked solution after submit'));
+  t.setInstructions(c.id, 'Render the stored worked solution under the result screen once an attempt is submitted. No solution before submission.');
+  for (const e of [{ type: 'start' }, { type: 'output_ready' }, { type: 'checks_passed' }, { type: 'review_approved' }] as const) t.apply(c.id, e as never, 'seed');
+  const cw = wt(c.id, 1);
+  const c1 = seedAgent({ projectId, kind: 'worker', harness: 'claude_code', name: 'Worker', role: 'worker', modelRequested: 'claude-sonnet-5-5', effortRequested: 'medium',
+    taskLabel: 'Show worked solution after submit', ticketId: c.id, ...cw }, [
+    sysEv('init', { model: 'claude-sonnet-5-5', claude_code_version: '2.1.400' }),
+    say('Adding the solution panel to the result screen.', 'claude-sonnet-5-5', { name: 'Edit', input: { file_path: 'web/src/result/Solution.tsx' } }),
+    say('', 'claude-sonnet-5-5', { name: 'Bash', input: { command: 'npm test -- result' } }),
+    toolResult('✓ result.test.ts (9 tests)'),
+    result('Output 1: worked solution shown after submission only; 9 tests passing.', 22_000, 3_100, 64_000),
+    alEv('exit', { code: 0, signal: null }),
+  ], 18, 70);
+  t.recordAttempt(c.id, 1, { workerNodeId: c1, ...cw, baseSha: '3f9c2e1' });
+  seedAgent({ projectId, kind: 'reviewer', harness: 'codex', name: 'Reviewer', role: 'reviewer', modelRequested: 'gpt-6.1-sol', effortRequested: 'high',
+    taskLabel: 'Review output 1 · Show worked solution after submit', ticketId: c.id, sessionId: 'thr_review_c1', ...cw }, [
+    ...reviewerEvents('thr_review_c1', '**Approve.** Solution is gated on submission; tests cover both states.', 51_800),
+    alEv('exit', { code: 0, signal: null }),
+  ], 5, 52);
+
+  // D — Item response model v1: attempt 1 failed; attempt 2 waits for the owner's library choice.
+  const d = t.create(projectId, id('Item response model v1'));
+  t.setInstructions(d.id, 'Fit a 2-parameter IRT model nightly from attempts; expose `difficulty(question_version_id)`.');
+  for (const e of [{ type: 'start' }, { type: 'worker_failed', reason: 'Tests failed three times: calibration diverges on sparse items' }, { type: 'cto_revised' }] as const) t.apply(d.id, e as never, 'seed');
+  const d1w = wt(d.id, 1);
+  const d1 = seedAgent({ projectId, kind: 'worker', harness: 'claude_code', name: 'Worker', role: 'worker', modelRequested: 'claude-sonnet-5-5', effortRequested: 'high',
+    taskLabel: 'Item response model v1', ticketId: d.id, ...d1w }, [
+    sysEv('init', { model: 'claude-sonnet-5-5', claude_code_version: '2.1.400' }),
+    say('Implementing a 2PL fit with gradient descent.', 'claude-sonnet-5-5', { name: 'Write', input: { file_path: 'server/irt/fit.ts' } }),
+    say('', 'claude-sonnet-5-5', { name: 'Bash', input: { command: 'npm test -- irt' } }),
+    toolResult('✗ irt.test.ts › calibration converges on sparse items (NaN after 40 iterations)', true),
+    result('Tests failed three times: calibration diverges on sparse items.', 64_000, 9_800, 150_000, true),
+    alEv('exit', { code: 1, signal: null, stderrTail: 'Error: 3 tests failed in irt.test.ts' }),
+  ], 40, 95);
+  t.recordAttempt(d.id, 1, { workerNodeId: d1, ...d1w, baseSha: '3f9c2e1' });
+  const d2w = wt(d.id, 2);
+  const d2 = seedAgent({ projectId, kind: 'worker', harness: 'claude_code', name: 'Worker', role: 'worker', modelRequested: 'claude-opus-5-5', effortRequested: 'high',
+    taskLabel: 'Item response model v1 (attempt 2)', ticketId: d.id, ...d2w }, [
+    sysEv('init', { model: 'claude-opus-5-5', claude_code_version: '2.1.400' }),
+    sysEv('session_state_changed', { state: 'running' }),
+    say('A maintained library would avoid the divergence. Checking which dependency is allowed before adding one.', 'claude-opus-5-5', { name: 'Read', input: { file_path: 'package.json' } }),
+    sysEv('session_state_changed', { state: 'requires_action', reason: 'Which IRT library may I add: irt-js (MIT) or a hand-rolled 2PL model?' }),
+  ], 9, 3);
+  t.recordAttempt(d.id, 2, { workerNodeId: d2, ...d2w, baseSha: '7a1d004' });
+
+  // The CTO's memory.
+  const m = app.ctoMemory;
+  m.patchState(projectId, { sessionId: 'dev-cto-session', generation: 2, compactions: 1 });
+  m.addMessage(projectId, 'app', 'Started a fresh CTO session (#2) with a new brief.');
+  m.addMessage(projectId, 'owner', 'What is the plan for the assessment engine this week?');
+  m.addMessage(projectId, 'cto', 'Attempts first: the append-only log is the foundation for scoring and re-scoring. I cut four tickets from the Ready steps; three have workers. *Pin rubric version* waits for the attempt log because both change the score writer.');
+  m.post(projectId, 'Cut 4 tickets from Ready roadmap items. Started workers on *Append-only attempt log*, *Show worked solution after submit* and *Item response model v1*.', null, []);
+  m.post(projectId, 'Attempt 1 of *Item response model v1* failed: calibration diverges on sparse items. Attempt 2 runs on Opus at high effort and should use a maintained library; asked you which one is allowed.', null, []);
+  m.post(projectId, 'Reviewer (GPT) requested changes on output 1 of *Append-only attempt log*: the admin fix-up script still updates rows. Sent the findings back to the worker.', null, []);
+  // Spread the seeded chat over the afternoon so it reads in order (they were all written in the same millisecond).
+  const order: [string, number][] = [['Started a fresh CTO session', 200], ['What is the plan', 185], ['Attempts first', 184], ['Cut 4 tickets', 180],
+    ['Attempt 1 of', 92], ['Reviewer (GPT) requested', 34]];
+  for (const [prefix, ago] of order) {
+    const at = new Date(Date.now() - minutes(ago)).toISOString();
+    app.db.prepare("UPDATE cto_messages SET created_at=? WHERE project_id=? AND text LIKE ?").run(at, projectId, `${prefix}%`);
+    app.db.prepare("UPDATE cto_status_posts SET created_at=? WHERE project_id=? AND text LIKE ?").run(at, projectId, `${prefix}%`);
+  }
+  m.recordDecision(projectId, { text: 'Attempts are append-only; corrections are new rows.', rationale: 'Historical results must stay explainable for 12 months.', decidedBy: 'owner', pinned: true });
+  m.recordDecision(projectId, { text: 'Claude workers are reviewed by GPT through Codex.', rationale: 'A different model reviews every change (owner policy).', decidedBy: 'cto' });
+  const first = m.recordDecision(projectId, { text: 'Run the rubric backfill in one transaction.', rationale: 'Simplest to reason about.', decidedBy: 'cto' });
+  m.recordDecision(projectId, { text: 'Backfill rubric_version_id in batches of 10,000.', rationale: 'One transaction over 40M attempts would lock the table for minutes.', decidedBy: 'cto', supersedes: first.id });
+  m.writeNote(projectId, 'conventions', '- Tests live next to the code (`*.test.ts`).\n- Migrations are forward-only; every one has a test.\n- Workers commit with the ticket id in the subject.', 'cto');
+  m.writeNote(projectId, 'risks', 'Score writer is touched by two tickets (attempt log, rubric pin) — keep them sequential.', 'cto');
+  m.ask(projectId, { text: '*Item response model v1* needs an IRT implementation. Which may the worker use?', options: ['irt-js (MIT, 40 kB)', 'Hand-roll a 2PL model (no dependency)', 'Pause this ticket until the assessment engine ships'], blocksTickets: [d.id] });
+  // The seeded agents queued wake-ups for the CTO; they are part of the seeded history, not news.
+  app.db.prepare("UPDATE cto_events SET delivered_at=?, turn_id='seed' WHERE project_id=? AND delivered_at IS NULL").run(new Date().toISOString(), projectId);
+  app.store.setWorkMode(projectId, true);
+}
+
+/** Dev-only: a worker and then a GPT reviewer on the next open ticket, one event every ~0.8 s. Returns the ticket title. */
+function animateWork(projectId: string): string | undefined {
+  const t = app.tickets.list(projectId).find(x => x.state.phase === 'open');
+  if (!t) return undefined;
+  const w = { worktreePath: path.join(dataDir, 'worktrees', `${t.id}-1`), branch: `al/${t.id}-1` };
+  app.tickets.apply(t.id, { type: 'start' }, 'sim');
+  const worker = newId('ag_');
+  app.agents.begin({ id: worker, projectId, kind: 'worker', harness: 'claude_code', name: 'Worker', role: 'worker', modelRequested: 'claude-sonnet-5-5',
+    effortRequested: 'medium', taskLabel: t.title, ticketId: t.id, cwd: w.worktreePath, ...w });
+  app.tickets.recordAttempt(t.id, 1, { workerNodeId: worker, ...w, baseSha: '9e0b7c2' });
+  const reviewer = newId('ag_');
+  const steps: (() => void)[] = [
+    () => app.agents.ingestClaude(worker, projectId, { type: 'system', subtype: 'init', model: 'claude-sonnet-5-5', claude_code_version: '2.1.400' }),
+    () => app.agents.ingestClaude(worker, projectId, { type: 'system', subtype: 'session_state_changed', state: 'running' }),
+    () => app.agents.ingestClaude(worker, projectId, { type: 'assistant', parent_tool_use_id: null, message: { model: 'claude-sonnet-5-5', content: [{ type: 'text', text: 'Reading the score writer.' }, { type: 'tool_use', id: 'r1', name: 'Read', input: { file_path: 'server/scoring/write.ts' } }] } }),
+    () => app.agents.ingestClaude(worker, projectId, { type: 'system', subtype: 'task_started', task_id: 'mig', tool_use_id: 'tu_mig', subagent_type: 'general-purpose', description: 'Draft the migration and its test', task_type: 'local_agent', model: 'claude-haiku-5-5' }),
+    () => app.agents.ingestClaude(worker, projectId, { type: 'system', subtype: 'task_progress', task_id: 'mig', usage: { total_tokens: 6_400, tool_uses: 2 }, last_tool_name: 'Write' }),
+    () => app.agents.ingestClaude(worker, projectId, { type: 'system', subtype: 'task_progress', task_id: 'mig', usage: { total_tokens: 14_900, tool_uses: 5 }, last_tool_name: 'Bash' }),
+    () => app.agents.ingestClaude(worker, projectId, { type: 'system', subtype: 'task_notification', task_id: 'mig', status: 'completed', summary: 'Migration 0042 adds rubric_version_id with a batched backfill; test passes.', usage: { total_tokens: 17_200, tool_uses: 6, duration_ms: 4_000 } }),
+    () => app.agents.ingestClaude(worker, projectId, { type: 'assistant', parent_tool_use_id: null, message: { model: 'claude-sonnet-5-5', content: [{ type: 'tool_use', id: 'e1', name: 'Edit', input: { file_path: 'server/scoring/write.ts' } }] } }),
+    () => app.agents.ingestClaude(worker, projectId, { type: 'result', subtype: 'success', is_error: false, num_turns: 9, result: 'Output 1: scores carry rubric_version_id; migration 0042 with batched backfill; 14 tests passing.',
+      usage: { input_tokens: 28_000, output_tokens: 4_100, cache_read_input_tokens: 70_000, cache_creation_input_tokens: 3_000 } }),
+    () => { app.tickets.apply(t.id, { type: 'output_ready' }, 'sim'); app.tickets.apply(t.id, { type: 'checks_passed' }, 'sim'); },
+    () => app.agents.begin({ id: reviewer, projectId, kind: 'reviewer', harness: 'codex', name: 'Reviewer', role: 'reviewer', modelRequested: 'gpt-6.1-sol',
+      effortRequested: 'high', taskLabel: `Review output 1 · ${t.title}`, ticketId: t.id, sessionId: `thr_${reviewer}`, cwd: w.worktreePath, ...w }),
+    ...reviewerEvents(`thr_${reviewer}`, '**Approve.** Backfill is batched and the writer always sets the rubric version.', 47_300)
+      .map(e => () => { app.agents.ingest(reviewer, projectId, 'codex', e.subtype!, e.payload); }),
+    () => { app.agents.ingest(reviewer, projectId, 'al', 'exit', { code: 0, signal: null }); app.tickets.apply(t.id, { type: 'review_approved' }, 'sim'); },
+    () => app.agents.ingest(worker, projectId, 'al', 'exit', { code: 0, signal: null }),
+  ];
+  steps.forEach((fn, i) => setTimeout(() => { try { fn(); } catch (e) { console.error('simulate work:', (e as Error).message); } }, 800 * (i + 1)));
+  return t.title;
+}

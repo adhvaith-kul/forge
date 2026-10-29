@@ -1,6 +1,21 @@
 // Client-side mirrors of server routing rules (server/core/mentions.ts, engine.ts defaultTargets).
 import type { Participant } from './types.ts';
 
+/** server/core/store.ts CTO_PARTICIPANT_ID: the project's CTO writes discussion replies under this id. */
+export const CTO_PARTICIPANT_ID = 'cto';
+/**
+ * The CTO as a participant-shaped entry for routing and rendering. The engine treats `@CTO` as an extra handle with the
+ * same leading-mention rule, unless a group participant already has the handle "CTO" (that participant wins).
+ */
+export const CTO_PERSON: Participant = {
+  id: CTO_PARTICIPANT_ID, groupId: '', name: 'CTO', handle: 'CTO', provider: 'claude-cli', model: '', effort: null,
+  roleTitle: 'Runs Work', rolePrompt: '', color: 'var(--ink)', position: 999, active: true,
+};
+/** The people an owner message can address: the group's participants plus the CTO when its handle is free. */
+export function withCto(people: Participant[]): Participant[] {
+  return people.some(p => p.handle.toLowerCase() === 'cto') ? people : [...people, CTO_PERSON];
+}
+
 export function maskNonProse(text: string): string {
   const blank = (s: string) => s.replace(/[^\n]/g, ' ');
   let out = text.replace(/(^|\n)(```|~~~)[^\n]*\n[\s\S]*?(\n\2[^\n]*(?=\n|$)|$)/g, blank);
