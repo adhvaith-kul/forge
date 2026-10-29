@@ -5,7 +5,8 @@ import { api } from '../api.ts';
 import { attempt, loadKb, loadReview, openDocVersion, toast, useStore } from '../store.ts';
 import type { KbItem, ReviewDocument } from '../types.ts';
 import { timeLabel } from '../lib.ts';
-import { DiffView } from './DiffView.tsx';
+import { ChangesView } from './Changes.tsx';
+import { Markdown } from './Markdown.tsx';
 import { KbCard } from './Knowledge.tsx';
 
 interface Group { key: string; discussionId: string | null; label: string; documents: ReviewDocument[]; knowledge: KbItem[] }
@@ -113,7 +114,9 @@ function DocReviewCard({ d }: { d: ReviewDocument }) {
         v{d.head.number} by {who} · {timeLabel(d.head.createdAt)} · {d.approved ? `last approved v${d.approved.number}` : 'never approved'}
         {d.head.note ? ` — ${d.head.note}` : ''}
       </p>
-      {open && (diff ? <div className="finish-diff"><DiffView before={diff.before} after={diff.after} /></div> : <p className="muted small">Loading…</p>)}
+      {open && (diff ? <div className="finish-diff">{d.approved
+        ? <ChangesView approved={diff.before} head={diff.after} />
+        : <Markdown text={diff.after} />}</div> : <p className="muted small">Loading…</p>)}
       <div className="row kb-actions">
         <button type="button" className="btn small ghost" aria-expanded={open} onClick={() => setOpen(v => !v)}>
           {open ? 'Hide changes' : d.approved ? `Changes since v${d.approved.number}` : 'View document'}

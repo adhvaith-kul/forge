@@ -1,13 +1,13 @@
 // C2: Finish = wrap up (if needed) → review what came out → approve selected & end, in one sheet.
-// All states come from explicit server fields: discussion.status, discussion.synthesisMessageId, the synthesis message
-// status/error, and GET /projects/:id/review. Nothing is inferred from message text.
+// All states come from explicit server fields: discussion.status, discussion.synthesisMessageId, discussion.wrapError
+// and GET /projects/:id/review. Nothing is inferred from message text.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api.ts';
-import { attempt, loadReview, refreshGroup, scheduleRefetch, toast, useStore } from '../store.ts';
+import { attempt, loadReview, markWrapAccepted, refreshGroup, scheduleRefetch, toast, useStore } from '../store.ts';
 import type { KbItem, ReviewDocument } from '../types.ts';
 import { Icon, Modal } from './ui.tsx';
 import { Markdown } from './Markdown.tsx';
-import { DiffView } from './DiffView.tsx';
+import { ChangesView } from './Changes.tsx';
 import { KIND_SINGULAR } from './Knowledge.tsx';
 
 export function FinishSheet({ onClose }: { onClose: () => void }) {
@@ -19,9 +19,7 @@ export function FinishSheet({ onClose }: { onClose: () => void }) {
   // The synthesis id we are waiting to replace (null = none yet). Set when this sheet requests a wrap-up.
   const [baseline, setBaseline] = useState<string | null | undefined>(undefined);
   const [requested, setRequested] = useState(false);
-  const [sawWrapping, setSawWrapping] = useState(false);
   const [requestError, setRequestError] = useState<string | null>(null);
-  const [requestSeq, setRequestSeq] = useState(0);
   const [unticked, setUnticked] = useState<Set<string>>(new Set());
   const [rejected, setRejected] = useState<Set<string>>(new Set());
   const [skipDoc, setSkipDoc] = useState(false);
@@ -31,11 +29,12 @@ export function FinishSheet({ onClose }: { onClose: () => void }) {
   const requestWrap = async (from: string | null) => {
     if (!d) return;
     setBaseline(from);
-    setRequestSeq(view?.messages.at(-1)?.seq ?? 0);
-    setSawWrapping(false);
     setRequestError(null);
     try {
       await api.wrap(d.id);
+      // The server cleared wrapError and entered 'wrapping' when it accepted the request; any wrapError seen from
+      // now on belongs to this wrap-up.
+      markWrapAccepted(d.id);
       setRequested(true);
     } catch (e) {
       setRequested(false);
@@ -47,28 +46,22 @@ export function FinishSheet({ onClose }: { onClose: () => void }) {
   useEffect(() => {
     if (!d || started.current) return;
     started.current = true;
-    if (d.status === 'wrapping') { setBaseline(d.synthesisMessageId); setRequested(true); setSawWrapping(true); return; }
+    if (d.status === 'wrapping') { setBaseline(d.synthesisMessageId); setRequested(true); return; }
     if (!d.synthesisMessageId) void requestWrap(null);
     else setBaseline(undefined);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [d?.id]);
 
   useEffect(() => { if (projectId) void loadReview().catch(() => {}); }, [projectId, d?.synthesisMessageId]);
-  // The server sets status 'wrapping' when it accepts the request; it returns to 'active' when the wrap-up ends.
-  useEffect(() => { if (requested && d?.status === 'wrapping') setSawWrapping(true); }, [requested, d?.status]);
 
   if (!view || !d) return null;
   const synthId = d.synthesisMessageId;
   const waiting = baseline !== undefined && requested && synthId === baseline;
-  const writing = waiting && !(sawWrapping && d.status !== 'wrapping');
-  // The wrap-up we asked for ended without producing a new synthesis (failed or stopped): status went back from
-  // 'wrapping' while the synthesis id did not change. Or the request itself was refused.
-  const failed = (waiting && sawWrapping && d.status !== 'wrapping') || !!requestError;
+  // Failure is recorded by the server on the discussion (wrapError), and only once the wrap-up is no longer running.
+  const failed = !!requestError || (waiting && d.status !== 'wrapping' && !!d.wrapError);
+  const writing = waiting && !failed;
   const synthesis = synthId ? view.messages.find(m => m.id === synthId) : undefined;
   if (synthId && !synthesis) scheduleRefetch(100);
-  const failedMsg = failed
-    ? [...view.messages].reverse().find(m => m.kind === 'synthesis' && m.status !== 'complete' && m.seq > requestSeq)
-    : undefined;
   // Explicit rule: the discussion continued after this wrap-up if any chat message has a higher sequence number.
   const continued = !!synthesis && view.messages.some(m => m.seq > synthesis.seq && m.kind === 'chat' && !m.meta.passed);
 
@@ -124,7 +117,7 @@ export function FinishSheet({ onClose }: { onClose: () => void }) {
       ) : failed ? (
         <div className="finish-failed" role="alert">
           <strong>The wrap-up didn't complete.</strong>
-          <p className="small">{requestError ?? failedMsg?.meta.error?.message ?? (failedMsg?.status === 'stopped' ? 'It was stopped before finishing.' : 'It was stopped before a synthesis was written.')}</p>
+          <p className="small">{requestError ?? d.wrapError}</p>
         </div>
       ) : (
         <div className="finish-review">
@@ -186,7 +179,9 @@ function DocChoice({ doc, checked, onToggle }: { doc: ReviewDocument; checked: b
       <button type="button" className="link-btn small" aria-expanded={open} onClick={() => setOpen(v => !v)}>
         {open ? 'Hide changes' : doc.approved ? `View changes since v${doc.approved.number}` : 'View document'}
       </button>
-      {open && (diff ? <div className="finish-diff"><DiffView before={diff.before} after={diff.after} /></div> : <p className="muted small">Loading…</p>)}
+      {open && (diff ? <div className="finish-diff">{doc.approved
+        ? <ChangesView approved={diff.before} head={diff.after} />
+        : <Markdown text={diff.after} />}</div> : <p className="muted small">Loading…</p>)}
     </div>
   );
 }
