@@ -112,7 +112,7 @@ export function withRunTools(base: ToolProvider,
       return {
         tools: [...(inner?.tools ?? []), ...added.map(t => t.spec)],
         execute: async (call: ToolCall): Promise<ToolResult> => {
-          const t = byName.get(call.name.replace(/^mcp__app__/, '').replace(/^founders_office\./, ''));
+          const t = byName.get(call.name.replace(/^mcp__app__/, '').replace(/^assembly_line\./, ''));
           if (!t) {
             if (inner) return inner.execute(call);
             return { callId: call.id, output: `Unknown tool ${call.name}`, isError: true };

@@ -1,5 +1,5 @@
 // Live contract test against the owner's real `claude` CLI. Makes ONE tiny model call (haiku).
-// Skipped unless FO_LIVE=1. Run: npm run test:live
+// Skipped unless AL_LIVE=1. Run: npm run test:live
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -8,11 +8,11 @@ import path from 'node:path';
 import { ClaudeCliAdapter } from '../../server/providers/claude-cli/index.ts';
 import type { TurnEvent } from '../../server/providers/types.ts';
 
-const live = process.env.FO_LIVE === '1';
+const live = process.env.AL_LIVE === '1';
 
-test('claude-cli live: status, model list, one haiku turn', { skip: !live && 'set FO_LIVE=1 to run', timeout: 180_000 }, async () => {
-  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fo-live-claude-'));
-  const adapter = new ClaudeCliAdapter({ dataDir, bin: process.env.FO_CLAUDE_BIN ?? 'claude' });
+test('claude-cli live: status, model list, one haiku turn', { skip: !live && 'set AL_LIVE=1 to run', timeout: 180_000 }, async () => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'al-live-claude-'));
+  const adapter = new ClaudeCliAdapter({ dataDir, bin: process.env.AL_CLAUDE_BIN ?? 'claude' });
   try {
     const status = await adapter.status();
     assert.equal(status.ready, true, status.detail ?? 'not ready');

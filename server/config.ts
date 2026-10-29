@@ -12,15 +12,18 @@ export interface AppConfig {
 }
 
 export function loadConfig(overrides: Partial<AppConfig> = {}): AppConfig {
-  const dataDir = overrides.dataDir
-    ?? process.env.FO_DATA_DIR
-    ?? path.join(os.homedir(), 'Library', 'Application Support', 'FoundersOffice');
+  const support = path.join(os.homedir(), 'Library', 'Application Support');
+  const explicit = overrides.dataDir ?? process.env.AL_DATA_DIR;
+  const dataDir = explicit ?? path.join(support, 'AssemblyLine');
+  // One-time move of the default data folder from before the rename (only when no folder was chosen explicitly).
+  const legacyDir = path.join(support, 'FoundersOffice');
+  if (!explicit && !fs.existsSync(dataDir) && fs.existsSync(legacyDir)) fs.renameSync(legacyDir, dataDir);
   fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   return {
     dataDir,
     host: '127.0.0.1',
-    port: overrides.port ?? Number(process.env.FO_PORT ?? 4317),
-    oauthPort: overrides.oauthPort ?? Number(process.env.FO_OAUTH_PORT ?? 1455),
-    claudeBin: overrides.claudeBin ?? process.env.FO_CLAUDE_BIN ?? 'claude',
+    port: overrides.port ?? Number(process.env.AL_PORT ?? 4317),
+    oauthPort: overrides.oauthPort ?? Number(process.env.AL_OAUTH_PORT ?? 1455),
+    claudeBin: overrides.claudeBin ?? process.env.AL_CLAUDE_BIN ?? 'claude',
   };
 }

@@ -269,9 +269,9 @@ export class ChatGptAdapter implements ProviderAdapter {
     this.apiBase = (opts.apiBase ?? DEFAULT_RESOURCE).replace(/\/+$/, '');
     this.fetchImpl = opts.fetch ?? fetch;
     this.persistence = opts.capabilities;
-    this.toolNamespace = opts.toolNamespace ?? 'founders_office';
+    this.toolNamespace = opts.toolNamespace ?? 'assembly_line';
     this.toolNamespaceDescription = opts.toolNamespaceDescription
-      ?? 'Founders Office tools: search and read project history, sources, artifacts and knowledge; propose edits.';
+      ?? 'Assembly Line tools: search and read project history, sources, artifacts and knowledge; propose edits.';
     this.defaultMaxToolRounds = opts.defaultMaxToolRounds ?? 8;
     this.now = opts.now ?? Date.now;
     this.capabilities = this.persistence?.load() ?? {};

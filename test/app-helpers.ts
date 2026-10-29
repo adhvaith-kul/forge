@@ -9,11 +9,11 @@ import type { TurnRequest } from '../server/providers/types.ts';
 export async function boot(script: (who: 'gpt' | 'claude', req: TurnRequest) => ReturnType<FakeResponder>) {
   const gpt = new FakeProvider(req => script('gpt', req), 'chatgpt');
   const claude = new FakeProvider(req => script('claude', req), 'claude-cli');
-  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fo-p1-'));
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'al-p1-'));
   const app = await createApp({ config: { dataDir, port: 0 }, providers: [gpt, claude], token: 'tok', staticDir: dataDir });
   const api = async (p: string, init: { method?: string; body?: unknown } = {}) => {
     const res = await fetch(`http://127.0.0.1:${app.http.port}/api${p}`, {
-      method: init.method ?? 'GET', headers: { 'x-fo-token': 'tok', 'content-type': 'application/json' },
+      method: init.method ?? 'GET', headers: { 'x-al-token': 'tok', 'content-type': 'application/json' },
       body: init.body === undefined ? undefined : JSON.stringify(init.body),
     });
     return { status: res.status, body: await res.json() as any };

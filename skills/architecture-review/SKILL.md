@@ -2,7 +2,7 @@
 name: architecture-review
 description: Review a proposed design or specification for feasibility, hidden complexity, data model soundness, security, performance, scalability and operability. Use when asked to review, critique or stress-test a technical proposal or spec.
 metadata:
-  author: founders-office
+  author: assembly-line
   version: "1.0"
 ---
 # Architecture review

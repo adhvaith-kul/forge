@@ -216,7 +216,7 @@ export function toolProvider(store: Store, tools: () => AppTool[], onChange?: (c
       return {
         tools: list.map(t => t.spec),
         execute: async (call: ToolCall): Promise<ToolResult> => {
-          const t = byName.get(call.name.replace(/^mcp__app__/, '').replace(/^founders_office\./, ''));
+          const t = byName.get(call.name.replace(/^mcp__app__/, '').replace(/^assembly_line\./, ''));
           if (!t) return { callId: call.id, output: `Unknown tool ${call.name}`, isError: true };
           try {
             const args = typeof call.arguments === 'string' ? JSON.parse(call.arguments || '{}') : call.arguments ?? {};

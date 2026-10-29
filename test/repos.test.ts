@@ -23,7 +23,7 @@ const sh = (cwd: string, ...args: string[]) => execFileSync('git', [...G, ...arg
 
 /** A local "upstream" repository with code, a planted instruction file and two symlinks. */
 function fixtureRepo() {
-  const base = tmpDir('fo-repo-');
+  const base = tmpDir('al-repo-');
   const dir = path.join(base, 'widgets');
   fs.mkdirSync(path.join(dir, 'src'), { recursive: true });
   fs.mkdirSync(path.join(dir, 'docs'));
@@ -43,7 +43,7 @@ function fixtureRepo() {
 
 function env(opts: { gh?: GitHub } = {}) {
   const t = setup();
-  const dataDir = tmpDir('fo-data-');
+  const dataDir = tmpDir('al-data-');
   const repos = new Repos(t.db, dataDir);
   const fx = fixtureRepo();
   return { ...t, dataDir, repos, fx, gh: opts.gh };
@@ -167,7 +167,7 @@ test('tools are offered per run: GPT gets repo_*; Claude CLI uses native read-on
   let gptResult = '';
   e.scripts.set(e.gpt.id, async (req, n) => {
     if (n === 0) {
-      const r = await req.executeTool!({ id: 'c1', name: 'founders_office.repo_read', arguments: { path: 'src/app.ts' } });
+      const r = await req.executeTool!({ id: 'c1', name: 'assembly_line.repo_read', arguments: { path: 'src/app.ts' } });
       gptResult = r.output;
     }
     return { text: 'done' };
@@ -254,7 +254,7 @@ test('connect validation and failure handling', async () => {
   assert.throws(() => e.repos.connect(e.project.id, { localPath: 'relative/path' }), { status: 400 });
   assert.throws(() => e.repos.connect(e.project.id, { localPath: e.fx.dir, branch: '--evil' }), { status: 400 });
   assert.throws(() => e.repos.connect(e.project.id, { localPath: e.dataDir }), { status: 400 });
-  const notRepo = tmpDir('fo-norepo-');
+  const notRepo = tmpDir('al-norepo-');
   const failed = await e.repos.connect(e.project.id, { localPath: notRepo }).done;
   assert.equal(failed.status, 'failed');
   assert.ok(failed.error);

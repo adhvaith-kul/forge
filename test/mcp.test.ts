@@ -11,7 +11,7 @@ const token = newMcpToken();
 const calls: ToolCall[] = [];
 
 before(async () => {
-  registry = createMcpRegistry({ serverName: 'fo-test', serverVersion: '9.9.9' });
+  registry = createMcpRegistry({ serverName: 'al-test', serverVersion: '9.9.9' });
   registry.register(token, {
     tools: [{ name: 'search_history', description: 'Search messages', parameters: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] } }],
     execute: async (c) => {
@@ -50,7 +50,7 @@ describe('MCP endpoint (legacy initialize era)', () => {
     assert.match(r.headers.get('content-type')!, /application\/json/);
     assert.equal(r.headers.get('mcp-session-id'), null);
     assert.equal(r.json.result.protocolVersion, '2025-06-18');
-    assert.deepEqual(r.json.result.serverInfo, { name: 'fo-test', version: '9.9.9' });
+    assert.deepEqual(r.json.result.serverInfo, { name: 'al-test', version: '9.9.9' });
     assert.ok(r.json.result.capabilities.tools);
     const r2 = await rpc('initialize', { protocolVersion: '1999-01-01', capabilities: {}, clientInfo: { name: 'x', version: '1' } });
     assert.equal(r2.json.result.protocolVersion, '2025-11-25');
@@ -87,7 +87,7 @@ describe('MCP endpoint (modern 2026-07-28 era)', () => {
     assert.equal(d.status, 200);
     assert.equal(d.json.result.resultType, 'complete');
     assert.ok(d.json.result.supportedVersions.includes('2026-07-28'));
-    assert.deepEqual(d.json.result._meta['io.modelcontextprotocol/serverInfo'], { name: 'fo-test', version: '9.9.9' });
+    assert.deepEqual(d.json.result._meta['io.modelcontextprotocol/serverInfo'], { name: 'al-test', version: '9.9.9' });
     const l = await rpc('tools/list', { _meta: modernMeta }, { headers: modernHeaders('tools/list') });
     assert.equal(l.json.result.tools[0].name, 'search_history');
     assert.equal(l.json.result.cacheScope, 'private');

@@ -59,7 +59,7 @@ const execEcho = async (c: { id: string }) => ({ callId: c.id, output: 'The code
 
 // ---------------------------------------------------------------- ChatGPT
 if (!flag('--skip-gpt')) {
-  const auth = new SiwcAuth({ secrets, appName: 'Founders Office', oauthPort: config.oauthPort });
+  const auth = new SiwcAuth({ secrets, appName: 'Assembly Line', oauthPort: config.oauthPort });
   let st = await auth.status();
   if (!st.signedIn || !st.scopesOk) {
     const { authorizeUrl, completion } = await auth.beginSignIn({ forceConsent: st.signedIn && !st.scopesOk });

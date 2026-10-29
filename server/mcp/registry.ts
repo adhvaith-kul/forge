@@ -71,7 +71,7 @@ function decodeHeaderValue(v: string): string {
 
 export function createMcpRegistry(opts: McpRegistryOptions = {}): McpRegistry {
   const sessions = new Map<string, McpSessionTools>();
-  const serverInfo = { name: opts.serverName ?? 'founders-office', version: opts.serverVersion ?? '0.1.0' };
+  const serverInfo = { name: opts.serverName ?? 'assembly-line', version: opts.serverVersion ?? '0.1.0' };
   const maxBody = opts.maxBodyBytes ?? 1024 * 1024;
   const toolTimeoutMs = opts.toolTimeoutMs ?? 120_000;
   const allowedHostnames = opts.allowedHostnames === undefined ? ['127.0.0.1', 'localhost', '[::1]'] : opts.allowedHostnames;

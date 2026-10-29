@@ -1,7 +1,7 @@
 import { createApp } from './app.ts';
 
 const app = await createApp();
-console.log(`Founders Office is running at ${app.url}`);
+console.log(`Assembly Line is running at ${app.url}`);
 console.log(`Data: ${app.config.dataDir}`);
 
 let closing = false;

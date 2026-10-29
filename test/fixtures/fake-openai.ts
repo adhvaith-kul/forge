@@ -322,7 +322,7 @@ export class FakeOpenAI {
         if (sc.text) { streamText([sc.text]); output.push(textItem(sc.text)); }
         sc.calls.forEach((c, i) => output.push({
           id: `fc_${seq}_${i}`, type: 'function_call', status: 'completed', call_id: `call_${seq}_${i}`,
-          name: c.name, namespace: c.namespace ?? 'founders_office', arguments: typeof c.args === 'string' ? c.args : JSON.stringify(c.args),
+          name: c.name, namespace: c.namespace ?? 'assembly_line', arguments: typeof c.args === 'string' ? c.args : JSON.stringify(c.args),
         }));
         output.forEach((item, i) => send({ type: 'response.output_item.done', output_index: i, item }));
         send({ type: 'response.completed', response: respObj({ status: 'completed', output, usage }) });

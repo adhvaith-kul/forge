@@ -11,7 +11,7 @@ async function boot() {
   const srv = await startServer({ port: 0, bus: t.bus, router, token: 'test-token-123' });
   const base = `http://127.0.0.1:${srv.port}`;
   const api = (path: string, init: RequestInit = {}) => fetch(base + '/api' + path, {
-    ...init, headers: { 'content-type': 'application/json', 'x-fo-token': 'test-token-123', ...(init.headers ?? {}) },
+    ...init, headers: { 'content-type': 'application/json', 'x-al-token': 'test-token-123', ...(init.headers ?? {}) },
   });
   return { t, srv, base, api };
 }
@@ -35,7 +35,7 @@ test('server binds to 127.0.0.1 only', async () => {
 test('API requires the per-launch token', async () => {
   const { srv, base, api } = await boot();
   assert.equal((await fetch(base + '/api/projects')).status, 401);
-  assert.equal((await fetch(base + '/api/projects', { headers: { 'x-fo-token': 'wrong' } })).status, 401);
+  assert.equal((await fetch(base + '/api/projects', { headers: { 'x-al-token': 'wrong' } })).status, 401);
   assert.equal((await api('/projects')).status, 200);
   assert.equal((await fetch(base + '/api/events')).status, 401);
   await srv.close();
@@ -43,7 +43,7 @@ test('API requires the per-launch token', async () => {
 
 test('DNS-rebinding Host headers and foreign Origins are rejected', async () => {
   const { srv, api } = await boot();
-  assert.equal(await raw(srv.port, { path: '/api/projects', host: 'evil.example:80', headers: { 'x-fo-token': 'test-token-123' } }), 421);
+  assert.equal(await raw(srv.port, { path: '/api/projects', host: 'evil.example:80', headers: { 'x-al-token': 'test-token-123' } }), 421);
   assert.equal((await api('/projects', { method: 'POST', body: JSON.stringify({ name: 'x' }), headers: { origin: 'https://evil.example' } })).status, 403);
   assert.equal((await api('/projects', { method: 'POST', body: JSON.stringify({ name: 'x' }), headers: { 'sec-fetch-site': 'cross-site' } })).status, 403);
   await srv.close();
@@ -60,13 +60,13 @@ test('index.html carries the token and a strict CSP', async () => {
   const fs = await import('node:fs');
   const os = await import('node:os');
   const path = await import('node:path');
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fo-static-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'al-static-'));
   fs.writeFileSync(path.join(dir, 'index.html'), '<html><head></head><body></body></html>');
   const t = setup();
   const router = buildApi({ store: t.store, engine: t.engine, providers: [t.gptP] });
   const srv = await startServer({ port: 0, bus: t.bus, router, token: 'tok', staticDir: dir });
   const res = await fetch(`http://127.0.0.1:${srv.port}/`);
-  assert.match(await res.text(), /<meta name="fo-token" content="tok">/);
+  assert.match(await res.text(), /<meta name="al-token" content="tok">/);
   assert.match(res.headers.get('content-security-policy')!, /script-src 'self'/);
   assert.match(res.headers.get('content-security-policy')!, /frame-ancestors 'none'/);
   assert.equal((await fetch(`http://127.0.0.1:${srv.port}/../../etc/passwd`)).status, 200); // falls back to index, never escapes dir

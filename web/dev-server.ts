@@ -9,8 +9,8 @@ import { FakeProvider, type FakeReply } from '../server/providers/fake.ts';
 import { findSection } from '../server/core/artifacts.ts';
 import type { TurnRequest } from '../server/providers/types.ts';
 
-const dataDir = process.env.FO_DATA_DIR ?? fs.mkdtempSync(path.join(os.tmpdir(), 'fo-dev-'));
-const port = Number(process.env.FO_PORT ?? 4318);
+const dataDir = process.env.AL_DATA_DIR ?? fs.mkdtempSync(path.join(os.tmpdir(), 'al-dev-'));
+const port = Number(process.env.AL_PORT ?? 4318);
 let app: Awaited<ReturnType<typeof createApp>>;
 
 const SPEC = `# Assessment engine — specification
@@ -174,7 +174,7 @@ if (!app.store.projects().length) {
   app.store.createDiscussion({ groupId: group.id, topic: 'Assessment engine' });
 }
 
-console.log(`Founders Office (fake providers) → ${app.url}\nData: ${dataDir}`);
+console.log(`Assembly Line (fake providers) → ${app.url}\nData: ${dataDir}`);
 const stop = async () => { await app.close(); process.exit(0); };
 process.on('SIGINT', stop);
 process.on('SIGTERM', stop);

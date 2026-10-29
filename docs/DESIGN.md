@@ -1,4 +1,4 @@
-# Founders Office design system
+# Assembly Line design system
 
 **Direction (owner, 2026-10-30): a calm, professional tool.** It should feel like Linear or Things: neutral, crisp, dense but airy, content first. Components are our own small set built on design tokens in plain CSS, with no UI library. Guidance follows Anthropic's `frontend-design` skill, tempered for a tool used all day: restraint over aesthetic risk.
 

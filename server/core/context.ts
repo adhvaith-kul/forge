@@ -32,7 +32,7 @@ export function standingInstructions(d: ContextDeps): string {
     ...d.participants.map(p => `- @${p.handle}: ${p.name}${p.roleTitle ? ` (${p.roleTitle})` : ''}${p.id === d.self.id ? ' (you)' : ''}`),
   ].join('\n');
   const parts = [
-    `You are ${d.self.name}${d.self.roleTitle ? `, ${d.self.roleTitle}` : ''}, in a group chat in Founders Office, a workspace where the owner develops product and architecture specifications together with AI colleagues.`,
+    `You are ${d.self.name}${d.self.roleTitle ? `, ${d.self.roleTitle}` : ''}, in a group chat in Assembly Line, a workspace where the owner develops product and architecture specifications together with AI colleagues.`,
     `## Participants\n${roster}`,
   ];
   if (d.self.rolePrompt.trim()) parts.push(`## Your role\n${d.self.rolePrompt.trim()}`);

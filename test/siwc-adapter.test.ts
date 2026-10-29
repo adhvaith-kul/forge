@@ -27,7 +27,7 @@ async function signedIn(): Promise<void> {
 
 function req(extra: Partial<TurnRequest> = {}): TurnRequest {
   return {
-    sessionKey: 'd1:gpt', model: 'gpt-test-1', instructions: 'You are GPT in Founders Office.',
+    sessionKey: 'd1:gpt', model: 'gpt-test-1', instructions: 'You are GPT in Assembly Line.',
     input: [{ role: 'user', text: '[Owner]: hi' }, { role: 'assistant', text: '[GPT]: hello' }, { role: 'user', text: '[Owner]: go on' }],
     ...extra,
   };
@@ -88,7 +88,7 @@ test('request body: store:false, stream:true, instructions, no rejected fields, 
   assert.equal(body.store, false);
   assert.equal(body.stream, true);
   assert.equal(body.model, 'gpt-test-1');
-  assert.equal(body.instructions, 'You are GPT in Founders Office.');
+  assert.equal(body.instructions, 'You are GPT in Assembly Line.');
   for (const f of [...REJECTED_FIELDS, ...FAKE_REJECTED_FIELDS]) assert.ok(!(f in body), `must not send ${f}`);
   assert.ok(!('reasoning' in body));
   const input = body.input as Record<string, unknown>[];
@@ -97,7 +97,7 @@ test('request body: store:false, stream:true, instructions, no rejected fields, 
   const tools = body.tools as Record<string, unknown>[];
   assert.equal(tools.length, 1);
   assert.equal(tools[0].type, 'namespace');
-  assert.equal(tools[0].name, 'founders_office');
+  assert.equal(tools[0].name, 'assembly_line');
   assert.equal((tools[0].tools as Record<string, unknown>[])[0].type, 'function');
   assert.equal((tools[0].tools as Record<string, unknown>[])[0].name, 'search_history');
   assert.match(authorization!, /^Bearer at_/);
@@ -161,7 +161,7 @@ test('tool loop resends input + prior output items (incl. reasoning) + outputs; 
   const rest2 = in2.slice(3);
   assert.deepEqual(rest2.map((i) => i.type), ['reasoning', 'message', 'function_call', 'function_call_output']);
   assert.equal(rest2[0].encrypted_content, 'enc_1');
-  assert.equal(rest2[2].namespace, 'founders_office');
+  assert.equal(rest2[2].namespace, 'assembly_line');
   assert.equal(rest2[2].name, 'search_history');
   assert.ok(!('status' in rest2[2]) && !('id' in rest2[2]));
   assert.equal(rest2[3].call_id, rest2[2].call_id);
@@ -337,7 +337,7 @@ test('probe: reasoning rejected as a whole marks the model unsupported (efforts 
 });
 
 test('capability cache persists to a JSON file in dataDir', async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fo-siwc-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'al-siwc-'));
   try {
     const p = jsonFileCapabilities(dir);
     const a1 = new ChatGptAdapter({ auth, apiBase: fake.apiBase, capabilities: p });

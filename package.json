@@ -1,5 +1,5 @@
 {
-  "name": "founders-office",
+  "name": "assembly-line",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -12,7 +12,7 @@
     "dev": "node --watch server/main.ts",
     "typecheck": "tsc -p tsconfig.json",
     "test": "node --test --test-concurrency=1 'test/**/*.test.ts'",
-    "test:live": "FO_LIVE=1 node --test --test-concurrency=1 'test/live/*.live.ts'",
+    "test:live": "AL_LIVE=1 node --test --test-concurrency=1 'test/live/*.live.ts'",
     "build:web": "vite build web",
     "dev:web": "vite build web --watch",
     "dev:fake": "node web/dev-server.ts",
