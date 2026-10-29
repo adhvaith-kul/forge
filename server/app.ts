@@ -35,6 +35,12 @@ import { sourceTools } from './sources/tools.ts';
 import { Repos } from './repos/repos.ts';
 import { GitHub } from './repos/gh.ts';
 import { repoToolsFor, withRunTools } from './repos/tools.ts';
+import { AgentStore } from './orchestrator/store.ts';
+import { AgentSupervisor } from './orchestrator/supervisor.ts';
+import { Tickets } from './orchestrator/tickets.ts';
+import { gate, type StreamLimitState } from './orchestrator/gating.ts';
+import { registerOrchestratorRoutes } from './http/api-orchestrator.ts';
+import type { LimitsSnapshot } from './usage/limits.ts';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -49,6 +55,8 @@ export interface AppOptions {
   gh?: GitHub;
   /** OpenRouter account for the key/account routes (tests; created automatically with the real providers). */
   openrouter?: OpenRouterAccount;
+  /** Orchestrator binaries (tests point these at fake CLIs run through node). */
+  orchestrator?: { claudeBin?: string; claudeBinArgs?: string[]; codexBin?: string; codexBinArgs?: string[]; initTimeoutMs?: number };
 }
 
 export async function createApp(opts: AppOptions = {}) {
@@ -184,6 +192,26 @@ export async function createApp(opts: AppOptions = {}) {
     if (event.type === 'provider.status' && event.provider === 'openrouter') void usage.refresh('openrouter');
   });
 
+  // Orchestrator (docs/ORCHESTRATOR.md §8 O1): app-owned agent processes, their event log and org-chart nodes, tickets.
+  const agents = new AgentStore(db);
+  agents.onNodes = (projectId, nodes) => bus.emit({ type: 'agent.updated', projectId, nodes });
+  agents.markInterruptedOnStartup();
+  const streamLimits: StreamLimitState = {};
+  const supervisor = new AgentSupervisor({
+    store: agents, dataDir: config.dataDir,
+    claudeBin: opts.orchestrator?.claudeBin ?? config.claudeBin, claudeBinArgs: opts.orchestrator?.claudeBinArgs,
+    codexBin: opts.orchestrator?.codexBin ?? config.codexBin, codexBinArgs: opts.orchestrator?.codexBinArgs,
+    initTimeoutMs: opts.orchestrator?.initTimeoutMs,
+    workModeOn: id => store.project(id)?.workMode === true,
+    gate: h => gate(h, { claude: usage.snapshot('claude') as LimitsSnapshot | undefined, chatgpt: usage.snapshot('chatgpt') as LimitsSnapshot | undefined }, streamLimits),
+    onClaudeRateLimit: info => {
+      streamLimits.claude = { status: String(info.status ?? ''), at: new Date().toISOString(), overageInUse: info.isUsingOverage === true || info.overageInUse === true };
+      usage.refreshSoon('claude');
+    },
+  });
+  const tickets = new Tickets(db, roadmap);
+  tickets.onChange = t => { bus.emit({ type: 'ticket.updated', projectId: t.projectId, ticketId: t.id }); bus.emit({ type: 'roadmap.updated', projectId: t.projectId }); };
+
   const kdeps = { store, artifacts, kb, bus };
   const router = buildApi({
     store, engine, providers,
@@ -210,6 +238,7 @@ export async function createApp(opts: AppOptions = {}) {
       registerKnowledgeRoutes(r, kdeps);
       registerReviewRoutes(r, { ...kdeps, engine });
       registerRoadmapRoutes(r, { store, roadmap, bus });
+      registerOrchestratorRoutes(r, { store, bus, supervisor, tickets });
       if (openrouter) registerOpenRouterRoutes(r, { account: openrouter, changed: () => bus.emit({ type: 'provider.status', provider: 'openrouter', detail: 'key-changed' }) });
       registerSourceRoutes(r, { store, sources, repos, gh, changed: projectId => bus.emit({ type: 'sources.updated', projectId }) });
       r.get('/skills', () => ({ skills: skills.map(({ body: _b, dir: _d, ...rest }) => rest) }));
@@ -223,11 +252,12 @@ export async function createApp(opts: AppOptions = {}) {
   });
 
   return {
-    config, db, store, bus, engine, usage, roadmap, artifacts, kb, providers, http, sources, repos, gh,
+    config, db, store, bus, engine, usage, roadmap, artifacts, kb, providers, http, sources, repos, gh, agents, supervisor, tickets,
     url: `http://127.0.0.1:${http.port}/`,
     async close() {
       usage.stop();
       codexLimits?.stop();
+      await supervisor.stopAll();
       await engine.shutdown();
       await http.close();
       db.close();

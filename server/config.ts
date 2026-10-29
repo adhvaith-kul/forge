@@ -9,6 +9,7 @@ export interface AppConfig {
   /** Loopback port for the ChatGPT OAuth redirect (SIWC requires 127.0.0.1). */
   oauthPort: number;
   claudeBin: string;
+  codexBin: string;
 }
 
 export function loadConfig(overrides: Partial<AppConfig> = {}): AppConfig {
@@ -25,5 +26,6 @@ export function loadConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     port: overrides.port ?? Number(process.env.AL_PORT ?? 4317),
     oauthPort: overrides.oauthPort ?? Number(process.env.AL_OAUTH_PORT ?? 1455),
     claudeBin: overrides.claudeBin ?? process.env.AL_CLAUDE_BIN ?? 'claude',
+    codexBin: overrides.codexBin ?? process.env.AL_CODEX_BIN ?? 'codex',
   };
 }
