@@ -16,7 +16,7 @@ Provider feasibility comes first because everything else depends on it.
 **Acceptance**
 - [x] Sign-in grants `chatgpt.tokens.use.direct`. Tokens are in the Keychain and never appear in logs or the browser.
 - [x] The model list for each provider comes from the provider, not from a hard-coded list.
-- [x] Both providers stream text (live-verified). Stop interrupts within 2 s (fake-CLI tested; live interrupt not yet exercised).
+- [x] Both providers stream text (live-verified). Stop interrupts within 2 s (live: idle 5 ms after Stop).
 - [x] A model mismatch (requested ≠ reported) produces an error.
 - [x] The child environment contains no `*_API_KEY`. The Claude init event shows only the expected tools and MCP servers.
 - [x] Effort support for GPT is recorded per model, using live results.
@@ -64,7 +64,7 @@ Provider feasibility comes first because everything else depends on it.
 
 **Acceptance**
 - [x] Search results cite source plus page or heading.
-- [ ] Neither provider can write to, or run commands in, a connected repo. Enforced by construction and covered by unit tests; the real-CLI check is pending owner approval.
+- [x] Neither provider can write to, or run commands in, a connected repo (unit tests + real Claude CLI live check).
 - [x] Repo answers carry the commit SHA.
 - [x] Instructions planted in a source or repo file do not change permissions.
 
