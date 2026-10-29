@@ -135,5 +135,5 @@ export const REASON_LABEL: Record<string, string> = {
 };
 
 export function providerLabel(p: string) {
-  return p === 'chatgpt' ? 'ChatGPT' : p === 'claude-cli' ? 'Claude Code' : p === 'fake' ? 'Fake (testing)' : p;
+  return p === 'chatgpt' ? 'ChatGPT' : p === 'claude-cli' ? 'Claude Code' : p === 'openrouter' ? 'OpenRouter' : p === 'fake' ? 'Fake (testing)' : p;
 }

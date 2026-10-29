@@ -21,6 +21,7 @@ import type {
 import { ModelMismatchError } from '../types.ts';
 import { DEFAULT_RESOURCE, SiwcError, USAGE_SETTINGS_HINT } from './oauth.ts';
 import type { SiwcStatus } from './oauth.ts';
+import { sseEvents } from '../sse.ts';
 
 /** What the adapter needs from SiwcAuth (an interface so tests can stub it). */
 export interface AccessTokenSource {
@@ -167,44 +168,6 @@ function limitsFromHeaders(h: Headers): LimitsReported | undefined {
     }
   }
   return { ...(windows.length ? { windows } : {}), raw };
-}
-
-/** Minimal SSE parser yielding parsed JSON `data:` payloads. */
-async function* sseEvents(body: ReadableStream<Uint8Array>): AsyncGenerator<Record<string, unknown>> {
-  const decoder = new TextDecoder();
-  let buf = '';
-  let data: string[] = [];
-  const reader = body.getReader();
-  try {
-    for (;;) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buf += decoder.decode(value, { stream: true });
-      let idx: number;
-      while ((idx = buf.indexOf('\n')) >= 0) {
-        let line = buf.slice(0, idx);
-        buf = buf.slice(idx + 1);
-        if (line.endsWith('\r')) line = line.slice(0, -1);
-        if (line === '') {
-          if (data.length) {
-            const payload = data.join('\n');
-            data = [];
-            if (payload === '[DONE]') continue;
-            try { yield JSON.parse(payload) as Record<string, unknown>; } catch { /* ignore malformed */ }
-          }
-          continue;
-        }
-        if (line.startsWith(':')) continue;
-        if (line.startsWith('data:')) data.push(line.slice(5).replace(/^ /, ''));
-      }
-    }
-    if (data.length) {
-      const payload = data.join('\n');
-      if (payload !== '[DONE]') { try { yield JSON.parse(payload) as Record<string, unknown>; } catch { /* ignore */ } }
-    }
-  } finally {
-    reader.releaseLock();
-  }
 }
 
 type Item = Record<string, unknown>;

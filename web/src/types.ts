@@ -1,7 +1,7 @@
 // Mirrors of the server's JSON shapes (server/core/store.ts, server/providers/types.ts).
 export type Mode = 'manual' | 'auto' | 'settle';
 export type Effort = 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
-export type ProviderId = 'chatgpt' | 'claude-cli' | 'fake';
+export type ProviderId = 'chatgpt' | 'claude-cli' | 'openrouter' | 'fake';
 
 export interface Project {
   id: string; name: string; description: string; instructions: string; createdAt: string;

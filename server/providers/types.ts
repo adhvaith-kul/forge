@@ -1,7 +1,7 @@
 // Provider-neutral contract shared by every model adapter.
 // Adapters must never substitute models or fall back to another billing path.
 
-export type ProviderId = 'chatgpt' | 'claude-cli' | 'fake';
+export type ProviderId = 'chatgpt' | 'claude-cli' | 'openrouter' | 'fake';
 
 export type Effort = 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 
@@ -65,6 +65,8 @@ export interface UsageMeasured {
   outputTokens?: number;
   cachedInputTokens?: number;
   reasoningTokens?: number;
+  /** Cost in USD as reported by the provider for this turn (e.g. OpenRouter `usage.cost`). Never an estimate. */
+  costUsd?: number;
 }
 
 /** Provider-reported limit info. Never an estimate. */
