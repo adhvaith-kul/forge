@@ -150,7 +150,7 @@ export function usePaneShortcuts(dialogOpen: boolean) {
       const n = Number(e.code.slice(5));
       const s = getState();
       if (n === 1 && matchMedia('(max-width: 900px)').matches) setState({ sidebarOpen: true });
-      if (n === 3 && !s.docsOpen && s.appView !== 'usage') toggleDocs();
+      if (n === 3 && !s.docsOpen && s.appView === 'main') toggleDocs();
       requestAnimationFrame(() => {
         const pane = document.querySelector<HTMLElement>(PANES[n - 1]);
         if (!pane) return;

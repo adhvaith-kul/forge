@@ -5,10 +5,10 @@
 // saves the active project's slice into a per-project snapshot and restores the target's slice at once, then refreshes
 // it in the background. Events carry `projectId`; events for other projects never touch the visible state.
 import { useSyncExternalStore } from 'react';
-import { api, token } from './api.ts';
+import { ApiError, api, token } from './api.ts';
 import type {
   AppEvent, Discussion, DiscussionView, DocDetail, DocumentSummary, Effort, Group, GroupView, KbItem, Message, Project, ProviderStatus, Repo,
-  ReviewData, RoadmapEvent, RoadmapView, Run, Source, UsageView,
+  ReviewData, RoadmapEvent, RoadmapView, Run, Source, UsageView, AgentNode, AgentsView, CtoView, Ticket,
 } from './types.ts';
 
 export interface Optimistic { clientId: string; discussionId: string; text: string; targets: string[]; replyToId: string | null; error?: string }
@@ -21,6 +21,17 @@ export const USAGE_PATH = '/usage';
 export const roadmapPath = (projectId: string) => `/p/${encodeURIComponent(projectId)}/roadmap`;
 const ROADMAP_RE = /^\/p\/([^/]+)\/roadmap\/?$/;
 const roadmapProjectFromPath = (path: string) => { const m = ROADMAP_RE.exec(path); return m ? decodeURIComponent(m[1]) : undefined; };
+/** The project's Work view (org chart, tickets, the CTO); `/a/<node>` opens one agent's transcript. */
+export const workPath = (projectId: string, nodeId?: string | null) =>
+  `/p/${encodeURIComponent(projectId)}/work${nodeId ? `/a/${encodeURIComponent(nodeId)}` : ''}`;
+const WORK_RE = /^\/p\/([^/]+)\/work(?:\/a\/([^/]+))?\/?$/;
+const workFromPath = (path: string) => {
+  const m = WORK_RE.exec(path);
+  return m ? { projectId: decodeURIComponent(m[1]), nodeId: m[2] ? decodeURIComponent(m[2]) : null } : undefined;
+};
+
+/** The active project's orchestrator data (server/http/api-orchestrator.ts, api-cto.ts); each part is null until loaded. */
+export interface WorkData { agents: AgentsView | null; tickets: Ticket[] | null; cto: CtoView | null }
 
 export interface State {
   /** Non-archived projects, ordered by last activity (newest first). */
@@ -57,7 +68,7 @@ export interface State {
   /** When set, the documents tab shows this version's changes (opened from a message's document chip). */
   docFocus: { artifactId: string; versionId: string } | null;
   /** 'usage' shows the app-wide usage dashboard at /usage; 'roadmap' the active project's roadmap full width at /p/<id>/roadmap. */
-  appView: 'main' | 'usage' | 'roadmap';
+  appView: 'main' | 'usage' | 'roadmap' | 'work';
   /** The active project's roadmap (tree, Next up, changes since the owner last marked them seen). */
   roadmap: RoadmapView | null;
   /** Full roadmap history (newest last), loaded when an item's history or a message's changes are shown. */
@@ -68,6 +79,10 @@ export interface State {
   roadmapSelected: string | null;
   /** When set, the knowledge tab scrolls to and opens this item (opened from a roadmap link). */
   kbFocus: string | null;
+  /** The Work view's data for the active project (loaded when the view or the CTO's state is first needed). */
+  work: WorkData | null;
+  /** The agent whose transcript is open in the Work view (also in the URL). */
+  workSelected: string | null;
   /** Names of participants in any group of the open project (roadmap actors span groups). */
   people: Record<string, { name: string; color: string }>;
   usage: UsageView | null;
@@ -78,7 +93,7 @@ export interface State {
 /** The fields that belong to one project and are swapped on a project switch. */
 const SLICE_KEYS = ['selectedGroupId', 'selectedDiscussionId', 'groupView', 'discussionView', 'live', 'docsOpen', 'rightTab', 'review',
   'sources', 'repos', 'ghAvailable', 'docs', 'selectedDocId', 'docDetail', 'kb', 'paneGroupId', 'docFocus',
-  'roadmap', 'roadmapEvents', 'roadmapFocus', 'roadmapSelected', 'kbFocus'] as const;
+  'roadmap', 'roadmapEvents', 'roadmapFocus', 'roadmapSelected', 'kbFocus', 'work', 'workSelected'] as const;
 type SliceKey = typeof SLICE_KEYS[number];
 type Slice = Pick<State, SliceKey>;
 
@@ -87,14 +102,14 @@ const blankSlice = (projectId: string | null): Slice => ({
   // The pane is closed by default; it is opened per discussion (see paneFor / maybeAutoOpen).
   docsOpen: false, rightTab: projectId ? readPref<RightTab>(`rightTab.${projectId}`, 'docs') : 'docs',
   review: null, sources: [], repos: [], ghAvailable: false, docs: [], selectedDocId: null, docDetail: null, kb: [], paneGroupId: null, docFocus: null,
-  roadmap: null, roadmapEvents: null, roadmapFocus: null, roadmapSelected: null, kbFocus: null,
+  roadmap: null, roadmapEvents: null, roadmapFocus: null, roadmapSelected: null, kbFocus: null, work: null, workSelected: null,
 });
 
 let state: State = {
   projects: [], archivedProjects: null, activeProjectId: null, groupsByProject: {}, optimistic: [], providers: [],
   connection: 'connecting', sidebarOpen: false, toast: null, loaded: false, paneProjectId: null, ...blankSlice(null),
   appView: typeof location === 'undefined' ? 'main' : location.pathname === USAGE_PATH ? 'usage'
-    : roadmapProjectFromPath(location.pathname) ? 'roadmap' : 'main',
+    : roadmapProjectFromPath(location.pathname) ? 'roadmap' : workFromPath(location.pathname) ? 'work' : 'main',
   usage: null, usageDays: 7, usageLoadedAt: null, people: {},
 };
 const listeners = new Set<() => void>();
@@ -201,6 +216,7 @@ export async function switchProject(projectId: string, place?: Place, opts: { hi
   await loadGroups(projectId);
   if (state.activeProjectId !== projectId) return;
   void loadRoadmap().catch(() => {});
+  if (state.work || state.appView === 'work') void loadWork().catch(() => {});
   if (restored) {
     // Instant view from the snapshot; bring it up to date quietly.
     syncUrl(opts.history ?? 'push');
@@ -247,6 +263,15 @@ function syncUrl(mode: HistoryMode = 'push') {
 /** Back / Forward: open what the URL names without adding history entries. */
 async function onPopState() {
   if (location.pathname === USAGE_PATH) { setState({ appView: 'usage' }); void loadUsage(); return; }
+  const work = workFromPath(location.pathname);
+  if (work) {
+    await attempt(async () => {
+      if (work.projectId !== state.activeProjectId) await switchProject(work.projectId, undefined, { history: 'none' });
+      setState({ appView: 'work', workSelected: work.nodeId });
+      void loadWork();
+    });
+    return;
+  }
   const rmProject = roadmapProjectFromPath(location.pathname);
   if (rmProject) {
     await attempt(async () => {
@@ -294,7 +319,15 @@ export async function loadInitial() {
     setState({ appView: 'roadmap' });
     return;
   }
-  if (state.appView === 'roadmap') setState({ appView: 'main' });
+  const work = workFromPath(location.pathname);
+  if (work && ordered.some(p => p.id === work.projectId)) {
+    // Opened at /p/<id>/work: open the project quietly behind the Work view; the URL stays.
+    await switchProject(work.projectId, undefined, { history: 'none' });
+    setState({ appView: 'work', workSelected: work.nodeId });
+    void loadWork().catch(e => toast((e as Error).message));
+    return;
+  }
+  if (state.appView === 'roadmap' || state.appView === 'work') setState({ appView: 'main' });
   const fromUrl = parsePath(location.pathname);
   const known = (id?: string | null) => (id && ordered.some(p => p.id === id) ? id : undefined);
   const projectId = known(fromUrl.projectId) ?? known(readPref<string | null>('project', null)) ?? ordered[0].id;
@@ -636,6 +669,98 @@ export async function openSpecLink(artifactId: string, section?: string) {
   toast(`Section “${section}” is not in the current version of this document.`, 'info');
 }
 
+// ---------------------------------------------------------------- Work: the org chart, tickets and the CTO (docs/ORCHESTRATOR.md §3–4)
+
+/** Fetch the active project's agents, tickets and CTO state. */
+export async function loadWork() {
+  const pid = state.activeProjectId;
+  if (!pid) return;
+  const [agents, tickets, cto] = await Promise.all([api.agents(pid), api.tickets(pid), api.cto(pid)]);
+  if (state.activeProjectId !== pid) return;
+  setState(s => ({
+    work: { agents, tickets: tickets.tickets, cto },
+    projects: s.projects.map(p => p.id === pid ? { ...p, workMode: agents.workMode } : p),
+  }));
+}
+async function loadCto() {
+  const pid = state.activeProjectId;
+  if (!pid || !state.work) return;
+  const cto = await api.cto(pid);
+  if (state.activeProjectId === pid && state.work) setState(s => ({ work: { ...s.work!, cto } }));
+}
+async function loadTickets() {
+  const pid = state.activeProjectId;
+  if (!pid || !state.work) return;
+  const { tickets } = await api.tickets(pid);
+  if (state.activeProjectId === pid && state.work) setState(s => ({ work: { ...s.work!, tickets } }));
+}
+let ctoTimer: ReturnType<typeof setTimeout> | undefined;
+let ticketsTimer: ReturnType<typeof setTimeout> | undefined;
+/** `cto.updated` / `ticket.updated` arrive once per change; a burst becomes one refetch. */
+function scheduleCto() { clearTimeout(ctoTimer); ctoTimer = setTimeout(() => void loadCto().catch(() => {}), 150); }
+function scheduleTickets() { clearTimeout(ticketsTimer); ticketsTimer = setTimeout(() => void loadTickets().catch(() => {}), 150); }
+/** `agent.updated` carries the changed nodes themselves (exact reducer output): replace them by id. */
+function mergeNodes(nodes: AgentNode[]) {
+  setState(s => {
+    if (!s.work?.agents) return {};
+    const byId = new Map(s.work.agents.nodes.map(n => [n.id, n]));
+    for (const n of nodes) byId.set(n.id, n);
+    return { work: { ...s.work, agents: { ...s.work.agents, nodes: [...byId.values()] } } };
+  });
+  // Whether a root process is alive comes from the server's own list (GET /agents → running).
+  if (nodes.some(n => n.parentId === null)) scheduleAgents();
+}
+let agentsTimer: ReturnType<typeof setTimeout> | undefined;
+function scheduleAgents() {
+  clearTimeout(agentsTimer);
+  agentsTimer = setTimeout(() => void (async () => {
+    const pid = state.activeProjectId;
+    if (!pid || !state.work) return;
+    const agents = await api.agents(pid);
+    if (state.activeProjectId === pid && state.work) setState(s => ({ work: { ...s.work!, agents } }));
+  })().catch(() => {}), 300);
+}
+
+/** Full-width Work view at /p/<project>/work, in place of the discussion. */
+export function openWork(nodeId: string | null = null) {
+  const pid = state.activeProjectId;
+  if (!pid) return;
+  if (state.appView === 'work') { selectWorkNode(nodeId); return; }
+  setState({ appView: 'work', sidebarOpen: false, workSelected: nodeId });
+  if (location.pathname !== workPath(pid, nodeId)) history.pushState({ work: true }, '', workPath(pid, nodeId));
+  void loadWork().catch(e => toast((e as Error).message));
+}
+/** Back to the discussion: the history entry before the Work view when it was opened from inside the app. */
+export function closeWork() {
+  const depth = (history.state as { work?: boolean; workDepth?: number } | null);
+  if (depth?.work) { history.go(-(depth.workDepth ?? 0) - 1); return; }
+  setState({ appView: 'main', workSelected: null });
+  history.replaceState(null, '', pathFor(state.activeProjectId, state.selectedGroupId, state.selectedDiscussionId));
+}
+/** Open (or close, with null) one agent's transcript; each change is a history entry, so Back returns to the previous one. */
+export function selectWorkNode(nodeId: string | null) {
+  const pid = state.activeProjectId;
+  if (!pid || state.workSelected === nodeId) return;
+  setState({ workSelected: nodeId });
+  const prev = history.state as { work?: boolean; workDepth?: number } | null;
+  if (location.pathname !== workPath(pid, nodeId)) {
+    history.pushState({ work: !!prev?.work, workDepth: (prev?.workDepth ?? 0) + 1 }, '', workPath(pid, nodeId));
+  }
+}
+/** Explicit owner action. Turning it off stops the project's running agents (the server records them as stopped). */
+export async function setWorkMode(on: boolean) {
+  const pid = state.activeProjectId;
+  if (!pid) return;
+  const res = await api.setWorkMode(pid, on);
+  setState(s => ({
+    projects: s.projects.map(p => p.id === pid ? { ...p, workMode: res.workMode } : p),
+    work: s.work?.agents ? { ...s.work, agents: { ...s.work.agents, workMode: res.workMode } } : s.work,
+  }));
+  return res;
+}
+/** Re-read the CTO after an owner action (its own event also arrives; this makes the change visible at once). */
+export async function refreshCto() { await loadCto(); }
+
 // ---------------------------------------------------------------- sources & repositories
 
 let sourcePoll: ReturnType<typeof setTimeout> | undefined;
@@ -716,12 +841,23 @@ function applyEvent(e: AppEvent) {
     // Consumption only changes when a run finishes; refetch it (debounced) while the dashboard is open.
     if (state.appView === 'usage' && !['queued', 'awaiting_approval', 'running'].includes(e.run.status)) scheduleUsageRefetch(3000);
   }
+  if (e.type === 'work_mode.updated') {
+    setState(s => ({
+      projects: s.projects.map(p => p.id === e.projectId ? { ...p, workMode: e.on } : p),
+      work: e.projectId === s.activeProjectId && s.work?.agents ? { ...s.work, agents: { ...s.work.agents, workMode: e.on } } : s.work,
+    }));
+    if (e.projectId === state.activeProjectId && state.work) scheduleCto();
+    return;
+  }
   const pid = eventProject(e);
   if (pid && pid !== state.activeProjectId) { applyToSnapshot(pid, e); return; }
   if (e.type === 'artifact.updated') { onArtifactUpdated(e.artifactId); return; }
   if (e.type === 'kb.updated') { onKbUpdated(); return; }
   if (e.type === 'sources.updated') { onSourcesUpdated(); return; }
   if (e.type === 'roadmap.updated') { scheduleRoadmap(); return; }
+  if (e.type === 'agent.updated') { mergeNodes(e.nodes); return; }
+  if (e.type === 'ticket.updated') { scheduleTickets(); return; }
+  if (e.type === 'cto.updated') { scheduleCto(); if (e.what === 'questions') scheduleReview(); return; }
   const view = state.discussionView;
   if (e.type === 'discussion.updated') {
     setState(s => ({
@@ -813,7 +949,7 @@ export function connectEvents() {
   // Provider sign-in/limit changes: refresh the status shown in the banner and the Providers dialog.
   source.addEventListener('provider.status', () => { void refreshProviders(); });
   for (const t of ['message.created', 'message.updated', 'run.updated', 'run.delta', 'discussion.updated', 'artifact.updated', 'kb.updated', 'sources.updated',
-    'usage.updated', 'roadmap.updated']) {
+    'usage.updated', 'roadmap.updated', 'agent.updated', 'ticket.updated', 'work_mode.updated', 'cto.updated']) {
     source.addEventListener(t, ev => {
       try { enqueue(JSON.parse((ev as MessageEvent).data) as AppEvent); } catch { /* ignore malformed */ }
     });
@@ -828,7 +964,7 @@ async function resyncAll() {
     if (state.activeProjectId) await loadGroups(state.activeProjectId);
     if (state.selectedGroupId) await refreshGroup();
     if (state.selectedDiscussionId) await selectDiscussion(state.selectedDiscussionId, { history: 'none' });
-    await Promise.all([loadDocs(), loadKb(), loadReview(), loadSources(), loadRepos(), loadRoadmap()]);
+    await Promise.all([loadDocs(), loadKb(), loadReview(), loadSources(), loadRepos(), loadRoadmap(), state.work ? loadWork() : Promise.resolve()]);
   });
 }
 
@@ -884,9 +1020,9 @@ export function setUsageDays(days: 7 | 30) { setState({ usageDays: days }); void
 
 // ---------------------------------------------------------------- actions
 
-export async function sendMessage(text: string, opts: { targets?: string[]; replyToId?: string | null }) {
+export async function sendMessage(text: string, opts: { targets?: string[]; replyToId?: string | null; inlineErrors?: boolean }): Promise<{ error: string } | undefined> {
   const id = state.selectedDiscussionId;
-  if (!id) return;
+  if (!id) return undefined;
   const clientId = crypto.randomUUID();
   const o: Optimistic = { clientId, discussionId: id, text, targets: opts.targets ?? [], replyToId: opts.replyToId ?? null };
   setState(s => ({ optimistic: [...s.optimistic, o] }));
@@ -900,8 +1036,14 @@ export async function sendMessage(text: string, opts: { targets?: string[]; repl
     scheduleRefetch(50);
     scheduleProjectsRefresh();
   } catch (e) {
+    // Refused before it was stored (e.g. @CTO while Work mode is off, 409): the composer shows it inline and restores the text.
+    if (opts.inlineErrors && e instanceof ApiError && e.status === 409) {
+      setState(s => ({ optimistic: s.optimistic.filter(x => x.clientId !== clientId) }));
+      return { error: e.message };
+    }
     setState(s => ({ optimistic: s.optimistic.map(x => x.clientId === clientId ? { ...x, error: (e as Error).message } : x) }));
   }
+  return undefined;
 }
 
 export async function retryOptimistic(clientId: string) {

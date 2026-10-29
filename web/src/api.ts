@@ -3,6 +3,7 @@ import type {
   Discussion, DiscussionView, DocDetail, DocVersion, DocumentSummary, Effort, GroupView, KbHistory, KbItem, KbKind, Message, Mode,
   ModelCatalog, OpenRouterAccountView, Participant, Project, Proposal, ProviderStatus, Repo, ReviewData, RoadmapEvent, RoadmapItem, RoadmapLevel,
   RoadmapLink, RoadmapStatus, RoadmapView, Run, SearchResult, Source, SourceChunk, SourceHit, SourceOutline, UsageView,
+  AgentEvent, AgentsView, CtoDecision, CtoMessage, CtoNote, CtoNoteLog, CtoQuestion, CtoSettings, CtoView, Ticket, TicketDetail,
 } from './types.ts';
 
 export const token = document.querySelector<HTMLMetaElement>('meta[name="al-token"]')?.content ?? '';
@@ -135,6 +136,28 @@ export const api = {
   addRoadmapLink: (id: string, link: RoadmapLink) => call<RoadmapItem>('POST', `/roadmap/items/${id}/links`, link),
   deleteRoadmapItem: (id: string) => call<{ ok: true }>('DELETE', `/roadmap/items/${id}`),
   undoRoadmapEvent: (eventId: string) => call<RoadmapItem>('POST', `/roadmap/events/${eventId}/undo`, {}),
+
+  // Orchestrator (server/http/api-orchestrator.ts) and the CTO (server/http/api-cto.ts).
+  agents: (projectId: string) => call<AgentsView>('GET', `/projects/${projectId}/agents`),
+  agentEvents: (nodeId: string, after = 0, limit = 500) =>
+    call<{ rootId: string; events: AgentEvent[] }>('GET', `/agents/${nodeId}/events?after=${after}&limit=${limit}`),
+  stopAgent: (nodeId: string) => call<{ stopped: boolean }>('POST', `/agents/${nodeId}/stop`, {}),
+  setWorkMode: (projectId: string, on: boolean) => call<{ workMode: boolean; stopped: number }>('POST', `/projects/${projectId}/work-mode`, { on }),
+  tickets: (projectId: string) => call<{ tickets: Ticket[] }>('GET', `/projects/${projectId}/tickets`),
+  ticket: (id: string) => call<TicketDetail>('GET', `/tickets/${id}`),
+  cto: (projectId: string) => call<CtoView>('GET', `/projects/${projectId}/cto`),
+  ctoBrief: (projectId: string) => call<{ brief: string }>('GET', `/projects/${projectId}/cto/brief`),
+  ctoSend: (projectId: string, text: string) => call<{ message: CtoMessage }>('POST', `/projects/${projectId}/cto/messages`, { text }),
+  ctoReset: (projectId: string) => call<CtoView['session']>('POST', `/projects/${projectId}/cto/reset`, {}),
+  ctoSettings: (projectId: string, b: Partial<CtoSettings>) => call<CtoSettings>('PATCH', `/projects/${projectId}/cto/settings`, b),
+  ctoDecide: (projectId: string, b: { text: string; rationale?: string; pinned?: boolean; supersedes?: string }) =>
+    call<CtoDecision>('POST', `/projects/${projectId}/cto/decisions`, b),
+  ctoPin: (decisionId: string, pinned: boolean) => call<CtoDecision>('POST', `/cto/decisions/${decisionId}/pin`, { pinned }),
+  ctoWriteNote: (projectId: string, key: string, body: string) =>
+    call<{ note: CtoNote | null }>('PUT', `/projects/${projectId}/cto/notes/${encodeURIComponent(key)}`, { body }),
+  ctoNotesLog: (projectId: string) => call<{ log: CtoNoteLog[] }>('GET', `/projects/${projectId}/cto/notes/log`),
+  answerQuestion: (questionId: string, b: { option?: number; text?: string }) =>
+    call<{ question: CtoQuestion }>('POST', `/cto/questions/${questionId}/answer`, b),
 
   repos: (projectId: string) => call<{ repos: Repo[]; github: { ghAvailable: boolean } }>('GET', `/projects/${projectId}/repos`),
   connectRepo: (projectId: string, b: { remoteUrl?: string; localPath?: string; name?: string; branch?: string }) =>
