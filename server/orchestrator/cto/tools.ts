@@ -18,7 +18,9 @@ export interface CtoTool { spec: ToolSpec; act: boolean; run(args: any, ctx: Cto
  * Typed refusal codes from worker_spawn (§3.3). `concurrency_full` is never returned (no cap, §6.2); `budget_exhausted` is
  * reserved for per-ticket budgets (not built yet).
  */
-export type SpawnRefusalCode = 'concurrency_full' | 'budget_exhausted' | 'rate_limited' | 'ticket_locked' | 'work_mode_off' | 'no_repository' | 'invalid';
+export type SpawnRefusalCode = 'concurrency_full' | 'budget_exhausted' | 'rate_limited' | 'ticket_locked' | 'work_mode_off' | 'no_repository' | 'invalid'
+  // O3: no reviewers selected; the worker's model is also a selected reviewer; no OS sandbox for the worker or its checks.
+  | 'not_configured' | 'reviewer_conflict' | 'sandbox_unavailable';
 
 export interface CtoActions {
   spawnWorker(projectId: string, a: { ticketId: string; harness: Harness; model?: string; effort?: string; instructions: string; budget?: { maxTurns?: number; tokenCap?: number } }, ctx: CtoToolCtx):
@@ -27,6 +29,8 @@ export interface CtoActions {
   stopWorker(projectId: string, nodeId: string): Promise<string>;
   discussionReply(projectId: string, messageId: string, text: string, ctx: CtoToolCtx): string;
   usage(): Record<string, unknown>;
+  requestReview(projectId: string, ticketId: string, r: { kind: 'gpt' | 'claude' | 'openrouter'; model: string; effort?: string }): Promise<string>;
+  resumeTicket(projectId: string, ticketId: string): string;
   branchStatus(projectId: string, branch?: string): Promise<string>;
   changed(projectId: string, what: 'questions' | 'memory' | 'tickets'): void;
 }
@@ -170,11 +174,14 @@ export function ctoTools(deps: { roadmap: Roadmap; tickets: Tickets; agents: Age
     },
     {
       act: true,
-      spec: { name: 'ticket_update', description: 'Revise a ticket: its title or the instructions the worker gets, or escalate it to the owner (allowed at any time). Procedure steps (start, revise after a failed attempt) happen through worker_spawn.',
-        parameters: obj({ ticket_id: S('Ticket id'), title: S('New title'), instructions: S('Full replacement instructions'), escalate_reason: S('Escalate to the owner, with this reason') }, ['ticket_id']) },
+      spec: { name: 'ticket_update', description: 'Revise a ticket: its title or the instructions the worker gets, mark it "needs owner" (never merge-eligible; only the owner clears it), or escalate it to the owner (allowed at any time). Procedure steps (start, revise after a failed attempt) happen through worker_spawn.',
+        parameters: obj({ ticket_id: S('Ticket id'), title: S('New title'), instructions: S('Full replacement instructions'), needs_owner: { type: 'boolean', description: 'true: the owner must approve its merge' },
+          escalate_reason: S('Escalate to the owner, with this reason') }, ['ticket_id']) },
       run(a, c) {
         const t = ownTicket(c.projectId, a.ticket_id);
         if (['merged', 'cancelled'].includes(t.state.phase)) throw new Error(`Ticket ${t.id} is ${t.state.phase}.`);
+        if (a.needs_owner === false) throw new Error('Only the owner can clear "needs owner".');
+        if (a.needs_owner === true) tickets.setNeedsOwner(t.id, true);
         const title = optStr(a.title, 'title');
         if (title !== undefined || a.instructions !== undefined) tickets.setInstructions(t.id, a.instructions !== undefined ? String(a.instructions) : t.instructions, title);
         if (a.escalate_reason) tickets.apply(t.id, { type: 'escalate', reason: str(a.escalate_reason, 'escalate_reason', 2000) }, `cto:${c.turnId ?? 'chat'}`);
@@ -209,9 +216,9 @@ export function ctoTools(deps: { roadmap: Roadmap; tickets: Tickets; agents: Age
     },
     {
       act: true,
-      spec: { name: 'review_request', description: 'Request a review of a ticket\'s current output by a reviewer on a different model than its author. Recorded now; reviews are run by the app.',
+      spec: { name: 'review_request', description: 'Run an extra review of a ticket\'s latest output now, by a reviewer on a different model than its author. Advisory: the owner\'s selected reviewers decide each output; this verdict comes back to you as an event.',
         parameters: obj({ ticket_id: S('Ticket id'), harness: { type: 'string', enum: ['claude_code', 'codex', 'openrouter'] }, model: S('Reviewer model id'), effort: S('Optional effort') }, ['ticket_id', 'harness', 'model']) },
-      run(a, c) {
+      async run(a, c) {
         const t = ownTicket(c.projectId, a.ticket_id);
         if (!['claude_code', 'codex', 'openrouter'].includes(a.harness)) throw new Error('harness must be claude_code, codex or openrouter.');
         const model = str(a.model, 'model', 200);
@@ -220,10 +227,20 @@ export function ctoTools(deps: { roadmap: Roadmap; tickets: Tickets; agents: Age
         if (!author) throw new Error(`Ticket ${t.id} has no worker output to review yet.`);
         const authorModel = author.modelObserved ?? author.modelRequested;
         if (authorModel && sameModel(authorModel, model)) throw new Error(`The reviewer must be a different model from the author (${authorModel}).`);
-        const rr = memory.requestReview(c.projectId, { ticketId: t.id, harness: a.harness, model, effort: optStr(a.effort, 'effort', 20), turnId: c.turnId });
+        const effort = optStr(a.effort, 'effort', 20);
+        const rr = memory.requestReview(c.projectId, { ticketId: t.id, harness: a.harness, model, effort, turnId: c.turnId });
+        const kind = a.harness === 'claude_code' ? 'claude' : a.harness === 'codex' ? 'gpt' : 'openrouter';
+        const reviewId = await actions.requestReview(c.projectId, t.id, { kind, model, ...(effort ? { effort } : {}) });
+        memory.db.prepare("UPDATE cto_review_requests SET status='running' WHERE id=?").run(rr.id);
         actions.changed(c.projectId, 'tickets');
-        return `Review requested [${rr.id}]: ${rr.harness} ${rr.model} on ticket ${t.id}.`;
+        return `Review requested [${rr.id}] (review ${reviewId}): ${rr.harness} ${rr.model} on ticket ${t.id}. The verdict comes back as an event.`;
       },
+    },
+    {
+      act: true,
+      spec: { name: 'ticket_resume', description: 'Resume a ticket paused because reviews could not complete or a usage limit (after it reset). Pauses for the owner (stopped by them, waiting for their answer) are resumed only by the owner.',
+        parameters: obj({ ticket_id: S('Ticket id') }, ['ticket_id']) },
+      run(a, c) { const r = actions.resumeTicket(c.projectId, ownTicket(c.projectId, a.ticket_id).id); actions.changed(c.projectId, 'tickets'); return r; },
     },
     {
       act: true,

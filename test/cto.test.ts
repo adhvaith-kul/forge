@@ -11,6 +11,7 @@ import { BRIEF_SECTIONS } from '../server/orchestrator/cto/brief.ts';
 import { CTO_PARTICIPANT_ID } from '../server/core/store.ts';
 
 const FAKE_CLAUDE = path.resolve(import.meta.dirname, 'fixtures/fake-cto-claude.ts');
+const FAKE_CODEX = path.resolve(import.meta.dirname, 'fixtures/fake-codex.ts');
 const tmp = (p: string) => fs.mkdtempSync(path.join(os.tmpdir(), p));
 
 const dataDir = tmp('al-cto-');
@@ -18,7 +19,7 @@ const gpt = new FakeProvider(() => ({ text: 'gpt reply' }), 'chatgpt');
 const app = await createApp({
   config: { dataDir, port: 0 }, token: 'tok', staticDir: dataDir,
   providers: [gpt, new FakeProvider(() => ({ text: 'claude reply' }), 'claude-cli')],
-  orchestrator: { claudeBin: process.execPath, claudeBinArgs: [FAKE_CLAUDE], codexBin: process.execPath, codexBinArgs: [FAKE_CLAUDE], initTimeoutMs: 10_000 },
+  orchestrator: { claudeBin: process.execPath, claudeBinArgs: [FAKE_CLAUDE], codexBin: process.execPath, codexBinArgs: [FAKE_CODEX], initTimeoutMs: 10_000 },
 });
 after(() => app.close());
 
@@ -265,6 +266,8 @@ test('worker_spawn: a worktree and worker per attempt, typed refusals, and the w
   const { repo, done } = app.repos.connect(t.project.id, { localPath: src });
   await done;
   assert.equal((await api(`/projects/${t.project.id}/cto/settings`, { method: 'PATCH', body: { repoId: repo.id } })).status, 200);
+  // O3: a worker starts only when the project has reviewers (a different model from the worker's).
+  assert.equal((await api(`/projects/${t.project.id}/orchestrator/settings`, { method: 'PATCH', body: { reviewers: [{ kind: 'claude', model: 'claude-opus-5-5' }] } })).status, 200);
   await t.say(`CALL worker_spawn {"ticket_id":"${ticket.id}","harness":"claude_code","model":"claude-sonnet-5-5","effort":"medium","instructions":"Build it","max_turns":5}`);
   await until(() => t.tools().length === 3, 'spawn'); await t.idle();
   assert.match(t.tools()[2].output!, /^Started worker ag_[0-9a-z]+ \(attempt 1\) on branch al\/t_[0-9a-z]+-1/, t.tools()[2].output!);
@@ -285,6 +288,8 @@ test('worker_spawn: a worktree and worker per attempt, typed refusals, and the w
   assert.equal(wake.length, 1);
   assert.match(wake[0].text!, new RegExp(`"Worker ${ticket.id}-1" \\[${worker.id}\\] on ticket ${ticket.id} finished its turn`));
 
+  // The app commits the worker's output right after its turn (the CTO may be woken first).
+  await until(() => app.controller.outputs(ticket.id).length === 1, 'output 1 committed');
   // A second spawn while the attempt is running is refused; so are reviews by the author's own model.
   await t.say([
     `CALL worker_spawn {"ticket_id":"${ticket.id}","harness":"claude_code","instructions":"again"}`,
@@ -297,7 +302,10 @@ test('worker_spawn: a worktree and worker per attempt, typed refusals, and the w
   assert.match(locked.output!, /^refused: ticket_locked/);
   assert.match(same.output!, /different model/);
   assert.match(other.output!, /^Review requested \[rr_/);
-  assert.match(branch.output!, /0 commits ahead and 0 behind/);
+  assert.match(branch.output!, /1 commits ahead and 0 behind/, 'the app committed the worker\'s first output');
+  // Let the procedure's own review (and the extra one) settle so nothing writes into the next test's log.
+  await until(() => app.controller.reviews(ticket.id).length >= 2 && app.controller.reviews(ticket.id).every(r => r.status !== 'running'), 'reviews settled');
+  await app.controller.idle(); await t.idle();
   // Work mode off: act tools refuse; read tools still answer.
   assert.equal((await app.cto['execute'](t.project.id, { id: 'x', name: 'tickets_list', arguments: {} })).isError, undefined);
   app.store.setWorkMode(t.project.id, false);

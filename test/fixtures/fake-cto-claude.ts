@@ -62,12 +62,16 @@ async function turn(text: string) {
   sys('session_state_changed', { state: 'idle' });
 }
 
+const SANDBOX_REPORT = (on: boolean) => ({ supported: true, locked: true, overrides_locked: true, enabled: on, enabled_in_settings: true, mode: 'regular',
+  ...(on ? {} : { unavailable_reason: 'sandbox dependencies missing (fake)' }), unsandboxed_fallback: false, dependencies: { errors: [], warnings: [] } });
+
 const rl = readline.createInterface({ input: process.stdin });
 rl.on('line', (line) => {
   let m: any; try { m = JSON.parse(line); } catch { return; }
   if (m.type === 'control_request') {
     const st = m.request?.subtype;
-    const response = st === 'initialize' ? { models: [{ value: model, displayName: model }], account: { apiKeySource: 'none', apiProvider: 'firstParty' } } : {};
+    const response = st === 'initialize' ? { models: [{ value: model, displayName: model }], account: { apiKeySource: 'none', apiProvider: 'firstParty' } }
+      : st === 'get_sandbox_dialog' ? SANDBOX_REPORT(env.FAKE_SANDBOX !== 'off') : {};
     out({ type: 'control_response', response: { subtype: 'success', request_id: m.request_id, response } });
     return;
   }

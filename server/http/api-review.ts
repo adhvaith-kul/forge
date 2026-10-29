@@ -5,7 +5,7 @@ import type { Engine } from '../core/engine.ts';
 import type { CtoMemory } from '../orchestrator/cto/memory.ts';
 import { tx } from '../db/index.ts';
 
-export interface ReviewDeps extends KnowledgeDeps { engine: Engine; ctoMemory?: CtoMemory }
+export interface ReviewDeps extends KnowledgeDeps { engine: Engine; ctoMemory?: CtoMemory; merges?: (projectId: string) => unknown[] }
 
 /** Everything awaiting the owner's approval in a project (optionally one discussion). Explicit states only. */
 export function reviewItems(deps: ReviewDeps, projectId: string, discussionId?: string) {
@@ -29,7 +29,9 @@ export function reviewItems(deps: ReviewDeps, projectId: string, discussionId?: 
     });
   // The CTO's open questions are project-wide (not tied to a discussion); answered with POST /cto/questions/:id/answer.
   const questions = discussionId || !deps.ctoMemory ? [] : deps.ctoMemory.questions(projectId, 'open');
-  return { knowledge, documents, questions, count: knowledge.length + documents.length + questions.length };
+  // Approved changes waiting for the owner's merge decision, with the policy's reasons (orchestrator O3).
+  const merges = discussionId || !deps.merges ? [] : deps.merges(projectId);
+  return { knowledge, documents, questions, merges, count: knowledge.length + documents.length + questions.length + merges.length };
 }
 
 export function registerReviewRoutes(r: Router, deps: ReviewDeps) {

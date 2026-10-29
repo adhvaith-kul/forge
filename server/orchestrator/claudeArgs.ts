@@ -24,6 +24,39 @@ export const ALWAYS_DENIED = [
   'Bash(gh:*)', 'Bash(curl:*)', 'Bash(wget:*)', 'Bash(ssh:*)', 'Bash(scp:*)', 'Bash(sudo:*)', 'Bash(rm -rf:*)',
 ];
 
+/** Never writable by workers: the worktree's .git file (it points git at its metadata; the app never reads it, see worktrees.ts). */
+export const WORKER_DENIED = ['Edit(./.git)', 'Edit(./.git/**)', 'Write(./.git)', 'Write(./.git/**)'];
+
+/**
+ * Claude Code's own OS sandbox for a worker's Bash commands (names confirmed against Claude Code 2.1.308's settings
+ * schema and its get_sandbox_dialog report). Writes: the working directory only (plus Claude's temp dirs). Network:
+ * only the owner's allowed domains, deterministically (strictAllowlist). No unsandboxed escape hatch, no auto-allow
+ * (only the exact check-command rules run), and Claude Code exits rather than run unsandboxed.
+ */
+export interface WorkerSandbox { allowedDomains: string[]; denyRead: string[]; allowRead: string[] }
+
+export function sandboxSettings(s: WorkerSandbox) {
+  return {
+    enabled: true,
+    failIfUnavailable: true,
+    allowUnsandboxedCommands: false,
+    autoAllowBashIfSandboxed: false,
+    network: { allowedDomains: s.allowedDomains, strictAllowlist: true, allowLocalBinding: false, allowAllUnixSockets: false },
+    filesystem: { denyRead: s.denyRead, allowRead: s.allowRead },
+  };
+}
+
+/** Checks Claude Code's `get_sandbox_dialog` control response: the sandbox must be running with no unsandboxed fallback. */
+export function checkSandboxReport(r: Record<string, any> | undefined): { ok: true } | { ok: false; reason: string } {
+  if (!r || typeof r !== 'object') return { ok: false, reason: 'Claude Code did not report its sandbox state.' };
+  if (r.supported !== true) return { ok: false, reason: `Claude Code's sandbox is not supported here${r.unsupported_reason ? ` (${r.unsupported_reason})` : ''}.` };
+  if (r.enabled !== true) return { ok: false, reason: `Claude Code's sandbox is not running${r.unavailable_reason ? `: ${r.unavailable_reason}` : ''}.` };
+  if (r.unsandboxed_fallback !== false) return { ok: false, reason: 'Claude Code would allow commands to run outside the sandbox.' };
+  const errors = r.dependencies?.errors;
+  if (Array.isArray(errors) && errors.length) return { ok: false, reason: `Claude Code's sandbox is missing dependencies: ${errors.join(', ')}.` };
+  return { ok: true };
+}
+
 export interface AgentArgs {
   sessionId: string;
   name: string;
@@ -38,10 +71,15 @@ export interface AgentArgs {
   resume?: boolean;
   /** --max-turns for workers (§3.6). */
   maxTurns?: number;
+  /** Required for the worktree_write profile: the OS sandbox for its Bash commands. */
+  sandbox?: WorkerSandbox;
 }
 
 export function buildAgentArgs(a: AgentArgs): string[] {
   const p = PROFILE_TOOLS[a.profile];
+  if (a.profile === 'worktree_write' && !a.sandbox) throw new Error('Workers run only with the OS sandbox.');
+  const settings: Record<string, unknown> = { switchModelsOnFlag: false };
+  if (a.profile === 'worktree_write') settings.sandbox = sandboxSettings(a.sandbox!);
   const allowed: string[] = [...p.allowed, ...(a.mcpTools ?? [])];
   if (a.profile === 'worktree_write') for (const r of a.bashAllow ?? []) if (/^Bash\([^()]+\)$/.test(r)) allowed.push(r);
   const args = [
@@ -57,13 +95,13 @@ export function buildAgentArgs(a: AgentArgs): string[] {
     '--disable-slash-commands',
     '--permission-mode', 'dontAsk',
     '--permission-prompts', 'none',
-    '--settings', JSON.stringify({ switchModelsOnFlag: false }),
+    '--settings', JSON.stringify(settings),
     '--system-prompt-snapshot', 'off',
-    // Read-only agents are confined to their working directory, exactly like discussion repo turns.
-    ...(a.profile === 'read_only' ? ['--restricted'] : []),
+    // Every agent's file tools are confined to its working directory, exactly like discussion repo turns.
+    '--restricted',
     '--tools', p.tools.join(','),
     '--allowedTools', allowed.join(','),
-    '--disallowedTools', ALWAYS_DENIED.join(','),
+    '--disallowedTools', [...ALWAYS_DENIED, ...(a.profile === 'worktree_write' ? WORKER_DENIED : [])].join(','),
     '--name', a.name,
     a.resume ? '--resume' : '--session-id', a.sessionId,
   ];
