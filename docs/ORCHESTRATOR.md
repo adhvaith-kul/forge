@@ -1,0 +1,282 @@
+# Implementation orchestrator and the roadmap contract
+
+Status: **draft for owner review** (2026-10-30).
+- **§2 (the roadmap contract):** what the roadmap will be built against.
+- **§3–§6 (the CTO, the org chart, harnesses and terms):** the orchestrator design, based on research done 2026-10-30. Sources are listed at the end.
+
+## The assembly line
+```
+Discuss ──▶ Spec ──▶ Roadmap ──▶ Orchestrator ──▶ Tickets ──▶ Agents build ──▶ Review ──▶ Merge
+(groups)   (living   (phases,    (Claude Code,    (per item)  (branches/      (agent +    (policy)
+            document,  features,   Work mode)                   worktrees)      owner)
+            approved)  steps)                                                         │
+   ▲                      ▲                                                            │
+   └──── discussions ─────┴──────────── status + evidence flow back ◀──────────────────┘
+```
+
+## 1. Orchestrator summary
+- **Work mode:** a per-project mode the owner switches on explicitly. Ordinary discussions stay read-only.
+- **The CTO:** one persistent coordinating agent per project, analogous to a company CTO. It plans, delegates, reviews, reports and asks questions, and rarely writes code. See §3.
+- **Workers:** implement tickets. Each worker has its own git worktree and branch.
+- **Reviewers:** check workers' output before it reaches the owner.
+- **Who owns the processes:** the app starts, watches and stops every agent. The CTO asks the app to do these things through tools; it never spawns processes itself.
+- **What the owner sees:** an org chart tab with every agent live (§4), a usage dashboard, and a Review/"Needs you" inbox.
+- **Merges:** the owner approves every merge by default. Auto-merge happens only if the owner sets an explicit policy flag.
+
+## 2. Roadmap contract (binding for the roadmap now and for the orchestrator later)
+
+### 2.1 Items
+A project has exactly one roadmap. It is a tree of **items**:
+
+| Field | Meaning |
+|---|---|
+| `id` | Permanent ID (`rm_…`). Never reused. Tickets, PRs and events refer to items by it. |
+| `projectId` | Owning project. Roadmaps never cross projects. |
+| `parentId` | `null` for a phase. |
+| `level` | `phase` › `feature` › `subfeature` › `step`. A child is always exactly one level below its parent. |
+| `title`, `summary` | Short name and one-paragraph description. |
+| `order` | Position among siblings. Reordering never changes `id`. |
+| `status` | See §2.2. |
+| `acceptance` | Ordered list of acceptance criteria (text). Needed before an item can be **Ready**. |
+| `target` | Optional target on phases only, e.g. "Q1 2027" or a date. The owner sets it; models may suggest one in chat. |
+| `dependsOn` | IDs of items that must be Done first. |
+| `links` | Typed references: `spec` (document ID + section path + version), `knowledge` (item ID), `message` (message ID), and later `ticket`, `pr`, `commit`. |
+| `createdBy` | `owner`, a participant ID, or `orchestrator`. |
+
+### 2.2 Statuses and who may set them
+Only **leaf items** (items with no children) store a status. A parent's status is **derived** by fixed rules:
+- **Done:** every child is Done or Dropped, and at least one is Done.
+- **Dropped:** every child is Dropped.
+- **In progress:** any child is In progress, In review or Done (and the parent isn't Done).
+- Otherwise the parent shows the least-advanced status among its children.
+
+| Status | Meaning | Who may move an item into it |
+|---|---|---|
+| **Planned** | Agreed direction, not yet specified | Owner; discussion models |
+| **Specified** | Has acceptance criteria and a linked spec section | Owner; discussion models (only if those exist) |
+| **Ready** | Approved for implementation | **Owner only** |
+| **In progress** | A ticket is being worked on | Owner (until the orchestrator exists); orchestrator, when it starts a ticket |
+| **In review** | Work is awaiting review or merge | Owner (until then); orchestrator, when a PR or merge request opens |
+| **Done** | Merged and its checks passed | Owner; orchestrator only with evidence: merge commit plus passing checks |
+| **Dropped** | No longer planned | **Owner only** |
+
+- **Reopening:** only the owner can move an item out of Done or Dropped.
+- **Moving back a step:** discussion models may move Specified back to Planned. Nothing else moves backwards without the owner.
+- **Enforcement:** these rules are enforced by the app for each kind of actor. A prompt cannot widen them.
+
+### 2.3 Events: the full history
+Every change is an append-only **roadmap event**:
+
+| Field | Meaning |
+|---|---|
+| `id` | Event ID |
+| `itemId` | The item it changed |
+| `actor` | `owner`, a participant ID, or `orchestrator:<run>` |
+| `action` | `create`, `update`, `move`, `status`, `link` or `delete` |
+| `before`, `after` | The item before and after the change |
+| `reason` | Why it changed (one line) |
+| `evidence` | What it came from: message ID, ticket ID, PR URL, commit SHA or check results |
+| `at` | Timestamp |
+
+- **Undo** writes the inverse change as a new event. History is never rewritten.
+- **Delete:** the owner can delete any item. Models can delete only items that are still Planned and that a model created in the same discussion. Anything else, they ask the owner.
+
+### 2.4 Discussion model tools
+- `roadmap_read`: the whole tree, or one branch of it.
+- `roadmap_add_item`: add an item under a parent.
+- `roadmap_update_item`: change title, summary or acceptance criteria.
+- `roadmap_move_item`: reorder, or move to another parent at the same level.
+- `roadmap_set_status`: only the transitions §2.2 allows models.
+- `roadmap_link`: add a link to an item.
+
+Each call requires a one-line `reason` and records the message it came from. The wrap-up synthesis ends by bringing the roadmap in line with what was concluded.
+
+### 2.5 Orchestrator interface (future)
+- **Reads:** Ready items, with their acceptance criteria, dependencies and linked spec sections at the referenced version.
+- **Writes:**
+  - status changes (In progress, In review, Done), each with evidence;
+  - `ticket`, `pr` and `commit` links;
+  - new **steps** under a feature (implementation sub-tasks), marked created by the orchestrator.
+- **Never** edits titles, acceptance criteria or structure above step level; it asks the owner instead.
+
+### 2.6 Display rules (fixed, no guessing)
+- **Next up:**
+  1. leaf items In progress, in roadmap order;
+  2. then In review;
+  3. then the first Ready leaf items whose dependencies are Done;
+  4. then the first Specified ones.
+  Shows at most 5.
+- **Done** items show ✓ and are struck through. **Dropped** items are struck through, muted, and marked "Dropped".
+- **Progress:** each parent shows "x of y done", counting Done leaves out of all leaves that aren't Dropped.
+- **Recent changes:** items changed since the owner last viewed the roadmap are highlighted. Each agent message that changed the roadmap gets a chip ("Roadmap: added 2 features to Phase 2") that opens those changes.
+- **Briefing:** every discussion's briefing includes the roadmap outline (phases and features with their statuses, plus Next up).
+
+## 3. The CTO agent
+
+### 3.1 What it is
+The CTO is **not a new harness**. It is a configuration running on the owner's Claude Code CLI: a role prompt, a restricted tool surface provided by the app (§3.3), durable memory in SQLite, and an event-driven wake policy. Writing our own harness would mean calling the Messages API directly with an API key, giving up Max-plan usage for no gain.
+
+The closest prior art:
+- **Anthropic's own "Projects" (beta):** a coordinator that "sees what threads report back, not every step", plus project memory and an overview grouped by state.
+- **Paperclip** (MIT): an org chart of agents, event-driven heartbeats, approvals bound to revisions, budget hard-stops.
+- **Cursor Projects:** a coordinator that "doesn't write code itself; it plans the work, delegates".
+- **Devin managing Devins:** push-not-poll, per-child spend.
+
+### 3.2 Persistence: durable state, bounded sessions
+- **One CTO session per project:** it runs while there's work and resumes by session ID.
+- **When it starts fresh:** only on explicit triggers. The owner presses "Reset CTO", a milestone closes, or the session reaches the number of context compactions the owner set. It never starts fresh because it was judged "stale".
+- **A fresh session's opening brief** is rendered from the database by code, never summarised by a model:
+  - project charter and spec links;
+  - the roadmap with ticket states;
+  - active agents;
+  - open questions to the owner;
+  - the decision log (latest entries plus pinned ones);
+  - the CTO's notes;
+  - its last status posts.
+- **Its memory lives in tables the owner can inspect:**
+  - `decisions`: text, rationale, who decided (owner or CTO), and what superseded it.
+  - `cto_notes`: keyed, with a size cap, edited through tools, auditable, and optionally approved by the owner.
+  - `questions`: to the owner, with options, which tickets they block, and the answer.
+  - `status_posts`: each tied to the event that triggered it.
+- **Recall works the same way as in discussions:** search plus original records, never compressed summaries presented as fact.
+
+### 3.3 Tools: enforced, not prompted
+- **The repository:** read-only (`Read`, `Grep`, `Glob`), plus `git log/diff/show/status`. There is **no Edit or Write**, so "rarely codes" is enforced by its tools.
+- **Read tools:**
+  - `roadmap.get`, `tickets.list/get`, `runs.list/get`;
+  - `run.transcript_tail`;
+  - `git.branch_status`, `ci.status`, `pr.get`;
+  - `usage.get`, which returns the provider-reported limits from the usage dashboard.
+- **Act tools:**
+  - `ticket.update`: follows the status rules in §2.2.
+  - `worker.spawn({ticket, harness, model, effort, instructions, budget})`: returns a run, or a typed refusal (`concurrency_full`, `budget_exhausted`, `rate_limited`, `ticket_locked`).
+  - `worker.message` and `worker.stop`.
+  - `review.request` with a reviewer harness, model and effort.
+  - `status.post`, `question.ask`, `decision.record`, `notes.write`.
+- **No merge tool.** Merging is the owner's action.
+
+### 3.4 When it wakes: events only, combined
+- **What wakes it:**
+  - a message from the owner;
+  - a worker finishing or failing;
+  - a worker waiting for input;
+  - a reviewer's verdict;
+  - CI completing;
+  - an answer to one of its questions;
+  - a schedule the owner set (e.g. a daily digest).
+- **Combining:** events that arrive while it's mid-turn are delivered together on its next turn. Each event is handled exactly once.
+- **No polling loops.** Nothing "checks in" in the background, which matters for usage limits.
+
+### 3.5 How the owner talks to it
+- **CTO chat:** a dedicated chat in each project's Work mode.
+- **In discussions:** `@CTO` in any discussion ("is X built?", "would this conflict with in-flight work?").
+- **Questions:** the CTO's questions appear in the Review / "Needs you" inbox with options, so they're never buried in chat.
+
+### 3.6 Budgets and concurrency (all explicit, all enforced by the app)
+- **Concurrency:** no cap (owner decision, §6). The CTO decides how much to parallelise.
+- **Per worker:**
+  - limits on how deep and how many sub-agents it may spawn;
+  - `--max-turns`;
+  - a token cap enforced from reported usage, which stops the worker if breached.
+- **Plan gating:**
+  - **What stops new work:** Claude reporting a warning or rejected status, or any reported limit at or above a threshold the owner set. Claude's or Codex's own `severity` field is used directly, with no projections.
+  - **`credits_required`:** pauses work and asks the owner.
+
+### 3.7 Review and merge gates
+1. The worker finishes with a structured report: changed files, tests run, known gaps.
+2. The app checks that the worktree is committed and rebases cleanly.
+3. A reviewer checks the work in a fresh, read-only session, preferably on a different model (e.g. GPT reviewing Claude), and returns a structured verdict.
+4. CI passes.
+5. Merge, under the owner's merge policy (§6, item 5). An owner approval is bound to the commit SHA. Requested changes go back to the same worker, within the attempt procedure (§6, item 6).
+
+## 4. Org chart
+
+### 4.1 Process model
+- **One process per agent:** every agent the app starts (CTO, workers, reviewers) is its own `claude -p --input-format stream-json --output-format stream-json --include-hook-events --forward-subagent-text --session-id <uuid> -n <name> --model … --effort …`. GPT workers use `codex app-server`.
+- **Sub-agents a worker spawns** show up as children through Claude Code's task events.
+- **Why the CTO doesn't spawn workers as its own Claude sub-agents:** they would die with its process, share its permissions, be capped at 3 levels deep and 20 at once, and put agent lifecycles under the model's control instead of the app's.
+
+### 4.2 Data: exact, from events (no estimates)
+| Field | Source |
+|---|---|
+| Node created, parent | Claude Code `task_started` (`task_id`, `parent_task_id`, `spawn_depth`, `description`), and the Agent call's `model`/`effort`. Codex `collabToolCall` with `parentThreadId`. Nodes are keyed on `agent_id`/`task_id`, never `tool_use_id`. |
+| Model actually used | The `model` reported on each of that agent's messages |
+| Effort | The value requested, plus the effort the hook events report as in effect |
+| What it's doing | The `description` from the agent call, plus the name of the last tool it used. Any model-written summary is labelled as such. |
+| Running time | Start and end times from task events (the age stops counting when the agent finishes) |
+| Tokens | Usage reported per sub-agent (total tokens, tool uses), or per message for top-level agents. The whole tree's total comes from `modelUsage`. Tokens, not dollars (on Max, dollar figures are estimates). |
+| State | `queued → starting → running ⇄ waiting_input → completed / failed / stopped / interrupted`, from the task and session-state events. The full live set is rebuilt from `background_tasks_changed`. Every transition records the event that caused it. |
+| Local / cloud | Known exactly: the app launched the agent. Cloud sessions (`claude --cloud`) have **no documented status or token API**, so a cloud node shows only what's known (created, link, last message sent) and its state as "unknown", never guessed. |
+| Transcript | The app's own copy of the event stream (`agent_events`). Claude's `.jsonl` files are only a fallback. |
+
+### 4.3 UI
+- **Layout:** a tree, plus a "Needs you" strip at the top for agents waiting on input, ready for review, or failed.
+- **Each node shows:** state icon, name, model and effort, the task in a few words, a live age, tokens, a local/cloud icon, and a PR or CI badge.
+- **Peek:** the latest output or pending question, with an inline reply.
+- **Click:** opens the full transcript, with a reply box that writes to that agent.
+- **Notifications:** for "needs you", failure, and ready-for-review.
+
+## 5. Harnesses and terms
+
+### 5.1 Harness decision
+| Option | Verdict |
+|---|---|
+| **Claude Code CLI** | **Adopt** for the CTO, Claude workers and reviewers. It's the only sanctioned way to use the Max plan from this app. |
+| **Codex app-server** | **Adopt** for GPT workers and reviewers. Officially allowed for local apps, with the richest agent-tree data. |
+| OpenCode | Optional adapter later, for API-key or OpenRouter workers only. It removed Claude subscription support in 2026 at Anthropic's request. |
+| Hermes Agent, Pi | Borrow ideas only: a size-capped memory file, a frozen snapshot at session start, memory writes staged for approval, a minimal core, session trees. Both reuse Claude Code's sign-in in ways the terms prohibit. |
+| Goose, Crush, Aider | Skip. |
+
+### 5.2 Terms
+- **Allowed:** running the unmodified `claude` binary with the owner's own login, on the owner's Mac, for personal projects. Parallel worktrees are a documented Claude Code workflow, and Claude Code's own docs note that 10 parallel agents use quota "roughly ten times as fast".
+- **Grey area:** sustained 24/7 unattended fan-out, measured against the "ordinary, individual usage" wording. One open report (anthropics/claude-code#43556) of a CLI-spawning orchestrator being classed as third-party was closed without an Anthropic reply.
+  - **Mitigations:**
+    - concurrency set by the owner;
+    - work stops on Claude's reported limit status;
+    - the owner has decided **never** to use API credits, so there is no API-key fallback; work pauses until limits reset.
+- **Never:** distribute the app with Claude login, or use any harness that reuses Claude Code's sign-in.
+- **ChatGPT / Codex:** local personal use of the owner's Codex login and Sign in with ChatGPT is allowed. A commercial version would use Sign in with ChatGPT's commercial route.
+
+## 6. Owner decisions (2026-10-30)
+1. **Process model: the app runs every agent as its own process** (§4.1). Workers may still use their own Claude sub-agents.
+2. **No concurrency cap.** The CTO decides how much to parallelise; diminishing returns are its judgement. Two safeguards remain, and neither is a cap:
+   - **Usage limits pause new work.** When a provider reports a limit reached or warning (its own `status`/`severity` fields), no new agents start until it resets. Running agents finish.
+   - **The attempt procedure** (item 6) stops endless retries.
+3. **Never use Anthropic API credits.** There is no API-key fallback. Work pauses until a plan limit resets.
+4. **Reviewers are chosen per project:** GPT through the ChatGPT plan, any OpenRouter model, another Claude model, or several. The app enforces that a reviewer is a **different model** from the author. **All selected reviewers must approve.** OpenRouter reviews spend the owner's OpenRouter credits, which are separate from Anthropic API credits.
+5. **Merge policy is a toggle:** "I approve every merge", or "CTO merges eligible changes".
+   - **Eligible means all of these hold:**
+     - all reviewers approved;
+     - CI passed;
+     - the change applies cleanly;
+     - no protected paths are touched (owner-editable list: database migrations, auth, payments, infrastructure and CI config, dependency manifests, secrets);
+     - the roadmap item isn't marked "needs owner";
+     - no reviewer flagged it for the owner's attention.
+   - **No size limit.**
+   - **The CTO's discretion:** it may send any change to the owner, but it can never merge an ineligible one.
+   - **Audit:** every CTO merge is listed in a "Merged by CTO" feed with one-click revert.
+6. **Attempt procedure per ticket:**
+   - **Inside each attempt:**
+     1. The worker produces output 1.
+     2. Checks run, then all reviewers review: tests/CI first, and a CI failure counts as "requires changes".
+     3. The worker revises, producing output 2.
+     4. Checks and review again.
+     5. The worker revises, producing output 3.
+     6. Final checks and review.
+   - **If output 3 still needs changes,** the attempt has failed.
+   - **Attempt 1 fails:** the CTO reviews what happened. It may revise the ticket (clarify instructions, split it, add context) and/or choose a different model or a higher effort. Attempt 2 then starts with a fresh worker on a clean worktree; the failed branch and transcript are kept for reference, and the CTO briefs the new worker on what went wrong.
+   - **Attempt 2 fails:** the ticket goes to the owner's **Needs you** inbox. It includes what each attempt tried, the reviewers' unresolved findings, the CTO's diagnosis, and options (clarify the requirement, relax an acceptance criterion, change the approach, drop the item), with transcripts linked.
+   - **Not failures:** pausing for a usage limit, being stopped by the owner, or waiting for the owner's answer.
+   - **Early escalation:** the CTO can escalate to the owner at any time.
+
+## 7. Roadmap display decisions (asked after this contract is agreed)
+1. **How models' edits arrive:** applied live with undo, or held as proposals for approval.
+2. **Phase targets:** optional, none, or dates on every item.
+3. **Layout:** rail with nested checklist, or collapsible phase cards.
+
+## Sources (checked 2026-10-29/30)
+- **Claude Code docs:** code.claude.com/docs (agents, headless, hooks, agent-sdk, claude-projects, claude-code-on-the-web, legal-and-compliance, monitoring-usage), and the anthropics/claude-code CHANGELOG (2.1.312).
+- **Anthropic terms:** anthropic.com/legal/consumer-terms; support.claude.com articles 15036540 and 17154008.
+- **OpenAI:** learn.chatgpt.com/docs (app-server, auth, subagents, pricing); developers.openai.com/siwc.
+- **Prior art:** github.com/paperclipai/paperclip; cognition.com/blog/devin-can-now-manage-devins; cursor.com/changelog/projects; github.blog/changelog; docs.factory.com/missions; docs.openhands.dev; github.com/FoundationAgents/MetaGPT; github.com/OpenBMB/ChatDev; conductor.build; github.com/disler/claude-code-hooks-multi-agent-observability.
+- **Harnesses:** github.com/anomalyco/opencode; github.com/NousResearch/hermes-agent; github.com/earendil-works/pi; Goose; Crush; Aider.
