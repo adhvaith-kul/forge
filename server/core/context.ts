@@ -3,7 +3,7 @@
 // (ChatGPT over SIWC) get a bounded transcript each turn. Nothing here calls a model.
 import { createHash } from 'node:crypto';
 import type { InputItem } from '../providers/types.ts';
-import type { Discussion, Group, Message, Participant, Project, Run } from './store.ts';
+import { CTO_PARTICIPANT_ID, type Discussion, type Group, type Message, type Participant, type Project, type Run } from './store.ts';
 
 export interface ContextDeps {
   project: Project;
@@ -67,6 +67,7 @@ export function fingerprint(instructions: string): string {
 function speaker(m: Message, byId: Map<string, Participant>): string {
   if (m.authorKind === 'owner') return 'Owner';
   if (m.authorKind === 'system') return 'App';
+  if (m.participantId === CTO_PARTICIPANT_ID && !byId.has(CTO_PARTICIPANT_ID)) return 'CTO';
   return byId.get(m.participantId ?? '')?.name ?? 'Unknown';
 }
 

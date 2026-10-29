@@ -1,0 +1,279 @@
+// The CTO's tools (docs/ORCHESTRATOR.md §3.3), served over the app's MCP endpoint. Permissions are enforced here
+// and in the services they call, never by the prompt. There is no merge tool and no file-writing tool.
+import type { ToolSpec } from '../../providers/types.ts';
+import type { Roadmap, TreeNode } from '../../core/roadmap.ts';
+import { renderTree } from '../../core/roadmapTools.ts';
+import { untrusted } from '../../core/tools.ts';
+import type { AgentStore } from '../store.ts';
+import type { Tickets } from '../tickets.ts';
+import type { Harness } from '../types.ts';
+import { agentLine, ticketLine } from './brief.ts';
+import type { CtoMemory } from './memory.ts';
+
+export interface CtoToolCtx { projectId: string; turnId: string | null; eventSeqs: number[] }
+
+export interface CtoTool { spec: ToolSpec; act: boolean; run(args: any, ctx: CtoToolCtx): string | Promise<string> }
+
+/**
+ * Typed refusal codes from worker_spawn (§3.3). `concurrency_full` is never returned (no cap, §6.2); `budget_exhausted` is
+ * reserved for per-ticket budgets (not built yet).
+ */
+export type SpawnRefusalCode = 'concurrency_full' | 'budget_exhausted' | 'rate_limited' | 'ticket_locked' | 'work_mode_off' | 'no_repository' | 'invalid';
+
+export interface CtoActions {
+  spawnWorker(projectId: string, a: { ticketId: string; harness: Harness; model?: string; effort?: string; instructions: string; budget?: { maxTurns?: number; tokenCap?: number } }, ctx: CtoToolCtx):
+    Promise<{ ok: true; nodeId: string; attempt: number; branch: string; worktree: string } | { ok: false; code: SpawnRefusalCode; message: string }>;
+  messageWorker(projectId: string, nodeId: string, text: string): string;
+  stopWorker(projectId: string, nodeId: string): Promise<string>;
+  discussionReply(projectId: string, messageId: string, text: string, ctx: CtoToolCtx): string;
+  usage(): Record<string, unknown>;
+  branchStatus(projectId: string, branch?: string): Promise<string>;
+  changed(projectId: string, what: 'questions' | 'memory' | 'tickets'): void;
+}
+
+const S = (description: string) => ({ type: 'string', description });
+const I = (description: string) => ({ type: 'integer', description });
+const obj = (properties: Record<string, unknown>, required: string[] = []) => ({ type: 'object', properties, required, additionalProperties: false });
+const str = (v: unknown, name: string, max = 20_000): string => {
+  if (typeof v !== 'string' || !v.trim()) throw new Error(`${name} is required.`);
+  if (v.length > max) throw new Error(`${name} is limited to ${max} characters.`);
+  return v;
+};
+const optStr = (v: unknown, name: string, max = 200): string | undefined => (v === undefined || v === null || v === '' ? undefined : str(v, name, max));
+
+export function ctoTools(deps: { roadmap: Roadmap; tickets: Tickets; agents: AgentStore; memory: CtoMemory; actions: CtoActions }): CtoTool[] {
+  const { roadmap, tickets, agents, memory, actions } = deps;
+  const ownTicket = (projectId: string, id: unknown) => {
+    const t = tickets.get(String(id));
+    if (!t || t.projectId !== projectId) throw new Error(`Ticket ${String(id)} not found in this project.`);
+    return t;
+  };
+  const ownNode = (projectId: string, id: unknown) => {
+    const n = agents.node(String(id));
+    if (!n || n.projectId !== projectId) throw new Error(`Agent ${String(id)} not found in this project.`);
+    return n;
+  };
+  const findNode = (nodes: TreeNode[], id: string): TreeNode | undefined => {
+    for (const n of nodes) { if (n.id === id) return n; const f = findNode(n.children, id); if (f) return f; }
+    return undefined;
+  };
+
+  return [
+    // ------------------------------------------------------------------------------------------- read
+    {
+      act: false,
+      spec: { name: 'roadmap_get', description: 'The roadmap tree with ids, statuses and progress, and Next up. Pass item_id for one branch in full detail.',
+        parameters: obj({ item_id: S('Optional item id') }) },
+      run(a, c) {
+        const tree = roadmap.tree(c.projectId);
+        if (a.item_id) { const n = findNode(tree, String(a.item_id)); return n ? untrusted('roadmap', renderTree([n], 0, true)) : `Roadmap item ${a.item_id} not found.`; }
+        if (!tree.length) return 'The roadmap is empty.';
+        const next = roadmap.nextUp(c.projectId);
+        return untrusted('roadmap', `${renderTree(tree)}${next.length ? `\n\nNext up: ${next.map(n => `${n.title} [${n.id}]`).join('; ')}` : ''}`);
+      },
+    },
+    {
+      act: false,
+      spec: { name: 'tickets_list', description: 'Every ticket in the project with its phase, attempt and output.', parameters: obj({}) },
+      run(_a, c) { const ts = tickets.list(c.projectId); return ts.length ? ts.map(t => `- ${ticketLine(t)}`).join('\n') : 'No tickets yet. Cut one from a Ready leaf item with ticket_create.'; },
+    },
+    {
+      act: false,
+      spec: { name: 'ticket_get', description: 'One ticket: state, instructions, attempts (branch, worker, outcome, findings) and its procedure log.',
+        parameters: obj({ ticket_id: S('Ticket id') }, ['ticket_id']) },
+      run(a, c) {
+        const t = ownTicket(c.projectId, a.ticket_id);
+        const att = tickets.attempts(t.id).map(x => `- attempt ${x.number}: ${x.outcome ?? 'active'}${x.branch ? ` · branch ${x.branch}` : ''}${x.workerNodeId ? ` · worker ${x.workerNodeId}` : ''}` +
+          `${x.failureReason ? ` · ${x.failureReason}` : ''}${x.findings.length ? `\n  findings: ${x.findings.join(' | ')}` : ''}`);
+        const log = tickets.log(t.id).slice(-20).map(l => `- ${l.at} ${l.event.type}: ${l.before.phase} → ${l.after.phase}`);
+        return [ticketLine(t), t.instructions ? `Instructions:\n${t.instructions}` : 'Instructions: none yet.', att.length ? `Attempts:\n${att.join('\n')}` : 'Attempts: none.',
+          log.length ? `Log (latest 20):\n${log.join('\n')}` : ''].filter(Boolean).join('\n\n') + (t.escalation ? `\n\nEscalated: ${t.escalation.reason}` : '');
+      },
+    },
+    {
+      act: false,
+      spec: { name: 'runs_list', description: 'Agent processes (workers, reviewers, you) in this project with state, model, effort, ticket and tokens. Sub-agents are listed under their parent.',
+        parameters: obj({ include_finished: { type: 'boolean', description: 'Include completed, failed and stopped runs (default false)' } }) },
+      run(a, c) {
+        const all = agents.nodes(c.projectId);
+        const roots = all.filter(n => n.externalKey === 'root' && (a.include_finished || !['completed', 'failed', 'stopped', 'interrupted'].includes(n.state)));
+        if (!roots.length) return 'No agent runs.';
+        return roots.map(r => [`- ${agentLine(r)}`, ...all.filter(n => n.rootId === r.id && n.id !== r.id).map(n => `  - ${agentLine(n)}`)].join('\n')).join('\n');
+      },
+    },
+    {
+      act: false,
+      spec: { name: 'run_get', description: 'One agent run in detail: state, error, tokens, worktree, branch, model-written summary.', parameters: obj({ run_id: S('Agent id') }, ['run_id']) },
+      run(a, c) {
+        const n = ownNode(c.projectId, a.run_id);
+        return [agentLine(n), n.error ? `Error: ${n.error}` : '', n.waitingFor ? `Waiting for: ${n.waitingFor}` : '', n.branch ? `Branch: ${n.branch}` : '',
+          n.worktreePath ? `Worktree: ${n.worktreePath}` : '', n.lastToolName ? `Last tool: ${n.lastToolName}` : '',
+          n.modelSummary ? `Summary written by the agent:\n${untrusted('agent-output', n.modelSummary)}` : ''].filter(Boolean).join('\n');
+      },
+    },
+    {
+      act: false,
+      spec: { name: 'run_transcript_tail', description: 'The last messages an agent run wrote (its own text and tool calls), newest last.',
+        parameters: obj({ run_id: S('Agent id'), max_items: I('How many items (default 20, max 100)') }, ['run_id']) },
+      run(a, c) {
+        const n = ownNode(c.projectId, a.run_id);
+        const max = Math.min(100, Math.max(1, Number(a.max_items) || 20));
+        const items: string[] = [];
+        let after = 0;
+        for (;;) {
+          const evs = agents.events(n.rootId, after, 2000);
+          if (!evs.length) break;
+          after = evs.at(-1)!.seq;
+          for (const e of evs) {
+            if (e.type === 'assistant') {
+              const m = e.payload.message as { content?: { type: string; text?: string; name?: string }[] } | undefined;
+              for (const b of m?.content ?? []) {
+                if (b.type === 'text' && b.text) items.push(`text: ${b.text}`);
+                else if (b.type === 'tool_use') items.push(`tool: ${b.name}`);
+              }
+            } else if (e.type === 'codex' && e.subtype === 'item/completed') {
+              const it = (e.payload.item ?? {}) as { type?: string; text?: string; command?: string };
+              if (it.type === 'agentMessage' && it.text) items.push(`text: ${it.text}`);
+              else if (it.type) items.push(`item: ${it.type}${it.command ? ` ${it.command}` : ''}`);
+            } else if (e.type === 'al' && (e.subtype === 'failed' || e.subtype === 'stop_requested' || e.subtype === 'exit')) {
+              items.push(`app: ${e.subtype}${e.payload.error ? ` — ${e.payload.error}` : ''}`);
+            }
+          }
+          if (evs.length < 2000) break;
+        }
+        return items.length ? untrusted('agent-transcript', items.slice(-max).join('\n')) : 'No messages yet.';
+      },
+    },
+    {
+      act: false,
+      spec: { name: 'git_branch_status', description: 'Without a branch: every Assembly Line attempt branch (al/*) with its last commit. With a branch: commits ahead/behind the project branch and the files it changes.',
+        parameters: obj({ branch: S('Optional branch, e.g. al/t_abc-1') }) },
+      run(a, c) { return actions.branchStatus(c.projectId, optStr(a.branch, 'branch')); },
+    },
+    {
+      act: false,
+      spec: { name: 'usage_get', description: 'Plan limits exactly as Claude, ChatGPT and OpenRouter last reported them, and whether new Claude Code / Codex agents may start now.', parameters: obj({}) },
+      run() { return JSON.stringify(actions.usage(), null, 2); },
+    },
+
+    // ------------------------------------------------------------------------------------------- act
+    {
+      act: true,
+      spec: { name: 'ticket_create', description: 'Cut a ticket from a Ready leaf roadmap item that has no open ticket.',
+        parameters: obj({ item_id: S('Roadmap item id (must be Ready and a leaf)'), title: S('Optional ticket title (default: the item title)'), instructions: S('Optional instructions for the worker') }, ['item_id']) },
+      run(a, c) {
+        const t = tickets.create(c.projectId, String(a.item_id), optStr(a.title, 'title'));
+        if (a.instructions) tickets.setInstructions(t.id, str(a.instructions, 'instructions'));
+        actions.changed(c.projectId, 'tickets');
+        return `Created ticket ${ticketLine(tickets.get(t.id)!)}`;
+      },
+    },
+    {
+      act: true,
+      spec: { name: 'ticket_update', description: 'Revise a ticket: its title or the instructions the worker gets, or escalate it to the owner (allowed at any time). Procedure steps (start, revise after a failed attempt) happen through worker_spawn.',
+        parameters: obj({ ticket_id: S('Ticket id'), title: S('New title'), instructions: S('Full replacement instructions'), escalate_reason: S('Escalate to the owner, with this reason') }, ['ticket_id']) },
+      run(a, c) {
+        const t = ownTicket(c.projectId, a.ticket_id);
+        if (['merged', 'cancelled'].includes(t.state.phase)) throw new Error(`Ticket ${t.id} is ${t.state.phase}.`);
+        const title = optStr(a.title, 'title');
+        if (title !== undefined || a.instructions !== undefined) tickets.setInstructions(t.id, a.instructions !== undefined ? String(a.instructions) : t.instructions, title);
+        if (a.escalate_reason) tickets.apply(t.id, { type: 'escalate', reason: str(a.escalate_reason, 'escalate_reason', 2000) }, `cto:${c.turnId ?? 'chat'}`);
+        actions.changed(c.projectId, 'tickets');
+        return `Updated ${ticketLine(tickets.get(t.id)!)}`;
+      },
+    },
+    {
+      act: true,
+      spec: { name: 'worker_spawn', description: 'Start a worker on a ticket in a fresh worktree and branch. Starts attempt 1 of an open ticket, or the next attempt after a failed one (after you revised it). Returns the run, or a typed refusal: rate_limited, ticket_locked, work_mode_off, no_repository, invalid.',
+        parameters: obj({
+          ticket_id: S('Ticket id'), harness: { type: 'string', enum: ['claude_code', 'codex'] }, model: S('Model id (default: the harness default)'),
+          effort: S('Reasoning effort, e.g. medium or high'), instructions: S('What the worker should do; it also gets the ticket and its acceptance criteria'),
+          max_turns: I('Optional turn limit'), token_cap: I('Optional token cap; the worker is stopped if its reported usage exceeds it'),
+        }, ['ticket_id', 'harness', 'instructions']) },
+      async run(a, c) {
+        if (a.harness !== 'claude_code' && a.harness !== 'codex') return 'refused: invalid — harness must be claude_code or codex.';
+        const r = await actions.spawnWorker(c.projectId, { ticketId: String(a.ticket_id), harness: a.harness, model: optStr(a.model, 'model'), effort: optStr(a.effort, 'effort', 20),
+          instructions: str(a.instructions, 'instructions'), budget: { maxTurns: a.max_turns, tokenCap: a.token_cap } }, c);
+        return r.ok ? `Started worker ${r.nodeId} (attempt ${r.attempt}) on branch ${r.branch} in ${r.worktree}.` : `refused: ${r.code} — ${r.message}`;
+      },
+    },
+    {
+      act: true,
+      spec: { name: 'worker_message', description: 'Send a message to a running worker (answers, clarifications, revision requests).', parameters: obj({ run_id: S('Worker agent id'), text: S('Message') }, ['run_id', 'text']) },
+      run(a, c) { return actions.messageWorker(c.projectId, String(a.run_id), str(a.text, 'text')); },
+    },
+    {
+      act: true,
+      spec: { name: 'worker_stop', description: 'Stop a running worker. Recorded as stopped, not as a failure.', parameters: obj({ run_id: S('Worker agent id') }, ['run_id']) },
+      run(a, c) { return actions.stopWorker(c.projectId, String(a.run_id)); },
+    },
+    {
+      act: true,
+      spec: { name: 'review_request', description: 'Request a review of a ticket\'s current output by a reviewer on a different model than its author. Recorded now; reviews are run by the app.',
+        parameters: obj({ ticket_id: S('Ticket id'), harness: { type: 'string', enum: ['claude_code', 'codex', 'openrouter'] }, model: S('Reviewer model id'), effort: S('Optional effort') }, ['ticket_id', 'harness', 'model']) },
+      run(a, c) {
+        const t = ownTicket(c.projectId, a.ticket_id);
+        if (!['claude_code', 'codex', 'openrouter'].includes(a.harness)) throw new Error('harness must be claude_code, codex or openrouter.');
+        const model = str(a.model, 'model', 200);
+        const attempt = tickets.attempts(t.id).at(-1);
+        const author = attempt?.workerNodeId ? agents.node(attempt.workerNodeId) : undefined;
+        if (!author) throw new Error(`Ticket ${t.id} has no worker output to review yet.`);
+        const authorModel = author.modelObserved ?? author.modelRequested;
+        if (authorModel && sameModel(authorModel, model)) throw new Error(`The reviewer must be a different model from the author (${authorModel}).`);
+        const rr = memory.requestReview(c.projectId, { ticketId: t.id, harness: a.harness, model, effort: optStr(a.effort, 'effort', 20), turnId: c.turnId });
+        actions.changed(c.projectId, 'tickets');
+        return `Review requested [${rr.id}]: ${rr.harness} ${rr.model} on ticket ${t.id}.`;
+      },
+    },
+    {
+      act: true,
+      spec: { name: 'status_post', description: 'Post a short status update for the owner. It is linked to the events that woke you this turn.', parameters: obj({ text: S('Status update') }, ['text']) },
+      run(a, c) { const p = memory.post(c.projectId, str(a.text, 'text', 4000), c.turnId, c.eventSeqs); actions.changed(c.projectId, 'memory'); return `Posted [${p.id}].`; },
+    },
+    {
+      act: true,
+      spec: { name: 'question_ask', description: 'Ask the owner a question. It appears in their Needs you inbox with your options; the answer wakes you.',
+        parameters: obj({ text: S('The question'), options: { type: 'array', items: { type: 'string' }, description: 'Up to 6 answer options' },
+          blocks_tickets: { type: 'array', items: { type: 'string' }, description: 'Ticket ids that wait on the answer' } }, ['text']) },
+      run(a, c) {
+        const blocks = Array.isArray(a.blocks_tickets) ? a.blocks_tickets.map((id: unknown) => ownTicket(c.projectId, id).id) : [];
+        const q = memory.ask(c.projectId, { text: str(a.text, 'text', 4000), options: Array.isArray(a.options) ? a.options : [], blocksTickets: blocks, turnId: c.turnId });
+        actions.changed(c.projectId, 'questions');
+        return `Asked [${q.id}]. You will be woken with the answer.`;
+      },
+    },
+    {
+      act: true,
+      spec: { name: 'decision_record', description: 'Record a technical decision with its rationale in the decision log. To change an earlier decision of yours, pass supersedes. Owner decisions can only be changed by the owner.',
+        parameters: obj({ text: S('The decision'), rationale: S('Why'), supersedes: S('Optional id of the decision this replaces') }, ['text', 'rationale']) },
+      run(a, c) {
+        const d = memory.recordDecision(c.projectId, { text: str(a.text, 'text', 2000), rationale: str(a.rationale, 'rationale', 4000), decidedBy: 'cto', supersedes: optStr(a.supersedes, 'supersedes'), turnId: c.turnId });
+        actions.changed(c.projectId, 'memory');
+        return `Recorded decision [${d.id}].`;
+      },
+    },
+    {
+      act: true,
+      spec: { name: 'notes_write', description: 'Write one of your notes (max 2000 characters each; an empty body deletes it). Notes are in every fresh session\'s brief and the owner can read and edit them.',
+        parameters: obj({ key: S('Note key, e.g. "conventions" or "risks"'), body: S('Full replacement text') }, ['key', 'body']) },
+      run(a, c) {
+        if (typeof a.body !== 'string') throw new Error('body is required (empty to delete).');
+        const n = memory.writeNote(c.projectId, String(a.key ?? ''), a.body, 'cto', c.turnId);
+        actions.changed(c.projectId, 'memory');
+        return n ? `Saved note "${n.key}" (${n.body.length}/2000).` : `Deleted note "${a.key}".`;
+      },
+    },
+    {
+      act: true,
+      spec: { name: 'discussion_reply', description: 'Answer the owner in the discussion where they asked you with @CTO. One reply per question.',
+        parameters: obj({ message_id: S('The owner\'s message id from the event'), text: S('Your answer') }, ['message_id', 'text']) },
+      run(a, c) { return actions.discussionReply(c.projectId, String(a.message_id), str(a.text, 'text'), c); },
+    },
+  ];
+}
+
+/** Same model when the ids match after dropping a provider prefix (e.g. "openai/gpt-5" vs "gpt-5"). Exact ids only, no families. */
+export function sameModel(a: string, b: string): boolean {
+  const norm = (s: string) => s.trim().toLowerCase().replace(/^[a-z0-9-]+\//, '');
+  return norm(a) === norm(b);
+}

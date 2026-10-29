@@ -2,9 +2,10 @@
 import { HttpError, type Router } from './server.ts';
 import type { KnowledgeDeps } from './api-knowledge.ts';
 import type { Engine } from '../core/engine.ts';
+import type { CtoMemory } from '../orchestrator/cto/memory.ts';
 import { tx } from '../db/index.ts';
 
-export interface ReviewDeps extends KnowledgeDeps { engine: Engine }
+export interface ReviewDeps extends KnowledgeDeps { engine: Engine; ctoMemory?: CtoMemory }
 
 /** Everything awaiting the owner's approval in a project (optionally one discussion). Explicit states only. */
 export function reviewItems(deps: ReviewDeps, projectId: string, discussionId?: string) {
@@ -26,7 +27,9 @@ export function reviewItems(deps: ReviewDeps, projectId: string, discussionId?: 
         approved: approved ? { id: approved.id, number: approved.number } : null,
       };
     });
-  return { knowledge, documents, count: knowledge.length + documents.length };
+  // The CTO's open questions are project-wide (not tied to a discussion); answered with POST /cto/questions/:id/answer.
+  const questions = discussionId || !deps.ctoMemory ? [] : deps.ctoMemory.questions(projectId, 'open');
+  return { knowledge, documents, questions, count: knowledge.length + documents.length + questions.length };
 }
 
 export function registerReviewRoutes(r: Router, deps: ReviewDeps) {

@@ -54,6 +54,9 @@ export interface SpawnRequest {
   bashAllow?: string[];
   systemPrompt?: string;
   mcp?: { configFile: string; tools: string[] };
+  /** Claude Code only: continue this existing session (--resume) instead of starting a new one. */
+  resumeSessionId?: string;
+  maxTurns?: number;
 }
 
 type Live =
@@ -108,7 +111,7 @@ export class AgentSupervisor {
     const help = await this.checkClaude();
     if (!help.ok) throw new SpawnRefused('cli_unsupported', `Claude Code lacks required flags: ${help.missing.join(', ')}`);
     const rootId = newId('ag_');
-    const sessionId = crypto.randomUUID();
+    const sessionId = req.resumeSessionId ?? crypto.randomUUID();
     let systemPromptFile: string | undefined;
     if (req.systemPrompt) {
       systemPromptFile = path.join(this.runDir(rootId), 'system.md');
@@ -122,7 +125,7 @@ export class AgentSupervisor {
     });
     const args = buildAgentArgs({
       sessionId, name: req.name, model: req.model, effort: req.effort, profile: req.profile, bashAllow: req.bashAllow,
-      systemPromptFile, mcpConfigFile: req.mcp?.configFile, mcpTools: req.mcp?.tools,
+      systemPromptFile, resume: !!req.resumeSessionId, maxTurns: req.maxTurns, mcpConfigFile: req.mcp?.configFile, mcpTools: req.mcp?.tools,
     });
     const proc = new ClaudeProcess(this.o.claudeBin, [...(this.o.claudeBinArgs ?? []), ...args], { cwd: req.cwd, env: agentEnv() });
     const l: Live = { harness: 'claude_code', projectId: req.projectId, proc };

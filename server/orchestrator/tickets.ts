@@ -7,6 +7,8 @@ import { initialTicketState, transition, type Effect, type TicketEvent, type Tic
 
 export interface Ticket {
   id: string; projectId: string; roadmapItemId: string; title: string; state: TicketState;
+  /** Written by the CTO (ticket_create / ticket_update); given to every worker on the ticket. */
+  instructions: string;
   escalation: EscalationPackage | null; createdAt: string; updatedAt: string;
 }
 export interface Attempt {
@@ -18,7 +20,7 @@ export interface EscalationPackage { reason: string; at: string; attempts: { num
 export interface LogEntry { seq: number; event: TicketEvent; before: TicketState; after: TicketState; at: string }
 
 type Row = Record<string, any>;
-const mapTicket = (r: Row): Ticket => ({ id: r.id, projectId: r.project_id, roadmapItemId: r.roadmap_item_id, title: r.title,
+const mapTicket = (r: Row): Ticket => ({ id: r.id, projectId: r.project_id, roadmapItemId: r.roadmap_item_id, title: r.title, instructions: r.instructions ?? '',
   state: json(r.state, initialTicketState()), escalation: json(r.escalation, null), createdAt: r.created_at, updatedAt: r.updated_at });
 const mapAttempt = (r: Row): Attempt => ({ id: r.id, ticketId: r.ticket_id, number: r.number, workerNodeId: r.worker_node_id,
   worktreePath: r.worktree_path, branch: r.branch, baseSha: r.base_sha, outcome: r.outcome, failureReason: r.failure_reason,
@@ -94,6 +96,18 @@ export class Tickets {
       return { ticket: this.get(t.id)!, effects: r.effects.filter(fx => fx.type !== 'roadmap') };
     });
     this.onChange(out.ticket);
+    return out;
+  }
+
+  /** The CTO's instructions (and optionally title) for a ticket that is still open. */
+  setInstructions(ticketId: string, instructions: string, title?: string): Ticket {
+    const t = this.get(ticketId);
+    if (!t) throw new TicketError('Ticket not found.', 404);
+    if (['merged', 'cancelled'].includes(t.state.phase)) throw new TicketError(`Ticket is ${t.state.phase}.`, 409);
+    if (instructions.length > 20_000) throw new TicketError('Instructions are limited to 20000 characters.');
+    this.db.prepare('UPDATE tickets SET instructions=?, title=?, updated_at=? WHERE id=?').run(instructions, title?.trim() || t.title, nowIso(), t.id);
+    const out = this.get(t.id)!;
+    this.onChange(out);
     return out;
   }
 

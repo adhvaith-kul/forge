@@ -51,6 +51,13 @@ export class Worktrees {
     throw new WorktreeError(`git merge-tree failed: ${r.stderr.trim().split('\n')[0] || `exit ${r.code}`}`);
   }
 
+  /** Undoes a worktree that was never used (its worker could not start): removes the directory and deletes its branch. */
+  async discard(repoPath: string, wt: Worktree) {
+    await this.remove(repoPath, wt.path);
+    if (!/^al\/[A-Za-z0-9_-]+$/.test(wt.branch)) throw new WorktreeError('Not an Assembly Line branch.');
+    await gitOk(['branch', '-D', '--', wt.branch], { cwd: repoPath });
+  }
+
   /** Removes the worktree directory; the branch is kept. */
   async remove(repoPath: string, worktreePath: string) {
     if (!path.resolve(worktreePath).startsWith(this.root + path.sep)) throw new WorktreeError('Not an Assembly Line worktree.');

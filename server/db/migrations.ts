@@ -427,4 +427,121 @@ CREATE TABLE ticket_log (
   at TEXT NOT NULL
 );
 `,
+  /* 7 — the CTO (docs/ORCHESTRATOR.md §3, §8 O2): settings/session, memory tables, wake queue, chat */ `
+ALTER TABLE tickets ADD COLUMN instructions TEXT NOT NULL DEFAULT '';
+CREATE TABLE cto_state (
+  project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+  model TEXT NOT NULL DEFAULT 'claude-opus-5-5',
+  effort TEXT NOT NULL DEFAULT 'high',
+  max_compactions INTEGER,                  -- owner setting; null = never rotate for compactions
+  repo_id TEXT,                             -- the project repository the CTO reads and workers branch from
+  session_id TEXT,                          -- Claude Code session resumed on every wake
+  generation INTEGER NOT NULL DEFAULT 0,    -- number of fresh sessions started
+  compactions INTEGER NOT NULL DEFAULT 0,   -- compact_boundary events seen in the current session
+  rotate_reason TEXT,                       -- set by an explicit trigger: the next wake starts a fresh session
+  done_phases TEXT NOT NULL DEFAULT '[]',   -- roadmap phases already seen Done (milestone trigger)
+  last_error TEXT,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE cto_events (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL,                       -- owner_message | discussion_mention | worker_finished | worker_failed | worker_waiting | question_answered | ...
+  payload TEXT NOT NULL,
+  dedupe_key TEXT UNIQUE,                   -- the same underlying fact is queued once
+  created_at TEXT NOT NULL,
+  turn_id TEXT,                             -- set when delivered (exactly once)
+  delivered_at TEXT
+);
+CREATE INDEX cto_events_pending ON cto_events(project_id, turn_id, seq);
+CREATE TABLE cto_turns (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  root_id TEXT NOT NULL,                    -- agent node (process) that ran the turn
+  session_id TEXT NOT NULL,
+  fresh INTEGER NOT NULL,                   -- 1 = opened a fresh session with the brief
+  start_seq INTEGER NOT NULL,               -- agent_events.seq before the turn's message was sent
+  status TEXT NOT NULL,                     -- running | done | failed
+  created_at TEXT NOT NULL,
+  ended_at TEXT
+);
+CREATE TABLE cto_messages (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  role TEXT NOT NULL,                       -- owner | cto | app
+  text TEXT NOT NULL,
+  turn_id TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX cto_messages_project ON cto_messages(project_id, created_at);
+CREATE TABLE cto_decisions (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  text TEXT NOT NULL,
+  rationale TEXT NOT NULL DEFAULT '',
+  decided_by TEXT NOT NULL,                 -- owner | cto
+  pinned INTEGER NOT NULL DEFAULT 0,
+  supersedes TEXT,
+  superseded_by TEXT,
+  turn_id TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE TABLE cto_notes (
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  key TEXT NOT NULL,
+  body TEXT NOT NULL,
+  updated_by TEXT NOT NULL,                 -- owner | cto
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (project_id, key)
+);
+CREATE TABLE cto_notes_log (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  key TEXT NOT NULL,
+  before TEXT,
+  after TEXT,
+  actor TEXT NOT NULL,
+  turn_id TEXT,
+  at TEXT NOT NULL
+);
+CREATE TABLE cto_questions (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  text TEXT NOT NULL,
+  options TEXT NOT NULL DEFAULT '[]',
+  blocks_tickets TEXT NOT NULL DEFAULT '[]',
+  status TEXT NOT NULL DEFAULT 'open',      -- open | answered
+  answer_option INTEGER,
+  answer_text TEXT,
+  turn_id TEXT,
+  created_at TEXT NOT NULL,
+  answered_at TEXT
+);
+CREATE TABLE cto_status_posts (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  text TEXT NOT NULL,
+  turn_id TEXT,
+  event_seqs TEXT NOT NULL DEFAULT '[]',    -- the wake events delivered in the turn that wrote it
+  created_at TEXT NOT NULL
+);
+CREATE TABLE cto_review_requests (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  ticket_id TEXT NOT NULL,
+  harness TEXT NOT NULL,                    -- claude_code | codex | openrouter
+  model TEXT NOT NULL,
+  effort TEXT,
+  status TEXT NOT NULL DEFAULT 'requested', -- executed in O3
+  turn_id TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE TABLE cto_discussion_mentions (
+  message_id TEXT PRIMARY KEY,              -- the owner's @CTO message
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  discussion_id TEXT NOT NULL,
+  reply_message_id TEXT,
+  created_at TEXT NOT NULL
+);
+`,
 ];

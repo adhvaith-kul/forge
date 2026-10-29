@@ -36,6 +36,8 @@ export interface AgentArgs {
   mcpConfigFile?: string;
   mcpTools?: string[];
   resume?: boolean;
+  /** --max-turns for workers (§3.6). */
+  maxTurns?: number;
 }
 
 export function buildAgentArgs(a: AgentArgs): string[] {
@@ -67,6 +69,7 @@ export function buildAgentArgs(a: AgentArgs): string[] {
   if (a.effort) args.push('--effort', a.effort);
   if (a.systemPromptFile) args.push('--system-prompt-file', a.systemPromptFile);
   if (a.mcpConfigFile) args.push('--mcp-config', a.mcpConfigFile);
+  if (a.maxTurns !== undefined && Number.isInteger(a.maxTurns) && a.maxTurns > 0) args.push('--max-turns', String(a.maxTurns));
   // Never: --fallback-model, --dangerously-skip-permissions, --betas, --cloud.
   return args;
 }

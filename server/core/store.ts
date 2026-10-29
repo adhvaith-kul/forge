@@ -29,6 +29,9 @@ export interface Discussion {
   /** Why the most recent wrap-up did not produce a synthesis (null when none failed since the last request). */
   wrapError: string | null;
 }
+/** Synthetic participant id for the project's CTO in discussions (docs/ORCHESTRATOR.md §3.5); never a participants row. */
+export const CTO_PARTICIPANT_ID = 'cto';
+
 export interface MessageMeta {
   settled?: boolean;
   needsOwner?: boolean;
@@ -47,6 +50,10 @@ export interface MessageMeta {
   effort?: string;
   /** True when this reply was launched automatically by agent-to-agent routing (recorded, never inferred). */
   automatic?: boolean;
+  /** The owner addressed @CTO in this message (handed to the CTO's wake queue). */
+  askedCto?: boolean;
+  /** Written by the project's CTO (participantId is CTO_PARTICIPANT_ID). */
+  cto?: boolean;
   /** Roadmap changes this message's run made (count + deterministic summary). */
   roadmapChanges?: { count: number; summary: string };
   /** Document versions this message's run wrote (B3). */
