@@ -245,7 +245,7 @@ function ParticipantEditor({ p }: { p: Participant }) {
   const [d, setD] = useState({ name: p.name, model: p.model, effort: p.effort, roleTitle: p.roleTitle, rolePrompt: p.rolePrompt, color: p.color, active: p.active });
   const dirty = JSON.stringify(d) !== JSON.stringify({ name: p.name, model: p.model, effort: p.effort, roleTitle: p.roleTitle, rolePrompt: p.rolePrompt, color: p.color, active: p.active });
   const save = async () => {
-    const ok = await attempt(() => api.updateParticipant(p.id, { ...d, provider: p.provider }));
+    const ok = await attempt(() => api.updateParticipant(p.id, d));
     if (ok) { await refreshGroup(); toast('Saved', 'info'); }
   };
   return (

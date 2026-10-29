@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api } from '../api.ts';
-import { attempt, dismissOptimistic, newDiscussion, retryOptimistic, setRightTab, setState, toast, toggleDocs, useStore } from '../store.ts';
+import { attempt, dismissOptimistic, newDiscussion, retryOptimistic, setDiscussionRepo, setRightTab, setState, toast, toggleDocs, useStore } from '../store.ts';
 import type { Message, Mode, Participant } from '../types.ts';
 import { MODE_LABEL, REASON_LABEL, relativeDay } from '../lib.ts';
 import { Avatar, Icon } from './ui.tsx';
@@ -134,11 +134,11 @@ function ChatHeader({ onSettings }: { onSettings: () => void }) {
   const lastRoot = [...(view?.messages ?? [])].reverse().find(m => m.authorKind === 'owner' && !m.meta.command);
   const budget = lastRoot ? view?.budgets.find(b => b.rootId === lastRoot.id) : undefined;
 
-  const setMode = (mode: Mode) => d && void attempt(() => api.updateDiscussion(d, { mode }));
+  const setMode = (mode: Mode) => d && void attempt(() => api.updateDiscussion(d.id, { mode }));
   const limit = d ? (d.mode === 'settle' ? d.settleCeiling : d.autoLimit) : 0;
   const setLimit = (n: number) => {
     if (!d || !Number.isFinite(n)) return;
-    void attempt(() => api.updateDiscussion(d, d.mode === 'settle' ? { settleCeiling: n } : { autoLimit: n }));
+    void attempt(() => api.updateDiscussion(d.id, d.mode === 'settle' ? { settleCeiling: n } : { autoLimit: n }));
   };
 
   return (
@@ -152,7 +152,7 @@ function ChatHeader({ onSettings }: { onSettings: () => void }) {
           {d && (
             <input className="topic-input" value={topic} placeholder="Add a discussion topic…" aria-label="Discussion topic"
               onChange={e => setTopic(e.target.value)}
-              onBlur={() => { if (topic !== d.topic) void attempt(() => api.updateDiscussion(d, { topic })); }}
+              onBlur={() => { if (topic !== d.topic) void attempt(() => api.updateDiscussion(d.id, { topic })); }}
               onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }} disabled={d.status === 'ended'} />
           )}
         </div>
@@ -184,10 +184,11 @@ function ChatHeader({ onSettings }: { onSettings: () => void }) {
           )}
           {d.mode !== 'manual' && (
             <label className="check" title="Ask before every automatic turn">
-              <input type="checkbox" checked={d.approveEach} onChange={e => void attempt(() => api.updateDiscussion(d, { approveEach: e.target.checked }))} />
+              <input type="checkbox" checked={d.approveEach} onChange={e => void attempt(() => api.updateDiscussion(d.id, { approveEach: e.target.checked }))} />
               <span>approve each</span>
             </label>
           )}
+          <RepoPicker />
           <span className="spacer" />
           {busy && (
             <button type="button" className="btn danger small" onClick={() => void attempt(() => api.stop(d.id))} title="Stop all running and queued turns">
@@ -258,5 +259,27 @@ function EmptyMain() {
           : <p className="muted">Select a group chat, or create one with the + next to a project.</p>}
       </div>
     </main>
+  );
+}
+
+/** Read-only repository the participants may inspect in this discussion. */
+function RepoPicker() {
+  const view = useStore(s => s.discussionView);
+  const repos = useStore(s => s.repos);
+  if (!view) return null;
+  const current = view.repo ?? null;
+  const ready = repos.filter(r => r.status === 'ready' || r.id === view.repoId);
+  if (!ready.length && !current) return null;
+  const label = (r: { name: string; shortSha: string | null }) => `${r.name}${r.shortSha ? `@${r.shortSha}` : ''}`;
+  return (
+    <label className={`repo-pick${current ? ' on' : ''}`} title={current ? `Participants can read ${label(current)} (read-only). Answers cite this commit.` : 'Give participants read-only access to a connected repository'}>
+      <Icon name="branch" size={13} />
+      <select value={view.repoId ?? ''} onChange={e => void setDiscussionRepo(e.target.value || null)} disabled={view.discussion.status === 'ended'}
+        aria-label="Repository for this discussion">
+        <option value="">No repository</option>
+        {ready.map(r => <option key={r.id} value={r.id}>{label(r)}</option>)}
+      </select>
+      {current && <span className="repo-chip">read-only</span>}
+    </label>
   );
 }

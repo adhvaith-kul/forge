@@ -27,6 +27,8 @@ const PATHS: Record<string, string> = {
   arrowDown: 'M12 5v14M6 13l6 6 6-6',
   brief: 'M4 5h16v14H4zM8 9h8M8 13h8M8 17h5',
   search: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4-4',
+  upload: 'M12 16V4M7 9l5-5 5 5M4 16v4h16v-4',
+  branch: 'M6 3v12M18 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM18 9a9 9 0 0 1-9 9',
 };
 
 export function Icon({ name, size = 16, label }: { name: keyof typeof PATHS | string; size?: number; label?: string }) {

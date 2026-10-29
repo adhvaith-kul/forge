@@ -1,7 +1,7 @@
 // Thin API client. The per-launch token is injected by the server into <meta name="fo-token">.
 import type {
   Discussion, DiscussionView, DocDetail, DocVersion, DocumentSummary, Effort, GroupView, KbHistory, KbItem, KbKind, Message, Mode,
-  ModelCatalog, Participant, Project, Proposal, ProviderStatus, Run, SearchResult,
+  ModelCatalog, Participant, Project, Proposal, ProviderStatus, Repo, Run, SearchResult, Source, SourceChunk, SourceHit, SourceOutline,
 } from './types.ts';
 
 export const token = document.querySelector<HTMLMetaElement>('meta[name="fo-token"]')?.content ?? '';
@@ -47,14 +47,8 @@ export const api = {
 
   createDiscussion: (groupId: string, b: { topic?: string; mode?: Mode }) => call<Discussion>('POST', `/groups/${groupId}/discussions`, b),
   discussion: (id: string) => call<DiscussionView>('GET', `/discussions/${id}`),
-  /**
-   * Always sends the full set of mode fields: the server's update merges the patch over the stored row,
-   * so omitted fields must not be sent as undefined (workaround; see report).
-   */
-  updateDiscussion: (d: Discussion, b: { topic?: string; mode?: Mode; autoLimit?: number; settleCeiling?: number; approveEach?: boolean }) =>
-    call<Discussion>('PATCH', `/discussions/${d.id}`, {
-      mode: d.mode, autoLimit: d.autoLimit, settleCeiling: d.settleCeiling, approveEach: d.approveEach, ...b,
-    }),
+  updateDiscussion: (id: string, b: { topic?: string; mode?: Mode; autoLimit?: number; settleCeiling?: number; approveEach?: boolean; repoId?: string | null }) =>
+    call<Discussion & { repoId?: string | null; repo?: Repo | null }>('PATCH', `/discussions/${id}`, b),
   setOverride: (id: string, pid: string, b: { model?: string; effort?: Effort | null }) => call<Discussion>('PUT', `/discussions/${id}/overrides/${pid}`, b),
   clearOverride: (id: string, pid: string) => call<Discussion>('DELETE', `/discussions/${id}/overrides/${pid}`),
   send: (id: string, b: { text: string; clientId: string; replyToId?: string; targets?: string[] }) =>
@@ -63,6 +57,7 @@ export const api = {
   wrap: (id: string, synthesizerId?: string) => call('POST', `/discussions/${id}/wrap`, synthesizerId ? { synthesizerId } : {}),
   end: (id: string) => call<{ discussion: Discussion; knowledgeProposals: number }>('POST', `/discussions/${id}/end`, {}),
 
+  message: (id: string) => call<{ message: Message; discussion: Discussion; groupId: string; projectId: string }>('GET', `/messages/${id}`),
   retry: (messageId: string) => call<Run>('POST', `/messages/${messageId}/retry`, {}),
   edit: (messageId: string, text: string, clientId: string) => call('POST', `/messages/${messageId}/edit`, { text, clientId }),
   sendPending: (messageId: string, participantId: string) => call<Run>('POST', `/messages/${messageId}/send-pending`, { participantId }),
@@ -97,7 +92,46 @@ export const api = {
   updateKnowledge: (id: string, b: { title?: string; body?: string; kind?: KbKind; status?: 'approved' | 'rejected' | 'proposed' }) =>
     call<KbItem>('PATCH', `/knowledge/${id}`, b),
   supersedeKnowledge: (id: string, b: { title: string; body?: string }) => call<KbItem>('POST', `/knowledge/${id}/supersede`, b),
+
+  sources: (projectId: string, groupId?: string) =>
+    call<{ sources: Source[] }>('GET', `/projects/${projectId}/sources${groupId ? `?group=${encodeURIComponent(groupId)}` : ''}`),
+  source: (id: string) => call<{ source: Source; chunks: SourceOutline[] }>('GET', `/sources/${id}`),
+  sourceChunk: (id: string, cid: string) => call<SourceChunk>('GET', `/sources/${id}/chunks/${cid}`),
+  updateSource: (id: string, b: { title?: string; groupId?: string | null }) => call<Source>('PATCH', `/sources/${id}`, b),
+  deleteSource: (id: string) => call('DELETE', `/sources/${id}`),
+  searchSources: (projectId: string, q: string, groupId?: string) =>
+    call<{ results: SourceHit[] }>('GET', `/projects/${projectId}/sources/search?q=${encodeURIComponent(q)}${groupId ? `&group=${encodeURIComponent(groupId)}` : ''}`),
+  sourceOriginalUrl: (id: string) => `/api/sources/${id}/original`,
+
+  repos: (projectId: string) => call<{ repos: Repo[]; github: { ghAvailable: boolean } }>('GET', `/projects/${projectId}/repos`),
+  connectRepo: (projectId: string, b: { remoteUrl?: string; localPath?: string; name?: string; branch?: string }) =>
+    call<Repo>('POST', `/projects/${projectId}/repos`, b),
+  syncRepo: (id: string) => call<Repo>('POST', `/repos/${id}/sync`, {}),
+  deleteRepo: (id: string) => call('DELETE', `/repos/${id}`),
 };
+
+export const MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
+export const UPLOAD_EXTENSIONS = ['.pdf', '.docx', '.md', '.markdown', '.txt', '.text'];
+
+/** Uploads raw file bytes. Size and type are checked here too so the owner gets a clear message early. */
+export async function uploadSource(projectId: string, file: File, groupId?: string | null): Promise<{ source: Source; duplicate: boolean }> {
+  const ext = file.name.slice(file.name.lastIndexOf('.')).toLowerCase();
+  if (!UPLOAD_EXTENSIONS.includes(ext)) throw new ApiError(415, `${file.name}: unsupported file type. Use PDF, Word (.docx), Markdown or plain text.`);
+  if (file.size > MAX_UPLOAD_BYTES) throw new ApiError(413, `${file.name} is larger than 50 MB.`);
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/octet-stream', 'X-Filename': encodeURIComponent(file.name), 'X-FO-Token': token,
+  };
+  if (groupId) headers['X-Group-Id'] = groupId;
+  const res = await fetch(`/api/projects/${projectId}/sources`, { method: 'POST', headers, body: file });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const msg = res.status === 413 ? `${file.name} is larger than 50 MB.`
+      : res.status === 415 ? `${file.name}: unsupported file type. Use PDF, Word (.docx), Markdown or plain text.`
+        : (data as { error?: string }).error ?? `Upload failed (${res.status})`;
+    throw new ApiError(res.status, msg);
+  }
+  return data as { source: Source; duplicate: boolean };
+}
 
 /** Downloads need the token header, so fetch the file and save it via a blob URL. */
 export async function download(url: string, fallbackName: string) {
@@ -106,7 +140,10 @@ export async function download(url: string, fallbackName: string) {
     const body = await res.json().catch(() => ({}));
     throw new ApiError(res.status, (body as { error?: string }).error ?? `Download failed (${res.status})`);
   }
-  const name = /filename="([^"]+)"/.exec(res.headers.get('content-disposition') ?? '')?.[1] ?? fallbackName;
+  const cd = res.headers.get('content-disposition') ?? '';
+  const star = /filename\*=UTF-8''([^;]+)/i.exec(cd)?.[1];
+  let name = /filename="([^"]+)"/.exec(cd)?.[1] ?? fallbackName;
+  if (star) { try { name = decodeURIComponent(star); } catch { /* keep ascii name */ } }
   const blob = await res.blob();
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);

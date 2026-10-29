@@ -8,6 +8,7 @@ import { Icon } from './ui.tsx';
 import { Markdown } from './Markdown.tsx';
 import { DiffView } from './DiffView.tsx';
 import { KnowledgeTab } from './Knowledge.tsx';
+import { SourcesTab } from './Sources.tsx';
 
 export function DocsPane({ onBriefing }: { onBriefing: () => void }) {
   const open = useStore(s => s.docsOpen);
@@ -15,6 +16,7 @@ export function DocsPane({ onBriefing }: { onBriefing: () => void }) {
   const pendingKb = useStore(s => s.kb.filter(i => i.status === 'proposed').length);
   const pendingDocs = useStore(s => s.docs.reduce((n, d) => n + (d.pendingProposals ?? 0), 0));
   const project = useStore(s => s.paneProjectId);
+  const processing = useStore(s => s.sources.filter(x => x.status === 'pending').length + s.repos.filter(r => r.status === 'cloning' || r.status === 'syncing').length);
   if (!open) return null;
   return (
     <aside className="docs" aria-label="Documents and knowledge">
@@ -26,6 +28,9 @@ export function DocsPane({ onBriefing }: { onBriefing: () => void }) {
           <button type="button" role="tab" aria-selected={tab === 'knowledge'} className={tab === 'knowledge' ? 'on' : ''} onClick={() => setRightTab('knowledge')}>
             Knowledge{pendingKb > 0 && <span className="count">{pendingKb}</span>}
           </button>
+          <button type="button" role="tab" aria-selected={tab === 'sources'} className={tab === 'sources' ? 'on' : ''} onClick={() => setRightTab('sources')}>
+            Sources{processing > 0 && <span className="spinner" aria-label={`${processing} processing`} />}
+          </button>
         </div>
         <span className="spacer" />
         {project && <button type="button" className="icon-btn" onClick={onBriefing} title="What the models know at the start of a discussion" aria-label="Show briefing">
@@ -35,7 +40,7 @@ export function DocsPane({ onBriefing }: { onBriefing: () => void }) {
       </header>
       {!project
         ? <div className="docs-empty"><p className="muted small">Open a group chat to see its documents and project knowledge.</p></div>
-        : tab === 'docs' ? <DocumentsTab /> : <KnowledgeTab />}
+        : tab === 'docs' ? <DocumentsTab /> : tab === 'knowledge' ? <KnowledgeTab /> : <SourcesTab />}
     </aside>
   );
 }
@@ -171,7 +176,7 @@ function VersionFooter({ v, people }: { v: DocVersion; people: Map<string, Parti
   return (
     <p className="doc-foot muted small">
       v{v.number} · {v.status} · by {who} · {timeLabel(v.createdAt)}{v.note ? ` · ${v.note}` : ''}
-      {v.messageId && <> · <button type="button" className="link-btn small" onClick={() => void openMessage(undefined, v.messageId!)}>source message</button></>}
+      {v.messageId && <> · <button type="button" className="link-btn small" onClick={() => void openMessage(v.messageId!)}>source message</button></>}
     </p>
   );
 }
@@ -252,7 +257,7 @@ function ProposalCard({ p, author }: { p: Proposal; author?: Participant }) {
         <span className="muted small">proposes changes to</span>
         <span className="chip">{p.sectionPath || 'whole document'}</span>
         {preview?.stale && <span className="badge warn">stale</span>}
-        {p.messageId && <button type="button" className="link-btn small" onClick={() => void openMessage(undefined, p.messageId!)}>context</button>}
+        {p.messageId && <button type="button" className="link-btn small" onClick={() => void openMessage(p.messageId!)}>context</button>}
       </header>
       {p.rationale && <p className="proposal-why">{p.rationale}</p>}
       <button type="button" className="link-btn small" onClick={() => setOpen(v => !v)}>{open ? 'Hide changes' : 'Show changes'}</button>
