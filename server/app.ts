@@ -40,6 +40,10 @@ import { AgentSupervisor } from './orchestrator/supervisor.ts';
 import { Tickets } from './orchestrator/tickets.ts';
 import { gate, type StreamLimitState } from './orchestrator/gating.ts';
 import { registerOrchestratorRoutes } from './http/api-orchestrator.ts';
+import { Worktrees } from './orchestrator/worktrees.ts';
+import { CtoMemory } from './orchestrator/cto/memory.ts';
+import { CtoService } from './orchestrator/cto/service.ts';
+import { registerCtoRoutes } from './http/api-cto.ts';
 import type { LimitsSnapshot } from './usage/limits.ts';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -115,9 +119,12 @@ export async function createApp(opts: AppOptions = {}) {
   };
   reloadSkills();
 
+  // The CTO is created after the engine (it posts discussion replies through it); the engine reaches it late-bound.
+  let cto: CtoService | undefined;
   const tools = buildTools({ store, artifacts, kb,
     extra: [...roadmapTools({ roadmap, artifacts, kb, store }), ...skillTools(() => skills), ...sourceTools(sources), ...(opts.extraTools?.({ store, artifacts, kb }) ?? [])] });
   const engine = new Engine(store, bus, providers, {
+    cto: { available: projectId => cto?.available(projectId) ?? false, mention: (d, projectId, m) => cto?.mention(d, projectId, m) },
     expandSkills: text => {
       const picked = explicitSkills(text, skills);
       return picked.length ? picked.map(skillContent).join('\n') : undefined;
@@ -197,13 +204,15 @@ export async function createApp(opts: AppOptions = {}) {
   agents.onNodes = (projectId, nodes) => bus.emit({ type: 'agent.updated', projectId, nodes });
   agents.markInterruptedOnStartup();
   const streamLimits: StreamLimitState = {};
+  const gateFor = (h: 'claude_code' | 'codex') =>
+    gate(h, { claude: usage.snapshot('claude') as LimitsSnapshot | undefined, chatgpt: usage.snapshot('chatgpt') as LimitsSnapshot | undefined }, streamLimits);
   const supervisor = new AgentSupervisor({
     store: agents, dataDir: config.dataDir,
     claudeBin: opts.orchestrator?.claudeBin ?? config.claudeBin, claudeBinArgs: opts.orchestrator?.claudeBinArgs,
     codexBin: opts.orchestrator?.codexBin ?? config.codexBin, codexBinArgs: opts.orchestrator?.codexBinArgs,
     initTimeoutMs: opts.orchestrator?.initTimeoutMs,
     workModeOn: id => store.project(id)?.workMode === true,
-    gate: h => gate(h, { claude: usage.snapshot('claude') as LimitsSnapshot | undefined, chatgpt: usage.snapshot('chatgpt') as LimitsSnapshot | undefined }, streamLimits),
+    gate: gateFor,
     onClaudeRateLimit: info => {
       streamLimits.claude = { status: String(info.status ?? ''), at: new Date().toISOString(), overageInUse: info.isUsingOverage === true || info.overageInUse === true };
       usage.refreshSoon('claude');
@@ -211,6 +220,15 @@ export async function createApp(opts: AppOptions = {}) {
   });
   const tickets = new Tickets(db, roadmap);
   tickets.onChange = t => { bus.emit({ type: 'ticket.updated', projectId: t.projectId, ticketId: t.id }); bus.emit({ type: 'roadmap.updated', projectId: t.projectId }); };
+
+  // The CTO (docs/ORCHESTRATOR.md §3, §8 O2): one read-only Claude Code session per project, woken by events.
+  const ctoMemory = new CtoMemory(db);
+  let httpPort = config.port;
+  const ctoService = cto = new CtoService({
+    store, roadmap, tickets, agents, supervisor, memory: ctoMemory, repos, worktrees: new Worktrees(config.dataDir), bus, engine, mcp,
+    mcpUrl: () => `http://127.0.0.1:${httpPort}/mcp`, dataDir: config.dataDir, gate: gateFor,
+    usage: () => ({ claude: usage.snapshot('claude') ?? null, chatgpt: usage.snapshot('chatgpt') ?? null, openrouter: usage.snapshot('openrouter') ?? null }),
+  });
 
   const kdeps = { store, artifacts, kb, bus };
   const router = buildApi({
@@ -236,9 +254,10 @@ export async function createApp(opts: AppOptions = {}) {
         return usage.view();
       });
       registerKnowledgeRoutes(r, kdeps);
-      registerReviewRoutes(r, { ...kdeps, engine });
+      registerReviewRoutes(r, { ...kdeps, engine, ctoMemory });
       registerRoadmapRoutes(r, { store, roadmap, bus });
       registerOrchestratorRoutes(r, { store, bus, supervisor, tickets });
+      registerCtoRoutes(r, { store, bus, cto: ctoService, memory: ctoMemory });
       if (openrouter) registerOpenRouterRoutes(r, { account: openrouter, changed: () => bus.emit({ type: 'provider.status', provider: 'openrouter', detail: 'key-changed' }) });
       registerSourceRoutes(r, { store, sources, repos, gh, changed: projectId => bus.emit({ type: 'sources.updated', projectId }) });
       r.get('/skills', () => ({ skills: skills.map(({ body: _b, dir: _d, ...rest }) => rest) }));
@@ -250,13 +269,16 @@ export async function createApp(opts: AppOptions = {}) {
     staticDir: opts.staticDir ?? path.join(ROOT, 'web', 'dist'),
     mcp: (req, res) => mcp.handle(req, res),
   });
+  httpPort = http.port;
+  cto.start();
 
   return {
-    config, db, store, bus, engine, usage, roadmap, artifacts, kb, providers, http, sources, repos, gh, agents, supervisor, tickets,
+    config, db, store, bus, engine, usage, roadmap, artifacts, kb, providers, http, sources, repos, gh, agents, supervisor, tickets, cto: ctoService, ctoMemory,
     url: `http://127.0.0.1:${http.port}/`,
     async close() {
       usage.stop();
       codexLimits?.stop();
+      await ctoService.close();
       await supervisor.stopAll();
       await engine.shutdown();
       await http.close();

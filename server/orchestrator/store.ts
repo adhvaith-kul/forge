@@ -39,6 +39,8 @@ export class AgentStore {
   readonly db: Db;
   private live = new Map<string, ReducerState>();
   onNodes: (projectId: string, nodes: AgentNode[]) => void = () => {};
+  /** Every stored event, after it is committed (listeners: the CTO's turn tracking). */
+  readonly eventListeners: ((ev: StoredEvent) => void)[] = [];
   constructor(db: Db) { this.db = db; }
 
   // -------------------------------------------------------------------------------------- reads
@@ -73,10 +75,12 @@ export class AgentStore {
     let body = JSON.stringify(payload);
     if (body.length > MAX_PAYLOAD) body = JSON.stringify({ type, subtype, truncated: true, bytes: body.length });
     const at = nowIso();
+    let stored!: StoredEvent;
     const changed = tx(this.db, () => {
       const r = this.db.prepare('INSERT INTO agent_events (root_id, project_id, type, subtype, payload, received_at) VALUES (?,?,?,?,?,?)')
         .run(rootId, projectId, type, subtype, body, at);
       const ev: StoredEvent = { seq: Number(r.lastInsertRowid), rootId, projectId, type, subtype, payload: JSON.parse(body), receivedAt: at };
+      stored = ev;
       const st = this.state(rootId);
       const keys = apply(st, ev);
       const out = keys.map(k => st.nodes.get(k)!).filter(Boolean);
@@ -84,6 +88,7 @@ export class AgentStore {
       return out;
     });
     if (changed.length) this.onNodes(projectId, changed.map(n => structuredClone(n)));
+    for (const l of this.eventListeners) l(stored);
     return changed;
   }
 
@@ -109,6 +114,8 @@ export class AgentStore {
   }
 
   forget(rootId: string) { this.live.delete(rootId); }
+
+  lastSeq(): number { return (this.db.prepare('SELECT COALESCE(MAX(seq),0) s FROM agent_events').get() as Row).s; }
 
   private state(rootId: string): ReducerState {
     let st = this.live.get(rootId);

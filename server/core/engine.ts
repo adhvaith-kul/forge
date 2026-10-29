@@ -7,7 +7,7 @@ import { nowIso } from '../db/index.ts';
 import { buildTurn, type ContextDeps } from './context.ts';
 import { findMentions, ownerRecipients, parseControlTokens, parseOwnerCommand } from './mentions.ts';
 import type { EventBus } from './events.ts';
-import type { Discussion, Message, MessageMeta, Mode, Participant, Run, Store } from './store.ts';
+import { CTO_PARTICIPANT_ID, type Discussion, type Message, type MessageMeta, type Mode, type Participant, type Run, type Store } from './store.ts';
 
 export class EngineError extends Error {
   readonly status: number;
@@ -36,6 +36,11 @@ export interface EngineOptions {
   annotate?: (run: Run) => Partial<MessageMeta>;
   /** Owner-explicit skills (`/skill-name` in the triggering owner message) → text added to the turn. */
   expandSkills?: (ownerText: string) => string | undefined;
+  /**
+   * The project's CTO (docs/ORCHESTRATOR.md §3.5): an owner message that addresses `@CTO` (same leading-mention rule
+   * as participants) is handed to it. A group participant whose handle is "CTO" takes precedence.
+   */
+  cto?: { available(projectId: string): boolean; mention(discussion: Discussion, projectId: string, message: Message): void };
   /** Read-only repository dir for a participant's run, if repo access is enabled. */
   repoDir?: (projectId: string, discussionId: string) => string | undefined;
   /** Revision (commit SHA) of that repo dir; a change starts a fresh, caught-up native session so citations stay current. */
@@ -110,8 +115,13 @@ export class Engine {
     }
 
     const people = this.store.participants(d.groupId);
-    const targets = this.resolveOwnerTargets(d, text, people, input.targets);
-    if (!targets.length) throw new EngineError('No participant to send this to. Add a participant or @mention one.');
+    const ctoHandle = this.opts.cto && !people.some(p => p.handle.toLowerCase() === 'cto') ? [{ id: CTO_PARTICIPANT_ID, handle: 'CTO' }] : [];
+    const withCto = ctoHandle.length ? ownerRecipients(text, [...people, ...ctoHandle]) : [];
+    const asksCto = withCto.includes(CTO_PARTICIPANT_ID);
+    const projectId = asksCto ? this.store.projectOfDiscussion(d.id)! : '';
+    if (asksCto && !this.opts.cto!.available(projectId)) throw new EngineError('The CTO is available when Work mode is on for this project.', 409);
+    const targets = asksCto ? withCto.filter(id => id !== CTO_PARTICIPANT_ID) : this.resolveOwnerTargets(d, text, people, input.targets);
+    if (!targets.length && !asksCto) throw new EngineError('No participant to send this to. Add a participant or @mention one.');
 
     // The owner speaking interrupts any automatic chain still in progress.
     this.interruptAutomaticChains(d.id, 'owner_intervened');
@@ -119,6 +129,7 @@ export class Engine {
     const { message, duplicate, runs } = this.store.tx(() => {
       const { message, duplicate } = this.store.appendMessage({
         discussionId: d.id, authorKind: 'owner', text, targets, replyToId: input.replyToId ?? null, clientId: input.clientId,
+        meta: asksCto ? { askedCto: true } : undefined,
       });
       if (duplicate) return { message, duplicate, runs: [] as Run[] };
       const mode = d.mode;
@@ -134,8 +145,22 @@ export class Engine {
       this.emitDiscussion(d.id);
       this.store.touchGroup(d.groupId);
       this.pump(d.id);
+      if (asksCto) this.opts.cto!.mention(d, projectId, message);
     }
     return { message, duplicate, runs };
+  }
+
+  /** A reply written outside a provider run (the CTO's discussion_reply), threaded under the owner's message. */
+  postExternalReply(input: { discussionId: string; participantId: string; replyToId: string; text: string; meta?: MessageMeta }): Message {
+    const d = this.mustDiscussion(input.discussionId);
+    if (d.status === 'ended') throw new EngineError('This discussion has ended.', 409);
+    const { message } = this.store.appendMessage({
+      discussionId: d.id, authorKind: 'agent', participantId: input.participantId, replyToId: input.replyToId, causeId: input.replyToId,
+      rootId: input.replyToId, text: input.text, meta: input.meta,
+    });
+    this.emitMessage(message, true);
+    this.store.touchGroup(d.groupId);
+    return message;
   }
 
   /** Owner edits a previous message: the old one is superseded, its chain stopped, and the new text sent. */

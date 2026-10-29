@@ -16,7 +16,8 @@ export type AppEvent =
   | { type: 'roadmap.updated'; discussionId?: undefined; projectId: string }
   | { type: 'agent.updated'; discussionId?: undefined; projectId: string; nodes: AgentNode[] }
   | { type: 'ticket.updated'; discussionId?: undefined; projectId: string; ticketId: string }
-  | { type: 'work_mode.updated'; discussionId?: undefined; projectId: string; on: boolean };
+  | { type: 'work_mode.updated'; discussionId?: undefined; projectId: string; on: boolean }
+  | { type: 'cto.updated'; discussionId?: undefined; projectId: string; what: string };
 
 /** Every event carries the project it belongs to (when it belongs to one), so clients can scope updates. */
 export type ScopedEvent = AppEvent & { projectId?: string };
