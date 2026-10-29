@@ -1,18 +1,26 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api } from '../api.ts';
-import { attempt, dismissOptimistic, newDiscussion, retryOptimistic, setDiscussionRepo, setRightTab, setState, toast, toggleDocs, useStore } from '../store.ts';
-import type { Message, Mode, Participant } from '../types.ts';
-import { MODE_LABEL, REASON_LABEL, relativeDay } from '../lib.ts';
-import { Avatar, Icon } from './ui.tsx';
+import {
+  attempt, dismissOptimistic, retryOptimistic, reviewCount, setDiscussionRepo, setRightTab, setState, toast, toggleDocs, useStore,
+} from '../store.ts';
+import type { Discussion, Message, Mode, Participant } from '../types.ts';
+import { MODE_DESC, MODE_LABEL, REASON_LABEL, relativeDay } from '../lib.ts';
+import { Avatar, Icon, Popover } from './ui.tsx';
 import { LiveRun, MessageItem } from './MessageItem.tsx';
 import { Composer } from './Composer.tsx';
 
-export function Chat({ onSettings }: { onSettings: () => void }) {
+export interface ChatActions {
+  onSettings: () => void;
+  onBriefing: () => void;
+  onProviders: () => void;
+  onNewDiscussion: () => void;
+}
+
+export function Chat(actions: ChatActions) {
   const groupView = useStore(s => s.groupView);
   const view = useStore(s => s.discussionView);
   const live = useStore(s => s.live);
   const optimisticAll = useStore(s => s.optimistic);
-  const docsOpen = useStore(s => s.docsOpen);
   const [replyTo, setReplyTo] = useState<Message | null>(null);
   const [editing, setEditing] = useState<Message | null>(null);
 
@@ -47,10 +55,10 @@ export function Chat({ onSettings }: { onSettings: () => void }) {
   if (!view) {
     return (
       <main className="chat">
-        <ChatHeader onSettings={onSettings} />
+        <ChatHeader {...actions} />
         <div className="empty-state">
           <p>No discussion selected.</p>
-          <button type="button" className="btn primary" onClick={() => void newDiscussion()}>Start a discussion</button>
+          <button type="button" className="btn primary" onClick={actions.onNewDiscussion}>Start a discussion</button>
         </div>
       </main>
     );
@@ -75,16 +83,16 @@ export function Chat({ onSettings }: { onSettings: () => void }) {
 
   return (
     <main className="chat" aria-label="Conversation">
-      <ChatHeader onSettings={onSettings} />
+      <ChatHeader {...actions} />
       {d.status === 'wrapping' && <div className="banner">Wrapping up — no further debate. Waiting for the synthesis…</div>}
       <div className="chat-scroll" ref={scroller} onScroll={onScroll}>
         <div className="chat-inner">
-          {messages.length === 0 && optimistic.length === 0 && <Welcome people={activePeople} />}
+          {messages.length === 0 && optimistic.length === 0 && <Welcome people={activePeople} mode={d.mode} />}
           {items}
           {optimistic.map(o => (
             <article key={o.clientId} className={`msg msg-owner optimistic${o.error ? ' failed' : ''}`}>
               <div className="msg-main">
-                <header className="msg-head"><span className="msg-name">You</span><span className="msg-time">{o.error ? 'not sent' : 'sending…'}</span></header>
+                <header className="msg-head"><span className="msg-time">{o.error ? 'not sent' : 'sending…'}</span></header>
                 <div className="bubble"><span className="pre-wrap">{o.text}</span>
                   {o.error && (
                     <div className="status-line failed">{o.error}
@@ -111,17 +119,15 @@ export function Chat({ onSettings }: { onSettings: () => void }) {
       ) : (
         <div className="composer-ended">
           This discussion has ended. Its transcript is kept.
-          <button type="button" className="btn primary small" onClick={() => void newDiscussion()}>Start a new discussion</button>
+          <button type="button" className="btn primary small" onClick={actions.onNewDiscussion}>Start a new discussion</button>
         </div>
-      )}
-      {!docsOpen && (
-        <button type="button" className="docs-tab" onClick={toggleDocs} aria-label="Show documents and knowledge"><Icon name="doc" size={14} /> Documents</button>
       )}
     </main>
   );
 }
 
-function ChatHeader({ onSettings }: { onSettings: () => void }) {
+/** One row: "# Group · Topic" on the left; participants, mode, run controls, pane toggle and ⋯ on the right. */
+function ChatHeader({ onSettings, onBriefing, onProviders }: ChatActions) {
   const groupView = useStore(s => s.groupView)!;
   const view = useStore(s => s.discussionView);
   const d = view?.discussion;
@@ -134,88 +140,162 @@ function ChatHeader({ onSettings }: { onSettings: () => void }) {
   const lastRoot = [...(view?.messages ?? [])].reverse().find(m => m.authorKind === 'owner' && !m.meta.command);
   const budget = lastRoot ? view?.budgets.find(b => b.rootId === lastRoot.id) : undefined;
 
-  const setMode = (mode: Mode) => d && void attempt(() => api.updateDiscussion(d.id, { mode }));
-  const limit = d ? (d.mode === 'settle' ? d.settleCeiling : d.autoLimit) : 0;
-  const setLimit = (n: number) => {
-    if (!d || !Number.isFinite(n)) return;
-    void attempt(() => api.updateDiscussion(d.id, d.mode === 'settle' ? { settleCeiling: n } : { autoLimit: n }));
-  };
-
   return (
     <header className="chat-head">
+      <button type="button" className="icon-btn mobile-only" onClick={() => setState({ sidebarOpen: true })} aria-label="Open sidebar">
+        <Icon name="menu" />
+      </button>
       <div className="chat-title">
-        <button type="button" className="icon-btn mobile-only" onClick={() => setState({ sidebarOpen: true })} aria-label="Open sidebar">
-          <Icon name="menu" />
-        </button>
-        <div className="title-stack">
-          <span className="group-title"># {groupView.group.name}</span>
-          {d && (
-            <input className="topic-input" value={topic} placeholder="Add a discussion topic…" aria-label="Discussion topic"
-              onChange={e => setTopic(e.target.value)}
-              onBlur={() => { if (topic !== d.topic) void attempt(() => api.updateDiscussion(d.id, { topic })); }}
-              onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }} disabled={d.status === 'ended'} />
-          )}
-        </div>
+        <span className="group-title"># {groupView.group.name}</span>
+        {d && <>
+          <span className="title-sep" aria-hidden="true">·</span>
+          <input className="topic-input" value={topic} placeholder="Add a topic…" aria-label="Discussion topic"
+            onChange={e => setTopic(e.target.value)}
+            onBlur={() => { if (topic !== d.topic) void attempt(() => api.updateDiscussion(d.id, { topic })); }}
+            onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }} disabled={d.status === 'ended'} />
+        </>}
+      </div>
+      <div className="head-right">
         <div className="avatar-stack" aria-label="Participants">
           {people.map(p => <ParticipantBadge key={p.id} p={p} override={d?.overrides[p.id]} />)}
         </div>
-        <button type="button" className="icon-btn" onClick={onSettings} title="Group settings" aria-label="Group settings"><Icon name="settings" /></button>
-        <button type="button" className="icon-btn" onClick={toggleDocs} title="Toggle documents & knowledge" aria-label="Toggle documents and knowledge"><Icon name="doc" /></button>
+        {d && <ModeMenu d={d} />}
+        {d && budget && budget.maxAuto > 0 && d.status !== 'ended' && (
+          <span className={`turns${budget.closed ? ' closed' : ''}`}
+            title={budget.closeReason ? `Automatic turns stopped: ${REASON_LABEL[budget.closeReason] ?? budget.closeReason}` : 'Automatic turns used for your last message'}>
+            {budget.launches}/{budget.maxAuto}
+          </span>
+        )}
+        {view?.repo && (
+          <span className="repo-chip-head" title={`Participants can read ${view.repo.name}@${view.repo.shortSha ?? ''} (read-only). Change it in the ⋯ menu.`}>
+            <Icon name="branch" size={12} />{view.repo.name}{view.repo.shortSha ? `@${view.repo.shortSha}` : ''}
+          </span>
+        )}
+        {d && busy && (
+          <button type="button" className="btn danger small" onClick={() => void attempt(() => api.stop(d.id))} title="Stop all running and queued turns">
+            <Icon name="stop" size={12} /> Stop
+          </button>
+        )}
+        {d && d.status === 'active' && (
+          <button type="button" className="btn small" onClick={() => void attempt(() => api.wrap(d.id))}
+            title="Finish current replies, stop debate and write a synthesis">
+            <Icon name="wrap" size={14} /> Wrap up
+          </button>
+        )}
+        <PaneToggle />
+        <MoreMenu d={d} onSettings={onSettings} onBriefing={onBriefing} onProviders={onProviders} />
       </div>
-      {d && (
-        <div className="chat-controls">
-          <div className="segmented" role="radiogroup" aria-label="Discussion mode">
-            {(['manual', 'auto', 'settle'] as Mode[]).map(m => (
-              <button key={m} type="button" role="radio" aria-checked={d.mode === m} className={d.mode === m ? 'on' : ''}
-                onClick={() => setMode(m)} disabled={d.status === 'ended'}>{MODE_LABEL[m]}</button>
-            ))}
-          </div>
-          {d.mode !== 'manual' && (
-            <label className="limit" title={d.mode === 'settle' ? 'Hard ceiling on automatic turns' : 'Automatic turns per message'}>
-              <span>{d.mode === 'settle' ? 'max' : 'limit'}</span>
-              <input type="number" min={d.mode === 'settle' ? 1 : 0} max={d.mode === 'settle' ? 100 : 50} value={limit}
-                onChange={e => setLimit(parseInt(e.target.value, 10))} aria-label="Automatic turn limit" />
-            </label>
-          )}
-          {budget && budget.maxAuto > 0 && d.status !== 'ended' && (
-            <span className={`turns${budget.closed ? ' closed' : ''}`} title={budget.closeReason ? `Stopped: ${REASON_LABEL[budget.closeReason] ?? budget.closeReason}` : 'Automatic turns used'}>
-              {budget.launches}/{budget.maxAuto} auto{budget.closed && budget.closeReason ? ` · ${REASON_LABEL[budget.closeReason] ?? budget.closeReason}` : ''}
-            </span>
-          )}
-          {d.mode !== 'manual' && (
-            <label className="check" title="Ask before every automatic turn">
-              <input type="checkbox" checked={d.approveEach} onChange={e => void attempt(() => api.updateDiscussion(d.id, { approveEach: e.target.checked }))} />
-              <span>approve each</span>
-            </label>
-          )}
-          <RepoPicker />
-          <span className="spacer" />
-          {busy && (
-            <button type="button" className="btn danger small" onClick={() => void attempt(() => api.stop(d.id))} title="Stop all running and queued turns">
-              <Icon name="stop" size={12} /> Stop
+    </header>
+  );
+}
+
+function PaneToggle() {
+  const open = useStore(s => s.docsOpen);
+  const count = useStore(reviewCount);
+  return (
+    <button type="button" className={`icon-btn pane-toggle${open ? ' on' : ''}`} onClick={toggleDocs} aria-pressed={open}
+      title={`${open ? 'Hide' : 'Show'} documents, knowledge and sources${count ? ` — ${count} waiting for your review` : ''}`}
+      aria-label={`${open ? 'Hide' : 'Show'} documents pane${count ? `, ${count} to review` : ''}`}>
+      <Icon name="pane" />
+      {count > 0 && <span className="pane-badge">{count}</span>}
+    </button>
+  );
+}
+
+/** C1 + C3: one compact menu for the discussion mode, its turn limit and per-turn approval. */
+function ModeMenu({ d }: { d: Discussion }) {
+  const ended = d.status === 'ended';
+  const setMode = (mode: Mode) => void attempt(() => api.updateDiscussion(d.id, { mode }));
+  const limit = d.mode === 'settle' ? d.settleCeiling : d.autoLimit;
+  const setLimit = (n: number) => {
+    if (!Number.isFinite(n)) return;
+    void attempt(() => api.updateDiscussion(d.id, d.mode === 'settle' ? { settleCeiling: n } : { autoLimit: n }));
+  };
+  return (
+    <Popover trigger={({ open, toggle }) => (
+      <button type="button" className={`mode-btn mode-${d.mode}`} onClick={toggle} disabled={ended} aria-haspopup="menu" aria-expanded={open}
+        title={MODE_DESC[d.mode]}>
+        {MODE_LABEL[d.mode]}{d.mode !== 'manual' && <span className="mode-limit"> · {limit}</span>}<Icon name="chevron" size={12} />
+      </button>
+    )}>
+      {close => (
+        <div className="mode-menu">
+          {(['manual', 'auto', 'settle'] as Mode[]).map(m => (
+            <button key={m} type="button" role="menuitemradio" aria-checked={d.mode === m} className={`mode-option${d.mode === m ? ' on' : ''}`}
+              onClick={() => { setMode(m); if (m === 'manual') close(); }}>
+              <span className="mode-radio" aria-hidden="true" />
+              <span className="mode-text"><strong>{MODE_LABEL[m]}</strong><span>{MODE_DESC[m]}</span></span>
             </button>
-          )}
-          {d.status === 'active' && (
-            <button type="button" className="btn small" onClick={() => void attempt(() => api.wrap(d.id))}
-              title="Finish current replies, stop debate and write a synthesis">
-              <Icon name="wrap" size={14} /> Wrap up
-            </button>
-          )}
-          {d.status !== 'ended' && (
-            <button type="button" className="btn small ghost" onClick={() => {
-              if (!confirm('End this discussion? The transcript stays; new messages will need a new discussion.')) return;
-              void attempt(async () => {
-                const res = await api.end(d.id);
-                if (res.knowledgeProposals > 0) {
-                  setRightTab('knowledge');
-                  toast(`${res.knowledgeProposals} knowledge item${res.knowledgeProposals === 1 ? '' : 's'} proposed from the wrap-up — review them in the Knowledge tab.`, 'info');
-                }
-              });
-            }}>End</button>
+          ))}
+          {d.mode !== 'manual' && (
+            <div className="mode-settings">
+              <label className="mode-field">
+                <span>{d.mode === 'settle' ? 'Maximum automatic turns' : 'Automatic turns per message'}</span>
+                <input type="number" min={d.mode === 'settle' ? 1 : 0} max={d.mode === 'settle' ? 100 : 50} value={limit}
+                  onChange={e => setLimit(parseInt(e.target.value, 10))} aria-label="Automatic turn limit" />
+              </label>
+              <label className="check">
+                <input type="checkbox" checked={d.approveEach} onChange={e => void attempt(() => api.updateDiscussion(d.id, { approveEach: e.target.checked }))} />
+                <span>Ask me before each automatic turn</span>
+              </label>
+            </div>
           )}
         </div>
       )}
-    </header>
+    </Popover>
+  );
+}
+
+function MoreMenu({ d, onSettings, onBriefing, onProviders }: { d?: Discussion } & Omit<ChatActions, 'onNewDiscussion'>) {
+  const open = useStore(s => s.docsOpen);
+  return (
+    <Popover trigger={({ open: o, toggle }) => (
+      <button type="button" className="icon-btn" onClick={toggle} aria-haspopup="menu" aria-expanded={o} aria-label="More" title="More">
+        <Icon name="more" />
+      </button>
+    )}>
+      {close => <>
+        <button type="button" role="menuitem" onClick={() => { close(); onBriefing(); }}>Briefing — what models start with</button>
+        <button type="button" role="menuitem" onClick={() => { close(); onSettings(); }}>Group settings</button>
+        <button type="button" role="menuitem" onClick={() => { close(); toggleDocs(); }}>{open ? 'Hide' : 'Show'} documents pane</button>
+        {d && <RepoSection d={d} />}
+        <button type="button" role="menuitem" onClick={() => { close(); onProviders(); }}>Providers</button>
+        {d && d.status !== 'ended' && <>
+          <div className="menu-sep" role="separator" />
+          <button type="button" role="menuitem" className="danger-text" onClick={() => {
+            close();
+            if (!confirm('End this discussion? The transcript stays; new messages will need a new discussion.')) return;
+            void attempt(async () => {
+              const res = await api.end(d.id);
+              if (res.knowledgeProposals > 0) {
+                setRightTab('knowledge');
+                toast(`${res.knowledgeProposals} knowledge item${res.knowledgeProposals === 1 ? '' : 's'} from this discussion await your review.`, 'info');
+              }
+            });
+          }}>End discussion</button>
+        </>}
+      </>}
+    </Popover>
+  );
+}
+
+/** Read-only repository the participants may inspect in this discussion (inside the ⋯ menu). */
+function RepoSection({ d }: { d: Discussion }) {
+  const view = useStore(s => s.discussionView);
+  const repos = useStore(s => s.repos);
+  if (!view) return null;
+  const ready = repos.filter(r => r.status === 'ready' || r.id === view.repoId);
+  if (!ready.length && !view.repo) return null;
+  const label = (r: { name: string; shortSha: string | null }) => `${r.name}${r.shortSha ? `@${r.shortSha}` : ''}`;
+  return (
+    <label className="menu-field" title="Participants may read this repository (read-only); answers cite the commit">
+      <span>Repository (read-only)</span>
+      <select value={view.repoId ?? ''} onChange={e => void setDiscussionRepo(e.target.value || null)} disabled={d.status === 'ended'}
+        aria-label="Repository for this discussion">
+        <option value="">None</option>
+        {ready.map(r => <option key={r.id} value={r.id}>{label(r)}</option>)}
+      </select>
+    </label>
   );
 }
 
@@ -230,17 +310,17 @@ function ParticipantBadge({ p, override }: { p: Participant; override?: { model?
   );
 }
 
-function Welcome({ people }: { people: Participant[] }) {
+function Welcome({ people, mode }: { people: Participant[]; mode: Mode }) {
   return (
     <div className="welcome">
       <h3>New discussion</h3>
-      <p>Address someone with an @mention. Only the participants you address are invoked.</p>
+      <p>Address someone with an @mention. Mode: <strong>{MODE_LABEL[mode]}</strong> — {MODE_DESC[mode].toLowerCase()}</p>
       <ul>
         {people.map(p => (
           <li key={p.id}><Avatar name={p.name} color={p.color} size={22} /> <strong>@{p.handle}</strong> <span className="muted">{p.roleTitle} · {p.model}{p.effort ? ` · ${p.effort}` : ''}</span></li>
         ))}
       </ul>
-      <p className="muted small">Type <code>/wrap</code> to wrap up, <code>/stop</code> to stop everything.</p>
+      <p className="muted small">Enter sends, Shift+Enter adds a line. Type <code>/wrap</code> to wrap up, <code>/stop</code> to stop everything.</p>
     </div>
   );
 }
@@ -259,27 +339,5 @@ function EmptyMain() {
           : <p className="muted">Select a group chat, or create one with the + next to a project.</p>}
       </div>
     </main>
-  );
-}
-
-/** Read-only repository the participants may inspect in this discussion. */
-function RepoPicker() {
-  const view = useStore(s => s.discussionView);
-  const repos = useStore(s => s.repos);
-  if (!view) return null;
-  const current = view.repo ?? null;
-  const ready = repos.filter(r => r.status === 'ready' || r.id === view.repoId);
-  if (!ready.length && !current) return null;
-  const label = (r: { name: string; shortSha: string | null }) => `${r.name}${r.shortSha ? `@${r.shortSha}` : ''}`;
-  return (
-    <label className={`repo-pick${current ? ' on' : ''}`} title={current ? `Participants can read ${label(current)} (read-only). Answers cite this commit.` : 'Give participants read-only access to a connected repository'}>
-      <Icon name="branch" size={13} />
-      <select value={view.repoId ?? ''} onChange={e => void setDiscussionRepo(e.target.value || null)} disabled={view.discussion.status === 'ended'}
-        aria-label="Repository for this discussion">
-        <option value="">No repository</option>
-        {ready.map(r => <option key={r.id} value={r.id}>{label(r)}</option>)}
-      </select>
-      {current && <span className="repo-chip">read-only</span>}
-    </label>
   );
 }

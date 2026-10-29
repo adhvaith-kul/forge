@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
 import { api, type NewParticipant } from '../api.ts';
-import { attempt, getState, loadGroups, refreshGroup, refreshProviders, selectGroup, setState, toast, useStore } from '../store.ts';
+import { attempt, getState, loadGroups, newDiscussion, refreshGroup, refreshProviders, selectGroup, setState, toast, useStore } from '../store.ts';
 import type { Effort, Mode, ModelCatalog, Participant } from '../types.ts';
-import { MODE_LABEL, PALETTE, ROLE_PRESETS, providerLabel } from '../lib.ts';
+import { MODE_DESC, MODE_LABEL, PALETTE, ROLE_PRESETS, defaultDiscussionName, providerLabel } from '../lib.ts';
 import { Avatar, Field, Modal } from './ui.tsx';
 
 // ------------------------------------------------------------------ catalogs
@@ -63,7 +63,7 @@ function ModelPicker({ provider, model, effort, onChange }: {
 
 // ------------------------------------------------------------------ project
 
-export function CreateProjectDialog({ onClose }: { onClose: () => void }) {
+export function CreateProjectDialog({ onClose, onCreated }: { onClose: () => void; onCreated?: (projectId: string) => void }) {
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [busy, setBusy] = useState(false);
@@ -74,7 +74,7 @@ export function CreateProjectDialog({ onClose }: { onClose: () => void }) {
     setBusy(false);
     if (!p) return;
     setState(s => ({ projects: [...s.projects, p], expanded: { ...s.expanded, [p.id]: true }, groupsByProject: { ...s.groupsByProject, [p.id]: [] } }));
-    onClose();
+    if (onCreated) onCreated(p.id); else onClose();
   };
   return (
     <Modal title="New project" onClose={onClose} footer={<>
@@ -152,14 +152,16 @@ export function CreateGroupDialog({ projectId, onClose }: { projectId: string; o
           </select>
         </Field>
       </div>
-      <Field label="First discussion topic (optional)"><input value={topic} onChange={e => setTopic(e.target.value)} placeholder="Assessment engine" /></Field>
+      <Field label="First discussion topic (optional)" hint="Left empty, the discussion is named with the date and time.">
+        <input value={topic} onChange={e => setTopic(e.target.value)} placeholder={defaultDiscussionName()} />
+      </Field>
       <div className="grid-2">
-        <Field label="Default discussion mode" hint="Manual: only addressed participants reply.">
+        <Field label="Default discussion mode" hint={MODE_DESC[mode]}>
           <select value={mode} onChange={e => setMode(e.target.value as Mode)}>
             {(['manual', 'auto', 'settle'] as Mode[]).map(m => <option key={m} value={m}>{MODE_LABEL[m]}</option>)}
           </select>
         </Field>
-        <Field label="Automatic turns per message" hint="Enforced by the app in Bounded auto mode.">
+        <Field label="Automatic turns per message" hint={`Used by “${MODE_LABEL.auto}”; enforced by the app.`}>
           <input type="number" min={0} max={50} value={autoLimit} onChange={e => setAutoLimit(parseInt(e.target.value, 10) || 0)} />
         </Field>
       </div>
@@ -358,8 +360,8 @@ function GroupDefaults() {
             {(['manual', 'auto', 'settle'] as Mode[]).map(m => <option key={m} value={m}>{MODE_LABEL[m]}</option>)}
           </select>
         </Field>
-        <Field label="Bounded auto limit"><input type="number" min={0} max={50} value={d.autoLimit} onChange={e => setD({ ...d, autoLimit: parseInt(e.target.value, 10) || 0 })} /></Field>
-        <Field label="Until-settled ceiling"><input type="number" min={1} max={100} value={d.settleCeiling} onChange={e => setD({ ...d, settleCeiling: parseInt(e.target.value, 10) || 1 })} /></Field>
+        <Field label={`“${MODE_LABEL.auto}” turn limit`}><input type="number" min={0} max={50} value={d.autoLimit} onChange={e => setD({ ...d, autoLimit: parseInt(e.target.value, 10) || 0 })} /></Field>
+        <Field label={`“${MODE_LABEL.settle}” maximum turns`}><input type="number" min={1} max={100} value={d.settleCeiling} onChange={e => setD({ ...d, settleCeiling: parseInt(e.target.value, 10) || 1 })} /></Field>
       </div>
       <div className="row"><span className="spacer" /><button type="button" className="btn primary" onClick={() => void save()}>Save group settings</button></div>
     </div>
@@ -405,6 +407,33 @@ export function ProvidersDialog({ onClose }: { onClose: () => void }) {
         ))}
         {providers.length === 0 && <li className="muted">No providers are configured on the server.</li>}
       </ul>
+    </Modal>
+  );
+}
+
+// ------------------------------------------------------------------ discussion
+
+/** A3: starting a discussion asks for a topic; left empty, the server names it with the date and time. */
+export function NewDiscussionDialog({ onClose }: { onClose: () => void }) {
+  const [topic, setTopic] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [placeholder] = useState(() => defaultDiscussionName());
+  const submit = async () => {
+    setBusy(true);
+    await newDiscussion(topic.trim());
+    setBusy(false);
+    onClose();
+  };
+  return (
+    <Modal title="New discussion" onClose={onClose} footer={<>
+      <button type="button" className="btn ghost" onClick={onClose}>Cancel</button>
+      <button type="button" className="btn primary" disabled={busy} onClick={() => void submit()}>Start discussion</button>
+    </>}>
+      <form onSubmit={e => { e.preventDefault(); void submit(); }}>
+        <Field label="Topic (optional)" hint="Left empty, the discussion is named with the date and time. Each discussion starts fresh model sessions with the project briefing.">
+          <input value={topic} onChange={e => setTopic(e.target.value)} placeholder={placeholder} maxLength={300} />
+        </Field>
+      </form>
     </Modal>
   );
 }

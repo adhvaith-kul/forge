@@ -34,14 +34,17 @@ export interface State {
   kb: KbItem[];
   paneProjectId: string | null;
   paneGroupId: string | null;
+  /** When set, the documents tab shows this version's changes (opened from a message's document chip). */
+  docFocus: { artifactId: string; versionId: string } | null;
 }
 
 let state: State = {
   projects: [], groupsByProject: {}, expanded: {}, selectedGroupId: null, selectedDiscussionId: null,
   groupView: null, discussionView: null, live: {}, optimistic: [], providers: [], connection: 'connecting',
-  // On narrow screens the pane is an overlay, so it starts closed.
-  docsOpen: readPref('docsOpen', true) && (typeof window === 'undefined' || window.innerWidth >= 1180), sidebarOpen: false, toast: null, loaded: false,
+  // The pane is closed by default; it is opened per discussion (see paneFor / maybeAutoOpen).
+  docsOpen: false, sidebarOpen: false, toast: null, loaded: false,
   rightTab: readPref('rightTab', 'docs'), sources: [], repos: [], ghAvailable: false, docs: [], selectedDocId: null, docDetail: null, kb: [], paneProjectId: null, paneGroupId: null,
+  docFocus: null,
 };
 const listeners = new Set<() => void>();
 
@@ -121,14 +124,67 @@ export async function refreshGroup() {
 }
 
 export async function selectDiscussion(id: string) {
-  setState({ selectedDiscussionId: id });
+  setState({ selectedDiscussionId: id, docsOpen: paneFor(id).open && wideScreen(), docFocus: null });
   writePref('discussion', id);
   const view = await api.discussion(id);
   if (state.selectedDiscussionId !== id) return;
   const live: Record<string, string> = {};
   for (const r of view.runs) if (r.status === 'running') live[r.id] = state.live[r.id] ?? '';
   setState({ discussionView: view, live });
+  // Show this discussion's living document in the pane when it has one.
+  if (view.document && state.selectedDocId !== view.document.id) void selectDoc(view.document.id).catch(() => {});
+  maybeAutoOpen();
 }
+
+// ---------------------------------------------------------------- pane open/closed (per discussion)
+
+interface PanePref { open: boolean; auto: boolean }
+/** Per-discussion pane state: `open` follows the owner's toggle; `auto` = the one-time auto-open already happened. */
+function paneFor(discussionId: string): PanePref {
+  return readPref<PanePref>(`pane.${discussionId}`, { open: false, auto: false });
+}
+function writePane(discussionId: string, p: Partial<PanePref>) {
+  writePref(`pane.${discussionId}`, { ...paneFor(discussionId), ...p });
+}
+const wideScreen = () => typeof window === 'undefined' || window.innerWidth >= 1180;
+
+/**
+ * Explicit rule (no guessing): the pane opens by itself once per discussion, the first time that discussion has a
+ * document or a review item (a pending knowledge proposal from it). On narrow screens, where the pane would cover the
+ * chat, it is not opened; the badge on the pane toggle shows the count instead.
+ */
+export function maybeAutoOpen() {
+  const view = state.discussionView;
+  const id = state.selectedDiscussionId;
+  if (!view || !id || view.discussion.id !== id) return;
+  if (paneFor(id).auto) return;
+  const hasDoc = !!view.document || state.docs.some(d => d.discussionId === id);
+  const hasReview = state.kb.some(i => i.status === 'proposed' && i.discussionId === id);
+  if (!hasDoc && !hasReview) return;
+  if (!wideScreen()) { writePane(id, { auto: true }); return; }
+  writePane(id, { auto: true, open: true });
+  const tab: State['rightTab'] = hasDoc ? 'docs' : 'knowledge';
+  writePref('rightTab', tab);
+  setState({ docsOpen: true, rightTab: tab });
+  if (view.document && state.selectedDocId !== view.document.id) void selectDoc(view.document.id).catch(() => {});
+}
+
+/** Items waiting for the owner: proposed knowledge in the project + documents whose latest version is not approved. */
+export function reviewCount(s: State): number {
+  const kb = s.kb.filter(i => i.status === 'proposed').length;
+  const docs = s.docs.filter(d => d.headNumber != null && d.approvedNumber !== d.headNumber).length;
+  return kb + docs;
+}
+
+/** Open the pane on a document version's changes (from a message's document chip). */
+export async function openDocVersion(artifactId: string, versionId: string) {
+  const id = state.selectedDiscussionId;
+  if (id) writePane(id, { open: true });
+  writePref('rightTab', 'docs');
+  setState({ docsOpen: true, rightTab: 'docs', docFocus: { artifactId, versionId } });
+  if (state.selectedDocId !== artifactId || !state.docDetail) await attempt(() => selectDoc(artifactId));
+}
+export function clearDocFocus() { setState({ docFocus: null }); }
 
 let refetchTimer: ReturnType<typeof setTimeout> | undefined;
 /** Debounced refetch of the open discussion (keeps budgets and runs exact). */
@@ -141,6 +197,7 @@ export function scheduleRefetch(delay = 250) {
       const view = await api.discussion(id);
       if (state.selectedDiscussionId !== id) return;
       setState(s => ({ discussionView: { ...view, messages: mergeMessages(s.discussionView?.messages ?? [], view.messages) } }));
+      maybeAutoOpen();
     } catch { /* transient */ }
   }, delay);
 }
@@ -169,6 +226,7 @@ export async function loadDocs() {
   if (!sel || !documents.some(d => d.id === sel)) sel = documents.find(d => d.id === lastDoc)?.id ?? documents[0]?.id ?? null;
   setState({ docs: documents });
   if (sel !== state.selectedDocId || (sel && !state.docDetail)) await selectDoc(sel);
+  maybeAutoOpen();
 }
 
 export async function selectDoc(id: string | null) {
@@ -184,11 +242,13 @@ export async function loadKb() {
   if (!pid) return;
   const { items } = await api.knowledge(pid);
   if (state.paneProjectId === pid) setState({ kb: items });
+  maybeAutoOpen();
 }
 
 export function setRightTab(tab: State['rightTab']) {
   writePref('rightTab', tab);
-  setState(s => { if (!s.docsOpen) writePref('docsOpen', true); return { rightTab: tab, docsOpen: true }; });
+  if (state.selectedDiscussionId) writePane(state.selectedDiscussionId, { open: true });
+  setState({ rightTab: tab, docsOpen: true, docFocus: null });
 }
 
 let docTimer: ReturnType<typeof setTimeout> | undefined;
@@ -280,7 +340,11 @@ export async function setDiscussionRepo(repoId: string | null) {
     ? { discussionView: { ...s.discussionView, repoId: res.repoId ?? null, repo: res.repo ?? null } } : {});
 }
 
-export function toggleDocs() { setState(s => { writePref('docsOpen', !s.docsOpen); return { docsOpen: !s.docsOpen }; }); }
+export function toggleDocs() {
+  const open = !state.docsOpen;
+  if (state.selectedDiscussionId) writePane(state.selectedDiscussionId, { open });
+  setState({ docsOpen: open });
+}
 
 // ---------------------------------------------------------------- events
 

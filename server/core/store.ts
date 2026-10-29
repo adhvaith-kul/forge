@@ -37,6 +37,10 @@ export interface MessageMeta {
   notice?: string;
   error?: { code: string; message: string };
   modelReported?: string;
+  /** Reasoning effort the run used. */
+  effort?: string;
+  /** True when this reply was launched automatically by agent-to-agent routing (recorded, never inferred). */
+  automatic?: boolean;
   /** Document versions this message's run wrote (B3). */
   documentEdits?: { artifactId: string; title: string; versionId: string; number: number; created: boolean }[];
 }

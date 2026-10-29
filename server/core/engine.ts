@@ -483,7 +483,8 @@ export class Engine {
     const trigger = this.store.message(run.triggerMessageId)!;
     const base = { discussionId: d.id, authorKind: 'agent' as const, participantId: p.id, causeId: trigger.id,
       rootId: run.rootId, runId: run.id, replyToId: trigger.authorKind === 'owner' ? trigger.id : null };
-    const extra: Partial<MessageMeta> = this.opts.annotate?.(run) ?? {};
+    const extra: Partial<MessageMeta> = { ...(this.opts.annotate?.(run) ?? {}), effort: run.effort ?? undefined,
+      automatic: run.automatic || undefined };
 
     if (outcome !== 'done') {
       const status = outcome === 'cancelled' ? 'stopped' as const : 'failed' as const;

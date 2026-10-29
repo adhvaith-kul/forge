@@ -2,12 +2,13 @@ import { useEffect, useState } from 'react';
 import { Sidebar } from './components/Sidebar.tsx';
 import { Chat } from './components/Chat.tsx';
 import { DocsPane } from './components/DocsPane.tsx';
-import { CreateGroupDialog, CreateProjectDialog, GroupSettingsDialog, ProvidersDialog } from './components/Dialogs.tsx';
-import { connectEvents, loadInitial, setState, toast, useStore } from './store.ts';
+import { CreateGroupDialog, CreateProjectDialog, GroupSettingsDialog, NewDiscussionDialog, ProvidersDialog } from './components/Dialogs.tsx';
+import { connectEvents, loadInitial, setState, toast, toggleDocs, useStore } from './store.ts';
 import { BriefingDialog } from './components/Knowledge.tsx';
 import { token } from './api.ts';
 
-type Dialog = { kind: 'project' } | { kind: 'group'; projectId: string } | { kind: 'settings' } | { kind: 'providers' } | { kind: 'briefing' } | null;
+type Dialog = { kind: 'project' } | { kind: 'group'; projectId: string } | { kind: 'settings' } | { kind: 'providers' } | { kind: 'briefing' }
+  | { kind: 'discussion' } | null;
 
 export function App() {
   const [dialog, setDialog] = useState<Dialog>(null);
@@ -26,13 +27,17 @@ export function App() {
   return (
     <div className={`app${docsOpen ? ' with-docs' : ''}`}>
       <Sidebar onNewProject={() => setDialog({ kind: 'project' })} onNewGroup={projectId => setDialog({ kind: 'group', projectId })}
-        onProviders={() => setDialog({ kind: 'providers' })} />
+        onProviders={() => setDialog({ kind: 'providers' })} onNewDiscussion={() => setDialog({ kind: 'discussion' })} />
       {sidebarOpen && <div className="scrim" onClick={() => setState({ sidebarOpen: false })} aria-hidden="true" />}
-      <Chat onSettings={() => setDialog({ kind: 'settings' })} />
-      <DocsPane onBriefing={() => setDialog({ kind: 'briefing' })} />
+      <Chat onSettings={() => setDialog({ kind: 'settings' })} onBriefing={() => setDialog({ kind: 'briefing' })}
+        onProviders={() => setDialog({ kind: 'providers' })} onNewDiscussion={() => setDialog({ kind: 'discussion' })} />
+      {docsOpen && <div className="pane-scrim" onClick={toggleDocs} aria-hidden="true" />}
+      <DocsPane />
       {connection === 'down' && <div className="conn-banner" role="status">Reconnecting to the local server…</div>}
       {toastMsg && <div className={`toast ${toastMsg.kind}`} role="alert">{toastMsg.text}</div>}
-      {dialog?.kind === 'project' && <CreateProjectDialog onClose={close} />}
+      {/* E4: a new project goes straight on to creating its first group. */}
+      {dialog?.kind === 'project' && <CreateProjectDialog onClose={close} onCreated={projectId => setDialog({ kind: 'group', projectId })} />}
+      {dialog?.kind === 'discussion' && <NewDiscussionDialog onClose={close} />}
       {dialog?.kind === 'group' && <CreateGroupDialog projectId={dialog.projectId} onClose={close} />}
       {dialog?.kind === 'settings' && <GroupSettingsDialog onClose={close} />}
       {dialog?.kind === 'providers' && <ProvidersDialog onClose={close} />}

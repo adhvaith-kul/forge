@@ -1,7 +1,7 @@
 // Project knowledge: a review queue for proposed items plus the approved knowledge base, and the briefing viewer.
 import { useEffect, useMemo, useState } from 'react';
 import { api } from '../api.ts';
-import { attempt, openMessage, toast, useStore } from '../store.ts';
+import { attempt, loadKb, openMessage, toast, useStore } from '../store.ts';
 import { KB_KINDS, type KbHistory, type KbItem, type KbKind } from '../types.ts';
 import { timeLabel } from '../lib.ts';
 import { Icon, Modal } from './ui.tsx';
@@ -42,18 +42,18 @@ export function KnowledgeTab() {
       </div>
       {adding && projectId && <AddItem projectId={projectId} onDone={() => setAdding(false)} />}
 
-      {proposed.length > 0 && (
+      {proposed.length > 0 && projectId && (
         <section className="kb-queue" aria-label="Review queue">
           <h3>Review queue <span className="count">{proposed.length}</span></h3>
-          <p className="muted small">Proposed by participants or a wrap-up synthesis. Nothing here is treated as decided until you approve it.</p>
-          {proposed.map(i => <KbCard key={i.id} item={i} review />)}
+          <p className="muted small">Proposed by participants. Nothing here is treated as decided until you approve it.</p>
+          {groupByDiscussion(proposed).map(([did, list]) => <ReviewGroup key={did ?? 'none'} projectId={projectId} discussionId={did} items={list} />)}
         </section>
       )}
 
       {byKind.length === 0 && proposed.length === 0 && (
         <div className="docs-empty">
           <p><strong>No project knowledge yet</strong></p>
-          <p className="muted small">Approved decisions, requirements and constraints appear here and are included in every new discussion's briefing. Wrap-up syntheses propose items for you to review.</p>
+          <p className="muted small">Approved decisions, requirements and constraints appear here and are included in every new discussion's briefing. Participants propose items — for example in a wrap-up — for you to review.</p>
         </div>
       )}
 
@@ -72,6 +72,42 @@ export function KnowledgeTab() {
           {showArchived && archived.map(i => <KbCard key={i.id} item={i} />)}
         </section>
       )}
+    </div>
+  );
+}
+
+function groupByDiscussion(items: KbItem[]): [string | null, KbItem[]][] {
+  const m = new Map<string | null, KbItem[]>();
+  for (const i of items) m.set(i.discussionId, [...(m.get(i.discussionId) ?? []), i]);
+  return [...m.entries()];
+}
+
+/** D2: one discussion's proposed items, with Approve all / Reject all. */
+function ReviewGroup({ projectId, discussionId, items }: { projectId: string; discussionId: string | null; items: KbItem[] }) {
+  const discussions = useStore(s => s.groupView?.discussions ?? []);
+  const current = useStore(s => s.selectedDiscussionId);
+  const [busy, setBusy] = useState(false);
+  const d = discussions.find(x => x.id === discussionId);
+  const label = !discussionId ? 'Added outside a discussion' : d?.topic || items[0]?.discussionTopic || 'Discussion';
+  const bulk = async (status: 'approved' | 'rejected') => {
+    if (status === 'rejected' && !confirm(`Reject all ${items.length} proposed item${items.length === 1 ? '' : 's'} from “${label}”?`)) return;
+    setBusy(true);
+    const ok = await attempt(() => api.bulkKnowledge(projectId, items.map(i => i.id), status));
+    setBusy(false);
+    if (ok) { toast(status === 'approved' ? `Approved ${items.length} — included in future briefings` : `Rejected ${items.length}`, 'info'); void loadKb(); }
+  };
+  return (
+    <div className="kb-group">
+      <div className="kb-group-head">
+        <span className="kb-group-name">{label}{discussionId && discussionId === current ? ' (this discussion)' : ''}</span>
+        <span className="muted small">{items.length}</span>
+        <span className="spacer" />
+        {items.length > 1 && <>
+          <button type="button" className="btn small ghost" disabled={busy} onClick={() => void bulk('rejected')}>Reject all</button>
+          <button type="button" className="btn small primary" disabled={busy} onClick={() => void bulk('approved')}>Approve all</button>
+        </>}
+      </div>
+      {items.map(i => <KbCard key={i.id} item={i} review />)}
     </div>
   );
 }

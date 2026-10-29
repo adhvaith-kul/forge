@@ -47,13 +47,24 @@ export function defaultTargets(route: string, lastAddressed: string | null, peop
   return lastAddressed && people.some(p => p.id === lastAddressed) ? [lastAddressed] : [people[0].id];
 }
 
+/** Owner commands are explicit only: `/wrap` and `/stop` (server/core/mentions.ts parseOwnerCommand). */
 export function isCommand(text: string): 'wrap' | 'stop' | null {
   const t = text.trim();
   if (/^\/wrap(\s|$)/i.test(t)) return 'wrap';
   if (/^\/stop(\s|$)/i.test(t)) return 'stop';
-  if (t.length <= 40 && !t.includes('@') &&
-    /^(ok(ay)?[,.]?\s+)?(please\s+)?(let'?s\s+)?(wrap|wrapping)\s+(it|this|things)\s+up[.!]*\s*(please)?[.!]*$/i.test(t)) return 'wrap';
   return null;
+}
+
+/** True when an owner message begins with an @mention (its recipients are then visible in the text itself). */
+export function startsWithMention(text: string): boolean {
+  return /^\s*@[A-Za-z0-9_-]+/.test(maskNonProse(text));
+}
+
+/** The server's default name for a discussion started without a topic (shown as a placeholder). */
+export function defaultDiscussionName(d = new Date()) {
+  const day = d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+  const time = d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false });
+  return `Discussion · ${day}, ${time}`;
 }
 
 export function initials(name: string) {
@@ -105,7 +116,12 @@ export const ROLE_PRESETS: Record<string, { title: string; prompt: string }> = {
   },
 };
 
-export const MODE_LABEL = { manual: 'Manual', auto: 'Bounded auto', settle: 'Until settled' } as const;
+export const MODE_LABEL = { manual: 'Only who I address', auto: 'Let them discuss', settle: 'Until they agree' } as const;
+export const MODE_DESC = {
+  manual: 'Agents answer you; their questions to each other wait for your click.',
+  auto: 'Agents can ask each other, up to a limit per message.',
+  settle: 'Continues until they agree, need you, or reach the ceiling.',
+} as const;
 
 export const REASON_LABEL: Record<string, string> = {
   limit: 'turn limit reached', settled: 'settled', needs_owner: 'needs your input', repetitive: 'repeating',

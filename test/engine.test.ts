@@ -338,3 +338,19 @@ test('a discussion without a topic is named with the date and time', () => {
   assert.match(d.topic, /^Discussion · \d{1,2} [A-Z][a-z]{2}, \d{2}:\d{2}$/);
   assert.equal(t.store.createDiscussion({ groupId: t.group.id, topic: 'Auth' }).topic, 'Auth');
 });
+
+test('messages record whether they were automatic and which effort ran (never inferred by the UI)', async () => {
+  const t = setup({ mode: 'manual' });
+  t.scripts.set(t.gpt.id, () => ({ text: '@Claude please check' }));
+  await t.say('@GPT start');
+  const gptMsg = t.transcript().find(m => m.participantId === t.gpt.id)!;
+  assert.equal(gptMsg.meta.automatic, undefined);
+  assert.equal(gptMsg.meta.effort, 'high');
+  t.engine.sendPending(gptMsg.id, t.claude.id);           // owner forwards it: not automatic
+  await t.engine.waitIdle(t.discussion.id);
+  assert.equal(t.transcript().find(m => m.participantId === t.claude.id)!.meta.automatic, undefined);
+  const u = setup({ mode: 'auto', autoLimit: 1 });
+  u.scripts.set(u.gpt.id, () => ({ text: '@Claude please check' }));
+  await u.say('@GPT start');
+  assert.equal(u.transcript().find(m => m.participantId === u.claude.id)!.meta.automatic, true);
+});

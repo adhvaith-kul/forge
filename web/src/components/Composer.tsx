@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import type { Discussion, Message, Participant } from '../types.ts';
 import { defaultTargets, ownerRecipients, isCommand } from '../lib.ts';
-import { attempt, sendMessage, useStore } from '../store.ts';
+import { attempt, sendMessage } from '../store.ts';
 import { api } from '../api.ts';
-import { Avatar, Icon } from './ui.tsx';
+import { Avatar, Icon, Popover } from './ui.tsx';
 
 interface Props {
   people: Participant[];
@@ -107,7 +107,9 @@ export function Composer({ people, discussion, defaultRoute, replyTo, onClearRep
   };
 
   const wrapping = discussion.status === 'wrapping';
-  const runsActive = useStore(s => (s.discussionView?.runs.length ?? 0) > 0);
+  const recipientNames = recipients.map(id => byId.get(id)?.name).filter(Boolean) as string[];
+  const placeholder = wrapping ? 'Wrapping up… your message will be delivered after the synthesis'
+    : recipientNames.length ? `Message ${joinNames(recipientNames)}…` : 'Write a message…';
 
   return (
     <div className="composer">
@@ -139,6 +141,23 @@ export function Composer({ people, discussion, defaultRoute, replyTo, onClearRep
               {!mentioned.length && <Icon name="chevron" size={12} />}
             </button>
           )}
+          <span className="spacer" />
+          <Popover align="right" up trigger={({ open, toggle }) => (
+            <button type="button" className="icon-btn subtle help-btn" onClick={toggle} aria-expanded={open} aria-label="Keyboard shortcuts and commands" title="Shortcuts">
+              <Icon name="help" size={15} />
+            </button>
+          )}>
+            {() => (
+              <dl className="shortcuts">
+                <dt><kbd>Enter</kbd></dt><dd>Send</dd>
+                <dt><kbd>Shift</kbd>+<kbd>Enter</kbd></dt><dd>New line</dd>
+                <dt><kbd>@</kbd></dt><dd>Address a participant; a message that starts with @names goes only to them</dd>
+                <dt><code>/wrap</code></dt><dd>Stop the debate and write a synthesis</dd>
+                <dt><code>/stop</code></dt><dd>Stop everything that is running or queued</dd>
+                <dt><kbd>Esc</kbd></dt><dd>Cancel a reply or edit</dd>
+              </dl>
+            )}
+          </Popover>
           {picker && !mentioned.length && (
             <div className="picker" role="menu">
               {people.map(p => {
@@ -173,7 +192,7 @@ export function Composer({ people, discussion, defaultRoute, replyTo, onClearRep
             </ul>
           )}
           <textarea ref={ta} value={text} rows={1} aria-label="Message"
-            placeholder={wrapping ? 'Wrapping up… your message will be delivered after the synthesis' : `Message the group — @${people[0]?.handle ?? 'name'} to address someone`}
+            placeholder={placeholder}
             onChange={e => { setText(e.target.value); updateSuggest(e.target.value, e.target.selectionStart); }}
             onKeyDown={onKey}
             onClick={e => updateSuggest(text, (e.target as HTMLTextAreaElement).selectionStart)}
@@ -183,10 +202,11 @@ export function Composer({ people, discussion, defaultRoute, replyTo, onClearRep
           </button>
         </div>
       </div>
-      <div className="composer-hint">
-        <span>Enter to send · Shift+Enter for a new line · <code>/wrap</code> · <code>/stop</code></span>
-        {runsActive && <span className="muted">Replies in progress — sending now interrupts automatic exchanges.</span>}
-      </div>
     </div>
   );
+}
+
+function joinNames(names: string[]) {
+  if (names.length <= 1) return names.join('');
+  return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
 }
