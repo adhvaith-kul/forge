@@ -35,6 +35,8 @@ export interface MessageMeta {
   effort?: string; automatic?: boolean;
   /** Document versions written by the run that produced this message. */
   documentEdits?: DocumentEdit[];
+  /** Roadmap changes made by the run that produced this message (server/core/roadmap.ts summarizeEvents). */
+  roadmapChanges?: { count: number; summary: string };
 }
 export interface DocumentEdit { artifactId: string; title: string; versionId: string; number: number; created: boolean }
 /** The discussion's one living document. */
@@ -72,7 +74,8 @@ export type AppEvent =
   | { type: 'artifact.updated'; discussionId?: string; projectId: string; artifactId: string }
   | { type: 'kb.updated'; projectId: string }
   | { type: 'sources.updated'; projectId: string }
-  | { type: 'usage.updated'; provider: string };
+  | { type: 'usage.updated'; provider: string }
+  | { type: 'roadmap.updated'; projectId: string };
 
 // ---------- usage (server/usage) ----------
 /** One plan-limit window, exactly as the provider reported it. */
@@ -164,3 +167,29 @@ export interface ReviewDocument {
   approved: { id: string; number: number } | null;
 }
 export interface ReviewData { knowledge: KbItem[]; documents: ReviewDocument[]; count: number }
+
+// ---------- roadmap (server/core/roadmap.ts) ----------
+export const ROADMAP_LEVELS = ['phase', 'feature', 'subfeature', 'step'] as const;
+export type RoadmapLevel = typeof ROADMAP_LEVELS[number];
+export const ROADMAP_STATUSES = ['planned', 'specified', 'ready', 'in_progress', 'in_review', 'done', 'dropped'] as const;
+export type RoadmapStatus = typeof ROADMAP_STATUSES[number];
+export type RoadmapLinkType = 'spec' | 'knowledge' | 'message' | 'ticket' | 'pr' | 'commit';
+export interface RoadmapLink { type: RoadmapLinkType; ref: string; section?: string; version?: number; note?: string }
+export interface RoadmapItem {
+  id: string; projectId: string; parentId: string | null; level: RoadmapLevel; title: string; summary: string; position: number;
+  status: RoadmapStatus; acceptance: string[]; dependsOn: string[]; links: RoadmapLink[];
+  /** 'owner', a participant id, or 'orchestrator:<run>'. */
+  createdBy: string; createdInDiscussion: string | null; createdAt: string; updatedAt: string; deletedAt: string | null;
+}
+export interface RoadmapNode extends RoadmapItem {
+  /** Own status for leaves; derived from sub-items for parents (server rule). */
+  effectiveStatus: RoadmapStatus; derived: boolean; progress: { done: number; total: number }; children: RoadmapNode[];
+}
+export type RoadmapAction = 'create' | 'update' | 'move' | 'status' | 'link' | 'delete' | 'restore' | 'undo';
+export interface RoadmapEvent {
+  seq: number; id: string; projectId: string; itemId: string;
+  /** 'owner', a participant id, or 'orchestrator:<run>'. */
+  actor: string; action: RoadmapAction; before: RoadmapItem | null; after: RoadmapItem | null; reason: string;
+  evidence: Record<string, unknown>; runId: string | null; discussionId: string | null; undoOf: string | null; undoneBy: string | null; at: string;
+}
+export interface RoadmapView { tree: RoadmapNode[]; nextUp: RoadmapNode[]; lastSeq: number; seenSeq: number; unseen: RoadmapEvent[] }

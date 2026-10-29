@@ -8,15 +8,19 @@ import { useSyncExternalStore } from 'react';
 import { api, token } from './api.ts';
 import type {
   AppEvent, Discussion, DiscussionView, DocDetail, DocumentSummary, Effort, Group, GroupView, KbItem, Message, Project, ProviderStatus, Repo,
-  ReviewData, Run, Source, UsageView,
+  ReviewData, RoadmapEvent, RoadmapView, Run, Source, UsageView,
 } from './types.ts';
 
 export interface Optimistic { clientId: string; discussionId: string; text: string; targets: string[]; replyToId: string | null; error?: string }
 
-export type RightTab = 'review' | 'docs' | 'knowledge' | 'sources';
+export type RightTab = 'review' | 'docs' | 'roadmap' | 'knowledge' | 'sources';
 
 /** The app-wide usage dashboard's route. */
 export const USAGE_PATH = '/usage';
+/** The full-width roadmap's route (project-scoped). */
+export const roadmapPath = (projectId: string) => `/p/${encodeURIComponent(projectId)}/roadmap`;
+const ROADMAP_RE = /^\/p\/([^/]+)\/roadmap\/?$/;
+const roadmapProjectFromPath = (path: string) => { const m = ROADMAP_RE.exec(path); return m ? decodeURIComponent(m[1]) : undefined; };
 
 export interface State {
   /** Non-archived projects, ordered by last activity (newest first). */
@@ -52,8 +56,20 @@ export interface State {
   paneGroupId: string | null;
   /** When set, the documents tab shows this version's changes (opened from a message's document chip). */
   docFocus: { artifactId: string; versionId: string } | null;
-  /** App-wide (not project-scoped): 'usage' shows the usage dashboard at /usage. */
-  appView: 'main' | 'usage';
+  /** 'usage' shows the app-wide usage dashboard at /usage; 'roadmap' the active project's roadmap full width at /p/<id>/roadmap. */
+  appView: 'main' | 'usage' | 'roadmap';
+  /** The active project's roadmap (tree, Next up, changes since the owner last marked them seen). */
+  roadmap: RoadmapView | null;
+  /** Full roadmap history (newest last), loaded when an item's history or a message's changes are shown. */
+  roadmapEvents: RoadmapEvent[] | null;
+  /** When set, the roadmap highlights the changes one run made (opened from a message's roadmap chip). */
+  roadmapFocus: { runId: string; count: number } | null;
+  /** The roadmap item whose details are open. */
+  roadmapSelected: string | null;
+  /** When set, the knowledge tab scrolls to and opens this item (opened from a roadmap link). */
+  kbFocus: string | null;
+  /** Names of participants in any group of the open project (roadmap actors span groups). */
+  people: Record<string, { name: string; color: string }>;
   usage: UsageView | null;
   usageDays: 7 | 30;
   usageLoadedAt: number | null;
@@ -61,7 +77,8 @@ export interface State {
 
 /** The fields that belong to one project and are swapped on a project switch. */
 const SLICE_KEYS = ['selectedGroupId', 'selectedDiscussionId', 'groupView', 'discussionView', 'live', 'docsOpen', 'rightTab', 'review',
-  'sources', 'repos', 'ghAvailable', 'docs', 'selectedDocId', 'docDetail', 'kb', 'paneGroupId', 'docFocus'] as const;
+  'sources', 'repos', 'ghAvailable', 'docs', 'selectedDocId', 'docDetail', 'kb', 'paneGroupId', 'docFocus',
+  'roadmap', 'roadmapEvents', 'roadmapFocus', 'roadmapSelected', 'kbFocus'] as const;
 type SliceKey = typeof SLICE_KEYS[number];
 type Slice = Pick<State, SliceKey>;
 
@@ -70,13 +87,15 @@ const blankSlice = (projectId: string | null): Slice => ({
   // The pane is closed by default; it is opened per discussion (see paneFor / maybeAutoOpen).
   docsOpen: false, rightTab: projectId ? readPref<RightTab>(`rightTab.${projectId}`, 'docs') : 'docs',
   review: null, sources: [], repos: [], ghAvailable: false, docs: [], selectedDocId: null, docDetail: null, kb: [], paneGroupId: null, docFocus: null,
+  roadmap: null, roadmapEvents: null, roadmapFocus: null, roadmapSelected: null, kbFocus: null,
 });
 
 let state: State = {
   projects: [], archivedProjects: null, activeProjectId: null, groupsByProject: {}, optimistic: [], providers: [],
   connection: 'connecting', sidebarOpen: false, toast: null, loaded: false, paneProjectId: null, ...blankSlice(null),
-  appView: typeof location !== 'undefined' && location.pathname === USAGE_PATH ? 'usage' : 'main',
-  usage: null, usageDays: 7, usageLoadedAt: null,
+  appView: typeof location === 'undefined' ? 'main' : location.pathname === USAGE_PATH ? 'usage'
+    : roadmapProjectFromPath(location.pathname) ? 'roadmap' : 'main',
+  usage: null, usageDays: 7, usageLoadedAt: null, people: {},
 };
 const listeners = new Set<() => void>();
 
@@ -89,13 +108,13 @@ const PREFIX = 'al.';
 /** Prefix used before the rename to Assembly Line; read as a fallback so existing preferences carry over. */
 const LEGACY_PREFIX = 'fo.';
 
-function readPref<T>(k: string, d: T): T {
+export function readPref<T>(k: string, d: T): T {
   try {
     const v = localStorage.getItem(PREFIX + k) ?? localStorage.getItem(LEGACY_PREFIX + k);
     return v == null ? d : JSON.parse(v) as T;
   } catch { return d; }
 }
-function writePref(k: string, v: unknown) { try { localStorage.setItem(PREFIX + k, JSON.stringify(v)); } catch { /* ignore */ } }
+export function writePref(k: string, v: unknown) { try { localStorage.setItem(PREFIX + k, JSON.stringify(v)); } catch { /* ignore */ } }
 
 /** Where the owner was in a project: restored when switching back. */
 interface Place { groupId?: string | null; discussionId?: string | null }
@@ -181,6 +200,7 @@ export async function switchProject(projectId: string, place?: Place, opts: { hi
   const restored = !same && !wanted && snapshots.has(projectId) && state.selectedGroupId;
   await loadGroups(projectId);
   if (state.activeProjectId !== projectId) return;
+  void loadRoadmap().catch(() => {});
   if (restored) {
     // Instant view from the snapshot; bring it up to date quietly.
     syncUrl(opts.history ?? 'push');
@@ -217,8 +237,8 @@ export function parsePath(path: string): { projectId?: string; groupId?: string;
 }
 function syncUrl(mode: HistoryMode = 'push') {
   if (mode === 'none' || typeof history === 'undefined') return;
-  // Opening a project place (sidebar, link, search hit) leaves the usage dashboard.
-  if (state.appView === 'usage') setState({ appView: 'main' });
+  // Opening a project place (sidebar, link, search hit) leaves the usage dashboard and the full-width roadmap.
+  if (state.appView !== 'main') setState({ appView: 'main' });
   const path = pathFor(state.activeProjectId, state.selectedGroupId, state.selectedDiscussionId);
   if (location.pathname === path) return;
   if (mode === 'replace') history.replaceState(null, '', path); else history.pushState(null, '', path);
@@ -227,7 +247,16 @@ function syncUrl(mode: HistoryMode = 'push') {
 /** Back / Forward: open what the URL names without adding history entries. */
 async function onPopState() {
   if (location.pathname === USAGE_PATH) { setState({ appView: 'usage' }); void loadUsage(); return; }
-  if (state.appView === 'usage') setState({ appView: 'main' });
+  const rmProject = roadmapProjectFromPath(location.pathname);
+  if (rmProject) {
+    await attempt(async () => {
+      if (rmProject !== state.activeProjectId) await switchProject(rmProject, undefined, { history: 'none' });
+      setState({ appView: 'roadmap' });
+      void loadRoadmap();
+    });
+    return;
+  }
+  if (state.appView !== 'main') setState({ appView: 'main' });
   const target = parsePath(location.pathname);
   await attempt(async () => {
     if (!target.projectId) return;
@@ -257,7 +286,15 @@ export async function loadInitial() {
     return;
   }
   const ordered = orderProjects(projects);
-  if (!ordered.length) { syncUrl('replace'); return; }
+  if (!ordered.length) { setState({ appView: 'main' }); syncUrl('replace'); return; }
+  const rmProject = roadmapProjectFromPath(location.pathname);
+  if (rmProject && ordered.some(p => p.id === rmProject)) {
+    // Opened at /p/<id>/roadmap: open the project quietly behind the roadmap; the URL stays.
+    await switchProject(rmProject, undefined, { history: 'none' });
+    setState({ appView: 'roadmap' });
+    return;
+  }
+  if (state.appView === 'roadmap') setState({ appView: 'main' });
   const fromUrl = parsePath(location.pathname);
   const known = (id?: string | null) => (id && ordered.some(p => p.id === id) ? id : undefined);
   const projectId = known(fromUrl.projectId) ?? known(readPref<string | null>('project', null)) ?? ordered[0].id;
@@ -493,6 +530,112 @@ export async function openMessage(messageId: string, discussionHint?: string) {
   });
 }
 
+// ---------------------------------------------------------------- roadmap (project-scoped; docs/ORCHESTRATOR.md §2)
+
+/** Fetch the active project's roadmap; the full history too when it is already loaded (it is shown somewhere). */
+export async function loadRoadmap() {
+  const pid = state.activeProjectId;
+  if (!pid) return;
+  const [roadmap, events] = await Promise.all([api.roadmap(pid), state.roadmapEvents ? api.roadmapEvents(pid) : Promise.resolve(null)]);
+  if (state.activeProjectId !== pid) return;
+  setState({ roadmap, ...(events ? { roadmapEvents: events.events } : {}) });
+  void loadPeople(pid, [...roadmap.unseen.map(e => e.actor), ...(events?.events ?? []).map(e => e.actor)]);
+}
+export async function loadRoadmapEvents() {
+  const pid = state.activeProjectId;
+  if (!pid) return;
+  const { events } = await api.roadmapEvents(pid);
+  if (state.activeProjectId !== pid) return;
+  setState({ roadmapEvents: events });
+  void loadPeople(pid, events.map(e => e.actor));
+}
+let roadmapTimer: ReturnType<typeof setTimeout> | undefined;
+/** `roadmap.updated` arrives once per change; a model's burst of tool calls becomes one refetch. */
+function scheduleRoadmap() {
+  clearTimeout(roadmapTimer);
+  roadmapTimer = setTimeout(() => void loadRoadmap().catch(() => {}), 200);
+}
+
+/** Participant names for roadmap actors: loaded from every group of the project when an unknown id appears. */
+async function loadPeople(projectId: string, actors: string[]) {
+  const unknown = actors.some(a => a !== 'owner' && !a.startsWith('orchestrator:') && !state.people[a]);
+  if (!unknown) return;
+  const groups = state.groupsByProject[projectId] ?? [];
+  const views = await Promise.all(groups.map(g => api.group(g.id).catch(() => null)));
+  const people = { ...state.people };
+  for (const v of views) for (const p of v?.participants ?? []) people[p.id] = { name: p.name, color: p.color };
+  setState({ people });
+}
+/** Who made a roadmap change, in words: You, Orchestrator, or the participant's name. */
+export function actorName(actor: string, people: State['people']): string {
+  if (actor === 'owner') return 'You';
+  if (actor.startsWith('orchestrator:')) return 'Orchestrator';
+  return people[actor]?.name ?? 'A participant';
+}
+
+/** Open the roadmap in the side pane (optionally with one item's details open). */
+export function openRoadmapTab(itemId?: string) {
+  if (state.appView === 'roadmap') { if (itemId) setState({ roadmapSelected: itemId }); return; }
+  setRightTab('roadmap');
+  if (itemId) setState({ roadmapSelected: itemId });
+  if (!state.roadmap) void loadRoadmap().catch(() => {});
+}
+/** From a message's roadmap chip: the Roadmap tab with that reply's changes highlighted. */
+export function openRoadmapChanges(runId: string, count: number) {
+  if (state.appView !== 'roadmap') setRightTab('roadmap');
+  setState({ roadmapFocus: { runId, count }, roadmapSelected: null });
+  void loadRoadmapEvents().catch(e => toast((e as Error).message));
+  if (!state.roadmap) void loadRoadmap().catch(() => {});
+}
+export function clearRoadmapFocus() { setState({ roadmapFocus: null }); }
+export function selectRoadmapItem(id: string | null) { setState({ roadmapSelected: id }); }
+/** Explicit only (the owner pressed "Mark all seen"): changes up to the latest are no longer highlighted. */
+export async function markRoadmapSeen() {
+  const pid = state.activeProjectId;
+  const last = state.roadmap?.lastSeq;
+  if (!pid || last == null) return;
+  await api.roadmapSeen(pid, last);
+  await loadRoadmap();
+}
+
+/** Full-width roadmap at /p/<project>/roadmap, in place of the discussion. */
+export function openRoadmapFull() {
+  const pid = state.activeProjectId;
+  if (!pid || state.appView === 'roadmap') return;
+  setState({ appView: 'roadmap', sidebarOpen: false });
+  if (location.pathname !== roadmapPath(pid)) history.pushState({ roadmap: true }, '', roadmapPath(pid));
+  void loadRoadmap().catch(() => {});
+}
+/** Back to the discussion: the previous history entry when the roadmap was opened from inside the app. */
+export function closeRoadmapFull() {
+  if ((history.state as { roadmap?: boolean } | null)?.roadmap) { history.back(); return; }
+  setState({ appView: 'main' });
+  history.replaceState(null, '', pathFor(state.activeProjectId, state.selectedGroupId, state.selectedDiscussionId));
+}
+
+/** Open a knowledge item from a roadmap link. */
+export function openKnowledgeItem(id: string) {
+  if (state.appView === 'roadmap') closeRoadmapFull();
+  setRightTab('knowledge');
+  setState({ kbFocus: id });
+}
+export function clearKbFocus() { setState({ kbFocus: null }); }
+/** Open a spec link: the document in the pane, scrolled to the linked section (matched by its heading path, as the server does). */
+export async function openSpecLink(artifactId: string, section?: string) {
+  if (state.appView === 'roadmap') closeRoadmapFull();
+  setRightTab('docs');
+  if (state.selectedDocId !== artifactId || !state.docDetail) await attempt(() => selectDoc(artifactId));
+  if (!section) return;
+  const want = section.split('>').map(x => x.trim().toLowerCase()).filter(Boolean).at(-1) ?? '';
+  for (let i = 0; i < 25; i++) {
+    const h = [...document.querySelectorAll<HTMLElement>('.doc-content :is(h1,h2,h3,h4,h5,h6)')]
+      .find(e => e.textContent?.trim().toLowerCase().replace(/\s+/g, ' ') === want);
+    if (h) { h.scrollIntoView({ behavior: 'smooth', block: 'start' }); h.classList.add('flash'); setTimeout(() => h.classList.remove('flash'), 1400); return; }
+    await new Promise(r => setTimeout(r, 80));
+  }
+  toast(`Section “${section}” is not in the current version of this document.`, 'info');
+}
+
 // ---------------------------------------------------------------- sources & repositories
 
 let sourcePoll: ReturnType<typeof setTimeout> | undefined;
@@ -578,6 +721,7 @@ function applyEvent(e: AppEvent) {
   if (e.type === 'artifact.updated') { onArtifactUpdated(e.artifactId); return; }
   if (e.type === 'kb.updated') { onKbUpdated(); return; }
   if (e.type === 'sources.updated') { onSourcesUpdated(); return; }
+  if (e.type === 'roadmap.updated') { scheduleRoadmap(); return; }
   const view = state.discussionView;
   if (e.type === 'discussion.updated') {
     setState(s => ({
@@ -669,7 +813,7 @@ export function connectEvents() {
   // Provider sign-in/limit changes: refresh the status shown in the banner and the Providers dialog.
   source.addEventListener('provider.status', () => { void refreshProviders(); });
   for (const t of ['message.created', 'message.updated', 'run.updated', 'run.delta', 'discussion.updated', 'artifact.updated', 'kb.updated', 'sources.updated',
-    'usage.updated']) {
+    'usage.updated', 'roadmap.updated']) {
     source.addEventListener(t, ev => {
       try { enqueue(JSON.parse((ev as MessageEvent).data) as AppEvent); } catch { /* ignore malformed */ }
     });
@@ -684,7 +828,7 @@ async function resyncAll() {
     if (state.activeProjectId) await loadGroups(state.activeProjectId);
     if (state.selectedGroupId) await refreshGroup();
     if (state.selectedDiscussionId) await selectDiscussion(state.selectedDiscussionId, { history: 'none' });
-    await Promise.all([loadDocs(), loadKb(), loadReview(), loadSources(), loadRepos()]);
+    await Promise.all([loadDocs(), loadKb(), loadReview(), loadSources(), loadRepos(), loadRoadmap()]);
   });
 }
 
