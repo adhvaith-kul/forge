@@ -25,7 +25,10 @@ export function globToRegExp(pattern: string): RegExp {
   return new RegExp(anyDepth ? `^(?:.*/)?${re}(?:/.*)?$` : `^${re}(?:/.*)?$`);
 }
 
+const compiled = new Map<string, RegExp>();
+const cachedRegExp = (p: string) => { let r = compiled.get(p); if (!r) { r = globToRegExp(p); if (compiled.size < 1000) compiled.set(p, r); } return r; };
+
 export function matchesAny(path: string, patterns: string[]): string | undefined {
   const norm = path.replace(/\\/g, '/').replace(/^\.\//, '');
-  return patterns.find(p => globToRegExp(p).test(norm));
+  return patterns.find(p => cachedRegExp(p).test(norm));
 }

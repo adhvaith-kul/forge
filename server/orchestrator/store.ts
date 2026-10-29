@@ -30,7 +30,7 @@ const nodeValues = (n: AgentNode) => [n.id, n.projectId, n.rootId, n.parentId, n
   n.tokens.total, n.toolUses, n.ticketId, n.worktreePath, n.branch, n.cwd, n.error, n.cliVersion, n.stateEventSeq, JSON.stringify(n.meta),
   n.createdAt, n.updatedAt];
 const UPSERT = `INSERT INTO agent_nodes (${NODE_COLS.join(',')}) VALUES (${NODE_COLS.map(() => '?').join(',')})
-  ON CONFLICT(id) DO UPDATE SET ${NODE_COLS.filter(c => c !== 'id' && c !== 'created_at').map(c => `${c}=excluded.${c}`).join(',')}`;
+  ON CONFLICT(id) DO UPDATE SET ${NODE_COLS.filter(c => c !== 'id').map(c => `${c}=excluded.${c}`).join(',')}`;
 
 /** Max bytes of one stored event payload; larger payloads keep their envelope fields only. */
 const MAX_PAYLOAD = 256 * 1024;

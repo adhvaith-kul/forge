@@ -130,6 +130,8 @@ function claude(st: ReducerState, ev: StoredEvent, root: AgentNode, at: string, 
           modelRequested: str(m.model), stateEventSeq: ev.seq,
         });
         st.pendingEffort.delete(key);
+        const prev = st.nodes.get(key);
+        if (prev) n.createdAt = prev.createdAt; // a repeated start keeps the node's identity
         st.nodes.set(key, n); touch(n);
         if (typeof m.tool_use_id === 'string') st.toolUseToKey.set(m.tool_use_id, key);
         return;
