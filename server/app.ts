@@ -20,6 +20,8 @@ import { SiwcAuth } from './providers/siwc/oauth.ts';
 import { ChatGptAdapter, jsonFileCapabilities } from './providers/siwc/adapter.ts';
 import { ClaudeCliAdapter } from './providers/claude-cli/index.ts';
 import { OpenRouterAccount } from './providers/openrouter/account.ts';
+import { UsageService, type UsageSources, type OpenRouterUsage } from './usage/service.ts';
+import { CodexLimits, readClaudeLimits, claudeUsageDir } from './usage/limits.ts';
 import { OpenRouterAdapter } from './providers/openrouter/adapter.ts';
 import { registerOpenRouterRoutes } from './http/api-openrouter.ts';
 import type { ProviderAdapter } from './providers/types.ts';
@@ -70,6 +72,7 @@ export async function createApp(opts: AppOptions = {}) {
   let siwc: SiwcAuth | undefined;
   let openrouter = opts.openrouter;
   let providers = opts.providers;
+  let realProviders = false;
   if (!providers) {
     const secrets = defaultSecretStore(config.dataDir);
     siwc = new SiwcAuth({ secrets, appName: 'Assembly Line', oauthPort: config.oauthPort });
@@ -87,6 +90,7 @@ export async function createApp(opts: AppOptions = {}) {
     // Optional: reports not-ready until the owner adds an OpenRouter API key, so it never runs by itself.
     openrouter ??= new OpenRouterAccount({ secrets });
     providers = [chatgpt, claude, new OpenRouterAdapter({ account: openrouter })];
+    realProviders = true;
   }
 
   // Skills: built-in (<repo>/skills) and the owner's own (<dataDir>/skills, overrides built-ins). Reloaded on demand.
@@ -143,6 +147,36 @@ export async function createApp(opts: AppOptions = {}) {
   });
   engine.recover();
 
+  // Usage dashboard: provider-reported limits (read from the owner's own CLIs / OpenRouter key) + measured consumption.
+  let codexLimits: CodexLimits | undefined;
+  const usageSources: UsageSources = {};
+  let usage: UsageService;
+  if (realProviders) {
+    usageSources.claude = () => readClaudeLimits({ bin: config.claudeBin, workDir: claudeUsageDir(config.dataDir) });
+    codexLimits = new CodexLimits({ onUpdate: snap => usage.accept('chatgpt', snap) });
+    usageSources.chatgpt = () => codexLimits!.read();
+  }
+  if (openrouter) {
+    const account = openrouter;
+    usageSources.openrouter = async (): Promise<OpenRouterUsage> => {
+      const fetchedAt = new Date().toISOString();
+      if (!(await account.hasKey())) return { configured: false, fetchedAt };
+      try {
+        const [key, credits] = await Promise.all([account.keyStatus(), account.credits().catch(() => null)]);
+        return { configured: true, fetchedAt, key: key ?? undefined, credits };
+      } catch (e) { return { configured: true, fetchedAt, error: (e as Error).message }; }
+    };
+  }
+  usage = new UsageService(db, bus, usageSources);
+  const usageKey = { 'claude-cli': 'claude', chatgpt: 'chatgpt', openrouter: 'openrouter' } as const;
+  bus.subscribe(({ event }) => {
+    if (event.type === 'run.updated' && ['done', 'failed', 'cancelled'].includes(event.run.status)) {
+      const key = usageKey[event.run.provider as keyof typeof usageKey];
+      if (key) usage.refreshSoon(key);
+    }
+    if (event.type === 'provider.status' && event.provider === 'openrouter') void usage.refresh('openrouter');
+  });
+
   const kdeps = { store, artifacts, kb, bus };
   const router = buildApi({
     store, engine, providers,
@@ -160,6 +194,12 @@ export async function createApp(opts: AppOptions = {}) {
     onDiscussionEnded: id => pendingKnowledgeCount(kdeps, id),
     discussionExtras: withDocumentView(discussionRepoHooks(repos), artifacts),
     extend: r => {
+      r.get('/usage', ({ query }) => usage.view({ days: Math.min(90, Math.max(1, Number(query.get('days')) || 7)) }));
+      r.post('/usage/refresh', async ({ body }) => {
+        const keys = body?.provider ? [body.provider] : Object.keys(usageSources);
+        await Promise.all(keys.filter((k: string) => k in usageSources).map((k: string) => usage.refresh(k as keyof UsageSources)));
+        return usage.view();
+      });
       registerKnowledgeRoutes(r, kdeps);
       registerReviewRoutes(r, { ...kdeps, engine });
       if (openrouter) registerOpenRouterRoutes(r, { account: openrouter, changed: () => bus.emit({ type: 'provider.status', provider: 'openrouter', detail: 'key-changed' }) });
@@ -175,9 +215,11 @@ export async function createApp(opts: AppOptions = {}) {
   });
 
   return {
-    config, db, store, bus, engine, artifacts, kb, providers, http, sources, repos, gh,
+    config, db, store, bus, engine, usage, artifacts, kb, providers, http, sources, repos, gh,
     url: `http://127.0.0.1:${http.port}/`,
     async close() {
+      usage.stop();
+      codexLimits?.stop();
       await engine.shutdown();
       await http.close();
       db.close();
