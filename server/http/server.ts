@@ -113,7 +113,9 @@ export function startServer(opts: ServerOptions): Promise<{ server: http.Server;
       }
       return serveStatic(req, res, url.pathname);
     } catch (e) {
-      const status = e instanceof HttpError ? e.status : (e as { status?: number }).status ?? 500;
+      // Provider errors carry a string `code` (e.g. 'auth', 'usage_limit'): report them as client-visible 409s.
+      const code = (e as { code?: unknown }).code;
+      const status = e instanceof HttpError ? e.status : (e as { status?: number }).status ?? (typeof code === 'string' && !/^E[A-Z]/.test(code) ? 409 : 500);
       const message = status >= 500 ? 'Internal error' : (e as Error).message;
       if (status >= 500) console.error('[http]', e);
       if (!res.headersSent) sendJson(res, status, { error: message, detail: status >= 500 ? (e as Error).message : undefined });
