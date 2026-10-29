@@ -71,3 +71,14 @@ test('refresh is deduplicated, emits usage.updated, and stale snapshots refresh 
   await new Promise(r => setTimeout(r, 40));
   assert.equal(calls, 2, 'a stale snapshot is refreshed');
 });
+
+test('GET /usage returns measured consumption through the app', async () => {
+  const { boot } = await import('./app-helpers.ts');
+  const t = await boot(() => ({ text: 'ok' }));
+  try {
+    await t.say('@GPT hello');
+    const body = (await t.api('/usage')).body;
+    assert.ok(body.consumption.byProvider.some((r: any) => r.provider === 'chatgpt' && r.input > 0));
+    assert.deepEqual(Object.keys(body.limits), []);
+  } finally { await t.close(); }
+});
