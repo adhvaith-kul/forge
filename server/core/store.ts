@@ -7,7 +7,11 @@ export type DiscussionStatus = 'active' | 'wrapping' | 'ended';
 export type MessageStatus = 'complete' | 'stopped' | 'failed' | 'unknown';
 export type RunStatus = 'queued' | 'awaiting_approval' | 'running' | 'done' | 'failed' | 'cancelled' | 'unknown';
 
-export interface Project { id: string; name: string; description: string; instructions: string; createdAt: string; archivedAt: string | null }
+export interface Project {
+  id: string; name: string; description: string; instructions: string; createdAt: string; archivedAt: string | null;
+  /** Orchestrator work mode (docs/ORCHESTRATOR.md §6): off = no implementation agent may start for this project. */
+  workMode: boolean;
+}
 export interface Group {
   id: string; projectId: string; name: string; instructions: string;
   defaultRoute: string; defaultMode: Mode; autoLimit: number; settleCeiling: number; approveEach: boolean;
@@ -80,6 +84,7 @@ function merge<T extends object>(cur: T, patch: Partial<T>): T {
 
 const mapProject = (r: Row): Project => ({
   id: r.id, name: r.name, description: r.description, instructions: r.instructions, createdAt: r.created_at, archivedAt: r.archived_at,
+  workMode: !!r.work_mode,
 });
 const mapGroup = (r: Row): Group => ({
   id: r.id, projectId: r.project_id, name: r.name, instructions: r.instructions, defaultRoute: r.default_route,
@@ -146,6 +151,10 @@ export class Store {
   }
   setProjectArchived(id: string, archived: boolean) {
     this.db.prepare('UPDATE projects SET archived_at=? WHERE id=?').run(archived ? nowIso() : null, id);
+    return this.project(id)!;
+  }
+  setWorkMode(id: string, on: boolean) {
+    this.db.prepare('UPDATE projects SET work_mode=? WHERE id=?').run(on ? 1 : 0, id);
     return this.project(id)!;
   }
   /** Project that owns a discussion (used to tag live events). */

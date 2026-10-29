@@ -337,4 +337,94 @@ CREATE INDEX roadmap_events_project ON roadmap_events(project_id, seq);
 CREATE INDEX roadmap_events_run ON roadmap_events(run_id);
 CREATE TABLE roadmap_seen (project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE, last_seq INTEGER NOT NULL);
 `,
+  /* 6 — orchestrator foundations (docs/ORCHESTRATOR.md §8 O1) */ `
+ALTER TABLE projects ADD COLUMN work_mode INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE agent_nodes (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  root_id TEXT NOT NULL,                    -- the app-owned process this node belongs to (= id for roots)
+  parent_id TEXT,
+  external_key TEXT NOT NULL,               -- e.g. task_id / thread id, unique per root
+  kind TEXT NOT NULL,                       -- cto | worker | reviewer | subagent
+  harness TEXT NOT NULL,                    -- claude_code | codex
+  location TEXT NOT NULL DEFAULT 'local',   -- local | cloud
+  role TEXT,
+  name TEXT NOT NULL,
+  session_id TEXT,
+  spawn_depth INTEGER NOT NULL DEFAULT 0,
+  model_requested TEXT,
+  model_observed TEXT,
+  effort_requested TEXT,
+  effort_observed TEXT,
+  task_label TEXT NOT NULL DEFAULT '',
+  model_summary TEXT,                       -- model-written summary, always labelled as such
+  last_tool_name TEXT,
+  state TEXT NOT NULL,                      -- queued|starting|running|waiting_input|idle|completed|failed|stopped|interrupted
+  waiting_for TEXT,
+  started_at TEXT,
+  ended_at TEXT,
+  duration_ms INTEGER,
+  tokens_input INTEGER NOT NULL DEFAULT 0,
+  tokens_output INTEGER NOT NULL DEFAULT 0,
+  tokens_cache_read INTEGER NOT NULL DEFAULT 0,
+  tokens_cache_write INTEGER NOT NULL DEFAULT 0,
+  tokens_total INTEGER NOT NULL DEFAULT 0,
+  tool_uses INTEGER NOT NULL DEFAULT 0,
+  ticket_id TEXT,
+  worktree_path TEXT,
+  branch TEXT,
+  cwd TEXT,
+  error TEXT,
+  cli_version TEXT,
+  state_event_seq INTEGER,                  -- agent_events.seq that last set the state
+  meta TEXT NOT NULL DEFAULT '{}',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE (root_id, external_key)
+);
+CREATE INDEX agent_nodes_project ON agent_nodes(project_id, root_id);
+CREATE TABLE agent_events (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT,
+  root_id TEXT NOT NULL,
+  project_id TEXT NOT NULL,
+  type TEXT NOT NULL,
+  subtype TEXT,
+  payload TEXT NOT NULL,
+  received_at TEXT NOT NULL
+);
+CREATE INDEX agent_events_root ON agent_events(root_id, seq);
+CREATE TABLE tickets (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  roadmap_item_id TEXT NOT NULL,
+  title TEXT NOT NULL,
+  state TEXT NOT NULL,                      -- JSON TicketState (attempt procedure)
+  escalation TEXT,                          -- JSON package when escalated to the owner
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE ticket_attempts (
+  id TEXT PRIMARY KEY,
+  ticket_id TEXT NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
+  number INTEGER NOT NULL,
+  worker_node_id TEXT,
+  worktree_path TEXT,
+  branch TEXT,
+  base_sha TEXT,
+  outcome TEXT,                             -- null while active | approved | failed
+  failure_reason TEXT,
+  findings TEXT NOT NULL DEFAULT '[]',      -- unresolved reviewer findings / check failures per output
+  created_at TEXT NOT NULL,
+  ended_at TEXT,
+  UNIQUE (ticket_id, number)
+);
+CREATE TABLE ticket_log (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT,
+  ticket_id TEXT NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
+  event TEXT NOT NULL,
+  before TEXT NOT NULL,
+  after TEXT NOT NULL,
+  at TEXT NOT NULL
+);
+`,
 ];

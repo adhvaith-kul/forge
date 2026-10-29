@@ -1,0 +1,81 @@
+// Org-chart nodes (docs/ORCHESTRATOR.md §4). Every value is either set by the app (requested, spawn info)
+// or copied from a provider event field (observed). Nothing is estimated.
+
+export type NodeKind = 'cto' | 'worker' | 'reviewer' | 'subagent';
+export type Harness = 'claude_code' | 'codex';
+export type NodeState = 'queued' | 'starting' | 'running' | 'waiting_input' | 'idle' | 'completed' | 'failed' | 'stopped' | 'interrupted';
+export const TERMINAL_STATES: NodeState[] = ['completed', 'failed', 'stopped', 'interrupted'];
+
+export interface Tokens { input: number; output: number; cacheRead: number; cacheWrite: number; total: number }
+
+export interface AgentNode {
+  id: string;
+  projectId: string;
+  rootId: string;
+  parentId: string | null;
+  /** 'root' for the app-owned process; the provider's task/agent/thread id for everything below it. */
+  externalKey: string;
+  kind: NodeKind;
+  harness: Harness;
+  location: 'local' | 'cloud';
+  role: string | null;
+  name: string;
+  sessionId: string | null;
+  spawnDepth: number;
+  modelRequested: string | null;
+  modelObserved: string | null;
+  effortRequested: string | null;
+  effortObserved: string | null;
+  taskLabel: string;
+  /** Written by the model itself (e.g. a task notification summary); always shown labelled as such. */
+  modelSummary: string | null;
+  lastToolName: string | null;
+  state: NodeState;
+  waitingFor: string | null;
+  startedAt: string | null;
+  endedAt: string | null;
+  durationMs: number | null;
+  tokens: Tokens;
+  toolUses: number;
+  ticketId: string | null;
+  worktreePath: string | null;
+  branch: string | null;
+  cwd: string | null;
+  error: string | null;
+  cliVersion: string | null;
+  stateEventSeq: number | null;
+  meta: Record<string, unknown>;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** What the app knows when it starts a root process. Stored as the root's first event so nodes can be rebuilt. */
+export interface RootSpec {
+  id: string;
+  projectId: string;
+  kind: Exclude<NodeKind, 'subagent'>;
+  harness: Harness;
+  name: string;
+  role?: string | null;
+  modelRequested?: string | null;
+  effortRequested?: string | null;
+  taskLabel: string;
+  ticketId?: string | null;
+  worktreePath?: string | null;
+  branch?: string | null;
+  cwd: string;
+  sessionId?: string | null;
+}
+
+/** One stored event: raw provider messages verbatim, plus the app's own lifecycle events (type 'al'). */
+export interface StoredEvent {
+  seq: number;
+  rootId: string;
+  projectId: string;
+  type: string;
+  subtype: string | null;
+  payload: Record<string, unknown>;
+  receivedAt: string;
+}
+
+export const zeroTokens = (): Tokens => ({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 });

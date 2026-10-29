@@ -30,6 +30,9 @@ export class UsageService {
   private readonly sources: UsageSources;
   constructor(db: Db, bus: EventBus, sources: UsageSources) { this.db = db; this.bus = bus; this.sources = sources; }
 
+  /** Latest snapshot for one provider (as reported; undefined if never read). */
+  snapshot(key: Key): LimitsSnapshot | OpenRouterUsage | undefined { return this.snapshots[key]; }
+
   /** Push a snapshot that arrived on its own (e.g. a Codex rate-limit notification). */
   accept(key: Key, snap: LimitsSnapshot | OpenRouterUsage) {
     this.snapshots[key] = snap;

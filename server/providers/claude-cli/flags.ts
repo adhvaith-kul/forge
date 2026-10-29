@@ -130,7 +130,7 @@ export function runCli(bin: string, args: string[], env: NodeJS.ProcessEnv, time
   });
 }
 
-function helpHas(help: string, flag: string): boolean {
+export function helpHas(help: string, flag: string): boolean {
   const esc = flag.replace(/[-]/g, '\\-');
   return new RegExp(`(^|[\\s,])${esc}(?=[\\s,=<\\[]|$)`, 'm').test(help);
 }

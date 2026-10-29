@@ -1,0 +1,107 @@
+// Tickets: one per Ready roadmap leaf. State changes only through the pure attempt procedure (attempts.ts);
+// each change is logged with before/after, and roadmap effects are applied as the orchestrator actor, so
+// the roadmap's own permission rules (ready → in_progress → in_review → done, done needs evidence) still hold.
+import { json, newId, nowIso, tx, type Db } from '../db/index.ts';
+import { RoadmapError, type Roadmap } from '../core/roadmap.ts';
+import { initialTicketState, transition, type Effect, type TicketEvent, type TicketState } from './attempts.ts';
+
+export interface Ticket {
+  id: string; projectId: string; roadmapItemId: string; title: string; state: TicketState;
+  escalation: EscalationPackage | null; createdAt: string; updatedAt: string;
+}
+export interface Attempt {
+  id: string; ticketId: string; number: number; workerNodeId: string | null; worktreePath: string | null; branch: string | null;
+  baseSha: string | null; outcome: 'approved' | 'failed' | null; failureReason: string | null; findings: string[];
+  createdAt: string; endedAt: string | null;
+}
+export interface EscalationPackage { reason: string; at: string; attempts: { number: number; outcome: string | null; failureReason: string | null; findings: string[]; branch: string | null }[] }
+export interface LogEntry { seq: number; event: TicketEvent; before: TicketState; after: TicketState; at: string }
+
+type Row = Record<string, any>;
+const mapTicket = (r: Row): Ticket => ({ id: r.id, projectId: r.project_id, roadmapItemId: r.roadmap_item_id, title: r.title,
+  state: json(r.state, initialTicketState()), escalation: json(r.escalation, null), createdAt: r.created_at, updatedAt: r.updated_at });
+const mapAttempt = (r: Row): Attempt => ({ id: r.id, ticketId: r.ticket_id, number: r.number, workerNodeId: r.worker_node_id,
+  worktreePath: r.worktree_path, branch: r.branch, baseSha: r.base_sha, outcome: r.outcome, failureReason: r.failure_reason,
+  findings: json(r.findings, []), createdAt: r.created_at, endedAt: r.ended_at });
+
+export class TicketError extends Error {
+  readonly status: number;
+  constructor(message: string, status = 400) { super(message); this.status = status; }
+}
+
+export class Tickets {
+  readonly db: Db;
+  readonly roadmap: Roadmap;
+  onChange: (t: Ticket) => void = () => {};
+  constructor(db: Db, roadmap: Roadmap) { this.db = db; this.roadmap = roadmap; }
+
+  get(id: string): Ticket | undefined { const r = this.db.prepare('SELECT * FROM tickets WHERE id=?').get(id); return r ? mapTicket(r) : undefined; }
+  list(projectId: string): Ticket[] { return this.db.prepare('SELECT * FROM tickets WHERE project_id=? ORDER BY created_at').all(projectId).map(mapTicket); }
+  attempts(ticketId: string): Attempt[] { return this.db.prepare('SELECT * FROM ticket_attempts WHERE ticket_id=? ORDER BY number').all(ticketId).map(mapAttempt); }
+  log(ticketId: string): LogEntry[] {
+    return this.db.prepare('SELECT * FROM ticket_log WHERE ticket_id=? ORDER BY seq').all(ticketId)
+      .map((r: Row) => ({ seq: r.seq, event: json(r.event, {} as TicketEvent), before: json(r.before, initialTicketState()), after: json(r.after, initialTicketState()), at: r.at }));
+  }
+
+  /** A ticket is cut from a Ready leaf item that has no open ticket. */
+  create(projectId: string, roadmapItemId: string, title?: string): Ticket {
+    return tx(this.db, () => {
+      const item = this.roadmap.item(roadmapItemId);
+      if (!item || item.deletedAt || item.projectId !== projectId) throw new TicketError('Roadmap item not found.', 404);
+      if (item.status !== 'ready') throw new TicketError(`Only Ready items become tickets ("${item.title}" is ${item.status.replace('_', ' ')}).`, 409);
+      const kids = this.db.prepare('SELECT 1 FROM roadmap_items WHERE parent_id=? AND deleted_at IS NULL LIMIT 1').get(roadmapItemId);
+      if (kids) throw new TicketError('Tickets are cut from leaf items; this item has sub-items.', 409);
+      const open = this.list(projectId).find(t => t.roadmapItemId === roadmapItemId && !['merged', 'cancelled'].includes(t.state.phase));
+      if (open) throw new TicketError('This item already has an open ticket.', 409);
+      const id = newId('t_'); const now = nowIso();
+      this.db.prepare('INSERT INTO tickets (id, project_id, roadmap_item_id, title, state, created_at, updated_at) VALUES (?,?,?,?,?,?,?)')
+        .run(id, projectId, roadmapItemId, title?.trim() || item.title, JSON.stringify(initialTicketState()), now, now);
+      return this.get(id)!;
+    });
+  }
+
+  /**
+   * Applies one procedure event. Roadmap and attempt bookkeeping happen here, in the same transaction;
+   * the remaining effects (worktrees, workers, checks, reviews, CTO, owner) are returned for the controller.
+   */
+  apply(ticketId: string, event: TicketEvent, runId: string): { ticket: Ticket; effects: Effect[] } {
+    const out = tx(this.db, () => {
+      const t = this.get(ticketId);
+      if (!t) throw new TicketError('Ticket not found.', 404);
+      let r: ReturnType<typeof transition>;
+      try { r = transition(t.state, event); } catch (e) { throw new TicketError((e as Error).message, 409); }
+      const now = nowIso();
+      let escalation: EscalationPackage | null = t.escalation;
+      for (const fx of r.effects) {
+        if (fx.type === 'roadmap') {
+          try { this.roadmap.setStatus(t.roadmapItemId, { kind: 'orchestrator', runId }, fx.status, `Ticket ${t.id}`, fx.evidence ?? {}); }
+          catch (e) { if (e instanceof RoadmapError) throw new TicketError(`Roadmap refused: ${e.message}`, 409); throw e; }
+        } else if (fx.type === 'create_worktree') {
+          this.db.prepare('INSERT OR IGNORE INTO ticket_attempts (id, ticket_id, number, created_at) VALUES (?,?,?,?)').run(newId('ta_'), t.id, fx.attempt, now);
+        } else if (fx.type === 'attempt_failed') {
+          this.db.prepare("UPDATE ticket_attempts SET outcome='failed', failure_reason=?, findings=?, ended_at=? WHERE ticket_id=? AND number=?")
+            .run(fx.reason, JSON.stringify(fx.findings), now, t.id, fx.attempt);
+        } else if (fx.type === 'escalate_to_owner') {
+          escalation = { reason: fx.reason, at: now, attempts: this.attempts(t.id).map(a => ({ number: a.number, outcome: a.outcome, failureReason: a.failureReason, findings: a.findings, branch: a.branch })) };
+        }
+      }
+      if (event.type === 'review_approved') {
+        this.db.prepare("UPDATE ticket_attempts SET outcome='approved', ended_at=? WHERE ticket_id=? AND number=?").run(now, t.id, t.state.attempt);
+      }
+      this.db.prepare('UPDATE tickets SET state=?, escalation=?, updated_at=? WHERE id=?').run(JSON.stringify(r.state), escalation ? JSON.stringify(escalation) : null, now, t.id);
+      this.db.prepare('INSERT INTO ticket_log (ticket_id, event, before, after, at) VALUES (?,?,?,?,?)')
+        .run(t.id, JSON.stringify(event), JSON.stringify(t.state), JSON.stringify(r.state), now);
+      return { ticket: this.get(t.id)!, effects: r.effects.filter(fx => fx.type !== 'roadmap') };
+    });
+    this.onChange(out.ticket);
+    return out;
+  }
+
+  /** Records what the controller created for an attempt (worktree, branch, base commit, worker node). */
+  recordAttempt(ticketId: string, number: number, patch: { workerNodeId?: string; worktreePath?: string; branch?: string; baseSha?: string }) {
+    const a = this.attempts(ticketId).find(x => x.number === number);
+    if (!a) throw new TicketError(`Attempt ${number} does not exist.`, 404);
+    this.db.prepare('UPDATE ticket_attempts SET worker_node_id=?, worktree_path=?, branch=?, base_sha=? WHERE id=?').run(
+      patch.workerNodeId ?? a.workerNodeId, patch.worktreePath ?? a.worktreePath, patch.branch ?? a.branch, patch.baseSha ?? a.baseSha, a.id);
+  }
+}

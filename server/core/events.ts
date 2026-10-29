@@ -1,5 +1,6 @@
 // In-process event bus with monotonically increasing ids and a replay buffer for SSE reconnects.
 import type { Discussion, Message, Run } from './store.ts';
+import type { AgentNode } from '../orchestrator/types.ts';
 
 export type AppEvent =
   | { type: 'message.created'; discussionId: string; message: Message }
@@ -12,7 +13,10 @@ export type AppEvent =
   | { type: 'kb.updated'; discussionId?: undefined; projectId: string }
   | { type: 'sources.updated'; discussionId?: undefined; projectId: string }
   | { type: 'usage.updated'; discussionId?: undefined; provider: string }
-  | { type: 'roadmap.updated'; discussionId?: undefined; projectId: string };
+  | { type: 'roadmap.updated'; discussionId?: undefined; projectId: string }
+  | { type: 'agent.updated'; discussionId?: undefined; projectId: string; nodes: AgentNode[] }
+  | { type: 'ticket.updated'; discussionId?: undefined; projectId: string; ticketId: string }
+  | { type: 'work_mode.updated'; discussionId?: undefined; projectId: string; on: boolean };
 
 /** Every event carries the project it belongs to (when it belongs to one), so clients can scope updates. */
 export type ScopedEvent = AppEvent & { projectId?: string };
