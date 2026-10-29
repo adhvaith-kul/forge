@@ -12,7 +12,9 @@ export type AppEvent =
   | { type: 'kb.updated'; discussionId?: undefined; projectId: string }
   | { type: 'sources.updated'; discussionId?: undefined; projectId: string };
 
-export interface StampedEvent { id: number; event: AppEvent }
+/** Every event carries the project it belongs to (when it belongs to one), so clients can scope updates. */
+export type ScopedEvent = AppEvent & { projectId?: string };
+export interface StampedEvent { id: number; event: ScopedEvent }
 type Listener = (e: StampedEvent) => void;
 
 export class EventBus {
@@ -22,8 +24,17 @@ export class EventBus {
   private readonly capacity: number;
   constructor(capacity = 5000) { this.capacity = capacity; }
 
+  private projectOf?: (discussionId: string) => string | undefined;
+  /** Resolves a discussion's project so events can be tagged with projectId. */
+  setProjectResolver(fn: (discussionId: string) => string | undefined) { this.projectOf = fn; }
+
   emit(event: AppEvent) {
-    const stamped = { id: this.nextId++, event };
+    let scoped: ScopedEvent = event;
+    if (!('projectId' in event && event.projectId) && event.discussionId && this.projectOf) {
+      const projectId = this.projectOf(event.discussionId);
+      if (projectId) scoped = { ...event, projectId };
+    }
+    const stamped = { id: this.nextId++, event: scoped };
     this.buffer.push(stamped);
     if (this.buffer.length > this.capacity) this.buffer.splice(0, this.buffer.length - this.capacity);
     for (const l of this.listeners) { try { l(stamped); } catch { /* listener errors never break the engine */ } }

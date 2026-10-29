@@ -129,7 +129,28 @@ export class Store {
     return this.project(id)!;
   }
   project(id: string) { const r = this.db.prepare('SELECT * FROM projects WHERE id=?').get(id); return r ? mapProject(r) : undefined; }
-  projects() { return this.db.prepare('SELECT * FROM projects WHERE archived_at IS NULL ORDER BY created_at').all().map(mapProject); }
+  projects(includeArchived = false) {
+    return this.db.prepare(`SELECT * FROM projects ${includeArchived ? '' : 'WHERE archived_at IS NULL'} ORDER BY created_at`).all().map(mapProject);
+  }
+  /** Projects with their latest activity and how many runs are queued, awaiting approval or running. */
+  projectSummaries(includeArchived = false) {
+    const rows = this.db.prepare(`SELECT p.*,
+        COALESCE((SELECT MAX(g.last_activity_at) FROM groups g WHERE g.project_id = p.id), p.created_at) AS last_activity,
+        (SELECT COUNT(*) FROM runs r JOIN discussions d ON d.id = r.discussion_id JOIN groups g ON g.id = d.group_id
+          WHERE g.project_id = p.id AND r.status IN ('queued','awaiting_approval','running')) AS active_runs
+      FROM projects p ${includeArchived ? '' : 'WHERE p.archived_at IS NULL'}
+      ORDER BY last_activity DESC`).all();
+    return rows.map(r => ({ ...mapProject(r), lastActivityAt: r.last_activity as string, activeRuns: r.active_runs as number }));
+  }
+  setProjectArchived(id: string, archived: boolean) {
+    this.db.prepare('UPDATE projects SET archived_at=? WHERE id=?').run(archived ? nowIso() : null, id);
+    return this.project(id)!;
+  }
+  /** Project that owns a discussion (used to tag live events). */
+  projectOfDiscussion(discussionId: string): string | undefined {
+    const r = this.db.prepare('SELECT g.project_id AS p FROM discussions d JOIN groups g ON g.id = d.group_id WHERE d.id=?').get(discussionId) as Row | undefined;
+    return r?.p as string | undefined;
+  }
   updateProject(id: string, patch: Partial<Pick<Project, 'name' | 'description' | 'instructions'>>) {
     const cur = this.project(id); if (!cur) throw new Error('project not found');
     const n = merge(cur, patch);

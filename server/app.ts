@@ -46,6 +46,12 @@ export async function createApp(opts: AppOptions = {}) {
   const db = openDb(config.dataDir);
   const store = new Store(db);
   const bus = new EventBus();
+  const projectCache = new Map<string, string>();
+  bus.setProjectResolver(discussionId => {
+    let p = projectCache.get(discussionId);
+    if (!p) { p = store.projectOfDiscussion(discussionId); if (p) projectCache.set(discussionId, p); }
+    return p;
+  });
   const artifacts = new Artifacts(db);
   const kb = new Knowledge(db);
   const mcp = createMcpRegistry();

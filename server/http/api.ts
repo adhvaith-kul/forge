@@ -73,7 +73,7 @@ export function buildApi(deps: ApiDeps): Router {
   });
 
   // ---------- projects ----------
-  r.get('/projects', () => ({ projects: store.projects() }));
+  r.get('/projects', ({ query }) => ({ projects: store.projectSummaries(query.get('include') === 'archived') }));
   r.post('/projects', ({ body }) => store.createProject({
     name: str(body.name, 'name', { max: 200 })!, description: str(body.description, 'description', { optional: true }),
     instructions: str(body.instructions, 'instructions', { optional: true }),
@@ -82,10 +82,18 @@ export function buildApi(deps: ApiDeps): Router {
     const project = must(store.project(params.id), 'project');
     return { project, groups: store.groups(project.id) };
   });
-  r.patch('/projects/:id', ({ params, body }) => store.updateProject(must(store.project(params.id), 'project').id, {
-    name: str(body.name, 'name', { optional: true, max: 200 }), description: str(body.description, 'description', { optional: true, allowEmpty: true }),
-    instructions: str(body.instructions, 'instructions', { optional: true, allowEmpty: true }),
-  }));
+  r.patch('/projects/:id', ({ params, body }) => {
+    const id = must(store.project(params.id), 'project').id;
+    if (body.archived !== undefined && typeof body.archived !== 'boolean') throw new HttpError(400, 'archived must be a boolean');
+    return store.tx(() => {
+      store.updateProject(id, {
+        name: str(body.name, 'name', { optional: true, max: 200 }), description: str(body.description, 'description', { optional: true, allowEmpty: true }),
+        instructions: str(body.instructions, 'instructions', { optional: true, allowEmpty: true }),
+      });
+      if (typeof body.archived === 'boolean') store.setProjectArchived(id, body.archived);
+      return store.project(id);
+    });
+  });
   r.get('/projects/:id/search', ({ params, query }) => ({
     results: store.searchMessages(must(store.project(params.id), 'project').id, str(query.get('q'), 'q', { max: 500 })!, 30),
   }));
