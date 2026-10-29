@@ -14,6 +14,8 @@ export interface ApiDeps {
   engine: Engine;
   providers: ProviderAdapter[];
   signIn?: Partial<Record<ProviderId, SignInCapable>>;
+  /** Called after a discussion ends (e.g. to turn its synthesis into knowledge proposals). */
+  onDiscussionEnded?: (discussionId: string) => unknown;
   /** Extra routes registered by later milestones (artifacts, knowledge, sources...). */
   extend?: (r: Router) => void;
 }
@@ -180,7 +182,11 @@ export function buildApi(deps: ApiDeps): Router {
     engine.wrapUp(params.id, str(body?.synthesizerId, 'synthesizerId', { optional: true, max: 100 }));
     return { ok: true };
   });
-  r.post('/discussions/:id/end', async ({ params }) => { await engine.endDiscussion(params.id); return store.discussion(params.id); });
+  r.post('/discussions/:id/end', async ({ params }) => {
+    await engine.endDiscussion(params.id);
+    const proposals = deps.onDiscussionEnded?.(params.id);
+    return { discussion: store.discussion(params.id), knowledgeProposals: proposals ?? 0 };
+  });
 
   // ---------- messages & runs ----------
   r.post('/messages/:id/retry', ({ params }) => engine.retry(params.id));

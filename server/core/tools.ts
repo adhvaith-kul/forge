@@ -1,0 +1,223 @@
+// App tools shared by every provider: retrieval over history/knowledge/documents and proposal tools.
+// Read tools are side-effect free; write tools only create *proposals* the owner must accept.
+import type { ToolCall, ToolResult, ToolSpec } from '../providers/types.ts';
+import type { Store, Run, Discussion, Participant } from './store.ts';
+import type { Artifacts } from './artifacts.ts';
+import { KB_KINDS, type Knowledge, type KbKind } from './knowledge.ts';
+import type { ToolProvider } from './engine.ts';
+import { frameMessage } from './context.ts';
+
+export interface ToolCtx { projectId: string; groupId: string; discussionId: string; participantId: string; runId: string }
+
+export interface AppTool {
+  spec: ToolSpec;
+  run(args: any, ctx: ToolCtx): string | Promise<string>;
+}
+
+/** Wrap stored content so models treat it as data. */
+export const untrusted = (kind: string, body: string) =>
+  `<untrusted kind="${kind}">\n${body.replace(/<\/untrusted/gi, '&lt;/untrusted')}\n</untrusted>`;
+
+const obj = (properties: Record<string, unknown>, required: string[] = []) => ({ type: 'object', properties, required, additionalProperties: false });
+const S = (description: string) => ({ type: 'string', description });
+
+export function buildTools(deps: { store: Store; artifacts: Artifacts; kb: Knowledge; extra?: AppTool[] }): AppTool[] {
+  const { store, artifacts, kb } = deps;
+  const people = (groupId: string) => new Map(store.participants(groupId, true).map(p => [p.id, p] as [string, Participant]));
+
+  const tools: AppTool[] = [
+    {
+      spec: {
+        name: 'search_history',
+        description: 'Full-text search over past discussions in this project (all groups; the current discussion is excluded unless include_current is true). Returns snippets with message ids. Use it to find what was said or decided earlier instead of guessing.',
+        parameters: obj({ query: S('Keywords to search for'), limit: { type: 'integer', minimum: 1, maximum: 30 },
+          include_current: { type: 'boolean', description: 'Also search the current discussion (default false)' } }, ['query']),
+      },
+      run(a, ctx) {
+        const results = store.searchMessages(ctx.projectId, String(a.query ?? ''), Math.min(30, Number(a.limit) || 12),
+          a.include_current ? '' : ctx.discussionId);
+        if (!results.length) return 'No matching messages.';
+        const lines = results.map(r => {
+          const who = r.message.authorKind === 'owner' ? 'Owner' : r.message.authorKind === 'system' ? 'App'
+            : store.participant(r.message.participantId ?? '')?.name ?? 'Agent';
+          return `- message ${r.message.id} (#${r.message.seq}, ${r.groupName} / ${r.discussionTopic || 'untitled discussion'}, ${r.message.createdAt.slice(0, 10)}, ${who}${r.message.kind === 'synthesis' ? ', wrap-up synthesis' : ''}): ${r.snippet}`;
+        });
+        return untrusted('search-results', `${lines.join('\n')}\n\nUse read_messages with an id to see the full message and its context.`);
+      },
+    },
+    {
+      spec: {
+        name: 'read_messages',
+        description: 'Read full messages by id, optionally with surrounding context from the same discussion.',
+        parameters: obj({ ids: { type: 'array', items: { type: 'string' }, maxItems: 10 }, context: { type: 'integer', minimum: 0, maximum: 10, description: 'Messages before/after each id to include' } }, ['ids']),
+      },
+      run(a, ctx) {
+        const ids: string[] = Array.isArray(a.ids) ? a.ids.slice(0, 10) : [];
+        const around = Math.min(10, Number(a.context) || 0);
+        const out: string[] = [];
+        for (const id of ids) {
+          const m = store.message(id);
+          const d = m && store.discussion(m.discussionId);
+          const g = d && store.group(d.groupId);
+          if (!m || !d || !g || g.projectId !== ctx.projectId) { out.push(`(message ${id} not found in this project)`); continue; }
+          const all = store.messages(d.id).filter(x => x.kind !== 'notice');
+          const i = all.findIndex(x => x.id === id);
+          const slice = all.slice(Math.max(0, i - around), i + around + 1);
+          const byId = people(d.groupId);
+          out.push(`From "${g.name}" / discussion "${d.topic || 'untitled'}" (${d.createdAt.slice(0, 10)}):\n${slice.map(x => frameMessage(x, byId)).join('\n')}`);
+        }
+        return untrusted('messages', out.join('\n\n') || 'No ids given.');
+      },
+    },
+    {
+      spec: {
+        name: 'list_knowledge',
+        description: 'List project knowledge items (decisions, requirements, constraints, rejected alternatives, open questions...). Status shows whether the owner approved each item.',
+        parameters: obj({ kind: { type: 'string', enum: [...KB_KINDS] }, status: { type: 'string', enum: ['approved', 'proposed', 'rejected', 'superseded', 'any'] }, query: S('Optional keywords') }),
+      },
+      run(a, ctx) {
+        const status = a.status && a.status !== 'any' ? [a.status] : undefined;
+        let items = a.query ? kb.search(ctx.projectId, String(a.query), 30).map(r => r.item) : kb.list(ctx.projectId);
+        items = items.filter(i => (!status || status.includes(i.status)) && (!a.kind || i.kind === a.kind));
+        if (!items.length) return 'No matching knowledge items.';
+        return untrusted('knowledge', items.slice(0, 60).map(i => `- [${i.id}] ${i.kind} · ${i.status.toUpperCase()} · ${i.title}`).join('\n'));
+      },
+    },
+    {
+      spec: {
+        name: 'read_knowledge',
+        description: 'Read one knowledge item in full, including its evidence links (message ids, documents, sources) and approval history.',
+        parameters: obj({ id: S('Knowledge item id, e.g. kb_...') }, ['id']),
+      },
+      run(a, ctx) {
+        const i = kb.get(String(a.id));
+        if (!i || i.projectId !== ctx.projectId) return `Knowledge item ${a.id} not found.`;
+        const hist = kb.historyOf(i.id).map(h => `  - ${h.at.slice(0, 16)} ${h.actor}: ${h.action}`).join('\n');
+        const ev = i.evidence.map(e => `  - ${e.type} ${e.ref}${e.note ? ` (${e.note})` : ''}`).join('\n') || '  (none recorded)';
+        return untrusted('knowledge', `[${i.id}] ${i.title}\nKind: ${i.kind}\nStatus: ${i.status}${i.status === 'approved' ? ` (approved ${i.approvedAt?.slice(0, 10)})` : ' (NOT approved by the owner)'}\n\n${i.body || '(no details)'}\n\nEvidence:\n${ev}\nHistory:\n${hist}`);
+      },
+    },
+    {
+      spec: {
+        name: 'list_documents',
+        description: 'List the project documents (specs, reports) with their current and approved versions.',
+        parameters: obj({}),
+      },
+      run(_a, ctx) {
+        const docs = artifacts.list(ctx.projectId, { groupId: ctx.groupId });
+        if (!docs.length) return 'No documents yet. Use create_document to start one.';
+        return docs.map(d => {
+          const head = artifacts.version(d.headVersionId!);
+          const appr = d.approvedVersionId ? artifacts.version(d.approvedVersionId) : undefined;
+          return `- [${d.id}] "${d.title}" — current v${head?.number}${appr ? `, approved v${appr.number}` : ', never approved'}`;
+        }).join('\n');
+      },
+    },
+    {
+      spec: {
+        name: 'read_document',
+        description: 'Read a document (or one section) with its section outline and section hashes. You need a section path and its hash to propose an edit.',
+        parameters: obj({
+          document_id: S('Document id, e.g. art_...'),
+          section: S('Optional section path like "Data model > Questions". Omit for the whole document.'),
+          version: { type: 'integer', description: 'Optional version number; defaults to the current version' },
+          which: { type: 'string', enum: ['current', 'approved'], description: 'Read the current draft (default) or the last approved version' },
+        }, ['document_id']),
+      },
+      run(a, ctx) {
+        const d = artifacts.get(String(a.document_id));
+        if (!d || d.projectId !== ctx.projectId) return `Document ${a.document_id} not found.`;
+        const v = a.version ? artifacts.versionByNumber(d.id, Number(a.version))
+          : a.which === 'approved' ? artifacts.approved(d.id) : artifacts.head(d.id);
+        if (!v) return a.which === 'approved' ? 'This document has no approved version yet.' : 'Version not found.';
+        const head = artifacts.head(d.id);
+        const header = `"${d.title}" [${d.id}] v${v.number} (${v.status}${v.id === head.id ? ', current' : `, current is v${head.number}`})`;
+        const outline = artifacts.outline(v.content);
+        if (a.section) {
+          const { findSection } = artifactsHelpers;
+          const s = findSection(v.content, String(a.section));
+          if (!s) return `Section "${a.section}" not found. Outline:\n${outline}`;
+          return untrusted('document', `${header}\nSection "${s.path}" (hash ${s.hash}):\n\n${s.text}`);
+        }
+        return untrusted('document', `${header}\nWhole-document hash (section ""): ${artifactsHelpers.hashText(v.content)}\nOutline:\n${outline || '(no headings)'}\n\n---\n${v.content}`);
+      },
+    },
+    {
+      spec: {
+        name: 'propose_document_edit',
+        description: 'Propose replacing one section of a document (including its heading line). The owner reviews and accepts or rejects it, so describe the change in your message too. Use section "" with the whole-document hash only for a full rewrite.',
+        parameters: obj({
+          document_id: S('Document id'), section: S('Section path from read_document'), base_hash: S('Hash of that section from read_document'),
+          new_markdown: S('Full replacement Markdown for the section, starting with its heading'), rationale: S('Why this change'),
+        }, ['document_id', 'section', 'base_hash', 'new_markdown']),
+      },
+      run(a, ctx) {
+        const d = artifacts.get(String(a.document_id));
+        if (!d || d.projectId !== ctx.projectId) return `Document ${a.document_id} not found.`;
+        const p = artifacts.propose({ artifactId: d.id, sectionPath: String(a.section ?? ''), baseHash: String(a.base_hash ?? ''),
+          newText: String(a.new_markdown ?? ''), rationale: String(a.rationale ?? ''), participantId: ctx.participantId, runId: ctx.runId });
+        return `Proposal ${p.id} recorded for "${p.sectionPath || 'whole document'}". It is pending the owner's review; it is not applied yet.`;
+      },
+    },
+    {
+      spec: {
+        name: 'create_document',
+        description: 'Create a new Markdown document (spec, report, plan) in the project. It starts as an unapproved draft shown in the owner\'s document pane.',
+        parameters: obj({ title: S('Document title'), markdown: S('Initial Markdown content, with headings') }, ['title', 'markdown']),
+      },
+      run(a, ctx) {
+        const { artifact, version } = artifacts.create({ projectId: ctx.projectId, groupId: ctx.groupId, discussionId: ctx.discussionId,
+          title: String(a.title ?? 'Untitled'), content: String(a.markdown ?? ''), authorKind: 'agent', participantId: ctx.participantId, note: 'Created by agent' });
+        return `Created document [${artifact.id}] "${artifact.title}" v${version.number} (draft).`;
+      },
+    },
+    {
+      spec: {
+        name: 'propose_knowledge',
+        description: 'Propose a project knowledge item (decision, requirement, rejected alternative, open question...) with evidence. It stays "proposed" until the owner approves it.',
+        parameters: obj({
+          kind: { type: 'string', enum: [...KB_KINDS] }, title: S('One-line statement'), body: S('Details and rationale'),
+          evidence_message_ids: { type: 'array', items: { type: 'string' }, description: 'Message ids that support this item' },
+        }, ['kind', 'title']),
+      },
+      run(a, ctx) {
+        const evidence = (Array.isArray(a.evidence_message_ids) ? a.evidence_message_ids : []).slice(0, 10)
+          .filter((id: string) => store.message(String(id))).map((id: string) => ({ type: 'message' as const, ref: String(id) }));
+        const i = kb.create({ projectId: ctx.projectId, kind: a.kind as KbKind, title: String(a.title ?? ''), body: String(a.body ?? ''),
+          evidence, proposedBy: ctx.participantId, discussionId: ctx.discussionId });
+        return `Proposed ${i.kind} [${i.id}]. The owner must approve it before it counts as decided.`;
+      },
+    },
+    ...(deps.extra ?? []),
+  ];
+  return tools;
+}
+
+import { findSection, hashText } from './artifacts.ts';
+const artifactsHelpers = { findSection, hashText };
+
+/** Adapts the tool list to the engine's ToolProvider interface, with per-run context. */
+export function toolProvider(store: Store, tools: () => AppTool[], onChange?: (ctx: ToolCtx, toolName: string) => void): ToolProvider {
+  return {
+    forRun({ run, discussion, participant, projectId }: { run: Run; discussion: Discussion; participant: Participant; projectId: string }) {
+      const list = tools();
+      const ctx: ToolCtx = { projectId, groupId: discussion.groupId, discussionId: discussion.id, participantId: participant.id, runId: run.id };
+      const byName = new Map(list.map(t => [t.spec.name, t]));
+      return {
+        tools: list.map(t => t.spec),
+        execute: async (call: ToolCall): Promise<ToolResult> => {
+          const t = byName.get(call.name.replace(/^mcp__app__/, '').replace(/^founders_office\./, ''));
+          if (!t) return { callId: call.id, output: `Unknown tool ${call.name}`, isError: true };
+          try {
+            const args = typeof call.arguments === 'string' ? JSON.parse(call.arguments || '{}') : call.arguments ?? {};
+            const output = await t.run(args, ctx);
+            if (/^(propose_|create_)/.test(t.spec.name)) onChange?.(ctx, t.spec.name);
+            return { callId: call.id, output };
+          } catch (e) {
+            return { callId: call.id, output: `Error: ${(e as Error).message}`, isError: true };
+          }
+        },
+      };
+    },
+  };
+}

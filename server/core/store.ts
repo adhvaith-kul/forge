@@ -307,11 +307,12 @@ export class Store {
   }
 
   // ---------- search ----------
-  searchMessages(projectId: string, query: string, limit = 20) {
+  searchMessages(projectId: string, query: string, limit = 20, excludeDiscussionId = '') {
     return this.db.prepare(`SELECT m.*, d.topic AS d_topic, g.name AS g_name, snippet(messages_fts, 0, '[', ']', '…', 24) AS snip
       FROM messages_fts JOIN messages m ON m.rowid = messages_fts.rowid
       JOIN discussions d ON d.id = m.discussion_id JOIN groups g ON g.id = d.group_id
-      WHERE messages_fts MATCH ? AND g.project_id = ? ORDER BY rank LIMIT ?`).all(ftsQuery(query), projectId, limit)
+      WHERE messages_fts MATCH ? AND g.project_id = ? AND m.discussion_id != ? AND m.kind != 'notice'
+      ORDER BY rank LIMIT ?`).all(ftsQuery(query), projectId, excludeDiscussionId, limit)
       .map(r => ({ message: mapMessage(r), snippet: r.snip as string, discussionTopic: r.d_topic as string, groupName: r.g_name as string }));
   }
 }
