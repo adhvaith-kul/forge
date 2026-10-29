@@ -1,20 +1,26 @@
 // Projects as separate workspaces: the switcher at the top of the sidebar, the quick switcher (⌘K), the ⌃1–⌃9
-// shortcuts and the project settings dialog.
+// shortcuts, the ⌥⌘1–3 pane shortcuts and the project settings dialog.
 import { useEffect, useId, useMemo, useState } from 'react';
 import {
-  activeProject, archiveProject, attempt, loadArchivedProjects, orderProjects, switchProject, unarchiveProject, updateProject, useStore,
+  activeProject, archiveProject, attempt, getState, loadArchivedProjects, orderProjects, setState, switchProject, toggleDocs, unarchiveProject,
+  updateProject, useStore,
 } from '../store.ts';
 import type { Project } from '../types.ts';
 import {
   Button, Dialog, Field, Icon, ListboxView, Menu, MenuGroup, MenuItem, MenuItemRadio, MenuSeparator, Submenu, confirmAction, listKey,
   type ListOption,
 } from '../ui/index.ts';
+import { AppearanceSubmenu } from './Appearance.tsx';
 
-/** Platform keys (an explicit rule): ⌘K / ⌃1–⌃9 on macOS, where ⌘1–⌘9 belong to the browser's tabs; Ctrl+K / Alt+1–9 elsewhere. */
+/**
+ * Platform keys (an explicit rule): ⌘K / ⌃1–⌃9 / ⌥⌘1–3 on macOS, where ⌘1–⌘9 belong to the browser's tabs;
+ * Ctrl+K / Alt+1–9 / Ctrl+Alt+1–3 elsewhere.
+ */
 const IS_MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
 export const SHORTCUT = {
   quick: IS_MAC ? '⌘K' : 'Ctrl+K',
   nth: (n: number) => (IS_MAC ? `⌃${n}` : `Alt+${n}`),
+  pane: (n: number) => (IS_MAC ? `⌥⌘${n}` : `Ctrl+Alt+${n}`),
 };
 
 /** Small dot shown on a project while GPT or Claude is working in it. */
@@ -52,6 +58,7 @@ export function ProjectSwitcher({ onNewProject, onSettings, onQuickSwitch }: {
         <MenuItem onSelect={onQuickSwitch} trailing={<kbd>{SHORTCUT.quick}</kbd>}>Switch project…</MenuItem>
         <MenuItem onSelect={onNewProject}>New project…</MenuItem>
         {current && <MenuItem onSelect={onSettings}>Project settings…</MenuItem>}
+        <AppearanceSubmenu />
         {archived && archived.length > 0 && (
           <Submenu label="Archived projects" value={String(archived.length)}>
             <MenuGroup label="Restore to the project list">
@@ -125,6 +132,36 @@ export function useProjectShortcuts(openQuick: () => void, dialogOpen: boolean) 
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [projects, openQuick, dialogOpen]);
+}
+
+/** The three panes, in the order of their numbered titles: [1] workspace, [2] discussion, [3] pane. */
+const PANES = ['.sidebar', '.chat', '.docs'];
+
+/**
+ * ⌥⌘1/2/3 (Ctrl+Alt+1/2/3 elsewhere) move focus to a pane; the focused pane shows the accent frame. A hidden pane is
+ * shown first (the side pane opens; on narrow windows the sidebar slides in). Ignored while a dialog is open.
+ */
+export function usePaneShortcuts(dialogOpen: boolean) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const combo = IS_MAC ? e.metaKey && e.altKey && !e.ctrlKey : e.ctrlKey && e.altKey && !e.metaKey;
+      if (!combo || e.shiftKey || !/^Digit[1-3]$/.test(e.code) || dialogOpen) return;
+      e.preventDefault();
+      const n = Number(e.code.slice(5));
+      const s = getState();
+      if (n === 1 && matchMedia('(max-width: 900px)').matches) setState({ sidebarOpen: true });
+      if (n === 3 && !s.docsOpen && s.appView !== 'usage') toggleDocs();
+      requestAnimationFrame(() => {
+        const pane = document.querySelector<HTMLElement>(PANES[n - 1]);
+        if (!pane) return;
+        // Focusable by script only, so Tab order is unchanged; Tab then continues inside the pane.
+        if (!pane.hasAttribute('tabindex')) pane.tabIndex = -1;
+        pane.focus({ preventScroll: true });
+      });
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [dialogOpen]);
 }
 
 export function ProjectSettingsDialog({ project, onClose }: { project: Project; onClose: () => void }) {

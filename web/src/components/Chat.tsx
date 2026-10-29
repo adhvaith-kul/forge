@@ -15,6 +15,7 @@ import { Composer } from './Composer.tsx';
 import { ModelPicker } from './Dialogs.tsx';
 import { FinishSheet } from './Finish.tsx';
 import { UsageMeter } from './Usage.tsx';
+import { AppearanceSubmenu } from './Appearance.tsx';
 
 export interface ChatActions {
   /** Open group settings; with a participant id, focused on that participant. */
@@ -230,7 +231,7 @@ function ModeMenu({ d }: { d: Discussion }) {
   );
 }
 
-/** ⋯: Briefing · Repository ▸ | Group settings · Providers · Usage · Hide side pane | End without review. No descriptions. */
+/** ⋯: Briefing · Repository ▸ | Group settings · Providers · Usage · Hide side pane · Appearance ▸ | End without review. */
 function MoreMenu({ d, onSettings, onBriefing, onProviders }: { d?: Discussion; onSettings: () => void; onBriefing: () => void; onProviders: () => void }) {
   const open = useStore(s => s.docsOpen);
   const endWithoutReview = async (disc: Discussion) => {
@@ -259,6 +260,7 @@ function MoreMenu({ d, onSettings, onBriefing, onProviders }: { d?: Discussion; 
         <MenuItem onSelect={onProviders}>Providers</MenuItem>
         <MenuItem onSelect={openUsage}>Usage</MenuItem>
         <MenuItem onSelect={toggleDocs}>{open ? 'Hide side pane' : 'Show side pane'}</MenuItem>
+        <AppearanceSubmenu />
         {d && d.status !== 'ended' && <>
           <MenuSeparator />
           <MenuItem danger onSelect={() => void endWithoutReview(d)}>End without review</MenuItem>
