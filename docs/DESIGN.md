@@ -1,89 +1,101 @@
 # Assembly Line design system
 
-**Direction (owner, 2026-10-30): a calm, professional tool.** It should feel like Linear or Things: neutral, crisp, dense but airy, content first. Components are our own small set built on design tokens in plain CSS, with no UI library. Guidance follows Anthropic's `frontend-design` skill, tempered for a tool used all day: restraint over aesthetic risk.
+**Direction (owner, 2026-10-30): a modern terminal UI** — lazygit, btop and Charm rather than a SaaS kit: framed panes on
+a desk, one monospace grid, structure drawn with text and rules, keyboard-style selection, colour from real editor
+schemes. Documents keep a proportional serif inside the frame. Components are our own small set on design tokens in plain
+CSS, with no UI library. The decision, the alternatives and the palette evidence are in `docs/DESIGN-TERMINAL.md`.
 
 ## Brief
 - **Subject:** a workspace where one founder runs product and architecture discussions with GPT and Claude, and turns them into specifications and approved decisions.
-- **Audience:** one expert user, many hours a week, on a 13–15" MacBook. Light and dark mode.
+- **Audience:** one expert user, many hours a week, on a 13–15" MacBook. Follows macOS light/dark.
 - **Primary job:** read and steer long technical conversations, and keep the resulting document and decisions trustworthy.
+
+## Stylesheets
+`palettes.css` (generated colour) → `tokens.css` (derived tints, type, space, shape, motion, layout) → `base.css` (reset,
+type, Markdown, spinner) → `web/src/ui/ui.css` (component set) → `app.css` (screens). Components use tokens only; a
+one-off value needs a comment saying why.
 
 ## Tokens
 
-### Colour (cool neutrals, one accent; status colours only for status)
-| Token | Light | Dark | Use |
-|---|---|---|---|
-| `--canvas` | `#FFFFFF` | `#16181C` | Chat and document surfaces |
-| `--surface` | `#F5F6F8` | `#1C1F24` | Sidebar, composer well, secondary panels |
-| `--line` | `#E2E5EA` | `#2B3038` | Hairlines and dividers (1px) |
-| `--ink` | `#1A1D23` | `#E7E9EC` | Primary text |
-| `--ink-2` | `#5B6370` | `#9BA3AE` | Secondary text and metadata |
-| `--accent` | `#2E4FA3` | `#8AA4F0` | Primary actions, selection, focus ring, links |
-| `--approved` | `#2D7A4F` | `#6CC193` | "Approved" state only |
-| `--draft` | `#9A6A12` | `#E0B256` | "Draft" / awaiting review only |
-| `--danger` | `#B4381F` | `#F08A73` | Destructive actions and errors only |
+### Colour: three schemes × light/dark, semantic roles only
+Tokyo Night (default), Kanagawa and Catppuccin, each with its official dark and light variant, chosen under ⋯ → Appearance.
+`web/tools/palettes.mjs` maps each variant's official hex values to these roles and verifies AA:
 
-Owner messages use `--accent` at 7% on canvas. Participant colours appear only on avatars and names. They come from a fixed muted set: slate-blue, teal, plum, ochre, moss, brick.
+| Token | Use |
+|---|---|
+| `--desk` | behind the panes (the gaps between frames) |
+| `--canvas` | pane background |
+| `--surface`, `--surface-hover` | code blocks, title bars, wells; hover |
+| `--line`, `--line-strong`, `--frame` | rules inside panes; control borders; pane, dialog and menu frames |
+| `--ink`, `--ink-2`, `--ink-3` | primary, secondary and tertiary text (all ≥ 4.5:1) |
+| `--accent`, `--accent-ink`, `--accent-2`, `--info` | focus, primary action (reverse video), links, prompt; text on accent; secondary accents |
+| `--approved`, `--draft`, `--danger` | status only |
+| `--sel-bg`, `--sel-ink` | the selected row, tab or segment (the scheme's visual-selection colour) |
+| `--syn-*` | code highlighting (keyword, string, number, function, type, comment, attr) |
+| `--avatar-1…6`, `--avatar-N-name`, `--avatar-ink` | participant colours (blue, teal, violet, yellow, green, orange), their AA text variant, initials |
+| `--series-1…4` | usage chart: Claude, ChatGPT, OpenRouter, fake |
 
-### Type: IBM Plex, one superfamily with three clear roles
-- **IBM Plex Sans:** UI and chat. It's technical and precise without being the default SaaS face.
-- **IBM Plex Serif:** document body and document headings only. The document pane reads like a typeset specification. This is the one memorable element.
-- **IBM Plex Mono:** code, IDs and SHAs only, never as a decorative label face.
+Tints (`--accent-tint`, `--approved-tint`, `--draft-tint`, `--danger-tint`, `--scrim`) are mixed from these in
+`tokens.css`, so every scheme gets them without new hues. Participant colours appear only on avatars and names.
 
-Fonts are bundled locally (`@fontsource/*`, OFL), with no network fetch. The CSP is unchanged.
+### Type: one mono grid, a serif for documents
+- **JetBrains Mono** (400, 400 italic, 700): interface, chat and code. Its 0.6em advance makes `1ch` the horizontal unit;
+  box-drawing and braille glyphs fall back to Menlo at the same width.
+- **IBM Plex Serif** (400, 400 italic, 600): document body and headings only. Headings carry the level as dimmed mono `#`.
+- Bundled locally (`@fontsource/*`, OFL), no network fetch; the CSP is unchanged.
 
 | Role | Size / line height | Weight |
 |---|---|---|
-| UI small (metadata, hints) | 12 / 16 | 400 |
-| UI base (controls, lists) | 13 / 18 | 400, 500 for emphasis |
-| Chat body | 15 / 24 | 400 |
-| Title (group, dialog) | 16 / 22 | 600 |
-| Document body (serif) | 16 / 27, max 68ch | 400 |
-| Document H1 / H2 / H3 (serif) | 26/32, 20/28, 17/24 | 600 |
+| Micro (counts, avatar initials) | 11 / 16 | 400 |
+| Small (metadata, hints, tabs) | 12 / 18 | 400 |
+| UI (controls, lists, titles) | 13 / 20 | 400, 700 for emphasis and titles |
+| Chat body and chat headings | 14 / 22, max 84ch | 400; headings 700 with `##` |
+| Document body (serif) | 16 / 26, max 68ch | 400 |
+| Document H1 / H2 / H3 (serif) | 22/30, 18/26, 16/26 | 600 |
+| Code / code small | 13 / 20, 12 / 18 | 400 |
 
-Use sentence case everywhere: no all-caps labels, no tracked-out eyebrows.
+Sentence case everywhere: no all-caps labels, no tracked-out eyebrows, no letter-spacing on the grid.
 
 ### Space, shape, depth
-- **Spacing:** a 4px base step, mostly 8 / 12 / 16 / 24 / 32.
-- **Corner radius:** 6px for controls, 8px for owner bubbles, popovers and menus, 12px for dialogs. Messages from agents and documents have no radius because they aren't boxed.
-- **Shadows:** only on things that float (menus, popovers, dialogs, toasts). Everything else is separated by a 1px line or a surface change.
-- **Motion:** only in response to the user (open, expand, confirm), 120–160 ms, and `prefers-reduced-motion` is respected.
+- **Spacing:** horizontal in `ch`; vertical on a 4px step, mostly 4 / 8 / 12 / 16 / 24 / 32. Rows are 26px (controls), 20px (UI text), 22px (chat).
+- **Corners:** 8px for pane frames and dialogs (like Charm's `╭╮`), 3px for controls, menus, code and cells.
+- **Depth:** no drop shadows. Panes, dialogs and menus are separated by frames; dashed rules divide rows and sections.
+- **Motion:** state changes only (≤120ms) and the braille spinner; `prefers-reduced-motion` freezes the spinner.
 
 ## Layout
 ```
-┌ Sidebar (surface) ┬──── Chat (canvas) ──────────────┬─ Pane (canvas) ─┐
-│ Projects          │ # Group  Topic        ⓐⓑ Mode ▾ │ Review Docs …   │
-│  # Group          │─────────────────────────────────│ Document title  │
-│    Discussion     │  GPT  Product Manager   10:41   │ Draft  [Approve]│
-│    Discussion     │  Agent text, unboxed, 15/24,    │                 │
-│                   │  max ~72ch                      │ Serif body,     │
-│                   │                 ┌ owner bubble ┐│ 68ch measure    │
-│                   │                 └──────────────┘│                 │
-│                   │ ─ activity line ─────────────── │                 │
-│                   │ [ composer well              ] │                 │
-└───────────────────┴─────────────────────────────────┴─────────────────┘
+ [1] workspace ─────╮ [2] discussion ──────────────────────────────╮ [3] pane ─────────────────╮
+│ ◆ Learning Platform ▾ + │ # Architecture  Topic   GP CL [Mode ▾] [Finish] ▣ ⋯ │ Review(9) [Documents] … │
+│ / Search…               ├──────────────────────────────────────────────────────┤──────────────────────────│
+│ # Architecture          │ ❯ @GPT Design the architecture…                       │ Assessment engine spec   │
+│ ├─ ● Assessment engine  │ GP GPT  Product Manager  10:41 ┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄  │ ● Draft  Edit [Approve]  │
+│ └─ New discussion       │    ## What changes …   (mono, 84ch)                   │ # Serif title            │
+│ # Research              │ ┄ ⠙ GPT is replying │ Claude next ┄┄┄┄┄┄┄┄ [ Stop ]  │ + @@ added @@            │
+│ ─ Usage                 │ To: GPT ▾   ❯ Message GPT…                          → │                          │
+╰─────────────────────────╯──────────────────────────────────────────────────────╯──────────────────────────╯
 ```
-- Everything is left-aligned except the owner's bubble, which sits to the right.
-- Agent messages are not boxed. A name line, then text on the canvas, separated by spacing, never by cards.
-- Chat text is capped at about 72 characters per line and the document at about 68.
+- Panes are frames with numbered titles; the pane holding focus gets the accent frame. ⌥⌘1/2/3 focus a pane.
+- Agent messages are unboxed: a name line with a dashed rule, then text. The owner's message is a prompt line (`❯`), left-aligned.
+- The discussion header adapts to the pane's own width (container queries): the meter's gauge, then the meter, then the topic field give way.
+- ≤1180px the side pane overlays the discussion; ≤900px the sidebar slides in.
 
 ## Principles
-1. **Structure encodes information.** A border, colour, badge or label appears only if it tells you something. There are no decorative chips, gradients or coloured side bars, except in the changes view, where colour means added, removed or changed.
-2. **One accent, one primary action per area.** Each area has at most one accent-coloured button.
-3. **Status words, not status decoration.** "Draft", "Approved" and "Needs review" are short words in their status colour, not pills on everything.
-4. **Quiet chrome, loud content.** Controls use neutral colours until hovered or focused; content gets the contrast.
+1. **Structure encodes information.** A frame, glyph, colour or label appears only if it tells you something. Colour in the changes view means added, removed or changed; status colours mean status.
+2. **One accent, one primary action per area.** The primary action is the only reverse-video button in its area; others are `[ bracketed ]`, ghost or links.
+3. **Status words with glyphs.** "Draft", "Approved", "In review" stay words; the glyph (`● ✓ ◐ ✗`) is decoration in a pseudo-element.
+4. **Glyphs never change semantics.** Every glyph is CSS `content` (or `aria-hidden`); roles, names and keyboard paths are unchanged.
 5. **Plain, active copy.** "Approve version", then the toast "Approved". Errors say what happened and what to do.
-6. **Quality floor:** visible keyboard focus, WCAG AA contrast, 900px and below works, and reduced motion is respected.
-
-## Review against generic defaults
-- **Font:** I rejected Inter or system UI as the default choice for this kind of app. Plex fits spec and architecture work, and its serif gives documents their own voice.
-- **Colour:** I avoided the cream-and-terracotta and dark-with-acid-accent clichés. Cool neutrals with an ink-blue accent are calm, and the colour stays meaningful because it is used sparingly.
-- **Layout:** I avoided the "SaaS card kit" (everything boxed with identical radii and shadows) by unboxing agent messages and documents.
-- **Chrome:** I removed the generated-page habits: uppercase labels, eyebrow text, middle-dot joined metadata (metadata becomes separate spaced items) and monospace labels.
+6. **Quality floor:** visible 1px accent focus, WCAG AA for every text role in all six variants, 900px and below works, reduced motion is respected.
 
 ## Component set (`web/src/ui/`)
-Button (primary / secondary / ghost / danger; sm / md) · IconButton · Field (label, input, select, textarea, hint, error) · Checkbox and Switch · Menu (dropdown with items, sections and descriptions) · Popover · Dialog and Sheet · Tabs · Status (Draft / Approved / Needs review / Error) · Avatar · Banner · Toast · EmptyState.
+Button (primary = reverse video / secondary and danger = `[ bracketed ]` / ghost / link; sm / md) · IconButton · Field
+(label, input, select, textarea, hint, error) · Checkbox (`✓` cell) and Switch (cell track) · Radio · Segmented
+(selected cell in the selection colour) · Stepper · Select / Listbox / Combobox / MultiSelect · Menu and Popover
+(framed, `▸` active row, `✓` checks, dashed separators, `── ` group labels) · Dialog and Sheet (framed window, `■` title
+bar) · Tabs (selected tab in the selection colour, counts in `( )`) · Status (glyph + word) · Avatar (coloured cell) ·
+Banner (`!` / `✗` / `i`) · Toast (reverse video) · EmptyState · Tooltip (reverse video) · spinner (braille frames).
 
-Every screen uses only these components and tokens. A one-off style needs a comment saying why.
+Every screen uses only these components and tokens.
 
 ## Overlays: menus, popovers, selects, pickers, confirmations, tooltips (review of 2026-10-30)
 
@@ -98,21 +110,22 @@ Every screen uses only these components and tokens. A one-off style needs a comm
 | Native widgets | 13 browser dropdowns (`<select>`), 6 browser `confirm()` boxes and 25 browser tooltips (`title` attributes) look and behave unlike the rest of the app. |
 
 ### One overlay system (`web/src/ui/overlay/`)
+- **Panels** are framed (`--frame`, 3px corners) with no blur shadow; a thin ring in the desk colour lifts them off the pane.
 - **`useAnchoredPosition`** places every panel in a portal with fixed positioning, anchored to its trigger. It supports `bottom-start`, `bottom-end`, `top-start` and `top-end` with a 6px gap. It flips when there is no room, shifts to stay 8px inside the viewport, follows scroll and resize, and caps the panel height at the space available, scrolling inside the panel.
 - **`Popover`** (a small form) and **`Menu`** (a list of actions) share it:
   - **Closing:** Escape and outside clicks close them and return focus to the trigger.
   - **Focus on open:** opening with the keyboard (Enter, Space, ↓) focuses the first item, or the selected one. Opening with the mouse focuses the panel itself, so no item looks chosen.
   - **Tab:** closes a menu. In a popover form it moves between the fields.
 - **Rows:** every row in a menu, select, listbox or picker uses one visual model:
-  - **Highlight:** a `--surface` background on hover or keyboard focus.
-  - **Selected:** a check mark at the trailing edge. Never a background, never a radio dot.
+  - **Highlight:** the scheme's selection colour (`--sel-bg` / `--sel-ink`) with a `▸` cursor in the gutter, on hover or keyboard focus.
+  - **Selected:** a `✓` at the trailing edge. Never a background, never a radio dot.
   - **Danger:** danger items use `--danger` text and sit last, after a separator.
   - **Descriptions:** either every item in a menu has one or none does.
 - **`Select`** replaces every native `<select>`. It's a button showing the current value, plus a listbox popup with options that can carry secondary text (e.g. model name + ID, effort notes). It supports typeahead, ↑ ↓ Home End, Enter to choose and Escape to cancel, and disabled options with a reason. It looks like the other controls in the app.
 - **`Combobox`** is the composer's @mention autocomplete. It uses the same listbox rows; focus stays in the text box and the highlighted row is announced to screen readers (`aria-activedescendant`).
 - **`MultiSelect`**, the composer's "To" picker, is the same listbox with check marks, an "Everyone" row and a "Use default" footer action.
 - **`confirmAction({ title, body, confirmLabel, danger })`** returns a promise and renders a small `Dialog`. It replaces every `confirm()`.
-- **`Tooltip`** appears on hover after 500ms, or immediately on keyboard focus, for icon-only buttons. It is one line in the small text size on an ink background, and it replaces `title` on interactive controls. `title` remains only for truncated text.
+- **`Tooltip`** appears on hover after 500ms, or immediately on keyboard focus, for icon-only buttons. It is one line in the small text size in reverse video (canvas on ink), and it replaces `title` on interactive controls. `title` remains only for truncated text.
 
 ### Specific screens
 - **Participant popover** (the avatars in the header):
@@ -126,33 +139,21 @@ Every screen uses only these components and tokens. A one-off style needs a comm
   3. *separator*
   4. Group settings
   5. Providers
-  6. Hide side pane
-  7. *separator*
-  8. End without review (danger)
+  6. Usage
+  7. Hide side pane
+  8. Appearance ▸ (colour scheme and mode; also in the project menu)
+  9. *separator*
+  10. End without review (danger)
 - **Mode menu:**
   - **Rows:** three radio rows with descriptions and a trailing check mark on the active one.
   - **Settings:** a settings group below a separator, with the turn limit as a number stepper and "Ask before each automatic turn" as a switch.
 - **Document ⋯, sources, knowledge, dialogs:** the same Menu, Select and confirmAction. No native widgets remain.
 
-## Typography review (2026-10-30)
-
-**Decision (owner, 2026-10-30):** keep IBM Plex for now and revisit later. The three alternative directions that were reviewed (A, B, C) were removed. The hygiene fixes below apply to the Plex set and stay.
-
-### Findings (current IBM Plex set)
-1. **The voice reads as "default techy".** Plex Sans is a corporate engineering face. At 13–15px on macOS its wide, mechanical letters make the UI feel like a developer console rather than a calm workspace.
-2. **No real scale.** There were 10 different small sizes (10, 11, 11.5, 12, 12.5, 13, 14 and 15px) and line heights in three units (px, unitless, em). Chat headings were em-relative (1.25 / 1.12 / 1em), so they barely stood out from the body text.
-3. **About 30 values bypassed the tokens.** Raw font sizes, line heights and font shorthands were scattered across app.css, base.css and ui.css, plus 54 raw font-weight numbers.
-4. **No tracking.** Small text (11–12px) and large headings (20–26px) used the same letter spacing as body text, so small labels looked cramped and headings loose.
-5. **Code was set inconsistently.** Inline code was a fixed .88em in both chat and documents, but a mono face sets larger than a sans or serif at the same size, so code inside sentences looked oversized and patchy. Code-block sizes varied between 12, 12.5 and 13px. Ligatures weren't turned off for code.
-6. **Faux italics.** Code comments were italicised although no mono italic was bundled, so the browser slanted the upright letters.
-7. **Tabular figures applied too widely.** In some faces, tabular figures also widen commas and full stops (seen with Schibsted: "1 , 200"). Chromium also sets list numbers ("1.") in tabular figures by default.
-8. **Fallbacks and features.** Fallback stacks were minimal, only kerning was enabled, optical sizing and `font-synthesis: none` weren't set, and loading was the browser default.
-
-### Fixed (type-system hygiene)
-- **One token system** (`tokens.css`) covering families, weights (`--w-*`), a nine-step scale, tracking for every role (`--track-*`), and the feature settings `--ff-text`, `--ff-doc` and `--ff-code`.
-  - **Scale:** micro, small, UI, title, chat, chat h2/h3, document body and h1–h3, plus a relaxed UI line height.
-  - **Code sizes:** code and code-small, plus inline-code ratios set separately for chat and for documents.
-  - **Every component uses tokens.** The only exceptions are `line-height: 1` for vertical centring in buttons and avatars.
-- **Code:** ligatures off and no synthesized italics.
-- **Rendering:** `font-synthesis: none` and `font-optical-sizing: auto` (the document serifs have optical sizes).
-- **Tabular figures** are used only for counters, badges and version lists. List numbers are forced to proportional figures.
+## Type hygiene (kept from the 2026-10-30 typography review)
+- **One token system** (`tokens.css`): families, weights (`--w-*`), the scale above, and the feature settings
+  `--ff-text` (grid: kerning, ligatures and contextual alternates off) and `--ff-doc` (serif: on).
+- **Every component uses tokens.** The only exceptions are `line-height: 1` for vertical centring in buttons and avatars.
+- **Code:** ligatures off; italics only where the face has a real italic (JetBrains Mono ships one, used for comments).
+- **Rendering:** `font-synthesis: none`, so no faux bold or italic.
+- **Tabular figures** only for counters, badges, version lists and number columns.
+- **Inline code** inside the document serif is scaled (`--code-inline-doc`) because the mono runs large next to it.
