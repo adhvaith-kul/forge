@@ -10,7 +10,8 @@ export type AppEvent =
   | { type: 'provider.status'; discussionId?: undefined; provider: string; detail: unknown }
   | { type: 'artifact.updated'; discussionId?: string; projectId: string; artifactId: string }
   | { type: 'kb.updated'; discussionId?: undefined; projectId: string }
-  | { type: 'sources.updated'; discussionId?: undefined; projectId: string };
+  | { type: 'sources.updated'; discussionId?: undefined; projectId: string }
+  | { type: 'usage.updated'; discussionId?: undefined; provider: string };
 
 /** Every event carries the project it belongs to (when it belongs to one), so clients can scope updates. */
 export type ScopedEvent = AppEvent & { projectId?: string };

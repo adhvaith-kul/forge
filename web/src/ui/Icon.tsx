@@ -18,6 +18,8 @@ const PATHS: Record<string, string> = {
   wrap: 'M4 6h16M4 12h10M4 18h6M17 15l3 3-3 3',
   plug: 'M9 2v6M15 2v6M6 8h12v4a6 6 0 0 1-12 0zM12 18v4',
   arrowDown: 'M12 5v14M6 13l6 6 6-6',
+  arrowLeft: 'M19 12H5M11 6l-6 6 6 6',
+  gauge: 'M4 18a8 8 0 1 1 16 0M12 18l4-6',
   brief: 'M4 5h16v14H4zM8 9h8M8 13h8M8 17h5',
   search: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4-4',
   upload: 'M12 16V4M7 9l5-5 5 5M4 16v4h16v-4',
