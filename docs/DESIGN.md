@@ -84,3 +84,52 @@ Use sentence case everywhere: no all-caps labels, no tracked-out eyebrows.
 Button (primary / secondary / ghost / danger; sm / md) · IconButton · Field (label, input, select, textarea, hint, error) · Checkbox and Switch · Menu (dropdown with items, sections and descriptions) · Popover · Dialog and Sheet · Tabs · Status (Draft / Approved / Needs review / Error) · Avatar · Banner · Toast · EmptyState.
 
 Every screen uses only these components and tokens. A one-off style needs a comment saying why.
+
+## Overlays: menus, popovers, selects, pickers, confirmations, tooltips (review of 2026-10-30)
+
+### What was wrong
+| Area | Problem |
+|---|---|
+| Positioning | Panels sit absolutely inside their wrapper. They aren't aligned to the control that opened them (the participant popover opens about 300px left of its avatar), never flip or shift at the edge of the screen, and get clipped by scrolling containers. |
+| Focus | Opening a menu with the mouse moves focus to an item, so the first item looks selected ("Briefing" in the ⋯ menu). |
+| Selected vs highlighted | A radio dot plus a hover background on the same row makes the mode menu ambiguous. |
+| Inconsistent content | Only one ⋯ item has a description. The participant popover puts its "This discussion / Always" scope switch above the fields it applies to, and mixes native dropdowns into a custom panel. |
+| Duplicates | The composer has its own recipient picker (`.picker`) and mention list (`.suggest`), each with separate styling and keyboard handling. |
+| Native widgets | 13 browser dropdowns (`<select>`), 6 browser `confirm()` boxes and 25 browser tooltips (`title` attributes) look and behave unlike the rest of the app. |
+
+### One overlay system (`web/src/ui/overlay/`)
+- **`useAnchoredPosition`** places every panel in a portal with fixed positioning, anchored to its trigger. It supports `bottom-start`, `bottom-end`, `top-start` and `top-end` with a 6px gap. It flips when there is no room, shifts to stay 8px inside the viewport, follows scroll and resize, and caps the panel height at the space available, scrolling inside the panel.
+- **`Popover`** (a small form) and **`Menu`** (a list of actions) share it:
+  - **Closing:** Escape and outside clicks close them and return focus to the trigger.
+  - **Focus on open:** opening with the keyboard (Enter, Space, ↓) focuses the first item, or the selected one. Opening with the mouse focuses the panel itself, so no item looks chosen.
+  - **Tab:** closes a menu. In a popover form it moves between the fields.
+- **Rows:** every row in a menu, select, listbox or picker uses one visual model:
+  - **Highlight:** a `--surface` background on hover or keyboard focus.
+  - **Selected:** a check mark at the trailing edge. Never a background, never a radio dot.
+  - **Danger:** danger items use `--danger` text and sit last, after a separator.
+  - **Descriptions:** either every item in a menu has one or none does.
+- **`Select`** replaces every native `<select>`. It's a button showing the current value, plus a listbox popup with options that can carry secondary text (e.g. model name + ID, effort notes). It supports typeahead, ↑ ↓ Home End, Enter to choose and Escape to cancel, and disabled options with a reason. It looks like the other controls in the app.
+- **`Combobox`** is the composer's @mention autocomplete. It uses the same listbox rows; focus stays in the text box and the highlighted row is announced to screen readers (`aria-activedescendant`).
+- **`MultiSelect`**, the composer's "To" picker, is the same listbox with check marks, an "Everyone" row and a "Use default" footer action.
+- **`confirmAction({ title, body, confirmLabel, danger })`** returns a promise and renders a small `Dialog`. It replaces every `confirm()`.
+- **`Tooltip`** appears on hover after 500ms, or immediately on keyboard focus, for icon-only buttons. It is one line in the small text size on an ink background, and it replaces `title` on interactive controls. `title` remains only for truncated text.
+
+### Specific screens
+- **Participant popover** (the avatars in the header):
+  - **Layout:** a header with avatar, name, role and provider. Then Model (a Select showing display name with the ID as secondary text) and Reasoning effort (a Select whose options come from the model's list, untested ones marked). Then an "Applies to" choice of **This discussion** or **All discussions in this group**, placed right above the actions. Then Cancel and Save.
+  - **Override indicator:** when this discussion overrides the group default, a line says "This discussion uses its own settings" with a "Reset" link.
+  - **Role:** "Edit role…" opens the group settings dialog at that participant. The popover holds no role text box.
+  - **Placement:** anchored to the avatar clicked, `bottom-end`, 320px wide.
+- **⋯ menu:** no descriptions. Items in order:
+  1. Briefing
+  2. Repository ▸ (a submenu Select of none or each ready repo)
+  3. *separator*
+  4. Group settings
+  5. Providers
+  6. Hide side pane
+  7. *separator*
+  8. End without review (danger)
+- **Mode menu:**
+  - **Rows:** three radio rows with descriptions and a trailing check mark on the active one.
+  - **Settings:** a settings group below a separator, with the turn limit as a number stepper and "Ask before each automatic turn" as a switch.
+- **Document ⋯, sources, knowledge, dialogs:** the same Menu, Select and confirmAction. No native widgets remain.
