@@ -13,6 +13,9 @@ import { buildTools, toolProvider, type AppTool } from './core/tools.ts';
 import { buildApi } from './http/api.ts';
 import { registerKnowledgeRoutes, pendingKnowledgeCount } from './http/api-knowledge.ts';
 import { registerReviewRoutes } from './http/api-review.ts';
+import { registerRoadmapRoutes } from './http/api-roadmap.ts';
+import { Roadmap, summarizeEvents } from './core/roadmap.ts';
+import { roadmapTools } from './core/roadmapTools.ts';
 import { startServer } from './http/server.ts';
 import { defaultSecretStore } from './secrets/store.ts';
 import { createMcpRegistry } from './mcp/registry.ts';
@@ -61,6 +64,7 @@ export async function createApp(opts: AppOptions = {}) {
   });
   const artifacts = new Artifacts(db);
   const kb = new Knowledge(db);
+  const roadmap = new Roadmap(db);
   const mcp = createMcpRegistry();
   const sources = new Sources(db, config.dataDir);
   const repos = new Repos(db, config.dataDir);
@@ -104,7 +108,7 @@ export async function createApp(opts: AppOptions = {}) {
   reloadSkills();
 
   const tools = buildTools({ store, artifacts, kb,
-    extra: [...skillTools(() => skills), ...sourceTools(sources), ...(opts.extraTools?.({ store, artifacts, kb }) ?? [])] });
+    extra: [...roadmapTools({ roadmap, artifacts, kb, store }), ...skillTools(() => skills), ...sourceTools(sources), ...(opts.extraTools?.({ store, artifacts, kb }) ?? [])] });
   const engine = new Engine(store, bus, providers, {
     expandSkills: text => {
       const picked = explicitSkills(text, skills);
@@ -117,10 +121,12 @@ export async function createApp(opts: AppOptions = {}) {
         groupId,
         sources: groupId ? sources.list(projectId, { groupId }).map(s => ({ id: s.id, title: s.title, line: sourceLine(s) })) : undefined,
         repo: repo ? { name: repo.name, sha: repo.syncedSha!, branch: repo.branch, syncedAt: repo.syncedAt } : undefined,
+        roadmap: roadmap.outline(projectId) || undefined,
       });
     },
     tools: withRunTools(toolProvider(store, () => tools, (ctx, name) => {
       if (name === 'propose_knowledge') bus.emit({ type: 'kb.updated', projectId: ctx.projectId });
+      else if (name.startsWith('roadmap_')) bus.emit({ type: 'roadmap.updated', projectId: ctx.projectId });
       else bus.emit({ type: 'artifact.updated', projectId: ctx.projectId, artifactId: '', discussionId: ctx.discussionId });
     }), c => repoToolsFor({ repos, gh }, c.participant, c.discussion.id)),
     // Claude CLI runs read the discussion's repo natively (--restricted, Read/Grep/Glob only) inside its checkout.
@@ -138,10 +144,11 @@ export async function createApp(opts: AppOptions = {}) {
     // Tag each agent message with the document versions its run wrote.
     annotate: run => {
       const versions = artifacts.versionsByRun(run.id);
-      if (!versions.length) return {};
+      const rmEvents = roadmap.events('', { runId: run.id });
       return {
-        documentEdits: versions.map(v => ({ artifactId: v.artifactId, title: artifacts.get(v.artifactId)?.title ?? 'Document',
-          versionId: v.id, number: v.number, created: v.parentId === null })),
+        ...(versions.length ? { documentEdits: versions.map(v => ({ artifactId: v.artifactId, title: artifacts.get(v.artifactId)?.title ?? 'Document',
+          versionId: v.id, number: v.number, created: v.parentId === null })) } : {}),
+        ...(rmEvents.length ? { roadmapChanges: { count: rmEvents.length, summary: summarizeEvents(rmEvents) } } : {}),
       };
     },
   });
@@ -202,6 +209,7 @@ export async function createApp(opts: AppOptions = {}) {
       });
       registerKnowledgeRoutes(r, kdeps);
       registerReviewRoutes(r, { ...kdeps, engine });
+      registerRoadmapRoutes(r, { store, roadmap, bus });
       if (openrouter) registerOpenRouterRoutes(r, { account: openrouter, changed: () => bus.emit({ type: 'provider.status', provider: 'openrouter', detail: 'key-changed' }) });
       registerSourceRoutes(r, { store, sources, repos, gh, changed: projectId => bus.emit({ type: 'sources.updated', projectId }) });
       r.get('/skills', () => ({ skills: skills.map(({ body: _b, dir: _d, ...rest }) => rest) }));
@@ -215,7 +223,7 @@ export async function createApp(opts: AppOptions = {}) {
   });
 
   return {
-    config, db, store, bus, engine, usage, artifacts, kb, providers, http, sources, repos, gh,
+    config, db, store, bus, engine, usage, roadmap, artifacts, kb, providers, http, sources, repos, gh,
     url: `http://127.0.0.1:${http.port}/`,
     async close() {
       usage.stop();

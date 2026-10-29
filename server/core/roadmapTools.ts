@@ -1,0 +1,159 @@
+// Roadmap tools for discussion models (docs/ORCHESTRATOR.md §2.4). Permissions are enforced by Roadmap, not here.
+import type { AppTool, ToolCtx } from './tools.ts';
+import { untrusted } from './tools.ts';
+import { LEVELS, type Roadmap, type TreeNode, type Actor, type Level } from './roadmap.ts';
+import { findSection, type Artifacts } from './artifacts.ts';
+import type { Knowledge } from './knowledge.ts';
+import type { Store } from './store.ts';
+
+const S = (description: string) => ({ type: 'string', description });
+const obj = (properties: Record<string, unknown>, required: string[] = []) => ({ type: 'object', properties, required, additionalProperties: false });
+const REASON = S('One line: why this change (shown to the owner in the roadmap history)');
+const actor = (c: ToolCtx): Actor => ({ kind: 'model', participantId: c.participantId, discussionId: c.discussionId, runId: c.runId });
+
+export function renderTree(nodes: TreeNode[], depth = 0, detail = false): string {
+  const out: string[] = [];
+  for (const n of nodes) {
+    const pad = '  '.repeat(depth);
+    const status = n.effectiveStatus.replace('_', ' ') + (n.derived ? ' (from sub-items)' : '');
+    out.push(`${pad}- [${n.id}] ${n.level}: ${n.title} — ${status}${n.children.length ? ` · ${n.progress.done}/${n.progress.total} done` : ''}`);
+    if (detail) {
+      if (n.summary) out.push(`${pad}    summary: ${n.summary}`);
+      for (const a of n.acceptance) out.push(`${pad}    acceptance: ${a}`);
+      for (const l of n.links) out.push(`${pad}    link: ${l.type} ${l.ref}${l.section ? ` § ${l.section}` : ''}${l.version ? ` v${l.version}` : ''}`);
+      if (n.dependsOn.length) out.push(`${pad}    depends on: ${n.dependsOn.join(', ')}`);
+    }
+    out.push(renderTree(n.children, depth + 1, detail));
+  }
+  return out.filter(Boolean).join('\n');
+}
+
+export function roadmapTools(deps: { roadmap: Roadmap; artifacts: Artifacts; kb: Knowledge; store: Store }): AppTool[] {
+  const { roadmap } = deps;
+  const findNode = (nodes: TreeNode[], id: string): TreeNode | undefined => {
+    for (const n of nodes) { if (n.id === id) return n; const f = findNode(n.children, id); if (f) return f; }
+    return undefined;
+  };
+  return [
+    {
+      spec: {
+        name: 'roadmap_read',
+        description: 'Read the project roadmap (phases › features › subfeatures › steps) with ids, statuses and progress, plus Next up. Pass item_id for one branch with full details (summary, acceptance criteria, links).',
+        parameters: obj({ item_id: S('Optional item id to read one branch in detail') }),
+      },
+      run(a, ctx) {
+        const tree = roadmap.tree(ctx.projectId);
+        if (!tree.length) return 'The roadmap is empty. Add phases with roadmap_add_item (level "phase").';
+        if (a.item_id) {
+          const n = findNode(tree, String(a.item_id));
+          return n ? untrusted('roadmap', renderTree([n], 0, true)) : `Roadmap item ${a.item_id} not found.`;
+        }
+        const next = roadmap.nextUp(ctx.projectId);
+        return untrusted('roadmap', `${renderTree(tree)}${next.length ? `\n\nNext up: ${next.map(n => `${n.title} [${n.id}]`).join('; ')}` : ''}`);
+      },
+    },
+    {
+      spec: {
+        name: 'roadmap_add_item',
+        description: 'Add a roadmap item. Phases are top level; features go under phases, subfeatures under features, steps under subfeatures or features\' subfeatures. New items start as planned.',
+        parameters: obj({
+          level: { type: 'string', enum: [...LEVELS] }, parent_id: S('Parent item id (omit for a phase)'), title: S('Short name'),
+          summary: S('One-paragraph description'), acceptance: { type: 'array', items: { type: 'string' }, description: 'Acceptance criteria' },
+          after_id: S('Optional sibling id to insert after (default: at the end)'), reason: REASON,
+        }, ['level', 'title', 'reason']),
+      },
+      run(a, ctx) {
+        const item = roadmap.add(ctx.projectId, actor(ctx), { level: a.level as Level, parentId: a.parent_id ?? null, title: String(a.title ?? ''),
+          summary: a.summary, acceptance: a.acceptance, afterId: a.after_id, reason: a.reason });
+        return `Added ${item.level} [${item.id}] "${item.title}" (planned).`;
+      },
+    },
+    {
+      spec: {
+        name: 'roadmap_update_item',
+        description: 'Change an item\'s title, summary, acceptance criteria or dependencies. Only items still planned or specified can be changed by discussion models.',
+        parameters: obj({
+          item_id: S('Item id'), title: S('New title'), summary: S('New summary'),
+          acceptance: { type: 'array', items: { type: 'string' }, description: 'Full replacement list of acceptance criteria' },
+          depends_on: { type: 'array', items: { type: 'string' }, description: 'Full replacement list of item ids this depends on' }, reason: REASON,
+        }, ['item_id', 'reason']),
+      },
+      run(a, ctx) {
+        const i = roadmap.update(String(a.item_id), actor(ctx), { title: a.title, summary: a.summary, acceptance: a.acceptance, dependsOn: a.depends_on }, a.reason);
+        return `Updated [${i.id}] "${i.title}".`;
+      },
+    },
+    {
+      spec: {
+        name: 'roadmap_move_item',
+        description: 'Reorder an item among its siblings, or move it under another parent of the same level.',
+        parameters: obj({
+          item_id: S('Item id'), new_parent_id: S('Optional new parent id (same level as the current parent)'),
+          after_id: S('Sibling id to place it after; use "start" to make it first; omit to put it last'), reason: REASON,
+        }, ['item_id', 'reason']),
+      },
+      run(a, ctx) {
+        const cur = roadmap.item(String(a.item_id));
+        const i = roadmap.move(String(a.item_id), actor(ctx), {
+          parentId: a.new_parent_id !== undefined ? a.new_parent_id : cur?.parentId,
+          afterId: a.after_id === 'start' ? null : a.after_id,
+        }, a.reason);
+        return `Moved [${i.id}] "${i.title}".`;
+      },
+    },
+    {
+      spec: {
+        name: 'roadmap_set_status',
+        description: 'Mark a leaf item "specified" (needs acceptance criteria and a linked spec section) or back to "planned". Ready, In progress, In review, Done and Dropped are set by the owner (or later the orchestrator).',
+        parameters: obj({ item_id: S('Item id'), status: { type: 'string', enum: ['planned', 'specified'] }, reason: REASON }, ['item_id', 'status', 'reason']),
+      },
+      run(a, ctx) {
+        const i = roadmap.setStatus(String(a.item_id), actor(ctx), a.status, a.reason);
+        return `[${i.id}] "${i.title}" is now ${i.status}.`;
+      },
+    },
+    {
+      spec: {
+        name: 'roadmap_link',
+        description: 'Link an item to evidence: a spec section (document id + section path; the current version is recorded), a knowledge item, or a message.',
+        parameters: obj({
+          item_id: S('Item id'), type: { type: 'string', enum: ['spec', 'knowledge', 'message'] },
+          ref: S('Document id (spec), knowledge id, or message id'), section: S('For spec links: the section path from read_document'),
+          note: S('Optional short note'), reason: REASON,
+        }, ['item_id', 'type', 'ref', 'reason']),
+      },
+      run(a, ctx) {
+        const type = a.type as 'spec' | 'knowledge' | 'message';
+        let version: number | undefined;
+        if (type === 'spec') {
+          const doc = deps.artifacts.get(String(a.ref));
+          if (!doc || doc.projectId !== ctx.projectId) return `Document ${a.ref} not found in this project.`;
+          const head = deps.artifacts.head(doc.id);
+          if (a.section && !findSection(head.content, String(a.section))) return `Section "${a.section}" not found in "${doc.title}".`;
+          version = head.number;
+        } else if (type === 'knowledge') {
+          const k = deps.kb.get(String(a.ref));
+          if (!k || k.projectId !== ctx.projectId) return `Knowledge item ${a.ref} not found in this project.`;
+        } else {
+          const m = deps.store.message(String(a.ref));
+          const d = m && deps.store.discussion(m.discussionId);
+          const g = d && deps.store.group(d.groupId);
+          if (!g || g.projectId !== ctx.projectId) return `Message ${a.ref} not found in this project.`;
+        }
+        const i = roadmap.addLink(String(a.item_id), actor(ctx), { type, ref: String(a.ref), section: a.section, version, note: a.note }, a.reason);
+        return `Linked ${type} to [${i.id}] "${i.title}".`;
+      },
+    },
+    {
+      spec: {
+        name: 'roadmap_delete_item',
+        description: 'Delete a planned item you created in this discussion that has no sub-items. Anything else: ask the owner.',
+        parameters: obj({ item_id: S('Item id'), reason: REASON }, ['item_id', 'reason']),
+      },
+      run(a, ctx) {
+        roadmap.delete(String(a.item_id), actor(ctx), a.reason);
+        return `Deleted [${a.item_id}].`;
+      },
+    },
+  ];
+}

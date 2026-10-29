@@ -296,4 +296,45 @@ CREATE INDEX artifacts_discussion ON artifacts(discussion_id);
   /* 4 — Phase 2: record why the last wrap-up failed (explicit, for the Finish sheet) */ `
 ALTER TABLE discussions ADD COLUMN wrap_error TEXT;
 `,
+  /* 5 — project roadmap (docs/ORCHESTRATOR.md §2) */ `
+CREATE TABLE roadmap_items (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  parent_id TEXT REFERENCES roadmap_items(id),
+  level TEXT NOT NULL,                      -- phase | feature | subfeature | step
+  title TEXT NOT NULL,
+  summary TEXT NOT NULL DEFAULT '',
+  position REAL NOT NULL,                   -- order among siblings
+  status TEXT NOT NULL DEFAULT 'planned',   -- leaf status; parents' status is derived
+  acceptance TEXT NOT NULL DEFAULT '[]',
+  depends_on TEXT NOT NULL DEFAULT '[]',
+  links TEXT NOT NULL DEFAULT '[]',
+  created_by TEXT NOT NULL,                 -- owner | participant id | orchestrator
+  created_in_discussion TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  deleted_at TEXT
+);
+CREATE INDEX roadmap_items_project ON roadmap_items(project_id, parent_id, position);
+CREATE TABLE roadmap_events (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT,
+  id TEXT NOT NULL UNIQUE,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  item_id TEXT NOT NULL,
+  actor TEXT NOT NULL,                      -- owner | participant id | orchestrator:<run>
+  action TEXT NOT NULL,                     -- create | update | move | status | link | delete | restore
+  before TEXT,
+  after TEXT,
+  reason TEXT NOT NULL DEFAULT '',
+  evidence TEXT NOT NULL DEFAULT '{}',
+  run_id TEXT,
+  discussion_id TEXT,
+  undo_of TEXT,
+  undone_by TEXT,
+  at TEXT NOT NULL
+);
+CREATE INDEX roadmap_events_project ON roadmap_events(project_id, seq);
+CREATE INDEX roadmap_events_run ON roadmap_events(run_id);
+CREATE TABLE roadmap_seen (project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE, last_seq INTEGER NOT NULL);
+`,
 ];

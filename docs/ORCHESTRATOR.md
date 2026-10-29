@@ -38,7 +38,6 @@ A project has exactly one roadmap. It is a tree of **items**:
 | `order` | Position among siblings. Reordering never changes `id`. |
 | `status` | See §2.2. |
 | `acceptance` | Ordered list of acceptance criteria (text). Needed before an item can be **Ready**. |
-| `target` | Optional target on phases only, e.g. "Q1 2027" or a date. The owner sets it; models may suggest one in chat. |
 | `dependsOn` | IDs of items that must be Done first. |
 | `links` | Typed references: `spec` (document ID + section path + version), `knowledge` (item ID), `message` (message ID), and later `ticket`, `pr`, `commit`. |
 | `createdBy` | `owner`, a participant ID, or `orchestrator`. |
@@ -62,6 +61,7 @@ Only **leaf items** (items with no children) store a status. A parent's status i
 
 - **Reopening:** only the owner can move an item out of Done or Dropped.
 - **Moving back a step:** discussion models may move Specified back to Planned. Nothing else moves backwards without the owner.
+- **What models may edit:** discussion models may edit, reorder, add children to, or link only items whose own or derived status is still Planned or Specified. Anything Ready or later belongs to the owner, or later the orchestrator.
 - **Enforcement:** these rules are enforced by the app for each kind of actor. A prompt cannot widen them.
 
 ### 2.3 Events: the full history
@@ -269,10 +269,10 @@ The closest prior art:
    - **Not failures:** pausing for a usage limit, being stopped by the owner, or waiting for the owner's answer.
    - **Early escalation:** the CTO can escalate to the owner at any time.
 
-## 7. Roadmap display decisions (asked after this contract is agreed)
-1. **How models' edits arrive:** applied live with undo, or held as proposals for approval.
-2. **Phase targets:** optional, none, or dates on every item.
-3. **Layout:** rail with nested checklist, or collapsible phase cards.
+## 7. Roadmap display decisions (owner, 2026-10-30)
+1. **Model edits apply live, with undo.** Each change is attributed, highlighted until the owner has seen it, and can be undone from history.
+2. **No dates.** The order of phases and items is the plan.
+3. **Layout:** a vertical rail with a node per phase. Features, subfeatures and steps nest beneath it like a CLI task list: ✓ and struck through when Done, struck through and muted when Dropped, "← next" on Next up items.
 
 ## Sources (checked 2026-10-29/30)
 - **Claude Code docs:** code.claude.com/docs (agents, headless, hooks, agent-sdk, claude-projects, claude-code-on-the-web, legal-and-compliance, monitoring-usage), and the anthropics/claude-code CHANGELOG (2.1.312).
