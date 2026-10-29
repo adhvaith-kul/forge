@@ -24,6 +24,19 @@ export function findMentions(text: string, people: Participant[]): string[] {
   return out;
 }
 
+/**
+ * Recipients of an owner message. If the message starts with @mentions, only that leading group is addressed
+ * ("@GPT ask @Claude …" goes to GPT only); otherwise every mention counts ("thoughts, @Claude?").
+ */
+export function ownerRecipients(text: string, people: Participant[]): string[] {
+  const lead = maskNonProse(text).match(/^\s*((?:@[A-Za-z0-9_-]+[\s,]*(?:(?:and|&)\s+)?)+)/i);
+  if (lead) {
+    const ids = findMentions(lead[1], people);
+    if (ids.length) return ids;
+  }
+  return findMentions(text, people);
+}
+
 export function defaultTargets(route: string, lastAddressed: string | null, people: Participant[]): string[] {
   if (!people.length) return [];
   if (route === 'all') return people.map(p => p.id);

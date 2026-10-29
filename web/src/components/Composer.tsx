@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import type { Discussion, Message, Participant } from '../types.ts';
-import { defaultTargets, findMentions, isCommand } from '../lib.ts';
+import { defaultTargets, ownerRecipients, isCommand } from '../lib.ts';
 import { attempt, sendMessage, useStore } from '../store.ts';
 import { api } from '../api.ts';
 import { Avatar, Icon } from './ui.tsx';
@@ -43,7 +43,7 @@ export function Composer({ people, discussion, defaultRoute, replyTo, onClearRep
     el.style.height = `${Math.min(el.scrollHeight, 260)}px`;
   }, [text]);
 
-  const mentioned = useMemo(() => findMentions(text, people), [text, people]);
+  const mentioned = useMemo(() => ownerRecipients(text, people), [text, people]);
   const command = isCommand(text);
   const fallback = defaultTargets(defaultRoute, discussion.lastAddressedId, people);
   const recipients = mentioned.length ? mentioned : (picked ?? fallback);
