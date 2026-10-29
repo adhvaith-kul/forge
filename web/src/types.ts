@@ -1,7 +1,7 @@
 // Mirrors of the server's JSON shapes (server/core/store.ts, server/providers/types.ts).
 export type Mode = 'manual' | 'auto' | 'settle';
 export type Effort = 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
-export type ProviderId = 'chatgpt' | 'claude-cli' | 'fake';
+export type ProviderId = 'chatgpt' | 'claude-cli' | 'openrouter' | 'fake';
 
 export interface Project {
   id: string; name: string; description: string; instructions: string; createdAt: string;
@@ -71,7 +71,45 @@ export type AppEvent =
   | { type: 'discussion.updated'; projectId?: string; discussionId: string; discussion: Discussion }
   | { type: 'artifact.updated'; discussionId?: string; projectId: string; artifactId: string }
   | { type: 'kb.updated'; projectId: string }
-  | { type: 'sources.updated'; projectId: string };
+  | { type: 'sources.updated'; projectId: string }
+  | { type: 'usage.updated'; provider: string };
+
+// ---------- usage (server/usage) ----------
+/** One plan-limit window, exactly as the provider reported it. */
+export interface LimitWindow { key: string; label: string; usedPercent: number; resetsAt: string | null; windowMinutes?: number | null; severity?: string | null }
+export interface LimitsSnapshot {
+  provider: 'claude-cli' | 'chatgpt'; source: string; fetchedAt: string; plan?: string | null; windows: LimitWindow[];
+  extra?: Record<string, unknown> | null; error?: string;
+}
+export interface OpenRouterKeyStatus {
+  label: string | null; limit: number | null; limitRemaining: number | null; limitReset: string | null;
+  usage: number | null; usageDaily: number | null; usageWeekly: number | null; usageMonthly: number | null; isFreeTier: boolean | null;
+}
+export interface OpenRouterUsage {
+  configured: boolean; fetchedAt: string; key?: OpenRouterKeyStatus; credits?: { totalCredits: number; totalUsage: number } | null; error?: string;
+}
+/** Measured by the app from recorded runs (provider-reported token counts; costUsd only where the provider returns it). */
+export interface UsageSums { runs: number; input: number; output: number; cached: number; reasoning: number; costUsd: number | null }
+export interface RecentRun {
+  id: string; provider: ProviderId; model: string; effort: string | null; status: string; kind: string; automatic: number;
+  createdAt: string; endedAt: string | null; project: string; participant: string | null;
+  input: number; output: number; cached: number; reasoning: number; costUsd: number | null;
+}
+export interface UsageView {
+  limits: { claude?: LimitsSnapshot; chatgpt?: LimitsSnapshot; openrouter?: OpenRouterUsage };
+  consumption: {
+    since: string;
+    byProvider: (UsageSums & { provider: ProviderId })[];
+    byModel: (UsageSums & { provider: ProviderId; model: string })[];
+    byProject: (UsageSums & { projectId: string; project: string; provider: ProviderId })[];
+    byDay: (UsageSums & { day: string; provider: ProviderId })[];
+    recent: RecentRun[];
+  };
+}
+export interface OpenRouterAccountView {
+  hasKey: boolean; hasManagementKey: boolean; keyStatus: OpenRouterKeyStatus | null; keyError?: string | null;
+  credits: { totalCredits: number; totalUsage: number } | null; creditsError?: string | null;
+}
 
 // ---------- documents (artifacts) ----------
 export interface DocumentSummary {

@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
-import { api, type NewParticipant } from '../api.ts';
-import { attempt, createProject, getState, lastModelFor, loadGroups, newDiscussion, refreshGroup, refreshProviders, rememberModel, selectGroup, setState, toast, useStore } from '../store.ts';
-import type { Effort, Mode, ModelCatalog, Participant } from '../types.ts';
-import { EFFORT_LABEL, MODE_DESC, MODE_LABEL, PALETTE, ROLE_PRESETS, defaultDiscussionName, providerLabel } from '../lib.ts';
-import { Avatar, Button, Checkbox, Dialog, Field, Select, Status, Stepper, Tabs, type ListOption } from '../ui/index.ts';
+import { ApiError, api, type NewParticipant } from '../api.ts';
+import { attempt, loadUsage, createProject, getState, lastModelFor, loadGroups, newDiscussion, refreshGroup, refreshProviders, rememberModel, selectGroup, setState, toast, useStore } from '../store.ts';
+import type { Effort, Mode, ModelCatalog, OpenRouterAccountView, Participant } from '../types.ts';
+import { EFFORT_LABEL, LIMIT_RESET_LABEL, MODE_DESC, MODE_LABEL, PALETTE, ROLE_PRESETS, defaultDiscussionName, providerLabel, usd } from '../lib.ts';
+import { Avatar, Button, Checkbox, Dialog, Field, Select, Status, Stepper, Tabs, confirmAction, type ListOption } from '../ui/index.ts';
 
 // ------------------------------------------------------------------ catalogs
 
@@ -452,7 +452,7 @@ export function ProvidersDialog({ onClose }: { onClose: () => void }) {
       <p className="hint">Models run on your existing subscriptions. The app never falls back to paid API billing or to another model.</p>
       <ul className="provider-list">
         {providers.map(p => (
-          <li key={p.provider} className="provider-row">
+          <li key={p.provider} className={`provider-row${p.provider === 'openrouter' ? ' has-settings' : ''}`}>
             <div className="provider-info">
               <span className="provider-name"><strong>{providerLabel(p.provider)}</strong>
                 {p.ready ? <Status kind="approved" dot>Ready</Status> : <Status kind="review" dot>Not ready</Status>}</span>
@@ -465,11 +465,90 @@ export function ProvidersDialog({ onClose }: { onClose: () => void }) {
                 window.open(authorizeUrl, '_blank', 'noopener,noreferrer');
                 setPolling(true);
               })}>{polling ? 'Waiting for sign-in…' : 'Sign in with ChatGPT'}</Button>)}
+            {p.provider === 'openrouter' && <OpenRouterSettings />}
           </li>
         ))}
         {providers.length === 0 && <li className="hint">No providers are configured on the server.</li>}
       </ul>
     </Dialog>
+  );
+}
+
+/** Optional OpenRouter keys. Keys are sent to the server once and never shown back; the server validates them with OpenRouter. */
+function OpenRouterSettings() {
+  const [account, setAccount] = useState<OpenRouterAccountView | null>(null);
+  const [unavailable, setUnavailable] = useState(false);
+  const load = async () => {
+    try { setAccount(await api.openrouterAccount()); }
+    catch (e) { if (e instanceof ApiError && e.status === 404) setUnavailable(true); else toast((e as Error).message); }
+  };
+  useEffect(() => { void load(); }, []);
+  if (unavailable || !account) return null;
+  const changed = async () => { await load(); await refreshProviders(); void loadUsage(); };
+  const k = account.keyStatus;
+  return (
+    <section className="or-settings" aria-label="OpenRouter keys">
+      <p className="hint">Optional, pay-as-you-go. Used only by participants you set to OpenRouter. The app never tops up credits, checks your key's limit before every request, and never switches models.</p>
+      <KeyForm label="API key" placeholder="sk-or-v1-…" has={account.hasKey} error={account.keyError}
+        summary={k ? <>{k.label && <span>{k.label}</span>}<span>{k.limit != null ? `limit ${usd(k.limit)}${k.limitReset ? ` ${LIMIT_RESET_LABEL[k.limitReset] ?? `(${k.limitReset})`}` : ''}, ${usd(k.limitRemaining)} left` : 'no spending limit on this key'}</span></> : null}
+        onSave={async v => { await api.setOpenRouterKey(v); await changed(); toast('OpenRouter key saved', 'info'); }}
+        onRemove={async () => { await api.removeOpenRouterKey(); await changed(); toast('OpenRouter key removed', 'info'); }}
+        hint="Create one at openrouter.ai/keys. Set a spending limit on the key there for a hard cap." />
+      <KeyForm label="Management key (optional)" placeholder="sk-or-v1-…" has={account.hasManagementKey} error={account.creditsError}
+        summary={account.credits ? <span>account credits: {usd(account.credits.totalCredits)} purchased, {usd(account.credits.totalUsage)} used</span> : null}
+        onSave={async v => { await api.setOpenRouterManagementKey(v); await changed(); toast('Management key saved', 'info'); }}
+        onRemove={async () => { await api.removeOpenRouterManagementKey(); await changed(); toast('Management key removed', 'info'); }}
+        hint="Only needed to show your total credit balance in Usage. It is never used for requests." />
+    </section>
+  );
+}
+
+function KeyForm({ label, placeholder, has, error, summary, onSave, onRemove, hint }: {
+  label: string; placeholder: string; has: boolean; error?: string | null; summary: React.ReactNode | null;
+  onSave: (v: string) => Promise<void>; onRemove: () => Promise<void>; hint: string;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [value, setValue] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const save = async () => {
+    if (!value.trim()) return;
+    setBusy(true); setSaveError(null);
+    try { await onSave(value.trim()); setValue(''); setEditing(false); }
+    catch (e) { setSaveError((e as Error).message); }
+    finally { setBusy(false); }
+  };
+  const remove = async () => {
+    if (!await confirmAction({ title: `Remove the OpenRouter ${label.toLowerCase().replace(' (optional)', '')}?`, confirmLabel: 'Remove', danger: true,
+      body: 'It is deleted from this Mac\'s Keychain. Participants set to OpenRouter stop working until you add a key again.' })) return;
+    setBusy(true);
+    try { await onRemove(); } catch (e) { toast((e as Error).message); } finally { setBusy(false); }
+  };
+  return (
+    <div className="key-form">
+      {has && !editing ? (
+        <div className="key-row">
+          <div className="provider-info">
+            <span className="provider-name"><strong>{label}</strong><Status kind={error ? 'error' : 'approved'} dot>{error ? 'Problem' : 'Saved'}</Status></span>
+            <span className="meta-line">{error ? <span>{error}</span> : summary}</span>
+          </div>
+          <span className="key-actions">
+            <Button variant="ghost" size="sm" onClick={() => setEditing(true)} disabled={busy}>Replace</Button>
+            <Button variant="ghost" size="sm" onClick={() => void remove()} disabled={busy}>Remove</Button>
+          </span>
+        </div>
+      ) : (
+        <form className="key-edit" onSubmit={e => { e.preventDefault(); void save(); }}>
+          <Field label={label} hint={hint} error={saveError}>
+            <input type="password" value={value} onChange={e => setValue(e.target.value)} placeholder={placeholder} autoComplete="off" spellCheck={false} />
+          </Field>
+          <span className="key-actions">
+            {has && <Button variant="ghost" size="sm" onClick={() => { setEditing(false); setValue(''); setSaveError(null); }}>Cancel</Button>}
+            <Button size="sm" type="submit" loading={busy} disabled={!value.trim()}>{has ? 'Save new key' : 'Save key'}</Button>
+          </span>
+        </form>
+      )}
+    </div>
   );
 }
 

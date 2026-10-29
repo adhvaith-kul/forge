@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { openMessage, selectDiscussion, selectGroup, useStore, attempt } from '../store.ts';
+import { openMessage, openUsage, selectDiscussion, selectGroup, useStore, attempt } from '../store.ts';
 import { ProjectSwitcher } from './Projects.tsx';
 import { api } from '../api.ts';
 import type { SearchResult } from '../types.ts';
@@ -17,6 +17,7 @@ export function Sidebar({ onNewProject, onNewGroup, onProviders, onNewDiscussion
   const groupView = useStore(s => s.groupView);
   const providers = useStore(s => s.providers);
   const open = useStore(s => s.sidebarOpen);
+  const appView = useStore(s => s.appView);
   const [showEnded, setShowEnded] = useState(false);
 
   // A4 (explicit rule): the footer shows only while a provider used by the open group (or any provider, with no group
@@ -78,15 +79,20 @@ export function Sidebar({ onNewProject, onNewGroup, onProviders, onNewDiscussion
           </ul>
         )}
       </div>
-      {notReady > 0 && (
-        <div className="sidebar-foot">
+      <div className="sidebar-foot">
+        {/* Usage is app-wide, so it lives here rather than in a project's menus. */}
+        <button type="button" className={`provider-btn${appView === 'usage' ? ' active' : ''}`} onClick={openUsage} aria-current={appView === 'usage' ? 'page' : undefined}>
+          <Icon name="gauge" size={14} />
+          <span>Usage</span>
+        </button>
+        {notReady > 0 && (
           <button type="button" className="provider-btn" onClick={onProviders}>
             <Icon name="plug" size={14} />
             <span>Providers</span>
             <Status kind="review" dot>{notReady} need{notReady === 1 ? 's' : ''} attention</Status>
           </button>
-        </div>
-      )}
+        )}
+      </div>
     </nav>
   );
 }

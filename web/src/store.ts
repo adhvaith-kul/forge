@@ -8,12 +8,15 @@ import { useSyncExternalStore } from 'react';
 import { api, token } from './api.ts';
 import type {
   AppEvent, Discussion, DiscussionView, DocDetail, DocumentSummary, Effort, Group, GroupView, KbItem, Message, Project, ProviderStatus, Repo,
-  ReviewData, Run, Source,
+  ReviewData, Run, Source, UsageView,
 } from './types.ts';
 
 export interface Optimistic { clientId: string; discussionId: string; text: string; targets: string[]; replyToId: string | null; error?: string }
 
 export type RightTab = 'review' | 'docs' | 'knowledge' | 'sources';
+
+/** The app-wide usage dashboard's route. */
+export const USAGE_PATH = '/usage';
 
 export interface State {
   /** Non-archived projects, ordered by last activity (newest first). */
@@ -49,6 +52,11 @@ export interface State {
   paneGroupId: string | null;
   /** When set, the documents tab shows this version's changes (opened from a message's document chip). */
   docFocus: { artifactId: string; versionId: string } | null;
+  /** App-wide (not project-scoped): 'usage' shows the usage dashboard at /usage. */
+  appView: 'main' | 'usage';
+  usage: UsageView | null;
+  usageDays: 7 | 30;
+  usageLoadedAt: number | null;
 }
 
 /** The fields that belong to one project and are swapped on a project switch. */
@@ -67,6 +75,8 @@ const blankSlice = (projectId: string | null): Slice => ({
 let state: State = {
   projects: [], archivedProjects: null, activeProjectId: null, groupsByProject: {}, optimistic: [], providers: [],
   connection: 'connecting', sidebarOpen: false, toast: null, loaded: false, paneProjectId: null, ...blankSlice(null),
+  appView: typeof location !== 'undefined' && location.pathname === USAGE_PATH ? 'usage' : 'main',
+  usage: null, usageDays: 7, usageLoadedAt: null,
 };
 const listeners = new Set<() => void>();
 
@@ -207,6 +217,8 @@ export function parsePath(path: string): { projectId?: string; groupId?: string;
 }
 function syncUrl(mode: HistoryMode = 'push') {
   if (mode === 'none' || typeof history === 'undefined') return;
+  // Opening a project place (sidebar, link, search hit) leaves the usage dashboard.
+  if (state.appView === 'usage') setState({ appView: 'main' });
   const path = pathFor(state.activeProjectId, state.selectedGroupId, state.selectedDiscussionId);
   if (location.pathname === path) return;
   if (mode === 'replace') history.replaceState(null, '', path); else history.pushState(null, '', path);
@@ -214,6 +226,8 @@ function syncUrl(mode: HistoryMode = 'push') {
 
 /** Back / Forward: open what the URL names without adding history entries. */
 async function onPopState() {
+  if (location.pathname === USAGE_PATH) { setState({ appView: 'usage' }); void loadUsage(); return; }
+  if (state.appView === 'usage') setState({ appView: 'main' });
   const target = parsePath(location.pathname);
   await attempt(async () => {
     if (!target.projectId) return;
@@ -232,6 +246,16 @@ export async function loadInitial() {
   const [projects, prov] = await Promise.all([refreshProjects(), api.providers().catch(() => ({ providers: [] }))]);
   setState({ providers: prov.providers, loaded: true });
   window.addEventListener('popstate', () => void onPopState());
+  void loadUsage();
+  startUsagePolling();
+  if (state.appView === 'usage') {
+    // Opened at /usage: load the remembered project quietly behind the dashboard; the URL stays /usage.
+    const ordered = orderProjects(projects);
+    const id = readPref<string | null>('project', null);
+    const projectId = id && ordered.some(p => p.id === id) ? id : ordered[0]?.id;
+    if (projectId) await switchProject(projectId, undefined, { history: 'none' });
+    return;
+  }
   const ordered = orderProjects(projects);
   if (!ordered.length) { syncUrl('replace'); return; }
   const fromUrl = parsePath(location.pathname);
@@ -543,7 +567,12 @@ function applyToSnapshot(projectId: string, e: AppEvent) {
 }
 
 function applyEvent(e: AppEvent) {
-  if (e.type === 'run.updated') scheduleProjectsRefresh();
+  if (e.type === 'usage.updated') { scheduleUsageRefetch(250); return; }
+  if (e.type === 'run.updated') {
+    scheduleProjectsRefresh();
+    // Consumption only changes when a run finishes; refetch it (debounced) while the dashboard is open.
+    if (state.appView === 'usage' && !['queued', 'awaiting_approval', 'running'].includes(e.run.status)) scheduleUsageRefetch(3000);
+  }
   const pid = eventProject(e);
   if (pid && pid !== state.activeProjectId) { applyToSnapshot(pid, e); return; }
   if (e.type === 'artifact.updated') { onArtifactUpdated(e.artifactId); return; }
@@ -639,7 +668,8 @@ export function connectEvents() {
   source.addEventListener('resync', () => { void resyncAll(); });
   // Provider sign-in/limit changes: refresh the status shown in the banner and the Providers dialog.
   source.addEventListener('provider.status', () => { void refreshProviders(); });
-  for (const t of ['message.created', 'message.updated', 'run.updated', 'run.delta', 'discussion.updated', 'artifact.updated', 'kb.updated', 'sources.updated']) {
+  for (const t of ['message.created', 'message.updated', 'run.updated', 'run.delta', 'discussion.updated', 'artifact.updated', 'kb.updated', 'sources.updated',
+    'usage.updated']) {
     source.addEventListener(t, ev => {
       try { enqueue(JSON.parse((ev as MessageEvent).data) as AppEvent); } catch { /* ignore malformed */ }
     });
@@ -657,6 +687,56 @@ async function resyncAll() {
     await Promise.all([loadDocs(), loadKb(), loadReview(), loadSources(), loadRepos()]);
   });
 }
+
+// ---------------------------------------------------------------- usage dashboard (app-wide)
+
+/** Fetch limits + consumption. The server serves cached limits and refreshes stale ones (> 60 s) in the background. */
+export async function loadUsage(days = state.usageDays) {
+  try {
+    const usage = await api.usage(days);
+    setState({ usage, usageDays: days, usageLoadedAt: Date.now() });
+  } catch { /* the meter simply stays hidden; the dashboard shows its own error */ }
+}
+let usageTimer: ReturnType<typeof setTimeout> | undefined;
+function scheduleUsageRefetch(delay: number) {
+  clearTimeout(usageTimer);
+  usageTimer = setTimeout(() => void loadUsage(), delay);
+}
+/** Explicit refresh (the owner pressed Refresh): asks the server to re-read the provider now. */
+export async function refreshUsageNow(provider?: 'claude' | 'chatgpt' | 'openrouter') {
+  await api.refreshUsage(provider);
+  await loadUsage();
+}
+/**
+ * Background re-reads (explicit intervals): every 60 s while the dashboard is open, every 5 min otherwise (for the header
+ * meter). Each GET lets the server refresh snapshots older than 60 s; live updates also arrive as `usage.updated` events.
+ */
+const USAGE_POLL_OPEN_MS = 60_000;
+const USAGE_POLL_CLOSED_MS = 5 * 60_000;
+let usagePoll: ReturnType<typeof setTimeout> | undefined;
+function startUsagePolling() {
+  clearTimeout(usagePoll);
+  const tick = () => {
+    void loadUsage();
+    usagePoll = setTimeout(tick, state.appView === 'usage' ? USAGE_POLL_OPEN_MS : USAGE_POLL_CLOSED_MS);
+  };
+  usagePoll = setTimeout(tick, state.appView === 'usage' ? USAGE_POLL_OPEN_MS : USAGE_POLL_CLOSED_MS);
+}
+export function openUsage() {
+  if (state.appView === 'usage') return;
+  setState({ appView: 'usage', sidebarOpen: false });
+  if (location.pathname !== USAGE_PATH) history.pushState({ usage: true }, '', USAGE_PATH);
+  void loadUsage();
+  startUsagePolling();
+}
+/** Back to where the owner was: the previous history entry when the dashboard was opened from inside the app. */
+export function closeUsage() {
+  if ((history.state as { usage?: boolean } | null)?.usage) { history.back(); return; }
+  setState({ appView: 'main' });
+  history.replaceState(null, '', pathFor(state.activeProjectId, state.selectedGroupId, state.selectedDiscussionId));
+  startUsagePolling();
+}
+export function setUsageDays(days: 7 | 30) { setState({ usageDays: days }); void loadUsage(days); }
 
 // ---------------------------------------------------------------- actions
 
