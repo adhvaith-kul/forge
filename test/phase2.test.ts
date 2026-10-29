@@ -65,3 +65,42 @@ test('C2: Finish applies only the ticked approvals atomically, then ends; untick
     assert.equal((await t.api(`/discussions/${t.discussion.id}/finish`, { method: 'POST', body: {} })).status, 409);
   } finally { await t.close(); }
 });
+
+test('a failed wrap-up is recorded on the discussion; a new wrap-up clears it', async () => {
+  let fail = true;
+  const t = await boot(async (who, req) => {
+    if (req.input.at(-1)!.text.includes('wrap-up')) {
+      if (fail) return { error: { code: 'usage_limit', message: 'You have hit your usage limit' } };
+      return { text: '## Conclusions\n- done' };
+    }
+    return { text: 'ok' };
+  });
+  try {
+    await t.say('@GPT hi');
+    await t.say('/wrap');
+    let d = (await t.api(`/discussions/${t.discussion.id}`)).body.discussion;
+    assert.equal(d.status, 'active');
+    assert.equal(d.synthesisMessageId, null);
+    assert.equal(d.wrapError, 'You have hit your usage limit');
+    fail = false;
+    await t.api(`/discussions/${t.discussion.id}/wrap`, { method: 'POST', body: {} });
+    await t.app.engine.waitIdle(t.discussion.id);
+    d = (await t.api(`/discussions/${t.discussion.id}`)).body.discussion;
+    assert.equal(d.wrapError, null);
+    assert.ok(d.synthesisMessageId);
+  } finally { await t.close(); }
+});
+
+test('source uploads emit sources.updated for live refresh', async () => {
+  const t = await boot(() => ({ text: 'ok' }));
+  const seen: string[] = [];
+  const unsub = t.app.bus.subscribe(e => { if (e.event.type === 'sources.updated') seen.push(e.event.projectId); });
+  try {
+    const res = await fetch(`http://127.0.0.1:${t.app.http.port}/api/projects/${t.project.id}/sources`, {
+      method: 'POST', headers: { 'x-fo-token': 'tok', 'content-type': 'application/octet-stream', 'x-filename': 'notes.md' },
+      body: '# Notes\n\nHello world.',
+    });
+    assert.equal(res.status, 200);
+    assert.deepEqual(seen, [t.project.id]);
+  } finally { unsub(); await t.close(); }
+});

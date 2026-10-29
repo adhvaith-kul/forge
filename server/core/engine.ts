@@ -79,8 +79,8 @@ export class Engine {
       }
     }
     for (const row of this.store.db.prepare(`SELECT id FROM discussions WHERE status='wrapping'`).all() as { id: string }[]) {
-      this.store.updateDiscussion(row.id, { status: 'active' });
-      this.notice(row.id, 'Wrap-up was interrupted by an app restart. Choose Wrap Up again to finish it.');
+      this.store.updateDiscussion(row.id, { status: 'active', wrapError: 'The app restarted before the wrap-up finished.' });
+      this.notice(row.id, 'Wrap-up was interrupted by an app restart. Choose Finish again to complete it.');
     }
   }
 
@@ -229,7 +229,7 @@ export class Engine {
       this.emitRun(this.store.updateRun(r.id, { status: 'cancelled', endedAt: nowIso(), errorCode: 'stopped' }));
     }
     for (const a of this.active.values()) if (a.run.discussionId === d.id) a.controller.abort();
-    if (d.status === 'wrapping') this.store.updateDiscussion(d.id, { status: 'active' });
+    if (d.status === 'wrapping') this.store.updateDiscussion(d.id, { status: 'active', wrapError: 'The wrap-up was stopped before it started.' });
     this.emitDiscussion(d.id);
     this.checkIdle(d.id);
   }
@@ -258,7 +258,7 @@ export class Engine {
     const group = this.store.group(d.groupId)!;
     const synth = synthesizerId ?? group.synthesizerId ?? people[0].id;
     if (!people.some(p => p.id === synth)) throw new EngineError('Synthesizer is not a participant');
-    this.store.updateDiscussion(d.id, { status: 'wrapping' });
+    this.store.updateDiscussion(d.id, { status: 'wrapping', wrapError: null });
     this.store.closeAllBudgets(d.id, 'wrap_up');
     for (const r of this.store.runs(d.id, ['queued', 'awaiting_approval'])) {
       if (r.automatic) this.emitRun(this.store.updateRun(r.id, { status: 'cancelled', endedAt: nowIso(), errorCode: 'wrap_up' }));
@@ -500,7 +500,8 @@ export class Engine {
       }));
       if (err?.code === 'usage_limit' || err?.code === 'model_mismatch' || err?.code === 'billing_source') this.store.closeBudget(run.rootId, err.code);
       if (run.kind === 'synthesis') {
-        this.store.updateDiscussion(d.id, { status: 'active' });
+        this.store.updateDiscussion(d.id, { status: 'active',
+          wrapError: err?.message ?? (status === 'stopped' ? 'The wrap-up was stopped before it finished.' : 'The wrap-up failed.') });
         this.emitDiscussion(d.id);
       }
       return;

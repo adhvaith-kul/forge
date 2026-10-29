@@ -293,4 +293,7 @@ ALTER TABLE artifact_versions ADD COLUMN run_id TEXT;
 CREATE INDEX artifact_versions_run ON artifact_versions(run_id);
 CREATE INDEX artifacts_discussion ON artifacts(discussion_id);
 `,
+  /* 4 — Phase 2: record why the last wrap-up failed (explicit, for the Finish sheet) */ `
+ALTER TABLE discussions ADD COLUMN wrap_error TEXT;
+`,
 ];
