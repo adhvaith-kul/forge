@@ -1,6 +1,6 @@
 # Founders Office — Architecture
 
-Status: **proposed, awaiting owner approval** (2026-10-29)
+Status: **approved by owner** (2026-10-29): fresh build, porting Parley ideas
 
 A local-first macOS app where the owner, GPT and Claude collaborate in persistent
 group chats to produce product and architecture specifications.
