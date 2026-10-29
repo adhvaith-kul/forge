@@ -62,6 +62,7 @@ test('the CTO runs read-only: no Edit/Write/Bash, only its app tools; no merge o
   const [inv] = t.invocations();
   const a = inv.argv!;
   assert.equal(a[a.indexOf('--tools') + 1], 'Read,Grep,Glob');
+  assert.ok(a.includes('--restricted'), 'confined to its working directory like discussion repo turns');
   const allowed = a[a.indexOf('--allowedTools') + 1].split(',');
   assert.deepEqual(allowed.filter(x => !x.startsWith('mcp__app__')), ['Read', 'Grep', 'Glob']);
   for (const w of ['Edit', 'Write', 'Bash', 'NotebookEdit']) assert.ok(!allowed.some(x => x === w || x.startsWith(`${w}(`)), w);
