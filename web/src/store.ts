@@ -2,8 +2,8 @@
 import { useSyncExternalStore } from 'react';
 import { api, token } from './api.ts';
 import type {
-  AppEvent, Discussion, DiscussionView, DocDetail, DocumentSummary, Group, GroupView, KbItem, Message, Project, ProviderStatus, Repo, Run,
-  Source,
+  AppEvent, Discussion, DiscussionView, DocDetail, DocumentSummary, Effort, Group, GroupView, KbItem, Message, Project, ProviderStatus, Repo,
+  ReviewData, Run, Source,
 } from './types.ts';
 
 export interface Optimistic { clientId: string; discussionId: string; text: string; targets: string[]; replyToId: string | null; error?: string }
@@ -24,7 +24,9 @@ export interface State {
   sidebarOpen: boolean;
   toast: { kind: 'error' | 'info'; text: string } | null;
   loaded: boolean;
-  rightTab: 'docs' | 'knowledge' | 'sources';
+  rightTab: 'review' | 'docs' | 'knowledge' | 'sources';
+  /** D1: everything awaiting the owner's approval in the open project (server-computed). */
+  review: ReviewData | null;
   sources: Source[];
   repos: Repo[];
   ghAvailable: boolean;
@@ -43,7 +45,7 @@ let state: State = {
   groupView: null, discussionView: null, live: {}, optimistic: [], providers: [], connection: 'connecting',
   // The pane is closed by default; it is opened per discussion (see paneFor / maybeAutoOpen).
   docsOpen: false, sidebarOpen: false, toast: null, loaded: false,
-  rightTab: readPref('rightTab', 'docs'), sources: [], repos: [], ghAvailable: false, docs: [], selectedDocId: null, docDetail: null, kb: [], paneProjectId: null, paneGroupId: null,
+  rightTab: readPref('rightTab', 'docs'), review: null, sources: [], repos: [], ghAvailable: false, docs: [], selectedDocId: null, docDetail: null, kb: [], paneProjectId: null, paneGroupId: null,
   docFocus: null,
 };
 const listeners = new Set<() => void>();
@@ -54,6 +56,14 @@ function readPref<T>(k: string, d: T): T {
 function writePref(k: string, v: unknown) { try { localStorage.setItem(`fo.${k}`, JSON.stringify(v)); } catch { /* ignore */ } }
 
 export function getState() { return state; }
+
+/** E1: the model and effort the owner last chose per provider (explicit memory, used to preselect; never guessed). */
+export function lastModelFor(provider: string): { model: string; effort: Effort | null } | null {
+  return readPref<{ model: string; effort: Effort | null } | null>(`lastModel.${provider}`, null);
+}
+export function rememberModel(provider: string, model: string, effort: Effort | null) {
+  if (provider && model) writePref(`lastModel.${provider}`, { model, effort });
+}
 export function setState(patch: Partial<State> | ((s: State) => Partial<State>)) {
   const p = typeof patch === 'function' ? patch(state) : patch;
   state = { ...state, ...p };
@@ -159,21 +169,20 @@ export function maybeAutoOpen() {
   if (!view || !id || view.discussion.id !== id) return;
   if (paneFor(id).auto) return;
   const hasDoc = !!view.document || state.docs.some(d => d.discussionId === id);
-  const hasReview = state.kb.some(i => i.status === 'proposed' && i.discussionId === id);
+  const hasReview = !!state.review && (state.review.knowledge.some(i => i.discussionId === id)
+    || state.review.documents.some(d => d.document.discussionId === id));
   if (!hasDoc && !hasReview) return;
   if (!wideScreen()) { writePane(id, { auto: true }); return; }
   writePane(id, { auto: true, open: true });
-  const tab: State['rightTab'] = hasDoc ? 'docs' : 'knowledge';
+  const tab: State['rightTab'] = hasDoc ? 'docs' : 'review';
   writePref('rightTab', tab);
   setState({ docsOpen: true, rightTab: tab });
   if (view.document && state.selectedDocId !== view.document.id) void selectDoc(view.document.id).catch(() => {});
 }
 
-/** Items waiting for the owner: proposed knowledge in the project + documents whose latest version is not approved. */
+/** Items waiting for the owner, as counted by the server (GET /projects/:id/review). */
 export function reviewCount(s: State): number {
-  const kb = s.kb.filter(i => i.status === 'proposed').length;
-  const docs = s.docs.filter(d => d.headNumber != null && d.approvedNumber !== d.headNumber).length;
-  return kb + docs;
+  return s.review?.count ?? 0;
 }
 
 /** Open the pane on a document version's changes (from a message's document chip). */
@@ -212,8 +221,8 @@ function mergeMessages(a: Message[], b: Message[]) {
 
 export async function loadPane(projectId: string, groupId: string) {
   const changed = state.paneProjectId !== projectId || state.paneGroupId !== groupId;
-  setState(changed ? { paneProjectId: projectId, paneGroupId: groupId, docs: [], kb: [], selectedDocId: null, docDetail: null, sources: [], repos: [] } : {});
-  await Promise.all([loadDocs(), loadKb(), loadSources(), loadRepos()]).catch(e => toast((e as Error).message));
+  setState(changed ? { paneProjectId: projectId, paneGroupId: groupId, docs: [], kb: [], review: null, selectedDocId: null, docDetail: null, sources: [], repos: [] } : {});
+  await Promise.all([loadDocs(), loadKb(), loadReview(), loadSources(), loadRepos()]).catch(e => toast((e as Error).message));
 }
 
 export async function loadDocs() {
@@ -245,6 +254,14 @@ export async function loadKb() {
   maybeAutoOpen();
 }
 
+export async function loadReview() {
+  const pid = state.paneProjectId;
+  if (!pid) return;
+  const review = await api.review(pid);
+  if (state.paneProjectId === pid) setState({ review });
+  maybeAutoOpen();
+}
+
 export function setRightTab(tab: State['rightTab']) {
   writePref('rightTab', tab);
   if (state.selectedDiscussionId) writePane(state.selectedDiscussionId, { open: true });
@@ -253,6 +270,11 @@ export function setRightTab(tab: State['rightTab']) {
 
 let docTimer: ReturnType<typeof setTimeout> | undefined;
 let kbTimer: ReturnType<typeof setTimeout> | undefined;
+let reviewTimer: ReturnType<typeof setTimeout> | undefined;
+function scheduleReview() {
+  clearTimeout(reviewTimer);
+  reviewTimer = setTimeout(() => void loadReview().catch(() => {}), 150);
+}
 function onArtifactUpdated(projectId: string, artifactId: string) {
   if (projectId !== state.paneProjectId) return;
   clearTimeout(docTimer);
@@ -260,11 +282,13 @@ function onArtifactUpdated(projectId: string, artifactId: string) {
     void loadDocs().catch(() => {});
     if (state.selectedDocId && (!artifactId || artifactId === state.selectedDocId)) void selectDoc(state.selectedDocId).catch(() => {});
   }, 150);
+  scheduleReview();
 }
 function onKbUpdated(projectId: string) {
   if (projectId !== state.paneProjectId) return;
   clearTimeout(kbTimer);
   kbTimer = setTimeout(() => void loadKb().catch(() => {}), 150);
+  scheduleReview();
 }
 
 /** Navigate to any message: scroll if it is on screen, otherwise switch project/group/discussion first. */
@@ -439,9 +463,11 @@ export function connectEvents() {
   source.addEventListener('hello', () => {
     const wasDown = state.connection === 'down';
     setState({ connection: 'open' });
-    if (wasDown) { scheduleRefetch(0); void loadDocs().catch(() => {}); void loadKb().catch(() => {}); }
+    if (wasDown) { scheduleRefetch(0); void loadDocs().catch(() => {}); void loadKb().catch(() => {}); void loadReview().catch(() => {}); }
   });
   source.addEventListener('resync', () => { void resyncAll(); });
+  // Provider sign-in/limit changes: refresh the status shown in the banner and the Providers dialog.
+  source.addEventListener('provider.status', () => { void refreshProviders(); });
   for (const t of ['message.created', 'message.updated', 'run.updated', 'run.delta', 'discussion.updated', 'artifact.updated', 'kb.updated']) {
     source.addEventListener(t, ev => {
       try { enqueue(JSON.parse((ev as MessageEvent).data) as AppEvent); } catch { /* ignore malformed */ }
@@ -454,7 +480,7 @@ async function resyncAll() {
   await attempt(async () => {
     if (state.selectedGroupId) await refreshGroup();
     if (state.selectedDiscussionId) await selectDiscussion(state.selectedDiscussionId);
-    await Promise.all([loadDocs(), loadKb(), loadSources(), loadRepos()]);
+    await Promise.all([loadDocs(), loadKb(), loadReview(), loadSources(), loadRepos()]);
   });
 }
 

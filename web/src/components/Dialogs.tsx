@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api, type NewParticipant } from '../api.ts';
-import { attempt, getState, loadGroups, newDiscussion, refreshGroup, refreshProviders, selectGroup, setState, toast, useStore } from '../store.ts';
+import { attempt, getState, lastModelFor, loadGroups, newDiscussion, refreshGroup, refreshProviders, rememberModel, selectGroup, setState, toast, useStore } from '../store.ts';
 import type { Effort, Mode, ModelCatalog, Participant } from '../types.ts';
 import { MODE_DESC, MODE_LABEL, PALETTE, ROLE_PRESETS, defaultDiscussionName, providerLabel } from '../lib.ts';
 import { Avatar, Field, Modal } from './ui.tsx';
@@ -23,40 +23,42 @@ function useCatalog(provider: string | undefined, refreshKey = 0) {
   return { cat, err };
 }
 
-function ModelPicker({ provider, model, effort, onChange }: {
-  provider: string; model: string; effort: Effort | null; onChange: (model: string, effort: Effort | null) => void;
+const ALL_EFFORTS: Effort[] = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
+
+/**
+ * Model + effort selects. No automatic choice: the caller supplies the value (e.g. the owner's last-used model), and an
+ * empty model shows "Choose a model". Effort defaults to what the provider reports as the model's default, else none.
+ */
+export function ModelPicker({ provider, model, effort, onChange, compact }: {
+  provider: string; model: string; effort: Effort | null; onChange: (model: string, effort: Effort | null) => void; compact?: boolean;
 }) {
   const [refresh, setRefresh] = useState(0);
   const { cat, err } = useCatalog(provider, refresh);
   const info = cat?.models.find(m => m.id === model);
-  useEffect(() => {
-    // Pick a sensible default once the catalog arrives.
-    if (cat && cat.models.length && !cat.models.some(m => m.id === model)) {
-      const first = cat.models.find(m => !(m.notes ?? []).some(n => /credit/i.test(n))) ?? cat.models[0];
-      onChange(first.id, first.efforts ? (first.defaultEffort ?? (first.efforts.includes('high') ? 'high' : first.efforts[0])) : null);
-    }
-  }, [cat]); // eslint-disable-line react-hooks/exhaustive-deps
+  const effortsKnown = !!info?.efforts;
+  const effortOptions = info?.efforts ?? (model ? ALL_EFFORTS : []);
   return (
-    <div className="model-picker">
-      <Field label="Model" hint={
+    <div className={`model-picker${compact ? ' compact' : ''}`}>
+      <Field label="Model" hint={compact ? (err ? <span className="error-text">Couldn't load models: {err}</span> : undefined) :
         err ? <span className="error-text">Couldn't load models: {err}</span>
           : cat ? <>{cat.source === 'static-fallback' ? 'Source: static fallback list (provider did not report its models). ' : `Fetched from provider ${new Date(cat.fetchedAt).toLocaleString()}. `}
             <button type="button" className="link-btn small" onClick={() => setRefresh(r => r + 1)}>Refresh</button></> : 'Loading models…'}>
         <select value={model} onChange={e => {
           const m = cat?.models.find(x => x.id === e.target.value);
-          onChange(e.target.value, m?.efforts ? (m.efforts.includes(effort as Effort) ? effort : m.defaultEffort ?? m.efforts[0]) : null);
+          onChange(e.target.value, m?.efforts ? (m.efforts.includes(effort as Effort) ? effort : m.defaultEffort ?? null) : null);
         }}>
+          {!model && <option value="">Choose a model…</option>}
           {!cat?.models.some(m => m.id === model) && model && <option value={model}>{model} (not in current list)</option>}
-          {cat?.models.map(m => <option key={m.id} value={m.id}>{m.displayName}{m.displayName !== m.id ? ` — ${m.id}` : ''}</option>)}
+          {cat?.models.map(m => <option key={m.id} value={m.id} title={m.id}>{m.displayName}{!compact && m.displayName !== m.id ? ` — ${m.id}` : ''}</option>)}
         </select>
       </Field>
-      <Field label="Reasoning effort" hint={info && !info.efforts ? 'Effort support unknown for this model — it will be checked on first use.' : undefined}>
-        <select value={effort ?? ''} onChange={e => onChange(model, (e.target.value || null) as Effort | null)} disabled={!info?.efforts}>
-          <option value="">{info?.efforts ? 'Provider default' : 'Unknown'}</option>
-          {(info?.efforts ?? []).map(x => <option key={x} value={x}>{x}</option>)}
+      <Field label="Reasoning effort" hint={model && !effortsKnown && info ? 'Untested on this route — sent as chosen; an unsupported value fails with a clear error.' : undefined}>
+        <select value={effort ?? ''} onChange={e => onChange(model, (e.target.value || null) as Effort | null)} disabled={!model}>
+          <option value="">Provider default</option>
+          {effortOptions.map(x => <option key={x} value={x}>{x}{!effortsKnown ? ' (untested)' : ''}</option>)}
         </select>
       </Field>
-      {(info?.notes ?? []).length > 0 && <ul className="notes">{info!.notes!.map(n => <li key={n}>{n}</li>)}</ul>}
+      {!compact && (info?.notes ?? []).length > 0 && <ul className="notes">{info!.notes!.map(n => <li key={n}>{n}</li>)}</ul>}
     </div>
   );
 }
@@ -93,45 +95,62 @@ export function CreateProjectDialog({ onClose, onCreated }: { onClose: () => voi
 
 // ------------------------------------------------------------------ group
 
-interface Draft extends NewParticipant { key: string; preset: string }
+interface Draft extends NewParticipant { key: string; preset: string; customize: boolean }
 
-function draftFor(provider: string, i: number, preset: 'pm' | 'tl'): Draft {
-  const name = provider === 'chatgpt' ? 'GPT' : provider === 'claude-cli' ? 'Claude' : `Agent${i + 1}`;
-  return { key: crypto.randomUUID(), name, provider, model: '', effort: null, roleTitle: ROLE_PRESETS[preset].title,
-    rolePrompt: ROLE_PRESETS[preset].prompt, color: PALETTE[i % PALETTE.length], preset };
+function draftFor(provider: string, i: number, preset: string, name?: string): Draft {
+  const pr = ROLE_PRESETS[preset];
+  const last = provider ? lastModelFor(provider) : null;
+  return {
+    key: crypto.randomUUID(), name: name ?? (provider === 'chatgpt' ? 'GPT' : provider === 'claude-cli' ? 'Claude' : `Agent${i + 1}`), provider,
+    // E1: preselect only the model the owner last chose for this provider; otherwise "Choose a model".
+    model: last?.model ?? '', effort: last?.effort ?? null,
+    roleTitle: pr?.title ?? '', rolePrompt: pr?.prompt ?? '', color: PALETTE[i % PALETTE.length], preset: pr ? preset : 'custom', customize: false,
+  };
 }
+
+type TemplateId = 'product' | 'critical' | 'blank';
+const TEMPLATES: { id: TemplateId; title: string; desc: string; participants: { provider: string; preset: string; name: string }[] }[] = [
+  { id: 'product', title: 'Product team', desc: 'GPT as Product Manager + Claude as Technical Lead',
+    participants: [{ provider: 'chatgpt', preset: 'pm', name: 'GPT' }, { provider: 'claude-cli', preset: 'tl', name: 'Claude' }] },
+  { id: 'critical', title: 'Critical review', desc: 'GPT as Product Manager + Claude as Critical Reviewer',
+    participants: [{ provider: 'chatgpt', preset: 'pm', name: 'GPT' }, { provider: 'claude-cli', preset: 'critic', name: 'Claude' }] },
+  { id: 'blank', title: 'Blank', desc: 'Choose participants and roles yourself', participants: [] },
+];
 
 export function CreateGroupDialog({ projectId, onClose }: { projectId: string; onClose: () => void }) {
   const providers = useStore(s => s.providers);
   const projects = useStore(s => s.projects);
   const [project, setProject] = useState(projectId);
+  const [template, setTemplate] = useState<TemplateId>('product');
   const [name, setName] = useState('');
   const [topic, setTopic] = useState('');
   const [mode, setMode] = useState<Mode>('manual');
   const [autoLimit, setAutoLimit] = useState(4);
+  const [groupCustom, setGroupCustom] = useState(false);
   const [busy, setBusy] = useState(false);
-  const ids = providers.map(p => p.provider);
-  const [drafts, setDrafts] = useState<Draft[]>(() => {
-    const gpt = ids.includes('chatgpt') ? 'chatgpt' : ids[0];
-    const claude = ids.includes('claude-cli') ? 'claude-cli' : ids[1] ?? ids[0];
-    return [gpt && draftFor(gpt, 0, 'pm'), claude && draftFor(claude, 1, 'tl')].filter(Boolean) as Draft[];
-  });
+  const fromTemplate = (id: TemplateId) => TEMPLATES.find(t => t.id === id)!.participants.map((p, i) => draftFor(p.provider, i, p.preset, p.name));
+  const [drafts, setDrafts] = useState<Draft[]>(() => fromTemplate('product'));
   useEffect(() => { if (!providers.length) void refreshProviders(); }, [providers.length]);
+  const pick = (id: TemplateId) => { setTemplate(id); setDrafts(fromTemplate(id)); };
 
   const patch = (key: string, p: Partial<Draft>) => setDrafts(ds => ds.map(d => d.key === key ? { ...d, ...p } : d));
   const handles = drafts.map(d => (d.handle || d.name).replace(/[^A-Za-z0-9_-]/g, '').toLowerCase());
   const dupHandle = handles.some((h, i) => handles.indexOf(h) !== i);
-  const valid = name.trim() && drafts.length > 0 && drafts.every(d => d.name.trim() && d.provider && d.model) && !dupHandle;
+  const configured = new Set(providers.map(p => p.provider));
+  const missingProvider = drafts.some(d => !configured.has(d.provider as never));
+  const valid = name.trim() && drafts.length > 0 && drafts.every(d => d.name.trim() && d.provider && d.model) && !dupHandle && !missingProvider;
+  const needsModel = drafts.some(d => !d.model);
 
   const submit = async () => {
     if (!valid) return;
     setBusy(true);
     const view = await attempt(() => api.createGroup(project, {
       name: name.trim(), defaultMode: mode, autoLimit, topic,
-      participants: drafts.map(({ key: _k, preset: _p, ...d }) => d),
+      participants: drafts.map(({ key: _k, preset: _p, customize: _c, ...d }) => d),
     }));
     setBusy(false);
     if (!view) return;
+    for (const d of drafts) rememberModel(d.provider, d.model, d.effort);
     await loadGroups(project);
     setState(s => ({ expanded: { ...s.expanded, [project]: true } }));
     await selectGroup(view.group.id);
@@ -140,75 +159,115 @@ export function CreateGroupDialog({ projectId, onClose }: { projectId: string; o
 
   return (
     <Modal wide title="New group chat" onClose={onClose} footer={<>
-      {dupHandle && <span className="error-text">Each participant needs a unique name/handle.</span>}
+      {dupHandle ? <span className="error-text">Each participant needs a unique name.</span>
+        : missingProvider ? <span className="error-text">A participant uses a provider that isn't available — change it under Customize.</span>
+          : needsModel ? <span className="muted small">Choose a model for each participant.</span> : null}
       <button type="button" className="btn ghost" onClick={onClose}>Cancel</button>
       <button type="button" className="btn primary" disabled={!valid || busy} onClick={() => void submit()}>Create group</button>
     </>}>
-      <div className="grid-2">
+      <div className="template-cards" role="radiogroup" aria-label="Template">
+        {TEMPLATES.map(t => (
+          <button key={t.id} type="button" role="radio" aria-checked={template === t.id} className={`template-card${template === t.id ? ' on' : ''}`} onClick={() => pick(t.id)}>
+            <strong>{t.title}</strong><span>{t.desc}</span>
+          </button>
+        ))}
+      </div>
+      <div className={projects.length > 1 ? 'grid-2' : ''}>
         <Field label="Group name"><input value={name} onChange={e => setName(e.target.value)} placeholder="Architecture" maxLength={200} /></Field>
-        <Field label="Project">
-          <select value={project} onChange={e => setProject(e.target.value)}>
-            {projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
-          </select>
-        </Field>
+        {projects.length > 1 && (
+          <Field label="Project">
+            <select value={project} onChange={e => setProject(e.target.value)}>
+              {projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+            </select>
+          </Field>
+        )}
       </div>
       <Field label="First discussion topic (optional)" hint="Left empty, the discussion is named with the date and time.">
         <input value={topic} onChange={e => setTopic(e.target.value)} placeholder={defaultDiscussionName()} />
       </Field>
-      <div className="grid-2">
-        <Field label="Default discussion mode" hint={MODE_DESC[mode]}>
-          <select value={mode} onChange={e => setMode(e.target.value as Mode)}>
-            {(['manual', 'auto', 'settle'] as Mode[]).map(m => <option key={m} value={m}>{MODE_LABEL[m]}</option>)}
-          </select>
-        </Field>
-        <Field label="Automatic turns per message" hint={`Used by “${MODE_LABEL.auto}”; enforced by the app.`}>
-          <input type="number" min={0} max={50} value={autoLimit} onChange={e => setAutoLimit(parseInt(e.target.value, 10) || 0)} />
-        </Field>
-      </div>
+
       <h3 className="section-title">Participants</h3>
       {providers.length === 0 && <p className="muted">No providers available. Check the Providers panel.</p>}
-      {drafts.map((d, i) => (
-        <fieldset key={d.key} className="participant-card">
-          <legend><Avatar name={d.name || '?'} color={d.color} size={22} /> {d.name || 'Participant'}</legend>
-          <div className="grid-3">
-            <Field label="Name" hint={`Addressed as @${(d.handle || d.name).replace(/[^A-Za-z0-9_-]/g, '')}`}>
-              <input value={d.name} onChange={e => patch(d.key, { name: e.target.value })} maxLength={60} />
-            </Field>
-            <Field label="Provider">
-              <select value={d.provider} onChange={e => patch(d.key, { provider: e.target.value, model: '', effort: null })}>
-                {providers.map(p => <option key={p.provider} value={p.provider}>{providerLabel(p.provider)}{p.ready ? '' : ' (not ready)'}</option>)}
-              </select>
-            </Field>
-            <Field label="Color">
-              <div className="swatches">
-                {PALETTE.map(c => <button key={c} type="button" className={`swatch${c === d.color ? ' on' : ''}`} style={{ background: c }}
-                  onClick={() => patch(d.key, { color: c })} aria-label={`Color ${c}`} />)}
+      {drafts.map(d => (
+        <div key={d.key} className="participant-row">
+          <div className="participant-row-head">
+            <Avatar name={d.name || '?'} color={d.color} size={26} />
+            <div className="participant-row-name">
+              <strong>{d.name || 'Participant'}</strong>
+              <span className="muted small">{d.roleTitle || 'No role'} · {providerLabel(d.provider)}{configured.has(d.provider as never) ? '' : ' (not available)'}</span>
+            </div>
+            <button type="button" className="link-btn small" aria-expanded={d.customize} onClick={() => patch(d.key, { customize: !d.customize })}>
+              {d.customize ? 'Hide details' : 'Customize'}
+            </button>
+          </div>
+          {d.provider && configured.has(d.provider as never) && (
+            <ModelPicker compact provider={d.provider} model={d.model} effort={d.effort} onChange={(model, effort) => patch(d.key, { model, effort })} />
+          )}
+          {d.customize && (
+            <div className="customize">
+              <div className="grid-3">
+                <Field label="Name" hint={`Addressed as @${(d.handle || d.name).replace(/[^A-Za-z0-9_-]/g, '')}`}>
+                  <input value={d.name} onChange={e => patch(d.key, { name: e.target.value })} maxLength={60} />
+                </Field>
+                <Field label="Provider">
+                  <select value={d.provider} onChange={e => {
+                    const last = lastModelFor(e.target.value);
+                    patch(d.key, { provider: e.target.value, model: last?.model ?? '', effort: last?.effort ?? null });
+                  }}>
+                    {!configured.has(d.provider as never) && <option value={d.provider}>{providerLabel(d.provider)} (not available)</option>}
+                    {providers.map(p => <option key={p.provider} value={p.provider}>{providerLabel(p.provider)}{p.ready ? '' : ' (not ready)'}</option>)}
+                  </select>
+                </Field>
+                <Field label="Color">
+                  <div className="swatches">
+                    {PALETTE.map(c => <button key={c} type="button" className={`swatch${c === d.color ? ' on' : ''}`} style={{ background: c }}
+                      onClick={() => patch(d.key, { color: c })} aria-label={`Color ${c}`} />)}
+                  </div>
+                </Field>
               </div>
-            </Field>
-          </div>
-          {d.provider && <ModelPicker provider={d.provider} model={d.model} effort={d.effort} onChange={(model, effort) => patch(d.key, { model, effort })} />}
-          <div className="grid-2">
-            <Field label="Role preset">
-              <select value={d.preset} onChange={e => {
-                const pr = ROLE_PRESETS[e.target.value];
-                patch(d.key, pr ? { preset: e.target.value, roleTitle: pr.title, rolePrompt: pr.prompt } : { preset: 'custom' });
-              }}>
-                <option value="pm">Product Manager</option>
-                <option value="tl">Technical Lead</option>
-                <option value="critic">Critical Reviewer</option>
-                <option value="custom">Custom</option>
-              </select>
-            </Field>
-            <Field label="Role title"><input value={d.roleTitle} onChange={e => patch(d.key, { roleTitle: e.target.value, preset: 'custom' })} maxLength={100} /></Field>
-          </div>
-          <Field label="Role instructions"><textarea rows={5} value={d.rolePrompt} onChange={e => patch(d.key, { rolePrompt: e.target.value, preset: 'custom' })} /></Field>
-          {drafts.length > 1 && <button type="button" className="link-btn small danger-text" onClick={() => setDrafts(ds => ds.filter(x => x.key !== d.key))}>Remove participant</button>}
-          {i === drafts.length - 1 && <span />}
-        </fieldset>
+              <div className="grid-2">
+                <Field label="Role preset">
+                  <select value={d.preset} onChange={e => {
+                    const pr = ROLE_PRESETS[e.target.value];
+                    patch(d.key, pr ? { preset: e.target.value, roleTitle: pr.title, rolePrompt: pr.prompt } : { preset: 'custom' });
+                  }}>
+                    <option value="pm">Product Manager</option>
+                    <option value="tl">Technical Lead</option>
+                    <option value="critic">Critical Reviewer</option>
+                    <option value="custom">Custom</option>
+                  </select>
+                </Field>
+                <Field label="Role title"><input value={d.roleTitle} onChange={e => patch(d.key, { roleTitle: e.target.value, preset: 'custom' })} maxLength={100} /></Field>
+              </div>
+              <Field label="Role instructions"><textarea rows={5} value={d.rolePrompt} onChange={e => patch(d.key, { rolePrompt: e.target.value, preset: 'custom' })} /></Field>
+              {drafts.length > 1 && <button type="button" className="link-btn small danger-text" onClick={() => setDrafts(ds => ds.filter(x => x.key !== d.key))}>Remove participant</button>}
+            </div>
+          )}
+        </div>
       ))}
       {providers.length > 0 && (
-        <button type="button" className="btn small" onClick={() => setDrafts(ds => [...ds, draftFor(providers[0].provider, ds.length, 'pm')])}>+ Add participant</button>
+        <button type="button" className="btn small" onClick={() => setDrafts(ds => [...ds, { ...draftFor(providers[0].provider, ds.length, 'custom', ''), customize: true }])}>
+          + Add participant
+        </button>
       )}
+
+      <div className="group-custom">
+        <button type="button" className="link-btn small" aria-expanded={groupCustom} onClick={() => setGroupCustom(v => !v)}>
+          {groupCustom ? 'Hide discussion defaults' : `Customize discussion defaults (${MODE_LABEL[mode]}${mode === 'auto' ? `, ${autoLimit} turns` : ''})`}
+        </button>
+        {groupCustom && (
+          <div className="grid-2">
+            <Field label="Default discussion mode" hint={MODE_DESC[mode]}>
+              <select value={mode} onChange={e => setMode(e.target.value as Mode)}>
+                {(['manual', 'auto', 'settle'] as Mode[]).map(m => <option key={m} value={m}>{MODE_LABEL[m]}</option>)}
+              </select>
+            </Field>
+            <Field label="Automatic turns per message" hint={`Used by “${MODE_LABEL.auto}”; enforced by the app.`}>
+              <input type="number" min={0} max={50} value={autoLimit} onChange={e => setAutoLimit(parseInt(e.target.value, 10) || 0)} />
+            </Field>
+          </div>
+        )}
+      </div>
     </Modal>
   );
 }
@@ -248,7 +307,7 @@ function ParticipantEditor({ p }: { p: Participant }) {
   const dirty = JSON.stringify(d) !== JSON.stringify({ name: p.name, model: p.model, effort: p.effort, roleTitle: p.roleTitle, rolePrompt: p.rolePrompt, color: p.color, active: p.active });
   const save = async () => {
     const ok = await attempt(() => api.updateParticipant(p.id, d));
-    if (ok) { await refreshGroup(); toast('Saved', 'info'); }
+    if (ok) { rememberModel(p.provider, d.model, d.effort); await refreshGroup(); toast('Saved', 'info'); }
   };
   return (
     <fieldset className="participant-card">
@@ -292,9 +351,9 @@ function AddParticipant({ groupId }: { groupId: string }) {
         <button type="button" className="btn ghost small" onClick={() => setOpen(false)}>Cancel</button>
         <span className="spacer" />
         <button type="button" className="btn primary small" disabled={!d.name.trim() || !d.model} onClick={async () => {
-          const { key: _k, preset: _p, ...body } = d;
+          const { key: _k, preset: _p, customize: _c, ...body } = d;
           const ok = await attempt(() => api.addParticipant(groupId, body));
-          if (ok) { await refreshGroup(); setOpen(false); }
+          if (ok) { rememberModel(body.provider, body.model, body.effort); await refreshGroup(); setOpen(false); }
         }}>Add</button>
       </div>
     </fieldset>

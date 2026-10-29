@@ -1,7 +1,7 @@
 // Project knowledge: a review queue for proposed items plus the approved knowledge base, and the briefing viewer.
 import { useEffect, useMemo, useState } from 'react';
 import { api } from '../api.ts';
-import { attempt, loadKb, openMessage, toast, useStore } from '../store.ts';
+import { attempt, loadKb, openMessage, setRightTab, toast, useStore } from '../store.ts';
 import { KB_KINDS, type KbHistory, type KbItem, type KbKind } from '../types.ts';
 import { timeLabel } from '../lib.ts';
 import { Icon, Modal } from './ui.tsx';
@@ -12,10 +12,18 @@ export const KIND_LABELS: Record<KbKind, string> = {
   rejected: 'Rejected alternatives', question: 'Open questions', disagreement: 'Unresolved disagreements',
   discovery: 'Technical discoveries', status: 'Status',
 };
-const KIND_SINGULAR: Record<KbKind, string> = {
+export const KIND_SINGULAR: Record<KbKind, string> = {
   objective: 'Objective', requirement: 'Requirement', constraint: 'Constraint', decision: 'Decision', rejected: 'Rejected alternative',
   question: 'Open question', disagreement: 'Disagreement', discovery: 'Discovery', status: 'Status',
 };
+
+/** D5: the nine stored kinds shown under four headings (storage unchanged). */
+const KIND_GROUPS: { title: string; kinds: KbKind[] }[] = [
+  { title: 'Decisions', kinds: ['decision', 'rejected'] },
+  { title: 'Requirements', kinds: ['objective', 'requirement', 'constraint'] },
+  { title: 'Open items', kinds: ['question', 'disagreement'] },
+  { title: 'Notes', kinds: ['discovery', 'status'] },
+];
 
 export function KnowledgeTab() {
   const items = useStore(s => s.kb);
@@ -28,11 +36,9 @@ export function KnowledgeTab() {
   const proposed = items.filter(i => i.status === 'proposed' && match(i));
   const approved = items.filter(i => i.status === 'approved' && match(i));
   const archived = items.filter(i => (i.status === 'rejected' || i.status === 'superseded') && match(i));
-  const byKind = useMemo(() => {
-    const m = new Map<KbKind, KbItem[]>();
-    for (const i of approved) m.set(i.kind, [...(m.get(i.kind) ?? []), i]);
-    return KB_KINDS.filter(k => m.has(k)).map(k => [k, m.get(k)!] as const);
-  }, [approved]);
+  const byGroup = useMemo(() => KIND_GROUPS
+    .map(g => [g.title, approved.filter(i => g.kinds.includes(i.kind)).sort((a, b) => g.kinds.indexOf(a.kind) - g.kinds.indexOf(b.kind))] as const)
+    .filter(([, list]) => list.length > 0), [approved]);
 
   return (
     <div className="docs-body kb">
@@ -42,25 +48,23 @@ export function KnowledgeTab() {
       </div>
       {adding && projectId && <AddItem projectId={projectId} onDone={() => setAdding(false)} />}
 
-      {proposed.length > 0 && projectId && (
-        <section className="kb-queue" aria-label="Review queue">
-          <h3>Review queue <span className="count">{proposed.length}</span></h3>
-          <p className="muted small">Proposed by participants. Nothing here is treated as decided until you approve it.</p>
-          {groupByDiscussion(proposed).map(([did, list]) => <ReviewGroup key={did ?? 'none'} projectId={projectId} discussionId={did} items={list} />)}
-        </section>
+      {proposed.length > 0 && (
+        <button type="button" className="review-link" onClick={() => setRightTab('review')}>
+          {proposed.length} proposed item{proposed.length === 1 ? '' : 's'} waiting for your review <Icon name="chevron" size={12} />
+        </button>
       )}
 
-      {byKind.length === 0 && proposed.length === 0 && (
+      {byGroup.length === 0 && proposed.length === 0 && (
         <div className="docs-empty">
           <p><strong>No project knowledge yet</strong></p>
           <p className="muted small">Approved decisions, requirements and constraints appear here and are included in every new discussion's briefing. Participants propose items — for example in a wrap-up — for you to review.</p>
         </div>
       )}
 
-      {byKind.map(([kind, list]) => (
-        <section key={kind} className="kb-section">
-          <h3>{KIND_LABELS[kind]}</h3>
-          {list.map(i => <KbCard key={i.id} item={i} />)}
+      {byGroup.map(([title, list]) => (
+        <section key={title} className="kb-section">
+          <h3>{title} <span className="muted">({list.length})</span></h3>
+          {list.map(i => <KbCard key={i.id} item={i} showKind />)}
         </section>
       ))}
 
@@ -76,14 +80,14 @@ export function KnowledgeTab() {
   );
 }
 
-function groupByDiscussion(items: KbItem[]): [string | null, KbItem[]][] {
+export function groupByDiscussion(items: KbItem[]): [string | null, KbItem[]][] {
   const m = new Map<string | null, KbItem[]>();
   for (const i of items) m.set(i.discussionId, [...(m.get(i.discussionId) ?? []), i]);
   return [...m.entries()];
 }
 
 /** D2: one discussion's proposed items, with Approve all / Reject all. */
-function ReviewGroup({ projectId, discussionId, items }: { projectId: string; discussionId: string | null; items: KbItem[] }) {
+export function ReviewGroup({ projectId, discussionId, items }: { projectId: string; discussionId: string | null; items: KbItem[] }) {
   const discussions = useStore(s => s.groupView?.discussions ?? []);
   const current = useStore(s => s.selectedDiscussionId);
   const [busy, setBusy] = useState(false);
@@ -137,7 +141,7 @@ function AddItem({ projectId, onDone }: { projectId: string; onDone: () => void 
   );
 }
 
-function KbCard({ item, review }: { item: KbItem; review?: boolean }) {
+export function KbCard({ item, review, showKind }: { item: KbItem; review?: boolean; showKind?: boolean }) {
   const groupView = useStore(s => s.groupView);
   const [editing, setEditing] = useState(false);
   const [open, setOpen] = useState(review ?? false);
@@ -157,7 +161,7 @@ function KbCard({ item, review }: { item: KbItem; review?: boolean }) {
   return (
     <article className={`kb-item ${item.status}`}>
       <header>
-        {(review || item.status !== 'approved') && <span className="chip">{KIND_SINGULAR[item.kind]}</span>}
+        {(review || showKind || item.status !== 'approved') && <span className="chip">{KIND_SINGULAR[item.kind]}</span>}
         {item.status !== 'approved' && item.status !== 'proposed' && <span className="badge muted">{item.status}</span>}
         <button type="button" className="kb-title" onClick={() => setOpen(v => !v)} aria-expanded={open}>{item.title}</button>
       </header>

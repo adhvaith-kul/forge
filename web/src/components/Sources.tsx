@@ -1,5 +1,5 @@
 // Sources library (uploaded documents, extracted locally) and connected read-only repositories.
-import { useEffect, useRef, useState, type DragEvent } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api, download, uploadSource, UPLOAD_EXTENSIONS } from '../api.ts';
 import { attempt, loadRepos, loadSources, toast, useStore } from '../store.ts';
 import type { Repo, Source, SourceChunk, SourceHit, SourceOutline } from '../types.ts';
@@ -21,15 +21,26 @@ export function SourcesTab() {
   const [q, setQ] = useState('');
   const open = sources.find(s => s.id === openId);
 
+  const [dragging, setDragging] = useState(false);
+  const uploader = useUploader();
+  // Sources can be added outside this pane (another window, the API); refresh whenever the tab opens.
+  useEffect(() => { void loadSources().catch(() => {}); }, []);
   if (open) return <SourceDetail source={open} initialChunk={focusChunk} onBack={() => { setOpenId(null); setFocusChunk(null); }} />;
   return (
-    <div className="docs-body sources">
+    // E3: files can be dropped anywhere on the pane; a full-size drop zone is shown only while there are no sources.
+    <div className={`docs-body sources${dragging ? ' dragging' : ''}`}
+      onDragEnter={e => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setDragging(true); } }}
+      onDragOver={e => { if (e.dataTransfer.types.includes('Files')) e.preventDefault(); }}
+      onDragLeave={e => { if (e.currentTarget === e.target || !e.currentTarget.contains(e.relatedTarget as Node)) setDragging(false); }}
+      onDrop={e => { e.preventDefault(); setDragging(false); void uploader.upload([...e.dataTransfer.files]); }}>
+      {dragging && <div className="drop-overlay" aria-hidden="true"><Icon name="upload" size={22} /><span>Drop to add to {uploader.scopeLabel}</span></div>}
       <SourceSearch q={q} setQ={setQ} onOpen={(id, cid) => { setOpenId(id); setFocusChunk(cid); }} />
       {!q.trim() && <>
-        <Uploader />
+        {sources.length === 0 ? <Uploader u={uploader} /> : <CompactUploader u={uploader} />}
         <section className="kb-section">
           <h3>Sources {sources.length > 0 && <span className="muted">({sources.length})</span>}</h3>
           {sources.length === 0 && <p className="muted small">No sources yet. Uploaded files are stored and indexed on this Mac; participants retrieve only the passages they need.</p>}
+          {uploader.busy.length > 0 && <p className="small">Uploading {uploader.busy.join(', ')}…</p>}
           <ul className="source-list">
             {sources.map(s => <SourceRow key={s.id} s={s} onOpen={() => setOpenId(s.id)} />)}
           </ul>
@@ -83,15 +94,14 @@ function renderSnippet(s: string) {
   return s.split(/(\[[^\]]*\])/g).map((p, i) => p.startsWith('[') && p.endsWith(']') ? <mark key={i}>{p.slice(1, -1)}</mark> : <span key={i}>{p}</span>);
 }
 
-function Uploader() {
-  const projectId = useStore(s => s.paneProjectId);
-  const groupId = useStore(s => s.paneGroupId);
-  const groupName = useStore(s => s.groupView?.group.name);
+type UploaderState = ReturnType<typeof useUploader>;
+
+function useUploader() {
+  const projectId = useStore(st => st.paneProjectId);
+  const groupId = useStore(st => st.paneGroupId);
+  const groupName = useStore(st => st.groupView?.group.name);
   const [scope, setScope] = useState<'project' | 'group'>('project');
   const [busy, setBusy] = useState<string[]>([]);
-  const [over, setOver] = useState(false);
-  const input = useRef<HTMLInputElement>(null);
-
   const upload = async (files: File[]) => {
     if (!projectId || !files.length) return;
     setBusy(b => [...b, ...files.map(f => f.name)]);
@@ -107,27 +117,43 @@ function Uploader() {
     }
     await loadSources().catch(() => {});
   };
-  const onDrop = (e: DragEvent) => {
-    e.preventDefault();
-    setOver(false);
-    void upload([...e.dataTransfer.files]);
-  };
+  const scopeLabel = scope === 'group' && groupName ? `#${groupName} only` : 'the whole project';
+  return { upload, scope, setScope, busy, groupId, groupName, scopeLabel };
+}
+
+function ScopeSelect({ u }: { u: UploaderState }) {
   return (
-    <div className={`dropzone${over ? ' over' : ''}`} onDragOver={e => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)} onDrop={onDrop}>
+    <select value={u.scope} onChange={e => u.setScope(e.target.value as 'project' | 'group')} aria-label="Source scope">
+      <option value="project">the whole project</option>
+      {u.groupId && <option value="group">#{u.groupName} only</option>}
+    </select>
+  );
+}
+
+/** Full drop zone, shown only while the project has no sources. */
+function Uploader({ u }: { u: UploaderState }) {
+  const input = useRef<HTMLInputElement>(null);
+  return (
+    <div className="dropzone">
       <Icon name="upload" size={20} />
       <p>Drop PDF, Word, Markdown or text files here, or{' '}
         <button type="button" className="link-btn" onClick={() => input.current?.click()}>choose files</button>.
       </p>
-      <input ref={input} type="file" multiple hidden accept={UPLOAD_EXTENSIONS.join(',')} onChange={e => { void upload([...(e.target.files ?? [])]); e.target.value = ''; }} />
-      <label className="scope-pick">
-        <span>Available to</span>
-        <select value={scope} onChange={e => setScope(e.target.value as 'project' | 'group')} aria-label="Source scope">
-          <option value="project">the whole project</option>
-          {groupId && <option value="group">#{groupName} only</option>}
-        </select>
-      </label>
+      <input ref={input} type="file" multiple hidden accept={UPLOAD_EXTENSIONS.join(',')} onChange={e => { void u.upload([...(e.target.files ?? [])]); e.target.value = ''; }} />
+      <label className="scope-pick"><span>Available to</span><ScopeSelect u={u} /></label>
       <p className="muted small">Up to 50 MB each. Processed locally; scanned PDFs without a text layer can't be read (no OCR).</p>
-      {busy.length > 0 && <p className="small">Uploading {busy.join(', ')}…</p>}
+    </div>
+  );
+}
+
+/** E3: once sources exist, an "Add files" button (dropping anywhere on the pane still works). */
+function CompactUploader({ u }: { u: UploaderState }) {
+  const input = useRef<HTMLInputElement>(null);
+  return (
+    <div className="compact-upload">
+      <button type="button" className="btn small" onClick={() => input.current?.click()}><Icon name="upload" size={13} /> Add files</button>
+      <label className="scope-pick"><span>for</span><ScopeSelect u={u} /></label>
+      <input ref={input} type="file" multiple hidden accept={UPLOAD_EXTENSIONS.join(',')} onChange={e => { void u.upload([...(e.target.files ?? [])]); e.target.value = ''; }} />
     </div>
   );
 }
@@ -242,9 +268,17 @@ function Repositories() {
   const gh = useStore(s => s.ghAvailable);
   const projectId = useStore(s => s.paneProjectId);
   const [adding, setAdding] = useState(false);
+  const busy = repos.some(r => r.status === 'cloning' || r.status === 'syncing');
+  const [open, setOpen] = useState(false);
+  const expanded = open || adding;
   return (
-    <section className="kb-section">
-      <h3>Repositories {repos.length > 0 && <span className="muted">({repos.length})</span>}</h3>
+    <section className="kb-section repos-section">
+      <button type="button" className="collapse-head" aria-expanded={expanded} onClick={() => setOpen(v => !v)}>
+        <Icon name="chevron" size={12} />
+        <span>Repositories ({repos.length})</span>
+        {busy && <span className="spinner" aria-label="Working" />}
+      </button>
+      {expanded && <>
       <p className="muted small">
         Cloned locally and opened read-only — participants can read and search the code, never change it.
         {gh ? ' GitHub CLI detected: issue and PR metadata is available.' : ' Install and sign in to the GitHub CLI (gh) for issue and PR metadata.'}
@@ -255,6 +289,7 @@ function Repositories() {
       {adding && projectId
         ? <ConnectRepo projectId={projectId} onDone={() => setAdding(false)} />
         : <button type="button" className="btn small" onClick={() => setAdding(true)}><Icon name="plus" size={12} /> Connect repository</button>}
+      </>}
     </section>
   );
 }
