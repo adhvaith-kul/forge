@@ -221,7 +221,7 @@ export function toolProvider(store: Store, tools: () => AppTool[], onChange?: (c
           try {
             const args = typeof call.arguments === 'string' ? JSON.parse(call.arguments || '{}') : call.arguments ?? {};
             const output = await t.run(args, ctx);
-            if (/^(propose_|create_|edit_)/.test(t.spec.name)) onChange?.(ctx, t.spec.name);
+            if (/^(propose_|create_|edit_|roadmap_(?!read))/.test(t.spec.name)) onChange?.(ctx, t.spec.name);
             return { callId: call.id, output };
           } catch (e) {
             return { callId: call.id, output: `Error: ${(e as Error).message}`, isError: true };

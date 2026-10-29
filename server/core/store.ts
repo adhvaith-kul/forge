@@ -43,6 +43,8 @@ export interface MessageMeta {
   effort?: string;
   /** True when this reply was launched automatically by agent-to-agent routing (recorded, never inferred). */
   automatic?: boolean;
+  /** Roadmap changes this message's run made (count + deterministic summary). */
+  roadmapChanges?: { count: number; summary: string };
   /** Document versions this message's run wrote (B3). */
   documentEdits?: { artifactId: string; title: string; versionId: string; number: number; created: boolean }[];
 }

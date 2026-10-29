@@ -8,6 +8,8 @@ export interface BriefingOptions {
   groupId?: string;
   /** Uploaded sources in scope: title + one line of metadata (never content). */
   sources?: { id: string; title: string; line: string }[];
+  /** Roadmap outline (phases, features, statuses, Next up), rendered by Roadmap.outline. */
+  roadmap?: string;
   /** The discussion's connected repository, if any. */
   repo?: { name: string; sha: string; branch: string | null; syncedAt: string | null };
 }
@@ -56,6 +58,8 @@ export function buildBriefing(kb: Knowledge, artifacts: Artifacts, projectId: st
       }
     }
   }
+
+  if (opts.roadmap) out.push(`## Roadmap (use roadmap_read for details; statuses are authoritative)\n${opts.roadmap}`);
 
   if (opts.sources?.length) {
     out.push('## Sources (uploaded documents — use search_sources / read_source; cite title + page or section)');
