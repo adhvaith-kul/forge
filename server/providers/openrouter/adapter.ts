@@ -31,7 +31,7 @@ import type { KeyStatus, OpenRouterAccount } from './account.ts';
 /** `reasoning.effort` values OpenRouter accepts (its reasoning-tokens docs). 'max' is not one of them. */
 export const OPENROUTER_EFFORTS: Effort[] = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh'];
 
-export const NO_KEY_DETAIL = 'Add an OpenRouter API key in Providers';
+export const NO_KEY_DETAIL = 'No OpenRouter API key yet.';
 
 /** Request fields that could make OpenRouter serve a different model. Never sent. Exported for tests. */
 export const FORBIDDEN_FIELDS = ['models', 'route'];

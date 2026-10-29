@@ -8,6 +8,11 @@ import { createApp } from '../server/app.ts';
 import { FakeProvider, type FakeReply } from '../server/providers/fake.ts';
 import { findSection } from '../server/core/artifacts.ts';
 import type { TurnRequest } from '../server/providers/types.ts';
+import { FakeOpenRouter, DEFAULT_KEY_DATA } from '../test/fixtures/fake-openrouter.ts';
+import { OpenRouterAccount } from '../server/providers/openrouter/account.ts';
+import { OpenRouterAdapter } from '../server/providers/openrouter/adapter.ts';
+import { FileStore } from '../server/secrets/store.ts';
+import { claudeLimitsFromEvents, codexLimitsFromResult } from '../server/usage/limits.ts';
 
 const dataDir = process.env.AL_DATA_DIR ?? fs.mkdtempSync(path.join(os.tmpdir(), 'al-dev-'));
 const port = Number(process.env.AL_PORT ?? 4318);
@@ -193,17 +198,53 @@ const fakeStatus = chatgptFake.status.bind(chatgptFake);
 chatgptFake.status = async () => chatgptSignedOut
   ? { provider: 'chatgpt', ready: false, detail: 'Not signed in with ChatGPT (simulated)' }
   : fakeStatus();
+// Dev-only OpenRouter: the test suite's local fake (no network). AL_DEV_OPENROUTER = none | key | credits (default credits).
+// Valid keys to type into Providers: 'sk-or-v1-dev' (API key) and 'sk-or-v1-dev-mgmt' (management key); anything else is rejected.
+const fakeOr = await new FakeOpenRouter().start();
+fakeOr.keys.set('sk-or-v1-dev', { ...DEFAULT_KEY_DATA, label: 'Assembly Line dev' });
+fakeOr.managementKeys.add('sk-or-v1-dev-mgmt');
+const orAccount = new OpenRouterAccount({ secrets: new FileStore(dataDir), baseUrl: fakeOr.apiBase });
+const orMode = process.env.AL_DEV_OPENROUTER ?? 'credits';
+if (orMode !== 'none' && !(await orAccount.hasKey())) await orAccount.setKey('sk-or-v1-dev');
+if (orMode === 'credits') await orAccount.setManagementKey('sk-or-v1-dev-mgmt').catch(() => {});
+
 app = await createApp({
   config: { dataDir, port },
-  providers: [chatgptFake, new FakeProvider(scripted(claude), 'claude-cli')],
+  providers: [chatgptFake, new FakeProvider(scripted(claude), 'claude-cli'), new OpenRouterAdapter({ account: orAccount, baseUrl: fakeOr.apiBase })],
+  openrouter: orAccount,
 });
+
+// Dev-only plan limits (the real app reads these from Claude Code and Codex). AL_DEV_USAGE sets Claude's 5-hour percentage
+// (default 41) and AL_DEV_USAGE_GPT ChatGPT's (default 12); re-sent every 30 s so "updated … ago" stays live.
+const devLimits = () => {
+  const now = Date.now();
+  const iso = (ms: number) => new Date(now + ms).toISOString();
+  const pct = Number(process.env.AL_DEV_USAGE ?? 41);
+  app.usage.accept('claude', claudeLimitsFromEvents([{ usage_report: { rate_limits: {
+    limits: [
+      { kind: 'session', percent: pct, resets_at: iso(2 * 3600_000 + 14 * 60_000), scope: null, severity: pct >= 95 ? 'warning' : 'normal' },
+      { kind: 'weekly_all', percent: 13, resets_at: iso(2 * 86_400_000 + 5 * 3600_000), scope: null, severity: 'normal' },
+      { kind: 'weekly_scoped', percent: 0, resets_at: iso(2 * 86_400_000 + 5 * 3600_000), scope: { model: { display_name: 'Fable' } }, severity: 'normal' },
+    ],
+    extra_usage: { is_enabled: false },
+  } } }]));
+  const g = Number(process.env.AL_DEV_USAGE_GPT ?? 12);
+  app.usage.accept('chatgpt', codexLimitsFromResult({ rateLimits: { planType: 'plus',
+    primary: { usedPercent: g, windowDurationMins: 300, resetsAt: Math.floor((now + 3 * 3600_000) / 1000) },
+    secondary: { usedPercent: 3, windowDurationMins: 10080, resetsAt: Math.floor((now + 6 * 86_400_000) / 1000) },
+    credits: { hasCredits: false, unlimited: false, balance: null } }, ordinaryUsageAllowed: true }));
+};
+devLimits();
+setInterval(devLimits, 30_000).unref();
+void app.usage.refresh('openrouter');
 
 if (!app.store.projects().length) {
   const project = app.store.createProject({ name: 'Learning Platform', description: 'An adaptive learning product for professional certification.' });
   const group = app.store.createGroup({ projectId: project.id, name: 'Architecture', defaultMode: 'manual' });
   app.store.addParticipant({ groupId: group.id, name: 'GPT', provider: 'chatgpt', model: 'fake-large', effort: 'high', roleTitle: 'Product Manager', color: '#2f6f5e' });
   app.store.addParticipant({ groupId: group.id, name: 'Claude', provider: 'claude-cli', model: 'fake-large', effort: 'high', roleTitle: 'Technical Lead', color: '#b4532a' });
-  app.store.createDiscussion({ groupId: group.id, topic: 'Assessment engine' });
+  const firstDisc = app.store.createDiscussion({ groupId: group.id, topic: 'Assessment engine' });
+  seedUsageHistory(firstDisc.id, group.id);
   // Dev-only (AL_DEV_SEED=two): a second, separate project with its own group, document, knowledge and a turn waiting
   // for approval (so the switcher shows it as working). Exercises project isolation in screenshots.
   if (process.env.AL_DEV_SEED === 'two') {
@@ -226,6 +267,30 @@ if (!app.store.projects().length) {
 }
 
 console.log(`Assembly Line (fake providers) → ${app.url}\nData: ${dataDir}`);
+
+/** Dev-only: two weeks of finished runs with token counts (and OpenRouter costs) so the usage dashboard has history. */
+function seedUsageHistory(discussionId: string, groupId: string) {
+  const people = app.store.participants(groupId);
+  const research = app.store.createGroup({ projectId: app.store.group(groupId)!.projectId, name: 'Research', defaultMode: 'manual' });
+  const orP = app.store.addParticipant({ groupId: research.id, name: 'Scout', provider: 'openrouter', model: 'openai/gpt-test', effort: 'low',
+    roleTitle: 'Researcher', color: '#6b5bd2' });
+  const orD = app.store.createDiscussion({ groupId: research.id, topic: 'Market scan' });
+  const plan: [string, string, string, string, number, number, number | null][] = [];
+  for (let day = 13; day >= 0; day--) {
+    const k = (day * 7919) % 11;   // deterministic variation
+    plan.push([discussionId, people[1].id, 'claude-cli', 'claude-opus-5-5', 30_000 + k * 9_000, 2_500 + k * 400, null]);
+    if (day % 2 === 0) plan.push([discussionId, people[0].id, 'chatgpt', 'gpt-6.1-sol', 12_000 + k * 3_000, 1_800 + k * 250, null]);
+    if (day % 3 === 0) plan.push([orD.id, orP.id, 'openrouter', 'openai/gpt-test', 4_000 + k * 700, 600 + k * 90, 0.0125 + k * 0.0031]);
+    for (const [d, pid, provider, model, input, output, cost] of plan.splice(0)) {
+      const run = app.store.createRun({ discussionId: d, participantId: pid, triggerMessageId: 'seed', rootId: 'seed', automatic: day % 4 === 0,
+        epoch: 0, provider: provider as never, model, effort: provider === 'openrouter' ? 'low' : 'high', status: 'done' });
+      app.store.updateRun(run.id, { modelReported: model, endedAt: new Date().toISOString(),
+        usage: { inputTokens: input, outputTokens: output, cachedInputTokens: Math.round(input * 0.6), ...(cost != null ? { costUsd: cost } : {}) } });
+      const at = new Date(Date.now() - day * 86_400_000 - (k + 1) * 600_000).toISOString();
+      app.db.prepare('UPDATE runs SET created_at=?, ended_at=? WHERE id=?').run(at, at, run.id);
+    }
+  }
+}
 const stop = async () => { await app.close(); process.exit(0); };
 process.on('SIGINT', stop);
 process.on('SIGTERM', stop);

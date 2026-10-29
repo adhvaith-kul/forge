@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api } from '../api.ts';
 import {
-  activeProject, attempt, dismissOptimistic, refreshGroup, refreshProviders, rememberModel, retryOptimistic, reviewCount, setDiscussionRepo, setRightTab, setState,
+  activeProject, attempt, openUsage, dismissOptimistic, refreshGroup, refreshProviders, rememberModel, retryOptimistic, reviewCount, setDiscussionRepo, setRightTab, setState,
   toast, toggleDocs, useStore,
 } from '../store.ts';
 import type { Discussion, DiscussionView, Effort, Message, Mode, Participant, Run } from '../types.ts';
@@ -14,6 +14,7 @@ import { LiveRun, MessageItem } from './MessageItem.tsx';
 import { Composer } from './Composer.tsx';
 import { ModelPicker } from './Dialogs.tsx';
 import { FinishSheet } from './Finish.tsx';
+import { UsageMeter } from './Usage.tsx';
 
 export interface ChatActions {
   /** Open group settings; with a participant id, focused on that participant. */
@@ -161,6 +162,7 @@ function ChatHeader({ onSettings, onBriefing, onProviders, onFinish }: ChatActio
         </>}
       </div>
       <div className="head-right">
+        <UsageMeter />
         <div className="avatar-stack" aria-label="Participants">
           {people.map(p => <ParticipantBadge key={p.id} p={p} d={d} override={d?.overrides[p.id]} onEditRole={() => onSettings(p.id)} />)}
         </div>
@@ -228,7 +230,7 @@ function ModeMenu({ d }: { d: Discussion }) {
   );
 }
 
-/** ⋯: Briefing · Repository ▸ | Group settings · Providers · Hide side pane | End without review. No descriptions. */
+/** ⋯: Briefing · Repository ▸ | Group settings · Providers · Usage · Hide side pane | End without review. No descriptions. */
 function MoreMenu({ d, onSettings, onBriefing, onProviders }: { d?: Discussion; onSettings: () => void; onBriefing: () => void; onProviders: () => void }) {
   const open = useStore(s => s.docsOpen);
   const endWithoutReview = async (disc: Discussion) => {
@@ -255,6 +257,7 @@ function MoreMenu({ d, onSettings, onBriefing, onProviders }: { d?: Discussion; 
         {d && <MenuSeparator />}
         <MenuItem onSelect={onSettings}>Group settings</MenuItem>
         <MenuItem onSelect={onProviders}>Providers</MenuItem>
+        <MenuItem onSelect={openUsage}>Usage</MenuItem>
         <MenuItem onSelect={toggleDocs}>{open ? 'Hide side pane' : 'Show side pane'}</MenuItem>
         {d && d.status !== 'ended' && <>
           <MenuSeparator />
@@ -488,6 +491,7 @@ function EmptyMain({ onNewProject, onNewGroup }: { onNewProject?: () => void; on
     <main className="chat">
       <div className="chat-head minimal">
         <IconButton label="Open sidebar" icon="menu" className="mobile-only" onClick={() => setState({ sidebarOpen: true })} />
+        <div className="head-right"><UsageMeter /></div>
       </div>
       {!loaded ? <EmptyState>Loading…</EmptyState>
         : !project
