@@ -59,6 +59,8 @@ export function buildAgentArgs(a: AgentArgs): string[] {
     '--permission-prompts', 'none',
     '--settings', JSON.stringify({ switchModelsOnFlag: false }),
     '--system-prompt-snapshot', 'off',
+    // Read-only agents are confined to their working directory, exactly like discussion repo turns.
+    ...(a.profile === 'read_only' ? ['--restricted'] : []),
     '--tools', p.tools.join(','),
     '--allowedTools', allowed.join(','),
     '--disallowedTools', ALWAYS_DENIED.join(','),
