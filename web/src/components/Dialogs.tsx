@@ -3,7 +3,7 @@ import { api, type NewParticipant } from '../api.ts';
 import { attempt, getState, lastModelFor, loadGroups, newDiscussion, refreshGroup, refreshProviders, rememberModel, selectGroup, setState, toast, useStore } from '../store.ts';
 import type { Effort, Mode, ModelCatalog, Participant } from '../types.ts';
 import { MODE_DESC, MODE_LABEL, PALETTE, ROLE_PRESETS, defaultDiscussionName, providerLabel } from '../lib.ts';
-import { Avatar, Field, Modal } from './ui.tsx';
+import { Avatar, Button, Checkbox, Dialog, Field, Status, Tabs } from '../ui/index.ts';
 
 // ------------------------------------------------------------------ catalogs
 
@@ -42,17 +42,17 @@ export function ModelPicker({ provider, model, effort, onChange, compact }: {
       <Field label="Model" hint={compact ? (err ? <span className="error-text">Couldn't load models: {err}</span> : undefined) :
         err ? <span className="error-text">Couldn't load models: {err}</span>
           : cat ? <>{cat.source === 'static-fallback' ? 'Source: static fallback list (provider did not report its models). ' : `Fetched from provider ${new Date(cat.fetchedAt).toLocaleString()}. `}
-            <button type="button" className="link-btn small" onClick={() => setRefresh(r => r + 1)}>Refresh</button></> : 'Loading models…'}>
+            <Button variant="link" size="sm" onClick={() => setRefresh(r => r + 1)}>Refresh</Button></> : 'Loading models…'}>
         <select value={model} onChange={e => {
           const m = cat?.models.find(x => x.id === e.target.value);
           onChange(e.target.value, m?.efforts ? (m.efforts.includes(effort as Effort) ? effort : m.defaultEffort ?? null) : null);
         }}>
           {!model && <option value="">Choose a model…</option>}
           {!cat?.models.some(m => m.id === model) && model && <option value={model}>{model} (not in current list)</option>}
-          {cat?.models.map(m => <option key={m.id} value={m.id} title={m.id}>{m.displayName}{!compact && m.displayName !== m.id ? ` — ${m.id}` : ''}</option>)}
+          {cat?.models.map(m => <option key={m.id} value={m.id} title={m.id}>{m.displayName}{!compact && m.displayName !== m.id ? ` (${m.id})` : ''}</option>)}
         </select>
       </Field>
-      <Field label="Reasoning effort" hint={model && !effortsKnown && info ? 'Untested on this route — sent as chosen; an unsupported value fails with a clear error.' : undefined}>
+      <Field label="Reasoning effort" hint={model && !effortsKnown && info ? 'Not yet tested with this provider. It is sent as chosen; if unsupported, the turn fails with a clear message.' : undefined}>
         <select value={effort ?? ''} onChange={e => onChange(model, (e.target.value || null) as Effort | null)} disabled={!model}>
           <option value="">Provider default</option>
           {effortOptions.map(x => <option key={x} value={x}>{x}{!effortsKnown ? ' (untested)' : ''}</option>)}
@@ -79,9 +79,9 @@ export function CreateProjectDialog({ onClose, onCreated }: { onClose: () => voi
     if (onCreated) onCreated(p.id); else onClose();
   };
   return (
-    <Modal title="New project" onClose={onClose} footer={<>
-      <button type="button" className="btn ghost" onClick={onClose}>Cancel</button>
-      <button type="button" className="btn primary" disabled={!name.trim() || busy} onClick={() => void submit()}>Create project</button>
+    <Dialog title="New project" onClose={onClose} footer={<>
+      <Button variant="ghost" onClick={onClose}>Cancel</Button>
+      <Button variant="primary" disabled={!name.trim() || busy} onClick={() => void submit()}>Create project</Button>
     </>}>
       <form onSubmit={e => { e.preventDefault(); void submit(); }}>
         <Field label="Name"><input value={name} onChange={e => setName(e.target.value)} placeholder="Learning Platform" maxLength={200} /></Field>
@@ -89,7 +89,7 @@ export function CreateProjectDialog({ onClose, onCreated }: { onClose: () => voi
           <textarea rows={4} value={description} onChange={e => setDescription(e.target.value)} placeholder="What is this product or initiative?" />
         </Field>
       </form>
-    </Modal>
+    </Dialog>
   );
 }
 
@@ -158,12 +158,12 @@ export function CreateGroupDialog({ projectId, onClose }: { projectId: string; o
   };
 
   return (
-    <Modal wide title="New group chat" onClose={onClose} footer={<>
+    <Dialog size="lg" title="New group chat" onClose={onClose} footer={<>
       {dupHandle ? <span className="error-text">Each participant needs a unique name.</span>
-        : missingProvider ? <span className="error-text">A participant uses a provider that isn't available — change it under Customize.</span>
-          : needsModel ? <span className="muted small">Choose a model for each participant.</span> : null}
-      <button type="button" className="btn ghost" onClick={onClose}>Cancel</button>
-      <button type="button" className="btn primary" disabled={!valid || busy} onClick={() => void submit()}>Create group</button>
+        : missingProvider ? <span className="error-text">A participant uses a provider that isn't available. Change it under Customize.</span>
+          : needsModel ? <span className="hint">Choose a model for each participant.</span> : null}
+      <Button variant="ghost" onClick={onClose}>Cancel</Button>
+      <Button variant="primary" disabled={!valid || busy} onClick={() => void submit()}>Create group</Button>
     </>}>
       <div className="template-cards" role="radiogroup" aria-label="Template">
         {TEMPLATES.map(t => (
@@ -187,18 +187,18 @@ export function CreateGroupDialog({ projectId, onClose }: { projectId: string; o
       </Field>
 
       <h3 className="section-title">Participants</h3>
-      {providers.length === 0 && <p className="muted">No providers available. Check the Providers panel.</p>}
+      {providers.length === 0 && <p className="hint">No providers available. Open Providers from the ⋯ menu to check them.</p>}
       {drafts.map(d => (
         <div key={d.key} className="participant-row">
           <div className="participant-row-head">
             <Avatar name={d.name || '?'} color={d.color} size={26} />
             <div className="participant-row-name">
               <strong>{d.name || 'Participant'}</strong>
-              <span className="muted small">{d.roleTitle || 'No role'} · {providerLabel(d.provider)}{configured.has(d.provider as never) ? '' : ' (not available)'}</span>
+              <span className="meta-line"><span>{d.roleTitle || 'No role'}</span><span>{providerLabel(d.provider)}{configured.has(d.provider as never) ? '' : ' (not available)'}</span></span>
             </div>
-            <button type="button" className="link-btn small" aria-expanded={d.customize} onClick={() => patch(d.key, { customize: !d.customize })}>
+            <Button variant="link" size="sm" aria-expanded={d.customize} onClick={() => patch(d.key, { customize: !d.customize })}>
               {d.customize ? 'Hide details' : 'Customize'}
-            </button>
+            </Button>
           </div>
           {d.provider && configured.has(d.provider as never) && (
             <ModelPicker compact provider={d.provider} model={d.model} effort={d.effort} onChange={(model, effort) => patch(d.key, { model, effort })} />
@@ -240,21 +240,21 @@ export function CreateGroupDialog({ projectId, onClose }: { projectId: string; o
                 <Field label="Role title"><input value={d.roleTitle} onChange={e => patch(d.key, { roleTitle: e.target.value, preset: 'custom' })} maxLength={100} /></Field>
               </div>
               <Field label="Role instructions"><textarea rows={5} value={d.rolePrompt} onChange={e => patch(d.key, { rolePrompt: e.target.value, preset: 'custom' })} /></Field>
-              {drafts.length > 1 && <button type="button" className="link-btn small danger-text" onClick={() => setDrafts(ds => ds.filter(x => x.key !== d.key))}>Remove participant</button>}
+              {drafts.length > 1 && <Button variant="link" size="sm" className="is-danger" onClick={() => setDrafts(ds => ds.filter(x => x.key !== d.key))}>Remove participant</Button>}
             </div>
           )}
         </div>
       ))}
       {providers.length > 0 && (
-        <button type="button" className="btn small" onClick={() => setDrafts(ds => [...ds, { ...draftFor(providers[0].provider, ds.length, 'custom', ''), customize: true }])}>
+        <Button size="sm" onClick={() => setDrafts(ds => [...ds, { ...draftFor(providers[0].provider, ds.length, 'custom', ''), customize: true }])}>
           + Add participant
-        </button>
+        </Button>
       )}
 
       <div className="group-custom">
-        <button type="button" className="link-btn small" aria-expanded={groupCustom} onClick={() => setGroupCustom(v => !v)}>
+        <Button variant="link" size="sm" aria-expanded={groupCustom} onClick={() => setGroupCustom(v => !v)}>
           {groupCustom ? 'Hide discussion defaults' : `Customize discussion defaults (${MODE_LABEL[mode]}${mode === 'auto' ? `, ${autoLimit} turns` : ''})`}
-        </button>
+        </Button>
         {groupCustom && (
           <div className="grid-2">
             <Field label="Default discussion mode" hint={MODE_DESC[mode]}>
@@ -268,7 +268,7 @@ export function CreateGroupDialog({ projectId, onClose }: { projectId: string; o
           </div>
         )}
       </div>
-    </Modal>
+    </Dialog>
   );
 }
 
@@ -281,24 +281,20 @@ export function GroupSettingsDialog({ onClose }: { onClose: () => void }) {
   if (!groupView) return null;
   const g = groupView.group;
   return (
-    <Modal wide title={`Settings — ${g.name}`} onClose={onClose}>
-      <div className="tabs" role="tablist">
-        {(['participants', 'discussion', 'group'] as const).map(t => (
-          <button key={t} type="button" role="tab" aria-selected={tab === t} className={tab === t ? 'on' : ''} onClick={() => setTab(t)}>
-            {t === 'participants' ? 'Participants' : t === 'discussion' ? 'This discussion' : 'Group defaults'}
-          </button>
-        ))}
-      </div>
+    <Dialog size="lg" label="Group settings" title={<>Group settings<span className="dialog-sub">{g.name}</span></>} onClose={onClose}>
+      <Tabs label="Settings sections" value={tab} onChange={setTab} items={[
+        { id: 'participants', label: 'Participants' }, { id: 'discussion', label: 'This discussion' }, { id: 'group', label: 'Group defaults' },
+      ]} />
       {tab === 'participants' && groupView.participants.map(p => <ParticipantEditor key={p.id} p={p} />)}
       {tab === 'participants' && <AddParticipant groupId={g.id} />}
       {tab === 'discussion' && view && (
         <div>
-          <p className="muted small">Temporarily use a different model or effort in this discussion only. Changing a Claude participant's settings starts a new native session with a catch-up of the discussion.</p>
+          <p className="hint">Temporarily use a different model or effort in this discussion only. Changing a Claude participant's settings starts a new native session with a catch-up of the discussion.</p>
           {groupView.participants.filter(p => p.active).map(p => <OverrideEditor key={p.id} p={p} discussionId={view.discussion.id} override={view.discussion.overrides[p.id]} />)}
         </div>
       )}
       {tab === 'group' && <GroupDefaults />}
-    </Modal>
+    </Dialog>
   );
 }
 
@@ -311,7 +307,7 @@ function ParticipantEditor({ p }: { p: Participant }) {
   };
   return (
     <fieldset className="participant-card">
-      <legend><Avatar name={d.name} color={d.color} size={22} /> {d.name} <span className="muted">@{p.handle} · {providerLabel(p.provider)}</span></legend>
+      <legend><Avatar name={d.name} color={d.color} size={22} /><span>{d.name}</span><span className="meta-line"><span>@{p.handle}</span><span>{providerLabel(p.provider)}</span></span></legend>
       <div className="grid-2">
         <Field label="Name"><input value={d.name} onChange={e => setD({ ...d, name: e.target.value })} /></Field>
         <Field label="Role title"><input value={d.roleTitle} onChange={e => setD({ ...d, roleTitle: e.target.value })} /></Field>
@@ -319,9 +315,9 @@ function ParticipantEditor({ p }: { p: Participant }) {
       <ModelPicker provider={p.provider} model={d.model} effort={d.effort} onChange={(model, effort) => setD(x => ({ ...x, model, effort }))} />
       <Field label="Role instructions"><textarea rows={4} value={d.rolePrompt} onChange={e => setD({ ...d, rolePrompt: e.target.value })} /></Field>
       <div className="row">
-        <label className="check"><input type="checkbox" checked={d.active} onChange={e => setD({ ...d, active: e.target.checked })} /> <span>Active in this group</span></label>
+        <Checkbox label="Active in this group" checked={d.active} onChange={e => setD({ ...d, active: e.target.checked })} />
         <span className="spacer" />
-        <button type="button" className="btn primary small" disabled={!dirty} onClick={() => void save()}>Save</button>
+        <Button size="sm" disabled={!dirty} onClick={() => void save()}>Save changes</Button>
       </div>
     </fieldset>
   );
@@ -331,7 +327,7 @@ function AddParticipant({ groupId }: { groupId: string }) {
   const providers = useStore(s => s.providers);
   const [open, setOpen] = useState(false);
   const [d, setD] = useState<Draft | null>(null);
-  if (!open) return <button type="button" className="btn small" onClick={() => { setD(draftFor(providers[0]?.provider ?? 'chatgpt', getState().groupView?.participants.length ?? 2, 'pm')); setOpen(true); }}>+ Add participant</button>;
+  if (!open) return <Button size="sm" onClick={() => { setD(draftFor(providers[0]?.provider ?? 'chatgpt', getState().groupView?.participants.length ?? 2, 'pm')); setOpen(true); }}>+ Add participant</Button>;
   if (!d) return null;
   return (
     <fieldset className="participant-card">
@@ -348,13 +344,13 @@ function AddParticipant({ groupId }: { groupId: string }) {
       <Field label="Role title"><input value={d.roleTitle} onChange={e => setD({ ...d, roleTitle: e.target.value })} /></Field>
       <Field label="Role instructions"><textarea rows={4} value={d.rolePrompt} onChange={e => setD({ ...d, rolePrompt: e.target.value })} /></Field>
       <div className="row">
-        <button type="button" className="btn ghost small" onClick={() => setOpen(false)}>Cancel</button>
+        <Button variant="ghost" size="sm" onClick={() => setOpen(false)}>Cancel</Button>
         <span className="spacer" />
-        <button type="button" className="btn primary small" disabled={!d.name.trim() || !d.model} onClick={async () => {
+        <Button variant="primary" size="sm" disabled={!d.name.trim() || !d.model} onClick={async () => {
           const { key: _k, preset: _p, customize: _c, ...body } = d;
           const ok = await attempt(() => api.addParticipant(groupId, body));
           if (ok) { rememberModel(body.provider, body.model, body.effort); await refreshGroup(); setOpen(false); }
-        }}>Add</button>
+        }}>Add</Button>
       </div>
     </fieldset>
   );
@@ -366,17 +362,17 @@ function OverrideEditor({ p, discussionId, override }: { p: Participant; discuss
   const [effort, setEffort] = useState<Effort | null>(override && 'effort' in override ? override.effort ?? null : p.effort);
   return (
     <fieldset className="participant-card">
-      <legend><Avatar name={p.name} color={p.color} size={20} /> {p.name} <span className="muted">default: {p.model}{p.effort ? ` · ${p.effort}` : ''}</span></legend>
-      <label className="check"><input type="checkbox" checked={on} onChange={async e => {
+      <legend><Avatar name={p.name} color={p.color} size={20} /><span>{p.name}</span><span className="meta-line"><span>Group default: {p.model}{p.effort ? `, ${p.effort} effort` : ''}</span></span></legend>
+      <Checkbox label="Use different settings in this discussion" checked={on} onChange={async e => {
         setOn(e.target.checked);
         if (!e.target.checked && override) await attempt(() => api.clearOverride(discussionId, p.id));
-      }} /> <span>Override for this discussion</span></label>
+      }} />
       {on && <>
         <ModelPicker provider={p.provider} model={model} effort={effort} onChange={(m, ef) => { setModel(m); setEffort(ef); }} />
-        <button type="button" className="btn primary small" onClick={() => void attempt(async () => {
+        <Button variant="primary" size="sm" onClick={() => void attempt(async () => {
           await api.setOverride(discussionId, p.id, { model, effort });
-          toast('Override saved — applies from the next turn', 'info');
-        })}>Apply override</button>
+          toast('Saved. It applies from the next turn.', 'info');
+        })}>Save for this discussion</Button>
       </>}
     </fieldset>
   );
@@ -422,7 +418,7 @@ function GroupDefaults() {
         <Field label={`“${MODE_LABEL.auto}” turn limit`}><input type="number" min={0} max={50} value={d.autoLimit} onChange={e => setD({ ...d, autoLimit: parseInt(e.target.value, 10) || 0 })} /></Field>
         <Field label={`“${MODE_LABEL.settle}” maximum turns`}><input type="number" min={1} max={100} value={d.settleCeiling} onChange={e => setD({ ...d, settleCeiling: parseInt(e.target.value, 10) || 1 })} /></Field>
       </div>
-      <div className="row"><span className="spacer" /><button type="button" className="btn primary" onClick={() => void save()}>Save group settings</button></div>
+      <div className="row"><span className="spacer" /><Button variant="primary" onClick={() => void save()}>Save group settings</Button></div>
     </div>
   );
 }
@@ -444,29 +440,28 @@ export function ProvidersDialog({ onClose }: { onClose: () => void }) {
   }, [providers, polling]);
 
   return (
-    <Modal title="Providers" onClose={onClose}>
-      <p className="muted small">Models run on your existing subscriptions. The app never falls back to paid API billing or another model.</p>
+    <Dialog title="Providers" onClose={onClose}>
+      <p className="hint">Models run on your existing subscriptions. The app never falls back to paid API billing or to another model.</p>
       <ul className="provider-list">
         {providers.map(p => (
           <li key={p.provider} className="provider-row">
-            <span className={`status-dot ${p.ready ? 'ok' : 'warn'}`} aria-hidden="true" />
             <div className="provider-info">
-              <strong>{providerLabel(p.provider)}</strong>
-              <span className="muted small">{p.ready ? `Ready${p.account ? ` · ${p.account}` : ''}` : p.detail ?? 'Not ready'}</span>
-              {p.ready && p.detail && <span className="muted small">{p.detail}</span>}
+              <span className="provider-name"><strong>{providerLabel(p.provider)}</strong>
+                {p.ready ? <Status kind="approved" dot>Ready</Status> : <Status kind="review" dot>Not ready</Status>}</span>
+              <span className="meta-line">{p.ready ? <>{p.account && <span>{p.account}</span>}{p.detail && <span>{p.detail}</span>}</> : <span>{p.detail ?? 'Not ready'}</span>}</span>
             </div>
             {p.provider === 'chatgpt' && (p.ready
-              ? <button type="button" className="btn small ghost" onClick={() => void attempt(async () => { await api.signOut('chatgpt'); await refreshProviders(); })}>Sign out</button>
-              : <button type="button" className="btn small primary" onClick={() => void attempt(async () => {
+              ? <Button variant="ghost" size="sm" onClick={() => void attempt(async () => { await api.signOut('chatgpt'); await refreshProviders(); })}>Sign out</Button>
+              : <Button variant="primary" size="sm" onClick={() => void attempt(async () => {
                 const { authorizeUrl } = await api.signIn('chatgpt');
                 window.open(authorizeUrl, '_blank', 'noopener,noreferrer');
                 setPolling(true);
-              })}>{polling ? 'Waiting for sign-in…' : 'Sign in with ChatGPT'}</button>)}
+              })}>{polling ? 'Waiting for sign-in…' : 'Sign in with ChatGPT'}</Button>)}
           </li>
         ))}
-        {providers.length === 0 && <li className="muted">No providers are configured on the server.</li>}
+        {providers.length === 0 && <li className="hint">No providers are configured on the server.</li>}
       </ul>
-    </Modal>
+    </Dialog>
   );
 }
 
@@ -484,15 +479,15 @@ export function NewDiscussionDialog({ onClose }: { onClose: () => void }) {
     onClose();
   };
   return (
-    <Modal title="New discussion" onClose={onClose} footer={<>
-      <button type="button" className="btn ghost" onClick={onClose}>Cancel</button>
-      <button type="button" className="btn primary" disabled={busy} onClick={() => void submit()}>Start discussion</button>
+    <Dialog title="New discussion" onClose={onClose} footer={<>
+      <Button variant="ghost" onClick={onClose}>Cancel</Button>
+      <Button variant="primary" disabled={busy} onClick={() => void submit()}>Start discussion</Button>
     </>}>
       <form onSubmit={e => { e.preventDefault(); void submit(); }}>
         <Field label="Topic (optional)" hint="Left empty, the discussion is named with the date and time. Each discussion starts fresh model sessions with the project briefing.">
           <input value={topic} onChange={e => setTopic(e.target.value)} placeholder={placeholder} maxLength={300} />
         </Field>
       </form>
-    </Modal>
+    </Dialog>
   );
 }

@@ -89,7 +89,8 @@ export function relativeDay(iso: string) {
   return d.toLocaleDateString([], { month: 'short', day: 'numeric', year: d.getFullYear() === new Date().getFullYear() ? undefined : 'numeric' });
 }
 
-export const PALETTE = ['#2f6f5e', '#b4532a', '#3b5bdb', '#9c36b5', '#c2255c', '#0b7285', '#5c940d', '#e67700'];
+/** Participant colours (docs/DESIGN.md): slate-blue, teal, plum, ochre, moss, brick — muted, AA with white initials. */
+export const PALETTE = ['#4F6A9A', '#2F7478', '#7D4F84', '#8E6420', '#557236', '#A24D37'];
 
 export const ROLE_PRESETS: Record<string, { title: string; prompt: string }> = {
   pm: {

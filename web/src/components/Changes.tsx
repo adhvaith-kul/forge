@@ -4,6 +4,7 @@ import { useMemo, useState } from 'react';
 import { diffWordsWithSpace } from 'diff';
 import { diffBlocks, joinBlocks, type Hunk } from '../docDiff.ts';
 import { Markdown } from './Markdown.tsx';
+import { Button } from '../ui/index.ts';
 
 const KIND_LABEL: Record<Hunk['kind'], string> = { added: 'Added', removed: 'Removed', changed: 'Changed' };
 
@@ -14,10 +15,10 @@ export function ChangesView({ approved, head, onUndo, busyHunk }: {
   busyHunk?: string | null;
 }) {
   const { segments, hunks } = useMemo(() => diffBlocks(approved, head), [approved, head]);
-  if (!hunks.length) return <p className="muted small">No changes since the approved version.</p>;
+  if (!hunks.length) return <p className="hint">No changes since the approved version.</p>;
   return (
-    <div className="changes">
-      <p className="changes-summary muted small">{summary(hunks)}</p>
+    <div className="changes doc-prose">
+      <p className="changes-summary hint">{summary(hunks)} since the approved version</p>
       {segments.map(seg => seg.kind === 'same'
         ? <div key={`s${seg.index}`} className="chg-same"><Markdown text={seg.block.text} /></div>
         : <HunkBlock key={seg.hunk.id} hunk={seg.hunk} onUndo={onUndo} busy={busyHunk === seg.hunk.id} />)}
@@ -31,7 +32,7 @@ function summary(hunks: Hunk[]) {
     const n = hunks.filter(h => h.kind === kind).length;
     if (n) parts.push(`${n} ${noun}${n === 1 ? '' : 's'}`);
   }
-  return parts.join(' · ');
+  return parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}` : parts.join('');
 }
 
 function HunkBlock({ hunk, onUndo, busy }: { hunk: Hunk; onUndo?: (h: Hunk) => void; busy: boolean }) {
@@ -46,20 +47,20 @@ function HunkBlock({ hunk, onUndo, busy }: { hunk: Hunk; onUndo?: (h: Hunk) => v
       <header className="chg-bar">
         <span className="chg-kind">{KIND_LABEL[hunk.kind]}</span>
         {hunk.kind !== 'added' && (
-          <button type="button" className="link-btn small" aria-expanded={open} onClick={() => setOpen(v => !v)}>
+          <Button variant="link" size="sm" aria-expanded={open} onClick={() => setOpen(v => !v)}>
             {hunk.kind === 'removed' ? (open ? 'Hide removed text' : 'Show removed text') : (open ? 'Hide previous' : 'Show previous')}
-          </button>
+          </Button>
         )}
         <span className="spacer" />
         {onUndo && (
-          <button type="button" className="link-btn small" disabled={busy} onClick={() => onUndo(hunk)}
+          <Button variant="link" size="sm" disabled={busy} onClick={() => onUndo(hunk)}
             title={hunk.kind === 'added' ? 'Remove this addition' : hunk.kind === 'removed' ? 'Put the removed text back' : 'Restore the approved text'}>
             {busy ? 'Undoing…' : 'Undo this change'}
-          </button>
+          </Button>
         )}
       </header>
       {hunk.kind !== 'removed' && <div className="chg-new"><Markdown text={after} /></div>}
-      {hunk.kind === 'removed' && !open && <p className="chg-collapsed muted small">{hunk.before.length} block{hunk.before.length === 1 ? '' : 's'} removed</p>}
+      {hunk.kind === 'removed' && !open && <p className="chg-collapsed hint">{hunk.before.length} passage{hunk.before.length === 1 ? '' : 's'} removed</p>}
       {open && hunk.kind === 'removed' && <div className="chg-old"><Markdown text={before} /></div>}
       {open && hunk.kind === 'changed' && (words
         ? <div className="chg-words" aria-label="Word changes">{words.map((w, i) => (

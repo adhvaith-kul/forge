@@ -6,7 +6,7 @@ import {
 } from '../store.ts';
 import type { Discussion, DiscussionView, Effort, Message, Mode, Participant, Run } from '../types.ts';
 import { MODE_DESC, MODE_LABEL, REASON_LABEL, providerLabel, relativeDay } from '../lib.ts';
-import { Avatar, Field, Icon, Popover } from './ui.tsx';
+import { Avatar, Banner, Button, Checkbox, EmptyState, Field, Icon, IconButton, MenuItem, MenuSection, MenuSeparator, Popover } from '../ui/index.ts';
 import { LiveRun, MessageItem } from './MessageItem.tsx';
 import { Composer } from './Composer.tsx';
 import { ModelPicker } from './Dialogs.tsx';
@@ -60,10 +60,10 @@ export function Chat(actions: ChatActions) {
     return (
       <main className="chat">
         <ChatHeader {...actions} onFinish={() => {}} />
-        <div className="empty-state">
-          <p>No discussion selected.</p>
-          <button type="button" className="btn primary" onClick={actions.onNewDiscussion}>Start a discussion</button>
-        </div>
+        <EmptyState icon="brief" title="No discussion selected"
+          action={<Button variant="primary" onClick={actions.onNewDiscussion}>Start a discussion</Button>}>
+          Pick one in the sidebar, or start a new one.
+        </EmptyState>
       </main>
     );
   }
@@ -100,8 +100,8 @@ export function Chat(actions: ChatActions) {
                 <div className="bubble"><span className="pre-wrap">{o.text}</span>
                   {o.error && (
                     <div className="status-line failed">{o.error}
-                      <button type="button" className="link-btn" onClick={() => void retryOptimistic(o.clientId)}>Retry</button>
-                      <button type="button" className="link-btn" onClick={() => dismissOptimistic(o.clientId)}>Discard</button>
+                      <Button variant="link" onClick={() => void retryOptimistic(o.clientId)}>Retry</Button>
+                      <Button variant="link" onClick={() => dismissOptimistic(o.clientId)}>Discard</Button>
                     </div>
                   )}
                 </div>
@@ -125,7 +125,7 @@ export function Chat(actions: ChatActions) {
       ) : (
         <div className="composer-ended">
           This discussion has ended. Its transcript is kept.
-          <button type="button" className="btn primary small" onClick={actions.onNewDiscussion}>Start a new discussion</button>
+          <Button variant="primary" size="sm" onClick={actions.onNewDiscussion}>Start a new discussion</Button>
         </div>
       )}
       {finishing && <FinishSheet onClose={() => setFinishing(false)} />}
@@ -133,7 +133,7 @@ export function Chat(actions: ChatActions) {
   );
 }
 
-/** One row: "# Group · Topic" on the left; participants, mode, run controls, pane toggle and ⋯ on the right. */
+/** One row: "# Group  Topic" on the left; participants, mode, run controls, pane toggle and ⋯ on the right. */
 function ChatHeader({ onSettings, onBriefing, onProviders, onFinish }: ChatActions & { onFinish: () => void }) {
   const groupView = useStore(s => s.groupView)!;
   const view = useStore(s => s.discussionView);
@@ -144,13 +144,10 @@ function ChatHeader({ onSettings, onBriefing, onProviders, onFinish }: ChatActio
 
   return (
     <header className="chat-head">
-      <button type="button" className="icon-btn mobile-only" onClick={() => setState({ sidebarOpen: true })} aria-label="Open sidebar">
-        <Icon name="menu" />
-      </button>
+      <IconButton label="Open sidebar" icon="menu" className="mobile-only" onClick={() => setState({ sidebarOpen: true })} />
       <div className="chat-title">
         <span className="group-title"># {groupView.group.name}</span>
         {d && <>
-          <span className="title-sep" aria-hidden="true">·</span>
           <input className="topic-input" value={topic} placeholder="Add a topic…" aria-label="Discussion topic"
             onChange={e => setTopic(e.target.value)}
             onBlur={() => { if (topic !== d.topic) void attempt(() => api.updateDiscussion(d.id, { topic })); }}
@@ -164,14 +161,14 @@ function ChatHeader({ onSettings, onBriefing, onProviders, onFinish }: ChatActio
         {d && <ModeMenu d={d} />}
         {view?.repo && (
           <span className="repo-chip-head" title={`Participants can read ${view.repo.name}@${view.repo.shortSha ?? ''} (read-only). Change it in the ⋯ menu.`}>
-            <Icon name="branch" size={12} />{view.repo.name}{view.repo.shortSha ? `@${view.repo.shortSha}` : ''}
+            <Icon name="branch" size={14} />{view.repo.name}{view.repo.shortSha && <code>{view.repo.shortSha}</code>}
           </span>
         )}
         {d && d.status !== 'ended' && (
-          <button type="button" className="btn small" onClick={onFinish}
+          <Button size="sm" onClick={onFinish}
             title="Wrap up the discussion, review what came out of it, and end it">
             <Icon name="wrap" size={14} /> Finish
-          </button>
+          </Button>
         )}
         <PaneToggle />
         <MoreMenu d={d} onSettings={onSettings} onBriefing={onBriefing} onProviders={onProviders} />
@@ -184,12 +181,9 @@ function PaneToggle() {
   const open = useStore(s => s.docsOpen);
   const count = useStore(reviewCount);
   return (
-    <button type="button" className={`icon-btn pane-toggle${open ? ' on' : ''}`} onClick={toggleDocs} aria-pressed={open}
-      title={`${open ? 'Hide' : 'Show'} documents, knowledge and sources${count ? ` — ${count} waiting for your review` : ''}`}
-      aria-label={`${open ? 'Hide' : 'Show'} documents pane${count ? `, ${count} to review` : ''}`}>
-      <Icon name="pane" />
-      {count > 0 && <span className="pane-badge">{count}</span>}
-    </button>
+    <IconButton icon="pane" className="pane-toggle" onClick={toggleDocs} pressed={open} count={count}
+      title={`${open ? 'Hide' : 'Show'} the side pane${count ? `: ${count} waiting for your review` : ''}`}
+      label={`${open ? 'Hide' : 'Show'} the side pane${count ? `, ${count} to review` : ''}`} />
   );
 }
 
@@ -203,36 +197,30 @@ function ModeMenu({ d }: { d: Discussion }) {
     void attempt(() => api.updateDiscussion(d.id, d.mode === 'settle' ? { settleCeiling: n } : { autoLimit: n }));
   };
   return (
-    <Popover trigger={({ open, toggle }) => (
-      <button type="button" className={`mode-btn mode-${d.mode}`} onClick={toggle} disabled={ended} aria-haspopup="menu" aria-expanded={open}
-        title={MODE_DESC[d.mode]}>
-        {MODE_LABEL[d.mode]}{d.mode !== 'manual' && <span className="mode-limit"> · {limit}</span>}<Icon name="chevron" size={12} />
-      </button>
-    )}>
-      {close => (
-        <div className="mode-menu">
-          {(['manual', 'auto', 'settle'] as Mode[]).map(m => (
-            <button key={m} type="button" role="menuitemradio" aria-checked={d.mode === m} className={`mode-option${d.mode === m ? ' on' : ''}`}
-              onClick={() => { setMode(m); if (m === 'manual') close(); }}>
-              <span className="mode-radio" aria-hidden="true" />
-              <span className="mode-text"><strong>{MODE_LABEL[m]}</strong><span>{MODE_DESC[m]}</span></span>
-            </button>
-          ))}
-          {d.mode !== 'manual' && (
-            <div className="mode-settings">
-              <label className="mode-field">
-                <span>{d.mode === 'settle' ? 'Maximum automatic turns' : 'Automatic turns per message'}</span>
-                <input type="number" min={d.mode === 'settle' ? 1 : 0} max={d.mode === 'settle' ? 100 : 50} value={limit}
-                  onChange={e => setLimit(parseInt(e.target.value, 10))} aria-label="Automatic turn limit" />
-              </label>
-              <label className="check">
-                <input type="checkbox" checked={d.approveEach} onChange={e => void attempt(() => api.updateDiscussion(d.id, { approveEach: e.target.checked }))} />
-                <span>Ask me before each automatic turn</span>
-              </label>
-            </div>
-          )}
-        </div>
-      )}
+    <Popover label="Discussion mode" trigger={({ open, toggle }) => (
+      <Button size="sm" className="mode-btn" onClick={toggle} disabled={ended} aria-haspopup="menu" aria-expanded={open} title={MODE_DESC[d.mode]}>
+        {MODE_LABEL[d.mode]}
+        {d.mode !== 'manual' && <span className="mode-limit" title="Automatic turn limit">{limit}</span>}
+        <Icon name="chevron" size={12} />
+      </Button>
+    )} panelClassName="mode-menu">
+      {close => (<>
+        {(['manual', 'auto', 'settle'] as Mode[]).map(m => (
+          <MenuItem key={m} radio checked={d.mode === m} description={MODE_DESC[m]}
+            onClick={() => { setMode(m); if (m === 'manual') close(); }}>{MODE_LABEL[m]}</MenuItem>
+        ))}
+        {d.mode !== 'manual' && (
+          <div className="menu-settings">
+            <label className="inline-field">
+              <span>{d.mode === 'settle' ? 'Maximum automatic turns' : 'Automatic turns per message'}</span>
+              <input className="control control-sm num" type="number" min={d.mode === 'settle' ? 1 : 0} max={d.mode === 'settle' ? 100 : 50} value={limit}
+                onChange={e => setLimit(parseInt(e.target.value, 10))} aria-label="Automatic turn limit" />
+            </label>
+            <Checkbox label="Ask me before each automatic turn" checked={d.approveEach}
+              onChange={e => void attempt(() => api.updateDiscussion(d.id, { approveEach: e.target.checked }))} />
+          </div>
+        )}
+      </>)}
     </Popover>
   );
 }
@@ -241,19 +229,17 @@ function MoreMenu({ d, onSettings, onBriefing, onProviders }: { d?: Discussion }
   const open = useStore(s => s.docsOpen);
   return (
     <Popover trigger={({ open: o, toggle }) => (
-      <button type="button" className="icon-btn" onClick={toggle} aria-haspopup="menu" aria-expanded={o} aria-label="More" title="More">
-        <Icon name="more" />
-      </button>
+      <IconButton label="More" icon="more" onClick={toggle} aria-haspopup="menu" aria-expanded={o} />
     )}>
       {close => <>
-        <button type="button" role="menuitem" onClick={() => { close(); onBriefing(); }}>Briefing — what models start with</button>
-        <button type="button" role="menuitem" onClick={() => { close(); onSettings(); }}>Group settings</button>
-        <button type="button" role="menuitem" onClick={() => { close(); toggleDocs(); }}>{open ? 'Hide' : 'Show'} documents pane</button>
+        <MenuItem onClick={() => { close(); onBriefing(); }} description="What the models know when a discussion starts">Briefing</MenuItem>
+        <MenuItem onClick={() => { close(); onSettings(); }}>Group settings</MenuItem>
+        <MenuItem onClick={() => { close(); toggleDocs(); }}>{open ? 'Hide' : 'Show'} the side pane</MenuItem>
+        <MenuItem onClick={() => { close(); onProviders(); }}>Providers</MenuItem>
         {d && <RepoSection d={d} />}
-        <button type="button" role="menuitem" onClick={() => { close(); onProviders(); }}>Providers</button>
         {d && d.status !== 'ended' && <>
-          <div className="menu-sep" role="separator" />
-          <button type="button" role="menuitem" className="danger-text" onClick={() => {
+          <MenuSeparator />
+          <MenuItem danger onClick={() => {
             close();
             if (!confirm('End this discussion without the wrap-up review? The transcript stays; nothing is approved; new messages will need a new discussion.')) return;
             void attempt(async () => {
@@ -263,7 +249,7 @@ function MoreMenu({ d, onSettings, onBriefing, onProviders }: { d?: Discussion }
                 toast(`${res.knowledgeProposals} knowledge item${res.knowledgeProposals === 1 ? '' : 's'} from this discussion await your review.`, 'info');
               }
             });
-          }}>End without review</button>
+          }}>End without review</MenuItem>
         </>}
       </>}
     </Popover>
@@ -279,14 +265,17 @@ function RepoSection({ d }: { d: Discussion }) {
   if (!ready.length && !view.repo) return null;
   const label = (r: { name: string; shortSha: string | null }) => `${r.name}${r.shortSha ? `@${r.shortSha}` : ''}`;
   return (
+    <MenuSection title="Repository">
     <label className="menu-field" title="Participants may read this repository (read-only); answers cite the commit">
-      <span>Repository (read-only)</span>
-      <select value={view.repoId ?? ''} onChange={e => void setDiscussionRepo(e.target.value || null)} disabled={d.status === 'ended'}
+      <span className="sr-only">Repository for this discussion</span>
+      <select className="control control-sm" value={view.repoId ?? ''} onChange={e => void setDiscussionRepo(e.target.value || null)} disabled={d.status === 'ended'}
         aria-label="Repository for this discussion">
         <option value="">None</option>
         {ready.map(r => <option key={r.id} value={r.id}>{label(r)}</option>)}
       </select>
+      <span className="menu-field-hint">Read-only. Answers cite the commit.</span>
     </label>
+    </MenuSection>
   );
 }
 
@@ -295,9 +284,9 @@ function ParticipantBadge({ p, d, override }: { p: Participant; d?: Discussion; 
   const model = override?.model ?? p.model;
   const effort = override && 'effort' in override ? override.effort : p.effort;
   return (
-    <Popover className="pbadge-wrap" trigger={({ open, toggle }) => (
+    <Popover kind="dialog" label={`${p.name} settings`} className="pbadge-wrap" panelClassName="participant-panel" trigger={({ open, toggle }) => (
       <button type="button" className="pbadge" onClick={toggle} aria-haspopup="dialog" aria-expanded={open}
-        title={`${p.name}${p.roleTitle ? ` — ${p.roleTitle}` : ''}\n@${p.handle} · ${model}${effort ? ` · ${effort}` : ''}${override ? ' (override for this discussion)' : ''}`}
+        title={`${p.name}${p.roleTitle ? `, ${p.roleTitle}` : ''}\n@${p.handle}\n${model}${effort ? `, ${effort} effort` : ''}${override ? '\nDifferent settings in this discussion' : ''}`}
         aria-label={`${p.name} settings`}>
         <Avatar name={p.name} color={p.color} size={26} />
         {override && <span className="pbadge-dot" aria-hidden="true" />}
@@ -339,34 +328,34 @@ function ParticipantPopover({ p, d, override, close }: { p: Participant; d?: Dis
     if (ok) { toast(`${p.name} is back to the group default`, 'info'); close(); }
   };
   return (
-    <div className="participant-pop" role="dialog" aria-label={`${p.name} settings`} onMouseDown={e => e.stopPropagation()}>
+    <div className="participant-pop" onMouseDown={e => e.stopPropagation()}>
       <header className="pp-head">
         <Avatar name={p.name} color={p.color} size={28} />
-        <div><strong>{p.name}</strong><span className="muted small">@{p.handle} · {providerLabel(p.provider)}</span></div>
+        <div><strong>{p.name}</strong><span className="pp-sub"><span>@{p.handle}</span><span>{providerLabel(p.provider)}</span></span></div>
       </header>
-      <div className="seg" role="radiogroup" aria-label="Apply to">
+      <div className="segmented" role="radiogroup" aria-label="Apply to">
         <button type="button" role="radio" aria-checked={discussionScope} className={discussionScope ? 'on' : ''} disabled={ended}
-          onClick={() => setScope('discussion')}>This discussion only</button>
+          onClick={() => setScope('discussion')}>This discussion</button>
         <button type="button" role="radio" aria-checked={!discussionScope} className={!discussionScope ? 'on' : ''} onClick={() => setScope('always')}>Always</button>
       </div>
       <ModelPicker compact provider={p.provider} model={model} effort={effort} onChange={(m, e) => { setModel(m); setEffort(e); }} />
       {!discussionScope && (
         <div className="pp-role">
-          <button type="button" className="link-btn small" aria-expanded={roleOpen} onClick={() => setRoleOpen(v => !v)}>
+          <Button variant="link" size="sm" aria-expanded={roleOpen} onClick={() => setRoleOpen(v => !v)}>
             {roleOpen ? 'Hide role' : `Role: ${roleTitle || 'none'}`}
-          </button>
+          </Button>
           {roleOpen && <>
             <Field label="Role title"><input value={roleTitle} onChange={e => setRoleTitle(e.target.value)} maxLength={100} /></Field>
             <Field label="Role instructions"><textarea rows={5} value={rolePrompt} onChange={e => setRolePrompt(e.target.value)} /></Field>
           </>}
         </div>
       )}
-      {discussionScope && <p className="muted small">Group default: {p.model}{p.effort ? ` · ${p.effort}` : ''}. {p.provider === 'claude-cli' ? 'Changing it starts a new Claude session with a catch-up of this discussion.' : ''}</p>}
-      <div className="row">
-        {discussionScope && override && <button type="button" className="link-btn small" onClick={() => void reset()}>Reset to group default</button>}
+      {discussionScope && <p className="hint">Group default: {p.model}{p.effort ? `, ${p.effort} effort` : ''}. {p.provider === 'claude-cli' ? 'Changing it starts a new Claude session with a catch-up of this discussion.' : ''}</p>}
+      <div className="actions">
+        {discussionScope && override && <Button variant="link" size="sm" onClick={() => void reset()}>Reset to group default</Button>}
         <span className="spacer" />
-        <button type="button" className="btn small ghost" onClick={close}>Cancel</button>
-        <button type="button" className="btn small primary" disabled={busy || !model} onClick={() => void save()}>Save</button>
+        <Button variant="ghost" size="sm" onClick={close}>Cancel</Button>
+        <Button variant="primary" size="sm" disabled={busy || !model} onClick={() => void save()}>Save</Button>
       </div>
     </div>
   );
@@ -394,8 +383,8 @@ function ActivityLine({ view, people }: { view: DiscussionView; people: Map<stri
     parts.push(
       <span key={r.id} className="approval">
         <strong>{name(r)}</strong> wants an automatic turn
-        <button type="button" className="btn small primary" onClick={() => void attempt(() => api.approveRun(r.id))}>Approve</button>
-        <button type="button" className="btn small ghost" onClick={() => void attempt(() => api.rejectRun(r.id))}>Skip</button>
+        <Button variant="primary" size="sm" onClick={() => void attempt(() => api.approveRun(r.id))}>Allow</Button>
+        <Button variant="ghost" size="sm" onClick={() => void attempt(() => api.rejectRun(r.id))}>Skip</Button>
       </span>,
     );
   }
@@ -403,17 +392,17 @@ function ActivityLine({ view, people }: { view: DiscussionView; people: Map<stri
   if (d.mode !== 'manual' && budget && budget.maxAuto > 0) {
     parts.push(<span key="b" className={`counter${budget.closed ? ' muted' : ''}`}
       title={budget.closeReason ? `Automatic turns stopped: ${REASON_LABEL[budget.closeReason] ?? budget.closeReason}` : 'Automatic turns used in this exchange'}>
-      auto turns {budget.launches} of {budget.maxAuto}</span>);
+      Automatic turns {budget.launches} of {budget.maxAuto}</span>);
   }
   return (
     <div className="activity" role="status" aria-live="polite">
       <span className="typing" aria-hidden="true"><i /><i /><i /></span>
       <div className="activity-parts">
-        {parts.map((p, i) => <span key={i} className="activity-part">{i > 0 && <span className="sep" aria-hidden="true">·</span>}{p}</span>)}
+        {parts.map((p, i) => <span key={i} className="activity-part">{p}</span>)}
       </div>
-      <button type="button" className="btn danger small" onClick={() => void attempt(() => api.stop(d.id))} title="Stop all running and queued turns">
+      <Button size="sm" onClick={() => void attempt(() => api.stop(d.id))} title="Stop all running and queued turns">
         <Icon name="stop" size={12} /> Stop
-      </button>
+      </Button>
     </div>
   );
 }
@@ -446,24 +435,20 @@ function ProviderBanner({ view, people, onProviders }: { view: DiscussionView; p
   return (
     <div className="provider-banners">
       {down.map(p => (
-        <div key={p.provider} className="banner warn" role="alert">
-          <span><strong>{providerLabel(p.provider)}</strong> isn't ready{p.detail ? `: ${p.detail}` : '.'}</span>
-          <span className="spacer" />
-          {p.provider === 'chatgpt'
-            ? <button type="button" className="btn small primary" onClick={() => void attempt(async () => {
+        <Banner key={p.provider} tone="warn" actions={p.provider === 'chatgpt'
+            ? <Button variant="primary" size="sm" onClick={() => void attempt(async () => {
               const { authorizeUrl } = await api.signIn('chatgpt');
               window.open(authorizeUrl, '_blank', 'noopener,noreferrer');
               setSigningIn(true);
-            })}>{signingIn ? 'Waiting for sign-in…' : 'Sign in with ChatGPT'}</button>
-            : <button type="button" className="btn small" onClick={onProviders}>Providers</button>}
-        </div>
+            })}>{signingIn ? 'Waiting for sign-in…' : 'Sign in with ChatGPT'}</Button>
+            : <Button size="sm" onClick={onProviders}>Open providers</Button>}>
+          <strong>{providerLabel(p.provider)}</strong> isn't ready{p.detail ? `: ${p.detail}` : '.'}
+        </Banner>
       ))}
       {errors.map(m => (
-        <div key={m.id} className="banner warn" role="alert">
-          <span><strong>{people.find(p => p.id === m.participantId)?.name}</strong>: {m.meta.error!.message}</span>
-          <span className="spacer" />
-          <button type="button" className="icon-btn subtle" onClick={() => dismiss(m.id)} aria-label="Dismiss" title="Dismiss"><Icon name="close" size={14} /></button>
-        </div>
+        <Banner key={m.id} tone="warn" actions={<IconButton label="Dismiss" icon="close" size="sm" onClick={() => dismiss(m.id)} />}>
+          <strong>{people.find(p => p.id === m.participantId)?.name}</strong>: {m.meta.error!.message}
+        </Banner>
       ))}
     </div>
   );
@@ -478,13 +463,18 @@ function Welcome({ people, mode }: { people: Participant[]; mode: Mode }) {
   return (
     <div className="welcome">
       <h3>New discussion</h3>
-      <p>Address someone with an @mention. Mode: <strong>{MODE_LABEL[mode]}</strong> — {MODE_DESC[mode].toLowerCase()}</p>
+      <p>Address someone with an @mention. The mode is <strong>{MODE_LABEL[mode]}</strong>: {MODE_DESC[mode].charAt(0).toLowerCase() + MODE_DESC[mode].slice(1)}</p>
       <ul>
         {people.map(p => (
-          <li key={p.id}><Avatar name={p.name} color={p.color} size={22} /> <strong>@{p.handle}</strong> <span className="muted">{p.roleTitle} · {p.model}{p.effort ? ` · ${p.effort}` : ''}</span></li>
+          <li key={p.id}>
+            <Avatar name={p.name} color={p.color} size={24} />
+            <span className="welcome-name">@{p.handle}</span>
+            <span className="welcome-role">{p.roleTitle}</span>
+            <span className="welcome-model">{p.model}{p.effort ? `, ${p.effort} effort` : ''}</span>
+          </li>
         ))}
       </ul>
-      <p className="muted small">Enter sends, Shift+Enter adds a line. Type <code>/wrap</code> to wrap up, <code>/stop</code> to stop everything.</p>
+      <p className="hint">Enter sends and Shift+Enter adds a line. Type <code>/wrap</code> to wrap up or <code>/stop</code> to stop everything.</p>
     </div>
   );
 }
@@ -495,13 +485,11 @@ function EmptyMain() {
   return (
     <main className="chat">
       <div className="chat-head minimal">
-        <button type="button" className="icon-btn mobile-only" onClick={() => setState({ sidebarOpen: true })} aria-label="Open sidebar"><Icon name="menu" /></button>
+        <IconButton label="Open sidebar" icon="menu" className="mobile-only" onClick={() => setState({ sidebarOpen: true })} />
       </div>
-      <div className="empty-state">
-        {!loaded ? <p className="muted">Loading…</p> : projects.length === 0
-          ? <><h2>Welcome to Founders Office</h2><p>Create a project, then a group chat with your AI colleagues.</p></>
-          : <p className="muted">Select a group chat, or create one with the + next to a project.</p>}
-      </div>
+      {!loaded ? <EmptyState>Loading…</EmptyState> : projects.length === 0
+        ? <EmptyState icon="plus" title="Welcome to Founders Office">Create a project with the + in the sidebar, then a group chat with your AI colleagues.</EmptyState>
+        : <EmptyState icon="menu" title="No group open">Pick a group chat in the sidebar, or create one with the + next to a project.</EmptyState>}
     </main>
   );
 }

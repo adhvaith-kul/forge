@@ -5,7 +5,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api.ts';
 import { attempt, loadReview, markWrapAccepted, refreshGroup, scheduleRefetch, toast, useStore } from '../store.ts';
 import type { KbItem, ReviewDocument } from '../types.ts';
-import { Icon, Modal } from './ui.tsx';
+import { Banner, Button, Checkbox, Dialog, cx } from '../ui/index.ts';
 import { Markdown } from './Markdown.tsx';
 import { ChangesView } from './Changes.tsx';
 import { KIND_SINGULAR } from './Knowledge.tsx';
@@ -78,7 +78,7 @@ export function FinishSheet({ onClose }: { onClose: () => void }) {
     setBusy(false);
     if (!res) return;
     const n = approveIds.length + (approveVersionId ? 1 : 0);
-    toast(`Discussion finished${n ? ` — ${n} item${n === 1 ? '' : 's'} approved` : ''}${res.remaining ? `; ${res.remaining} left for later review` : ''}.`, 'info');
+    toast(`Discussion finished.${n ? ` Approved ${n} item${n === 1 ? '' : 's'}.` : ''}${res.remaining ? ` ${res.remaining} left in Review.` : ''}`, 'info');
     await refreshGroup();
     onClose();
   };
@@ -90,58 +90,54 @@ export function FinishSheet({ onClose }: { onClose: () => void }) {
 
   const footer = writing || failed || !synthesis ? (
     <>
-      {failed && <button type="button" className="btn ghost" onClick={() => void endWithoutReview()}>End without review</button>}
+      {failed && <Button variant="ghost" onClick={() => void endWithoutReview()}>End without review</Button>}
       <span className="spacer" />
-      <button type="button" className="btn ghost" onClick={onClose}>Close</button>
-      {failed && <button type="button" className="btn primary" onClick={() => void requestWrap(synthId)}>Retry wrap-up</button>}
+      <Button variant="ghost" onClick={onClose}>Close</Button>
+      {failed && <Button variant="primary" onClick={() => void requestWrap(synthId)}>Retry wrap-up</Button>}
     </>
   ) : (
     <>
-      <span className="muted small">{approveIds.length + (approveVersionId ? 1 : 0)} selected{rejectIds.length ? ` · ${rejectIds.length} to reject` : ''}</span>
+      <span className="hint">{approveIds.length + (approveVersionId ? 1 : 0)} selected{rejectIds.length ? `, ${rejectIds.length} to reject` : ''}</span>
       <span className="spacer" />
-      <button type="button" className="btn ghost" onClick={onClose}>Cancel</button>
-      <button type="button" className="btn primary" disabled={busy} onClick={() => void finish()}>Approve selected & end</button>
+      <Button variant="ghost" onClick={onClose}>Cancel</Button>
+      <Button variant="primary" disabled={busy} onClick={() => void finish()}>Approve selected & end</Button>
     </>
   );
 
   return (
-    <Modal wide title={`Finish — ${d.topic || 'discussion'}`} onClose={onClose} footer={footer}>
+    <Dialog variant="sheet" size="lg" label="Finish discussion" onClose={onClose} footer={footer}
+      title={<>Finish discussion<span className="dialog-sub">{d.topic || 'Untitled discussion'}</span></>}>
       {writing || (!synthesis && !failed) ? (
         <div className="finish-writing" role="status">
           <span className="typing" aria-hidden="true"><i /><i /><i /></span>
           <div>
             <strong>Writing the wrap-up…</strong>
-            <p className="muted small">Replies already running finish first; no further debate starts. The synthesis and the knowledge it proposes will appear here for your review.</p>
+            <p className="hint">Replies already running finish first, and no further debate starts. The wrap-up and the knowledge it proposes appear here for your review.</p>
           </div>
         </div>
       ) : failed ? (
-        <div className="finish-failed" role="alert">
-          <strong>The wrap-up didn't complete.</strong>
-          <p className="small">{requestError ?? d.wrapError}</p>
-        </div>
+        <Banner tone="danger"><strong>The wrap-up didn't complete.</strong> {requestError ?? d.wrapError} Retry it, or end without review.</Banner>
       ) : (
         <div className="finish-review">
           {continued && (
-            <div className="banner subtle">
-              <span>The discussion continued after this wrap-up.</span>
-              <span className="spacer" />
-              <button type="button" className="btn small" onClick={() => void requestWrap(synthId)}>Write a new wrap-up</button>
-            </div>
+            <Banner tone="info" actions={<Button size="sm" onClick={() => void requestWrap(synthId)}>Write a new wrap-up</Button>}>
+              The discussion continued after this wrap-up.
+            </Banner>
           )}
           <section className="finish-synthesis">
             <h3 className="section-title">Wrap-up</h3>
-            <div className="bubble synthesis"><Markdown text={synthesis!.text} /></div>
+            <div className="synthesis-block"><Markdown text={synthesis!.text} /></div>
           </section>
 
           <section>
             <h3 className="section-title">Document</h3>
             {doc ? <DocChoice doc={doc} checked={!skipDoc} onToggle={() => setSkipDoc(v => !v)} />
-              : <p className="muted small">{view.document ? 'The current version is already approved.' : 'This discussion has no document.'}</p>}
+              : <p className="hint">{view.document ? 'The current version is already approved.' : 'This discussion has no document.'}</p>}
           </section>
 
           <section>
-            <h3 className="section-title">Knowledge proposed in this discussion <span className="muted">({knowledge.length})</span></h3>
-            {!knowledge.length && <p className="muted small">Nothing proposed.</p>}
+            <h3 className="section-title">Knowledge proposed in this discussion <span className="hint num">{knowledge.length}</span></h3>
+            {!knowledge.length && <p className="hint">Nothing proposed.</p>}
             <ul className="finish-list">
               {knowledge.map(i => (
                 <KnowledgeChoice key={i.id} item={i} author={author(i.proposedBy)} checked={!unticked.has(i.id) && !rejected.has(i.id)}
@@ -150,11 +146,11 @@ export function FinishSheet({ onClose }: { onClose: () => void }) {
                   onReject={() => setRejected(s => { const n = new Set(s); if (n.has(i.id)) n.delete(i.id); else n.add(i.id); return n; })} />
               ))}
             </ul>
-            <p className="muted small">Unticked items stay proposed in the Review tab. Approved items join the briefing for future discussions.</p>
+            <p className="hint">Unticked items stay in the Review tab. Approved items join the briefing for future discussions.</p>
           </section>
         </div>
       )}
-    </Modal>
+    </Dialog>
   );
 }
 
@@ -171,17 +167,14 @@ function DocChoice({ doc, checked, onToggle }: { doc: ReviewDocument; checked: b
   }, [open, diff, doc]);
   return (
     <div className="finish-doc">
-      <label className="check">
-        <input type="checkbox" checked={checked} onChange={onToggle} />
-        <span>Approve <strong>{doc.document.title}</strong> v{doc.head.number}</span>
-      </label>
-      <span className="muted small">{doc.approved ? `last approved v${doc.approved.number}` : 'never approved'}</span>
-      <button type="button" className="link-btn small" aria-expanded={open} onClick={() => setOpen(v => !v)}>
-        {open ? 'Hide changes' : doc.approved ? `View changes since v${doc.approved.number}` : 'View document'}
-      </button>
-      {open && (diff ? <div className="finish-diff">{doc.approved
+      <Checkbox checked={checked} onChange={onToggle} label={<>Approve <strong>{doc.document.title}</strong>, version {doc.head.number}</>}
+        description={doc.approved ? `Version ${doc.approved.number} is the last approved version.` : 'Never approved.'} />
+      <Button variant="link" size="sm" aria-expanded={open} onClick={() => setOpen(v => !v)}>
+        {open ? 'Hide' : doc.approved ? 'Show changes' : 'View document'}
+      </Button>
+      {open && (diff ? <div className="review-preview">{doc.approved
         ? <ChangesView approved={diff.before} head={diff.after} />
-        : <Markdown text={diff.after} />}</div> : <p className="muted small">Loading…</p>)}
+        : <div className="doc-prose"><Markdown text={diff.after} /></div>}</div> : <p className="hint">Loading…</p>)}
     </div>
   );
 }
@@ -193,18 +186,15 @@ function KnowledgeChoice({ item, author, checked, rejected, onToggle, onReject }
   const label = useMemo(() => KIND_SINGULAR[item.kind], [item.kind]);
   return (
     <li className={`finish-item${rejected ? ' rejected' : ''}`}>
-      <label className="check">
-        <input type="checkbox" checked={checked} disabled={rejected} onChange={onToggle} />
-        <span className="chip">{label}</span>
-        <span className="finish-item-title">{item.title}</span>
-      </label>
-      <span className="muted small">by {author}</span>
-      {item.body.trim() && (
-        <button type="button" className="link-btn small" aria-expanded={open} onClick={() => setOpen(v => !v)}>{open ? 'Less' : 'Details'}</button>
-      )}
-      <button type="button" className={`link-btn small${rejected ? '' : ' danger-text'}`} onClick={onReject}>
-        {rejected ? 'Undo reject' : <><Icon name="close" size={11} /> Reject</>}
-      </button>
+      <Checkbox checked={checked} disabled={rejected} onChange={onToggle}
+        label={<span className="finish-item-title">{item.title}</span>}
+        description={<span className="meta-line"><span>{label}</span><span>Proposed by {author}</span></span>} />
+      <span className="finish-item-actions">
+        {item.body.trim() && (
+          <Button variant="link" size="sm" aria-expanded={open} onClick={() => setOpen(v => !v)}>{open ? 'Less' : 'Details'}</Button>
+        )}
+        <Button variant="link" size="sm" className={cx(!rejected && 'is-danger')} onClick={onReject}>{rejected ? 'Undo reject' : 'Reject'}</Button>
+      </span>
       {open && <div className="kb-body"><Markdown text={item.body} /></div>}
     </li>
   );

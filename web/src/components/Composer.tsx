@@ -3,7 +3,7 @@ import type { Discussion, Message, Participant } from '../types.ts';
 import { defaultTargets, ownerRecipients, isCommand } from '../lib.ts';
 import { attempt, sendMessage } from '../store.ts';
 import { api } from '../api.ts';
-import { Avatar, Icon, Popover } from './ui.tsx';
+import { Avatar, Button, Icon, IconButton, Popover } from '../ui/index.ts';
 
 interface Props {
   people: Participant[];
@@ -116,14 +116,14 @@ export function Composer({ people, discussion, defaultRoute, replyTo, onClearRep
       {editing && (
         <div className="composer-bar">
           <Icon name="edit" size={14} /><span>Editing message #{editing.seq}. Sending will replace it and stop its replies.</span>
-          <button type="button" className="icon-btn subtle" onClick={() => { onClearEdit(); setText(''); }} aria-label="Cancel edit"><Icon name="close" size={14} /></button>
+          <IconButton label="Cancel edit" icon="close" size="sm" onClick={() => { onClearEdit(); setText(''); }} />
         </div>
       )}
       {replyTo && !editing && (
         <div className="composer-bar">
           <Icon name="reply" size={14} />
           <span className="clip">Replying to <strong>{replyTo.authorKind === 'owner' ? 'yourself' : byId.get(replyTo.participantId ?? '')?.name ?? 'message'}</strong>: {replyTo.text.slice(0, 120)}</span>
-          <button type="button" className="icon-btn subtle" onClick={onClearReply} aria-label="Cancel reply"><Icon name="close" size={14} /></button>
+          <IconButton label="Cancel reply" icon="close" size="sm" onClick={onClearReply} />
         </div>
       )}
       <div className="composer-row">
@@ -142,10 +142,8 @@ export function Composer({ people, discussion, defaultRoute, replyTo, onClearRep
             </button>
           )}
           <span className="spacer" />
-          <Popover align="right" up trigger={({ open, toggle }) => (
-            <button type="button" className="icon-btn subtle help-btn" onClick={toggle} aria-expanded={open} aria-label="Keyboard shortcuts and commands" title="Shortcuts">
-              <Icon name="help" size={15} />
-            </button>
+          <Popover kind="dialog" label="Keyboard shortcuts" align="right" up trigger={({ open, toggle }) => (
+            <IconButton label="Keyboard shortcuts and commands" icon="help" size="sm" className="help-btn" onClick={toggle} aria-expanded={open} title="Shortcuts" />
           )}>
             {() => (
               <dl className="shortcuts">
@@ -173,8 +171,8 @@ export function Composer({ people, discussion, defaultRoute, replyTo, onClearRep
                 );
               })}
               <div className="picker-foot">
-                <button type="button" className="link-btn small" onClick={() => { setPicked(null); setPicker(false); }}>Reset to default</button>
-                <button type="button" className="link-btn small" onClick={() => setPicker(false)}>Done</button>
+                <Button variant="link" size="sm" onClick={() => { setPicked(null); setPicker(false); }}>Reset to default</Button>
+                <Button variant="link" size="sm" onClick={() => setPicker(false)}>Done</Button>
               </div>
             </div>
           )}
@@ -197,9 +195,7 @@ export function Composer({ people, discussion, defaultRoute, replyTo, onClearRep
             onKeyDown={onKey}
             onClick={e => updateSuggest(text, (e.target as HTMLTextAreaElement).selectionStart)}
             onBlur={() => setTimeout(() => setSuggest(null), 120)} />
-          <button type="button" className="send-btn" onClick={() => void submit()} disabled={!text.trim()} aria-label={editing ? 'Save and resend' : 'Send'}>
-            <Icon name="send" size={18} />
-          </button>
+          <IconButton label={editing ? 'Save and resend' : 'Send'} icon="send" className="send-btn" onClick={() => void submit()} disabled={!text.trim()} />
         </div>
       </div>
     </div>
