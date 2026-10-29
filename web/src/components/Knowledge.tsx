@@ -1,7 +1,7 @@
 // Project knowledge: a review queue for proposed items plus the approved knowledge base, and the briefing viewer.
 import { useEffect, useMemo, useState } from 'react';
 import { api } from '../api.ts';
-import { attempt, loadKb, openMessage, setRightTab, toast, useStore } from '../store.ts';
+import { attempt, clearKbFocus, loadKb, openMessage, setRightTab, toast, useStore } from '../store.ts';
 import { KB_KINDS, type KbHistory, type KbItem, type KbKind } from '../types.ts';
 import { timeLabel } from '../lib.ts';
 import { Button, Dialog, EmptyState, Icon, Select, Status, confirmAction, type ListOption } from '../ui/index.ts';
@@ -149,6 +149,18 @@ export function KbCard({ item, review, showKind }: { item: KbItem; review?: bool
   const [d, setD] = useState({ title: item.title, body: item.body, kind: item.kind });
   const [history, setHistory] = useState<KbHistory[] | null>(null);
   useEffect(() => setD({ title: item.title, body: item.body, kind: item.kind }), [item.title, item.body, item.kind]);
+  // Opened from a roadmap link: open this card and bring it into view.
+  const focused = useStore(s => s.kbFocus === item.id);
+  useEffect(() => {
+    if (!focused) return;
+    setOpen(true);
+    const el = document.getElementById(`kb-${item.id}`);
+    el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    el?.classList.add('flash');
+    const t = setTimeout(() => el?.classList.remove('flash'), 1400);
+    clearKbFocus();
+    return () => clearTimeout(t);
+  }, [focused, item.id]);
   const author = item.proposedBy === 'owner' ? 'You'
     : groupView?.participants.find(p => p.id === item.proposedBy)?.name ?? (item.proposedBy === 'synthesis' ? 'Wrap-up synthesis' : 'A participant');
 
@@ -160,7 +172,7 @@ export function KbCard({ item, review, showKind }: { item: KbItem; review?: bool
   };
 
   return (
-    <article className={`kb-item ${item.status}`}>
+    <article id={`kb-${item.id}`} className={`kb-item ${item.status}`}>
       <header>
         <button type="button" className="kb-title" onClick={() => setOpen(v => !v)} aria-expanded={open}>{item.title}</button>
         {(review || showKind || item.status !== 'approved') && <span className="kb-kind">{KIND_SINGULAR[item.kind]}</span>}

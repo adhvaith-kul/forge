@@ -13,11 +13,13 @@ import { hunkLabel, undoHunk, type Hunk } from '../docDiff.ts';
 import { KnowledgeTab } from './Knowledge.tsx';
 import { SourcesTab } from './Sources.tsx';
 import { ReviewTab } from './Review.tsx';
+import { RoadmapTab } from './Roadmap.tsx';
 
 export function DocsPane() {
   const open = useStore(s => s.docsOpen);
   const tab = useStore(s => s.rightTab);
   const toReview = useStore(s => s.review?.count ?? 0);
+  const roadmapNew = useStore(s => s.roadmap?.unseen.length ?? 0);
   const project = useStore(s => s.paneProjectId);
   const processing = useStore(s => s.sources.filter(x => x.status === 'pending').length + s.repos.filter(r => r.status === 'cloning' || r.status === 'syncing').length);
   if (!open) return null;
@@ -27,6 +29,7 @@ export function DocsPane() {
         <Tabs className="pane-tabs" label="Side pane" value={tab} onChange={setRightTab} items={[
           { id: 'review', label: 'Review', count: toReview },
           { id: 'docs', label: 'Documents' },
+          { id: 'roadmap', label: 'Roadmap', count: roadmapNew },
           { id: 'knowledge', label: 'Knowledge' },
           { id: 'sources', label: <>Sources{processing > 0 && <span className="spinner" aria-label={`${processing} processing`} />}</> },
         ]} />
@@ -35,7 +38,7 @@ export function DocsPane() {
       </header>
       {!project
         ? <EmptyState>Open a group chat to see its documents and project knowledge.</EmptyState>
-        : tab === 'review' ? <ReviewTab /> : tab === 'docs' ? <DocumentsTab /> : tab === 'knowledge' ? <KnowledgeTab /> : <SourcesTab />}
+        : tab === 'review' ? <ReviewTab /> : tab === 'docs' ? <DocumentsTab /> : tab === 'roadmap' ? <RoadmapTab /> : tab === 'knowledge' ? <KnowledgeTab /> : <SourcesTab />}
     </aside>
   );
 }

@@ -1,8 +1,8 @@
 // Thin API client. The per-launch token is injected by the server into <meta name="al-token">.
 import type {
   Discussion, DiscussionView, DocDetail, DocVersion, DocumentSummary, Effort, GroupView, KbHistory, KbItem, KbKind, Message, Mode,
-  ModelCatalog, OpenRouterAccountView, Participant, Project, Proposal, ProviderStatus, Repo, ReviewData, Run, SearchResult, Source, SourceChunk, SourceHit,
-  SourceOutline, UsageView,
+  ModelCatalog, OpenRouterAccountView, Participant, Project, Proposal, ProviderStatus, Repo, ReviewData, RoadmapEvent, RoadmapItem, RoadmapLevel,
+  RoadmapLink, RoadmapStatus, RoadmapView, Run, SearchResult, Source, SourceChunk, SourceHit, SourceOutline, UsageView,
 } from './types.ts';
 
 export const token = document.querySelector<HTMLMetaElement>('meta[name="al-token"]')?.content ?? '';
@@ -120,6 +120,21 @@ export const api = {
   searchSources: (projectId: string, q: string, groupId?: string) =>
     call<{ results: SourceHit[] }>('GET', `/projects/${projectId}/sources/search?q=${encodeURIComponent(q)}${groupId ? `&group=${encodeURIComponent(groupId)}` : ''}`),
   sourceOriginalUrl: (id: string) => `/api/sources/${id}/original`,
+
+  roadmap: (projectId: string) => call<RoadmapView>('GET', `/projects/${projectId}/roadmap`),
+  roadmapEvents: (projectId: string, after = 0, limit = 500) =>
+    call<{ events: RoadmapEvent[] }>('GET', `/projects/${projectId}/roadmap/events?after=${after}&limit=${limit}`),
+  /** Explicit only: the owner pressed "Mark all seen". */
+  roadmapSeen: (projectId: string, seq?: number) => call<{ seenSeq: number }>('POST', `/projects/${projectId}/roadmap/seen`, seq != null ? { seq } : {}),
+  addRoadmapItem: (projectId: string, b: { level: RoadmapLevel; parentId?: string | null; title: string; summary?: string; acceptance?: string[];
+    afterId?: string | null }) => call<RoadmapItem>('POST', `/projects/${projectId}/roadmap/items`, b),
+  updateRoadmapItem: (id: string, b: { title?: string; summary?: string; acceptance?: string[]; dependsOn?: string[] }) =>
+    call<RoadmapItem>('PATCH', `/roadmap/items/${id}`, b),
+  moveRoadmapItem: (id: string, b: { parentId: string | null; afterId: string | null }) => call<RoadmapItem>('POST', `/roadmap/items/${id}/move`, b),
+  setRoadmapStatus: (id: string, status: RoadmapStatus) => call<RoadmapItem>('POST', `/roadmap/items/${id}/status`, { status }),
+  addRoadmapLink: (id: string, link: RoadmapLink) => call<RoadmapItem>('POST', `/roadmap/items/${id}/links`, link),
+  deleteRoadmapItem: (id: string) => call<{ ok: true }>('DELETE', `/roadmap/items/${id}`),
+  undoRoadmapEvent: (eventId: string) => call<RoadmapItem>('POST', `/roadmap/events/${eventId}/undo`, {}),
 
   repos: (projectId: string) => call<{ repos: Repo[]; github: { ghAvailable: boolean } }>('GET', `/projects/${projectId}/repos`),
   connectRepo: (projectId: string, b: { remoteUrl?: string; localPath?: string; name?: string; branch?: string }) =>

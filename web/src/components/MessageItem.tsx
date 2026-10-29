@@ -5,7 +5,7 @@ import { Avatar, Button, Icon, IconButton, Status } from '../ui/index.ts';
 import { Markdown } from './Markdown.tsx';
 import { REASON_LABEL, participantInk, startsWithMention, timeLabel } from '../lib.ts';
 import { api } from '../api.ts';
-import { attempt, openDocVersion, toast } from '../store.ts';
+import { attempt, openDocVersion, openRoadmapChanges, toast } from '../store.ts';
 
 export function scrollToMessage(id: string) {
   const el = document.getElementById(`m-${id}`);
@@ -46,6 +46,7 @@ export const MessageItem = memo(function MessageItem({ m, people, byId, onReply,
   // Only what the provider reported for this reply (no fallback to the participant's current settings).
   const model = m.meta.modelReported;
   const edits = m.meta.documentEdits ?? [];
+  const roadmap = m.runId ? m.meta.roadmapChanges : undefined;
 
   const copy = () => void navigator.clipboard.writeText(m.text).then(() => toast('Copied', 'info'));
   const canRetry = !owner && (m.status === 'failed' || m.status === 'stopped' || m.status === 'unknown') && discussionActive && !superseded;
@@ -93,7 +94,7 @@ export const MessageItem = memo(function MessageItem({ m, people, byId, onReply,
             </div>
           )}
         </div>
-        {edits.length > 0 && (
+        {(edits.length > 0 || roadmap) && (
           <div className="doc-edits">
             {edits.map(e => (
               <button key={e.versionId} type="button" className="doc-chip" onClick={() => void openDocVersion(e.artifactId, e.versionId)}
@@ -102,6 +103,12 @@ export const MessageItem = memo(function MessageItem({ m, people, byId, onReply,
                 <span className="doc-chip-version">version {e.number}</span>
               </button>
             ))}
+            {roadmap && (
+              <button type="button" className="doc-chip rm-chip" onClick={() => openRoadmapChanges(m.runId!, roadmap.count)}
+                data-tip="Show these changes on the roadmap">
+                <span>Roadmap: {roadmap.summary}</span>
+              </button>
+            )}
           </div>
         )}
         <div className="msg-badges">
