@@ -1,7 +1,8 @@
 // Thin API client. The per-launch token is injected by the server into <meta name="al-token">.
 import type {
   Discussion, DiscussionView, DocDetail, DocVersion, DocumentSummary, Effort, GroupView, KbHistory, KbItem, KbKind, Message, Mode,
-  ModelCatalog, Participant, Project, Proposal, ProviderStatus, Repo, ReviewData, Run, SearchResult, Source, SourceChunk, SourceHit, SourceOutline,
+  ModelCatalog, OpenRouterAccountView, Participant, Project, Proposal, ProviderStatus, Repo, ReviewData, Run, SearchResult, Source, SourceChunk, SourceHit,
+  SourceOutline, UsageView,
 } from './types.ts';
 
 export const token = document.querySelector<HTMLMetaElement>('meta[name="al-token"]')?.content ?? '';
@@ -32,6 +33,14 @@ export const api = {
   models: (id: string, refresh = false) => call<ModelCatalog>('GET', `/providers/${id}/models${refresh ? '?refresh=1' : ''}`),
   signIn: (id: string) => call<{ authorizeUrl: string }>('POST', `/providers/${id}/signin`, {}),
   signOut: (id: string) => call('POST', `/providers/${id}/signout`, {}),
+  openrouterAccount: () => call<OpenRouterAccountView>('GET', '/providers/openrouter/account'),
+  setOpenRouterKey: (apiKey: string) => call('PUT', '/providers/openrouter/key', { apiKey }),
+  removeOpenRouterKey: () => call('DELETE', '/providers/openrouter/key'),
+  setOpenRouterManagementKey: (key: string) => call('PUT', '/providers/openrouter/management-key', { key }),
+  removeOpenRouterManagementKey: () => call('DELETE', '/providers/openrouter/management-key'),
+
+  usage: (days = 7) => call<UsageView>('GET', `/usage?days=${days}`),
+  refreshUsage: (provider?: 'claude' | 'chatgpt' | 'openrouter') => call<UsageView>('POST', '/usage/refresh', provider ? { provider } : {}),
 
   projects: (includeArchived = false) => call<{ projects: Project[] }>('GET', `/projects${includeArchived ? '?include=archived' : ''}`),
   project: (id: string) => call<{ project: Project; groups: GroupView['group'][] }>('GET', `/projects/${id}`),

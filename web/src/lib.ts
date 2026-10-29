@@ -137,3 +137,10 @@ export const REASON_LABEL: Record<string, string> = {
 export function providerLabel(p: string) {
   return p === 'chatgpt' ? 'ChatGPT' : p === 'claude-cli' ? 'Claude Code' : p === 'openrouter' ? 'OpenRouter' : p === 'fake' ? 'Fake (testing)' : p;
 }
+
+/** Dollar amounts exactly as a provider returned them (up to 8 decimals, never rounded to cents). */
+export function usd(v: number | null | undefined): string {
+  return v == null ? '—' : `$${new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 8 }).format(v)}`;
+}
+/** OpenRouter's key-limit reset period, in words. */
+export const LIMIT_RESET_LABEL: Record<string, string> = { daily: 'per day', weekly: 'per week', monthly: 'per month' };

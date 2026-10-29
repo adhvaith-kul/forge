@@ -6,6 +6,7 @@ import { CreateGroupDialog, CreateProjectDialog, GroupSettingsDialog, NewDiscuss
 import { ProjectSettingsDialog, QuickSwitcher, useProjectShortcuts } from './components/Projects.tsx';
 import { activeProject, connectEvents, loadInitial, setState, toast, toggleDocs, useStore } from './store.ts';
 import { BriefingDialog } from './components/Knowledge.tsx';
+import { UsageDashboard } from './components/Usage.tsx';
 import { token } from './api.ts';
 import { ConfirmHost, Toast, TooltipLayer } from './ui/index.ts';
 
@@ -20,6 +21,7 @@ export function App() {
   const docsOpen = useStore(s => s.docsOpen);
   const projectId = useStore(s => s.activeProjectId);
   const project = useStore(activeProject);
+  const appView = useStore(s => s.appView);
 
   useEffect(() => {
     if (!token) { toast('Missing session token. Open the app from the URL printed by the server.'); return; }
@@ -32,18 +34,23 @@ export function App() {
 
   const close = () => setDialog(null);
   return (
-    <div className={`app${docsOpen ? ' with-docs' : ''}`}>
+    <div className={`app${docsOpen && appView !== 'usage' ? ' with-docs' : ''}${appView === 'usage' ? ' is-usage' : ''}`}>
       <Sidebar onNewProject={() => setDialog({ kind: 'project' })} onNewGroup={pid => setDialog({ kind: 'group', projectId: pid })}
         onProviders={() => setDialog({ kind: 'providers' })} onNewDiscussion={() => setDialog({ kind: 'discussion' })}
         onProjectSettings={() => setDialog({ kind: 'projectSettings' })} onQuickSwitch={openQuick} />
       {sidebarOpen && <div className="scrim" onClick={() => setState({ sidebarOpen: false })} aria-hidden="true" />}
-      {/* Keyed by project: local UI state (open forms, filters, expanded rows) never carries over to another project. */}
-      <Chat key={`chat-${projectId ?? 'none'}`} onSettings={participantId => setDialog({ kind: 'settings', participantId })}
-        onBriefing={() => setDialog({ kind: 'briefing' })} onProviders={() => setDialog({ kind: 'providers' })}
-        onNewDiscussion={() => setDialog({ kind: 'discussion' })} onNewProject={() => setDialog({ kind: 'project' })}
-        onNewGroup={() => projectId && setDialog({ kind: 'group', projectId })} />
-      {docsOpen && <div className="pane-scrim" onClick={toggleDocs} aria-hidden="true" />}
-      <DocsPane key={`pane-${projectId ?? 'none'}`} />
+      {appView === 'usage' ? (
+        // App-wide usage dashboard (not project-scoped); the project view underneath keeps its state.
+        <UsageDashboard onProviders={() => setDialog({ kind: 'providers' })} />
+      ) : (<>
+        {/* Keyed by project: local UI state (open forms, filters, expanded rows) never carries over to another project. */}
+        <Chat key={`chat-${projectId ?? 'none'}`} onSettings={participantId => setDialog({ kind: 'settings', participantId })}
+          onBriefing={() => setDialog({ kind: 'briefing' })} onProviders={() => setDialog({ kind: 'providers' })}
+          onNewDiscussion={() => setDialog({ kind: 'discussion' })} onNewProject={() => setDialog({ kind: 'project' })}
+          onNewGroup={() => projectId && setDialog({ kind: 'group', projectId })} />
+        {docsOpen && <div className="pane-scrim" onClick={toggleDocs} aria-hidden="true" />}
+        <DocsPane key={`pane-${projectId ?? 'none'}`} />
+      </>)}
       {connection === 'down' && <div className="conn-banner" role="status">Reconnecting to the local server…</div>}
       {toastMsg && <Toast kind={toastMsg.kind} text={toastMsg.text} />}
       {/* E4: a new project goes straight on to creating its first group. */}
