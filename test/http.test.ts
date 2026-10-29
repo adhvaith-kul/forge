@@ -107,3 +107,29 @@ test('validation errors return 400, unknown ids 404', async () => {
   assert.equal((await api(`/discussions/${t.discussion.id}`, { method: 'PATCH', body: JSON.stringify({ autoLimit: 999 }) })).status, 400);
   await srv.close();
 });
+
+test('partial PATCHes keep the fields they omit', async () => {
+  const { t, srv, api } = await boot();
+  const r1 = await api(`/discussions/${t.discussion.id}`, { method: 'PATCH', body: JSON.stringify({ mode: 'auto' }) });
+  assert.equal(r1.status, 200);
+  const r2 = await api(`/discussions/${t.discussion.id}`, { method: 'PATCH', body: JSON.stringify({ topic: 'New topic' }) });
+  assert.equal(r2.status, 200);
+  const d = t.store.discussion(t.discussion.id)!;
+  assert.equal(d.mode, 'auto');
+  assert.equal(d.topic, 'New topic');
+  assert.equal(d.settleCeiling, 12);
+  const r3 = await api(`/participants/${t.gpt.id}`, { method: 'PATCH', body: JSON.stringify({ effort: 'low' }) });
+  assert.equal(r3.status, 200);
+  assert.equal(t.store.participant(t.gpt.id)!.provider, t.gpt.provider);
+  await srv.close();
+});
+
+test('GET /messages/:id returns the message with its discussion', async () => {
+  const { t, srv, api } = await boot();
+  const { message } = t.engine.postOwnerMessage({ discussionId: t.discussion.id, text: '@GPT hi' });
+  await t.engine.waitIdle(t.discussion.id);
+  const body = await (await api(`/messages/${message.id}`)).json();
+  assert.equal(body.discussion.id, t.discussion.id);
+  assert.equal(body.groupId, t.group.id);
+  await srv.close();
+});

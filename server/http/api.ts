@@ -18,6 +18,8 @@ export interface ApiDeps {
   onDiscussionEnded?: (discussionId: string) => unknown;
   /** Extra routes registered by later milestones (artifacts, knowledge, sources...). */
   extend?: (r: Router) => void;
+  /** Extra discussion fields owned by later milestones (e.g. the connected repo): PATCH input and GET output. */
+  discussionExtras?: { patch(discussionId: string, body: any): void; view(discussionId: string): Record<string, unknown> };
 }
 
 const MODES: Mode[] = ['manual', 'auto', 'settle'];
@@ -155,16 +157,19 @@ export function buildApi(deps: ApiDeps): Router {
       runs: store.runs(discussion.id).filter(x => ['queued', 'awaiting_approval', 'running'].includes(x.status)),
       sessions: store.sessions(discussion.id).map(s => ({ ...s, providerSessionId: s.providerSessionId ? 'set' : null })),
       budgets: store.db.prepare('SELECT root_id rootId, max_auto maxAuto, launches, closed, close_reason closeReason FROM budgets WHERE discussion_id=?').all(discussion.id),
+      ...deps.discussionExtras?.view(discussion.id),
     };
   });
   r.get('/discussions/:id/runs', ({ params }) => ({ runs: store.runs(must(store.discussion(params.id), 'discussion').id) }));
   r.patch('/discussions/:id', ({ params, body }) => {
     must(store.discussion(params.id), 'discussion');
     if (body.topic != null) store.updateDiscussion(params.id, { topic: str(body.topic, 'topic', { allowEmpty: true, max: 300 }) });
-    return engine.setMode(params.id, {
+    deps.discussionExtras?.patch(params.id, body);
+    const d = engine.setMode(params.id, {
       mode: oneOf(body.mode, MODES, 'mode'), autoLimit: int(body.autoLimit, 'autoLimit'),
       settleCeiling: int(body.settleCeiling, 'settleCeiling'), approveEach: typeof body.approveEach === 'boolean' ? body.approveEach : undefined,
     });
+    return deps.discussionExtras ? { ...d, ...deps.discussionExtras.view(params.id) } : d;
   });
   r.put('/discussions/:id/overrides/:pid', ({ params, body }) => {
     must(store.participant(params.pid), 'participant');
@@ -189,6 +194,11 @@ export function buildApi(deps: ApiDeps): Router {
   });
 
   // ---------- messages & runs ----------
+  r.get('/messages/:id', ({ params }) => {
+    const message = must(store.message(params.id), 'message');
+    const discussion = store.discussion(message.discussionId)!;
+    return { message, discussion, groupId: discussion.groupId, projectId: store.group(discussion.groupId)?.projectId };
+  });
   r.post('/messages/:id/retry', ({ params }) => engine.retry(params.id));
   r.post('/messages/:id/edit', ({ params, body }) => engine.editAndResend(params.id, str(body.text, 'text', { max: 100_000 })!,
     str(body.clientId, 'clientId', { optional: true, max: 100 })));
