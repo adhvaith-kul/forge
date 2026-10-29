@@ -306,6 +306,15 @@ Each milestone ends with automated tests on fake CLIs (no subscription use), plu
   - merge eligibility covers every check;
   - nothing ever runs with an API key.
 
+**Status: built (server only; no interface, nothing wired to a CTO yet).** Code in `server/orchestrator/`, routes in `server/http/api-orchestrator.ts`, migration 6. Tests: `test/orchestrator.test.ts` (pure parts) and `test/orchestrator-agents.test.ts` (fake Claude Code and Codex CLIs, real git). Decisions made while building it:
+- **Refusals (each one stops the agent, recorded as `failed` with the reason):** `apiKeySource` other than none (at initialize and at `system/init`); a Codex account other than `chatgpt`, or a model provider other than `openai` (checked before any turn); a started model other than the one requested; a model fallback; any agent or subagent using a model that may bill usage credits; a `rate_limit_event` reporting overage.
+- **Gating:** `rate_limit_event` status `rejected` or `allowed_warning`, a `/usage` window at 100% or with severity other than `normal`, or the ChatGPT plan's `limitReached` / `ordinaryUsageAllowed: false` block new starts. A stream event stays in force until a newer `/usage` report supersedes it. No data is not a limit.
+- **Turning work mode off stops the project's running agents** (recorded as `stopped`, never as failures).
+- **Worker tools (`worktree_write`):** Read, Grep, Glob, `Edit(./**)`, `Write(./**)`, Agent, plus only the exact Bash rules the project configures (e.g. `Bash(npm test:*)`). Always denied: WebFetch, WebSearch, git push/merge/rebase/reset/remote/config, gh, curl, wget, ssh, sudo, `rm -rf`. CTO and reviewers get Read, Grep and Glob only. Codex gets sandbox `workspace-write` or `read-only` with approval policy `never`; any approval request that still arrives is declined.
+- **Tokens:** the main thread's tokens are summed from each turn's `result.usage`; Claude subagents use `task_progress` / `task_notification` `total_tokens`; Codex threads use `thread/tokenUsage/updated` totals (absolute).
+- **Not read as completion:** a task missing from `background_tasks_changed` (only tasks seen there for the first time are added).
+- **Live check needed (O6):** the field names guessed from documentation, not yet seen from the real CLI: `session_state_changed.state`, the hook event envelope for `SubagentStart` (`hook_event` / `hook_input.agent_id` / `effort.level`), whether `agent_id` equals `task_id`, `task_type` values, the `Edit(./**)` rule syntax, and `background_tasks_changed` contents.
+
 ### O2: The CTO
 - **Running the CTO:** one CTO session per project, on Claude Code with read-only repo tools (no Edit or Write). It talks to the app through the CTO tools in §3.3, delivered over the app's MCP server.
 - **Memory:** tables for decisions, notes, questions and status posts. A fresh session's opening brief is built by code from these tables.

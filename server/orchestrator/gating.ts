@@ -12,8 +12,10 @@ export interface StreamLimitState { claude?: { status: string; at: string; overa
 
 export function gate(harness: Harness, snapshots: { claude?: LimitsSnapshot; chatgpt?: LimitsSnapshot }, stream: StreamLimitState): GateResult {
   if (harness === 'claude_code') {
-    const st = stream.claude?.status;
-    if (stream.claude?.overageInUse) return { allowed: false, reason: 'Claude reported usage drawing on extra-usage credits.' };
+    // A /usage report fetched after the stream event is the provider's newer word and supersedes it.
+    const streamEv = stream.claude && !(snapshots.claude && Date.parse(snapshots.claude.fetchedAt) > Date.parse(stream.claude.at)) ? stream.claude : undefined;
+    const st = streamEv?.status;
+    if (streamEv?.overageInUse) return { allowed: false, reason: 'Claude reported usage drawing on extra-usage credits.' };
     if (st === 'rejected' || st === 'allowed_warning') return { allowed: false, reason: `Claude reported rate limit status "${st}".` };
     for (const w of snapshots.claude?.windows ?? []) {
       if (w.usedPercent >= 100) return { allowed: false, reason: `Claude reports ${w.label} at ${w.usedPercent}%.` };
