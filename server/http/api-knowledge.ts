@@ -88,7 +88,9 @@ export function registerKnowledgeRoutes(r: Router, deps: KnowledgeDeps) {
   // ---------- knowledge ----------
   r.get('/projects/:id/knowledge', ({ params }) => {
     must(store.project(params.id), 'project');
-    return { items: kb.list(params.id) };
+    const topics = new Map((store.db.prepare(`SELECT d.id, d.topic FROM discussions d JOIN groups g ON g.id = d.group_id WHERE g.project_id=?`)
+      .all(params.id) as { id: string; topic: string }[]).map(r => [r.id, r.topic]));
+    return { items: kb.list(params.id).map(i => ({ ...i, discussionTopic: i.discussionId ? topics.get(i.discussionId) ?? null : null })) };
   });
   r.post('/projects/:id/knowledge', ({ params, body }) => wrap(() => {
     must(store.project(params.id), 'project');

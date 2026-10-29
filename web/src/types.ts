@@ -22,7 +22,14 @@ export interface MessageMeta {
   settled?: boolean; needsOwner?: boolean; passed?: boolean; pendingTargets?: string[];
   unrouted?: { participantId: string; reason: string }[]; editOf?: string; supersededBy?: string; command?: string;
   error?: { code: string; message: string }; modelReported?: string;
+  /** Effort the run used and whether it was launched automatically — both recorded by the server. */
+  effort?: string; automatic?: boolean;
+  /** Document versions written by the run that produced this message. */
+  documentEdits?: DocumentEdit[];
 }
+export interface DocumentEdit { artifactId: string; title: string; versionId: string; number: number; created: boolean }
+/** The discussion's one living document. */
+export interface DiscussionDocument { id: string; title: string; headNumber: number; approvedNumber: number | null; headVersionId: string }
 export interface Message {
   id: string; discussionId: string; seq: number; authorKind: 'owner' | 'agent' | 'system'; participantId: string | null;
   kind: 'chat' | 'synthesis' | 'notice'; targets: string[]; replyToId: string | null; causeId: string | null;
@@ -42,7 +49,10 @@ export interface ModelCatalog { provider: ProviderId; models: ModelInfo[]; fetch
 export interface ProviderStatus { provider: ProviderId; ready: boolean; account?: string; detail?: string }
 
 export interface GroupView { group: Group; participants: Participant[]; discussions: Discussion[] }
-export interface DiscussionView { discussion: Discussion; messages: Message[]; runs: Run[]; budgets: Budget[]; repoId?: string | null; repo?: Repo | null }
+export interface DiscussionView {
+  discussion: Discussion; messages: Message[]; runs: Run[]; budgets: Budget[]; repoId?: string | null; repo?: Repo | null;
+  document?: DiscussionDocument | null;
+}
 
 export type AppEvent =
   | { type: 'message.created' | 'message.updated'; discussionId: string; message: Message }
@@ -77,6 +87,8 @@ export interface Evidence { type: 'message' | 'source' | 'artifact' | 'repo'; re
 export interface KbItem {
   id: string; projectId: string; kind: KbKind; title: string; body: string; status: KbStatus; supersededBy: string | null;
   evidence: Evidence[]; proposedBy: string; discussionId: string | null; createdAt: string; updatedAt: string; approvedAt: string | null;
+  /** Topic of the discussion the item came from (server-provided). */
+  discussionTopic?: string | null;
 }
 export interface KbHistory { id: string; itemId: string; actor: string; action: string; before: unknown; after: unknown; at: string }
 

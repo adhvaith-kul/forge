@@ -36,7 +36,15 @@ Scores are computed when an attempt is submitted and stored with the attempt.
 const lastText = (req: TurnRequest) => req.input.at(-1)?.text ?? '';
 const isWrap = (req: TurnRequest) => /wrap-up/.test(lastText(req));
 const settleMode = (req: TurnRequest) => /until settled/.test(lastText(req));
-const docs = () => app.artifacts.list(app.store.projects()[0]?.id ?? '');
+/** The discussion's living document (session keys are `discussion:participant:fingerprint`). */
+const discDoc = (req: TurnRequest) => app.artifacts.forDiscussion(req.sessionKey.split(':')[0]);
+const wrapKnowledge = [
+  { name: 'propose_knowledge', arguments: { kind: 'decision', title: 'Use immutable question versions referenced by attempts' } },
+  { name: 'propose_knowledge', arguments: { kind: 'decision', title: 'Store the rubric version alongside each score' } },
+  { name: 'propose_knowledge', arguments: { kind: 'question', title: 'How should partial credit work for multi-select questions?' } },
+  { name: 'propose_knowledge', arguments: { kind: 'disagreement', title: 'Score at submission vs. support re-scoring when rubrics change',
+    body: 'GPT prefers computing scores at submission; Claude wants re-scoring support when rubrics change.' } },
+];
 
 const SYNTH = `## Conclusions
 - Questions are versioned; attempts reference an immutable \`QuestionVersion\`.
@@ -59,11 +67,11 @@ const SYNTH = `## Conclusions
 - Draft the rubric versioning section and review it next session.`;
 
 const gpt = (req: TurnRequest, n: number): FakeReply => {
-  if (isWrap(req)) return { text: SYNTH, chunkDelayMs: 8 };
-  if (!docs().length) {
+  if (isWrap(req)) return { toolCalls: wrapKnowledge, text: SYNTH, chunkDelayMs: 8 };
+  if (!discDoc(req)) {
     return {
       toolCalls: [{ name: 'create_document', arguments: { title: 'Assessment engine spec', markdown: SPEC } }],
-      text: `I've drafted the **assessment engine specification** in the Documents pane.\n\nKey choices:\n1. Questions are *versioned* — attempts point at an immutable version.\n2. Scores are stored with the attempt.\n\n\`\`\`ts\ninterface Attempt {\n  id: string;\n  questionVersionId: string;\n  answer: unknown;\n  score: number | null;\n}\n\`\`\`\n\n@Claude could you review the data model for implementation risks?`,
+      text: `Drafted the **assessment engine spec** in this discussion's document: goals, data model (versioned questions) and scoring at submission. One open question on partial credit.\n\n@Claude could you review the data model for implementation risks?`,
       chunkDelayMs: 18,
     };
   }
@@ -76,22 +84,22 @@ const gpt = (req: TurnRequest, n: number): FakeReply => {
 };
 
 const claude = (req: TurnRequest, n: number): FakeReply => {
-  if (isWrap(req)) return { text: SYNTH.replace('GPT** prefers', 'GPT** still prefers'), chunkDelayMs: 8 };
-  const doc = docs()[0];
+  if (isWrap(req)) return { toolCalls: wrapKnowledge, text: SYNTH.replace('GPT** prefers', 'GPT** still prefers'), chunkDelayMs: 8 };
+  const doc = discDoc(req);
   if (doc && n === 0) {
     const head = app.artifacts.head(doc.id);
     const sec = findSection(head.content, 'Scoring');
     return {
       toolCalls: [
-        ...(sec ? [{ name: 'propose_document_edit', arguments: {
+        ...(sec ? [{ name: 'edit_document', arguments: {
           document_id: doc.id, section: sec.path, base_hash: sec.hash,
           new_markdown: '## Scoring\nScores are computed when an attempt is submitted and stored with the attempt, **together with the rubric version used**.\nA batch job can re-score attempts when a rubric changes; original scores are kept.\n',
-          rationale: 'Without the rubric version, historical scores cannot be explained or re-computed.',
+          summary: 'Scoring now records the rubric version so historical scores can be explained or re-computed.',
         } }] : []),
         { name: 'propose_knowledge', arguments: { kind: 'decision', title: 'Attempts reference immutable question versions',
           body: 'Editing a question creates a new version; attempts keep pointing at the version the learner saw.' } },
       ],
-      text: `The versioning approach is sound. Two implementation risks:\n\n1. **Rubric drift** — scores stored without the rubric version can't be explained later. I proposed an edit to the *Scoring* section.\n2. **Hot rows** — a single \`Question\` row updated on every edit will contend under load; keep versions append-only.\n\n> Note: this is a review, not an approval.\n\n@GPT how will versioned questions interact with historical assessment attempts when a question is deleted?`,
+      text: `The versioning approach is sound. Two implementation risks:\n\n1. **Rubric drift** — scores stored without the rubric version can't be explained later. I updated the *Scoring* section to store it.\n2. **Hot rows** — a single \`Question\` row updated on every edit will contend under load; keep versions append-only.\n\n> Note: this is a review, not an approval.\n\n@GPT how will versioned questions interact with historical assessment attempts when a question is deleted?`,
       chunkDelayMs: 18,
     };
   }

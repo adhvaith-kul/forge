@@ -2,9 +2,9 @@ import { memo, useState } from 'react';
 import type { Message, Participant, Run } from '../types.ts';
 import { Avatar, Icon } from './ui.tsx';
 import { Markdown } from './Markdown.tsx';
-import { REASON_LABEL, timeLabel } from '../lib.ts';
+import { REASON_LABEL, startsWithMention, timeLabel } from '../lib.ts';
 import { api } from '../api.ts';
-import { attempt, toast } from '../store.ts';
+import { attempt, openDocVersion, toast } from '../store.ts';
 
 export function scrollToMessage(id: string) {
   const el = document.getElementById(`m-${id}`);
@@ -35,11 +35,16 @@ export const MessageItem = memo(function MessageItem({ m, people, byId, onReply,
   const owner = m.authorKind === 'owner';
   const cause = m.causeId ? byId.get(m.causeId) : undefined;
   const replyTo = m.replyToId && !hideQuote ? byId.get(m.replyToId) : undefined;
-  const auto = !owner && cause?.authorKind === 'agent';
+  // Recorded by the server when the run was launched by agent-to-agent routing; never inferred here.
+  const auto = !owner && m.meta.automatic === true;
   const toNames = m.targets.map(t => people.get(t)?.name).filter(Boolean) as string[];
+  // Explicit rules: recipients show on agent→agent messages, and on owner messages that don't begin with @mentions.
+  const showTo = toNames.length > 0 && (owner ? !m.meta.command && !startsWithMention(m.text) : true);
   const superseded = !!m.meta.supersededBy;
   const name = owner ? 'You' : p?.name ?? 'Unknown';
-  const model = m.meta.modelReported ?? p?.model;
+  // Only what the provider reported for this reply (no fallback to the participant's current settings).
+  const model = m.meta.modelReported ? `${m.meta.modelReported}${m.meta.effort ? ` · ${m.meta.effort}` : ''}` : undefined;
+  const edits = m.meta.documentEdits ?? [];
 
   const copy = () => void navigator.clipboard.writeText(m.text).then(() => toast('Copied', 'info'));
   const canRetry = !owner && (m.status === 'failed' || m.status === 'stopped' || m.status === 'unknown') && discussionActive && !superseded;
@@ -50,18 +55,22 @@ export const MessageItem = memo(function MessageItem({ m, people, byId, onReply,
       {!owner && <Avatar name={name} color={p?.color} />}
       <div className="msg-main">
         <header className="msg-head">
-          <span className="msg-name" style={!owner && p ? { color: p.color } : undefined}>{name}</span>
+          {!owner && <span className="msg-name" style={p ? { color: p.color } : undefined}>{name}</span>}
           {!owner && p?.roleTitle && <span className="msg-role">{p.roleTitle}</span>}
-          {toNames.length > 0 && <span className="msg-to">→ {toNames.join(', ')}</span>}
-          {!owner && model && <span className="chip mono" title="Model that produced this reply">{model}</span>}
-          <span className="msg-time" title={new Date(m.createdAt).toLocaleString()}>{timeLabel(m.createdAt)}</span>
-          <span className="msg-seq">#{m.seq}</span>
+          {showTo && <span className="msg-to">→ {toNames.join(', ')}</span>}
+          {!owner && <span className="msg-time" title={new Date(m.createdAt).toLocaleString()}>{timeLabel(m.createdAt)}</span>}
+          {/* Details on hover / keyboard focus only. */}
+          <span className="msg-hover">
+            {owner && <span className="msg-time" title={new Date(m.createdAt).toLocaleString()}>{timeLabel(m.createdAt)}</span>}
+            {!owner && model && <span className="chip mono" title="Model that produced this reply">{model}</span>}
+            <span className="msg-seq">#{m.seq}</span>
+            {auto && cause && (
+              <button type="button" className="provenance" onClick={() => scrollToMessage(cause.id)}>
+                auto · triggered by #{cause.seq} {people.get(cause.participantId ?? '')?.name ?? ''}
+              </button>
+            )}
+          </span>
         </header>
-        {auto && cause && (
-          <button type="button" className="provenance" onClick={() => scrollToMessage(cause.id)}>
-            auto · triggered by #{cause.seq} {people.get(cause.participantId ?? '')?.name ?? ''}
-          </button>
-        )}
         {replyTo && (
           <button type="button" className="reply-quote" onClick={() => scrollToMessage(replyTo.id)}>
             <span className="reply-quote-name">{replyTo.authorKind === 'owner' ? 'You' : people.get(replyTo.participantId ?? '')?.name}</span>
@@ -82,6 +91,16 @@ export const MessageItem = memo(function MessageItem({ m, people, byId, onReply,
             </div>
           )}
         </div>
+        {edits.length > 0 && (
+          <div className="doc-edits">
+            {edits.map(e => (
+              <button key={e.versionId} type="button" className="doc-chip" onClick={() => void openDocVersion(e.artifactId, e.versionId)}
+                title="Show what changed in this version">
+                <Icon name="doc" size={13} />{e.created ? 'Created' : 'Edited'} ‘{e.title}’ · v{e.number}
+              </button>
+            ))}
+          </div>
+        )}
         <div className="msg-badges">
           {m.meta.settled && <span className="badge ok">settled</span>}
           {m.meta.needsOwner && <span className="badge warn">needs your input</span>}
@@ -149,9 +168,8 @@ export function LiveRun({ run, text, p }: { run: Run; text: string | undefined; 
       <Avatar name={name} color={p?.color} />
       <div className="msg-main">
         <header className="msg-head">
-          <span className="msg-name" style={p ? { color: p.color } : undefined}>{name}</span>
+          <span className="msg-name" style={p ? { color: p.color } : undefined} title={`${run.modelRequested}${run.effort ? ` · ${run.effort}` : ''}`}>{name}</span>
           {p?.roleTitle && <span className="msg-role">{p.roleTitle}</span>}
-          <span className="chip mono">{run.modelRequested}{run.effort ? ` · ${run.effort}` : ''}</span>
           {run.automatic && <span className="chip">auto</span>}
           {run.kind === 'synthesis' && <span className="chip">synthesis</span>}
         </header>

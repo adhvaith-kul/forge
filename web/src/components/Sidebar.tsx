@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react';
-import { getState, loadGroups, newDiscussion, openMessage, selectDiscussion, selectGroup, setState, useStore, attempt } from '../store.ts';
+import { getState, loadGroups, openMessage, selectDiscussion, selectGroup, setState, useStore, attempt } from '../store.ts';
 import { api } from '../api.ts';
 import type { SearchResult } from '../types.ts';
 import { Icon } from './ui.tsx';
 import { relativeDay } from '../lib.ts';
 
-export function Sidebar({ onNewProject, onNewGroup, onProviders }: {
-  onNewProject: () => void; onNewGroup: (projectId: string) => void; onProviders: () => void;
+export function Sidebar({ onNewProject, onNewGroup, onProviders, onNewDiscussion }: {
+  onNewProject: () => void; onNewGroup: (projectId: string) => void; onProviders: () => void; onNewDiscussion: () => void;
 }) {
   const projects = useStore(s => s.projects);
   const groupsByProject = useStore(s => s.groupsByProject);
@@ -74,7 +74,7 @@ export function Sidebar({ onNewProject, onNewGroup, onProviders }: {
                           </li>
                         ))}
                         <li className="disc-actions">
-                          <button type="button" className="link-btn small" onClick={() => void newDiscussion()}>+ New discussion</button>
+                          <button type="button" className="link-btn small" onClick={onNewDiscussion}>+ New discussion</button>
                           {endedCount > 0 && (
                             <button type="button" className="link-btn small muted" onClick={() => setShowEnded(v => !v)}>
                               {showEnded ? 'Hide ended' : `Show ended (${endedCount})`}

@@ -1,20 +1,20 @@
 // Right pane: durable documents (versioned, with proposals and diffs) and the project knowledge base.
 import { useEffect, useMemo, useState } from 'react';
 import { api, download } from '../api.ts';
-import { attempt, loadDocs, openMessage, selectDoc, setRightTab, toast, toggleDocs, useStore } from '../store.ts';
+import { attempt, clearDocFocus, loadDocs, openMessage, selectDoc, setRightTab, toast, toggleDocs, useStore } from '../store.ts';
 import type { DocDetail, DocVersion, Participant, Proposal } from '../types.ts';
 import { timeLabel } from '../lib.ts';
-import { Icon } from './ui.tsx';
+import { Icon, Popover } from './ui.tsx';
 import { Markdown } from './Markdown.tsx';
 import { DiffView } from './DiffView.tsx';
 import { KnowledgeTab } from './Knowledge.tsx';
 import { SourcesTab } from './Sources.tsx';
 
-export function DocsPane({ onBriefing }: { onBriefing: () => void }) {
+export function DocsPane() {
   const open = useStore(s => s.docsOpen);
   const tab = useStore(s => s.rightTab);
   const pendingKb = useStore(s => s.kb.filter(i => i.status === 'proposed').length);
-  const pendingDocs = useStore(s => s.docs.reduce((n, d) => n + (d.pendingProposals ?? 0), 0));
+  const pendingDocs = useStore(s => s.docs.filter(d => (d.pendingProposals ?? 0) > 0 || (d.headNumber != null && d.approvedNumber !== d.headNumber)).length);
   const project = useStore(s => s.paneProjectId);
   const processing = useStore(s => s.sources.filter(x => x.status === 'pending').length + s.repos.filter(r => r.status === 'cloning' || r.status === 'syncing').length);
   if (!open) return null;
@@ -32,11 +32,8 @@ export function DocsPane({ onBriefing }: { onBriefing: () => void }) {
             Sources{processing > 0 && <span className="spinner" aria-label={`${processing} processing`} />}
           </button>
         </div>
-        <span className="spacer" />
-        {project && <button type="button" className="icon-btn" onClick={onBriefing} title="What the models know at the start of a discussion" aria-label="Show briefing">
-          <Icon name="brief" />
-        </button>}
-        <button type="button" className="icon-btn" onClick={toggleDocs} aria-label="Hide pane" title="Hide pane"><Icon name="close" /></button>
+        {/* Only shown when the pane overlays the chat (narrow windows), where the header toggle is covered. */}
+        <button type="button" className="icon-btn pane-close" onClick={toggleDocs} aria-label="Close pane" title="Close"><Icon name="close" /></button>
       </header>
       {!project
         ? <div className="docs-empty"><p className="muted small">Open a group chat to see its documents and project knowledge.</p></div>
@@ -53,6 +50,8 @@ function DocumentsTab() {
   const detail = useStore(s => s.docDetail);
   const projectId = useStore(s => s.paneProjectId);
   const groupId = useStore(s => s.paneGroupId);
+  const discussionId = useStore(s => s.selectedDiscussionId);
+  const focus = useStore(s => s.docFocus);
   const [creating, setCreating] = useState(false);
   const [title, setTitle] = useState('');
 
@@ -73,7 +72,7 @@ function DocumentsTab() {
           {!docs.length && <option value="">No documents yet</option>}
           {docs.map(d => (
             <option key={d.id} value={d.id}>
-              {d.title} — v{d.headNumber ?? '?'}{d.approvedNumber ? ` (approved v${d.approvedNumber})` : ' (draft)'}{d.pendingProposals ? ` · ${d.pendingProposals} proposed` : ''}
+              {d.title}{d.discussionId && d.discussionId === discussionId ? ' (this discussion)' : ''} — {docState(d.headNumber, d.approvedNumber)}
             </option>
           ))}
         </select>
@@ -89,15 +88,23 @@ function DocumentsTab() {
         <div className="docs-empty">
           <div className="docs-empty-icon" aria-hidden="true"><Icon name="doc" size={28} /></div>
           <p><strong>No documents yet</strong></p>
-          <p className="muted small">Create a spec here, or ask a participant to draft one — their changes arrive as proposals you review.</p>
+          <p className="muted small">Each discussion has one living document. When a participant drafts a spec or plan it appears here; you approve the versions you're happy with.</p>
         </div>
       )}
-      {detail && detail.document.id === selected && <DocumentView key={detail.document.id} detail={detail} />}
+      {detail && detail.document.id === selected && (focus && focus.artifactId === selected
+        ? <FocusedVersion key={focus.versionId} detail={detail} versionId={focus.versionId} />
+        : <DocumentView key={detail.document.id} detail={detail} />)}
     </div>
   );
 }
 
 type DocMode = 'read' | 'edit' | 'history';
+
+/** Status in words; version numbers stay inside History. */
+function docState(headNumber?: number | null, approvedNumber?: number | null) {
+  if (!approvedNumber) return 'draft';
+  return approvedNumber === headNumber ? 'approved' : 'approved · newer draft';
+}
 
 function DocumentView({ detail }: { detail: DocDetail }) {
   const groupView = useStore(s => s.groupView);
@@ -106,39 +113,51 @@ function DocumentView({ detail }: { detail: DocDetail }) {
   const [viewing, setViewing] = useState<'head' | 'approved'>('head');
   const { document: doc, head, approved } = detail;
   const pending = detail.proposals.filter(p => p.status === 'pending');
-  const draftAhead = !approved || approved.id !== head.id;
+  const headApproved = !!approved && approved.id === head.id;
   const shown = viewing === 'approved' && approved ? approved : head;
+  const pill = !approved ? { cls: 'warn', text: 'Draft' } : headApproved ? { cls: 'ok', text: 'Approved' } : { cls: 'mixed', text: 'Approved · newer draft' };
+
+  const approve = () => void attempt(async () => { await api.approveVersion(doc.id, head.id); toast('Approved', 'info'); });
+  const exportAs = (which: 'head' | 'approved') => void attempt(() => download(api.exportUrl(doc.id, which), `${doc.title}.md`));
 
   return (
     <div className="doc">
       <div className="doc-head">
         <DocTitle id={doc.id} title={doc.title} />
-        <div className="doc-status">
-          {head.status === 'approved'
-            ? <span className="badge ok">v{head.number} approved</span>
-            : <span className="badge warn">v{head.number} draft</span>}
-          {approved && approved.id !== head.id && (
-            <button type="button" className={`badge-btn${viewing === 'approved' ? ' on' : ''}`} onClick={() => setViewing(v => v === 'approved' ? 'head' : 'approved')}
-              title="Toggle between the latest draft and the last approved version">
-              {viewing === 'approved' ? `viewing approved v${approved.number}` : `approved: v${approved.number}`}
-            </button>
-          )}
-          {!approved && <span className="muted small">never approved</span>}
-        </div>
         <div className="doc-actions">
-          <div className="segmented small">
-            {(['read', 'edit', 'history'] as DocMode[]).map(m => (
-              <button key={m} type="button" className={mode === m ? 'on' : ''} onClick={() => setMode(m)}>{m === 'read' ? 'Read' : m === 'edit' ? 'Edit' : 'History'}</button>
-            ))}
-          </div>
+          <span className={`pill ${pill.cls}`}>{pill.text}</span>
+          {viewing === 'approved' && <span className="muted small">showing the approved version</span>}
           <span className="spacer" />
-          {draftAhead && head.status !== 'approved' && (
-            <button type="button" className="btn small primary" title="Mark this version as approved by you"
-              onClick={() => void attempt(async () => { await api.approveVersion(doc.id, head.id); toast(`Approved v${head.number}`, 'info'); })}>
-              Approve v{head.number}
-            </button>
+          {mode !== 'history' && (
+            <button type="button" className={`btn small${mode === 'edit' ? ' on' : ' ghost'}`} onClick={() => setMode(m => m === 'edit' ? 'read' : 'edit')}
+              aria-pressed={mode === 'edit'}>{mode === 'edit' ? 'Done editing' : 'Edit'}</button>
           )}
-          <ExportMenu id={doc.id} title={doc.title} hasApproved={!!approved} />
+          {mode === 'history' && <button type="button" className="btn small ghost" onClick={() => setMode('read')}>Back to document</button>}
+          {!headApproved && mode !== 'edit' && (
+            <button type="button" className="btn small primary" onClick={approve} title="Approve the latest version">Approve</button>
+          )}
+          <Popover trigger={({ open, toggle }) => (
+            <button type="button" className="icon-btn" onClick={toggle} aria-haspopup="menu" aria-expanded={open} aria-label="Document actions" title="More">
+              <Icon name="more" />
+            </button>
+          )}>
+            {close => <>
+              <button type="button" role="menuitem" onClick={() => { close(); setMode('history'); }}>History</button>
+              {approved && !headApproved && (
+                <button type="button" role="menuitem" onClick={() => { close(); setMode('read'); setViewing(v => v === 'approved' ? 'head' : 'approved'); }}>
+                  {viewing === 'approved' ? 'Show latest draft' : 'Show approved version'}
+                </button>
+              )}
+              <button type="button" role="menuitem" onClick={() => { close(); exportAs('head'); }}>Export latest (.md)</button>
+              <button type="button" role="menuitem" disabled={!approved} onClick={() => { close(); exportAs('approved'); }}>Export approved (.md)</button>
+              {approved && !headApproved && (
+                <button type="button" role="menuitem" onClick={() => {
+                  close();
+                  void attempt(async () => { await api.restoreVersion(doc.id, approved.id); toast('Restored the approved version as the latest draft', 'info'); });
+                }}>Restore approved version</button>
+              )}
+            </>}
+          </Popover>
         </div>
       </div>
 
@@ -151,12 +170,43 @@ function DocumentView({ detail }: { detail: DocDetail }) {
 
       {mode === 'read' && (
         <div className={`doc-content${shown.status === 'approved' ? ' approved' : ' draft'}`}>
-          {shown.content?.trim() ? <Markdown text={shown.content} /> : <p className="muted">This document is empty. Switch to Edit to start writing.</p>}
-          <VersionFooter v={shown} people={people} />
+          {shown.content?.trim() ? <Markdown text={shown.content} /> : <p className="muted">This document is empty. Choose Edit to start writing.</p>}
         </div>
       )}
       {mode === 'edit' && <DocEditor detail={detail} onDone={() => setMode('read')} />}
       {mode === 'history' && <History detail={detail} people={people} />}
+    </div>
+  );
+}
+
+/** The changes one version made (opened from a message's document chip). */
+function FocusedVersion({ detail, versionId }: { detail: DocDetail; versionId: string }) {
+  const groupView = useStore(s => s.groupView);
+  const [pair, setPair] = useState<{ v: DocVersion; parent: DocVersion | null } | null>(null);
+  useEffect(() => {
+    let live = true;
+    void attempt(async () => {
+      const v = await api.version(detail.document.id, versionId);
+      const parent = v.parentId ? await api.version(detail.document.id, v.parentId) : null;
+      if (live) setPair({ v, parent });
+    });
+    return () => { live = false; };
+  }, [versionId, detail.document.id]);
+  const who = (v: DocVersion) => v.authorKind === 'owner' ? 'You' : groupView?.participants.find(p => p.id === v.participantId)?.name ?? 'A participant';
+  return (
+    <div className="doc">
+      <div className="doc-head">
+        <button type="button" className="btn small ghost back-btn" onClick={clearDocFocus}><Icon name="chevron" size={12} /> Back to document</button>
+        <h3 className="focus-title">{detail.document.title}</h3>
+        {pair && (
+          <p className="muted small">
+            {pair.parent ? 'Changes' : 'Created'} by {who(pair.v)} · {timeLabel(pair.v.createdAt)} · v{pair.v.number}
+            {pair.v.id !== detail.head.id && ' (a newer version exists)'}
+          </p>
+        )}
+      </div>
+      {!pair ? <p className="muted small">Loading…</p>
+        : <DiffView before={pair.parent?.content ?? ''} after={pair.v.content ?? ''} />}
     </div>
   );
 }
@@ -168,35 +218,6 @@ function DocTitle({ id, title }: { id: string; title: string }) {
     <input className="doc-title" value={t} aria-label="Document title" onChange={e => setT(e.target.value)}
       onBlur={() => { if (t.trim() && t !== title) void attempt(() => api.renameDocument(id, t.trim())); else setT(title); }}
       onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }} />
-  );
-}
-
-function VersionFooter({ v, people }: { v: DocVersion; people: Map<string, Participant> }) {
-  const who = v.authorKind === 'owner' ? 'you' : people.get(v.participantId ?? '')?.name ?? 'a participant';
-  return (
-    <p className="doc-foot muted small">
-      v{v.number} · {v.status} · by {who} · {timeLabel(v.createdAt)}{v.note ? ` · ${v.note}` : ''}
-      {v.messageId && <> · <button type="button" className="link-btn small" onClick={() => void openMessage(v.messageId!)}>source message</button></>}
-    </p>
-  );
-}
-
-function ExportMenu({ id, title, hasApproved }: { id: string; title: string; hasApproved: boolean }) {
-  const [open, setOpen] = useState(false);
-  const get = (which: 'head' | 'approved') => {
-    setOpen(false);
-    void attempt(() => download(api.exportUrl(id, which), `${title}.md`));
-  };
-  return (
-    <div className="menu-wrap">
-      <button type="button" className="btn small ghost" onClick={() => setOpen(v => !v)} aria-haspopup="true" aria-expanded={open}>Export</button>
-      {open && (
-        <div className="menu" role="menu">
-          <button type="button" role="menuitem" onClick={() => get('head')}>Latest version (.md)</button>
-          <button type="button" role="menuitem" disabled={!hasApproved} onClick={() => get('approved')}>Approved version (.md)</button>
-        </div>
-      )}
-    </div>
   );
 }
 

@@ -92,6 +92,8 @@ export const api = {
   updateKnowledge: (id: string, b: { title?: string; body?: string; kind?: KbKind; status?: 'approved' | 'rejected' | 'proposed' }) =>
     call<KbItem>('PATCH', `/knowledge/${id}`, b),
   supersedeKnowledge: (id: string, b: { title: string; body?: string }) => call<KbItem>('POST', `/knowledge/${id}/supersede`, b),
+  bulkKnowledge: (projectId: string, ids: string[], status: 'approved' | 'rejected') =>
+    call<{ items: KbItem[] }>('POST', `/projects/${projectId}/knowledge/bulk`, { ids, status }),
 
   sources: (projectId: string, groupId?: string) =>
     call<{ sources: Source[] }>('GET', `/projects/${projectId}/sources${groupId ? `?group=${encodeURIComponent(groupId)}` : ''}`),

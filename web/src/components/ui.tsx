@@ -1,5 +1,5 @@
 // Shared primitives: Avatar, Modal, Icon, Field.
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { initials } from '../lib.ts';
 
 export function Avatar({ name, color, size = 32, owner }: { name: string; color?: string; size?: number; owner?: boolean }) {
@@ -28,12 +28,15 @@ const PATHS: Record<string, string> = {
   brief: 'M4 5h16v14H4zM8 9h8M8 13h8M8 17h5',
   search: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4-4',
   upload: 'M12 16V4M7 9l5-5 5 5M4 16v4h16v-4',
+  more: 'M5 12h.01M12 12h.01M19 12h.01',
+  help: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6V14M12 17h.01',
+  pane: 'M4 5h16v14H4zM14 5v14',
   branch: 'M6 3v12M18 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM18 9a9 9 0 0 1-9 9',
 };
 
 export function Icon({ name, size = 16, label }: { name: keyof typeof PATHS | string; size?: number; label?: string }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={name === 'more' ? 3.6 : 1.8} strokeLinecap="round"
       strokeLinejoin="round" role={label ? 'img' : undefined} aria-label={label} aria-hidden={label ? undefined : true}>
       <path d={PATHS[name] ?? ''} />
     </svg>
@@ -73,5 +76,29 @@ export function Field({ label, hint, children }: { label: string; hint?: ReactNo
       {children}
       {hint && <span className="field-hint">{hint}</span>}
     </label>
+  );
+}
+
+/** A button with a popover that closes on outside click, Escape, or when an item calls `close`. */
+export function Popover({ trigger, children, align = 'right', up, className }: {
+  trigger: (p: { open: boolean; toggle: () => void }) => ReactNode;
+  children: (close: () => void) => ReactNode;
+  align?: 'left' | 'right'; up?: boolean; className?: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false); };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => { document.removeEventListener('mousedown', onDown); document.removeEventListener('keydown', onKey); };
+  }, [open]);
+  return (
+    <div className={`menu-wrap${className ? ` ${className}` : ''}`} ref={ref}>
+      {trigger({ open, toggle: () => setOpen(v => !v) })}
+      {open && <div className={`menu${align === 'left' ? ' left' : ''}${up ? ' up' : ''}`} role="menu">{children(() => setOpen(false))}</div>}
+    </div>
   );
 }
