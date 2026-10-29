@@ -1,0 +1,96 @@
+// Deterministic, scriptable provider for tests and offline development. Never calls a network.
+import type {
+  ModelCatalog, ProviderAdapter, ProviderId, ProviderStatus, TurnEvent, TurnRequest, ToolCall,
+} from './types.ts';
+
+export interface FakeReply {
+  text?: string;
+  /** Text is streamed in chunks of this many characters (default: whole words). */
+  chunkDelayMs?: number;
+  toolCalls?: { name: string; arguments: unknown }[];
+  error?: { code: string; message: string; retryable?: boolean };
+  reportedModel?: string;
+}
+
+export type FakeResponder = (req: TurnRequest, callIndex: number) => FakeReply | Promise<FakeReply>;
+
+export interface FakeCall { req: TurnRequest; at: number }
+
+export class FakeProvider implements ProviderAdapter {
+  readonly id: ProviderId;
+  calls: FakeCall[] = [];
+  closed: string[] = [];
+  responder: FakeResponder;
+
+  /** `id` lets tests stand in for a real provider (e.g. 'claude-cli' to exercise stateful sessions). */
+  constructor(responder: FakeResponder = () => ({ text: 'ok' }), id: ProviderId = 'fake') {
+    this.responder = responder;
+    this.id = id;
+  }
+
+  async status(): Promise<ProviderStatus> { return { provider: this.id, ready: true, account: 'fake' }; }
+
+  async listModels(): Promise<ModelCatalog> {
+    return {
+      provider: this.id,
+      source: 'provider',
+      fetchedAt: new Date().toISOString(),
+      models: [
+        { id: 'fake-large', displayName: 'Fake Large', efforts: ['low', 'medium', 'high'], defaultEffort: 'medium' },
+        { id: 'fake-small', displayName: 'Fake Small', efforts: ['low', 'medium'] },
+      ],
+    };
+  }
+
+  async *runTurn(req: TurnRequest): AsyncIterable<TurnEvent> {
+    const idx = this.calls.length;
+    this.calls.push({ req, at: Date.now() });
+    const reply = await this.responder(req, idx);
+    yield { type: 'session', providerSessionId: `fake-${req.sessionKey}`, resumed: idx > 0 };
+    yield { type: 'model', reported: reply.reportedModel ?? req.model };
+    if (reply.reportedModel && reply.reportedModel !== req.model) {
+      yield { type: 'error', code: 'model_mismatch', message: `reported ${reply.reportedModel}`, retryable: false };
+      return;
+    }
+    if (reply.error) {
+      yield { type: 'error', code: reply.error.code, message: reply.error.message, retryable: !!reply.error.retryable };
+      return;
+    }
+    for (const [i, tc] of (reply.toolCalls ?? []).entries()) {
+      const call: ToolCall = { id: `call_${idx}_${i}`, name: tc.name, arguments: tc.arguments };
+      yield { type: 'tool_call', call };
+      if (req.executeTool) yield { type: 'tool_result', result: await req.executeTool(call) };
+    }
+    const text = reply.text ?? '';
+    let partial = '';
+    const pieces = text.match(/\S+\s*|\s+/g) ?? [];
+    for (const p of pieces) {
+      if (req.signal?.aborted) { yield { type: 'cancelled', partialText: partial }; return; }
+      if (reply.chunkDelayMs) {
+        const aborted = await sleep(reply.chunkDelayMs, req.signal);
+        if (aborted) { yield { type: 'cancelled', partialText: partial }; return; }
+      }
+      partial += p;
+      yield { type: 'text', delta: p };
+    }
+    if (req.signal?.aborted) { yield { type: 'cancelled', partialText: partial }; return; }
+    yield { type: 'usage', usage: { inputTokens: approxTokens(req), outputTokens: Math.ceil(text.length / 4) } };
+    yield { type: 'done', text };
+  }
+
+  async closeSession(sessionKey: string) { this.closed.push(sessionKey); }
+  async shutdown() {}
+}
+
+function approxTokens(req: TurnRequest) {
+  return Math.ceil((req.instructions.length + req.input.reduce((n, i) => n + i.text.length, 0)) / 4);
+}
+
+function sleep(ms: number, signal?: AbortSignal): Promise<boolean> {
+  return new Promise(resolve => {
+    if (signal?.aborted) return resolve(true);
+    const t = setTimeout(() => { signal?.removeEventListener('abort', onAbort); resolve(false); }, ms);
+    const onAbort = () => { clearTimeout(t); resolve(true); };
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}

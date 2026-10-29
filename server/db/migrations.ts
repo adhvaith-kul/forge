@@ -1,0 +1,280 @@
+// Append-only list of schema migrations. Never edit a released entry; add a new one.
+export const MIGRATIONS: string[] = [
+  /* 1 — core schema */ `
+CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+
+CREATE TABLE projects (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  instructions TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  archived_at TEXT
+);
+
+CREATE TABLE groups (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  instructions TEXT NOT NULL DEFAULT '',
+  default_route TEXT NOT NULL DEFAULT 'last',      -- 'last' | 'all' | 'participant:<id>'
+  default_mode TEXT NOT NULL DEFAULT 'manual',     -- manual | auto | settle
+  auto_limit INTEGER NOT NULL DEFAULT 4,
+  settle_ceiling INTEGER NOT NULL DEFAULT 12,
+  approve_each INTEGER NOT NULL DEFAULT 0,
+  synthesizer_id TEXT,
+  created_at TEXT NOT NULL,
+  last_activity_at TEXT NOT NULL
+);
+CREATE INDEX groups_project ON groups(project_id);
+
+CREATE TABLE participants (
+  id TEXT PRIMARY KEY,
+  group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  handle TEXT NOT NULL,                  -- used for @mentions, case-insensitive
+  provider TEXT NOT NULL,
+  model TEXT NOT NULL,
+  effort TEXT,
+  role_title TEXT NOT NULL DEFAULT '',
+  role_prompt TEXT NOT NULL DEFAULT '',
+  color TEXT NOT NULL DEFAULT '#6b7280',
+  position INTEGER NOT NULL DEFAULT 0,
+  active INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL,
+  UNIQUE (group_id, handle)
+);
+
+CREATE TABLE discussions (
+  id TEXT PRIMARY KEY,
+  group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+  topic TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'active',   -- active | wrapping | ended
+  mode TEXT NOT NULL,                      -- manual | auto | settle
+  auto_limit INTEGER NOT NULL,
+  settle_ceiling INTEGER NOT NULL,
+  approve_each INTEGER NOT NULL DEFAULT 0,
+  epoch INTEGER NOT NULL DEFAULT 0,        -- bumped by Stop; late events from older epochs are dropped
+  next_seq INTEGER NOT NULL DEFAULT 1,
+  last_addressed_id TEXT,
+  overrides TEXT NOT NULL DEFAULT '{}',    -- {participantId: {model, effort}}
+  synthesis_message_id TEXT,
+  created_at TEXT NOT NULL,
+  ended_at TEXT
+);
+CREATE INDEX discussions_group ON discussions(group_id, created_at);
+
+CREATE TABLE messages (
+  id TEXT PRIMARY KEY,
+  discussion_id TEXT NOT NULL REFERENCES discussions(id) ON DELETE CASCADE,
+  seq INTEGER NOT NULL,
+  author_kind TEXT NOT NULL,               -- owner | agent | system
+  participant_id TEXT,
+  kind TEXT NOT NULL DEFAULT 'chat',       -- chat | synthesis | notice
+  targets TEXT NOT NULL DEFAULT '[]',      -- participant ids this message is routed to
+  reply_to_id TEXT,
+  cause_id TEXT,                           -- message that caused this one
+  root_id TEXT,                            -- owner message that started the chain
+  run_id TEXT,
+  status TEXT NOT NULL DEFAULT 'complete', -- complete | streaming | stopped | failed | unknown
+  text TEXT NOT NULL DEFAULT '',
+  meta TEXT NOT NULL DEFAULT '{}',
+  client_id TEXT UNIQUE,                   -- idempotency key for owner submissions
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE (discussion_id, seq)
+);
+CREATE INDEX messages_root ON messages(root_id);
+
+CREATE VIRTUAL TABLE messages_fts USING fts5(text, content='messages', content_rowid='rowid', tokenize='porter unicode61');
+CREATE TRIGGER messages_ai AFTER INSERT ON messages BEGIN
+  INSERT INTO messages_fts(rowid, text) VALUES (new.rowid, new.text);
+END;
+CREATE TRIGGER messages_ad AFTER DELETE ON messages BEGIN
+  INSERT INTO messages_fts(messages_fts, rowid, text) VALUES ('delete', old.rowid, old.text);
+END;
+CREATE TRIGGER messages_au AFTER UPDATE OF text ON messages BEGIN
+  INSERT INTO messages_fts(messages_fts, rowid, text) VALUES ('delete', old.rowid, old.text);
+  INSERT INTO messages_fts(rowid, text) VALUES (new.rowid, new.text);
+END;
+
+CREATE TABLE runs (
+  id TEXT PRIMARY KEY,
+  discussion_id TEXT NOT NULL REFERENCES discussions(id) ON DELETE CASCADE,
+  participant_id TEXT NOT NULL,
+  trigger_message_id TEXT NOT NULL,
+  root_id TEXT NOT NULL,
+  kind TEXT NOT NULL DEFAULT 'reply',      -- reply | synthesis
+  automatic INTEGER NOT NULL DEFAULT 0,    -- 1 = launched by agent-to-agent routing (counts against budget)
+  status TEXT NOT NULL,                    -- queued | awaiting_approval | running | done | failed | cancelled | unknown
+  epoch INTEGER NOT NULL,
+  provider TEXT NOT NULL,
+  model_requested TEXT NOT NULL,
+  model_reported TEXT,
+  effort TEXT,
+  provider_session_id TEXT,
+  message_id TEXT,
+  partial_text TEXT,                       -- streaming checkpoint for crash recovery
+  usage TEXT,                              -- measured tokens (JSON)
+  limits TEXT,                             -- provider-reported limits (JSON)
+  error_code TEXT,
+  error_message TEXT,
+  created_at TEXT NOT NULL,
+  started_at TEXT,
+  ended_at TEXT
+);
+CREATE INDEX runs_discussion ON runs(discussion_id, status);
+
+CREATE TABLE provider_sessions (
+  discussion_id TEXT NOT NULL REFERENCES discussions(id) ON DELETE CASCADE,
+  participant_id TEXT NOT NULL,
+  provider TEXT NOT NULL,
+  provider_session_id TEXT,
+  model TEXT NOT NULL,
+  effort TEXT,
+  cursor_seq INTEGER NOT NULL DEFAULT 0,   -- highest message seq delivered to this participant
+  fingerprint TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (discussion_id, participant_id)
+);
+
+CREATE TABLE budgets (
+  root_id TEXT PRIMARY KEY,
+  discussion_id TEXT NOT NULL REFERENCES discussions(id) ON DELETE CASCADE,
+  mode TEXT NOT NULL,                      -- policy snapshot at acceptance
+  max_auto INTEGER NOT NULL,
+  launches INTEGER NOT NULL DEFAULT 0,
+  closed INTEGER NOT NULL DEFAULT 0,       -- 1 = no more automatic launches (settled/stopped/wrapped)
+  close_reason TEXT,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE artifacts (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  group_id TEXT,
+  discussion_id TEXT,
+  title TEXT NOT NULL,
+  kind TEXT NOT NULL DEFAULT 'spec',
+  head_version_id TEXT,
+  approved_version_id TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX artifacts_project ON artifacts(project_id);
+
+CREATE TABLE artifact_versions (
+  id TEXT PRIMARY KEY,
+  artifact_id TEXT NOT NULL REFERENCES artifacts(id) ON DELETE CASCADE,
+  number INTEGER NOT NULL,
+  parent_id TEXT,
+  content TEXT NOT NULL,
+  author_kind TEXT NOT NULL,               -- owner | agent
+  participant_id TEXT,
+  message_id TEXT,
+  status TEXT NOT NULL DEFAULT 'draft',    -- draft | approved
+  note TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  UNIQUE (artifact_id, number)
+);
+
+CREATE TABLE artifact_proposals (
+  id TEXT PRIMARY KEY,
+  artifact_id TEXT NOT NULL REFERENCES artifacts(id) ON DELETE CASCADE,
+  base_version_id TEXT NOT NULL,
+  section_path TEXT NOT NULL,              -- heading path, '' = whole document
+  base_hash TEXT NOT NULL,
+  new_text TEXT NOT NULL,
+  rationale TEXT NOT NULL DEFAULT '',
+  participant_id TEXT,
+  message_id TEXT,
+  run_id TEXT,
+  status TEXT NOT NULL DEFAULT 'pending',  -- pending | accepted | rejected | stale
+  result_version_id TEXT,
+  created_at TEXT NOT NULL,
+  resolved_at TEXT
+);
+
+CREATE TABLE kb_items (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL,      -- objective | requirement | constraint | decision | rejected | question | disagreement | discovery | status
+  title TEXT NOT NULL,
+  body TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'proposed', -- proposed | approved | rejected | superseded
+  superseded_by TEXT,
+  evidence TEXT NOT NULL DEFAULT '[]',     -- [{type:'message'|'source'|'artifact'|'repo', ref, note}]
+  proposed_by TEXT NOT NULL,               -- 'owner' | participant id
+  discussion_id TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  approved_at TEXT
+);
+CREATE INDEX kb_project ON kb_items(project_id, status);
+CREATE VIRTUAL TABLE kb_fts USING fts5(title, body, content='kb_items', content_rowid='rowid', tokenize='porter unicode61');
+CREATE TRIGGER kb_ai AFTER INSERT ON kb_items BEGIN
+  INSERT INTO kb_fts(rowid, title, body) VALUES (new.rowid, new.title, new.body);
+END;
+CREATE TRIGGER kb_ad AFTER DELETE ON kb_items BEGIN
+  INSERT INTO kb_fts(kb_fts, rowid, title, body) VALUES ('delete', old.rowid, old.title, old.body);
+END;
+CREATE TRIGGER kb_au AFTER UPDATE OF title, body ON kb_items BEGIN
+  INSERT INTO kb_fts(kb_fts, rowid, title, body) VALUES ('delete', old.rowid, old.title, old.body);
+  INSERT INTO kb_fts(rowid, title, body) VALUES (new.rowid, new.title, new.body);
+END;
+
+CREATE TABLE kb_history (
+  id TEXT PRIMARY KEY,
+  item_id TEXT NOT NULL REFERENCES kb_items(id) ON DELETE CASCADE,
+  actor TEXT NOT NULL,
+  action TEXT NOT NULL,
+  before TEXT,
+  after TEXT,
+  at TEXT NOT NULL
+);
+
+CREATE TABLE sources (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  group_id TEXT,
+  title TEXT NOT NULL,
+  filename TEXT NOT NULL,
+  mime TEXT NOT NULL,
+  sha256 TEXT NOT NULL,
+  size INTEGER NOT NULL,
+  stored_path TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending',  -- pending | ready | failed
+  error TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE TABLE source_chunks (
+  id TEXT PRIMARY KEY,
+  source_id TEXT NOT NULL REFERENCES sources(id) ON DELETE CASCADE,
+  ord INTEGER NOT NULL,
+  locator TEXT NOT NULL,                   -- e.g. "p. 12" or "Design > Data model"
+  text TEXT NOT NULL
+);
+CREATE VIRTUAL TABLE source_fts USING fts5(text, content='source_chunks', content_rowid='rowid', tokenize='porter unicode61');
+CREATE TRIGGER source_chunks_ai AFTER INSERT ON source_chunks BEGIN
+  INSERT INTO source_fts(rowid, text) VALUES (new.rowid, new.text);
+END;
+CREATE TRIGGER source_chunks_ad AFTER DELETE ON source_chunks BEGIN
+  INSERT INTO source_fts(source_fts, rowid, text) VALUES ('delete', old.rowid, old.text);
+END;
+
+CREATE TABLE repos (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  remote_url TEXT,
+  clone_path TEXT NOT NULL,
+  branch TEXT,
+  synced_sha TEXT,
+  synced_at TEXT,
+  status TEXT NOT NULL DEFAULT 'pending',
+  error TEXT,
+  created_at TEXT NOT NULL
+);
+`,
+];

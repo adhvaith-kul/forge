@@ -1,0 +1,53 @@
+// Secret storage: macOS Keychain via the `security` CLI, with a 0600 JSON file fallback
+// (used on non-macOS and in tests). Secrets never leave the server process.
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import fs from 'node:fs';
+import path from 'node:path';
+
+const run = promisify(execFile);
+const SERVICE = 'FoundersOffice';
+
+export interface SecretStore {
+  get(key: string): Promise<string | undefined>;
+  set(key: string, value: string): Promise<void>;
+  delete(key: string): Promise<void>;
+}
+
+export class KeychainStore implements SecretStore {
+  async get(key: string) {
+    try {
+      const { stdout } = await run('security', ['find-generic-password', '-s', SERVICE, '-a', key, '-w']);
+      return stdout.replace(/\n$/, '');
+    } catch { return undefined; }
+  }
+  async set(key: string, value: string) {
+    // -U updates if it exists. The value is passed as an argv item, which is visible to
+    // same-user `ps` for a moment; acceptable for a single-user local app.
+    await run('security', ['add-generic-password', '-U', '-s', SERVICE, '-a', key, '-w', value]);
+  }
+  async delete(key: string) {
+    try { await run('security', ['delete-generic-password', '-s', SERVICE, '-a', key]); } catch { /* absent */ }
+  }
+}
+
+export class FileStore implements SecretStore {
+  private file: string;
+  constructor(dir: string) { this.file = path.join(dir, 'secrets.json'); }
+  private read(): Record<string, string> {
+    try { return JSON.parse(fs.readFileSync(this.file, 'utf8')); } catch { return {}; }
+  }
+  private write(data: Record<string, string>) {
+    const tmp = `${this.file}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(data), { mode: 0o600 });
+    fs.renameSync(tmp, this.file);
+  }
+  async get(key: string) { return this.read()[key]; }
+  async set(key: string, value: string) { const d = this.read(); d[key] = value; this.write(d); }
+  async delete(key: string) { const d = this.read(); delete d[key]; this.write(d); }
+}
+
+export function defaultSecretStore(dataDir: string): SecretStore {
+  if (process.platform === 'darwin' && process.env.FO_SECRET_STORE !== 'file') return new KeychainStore();
+  return new FileStore(dataDir);
+}
