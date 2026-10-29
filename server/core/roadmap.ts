@@ -250,11 +250,13 @@ export class Roadmap {
       }
       if (actor.kind === 'orchestrator') throw new RoadmapError('The orchestrator does not delete roadmap items.', 403);
       const now = nowIso();
+      // Every event of one delete carries the same batch id, so undo restores exactly the sub-items it removed.
+      const deleteBatch = newId('rmb_');
       const stamp = (itemId: string) => {
         for (const c of this.liveChildren(itemId)) stamp(c.id);
         const b = this.item(itemId)!;
         this.db.prepare('UPDATE roadmap_items SET deleted_at=?, updated_at=? WHERE id=?').run(now, now, itemId);
-        this.record(b.projectId, itemId, actor, 'delete', b, this.item(itemId), reason);
+        this.record(b.projectId, itemId, actor, 'delete', b, this.item(itemId), reason, { deleteBatch });
       };
       stamp(id);
     });
@@ -287,9 +289,12 @@ export class Roadmap {
       const undoId = this.record(current.projectId, ev.itemId, { kind: 'owner' }, ev.action === 'delete' ? 'restore' : 'undo', current, after, reason, {}, ev.id);
       this.db.prepare('UPDATE roadmap_events SET undone_by=? WHERE id=?').run(undoId, ev.id);
       if (ev.action === 'delete') {
-        // Restore the sub-items removed by the same delete (same actor and timestamp, descendants of this item).
-        const cascade = this.db.prepare(`SELECT * FROM roadmap_events WHERE project_id=? AND action='delete' AND at=? AND actor=? AND undone_by IS NULL AND id != ?`)
-          .all(ev.projectId, ev.at, ev.actor, ev.id).map(mapEvent);
+        // Restore the sub-items removed by the same delete: its batch id (events from before batch ids: same actor and timestamp).
+        const batch = (ev.evidence as { deleteBatch?: unknown } | null)?.deleteBatch;
+        const cascade = (typeof batch === 'string'
+          ? this.db.prepare(`SELECT * FROM roadmap_events WHERE project_id=? AND action='delete' AND json_extract(evidence, '$.deleteBatch')=? AND undone_by IS NULL AND id != ?`).all(ev.projectId, batch, ev.id)
+          : this.db.prepare(`SELECT * FROM roadmap_events WHERE project_id=? AND action='delete' AND at=? AND actor=? AND undone_by IS NULL AND id != ?`).all(ev.projectId, ev.at, ev.actor, ev.id)
+        ).map(mapEvent);
         const isDescendant = (itemId: string): boolean => {
           let p = this.item(itemId)?.parentId ?? null;
           while (p) { if (p === ev.itemId) return true; p = this.item(p)?.parentId ?? null; }
