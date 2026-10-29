@@ -150,7 +150,7 @@ function KbCard({ item, review }: { item: KbItem; review?: boolean }) {
             <div className="evidence">
               <span className="muted small">Evidence:</span>
               {item.evidence.map((e, n) => e.type === 'message'
-                ? <button key={n} type="button" className="evidence-chip" onClick={() => void openMessage(item.discussionId, e.ref)}>
+                ? <button key={n} type="button" className="evidence-chip" onClick={() => void openMessage(e.ref)}>
                   message{e.note ? ` · ${e.note}` : ''}
                 </button>
                 : <span key={n} className="evidence-chip static" title={e.ref}>{e.type}{e.note ? ` · ${e.note}` : ''}</span>)}

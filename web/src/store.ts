@@ -2,7 +2,8 @@
 import { useSyncExternalStore } from 'react';
 import { api, token } from './api.ts';
 import type {
-  AppEvent, Discussion, DiscussionView, DocDetail, DocumentSummary, Group, GroupView, KbItem, Message, Project, ProviderStatus, Run,
+  AppEvent, Discussion, DiscussionView, DocDetail, DocumentSummary, Group, GroupView, KbItem, Message, Project, ProviderStatus, Repo, Run,
+  Source,
 } from './types.ts';
 
 export interface Optimistic { clientId: string; discussionId: string; text: string; targets: string[]; replyToId: string | null; error?: string }
@@ -23,7 +24,10 @@ export interface State {
   sidebarOpen: boolean;
   toast: { kind: 'error' | 'info'; text: string } | null;
   loaded: boolean;
-  rightTab: 'docs' | 'knowledge';
+  rightTab: 'docs' | 'knowledge' | 'sources';
+  sources: Source[];
+  repos: Repo[];
+  ghAvailable: boolean;
   docs: DocumentSummary[];
   selectedDocId: string | null;
   docDetail: DocDetail | null;
@@ -37,7 +41,7 @@ let state: State = {
   groupView: null, discussionView: null, live: {}, optimistic: [], providers: [], connection: 'connecting',
   // On narrow screens the pane is an overlay, so it starts closed.
   docsOpen: readPref('docsOpen', true) && (typeof window === 'undefined' || window.innerWidth >= 1180), sidebarOpen: false, toast: null, loaded: false,
-  rightTab: readPref('rightTab', 'docs'), docs: [], selectedDocId: null, docDetail: null, kb: [], paneProjectId: null, paneGroupId: null,
+  rightTab: readPref('rightTab', 'docs'), sources: [], repos: [], ghAvailable: false, docs: [], selectedDocId: null, docDetail: null, kb: [], paneProjectId: null, paneGroupId: null,
 };
 const listeners = new Set<() => void>();
 
@@ -151,8 +155,8 @@ function mergeMessages(a: Message[], b: Message[]) {
 
 export async function loadPane(projectId: string, groupId: string) {
   const changed = state.paneProjectId !== projectId || state.paneGroupId !== groupId;
-  setState(changed ? { paneProjectId: projectId, paneGroupId: groupId, docs: [], kb: [], selectedDocId: null, docDetail: null } : {});
-  await Promise.all([loadDocs(), loadKb()]).catch(e => toast((e as Error).message));
+  setState(changed ? { paneProjectId: projectId, paneGroupId: groupId, docs: [], kb: [], selectedDocId: null, docDetail: null, sources: [], repos: [] } : {});
+  await Promise.all([loadDocs(), loadKb(), loadSources(), loadRepos()]).catch(e => toast((e as Error).message));
 }
 
 export async function loadDocs() {
@@ -203,8 +207,8 @@ function onKbUpdated(projectId: string) {
   kbTimer = setTimeout(() => void loadKb().catch(() => {}), 150);
 }
 
-/** Navigate to a message, switching discussion (and group) if needed. */
-export async function openMessage(discussionId: string | null | undefined, messageId: string) {
+/** Navigate to any message: scroll if it is on screen, otherwise switch project/group/discussion first. */
+export async function openMessage(messageId: string, discussionHint?: string) {
   const scroll = () => {
     const el = document.getElementById(`m-${messageId}`);
     if (!el) return false;
@@ -213,22 +217,67 @@ export async function openMessage(discussionId: string | null | undefined, messa
     setTimeout(() => el.classList.remove('flash'), 1400);
     return true;
   };
-  if (!discussionId || discussionId === state.selectedDiscussionId) {
-    if (!scroll()) toast(discussionId ? 'That message is not loaded.' : 'The message is in another discussion.', 'info');
-    return;
-  }
+  if (scroll()) return;
   await attempt(async () => {
-    const view = await api.discussion(discussionId);
-    const groupId = view.discussion.groupId;
-    if (groupId !== state.selectedGroupId) {
-      const owner = Object.entries(state.groupsByProject).find(([, gs]) => gs.some(g => g.id === groupId))?.[0];
-      if (owner) setState(s => ({ expanded: { ...s.expanded, [owner]: true } }));
-      await selectGroup(groupId, discussionId);
-    } else {
-      await selectDiscussion(discussionId);
+    let discussionId = discussionHint;
+    let groupId: string | undefined;
+    let projectId: string | undefined;
+    if (!discussionId || !state.groupView?.discussions.some(d => d.id === discussionId)) {
+      const info = await api.message(messageId);
+      discussionId = info.discussion.id;
+      groupId = info.groupId;
+      projectId = info.projectId;
     }
-    for (let i = 0; i < 20 && !scroll(); i++) await new Promise(r => setTimeout(r, 80));
+    if (groupId && groupId !== state.selectedGroupId) {
+      if (projectId) {
+        if (!state.groupsByProject[projectId]) await loadGroups(projectId);
+        setState(s => ({ expanded: { ...s.expanded, [projectId!]: true } }));
+      }
+      await selectGroup(groupId, discussionId);
+    } else if (discussionId !== state.selectedDiscussionId) {
+      await selectDiscussion(discussionId!);
+    }
+    for (let i = 0; i < 25 && !scroll(); i++) await new Promise(r => setTimeout(r, 80));
   });
+}
+
+// ---------------------------------------------------------------- sources & repositories
+
+let sourcePoll: ReturnType<typeof setTimeout> | undefined;
+export async function loadSources() {
+  const pid = state.paneProjectId;
+  if (!pid) return;
+  const { sources } = await api.sources(pid, state.paneGroupId ?? undefined);
+  if (state.paneProjectId !== pid) return;
+  setState({ sources });
+  clearTimeout(sourcePoll);
+  if (sources.some(s => s.status === 'pending')) sourcePoll = setTimeout(() => void loadSources().catch(() => {}), 1500);
+}
+
+let repoPoll: ReturnType<typeof setTimeout> | undefined;
+export async function loadRepos() {
+  const pid = state.paneProjectId;
+  if (!pid) return;
+  const { repos, github } = await api.repos(pid);
+  if (state.paneProjectId !== pid) return;
+  setState({ repos, ghAvailable: github.ghAvailable });
+  clearTimeout(repoPoll);
+  if (repos.some(r => r.status === 'cloning' || r.status === 'syncing')) repoPoll = setTimeout(() => void loadRepos().catch(() => {}), 1500);
+  // Keep the discussion's repo chip current (e.g. new SHA after a sync).
+  const view = state.discussionView;
+  if (view?.repoId) {
+    const r = repos.find(x => x.id === view.repoId) ?? null;
+    if (r && (r.syncedSha !== view.repo?.syncedSha || r.status !== view.repo?.status)) setState({ discussionView: { ...view, repo: r } });
+  }
+}
+
+export async function setDiscussionRepo(repoId: string | null) {
+  const view = state.discussionView;
+  if (!view) return;
+  const res = await attempt(() => api.updateDiscussion(view.discussion.id, { repoId }));
+  if (!res) return;
+  setState(s => s.discussionView && s.discussionView.discussion.id === view.discussion.id
+    ? { discussionView: { ...s.discussionView, repoId: res.repoId ?? null, repo: res.repo ?? null } } : {});
 }
 
 export function toggleDocs() { setState(s => { writePref('docsOpen', !s.docsOpen); return { docsOpen: !s.docsOpen }; }); }
@@ -341,7 +390,7 @@ async function resyncAll() {
   await attempt(async () => {
     if (state.selectedGroupId) await refreshGroup();
     if (state.selectedDiscussionId) await selectDiscussion(state.selectedDiscussionId);
-    await Promise.all([loadDocs(), loadKb()]);
+    await Promise.all([loadDocs(), loadKb(), loadSources(), loadRepos()]);
   });
 }
 

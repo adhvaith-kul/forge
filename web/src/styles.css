@@ -518,3 +518,49 @@ form { display: flex; flex-direction: column; gap: 12px; }
 .search-where { font-size: 11px; color: var(--text-3); }
 .search-snippet { font-size: 12.5px; color: var(--text-2); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }
 .search-snippet mark { background: var(--warn-soft); color: var(--text); border-radius: 2px; }
+
+/* ---------- sources & repositories ---------- */
+.spinner { display: inline-block; width: 10px; height: 10px; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent;
+  animation: spin .8s linear infinite; vertical-align: -1px; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.badge .spinner { width: 8px; height: 8px; margin-right: 4px; border-width: 1.5px; }
+.badge.danger { background: var(--danger-soft); color: var(--danger); }
+.muted-badge { background: transparent; border: 1px solid var(--border); color: var(--text-3); }
+.dropzone { border: 1.5px dashed var(--border-strong); border-radius: var(--radius); padding: 14px; display: flex; flex-direction: column; align-items: center;
+  gap: 6px; text-align: center; color: var(--text-2); background: var(--surface); transition: background .12s, border-color .12s; }
+.dropzone p { margin: 0; font-size: 13px; }
+.dropzone.over { border-color: var(--accent); background: var(--accent-soft); }
+.scope-pick { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--text-2); white-space: nowrap; }
+.scope-pick select { border: 1px solid var(--border); background: var(--surface); border-radius: 6px; padding: 2px 6px; font-size: 12.5px; }
+.source-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.source-row, .repo-row { width: 100%; display: flex; gap: 10px; align-items: flex-start; border: 1px solid var(--border); background: var(--surface);
+  border-radius: var(--radius); padding: 8px 10px; text-align: left; }
+.source-row:hover { border-color: var(--border-strong); }
+.file-icon { flex: none; width: 34px; height: 40px; border-radius: 6px; display: grid; place-items: center; font: 700 9.5px var(--mono); color: #fff; background: var(--text-3); }
+.file-icon.pdf { background: #c0392b; } .file-icon.docx { background: #2b5fb8; } .file-icon.md { background: #2f6f5e; } .file-icon.txt { background: #6b6760; }
+.file-icon.repo { background: #4b4a46; }
+.source-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.source-title { font-weight: 600; font-size: 13.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.source-meta { font-size: 11.5px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.source-meta.mono { font-family: var(--mono); }
+.source-note { font-size: 11.5px; color: var(--warn); }
+.source-badges { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; flex: none; }
+.row-actions { display: flex; gap: 10px; margin-top: 3px; }
+.source-hits { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.back { align-self: flex-start; }
+.source-split { display: flex; flex-direction: column; gap: 10px; }
+.outline { list-style: none; margin: 0; padding: 4px; max-height: 180px; overflow-y: auto; border: 1px solid var(--border); border-radius: var(--radius);
+  background: var(--surface); }
+.outline button { width: 100%; text-align: left; border: 0; background: none; padding: 4px 8px; border-radius: 6px; font-size: 12.5px; color: var(--text-2);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.outline button:hover { background: var(--surface-2); }
+.outline button.on { background: var(--accent-soft); color: var(--text); font-weight: 600; }
+.chunk { border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); padding: 10px 14px; }
+.chunk-head { display: flex; justify-content: space-between; gap: 8px; margin-bottom: 6px; font-size: 13px; }
+.chunk-text { white-space: pre-wrap; font-size: 13px; line-height: 1.55; overflow-wrap: anywhere; }
+.repo-pick { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--text-2); border: 1px solid var(--border); border-radius: 8px;
+  padding: 1px 4px 1px 7px; background: var(--surface); }
+.repo-pick select { border: 0; background: transparent; font: 12px var(--mono); color: inherit; max-width: 220px; padding: 2px 4px 2px 0; outline: none; }
+.repo-chip { margin-left: 4px; }
+.repo-pick.on { border-color: color-mix(in srgb, var(--accent) 40%, var(--border)); background: var(--accent-soft); color: var(--text); }
+.repo-chip { font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--accent); padding-right: 3px; }

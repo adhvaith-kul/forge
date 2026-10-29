@@ -134,7 +134,7 @@ function HistorySearch() {
           {results.length === 0 && !busy && <li className="muted small">No matches.</li>}
           {results.map(r => (
             <li key={r.message.id}>
-              <button type="button" className="search-hit" onClick={() => { void openMessage(r.message.discussionId, r.message.id); }}>
+              <button type="button" className="search-hit" onClick={() => { void openMessage(r.message.id, r.message.discussionId); }}>
                 <span className="search-where">#{r.groupName} · {r.discussionTopic || 'Untitled'} · #{r.message.seq}</span>
                 <span className="search-snippet">{renderSnippet(r.snippet)}</span>
               </button>

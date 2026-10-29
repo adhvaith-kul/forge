@@ -42,7 +42,7 @@ export interface ModelCatalog { provider: ProviderId; models: ModelInfo[]; fetch
 export interface ProviderStatus { provider: ProviderId; ready: boolean; account?: string; detail?: string }
 
 export interface GroupView { group: Group; participants: Participant[]; discussions: Discussion[] }
-export interface DiscussionView { discussion: Discussion; messages: Message[]; runs: Run[]; budgets: Budget[] }
+export interface DiscussionView { discussion: Discussion; messages: Message[]; runs: Run[]; budgets: Budget[]; repoId?: string | null; repo?: Repo | null }
 
 export type AppEvent =
   | { type: 'message.created' | 'message.updated'; discussionId: string; message: Message }
@@ -81,3 +81,17 @@ export interface KbItem {
 export interface KbHistory { id: string; itemId: string; actor: string; action: string; before: unknown; after: unknown; at: string }
 
 export interface SearchResult { message: Message; snippet: string; discussionTopic: string; groupName: string }
+
+// ---------- sources & repositories ----------
+export interface Source {
+  id: string; projectId: string; groupId: string | null; title: string; filename: string; mime: string; sha256: string; size: number;
+  status: 'pending' | 'ready' | 'failed'; error: string | null; note: string | null; pages: number | null; createdAt: string; chunkCount: number;
+}
+export interface SourceOutline { id: string; ord: number; locator: string; chars: number }
+export interface SourceChunk { id: string; sourceId: string; ord: number; locator: string; text: string }
+export interface SourceHit { source: Source; chunk: Omit<SourceChunk, 'text'>; snippet: string }
+export interface Repo {
+  id: string; projectId: string; name: string; remoteUrl: string | null; originKind: 'remote' | 'local'; clonePath: string; branch: string | null;
+  syncedSha: string | null; shortSha: string | null; syncedAt: string | null; status: 'cloning' | 'syncing' | 'ready' | 'failed';
+  error: string | null; githubRepo: string | null; createdAt: string;
+}
