@@ -1,0 +1,116 @@
+// Thin API client. The per-launch token is injected by the server into <meta name="fo-token">.
+import type {
+  Discussion, DiscussionView, DocDetail, DocVersion, DocumentSummary, Effort, GroupView, KbHistory, KbItem, KbKind, Message, Mode,
+  ModelCatalog, Participant, Project, Proposal, ProviderStatus, Run, SearchResult,
+} from './types.ts';
+
+export const token = document.querySelector<HTMLMetaElement>('meta[name="fo-token"]')?.content ?? '';
+
+export class ApiError extends Error {
+  status: number;
+  constructor(status: number, message: string) { super(message); this.status = status; }
+}
+
+async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const res = await fetch(`/api${path}`, {
+    method,
+    headers: { 'X-FO-Token': token, ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  });
+  const text = await res.text();
+  const data = text ? JSON.parse(text) : undefined;
+  if (!res.ok) throw new ApiError(res.status, data?.error ?? `Request failed (${res.status})`);
+  return data as T;
+}
+
+export interface NewParticipant {
+  name: string; handle?: string; provider: string; model: string; effort: Effort | null; roleTitle: string; rolePrompt: string; color: string;
+}
+
+export const api = {
+  providers: () => call<{ providers: ProviderStatus[] }>('GET', '/providers'),
+  models: (id: string, refresh = false) => call<ModelCatalog>('GET', `/providers/${id}/models${refresh ? '?refresh=1' : ''}`),
+  signIn: (id: string) => call<{ authorizeUrl: string }>('POST', `/providers/${id}/signin`, {}),
+  signOut: (id: string) => call('POST', `/providers/${id}/signout`, {}),
+
+  projects: () => call<{ projects: Project[] }>('GET', '/projects'),
+  project: (id: string) => call<{ project: Project; groups: GroupView['group'][] }>('GET', `/projects/${id}`),
+  createProject: (b: { name: string; description?: string }) => call<Project>('POST', '/projects', b),
+  updateProject: (id: string, b: Partial<Project>) => call<Project>('PATCH', `/projects/${id}`, b),
+
+  createGroup: (projectId: string, b: { name: string; defaultMode: Mode; autoLimit: number; settleCeiling?: number;
+    participants: NewParticipant[]; topic?: string; instructions?: string }) => call<GroupView>('POST', `/projects/${projectId}/groups`, b),
+  group: (id: string) => call<GroupView>('GET', `/groups/${id}`),
+  updateGroup: (id: string, b: Record<string, unknown>) => call<GroupView>('PATCH', `/groups/${id}`, b),
+  addParticipant: (groupId: string, b: NewParticipant) => call<Participant>('POST', `/groups/${groupId}/participants`, b),
+  updateParticipant: (id: string, b: Partial<Participant>) => call<Participant>('PATCH', `/participants/${id}`, b),
+
+  createDiscussion: (groupId: string, b: { topic?: string; mode?: Mode }) => call<Discussion>('POST', `/groups/${groupId}/discussions`, b),
+  discussion: (id: string) => call<DiscussionView>('GET', `/discussions/${id}`),
+  /**
+   * Always sends the full set of mode fields: the server's update merges the patch over the stored row,
+   * so omitted fields must not be sent as undefined (workaround; see report).
+   */
+  updateDiscussion: (d: Discussion, b: { topic?: string; mode?: Mode; autoLimit?: number; settleCeiling?: number; approveEach?: boolean }) =>
+    call<Discussion>('PATCH', `/discussions/${d.id}`, {
+      mode: d.mode, autoLimit: d.autoLimit, settleCeiling: d.settleCeiling, approveEach: d.approveEach, ...b,
+    }),
+  setOverride: (id: string, pid: string, b: { model?: string; effort?: Effort | null }) => call<Discussion>('PUT', `/discussions/${id}/overrides/${pid}`, b),
+  clearOverride: (id: string, pid: string) => call<Discussion>('DELETE', `/discussions/${id}/overrides/${pid}`),
+  send: (id: string, b: { text: string; clientId: string; replyToId?: string; targets?: string[] }) =>
+    call<{ message: Message; duplicate: boolean; runs: Run[] }>('POST', `/discussions/${id}/messages`, b),
+  stop: (id: string) => call('POST', `/discussions/${id}/stop`, {}),
+  wrap: (id: string, synthesizerId?: string) => call('POST', `/discussions/${id}/wrap`, synthesizerId ? { synthesizerId } : {}),
+  end: (id: string) => call<{ discussion: Discussion; knowledgeProposals: number }>('POST', `/discussions/${id}/end`, {}),
+
+  retry: (messageId: string) => call<Run>('POST', `/messages/${messageId}/retry`, {}),
+  edit: (messageId: string, text: string, clientId: string) => call('POST', `/messages/${messageId}/edit`, { text, clientId }),
+  sendPending: (messageId: string, participantId: string) => call<Run>('POST', `/messages/${messageId}/send-pending`, { participantId }),
+  stopRun: (id: string) => call('POST', `/runs/${id}/stop`, {}),
+  approveRun: (id: string) => call('POST', `/runs/${id}/approve`, {}),
+  rejectRun: (id: string) => call('POST', `/runs/${id}/reject`, {}),
+
+  search: (projectId: string, q: string) => call<{ results: SearchResult[] }>('GET', `/projects/${projectId}/search?q=${encodeURIComponent(q)}`),
+  briefing: (projectId: string, groupId?: string) =>
+    call<{ text: string }>('GET', `/projects/${projectId}/briefing${groupId ? `?group=${encodeURIComponent(groupId)}` : ''}`),
+
+  documents: (projectId: string, groupId?: string) =>
+    call<{ documents: DocumentSummary[] }>('GET', `/projects/${projectId}/documents${groupId ? `?group=${encodeURIComponent(groupId)}` : ''}`),
+  createDocument: (projectId: string, b: { title: string; content?: string; groupId?: string | null; discussionId?: string | null }) =>
+    call<{ artifact: DocumentSummary }>('POST', `/projects/${projectId}/documents`, b),
+  document: (id: string) => call<DocDetail>('GET', `/documents/${id}`),
+  renameDocument: (id: string, title: string) => call<DocumentSummary>('PATCH', `/documents/${id}`, { title }),
+  version: (id: string, vid: string) => call<DocVersion>('GET', `/documents/${id}/versions/${vid}`),
+  editDocument: (id: string, content: string, baseVersionId: string, note?: string) =>
+    call<DocVersion>('POST', `/documents/${id}/edit`, { content, baseVersionId, note }),
+  approveVersion: (id: string, vid: string) => call<DocVersion>('POST', `/documents/${id}/versions/${vid}/approve`, {}),
+  restoreVersion: (id: string, vid: string) => call<DocVersion>('POST', `/documents/${id}/versions/${vid}/restore`, {}),
+  exportUrl: (id: string, which: 'head' | 'approved') => `/api/documents/${id}/export${which === 'approved' ? '?which=approved' : ''}`,
+  previewProposal: (id: string) => call<{ base: string; result: string; stale: boolean }>('GET', `/proposals/${id}/preview`),
+  acceptProposal: (id: string, editedText?: string) => call<DocVersion>('POST', `/proposals/${id}/accept`, editedText != null ? { editedText } : {}),
+  rejectProposal: (id: string) => call<Proposal>('POST', `/proposals/${id}/reject`, {}),
+
+  knowledge: (projectId: string) => call<{ items: KbItem[] }>('GET', `/projects/${projectId}/knowledge`),
+  createKnowledge: (projectId: string, b: { kind: KbKind; title: string; body: string; status?: 'approved' | 'proposed' }) =>
+    call<KbItem>('POST', `/projects/${projectId}/knowledge`, b),
+  knowledgeItem: (id: string) => call<{ item: KbItem; history: KbHistory[] }>('GET', `/knowledge/${id}`),
+  updateKnowledge: (id: string, b: { title?: string; body?: string; kind?: KbKind; status?: 'approved' | 'rejected' | 'proposed' }) =>
+    call<KbItem>('PATCH', `/knowledge/${id}`, b),
+  supersedeKnowledge: (id: string, b: { title: string; body?: string }) => call<KbItem>('POST', `/knowledge/${id}/supersede`, b),
+};
+
+/** Downloads need the token header, so fetch the file and save it via a blob URL. */
+export async function download(url: string, fallbackName: string) {
+  const res = await fetch(url, { headers: { 'X-FO-Token': token } });
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new ApiError(res.status, (body as { error?: string }).error ?? `Download failed (${res.status})`);
+  }
+  const name = /filename="([^"]+)"/.exec(res.headers.get('content-disposition') ?? '')?.[1] ?? fallbackName;
+  const blob = await res.blob();
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}

@@ -1,0 +1,393 @@
+// Small external store (useSyncExternalStore) holding UI + server state, fed by REST and SSE.
+import { useSyncExternalStore } from 'react';
+import { api, token } from './api.ts';
+import type {
+  AppEvent, Discussion, DiscussionView, DocDetail, DocumentSummary, Group, GroupView, KbItem, Message, Project, ProviderStatus, Run,
+} from './types.ts';
+
+export interface Optimistic { clientId: string; discussionId: string; text: string; targets: string[]; replyToId: string | null; error?: string }
+
+export interface State {
+  projects: Project[];
+  groupsByProject: Record<string, Group[]>;
+  expanded: Record<string, boolean>;
+  selectedGroupId: string | null;
+  selectedDiscussionId: string | null;
+  groupView: GroupView | null;
+  discussionView: DiscussionView | null;
+  live: Record<string, string>;        // runId → streamed text
+  optimistic: Optimistic[];
+  providers: ProviderStatus[];
+  connection: 'connecting' | 'open' | 'down';
+  docsOpen: boolean;
+  sidebarOpen: boolean;
+  toast: { kind: 'error' | 'info'; text: string } | null;
+  loaded: boolean;
+  rightTab: 'docs' | 'knowledge';
+  docs: DocumentSummary[];
+  selectedDocId: string | null;
+  docDetail: DocDetail | null;
+  kb: KbItem[];
+  paneProjectId: string | null;
+  paneGroupId: string | null;
+}
+
+let state: State = {
+  projects: [], groupsByProject: {}, expanded: {}, selectedGroupId: null, selectedDiscussionId: null,
+  groupView: null, discussionView: null, live: {}, optimistic: [], providers: [], connection: 'connecting',
+  // On narrow screens the pane is an overlay, so it starts closed.
+  docsOpen: readPref('docsOpen', true) && (typeof window === 'undefined' || window.innerWidth >= 1180), sidebarOpen: false, toast: null, loaded: false,
+  rightTab: readPref('rightTab', 'docs'), docs: [], selectedDocId: null, docDetail: null, kb: [], paneProjectId: null, paneGroupId: null,
+};
+const listeners = new Set<() => void>();
+
+function readPref<T>(k: string, d: T): T {
+  try { const v = localStorage.getItem(`fo.${k}`); return v == null ? d : JSON.parse(v) as T; } catch { return d; }
+}
+function writePref(k: string, v: unknown) { try { localStorage.setItem(`fo.${k}`, JSON.stringify(v)); } catch { /* ignore */ } }
+
+export function getState() { return state; }
+export function setState(patch: Partial<State> | ((s: State) => Partial<State>)) {
+  const p = typeof patch === 'function' ? patch(state) : patch;
+  state = { ...state, ...p };
+  for (const l of listeners) l();
+}
+export function useStore<T>(sel: (s: State) => T): T {
+  return useSyncExternalStore(cb => { listeners.add(cb); return () => listeners.delete(cb); }, () => sel(state));
+}
+
+let toastTimer: ReturnType<typeof setTimeout> | undefined;
+export function toast(text: string, kind: 'error' | 'info' = 'error') {
+  setState({ toast: { kind, text } });
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => setState({ toast: null }), 5000);
+}
+/** Run an action, surfacing failures as a toast. */
+export async function attempt<T>(fn: () => Promise<T>): Promise<T | undefined> {
+  try { return await fn(); } catch (e) { toast((e as Error).message); return undefined; }
+}
+
+// ---------------------------------------------------------------- loading
+
+export async function loadInitial() {
+  const [{ projects }, prov] = await Promise.all([api.projects(), api.providers().catch(() => ({ providers: [] }))]);
+  setState({ projects, providers: prov.providers, loaded: true });
+  const lastGroup = readPref<string | null>('group', null);
+  const lastDisc = readPref<string | null>('discussion', null);
+  for (const p of projects) await loadGroups(p.id);
+  const owner = Object.entries(state.groupsByProject).find(([, gs]) => gs.some(g => g.id === lastGroup));
+  if (lastGroup && owner) {
+    setState(s => ({ expanded: { ...s.expanded, [owner[0]]: true } }));
+    await selectGroup(lastGroup, lastDisc ?? undefined);
+  } else if (projects[0]) {
+    // Open the most recently active group, like a messaging app.
+    const recent = projects.flatMap(p => (state.groupsByProject[p.id] ?? []).map(g => ({ p, g })))
+      .sort((x, y) => y.g.lastActivityAt.localeCompare(x.g.lastActivityAt))[0];
+    const pid = recent?.p.id ?? projects[0].id;
+    setState(s => ({ expanded: { ...s.expanded, [pid]: true } }));
+    if (recent) await selectGroup(recent.g.id);
+  }
+}
+
+export async function refreshProviders() {
+  const prov = await api.providers().catch(() => ({ providers: [] as ProviderStatus[] }));
+  setState({ providers: prov.providers });
+}
+
+export async function loadGroups(projectId: string) {
+  const { groups } = await api.project(projectId);
+  setState(s => ({ groupsByProject: { ...s.groupsByProject, [projectId]: groups } }));
+}
+
+export async function selectGroup(groupId: string, discussionId?: string) {
+  const view = await api.group(groupId);
+  const disc = view.discussions.find(d => d.id === discussionId) ?? view.discussions.find(d => d.status !== 'ended') ?? view.discussions[0];
+  setState({ selectedGroupId: groupId, groupView: view, sidebarOpen: false });
+  writePref('group', groupId);
+  void loadPane(view.group.projectId, groupId);
+  if (disc) await selectDiscussion(disc.id);
+  else setState({ selectedDiscussionId: null, discussionView: null });
+}
+
+export async function refreshGroup() {
+  const id = state.selectedGroupId;
+  if (!id) return;
+  const view = await api.group(id);
+  if (state.selectedGroupId === id) setState({ groupView: view });
+}
+
+export async function selectDiscussion(id: string) {
+  setState({ selectedDiscussionId: id });
+  writePref('discussion', id);
+  const view = await api.discussion(id);
+  if (state.selectedDiscussionId !== id) return;
+  const live: Record<string, string> = {};
+  for (const r of view.runs) if (r.status === 'running') live[r.id] = state.live[r.id] ?? '';
+  setState({ discussionView: view, live });
+}
+
+let refetchTimer: ReturnType<typeof setTimeout> | undefined;
+/** Debounced refetch of the open discussion (keeps budgets and runs exact). */
+export function scheduleRefetch(delay = 250) {
+  clearTimeout(refetchTimer);
+  refetchTimer = setTimeout(async () => {
+    const id = state.selectedDiscussionId;
+    if (!id) return;
+    try {
+      const view = await api.discussion(id);
+      if (state.selectedDiscussionId !== id) return;
+      setState(s => ({ discussionView: { ...view, messages: mergeMessages(s.discussionView?.messages ?? [], view.messages) } }));
+    } catch { /* transient */ }
+  }, delay);
+}
+
+function mergeMessages(a: Message[], b: Message[]) {
+  const map = new Map(a.map(m => [m.id, m]));
+  for (const m of b) map.set(m.id, m);
+  return [...map.values()].sort((x, y) => x.seq - y.seq);
+}
+
+// ---------------------------------------------------------------- right pane: documents & knowledge
+
+export async function loadPane(projectId: string, groupId: string) {
+  const changed = state.paneProjectId !== projectId || state.paneGroupId !== groupId;
+  setState(changed ? { paneProjectId: projectId, paneGroupId: groupId, docs: [], kb: [], selectedDocId: null, docDetail: null } : {});
+  await Promise.all([loadDocs(), loadKb()]).catch(e => toast((e as Error).message));
+}
+
+export async function loadDocs() {
+  const pid = state.paneProjectId;
+  if (!pid) return;
+  const { documents } = await api.documents(pid, state.paneGroupId ?? undefined);
+  if (state.paneProjectId !== pid) return;
+  const lastDoc = readPref<string | null>(`doc.${state.paneGroupId}`, null);
+  let sel = state.selectedDocId;
+  if (!sel || !documents.some(d => d.id === sel)) sel = documents.find(d => d.id === lastDoc)?.id ?? documents[0]?.id ?? null;
+  setState({ docs: documents });
+  if (sel !== state.selectedDocId || (sel && !state.docDetail)) await selectDoc(sel);
+}
+
+export async function selectDoc(id: string | null) {
+  setState({ selectedDocId: id, docDetail: id && state.docDetail?.document.id === id ? state.docDetail : null });
+  if (state.paneGroupId) writePref(`doc.${state.paneGroupId}`, id);
+  if (!id) return;
+  const detail = await api.document(id);
+  if (state.selectedDocId === id) setState({ docDetail: detail });
+}
+
+export async function loadKb() {
+  const pid = state.paneProjectId;
+  if (!pid) return;
+  const { items } = await api.knowledge(pid);
+  if (state.paneProjectId === pid) setState({ kb: items });
+}
+
+export function setRightTab(tab: State['rightTab']) {
+  writePref('rightTab', tab);
+  setState(s => { if (!s.docsOpen) writePref('docsOpen', true); return { rightTab: tab, docsOpen: true }; });
+}
+
+let docTimer: ReturnType<typeof setTimeout> | undefined;
+let kbTimer: ReturnType<typeof setTimeout> | undefined;
+function onArtifactUpdated(projectId: string, artifactId: string) {
+  if (projectId !== state.paneProjectId) return;
+  clearTimeout(docTimer);
+  docTimer = setTimeout(() => {
+    void loadDocs().catch(() => {});
+    if (state.selectedDocId && (!artifactId || artifactId === state.selectedDocId)) void selectDoc(state.selectedDocId).catch(() => {});
+  }, 150);
+}
+function onKbUpdated(projectId: string) {
+  if (projectId !== state.paneProjectId) return;
+  clearTimeout(kbTimer);
+  kbTimer = setTimeout(() => void loadKb().catch(() => {}), 150);
+}
+
+/** Navigate to a message, switching discussion (and group) if needed. */
+export async function openMessage(discussionId: string | null | undefined, messageId: string) {
+  const scroll = () => {
+    const el = document.getElementById(`m-${messageId}`);
+    if (!el) return false;
+    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    el.classList.add('flash');
+    setTimeout(() => el.classList.remove('flash'), 1400);
+    return true;
+  };
+  if (!discussionId || discussionId === state.selectedDiscussionId) {
+    if (!scroll()) toast(discussionId ? 'That message is not loaded.' : 'The message is in another discussion.', 'info');
+    return;
+  }
+  await attempt(async () => {
+    const view = await api.discussion(discussionId);
+    const groupId = view.discussion.groupId;
+    if (groupId !== state.selectedGroupId) {
+      const owner = Object.entries(state.groupsByProject).find(([, gs]) => gs.some(g => g.id === groupId))?.[0];
+      if (owner) setState(s => ({ expanded: { ...s.expanded, [owner]: true } }));
+      await selectGroup(groupId, discussionId);
+    } else {
+      await selectDiscussion(discussionId);
+    }
+    for (let i = 0; i < 20 && !scroll(); i++) await new Promise(r => setTimeout(r, 80));
+  });
+}
+
+export function toggleDocs() { setState(s => { writePref('docsOpen', !s.docsOpen); return { docsOpen: !s.docsOpen }; }); }
+
+// ---------------------------------------------------------------- events
+
+function applyEvent(e: AppEvent) {
+  if (e.type === 'artifact.updated') { onArtifactUpdated(e.projectId, e.artifactId); return; }
+  if (e.type === 'kb.updated') { onKbUpdated(e.projectId); return; }
+  const view = state.discussionView;
+  if (e.type === 'discussion.updated') {
+    setState(s => ({
+      discussionView: s.discussionView && s.discussionView.discussion.id === e.discussionId
+        ? { ...s.discussionView, discussion: e.discussion } : s.discussionView,
+      groupView: s.groupView && s.groupView.group.id === e.discussion.groupId
+        ? { ...s.groupView, discussions: upsertDiscussion(s.groupView.discussions, e.discussion) } : s.groupView,
+    }));
+    return;
+  }
+  if (!view || view.discussion.id !== e.discussionId) return;
+  switch (e.type) {
+    case 'message.created':
+    case 'message.updated': {
+      const m = e.message;
+      setState(s => {
+        const live = { ...s.live };
+        if (m.runId) delete live[m.runId];
+        return {
+          discussionView: { ...s.discussionView!, messages: mergeMessages(s.discussionView!.messages, [m]) },
+          optimistic: m.clientId ? s.optimistic.filter(o => o.clientId !== m.clientId) : s.optimistic,
+          live,
+        };
+      });
+      scheduleRefetch();
+      break;
+    }
+    case 'run.updated': {
+      const r = e.run;
+      setState(s => {
+        const active = ['queued', 'awaiting_approval', 'running'].includes(r.status);
+        const runs = s.discussionView!.runs.filter(x => x.id !== r.id);
+        if (active) runs.push(r);
+        runs.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+        const live = { ...s.live };
+        if (r.status === 'running' && live[r.id] == null) live[r.id] = '';
+        if (!active) delete live[r.id];
+        return { discussionView: { ...s.discussionView!, runs }, live };
+      });
+      scheduleRefetch();
+      break;
+    }
+    case 'run.delta':
+      setState(s => ({ live: { ...s.live, [e.runId]: (s.live[e.runId] ?? '') + e.delta } }));
+      break;
+  }
+}
+
+function upsertDiscussion(list: Discussion[], d: Discussion) {
+  const i = list.findIndex(x => x.id === d.id);
+  if (i < 0) return [d, ...list];
+  const copy = list.slice();
+  copy[i] = d;
+  return copy;
+}
+
+// Batch high-frequency deltas into one render per animation frame.
+let pendingDeltas: AppEvent[] = [];
+let frame = 0;
+function enqueue(e: AppEvent) {
+  if (e.type !== 'run.delta') { flush(); applyEvent(e); return; }
+  pendingDeltas.push(e);
+  if (!frame) frame = requestAnimationFrame(flush);
+}
+function flush() {
+  if (frame) cancelAnimationFrame(frame);
+  frame = 0;
+  const batch = pendingDeltas;
+  pendingDeltas = [];
+  if (!batch.length) return;
+  const add: Record<string, string> = {};
+  for (const e of batch) if (e.type === 'run.delta' && e.discussionId === state.selectedDiscussionId) add[e.runId] = (add[e.runId] ?? '') + e.delta;
+  setState(s => {
+    const live = { ...s.live };
+    for (const [k, v] of Object.entries(add)) live[k] = (live[k] ?? '') + v;
+    return { live };
+  });
+}
+
+let source: EventSource | null = null;
+export function connectEvents() {
+  source?.close();
+  // EventSource resends Last-Event-ID automatically on reconnect; the server replays missed events.
+  source = new EventSource(`/api/events?token=${encodeURIComponent(token)}`);
+  setState({ connection: 'connecting' });
+  source.addEventListener('hello', () => {
+    const wasDown = state.connection === 'down';
+    setState({ connection: 'open' });
+    if (wasDown) { scheduleRefetch(0); void loadDocs().catch(() => {}); void loadKb().catch(() => {}); }
+  });
+  source.addEventListener('resync', () => { void resyncAll(); });
+  for (const t of ['message.created', 'message.updated', 'run.updated', 'run.delta', 'discussion.updated', 'artifact.updated', 'kb.updated']) {
+    source.addEventListener(t, ev => {
+      try { enqueue(JSON.parse((ev as MessageEvent).data) as AppEvent); } catch { /* ignore malformed */ }
+    });
+  }
+  source.onerror = () => { setState({ connection: 'down' }); };
+}
+
+async function resyncAll() {
+  await attempt(async () => {
+    if (state.selectedGroupId) await refreshGroup();
+    if (state.selectedDiscussionId) await selectDiscussion(state.selectedDiscussionId);
+    await Promise.all([loadDocs(), loadKb()]);
+  });
+}
+
+// ---------------------------------------------------------------- actions
+
+export async function sendMessage(text: string, opts: { targets?: string[]; replyToId?: string | null }) {
+  const id = state.selectedDiscussionId;
+  if (!id) return;
+  const clientId = crypto.randomUUID();
+  const o: Optimistic = { clientId, discussionId: id, text, targets: opts.targets ?? [], replyToId: opts.replyToId ?? null };
+  setState(s => ({ optimistic: [...s.optimistic, o] }));
+  try {
+    const res = await api.send(id, { text, clientId, replyToId: opts.replyToId ?? undefined, targets: opts.targets });
+    setState(s => ({
+      optimistic: s.optimistic.filter(x => x.clientId !== clientId),
+      discussionView: s.discussionView && s.discussionView.discussion.id === id
+        ? { ...s.discussionView, messages: mergeMessages(s.discussionView.messages, [res.message]) } : s.discussionView,
+    }));
+    scheduleRefetch(50);
+  } catch (e) {
+    setState(s => ({ optimistic: s.optimistic.map(x => x.clientId === clientId ? { ...x, error: (e as Error).message } : x) }));
+  }
+}
+
+export async function retryOptimistic(clientId: string) {
+  const o = state.optimistic.find(x => x.clientId === clientId);
+  if (!o) return;
+  setState(s => ({ optimistic: s.optimistic.filter(x => x.clientId !== clientId) }));
+  await sendMessage(o.text, { targets: o.targets.length ? o.targets : undefined, replyToId: o.replyToId });
+}
+
+export function dismissOptimistic(clientId: string) {
+  setState(s => ({ optimistic: s.optimistic.filter(x => x.clientId !== clientId) }));
+}
+
+export async function newDiscussion(topic = '') {
+  const g = state.selectedGroupId;
+  if (!g) return;
+  const d = await attempt(() => api.createDiscussion(g, { topic }));
+  if (!d) return;
+  await refreshGroup();
+  await selectDiscussion(d.id);
+}
+
+export function participantsById(): Map<string, NonNullable<State['groupView']>['participants'][number]> {
+  return new Map((state.groupView?.participants ?? []).map(p => [p.id, p]));
+}
+
+export type { Run };

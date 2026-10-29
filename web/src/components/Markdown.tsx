@@ -1,0 +1,73 @@
+// Safe Markdown: no raw HTML (react-markdown default), http(s)/mailto links only, images shown as links.
+import { memo, useState, type ReactNode } from 'react';
+import ReactMarkdown, { type Components } from 'react-markdown';
+import remarkGfm from 'remark-gfm';
+import hljs from 'highlight.js/lib/core';
+import typescript from 'highlight.js/lib/languages/typescript';
+import javascript from 'highlight.js/lib/languages/javascript';
+import json from 'highlight.js/lib/languages/json';
+import bash from 'highlight.js/lib/languages/bash';
+import python from 'highlight.js/lib/languages/python';
+import sql from 'highlight.js/lib/languages/sql';
+import yaml from 'highlight.js/lib/languages/yaml';
+import xml from 'highlight.js/lib/languages/xml';
+import css from 'highlight.js/lib/languages/css';
+import go from 'highlight.js/lib/languages/go';
+import rust from 'highlight.js/lib/languages/rust';
+import java from 'highlight.js/lib/languages/java';
+import diff from 'highlight.js/lib/languages/diff';
+import markdown from 'highlight.js/lib/languages/markdown';
+
+for (const [name, lang] of Object.entries({ typescript, javascript, json, bash, python, sql, yaml, xml, css, go, rust, java, diff, markdown })) {
+  hljs.registerLanguage(name, lang);
+}
+const ALIASES: Record<string, string> = { ts: 'typescript', tsx: 'typescript', js: 'javascript', jsx: 'javascript', sh: 'bash', shell: 'bash',
+  zsh: 'bash', py: 'python', yml: 'yaml', html: 'xml', md: 'markdown', rs: 'rust' };
+
+const SAFE_URL = /^(https?:|mailto:)/i;
+
+function CodeBlock({ lang, code }: { lang: string; code: string }) {
+  const [copied, setCopied] = useState(false);
+  const name = ALIASES[lang] ?? lang;
+  let html: string | null = null;
+  try {
+    // highlight.js escapes the source; output contains only its own <span> markup.
+    if (name && hljs.getLanguage(name)) html = hljs.highlight(code, { language: name, ignoreIllegals: true }).value;
+  } catch { html = null; }
+  return (
+    <div className="codeblock">
+      <div className="codeblock-bar">
+        <span>{lang || 'text'}</span>
+        <button type="button" className="link-btn" onClick={() => {
+          void navigator.clipboard.writeText(code).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1200); });
+        }}>{copied ? 'Copied' : 'Copy'}</button>
+      </div>
+      <pre>{html != null ? <code className="hljs" dangerouslySetInnerHTML={{ __html: html }} /> : <code>{code}</code>}</pre>
+    </div>
+  );
+}
+
+const components: Components = {
+  a: ({ href, children }) => href && SAFE_URL.test(href)
+    ? <a href={href} target="_blank" rel="noopener noreferrer">{children}</a>
+    : <span className="dead-link">{children}</span>,
+  img: ({ src, alt }) => typeof src === 'string' && SAFE_URL.test(src)
+    ? <a href={src} target="_blank" rel="noopener noreferrer">[image: {alt || src}]</a>
+    : <span>[image: {alt}]</span>,
+  pre: ({ children }) => <>{children}</>,
+  code: ({ className, children }) => {
+    const text = String(children ?? '');
+    const m = /language-([\w+-]+)/.exec(className ?? '');
+    if (m || text.includes('\n')) return <CodeBlock lang={m?.[1] ?? ''} code={text.replace(/\n$/, '')} />;
+    return <code className="inline-code">{children}</code>;
+  },
+  table: ({ children }) => <div className="table-wrap"><table>{children}</table></div>,
+};
+
+export const Markdown = memo(function Markdown({ text }: { text: string }): ReactNode {
+  return (
+    <div className="md">
+      <ReactMarkdown remarkPlugins={[remarkGfm]} components={components} skipHtml>{text}</ReactMarkdown>
+    </div>
+  );
+});

@@ -61,6 +61,13 @@ export interface Budget {
 
 type Row = Record<string, any>;
 
+/** Merge a patch, ignoring keys whose value is `undefined` (null is kept as an explicit clear). */
+function merge<T extends object>(cur: T, patch: Partial<T>): T {
+  const out = { ...cur };
+  for (const [k, v] of Object.entries(patch)) if (v !== undefined) (out as Record<string, unknown>)[k] = v;
+  return out;
+}
+
 const mapProject = (r: Row): Project => ({
   id: r.id, name: r.name, description: r.description, instructions: r.instructions, createdAt: r.created_at, archivedAt: r.archived_at,
 });
@@ -116,7 +123,7 @@ export class Store {
   projects() { return this.db.prepare('SELECT * FROM projects WHERE archived_at IS NULL ORDER BY created_at').all().map(mapProject); }
   updateProject(id: string, patch: Partial<Pick<Project, 'name' | 'description' | 'instructions'>>) {
     const cur = this.project(id); if (!cur) throw new Error('project not found');
-    const n = { ...cur, ...patch };
+    const n = merge(cur, patch);
     this.db.prepare('UPDATE projects SET name=?, description=?, instructions=? WHERE id=?').run(n.name, n.description, n.instructions, id);
     return this.project(id)!;
   }
@@ -137,7 +144,7 @@ export class Store {
   }
   updateGroup(id: string, patch: Partial<Omit<Group, 'id' | 'projectId' | 'createdAt' | 'lastActivityAt'>>) {
     const cur = this.group(id); if (!cur) throw new Error('group not found');
-    const n = { ...cur, ...patch };
+    const n = merge(cur, patch);
     this.db.prepare(`UPDATE groups SET name=?, instructions=?, default_route=?, default_mode=?, auto_limit=?, settle_ceiling=?,
       approve_each=?, synthesizer_id=? WHERE id=?`)
       .run(n.name, n.instructions, n.defaultRoute, n.defaultMode, n.autoLimit, n.settleCeiling, n.approveEach ? 1 : 0, n.synthesizerId, id);
@@ -168,7 +175,7 @@ export class Store {
   }
   updateParticipant(id: string, patch: Partial<Pick<Participant, 'name' | 'model' | 'effort' | 'roleTitle' | 'rolePrompt' | 'color' | 'active' | 'provider'>>) {
     const cur = this.participant(id); if (!cur) throw new Error('participant not found');
-    const n = { ...cur, ...patch };
+    const n = merge(cur, patch);
     this.db.prepare(`UPDATE participants SET name=?, provider=?, model=?, effort=?, role_title=?, role_prompt=?, color=?, active=? WHERE id=?`)
       .run(n.name, n.provider, n.model, n.effort, n.roleTitle, n.rolePrompt, n.color, n.active ? 1 : 0, id);
     return this.participant(id)!;
@@ -190,7 +197,7 @@ export class Store {
   updateDiscussion(id: string, patch: Partial<Pick<Discussion, 'topic' | 'status' | 'mode' | 'autoLimit' | 'settleCeiling' | 'approveEach' |
     'lastAddressedId' | 'overrides' | 'synthesisMessageId' | 'endedAt'>>) {
     const cur = this.discussion(id); if (!cur) throw new Error('discussion not found');
-    const n = { ...cur, ...patch };
+    const n = merge(cur, patch);
     this.db.prepare(`UPDATE discussions SET topic=?, status=?, mode=?, auto_limit=?, settle_ceiling=?, approve_each=?,
       last_addressed_id=?, overrides=?, synthesis_message_id=?, ended_at=? WHERE id=?`)
       .run(n.topic, n.status, n.mode, n.autoLimit, n.settleCeiling, n.approveEach ? 1 : 0, n.lastAddressedId,
@@ -259,7 +266,7 @@ export class Store {
   updateRun(id: string, patch: Partial<Pick<Run, 'status' | 'modelReported' | 'providerSessionId' | 'messageId' | 'partialText' |
     'usage' | 'limits' | 'errorCode' | 'errorMessage' | 'startedAt' | 'endedAt'>>) {
     const cur = this.run(id); if (!cur) throw new Error('run not found');
-    const n = { ...cur, ...patch };
+    const n = merge(cur, patch);
     this.db.prepare(`UPDATE runs SET status=?, model_reported=?, provider_session_id=?, message_id=?, partial_text=?, usage=?, limits=?,
       error_code=?, error_message=?, started_at=?, ended_at=? WHERE id=?`)
       .run(n.status, n.modelReported, n.providerSessionId, n.messageId, n.partialText, n.usage ? JSON.stringify(n.usage) : null,

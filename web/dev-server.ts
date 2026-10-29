@@ -1,0 +1,130 @@
+// Offline UI playground: the real server with scripted fake providers posing as ChatGPT and Claude.
+// No network calls, no subscription usage. Data lives in a throwaway temp directory.
+//   npm run build:web && npm run dev:fake   →  open the printed URL
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { createApp } from '../server/app.ts';
+import { FakeProvider, type FakeReply } from '../server/providers/fake.ts';
+import { findSection } from '../server/core/artifacts.ts';
+import type { TurnRequest } from '../server/providers/types.ts';
+
+const dataDir = process.env.FO_DATA_DIR ?? fs.mkdtempSync(path.join(os.tmpdir(), 'fo-dev-'));
+const port = Number(process.env.FO_PORT ?? 4318);
+let app: Awaited<ReturnType<typeof createApp>>;
+
+const SPEC = `# Assessment engine — specification
+
+## Goals
+- Deliver adaptive quizzes with immediate feedback.
+- Keep a complete, auditable history of every attempt.
+
+## Data model
+| Entity | Purpose |
+|---|---|
+| Question | Stable identity of a question |
+| QuestionVersion | Immutable content of a question at a point in time |
+| Attempt | A learner's answer to a specific QuestionVersion |
+
+## Scoring
+Scores are computed when an attempt is submitted and stored with the attempt.
+
+## Open questions
+- How are partially correct answers scored?
+`;
+
+const lastText = (req: TurnRequest) => req.input.at(-1)?.text ?? '';
+const isWrap = (req: TurnRequest) => /wrap-up/.test(lastText(req));
+const settleMode = (req: TurnRequest) => /until settled/.test(lastText(req));
+const docs = () => app.artifacts.list(app.store.projects()[0]?.id ?? '');
+
+const SYNTH = `## Conclusions
+- Questions are versioned; attempts reference an immutable \`QuestionVersion\`.
+- Scores are stored with each attempt for auditability.
+
+## Disagreements
+- **GPT** prefers computing scores at submission; **Claude** wants re-scoring support when rubrics change.
+
+## Open questions
+- How should partial credit work for multi-select questions?
+
+## Proposed decisions
+- Use immutable question versions referenced by attempts.
+- Store the rubric version alongside each score.
+
+## Proposed changes to documents
+- Add a "Rubric versioning" section to the assessment spec.
+
+## Next steps
+- Draft the rubric versioning section and review it next session.`;
+
+const gpt = (req: TurnRequest, n: number): FakeReply => {
+  if (isWrap(req)) return { text: SYNTH, chunkDelayMs: 8 };
+  if (!docs().length) {
+    return {
+      toolCalls: [{ name: 'create_document', arguments: { title: 'Assessment engine spec', markdown: SPEC } }],
+      text: `I've drafted the **assessment engine specification** in the Documents pane.\n\nKey choices:\n1. Questions are *versioned* — attempts point at an immutable version.\n2. Scores are stored with the attempt.\n\n\`\`\`ts\ninterface Attempt {\n  id: string;\n  questionVersionId: string;\n  answer: unknown;\n  score: number | null;\n}\n\`\`\`\n\n@Claude could you review the data model for implementation risks?`,
+      chunkDelayMs: 18,
+    };
+  }
+  const answers = [
+    `Good question. Each \`QuestionVersion\` is immutable, so historical attempts always render exactly what the learner saw. Edits create a new version.${settleMode(req) ? '' : ''}`,
+    `Agreed on storing the rubric version. I'd keep scoring synchronous at submission for v1 and add re-scoring as a batch job later.${settleMode(req) ? ' [settled]' : ''}`,
+    `Here's the trade-off table:\n\n| Option | Pros | Cons |\n|---|---|---|\n| Score at submit | Simple, fast feedback | Re-scoring needs a job |\n| Score lazily | Always current rubric | Historical scores drift |\n\nI recommend scoring at submit.`,
+  ];
+  return { text: answers[n % answers.length], chunkDelayMs: 18 };
+};
+
+const claude = (req: TurnRequest, n: number): FakeReply => {
+  if (isWrap(req)) return { text: SYNTH.replace('GPT** prefers', 'GPT** still prefers'), chunkDelayMs: 8 };
+  const doc = docs()[0];
+  if (doc && n === 0) {
+    const head = app.artifacts.head(doc.id);
+    const sec = findSection(head.content, 'Scoring');
+    return {
+      toolCalls: [
+        ...(sec ? [{ name: 'propose_document_edit', arguments: {
+          document_id: doc.id, section: sec.path, base_hash: sec.hash,
+          new_markdown: '## Scoring\nScores are computed when an attempt is submitted and stored with the attempt, **together with the rubric version used**.\nA batch job can re-score attempts when a rubric changes; original scores are kept.\n',
+          rationale: 'Without the rubric version, historical scores cannot be explained or re-computed.',
+        } }] : []),
+        { name: 'propose_knowledge', arguments: { kind: 'decision', title: 'Attempts reference immutable question versions',
+          body: 'Editing a question creates a new version; attempts keep pointing at the version the learner saw.' } },
+      ],
+      text: `The versioning approach is sound. Two implementation risks:\n\n1. **Rubric drift** — scores stored without the rubric version can't be explained later. I proposed an edit to the *Scoring* section.\n2. **Hot rows** — a single \`Question\` row updated on every edit will contend under load; keep versions append-only.\n\n> Note: this is a review, not an approval.\n\n@GPT how will versioned questions interact with historical assessment attempts when a question is deleted?`,
+      chunkDelayMs: 18,
+    };
+  }
+  const replies = [
+    `That works if deletion is a soft delete. I'd also index \`attempt(question_version_id)\`.${settleMode(req) ? ' [settled]' : ''}`,
+    `@GPT one more: do we need re-scoring in v1, or can it wait?`,
+    `No further objections from me.${settleMode(req) ? ' [settled]' : ''}`,
+  ];
+  return { text: replies[(n - 1 + replies.length) % replies.length], chunkDelayMs: 18 };
+};
+
+const counters = new Map<string, number>();
+const scripted = (fn: (req: TurnRequest, n: number) => FakeReply) => (req: TurnRequest) => {
+  const pid = req.sessionKey.split(':')[1];
+  const n = counters.get(pid) ?? 0;
+  counters.set(pid, n + 1);
+  return fn(req, n);
+};
+
+app = await createApp({
+  config: { dataDir, port },
+  providers: [new FakeProvider(scripted(gpt), 'chatgpt'), new FakeProvider(scripted(claude), 'claude-cli')],
+});
+
+if (!app.store.projects().length) {
+  const project = app.store.createProject({ name: 'Learning Platform', description: 'An adaptive learning product for professional certification.' });
+  const group = app.store.createGroup({ projectId: project.id, name: 'Architecture', defaultMode: 'manual' });
+  app.store.addParticipant({ groupId: group.id, name: 'GPT', provider: 'chatgpt', model: 'fake-large', effort: 'high', roleTitle: 'Product Manager', color: '#2f6f5e' });
+  app.store.addParticipant({ groupId: group.id, name: 'Claude', provider: 'claude-cli', model: 'fake-large', effort: 'high', roleTitle: 'Technical Lead', color: '#b4532a' });
+  app.store.createDiscussion({ groupId: group.id, topic: 'Assessment engine' });
+}
+
+console.log(`Founders Office (fake providers) → ${app.url}\nData: ${dataDir}`);
+const stop = async () => { await app.close(); process.exit(0); };
+process.on('SIGINT', stop);
+process.on('SIGTERM', stop);
