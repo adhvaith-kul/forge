@@ -17,6 +17,8 @@ export interface Discussion {
   settleCeiling: number; approveEach: boolean; epoch: number; lastAddressedId: string | null;
   overrides: Record<string, { model?: string; effort?: Effort | null }>; synthesisMessageId: string | null;
   createdAt: string; endedAt: string | null;
+  /** Why the latest wrap-up failed, was stopped or interrupted; null once a new wrap-up starts (server-recorded). */
+  wrapError: string | null;
 }
 export interface MessageMeta {
   settled?: boolean; needsOwner?: boolean; passed?: boolean; pendingTargets?: string[];
@@ -60,7 +62,8 @@ export type AppEvent =
   | { type: 'run.delta'; discussionId: string; runId: string; delta: string }
   | { type: 'discussion.updated'; discussionId: string; discussion: Discussion }
   | { type: 'artifact.updated'; discussionId?: string; projectId: string; artifactId: string }
-  | { type: 'kb.updated'; projectId: string };
+  | { type: 'kb.updated'; projectId: string }
+  | { type: 'sources.updated'; projectId: string };
 
 // ---------- documents (artifacts) ----------
 export interface DocumentSummary {

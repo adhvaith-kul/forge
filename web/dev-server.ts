@@ -85,6 +85,10 @@ const devSwitch = (req: TurnRequest): FakeReply | undefined => {
 const gpt = (req: TurnRequest, n: number): FakeReply => {
   const dev = devSwitch(req);
   if (dev) return dev;
+  // Dev-only: '[simulate wrap failure]' anywhere in the discussion makes GPT's wrap-up fail (Finish error state).
+  if (isWrap(req) && lastText(req).includes('[simulate wrap failure]') || isWrap(req) && req.input.some(i => i.text.includes('[simulate wrap failure]'))) {
+    return { error: { code: 'usage_limit', message: "The wrap-up couldn't be written: ChatGPT usage limit reached (simulated) · resets 3:45 PM." } };
+  }
   if (isWrap(req)) return { toolCalls: wrapKnowledge, text: SYNTH, chunkDelayMs: 8 };
   if (!discDoc(req)) {
     return {
@@ -104,6 +108,21 @@ const gpt = (req: TurnRequest, n: number): FakeReply => {
 const claude = (req: TurnRequest, n: number): FakeReply => {
   if (isWrap(req)) return { toolCalls: wrapKnowledge, text: SYNTH.replace('GPT** prefers', 'GPT** still prefers'), chunkDelayMs: 8 };
   const doc = discDoc(req);
+  // Dev-only: '[simulate revision]' rewrites the document with one removal, one addition and one change (D4 demo).
+  if (doc && lastText(req).includes('[simulate revision]')) {
+    const head = app.artifacts.head(doc.id);
+    const whole = findSection(head.content, '')!;
+    const next = head.content
+      .replace(/## Goals\n[\s\S]*?\n\n(?=## Data model)/, '')
+      .replace('## Scoring\n', '## Rubric versioning\nEach rubric edit creates a new `RubricVersion`; every score references the version it was computed with.\n\n## Scoring\n')
+      .replace(/(## Scoring\n)[^\n]*\n/, '$1Scores are computed at submission and stored with the attempt **and the rubric version**; a batch job can re-score later.\n');
+    return {
+      toolCalls: [{ name: 'edit_document', arguments: { document_id: doc.id, section: '', base_hash: whole.hash, new_markdown: next,
+        summary: 'Moved goals to the PRD, added rubric versioning, tightened scoring.' } }],
+      text: 'Revised the spec: goals moved to the PRD, a new *Rubric versioning* section, and scoring now records the rubric version.',
+      chunkDelayMs: 10,
+    };
+  }
   if (doc && n === 0) {
     const head = app.artifacts.head(doc.id);
     const sec = findSection(head.content, 'Scoring');

@@ -284,6 +284,13 @@ function onArtifactUpdated(projectId: string, artifactId: string) {
   }, 150);
   scheduleReview();
 }
+let sourcesTimer: ReturnType<typeof setTimeout> | undefined;
+function onSourcesUpdated(projectId: string) {
+  if (projectId !== state.paneProjectId) return;
+  clearTimeout(sourcesTimer);
+  sourcesTimer = setTimeout(() => { void loadSources().catch(() => {}); void loadRepos().catch(() => {}); }, 150);
+}
+
 function onKbUpdated(projectId: string) {
   if (projectId !== state.paneProjectId) return;
   clearTimeout(kbTimer);
@@ -335,18 +342,18 @@ export async function loadSources() {
   if (state.paneProjectId !== pid) return;
   setState({ sources });
   clearTimeout(sourcePoll);
+  // Kept as a fallback: sources left 'pending' by an app restart are re-processed at server startup, which emits no
+  // sources.updated event. Uploads, renames and deletes all emit one, so this only runs while something is pending.
   if (sources.some(s => s.status === 'pending')) sourcePoll = setTimeout(() => void loadSources().catch(() => {}), 1500);
 }
 
-let repoPoll: ReturnType<typeof setTimeout> | undefined;
 export async function loadRepos() {
   const pid = state.paneProjectId;
   if (!pid) return;
   const { repos, github } = await api.repos(pid);
   if (state.paneProjectId !== pid) return;
   setState({ repos, ghAvailable: github.ghAvailable });
-  clearTimeout(repoPoll);
-  if (repos.some(r => r.status === 'cloning' || r.status === 'syncing')) repoPoll = setTimeout(() => void loadRepos().catch(() => {}), 1500);
+  // No polling: the server emits sources.updated when a clone or sync starts and again when it finishes.
   // Keep the discussion's repo chip current (e.g. new SHA after a sync).
   const view = state.discussionView;
   if (view?.repoId) {
@@ -364,6 +371,13 @@ export async function setDiscussionRepo(repoId: string | null) {
     ? { discussionView: { ...s.discussionView, repoId: res.repoId ?? null, repo: res.repo ?? null } } : {});
 }
 
+/** The server clears wrapError and enters 'wrapping' synchronously when it accepts a wrap-up; mirror that at once. */
+export function markWrapAccepted(discussionId: string) {
+  setState(s => s.discussionView && s.discussionView.discussion.id === discussionId
+    ? { discussionView: { ...s.discussionView, discussion: { ...s.discussionView.discussion, wrapError: null,
+        status: s.discussionView.discussion.status === 'ended' ? 'ended' : 'wrapping' } } } : {});
+}
+
 export function toggleDocs() {
   const open = !state.docsOpen;
   if (state.selectedDiscussionId) writePane(state.selectedDiscussionId, { open });
@@ -375,6 +389,7 @@ export function toggleDocs() {
 function applyEvent(e: AppEvent) {
   if (e.type === 'artifact.updated') { onArtifactUpdated(e.projectId, e.artifactId); return; }
   if (e.type === 'kb.updated') { onKbUpdated(e.projectId); return; }
+  if (e.type === 'sources.updated') { onSourcesUpdated(e.projectId); return; }
   const view = state.discussionView;
   if (e.type === 'discussion.updated') {
     setState(s => ({
@@ -468,7 +483,7 @@ export function connectEvents() {
   source.addEventListener('resync', () => { void resyncAll(); });
   // Provider sign-in/limit changes: refresh the status shown in the banner and the Providers dialog.
   source.addEventListener('provider.status', () => { void refreshProviders(); });
-  for (const t of ['message.created', 'message.updated', 'run.updated', 'run.delta', 'discussion.updated', 'artifact.updated', 'kb.updated']) {
+  for (const t of ['message.created', 'message.updated', 'run.updated', 'run.delta', 'discussion.updated', 'artifact.updated', 'kb.updated', 'sources.updated']) {
     source.addEventListener(t, ev => {
       try { enqueue(JSON.parse((ev as MessageEvent).data) as AppEvent); } catch { /* ignore malformed */ }
     });

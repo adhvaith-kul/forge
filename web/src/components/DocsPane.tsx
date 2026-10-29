@@ -1,12 +1,14 @@
 // Right pane: durable documents (versioned, with proposals and diffs) and the project knowledge base.
 import { useEffect, useMemo, useState } from 'react';
-import { api, download } from '../api.ts';
+import { ApiError, api, download } from '../api.ts';
 import { attempt, clearDocFocus, loadDocs, openMessage, selectDoc, setRightTab, toast, toggleDocs, useStore } from '../store.ts';
 import type { DocDetail, DocVersion, Participant, Proposal } from '../types.ts';
 import { timeLabel } from '../lib.ts';
 import { Icon, Popover } from './ui.tsx';
 import { Markdown } from './Markdown.tsx';
 import { DiffView } from './DiffView.tsx';
+import { ChangesView } from './Changes.tsx';
+import { hunkLabel, undoHunk, type Hunk } from '../docDiff.ts';
 import { KnowledgeTab } from './Knowledge.tsx';
 import { SourcesTab } from './Sources.tsx';
 import { ReviewTab } from './Review.tsx';
@@ -121,6 +123,25 @@ function DocumentView({ detail }: { detail: DocDetail }) {
   const pill = !approved ? { cls: 'warn', text: 'Draft' } : headApproved ? { cls: 'ok', text: 'Approved' } : { cls: 'mixed', text: 'Approved · newer draft' };
 
   const approve = () => void attempt(async () => { await api.approveVersion(doc.id, head.id); toast('Approved', 'info'); });
+  // D4: show changes since the last approved version (default on whenever the draft is newer than the approval).
+  const canCompare = !!approved && !headApproved && approved.content != null && head.content != null;
+  const [showChanges, setShowChanges] = useState(true);
+  const [undoing, setUndoing] = useState<string | null>(null);
+  const undo = async (h: Hunk) => {
+    if (!approved?.content || head.content == null) return;
+    setUndoing(h.id);
+    try {
+      const content = undoHunk(head.content, approved.content, h.id);
+      await api.editDocument(doc.id, content, head.id, `Undid change: ${hunkLabel(h)}`);
+      toast('Change undone — saved as a new draft version', 'info');
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 409) toast('The document changed — reloading the latest version.');
+      else toast((e as Error).message);
+    } finally {
+      setUndoing(null);
+      void selectDoc(doc.id).catch(() => {});
+    }
+  };
   const exportAs = (which: 'head' | 'approved') => void attempt(() => download(api.exportUrl(doc.id, which), `${doc.title}.md`));
 
   return (
@@ -171,9 +192,22 @@ function DocumentView({ detail }: { detail: DocDetail }) {
         </section>
       )}
 
+      {mode === 'read' && viewing === 'head' && (canCompare ? (
+        <div className="changes-toggle">
+          <label className="check small">
+            <input type="checkbox" checked={showChanges} onChange={() => setShowChanges(v => !v)} />
+            <span>Changes since approved v{approved!.number}</span>
+          </label>
+        </div>
+      ) : !approved && head.content?.trim() ? (
+        <p className="muted small changes-note">Not approved yet — approve a version to track changes from it.</p>
+      ) : null)}
+
       {mode === 'read' && (
-        <div className={`doc-content${shown.status === 'approved' ? ' approved' : ' draft'}`}>
-          {shown.content?.trim() ? <Markdown text={shown.content} /> : <p className="muted">This document is empty. Choose Edit to start writing.</p>}
+        <div className={`doc-content${shown.status === 'approved' ? ' approved' : ' draft'}${canCompare && showChanges && viewing === 'head' ? ' comparing' : ''}`}>
+          {canCompare && showChanges && viewing === 'head'
+            ? <ChangesView approved={approved!.content!} head={head.content!} onUndo={h => void undo(h)} busyHunk={undoing} />
+            : shown.content?.trim() ? <Markdown text={shown.content} /> : <p className="muted">This document is empty. Choose Edit to start writing.</p>}
         </div>
       )}
       {mode === 'edit' && <DocEditor detail={detail} onDone={() => setMode('read')} />}
