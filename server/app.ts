@@ -44,6 +44,7 @@ import { Worktrees } from './orchestrator/worktrees.ts';
 import { CtoMemory } from './orchestrator/cto/memory.ts';
 import { CtoService } from './orchestrator/cto/service.ts';
 import { registerCtoRoutes } from './http/api-cto.ts';
+import { WorkUsage } from './usage/work.ts';
 import { OrchSettingsStore } from './orchestrator/settings.ts';
 import { TicketController } from './orchestrator/controller.ts';
 import { MergeExecutor } from './orchestrator/merger.ts';
@@ -218,6 +219,11 @@ export async function createApp(opts: AppOptions = {}) {
   // Orchestrator (docs/ORCHESTRATOR.md §8 O1): app-owned agent processes, their event log and org-chart nodes, tickets.
   const agents = new AgentStore(db);
   agents.onNodes = (projectId, nodes) => bus.emit({ type: 'agent.updated', projectId, nodes });
+  // Work usage (provider-reported tokens of CTO, workers, reviewers): catch up on stored events, then record live ones.
+  const workUsage = new WorkUsage(db);
+  workUsage.catchUp();
+  workUsage.onRecorded = provider => bus.emit({ type: 'consumption.updated', provider });
+  agents.eventListeners.push(ev => workUsage.record(ev));
   agents.markInterruptedOnStartup();
   const streamLimits: StreamLimitState = {};
   const gateFor = (h: 'claude_code' | 'codex') =>
@@ -260,6 +266,7 @@ export async function createApp(opts: AppOptions = {}) {
     repoFor: projectId => { const id = ctoMemory.state(projectId).repoId; const r = id ? repos.get(id) : undefined; return r ? { clonePath: r.clonePath, syncedSha: r.syncedSha, branch: r.branch } : undefined; },
     notify: (projectId, kind, payload, key) => ctoService.notify(projectId, kind, payload, key),
     askOwner: (projectId, q) => { const question = ctoMemory.ask(projectId, q); bus.emit({ type: 'cto.updated', projectId, what: 'questions' }); return question.id; },
+    recordReviewUsage: u => workUsage.recordReview(u),
   });
   const ticketController = controller;
   // Merging (docs/ORCHESTRATOR.md §8 O4): in the app's clone only, one per project at a time, never pushed.
@@ -338,7 +345,7 @@ export async function createApp(opts: AppOptions = {}) {
 
   return {
     config, db, store, bus, engine, usage, roadmap, artifacts, kb, providers, http, sources, repos, gh, agents, supervisor, tickets, cto: ctoService, ctoMemory,
-    controller: ticketController, orchSettings, worktrees, merger: mergeExecutor, appSettings,
+    controller: ticketController, orchSettings, worktrees, merger: mergeExecutor, workUsage, appSettings,
     url: `http://127.0.0.1:${http.port}/`,
     async close() {
       usage.stop();

@@ -50,7 +50,7 @@ export function App() {
         <SettingsView />
       ) : appView === 'usage' ? (
         // App-wide usage dashboard (not project-scoped); the project view underneath keeps its state.
-        <UsageDashboard onProviders={openAccounts} />
+        <UsageDashboard />
       ) : appView === 'work' ? (
         // The active project's Work view (org chart, tickets, the CTO), full width in place of the discussion.
         <WorkView key={`work-${projectId ?? 'none'}`} />

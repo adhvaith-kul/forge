@@ -13,6 +13,8 @@ export type AppEvent =
   | { type: 'kb.updated'; discussionId?: undefined; projectId: string }
   | { type: 'sources.updated'; discussionId?: undefined; projectId: string }
   | { type: 'usage.updated'; discussionId?: undefined; provider: string }
+  /** New measured consumption was recorded (Work usage). Refreshes the dashboard only; limits are unchanged. */
+  | { type: 'consumption.updated'; discussionId?: undefined; provider: string }
   | { type: 'roadmap.updated'; discussionId?: undefined; projectId: string }
   | { type: 'agent.updated'; discussionId?: undefined; projectId: string; nodes: AgentNode[] }
   | { type: 'ticket.updated'; discussionId?: undefined; projectId: string; ticketId: string }

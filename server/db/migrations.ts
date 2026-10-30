@@ -636,7 +636,33 @@ ALTER TABLE ticket_merges ADD COLUMN revert_commit TEXT;
 ALTER TABLE ticket_merges ADD COLUMN reverted_at TEXT;
 CREATE INDEX ticket_merges_project ON ticket_merges(project_id, status);
 `,
-  /* 10 — App settings (single owner): appearance and the defaults copied into new groups and projects, with an
+  /* 10 — Work usage: provider-reported token counts for orchestrator agents (CTO, workers, reviewers), one row per report,
+     so Work can be counted per project, provider, model and day next to discussion runs. NULL = the provider did not
+     report that field. Written from agent_events (event_seq) or an OpenRouter review (review_id); never estimated. */ `
+CREATE TABLE work_usage (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  root_id TEXT,                             -- the agent root whose event carried the report
+  review_id TEXT,                           -- an OpenRouter review (no agent process)
+  event_seq INTEGER,                        -- agent_events.seq of the report
+  thread_id TEXT,                           -- Codex thread (its totals are cumulative; rows hold the increase)
+  provider TEXT NOT NULL,                   -- claude-cli | chatgpt | openrouter (same ids as runs.provider)
+  model TEXT NOT NULL,
+  role TEXT,                                -- cto | worker | reviewer
+  input INTEGER,                            -- input tokens incl. cached, as reported
+  cached INTEGER,                           -- of which cached
+  output INTEGER,
+  reasoning INTEGER,                        -- of which reasoning (where reported)
+  cost_usd REAL,                            -- provider-reported cost (OpenRouter only)
+  note TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX work_usage_time ON work_usage(created_at);
+CREATE INDEX work_usage_thread ON work_usage(root_id, thread_id);
+CREATE TABLE work_usage_cursor (id INTEGER PRIMARY KEY CHECK (id = 1), seq INTEGER NOT NULL);
+INSERT INTO work_usage_cursor (id, seq) VALUES (1, 0);
+`,
+  /* 11 — App settings (single owner): appearance and the defaults copied into new groups and projects, with an
      audit log of every change (before/after). */ `
 CREATE TABLE app_settings (
   key TEXT PRIMARY KEY,                     -- appearance | defaults.discussions | defaults.work

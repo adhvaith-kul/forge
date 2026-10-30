@@ -611,6 +611,9 @@ export function mapUsage(u: unknown): UsageMeasured | undefined {
   if (input !== undefined || cr !== undefined || cc !== undefined) out.inputTokens = (input ?? 0) + (cr ?? 0) + (cc ?? 0);
   if (num(x.output_tokens) !== undefined) out.outputTokens = num(x.output_tokens);
   if (cr !== undefined) out.cachedInputTokens = cr;
+  // Thinking tokens, when Claude Code reports them explicitly (part of output). Absent → not reported.
+  const thinking = num((x.output_tokens_details as Json | undefined)?.thinking_tokens);
+  if (thinking !== undefined) out.reasoningTokens = thinking;
   return Object.keys(out).length ? out : undefined;
 }
 
