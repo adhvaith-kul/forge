@@ -397,6 +397,13 @@ Each milestone ends with automated tests on fake CLIs (no subscription use), plu
 - **CTO events:** `merged`, `merge_refused`, `merge_rejected`, `merge_reverted`.
 - **Live check needed (O6):** a merge and a revert in a real project clone (large repository, LFS, submodules not recursed); the pull command from the owner's real checkout; checks on the merge result for a real toolchain inside the sandbox.
 
+**Work usage (per-project consumption).** The Usage dashboard counts Work next to discussion runs, from provider-reported fields only (`server/usage/work.ts`, table `work_usage`, one row per report):
+- **Claude Code** (CTO, Claude workers and reviewers): each `result` event's `modelUsage`, one row per model (input = `inputTokens` + `cacheReadInputTokens` + `cacheCreationInputTokens`, cached = `cacheReadInputTokens`, output = `outputTokens`). Without `modelUsage`, the turn's `usage` under the model from the root's latest `system/init`. Claude reports no reasoning count; it shows as "not reported".
+- **Codex** (Codex workers, GPT reviewers): `thread/tokenUsage/updated` `tokenUsage.total` is cumulative per thread, so each row is the increase over what is already recorded for that thread. A total smaller than what is recorded is stored as not reported, with a note.
+- **OpenRouter reviewers:** the adapter's `usage` event, including `usage.cost`.
+- A field a report lacks is NULL, never 0; sums mark how many requests did not report it. Shares are exact ratios within one provider (or model) and one token type; nothing is totalled across providers, models or token types, and nothing is converted to plan-limit percent.
+- **Live check needed (O6):** that a `result` event's `usage` and `modelUsage` are that turn's counts, not running totals for the process, when one Claude Code process handles several turns (the discussion adapter and the org chart read them the same way).
+
 ### O5: Org chart and transcripts (interface)
 - **Org chart tab:**
   - **Needs you strip:** at the top, for agents waiting on input, ready for review, or failed.

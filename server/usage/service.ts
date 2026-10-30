@@ -2,6 +2,7 @@
 import type { Db } from '../db/index.ts';
 import type { EventBus } from '../core/events.ts';
 import type { LimitsSnapshot } from './limits.ts';
+import { projectShares, sumsFromRow, type Source, type Sums, type SumsRow } from './shares.ts';
 
 export interface OpenRouterUsage {
   configured: boolean;
@@ -63,34 +64,55 @@ export class UsageService {
     return { limits: { ...this.snapshots }, consumption: this.consumption(opts.days ?? 7, now) };
   }
 
-  /** Measured consumption from recorded runs (exact token counts reported by providers). */
+  /**
+   * Measured consumption: discussion runs and Work (CTO, workers, reviewers), exact token counts as the providers reported
+   * them. A field a request did not report is NULL and stays out of the sum; `<field>Missing` counts those requests.
+   * Shares are exact ratios within one provider (or model) and one token type; nothing is totalled across providers.
+   */
   consumption(days: number, now = Date.now()) {
     const since = new Date(now - days * 86_400_000).toISOString();
-    const tok = `COALESCE(json_extract(r.usage,'$.inputTokens'),0)`;
-    const out = `COALESCE(json_extract(r.usage,'$.outputTokens'),0)`;
-    const cached = `COALESCE(json_extract(r.usage,'$.cachedInputTokens'),0)`;
-    const reasoning = `COALESCE(json_extract(r.usage,'$.reasoningTokens'),0)`;
-    const cost = `json_extract(r.usage,'$.costUsd')`;
-    const base = `FROM runs r JOIN discussions d ON d.id = r.discussion_id JOIN groups g ON g.id = d.group_id
-      JOIN projects p ON p.id = g.project_id WHERE r.created_at >= ? AND r.usage IS NOT NULL`;
-    const sums = `COUNT(*) AS runs, SUM(${tok}) AS input, SUM(${out}) AS output, SUM(${cached}) AS cached, SUM(${reasoning}) AS reasoning,
-      SUM(${cost}) AS costUsd`;
-    const q = (sql: string) => this.db.prepare(sql).all(since);
+    const u = `WITH u AS (
+      SELECT p.id AS projectId, p.name AS project, r.provider AS provider, COALESCE(r.model_reported, r.model_requested) AS model,
+        'discussion' AS source, json_extract(r.usage,'$.inputTokens') AS input, json_extract(r.usage,'$.cachedInputTokens') AS cached,
+        json_extract(r.usage,'$.outputTokens') AS output, json_extract(r.usage,'$.reasoningTokens') AS reasoning,
+        json_extract(r.usage,'$.costUsd') AS costUsd, r.created_at AS at
+      FROM runs r JOIN discussions d ON d.id = r.discussion_id JOIN groups g ON g.id = d.group_id JOIN projects p ON p.id = g.project_id
+      WHERE r.usage IS NOT NULL AND r.created_at >= ?
+      UNION ALL
+      SELECT w.project_id, p.name, w.provider, w.model, 'work', w.input, w.cached, w.output, w.reasoning, w.cost_usd, w.created_at
+      FROM work_usage w JOIN projects p ON p.id = w.project_id WHERE w.created_at >= ?
+    )`;
+    const sums = `COUNT(*) AS runs, SUM(input) AS input, SUM(cached) AS cached, SUM(output) AS output, SUM(reasoning) AS reasoning, SUM(costUsd) AS costUsd,
+      SUM(input IS NULL) AS inputMissing, SUM(cached IS NULL) AS cachedMissing, SUM(output IS NULL) AS outputMissing,
+      SUM(reasoning IS NULL) AS reasoningMissing, SUM(costUsd IS NULL) AS costUsdMissing`;
+    const q = (sql: string) => (this.db.prepare(`${u} ${sql}`).all(since, since) as SumsRow[]);
+    const withSums = (rows: SumsRow[], keys: string[]): (Record<string, any> & Sums)[] => rows.map(r => ({ ...Object.fromEntries(keys.map(k => [k, r[k]])), ...sumsFromRow(r) }));
+    const byProjectModel = q(`SELECT projectId, project, provider, model, source, ${sums} FROM u GROUP BY projectId, provider, model, source
+      ORDER BY project, provider, model, source`).map(r => ({
+      projectId: String(r.projectId), project: String(r.project), provider: String(r.provider), model: String(r.model), source: r.source as Source, sums: sumsFromRow(r),
+    }));
     return {
       since,
-      byProvider: q(`SELECT r.provider AS provider, ${sums} ${base} GROUP BY r.provider ORDER BY r.provider`),
-      byModel: q(`SELECT r.provider AS provider, COALESCE(r.model_reported, r.model_requested) AS model, ${sums} ${base}
-        GROUP BY r.provider, model ORDER BY input + output DESC`),
-      byProject: q(`SELECT p.id AS projectId, p.name AS project, r.provider AS provider, ${sums} ${base}
-        GROUP BY p.id, r.provider ORDER BY p.name, r.provider`),
-      byDay: q(`SELECT substr(r.created_at, 1, 10) AS day, r.provider AS provider, ${sums} ${base}
-        GROUP BY day, r.provider ORDER BY day`),
-      recent: this.db.prepare(`SELECT r.id, r.provider, COALESCE(r.model_reported, r.model_requested) AS model, r.effort, r.status,
-          r.kind, r.automatic, r.created_at AS createdAt, r.ended_at AS endedAt, p.name AS project, pa.name AS participant,
-          ${tok} AS input, ${out} AS output, ${cached} AS cached, ${reasoning} AS reasoning, ${cost} AS costUsd
-        FROM runs r JOIN discussions d ON d.id = r.discussion_id JOIN groups g ON g.id = d.group_id JOIN projects p ON p.id = g.project_id
-        LEFT JOIN participants pa ON pa.id = r.participant_id
-        WHERE r.usage IS NOT NULL ORDER BY r.created_at DESC LIMIT 25`).all(),
+      byProvider: withSums(q(`SELECT provider, ${sums} FROM u GROUP BY provider ORDER BY provider`), ['provider']),
+      byModel: withSums(q(`SELECT provider, model, ${sums} FROM u GROUP BY provider, model ORDER BY provider, model`), ['provider', 'model']),
+      byProject: withSums(q(`SELECT projectId, project, provider, ${sums} FROM u GROUP BY projectId, provider ORDER BY project, provider`), ['projectId', 'project', 'provider']),
+      byDay: withSums(q(`SELECT substr(at, 1, 10) AS day, provider, ${sums} FROM u GROUP BY day, provider ORDER BY day`), ['day', 'provider']),
+      byProjectModel: byProjectModel.map(r => ({ projectId: r.projectId, project: r.project, provider: r.provider, model: r.model, source: r.source, ...r.sums })),
+      projects: projectShares(byProjectModel),
+      recent: this.db.prepare(`SELECT * FROM (
+          SELECT r.id, r.provider, COALESCE(r.model_reported, r.model_requested) AS model, r.effort, r.status, r.kind, r.automatic,
+            r.created_at AS createdAt, r.ended_at AS endedAt, p.name AS project, pa.name AS participant, 'discussion' AS source,
+            json_extract(r.usage,'$.inputTokens') AS input, json_extract(r.usage,'$.outputTokens') AS output,
+            json_extract(r.usage,'$.cachedInputTokens') AS cached, json_extract(r.usage,'$.reasoningTokens') AS reasoning,
+            json_extract(r.usage,'$.costUsd') AS costUsd
+          FROM runs r JOIN discussions d ON d.id = r.discussion_id JOIN groups g ON g.id = d.group_id JOIN projects p ON p.id = g.project_id
+          LEFT JOIN participants pa ON pa.id = r.participant_id
+          WHERE r.usage IS NOT NULL
+          UNION ALL
+          SELECT 'wu_' || w.id, w.provider, w.model, NULL, 'done', 'work', 0, w.created_at, NULL, p.name, w.role, 'work',
+            w.input, w.output, w.cached, w.reasoning, w.cost_usd
+          FROM work_usage w JOIN projects p ON p.id = w.project_id
+        ) ORDER BY createdAt DESC LIMIT 25`).all(),
     };
   }
 
