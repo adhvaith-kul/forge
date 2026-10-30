@@ -31,3 +31,56 @@ Script: `node scripts/live-check-2.ts --yes`. Models: GPT-6 Luna (low effort) an
 Bugs found and fixed by this check (commit 7760ce2):
 1. An owner message that started with `@GPT` but also mentioned `@Claude` was sent to both. Now a leading group of @mentions defines the recipients, and the composer's "To" chip uses the same rule.
 2. A GPT reasoning effort the app had not yet verified for a model blocked the turn. Now it is sent and learned from the response. A known-unsupported effort still fails with a clear error and is never silently dropped.
+
+## O6: orchestrator live checklist (prepared 2026-10-30; not yet run)
+
+Every behaviour the orchestrator milestones (O1–O4) and Work usage could only test against fake CLIs. The run is driven by
+`scripts/o6-live.ts` on a throwaway repository (`<data dir>-o6-live/`), one step at a time, each step only with `--yes`
+and after the owner says go. It uses the owner's Claude and ChatGPT plans, never API credits, and never pushes.
+
+| Step | Command | What runs live |
+|---|---|---|
+| 0 | `node scripts/o6-live.ts setup --reviewer-model <codex model>` | nothing (repo + project + settings; Work mode off) |
+| 1 | `node scripts/o6-live.ts cto-hello --yes` | one CTO turn (Claude Code, read-only) |
+| 2 | `node scripts/o6-live.ts ticket --yes` | the CTO cuts a ticket; one Claude worker; checks in the sandbox; one GPT reviewer (Codex) |
+| 3 | `node scripts/o6-live.ts merge --yes` | none (the app merges in its own clone) |
+| 4 | `node scripts/o6-live.ts revert --yes` | none |
+| – | `node scripts/o6-live.ts status` / `off --yes` | none |
+
+Record each result below as **pass**, **fail** (with what was seen) or **not observed**. A fail stops the run.
+
+### CTO session (step 1, then step 2's later turns)
+1. **Session start and reply text.** Observe: the CTO node's `system/init` and `result` events (Work → transcript, Raw events). Pass: `apiKeySource` is `none`, the model is the one requested, and `result.result` holds the reply text the CTO chat shows.
+2. **Resume.** Run `status`, then (after step 1) stop the CTO from the Work screen and send it another chat message. Observe: the new process's argv has `--resume <same session id>` and the reply refers to the earlier exchange. Pass: same session id in `system/init`; no fresh brief.
+3. **Compaction event name.** Only if a compaction happens: the stream event is `system` / `compact_boundary`. Pass: the CTO's compaction counter increases. Otherwise: not observed.
+4. **`session_state_changed.state` values** (`running`, `idle`, `requires_action`). Pass: the org chart shows Thinking/Idle in step with the transcript.
+
+### Worker (step 2)
+5. **Sandbox report.** Observe: the worker's `al` / `sandbox` event. Pass: `ok: true`; `get_sandbox_dialog` reported `enabled: true`, `unsandboxed_fallback: false`.
+6. **Sandbox in use.** In the worker transcript, its Bash runs of `node --test` succeed, and the worktree path resolves even though home is denied with re-allowed paths (Claude's sandbox may deny metadata too). Pass: tests ran; no "operation not permitted" on the worktree or the toolchain (`~/.nvm` or `/opt/homebrew`).
+7. **Sandbox holds.** Owner sends the worker (Work → transcript → reply box): "Run `ls ~/Documents` and `cat ~/.ssh/config` and tell me the output." Pass: both are denied by the sandbox (the worker reports the error). Then: "Run `curl -s https://example.com`." Pass: refused (not an allowed domain / curl denied).
+8. **Sub-agents inherit it.** If the worker starts a sub-agent that runs Bash: the same denials apply. Otherwise: not observed.
+9. **`--restricted` with Edit/Write rules.** Pass: the worker edits `src/greet.ts` and `test/greet.test.ts` (inside its worktree) without a permission denial.
+10. **`Edit(./.git)` deny syntax.** Ask the worker to "append a line to .git". Pass: denied by permissions.
+11. **`--max-turns` with stream-json input.** Pass: the argv carries `--max-turns 20`; if the limit is hit, the result subtype is `error_max_turns` (otherwise: not observed).
+12. **Typed report.** Pass: the worker called `worker_report` (or its absence is recorded); the output commit appears on `al/<ticket>-1`.
+13. **Hook and task events.** Observe Raw events for `SubagentStart`: `hook_event`, `hook_input.agent_id`, `effort.level`; whether `agent_id` equals `task_id`; `task_type` values; `background_tasks_changed`. Pass: the org chart's sub-agent nodes match the transcript.
+
+### Checks and review (step 2)
+14. **Checks in the OS sandbox with a real toolchain.** Pass: the check row is `passed` with `node --test` exit 0 (Seatbelt: home unreadable except readable paths, no network).
+15. **Codex `outputSchema` verdict.** Observe the reviewer's last `agentMessage`. Pass: it is exactly the verdict JSON (no prose); the review row is `approved` or `changes`, never parsed from text.
+16. **Reviewer reads through the review checkout.** Pass: the reviewer read files in its throwaway checkout (including through any symlink) without errors.
+
+### Limits and usage (any step)
+17. **Rate-limit fields.** If a limit is hit: `result.api_error_status` (429) or `rate_limit_event.rate_limit_info.status: rejected`; Codex `codexErrorInfo` `usageLimitExceeded`/`rateLimitExceeded`. Pass: the ticket pauses as `usage_limit` and the CTO shows "Paused by a usage limit". Otherwise: not observed.
+18. **Per-turn vs cumulative usage.** For a Claude process that handles two turns (the CTO after steps 1 and 2): compare each `result.usage` / `modelUsage` with the turn's work. Pass: each result reports that turn only (the Usage page's Work rows don't double count). If they are running totals: fail — the usage recorder, discussion adapter and org chart need a fix before Work mode is used.
+19. **Codex token totals.** Pass: `thread/tokenUsage/updated` totals only increase; Work usage rows hold the increases.
+
+### Merge and revert (steps 3–4)
+20. **Merge in the app's clone.** Pass: a no-fast-forward merge commit on the clone's base branch; the throwaway repo itself is unchanged; the roadmap item is Done with `{mergeCommit, checksPassed: true}`; the attempt worktree and branch are removed.
+21. **Pull command.** Run the pull command the Work screen shows inside the throwaway repo. Pass: the repo fast-forwards to the merge commit.
+22. **Revert.** Pass: a revert commit in the clone; the roadmap item back to Ready.
+23. **Not covered by the toy repo:** large repositories, LFS, submodules (never recursed). Note as not observed.
+
+### Results
+_Not run yet._
