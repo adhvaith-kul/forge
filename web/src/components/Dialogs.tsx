@@ -196,7 +196,7 @@ export function CreateGroupDialog({ projectId, onClose }: { projectId: string; o
       </Field>
 
       <h3 className="section-title">Participants</h3>
-      {providers.length === 0 && <p className="hint">No providers available. Open Providers from the ⋯ menu to check them.</p>}
+      {providers.length === 0 && <p className="hint">No providers available. Check them in Settings → Accounts.</p>}
       {drafts.map(d => (
         <div key={d.key} className="participant-row">
           <div className="participant-row-head">
@@ -433,7 +433,11 @@ function GroupDefaults() {
 
 // ------------------------------------------------------------------ providers
 
-export function ProvidersDialog({ onClose }: { onClose: () => void }) {
+/**
+ * Settings → Accounts: the providers the app runs on, each with its sign-in or key. ChatGPT signs in here; Claude
+ * Code is your own CLI login (its version and billing source are checked on every run); OpenRouter keys are optional.
+ */
+export function AccountsPanel() {
   const providers = useStore(s => s.providers);
   const [polling, setPolling] = useState(false);
   useEffect(() => { void refreshProviders(); }, []);
@@ -448,7 +452,7 @@ export function ProvidersDialog({ onClose }: { onClose: () => void }) {
   }, [providers, polling]);
 
   return (
-    <Dialog title="Providers" onClose={onClose}>
+    <div className="accounts">
       <p className="hint">Models run on your existing subscriptions. The app never falls back to paid API billing or to another model.</p>
       <ul className="provider-list">
         {providers.map(p => (
@@ -457,6 +461,7 @@ export function ProvidersDialog({ onClose }: { onClose: () => void }) {
               <span className="provider-name"><strong>{providerLabel(p.provider)}</strong>
                 {p.ready ? <Status kind="approved" dot>Ready</Status> : <Status kind="review" dot>Not ready</Status>}</span>
               <span className="meta-line">{p.ready ? <>{p.account && <span>{p.account}</span>}{p.detail && <span>{p.detail}</span>}</> : <span>{p.detail ?? 'Not ready'}</span>}</span>
+              {p.provider === 'claude-cli' && <span className="field-hint">Your Claude Code login. Every run checks that it bills your Claude plan, never an API key.</span>}
             </div>
             {p.provider === 'chatgpt' && (p.ready
               ? <Button variant="ghost" size="sm" onClick={() => void attempt(async () => { await api.signOut('chatgpt'); await refreshProviders(); })}>Sign out</Button>
@@ -470,7 +475,8 @@ export function ProvidersDialog({ onClose }: { onClose: () => void }) {
         ))}
         {providers.length === 0 && <li className="hint">No providers are configured on the server.</li>}
       </ul>
-    </Dialog>
+      <Button variant="link" size="sm" onClick={() => void refreshProviders()}>Check again</Button>
+    </div>
   );
 }
 

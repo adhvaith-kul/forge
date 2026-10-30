@@ -4,8 +4,9 @@ import type {
   ModelCatalog, OpenRouterAccountView, Participant, Project, Proposal, ProviderStatus, Repo, ReviewData, RoadmapEvent, RoadmapItem, RoadmapLevel,
   RoadmapLink, RoadmapStatus, RoadmapView, Run, SearchResult, Source, SourceChunk, SourceHit, SourceOutline, UsageView,
   AgentEvent, AgentsView, CtoDecision, CtoMessage, CtoNote, CtoNoteLog, CtoQuestion, CtoSettings, CtoView, Ticket, TicketDetail,
-  MergeCard, MergesView, OrchSettings,
+  MergeCard, MergesView, OrchSettings, AppSettingsView, DiscussionDefaults, WorkDefaults, SystemInfo, BackupInfo,
 } from './types.ts';
+import type { Appearance } from './theme.ts';
 
 export const token = document.querySelector<HTMLMetaElement>('meta[name="al-token"]')?.content ?? '';
 
@@ -41,12 +42,23 @@ export const api = {
   setOpenRouterManagementKey: (key: string) => call('PUT', '/providers/openrouter/management-key', { key }),
   removeOpenRouterManagementKey: () => call('DELETE', '/providers/openrouter/management-key'),
 
+  settings: () => call<AppSettingsView>('GET', '/settings'),
+  updateAppearance: (b: Partial<Appearance>) => call<Appearance>('PATCH', '/settings/appearance', b),
+  updateDiscussionDefaults: (b: Partial<DiscussionDefaults> | { models: Record<string, { model: string; effort: string | null } | null> }) =>
+    call<DiscussionDefaults>('PATCH', '/settings/defaults/discussions', b),
+  updateWorkDefaults: (b: Partial<WorkDefaults>) => call<WorkDefaults>('PATCH', '/settings/defaults/work', b),
+  system: () => call<SystemInfo>('GET', '/system'),
+  licences: () => call<{ text: string }>('GET', '/system/licences'),
+  reveal: (target: 'data' | 'backups') => call<{ ok: boolean; path: string }>('POST', '/system/reveal', { target }),
+  backups: () => call<{ dir: string; backups: BackupInfo[] }>('GET', '/system/backups'),
+  backupNow: () => call<{ backup: BackupInfo; backups: BackupInfo[] }>('POST', '/system/backups', {}),
+
   usage: (days = 7) => call<UsageView>('GET', `/usage?days=${days}`),
   refreshUsage: (provider?: 'claude' | 'chatgpt' | 'openrouter') => call<UsageView>('POST', '/usage/refresh', provider ? { provider } : {}),
 
   projects: (includeArchived = false) => call<{ projects: Project[] }>('GET', `/projects${includeArchived ? '?include=archived' : ''}`),
   project: (id: string) => call<{ project: Project; groups: GroupView['group'][] }>('GET', `/projects/${id}`),
-  createProject: (b: { name: string; description?: string }) => call<Project>('POST', '/projects', b),
+  createProject: (b: { name: string; description?: string }) => call<Project & { defaultsNotes?: string[] }>('POST', '/projects', b),
   updateProject: (id: string, b: { name?: string; description?: string; instructions?: string; archived?: boolean }) =>
     call<Project>('PATCH', `/projects/${id}`, b),
 

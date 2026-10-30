@@ -49,7 +49,15 @@ form { display: flex; flex-direction: column; gap: var(--s-3); }
 .spinner, .typing { display: inline-block; flex: none; color: var(--accent); line-height: 1; }
 .spinner::before, .typing::before { content: "⠋"; display: inline-block; width: 1ch; animation: spin-frames 1s steps(1) infinite; }
 .typing i { display: none; }
-@media (prefers-reduced-motion: reduce) { .spinner::before, .typing::before, .proj-dot::before { animation: none; content: "⠿"; } }
+:root[data-motion="reduce"] :is(.spinner, .typing, .proj-dot)::before { animation: none; content: "⠿"; }
+/* Claude's working star (ClaudeStar; Claude Code rows in Work): · ✢ ✳ ✶ ✻ ✽ and back, 120 ms a frame. */
+@keyframes claude-star {
+  0% { content: "·"; } 10% { content: "✢"; } 20% { content: "✳"; } 30% { content: "✶"; } 40% { content: "✻"; }
+  50% { content: "✽"; } 60% { content: "✻"; } 70% { content: "✶"; } 80% { content: "✳"; } 90% { content: "✢"; }
+}
+.claude-star { display: inline-block; flex: none; width: 1ch; text-align: center; line-height: 1; color: var(--star, var(--avatar-6-name)); }
+.claude-star::before { content: "✻"; display: inline-block; animation: claude-star 1.2s steps(1) infinite; }
+:root[data-motion="reduce"] .claude-star::before { animation: none; content: "✻"; }
 
 /* ---------- rendered Markdown (chat): monospace, markdown-flavoured headings, boxed tables and code ---------- */
 .md { font-size: var(--text-chat); line-height: var(--lh-chat); overflow-wrap: anywhere; }

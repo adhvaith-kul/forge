@@ -1,0 +1,89 @@
+// Every keyboard shortcut in the app, in one registry. Handlers test keys only through `is` / `digitOf` with an id
+// from here, and Settings → Shortcuts lists this registry, so the list cannot drift from what the keys do.
+// Platform keys (an explicit rule): ⌘ on macOS, Ctrl elsewhere; ⌃1–⌃9 / ⌥⌘1–3 on macOS, where ⌘1–⌘9 belong to the
+// browser's tabs. (Plain typing keys inside fields — Enter to rename, Escape to clear a search — are field behaviour,
+// not shortcuts, and are not listed.)
+
+export const IS_MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
+
+/** The fields of a keyboard event the matchers read (DOM and React events both have them). */
+export interface Keys { key: string; code?: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean; isComposing?: boolean }
+
+export type ShortcutGroup = 'Anywhere' | 'Message box' | 'Documents' | 'Lists and trees' | 'Roadmap' | 'Views';
+export interface Shortcut {
+  id: ShortcutId;
+  group: ShortcutGroup;
+  /** What it does, as shown in Settings → Shortcuts. */
+  label: string;
+  /** How to press it on this platform. */
+  keys: (mac: boolean) => string;
+  match: (e: Keys, mac: boolean) => boolean;
+}
+
+const plain = (e: Keys) => !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey;
+/** ⌘ on macOS, Ctrl elsewhere, with no other modifier. */
+const cmd = (e: Keys, mac: boolean) => (mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey) && !e.altKey && !e.shiftKey;
+const digit = (e: Keys, from: number, to: number) => {
+  const m = /^Digit([1-9])$/.exec(e.code ?? '');
+  return m ? Number(m[1]) >= from && Number(m[1]) <= to : false;
+};
+
+const LIST = [
+  { id: 'app.quickSwitch', group: 'Anywhere', label: 'Switch project', keys: m => (m ? '⌘K' : 'Ctrl+K'),
+    match: (e, m) => cmd(e, m) && e.key.toLowerCase() === 'k' },
+  { id: 'app.project', group: 'Anywhere', label: 'Open the Nth project (in switcher order)', keys: m => (m ? '⌃1 – ⌃9' : 'Alt+1 – Alt+9'),
+    match: (e, m) => (m ? e.ctrlKey && !e.metaKey && !e.altKey : e.altKey && !e.ctrlKey && !e.metaKey) && !e.shiftKey && digit(e, 1, 9) },
+  { id: 'app.pane', group: 'Anywhere', label: 'Focus [1] workspace, [2] discussion, [3] side pane', keys: m => (m ? '⌥⌘1 – ⌥⌘3' : 'Ctrl+Alt+1 – Ctrl+Alt+3'),
+    match: (e, m) => (m ? e.metaKey && e.altKey && !e.ctrlKey : e.ctrlKey && e.altKey && !e.metaKey) && !e.shiftKey && digit(e, 1, 3) },
+  { id: 'app.settings', group: 'Anywhere', label: 'Open Settings', keys: m => (m ? '⌘,' : 'Ctrl+,'),
+    match: (e, m) => cmd(e, m) && e.key === ',' },
+
+  { id: 'composer.send', group: 'Message box', label: 'Send', keys: () => 'Enter',
+    match: e => e.key === 'Enter' && plain(e) && !e.isComposing },
+  { id: 'composer.newline', group: 'Message box', label: 'New line', keys: m => (m ? '⇧Enter' : 'Shift+Enter'),
+    match: e => e.key === 'Enter' && e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey },
+  { id: 'composer.acceptMention', group: 'Message box', label: 'Accept the highlighted @name suggestion', keys: () => 'Tab',
+    match: e => e.key === 'Tab' && plain(e) },
+  { id: 'composer.cancel', group: 'Message box', label: 'Close suggestions, or cancel a reply or edit', keys: () => 'Esc',
+    match: e => e.key === 'Escape' && plain(e) },
+
+  { id: 'docs.save', group: 'Documents', label: 'Save the document you are editing', keys: m => (m ? '⌘S' : 'Ctrl+S'),
+    match: (e, m) => cmd(e, m) && e.key.toLowerCase() === 's' },
+
+  { id: 'tree.down', group: 'Lists and trees', label: 'Next row (roadmap, org chart)', keys: () => '↓', match: e => e.key === 'ArrowDown' && plain(e) },
+  { id: 'tree.up', group: 'Lists and trees', label: 'Previous row', keys: () => '↑', match: e => e.key === 'ArrowUp' && plain(e) },
+  { id: 'tree.first', group: 'Lists and trees', label: 'First row', keys: () => 'Home', match: e => e.key === 'Home' && plain(e) },
+  { id: 'tree.last', group: 'Lists and trees', label: 'Last row', keys: () => 'End', match: e => e.key === 'End' && plain(e) },
+  { id: 'tree.collapse', group: 'Lists and trees', label: 'Collapse a branch, or go to its parent', keys: () => '←', match: e => e.key === 'ArrowLeft' && plain(e) },
+  { id: 'tree.expand', group: 'Lists and trees', label: 'Expand a branch', keys: () => '→', match: e => e.key === 'ArrowRight' && plain(e) },
+  { id: 'tree.open', group: 'Lists and trees', label: 'Open or close the row\'s details', keys: () => 'Enter / Space',
+    match: e => (e.key === 'Enter' || e.key === ' ') && plain(e) },
+
+  { id: 'roadmap.moveUp', group: 'Roadmap', label: 'Move the item up among its siblings', keys: m => (m ? '⌥↑' : 'Alt+↑'),
+    match: e => e.key === 'ArrowUp' && e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey },
+  { id: 'roadmap.moveDown', group: 'Roadmap', label: 'Move the item down among its siblings', keys: m => (m ? '⌥↓' : 'Alt+↓'),
+    match: e => e.key === 'ArrowDown' && e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey },
+
+  { id: 'view.close', group: 'Views', label: 'Close details or a transcript; leave Settings', keys: () => 'Esc',
+    match: e => e.key === 'Escape' && plain(e) },
+  { id: 'cto.send', group: 'Views', label: 'Send a message to the CTO (Work)', keys: () => 'Enter',
+    match: e => e.key === 'Enter' && plain(e) && !e.isComposing },
+] as const satisfies ReadonlyArray<Omit<Shortcut, 'id'> & { id: string }>;
+
+export type ShortcutId = typeof LIST[number]['id'];
+export const SHORTCUTS: readonly Shortcut[] = LIST as unknown as Shortcut[];
+const byId = new Map(SHORTCUTS.map(s => [s.id, s]));
+
+/** Whether a key event is the shortcut `id` (on this platform). */
+export function is(id: ShortcutId, e: Keys, mac = IS_MAC): boolean { return byId.get(id)!.match(e, mac); }
+/** For the digit shortcuts (app.project, app.pane): the digit pressed, or null. */
+export function digitOf(id: 'app.project' | 'app.pane', e: Keys, mac = IS_MAC): number | null {
+  return is(id, e, mac) ? Number((e.code ?? '').slice(5)) : null;
+}
+/** How to press a shortcut here, e.g. for a menu hint. */
+export function keysOf(id: ShortcutId, mac = IS_MAC): string { return byId.get(id)!.keys(mac); }
+/** One key of a digit shortcut, e.g. ⌃3 (menu hints). */
+export function digitKeys(id: 'app.project' | 'app.pane', n: number, mac = IS_MAC): string {
+  if (id === 'app.project') return mac ? `⌃${n}` : `Alt+${n}`;
+  return mac ? `⌥⌘${n}` : `Ctrl+Alt+${n}`;
+}

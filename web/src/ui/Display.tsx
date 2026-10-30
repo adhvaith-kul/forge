@@ -1,5 +1,5 @@
 // Display components: Tabs, Status, Avatar, Banner, Toast, EmptyState.
-import { useRef, type KeyboardEvent, type ReactNode } from 'react';
+import { useRef, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
 import { cx } from './Button.tsx';
 import { Icon } from './Icon.tsx';
 import { initials, participantFill } from '../lib.ts';
@@ -78,4 +78,14 @@ export function EmptyState({ icon, title, children, action, className }: {
       {action && <div className="empty-action">{action}</div>}
     </div>
   );
+}
+
+/**
+ * Claude's working indicator: a text star cycling · ✢ ✳ ✶ ✻ ✽ and back (120 ms a frame), like Claude Code's own.
+ * Text glyphs only. Shown only while a Claude participant or a Claude Code agent is working (explicit run/agent state);
+ * other providers keep the shared spinner. With reduced motion it is a still ✻.
+ */
+export function ClaudeStar({ color, label }: { color?: string; label?: string }) {
+  return <span className="claude-star" style={color ? ({ '--star': color } as CSSProperties) : undefined}
+    role={label ? 'img' : undefined} aria-label={label} aria-hidden={label ? undefined : true} />;
 }

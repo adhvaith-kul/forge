@@ -9,6 +9,10 @@
   --danger-tint: color-mix(in srgb, var(--danger) 13%, var(--canvas));
   --scrim: color-mix(in srgb, var(--desk) 72%, transparent);
 
+  /* Settings → Appearance (set on <html> by theme.ts): text size (--fs, a factor of the sizes below), line spacing
+     (--ls, a factor of the line heights) and density (--dn, a factor of the spacing scale). 1 = the defaults. */
+  --fs: 1; --ls: 1; --dn: 1;
+
   /* type: JetBrains Mono for the interface, the conversation and code; IBM Plex Serif for documents only.
      JetBrains Mono has a 0.6em advance (as do the Menlo fallbacks for box-drawing and braille glyphs), so 1ch is the
      grid unit for gutters, indents and glyph columns. */
@@ -17,19 +21,19 @@
   --font-serif: "IBM Plex Serif", "Iowan Old Style", Georgia, serif;
   --w-regular: 400; --w-strong: 700; --w-doc-heading: 600;
   /* interface (no tracking: a terminal grid is never letter-spaced) */
-  --text-micro: 11px;   --lh-micro: 16px;
-  --text-small: 12px;   --lh-small: 18px;
-  --text-ui: 13px;      --lh-ui: 20px;
+  --text-micro: calc(11px * var(--fs));   --lh-micro: calc(16px * var(--fs) * var(--ls));
+  --text-small: calc(12px * var(--fs));   --lh-small: calc(18px * var(--fs) * var(--ls));
+  --text-ui: calc(13px * var(--fs));      --lh-ui: calc(20px * var(--fs) * var(--ls));
   /* conversation */
-  --text-chat: 14px;    --lh-chat: 22px;
+  --text-chat: calc(14px * var(--fs));    --lh-chat: calc(22px * var(--fs) * var(--ls));
   /* documents (serif) */
-  --text-doc: 16px;     --lh-doc: 26px;
-  --text-h1: 22px;      --lh-h1: 30px;      --track-h1: -.01em;
-  --text-h2: 18px;      --lh-h2: 26px;      --track-h2: -.005em;
-  --text-h3: 16px;      --lh-h3: 26px;
+  --text-doc: calc(16px * var(--fs));     --lh-doc: calc(26px * var(--fs) * var(--ls));
+  --text-h1: calc(22px * var(--fs));      --lh-h1: calc(30px * var(--fs) * var(--ls));      --track-h1: -.01em;
+  --text-h2: calc(18px * var(--fs));      --lh-h2: calc(26px * var(--fs) * var(--ls));      --track-h2: -.005em;
+  --text-h3: calc(16px * var(--fs));      --lh-h3: calc(26px * var(--fs) * var(--ls));
   /* code */
-  --text-code: 13px;    --lh-code: 20px;
-  --text-code-sm: 12px; --lh-code-sm: 18px;
+  --text-code: calc(13px * var(--fs));    --lh-code: calc(20px * var(--fs) * var(--ls));
+  --text-code-sm: calc(12px * var(--fs)); --lh-code-sm: calc(18px * var(--fs) * var(--ls));
   --code-inline-doc: .84em;   /* the mono runs large next to the document serif */
   /* OpenType features: ligatures and contextual alternates off in the grid; on for the document serif */
   --ff-text: "kern" 0, "liga" 0, "calt" 0;
@@ -38,7 +42,7 @@
   --measure-doc: 68ch;
 
   /* space (4px base; horizontal gutters prefer ch) */
-  --s-1: 4px; --s-2: 8px; --s-3: 12px; --s-4: 16px; --s-6: 24px; --s-8: 32px;
+  --s-1: calc(4px * var(--dn)); --s-2: calc(8px * var(--dn)); --s-3: calc(12px * var(--dn)); --s-4: calc(16px * var(--dn)); --s-6: calc(24px * var(--dn)); --s-8: calc(32px * var(--dn));
 
   /* shape: near-square cells, rounded pane frames, no drop shadows (frames separate layers) */
   --r-control: 3px;
@@ -56,10 +60,9 @@
   /* layout */
   --sidebar-w: 264px;
   --pane-w: 440px;
-  --header-h: 44px;
+  --header-h: calc(32px + 12px * var(--dn));
   --gap-pane: 6px;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  :root { --t-fast: 0ms; }
-}
+/* Reduce motion (Settings → Appearance; "System" follows the OS): theme.ts sets data-motion on <html>. */
+:root[data-motion="reduce"] { --t-fast: 0ms; }
