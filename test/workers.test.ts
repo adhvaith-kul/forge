@@ -3,6 +3,7 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -338,6 +339,17 @@ test('check commands run in the OS sandbox: no writes outside the worktree or to
   assert.equal(fs.readFileSync(path.join(wt, '.git'), 'utf8'), 'gitdir: /somewhere\n');
   assert.notEqual((await run(`cat ${secret}`)).exitCode, 0, 'app data is unreadable');
   assert.notEqual((await run(`/usr/bin/curl -s -m 3 http://127.0.0.1:${app.http.port}/`)).exitCode, 0, 'no network, localhost included');
+  // Unix sockets: only inside the worktree. A socket elsewhere (e.g. Docker's) must be unreachable.
+  const outsideDir = tmp('al-sbx-sock-');
+  const outsideSock = path.join(outsideDir, 'd.sock');
+  const server = net.createServer(c => c.end('hi')).listen(outsideSock);
+  await new Promise(r => server.once('listening', r));
+  try {
+    const client = (p: string) => `node -e "require('net').connect('${p}').on('data',()=>process.exit(0)).on('error',()=>process.exit(3))"`;
+    assert.notEqual((await run(client(outsideSock))).exitCode, 0, 'a Unix socket outside the worktree is unreachable');
+    const inside = `node -e "const n=require('net'),p=require('path').resolve('t.sock');n.createServer(c=>c.end('hi')).listen(p,()=>n.connect(p).on('data',()=>process.exit(0)).on('error',()=>process.exit(3)))"`;
+    assert.equal((await run(inside)).exitCode, 0, 'a Unix socket inside the worktree works');
+  } finally { server.close(); }
 });
 
 test('verdict contract: strict validation, schema output parsed only as exact JSON', () => {
