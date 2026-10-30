@@ -1,5 +1,6 @@
 // The CTO's opening brief and its wake messages, rendered by code from the database (docs/ORCHESTRATOR.md §3.2).
 // Never summarised by a model: every line is a record or a field copied from one.
+import type { OrchSettings } from '../settings.ts';
 import type { Store } from '../../core/store.ts';
 import type { Roadmap, TreeNode } from '../../core/roadmap.ts';
 import { renderTree } from '../../core/roadmapTools.ts';
@@ -13,6 +14,7 @@ import type { CtoEvent, CtoMemory } from './memory.ts';
 export const BRIEF_SECTIONS = [
   'Project charter',
   'Roadmap and tickets',
+  'Reviews and merging',
   'Active agents',
   'Open questions to the owner',
   'Decisions',
@@ -23,7 +25,25 @@ export const BRIEF_SECTIONS = [
 export const BRIEF_LATEST_DECISIONS = 20;
 export const BRIEF_STATUS_POSTS = 5;
 
-export interface BriefDeps { store: Store; roadmap: Roadmap; tickets: Tickets; agents: AgentStore; memory: CtoMemory }
+export interface BriefDeps {
+  store: Store; roadmap: Roadmap; tickets: Tickets; agents: AgentStore; memory: CtoMemory;
+  /** The project's reviews-and-merging settings (owner-set). */
+  projectSettings?: (projectId: string) => OrchSettings;
+}
+
+/** The owner's reviews-and-merging settings, as the CTO sees them (brief section and settings_get). */
+export function renderProjectSettings(s: OrchSettings | undefined): string {
+  if (!s) return 'Not available.';
+  const list = (xs: string[]) => (xs.length ? xs.join(', ') : 'none');
+  return [
+    `Reviewers (every one must approve each output): ${s.reviewers.length ? s.reviewers.map(r => `${r.kind} ${r.model}${r.effort ? ` (${r.effort})` : ''}`).join('; ') : 'none selected — workers cannot start'}`,
+    `Merge policy: ${s.mergePolicy === 'cto_merges_eligible' ? 'you may merge eligible changes (merge_ticket); everything else waits for the owner' : 'the owner approves every merge'}`,
+    `Check commands: ${list(s.checkCommands)}`,
+    `Protected paths (always wait for the owner): ${list(s.protectedGlobs)}`,
+    `Network for Claude workers: ${list(s.allowedDomains)}`,
+    `Worker turn limit: ${s.workerMaxTurns ?? 'none'}`,
+  ].join('\n');
+}
 
 export function ticketLine(t: Ticket): string {
   const s = t.state;
@@ -65,6 +85,8 @@ export function renderBrief(d: BriefDeps, projectId: string): string {
     '',
     tickets.length ? `Tickets:\n${tickets.map(t => `- ${ticketLine(t)}`).join('\n')}` : 'Tickets: none.',
   ].join('\n');
+
+  sec['Reviews and merging'] = renderProjectSettings(d.projectSettings?.(projectId));
 
   const active = d.agents.roots(projectId).filter(n => n.kind !== 'cto' && !TERMINAL_STATES.includes(n.state));
   sec['Active agents'] = active.length ? active.map(n => `- ${agentLine(n)}`).join('\n') : 'None.';

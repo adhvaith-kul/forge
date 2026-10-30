@@ -257,6 +257,7 @@ export async function createApp(opts: AppOptions = {}) {
     controller: () => controller,
     merger: () => merger,
     reviewers: projectId => orchSettings.get(projectId).reviewers,
+    projectSettings: projectId => orchSettings.get(projectId),
   });
 
   // Workers and reviewers (docs/ORCHESTRATOR.md §8 O3): the attempt procedure's checks, reviews and merge readiness.
