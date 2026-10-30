@@ -274,6 +274,45 @@ test('pauses never count: a usage limit mid-turn and an owner stop both resume t
   await app.supervisor.stopAll();
 });
 
+test('an owner stop while a ticket is checking or in review pauses it; findings never restart the worker; resume redoes the step', async () => {
+  // Worker stopped while its output is in review; the reviewer then requests changes.
+  const s = await setup('StopInReview', { reviewers: [{ kind: 'claude', model: 'claude-opus-5-5' }] }, {
+    worker: [{ write: { 'a.txt': '1' } }, { write: { 'a.txt': '2' } }],
+    reviewer: [{ sleep: 1500, verdict: CHANGES('needs 2') }, { verdict: APPROVE }],
+  });
+  await s.spawn();
+  await until(() => s.t().state.phase === 'reviewing' && s.work().reviews.some(r => r.status === 'running' && r.nodeId), 'in review');
+  const worker = app.tickets.attempts(s.ticket.id)[0].workerNodeId!;
+  assert.equal((await api(`/agents/${worker}/stop`, { method: 'POST' })).body.stopped, true);
+  await until(() => s.t().state.paused?.reason === 'owner_stopped', 'paused by the stop');
+  await app.controller.idle();
+  await new Promise(r => setTimeout(r, 1800)); // the reviewer's verdict would have arrived by now
+  await app.controller.idle();
+  assert.equal(s.t().state.paused?.reason, 'owner_stopped', 'still paused');
+  assert.equal(s.t().state.output, 1, 'no new output started');
+  assert.equal(app.tickets.attempts(s.ticket.id)[0].workerNodeId, worker, 'the worker was not restarted');
+  assert.equal(s.log().filter(l => l.role === 'worker' && l.argv).length, 1, 'one worker process only');
+  assert.ok(s.work().reviews.every(r => r.status !== 'running'), 'the running review was cancelled');
+  assert.match(await s.tool('ticket_resume', { ticket_id: s.ticket.id }), /only the owner resumes it/);
+  assert.equal((await api(`/tickets/${s.ticket.id}/resume`, { method: 'POST' })).status, 200);
+  await until(() => s.t().state.phase === 'awaiting_merge', 'a new round approves output 1');
+  assert.equal(s.t().state.output, 1);
+
+  // A reviewer stopped by the owner: owner_stopped, not a failed review.
+  const s2 = await setup('StopReviewer', { reviewers: [{ kind: 'claude', model: 'claude-opus-5-5' }] }, {
+    worker: [{ write: { 'b.txt': '1' } }], reviewer: [{ sleep: 3000, verdict: APPROVE }, { verdict: APPROVE }],
+  });
+  await s2.spawn();
+  const rv = await until(() => s2.work().reviews.find(r => r.status === 'running' && r.nodeId), 'reviewer running');
+  await until(() => app.supervisor.isRunning(rv.nodeId!), 'reviewer process');
+  await api(`/agents/${rv.nodeId}/stop`, { method: 'POST' });
+  await until(() => s2.t().state.paused?.reason === 'owner_stopped', 'paused, not review_failed');
+  assert.match(s2.work().reviews.find(r => r.id === rv.id)!.error!, /stopped by the owner/);
+  assert.ok(!s2.ctoKinds().includes('review_failed'));
+
+  await app.supervisor.stopAll();
+});
+
 test('merge readiness: protected paths and "needs owner" send an approved change to the owner, with reasons; OpenRouter reviews through its tool', async () => {
   const s = await setup('Protected', {
     reviewers: [{ kind: 'gpt', model: 'gpt-5.5' }, { kind: 'openrouter', model: 'anthropic/claude-sonnet-x' }],

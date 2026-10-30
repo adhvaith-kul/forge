@@ -72,6 +72,9 @@ type Live =
   | { harness: 'claude_code'; projectId: string; proc: ClaudeProcess }
   | { harness: 'codex'; projectId: string; proc: CodexAppServer; turnId?: string; effort?: string; outputSchema?: Record<string, unknown> };
 
+/** Who asked for a stop. */
+export type StopBy = 'owner' | 'cto' | 'app';
+
 export class AgentSupervisor {
   private readonly o: SupervisorOptions;
   private readonly live = new Map<string, Live>();
@@ -246,11 +249,14 @@ export class AgentSupervisor {
     return true;
   }
 
-  /** Owner/CTO stop: recorded first, so the exit is read as 'stopped' (never as a failure). */
-  async stop(rootId: string): Promise<boolean> {
+  /**
+   * Stop: recorded first (with who asked), so the exit is read as 'stopped' (never as a failure). `owner` and `cto`
+   * stops pause the agent's ticket in any active phase; the app's own housekeeping stops (`app`) do not.
+   */
+  async stop(rootId: string, by: StopBy = 'app'): Promise<boolean> {
     const l = this.live.get(rootId);
     if (!l) return false;
-    this.o.store.ingest(rootId, l.projectId, 'al', 'stop_requested', {});
+    this.o.store.ingest(rootId, l.projectId, 'al', 'stop_requested', { by });
     if (l.harness === 'claude_code') {
       try { await l.proc.control({ subtype: 'interrupt' }, 3000); } catch { /* closing anyway */ }
       await l.proc.close();
@@ -262,5 +268,5 @@ export class AgentSupervisor {
     return true;
   }
 
-  async stopAll() { await Promise.all([...this.live.keys()].map(id => this.stop(id))); }
+  async stopAll(by: StopBy = 'app') { await Promise.all([...this.live.keys()].map(id => this.stop(id, by))); }
 }

@@ -301,11 +301,34 @@ export class TicketController {
       return this.apply(ticketId, { type: 'worker_failed', reason: outcome.detail });
     }
     // The process ended. During 'working' that is a stop (owner, CTO, Work mode off) or a crash.
-    if (t.state.phase !== 'working' || t.state.paused) return;
-    const stopRequested = this.o.agents.events(ev.rootId, 0, 100000).some(e => e.type === 'al' && e.subtype === 'stop_requested');
-    if (stopRequested) return this.pause(ticketId, 'owner_stopped', { type: 'resume_worker', message: `You were stopped and restarted. Continue working on output ${t.state.output}.` }, 'The worker was stopped.');
+    if (t.state.paused) return;
+    const stopBy = this.stopBy(ev.rootId);
+    // While the output is being checked or reviewed the worker is idle; an owner or CTO stop means "hold this ticket":
+    // pause it, so review findings never restart the worker. (The app's own housekeeping stops change nothing.)
+    if ((t.state.phase === 'checking' || t.state.phase === 'reviewing') && (stopBy === 'owner' || stopBy === 'cto')) {
+      return this.holdForStop(ticketId, t.state.phase, `The worker was stopped by the ${stopBy === 'owner' ? 'owner' : 'CTO'} while its output was ${t.state.phase === 'checking' ? 'being checked' : 'in review'}.`);
+    }
+    if (t.state.phase !== 'working') return;
+    if (stopBy) return this.pause(ticketId, 'owner_stopped', { type: 'resume_worker', message: `You were stopped and restarted. Continue working on output ${t.state.output}.` }, 'The worker was stopped.');
     const n = this.o.agents.node(ev.rootId);
     this.apply(ticketId, { type: 'worker_failed', reason: `The worker process ended: ${n?.error ?? String(ev.payload.error ?? 'exited')}` });
+  }
+
+  /** Who asked to stop this root, from its recorded stop_requested event (undefined: it was not stopped). */
+  private stopBy(rootId: string): 'owner' | 'cto' | 'app' | undefined {
+    const r = this.o.db.prepare("SELECT payload FROM agent_events WHERE root_id=? AND type='al' AND subtype='stop_requested' ORDER BY seq DESC LIMIT 1").get(rootId) as { payload: string } | undefined;
+    if (!r) return undefined;
+    const by = (JSON.parse(r.payload) as { by?: string }).by;
+    return by === 'owner' || by === 'cto' ? by : 'app';
+  }
+
+  /**
+   * An owner/CTO stop while the ticket is checking or reviewing: paused as owner_stopped (resumed only by the owner).
+   * Running reviewers of the round are cancelled; resuming redoes the interrupted step for the same output.
+   */
+  private async holdForStop(ticketId: string, phase: 'checking' | 'reviewing', detail: string) {
+    this.pause(ticketId, 'owner_stopped', phase === 'checking' ? { type: 'run_checks' } : { type: 'request_reviews' }, detail);
+    if (phase === 'reviewing') for (const r of this.reviews(ticketId).filter(x => x.status === 'running' && x.round)) await this.cancelReview(r, 'the ticket was paused (stopped)');
   }
 
   /** How a worker turn ended, from the stream's own fields. */
@@ -518,9 +541,18 @@ export class TicketController {
       const p = ev.payload as J;
       if (p.api_error_status === 429 || this.lastRateLimit(ev.rootId) === 'rejected') return this.finishReview(reviewId, { status: 'cancelled', error: 'usage limit: Claude reported a usage limit during the review.' });
     } else if (ev.type === 'al') {
-      const stopped = this.o.agents.events(ev.rootId, 0, 100000).some(e => e.type === 'al' && e.subtype === 'stop_requested');
+      const stopBy = this.stopBy(ev.rootId);
       const cur = this.review(reviewId)!;
-      if (!cur.verdict) return this.finishReview(reviewId, stopped ? { status: 'cancelled', error: 'stopped' } : { status: 'failed', error: `The reviewer process ended: ${String(ev.payload.error ?? 'exited')}` });
+      if (!cur.verdict && (stopBy === 'owner' || stopBy === 'cto') && cur.round) {
+        // The owner (or CTO) stopped a reviewer of the procedure's round: hold the ticket, don't count it as a failed review.
+        const t = this.o.tickets.get(cur.ticketId);
+        if (t && t.state.phase === 'reviewing' && !t.state.paused) {
+          this.o.db.prepare("UPDATE ticket_reviews SET status='cancelled', error=?, ended_at=? WHERE id=? AND status='running'").run(`stopped by the ${stopBy}`, nowIso(), reviewId);
+          await this.removeReviewTree(cur);
+          return this.holdForStop(cur.ticketId, 'reviewing', `A reviewer (${cur.reviewer}, ${cur.model}) was stopped by the ${stopBy === 'owner' ? 'owner' : 'CTO'}.`);
+        }
+      }
+      if (!cur.verdict) return this.finishReview(reviewId, stopBy ? { status: 'cancelled', error: 'stopped' } : { status: 'failed', error: `The reviewer process ended: ${String(ev.payload.error ?? 'exited')}` });
     }
     const cur = this.review(reviewId)!;
     if (cur.verdict) return this.finishReview(reviewId, { status: cur.verdict.verdict === 'approve' ? 'approved' : 'changes' });
