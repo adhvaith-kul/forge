@@ -1,8 +1,10 @@
 // Provider-reported plan limits, read from the owner's own CLIs. Structured data only — never parsed from display text.
-//  - Claude: `claude -p … "/usage"` emits `usage_report.rate_limits` (no model call, zero tokens).
+//  - Claude: the `get_usage` control request to a locked-down `claude -p` stream-json process (no turn, zero tokens).
+//    (Claude Code 2.1.308 stopped emitting `usage_report` from the `/usage` command, so that path is gone.)
 //  - ChatGPT plan: `codex app-server` → `account/rateLimits/read` (+ `account/rateLimits/updated` notifications).
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { scrubbedEnv } from '../providers/types.ts';
 
@@ -29,11 +31,24 @@ export interface LimitsSnapshot {
 
 // ---------------------------------------------------------------------------------------------- Claude
 
-/** Extracts `usage_report.rate_limits` from Claude Code stream-json events. Exported for tests. */
-export function claudeLimitsFromEvents(events: unknown[], fetchedAt = new Date().toISOString()): LimitsSnapshot {
-  const report = events.map(findUsageReport).find(Boolean) as { rate_limits?: { limits?: any[]; extra_usage?: Record<string, unknown> } } | undefined;
-  const rl = report?.rate_limits;
-  if (!rl?.limits) return { provider: 'claude-cli', source: 'Claude Code /usage', fetchedAt, windows: [], error: 'Claude Code did not return a usage report.' };
+type ClaudeRateLimits = { limits?: any[] | null; extra_usage?: Record<string, unknown> | null };
+
+/** Plan names for Claude's explicit tier values (from Claude Code's own account record). Unknown values show no tier. */
+const CLAUDE_TIERS: Record<string, string> = { default_claude_max_20x: 'Max 20x', default_claude_max_5x: 'Max 5x' };
+/** Plan names for `subscription_type` as reported by `get_usage`. Unknown values are shown as reported. */
+const CLAUDE_SUBSCRIPTIONS: Record<string, string> = { max: 'Max', pro: 'Pro', team: 'Team', enterprise: 'Enterprise' };
+
+/** The plan label: the explicit tier if Claude Code recorded a known one, else the reported subscription type. */
+export function claudePlanName(subscriptionType: unknown, tier: unknown): string | null {
+  if (typeof tier === 'string' && CLAUDE_TIERS[tier]) return CLAUDE_TIERS[tier];
+  if (typeof subscriptionType !== 'string' || !subscriptionType) return null;
+  return CLAUDE_SUBSCRIPTIONS[subscriptionType] ?? subscriptionType;
+}
+
+/** Maps Claude's structured rate limits (`limits[]` + `extra_usage`) to a snapshot. Exported for tests. */
+export function claudeLimitsFromRateLimits(rl: ClaudeRateLimits | null | undefined, o: { fetchedAt?: string; plan?: string | null } = {}): LimitsSnapshot {
+  const fetchedAt = o.fetchedAt ?? new Date().toISOString();
+  if (!rl?.limits) return { provider: 'claude-cli', source: 'Claude Code', fetchedAt, plan: o.plan ?? null, windows: [], error: 'Claude Code did not return a usage report.' };
   const windows: LimitWindow[] = rl.limits.map((l: any) => {
     const scope = l.scope?.model?.display_name ?? l.scope?.surface ?? null;
     const label = l.kind === 'session' ? 'Current session (5 hours)'
@@ -42,7 +57,18 @@ export function claudeLimitsFromEvents(events: unknown[], fetchedAt = new Date()
     return { key: scope ? `${l.kind}:${scope}` : String(l.kind), label, usedPercent: Number(l.percent ?? 0),
       resetsAt: l.resets_at ?? null, severity: l.severity ?? null };
   });
-  return { provider: 'claude-cli', source: 'Claude Code /usage', fetchedAt, windows, extra: rl.extra_usage ?? null };
+  return { provider: 'claude-cli', source: 'Claude Code', fetchedAt, plan: o.plan ?? null, windows, extra: rl.extra_usage ?? null };
+}
+
+/** Maps a `get_usage` control response to a snapshot. Exported for tests. */
+export function claudeLimitsFromUsage(res: any, o: { fetchedAt?: string; tier?: unknown } = {}): LimitsSnapshot {
+  return claudeLimitsFromRateLimits(res?.rate_limits, { fetchedAt: o.fetchedAt, plan: claudePlanName(res?.subscription_type, o.tier) });
+}
+
+/** Older Claude Code: `usage_report.rate_limits` inside `/usage` stream-json events. Kept for fixtures. */
+export function claudeLimitsFromEvents(events: unknown[], fetchedAt = new Date().toISOString()): LimitsSnapshot {
+  const report = events.map(findUsageReport).find(Boolean) as { rate_limits?: ClaudeRateLimits } | undefined;
+  return claudeLimitsFromRateLimits(report?.rate_limits, { fetchedAt });
 }
 
 function findUsageReport(o: unknown): unknown {
@@ -55,28 +81,53 @@ function findUsageReport(o: unknown): unknown {
   return undefined;
 }
 
-export interface ClaudeLimitsOptions { bin: string; workDir: string; timeoutMs?: number }
+/** Claude Code's recorded rate-limit tier (`oauthAccount.organizationRateLimitTier` in ~/.claude.json). Not a credential. */
+export function readClaudeTier(file = path.join(os.homedir(), '.claude.json')): string | null {
+  try {
+    const v = (JSON.parse(fs.readFileSync(file, 'utf8')) as any)?.oauthAccount?.organizationRateLimitTier;
+    return typeof v === 'string' ? v : null;
+  } catch { return null; }
+}
 
-/** Runs `/usage` in a locked-down, session-less Claude Code process (no tools, no MCP, no user settings). */
+export interface ClaudeLimitsOptions { bin: string; workDir: string; timeoutMs?: number; tierFile?: string }
+
+/**
+ * Asks a locked-down, session-less Claude Code process for `get_usage` (plan limits only: skip_behaviors) and exits
+ * without sending a message, so no turn runs and no tokens are used.
+ */
 export function readClaudeLimits(o: ClaudeLimitsOptions): Promise<LimitsSnapshot> {
   fs.mkdirSync(o.workDir, { recursive: true, mode: 0o700 });
-  const args = ['-p', '--output-format', 'stream-json', '--verbose', '--setting-sources', '', '--strict-mcp-config', '--tools', '',
-    '--no-session-persistence', '/usage'];
+  const args = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--setting-sources', '',
+    '--strict-mcp-config', '--tools', '', '--no-session-persistence'];
+  const fail = (error: string): LimitsSnapshot => ({ provider: 'claude-cli', source: 'Claude Code', fetchedAt: new Date().toISOString(), windows: [], error });
   return new Promise(resolve => {
-    const events: unknown[] = [];
+    let done = false;
     let buf = '';
     const child = spawn(o.bin, args, { cwd: o.workDir, env: scrubbedEnv({ CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1', CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' }) });
-    const timer = setTimeout(() => { child.kill('SIGKILL'); }, o.timeoutMs ?? 30_000);
+    const finish = (s: LimitsSnapshot) => { if (done) return; done = true; clearTimeout(timer); child.stdin.end(); child.kill(); resolve(s); };
+    const timer = setTimeout(() => finish(fail('Claude Code did not answer the usage request in time.')), o.timeoutMs ?? 30_000);
+    const send = (m: unknown) => { if (!child.stdin.destroyed) child.stdin.write(JSON.stringify(m) + '\n'); };
     child.stdout.on('data', d => {
       buf += d;
       let i;
       while ((i = buf.indexOf('\n')) >= 0) {
         const line = buf.slice(0, i); buf = buf.slice(i + 1);
-        try { events.push(JSON.parse(line)); } catch { /* ignore non-JSON lines */ }
+        let m: any; try { m = JSON.parse(line); } catch { continue; }
+        if (m?.type !== 'control_response') continue;
+        const r = m.response ?? {};
+        if (r.request_id === 'al-init') {
+          if (r.subtype !== 'success') return finish(fail(`Claude Code did not start: ${String(r.error ?? 'initialize failed')}`));
+          send({ type: 'control_request', request_id: 'al-usage', request: { subtype: 'get_usage', skip_behaviors: true } });
+        } else if (r.request_id === 'al-usage') {
+          if (r.subtype !== 'success') return finish(fail(`Claude Code did not return a usage report: ${String(r.error ?? 'request failed')}`));
+          finish(claudeLimitsFromUsage(r.response, { tier: readClaudeTier(o.tierFile) }));
+        }
       }
     });
-    child.on('close', () => { clearTimeout(timer); resolve(claudeLimitsFromEvents(events)); });
-    child.on('error', e => { clearTimeout(timer); resolve({ provider: 'claude-cli', source: 'Claude Code /usage', fetchedAt: new Date().toISOString(), windows: [], error: e.message }); });
+    child.stdin.on('error', () => { /* the process may exit first; handled by close */ });
+    child.on('close', () => finish(fail('Claude Code exited before returning a usage report.')));
+    child.on('error', e => finish(fail(e.message)));
+    send({ type: 'control_request', request_id: 'al-init', request: { subtype: 'initialize' } });
   });
 }
 
