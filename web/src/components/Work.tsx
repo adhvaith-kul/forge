@@ -8,10 +8,11 @@ import {
 } from '../store.ts';
 import {
   TERMINAL_STATES, type AgentEvent, type AgentNode, type CtoDecision, type CtoNote, type CtoNoteLog, type CtoQuestion, type CtoView, type ModelInfo,
-  type NodeState, type Repo, type Ticket, type TicketDetail, type TicketPhase,
+  type NodeState, type Repo, type Ticket, type TicketDetail, type TicketPhase, type MergeCard,
 } from '../types.ts';
 import { EFFORT_LABEL, timeLabel } from '../lib.ts';
 import { Markdown } from './Markdown.tsx';
+import { MergeCardView, MergeFeed, OrchSettingsDialog } from './Merge.tsx';
 import {
   Banner, Button, Checkbox, Dialog, EmptyState, IconButton, RadioGroup, Segmented, Select, Stepper, Switch, Tabs, confirmAction, cx,
   type ListOption,
@@ -40,6 +41,8 @@ const PAUSE_LABEL = { usage_limit: 'paused: usage limit', owner_stopped: 'paused
 const KIND_LABEL = { cto: 'CTO', worker: 'Worker', reviewer: 'Reviewer' } as const;
 
 const isTerminal = (s: NodeState) => TERMINAL_STATES.includes(s);
+/** A stable empty list for store selectors (a new [] each call would re-render forever). */
+const NO_MERGES: MergeCard[] = [];
 const nodeLabel = (n: AgentNode) => (n.kind === 'subagent' ? n.name : KIND_LABEL[n.kind]);
 const modelOf = (n: AgentNode) => n.modelObserved ?? n.modelRequested;
 const effortOf = (n: AgentNode) => n.effortObserved ?? n.effortRequested;
@@ -83,6 +86,8 @@ export function WorkView() {
   const selected = useStore(s => s.workSelected);
   const [tab, setTab] = useState<CtoTab>('chat');
   const [openTicket, setOpenTicket] = useState<string | null>(null);
+  const [mergeOpen, setMergeOpen] = useState<string | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const workMode = work?.agents?.workMode ?? project?.workMode ?? false;
   const nodes = work?.agents?.nodes ?? [];
   const selectedNode = selected ? nodes.find(n => n.id === selected) : undefined;
@@ -95,7 +100,11 @@ export function WorkView() {
           <span className="group-title">Work</span>
           {project && <span className="usage-sub">{project.name}</span>}
         </div>
+        <span className="spacer" />
+        <Button size="sm" onClick={() => setSettingsOpen(true)} data-tip="Reviewers, merge policy, protected paths, check commands">Reviews and merging</Button>
       </header>
+      {settingsOpen && <OrchSettingsDialog onClose={() => setSettingsOpen(false)} />}
+      {mergeOpen && <MergeDialog ticketId={mergeOpen} onClose={() => setMergeOpen(null)} />}
       {!work?.agents || !work.cto ? <div className="work-scroll"><p className="hint work-loading">Loading…</p></div> : (
         <div className="work-scroll">
           <div className="work-inner">
@@ -106,11 +115,12 @@ export function WorkView() {
               </Banner>
             )}
             <NeedsYou nodes={nodes} tickets={work.tickets ?? []} cto={work.cto} onQuestions={() => setTab('questions')}
-              onTicket={id => setOpenTicket(id)} />
+              onTicket={id => setOpenTicket(id)} onMerge={id => setMergeOpen(id)} />
             <div className="work-grid">
               <section className="work-left" aria-label="Org chart and tickets">
                 <OrgChart nodes={nodes} tickets={work.tickets ?? []} cto={work.cto} workMode={workMode} running={work.agents.running} selected={selected} />
                 <TicketList tickets={work.tickets ?? []} nodes={nodes} open={openTicket} onOpen={setOpenTicket} />
+                <MergeFeed />
               </section>
               <section className="work-right" aria-label={selectedNode ? 'Transcript' : 'CTO'}>
                 {selected
@@ -125,6 +135,18 @@ export function WorkView() {
         </div>
       )}
     </main>
+  );
+}
+
+/** The ticket's undecided merge candidate, as a dialog (from Needs you). */
+function MergeDialog({ ticketId, onClose }: { ticketId: string; onClose: () => void }) {
+  const m = useStore(s => s.work?.merges?.merges.find(x => x.ticketId === ticketId && ['awaiting_owner', 'ready_to_merge', 'merging'].includes(x.status)));
+  const last = useStore(s => s.work?.merges?.merges.find(x => x.ticketId === ticketId));
+  const shown = m ?? last;
+  return (
+    <Dialog title="Merge" onClose={onClose} size="lg">
+      {shown ? <MergeCardView m={shown} /> : <p className="hint">This ticket has no merge candidate.</p>}
+    </Dialog>
   );
 }
 
@@ -152,10 +174,12 @@ function WorkModeSwitch({ on, running }: { on: boolean; running: number }) {
 /** Failed agents the owner has dismissed from the strip (explicit, per browser). */
 const dismissedKey = (pid: string) => `work.dismissed.${pid}`;
 
-function NeedsYou({ nodes, tickets, cto, onQuestions, onTicket }: {
-  nodes: AgentNode[]; tickets: Ticket[]; cto: CtoView; onQuestions: () => void; onTicket: (id: string) => void;
+function NeedsYou({ nodes, tickets, cto, onQuestions, onTicket, onMerge }: {
+  nodes: AgentNode[]; tickets: Ticket[]; cto: CtoView; onQuestions: () => void; onTicket: (id: string) => void; onMerge: (ticketId: string) => void;
 }) {
   const pid = useStore(s => s.activeProjectId)!;
+  const allMerges = useStore(s => s.work?.merges?.merges);
+  const merges = allMerges ?? NO_MERGES;
   const [dismissed, setDismissed] = useState<string[]>(() => readPref<string[]>(dismissedKey(pid), []));
   const roots = nodes.filter(n => n.parentId === null);
   const ticketTitle = (id: string | null) => (id ? tickets.find(t => t.id === id)?.title : undefined);
@@ -175,9 +199,11 @@ function NeedsYou({ nodes, tickets, cto, onQuestions, onTicket }: {
       text: <><strong>{t.title}</strong> {t.state.phase === 'escalated' ? `was escalated to you${t.escalation ? `: ${t.escalation.reason}` : ''}` : 'is waiting for you'}</>,
       action: <Button size="sm" variant="link" onClick={() => onTicket(t.id)}>Show ticket</Button> });
   }
-  for (const t of tickets.filter(x => x.state.phase === 'awaiting_merge')) {
-    items.push({ key: `m-${t.id}`, tone: 'approved', text: <><strong>{t.title}</strong> was approved by its reviewers and is ready to merge</>,
-      action: <Button size="sm" variant="link" onClick={() => onTicket(t.id)}>Show ticket</Button> });
+  // Approved changes waiting for the owner's merge decision (eligible ones are the CTO's to merge under the policy).
+  for (const m of merges.filter(x => x.status === 'awaiting_owner')) {
+    items.push({ key: `m-${m.id}`, tone: 'approved',
+      text: <><strong>{m.ticketTitle}</strong> was approved by its reviewers and waits for your merge decision{m.reasons.length ? <span className="needs-quote"> — {m.reasons[0]}{m.reasons.length > 1 ? ` (+${m.reasons.length - 1})` : ''}</span> : null}</>,
+      action: <Button size="sm" variant="link" onClick={() => onMerge(m.ticketId)}>Review merge</Button> });
   }
   for (const n of roots.filter(x => x.state === 'failed' && !dismissed.includes(x.id))) {
     items.push({ key: `f-${n.id}`, tone: 'error',
@@ -410,6 +436,8 @@ function TicketList({ tickets, nodes, open, onOpen }: { tickets: Ticket[]; nodes
 
 function TicketDetailView({ id, updatedAt, nodes }: { id: string; updatedAt: string; nodes: AgentNode[] }) {
   const [d, setD] = useState<TicketDetail | null>(null);
+  const allMerges = useStore(s => s.work?.merges?.merges);
+  const merges = useMemo(() => (allMerges ?? NO_MERGES).filter(m => m.ticketId === id), [allMerges, id]);
   useEffect(() => { void attempt(async () => setD(await api.ticket(id))); }, [id, updatedAt]);
   if (!d) return <p className="hint tk-detail">Loading…</p>;
   const t = d.ticket;
@@ -448,6 +476,17 @@ function TicketDetailView({ id, updatedAt, nodes }: { id: string; updatedAt: str
           </ul>
         )}
       </div>
+      {merges.length > 0 && (
+        <div className="rm-section">
+          <h4>Merge</h4>
+          <MergeCardView m={merges[0]} compact />
+          {merges.length > 1 && (
+            <details className="cto-older"><summary>Earlier candidates ({merges.length - 1})</summary>
+              {merges.slice(1).map(m => <MergeCardView key={m.id} m={m} compact />)}
+            </details>
+          )}
+        </div>
+      )}
       <details className="tk-log">
         <summary>Procedure log ({d.log.length})</summary>
         <ol>

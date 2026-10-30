@@ -180,6 +180,8 @@ export interface ReviewData {
   knowledge: KbItem[]; documents: ReviewDocument[];
   /** The CTO's open questions (project-wide; absent when the listing is for one discussion). */
   questions?: CtoQuestion[];
+  /** Approved changes waiting for the owner's merge decision (project-wide). */
+  merges?: MergeCard[];
   count: number;
 }
 
@@ -246,6 +248,34 @@ export interface Attempt {
   id: string; ticketId: string; number: number; workerNodeId: string | null; worktreePath: string | null; branch: string | null;
   baseSha: string | null; outcome: 'approved' | 'failed' | null; failureReason: string | null; findings: string[]; createdAt: string; endedAt: string | null;
 }
+// ---------- merging (server/orchestrator/merger.ts, controller.ts MergeRow; docs/ORCHESTRATOR.md §8 O4) ----------
+export type MergeStatus = 'ready_to_merge' | 'awaiting_owner' | 'merging' | 'merged' | 'refused' | 'rejected' | 'superseded' | 'reverted';
+export interface MergeCheckRun { command: string; exitCode: number | null; timedOut: boolean; tail?: string }
+export interface ReviewFinding { file: string; line?: number | null; severity: string; summary: string }
+export interface MergeCard {
+  id: string; ticketId: string; projectId: string; attempt: number; output: number; commitSha: string; eligible: boolean;
+  reasons: string[]; reasonCodes: string[]; status: MergeStatus; createdAt: string; baseSha: string | null; changedPaths: string[]; diffStat: string | null;
+  requestedBy: 'cto' | 'owner' | null; requestedAt: string | null; overrideCodes: string[] | null; note: string | null;
+  mergeChecks: { status: 'passed' | 'failed' | 'not_configured' | 'same_tree'; results: MergeCheckRun[] } | null;
+  mergeCommit: string | null; mergedBy: 'cto' | 'owner' | null; mergedAt: string | null; outcome: string | null; revertCommit: string | null; revertedAt: string | null;
+  ticketTitle: string; roadmapItemId: string | null; mergePolicy: MergePolicy;
+  reviews: { reviewer: ReviewerKind; model: string; status: string; findings: ReviewFinding[]; flagForOwner: boolean; flagReason: string | null }[];
+  checks: { status: 'running' | 'passed' | 'failed' | 'not_configured' | 'cancelled'; results: MergeCheckRun[] } | null;
+  files: { path: string; protected: boolean }[];
+}
+export interface MergeBase { branch: string; clonePath: string; tip: string; syncedSha: string; aheadOfSynced: number; behindSynced: number; pullCommand: string }
+export interface MergesView { merges: MergeCard[]; base: MergeBase | null }
+
+// ---------- orchestrator settings (server/orchestrator/settings.ts) ----------
+export type ReviewerKind = 'gpt' | 'claude' | 'openrouter';
+export type MergePolicy = 'owner_approves_all' | 'cto_merges_eligible';
+export interface ReviewerSetting { kind: ReviewerKind; model: string; effort?: string }
+export interface OrchSettings {
+  reviewers: ReviewerSetting[]; mergePolicy: MergePolicy; protectedGlobs: string[]; checkCommands: string[]; workerMaxTurns: number | null; allowedDomains: string[];
+  /** Information only (e.g. a reviewer on a model the workers use); never a refusal. */
+  notes?: string[];
+}
+
 export interface TicketLogEntry { seq: number; event: { type: string } & Record<string, unknown>; before: TicketState; after: TicketState; at: string }
 export interface TicketDetail { ticket: Ticket; attempts: Attempt[]; log: TicketLogEntry[] }
 

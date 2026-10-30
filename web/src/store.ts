@@ -8,7 +8,7 @@ import { useSyncExternalStore } from 'react';
 import { ApiError, api, token } from './api.ts';
 import type {
   AppEvent, Discussion, DiscussionView, DocDetail, DocumentSummary, Effort, Group, GroupView, KbItem, Message, Project, ProviderStatus, Repo,
-  ReviewData, RoadmapEvent, RoadmapView, Run, Source, UsageView, AgentNode, AgentsView, CtoView, Ticket,
+  ReviewData, RoadmapEvent, RoadmapView, Run, Source, UsageView, AgentNode, AgentsView, CtoView, Ticket, MergesView,
 } from './types.ts';
 
 export interface Optimistic { clientId: string; discussionId: string; text: string; targets: string[]; replyToId: string | null; error?: string }
@@ -31,7 +31,7 @@ const workFromPath = (path: string) => {
 };
 
 /** The active project's orchestrator data (server/http/api-orchestrator.ts, api-cto.ts); each part is null until loaded. */
-export interface WorkData { agents: AgentsView | null; tickets: Ticket[] | null; cto: CtoView | null }
+export interface WorkData { agents: AgentsView | null; tickets: Ticket[] | null; cto: CtoView | null; merges?: MergesView | null }
 
 export interface State {
   /** Non-archived projects, ordered by last activity (newest first). */
@@ -675,10 +675,10 @@ export async function openSpecLink(artifactId: string, section?: string) {
 export async function loadWork() {
   const pid = state.activeProjectId;
   if (!pid) return;
-  const [agents, tickets, cto] = await Promise.all([api.agents(pid), api.tickets(pid), api.cto(pid)]);
+  const [agents, tickets, cto, merges] = await Promise.all([api.agents(pid), api.tickets(pid), api.cto(pid), api.merges(pid).catch(() => null)]);
   if (state.activeProjectId !== pid) return;
   setState(s => ({
-    work: { agents, tickets: tickets.tickets, cto },
+    work: { agents, tickets: tickets.tickets, cto, merges },
     projects: s.projects.map(p => p.id === pid ? { ...p, workMode: agents.workMode } : p),
   }));
 }
@@ -691,9 +691,11 @@ async function loadCto() {
 async function loadTickets() {
   const pid = state.activeProjectId;
   if (!pid || !state.work) return;
-  const { tickets } = await api.tickets(pid);
-  if (state.activeProjectId === pid && state.work) setState(s => ({ work: { ...s.work!, tickets } }));
+  const [{ tickets }, merges] = await Promise.all([api.tickets(pid), api.merges(pid).catch(() => null)]);
+  if (state.activeProjectId === pid && state.work) setState(s => ({ work: { ...s.work!, tickets, merges } }));
 }
+/** Re-read tickets and merges after an owner merge action (their events also arrive). */
+export async function refreshTickets() { await loadTickets(); }
 let ctoTimer: ReturnType<typeof setTimeout> | undefined;
 let ticketsTimer: ReturnType<typeof setTimeout> | undefined;
 /** `cto.updated` / `ticket.updated` arrive once per change; a burst becomes one refetch. */
@@ -856,8 +858,8 @@ function applyEvent(e: AppEvent) {
   if (e.type === 'sources.updated') { onSourcesUpdated(); return; }
   if (e.type === 'roadmap.updated') { scheduleRoadmap(); return; }
   if (e.type === 'agent.updated') { mergeNodes(e.nodes); return; }
-  if (e.type === 'ticket.updated') { scheduleTickets(); return; }
-  if (e.type === 'cto.updated') { scheduleCto(); if (e.what === 'questions') scheduleReview(); return; }
+  if (e.type === 'ticket.updated') { scheduleTickets(); scheduleReview(); return; }
+  if (e.type === 'cto.updated') { scheduleCto(); if (e.what === 'questions' || e.what === 'merges') scheduleReview(); if (e.what === 'merges') scheduleTickets(); return; }
   const view = state.discussionView;
   if (e.type === 'discussion.updated') {
     setState(s => ({

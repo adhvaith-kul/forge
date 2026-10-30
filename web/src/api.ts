@@ -4,6 +4,7 @@ import type {
   ModelCatalog, OpenRouterAccountView, Participant, Project, Proposal, ProviderStatus, Repo, ReviewData, RoadmapEvent, RoadmapItem, RoadmapLevel,
   RoadmapLink, RoadmapStatus, RoadmapView, Run, SearchResult, Source, SourceChunk, SourceHit, SourceOutline, UsageView,
   AgentEvent, AgentsView, CtoDecision, CtoMessage, CtoNote, CtoNoteLog, CtoQuestion, CtoSettings, CtoView, Ticket, TicketDetail,
+  MergeCard, MergesView, OrchSettings,
 } from './types.ts';
 
 export const token = document.querySelector<HTMLMetaElement>('meta[name="al-token"]')?.content ?? '';
@@ -145,6 +146,13 @@ export const api = {
   setWorkMode: (projectId: string, on: boolean) => call<{ workMode: boolean; stopped: number }>('POST', `/projects/${projectId}/work-mode`, { on }),
   tickets: (projectId: string) => call<{ tickets: Ticket[] }>('GET', `/projects/${projectId}/tickets`),
   ticket: (id: string) => call<TicketDetail>('GET', `/tickets/${id}`),
+  // Workers, reviews and merging (server/http/api-workers.ts).
+  orchSettings: (projectId: string) => call<OrchSettings>('GET', `/projects/${projectId}/orchestrator/settings`),
+  updateOrchSettings: (projectId: string, b: Partial<Omit<OrchSettings, 'notes'>>) => call<OrchSettings>('PATCH', `/projects/${projectId}/orchestrator/settings`, b),
+  merges: (projectId: string) => call<MergesView>('GET', `/projects/${projectId}/merges`),
+  decideMerge: (ticketId: string, b: { decision: 'approve' | 'reject'; commitSha: string; note?: string }) =>
+    call<{ merge: MergeCard; ticket: Ticket }>('POST', `/tickets/${ticketId}/merge`, b),
+  revertMerge: (ticketId: string) => call<{ merge: MergeCard; ticket: Ticket }>('POST', `/tickets/${ticketId}/revert`, {}),
   cto: (projectId: string) => call<CtoView>('GET', `/projects/${projectId}/cto`),
   ctoBrief: (projectId: string) => call<{ brief: string }>('GET', `/projects/${projectId}/cto/brief`),
   ctoSend: (projectId: string, text: string) => call<{ message: CtoMessage }>('POST', `/projects/${projectId}/cto/messages`, { text }),

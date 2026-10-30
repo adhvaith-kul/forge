@@ -1,0 +1,322 @@
+// Merging (docs/ORCHESTRATOR.md §8 O4): the owner's merge card (Review inbox, Work "Needs you", ticket details),
+// the project's merge feed with revert, and the settings for reviews and merging. Every value is a server field.
+import { useEffect, useState } from 'react';
+import { api } from '../api.ts';
+import { attempt, loadReview, refreshTickets, toast, useStore } from '../store.ts';
+import type { MergeBase, MergeCard, MergeStatus, ModelInfo, OrchSettings, ReviewerKind } from '../types.ts';
+import { EFFORT_LABEL, timeLabel } from '../lib.ts';
+import { Banner, Button, Checkbox, Dialog, IconButton, RadioGroup, Select, Status, Stepper, confirmAction, cx, type StatusKind } from '../ui/index.ts';
+
+export const MERGE_STATUS: Record<MergeStatus, { label: string; kind: StatusKind }> = {
+  awaiting_owner: { label: 'Waits for you', kind: 'review' },
+  ready_to_merge: { label: 'Ready · the CTO may merge it', kind: 'approved' },
+  merging: { label: 'Merging', kind: 'progress' },
+  merged: { label: 'Merged', kind: 'approved' },
+  refused: { label: 'Not merged · sent back', kind: 'error' },
+  rejected: { label: 'Rejected by you', kind: 'neutral' },
+  superseded: { label: 'Replaced by a newer output', kind: 'neutral' },
+  reverted: { label: 'Reverted', kind: 'neutral' },
+};
+const REVIEWER_LABEL: Record<ReviewerKind, string> = { gpt: 'GPT', claude: 'Claude', openrouter: 'OpenRouter' };
+const REVIEW_STATUS: Record<string, string> = { approved: 'approved', changes: 'requested changes', failed: 'failed', running: 'reviewing', skipped: 'skipped' };
+const CHECKS_LABEL: Record<string, string> = {
+  passed: 'passed', failed: 'failed', not_configured: 'no check commands configured', running: 'running', cancelled: 'not run', same_tree: 'same tree as the reviewed output (already passed)',
+};
+const short = (sha: string | null | undefined) => (sha ? sha.slice(0, 12) : '');
+const PENDING: MergeStatus[] = ['awaiting_owner', 'ready_to_merge'];
+
+/** One merge candidate: what the owner decides on. `compact` drops the header (inside ticket details). */
+export function MergeCardView({ m, compact }: { m: MergeCard; compact?: boolean }) {
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState(false);
+  const base = useStore(s => s.work?.merges?.base ?? null);
+  const pending = PENDING.includes(m.status);
+  const st = MERGE_STATUS[m.status];
+  const decide = async (decision: 'approve' | 'reject') => {
+    const reasons = m.reasons;
+    const ok = await confirmAction(decision === 'approve' ? {
+      title: `Merge “${m.ticketTitle}”?`, confirmLabel: 'Approve and merge',
+      body: <>
+        <p>Commit <code>{short(m.commitSha)}</code> is merged into <code>{base?.branch ?? 'the base branch'}</code> in Assembly Line's copy of the repository (not pushed).
+          The app re-checks it first; anything new sends it back to you.</p>
+        {reasons.length > 0 && <><p>Your approval covers:</p><ul>{reasons.map(r => <li key={r}>{r}</li>)}</ul></>}
+      </>,
+    } : {
+      title: `Reject “${m.ticketTitle}”?`, confirmLabel: 'Reject', danger: true,
+      body: note.trim() ? <p>Your note goes to the worker as findings for its next output.</p>
+        : <p>Without a note the worker only learns that you rejected it. It counts as an output in the attempt.</p>,
+    });
+    if (!ok) return;
+    setBusy(true);
+    const r = await attempt(() => api.decideMerge(m.ticketId, { decision, commitSha: m.commitSha, note: note.trim() || undefined }));
+    setBusy(false);
+    if (r) {
+      toast(decision === 'approve' ? 'Approved · merging' : 'Rejected · sent to the worker', 'info');
+      setNote('');
+      void refreshTickets().catch(() => {}); void loadReview().catch(() => {});
+    }
+  };
+  return (
+    <article className={cx('kb-item merge-card', `is-${m.status}`, compact && 'is-compact')} data-merge={m.id}>
+      {!compact && (
+        <header>
+          <span className="merge-kind">merge</span>
+          <span className="merge-title">{m.ticketTitle}</span>
+          <Status kind={st.kind} dot>{st.label}</Status>
+        </header>
+      )}
+      <p className="meta-line">
+        {compact && <Status kind={st.kind} dot>{st.label}</Status>}
+        <span>attempt {m.attempt} · output {m.output}</span>
+        <span><code data-tip={m.commitSha}>{short(m.commitSha)}</code></span>
+        {m.diffStat && <span className="num">{m.diffStat}</span>}
+        <span>{timeLabel(m.createdAt)}</span>
+      </p>
+      {m.outcome && !pending && <p className={cx('merge-outcome', m.status === 'refused' && 'is-error')}>{m.outcome}</p>}
+      {pending && m.reasons.length > 0 && (
+        <div className="merge-reasons">
+          <span className="subhead">Why it needs you</span>
+          <ul>{m.reasons.map(r => <li key={r}>{r}</li>)}</ul>
+        </div>
+      )}
+      {m.status === 'merged' && m.mergeCommit && (
+        <p className="merge-done">Merged by {m.mergedBy === 'cto' ? 'the CTO' : 'you'} as <code data-tip={m.mergeCommit}>{short(m.mergeCommit)}</code>
+          {m.mergedAt && <span className="hint"> · {timeLabel(m.mergedAt)}</span>}
+          {m.mergeChecks && <span className="hint"> · checks on the merge result: {CHECKS_LABEL[m.mergeChecks.status]}</span>}</p>
+      )}
+      {m.status === 'reverted' && <p className="merge-done">Reverted by you as <code>{short(m.revertCommit)}</code>{m.revertedAt && <span className="hint"> · {timeLabel(m.revertedAt)}</span>}</p>}
+      <div className="merge-grid">
+        <section aria-label="Reviews">
+          <span className="subhead">Reviews</span>
+          {m.reviews.length === 0 ? <p className="hint">None recorded.</p> : (
+            <ul className="merge-reviews">
+              {m.reviews.map((r, i) => (
+                <li key={i}>
+                  <span className={cx('merge-verdict', `is-${r.status}`)}>{r.status === 'approved' ? '✓' : r.status === 'changes' ? '✗' : '·'}</span>{' '}
+                  <strong>{REVIEWER_LABEL[r.reviewer]}</strong> <span className="hint">{r.model}</span> {REVIEW_STATUS[r.status] ?? r.status}
+                  {r.flagForOwner && <span className="merge-flag" data-tip={r.flagReason ?? undefined}> · flagged for you{r.flagReason ? `: ${r.flagReason}` : ''}</span>}
+                  {r.findings.length > 0 && (
+                    <ul className="tk-findings">{r.findings.map((f, j) => (
+                      <li key={j}><span className="merge-sev">[{f.severity}]</span> <code>{f.file}{f.line ? `:${f.line}` : ''}</code> — {f.summary}</li>
+                    ))}</ul>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+        <section aria-label="Checks">
+          <span className="subhead">Checks</span>
+          {!m.checks ? <p className="hint">Not run.</p> : (
+            <>
+              <p className={cx('merge-checks', `is-${m.checks.status}`)}>{CHECKS_LABEL[m.checks.status] ?? m.checks.status}</p>
+              {m.checks.results.map((r, i) => (
+                <details key={i} className="merge-check">
+                  <summary><code>{r.command}</code> {r.timedOut ? 'timed out' : `exit ${r.exitCode}`}</summary>
+                  {r.tail ? <pre className="merge-tail">{r.tail}</pre> : <p className="hint">No output.</p>}
+                </details>
+              ))}
+            </>
+          )}
+        </section>
+      </div>
+      <section aria-label="Changed files">
+        <span className="subhead">Changed files <span className="hint num">{m.files.length}</span></span>
+        <ul className="merge-files">
+          {m.files.map(f => <li key={f.path} className={cx(f.protected && 'is-protected')}><code>{f.path}</code>{f.protected && <span className="merge-protected">protected</span>}</li>)}
+        </ul>
+      </section>
+      {pending && (
+        <div className="merge-actions">
+          <textarea className="control" rows={2} value={note} onChange={e => setNote(e.target.value)} aria-label="Note"
+            placeholder="Note (optional; on reject it goes to the worker)" maxLength={4000} />
+          <div className="row">
+            {m.status === 'ready_to_merge' && <span className="hint">Eligible: the CTO may merge it under your policy. You can decide now.</span>}
+            <span className="spacer" />
+            <Button size="sm" variant="ghost" disabled={busy} onClick={() => void decide('reject')}>Reject</Button>
+            <Button size="sm" variant="primary" loading={busy} onClick={() => void decide('approve')}>Approve merge</Button>
+          </div>
+        </div>
+      )}
+      {m.status === 'merging' && <p className="hint"><span className="spinner" aria-hidden="true" /> Re-checking and merging…</p>}
+    </article>
+  );
+}
+
+/** Where merged work lives, and the command that brings it into the owner's checkout. */
+export function MergeBaseLine({ base }: { base: MergeBase }) {
+  const copy = () => void navigator.clipboard?.writeText(base.pullCommand).then(() => toast('Copied', 'info'), () => toast('Could not copy', 'error'));
+  return (
+    <div className="merge-base">
+      <p className="hint">
+        Merges land on <code>{base.branch}</code> in Assembly Line's copy of the repository; nothing is pushed.{' '}
+        {base.aheadOfSynced > 0
+          ? <>{base.aheadOfSynced} commit{base.aheadOfSynced === 1 ? ' is' : 's are'} not in your repository yet. To bring {base.aheadOfSynced === 1 ? 'it' : 'them'} into your checkout:</>
+          : <>It matches your repository.</>}
+      </p>
+      {base.aheadOfSynced > 0 && (
+        <div className="merge-cmd"><code>{base.pullCommand}</code><IconButton label="Copy command" icon="copy" size="sm" onClick={copy} /></div>
+      )}
+    </div>
+  );
+}
+
+/** The project's merges, newest first: merged (by the CTO or you) with revert, and everything that did not merge. */
+export function MergeFeed() {
+  const merges = useStore(s => s.work?.merges ?? null);
+  const [all, setAll] = useState(false);
+  if (!merges) return null;
+  const done = merges.merges.filter(m => m.status === 'merged' || m.status === 'reverted');
+  const other = merges.merges.filter(m => !['merged', 'reverted', ...PENDING, 'merging'].includes(m.status));
+  const revert = async (m: MergeCard) => {
+    if (!(await confirmAction({ title: `Revert “${m.ticketTitle}”?`, confirmLabel: 'Revert merge', danger: true,
+      body: <p>A revert commit undoes <code>{short(m.mergeCommit)}</code> on <code>{merges.base?.branch ?? 'the base branch'}</code>. The roadmap item goes back to Ready.</p> }))) return;
+    const r = await attempt(() => api.revertMerge(m.ticketId));
+    if (r) { toast('Reverted', 'info'); void refreshTickets().catch(() => {}); }
+  };
+  return (
+    <section className="work-card" aria-label="Merges">
+      <div className="work-h-row">
+        <h2 className="work-h">Merges</h2>
+        <span className="hint">{done.filter(m => m.status === 'merged').length} merged · {done.filter(m => m.mergedBy === 'cto').length} by the CTO</span>
+      </div>
+      {merges.base && <MergeBaseLine base={merges.base} />}
+      {done.length === 0 ? <p className="hint">Nothing merged yet.</p> : (
+        <ul className="merge-feed">
+          {done.map(m => (
+            <li key={m.id} className={cx(m.status === 'reverted' && 'is-reverted')}>
+              <span className={cx('merge-by', m.mergedBy === 'cto' && 'is-cto')}>{m.mergedBy === 'cto' ? 'CTO' : 'You'}</span>
+              <span className="merge-feed-title">{m.ticketTitle}</span>
+              <code data-tip={m.mergeCommit ?? undefined}>{short(m.mergeCommit)}</code>
+              <span className="hint">{m.mergedAt ? timeLabel(m.mergedAt) : ''}</span>
+              {m.status === 'reverted'
+                ? <span className="hint">reverted</span>
+                : <Button variant="link" size="sm" onClick={() => void revert(m)}>Revert</Button>}
+            </li>
+          ))}
+        </ul>
+      )}
+      {other.length > 0 && (
+        <details className="cto-older" open={all} onToggle={e => setAll((e.target as HTMLDetailsElement).open)}>
+          <summary>Not merged ({other.length})</summary>
+          {all && other.map(m => <MergeCardView key={m.id} m={m} />)}
+        </details>
+      )}
+    </section>
+  );
+}
+
+// ------------------------------------------------------------------ settings: reviews and merging
+
+const KINDS: ReviewerKind[] = ['gpt', 'claude', 'openrouter'];
+const KIND_HINT: Record<ReviewerKind, string> = {
+  gpt: 'Codex on your ChatGPT plan', claude: 'Claude Code on your Claude plan', openrouter: 'Your OpenRouter key and credits',
+};
+const REVIEW_EFFORTS = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
+const lines = (s: string) => s.split('\n').map(x => x.trim()).filter(Boolean);
+
+/** The project's orchestrator settings (server/orchestrator/settings.ts), validated by the server. */
+export function OrchSettingsDialog({ onClose }: { onClose: () => void }) {
+  const pid = useStore(s => s.activeProjectId)!;
+  const [s, setS] = useState<OrchSettings | null>(null);
+  const [models, setModels] = useState<Record<'gpt' | 'claude', ModelInfo[]>>({ gpt: [], claude: [] });
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  // Form state
+  const [on, setOn] = useState<Record<ReviewerKind, boolean>>({ gpt: false, claude: false, openrouter: false });
+  const [model, setModel] = useState<Record<ReviewerKind, string>>({ gpt: '', claude: '', openrouter: '' });
+  const [effort, setEffort] = useState<Record<ReviewerKind, string>>({ gpt: '', claude: '', openrouter: '' });
+  const [policy, setPolicy] = useState<OrchSettings['mergePolicy']>('owner_approves_all');
+  const [globs, setGlobs] = useState('');
+  const [checks, setChecks] = useState('');
+  const [domains, setDomains] = useState('');
+  const [turnsOn, setTurnsOn] = useState(false);
+  const [turns, setTurns] = useState(40);
+  const fill = (x: OrchSettings) => {
+    setS(x);
+    const o = { gpt: false, claude: false, openrouter: false }, m = { gpt: '', claude: '', openrouter: '' }, e = { gpt: '', claude: '', openrouter: '' };
+    for (const r of x.reviewers) { o[r.kind] = true; m[r.kind] = r.model; e[r.kind] = r.effort ?? ''; }
+    setOn(o); setModel(m); setEffort(e);
+    setPolicy(x.mergePolicy); setGlobs(x.protectedGlobs.join('\n')); setChecks(x.checkCommands.join('\n')); setDomains(x.allowedDomains.join('\n'));
+    setTurnsOn(x.workerMaxTurns !== null); setTurns(x.workerMaxTurns ?? 40);
+  };
+  useEffect(() => {
+    void attempt(async () => fill(await api.orchSettings(pid)));
+    void api.models('chatgpt').then(c => setModels(m => ({ ...m, gpt: c.models }))).catch(() => {});
+    void api.models('claude-cli').then(c => setModels(m => ({ ...m, claude: c.models }))).catch(() => {});
+  }, [pid]);
+  const save = async () => {
+    setBusy(true); setError(null);
+    try {
+      const reviewers = KINDS.filter(k => on[k]).map(k => ({ kind: k, model: model[k].trim(), ...(k !== 'openrouter' && effort[k] ? { effort: effort[k] } : {}) }));
+      fill(await api.updateOrchSettings(pid, {
+        reviewers, mergePolicy: policy, protectedGlobs: lines(globs), checkCommands: lines(checks), allowedDomains: lines(domains), workerMaxTurns: turnsOn ? turns : null,
+      }));
+      toast('Settings saved', 'info');
+      void refreshTickets().catch(() => {});
+    } catch (e) { setError((e as Error).message); }
+    finally { setBusy(false); }
+  };
+  const modelOptions = (k: 'gpt' | 'claude') => [
+    { value: '', label: 'Choose a model' },
+    ...models[k].map(m => ({ value: m.id, label: m.displayName, secondary: m.id })),
+    ...(model[k] && !models[k].some(m => m.id === model[k]) ? [{ value: model[k], label: model[k], secondary: 'current' }] : []),
+  ];
+  return (
+    <Dialog title="Reviews and merging" onClose={onClose} size="lg"
+      footer={<><span className="spacer" /><Button onClick={onClose}>Close</Button><Button variant="primary" loading={busy} disabled={!s} onClick={() => void save()}>Save settings</Button></>}>
+      {!s ? <p className="hint">Loading…</p> : (
+        <div className="orch-settings">
+          {error && <Banner tone="danger">{error}</Banner>}
+          {(s.notes ?? []).map(n => <Banner key={n} tone="info">{n}</Banner>)}
+          <fieldset className="orch-group">
+            <legend className="field-label">Reviewers · every selected reviewer must approve each output</legend>
+            {KINDS.map(k => (
+              <div key={k} className="orch-reviewer">
+                <Checkbox label={REVIEWER_LABEL[k]} description={KIND_HINT[k]} checked={on[k]} onChange={e => setOn(o => ({ ...o, [k]: e.target.checked }))} />
+                {on[k] && (
+                  <div className="row orch-reviewer-model">
+                    {k === 'openrouter'
+                      ? <input className="control mono" value={model.openrouter} placeholder="provider/model" aria-label="OpenRouter model"
+                          onChange={e => setModel(m => ({ ...m, openrouter: e.target.value }))} />
+                      : <Select label={`${REVIEWER_LABEL[k]} reviewer model`} value={model[k]} onChange={v => setModel(m => ({ ...m, [k]: v }))} options={modelOptions(k)} showSecondary mono />}
+                    {k !== 'openrouter' && (
+                      <Select label={`${REVIEWER_LABEL[k]} reviewer effort`} value={effort[k]} onChange={v => setEffort(m => ({ ...m, [k]: v }))}
+                        options={[{ value: '', label: 'Default effort' }, ...REVIEW_EFFORTS.map(x => ({ value: x, label: EFFORT_LABEL[x] ?? x }))]} />
+                    )}
+                  </div>
+                )}
+              </div>
+            ))}
+            <p className="field-hint">Any model may review, including the one a worker uses. A reviewer from another provider usually catches more.</p>
+          </fieldset>
+          <RadioGroup label="Merging" value={policy} onChange={setPolicy} options={[
+            { value: 'owner_approves_all', label: 'I approve every merge', description: 'Approved changes wait for you in the Review inbox.' },
+            { value: 'cto_merges_eligible', label: 'The CTO merges eligible changes',
+              description: 'Every reviewer approved, checks passed, it applies cleanly, no protected path, nothing flagged for you. Everything else waits for you.' },
+          ]} />
+          <label className="field">
+            <span className="field-label">Protected paths · one per line; a change touching one always waits for you</span>
+            <textarea className="control mono" rows={5} value={globs} onChange={e => setGlobs(e.target.value)} />
+          </label>
+          <label className="field">
+            <span className="field-label">Check commands · one per line, run in the OS sandbox before each review and on the merge result</span>
+            <textarea className="control mono" rows={2} value={checks} onChange={e => setChecks(e.target.value)} placeholder="npm test" />
+            <span className="field-hint">Without one, nothing is eligible for the CTO to merge.</span>
+          </label>
+          <label className="field">
+            <span className="field-label">Network for Claude workers · domains, one per line (check commands never get network)</span>
+            <textarea className="control mono" rows={2} value={domains} onChange={e => setDomains(e.target.value)} placeholder="registry.npmjs.org" />
+          </label>
+          <div className="field">
+            <span className="field-label">Worker turn limit</span>
+            <div className="row">
+              <Checkbox label="Limit each worker turn" checked={turnsOn} onChange={e => setTurnsOn(e.target.checked)} />
+              {turnsOn && <Stepper label="Turns" value={turns} min={1} max={1000} onChange={setTurns} />}
+            </div>
+          </div>
+        </div>
+      )}
+    </Dialog>
+  );
+}
