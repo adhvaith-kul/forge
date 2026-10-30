@@ -986,3 +986,54 @@ button.pbadge:hover .avatar { outline: 1px solid var(--ink-2); outline-offset: 1
 /* Question text in the Needs you strip renders its inline formatting on one line. */
 .needs-quote :is(p, div) { display: inline; margin: 0; }
 .needs-quote * { font: inherit; font-style: revert; font-weight: revert; }
+
+/* ---------------------------------------------------------------- merging (Merge.tsx, docs/ORCHESTRATOR.md §8 O4) */
+.merge-card header { align-items: baseline; }
+.merge-card.is-compact { padding-top: 0; border-top: 0; }
+.merge-card.is-superseded, .merge-card.is-rejected, .merge-card.is-reverted { opacity: .7; }
+.merge-kind { color: var(--ink-3); font-size: var(--text-small); }
+.merge-kind::before { content: "["; } .merge-kind::after { content: "]"; }
+.merge-title { flex: 1 1 24ch; min-width: 0; font-weight: var(--w-strong); color: var(--ink); overflow-wrap: anywhere; }
+.merge-outcome { margin: 0; font-size: var(--text-small); color: var(--ink-2); }
+.merge-outcome.is-error { color: var(--danger); }
+.merge-reasons { padding: var(--s-1) 1ch; border-left: 2px solid var(--draft); background: var(--draft-tint); font-size: var(--text-small); }
+.merge-reasons ul { margin: 2px 0 0; padding-left: 2ch; }
+.merge-done { margin: 0; font-size: var(--text-small); color: var(--approved); }
+.merge-grid { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: var(--s-2) 3ch; }
+@media (max-width: 900px) { .merge-grid { grid-template-columns: minmax(0, 1fr); } }
+.merge-grid > section, .merge-card > section { display: flex; flex-direction: column; gap: 2px; min-width: 0; font-size: var(--text-small); }
+.merge-reviews { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.merge-verdict { display: inline-block; width: 1ch; color: var(--ink-3); }
+.merge-verdict.is-approved { color: var(--approved); }
+.merge-verdict.is-changes, .merge-verdict.is-failed { color: var(--danger); }
+.merge-flag { color: var(--draft); }
+.merge-sev { color: var(--ink-3); }
+.merge-checks { margin: 0; color: var(--ink-2); }
+.merge-checks.is-passed { color: var(--approved); }
+.merge-checks.is-failed { color: var(--danger); }
+.merge-check summary { cursor: pointer; color: var(--ink-2); }
+.merge-tail { max-height: 160px; overflow: auto; margin: 4px 0 0; padding: 4px 1ch; background: var(--surface); border-radius: var(--r-control);
+  font-size: var(--text-code-sm); line-height: var(--lh-code-sm); white-space: pre-wrap; overflow-wrap: anywhere; }
+.merge-files { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 2px 2ch; }
+.merge-files code { font-size: var(--text-code-sm); }
+.merge-files .is-protected code { color: var(--draft); }
+.merge-protected { margin-left: 1ch; color: var(--draft); font-size: var(--text-small); }
+.merge-protected::before { content: "["; } .merge-protected::after { content: "]"; }
+.merge-actions { display: flex; flex-direction: column; gap: var(--s-2); padding-top: var(--s-2); border-top: 1px dashed var(--line); }
+.merge-base p { margin: 0; }
+.merge-cmd { display: flex; align-items: center; gap: 1ch; margin-top: 4px; padding: 2px 1ch; background: var(--surface); border-radius: var(--r-control); }
+.merge-cmd code { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: var(--text-code-sm); }
+.merge-feed { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.merge-feed li { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 1.5ch; min-height: 26px; padding: 3px 0; border-top: 1px dashed var(--line); font-size: var(--text-small); }
+.merge-feed li.is-reverted .merge-feed-title { text-decoration: line-through; color: var(--ink-3); }
+.merge-feed-title { flex: 1 1 20ch; min-width: 0; overflow-wrap: anywhere; color: var(--ink); }
+.merge-feed code { font-size: var(--text-code-sm); color: var(--ink-2); }
+.merge-by { width: 4ch; color: var(--ink-2); }
+.merge-by.is-cto { color: var(--accent); }
+.orch-settings { display: flex; flex-direction: column; gap: var(--s-4); }
+.orch-group { margin: 0; padding: 0; border: 0; display: flex; flex-direction: column; gap: var(--s-2); }
+.orch-reviewer { display: flex; flex-direction: column; gap: 4px; }
+.orch-reviewer-model { margin-left: 3ch; gap: 1ch; flex-wrap: wrap; }
+.orch-reviewer-model .control { min-width: 28ch; }
+.chat-head .spacer + .btn { flex: none; }
+.dialog .merge-card:first-child { padding-top: 0; border-top: 0; }

@@ -9,6 +9,7 @@ import { ChangesView } from './Changes.tsx';
 import { Markdown } from './Markdown.tsx';
 import { KbCard } from './Knowledge.tsx';
 import { QuestionCard } from './Work.tsx';
+import { MergeCardView } from './Merge.tsx';
 import { Button, EmptyState, Icon, confirmAction } from '../ui/index.ts';
 
 interface Group { key: string; discussionId: string | null; label: string; documents: ReviewDocument[]; knowledge: KbItem[] }
@@ -48,7 +49,18 @@ export function ReviewTab() {
           {review.questions!.map(q => <QuestionCard key={q.id} q={q} tickets={tickets} />)}
         </section>
       )}
-      {list.length === 0 && !(review.questions ?? []).length && (
+      {(review.merges ?? []).length > 0 && (
+        <section className="review-group">
+          <header className="review-group-head">
+            <span className="kb-group-name">Merges waiting for you</span>
+            <span className="spacer" />
+            <Button variant="link" size="sm" onClick={() => openWork()}>Open Work</Button>
+            <span className="hint num">{review.merges!.length}</span>
+          </header>
+          {review.merges!.map(m => <MergeCardView key={m.id} m={m} />)}
+        </section>
+      )}
+      {list.length === 0 && !(review.questions ?? []).length && !(review.merges ?? []).length && (
         <EmptyState icon="doc" title="Nothing to review">
           Document versions written by participants, and knowledge they propose, appear here.
         </EmptyState>

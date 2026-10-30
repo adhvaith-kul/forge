@@ -4,6 +4,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { createApp } from '../server/app.ts';
 import { FakeProvider, type FakeReply } from '../server/providers/fake.ts';
 import { findSection } from '../server/core/artifacts.ts';
@@ -20,6 +21,8 @@ import type { RootSpec } from '../server/orchestrator/types.ts';
 const dataDir = process.env.AL_DATA_DIR ?? fs.mkdtempSync(path.join(os.tmpdir(), 'al-dev-'));
 const port = Number(process.env.AL_PORT ?? 4318);
 let app: Awaited<ReturnType<typeof createApp>>;
+/** The ticket controller's effect listeners, detached while seeded history is written (see seedWork, seedMerging). */
+let quietTickets: typeof app.tickets.effectListeners = [];
 
 const SPEC = `# Assessment engine — specification
 
@@ -315,6 +318,7 @@ if (!app.store.projects().length) {
       status: 'awaiting_approval', epoch: 0, provider: 'chatgpt', model: 'fake-large', effort: 'high' });
   }
   seedRoadmap(project.id, group.id, firstDisc.id);
+  await seedMerging(project.id);
 }
 
 console.log(`Assembly Line (fake providers) → ${app.url}\nData: ${dataDir}`);
@@ -464,6 +468,8 @@ function reviewerEvents(thread: string, verdict: string, tokens: number): Ev[] {
 
 /** Four tickets in different phases, the agents that worked on them, and the CTO's memory. Work mode is on for this project. */
 function seedWork(projectId: string, rm: Roadmap, id: (t: string) => string) {
+  // Seeded history must not drive the live procedure (checks, reviewers); seedMerging restores the controller afterwards.
+  quietTickets = app.tickets.effectListeners.splice(0);
   const owner: Actor = { kind: 'owner' };
   const t = app.tickets;
   const wt = (ticket: string, n: number) => ({ worktreePath: path.join(dataDir, 'worktrees', `${ticket}-${n}`), branch: `al/${ticket}-${n}` });
@@ -595,7 +601,7 @@ function animateWork(projectId: string): string | undefined {
   const t = app.tickets.list(projectId).find(x => x.state.phase === 'open');
   if (!t) return undefined;
   const w = { worktreePath: path.join(dataDir, 'worktrees', `${t.id}-1`), branch: `al/${t.id}-1` };
-  app.tickets.apply(t.id, { type: 'start' }, 'sim');
+  quietApply(t.id, { type: 'start' });
   const worker = newId('ag_');
   app.agents.begin({ id: worker, projectId, kind: 'worker', harness: 'claude_code', name: 'Worker', role: 'worker', modelRequested: 'claude-sonnet-5-5',
     effortRequested: 'medium', taskLabel: t.title, ticketId: t.id, cwd: w.worktreePath, ...w });
@@ -612,14 +618,106 @@ function animateWork(projectId: string): string | undefined {
     () => app.agents.ingestClaude(worker, projectId, { type: 'assistant', parent_tool_use_id: null, message: { model: 'claude-sonnet-5-5', content: [{ type: 'tool_use', id: 'e1', name: 'Edit', input: { file_path: 'server/scoring/write.ts' } }] } }),
     () => app.agents.ingestClaude(worker, projectId, { type: 'result', subtype: 'success', is_error: false, num_turns: 9, result: 'Output 1: scores carry rubric_version_id; migration 0042 with batched backfill; 14 tests passing.',
       usage: { input_tokens: 28_000, output_tokens: 4_100, cache_read_input_tokens: 70_000, cache_creation_input_tokens: 3_000 } }),
-    () => { app.tickets.apply(t.id, { type: 'output_ready' }, 'sim'); app.tickets.apply(t.id, { type: 'checks_passed' }, 'sim'); },
+    () => { quietApply(t.id, { type: 'output_ready' }); quietApply(t.id, { type: 'checks_passed' }); },
     () => app.agents.begin({ id: reviewer, projectId, kind: 'reviewer', harness: 'codex', name: 'Reviewer', role: 'reviewer', modelRequested: 'gpt-6.1-sol',
       effortRequested: 'high', taskLabel: `Review output 1 · ${t.title}`, ticketId: t.id, sessionId: `thr_${reviewer}`, cwd: w.worktreePath, ...w }),
     ...reviewerEvents(`thr_${reviewer}`, '**Approve.** Backfill is batched and the writer always sets the rubric version.', 47_300)
       .map(e => () => { app.agents.ingest(reviewer, projectId, 'codex', e.subtype!, e.payload); }),
-    () => { app.agents.ingest(reviewer, projectId, 'al', 'exit', { code: 0, signal: null }); app.tickets.apply(t.id, { type: 'review_approved' }, 'sim'); },
+    () => {
+      app.agents.ingest(reviewer, projectId, 'al', 'exit', { code: 0, signal: null });
+      quietApply(t.id, { type: 'review_approved' });
+      // A real output in the dev repository, so the merge card has commits, files and a real merge behind it.
+      void seedOutput(projectId, t.id, { 'migrations/0042_rubric_version.sql': 'ALTER TABLE score ADD COLUMN rubric_version_id TEXT NOT NULL DEFAULT \'\';\n',
+        'server/scoring/write.ts': 'export const write = () => {};\n' }, [{ reviewer: 'gpt', model: 'gpt-6.1-sol' }, { reviewer: 'claude', model: 'claude-opus-5-5' }])
+        .then(() => app.controller['mergeReadiness'](t.id)).catch(e => console.error('simulate work:', (e as Error).message));
+    },
     () => app.agents.ingest(worker, projectId, 'al', 'exit', { code: 0, signal: null }),
   ];
   steps.forEach((fn, i) => setTimeout(() => { try { fn(); } catch (e) { console.error('simulate work:', (e as Error).message); } }, 800 * (i + 1)));
   return t.title;
+}
+
+// ------------------------------------------------------------------ merging (dev only; docs/ORCHESTRATOR.md §8 O4)
+
+
+/**
+ * A real output for an attempt: a worktree from the project's base branch in the app's clone, the files committed by
+ * the app, and the recorded check and reviews (as the procedure would have written them).
+ */
+async function seedOutput(projectId: string, ticketId: string, files: Record<string, string>, reviews: { reviewer: 'gpt' | 'claude'; model: string; findings?: unknown[]; flag?: string }[]) {
+  const base = (await app.controller.base(projectId))!;
+  const wt = await app.worktrees.create({ repoPath: base.clonePath, projectId, ticketId, attempt: 1, baseRef: base.tip });
+  for (const [f, c] of Object.entries(files)) { fs.mkdirSync(path.dirname(path.join(wt.path, f)), { recursive: true }); fs.writeFileSync(path.join(wt.path, f), c); }
+  const sha = await app.worktrees.commitOutput({ path: wt.path, gitDir: wt.gitDir! }, `Assembly Line: ticket ${ticketId}, attempt 1, output 1`);
+  app.tickets.recordAttempt(ticketId, 1, { worktreePath: wt.path, branch: wt.branch, baseSha: wt.baseSha, gitDir: wt.gitDir, harness: 'claude_code', model: 'claude-sonnet-5-5', effort: 'medium' });
+  const now = new Date().toISOString();
+  app.db.prepare('INSERT INTO ticket_outputs (id, ticket_id, attempt, output, commit_sha, worker_node_id, report, created_at) VALUES (?,?,?,?,?,?,?,?)')
+    .run(newId('to_'), ticketId, 1, 1, sha, null, null, now);
+  app.db.prepare('INSERT INTO ticket_checks (id, ticket_id, attempt, output, commit_sha, status, results, created_at, ended_at) VALUES (?,?,?,?,?,?,?,?,?)')
+    .run(newId('tc_'), ticketId, 1, 1, sha, 'passed', JSON.stringify([{ command: 'npm test', exitCode: 0, timedOut: false, tail: '✓ 214 tests passed (12.4s)' }]), now, now);
+  const round = newId('rd_');
+  for (const r of reviews) {
+    const verdict = { verdict: 'approve', findings: r.findings ?? [], flag_for_owner: !!r.flag, flag_reason: r.flag ?? null };
+    app.db.prepare('INSERT INTO ticket_reviews (id, ticket_id, attempt, output, commit_sha, round, reviewer, model, effort, status, verdict, created_at, ended_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)')
+      .run(newId('rv_'), ticketId, 1, 1, sha, round, r.reviewer, r.model, 'high', 'approved', JSON.stringify(verdict), now, now);
+  }
+  return sha;
+}
+
+/** A dev repository connected to the project; one change merged by the CTO; one that waits for the owner (protected path). */
+async function seedMerging(projectId: string) {
+  const gitIn = (cwd: string, ...a: string[]) => execFileSync('git', a, { cwd, stdio: 'pipe' }).toString().trim();
+  app.store.setWorkMode(projectId, false);
+  try {
+    const src = fs.mkdtempSync(path.join(os.tmpdir(), 'al-dev-repo-')); // the app refuses repositories inside its data directory
+    fs.mkdirSync(path.join(src, 'web/src/result'), { recursive: true });
+    fs.writeFileSync(path.join(src, 'README.md'), '# Learning Platform\n');
+    fs.writeFileSync(path.join(src, 'web/src/result/Result.tsx'), 'export function Result() { return null; }\n');
+    gitIn(src, 'init', '-q', '-b', 'main'); gitIn(src, 'config', 'user.email', 'dev@local'); gitIn(src, 'config', 'user.name', 'Dev');
+    gitIn(src, 'add', '.'); gitIn(src, 'commit', '-qm', 'Initial commit');
+    const { repo, done } = app.repos.connect(projectId, { localPath: src, name: 'learning-platform' });
+    await done;
+    await app.cto.updateSettings(projectId, { repoId: repo.id });
+    app.orchSettings.update(projectId, {
+      reviewers: [{ kind: 'gpt', model: 'gpt-6.1-sol', effort: 'high' }, { kind: 'claude', model: 'claude-opus-5-5', effort: 'high' }],
+      mergePolicy: 'cto_merges_eligible', checkCommands: ['npm test'],
+    }, { openrouterReady: false });
+
+    const rm = app.roadmap;
+    const owner: Actor = { kind: 'owner' };
+    const c = app.tickets.list(projectId).find(x => x.title === 'Show worked solution after submit')!;
+    const sibling = rm.item(c.roadmapItemId)!;
+    // E — merged by the CTO (eligible: every reviewer approved, checks passed, no protected path).
+    const item = rm.add(projectId, owner, { parentId: sibling.parentId, level: sibling.level, title: 'Explain wrong answers', acceptance: ['Each wrong option shows why it is wrong'] });
+    rm.setStatus(item.id, owner, 'ready', 'Ready for the CTO');
+    const e = app.tickets.create(projectId, item.id);
+    for (const ev of [{ type: 'start' }, { type: 'output_ready' }, { type: 'checks_passed' }, { type: 'review_approved' }] as const) app.tickets.apply(e.id, ev as never, 'seed');
+    await seedOutput(projectId, e.id, { 'web/src/result/Explanation.tsx': 'export function Explanation() { return null; }\n' },
+      [{ reviewer: 'gpt', model: 'gpt-6.1-sol' }, { reviewer: 'claude', model: 'claude-opus-5-5' }]);
+    await app.controller['mergeReadiness'](e.id);
+    const merged = await app.merger.ctoMerge(projectId, e.id);
+    if (!merged.ok) console.error('seed merge:', merged);
+
+    // C — approved, but it touches a migration: waits for the owner.
+    await seedOutput(projectId, c.id, {
+      'web/src/result/Solution.tsx': 'export function Solution() { return null; }\n',
+      'web/src/result/result.test.ts': 'test("solution only after submit", () => {});\n',
+      'migrations/0041_solution_visible.sql': 'ALTER TABLE attempt ADD COLUMN solution_shown_at TEXT;\n',
+    }, [
+      { reviewer: 'gpt', model: 'gpt-6.1-sol', findings: [{ file: 'web/src/result/Solution.tsx', line: 1, severity: 'minor', summary: 'Lazy-load the solution markdown; it is only needed after submit.' }] },
+      { reviewer: 'claude', model: 'claude-opus-5-5' },
+    ]);
+    await app.controller['mergeReadiness'](c.id);
+  } finally {
+    app.tickets.effectListeners.push(...quietTickets);
+    // What the seed told the CTO is part of the seeded history, not news.
+    app.db.prepare("UPDATE cto_events SET delivered_at=?, turn_id='seed' WHERE project_id=? AND delivered_at IS NULL").run(new Date().toISOString(), projectId);
+    app.store.setWorkMode(projectId, true);
+  }
+}
+
+/** Applies seeded/simulated ticket events without the live procedure (no checks or reviewers start). */
+function quietApply(ticketId: string, ev: Parameters<typeof app.tickets.apply>[1]) {
+  const saved = app.tickets.effectListeners.splice(0);
+  try { app.tickets.apply(ticketId, ev, 'sim'); } finally { app.tickets.effectListeners.push(...saved); }
 }
