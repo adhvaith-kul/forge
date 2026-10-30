@@ -3,7 +3,8 @@
 // so the first paint uses the last choice. Applied as attributes and variables on <html>:
 //   data-palette / data-mode → a block in palettes.css; data-density, data-motion; --font-ui, --font-serif, --fs, --ls, --dn.
 import { useSyncExternalStore } from 'react';
-import { DEFAULT_DOC_FONT, DEFAULT_UI_FONT, canvasMeasure, fontStack, isFontInstalled, loadBundled, type DocFontId, type FontChoice, type UiFontId } from './fonts.ts';
+import { DEFAULT_DOC_FONT, DEFAULT_UI_FONT, canvasMeasure, fontStack, isFontInstalled, type DocFontId, type FontChoice, type UiFontId } from './fonts.ts';
+import { loadBundled } from './fontLoaders.ts';
 
 export type Palette = 'tokyonight' | 'kanagawa' | 'catppuccin';
 export type ModePref = 'system' | 'light' | 'dark';
@@ -100,8 +101,8 @@ function apply() {
   root.dataset.motion = reducedMotion() ? 'reduce' : 'full';
   root.dataset.density = current.density;
   const ui = current.uiFont, doc = current.docFont;
-  if (ui.kind === 'bundled') void loadBundled('ui', ui.id).catch(() => {});
-  if (doc.kind === 'bundled') void loadBundled('doc', doc.id).catch(() => {});
+  if (ui.kind === 'bundled') void loadBundled(ui.id).catch(() => {});
+  if (doc.kind === 'bundled') void loadBundled(doc.id).catch(() => {});
   root.style.setProperty('--font-ui', fontStack('ui', ui, ui.kind === 'installed' ? installedFontOk(ui.name) : true));
   root.style.setProperty('--font-serif', fontStack('doc', doc, doc.kind === 'installed' ? installedFontOk(doc.name) : true));
   root.style.setProperty('--fs', String(current.textSize / 100));

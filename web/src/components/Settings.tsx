@@ -1,6 +1,6 @@
 // Settings (/settings/<tab>): Appearance, Accounts, Defaults (for new groups and projects), Shortcuts & data.
 // Every value is an explicit choice validated by the server; nothing here is inferred.
-import { useEffect, useState, type CSSProperties } from 'react';
+import { useEffect, useState } from 'react';
 import { api } from '../api.ts';
 import { attempt, closeSettings, loadSettings, selectSettingsTab, toast, useStore, type SettingsTab } from '../store.ts';
 import type { BackupInfo, DefaultsProvider, DiscussionDefaults, Effort, Mode, SystemInfo, WorkDefaults } from '../types.ts';
@@ -14,6 +14,7 @@ import { MODE_DESC, MODE_LABEL, providerLabel } from '../lib.ts';
 import { AccountsPanel, ModelPicker } from './Dialogs.tsx';
 import { OrchSettingsFields, fromOrchForm, toOrchForm, type OrchForm } from './Merge.tsx';
 import { Banner, Button, Checkbox, ClaudeStar, IconButton, RadioGroup, Segmented, Stepper, Tabs, confirmAction } from '../ui/index.ts';
+import { hasOpenLayer } from '../ui/overlay/layers.ts';
 
 const TABS: { id: SettingsTab; label: string }[] = [
   { id: 'appearance', label: 'Appearance' }, { id: 'accounts', label: 'Accounts' },
@@ -22,14 +23,19 @@ const TABS: { id: SettingsTab; label: string }[] = [
 
 export function SettingsView() {
   const tab = useStore(s => s.settingsTab);
+  useEffect(() => {
+    // Escape leaves Settings, unless an overlay is open (it closes first) or the key is typing in a field.
+    const onKey = (e: KeyboardEvent) => {
+      if (!is('view.close', e) || e.defaultPrevented || hasOpenLayer()) return;
+      if ((e.target as HTMLElement | null)?.closest?.('input, textarea, select, [contenteditable="true"]')) return;
+      e.preventDefault();
+      closeSettings();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
   return (
-    <main className="chat settings-main" aria-label="Settings"
-      onKeyDown={e => {
-        // Escape leaves Settings unless something inside (a menu, a field) handled it first.
-        if (is('view.close', e) && !e.defaultPrevented && !(e.target as HTMLElement).closest('input, textarea, [role="listbox"], [role="menu"]')) {
-          e.preventDefault(); closeSettings();
-        }
-      }}>
+    <main className="chat settings-main" aria-label="Settings">
       <header className="chat-head">
         <IconButton label="Back" icon="arrowLeft" onClick={closeSettings} />
         <div className="chat-title">
@@ -178,17 +184,20 @@ function Preview() {
       <div className="preview-chat">
         <p className="preview-line"><span className="preview-prompt">❯</span> @Claude can the scoring job re-run safely?</p>
         <div className="preview-msg">
-          <span className="preview-name" style={{ '--pc': 'var(--avatar-6-name)' } as CSSProperties}>Claude</span>
-          <span className="hint">Technical Lead</span>
-          <p>Yes — attempts are <strong>append-only</strong>, so a re-run writes a new score row. See <code>scoreAttempt()</code>.</p>
+          <span className="preview-head"><span className="preview-name">Claude</span><span className="hint">Technical Lead</span></span>
+          <div className="md">
+            <p>Yes — attempts are <strong>append-only</strong>, so a re-run writes a new score row. See <code>scoreAttempt()</code>.</p>
+            <pre><code>{'const score = rubric.apply(attempt); // 0–100'}</code></pre>
+          </div>
         </div>
         <p className="preview-line hint"><ClaudeStar /> Claude is replying · <span className="spinner" aria-hidden="true" /> GPT is up next</p>
       </div>
-      <div className="preview-doc doc-body">
-        <h3>Scoring</h3>
-        <p>Every attempt keeps the rubric version it was scored with, so <em>re-scoring</em> never rewrites history.</p>
+      <div className="preview-doc doc-prose">
+        <div className="md">
+          <h2>Scoring</h2>
+          <p>Every attempt keeps the rubric version it was scored with, so <em>re-scoring</em> never rewrites history.</p>
+        </div>
       </div>
-      <pre className="preview-code"><code>{'const score = rubric.apply(attempt); // 0–100'}</code></pre>
       <p className="preview-line">
         <span className="org-glyph st-completed" aria-hidden="true" /> done ·{' '}
         <span className="org-glyph st-waiting_input" aria-hidden="true" /> waiting ·{' '}
