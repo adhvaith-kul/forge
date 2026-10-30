@@ -50,6 +50,10 @@ import { TicketController } from './orchestrator/controller.ts';
 import { MergeExecutor } from './orchestrator/merger.ts';
 import { registerWorkerRoutes } from './http/api-workers.ts';
 import type { LimitsSnapshot } from './usage/limits.ts';
+import { AppSettings, DEFAULT_WORK } from './core/appSettings.ts';
+import { registerSettingsRoutes } from './http/api-settings.ts';
+import { execFile } from 'node:child_process';
+import fs from 'node:fs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -66,7 +70,15 @@ export interface AppOptions {
   openrouter?: OpenRouterAccount;
   /** Orchestrator binaries (tests point these at fake CLIs run through node). */
   orchestrator?: { claudeBin?: string; claudeBinArgs?: string[]; codexBin?: string; codexBinArgs?: string[]; initTimeoutMs?: number };
+  /** Shows a folder in Finder (tests replace it). Default: macOS `open <dir>`. */
+  revealPath?: (dir: string) => Promise<void>;
 }
+
+/** macOS: show a folder in Finder. Called only with the app's data folder or its backups folder. */
+const openInFinder = (dir: string) => new Promise<void>((resolve, reject) => {
+  execFile('/usr/bin/open', [dir], err => (err ? reject(err) : resolve()));
+});
+const readText = (file: string) => { try { return fs.readFileSync(file, 'utf8'); } catch { return ''; } };
 
 export async function createApp(opts: AppOptions = {}) {
   const config = loadConfig(opts.config);
@@ -264,8 +276,27 @@ export async function createApp(opts: AppOptions = {}) {
   });
 
   const kdeps = { store, artifacts, kb, bus };
+  const appSettings = new AppSettings(db);
+  const openrouterReady = async () => { const p = providers.find(x => x.id === 'openrouter'); return p ? (await p.status()).ready : false; };
   const router = buildApi({
     store, engine, providers,
+    groupDefaults: () => { const d = appSettings.discussions(); return { mode: d.mode, autoLimit: d.autoLimit, settleCeiling: d.settleCeiling }; },
+    onProjectCreated: async projectId => {
+      // Settings → Defaults → Work, copied into the new project. Unchanged defaults write nothing.
+      const { ctoModel, ctoEffort, ...orch } = appSettings.work();
+      const { ctoModel: _m, ctoEffort: _e, ...builtIn } = DEFAULT_WORK;
+      const notes: string[] = [];
+      const ready = await openrouterReady();
+      let reviewers = orch.reviewers;
+      if (!ready && reviewers.some(r => r.kind === 'openrouter')) {
+        reviewers = reviewers.filter(r => r.kind !== 'openrouter');
+        notes.push('The default OpenRouter reviewer was not added because no OpenRouter key is set.');
+      }
+      const next = { ...orch, reviewers };
+      if (JSON.stringify(next) !== JSON.stringify(builtIn)) orchSettings.update(projectId, next, { openrouterReady: ready });
+      if (ctoModel !== DEFAULT_WORK.ctoModel || ctoEffort !== DEFAULT_WORK.ctoEffort) ctoMemory.patchState(projectId, { model: ctoModel, effort: ctoEffort });
+      return notes;
+    },
     signIn: siwc ? {
       chatgpt: {
         beginSignIn: async () => {
@@ -291,8 +322,12 @@ export async function createApp(opts: AppOptions = {}) {
       registerRoadmapRoutes(r, { store, roadmap, bus });
       registerOrchestratorRoutes(r, { store, bus, supervisor, tickets, ctoMessage: (pid, text) => ctoService.postOwnerMessage(pid, text) });
       registerCtoRoutes(r, { store, bus, cto: ctoService, memory: ctoMemory });
-      registerWorkerRoutes(r, { store, bus, tickets, controller: ticketController, settings: orchSettings, merger: mergeExecutor, dataDir: config.dataDir,
-        openrouterReady: async () => { const p = providers.find(x => x.id === 'openrouter'); return p ? (await p.status()).ready : false; } });
+      registerWorkerRoutes(r, { store, bus, tickets, controller: ticketController, settings: orchSettings, merger: mergeExecutor, dataDir: config.dataDir, openrouterReady });
+      registerSettingsRoutes(r, {
+        settings: appSettings, bus, db, dataDir: config.dataDir, openrouterReady, revealPath: opts.revealPath ?? openInFinder,
+        version: (JSON.parse(readText(path.join(ROOT, 'package.json')) || '{}') as { version?: string }).version ?? 'unknown',
+        notice: () => [readText(path.join(ROOT, 'NOTICE')), readText(path.join(ROOT, 'licenses', 'OFL-1.1.txt'))].filter(Boolean).join('\n\n'),
+      });
       if (openrouter) registerOpenRouterRoutes(r, { account: openrouter, changed: () => bus.emit({ type: 'provider.status', provider: 'openrouter', detail: 'key-changed' }) });
       registerSourceRoutes(r, { store, sources, repos, gh, changed: projectId => bus.emit({ type: 'sources.updated', projectId }) });
       r.get('/skills', () => ({ skills: skills.map(({ body: _b, dir: _d, ...rest }) => rest) }));
@@ -310,7 +345,7 @@ export async function createApp(opts: AppOptions = {}) {
 
   return {
     config, db, store, bus, engine, usage, roadmap, artifacts, kb, providers, http, sources, repos, gh, agents, supervisor, tickets, cto: ctoService, ctoMemory,
-    controller: ticketController, orchSettings, worktrees, merger: mergeExecutor, workUsage,
+    controller: ticketController, orchSettings, worktrees, merger: mergeExecutor, workUsage, appSettings,
     url: `http://127.0.0.1:${http.port}/`,
     async close() {
       usage.stop();

@@ -2,6 +2,7 @@
 // memory tables the owner can inspect (decisions, notes with an audit log, questions, status posts).
 // Everything here is plain records written by explicit tool calls or owner actions. Nothing is summarised.
 import { json, newId, nowIso, tx, type Db } from '../../db/index.ts';
+import { isCreditModel } from '../../providers/claude-cli/models.ts';
 
 type Row = Record<string, any>;
 
@@ -13,6 +14,16 @@ export const DEFAULT_CTO_EFFORT = 'high';
 export class CtoError extends Error {
   readonly status: number;
   constructor(message: string, status = 400) { super(message); this.status = status; }
+}
+
+export const CTO_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
+/** Validates the CTO's model and effort (also used for the app-wide default in Settings). Throws CtoError. */
+export function checkCtoChoice(p: { model?: string; effort?: string }) {
+  if (p.model !== undefined) {
+    if (!/^[A-Za-z0-9._:[\]-]{1,100}$/.test(p.model)) throw new CtoError('Invalid model id.');
+    if (isCreditModel(p.model)) throw new CtoError(`Model ${p.model} may bill usage credits; the CTO never uses it.`);
+  }
+  if (p.effort !== undefined && !CTO_EFFORTS.includes(p.effort)) throw new CtoError('effort must be low, medium, high, xhigh or max.');
 }
 
 export interface CtoState {

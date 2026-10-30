@@ -8,8 +8,9 @@ import { useSyncExternalStore } from 'react';
 import { ApiError, api, token } from './api.ts';
 import type {
   AppEvent, Discussion, DiscussionView, DocDetail, DocumentSummary, Effort, Group, GroupView, KbItem, Message, Project, ProviderStatus, Repo,
-  ReviewData, RoadmapEvent, RoadmapView, Run, Source, UsageView, AgentNode, AgentsView, CtoView, Ticket, MergesView,
+  ReviewData, RoadmapEvent, RoadmapView, Run, Source, UsageView, AgentNode, AgentsView, CtoView, Ticket, MergesView, AppSettingsView,
 } from './types.ts';
+import { connectAppearanceSaver, receiveAppearance, scrollMotion } from './theme.ts';
 
 export interface Optimistic { clientId: string; discussionId: string; text: string; targets: string[]; replyToId: string | null; error?: string }
 
@@ -17,6 +18,17 @@ export type RightTab = 'review' | 'docs' | 'roadmap' | 'knowledge' | 'sources';
 
 /** The app-wide usage dashboard's route. */
 export const USAGE_PATH = '/usage';
+/** Settings (app-wide): /settings/<tab>. */
+export type SettingsTab = 'appearance' | 'accounts' | 'defaults' | 'shortcuts';
+export const SETTINGS_TABS: SettingsTab[] = ['appearance', 'accounts', 'defaults', 'shortcuts'];
+export const settingsPath = (tab: SettingsTab) => `/settings/${tab}`;
+const SETTINGS_RE = /^\/settings(?:\/([a-z]+))?\/?$/;
+/** The tab a /settings URL names (unknown or missing tab: Appearance), or undefined for other URLs. */
+const settingsTabFromPath = (path: string): SettingsTab | undefined => {
+  const m = SETTINGS_RE.exec(path);
+  if (!m) return undefined;
+  return SETTINGS_TABS.includes(m[1] as SettingsTab) ? m[1] as SettingsTab : 'appearance';
+};
 /** The full-width roadmap's route (project-scoped). */
 export const roadmapPath = (projectId: string) => `/p/${encodeURIComponent(projectId)}/roadmap`;
 const ROADMAP_RE = /^\/p\/([^/]+)\/roadmap\/?$/;
@@ -68,7 +80,11 @@ export interface State {
   /** When set, the documents tab shows this version's changes (opened from a message's document chip). */
   docFocus: { artifactId: string; versionId: string } | null;
   /** 'usage' shows the app-wide usage dashboard at /usage; 'roadmap' the active project's roadmap full width at /p/<id>/roadmap. */
-  appView: 'main' | 'usage' | 'roadmap' | 'work';
+  appView: 'main' | 'usage' | 'roadmap' | 'work' | 'settings';
+  /** The open Settings tab (also in the URL). */
+  settingsTab: SettingsTab;
+  /** App-wide settings (appearance and defaults), loaded at start and on settings.updated. */
+  settings: AppSettingsView | null;
   /** The active project's roadmap (tree, Next up, changes since the owner last marked them seen). */
   roadmap: RoadmapView | null;
   /** Full roadmap history (newest last), loaded when an item's history or a message's changes are shown. */
@@ -109,7 +125,10 @@ let state: State = {
   projects: [], archivedProjects: null, activeProjectId: null, groupsByProject: {}, optimistic: [], providers: [],
   connection: 'connecting', sidebarOpen: false, toast: null, loaded: false, paneProjectId: null, ...blankSlice(null),
   appView: typeof location === 'undefined' ? 'main' : location.pathname === USAGE_PATH ? 'usage'
+    : settingsTabFromPath(location.pathname) ? 'settings'
     : roadmapProjectFromPath(location.pathname) ? 'roadmap' : workFromPath(location.pathname) ? 'work' : 'main',
+  settingsTab: (typeof location === 'undefined' ? undefined : settingsTabFromPath(location.pathname)) ?? 'appearance',
+  settings: null,
   usage: null, usageDays: 7, usageLoadedAt: null, people: {},
 };
 const listeners = new Set<() => void>();
@@ -263,6 +282,8 @@ function syncUrl(mode: HistoryMode = 'push') {
 /** Back / Forward: open what the URL names without adding history entries. */
 async function onPopState() {
   if (location.pathname === USAGE_PATH) { setState({ appView: 'usage' }); void loadUsage(); return; }
+  const tab = settingsTabFromPath(location.pathname);
+  if (tab) { setState({ appView: 'settings', settingsTab: tab }); return; }
   const work = workFromPath(location.pathname);
   if (work) {
     await attempt(async () => {
@@ -300,10 +321,12 @@ export async function loadInitial() {
   const [projects, prov] = await Promise.all([refreshProjects(), api.providers().catch(() => ({ providers: [] }))]);
   setState({ providers: prov.providers, loaded: true });
   window.addEventListener('popstate', () => void onPopState());
+  connectAppearanceSaver(b => api.updateAppearance(b), e => toast(`Appearance not saved: ${e.message}`));
+  void loadSettings();
   void loadUsage();
   startUsagePolling();
-  if (state.appView === 'usage') {
-    // Opened at /usage: load the remembered project quietly behind the dashboard; the URL stays /usage.
+  if (state.appView === 'usage' || state.appView === 'settings') {
+    // Opened at /usage or /settings: load the remembered project quietly behind it; the URL stays.
     const ordered = orderProjects(projects);
     const id = readPref<string | null>('project', null);
     const projectId = id && ordered.some(p => p.id === id) ? id : ordered[0]?.id;
@@ -540,7 +563,7 @@ export async function openMessage(messageId: string, discussionHint?: string) {
   const scroll = () => {
     const el = document.getElementById(`m-${messageId}`);
     if (!el) return false;
-    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    el.scrollIntoView({ behavior: scrollMotion(), block: 'center' });
     el.classList.add('flash');
     setTimeout(() => el.classList.remove('flash'), 1400);
     return true;
@@ -663,7 +686,7 @@ export async function openSpecLink(artifactId: string, section?: string) {
   for (let i = 0; i < 25; i++) {
     const h = [...document.querySelectorAll<HTMLElement>('.doc-content :is(h1,h2,h3,h4,h5,h6)')]
       .find(e => e.textContent?.trim().toLowerCase().replace(/\s+/g, ' ') === want);
-    if (h) { h.scrollIntoView({ behavior: 'smooth', block: 'start' }); h.classList.add('flash'); setTimeout(() => h.classList.remove('flash'), 1400); return; }
+    if (h) { h.scrollIntoView({ behavior: scrollMotion(), block: 'start' }); h.classList.add('flash'); setTimeout(() => h.classList.remove('flash'), 1400); return; }
     await new Promise(r => setTimeout(r, 80));
   }
   toast(`Section “${section}” is not in the current version of this document.`, 'info');
@@ -838,6 +861,7 @@ function applyToSnapshot(projectId: string, e: AppEvent) {
 
 function applyEvent(e: AppEvent) {
   if (e.type === 'usage.updated' || e.type === 'consumption.updated') { scheduleUsageRefetch(250); return; }
+  if (e.type === 'settings.updated') { void loadSettings(); return; }
   if (e.type === 'run.updated') {
     scheduleProjectsRefresh();
     // Consumption only changes when a run finishes; refetch it (debounced) while the dashboard is open.
@@ -951,7 +975,7 @@ export function connectEvents() {
   // Provider sign-in/limit changes: refresh the status shown in the banner and the Providers dialog.
   source.addEventListener('provider.status', () => { void refreshProviders(); });
   for (const t of ['message.created', 'message.updated', 'run.updated', 'run.delta', 'discussion.updated', 'artifact.updated', 'kb.updated', 'sources.updated',
-    'usage.updated', 'consumption.updated', 'roadmap.updated', 'agent.updated', 'ticket.updated', 'work_mode.updated', 'cto.updated']) {
+    'usage.updated', 'consumption.updated', 'roadmap.updated', 'agent.updated', 'ticket.updated', 'work_mode.updated', 'cto.updated', 'settings.updated']) {
     source.addEventListener(t, ev => {
       try { enqueue(JSON.parse((ev as MessageEvent).data) as AppEvent); } catch { /* ignore malformed */ }
     });
@@ -1018,6 +1042,33 @@ export function closeUsage() {
   history.replaceState(null, '', pathFor(state.activeProjectId, state.selectedGroupId, state.selectedDiscussionId));
   startUsagePolling();
 }
+/** App-wide settings; the appearance part is applied at once (the server copy wins over the local mirror). */
+export async function loadSettings() {
+  const s = await api.settings().catch(() => null);
+  if (!s) return;
+  receiveAppearance(s.appearance);
+  setState({ settings: s });
+}
+/** Settings at /settings/<tab>, in place of the current view; Back (or Escape) returns. */
+export function openSettings(tab: SettingsTab = state.appView === 'settings' ? state.settingsTab : 'appearance') {
+  if (state.appView === 'settings') { selectSettingsTab(tab); return; }
+  setState({ appView: 'settings', settingsTab: tab, sidebarOpen: false });
+  if (location.pathname !== settingsPath(tab)) history.pushState({ settings: true, settingsDepth: 0 }, '', settingsPath(tab));
+  void loadSettings();
+}
+export function selectSettingsTab(tab: SettingsTab) {
+  if (state.settingsTab === tab && location.pathname === settingsPath(tab)) return;
+  setState({ settingsTab: tab });
+  const prev = history.state as { settings?: boolean; settingsDepth?: number } | null;
+  if (location.pathname !== settingsPath(tab)) history.pushState({ settings: !!prev?.settings, settingsDepth: (prev?.settingsDepth ?? 0) + 1 }, '', settingsPath(tab));
+}
+/** Leave Settings: back past every tab change to where Settings was opened from, or to the discussion. */
+export function closeSettings() {
+  const prev = history.state as { settings?: boolean; settingsDepth?: number } | null;
+  if (prev?.settings) { history.go(-(prev.settingsDepth ?? 0) - 1); return; }
+  setState({ appView: 'main' });
+  history.replaceState(null, '', pathFor(state.activeProjectId, state.selectedGroupId, state.selectedDiscussionId));
+}
 export function setUsageDays(days: 7 | 30) { setState({ usageDays: days }); void loadUsage(days); }
 
 // ---------------------------------------------------------------- actions
@@ -1073,6 +1124,7 @@ export async function createProject(b: { name: string; description?: string }) {
   const p = await api.createProject(b);
   await refreshProjects();
   await switchProject(p.id);
+  if (p.defaultsNotes?.length) toast(p.defaultsNotes.join(' '), 'info');
   return p;
 }
 

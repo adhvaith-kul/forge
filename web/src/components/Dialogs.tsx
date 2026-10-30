@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ApiError, api, type NewParticipant } from '../api.ts';
 import { attempt, loadUsage, createProject, getState, lastModelFor, loadGroups, newDiscussion, refreshGroup, refreshProviders, rememberModel, selectGroup, setState, toast, useStore } from '../store.ts';
-import type { Effort, Mode, ModelCatalog, OpenRouterAccountView, Participant } from '../types.ts';
+import type { DefaultsProvider, Effort, Mode, ModelCatalog, OpenRouterAccountView, Participant } from '../types.ts';
 import { EFFORT_LABEL, LIMIT_RESET_LABEL, MODE_DESC, MODE_LABEL, PALETTE, ROLE_PRESETS, defaultDiscussionName, participantFill, providerLabel, usd } from '../lib.ts';
 import { Avatar, Button, Checkbox, Dialog, Field, Select, Status, Stepper, Tabs, confirmAction, type ListOption } from '../ui/index.ts';
 
@@ -115,10 +115,12 @@ interface Draft extends NewParticipant { key: string; preset: string; customize:
 
 function draftFor(provider: string, i: number, preset: string, name?: string): Draft {
   const pr = ROLE_PRESETS[preset];
-  const last = provider ? lastModelFor(provider) : null;
+  // Settings → Defaults first (an explicit choice); otherwise the model the owner last chose for this provider.
+  const preset_ = getState().settings?.defaults.discussions.models[provider as DefaultsProvider];
+  const last = preset_ ?? (provider ? lastModelFor(provider) : null);
   return {
     key: crypto.randomUUID(), name: name ?? (provider === 'chatgpt' ? 'GPT' : provider === 'claude-cli' ? 'Claude' : `Agent${i + 1}`), provider,
-    // E1: preselect only the model the owner last chose for this provider; otherwise "Choose a model".
+    // E1: preselect only the default model or the one the owner last chose for this provider; otherwise "Choose a model".
     model: last?.model ?? '', effort: last?.effort ?? null,
     roleTitle: pr?.title ?? '', rolePrompt: pr?.prompt ?? '', color: PALETTE[i % PALETTE.length], preset: pr ? preset : 'custom', customize: false,
   };
@@ -138,15 +140,17 @@ export function CreateGroupDialog({ projectId, onClose }: { projectId: string; o
   // Groups are always created in the active project (the one this dialog was opened from).
   const project = projectId;
   const projectName = useStore(s => s.projects.find(p => p.id === projectId)?.name);
-  const [template, setTemplate] = useState<TemplateId>('product');
+  // Settings → Defaults → New group chats (copied into this form; the server applies the same defaults).
+  const defaults = useStore(s => s.settings?.defaults.discussions);
+  const [template, setTemplate] = useState<TemplateId>(defaults?.template ?? 'product');
   const [name, setName] = useState('');
   const [topic, setTopic] = useState('');
-  const [mode, setMode] = useState<Mode>('manual');
-  const [autoLimit, setAutoLimit] = useState(4);
+  const [mode, setMode] = useState<Mode>(defaults?.mode ?? 'manual');
+  const [autoLimit, setAutoLimit] = useState(defaults?.autoLimit ?? 4);
   const [groupCustom, setGroupCustom] = useState(false);
   const [busy, setBusy] = useState(false);
   const fromTemplate = (id: TemplateId) => TEMPLATES.find(t => t.id === id)!.participants.map((p, i) => draftFor(p.provider, i, p.preset, p.name));
-  const [drafts, setDrafts] = useState<Draft[]>(() => fromTemplate('product'));
+  const [drafts, setDrafts] = useState<Draft[]>(() => fromTemplate(defaults?.template ?? 'product'));
   useEffect(() => { if (!providers.length) void refreshProviders(); }, [providers.length]);
   const pick = (id: TemplateId) => { setTemplate(id); setDrafts(fromTemplate(id)); };
 
@@ -162,7 +166,7 @@ export function CreateGroupDialog({ projectId, onClose }: { projectId: string; o
     if (!valid) return;
     setBusy(true);
     const view = await attempt(() => api.createGroup(project, {
-      name: name.trim(), defaultMode: mode, autoLimit, topic,
+      name: name.trim(), defaultMode: mode, autoLimit, settleCeiling: defaults?.settleCeiling, topic,
       participants: drafts.map(({ key: _k, preset: _p, customize: _c, ...d }) => d),
     }));
     setBusy(false);
@@ -196,7 +200,7 @@ export function CreateGroupDialog({ projectId, onClose }: { projectId: string; o
       </Field>
 
       <h3 className="section-title">Participants</h3>
-      {providers.length === 0 && <p className="hint">No providers available. Open Providers from the ⋯ menu to check them.</p>}
+      {providers.length === 0 && <p className="hint">No providers available. Check them in Settings → Accounts.</p>}
       {drafts.map(d => (
         <div key={d.key} className="participant-row">
           <div className="participant-row-head">
@@ -433,7 +437,11 @@ function GroupDefaults() {
 
 // ------------------------------------------------------------------ providers
 
-export function ProvidersDialog({ onClose }: { onClose: () => void }) {
+/**
+ * Settings → Accounts: the providers the app runs on, each with its sign-in or key. ChatGPT signs in here; Claude
+ * Code is your own CLI login (its version and billing source are checked on every run); OpenRouter keys are optional.
+ */
+export function AccountsPanel() {
   const providers = useStore(s => s.providers);
   const [polling, setPolling] = useState(false);
   useEffect(() => { void refreshProviders(); }, []);
@@ -448,7 +456,7 @@ export function ProvidersDialog({ onClose }: { onClose: () => void }) {
   }, [providers, polling]);
 
   return (
-    <Dialog title="Providers" onClose={onClose}>
+    <div className="accounts">
       <p className="hint">Models run on your existing subscriptions. The app never falls back to paid API billing or to another model.</p>
       <ul className="provider-list">
         {providers.map(p => (
@@ -457,6 +465,7 @@ export function ProvidersDialog({ onClose }: { onClose: () => void }) {
               <span className="provider-name"><strong>{providerLabel(p.provider)}</strong>
                 {p.ready ? <Status kind="approved" dot>Ready</Status> : <Status kind="review" dot>Not ready</Status>}</span>
               <span className="meta-line">{p.ready ? <>{p.account && <span>{p.account}</span>}{p.detail && <span>{p.detail}</span>}</> : <span>{p.detail ?? 'Not ready'}</span>}</span>
+              {p.provider === 'claude-cli' && <span className="field-hint">Your Claude Code login. Every run checks that it bills your Claude plan, never an API key.</span>}
             </div>
             {p.provider === 'chatgpt' && (p.ready
               ? <Button variant="ghost" size="sm" onClick={() => void attempt(async () => { await api.signOut('chatgpt'); await refreshProviders(); })}>Sign out</Button>
@@ -470,7 +479,8 @@ export function ProvidersDialog({ onClose }: { onClose: () => void }) {
         ))}
         {providers.length === 0 && <li className="hint">No providers are configured on the server.</li>}
       </ul>
-    </Dialog>
+      <Button variant="link" size="sm" onClick={() => void refreshProviders()}>Check again</Button>
+    </div>
   );
 }
 

@@ -215,112 +215,128 @@ const KIND_HINT: Record<ReviewerKind, string> = {
 const REVIEW_EFFORTS = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
 const lines = (s: string) => s.split('\n').map(x => x.trim()).filter(Boolean);
 
-/** The project's orchestrator settings (server/orchestrator/settings.ts), validated by the server. */
-export function OrchSettingsDialog({ onClose }: { onClose: () => void }) {
-  const pid = useStore(s => s.activeProjectId)!;
-  const [s, setS] = useState<OrchSettings | null>(null);
+/** The editable form of the orchestrator settings (shared by the project's dialog and Settings → Defaults). */
+export interface OrchForm {
+  on: Record<ReviewerKind, boolean>; model: Record<ReviewerKind, string>; effort: Record<ReviewerKind, string>;
+  policy: OrchSettings['mergePolicy']; globs: string; checks: string; domains: string; readable: string; turnsOn: boolean; turns: number;
+}
+export function toOrchForm(x: Omit<OrchSettings, 'notes'>): OrchForm {
+  const on = { gpt: false, claude: false, openrouter: false }, model = { gpt: '', claude: '', openrouter: '' }, effort = { gpt: '', claude: '', openrouter: '' };
+  for (const r of x.reviewers) { on[r.kind] = true; model[r.kind] = r.model; effort[r.kind] = r.effort ?? ''; }
+  return { on, model, effort, policy: x.mergePolicy, globs: x.protectedGlobs.join('\n'), checks: x.checkCommands.join('\n'),
+    domains: x.allowedDomains.join('\n'), readable: (x.readablePaths ?? []).join('\n'), turnsOn: x.workerMaxTurns !== null, turns: x.workerMaxTurns ?? 40 };
+}
+export function fromOrchForm(f: OrchForm): Omit<OrchSettings, 'notes'> {
+  const reviewers = KINDS.filter(k => f.on[k]).map(k => ({ kind: k, model: f.model[k].trim(), ...(k !== 'openrouter' && f.effort[k] ? { effort: f.effort[k] } : {}) }));
+  return { reviewers, mergePolicy: f.policy, protectedGlobs: lines(f.globs), checkCommands: lines(f.checks), allowedDomains: lines(f.domains),
+    readablePaths: lines(f.readable), workerMaxTurns: f.turnsOn ? f.turns : null };
+}
+
+/** Model lists for the reviewer pickers (the providers' own catalogs). */
+function useReviewerModels() {
   const [models, setModels] = useState<Record<'gpt' | 'claude', ModelInfo[]>>({ gpt: [], claude: [] });
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  // Form state
-  const [on, setOn] = useState<Record<ReviewerKind, boolean>>({ gpt: false, claude: false, openrouter: false });
-  const [model, setModel] = useState<Record<ReviewerKind, string>>({ gpt: '', claude: '', openrouter: '' });
-  const [effort, setEffort] = useState<Record<ReviewerKind, string>>({ gpt: '', claude: '', openrouter: '' });
-  const [policy, setPolicy] = useState<OrchSettings['mergePolicy']>('owner_approves_all');
-  const [globs, setGlobs] = useState('');
-  const [checks, setChecks] = useState('');
-  const [domains, setDomains] = useState('');
-  const [readable, setReadable] = useState('');
-  const [turnsOn, setTurnsOn] = useState(false);
-  const [turns, setTurns] = useState(40);
-  const fill = (x: OrchSettings) => {
-    setS(x);
-    const o = { gpt: false, claude: false, openrouter: false }, m = { gpt: '', claude: '', openrouter: '' }, e = { gpt: '', claude: '', openrouter: '' };
-    for (const r of x.reviewers) { o[r.kind] = true; m[r.kind] = r.model; e[r.kind] = r.effort ?? ''; }
-    setOn(o); setModel(m); setEffort(e);
-    setPolicy(x.mergePolicy); setGlobs(x.protectedGlobs.join('\n')); setChecks(x.checkCommands.join('\n')); setDomains(x.allowedDomains.join('\n')); setReadable((x.readablePaths ?? []).join('\n'));
-    setTurnsOn(x.workerMaxTurns !== null); setTurns(x.workerMaxTurns ?? 40);
-  };
   useEffect(() => {
-    void attempt(async () => fill(await api.orchSettings(pid)));
     void api.models('chatgpt').then(c => setModels(m => ({ ...m, gpt: c.models }))).catch(() => {});
     void api.models('claude-cli').then(c => setModels(m => ({ ...m, claude: c.models }))).catch(() => {});
-  }, [pid]);
-  const save = async () => {
-    setBusy(true); setError(null);
-    try {
-      const reviewers = KINDS.filter(k => on[k]).map(k => ({ kind: k, model: model[k].trim(), ...(k !== 'openrouter' && effort[k] ? { effort: effort[k] } : {}) }));
-      fill(await api.updateOrchSettings(pid, {
-        reviewers, mergePolicy: policy, protectedGlobs: lines(globs), checkCommands: lines(checks), allowedDomains: lines(domains), readablePaths: lines(readable), workerMaxTurns: turnsOn ? turns : null,
-      }));
-      toast('Settings saved', 'info');
-      void refreshTickets().catch(() => {});
-    } catch (e) { setError((e as Error).message); }
-    finally { setBusy(false); }
-  };
+  }, []);
+  return models;
+}
+
+/** Reviewers, merge policy, protected paths, check commands, network and the worker turn limit. */
+export function OrchSettingsFields({ form, onChange }: { form: OrchForm; onChange: (f: OrchForm) => void }) {
+  const models = useReviewerModels();
+  const set = (p: Partial<OrchForm>) => onChange({ ...form, ...p });
+  const { on, model, effort } = form;
   const modelOptions = (k: 'gpt' | 'claude') => [
     { value: '', label: 'Choose a model' },
     ...models[k].map(m => ({ value: m.id, label: m.displayName, secondary: m.id })),
     ...(model[k] && !models[k].some(m => m.id === model[k]) ? [{ value: model[k], label: model[k], secondary: 'current' }] : []),
   ];
   return (
+    <>
+      <fieldset className="orch-group">
+        <legend className="field-label">Reviewers · every selected reviewer must approve each output</legend>
+        {KINDS.map(k => (
+          <div key={k} className="orch-reviewer">
+            <Checkbox label={REVIEWER_LABEL[k]} description={KIND_HINT[k]} checked={on[k]} onChange={e => set({ on: { ...on, [k]: e.target.checked } })} />
+            {on[k] && (
+              <div className="row orch-reviewer-model">
+                {k === 'openrouter'
+                  ? <input className="control mono" value={model.openrouter} placeholder="provider/model" aria-label="OpenRouter model"
+                      onChange={e => set({ model: { ...model, openrouter: e.target.value } })} />
+                  : <Select label={`${REVIEWER_LABEL[k]} reviewer model`} value={model[k]} onChange={v => set({ model: { ...model, [k]: v } })} options={modelOptions(k)} showSecondary mono />}
+                {k !== 'openrouter' && (
+                  <Select label={`${REVIEWER_LABEL[k]} reviewer effort`} value={effort[k]} onChange={v => set({ effort: { ...effort, [k]: v } })}
+                    options={[{ value: '', label: 'Default effort' }, ...REVIEW_EFFORTS.map(x => ({ value: x, label: EFFORT_LABEL[x] ?? x }))]} />
+                )}
+              </div>
+            )}
+          </div>
+        ))}
+        <p className="field-hint">Any model may review, including the one a worker uses. A reviewer from another provider usually catches more.</p>
+      </fieldset>
+      <RadioGroup label="Merging" value={form.policy} onChange={policy => set({ policy })} options={[
+        { value: 'owner_approves_all', label: 'I approve every merge', description: 'Approved changes wait for you in the Review inbox.' },
+        { value: 'cto_merges_eligible', label: 'The CTO merges eligible changes',
+          description: 'Every reviewer approved, checks passed, it applies cleanly, no protected path, nothing flagged for you. Everything else waits for you.' },
+      ]} />
+      <label className="field">
+        <span className="field-label">Protected paths · one per line; a change touching one always waits for you</span>
+        <textarea className="control mono" rows={5} value={form.globs} onChange={e => set({ globs: e.target.value })} />
+      </label>
+      <label className="field">
+        <span className="field-label">Check commands · one per line, run in the OS sandbox before each review and on the merge result</span>
+        <textarea className="control mono" rows={2} value={form.checks} onChange={e => set({ checks: e.target.value })} placeholder="npm test" />
+        <span className="field-hint">Without one, nothing is eligible for the CTO to merge.</span>
+      </label>
+      <label className="field">
+        <span className="field-label">Network for Claude workers · domains, one per line (check commands never get network)</span>
+        <textarea className="control mono" rows={2} value={form.domains} onChange={e => set({ domains: e.target.value })} placeholder="registry.npmjs.org" />
+      </label>
+      <label className="field">
+        <span className="field-label">Readable paths in your home folder · one per line; nothing else in home is readable by workers' commands and checks</span>
+        <textarea className="control mono" rows={4} value={form.readable} onChange={e => set({ readable: e.target.value })} placeholder="~/.npm" />
+        <span className="field-hint">For toolchains and caches. Credential folders and Assembly Line's data are never readable.</span>
+      </label>
+      <div className="field">
+        <span className="field-label">Worker turn limit</span>
+        <div className="row">
+          <Checkbox label="Limit each worker turn" checked={form.turnsOn} onChange={e => set({ turnsOn: e.target.checked })} />
+          {form.turnsOn && <Stepper label="Turns" value={form.turns} min={1} max={1000} onChange={turns => set({ turns })} />}
+        </div>
+      </div>
+    </>
+  );
+}
+
+/** The project's orchestrator settings (server/orchestrator/settings.ts), validated by the server. */
+export function OrchSettingsDialog({ onClose }: { onClose: () => void }) {
+  const pid = useStore(s => s.activeProjectId)!;
+  const [s, setS] = useState<OrchSettings | null>(null);
+  const [form, setForm] = useState<OrchForm | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const fill = (x: OrchSettings) => { setS(x); setForm(toOrchForm(x)); };
+  useEffect(() => { void attempt(async () => fill(await api.orchSettings(pid))); }, [pid]);
+  const save = async () => {
+    if (!form) return;
+    setBusy(true); setError(null);
+    try {
+      fill(await api.updateOrchSettings(pid, fromOrchForm(form)));
+      toast('Settings saved', 'info');
+      void refreshTickets().catch(() => {});
+    } catch (e) { setError((e as Error).message); }
+    finally { setBusy(false); }
+  };
+  return (
     <Dialog title="Reviews and merging" onClose={onClose} size="lg"
       footer={<><span className="spacer" /><Button onClick={onClose}>Close</Button><Button variant="primary" loading={busy} disabled={!s} onClick={() => void save()}>Save settings</Button></>}>
-      {!s ? <p className="hint">Loading…</p> : (
+      {!s || !form ? <p className="hint">Loading…</p> : (
         <div className="orch-settings">
           {error && <Banner tone="danger">{error}</Banner>}
           {(s.notes ?? []).map(n => <Banner key={n} tone="info">{n}</Banner>)}
-          <fieldset className="orch-group">
-            <legend className="field-label">Reviewers · every selected reviewer must approve each output</legend>
-            {KINDS.map(k => (
-              <div key={k} className="orch-reviewer">
-                <Checkbox label={REVIEWER_LABEL[k]} description={KIND_HINT[k]} checked={on[k]} onChange={e => setOn(o => ({ ...o, [k]: e.target.checked }))} />
-                {on[k] && (
-                  <div className="row orch-reviewer-model">
-                    {k === 'openrouter'
-                      ? <input className="control mono" value={model.openrouter} placeholder="provider/model" aria-label="OpenRouter model"
-                          onChange={e => setModel(m => ({ ...m, openrouter: e.target.value }))} />
-                      : <Select label={`${REVIEWER_LABEL[k]} reviewer model`} value={model[k]} onChange={v => setModel(m => ({ ...m, [k]: v }))} options={modelOptions(k)} showSecondary mono />}
-                    {k !== 'openrouter' && (
-                      <Select label={`${REVIEWER_LABEL[k]} reviewer effort`} value={effort[k]} onChange={v => setEffort(m => ({ ...m, [k]: v }))}
-                        options={[{ value: '', label: 'Default effort' }, ...REVIEW_EFFORTS.map(x => ({ value: x, label: EFFORT_LABEL[x] ?? x }))]} />
-                    )}
-                  </div>
-                )}
-              </div>
-            ))}
-            <p className="field-hint">Any model may review, including the one a worker uses. A reviewer from another provider usually catches more.</p>
-          </fieldset>
-          <RadioGroup label="Merging" value={policy} onChange={setPolicy} options={[
-            { value: 'owner_approves_all', label: 'I approve every merge', description: 'Approved changes wait for you in the Review inbox.' },
-            { value: 'cto_merges_eligible', label: 'The CTO merges eligible changes',
-              description: 'Every reviewer approved, checks passed, it applies cleanly, no protected path, nothing flagged for you. Everything else waits for you.' },
-          ]} />
-          <label className="field">
-            <span className="field-label">Protected paths · one per line; a change touching one always waits for you</span>
-            <textarea className="control mono" rows={5} value={globs} onChange={e => setGlobs(e.target.value)} />
-          </label>
-          <label className="field">
-            <span className="field-label">Check commands · one per line, run in the OS sandbox before each review and on the merge result</span>
-            <textarea className="control mono" rows={2} value={checks} onChange={e => setChecks(e.target.value)} placeholder="npm test" />
-            <span className="field-hint">Without one, nothing is eligible for the CTO to merge.</span>
-          </label>
-          <label className="field">
-            <span className="field-label">Network for Claude workers · domains, one per line (check commands never get network)</span>
-            <textarea className="control mono" rows={2} value={domains} onChange={e => setDomains(e.target.value)} placeholder="registry.npmjs.org" />
-          </label>
-          <label className="field">
-            <span className="field-label">Readable paths in your home folder · one per line; nothing else in home is readable by workers' commands and checks</span>
-            <textarea className="control mono" rows={4} value={readable} onChange={e => setReadable(e.target.value)} placeholder="~/.npm" />
-            <span className="field-hint">For toolchains and caches. Credential folders and Assembly Line's data are never readable.</span>
-          </label>
-          <div className="field">
-            <span className="field-label">Worker turn limit</span>
-            <div className="row">
-              <Checkbox label="Limit each worker turn" checked={turnsOn} onChange={e => setTurnsOn(e.target.checked)} />
-              {turnsOn && <Stepper label="Turns" value={turns} min={1} max={1000} onChange={setTurns} />}
-            </div>
-          </div>
+          <p className="hint">Copied from Settings → Defaults when this project was created; changes here apply to this project only.</p>
+          <OrchSettingsFields form={form} onChange={setForm} />
         </div>
       )}
     </Dialog>
