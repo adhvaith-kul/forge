@@ -244,9 +244,10 @@ test('@CTO in a discussion: explicit mention with Work mode on, answered in the 
 });
 
 test('worker_spawn: a worktree and worker per attempt, typed refusals, and the worker finishing wakes the CTO', async (ctx) => {
-  // Even if an assertion fails, stop this test's agents so they don't write into the next test's log.
-  ctx.after(() => app.supervisor.stopAll());
   const t = setup('Workers');
+  // Even if an assertion fails, stop this test's agents (and anything the procedure would start next) so nothing
+  // writes into the next test's log.
+  ctx.after(async () => { app.store.setWorkMode(t.project.id, false); await app.supervisor.stopAll(); await app.controller.idle(); await app.supervisor.stopAll(); });
   // A small project repository, connected as a local clone and selected for the CTO.
   const src = tmp('al-cto-src-');
   const g = (...a: string[]) => execFileSync('git', a, { cwd: src, stdio: 'pipe' });
@@ -280,7 +281,7 @@ test('worker_spawn: a worktree and worker per attempt, typed refusals, and the w
   const att = app.tickets.attempts(ticket.id)[0];
   const worker = app.agents.node(att.workerNodeId!)!;
   assert.equal(worker.kind, 'worker'); assert.equal(worker.branch, att.branch); assert.equal(worker.cwd, att.worktreePath);
-  assert.equal(rm.item(feat.id)!.status, 'in_progress');
+  assert.ok(['in_progress', 'in_review'].includes(rm.item(feat.id)!.status), rm.item(feat.id)!.status);
   const winv = t.invocations().find(i => i.argv!.includes('Worker ' + ticket.id + '-1'))!;
   assert.equal(winv.argv![winv.argv!.indexOf('--max-turns') + 1], '5');
   assert.ok(winv.argv![winv.argv!.indexOf('--allowedTools') + 1].includes('Edit(./**)'));

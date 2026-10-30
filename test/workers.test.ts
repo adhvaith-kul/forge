@@ -9,7 +9,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { createApp } from '../server/app.ts';
 import { FakeProvider } from '../server/providers/fake.ts';
-import { runSandboxed, sandboxAvailable } from '../server/orchestrator/sandbox.ts';
+import { runSandboxed, sandboxAvailable, seatbeltProfile } from '../server/orchestrator/sandbox.ts';
 import { validateVerdict, verdictFromSchemaOutput } from '../server/orchestrator/contracts.ts';
 
 const FAKE_CLAUDE = path.resolve(import.meta.dirname, 'fixtures/fake-agent-claude.ts');
@@ -417,6 +417,27 @@ test('settings: validated, audited; OpenRouter only with a key', async () => {
   openrouter.status = async () => ({ provider: 'openrouter', ready: false });
   try { assert.equal((await patch({ reviewers: [{ kind: 'openrouter', model: 'openai/gpt-x' }] })).status, 409); }
   finally { openrouter.status = status; }
+});
+
+test('the real layout works: a worktree inside the app data dir inside a denied home is usable; its parents stay unreadable', { skip: !sandboxAvailable().ok }, async () => {
+  // Real worktrees live in <home>/Library/Application Support/AssemblyLine/…: home and the data dir are denied
+  // (contents and listings), the worktree re-allowed. Tools must still resolve real paths through every parent.
+  const fakeHome = fs.realpathSync(tmp('al-sbx-home-'));
+  const data = path.join(fakeHome, 'Library', 'Application Support', 'AssemblyLine');
+  const wt = path.join(data, 'orchestrator', 'worktrees', 't_1-1');
+  fs.mkdirSync(wt, { recursive: true });
+  fs.writeFileSync(path.join(wt, 'f.txt'), 'hi');
+  fs.writeFileSync(path.join(data, 'assembly-line.db'), 'secret');
+  fs.writeFileSync(path.join(fakeHome, 'notes.txt'), 'private');
+  const sbxTmp = fs.realpathSync(tmp('al-sbx-tmp-'));
+  const profile = seatbeltProfile({ worktree: wt, tmpDir: sbxTmp, denyRead: [data], readable: [], homeDir: fakeHome });
+  const sh = (c: string) => { try { execFileSync('/usr/bin/sandbox-exec', ['-p', profile, '/bin/sh', '-c', c], { cwd: wt, stdio: 'pipe' }); return 0; } catch (e: any) { return e.status ?? 1; } };
+  assert.equal(sh('cat f.txt'), 0, 'worktree readable');
+  assert.equal(sh('echo x > g.txt'), 0, 'worktree writable');
+  assert.equal(sh(`"${process.execPath}" -e "process.cwd(); require('fs').realpathSync('.')"`), 0, 'node resolves the cwd through denied parents');
+  assert.notEqual(sh(`cat "${path.join(data, 'assembly-line.db')}"`), 0, 'app data unreadable');
+  assert.notEqual(sh(`ls "${data}"`), 0, 'app data not listable');
+  assert.notEqual(sh(`cat "${path.join(fakeHome, 'notes.txt')}"`), 0, 'home unreadable');
 });
 
 test('check commands run in the OS sandbox: no writes outside the worktree or to .git, no secrets or app data, no network', { skip: !sandboxAvailable().ok }, async () => {

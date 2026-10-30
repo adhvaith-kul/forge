@@ -60,7 +60,7 @@ const q = (p: string) => `"${p.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
  * The Seatbelt profile. Later rules win: home's file contents are denied, the owner's readable paths re-allowed, then
  * credential stores and the app's data denied again, and finally the worktree and temp dir re-allowed.
  */
-export function seatbeltProfile(o: { worktree: string; tmpDir: string; denyRead: string[]; readable?: string[] }): string {
+export function seatbeltProfile(o: { worktree: string; tmpDir: string; denyRead: string[]; readable?: string[]; /** Tests only. */ homeDir?: string }): string {
   const wt = real(o.worktree);
   const tmp = real(o.tmpDir);
   const deny = o.denyRead.map(p => real(expandHome(p)));
@@ -74,10 +74,15 @@ export function seatbeltProfile(o: { worktree: string; tmpDir: string; denyRead:
     '(deny file-write*)',
     `(allow file-write* (subpath ${q(wt)}) (subpath ${q(tmp)}) (literal "/dev/null") (literal "/dev/zero") (literal "/dev/tty") (regex #"^/dev/fd/"))`,
     `(deny file-write* (literal ${q(path.join(wt, '.git'))}) (subpath ${q(path.join(wt, '.git'))}))`,
-    `(deny file-read-data (subpath ${q(real(home()))}))`,
+    `(deny file-read-data (subpath ${q(real(o.homeDir ?? home()))}))`,
     ...readable.map(p => `(allow file-read-data (subpath ${q(p)}))`),
-    ...deny.map(p => `(deny file-read* (subpath ${q(p)}))`),
+    // Contents and directory listings only (file-read-data): path lookups through these must keep working, since
+    // worktrees live inside the app's data dir and tools resolve real paths through every parent.
+    ...deny.map(p => `(deny file-read-data (subpath ${q(p)}))`),
+    // Seatbelt: an allow only overrides a deny of the same operation, so re-allow file-read-data explicitly too
+    // (home is denied with file-read-data; worktrees normally live inside home, under the app's data dir).
     `(allow file-read* (subpath ${q(wt)}) (subpath ${q(tmp)}))`,
+    `(allow file-read-data (subpath ${q(wt)}) (subpath ${q(tmp)}))`,
   ].join('\n');
 }
 
