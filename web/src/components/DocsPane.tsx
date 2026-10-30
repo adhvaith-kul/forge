@@ -14,6 +14,7 @@ import { KnowledgeTab } from './Knowledge.tsx';
 import { SourcesTab } from './Sources.tsx';
 import { ReviewTab } from './Review.tsx';
 import { RoadmapTab } from './Roadmap.tsx';
+import { is } from '../shortcuts.ts';
 
 export function DocsPane() {
   const open = useStore(s => s.docsOpen);
@@ -271,7 +272,7 @@ function DocEditor({ detail, onDone }: { detail: DocDetail; onDone: () => void }
     <div className="doc-editor">
       {stale && <Banner tone="warn">A newer version (version {detail.head.number}) arrived while you were editing. Copy your text, reload, and apply it again.</Banner>}
       <textarea className="md-source" value={text} onChange={e => setText(e.target.value)} spellCheck aria-label="Document Markdown source"
-        onKeyDown={e => { if ((e.metaKey || e.ctrlKey) && e.key === 's') { e.preventDefault(); if (dirty && !stale) void save(); } }} />
+        onKeyDown={e => { if (is('docs.save', e)) { e.preventDefault(); if (dirty && !stale) void save(); } }} />
       <div className="row">
         <input className="control note-input" value={note} onChange={e => setNote(e.target.value)} placeholder="Change note (optional)" aria-label="Change note" />
         <Button variant="ghost" size="sm" onClick={onDone}>Cancel</Button>

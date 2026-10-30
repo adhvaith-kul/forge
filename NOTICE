@@ -10,3 +10,16 @@ Parallax (https://github.com/Houchen181/parallax), MIT License, Copyright (c) Ho
 
 The OpenAI "Sign in with ChatGPT" DevKit (noncommercial license) was NOT used or consulted;
 the ChatGPT integration is implemented from OpenAI's public documentation.
+
+Fonts — bundled locally from the @fontsource packages; each is licensed under the SIL Open Font License,
+Version 1.1 (full text in licenses/OFL-1.1.txt):
+  JetBrains Mono — Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono)
+  IBM Plex Mono — Copyright 2017 IBM Corp.
+  Iosevka — Copyright 2015-2023 Renzhi Li (aka. Belleve Invis)
+  Fira Code — Copyright 2014-2020 The Fira Code Project Authors (https://github.com/tonsky/FiraCode)
+  Geist Mono — Copyright 2024 The Geist Project Authors (https://github.com/vercel/geist-font)
+  Commit Mono — Copyright 2023 Eigil Nikolajsen (https://github.com/eigilnikolajsen/commit-mono)
+  IBM Plex Serif — Copyright 2020 IBM Corp.
+  Source Serif 4 — Copyright 2014-2021 Adobe (http://www.adobe.com/)
+  Literata — Copyright 2017 The Literata Project Authors (https://github.com/googlefonts/literata)
+  Newsreader — Copyright 2020 The Newsreader Project Authors (https://github.com/productiontype/Newsreader)

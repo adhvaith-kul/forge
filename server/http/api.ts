@@ -18,6 +18,10 @@ export interface ApiDeps {
   onDiscussionEnded?: (discussionId: string) => unknown;
   /** Extra routes registered by later milestones (artifacts, knowledge, sources...). */
   extend?: (r: Router) => void;
+  /** App-wide defaults copied into a new group when its request leaves them out (Settings → Defaults). */
+  groupDefaults?: () => { mode: Mode; autoLimit: number; settleCeiling: number };
+  /** Called after the owner creates a project, to copy the app-wide Work defaults into it. Returns notes for the owner. */
+  onProjectCreated?: (projectId: string) => Promise<string[]> | string[];
   /** Extra discussion fields owned by later milestones (e.g. the connected repo): PATCH input and GET output. */
   discussionExtras?: { patch(discussionId: string, body: any): void; view(discussionId: string): Record<string, unknown> };
 }
@@ -74,10 +78,15 @@ export function buildApi(deps: ApiDeps): Router {
 
   // ---------- projects ----------
   r.get('/projects', ({ query }) => ({ projects: store.projectSummaries(query.get('include') === 'archived') }));
-  r.post('/projects', ({ body }) => store.createProject({
-    name: str(body.name, 'name', { max: 200 })!, description: str(body.description, 'description', { optional: true }),
-    instructions: str(body.instructions, 'instructions', { optional: true }),
-  }));
+  r.post('/projects', async ({ body }) => {
+    const project = store.createProject({
+      name: str(body.name, 'name', { max: 200 })!, description: str(body.description, 'description', { optional: true }),
+      instructions: str(body.instructions, 'instructions', { optional: true }),
+    });
+    // Settings → Defaults → Work: copied into the new project now; later changes to the defaults never reach it.
+    const defaultsNotes = deps.onProjectCreated ? await deps.onProjectCreated(project.id) : [];
+    return { ...project, ...(defaultsNotes.length ? { defaultsNotes } : {}) };
+  });
   r.get('/projects/:id', ({ params }) => {
     const project = must(store.project(params.id), 'project');
     return { project, groups: store.groups(project.id) };
@@ -102,11 +111,13 @@ export function buildApi(deps: ApiDeps): Router {
   r.post('/projects/:id/groups', ({ params, body }) => {
     const project = must(store.project(params.id), 'project');
     const participants = Array.isArray(body.participants) ? body.participants : [];
+    // Settings → Defaults → Discussions fill what the request leaves out (copied now, never updated later).
+    const defaults = deps.groupDefaults?.();
     return store.tx(() => {
       const g = store.createGroup({
         projectId: project.id, name: str(body.name, 'name', { max: 200 })!, instructions: str(body.instructions, 'instructions', { optional: true }),
-        defaultMode: oneOf(body.defaultMode, MODES, 'defaultMode'), autoLimit: int(body.autoLimit, 'autoLimit'),
-        settleCeiling: int(body.settleCeiling, 'settleCeiling'), defaultRoute: str(body.defaultRoute, 'defaultRoute', { optional: true }),
+        defaultMode: oneOf(body.defaultMode, MODES, 'defaultMode') ?? defaults?.mode, autoLimit: int(body.autoLimit, 'autoLimit') ?? defaults?.autoLimit,
+        settleCeiling: int(body.settleCeiling, 'settleCeiling') ?? defaults?.settleCeiling, defaultRoute: str(body.defaultRoute, 'defaultRoute', { optional: true }),
       });
       for (const p of participants) addParticipant(g.id, p);
       store.createDiscussion({ groupId: g.id, topic: str(body.topic, 'topic', { optional: true, allowEmpty: true }) ?? '' });

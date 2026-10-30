@@ -1,0 +1,393 @@
+// Settings (/settings/<tab>): Appearance, Accounts, Defaults (for new groups and projects), Shortcuts & data.
+// Every value is an explicit choice validated by the server; nothing here is inferred.
+import { useEffect, useState, type CSSProperties } from 'react';
+import { api } from '../api.ts';
+import { attempt, closeSettings, loadSettings, selectSettingsTab, toast, useStore, type SettingsTab } from '../store.ts';
+import type { BackupInfo, DefaultsProvider, DiscussionDefaults, Effort, Mode, SystemInfo, WorkDefaults } from '../types.ts';
+import {
+  DEFAULT_APPEARANCE, DENSITIES, LINE_SPACINGS, MODES, MOTIONS, PALETTES, TEXT_SIZES, installedFontOk, recheckInstalledFont, setAppearance,
+  useAppearance, type Appearance,
+} from '../theme.ts';
+import { DOC_FONTS, INSTALLED_FONT_NAME, UI_FONTS, type DocFontId, type UiFontId } from '../fonts.ts';
+import { IS_MAC, SHORTCUTS, is, keysOf, type Shortcut, type ShortcutGroup } from '../shortcuts.ts';
+import { MODE_DESC, MODE_LABEL, providerLabel } from '../lib.ts';
+import { AccountsPanel, ModelPicker } from './Dialogs.tsx';
+import { OrchSettingsFields, fromOrchForm, toOrchForm, type OrchForm } from './Merge.tsx';
+import { Banner, Button, Checkbox, ClaudeStar, IconButton, RadioGroup, Segmented, Stepper, Tabs, confirmAction } from '../ui/index.ts';
+
+const TABS: { id: SettingsTab; label: string }[] = [
+  { id: 'appearance', label: 'Appearance' }, { id: 'accounts', label: 'Accounts' },
+  { id: 'defaults', label: 'Defaults' }, { id: 'shortcuts', label: 'Shortcuts & data' },
+];
+
+export function SettingsView() {
+  const tab = useStore(s => s.settingsTab);
+  return (
+    <main className="chat settings-main" aria-label="Settings"
+      onKeyDown={e => {
+        // Escape leaves Settings unless something inside (a menu, a field) handled it first.
+        if (is('view.close', e) && !e.defaultPrevented && !(e.target as HTMLElement).closest('input, textarea, [role="listbox"], [role="menu"]')) {
+          e.preventDefault(); closeSettings();
+        }
+      }}>
+      <header className="chat-head">
+        <IconButton label="Back" icon="arrowLeft" onClick={closeSettings} />
+        <div className="chat-title">
+          <span className="group-title">Settings</span>
+          <span className="usage-sub">{keysOf('app.settings')}</span>
+        </div>
+      </header>
+      <div className="settings-tabs">
+        <Tabs label="Settings" items={TABS} value={tab} onChange={selectSettingsTab} />
+      </div>
+      <div className="work-scroll">
+        <div className="settings-inner">
+          {tab === 'appearance' && <AppearanceTab />}
+          {tab === 'accounts' && <section className="settings-card"><h2 className="work-h">Accounts</h2><AccountsPanel /></section>}
+          {tab === 'defaults' && <DefaultsTab />}
+          {tab === 'shortcuts' && <><ShortcutsSection /><DataSection /></>}
+        </div>
+      </div>
+    </main>
+  );
+}
+
+// ------------------------------------------------------------------------------------------------ appearance
+
+function AppearanceTab() {
+  const a = useAppearance();
+  const reset = async () => {
+    if (!await confirmAction({ title: 'Reset appearance?', body: 'Colour scheme, fonts, text size, spacing, density and motion go back to the defaults.', confirmLabel: 'Reset appearance' })) return;
+    setAppearance(DEFAULT_APPEARANCE);
+  };
+  return (
+    <div className="appearance">
+      <div className="appearance-controls">
+        <section className="settings-card">
+          <h2 className="work-h">Colours</h2>
+          <div className="palette-cards" role="radiogroup" aria-label="Colour scheme">
+            {PALETTES.map(p => (
+              <button key={p.id} type="button" role="radio" aria-checked={a.palette === p.id} className={`palette-card${a.palette === p.id ? ' on' : ''}`}
+                data-palette-preview={p.id} onClick={() => setAppearance({ palette: p.id })}>
+                <span className="palette-swatches" aria-hidden="true"><i /><i /><i /><i /><i /></span>
+                <strong>{p.label}</strong><span className="hint">{p.dark} · {p.light}</span>
+              </button>
+            ))}
+          </div>
+          <div className="settings-row">
+            <span className="field-label">Light or dark</span>
+            <Segmented label="Light or dark" value={a.mode} onChange={mode => setAppearance({ mode })} options={MODES.map(m => ({ value: m.id, label: m.label }))} />
+          </div>
+        </section>
+
+        <section className="settings-card">
+          <h2 className="work-h">Fonts</h2>
+          <FontPicker kind="ui" title="Interface, chat and code" hint="Monospace fonts keep the terminal grid." />
+          <FontPicker kind="doc" title="Documents" hint="Serif fonts for the living documents." />
+        </section>
+
+        <section className="settings-card">
+          <h2 className="work-h">Text and spacing</h2>
+          <div className="settings-row">
+            <span className="field-label">Text size</span>
+            <Segmented label="Text size" value={String(a.textSize)} onChange={v => setAppearance({ textSize: Number(v) as Appearance['textSize'] })}
+              options={TEXT_SIZES.map(t => ({ value: String(t.id), label: `${t.label} ${t.id}%` }))} />
+          </div>
+          <div className="settings-row">
+            <span className="field-label">Line spacing</span>
+            <Segmented label="Line spacing" value={a.lineSpacing} onChange={lineSpacing => setAppearance({ lineSpacing })}
+              options={LINE_SPACINGS.map(l => ({ value: l.id, label: l.label }))} />
+          </div>
+          <div className="settings-row">
+            <span className="field-label">Density</span>
+            <Segmented label="Density" value={a.density} onChange={density => setAppearance({ density })}
+              options={DENSITIES.map(d => ({ value: d.id, label: d.label }))} />
+          </div>
+          <div className="settings-row">
+            <span className="field-label">Motion</span>
+            <Segmented label="Motion" value={a.motion} onChange={motion => setAppearance({ motion })}
+              options={MOTIONS.map(m => ({ value: m.id, label: m.label }))} />
+          </div>
+          <p className="field-hint">“Follow the system” uses macOS → Accessibility → Display → Reduce motion. Reduced motion stills the spinners and Claude's star and stops smooth scrolling.</p>
+        </section>
+        <div className="settings-actions"><Button variant="ghost" size="sm" onClick={() => void reset()}>Reset appearance to defaults</Button></div>
+      </div>
+      <Preview />
+    </div>
+  );
+}
+
+function FontPicker({ kind, title, hint }: { kind: 'ui' | 'doc'; title: string; hint: string }) {
+  const a = useAppearance();
+  const choice = kind === 'ui' ? a.uiFont : a.docFont;
+  const defs = kind === 'ui' ? UI_FONTS : DOC_FONTS;
+  const [name, setName] = useState(choice.kind === 'installed' ? choice.name : '');
+  const [result, setResult] = useState<{ name: string; ok: boolean } | null>(null);
+  const installedOn = choice.kind === 'installed';
+  const set = (c: Appearance['uiFont'] | Appearance['docFont']) => setAppearance(kind === 'ui' ? { uiFont: c as Appearance['uiFont'] } : { docFont: c as Appearance['docFont'] });
+  const useInstalled = () => {
+    const n = name.trim();
+    if (!INSTALLED_FONT_NAME.test(n)) { setResult({ name: n, ok: false }); return; }
+    const ok = recheckInstalledFont(n);
+    setResult({ name: n, ok });
+    // Only a font that passed the check is used; otherwise the current font stays.
+    if (ok) set({ kind: 'installed', name: n });
+  };
+  const current = choice.kind === 'installed' ? choice : null;
+  return (
+    <fieldset className="font-picker">
+      <legend className="field-label">{title}</legend>
+      <div className="font-options" role="radiogroup" aria-label={title}>
+        {defs.map(f => {
+          const on = choice.kind === 'bundled' && choice.id === f.id;
+          return (
+            <button key={f.id} type="button" role="radio" aria-checked={on} className={`font-option${on ? ' on' : ''}`}
+              onClick={() => set({ kind: 'bundled', id: f.id as UiFontId & DocFontId })}>
+              <span className="font-option-mark" aria-hidden="true">{on ? '●' : '○'}</span>
+              <span>{f.label}</span>{f.note && <span className="hint">{f.note}</span>}
+            </button>
+          );
+        })}
+        <div className={`font-option font-installed${installedOn ? ' on' : ''}`}>
+          <span className="font-option-mark" aria-hidden="true">{installedOn ? '●' : '○'}</span>
+          <label className="font-installed-field">
+            <span>Installed on this Mac</span>
+            <input className="control mono" value={name} placeholder={kind === 'ui' ? 'e.g. Berkeley Mono' : 'e.g. Charter'} maxLength={64}
+              aria-label={`${title}: installed font name`} onChange={e => { setName(e.target.value); setResult(null); }}
+              onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); useInstalled(); } }} />
+          </label>
+          <Button size="sm" onClick={useInstalled} disabled={!name.trim()}>Check and use</Button>
+        </div>
+      </div>
+      {result && (result.ok
+        ? <p className="field-hint ok-text">“{result.name}” is installed and now in use.</p>
+        : <p className="field-hint error-text">“{result.name || ' '}” {INSTALLED_FONT_NAME.test(result.name) ? 'was not found on this Mac' : 'is not a valid font name'}. The current font stays in use.</p>)}
+      {!result && current && !installedFontOk(current.name) && (
+        <p className="field-hint error-text">“{current.name}” is not installed on this Mac; the default font is shown instead.</p>
+      )}
+      <p className="field-hint">{hint} Installed fonts are checked by measuring them, never matched to a similar font.</p>
+    </fieldset>
+  );
+}
+
+/** What the current appearance looks like, in the app's own components and tokens. */
+function Preview() {
+  return (
+    <aside className="settings-card preview" aria-label="Preview">
+      <h2 className="work-h">Preview</h2>
+      <div className="preview-chat">
+        <p className="preview-line"><span className="preview-prompt">❯</span> @Claude can the scoring job re-run safely?</p>
+        <div className="preview-msg">
+          <span className="preview-name" style={{ '--pc': 'var(--avatar-6-name)' } as CSSProperties}>Claude</span>
+          <span className="hint">Technical Lead</span>
+          <p>Yes — attempts are <strong>append-only</strong>, so a re-run writes a new score row. See <code>scoreAttempt()</code>.</p>
+        </div>
+        <p className="preview-line hint"><ClaudeStar /> Claude is replying · <span className="spinner" aria-hidden="true" /> GPT is up next</p>
+      </div>
+      <div className="preview-doc doc-body">
+        <h3>Scoring</h3>
+        <p>Every attempt keeps the rubric version it was scored with, so <em>re-scoring</em> never rewrites history.</p>
+      </div>
+      <pre className="preview-code"><code>{'const score = rubric.apply(attempt); // 0–100'}</code></pre>
+      <p className="preview-line">
+        <span className="org-glyph st-completed" aria-hidden="true" /> done ·{' '}
+        <span className="org-glyph st-waiting_input" aria-hidden="true" /> waiting ·{' '}
+        <span className="org-glyph st-failed" aria-hidden="true" /> failed
+      </p>
+    </aside>
+  );
+}
+
+// ------------------------------------------------------------------------------------------------ defaults
+
+const TEMPLATES: { value: DiscussionDefaults['template']; label: string; description: string }[] = [
+  { value: 'product', label: 'Product team', description: 'GPT as Product Manager + Claude as Technical Lead' },
+  { value: 'critical', label: 'Critical review', description: 'GPT as Product Manager + Claude as Critical Reviewer' },
+  { value: 'blank', label: 'Blank', description: 'Choose participants and roles yourself' },
+];
+const PROVIDERS: DefaultsProvider[] = ['chatgpt', 'claude-cli', 'openrouter'];
+
+function DefaultsTab() {
+  const settings = useStore(s => s.settings);
+  if (!settings) return <p className="hint">Loading…</p>;
+  return (
+    <>
+      <p className="hint settings-lead">Defaults are copied when you create a group or a project. Existing groups and projects keep their own settings,
+        and each can still be changed on its own.</p>
+      <DiscussionDefaultsCard value={settings.defaults.discussions} />
+      <WorkDefaultsCard value={settings.defaults.work} />
+    </>
+  );
+}
+
+function DiscussionDefaultsCard({ value }: { value: DiscussionDefaults }) {
+  const providers = useStore(s => s.providers);
+  const [d, setD] = useState(value);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => setD(value), [value]);
+  const dirty = JSON.stringify(d) !== JSON.stringify(value);
+  const save = async () => {
+    setBusy(true); setError(null);
+    try {
+      // Providers whose default was removed are sent as null (the owner then chooses each time).
+      const models: Record<string, { model: string; effort: Effort | null } | null> = {};
+      for (const p of PROVIDERS) models[p] = d.models[p] ?? null;
+      await api.updateDiscussionDefaults({ template: d.template, mode: d.mode, autoLimit: d.autoLimit, settleCeiling: d.settleCeiling, models });
+      await loadSettings();
+      toast('Discussion defaults saved', 'info');
+    } catch (e) { setError((e as Error).message); }
+    finally { setBusy(false); }
+  };
+  const available = PROVIDERS.filter(p => providers.some(x => x.provider === p));
+  return (
+    <section className="settings-card">
+      <h2 className="work-h">New group chats</h2>
+      {error && <Banner tone="danger">{error}</Banner>}
+      <RadioGroup label="Participants" value={d.template} onChange={template => setD({ ...d, template })} options={TEMPLATES} />
+      <RadioGroup label="Discussion mode" value={d.mode} onChange={mode => setD({ ...d, mode: mode as Mode })}
+        options={(['manual', 'auto', 'settle'] as Mode[]).map(m => ({ value: m, label: MODE_LABEL[m], description: MODE_DESC[m] }))} />
+      <div className="settings-row">
+        <span className="field-label">“{MODE_LABEL.auto}” turn limit</span>
+        <Stepper label="Automatic turns per message" value={d.autoLimit} min={0} max={50} onChange={autoLimit => setD({ ...d, autoLimit })} />
+      </div>
+      <div className="settings-row">
+        <span className="field-label">“{MODE_LABEL.settle}” maximum turns</span>
+        <Stepper label="Maximum automatic turns" value={d.settleCeiling} min={1} max={100} onChange={settleCeiling => setD({ ...d, settleCeiling })} />
+      </div>
+      <fieldset className="orch-group">
+        <legend className="field-label">Models · preselected for a new participant on each provider</legend>
+        {available.map(p => {
+          const m = d.models[p];
+          return (
+            <div key={p} className="orch-reviewer">
+              <Checkbox label={providerLabel(p)} description={m ? undefined : 'Not set: you choose a model each time (or the one you last used is offered).'}
+                checked={!!m} onChange={e => setD({ ...d, models: { ...d.models, [p]: e.target.checked ? { model: '', effort: null } : undefined } })} />
+              {m && <ModelPicker provider={p} model={m.model} effort={m.effort} layout="compact"
+                onChange={(model, effort) => setD({ ...d, models: { ...d.models, [p]: { model, effort } } })} />}
+            </div>
+          );
+        })}
+      </fieldset>
+      <div className="settings-actions">
+        <Button variant="ghost" size="sm" disabled={!dirty || busy} onClick={() => setD(value)}>Discard changes</Button>
+        <Button variant="primary" size="sm" loading={busy} disabled={!dirty || Object.values(d.models).some(m => m && !m.model)} onClick={() => void save()}>
+          Save group defaults</Button>
+      </div>
+    </section>
+  );
+}
+
+function WorkDefaultsCard({ value }: { value: WorkDefaults }) {
+  const [form, setForm] = useState<OrchForm>(() => toOrchForm(value));
+  const [cto, setCto] = useState({ model: value.ctoModel, effort: value.ctoEffort });
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { setForm(toOrchForm(value)); setCto({ model: value.ctoModel, effort: value.ctoEffort }); }, [value]);
+  const next = { ...fromOrchForm(form), ctoModel: cto.model, ctoEffort: cto.effort };
+  const dirty = JSON.stringify(next) !== JSON.stringify({ ...fromOrchForm(toOrchForm(value)), ctoModel: value.ctoModel, ctoEffort: value.ctoEffort });
+  const save = async () => {
+    setBusy(true); setError(null);
+    try { await api.updateWorkDefaults(next); await loadSettings(); toast('Work defaults saved', 'info'); }
+    catch (e) { setError((e as Error).message); }
+    finally { setBusy(false); }
+  };
+  return (
+    <section className="settings-card">
+      <h2 className="work-h">New projects · Work</h2>
+      {error && <Banner tone="danger">{error}</Banner>}
+      <div className="field">
+        <span className="field-label">CTO model and effort</span>
+        <ModelPicker provider="claude-cli" model={cto.model} effort={cto.effort as Effort} layout="compact"
+          onChange={(model, effort) => setCto({ model, effort: effort ?? 'high' })} />
+        <span className="field-hint">The CTO runs on Claude Code with efforts low to max.</span>
+      </div>
+      <OrchSettingsFields form={form} onChange={setForm} />
+      <div className="settings-actions">
+        <Button variant="ghost" size="sm" disabled={!dirty || busy} onClick={() => { setForm(toOrchForm(value)); setCto({ model: value.ctoModel, effort: value.ctoEffort }); }}>Discard changes</Button>
+        <Button variant="primary" size="sm" loading={busy} disabled={!dirty} onClick={() => void save()}>Save project defaults</Button>
+      </div>
+    </section>
+  );
+}
+
+// ------------------------------------------------------------------------------------------------ shortcuts & data
+
+const GROUPS: ShortcutGroup[] = ['Anywhere', 'Message box', 'Documents', 'Lists and trees', 'Roadmap', 'Views'];
+
+/** One shortcut as a definition-list row (also used by the message box's help popover). */
+export function ShortcutRow({ k }: { k: Shortcut }) {
+  return <><dt><kbd>{k.keys(IS_MAC)}</kbd></dt><dd>{k.label}</dd></>;
+}
+
+function ShortcutsSection() {
+  return (
+    <section className="settings-card">
+      <h2 className="work-h">Keyboard shortcuts</h2>
+      <p className="hint">Every shortcut the app handles. This list is generated from the same registry the key handlers use.</p>
+      {GROUPS.map(g => (
+        <div key={g} className="shortcut-group">
+          <h3 className="field-label">{g}</h3>
+          <dl className="shortcuts">{SHORTCUTS.filter(k => k.group === g).map(k => <ShortcutRow key={k.id} k={k} />)}</dl>
+        </div>
+      ))}
+    </section>
+  );
+}
+
+function DataSection() {
+  const [sys, setSys] = useState<SystemInfo | null>(null);
+  const [backups, setBackups] = useState<BackupInfo[] | null>(null);
+  const [licences, setLicences] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    void attempt(async () => setSys(await api.system()));
+    void attempt(async () => setBackups((await api.backups()).backups));
+  }, []);
+  const backup = async () => {
+    setBusy(true);
+    const r = await attempt(() => api.backupNow());
+    setBusy(false);
+    if (r) { setBackups(r.backups); toast(`Backed up to ${r.backup.file}`, 'info'); }
+  };
+  const mb = (n: number) => `${(n / 1024 / 1024).toFixed(n < 10 * 1024 * 1024 ? 1 : 0)} MB`;
+  return (
+    <>
+      <section className="settings-card">
+        <h2 className="work-h">Data</h2>
+        <dl className="kv">
+          <dt>Data folder</dt><dd><code className="selectable">{sys?.dataDir ?? '…'}</code></dd>
+          <dt>Database</dt><dd><code className="selectable">{sys?.dbFile ?? '…'}</code></dd>
+        </dl>
+        <div className="settings-actions start">
+          <Button size="sm" disabled={!sys || sys.platform !== 'darwin'} onClick={() => void attempt(() => api.reveal('data'))}>Show in Finder</Button>
+        </div>
+        <p className="field-hint">Everything stays on this Mac: discussions, documents, knowledge, settings and agent transcripts. Sign-in tokens and keys are in the macOS Keychain, not in this folder.</p>
+      </section>
+      <section className="settings-card">
+        <h2 className="work-h">Backups</h2>
+        <p className="hint">A backup is a complete copy of the database, written by SQLite while the app keeps running.</p>
+        <div className="settings-actions start">
+          <Button variant="primary" size="sm" loading={busy} onClick={() => void backup()}>Back up now</Button>
+          <Button size="sm" disabled={!sys || sys.platform !== 'darwin'} onClick={() => void attempt(() => api.reveal('backups'))}>Show backups in Finder</Button>
+        </div>
+        {backups && (backups.length
+          ? <ul className="backup-list">{backups.map(b => (
+            <li key={b.file}><code>{b.file}</code><span className="hint num">{mb(b.bytes)}</span><span className="hint">{new Date(b.createdAt).toLocaleString()}</span></li>
+          ))}</ul>
+          : <p className="hint">No backups yet.</p>)}
+      </section>
+      <section className="settings-card">
+        <h2 className="work-h">About</h2>
+        <dl className="kv">
+          <dt>Assembly Line</dt><dd className="num">{sys?.version ?? '…'}</dd>
+          <dt>Node.js</dt><dd className="num">{sys?.node ?? '…'}</dd>
+        </dl>
+        <details className="licences" onToggle={e => { if ((e.target as HTMLDetailsElement).open && licences === null) void api.licences().then(r => setLicences(r.text)).catch(err => toast((err as Error).message)); }}>
+          <summary>Licences and notices</summary>
+          <pre className="licence-text">{licences ?? 'Loading…'}</pre>
+        </details>
+      </section>
+    </>
+  );
+}

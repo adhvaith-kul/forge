@@ -1,16 +1,17 @@
 import type React from 'react';
 import { memo, useState } from 'react';
 import type { Message, Participant, Run } from '../types.ts';
-import { Avatar, Button, Icon, IconButton, Status } from '../ui/index.ts';
+import { Avatar, Button, ClaudeStar, Icon, IconButton, Status } from '../ui/index.ts';
 import { Markdown } from './Markdown.tsx';
 import { REASON_LABEL, participantInk, startsWithMention, timeLabel } from '../lib.ts';
 import { api } from '../api.ts';
 import { attempt, openDocVersion, openRoadmapChanges, openWork, toast } from '../store.ts';
+import { scrollMotion } from '../theme.ts';
 
 export function scrollToMessage(id: string) {
   const el = document.getElementById(`m-${id}`);
   if (!el) return;
-  el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  el.scrollIntoView({ behavior: scrollMotion(), block: 'center' });
   el.classList.add('flash');
   setTimeout(() => el.classList.remove('flash'), 1400);
 }
@@ -187,7 +188,9 @@ export function LiveRun({ run, text, p }: { run: Run; text: string | undefined; 
           {run.kind === 'synthesis' && <span className="msg-meta">Writing the wrap-up</span>}
         </header>
         <div className={`bubble${run.kind === 'synthesis' ? ' synthesis' : ''}`}>
-          {text ? <Markdown text={text} /> : <span className="typing" aria-label={`${name} is thinking`}><i /><i /><i /></span>}
+          {text ? <Markdown text={text} />
+            : p?.provider === 'claude-cli' ? <ClaudeStar color={participantInk(p.color)} label={`${name} is thinking`} />
+              : <span className="typing" aria-label={`${name} is thinking`}><i /><i /><i /></span>}
         </div>
       </div>
       <div className="msg-actions visible">

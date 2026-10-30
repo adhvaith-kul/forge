@@ -6,6 +6,7 @@ import { KB_KINDS, type KbHistory, type KbItem, type KbKind } from '../types.ts'
 import { timeLabel } from '../lib.ts';
 import { Button, Dialog, EmptyState, Icon, Select, Status, confirmAction, type ListOption } from '../ui/index.ts';
 import { Markdown } from './Markdown.tsx';
+import { scrollMotion } from '../theme.ts';
 
 export const KIND_LABELS: Record<KbKind, string> = {
   objective: 'Objectives', requirement: 'Requirements', constraint: 'Constraints', decision: 'Decisions',
@@ -155,7 +156,7 @@ export function KbCard({ item, review, showKind }: { item: KbItem; review?: bool
     if (!focused) return;
     setOpen(true);
     const el = document.getElementById(`kb-${item.id}`);
-    el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    el?.scrollIntoView({ behavior: scrollMotion(), block: 'center' });
     el?.classList.add('flash');
     const t = setTimeout(() => el?.classList.remove('flash'), 1400);
     clearKbFocus();

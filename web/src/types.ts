@@ -85,7 +85,8 @@ export type AppEvent =
   | { type: 'agent.updated'; projectId: string; nodes: AgentNode[] }
   | { type: 'ticket.updated'; projectId: string; ticketId: string }
   | { type: 'work_mode.updated'; projectId: string; on: boolean }
-  | { type: 'cto.updated'; projectId: string; what: string };
+  | { type: 'cto.updated'; projectId: string; what: string }
+  | { type: 'settings.updated'; what: string };
 
 // ---------- usage (server/usage) ----------
 /** One plan-limit window, exactly as the provider reported it. */
@@ -309,3 +310,14 @@ export interface CtoView {
   messages: CtoMessage[]; questions: CtoQuestion[]; decisions: CtoDecision[]; notes: CtoNote[]; statusPosts: CtoStatusPost[];
   reviewRequests: CtoReviewRequest[]; turns: CtoTurn[];
 }
+
+// ---------- settings (server/core/appSettings.ts, http/api-settings.ts) ----------
+export type DefaultsProvider = 'chatgpt' | 'claude-cli' | 'openrouter';
+export interface DiscussionDefaults {
+  template: 'product' | 'critical' | 'blank'; mode: Mode; autoLimit: number; settleCeiling: number;
+  models: Partial<Record<DefaultsProvider, { model: string; effort: Effort | null }>>;
+}
+export interface WorkDefaults extends Omit<OrchSettings, 'notes'> { ctoModel: string; ctoEffort: string }
+export interface AppSettingsView { appearance: import('./theme.ts').Appearance; defaults: { discussions: DiscussionDefaults; work: WorkDefaults } }
+export interface SystemInfo { version: string; dataDir: string; dbFile: string; node: string; platform: string }
+export interface BackupInfo { file: string; path: string; bytes: number; createdAt: string }

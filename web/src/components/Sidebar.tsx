@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { openMessage, openUsage, openWork, selectDiscussion, selectGroup, useStore, attempt } from '../store.ts';
+import { openMessage, openSettings, openUsage, openWork, selectDiscussion, selectGroup, useStore, attempt } from '../store.ts';
 import { ProjectSwitcher } from './Projects.tsx';
 import { api } from '../api.ts';
 import type { SearchResult } from '../types.ts';
@@ -23,8 +23,8 @@ export function Sidebar({ onNewProject, onNewGroup, onProviders, onNewDiscussion
   const ctoQuestions = useStore(s => s.review?.questions?.length ?? 0);
   const [showEnded, setShowEnded] = useState(false);
 
-  // A4 (explicit rule): the footer shows only while a provider used by the open group (or any provider, with no group
-  // open) reports not ready. Providers stays reachable from the ⋯ menu.
+  // A4 (explicit rule): the Settings entry flags accounts only while a provider used by the open group (or any provider,
+  // with no group open) reports not ready.
   const used = groupView ? new Set(groupView.participants.filter(p => p.active).map(p => p.provider)) : null;
   const notReady = providers.filter(p => !p.ready && (used ? used.has(p.provider) : p.provider !== 'fake')).length;
   const discussions = groupView?.discussions ?? [];
@@ -97,13 +97,13 @@ export function Sidebar({ onNewProject, onNewGroup, onProviders, onNewDiscussion
           <Icon name="gauge" size={14} />
           <span>Usage</span>
         </button>
-        {notReady > 0 && (
-          <button type="button" className="provider-btn" onClick={onProviders}>
-            <Icon name="plug" size={14} />
-            <span>Providers</span>
-            <Status kind="review" dot>{notReady} need{notReady === 1 ? 's' : ''} attention</Status>
-          </button>
-        )}
+        {/* App-wide settings (⌘,); when a provider needs attention it says so here and opens Accounts. */}
+        <button type="button" className={`provider-btn${appView === 'settings' ? ' active' : ''}`} aria-current={appView === 'settings' ? 'page' : undefined}
+          onClick={() => (notReady > 0 ? onProviders() : openSettings())}>
+          <Icon name="settings" size={14} />
+          <span>Settings</span>
+          {notReady > 0 && <Status kind="review" dot tip="Open Settings → Accounts">{notReady} account{notReady === 1 ? '' : 's'} need{notReady === 1 ? 's' : ''} attention</Status>}
+        </button>
       </div>
     </nav>
   );

@@ -809,7 +809,11 @@ button.pbadge:hover .avatar { outline: 1px solid var(--ink-2); outline-offset: 1
 .org-glyph.st-cto-blocked::before { content: "!"; }
 .org-glyph.st-cto-stopped::before, .org-glyph.st-cto-off::before { content: "◇"; }
 .org-row.is-selected .org-glyph { color: inherit; }
-@media (prefers-reduced-motion: reduce) { .org-glyph.st-running::before, .org-glyph.st-cto-busy::before { animation: none; content: "⠿"; } }
+:root[data-motion="reduce"] .org-glyph:is(.st-running, .st-cto-busy)::before { animation: none; content: "⠿"; }
+/* Claude Code agents (and the CTO, which runs on Claude Code) work with Claude's star instead of the shared spinner. */
+.org-glyph.is-claude:is(.st-running, .st-cto-busy) { color: var(--avatar-6-name); }
+.org-glyph.is-claude:is(.st-running, .st-cto-busy)::before { content: "✻"; animation: claude-star 1.2s steps(1) infinite; }
+:root[data-motion="reduce"] .org-glyph.is-claude:is(.st-running, .st-cto-busy)::before { animation: none; content: "✻"; }
 
 /* tickets */
 .tk-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }

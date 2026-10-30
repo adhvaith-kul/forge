@@ -13,6 +13,8 @@ import {
 } from '../types.ts';
 import { participantInk, timeLabel } from '../lib.ts';
 import { Button, EmptyState, IconButton, Select, confirmAction, cx } from '../ui/index.ts';
+import { scrollMotion } from '../theme.ts';
+import { is } from '../shortcuts.ts';
 
 // ------------------------------------------------------------------ fixed mappings
 
@@ -181,7 +183,7 @@ function RoadmapBody({ full }: { full: boolean }) {
     if (up.length) { const next = new Set(collapsed); up.forEach(a => next.delete(a)); saveCollapsed(next); }
     if (select) selectRoadmapItem(id);
     setFocusId(id);
-    requestAnimationFrame(() => document.getElementById(`rm-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' }));
+    requestAnimationFrame(() => document.getElementById(`rm-${id}`)?.scrollIntoView({ behavior: scrollMotion(), block: 'center' }));
   };
 
   // Opened from a message chip: bring the first changed item that still exists into view, once per focus.
@@ -205,32 +207,28 @@ function RoadmapBody({ full }: { full: boolean }) {
     const row = rows[i];
     const go = (j: number) => { const id = ids[Math.max(0, Math.min(ids.length - 1, j))]; setFocusId(id); document.getElementById(`rm-${id}`)?.focus(); };
     if (!row) return;
-    if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+    const up = is('roadmap.moveUp', e);
+    if (up || is('roadmap.moveDown', e)) {
       e.preventDefault();
       const place = index.get(row.node.id);
-      if (place) void move(place, e.key === 'ArrowUp' ? -1 : 1).then(() => requestAnimationFrame(() => document.getElementById(`rm-${row.node.id}`)?.focus()));
+      if (place) void move(place, up ? -1 : 1).then(() => requestAnimationFrame(() => document.getElementById(`rm-${row.node.id}`)?.focus()));
       return;
     }
-    switch (e.key) {
-      case 'ArrowDown': e.preventDefault(); go(i + 1); break;
-      case 'ArrowUp': e.preventDefault(); go(i - 1); break;
-      case 'Home': e.preventDefault(); go(0); break;
-      case 'End': e.preventDefault(); go(ids.length - 1); break;
-      case 'ArrowRight':
-        if (row.node.children.length && collapsed.has(row.node.id)) { e.preventDefault(); toggle(row.node.id, true); }
-        else if (row.node.children.length) { e.preventDefault(); go(i + 1); }
-        break;
-      case 'ArrowLeft': {
-        e.preventDefault();
-        if (row.node.children.length && !collapsed.has(row.node.id)) toggle(row.node.id, false);
-        else { const parent = index.get(row.node.id)?.parent; if (parent) go(ids.indexOf(parent.id)); }
-        break;
-      }
-      case 'Enter': case ' ':
-        e.preventDefault(); selectRoadmapItem(selected === row.node.id ? null : row.node.id); break;
-      case 'Escape':
-        if (selected) { e.preventDefault(); selectRoadmapItem(null); }
-        break;
+    if (is('tree.down', e)) { e.preventDefault(); go(i + 1); }
+    else if (is('tree.up', e)) { e.preventDefault(); go(i - 1); }
+    else if (is('tree.first', e)) { e.preventDefault(); go(0); }
+    else if (is('tree.last', e)) { e.preventDefault(); go(ids.length - 1); }
+    else if (is('tree.expand', e)) {
+      if (row.node.children.length && collapsed.has(row.node.id)) { e.preventDefault(); toggle(row.node.id, true); }
+      else if (row.node.children.length) { e.preventDefault(); go(i + 1); }
+    } else if (is('tree.collapse', e)) {
+      e.preventDefault();
+      if (row.node.children.length && !collapsed.has(row.node.id)) toggle(row.node.id, false);
+      else { const parent = index.get(row.node.id)?.parent; if (parent) go(ids.indexOf(parent.id)); }
+    } else if (is('tree.open', e)) {
+      e.preventDefault(); selectRoadmapItem(selected === row.node.id ? null : row.node.id);
+    } else if (is('view.close', e)) {
+      if (selected) { e.preventDefault(); selectRoadmapItem(null); }
     }
   };
 

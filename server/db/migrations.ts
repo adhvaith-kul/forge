@@ -636,4 +636,19 @@ ALTER TABLE ticket_merges ADD COLUMN revert_commit TEXT;
 ALTER TABLE ticket_merges ADD COLUMN reverted_at TEXT;
 CREATE INDEX ticket_merges_project ON ticket_merges(project_id, status);
 `,
+  /* 10 — App settings (single owner): appearance and the defaults copied into new groups and projects, with an
+     audit log of every change (before/after). */ `
+CREATE TABLE app_settings (
+  key TEXT PRIMARY KEY,                     -- appearance | defaults.discussions | defaults.work
+  value TEXT NOT NULL,                      -- JSON
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE app_settings_log (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT,
+  key TEXT NOT NULL,
+  before TEXT NOT NULL,
+  after TEXT NOT NULL,
+  at TEXT NOT NULL
+);
+`,
 ];
