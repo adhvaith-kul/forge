@@ -10,6 +10,7 @@
 //   owner's Reset, a roadmap phase reaching Done, or the owner's compaction limit.
 // - Each event is claimed by exactly one turn. A crash mid-turn does not re-deliver it (the turn is marked failed
 //   and the owner is told), so no action is ever taken twice.
+import type { OrchSettings } from '../settings.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import { newId } from '../../db/index.ts';
@@ -31,7 +32,7 @@ import { transition } from '../attempts.ts';
 import type { Worktrees, Worktree } from '../worktrees.ts';
 import type { GateResult } from '../gating.ts';
 import type { AgentNode, Harness, StoredEvent } from '../types.ts';
-import { renderBrief, renderEvents } from './brief.ts';
+import { renderBrief, renderEvents, renderProjectSettings } from './brief.ts';
 import { WORKER_PROMPT_FOR, type TicketController } from '../controller.ts';
 import { CtoError, checkCtoChoice, type CtoEvent, type CtoMemory, type CtoState, type Question } from './memory.ts';
 import { ctoTools, sameModel, type CtoActions, type CtoTool, type CtoToolCtx, type SpawnRefusalCode } from './tools.ts';
@@ -79,6 +80,8 @@ export interface CtoServiceOptions {
   merger?: () => MergeExecutor | undefined;
   /** The owner's selected reviewers, for the informational same-model note on worker_spawn. */
   reviewers?: (projectId: string) => { kind: string; model: string }[];
+  /** The project's reviews-and-merging settings, shown to the CTO (brief + settings_get). */
+  projectSettings?: (projectId: string) => OrchSettings;
 }
 
 interface Turn { id: string; rootId?: string; eventSeqs: number[] }
@@ -470,6 +473,7 @@ export class CtoService {
         this.o.memory.markMentionReplied(messageId, reply.id);
         return `Replied in the discussion (message ${reply.id}).`;
       },
+      projectSettings: projectId => renderProjectSettings(this.o.projectSettings?.(projectId)),
       usage: () => ({ ...this.o.usage(), canStart: { claude_code: this.o.gate('claude_code'), codex: this.o.gate('codex') } }),
       requestReview: async (projectId, ticketId, r) => {
         const c = this.o.controller?.();

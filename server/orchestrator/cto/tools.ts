@@ -30,6 +30,8 @@ export interface CtoActions {
   stopWorker(projectId: string, nodeId: string): Promise<string>;
   discussionReply(projectId: string, messageId: string, text: string, ctx: CtoToolCtx): string;
   usage(): Record<string, unknown>;
+  /** The owner's reviews-and-merging settings for the project, rendered. */
+  projectSettings(projectId: string): string;
   requestReview(projectId: string, ticketId: string, r: { kind: 'gpt' | 'claude' | 'openrouter'; model: string; effort?: string }): Promise<string>;
   resumeTicket(projectId: string, ticketId: string): string;
   branchStatus(projectId: string, branch?: string): Promise<string>;
@@ -156,6 +158,11 @@ export function ctoTools(deps: { roadmap: Roadmap; tickets: Tickets; agents: Age
       spec: { name: 'git_branch_status', description: 'Without a branch: every Assembly Line attempt branch (al/*) with its last commit. With a branch: commits ahead/behind the project branch and the files it changes.',
         parameters: obj({ branch: S('Optional branch, e.g. al/t_abc-1') }) },
       run(a, c) { return actions.branchStatus(c.projectId, optStr(a.branch, 'branch')); },
+    },
+    {
+      act: false,
+      spec: { name: 'settings_get', description: 'The owner\'s reviews-and-merging settings for this project: reviewers, merge policy, check commands, protected paths, worker network and turn limit. Only the owner changes them.', parameters: obj({}) },
+      run(_a, c) { return actions.projectSettings(c.projectId); },
     },
     {
       act: false,

@@ -83,4 +83,17 @@ Record each result below as **pass**, **fail** (with what was seen) or **not obs
 23. **Not covered by the toy repo:** large repositories, LFS, submodules (never recursed). Note as not observed.
 
 ### Results
-_Not run yet._
+
+**Step 1 (2026-10-30, owner-approved): one CTO turn.** Claude Code 2.1.308, project "O6 live check", reviewer GPT gpt-6.1-sol.
+- **1. Session start and reply text: pass.** `system/init`: `model: claude-opus-5-5` (as requested), `apiKeySource: "none"`,
+  `permissionMode: dontAsk`, tools = Read, Grep, Glob + the app's `mcp__app__*` tools only (no Edit, Write or Bash). The `result`
+  (`subtype: success`, 6 model calls) carried the reply text; the CTO posted a status update and started no work, as asked.
+- **4. `session_state_changed`: pass** for `running` → `idle` (Thinking → Idle on the org chart). `requires_action` not observed.
+- **17. Rate-limit fields (partial).** `rate_limit_event.rate_limit_info` carries `status: "allowed"`, `rateLimitType`, `resetsAt`,
+  `isUsingOverage: false`, `overageStatus: "rejected"`, `overageDisabledReason`, and `unifiedWindows.{five_hour,seven_day}.utilization`.
+  The gate reads `status` and `isUsingOverage`, both present. A rejected limit was not observed.
+- **Usage fields.** `result.usage` has `input_tokens`, `cache_read_input_tokens`, `cache_creation_input_tokens`, `output_tokens` and
+  `output_tokens_details.thinking_tokens` (250); `modelUsage` keyed by `claude-opus-5-5`. Per-turn vs cumulative (item 18) needs the
+  CTO's second turn (step 2).
+- **Finding, fixed:** the CTO could not see the project's reviewers, check commands or merge policy (it said so). The opening brief now
+  has a "Reviews and merging" section and the CTO has a read tool, `settings_get`.
