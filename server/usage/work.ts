@@ -4,10 +4,12 @@
 //
 // Sources (docs/ORCHESTRATOR.md §5, §8):
 //   Claude Code  `result` event: `modelUsage` (per model: inputTokens, cacheReadInputTokens, cacheCreationInputTokens,
-//                outputTokens; no per-model thinking count is reported). Without `modelUsage`, the
-//                turn's `usage` (input_tokens, cache_read_input_tokens, cache_creation_input_tokens, output_tokens,
+//                outputTokens, thinkingTokens) is CUMULATIVE for the session (observed live in O6: it grows turn by turn
+//                and carries a resumed session's earlier turns), so each row holds the increase over what is already
+//                recorded for that session and model (exact subtraction of two reported totals, like Codex). The session
+//                is keyed in thread_id as `claude:<session_id>`. Without `modelUsage` or a session id, the turn's
+//                `usage` (per turn: input_tokens, cache_read_input_tokens, cache_creation_input_tokens, output_tokens,
 //                output_tokens_details.thinking_tokens) under the model from the root's latest `system/init`.
-//                Treated as that turn's usage, the same reading the discussion adapter and the org chart use.
 //   Codex        `thread/tokenUsage/updated`: `tokenUsage.total` is cumulative per thread, so each row holds the increase
 //                over what is already recorded for that thread (exact subtraction of two reported totals).
 //   OpenRouter   reviewer turns: the adapter's `usage` event (incl. `usage.cost`) and the reported model.
@@ -100,14 +102,30 @@ export class WorkUsage {
     if (!root || root.harness !== 'claude_code') return [];
     const base = { projectId: ev.projectId, rootId: ev.rootId, eventSeq: ev.seq, provider: PROVIDER_OF.claude_code, role: root.kind, createdAt: ev.receivedAt };
     const mu = p.modelUsage && typeof p.modelUsage === 'object' ? Object.entries(p.modelUsage as J) : [];
-    if (mu.length) {
-      return mu.map(([model, raw]) => {
+    const session = str(p.session_id);
+    if (mu.length && session) {
+      const threadId = `claude:${session}`;
+      const rows: WorkUsageInsert[] = [];
+      for (const [model, raw] of mu) {
         const u = (raw ?? {}) as J;
         const cr = num(u.cacheReadInputTokens), cc = num(u.cacheCreationInputTokens);
-        // `modelUsage` reports no per-model thinking count, and the turn-level one (usage.output_tokens_details) is not
-        // split by model, so it is not attributed to any model: reasoning stays "not reported" on these rows.
-        return { ...base, model, input: sumReported(num(u.inputTokens), cr, cc), cached: cr, output: num(u.outputTokens), reasoning: null };
-      });
+        const total = { input: sumReported(num(u.inputTokens), cr, cc), cached: cr, output: num(u.outputTokens), reasoning: num(u.thinkingTokens) };
+        const seen = this.db.prepare(`SELECT SUM(input) AS input, SUM(cached) AS cached, SUM(output) AS output, SUM(reasoning) AS reasoning
+          FROM work_usage WHERE provider = ? AND thread_id = ? AND model = ?`).get(base.provider, threadId, model) as Row;
+        const notes: string[] = [];
+        const delta = (k: keyof typeof total): number | null => {
+          const t = total[k];
+          if (t === null) return null;
+          const d = t - (num(seen[k]) ?? 0);
+          // Cumulative totals; a smaller total than already recorded is not split or guessed at — recorded as not reported.
+          if (d < 0) { notes.push(`${k} total decreased from ${seen[k]} to ${t}`); return null; }
+          return d;
+        };
+        const row: WorkUsageInsert = { ...base, threadId, model, input: delta('input'), cached: delta('cached'), output: delta('output'), reasoning: delta('reasoning'),
+          note: notes.length ? notes.join('; ') : null };
+        if (row.input || row.cached || row.output || row.reasoning || row.note) rows.push(row);
+      }
+      return rows;
     }
     const u = p.usage && typeof p.usage === 'object' ? p.usage as J : null;
     if (!u) return [];

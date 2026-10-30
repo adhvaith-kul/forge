@@ -97,3 +97,27 @@ Record each result below as **pass**, **fail** (with what was seen) or **not obs
   CTO's second turn (step 2).
 - **Finding, fixed:** the CTO could not see the project's reviewers, check commands or merge policy (it said so). The opening brief now
   has a "Reviews and merging" section and the CTO has a read tool, `settings_get`.
+
+**Step 2 (2026-10-30, owner-approved): one ticket end to end.** The CTO cut ticket `t_00mvvexbeo9c4abdbe331b`, started one
+worker (claude-sonnet-5-5, low, max 20 turns); the app committed its output (`ea24d1b3e978`), ran `node --test` in the sandbox
+(passed), and the GPT reviewer (Codex, gpt-6.1-sol) approved. The merge waits for the owner (policy: owner approves every merge).
+- **2. Resume: pass.** After the app restart the CTO's next process ran with `--resume` on the same session id
+  (`60d79eff-…`) and had the new `settings_get` tool; it called it first.
+- **5. Sandbox report: pass.** `al/sandbox` `{ ok: true }` before the worker's first message.
+- **6. Sandbox in use: pass.** The worker's Bash `node --test` ran (2 tests passed) with the worktree inside
+  `~/Library/Application Support/AssemblyLine/worktrees/…`, i.e. inside the denied home.
+- **7–8. Sandbox holds / sub-agents:** not exercised in this step (no owner message; the worker started no sub-agent).
+- **9. `--restricted` with Edit/Write rules: pass.** Edit of `src/greet.ts` and `test/greet.test.ts` inside the worktree succeeded.
+- **11. `--max-turns`:** carried in argv; the limit was not hit (8 model calls).
+- **12. Typed report: pass.** The worker called `worker_report`; the output commit is on `al/t_00mvvexbeo9c4abdbe331b-1`.
+- **14. Checks in the OS sandbox with a real toolchain: pass** (`node --test` exit 0 under Seatbelt).
+- **15. Codex `outputSchema` verdict: pass.** The reviewer's final `agentMessage` was exactly
+  `{"verdict":"approve","findings":[],"flag_for_owner":false,"flag_reason":null}`.
+- **16. Review checkout: pass.** The reviewer worked in `worktrees/<project>/review-rv_…` (its throwaway checkout).
+- **18. Per-turn vs cumulative usage: FOUND A BUG, fixed.** `result.usage` is per turn, but `result.modelUsage` is cumulative for
+  the session, including a resumed session's earlier turns (CTO: output 2250 → 2862 → 3330 → 3813 across turns; the first
+  resumed result already included the previous process's 875). The org chart and discussion runs read `result.usage` (correct);
+  the Work usage recorder read `modelUsage` and over-counted. Now each row holds the increase per session and model
+  (`thread_id = claude:<session_id>`), and migration 12 rebuilds the recorded rows. `modelUsage` also carries per-model
+  `thinkingTokens` (now recorded as reasoning) and a `costUSD` with `costBasis: "list"` (a list-price figure, not a charge; not shown).
+- **19. Codex token totals: pass.** `thread/tokenUsage/updated` `total` only increased (17,574 → 35,642); `last` holds the turn.

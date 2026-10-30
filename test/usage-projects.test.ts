@@ -29,7 +29,7 @@ async function seed(opts: { catchUpLater?: boolean } = {}) {
   // Claude Code worker in Billing: per-model usage from modelUsage (one row per model).
   agents.begin({ id: 'ag_w', projectId: billing.id, kind: 'worker', harness: 'claude_code', name: 'Worker', taskLabel: 'x', cwd: '/tmp' });
   agents.ingestClaude('ag_w', billing.id, { type: 'system', subtype: 'init', model: 'claude-sonnet-5-5' });
-  agents.ingestClaude('ag_w', billing.id, { type: 'result', subtype: 'success', usage: { input_tokens: 1, output_tokens: 1 },
+  agents.ingestClaude('ag_w', billing.id, { type: 'result', subtype: 'success', session_id: 's_w', usage: { input_tokens: 1, output_tokens: 1 },
     modelUsage: { 'claude-sonnet-5-5': { inputTokens: 100, cacheReadInputTokens: 900, cacheCreationInputTokens: 0, outputTokens: 50 },
       'claude-haiku-5-5': { inputTokens: 10, outputTokens: 5 } } });
   // CTO in Learning Platform: no modelUsage → the turn's usage under the model system/init reported.
@@ -166,7 +166,7 @@ test('through the app: Work usage is recorded live and the dashboard is told to 
   t.app.bus.subscribe(e => { if (e.event.type === 'consumption.updated') seen.push(e.event.provider); });
   try {
     t.app.agents.begin({ id: 'ag_live', projectId: t.project.id, kind: 'cto', harness: 'claude_code', name: 'CTO', taskLabel: 'CTO', cwd: '/tmp' });
-    t.app.agents.ingestClaude('ag_live', t.project.id, { type: 'result', subtype: 'success', modelUsage: { 'claude-opus-5-5': { inputTokens: 40, outputTokens: 4 } } });
+    t.app.agents.ingestClaude('ag_live', t.project.id, { type: 'result', subtype: 'success', session_id: 's_live', modelUsage: { 'claude-opus-5-5': { inputTokens: 40, outputTokens: 4 } } });
     assert.deepEqual(seen, ['claude-cli']);
     const body = (await t.api('/usage')).body;
     const lp = proj(block(body.consumption, 'claude-cli'), t.project.name);
@@ -185,12 +185,35 @@ test('Claude thinking tokens: reported output_tokens_details.thinking_tokens bec
   t.agents.begin({ id: 'ag_t', projectId: t.billing.id, kind: 'worker', harness: 'claude_code', name: 'W', taskLabel: 'x', cwd: '/tmp' });
   t.agents.ingestClaude('ag_t', t.billing.id, { type: 'system', subtype: 'init', model: 'claude-opus-5-5' });
   t.agents.ingestClaude('ag_t', t.billing.id, { type: 'result', subtype: 'success', usage: { input_tokens: 20, output_tokens: 40, output_tokens_details: { thinking_tokens: 25 } } });
-  // With modelUsage the turn's thinking count is not split by model, so per-model rows keep reasoning null.
-  t.agents.ingestClaude('ag_t', t.billing.id, { type: 'result', subtype: 'success', usage: { output_tokens: 9, output_tokens_details: { thinking_tokens: 4 } },
+  // With modelUsage, reasoning is the model's own reported thinkingTokens; absent there stays null.
+  t.agents.ingestClaude('ag_t', t.billing.id, { type: 'result', subtype: 'success', session_id: 's_t', usage: { output_tokens: 9, output_tokens_details: { thinking_tokens: 4 } },
     modelUsage: { 'claude-opus-5-5': { inputTokens: 3, outputTokens: 9 } } });
   const rows = t.db.prepare(`SELECT input, output, reasoning FROM work_usage WHERE root_id = 'ag_t' ORDER BY id`).all() as any[];
   assert.deepEqual(rows.map(r => [r.input, r.output, r.reasoning]), [[20, 40, 25], [3, 9, null]]);
   const claude = block(t.svc.consumption(7), 'claude-cli');
   assert.equal(claude.totals.reasoning, 25);
   assert.equal(proj(claude, 'Billing').all.share.reasoning, 1);
+});
+
+test('Claude modelUsage is cumulative per session: rows hold the increases, also across a resumed process', async () => {
+  // Shapes from the O6 live run (2026-10-30): one CTO session over two processes; modelUsage grows turn by turn and
+  // the resumed process's first result already includes the earlier process's turn.
+  const t = await seed();
+  const mu = (i: number, o: number, th: number, cr: number, cw: number) => ({ 'claude-opus-5-5': { inputTokens: i, outputTokens: o, thinkingTokens: th, cacheReadInputTokens: cr, cacheCreationInputTokens: cw } });
+  const res = (root: string, m: object) => t.agents.ingestClaude(root, t.billing.id, { type: 'result', subtype: 'success', session_id: 'sess-1', usage: { input_tokens: 1, output_tokens: 1 }, modelUsage: m });
+  t.agents.begin({ id: 'ag_c1', projectId: t.billing.id, kind: 'cto', harness: 'claude_code', name: 'CTO', taskLabel: 'CTO', cwd: '/tmp' });
+  res('ag_c1', mu(8, 875, 0, 26524, 9852));
+  t.agents.begin({ id: 'ag_c2', projectId: t.billing.id, kind: 'cto', harness: 'claude_code', name: 'CTO', taskLabel: 'CTO', cwd: '/tmp' });
+  res('ag_c2', mu(20, 2250, 323, 69680, 21549));
+  res('ag_c2', mu(28, 2862, 323, 106699, 23088));
+  const rows = t.db.prepare(`SELECT input, cached, output, reasoning FROM work_usage WHERE thread_id = 'claude:sess-1' ORDER BY id`).all() as any[];
+  assert.deepEqual(rows.map(r => [r.input, r.cached, r.output, r.reasoning]), [
+    [8 + 26524 + 9852, 26524, 875, 0],
+    [(20 + 69680 + 21549) - (8 + 26524 + 9852), 69680 - 26524, 2250 - 875, 323],
+    [(28 + 106699 + 23088) - (20 + 69680 + 21549), 106699 - 69680, 2862 - 2250, 0],
+  ]);
+  // Sum of the rows equals the session's last reported totals: nothing is counted twice.
+  const sum = t.db.prepare(`SELECT SUM(output) AS o, SUM(cached) AS c FROM work_usage WHERE thread_id = 'claude:sess-1'`).get() as any;
+  assert.equal(sum.o, 2862);
+  assert.equal(sum.c, 106699);
 });
