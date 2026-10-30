@@ -837,7 +837,7 @@ function applyToSnapshot(projectId: string, e: AppEvent) {
 }
 
 function applyEvent(e: AppEvent) {
-  if (e.type === 'usage.updated') { scheduleUsageRefetch(250); return; }
+  if (e.type === 'usage.updated' || e.type === 'consumption.updated') { scheduleUsageRefetch(250); return; }
   if (e.type === 'run.updated') {
     scheduleProjectsRefresh();
     // Consumption only changes when a run finishes; refetch it (debounced) while the dashboard is open.
@@ -951,7 +951,7 @@ export function connectEvents() {
   // Provider sign-in/limit changes: refresh the status shown in the banner and the Providers dialog.
   source.addEventListener('provider.status', () => { void refreshProviders(); });
   for (const t of ['message.created', 'message.updated', 'run.updated', 'run.delta', 'discussion.updated', 'artifact.updated', 'kb.updated', 'sources.updated',
-    'usage.updated', 'roadmap.updated', 'agent.updated', 'ticket.updated', 'work_mode.updated', 'cto.updated']) {
+    'usage.updated', 'consumption.updated', 'roadmap.updated', 'agent.updated', 'ticket.updated', 'work_mode.updated', 'cto.updated']) {
     source.addEventListener(t, ev => {
       try { enqueue(JSON.parse((ev as MessageEvent).data) as AppEvent); } catch { /* ignore malformed */ }
     });
