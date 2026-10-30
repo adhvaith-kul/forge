@@ -88,6 +88,10 @@ test('the opening brief is rendered by code with exactly the expected sections; 
   const brief = (await api(`/projects/${t.project.id}/cto/brief`)).body.brief as string;
   assert.deepEqual([...brief.matchAll(/^## (.+)$/gm)].map(m => m[1]), [...BRIEF_SECTIONS]);
   assert.match(brief, /Brief charter/);
+  assert.match(brief, /## Reviews and merging\nReviewers \(every one must approve each output\): none selected/, 'the CTO sees the owner\'s review settings');
+  assert.match(brief, /Merge policy: the owner approves every merge/);
+  const st = await app.cto['execute'](t.project.id, { id: 'x', name: 'settings_get', arguments: {} });
+  assert.match(st.output, /Check commands: none/);
   assert.match(brief, /\(pinned\) Use SQLite — decided by owner/);
   assert.match(brief, /### conventions\nTests first\./);
 
