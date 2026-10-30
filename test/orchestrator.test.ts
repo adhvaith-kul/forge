@@ -60,7 +60,7 @@ const toReview: TicketEvent[] = [{ type: 'output_ready' }, { type: 'checks_passe
 const changes: TicketEvent = { type: 'review_changes', findings: ['fix X'] };
 
 test('attempt procedure: approval at output 1 → awaiting merge → done with evidence', () => {
-  const { s, effects } = run([{ type: 'start' }, ...toReview, { type: 'review_approved' }, { type: 'merged', mergeCommit: 'abc', checksPassed: true }]);
+  const { s, effects } = run([{ type: 'start' }, ...toReview, { type: 'review_approved' }, { type: 'merged', mergeCommit: 'abc', checksPassed: true, by: 'cto' }]);
   assert.equal(s.phase, 'merged');
   assert.deepEqual(effects.filter(e => e.type === 'roadmap').map(e => (e as any).status), ['in_progress', 'in_review', 'done']);
   assert.deepEqual((effects.at(-1) as any).evidence, { mergeCommit: 'abc', checksPassed: true });
@@ -102,8 +102,9 @@ test('attempt procedure: pauses never count; invalid events are refused; merge n
   assert.deepEqual(stopped.effects, [{ type: 'stop_worker', attempt: 1 }]);
   assert.throws(() => transition(initialTicketState(), { type: 'output_ready' }), TicketTransitionError);
   const approved = run([{ type: 'start' }, ...toReview, { type: 'review_approved' }]).s;
-  assert.throws(() => transition(approved, { type: 'merged', mergeCommit: '', checksPassed: true }), /merge commit/);
-  assert.throws(() => transition(approved, { type: 'merged', mergeCommit: 'x', checksPassed: false }), /passing checks/);
+  assert.throws(() => transition(approved, { type: 'merged', mergeCommit: '', checksPassed: true, by: 'cto' }), /merge commit/);
+  assert.throws(() => transition(approved, { type: 'merged', mergeCommit: 'x', checksPassed: false, by: 'cto' }), /passing checks/);
+  assert.equal(transition(approved, { type: 'merged', mergeCommit: 'x', checksPassed: false, by: 'owner' }).effects[0].type, 'roadmap', 'the owner may merge without passing checks');
   const esc = transition(approved, { type: 'escalate', reason: 'CTO unsure' });
   assert.equal(esc.state.phase, 'escalated');
 });

@@ -311,7 +311,7 @@ test('tickets: cut from Ready leaves; the procedure drives the roadmap as the or
   const s2 = rm.add(pid, owner, { parentId: sf.id, level: 'step', title: 'Second' });
   rm.setStatus(s2.id, owner, 'ready');
   const t2 = tk.create(pid, s2.id);
-  for (const e of [{ type: 'start' }, { type: 'output_ready' }, { type: 'checks_passed' }, { type: 'review_approved' }, { type: 'merged', mergeCommit: 'def', checksPassed: true }]) tk.apply(t2.id, e as any, runId);
+  for (const e of [{ type: 'start' }, { type: 'output_ready' }, { type: 'checks_passed' }, { type: 'review_approved' }, { type: 'merged', mergeCommit: 'def', checksPassed: true, by: 'cto' }]) tk.apply(t2.id, e as any, runId);
   assert.equal(rm.item(s2.id)!.status, 'done');
   assert.equal(tk.attempts(t2.id)[0].outcome, 'approved');
 });

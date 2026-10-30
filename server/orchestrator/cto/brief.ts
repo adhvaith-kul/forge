@@ -141,6 +141,14 @@ function renderEvent(e: CtoEvent, lookup: { topic: (discussionId: string) => str
       return p.eligible
         ? `Ticket ${p.ticketId} (attempt ${p.attempt}, output ${p.output}, commit ${String(p.commitSha).slice(0, 12)}) passed every check and is ready to merge under the owner's policy.`
         : `Ticket ${p.ticketId} (attempt ${p.attempt}, output ${p.output}, commit ${String(p.commitSha).slice(0, 12)}) was approved by every reviewer and waits for the owner's merge approval:\n${(p.reasons ?? []).map((r: string) => `- ${r}`).join('\n')}`;
+    case 'merged':
+      return `Ticket ${p.ticketId} "${p.title}" was merged into ${p.branch} by ${p.by === 'cto' ? 'you' : 'the owner'} as ${String(p.mergeCommit).slice(0, 12)} (checks on the merge result: ${String(p.checks).replace('_', ' ')}). Its roadmap item is Done; the attempt branch and worktree are gone.`;
+    case 'merge_refused':
+      return `Ticket ${p.ticketId} was not merged (${p.outcome}):\n${(p.reasons ?? []).map((r: string) => `- ${r}`).join('\n')}`;
+    case 'merge_rejected':
+      return `The owner rejected the merge of ticket ${p.ticketId} (commit ${String(p.commitSha).slice(0, 12)})${p.note ? `: ${p.note}` : ''}. The worker gets this as findings for its next output (or the attempt fails if it was output 3).`;
+    case 'merge_reverted':
+      return `The owner reverted the merge of ticket ${p.ticketId} (${String(p.mergeCommit).slice(0, 12)}, revert ${String(p.revertCommit).slice(0, 12)}). Its roadmap item is back to Ready; do not start it again unless the owner asks.`;
     case 'schedule':
       return `schedule: ${JSON.stringify(p)}`;
   }

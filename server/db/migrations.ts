@@ -617,4 +617,23 @@ CREATE TABLE ticket_merges (
   created_at TEXT NOT NULL
 );
 `,
+  /* 9 — Orchestrator O4: merging. A merge row is one candidate output; its status moves
+     ready_to_merge | awaiting_owner → merging → merged (→ reverted), or refused / rejected / superseded. */ `
+ALTER TABLE ticket_merges ADD COLUMN reason_codes TEXT NOT NULL DEFAULT '[]';   -- JSON string[] parallel to reasons
+ALTER TABLE ticket_merges ADD COLUMN base_sha TEXT;                             -- the base tip readiness was evaluated against
+ALTER TABLE ticket_merges ADD COLUMN changed_paths TEXT NOT NULL DEFAULT '[]';  -- JSON string[]
+ALTER TABLE ticket_merges ADD COLUMN diff_stat TEXT;                            -- git diff --shortstat
+ALTER TABLE ticket_merges ADD COLUMN requested_by TEXT;                         -- cto | owner (who asked for the merge)
+ALTER TABLE ticket_merges ADD COLUMN requested_at TEXT;
+ALTER TABLE ticket_merges ADD COLUMN override_codes TEXT;                       -- JSON string[]: reason codes the owner approved over
+ALTER TABLE ticket_merges ADD COLUMN note TEXT;                                 -- the owner's approve/reject note
+ALTER TABLE ticket_merges ADD COLUMN merge_checks TEXT;                         -- JSON: checks on the merge result
+ALTER TABLE ticket_merges ADD COLUMN merge_commit TEXT;
+ALTER TABLE ticket_merges ADD COLUMN merged_by TEXT;                            -- cto | owner
+ALTER TABLE ticket_merges ADD COLUMN merged_at TEXT;
+ALTER TABLE ticket_merges ADD COLUMN outcome TEXT;                              -- why a merge did not happen (refused/rejected)
+ALTER TABLE ticket_merges ADD COLUMN revert_commit TEXT;
+ALTER TABLE ticket_merges ADD COLUMN reverted_at TEXT;
+CREATE INDEX ticket_merges_project ON ticket_merges(project_id, status);
+`,
 ];

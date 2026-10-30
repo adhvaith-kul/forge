@@ -16,7 +16,7 @@ export type Phase =
   | 'checking'        // tests/CI on output N
   | 'reviewing'       // reviewers on output N
   | 'cto_revision'    // attempt 1 failed; the CTO revises the ticket / model / effort
-  | 'awaiting_merge'  // approved; merging is O4
+  | 'awaiting_merge'  // approved by every reviewer; merged by the CTO (eligible) or the owner (§8 O4)
   | 'merged'
   | 'escalated'       // waiting for the owner's decision
   | 'cancelled';
@@ -47,16 +47,24 @@ export type TicketEvent =
   | { type: 'escalate'; reason: string }          // the CTO may escalate at any time
   | { type: 'pause'; reason: PauseReason }
   | { type: 'resume' }
-  | { type: 'merged'; mergeCommit: string; checksPassed: boolean }
+  /**
+   * The approved output can no longer be merged as it is: the base branch moved and it conflicts, or the checks fail on
+   * the merge result. The worker gets the new base merged into its worktree and produces the next output.
+   */
+  | { type: 'base_update'; baseSha: string; findings: string[] }
+  /** The owner rejected the merge; their note goes to the worker as the next output's findings. */
+  | { type: 'owner_rejected'; note: string }
+  /** `by: 'owner'` may merge without passing checks (the owner's explicit override); a CTO merge always needs them. */
+  | { type: 'merged'; mergeCommit: string; checksPassed: boolean; by: 'cto' | 'owner' }
   | { type: 'cancel' };
 
 export type Effect =
-  | { type: 'roadmap'; status: 'in_progress' | 'in_review' | 'done'; evidence?: Record<string, unknown> }
+  | { type: 'roadmap'; status: 'in_progress' | 'in_review' | 'done'; evidence?: Record<string, unknown>; actor?: 'orchestrator' | 'owner' }
   | { type: 'create_worktree'; attempt: number }
   | { type: 'spawn_worker'; attempt: number }
   | { type: 'run_checks'; attempt: number; output: number }
   | { type: 'request_reviews'; attempt: number; output: number }
-  | { type: 'send_to_worker'; attempt: number; nextOutput: number; findings: string[] }
+  | { type: 'send_to_worker'; attempt: number; nextOutput: number; findings: string[]; updateBase?: string }
   | { type: 'attempt_failed'; attempt: number; reason: string; findings: string[] }
   | { type: 'notify_cto'; reason: string }
   | { type: 'escalate_to_owner'; reason: string }
@@ -114,19 +122,29 @@ export function transition(s: TicketState, e: TicketEvent): { state: TicketState
     case 'escalate':
       if (s.phase === 'escalated') bad();
       return { state: { ...s, phase: 'escalated', paused: null }, effects: [{ type: 'escalate_to_owner', reason: e.reason }] };
+    case 'base_update':
+      if (s.phase !== 'awaiting_merge') bad();
+      return requiresChanges(s, e.findings, e.baseSha);
+    case 'owner_rejected':
+      if (s.phase !== 'awaiting_merge') bad();
+      return requiresChanges(s, [`The owner rejected the merge${e.note ? `: ${e.note}` : '.'}`]);
     case 'merged':
       if (s.phase !== 'awaiting_merge') bad();
-      if (!e.mergeCommit || e.checksPassed !== true) bad('merged requires a merge commit and passing checks');
-      return { state: { ...s, phase: 'merged' }, effects: [{ type: 'roadmap', status: 'done', evidence: { mergeCommit: e.mergeCommit, checksPassed: true } }] };
+      if (!e.mergeCommit) bad('merged requires a merge commit');
+      if (e.by !== 'owner' && e.checksPassed !== true) bad('a CTO merge requires passing checks');
+      // Done with evidence (orchestrator actor) when checks passed; an owner override without passing checks is the owner's own Done.
+      return { state: { ...s, phase: 'merged' }, effects: [e.checksPassed
+        ? { type: 'roadmap', status: 'done', evidence: { mergeCommit: e.mergeCommit, checksPassed: true } }
+        : { type: 'roadmap', status: 'done', evidence: { mergeCommit: e.mergeCommit, checksPassed: false }, actor: 'owner' }] };
     case 'cancel':
       return { state: { ...s, phase: 'cancelled', paused: null }, effects: s.phase === 'working' ? [{ type: 'stop_worker', attempt: s.attempt }] : [] };
   }
 }
 
-function requiresChanges(s: TicketState, findings: string[]) {
+function requiresChanges(s: TicketState, findings: string[], updateBase?: string) {
   if (s.output < MAX_OUTPUTS) {
     return { state: { ...s, phase: 'working' as Phase, output: s.output + 1 },
-      effects: [{ type: 'send_to_worker' as const, attempt: s.attempt, nextOutput: s.output + 1, findings }] };
+      effects: [{ type: 'send_to_worker' as const, attempt: s.attempt, nextOutput: s.output + 1, findings, ...(updateBase ? { updateBase } : {}) }] };
   }
   return attemptFailed(s, `Output ${MAX_OUTPUTS} still required changes`, findings);
 }

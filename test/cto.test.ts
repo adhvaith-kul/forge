@@ -55,7 +55,7 @@ function setup(name: string) {
   return { project, log, turns, invocations, tools, idle, say };
 }
 
-test('the CTO runs read-only: no Edit/Write/Bash, only its app tools; no merge or file-writing tool exists', async () => {
+test('the CTO runs read-only: no Edit/Write/Bash, only its app tools; no push or file-writing tool exists; merging only through merge_ticket', async () => {
   const t = setup('ReadOnly');
   await t.say('hello');
   await until(() => t.turns().length === 1, 'first turn');
@@ -72,7 +72,8 @@ test('the CTO runs read-only: no Edit/Write/Bash, only its app tools; no merge o
   assert.equal(a[a.indexOf('--effort') + 1], 'high');
   assert.ok(a.includes('--session-id') && !a.includes('--resume'));
   const names = app.cto.toolSpecs().map(s => s.name);
-  assert.ok(!names.some(n => /merge|write_file|edit|bash|shell/i.test(n)), names.join(','));
+  assert.ok(!names.some(n => /push|remote|write_file|edit|bash|shell/i.test(n)), names.join(','));
+  assert.deepEqual(names.filter(n => /merge/.test(n)), ['merge_ticket'], 'the one merge tool asks the app (which re-checks and never pushes)');
   assert.deepEqual(allowed.filter(x => x.startsWith('mcp__app__')).sort(), names.map(n => `mcp__app__${n}`).sort());
   // The reply is in the CTO chat; the CTO is an org-chart node of kind cto.
   const v = (await api(`/projects/${t.project.id}/cto`)).body;
@@ -293,7 +294,7 @@ test('worker_spawn: a worktree and worker per attempt, typed refusals, and the w
 
   // The app commits the worker's output right after its turn (the CTO may be woken first).
   await until(() => app.controller.outputs(ticket.id).length === 1, 'output 1 committed');
-  // A second spawn while the attempt is running is refused; so are reviews by the author's own model.
+  // A second spawn while the attempt is running is refused; extra reviews run on any model, the author's own included.
   await t.say([
     `CALL worker_spawn {"ticket_id":"${ticket.id}","harness":"claude_code","instructions":"again"}`,
     `CALL review_request {"ticket_id":"${ticket.id}","harness":"claude_code","model":"claude-sonnet-5-5"}`,
@@ -303,7 +304,7 @@ test('worker_spawn: a worktree and worker per attempt, typed refusals, and the w
   await until(() => t.tools().length === 7, 'tools'); await t.idle();
   const [, , , locked, same, other, branch] = t.tools();
   assert.match(locked.output!, /^refused: ticket_locked/);
-  assert.match(same.output!, /different model/);
+  assert.match(same.output!, /^Review requested \[rr_/, 'a reviewer on the author\'s own model is allowed (the owner decides)');
   assert.match(other.output!, /^Review requested \[rr_/);
   assert.match(branch.output!, /1 commits ahead and 0 behind/, 'the app committed the worker\'s first output');
   // Let the procedure's own review (and the extra one) settle so nothing writes into the next test's log.
