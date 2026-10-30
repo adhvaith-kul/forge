@@ -29,7 +29,8 @@ function newNode(spec: RootSpec, at: string): AgentNode {
     location: 'local', role: spec.role ?? null, name: spec.name, sessionId: spec.sessionId ?? null, spawnDepth: 0,
     modelRequested: spec.modelRequested ?? null, modelObserved: null, effortRequested: spec.effortRequested ?? null, effortObserved: null,
     taskLabel: spec.taskLabel, modelSummary: null, lastToolName: null, state: 'starting', waitingFor: null, startedAt: at, endedAt: null,
-    durationMs: null, tokens: zeroTokens(), toolUses: 0, ticketId: spec.ticketId ?? null, worktreePath: spec.worktreePath ?? null,
+    durationMs: null, tokens: zeroTokens(), toolUses: 0, ticketId: spec.ticketId ?? null, ticketAttempt: spec.ticketAttempt ?? null,
+    ticketOutput: spec.ticketOutput ?? null, blocked: null, dismissedAt: null, worktreePath: spec.worktreePath ?? null,
     branch: spec.branch ?? null, cwd: spec.cwd, error: null, cliVersion: null, stateEventSeq: null, meta: {}, createdAt: at, updatedAt: at,
   };
 }
@@ -38,7 +39,7 @@ function child(root: AgentNode, key: string, parent: AgentNode, at: string, patc
   return {
     ...newNode({ id: root.rootId, projectId: root.projectId, kind: 'worker', harness: root.harness, name: 'subagent', taskLabel: '', cwd: root.cwd ?? '' }, at),
     id: nodeId(root.rootId, key), rootId: root.rootId, parentId: parent.id, externalKey: key, kind: 'subagent',
-    location: root.location, ticketId: root.ticketId, worktreePath: root.worktreePath, branch: root.branch, spawnDepth: parent.spawnDepth + 1,
+    location: root.location, ticketId: root.ticketId, ticketAttempt: root.ticketAttempt, ticketOutput: root.ticketOutput, worktreePath: root.worktreePath, branch: root.branch, spawnDepth: parent.spawnDepth + 1,
     state: 'running', ...patch,
   };
 }
@@ -66,6 +67,8 @@ export function apply(st: ReducerState, ev: StoredEvent): string[] {
     }
     if (!root) return [];
     if (ev.subtype === 'stop_requested') { root.meta = { ...root.meta, stopRequested: true }; touch(root); }
+    else if (ev.subtype === 'dismissed') { root.dismissedAt = at; touch(root); }
+    else if (ev.subtype === 'sandbox' && p.ok === false) { root.blocked = { reason: 'sandbox_unavailable', detail: String(p.reason ?? 'The OS sandbox is not running.') }; touch(root); }
     else if (ev.subtype === 'failed') { root.error = String(p.error ?? 'failed'); setState(root, 'failed'); }
     else if (ev.subtype === 'error') { root.error = String(p.error ?? 'error'); touch(root); }
     else if (ev.subtype === 'session') {

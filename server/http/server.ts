@@ -8,7 +8,9 @@ import type { EventBus, StampedEvent } from '../core/events.ts';
 
 export class HttpError extends Error {
   readonly status: number;
-  constructor(status: number, message: string) { super(message); this.status = status; }
+  /** Optional typed reason, returned as `code` next to `error`. */
+  readonly code?: string;
+  constructor(status: number, message: string, code?: string) { super(message); this.status = status; if (code) this.code = code; }
 }
 
 export interface Ctx {
@@ -123,7 +125,7 @@ export function startServer(opts: ServerOptions): Promise<{ server: http.Server;
       const status = e instanceof HttpError ? e.status : (e as { status?: number }).status ?? (typeof code === 'string' && !/^E[A-Z]/.test(code) ? 409 : 500);
       const message = status >= 500 ? 'Internal error' : (e as Error).message;
       if (status >= 500) console.error('[http]', e);
-      if (!res.headersSent) sendJson(res, status, { error: message, detail: status >= 500 ? (e as Error).message : undefined });
+      if (!res.headersSent) sendJson(res, status, { error: message, code: status < 500 && typeof code === 'string' ? code : undefined, detail: status >= 500 ? (e as Error).message : undefined });
       else res.end();
     }
   });

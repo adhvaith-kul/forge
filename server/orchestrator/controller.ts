@@ -476,7 +476,7 @@ export class TicketController {
     try {
       const node = await this.o.supervisor.spawn({
         projectId: t.projectId, kind: 'reviewer', harness, name: `Reviewer ${r.kind} · ${t.id}-${out.attempt}.${out.output}`, role: 'reviewer', model: r.model, effort: r.effort,
-        taskLabel: `Review of ${t.title} (output ${out.output})`, ticketId: t.id, cwd: tree, prompt: this.reviewPrompt(t, out, diff, harness === 'codex'),
+        taskLabel: `Review of ${t.title} (output ${out.output})`, ticketId: t.id, ticketAttempt: out.attempt, ticketOutput: out.output, cwd: tree, prompt: this.reviewPrompt(t, out, diff, harness === 'codex'),
         profile: 'read_only', systemPrompt: REVIEWER_SYSTEM_PROMPT,
         ...(mcp ? { mcp: { configFile: mcp.file, tools: [mcpToolName(REVIEW_SUBMIT.name)] } } : {}),
         ...(harness === 'codex' ? { outputSchema: VERDICT_SCHEMA as J } : {}),
@@ -673,7 +673,7 @@ export class TicketController {
     const { cleanup, ...extra } = fields;
     try {
       const node = await this.o.supervisor.spawn({
-        projectId: t.projectId, kind: 'worker', harness, name: `Worker ${t.id}-${a.number}`, role: 'worker', model: a.model ?? undefined, effort: a.effort ?? undefined,
+        projectId: t.projectId, kind: 'worker', harness, name: `Worker ${t.id}-${a.number}`, role: 'worker', model: a.model ?? undefined, effort: a.effort ?? undefined, ticketAttempt: a.number,
         taskLabel: t.title, ticketId: t.id, worktreePath: a.worktreePath, branch: a.branch ?? undefined, cwd: a.worktreePath,
         // Claude continues its own conversation; a Codex worker gets a fresh thread with the ticket again.
         prompt: harness === 'claude_code' ? message : `${a.prompt ?? `# Ticket ${t.id}: ${t.title}`}\n\n---\n\n${message}`,

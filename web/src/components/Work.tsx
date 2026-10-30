@@ -7,7 +7,7 @@ import {
   attempt, closeWork, loadReview, readPref, refreshCto, selectWorkNode, setWorkMode, toast, useStore, writePref,
 } from '../store.ts';
 import {
-  TERMINAL_STATES, type AgentEvent, type AgentNode, type CtoDecision, type CtoNote, type CtoNoteLog, type CtoQuestion, type CtoView, type ModelInfo,
+  TERMINAL_STATES, type AgentBlocked, type AgentEvent, type AgentNode, type CtoDecision, type CtoNote, type CtoNoteLog, type CtoQuestion, type CtoView, type ModelInfo,
   type NodeState, type Repo, type Ticket, type TicketDetail, type TicketPhase, type MergeCard,
 } from '../types.ts';
 import { EFFORT_LABEL, timeLabel } from '../lib.ts';
@@ -171,16 +171,12 @@ function WorkModeSwitch({ on, running }: { on: boolean; running: number }) {
 
 // ------------------------------------------------------------------ Needs you (explicit states only)
 
-/** Failed agents the owner has dismissed from the strip (explicit, per browser). */
-const dismissedKey = (pid: string) => `work.dismissed.${pid}`;
-
 function NeedsYou({ nodes, tickets, cto, onQuestions, onTicket, onMerge }: {
   nodes: AgentNode[]; tickets: Ticket[]; cto: CtoView; onQuestions: () => void; onTicket: (id: string) => void; onMerge: (ticketId: string) => void;
 }) {
   const pid = useStore(s => s.activeProjectId)!;
   const allMerges = useStore(s => s.work?.merges?.merges);
   const merges = allMerges ?? NO_MERGES;
-  const [dismissed, setDismissed] = useState<string[]>(() => readPref<string[]>(dismissedKey(pid), []));
   const roots = nodes.filter(n => n.parentId === null);
   const ticketTitle = (id: string | null) => (id ? tickets.find(t => t.id === id)?.title : undefined);
   const items: { key: string; tone: 'review' | 'error' | 'approved'; text: ReactNode; action: ReactNode }[] = [];
@@ -205,14 +201,12 @@ function NeedsYou({ nodes, tickets, cto, onQuestions, onTicket, onMerge }: {
       text: <><strong>{m.ticketTitle}</strong> was approved by its reviewers and waits for your merge decision{m.reasons.length ? <span className="needs-quote"> — {m.reasons[0]}{m.reasons.length > 1 ? ` (+${m.reasons.length - 1})` : ''}</span> : null}</>,
       action: <Button size="sm" variant="link" onClick={() => onMerge(m.ticketId)}>Review merge</Button> });
   }
-  for (const n of roots.filter(x => x.state === 'failed' && !dismissed.includes(x.id))) {
+  for (const n of roots.filter(x => x.state === 'failed' && !x.dismissedAt)) {
     items.push({ key: `f-${n.id}`, tone: 'error',
       text: <>{nodeLabel(n)}{ticketTitle(n.ticketId) ? <> on <strong>{ticketTitle(n.ticketId)}</strong></> : ''} failed{n.error ? `: ${n.error}` : ''}</>,
       action: <span className="row needs-actions">
         <Button size="sm" variant="link" onClick={() => selectWorkNode(n.id)}>Open</Button>
-        <Button size="sm" variant="link" className="is-muted" onClick={() => {
-          const next = [...dismissed, n.id]; setDismissed(next); writePref(dismissedKey(pid), next);
-        }}>Dismiss</Button>
+        <Button size="sm" variant="link" className="is-muted" onClick={() => void attempt(() => api.dismissAgent(n.id))}>Dismiss</Button>
       </span> });
   }
   if (!items.length) return null;
@@ -396,7 +390,8 @@ function NodeRow({ row, n, now, selected, collapsed, onToggle }: {
         {age !== null && <span className="num org-age" data-tip={isTerminal(n.state) ? 'Ran for' : 'Running for'}>{fmtDuration(age)}</span>}
         <span className={cx('org-state', `st-${n.state}`)}>{STATE_LABEL[n.state]}</span>
       </span>
-      {n.taskLabel && n.kind !== 'cto' && <span className="org-task">{n.taskLabel}</span>}
+      {n.taskLabel && n.kind !== 'cto' && <span className="org-task">{n.taskLabel}{n.parentId === null && n.ticketAttempt ? ` · attempt ${n.ticketAttempt}${n.ticketOutput ? `, output ${n.ticketOutput}` : ''}` : ''}</span>}
+      {n.blocked && <span className="org-task is-error">{n.blocked.detail}</span>}
       {/* Peek: what it is waiting for, or why it failed (explicit fields). */}
       {peek && <span className={cx('org-peek', n.state === 'failed' && 'is-error')}>{peek}</span>}
     </button>
@@ -593,7 +588,7 @@ function Transcript({ node, nodes, running, tickets }: { node: AgentNode; nodes:
           : mine.length === 0 ? <p className="hint">No events recorded yet.</p>
             : <ol className="tr-list">{mine.map(e => <EventLine key={e.seq} e={e} raw={raw} rootId={node.rootId} />)}</ol>}
       </div>
-      <p className="hint tr-note">What the app or the CTO sends to an agent is not part of its stored events yet.</p>
+      {node.parentId === null && <AgentReply node={node} live={running.includes(node.id) || node.kind === 'cto'} />}
     </div>
   );
 }
@@ -626,6 +621,12 @@ function EventLine({ e, raw, rootId }: { e: AgentEvent; raw: boolean; rootId: st
       case 'error': return line('ev-error', `Error: ${String(p.error ?? '')}`);
       case 'interrupted': return line('ev-app', `Interrupted${p.reason ? `: ${p.reason}` : ''}`);
       case 'session': return line('ev-app', `Session ${String(p.sessionId ?? '')}`);
+      case 'input': return line(p.from === 'owner' ? 'ev-owner' : 'ev-input', <>
+        <span className="tr-label">{p.from === 'owner' ? 'You' : p.from === 'cto' ? 'From the CTO' : 'From the app'}</span>
+        <details className="tr-result" open={p.from === 'owner'}><summary>{clip(String(p.text ?? '').split('\n')[0], 120)}</summary>
+          <pre className="tr-json">{clip(String(p.text ?? ''), 8000)}</pre></details></>);
+      case 'dismissed': return line('ev-app', 'Dismissed by you');
+      case 'sandbox': return p.ok === false ? line('ev-error', `Sandbox not running: ${String(p.reason ?? '')}`) : line('ev-app', 'Sandbox running');
       default: return null;
     }
   }
@@ -671,13 +672,46 @@ function EventLine({ e, raw, rootId }: { e: AgentEvent; raw: boolean; rootId: st
   return null;
 }
 
+/** The owner's reply box under a top-level agent's transcript; refusals come back as typed codes with a message. */
+function AgentReply({ node, live }: { node: AgentNode; live: boolean }) {
+  const [text, setText] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  if (!live) return <p className="hint tr-note">{nodeLabel(node)} is not running; messages reach running agents only.</p>;
+  const send = async () => {
+    if (!text.trim()) return;
+    setBusy(true); setError(null);
+    try { const r = await api.messageAgent(node.id, text.trim()); setText(''); toast(r.via === 'cto_chat' ? 'Sent to the CTO chat' : 'Sent', 'info'); }
+    catch (e) { setError((e as Error).message); }
+    finally { setBusy(false); }
+  };
+  return (
+    <form className="tr-reply" onSubmit={e => { e.preventDefault(); void send(); }}>
+      <textarea className="control" rows={2} value={text} placeholder={`Message ${nodeLabel(node).toLowerCase()}…`} aria-label={`Message ${nodeLabel(node)}`}
+        onChange={e => setText(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); void send(); } }} />
+      <div className="row">
+        {error && <span className="is-error tr-reply-error" role="alert">Not sent: {error}</span>}
+        <span className="spacer" />
+        <Button size="sm" type="submit" disabled={busy || !text.trim()}>Send</Button>
+      </div>
+      {node.kind === 'worker' && <p className="hint">Changes the worker makes after your message belong to its next output.</p>}
+    </form>
+  );
+}
+
 // ------------------------------------------------------------------ the CTO
+
+/** Typed blocked reasons (server/orchestrator/cto/service.ts AgentBlocked) in words. */
+const BLOCKED_LABEL: Record<AgentBlocked['reason'], string> = {
+  rate_limited: 'Paused by a usage limit', usage_warning: 'Paused: usage warning', extra_usage: 'Paused: extra usage in use',
+  sandbox_unavailable: 'Sandbox not running', work_mode_off: 'Off', error: 'Waiting',
+};
 
 /** The CTO's state in words, from explicit server fields only. */
 function ctoState(cto: CtoView, workMode: boolean): { label: string; tone: 'off' | 'busy' | 'blocked' | 'queued' | 'idle' | 'stopped' } {
   if (!workMode) return { label: 'Off', tone: 'off' };
   if (cto.session.busy) return { label: 'Thinking', tone: 'busy' };
-  if (cto.pendingEvents > 0 && cto.session.lastError) return { label: 'Waiting', tone: 'blocked' };
+  if (cto.blocked && cto.blocked.reason !== 'work_mode_off' && (cto.pendingEvents > 0 || cto.blocked.reason !== 'error')) return { label: BLOCKED_LABEL[cto.blocked.reason], tone: 'blocked' };
   if (cto.pendingEvents > 0) return { label: `${cto.pendingEvents} queued`, tone: 'queued' };
   if (cto.session.running) return { label: 'Idle', tone: 'idle' };
   return { label: cto.session.sessionId ? 'Stopped' : 'Not started', tone: 'stopped' };
@@ -694,7 +728,7 @@ function CtoPanel({ cto, workMode, tab, onTab }: { cto: CtoView; workMode: boole
           <h2 className="work-h">CTO</h2>
           <span className={cx('cto-state', `tone-${st.tone}`)} role="status">
             {st.tone === 'busy' && <span className="spinner" aria-hidden="true" />}{st.label}
-            {st.tone === 'blocked' && cto.session.lastError && <span className="cto-state-detail"> — {cto.session.lastError}</span>}
+            {st.tone === 'blocked' && cto.blocked && <span className="cto-state-detail"> — {cto.blocked.detail}</span>}
             {st.tone === 'idle' && <span className="cto-state-detail"> — session open</span>}
             {st.tone === 'stopped' && workMode && <span className="cto-state-detail"> — {cto.session.sessionId ? 'resumes its session on the next event' : 'starts on your first message'}</span>}
           </span>

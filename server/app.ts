@@ -289,7 +289,7 @@ export async function createApp(opts: AppOptions = {}) {
       registerKnowledgeRoutes(r, kdeps);
       registerReviewRoutes(r, { ...kdeps, engine, ctoMemory, merges: projectId => ticketController.merges(projectId, 'awaiting_owner').map(m => mergeExecutor.card(m)) });
       registerRoadmapRoutes(r, { store, roadmap, bus });
-      registerOrchestratorRoutes(r, { store, bus, supervisor, tickets });
+      registerOrchestratorRoutes(r, { store, bus, supervisor, tickets, ctoMessage: (pid, text) => ctoService.postOwnerMessage(pid, text) });
       registerCtoRoutes(r, { store, bus, cto: ctoService, memory: ctoMemory });
       registerWorkerRoutes(r, { store, bus, tickets, controller: ticketController, settings: orchSettings, merger: mergeExecutor, dataDir: config.dataDir,
         openrouterReady: async () => { const p = providers.find(x => x.id === 'openrouter'); return p ? (await p.status()).ready : false; } });

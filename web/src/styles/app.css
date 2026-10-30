@@ -1066,3 +1066,10 @@ button.pbadge:hover .avatar { outline: 1px solid var(--ink-2); outline-offset: 1
 .orch-reviewer-model .control { min-width: 28ch; }
 .chat-head .spacer + .btn { flex: none; }
 .dialog .merge-card:first-child { padding-top: 0; border-top: 0; }
+
+/* Transcript: what each agent was told, and the owner's reply box. */
+.tr-ev.ev-input .tr-body, .tr-ev.ev-owner .tr-body { display: grid; gap: var(--s-1); }
+.tr-ev.ev-owner .tr-label { color: var(--accent); }
+.tr-reply { display: grid; gap: var(--s-2); padding-top: var(--s-2); border-top: 1px solid var(--line); }
+.tr-reply textarea { width: 100%; resize: vertical; }
+.tr-reply-error { font-size: var(--text-small); line-height: var(--lh-small); }

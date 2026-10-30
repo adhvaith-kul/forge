@@ -313,6 +313,55 @@ test('an owner stop while a ticket is checking or in review pauses it; findings 
   await app.supervisor.stopAll();
 });
 
+test('Work API: owner messages to agents (typed refusals), every input recorded, attempt/output on nodes, dismiss, typed CTO blocked state', async () => {
+  const s = await setup('WorkApi', { reviewers: [{ kind: 'claude', model: 'claude-opus-5-5' }] }, { worker: [{ write: { 'w.txt': '1' } }, {}] });
+  await s.spawn();
+  await until(() => s.t().state.phase === 'awaiting_merge', 'approved');
+  await app.controller.idle();
+  const worker = app.tickets.attempts(s.ticket.id)[0].workerNodeId!;
+  const reviewer = s.work().reviews[0].nodeId!;
+  assert.equal(app.agents.node(worker)!.ticketAttempt, 1);
+  assert.deepEqual([app.agents.node(reviewer)!.ticketAttempt, app.agents.node(reviewer)!.ticketOutput], [1, 1]);
+
+  // Every prompt the app sent is in the transcript, attributed.
+  const inputs = (id: string) => app.agents.events(id, 0, 1000).filter(e => e.type === 'al' && e.subtype === 'input');
+  assert.equal(inputs(worker)[0].payload.from, 'app');
+  assert.match(String(inputs(worker)[0].payload.text), /Build it/);
+  assert.match(String(inputs(reviewer)[0].payload.text), /# Review: ticket/);
+
+  // Owner → a live worker: delivered and recorded; typed refusals otherwise.
+  assert.ok(app.supervisor.isRunning(worker));
+  const sent = await api(`/agents/${worker}/messages`, { method: 'POST', body: { text: 'Please also update the README.' } });
+  assert.equal(sent.status, 200, JSON.stringify(sent.body));
+  assert.equal(inputs(worker).at(-1)!.payload.from, 'owner');
+  await until(() => s.log().some(l => l.role === 'worker' && /update the README/.test(l.text ?? '')), 'the worker got it');
+  assert.deepEqual([(await api(`/agents/${worker}/messages`, { method: 'POST', body: { text: '  ' } })).body.code], ['empty']);
+  assert.equal((await api(`/agents/${reviewer}/messages`, { method: 'POST', body: { text: 'hi' } })).body.code, 'not_live', 'the reviewer has finished');
+  // The usage recorder never counts input events (only provider-reported usage).
+  assert.deepEqual(app.workUsage.fromEvent(inputs(worker).at(-1)!), []);
+
+  // Dismiss is recorded on the server.
+  assert.ok((await api(`/agents/${reviewer}/dismiss`, { method: 'POST' })).body.dismissedAt);
+  assert.ok(app.agents.node(reviewer)!.dismissedAt);
+
+  // The CTO's blocked state is typed, from explicit sources.
+  app.store.setWorkMode(s.project.id, false);
+  assert.deepEqual((await api(`/projects/${s.project.id}/cto`)).body.blocked.reason, 'work_mode_off');
+  assert.equal((await api(`/agents/${worker}/messages`, { method: 'POST', body: { text: 'x' } })).body.code, 'work_mode_off');
+  app.store.setWorkMode(s.project.id, true);
+  await app.supervisor.stopAll();
+});
+
+test('gate codes come from the provider\'s explicit fields', async () => {
+  const { gate } = await import('../server/orchestrator/gating.ts');
+  const at = new Date().toISOString();
+  assert.equal(gate('claude_code', {}, { claude: { status: 'allowed_warning', at } }).code, 'usage_warning');
+  assert.equal(gate('claude_code', {}, { claude: { status: 'rejected', at } }).code, 'rate_limited');
+  assert.equal(gate('claude_code', {}, { claude: { status: 'allowed', at, overageInUse: true } }).code, 'extra_usage');
+  assert.equal(gate('codex', { chatgpt: { provider: 'chatgpt', source: '', fetchedAt: at, windows: [], extra: { limitReached: 'primary' } } }, {}).code, 'rate_limited');
+  assert.equal(gate('claude_code', {}, {}).allowed, true);
+});
+
 test('merge readiness: protected paths and "needs owner" send an approved change to the owner, with reasons; OpenRouter reviews through its tool', async () => {
   const s = await setup('Protected', {
     reviewers: [{ kind: 'gpt', model: 'gpt-5.5' }, { kind: 'openrouter', model: 'anthropic/claude-sonnet-x' }],
