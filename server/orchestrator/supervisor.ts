@@ -46,6 +46,9 @@ export interface SpawnRequest {
   effort?: string;
   taskLabel: string;
   ticketId?: string;
+  /** Workers and reviewers: the ticket attempt; reviewers also the output under review (shown in the org chart). */
+  ticketAttempt?: number;
+  ticketOutput?: number;
   worktreePath?: string;
   branch?: string;
   cwd: string;
@@ -71,6 +74,11 @@ export interface SpawnRequest {
 type Live =
   | { harness: 'claude_code'; projectId: string; proc: ClaudeProcess }
   | { harness: 'codex'; projectId: string; proc: CodexAppServer; turnId?: string; effort?: string; outputSchema?: Record<string, unknown> };
+
+/** Who sent an agent a message. */
+export type InputFrom = 'app' | 'cto' | 'owner';
+/** Longest message text kept in an input event (the full text still goes to the agent). */
+const MAX_INPUT_TEXT = 200_000;
 
 /** Who asked for a stop. */
 export type StopBy = 'owner' | 'cto' | 'app';
@@ -133,7 +141,7 @@ export class AgentSupervisor {
     const store = this.o.store;
     const node = store.begin({
       id: rootId, projectId: req.projectId, kind: req.kind, harness: 'claude_code', name: req.name, role: req.role ?? null,
-      modelRequested: req.model ?? null, effortRequested: req.effort ?? null, taskLabel: req.taskLabel, ticketId: req.ticketId ?? null,
+      modelRequested: req.model ?? null, effortRequested: req.effort ?? null, taskLabel: req.taskLabel, ticketId: req.ticketId ?? null, ticketAttempt: req.ticketAttempt ?? null, ticketOutput: req.ticketOutput ?? null,
       worktreePath: req.worktreePath ?? null, branch: req.branch ?? null, cwd: req.cwd, sessionId,
     });
     const args = buildAgentArgs({
@@ -205,7 +213,7 @@ export class AgentSupervisor {
     const store = this.o.store;
     const node = store.begin({
       id: rootId, projectId: req.projectId, kind: req.kind, harness: 'codex', name: req.name, role: req.role ?? null,
-      modelRequested: req.model ?? null, effortRequested: req.effort ?? null, taskLabel: req.taskLabel, ticketId: req.ticketId ?? null,
+      modelRequested: req.model ?? null, effortRequested: req.effort ?? null, taskLabel: req.taskLabel, ticketId: req.ticketId ?? null, ticketAttempt: req.ticketAttempt ?? null, ticketOutput: req.ticketOutput ?? null,
       worktreePath: req.worktreePath ?? null, branch: req.branch ?? null, cwd: req.cwd,
     });
     const proc = new CodexAppServer(this.o.codexBin, this.o.codexBinArgs ?? [], req.cwd);
@@ -227,7 +235,10 @@ export class AgentSupervisor {
         developerInstructions: req.systemPrompt,
       });
       store.ingest(rootId, req.projectId, 'al', 'session', { sessionId: res?.thread?.id ?? null, model: res?.model ?? null, reasoningEffort: res?.reasoningEffort ?? null });
-      if (!req.deferPrompt) await proc.startTurn(req.prompt, req.effort, req.outputSchema);
+      if (!req.deferPrompt) {
+        store.ingest(rootId, req.projectId, 'al', 'input', { from: 'app', text: req.prompt.length > MAX_INPUT_TEXT ? `${req.prompt.slice(0, MAX_INPUT_TEXT)}\n… (truncated)` : req.prompt });
+        await proc.startTurn(req.prompt, req.effort, req.outputSchema);
+      }
     } catch (e) {
       const msg = e instanceof CodexRefusal ? e.message : `codex did not start: ${(e as Error).message}${proc.stderr ? ` (${proc.stderr.trim().split('\n')[0]})` : ''}`;
       store.ingest(rootId, req.projectId, 'al', 'failed', { error: msg });
@@ -238,16 +249,24 @@ export class AgentSupervisor {
 
   // ------------------------------------------------------------------------------------------- control
 
-  /** Sends the next user message to a running root. */
-  send(rootId: string, text: string): boolean {
+  /**
+   * Sends the next user message to a running root, recorded first as an `al`/`input` event (who sent it and the
+   * text) so the transcript shows exactly what each agent was told. `from`: the app (briefs, findings, review
+   * requests), the CTO (worker_message), or the owner (a message from the Work screen).
+   */
+  send(rootId: string, text: string, from: InputFrom = 'app'): boolean {
     const l = this.live.get(rootId);
     if (!l) return false;
+    this.o.store.ingest(rootId, l.projectId, 'al', 'input', { from, text: text.length > MAX_INPUT_TEXT ? `${text.slice(0, MAX_INPUT_TEXT)}\n… (truncated)` : text });
     if (l.harness === 'claude_code') {
       return l.proc.write({ type: 'user', session_id: '', parent_tool_use_id: null, message: { role: 'user', content: [{ type: 'text', text }] } });
     }
     void l.proc.startTurn(text, l.effort, l.outputSchema).catch(e => this.o.store.ingest(rootId, l.projectId, 'al', 'error', { error: (e as Error).message }));
     return true;
   }
+
+  /** A Codex root with a turn in progress cannot take another message until it ends. */
+  busy(rootId: string): boolean { const l = this.live.get(rootId); return !!l && l.harness === 'codex' && !!l.turnId; }
 
   /**
    * Stop: recorded first (with who asked), so the exit is read as 'stopped' (never as a failure). `owner` and `cto`

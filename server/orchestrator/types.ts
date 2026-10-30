@@ -38,6 +38,13 @@ export interface AgentNode {
   tokens: Tokens;
   toolUses: number;
   ticketId: string | null;
+  /** The ticket attempt (workers and reviewers) and, for reviewers, the output under review. Set by the app at spawn. */
+  ticketAttempt: number | null;
+  ticketOutput: number | null;
+  /** Why this agent cannot run, from an explicit app check (e.g. the OS sandbox report). */
+  blocked: { reason: string; detail: string } | null;
+  /** When the owner dismissed this (failed) agent from Needs you. */
+  dismissedAt: string | null;
   worktreePath: string | null;
   branch: string | null;
   cwd: string | null;
@@ -61,6 +68,8 @@ export interface RootSpec {
   effortRequested?: string | null;
   taskLabel: string;
   ticketId?: string | null;
+  ticketAttempt?: number | null;
+  ticketOutput?: number | null;
   worktreePath?: string | null;
   branch?: string | null;
   cwd: string;

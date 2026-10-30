@@ -143,6 +143,8 @@ export const api = {
   agentEvents: (nodeId: string, after = 0, limit = 500) =>
     call<{ rootId: string; events: AgentEvent[] }>('GET', `/agents/${nodeId}/events?after=${after}&limit=${limit}`),
   stopAgent: (nodeId: string) => call<{ stopped: boolean }>('POST', `/agents/${nodeId}/stop`, {}),
+  messageAgent: (nodeId: string, text: string) => call<{ sent: boolean; via: 'agent' | 'cto_chat' }>('POST', `/agents/${nodeId}/messages`, { text }),
+  dismissAgent: (nodeId: string) => call<{ dismissedAt: string }>('POST', `/agents/${nodeId}/dismiss`, {}),
   setWorkMode: (projectId: string, on: boolean) => call<{ workMode: boolean; stopped: number }>('POST', `/projects/${projectId}/work-mode`, { on }),
   tickets: (projectId: string) => call<{ tickets: Ticket[] }>('GET', `/projects/${projectId}/tickets`),
   ticket: (id: string) => call<TicketDetail>('GET', `/tickets/${id}`),

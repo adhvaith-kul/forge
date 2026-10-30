@@ -13,9 +13,15 @@ const mapNode = (r: Row): AgentNode => ({
   modelSummary: r.model_summary, lastToolName: r.last_tool_name, state: r.state, waitingFor: r.waiting_for, startedAt: r.started_at,
   endedAt: r.ended_at, durationMs: r.duration_ms,
   tokens: { input: r.tokens_input, output: r.tokens_output, cacheRead: r.tokens_cache_read, cacheWrite: r.tokens_cache_write, total: r.tokens_total },
-  toolUses: r.tool_uses, ticketId: r.ticket_id, worktreePath: r.worktree_path, branch: r.branch, cwd: r.cwd, error: r.error,
-  cliVersion: r.cli_version, stateEventSeq: r.state_event_seq, meta: json(r.meta, {}), createdAt: r.created_at, updatedAt: r.updated_at,
+  toolUses: r.tool_uses, ticketId: r.ticket_id, ...nodeExtras(json(r.meta, {})), worktreePath: r.worktree_path, branch: r.branch, cwd: r.cwd, error: r.error,
+  cliVersion: r.cli_version, stateEventSeq: r.state_event_seq, meta: stripExtras(json(r.meta, {})), createdAt: r.created_at, updatedAt: r.updated_at,
 });
+// Node fields without their own column travel in `meta` (no migration): attempt/output numbers, blocked, dismissedAt.
+const EXTRAS = ['ticketAttempt', 'ticketOutput', 'blocked', 'dismissedAt'] as const;
+const nodeExtras = (m: Record<string, any>) => ({ ticketAttempt: m.ticketAttempt ?? null, ticketOutput: m.ticketOutput ?? null, blocked: m.blocked ?? null, dismissedAt: m.dismissedAt ?? null });
+const stripExtras = (m: Record<string, any>) => { const o = { ...m }; for (const k of EXTRAS) delete o[k]; return o; };
+const metaWithExtras = (n: AgentNode) => JSON.stringify({ ...n.meta, ticketAttempt: n.ticketAttempt, ticketOutput: n.ticketOutput, blocked: n.blocked, dismissedAt: n.dismissedAt });
+
 const mapEvent = (r: Row): StoredEvent => ({
   seq: r.seq, rootId: r.root_id, projectId: r.project_id, type: r.type, subtype: r.subtype, payload: json(r.payload, {}), receivedAt: r.received_at,
 });
@@ -27,7 +33,7 @@ const NODE_COLS = ['id', 'project_id', 'root_id', 'parent_id', 'external_key', '
 const nodeValues = (n: AgentNode) => [n.id, n.projectId, n.rootId, n.parentId, n.externalKey, n.kind, n.harness, n.location, n.role, n.name,
   n.sessionId, n.spawnDepth, n.modelRequested, n.modelObserved, n.effortRequested, n.effortObserved, n.taskLabel, n.modelSummary, n.lastToolName,
   n.state, n.waitingFor, n.startedAt, n.endedAt, n.durationMs, n.tokens.input, n.tokens.output, n.tokens.cacheRead, n.tokens.cacheWrite,
-  n.tokens.total, n.toolUses, n.ticketId, n.worktreePath, n.branch, n.cwd, n.error, n.cliVersion, n.stateEventSeq, JSON.stringify(n.meta),
+  n.tokens.total, n.toolUses, n.ticketId, n.worktreePath, n.branch, n.cwd, n.error, n.cliVersion, n.stateEventSeq, metaWithExtras(n),
   n.createdAt, n.updatedAt];
 const UPSERT = `INSERT INTO agent_nodes (${NODE_COLS.join(',')}) VALUES (${NODE_COLS.map(() => '?').join(',')})
   ON CONFLICT(id) DO UPDATE SET ${NODE_COLS.filter(c => c !== 'id').map(c => `${c}=excluded.${c}`).join(',')}`;

@@ -85,6 +85,9 @@ export interface CtoServiceOptions {
 interface Turn { id: string; rootId?: string; eventSeqs: number[] }
 interface Proc { rootId: string; sessionId: string; token: string }
 
+/** A typed reason an agent (or the CTO) cannot run, shown instead of a raw error. */
+export interface AgentBlocked { reason: 'rate_limited' | 'usage_warning' | 'extra_usage' | 'sandbox_unavailable' | 'work_mode_off' | 'error'; detail: string }
+
 export class CtoService {
   private readonly o: CtoServiceOptions;
   private readonly tools: CtoTool[];
@@ -182,11 +185,13 @@ export class CtoService {
     const m = this.o.memory;
     const st = m.state(projectId);
     const proc = this.procs.get(projectId);
+    const pending = m.pending(projectId).length;
     return {
+      blocked: this.blockedState(projectId, st.lastError, pending),
       settings: { model: st.model, effort: st.effort, maxCompactions: st.maxCompactions, repoId: st.repoId },
       session: { sessionId: st.sessionId, generation: st.generation, compactions: st.compactions, rotatePending: st.rotateReason, lastError: st.lastError,
         running: !!proc && this.o.supervisor.isRunning(proc.rootId), rootId: proc?.rootId ?? null, busy: this.busy.has(projectId) || this.starting.has(projectId) },
-      pendingEvents: m.pending(projectId).length,
+      pendingEvents: pending,
       messages: m.messages(projectId),
       questions: m.questions(projectId),
       decisions: m.decisions(projectId),
@@ -195,6 +200,20 @@ export class CtoService {
       reviewRequests: m.reviewRequests(projectId),
       turns: m.turns(projectId),
     };
+  }
+
+  /**
+   * Why the CTO cannot run right now, from explicit sources only: Work mode, the provider's own limit fields (the same
+   * gate every start goes through), or the last start/turn error the app recorded. Null when nothing blocks it.
+   */
+  blockedState(projectId: string, lastError: string | null, pending: number): AgentBlocked | null {
+    if (this.o.store.project(projectId)?.workMode !== true) return { reason: 'work_mode_off', detail: 'Work mode is off for this project.' };
+    const running = this.procs.get(projectId) && this.o.supervisor.isRunning(this.procs.get(projectId)!.rootId);
+    if (!running && (pending > 0 || lastError)) {
+      const g = this.o.gate('claude_code');
+      if (!g.allowed) return { reason: g.code ?? 'rate_limited', detail: g.reason ?? 'The provider reports a usage limit.' };
+    }
+    return lastError ? { reason: 'error', detail: lastError } : null;
   }
 
   /** Renders the opening brief a fresh session would get now. */
@@ -440,7 +459,7 @@ export class CtoService {
       messageWorker: (projectId, nodeId, text) => {
         const n = this.o.agents.node(nodeId);
         if (!n || n.projectId !== projectId || n.externalKey !== 'root' || n.kind !== 'worker') throw new Error(`Worker ${nodeId} not found in this project.`);
-        if (!this.o.supervisor.send(n.id, text)) throw new Error(`Worker ${nodeId} is not running (state ${n.state}).`);
+        if (!this.o.supervisor.send(n.id, text, 'cto')) throw new Error(`Worker ${nodeId} is not running (state ${n.state}).`);
         return `Sent to ${n.name}.`;
       },
       stopWorker: async (projectId, nodeId) => {
@@ -528,7 +547,7 @@ export class CtoService {
     let node: AgentNode;
     try {
       node = await this.o.supervisor.spawn({
-        projectId, kind: 'worker', harness: a.harness, name: `Worker ${t.id}-${attempt}`, role: 'worker', model: a.model, effort: a.effort,
+        projectId, kind: 'worker', harness: a.harness, name: `Worker ${t.id}-${attempt}`, role: 'worker', model: a.model, effort: a.effort, ticketAttempt: attempt,
         taskLabel: t.title, ticketId: t.id, worktreePath: wt.path, branch: wt.branch, cwd: wt.path, prompt, profile: 'worktree_write',
         systemPrompt: WORKER_PROMPT_FOR(a.harness), ...fields, deferPrompt: true,
       });

@@ -242,6 +242,9 @@ export interface AgentNode {
   modelSummary: string | null;
   lastToolName: string | null; state: NodeState; waitingFor: string | null; startedAt: string | null; endedAt: string | null;
   durationMs: number | null; tokens: Tokens; toolUses: number; ticketId: string | null; worktreePath: string | null; branch: string | null;
+  /** Ticket attempt (workers, reviewers) and the output under review (reviewers). */
+  ticketAttempt?: number | null; ticketOutput?: number | null;
+  blocked?: AgentBlocked | null; dismissedAt?: string | null;
   cwd: string | null; error: string | null; cliVersion: string | null; stateEventSeq: number | null; meta: Record<string, unknown>;
   createdAt: string; updatedAt: string;
 }
@@ -311,7 +314,11 @@ export interface CtoStatusPost { id: string; projectId: string; text: string; tu
 export interface CtoReviewRequest { id: string; projectId: string; ticketId: string; harness: string; model: string; effort: string | null; status: string; turnId: string | null; createdAt: string }
 export interface CtoTurn { id: string; projectId: string; rootId: string; sessionId: string; fresh: boolean; startSeq: number; status: 'running' | 'done' | 'failed'; createdAt: string; endedAt: string | null }
 export interface CtoSettings { model: string; effort: string; maxCompactions: number | null; repoId: string | null }
+/** A typed reason an agent or the CTO cannot run (server/orchestrator/cto/service.ts AgentBlocked). */
+export interface AgentBlocked { reason: 'rate_limited' | 'usage_warning' | 'extra_usage' | 'sandbox_unavailable' | 'work_mode_off' | 'error'; detail: string }
+
 export interface CtoView {
+  blocked?: AgentBlocked | null;
   settings: CtoSettings;
   session: {
     sessionId: string | null; generation: number; compactions: number; rotatePending: string | null; lastError: string | null;
