@@ -273,14 +273,14 @@ const devLimits = () => {
   const now = Date.now();
   const iso = (ms: number) => new Date(now + ms).toISOString();
   const pct = Number(process.env.AL_DEV_USAGE ?? 41);
-  app.usage.accept('claude', claudeLimitsFromEvents([{ usage_report: { rate_limits: {
+  app.usage.accept('claude', { ...claudeLimitsFromEvents([{ usage_report: { rate_limits: {
     limits: [
       { kind: 'session', percent: pct, resets_at: iso(2 * 3600_000 + 14 * 60_000), scope: null, severity: pct >= 95 ? 'warning' : 'normal' },
       { kind: 'weekly_all', percent: 13, resets_at: iso(2 * 86_400_000 + 5 * 3600_000), scope: null, severity: 'normal' },
       { kind: 'weekly_scoped', percent: 0, resets_at: iso(2 * 86_400_000 + 5 * 3600_000), scope: { model: { display_name: 'Fable' } }, severity: 'normal' },
     ],
     extra_usage: { is_enabled: false },
-  } } }]));
+  } } }]), plan: 'Max 20x' }); // the display name the server derives from Claude Code's explicit tier field
   const g = Number(process.env.AL_DEV_USAGE_GPT ?? 12);
   app.usage.accept('chatgpt', codexLimitsFromResult({ rateLimits: { planType: 'plus',
     primary: { usedPercent: g, windowDurationMins: 300, resetsAt: Math.floor((now + 3 * 3600_000) / 1000) },
