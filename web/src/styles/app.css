@@ -568,9 +568,12 @@ button.pbadge:hover .avatar { outline: 1px solid var(--ink-2); outline-offset: 1
 .usection { display: flex; flex-direction: column; gap: var(--s-2); min-width: 0; }
 .usection-title { margin: 0; font-size: var(--text-ui); line-height: var(--lh-ui); font-weight: var(--w-strong); }
 .usection > .usage-foot { margin: 0; }
-.day-chart { display: flex; flex-direction: column; gap: var(--s-2); }
 .chart-top { display: flex; align-items: center; gap: 2ch; flex-wrap: wrap; }
 .chart-top .usection-title { margin: 0; }
+/* Small multiples: one chart per provider, each with its own axis. */
+.chart-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: var(--s-4) 3ch; align-items: start; }
+.chart-cell { display: flex; flex-direction: column; gap: var(--s-2); min-width: 0; }
+.chart-empty { margin: 0; padding: var(--s-4) 0; color: var(--ink-2); font-size: var(--text-small); line-height: var(--lh-small); border-top: 1px dashed var(--line); }
 .chart-top .btn-link { margin-left: auto; }
 .legend { list-style: none; margin: 0; padding: 0; display: flex; gap: 2ch; color: var(--ink-2); font-size: var(--text-small); }
 .legend li, .series-name, .chart-tip span { display: inline-flex; align-items: center; gap: 1ch; }

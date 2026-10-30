@@ -173,3 +173,24 @@ test('through the app: Work usage is recorded live and the dashboard is told to 
     assert.equal(lp.work.input, 40);
   } finally { await t.close(); }
 });
+
+test('Claude thinking tokens: reported output_tokens_details.thinking_tokens becomes reasoning; absent stays null', async () => {
+  const { mapUsage } = await import('../server/providers/claude-cli/adapter.ts');
+  assert.deepEqual(mapUsage({ input_tokens: 10, output_tokens: 50, cache_read_input_tokens: 90, output_tokens_details: { thinking_tokens: 30 } }),
+    { inputTokens: 100, outputTokens: 50, cachedInputTokens: 90, reasoningTokens: 30 });
+  assert.equal(mapUsage({ input_tokens: 10, output_tokens: 5 })!.reasoningTokens, undefined, 'not reported → absent, not 0');
+  assert.equal(mapUsage({ input_tokens: 10, output_tokens: 5, output_tokens_details: { thinking_tokens: 0 } })!.reasoningTokens, 0, 'a reported 0 is kept');
+
+  const t = await seed();
+  t.agents.begin({ id: 'ag_t', projectId: t.billing.id, kind: 'worker', harness: 'claude_code', name: 'W', taskLabel: 'x', cwd: '/tmp' });
+  t.agents.ingestClaude('ag_t', t.billing.id, { type: 'system', subtype: 'init', model: 'claude-opus-5-5' });
+  t.agents.ingestClaude('ag_t', t.billing.id, { type: 'result', subtype: 'success', usage: { input_tokens: 20, output_tokens: 40, output_tokens_details: { thinking_tokens: 25 } } });
+  // With modelUsage the turn's thinking count is not split by model, so per-model rows keep reasoning null.
+  t.agents.ingestClaude('ag_t', t.billing.id, { type: 'result', subtype: 'success', usage: { output_tokens: 9, output_tokens_details: { thinking_tokens: 4 } },
+    modelUsage: { 'claude-opus-5-5': { inputTokens: 3, outputTokens: 9 } } });
+  const rows = t.db.prepare(`SELECT input, output, reasoning FROM work_usage WHERE root_id = 'ag_t' ORDER BY id`).all() as any[];
+  assert.deepEqual(rows.map(r => [r.input, r.output, r.reasoning]), [[20, 40, 25], [3, 9, null]]);
+  const claude = block(t.svc.consumption(7), 'claude-cli');
+  assert.equal(claude.totals.reasoning, 25);
+  assert.equal(proj(claude, 'Billing').all.share.reasoning, 1);
+});

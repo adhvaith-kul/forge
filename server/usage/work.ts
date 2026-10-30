@@ -4,8 +4,9 @@
 //
 // Sources (docs/ORCHESTRATOR.md §5, §8):
 //   Claude Code  `result` event: `modelUsage` (per model: inputTokens, cacheReadInputTokens, cacheCreationInputTokens,
-//                outputTokens). Without `modelUsage`, the turn's `usage` (input_tokens, cache_read_input_tokens,
-//                cache_creation_input_tokens, output_tokens) under the model from the root's latest `system/init`.
+//                outputTokens; no per-model thinking count is reported). Without `modelUsage`, the
+//                turn's `usage` (input_tokens, cache_read_input_tokens, cache_creation_input_tokens, output_tokens,
+//                output_tokens_details.thinking_tokens) under the model from the root's latest `system/init`.
 //                Treated as that turn's usage, the same reading the discussion adapter and the org chart use.
 //   Codex        `thread/tokenUsage/updated`: `tokenUsage.total` is cumulative per thread, so each row holds the increase
 //                over what is already recorded for that thread (exact subtraction of two reported totals).
@@ -97,20 +98,23 @@ export class WorkUsage {
   private claudeResult(ev: StoredEvent, p: J): WorkUsageInsert[] {
     const root = this.root(ev.rootId);
     if (!root || root.harness !== 'claude_code') return [];
-    const base = { projectId: ev.projectId, rootId: ev.rootId, eventSeq: ev.seq, provider: PROVIDER_OF.claude_code, role: root.kind, reasoning: null, createdAt: ev.receivedAt };
+    const base = { projectId: ev.projectId, rootId: ev.rootId, eventSeq: ev.seq, provider: PROVIDER_OF.claude_code, role: root.kind, createdAt: ev.receivedAt };
     const mu = p.modelUsage && typeof p.modelUsage === 'object' ? Object.entries(p.modelUsage as J) : [];
     if (mu.length) {
       return mu.map(([model, raw]) => {
         const u = (raw ?? {}) as J;
         const cr = num(u.cacheReadInputTokens), cc = num(u.cacheCreationInputTokens);
-        return { ...base, model, input: sumReported(num(u.inputTokens), cr, cc), cached: cr, output: num(u.outputTokens) };
+        // `modelUsage` reports no per-model thinking count, and the turn-level one (usage.output_tokens_details) is not
+        // split by model, so it is not attributed to any model: reasoning stays "not reported" on these rows.
+        return { ...base, model, input: sumReported(num(u.inputTokens), cr, cc), cached: cr, output: num(u.outputTokens), reasoning: null };
       });
     }
     const u = p.usage && typeof p.usage === 'object' ? p.usage as J : null;
     if (!u) return [];
     const cr = num(u.cache_read_input_tokens), cc = num(u.cache_creation_input_tokens);
-    const row = { ...base, model: this.claudeModel(ev) ?? MODEL_NOT_REPORTED, input: sumReported(num(u.input_tokens), cr, cc), cached: cr, output: num(u.output_tokens) };
-    return row.input === null && row.cached === null && row.output === null ? [] : [row];
+    const row = { ...base, model: this.claudeModel(ev) ?? MODEL_NOT_REPORTED, input: sumReported(num(u.input_tokens), cr, cc), cached: cr, output: num(u.output_tokens),
+      reasoning: num(u.output_tokens_details?.thinking_tokens) };
+    return row.input === null && row.cached === null && row.output === null && row.reasoning === null ? [] : [row];
   }
 
   /** The model the root's latest `system/init` (before this event) reported. */
