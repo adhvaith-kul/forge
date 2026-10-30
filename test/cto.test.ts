@@ -242,7 +242,9 @@ test('@CTO in a discussion: explicit mention with Work mode on, answered in the 
   assert.equal(t.turns().length, before);
 });
 
-test('worker_spawn: a worktree and worker per attempt, typed refusals, and the worker finishing wakes the CTO', async () => {
+test('worker_spawn: a worktree and worker per attempt, typed refusals, and the worker finishing wakes the CTO', async (ctx) => {
+  // Even if an assertion fails, stop this test's agents so they don't write into the next test's log.
+  ctx.after(() => app.supervisor.stopAll());
   const t = setup('Workers');
   // A small project repository, connected as a local clone and selected for the CTO.
   const src = tmp('al-cto-src-');
@@ -272,7 +274,8 @@ test('worker_spawn: a worktree and worker per attempt, typed refusals, and the w
   await until(() => t.tools().length === 3, 'spawn'); await t.idle();
   assert.match(t.tools()[2].output!, /^Started worker ag_[0-9a-z]+ \(attempt 1\) on branch al\/t_[0-9a-z]+-1/, t.tools()[2].output!);
   const tk = app.tickets.get(ticket.id)!;
-  assert.equal(tk.state.phase, 'working');
+  // The fake worker's turn can end immediately, so the ticket may already have moved on to its first review.
+  assert.ok(['working', 'reviewing'].includes(tk.state.phase), tk.state.phase);
   const att = app.tickets.attempts(ticket.id)[0];
   const worker = app.agents.node(att.workerNodeId!)!;
   assert.equal(worker.kind, 'worker'); assert.equal(worker.branch, att.branch); assert.equal(worker.cwd, att.worktreePath);
