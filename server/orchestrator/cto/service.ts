@@ -23,7 +23,6 @@ import { git } from '../../repos/git.ts';
 import { untrusted } from '../../core/tools.ts';
 import { newMcpToken, type McpRegistry } from '../../mcp/registry.ts';
 import { MCP_SERVER_NAME, mcpToolName } from '../../providers/claude-cli/flags.ts';
-import { isCreditModel } from '../../providers/claude-cli/models.ts';
 import type { ToolCall, ToolResult } from '../../providers/types.ts';
 import type { AgentStore } from '../store.ts';
 import { SpawnRefused, type AgentSupervisor } from '../supervisor.ts';
@@ -34,7 +33,7 @@ import type { GateResult } from '../gating.ts';
 import type { AgentNode, Harness, StoredEvent } from '../types.ts';
 import { renderBrief, renderEvents } from './brief.ts';
 import { WORKER_PROMPT_FOR, type TicketController } from '../controller.ts';
-import { CtoError, type CtoEvent, type CtoMemory, type CtoState, type Question } from './memory.ts';
+import { CtoError, checkCtoChoice, type CtoEvent, type CtoMemory, type CtoState, type Question } from './memory.ts';
 import { ctoTools, sameModel, type CtoActions, type CtoTool, type CtoToolCtx, type SpawnRefusalCode } from './tools.ts';
 import type { MergeExecutor } from '../merger.ts';
 import { SAME_MODEL_NOTE } from '../controller.ts';
@@ -166,11 +165,7 @@ export class CtoService {
   }
 
   async updateSettings(projectId: string, p: { model?: string; effort?: string; maxCompactions?: number | null; repoId?: string | null }): Promise<CtoState> {
-    if (p.model !== undefined) {
-      if (!/^[A-Za-z0-9._:[\]-]{1,100}$/.test(p.model)) throw new CtoError('Invalid model id.');
-      if (isCreditModel(p.model)) throw new CtoError(`Model ${p.model} may bill usage credits; the CTO never uses it.`);
-    }
-    if (p.effort !== undefined && !['low', 'medium', 'high', 'xhigh', 'max'].includes(p.effort)) throw new CtoError('effort must be low, medium, high, xhigh or max.');
+    checkCtoChoice(p);
     if (p.maxCompactions !== undefined && p.maxCompactions !== null && !(Number.isInteger(p.maxCompactions) && p.maxCompactions >= 1)) throw new CtoError('maxCompactions must be a positive integer or null.');
     if (p.repoId) { const r = this.o.repos.get(p.repoId); if (!r || r.projectId !== projectId) throw new CtoError('Repository not found in this project.', 404); }
     const cur = this.o.memory.state(projectId);

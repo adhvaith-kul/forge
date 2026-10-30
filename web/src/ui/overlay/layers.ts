@@ -12,6 +12,8 @@ export function pushLayer(id: symbol): () => void {
   return () => { stack = stack.filter(x => x !== id); };
 }
 export const isTopLayer = (id: symbol) => stack[stack.length - 1] === id;
+/** Whether any overlay (dialog, menu, popover, listbox) is open; full-page views leave Escape to it. */
+export const hasOpenLayer = () => stack.length > 0;
 
 // ---------------------------------------------------------------- input modality
 

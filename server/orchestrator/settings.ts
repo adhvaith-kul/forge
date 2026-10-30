@@ -62,30 +62,9 @@ export class OrchSettingsStore {
 
   /** Validates and applies a partial update. `openrouterReady` says whether the owner's OpenRouter key is set. */
   update(projectId: string, patch: Record<string, unknown>, ctx: { openrouterReady: boolean; dataDir?: string }): OrchSettings {
-    const known = ['reviewers', 'mergePolicy', 'protectedGlobs', 'checkCommands', 'workerMaxTurns', 'allowedDomains', 'readablePaths'];
-    for (const k of Object.keys(patch)) if (!known.includes(k)) throw new SettingsError(`Unknown setting "${k}".`);
     return tx(this.db, () => {
       const before = this.get(projectId);
-      const after: OrchSettings = { ...before };
-      if (patch.reviewers !== undefined) after.reviewers = validateReviewers(patch.reviewers, ctx);
-      if (patch.mergePolicy !== undefined) {
-        if (patch.mergePolicy !== 'owner_approves_all' && patch.mergePolicy !== 'cto_merges_eligible') throw new SettingsError('mergePolicy must be owner_approves_all or cto_merges_eligible.');
-        after.mergePolicy = patch.mergePolicy;
-      }
-      if (patch.protectedGlobs !== undefined) after.protectedGlobs = stringList(patch.protectedGlobs, 'protectedGlobs', 200, s => s.length <= 300 && !s.includes('\n'));
-      if (patch.checkCommands !== undefined) {
-        after.checkCommands = stringList(patch.checkCommands, 'checkCommands', 10, s => COMMAND.test(s));
-      }
-      if (patch.workerMaxTurns !== undefined) {
-        const n = patch.workerMaxTurns;
-        if (n !== null && !(Number.isInteger(n) && (n as number) >= 1 && (n as number) <= 1000)) throw new SettingsError('workerMaxTurns must be an integer from 1 to 1000, or null.');
-        after.workerMaxTurns = n as number | null;
-      }
-      if (patch.allowedDomains !== undefined) after.allowedDomains = stringList(patch.allowedDomains, 'allowedDomains', 50, s => DOMAIN.test(s));
-      if (patch.readablePaths !== undefined) {
-        after.readablePaths = stringList(patch.readablePaths, 'readablePaths', 50, s => s.length <= 300 && !s.includes('\n'));
-        for (const p of after.readablePaths) { const why = readablePathProblem(p, ctx.dataDir); if (why) throw new SettingsError(`Readable path "${p}" ${why}.`); }
-      }
+      const after = applyOrchPatch(before, patch, ctx);
       const now = nowIso();
       this.db.prepare('INSERT INTO orch_settings (project_id, settings, updated_at) VALUES (?,?,?) ON CONFLICT(project_id) DO UPDATE SET settings=excluded.settings, updated_at=excluded.updated_at')
         .run(projectId, JSON.stringify(after), now);
@@ -93,6 +72,31 @@ export class OrchSettingsStore {
       return after;
     });
   }
+}
+
+/** Validates a partial update against `before` and returns the result (pure; throws SettingsError). */
+export function applyOrchPatch(before: OrchSettings, patch: Record<string, unknown>, ctx: { openrouterReady: boolean; dataDir?: string }): OrchSettings {
+  const known = ['reviewers', 'mergePolicy', 'protectedGlobs', 'checkCommands', 'workerMaxTurns', 'allowedDomains', 'readablePaths'];
+  for (const k of Object.keys(patch)) if (!known.includes(k)) throw new SettingsError(`Unknown setting "${k}".`);
+  const after: OrchSettings = { ...before };
+  if (patch.reviewers !== undefined) after.reviewers = validateReviewers(patch.reviewers, ctx);
+  if (patch.mergePolicy !== undefined) {
+    if (patch.mergePolicy !== 'owner_approves_all' && patch.mergePolicy !== 'cto_merges_eligible') throw new SettingsError('mergePolicy must be owner_approves_all or cto_merges_eligible.');
+    after.mergePolicy = patch.mergePolicy;
+  }
+  if (patch.protectedGlobs !== undefined) after.protectedGlobs = stringList(patch.protectedGlobs, 'protectedGlobs', 200, s => s.length <= 300 && !s.includes('\n'));
+  if (patch.checkCommands !== undefined) after.checkCommands = stringList(patch.checkCommands, 'checkCommands', 10, s => COMMAND.test(s));
+  if (patch.workerMaxTurns !== undefined) {
+    const n = patch.workerMaxTurns;
+    if (n !== null && !(Number.isInteger(n) && (n as number) >= 1 && (n as number) <= 1000)) throw new SettingsError('workerMaxTurns must be an integer from 1 to 1000, or null.');
+    after.workerMaxTurns = n as number | null;
+  }
+  if (patch.allowedDomains !== undefined) after.allowedDomains = stringList(patch.allowedDomains, 'allowedDomains', 50, s => DOMAIN.test(s));
+  if (patch.readablePaths !== undefined) {
+    after.readablePaths = stringList(patch.readablePaths, 'readablePaths', 50, s => s.length <= 300 && !s.includes('\n'));
+    for (const p of after.readablePaths) { const why = readablePathProblem(p, ctx.dataDir); if (why) throw new SettingsError(`Readable path "${p}" ${why}.`); }
+  }
+  return after;
 }
 
 function stringList(v: unknown, name: string, max: number, ok: (s: string) => boolean): string[] {

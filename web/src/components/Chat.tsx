@@ -5,9 +5,9 @@ import {
   toast, toggleDocs, useStore,
 } from '../store.ts';
 import type { Discussion, DiscussionView, Effort, Message, Mode, Participant, Run } from '../types.ts';
-import { CTO_PERSON, EFFORT_LABEL, MODE_DESC, MODE_LABEL, REASON_LABEL, providerLabel, relativeDay } from '../lib.ts';
+import { CTO_PERSON, EFFORT_LABEL, MODE_DESC, MODE_LABEL, REASON_LABEL, participantInk, providerLabel, relativeDay } from '../lib.ts';
 import {
-  Avatar, Banner, Button, EmptyState, Icon, IconButton, Listbox, Menu, MenuGroup, MenuItem, MenuItemRadio, MenuSeparator, Popover, PopoverSection,
+  Avatar, Banner, Button, ClaudeStar, EmptyState, Icon, IconButton, Listbox, Menu, MenuGroup, MenuItem, MenuItemRadio, MenuSeparator, Popover, PopoverSection,
   RadioGroup, Stepper, Submenu, Switch, confirmAction, type ListOption,
 } from '../ui/index.ts';
 import { LiveRun, MessageItem } from './MessageItem.tsx';
@@ -258,7 +258,7 @@ function MoreMenu({ d, onSettings, onBriefing, onProviders }: { d?: Discussion; 
         {d && <RepoSubmenu d={d} />}
         {d && <MenuSeparator />}
         <MenuItem onSelect={onSettings}>Group settings</MenuItem>
-        <MenuItem onSelect={onProviders}>Providers</MenuItem>
+        <MenuItem onSelect={onProviders}>Accounts…</MenuItem>
         <MenuItem onSelect={openUsage}>Usage</MenuItem>
         <MenuItem onSelect={toggleDocs}>{open ? 'Hide side pane' : 'Show side pane'}</MenuItem>
         <AppearanceSubmenu />
@@ -385,7 +385,13 @@ function ActivityLine({ view, people }: { view: DiscussionView; people: Map<stri
   const budget = chainRoot ? view.budgets.find(b => b.rootId === chainRoot) : undefined;
   // Order: who is replying, who waits for approval, who is next, then the automatic-turn counter.
   const parts: ReactNode[] = [];
-  for (const r of running) parts.push(<span key={r.id}><strong>{name(r)}</strong> {r.kind === 'synthesis' ? 'is writing the wrap-up' : 'is replying'}</span>);
+  // Claude gets its own working star next to its name; the line's leading spinner stays for everyone else.
+  const isClaude = (r: Run) => people.get(r.participantId)?.provider === 'claude-cli';
+  for (const r of running) {
+    parts.push(<span key={r.id}>{isClaude(r) && <><ClaudeStar color={participantInk(people.get(r.participantId)?.color)} /> </>}
+      <strong>{name(r)}</strong> {r.kind === 'synthesis' ? 'is writing the wrap-up' : 'is replying'}</span>);
+  }
+  const othersActive = running.some(r => !isClaude(r)) || waiting.length > 0 || queued.length > 0;
   for (const r of waiting) {
     parts.push(
       <span key={r.id} className="approval">
@@ -403,7 +409,7 @@ function ActivityLine({ view, people }: { view: DiscussionView; people: Map<stri
   }
   return (
     <div className="activity" role="status" aria-live="polite">
-      <span className="typing" aria-hidden="true"><i /><i /><i /></span>
+      {othersActive && <span className="typing" aria-hidden="true"><i /><i /><i /></span>}
       <div className="activity-parts">
         {parts.map((p, i) => <span key={i} className="activity-part">{p}</span>)}
       </div>
@@ -448,7 +454,7 @@ function ProviderBanner({ view, people, onProviders }: { view: DiscussionView; p
               window.open(authorizeUrl, '_blank', 'noopener,noreferrer');
               setSigningIn(true);
             })}>{signingIn ? 'Waiting for sign-in…' : 'Sign in with ChatGPT'}</Button>
-            : <Button size="sm" onClick={onProviders}>Open providers</Button>}>
+            : <Button size="sm" onClick={onProviders}>Open accounts</Button>}>
           <strong>{providerLabel(p.provider)}</strong> isn't ready{p.detail ? `: ${p.detail}` : '.'}
         </Banner>
       ))}

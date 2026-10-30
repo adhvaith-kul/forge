@@ -2,7 +2,7 @@
 // shortcuts, the ⌥⌘1–3 pane shortcuts and the project settings dialog.
 import { useEffect, useId, useMemo, useState } from 'react';
 import {
-  activeProject, archiveProject, attempt, getState, loadArchivedProjects, orderProjects, setState, switchProject, toggleDocs, unarchiveProject,
+  activeProject, archiveProject, attempt, getState, loadArchivedProjects, openSettings, orderProjects, setState, switchProject, toggleDocs, unarchiveProject,
   updateProject, useStore,
 } from '../store.ts';
 import type { Project } from '../types.ts';
@@ -11,16 +11,13 @@ import {
   type ListOption,
 } from '../ui/index.ts';
 import { AppearanceSubmenu } from './Appearance.tsx';
+import { digitKeys, digitOf, is, keysOf } from '../shortcuts.ts';
 
-/**
- * Platform keys (an explicit rule): ⌘K / ⌃1–⌃9 / ⌥⌘1–3 on macOS, where ⌘1–⌘9 belong to the browser's tabs;
- * Ctrl+K / Alt+1–9 / Ctrl+Alt+1–3 elsewhere.
- */
-const IS_MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
+/** Menu and help hints for the project shortcuts, from the shortcut registry (web/src/shortcuts.ts). */
 export const SHORTCUT = {
-  quick: IS_MAC ? '⌘K' : 'Ctrl+K',
-  nth: (n: number) => (IS_MAC ? `⌃${n}` : `Alt+${n}`),
-  pane: (n: number) => (IS_MAC ? `⌥⌘${n}` : `Ctrl+Alt+${n}`),
+  quick: keysOf('app.quickSwitch'),
+  nth: (n: number) => digitKeys('app.project', n),
+  pane: (n: number) => digitKeys('app.pane', n),
 };
 
 /** Small dot shown on a project while GPT or Claude is working in it. */
@@ -59,6 +56,7 @@ export function ProjectSwitcher({ onNewProject, onSettings, onQuickSwitch }: {
         <MenuItem onSelect={onNewProject}>New project…</MenuItem>
         {current && <MenuItem onSelect={onSettings}>Project settings…</MenuItem>}
         <AppearanceSubmenu />
+        <MenuItem onSelect={() => openSettings()} trailing={<kbd>{keysOf('app.settings')}</kbd>}>Settings…</MenuItem>
         {archived && archived.length > 0 && (
           <Submenu label="Archived projects" value={String(archived.length)}>
             <MenuGroup label="Restore to the project list">
@@ -113,18 +111,18 @@ export function QuickSwitcher({ onClose }: { onClose: () => void }) {
 }
 
 /**
- * Global shortcuts: the quick switcher, and the Nth project in switcher order. Digits are ignored while a dialog is
+ * Global shortcuts: the quick switcher, Settings, and the Nth project in switcher order. Digits are ignored while a dialog is
  * open so they never act behind one.
  */
 export function useProjectShortcuts(openQuick: () => void, dialogOpen: boolean) {
   const projects = useStore(s => s.projects);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const quick = (IS_MAC ? e.metaKey : e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'k';
-      if (quick) { e.preventDefault(); if (!dialogOpen) openQuick(); return; }
-      const nth = (IS_MAC ? e.ctrlKey && !e.metaKey : e.altKey && !e.ctrlKey) && !e.shiftKey && /^Digit[1-9]$/.test(e.code);
-      if (!nth || dialogOpen) return;
-      const p = orderProjects(projects)[Number(e.code.slice(5)) - 1];
+      if (is('app.quickSwitch', e)) { e.preventDefault(); if (!dialogOpen) openQuick(); return; }
+      if (is('app.settings', e)) { e.preventDefault(); if (!dialogOpen) openSettings(); return; }
+      const nth = digitOf('app.project', e);
+      if (nth === null || dialogOpen) return;
+      const p = orderProjects(projects)[nth - 1];
       if (!p) return;
       e.preventDefault();
       void attempt(() => switchProject(p.id));
@@ -144,10 +142,9 @@ const PANES = ['.sidebar', '.chat', '.docs'];
 export function usePaneShortcuts(dialogOpen: boolean) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const combo = IS_MAC ? e.metaKey && e.altKey && !e.ctrlKey : e.ctrlKey && e.altKey && !e.metaKey;
-      if (!combo || e.shiftKey || !/^Digit[1-3]$/.test(e.code) || dialogOpen) return;
+      const n = digitOf('app.pane', e);
+      if (n === null || dialogOpen) return;
       e.preventDefault();
-      const n = Number(e.code.slice(5));
       const s = getState();
       if (n === 1 && matchMedia('(max-width: 900px)').matches) setState({ sidebarOpen: true });
       if (n === 3 && !s.docsOpen && s.appView === 'main') toggleDocs();

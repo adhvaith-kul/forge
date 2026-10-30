@@ -662,4 +662,19 @@ CREATE INDEX work_usage_thread ON work_usage(root_id, thread_id);
 CREATE TABLE work_usage_cursor (id INTEGER PRIMARY KEY CHECK (id = 1), seq INTEGER NOT NULL);
 INSERT INTO work_usage_cursor (id, seq) VALUES (1, 0);
 `,
+  /* 11 — App settings (single owner): appearance and the defaults copied into new groups and projects, with an
+     audit log of every change (before/after). */ `
+CREATE TABLE app_settings (
+  key TEXT PRIMARY KEY,                     -- appearance | defaults.discussions | defaults.work
+  value TEXT NOT NULL,                      -- JSON
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE app_settings_log (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT,
+  key TEXT NOT NULL,
+  before TEXT NOT NULL,
+  after TEXT NOT NULL,
+  at TEXT NOT NULL
+);
+`,
 ];

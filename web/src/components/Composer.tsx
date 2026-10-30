@@ -1,10 +1,11 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import type { Discussion, Message, Participant } from '../types.ts';
 import { CTO_PARTICIPANT_ID, defaultTargets, ownerRecipients, isCommand, withCto } from '../lib.ts';
-import { attempt, openWork, sendMessage, useStore } from '../store.ts';
+import { attempt, openSettings, openWork, sendMessage, useStore } from '../store.ts';
 import { api } from '../api.ts';
 import { Avatar, Button, ComboboxPopup, Icon, IconButton, MultiSelect, Popover, listKey, type ListOption } from '../ui/index.ts';
-import { SHORTCUT } from './Projects.tsx';
+import { SHORTCUTS, is } from '../shortcuts.ts';
+import { ShortcutRow } from './Settings.tsx';
 
 interface Props {
   people: Participant[];
@@ -114,12 +115,12 @@ export function Composer({ people, discussion, defaultRoute, replyTo, onClearRep
   const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (suggest && options.length) {
       const setActive = (i: number) => setSuggest({ ...suggest, index: i });
-      if (e.key === 'Tab') { e.preventDefault(); choose(options[Math.max(0, suggest.index)].value); return; }
-      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setSuggest(null); return; }
+      if (is('composer.acceptMention', e)) { e.preventDefault(); choose(options[Math.max(0, suggest.index)].value); return; }
+      if (is('composer.cancel', e)) { e.preventDefault(); e.stopPropagation(); setSuggest(null); return; }
       if (e.key !== ' ' && e.key !== 'Home' && e.key !== 'End' && listKey(e, options, suggest.index, setActive, i => choose(options[i].value))) return;
     }
-    if (e.key === 'Escape') { if (editing) { onClearEdit(); setText(''); } else if (replyTo) onClearReply(); return; }
-    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void submit(); }
+    if (is('composer.cancel', e)) { if (editing) { onClearEdit(); setText(''); } else if (replyTo) onClearReply(); return; }
+    if (is('composer.send', { ...e, isComposing: e.nativeEvent.isComposing })) { e.preventDefault(); void submit(); }
   };
 
   const recipientOptions: ListOption[] = [
@@ -196,16 +197,13 @@ export function Composer({ people, discussion, defaultRoute, replyTo, onClearRep
           )}>
             {() => (
               <dl className="shortcuts">
-                <dt><kbd>Enter</kbd></dt><dd>Send</dd>
-                <dt><kbd>Shift</kbd>+<kbd>Enter</kbd></dt><dd>New line</dd>
+                {SHORTCUTS.filter(k => k.group === 'Message box').map(k => <ShortcutRow key={k.id} k={k} />)}
                 <dt><kbd>@</kbd></dt><dd>Address a participant; a message that starts with @names goes only to them</dd>
                 <dt><code>/wrap</code></dt><dd>Stop the debate and write a synthesis</dd>
                 <dt><code>/stop</code></dt><dd>Stop everything that is running or queued</dd>
-                <dt><kbd>Esc</kbd></dt><dd>Cancel a reply or edit</dd>
                 <dt className="shortcuts-head">Anywhere</dt><dd hidden />
-                <dt><kbd>{SHORTCUT.quick}</kbd></dt><dd>Switch project</dd>
-                <dt><kbd>{SHORTCUT.nth(1)}</kbd>–<kbd>{SHORTCUT.nth(9)}</kbd></dt><dd>Open the Nth project</dd>
-                <dt><kbd>{SHORTCUT.pane(1)}</kbd> <kbd>{SHORTCUT.pane(2)}</kbd> <kbd>{SHORTCUT.pane(3)}</kbd></dt><dd>Focus [1] workspace, [2] discussion, [3] pane</dd>
+                {SHORTCUTS.filter(k => k.group === 'Anywhere').map(k => <ShortcutRow key={k.id} k={k} />)}
+                <dt /><dd><Button variant="link" size="sm" onClick={() => openSettings('shortcuts')}>All shortcuts</Button></dd>
               </dl>
             )}
           </Popover>

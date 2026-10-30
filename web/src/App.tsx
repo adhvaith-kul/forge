@@ -2,9 +2,10 @@ import { useCallback, useEffect, useState } from 'react';
 import { Sidebar } from './components/Sidebar.tsx';
 import { Chat } from './components/Chat.tsx';
 import { DocsPane } from './components/DocsPane.tsx';
-import { CreateGroupDialog, CreateProjectDialog, GroupSettingsDialog, NewDiscussionDialog, ProvidersDialog } from './components/Dialogs.tsx';
+import { CreateGroupDialog, CreateProjectDialog, GroupSettingsDialog, NewDiscussionDialog } from './components/Dialogs.tsx';
+import { SettingsView } from './components/Settings.tsx';
 import { ProjectSettingsDialog, QuickSwitcher, usePaneShortcuts, useProjectShortcuts } from './components/Projects.tsx';
-import { activeProject, connectEvents, loadInitial, setState, toast, toggleDocs, useStore } from './store.ts';
+import { activeProject, connectEvents, loadInitial, openSettings, setState, toast, toggleDocs, useStore } from './store.ts';
 import { BriefingDialog } from './components/Knowledge.tsx';
 import { UsageDashboard } from './components/Usage.tsx';
 import { RoadmapFull } from './components/Roadmap.tsx';
@@ -12,7 +13,7 @@ import { WorkView } from './components/Work.tsx';
 import { token } from './api.ts';
 import { ConfirmHost, Toast, TooltipLayer } from './ui/index.ts';
 
-type Dialog = { kind: 'project' } | { kind: 'group'; projectId: string } | { kind: 'settings'; participantId?: string } | { kind: 'providers' } | { kind: 'briefing' }
+type Dialog = { kind: 'project' } | { kind: 'group'; projectId: string } | { kind: 'settings'; participantId?: string } | { kind: 'briefing' }
   | { kind: 'discussion' } | { kind: 'projectSettings' } | { kind: 'quick' } | null;
 
 export function App() {
@@ -36,13 +37,18 @@ export function App() {
   usePaneShortcuts(dialog !== null);
 
   const close = () => setDialog(null);
+  // Provider sign-in and keys live in Settings → Accounts.
+  const openAccounts = useCallback(() => openSettings('accounts'), []);
   return (
-    <div className={`app${docsOpen && appView === 'main' ? ' with-docs' : ''}${appView === 'usage' ? ' is-usage' : ''}${appView === 'roadmap' ? ' is-roadmap' : ''}${appView === 'work' ? ' is-work' : ''}`}>
+    <div className={`app${docsOpen && appView === 'main' ? ' with-docs' : ''}${appView === 'usage' ? ' is-usage' : ''}${appView === 'roadmap' ? ' is-roadmap' : ''}${appView === 'work' ? ' is-work' : ''}${appView === 'settings' ? ' is-settings' : ''}`}>
       <Sidebar onNewProject={() => setDialog({ kind: 'project' })} onNewGroup={pid => setDialog({ kind: 'group', projectId: pid })}
-        onProviders={() => setDialog({ kind: 'providers' })} onNewDiscussion={() => setDialog({ kind: 'discussion' })}
+        onProviders={openAccounts} onNewDiscussion={() => setDialog({ kind: 'discussion' })}
         onProjectSettings={() => setDialog({ kind: 'projectSettings' })} onQuickSwitch={openQuick} />
       {sidebarOpen && <div className="scrim" onClick={() => setState({ sidebarOpen: false })} aria-hidden="true" />}
-      {appView === 'usage' ? (
+      {appView === 'settings' ? (
+        // App-wide settings (/settings/<tab>); the project view underneath keeps its state.
+        <SettingsView />
+      ) : appView === 'usage' ? (
         // App-wide usage dashboard (not project-scoped); the project view underneath keeps its state.
         <UsageDashboard />
       ) : appView === 'work' ? (
@@ -54,7 +60,7 @@ export function App() {
       ) : (<>
         {/* Keyed by project: local UI state (open forms, filters, expanded rows) never carries over to another project. */}
         <Chat key={`chat-${projectId ?? 'none'}`} onSettings={participantId => setDialog({ kind: 'settings', participantId })}
-          onBriefing={() => setDialog({ kind: 'briefing' })} onProviders={() => setDialog({ kind: 'providers' })}
+          onBriefing={() => setDialog({ kind: 'briefing' })} onProviders={openAccounts}
           onNewDiscussion={() => setDialog({ kind: 'discussion' })} onNewProject={() => setDialog({ kind: 'project' })}
           onNewGroup={() => projectId && setDialog({ kind: 'group', projectId })} />
         {docsOpen && <div className="pane-scrim" onClick={toggleDocs} aria-hidden="true" />}
@@ -67,7 +73,6 @@ export function App() {
       {dialog?.kind === 'discussion' && <NewDiscussionDialog onClose={close} />}
       {dialog?.kind === 'group' && <CreateGroupDialog projectId={dialog.projectId} onClose={close} />}
       {dialog?.kind === 'settings' && <GroupSettingsDialog onClose={close} participantId={dialog.participantId} />}
-      {dialog?.kind === 'providers' && <ProvidersDialog onClose={close} />}
       {dialog?.kind === 'briefing' && <BriefingDialog onClose={close} />}
       {dialog?.kind === 'projectSettings' && project && <ProjectSettingsDialog project={project} onClose={close} />}
       {dialog?.kind === 'quick' && <QuickSwitcher onClose={close} />}

@@ -14,9 +14,11 @@ import { EFFORT_LABEL, timeLabel } from '../lib.ts';
 import { Markdown } from './Markdown.tsx';
 import { MergeCardView, MergeFeed, OrchSettingsDialog } from './Merge.tsx';
 import {
-  Banner, Button, Checkbox, Dialog, EmptyState, IconButton, RadioGroup, Segmented, Select, Stepper, Switch, Tabs, confirmAction, cx,
+  Banner, Button, Checkbox, ClaudeStar, Dialog, EmptyState, IconButton, RadioGroup, Segmented, Select, Stepper, Switch, Tabs, confirmAction, cx,
   type ListOption,
 } from '../ui/index.ts';
+import { scrollMotion } from '../theme.ts';
+import { is } from '../shortcuts.ts';
 
 // ------------------------------------------------------------------ fixed mappings (mirrors of server constants)
 
@@ -93,7 +95,7 @@ export function WorkView() {
   const selectedNode = selected ? nodes.find(n => n.id === selected) : undefined;
   return (
     <main className="chat work-main" aria-label="Work"
-      onKeyDown={e => { if (e.key === 'Escape' && selected && !e.defaultPrevented) { e.preventDefault(); selectWorkNode(null); } }}>
+      onKeyDown={e => { if (is('view.close', e) && selected && !e.defaultPrevented) { e.preventDefault(); selectWorkNode(null); } }}>
       <header className="chat-head">
         <IconButton label="Back to the discussion" icon="arrowLeft" onClick={closeWork} />
         <div className="chat-title">
@@ -285,8 +287,9 @@ function OrgChart({ nodes, tickets, cto, workMode, running, selected }: {
   const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
     const items = [...(list.current?.querySelectorAll<HTMLElement>('[data-row]') ?? [])];
     const i = items.indexOf(document.activeElement as HTMLElement);
-    const to = e.key === 'ArrowDown' ? i + 1 : e.key === 'ArrowUp' ? i - 1 : e.key === 'Home' ? 0 : e.key === 'End' ? items.length - 1 : -2;
-    if (to === -2 || i < 0 && e.key !== 'Home' && e.key !== 'End') return;
+    const edge = is('tree.first', e) || is('tree.last', e);
+    const to = is('tree.down', e) ? i + 1 : is('tree.up', e) ? i - 1 : is('tree.first', e) ? 0 : is('tree.last', e) ? items.length - 1 : -2;
+    if (to === -2 || i < 0 && !edge) return;
     e.preventDefault();
     items[Math.max(0, Math.min(items.length - 1, to))]?.focus();
   };
@@ -301,7 +304,7 @@ function OrgChart({ nodes, tickets, cto, workMode, running, selected }: {
       <div className="org-tree" role="tree" aria-label="Agents" ref={list} onKeyDown={onKey}>
         <button type="button" data-row role="treeitem" className={cx('org-row org-cto', !selected && 'is-selected')} aria-selected={!selected}
           tabIndex={0} onClick={() => selectWorkNode(null)}>
-          <span className={cx('org-glyph', `st-cto-${ctoState(cto, workMode).tone}`)} aria-hidden="true" />
+          <span className={cx('org-glyph is-claude', `st-cto-${ctoState(cto, workMode).tone}`)} aria-hidden="true" />
           <span className="org-main">
             <span className="org-name">CTO</span>
             <span className="org-task">{cto.settings.model} · {EFFORT_LABEL[cto.settings.effort] ?? cto.settings.effort} effort</span>
@@ -333,7 +336,7 @@ function GroupRow({ row, collapsed, onToggle }: { row: Row; collapsed: boolean; 
   return (
     <button type="button" data-row role="treeitem" aria-expanded={row.collapsible ? !collapsed : undefined}
       className={cx('org-row org-group', t && 'is-ticket')} tabIndex={-1} onClick={onToggle}
-      onKeyDown={e => { if ((e.key === 'ArrowLeft' && !collapsed) || (e.key === 'ArrowRight' && collapsed)) { e.preventDefault(); onToggle(); } }}>
+      onKeyDown={e => { if ((is('tree.collapse', e) && !collapsed) || (is('tree.expand', e) && collapsed)) { e.preventDefault(); onToggle(); } }}>
       <span className="org-guide" aria-hidden="true">{row.guides}</span>
       <span className="org-twisty" aria-hidden="true">{row.collapsible ? (collapsed ? '▸' : '▾') : ' '}</span>
       <span className="org-head">
@@ -372,14 +375,14 @@ function NodeRow({ row, n, now, selected, collapsed, onToggle }: {
       className={cx('org-row org-node', `kind-${n.kind}`, selected && 'is-selected')} tabIndex={-1}
       onClick={() => selectWorkNode(n.id)}
       onKeyDown={e => {
-        if (row.collapsible && ((e.key === 'ArrowLeft' && !collapsed) || (e.key === 'ArrowRight' && collapsed))) { e.preventDefault(); onToggle(); }
+        if (row.collapsible && ((is('tree.collapse', e) && !collapsed) || (is('tree.expand', e) && collapsed))) { e.preventDefault(); onToggle(); }
       }}>
       <span className="org-guide" aria-hidden="true">{row.guides}<span className="org-guide-cont">{`${cont}\n`.repeat(8)}</span></span>
       <span className="org-twisty" aria-hidden="true" onClick={e => { if (row.collapsible) { e.stopPropagation(); onToggle(); } }}>
         {row.collapsible ? (collapsed ? '▸' : '▾') : ' '}
       </span>
       <span className="org-head">
-        <span className={cx('org-glyph', `st-${n.state}`)} aria-hidden="true" />
+        <span className={cx('org-glyph', n.harness === 'claude_code' && 'is-claude', `st-${n.state}`)} aria-hidden="true" />
         <span className="org-name">{nodeLabel(n)}</span>
         {n.location === 'cloud' && <span className="org-kind" data-tip="Runs in the cloud">cloud</span>}
         {model && <span className="org-model">{model}{effort ? ` · ${effort}` : ''}</span>}
@@ -402,7 +405,7 @@ function NodeRow({ row, n, now, selected, collapsed, onToggle }: {
 
 function TicketList({ tickets, nodes, open, onOpen }: { tickets: Ticket[]; nodes: AgentNode[]; open: string | null; onOpen: (id: string | null) => void }) {
   const ref = useRef<HTMLElement>(null);
-  useEffect(() => { if (open) ref.current?.querySelector(`[data-ticket="${open}"]`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }, [open]);
+  useEffect(() => { if (open) ref.current?.querySelector(`[data-ticket="${open}"]`)?.scrollIntoView({ block: 'nearest', behavior: scrollMotion() }); }, [open]);
   return (
     <section className="work-card" aria-label="Tickets" ref={ref}>
       <div className="work-h-row">
@@ -558,7 +561,7 @@ function Transcript({ node, nodes, running, tickets }: { node: AgentNode; nodes:
     <div className="work-card transcript">
       <header className="tr-head">
         <IconButton label="Back to the CTO" icon="arrowLeft" size="sm" onClick={() => selectWorkNode(null)} />
-        <span className={cx('org-glyph', `st-${node.state}`)} aria-hidden="true" />
+        <span className={cx('org-glyph', node.harness === 'claude_code' && 'is-claude', `st-${node.state}`)} aria-hidden="true" />
         <h2 className="work-h tr-title">{nodeLabel(node)}{node.taskLabel && node.kind !== 'cto' ? <span className="tr-task"> — {node.taskLabel}</span> : null}</h2>
         <span className={cx('org-state', `st-${node.state}`)}>{STATE_LABEL[node.state]}</span>
         {canStop && <Button variant="danger" size="sm" onClick={() => void stop()}>Stop</Button>}
@@ -688,7 +691,7 @@ function AgentReply({ node, live }: { node: AgentNode; live: boolean }) {
   return (
     <form className="tr-reply" onSubmit={e => { e.preventDefault(); void send(); }}>
       <textarea className="control" rows={2} value={text} placeholder={`Message ${nodeLabel(node).toLowerCase()}…`} aria-label={`Message ${nodeLabel(node)}`}
-        onChange={e => setText(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); void send(); } }} />
+        onChange={e => setText(e.target.value)} onKeyDown={e => { if (is('agent.reply', e)) { e.preventDefault(); void send(); } }} />
       <div className="row">
         {error && <span className="is-error tr-reply-error" role="alert">Not sent: {error}</span>}
         <span className="spacer" />
@@ -727,7 +730,7 @@ function CtoPanel({ cto, workMode, tab, onTab }: { cto: CtoView; workMode: boole
         <div className="cto-title">
           <h2 className="work-h">CTO</h2>
           <span className={cx('cto-state', `tone-${st.tone}`)} role="status">
-            {st.tone === 'busy' && <span className="spinner" aria-hidden="true" />}{st.label}
+            {st.tone === 'busy' && <ClaudeStar />}{st.tone === 'busy' ? ' ' : ''}{st.label}
             {st.tone === 'blocked' && cto.blocked && <span className="cto-state-detail"> — {cto.blocked.detail}</span>}
             {st.tone === 'idle' && <span className="cto-state-detail"> — session open</span>}
             {st.tone === 'stopped' && workMode && <span className="cto-state-detail"> — {cto.session.sessionId ? 'resumes its session on the next event' : 'starts on your first message'}</span>}
@@ -785,14 +788,14 @@ function CtoChat({ cto, workMode }: { cto: CtoView; workMode: boolean }) {
             <div className="bubble">{i.kind === 'owner' ? <span className="pre-wrap">{i.text}</span> : <Markdown text={i.text} />}</div>
           </article>
         ))}
-        {cto.session.busy && <p className="cto-thinking"><span className="spinner" aria-hidden="true" /> CTO is working{cto.pendingEvents ? ` · ${cto.pendingEvents} more queued` : ''}</p>}
+        {cto.session.busy && <p className="cto-thinking"><ClaudeStar /> CTO is working{cto.pendingEvents ? ` · ${cto.pendingEvents} more queued` : ''}</p>}
       </div>
       {error && <div className="composer-bar is-error" role="alert"><span>{error}</span>
         <IconButton label="Dismiss" icon="close" size="sm" onClick={() => setError(null)} /></div>}
       {workMode ? (
         <div className="input-wrap cto-input">
           <textarea value={text} rows={2} aria-label="Message the CTO" placeholder="Message the CTO…" onChange={e => setText(e.target.value)}
-            onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); } }} />
+            onKeyDown={e => { if (is('cto.send', { ...e, isComposing: e.nativeEvent.isComposing })) { e.preventDefault(); void send(); } }} />
           <IconButton label="Send" icon="send" className="send-btn" disabled={!text.trim() || busy} onClick={() => void send()} />
         </div>
       ) : (
