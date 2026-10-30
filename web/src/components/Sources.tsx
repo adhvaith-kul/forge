@@ -4,7 +4,7 @@ import { api, download, uploadSource, UPLOAD_EXTENSIONS } from '../api.ts';
 import { attempt, loadRepos, loadSources, toast, useStore } from '../store.ts';
 import type { Repo, Source, SourceChunk, SourceHit, SourceOutline } from '../types.ts';
 import { timeLabel } from '../lib.ts';
-import { Button, Icon, IconButton, Segmented, Select, Status, confirmAction, SectionHeader } from '../ui/index.ts';
+import { Button, Icon, IconButton, Segmented, Select, Status, confirmAction, SectionHeader, RowButton, LinkButton } from '../ui/index.ts';
 import { Markdown } from './Markdown.tsx';
 
 const fmtSize = (n: number) => n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${(n / 1024).toFixed(0)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`;
@@ -78,10 +78,10 @@ function SourceSearch({ q, setQ, onOpen }: { q: string; setQ: (v: string) => voi
           {hits.length === 0 && <li className="hint">No matches in ready sources.</li>}
           {hits.map(h => (
             <li key={h.chunk.id}>
-              <button type="button" className="search-hit" onClick={() => onOpen(h.source.id, h.chunk.id)}>
+              <RowButton className="search-hit" onClick={() => onOpen(h.source.id, h.chunk.id)}>
                 <span className="search-where"><span>{h.source.title}</span><span>{h.chunk.locator}</span></span>
                 <span className="search-snippet">{renderSnippet(h.snippet)}</span>
-              </button>
+              </RowButton>
             </li>
           ))}
         </ul>
@@ -137,7 +137,7 @@ function Uploader({ u }: { u: UploaderState }) {
     <div className="dropzone">
       <Icon name="upload" size={20} />
       <p>Drop PDF, Word, Markdown or text files here, or{' '}
-        <Button variant="link" onClick={() => input.current?.click()}>choose files</Button>.
+        <LinkButton onClick={() => input.current?.click()}>choose files</LinkButton>.
       </p>
       <input ref={input} type="file" multiple hidden accept={UPLOAD_EXTENSIONS.join(',')} onChange={e => { void u.upload([...(e.target.files ?? [])]); e.target.value = ''; }} />
       <label className="scope-pick"><span>Available to</span><ScopeSelect u={u} /></label>
@@ -172,7 +172,7 @@ function ScopeBadge({ s }: { s: Source }) {
 function SourceRow({ s, onOpen }: { s: Source; onOpen: () => void }) {
   return (
     <li>
-      <button type="button" className="source-row" onClick={onOpen}>
+      <RowButton className="source-row" onClick={onOpen}>
         <span className="file-icon" aria-hidden="true">{kind(s)}</span>
         <span className="source-main">
           <span className="source-title">{s.title}</span>
@@ -183,7 +183,7 @@ function SourceRow({ s, onOpen }: { s: Source; onOpen: () => void }) {
           {(s.error || s.note) && <span className={`source-note${s.status === 'failed' ? ' error-text' : ''}`}>{s.error ?? s.note}</span>}
         </span>
         <span className="source-badges"><StatusBadge s={s} /><ScopeBadge s={s} /></span>
-      </button>
+      </RowButton>
     </li>
   );
 }
@@ -217,7 +217,7 @@ function SourceDetail({ source, initialChunk, onBack }: { source: Source; initia
 
   return (
     <div className="docs-body sources">
-      <Button variant="link" size="sm" className="back-link" onClick={onBack}>All sources</Button>
+      <LinkButton size="sm" className="back-link" onClick={onBack}>All sources</LinkButton>
       <input className="doc-title" value={title} aria-label="Source title" onChange={e => setTitle(e.target.value)}
         onBlur={() => { if (title.trim() && title !== source.title) void attempt(async () => { await api.updateSource(source.id, { title: title.trim() }); await loadSources(); }); else setTitle(source.title); }}
         onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }} />
@@ -245,9 +245,9 @@ function SourceDetail({ source, initialChunk, onBack }: { source: Source; initia
           <ol className="outline" aria-label="Passages">
             {outline.map(c => (
               <li key={c.id}>
-                <button type="button" className={chunk?.id === c.id ? 'on' : ''} onClick={() => openChunk(c.id)} data-tip={`${c.chars.toLocaleString()} characters`}>
+                <RowButton className="outline-row" selected={chunk?.id === c.id} onClick={() => openChunk(c.id)} data-tip={`${c.chars.toLocaleString()} characters`}>
                   {c.locator || `Passage ${c.ord + 1}`}
-                </button>
+                </RowButton>
               </li>
             ))}
           </ol>
@@ -276,11 +276,10 @@ function Repositories() {
   const expanded = open || adding;
   return (
     <section className="kb-section repos-section">
-      <button type="button" className="collapse-head" aria-expanded={expanded} onClick={() => setOpen(v => !v)}>
-        <Icon name="chevron" size={12} />
-        <span>Repositories ({repos.length})</span>
+      <span className="row">
+        <Button variant="more" aria-expanded={expanded} onClick={() => setOpen(v => !v)}>Repositories ({repos.length})</Button>
         {busy && <span className="spinner" aria-label="Working" />}
-      </button>
+      </span>
       {expanded && <>
       <p className="hint">
         Cloned locally and opened read-only — participants can read and search the code, never change it.

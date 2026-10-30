@@ -3,7 +3,7 @@ import type { Discussion, Message, Participant } from '../types.ts';
 import { CTO_PARTICIPANT_ID, defaultTargets, ownerRecipients, isCommand, withCto } from '../lib.ts';
 import { attempt, openSettings, openWork, sendMessage, useStore } from '../store.ts';
 import { api } from '../api.ts';
-import { Avatar, Button, ComboboxPopup, Icon, IconButton, MultiSelect, Popover, listKey, type ListOption } from '../ui/index.ts';
+import { Avatar, Button, ComboboxPopup, Icon, IconButton, MultiSelect, Popover, listKey, type ListOption, LinkButton, Chip } from '../ui/index.ts';
 import { SHORTCUTS, is } from '../shortcuts.ts';
 import { ShortcutRow } from './Settings.tsx';
 
@@ -150,7 +150,7 @@ export function Composer({ people, discussion, defaultRoute, replyTo, onClearRep
       {refused && (
         <div className="composer-bar is-error" role="alert">
           <Icon name="close" size={14} /><span className="clip">Not sent: {refused}</span>
-          {!workMode && <Button variant="link" size="sm" onClick={() => openWork()}>Open Work</Button>}
+          {!workMode && <LinkButton size="sm" onClick={() => openWork()}>Open Work</LinkButton>}
           <IconButton label="Dismiss" icon="close" size="sm" onClick={() => setRefused(null)} />
         </div>
       )}
@@ -176,13 +176,12 @@ export function Composer({ people, discussion, defaultRoute, replyTo, onClearRep
             <MultiSelect label="Recipients" placement="top-start" options={recipientOptions}
               values={everyone ? ['__all', ...recipients] : recipients} onToggle={toggleRecipient}
               trigger={({ triggerProps }) => (
-                <button type="button" className="to-chip" {...triggerProps} aria-label={`To: ${joinNames(recipientNames)}. Change recipients`}>
+                <Chip className="to-chip" {...triggerProps} aria-label={`To: ${joinNames(recipientNames)}. Change recipients`}>
                   <span className="to-label">To</span>
                   {recipients.map(id => byId.get(id)).filter(Boolean).map(p => (
                     <span key={p!.id} className="to-name"><Avatar name={p!.name} color={p!.color} size={16} />{p!.name}</span>
                   ))}
-                  <Icon name="chevronDown" size={12} />
-                </button>
+                </Chip>
               )}
               footer={close => (
                 <>
@@ -203,7 +202,7 @@ export function Composer({ people, discussion, defaultRoute, replyTo, onClearRep
                 <dt><code>/stop</code></dt><dd>Stop everything that is running or queued</dd>
                 <dt className="shortcuts-head">Anywhere</dt><dd hidden />
                 {SHORTCUTS.filter(k => k.group === 'Anywhere').map(k => <ShortcutRow key={k.id} k={k} />)}
-                <dt /><dd><Button variant="link" size="sm" onClick={() => openSettings('shortcuts')}>All shortcuts</Button></dd>
+                <dt /><dd><LinkButton size="sm" onClick={() => openSettings('shortcuts')}>All shortcuts</LinkButton></dd>
               </dl>
             )}
           </Popover>

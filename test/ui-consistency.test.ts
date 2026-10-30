@@ -1,0 +1,44 @@
+// UI consistency is enforced in code (docs/DESIGN.md → Components and roles): screens reuse the component set in
+// web/src/ui instead of hand-writing buttons, cards, meters or inline styles. A genuine exception carries a
+// `ui-allow:` comment saying why, on the same line or one of the two lines above.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const web = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'web', 'src');
+const files = [...fs.readdirSync(path.join(web, 'components')).filter(f => f.endsWith('.tsx')).map(f => path.join(web, 'components', f)), path.join(web, 'App.tsx')];
+
+/** Lines matching `re` that have no `ui-allow:` comment on the same line or the two lines above. */
+function violations(re: RegExp): string[] {
+  const out: string[] = [];
+  for (const f of files) {
+    const lines = fs.readFileSync(f, 'utf8').split('\n');
+    lines.forEach((line, i) => {
+      if (!re.test(line)) return;
+      if ([line, lines[i - 1] ?? '', lines[i - 2] ?? ''].some(l => l.includes('ui-allow:'))) return;
+      out.push(`${path.relative(web, f)}:${i + 1}: ${line.trim().slice(0, 120)}`);
+    });
+  }
+  return out;
+}
+
+test('screens never hand-write a <button>: Button, IconButton, LinkButton, RowButton, Chip or OptionCard', () => {
+  assert.deepEqual(violations(/<button\b/), []);
+});
+
+test('every card is the Card component (and rows of cards are CardRow)', () => {
+  assert.deepEqual(violations(/className=["'`{][^"'`}]*(?<![\w-])card(?![\w-])/), []);
+  assert.deepEqual(violations(/cx\([^)]*["'`]card(?:\s[^"'`]*)?["'`]/), []);
+  assert.deepEqual(violations(/\bcard-row\b|\bucard/), []);
+});
+
+test('no inline styles in screens except commented dynamic geometry or data colours', () => {
+  assert.deepEqual(violations(/\bstyle=\{/), []);
+});
+
+test('one implementation per role: no Button link variant, no hand-drawn series swatches or meter tracks', () => {
+  assert.deepEqual(violations(/variant="link"|variant="ghost"/), []);
+  assert.deepEqual(violations(/seriesVar\([^)]*\)\s*\}\}|meter-track|limit-track|limit-fill/), []);
+});

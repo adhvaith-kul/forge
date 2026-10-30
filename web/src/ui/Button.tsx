@@ -9,10 +9,10 @@ export const cx = (...parts: (string | false | null | undefined)[]) => parts.fil
  *  - primary: the one main action of a view, card or dialog (filled, reverse video)
  *  - secondary: every other action ([ bracketed ]); `pressed` for toggles
  *  - danger: a destructive action ([ bracketed ] in the danger colour)
- *  - link: navigation to another place only (underlined), never an action
+ *  (navigation to another place is LinkButton in ui/Primitives.tsx, never a Button)
  *  - more: shows or hides more of the same place (▸/▾, needs aria-expanded or aria-pressed)
  */
-type Variant = 'primary' | 'secondary' | 'danger' | 'link' | 'more';
+type Variant = 'primary' | 'secondary' | 'danger' | 'more';
 
 export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: Variant;

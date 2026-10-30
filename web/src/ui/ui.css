@@ -24,11 +24,6 @@
 .btn-primary:hover:not(:disabled) { background: var(--ink); color: var(--canvas); }
 .btn-secondary.is-pressed { background: var(--sel-bg); color: var(--sel-ink); }
 .btn-secondary.is-pressed::before, .btn-secondary.is-pressed::after { color: inherit; }
-/* link: navigation to another place only */
-.btn-link { height: auto; padding: 0; border: 0; color: var(--accent); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
-.btn-link.btn-sm { height: auto; padding: 0; font-size: var(--text-small); }
-.btn-link:hover:not(:disabled) { color: var(--ink); }
-.btn-link.is-muted { color: var(--ink-2); }
 /* more: show or hide more of the same place (▸ closed, ▾ open) */
 .btn-more { height: auto; padding: 0 2px; gap: 0; color: var(--ink-2); font-size: var(--text-small); line-height: var(--lh-small); }
 .btn-more::before { content: "▸"; color: var(--ink-3); margin-right: 1ch; }
@@ -294,7 +289,7 @@ select.control, .field select, .kb-form select { padding-right: 3ch; }
 
 .card { display: flex; flex-direction: column; gap: var(--s-3); min-width: 0; padding: var(--s-3) 2ch;
   border: 1px solid var(--line-strong); border-radius: var(--r-pane); background: var(--canvas); }
-.card-body { flex: 1; display: flex; flex-direction: column; gap: var(--s-3); min-width: 0; }
+.card-body { flex: 1; display: flex; flex-direction: column; gap: var(--s-3); min-width: 0; min-height: 0; }
 .card-foot { margin-top: auto; padding-top: var(--s-2); border-top: 1px dashed var(--line); color: var(--ink-2); font-size: var(--text-small); line-height: var(--lh-small); }
 .card-foot p { margin: 0; }
 .card-foot strong { color: var(--ink); font-weight: var(--w-strong); }
@@ -313,3 +308,74 @@ select.control, .field select, .kb-form select { padding-right: 3ch; }
 .table :is(th, td):last-child { padding-right: 0; }
 .table .num { text-align: right; }
 .table tr:last-child td { border-bottom: 0; }
+
+/* ---------- Interactive primitives (ui/Primitives.tsx): states live here, screens add only layout ---------- */
+/* LinkButton: navigation. inline = underlined accent text; title = strong text, accent on hover; block = caller's look. */
+.link-btn { text-align: left; }
+.link-btn:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
+.link-inline { color: var(--accent); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
+.link-inline:hover:not(:disabled) { color: var(--ink); }
+.link-inline.is-sm { font-size: var(--text-small); line-height: var(--lh-small); }
+.link-inline.is-muted { color: var(--ink-2); }
+.link-title { color: var(--ink); font-weight: var(--w-strong); }
+.link-title:hover:not(:disabled) { color: var(--accent); }
+.link-block { color: inherit; }
+.link-btn.is-wrap { cursor: pointer; }
+
+/* RowButton: a list or tree row. */
+.row-btn { width: 100%; text-align: left; border-radius: var(--r-control); transition: background var(--t-fast) var(--ease); }
+.row-btn:hover:not(:disabled):not(.is-selected) { background: var(--surface-hover); }
+.row-btn.is-selected { background: var(--sel-bg); color: var(--sel-ink); }
+.row-btn.is-selected :is(.hint, .muted) { color: inherit; }
+.row-btn:focus-visible { outline: var(--focus-ring); outline-offset: -1px; }
+
+/* Chip: a compact trigger in a header or toolbar. */
+.chip { display: inline-flex; align-items: center; gap: 1ch; height: 24px; padding: 0 1ch; border-radius: var(--r-control);
+  color: var(--ink-2); font-size: var(--text-small); line-height: var(--lh-small); white-space: nowrap; text-align: left; }
+.chip:hover:not(:disabled), .chip[aria-expanded="true"] { background: var(--surface-hover); color: var(--ink); }
+.chip:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
+.chip-inverse { background: var(--ink); color: var(--canvas); }
+.chip-inverse:hover:not(:disabled) { background: var(--accent); color: var(--accent-ink); }
+
+/* OptionCard: one choice among several (role=radio). */
+.option-card { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 0; padding: var(--s-2) 1ch; text-align: left;
+  border: 1px solid var(--line-strong); border-radius: var(--r-control); color: var(--ink);
+  transition: border-color var(--t-fast) var(--ease), background var(--t-fast) var(--ease); }
+.option-card:hover:not(.on) { border-color: var(--frame); background: var(--surface-hover); }
+.option-card.on { border-color: var(--accent); background: var(--accent-tint); }
+.option-card:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
+.option-card.is-compact { display: inline-flex; flex-direction: row; align-items: baseline; gap: 1ch; padding: 2px 1ch; border-color: transparent; white-space: nowrap; }
+.option-card.is-compact.on { background: none; border-color: transparent; color: var(--accent); }
+
+/* Meter: a gauge drawn as cells (▮▮▮▯), like a TUI. */
+.meter { position: relative; display: block; width: 100%; height: 10px; overflow: hidden; background: var(--line);
+  -webkit-mask: repeating-linear-gradient(90deg, #000 0 4px, transparent 4px 6px); mask: repeating-linear-gradient(90deg, #000 0 4px, transparent 4px 6px); }
+.meter-sm { display: inline-block; flex: none; width: 36px; }
+.meter-fill { position: absolute; inset: 0 auto 0 0; background: var(--accent); }
+.meter-neutral .meter-fill { background: var(--ink-2); }
+.meter-warn .meter-fill { background: var(--draft); }
+.meter-danger .meter-fill { background: var(--danger); }
+
+/* SeriesSwatch: the provider's chart colour (fixed order, palettes.css). */
+.series-swatch { display: inline-block; flex: none; width: 1ch; height: 10px; }
+.series-swatch[data-series="1"] { background: var(--series-1); }
+.series-swatch[data-series="2"] { background: var(--series-2); }
+.series-swatch[data-series="3"] { background: var(--series-3); }
+.series-swatch[data-series="4"] { background: var(--series-4); }
+
+/* Card extras: a second header line; fixed-column rows. */
+.card-sub { display: flex; align-items: center; justify-content: space-between; gap: 1ch; min-height: 22px; margin-top: calc(-1 * var(--s-2));
+  color: var(--ink-2); font-size: var(--text-small); line-height: var(--lh-small); white-space: nowrap; }
+.card-row-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.card-row-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.card .card-head { flex-wrap: nowrap; }
+.card .card-head .section-h-meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* EmptyState inside a card or list: start-aligned, compact; error text in the danger colour. */
+.empty-inline { flex: none; align-items: flex-start; justify-content: flex-start; text-align: left; padding: 0; gap: var(--s-2); font-size: var(--text-small); }
+.empty-inline .empty-text { font-size: var(--text-small); line-height: var(--lh-small); }
+.empty-inline .empty-action { margin-top: 0; }
+.empty-error .empty-text { color: var(--danger); overflow-wrap: anywhere; }
+
+/* ParticipantName: a participant's name in their colour (--pc, the AA text variant); ink when unknown. */
+.pname { --pc: var(--ink); font-weight: var(--w-strong); color: var(--pc); }

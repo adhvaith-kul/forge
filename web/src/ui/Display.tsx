@@ -1,8 +1,8 @@
 // Display components: Tabs, Status, Avatar, Banner, Toast, EmptyState.
-import { useRef, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
+import { forwardRef, useRef, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
 import { cx } from './Button.tsx';
 import { Icon } from './Icon.tsx';
-import { initials, participantFill } from '../lib.ts';
+import { initials, participantFill, participantInk } from '../lib.ts';
 
 /** Tabs with roving tabindex: one tab stop, arrow keys move between tabs. */
 export function Tabs<T extends string>({ items, value, onChange, label, className }: {
@@ -43,6 +43,12 @@ export function Status({ kind, children, dot, tip }: { kind: StatusKind; childre
   );
 }
 
+/** A participant's name in their colour (the AA text variant); strong. The colour is the only per-participant style. */
+export function ParticipantName({ color, children, className, tip }: { color?: string; children: ReactNode; className?: string; tip?: string }) {
+  const ink = color ? participantInk(color) : undefined;
+  return <span className={cx('pname', className)} style={ink ? ({ '--pc': ink } as CSSProperties) : undefined} data-tip={tip}>{children}</span>;
+}
+
 export function Avatar({ name, color, size = 28, owner }: { name: string; color?: string; size?: number; owner?: boolean }) {
   return (
     <span className={cx('avatar', owner && 'avatar-owner')} aria-hidden="true"
@@ -68,26 +74,37 @@ export function SectionHeader({ title, count, meta, actions, as: Tag = 'h3', id,
   );
 }
 
+export interface CardProps {
+  /** Header title (a SectionHeader); omit for a card that draws its own header row as `header`. */
+  title?: ReactNode; count?: number | null; meta?: ReactNode; actions?: ReactNode;
+  /** A custom header row instead of the SectionHeader (e.g. an avatar and state, or a back button). */
+  header?: ReactNode;
+  /** A second header line, the same in every card that has one (e.g. "updated … ago" + refresh). */
+  sub?: ReactNode;
+  footer?: ReactNode; children?: ReactNode;
+  className?: string; label?: string; headingId?: string; headingAs?: 'h2' | 'h3' | 'h4'; as?: 'section' | 'article' | 'aside' | 'div';
+}
 /**
- * The one card: a framed block with a SectionHeader, a body, and an optional footer pinned to the bottom. Cards in a
- * `.card-row` stretch to the tallest, so cards that share a row are the same size.
+ * The one card: a framed block with a header (SectionHeader or a custom row), an optional second line, a body and an
+ * optional footer pinned to the bottom. Cards in a CardRow stretch to the tallest, so cards that share a row match.
  */
-export function Card({ title, count, meta, actions, footer, children, className, label, headingId, as: Tag = 'section' }: {
-  title?: ReactNode; count?: number | null; meta?: ReactNode; actions?: ReactNode; footer?: ReactNode; children?: ReactNode;
-  className?: string; label?: string; headingId?: string; as?: 'section' | 'article' | 'div';
-}) {
+export const Card = forwardRef<HTMLElement, CardProps>(function Card(
+  { title, count, meta, actions, header, sub, footer, children, className, label, headingId, headingAs = 'h2', as = 'section' }, ref,
+) {
+  const Tag = as as 'section';
   return (
-    <Tag className={cx('card', className)} aria-label={label}>
-      {title != null && <SectionHeader title={title} count={count} meta={meta} actions={actions} id={headingId} className="card-head" />}
+    <Tag ref={ref} className={cx('card', className)} aria-label={label}>
+      {header ?? (title != null && <SectionHeader as={headingAs} title={title} count={count} meta={meta} actions={actions} id={headingId} className="card-head" />)}
+      {sub && <div className="card-sub">{sub}</div>}
       <div className="card-body">{children}</div>
       {footer && <footer className="card-foot">{footer}</footer>}
     </Tag>
   );
-}
+});
 
 /** A small kind label ("ticket", "decision", "protected"): a chip, never brackets (brackets mean an action). */
-export function Tag({ children, tone, tip }: { children: ReactNode; tone?: 'warn'; tip?: string }) {
-  return <span className={cx('tag', tone === 'warn' && 'tag-warn')} data-tip={tip}>{children}</span>;
+export function Tag({ children, tone, tip }: { children: ReactNode; tone?: 'warn' | 'accent'; tip?: string }) {
+  return <span className={cx('tag', tone && `tag-${tone}`)} data-tip={tip}>{children}</span>;
 }
 
 /** Full-width message above content: what happened and what to do. */
@@ -104,12 +121,15 @@ export function Toast({ kind, text }: { kind: 'error' | 'info'; text: string }) 
   return <div className={cx('toast', kind === 'error' && 'toast-error')} role={kind === 'error' ? 'alert' : 'status'}>{text}</div>;
 }
 
-/** An empty area is an invitation to act: say what goes here and offer the action. */
-export function EmptyState({ icon, title, children, action, className }: {
-  icon?: string; title?: ReactNode; children?: ReactNode; action?: ReactNode; className?: string;
+/**
+ * An empty area is an invitation to act: say what goes here and offer the action. `inline` sits at the start of a
+ * card or list (no centring); `error` colours the text as an error.
+ */
+export function EmptyState({ icon, title, children, action, className, inline, error }: {
+  icon?: string; title?: ReactNode; children?: ReactNode; action?: ReactNode; className?: string; inline?: boolean; error?: boolean;
 }) {
   return (
-    <div className={cx('empty', className)}>
+    <div className={cx('empty', inline && 'empty-inline', error && 'empty-error', className)} role={error ? 'status' : undefined}>
       {icon && <span className="empty-icon" aria-hidden="true"><Icon name={icon} size={20} /></span>}
       {title && <p className="empty-title">{title}</p>}
       {children && <div className="empty-text">{children}</div>}
