@@ -18,7 +18,7 @@ import { untrusted } from '../core/tools.ts';
 import type { Repos } from '../repos/repos.ts';
 import { newMcpToken, type McpRegistry } from '../mcp/registry.ts';
 import { MCP_SERVER_NAME, mcpToolName } from '../providers/claude-cli/flags.ts';
-import type { ProviderAdapter, ToolCall, ToolResult } from '../providers/types.ts';
+import type { ProviderAdapter, ToolCall, ToolResult, UsageMeasured } from '../providers/types.ts';
 import type { AgentStore } from './store.ts';
 import { SpawnRefused, type AgentSupervisor, type SpawnRequest } from './supervisor.ts';
 import type { Ticket, Tickets, Attempt, ResumeAction } from './tickets.ts';
@@ -97,6 +97,8 @@ export interface ControllerOptions {
   notify: (projectId: string, kind: CtoEventKind, payload: Record<string, unknown>, dedupeKey: string) => void;
   /** Puts an escalation in the owner's inbox (a question from the app, blocking the ticket). Returns the question id. */
   askOwner: (projectId: string, q: { text: string; options: string[]; blocksTickets: string[] }) => string;
+  /** Records an OpenRouter reviewer turn's provider-reported usage (Work usage). */
+  recordReviewUsage?: (u: { projectId: string; reviewId: string; model: string; usage: UsageMeasured }) => void;
 }
 
 /** Typed refusal codes the controller adds to worker_spawn. */
@@ -472,6 +474,8 @@ export class TicketController {
     const provider = this.o.providers.find(p => p.id === 'openrouter');
     if (!provider || !(await provider.status()).ready) return this.finishReview(row.id, { status: 'failed', error: 'OpenRouter is not set up (no key).' });
     let error: string | null = null;
+    let usage: UsageMeasured | undefined;
+    let reported: string | undefined;
     try {
       for await (const ev of provider.runTurn({
         sessionKey: `review:${row.id}`, model: r.model, instructions: REVIEWER_SYSTEM_PROMPT, input: [{ role: 'user', text: this.reviewPrompt(t, out, diff, false) }],
@@ -479,8 +483,12 @@ export class TicketController {
       })) {
         if (ev.type === 'error') error = `${ev.code}: ${ev.message}`;
         if (ev.type === 'cancelled') error = 'cancelled';
+        if (ev.type === 'usage') usage = ev.usage; // the adapter's running totals for this turn; the last one is complete
+        if (ev.type === 'model') reported = ev.reported;
       }
     } catch (e) { error = (e as Error).message; }
+    // Same model convention as discussion runs: the reported model, else the one requested.
+    if (usage) this.o.recordReviewUsage?.({ projectId: t.projectId, reviewId: row.id, model: reported ?? r.model, usage });
     await provider.closeSession(`review:${row.id}`).catch(() => {});
     const cur = this.review(row.id)!;
     if (cur.status !== 'running') return; // closed meanwhile (cancelled)
