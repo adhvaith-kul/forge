@@ -9,6 +9,7 @@ import { CTO_PERSON, EFFORT_LABEL, MODE_DESC, MODE_LABEL, REASON_LABEL, particip
 import {
   Avatar, Banner, Button, ClaudeStar, EmptyState, Icon, IconButton, Listbox, Menu, MenuGroup, MenuItem, MenuItemRadio, MenuSeparator, Popover, PopoverSection,
   RadioGroup, Stepper, Submenu, Switch, confirmAction, type ListOption,
+  SectionHeader,
 } from '../ui/index.ts';
 import { LiveRun, MessageItem } from './MessageItem.tsx';
 import { Composer } from './Composer.tsx';
@@ -109,8 +110,8 @@ export function Chat(actions: ChatActions) {
                 <div className="bubble"><span className="pre-wrap">{o.text}</span>
                   {o.error && (
                     <div className="status-line failed">{o.error}
-                      <Button variant="link" onClick={() => void retryOptimistic(o.clientId)}>Retry</Button>
-                      <Button variant="link" onClick={() => dismissOptimistic(o.clientId)}>Discard</Button>
+                      <Button size="sm" onClick={() => void retryOptimistic(o.clientId)}>Retry</Button>
+                      <Button size="sm" onClick={() => dismissOptimistic(o.clientId)}>Discard</Button>
                     </div>
                   )}
                 </div>
@@ -350,7 +351,7 @@ function ParticipantPopover({ p, d, override, close, onEditRole }: {
       {override && !ended && (
         <p className="pp-note">
           <span>This discussion uses its own settings.</span>
-          <Button variant="link" size="sm" onClick={() => void reset()}>Reset</Button>
+          <Button size="sm" onClick={() => void reset()}>Reset</Button>
         </p>
       )}
       <RadioGroup label="Applies to" value={discussionScope ? 'discussion' : 'group'} onChange={v => setScope(v)} options={[
@@ -359,9 +360,9 @@ function ParticipantPopover({ p, d, override, close, onEditRole }: {
         { value: 'group', label: 'All discussions in this group' },
       ]} />
       <footer className="pp-actions">
-        <Button variant="link" size="sm" className="is-muted" onClick={onEditRole}>Edit role…</Button>
+        <Button size="sm" onClick={onEditRole}>Edit role…</Button>
         <span className="spacer" />
-        <Button variant="ghost" size="sm" onClick={close}>Cancel</Button>
+        <Button size="sm" onClick={close}>Cancel</Button>
         <Button variant="primary" size="sm" loading={busy} disabled={!model} onClick={() => void save()}>Save</Button>
       </footer>
     </div>
@@ -397,7 +398,7 @@ function ActivityLine({ view, people }: { view: DiscussionView; people: Map<stri
       <span key={r.id} className="approval">
         <strong>{name(r)}</strong> wants an automatic turn
         <Button variant="primary" size="sm" onClick={() => void attempt(() => api.approveRun(r.id))}>Allow</Button>
-        <Button variant="ghost" size="sm" onClick={() => void attempt(() => api.rejectRun(r.id))}>Skip</Button>
+        <Button size="sm" onClick={() => void attempt(() => api.rejectRun(r.id))}>Skip</Button>
       </span>,
     );
   }
@@ -474,8 +475,8 @@ function writeDismissed(ids: string[]) { try { localStorage.setItem('fo.dismisse
 
 function Welcome({ people, mode }: { people: Participant[]; mode: Mode }) {
   return (
-    <div className="welcome">
-      <h3>New discussion</h3>
+    <div className="welcome card">
+      <SectionHeader title="New discussion" />
       <p>Address someone with an @mention. The mode is <strong>{MODE_LABEL[mode]}</strong>: {MODE_DESC[mode].charAt(0).toLowerCase() + MODE_DESC[mode].slice(1)}</p>
       <ul>
         {people.map(p => (

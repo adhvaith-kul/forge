@@ -39,7 +39,7 @@ function CodeBlock({ lang, code }: { lang: string; code: string }) {
     <div className="codeblock">
       <div className="codeblock-bar">
         <span>{lang || 'text'}</span>
-        <Button variant="link" onClick={() => {
+        <Button size="sm" onClick={() => {
           void navigator.clipboard.writeText(code).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1200); });
         }}>{copied ? 'Copied' : 'Copy'}</Button>
       </div>

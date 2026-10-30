@@ -4,7 +4,7 @@ import { api, download, uploadSource, UPLOAD_EXTENSIONS } from '../api.ts';
 import { attempt, loadRepos, loadSources, toast, useStore } from '../store.ts';
 import type { Repo, Source, SourceChunk, SourceHit, SourceOutline } from '../types.ts';
 import { timeLabel } from '../lib.ts';
-import { Button, Icon, IconButton, Segmented, Select, Status, confirmAction } from '../ui/index.ts';
+import { Button, Icon, IconButton, Segmented, Select, Status, confirmAction, SectionHeader } from '../ui/index.ts';
 import { Markdown } from './Markdown.tsx';
 
 const fmtSize = (n: number) => n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${(n / 1024).toFixed(0)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`;
@@ -38,7 +38,7 @@ export function SourcesTab() {
       {!q.trim() && <>
         {sources.length === 0 ? <Uploader u={uploader} /> : <CompactUploader u={uploader} />}
         <section className="kb-section">
-          <h3>Sources {sources.length > 0 && <span className="hint num">{sources.length}</span>}</h3>
+          <SectionHeader title="Sources" count={sources.length > 0 ? sources.length : null} />
           {sources.length === 0 && <p className="hint">No sources yet. Uploaded files are stored and indexed on this Mac; participants retrieve only the passages they need.</p>}
           {uploader.busy.length > 0 && <p className="hint">Uploading {uploader.busy.join(', ')}…</p>}
           <ul className="source-list">
@@ -217,7 +217,7 @@ function SourceDetail({ source, initialChunk, onBack }: { source: Source; initia
 
   return (
     <div className="docs-body sources">
-      <Button variant="ghost" size="sm" className="back-btn" onClick={onBack}><Icon name="chevron" size={14} />All sources</Button>
+      <Button variant="link" size="sm" className="back-link" onClick={onBack}>All sources</Button>
       <input className="doc-title" value={title} aria-label="Source title" onChange={e => setTitle(e.target.value)}
         onBlur={() => { if (title.trim() && title !== source.title) void attempt(async () => { await api.updateSource(source.id, { title: title.trim() }); await loadSources(); }); else setTitle(source.title); }}
         onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }} />
@@ -237,7 +237,7 @@ function SourceDetail({ source, initialChunk, onBack }: { source: Source; initia
             ]} />
         </div>
         <span className="spacer" />
-        <Button variant="ghost" size="sm" onClick={() => void attempt(() => download(api.sourceOriginalUrl(source.id), source.filename))}>Download</Button>
+        <Button size="sm" onClick={() => void attempt(() => download(api.sourceOriginalUrl(source.id), source.filename))}>Download</Button>
         <Button variant="danger" size="sm" onClick={() => void remove()}>Delete source</Button>
       </div>
       {outline && outline.length > 0 && (
@@ -311,8 +311,8 @@ function RepoRow({ r }: { r: Repo }) {
         <span className="source-meta">{r.githubRepo ?? r.remoteUrl ?? 'local folder'}</span>
         {r.error && <span className="source-note error-text">{r.error}</span>}
         <span className="row-actions">
-          <Button variant="link" size="sm" disabled={busy} onClick={() => void attempt(async () => { await api.syncRepo(r.id); await loadRepos(); })}>Sync</Button>
-          <Button variant="link" size="sm" className="is-danger" disabled={busy} onClick={async () => {
+          <Button size="sm" disabled={busy} onClick={() => void attempt(async () => { await api.syncRepo(r.id); await loadRepos(); })}>Sync</Button>
+          <Button variant="danger" size="sm" disabled={busy} onClick={async () => {
             if (await confirmAction({ title: `Remove ${r.name}?`, confirmLabel: 'Remove repository', danger: true,
               body: 'The local clone is deleted. The original repository is untouched.' })) void attempt(async () => { await api.deleteRepo(r.id); await loadRepos(); });
           }}>Remove</Button>
@@ -355,7 +355,7 @@ function ConnectRepo({ projectId, onDone }: { projectId: string; onDone: () => v
       <div className="row">
         <span className="hint">{kindSel === 'local' ? 'A separate read-only clone is made; your working copy is never touched.' : 'Uses your existing git / gh credentials.'}</span>
         <span className="spacer" />
-        <Button variant="ghost" size="sm" onClick={onDone}>Cancel</Button>
+        <Button size="sm" onClick={onDone}>Cancel</Button>
         <Button variant="primary" size="sm" type="submit" disabled={!where.trim() || busy}>Connect</Button>
       </div>
     </form>

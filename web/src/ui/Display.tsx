@@ -52,6 +52,44 @@ export function Avatar({ name, color, size = 28, owner }: { name: string; color?
   );
 }
 
+/**
+ * The one section heading: "── Title (count)", optional muted meta, actions on the right. `as` sets the heading level.
+ * Cards use it for their header too, so a card and a section read the same.
+ */
+export function SectionHeader({ title, count, meta, actions, as: Tag = 'h3', id, className }: {
+  title: ReactNode; count?: number | null; meta?: ReactNode; actions?: ReactNode; as?: 'h2' | 'h3' | 'h4'; id?: string; className?: string;
+}) {
+  return (
+    <div className={cx('section-h', className)}>
+      <Tag className="section-h-title" id={id}>{title}{count != null && <span className="section-h-count">({count})</span>}</Tag>
+      {meta && <span className="section-h-meta">{meta}</span>}
+      {actions && <span className="section-h-actions">{actions}</span>}
+    </div>
+  );
+}
+
+/**
+ * The one card: a framed block with a SectionHeader, a body, and an optional footer pinned to the bottom. Cards in a
+ * `.card-row` stretch to the tallest, so cards that share a row are the same size.
+ */
+export function Card({ title, count, meta, actions, footer, children, className, label, headingId, as: Tag = 'section' }: {
+  title?: ReactNode; count?: number | null; meta?: ReactNode; actions?: ReactNode; footer?: ReactNode; children?: ReactNode;
+  className?: string; label?: string; headingId?: string; as?: 'section' | 'article' | 'div';
+}) {
+  return (
+    <Tag className={cx('card', className)} aria-label={label}>
+      {title != null && <SectionHeader title={title} count={count} meta={meta} actions={actions} id={headingId} className="card-head" />}
+      <div className="card-body">{children}</div>
+      {footer && <footer className="card-foot">{footer}</footer>}
+    </Tag>
+  );
+}
+
+/** A small kind label ("ticket", "decision", "protected"): a chip, never brackets (brackets mean an action). */
+export function Tag({ children, tone, tip }: { children: ReactNode; tone?: 'warn'; tip?: string }) {
+  return <span className={cx('tag', tone === 'warn' && 'tag-warn')} data-tip={tip}>{children}</span>;
+}
+
 /** Full-width message above content: what happened and what to do. */
 export function Banner({ tone = 'warn', children, actions }: { tone?: 'warn' | 'danger' | 'info'; children: ReactNode; actions?: ReactNode }) {
   return (

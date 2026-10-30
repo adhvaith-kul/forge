@@ -187,7 +187,7 @@ export function ProjectSettingsDialog({ project, onClose }: { project: Project; 
   return (
     <Dialog title="Project settings" onClose={onClose} footer={<>
       <Button variant="danger" className="footer-start" onClick={() => void archive()}>Archive project</Button>
-      <Button variant="ghost" onClick={onClose}>Cancel</Button>
+      <Button onClick={onClose}>Cancel</Button>
       <Button variant="primary" disabled={!name.trim() || !dirty || busy} onClick={() => void save()}>Save</Button>
     </>}>
       <form onSubmit={e => { e.preventDefault(); void save(); }}>

@@ -5,7 +5,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api.ts';
 import { attempt, loadReview, markWrapAccepted, refreshGroup, scheduleRefetch, toast, useStore } from '../store.ts';
 import type { KbItem, ReviewDocument } from '../types.ts';
-import { Banner, Button, Checkbox, Dialog, confirmAction, cx } from '../ui/index.ts';
+import { Banner, Button, Checkbox, Dialog, confirmAction, cx, SectionHeader } from '../ui/index.ts';
 import { Markdown } from './Markdown.tsx';
 import { ChangesView } from './Changes.tsx';
 import { KIND_SINGULAR } from './Knowledge.tsx';
@@ -91,16 +91,16 @@ export function FinishSheet({ onClose }: { onClose: () => void }) {
 
   const footer = writing || failed || !synthesis ? (
     <>
-      {failed && <Button variant="ghost" onClick={() => void endWithoutReview()}>End without review</Button>}
+      {failed && <Button variant="danger" onClick={() => void endWithoutReview()}>End without review</Button>}
       <span className="spacer" />
-      <Button variant="ghost" onClick={onClose}>Close</Button>
+      <Button onClick={onClose}>Close</Button>
       {failed && <Button variant="primary" onClick={() => void requestWrap(synthId)}>Retry wrap-up</Button>}
     </>
   ) : (
     <>
       <span className="hint">{approveIds.length + (approveVersionId ? 1 : 0)} selected{rejectIds.length ? `, ${rejectIds.length} to reject` : ''}</span>
       <span className="spacer" />
-      <Button variant="ghost" onClick={onClose}>Cancel</Button>
+      <Button onClick={onClose}>Cancel</Button>
       <Button variant="primary" disabled={busy} onClick={() => void finish()}>Approve selected & end</Button>
     </>
   );
@@ -126,18 +126,18 @@ export function FinishSheet({ onClose }: { onClose: () => void }) {
             </Banner>
           )}
           <section className="finish-synthesis">
-            <h3 className="section-title">Wrap-up</h3>
+            <SectionHeader title="Wrap-up" />
             <div className="synthesis-block"><Markdown text={synthesis!.text} /></div>
           </section>
 
           <section>
-            <h3 className="section-title">Document</h3>
+            <SectionHeader title="Document" />
             {doc ? <DocChoice doc={doc} checked={!skipDoc} onToggle={() => setSkipDoc(v => !v)} />
               : <p className="hint">{view.document ? 'The current version is already approved.' : 'This discussion has no document.'}</p>}
           </section>
 
           <section>
-            <h3 className="section-title">Knowledge proposed in this discussion <span className="hint num">{knowledge.length}</span></h3>
+            <SectionHeader title="Knowledge proposed in this discussion" count={knowledge.length} />
             {!knowledge.length && <p className="hint">Nothing proposed.</p>}
             <ul className="finish-list">
               {knowledge.map(i => (
@@ -170,7 +170,7 @@ function DocChoice({ doc, checked, onToggle }: { doc: ReviewDocument; checked: b
     <div className="finish-doc">
       <Checkbox checked={checked} onChange={onToggle} label={<>Approve <strong>{doc.document.title}</strong>, version {doc.head.number}</>}
         description={doc.approved ? `Version ${doc.approved.number} is the last approved version.` : 'Never approved.'} />
-      <Button variant="link" size="sm" aria-expanded={open} onClick={() => setOpen(v => !v)}>
+      <Button variant="more" size="sm" aria-expanded={open} onClick={() => setOpen(v => !v)}>
         {open ? 'Hide' : doc.approved ? 'Show changes' : 'View document'}
       </Button>
       {open && (diff ? <div className="review-preview">{doc.approved
@@ -192,9 +192,9 @@ function KnowledgeChoice({ item, author, checked, rejected, onToggle, onReject }
         description={<span className="meta-line"><span>{label}</span><span>Proposed by {author}</span></span>} />
       <span className="finish-item-actions">
         {item.body.trim() && (
-          <Button variant="link" size="sm" aria-expanded={open} onClick={() => setOpen(v => !v)}>{open ? 'Less' : 'Details'}</Button>
+          <Button variant="more" size="sm" aria-expanded={open} onClick={() => setOpen(v => !v)}>{open ? 'Less' : 'Details'}</Button>
         )}
-        <Button variant="link" size="sm" className={cx(!rejected && 'is-danger')} onClick={onReject}>{rejected ? 'Undo reject' : 'Reject'}</Button>
+        <Button variant={rejected ? 'secondary' : 'danger'} size="sm" onClick={onReject}>{rejected ? 'Undo reject' : 'Reject'}</Button>
       </span>
       {open && <div className="kb-body"><Markdown text={item.body} /></div>}
     </li>

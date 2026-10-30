@@ -39,7 +39,7 @@ export function ConfirmHost() {
   const { title, body, confirmLabel, cancelLabel = 'Cancel', danger } = p.opts;
   return (
     <Dialog title={title} onClose={() => settle(false)} size="sm" role="alertdialog" footer={<>
-      <Button variant="ghost" onClick={() => settle(false)} data-autofocus>{cancelLabel}</Button>
+      <Button onClick={() => settle(false)} data-autofocus>{cancelLabel}</Button>
       <Button variant={danger ? 'danger' : 'primary'} onClick={() => settle(true)}>{confirmLabel}</Button>
     </>}>
       {body != null && <div className="confirm-body">{body}</div>}

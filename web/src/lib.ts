@@ -165,8 +165,22 @@ export const REASON_LABEL: Record<string, string> = {
   wrap_up: 'wrapping up', stopped: 'stopped', ended: 'discussion ended', owner_intervened: 'you replied', mode_manual: 'manual mode',
 };
 
-export function providerLabel(p: string) {
-  return p === 'chatgpt' ? 'ChatGPT' : p === 'claude-cli' ? 'Claude Code' : p === 'openrouter' ? 'OpenRouter' : p === 'fake' ? 'Fake (testing)' : p;
+/**
+ * The provider's name everywhere in the app: "Claude", "ChatGPT", "OpenRouter". "Claude Code" is used only where the CLI
+ * program itself is meant (e.g. "Claude Code login"), never as the provider's name.
+ */
+const PROVIDER_LABEL: Record<string, string> = { 'claude-cli': 'Claude', chatgpt: 'ChatGPT', openrouter: 'OpenRouter', fake: 'Fake (testing)' };
+export function providerLabel(p: string) { return PROVIDER_LABEL[p] ?? p; }
+
+/** ChatGPT's raw `planType` (Codex account/rateLimits/read) → display name; a value not in the table is shown as reported. */
+const CHATGPT_PLANS: Record<string, string> = { free: 'Free', go: 'Go', plus: 'Plus', pro: 'Pro', team: 'Team', business: 'Business', enterprise: 'Enterprise', edu: 'Edu' };
+/**
+ * A plan's display name from the usage snapshot. Claude's `plan` is already the name the server derived from Claude
+ * Code's explicit tier fields (e.g. "Max 20x"); ChatGPT's goes through the fixed table above. Missing → null (never guessed).
+ */
+export function planLabel(provider: 'claude' | 'chatgpt', raw?: string | null): string | null {
+  if (!raw) return null;
+  return provider === 'chatgpt' ? CHATGPT_PLANS[raw.trim().toLowerCase()] ?? raw : raw;
 }
 
 /** Dollar amounts exactly as a provider returned them (up to 8 decimals, never rounded to cents). */

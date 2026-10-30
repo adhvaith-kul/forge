@@ -4,7 +4,7 @@ import { api } from '../api.ts';
 import { attempt, clearKbFocus, loadKb, openMessage, setRightTab, toast, useStore } from '../store.ts';
 import { KB_KINDS, type KbHistory, type KbItem, type KbKind } from '../types.ts';
 import { timeLabel } from '../lib.ts';
-import { Button, Dialog, EmptyState, Icon, Select, Status, confirmAction, type ListOption } from '../ui/index.ts';
+import { Button, Dialog, EmptyState, Icon, Select, Status, confirmAction, type ListOption, SectionHeader } from '../ui/index.ts';
 import { Markdown } from './Markdown.tsx';
 import { scrollMotion } from '../theme.ts';
 
@@ -65,14 +65,14 @@ export function KnowledgeTab() {
 
       {byGroup.map(([title, list]) => (
         <section key={title} className="kb-section">
-          <h3>{title} <span className="hint num">{list.length}</span></h3>
+          <SectionHeader title={title} count={list.length} />
           {list.map(i => <KbCard key={i.id} item={i} showKind />)}
         </section>
       ))}
 
       {archived.length > 0 && (
         <section className="kb-section">
-          <Button variant="link" size="sm" className="is-muted" onClick={() => setShowArchived(v => !v)}>
+          <Button variant="more" size="sm" aria-expanded={showArchived} onClick={() => setShowArchived(v => !v)}>
             {showArchived ? 'Hide' : 'Show'} rejected and superseded items ({archived.length})
           </Button>
           {showArchived && archived.map(i => <KbCard key={i.id} item={i} />)}
@@ -105,16 +105,11 @@ export function ReviewGroup({ projectId, discussionId, items }: { projectId: str
   };
   return (
     <div className="kb-group">
-      <div className="kb-group-head">
-        <span className="kb-group-name">{label}</span>
-        {discussionId && discussionId === current && <span className="hint">This discussion</span>}
-        <span className="hint num">{items.length}</span>
-        <span className="spacer" />
-        {items.length > 1 && <>
-          <Button variant="ghost" size="sm" disabled={busy} onClick={() => void bulk('rejected')}>Reject all</Button>
+      <SectionHeader title={label} count={items.length} meta={discussionId && discussionId === current ? 'This discussion' : undefined}
+        actions={items.length > 1 ? <>
+          <Button size="sm" disabled={busy} onClick={() => void bulk('rejected')}>Reject all</Button>
           <Button variant="primary" size="sm" disabled={busy} onClick={() => void bulk('approved')}>Approve all</Button>
-        </>}
-      </div>
+        </> : undefined} />
       {items.map(i => <KbCard key={i.id} item={i} review />)}
     </div>
   );
@@ -136,7 +131,7 @@ function AddItem({ projectId, onDone }: { projectId: string; onDone: () => void 
       <div className="row">
         <span className="hint">Items you add are approved.</span>
         <span className="spacer" />
-        <Button variant="ghost" size="sm" onClick={onDone}>Cancel</Button>
+        <Button size="sm" onClick={onDone}>Cancel</Button>
         <Button variant="primary" size="sm" type="submit" disabled={!title.trim()}>Add</Button>
       </div>
     </form>
@@ -186,7 +181,7 @@ export function KbCard({ item, review, showKind }: { item: KbItem; review?: bool
           <textarea className="control" rows={4} value={d.body} onChange={e => setD({ ...d, body: e.target.value })} aria-label="Details" />
           <div className="row">
             <span className="spacer" />
-            <Button variant="ghost" size="sm" onClick={() => setEditing(false)}>Cancel</Button>
+            <Button size="sm" onClick={() => setEditing(false)}>Cancel</Button>
             {item.status === 'proposed'
               ? <Button variant="primary" size="sm" onClick={() => void save(true)}>Save and approve</Button>
               : <Button variant="primary" size="sm" onClick={() => void save(false)}>Save</Button>}
@@ -219,17 +214,17 @@ export function KbCard({ item, review, showKind }: { item: KbItem; review?: bool
         <div className="row kb-actions">
           {review ? (
             <>
-              <Button variant="ghost" size="sm" onClick={() => setStatus('rejected', 'Rejected')}>Reject</Button>
-              <Button variant="ghost" size="sm" onClick={() => { setEditing(true); setOpen(true); }}>Edit</Button>
+              <Button size="sm" onClick={() => setStatus('rejected', 'Rejected')}>Reject</Button>
+              <Button size="sm" onClick={() => { setEditing(true); setOpen(true); }}>Edit</Button>
               <span className="spacer" />
               <Button size="sm" onClick={() => setStatus('approved', 'Approved. It joins future briefings.')}>Approve</Button>
             </>
           ) : open && (
             <>
-              <Button variant="link" size="sm" onClick={() => setEditing(true)}>Edit</Button>
-              <Button variant="link" size="sm" onClick={() => void attempt(async () => setHistory((await api.knowledgeItem(item.id)).history))}>History</Button>
-              {item.status === 'approved' && <Button variant="link" size="sm" className="is-muted" onClick={() => setStatus('proposed', 'Moved back to review')}>Unapprove</Button>}
-              {(item.status === 'rejected') && <Button variant="link" size="sm" onClick={() => setStatus('proposed', 'Moved back to review')}>Reconsider</Button>}
+              <Button size="sm" onClick={() => setEditing(true)}>Edit</Button>
+              <Button size="sm" onClick={() => void attempt(async () => setHistory((await api.knowledgeItem(item.id)).history))}>History</Button>
+              {item.status === 'approved' && <Button size="sm" onClick={() => setStatus('proposed', 'Moved back to review')}>Unapprove</Button>}
+              {(item.status === 'rejected') && <Button size="sm" onClick={() => setStatus('proposed', 'Moved back to review')}>Reconsider</Button>}
             </>
           )}
         </div>

@@ -16,6 +16,7 @@ import { MergeCardView, MergeFeed, OrchSettingsDialog } from './Merge.tsx';
 import {
   Banner, Button, Checkbox, ClaudeStar, Dialog, EmptyState, IconButton, RadioGroup, Segmented, Select, Stepper, Switch, Tabs, confirmAction, cx,
   type ListOption,
+  SectionHeader,
 } from '../ui/index.ts';
 import { scrollMotion } from '../theme.ts';
 import { is } from '../shortcuts.ts';
@@ -128,7 +129,7 @@ export function WorkView() {
                 {selected
                   ? (selectedNode
                     ? <Transcript key={selectedNode.id} node={selectedNode} nodes={nodes} running={work.agents.running} tickets={work.tickets ?? []} />
-                    : <div className="work-card"><EmptyState icon="search" title="Agent not found"
+                    : <div className="card"><EmptyState icon="search" title="Agent not found"
                         action={<Button onClick={() => selectWorkNode(null)}>Back to the CTO</Button>}>It is not part of this project.</EmptyState></div>)
                   : <CtoPanel cto={work.cto} workMode={workMode} tab={tab} onTab={setTab} />}
               </section>
@@ -185,36 +186,36 @@ function NeedsYou({ nodes, tickets, cto, onQuestions, onTicket, onMerge }: {
   const open = cto.questions.filter(q => q.status === 'open');
   if (open.length) {
     items.push({ key: 'q', tone: 'review', text: <>The CTO asked {open.length === 1 ? 'a question' : `${open.length} questions`}: <span className="needs-quote"><Markdown text={open[0].text} /></span></>,
-      action: <Button size="sm" variant="link" onClick={onQuestions}>Answer</Button> });
+      action: <Button size="sm" onClick={onQuestions}>Answer</Button> });
   }
   for (const n of nodes.filter(x => x.state === 'waiting_input')) {
     items.push({ key: `w-${n.id}`, tone: 'review',
       text: <>{nodeLabel(n)}{ticketTitle(n.ticketId) ? <> on <strong>{ticketTitle(n.ticketId)}</strong></> : ''} is waiting for input{n.waitingFor ? `: ${n.waitingFor}` : ''}</>,
-      action: <Button size="sm" variant="link" onClick={() => selectWorkNode(n.id)}>Open</Button> });
+      action: <Button size="sm" onClick={() => selectWorkNode(n.id)}>Open</Button> });
   }
   for (const t of tickets.filter(x => x.state.phase === 'escalated' || x.state.paused?.reason === 'waiting_for_owner')) {
     items.push({ key: `e-${t.id}`, tone: 'review',
       text: <><strong>{t.title}</strong> {t.state.phase === 'escalated' ? `was escalated to you${t.escalation ? `: ${t.escalation.reason}` : ''}` : 'is waiting for you'}</>,
-      action: <Button size="sm" variant="link" onClick={() => onTicket(t.id)}>Show ticket</Button> });
+      action: <Button size="sm" onClick={() => onTicket(t.id)}>Show ticket</Button> });
   }
   // Approved changes waiting for the owner's merge decision (eligible ones are the CTO's to merge under the policy).
   for (const m of merges.filter(x => x.status === 'awaiting_owner')) {
     items.push({ key: `m-${m.id}`, tone: 'approved',
       text: <><strong>{m.ticketTitle}</strong> was approved by its reviewers and waits for your merge decision{m.reasons.length ? <span className="needs-quote"> — {m.reasons[0]}{m.reasons.length > 1 ? ` (+${m.reasons.length - 1})` : ''}</span> : null}</>,
-      action: <Button size="sm" variant="link" onClick={() => onMerge(m.ticketId)}>Review merge</Button> });
+      action: <Button size="sm" onClick={() => onMerge(m.ticketId)}>Review merge</Button> });
   }
   for (const n of roots.filter(x => x.state === 'failed' && !x.dismissedAt)) {
     items.push({ key: `f-${n.id}`, tone: 'error',
       text: <>{nodeLabel(n)}{ticketTitle(n.ticketId) ? <> on <strong>{ticketTitle(n.ticketId)}</strong></> : ''} failed{n.error ? `: ${n.error}` : ''}</>,
       action: <span className="row needs-actions">
-        <Button size="sm" variant="link" onClick={() => selectWorkNode(n.id)}>Open</Button>
-        <Button size="sm" variant="link" className="is-muted" onClick={() => void attempt(() => api.dismissAgent(n.id))}>Dismiss</Button>
+        <Button size="sm" onClick={() => selectWorkNode(n.id)}>Open</Button>
+        <Button size="sm" onClick={() => void attempt(() => api.dismissAgent(n.id))}>Dismiss</Button>
       </span> });
   }
   if (!items.length) return null;
   return (
     <section className="needs-you" aria-label="Needs you">
-      <h2 className="work-h">Needs you <span className="work-h-note">{items.length}</span></h2>
+      <SectionHeader as="h2" title="Needs you" count={items.length} />
       <ul>
         {items.map(i => (
           <li key={i.key} className={`needs-item tone-${i.tone}`}>
@@ -296,11 +297,8 @@ function OrgChart({ nodes, tickets, cto, workMode, running, selected }: {
   const totalTokens = nodes.reduce((s, n) => s + n.tokens.total, 0);
   const active = nodes.filter(n => !isTerminal(n.state)).length;
   return (
-    <section className="work-card org" aria-label="Org chart">
-      <div className="work-h-row">
-        <h2 className="work-h">Org chart</h2>
-        <span className="hint">{active} active · {nodes.length} agent{nodes.length === 1 ? '' : 's'} · {fmtTokens(totalTokens)} tokens reported</span>
-      </div>
+    <section className="card org" aria-label="Org chart">
+      <SectionHeader as="h2" title="Org chart" meta={`${active} active · ${nodes.length} agent${nodes.length === 1 ? '' : 's'} · ${fmtTokens(totalTokens)} tokens reported`} />
       <div className="org-tree" role="tree" aria-label="Agents" ref={list} onKeyDown={onKey}>
         <button type="button" data-row role="treeitem" className={cx('org-row org-cto', !selected && 'is-selected')} aria-selected={!selected}
           tabIndex={0} onClick={() => selectWorkNode(null)}>
@@ -407,11 +405,8 @@ function TicketList({ tickets, nodes, open, onOpen }: { tickets: Ticket[]; nodes
   const ref = useRef<HTMLElement>(null);
   useEffect(() => { if (open) ref.current?.querySelector(`[data-ticket="${open}"]`)?.scrollIntoView({ block: 'nearest', behavior: scrollMotion() }); }, [open]);
   return (
-    <section className="work-card" aria-label="Tickets" ref={ref}>
-      <div className="work-h-row">
-        <h2 className="work-h">Tickets</h2>
-        <span className="hint">{tickets.filter(t => !['merged', 'cancelled'].includes(t.state.phase)).length} open · {tickets.length} total</span>
-      </div>
+    <section className="card" aria-label="Tickets" ref={ref}>
+      <SectionHeader as="h2" title="Tickets" meta={`${tickets.filter(t => !['merged', 'cancelled'].includes(t.state.phase)).length} open · ${tickets.length} total`} />
       {tickets.length === 0 ? (
         <p className="hint">No tickets yet. The CTO cuts one per <strong>Ready</strong> leaf item on the roadmap.</p>
       ) : (
@@ -558,11 +553,11 @@ function Transcript({ node, nodes, running, tickets }: { node: AgentNode; nodes:
     if (r) toast(r.stopped ? 'Stopped' : 'It was not running', 'info');
   };
   return (
-    <div className="work-card transcript">
+    <div className="card transcript">
       <header className="tr-head">
         <IconButton label="Back to the CTO" icon="arrowLeft" size="sm" onClick={() => selectWorkNode(null)} />
         <span className={cx('org-glyph', node.harness === 'claude_code' && 'is-claude', `st-${node.state}`)} aria-hidden="true" />
-        <h2 className="work-h tr-title">{nodeLabel(node)}{node.taskLabel && node.kind !== 'cto' ? <span className="tr-task"> — {node.taskLabel}</span> : null}</h2>
+        <h2 className="section-h-title tr-title">{nodeLabel(node)}{node.taskLabel && node.kind !== 'cto' ? <span className="tr-task"> — {node.taskLabel}</span> : null}</h2>
         <span className={cx('org-state', `st-${node.state}`)}>{STATE_LABEL[node.state]}</span>
         {canStop && <Button variant="danger" size="sm" onClick={() => void stop()}>Stop</Button>}
       </header>
@@ -724,11 +719,11 @@ function CtoPanel({ cto, workMode, tab, onTab }: { cto: CtoView; workMode: boole
   const open = cto.questions.filter(q => q.status === 'open').length;
   const st = ctoState(cto, workMode);
   return (
-    <div className="work-card cto">
+    <div className="card cto">
       <header className="cto-head">
         <span className="avatar cto-avatar" aria-hidden="true">CTO</span>
         <div className="cto-title">
-          <h2 className="work-h">CTO</h2>
+          <h2 className="section-h-title cto-name">CTO</h2>
           <span className={cx('cto-state', `tone-${st.tone}`)} role="status">
             {st.tone === 'busy' && <ClaudeStar />}{st.tone === 'busy' ? ' ' : ''}{st.label}
             {st.tone === 'blocked' && cto.blocked && <span className="cto-state-detail"> — {cto.blocked.detail}</span>}
@@ -911,8 +906,8 @@ function CtoDecisions({ decisions }: { decisions: CtoDecision[] }) {
       </p>
       {!old && (revising === d.id ? <DecisionForm initial={d} supersedes={d.id} onDone={() => setRevising(null)} /> : (
         <div className="row-actions">
-          <Button variant="link" size="sm" onClick={() => pin(d)}>{d.pinned ? 'Unpin' : 'Pin'}</Button>
-          <Button variant="link" size="sm" onClick={() => setRevising(d.id)}>Revise</Button>
+          <Button size="sm" onClick={() => pin(d)}>{d.pinned ? 'Unpin' : 'Pin'}</Button>
+          <Button size="sm" onClick={() => setRevising(d.id)}>Revise</Button>
         </div>
       ))}
     </article>
@@ -980,12 +975,12 @@ function CtoNotes({ notes }: { notes: CtoNote[] }) {
           {editing === n.key ? <NoteEditor note={n} onDone={() => setEditing(null)} /> : <>
             <div className="cto-note-body"><Markdown text={n.body} /></div>
             <p className="meta-line"><span>Updated by {n.updatedBy === 'owner' ? 'you' : 'the CTO'}</span><span>{timeLabel(n.updatedAt)}</span></p>
-            <div className="row-actions"><Button variant="link" size="sm" onClick={() => setEditing(n.key)}>Edit</Button>
-              <Button variant="link" size="sm" className="is-danger" onClick={() => void remove(n)}>Delete</Button></div>
+            <div className="row-actions"><Button size="sm" onClick={() => setEditing(n.key)}>Edit</Button>
+              <Button variant="danger" size="sm" onClick={() => void remove(n)}>Delete</Button></div>
           </>}
         </article>
       ))}
-      <Button variant="link" size="sm" onClick={() => void showLog()}>{log ? 'Hide history' : 'Show history'}</Button>
+      <Button variant="more" size="sm" aria-expanded={!!log} onClick={() => void showLog()}>{log ? 'Hide history' : 'Show history'}</Button>
       {log && (log.length === 0 ? <p className="hint">No changes yet.</p> : (
         <ol className="rm-history cto-log">
           {[...log].reverse().map(l => (
@@ -1057,7 +1052,7 @@ function CtoSettingsForm({ cto }: { cto: CtoView }) {
         <Select label="CTO repository" value={repoId} onChange={setRepoId}
           options={[{ value: '', label: 'None', secondary: 'an empty folder' }, ...repos.map(r => ({ value: r.id, label: r.name, secondary: r.shortSha ?? r.status }))]} showSecondary />
         <span className="field-hint">Read-only: it can read files and git history, never write.</span></div>
-      <div className="row"><Button variant="link" size="sm" onClick={() => void attempt(async () => setBrief((await api.ctoBrief(pid)).brief))}>View the opening brief</Button>
+      <div className="row"><Button size="sm" onClick={() => void attempt(async () => setBrief((await api.ctoBrief(pid)).brief))}>View the opening brief</Button>
         <span className="spacer" /><Button variant="primary" size="sm" disabled={!dirty} loading={busy} onClick={() => void save()}>Save settings</Button></div>
       <div className="cto-danger">
         <div><span className="subhead">Reset the CTO</span><p className="hint">Starts a fresh session on its next turn. Decisions, notes and questions stay.</p></div>

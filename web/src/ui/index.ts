@@ -2,7 +2,7 @@
 export { Button, IconButton, cx } from './Button.tsx';
 export { Field, Checkbox, Switch, RadioGroup, Stepper, Segmented } from './Field.tsx';
 export { Dialog } from './Dialog.tsx';
-export { Tabs, Status, Avatar, Banner, Toast, EmptyState, ClaudeStar, type StatusKind } from './Display.tsx';
+export { Tabs, Status, Avatar, Banner, Toast, EmptyState, ClaudeStar, SectionHeader, Card, Tag, type StatusKind } from './Display.tsx';
 export { Icon } from './Icon.tsx';
 // Overlays (docs/DESIGN.md → Overlays)
 export { Popover, Menu, MenuItem, MenuItemRadio, MenuItemCheckbox, MenuSeparator, MenuGroup, Submenu, PopoverSection, RowContent, Check,

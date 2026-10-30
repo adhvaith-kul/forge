@@ -81,14 +81,14 @@ Sentence case everywhere: no all-caps labels, no tracked-out eyebrows, no letter
 
 ## Principles
 1. **Structure encodes information.** A frame, glyph, colour or label appears only if it tells you something. Colour in the changes view means added, removed or changed; status colours mean status.
-2. **One accent, one primary action per area.** The primary action is the only reverse-video button in its area; others are `[ bracketed ]`, ghost or links.
+2. **One accent, one primary action per area.** The primary action is the only reverse-video button in its area; other actions are `[ bracketed ]`; links only navigate.
 3. **Status words with glyphs.** "Draft", "Approved", "In review" stay words; the glyph (`● ✓ ◐ ✗`) is decoration in a pseudo-element.
 4. **Glyphs never change semantics.** Every glyph is CSS `content` (or `aria-hidden`); roles, names and keyboard paths are unchanged.
 5. **Plain, active copy.** "Approve version", then the toast "Approved". Errors say what happened and what to do.
 6. **Quality floor:** visible 1px accent focus, WCAG AA for every text role in all six variants, 900px and below works, reduced motion is respected.
 
 ## Component set (`web/src/ui/`)
-Button (primary = reverse video / secondary and danger = `[ bracketed ]` / ghost / link; sm / md) · IconButton · Field
+Button (primary = reverse video / secondary and danger = `[ bracketed ]` / link / more; sm / md) · IconButton · Field
 (label, input, select, textarea, hint, error) · Checkbox (`✓` cell) and Switch (cell track) · Radio · Segmented
 (selected cell in the selection colour) · Stepper · Select / Listbox / Combobox / MultiSelect · Menu and Popover
 (framed, `▸` active row, `✓` checks, dashed separators, `── ` group labels) · Dialog and Sheet (framed window, `■` title
@@ -96,6 +96,48 @@ bar) · Tabs (selected tab in the selection colour, counts in `( )`) · Status (
 Banner (`!` / `✗` / `i`) · Toast (reverse video) · EmptyState · Tooltip (reverse video) · spinner (braille frames).
 
 Every screen uses only these components and tokens.
+
+## Components and roles (consistency pass, 2026-10-30)
+One look per role, everywhere. If a new screen needs something not listed here, add it here first.
+
+**Buttons, by role** (`Button` `variant`):
+| Role | Look | Use for | Examples |
+|---|---|---|---|
+| `primary` | filled, reverse video | the one main action of a view, card or dialog | Approve version · Save settings · Approve merge · Back up now · Answer (question card) |
+| `secondary` (default) | `[ bracketed ]` | every other action, including row actions; `pressed` for toggles | Refresh all · Retry · Undo · Edit · History · Sign out · Replace · Mark all seen · Check again · Dismiss · Open (Needs you) · Cancel |
+| `danger` | `[ bracketed ]` in the danger colour | destroys or reverses something | Remove · Delete · Revert · Reject (proposal) · Remove participant · End without review · Stop |
+| `link` | underlined | navigation to another place only — never an action | Open Work · Show in chat · Message · Worker transcript · All shortcuts · ← Back to document · ← All sources |
+| `more` | `▸ text` / `▾ text` | show or hide more of the same place (`aria-expanded` or `aria-pressed`) | Show changes · Details · Show all 10 · Show ended (2) · Show as table · Show history · Customize |
+| `IconButton` | icon only, tooltip = label | toolbar and card-header icons | Refresh (plan card) · Back · More |
+
+There is no "ghost" variant: a quiet labelled button was either an action (secondary) or a disclosure (more). Dialog
+footers read secondary actions, then the primary action last on the right; a destructive dialog action is `danger`.
+
+**Section headers** (`SectionHeader`): `── Title (count)`, optional muted meta, actions on the right. Every section in
+the panes, Work, Usage, Settings, Finish and dialogs uses it, and so does every card's header. A **sub-heading** inside a
+section is `.subhead`: the same type without the rule. Counts are always `(n)` (tabs, headers).
+
+**Cards** (`Card`, or `.card` + `SectionHeader`): one frame (`--line-strong`, 8px corners, `var(--s-3) 2ch` padding),
+header, body (`var(--s-3)` gaps) and an optional footer pinned to the bottom above a dashed rule. Cards that share a row
+sit in `.card-row` and stretch to the tallest, so they are the same size. Plan cards add one second header line,
+"updated … ago" + refresh, in every card.
+
+**Tags** (`Tag`, and the kind labels `ticket`, `merge`, `decision`, `protected`, transcript labels): a small framed chip.
+Brackets are reserved for actions.
+
+**Status**: `Status` (glyph + word, status colours only). Org-chart and roadmap glyphs keep their own `✓ ? ✗ ◐ ○` set.
+
+**Tables** (`.table`): small text, strong muted header with a solid rule, dashed row rules, tabular numbers, `.num`
+right-aligned. Usage, shortcuts and backups use it; key/value facts use `.kv`/`.ukv`.
+
+**Empty and error states**: an empty area says what goes there and offers the action (`EmptyState`, or the card's empty
+block with one action); an error is a `Banner` above the content or a danger status line with a secondary `[ Retry ]`.
+
+**Names**: the provider is "Claude", "ChatGPT", "OpenRouter" (`providerLabel`). "Claude Code" and "Codex" appear only
+where the program itself is meant (harness, CLI login). Plan names come from `planLabel` (explicit provider fields only).
+
+**Sidebar**: discussions are a tree; the last rows are a quiet `▸ Show ended (n)` toggle and the action row
+`+ New discussion`. Long names end in an ellipsis with the full name as a tooltip.
 
 ## Overlays: menus, popovers, selects, pickers, confirmations, tooltips (review of 2026-10-30)
 

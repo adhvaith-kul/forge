@@ -47,13 +47,13 @@ function HunkBlock({ hunk, onUndo, busy }: { hunk: Hunk; onUndo?: (h: Hunk) => v
       <header className="chg-bar">
         <span className="chg-kind">{KIND_LABEL[hunk.kind]}</span>
         {hunk.kind !== 'added' && (
-          <Button variant="link" size="sm" aria-expanded={open} onClick={() => setOpen(v => !v)}>
+          <Button variant="more" size="sm" aria-expanded={open} onClick={() => setOpen(v => !v)}>
             {hunk.kind === 'removed' ? (open ? 'Hide removed text' : 'Show removed text') : (open ? 'Hide previous' : 'Show previous')}
           </Button>
         )}
         <span className="spacer" />
         {onUndo && (
-          <Button variant="link" size="sm" disabled={busy} onClick={() => onUndo(hunk)}
+          <Button size="sm" disabled={busy} onClick={() => onUndo(hunk)}
             data-tip={hunk.kind === 'added' ? 'Remove this addition' : hunk.kind === 'removed' ? 'Put the removed text back' : 'Restore the approved text'}>
             {busy ? 'Undoing…' : 'Undo this change'}
           </Button>

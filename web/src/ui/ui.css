@@ -22,14 +22,19 @@
 .btn-danger:hover:not(:disabled) { background: var(--danger-tint); }
 .btn-primary { background: var(--accent); color: var(--accent-ink); font-weight: var(--w-strong); }
 .btn-primary:hover:not(:disabled) { background: var(--ink); color: var(--canvas); }
-.btn-ghost { color: var(--ink-2); }
-.btn-ghost:hover:not(:disabled) { background: var(--surface-hover); color: var(--ink); }
-.btn-ghost.is-pressed { background: var(--accent-tint); color: var(--accent); }
+.btn-secondary.is-pressed { background: var(--sel-bg); color: var(--sel-ink); }
+.btn-secondary.is-pressed::before, .btn-secondary.is-pressed::after { color: inherit; }
+/* link: navigation to another place only */
 .btn-link { height: auto; padding: 0; border: 0; color: var(--accent); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
 .btn-link.btn-sm { height: auto; padding: 0; font-size: var(--text-small); }
 .btn-link:hover:not(:disabled) { color: var(--ink); }
 .btn-link.is-muted { color: var(--ink-2); }
-.btn-link.is-danger { color: var(--danger); }
+/* more: show or hide more of the same place (▸ closed, ▾ open) */
+.btn-more { height: auto; padding: 0 2px; gap: 0; color: var(--ink-2); font-size: var(--text-small); line-height: var(--lh-small); }
+.btn-more::before { content: "▸"; color: var(--ink-3); margin-right: 1ch; }
+.btn-more:is([aria-expanded="true"], [aria-pressed="true"])::before { content: "▾"; }
+.btn-more:hover:not(:disabled) { color: var(--ink); }
+.btn-more:hover:not(:disabled)::before { color: var(--ink-2); }
 
 /* ---------- IconButton ---------- */
 .icon-btn {
@@ -275,3 +280,36 @@ select.control, .field select, .kb-form select { padding-right: 3ch; }
 .empty-title { font-size: var(--text-ui); line-height: var(--lh-ui); font-weight: var(--w-strong); color: var(--ink); }
 .empty-text { max-width: 46ch; font-size: var(--text-ui); line-height: var(--lh-ui); }
 .empty-action { margin-top: var(--s-2); }
+
+/* ---------- SectionHeader, Card, Tag (docs/DESIGN.md → Components and roles) ---------- */
+.section-h { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 1ch; min-width: 0; margin: 0; }
+.section-h-title { display: inline-flex; align-items: baseline; gap: 1ch; min-width: 0; margin: 0;
+  font-size: var(--text-ui); line-height: var(--lh-ui); font-weight: var(--w-strong); color: var(--ink); }
+.section-h-title::before { content: "──"; color: var(--ink-3); font-weight: var(--w-regular); }
+.section-h-count { color: var(--ink-2); font-weight: var(--w-regular); font-variant-numeric: tabular-nums; }
+.section-h-meta { min-width: 0; color: var(--ink-2); font-size: var(--text-small); line-height: var(--lh-small); font-variant-numeric: tabular-nums; }
+.section-h-actions { display: inline-flex; align-items: center; gap: 1ch; margin-left: auto; flex: none; }
+/* A sub-heading inside a section or card: the same type as the section title, without the rule. */
+.subhead, .usection-title { margin: 0; font-size: var(--text-ui); line-height: var(--lh-ui); font-weight: var(--w-strong); color: var(--ink); }
+
+.card { display: flex; flex-direction: column; gap: var(--s-3); min-width: 0; padding: var(--s-3) 2ch;
+  border: 1px solid var(--line-strong); border-radius: var(--r-pane); background: var(--canvas); }
+.card-body { flex: 1; display: flex; flex-direction: column; gap: var(--s-3); min-width: 0; }
+.card-foot { margin-top: auto; padding-top: var(--s-2); border-top: 1px dashed var(--line); color: var(--ink-2); font-size: var(--text-small); line-height: var(--lh-small); }
+.card-foot p { margin: 0; }
+.card-foot strong { color: var(--ink); font-weight: var(--w-strong); }
+/* Cards that share a row are the same size. */
+.card-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(30ch, 1fr)); gap: 2ch; align-items: stretch; }
+
+.tag { display: inline-flex; align-items: center; flex: none; height: 18px; padding: 0 .5ch; border: 1px solid var(--line-strong); border-radius: 2px;
+  color: var(--ink-2); font-size: var(--text-micro); line-height: 16px; font-weight: var(--w-regular); white-space: nowrap; }
+.tag-warn { border-color: var(--draft); color: var(--draft); }
+
+/* ---------- Table: one style for every table of figures or key/value rows ---------- */
+.table { width: 100%; border-collapse: collapse; font-size: var(--text-small); line-height: var(--lh-small); font-variant-numeric: tabular-nums; }
+.table th { padding: 2px 1ch 4px; text-align: left; font-weight: var(--w-strong); color: var(--ink-2); border-bottom: 1px solid var(--line-strong); white-space: nowrap; }
+.table td { padding: 4px 1ch; border-bottom: 1px dashed var(--line); vertical-align: baseline; }
+.table :is(th, td):first-child { padding-left: 0; }
+.table :is(th, td):last-child { padding-right: 0; }
+.table .num { text-align: right; }
+.table tr:last-child td { border-bottom: 0; }
