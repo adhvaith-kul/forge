@@ -203,7 +203,7 @@ export class MergeExecutor {
           if (!avail.ok) return { merged, checks: { status: 'failed' as const, results: [{ command: '(sandbox)', exitCode: null, timedOut: false, tail: `Not run: ${avail.reason}` }] } };
           const results: CheckRun[] = [];
           for (const c of settings.checkCommands) {
-            const res = await runSandboxed(c, { worktree: dir, dataDir: this.o.dataDir });
+            const res = await runSandboxed(c, { worktree: dir, dataDir: this.o.dataDir, readable: settings.readablePaths });
             results.push(res);
             if (res.exitCode !== 0) break;
           }

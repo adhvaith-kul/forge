@@ -230,6 +230,7 @@ export function OrchSettingsDialog({ onClose }: { onClose: () => void }) {
   const [globs, setGlobs] = useState('');
   const [checks, setChecks] = useState('');
   const [domains, setDomains] = useState('');
+  const [readable, setReadable] = useState('');
   const [turnsOn, setTurnsOn] = useState(false);
   const [turns, setTurns] = useState(40);
   const fill = (x: OrchSettings) => {
@@ -237,7 +238,7 @@ export function OrchSettingsDialog({ onClose }: { onClose: () => void }) {
     const o = { gpt: false, claude: false, openrouter: false }, m = { gpt: '', claude: '', openrouter: '' }, e = { gpt: '', claude: '', openrouter: '' };
     for (const r of x.reviewers) { o[r.kind] = true; m[r.kind] = r.model; e[r.kind] = r.effort ?? ''; }
     setOn(o); setModel(m); setEffort(e);
-    setPolicy(x.mergePolicy); setGlobs(x.protectedGlobs.join('\n')); setChecks(x.checkCommands.join('\n')); setDomains(x.allowedDomains.join('\n'));
+    setPolicy(x.mergePolicy); setGlobs(x.protectedGlobs.join('\n')); setChecks(x.checkCommands.join('\n')); setDomains(x.allowedDomains.join('\n')); setReadable((x.readablePaths ?? []).join('\n'));
     setTurnsOn(x.workerMaxTurns !== null); setTurns(x.workerMaxTurns ?? 40);
   };
   useEffect(() => {
@@ -250,7 +251,7 @@ export function OrchSettingsDialog({ onClose }: { onClose: () => void }) {
     try {
       const reviewers = KINDS.filter(k => on[k]).map(k => ({ kind: k, model: model[k].trim(), ...(k !== 'openrouter' && effort[k] ? { effort: effort[k] } : {}) }));
       fill(await api.updateOrchSettings(pid, {
-        reviewers, mergePolicy: policy, protectedGlobs: lines(globs), checkCommands: lines(checks), allowedDomains: lines(domains), workerMaxTurns: turnsOn ? turns : null,
+        reviewers, mergePolicy: policy, protectedGlobs: lines(globs), checkCommands: lines(checks), allowedDomains: lines(domains), readablePaths: lines(readable), workerMaxTurns: turnsOn ? turns : null,
       }));
       toast('Settings saved', 'info');
       void refreshTickets().catch(() => {});
@@ -307,6 +308,11 @@ export function OrchSettingsDialog({ onClose }: { onClose: () => void }) {
           <label className="field">
             <span className="field-label">Network for Claude workers · domains, one per line (check commands never get network)</span>
             <textarea className="control mono" rows={2} value={domains} onChange={e => setDomains(e.target.value)} placeholder="registry.npmjs.org" />
+          </label>
+          <label className="field">
+            <span className="field-label">Readable paths in your home folder · one per line; nothing else in home is readable by workers' commands and checks</span>
+            <textarea className="control mono" rows={4} value={readable} onChange={e => setReadable(e.target.value)} placeholder="~/.npm" />
+            <span className="field-hint">For toolchains and caches. Credential folders and Assembly Line's data are never readable.</span>
           </label>
           <div className="field">
             <span className="field-label">Worker turn limit</span>

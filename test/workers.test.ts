@@ -398,6 +398,33 @@ test('check commands run in the OS sandbox: no writes outside the worktree or to
   } finally { server.close(); }
 });
 
+test('sandbox reads: home is unreadable except the owner\'s readable paths; secrets and app data never; settings refuse paths that would expose them', { skip: !sandboxAvailable().ok }, async () => {
+  const wt = tmp('al-sbx-home-');
+  const run = (c: string, readable?: string[]) => runSandboxed(c, { worktree: wt, dataDir, readable });
+  const home = os.homedir();
+  assert.notEqual((await run(`ls "${home}/Library/Preferences"`)).exitCode, 0, 'an arbitrary home directory is unreadable');
+  assert.equal((await run(`ls "${home}/Library/Caches" > /dev/null`)).exitCode, 0, 'a default readable toolchain path');
+  assert.notEqual((await run(`ls "${home}/Library/Caches" > /dev/null`, [])).exitCode, 0, 'not readable once the owner removes it');
+  assert.equal((await run('ls /usr/bin > /dev/null && echo ok > inside.txt')).exitCode, 0, 'system paths and the worktree stay usable');
+  if (fs.existsSync(path.join(home, '.ssh'))) assert.notEqual((await run(`ls "${home}/.ssh"`, ['~/.ssh'])).exitCode, 0, 'a secret stays denied even if listed');
+
+  const pid = app.store.createProject({ name: 'Readable' }).id;
+  const patch = (readablePaths: string[]) => api(`/projects/${pid}/orchestrator/settings`, { method: 'PATCH', body: { readablePaths } });
+  assert.deepEqual((await api(`/projects/${pid}/orchestrator/settings`)).body.readablePaths.slice(0, 2), ['~/.nvm', '~/.npm']);
+  for (const [bad, why] of [['~', /absolute/], ['/', /home directory/], ['~/', /home directory/], ['~/.config', /would expose ~\/.config\/gh/], ['relative/x', /absolute/],
+    ['~/a/../.ssh', /\.\./], [dataDir, /Assembly Line's data/]] as const) {
+    const r = await patch([bad]);
+    assert.equal(r.status, 400, bad); assert.match(r.body.error, why);
+  }
+  assert.equal((await patch(['~/.nvm', '/opt/toolchains'])).status, 200);
+  // A Claude worker's own sandbox gets the same policy: home denied, the worktree and readable paths re-allowed.
+  const { workerReadRules } = await import('../server/orchestrator/sandbox.ts');
+  const r = workerReadRules({ worktree: wt, dataDir, readable: ['~/.nvm', '~/.config'] });
+  assert.equal(r.denyRead[0], home);
+  assert.ok(r.denyRead.includes(dataDir) && r.denyRead.includes(path.join(home, '.ssh')));
+  assert.deepEqual(r.allowRead, [wt, path.join(home, '.nvm')], 'a path that would expose a secret is dropped');
+});
+
 test('verdict contract: strict validation, schema output parsed only as exact JSON', () => {
   assert.deepEqual(validateVerdict(APPROVE), { verdict: 'approve', findings: [], flag_for_owner: false });
   assert.throws(() => validateVerdict({ ...APPROVE, verdict: 'lgtm' }), /verdict must be/);

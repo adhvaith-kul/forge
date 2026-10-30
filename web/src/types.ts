@@ -271,7 +271,7 @@ export type ReviewerKind = 'gpt' | 'claude' | 'openrouter';
 export type MergePolicy = 'owner_approves_all' | 'cto_merges_eligible';
 export interface ReviewerSetting { kind: ReviewerKind; model: string; effort?: string }
 export interface OrchSettings {
-  reviewers: ReviewerSetting[]; mergePolicy: MergePolicy; protectedGlobs: string[]; checkCommands: string[]; workerMaxTurns: number | null; allowedDomains: string[];
+  reviewers: ReviewerSetting[]; mergePolicy: MergePolicy; protectedGlobs: string[]; checkCommands: string[]; workerMaxTurns: number | null; allowedDomains: string[]; readablePaths: string[];
   /** Information only (e.g. a reviewer on a model the workers use); never a refusal. */
   notes?: string[];
 }

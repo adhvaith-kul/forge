@@ -4,6 +4,7 @@
 import { nowIso, json, tx, type Db } from '../db/index.ts';
 import { DEFAULT_PROTECTED_GLOBS, type MergePolicy } from './mergePolicy.ts';
 import { isCreditModel } from '../providers/claude-cli/models.ts';
+import { DEFAULT_READABLE_PATHS, readablePathProblem } from './sandbox.ts';
 
 export type ReviewerKind = 'gpt' | 'claude' | 'openrouter';
 /** One selected reviewer. `gpt` runs on Codex (ChatGPT plan), `claude` on Claude Code, `openrouter` on the owner's OpenRouter key. */
@@ -20,10 +21,16 @@ export interface OrchSettings {
   workerMaxTurns: number | null;
   /** Domains Claude Code workers' sandboxed commands may reach (Claude's sandbox proxy). Check commands never get network. */
   allowedDomains: string[];
+  /**
+   * Paths inside the owner's home that sandboxed commands (check commands, Claude workers' Bash) may read, e.g. a
+   * toolchain's cache. Everything else in home is unreadable; credential stores and the app's data never are.
+   */
+  readablePaths: string[];
 }
 
 export const DEFAULT_SETTINGS: OrchSettings = {
   reviewers: [], mergePolicy: 'owner_approves_all', protectedGlobs: [...DEFAULT_PROTECTED_GLOBS], checkCommands: [], workerMaxTurns: null, allowedDomains: [],
+  readablePaths: [...DEFAULT_READABLE_PATHS],
 };
 
 export interface SettingsLogEntry { seq: number; before: OrchSettings; after: OrchSettings; at: string }
@@ -54,8 +61,8 @@ export class OrchSettingsStore {
   }
 
   /** Validates and applies a partial update. `openrouterReady` says whether the owner's OpenRouter key is set. */
-  update(projectId: string, patch: Record<string, unknown>, ctx: { openrouterReady: boolean }): OrchSettings {
-    const known = ['reviewers', 'mergePolicy', 'protectedGlobs', 'checkCommands', 'workerMaxTurns', 'allowedDomains'];
+  update(projectId: string, patch: Record<string, unknown>, ctx: { openrouterReady: boolean; dataDir?: string }): OrchSettings {
+    const known = ['reviewers', 'mergePolicy', 'protectedGlobs', 'checkCommands', 'workerMaxTurns', 'allowedDomains', 'readablePaths'];
     for (const k of Object.keys(patch)) if (!known.includes(k)) throw new SettingsError(`Unknown setting "${k}".`);
     return tx(this.db, () => {
       const before = this.get(projectId);
@@ -75,6 +82,10 @@ export class OrchSettingsStore {
         after.workerMaxTurns = n as number | null;
       }
       if (patch.allowedDomains !== undefined) after.allowedDomains = stringList(patch.allowedDomains, 'allowedDomains', 50, s => DOMAIN.test(s));
+      if (patch.readablePaths !== undefined) {
+        after.readablePaths = stringList(patch.readablePaths, 'readablePaths', 50, s => s.length <= 300 && !s.includes('\n'));
+        for (const p of after.readablePaths) { const why = readablePathProblem(p, ctx.dataDir); if (why) throw new SettingsError(`Readable path "${p}" ${why}.`); }
+      }
       const now = nowIso();
       this.db.prepare('INSERT INTO orch_settings (project_id, settings, updated_at) VALUES (?,?,?) ON CONFLICT(project_id) DO UPDATE SET settings=excluded.settings, updated_at=excluded.updated_at')
         .run(projectId, JSON.stringify(after), now);
