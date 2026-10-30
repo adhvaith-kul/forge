@@ -85,13 +85,13 @@ export const MessageItem = memo(function MessageItem({ m, people, byId, onReply,
           {m.kind === 'synthesis' && <div className="synthesis-label">Wrap-up</div>}
           {m.meta.command
             ? <span className="command-text">{m.text}</span>
-            : m.text ? <Markdown text={m.text} /> : <span className="muted">(no text)</span>}
+            : m.text ? <Markdown text={m.text} /> : m.status === 'complete' && <span className="muted">(no text)</span>}
           {m.status !== 'complete' && (
             <div className={`status-line ${m.status}`}>
               {m.status === 'stopped' && 'Stopped before finishing.'}
-              {m.status === 'failed' && <>Failed{m.meta.error ? `: ${m.meta.error.message}` : '.'}</>}
+              {m.status === 'failed' && <span>Failed{m.meta.error ? `: ${m.meta.error.message}` : '.'}</span>}
               {m.status === 'unknown' && (m.meta.error?.message ?? 'Outcome unknown (interrupted).')}
-              {canRetry && <Button variant="link" onClick={() => void attempt(() => api.retry(m.id))}>Retry</Button>}
+              {canRetry && <Button size="sm" onClick={() => void attempt(() => api.retry(m.id))}>Retry</Button>}
             </div>
           )}
         </div>
@@ -173,7 +173,7 @@ export function LiveRun({ run, text, p }: { run: Run; text: string | undefined; 
       <div className="queued-row">
         <span className="typing" aria-hidden="true"><i /><i /><i /></span>
         <span>{name} is {run.kind === 'synthesis' ? 'preparing the synthesis' : 'up next'}{run.automatic ? ' (auto)' : ''}</span>
-        <Button variant="link" size="sm" onClick={() => void attempt(() => api.stopRun(run.id))}>Cancel</Button>
+        <Button size="sm" onClick={() => void attempt(() => api.stopRun(run.id))}>Cancel</Button>
       </div>
     );
   }

@@ -2,8 +2,8 @@ import { useEffect, useState } from 'react';
 import { ApiError, api, type NewParticipant } from '../api.ts';
 import { attempt, loadUsage, createProject, getState, lastModelFor, loadGroups, newDiscussion, refreshGroup, refreshProviders, rememberModel, selectGroup, setState, toast, useStore } from '../store.ts';
 import type { DefaultsProvider, Effort, Mode, ModelCatalog, OpenRouterAccountView, Participant } from '../types.ts';
-import { EFFORT_LABEL, LIMIT_RESET_LABEL, MODE_DESC, MODE_LABEL, PALETTE, ROLE_PRESETS, defaultDiscussionName, participantFill, providerLabel, usd } from '../lib.ts';
-import { Avatar, Button, Checkbox, Dialog, Field, Select, Status, Stepper, Tabs, confirmAction, type ListOption } from '../ui/index.ts';
+import { EFFORT_LABEL, LIMIT_RESET_LABEL, MODE_DESC, MODE_LABEL, PALETTE, ROLE_PRESETS, defaultDiscussionName, participantFill, planLabel, providerLabel, usd } from '../lib.ts';
+import { Avatar, Button, Checkbox, Dialog, Field, Select, Status, Stepper, Tabs, confirmAction, type ListOption, SectionHeader } from '../ui/index.ts';
 
 // ------------------------------------------------------------------ catalogs
 
@@ -59,7 +59,7 @@ export function ModelPicker({ provider, model, effort, onChange, compact, layout
   const modelHint = err ? <span className="error-text">Couldn't load models: {err}</span>
     : mode !== 'full' ? undefined
       : cat ? <>{cat.source === 'static-fallback' ? 'From a built-in list (the provider did not report its models). ' : `Fetched from the provider ${new Date(cat.fetchedAt).toLocaleString()}. `}
-        <Button variant="link" size="sm" onClick={() => setRefresh(r => r + 1)}>Refresh</Button></> : 'Loading models…';
+        <Button size="sm" onClick={() => setRefresh(r => r + 1)}>Refresh</Button></> : 'Loading models…';
   return (
     <div className={`model-picker is-${mode}`}>
       <Field label="Model" hint={modelHint}>
@@ -96,7 +96,7 @@ export function CreateProjectDialog({ onClose, onCreated }: { onClose: () => voi
   };
   return (
     <Dialog title="New project" onClose={onClose} footer={<>
-      <Button variant="ghost" onClick={onClose}>Cancel</Button>
+      <Button onClick={onClose}>Cancel</Button>
       <Button variant="primary" disabled={!name.trim() || busy} onClick={() => void submit()}>Create project</Button>
     </>}>
       <form onSubmit={e => { e.preventDefault(); void submit(); }}>
@@ -182,7 +182,7 @@ export function CreateGroupDialog({ projectId, onClose }: { projectId: string; o
       {dupHandle ? <span className="error-text">Each participant needs a unique name.</span>
         : missingProvider ? <span className="error-text">A participant uses a provider that isn't available. Change it under Customize.</span>
           : needsModel ? <span className="hint">Choose a model for each participant.</span> : null}
-      <Button variant="ghost" onClick={onClose}>Cancel</Button>
+      <Button onClick={onClose}>Cancel</Button>
       <Button variant="primary" disabled={!valid || busy} onClick={() => void submit()}>Create group</Button>
     </>}>
       <div className="template-cards" role="radiogroup" aria-label="Template">
@@ -199,7 +199,7 @@ export function CreateGroupDialog({ projectId, onClose }: { projectId: string; o
         <input value={topic} onChange={e => setTopic(e.target.value)} placeholder={defaultDiscussionName()} />
       </Field>
 
-      <h3 className="section-title">Participants</h3>
+      <SectionHeader title="Participants" />
       {providers.length === 0 && <p className="hint">No providers available. Check them in Settings → Accounts.</p>}
       {drafts.map(d => (
         <div key={d.key} className="participant-row">
@@ -209,7 +209,7 @@ export function CreateGroupDialog({ projectId, onClose }: { projectId: string; o
               <strong>{d.name || 'Participant'}</strong>
               <span className="meta-line"><span>{d.roleTitle || 'No role'}</span><span>{providerLabel(d.provider)}{configured.has(d.provider as never) ? '' : ' (not available)'}</span></span>
             </div>
-            <Button variant="link" size="sm" aria-expanded={d.customize} onClick={() => patch(d.key, { customize: !d.customize })}>
+            <Button variant="more" size="sm" aria-expanded={d.customize} onClick={() => patch(d.key, { customize: !d.customize })}>
               {d.customize ? 'Hide details' : 'Customize'}
             </Button>
           </div>
@@ -251,7 +251,7 @@ export function CreateGroupDialog({ projectId, onClose }: { projectId: string; o
                 <Field label="Role title"><input value={d.roleTitle} onChange={e => patch(d.key, { roleTitle: e.target.value, preset: 'custom' })} maxLength={100} /></Field>
               </div>
               <Field label="Role instructions"><textarea rows={5} value={d.rolePrompt} onChange={e => patch(d.key, { rolePrompt: e.target.value, preset: 'custom' })} /></Field>
-              {drafts.length > 1 && <Button variant="link" size="sm" className="is-danger" onClick={() => setDrafts(ds => ds.filter(x => x.key !== d.key))}>Remove participant</Button>}
+              {drafts.length > 1 && <Button variant="danger" size="sm" onClick={() => setDrafts(ds => ds.filter(x => x.key !== d.key))}>Remove participant</Button>}
             </div>
           )}
         </div>
@@ -263,7 +263,7 @@ export function CreateGroupDialog({ projectId, onClose }: { projectId: string; o
       )}
 
       <div className="group-custom">
-        <Button variant="link" size="sm" aria-expanded={groupCustom} onClick={() => setGroupCustom(v => !v)}>
+        <Button variant="more" size="sm" aria-expanded={groupCustom} onClick={() => setGroupCustom(v => !v)}>
           {groupCustom ? 'Hide discussion defaults' : `Customize discussion defaults (${MODE_LABEL[mode]}${mode === 'auto' ? `, ${autoLimit} turns` : ''})`}
         </Button>
         {groupCustom && (
@@ -359,7 +359,7 @@ function AddParticipant({ groupId }: { groupId: string }) {
       <Field label="Role title"><input value={d.roleTitle} onChange={e => setD({ ...d, roleTitle: e.target.value })} /></Field>
       <Field label="Role instructions"><textarea rows={4} value={d.rolePrompt} onChange={e => setD({ ...d, rolePrompt: e.target.value })} /></Field>
       <div className="row">
-        <Button variant="ghost" size="sm" onClick={() => setOpen(false)}>Cancel</Button>
+        <Button size="sm" onClick={() => setOpen(false)}>Cancel</Button>
         <span className="spacer" />
         <Button variant="primary" size="sm" disabled={!d.name.trim() || !d.model} onClick={async () => {
           const { key: _k, preset: _p, customize: _c, ...body } = d;
@@ -443,6 +443,11 @@ function GroupDefaults() {
  */
 export function AccountsPanel() {
   const providers = useStore(s => s.providers);
+  // Plan names come from the usage snapshot (explicit provider fields; never guessed).
+  const limits = useStore(s => s.usage?.limits);
+  useEffect(() => { if (!getState().usage) void loadUsage(); }, []);
+  const planOf = (provider: string) => provider === 'claude-cli' ? planLabel('claude', limits?.claude?.plan)
+    : provider === 'chatgpt' ? planLabel('chatgpt', limits?.chatgpt?.plan) : null;
   const [polling, setPolling] = useState(false);
   useEffect(() => { void refreshProviders(); }, []);
   useEffect(() => {
@@ -463,12 +468,13 @@ export function AccountsPanel() {
           <li key={p.provider} className={`provider-row${p.provider === 'openrouter' ? ' has-settings' : ''}`}>
             <div className="provider-info">
               <span className="provider-name"><strong>{providerLabel(p.provider)}</strong>
+                {planOf(p.provider) && <span className="provider-plan">{planOf(p.provider)} plan</span>}
                 {p.ready ? <Status kind="approved" dot>Ready</Status> : <Status kind="review" dot>Not ready</Status>}</span>
               <span className="meta-line">{p.ready ? <>{p.account && <span>{p.account}</span>}{p.detail && <span>{p.detail}</span>}</> : <span>{p.detail ?? 'Not ready'}</span>}</span>
               {p.provider === 'claude-cli' && <span className="field-hint">Your Claude Code login. Every run checks that it bills your Claude plan, never an API key.</span>}
             </div>
             {p.provider === 'chatgpt' && (p.ready
-              ? <Button variant="ghost" size="sm" onClick={() => void attempt(async () => { await api.signOut('chatgpt'); await refreshProviders(); })}>Sign out</Button>
+              ? <Button size="sm" onClick={() => void attempt(async () => { await api.signOut('chatgpt'); await refreshProviders(); })}>Sign out</Button>
               : <Button variant="primary" size="sm" onClick={() => void attempt(async () => {
                 const { authorizeUrl } = await api.signIn('chatgpt');
                 window.open(authorizeUrl, '_blank', 'noopener,noreferrer');
@@ -479,7 +485,7 @@ export function AccountsPanel() {
         ))}
         {providers.length === 0 && <li className="hint">No providers are configured on the server.</li>}
       </ul>
-      <Button variant="link" size="sm" onClick={() => void refreshProviders()}>Check again</Button>
+      <Button size="sm" onClick={() => void refreshProviders()}>Check again</Button>
     </div>
   );
 }
@@ -543,8 +549,8 @@ function KeyForm({ label, placeholder, has, error, summary, onSave, onRemove, hi
             <span className="meta-line">{error ? <span>{error}</span> : summary}</span>
           </div>
           <span className="key-actions">
-            <Button variant="ghost" size="sm" onClick={() => setEditing(true)} disabled={busy}>Replace</Button>
-            <Button variant="ghost" size="sm" onClick={() => void remove()} disabled={busy}>Remove</Button>
+            <Button size="sm" onClick={() => setEditing(true)} disabled={busy}>Replace</Button>
+            <Button variant="danger" size="sm" onClick={() => void remove()} disabled={busy}>Remove</Button>
           </span>
         </div>
       ) : (
@@ -553,7 +559,7 @@ function KeyForm({ label, placeholder, has, error, summary, onSave, onRemove, hi
             <input type="password" value={value} onChange={e => setValue(e.target.value)} placeholder={placeholder} autoComplete="off" spellCheck={false} />
           </Field>
           <span className="key-actions">
-            {has && <Button variant="ghost" size="sm" onClick={() => { setEditing(false); setValue(''); setSaveError(null); }}>Cancel</Button>}
+            {has && <Button size="sm" onClick={() => { setEditing(false); setValue(''); setSaveError(null); }}>Cancel</Button>}
             <Button size="sm" type="submit" loading={busy} disabled={!value.trim()}>{has ? 'Save new key' : 'Save key'}</Button>
           </span>
         </form>
@@ -577,7 +583,7 @@ export function NewDiscussionDialog({ onClose }: { onClose: () => void }) {
   };
   return (
     <Dialog title="New discussion" onClose={onClose} footer={<>
-      <Button variant="ghost" onClick={onClose}>Cancel</Button>
+      <Button onClick={onClose}>Cancel</Button>
       <Button variant="primary" disabled={busy} onClick={() => void submit()}>Start discussion</Button>
     </>}>
       <form onSubmit={e => { e.preventDefault(); void submit(); }}>

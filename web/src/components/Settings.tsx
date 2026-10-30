@@ -13,7 +13,7 @@ import { IS_MAC, SHORTCUTS, is, keysOf, type Shortcut, type ShortcutGroup } from
 import { MODE_DESC, MODE_LABEL, providerLabel } from '../lib.ts';
 import { AccountsPanel, ModelPicker } from './Dialogs.tsx';
 import { OrchSettingsFields, fromOrchForm, toOrchForm, type OrchForm } from './Merge.tsx';
-import { Banner, Button, Checkbox, ClaudeStar, IconButton, RadioGroup, Segmented, Stepper, Tabs, confirmAction } from '../ui/index.ts';
+import { Banner, Button, Checkbox, ClaudeStar, IconButton, RadioGroup, Segmented, Stepper, Tabs, confirmAction, SectionHeader } from '../ui/index.ts';
 import { hasOpenLayer } from '../ui/overlay/layers.ts';
 
 const TABS: { id: SettingsTab; label: string }[] = [
@@ -49,7 +49,7 @@ export function SettingsView() {
       <div className="work-scroll">
         <div className="settings-inner">
           {tab === 'appearance' && <AppearanceTab />}
-          {tab === 'accounts' && <section className="settings-card"><h2 className="work-h">Accounts</h2><AccountsPanel /></section>}
+          {tab === 'accounts' && <section className="card"><SectionHeader as="h2" title="Accounts" /><AccountsPanel /></section>}
           {tab === 'defaults' && <DefaultsTab />}
           {tab === 'shortcuts' && <><ShortcutsSection /><DataSection /></>}
         </div>
@@ -69,8 +69,8 @@ function AppearanceTab() {
   return (
     <div className="appearance">
       <div className="appearance-controls">
-        <section className="settings-card">
-          <h2 className="work-h">Colours</h2>
+        <section className="card">
+          <SectionHeader as="h2" title="Colours" />
           <div className="palette-cards" role="radiogroup" aria-label="Colour scheme">
             {PALETTES.map(p => (
               <button key={p.id} type="button" role="radio" aria-checked={a.palette === p.id} className={`palette-card${a.palette === p.id ? ' on' : ''}`}
@@ -86,14 +86,14 @@ function AppearanceTab() {
           </div>
         </section>
 
-        <section className="settings-card">
-          <h2 className="work-h">Fonts</h2>
+        <section className="card">
+          <SectionHeader as="h2" title="Fonts" />
           <FontPicker kind="ui" title="Interface, chat and code" hint="Monospace fonts keep the terminal grid." />
           <FontPicker kind="doc" title="Documents" hint="Serif fonts for the living documents." />
         </section>
 
-        <section className="settings-card">
-          <h2 className="work-h">Text and spacing</h2>
+        <section className="card">
+          <SectionHeader as="h2" title="Text and spacing" />
           <div className="settings-row">
             <span className="field-label">Text size</span>
             <Segmented label="Text size" value={String(a.textSize)} onChange={v => setAppearance({ textSize: Number(v) as Appearance['textSize'] })}
@@ -116,7 +116,7 @@ function AppearanceTab() {
           </div>
           <p className="field-hint">“Follow the system” uses macOS → Accessibility → Display → Reduce motion. Reduced motion stills the spinners and Claude's star and stops smooth scrolling.</p>
         </section>
-        <div className="settings-actions"><Button variant="ghost" size="sm" onClick={() => void reset()}>Reset appearance to defaults</Button></div>
+        <div className="settings-actions"><Button size="sm" onClick={() => void reset()}>Reset appearance to defaults</Button></div>
       </div>
       <Preview />
     </div>
@@ -179,8 +179,8 @@ function FontPicker({ kind, title, hint }: { kind: 'ui' | 'doc'; title: string; 
 /** What the current appearance looks like, in the app's own components and tokens. */
 function Preview() {
   return (
-    <aside className="settings-card preview" aria-label="Preview">
-      <h2 className="work-h">Preview</h2>
+    <aside className="card preview" aria-label="Preview">
+      <SectionHeader as="h2" title="Preview" />
       <div className="preview-chat">
         <p className="preview-line"><span className="preview-prompt">❯</span> @Claude can the scoring job re-run safely?</p>
         <div className="preview-msg">
@@ -250,8 +250,8 @@ function DiscussionDefaultsCard({ value }: { value: DiscussionDefaults }) {
   };
   const available = PROVIDERS.filter(p => providers.some(x => x.provider === p));
   return (
-    <section className="settings-card">
-      <h2 className="work-h">New group chats</h2>
+    <section className="card">
+      <SectionHeader as="h2" title="New group chats" />
       {error && <Banner tone="danger">{error}</Banner>}
       <RadioGroup label="Participants" value={d.template} onChange={template => setD({ ...d, template })} options={TEMPLATES} />
       <RadioGroup label="Discussion mode" value={d.mode} onChange={mode => setD({ ...d, mode: mode as Mode })}
@@ -279,7 +279,7 @@ function DiscussionDefaultsCard({ value }: { value: DiscussionDefaults }) {
         })}
       </fieldset>
       <div className="settings-actions">
-        <Button variant="ghost" size="sm" disabled={!dirty || busy} onClick={() => setD(value)}>Discard changes</Button>
+        <Button size="sm" disabled={!dirty || busy} onClick={() => setD(value)}>Discard changes</Button>
         <Button variant="primary" size="sm" loading={busy} disabled={!dirty || Object.values(d.models).some(m => m && !m.model)} onClick={() => void save()}>
           Save group defaults</Button>
       </div>
@@ -302,8 +302,8 @@ function WorkDefaultsCard({ value }: { value: WorkDefaults }) {
     finally { setBusy(false); }
   };
   return (
-    <section className="settings-card">
-      <h2 className="work-h">New projects · Work</h2>
+    <section className="card">
+      <SectionHeader as="h2" title="New projects · Work" />
       {error && <Banner tone="danger">{error}</Banner>}
       <div className="field">
         <span className="field-label">CTO model and effort</span>
@@ -313,7 +313,7 @@ function WorkDefaultsCard({ value }: { value: WorkDefaults }) {
       </div>
       <OrchSettingsFields form={form} onChange={setForm} />
       <div className="settings-actions">
-        <Button variant="ghost" size="sm" disabled={!dirty || busy} onClick={() => { setForm(toOrchForm(value)); setCto({ model: value.ctoModel, effort: value.ctoEffort }); }}>Discard changes</Button>
+        <Button size="sm" disabled={!dirty || busy} onClick={() => { setForm(toOrchForm(value)); setCto({ model: value.ctoModel, effort: value.ctoEffort }); }}>Discard changes</Button>
         <Button variant="primary" size="sm" loading={busy} disabled={!dirty} onClick={() => void save()}>Save project defaults</Button>
       </div>
     </section>
@@ -331,13 +331,18 @@ export function ShortcutRow({ k }: { k: Shortcut }) {
 
 function ShortcutsSection() {
   return (
-    <section className="settings-card">
-      <h2 className="work-h">Keyboard shortcuts</h2>
+    <section className="card">
+      <SectionHeader as="h2" title="Keyboard shortcuts" />
       <p className="hint">Every shortcut the app handles. This list is generated from the same registry the key handlers use.</p>
       {GROUPS.map(g => (
         <div key={g} className="shortcut-group">
-          <h3 className="field-label">{g}</h3>
-          <dl className="shortcuts">{SHORTCUTS.filter(k => k.group === g).map(k => <ShortcutRow key={k.id} k={k} />)}</dl>
+          <h3 className="subhead">{g}</h3>
+          <table className="table shortcut-table">
+            <thead className="sr-only"><tr><th scope="col">Keys</th><th scope="col">Action</th></tr></thead>
+            <tbody>{SHORTCUTS.filter(k => k.group === g).map(k => (
+              <tr key={k.id}><td><kbd>{k.keys(IS_MAC)}</kbd></td><td>{k.label}</td></tr>
+            ))}</tbody>
+          </table>
         </div>
       ))}
     </section>
@@ -362,8 +367,8 @@ function DataSection() {
   const mb = (n: number) => `${(n / 1024 / 1024).toFixed(n < 10 * 1024 * 1024 ? 1 : 0)} MB`;
   return (
     <>
-      <section className="settings-card">
-        <h2 className="work-h">Data</h2>
+      <section className="card">
+        <SectionHeader as="h2" title="Data" />
         <dl className="kv">
           <dt>Data folder</dt><dd><code className="selectable">{sys?.dataDir ?? '…'}</code></dd>
           <dt>Database</dt><dd><code className="selectable">{sys?.dbFile ?? '…'}</code></dd>
@@ -373,21 +378,24 @@ function DataSection() {
         </div>
         <p className="field-hint">Everything stays on this Mac: discussions, documents, knowledge, settings and agent transcripts. Sign-in tokens and keys are in the macOS Keychain, not in this folder.</p>
       </section>
-      <section className="settings-card">
-        <h2 className="work-h">Backups</h2>
+      <section className="card">
+        <SectionHeader as="h2" title="Backups" />
         <p className="hint">A backup is a complete copy of the database, written by SQLite while the app keeps running.</p>
         <div className="settings-actions start">
           <Button variant="primary" size="sm" loading={busy} onClick={() => void backup()}>Back up now</Button>
           <Button size="sm" disabled={!sys || sys.platform !== 'darwin'} onClick={() => void attempt(() => api.reveal('backups'))}>Show backups in Finder</Button>
         </div>
         {backups && (backups.length
-          ? <ul className="backup-list">{backups.map(b => (
-            <li key={b.file}><code>{b.file}</code><span className="hint num">{mb(b.bytes)}</span><span className="hint">{new Date(b.createdAt).toLocaleString()}</span></li>
-          ))}</ul>
+          ? <table className="table backup-table">
+            <thead><tr><th scope="col">File</th><th scope="col" className="num">Size</th><th scope="col">Created</th></tr></thead>
+            <tbody>{backups.map(b => (
+              <tr key={b.file}><td><code className="selectable">{b.file}</code></td><td className="num">{mb(b.bytes)}</td><td>{new Date(b.createdAt).toLocaleString()}</td></tr>
+            ))}</tbody>
+          </table>
           : <p className="hint">No backups yet.</p>)}
       </section>
-      <section className="settings-card">
-        <h2 className="work-h">About</h2>
+      <section className="card">
+        <SectionHeader as="h2" title="About" />
         <dl className="kv">
           <dt>Assembly Line</dt><dd className="num">{sys?.version ?? '…'}</dd>
           <dt>Node.js</dt><dd className="num">{sys?.node ?? '…'}</dd>

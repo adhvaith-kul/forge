@@ -12,7 +12,7 @@ import {
   ROADMAP_STATUSES, type RoadmapEvent, type RoadmapItem, type RoadmapLevel, type RoadmapLink, type RoadmapNode, type RoadmapStatus,
 } from '../types.ts';
 import { participantInk, timeLabel } from '../lib.ts';
-import { Button, EmptyState, IconButton, Select, confirmAction, cx } from '../ui/index.ts';
+import { Button, EmptyState, IconButton, Select, confirmAction, cx, SectionHeader } from '../ui/index.ts';
 import { scrollMotion } from '../theme.ts';
 import { is } from '../shortcuts.ts';
 
@@ -269,16 +269,16 @@ function RoadmapBody({ full }: { full: boolean }) {
           <span>Highlighting {focus.count} change{focus.count === 1 ? '' : 's'} from one reply</span>
           {events && !focusEvents.length && <span className="hint">(no longer in the recent history)</span>}
           <span className="spacer" />
-          <Button variant="link" size="sm" onClick={clearRoadmapFocus}>Clear</Button>
+          <Button size="sm" onClick={clearRoadmapFocus}>Clear</Button>
         </div>
       )}
       {focus && focusEvents.length > 0 && (
         <EventList title="Changes from that reply" events={focusEvents} people={people} titleOf={titleOf} index={index} onReveal={reveal} />
       )}
       {data.unseen.length > 0 && (
-        <EventList title={`Changes since you last looked (${data.unseen.length})`} events={data.unseen} people={people} titleOf={titleOf}
+        <EventList title="Changes since you last looked" count={data.unseen.length} events={data.unseen} people={people} titleOf={titleOf}
           index={index} onReveal={reveal} limit={full ? 8 : 4}
-          action={<Button variant="ghost" size="sm" onClick={() => void attempt(markRoadmapSeen)}>Mark all seen</Button>} />
+          action={<Button size="sm" onClick={() => void attempt(markRoadmapSeen)}>Mark all seen</Button>} />
       )}
       {empty && !addingPhase ? (
         <EmptyState icon="branch" action={<Button variant="primary" size="sm" onClick={() => setAddingPhase(true)}>+ Add phase</Button>}>
@@ -291,7 +291,7 @@ function RoadmapBody({ full }: { full: boolean }) {
               const item = await attempt(() => api.addRoadmapItem(pid, { level: 'phase', title }));
               if (item) { await loadRoadmap(); setAddingPhase(false); reveal(item.id, false); }
             }} />
-        : !empty && <div className="rm-add-row"><Button variant="ghost" size="sm" onClick={() => setAddingPhase(true)}>+ Add phase</Button></div>)}
+        : !empty && <div className="rm-add-row"><Button size="sm" onClick={() => setAddingPhase(true)}>Add phase</Button></div>)}
       {!empty && <Legend />}
     </>
   );
@@ -372,8 +372,8 @@ function Legend() {
 
 // ------------------------------------------------------------------ change lists
 
-function EventList({ title, events, people, titleOf, index, onReveal, limit, action }: {
-  title: string; events: RoadmapEvent[]; people: Record<string, { name: string; color: string }>;
+function EventList({ title, count, events, people, titleOf, index, onReveal, limit, action }: {
+  title: string; count?: number; events: RoadmapEvent[]; people: Record<string, { name: string; color: string }>;
   titleOf: (id: string | null | undefined) => string | undefined; index: Map<string, Place>; onReveal: (id: string) => void;
   limit?: number; action?: React.ReactNode;
 }) {
@@ -382,16 +382,12 @@ function EventList({ title, events, people, titleOf, index, onReveal, limit, act
   const shown = limit && !all ? newest.slice(0, limit) : newest;
   return (
     <section className="rm-changes" aria-label={title}>
-      <div className="rm-changes-head">
-        <h3>{title}</h3>
-        <span className="spacer" />
-        {action}
-      </div>
+      <SectionHeader title={title} count={count} actions={action} />
       <ul>
         {shown.map(e => <EventRow key={e.id} e={e} people={people} titleOf={titleOf} exists={index.has(e.itemId)} onReveal={onReveal} />)}
       </ul>
       {limit && newest.length > limit && (
-        <Button variant="link" size="sm" className="is-muted" onClick={() => setAll(v => !v)}>
+        <Button variant="more" size="sm" aria-expanded={all} onClick={() => setAll(v => !v)}>
           {all ? 'Show fewer' : `Show all ${newest.length}`}</Button>
       )}
     </section>
@@ -427,7 +423,7 @@ function EventRow({ e, people, titleOf, exists, onReveal }: {
       </span>
       <span className="rm-event-side">
         <span className="rm-time" data-tip={new Date(e.at).toLocaleString()}>{timeLabel(e.at)}</span>
-        {undoable && <Button variant="link" size="sm" disabled={busy} onClick={() => void undo()}>Undo</Button>}
+        {undoable && <Button size="sm" disabled={busy} onClick={() => void undo()}>Undo</Button>}
       </span>
     </li>
   );
@@ -469,7 +465,7 @@ function ItemDetail({ place, index, events, onReveal, onClose }: {
       <header className="rm-detail-head">
         <span className="rm-level">{LEVEL_LABEL[n.level]}</span>
         <span className="spacer" />
-        {!editing && <Button variant="ghost" size="sm" onClick={() => setEditing(true)}>Edit</Button>}
+        {!editing && <Button size="sm" onClick={() => setEditing(true)}>Edit</Button>}
         {onClose && <IconButton label="Close details" icon="close" size="sm" onClick={onClose} />}
       </header>
 
@@ -620,7 +616,7 @@ function EditForm({ item, onDone }: { item: RoadmapItem; onDone: () => void }) {
         <textarea className="control" rows={4} value={acceptance} onChange={e => setAcceptance(e.target.value)} /></label>
       <div className="row">
         <span className="spacer" />
-        <Button variant="ghost" size="sm" onClick={onDone}>Cancel</Button>
+        <Button size="sm" onClick={onDone}>Cancel</Button>
         <Button variant="primary" size="sm" type="submit" loading={busy} disabled={!title.trim()}>Save</Button>
       </div>
     </form>
@@ -638,7 +634,7 @@ function AddForm({ label, placeholder, onAdd, onCancel }: { label: string; place
       try { await onAdd(title.trim()); setTitle(''); } finally { setBusy(false); }
     }} onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); onCancel(); } }}>
       <input className="control" autoFocus value={title} onChange={e => setTitle(e.target.value)} placeholder={placeholder} aria-label={label} maxLength={200} />
-      <Button variant="ghost" size="sm" onClick={onCancel}>Cancel</Button>
+      <Button size="sm" onClick={onCancel}>Cancel</Button>
       <Button variant="primary" size="sm" type="submit" loading={busy} disabled={!title.trim()}>Add</Button>
     </form>
   );

@@ -4,10 +4,17 @@ import { Icon } from './Icon.tsx';
 
 export const cx = (...parts: (string | false | null | undefined)[]) => parts.filter(Boolean).join(' ');
 
-type Variant = 'primary' | 'secondary' | 'ghost' | 'danger' | 'link';
+/**
+ * Roles (docs/DESIGN.md → Components and roles):
+ *  - primary: the one main action of a view, card or dialog (filled, reverse video)
+ *  - secondary: every other action ([ bracketed ]); `pressed` for toggles
+ *  - danger: a destructive action ([ bracketed ] in the danger colour)
+ *  - link: navigation to another place only (underlined), never an action
+ *  - more: shows or hides more of the same place (▸/▾, needs aria-expanded or aria-pressed)
+ */
+type Variant = 'primary' | 'secondary' | 'danger' | 'link' | 'more';
 
 export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
-  /** primary: the one main action of an area · secondary: default · ghost: quiet · danger: destructive · link: inline text action */
   variant?: Variant;
   size?: 'sm' | 'md';
   loading?: boolean;

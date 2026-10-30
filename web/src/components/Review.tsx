@@ -10,7 +10,7 @@ import { Markdown } from './Markdown.tsx';
 import { KbCard } from './Knowledge.tsx';
 import { QuestionCard } from './Work.tsx';
 import { MergeCardView } from './Merge.tsx';
-import { Button, EmptyState, Icon, confirmAction } from '../ui/index.ts';
+import { Button, EmptyState, Icon, confirmAction, SectionHeader } from '../ui/index.ts';
 
 interface Group { key: string; discussionId: string | null; label: string; documents: ReviewDocument[]; knowledge: KbItem[] }
 
@@ -40,23 +40,15 @@ export function ReviewTab() {
       </p>
       {(review.questions ?? []).length > 0 && (
         <section className="review-group">
-          <header className="review-group-head">
-            <span className="kb-group-name">Questions from the CTO</span>
-            <span className="spacer" />
-            <Button variant="link" size="sm" onClick={() => openWork()}>Open Work</Button>
-            <span className="hint num">{review.questions!.length}</span>
-          </header>
+          <SectionHeader title="Questions from the CTO" count={review.questions!.length}
+            actions={<Button variant="link" size="sm" onClick={() => openWork()}>Open Work</Button>} />
           {review.questions!.map(q => <QuestionCard key={q.id} q={q} tickets={tickets} />)}
         </section>
       )}
       {(review.merges ?? []).length > 0 && (
         <section className="review-group">
-          <header className="review-group-head">
-            <span className="kb-group-name">Merges waiting for you</span>
-            <span className="spacer" />
-            <Button variant="link" size="sm" onClick={() => openWork()}>Open Work</Button>
-            <span className="hint num">{review.merges!.length}</span>
-          </header>
+          <SectionHeader title="Merges waiting for you" count={review.merges!.length}
+            actions={<Button variant="link" size="sm" onClick={() => openWork()}>Open Work</Button>} />
           {review.merges!.map(m => <MergeCardView key={m.id} m={m} />)}
         </section>
       )}
@@ -88,12 +80,7 @@ function ReviewSection({ g, projectId, isCurrent }: { g: Group; projectId: strin
   };
   return (
     <section className="review-group">
-      <header className="review-group-head">
-        <span className="kb-group-name">{g.label}</span>
-        {isCurrent && <span className="hint">This discussion</span>}
-        <span className="spacer" />
-        <span className="hint num">{g.documents.length + g.knowledge.length}</span>
-      </header>
+      <SectionHeader title={g.label} count={g.documents.length + g.knowledge.length} meta={isCurrent ? 'This discussion' : undefined} />
       {g.documents.map(d => <DocReviewCard key={d.document.id} d={d} />)}
       {g.knowledge.length > 0 && (
         <div className="review-kb">
@@ -101,7 +88,7 @@ function ReviewSection({ g, projectId, isCurrent }: { g: Group; projectId: strin
             <span className="subhead">Knowledge</span>
             <span className="spacer" />
             {g.knowledge.length > 1 && <>
-              <Button variant="ghost" size="sm" disabled={busy} onClick={() => void rejectAll()}>Reject all</Button>
+              <Button size="sm" disabled={busy} onClick={() => void rejectAll()}>Reject all</Button>
               <Button variant="primary" size="sm" disabled={busy} onClick={() => void approveAll()}>Approve all</Button>
             </>}
           </div>
@@ -147,7 +134,7 @@ function DocReviewCard({ d }: { d: ReviewDocument }) {
         ? <ChangesView approved={diff.before} head={diff.after} />
         : <div className="doc-prose"><Markdown text={diff.after} /></div>}</div> : <p className="hint">Loading…</p>)}
       <div className="row kb-actions">
-        <Button variant="ghost" size="sm" aria-expanded={open} onClick={() => setOpen(v => !v)}>
+        <Button variant="more" size="sm" aria-expanded={open} onClick={() => setOpen(v => !v)}>
           {open ? 'Hide' : d.approved ? 'Show changes' : 'View document'}
         </Button>
         <span className="spacer" />

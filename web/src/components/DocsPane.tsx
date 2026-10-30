@@ -5,7 +5,7 @@ import { ApiError, api, download } from '../api.ts';
 import { attempt, clearDocFocus, loadDocs, openMessage, selectDoc, setRightTab, toast, toggleDocs, useStore } from '../store.ts';
 import type { DocDetail, DocVersion, Participant, Proposal } from '../types.ts';
 import { participantInk, timeLabel } from '../lib.ts';
-import { Banner, Button, Checkbox, EmptyState, Icon, IconButton, Menu, MenuItem, MenuSeparator, Segmented, Select, Status, Tabs } from '../ui/index.ts';
+import { Banner, Button, Checkbox, EmptyState, Icon, IconButton, Menu, MenuItem, MenuSeparator, Segmented, Select, Status, Tabs, SectionHeader } from '../ui/index.ts';
 import { Markdown } from './Markdown.tsx';
 import { DiffView } from './DiffView.tsx';
 import { ChangesView } from './Changes.tsx';
@@ -170,10 +170,10 @@ function DocumentView({ detail }: { detail: DocDetail }) {
           {viewing === 'approved' && <span className="hint">Showing the approved version</span>}
           <span className="spacer" />
           {mode !== 'history' && (
-            <Button size="sm" variant="ghost" pressed={mode === 'edit'} onClick={() => setMode(m => m === 'edit' ? 'read' : 'edit')}>
+            <Button size="sm" pressed={mode === 'edit'} onClick={() => setMode(m => m === 'edit' ? 'read' : 'edit')}>
               {mode === 'edit' ? 'Done editing' : 'Edit'}</Button>
           )}
-          {mode === 'history' && <Button variant="ghost" size="sm" onClick={() => setMode('read')}>Back to document</Button>}
+          {mode === 'history' && <Button variant="link" size="sm" className="back-link" onClick={() => setMode('read')}>Back to document</Button>}
           {!headApproved && mode !== 'edit' && (
             <Button variant="primary" size="sm" onClick={approve}>Approve version</Button>
           )}
@@ -182,7 +182,7 @@ function DocumentView({ detail }: { detail: DocDetail }) {
 
       {pending.length > 0 && mode === 'read' && (
         <section className="proposals" aria-label="Proposed changes">
-          <h3>{pending.length} proposed change{pending.length === 1 ? '' : 's'}</h3>
+          <SectionHeader title="Proposed changes" count={pending.length} />
           {pending.map(p => <ProposalCard key={p.id} p={p} author={people.get(p.participantId ?? '')} />)}
         </section>
       )}
@@ -224,7 +224,7 @@ function FocusedVersion({ detail, versionId }: { detail: DocDetail; versionId: s
   return (
     <div className="doc">
       <div className="doc-head">
-        <Button variant="ghost" size="sm" className="back-btn" onClick={clearDocFocus}><Icon name="chevron" size={14} />Back to document</Button>
+        <Button variant="link" size="sm" className="back-link" onClick={clearDocFocus}>Back to document</Button>
         <h3 className="focus-title">{detail.document.title}</h3>
         {pair && (
           <p className="meta-line">
@@ -275,7 +275,7 @@ function DocEditor({ detail, onDone }: { detail: DocDetail; onDone: () => void }
         onKeyDown={e => { if (is('docs.save', e)) { e.preventDefault(); if (dirty && !stale) void save(); } }} />
       <div className="row">
         <input className="control note-input" value={note} onChange={e => setNote(e.target.value)} placeholder="Change note (optional)" aria-label="Change note" />
-        <Button variant="ghost" size="sm" onClick={onDone}>Cancel</Button>
+        <Button size="sm" onClick={onDone}>Cancel</Button>
         <Button variant="primary" size="sm" disabled={!dirty || busy || stale} onClick={() => void save()}>Save draft</Button>
       </div>
       <p className="hint">Saving creates a new draft version; approving it is a separate step. Press ⌘S to save.</p>
@@ -308,7 +308,7 @@ function ProposalCard({ p, author }: { p: Proposal; author?: Participant }) {
         {p.messageId && <Button variant="link" size="sm" onClick={() => void openMessage(p.messageId!)}>Show in chat</Button>}
       </header>
       {p.rationale && <p className="proposal-why">{p.rationale}</p>}
-      <Button variant="link" size="sm" onClick={() => setOpen(v => !v)}>{open ? 'Hide changes' : 'Show changes'}</Button>
+      <Button variant="more" size="sm" aria-expanded={open} onClick={() => setOpen(v => !v)}>{open ? 'Hide changes' : 'Show changes'}</Button>
       {open && (preview
         ? preview.stale
           ? <p className="hint">The section changed since this was proposed, so it can't be applied automatically. Ask the participant to re-propose against the latest version.</p>
@@ -318,8 +318,8 @@ function ProposalCard({ p, author }: { p: Proposal; author?: Participant }) {
         <textarea className="md-source small" value={edited} onChange={e => setEdited(e.target.value)} aria-label="Edit proposed text" />
       )}
       <div className="row">
-        <Button variant="ghost" size="sm" onClick={() => void act(() => api.rejectProposal(p.id), 'Proposal rejected')} disabled={busy}>Reject</Button>
-        <Button variant="ghost" size="sm" onClick={() => setEditing(v => !v)} disabled={busy || preview?.stale}>{editing ? 'Discard edits' : 'Edit first'}</Button>
+        <Button size="sm" onClick={() => void act(() => api.rejectProposal(p.id), 'Proposal rejected')} disabled={busy}>Reject</Button>
+        <Button size="sm" onClick={() => setEditing(v => !v)} disabled={busy || preview?.stale}>{editing ? 'Discard edits' : 'Edit first'}</Button>
         <span className="spacer" />
         <Button variant="primary" size="sm" disabled={busy || preview?.stale}
           onClick={() => void act(() => api.acceptProposal(p.id, editing ? edited : undefined), 'Accepted as a new draft version')}>Accept</Button>

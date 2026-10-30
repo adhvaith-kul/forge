@@ -5,7 +5,7 @@ import { api } from '../api.ts';
 import { attempt, loadReview, refreshTickets, toast, useStore } from '../store.ts';
 import type { MergeBase, MergeCard, MergeStatus, ModelInfo, OrchSettings, ReviewerKind } from '../types.ts';
 import { EFFORT_LABEL, timeLabel } from '../lib.ts';
-import { Banner, Button, Checkbox, Dialog, IconButton, RadioGroup, Select, Status, Stepper, confirmAction, cx, type StatusKind } from '../ui/index.ts';
+import { Banner, Button, Checkbox, Dialog, IconButton, RadioGroup, Select, Status, Stepper, confirmAction, cx, type StatusKind, SectionHeader } from '../ui/index.ts';
 
 export const MERGE_STATUS: Record<MergeStatus, { label: string; kind: StatusKind }> = {
   awaiting_owner: { label: 'Waits for you', kind: 'review' },
@@ -133,7 +133,7 @@ export function MergeCardView({ m, compact }: { m: MergeCard; compact?: boolean 
           <div className="row">
             {m.status === 'ready_to_merge' && <span className="hint">Eligible: the CTO may merge it under your policy. You can decide now.</span>}
             <span className="spacer" />
-            <Button size="sm" variant="ghost" disabled={busy} onClick={() => void decide('reject')}>Reject</Button>
+            <Button size="sm" disabled={busy} onClick={() => void decide('reject')}>Reject</Button>
             <Button size="sm" variant="primary" loading={busy} onClick={() => void decide('approve')}>Approve merge</Button>
           </div>
         </div>
@@ -175,11 +175,8 @@ export function MergeFeed() {
     if (r) { toast('Reverted', 'info'); void refreshTickets().catch(() => {}); }
   };
   return (
-    <section className="work-card" aria-label="Merges">
-      <div className="work-h-row">
-        <h2 className="work-h">Merges</h2>
-        <span className="hint">{done.filter(m => m.status === 'merged').length} merged · {done.filter(m => m.mergedBy === 'cto').length} by the CTO</span>
-      </div>
+    <section className="card" aria-label="Merges">
+      <SectionHeader as="h2" title="Merges" meta={`${done.filter(m => m.status === 'merged').length} merged · ${done.filter(m => m.mergedBy === 'cto').length} by the CTO`} />
       {merges.base && <MergeBaseLine base={merges.base} />}
       {done.length === 0 ? <p className="hint">Nothing merged yet.</p> : (
         <ul className="merge-feed">
@@ -191,7 +188,7 @@ export function MergeFeed() {
               <span className="hint">{m.mergedAt ? timeLabel(m.mergedAt) : ''}</span>
               {m.status === 'reverted'
                 ? <span className="hint">reverted</span>
-                : <Button variant="link" size="sm" onClick={() => void revert(m)}>Revert</Button>}
+                : <Button variant="danger" size="sm" onClick={() => void revert(m)}>Revert</Button>}
             </li>
           ))}
         </ul>

@@ -187,7 +187,7 @@ export function Composer({ people, discussion, defaultRoute, replyTo, onClearRep
               footer={close => (
                 <>
                   <span className="hint">{picked ? 'Chosen for this message' : 'Default recipients'}</span>
-                  <Button variant="link" size="sm" disabled={!picked} onClick={() => { setPicked(null); close(); }}>Use default</Button>
+                  <Button size="sm" disabled={!picked} onClick={() => { setPicked(null); close(); }}>Use default</Button>
                 </>
               )} />
           )}

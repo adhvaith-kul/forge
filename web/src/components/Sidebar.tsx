@@ -44,7 +44,7 @@ export function Sidebar({ onNewProject, onNewGroup, onProviders, onNewDiscussion
         {projectId && (
           <ul className="group-list" aria-label="Group chats">
             {groups && groups.length === 0 && (
-              <li><Button variant="link" size="sm" onClick={() => onNewGroup(projectId)}>Create a group chat</Button></li>
+              <li><Button size="sm" onClick={() => onNewGroup(projectId)}>Create a group chat</Button></li>
             )}
             {(groups ?? []).map(g => (
               <li key={g.id}>
@@ -62,18 +62,23 @@ export function Sidebar({ onNewProject, onNewGroup, onProviders, onNewDiscussion
                           aria-current={d.id === selectedDiscussionId ? 'true' : undefined}
                           onClick={() => void attempt(() => selectDiscussion(d.id))}>
                           <span className={`disc-dot ${d.status}`} data-tip={d.status === 'ended' ? 'Ended' : d.status === 'wrapping' ? 'Wrapping up' : 'Open'} aria-hidden="true" />
-                          <span className="disc-topic">{d.topic || 'Untitled discussion'}</span>
+                          <span className="disc-topic" title={d.topic || 'Untitled discussion'}>{d.topic || 'Untitled discussion'}</span>
                           <span className="disc-date">{relativeDay(d.createdAt)}</span>
                         </button>
                       </li>
                     ))}
-                    <li className="disc-actions">
-                      <Button variant="link" size="sm" onClick={onNewDiscussion}>New discussion</Button>
-                      {endedCount > 0 && (
-                        <Button variant="link" size="sm" className="is-muted" onClick={() => setShowEnded(v => !v)}>
+                    {endedCount > 0 && (
+                      <li className="disc-more">
+                        <Button variant="more" size="sm" aria-expanded={showEnded} onClick={() => setShowEnded(v => !v)}>
                           {showEnded ? 'Hide ended' : `Show ended (${endedCount})`}
                         </Button>
-                      )}
+                      </li>
+                    )}
+                    <li>
+                      <button type="button" className="disc-item disc-new" onClick={onNewDiscussion}>
+                        <span className="disc-new-plus" aria-hidden="true">+</span>
+                        <span className="disc-topic">New discussion</span>
+                      </button>
                     </li>
                   </ul>
                 )}

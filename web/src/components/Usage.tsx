@@ -2,10 +2,10 @@
 // Everything shown comes from the server: plan limits are provider-reported (read from the owner's Claude Code and Codex
 // logins, and the OpenRouter key); consumption is measured by the app from recorded runs. Nothing is projected or estimated.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { closeUsage, openUsage, refreshUsageNow, setUsageDays, useStore } from '../store.ts';
+import { closeUsage, openSettings, openUsage, refreshUsageNow, setUsageDays, useStore } from '../store.ts';
 import type { LimitWindow, LimitsSnapshot, OpenRouterUsage, ProjectUsage, ProviderId, ProviderProjectUsage, RecentRun, UsageCell, UsageField, UsageSums, UsageView } from '../types.ts';
-import { LIMIT_RESET_LABEL, usd } from '../lib.ts';
-import { Button, EmptyState, Icon, IconButton, Segmented, Status, cx } from '../ui/index.ts';
+import { LIMIT_RESET_LABEL, planLabel, providerLabel, usd } from '../lib.ts';
+import { Button, Card, EmptyState, Icon, IconButton, SectionHeader, Segmented, Status, cx } from '../ui/index.ts';
 
 // ---------------------------------------------------------------------------------------------- formatting
 
@@ -124,8 +124,8 @@ export function UsageDashboard() {
         ) : (
           <div className="usage-inner">
             <section className="usage-section" aria-labelledby="limits-h">
-              <h2 id="limits-h" className="usage-h">Plan limits</h2>
-              <div className="usage-cards">
+              <SectionHeader as="h2" id="limits-h" title="Plan limits" />
+              <div className="card-row usage-cards">
                 <LimitsCard provider="claude" title="Claude" snap={usage.limits.claude} now={now}
                   busy={busy === 'claude'} onRefresh={() => void refresh('claude')} />
                 <LimitsCard provider="chatgpt" title="ChatGPT" snap={usage.limits.chatgpt} now={now}
@@ -142,27 +142,18 @@ export function UsageDashboard() {
   );
 }
 
-/** ChatGPT's raw `planType` (Codex account/rateLimits/read) → display name; a value not in the table is shown as reported. */
-const CHATGPT_PLANS: Record<string, string> = { free: 'Free', go: 'Go', plus: 'Plus', pro: 'Pro', team: 'Team', business: 'Business', enterprise: 'Enterprise', edu: 'Edu' };
-/** Claude's `plan` is already the display name the server derived from Claude Code's explicit tier fields (e.g. "Max 20x"). */
-const planName = (provider: 'claude' | 'chatgpt', raw?: string | null) => (!raw ? null : provider === 'chatgpt' ? CHATGPT_PLANS[raw.trim().toLowerCase()] ?? raw : raw);
-
-/** The one card frame every plan card uses: title row, updated + refresh row, body, footer at the bottom. */
-function Card({ title, plan, fetchedAt, now, busy, onRefresh, foot, children }: {
+/** A plan card: the shared Card with the plan name, "updated … ago" and refresh in its header row. */
+function PlanCard({ title, plan, fetchedAt, now, busy, onRefresh, foot, children }: {
   title: string; plan?: string | null; fetchedAt?: string; now: number; busy: boolean; onRefresh: () => void; foot?: ReactNode; children: ReactNode;
 }) {
   return (
-    <article className="ucard" aria-label={`${title} usage`}>
-      <header className="ucard-head">
-        <div className="ucard-title"><h3>{title}</h3>{plan && <span className="ucard-plan">{plan} plan</span>}</div>
-        <div className="ucard-meta">
-          <span title={fetchedAt ? new Date(fetchedAt).toLocaleString() : undefined}>{fetchedAt ? `updated ${span(now - Date.parse(fetchedAt))} ago` : 'not read yet'}</span>
-          <IconButton label={`Refresh ${title}`} icon="retry" size="sm" onClick={onRefresh} disabled={busy} />
-        </div>
-      </header>
-      <div className="ucard-body">{children}</div>
-      {foot && <footer className="ucard-foot">{foot}</footer>}
-    </article>
+    <Card as="article" className="ucard" label={`${title} usage`} title={title} meta={plan ? `${plan} plan` : undefined} footer={foot}>
+      <div className="ucard-updated">
+        <span title={fetchedAt ? new Date(fetchedAt).toLocaleString() : undefined}>{fetchedAt ? `updated ${span(now - Date.parse(fetchedAt))} ago` : 'not read yet'}</span>
+        <IconButton label={`Refresh ${title}`} icon="retry" size="sm" onClick={onRefresh} disabled={busy} />
+      </div>
+      {children}
+    </Card>
   );
 }
 
@@ -186,12 +177,12 @@ function LimitsCard({ provider, title, snap, now, busy, onRefresh }: {
       : extra ? <ChatGptExtra extra={extra} /> : null
     : null;
   return (
-    <Card title={title} plan={planName(provider, snap?.plan)} fetchedAt={snap?.fetchedAt} now={now} busy={busy} onRefresh={onRefresh} foot={foot}>
+    <PlanCard title={title} plan={planLabel(provider, snap?.plan)} fetchedAt={snap?.fetchedAt} now={now} busy={busy} onRefresh={onRefresh} foot={foot}>
       {!snap ? <CardEmpty text="Not available." action={retry} />
         : snap.error ? <CardEmpty text={snap.error} error action={retry} />
         : snap.windows.length === 0 ? <CardEmpty text="No limit windows were reported." action={retry} />
         : <ul className="limit-list">{snap.windows.map(w => <LimitBar key={w.key} w={w} now={now} />)}</ul>}
-    </Card>
+    </PlanCard>
   );
 }
 
@@ -231,17 +222,15 @@ function ChatGptExtra({ extra }: { extra: Record<string, unknown> }) {
   );
 }
 
-/** Settings › Accounts (where API keys are managed). A full navigation; the app routes it. */
-const ACCOUNTS_PATH = '/settings/accounts';
 
 function OpenRouterCard({ snap, now, busy, onRefresh }: { snap?: OpenRouterUsage; now: number; busy: boolean; onRefresh: () => void }) {
   const k = snap?.key;
-  const toAccounts = (label: string) => <a className="btn btn-secondary btn-sm" href={ACCOUNTS_PATH}>{label}</a>;
+  const toAccounts = (label: string) => <Button size="sm" onClick={() => openSettings('accounts')}>{label}</Button>;
   const foot = k ? (snap?.credits
     ? <p>Account credits: <strong>{usd(snap.credits.totalCredits)}</strong> purchased · <strong>{usd(snap.credits.totalUsage)}</strong> used</p>
-    : <p>Add a management key in <a href={ACCOUNTS_PATH}>Settings › Accounts</a> to see your credit balance.</p>) : null;
+    : <p>Add a management key in <Button variant="link" size="sm" onClick={() => openSettings('accounts')}>Settings › Accounts</Button> to see your credit balance.</p>) : null;
   return (
-    <Card title="OpenRouter" plan={null} fetchedAt={snap?.fetchedAt} now={now} busy={busy} onRefresh={onRefresh} foot={foot}>
+    <PlanCard title="OpenRouter" plan={null} fetchedAt={snap?.fetchedAt} now={now} busy={busy} onRefresh={onRefresh} foot={foot}>
       {!snap ? <CardEmpty text="Not available." action={<Button size="sm" onClick={onRefresh} loading={busy}>Try again</Button>} />
         : !snap.configured ? <CardEmpty text="Not connected. Add an API key to use OpenRouter models and see your key's spending." action={toAccounts('Add an API key')} />
         : snap.error && !k ? <CardEmpty text={snap.error} error action={<Button size="sm" onClick={onRefresh} loading={busy}>Try again</Button>} />
@@ -265,7 +254,7 @@ function OpenRouterCard({ snap, now, busy, onRefresh }: { snap?: OpenRouterUsage
             {snap.error && <p className="ucard-error" role="status">{snap.error}</p>}
           </>
         ) : <CardEmpty text="No key details were reported." action={<Button size="sm" onClick={onRefresh} loading={busy}>Try again</Button>} />}
-    </Card>
+    </PlanCard>
   );
 }
 
@@ -273,9 +262,6 @@ function OpenRouterCard({ snap, now, busy, onRefresh }: { snap?: OpenRouterUsage
 
 /** Fixed series order and colour slots (colour follows the provider, never its rank). */
 const SERIES: ProviderId[] = ['claude-cli', 'chatgpt', 'openrouter', 'fake'];
-/** Provider names on this page: the same everywhere (cards, meter, tables, charts). */
-const LABEL: Record<string, string> = { 'claude-cli': 'Claude', chatgpt: 'ChatGPT', openrouter: 'OpenRouter', fake: 'Fake (testing)' };
-const providerLabel = (p: string) => LABEL[p] ?? p;
 const seriesVar = (p: ProviderId) => `var(--series-${SERIES.indexOf(p) + 1})`;
 
 function Consumption({ usage, days }: { usage: UsageView; days: 7 | 30 }) {
@@ -283,11 +269,9 @@ function Consumption({ usage, days }: { usage: UsageView; days: 7 | 30 }) {
   const providers = SERIES.filter(p => c.byProvider.some(r => r.provider === p));
   return (
     <section aria-labelledby="cons-h" className="usage-section consumption">
-      <div className="usage-h-row">
-        <h2 id="cons-h" className="usage-h">Consumption</h2>
+      <SectionHeader as="h2" id="cons-h" title="Consumption" actions={
         <Segmented label="Range" value={String(days) as '7' | '30'} onChange={v => setUsageDays(Number(v) as 7 | 30)}
-          options={[{ value: '7', label: '7 days' }, { value: '30', label: '30 days' }]} />
-      </div>
+          options={[{ value: '7', label: '7 days' }, { value: '30', label: '30 days' }]} />} />
       {c.byProvider.length === 0 ? (
         <p className="hint">No model requests in the last {days} days.</p>
       ) : (
@@ -331,8 +315,8 @@ function UsageTable<R extends UsageSums>({ title, rows, first }: { title: string
   return (
     <section className="usection" aria-label={title}>
       <h3 className="usection-title">{title}</h3>
-      <div className="utable-wrap">
-        <table className="utable">
+      <div className="table utable-wrap">
+        <table className="table utable">
           <thead><tr>{first.map(c => <th key={c.head} scope="col">{c.head}</th>)}<th scope="col" className="num">Requests</th>
             {shown.map(f => <th key={f} scope="col" className="num" title={FIELD_TIP[f]}>{FIELD_HEAD[f]}</th>)}</tr></thead>
           <tbody>
@@ -418,8 +402,8 @@ function ProviderProjects({ block }: { block: ProviderProjectUsage }) {
   return (
     <div className="proj-block">
       <h4 className="proj-block-title"><span className="series-name"><i style={{ background: seriesVar(block.provider) }} />{label}</span></h4>
-      <div className="utable-wrap">
-      <table className="utable">
+      <div className="table utable-wrap">
+      <table className="table utable">
         <thead><tr><th scope="col">Project</th><th scope="col" className="num">Requests</th>
           {fields.map(f => <th key={f} scope="col" className="num" title={FIELD_TIP[f]}>{FIELD_HEAD[f]}</th>)}</tr></thead>
         <tbody>
@@ -457,8 +441,8 @@ function RecentTable({ rows }: { rows: RecentRun[] }) {
   return (
     <section className="usection" aria-label="Recent requests">
       <h3 className="usection-title">Recent requests</h3>
-      <div className="utable-wrap">
-      <table className="utable">
+      <div className="table utable-wrap">
+      <table className="table utable">
         <thead><tr><th scope="col">Time</th><th scope="col">Project</th><th scope="col">Participant</th><th scope="col">Model</th>
           <th scope="col">Effort</th>{shown.map(f => <th key={f} scope="col" className="num" title={FIELD_TIP[f]}>{FIELD_HEAD[f]}</th>)}
           <th scope="col">Status</th></tr></thead>
@@ -511,7 +495,7 @@ function DayCharts({ rows, since, days, providers }: { rows: DayRow[]; since: st
         <h3 className="usection-title">Tokens per day</h3>
         <Segmented label="Token type" value={active} onChange={v => setField(v as ChartField)}
           options={types.map(f => ({ value: f, label: FIELD_HEAD[f] }))} />
-        <Button variant="link" size="sm" onClick={() => setShowTable(v => !v)}>{showTable ? 'Hide table' : 'Show as table'}</Button>
+        <Button variant="more" size="sm" aria-pressed={showTable} onClick={() => setShowTable(v => !v)}>{showTable ? 'Show as charts' : 'Show as table'}</Button>
       </div>
       {showTable ? (
         <div className="chart-grid">
@@ -520,8 +504,8 @@ function DayCharts({ rows, since, days, providers }: { rows: DayRow[]; since: st
             return (
               <div key={p} className="chart-cell">
                 <h4 className="proj-block-title"><span className="series-name"><i style={{ background: seriesVar(p) }} />{providerLabel(p)}</span></h4>
-                <div className="utable-wrap">
-                  <table className="utable compact">
+                <div className="table utable-wrap">
+                  <table className="table utable compact">
                     <thead><tr><th scope="col">Day</th>{cols.map(f => <th key={f} scope="col" className="num" title={FIELD_TIP[f]}>{FIELD_HEAD[f]}</th>)}</tr></thead>
                     <tbody>{dayList.map(d => <tr key={d}><td>{longDay(d)}</td>{cols.map(f => { const v = value(p, d, f); return <td key={f} className="num">{v === null ? <span className="hint">—</span> : nf.format(v)}</td>; })}</tr>)}</tbody>
                   </table>
