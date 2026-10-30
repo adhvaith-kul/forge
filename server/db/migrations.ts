@@ -677,4 +677,10 @@ CREATE TABLE app_settings_log (
   at TEXT NOT NULL
 );
 `,
+  /* 12 — Work usage rebuild. Claude Code's \`result.modelUsage\` turned out (O6 live run) to be cumulative per session, so
+     rows derived from it were over-counted. Drop every row derived from agent events and rebuild them from the stored
+     events with the corrected reading (OpenRouter reviewer rows, which come from the adapter, are kept). */ `
+DELETE FROM work_usage WHERE root_id IS NOT NULL;
+UPDATE work_usage_cursor SET seq = 0 WHERE id = 1;
+`,
 ];
