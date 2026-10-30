@@ -5,7 +5,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode }
 import { closeUsage, openSettings, openUsage, refreshUsageNow, setUsageDays, useStore } from '../store.ts';
 import type { LimitWindow, LimitsSnapshot, OpenRouterUsage, ProjectUsage, ProviderId, ProviderProjectUsage, RecentRun, UsageCell, UsageField, UsageSums, UsageView } from '../types.ts';
 import { LIMIT_RESET_LABEL, planLabel, providerLabel, usd } from '../lib.ts';
-import { Button, Card, EmptyState, Icon, IconButton, SectionHeader, Segmented, Status, cx } from '../ui/index.ts';
+import { Button, Card, CardRow, Chip, EmptyState, Icon, IconButton, LinkButton, Meter, SectionHeader, Segmented, SeriesSwatch, Status, cx, SERIES as UI_SERIES, type MeterTone } from '../ui/index.ts';
 
 // ---------------------------------------------------------------------------------------------- formatting
 
@@ -75,7 +75,7 @@ function meterEntries(usage: UsageView | null): MeterEntry[] {
   }
   return out;
 }
-const meterTone = (pct: number) => (pct >= METER_DANGER ? 'danger' : pct >= METER_WARN ? 'warn' : 'ok');
+const meterTone = (pct: number): MeterTone => (pct >= METER_DANGER ? 'danger' : pct >= METER_WARN ? 'warn' : 'neutral');
 const PROVIDER_SHORT = { claude: 'Claude', chatgpt: 'ChatGPT' } as const;
 
 /** Compact indicator: the single highest used percentage across the Claude and ChatGPT windows (ties: first listed). */
@@ -87,11 +87,11 @@ export function UsageMeter() {
   const tip = entries.map(e => `${PROVIDER_SHORT[e.provider]} ${e.short}: ${e.window.usedPercent}%`).join('\n');
   const pct = top.window.usedPercent;
   return (
-    <button type="button" className={cx('usage-meter', `tone-${meterTone(pct)}`)} onClick={openUsage} data-tip={tip}
+    <Chip className={cx('usage-meter', `tone-${meterTone(pct)}`)} onClick={openUsage} data-tip={tip}
       aria-label={`Usage: ${PROVIDER_SHORT[top.provider]} ${top.short} at ${pct} percent. Open the usage dashboard.`}>
-      <span className="meter-track" aria-hidden="true"><span className="meter-fill" style={{ width: `${Math.min(100, pct)}%` }} /></span>
+      <Meter size="sm" value={pct} tone={meterTone(pct)} />
       <span className="meter-text">{PROVIDER_SHORT[top.provider]} {top.short} · <strong>{pct}%</strong></span>
-    </button>
+    </Chip>
   );
 }
 
@@ -125,13 +125,13 @@ export function UsageDashboard() {
           <div className="usage-inner">
             <section className="usage-section" aria-labelledby="limits-h">
               <SectionHeader as="h2" id="limits-h" title="Plan limits" />
-              <div className="card-row usage-cards">
+              <CardRow cols={3}>
                 <LimitsCard provider="claude" title="Claude" snap={usage.limits.claude} now={now}
                   busy={busy === 'claude'} onRefresh={() => void refresh('claude')} />
                 <LimitsCard provider="chatgpt" title="ChatGPT" snap={usage.limits.chatgpt} now={now}
                   busy={busy === 'chatgpt'} onRefresh={() => void refresh('chatgpt')} />
                 <OpenRouterCard snap={usage.limits.openrouter} now={now} busy={busy === 'openrouter'} onRefresh={() => void refresh('openrouter')} />
-              </div>
+              </CardRow>
               <p className="usage-foot">Plan limits are account-wide, not split by project.</p>
             </section>
             <Consumption usage={usage} days={days} />
@@ -142,29 +142,24 @@ export function UsageDashboard() {
   );
 }
 
-/** A plan card: the shared Card with the plan name, "updated … ago" and refresh in its header row. */
+/** A plan card: the shared Card with the plan name, and the shared second header line ("updated … ago" + refresh). */
 function PlanCard({ title, plan, fetchedAt, now, busy, onRefresh, foot, children }: {
   title: string; plan?: string | null; fetchedAt?: string; now: number; busy: boolean; onRefresh: () => void; foot?: ReactNode; children: ReactNode;
 }) {
   return (
-    <Card as="article" className="ucard" label={`${title} usage`} title={title} meta={plan ? `${plan} plan` : undefined} footer={foot}>
-      <div className="ucard-updated">
+    <Card as="article" label={`${title} usage`} title={title} headingAs="h3" meta={plan ? `${plan} plan` : undefined} footer={foot}
+      sub={<>
         <span title={fetchedAt ? new Date(fetchedAt).toLocaleString() : undefined}>{fetchedAt ? `updated ${span(now - Date.parse(fetchedAt))} ago` : 'not read yet'}</span>
         <IconButton label={`Refresh ${title}`} icon="retry" size="sm" onClick={onRefresh} disabled={busy} />
-      </div>
+      </>}>
       {children}
     </Card>
   );
 }
 
-/** Not connected, failed or empty: one message and one action, the same in every card. */
+/** Not connected, failed or empty: one message and one action, the same in every card (the shared inline EmptyState). */
 function CardEmpty({ text, error, action }: { text: ReactNode; error?: boolean; action: ReactNode }) {
-  return (
-    <div className="ucard-empty">
-      <p className={error ? 'ucard-error' : undefined} role={error ? 'status' : undefined}>{text}</p>
-      {action}
-    </div>
-  );
+  return <EmptyState inline error={error} action={action}>{text}</EmptyState>;
 }
 
 function LimitsCard({ provider, title, snap, now, busy, onRefresh }: {
@@ -195,9 +190,7 @@ function LimitBar({ w, now }: { w: LimitWindow; now: number }) {
         <span className="limit-label">{w.label}</span>
         <span className="limit-pct">{w.usedPercent}%</span>
       </div>
-      <div className="limit-track" role="meter" aria-valuemin={0} aria-valuemax={100} aria-valuenow={w.usedPercent} aria-label={`${w.label}: ${w.usedPercent}% used`}>
-        <span className="limit-fill" style={{ width: `${Math.min(100, Math.max(0, w.usedPercent))}%` }} />
-      </div>
+      <Meter value={w.usedPercent} tone={flagged ? 'warn' : 'accent'} label={`${w.label}: ${w.usedPercent}% used`} />
       <div className="limit-sub">
         <span>{resetText(w.resetsAt, now)}</span>
         {flagged && <Status kind="review" dot>{w.severity}</Status>}
@@ -228,7 +221,7 @@ function OpenRouterCard({ snap, now, busy, onRefresh }: { snap?: OpenRouterUsage
   const toAccounts = (label: string) => <Button size="sm" onClick={() => openSettings('accounts')}>{label}</Button>;
   const foot = k ? (snap?.credits
     ? <p>Account credits: <strong>{usd(snap.credits.totalCredits)}</strong> purchased · <strong>{usd(snap.credits.totalUsage)}</strong> used</p>
-    : <p>Add a management key in <Button variant="link" size="sm" onClick={() => openSettings('accounts')}>Settings › Accounts</Button> to see your credit balance.</p>) : null;
+    : <p>Add a management key in <LinkButton size="sm" onClick={() => openSettings('accounts')}>Settings › Accounts</LinkButton> to see your credit balance.</p>) : null;
   return (
     <PlanCard title="OpenRouter" plan={null} fetchedAt={snap?.fetchedAt} now={now} busy={busy} onRefresh={onRefresh} foot={foot}>
       {!snap ? <CardEmpty text="Not available." action={<Button size="sm" onClick={onRefresh} loading={busy}>Try again</Button>} />
@@ -240,9 +233,7 @@ function OpenRouterCard({ snap, now, busy, onRefresh }: { snap?: OpenRouterUsage
               <div className="limit">
                 <div className="limit-row"><span className="limit-label">Key limit{k.limitReset ? ` ${LIMIT_RESET_LABEL[k.limitReset] ?? `(${k.limitReset})`}` : ''}</span>
                   <span className="limit-pct">{usd(k.limitRemaining)} left of {usd(k.limit)}</span></div>
-                <div className="limit-track" aria-hidden="true">
-                  <span className="limit-fill" style={{ width: `${k.limit > 0 && k.limitRemaining != null ? Math.min(100, Math.max(0, ((k.limit - k.limitRemaining) / k.limit) * 100)) : 0}%` }} />
-                </div>
+                <Meter value={k.limit > 0 && k.limitRemaining != null ? Math.min(100, Math.max(0, ((k.limit - k.limitRemaining) / k.limit) * 100)) : 0} />
               </div>
             ) : <p className="hint">This key has no spending limit set on OpenRouter.</p>}
             <dl className="ukv">
@@ -251,7 +242,7 @@ function OpenRouterCard({ snap, now, busy, onRefresh }: { snap?: OpenRouterUsage
               <dt>This month</dt><dd>{usd(k.usageMonthly)}</dd>
               <dt>Key total</dt><dd>{usd(k.usage)}</dd>
             </dl>
-            {snap.error && <p className="ucard-error" role="status">{snap.error}</p>}
+            {snap.error && <EmptyState inline error>{snap.error}</EmptyState>}
           </>
         ) : <CardEmpty text="No key details were reported." action={<Button size="sm" onClick={onRefresh} loading={busy}>Try again</Button>} />}
     </PlanCard>
@@ -261,7 +252,8 @@ function OpenRouterCard({ snap, now, busy, onRefresh }: { snap?: OpenRouterUsage
 // ---------------------------------------------------------------------------------------------- consumption (measured)
 
 /** Fixed series order and colour slots (colour follows the provider, never its rank). */
-const SERIES: ProviderId[] = ['claude-cli', 'chatgpt', 'openrouter', 'fake'];
+const SERIES = UI_SERIES as readonly ProviderId[];
+/** SVG bar fills (an attribute, not a style): the same series colours SeriesSwatch uses. */
 const seriesVar = (p: ProviderId) => `var(--series-${SERIES.indexOf(p) + 1})`;
 
 function Consumption({ usage, days }: { usage: UsageView; days: 7 | 30 }) {
@@ -278,7 +270,7 @@ function Consumption({ usage, days }: { usage: UsageView; days: 7 | 30 }) {
         <>
           <DayCharts rows={c.byDay} since={c.since} days={days} providers={providers} />
           <UsageTable title="By provider and model" rows={c.byModel}
-            first={[{ head: 'Provider', cell: r => <span className="series-name"><i style={{ background: seriesVar(r.provider) }} />{providerLabel(r.provider)}</span> },
+            first={[{ head: 'Provider', cell: r => <span className="series-name"><SeriesSwatch provider={r.provider} />{providerLabel(r.provider)}</span> },
               { head: 'Model', cell: r => <code>{r.model}</code> }]} />
           <ProjectUsageSection blocks={c.projects} />
           <RecentTable rows={c.recent} />
@@ -401,7 +393,7 @@ function ProviderProjects({ block }: { block: ProviderProjectUsage }) {
   );
   return (
     <div className="proj-block">
-      <h4 className="proj-block-title"><span className="series-name"><i style={{ background: seriesVar(block.provider) }} />{label}</span></h4>
+      <h4 className="proj-block-title"><span className="series-name"><SeriesSwatch provider={block.provider} />{label}</span></h4>
       <div className="table utable-wrap">
       <table className="table utable">
         <thead><tr><th scope="col">Project</th><th scope="col" className="num">Requests</th>
@@ -412,8 +404,8 @@ function ProviderProjects({ block }: { block: ProviderProjectUsage }) {
             return [
               <tr key={p.projectId} className="proj-row">
                 <td>
-                  <button type="button" className="proj-toggle" aria-expanded={isOpen} onClick={() => toggle(p.projectId)}
-                    aria-label={`${isOpen ? 'Hide' : 'Show'} models for ${p.project}`}>{isOpen ? '▾' : '▸'}</button>
+                  <Button variant="more" size="sm" className="proj-toggle" aria-expanded={isOpen} onClick={() => toggle(p.projectId)}
+                    aria-label={`${isOpen ? 'Hide' : 'Show'} models for ${p.project}`} />
                   <strong>{p.project}</strong>
                 </td>
                 <td className="num">{nf.format(p.all.runs)}</td>
@@ -452,7 +444,7 @@ function RecentTable({ rows }: { rows: RecentRun[] }) {
               <td title={new Date(r.createdAt).toLocaleString()}>{when(r.createdAt)}</td>
               <td>{r.project}</td>
               <td>{r.source === 'work' ? <>{ROLE_LABEL[r.participant ?? ''] ?? 'Work'}<span className="hint"> · Work</span></> : r.participant ?? '—'}{r.automatic ? <span className="hint"> · auto</span> : null}</td>
-              <td><span className="series-name"><i style={{ background: seriesVar(r.provider) }} /><code>{r.model}</code></span></td>
+              <td><span className="series-name"><SeriesSwatch provider={r.provider} /><code>{r.model}</code></span></td>
               <td>{r.effort ?? '—'}</td>
               {shown.map(f => <td key={f} className="num"><Value v={r[f]} cost={f === 'costUsd'} /></td>)}
               <td>{r.status === 'done' ? 'done' : <Status kind={r.status === 'failed' ? 'error' : 'neutral'}>{r.status}</Status>}</td>
@@ -503,7 +495,7 @@ function DayCharts({ rows, since, days, providers }: { rows: DayRow[]; since: st
             const cols = CHART_FIELDS.filter(f => reported(p, f));
             return (
               <div key={p} className="chart-cell">
-                <h4 className="proj-block-title"><span className="series-name"><i style={{ background: seriesVar(p) }} />{providerLabel(p)}</span></h4>
+                <h4 className="proj-block-title"><span className="series-name"><SeriesSwatch provider={p} />{providerLabel(p)}</span></h4>
                 <div className="table utable-wrap">
                   <table className="table utable compact">
                     <thead><tr><th scope="col">Day</th>{cols.map(f => <th key={f} scope="col" className="num" title={FIELD_TIP[f]}>{FIELD_HEAD[f]}</th>)}</tr></thead>
@@ -518,7 +510,7 @@ function DayCharts({ rows, since, days, providers }: { rows: DayRow[]; since: st
         <div className="chart-grid">
           {providers.map(p => (
             <div key={p} className="chart-cell">
-              <h4 className="proj-block-title"><span className="series-name"><i style={{ background: seriesVar(p) }} />{providerLabel(p)}</span></h4>
+              <h4 className="proj-block-title"><span className="series-name"><SeriesSwatch provider={p} />{providerLabel(p)}</span></h4>
               {reported(p, active)
                 ? <ProviderDayChart provider={p} field={active} days={days} dayList={dayList} value={d => value(p, d, active)} />
                 : <p className="chart-empty">{FIELD_LABEL[active].charAt(0).toUpperCase() + FIELD_LABEL[active].slice(1)}: not reported by {providerLabel(p)} in this period.</p>}
@@ -579,12 +571,13 @@ function ProviderDayChart({ provider, field, days, dayList, value }: {
         })}
       </svg>
       {hover != null && (
+        // ui-allow: style — the tooltip follows the hovered bar (dynamic geometry).
         <div className="chart-tip" role="status" style={{ left: (() => {
           const centre = padL + step * hover + step / 2, tipW = 190;
           return centre + barW / 2 + 8 + tipW <= width ? centre + barW / 2 + 8 : Math.max(0, centre - barW / 2 - 8 - tipW);
         })() }}>
           <strong>{longDay(dayList[hover])}</strong>
-          <span><i style={{ background: seriesVar(provider) }} />{FIELD_HEAD[field]} <b>{vals[hover] === null ? '—' : nf.format(vals[hover]!)}</b></span>
+          <span><SeriesSwatch provider={provider} />{FIELD_HEAD[field]} <b>{vals[hover] === null ? '—' : nf.format(vals[hover]!)}</b></span>
         </div>
       )}
     </div>

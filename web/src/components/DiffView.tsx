@@ -1,6 +1,7 @@
 // Inline line diff with word-level highlights inside changed line pairs. Long unchanged runs collapse.
 import { useMemo, useState } from 'react';
 import { diffLines, diffWordsWithSpace } from 'diff';
+import { RowButton } from '../ui/index.ts';
 
 type Row = { kind: 'same' | 'add' | 'del'; text: string; words?: { text: string; mark: boolean }[] };
 
@@ -58,9 +59,9 @@ export function DiffView({ before, after, context = 3 }: { before: string; after
     <div className="diff" role="table" aria-label="Changes">
       <div className="diff-stats"><span className="add">+{adds}</span> <span className="del">−{dels}</span> lines</div>
       {blocks.map(b => b.type === 'gap' && !expanded.has(b.from)
-        ? <button key={`g${b.from}`} type="button" className="diff-gap" onClick={() => setExpanded(s => new Set(s).add(b.from))}>
+        ? <RowButton key={`g${b.from}`} className="diff-gap" onClick={() => setExpanded(s => new Set(s).add(b.from))}>
           ⋯ {b.to - b.from} unchanged line{b.to - b.from === 1 ? '' : 's'}
-        </button>
+        </RowButton>
         : all.slice(b.from, b.to).map((r, k) => (
           <div key={b.from + k} className={`diff-row ${r.kind}`} role="row">
             <span className="diff-sign" aria-hidden="true">{r.kind === 'add' ? '+' : r.kind === 'del' ? '−' : ' '}</span>

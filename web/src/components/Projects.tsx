@@ -9,6 +9,7 @@ import type { Project } from '../types.ts';
 import {
   Button, Dialog, Field, Icon, ListboxView, Menu, MenuGroup, MenuItem, MenuItemRadio, MenuSeparator, Submenu, confirmAction, listKey,
   type ListOption,
+  Chip,
 } from '../ui/index.ts';
 import { AppearanceSubmenu } from './Appearance.tsx';
 import { digitKeys, digitOf, is, keysOf } from '../shortcuts.ts';
@@ -35,13 +36,13 @@ export function ProjectSwitcher({ onNewProject, onSettings, onQuickSwitch }: {
   const ordered = useMemo(() => orderProjects(projects), [projects]);
   return (
     <Menu label="Projects" placement="bottom-start" width={280} trigger={({ triggerProps, open }) => (
-      <button type="button" className="proj-switch" {...triggerProps} data-tip={`Switch project (${SHORTCUT.quick})`}
+      <Chip className="proj-switch" {...triggerProps} data-tip={`Switch project (${SHORTCUT.quick})`}
         onClick={() => { triggerProps.onClick(); if (!open && archived === null) void loadArchivedProjects().catch(() => {}); }}>
         <span className="brand-mark" aria-hidden="true" />
         <span className="proj-switch-name">{current?.name ?? 'Assembly Line'}</span>
         {current && (current.activeRuns ?? 0) > 0 && <span className="proj-dot" aria-hidden="true" />}
         <Icon name="chevronDown" size={14} />
-      </button>
+      </Chip>
     )}>
       {() => <>
         <MenuGroup label="Projects">

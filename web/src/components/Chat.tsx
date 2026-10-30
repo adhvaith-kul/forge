@@ -10,6 +10,8 @@ import {
   Avatar, Banner, Button, ClaudeStar, EmptyState, Icon, IconButton, Listbox, Menu, MenuGroup, MenuItem, MenuItemRadio, MenuSeparator, Popover, PopoverSection,
   RadioGroup, Stepper, Submenu, Switch, confirmAction, type ListOption,
   SectionHeader,
+  Chip,
+  Card,
 } from '../ui/index.ts';
 import { LiveRun, MessageItem } from './MessageItem.tsx';
 import { Composer } from './Composer.tsx';
@@ -123,9 +125,7 @@ export function Chat(actions: ChatActions) {
         </div>
       </div>
       {unseen && (
-        <button type="button" className="new-pill" onClick={() => { toBottom(true); setUnseen(false); }}>
-          <Icon name="arrowDown" size={14} /> New messages
-        </button>
+        <Chip tone="inverse" className="new-pill" onClick={() => { toBottom(true); setUnseen(false); }}>New messages</Chip>
       )}
       {active && <ActivityLine view={view} people={people} />}
       {active ? (
@@ -302,11 +302,11 @@ function ParticipantBadge({ p, d, override, onEditRole }: {
   return (
     <Popover kind="dialog" label={`${p.name} settings`} placement="bottom-end" width={320} panelClassName="pp-panel"
       trigger={({ triggerProps }) => (
-        <button type="button" className="pbadge" {...triggerProps} aria-label={`${p.name} settings`}
+        <Chip className="pbadge" {...triggerProps} aria-label={`${p.name} settings`}
           data-tip={`${p.name}: ${model}${effort ? `, ${EFFORT_LABEL[effort] ?? effort} effort` : ''}${override ? ' (this discussion)' : ''}`}>
           <Avatar name={p.name} color={p.color} size={26} />
           {override && <span className="pbadge-dot" aria-hidden="true" />}
-        </button>
+        </Chip>
       )}>
       {close => <ParticipantPopover p={p} d={d} override={override} close={close} onEditRole={() => { close(); onEditRole(); }} />}
     </Popover>
@@ -475,8 +475,7 @@ function writeDismissed(ids: string[]) { try { localStorage.setItem('fo.dismisse
 
 function Welcome({ people, mode }: { people: Participant[]; mode: Mode }) {
   return (
-    <div className="welcome card">
-      <SectionHeader title="New discussion" />
+    <Card as="div" className="welcome" title="New discussion" headingAs="h3">
       <p>Address someone with an @mention. The mode is <strong>{MODE_LABEL[mode]}</strong>: {MODE_DESC[mode].charAt(0).toLowerCase() + MODE_DESC[mode].slice(1)}</p>
       <ul>
         {people.map(p => (
@@ -489,7 +488,7 @@ function Welcome({ people, mode }: { people: Participant[]; mode: Mode }) {
         ))}
       </ul>
       <p className="hint">Enter sends and Shift+Enter adds a line. Type <code>/wrap</code> to wrap up or <code>/stop</code> to stop everything.</p>
-    </div>
+    </Card>
   );
 }
 

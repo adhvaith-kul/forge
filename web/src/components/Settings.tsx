@@ -13,7 +13,7 @@ import { IS_MAC, SHORTCUTS, is, keysOf, type Shortcut, type ShortcutGroup } from
 import { MODE_DESC, MODE_LABEL, providerLabel } from '../lib.ts';
 import { AccountsPanel, ModelPicker } from './Dialogs.tsx';
 import { OrchSettingsFields, fromOrchForm, toOrchForm, type OrchForm } from './Merge.tsx';
-import { Banner, Button, Checkbox, ClaudeStar, IconButton, RadioGroup, Segmented, Stepper, Tabs, confirmAction, SectionHeader } from '../ui/index.ts';
+import { Banner, Button, Checkbox, ClaudeStar, IconButton, RadioGroup, Segmented, Stepper, Tabs, confirmAction, SectionHeader, OptionCard, Card } from '../ui/index.ts';
 import { hasOpenLayer } from '../ui/overlay/layers.ts';
 
 const TABS: { id: SettingsTab; label: string }[] = [
@@ -49,7 +49,7 @@ export function SettingsView() {
       <div className="work-scroll">
         <div className="settings-inner">
           {tab === 'appearance' && <AppearanceTab />}
-          {tab === 'accounts' && <section className="card"><SectionHeader as="h2" title="Accounts" /><AccountsPanel /></section>}
+          {tab === 'accounts' && <Card title="Accounts"><AccountsPanel /></Card>}
           {tab === 'defaults' && <DefaultsTab />}
           {tab === 'shortcuts' && <><ShortcutsSection /><DataSection /></>}
         </div>
@@ -69,31 +69,28 @@ function AppearanceTab() {
   return (
     <div className="appearance">
       <div className="appearance-controls">
-        <section className="card">
-          <SectionHeader as="h2" title="Colours" />
+        <Card title="Colours">
           <div className="palette-cards" role="radiogroup" aria-label="Colour scheme">
             {PALETTES.map(p => (
-              <button key={p.id} type="button" role="radio" aria-checked={a.palette === p.id} className={`palette-card${a.palette === p.id ? ' on' : ''}`}
+              <OptionCard key={p.id} checked={a.palette === p.id} className="palette-card"
                 data-palette-preview={p.id} onClick={() => setAppearance({ palette: p.id })}>
                 <span className="palette-swatches" aria-hidden="true"><i /><i /><i /><i /><i /></span>
                 <strong>{p.label}</strong><span className="hint">{p.dark} · {p.light}</span>
-              </button>
+              </OptionCard>
             ))}
           </div>
           <div className="settings-row">
             <span className="field-label">Light or dark</span>
             <Segmented label="Light or dark" value={a.mode} onChange={mode => setAppearance({ mode })} options={MODES.map(m => ({ value: m.id, label: m.label }))} />
           </div>
-        </section>
+        </Card>
 
-        <section className="card">
-          <SectionHeader as="h2" title="Fonts" />
+        <Card title="Fonts">
           <FontPicker kind="ui" title="Interface, chat and code" hint="Monospace fonts keep the terminal grid." />
           <FontPicker kind="doc" title="Documents" hint="Serif fonts for the living documents." />
-        </section>
+        </Card>
 
-        <section className="card">
-          <SectionHeader as="h2" title="Text and spacing" />
+        <Card title="Text and spacing">
           <div className="settings-row">
             <span className="field-label">Text size</span>
             <Segmented label="Text size" value={String(a.textSize)} onChange={v => setAppearance({ textSize: Number(v) as Appearance['textSize'] })}
@@ -115,7 +112,7 @@ function AppearanceTab() {
               options={MOTIONS.map(m => ({ value: m.id, label: m.label }))} />
           </div>
           <p className="field-hint">“Follow the system” uses macOS → Accessibility → Display → Reduce motion. Reduced motion stills the spinners and Claude's star and stops smooth scrolling.</p>
-        </section>
+        </Card>
         <div className="settings-actions"><Button size="sm" onClick={() => void reset()}>Reset appearance to defaults</Button></div>
       </div>
       <Preview />
@@ -147,14 +144,14 @@ function FontPicker({ kind, title, hint }: { kind: 'ui' | 'doc'; title: string; 
         {defs.map(f => {
           const on = choice.kind === 'bundled' && choice.id === f.id;
           return (
-            <button key={f.id} type="button" role="radio" aria-checked={on} className={`font-option${on ? ' on' : ''}`}
+            <OptionCard key={f.id} compact checked={on} className="font-option"
               onClick={() => set({ kind: 'bundled', id: f.id as UiFontId & DocFontId })}>
               <span className="font-option-mark" aria-hidden="true">{on ? '●' : '○'}</span>
               <span>{f.label}</span>{f.note && <span className="hint">{f.note}</span>}
-            </button>
+            </OptionCard>
           );
         })}
-        <div className={`font-option font-installed${installedOn ? ' on' : ''}`}>
+        <div className={`font-installed${installedOn ? ' is-on' : ''}`}>
           <span className="font-option-mark" aria-hidden="true">{installedOn ? '●' : '○'}</span>
           <label className="font-installed-field">
             <span>Installed on this Mac</span>
@@ -179,8 +176,7 @@ function FontPicker({ kind, title, hint }: { kind: 'ui' | 'doc'; title: string; 
 /** What the current appearance looks like, in the app's own components and tokens. */
 function Preview() {
   return (
-    <aside className="card preview" aria-label="Preview">
-      <SectionHeader as="h2" title="Preview" />
+    <Card as="aside" className="preview" label="Preview" title="Preview">
       <div className="preview-chat">
         <p className="preview-line"><span className="preview-prompt">❯</span> @Claude can the scoring job re-run safely?</p>
         <div className="preview-msg">
@@ -203,7 +199,7 @@ function Preview() {
         <span className="org-glyph st-waiting_input" aria-hidden="true" /> waiting ·{' '}
         <span className="org-glyph st-failed" aria-hidden="true" /> failed
       </p>
-    </aside>
+    </Card>
   );
 }
 
@@ -250,8 +246,7 @@ function DiscussionDefaultsCard({ value }: { value: DiscussionDefaults }) {
   };
   const available = PROVIDERS.filter(p => providers.some(x => x.provider === p));
   return (
-    <section className="card">
-      <SectionHeader as="h2" title="New group chats" />
+    <Card title="New group chats">
       {error && <Banner tone="danger">{error}</Banner>}
       <RadioGroup label="Participants" value={d.template} onChange={template => setD({ ...d, template })} options={TEMPLATES} />
       <RadioGroup label="Discussion mode" value={d.mode} onChange={mode => setD({ ...d, mode: mode as Mode })}
@@ -283,7 +278,7 @@ function DiscussionDefaultsCard({ value }: { value: DiscussionDefaults }) {
         <Button variant="primary" size="sm" loading={busy} disabled={!dirty || Object.values(d.models).some(m => m && !m.model)} onClick={() => void save()}>
           Save group defaults</Button>
       </div>
-    </section>
+    </Card>
   );
 }
 
@@ -302,8 +297,7 @@ function WorkDefaultsCard({ value }: { value: WorkDefaults }) {
     finally { setBusy(false); }
   };
   return (
-    <section className="card">
-      <SectionHeader as="h2" title="New projects · Work" />
+    <Card title="New projects · Work">
       {error && <Banner tone="danger">{error}</Banner>}
       <div className="field">
         <span className="field-label">CTO model and effort</span>
@@ -316,7 +310,7 @@ function WorkDefaultsCard({ value }: { value: WorkDefaults }) {
         <Button size="sm" disabled={!dirty || busy} onClick={() => { setForm(toOrchForm(value)); setCto({ model: value.ctoModel, effort: value.ctoEffort }); }}>Discard changes</Button>
         <Button variant="primary" size="sm" loading={busy} disabled={!dirty} onClick={() => void save()}>Save project defaults</Button>
       </div>
-    </section>
+    </Card>
   );
 }
 
@@ -331,8 +325,7 @@ export function ShortcutRow({ k }: { k: Shortcut }) {
 
 function ShortcutsSection() {
   return (
-    <section className="card">
-      <SectionHeader as="h2" title="Keyboard shortcuts" />
+    <Card title="Keyboard shortcuts">
       <p className="hint">Every shortcut the app handles. This list is generated from the same registry the key handlers use.</p>
       {GROUPS.map(g => (
         <div key={g} className="shortcut-group">
@@ -345,7 +338,7 @@ function ShortcutsSection() {
           </table>
         </div>
       ))}
-    </section>
+    </Card>
   );
 }
 
@@ -367,8 +360,7 @@ function DataSection() {
   const mb = (n: number) => `${(n / 1024 / 1024).toFixed(n < 10 * 1024 * 1024 ? 1 : 0)} MB`;
   return (
     <>
-      <section className="card">
-        <SectionHeader as="h2" title="Data" />
+      <Card title="Data">
         <dl className="kv">
           <dt>Data folder</dt><dd><code className="selectable">{sys?.dataDir ?? '…'}</code></dd>
           <dt>Database</dt><dd><code className="selectable">{sys?.dbFile ?? '…'}</code></dd>
@@ -377,9 +369,8 @@ function DataSection() {
           <Button size="sm" disabled={!sys || sys.platform !== 'darwin'} onClick={() => void attempt(() => api.reveal('data'))}>Show in Finder</Button>
         </div>
         <p className="field-hint">Everything stays on this Mac: discussions, documents, knowledge, settings and agent transcripts. Sign-in tokens and keys are in the macOS Keychain, not in this folder.</p>
-      </section>
-      <section className="card">
-        <SectionHeader as="h2" title="Backups" />
+      </Card>
+      <Card title="Backups">
         <p className="hint">A backup is a complete copy of the database, written by SQLite while the app keeps running.</p>
         <div className="settings-actions start">
           <Button variant="primary" size="sm" loading={busy} onClick={() => void backup()}>Back up now</Button>
@@ -393,9 +384,8 @@ function DataSection() {
             ))}</tbody>
           </table>
           : <p className="hint">No backups yet.</p>)}
-      </section>
-      <section className="card">
-        <SectionHeader as="h2" title="About" />
+      </Card>
+      <Card title="About">
         <dl className="kv">
           <dt>Assembly Line</dt><dd className="num">{sys?.version ?? '…'}</dd>
           <dt>Node.js</dt><dd className="num">{sys?.node ?? '…'}</dd>
@@ -404,7 +394,7 @@ function DataSection() {
           <summary>Licences and notices</summary>
           <pre className="licence-text">{licences ?? 'Loading…'}</pre>
         </details>
-      </section>
+      </Card>
     </>
   );
 }

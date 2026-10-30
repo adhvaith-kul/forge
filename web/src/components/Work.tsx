@@ -14,9 +14,11 @@ import { EFFORT_LABEL, timeLabel } from '../lib.ts';
 import { Markdown } from './Markdown.tsx';
 import { MergeCardView, MergeFeed, OrchSettingsDialog } from './Merge.tsx';
 import {
-  Banner, Button, Checkbox, ClaudeStar, Dialog, EmptyState, IconButton, RadioGroup, Segmented, Select, Stepper, Switch, Tabs, confirmAction, cx,
+  Banner, Button, Card, Checkbox, ClaudeStar, Dialog, EmptyState, IconButton, RadioGroup, RowButton, Segmented, Select, Stepper, Switch, Tabs, confirmAction, cx,
   type ListOption,
   SectionHeader,
+  LinkButton,
+  Tag,
 } from '../ui/index.ts';
 import { scrollMotion } from '../theme.ts';
 import { is } from '../shortcuts.ts';
@@ -129,8 +131,8 @@ export function WorkView() {
                 {selected
                   ? (selectedNode
                     ? <Transcript key={selectedNode.id} node={selectedNode} nodes={nodes} running={work.agents.running} tickets={work.tickets ?? []} />
-                    : <div className="card"><EmptyState icon="search" title="Agent not found"
-                        action={<Button onClick={() => selectWorkNode(null)}>Back to the CTO</Button>}>It is not part of this project.</EmptyState></div>)
+                    : <Card as="div"><EmptyState icon="search" title="Agent not found"
+                        action={<Button onClick={() => selectWorkNode(null)}>Back to the CTO</Button>}>It is not part of this project.</EmptyState></Card>)
                   : <CtoPanel cto={work.cto} workMode={workMode} tab={tab} onTab={setTab} />}
               </section>
             </div>
@@ -297,10 +299,9 @@ function OrgChart({ nodes, tickets, cto, workMode, running, selected }: {
   const totalTokens = nodes.reduce((s, n) => s + n.tokens.total, 0);
   const active = nodes.filter(n => !isTerminal(n.state)).length;
   return (
-    <section className="card org" aria-label="Org chart">
-      <SectionHeader as="h2" title="Org chart" meta={`${active} active · ${nodes.length} agent${nodes.length === 1 ? '' : 's'} · ${fmtTokens(totalTokens)} tokens reported`} />
+    <Card className="org" label="Org chart" title="Org chart" meta={`${active} active · ${nodes.length} agent${nodes.length === 1 ? '' : 's'} · ${fmtTokens(totalTokens)} tokens reported`}>
       <div className="org-tree" role="tree" aria-label="Agents" ref={list} onKeyDown={onKey}>
-        <button type="button" data-row role="treeitem" className={cx('org-row org-cto', !selected && 'is-selected')} aria-selected={!selected}
+        <RowButton data-row role="treeitem" className="org-row org-cto" selected={!selected} aria-selected={!selected}
           tabIndex={0} onClick={() => selectWorkNode(null)}>
           <span className={cx('org-glyph is-claude', `st-cto-${ctoState(cto, workMode).tone}`)} aria-hidden="true" />
           <span className="org-main">
@@ -311,7 +312,7 @@ function OrgChart({ nodes, tickets, cto, workMode, running, selected }: {
             {ctoRoot && <span className="num">{fmtTokens(nodes.filter(n => n.rootId === ctoRoot.id).reduce((s, n) => s + n.tokens.total, 0))} tok</span>}
             <span className="org-state">{ctoState(cto, workMode).label}</span>
           </span>
-        </button>
+        </RowButton>
         {rows.map(r => r.node
           ? <NodeRow key={r.key} row={r} n={r.node} now={now} selected={selected === r.node.id}
               collapsed={collapsed.has(r.key)} onToggle={() => toggle(r.key)} />
@@ -325,26 +326,26 @@ function OrgChart({ nodes, tickets, cto, workMode, running, selected }: {
         input · <span className="org-glyph st-idle" aria-hidden="true" /> idle · <span className="org-glyph st-completed" aria-hidden="true" /> completed ·{' '}
         <span className="org-glyph st-failed" aria-hidden="true" /> failed · <span className="org-glyph st-stopped" aria-hidden="true" /> stopped or interrupted
       </p>
-    </section>
+    </Card>
   );
 }
 
 function GroupRow({ row, collapsed, onToggle }: { row: Row; collapsed: boolean; onToggle: () => void }) {
   const t = row.ticket;
   return (
-    <button type="button" data-row role="treeitem" aria-expanded={row.collapsible ? !collapsed : undefined}
+    <RowButton data-row role="treeitem" expanded={row.collapsible ? !collapsed : undefined}
       className={cx('org-row org-group', t && 'is-ticket')} tabIndex={-1} onClick={onToggle}
       onKeyDown={e => { if ((is('tree.collapse', e) && !collapsed) || (is('tree.expand', e) && collapsed)) { e.preventDefault(); onToggle(); } }}>
       <span className="org-guide" aria-hidden="true">{row.guides}</span>
       <span className="org-twisty" aria-hidden="true">{row.collapsible ? (collapsed ? '▸' : '▾') : ' '}</span>
       <span className="org-head">
-        {t ? <><span className="org-kind">ticket</span><span className="org-name org-clip" data-tip={t.title}>{t.title}</span></> : <span className="org-name is-muted">{row.group}</span>}
+        {t ? <><Tag>ticket</Tag><span className="org-name org-clip" data-tip={t.title}>{t.title}</span></> : <span className="org-name is-muted">{row.group}</span>}
       </span>
       <span className="org-meta">
         {t && <TicketProgress t={t} />}
         {!t && <span className="num">{row.count}</span>}
       </span>
-    </button>
+    </RowButton>
   );
 }
 
@@ -369,8 +370,8 @@ function NodeRow({ row, n, now, selected, collapsed, onToggle }: {
   const cont = row.guides.slice(0, -3) + (row.guides.endsWith('└─ ') ? '   ' : '│  ');
   const peek = n.state === 'waiting_input' ? n.waitingFor : n.state === 'failed' ? n.error : null;
   return (
-    <button type="button" data-row role="treeitem" aria-selected={selected} aria-expanded={row.collapsible ? !collapsed : undefined}
-      className={cx('org-row org-node', `kind-${n.kind}`, selected && 'is-selected')} tabIndex={-1}
+    <RowButton data-row role="treeitem" aria-selected={selected} expanded={row.collapsible ? !collapsed : undefined}
+      className={cx('org-row org-node', `kind-${n.kind}`)} selected={selected} tabIndex={-1}
       onClick={() => selectWorkNode(n.id)}
       onKeyDown={e => {
         if (row.collapsible && ((is('tree.collapse', e) && !collapsed) || (is('tree.expand', e) && collapsed))) { e.preventDefault(); onToggle(); }
@@ -382,7 +383,7 @@ function NodeRow({ row, n, now, selected, collapsed, onToggle }: {
       <span className="org-head">
         <span className={cx('org-glyph', n.harness === 'claude_code' && 'is-claude', `st-${n.state}`)} aria-hidden="true" />
         <span className="org-name">{nodeLabel(n)}</span>
-        {n.location === 'cloud' && <span className="org-kind" data-tip="Runs in the cloud">cloud</span>}
+        {n.location === 'cloud' && <Tag tip="Runs in the cloud">cloud</Tag>}
         {model && <span className="org-model">{model}{effort ? ` · ${effort}` : ''}</span>}
       </span>
       <span className="org-meta">
@@ -395,7 +396,7 @@ function NodeRow({ row, n, now, selected, collapsed, onToggle }: {
       {n.blocked && <span className="org-task is-error">{n.blocked.detail}</span>}
       {/* Peek: what it is waiting for, or why it failed (explicit fields). */}
       {peek && <span className={cx('org-peek', n.state === 'failed' && 'is-error')}>{peek}</span>}
-    </button>
+    </RowButton>
   );
 }
 
@@ -405,25 +406,24 @@ function TicketList({ tickets, nodes, open, onOpen }: { tickets: Ticket[]; nodes
   const ref = useRef<HTMLElement>(null);
   useEffect(() => { if (open) ref.current?.querySelector(`[data-ticket="${open}"]`)?.scrollIntoView({ block: 'nearest', behavior: scrollMotion() }); }, [open]);
   return (
-    <section className="card" aria-label="Tickets" ref={ref}>
-      <SectionHeader as="h2" title="Tickets" meta={`${tickets.filter(t => !['merged', 'cancelled'].includes(t.state.phase)).length} open · ${tickets.length} total`} />
+    <Card label="Tickets" ref={ref} title="Tickets" meta={`${tickets.filter(t => !['merged', 'cancelled'].includes(t.state.phase)).length} open · ${tickets.length} total`}>
       {tickets.length === 0 ? (
         <p className="hint">No tickets yet. The CTO cuts one per <strong>Ready</strong> leaf item on the roadmap.</p>
       ) : (
         <ul className="tk-list">
           {tickets.map(t => (
             <li key={t.id} data-ticket={t.id} className={cx('tk', open === t.id && 'is-open')}>
-              <button type="button" className="tk-row" aria-expanded={open === t.id} onClick={() => onOpen(open === t.id ? null : t.id)}>
+              <RowButton className="tk-row" expanded={open === t.id} onClick={() => onOpen(open === t.id ? null : t.id)}>
                 <span className="org-twisty" aria-hidden="true">{open === t.id ? '▾' : '▸'}</span>
                 <span className="tk-title">{t.title}</span>
                 <span className="org-meta"><TicketProgress t={t} /><span className="hint">{timeLabel(t.updatedAt)}</span></span>
-              </button>
+              </RowButton>
               {open === t.id && <TicketDetailView id={t.id} updatedAt={t.updatedAt} nodes={nodes} />}
             </li>
           ))}
         </ul>
       )}
-    </section>
+    </Card>
   );
 }
 
@@ -460,7 +460,7 @@ function TicketDetailView({ id, updatedAt, nodes }: { id: string; updatedAt: str
                   <span className="subhead">Attempt {a.number}</span>{' '}
                   <span className={cx('tk-outcome', a.outcome && `is-${a.outcome}`)}>{a.outcome === 'approved' ? 'Approved' : a.outcome === 'failed' ? 'Failed' : 'In progress'}</span>
                   {a.branch && <code className="tk-branch">{a.branch}</code>}
-                  {worker && <Button variant="link" size="sm" onClick={() => selectWorkNode(worker.id)}>Worker transcript</Button>}
+                  {worker && <LinkButton size="sm" onClick={() => selectWorkNode(worker.id)}>Worker transcript</LinkButton>}
                   {a.failureReason && <p className="hint">{a.failureReason}</p>}
                   {a.findings.length > 0 && <ul className="tk-findings">{a.findings.map((f, i) => <li key={i}>{f}</li>)}</ul>}
                 </li>
@@ -553,7 +553,7 @@ function Transcript({ node, nodes, running, tickets }: { node: AgentNode; nodes:
     if (r) toast(r.stopped ? 'Stopped' : 'It was not running', 'info');
   };
   return (
-    <div className="card transcript">
+    <Card as="div" className="transcript">
       <header className="tr-head">
         <IconButton label="Back to the CTO" icon="arrowLeft" size="sm" onClick={() => selectWorkNode(null)} />
         <span className={cx('org-glyph', node.harness === 'claude_code' && 'is-claude', `st-${node.state}`)} aria-hidden="true" />
@@ -562,7 +562,7 @@ function Transcript({ node, nodes, running, tickets }: { node: AgentNode; nodes:
         {canStop && <Button variant="danger" size="sm" onClick={() => void stop()}>Stop</Button>}
       </header>
       <dl className="ukv tr-facts">
-        {parent && <><dt>Started by</dt><dd><Button variant="link" size="sm" onClick={() => selectWorkNode(parent.id)}>{nodeLabel(parent)}</Button></dd></>}
+        {parent && <><dt>Started by</dt><dd><LinkButton size="sm" onClick={() => selectWorkNode(parent.id)}>{nodeLabel(parent)}</LinkButton></dd></>}
         {ticket && <><dt>Ticket</dt><dd>{ticket.title}</dd></>}
         <dt>Model</dt><dd>{node.modelObserved ?? '—'}{node.modelRequested && node.modelRequested !== node.modelObserved ? ` (requested ${node.modelRequested})` : ''}</dd>
         <dt>Effort</dt><dd>{node.effortObserved ?? node.effortRequested ?? '—'}{node.effortObserved && node.effortRequested && node.effortObserved !== node.effortRequested ? ` (requested ${node.effortRequested})` : ''}</dd>
@@ -573,7 +573,7 @@ function Transcript({ node, nodes, running, tickets }: { node: AgentNode; nodes:
         {node.waitingFor && <><dt>Waiting for</dt><dd>{node.waitingFor}</dd></>}
         {node.error && <><dt>Error</dt><dd className="is-error">{node.error}</dd></>}
       </dl>
-      {node.modelSummary && <p className="tr-summary"><span className="tr-label">Model-written summary</span> {node.modelSummary}</p>}
+      {node.modelSummary && <p className="tr-summary"><Tag>Model-written summary</Tag> {node.modelSummary}</p>}
       <div className="tr-bar">
         <span className="hint">{mine.length} event{mine.length === 1 ? '' : 's'}{node.parentId === null && !raw ? ' · main thread' : ''}</span>
         <span className="spacer" />
@@ -587,7 +587,7 @@ function Transcript({ node, nodes, running, tickets }: { node: AgentNode; nodes:
             : <ol className="tr-list">{mine.map(e => <EventLine key={e.seq} e={e} raw={raw} rootId={node.rootId} />)}</ol>}
       </div>
       {node.parentId === null && <AgentReply node={node} live={running.includes(node.id) || node.kind === 'cto'} />}
-    </div>
+    </Card>
   );
 }
 
@@ -620,7 +620,7 @@ function EventLine({ e, raw, rootId }: { e: AgentEvent; raw: boolean; rootId: st
       case 'interrupted': return line('ev-app', `Interrupted${p.reason ? `: ${p.reason}` : ''}`);
       case 'session': return line('ev-app', `Session ${String(p.sessionId ?? '')}`);
       case 'input': return line(p.from === 'owner' ? 'ev-owner' : 'ev-input', <>
-        <span className="tr-label">{p.from === 'owner' ? 'You' : p.from === 'cto' ? 'From the CTO' : 'From the app'}</span>
+        <Tag tone={p.from === 'owner' ? 'accent' : undefined}>{p.from === 'owner' ? 'You' : p.from === 'cto' ? 'From the CTO' : 'From the app'}</Tag>
         <details className="tr-result" open={p.from === 'owner'}><summary>{clip(String(p.text ?? '').split('\n')[0], 120)}</summary>
           <pre className="tr-json">{clip(String(p.text ?? ''), 8000)}</pre></details></>);
       case 'dismissed': return line('ev-app', 'Dismissed by you');
@@ -632,8 +632,8 @@ function EventLine({ e, raw, rootId }: { e: AgentEvent; raw: boolean; rootId: st
     switch (e.subtype) {
       case 'init': return line('ev-app', <>Session started · {String(p.model ?? '')}{p.claude_code_version ? ` · Claude Code ${p.claude_code_version}` : ''}</>);
       case 'task_started': return line('ev-sub', <>Started sub-agent <strong>{String(p.subagent_type ?? p.agent_type ?? 'agent')}</strong>{p.description ? `: ${p.description}` : ''}
-        {typeof p.task_id === 'string' && <> <Button variant="link" size="sm" onClick={() => selectWorkNode(`${rootId}~${p.task_id}`)}>Open</Button></>}</>);
-      case 'task_notification': return line('ev-sub', <>Sub-agent {String(p.status ?? 'update')}{p.summary ? <> · <span className="tr-label">model-written</span> {String(p.summary)}</> : null}</>);
+        {typeof p.task_id === 'string' && <> <LinkButton size="sm" onClick={() => selectWorkNode(`${rootId}~${p.task_id}`)}>Open</LinkButton></>}</>);
+      case 'task_notification': return line('ev-sub', <>Sub-agent {String(p.status ?? 'update')}{p.summary ? <> · <Tag>model-written</Tag> {String(p.summary)}</> : null}</>);
       case 'compact_boundary': return line('ev-app', 'Context compacted');
       default: return null;
     }
@@ -719,7 +719,7 @@ function CtoPanel({ cto, workMode, tab, onTab }: { cto: CtoView; workMode: boole
   const open = cto.questions.filter(q => q.status === 'open').length;
   const st = ctoState(cto, workMode);
   return (
-    <div className="card cto">
+    <Card as="div" className="cto">
       <header className="cto-head">
         <span className="avatar cto-avatar" aria-hidden="true">CTO</span>
         <div className="cto-title">
@@ -744,7 +744,7 @@ function CtoPanel({ cto, workMode, tab, onTab }: { cto: CtoView; workMode: boole
         {tab === 'notes' && <CtoNotes notes={cto.notes} />}
         {tab === 'settings' && <CtoSettingsForm cto={cto} />}
       </div>
-    </div>
+    </Card>
   );
 }
 
@@ -823,7 +823,7 @@ export function QuestionCard({ q, tickets, onAnswered }: { q: CtoQuestion; ticke
         {blocked.length > 0 && <span className="hint">blocks {blocked.join(', ')}</span>}</header>
       <div className="cto-q-text"><Markdown text={q.text} /></div>
       {answered ? (
-        <p className="cto-q-answer"><span className="tr-label">Your answer</span>{' '}
+        <p className="cto-q-answer"><Tag>Your answer</Tag>{' '}
           {q.answerOption !== null ? <strong>{q.options[q.answerOption]}</strong> : null}{q.answerOption !== null && q.answerText ? ' — ' : ''}{q.answerText}
           {q.answeredAt && <span className="hint"> · {timeLabel(q.answeredAt)}</span>}</p>
       ) : (

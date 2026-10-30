@@ -10,7 +10,7 @@ import { Markdown } from './Markdown.tsx';
 import { KbCard } from './Knowledge.tsx';
 import { QuestionCard } from './Work.tsx';
 import { MergeCardView } from './Merge.tsx';
-import { Button, EmptyState, Icon, confirmAction, SectionHeader } from '../ui/index.ts';
+import { Button, EmptyState, Icon, confirmAction, SectionHeader, LinkButton } from '../ui/index.ts';
 
 interface Group { key: string; discussionId: string | null; label: string; documents: ReviewDocument[]; knowledge: KbItem[] }
 
@@ -41,14 +41,14 @@ export function ReviewTab() {
       {(review.questions ?? []).length > 0 && (
         <section className="review-group">
           <SectionHeader title="Questions from the CTO" count={review.questions!.length}
-            actions={<Button variant="link" size="sm" onClick={() => openWork()}>Open Work</Button>} />
+            actions={<LinkButton size="sm" onClick={() => openWork()}>Open Work</LinkButton>} />
           {review.questions!.map(q => <QuestionCard key={q.id} q={q} tickets={tickets} />)}
         </section>
       )}
       {(review.merges ?? []).length > 0 && (
         <section className="review-group">
           <SectionHeader title="Merges waiting for you" count={review.merges!.length}
-            actions={<Button variant="link" size="sm" onClick={() => openWork()}>Open Work</Button>} />
+            actions={<LinkButton size="sm" onClick={() => openWork()}>Open Work</LinkButton>} />
           {review.merges!.map(m => <MergeCardView key={m.id} m={m} />)}
         </section>
       )}
@@ -121,9 +121,9 @@ function DocReviewCard({ d }: { d: ReviewDocument }) {
     <article className="kb-item review-doc">
       <header>
         <Icon name="doc" size={14} />
-        <button type="button" className="kb-title" onClick={() => void openDocVersion(d.document.id, d.head.id)} data-tip="Open in the Documents tab">
+        <LinkButton look="title" className="kb-title" onClick={() => void openDocVersion(d.document.id, d.head.id)} data-tip="Open in the Documents tab">
           {d.document.title}
-        </button>
+        </LinkButton>
       </header>
       <p className="meta-line">
         <span>Version {d.head.number} by {who}</span><span>{timeLabel(d.head.createdAt)}</span>

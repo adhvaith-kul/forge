@@ -3,7 +3,7 @@ import { ApiError, api, type NewParticipant } from '../api.ts';
 import { attempt, loadUsage, createProject, getState, lastModelFor, loadGroups, newDiscussion, refreshGroup, refreshProviders, rememberModel, selectGroup, setState, toast, useStore } from '../store.ts';
 import type { DefaultsProvider, Effort, Mode, ModelCatalog, OpenRouterAccountView, Participant } from '../types.ts';
 import { EFFORT_LABEL, LIMIT_RESET_LABEL, MODE_DESC, MODE_LABEL, PALETTE, ROLE_PRESETS, defaultDiscussionName, participantFill, planLabel, providerLabel, usd } from '../lib.ts';
-import { Avatar, Button, Checkbox, Dialog, Field, Select, Status, Stepper, Tabs, confirmAction, type ListOption, SectionHeader } from '../ui/index.ts';
+import { Avatar, Button, Checkbox, Dialog, Field, Select, Status, Stepper, Tabs, confirmAction, type ListOption, SectionHeader, OptionCard } from '../ui/index.ts';
 
 // ------------------------------------------------------------------ catalogs
 
@@ -187,9 +187,9 @@ export function CreateGroupDialog({ projectId, onClose }: { projectId: string; o
     </>}>
       <div className="template-cards" role="radiogroup" aria-label="Template">
         {TEMPLATES.map(t => (
-          <button key={t.id} type="button" role="radio" aria-checked={template === t.id} className={`template-card${template === t.id ? ' on' : ''}`} onClick={() => pick(t.id)}>
+          <OptionCard key={t.id} checked={template === t.id} className="template-card" onClick={() => pick(t.id)}>
             <strong>{t.title}</strong><span>{t.desc}</span>
-          </button>
+          </OptionCard>
         ))}
       </div>
       <Field label="Group name" hint={projectName ? `In ${projectName}` : undefined}>
@@ -233,8 +233,11 @@ export function CreateGroupDialog({ projectId, onClose }: { projectId: string; o
                 </Field>
                 <Field label="Color">
                   <div className="swatches">
-                    {PALETTE.map(c => <button key={c} type="button" className={`swatch${c === d.color ? ' on' : ''}`} style={{ background: participantFill(c) }}
-                      onClick={() => patch(d.key, { color: c })} aria-label={`Color ${c}`} />)}
+                    {PALETTE.map(c => (
+                      // ui-allow: button, style — a colour swatch is the participant colour itself (dynamic data), not a role the primitives cover.
+                      <button key={c} type="button" className={`swatch${c === d.color ? ' on' : ''}`} style={{ background: participantFill(c) }}
+                        aria-pressed={c === d.color} onClick={() => patch(d.key, { color: c })} aria-label={`Color ${c}`} />
+                    ))}
                   </div>
                 </Field>
               </div>

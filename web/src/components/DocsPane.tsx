@@ -5,7 +5,7 @@ import { ApiError, api, download } from '../api.ts';
 import { attempt, clearDocFocus, loadDocs, openMessage, selectDoc, setRightTab, toast, toggleDocs, useStore } from '../store.ts';
 import type { DocDetail, DocVersion, Participant, Proposal } from '../types.ts';
 import { participantInk, timeLabel } from '../lib.ts';
-import { Banner, Button, Checkbox, EmptyState, Icon, IconButton, Menu, MenuItem, MenuSeparator, Segmented, Select, Status, Tabs, SectionHeader } from '../ui/index.ts';
+import { Banner, Button, Checkbox, EmptyState, Icon, IconButton, Menu, MenuItem, MenuSeparator, Segmented, Select, Status, Tabs, SectionHeader, RowButton, LinkButton, ParticipantName } from '../ui/index.ts';
 import { Markdown } from './Markdown.tsx';
 import { DiffView } from './DiffView.tsx';
 import { ChangesView } from './Changes.tsx';
@@ -173,7 +173,7 @@ function DocumentView({ detail }: { detail: DocDetail }) {
             <Button size="sm" pressed={mode === 'edit'} onClick={() => setMode(m => m === 'edit' ? 'read' : 'edit')}>
               {mode === 'edit' ? 'Done editing' : 'Edit'}</Button>
           )}
-          {mode === 'history' && <Button variant="link" size="sm" className="back-link" onClick={() => setMode('read')}>Back to document</Button>}
+          {mode === 'history' && <LinkButton size="sm" className="back-link" onClick={() => setMode('read')}>Back to document</LinkButton>}
           {!headApproved && mode !== 'edit' && (
             <Button variant="primary" size="sm" onClick={approve}>Approve version</Button>
           )}
@@ -224,7 +224,7 @@ function FocusedVersion({ detail, versionId }: { detail: DocDetail; versionId: s
   return (
     <div className="doc">
       <div className="doc-head">
-        <Button variant="link" size="sm" className="back-link" onClick={clearDocFocus}>Back to document</Button>
+        <LinkButton size="sm" className="back-link" onClick={clearDocFocus}>Back to document</LinkButton>
         <h3 className="focus-title">{detail.document.title}</h3>
         {pair && (
           <p className="meta-line">
@@ -302,10 +302,10 @@ function ProposalCard({ p, author }: { p: Proposal; author?: Participant }) {
   return (
     <article className="proposal">
       <header>
-        <span className="proposal-author" style={author ? ({ '--pc': participantInk(author.color) } as React.CSSProperties) : undefined}>{author?.name ?? 'Participant'}</span>
+        <ParticipantName color={author?.color}>{author?.name ?? 'Participant'}</ParticipantName>
         <span className="hint">proposes a change to <strong>{p.sectionPath || 'the whole document'}</strong></span>
         {preview?.stale && <Status kind="draft">Out of date</Status>}
-        {p.messageId && <Button variant="link" size="sm" onClick={() => void openMessage(p.messageId!)}>Show in chat</Button>}
+        {p.messageId && <LinkButton size="sm" onClick={() => void openMessage(p.messageId!)}>Show in chat</LinkButton>}
       </header>
       {p.rationale && <p className="proposal-why">{p.rationale}</p>}
       <Button variant="more" size="sm" aria-expanded={open} onClick={() => setOpen(v => !v)}>{open ? 'Hide changes' : 'Show changes'}</Button>
@@ -350,7 +350,7 @@ function History({ detail, people }: { detail: DocDetail; people: Map<string, Pa
       <ol className="version-list">
         {versions.map(v => (
           <li key={v.id}>
-            <button type="button" className={`version${sel === v.id ? ' on' : ''}`} onClick={() => setSel(v.id)}>
+            <RowButton className="version" selected={sel === v.id} onClick={() => setSel(v.id)}>
               <span className="version-num">Version {v.number}</span>
               {v.status === 'approved' ? <Status kind="approved" dot>Approved</Status> : <Status kind="draft" dot>Draft</Status>}
               {v.id === detail.head.id && <Status kind="neutral">Latest</Status>}
@@ -359,7 +359,7 @@ function History({ detail, people }: { detail: DocDetail; people: Map<string, Pa
                 <span>{timeLabel(v.createdAt)}</span>
                 {v.note && <span className="version-note">{v.note}</span>}
               </span>
-            </button>
+            </RowButton>
           </li>
         ))}
       </ol>

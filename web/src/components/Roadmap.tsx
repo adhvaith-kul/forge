@@ -12,7 +12,7 @@ import {
   ROADMAP_STATUSES, type RoadmapEvent, type RoadmapItem, type RoadmapLevel, type RoadmapLink, type RoadmapNode, type RoadmapStatus,
 } from '../types.ts';
 import { participantInk, timeLabel } from '../lib.ts';
-import { Button, EmptyState, IconButton, Select, confirmAction, cx, SectionHeader } from '../ui/index.ts';
+import { Button, EmptyState, IconButton, Select, confirmAction, cx, SectionHeader, LinkButton, ParticipantName, Tag } from '../ui/index.ts';
 import { scrollMotion } from '../theme.ts';
 import { is } from '../shortcuts.ts';
 
@@ -247,6 +247,7 @@ function RoadmapBody({ full }: { full: boolean }) {
               collapsed={collapsed.has(n.id)} tabbable={tabStop === n.id}
               onToggle={() => toggle(n.id)} onSelect={() => { setFocusId(n.id); selectRoadmapItem(isSel ? null : n.id); }} />
             {isSel && !full && sel && (
+              // ui-allow: style — the indent follows the row's depth in the tree (dynamic geometry).
               <div className="rm-inline-detail" style={{ '--rm-indent': `${Math.min(r.prefix.length, 9) + 2}ch` } as React.CSSProperties}>
                 <ItemDetail key={sel.node.id} place={sel} index={index} events={events} onReveal={reveal} />
               </div>
@@ -355,7 +356,7 @@ function NextUp({ nodes, onPick }: { nodes: RoadmapNode[]; onPick: (id: string) 
       {nodes.map((n, i) => (
         <span key={n.id}>
           {i > 0 && <span className="rm-sep"> · </span>}
-          <button type="button" className="rm-link" onClick={() => onPick(n.id)} data-tip={STATUS_LABEL[n.status]}>{n.title}</button>
+          <LinkButton onClick={() => onPick(n.id)} data-tip={STATUS_LABEL[n.status]}>{n.title}</LinkButton>
         </span>
       ))}
     </span>
@@ -412,11 +413,9 @@ function EventRow({ e, people, titleOf, exists, onReveal }: {
   return (
     <li className={cx('rm-event', e.undoneBy && 'is-undone')}>
       <span className="rm-event-text">
-        <span className="rm-actor" style={color ? ({ color: participantInk(color) } as React.CSSProperties) : undefined}>{who}</span>{' '}
+        <ParticipantName color={color}>{who}</ParticipantName>{' '}
         {exists && onReveal
-          // A span (not a button) so long descriptions wrap with the sentence; keyboard behaviour matches a button.
-          ? <span role="button" tabIndex={0} className="rm-link rm-event-what" onClick={() => onReveal(e.itemId)}
-              onKeyDown={k => { if (k.key === 'Enter' || k.key === ' ') { k.preventDefault(); onReveal(e.itemId); } }}>{describe(e, titleOf)}</span>
+          ? <LinkButton wrap look="title" className="rm-event-what" onClick={() => onReveal(e.itemId)}>{describe(e, titleOf)}</LinkButton>
           : <span className="rm-event-what">{describe(e, titleOf)}</span>}
         {e.undoneBy && <span className="hint"> · undone</span>}
         {e.reason && e.action !== 'undo' && e.action !== 'restore' && <span className="rm-reason"> — {e.reason}</span>}
@@ -463,7 +462,7 @@ function ItemDetail({ place, index, events, onReveal, onClose }: {
   return (
     <article className="rm-detail" aria-label={`${LEVEL_LABEL[n.level]} details`}>
       <header className="rm-detail-head">
-        <span className="rm-level">{LEVEL_LABEL[n.level]}</span>
+        <Tag>{LEVEL_LABEL[n.level]}</Tag>
         <span className="spacer" />
         {!editing && <Button size="sm" onClick={() => setEditing(true)}>Edit</Button>}
         {onClose && <IconButton label="Close details" icon="close" size="sm" onClick={onClose} />}
@@ -507,8 +506,8 @@ function ItemDetail({ place, index, events, onReveal, onClose }: {
               const dep = index.get(d)?.node;
               return (
                 <li key={d}>
-                  {dep ? <button type="button" className="rm-link" onClick={() => onReveal(d)}>
-                    {glyph(dep.level, dep.effectiveStatus)} {dep.title}</button> : <span className="hint">(removed item)</span>}
+                  {dep ? <LinkButton onClick={() => onReveal(d)}>
+                    {glyph(dep.level, dep.effectiveStatus)} {dep.title}</LinkButton> : <span className="hint">(removed item)</span>}
                   {dep && <span className="hint"> · {STATUS_LABEL[dep.effectiveStatus]}</span>}
                 </li>
               );
@@ -561,8 +560,8 @@ function LinkRow({ link }: { link: RoadmapLink }) {
     const newer = doc?.headNumber != null && link.version != null && doc.headNumber > link.version;
     return (
       <li>
-        <button type="button" className="rm-link" onClick={() => void openSpecLink(link.ref, link.section)}>
-          {doc?.title ?? 'Spec'}{link.section ? ` § ${link.section}` : ''}</button>
+        <LinkButton onClick={() => void openSpecLink(link.ref, link.section)}>
+          {doc?.title ?? 'Spec'}{link.section ? ` § ${link.section}` : ''}</LinkButton>
         {link.version != null && <span className="hint"> · version {link.version}{newer ? ` (now ${doc!.headNumber})` : ''}</span>}
         {link.note && <span className="hint"> — {link.note}</span>}
       </li>
@@ -572,7 +571,7 @@ function LinkRow({ link }: { link: RoadmapLink }) {
     const k = kb.find(x => x.id === link.ref);
     return (
       <li>
-        <button type="button" className="rm-link" onClick={() => openKnowledgeItem(link.ref)}>Knowledge: {k?.title ?? 'item'}</button>
+        <LinkButton onClick={() => openKnowledgeItem(link.ref)}>Knowledge: {k?.title ?? 'item'}</LinkButton>
         {link.note && <span className="hint"> — {link.note}</span>}
       </li>
     );
@@ -580,7 +579,7 @@ function LinkRow({ link }: { link: RoadmapLink }) {
   if (link.type === 'message') {
     return (
       <li>
-        <button type="button" className="rm-link" onClick={() => void openMessage(link.ref)}>Message in the discussion</button>
+        <LinkButton onClick={() => void openMessage(link.ref)}>Message in the discussion</LinkButton>
         {link.note && <span className="hint"> — {link.note}</span>}
       </li>
     );

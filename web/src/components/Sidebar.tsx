@@ -3,7 +3,7 @@ import { openMessage, openSettings, openUsage, openWork, selectDiscussion, selec
 import { ProjectSwitcher } from './Projects.tsx';
 import { api } from '../api.ts';
 import type { SearchResult } from '../types.ts';
-import { Button, Icon, IconButton, Status } from '../ui/index.ts';
+import { Button, Icon, IconButton, RowButton, Status } from '../ui/index.ts';
 import { relativeDay } from '../lib.ts';
 
 export function Sidebar({ onNewProject, onNewGroup, onProviders, onNewDiscussion, onProjectSettings, onQuickSwitch }: {
@@ -48,23 +48,21 @@ export function Sidebar({ onNewProject, onNewGroup, onProviders, onNewDiscussion
             )}
             {(groups ?? []).map(g => (
               <li key={g.id}>
-                <button type="button" className={`group-item${g.id === selectedGroupId ? ' active' : ''}`}
-                  aria-current={g.id === selectedGroupId ? 'true' : undefined}
+                <RowButton className="group-item" current={g.id === selectedGroupId}
                   onClick={() => void attempt(() => selectGroup(g.id))}>
                   <span className="group-hash">#</span>
                   <span className="group-name">{g.name}</span>
-                </button>
+                </RowButton>
                 {g.id === selectedGroupId && groupView && (
                   <ul className="disc-list" aria-label="Discussions">
                     {visible.map(d => (
                       <li key={d.id}>
-                        <button type="button" className={`disc-item${d.id === selectedDiscussionId ? ' active' : ''}`}
-                          aria-current={d.id === selectedDiscussionId ? 'true' : undefined}
+                        <RowButton className="disc-item" current={d.id === selectedDiscussionId}
                           onClick={() => void attempt(() => selectDiscussion(d.id))}>
                           <span className={`disc-dot ${d.status}`} data-tip={d.status === 'ended' ? 'Ended' : d.status === 'wrapping' ? 'Wrapping up' : 'Open'} aria-hidden="true" />
                           <span className="disc-topic" title={d.topic || 'Untitled discussion'}>{d.topic || 'Untitled discussion'}</span>
                           <span className="disc-date">{relativeDay(d.createdAt)}</span>
-                        </button>
+                        </RowButton>
                       </li>
                     ))}
                     {endedCount > 0 && (
@@ -75,10 +73,10 @@ export function Sidebar({ onNewProject, onNewGroup, onProviders, onNewDiscussion
                       </li>
                     )}
                     <li>
-                      <button type="button" className="disc-item disc-new" onClick={onNewDiscussion}>
+                      <RowButton className="disc-item disc-new" onClick={onNewDiscussion}>
                         <span className="disc-new-plus" aria-hidden="true">+</span>
                         <span className="disc-topic">New discussion</span>
-                      </button>
+                      </RowButton>
                     </li>
                   </ul>
                 )}
@@ -90,25 +88,25 @@ export function Sidebar({ onNewProject, onNewGroup, onProviders, onNewDiscussion
       <div className="sidebar-foot">
         {/* Work belongs to the open project: its org chart, tickets and CTO. */}
         {projectId && (
-          <button type="button" className={`provider-btn${appView === 'work' ? ' active' : ''}`} onClick={() => openWork()} aria-current={appView === 'work' ? 'page' : undefined}>
+          <RowButton className="provider-btn" selected={appView === 'work'} onClick={() => openWork()} aria-current={appView === 'work' ? 'page' : undefined}>
             <Icon name="org" size={14} />
             <span>Work</span>
             <span className={`work-flag${workMode ? ' is-on' : ''}`}>{workMode ? 'on' : 'off'}</span>
             {ctoQuestions > 0 && <Status kind="review" dot tip="Open questions from the CTO">{ctoQuestions}</Status>}
-          </button>
+          </RowButton>
         )}
         {/* Usage is app-wide, so it lives here rather than in a project's menus. */}
-        <button type="button" className={`provider-btn${appView === 'usage' ? ' active' : ''}`} onClick={openUsage} aria-current={appView === 'usage' ? 'page' : undefined}>
+        <RowButton className="provider-btn" selected={appView === 'usage'} onClick={openUsage} aria-current={appView === 'usage' ? 'page' : undefined}>
           <Icon name="gauge" size={14} />
           <span>Usage</span>
-        </button>
+        </RowButton>
         {/* App-wide settings (⌘,); when a provider needs attention it says so here and opens Accounts. */}
-        <button type="button" className={`provider-btn${appView === 'settings' ? ' active' : ''}`} aria-current={appView === 'settings' ? 'page' : undefined}
+        <RowButton className="provider-btn" selected={appView === 'settings'} aria-current={appView === 'settings' ? 'page' : undefined}
           onClick={() => (notReady > 0 ? onProviders() : openSettings())}>
           <Icon name="settings" size={14} />
           <span>Settings</span>
           {notReady > 0 && <Status kind="review" dot tip="Open Settings → Accounts">{notReady} account{notReady === 1 ? '' : 's'} need{notReady === 1 ? 's' : ''} attention</Status>}
-        </button>
+        </RowButton>
       </div>
     </nav>
   );
@@ -145,10 +143,10 @@ function HistorySearch({ projectId }: { projectId: string }) {
           {results.length === 0 && !busy && <li className="hint">No matches.</li>}
           {results.map(r => (
             <li key={r.message.id}>
-              <button type="button" className="search-hit" onClick={() => { void openMessage(r.message.id, r.message.discussionId); }}>
+              <RowButton className="search-hit" onClick={() => { void openMessage(r.message.id, r.message.discussionId); }}>
                 <span className="search-where"><span>#{r.groupName}</span><span>{r.discussionTopic || 'Untitled'}</span></span>
                 <span className="search-snippet">{renderSnippet(r.snippet)}</span>
-              </button>
+              </RowButton>
             </li>
           ))}
         </ul>

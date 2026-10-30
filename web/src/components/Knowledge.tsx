@@ -4,7 +4,7 @@ import { api } from '../api.ts';
 import { attempt, clearKbFocus, loadKb, openMessage, setRightTab, toast, useStore } from '../store.ts';
 import { KB_KINDS, type KbHistory, type KbItem, type KbKind } from '../types.ts';
 import { timeLabel } from '../lib.ts';
-import { Button, Dialog, EmptyState, Icon, Select, Status, confirmAction, type ListOption, SectionHeader } from '../ui/index.ts';
+import { Button, Dialog, EmptyState, Icon, Select, Status, confirmAction, type ListOption, SectionHeader, LinkButton, Tag } from '../ui/index.ts';
 import { Markdown } from './Markdown.tsx';
 import { scrollMotion } from '../theme.ts';
 
@@ -52,9 +52,9 @@ export function KnowledgeTab() {
       {adding && projectId && <AddItem projectId={projectId} onDone={() => setAdding(false)} />}
 
       {proposed.length > 0 && (
-        <button type="button" className="review-link" onClick={() => setRightTab('review')}>
-          <span>{proposed.length} proposed item{proposed.length === 1 ? '' : 's'} waiting for your review</span><Icon name="chevron" size={14} />
-        </button>
+        <LinkButton look="block" className="review-link" onClick={() => setRightTab('review')}>
+          <span>{proposed.length} proposed item{proposed.length === 1 ? '' : 's'} waiting for your review</span>
+        </LinkButton>
       )}
 
       {byGroup.length === 0 && proposed.length === 0 && (
@@ -170,8 +170,8 @@ export function KbCard({ item, review, showKind }: { item: KbItem; review?: bool
   return (
     <article id={`kb-${item.id}`} className={`kb-item ${item.status}`}>
       <header>
-        <button type="button" className="kb-title" onClick={() => setOpen(v => !v)} aria-expanded={open}>{item.title}</button>
-        {(review || showKind || item.status !== 'approved') && <span className="kb-kind">{KIND_SINGULAR[item.kind]}</span>}
+        <LinkButton look="title" className="kb-title" onClick={() => setOpen(v => !v)} aria-expanded={open}>{item.title}</LinkButton>
+        {(review || showKind || item.status !== 'approved') && <Tag>{KIND_SINGULAR[item.kind]}</Tag>}
         {item.status !== 'approved' && item.status !== 'proposed' && <Status kind="neutral">{item.status === 'rejected' ? 'Rejected' : 'Superseded'}</Status>}
       </header>
       {editing ? (
@@ -198,7 +198,7 @@ export function KbCard({ item, review, showKind }: { item: KbItem; review?: bool
             <div className="evidence">
               <span className="hint">Evidence</span>
               {item.evidence.map((e, n) => e.type === 'message'
-                ? <Button key={n} variant="link" size="sm" onClick={() => void openMessage(e.ref)}>{e.note ? `Message (${e.note})` : 'Message'}</Button>
+                ? <LinkButton key={n} size="sm" onClick={() => void openMessage(e.ref)}>{e.note ? `Message (${e.note})` : 'Message'}</LinkButton>
                 : <span key={n} className="hint" data-tip={e.ref}>{e.type}{e.note ? ` (${e.note})` : ''}</span>)}
             </div>
           )}

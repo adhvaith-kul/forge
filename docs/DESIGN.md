@@ -98,15 +98,34 @@ Banner (`!` / `✗` / `i`) · Toast (reverse video) · EmptyState · Tooltip (re
 Every screen uses only these components and tokens.
 
 ## Components and roles (consistency pass, 2026-10-30)
-One look per role, everywhere. If a new screen needs something not listed here, add it here first.
+One look per role, everywhere, enforced in code: screens reuse `web/src/ui` and never hand-write a `<button>`, a card,
+a meter or an inline style. `test/ui-consistency.test.ts` fails on a raw `<button`, a hand-written `card` class,
+`card-row`/`ucard`, a `style={` without a `ui-allow:` comment, `variant="link"`/`"ghost"`, or a hand-drawn meter or
+series swatch. If a new screen needs something not listed here, add it to `web/src/ui` and here first.
 
-**Buttons, by role** (`Button` `variant`):
+**The component for each job** (`web/src/ui`):
+| Job | Component |
+|---|---|
+| An action | `Button` (primary / secondary / danger / more), `IconButton` |
+| Navigation to another place | `LinkButton` (`inline` underlined, `title` strong, `block` for a quote/callout/chip; `wrap` when it must wrap with a sentence) |
+| A row in a list or tree | `RowButton` (`selected`, `current`, `expanded`; layout from the caller's class) |
+| A compact header/toolbar trigger | `Chip` (`inverse` for the "new messages" pill) |
+| One choice among cards or compact rows | `OptionCard` (role=radio; `compact`) |
+| A framed block | `Card` (title → SectionHeader, or a custom `header`; `sub` second line; `footer`) in a `CardRow` (`cols`) |
+| A section heading | `SectionHeader` (`── Title (count)`, meta, actions) |
+| A kind label | `Tag` (`warn`, `accent`) |
+| A gauge | `Meter` (`value`, `tone`, `size="sm"` for the header) |
+| A chart colour | `SeriesSwatch` (provider → series slot) |
+| A participant's name | `ParticipantName` (their colour) |
+| Empty or failed content | `EmptyState` (`inline`, `error`), `Banner` |
+
+**Buttons, by role** (`Button` `variant`, plus `LinkButton` for navigation):
 | Role | Look | Use for | Examples |
 |---|---|---|---|
 | `primary` | filled, reverse video | the one main action of a view, card or dialog | Approve version · Save settings · Approve merge · Back up now · Answer (question card) |
 | `secondary` (default) | `[ bracketed ]` | every other action, including row actions; `pressed` for toggles | Refresh all · Retry · Undo · Edit · History · Sign out · Replace · Mark all seen · Check again · Dismiss · Open (Needs you) · Cancel |
 | `danger` | `[ bracketed ]` in the danger colour | destroys or reverses something | Remove · Delete · Revert · Reject (proposal) · Remove participant · End without review · Stop |
-| `link` | underlined | navigation to another place only — never an action | Open Work · Show in chat · Message · Worker transcript · All shortcuts · ← Back to document · ← All sources |
+| `LinkButton` | underlined (or strong title / block) | navigation to another place only — never an action | Open Work · Show in chat · Message · Worker transcript · All shortcuts · ← Back to document · ← All sources · roadmap links · document chips |
 | `more` | `▸ text` / `▾ text` | show or hide more of the same place (`aria-expanded` or `aria-pressed`) | Show changes · Details · Show all 10 · Show ended (2) · Show as table · Show history · Customize |
 | `IconButton` | icon only, tooltip = label | toolbar and card-header icons | Refresh (plan card) · Back · More |
 
@@ -117,9 +136,9 @@ footers read secondary actions, then the primary action last on the right; a des
 the panes, Work, Usage, Settings, Finish and dialogs uses it, and so does every card's header. A **sub-heading** inside a
 section is `.subhead`: the same type without the rule. Counts are always `(n)` (tabs, headers).
 
-**Cards** (`Card`, or `.card` + `SectionHeader`): one frame (`--line-strong`, 8px corners, `var(--s-3) 2ch` padding),
+**Cards** (`Card` only): one frame (`--line-strong`, 8px corners, `var(--s-3) 2ch` padding),
 header, body (`var(--s-3)` gaps) and an optional footer pinned to the bottom above a dashed rule. Cards that share a row
-sit in `.card-row` and stretch to the tallest, so they are the same size. Plan cards add one second header line,
+sit in `CardRow` and stretch to the tallest, so they are the same size. Plan cards use the `sub` line for
 "updated … ago" + refresh, in every card.
 
 **Tags** (`Tag`, and the kind labels `ticket`, `merge`, `decision`, `protected`, transcript labels): a small framed chip.

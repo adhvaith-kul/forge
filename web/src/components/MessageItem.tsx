@@ -1,7 +1,7 @@
 import type React from 'react';
 import { memo, useState } from 'react';
 import type { Message, Participant, Run } from '../types.ts';
-import { Avatar, Button, ClaudeStar, Icon, IconButton, Status } from '../ui/index.ts';
+import { Avatar, Button, ClaudeStar, Icon, IconButton, Status, LinkButton, ParticipantName, Tag } from '../ui/index.ts';
 import { Markdown } from './Markdown.tsx';
 import { REASON_LABEL, participantInk, startsWithMention, timeLabel } from '../lib.ts';
 import { api } from '../api.ts';
@@ -58,7 +58,7 @@ export const MessageItem = memo(function MessageItem({ m, people, byId, onReply,
       {!owner && <Avatar name={name} color={p?.color} />}
       <div className="msg-main">
         <header className="msg-head">
-          {!owner && <span className="msg-name" style={p ? ({ '--pc': participantInk(p.color) } as React.CSSProperties) : undefined}>{name}</span>}
+          {!owner && <ParticipantName className="msg-name" color={p?.color}>{name}</ParticipantName>}
           {!owner && p?.roleTitle && <span className="msg-role">{p.roleTitle}</span>}
           {showTo && <span className="msg-to">→ {toNames.join(', ')}</span>}
           {!owner && <span className="msg-time" data-tip={new Date(m.createdAt).toLocaleString()}>{timeLabel(m.createdAt)}</span>}
@@ -69,20 +69,20 @@ export const MessageItem = memo(function MessageItem({ m, people, byId, onReply,
             {!owner && model && m.meta.effort && <span className="msg-meta" data-tip="Reasoning effort">{m.meta.effort} effort</span>}
             <span className="msg-meta msg-seq">#{m.seq}</span>
             {auto && cause && (
-              <button type="button" className="provenance" onClick={() => scrollToMessage(cause.id)}>
+              <LinkButton size="sm" className="provenance" onClick={() => scrollToMessage(cause.id)}>
                 Automatic reply to {people.get(cause.participantId ?? '')?.name ?? 'message'} #{cause.seq}
-              </button>
+              </LinkButton>
             )}
           </span>
         </header>
         {replyTo && (
-          <button type="button" className="reply-quote" onClick={() => scrollToMessage(replyTo.id)}>
+          <LinkButton look="block" className="reply-quote" onClick={() => scrollToMessage(replyTo.id)}>
             <span className="reply-quote-name">{replyTo.authorKind === 'owner' ? 'You' : people.get(replyTo.participantId ?? '')?.name}</span>
             <span className="reply-quote-text">{replyTo.text.slice(0, 160)}</span>
-          </button>
+          </LinkButton>
         )}
         <div className={`bubble${m.kind === 'synthesis' ? ' synthesis' : ''}`}>
-          {m.kind === 'synthesis' && <div className="synthesis-label">Wrap-up</div>}
+          {m.kind === 'synthesis' && <div className="synthesis-label"><Tag>Wrap-up</Tag></div>}
           {m.meta.command
             ? <span className="command-text">{m.text}</span>
             : m.text ? <Markdown text={m.text} /> : m.status === 'complete' && <span className="muted">(no text)</span>}
@@ -98,23 +98,23 @@ export const MessageItem = memo(function MessageItem({ m, people, byId, onReply,
         {(edits.length > 0 || roadmap) && (
           <div className="doc-edits">
             {edits.map(e => (
-              <button key={e.versionId} type="button" className="doc-chip" onClick={() => void openDocVersion(e.artifactId, e.versionId)}
+              <LinkButton key={e.versionId} look="block" className="doc-chip" onClick={() => void openDocVersion(e.artifactId, e.versionId)}
                 data-tip="Show what changed in this version">
-                <Icon name="doc" size={14} /><span>{e.created ? 'Created' : 'Edited'} <strong>{e.title}</strong></span>
+                <span>{e.created ? 'Created' : 'Edited'} <strong>{e.title}</strong></span>
                 <span className="doc-chip-version">version {e.number}</span>
-              </button>
+              </LinkButton>
             ))}
             {roadmap && (
-              <button type="button" className="doc-chip rm-chip" onClick={() => openRoadmapChanges(m.runId!, roadmap.count)}
+              <LinkButton look="block" className="doc-chip rm-chip" onClick={() => openRoadmapChanges(m.runId!, roadmap.count)}
                 data-tip="Show these changes on the roadmap">
                 <span>Roadmap: {roadmap.summary}</span>
-              </button>
+              </LinkButton>
             )}
           </div>
         )}
         <div className="msg-badges">
           {m.meta.askedCto && <Status kind="neutral" tip="The CTO answers in this thread">Sent to the CTO</Status>}
-          {m.meta.cto && <Button variant="link" size="sm" onClick={() => openWork()}>Open Work</Button>}
+          {m.meta.cto && <LinkButton size="sm" onClick={() => openWork()}>Open Work</LinkButton>}
           {m.meta.settled && <Status kind="approved" dot>Settled</Status>}
           {m.meta.needsOwner && <Status kind="review" dot>Needs your input</Status>}
           {superseded && <Status kind="neutral">{m.meta.supersededBy?.startsWith('run:') ? 'Retried' : 'Edited'}</Status>}
@@ -160,7 +160,7 @@ export function LiveRun({ run, text, p }: { run: Run; text: string | undefined; 
   const name = p?.name ?? 'Participant';
   if (run.status === 'awaiting_approval') {
     return (
-      <div className="approval-card">
+      <div className="approval-row">
         <Avatar name={name} color={p?.color} size={24} />
         <span>{name} wants to take an automatic turn.</span>
         <Button variant="primary" size="sm" onClick={() => void attempt(() => api.approveRun(run.id))}>Approve</Button>
@@ -182,7 +182,7 @@ export function LiveRun({ run, text, p }: { run: Run; text: string | undefined; 
       <Avatar name={name} color={p?.color} />
       <div className="msg-main">
         <header className="msg-head">
-          <span className="msg-name" style={p ? ({ '--pc': participantInk(p.color) } as React.CSSProperties) : undefined} data-tip={`${run.modelRequested}${run.effort ? `, ${run.effort} effort` : ''}`}>{name}</span>
+          <ParticipantName className="msg-name" color={p?.color} tip={`${run.modelRequested}${run.effort ? `, ${run.effort} effort` : ''}`}>{name}</ParticipantName>
           {p?.roleTitle && <span className="msg-role">{p.roleTitle}</span>}
           {run.automatic && <span className="msg-meta">Automatic</span>}
           {run.kind === 'synthesis' && <span className="msg-meta">Writing the wrap-up</span>}
