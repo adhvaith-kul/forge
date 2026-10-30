@@ -1,6 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { claudeLimitsFromEvents, codexLimitsFromResult } from '../server/usage/limits.ts';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { claudeLimitsFromEvents, claudeLimitsFromUsage, claudePlanName, codexLimitsFromResult, readClaudeLimits } from '../server/usage/limits.ts';
 import { UsageService } from '../server/usage/service.ts';
 import { setup } from './helpers.ts';
 
@@ -26,6 +30,49 @@ test('Claude limits come from the structured usage report, never the display tex
   assert.equal((s.extra as any).is_enabled, false);
   assert.equal(claudeLimitsFromEvents([{ type: 'result' }]).windows.length, 0);
   assert.match(claudeLimitsFromEvents([]).error!, /did not return a usage report/);
+});
+
+// Shape captured from Claude Code 2.1.308 `get_usage` (control request; no turn) on 2026-10-30, trimmed.
+const CLAUDE_GET_USAGE = { session: { total_cost_usd: 0 }, subscription_type: 'max', rate_limits_available: true,
+  rate_limits: { five_hour: { utilization: 3 }, limits: [
+    { kind: 'session', group: 'session', percent: 3, resets_at: '2026-10-30T20:19:59.670184+00:00', severity: 'normal', is_active: false, scope: null },
+    { kind: 'weekly_all', group: 'weekly', percent: 22, resets_at: '2026-11-01T10:59:59.670205+00:00', severity: 'normal', is_active: true, scope: null },
+    { kind: 'weekly_scoped', group: 'weekly', percent: 0, resets_at: '2026-11-01T11:00:00+00:00', severity: 'normal', is_active: false, scope: { model: { display_name: 'Fable', id: null }, surface: null } },
+  ], extra_usage: { is_enabled: false, user_disabled: true } }, behaviors: null };
+
+test('Claude limits and plan come from get_usage; the plan tier only from an explicit known value', () => {
+  const s = claudeLimitsFromUsage(CLAUDE_GET_USAGE, { fetchedAt: '2026-10-30T16:00:00Z', tier: 'default_claude_max_20x' });
+  assert.equal(s.plan, 'Max 20x');
+  assert.deepEqual(s.windows.map(w => [w.key, w.usedPercent]), [['session', 3], ['weekly_all', 22], ['weekly_scoped:Fable', 0]]);
+  assert.equal(s.error, undefined);
+  assert.equal(claudePlanName('max', null), 'Max', 'no tier recorded: the reported subscription type');
+  assert.equal(claudePlanName('max', 'some_new_tier'), 'Max', 'unknown tier: never guessed');
+  assert.equal(claudePlanName('newplan', null), 'newplan', 'unknown subscription type: shown as reported');
+  assert.equal(claudePlanName(undefined, undefined), null);
+  assert.match(claudeLimitsFromUsage({ subscription_type: 'max', rate_limits: null }).error!, /did not return a usage report/);
+});
+
+test('the Claude reader asks get_usage and never sends a message (no turn, no tokens)', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'al-usage-'));
+  const bin = path.join(dir, 'claude');
+  const fixture = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'fake-usage-claude.ts');
+  fs.writeFileSync(bin, `#!/bin/sh\nexec "${process.execPath}" "${fixture}" "$@"\n`, { mode: 0o755 });
+  const tierFile = path.join(dir, 'claude.json');
+  fs.writeFileSync(tierFile, JSON.stringify({ oauthAccount: { organizationRateLimitTier: 'default_claude_max_20x' } }));
+  const logFile = path.join(dir, 'log.jsonl');
+  process.env.FAKE_USAGE_LOG = logFile;
+  try {
+    const s = await readClaudeLimits({ bin, workDir: path.join(dir, 'w'), tierFile, timeoutMs: 10_000 });
+    assert.equal(s.error, undefined, String(s.error));
+    assert.equal(s.plan, 'Max 20x');
+    assert.deepEqual(s.windows.map(w => w.usedPercent), [3, 22]);
+    const got = fs.readFileSync(logFile, 'utf8').trim().split('\n').map(l => JSON.parse(l));
+    assert.deepEqual(got.filter(m => m.type).map(m => m.request?.subtype ?? m.type), ['initialize', 'get_usage'], 'no user message is ever sent');
+    assert.ok(got[0].argv.includes('--tools') && got[0].argv[got[0].argv.indexOf('--tools') + 1] === '');
+    process.env.FAKE_USAGE_MODE = 'error';
+    const e = await readClaudeLimits({ bin, workDir: path.join(dir, 'w'), tierFile, timeoutMs: 10_000 });
+    assert.match(e.error!, /did not return a usage report: get_usage is not supported/);
+  } finally { delete process.env.FAKE_USAGE_LOG; delete process.env.FAKE_USAGE_MODE; fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
 test('ChatGPT plan limits map from Codex account/rateLimits/read', () => {
