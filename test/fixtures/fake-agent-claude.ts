@@ -3,7 +3,7 @@
 //   "Reviewer …"  takes the next entry of its `reviewer` list (one per process)
 //   anything else (the CTO) just answers "ok".
 // Worker entry: { write?: {path: content}, report?: object, result?: subtype, api429?: true, crash?: true, sleep?: ms }
-// Reviewer entry: { invalid?: object, verdict?: object }   (no verdict → the turn ends without review_submit)
+// Reviewer entry: { invalid?: object, verdict?: object, sleep?: ms }   (no verdict → the turn ends without review_submit)
 // Exhausted lists: workers end the turn without changes; reviewers approve.
 // Env: FAKE_SCRIPT (JSON file), FAKE_LOG (jsonl), FAKE_SANDBOX=off (sandbox reported not running).
 import fs from 'node:fs';
@@ -75,6 +75,7 @@ async function turn(text: string) {
     else if (s.result) result = { subtype: s.result, is_error: s.result !== 'success' };
   } else if (role === 'reviewer') {
     const s = next() ?? { verdict: APPROVE };
+    if (s.sleep) await new Promise(r => setTimeout(r, s.sleep));
     if (s.invalid) await callTool('review_submit', s.invalid);
     if (s.verdict) await callTool('review_submit', s.verdict);
   }

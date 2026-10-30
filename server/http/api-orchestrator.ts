@@ -24,7 +24,7 @@ export function registerOrchestratorRoutes(r: Router, deps: { store: Store; bus:
 
   r.post('/agents/:id/stop', async ({ params }) => {
     const n = node(params.id);
-    return { stopped: await supervisor.stop(n.rootId) };
+    return { stopped: await supervisor.stop(n.rootId, 'owner') };
   });
 
   /** Turning work mode off stops the project's running agents (recorded as stopped, never as failures). */
@@ -35,7 +35,7 @@ export function registerOrchestratorRoutes(r: Router, deps: { store: Store; bus:
     let stopped = 0;
     if (!body.on) {
       const mine = supervisor.running().filter(id => agents.node(id)?.projectId === p.id);
-      await Promise.all(mine.map(id => supervisor.stop(id)));
+      await Promise.all(mine.map(id => supervisor.stop(id, 'owner')));
       stopped = mine.length;
     }
     bus.emit({ type: 'work_mode.updated', projectId: p.id, on: updated.workMode });

@@ -446,7 +446,7 @@ export class CtoService {
       stopWorker: async (projectId, nodeId) => {
         const n = this.o.agents.node(nodeId);
         if (!n || n.projectId !== projectId || n.externalKey !== 'root' || n.kind !== 'worker') throw new Error(`Worker ${nodeId} not found in this project.`);
-        return (await this.o.supervisor.stop(n.id)) ? `Stopped ${n.name}.` : `${n.name} was not running (state ${n.state}).`;
+        return (await this.o.supervisor.stop(n.id, 'cto')) ? `Stopped ${n.name}.` : `${n.name} was not running (state ${n.state}).`;
       },
       discussionReply: (projectId, messageId, text) => {
         const m = this.o.memory.mention(messageId);
