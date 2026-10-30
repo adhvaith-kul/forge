@@ -12,7 +12,7 @@ import type { MergeExecutor } from '../orchestrator/merger.ts';
 import { sameModel } from '../orchestrator/cto/tools.ts';
 
 export function registerWorkerRoutes(r: Router, deps: {
-  store: Store; bus: EventBus; tickets: Tickets; controller: TicketController; settings: OrchSettingsStore; merger: MergeExecutor; openrouterReady: () => Promise<boolean>;
+  store: Store; bus: EventBus; tickets: Tickets; controller: TicketController; settings: OrchSettingsStore; merger: MergeExecutor; openrouterReady: () => Promise<boolean>; dataDir?: string;
 }) {
   const { store, bus, tickets, controller, settings, merger } = deps;
   /** Information only (the owner decides, §6.4): a selected reviewer that runs on a model workers in this project used. */
@@ -31,7 +31,7 @@ export function registerWorkerRoutes(r: Router, deps: {
   r.patch('/projects/:id/orchestrator/settings', ({ params, body }) => wrap(async () => {
     const pid = project(params.id);
     if (!body || typeof body !== 'object' || Array.isArray(body)) throw new HttpError(400, 'Send the settings to change as an object.');
-    const out = settings.update(pid, body, { openrouterReady: await deps.openrouterReady() });
+    const out = settings.update(pid, body, { openrouterReady: await deps.openrouterReady(), dataDir: deps.dataDir });
     bus.emit({ type: 'cto.updated', projectId: pid, what: 'settings' });
     controller.reevaluate(pid);
     return withNotes(pid, out);

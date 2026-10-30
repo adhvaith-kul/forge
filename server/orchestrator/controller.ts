@@ -28,7 +28,7 @@ import type { GateResult } from './gating.ts';
 import type { AgentNode, Harness, StoredEvent } from './types.ts';
 import { mergeReasons, type MergeReason, type ReviewVerdict } from './mergePolicy.ts';
 import type { OrchSettingsStore, ReviewerSetting, ReviewerKind } from './settings.ts';
-import { runSandboxed, sandboxAvailable, SECRET_PATHS, type CheckRun } from './sandbox.ts';
+import { runSandboxed, sandboxAvailable, workerReadRules, type CheckRun } from './sandbox.ts';
 import { REPORT_SCHEMA, REVIEW_SUBMIT, VERDICT_SCHEMA, WORKER_REPORT, ContractError, findingLine, validateReport, validateVerdict, verdictFromSchemaOutput,
   type Verdict, type WorkerReport } from './contracts.ts';
 import type { CtoEventKind } from './cto/memory.ts';
@@ -172,7 +172,7 @@ export class TicketController {
     return {
       ...fields,
       bashAllow: s.checkCommands.map(c => `Bash(${c})`),
-      sandbox: { allowedDomains: s.allowedDomains, denyRead: [...SECRET_PATHS, this.o.dataDir], allowRead: [wt.path] },
+      sandbox: { allowedDomains: s.allowedDomains, ...workerReadRules({ worktree: wt.path, dataDir: this.o.dataDir, readable: s.readablePaths }) },
       mcp: { configFile: mcp.file, tools: [mcpToolName(WORKER_REPORT.name)] },
       cleanup: () => this.unregister(mcp),
     };
@@ -394,7 +394,7 @@ export class TicketController {
     }
     const results: CheckRun[] = [];
     for (const c of commands) {
-      const r = await runSandboxed(c, { worktree: a.worktreePath, dataDir: this.o.dataDir });
+      const r = await runSandboxed(c, { worktree: a.worktreePath, dataDir: this.o.dataDir, readable: this.o.settings.get(t.projectId).readablePaths });
       results.push(r);
       if (r.exitCode !== 0) break; // later commands are not run once one fails
     }

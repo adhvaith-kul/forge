@@ -284,7 +284,7 @@ export async function createApp(opts: AppOptions = {}) {
       registerRoadmapRoutes(r, { store, roadmap, bus });
       registerOrchestratorRoutes(r, { store, bus, supervisor, tickets });
       registerCtoRoutes(r, { store, bus, cto: ctoService, memory: ctoMemory });
-      registerWorkerRoutes(r, { store, bus, tickets, controller: ticketController, settings: orchSettings, merger: mergeExecutor,
+      registerWorkerRoutes(r, { store, bus, tickets, controller: ticketController, settings: orchSettings, merger: mergeExecutor, dataDir: config.dataDir,
         openrouterReady: async () => { const p = providers.find(x => x.id === 'openrouter'); return p ? (await p.status()).ready : false; } });
       if (openrouter) registerOpenRouterRoutes(r, { account: openrouter, changed: () => bus.emit({ type: 'provider.status', provider: 'openrouter', detail: 'key-changed' }) });
       registerSourceRoutes(r, { store, sources, repos, gh, changed: projectId => bus.emit({ type: 'sources.updated', projectId }) });
