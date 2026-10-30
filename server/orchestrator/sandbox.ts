@@ -1,7 +1,7 @@
 // The OS sandbox for commands the app runs on a worker's behalf (the project's check commands). Workers can edit the
 // files those commands execute, so the commands are treated as untrusted code:
 //   - writes only inside the attempt's worktree and a private temp dir; never the worktree's .git file
-//   - no network (localhost included)
+//   - no network (localhost included); Unix sockets only inside the worktree and temp dir
 //   - no reading of credential stores or the app's own data, except the worktree itself
 // macOS: sandbox-exec (Seatbelt), the mechanism Claude Code's own sandbox uses there. Anything else: unavailable,
 // and the orchestrator refuses to run checks or start workers that would need them (fail closed).
@@ -38,7 +38,8 @@ export function seatbeltProfile(o: { worktree: string; tmpDir: string; denyRead:
     '(version 1)',
     '(allow default)',
     '(deny network*)',
-    '(allow network* (local unix-socket))',
+    // Unix sockets only inside the worktree and temp dir: a socket elsewhere (Docker, OrbStack, agents) would be a way out.
+    `(allow network* (local unix-socket (subpath ${q(wt)}) (subpath ${q(tmp)})) (remote unix-socket (subpath ${q(wt)}) (subpath ${q(tmp)})))`,
     '(deny file-write*)',
     `(allow file-write* (subpath ${q(wt)}) (subpath ${q(tmp)}) (literal "/dev/null") (literal "/dev/zero") (literal "/dev/tty") (regex #"^/dev/fd/"))`,
     `(deny file-write* (literal ${q(path.join(wt, '.git'))}) (subpath ${q(path.join(wt, '.git'))}))`,
