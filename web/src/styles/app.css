@@ -586,6 +586,26 @@ button.pbadge:hover .avatar { outline: 1px solid var(--ink-2); outline-offset: 1
 .utable code { font-size: var(--text-code-sm); }
 .utable.compact { max-width: 560px; }
 
+/* Per-project usage: reported counts with like-for-like shares */
+.usage-foot { margin: var(--s-2) 0 0; color: var(--ink-2); font-size: var(--text-small); line-height: var(--lh-small); }
+.not-reported { color: var(--ink-3); font-style: italic; }
+.partial { margin-left: 2px; color: var(--draft); cursor: help; }
+.share { display: inline-block; min-width: 6ch; margin-left: 1ch; color: var(--ink-2); text-align: right; font-variant-numeric: tabular-nums; }
+.proj-usage { display: flex; flex-direction: column; gap: var(--s-4); }
+.proj-usage > .utable-title { margin: 0; }
+.proj-usage > .usage-foot { margin: 0; }
+.proj-block-title { margin: 0 0 var(--s-2); font-size: var(--text-small); line-height: var(--lh-small); font-weight: var(--w-strong); }
+.proj-toggle { margin-right: 1ch; padding: 0; border: 0; background: none; color: var(--ink-2); font: inherit; cursor: pointer; }
+.proj-toggle:hover { color: var(--ink); }
+.proj-toggle:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; }
+.utable .proj-sub td:first-child { padding-left: 3ch; color: var(--ink-2); }
+.utable .proj-sub td:first-child::before { content: "├ "; color: var(--ink-3); }
+.utable .proj-model td:first-child { padding-left: 3ch; font-family: var(--font-mono, inherit); color: var(--ink-2); }
+.utable .proj-model td:first-child::before { content: "· "; color: var(--ink-3); }
+.utable .proj-sub td, .utable .proj-model td { color: var(--ink-2); }
+.utable .proj-sub td:first-child, .utable .proj-model td:first-child, .utable .proj-row td:first-child { white-space: nowrap; }
+.utable .proj-model-head td { padding-left: 3ch; color: var(--ink-3); font-size: var(--text-small); border-bottom-style: none; }
+
 /* OpenRouter keys (Providers dialog) */
 .provider-row.has-settings { flex-wrap: wrap; }
 .or-settings { flex-basis: 100%; display: flex; flex-direction: column; gap: var(--s-2); padding-left: 2ch; border-left: 1px dashed var(--line-strong); }

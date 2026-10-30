@@ -298,6 +298,7 @@ if (!app.store.projects().length) {
   app.store.addParticipant({ groupId: group.id, name: 'Claude', provider: 'claude-cli', model: 'fake-large', effort: 'high', roleTitle: 'Technical Lead', color: '#A24D37' });
   const firstDisc = app.store.createDiscussion({ groupId: group.id, topic: 'Assessment engine' });
   seedUsageHistory(firstDisc.id, group.id);
+  seedWorkUsageHistory(project.id, 1);
   // Dev-only (AL_DEV_SEED=two): a second, separate project with its own group, document, knowledge and a turn waiting
   // for approval (so the switcher shows it as working). Exercises project isolation in screenshots.
   if (process.env.AL_DEV_SEED === 'two') {
@@ -316,6 +317,8 @@ if (!app.store.projects().length) {
     const { message } = app.store.appendMessage({ discussionId: pd.id, authorKind: 'owner', text: '@GPT Draft the invoice data model.', targets: [pg.id] });
     app.store.createRun({ discussionId: pd.id, participantId: pg.id, triggerMessageId: message.id, rootId: message.id, automatic: true,
       status: 'awaiting_approval', epoch: 0, provider: 'chatgpt', model: 'fake-large', effort: 'high' });
+    seedBillingRuns(pd.id, payments.id);
+    seedWorkUsageHistory(billing.id, 0.45);
   }
   seedRoadmap(project.id, group.id, firstDisc.id);
   await seedMerging(project.id);
@@ -346,6 +349,46 @@ function seedUsageHistory(discussionId: string, groupId: string) {
     }
   }
 }
+/** Dev-only: discussion runs in the second project (AL_DEV_SEED=two), so per-project shares have two sides. */
+function seedBillingRuns(discussionId: string, groupId: string) {
+  const people = app.store.participants(groupId);
+  for (let day = 12; day >= 0; day -= 2) {
+    const k = (day * 4271) % 7;
+    for (const [pid, provider, model, input, output, reasoning] of [
+      [people[1].id, 'claude-cli', 'claude-opus-5-5', 18_000 + k * 5_000, 1_900 + k * 300, null],
+      [people[0].id, 'chatgpt', 'gpt-6.1-sol', 9_000 + k * 2_000, 1_400 + k * 200, 300 + k * 60],
+    ] as const) {
+      const run = app.store.createRun({ discussionId, participantId: pid, triggerMessageId: 'seed', rootId: 'seed', automatic: false,
+        epoch: 0, provider: provider as never, model, effort: 'high', status: 'done' });
+      app.store.updateRun(run.id, { modelReported: model, endedAt: new Date().toISOString(),
+        usage: { inputTokens: input, outputTokens: output, cachedInputTokens: Math.round(input * 0.5), ...(reasoning != null ? { reasoningTokens: reasoning } : {}) } });
+      const at = new Date(Date.now() - day * 86_400_000 - (k + 2) * 900_000).toISOString();
+      app.db.prepare('UPDATE runs SET created_at=?, ended_at=? WHERE id=?').run(at, at, run.id);
+    }
+  }
+}
+
+/**
+ * Dev-only: two weeks of Work usage rows (CTO, Claude workers incl. a helper model that reports no cached input, Codex
+ * reviewers with reasoning counts, OpenRouter reviews with cost), written directly with the shapes WorkUsage records.
+ */
+function seedWorkUsageHistory(projectId: string, scale: number) {
+  const ins = app.db.prepare(`INSERT INTO work_usage (project_id, root_id, provider, model, role, input, cached, output, reasoning, cost_usd, created_at)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?)`);
+  const s = (n: number) => Math.round(n * scale);
+  for (let day = 13; day >= 0; day--) {
+    const k = (day * 6151) % 9;
+    const at = (h: number) => new Date(Date.now() - day * 86_400_000 - h * 3_600_000).toISOString();
+    ins.run(projectId, 'seed', 'claude-cli', 'claude-opus-5-5', 'cto', s(60_000 + k * 8_000), s(48_000 + k * 6_000), s(3_000 + k * 300), null, null, at(1));
+    if (day % 2 === 0) {
+      ins.run(projectId, 'seed', 'claude-cli', 'claude-sonnet-5-5', 'worker', s(240_000 + k * 30_000), s(200_000 + k * 25_000), s(14_000 + k * 1_500), null, null, at(2));
+      ins.run(projectId, 'seed', 'claude-cli', 'claude-haiku-5-5', 'worker', s(9_000 + k * 800), null, s(600 + k * 50), null, null, at(2));
+      ins.run(projectId, 'seed', 'chatgpt', 'gpt-6.1-sol', 'reviewer', s(70_000 + k * 9_000), s(20_000 + k * 2_000), s(4_000 + k * 400), s(1_500 + k * 120), null, at(3));
+    }
+    if (day % 4 === 1) ins.run(projectId, null, 'openrouter', 'openai/gpt-test', 'reviewer', s(30_000 + k * 3_000), null, s(1_800 + k * 150), null, 0.04 * scale + k * 0.004, at(4));
+  }
+}
+
 /**
  * Dev-only: a realistic roadmap for the first project — a finished phase, one in progress and one not started, with
  * acceptance criteria, a spec link and a dependency. Everything up to the first model edits is marked seen; the last few
@@ -437,6 +480,8 @@ function seedAgent(spec: Omit<RootSpec, 'id' | 'cwd'> & { cwd?: string }, events
   });
   app.agents.rebuild(id);
   app.db.prepare('UPDATE agent_nodes SET created_at=started_at WHERE root_id=?').run(id);
+  // Work usage rows were recorded live from these events; give them the events' (backdated) times.
+  app.db.prepare('UPDATE work_usage SET created_at = (SELECT received_at FROM agent_events e WHERE e.seq = work_usage.event_seq) WHERE root_id = ?').run(id);
   return id;
 }
 function cl(payload: Record<string, unknown>): Ev { return { type: 'claude', payload }; }

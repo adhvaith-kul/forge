@@ -81,6 +81,7 @@ export type AppEvent =
   | { type: 'kb.updated'; projectId: string }
   | { type: 'sources.updated'; projectId: string }
   | { type: 'usage.updated'; provider: string }
+  | { type: 'consumption.updated'; provider: string }
   | { type: 'roadmap.updated'; projectId: string }
   | { type: 'agent.updated'; projectId: string; nodes: AgentNode[] }
   | { type: 'ticket.updated'; projectId: string; ticketId: string }
@@ -102,11 +103,24 @@ export interface OpenRouterUsage {
   configured: boolean; fetchedAt: string; key?: OpenRouterKeyStatus; credits?: { totalCredits: number; totalUsage: number } | null; error?: string;
 }
 /** Measured by the app from recorded runs (provider-reported token counts; costUsd only where the provider returns it). */
-export interface UsageSums { runs: number; input: number; output: number; cached: number; reasoning: number; costUsd: number | null }
+/** Provider-reported counts. null = not reported by any request in the group; `missing` counts requests that did not report it. */
+export type UsageField = 'input' | 'cached' | 'output' | 'reasoning' | 'costUsd';
+export interface UsageSums {
+  runs: number; input: number | null; cached: number | null; output: number | null; reasoning: number | null; costUsd: number | null;
+  missing: Record<UsageField, number>;
+}
+/** Exact ratio of a group's count to the same provider's (or model's) count of the same type; null when not reported. */
+export type UsageShares = Record<UsageField, number | null>;
+export interface UsageCell extends UsageSums { share: UsageShares }
+export interface ProjectUsage {
+  projectId: string; project: string; all: UsageCell; discussion: UsageCell | null; work: UsageCell | null;
+  models: { model: string; totals: UsageSums; all: UsageCell; discussion: UsageCell | null; work: UsageCell | null }[];
+}
+export interface ProviderProjectUsage { provider: ProviderId; totals: UsageSums; projects: ProjectUsage[] }
 export interface RecentRun {
   id: string; provider: ProviderId; model: string; effort: string | null; status: string; kind: string; automatic: number;
-  createdAt: string; endedAt: string | null; project: string; participant: string | null;
-  input: number; output: number; cached: number; reasoning: number; costUsd: number | null;
+  createdAt: string; endedAt: string | null; project: string; participant: string | null; source: 'discussion' | 'work';
+  input: number | null; output: number | null; cached: number | null; reasoning: number | null; costUsd: number | null;
 }
 export interface UsageView {
   limits: { claude?: LimitsSnapshot; chatgpt?: LimitsSnapshot; openrouter?: OpenRouterUsage };
@@ -116,6 +130,8 @@ export interface UsageView {
     byModel: (UsageSums & { provider: ProviderId; model: string })[];
     byProject: (UsageSums & { projectId: string; project: string; provider: ProviderId })[];
     byDay: (UsageSums & { day: string; provider: ProviderId })[];
+    byProjectModel: (UsageSums & { projectId: string; project: string; provider: ProviderId; model: string; source: 'discussion' | 'work' })[];
+    projects: ProviderProjectUsage[];
     recent: RecentRun[];
   };
 }

@@ -3,7 +3,7 @@
 // logins, and the OpenRouter key); consumption is measured by the app from recorded runs. Nothing is projected or estimated.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { closeUsage, openUsage, refreshUsageNow, setUsageDays, useStore } from '../store.ts';
-import type { LimitWindow, LimitsSnapshot, OpenRouterUsage, ProviderId, RecentRun, UsageSums, UsageView } from '../types.ts';
+import type { LimitWindow, LimitsSnapshot, OpenRouterUsage, ProjectUsage, ProviderId, ProviderProjectUsage, RecentRun, UsageCell, UsageField, UsageSums, UsageView } from '../types.ts';
 import { LIMIT_RESET_LABEL, providerLabel, usd } from '../lib.ts';
 import { Button, EmptyState, Icon, IconButton, Segmented, Status, cx } from '../ui/index.ts';
 
@@ -133,6 +133,7 @@ export function UsageDashboard({ onProviders }: { onProviders: () => void }) {
                 <OpenRouterCard snap={usage.limits.openrouter} now={now} busy={busy === 'openrouter'}
                   onRefresh={() => void refresh('openrouter')} onProviders={onProviders} />
               </div>
+              <p className="usage-foot">Plan limits are account-wide and include use outside Assembly Line; they are not split by project.</p>
             </section>
             <Consumption usage={usage} days={days} />
           </div>
@@ -285,13 +286,10 @@ function Consumption({ usage, days }: { usage: UsageView; days: 7 | 30 }) {
       ) : (
         <>
           <DayChart rows={c.byDay} since={c.since} days={days} providers={providers} />
-          <div className="usage-tables">
-            <UsageTable title="By provider and model" rows={c.byModel} hasCost={hasCost}
-              first={[{ head: 'Provider', cell: r => <span className="series-name"><i style={{ background: seriesVar(r.provider) }} />{providerLabel(r.provider)}</span> },
-                { head: 'Model', cell: r => <code>{r.model}</code> }]} />
-            <UsageTable title="By project" rows={c.byProject} hasCost={hasCost}
-              first={[{ head: 'Project', cell: r => r.project }, { head: 'Provider', cell: r => providerLabel(r.provider) }]} />
-          </div>
+          <UsageTable title="By provider and model" rows={c.byModel} hasCost={hasCost}
+            first={[{ head: 'Provider', cell: r => <span className="series-name"><i style={{ background: seriesVar(r.provider) }} />{providerLabel(r.provider)}</span> },
+              { head: 'Model', cell: r => <code>{r.model}</code> }]} />
+          <ProjectUsageSection blocks={c.projects} />
           <RecentTable rows={c.recent} />
         </>
       )}
@@ -306,14 +304,15 @@ function UsageTable<R extends UsageSums>({ title, rows, first, hasCost }: { titl
       <h3 className="utable-title">{title}</h3>
       <table className="utable">
         <thead><tr>{first.map(c => <th key={c.head} scope="col">{c.head}</th>)}
-          <th scope="col" className="num">Requests</th><th scope="col" className="num">Input</th><th scope="col" className="num">Output</th>
-          <th scope="col" className="num">Cached</th>{hasCost && <th scope="col" className="num">Cost</th>}</tr></thead>
+          <th scope="col" className="num">Requests</th><th scope="col" className="num" title="Input tokens, including cached input">Input</th>
+          <th scope="col" className="num">Cached input</th><th scope="col" className="num">Output</th>
+          <th scope="col" className="num" title="Part of output, where the provider reports it">Reasoning</th>{hasCost && <th scope="col" className="num">Cost</th>}</tr></thead>
         <tbody>
           {rows.map((r, i) => (
             <tr key={i}>{first.map(c => <td key={c.head}>{c.cell(r)}</td>)}
-              <td className="num">{nf.format(r.runs)}</td><td className="num" title={nf.format(r.input)}>{tokens(r.input)}</td>
-              <td className="num" title={nf.format(r.output)}>{tokens(r.output)}</td><td className="num" title={nf.format(r.cached)}>{tokens(r.cached)}</td>
-              {hasCost && <td className="num">{r.costUsd != null ? usd(r.costUsd) : '—'}</td>}</tr>
+              <td className="num">{nf.format(r.runs)}</td>
+              {(['input', 'cached', 'output', 'reasoning'] as const).map(f => <td key={f} className="num"><Count sums={r} field={f} /></td>)}
+              {hasCost && <td className="num"><Count sums={r} field="costUsd" /></td>}</tr>
           ))}
         </tbody>
       </table>
@@ -321,10 +320,120 @@ function UsageTable<R extends UsageSums>({ title, rows, first, hasCost }: { titl
   );
 }
 
+const ROLE_LABEL: Record<string, string> = { cto: 'CTO', worker: 'Worker', reviewer: 'Reviewer' };
+const FIELD_LABEL: Record<UsageField, string> = { input: 'input', cached: 'cached input', output: 'output', reasoning: 'reasoning', costUsd: 'cost' };
+
+/** One reported value, or "not reported". Never shows 0 for a missing report. */
+function Value({ v, cost }: { v: number | null; cost?: boolean }) {
+  if (v === null) return <span className="not-reported">not reported</span>;
+  return <span title={cost ? undefined : nf.format(v)}>{cost ? usd(v) : tokens(v)}</span>;
+}
+
+/** A summed field; marks a sum that some requests did not report into. */
+function Count({ sums, field }: { sums: UsageSums; field: UsageField }) {
+  const v = sums[field];
+  const missing = sums.missing[field];
+  return (
+    <>
+      <Value v={v} cost={field === 'costUsd'} />
+      {v !== null && missing > 0 && <sup className="partial" title={`${missing} of ${sums.runs} requests did not report ${FIELD_LABEL[field]}; the sum covers the others.`}>*</sup>}
+    </>
+  );
+}
+
+/** "83.2%" — an exact ratio, rounded only for display (the tooltip has the counts). */
+function pct(share: number) {
+  if (share === 1) return '100%';
+  if (share > 0 && share < 0.001) return '<0.1%';
+  return `${(share * 100).toFixed(1)}%`;
+}
+
+function ShareCell({ cell, field, whole, of }: { cell: UsageCell | null; field: UsageField; whole: UsageSums; of: string }) {
+  if (!cell) return <td className="num"><span className="hint">—</span></td>;
+  const v = cell[field], share = cell.share[field], w = whole[field];
+  const fmt = (x: number) => (field === 'costUsd' ? usd(x) : nf.format(x));
+  return (
+    <td className="num">
+      <Count sums={cell} field={field} />
+      {share !== null && v !== null && w !== null && (
+        <span className="share" title={`${fmt(v)} of ${fmt(w)} ${of} ${FIELD_LABEL[field]}${field === 'costUsd' ? '' : ' tokens'}`}>{pct(share)}</span>
+      )}
+    </td>
+  );
+}
+
+/** Per provider: projects with Discussions / Work, each count with its share of the same provider's count of that type. */
+function ProjectUsageSection({ blocks }: { blocks: ProviderProjectUsage[] }) {
+  const ordered = SERIES.flatMap(p => blocks.filter(b => b.provider === p));
+  return (
+    <section className="proj-usage" aria-labelledby="proj-usage-h">
+      <h3 id="proj-usage-h" className="utable-title">By project</h3>
+      <p className="usage-foot">Counts are the providers' reported tokens. Shares compare like with like: same provider, same model, same token type.
+        A project's share is of that provider's total; an expanded model row's share is of that model's total across projects.</p>
+      {ordered.map(b => <ProviderProjects key={b.provider} block={b} />)}
+    </section>
+  );
+}
+
+function ProviderProjects({ block }: { block: ProviderProjectUsage }) {
+  const [open, setOpen] = useState<Set<string>>(new Set());
+  const t = block.totals;
+  const label = providerLabel(block.provider);
+  // A column only when this provider reported it in the window; otherwise one line says so.
+  const fields = (['input', 'cached', 'output', 'reasoning', 'costUsd'] as const).filter(f => t[f] !== null);
+  const notReported = (['cached', 'reasoning'] as const).filter(f => t[f] === null);
+  const partial = fields.some(f => t.missing[f] > 0);
+  const toggle = (id: string) => setOpen(s => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  const head: Record<UsageField, string> = { input: 'Input', cached: 'Cached input', output: 'Output', reasoning: 'Reasoning', costUsd: 'Cost' };
+  const sub = (name: string, c: UsageCell | null, whole: UsageSums, of: string, cls: string, key: string) => (
+    <tr key={key} className={cls}>
+      <td>{name}</td><td className="num">{c ? nf.format(c.runs) : <span className="hint">—</span>}</td>
+      {fields.map(f => <ShareCell key={f} cell={c} field={f} whole={whole} of={of} />)}
+    </tr>
+  );
+  return (
+    <div className="utable-wrap proj-block">
+      <h4 className="proj-block-title"><span className="series-name"><i style={{ background: seriesVar(block.provider) }} />{label}</span></h4>
+      <table className="utable">
+        <thead><tr><th scope="col">Project</th><th scope="col" className="num">Requests</th>
+          {fields.map(f => <th key={f} scope="col" className="num" title={f === 'input' ? 'Including cached input' : f === 'reasoning' ? 'Part of output' : undefined}>{head[f]}</th>)}</tr></thead>
+        <tbody>
+          {block.projects.map((p: ProjectUsage) => {
+            const isOpen = open.has(p.projectId);
+            return [
+              <tr key={p.projectId} className="proj-row">
+                <td>
+                  <button type="button" className="proj-toggle" aria-expanded={isOpen} onClick={() => toggle(p.projectId)}
+                    aria-label={`${isOpen ? 'Hide' : 'Show'} models for ${p.project}`}>{isOpen ? '▾' : '▸'}</button>
+                  <strong>{p.project}</strong>
+                </td>
+                <td className="num">{nf.format(p.all.runs)}</td>
+                {fields.map(f => <ShareCell key={f} cell={p.all} field={f} whole={t} of={`${label}`} />)}
+              </tr>,
+              sub('Discussions', p.discussion, t, label, 'proj-sub', `${p.projectId}:d`),
+              sub('Work', p.work, t, label, 'proj-sub', `${p.projectId}:w`),
+              ...(isOpen ? [
+                <tr key={`${p.projectId}:mh`} className="proj-model-head"><td colSpan={2 + fields.length}>By model · share of each model's total across projects</td></tr>,
+                ...p.models.map(m => sub(m.model, m.all, m.totals, m.model, 'proj-model', `${p.projectId}:m:${m.model}`)),
+              ] : []),
+            ];
+          })}
+        </tbody>
+      </table>
+      {(notReported.length > 0 || partial) && (
+        <p className="usage-foot">
+          {notReported.length > 0 && <>{notReported.map(f => FIELD_LABEL[f]).join(' and ').replace(/^./, c => c.toUpperCase())}: not reported by {label} in this period. </>}
+          {partial && <>* Some requests did not report this field; the sum and share cover the requests that did.</>}
+        </p>
+      )}
+    </div>
+  );
+}
+
 function RecentTable({ rows }: { rows: RecentRun[] }) {
   return (
     <div className="utable-wrap">
-      <h3 className="utable-title">Recent requests</h3>
+      <h3 className="utable-title">Recent requests <span className="usage-h-note">discussions and Work</span></h3>
       <table className="utable">
         <thead><tr><th scope="col">Time</th><th scope="col">Project</th><th scope="col">Participant</th><th scope="col">Model</th>
           <th scope="col">Effort</th><th scope="col" className="num">In</th><th scope="col" className="num">Out</th><th scope="col" className="num">Cost</th>
@@ -334,12 +443,12 @@ function RecentTable({ rows }: { rows: RecentRun[] }) {
             <tr key={r.id}>
               <td title={new Date(r.createdAt).toLocaleString()}>{when(r.createdAt)}</td>
               <td>{r.project}</td>
-              <td>{r.participant ?? '—'}{r.automatic ? <span className="hint"> · auto</span> : null}</td>
+              <td>{r.source === 'work' ? <>{ROLE_LABEL[r.participant ?? ''] ?? 'Work'}<span className="hint"> · Work</span></> : r.participant ?? '—'}{r.automatic ? <span className="hint"> · auto</span> : null}</td>
               <td><span className="series-name"><i style={{ background: seriesVar(r.provider) }} /><code>{r.model}</code></span></td>
               <td>{r.effort ?? '—'}</td>
-              <td className="num" title={nf.format(r.input)}>{tokens(r.input)}</td>
-              <td className="num" title={nf.format(r.output)}>{tokens(r.output)}</td>
-              <td className="num">{r.costUsd != null ? usd(r.costUsd) : '—'}</td>
+              <td className="num"><Value v={r.input} /></td>
+              <td className="num"><Value v={r.output} /></td>
+              <td className="num"><Value v={r.costUsd} cost /></td>
               <td>{r.status === 'done' ? 'done' : <Status kind={r.status === 'failed' ? 'error' : 'neutral'}>{r.status}</Status>}</td>
             </tr>
           ))}
