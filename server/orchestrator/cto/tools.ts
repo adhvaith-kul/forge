@@ -1,5 +1,6 @@
 // The CTO's tools (docs/ORCHESTRATOR.md §3.3), served over the app's MCP endpoint. Permissions are enforced here
-// and in the services they call, never by the prompt. There is no merge tool and no file-writing tool.
+// and in the services they call, never by the prompt. There is no file-writing tool and nothing that pushes: merge_ticket
+// asks the app to merge an eligible change into the project's base branch in its own clone (§8 O4); the app re-checks.
 import type { ToolSpec } from '../../providers/types.ts';
 import type { Roadmap, TreeNode } from '../../core/roadmap.ts';
 import { renderTree } from '../../core/roadmapTools.ts';
@@ -19,12 +20,12 @@ export interface CtoTool { spec: ToolSpec; act: boolean; run(args: any, ctx: Cto
  * reserved for per-ticket budgets (not built yet).
  */
 export type SpawnRefusalCode = 'concurrency_full' | 'budget_exhausted' | 'rate_limited' | 'ticket_locked' | 'work_mode_off' | 'no_repository' | 'invalid'
-  // O3: no reviewers selected; the worker's model is also a selected reviewer; no OS sandbox for the worker or its checks.
-  | 'not_configured' | 'reviewer_conflict' | 'sandbox_unavailable';
+  // O3: no reviewers selected; no OS sandbox for the worker or its checks.
+  | 'not_configured' | 'sandbox_unavailable';
 
 export interface CtoActions {
   spawnWorker(projectId: string, a: { ticketId: string; harness: Harness; model?: string; effort?: string; instructions: string; budget?: { maxTurns?: number; tokenCap?: number } }, ctx: CtoToolCtx):
-    Promise<{ ok: true; nodeId: string; attempt: number; branch: string; worktree: string } | { ok: false; code: SpawnRefusalCode; message: string }>;
+    Promise<{ ok: true; nodeId: string; attempt: number; branch: string; worktree: string; note?: string } | { ok: false; code: SpawnRefusalCode; message: string }>;
   messageWorker(projectId: string, nodeId: string, text: string): string;
   stopWorker(projectId: string, nodeId: string): Promise<string>;
   discussionReply(projectId: string, messageId: string, text: string, ctx: CtoToolCtx): string;
@@ -32,6 +33,8 @@ export interface CtoActions {
   requestReview(projectId: string, ticketId: string, r: { kind: 'gpt' | 'claude' | 'openrouter'; model: string; effort?: string }): Promise<string>;
   resumeTicket(projectId: string, ticketId: string): string;
   branchStatus(projectId: string, branch?: string): Promise<string>;
+  /** Merges a ready_to_merge ticket (O4); a refusal comes back as text with its code and reasons. */
+  mergeTicket(projectId: string, ticketId: string): Promise<string>;
   changed(projectId: string, what: 'questions' | 'memory' | 'tickets'): void;
 }
 
@@ -201,7 +204,7 @@ export function ctoTools(deps: { roadmap: Roadmap; tickets: Tickets; agents: Age
         if (a.harness !== 'claude_code' && a.harness !== 'codex') return 'refused: invalid — harness must be claude_code or codex.';
         const r = await actions.spawnWorker(c.projectId, { ticketId: String(a.ticket_id), harness: a.harness, model: optStr(a.model, 'model'), effort: optStr(a.effort, 'effort', 20),
           instructions: str(a.instructions, 'instructions'), budget: { maxTurns: a.max_turns, tokenCap: a.token_cap } }, c);
-        return r.ok ? `Started worker ${r.nodeId} (attempt ${r.attempt}) on branch ${r.branch} in ${r.worktree}.` : `refused: ${r.code} — ${r.message}`;
+        return r.ok ? `Started worker ${r.nodeId} (attempt ${r.attempt}) on branch ${r.branch} in ${r.worktree}.${r.note ? ` Note: ${r.note}` : ''}` : `refused: ${r.code} — ${r.message}`;
       },
     },
     {
@@ -216,7 +219,7 @@ export function ctoTools(deps: { roadmap: Roadmap; tickets: Tickets; agents: Age
     },
     {
       act: true,
-      spec: { name: 'review_request', description: 'Run an extra review of a ticket\'s latest output now, by a reviewer on a different model than its author. Advisory: the owner\'s selected reviewers decide each output; this verdict comes back to you as an event.',
+      spec: { name: 'review_request', description: 'Run an extra review of a ticket\'s latest output now. Any model may review; a reviewer from another provider than the author usually catches more. Advisory: the owner\'s selected reviewers decide each output; this verdict comes back to you as an event.',
         parameters: obj({ ticket_id: S('Ticket id'), harness: { type: 'string', enum: ['claude_code', 'codex', 'openrouter'] }, model: S('Reviewer model id'), effort: S('Optional effort') }, ['ticket_id', 'harness', 'model']) },
       async run(a, c) {
         const t = ownTicket(c.projectId, a.ticket_id);
@@ -225,8 +228,6 @@ export function ctoTools(deps: { roadmap: Roadmap; tickets: Tickets; agents: Age
         const attempt = tickets.attempts(t.id).at(-1);
         const author = attempt?.workerNodeId ? agents.node(attempt.workerNodeId) : undefined;
         if (!author) throw new Error(`Ticket ${t.id} has no worker output to review yet.`);
-        const authorModel = author.modelObserved ?? author.modelRequested;
-        if (authorModel && sameModel(authorModel, model)) throw new Error(`The reviewer must be a different model from the author (${authorModel}).`);
         const effort = optStr(a.effort, 'effort', 20);
         const rr = memory.requestReview(c.projectId, { ticketId: t.id, harness: a.harness, model, effort, turnId: c.turnId });
         const kind = a.harness === 'claude_code' ? 'claude' : a.harness === 'codex' ? 'gpt' : 'openrouter';
@@ -235,6 +236,12 @@ export function ctoTools(deps: { roadmap: Roadmap; tickets: Tickets; agents: Age
         actions.changed(c.projectId, 'tickets');
         return `Review requested [${rr.id}] (review ${reviewId}): ${rr.harness} ${rr.model} on ticket ${t.id}. The verdict comes back as an event.`;
       },
+    },
+    {
+      act: true,
+      spec: { name: 'merge_ticket', description: 'Merge a ticket whose approved output is ready to merge (only under the owner\'s "CTO merges eligible changes" policy; anything waiting for the owner is theirs). The app re-checks eligibility against the current base branch, merges in its own copy of the repository (never pushed), runs the checks on the merge result and marks the roadmap item Done. Otherwise it refuses with the reasons; conflicts or failing checks on the merge result send the ticket back to its worker.',
+        parameters: obj({ ticket_id: S('Ticket id') }, ['ticket_id']) },
+      async run(a, c) { const r = await actions.mergeTicket(c.projectId, ownTicket(c.projectId, a.ticket_id).id); actions.changed(c.projectId, 'tickets'); return r; },
     },
     {
       act: true,

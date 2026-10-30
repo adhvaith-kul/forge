@@ -216,24 +216,31 @@ test('a reviewer that ends without a verdict fails the review (paused, not count
   await app.supervisor.stopAll();
 });
 
-test('different model: a reviewer on the worker\'s model is refused at spawn and skipped at review; no reviewers or no sandbox → refused', async () => {
+test('same model is the owner\'s choice: a reviewer on the worker\'s model is allowed (with a note); no reviewers or no sandbox → refused', async () => {
   const none = await setup('NoReviewers', {}, {});
   assert.match(await none.spawn(), /^refused: not_configured/);
 
-  const s = await setup('SameModel', { reviewers: [{ kind: 'claude', model: 'claude-opus-5-5' }] }, { worker: [{}] });
-  assert.match(await s.spawn({ model: 'claude-opus-5-5' }), /^refused: reviewer_conflict/);
+  const s = await setup('SameModel', { reviewers: [{ kind: 'claude', model: 'claude-opus-5-5' }] }, { worker: [{ write: { 'same.txt': '1' } }] });
   process.env.FAKE_SANDBOX = 'off';
   try {
     assert.match(await s.spawn({ model: 'claude-sonnet-5-5' }), /^refused: sandbox_unavailable — .*not running/);
   } finally { delete process.env.FAKE_SANDBOX; }
   assert.equal(execFileSync('git', ['branch', '--list', 'al/*'], { cwd: s.repo.clonePath }).toString().trim(), '', 'the refused attempt left no branch');
   assert.equal(s.t().state.phase, 'open');
-  // No model given: the CLI's default turns out to be the reviewer's model → skipped, and the ticket waits (not a failure).
-  assert.match(await s.spawn({ model: undefined }), /^Started worker/);
-  await until(() => s.t().state.paused?.reason === 'review_failed', 'no eligible reviewer');
+  // The worker runs on the reviewer's own model: allowed, and the CTO is told it is usually better to mix providers.
+  const out = await s.spawn({ model: 'claude-opus-5-5' });
+  assert.match(out, /^Started worker/);
+  assert.match(out, /claude-opus-5-5 is also a selected reviewer \(claude\)\. Reviews by the same model are allowed; a different provider usually catches more\./);
+  await until(() => s.t().state.phase === 'awaiting_merge', 'reviewed by the same model and approved');
+  await app.controller.idle();
   const [rv] = s.work().reviews;
-  assert.equal(rv.status, 'skipped');
-  assert.match(rv.error!, /Same model as the author \(claude-opus-5-5\)/);
+  assert.equal(rv.status, 'approved');
+  assert.equal(rv.model, 'claude-opus-5-5');
+  const m = s.work().merges.at(-1)!;
+  assert.ok(!m.reasons.some(r => /same model|skipped/i.test(r)), 'same-model reviews do not block merging');
+  // The settings view carries the same note as information.
+  const settings = (await api(`/projects/${s.project.id}/orchestrator/settings`)).body;
+  assert.deepEqual(settings.notes, ['The claude reviewer (claude-opus-5-5) runs on a model your workers use. Reviews by the same model are allowed; a different provider usually catches more.']);
   await app.supervisor.stopAll();
 });
 

@@ -26,12 +26,11 @@ import type { Effect, TicketEvent, PauseReason } from './attempts.ts';
 import type { Worktrees, Worktree } from './worktrees.ts';
 import type { GateResult } from './gating.ts';
 import type { AgentNode, Harness, StoredEvent } from './types.ts';
-import { evaluateMerge, type ReviewVerdict } from './mergePolicy.ts';
+import { mergeReasons, type MergeReason, type ReviewVerdict } from './mergePolicy.ts';
 import type { OrchSettingsStore, ReviewerSetting, ReviewerKind } from './settings.ts';
 import { runSandboxed, sandboxAvailable, SECRET_PATHS, type CheckRun } from './sandbox.ts';
 import { REPORT_SCHEMA, REVIEW_SUBMIT, VERDICT_SCHEMA, WORKER_REPORT, ContractError, findingLine, validateReport, validateVerdict, verdictFromSchemaOutput,
   type Verdict, type WorkerReport } from './contracts.ts';
-import { sameModel } from './cto/tools.ts';
 import type { CtoEventKind } from './cto/memory.ts';
 
 type J = Record<string, any>;
@@ -51,7 +50,19 @@ export interface ReviewRow {
 }
 export interface OutputRow { id: string; ticketId: string; attempt: number; output: number; commitSha: string; workerNodeId: string | null; report: WorkerReport | null; createdAt: string }
 export interface CheckRow { id: string; ticketId: string; attempt: number; output: number; commitSha: string; status: 'running' | 'passed' | 'failed' | 'not_configured'; results: CheckRun[]; createdAt: string; endedAt: string | null }
-export interface MergeRow { id: string; ticketId: string; projectId: string; attempt: number; output: number; commitSha: string; eligible: boolean; reasons: string[]; status: 'ready_to_merge' | 'awaiting_owner'; createdAt: string }
+/**
+ * One merge candidate (an approved output). Status: ready_to_merge (the CTO may merge it) | awaiting_owner →
+ * merging → merged (→ reverted); or refused (a re-check failed; the ticket moved on), rejected (by the owner),
+ * superseded (a newer output replaced it).
+ */
+export type MergeStatus = 'ready_to_merge' | 'awaiting_owner' | 'merging' | 'merged' | 'refused' | 'rejected' | 'superseded' | 'reverted';
+export interface MergeCheck { status: 'passed' | 'failed' | 'not_configured' | 'same_tree'; results: CheckRun[] }
+export interface MergeRow {
+  id: string; ticketId: string; projectId: string; attempt: number; output: number; commitSha: string; eligible: boolean; reasons: string[];
+  reasonCodes: string[]; status: MergeStatus; createdAt: string; baseSha: string | null; changedPaths: string[]; diffStat: string | null;
+  requestedBy: 'cto' | 'owner' | null; requestedAt: string | null; overrideCodes: string[] | null; note: string | null; mergeChecks: MergeCheck | null;
+  mergeCommit: string | null; mergedBy: 'cto' | 'owner' | null; mergedAt: string | null; outcome: string | null; revertCommit: string | null; revertedAt: string | null;
+}
 
 const mapReview = (r: J): ReviewRow => ({ id: r.id, ticketId: r.ticket_id, attempt: r.attempt, output: r.output, commitSha: r.commit_sha, round: r.round, reviewer: r.reviewer,
   model: r.model, effort: r.effort, nodeId: r.node_id, status: r.status, verdict: json(r.verdict, null), error: r.error, createdAt: r.created_at, endedAt: r.ended_at });
@@ -59,8 +70,11 @@ const mapOutput = (r: J): OutputRow => ({ id: r.id, ticketId: r.ticket_id, attem
   report: json(r.report, null), createdAt: r.created_at });
 const mapCheck = (r: J): CheckRow => ({ id: r.id, ticketId: r.ticket_id, attempt: r.attempt, output: r.output, commitSha: r.commit_sha, status: r.status, results: json(r.results, []),
   createdAt: r.created_at, endedAt: r.ended_at });
-const mapMerge = (r: J): MergeRow => ({ id: r.id, ticketId: r.ticket_id, projectId: r.project_id, attempt: r.attempt, output: r.output, commitSha: r.commit_sha,
-  eligible: r.eligible === 1, reasons: json(r.reasons, []), status: r.status, createdAt: r.created_at });
+export const mapMerge = (r: J): MergeRow => ({ id: r.id, ticketId: r.ticket_id, projectId: r.project_id, attempt: r.attempt, output: r.output, commitSha: r.commit_sha,
+  eligible: r.eligible === 1, reasons: json(r.reasons, []), reasonCodes: json(r.reason_codes, []), status: r.status, createdAt: r.created_at, baseSha: r.base_sha ?? null,
+  changedPaths: json(r.changed_paths, []), diffStat: r.diff_stat ?? null, requestedBy: r.requested_by ?? null, requestedAt: r.requested_at ?? null,
+  overrideCodes: json(r.override_codes, null), note: r.note ?? null, mergeChecks: json(r.merge_checks, null), mergeCommit: r.merge_commit ?? null,
+  mergedBy: r.merged_by ?? null, mergedAt: r.merged_at ?? null, outcome: r.outcome ?? null, revertCommit: r.revert_commit ?? null, revertedAt: r.reverted_at ?? null });
 
 export interface ControllerOptions {
   db: Db;
@@ -86,7 +100,10 @@ export interface ControllerOptions {
 }
 
 /** Typed refusal codes the controller adds to worker_spawn. */
-export type WorkerRefusal = { ok: false; code: 'not_configured' | 'reviewer_conflict' | 'sandbox_unavailable'; message: string };
+export type WorkerRefusal = { ok: false; code: 'not_configured' | 'sandbox_unavailable'; message: string };
+
+/** The owner's note when a reviewer runs on a worker's own model: allowed (the owner decides, §6.4), shown as advice. */
+export const SAME_MODEL_NOTE = 'Reviews by the same model are allowed; a different provider usually catches more.';
 
 export class TicketController {
   private readonly o: ControllerOptions;
@@ -116,7 +133,7 @@ export class TicketController {
   outputs(ticketId: string): OutputRow[] { return this.o.db.prepare('SELECT * FROM ticket_outputs WHERE ticket_id=? ORDER BY attempt, output').all(ticketId).map(mapOutput); }
   checks(ticketId: string): CheckRow[] { return this.o.db.prepare('SELECT * FROM ticket_checks WHERE ticket_id=? ORDER BY created_at, rowid').all(ticketId).map(mapCheck); }
   reviews(ticketId: string): ReviewRow[] { return this.o.db.prepare('SELECT * FROM ticket_reviews WHERE ticket_id=? ORDER BY created_at, rowid').all(ticketId).map(mapReview); }
-  merges(projectId: string, status?: MergeRow['status']): MergeRow[] {
+  merges(projectId: string, status?: MergeStatus): MergeRow[] {
     return this.o.db.prepare(`SELECT * FROM ticket_merges WHERE project_id=? ${status ? 'AND status=?' : ''} ORDER BY created_at, rowid`).all(...(status ? [projectId, status] : [projectId])).map(mapMerge);
   }
   review(id: string): ReviewRow | undefined { const r = this.o.db.prepare('SELECT * FROM ticket_reviews WHERE id=?').get(id); return r ? mapReview(r as J) : undefined; }
@@ -135,10 +152,6 @@ export class TicketController {
   precheckWorker(projectId: string, a: { harness: Harness; model?: string }): WorkerRefusal | undefined {
     const s = this.o.settings.get(projectId);
     if (!s.reviewers.length) return { ok: false, code: 'not_configured', message: 'No reviewers are selected for this project (orchestrator settings → reviewers); work is never started without them.' };
-    if (a.model) {
-      const clash = s.reviewers.find(r => sameModel(r.model, a.model!));
-      if (clash) return { ok: false, code: 'reviewer_conflict', message: `${a.model} is also a selected reviewer (${clash.kind}); a different model must review. Pick another worker model.` };
-    }
     if (s.checkCommands.length || a.harness === 'claude_code') {
       const sb = sandboxAvailable();
       if (!sb.ok) return { ok: false, code: 'sandbox_unavailable', message: sb.reason };
@@ -179,7 +192,7 @@ export class TicketController {
       switch (fx.type) {
         case 'run_checks': this.chain(t.id, () => this.runChecks(t.id)); break;
         case 'request_reviews': this.chain(t.id, () => this.startRound(t.id)); break;
-        case 'send_to_worker': this.chain(t.id, () => this.sendFindings(t.id, fx.nextOutput, fx.findings)); break;
+        case 'send_to_worker': this.chain(t.id, () => this.sendFindings(t.id, fx.nextOutput, fx.findings, fx.updateBase)); break;
         case 'attempt_failed': this.chain(t.id, () => this.endAttempt(t.id, fx.attempt)); break;
         case 'notify_cto': {
           const a = this.o.tickets.attempt(t.id, t.state.attempt);
@@ -385,21 +398,14 @@ export class TicketController {
     for (const r of this.reviews(t.id).filter(r => r.status === 'running' && r.round)) await this.cancelReview(r, 'superseded by a new round');
     const round = newId('rd_');
     const reviewers = this.o.settings.get(t.projectId).reviewers;
-    const author = this.authorModel(t);
-    const runnable: { row: ReviewRow; r: ReviewerSetting }[] = [];
-    for (const r of reviewers) {
-      const same = author && sameModel(author, r.model);
-      const row = this.insertReview(t, out, round, r, same ? 'skipped' : 'running', same ? `Same model as the author (${author}); a different model must review.` : null);
-      if (!same) runnable.push({ row, r });
-    }
-    if (!runnable.length) {
-      return this.pause(t.id, 'review_failed', { type: 'request_reviews' }, reviewers.length ? 'Every selected reviewer uses the author\'s model.' : 'No reviewers are selected for this project.');
-    }
+    // Every selected reviewer runs, whatever the author's model (the owner chooses reviewers; same-model is only advice).
+    const runnable = reviewers.map(r => ({ row: this.insertReview(t, out, round, r, 'running', null), r }));
+    if (!runnable.length) return this.pause(t.id, 'review_failed', { type: 'request_reviews' }, 'No reviewers are selected for this project.');
     await Promise.all(runnable.map(x => this.launchReview(t, out, x.row, x.r)));
     await this.checkRound(t.id, round);
   }
 
-  private authorModel(t: Ticket): string | null {
+  authorModel(t: Ticket): string | null {
     const a = this.o.tickets.attempt(t.id, t.state.attempt);
     const n = a?.workerNodeId ? this.o.agents.node(a.workerNodeId) : undefined;
     return n?.modelObserved ?? a?.model ?? n?.modelRequested ?? null;
@@ -577,8 +583,6 @@ export class TicketController {
     if (!t || t.projectId !== projectId) throw new Error(`Ticket ${ticketId} not found in this project.`);
     const out = this.outputs(t.id).at(-1);
     if (!out) throw new Error(`Ticket ${t.id} has no committed output to review yet.`);
-    const author = this.authorModel(t);
-    if (author && sameModel(author, r.model)) throw new Error(`The reviewer must be a different model from the author (${author}).`);
     if (r.kind === 'openrouter' && !this.o.providers.find(p => p.id === 'openrouter')) throw new Error('OpenRouter is not available.');
     const row = this.insertReview(t, out, null, r, 'running', null);
     this.chain(t.id, () => this.launchReview(t, out, row, r));
@@ -597,10 +601,22 @@ export class TicketController {
 
   // ------------------------------------------------------------------------------------------- workers
 
-  private async sendFindings(ticketId: string, nextOutput: number, findings: string[]) {
-    const msg = [`Reviewers and checks require changes. Revise your work for output ${nextOutput} of ${3}.`,
+  private async sendFindings(ticketId: string, nextOutput: number, findings: string[], updateBase?: string) {
+    let baseNote = '';
+    if (updateBase) {
+      // The base branch moved since this attempt started: merge it into the worktree first (conflicts stay marked in the files).
+      const t = this.o.tickets.get(ticketId)!;
+      const a = this.o.tickets.attempt(ticketId, t.state.attempt);
+      if (!a?.worktreePath || !a.gitDir || !fs.existsSync(a.worktreePath)) throw new Error(`Attempt ${t.state.attempt} of ${t.id} has no worktree to update.`);
+      const { conflicts } = await this.o.worktrees.mergeBaseIntoWorktree({ path: a.worktreePath, gitDir: a.gitDir }, updateBase);
+      this.o.tickets.recordAttempt(ticketId, a.number, { baseSha: updateBase });
+      baseNote = conflicts.length
+        ? `The project's base branch moved (now ${updateBase.slice(0, 12)}). It has been merged into your directory; these files have conflict markers you must resolve:\n${conflicts.map(c => `- ${c}`).join('\n')}`
+        : `The project's base branch moved (now ${updateBase.slice(0, 12)}) and has been merged into your directory without conflicts.`;
+    }
+    const msg = [`Reviewers and checks require changes. Revise your work for output ${nextOutput} of ${3}.`, baseNote,
       untrusted('review-findings', findings.join('\n')),
-      'Address every finding (or explain in your report why one does not apply), then end your turn; the app commits your work.'].join('\n\n');
+      'Address every finding (or explain in your report why one does not apply), then end your turn; the app commits your work.'].filter(Boolean).join('\n\n');
     await this.wakeWorker(ticketId, msg);
   }
 
@@ -637,6 +653,18 @@ export class TicketController {
     }
   }
 
+  /** Stops an agent process if it is still running. */
+  async stopAgent(nodeId: string) { if (this.o.supervisor.isRunning(nodeId)) await this.o.supervisor.stop(nodeId); }
+
+  /**
+   * The owner changed something merge readiness depends on (settings, "needs owner"): every approved output that has
+   * not started merging is evaluated again (a new candidate row replaces the old one).
+   */
+  reevaluate(projectId: string) {
+    const rows = this.o.db.prepare("SELECT DISTINCT ticket_id FROM ticket_merges WHERE project_id=? AND status IN ('ready_to_merge','awaiting_owner')").all(projectId) as { ticket_id: string }[];
+    for (const { ticket_id } of rows) this.chain(ticket_id, () => this.mergeReadiness(ticket_id));
+  }
+
   private async stopWorker(ticketId: string, attempt: number) {
     const a = this.o.tickets.attempt(ticketId, attempt);
     if (a?.workerNodeId && this.o.supervisor.isRunning(a.workerNodeId)) await this.o.supervisor.stop(a.workerNodeId);
@@ -664,36 +692,63 @@ export class TicketController {
 
   // ------------------------------------------------------------------------------------------- merge readiness
 
-  private async mergeReadiness(ticketId: string) {
-    const t = this.o.tickets.get(ticketId);
-    if (!t || t.state.phase !== 'awaiting_merge') return;
-    const out = this.output(t.id, t.state.attempt, t.state.output)!;
-    const a = this.o.tickets.attempt(t.id, t.state.attempt)!;
+  /** The project's base branch in the clone (where merges land) and its tip, fast-forwarded to the synced commit when possible. */
+  async base(projectId: string): Promise<{ clonePath: string; branch: string; tip: string; syncedSha: string; aheadOfSynced: number; behindSynced: number } | undefined> {
+    const repo = this.o.repoFor(projectId);
+    if (!repo?.syncedSha || !repo.branch || !fs.existsSync(repo.clonePath)) return undefined;
+    const b = await this.o.worktrees.baseTip(repo.clonePath, repo.branch, repo.syncedSha);
+    return { clonePath: repo.clonePath, branch: repo.branch, tip: b.sha, syncedSha: repo.syncedSha, aheadOfSynced: b.aheadOfSynced, behindSynced: b.behindSynced };
+  }
+
+  /**
+   * Every reason the output may not be merged by the CTO right now, from recorded facts: the owner's settings, the
+   * output's reviews and checks, the ticket's "needs owner" flag, and git (changed paths; clean apply onto `baseTip`).
+   */
+  async mergeFacts(t: Ticket, out: OutputRow, baseTip: string | null): Promise<{ reasons: MergeReason[]; changedPaths: string[]; cleanApply: boolean; diffStat: string | null }> {
+    const a = this.o.tickets.attempt(t.id, out.attempt)!;
     const s = this.o.settings.get(t.projectId);
     const repo = this.o.repoFor(t.projectId);
-    const rows = this.reviews(t.id).filter(r => r.round && r.attempt === out.attempt && r.output === out.output && r.status !== 'cancelled');
-    const reviews: ReviewVerdict[] = rows.filter(r => r.status === 'approved' || r.status === 'changes')
-      .map(r => ({ reviewer: r.reviewer, verdict: r.status === 'approved' ? 'approve' : 'request_changes', flagForOwner: r.verdict?.flag_for_owner ?? false }));
+    const rows = this.reviews(t.id).filter(r => r.round && r.attempt === out.attempt && r.output === out.output && (r.status === 'approved' || r.status === 'changes'));
+    const reviews: ReviewVerdict[] = rows.map(r => ({ reviewer: r.reviewer, verdict: r.status === 'approved' ? 'approve' : 'request_changes', flagForOwner: r.verdict?.flag_for_owner ?? false }));
     const check = this.checks(t.id).filter(c => c.attempt === out.attempt && c.output === out.output).at(-1);
     let changedPaths: string[] = [];
     let cleanApply = false;
-    const extra: string[] = [];
-    if (repo && a.baseSha) {
-      try { changedPaths = await this.o.worktrees.changedBetween(repo.clonePath, a.baseSha, out.commitSha); } catch (e) { extra.push(`Could not list the changed files: ${(e as Error).message}`); }
-      try { cleanApply = await this.o.worktrees.appliesCleanly(repo.clonePath, repo.syncedSha ?? a.baseSha, out.commitSha); } catch (e) { extra.push(`Could not test the merge: ${(e as Error).message}`); }
-    } else extra.push('The project repository is not available.');
-    for (const r of rows.filter(r => r.status === 'skipped')) extra.push(`Reviewer ${r.reviewer} was skipped: ${r.error}`);
-    const d = evaluateMerge({
+    let diffStat: string | null = null;
+    const extra: MergeReason[] = [];
+    if (repo && a.baseSha && baseTip) {
+      try { changedPaths = await this.o.worktrees.changedBetween(repo.clonePath, a.baseSha, out.commitSha); diffStat = await this.o.worktrees.shortStat(repo.clonePath, a.baseSha, out.commitSha); }
+      catch (e) { extra.push({ code: 'git_error', text: `Could not list the changed files: ${(e as Error).message}` }); }
+      try { cleanApply = await this.o.worktrees.appliesCleanly(repo.clonePath, baseTip, out.commitSha); }
+      catch (e) { extra.push({ code: 'git_error', text: `Could not test the merge: ${(e as Error).message}` }); }
+    } else extra.push({ code: 'repo_unavailable', text: 'The project repository is not available.' });
+    const reasons = mergeReasons({
       policy: s.mergePolicy, selectedReviewers: s.reviewers.map(r => r.kind), reviews,
       ci: check?.status === 'passed' ? 'passed' : check?.status === 'not_configured' ? 'not_configured' : check?.status === 'failed' ? 'failed' : 'pending',
       cleanApply, changedPaths, protectedGlobs: s.protectedGlobs, itemNeedsOwner: t.needsOwner,
     });
-    const reasons = [...(d.eligible ? [] : d.reasons), ...extra];
-    const eligible = reasons.length === 0;
+    return { reasons: [...reasons, ...extra], changedPaths, cleanApply, diffStat };
+  }
+
+  /** The current output's recorded commit and output row (for the merge executor). */
+  currentOutput(t: Ticket): OutputRow | undefined { return this.output(t.id, t.state.attempt, t.state.output); }
+
+  private async mergeReadiness(ticketId: string) {
+    const t = this.o.tickets.get(ticketId);
+    if (!t || t.state.phase !== 'awaiting_merge') return;
+    const out = this.output(t.id, t.state.attempt, t.state.output)!;
+    let base: Awaited<ReturnType<TicketController['base']>>;
+    try { base = await this.base(t.projectId); } catch { base = undefined; }
+    const f = await this.mergeFacts(t, out, base?.tip ?? null);
+    const eligible = f.reasons.length === 0;
     const id = newId('tm_');
-    this.o.db.prepare('INSERT INTO ticket_merges (id, ticket_id, project_id, attempt, output, commit_sha, eligible, reasons, status, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)')
-      .run(id, t.id, t.projectId, out.attempt, out.output, out.commitSha, eligible ? 1 : 0, JSON.stringify(reasons), eligible ? 'ready_to_merge' : 'awaiting_owner', nowIso());
-    this.o.notify(t.projectId, 'merge_readiness', { ticketId: t.id, attempt: out.attempt, output: out.output, commitSha: out.commitSha, eligible, reasons }, `merge:${id}`);
+    const now = nowIso();
+    // A new candidate replaces any earlier one of this ticket that never merged.
+    this.o.db.prepare("UPDATE ticket_merges SET status='superseded', outcome='A newer output replaced it.' WHERE ticket_id=? AND status IN ('ready_to_merge','awaiting_owner')").run(t.id);
+    this.o.db.prepare(`INSERT INTO ticket_merges (id, ticket_id, project_id, attempt, output, commit_sha, eligible, reasons, reason_codes, status, base_sha, changed_paths, diff_stat, created_at)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+      .run(id, t.id, t.projectId, out.attempt, out.output, out.commitSha, eligible ? 1 : 0, JSON.stringify(f.reasons.map(r => r.text)), JSON.stringify(f.reasons.map(r => r.code)),
+        eligible ? 'ready_to_merge' : 'awaiting_owner', base?.tip ?? null, JSON.stringify(f.changedPaths), f.diffStat, now);
+    this.o.notify(t.projectId, 'merge_readiness', { ticketId: t.id, attempt: out.attempt, output: out.output, commitSha: out.commitSha, eligible, reasons: f.reasons.map(r => r.text) }, `merge:${id}`);
     this.o.bus.emit({ type: 'ticket.updated', projectId: t.projectId, ticketId: t.id });
   }
 

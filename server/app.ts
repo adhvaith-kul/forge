@@ -46,6 +46,7 @@ import { CtoService } from './orchestrator/cto/service.ts';
 import { registerCtoRoutes } from './http/api-cto.ts';
 import { OrchSettingsStore } from './orchestrator/settings.ts';
 import { TicketController } from './orchestrator/controller.ts';
+import { MergeExecutor } from './orchestrator/merger.ts';
 import { registerWorkerRoutes } from './http/api-workers.ts';
 import type { LimitsSnapshot } from './usage/limits.ts';
 
@@ -229,15 +230,18 @@ export async function createApp(opts: AppOptions = {}) {
   let httpPort = config.port;
   const worktrees = new Worktrees(config.dataDir);
   let controller: TicketController | undefined;
+  let merger: MergeExecutor | undefined;
+  const orchSettings = new OrchSettingsStore(db);
   const ctoService = cto = new CtoService({
     store, roadmap, tickets, agents, supervisor, memory: ctoMemory, repos, worktrees, bus, engine, mcp,
     mcpUrl: () => `http://127.0.0.1:${httpPort}/mcp`, dataDir: config.dataDir, gate: gateFor,
     usage: () => ({ claude: usage.snapshot('claude') ?? null, chatgpt: usage.snapshot('chatgpt') ?? null, openrouter: usage.snapshot('openrouter') ?? null }),
     controller: () => controller,
+    merger: () => merger,
+    reviewers: projectId => orchSettings.get(projectId).reviewers,
   });
 
   // Workers and reviewers (docs/ORCHESTRATOR.md §8 O3): the attempt procedure's checks, reviews and merge readiness.
-  const orchSettings = new OrchSettingsStore(db);
   controller = new TicketController({
     db, roadmap, tickets, agents, supervisor, repos, worktrees, settings: orchSettings, bus, mcp,
     mcpUrl: () => `http://127.0.0.1:${httpPort}/mcp`, dataDir: config.dataDir, gate: gateFor, providers,
@@ -246,6 +250,11 @@ export async function createApp(opts: AppOptions = {}) {
     askOwner: (projectId, q) => { const question = ctoMemory.ask(projectId, q); bus.emit({ type: 'cto.updated', projectId, what: 'questions' }); return question.id; },
   });
   const ticketController = controller;
+  // Merging (docs/ORCHESTRATOR.md §8 O4): in the app's clone only, one per project at a time, never pushed.
+  const mergeExecutor = merger = new MergeExecutor({
+    db, tickets, controller: ticketController, settings: orchSettings, worktrees, roadmap, bus, dataDir: config.dataDir,
+    notify: (projectId, kind, payload, key) => ctoService.notify(projectId, kind, payload, key),
+  });
 
   const kdeps = { store, artifacts, kb, bus };
   const router = buildApi({
@@ -271,11 +280,11 @@ export async function createApp(opts: AppOptions = {}) {
         return usage.view();
       });
       registerKnowledgeRoutes(r, kdeps);
-      registerReviewRoutes(r, { ...kdeps, engine, ctoMemory, merges: projectId => ticketController.merges(projectId, 'awaiting_owner') });
+      registerReviewRoutes(r, { ...kdeps, engine, ctoMemory, merges: projectId => ticketController.merges(projectId, 'awaiting_owner').map(m => mergeExecutor.card(m)) });
       registerRoadmapRoutes(r, { store, roadmap, bus });
       registerOrchestratorRoutes(r, { store, bus, supervisor, tickets });
       registerCtoRoutes(r, { store, bus, cto: ctoService, memory: ctoMemory });
-      registerWorkerRoutes(r, { store, bus, tickets, controller: ticketController, settings: orchSettings,
+      registerWorkerRoutes(r, { store, bus, tickets, controller: ticketController, settings: orchSettings, merger: mergeExecutor,
         openrouterReady: async () => { const p = providers.find(x => x.id === 'openrouter'); return p ? (await p.status()).ready : false; } });
       if (openrouter) registerOpenRouterRoutes(r, { account: openrouter, changed: () => bus.emit({ type: 'provider.status', provider: 'openrouter', detail: 'key-changed' }) });
       registerSourceRoutes(r, { store, sources, repos, gh, changed: projectId => bus.emit({ type: 'sources.updated', projectId }) });
@@ -294,7 +303,7 @@ export async function createApp(opts: AppOptions = {}) {
 
   return {
     config, db, store, bus, engine, usage, roadmap, artifacts, kb, providers, http, sources, repos, gh, agents, supervisor, tickets, cto: ctoService, ctoMemory,
-    controller: ticketController, orchSettings, worktrees,
+    controller: ticketController, orchSettings, worktrees, merger: mergeExecutor,
     url: `http://127.0.0.1:${http.port}/`,
     async close() {
       usage.stop();

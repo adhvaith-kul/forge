@@ -1,10 +1,15 @@
 // One git worktree per ticket attempt, outside the owner's checkout:
 //   <dataDir>/worktrees/<projectId>/<ticketId>-<attempt>   on branch   al/<ticketId>-<attempt>
 // Every attempt starts from a recorded base commit; failed attempts keep their branch for the record.
-// All git calls go through git() (no shell, hooks off, sanitized env). Nothing here pushes or merges.
+// All git calls go through git() (no shell, hooks off, sanitized env). Nothing here pushes or fetches.
+//
+// Merging (§8 O4) happens only in the app's own clone (<dataDir>/repos/<id>), never in the owner's checkout:
+// the project's base branch there (refs/heads/<branch>) receives no-fast-forward merge commits made in a throwaway
+// worktree, and the ref moves with a compare-and-swap. The owner brings merged work into their checkout themselves.
 import fs from 'node:fs';
 import path from 'node:path';
 import { git, gitOk } from '../repos/git.ts';
+import { validBranch } from '../repos/repos.ts';
 
 const SAFE_ID = /^[A-Za-z0-9_-]{1,80}$/;
 
@@ -16,6 +21,8 @@ const SAFE_ID = /^[A-Za-z0-9_-]{1,80}$/;
 export interface Worktree { path: string; branch: string; baseSha: string; gitDir?: string }
 
 const IDENTITY = ['-c', 'user.name=Assembly Line', '-c', 'user.email=assembly-line@localhost', '-c', 'commit.gpgsign=false'];
+const SHA = /^[0-9a-f]{7,64}$/;
+const ZERO = '0'.repeat(40);
 
 export class WorktreeError extends Error {}
 
@@ -95,6 +102,104 @@ export class Worktrees {
     if (r.code === 0) return true;
     if (r.code === 1) return false;
     throw new WorktreeError(`git merge-tree failed: ${r.stderr.trim().split('\n')[0] || `exit ${r.code}`}`);
+  }
+
+  // ------------------------------------------------------------------------------------------- merging (O4)
+
+  /**
+   * The tip of the project's base branch in the clone, where merges land. Created at the synced commit when missing,
+   * and fast-forwarded to the synced commit when that descends from it (the owner pulled merged work and the sync
+   * brought it back). Never rewinds: merged work that is not upstream yet stays. `aheadOfSynced` counts those commits.
+   */
+  async baseTip(repoPath: string, branch: string, syncedSha: string): Promise<{ sha: string; aheadOfSynced: number; behindSynced: number }> {
+    if (!validBranch(branch)) throw new WorktreeError('Invalid base branch.');
+    if (!SHA.test(syncedSha)) throw new WorktreeError('Invalid synced commit.');
+    const ref = `refs/heads/${branch}`;
+    const cur = await git(['rev-parse', '--verify', '--quiet', '--end-of-options', `${ref}^{commit}`], { cwd: repoPath });
+    let tip = cur.code === 0 ? cur.stdout.trim() : '';
+    if (!tip) {
+      await gitOk(['update-ref', '-m', 'Assembly Line: base branch', ref, syncedSha, ZERO], { cwd: repoPath });
+      tip = syncedSha;
+    } else if (tip !== syncedSha) {
+      const ff = await git(['merge-base', '--is-ancestor', tip, syncedSha], { cwd: repoPath });
+      if (ff.code === 0) { await gitOk(['update-ref', '-m', 'Assembly Line: fast-forward to the synced commit', ref, syncedSha, tip], { cwd: repoPath }); tip = syncedSha; }
+    }
+    const counts = (await gitOk(['rev-list', '--left-right', '--count', `${syncedSha}...${tip}`], { cwd: repoPath })).trim().split(/\s+/).map(Number);
+    return { sha: tip, behindSynced: counts[0] ?? 0, aheadOfSynced: counts[1] ?? 0 };
+  }
+
+  /** Runs `fn` in a throwaway detached worktree of `sha` (removed afterwards, whatever happens). */
+  async withScratch<T>(repoPath: string, projectId: string, label: string, sha: string, fn: (dir: string) => Promise<T>): Promise<T> {
+    if (!SAFE_ID.test(projectId) || !SAFE_ID.test(label) || !SHA.test(sha)) throw new WorktreeError('Invalid scratch checkout.');
+    const dir = path.join(this.root, projectId, `scratch-${label}`);
+    fs.mkdirSync(path.dirname(dir), { recursive: true, mode: 0o700 });
+    if (fs.existsSync(dir)) await this.remove(repoPath, dir).catch(() => fs.rmSync(dir, { recursive: true, force: true }));
+    await git(['worktree', 'prune'], { cwd: repoPath });
+    await gitOk(['worktree', 'add', '--detach', '--', dir, sha], { cwd: repoPath, timeoutMs: 120_000 });
+    try { return await fn(dir); }
+    finally { await this.remove(repoPath, dir).catch(() => fs.rmSync(dir, { recursive: true, force: true })); }
+  }
+
+  /**
+   * In a scratch worktree at the base tip: a no-fast-forward merge of `commit`. Returns the merge commit, or the
+   * conflicting paths (nothing is committed then).
+   */
+  async mergeCommit(dir: string, commit: string, message: string): Promise<{ ok: true; sha: string } | { ok: false; conflicts: string[]; error?: string }> {
+    if (!SHA.test(commit)) throw new WorktreeError('Invalid commit.');
+    const r = await git([...IDENTITY, 'merge', '--no-ff', '--no-edit', '-m', message, commit], { cwd: dir, timeoutMs: 120_000 });
+    if (r.code === 0) return { ok: true, sha: (await gitOk(['rev-parse', 'HEAD'], { cwd: dir })).trim() };
+    const u = await git(['diff', '--name-only', '-z', '--diff-filter=U'], { cwd: dir });
+    const conflicts = u.stdout.split('\0').filter(Boolean).sort();
+    return { ok: false, conflicts, ...(conflicts.length ? {} : { error: r.stderr.trim().split('\n').slice(-2).join(' ') || `exit ${r.code}` }) };
+  }
+
+  /** In a scratch worktree at the base tip: reverts a merge commit (mainline 1). Returns the revert commit. */
+  async revertMerge(dir: string, mergeSha: string): Promise<string> {
+    if (!SHA.test(mergeSha)) throw new WorktreeError('Invalid commit.');
+    const r = await git([...IDENTITY, 'revert', '-m', '1', '--no-edit', mergeSha], { cwd: dir, timeoutMs: 120_000 });
+    if (r.code !== 0) throw new WorktreeError(`git revert failed: ${r.stderr.trim().split('\n').slice(-2).join(' ') || `exit ${r.code}`}`);
+    return (await gitOk(['rev-parse', 'HEAD'], { cwd: dir })).trim();
+  }
+
+  /** Moves the base branch from `expected` to `next`; fails if it moved meanwhile (compare-and-swap). */
+  async moveBase(repoPath: string, branch: string, next: string, expected: string, why: string) {
+    if (!validBranch(branch) || !SHA.test(next) || !SHA.test(expected)) throw new WorktreeError('Invalid ref update.');
+    await gitOk(['update-ref', '-m', why, `refs/heads/${branch}`, next, expected], { cwd: repoPath });
+  }
+
+  /** Whether two commits have the same tree (the merge result is exactly the reviewed output). */
+  async sameTree(repoPath: string, a: string, b: string): Promise<boolean> {
+    if (!SHA.test(a) || !SHA.test(b)) return false;
+    const [x, y] = await Promise.all([gitOk(['rev-parse', `${a}^{tree}`], { cwd: repoPath }), gitOk(['rev-parse', `${b}^{tree}`], { cwd: repoPath })]);
+    return x.trim() === y.trim();
+  }
+
+  /** `git diff --shortstat` between two commits, e.g. "3 files changed, 40 insertions(+), 2 deletions(-)". */
+  async shortStat(repoPath: string, base: string, sha: string): Promise<string> {
+    if (base.startsWith('-') || sha.startsWith('-')) throw new WorktreeError('Invalid ref.');
+    return (await gitOk(['diff', '--shortstat', base, sha, '--'], { cwd: repoPath })).trim();
+  }
+
+  /**
+   * Brings a new base into a worker's worktree before its next output: `git merge --no-commit` of `baseSha`. Conflicts
+   * are left in the files (with markers) for the worker to resolve; the app's next output commit records the merge.
+   */
+  async mergeBaseIntoWorktree(wt: { path: string; gitDir: string }, baseSha: string): Promise<{ conflicts: string[] }> {
+    if (!SHA.test(baseSha)) throw new WorktreeError('Invalid base commit.');
+    if (!path.resolve(wt.path).startsWith(this.root + path.sep)) throw new WorktreeError('Not an Assembly Line worktree.');
+    const g = (args: string[]) => git([`--git-dir=${wt.gitDir}`, `--work-tree=${wt.path}`, ...args], { cwd: wt.path, timeoutMs: 120_000 });
+    const r = await g([...IDENTITY, 'merge', '--no-ff', '--no-commit', baseSha]);
+    if (r.code === 0) return { conflicts: [] };
+    const u = await g(['diff', '--name-only', '-z', '--diff-filter=U']);
+    const conflicts = u.stdout.split('\0').filter(Boolean).sort();
+    if (!conflicts.length) throw new WorktreeError(`git merge failed: ${r.stderr.trim().split('\n').slice(-2).join(' ') || `exit ${r.code}`}`);
+    return { conflicts };
+  }
+
+  /** Deletes an Assembly Line attempt branch (after its change was merged). */
+  async deleteBranch(repoPath: string, branch: string) {
+    if (!/^al\/[A-Za-z0-9_-]+$/.test(branch)) throw new WorktreeError('Not an Assembly Line branch.');
+    await gitOk(['branch', '-D', '--', branch], { cwd: repoPath });
   }
 
   /** Undoes a worktree that was never used (its worker could not start): removes the directory and deletes its branch. */

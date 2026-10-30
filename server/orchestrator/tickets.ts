@@ -92,7 +92,8 @@ export class Tickets {
       let escalation: EscalationPackage | null = t.escalation;
       for (const fx of r.effects) {
         if (fx.type === 'roadmap') {
-          try { this.roadmap.setStatus(t.roadmapItemId, { kind: 'orchestrator', runId }, fx.status, `Ticket ${t.id}`, fx.evidence ?? {}); }
+          const actor = fx.actor === 'owner' ? { kind: 'owner' as const } : { kind: 'orchestrator' as const, runId };
+          try { this.roadmap.setStatus(t.roadmapItemId, actor, fx.status, fx.actor === 'owner' ? `Ticket ${t.id}, merged with the owner's approval` : `Ticket ${t.id}`, fx.evidence ?? {}); }
           catch (e) { if (e instanceof RoadmapError) throw new TicketError(`Roadmap refused: ${e.message}`, 409); throw e; }
         } else if (fx.type === 'create_worktree') {
           this.db.prepare('INSERT OR IGNORE INTO ticket_attempts (id, ticket_id, number, created_at) VALUES (?,?,?,?)').run(newId('ta_'), t.id, fx.attempt, now);
@@ -102,6 +103,10 @@ export class Tickets {
         } else if (fx.type === 'escalate_to_owner') {
           escalation = { reason: fx.reason, at: now, attempts: this.attempts(t.id).map(a => ({ number: a.number, outcome: a.outcome, failureReason: a.failureReason, findings: a.findings, branch: a.branch })) };
         }
+      }
+      if ((event.type === 'base_update' || event.type === 'owner_rejected') && r.state.phase === 'working') {
+        // The approved output goes back to its worker: the attempt is active again.
+        this.db.prepare('UPDATE ticket_attempts SET outcome=NULL, ended_at=NULL WHERE ticket_id=? AND number=?').run(t.id, t.state.attempt);
       }
       if (event.type === 'review_approved') {
         this.db.prepare("UPDATE ticket_attempts SET outcome='approved', ended_at=? WHERE ticket_id=? AND number=?").run(now, t.id, t.state.attempt);
