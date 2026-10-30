@@ -97,7 +97,7 @@ export function UsageMeter() {
 
 // ---------------------------------------------------------------------------------------------- dashboard
 
-export function UsageDashboard({ onProviders }: { onProviders: () => void }) {
+export function UsageDashboard(_props: { onProviders?: () => void }) {
   const usage = useStore(s => s.usage);
   const days = useStore(s => s.usageDays);
   const loadedAt = useStore(s => s.usageLoadedAt);
@@ -123,17 +123,16 @@ export function UsageDashboard({ onProviders }: { onProviders: () => void }) {
           <EmptyState>{loadedAt ? 'Usage could not be loaded.' : 'Loading usage…'}</EmptyState>
         ) : (
           <div className="usage-inner">
-            <section aria-labelledby="limits-h">
-              <h2 id="limits-h" className="usage-h">Plan limits <span className="usage-h-note">reported by each provider</span></h2>
+            <section className="usage-section" aria-labelledby="limits-h">
+              <h2 id="limits-h" className="usage-h">Plan limits</h2>
               <div className="usage-cards">
-                <LimitsCard provider="claude-cli" title="Claude" from="from Claude Code" snap={usage.limits.claude} now={now}
+                <LimitsCard provider="claude" title="Claude" snap={usage.limits.claude} now={now}
                   busy={busy === 'claude'} onRefresh={() => void refresh('claude')} />
-                <LimitsCard provider="chatgpt" title="ChatGPT" from="from your Codex login" snap={usage.limits.chatgpt} now={now}
+                <LimitsCard provider="chatgpt" title="ChatGPT" snap={usage.limits.chatgpt} now={now}
                   busy={busy === 'chatgpt'} onRefresh={() => void refresh('chatgpt')} />
-                <OpenRouterCard snap={usage.limits.openrouter} now={now} busy={busy === 'openrouter'}
-                  onRefresh={() => void refresh('openrouter')} onProviders={onProviders} />
+                <OpenRouterCard snap={usage.limits.openrouter} now={now} busy={busy === 'openrouter'} onRefresh={() => void refresh('openrouter')} />
               </div>
-              <p className="usage-foot">Plan limits are account-wide and include use outside Assembly Line; they are not split by project.</p>
+              <p className="usage-foot">Plan limits are account-wide, not split by project.</p>
             </section>
             <Consumption usage={usage} days={days} />
           </div>
@@ -143,44 +142,56 @@ export function UsageDashboard({ onProviders }: { onProviders: () => void }) {
   );
 }
 
-function CardHead({ title, from, note, fetchedAt, now, busy, onRefresh, extra }: {
-  title: string; from: string; note?: string; fetchedAt?: string; now: number; busy: boolean; onRefresh: () => void; extra?: ReactNode;
+/** ChatGPT's raw `planType` (Codex account/rateLimits/read) → display name; a value not in the table is shown as reported. */
+const CHATGPT_PLANS: Record<string, string> = { free: 'Free', go: 'Go', plus: 'Plus', pro: 'Pro', team: 'Team', business: 'Business', enterprise: 'Enterprise', edu: 'Edu' };
+/** Claude's `plan` is already the display name the server derived from Claude Code's explicit tier fields (e.g. "Max 20x"). */
+const planName = (provider: 'claude' | 'chatgpt', raw?: string | null) => (!raw ? null : provider === 'chatgpt' ? CHATGPT_PLANS[raw.trim().toLowerCase()] ?? raw : raw);
+
+/** The one card frame every plan card uses: title row, updated + refresh row, body, footer at the bottom. */
+function Card({ title, plan, fetchedAt, now, busy, onRefresh, foot, children }: {
+  title: string; plan?: string | null; fetchedAt?: string; now: number; busy: boolean; onRefresh: () => void; foot?: ReactNode; children: ReactNode;
 }) {
   return (
-    <header className="ucard-head">
-      <div className="ucard-title"><h3>{title}</h3>{extra}</div>
-      <div className="ucard-meta">
-        <span>{from}</span>
-        {fetchedAt && <span title={new Date(fetchedAt).toLocaleString()}>updated {span(now - Date.parse(fetchedAt))} ago</span>}
-        <IconButton label={`Refresh ${title}`} icon="retry" size="sm" onClick={onRefresh} disabled={busy} />
-      </div>
-      {note && <p className="ucard-note">{note}</p>}
-    </header>
+    <article className="ucard" aria-label={`${title} usage`}>
+      <header className="ucard-head">
+        <div className="ucard-title"><h3>{title}</h3>{plan && <span className="ucard-plan">{plan} plan</span>}</div>
+        <div className="ucard-meta">
+          <span title={fetchedAt ? new Date(fetchedAt).toLocaleString() : undefined}>{fetchedAt ? `updated ${span(now - Date.parse(fetchedAt))} ago` : 'not read yet'}</span>
+          <IconButton label={`Refresh ${title}`} icon="retry" size="sm" onClick={onRefresh} disabled={busy} />
+        </div>
+      </header>
+      <div className="ucard-body">{children}</div>
+      {foot && <footer className="ucard-foot">{foot}</footer>}
+    </article>
   );
 }
 
-function LimitsCard({ provider, title, from, snap, now, busy, onRefresh }: {
-  provider: ProviderId; title: string; from: string; snap?: LimitsSnapshot; now: number; busy: boolean; onRefresh: () => void;
+/** Not connected, failed or empty: one message and one action, the same in every card. */
+function CardEmpty({ text, error, action }: { text: ReactNode; error?: boolean; action: ReactNode }) {
+  return (
+    <div className="ucard-empty">
+      <p className={error ? 'ucard-error' : undefined} role={error ? 'status' : undefined}>{text}</p>
+      {action}
+    </div>
+  );
+}
+
+function LimitsCard({ provider, title, snap, now, busy, onRefresh }: {
+  provider: 'claude' | 'chatgpt'; title: string; snap?: LimitsSnapshot; now: number; busy: boolean; onRefresh: () => void;
 }) {
   const extra = snap?.extra as Record<string, unknown> | null | undefined;
+  const retry = <Button size="sm" onClick={onRefresh} loading={busy}>Try again</Button>;
+  const foot = snap && !snap.error
+    ? provider === 'claude' ? (extra && 'is_enabled' in extra ? <p>Paid extra usage: <strong>{extra.is_enabled ? 'on' : 'off'}</strong></p> : null)
+      : extra ? <ChatGptExtra extra={extra} /> : null
+    : null;
   return (
-    <article className="ucard" aria-label={`${title} plan limits`}>
-      <CardHead title={title} from={from} fetchedAt={snap?.fetchedAt}
-        note={provider === 'chatgpt' ? 'OpenAI states Sign in with ChatGPT apps draw on this same plan usage.' : undefined} now={now} busy={busy} onRefresh={onRefresh}
-        extra={snap?.plan ? <span className="ucard-plan">{snap.plan.charAt(0).toUpperCase() + snap.plan.slice(1)} plan</span> : undefined} />
-      {!snap && <p className="hint">Not available{provider === 'chatgpt' ? ' — limits are read through your local Codex login.' : '.'}</p>}
-      {snap?.error && <p className="ucard-error" role="status">{snap.error}</p>}
-      {snap && !snap.error && snap.windows.length === 0 && <p className="hint">No limit windows were reported.</p>}
-      {snap && snap.windows.length > 0 && (
-        <ul className="limit-list">
-          {snap.windows.map(w => <LimitBar key={w.key} w={w} now={now} />)}
-        </ul>
-      )}
-      {provider === 'claude-cli' && extra && 'is_enabled' in extra && (
-        <p className="ucard-foot">Paid extra usage: <strong>{extra.is_enabled ? 'on' : 'off'}</strong></p>
-      )}
-      {provider === 'chatgpt' && extra && <ChatGptExtra extra={extra} />}
-    </article>
+    <Card title={title} plan={planName(provider, snap?.plan)} fetchedAt={snap?.fetchedAt} now={now} busy={busy} onRefresh={onRefresh} foot={foot}>
+      {!snap ? <CardEmpty text="Not available." action={retry} />
+        : snap.error ? <CardEmpty text={snap.error} error action={retry} />
+        : snap.windows.length === 0 ? <CardEmpty text="No limit windows were reported." action={retry} />
+        : <ul className="limit-list">{snap.windows.map(w => <LimitBar key={w.key} w={w} now={now} />)}</ul>}
+    </Card>
   );
 }
 
@@ -208,58 +219,53 @@ function ChatGptExtra({ extra }: { extra: Record<string, unknown> }) {
   const credits = extra.credits as { hasCredits?: boolean; unlimited?: boolean; balance?: string | null } | null;
   const reached = extra.limitReached as string | null;
   const allowed = extra.ordinaryUsageAllowed as boolean | null;
+  if (!credits && !reached && allowed !== false) return null;
   return (
-    <div className="ucard-foot">
+    <>
       {reached && <p><Status kind="error" dot>Limit reached</Status> <span className="hint">{reached.replace(/_/g, ' ')}</span></p>}
       {allowed === false && <p><Status kind="error" dot>Included usage is not available right now</Status></p>}
       {credits && (
         <p>Credits: <strong>{credits.unlimited ? 'unlimited' : credits.hasCredits ? (credits.balance ? `balance ${credits.balance}` : 'available') : 'none'}</strong></p>
       )}
-    </div>
+    </>
   );
 }
 
-function OpenRouterCard({ snap, now, busy, onRefresh, onProviders }: {
-  snap?: OpenRouterUsage; now: number; busy: boolean; onRefresh: () => void; onProviders: () => void;
-}) {
+/** Settings › Accounts (where API keys are managed). A full navigation; the app routes it. */
+const ACCOUNTS_PATH = '/settings/accounts';
+
+function OpenRouterCard({ snap, now, busy, onRefresh }: { snap?: OpenRouterUsage; now: number; busy: boolean; onRefresh: () => void }) {
   const k = snap?.key;
+  const toAccounts = (label: string) => <a className="btn btn-secondary btn-sm" href={ACCOUNTS_PATH}>{label}</a>;
+  const foot = k ? (snap?.credits
+    ? <p>Account credits: <strong>{usd(snap.credits.totalCredits)}</strong> purchased · <strong>{usd(snap.credits.totalUsage)}</strong> used</p>
+    : <p>Add a management key in <a href={ACCOUNTS_PATH}>Settings › Accounts</a> to see your credit balance.</p>) : null;
   return (
-    <article className="ucard" aria-label="OpenRouter usage">
-      <CardHead title="OpenRouter" from="from OpenRouter" fetchedAt={snap?.fetchedAt} now={now} busy={busy} onRefresh={onRefresh}
-        extra={k?.label ? <span className="ucard-plan">{k.label}</span> : undefined} />
-      {!snap && <p className="hint">Not available.</p>}
-      {snap && !snap.configured && (
-        <div className="ucard-empty">
-          <p className="hint">Optional. Add an API key to use OpenRouter models and see your key's spending here.</p>
-          <Button size="sm" onClick={onProviders}>Add an API key</Button>
-        </div>
-      )}
-      {snap?.error && <p className="ucard-error" role="status">{snap.error}</p>}
-      {k && (
-        <>
-          {k.limit != null ? (
-            <div className="limit">
-              <div className="limit-row"><span className="limit-label">Key limit{k.limitReset ? ` ${LIMIT_RESET_LABEL[k.limitReset] ?? `(${k.limitReset})`}` : ''}</span>
-                <span className="limit-pct">{usd(k.limitRemaining)} left of {usd(k.limit)}</span></div>
-              <div className="limit-track" aria-hidden="true">
-                <span className="limit-fill" style={{ width: `${k.limit > 0 && k.limitRemaining != null ? Math.min(100, Math.max(0, ((k.limit - k.limitRemaining) / k.limit) * 100)) : 0}%` }} />
+    <Card title="OpenRouter" plan={null} fetchedAt={snap?.fetchedAt} now={now} busy={busy} onRefresh={onRefresh} foot={foot}>
+      {!snap ? <CardEmpty text="Not available." action={<Button size="sm" onClick={onRefresh} loading={busy}>Try again</Button>} />
+        : !snap.configured ? <CardEmpty text="Not connected. Add an API key to use OpenRouter models and see your key's spending." action={toAccounts('Add an API key')} />
+        : snap.error && !k ? <CardEmpty text={snap.error} error action={<Button size="sm" onClick={onRefresh} loading={busy}>Try again</Button>} />
+        : k ? (
+          <>
+            {k.limit != null ? (
+              <div className="limit">
+                <div className="limit-row"><span className="limit-label">Key limit{k.limitReset ? ` ${LIMIT_RESET_LABEL[k.limitReset] ?? `(${k.limitReset})`}` : ''}</span>
+                  <span className="limit-pct">{usd(k.limitRemaining)} left of {usd(k.limit)}</span></div>
+                <div className="limit-track" aria-hidden="true">
+                  <span className="limit-fill" style={{ width: `${k.limit > 0 && k.limitRemaining != null ? Math.min(100, Math.max(0, ((k.limit - k.limitRemaining) / k.limit) * 100)) : 0}%` }} />
+                </div>
               </div>
-            </div>
-          ) : <p className="hint">This key has no spending limit set on OpenRouter.</p>}
-          <dl className="ukv">
-            <dt>Today</dt><dd>{usd(k.usageDaily)}</dd>
-            <dt>This week</dt><dd>{usd(k.usageWeekly)}</dd>
-            <dt>This month</dt><dd>{usd(k.usageMonthly)}</dd>
-            <dt>Key total</dt><dd>{usd(k.usage)}</dd>
-          </dl>
-          {snap?.credits ? (
-            <p className="ucard-foot">Account credits: <strong>{usd(snap.credits.totalCredits)}</strong> purchased · <strong>{usd(snap.credits.totalUsage)}</strong> used</p>
-          ) : (
-            <p className="ucard-foot hint">Add a management key in Providers to see your total credit balance.</p>
-          )}
-        </>
-      )}
-    </article>
+            ) : <p className="hint">This key has no spending limit set on OpenRouter.</p>}
+            <dl className="ukv">
+              <dt>Today</dt><dd>{usd(k.usageDaily)}</dd>
+              <dt>This week</dt><dd>{usd(k.usageWeekly)}</dd>
+              <dt>This month</dt><dd>{usd(k.usageMonthly)}</dd>
+              <dt>Key total</dt><dd>{usd(k.usage)}</dd>
+            </dl>
+            {snap.error && <p className="ucard-error" role="status">{snap.error}</p>}
+          </>
+        ) : <CardEmpty text="No key details were reported." action={<Button size="sm" onClick={onRefresh} loading={busy}>Try again</Button>} />}
+    </Card>
   );
 }
 
@@ -273,11 +279,10 @@ const total = (r: Pick<UsageSums, 'input' | 'output'>) => (r.input ?? 0) + (r.ou
 function Consumption({ usage, days }: { usage: UsageView; days: 7 | 30 }) {
   const c = usage.consumption;
   const providers = SERIES.filter(p => c.byProvider.some(r => r.provider === p));
-  const hasCost = c.byProvider.some(r => r.costUsd != null);
   return (
-    <section aria-labelledby="cons-h" className="consumption">
+    <section aria-labelledby="cons-h" className="usage-section consumption">
       <div className="usage-h-row">
-        <h2 id="cons-h" className="usage-h">Consumption <span className="usage-h-note">measured by the app · token counts reported with each reply</span></h2>
+        <h2 id="cons-h" className="usage-h">Consumption</h2>
         <Segmented label="Range" value={String(days) as '7' | '30'} onChange={v => setUsageDays(Number(v) as 7 | 30)}
           options={[{ value: '7', label: '7 days' }, { value: '30', label: '30 days' }]} />
       </div>
@@ -286,7 +291,7 @@ function Consumption({ usage, days }: { usage: UsageView; days: 7 | 30 }) {
       ) : (
         <>
           <DayChart rows={c.byDay} since={c.since} days={days} providers={providers} />
-          <UsageTable title="By provider and model" rows={c.byModel} hasCost={hasCost}
+          <UsageTable title="By provider and model" rows={c.byModel}
             first={[{ head: 'Provider', cell: r => <span className="series-name"><i style={{ background: seriesVar(r.provider) }} />{providerLabel(r.provider)}</span> },
               { head: 'Model', cell: r => <code>{r.model}</code> }]} />
           <ProjectUsageSection blocks={c.projects} />
@@ -297,26 +302,48 @@ function Consumption({ usage, days }: { usage: UsageView; days: 7 | 30 }) {
   );
 }
 
-type Col<R> = { head: string; cell: (r: R) => ReactNode };
-function UsageTable<R extends UsageSums>({ title, rows, first, hasCost }: { title: string; rows: R[]; first: Col<R>[]; hasCost: boolean }) {
+/** Column rule shared by every usage table: a field is a column only when some row reported it; the rest are named below. */
+const ALL_FIELDS = ['input', 'cached', 'output', 'reasoning', 'costUsd'] as const;
+const FIELD_HEAD: Record<UsageField, string> = { input: 'Input', cached: 'Cached input', output: 'Output', reasoning: 'Reasoning', costUsd: 'Cost' };
+const FIELD_TIP: Partial<Record<UsageField, string>> = { input: 'Including cached input', reasoning: 'Part of output' };
+function columns(rows: UsageSums[]) {
+  const shown = ALL_FIELDS.filter(f => rows.some(r => r[f] !== null));
+  const hidden = (['cached', 'reasoning'] as const).filter(f => !shown.includes(f));
+  const partial = rows.some(r => shown.some(f => r[f] !== null && r.missing[f] > 0));
+  return { shown, hidden, partial };
+}
+function TableNotes({ hidden, partial, who }: { hidden: UsageField[]; partial: boolean; who: string }) {
+  if (!hidden.length && !partial) return null;
+  const names = hidden.map(f => FIELD_LABEL[f]).join(' and ');
   return (
-    <div className="utable-wrap">
-      <h3 className="utable-title">{title}</h3>
-      <table className="utable">
-        <thead><tr>{first.map(c => <th key={c.head} scope="col">{c.head}</th>)}
-          <th scope="col" className="num">Requests</th><th scope="col" className="num" title="Input tokens, including cached input">Input</th>
-          <th scope="col" className="num">Cached input</th><th scope="col" className="num">Output</th>
-          <th scope="col" className="num" title="Part of output, where the provider reports it">Reasoning</th>{hasCost && <th scope="col" className="num">Cost</th>}</tr></thead>
-        <tbody>
-          {rows.map((r, i) => (
-            <tr key={i}>{first.map(c => <td key={c.head}>{c.cell(r)}</td>)}
-              <td className="num">{nf.format(r.runs)}</td>
-              {(['input', 'cached', 'output', 'reasoning'] as const).map(f => <td key={f} className="num"><Count sums={r} field={f} /></td>)}
-              {hasCost && <td className="num"><Count sums={r} field="costUsd" /></td>}</tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+    <p className="usage-foot">
+      {hidden.length > 0 && <>{names.charAt(0).toUpperCase() + names.slice(1)}: not reported by {who} in this period. </>}
+      {partial && <>* Some requests did not report this field; the sum{who === 'any provider' ? '' : ' and share'} cover the requests that did.</>}
+    </p>
+  );
+}
+
+type Col<R> = { head: string; cell: (r: R) => ReactNode };
+function UsageTable<R extends UsageSums>({ title, rows, first }: { title: string; rows: R[]; first: Col<R>[] }) {
+  const { shown, hidden, partial } = columns(rows);
+  return (
+    <section className="usection" aria-label={title}>
+      <h3 className="usection-title">{title}</h3>
+      <div className="utable-wrap">
+        <table className="utable">
+          <thead><tr>{first.map(c => <th key={c.head} scope="col">{c.head}</th>)}<th scope="col" className="num">Requests</th>
+            {shown.map(f => <th key={f} scope="col" className="num" title={FIELD_TIP[f]}>{FIELD_HEAD[f]}</th>)}</tr></thead>
+          <tbody>
+            {rows.map((r, i) => (
+              <tr key={i}>{first.map(c => <td key={c.head}>{c.cell(r)}</td>)}
+                <td className="num">{nf.format(r.runs)}</td>
+                {shown.map(f => <td key={f} className="num"><Count sums={r} field={f} /></td>)}</tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <TableNotes hidden={hidden} partial={partial} who="any provider" />
+    </section>
   );
 }
 
@@ -366,10 +393,8 @@ function ShareCell({ cell, field, whole, of }: { cell: UsageCell | null; field: 
 function ProjectUsageSection({ blocks }: { blocks: ProviderProjectUsage[] }) {
   const ordered = SERIES.flatMap(p => blocks.filter(b => b.provider === p));
   return (
-    <section className="proj-usage" aria-labelledby="proj-usage-h">
-      <h3 id="proj-usage-h" className="utable-title">By project</h3>
-      <p className="usage-foot">Counts are the providers' reported tokens. Shares compare like with like: same provider, same model, same token type.
-        A project's share is of that provider's total; an expanded model row's share is of that model's total across projects.</p>
+    <section className="usection proj-usage" aria-label="By project">
+      <h3 className="usection-title">By project</h3>
       {ordered.map(b => <ProviderProjects key={b.provider} block={b} />)}
     </section>
   );
@@ -379,12 +404,9 @@ function ProviderProjects({ block }: { block: ProviderProjectUsage }) {
   const [open, setOpen] = useState<Set<string>>(new Set());
   const t = block.totals;
   const label = providerLabel(block.provider);
-  // A column only when this provider reported it in the window; otherwise one line says so.
-  const fields = (['input', 'cached', 'output', 'reasoning', 'costUsd'] as const).filter(f => t[f] !== null);
-  const notReported = (['cached', 'reasoning'] as const).filter(f => t[f] === null);
-  const partial = fields.some(f => t.missing[f] > 0);
+  // Same column rule as every usage table: only fields this provider reported in the window.
+  const { shown: fields, hidden, partial } = columns([t]);
   const toggle = (id: string) => setOpen(s => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
-  const head: Record<UsageField, string> = { input: 'Input', cached: 'Cached input', output: 'Output', reasoning: 'Reasoning', costUsd: 'Cost' };
   const sub = (name: string, c: UsageCell | null, whole: UsageSums, of: string, cls: string, key: string) => (
     <tr key={key} className={cls}>
       <td>{name}</td><td className="num">{c ? nf.format(c.runs) : <span className="hint">—</span>}</td>
@@ -392,11 +414,12 @@ function ProviderProjects({ block }: { block: ProviderProjectUsage }) {
     </tr>
   );
   return (
-    <div className="utable-wrap proj-block">
+    <div className="proj-block">
       <h4 className="proj-block-title"><span className="series-name"><i style={{ background: seriesVar(block.provider) }} />{label}</span></h4>
+      <div className="utable-wrap">
       <table className="utable">
         <thead><tr><th scope="col">Project</th><th scope="col" className="num">Requests</th>
-          {fields.map(f => <th key={f} scope="col" className="num" title={f === 'input' ? 'Including cached input' : f === 'reasoning' ? 'Part of output' : undefined}>{head[f]}</th>)}</tr></thead>
+          {fields.map(f => <th key={f} scope="col" className="num" title={FIELD_TIP[f]}>{FIELD_HEAD[f]}</th>)}</tr></thead>
         <tbody>
           {block.projects.map((p: ProjectUsage) => {
             const isOpen = open.has(p.projectId);
@@ -420,20 +443,17 @@ function ProviderProjects({ block }: { block: ProviderProjectUsage }) {
           })}
         </tbody>
       </table>
-      {(notReported.length > 0 || partial) && (
-        <p className="usage-foot">
-          {notReported.length > 0 && <>{notReported.map(f => FIELD_LABEL[f]).join(' and ').replace(/^./, c => c.toUpperCase())}: not reported by {label} in this period. </>}
-          {partial && <>* Some requests did not report this field; the sum and share cover the requests that did.</>}
-        </p>
-      )}
+      </div>
+      <TableNotes hidden={hidden} partial={partial} who={label} />
     </div>
   );
 }
 
 function RecentTable({ rows }: { rows: RecentRun[] }) {
   return (
-    <div className="utable-wrap">
-      <h3 className="utable-title">Recent requests <span className="usage-h-note">discussions and Work</span></h3>
+    <section className="usection" aria-label="Recent requests">
+      <h3 className="usection-title">Recent requests</h3>
+      <div className="utable-wrap">
       <table className="utable">
         <thead><tr><th scope="col">Time</th><th scope="col">Project</th><th scope="col">Participant</th><th scope="col">Model</th>
           <th scope="col">Effort</th><th scope="col" className="num">In</th><th scope="col" className="num">Out</th><th scope="col" className="num">Cost</th>
@@ -454,7 +474,8 @@ function RecentTable({ rows }: { rows: RecentRun[] }) {
           ))}
         </tbody>
       </table>
-    </div>
+      </div>
+    </section>
   );
 }
 
@@ -492,7 +513,7 @@ function DayChart({ rows, since, days, providers }: { rows: UsageView['consumpti
   return (
     <div className="day-chart">
       <div className="chart-top">
-        <h3 className="utable-title">Tokens per day</h3>
+        <h3 className="usection-title">Tokens per day</h3>
         <ul className="legend" aria-label="Series">
           {providers.map(p => <li key={p}><i style={{ background: seriesVar(p) }} />{providerLabel(p)}</li>)}
         </ul>
