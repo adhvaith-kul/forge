@@ -73,3 +73,15 @@ test('tiny viewport: never negative, panel pinned to the margin', () => {
   assert.equal(p.left, 8);
   assert.ok(p.top >= 0);
 });
+
+test('tooltips align to the start edge in the left half of the viewport and to the end edge in the right half', async () => {
+  const { tipPlacement } = await import('../web/src/ui/overlay/position.ts');
+  assert.equal(tipPlacement(rect(10, 10, 40), 1000), 'bottom-start');
+  assert.equal(tipPlacement(rect(460, 10, 60), 1000), 'bottom-start', 'centre at 490: left half');
+  assert.equal(tipPlacement(rect(480, 10, 60), 1000), 'bottom-end', 'centre at 510: right half');
+  assert.equal(tipPlacement(rect(950, 10, 40), 1000), 'bottom-end');
+  // The aligned edge lines up with the control's edge (6px below), and stays inside the viewport.
+  const t = rect(950, 10, 40);
+  const p = computePosition(t, PANEL, VP, tipPlacement(t, VP.width));
+  assert.equal(p.left + PANEL.width, t.right);
+});

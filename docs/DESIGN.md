@@ -57,7 +57,7 @@ Tints (`--accent-tint`, `--approved-tint`, `--draft-tint`, `--danger-tint`, `--s
 Sentence case everywhere: no all-caps labels, no tracked-out eyebrows, no letter-spacing on the grid.
 
 ### Space, shape, depth
-- **Spacing:** horizontal in `ch`; vertical on a 4px step, mostly 4 / 8 / 12 / 16 / 24 / 32. Rows are 26px (controls), 20px (UI text), 22px (chat).
+- **Spacing:** see Spacing (spec) below. Horizontal in `ch`; vertical from the `--s-N` / `--py-N` tokens. Rows are 26px (controls), 20px (UI text), 22px (chat) in Comfortable; one 20px row in Grid.
 - **Corners:** 8px for pane frames and dialogs (like Charm's `╭╮`), 3px for controls, menus, code and cells.
 - **Depth:** no drop shadows. Panes, dialogs and menus are separated by frames; dashed rules divide rows and sections.
 - **Motion:** state changes only (≤120ms) and the braille spinner; `prefers-reduced-motion` freezes the spinner.
@@ -69,6 +69,47 @@ Sentence case everywhere: no all-caps labels, no tracked-out eyebrows, no letter
   `:root[data-density="grid"]`, so components follow without per-component rules. Text keeps its sizes (small text stays
   small, so nothing wraps more); documents keep their serif measure. Measured on the dev seed at 1440×900: the same six
   messages take 1,274px in Grid vs 1,591px in Comfortable (−20%); the org chart 680px vs 714px; the stage list 160px vs 222px.
+
+### Spacing (spec, 2026-10-31)
+One scale, from tokens only (`tokens.css`); `test/spacing.test.ts` rejects raw pixel margins, paddings and gaps.
+
+| What | Value | Token |
+|---|---|---|
+| Horizontal anything | whole `ch` (½ch only inside a control) | `--px-N`, `--gx-N`, `1ch`… |
+| A pane's inner edge (header, content, composer, frame label) | 2ch (1ch below 900px) | `--pane-gutter` |
+| Between panes | 1ch (Grid) / 6px | `--gap-pane` |
+| Above the panes (frame labels) | 12px (10px narrow) | `--frame-top` |
+| Rows in a list or tree | 0 — rows are one row high | `--row*` |
+| Small gaps (a control and its hint, a toggle and its panel) | half a row | `--s-1` … `--s-3` |
+| Between sections of a view or pane | one row | `--s-4` |
+| Between blocks of prose (Prose) | one row | `--s-prose` |
+| Before a footer / at the end of a scroll area | two rows | `--s-8` |
+| Control padding | `--py-N` / `--px-N` | — |
+
+Allowed raw pixels: border compensation inside `calc()` (`calc(2ch - 1px)`, so a 1px rule keeps the text on the grid)
+and the token definitions themselves. Prose and serif documents keep their own `em` rhythm.
+
+### Alignment rules (checked by `.tmp/ux-measure.ts`)
+1. **One left edge per pane:** the frame label, the first header control, the first content block and the composer's
+   To: line start at the pane's inner edge (border + `--pane-gutter`), ±1px.
+2. **Header controls are one row high**, and every control in a header row has the same height.
+3. **Headers fit:** nothing in a header leaves it, and nothing hides behind horizontal scrolling (tabs included); a
+   title keeps at least 16ch.
+4. **Highlights line up:** every row highlight in a sidebar list ends on the same column; only the deepest selected row
+   is highlighted (see Sidebar).
+5. **Tooltips** sit below their control, aligned to its start edge when it is in the left half of the viewport and to
+   its end edge in the right half (`tipPlacement`), and never leave the viewport.
+6. **Team chart geometry**, for 1, 2 and many (overflowing) columns, Active and All, scroll start and end: the CTO's
+   centre and stem are on the midpoint of the first and last column heads (≤1px, in content coordinates); the bus spans
+   first → last head centre (none for one column); every head and filled cell has its connector at its centre; boxes
+   are centred in their cells; no lane is clipped (scrollHeight = clientHeight); when the chart fits, the head midpoint
+   is the card's centre (≤1px); the overflow hints count exactly the hidden columns.
+7. **Shared geometry uses registered lengths or px/rem**, never `ch` across elements of different font sizes
+   (`@property --box-w/--cell-w/--label-w/--pane-gutter/--reading-measure`).
+
+Checked at 1280×800, 1340×860, 1440×900 and 1600×900 (charts at 1340×860 and 1440×900), with the pane closed, open as a
+drawer and pinned: `AL_PORT=4381 AL_DEV_SEED_CHARTS=1 AL_DEV_SEED_THREAD=1 node web/dev-server.ts` then
+`node .tmp/ux-measure.ts http://127.0.0.1:4381 <prefix> --strict`.
 
 ## Layout
 ```

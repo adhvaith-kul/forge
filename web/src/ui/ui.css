@@ -69,7 +69,7 @@ select.control, .field select, .kb-form select { padding-right: 3ch; }
 
 /* Checkbox: a [✓] cell */
 .checkbox, .switch { display: inline-flex; align-items: flex-start; gap: 1ch; cursor: pointer; font-size: var(--text-ui); color: var(--ink); }
-.checkbox input { appearance: none; display: inline-grid; place-items: center; flex: none; width: 15px; height: 15px; margin: var(--py-2) 0 0;
+.checkbox input { appearance: none; display: inline-grid; place-items: center; flex: none; width: var(--check-w); height: var(--check-w); margin: var(--py-2) 0 0;
   border: 1px solid var(--line-strong); border-radius: var(--r-control); background: var(--canvas); color: var(--accent-ink); font-size: 11px; line-height: 1; }
 .checkbox input:checked { background: var(--accent); border-color: var(--accent); }
 .checkbox input:checked::before { content: "✓"; font-weight: var(--w-strong); }
@@ -90,7 +90,7 @@ select.control, .field select, .kb-form select { padding-right: 3ch; }
 .radio-group { display: flex; flex-direction: column; gap: var(--py-6) var(--gx-6); min-width: 0; margin: 0; padding: 0; border: 0; }
 .radio-group legend { padding: 0; margin-bottom: var(--py-2); }
 .radio { display: flex; align-items: flex-start; gap: 1ch; cursor: pointer; font-size: var(--text-ui); line-height: var(--lh-ui); color: var(--ink); }
-.radio input { appearance: none; flex: none; width: 15px; height: 15px; margin: var(--py-2) 0 0; border-radius: 50%; border: 1px solid var(--line-strong);
+.radio input { appearance: none; flex: none; width: var(--check-w); height: var(--check-w); margin: var(--py-2) 0 0; border-radius: 50%; border: 1px solid var(--line-strong);
   background: var(--canvas); transition: border-color var(--t-fast) var(--ease); }
 .radio input:checked { border-color: var(--accent); background: radial-gradient(var(--accent) 0 3.5px, var(--canvas) 4px); }
 .radio input:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
