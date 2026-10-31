@@ -26,7 +26,8 @@ export function Sidebar({ onNewProject, onNewGroup, onProviders, onNewDiscussion
   // A4 (explicit rule): the Settings entry flags accounts only while a provider used by the open group (or any provider,
   // with no group open) reports not ready.
   const used = groupView ? new Set(groupView.participants.filter(p => p.active).map(p => p.provider)) : null;
-  const notReady = providers.filter(p => !p.ready && (used ? used.has(p.provider) : p.provider !== 'fake')).length;
+  // OpenRouter is optional: with no group open it never needs attention (only when a participant uses it).
+  const notReady = providers.filter(p => !p.ready && (used ? used.has(p.provider) : p.provider !== 'fake' && p.provider !== 'openrouter')).length;
   const discussions = groupView?.discussions ?? [];
   const visible = showEnded ? discussions : discussions.filter(d => d.status !== 'ended' || d.id === selectedDiscussionId);
   const endedCount = discussions.filter(d => d.status === 'ended').length;
