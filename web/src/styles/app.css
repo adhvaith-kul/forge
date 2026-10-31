@@ -153,36 +153,45 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 
 .provider-banners { display: flex; flex-direction: column; flex: none; }
 .chat-scroll { flex: 1; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; }
-.chat-inner { max-width: 960px; margin: 0 auto; padding: var(--s-4) 3ch var(--s-8); display: flex; flex-direction: column; }
+/* The reading column: at most the reading measure (plus the reply's rule), centred in the chat; spare width is margin. */
+.chat-inner { max-width: calc(var(--reading-measure) + 2ch + 2 * var(--pane-gutter)); margin: 0 auto; padding: var(--s-4) var(--pane-gutter) var(--s-8); display: flex; flex-direction: column; }
 .day-divider { display: flex; align-items: center; gap: 2ch; margin: var(--s-4) 0 var(--s-2); font-size: var(--text-small); color: var(--ink-3); }
 .day-divider::before, .day-divider::after { content: ""; flex: 1; border-top: 1px dashed var(--line-strong); }
 
-/* messages: an agent turn is a named block with a dashed rule; the owner's turn is a prompt line (❯) */
-.msg { position: relative; display: flex; gap: 1ch; padding: var(--s-2) 0; align-items: flex-start; }
-.msg + .msg-agent, .msg-owner + .msg { margin-top: var(--s-2); }
+/* messages (docs/DESIGN.md → Message anatomy): a header line (avatar, name, role, → to, time; details on hover), the body as
+   a reading region (Prose) with a 1px rule in the participant's colour instead of a box, then one footer row. The owner's
+   turn: "You · time", then a prompt line (❯), at the same width. */
+.msg { position: relative; display: flex; flex-direction: column; gap: var(--s-2); padding: var(--s-2) 0; }
+.msg + .msg, .msg-retried + .msg { margin-top: var(--s-4); }
 .msg.flash { animation: flash 1.4s var(--ease); }
 @keyframes flash { 0%, 50% { background: var(--accent-tint); box-shadow: 0 0 0 1ch var(--accent-tint); } 100% { background: transparent; box-shadow: 0 0 0 1ch transparent; } }
-.msg .avatar { width: 4ch !important; height: 20px !important; font-size: var(--text-micro) !important; margin-top: var(--py-1); }
-.msg-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--py-4) var(--gx-4); }
-.msg-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 2ch; min-height: 20px; font-size: var(--text-small); line-height: var(--lh-small); }
-.msg-agent .msg-head::after { content: ""; flex: 1 1 4ch; align-self: center; min-width: 4ch; border-top: 1px dashed var(--line); }
+.msg-head { display: flex; align-items: center; flex-wrap: wrap; gap: 0 1ch; min-height: var(--row); font-size: var(--text-small); line-height: var(--lh-small); }
+.msg-head .avatar { flex: none; }
 .msg-name { font-size: var(--text-ui); }
+.msg-you { font-weight: var(--w-strong); color: var(--ink); }
 .msg-role, .msg-time, .msg-meta, .msg-to { color: var(--ink-2); }
+.msg-head > :is(.msg-role, .msg-to, .msg-time)::before { content: "· "; color: var(--ink-3); }
+.msg-head > .msg-to::before { content: none; }
 .msg-seq { font-variant-numeric: tabular-nums; }
-.msg-hover { display: inline-flex; align-items: baseline; gap: 2ch; opacity: 0; transition: opacity var(--t-fast) var(--ease); }
+.msg-hover { display: inline-flex; align-items: center; gap: 1ch; opacity: 0; transition: opacity var(--t-fast) var(--ease); }
 .msg:hover .msg-hover, .msg:focus-within .msg-hover { opacity: 1; }
-.bubble { max-width: var(--measure-chat); overflow-wrap: anywhere; }
-.msg-owner .avatar { display: none; }
-.msg-owner .msg-head { min-height: 16px; }
-.msg-owner .bubble { position: relative; padding: var(--py-2) 0 var(--py-2) 3ch; }
-.msg-owner .bubble::before { content: var(--glyph-prompt); position: absolute; left: 0; top: 2px; color: var(--accent); font-weight: var(--w-strong); }
-.msg.superseded .bubble { opacity: .5; }
-.msg.optimistic .bubble { opacity: .7; }
-.msg.optimistic.failed .bubble { opacity: 1; }
-.msg.optimistic.failed .bubble::before { content: "✗"; color: var(--danger); }
+.msg-actions { display: inline-flex; gap: var(--gx-2); margin-left: auto; opacity: 0; transition: opacity var(--t-fast) var(--ease); }
+.msg:hover .msg-actions, .msg:focus-within .msg-actions, .msg-actions.visible { opacity: 1; }
+.msg-body { min-width: 0; overflow-wrap: anywhere; }
+.msg-body.is-owner { position: relative; padding-left: 2ch; }
+.msg-body.is-owner::before { content: var(--glyph-prompt); position: absolute; left: 0; top: 0; color: var(--accent); font-weight: var(--w-strong); line-height: var(--lh-prose); }
+.msg.superseded .msg-body { opacity: .5; }
+.msg.optimistic .msg-body { opacity: .7; }
+.msg.optimistic.failed .msg-body { opacity: 1; }
 .command-text { font-size: var(--text-ui); color: var(--draft); }
-.synthesis-label { margin-bottom: var(--py-4); }
-.msg-synthesis .bubble, .synthesis-block { padding: var(--s-3) 2ch; border: 1px solid var(--line-strong); border-radius: var(--r-control); }
+.synthesis-label { margin-bottom: var(--s-2); }
+.msg-body.synthesis, .synthesis-block { padding: var(--s-3) 2ch; border: 1px solid var(--line-strong); border-radius: var(--r-control); }
+/* The footer row: changes, Activity, hand-offs and states on one wrapping row, under the body's rule. */
+.msg-foot { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-1) 2ch; padding-left: 2ch; min-height: var(--row); font-size: var(--text-small); line-height: var(--lh-small); }
+.msg-owner .msg-foot { padding-left: 2ch; }
+/* A superseded failure: one muted line that points at its retry. */
+.msg-retried { display: flex; align-items: center; gap: 1ch; padding: 0 0 0 2ch; min-height: var(--row); font-size: var(--text-small); color: var(--ink-3); }
+.msg-retried-mark { color: var(--danger); }
 .reply-quote { display: flex; gap: 1ch; max-width: min(560px, 100%); padding: 0 0 0 2ch; position: relative; text-align: left;
   font-size: var(--text-small); line-height: var(--lh-small); color: var(--ink-2); }
 .reply-quote::before { content: "↱"; position: absolute; left: 0; color: var(--ink-3); }
@@ -191,7 +200,6 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .status-line { display: flex; align-items: center; gap: 2ch; flex-wrap: wrap; margin-top: var(--py-4); font-size: var(--text-small); color: var(--ink-2); }
 .status-line.failed, .status-line.unknown { color: var(--danger); }
 .status-line.stopped { color: var(--draft); }
-.doc-edits { display: flex; flex-wrap: wrap; gap: 1ch; margin-top: var(--py-2); }
 /* A reply's activity (components/Activity.tsx): reasoning and tool calls exactly as streamed; display only. */
 .act { display: flex; flex-direction: column; align-items: flex-start; gap: var(--s-1) var(--sx-1); margin: var(--py-2) 0 var(--s-1); max-width: 100%; }
 .act-live { align-items: stretch; padding: var(--s-2) 1ch; border: 1px dashed var(--line-strong); border-radius: var(--r-control); }
@@ -207,24 +215,14 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .act-tool-line > :is(.status, .btn) { flex: none; }
 .act-result { margin: var(--py-2) 0 0 2ch; padding: var(--s-1) 1ch; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink-2);
   border-left: 1px solid var(--line-strong); font: inherit; }
-/* A reply's change chip: always exactly one row (Grid: heights are whole rows). The label is cut with …, the full text
-   is in the tooltip, and the version never hides. Same rules for document, mockup and roadmap chips. */
-.doc-chip { display: inline-flex; align-items: center; gap: 1ch; height: var(--row); padding: 0 1ch; border: 1px dashed var(--line-strong); border-radius: var(--r-control);
-  font-size: var(--text-small); color: var(--ink); max-width: 100%; min-width: 0; white-space: nowrap; overflow: hidden; }
-.doc-chip::before { content: "↳"; color: var(--accent); flex: none; }
-.doc-chip strong { font-weight: var(--w-strong); }
-.doc-chip-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.doc-chip-version { color: var(--ink-2); flex: none; }
-.doc-chip:hover { border-style: solid; border-color: var(--accent); }
-.msg-badges { display: flex; gap: 2ch; flex-wrap: wrap; }
-.msg-badges:empty { display: none; }
-.pending-row { display: flex; flex-wrap: wrap; gap: 1ch; margin-top: var(--py-2); }
-.pending { display: inline-flex; align-items: center; gap: 2ch; min-height: var(--row); padding: 0 var(--px-2) 0 1ch; border: 1px dashed var(--line-strong); border-radius: var(--r-control);
-  font-size: var(--text-small); color: var(--ink-2); }
-.msg-actions { position: absolute; top: -6px; right: 0; display: none; gap: var(--py-2) var(--gx-2); padding: var(--py-1) var(--px-1); background: var(--canvas); border: 1px solid var(--frame); border-radius: var(--r-control); }
-.msg-owner .msg-actions { right: 0; }
-.msg:hover .msg-actions, .msg:focus-within .msg-actions, .msg-actions.visible { display: flex; }
-.msg.live .msg-actions { top: 0; }
+/* A change in the footer row: one row always (Grid: heights are whole rows); the text is cut with …, the version never hides. */
+.edit-chip { display: inline-flex; align-items: center; gap: 1ch; max-width: 100%; min-width: 0; white-space: nowrap; color: var(--ink); }
+.edit-chip-icon { flex: none; color: var(--accent); }
+.edit-chip-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.edit-chip-version { flex: none; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.edit-chip:hover .edit-chip-text { text-decoration: underline; text-underline-offset: 3px; }
+.pending { display: inline-flex; align-items: center; gap: 1ch; color: var(--ink-2); }
+.pending-mark { color: var(--draft); font-weight: var(--w-strong); }
 .notice { align-self: center; max-width: 80%; margin: var(--s-2) 0; text-align: center; font-size: var(--text-small); line-height: var(--lh-small); color: var(--ink-2); }
 .notice::before { content: "-- "; color: var(--ink-3); } .notice::after { content: " --"; color: var(--ink-3); }
 .notice.subtle { color: var(--ink-3); }
@@ -697,8 +695,6 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .rm-full-detail { position: sticky; top: var(--s-4); max-height: calc(100vh - 140px); overflow-y: auto; }
 .rm-detail-hint { margin: 0; padding: var(--s-3) 2ch; border: 1px dashed var(--line); border-radius: var(--r-control); }
 .rm-detail-hint:empty { display: none; }
-.rm-chip::before { content: "◐"; }
-.mk-chip::before { content: "▣"; }
 
 /* ---------- work: org chart, tickets, transcripts and the CTO (components/Work.tsx) ---------- */
 .work-flag { margin-left: auto; font-size: var(--text-micro); color: var(--ink-3); }
@@ -878,7 +874,6 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
   .scrim { display: block; position: fixed; inset: 0; z-index: 35; background: var(--scrim); }
   .mobile-only { display: inline-grid !important; }
   .chat-title .topic-input, .head-right .usage-meter .meter { display: none; }
-  .chat-inner { padding: var(--s-3) 2ch var(--s-6); }
   .grid-2, .grid-3, .model-picker.is-full, .model-picker.is-compact, .template-cards, .card-row { grid-template-columns: 1fr; }
   .dialog-backdrop { padding: var(--s-2); }
   .dialog-head, .dialog-body, .dialog-foot { padding-left: 1ch; padding-right: 1ch; }

@@ -1,12 +1,13 @@
 import type React from 'react';
 import { memo, useState, type ReactNode } from 'react';
 import type { Message, Participant, Run } from '../types.ts';
-import { Avatar, Button, ClaudeStar, Icon, IconButton, Status, LinkButton, ParticipantName, Tag, cx } from '../ui/index.ts';
+import { Avatar, Button, ClaudeStar, Collapsible, IconButton, Status, LinkButton, ParticipantName, Prose, Tag, cx } from '../ui/index.ts';
 import { Markdown } from './Markdown.tsx';
 import { REASON_LABEL, participantInk, startsWithMention, timeLabel } from '../lib.ts';
 import { api } from '../api.ts';
-import { attempt, openDocVersion, openMockup, openRoadmapChanges, openWork, toast, useStore } from '../store.ts';
-import { ActivityDisclosure, LiveActivity, stopRun } from './Activity.tsx';
+import { attempt, openDocVersion, openMockup, openRoadmapChanges, openWork, readPref, toast, useStore, writePref } from '../store.ts';
+import { setExpandedIn, mergeDocEdits, mergeMockupEdits, versionRange } from '../messageFooter.ts';
+import { ActivityPanel, LiveActivity, stopRun } from './Activity.tsx';
 import { scrollMotion } from '../theme.ts';
 
 export function scrollToMessage(id: string) {
@@ -27,7 +28,24 @@ interface Props {
   hideQuote?: boolean;
 }
 
+/** Replies longer than this many lines are cut, with "Show N more lines" (owner messages never are). */
+export const REPLY_ROWS = 24;
+const EXPANDED_KEY = 'expandedReplies';
+const isExpanded = (id: string) => readPref<string[]>(EXPANDED_KEY, []).includes(id);
+const setExpanded = (id: string, on: boolean) => {
+  writePref(EXPANDED_KEY, setExpandedIn(readPref<string[]>(EXPANDED_KEY, []), id, on));
+};
+
+/**
+ * One message (docs/DESIGN.md → Message anatomy): a header line (avatar, name, role, → recipients, time; details on
+ * hover), the body as a reading region with a rule in the participant's colour, then one footer row with everything the
+ * reply changed or asks (documents, mockups, roadmap, Activity, hand-offs, states).
+ */
 export const MessageItem = memo(function MessageItem({ m, people, byId, onReply, onEdit, discussionActive, hideQuote }: Props) {
+  const [expanded, setExpandedState] = useState(() => isExpanded(m.id));
+  const [actOpen, setActOpen] = useState(false);
+  // Stored activity entries for this reply (from the server's count, or what streamed live).
+  const activityCount = useStore(s => (m.runId ? s.discussionView?.activity?.[m.runId] : undefined)) ?? 0;
   if (m.kind === 'notice' || m.authorKind === 'system') {
     return <div className="notice" id={`m-${m.id}`} role="status">{m.text}</div>;
   }
@@ -36,6 +54,20 @@ export const MessageItem = memo(function MessageItem({ m, people, byId, onReply,
     return <div className="notice subtle" id={`m-${m.id}`}>{p?.name ?? 'Participant'} passed — nothing to add.</div>;
   }
   const owner = m.authorKind === 'owner';
+  const superseded = !!m.meta.supersededBy;
+  const name = owner ? 'You' : p?.name ?? 'Unknown';
+  // A reply that failed and was retried: one muted line pointing at the retry (explicit meta.retriedAs).
+  if (!owner && superseded && m.status !== 'complete' && m.meta.supersededBy?.startsWith('run:')) {
+    const retry = m.meta.retriedAs ? byId.get(m.meta.retriedAs) : undefined;
+    const why = m.status === 'stopped' ? 'stopped' : m.meta.error ? (ERROR_LABEL[m.meta.error.code] ?? 'failed') : 'failed';
+    return (
+      <div className="msg-retried" id={`m-${m.id}`} role="note">
+        <span className="msg-retried-mark" aria-hidden="true">✗</span>
+        <span>{name} · {why}</span>
+        {retry ? <LinkButton size="sm" onClick={() => scrollToMessage(retry.id)}>retried as #{retry.seq}</LinkButton> : <span>· retrying</span>}
+      </div>
+    );
+  }
   const cause = m.causeId ? byId.get(m.causeId) : undefined;
   const replyTo = m.replyToId && !hideQuote ? byId.get(m.replyToId) : undefined;
   // Recorded by the server when the run was launched by agent-to-agent routing; never inferred here.
@@ -43,123 +75,122 @@ export const MessageItem = memo(function MessageItem({ m, people, byId, onReply,
   const toNames = m.targets.map(t => people.get(t)?.name).filter(Boolean) as string[];
   // Explicit rules: recipients show on agent→agent messages, and on owner messages that don't begin with @mentions.
   const showTo = toNames.length > 0 && (owner ? !m.meta.command && !startsWithMention(m.text) : true);
-  const superseded = !!m.meta.supersededBy;
-  const name = owner ? 'You' : p?.name ?? 'Unknown';
   // Only what the provider reported for this reply (no fallback to the participant's current settings).
   const model = m.meta.modelReported;
-  const edits = m.meta.documentEdits ?? [];
+  const docs = mergeDocEdits(m.meta.documentEdits ?? []);
+  const shots = mergeMockupEdits(m.meta.mockupEdits ?? []);
   const roadmap = m.runId ? m.meta.roadmapChanges : undefined;
-  const shots = m.meta.mockupEdits ?? [];
-  // Stored activity entries for this reply (from the server's count, or what streamed live).
-  const activityCount = useStore(s => (m.runId ? s.discussionView?.activity?.[m.runId] : undefined)) ?? 0;
+  const pending = m.meta.pendingTargets ?? [];
 
   const copy = () => void navigator.clipboard.writeText(m.text).then(() => toast('Copied', 'info'));
   const canRetry = !owner && (m.status === 'failed' || m.status === 'stopped' || m.status === 'unknown') && discussionActive && !superseded;
+  const states: ReactNode[] = [
+    m.meta.askedCto && <Status key="cto" kind="neutral" tip="The CTO answers in this thread">Sent to the CTO</Status>,
+    m.meta.cto && <LinkButton key="work" size="sm" onClick={() => openWork()}>Open Work</LinkButton>,
+    m.meta.settled && <Status key="settled" kind="approved" dot>Settled</Status>,
+    m.meta.needsOwner && <Status key="owner" kind="review" dot>Needs your input</Status>,
+    superseded && <Status key="sup" kind="neutral">{m.meta.supersededBy?.startsWith('run:') ? 'Retried' : 'Edited'}</Status>,
+    m.meta.editOf && <Status key="edit" kind="neutral">Edited</Status>,
+    ...(m.meta.unrouted ?? []).map(u => (
+      <Status key={`u-${u.participantId}`} kind="neutral">Not sent to {people.get(u.participantId)?.name}: {REASON_LABEL[u.reason] ?? u.reason}</Status>
+    )),
+  ].filter(Boolean);
+  const hasFooter = docs.length > 0 || shots.length > 0 || !!roadmap || (!owner && !!m.runId && activityCount > 0) || pending.length > 0 || states.length > 0;
+  const body = m.meta.command
+    ? <span className="command-text">{m.text}</span>
+    : m.text ? <Markdown text={m.text} /> : m.status === 'complete' && <span className="muted">(no text)</span>;
 
   return (
     <article id={`m-${m.id}`} className={`msg ${owner ? 'msg-owner' : 'msg-agent'}${m.kind === 'synthesis' ? ' msg-synthesis' : ''}${superseded ? ' superseded' : ''}`}
       aria-label={`${name}, message ${m.seq}`}>
-      {!owner && <Avatar name={name} color={p?.color} />}
-      <div className="msg-main">
-        <header className="msg-head">
-          {!owner && <ParticipantName className="msg-name" color={p?.color}>{name}</ParticipantName>}
-          {!owner && p?.roleTitle && <span className="msg-role">{p.roleTitle}</span>}
-          {showTo && <span className="msg-to">→ {toNames.join(', ')}</span>}
-          {!owner && <span className="msg-time" data-tip={new Date(m.createdAt).toLocaleString()}>{timeLabel(m.createdAt)}</span>}
-          {/* Details on hover / keyboard focus only. */}
-          <span className="msg-hover">
-            {owner && <span className="msg-time" data-tip={new Date(m.createdAt).toLocaleString()}>{timeLabel(m.createdAt)}</span>}
-            {!owner && model && <span className="msg-meta" data-tip="Model that produced this reply">{model}</span>}
-            {!owner && model && m.meta.effort && <span className="msg-meta" data-tip="Reasoning effort">{m.meta.effort} effort</span>}
-            <span className="msg-meta msg-seq">#{m.seq}</span>
-            {auto && cause && (
-              <LinkButton size="sm" className="provenance" onClick={() => scrollToMessage(cause.id)}>
-                Automatic reply to {people.get(cause.participantId ?? '')?.name ?? 'message'} #{cause.seq}
-              </LinkButton>
-            )}
-          </span>
-        </header>
-        {replyTo && (
-          <LinkButton look="block" className="reply-quote" onClick={() => scrollToMessage(replyTo.id)}>
-            <span className="reply-quote-name">{replyTo.authorKind === 'owner' ? 'You' : people.get(replyTo.participantId ?? '')?.name}</span>
-            <span className="reply-quote-text">{replyTo.text.slice(0, 160)}</span>
-          </LinkButton>
-        )}
-        <div className={`bubble${m.kind === 'synthesis' ? ' synthesis' : ''}`}>
-          {m.kind === 'synthesis' && <div className="synthesis-label"><Tag>Wrap-up</Tag></div>}
-          {m.meta.command
-            ? <span className="command-text">{m.text}</span>
-            : m.text ? <Markdown text={m.text} /> : m.status === 'complete' && <span className="muted">(no text)</span>}
-          {m.status !== 'complete' && (
-            <div className={`status-line ${m.status}`}>
-              {m.status === 'stopped' && 'Stopped before finishing.'}
-              {m.status === 'failed' && <span>Failed{m.meta.error ? `: ${m.meta.error.message}` : '.'}</span>}
-              {m.status === 'unknown' && (m.meta.error?.message ?? 'Outcome unknown (interrupted).')}
-              {canRetry && <Button size="sm" onClick={() => void attempt(() => api.retry(m.id))}>Retry</Button>}
-            </div>
+      <header className="msg-head">
+        {!owner && <Avatar name={name} color={p?.color} size={20} />}
+        {owner ? <span className="msg-name msg-you">You</span> : <ParticipantName className="msg-name" color={p?.color}>{name}</ParticipantName>}
+        {!owner && p?.roleTitle && <span className="msg-role">{p.roleTitle}</span>}
+        {showTo && <span className="msg-to">→ {toNames.join(', ')}</span>}
+        <span className="msg-time" data-tip={new Date(m.createdAt).toLocaleString()}>{timeLabel(m.createdAt)}</span>
+        {/* Details on hover / keyboard focus only. */}
+        <span className="msg-hover">
+          {!owner && model && <span className="msg-meta" data-tip="Model that produced this reply">{model}</span>}
+          {!owner && model && m.meta.effort && <span className="msg-meta" data-tip="Reasoning effort">{m.meta.effort} effort</span>}
+          <span className="msg-meta msg-seq">#{m.seq}</span>
+          {auto && cause && (
+            <LinkButton size="sm" className="provenance" onClick={() => scrollToMessage(cause.id)}>
+              Automatic reply to {people.get(cause.participantId ?? '')?.name ?? 'message'} #{cause.seq}
+            </LinkButton>
           )}
-        </div>
-        {!owner && m.runId && activityCount > 0 && <ActivityDisclosure runId={m.runId} count={activityCount} />}
-        {(edits.length > 0 || roadmap || shots.length > 0) && (
-          <div className="doc-edits">
-            {edits.map(e => (
-              <EditChip key={e.versionId} label={<>{e.created ? 'Created' : 'Edited'} <strong>{e.title}</strong></>}
-                text={`${e.created ? 'Created' : 'Edited'} ${e.title}`} version={`version ${e.number}`}
-                tip="Show what changed in this version" onClick={() => void openDocVersion(e.artifactId, e.versionId)} />
-            ))}
-            {shots.map(x => (
-              <EditChip key={`${x.documentId}:${x.screen}:${x.version}`} kind="mockup"
-                label={<>{x.created ? 'Mockup' : 'Updated mockup'} <strong>{x.title}</strong></>}
-                text={`${x.created ? 'Mockup' : 'Updated mockup'} ${x.title}`} version={`v${x.version}`}
-                tip="Open this screen in Mockups" onClick={() => openMockup(x.documentId, x.screen, x.version)} />
-            ))}
-            {roadmap && (
-              <EditChip kind="roadmap" label={<>Roadmap: {roadmap.summary}</>} text={`Roadmap: ${roadmap.summary}`}
-                tip="Show these changes on the roadmap" onClick={() => openRoadmapChanges(m.runId!, roadmap.count)} />
-            )}
+        </span>
+        <span className="msg-actions" role="toolbar" aria-label="Message actions">
+          <IconButton label="Reply" icon="reply" size="sm" onClick={() => onReply(m)} />
+          <IconButton label="Copy" icon="copy" size="sm" onClick={copy} />
+          {owner && !m.meta.command && discussionActive && !superseded && (
+            <IconButton label="Edit and resend" icon="edit" size="sm" onClick={() => onEdit(m)} />
+          )}
+          {canRetry && <IconButton label="Retry" icon="retry" size="sm" onClick={() => void attempt(() => api.retry(m.id))} />}
+        </span>
+      </header>
+      {replyTo && (
+        <LinkButton look="block" className="reply-quote" onClick={() => scrollToMessage(replyTo.id)}>
+          <span className="reply-quote-name">{replyTo.authorKind === 'owner' ? 'You' : people.get(replyTo.participantId ?? '')?.name}</span>
+          <span className="reply-quote-text">{replyTo.text.slice(0, 160)}</span>
+        </LinkButton>
+      )}
+      <Prose rule={owner ? undefined : p?.color} className={cx('msg-body', owner && 'is-owner', m.kind === 'synthesis' && 'synthesis')}>
+        {m.kind === 'synthesis' && <div className="synthesis-label"><Tag>Wrap-up</Tag></div>}
+        {owner ? body : (
+          <Collapsible rows={REPLY_ROWS} expanded={expanded} onToggle={on => { setExpandedState(on); setExpanded(m.id, on); }}>{body}</Collapsible>
+        )}
+        {m.status !== 'complete' && (
+          <div className={`status-line ${m.status}`}>
+            {m.status === 'stopped' && 'Stopped before finishing.'}
+            {m.status === 'failed' && <span>Failed{m.meta.error ? `: ${m.meta.error.message}` : '.'}</span>}
+            {m.status === 'unknown' && (m.meta.error?.message ?? 'Outcome unknown (interrupted).')}
+            {canRetry && <Button size="sm" onClick={() => void attempt(() => api.retry(m.id))}>Retry</Button>}
           </div>
         )}
-        <div className="msg-badges">
-          {m.meta.askedCto && <Status kind="neutral" tip="The CTO answers in this thread">Sent to the CTO</Status>}
-          {m.meta.cto && <LinkButton size="sm" onClick={() => openWork()}>Open Work</LinkButton>}
-          {m.meta.settled && <Status kind="approved" dot>Settled</Status>}
-          {m.meta.needsOwner && <Status kind="review" dot>Needs your input</Status>}
-          {superseded && <Status kind="neutral">{m.meta.supersededBy?.startsWith('run:') ? 'Retried' : 'Edited'}</Status>}
-          {m.meta.editOf && <Status kind="neutral">Edited</Status>}
-          {(m.meta.unrouted ?? []).map(u => (
-            <Status key={u.participantId} kind="neutral">Not sent to {people.get(u.participantId)?.name}: {REASON_LABEL[u.reason] ?? u.reason}</Status>
+      </Prose>
+      {hasFooter && (
+        <footer className="msg-foot">
+          {docs.map(d => (
+            <EditChip key={d.artifactId} icon="✎" text={`${d.created && d.from === d.to ? 'Created ' : ''}${d.title}`} version={versionRange(d.from, d.to)}
+              tip={d.from === d.to ? 'Show what changed in this version' : 'Show what this reply changed, across its versions'}
+              onClick={() => void openDocVersion(d.artifactId, d.toVersionId, d.fromVersionId)} />
           ))}
-        </div>
-        {(m.meta.pendingTargets ?? []).length > 0 && (
-          <div className="pending-row">
-            {(m.meta.pendingTargets ?? []).map(pid => (
-              <PendingChip key={pid} m={m} pid={pid} from={name} to={people.get(pid)?.name ?? '?'} disabled={!discussionActive} />
-            ))}
-          </div>
-        )}
-      </div>
-      <div className="msg-actions" role="toolbar" aria-label="Message actions">
-        <IconButton label="Reply" icon="reply" size="sm" onClick={() => onReply(m)} />
-        <IconButton label="Copy" icon="copy" size="sm" onClick={copy} />
-        {owner && !m.meta.command && discussionActive && !superseded && (
-          <IconButton label="Edit and resend" icon="edit" size="sm" onClick={() => onEdit(m)} />
-        )}
-        {canRetry && (
-          <IconButton label="Retry" icon="retry" size="sm" onClick={() => void attempt(() => api.retry(m.id))} />
-        )}
-      </div>
+          {shots.map(x => (
+            <EditChip key={`${x.documentId}:${x.screen}`} icon="◫" text={`${x.created && x.from === x.to ? 'Mockup ' : ''}${x.title}`} version={versionRange(x.from, x.to)}
+              tip="Open this screen in Mockups" onClick={() => openMockup(x.documentId, x.screen, x.to)} />
+          ))}
+          {roadmap && (
+            <EditChip icon="◐" text={`Roadmap: ${roadmap.summary}`} tip="Show these changes on the roadmap" onClick={() => openRoadmapChanges(m.runId!, roadmap.count)} />
+          )}
+          {!owner && m.runId && activityCount > 0 && (
+            <Button variant="more" size="sm" aria-expanded={actOpen} onClick={() => setActOpen(v => !v)}
+              data-tip="The reply's reasoning and tool calls, as the provider streamed them">Activity ({activityCount})</Button>
+          )}
+          {pending.map(pid => <PendingChip key={pid} m={m} pid={pid} to={people.get(pid)?.name ?? '?'} disabled={!discussionActive} />)}
+          {states}
+        </footer>
+      )}
+      {actOpen && m.runId && <ActivityPanel runId={m.runId} />}
     </article>
   );
 });
 
-function PendingChip({ m, pid, from, to, disabled }: { m: Message; pid: string; from: string; to: string; disabled: boolean }) {
+/** Plain names for the error codes a failed reply can carry (the full message stays on the failed reply itself). */
+const ERROR_LABEL: Record<string, string> = {
+  tool_rounds_exceeded: 'failed (tool limit)', usage_limit: 'failed (usage limit)', auth: 'failed (sign-in)', interrupted: 'interrupted',
+  model_mismatch: 'failed (model mismatch)', billing_source: 'failed (billing)', timeout: 'failed (timed out)',
+};
+
+/** A participant @mentioned another without automatic turns on: "? asked Claude [ Send ]". */
+function PendingChip({ m, pid, to, disabled }: { m: Message; pid: string; to: string; disabled: boolean }) {
   const [busy, setBusy] = useState(false);
   return (
-    <div className="pending">
-      <span>{from} asked {to} a question.</span>
-      <Button size="sm" disabled={disabled} loading={busy}
-        onClick={async () => { setBusy(true); await attempt(() => api.sendPending(m.id, pid)); setBusy(false); }}>Send to {to}</Button>
-    </div>
+    <span className="pending">
+      <span className="pending-mark" aria-hidden="true">?</span> asked {to}
+      <Button size="sm" disabled={disabled} loading={busy} data-tip={`Send this message to ${to}`}
+        onClick={async () => { setBusy(true); await attempt(() => api.sendPending(m.id, pid)); setBusy(false); }}>Send</Button>
+    </span>
   );
 }
 
@@ -186,40 +217,38 @@ export function LiveRun({ run, text, p }: { run: Run; text: string | undefined; 
   }
   return (
     <article className={`msg msg-agent live${run.kind === 'synthesis' ? ' msg-synthesis' : ''}`} aria-live="polite" aria-busy="true">
-      <Avatar name={name} color={p?.color} />
-      <div className="msg-main">
-        <header className="msg-head">
-          <ParticipantName className="msg-name" color={p?.color} tip={`${run.modelRequested}${run.effort ? `, ${run.effort} effort` : ''}`}>{name}</ParticipantName>
-          {p?.roleTitle && <span className="msg-role">{p.roleTitle}</span>}
-          {run.automatic && <span className="msg-meta">Automatic</span>}
-          {run.kind === 'synthesis' && <span className="msg-meta">Writing the wrap-up</span>}
-        </header>
-        <LiveActivity runId={run.id} onStop={stopRun(run.id)} />
-        <div className={`bubble${run.kind === 'synthesis' ? ' synthesis' : ''}`}>
-          {text ? <Markdown text={text} />
-            : p?.provider === 'claude-cli' ? <ClaudeStar color={participantInk(p.color)} label={`${name} is thinking`} />
-              : <span className="typing" aria-label={`${name} is thinking`}><i /><i /><i /></span>}
-        </div>
-      </div>
-      <div className="msg-actions visible">
-        <IconButton label="Stop this reply" icon="stop" size="sm" onClick={() => void attempt(() => api.stopRun(run.id))} />
-      </div>
+      <header className="msg-head">
+        <Avatar name={name} color={p?.color} size={20} />
+        <ParticipantName className="msg-name" color={p?.color} tip={`${run.modelRequested}${run.effort ? `, ${run.effort} effort` : ''}`}>{name}</ParticipantName>
+        {p?.roleTitle && <span className="msg-role">{p.roleTitle}</span>}
+        {run.automatic && <span className="msg-meta">Automatic</span>}
+        {run.kind === 'synthesis' && <span className="msg-meta">Writing the wrap-up</span>}
+        <span className="msg-actions visible">
+          <IconButton label="Stop this reply" icon="stop" size="sm" onClick={() => void attempt(() => api.stopRun(run.id))} />
+        </span>
+      </header>
+      <LiveActivity runId={run.id} onStop={stopRun(run.id)} />
+      <Prose rule={p?.color} className={cx('msg-body', run.kind === 'synthesis' && 'synthesis')}>
+        {text ? <Markdown text={text} />
+          : p?.provider === 'claude-cli' ? <ClaudeStar color={participantInk(p.color)} label={`${name} is thinking`} />
+            : <span className="typing" aria-label={`${name} is thinking`}><i /><i /><i /></span>}
+      </Prose>
     </article>
   );
 }
 
 /**
- * A change a reply made (document version, mockup version, roadmap changes), as one chip. Always one row (Grid rule:
- * heights are whole rows): the label is cut with … and shown in full in the tooltip; the version never hides.
+ * A change a reply made (a document version range, a mockup screen, roadmap changes), as one item of the footer row.
+ * Always one row (Grid rule: heights are whole rows): the text is cut with … and shown in full in the tooltip; the
+ * version never hides.
  */
-function EditChip({ kind = 'doc', label, text, version, tip, onClick }: {
-  kind?: 'doc' | 'mockup' | 'roadmap'; label: ReactNode; text: string; version?: string; tip: string; onClick: () => void;
-}) {
+function EditChip({ icon, text, version, tip, onClick }: { icon: string; text: string; version?: string; tip: string; onClick: () => void }) {
   return (
-    <LinkButton look="block" className={cx('doc-chip', kind !== 'doc' && `${kind === 'roadmap' ? 'rm' : 'mk'}-chip`)} onClick={onClick}
+    <LinkButton look="block" className="edit-chip" onClick={onClick}
       data-tip={`${text}${version ? ` · ${version}` : ''} — ${tip}`} aria-label={`${text}${version ? `, ${version}` : ''}. ${tip}`}>
-      <span className="doc-chip-text">{label}</span>
-      {version && <span className="doc-chip-version">{version}</span>}
+      <span className="edit-chip-icon" aria-hidden="true">{icon}</span>
+      <span className="edit-chip-text">{text}</span>
+      {version && <span className="edit-chip-version">{version}</span>}
     </LinkButton>
   );
 }

@@ -1,6 +1,6 @@
 // A reply's activity: reasoning text and tool calls/results exactly as the provider streamed them (never summarized or
-// interpreted here). Live inside a running reply (with Stop), and afterwards behind a "Reasoning and activity (n)"
-// disclosure on the message. Data: server/core/activity.ts.
+// interpreted here). Live inside a running reply (with Stop), and afterwards behind the "Activity (n)" toggle in the
+// message's footer row. Data: server/core/activity.ts.
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ActivityEntry } from '../types.ts';
 import { Button, SectionHeader, Status } from '../ui/index.ts';
@@ -53,8 +53,8 @@ export function LiveActivity({ runId, onStop }: { runId: string; onStop: () => v
   if (!entries.length) return null;
   const n = entries.filter(e => e.kind !== 'truncated').length;
   return (
-    <section className="act act-live" aria-label="Reasoning and activity">
-      <SectionHeader as="h4" title="Reasoning and activity" count={n}
+    <section className="act act-live" aria-label="Activity: reasoning and tool calls">
+      <SectionHeader as="h4" title="Activity" count={n}
         actions={<Button variant="danger" size="sm" onClick={onStop}>Stop</Button>} />
       <div className="act-scroll" ref={box}
         onScroll={e => { const el = e.currentTarget; pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24; }}>
@@ -64,20 +64,15 @@ export function LiveActivity({ runId, onStop }: { runId: string; onStop: () => v
   );
 }
 
-/** On a finished reply: collapsed by default; the stored activity loads when opened. */
-export function ActivityDisclosure({ runId, count }: { runId: string; count: number }) {
-  const [open, setOpen] = useState(false);
+/** On a finished reply, under its footer when the footer's Activity toggle is on: the stored activity (loaded once). */
+export function ActivityPanel({ runId }: { runId: string }) {
   const entries = useStore(s => s.activity[runId]);
-  useEffect(() => { if (open && !entries) void attempt(() => loadRunActivity(runId)); }, [open, entries, runId]);
+  useEffect(() => { if (!entries) void attempt(() => loadRunActivity(runId)); }, [entries, runId]);
   return (
-    <section className="act" aria-label="Reasoning and activity">
-      <Button variant="more" size="sm" aria-expanded={open} onClick={() => setOpen(v => !v)}>Reasoning and activity ({count})</Button>
-      {open && (entries
-        ? <div className="act-scroll"><ActivityList entries={entries} /></div>
-        : <p className="hint">Loading…</p>)}
+    <section className="act" aria-label="Activity: reasoning and tool calls">
+      {entries ? <div className="act-scroll"><ActivityList entries={entries} /></div> : <p className="hint">Loading…</p>}
     </section>
   );
 }
 
-/** Stop the running reply (the same action as the message's Stop icon). */
 export const stopRun = (runId: string) => () => void attempt(() => api.stopRun(runId));

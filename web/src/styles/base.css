@@ -100,6 +100,21 @@ form { display: flex; flex-direction: column; gap: var(--s-3) var(--sx-3); }
 .hljs-attr, .hljs-attribute, .hljs-property { color: var(--syn-attr); }
 .hljs-addition { color: var(--approved); } .hljs-deletion { color: var(--danger); }
 
+/* ---------- reading regions (the Prose component): Grid for structure, rhythm for reading ----------
+   Lines get 1.5 rows and blocks one blank row between them (Grid density); Comfortable keeps its own rhythm. Headings are
+   bold text without markdown hashes; inline code is a tinted underline, not a box. Documents keep their serif rules below. */
+:root { --lh-prose: var(--lh-chat); --s-prose: .7em; }
+:root[data-density="grid"] { --lh-prose: calc(1.5 * var(--row-line)); --s-prose: var(--row-line); }
+.prose .md { line-height: var(--lh-prose); max-width: var(--reading-measure); }
+/* :where keeps the reset at zero specificity, so the block gap below wins. */
+.prose .md :where(p, ul, ol, blockquote, hr, h1, h2, h3, h4, .table-wrap, .codeblock) { margin: 0; }
+.prose .md > * + *, .prose .md li > * + * { margin-top: var(--s-prose); }
+.prose .md li { margin: 0; }
+.prose .md :is(h1, h2, h3, h4)::before { content: none; }
+.prose .md :not(pre) > code { padding: 0; background: none; color: inherit;
+  text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--syn-string) 55%, transparent); text-decoration-thickness: 2px; text-underline-offset: 3px; }
+.prose.has-rule { padding-left: calc(2ch - 1px); border-left: 1px solid var(--pc); }
+
 /* ---------- document prose: a proportional serif inside the terminal frame ---------- */
 .doc-prose .md, .doc-prose.md { font-family: var(--font-serif); font-size: var(--text-doc); line-height: var(--lh-doc);
   font-feature-settings: var(--ff-doc); font-variant-ligatures: normal; max-width: var(--measure-doc); }

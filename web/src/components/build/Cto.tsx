@@ -6,7 +6,7 @@ import { attempt, loadReview, readPref, refreshCto, setState, useStore, writePre
 import type { AgentNode, CtoDecision, CtoNote, CtoNoteLog, CtoQuestion, CtoView, Ticket } from '../../types.ts';
 import { timeLabel } from '../../lib.ts';
 import { Markdown } from '../Markdown.tsx';
-import { Button, Card, Checkbox, ClaudeStar, IconButton, RadioGroup, Tabs, Tag, confirmAction, cx } from '../../ui/index.ts';
+import { Prose, Button, Card, Checkbox, ClaudeStar, IconButton, RadioGroup, Tabs, Tag, confirmAction, cx } from '../../ui/index.ts';
 import { is } from '../../shortcuts.ts';
 import { NOTE_KEY, NOTE_MAX, clip, ctoState } from './shared.tsx';
 import { toast } from '../../store.ts';
@@ -91,7 +91,7 @@ function CtoChat({ cto, workMode }: { cto: CtoView; workMode: boolean }) {
               <span className="msg-name">{i.kind === 'owner' ? 'You' : i.kind === 'post' ? 'CTO · status' : 'CTO'}</span>
               <span className="msg-time" data-tip={new Date(i.at).toLocaleString()}>{timeLabel(i.at)}</span>
             </header>
-            <div className="bubble">{i.kind === 'owner' ? <span className="pre-wrap">{i.text}</span> : <Markdown text={i.text} />}</div>
+            <Prose className="bubble">{i.kind === 'owner' ? <span className="pre-wrap">{i.text}</span> : <Markdown text={i.text} />}</Prose>
           </article>
         ))}
         {cto.session.busy && <p className="cto-thinking"><ClaudeStar /> CTO is working{cto.pendingEvents ? ` · ${cto.pendingEvents} more queued` : ''}</p>}

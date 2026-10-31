@@ -76,7 +76,8 @@ export interface State {
   paneProjectId: string | null;
   paneGroupId: string | null;
   /** When set, the documents tab shows this version's changes (opened from a message's document chip). */
-  docFocus: { artifactId: string; versionId: string } | null;
+  /** fromVersionId: a merged range from one reply ("v10 → v11"): the diff runs from that version's parent to versionId. */
+  docFocus: { artifactId: string; versionId: string; fromVersionId?: string } | null;
   /** When set, the Mockups tab opens this screen (and version) of this design document (from a message's mockup chip). */
   mockupFocus: { documentId: string; screen: string; version: number } | null;
   /** The right pane in its wide mode (for mockups and long documents); a per-browser preference. */
@@ -479,11 +480,11 @@ export function reviewCount(s: State): number {
 }
 
 /** Open the pane on a document version's changes (from a message's document chip). */
-export async function openDocVersion(artifactId: string, versionId: string) {
+export async function openDocVersion(artifactId: string, versionId: string, fromVersionId?: string) {
   const id = state.selectedDiscussionId;
   if (id) writePane(id, { open: true });
   if (state.activeProjectId) writePref(`rightTab.${state.activeProjectId}`, 'docs');
-  setState({ docsOpen: true, rightTab: 'docs', docFocus: { artifactId, versionId } });
+  setState({ docsOpen: true, rightTab: 'docs', docFocus: { artifactId, versionId, ...(fromVersionId && fromVersionId !== versionId ? { fromVersionId } : {}) } });
   if (state.selectedDocId !== artifactId || !state.docDetail) await attempt(() => selectDoc(artifactId));
 }
 export function clearDocFocus() { setState({ docFocus: null }); }

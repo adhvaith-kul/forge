@@ -5,7 +5,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api.ts';
 import { attempt, loadReview, markWrapAccepted, refreshGroup, scheduleRefetch, toast, useStore } from '../store.ts';
 import type { KbItem, ReviewDocument } from '../types.ts';
-import { Banner, Button, Checkbox, Dialog, confirmAction, cx, SectionHeader } from '../ui/index.ts';
+import { Prose, Banner, Button, Checkbox, Dialog, confirmAction, cx, SectionHeader } from '../ui/index.ts';
 import { Markdown } from './Markdown.tsx';
 import { ChangesView } from './Changes.tsx';
 import { KIND_SINGULAR } from './Knowledge.tsx';
@@ -127,7 +127,7 @@ export function FinishSheet({ onClose }: { onClose: () => void }) {
           )}
           <section className="finish-synthesis">
             <SectionHeader title="Wrap-up" />
-            <div className="synthesis-block"><Markdown text={synthesis!.text} /></div>
+            <Prose className="synthesis-block"><Markdown text={synthesis!.text} /></Prose>
           </section>
 
           <section>
@@ -196,7 +196,7 @@ function KnowledgeChoice({ item, author, checked, rejected, onToggle, onReject }
         )}
         <Button variant={rejected ? 'secondary' : 'danger'} size="sm" onClick={onReject}>{rejected ? 'Undo reject' : 'Reject'}</Button>
       </span>
-      {open && <div className="kb-body"><Markdown text={item.body} /></div>}
+      {open && <Prose className="kb-body"><Markdown text={item.body} /></Prose>}
     </li>
   );
 }

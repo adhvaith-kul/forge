@@ -12,6 +12,7 @@ import {
   SectionHeader,
   Chip,
   Card,
+  Prose,
 } from '../ui/index.ts';
 import { LiveRun, MessageItem } from './MessageItem.tsx';
 import { groupsInStage } from '../routes.ts';
@@ -109,17 +110,15 @@ export function Chat(actions: ChatActions) {
           {items}
           {optimistic.map(o => (
             <article key={o.clientId} className={`msg msg-owner optimistic${o.error ? ' failed' : ''}`}>
-              <div className="msg-main">
-                <header className="msg-head"><span className="msg-time">{o.error ? 'not sent' : 'sending…'}</span></header>
-                <div className="bubble"><span className="pre-wrap">{o.text}</span>
-                  {o.error && (
-                    <div className="status-line failed">{o.error}
-                      <Button size="sm" onClick={() => void retryOptimistic(o.clientId)}>Retry</Button>
-                      <Button size="sm" onClick={() => dismissOptimistic(o.clientId)}>Discard</Button>
-                    </div>
-                  )}
-                </div>
-              </div>
+              <header className="msg-head"><span className="msg-name msg-you">You</span><span className="msg-time">{o.error ? 'not sent' : 'sending…'}</span></header>
+              <Prose className="msg-body is-owner"><span className="pre-wrap">{o.text}</span>
+                {o.error && (
+                  <div className="status-line failed">{o.error}
+                    <Button size="sm" onClick={() => void retryOptimistic(o.clientId)}>Retry</Button>
+                    <Button size="sm" onClick={() => dismissOptimistic(o.clientId)}>Discard</Button>
+                  </div>
+                )}
+              </Prose>
             </article>
           ))}
           {/* B4: only replies that are streaming text appear in the transcript; who is running or next shows in the activity line. */}

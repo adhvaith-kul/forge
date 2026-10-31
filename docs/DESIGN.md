@@ -49,7 +49,7 @@ Tints (`--accent-tint`, `--approved-tint`, `--draft-tint`, `--danger-tint`, `--s
 | Micro (counts, avatar initials) | 11 / 16 | 400 |
 | Small (metadata, hints, tabs) | 12 / 18 | 400 |
 | UI (controls, lists, titles) | 13 / 20 | 400, 700 for emphasis and titles |
-| Chat body and chat headings | 14 / 22, max 84ch | 400; headings 700 with `##` |
+| Chat body and chat headings (Prose) | 14 / 22 (Grid: 14 / 30, 1.5 rows), max 76ch | 400; headings 700, no `##` |
 | Document body (serif) | 16 / 26, max 68ch | 400 |
 | Document H1 / H2 / H3 (serif) | 22/30, 18/26, 16/26 | 600 |
 | Code / code small | 13 / 20, 12 / 18 | 400 |
@@ -83,9 +83,50 @@ Sentence case everywhere: no all-caps labels, no tracked-out eyebrows, no letter
 ╰─────────────────────────╯──────────────────────────────────────────────────────╯──────────────────────────╯
 ```
 - Panes are frames with numbered titles; the pane holding focus gets the accent frame. ⌥⌘1/2/3 focus a pane.
-- Agent messages are unboxed: a name line with a dashed rule, then text. The owner's message is a prompt line (`❯`), left-aligned.
-- The discussion header adapts to the pane's own width (container queries): the meter's gauge, then the meter, then the topic field give way.
-- ≤1180px the side pane overlays the discussion; ≤900px the sidebar slides in.
+- The discussion header adapts to the pane's own width (container queries); see Message anatomy and Responsive layout below.
+
+### Grid for structure, rhythm for reading (UX overhaul, 2026-10-31)
+Chrome (rows, lists, headers, tables, the composer) stays on the one-row grid. Reading regions — replies, knowledge
+bodies, wrap-up summaries, the CTO chat — are wrapped in the shared `Prose` component (`web/src/ui/Display.tsx`), which
+sets its own rhythm on top of the grid, still in monospace:
+- line height 1.5 rows (`--lh-prose`; Comfortable keeps `--lh-chat`), one blank row between blocks (`--s-prose`),
+  no margins inside list items; the measure is `--reading-measure` (76ch);
+- headings drop the literal `##` (weight carries the level); inline code is underlined in the string colour instead of a
+  filled chip, so it doesn't break the line rhythm;
+- an optional participant-coloured left rule (`rule`) replaces the old message box.
+
+### Message anatomy
+```
+GP GPT · Product Manager · 10:41                      (hover: model · effort · #12 · provenance)   [actions]
+│ Treat every attempt as an **append-only event**…            ← Prose, rule in the participant's colour
+│ …                                                           ← cut after 24 lines: "▸ Show 16 more lines"
+✎ Attempt log spec v1 → v2   ◐ Roadmap 2   Activity (7)   ? asked Claude [Send]   Settled
+✗ Claude · failed (timed out) retried as #4                   ← a superseded failure, one muted line
+```
+- **Header:** avatar, name ("You" for the owner), role, `→ to` when addressed, time. Technical details appear on hover.
+- **Body:** `Prose` with the participant's rule; the owner's message is a `❯` prompt without a rule.
+- **Collapse:** agent replies longer than 24 lines (`REPLY_ROWS`) are cut at the bottom of the last whole line inside the
+  limit and get "Show N more lines"; a cut never hides just one line. Expanded replies are remembered (pref
+  `expandedReplies`, the 500 most recent; `setExpandedIn` in `web/src/messageFooter.ts`).
+- **Footer:** one wrapping row. Versions of one document written by the reply merge by `artifactId` into a range
+  ("v10 → v11", the diff runs from before the first to the last); mockup screens merge by document + screen; then the
+  roadmap change count, Activity (opens the stored activity below), pending hand-offs and the message's states.
+- **Retries:** a failure that was retried shows as one muted line linking to its retry through the explicit
+  `meta.retriedAs` the engine writes; nothing is matched by time or text.
+
+### Responsive layout (`web/src/layout.ts`)
+Explicit window-width breakpoints; the window width and the owner's pin are the only inputs.
+
+| Window | Sidebar | Right pane |
+|---|---|---|
+| ≥ 1500px | 264px column | docked 440px; open by default, remembered per discussion |
+| 1180–1499px | 264px column | drawer 480px over the chat, closed by default; pinnable (docked at 360px) only while the chat keeps 560px |
+| 900–1179px | 44px rail of stage numbers; expands over the chat on hover or focus | overlay drawer |
+| < 900px | overlay | overlay drawer; the pane gutter drops to 1ch |
+
+Esc closes a drawer and focus returns to the pane toggle. The pin control explains a refused pin ("Too narrow to pin…").
+Every pane shares one horizontal gutter, the registered length `--pane-gutter` (2ch), so the frame label, the first
+header control, the content and the composer start on the same column (see Alignment).
 
 ### Stages (the assembly line)
 The sidebar lists a project's stages in order, each with a one-line status (fixed formats in `web/src/stageStatus.ts`
