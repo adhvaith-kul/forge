@@ -32,7 +32,7 @@ test('appearance: defaults, validation of every field, and an audit entry per ch
   const s = (await api('/settings')).body;
   assert.deepEqual(s.appearance, {
     palette: 'tokyonight', mode: 'system', uiFont: { kind: 'bundled', id: 'jetbrains-mono' }, docFont: { kind: 'bundled', id: 'ibm-plex-serif' },
-    textSize: 100, lineSpacing: 'normal', density: 'comfortable', motion: 'system',
+    textSize: 100, lineSpacing: 'normal', density: 'grid', motion: 'system',
   });
   const ok = await api('/settings/appearance', { method: 'PATCH', body: { palette: 'kanagawa', uiFont: { kind: 'installed', name: 'Berkeley Mono' }, textSize: 110 } });
   assert.equal(ok.status, 200, JSON.stringify(ok.body));
@@ -180,7 +180,8 @@ test('shortcuts: one registry, matched per platform; components read keys only t
 
   // Anti-drift: modifier keys and arrow keys are read only by the registry (and the ui/ primitives).
   const dir = path.join(import.meta.dirname, '..', 'web', 'src');
-  const files = [...fs.readdirSync(path.join(dir, 'components')).map(f => path.join(dir, 'components', f)), path.join(dir, 'App.tsx'), path.join(dir, 'store.ts')];
+  const files = [...(fs.readdirSync(path.join(dir, 'components'), { recursive: true }) as string[]).filter(f => /\.tsx?$/.test(f)).map(f => path.join(dir, 'components', f)),
+    path.join(dir, 'App.tsx'), path.join(dir, 'store.ts'), path.join(dir, 'routes.ts')];
   for (const f of files) {
     const src = fs.readFileSync(f, 'utf8');
     assert.doesNotMatch(src, /\.(metaKey|ctrlKey|altKey)\b/, `${path.basename(f)} reads a modifier key directly`);

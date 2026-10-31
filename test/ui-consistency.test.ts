@@ -8,7 +8,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const web = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'web', 'src');
-const files = [...fs.readdirSync(path.join(web, 'components')).filter(f => f.endsWith('.tsx')).map(f => path.join(web, 'components', f)), path.join(web, 'App.tsx')];
+/** Every screen file under components/ (subfolders included) and App.tsx. */
+const files = [...(fs.readdirSync(path.join(web, 'components'), { recursive: true }) as string[]).filter(f => f.endsWith('.tsx')).map(f => path.join(web, 'components', f)),
+  path.join(web, 'App.tsx')];
 
 /** Lines matching `re` that have no `ui-allow:` comment on the same line or the two lines above. */
 function violations(re: RegExp): string[] {

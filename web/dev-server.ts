@@ -416,6 +416,9 @@ function seedRoadmap(projectId: string, groupId: string, discussionId: string) {
   const model = (p: { id: string }): Actor => ({ kind: 'model', participantId: p.id, discussionId, runId: 'seed' });
   const spec = app.artifacts.list(projectId).find(a => a.title === 'Assessment engine spec')
     ?? app.artifacts.create({ projectId, groupId, discussionId: null, title: 'Assessment engine spec', authorKind: 'owner', content: SPEC }).artifact;
+  // The spec's first version is approved (Define shows "spec v1 approved"; any later edits show as a draft).
+  const first = app.artifacts.versionByNumber(spec.id, 1);
+  if (first && !spec.approvedVersionId) app.artifacts.approveVersion(first.id);
   type Node = { t: string; s?: Status; sum?: string; acc?: string[]; kids?: Node[] };
   const ids = new Map<string, string>();
   const LEVELS: Level[] = ['phase', 'feature', 'subfeature', 'step'];

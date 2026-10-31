@@ -8,9 +8,14 @@ import { useSyncExternalStore } from 'react';
 import { ApiError, api, token } from './api.ts';
 import type {
   ActivityEntry, ActivityUpdate, AppEvent, Discussion, DiscussionView, DocDetail, DocumentSummary, Effort, Group, GroupView, KbItem, Message, Project, ProviderStatus, Repo,
-  ReviewData, RoadmapEvent, RoadmapView, Run, Source, UsageView, AgentNode, AgentsView, CtoView, Ticket, MergesView, AppSettingsView,
+  ReviewData, RoadmapEvent, RoadmapView, Run, Source, UsageView, AgentNode, AgentsView, CtoView, Ticket, MergesView, AppSettingsView, StageStatus,
 } from './types.ts';
 import { connectAppearanceSaver, receiveAppearance, scrollMotion } from './theme.ts';
+import {
+  BUILD_TABS, DEFINE_RE, STAGES, buildPath, designPath, designProjectFromPath, roadmapPath, roadmapProjectFromPath, stageOfPath, workFromPath,
+  type BuildTab, type StageId,
+} from './routes.ts';
+export { BUILD_TABS, STAGES, buildPath, designPath, roadmapPath, stageOfPath, workFromPath, type BuildTab, type StageId };
 
 export interface Optimistic { clientId: string; discussionId: string; text: string; targets: string[]; replyToId: string | null; error?: string }
 
@@ -29,19 +34,6 @@ const settingsTabFromPath = (path: string): SettingsTab | undefined => {
   if (!m) return undefined;
   return SETTINGS_TABS.includes(m[1] as SettingsTab) ? m[1] as SettingsTab : 'appearance';
 };
-/** The full-width roadmap's route (project-scoped). */
-export const roadmapPath = (projectId: string) => `/p/${encodeURIComponent(projectId)}/roadmap`;
-const ROADMAP_RE = /^\/p\/([^/]+)\/roadmap\/?$/;
-const roadmapProjectFromPath = (path: string) => { const m = ROADMAP_RE.exec(path); return m ? decodeURIComponent(m[1]) : undefined; };
-/** The project's Work view (org chart, tickets, the CTO); `/a/<node>` opens one agent's transcript. */
-export const workPath = (projectId: string, nodeId?: string | null) =>
-  `/p/${encodeURIComponent(projectId)}/work${nodeId ? `/a/${encodeURIComponent(nodeId)}` : ''}`;
-const WORK_RE = /^\/p\/([^/]+)\/work(?:\/a\/([^/]+))?\/?$/;
-const workFromPath = (path: string) => {
-  const m = WORK_RE.exec(path);
-  return m ? { projectId: decodeURIComponent(m[1]), nodeId: m[2] ? decodeURIComponent(m[2]) : null } : undefined;
-};
-
 /** The active project's orchestrator data (server/http/api-orchestrator.ts, api-cto.ts); each part is null until loaded. */
 export interface WorkData { agents: AgentsView | null; tickets: Ticket[] | null; cto: CtoView | null; merges?: MergesView | null }
 
@@ -81,8 +73,19 @@ export interface State {
   paneGroupId: string | null;
   /** When set, the documents tab shows this version's changes (opened from a message's document chip). */
   docFocus: { artifactId: string; versionId: string } | null;
-  /** 'usage' shows the app-wide usage dashboard at /usage; 'roadmap' the active project's roadmap full width at /p/<id>/roadmap. */
-  appView: 'main' | 'usage' | 'roadmap' | 'work' | 'settings';
+  /**
+   * What fills the window. Project stages: 'main' = Define (the discussion), 'design', 'roadmap' = Plan, 'work' = Build.
+   * App-wide: 'usage' (/usage) and 'settings' (/settings/<tab>).
+   */
+  appView: 'main' | 'design' | 'usage' | 'roadmap' | 'work' | 'settings';
+  /** The open Build sub-tab (also in the URL). */
+  buildTab: BuildTab;
+  /** The ticket whose details are open in Build › Tickets. */
+  workTicket: string | null;
+  /** The open sub-tab of Build › CTO. */
+  ctoTab: 'chat' | 'questions' | 'decisions' | 'notes';
+  /** The active project's stages with their one-line status (GET /projects/:id/stages). */
+  stages: StageStatus[] | null;
   /** The open Settings tab (also in the URL). */
   settingsTab: SettingsTab;
   /** App-wide settings (appearance and defaults), loaded at start and on settings.updated. */
@@ -111,7 +114,7 @@ export interface State {
 /** The fields that belong to one project and are swapped on a project switch. */
 const SLICE_KEYS = ['selectedGroupId', 'selectedDiscussionId', 'groupView', 'discussionView', 'live', 'activity', 'docsOpen', 'rightTab', 'review',
   'sources', 'repos', 'ghAvailable', 'docs', 'selectedDocId', 'docDetail', 'kb', 'paneGroupId', 'docFocus',
-  'roadmap', 'roadmapEvents', 'roadmapFocus', 'roadmapSelected', 'kbFocus', 'work', 'workSelected'] as const;
+  'roadmap', 'roadmapEvents', 'roadmapFocus', 'roadmapSelected', 'kbFocus', 'work', 'workSelected', 'workTicket', 'stages'] as const;
 type SliceKey = typeof SLICE_KEYS[number];
 type Slice = Pick<State, SliceKey>;
 
@@ -121,6 +124,7 @@ const blankSlice = (projectId: string | null): Slice => ({
   docsOpen: false, rightTab: projectId ? readPref<RightTab>(`rightTab.${projectId}`, 'docs') : 'docs',
   review: null, sources: [], repos: [], ghAvailable: false, docs: [], selectedDocId: null, docDetail: null, kb: [], paneGroupId: null, docFocus: null,
   roadmap: null, roadmapEvents: null, roadmapFocus: null, roadmapSelected: null, kbFocus: null, work: null, workSelected: null,
+  workTicket: null, stages: null,
 });
 
 let state: State = {
@@ -128,7 +132,10 @@ let state: State = {
   connection: 'connecting', sidebarOpen: false, toast: null, loaded: false, paneProjectId: null, ...blankSlice(null),
   appView: typeof location === 'undefined' ? 'main' : location.pathname === USAGE_PATH ? 'usage'
     : settingsTabFromPath(location.pathname) ? 'settings'
-    : roadmapProjectFromPath(location.pathname) ? 'roadmap' : workFromPath(location.pathname) ? 'work' : 'main',
+    : roadmapProjectFromPath(location.pathname) ? 'roadmap' : workFromPath(location.pathname) ? 'work'
+    : designProjectFromPath(location.pathname) ? 'design' : 'main',
+  buildTab: (typeof location === 'undefined' ? undefined : workFromPath(location.pathname)?.tab) ?? 'overview',
+  ctoTab: 'chat',
   settingsTab: (typeof location === 'undefined' ? undefined : settingsTabFromPath(location.pathname)) ?? 'appearance',
   settings: null,
   usage: null, usageDays: 7, usageLoadedAt: null, people: {},
@@ -237,6 +244,7 @@ export async function switchProject(projectId: string, place?: Place, opts: { hi
   await loadGroups(projectId);
   if (state.activeProjectId !== projectId) return;
   void loadRoadmap().catch(() => {});
+  void loadStages().catch(() => {});
   if (state.work || state.appView === 'work') void loadWork().catch(() => {});
   if (restored) {
     // Instant view from the snapshot; bring it up to date quietly.
@@ -286,24 +294,8 @@ async function onPopState() {
   if (location.pathname === USAGE_PATH) { setState({ appView: 'usage' }); void loadUsage(); return; }
   const tab = settingsTabFromPath(location.pathname);
   if (tab) { setState({ appView: 'settings', settingsTab: tab }); return; }
-  const work = workFromPath(location.pathname);
-  if (work) {
-    await attempt(async () => {
-      if (work.projectId !== state.activeProjectId) await switchProject(work.projectId, undefined, { history: 'none' });
-      setState({ appView: 'work', workSelected: work.nodeId });
-      void loadWork();
-    });
-    return;
-  }
-  const rmProject = roadmapProjectFromPath(location.pathname);
-  if (rmProject) {
-    await attempt(async () => {
-      if (rmProject !== state.activeProjectId) await switchProject(rmProject, undefined, { history: 'none' });
-      setState({ appView: 'roadmap' });
-      void loadRoadmap();
-    });
-    return;
-  }
+  const stage = await openStageFromUrl(location.pathname);
+  if (stage) return;
   if (state.appView !== 'main') setState({ appView: 'main' });
   const target = parsePath(location.pathname);
   await attempt(async () => {
@@ -337,22 +329,10 @@ export async function loadInitial() {
   }
   const ordered = orderProjects(projects);
   if (!ordered.length) { setState({ appView: 'main' }); syncUrl('replace'); return; }
-  const rmProject = roadmapProjectFromPath(location.pathname);
-  if (rmProject && ordered.some(p => p.id === rmProject)) {
-    // Opened at /p/<id>/roadmap: open the project quietly behind the roadmap; the URL stays.
-    await switchProject(rmProject, undefined, { history: 'none' });
-    setState({ appView: 'roadmap' });
-    return;
-  }
-  const work = workFromPath(location.pathname);
-  if (work && ordered.some(p => p.id === work.projectId)) {
-    // Opened at /p/<id>/work: open the project quietly behind the Work view; the URL stays.
-    await switchProject(work.projectId, undefined, { history: 'none' });
-    setState({ appView: 'work', workSelected: work.nodeId });
-    void loadWork().catch(e => toast((e as Error).message));
-    return;
-  }
-  if (state.appView === 'roadmap' || state.appView === 'work') setState({ appView: 'main' });
+  // Opened at a stage's URL (Design, Plan, Build — or the old /roadmap and /work): open the project quietly behind it.
+  const stageProject = /^\/p\/([^/]+)\//.exec(location.pathname)?.[1];
+  if (stageProject && ordered.some(p => p.id === decodeURIComponent(stageProject)) && await openStageFromUrl(location.pathname)) return;
+  if (state.appView !== 'main') setState({ appView: 'main' });
   const fromUrl = parsePath(location.pathname);
   const known = (id?: string | null) => (id && ordered.some(p => p.id === id) ? id : undefined);
   const projectId = known(fromUrl.projectId) ?? known(readPref<string | null>('project', null)) ?? ordered[0].id;
@@ -658,20 +638,10 @@ export async function markRoadmapSeen() {
   await loadRoadmap();
 }
 
-/** Full-width roadmap at /p/<project>/roadmap, in place of the discussion. */
-export function openRoadmapFull() {
-  const pid = state.activeProjectId;
-  if (!pid || state.appView === 'roadmap') return;
-  setState({ appView: 'roadmap', sidebarOpen: false });
-  if (location.pathname !== roadmapPath(pid)) history.pushState({ roadmap: true }, '', roadmapPath(pid));
-  void loadRoadmap().catch(() => {});
-}
-/** Back to the discussion: the previous history entry when the roadmap was opened from inside the app. */
-export function closeRoadmapFull() {
-  if ((history.state as { roadmap?: boolean } | null)?.roadmap) { history.back(); return; }
-  setState({ appView: 'main' });
-  history.replaceState(null, '', pathFor(state.activeProjectId, state.selectedGroupId, state.selectedDiscussionId));
-}
+/** Plan: the full-width roadmap at /p/<project>/plan. */
+export function openRoadmapFull() { openStage('plan'); }
+/** Leaving Plan from its header goes to Define (the discussion). */
+export function closeRoadmapFull() { openStage('define'); }
 
 /** Open a knowledge item from a roadmap link. */
 export function openKnowledgeItem(id: string) {
@@ -750,32 +720,92 @@ function scheduleAgents() {
   })().catch(() => {}), 300);
 }
 
-/** Full-width Work view at /p/<project>/work, in place of the discussion. */
-export function openWork(nodeId: string | null = null) {
+/** Build (/p/<project>/build/<tab>): open a sub-tab; Team may open one agent's transcript. Each change is a history entry. */
+export function openBuild(tab: BuildTab = state.buildTab, nodeId: string | null = tab === 'team' ? state.workSelected : null) {
   const pid = state.activeProjectId;
   if (!pid) return;
-  if (state.appView === 'work') { selectWorkNode(nodeId); return; }
-  setState({ appView: 'work', sidebarOpen: false, workSelected: nodeId });
-  if (location.pathname !== workPath(pid, nodeId)) history.pushState({ work: true }, '', workPath(pid, nodeId));
-  void loadWork().catch(e => toast((e as Error).message));
+  const first = state.appView !== 'work';
+  setState({ appView: 'work', sidebarOpen: false, buildTab: tab, ...(tab === 'team' ? { workSelected: nodeId } : {}) });
+  const path = buildPath(pid, tab, tab === 'team' ? nodeId : null);
+  if (location.pathname !== path) history.pushState(null, '', path);
+  if (first || !state.work) void loadWork().catch(e => toast((e as Error).message));
 }
-/** Back to the discussion: the history entry before the Work view when it was opened from inside the app. */
-export function closeWork() {
-  const depth = (history.state as { work?: boolean; workDepth?: number } | null);
-  if (depth?.work) { history.go(-(depth.workDepth ?? 0) - 1); return; }
-  setState({ appView: 'main', workSelected: null });
-  history.replaceState(null, '', pathFor(state.activeProjectId, state.selectedGroupId, state.selectedDiscussionId));
-}
-/** Open (or close, with null) one agent's transcript; each change is a history entry, so Back returns to the previous one. */
+/** For links elsewhere in the app (Review, a CTO reply, the composer): Build › Overview, or Team with one agent open. */
+export function openWork(nodeId: string | null = null) { openBuild(nodeId ? 'team' : 'overview', nodeId); }
+export function selectBuildTab(tab: BuildTab) { openBuild(tab, tab === 'team' ? state.workSelected : null); }
+/** Open (or close, with null) one agent's transcript in Build › Team. */
 export function selectWorkNode(nodeId: string | null) {
-  const pid = state.activeProjectId;
-  if (!pid || state.workSelected === nodeId) return;
-  setState({ workSelected: nodeId });
-  const prev = history.state as { work?: boolean; workDepth?: number } | null;
-  if (location.pathname !== workPath(pid, nodeId)) {
-    history.pushState({ work: !!prev?.work, workDepth: (prev?.workDepth ?? 0) + 1 }, '', workPath(pid, nodeId));
-  }
+  if (state.appView === 'work' && state.buildTab === 'team' && state.workSelected === nodeId) return;
+  openBuild('team', nodeId);
 }
+/** Build › Tickets with one ticket's details open. */
+export function openTicket(ticketId: string | null) {
+  setState({ workTicket: ticketId });
+  if (state.appView !== 'work' || state.buildTab !== 'tickets') openBuild('tickets');
+}
+/** Leaving Build from its header goes to Define (the discussion). */
+export function closeWork() { openStage('define'); }
+
+/** Switch to a stage of the active project (a history entry; Back returns to the previous stage). */
+export function openStage(stage: StageId) {
+  const pid = state.activeProjectId;
+  if (!pid) return;
+  if (stage === 'build') { openBuild(); return; }
+  const view = stage === 'define' ? 'main' : stage === 'design' ? 'design' : 'roadmap';
+  setState({ appView: view, sidebarOpen: false });
+  const path = stage === 'define' ? pathFor(pid, state.selectedGroupId, state.selectedDiscussionId) : stage === 'design' ? designPath(pid) : roadmapPath(pid);
+  if (location.pathname !== path) history.pushState(null, '', path);
+  if (stage === 'plan') void loadRoadmap().catch(() => {});
+}
+/** The stage the window shows now (undefined for app-wide pages). */
+export function currentStage(s: Pick<State, 'appView'> = state): StageId | undefined {
+  return s.appView === 'main' ? 'define' : s.appView === 'design' ? 'design' : s.appView === 'roadmap' ? 'plan' : s.appView === 'work' ? 'build' : undefined;
+}
+
+/**
+ * Open what a stage URL names (switching project quietly if needed, without a history entry): Design, Plan or Build,
+ * and the URLs from before the stages (/roadmap → /plan, /work → /build, /define → the discussion), which are replaced.
+ * Returns false when the URL is not a stage URL.
+ */
+async function openStageFromUrl(path: string): Promise<boolean> {
+  const define = DEFINE_RE.exec(path);
+  const work = workFromPath(path);
+  const plan = roadmapProjectFromPath(path);
+  const design = designProjectFromPath(path);
+  const projectId = define ? decodeURIComponent(define[1]) : work?.projectId ?? plan ?? design;
+  if (!projectId) return false;
+  await attempt(async () => {
+    if (projectId !== state.activeProjectId) await switchProject(projectId, undefined, { history: 'none' });
+    if (define) { setState({ appView: 'main' }); history.replaceState(null, '', pathFor(projectId, state.selectedGroupId, state.selectedDiscussionId)); return; }
+    if (work) {
+      setState({ appView: 'work', buildTab: work.tab, workSelected: work.nodeId });
+      if (work.legacy) history.replaceState(null, '', buildPath(projectId, work.tab, work.nodeId));
+      void loadWork().catch(e => toast((e as Error).message));
+      return;
+    }
+    if (plan) {
+      setState({ appView: 'roadmap' });
+      if (!/\/plan\/?$/.test(path)) history.replaceState(null, '', roadmapPath(projectId));
+      void loadRoadmap().catch(() => {});
+      return;
+    }
+    setState({ appView: 'design' });
+  });
+  return true;
+}
+
+// ---------------------------------------------------------------- stage status lines (explicit facts, server-formatted)
+
+export async function loadStages() {
+  const pid = state.activeProjectId;
+  if (!pid) return;
+  const { stages } = await api.stages(pid);
+  if (state.activeProjectId === pid) setState({ stages });
+}
+let stagesTimer: ReturnType<typeof setTimeout> | undefined;
+/** Events that can change a stage's line (documents, roadmap, agents, tickets, the CTO, discussions) refetch it once per burst. */
+function scheduleStages() { clearTimeout(stagesTimer); stagesTimer = setTimeout(() => void loadStages().catch(() => {}), 400); }
+
 /** Explicit owner action. Turning it off stops the project's running agents (the server records them as stopped). */
 export async function setWorkMode(on: boolean) {
   const pid = state.activeProjectId;
@@ -877,10 +907,12 @@ function applyEvent(e: AppEvent) {
       work: e.projectId === s.activeProjectId && s.work?.agents ? { ...s.work, agents: { ...s.work.agents, workMode: e.on } } : s.work,
     }));
     if (e.projectId === state.activeProjectId && state.work) scheduleCto();
+    if (e.projectId === state.activeProjectId) scheduleStages();
     return;
   }
   const pid = eventProject(e);
   if (pid && pid !== state.activeProjectId) { applyToSnapshot(pid, e); return; }
+  if (['artifact.updated', 'roadmap.updated', 'agent.updated', 'ticket.updated', 'cto.updated', 'discussion.updated'].includes(e.type)) scheduleStages();
   if (e.type === 'artifact.updated') { onArtifactUpdated(e.artifactId); return; }
   if (e.type === 'kb.updated') { onKbUpdated(); return; }
   if (e.type === 'sources.updated') { onSourcesUpdated(); return; }

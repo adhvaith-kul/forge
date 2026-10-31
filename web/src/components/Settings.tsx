@@ -106,6 +106,7 @@ function AppearanceTab() {
             <Segmented label="Density" value={a.density} onChange={density => setAppearance({ density })}
               options={DENSITIES.map(d => ({ value: d.id, label: d.label }))} />
           </div>
+          <p className="field-hint">Grid snaps everything to the character grid, like a terminal: one-line rows, whole-character spacing, square corners.</p>
           <div className="settings-row">
             <span className="field-label">Motion</span>
             <Segmented label="Motion" value={a.motion} onChange={motion => setAppearance({ motion })}

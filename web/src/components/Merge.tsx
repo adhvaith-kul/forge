@@ -5,7 +5,7 @@ import { api } from '../api.ts';
 import { attempt, loadReview, refreshTickets, toast, useStore } from '../store.ts';
 import type { MergeBase, MergeCard, MergeStatus, ModelInfo, OrchSettings, ReviewerKind } from '../types.ts';
 import { EFFORT_LABEL, timeLabel } from '../lib.ts';
-import { Banner, Button, Checkbox, Dialog, IconButton, RadioGroup, Select, Status, Stepper, confirmAction, cx, type StatusKind, SectionHeader, Tag, Card } from '../ui/index.ts';
+import { Banner, Button, Checkbox, IconButton, RadioGroup, Select, Status, Stepper, confirmAction, cx, type StatusKind, SectionHeader, Tag, Card } from '../ui/index.ts';
 
 export const MERGE_STATUS: Record<MergeStatus, { label: string; kind: StatusKind }> = {
   awaiting_owner: { label: 'Waits for you', kind: 'review' },
@@ -306,7 +306,8 @@ export function OrchSettingsFields({ form, onChange }: { form: OrchForm; onChang
 }
 
 /** The project's orchestrator settings (server/orchestrator/settings.ts), validated by the server. */
-export function OrchSettingsDialog({ onClose }: { onClose: () => void }) {
+/** Reviews and merging for the open project (a section of Build's settings dialog). */
+export function OrchSettingsPanel() {
   const pid = useStore(s => s.activeProjectId)!;
   const [s, setS] = useState<OrchSettings | null>(null);
   const [form, setForm] = useState<OrchForm | null>(null);
@@ -324,17 +325,14 @@ export function OrchSettingsDialog({ onClose }: { onClose: () => void }) {
     } catch (e) { setError((e as Error).message); }
     finally { setBusy(false); }
   };
+  if (!s || !form) return <p className="hint">Loading…</p>;
   return (
-    <Dialog title="Reviews and merging" onClose={onClose} size="lg"
-      footer={<><span className="spacer" /><Button onClick={onClose}>Close</Button><Button variant="primary" loading={busy} disabled={!s} onClick={() => void save()}>Save settings</Button></>}>
-      {!s || !form ? <p className="hint">Loading…</p> : (
-        <div className="orch-settings">
-          {error && <Banner tone="danger">{error}</Banner>}
-          {(s.notes ?? []).map(n => <Banner key={n} tone="info">{n}</Banner>)}
-          <p className="hint">Copied from Settings → Defaults when this project was created; changes here apply to this project only.</p>
-          <OrchSettingsFields form={form} onChange={setForm} />
-        </div>
-      )}
-    </Dialog>
+    <div className="orch-settings">
+      {error && <Banner tone="danger">{error}</Banner>}
+      {(s.notes ?? []).map(n => <Banner key={n} tone="info">{n}</Banner>)}
+      <p className="hint">Copied from Settings → Defaults when this project was created; changes here apply to this project only.</p>
+      <OrchSettingsFields form={form} onChange={setForm} />
+      <div className="row"><span className="spacer" /><Button variant="primary" loading={busy} onClick={() => void save()}>Save settings</Button></div>
+    </div>
   );
 }

@@ -8,7 +8,7 @@ import { timeLabel } from '../lib.ts';
 import { ChangesView } from './Changes.tsx';
 import { Markdown } from './Markdown.tsx';
 import { KbCard } from './Knowledge.tsx';
-import { QuestionCard } from './Work.tsx';
+import { QuestionCard } from './build/Cto.tsx';
 import { MergeCardView } from './Merge.tsx';
 import { Button, EmptyState, Icon, confirmAction, SectionHeader, LinkButton } from '../ui/index.ts';
 

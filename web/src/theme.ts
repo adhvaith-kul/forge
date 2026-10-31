@@ -10,7 +10,7 @@ export type Palette = 'tokyonight' | 'kanagawa' | 'catppuccin';
 export type ModePref = 'system' | 'light' | 'dark';
 export type TextSize = 90 | 100 | 110 | 120;
 export type LineSpacing = 'tight' | 'normal' | 'relaxed';
-export type Density = 'compact' | 'comfortable';
+export type Density = 'grid' | 'compact' | 'comfortable';
 export type MotionPref = 'system' | 'reduce' | 'full';
 export interface Appearance {
   palette: Palette; mode: ModePref;
@@ -33,7 +33,8 @@ export const LINE_SPACINGS: { id: LineSpacing; label: string; factor: number }[]
   { id: 'tight', label: 'Tight', factor: 0.9 }, { id: 'normal', label: 'Default', factor: 1 }, { id: 'relaxed', label: 'Relaxed', factor: 1.15 },
 ];
 export const DENSITIES: { id: Density; label: string; factor: number }[] = [
-  { id: 'compact', label: 'Compact', factor: 0.75 }, { id: 'comfortable', label: 'Comfortable', factor: 1 },
+  // Grid: the strict character grid (tokens.css :root[data-density="grid"]); its spacing is set there, so the factor is 1.
+  { id: 'grid', label: 'Grid', factor: 1 }, { id: 'compact', label: 'Compact', factor: 0.75 }, { id: 'comfortable', label: 'Comfortable', factor: 1 },
 ];
 export const MOTIONS: { id: MotionPref; label: string }[] = [
   { id: 'system', label: 'Follow the system' }, { id: 'reduce', label: 'Reduce motion' }, { id: 'full', label: 'Full motion' },
@@ -42,7 +43,7 @@ export const MOTIONS: { id: MotionPref; label: string }[] = [
 const KEY = 'al.appearance';
 export const DEFAULT_APPEARANCE: Appearance = {
   palette: 'tokyonight', mode: 'system', uiFont: { kind: 'bundled', id: DEFAULT_UI_FONT }, docFont: { kind: 'bundled', id: DEFAULT_DOC_FONT },
-  textSize: 100, lineSpacing: 'normal', density: 'comfortable', motion: 'system',
+  textSize: 100, lineSpacing: 'normal', density: 'grid', motion: 'system',
 };
 const media = typeof matchMedia === 'function' ? matchMedia('(prefers-color-scheme: dark)') : null;
 const motionMedia = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : null;

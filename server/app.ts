@@ -52,6 +52,7 @@ import { registerWorkerRoutes } from './http/api-workers.ts';
 import type { LimitsSnapshot } from './usage/limits.ts';
 import { AppSettings, DEFAULT_WORK } from './core/appSettings.ts';
 import { registerSettingsRoutes } from './http/api-settings.ts';
+import { registerStageRoutes, type StageFacts } from './http/api-stages.ts';
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 
@@ -332,6 +333,33 @@ export async function createApp(opts: AppOptions = {}) {
       });
       if (openrouter) registerOpenRouterRoutes(r, { account: openrouter, changed: () => bus.emit({ type: 'provider.status', provider: 'openrouter', detail: 'key-changed' }) });
       registerSourceRoutes(r, { store, sources, repos, gh, changed: projectId => bus.emit({ type: 'sources.updated', projectId }) });
+      // The project's stages for the sidebar (explicit facts; fixed status formats in api-stages.ts).
+      registerStageRoutes(r, { facts: (projectId): StageFacts | undefined => {
+        if (!store.project(projectId)) return undefined;
+        const discussions = store.groups(projectId).flatMap(g => store.discussions(g.id));
+        const leaves: StageFacts['leaves'] = [];
+        const walk = (ns: ReturnType<typeof roadmap.tree>) => { for (const n of ns) { if (!n.children.length) leaves.push({ level: n.level, status: n.status }); walk(n.children); } };
+        walk(roadmap.tree(projectId));
+        const roots = agents.roots(projectId);
+        const running = new Set(supervisor.running());
+        const ticketList = tickets.list(projectId);
+        return {
+          discussions: { total: discussions.length, open: discussions.filter(d => d.status !== 'ended').length },
+          documents: artifacts.list(projectId).map(a => ({ title: a.title, updatedAt: a.updatedAt,
+            head: a.headVersionId ? artifacts.version(a.headVersionId)?.number ?? null : null,
+            approved: a.approvedVersionId ? artifacts.version(a.approvedVersionId)?.number ?? null : null })),
+          leaves,
+          build: {
+            workMode: store.project(projectId)!.workMode === true,
+            mergesWaiting: ticketController.merges(projectId, 'awaiting_owner').length,
+            openQuestions: ctoMemory.questions(projectId, 'open').length,
+            ticketsForOwner: ticketList.filter(t => t.state.phase === 'escalated' || t.state.paused?.reason === 'waiting_for_owner').length,
+            agentsWaiting: roots.filter(n => n.state === 'waiting_input').length,
+            agentsRunning: roots.filter(n => (n.state === 'running' || n.state === 'starting') && running.has(n.id)).length,
+            ticketsOpen: ticketList.filter(t => !['merged', 'cancelled'].includes(t.state.phase)).length,
+          },
+        };
+      } });
       r.get('/skills', () => ({ skills: skills.map(({ body: _b, dir: _d, ...rest }) => rest) }));
       r.post('/skills/reload', () => { const res = reloadSkills(); return { count: res.skills.length, warnings: res.warnings }; });
     },

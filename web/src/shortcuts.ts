@@ -35,6 +35,8 @@ const LIST = [
     match: (e, m) => (m ? e.ctrlKey && !e.metaKey && !e.altKey : e.altKey && !e.ctrlKey && !e.metaKey) && !e.shiftKey && digit(e, 1, 9) },
   { id: 'app.pane', group: 'Anywhere', label: 'Focus [1] workspace, [2] discussion, [3] side pane', keys: m => (m ? '⌥⌘1 – ⌥⌘3' : 'Ctrl+Alt+1 – Ctrl+Alt+3'),
     match: (e, m) => (m ? e.metaKey && e.altKey && !e.ctrlKey : e.ctrlKey && e.altKey && !e.metaKey) && !e.shiftKey && digit(e, 1, 3) },
+  { id: 'app.stage', group: 'Anywhere', label: 'Go to stage 1 Define, 2 Design, 3 Plan, 4 Build', keys: m => (m ? '⌥1 – ⌥4' : 'Alt+Shift+1 – Alt+Shift+4'),
+    match: (e, m) => (m ? e.altKey && !e.shiftKey : e.altKey && e.shiftKey) && !e.metaKey && !e.ctrlKey && digit(e, 1, 4) },
   { id: 'app.settings', group: 'Anywhere', label: 'Open Settings', keys: m => (m ? '⌘,' : 'Ctrl+,'),
     match: (e, m) => cmd(e, m) && e.key === ',' },
 
@@ -78,14 +80,15 @@ const byId = new Map(SHORTCUTS.map(s => [s.id, s]));
 
 /** Whether a key event is the shortcut `id` (on this platform). */
 export function is(id: ShortcutId, e: Keys, mac = IS_MAC): boolean { return byId.get(id)!.match(e, mac); }
-/** For the digit shortcuts (app.project, app.pane): the digit pressed, or null. */
-export function digitOf(id: 'app.project' | 'app.pane', e: Keys, mac = IS_MAC): number | null {
+/** For the digit shortcuts (app.project, app.pane, app.stage): the digit pressed, or null. */
+export function digitOf(id: 'app.project' | 'app.pane' | 'app.stage', e: Keys, mac = IS_MAC): number | null {
   return is(id, e, mac) ? Number((e.code ?? '').slice(5)) : null;
 }
 /** How to press a shortcut here, e.g. for a menu hint. */
 export function keysOf(id: ShortcutId, mac = IS_MAC): string { return byId.get(id)!.keys(mac); }
 /** One key of a digit shortcut, e.g. ⌃3 (menu hints). */
-export function digitKeys(id: 'app.project' | 'app.pane', n: number, mac = IS_MAC): string {
+export function digitKeys(id: 'app.project' | 'app.pane' | 'app.stage', n: number, mac = IS_MAC): string {
   if (id === 'app.project') return mac ? `⌃${n}` : `Alt+${n}`;
+  if (id === 'app.stage') return mac ? `⌥${n}` : `Alt+Shift+${n}`;
   return mac ? `⌥⌘${n}` : `Ctrl+Alt+${n}`;
 }

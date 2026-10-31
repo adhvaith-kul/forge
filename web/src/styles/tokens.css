@@ -44,6 +44,14 @@
   /* space (4px base; horizontal gutters prefer ch) */
   --s-1: calc(4px * var(--dn)); --s-2: calc(8px * var(--dn)); --s-3: calc(12px * var(--dn)); --s-4: calc(16px * var(--dn)); --s-6: calc(24px * var(--dn)); --s-8: calc(32px * var(--dn));
 
+  /* Row heights and small fixed spacings (named, so Grid density can snap them; these are the default values). py = a
+     vertical spacing, px = a horizontal one, gx = the column part of a gap, sx-N = the column part of gap: var(--s-N). */
+  --row-xs: 22px; --row-sm: 24px; --row: 26px; --row-md: 28px; --row-lg: 32px; --row-xl: 34px;
+  --py-1: 1px; --py-2: 2px; --py-3: 3px; --py-4: 4px; --py-5: 5px; --py-6: 6px;
+  --px-1: 1px; --px-2: 2px; --px-3: 3px; --px-4: 4px; --px-5: 5px; --px-6: 6px;
+  --gx-1: 1px; --gx-2: 2px; --gx-3: 3px; --gx-4: 4px; --gx-5: 5px; --gx-6: 6px;
+  --sx-1: var(--s-1); --sx-2: var(--s-2); --sx-3: var(--s-3); --sx-4: var(--s-4); --sx-6: var(--s-6); --sx-8: var(--s-8);
+
   /* shape: near-square cells, rounded pane frames, no drop shadows (frames separate layers) */
   --r-control: 3px;
   --r-pane: 8px;
@@ -62,6 +70,24 @@
   --pane-w: 440px;
   --header-h: calc(32px + 12px * var(--dn));
   --gap-pane: 6px;
+}
+
+/* Grid density (Settings → Appearance → Density: Grid, the default): everything snaps to the character grid like a real
+   terminal UI. One cell is 1ch × one line (--lh-ui): every row is one line, vertical spacing is 0 or whole lines,
+   horizontal spacing whole ch, one text size for the interface, square corners. Documents keep their serif measure. */
+:root[data-density="grid"] {
+  --row-line: var(--lh-ui);
+  --text-micro: var(--text-ui); --text-small: var(--text-ui); --text-chat: var(--text-ui); --text-code: var(--text-ui); --text-code-sm: var(--text-ui);
+  --lh-micro: var(--lh-ui); --lh-small: var(--lh-ui); --lh-chat: var(--lh-ui); --lh-code: var(--lh-ui); --lh-code-sm: var(--lh-ui);
+  --row-xs: var(--row-line); --row-sm: var(--row-line); --row: var(--row-line); --row-md: var(--row-line); --row-lg: var(--row-line); --row-xl: var(--row-line);
+  --py-1: 0px; --py-2: 0px; --py-3: 0px; --py-4: 0px; --py-5: 0px; --py-6: 0px;
+  --px-1: 1ch; --px-2: 1ch; --px-3: 1ch; --px-4: 1ch; --px-5: 1ch; --px-6: 1ch;
+  --gx-1: 1ch; --gx-2: 1ch; --gx-3: 1ch; --gx-4: 1ch; --gx-5: 1ch; --gx-6: 1ch;
+  --s-1: 0px; --s-2: 0px; --s-3: 0px; --s-4: var(--row-line); --s-6: var(--row-line); --s-8: calc(2 * var(--row-line));
+  --sx-1: 1ch; --sx-2: 1ch; --sx-3: 1ch; --sx-4: 2ch; --sx-6: 2ch; --sx-8: 3ch;
+  --r-control: 0px; --r-pane: 0px;
+  --header-h: calc(2 * var(--lh-ui));
+  --gap-pane: 1ch;
 }
 
 /* Reduce motion (Settings → Appearance; "System" follows the OS): theme.ts sets data-motion on <html>. */

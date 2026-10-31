@@ -5,7 +5,7 @@ import type {
   ModelCatalog, OpenRouterAccountView, Participant, Project, Proposal, ProviderStatus, Repo, ReviewData, RoadmapEvent, RoadmapItem, RoadmapLevel,
   RoadmapLink, RoadmapStatus, RoadmapView, Run, SearchResult, Source, SourceChunk, SourceHit, SourceOutline, UsageView,
   AgentEvent, AgentsView, CtoDecision, CtoMessage, CtoNote, CtoNoteLog, CtoQuestion, CtoSettings, CtoView, Ticket, TicketDetail,
-  MergeCard, MergesView, OrchSettings, AppSettingsView, DiscussionDefaults, WorkDefaults, SystemInfo, BackupInfo,
+  MergeCard, MergesView, OrchSettings, AppSettingsView, DiscussionDefaults, WorkDefaults, SystemInfo, BackupInfo, StageStatus,
 } from './types.ts';
 import type { Appearance } from './theme.ts';
 
@@ -138,6 +138,8 @@ export const api = {
   sourceOriginalUrl: (id: string) => `/api/sources/${id}/original`,
 
   roadmap: (projectId: string) => call<RoadmapView>('GET', `/projects/${projectId}/roadmap`),
+  /** The project's stages with their one-line status (server/http/api-stages.ts). */
+  stages: (projectId: string) => call<{ stages: StageStatus[] }>('GET', `/projects/${projectId}/stages`),
   roadmapEvents: (projectId: string, after = 0, limit = 500) =>
     call<{ events: RoadmapEvent[] }>('GET', `/projects/${projectId}/roadmap/events?after=${after}&limit=${limit}`),
   /** Explicit only: the owner pressed "Mark all seen". */
