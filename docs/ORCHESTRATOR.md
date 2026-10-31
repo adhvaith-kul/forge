@@ -293,17 +293,42 @@ live in `web/src/teamModel.ts` (pure, tested).
   come first, then reviewers newest output first; sub-agents nest under their parent; earlier attempts fold into one row.
   Default folding: Done tickets, earlier attempts, and a finished agent's sub-agents; anything live or waiting for the
   owner never folds; manual folds are remembered.
-- **Chart:** a top-down org chart — the CTO centred on top, one box per ticket on the layer below (waiting for you
-  first), each ticket's agents stacked under it; earlier attempts as one box; Done tickets folded into a "Done (n)" box.
-  Keys: ↑ parent/previous, ↓ next, ←/→ the neighbouring column.
+- **Chart (v2, role lanes):** the CTO centred on top (sticky: it stays over the visible columns while the chart scrolls),
+  one column per ticket (waiting for you first, then in progress; **Active | All** adds Done, muted, last), joined to
+  the CTO by a bus line. Below, one **lane per role** in a fixed order — QA · Worker · GPT / Claude / OpenRouter review ·
+  Design review · Security review · Writer — with the current attempt's latest agent of that role in each column, or an
+  aligned empty slot (`·`); a lane appears only when a visible column uses it; lane labels and the ticket row are
+  pinned. Every box is one size (`ChartBox`, 30ch × 3 single lines; full text in the tooltip). Sub-agents are a `⑂n`
+  badge on their worker (explicit `subagentCount`); earlier attempts a `↻n` badge on the ticket. Layout:
+  `teamModel.chartLanes`; keys: ↑/↓ rows (skipping empty slots), ←/→ columns, Enter into the side pane.
+  - **Box lines** (fixed per kind): CTO — state · model·effort · "wakes on events · n queued"; ticket — title ·
+    pipeline (work › checks › review › merge) + phase · the one action (Review merge / Answer / Reply) and verdict
+    badges, or attempt/output + badges; worker — role + state · model·effort · time · ▸ tool · ⑂n; reviewer — role +
+    state · model·effort · verdict and findings; QA — red check and criteria covered; writer — docs output.
+  - **Emphasis** (`teamModel.agentTone` / `ticketTone`): needs you and failures loud (amber / red border and tint),
+    running medium (accent border; Claude's star), done/stopped/asleep quiet (dashed, muted). State is always glyph +
+    word, never colour alone; kind icons from the shared Icon set.
+- **Side pane** (`SidePane` + `useSidePane`): clicking a box opens its details beside the chart or table — a **ticket**
+  (pipeline, roadmap item with spec/design links, the main action with the merge's reasons or the blocking question,
+  acceptance criteria with the QA test covering each, every attempt › output with commit, checks and each review's
+  verdict and findings, the merge card, branches and the CTO's instructions), an **agent** (transcript, reply box) or
+  the **CTO** (chat, questions, decisions, notes; earlier processes in a picker). Deep links: `/build/team/t/<ticket>`,
+  `/a/<agent>`, `/cto`. With the pane open, arrow keys move the selection and the pane follows (URL replaced, not
+  pushed); Enter moves focus into the pane, Esc returns to the box, Esc again closes; ⌥Enter toggles full width.
 - **Done vs Stopped:** "Done" when the agent completed, or the app stopped its idle process after a successful turn
-  (`stoppedBy: 'app'` and the last result a success); "Stopped by you/CTO" only when the owner or the CTO stopped it.
+  (`stoppedBy: 'app'` and `meta.lastResult` a success — recorded from Claude's `result` and from Codex's
+  `turn/completed`; for nodes recorded before Codex results were kept, a recorded review verdict). "Stopped by you/CTO"
+  only when the owner or the CTO stopped it. The CTO between wakes is **Asleep** (its session exists, the app closed
+  the idle process, Work mode on, not blocked); "Stopped" only when the owner stopped it.
 - **Facts added to nodes and tickets** (`server/orchestrator/nodeView.ts`, from the procedure's own records): reviewer
-  nodes carry `review {verdict, findings, flaggedForOwner, output, role}`; workers carry their current `ticketOutput`;
-  nodes carry `stoppedBy`; the ticket list carries `latest {checks, reviews[], mergeStatus}` for the current output.
-- **Click:** opens the transcript beside the view (the table turns compact: Agent · State · Time; ↑/↓ then switch the
-  open transcript). Nothing is shown on the right until something is selected. The CTO's earlier processes are a
-  picker in its transcript. The legend is on demand ("How to read this").
+  nodes carry `review {verdict, findings, flaggedForOwner, output, role}`; workers carry their current `ticketOutput`
+  and `subagentCount`; nodes carry `stoppedBy`. Tickets carry `latest {checks, reviews[] (with findings and
+  flaggedForOwner), mergeStatus, qa {status, redCheck, covered, total}}`, `waitingQuestion` (an open CTO question that
+  blocks it, or an agent's `waitingFor`), `mergeReasons` and `item {title, stage, acceptance, hasUi, specLink,
+  designLink}`; `GET /tickets/:id` adds the `outputs` timeline (commit, diff stat, checks with output tail, every review
+  with its findings) and the QA runs.
+- **Table:** clicking a row opens the same side pane (the table turns compact: Agent · State · Time). The legend is on
+  demand ("How to read this").
 
 ## 5. Harnesses and terms
 
