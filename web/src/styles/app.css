@@ -1028,7 +1028,7 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .preview-msg { display: flex; flex-direction: column; gap: 2px; padding-left: 2ch; border-left: 1px solid var(--line-strong); }
 .preview-head { display: inline-flex; gap: 1ch; align-items: baseline; font-size: var(--text-small); line-height: var(--lh-small); }
 .preview-name { font-weight: var(--w-strong); color: var(--avatar-6-name); }
-.preview-doc { padding-top: var(--s-2); border-top: 1px dashed var(--line-strong); }
+.preview-doc { display: flex; flex-direction: column; gap: var(--s-1); padding-top: var(--s-2); border-top: 1px dashed var(--line-strong); }
 .preview-doc .md h2::before { content: none; }
 
 .shortcut-group { display: flex; flex-direction: column; gap: var(--s-1); }
