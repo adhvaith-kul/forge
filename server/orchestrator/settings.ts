@@ -26,11 +26,17 @@ export interface OrchSettings {
    * toolchain's cache. Everything else in home is unreadable; credential stores and the app's data never are.
    */
   readablePaths: string[];
+  /**
+   * The UI/UX designer (Claude Code): the Design stage's preset participant and, by the explicit rule "the ticket's roadmap
+   * item has a UI", a required reviewer of every output in Build (review rules, ./reviewRules.ts).
+   */
+  designer: { model: string; effort: string | null };
 }
 
 export const DEFAULT_SETTINGS: OrchSettings = {
   reviewers: [], mergePolicy: 'owner_approves_all', protectedGlobs: [...DEFAULT_PROTECTED_GLOBS], checkCommands: [], workerMaxTurns: null, allowedDomains: [],
   readablePaths: [...DEFAULT_READABLE_PATHS],
+  designer: { model: 'claude-opus-5-5', effort: 'high' },
 };
 
 export interface SettingsLogEntry { seq: number; before: OrchSettings; after: OrchSettings; at: string }
@@ -76,7 +82,7 @@ export class OrchSettingsStore {
 
 /** Validates a partial update against `before` and returns the result (pure; throws SettingsError). */
 export function applyOrchPatch(before: OrchSettings, patch: Record<string, unknown>, ctx: { openrouterReady: boolean; dataDir?: string }): OrchSettings {
-  const known = ['reviewers', 'mergePolicy', 'protectedGlobs', 'checkCommands', 'workerMaxTurns', 'allowedDomains', 'readablePaths'];
+  const known = ['reviewers', 'mergePolicy', 'protectedGlobs', 'checkCommands', 'workerMaxTurns', 'allowedDomains', 'readablePaths', 'designer'];
   for (const k of Object.keys(patch)) if (!known.includes(k)) throw new SettingsError(`Unknown setting "${k}".`);
   const after: OrchSettings = { ...before };
   if (patch.reviewers !== undefined) after.reviewers = validateReviewers(patch.reviewers, ctx);
@@ -95,6 +101,15 @@ export function applyOrchPatch(before: OrchSettings, patch: Record<string, unkno
   if (patch.readablePaths !== undefined) {
     after.readablePaths = stringList(patch.readablePaths, 'readablePaths', 50, s => s.length <= 300 && !s.includes('\n'));
     for (const p of after.readablePaths) { const why = readablePathProblem(p, ctx.dataDir); if (why) throw new SettingsError(`Readable path "${p}" ${why}.`); }
+  }
+  if (patch.designer !== undefined) {
+    const d = patch.designer as Record<string, unknown> | null;
+    if (!d || typeof d !== 'object' || Array.isArray(d)) throw new SettingsError('designer must be { model, effort }.');
+    for (const k of Object.keys(d)) if (k !== 'model' && k !== 'effort') throw new SettingsError(`Unknown designer setting "${k}".`);
+    if (typeof d.model !== 'string' || !MODEL_ID.test(d.model)) throw new SettingsError('The designer needs an explicit Claude model id.');
+    if (isCreditModel(d.model)) throw new SettingsError(`Model ${d.model} may bill usage credits; it cannot be the designer.`);
+    if (d.effort !== null && d.effort !== undefined && (typeof d.effort !== 'string' || !EFFORTS.includes(d.effort))) throw new SettingsError(`designer effort must be one of ${EFFORTS.join(', ')}, or null.`);
+    after.designer = { model: d.model, effort: (d.effort as string | null | undefined) ?? null };
   }
   return after;
 }

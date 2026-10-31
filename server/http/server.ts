@@ -63,6 +63,11 @@ export interface ServerOptions {
   mcp?: (req: http.IncomingMessage, res: http.ServerResponse) => void | Promise<void>;
   /** Fixed token for tests; random per launch otherwise. */
   token?: string;
+  /**
+   * A mockup preview page for a short-lived link (/mockup-frame/<ticket>; server/core/mockups.ts MockupFrames), served
+   * with its own sandboxing policy so it never inherits the app's. Undefined = no such link.
+   */
+  mockupFrame?: { page: (ticket: string) => string | undefined; csp: string };
   maxBodyBytes?: number;
 }
 
@@ -102,6 +107,14 @@ export function startServer(opts: ServerOptions): Promise<{ server: http.Server;
       if (url.pathname === '/mcp' || url.pathname.startsWith('/mcp/')) {
         if (!opts.mcp) throw new HttpError(404, 'Not found');
         return await opts.mcp(req, res);
+      }
+      if (url.pathname.startsWith('/mockup-frame/')) {
+        if (req.method !== 'GET' || !opts.mockupFrame) throw new HttpError(404, 'Not found');
+        const html = opts.mockupFrame.page(url.pathname.slice('/mockup-frame/'.length));
+        if (html === undefined) throw new HttpError(404, 'This preview link expired. Reload the design.');
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': opts.mockupFrame.csp, 'Cache-Control': 'no-store' });
+        res.end(html);
+        return;
       }
       if (url.pathname === '/api/events') {
         if (!tokenOk(url.searchParams.get('token'))) throw new HttpError(401, 'Bad token');

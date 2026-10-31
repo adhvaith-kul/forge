@@ -16,8 +16,14 @@ export interface Project {
 export const DEFAULT_MAX_TOOL_ROUNDS = 40;
 export const MAX_TOOL_ROUNDS_RANGE = [1, 500] as const;
 
+/** The assembly-line stage a group chat belongs to (explicit; set when it is created). */
+export const GROUP_STAGES = ['define', 'design'] as const;
+export type GroupStage = typeof GROUP_STAGES[number];
+
 export interface Group {
   id: string; projectId: string; name: string; instructions: string;
+  /** Define (requirements and specs) or Design (the UI/UX designer's discussions). */
+  stage: GroupStage;
   defaultRoute: string; defaultMode: Mode; autoLimit: number; settleCeiling: number; approveEach: boolean;
   /** Owner setting: tool-call rounds one reply may make (GPT and OpenRouter; Claude Code runs its own loop). */
   maxToolRounds: number;
@@ -100,7 +106,7 @@ const mapProject = (r: Row): Project => ({
   workMode: !!r.work_mode,
 });
 const mapGroup = (r: Row): Group => ({
-  id: r.id, projectId: r.project_id, name: r.name, instructions: r.instructions, defaultRoute: r.default_route,
+  id: r.id, projectId: r.project_id, name: r.name, instructions: r.instructions, stage: r.stage === 'design' ? 'design' : 'define', defaultRoute: r.default_route,
   defaultMode: r.default_mode, autoLimit: r.auto_limit, settleCeiling: r.settle_ceiling, approveEach: !!r.approve_each,
   maxToolRounds: r.max_tool_rounds ?? 40,
   synthesizerId: r.synthesizer_id, createdAt: r.created_at, lastActivityAt: r.last_activity_at,
@@ -185,11 +191,12 @@ export class Store {
 
   // ---------- groups ----------
   createGroup(g: { projectId: string; name: string; instructions?: string; defaultRoute?: string; defaultMode?: Mode;
-    autoLimit?: number; settleCeiling?: number; approveEach?: boolean; maxToolRounds?: number }): Group {
+    autoLimit?: number; settleCeiling?: number; approveEach?: boolean; maxToolRounds?: number; stage?: GroupStage }): Group {
     const id = newId('g_'); const now = nowIso();
-    this.db.prepare(`INSERT INTO groups (id, project_id, name, instructions, default_route, default_mode, auto_limit,
-      settle_ceiling, approve_each, max_tool_rounds, created_at, last_activity_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`)
-      .run(id, g.projectId, g.name, g.instructions ?? '', g.defaultRoute ?? 'last', g.defaultMode ?? 'manual',
+    if (g.stage !== undefined && !(GROUP_STAGES as readonly string[]).includes(g.stage)) throw new Error(`stage must be one of ${GROUP_STAGES.join(', ')}`);
+    this.db.prepare(`INSERT INTO groups (id, project_id, name, instructions, stage, default_route, default_mode, auto_limit,
+      settle_ceiling, approve_each, max_tool_rounds, created_at, last_activity_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+      .run(id, g.projectId, g.name, g.instructions ?? '', g.stage ?? 'define', g.defaultRoute ?? 'last', g.defaultMode ?? 'manual',
         g.autoLimit ?? 4, g.settleCeiling ?? 12, g.approveEach ? 1 : 0, g.maxToolRounds ?? DEFAULT_MAX_TOOL_ROUNDS, now, now);
     return this.group(id)!;
   }
@@ -197,7 +204,7 @@ export class Store {
   groups(projectId: string) {
     return this.db.prepare('SELECT * FROM groups WHERE project_id=? ORDER BY last_activity_at DESC').all(projectId).map(mapGroup);
   }
-  updateGroup(id: string, patch: Partial<Omit<Group, 'id' | 'projectId' | 'createdAt' | 'lastActivityAt'>>) {
+  updateGroup(id: string, patch: Partial<Omit<Group, 'id' | 'projectId' | 'createdAt' | 'lastActivityAt' | 'stage'>>) {
     const cur = this.group(id); if (!cur) throw new Error('group not found');
     const n = merge(cur, patch);
     this.db.prepare(`UPDATE groups SET name=?, instructions=?, default_route=?, default_mode=?, auto_limit=?, settle_ceiling=?,

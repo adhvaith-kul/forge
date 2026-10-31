@@ -5,7 +5,7 @@ import type {
   ModelCatalog, OpenRouterAccountView, Participant, Project, Proposal, ProviderStatus, Repo, ReviewData, RoadmapEvent, RoadmapItem, RoadmapLevel,
   RoadmapLink, RoadmapStatus, RoadmapView, Run, SearchResult, Source, SourceChunk, SourceHit, SourceOutline, UsageView,
   AgentEvent, AgentsView, CtoDecision, CtoMessage, CtoNote, CtoNoteLog, CtoQuestion, CtoSettings, CtoView, Ticket, TicketDetail,
-  MergeCard, MergesView, OrchSettings, AppSettingsView, DiscussionDefaults, WorkDefaults, SystemInfo, BackupInfo, StageSummary,
+  MergeCard, MergesView, OrchSettings, AppSettingsView, DiscussionDefaults, WorkDefaults, SystemInfo, BackupInfo, StageSummary, Mockup, MockupsView,
 } from './types.ts';
 import type { Appearance } from './theme.ts';
 
@@ -111,6 +111,14 @@ export const api = {
   editDocument: (id: string, content: string, baseVersionId: string, note?: string) =>
     call<DocVersion>('POST', `/documents/${id}/edit`, { content, baseVersionId, note }),
   approveVersion: (id: string, vid: string) => call<DocVersion>('POST', `/documents/${id}/versions/${vid}/approve`, {}),
+  // The Design stage
+  createDesignGroup: (projectId: string, b: { name?: string; topic?: string; includeParticipantIds?: string[] }) =>
+    call<GroupView>('POST', `/projects/${projectId}/design-groups`, b),
+  mockups: (documentId: string) => call<MockupsView>('GET', `/documents/${documentId}/mockups`),
+  mockup: (documentId: string, screen: string, version: number) =>
+    call<Mockup>('GET', `/documents/${documentId}/mockups/${encodeURIComponent(screen)}/${version}`),
+  /** A short-lived link the preview iframe loads (the page is served with its own sandboxing policy). */
+  mockupFrame: (mockupId: string) => call<{ url: string }>('POST', `/mockups/${mockupId}/frame`, {}),
   restoreVersion: (id: string, vid: string) => call<DocVersion>('POST', `/documents/${id}/versions/${vid}/restore`, {}),
   exportUrl: (id: string, which: 'head' | 'approved') => `/api/documents/${id}/export${which === 'approved' ? '?which=approved' : ''}`,
   previewProposal: (id: string) => call<{ base: string; result: string; stale: boolean }>('GET', `/proposals/${id}/preview`),
