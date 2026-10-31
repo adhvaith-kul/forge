@@ -11,7 +11,7 @@ import type { OutputRow, ReviewRow } from '../server/orchestrator/controller.ts'
 import { boot } from './app-helpers.ts';
 
 const review = (o: Partial<ReviewRow>): ReviewRow => ({ id: 'rv1', ticketId: 't1', attempt: 1, output: 1, commitSha: 'c', round: 'r', reviewer: 'gpt', model: 'm', effort: null,
-  nodeId: 'ag_r', status: 'approved', verdict: { verdict: 'approve', findings: [], flag_for_owner: false }, error: null, createdAt: 'a', endedAt: 'b', ...o } as ReviewRow);
+  nodeId: 'ag_r', status: 'approved', verdict: { verdict: 'approve', findings: [], flag_for_owner: false }, error: null, createdAt: 'a', endedAt: 'b', role: null, ...o } as ReviewRow);
 const outRow = (o: Partial<OutputRow>): OutputRow => ({ id: 'o1', ticketId: 't1', attempt: 1, output: 1, commitSha: 'c', workerNodeId: 'ag_w', report: null, createdAt: 'a', ...o });
 
 test('stoppedBy comes from the app\'s stop_requested event; older nodes read it from the event log', () => {
@@ -40,7 +40,7 @@ test('reviewer nodes carry their recorded review; workers their current or last 
     review({ id: 'rv2', nodeId: 'ag_r2', status: 'running', verdict: null })];
   const ticket = { id: 't1', state: { phase: 'working', attempt: 1, output: 2, paused: null } } as never;
   const out = decorateNodes(nodes, { reviews: () => reviews, outputs: () => [outRow({})], ticket: () => ticket, stopRequestedBy: () => 'app' });
-  assert.deepEqual(out[0].review, { id: 'rv1', reviewer: 'gpt', output: 1, verdict: 'request_changes', findings: 2, flaggedForOwner: true });
+  assert.deepEqual(out[0].review, { id: 'rv1', reviewer: 'gpt', output: 1, role: null, verdict: 'request_changes', findings: 2, flaggedForOwner: true });
   assert.equal(out[1].review, null, 'a running review has no verdict yet');
   assert.equal(out[2].ticketOutput, 1, 'finished worker: its last committed output');
   assert.equal(out[2].stoppedBy, 'app', 'older node: who stopped it is read from its stop_requested event');
@@ -55,12 +55,12 @@ test('ticket latest: checks, each reviewer\'s verdict and the merge status of th
     outputs: [],
     checks: [{ attempt: 1, output: 3, status: 'failed' }, { attempt: 2, output: 1, status: 'passed' }],
     reviews: [review({ attempt: 1, output: 3, status: 'changes' }), review({ id: 'a', attempt: 2, output: 1, status: 'approved' }),
-      review({ id: 'b', attempt: 2, output: 1, reviewer: 'claude', nodeId: 'ag_d', status: 'running', verdict: null }),
+      review({ id: 'b', attempt: 2, output: 1, reviewer: 'claude', role: 'designer', nodeId: 'ag_d', status: 'running', verdict: null } as Partial<ReviewRow>),
       review({ id: 'c', attempt: 2, output: 1, reviewer: 'openrouter', nodeId: null, status: 'cancelled' })],
     merges: [{ status: 'superseded' }, { status: 'awaiting_owner' }],
   }) });
   assert.deepEqual(latest, { attempt: 2, output: 1, checks: 'passed', mergeStatus: 'awaiting_owner',
-    reviews: [{ reviewer: 'gpt', nodeId: 'ag_r', verdict: 'approve' }, { reviewer: 'claude', nodeId: 'ag_d', verdict: 'pending' }] });
+    reviews: [{ reviewer: 'gpt', role: null, nodeId: 'ag_r', verdict: 'approve' }, { reviewer: 'claude', role: 'designer', nodeId: 'ag_d', verdict: 'pending' }] });
   const none = ticketLatest(t, { view: () => ({ outputs: [], checks: [], reviews: [], merges: [{ status: 'rejected' }] }) });
   assert.equal(none.checks, null); assert.equal(none.mergeStatus, null);
 });
@@ -84,7 +84,7 @@ test('through the API: nodes carry stoppedBy, review and ticketOutput; tickets c
     const w = nodes.find(n => n.id === 'ag_w')!; const r = nodes.find(n => n.id === 'ag_r')!;
     assert.equal(w.stoppedBy, 'app');
     assert.equal(w.ticketOutput, 1);
-    assert.deepEqual(r.review, { id: 'rv1', reviewer: 'gpt', output: 1, verdict: 'approve', findings: 0, flaggedForOwner: false });
+    assert.deepEqual(r.review, { id: 'rv1', reviewer: 'gpt', output: 1, role: null, verdict: 'approve', findings: 0, flaggedForOwner: false });
     const tickets = (await t.api(`/projects/${pid}/tickets`)).body.tickets;
     assert.ok(tickets[0].latest, 'tickets carry latest');
     assert.equal(tickets[0].latest.mergeStatus, null);

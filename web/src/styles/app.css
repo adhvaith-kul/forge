@@ -709,72 +709,8 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .needs-quote { color: var(--ink-2); }
 .needs-actions { gap: 1.5ch; flex-wrap: nowrap; }
 
-/* org chart: one row per agent, box-drawing guides in the 1ch grid */
-.org-tree { display: flex; flex-direction: column; font-size: var(--text-ui); line-height: var(--lh-ui); }
-.org-row { display: grid; grid-template-columns: max-content 2ch minmax(0, 1fr) auto; align-items: baseline; column-gap: 0;
-  min-height: var(--row-sm); padding: var(--py-2) 1ch var(--py-2) calc(1ch - 2px);
-  border-left: 2px solid transparent; border-radius: 0 var(--r-control) var(--r-control) 0; color: var(--ink); }
-.org-row.is-selected :is(.org-guide, .org-twisty, .org-task, .org-model, .org-meta, .org-meta .num, .org-state, .tag) { color: inherit; }
-.org-guide { grid-row: 1 / span 3; align-self: stretch; position: relative; white-space: pre; color: var(--ink-3); }
-.org-guide-cont { position: absolute; left: 0; right: 0; top: var(--lh-ui); bottom: -2px; overflow: hidden; line-height: var(--lh-ui); }
-.org-twisty { grid-column: 2; width: 1ch; color: var(--ink-3); }
-.org-head, .org-main { grid-column: 3; min-width: 0; display: inline-flex; align-items: baseline; flex-wrap: wrap; gap: 0 1ch; }
-.org-clip { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.org-head:has(.org-clip) { flex-wrap: nowrap; }
-.org-name { font-weight: var(--w-strong); white-space: nowrap; }
-.org-name.is-muted { font-weight: var(--w-regular); color: var(--ink-2); }
-
-/* A model id never breaks at its hyphens: it moves to the next line whole, and shortens with … if it still does not fit. */
-.org-model { font-size: var(--text-small); color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; max-width: 100%; }
-.org-node .org-task { grid-column: 3 / span 2; grid-row: 2; padding-left: 2ch; }
-.org-task { min-width: 0; font-size: var(--text-small); line-height: var(--lh-small); color: var(--ink-2); overflow-wrap: anywhere; }
-.org-cto { display: flex; gap: 1ch; }
-.org-cto .org-main { flex: 1; }
-.org-meta { grid-column: 4; padding-left: 2ch; margin-left: auto; display: inline-flex; align-items: baseline; gap: 1.5ch; font-size: var(--text-small); white-space: nowrap; color: var(--ink-2); }
-.org-tool { color: var(--accent); }
-.org-tool::before { content: "▸ "; }
-.org-age { min-width: 7ch; text-align: right; }
-.org-state { color: var(--ink-2); }
-.org-state.st-running { color: var(--accent); }
-.org-state.st-waiting_input, .org-state.st-interrupted { color: var(--draft); }
-.org-state.st-failed { color: var(--danger); }
-.org-state.st-completed { color: var(--approved); }
-.org-state.st-stopped, .org-state.st-idle { color: var(--ink-3); }
-.org-cto { margin-bottom: var(--py-2); padding-left: calc(1ch - 2px); }
-.org-cto .org-name { letter-spacing: 0; }
-.org-group { color: var(--ink); }
-.org-group.is-ticket .org-name { font-weight: var(--w-regular); }
-.org-peek { grid-column: 3 / span 2; grid-row: 3; padding-left: 2ch; font-size: var(--text-small); line-height: var(--lh-small); color: var(--draft); overflow-wrap: anywhere; }
-.org-peek::before { content: "↳ "; color: var(--ink-3); }
-.org-peek.is-error { color: var(--danger); }
-.org-empty { margin: var(--s-2) 0 0 3ch; }
-.org-legend { display: block; }
 
 /* status glyphs (decoration only; the state is also a word) */
-.org-glyph { flex: none; display: inline-block; width: 1ch; color: var(--ink-3); }
-.org-glyph::before { content: "○"; }
-.org-glyph.st-queued::before { content: "·"; }
-.org-glyph.st-starting::before { content: "◔"; }
-.org-glyph.st-running::before, .org-glyph.st-cto-busy::before { content: "⠋"; animation: spin-frames 1s steps(1) infinite; }
-.org-glyph.st-running, .org-glyph.st-cto-busy, .org-glyph.st-starting, .org-glyph.st-cto-idle, .org-glyph.st-cto-queued { color: var(--accent); }
-.org-glyph.st-waiting_input::before { content: "?"; }
-.org-glyph.st-waiting_input, .org-glyph.st-interrupted, .org-glyph.st-cto-blocked { color: var(--draft); font-weight: var(--w-strong); }
-.org-glyph.st-completed::before { content: "✓"; }
-.org-glyph.st-completed { color: var(--approved); }
-.org-glyph.st-failed::before { content: "✗"; }
-.org-glyph.st-failed { color: var(--danger); }
-.org-glyph.st-stopped::before { content: "■"; }
-.org-glyph.st-interrupted::before { content: "!"; }
-.org-glyph.st-cto-idle::before { content: "◆"; }
-.org-glyph.st-cto-queued::before { content: "◔"; }
-.org-glyph.st-cto-blocked::before { content: "!"; }
-.org-glyph.st-cto-stopped::before, .org-glyph.st-cto-off::before { content: "◇"; }
-.org-row.is-selected .org-glyph { color: inherit; }
-:root[data-motion="reduce"] .org-glyph:is(.st-running, .st-cto-busy)::before { animation: none; content: "⠿"; }
-/* Claude Code agents (and the CTO, which runs on Claude Code) work with Claude's star instead of the shared spinner. */
-.org-glyph.is-claude:is(.st-running, .st-cto-busy) { color: var(--avatar-6-name); }
-.org-glyph.is-claude:is(.st-running, .st-cto-busy)::before { content: "✻"; animation: claude-star 1.2s steps(1) infinite; }
-:root[data-motion="reduce"] .org-glyph.is-claude:is(.st-running, .st-cto-busy)::before { animation: none; content: "✻"; }
 
 /* tickets */
 .tk-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
@@ -918,10 +854,6 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
   .app, .app.with-docs, .app.is-usage, .app.is-roadmap, .app.is-work { grid-template-columns: minmax(0, 1fr); padding: 10px var(--px-4) var(--py-4); }
   .work-inner { padding: var(--s-3) 1ch var(--s-6); }
   .work-mode .checkbox-desc { display: none; }
-  .org-row { grid-template-columns: max-content 2ch minmax(0, 1fr); }
-  .org-meta { grid-column: 3; padding-left: 2ch; margin-left: 0; flex-wrap: wrap; white-space: normal; }
-  .org-node .org-task { grid-row: 3; } .org-peek { grid-row: 4; }
-  .org-guide { grid-row: 1 / span 4; }
   .work-right { height: 560px; }
   .rm-full { grid-template-columns: 1fr; padding: var(--s-4) 2ch; }
   .rm-full-detail { position: static; max-height: none; }
@@ -1095,10 +1027,55 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .build-overview, .build-merges { display: flex; flex-direction: column; gap: var(--s-4) var(--sx-4); max-width: 120ch; }
 .build-cto { display: flex; max-width: 120ch; height: calc(100vh - 190px); min-height: 420px; }
 .build-cto > .card { flex: 1; min-height: 0; }
-.build-team { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(380px, 1fr); gap: 3ch; align-items: start; }
-.build-team-tree { min-width: 0; }
+/* Team: the table or chart uses the full width; selecting an agent opens its transcript beside it (the table turns
+   compact: Agent · State · Time). Nothing is shown on the right until something is selected. */
+.build-team { display: grid; grid-template-columns: minmax(0, 1fr); gap: 3ch; align-items: start; }
+.build-team.is-open.is-table { grid-template-columns: minmax(46ch, max-content) minmax(0, 1fr); }
+.build-team.is-open.is-chart { grid-template-columns: minmax(0, 1fr) minmax(56ch, 1fr); }
+.build-team-main { min-width: 0; }
 .build-team-detail { min-width: 0; position: sticky; top: 0; height: calc(100vh - 190px); min-height: 420px; display: flex; }
 .build-team-detail > .card { flex: 1; min-height: 0; }
+.team-card .section-h-actions { display: inline-flex; align-items: center; gap: 1ch; }
+.team-help { padding: 0 1ch var(--sx-2); }
+.team-help-list { list-style: none; margin: 0 0 var(--sx-1); padding: 0; display: flex; flex-wrap: wrap; gap: 0 3ch; }
+.tt-name { font-weight: var(--w-strong); }
+.tt-state { color: var(--ink-2); }
+.tt-state:is(.st-running, .st-cto-busy) { color: var(--accent); }
+.tt-state:is(.st-waiting_input, .st-interrupted, .st-cto-blocked) { color: var(--draft); }
+.tt-state.st-failed { color: var(--danger); }
+.tt-state.st-done { color: var(--approved); }
+.tt-row.is-muted .tt-state, .tt-row.is-selected .tt-state, .tt-row.is-selected .tt-name { color: inherit; }
+
+/* Team chart: the CTO centred over the visible width, tickets on the layer below joined by 1px connectors, each
+   ticket's agents stacked under it. Connectors are borders, so they sit on the grid in every palette and density. */
+.tchart-scroll { overflow-x: auto; container-type: inline-size; padding-bottom: var(--sx-2); }
+.tchart-top { position: sticky; left: 0; width: 100cqw; display: flex; justify-content: center; }
+.tchart-cols { display: flex; justify-content: safe center; gap: 0; width: max-content; min-width: 100%; margin-top: var(--lh-ui); position: relative; }
+.tchart-col { position: relative; display: flex; flex-direction: column; align-items: center; padding: var(--lh-ui) 1ch 0; flex: none; }
+/* the bar from the CTO across the tickets, and each ticket's stub up to it */
+.tchart-col::before { content: ""; position: absolute; top: 0; left: 0; right: 0; border-top: 1px solid var(--line-strong); }
+.tchart-col:first-child::before { left: 50%; }
+.tchart-col:last-child::before { right: 50%; }
+.tchart-cols.is-single .tchart-col::before { display: none; }
+.tchart-col::after { content: ""; position: absolute; top: 0; left: 50%; height: var(--lh-ui); border-left: 1px solid var(--line-strong); }
+.tchart-top + .tchart-cols::before { content: ""; position: absolute; top: calc(-1 * var(--lh-ui)); left: 50cqw; height: var(--lh-ui); border-left: 1px solid var(--line-strong); }
+/* agents stacked under their ticket, each joined to the one above */
+.tchart-item { display: flex; flex-direction: column; align-items: center; position: relative; }
+.tchart-item + .tchart-item { padding-top: var(--lh-ui); }
+.tchart-item + .tchart-item::before { content: ""; position: absolute; top: 0; left: 50%; height: var(--lh-ui); border-left: 1px solid var(--line-strong); }
+.tchart-box { width: 26ch; display: flex; flex-direction: column; align-items: stretch; gap: 0; padding: var(--py-2) 1ch;
+  border: 1px solid var(--line-strong); border-radius: var(--r-control); background: var(--canvas); text-align: left; }
+.tchart-box.is-sub { width: 24ch; margin-left: 2ch; }
+.tchart-box.is-muted:not(.is-selected) { color: var(--ink-3); border-style: dashed; }
+.tchart-ticket { border-color: var(--ink-3); }
+.tchart-ticket.is-waiting { border-color: var(--draft); }
+.tchart-cto { width: 30ch; border-color: var(--accent); }
+.tchart-line { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tchart-name { font-weight: var(--w-strong); }
+.tchart-peek { white-space: normal; color: var(--draft); }
+.tchart-peek.is-error { color: var(--danger); }
+.tchart-box:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
+.tchart-foot { margin: var(--sx-2) 0 0; text-align: center; }
 .build-post { display: flex; flex-direction: column; gap: var(--s-1) var(--sx-1); }
 .build-settings-body { padding-top: var(--s-3); }
 /* A ticket's steps: working › checks › review › merge (the current one marked; earlier ones done). */
@@ -1113,7 +1090,7 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .pipe-flag { font-size: var(--text-small); line-height: var(--lh-small); color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pipe-flag .is-attention { color: var(--draft); }
 @media (max-width: 1100px) {
-  .build-team { grid-template-columns: minmax(0, 1fr); }
+  .build-team, .build-team.is-open:is(.is-table, .is-chart) { grid-template-columns: minmax(0, 1fr); }
   .build-team-detail { position: static; height: auto; min-height: 60vh; }
   .pipe-row { grid-template-columns: minmax(0, 1fr); gap: 0 1ch; }
 }
@@ -1135,3 +1112,8 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .mockup-scaler { position: relative; overflow: hidden; }
 .mockup-frame { display: block; border: 0; background: #fff; transform-origin: 0 0; }
 @media (max-width: 900px) { .mockup-layout { grid-template-columns: minmax(0, 1fr); } }
+.tt-title { display: flex; gap: 2ch; min-width: 0; }
+.tt-title-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.tt-title .hint { flex: none; font-weight: var(--w-regular); }
+/* a ticket's title may take two lines in its chart box */
+.tchart-title { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }

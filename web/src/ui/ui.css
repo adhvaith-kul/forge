@@ -379,3 +379,52 @@ select.control, .field select, .kb-form select { padding-right: 3ch; }
 
 /* ParticipantName: a participant's name in their colour (--pc, the AA text variant); ink when unknown. */
 .pname { --pc: var(--ink); font-weight: var(--w-strong); color: var(--pc); }
+
+/* ---------- StateGlyph (ui/Tree.tsx): one glyph set for agent and ticket states ---------- */
+.state-glyph { flex: none; display: inline-block; width: 1ch; text-align: center; color: var(--ink-3); }
+.state-glyph::before { content: "○"; }
+.state-glyph.st-queued::before { content: "·"; }
+.state-glyph.st-starting::before { content: "◔"; }
+.state-glyph:is(.st-running, .st-cto-busy)::before { content: "⠋"; animation: spin-frames 1s steps(1) infinite; }
+.state-glyph:is(.st-running, .st-cto-busy, .st-starting, .st-cto-idle, .st-cto-queued) { color: var(--accent); }
+.state-glyph.st-waiting_input::before { content: "?"; }
+.state-glyph:is(.st-waiting_input, .st-interrupted, .st-cto-blocked, .st-attention) { color: var(--draft); font-weight: var(--w-strong); }
+.state-glyph.st-attention::before { content: "◐"; }
+.state-glyph:is(.st-done, .st-completed)::before { content: "✓"; }
+.state-glyph:is(.st-done, .st-completed) { color: var(--approved); }
+.state-glyph.st-failed::before { content: "✗"; }
+.state-glyph.st-failed { color: var(--danger); }
+.state-glyph.st-stopped::before { content: "■"; }
+.state-glyph.st-interrupted::before { content: "!"; }
+.state-glyph.st-cto-idle::before { content: "◆"; }
+.state-glyph.st-cto-queued::before { content: "◔"; }
+.state-glyph.st-cto-blocked::before { content: "!"; }
+.state-glyph:is(.st-cto-stopped, .st-cto-off)::before { content: "◇"; }
+.is-selected .state-glyph { color: inherit; }
+:root[data-motion="reduce"] .state-glyph:is(.st-running, .st-cto-busy)::before { animation: none; content: "⠿"; }
+/* Claude Code agents (and the CTO, which runs on Claude Code) work with Claude's star instead of the shared spinner. */
+.state-glyph.is-claude:is(.st-running, .st-cto-busy) { color: var(--avatar-6-name); }
+.state-glyph.is-claude:is(.st-running, .st-cto-busy)::before { content: "✻"; animation: claude-star 1.2s steps(1) infinite; }
+:root[data-motion="reduce"] .state-glyph.is-claude:is(.st-running, .st-cto-busy)::before { animation: none; content: "✻"; }
+
+/* ---------- TreeTable (ui/Tree.tsx): one line per row on fixed columns ---------- */
+.tt { min-width: 0; font-size: var(--text-ui); line-height: var(--lh-ui); }
+.tt-probe { position: absolute; visibility: hidden; white-space: pre; pointer-events: none; }
+.tt-head, .tt-row { display: grid; grid-template-columns: var(--tt-cols); column-gap: 1ch; align-items: baseline; }
+.tt-head { color: var(--ink-3); font-size: var(--text-small); border-bottom: 1px solid var(--line); padding: 0 1ch; }
+.tt-row { padding: 0 1ch; min-height: var(--row-line, var(--row-sm)); }
+.tt-row.is-muted:not(.is-selected) { color: var(--ink-3); }
+.tt-row.is-muted:not(.is-selected) .state-glyph:not(.st-failed) { opacity: .75; }
+.tt-group { font-weight: var(--w-strong); }
+.tt-group .tt-cell:not(.tt-first) { font-weight: var(--w-regular); }
+.tt-lead { display: inline-flex; gap: 1ch; white-space: pre; }
+.tt-twisty { width: 1ch; color: var(--ink-3); }
+.tt-cell { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tt-cell.is-end { text-align: right; justify-self: end; }
+.tt-span.is-end { display: inline-flex; justify-content: flex-end; gap: 1ch; }
+.tt-peek { grid-column: 2 / -1; white-space: normal; color: var(--draft); }
+.tt-peek.is-error { color: var(--danger); }
+.tt-section + .tt-section, .tt-row + .tt-section { margin-top: var(--sx-2); }
+.tt-section-h { padding: 0 1ch; }
+.tt-section-h .section-h-title { font-size: var(--text-small); text-transform: uppercase; letter-spacing: .04em; color: var(--ink-2); }
+.tt.is-compact .tt-head { display: none; }

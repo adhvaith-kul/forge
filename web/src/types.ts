@@ -269,6 +269,10 @@ export interface AgentNode {
   /** Ticket attempt (workers, reviewers) and the output under review (reviewers). */
   ticketAttempt?: number | null; ticketOutput?: number | null;
   blocked?: AgentBlocked | null; dismissedAt?: string | null;
+  /** Who asked this process to stop (the app's own stop_requested event), or null. */
+  stoppedBy?: 'owner' | 'cto' | 'app' | null;
+  /** Reviewer nodes: the recorded review this process produced (server/orchestrator/nodeView.ts). */
+  review?: NodeReview | null;
   cwd: string | null; error: string | null; cliVersion: string | null; stateEventSeq: number | null; meta: Record<string, unknown>;
   createdAt: string; updatedAt: string;
 }
@@ -286,6 +290,15 @@ export interface EscalationPackage { reason: string; at: string; attempts: { num
 export interface Ticket {
   id: string; projectId: string; roadmapItemId: string; title: string; state: TicketState; instructions: string;
   escalation: EscalationPackage | null; createdAt: string; updatedAt: string;
+  /** The current output's checks, reviewer verdicts and merge status (GET /projects/:id/tickets). */
+  latest?: TicketLatest;
+}
+/** A reviewer node's finished review, from the ticket procedure's record. */
+export interface NodeReview { id: string; reviewer: string; output: number; role: string | null; verdict: 'approve' | 'request_changes' | 'failed'; findings: number; flaggedForOwner: boolean }
+export interface TicketLatest {
+  attempt: number; output: number; checks: 'running' | 'passed' | 'failed' | 'not_configured' | null;
+  reviews: { reviewer: string; role: string | null; nodeId: string | null; verdict: NodeReview['verdict'] | 'pending' }[];
+  mergeStatus: 'awaiting_owner' | 'ready_to_merge' | 'merging' | 'merged' | null;
 }
 export interface Attempt {
   id: string; ticketId: string; number: number; workerNodeId: string | null; worktreePath: string | null; branch: string | null;
@@ -371,7 +384,7 @@ export interface DiscussionDefaults {
   models: Partial<Record<DefaultsProvider, { model: string; effort: Effort | null }>>;
 }
 export interface WorkDefaults extends Omit<OrchSettings, 'notes'> { ctoModel: string; ctoEffort: string }
-export interface AppSettingsView { appearance: import('./theme.ts').Appearance; defaults: { discussions: DiscussionDefaults; work: WorkDefaults } }
+export interface AppSettingsView { appearance: import('./appearance.ts').Appearance; defaults: { discussions: DiscussionDefaults; work: WorkDefaults } }
 export interface SystemInfo { version: string; dataDir: string; dbFile: string; node: string; platform: string }
 export interface BackupInfo { file: string; path: string; bytes: number; createdAt: string }
 

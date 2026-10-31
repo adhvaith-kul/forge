@@ -60,6 +60,10 @@ const LIST = [
   { id: 'tree.expand', group: 'Lists and trees', label: 'Expand a branch', keys: () => '→', match: e => e.key === 'ArrowRight' && plain(e) },
   { id: 'tree.open', group: 'Lists and trees', label: 'Open or close the row\'s details', keys: () => 'Enter / Space',
     match: e => (e.key === 'Enter' || e.key === ' ') && plain(e) },
+  { id: 'tree.nextSection', group: 'Lists and trees', label: 'Next section (org chart table)', keys: m => (m ? '⌥↓' : 'Alt+↓'),
+    match: e => e.key === 'ArrowDown' && e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey },
+  { id: 'tree.prevSection', group: 'Lists and trees', label: 'Previous section (org chart table)', keys: m => (m ? '⌥↑' : 'Alt+↑'),
+    match: e => e.key === 'ArrowUp' && e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey },
 
   { id: 'roadmap.moveUp', group: 'Roadmap', label: 'Move the item up among its siblings', keys: m => (m ? '⌥↑' : 'Alt+↑'),
     match: e => e.key === 'ArrowUp' && e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey },

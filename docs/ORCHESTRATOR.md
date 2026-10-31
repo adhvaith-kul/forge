@@ -251,11 +251,28 @@ explicit condition on the ticket holds; nothing is inferred (`server/orchestrato
 | Transcript | The app's own copy of the event stream (`agent_events`). Claude's `.jsonl` files are only a fallback. |
 
 ### 4.3 UI
-- **Layout:** a tree, plus a "Needs you" strip at the top for agents waiting on input, ready for review, or failed.
-- **Each node shows:** state icon, name, model and effort, the task in a few words, a live age, tokens, a local/cloud icon, and a PR or CI badge.
-- **Peek:** the latest output or pending question, with an inline reply.
-- **Click:** opens the full transcript, with a reply box that writes to that agent.
-- **Notifications:** for "needs you", failure, and ready-for-review.
+Build › Team has two views of the same explicit fields, toggled **Table | Chart** (remembered per project); the rules
+live in `web/src/teamModel.ts` (pure, tested).
+- **Table:** one line per agent on fixed columns (Agent 22 · Task · Model 18 · Effort 7 · State 15 · Time 8 · Out 6 ·
+  Cached 7 ch; Effort then Model move into the row tooltip below ~124/110 ch), grouped:
+  - **Waiting for you** — the ticket's latest merge is `awaiting_owner`, it is `escalated`, it is paused
+    `waiting_for_owner`, or one of its agents is `waiting_input`;
+  - **In progress** — every other open phase; **Done** — `merged`, `cancelled`; **Other agents** — no ticket.
+  Ticket rows span the columns (title · attempt/output · checks and each reviewer's verdict · phase · action). Workers
+  come first, then reviewers newest output first; sub-agents nest under their parent; earlier attempts fold into one row.
+  Default folding: Done tickets, earlier attempts, and a finished agent's sub-agents; anything live or waiting for the
+  owner never folds; manual folds are remembered.
+- **Chart:** a top-down org chart — the CTO centred on top, one box per ticket on the layer below (waiting for you
+  first), each ticket's agents stacked under it; earlier attempts as one box; Done tickets folded into a "Done (n)" box.
+  Keys: ↑ parent/previous, ↓ next, ←/→ the neighbouring column.
+- **Done vs Stopped:** "Done" when the agent completed, or the app stopped its idle process after a successful turn
+  (`stoppedBy: 'app'` and the last result a success); "Stopped by you/CTO" only when the owner or the CTO stopped it.
+- **Facts added to nodes and tickets** (`server/orchestrator/nodeView.ts`, from the procedure's own records): reviewer
+  nodes carry `review {verdict, findings, flaggedForOwner, output, role}`; workers carry their current `ticketOutput`;
+  nodes carry `stoppedBy`; the ticket list carries `latest {checks, reviews[], mergeStatus}` for the current output.
+- **Click:** opens the transcript beside the view (the table turns compact: Agent · State · Time; ↑/↓ then switch the
+  open transcript). Nothing is shown on the right until something is selected. The CTO's earlier processes are a
+  picker in its transcript. The legend is on demand ("How to read this").
 
 ## 5. Harnesses and terms
 
