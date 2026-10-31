@@ -7,7 +7,7 @@ import { timeLabel } from '../../lib.ts';
 import { scrollMotion } from '../../theme.ts';
 import { Markdown } from '../Markdown.tsx';
 import { MergeCardView } from '../Merge.tsx';
-import { Card, LinkButton, RowButton, cx } from '../../ui/index.ts';
+import { Card, LinkButton, MetaLine, RowButton, Twisty, cx } from '../../ui/index.ts';
 import { NO_MERGES, PHASE_LABEL, TicketProgress } from './shared.tsx';
 
 /** Build › Tickets (the open ticket is in the store, so Needs you and other tabs can open one). */
@@ -30,9 +30,9 @@ function TicketList({ tickets, nodes, open, onOpen }: { tickets: Ticket[]; nodes
           {tickets.map(t => (
             <li key={t.id} data-ticket={t.id} className={cx('tk', open === t.id && 'is-open')}>
               <RowButton className="tk-row" expanded={open === t.id} onClick={() => onOpen(open === t.id ? null : t.id)}>
-                <span className="org-twisty" aria-hidden="true">{open === t.id ? '▾' : '▸'}</span>
+                <Twisty open={open === t.id} />
                 <span className="tk-title">{t.title}</span>
-                <span className="org-meta"><TicketProgress t={t} /><span className="hint">{timeLabel(t.updatedAt)}</span></span>
+                <MetaLine><TicketProgress t={t} /><span className="hint">{timeLabel(t.updatedAt)}</span></MetaLine>
               </RowButton>
               {open === t.id && <TicketDetailView id={t.id} updatedAt={t.updatedAt} nodes={nodes} />}
             </li>
