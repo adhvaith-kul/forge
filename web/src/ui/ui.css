@@ -399,7 +399,7 @@ select.control, .field select, .kb-form select { padding-right: 3ch; }
 .state-glyph.st-cto-idle::before { content: "◆"; }
 .state-glyph.st-cto-queued::before { content: "◔"; }
 .state-glyph.st-cto-blocked::before { content: "!"; }
-.state-glyph:is(.st-cto-stopped, .st-cto-off)::before { content: "◇"; }
+.state-glyph:is(.st-cto-stopped, .st-cto-off, .st-cto-asleep)::before { content: "◇"; }
 .is-selected .state-glyph { color: inherit; }
 :root[data-motion="reduce"] .state-glyph:is(.st-running, .st-cto-busy)::before { animation: none; content: "⠿"; }
 /* Claude Code agents (and the CTO, which runs on Claude Code) work with Claude's star instead of the shared spinner. */

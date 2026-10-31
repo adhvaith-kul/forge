@@ -1,11 +1,12 @@
 // Build › Overview: Work mode, what needs the owner, a progress strip per active ticket, and the CTO's latest update.
-import { Fragment, useState, type ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { api } from '../../api.ts';
 import { attempt, openTicket, selectBuildTab, selectWorkNode, setState, useStore } from '../../store.ts';
-import type { AgentNode, CtoView, Ticket, TicketPhase } from '../../types.ts';
+import type { AgentNode, CtoView, Ticket } from '../../types.ts';
 import { timeLabel } from '../../lib.ts';
 import { Markdown } from '../Markdown.tsx';
-import { Banner, Button, Card, LinkButton, SectionHeader, cx } from '../../ui/index.ts';
+import { Banner, Button, Card, LinkButton, PhasePipeline, SectionHeader } from '../../ui/index.ts';
+import { PIPELINE_STEPS, pipelineOf, ticketKey } from '../../teamModel.ts';
 import { MergeDialog, NO_MERGES, PAUSE_LABEL, WorkModeSwitch, nodeLabel, toggleWorkMode } from './shared.tsx';
 
 export function OverviewTab() {
@@ -37,14 +38,6 @@ export function OverviewTab() {
   );
 }
 
-/** The four steps a ticket goes through, and which one each explicit ticket phase is at (fixed table). */
-const PIPE = ['working', 'checks', 'review', 'merge'] as const;
-const PIPE_STEP: Record<TicketPhase, (typeof PIPE)[number] | null> = {
-  open: null, working: 'working', cto_revision: 'working', checking: 'checks', reviewing: 'review', awaiting_merge: 'merge',
-  merged: null, escalated: null, cancelled: null,
-};
-const PIPE_LABEL: Record<(typeof PIPE)[number], string> = { working: 'working', checks: 'checks', review: 'review', merge: 'merge' };
-
 /** One line per ticket still in play: working › checks › review › merge, with the current step marked. */
 function Pipeline({ tickets }: { tickets: Ticket[] }) {
   const active = tickets.filter(t => !['merged', 'cancelled'].includes(t.state.phase));
@@ -54,19 +47,10 @@ function Pipeline({ tickets }: { tickets: Ticket[] }) {
       {active.length === 0 ? <p className="hint">Nothing in progress. The CTO cuts tickets from <strong>Ready</strong> roadmap items.</p> : (
         <ul className="pipe-list">
           {active.map(t => {
-            const at = PIPE_STEP[t.state.phase];
-            const atIdx = at ? PIPE.indexOf(at) : -1;
             return (
               <li key={t.id} className="pipe-row">
-                <LinkButton size="sm" className="pipe-title" onClick={() => openTicket(t.id)}>{t.title}</LinkButton>
-                <span className="pipe-steps" aria-label={at ? `At ${PIPE_LABEL[at]}` : t.state.phase}>
-                  {PIPE.map((p, i) => (
-                    <Fragment key={p}>
-                      {i > 0 && <span className="pipe-sep" aria-hidden="true"> › </span>}
-                      <span className={cx('pipe-step', i < atIdx && 'is-done', i === atIdx && 'is-now')}>{PIPE_LABEL[p]}</span>
-                    </Fragment>
-                  ))}
-                </span>
+                <LinkButton size="sm" className="pipe-title" onClick={() => selectWorkNode(ticketKey(t.id))}>{t.title}</LinkButton>
+                <span className="pipe-steps"><PhasePipeline words steps={pipelineOf(t.state.phase)} labels={PIPELINE_STEPS} /></span>
                 <span className="pipe-flag">
                   {t.state.phase === 'open' && 'not started'}
                   {t.state.phase === 'escalated' && <span className="is-attention">escalated to you</span>}

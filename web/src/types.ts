@@ -273,6 +273,8 @@ export interface AgentNode {
   stoppedBy?: 'owner' | 'cto' | 'app' | null;
   /** Reviewer nodes: the recorded review this process produced (server/orchestrator/nodeView.ts). */
   review?: NodeReview | null;
+  /** Top-level workers and reviewers: how many sub-agents they started (the chart's ⑂ badge). */
+  subagentCount?: number;
   cwd: string | null; error: string | null; cliVersion: string | null; stateEventSeq: number | null; meta: Record<string, unknown>;
   createdAt: string; updatedAt: string;
 }
@@ -292,13 +294,26 @@ export interface Ticket {
   escalation: EscalationPackage | null; createdAt: string; updatedAt: string;
   /** The current output's checks, reviewer verdicts and merge status (GET /projects/:id/tickets). */
   latest?: TicketLatest;
+  /** What the ticket waits on from the owner: an open CTO question blocking it, or an agent waiting for input. */
+  waitingQuestion?: WaitingQuestion | null;
+  /** Why the undecided merge candidate waits for the owner (the merge policy's reasons). */
+  mergeReasons?: string[];
+  /** Its roadmap item: title, stage, acceptance criteria and the spec/design it links to. */
+  item?: ItemSummary | null;
+  kind?: 'step' | 'docs';
 }
+export interface WaitingQuestion { source: 'cto' | 'agent'; text: string; questionId: string | null; nodeId: string | null }
+export interface LinkSummary { ref: string; section: string | null; version: number | null; title: string | null }
+export interface ItemSummary { id: string; title: string; stage: string; acceptance: string[]; hasUi: boolean; specLink: LinkSummary | null; designLink: LinkSummary | null }
+/** The latest QA run (S4): explicit run status and report counts. */
+export interface TicketQa { status: 'running' | 'red' | 'satisfied' | 'failed' | 'cancelled' | 'skipped'; redCheck: 'failed_as_expected' | 'passed_unexpectedly' | null; covered: number; total: number }
 /** A reviewer node's finished review, from the ticket procedure's record. */
 export interface NodeReview { id: string; reviewer: string; output: number; role: string | null; verdict: 'approve' | 'request_changes' | 'failed'; findings: number; flaggedForOwner: boolean }
 export interface TicketLatest {
   attempt: number; output: number; checks: 'running' | 'passed' | 'failed' | 'not_configured' | null;
-  reviews: { reviewer: string; role: string | null; nodeId: string | null; verdict: NodeReview['verdict'] | 'pending' }[];
+  reviews: { reviewer: string; role: string | null; nodeId: string | null; verdict: NodeReview['verdict'] | 'pending'; findings?: number; flaggedForOwner?: boolean }[];
   mergeStatus: 'awaiting_owner' | 'ready_to_merge' | 'merging' | 'merged' | null;
+  qa?: TicketQa | null;
 }
 export interface Attempt {
   id: string; ticketId: string; number: number; workerNodeId: string | null; worktreePath: string | null; branch: string | null;
@@ -307,7 +322,7 @@ export interface Attempt {
 // ---------- merging (server/orchestrator/merger.ts, controller.ts MergeRow; docs/ORCHESTRATOR.md §8 O4) ----------
 export type MergeStatus = 'ready_to_merge' | 'awaiting_owner' | 'merging' | 'merged' | 'refused' | 'rejected' | 'superseded' | 'reverted';
 export interface MergeCheckRun { command: string; exitCode: number | null; timedOut: boolean; tail?: string }
-export interface ReviewFinding { file: string; line?: number | null; severity: string; summary: string; /** The designer's findings only. */ area?: string }
+export interface ReviewFinding { file: string; line?: number | null; severity: string; summary: string; /** The designer's findings only. */ area?: string; /** The security reviewer's findings only. */ category?: string }
 export interface MergeCard {
   id: string; ticketId: string; projectId: string; attempt: number; output: number; commitSha: string; eligible: boolean;
   reasons: string[]; reasonCodes: string[]; status: MergeStatus; createdAt: string; baseSha: string | null; changedPaths: string[]; diffStat: string | null;
@@ -349,7 +364,21 @@ export interface Specialists {
 }
 
 export interface TicketLogEntry { seq: number; event: { type: string } & Record<string, unknown>; before: TicketState; after: TicketState; at: string }
-export interface TicketDetail { ticket: Ticket; attempts: Attempt[]; log: TicketLogEntry[] }
+export interface TicketDetail { ticket: Ticket; attempts: Attempt[]; log: TicketLogEntry[]; outputs?: OutputTimelineEntry[]; qaRuns?: QaRunView[] }
+/** One output of one attempt with its commit, checks and every review's findings (GET /tickets/:id). */
+export interface OutputTimelineEntry {
+  attempt: number; output: number; commit: string | null; at: string | null; filesChanged: number | null; diffStat: string | null;
+  workerNodeId: string | null; report: { summary?: string; tests_run?: { command: string; result: string }[]; known_gaps?: string[] } | null;
+  checks: { status: string; commands: { command: string; exitCode: number | null; timedOut: boolean }[]; tail: string | null } | null;
+  reviews: { id: string; reviewer: string; role: string | null; model: string; nodeId: string | null; status: string;
+    verdict: NodeReview['verdict'] | 'pending' | null; findings: ReviewFinding[]; flaggedForOwner: boolean; flagReason: string | null; error: string | null }[];
+}
+/** A QA run as stored (S4): the typed report maps each acceptance criterion to its tests. */
+export interface QaRunView {
+  id: string; status: TicketQa['status']; nodeId: string | null; testFiles: string[];
+  report: { tests: { file: string; name: string; criterion: number }[]; criteriaCovered: number[]; notCovered: { index: number; reason: string }[]; alreadySatisfied?: { index: number; reason: string }[] } | null;
+  error: string | null; reason: string | null; createdAt: string;
+}
 
 // ---------- the CTO (server/orchestrator/cto/memory.ts, service.ts view) ----------
 export interface CtoMessage { id: string; projectId: string; role: 'owner' | 'cto' | 'app'; text: string; turnId: string | null; createdAt: string }

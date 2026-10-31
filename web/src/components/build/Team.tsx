@@ -3,14 +3,14 @@
 //  - Chart: a top-down org chart — the CTO on top, a box per ticket below it, each ticket's agents stacked under it.
 // Selecting a row or box opens that agent's transcript beside the view (the table turns compact); nothing is shown on
 // the right until something is selected. Transcripts render stored events by a fixed mapping.
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api } from '../../api.ts';
-import { attempt, readPref, selectBuildTab, selectWorkNode, toast, useStore, writePref } from '../../store.ts';
+import { attempt, getState, readPref, selectBuildTab, selectWorkNode, toast, useStore, writePref } from '../../store.ts';
 import type { AgentEvent, AgentNode, CtoView, Ticket } from '../../types.ts';
 import { EFFORT_LABEL, timeLabel } from '../../lib.ts';
 import { Markdown } from '../Markdown.tsx';
 import {
-  Button, Card, Checkbox, EmptyState, IconButton, LinkButton, Segmented, Select, StateGlyph, Tag, TreeTable, confirmAction, cx,
+  Button, Card, Checkbox, EmptyState, LinkButton, Segmented, Select, SidePane, StateGlyph, Tag, TreeTable, confirmAction, cx, useSidePane,
   type TreeColumn, type TreeRowSpec, type TreeSection,
 } from '../../ui/index.ts';
 import { is } from '../../shortcuts.ts';
@@ -19,13 +19,15 @@ import {
   sumTokens, tokensDetail, useNow, clip,
 } from './shared.tsx';
 import {
-  SECTION_TITLE, agentName, agentPeek, agentTask, buildTeam, isCollapsed, shownState, teamSections, type AgentLine, type Team, type TicketGroup,
+  CTO_KEY, SECTION_TITLE, agentName, agentPeek, agentTask, buildTeam, isCollapsed, parseSelection, shownState, teamSections, type AgentLine, type Team, type TicketGroup,
 } from '../../teamModel.ts';
 import { TeamChart } from './TeamChart.tsx';
+import { TicketPane, TicketPaneTitle } from './TicketPane.tsx';
+import { CtoPanel, type CtoTab } from './Cto.tsx';
 
 type TeamView = 'table' | 'chart';
 
-/** Build › Team: the table or chart, and the open agent's transcript beside it. */
+/** Build › Team: the table or chart, and the selected box's details (agent, ticket or CTO) in a docked side pane. */
 export function TeamTab() {
   const work = useStore(s => s.work)!;
   const pid = useStore(s => s.activeProjectId)!;
@@ -38,24 +40,45 @@ export function TeamTab() {
   const setView = (v: TeamView) => { setViewState(v); writePref(`team.view.${pid}`, v); };
   const [help, setHelp] = useState(false);
   const [mergeOpen, setMergeOpen] = useState<string | null>(null);
-  const selectedNode = selected ? nodes.find(n => n.id === selected) : undefined;
-  // Escape closes the open transcript wherever focus is in the view — but never while a dialog or menu is open, or a
-  // field is being typed in (Escape belongs to them then). Focus returns to the row or box that was open.
-  useEffect(() => {
-    if (!selected) return;
-    const onKey = (e: globalThis.KeyboardEvent) => {
-      if (!is('view.close', e) || e.defaultPrevented) return;
-      const t = e.target as HTMLElement | null;
-      if (t?.closest('input, textarea, select, [contenteditable="true"]') || document.querySelector('[role=dialog], [role=menu], [role=listbox]')) return;
-      e.preventDefault();
-      const was = selected;
-      selectWorkNode(null);
-      requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-tt-row="${was}"], [data-chart-id="${was}"]`)?.focus());
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [selected]);
+  const [ctoTab, setCtoTab] = useState<CtoTab>('chat');
+  const pane = useRef<HTMLDivElement>(null);
+  const sel = parseSelection(selected);
+  const boxSelector = (key: string) => `[data-tt-row="${CSS.escape(key)}"], [data-chart-id="${CSS.escape(key)}"]`;
+  const focusBox = (key: string) => requestAnimationFrame(() => document.querySelector<HTMLElement>(boxSelector(key))?.focus());
+  const enterPane = () => requestAnimationFrame(() => pane.current?.querySelector<HTMLElement>('.side-pane-body button, .side-pane-body [href], .side-pane-body textarea, .side-pane-body input, .side-pane-body [tabindex="0"]')?.focus());
+  const onAnswer = () => { setCtoTab('questions'); selectWorkNode(CTO_KEY); };
+  const close = useCallback(() => { const was = getState().workSelected; selectWorkNode(null); if (was) focusBox(was); }, []);
+  const returnFocus = useCallback(() => { const was = getState().workSelected; if (was) focusBox(was); }, []);
+  // Esc in the pane → back to the box; Esc on the chart/table → close; ⌥Enter → full width (useSidePane).
+  const { full, toggleFull } = useSidePane({ open: !!selected, pane, onClose: close, onReturnFocus: returnFocus });
   const totals = sumTokens(nodes);
+
+  let paneTitle: ReactNode = null; let paneBody: ReactNode = null; let paneLabel = 'Details';
+  if (sel?.kind === 'agent') {
+    const node = nodes.find(n => n.id === sel.id);
+    paneLabel = 'Transcript';
+    paneTitle = node ? <TranscriptTitle node={node} /> : 'Agent';
+    paneBody = node
+      ? <Transcript key={node.id} node={node} nodes={nodes} running={work.agents!.running} tickets={tickets} ctoProcesses={team.ctoProcesses} />
+      : <EmptyState icon="search" title="Agent not found" inline>It is not part of this project.</EmptyState>;
+  } else if (sel?.kind === 'ticket') {
+    const t = tickets.find(x => x.id === sel.id);
+    paneLabel = 'Ticket';
+    paneTitle = t ? <TicketPaneTitle t={t} /> : 'Ticket';
+    paneBody = t ? <TicketPane key={t.id} t={t} onMerge={setMergeOpen} onAnswer={onAnswer} />
+      : <EmptyState icon="search" title="Ticket not found" inline>It is not part of this project.</EmptyState>;
+  } else if (sel?.kind === 'cto') {
+    paneLabel = 'CTO';
+    paneTitle = <span className="pane-title"><StateGlyph state={`cto-${ctoState(work.cto!, workMode, team.cto).tone}`} claude /> <span className="pane-title-text">CTO</span></span>;
+    paneBody = (
+      <CtoPanel cto={work.cto!} workMode={workMode} tab={ctoTab} onTab={setCtoTab} root={team.cto} className="cto-in-pane"
+        extra={team.ctoProcesses.length > 0 && (
+          <Select size="sm" label="Open a CTO process's transcript" value="" placeholder={`Transcript · ${team.ctoProcesses.length} process${team.ctoProcesses.length === 1 ? '' : 'es'}`}
+            onChange={(id: string) => selectWorkNode(id)}
+            options={team.ctoProcesses.map((p, i) => ({ value: p.id, label: `Process ${i + 1} of ${team.ctoProcesses.length}`, secondary: timeLabel(p.createdAt) }))} />
+        )} />
+    );
+  }
   return (
     <div className="build-team-wrap">
       <Card className="team-card" label="Team" title="Team"
@@ -65,19 +88,16 @@ export function TeamTab() {
           <Segmented label="Team view" value={view} onChange={setView} options={[{ value: 'table', label: 'Table' }, { value: 'chart', label: 'Chart' }]} />
         </>}>
         {help && <TeamHelp />}
-        <div className={cx('build-team', selected && 'is-open', `is-${view}`)}>
+        <div className={cx('build-team', selected && 'is-open', full && selected && 'is-full', `is-${view}`)}>
           <section className="build-team-main" aria-label={view === 'table' ? 'Agents' : 'Org chart'}>
             {view === 'table'
               ? <TeamTable team={team} cto={work.cto!} workMode={workMode} selected={selected} compact={!!selected} onMerge={setMergeOpen} />
-              : <TeamChart team={team} cto={work.cto!} workMode={workMode} selected={selected} onMerge={setMergeOpen} />}
+              : <TeamChart team={team} cto={work.cto!} workMode={workMode} selected={selected} onMerge={setMergeOpen} onAnswer={onAnswer} onEnterPane={enterPane} />}
           </section>
           {selected && (
-            <section className="build-team-detail" aria-label="Transcript">
-              {selectedNode
-                ? <Transcript key={selectedNode.id} node={selectedNode} nodes={nodes} running={work.agents!.running} tickets={tickets} ctoProcesses={team.ctoProcesses} />
-                : <EmptyState icon="search" title="Agent not found" inline
-                    action={<Button onClick={() => selectWorkNode(null)}>Close</Button>}>It is not part of this project.</EmptyState>}
-            </section>
+            <div className="build-team-detail" ref={pane}>
+              <SidePane label={paneLabel} title={paneTitle} full={full} onToggleFull={toggleFull} onClose={close}>{paneBody}</SidePane>
+            </div>
           )}
         </div>
       </Card>
@@ -208,13 +228,13 @@ function TeamTable({ team, cto, workMode, selected, compact, onMerge }: {
   const sections: TreeSection[] = teamSections(team).map(s => ({ key: s.key, title: SECTION_TITLE[s.key], count: s.groups.length, rows: s.groups.flatMap(ticketRows) }));
   if (team.others.length) sections.push({ key: 'other', title: SECTION_TITLE.other, count: team.others.length, rows: agentRows(team.others, 0, true) });
 
-  const cs = ctoState(cto, workMode);
   const ctoRoot = team.cto;
+  const cs = ctoState(cto, workMode, ctoRoot);
   const ctoTokens = ctoRoot ? sumTokensOf(ctoRoot) : null;
   const lead: TreeRowSpec[] = [{
-    key: ctoRoot?.id ?? 'cto', depth: 0, kind: 'item', selected: !!ctoRoot && selected === ctoRoot.id, label: `CTO, ${cs.label}`,
+    key: CTO_KEY, depth: 0, kind: 'item', selected: selected === CTO_KEY, label: `CTO, ${cs.label}`,
     glyph: <StateGlyph state={`cto-${cs.tone}`} claude />,
-    onOpen: () => (ctoRoot ? selectWorkNode(ctoRoot.id) : selectBuildTab('cto')),
+    onOpen: () => selectWorkNode(CTO_KEY),
     tip: ctoRoot ? tokensDetail(ctoRoot.tokens) : 'The CTO has not run yet — open the CTO tab',
     cells: {
       agent: <span className="tt-name">CTO</span>, task: 'Coordinates tickets, workers and merges', model: cto.settings.model,
@@ -254,6 +274,18 @@ function eventsFor(node: AgentNode, events: AgentEvent[]): AgentEvent[] {
     if (e.type === 'codex') return p.threadId === key || p.thread?.id === key;
     return p.agent_id === key || p.task_id === key || (typeof p.parent_tool_use_id === 'string' && toolUses.has(p.parent_tool_use_id));
   });
+}
+
+/** The side pane's title for an agent: its state glyph, name and state word. */
+function TranscriptTitle({ node }: { node: AgentNode }) {
+  const st = shownState(node);
+  return (
+    <span className="pane-title">
+      <StateGlyph state={st.key} claude={node.harness === 'claude_code'} />
+      <span className="pane-title-text">{agentName(node)}</span>
+      <span className={cx('tt-state', `st-${st.key}`)}>{st.label}</span>
+    </span>
+  );
 }
 
 function Transcript({ node, nodes, running, tickets, ctoProcesses }: { node: AgentNode; nodes: AgentNode[]; running: string[]; tickets: Ticket[]; ctoProcesses: AgentNode[] }) {
@@ -298,10 +330,8 @@ function Transcript({ node, nodes, running, tickets, ctoProcesses }: { node: Age
   return (
     <Card as="div" className="transcript">
       <header className="tr-head">
-        <IconButton label="Close the transcript" icon="close" size="sm" onClick={() => selectWorkNode(null)} />
-        <StateGlyph state={shownState(node).key} claude={node.harness === 'claude_code'} />
-        <h2 className="section-h-title tr-title">{agentName(node)}{node.taskLabel && node.kind !== 'cto' ? <span className="tr-task"> — {node.taskLabel}</span> : null}</h2>
-        <span className={cx('tt-state', `st-${shownState(node).key}`)}>{shownState(node).label}</span>
+        <span className="tr-task hint">{node.kind === 'cto' ? 'CTO process' : node.taskLabel}</span>
+        <span className="spacer" />
         {node.kind === 'cto' && ctoProcesses.length > 1 && (
           <Select size="sm" label="CTO process" value={node.id} onChange={(id: string) => selectWorkNode(id)}
             options={ctoProcesses.map((p, i) => ({ value: p.id, label: `Process ${i + 1} of ${ctoProcesses.length}`, secondary: timeLabel(p.createdAt) }))} />

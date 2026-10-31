@@ -725,22 +725,25 @@ function scheduleAgents() {
 }
 
 /** Build (/p/<project>/build/<tab>): open a sub-tab; Team may open one agent's transcript. Each change is a history entry. */
-export function openBuild(tab: BuildTab = state.buildTab, nodeId: string | null = tab === 'team' ? state.workSelected : null) {
+export function openBuild(tab: BuildTab = state.buildTab, nodeId: string | null = tab === 'team' ? state.workSelected : null, opts: { replace?: boolean } = {}) {
   const pid = state.activeProjectId;
   if (!pid) return;
   const first = state.appView !== 'work';
   setState({ appView: 'work', sidebarOpen: false, buildTab: tab, ...(tab === 'team' ? { workSelected: nodeId } : {}) });
   const path = buildPath(pid, tab, tab === 'team' ? nodeId : null);
-  if (location.pathname !== path) history.pushState(null, '', path);
+  if (location.pathname !== path) { if (opts.replace) history.replaceState(null, '', path); else history.pushState(null, '', path); }
   if (first || !state.work) void loadWork().catch(e => toast((e as Error).message));
 }
 /** For links elsewhere in the app (Review, a CTO reply, the composer): Build › Overview, or Team with one agent open. */
 export function openWork(nodeId: string | null = null) { openBuild(nodeId ? 'team' : 'overview', nodeId); }
 export function selectBuildTab(tab: BuildTab) { openBuild(tab, tab === 'team' ? state.workSelected : null); }
-/** Open (or close, with null) one agent's transcript in Build › Team. */
-export function selectWorkNode(nodeId: string | null) {
+/**
+ * Open (or close, with null) Build › Team's side pane: an agent's transcript (its node id), a ticket (`ticket:<id>`) or
+ * the CTO (`cto`). `replace` updates the URL without a new history entry (the pane following arrow-key moves).
+ */
+export function selectWorkNode(nodeId: string | null, opts: { replace?: boolean } = {}) {
   if (state.appView === 'work' && state.buildTab === 'team' && state.workSelected === nodeId) return;
-  openBuild('team', nodeId);
+  openBuild('team', nodeId, opts);
 }
 /** Build › Tickets with one ticket's details open. */
 export function openTicket(ticketId: string | null) {

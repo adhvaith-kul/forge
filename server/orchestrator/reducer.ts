@@ -264,6 +264,9 @@ function codex(st: ReducerState, ev: StoredEvent, root: AgentNode, at: string, t
       const end = CODEX_TURN_END[String(turn.status ?? '')];
       if (!end) return;
       if (end === 'failed') n.error = str(turn.error?.message) ?? 'turn failed';
+      // The turn's outcome in the same shape as Claude's `result` (meta.lastResult), from Codex's explicit turn status:
+      // completed → success. So "Done" (stopped by the app after a successful turn) reads the same for both harnesses.
+      if (n === root) root.meta = { ...root.meta, lastResult: { subtype: end === 'completed' ? 'success' : String(turn.status), isError: end === 'failed', numTurns: null, source: 'codex' } };
       // The main thread waits for its next turn; a subagent thread's turn is its whole task.
       if (n === root) setState(n, end === 'failed' ? 'failed' : 'idle');
       else { setState(n, end); n.durationMs = num(turn.durationMs) ?? n.durationMs; }

@@ -716,7 +716,8 @@ function seedWork(projectId: string, rm: Roadmap, id: (t: string) => string) {
   const rc1 = seedAgent({ projectId, kind: 'reviewer', harness: 'codex', name: 'Reviewer', role: 'reviewer', modelRequested: 'gpt-6.1-sol', effortRequested: 'high',
     taskLabel: 'Review output 1 · Show worked solution after submit', ticketId: c.id, ticketAttempt: 1, ticketOutput: 1, sessionId: 'thr_review_c1', ...cw }, [
     ...reviewerEvents('thr_review_c1', '**Approve.** Solution is gated on submission; tests cover both states.', 51_800),
-    alEv('exit', { code: 0, signal: null }),
+    // The app closes a reviewer after its turn: Done (stoppedBy 'app' + a completed Codex turn), not Stopped.
+    alEv('stop_requested', { by: 'app' }), alEv('exit', { code: 0, signal: null }),
   ], 5, 52);
   seedReview(c.id, rc1, 'gpt', 'gpt-6.1-sol', 1, 'approved', []);
   // The designer reviews UI tickets by rule (S3): an explicit role on the reviewer.
@@ -729,6 +730,30 @@ function seedWork(projectId: string, rm: Roadmap, id: (t: string) => string) {
     alEv('exit', { code: 0, signal: null }),
   ], 4, 50);
   seedReview(c.id, dc1, 'claude', 'claude-opus-5-5', 1, 'approved', [], 'designer');
+
+  // Specialists on C (chart v2 lanes): QA wrote failing tests first (red check ✓, 3/3 criteria); GPT reviewers are closed
+  // by the app after their turn (stoppedBy 'app' → Done).
+  const qc = seedAgent({ projectId, kind: 'worker', harness: 'claude_code', name: 'QA', role: 'qa', modelRequested: 'claude-sonnet-5-5', effortRequested: 'medium',
+    taskLabel: 'QA · Show worked solution after submit', ticketId: c.id, ticketAttempt: 1, ...cw }, [
+    sysEv('init', { model: 'claude-sonnet-5-5', claude_code_version: '2.1.400' }),
+    say('Writing acceptance tests from the criteria first.', 'claude-sonnet-5-5', { name: 'Write', input: { file_path: 'test/result.test.ts' } }),
+    result('3 tests, one per criterion; all fail on the base as required.', 9_000, 1_100, 21_000),
+    alEv('stop_requested', { by: 'app' }), alEv('exit', { code: 0, signal: null }),
+  ], 6, 95);
+  app.db.prepare('INSERT INTO qa_runs (id, ticket_id, project_id, status, node_id, test_files, report, created_at, ended_at) VALUES (?,?,?,?,?,?,?,?,?)').run(
+    newId('qa_'), c.id, projectId, 'red', qc, JSON.stringify(['test/result.test.ts']),
+    JSON.stringify({ tests: [{ file: 'test/result.test.ts', name: 'shows the solution after submit', criterion: 1 }, { file: 'test/result.test.ts', name: 'hides it before submit', criterion: 2 }],
+      criteriaCovered: [1, 2], notCovered: [], alreadySatisfied: [] }), new Date(Date.now() - minutes(95)).toISOString(), new Date(Date.now() - minutes(89)).toISOString());
+  // A security reviewer by rule (S4) on A's output 1: a high finding flags it for the owner.
+  const sa1 = seedAgent({ projectId, kind: 'reviewer', harness: 'codex', name: 'Reviewer', role: 'security', modelRequested: 'gpt-6.1-sol', effortRequested: 'high',
+    taskLabel: 'Security review of output 1 · Append-only attempt log', ticketId: a.id, ticketAttempt: 1, ticketOutput: 1, sessionId: 'thr_sec_a1', ...aw }, [
+    ...reviewerEvents('thr_sec_a1', '{"verdict":"request_changes"}', 22_000), alEv('stop_requested', { by: 'app' }), alEv('exit', { code: 0, signal: null }),
+  ], 3, 11);
+  app.db.prepare(`INSERT INTO ticket_reviews (id, ticket_id, attempt, output, commit_sha, round, reviewer, model, node_id, status, verdict, created_at, ended_at, role)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(newId('rv_'), a.id, 1, 1, 'seed', 'seed', 'gpt', 'gpt-6.1-sol', sa1, 'changes',
+    JSON.stringify({ verdict: 'request_changes', flag_for_owner: true, flag_reason: 'High: the fix-up script runs with the admin DB role',
+      findings: [{ file: 'scripts/fix-attempt.ts', line: 12, severity: 'high', category: 'auth', summary: 'Runs UPDATE with the admin role; use the app role' }] }),
+    new Date().toISOString(), new Date().toISOString(), 'security');
 
   // D — Item response model v1: attempt 1 failed; attempt 2 waits for the owner's library choice.
   const d = t.create(projectId, id('Item response model v1'));
@@ -777,6 +802,21 @@ function seedWork(projectId: string, rm: Roadmap, id: (t: string) => string) {
     ...reviewerEvents('thr_review_e1', '**Approve.**', 30_000), alEv('exit', { code: 0, signal: null }),
   ], 3, 290);
   seedReview(e.id, re1, 'gpt', 'gpt-6.1-sol', 1, 'approved', []);
+
+  // A docs ticket from the technical writer (S4) after E merged: the Writer lane.
+  const docs = t.createDocs(projectId, [{ ticketId: e.id, mergeCommit: 'a1b2c3d4e5f6' }], 'Docs: attempt export');
+  t.apply(docs.id, { type: 'start' } as never, 'seed');
+  const dw = wt(docs.id, 1);
+  const w1 = seedAgent({ projectId, kind: 'worker', harness: 'claude_code', name: 'Writer', role: 'writer', modelRequested: 'claude-sonnet-5-5', effortRequested: 'low',
+    taskLabel: 'Docs: attempt export', ticketId: docs.id, ticketAttempt: 1, ...dw }, [
+    sysEv('init', { model: 'claude-sonnet-5-5', claude_code_version: '2.1.400' }),
+    sysEv('session_state_changed', { state: 'running' }),
+    say('Documenting the CSV export in docs/analytics.md, citing a1b2c3d.', 'claude-sonnet-5-5', { name: 'Edit', input: { file_path: 'docs/analytics.md' } }),
+  ], 2, 0);
+  t.recordAttempt(docs.id, 1, { workerNodeId: w1, ...dw, baseSha: 'a1b2c3d' });
+
+  // Seeded tickets have no repository, so the live QA hook's own runs failed at creation; keep only the seeded QA run.
+  app.db.prepare("DELETE FROM qa_runs WHERE project_id=? AND status='failed'").run(projectId);
 
   // The CTO's memory.
   const m = app.ctoMemory;
