@@ -104,7 +104,9 @@ form { display: flex; flex-direction: column; gap: var(--s-3) var(--sx-3); }
    Lines get 1.5 rows and blocks one blank row between them (Grid density); Comfortable keeps its own rhythm. Headings are
    bold text without markdown hashes; inline code is a tinted underline, not a box. Documents keep their serif rules below. */
 :root { --lh-prose: var(--lh-chat); --s-prose: .7em; }
-:root[data-density="grid"] { --lh-prose: calc(1.5 * var(--row-line)); --s-prose: var(--row-line); }
+/* Grid: one row per line (20px ≈ 1.43× the 14px chat text) and one blank row between blocks; items of one list sit
+   on consecutive rows, so the block structure stays visible. */
+:root[data-density="grid"] { --lh-prose: var(--row-line); --s-prose: var(--row-line); }
 .prose .md { line-height: var(--lh-prose); max-width: var(--reading-measure); }
 /* :where keeps the reset at zero specificity, so the block gap below wins. */
 .prose .md :where(p, ul, ol, blockquote, hr, h1, h2, h3, h4, .table-wrap, .codeblock) { margin: 0; }
@@ -112,7 +114,7 @@ form { display: flex; flex-direction: column; gap: var(--s-3) var(--sx-3); }
 .prose .md li { margin: 0; }
 .prose .md :is(h1, h2, h3, h4)::before { content: none; }
 .prose .md :not(pre) > code { padding: 0; background: none; color: inherit;
-  text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--syn-string) 55%, transparent); text-decoration-thickness: 2px; text-underline-offset: 3px; }
+  text-decoration: underline; text-decoration-color: var(--code-inline-rule); text-decoration-thickness: 1px; text-underline-offset: 3px; }
 .prose.has-rule { padding-left: calc(2ch - 1px); border-left: 1px solid var(--pc); }
 
 /* ---------- document prose: a proportional serif inside the terminal frame ---------- */

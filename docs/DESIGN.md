@@ -49,7 +49,7 @@ Tints (`--accent-tint`, `--approved-tint`, `--draft-tint`, `--danger-tint`, `--s
 | Micro (counts, avatar initials) | 11 / 16 | 400 |
 | Small (metadata, hints, tabs) | 12 / 18 | 400 |
 | UI (controls, lists, titles) | 13 / 20 | 400, 700 for emphasis and titles |
-| Chat body and chat headings (Prose) | 14 / 22 (Grid: 14 / 30, 1.5 rows), max 76ch | 400; headings 700, no `##` |
+| Chat body and chat headings (Prose) | 14 / 22 (Grid: 14 / 20, one row), max 76ch | 400; headings 700, no `##` |
 | Document body (serif) | 16 / 26, max 68ch | 400 |
 | Document H1 / H2 / H3 (serif) | 22/30, 18/26, 16/26 | 600 |
 | Code / code small | 13 / 20, 12 / 18 | 400 |
@@ -130,8 +130,11 @@ drawer and pinned: `AL_PORT=4381 AL_DEV_SEED_CHARTS=1 AL_DEV_SEED_THREAD=1 node 
 Chrome (rows, lists, headers, tables, the composer) stays on the one-row grid. Reading regions — replies, knowledge
 bodies, wrap-up summaries, the CTO chat — are wrapped in the shared `Prose` component (`web/src/ui/Display.tsx`), which
 sets its own rhythm on top of the grid, still in monospace:
-- line height 1.5 rows (`--lh-prose`; Comfortable keeps `--lh-chat`), one blank row between blocks (`--s-prose`),
-  no margins inside list items; the measure is `--reading-measure` (76ch);
+- line height one row (`--lh-prose`: 20px ≈ 1.43× the 14px text; Comfortable keeps `--lh-chat`), exactly one blank row
+  between blocks (paragraphs, headings, code blocks, blocks inside a list item: `--s-prose`), and no gap between the
+  items of one list, so wrapped lines read as one block and blocks stay distinct; the measure is `--reading-measure` (76ch);
+- inline code (L1) is marked only by a 1px underline in a tint (`--code-inline-rule`): no fill, no padding box; code
+  blocks and documents keep their own treatment;
 - headings drop the literal `##` (weight carries the level); inline code is underlined in the string colour instead of a
   filled chip, so it doesn't break the line rhythm;
 - an optional participant-coloured left rule (`rule`) replaces the old message box.
@@ -163,7 +166,9 @@ GP GPT · Product Manager · 10:41                      (hover: model · effort 
 ✗ Claude · failed (timed out) retried as #4                   ← a superseded failure, one muted line
 ```
 - **Header:** avatar, name ("You" for the owner), role, `→ to` when addressed, time. Technical details appear on hover.
-- **Body:** `Prose` with the participant's rule; the owner's message is a `❯` prompt without a rule.
+- **Body:** `Prose` with the participant's rule. The owner's message (L3) has the same anatomy, width and edges — "You ·
+  time" on the header line, then the body on the same text edge as a reply — with a quiet `❯` (`--owner-glyph`) in the
+  rule's place; never right-aligned, never a bubble.
 - **Collapse:** agent replies longer than 24 lines (`REPLY_ROWS`) are cut at the bottom of the last whole line inside the
   limit and get "Show N more lines"; a cut never hides just one line. Expanded replies are remembered (pref
   `expandedReplies`, the 500 most recent; `setExpandedIn` in `web/src/messageFooter.ts`).
@@ -191,7 +196,8 @@ GP GPT · Product Manager · 10:41                      (hover: model · effort 
 - **Plan is the editor:** the full tree on the left, the selected item's details in the shared `SidePane` (Esc closes it
   and returns focus to the row, ⌥Enter widens it). "Changes since you last looked (n)" is a toggle in the toolbar; the
   list (with Undo and Mark all seen) shows only when it is on. Items selected from elsewhere are revealed (ancestors
-  expanded, scrolled into view).
+  expanded, scrolled into view). With nothing selected the right side shows the first Next up item's details (server
+  data); with no Next up item the tree takes the full width — never an empty placeholder.
 - **A discussion's Roadmap tab** lists only this discussion: "Changed in this discussion" (from
   `GET /projects/:id/roadmap/events?discussion=`, each with Undo; a message's roadmap chip highlights that reply's
   changes) and "Items from this discussion" (`createdInDiscussion`), each opening Plan. Editing happens in Plan.

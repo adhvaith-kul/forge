@@ -76,6 +76,10 @@
   --frame-top: 12px;
   /* The checkbox square; text that hangs under a checkbox's label indents by this plus 1ch. */
   --check-w: 15px;
+  /* L1: inline code in chat prose is marked only by a subtle 1px underline in a tint (no fill, no padding box). */
+  --code-inline-rule: color-mix(in srgb, var(--syn-string) 45%, transparent);
+  /* L3: the owner's prompt glyph (❯) before their messages: quiet, so it marks them without shouting. */
+  --owner-glyph: var(--ink-3);
 }
 
 /* Grid density (Settings → Appearance → Density: Grid, the default): everything snaps to the character grid like a real

@@ -189,7 +189,8 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .msg:hover .msg-actions, .msg:focus-within .msg-actions, .msg-actions.visible { opacity: 1; }
 .msg-body { min-width: 0; overflow-wrap: anywhere; }
 .msg-body.is-owner { position: relative; padding-left: 2ch; }
-.msg-body.is-owner::before { content: var(--glyph-prompt); position: absolute; left: 0; top: 0; color: var(--accent); font-weight: var(--w-strong); line-height: var(--lh-prose); }
+/* The owner's message: same header line and text edge as a reply; a quiet ❯ in the rule's place marks it. */
+.msg-body.is-owner::before { content: var(--glyph-prompt); position: absolute; left: 0; top: 0; color: var(--owner-glyph); line-height: var(--lh-prose); }
 .msg.superseded .msg-body { opacity: .5; }
 .msg.optimistic .msg-body { opacity: .7; }
 .msg.optimistic.failed .msg-body { opacity: 1; }
@@ -715,8 +716,6 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
   padding: var(--s-6) var(--pane-gutter) var(--s-8); align-items: start; }
 .rm-full-left { min-width: 0; display: flex; flex-direction: column; gap: var(--s-4) var(--sx-4); }
 .rm-full-detail { position: sticky; top: var(--s-4); max-height: calc(100vh - 140px); overflow-y: auto; }
-.rm-detail-hint { margin: 0; padding: var(--s-3) 2ch; border: 1px dashed var(--line); border-radius: var(--r-control); }
-.rm-detail-hint:empty { display: none; }
 
 /* ---------- work: org chart, tickets, transcripts and the CTO (components/Work.tsx) ---------- */
 .work-flag { margin-left: auto; font-size: var(--text-micro); color: var(--ink-3); }
@@ -838,7 +837,7 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .cto-msg .msg-name { font-weight: var(--w-strong); color: var(--ink); }
 .cto-msg.is-owner .msg-name { color: var(--accent); }
 .cto-msg.is-owner .bubble { position: relative; padding-left: 2ch; }
-.cto-msg.is-owner .bubble::before { content: var(--glyph-prompt); position: absolute; left: 0; color: var(--accent); font-weight: var(--w-strong); }
+.cto-msg.is-owner .bubble::before { content: var(--glyph-prompt); position: absolute; left: 0; color: var(--owner-glyph); }
 .cto-msg.is-post { padding-left: 1ch; border-left: 2px solid var(--line-strong); }
 .cto-msg.is-post .msg-name { color: var(--ink-2); font-weight: var(--w-regular); }
 .cto-thinking { margin: 0; font-size: var(--text-small); color: var(--accent); display: inline-flex; gap: 1ch; }
@@ -1292,3 +1291,5 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .rm-item-status { color: var(--ink-3); font-size: var(--text-small); }
 /* In the SidePane the pane is the frame: the item details drop their own. */
 .side-pane .rm-detail { padding: 0; border: 0; }
+.rm-full.no-side { grid-template-columns: minmax(0, 1fr); }
+.rm-next { display: flex; flex-direction: column; gap: var(--s-2) 0; }
