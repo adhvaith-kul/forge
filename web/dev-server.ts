@@ -613,6 +613,14 @@ function result(text: string, input: number, output: number, cacheRead: number, 
 }
 function cxEv(subtype: string, payload: Record<string, unknown>): Ev { return { type: 'codex', subtype, payload }; }
 function alEv(subtype: string, payload: Record<string, unknown> = {}): Ev { return { type: 'al', subtype, payload }; }
+/** A recorded review (the procedure's own record), so reviewer nodes carry their verdict in the org chart. */
+function seedReview(ticketId: string, nodeId: string, reviewer: 'gpt' | 'claude', model: string, output: number, status: 'approved' | 'changes', findings: string[], role: string | null = null) {
+  const verdict = { verdict: status === 'approved' ? 'approve' : 'request_changes', flag_for_owner: false,
+    findings: findings.map(f => ({ file: f.split(' ')[0], severity: 'major', summary: f })) };
+  const at = new Date().toISOString();
+  app.db.prepare(`INSERT INTO ticket_reviews (id, ticket_id, attempt, output, commit_sha, round, reviewer, model, node_id, status, verdict, created_at, ended_at, role)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(newId('rv_'), ticketId, 1, output, 'seed', 'seed', reviewer, model, nodeId, status, JSON.stringify(verdict), at, at, role);
+}
 
 function reviewerEvents(thread: string, verdict: string, tokens: number): Ev[] {
   return [
@@ -660,7 +668,7 @@ function seedWork(projectId: string, rm: Roadmap, id: (t: string) => string) {
     { type: 'review_changes', findings: ['scripts/fix-attempt.ts still updates attempt rows in place', 'No test covers the import job'] }] as const) t.apply(a.id, e as never, 'seed');
   const aw = wt(a.id, 1);
   const a1 = seedAgent({ projectId, kind: 'worker', harness: 'claude_code', name: 'Worker', role: 'worker', modelRequested: 'claude-sonnet-5-5', effortRequested: 'medium',
-    taskLabel: 'Append-only attempt log', ticketId: a.id, ...aw }, [
+    taskLabel: 'Append-only attempt log', ticketId: a.id, ticketAttempt: 1, ...aw }, [
     sysEv('init', { model: 'claude-sonnet-5-5', claude_code_version: '2.1.400' }),
     sysEv('session_state_changed', { state: 'running' }),
     say('Reading the attempt write paths first.', 'claude-sonnet-5-5', { name: 'Grep', input: { pattern: 'INSERT INTO attempt|UPDATE attempt' } }),
@@ -677,11 +685,12 @@ function seedWork(projectId: string, rm: Roadmap, id: (t: string) => string) {
     sysEv('task_progress', { task_id: 'tests-2', usage: { total_tokens: 9_100, tool_uses: 3 }, last_tool_name: 'Write' }),
   ], 26, 0);
   t.recordAttempt(a.id, 1, { workerNodeId: a1, ...aw, baseSha: '3f9c2e1' });
-  seedAgent({ projectId, kind: 'reviewer', harness: 'codex', name: 'Reviewer', role: 'reviewer', modelRequested: 'gpt-6.1-sol', effortRequested: 'high',
-    taskLabel: 'Review output 1 · Append-only attempt log', ticketId: a.id, sessionId: 'thr_review_a1', ...aw }, [
+  const ra1 = seedAgent({ projectId, kind: 'reviewer', harness: 'codex', name: 'Reviewer', role: 'reviewer', modelRequested: 'gpt-6.1-sol', effortRequested: 'high',
+    taskLabel: 'Review output 1 · Append-only attempt log', ticketId: a.id, ticketAttempt: 1, ticketOutput: 1, sessionId: 'thr_review_a1', ...aw }, [
     ...reviewerEvents('thr_review_a1', '**Requires changes.**\n- `scripts/fix-attempt.ts` still runs `UPDATE attempt` — route it through the repository.\n- The CSV import job has no test.', 84_200),
     alEv('exit', { code: 0, signal: null }),
   ], 4, 12);
+  seedReview(a.id, ra1, 'gpt', 'gpt-6.1-sol', 1, 'changes', ['scripts/fix-attempt.ts still updates attempt rows in place', 'No test covers the import job']);
 
   // B — Pin rubric version on each score: ticket cut, waiting for its dependency.
   const b = t.create(projectId, id('Pin rubric version on each score'));
@@ -693,20 +702,33 @@ function seedWork(projectId: string, rm: Roadmap, id: (t: string) => string) {
   for (const e of [{ type: 'start' }, { type: 'output_ready' }, { type: 'checks_passed' }, { type: 'review_approved' }] as const) t.apply(c.id, e as never, 'seed');
   const cw = wt(c.id, 1);
   const c1 = seedAgent({ projectId, kind: 'worker', harness: 'claude_code', name: 'Worker', role: 'worker', modelRequested: 'claude-sonnet-5-5', effortRequested: 'medium',
-    taskLabel: 'Show worked solution after submit', ticketId: c.id, ...cw }, [
+    taskLabel: 'Show worked solution after submit', ticketId: c.id, ticketAttempt: 1, ...cw }, [
     sysEv('init', { model: 'claude-sonnet-5-5', claude_code_version: '2.1.400' }),
     say('Adding the solution panel to the result screen.', 'claude-sonnet-5-5', { name: 'Edit', input: { file_path: 'web/src/result/Solution.tsx' } }),
     say('', 'claude-sonnet-5-5', { name: 'Bash', input: { command: 'npm test -- result' } }),
     toolResult('✓ result.test.ts (9 tests)'),
     result('Output 1: worked solution shown after submission only; 9 tests passing.', 22_000, 3_100, 64_000),
+    // The app closes an idle worker after its turn: shown as Done, not Stopped.
+    alEv('stop_requested', { by: 'app' }),
     alEv('exit', { code: 0, signal: null }),
   ], 18, 70);
   t.recordAttempt(c.id, 1, { workerNodeId: c1, ...cw, baseSha: '3f9c2e1' });
-  seedAgent({ projectId, kind: 'reviewer', harness: 'codex', name: 'Reviewer', role: 'reviewer', modelRequested: 'gpt-6.1-sol', effortRequested: 'high',
-    taskLabel: 'Review output 1 · Show worked solution after submit', ticketId: c.id, sessionId: 'thr_review_c1', ...cw }, [
+  const rc1 = seedAgent({ projectId, kind: 'reviewer', harness: 'codex', name: 'Reviewer', role: 'reviewer', modelRequested: 'gpt-6.1-sol', effortRequested: 'high',
+    taskLabel: 'Review output 1 · Show worked solution after submit', ticketId: c.id, ticketAttempt: 1, ticketOutput: 1, sessionId: 'thr_review_c1', ...cw }, [
     ...reviewerEvents('thr_review_c1', '**Approve.** Solution is gated on submission; tests cover both states.', 51_800),
     alEv('exit', { code: 0, signal: null }),
   ], 5, 52);
+  seedReview(c.id, rc1, 'gpt', 'gpt-6.1-sol', 1, 'approved', []);
+  // The designer reviews UI tickets by rule (S3): an explicit role on the reviewer.
+  const dc1 = seedAgent({ projectId, kind: 'reviewer', harness: 'claude_code', name: 'Reviewer', role: 'designer', modelRequested: 'claude-opus-5-5', effortRequested: 'high',
+    taskLabel: 'Design review of output 1 · Show worked solution after submit', ticketId: c.id, ticketAttempt: 1, ticketOutput: 1, ...cw }, [
+    sysEv('init', { model: 'claude-opus-5-5', claude_code_version: '2.1.400' }),
+    say('Checking the result screen against the approved mockup.', 'claude-opus-5-5', { name: 'Read', input: { file_path: 'web/src/result/Solution.tsx' } }),
+    result('Matches the approved result mockup; focus order and contrast hold.', 18_000, 1_400, 52_000),
+    alEv('stop_requested', { by: 'app' }),
+    alEv('exit', { code: 0, signal: null }),
+  ], 4, 50);
+  seedReview(c.id, dc1, 'claude', 'claude-opus-5-5', 1, 'approved', [], 'designer');
 
   // D — Item response model v1: attempt 1 failed; attempt 2 waits for the owner's library choice.
   const d = t.create(projectId, id('Item response model v1'));
@@ -714,7 +736,7 @@ function seedWork(projectId: string, rm: Roadmap, id: (t: string) => string) {
   for (const e of [{ type: 'start' }, { type: 'worker_failed', reason: 'Tests failed three times: calibration diverges on sparse items' }, { type: 'cto_revised' }] as const) t.apply(d.id, e as never, 'seed');
   const d1w = wt(d.id, 1);
   const d1 = seedAgent({ projectId, kind: 'worker', harness: 'claude_code', name: 'Worker', role: 'worker', modelRequested: 'claude-sonnet-5-5', effortRequested: 'high',
-    taskLabel: 'Item response model v1', ticketId: d.id, ...d1w }, [
+    taskLabel: 'Item response model v1', ticketId: d.id, ticketAttempt: 1, ...d1w }, [
     sysEv('init', { model: 'claude-sonnet-5-5', claude_code_version: '2.1.400' }),
     say('Implementing a 2PL fit with gradient descent.', 'claude-sonnet-5-5', { name: 'Write', input: { file_path: 'server/irt/fit.ts' } }),
     say('', 'claude-sonnet-5-5', { name: 'Bash', input: { command: 'npm test -- irt' } }),
@@ -725,13 +747,36 @@ function seedWork(projectId: string, rm: Roadmap, id: (t: string) => string) {
   t.recordAttempt(d.id, 1, { workerNodeId: d1, ...d1w, baseSha: '3f9c2e1' });
   const d2w = wt(d.id, 2);
   const d2 = seedAgent({ projectId, kind: 'worker', harness: 'claude_code', name: 'Worker', role: 'worker', modelRequested: 'claude-opus-5-5', effortRequested: 'high',
-    taskLabel: 'Item response model v1 (attempt 2)', ticketId: d.id, ...d2w }, [
+    taskLabel: 'Item response model v1 (attempt 2)', ticketId: d.id, ticketAttempt: 2, ...d2w }, [
     sysEv('init', { model: 'claude-opus-5-5', claude_code_version: '2.1.400' }),
     sysEv('session_state_changed', { state: 'running' }),
     say('A maintained library would avoid the divergence. Checking which dependency is allowed before adding one.', 'claude-opus-5-5', { name: 'Read', input: { file_path: 'package.json' } }),
     sysEv('session_state_changed', { state: 'requires_action', reason: 'Which IRT library may I add: irt-js (MIT) or a hand-rolled 2PL model?' }),
   ], 9, 3);
   t.recordAttempt(d.id, 2, { workerNodeId: d2, ...d2w, baseSha: '7a1d004' });
+
+  // E — Attempt export: merged (the Done section; folded by default).
+  const exportStep = rm.add(projectId, owner, { level: 'step', parentId: id('Recording'), title: 'Attempt export for analytics',
+    acceptance: ['Exports every attempt as CSV'], reason: 'Seeded for the org chart' });
+  prepareSeeded(rm, exportStep.id, spec.id);
+  rm.markReadyWithoutApproval(exportStep.id, 'Seeded for the org chart');
+  const e = t.create(projectId, exportStep.id);
+  for (const ev of [{ type: 'start' }, { type: 'output_ready' }, { type: 'checks_passed' }, { type: 'review_approved' },
+    { type: 'merged', mergeCommit: 'a1b2c3d4e5f6', checksPassed: true, by: 'owner' }] as const) t.apply(e.id, ev as never, 'seed');
+  const ew = wt(e.id, 1);
+  const e1 = seedAgent({ projectId, kind: 'worker', harness: 'claude_code', name: 'Worker', role: 'worker', modelRequested: 'claude-sonnet-5-5', effortRequested: 'low',
+    taskLabel: 'Attempt export for analytics', ticketId: e.id, ticketAttempt: 1, ...ew }, [
+    sysEv('init', { model: 'claude-sonnet-5-5', claude_code_version: '2.1.400' }),
+    say('Adding the CSV export.', 'claude-sonnet-5-5', { name: 'Edit', input: { file_path: 'server/attempts/export.ts' } }),
+    result('Output 1: attempts export as CSV.', 12_000, 1_700, 38_000),
+    alEv('stop_requested', { by: 'app' }), alEv('exit', { code: 0, signal: null }),
+  ], 9, 300);
+  t.recordAttempt(e.id, 1, { workerNodeId: e1, ...ew, baseSha: '1c0ffee' });
+  const re1 = seedAgent({ projectId, kind: 'reviewer', harness: 'codex', name: 'Reviewer', role: 'reviewer', modelRequested: 'gpt-6.1-sol', effortRequested: 'high',
+    taskLabel: 'Review output 1 · Attempt export for analytics', ticketId: e.id, ticketAttempt: 1, ticketOutput: 1, sessionId: 'thr_review_e1', ...ew }, [
+    ...reviewerEvents('thr_review_e1', '**Approve.**', 30_000), alEv('exit', { code: 0, signal: null }),
+  ], 3, 290);
+  seedReview(e.id, re1, 'gpt', 'gpt-6.1-sol', 1, 'approved', []);
 
   // The CTO's memory.
   const m = app.ctoMemory;

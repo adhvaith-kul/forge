@@ -96,5 +96,7 @@ export const zeroTokens = (): Tokens => ({ input: 0, output: 0, cacheRead: 0, ca
 /** A reviewer node's finished review, from the ticket procedure's record (never from the model's text). */
 export interface NodeReview {
   id: string; reviewer: string; output: number;
+  /** null = a reviewer the owner selected; otherwise the explicit review rule's role (e.g. 'designer'). */
+  role: string | null;
   verdict: 'approve' | 'request_changes' | 'failed'; findings: number; flaggedForOwner: boolean;
 }

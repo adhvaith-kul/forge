@@ -20,7 +20,7 @@ const VERDICT: Partial<Record<ReviewRow['status'], NodeReview['verdict']>> = { a
 export function reviewOf(r: ReviewRow): NodeReview | null {
   const verdict = VERDICT[r.status];
   if (!verdict) return null;
-  return { id: r.id, reviewer: r.reviewer, output: r.output, verdict, findings: r.verdict?.findings.length ?? 0, flaggedForOwner: r.verdict?.flag_for_owner === true };
+  return { id: r.id, reviewer: r.reviewer, output: r.output, role: r.role ?? null, verdict, findings: r.verdict?.findings.length ?? 0, flaggedForOwner: r.verdict?.flag_for_owner === true };
 }
 
 const TERMINAL = new Set(['completed', 'failed', 'stopped', 'interrupted']);
@@ -57,7 +57,7 @@ export function decorateNodes(nodes: AgentNode[], deps: NodeViewDeps): AgentNode
 export interface TicketLatest {
   attempt: number; output: number;
   checks: 'running' | 'passed' | 'failed' | 'not_configured' | null;
-  reviews: { reviewer: string; nodeId: string | null; verdict: NodeReview['verdict'] | 'pending' }[];
+  reviews: { reviewer: string; role: string | null; nodeId: string | null; verdict: NodeReview['verdict'] | 'pending' }[];
   mergeStatus: 'awaiting_owner' | 'ready_to_merge' | 'merging' | 'merged' | null;
 }
 export interface TicketLatestDeps {
@@ -73,8 +73,8 @@ export function ticketLatest(t: Ticket, deps: TicketLatestDeps): TicketLatest {
   const checks = v.checks.filter(same).at(-1)?.status ?? null;
   // The latest review per reviewer slot (reviewer kind + node) for this output, in the order they were requested.
   const latest = new Map<string, ReviewRow>();
-  for (const r of v.reviews.filter(same)) if (r.status !== 'cancelled' && r.status !== 'skipped') latest.set(`${r.reviewer}:${r.nodeId ?? r.id}`, r);
-  const reviews = [...latest.values()].map(r => ({ reviewer: r.reviewer, nodeId: r.nodeId, verdict: (reviewOf(r)?.verdict ?? 'pending') as TicketLatest['reviews'][number]['verdict'] }));
+  for (const r of v.reviews.filter(same)) if (r.status !== 'cancelled' && r.status !== 'skipped') latest.set(`${r.reviewer}:${r.role ?? ''}:${r.nodeId ?? r.id}`, r);
+  const reviews = [...latest.values()].map(r => ({ reviewer: r.reviewer, role: r.role ?? null, nodeId: r.nodeId, verdict: (reviewOf(r)?.verdict ?? 'pending') as TicketLatest['reviews'][number]['verdict'] }));
   const m = v.merges.at(-1);
   return { attempt, output, checks, reviews, mergeStatus: m && MERGE_SHOWN.has(m.status) ? m.status as TicketLatest['mergeStatus'] : null };
 }

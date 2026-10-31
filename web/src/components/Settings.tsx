@@ -13,7 +13,7 @@ import { IS_MAC, SHORTCUTS, is, keysOf, type Shortcut, type ShortcutGroup } from
 import { MODE_DESC, MODE_LABEL, providerLabel } from '../lib.ts';
 import { AccountsPanel, ModelPicker, TOOL_ROUNDS_HINT } from './Dialogs.tsx';
 import { OrchSettingsFields, fromOrchForm, toOrchForm, type OrchForm } from './Merge.tsx';
-import { Banner, Button, Checkbox, ClaudeStar, IconButton, RadioGroup, Segmented, Stepper, Tabs, confirmAction, SectionHeader, OptionCard, Card } from '../ui/index.ts';
+import { Banner, Button, Checkbox, ClaudeStar, IconButton, RadioGroup, Segmented, StateGlyph, Stepper, Tabs, confirmAction, SectionHeader, OptionCard, Card } from '../ui/index.ts';
 import { hasOpenLayer } from '../ui/overlay/layers.ts';
 
 const TABS: { id: SettingsTab; label: string }[] = [
@@ -200,9 +200,9 @@ function Preview() {
         </div>
       </div>
       <p className="preview-line">
-        <span className="org-glyph st-completed" aria-hidden="true" /> done ·{' '}
-        <span className="org-glyph st-waiting_input" aria-hidden="true" /> waiting ·{' '}
-        <span className="org-glyph st-failed" aria-hidden="true" /> failed
+        <StateGlyph state="done" /> done ·{' '}
+        <StateGlyph state="waiting_input" /> waiting ·{' '}
+        <StateGlyph state="failed" /> failed
       </p>
     </Card>
   );

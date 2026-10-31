@@ -4,6 +4,7 @@ export { Field, Checkbox, Switch, RadioGroup, Stepper, Segmented } from './Field
 export { Dialog } from './Dialog.tsx';
 export { Tabs, Status, Avatar, Banner, Toast, EmptyState, ClaudeStar, SectionHeader, Card, Tag, ParticipantName, type CardProps, type StatusKind } from './Display.tsx';
 export { Icon } from './Icon.tsx';
+export { StateGlyph, TreeTable, type TreeColumn, type TreeRowSpec, type TreeSection } from './Tree.tsx';
 export { LinkButton, RowButton, Chip, OptionCard, Meter, SeriesSwatch, SERIES, CardRow, type MeterTone } from './Primitives.tsx';
 // Overlays (docs/DESIGN.md → Overlays)
 export { Popover, Menu, MenuItem, MenuItemRadio, MenuItemCheckbox, MenuSeparator, MenuGroup, Submenu, PopoverSection, RowContent, Check,

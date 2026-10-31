@@ -1,27 +1,46 @@
-// Build › Team: the org chart (CTO › tickets › workers and reviewers › their sub-agents) and one agent's transcript.
-// Every value shown comes from an explicit server field; transcripts render stored events by a fixed mapping.
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+// Build › Team (docs/ORCHESTRATOR.md §4): who is working on what. Two views of the same explicit fields:
+//  - Table: one line per agent on fixed columns, grouped Waiting for you / In progress / Done (teamModel.ts rules).
+//  - Chart: a top-down org chart — the CTO on top, a box per ticket below it, each ticket's agents stacked under it.
+// Selecting a row or box opens that agent's transcript beside the view (the table turns compact); nothing is shown on
+// the right until something is selected. Transcripts render stored events by a fixed mapping.
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api } from '../../api.ts';
 import { attempt, readPref, selectBuildTab, selectWorkNode, toast, useStore, writePref } from '../../store.ts';
 import type { AgentEvent, AgentNode, CtoView, Ticket } from '../../types.ts';
 import { EFFORT_LABEL, timeLabel } from '../../lib.ts';
 import { Markdown } from '../Markdown.tsx';
-import { Button, Card, Checkbox, EmptyState, IconButton, LinkButton, RowButton, Tag, confirmAction, cx } from '../../ui/index.ts';
+import {
+  Button, Card, Checkbox, EmptyState, IconButton, LinkButton, Segmented, Select, StateGlyph, Tag, TreeTable, confirmAction, cx,
+  type TreeColumn, type TreeRowSpec, type TreeSection,
+} from '../../ui/index.ts';
 import { is } from '../../shortcuts.ts';
 import {
-  STATE_LABEL, TicketProgress, TokenCount, clip, ctoState, effortOf, elapsed, fmtDuration, fmtTokens, isTerminal, modelOf, nodeLabel, sumTokens,
-  tokensDetail, useNow,
+  MAX_ATTEMPTS, MAX_OUTPUTS, MergeDialog, PAUSE_LABEL, PHASE_LABEL, ctoState, effortOf, elapsed, fmtDuration, fmtTokens, isTerminal, modelOf, nodeLabel,
+  sumTokens, tokensDetail, useNow, clip,
 } from './shared.tsx';
+import {
+  SECTION_TITLE, agentName, agentPeek, agentTask, buildTeam, isCollapsed, shownState, teamSections, type AgentLine, type Team, type TicketGroup,
+} from '../../teamModel.ts';
+import { TeamChart } from './TeamChart.tsx';
 
-/** Build › Team: the org chart beside the open transcript (or a prompt to pick an agent). */
+type TeamView = 'table' | 'chart';
+
+/** Build › Team: the table or chart, and the open agent's transcript beside it. */
 export function TeamTab() {
   const work = useStore(s => s.work)!;
+  const pid = useStore(s => s.activeProjectId)!;
   const selected = useStore(s => s.workSelected);
   const workMode = work.agents!.workMode;
   const nodes = work.agents!.nodes;
+  const tickets = work.tickets ?? [];
+  const team = useMemo(() => buildTeam(nodes, tickets), [nodes, tickets]);
+  const [view, setViewState] = useState<TeamView>(() => readPref<TeamView>(`team.view.${pid}`, 'table'));
+  const setView = (v: TeamView) => { setViewState(v); writePref(`team.view.${pid}`, v); };
+  const [help, setHelp] = useState(false);
+  const [mergeOpen, setMergeOpen] = useState<string | null>(null);
   const selectedNode = selected ? nodes.find(n => n.id === selected) : undefined;
   // Escape closes the open transcript wherever focus is in the view — but never while a dialog or menu is open, or a
-  // field is being typed in (Escape belongs to them then).
+  // field is being typed in (Escape belongs to them then). Focus returns to the row or box that was open.
   useEffect(() => {
     if (!selected) return;
     const onKey = (e: globalThis.KeyboardEvent) => {
@@ -29,188 +48,192 @@ export function TeamTab() {
       const t = e.target as HTMLElement | null;
       if (t?.closest('input, textarea, select, [contenteditable="true"]') || document.querySelector('[role=dialog], [role=menu], [role=listbox]')) return;
       e.preventDefault();
+      const was = selected;
       selectWorkNode(null);
+      requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-tt-row="${was}"], [data-chart-id="${was}"]`)?.focus());
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [selected]);
+  const totals = sumTokens(nodes);
   return (
-    <div className="build-team">
-      <section className="build-team-tree" aria-label="Org chart">
-        <OrgChart nodes={nodes} tickets={work.tickets ?? []} cto={work.cto!} workMode={workMode} running={work.agents!.running} selected={selected} />
-      </section>
-      <section className="build-team-detail" aria-label="Transcript">
-        {selected
-          ? (selectedNode
-            ? <Transcript key={selectedNode.id} node={selectedNode} nodes={nodes} running={work.agents!.running} tickets={work.tickets ?? []} />
-            : <Card as="div"><EmptyState icon="search" title="Agent not found"
-                action={<Button onClick={() => selectWorkNode(null)}>Close</Button>}>It is not part of this project.</EmptyState></Card>)
-          : <Card as="div"><EmptyState icon="org" title="Pick an agent">Choose a row in the org chart to read its transcript: what it was told, every tool call and result, and its replies.</EmptyState></Card>}
-      </section>
+    <div className="build-team-wrap">
+      <Card className="team-card" label="Team" title="Team"
+        meta={<span data-tip={tokensDetail(totals)}>{`${team.totals.running} running · ${team.totals.agents} agent${team.totals.agents === 1 ? '' : 's'} · ${fmtTokens(totals.output)} out · ${fmtTokens(totals.cacheRead)} cached`}</span>}
+        actions={<>
+          <Button variant="more" size="sm" aria-expanded={help} onClick={() => setHelp(v => !v)}>How to read this</Button>
+          <Segmented label="Team view" value={view} onChange={setView} options={[{ value: 'table', label: 'Table' }, { value: 'chart', label: 'Chart' }]} />
+        </>}>
+        {help && <TeamHelp />}
+        <div className={cx('build-team', selected && 'is-open', `is-${view}`)}>
+          <section className="build-team-main" aria-label={view === 'table' ? 'Agents' : 'Org chart'}>
+            {view === 'table'
+              ? <TeamTable team={team} cto={work.cto!} workMode={workMode} selected={selected} compact={!!selected} onMerge={setMergeOpen} />
+              : <TeamChart team={team} cto={work.cto!} workMode={workMode} selected={selected} onMerge={setMergeOpen} />}
+          </section>
+          {selected && (
+            <section className="build-team-detail" aria-label="Transcript">
+              {selectedNode
+                ? <Transcript key={selectedNode.id} node={selectedNode} nodes={nodes} running={work.agents!.running} tickets={tickets} ctoProcesses={team.ctoProcesses} />
+                : <EmptyState icon="search" title="Agent not found" inline
+                    action={<Button onClick={() => selectWorkNode(null)}>Close</Button>}>It is not part of this project.</EmptyState>}
+            </section>
+          )}
+        </div>
+      </Card>
+      {mergeOpen && <MergeDialog ticketId={mergeOpen} onClose={() => setMergeOpen(null)} />}
     </div>
   );
 }
 
-// ------------------------------------------------------------------ org chart
-
-interface Row { key: string; depth: number; guides: string; node?: AgentNode; ticket?: Ticket; group?: string; count?: number; collapsible: boolean }
-
-/** CTO › tickets (by each agent's ticketId) › workers and reviewers › their sub-agents (by parentId). */
-function buildRows(nodes: AgentNode[], tickets: Ticket[], collapsed: Set<string>): Row[] {
-  const byParent = new Map<string | null, AgentNode[]>();
-  for (const n of [...nodes].sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))) {
-    const k = n.parentId;
-    if (!byParent.has(k)) byParent.set(k, []);
-    byParent.get(k)!.push(n);
-  }
-  const roots = byParent.get(null) ?? [];
-  const ctoRoots = roots.filter(n => n.kind === 'cto');
-  const others = roots.filter(n => n.kind !== 'cto');
-  const rows: Row[] = [];
-  const walk = (n: AgentNode, depth: number, guides: string, last: boolean) => {
-    const kids = byParent.get(n.id) ?? [];
-    rows.push({ key: n.id, depth, guides: guides + (last ? '└─ ' : '├─ '), node: n, collapsible: kids.length > 0 });
-    if (collapsed.has(n.id)) return;
-    kids.forEach((k, i) => walk(k, depth + 1, guides + (last ? '   ' : '│  '), i === kids.length - 1));
-  };
-  // Tickets that have agents, then tickets still in play without one yet; agents without a ticket last.
-  const withAgents = tickets.filter(t => others.some(n => n.ticketId === t.id));
-  const pending = tickets.filter(t => !withAgents.includes(t) && !['merged', 'cancelled'].includes(t.state.phase));
-  const groups: { key: string; ticket?: Ticket; label?: string; members: AgentNode[] }[] = [
-    ...[...withAgents, ...pending].map(t => ({ key: `t-${t.id}`, ticket: t, members: others.filter(n => n.ticketId === t.id) })),
-  ];
-  const loose = others.filter(n => !n.ticketId || !tickets.some(t => t.id === n.ticketId));
-  if (loose.length) groups.push({ key: 'loose', label: 'Without a ticket', members: loose });
-  const earlier = ctoRoots.slice(0, -1);
-  if (earlier.length) groups.push({ key: 'cto-earlier', label: 'Earlier CTO processes', members: earlier });
-  groups.forEach((g, gi) => {
-    const last = gi === groups.length - 1;
-    rows.push({ key: g.key, depth: 1, guides: last ? '└─ ' : '├─ ', ticket: g.ticket, group: g.label, count: g.members.length,
-      collapsible: g.members.length > 0 });
-    if (collapsed.has(g.key)) return;
-    g.members.forEach((n, i) => walk(n, 2, last ? '   ' : '│  ', i === g.members.length - 1));
-  });
-  return rows;
+/** The legend, on demand (replaces the always-on legend line). */
+function TeamHelp() {
+  const g = (state: string, text: string, claude?: boolean) => <li><StateGlyph state={state} claude={claude} /> {text}</li>;
+  return (
+    <div className="team-help">
+      <ul className="team-help-list">
+        {g('running', 'running (Claude agents show Claude\'s star)', false)}
+        {g('waiting_input', 'waiting for input')}
+        {g('idle', 'idle — the process is open, between turns')}
+        {g('done', 'done — finished its turn')}
+        {g('failed', 'failed')}
+        {g('stopped', 'stopped by you or the CTO')}
+      </ul>
+      <p className="hint">Tickets are grouped: <strong>Waiting for you</strong> (a merge, an escalation or a question needs you), <strong>In progress</strong>, and <strong>Done</strong>.
+        Finished agents are dimmed. Out and Cached are the tokens each agent's provider reported; hover a row for all four numbers.</p>
+    </div>
+  );
 }
 
-function OrgChart({ nodes, tickets, cto, workMode, running, selected }: {
-  nodes: AgentNode[]; tickets: Ticket[]; cto: CtoView; workMode: boolean; running: string[]; selected: string | null;
+// ------------------------------------------------------------------ table
+
+const COLUMNS: TreeColumn[] = [
+  { key: 'agent', head: 'Agent', width: 22, compact: true },
+  { key: 'task', head: 'Task', width: 'flex', min: 28 },
+  { key: 'model', head: 'Model', width: 18, hideBelow: 110 },
+  { key: 'effort', head: 'Effort', width: 7, hideBelow: 124 },
+  { key: 'state', head: 'State', width: 15, compact: true },
+  { key: 'time', head: 'Time', width: 8, align: 'end', compact: true },
+  { key: 'out', head: 'Out', width: 6, align: 'end' },
+  { key: 'cached', head: 'Cached', width: 7, align: 'end' },
+];
+
+/** A reviewer's provider or rule role, short, for the ticket summary ("GPT ✓ · Designer …"). */
+const REVIEWER_SHORT: Record<string, string> = { gpt: 'GPT', claude: 'Claude', openrouter: 'OpenRouter', designer: 'Designer' };
+const VERDICT_MARK = { approve: '✓', request_changes: '✗', failed: '!', pending: '…' } as const;
+const CHECK_MARK = { passed: 'checks ✓', failed: 'checks ✗', running: 'checks …', not_configured: 'no checks' } as const;
+
+/** attempt · output — beside the ticket's title. */
+const ticketPosition = (t: Ticket) => `attempt ${Math.max(1, t.state.attempt)}/${MAX_ATTEMPTS} · output ${Math.max(1, t.state.output)}/${MAX_OUTPUTS}`;
+/** checks · each reviewer's verdict for the current output (explicit `latest` fields). */
+function ticketVerdicts(t: Ticket): string {
+  const parts: string[] = [];
+  if (t.latest?.checks) parts.push(CHECK_MARK[t.latest.checks]);
+  for (const r of t.latest?.reviews ?? []) parts.push(`${REVIEWER_SHORT[r.role ?? r.reviewer] ?? r.reviewer} ${VERDICT_MARK[r.verdict]}`);
+  return parts.join(' · ');
+}
+const phaseText = (t: Ticket) => `${PHASE_LABEL[t.state.phase]}${t.state.paused ? ` · ${PAUSE_LABEL[t.state.paused.reason]}` : ''}`;
+
+function ticketAction(g: TicketGroup, onMerge: (id: string) => void): ReactNode {
+  const t = g.ticket;
+  if (t.latest?.mergeStatus === 'awaiting_owner') return <LinkButton wrap size="sm" onClick={e => { e.stopPropagation(); onMerge(t.id); }}>Review merge</LinkButton>;
+  const waiting = [...g.current].map(l => l.node).find(n => n.state === 'waiting_input');
+  if (waiting) return <LinkButton wrap size="sm" onClick={e => { e.stopPropagation(); selectWorkNode(waiting.id); }}>Reply</LinkButton>;
+  if (t.state.phase === 'escalated') return <LinkButton wrap size="sm" onClick={e => { e.stopPropagation(); selectBuildTab('cto'); }}>Open the CTO</LinkButton>;
+  return null;
+}
+
+function TeamTable({ team, cto, workMode, selected, compact, onMerge }: {
+  team: Team; cto: CtoView; workMode: boolean; selected: string | null; compact: boolean; onMerge: (ticketId: string) => void;
 }) {
   const pid = useStore(s => s.activeProjectId)!;
-  const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set(readPref<string[]>(`work.collapsed.${pid}`, ['cto-earlier'])));
-  const toggle = (k: string) => setCollapsed(c => {
-    const n = new Set(c);
-    if (n.has(k)) n.delete(k); else n.add(k);
-    writePref(`work.collapsed.${pid}`, [...n]);
-    return n;
+  const [overrides, setOverrides] = useState<Record<string, boolean>>(() => readPref(`team.collapsed.${pid}`, {}));
+  const toggle = (key: string, now: boolean) => setOverrides(o => { const n = { ...o, [key]: !now }; writePref(`team.collapsed.${pid}`, n); return n; });
+  const now = useNow(team.totals.running > 0);
+
+  const agentRows = (ls: AgentLine[], depth: number, live: boolean): TreeRowSpec[] => ls.flatMap(l => {
+    const n = l.node;
+    const st = shownState(n);
+    const age = elapsed(n, now);
+    const kidsLive = l.children.some(c => !isTerminal(c.node.state));
+    const collapsed = l.children.length ? isCollapsed(n.id, 'agent', { finished: st.finished, live: kidsLive }, overrides) : false;
+    const peek = agentPeek(n);
+    const model = modelOf(n); const effort = effortOf(n);
+    const row: TreeRowSpec = {
+      key: n.id, depth, kind: 'item', muted: st.finished, selected: selected === n.id,
+      glyph: <StateGlyph state={st.key} claude={n.harness === 'claude_code'} />,
+      expanded: l.children.length ? !collapsed : undefined, onToggle: () => toggle(n.id, collapsed), onOpen: () => selectWorkNode(n.id),
+      label: `${agentName(n)}, ${st.label}`, tip: `${model ?? 'model not reported'}${effort ? ` · ${EFFORT_LABEL[effort] ?? effort}` : ''} · ${tokensDetail(n.tokens)}`,
+      peek: peek?.text, peekError: peek?.error,
+      cells: {
+        agent: <span className="tt-name">{agentName(n)}{n.location === 'cloud' && <> <Tag tip="Runs in the cloud">cloud</Tag></>}</span>,
+        task: agentTask(n), model: model ?? '—', effort: effort ? EFFORT_LABEL[effort] ?? effort : '—',
+        state: <span className={`tt-state st-${st.key}`}>{st.label}</span>,
+        time: <span className="num">{age === null ? '—' : fmtDuration(age)}</span>,
+        out: <span className="num">{fmtTokens(n.tokens.output)}</span>, cached: <span className="num">{fmtTokens(n.tokens.cacheRead)}</span>,
+      },
+    };
+    return [row, ...(collapsed ? [] : agentRows(l.children, depth + 1, live))];
   });
-  const rows = useMemo(() => buildRows(nodes, tickets, collapsed), [nodes, tickets, collapsed]);
-  const now = useNow(nodes.some(n => !isTerminal(n.state) && n.startedAt));
-  const ctoRoot = [...nodes].filter(n => n.parentId === null && n.kind === 'cto').sort((a, b) => a.createdAt.localeCompare(b.createdAt)).at(-1);
-  const list = useRef<HTMLDivElement>(null);
-  const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
-    const items = [...(list.current?.querySelectorAll<HTMLElement>('[data-row]') ?? [])];
-    const i = items.indexOf(document.activeElement as HTMLElement);
-    const edge = is('tree.first', e) || is('tree.last', e);
-    const to = is('tree.down', e) ? i + 1 : is('tree.up', e) ? i - 1 : is('tree.first', e) ? 0 : is('tree.last', e) ? items.length - 1 : -2;
-    if (to === -2 || i < 0 && !edge) return;
-    e.preventDefault();
-    items[Math.max(0, Math.min(items.length - 1, to))]?.focus();
+
+  const ticketRows = (g: TicketGroup): TreeRowSpec[] => {
+    const t = g.ticket;
+    const collapsed = isCollapsed(g.key, 'ticket', { section: g.section, live: g.live, waiting: g.waiting }, overrides);
+    const agents = g.current.length + g.earlier.reduce((k, e) => k + e.agents.length, 0);
+    const head: TreeRowSpec = {
+      key: g.key, depth: 0, kind: 'group', expanded: agents ? !collapsed : undefined, onToggle: () => toggle(g.key, collapsed),
+      muted: g.section === 'done', label: `Ticket ${t.title}, ${phaseText(t)}`, tip: t.title,
+      glyph: <StateGlyph state={g.section === 'done' ? 'done' : g.section === 'waiting' ? 'attention' : g.live ? 'running' : 'idle'} />,
+      spans: compact
+        ? [{ from: 'agent', to: 'agent', content: t.title }, { from: 'state', to: 'time', content: phaseText(t) }]
+        : [{ from: 'agent', to: 'task', content: <span className="tt-title"><span className="tt-title-text">{t.title}</span><span className="hint">{ticketPosition(t)}</span></span> },
+          { from: 'model', to: 'effort', content: <span className="hint" data-tip={ticketVerdicts(t) || undefined}>{ticketVerdicts(t)}</span> },
+          { from: 'state', to: 'state', content: <span className={`tt-phase ph-${t.state.phase}`}>{phaseText(t)}</span> },
+          { from: 'time', to: 'cached', align: 'end', content: ticketAction(g, onMerge) ?? (collapsed && agents ? <span className="hint">{agents} agent{agents === 1 ? '' : 's'}</span> : null) }],
+    };
+    if (collapsed) return [head];
+    const earlier = g.earlier.flatMap(e => {
+      const ec = isCollapsed(e.key, 'earlier', {}, overrides);
+      return [{
+        key: e.key, depth: 1, kind: 'group' as const, muted: true, expanded: e.agents.length ? !ec : undefined, onToggle: () => toggle(e.key, ec),
+        glyph: <StateGlyph state="failed" />, label: `Attempt ${e.attempt}`,
+        spans: [{ from: 'agent', to: 'agent', content: `Attempt ${e.attempt}` },
+          { from: 'task', to: 'state', content: e.failure ? `failed: ${e.failure}` : 'earlier attempt' },
+          { from: 'time', to: 'cached', align: 'end' as const, content: <span className="hint">{e.agents.length} agent{e.agents.length === 1 ? '' : 's'}</span> }],
+      }, ...(ec ? [] : agentRows(e.agents, 2, false))];
+    });
+    return [head, ...agentRows(g.current, 1, g.live), ...earlier];
   };
-  const totals = sumTokens(nodes);
-  const active = nodes.filter(n => !isTerminal(n.state)).length;
+
+  const sections: TreeSection[] = teamSections(team).map(s => ({ key: s.key, title: SECTION_TITLE[s.key], count: s.groups.length, rows: s.groups.flatMap(ticketRows) }));
+  if (team.others.length) sections.push({ key: 'other', title: SECTION_TITLE.other, count: team.others.length, rows: agentRows(team.others, 0, true) });
+
+  const cs = ctoState(cto, workMode);
+  const ctoRoot = team.cto;
+  const ctoTokens = ctoRoot ? sumTokensOf(ctoRoot) : null;
+  const lead: TreeRowSpec[] = [{
+    key: ctoRoot?.id ?? 'cto', depth: 0, kind: 'item', selected: !!ctoRoot && selected === ctoRoot.id, label: `CTO, ${cs.label}`,
+    glyph: <StateGlyph state={`cto-${cs.tone}`} claude />,
+    onOpen: () => (ctoRoot ? selectWorkNode(ctoRoot.id) : selectBuildTab('cto')),
+    tip: ctoRoot ? tokensDetail(ctoRoot.tokens) : 'The CTO has not run yet — open the CTO tab',
+    cells: {
+      agent: <span className="tt-name">CTO</span>, task: 'Coordinates tickets, workers and merges', model: cto.settings.model,
+      effort: EFFORT_LABEL[cto.settings.effort] ?? cto.settings.effort, state: <span className={`tt-state st-cto-${cs.tone}`}>{cs.label}</span>, time: '—',
+      out: <span className="num">{ctoTokens ? fmtTokens(ctoTokens.output) : '—'}</span>, cached: <span className="num">{ctoTokens ? fmtTokens(ctoTokens.cacheRead) : '—'}</span>,
+    },
+  }];
+  if (!sections.length) sections.push({ key: 'empty', rows: [] });
   return (
-    <Card className="org" label="Org chart" title="Org chart" meta={<span data-tip={tokensDetail(totals)}>{`${active} active · ${nodes.length} agent${nodes.length === 1 ? '' : 's'} · ${fmtTokens(totals.output)} out · ${fmtTokens(totals.cacheRead)} cached`}</span>}>
-      <div className="org-tree" role="tree" aria-label="Agents" ref={list} onKeyDown={onKey}>
-        <RowButton data-row role="treeitem" className="org-row org-cto" selected={!!ctoRoot && selected === ctoRoot.id} aria-selected={!!ctoRoot && selected === ctoRoot.id}
-          tabIndex={0} onClick={() => (ctoRoot ? selectWorkNode(ctoRoot.id) : selectBuildTab('cto'))}
-          data-tip={ctoRoot ? 'Open the CTO\'s transcript' : 'The CTO has not run yet — open the CTO tab'}>
-          <span className={cx('org-glyph is-claude', `st-cto-${ctoState(cto, workMode).tone}`)} aria-hidden="true" />
-          <span className="org-main">
-            <span className="org-name">CTO</span>
-            <span className="org-task">{cto.settings.model} · {EFFORT_LABEL[cto.settings.effort] ?? cto.settings.effort} effort</span>
-          </span>
-          <span className="org-meta">
-            {ctoRoot && <TokenCount tokens={sumTokens(nodes.filter(n => n.rootId === ctoRoot.id))} />}
-            <span className="org-state">{ctoState(cto, workMode).label}</span>
-          </span>
-        </RowButton>
-        {rows.map(r => r.node
-          ? <NodeRow key={r.key} row={r} n={r.node} now={now} selected={selected === r.node.id}
-              collapsed={collapsed.has(r.key)} onToggle={() => toggle(r.key)} />
-          : <GroupRow key={r.key} row={r} collapsed={collapsed.has(r.key)} onToggle={() => toggle(r.key)} />)}
-        {rows.length === 0 && (
-          <p className="hint org-empty">No workers yet. The CTO cuts tickets from <strong>Ready</strong> roadmap items and starts workers on them.</p>
-        )}
-      </div>
-      <p className="hint rm-legend org-legend">
-        <span className="org-glyph st-running" aria-hidden="true" /> running · <span className="org-glyph st-waiting_input" aria-hidden="true" /> waiting for
-        input · <span className="org-glyph st-idle" aria-hidden="true" /> idle · <span className="org-glyph st-completed" aria-hidden="true" /> completed ·{' '}
-        <span className="org-glyph st-failed" aria-hidden="true" /> failed · <span className="org-glyph st-stopped" aria-hidden="true" /> stopped or interrupted
-      </p>
-    </Card>
+    <>
+      <TreeTable label="Agents" columns={COLUMNS} sections={sections} lead={lead} compact={compact} followFocus={compact} className="team-table" />
+      {!team.groups.length && !team.others.length && (
+        <EmptyState inline icon="org">No workers yet. The CTO cuts tickets from <strong>Ready</strong> roadmap items and starts workers on them.</EmptyState>
+      )}
+    </>
   );
 }
-
-function GroupRow({ row, collapsed, onToggle }: { row: Row; collapsed: boolean; onToggle: () => void }) {
-  const t = row.ticket;
-  return (
-    <RowButton data-row role="treeitem" expanded={row.collapsible ? !collapsed : undefined}
-      className={cx('org-row org-group', t && 'is-ticket')} tabIndex={-1} onClick={onToggle}
-      onKeyDown={e => { if ((is('tree.collapse', e) && !collapsed) || (is('tree.expand', e) && collapsed)) { e.preventDefault(); onToggle(); } }}>
-      <span className="org-guide" aria-hidden="true">{row.guides}</span>
-      <span className="org-twisty" aria-hidden="true">{row.collapsible ? (collapsed ? '▸' : '▾') : ' '}</span>
-      <span className="org-head">
-        {t ? <><Tag>ticket</Tag><span className="org-name org-clip" data-tip={t.title}>{t.title}</span></> : <span className="org-name is-muted">{row.group}</span>}
-      </span>
-      <span className="org-meta">
-        {t && <TicketProgress t={t} />}
-        {!t && <span className="num">{row.count}</span>}
-      </span>
-    </RowButton>
-  );
-}
-
-
-function NodeRow({ row, n, now, selected, collapsed, onToggle }: {
-  row: Row; n: AgentNode; now: number; selected: boolean; collapsed: boolean; onToggle: () => void;
-}) {
-  const age = elapsed(n, now);
-  const model = modelOf(n);
-  const effort = effortOf(n);
-  // Lines below the first continue the guides of the levels above (│), so the tree reads as one drawing.
-  const cont = row.guides.slice(0, -3) + (row.guides.endsWith('└─ ') ? '   ' : '│  ');
-  const peek = n.state === 'waiting_input' ? n.waitingFor : n.state === 'failed' ? n.error : null;
-  return (
-    <RowButton data-row role="treeitem" aria-selected={selected} expanded={row.collapsible ? !collapsed : undefined}
-      className={cx('org-row org-node', `kind-${n.kind}`)} selected={selected} tabIndex={-1}
-      onClick={() => selectWorkNode(n.id)}
-      onKeyDown={e => {
-        if (row.collapsible && ((is('tree.collapse', e) && !collapsed) || (is('tree.expand', e) && collapsed))) { e.preventDefault(); onToggle(); }
-      }}>
-      <span className="org-guide" aria-hidden="true">{row.guides}<span className="org-guide-cont">{`${cont}\n`.repeat(8)}</span></span>
-      <span className="org-twisty" aria-hidden="true" onClick={e => { if (row.collapsible) { e.stopPropagation(); onToggle(); } }}>
-        {row.collapsible ? (collapsed ? '▸' : '▾') : ' '}
-      </span>
-      <span className="org-head">
-        <span className={cx('org-glyph', n.harness === 'claude_code' && 'is-claude', `st-${n.state}`)} aria-hidden="true" />
-        <span className="org-name">{nodeLabel(n)}</span>
-        {n.location === 'cloud' && <Tag tip="Runs in the cloud">cloud</Tag>}
-        {model && <span className="org-model">{model}{effort ? ` · ${effort}` : ''}</span>}
-      </span>
-      <span className="org-meta">
-        {n.state === 'running' && n.lastToolName && <span className="org-tool" data-tip="Last tool used">{n.lastToolName}</span>}
-        {n.tokens.total > 0 && <TokenCount tokens={n.tokens} />}
-        {age !== null && <span className="num org-age" data-tip={isTerminal(n.state) ? 'Ran for' : 'Running for'}>{fmtDuration(age)}</span>}
-        <span className={cx('org-state', `st-${n.state}`)}>{STATE_LABEL[n.state]}</span>
-      </span>
-      {n.taskLabel && n.kind !== 'cto' && <span className="org-task">{n.taskLabel}{n.parentId === null && n.ticketAttempt ? ` · attempt ${n.ticketAttempt}${n.ticketOutput ? `, output ${n.ticketOutput}` : ''}` : ''}</span>}
-      {n.blocked && <span className="org-task is-error">{n.blocked.detail}</span>}
-      {/* Peek: what it is waiting for, or why it failed (explicit fields). */}
-      {peek && <span className={cx('org-peek', n.state === 'failed' && 'is-error')}>{peek}</span>}
-    </RowButton>
-  );
-}
+/** One CTO process's own tokens (a CTO has no sub-agents of its own in the chart). */
+const sumTokensOf = (n: AgentNode) => n.tokens;
 
 // ------------------------------------------------------------------ transcript
 
@@ -233,7 +256,7 @@ function eventsFor(node: AgentNode, events: AgentEvent[]): AgentEvent[] {
   });
 }
 
-function Transcript({ node, nodes, running, tickets }: { node: AgentNode; nodes: AgentNode[]; running: string[]; tickets: Ticket[] }) {
+function Transcript({ node, nodes, running, tickets, ctoProcesses }: { node: AgentNode; nodes: AgentNode[]; running: string[]; tickets: Ticket[]; ctoProcesses: AgentNode[] }) {
   const [events, setEvents] = useState<AgentEvent[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [raw, setRaw] = useState(false);
@@ -276,9 +299,13 @@ function Transcript({ node, nodes, running, tickets }: { node: AgentNode; nodes:
     <Card as="div" className="transcript">
       <header className="tr-head">
         <IconButton label="Close the transcript" icon="close" size="sm" onClick={() => selectWorkNode(null)} />
-        <span className={cx('org-glyph', node.harness === 'claude_code' && 'is-claude', `st-${node.state}`)} aria-hidden="true" />
-        <h2 className="section-h-title tr-title">{nodeLabel(node)}{node.taskLabel && node.kind !== 'cto' ? <span className="tr-task"> — {node.taskLabel}</span> : null}</h2>
-        <span className={cx('org-state', `st-${node.state}`)}>{STATE_LABEL[node.state]}</span>
+        <StateGlyph state={shownState(node).key} claude={node.harness === 'claude_code'} />
+        <h2 className="section-h-title tr-title">{agentName(node)}{node.taskLabel && node.kind !== 'cto' ? <span className="tr-task"> — {node.taskLabel}</span> : null}</h2>
+        <span className={cx('tt-state', `st-${shownState(node).key}`)}>{shownState(node).label}</span>
+        {node.kind === 'cto' && ctoProcesses.length > 1 && (
+          <Select size="sm" label="CTO process" value={node.id} onChange={(id: string) => selectWorkNode(id)}
+            options={ctoProcesses.map((p, i) => ({ value: p.id, label: `Process ${i + 1} of ${ctoProcesses.length}`, secondary: timeLabel(p.createdAt) }))} />
+        )}
         {canStop && <Button variant="danger" size="sm" onClick={() => void stop()}>Stop</Button>}
       </header>
       <dl className="ukv tr-facts">
