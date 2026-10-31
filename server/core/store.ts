@@ -70,6 +70,8 @@ export interface MessageMeta {
   roadmapChanges?: { count: number; summary: string };
   /** Document versions this message's run wrote (B3). */
   documentEdits?: { artifactId: string; title: string; versionId: string; number: number; created: boolean }[];
+  /** Mockup versions this message's run wrote (design discussions): the reply's mockup chips. */
+  mockupEdits?: { documentId: string; screen: string; title: string; version: number; created: boolean }[];
 }
 export interface Message {
   id: string; discussionId: string; seq: number; authorKind: 'owner' | 'agent' | 'system';

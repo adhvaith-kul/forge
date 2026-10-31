@@ -4,6 +4,9 @@
 .app { display: grid; grid-template-columns: var(--sidebar-w) minmax(0, 1fr); gap: var(--gap-pane); height: 100%; overflow: hidden;
   padding: 12px var(--gap-pane) var(--gap-pane); background: var(--desk); }
 .app.with-docs { grid-template-columns: var(--sidebar-w) minmax(0, 1fr) var(--pane-w); }
+/* The right pane's wide mode (mockups, long documents): the chat keeps at least 72ch so its header never clips. */
+.app.pane-wide { --pane-w: min(60vw, 960px, calc(100vw - var(--sidebar-w) - 72ch)); }
+.pane-wide-btn { flex: none; }
 .sidebar, .chat, .docs { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0;
   background: var(--canvas); border: 1px solid var(--frame); border-radius: var(--r-pane); transition: border-color var(--t-fast) var(--ease); }
 .sidebar::before, .chat::before, .docs::before {
@@ -16,7 +19,6 @@
 .rm-main::before { content: "[2] plan"; }
 .work-main::before { content: "[2] work"; }
 .build-main::before { content: "[2] build"; }
-.design-main::before { content: "[2] design"; }
 .docs::before { content: "[3] pane"; }
 /* The pane holding focus (click, Tab, or ⌥⌘1/2/3) gets the accent frame. */
 :is(.sidebar, .chat, .docs):focus-within { border-color: var(--accent); }
@@ -187,11 +189,14 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .act-tool-line > :is(.status, .btn) { flex: none; }
 .act-result { margin: var(--py-2) 0 0 2ch; padding: var(--s-1) 1ch; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink-2);
   border-left: 1px solid var(--line-strong); font: inherit; }
+/* A reply's change chip: always exactly one row (Grid: heights are whole rows). The label is cut with …, the full text
+   is in the tooltip, and the version never hides. Same rules for document, mockup and roadmap chips. */
 .doc-chip { display: inline-flex; align-items: center; gap: 1ch; height: var(--row); padding: 0 1ch; border: 1px dashed var(--line-strong); border-radius: var(--r-control);
-  font-size: var(--text-small); color: var(--ink); }
-.doc-chip::before { content: "↳"; color: var(--accent); }
+  font-size: var(--text-small); color: var(--ink); max-width: 100%; min-width: 0; white-space: nowrap; overflow: hidden; }
+.doc-chip::before { content: "↳"; color: var(--accent); flex: none; }
 .doc-chip strong { font-weight: var(--w-strong); }
-.doc-chip-version { color: var(--ink-2); }
+.doc-chip-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.doc-chip-version { color: var(--ink-2); flex: none; }
 .doc-chip:hover { border-style: solid; border-color: var(--accent); }
 .msg-badges { display: flex; gap: 2ch; flex-wrap: wrap; }
 .msg-badges:empty { display: none; }
@@ -679,6 +684,7 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .rm-detail-hint { margin: 0; padding: var(--s-3) 2ch; border: 1px dashed var(--line); border-radius: var(--r-control); }
 .rm-detail-hint:empty { display: none; }
 .rm-chip::before { content: "◐"; }
+.mk-chip::before { content: "▣"; }
 
 /* ---------- work: org chart, tickets, transcripts and the CTO (components/Work.tsx) ---------- */
 .app.is-work { grid-template-columns: var(--sidebar-w) minmax(0, 1fr); }
@@ -1095,23 +1101,23 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
   .pipe-row { grid-template-columns: minmax(0, 1fr); gap: 0 1ch; }
 }
 
-/* ---------- design stage (components/Design.tsx) ---------- */
-.design-items, .design-groups, .design-docs, .mockup-screens { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
-.design-item { display: flex; align-items: baseline; gap: var(--sx-2); min-height: var(--row); }
-.design-item-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.design-group, .design-doc, .mockup-screen { display: flex; align-items: baseline; gap: var(--sx-2); min-height: var(--row); padding: 0 var(--sx-1); }
-.design-doc-title, .mockup-screen-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.mockup-preview { display: flex; flex-direction: column; gap: var(--s-2); padding-top: var(--py-2); border-top: 1px dashed var(--line); margin-top: var(--py-2); }
+/* ---------- mockups (components/Mockups.tsx, the right pane in design discussions) ---------- */
+.mockup-screens { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.mockup-screen { display: flex; align-items: baseline; gap: var(--sx-2); min-height: var(--row); padding: 0 var(--sx-1); }
+.mockup-screen-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The Mockups tab of the right pane (design discussions). Narrow pane: screens above the preview; wide pane: side by side. */
+.mockup-preview { display: flex; flex-direction: column; gap: var(--s-2); }
 .mockup-coverage { margin: 0; }
-.mockup-layout { display: grid; grid-template-columns: minmax(18ch, 26ch) minmax(0, 1fr); gap: var(--s-3) var(--sx-3); align-items: start; }
+.mockup-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s-2) var(--sx-3); align-items: start; }
+.mockup-preview.is-wide .mockup-layout { grid-template-columns: minmax(16ch, 24ch) minmax(0, 1fr); }
 .mockup-stage { min-width: 0; display: flex; flex-direction: column; gap: var(--s-2); }
 .mockup-toolbar { display: flex; align-items: center; gap: var(--sx-2); flex-wrap: wrap; }
-/* The page renders at the device's width and is scaled down to fit (Design.tsx); narrower devices are centred. */
+/* The page renders at the device's width and is scaled down to fit (Mockups.tsx); narrower devices are centred. */
 .mockup-viewport { overflow: hidden; border: 1px solid var(--line-strong); border-radius: var(--r-control); background: var(--surface);
   display: flex; justify-content: center; }
 .mockup-scaler { position: relative; overflow: hidden; }
 .mockup-frame { display: block; border: 0; background: #fff; transform-origin: 0 0; }
-@media (max-width: 900px) { .mockup-layout { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 900px) { .mockup-preview.is-wide .mockup-layout { grid-template-columns: minmax(0, 1fr); } }
 .tt-title { display: flex; gap: 2ch; min-width: 0; }
 .tt-title-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .tt-title .hint { flex: none; font-weight: var(--w-regular); }

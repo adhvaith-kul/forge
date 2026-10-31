@@ -12,7 +12,8 @@ export interface StageSummary {
 export type StageId = 'define' | 'design' | 'plan' | 'build';
 /** `attention`: something waits for the owner; `active`: work is going on; `done`: the stage's hand-off is approved; `idle`. */
 export type StageTone = 'attention' | 'active' | 'done' | 'idle';
-export interface StageLine { id: StageId; status: string; tone: StageTone }
+/** `planFilter`: the status links to Plan with this stage filter (e.g. "2 items to design" → Plan · Design). */
+export interface StageLine { id: StageId; status: string; tone: StageTone; planFilter?: 'design' }
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 /** Ticket phases that are finished (server/orchestrator/tickets.ts); every other phase is open. */
@@ -30,7 +31,7 @@ export function defineLine(s: StageSummary): StageLine {
 
 export function designLine(s: StageSummary): StageLine {
   const g = s.design;
-  if (g.needsDesign) return { id: 'design', status: `${plural(g.needsDesign, 'item')} to design`, tone: 'attention' };
+  if (g.needsDesign) return { id: 'design', status: `${plural(g.needsDesign, 'item')} to design`, tone: 'attention', planFilter: 'design' };
   if (g.documents.changed) return { id: 'design', status: 'design changed since approval', tone: 'attention' };
   if (g.documents.never) return { id: 'design', status: 'design not approved yet', tone: 'attention' };
   if (g.designed) return { id: 'design', status: `${plural(g.designed, 'item')} designed`, tone: 'done' };

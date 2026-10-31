@@ -83,6 +83,10 @@ export class Mockups {
   history(documentId: string, screen: string): MockupInfo[] {
     return (this.db.prepare('SELECT * FROM mockups WHERE document_id=? AND screen=? ORDER BY version DESC').all(documentId, screen) as Row[]).map(map).map(info);
   }
+  /** The mockup versions one run wrote, oldest first (message annotation: the reply's mockup chips). */
+  byRun(runId: string): MockupInfo[] {
+    return (this.db.prepare('SELECT * FROM mockups WHERE run_id=? ORDER BY rowid').all(runId) as Row[]).map(map).map(info);
+  }
   byVersion(documentId: string, screen: string, version: number) {
     const r = this.db.prepare('SELECT * FROM mockups WHERE document_id=? AND screen=? AND version=?').get(documentId, screen, version);
     return r ? map(r as Row) : undefined;

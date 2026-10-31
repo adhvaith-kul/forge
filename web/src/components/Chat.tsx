@@ -14,6 +14,7 @@ import {
   Card,
 } from '../ui/index.ts';
 import { LiveRun, MessageItem } from './MessageItem.tsx';
+import { groupsInStage } from '../routes.ts';
 import { Composer } from './Composer.tsx';
 import { ModelPicker } from './Dialogs.tsx';
 import { FinishSheet } from './Finish.tsx';
@@ -494,9 +495,14 @@ function Welcome({ people, mode }: { people: Participant[]; mode: Mode }) {
   );
 }
 
-function EmptyMain({ onNewProject, onNewGroup }: { onNewProject?: () => void; onNewGroup?: () => void }) {
+/**
+ * A discussion stage (Define or Design) with no discussion open: the same empty state for both, worded for the stage.
+ * Define: "no group chats yet" → New group chat. Design: "no design discussions yet" → New design discussion.
+ */
+export function EmptyMain({ stage = 'define', onNewProject, onNewGroup }: { stage?: 'define' | 'design'; onNewProject?: () => void; onNewGroup?: () => void }) {
   const project = useStore(activeProject);
-  const groups = useStore(s => (s.activeProjectId ? s.groupsByProject[s.activeProjectId] : undefined));
+  const allGroups = useStore(s => (s.activeProjectId ? s.groupsByProject[s.activeProjectId] : undefined));
+  const groups = useMemo(() => (allGroups ? groupsInStage(allGroups, stage) : undefined), [allGroups, stage]);
   const loaded = useStore(s => s.loaded);
   return (
     <main className="chat">
@@ -511,10 +517,15 @@ function EmptyMain({ onNewProject, onNewGroup }: { onNewProject?: () => void; on
               {onNewProject && <div><Button variant="primary" onClick={onNewProject}>New project</Button></div>}
             </EmptyState>
           : groups && groups.length === 0
-            ? <EmptyState icon="plus" title={`${project.name} has no group chats yet`}>
-                A group chat holds the participants you discuss this project with.
-                {onNewGroup && <div><Button variant="primary" onClick={onNewGroup}>New group chat</Button></div>}
-              </EmptyState>
+            ? stage === 'design'
+              ? <EmptyState icon="plus" title={`${project.name} has no design discussions yet`}>
+                  The UI/UX designer turns the approved spec into flows, screens and clickable mockups. You can invite the product manager and tech lead.
+                  {onNewGroup && <div><Button variant="primary" onClick={onNewGroup}>New design discussion</Button></div>}
+                </EmptyState>
+              : <EmptyState icon="plus" title={`${project.name} has no group chats yet`}>
+                  A group chat holds the participants you discuss this project with.
+                  {onNewGroup && <div><Button variant="primary" onClick={onNewGroup}>New group chat</Button></div>}
+                </EmptyState>
             : <EmptyState icon="menu" title="No group open">Pick a group chat in the sidebar.</EmptyState>}
     </main>
   );
