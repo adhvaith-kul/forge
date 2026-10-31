@@ -6,7 +6,7 @@
 //    one row per lane with pinned labels; empty slots keep the columns aligned and connectors pass straight through.
 //  - SidePane: a docked pane beside a view (close, full width), for the details of the selected box.
 //  - PhasePipeline: the steps a ticket moves through, as dots (compact) or words.
-import type { KeyboardEvent, ReactNode } from 'react';
+import type { CSSProperties, KeyboardEvent, ReactNode } from 'react';
 import { cx } from './Button.tsx';
 import { IconButton } from './Button.tsx';
 import { Icon } from './Icon.tsx';
@@ -45,7 +45,7 @@ export function ChartSlot() {
 export interface LaneGridColumn { id: string; head: ReactNode; cells: (ReactNode | null)[]; muted?: boolean }
 
 /**
- * Lanes × columns. `top` sits centred over the visible columns; column heads join it by a bus line; each lane row has a
+ * Lanes × columns. `top` sits centred over the span of the columns; column heads join it by a bus line; each lane row has a
  * pinned label. A vertical connector runs down a column from its head to its last filled cell, through empty slots.
  */
 export function LaneGrid({ top, headLabel, lanes, columns, label, onKeyDown, gridRef }: {
@@ -55,10 +55,11 @@ export function LaneGrid({ top, headLabel, lanes, columns, label, onKeyDown, gri
   const lastFilled = columns.map(c => { for (let i = c.cells.length - 1; i >= 0; i--) if (c.cells[i]) return i; return -1; });
   return (
     <div className="lane-scroll" role="tree" aria-label={label} onKeyDown={onKeyDown} ref={gridRef}>
-      <div className="lane-grid">
+      {/* ui-allow: --cols is the column count, the one dynamic value the centring of the top box needs. */}
+      <div className="lane-grid" style={{ '--cols': columns.length } as CSSProperties}>
         <div className="lane-top-row">
           <span className="lane-label lane-label-top" aria-hidden="true" />
-          <div className="lane-top">{top}</div>
+          <div className={cx('lane-top', columns.length === 0 && 'is-alone')}>{top}</div>
         </div>
         <div className={cx('lane-row lane-heads', columns.length === 1 && 'is-single')}>
           <span className="lane-label">{headLabel}</span>
