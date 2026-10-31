@@ -30,7 +30,7 @@ function newNode(spec: RootSpec, at: string): AgentNode {
     modelRequested: spec.modelRequested ?? null, modelObserved: null, effortRequested: spec.effortRequested ?? null, effortObserved: null,
     taskLabel: spec.taskLabel, modelSummary: null, lastToolName: null, state: 'starting', waitingFor: null, startedAt: at, endedAt: null,
     durationMs: null, tokens: zeroTokens(), toolUses: 0, ticketId: spec.ticketId ?? null, ticketAttempt: spec.ticketAttempt ?? null,
-    ticketOutput: spec.ticketOutput ?? null, blocked: null, dismissedAt: null, worktreePath: spec.worktreePath ?? null,
+    ticketOutput: spec.ticketOutput ?? null, blocked: null, dismissedAt: null, stoppedBy: null, worktreePath: spec.worktreePath ?? null,
     branch: spec.branch ?? null, cwd: spec.cwd, error: null, cliVersion: null, stateEventSeq: null, meta: {}, createdAt: at, updatedAt: at,
   };
 }
@@ -66,7 +66,10 @@ export function apply(st: ReducerState, ev: StoredEvent): string[] {
       return [...changed];
     }
     if (!root) return [];
-    if (ev.subtype === 'stop_requested') { root.meta = { ...root.meta, stopRequested: true }; touch(root); }
+    if (ev.subtype === 'stop_requested') {
+      const by = p.by === 'owner' || p.by === 'cto' || p.by === 'app' ? p.by : 'app';
+      root.meta = { ...root.meta, stopRequested: true }; root.stoppedBy = by; touch(root);
+    }
     else if (ev.subtype === 'dismissed') { root.dismissedAt = at; touch(root); }
     else if (ev.subtype === 'sandbox' && p.ok === false) { root.blocked = { reason: 'sandbox_unavailable', detail: String(p.reason ?? 'The OS sandbox is not running.') }; touch(root); }
     else if (ev.subtype === 'failed') { root.error = String(p.error ?? 'failed'); setState(root, 'failed'); }

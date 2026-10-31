@@ -182,8 +182,8 @@ table classifies every event kind (`server/orchestrator/cto/wake.ts`, `WAKE_POLI
 | Rule | Event kinds | What happens |
 |---|---|---|
 | **immediate** | `owner_message`, `discussion_mention` | The owner is waiting: a turn starts now and takes everything queued with it. |
-| **batched** | `question_answered`, `schedule`, `worker_failed`, `worker_waiting`, `attempt_failed`, `ticket_escalated`, `ticket_paused`, `review_verdict`, `review_failed`, `merged`, `merge_refused`, `merge_rejected`, `merge_reverted`, `merge_readiness` when `eligible: true` (the CTO may merge) | A turn starts after a fixed **10-second** window (`WAKE_BATCH_MS`); everything that arrives meanwhile goes into the same turn. |
-| **queued** | `worker_finished`, `ci_completed`, `merge_readiness` when not eligible (it waits for the owner) | Never starts a turn: the app's procedure acts on these itself (commit, checks, reviews). They are delivered, in order, with the next wake. |
+| **batched** | `question_answered`, `schedule`, `worker_failed`, `worker_waiting`, `attempt_failed`, `ticket_escalated`, `ticket_paused`, `review_verdict`, `review_failed`, `merged`, `merge_refused`, `merge_rejected`, `merge_reverted`, `merge_readiness` when `eligible: true` (the CTO may merge), `qa_ready`, `qa_failed` (S4) | A turn starts after a fixed **10-second** window (`WAKE_BATCH_MS`); everything that arrives meanwhile goes into the same turn. |
+| **queued** | `worker_finished`, `ci_completed`, `merge_readiness` when not eligible (it waits for the owner), `qa_tests_protected` and `writer_done` (S4) | Never starts a turn: the app's procedure acts on these itself (commit, checks, reviews). They are delivered, in order, with the next wake. |
 
 - **Exactly once:** a turn claims every pending event (all three rules) in one transaction; events arriving mid-turn wait and go out together when the turn ends.
 - **No polling loops.** Nothing "checks in" in the background, which matters for usage limits.
@@ -219,7 +219,8 @@ explicit condition on the ticket holds; nothing is inferred (`server/orchestrato
 
 | Rule | Condition (one recorded field) | Reviewer | Contract |
 |---|---|---|---|
-| `designer-ui` | the ticket's roadmap item has `hasUi === true` | the UI/UX designer: Claude Code, the project's designer model/effort (Build settings › Reviews and merging; Settings › Defaults › Work), read-only like every reviewer | `review_submit` with the same verdict shape, and every finding names a design `area` (flow, layout, states, interaction, accessibility, responsive, copy, visual) |
+| `designer-ui` | the ticket's roadmap item has `hasUi === true` (never on docs tickets) | the UI/UX designer: Claude Code, the project's designer model/effort (Build settings › Reviews and merging; Settings › Defaults › Work), read-only like every reviewer | `review_submit` with the same verdict shape, and every finding names a design `area` (flow, layout, states, interaction, accessibility, responsive, copy, visual) |
+| `security-paths` (S4) | the security reviewer is on, and the output changes a path matching `specialists.security.securityGlobs`, or the CTO set `security_requested` on the ticket (`security_review_request`) | the security reviewer: the owner's choice, else the selected GPT reviewer's model, else Claude (the designer's model); read-only, with the checklist `skills/security-review/SKILL.md` and the matched paths | `review_submit` where every finding has a `category` (secrets, injection, auth, validation, dependency, network, data_exposure, config, other) and a security `severity` (low, medium, high, critical); any high/critical finding sets `flag_for_owner` (explicit rule), so the change never becomes eligible for a CTO merge |
 
 - A rule reviewer runs in every review round of the ticket, next to the owner's reviewers, and must approve like them.
   Its review row records `role = 'designer'` (`ticket_reviews.role`, migration 15); merge readiness counts it under that
@@ -228,7 +229,37 @@ explicit condition on the ticket holds; nothing is inferred (`server/orchestrato
   (recorded on the link, else the approved one; the linked section when given) and the mockup versions bound to that
   approval, rendered as untrusted data in its prompt (`renderDesignContext`). An item without a design link says so, and
   the designer is asked to flag it for the owner.
-- S4 adds further roles (e.g. a security reviewer on explicit path rules) through the same mechanism.
+- S4 adds the security reviewer through the same mechanism (`ticket_reviews.role = 'security'`, labelled "Security").
+  Rule conditions read the item, the ticket's explicit flags and the output's changed paths (`git diff --name-only`
+  between the attempt's base and the output commit).
+
+### 3.7b Specialists (S4, 2026-10-31)
+The owner asked for specialists only if they are "actually specialised to the specified tasks and aren't just different
+titles for the same model". Each is therefore defined by what the app **enforces**, not by its prompt
+(`server/orchestrator/specialists/`, settings `specialists` in the project's orchestrator settings; defaults: QA on,
+security on, writer off).
+
+| Role | Trigger (explicit) | Scope (enforced) | Input | Output contract |
+|---|---|---|---|---|
+| QA / test engineer | a new step ticket (`Tickets.createListeners`), or the CTO's `qa_request`; before any worker | Edit/Write permission rules only for `testGlobs`; the app rejects the run if anything outside them changed; may run exactly the check commands (OS sandbox) | the step's numbered acceptance criteria, its linked approved spec section(s), the approved design if `hasUi` | `qa_report` {tests[{file,name,criterion}], criteriaCovered, notCovered[{index,reason}], alreadySatisfied[{index,reason}]}: every criterion covered or explained; reported files must exist. **Red check**: the check commands must pass on the base alone, and fail on base + QA tests, unless every covered criterion is reported already satisfied (`satisfied`) |
+| Security reviewer | the `security-paths` review rule (§3.7a) | read-only reviewer | diff, matched security paths, the checklist skill | typed security findings; high/critical → owner |
+| Technical writer | merges of step tickets (`merged` ticket event), batched over `WRITER_BATCH_MS` (10 s) into one run; docs merges never retrigger it | Edit/Write only for `docsGlobs`; no commands; the app fails the attempt if anything outside the docs paths changed | each merge's diff, ticket title, acceptance criteria, spec section | `docs_report` {files[{path,summary}], citesCommits}: must cite at least one of the merges given; an output without a valid report is sent back (at most 3 times) |
+
+- **QA flow:** the run's own worktree `al/<ticket>-qa-<n>` from the base tip; the app commits the tests and runs the red
+  check; on `red`/`satisfied` the CTO is woken (`qa_ready`, batched) and `worker_spawn` starts the worker **from the QA
+  commit**. While QA runs, `worker_spawn` refuses `qa_pending`; after `qa_failed` it refuses `qa_failed` unless the CTO
+  passes `without_qa_reason` (recorded as a `skipped` run). With QA off, workers start as before.
+- **Protected tests:** before an output is committed, the app compares the QA test files in the worker's worktree with
+  the QA commit (`git diff --name-only <qa> -- <files>`); changed files are restored, the worker is told, and the turn is
+  not an output (`qa_tests_protected`, queued for the CTO). After 3 such turns the attempt fails. The CTO can allow
+  specific files with `qa_test_change_approve` (audited in `qa_test_changes` with its reason).
+- **Docs tickets** (`tickets.kind = 'docs'`, `docs_sources` = the merges) run the normal procedure (checks, the owner's
+  reviewers, merge policy) but never move roadmap items; the CTO restarting one (`worker_spawn` after a failed attempt)
+  restarts the writer with its own scope.
+- **Limits (honest):** the red check proves the suite fails with the QA tests and passes without them; it cannot tell
+  *why* a test fails without reading test output, which the app does not interpret (reviewers see the tests). The
+  security reviewer is a model applying a checklist: its value depends on the model and the checklist, and it is only as
+  thorough as one careful review; it complements, not replaces, dependency scanners.
 
 ## 4. Org chart
 
@@ -251,11 +282,28 @@ explicit condition on the ticket holds; nothing is inferred (`server/orchestrato
 | Transcript | The app's own copy of the event stream (`agent_events`). Claude's `.jsonl` files are only a fallback. |
 
 ### 4.3 UI
-- **Layout:** a tree, plus a "Needs you" strip at the top for agents waiting on input, ready for review, or failed.
-- **Each node shows:** state icon, name, model and effort, the task in a few words, a live age, tokens, a local/cloud icon, and a PR or CI badge.
-- **Peek:** the latest output or pending question, with an inline reply.
-- **Click:** opens the full transcript, with a reply box that writes to that agent.
-- **Notifications:** for "needs you", failure, and ready-for-review.
+Build › Team has two views of the same explicit fields, toggled **Table | Chart** (remembered per project); the rules
+live in `web/src/teamModel.ts` (pure, tested).
+- **Table:** one line per agent on fixed columns (Agent 22 · Task · Model 18 · Effort 7 · State 15 · Time 8 · Out 6 ·
+  Cached 7 ch; Effort then Model move into the row tooltip below ~124/110 ch), grouped:
+  - **Waiting for you** — the ticket's latest merge is `awaiting_owner`, it is `escalated`, it is paused
+    `waiting_for_owner`, or one of its agents is `waiting_input`;
+  - **In progress** — every other open phase; **Done** — `merged`, `cancelled`; **Other agents** — no ticket.
+  Ticket rows span the columns (title · attempt/output · checks and each reviewer's verdict · phase · action). Workers
+  come first, then reviewers newest output first; sub-agents nest under their parent; earlier attempts fold into one row.
+  Default folding: Done tickets, earlier attempts, and a finished agent's sub-agents; anything live or waiting for the
+  owner never folds; manual folds are remembered.
+- **Chart:** a top-down org chart — the CTO centred on top, one box per ticket on the layer below (waiting for you
+  first), each ticket's agents stacked under it; earlier attempts as one box; Done tickets folded into a "Done (n)" box.
+  Keys: ↑ parent/previous, ↓ next, ←/→ the neighbouring column.
+- **Done vs Stopped:** "Done" when the agent completed, or the app stopped its idle process after a successful turn
+  (`stoppedBy: 'app'` and the last result a success); "Stopped by you/CTO" only when the owner or the CTO stopped it.
+- **Facts added to nodes and tickets** (`server/orchestrator/nodeView.ts`, from the procedure's own records): reviewer
+  nodes carry `review {verdict, findings, flaggedForOwner, output, role}`; workers carry their current `ticketOutput`;
+  nodes carry `stoppedBy`; the ticket list carries `latest {checks, reviews[], mergeStatus}` for the current output.
+- **Click:** opens the transcript beside the view (the table turns compact: Agent · State · Time; ↑/↓ then switch the
+  open transcript). Nothing is shown on the right until something is selected. The CTO's earlier processes are a
+  picker in its transcript. The legend is on demand ("How to read this").
 
 ## 5. Harnesses and terms
 

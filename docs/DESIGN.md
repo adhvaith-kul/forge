@@ -127,6 +127,8 @@ series swatch. If a new screen needs something not listed here, add it to `web/s
 | An action | `Button` (primary / secondary / danger / more), `IconButton` |
 | Navigation to another place | `LinkButton` (`inline` underlined, `title` strong, `block` for a quote/callout/chip; `wrap` when it must wrap with a sentence) |
 | A row in a list or tree | `RowButton` (`selected`, `current`, `expanded`; layout from the caller's class) |
+| A table whose rows nest | `TreeTable` (columns in ch with `compact` / `hideBelow`, sections via SectionHeader, group rows with spans, a peek line, keyboard from the shortcut registry) |
+| An agent's or ticket's state | `StateGlyph` (`st-<state>`: running, waiting_input, idle, done, failed, stopped, interrupted, attention, cto-*; `claude` for Claude's star) |
 | A compact header/toolbar trigger | `Chip` (`inverse` for the "new messages" pill) |
 | One choice among cards or compact rows | `OptionCard` (role=radio; `compact`) |
 | A framed block | `Card` (title → SectionHeader, or a custom `header`; `sub` second line; `footer`) in a `CardRow` (`cols`) |

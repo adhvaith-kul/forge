@@ -17,10 +17,10 @@ const mapNode = (r: Row): AgentNode => ({
   cliVersion: r.cli_version, stateEventSeq: r.state_event_seq, meta: stripExtras(json(r.meta, {})), createdAt: r.created_at, updatedAt: r.updated_at,
 });
 // Node fields without their own column travel in `meta` (no migration): attempt/output numbers, blocked, dismissedAt.
-const EXTRAS = ['ticketAttempt', 'ticketOutput', 'blocked', 'dismissedAt'] as const;
-const nodeExtras = (m: Record<string, any>) => ({ ticketAttempt: m.ticketAttempt ?? null, ticketOutput: m.ticketOutput ?? null, blocked: m.blocked ?? null, dismissedAt: m.dismissedAt ?? null });
+const EXTRAS = ['ticketAttempt', 'ticketOutput', 'blocked', 'dismissedAt', 'stoppedBy'] as const;
+const nodeExtras = (m: Record<string, any>) => ({ ticketAttempt: m.ticketAttempt ?? null, ticketOutput: m.ticketOutput ?? null, blocked: m.blocked ?? null, dismissedAt: m.dismissedAt ?? null, stoppedBy: m.stoppedBy ?? null });
 const stripExtras = (m: Record<string, any>) => { const o = { ...m }; for (const k of EXTRAS) delete o[k]; return o; };
-const metaWithExtras = (n: AgentNode) => JSON.stringify({ ...n.meta, ticketAttempt: n.ticketAttempt, ticketOutput: n.ticketOutput, blocked: n.blocked, dismissedAt: n.dismissedAt });
+const metaWithExtras = (n: AgentNode) => JSON.stringify({ ...n.meta, ticketAttempt: n.ticketAttempt, ticketOutput: n.ticketOutput, blocked: n.blocked, dismissedAt: n.dismissedAt, stoppedBy: n.stoppedBy });
 
 const mapEvent = (r: Row): StoredEvent => ({
   seq: r.seq, rootId: r.root_id, projectId: r.project_id, type: r.type, subtype: r.subtype, payload: json(r.payload, {}), receivedAt: r.received_at,
@@ -57,6 +57,13 @@ export class AgentStore {
   }
   roots(projectId: string): AgentNode[] {
     return this.db.prepare("SELECT * FROM agent_nodes WHERE project_id=? AND external_key='root' ORDER BY created_at").all(projectId).map(mapNode);
+  }
+  /** Who asked a root's process to stop: its latest `stop_requested` event (for nodes recorded before `stoppedBy`). */
+  stopRequestedBy(rootId: string): 'owner' | 'cto' | 'app' | null {
+    const r = this.db.prepare(`SELECT payload FROM agent_events WHERE root_id=? AND type='al' AND subtype='stop_requested' ORDER BY seq DESC LIMIT 1`).get(rootId) as Row | undefined;
+    if (!r) return null;
+    const by = json<Record<string, unknown>>(r.payload, {}).by;
+    return by === 'owner' || by === 'cto' || by === 'app' ? by : 'app';
   }
   events(rootId: string, afterSeq = 0, limit = 500): StoredEvent[] {
     return this.db.prepare('SELECT * FROM agent_events WHERE root_id=? AND seq>? ORDER BY seq LIMIT ?').all(rootId, afterSeq, Math.min(limit, 2000)).map(mapEvent);

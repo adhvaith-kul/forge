@@ -45,6 +45,10 @@ export interface AgentNode {
   blocked: { reason: string; detail: string } | null;
   /** When the owner dismissed this (failed) agent from Needs you. */
   dismissedAt: string | null;
+  /** Who asked for this process to stop (the app's own `stop_requested` event), or null if nobody did. */
+  stoppedBy: 'owner' | 'cto' | 'app' | null;
+  /** Reviewer nodes: the recorded review this process produced (ticket procedure records; set by the API view). */
+  review?: NodeReview | null;
   worktreePath: string | null;
   branch: string | null;
   cwd: string | null;
@@ -88,3 +92,11 @@ export interface StoredEvent {
 }
 
 export const zeroTokens = (): Tokens => ({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 });
+
+/** A reviewer node's finished review, from the ticket procedure's record (never from the model's text). */
+export interface NodeReview {
+  id: string; reviewer: string; output: number;
+  /** null = a reviewer the owner selected; otherwise the explicit review rule's role (e.g. 'designer'). */
+  role: string | null;
+  verdict: 'approve' | 'request_changes' | 'failed'; findings: number; flaggedForOwner: boolean;
+}
