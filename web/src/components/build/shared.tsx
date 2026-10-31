@@ -2,7 +2,7 @@
 // time formats, the ticket progress line, the CTO's state in words, Work mode and the merge dialog. Explicit fields only.
 import { useEffect, useState } from 'react';
 import { attempt, setWorkMode, toast, useStore } from '../../store.ts';
-import { REVIEW_ROLE_LABEL, TERMINAL_STATES, type AgentBlocked, type AgentNode, type CtoView, type MergeCard, type NodeState, type ReviewRole, type Ticket, type TicketPhase } from '../../types.ts';
+import { REVIEW_ROLE_LABEL, TERMINAL_STATES, WORKER_ROLE_LABEL, type AgentBlocked, type AgentNode, type CtoView, type MergeCard, type NodeState, type ReviewRole, type Ticket, type TicketPhase, type WorkerRole } from '../../types.ts';
 import { MergeCardView } from '../Merge.tsx';
 import { Dialog, Switch, confirmAction } from '../../ui/index.ts';
 
@@ -33,7 +33,8 @@ export const isTerminal = (s: NodeState) => TERMINAL_STATES.includes(s);
 export const NO_MERGES: MergeCard[] = [];
 /** A reviewer added by an explicit review rule carries its role (e.g. 'designer'); it is labelled by that role. */
 export const nodeLabel = (n: AgentNode) => (n.kind === 'subagent' ? n.name
-  : n.kind === 'reviewer' && n.role && n.role in REVIEW_ROLE_LABEL ? REVIEW_ROLE_LABEL[n.role as ReviewRole] : KIND_LABEL[n.kind]);
+  : n.kind === 'reviewer' && n.role && n.role in REVIEW_ROLE_LABEL ? REVIEW_ROLE_LABEL[n.role as ReviewRole]
+    : n.kind === 'worker' && n.role && n.role in WORKER_ROLE_LABEL ? WORKER_ROLE_LABEL[n.role as WorkerRole] : KIND_LABEL[n.kind]);
 export const modelOf = (n: AgentNode) => n.modelObserved ?? n.modelRequested;
 export const effortOf = (n: AgentNode) => n.effortObserved ?? n.effortRequested;
 

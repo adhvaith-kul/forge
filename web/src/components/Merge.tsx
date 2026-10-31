@@ -216,19 +216,43 @@ export interface OrchForm {
   on: Record<ReviewerKind, boolean>; model: Record<ReviewerKind, string>; effort: Record<ReviewerKind, string>;
   policy: OrchSettings['mergePolicy']; globs: string; checks: string; domains: string; readable: string; turnsOn: boolean; turns: number;
   designerModel: string; designerEffort: string;
+  qaOn: boolean; qaModel: string; qaEffort: string; testGlobs: string;
+  secOn: boolean; secKind: '' | 'gpt' | 'claude'; secModel: string; securityGlobs: string;
+  writerOn: boolean; writerModel: string; writerEffort: string; docsGlobs: string;
 }
 export function toOrchForm(x: Omit<OrchSettings, 'notes'>): OrchForm {
   const on = { gpt: false, claude: false, openrouter: false }, model = { gpt: '', claude: '', openrouter: '' }, effort = { gpt: '', claude: '', openrouter: '' };
   for (const r of x.reviewers) { on[r.kind] = true; model[r.kind] = r.model; effort[r.kind] = r.effort ?? ''; }
   return { on, model, effort, policy: x.mergePolicy, globs: x.protectedGlobs.join('\n'), checks: x.checkCommands.join('\n'),
     domains: x.allowedDomains.join('\n'), readable: (x.readablePaths ?? []).join('\n'), turnsOn: x.workerMaxTurns !== null, turns: x.workerMaxTurns ?? 40,
-    designerModel: x.designer?.model ?? 'claude-opus-5-5', designerEffort: x.designer?.effort ?? '' };
+    designerModel: x.designer?.model ?? 'claude-opus-5-5', designerEffort: x.designer?.effort ?? '',
+    ...specialistsForm(x.specialists) };
+}
+const SPECIALIST_DEFAULTS: OrchSettings['specialists'] = {
+  qa: { enabled: true, model: 'claude-sonnet-5-5', effort: 'medium', testGlobs: ['test/**', 'tests/**', '**/*.test.*', '**/*.spec.*'] },
+  security: { enabled: true, reviewer: null, securityGlobs: [] },
+  writer: { enabled: false, model: 'claude-sonnet-5-5', effort: 'low', docsGlobs: ['README.md', 'docs/**', 'CHANGELOG.md'] },
+};
+function specialistsForm(sp: OrchSettings['specialists'] | undefined) {
+  const s = sp ?? SPECIALIST_DEFAULTS;
+  const rk = s.security.reviewer?.kind;
+  return {
+    qaOn: s.qa.enabled, qaModel: s.qa.model, qaEffort: s.qa.effort ?? '', testGlobs: s.qa.testGlobs.join('\n'),
+    secOn: s.security.enabled, secKind: (rk === 'gpt' || rk === 'claude' ? rk : '') as OrchForm['secKind'], secModel: s.security.reviewer?.model ?? '',
+    securityGlobs: s.security.securityGlobs.join('\n'),
+    writerOn: s.writer.enabled, writerModel: s.writer.model, writerEffort: s.writer.effort ?? '', docsGlobs: s.writer.docsGlobs.join('\n'),
+  };
 }
 export function fromOrchForm(f: OrchForm): Omit<OrchSettings, 'notes'> {
   const reviewers = KINDS.filter(k => f.on[k]).map(k => ({ kind: k, model: f.model[k].trim(), ...(k !== 'openrouter' && f.effort[k] ? { effort: f.effort[k] } : {}) }));
   return { reviewers, mergePolicy: f.policy, protectedGlobs: lines(f.globs), checkCommands: lines(f.checks), allowedDomains: lines(f.domains),
     readablePaths: lines(f.readable), workerMaxTurns: f.turnsOn ? f.turns : null,
-    designer: { model: f.designerModel.trim(), effort: f.designerEffort || null } };
+    designer: { model: f.designerModel.trim(), effort: f.designerEffort || null },
+    specialists: {
+      qa: { enabled: f.qaOn, model: f.qaModel.trim(), effort: f.qaEffort || null, testGlobs: lines(f.testGlobs) },
+      security: { enabled: f.secOn, reviewer: f.secKind && f.secModel.trim() ? { kind: f.secKind, model: f.secModel.trim() } : null, securityGlobs: lines(f.securityGlobs) },
+      writer: { enabled: f.writerOn, model: f.writerModel.trim(), effort: f.writerEffort || null, docsGlobs: lines(f.docsGlobs) },
+    } };
 }
 
 /** Model lists for the reviewer pickers (the providers' own catalogs). */
@@ -281,6 +305,60 @@ export function OrchSettingsFields({ form, onChange }: { form: OrchForm; onChang
           <Select label="Designer model" value={form.designerModel} onChange={v => set({ designerModel: v })} options={modelOptions('claude', form.designerModel)} showSecondary mono />
           <Select label="Designer effort" value={form.designerEffort} onChange={v => set({ designerEffort: v })}
             options={[{ value: '', label: 'Default effort' }, ...REVIEW_EFFORTS.map(x => ({ value: x, label: EFFORT_LABEL[x] ?? x }))]} />
+        </div>
+      </fieldset>
+      <fieldset className="orch-group">
+        <legend className="field-label">Specialists · each is held to its job by the app, not just its instructions</legend>
+        <div className="orch-reviewer">
+          <Checkbox label="QA / test engineer" checked={form.qaOn} onChange={e => set({ qaOn: e.target.checked })}
+            description="Before a ticket's worker starts, writes its acceptance tests. It can change only test files, and its tests must fail on the current code. Workers may not change them without the CTO's recorded approval." />
+          {form.qaOn && (
+            <>
+              <div className="row orch-reviewer-model">
+                <Select label="QA model" value={form.qaModel} onChange={v => set({ qaModel: v })} options={modelOptions('claude', form.qaModel)} showSecondary mono />
+                <Select label="QA effort" value={form.qaEffort} onChange={v => set({ qaEffort: v })}
+                  options={[{ value: '', label: 'Default effort' }, ...REVIEW_EFFORTS.map(x => ({ value: x, label: EFFORT_LABEL[x] ?? x }))]} />
+              </div>
+              <label className="field">
+                <span className="field-label">Test paths · one per line; the only files QA may write</span>
+                <textarea className="control mono" rows={3} value={form.testGlobs} onChange={e => set({ testGlobs: e.target.value })} />
+              </label>
+            </>
+          )}
+        </div>
+        <div className="orch-reviewer">
+          <Checkbox label="Security reviewer" checked={form.secOn} onChange={e => set({ secOn: e.target.checked })}
+            description="Read-only. Required on any output that changes a security path below (or when the CTO asks). Every finding names its category and severity; high or critical always comes to you." />
+          {form.secOn && (
+            <>
+              <div className="row orch-reviewer-model">
+                <Select label="Security reviewer" value={form.secKind} onChange={v => set({ secKind: v as OrchForm['secKind'], secModel: '' })}
+                  options={[{ value: '', label: 'Default: the GPT reviewer, else Claude' }, { value: 'gpt', label: 'GPT' }, { value: 'claude', label: 'Claude' }]} />
+                {form.secKind && <Select label="Security reviewer model" value={form.secModel} onChange={v => set({ secModel: v })} options={modelOptions(form.secKind, form.secModel)} showSecondary mono />}
+              </div>
+              <label className="field">
+                <span className="field-label">Security paths · one per line; a change touching one gets the security reviewer</span>
+                <textarea className="control mono" rows={4} value={form.securityGlobs} onChange={e => set({ securityGlobs: e.target.value })} />
+              </label>
+            </>
+          )}
+        </div>
+        <div className="orch-reviewer">
+          <Checkbox label="Technical writer" checked={form.writerOn} onChange={e => set({ writerOn: e.target.checked })}
+            description="After merges, updates the documentation. It can change only the docs paths below and run no commands; its report must cite the merges, and its change is checked, reviewed and merged like any other." />
+          {form.writerOn && (
+            <>
+              <div className="row orch-reviewer-model">
+                <Select label="Writer model" value={form.writerModel} onChange={v => set({ writerModel: v })} options={modelOptions('claude', form.writerModel)} showSecondary mono />
+                <Select label="Writer effort" value={form.writerEffort} onChange={v => set({ writerEffort: v })}
+                  options={[{ value: '', label: 'Default effort' }, ...REVIEW_EFFORTS.map(x => ({ value: x, label: EFFORT_LABEL[x] ?? x }))]} />
+              </div>
+              <label className="field">
+                <span className="field-label">Documentation paths · one per line; the only files the writer may change</span>
+                <textarea className="control mono" rows={3} value={form.docsGlobs} onChange={e => set({ docsGlobs: e.target.value })} />
+              </label>
+            </>
+          )}
         </div>
       </fieldset>
       <RadioGroup label="Merging" value={form.policy} onChange={policy => set({ policy })} options={[

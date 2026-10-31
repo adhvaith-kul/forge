@@ -6,17 +6,9 @@ import { useSyncExternalStore } from 'react';
 import { DEFAULT_DOC_FONT, DEFAULT_UI_FONT, canvasMeasure, fontStack, isFontInstalled, type DocFontId, type FontChoice, type UiFontId } from './fonts.ts';
 import { loadBundled } from './fontLoaders.ts';
 
-export type Palette = 'tokyonight' | 'kanagawa' | 'catppuccin';
-export type ModePref = 'system' | 'light' | 'dark';
-export type TextSize = 90 | 100 | 110 | 120;
-export type LineSpacing = 'tight' | 'normal' | 'relaxed';
-export type Density = 'grid' | 'compact' | 'comfortable';
-export type MotionPref = 'system' | 'reduce' | 'full';
-export interface Appearance {
-  palette: Palette; mode: ModePref;
-  uiFont: FontChoice<UiFontId>; docFont: FontChoice<DocFontId>;
-  textSize: TextSize; lineSpacing: LineSpacing; density: Density; motion: MotionPref;
-}
+// The appearance types live in appearance.ts (pure), so the shared web types can name them without loading fonts.
+import type { Appearance, Density, LineSpacing, ModePref, MotionPref, Palette, TextSize } from './appearance.ts';
+export type { Appearance, Density, LineSpacing, ModePref, MotionPref, Palette, TextSize } from './appearance.ts';
 
 export const PALETTES: { id: Palette; label: string; dark: string; light: string }[] = [
   { id: 'tokyonight', label: 'Tokyo Night', dark: 'Night', light: 'Day' },
