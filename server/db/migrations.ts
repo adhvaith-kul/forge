@@ -696,4 +696,10 @@ CREATE TABLE run_activity (
   PRIMARY KEY (run_id, seq)
 );
 `,
+  /* 14 — Per-feature stages (docs/ORCHESTRATOR.md §2.6): an explicit "has a UI" flag on roadmap items (UI items pass through
+     Design, status \`designed\`, before Ready), and document kinds limited to spec | design | other so approval gates can
+     check them. Discussion documents created so far are specs; any other stored kind becomes other. */ `
+ALTER TABLE roadmap_items ADD COLUMN has_ui INTEGER NOT NULL DEFAULT 0;
+UPDATE artifacts SET kind = 'other' WHERE kind NOT IN ('spec', 'design', 'other');
+`,
 ];

@@ -263,7 +263,7 @@ test('worker_spawn: a worktree and worker per attempt, typed refusals, and the w
   const rm = app.roadmap;
   const phase = rm.add(t.project.id, { kind: 'owner' }, { level: 'phase', title: 'Importer' });
   const feat = rm.add(t.project.id, { kind: 'owner' }, { parentId: phase.id, level: 'feature', title: 'CSV import', acceptance: ['Imports a CSV'] });
-  rm.setStatus(feat.id, { kind: 'owner' }, 'ready');
+  rm.markReadyWithoutApproval(feat.id, 'test setup: no spec document');
   await t.say(`CALL ticket_create {"item_id":"${feat.id}","instructions":"Keep it small."}`);
   await until(() => t.tools().length === 1, 'ticket'); await t.idle();
   const ticket = app.tickets.list(t.project.id)[0];

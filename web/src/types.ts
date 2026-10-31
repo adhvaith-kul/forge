@@ -218,21 +218,25 @@ export interface ReviewData {
 // ---------- roadmap (server/core/roadmap.ts) ----------
 export const ROADMAP_LEVELS = ['phase', 'feature', 'subfeature', 'step'] as const;
 export type RoadmapLevel = typeof ROADMAP_LEVELS[number];
-export const ROADMAP_STATUSES = ['planned', 'specified', 'ready', 'in_progress', 'in_review', 'done', 'dropped'] as const;
+export const ROADMAP_STATUSES = ['planned', 'specified', 'designed', 'ready', 'in_progress', 'in_review', 'done', 'dropped'] as const;
 export type RoadmapStatus = typeof ROADMAP_STATUSES[number];
-export type RoadmapLinkType = 'spec' | 'knowledge' | 'message' | 'ticket' | 'pr' | 'commit';
+export type RoadmapLinkType = 'spec' | 'design' | 'knowledge' | 'message' | 'ticket' | 'pr' | 'commit';
+/** server/core/roadmap.ts stageOf: the product stage of an item, from its status and hasUi (fixed table). */
+export type RoadmapStage = 'define' | 'design' | 'plan' | 'build' | 'done' | 'dropped';
 export interface RoadmapLink { type: RoadmapLinkType; ref: string; section?: string; version?: number; note?: string }
 export interface RoadmapItem {
   id: string; projectId: string; parentId: string | null; level: RoadmapLevel; title: string; summary: string; position: number;
   status: RoadmapStatus; acceptance: string[]; dependsOn: string[]; links: RoadmapLink[];
   /** 'owner', a participant id, or 'orchestrator:<run>'. */
   createdBy: string; createdInDiscussion: string | null; createdAt: string; updatedAt: string; deletedAt: string | null;
+  /** Explicit: the item has a user interface, so it is designed before Ready. */
+  hasUi: boolean;
 }
 export interface RoadmapNode extends RoadmapItem {
   /** Own status for leaves; derived from sub-items for parents (server rule). */
-  effectiveStatus: RoadmapStatus; derived: boolean; progress: { done: number; total: number }; children: RoadmapNode[];
+  effectiveStatus: RoadmapStatus; stage: RoadmapStage; derived: boolean; progress: { done: number; total: number }; children: RoadmapNode[];
 }
-export type RoadmapAction = 'create' | 'update' | 'move' | 'status' | 'link' | 'delete' | 'restore' | 'undo';
+export type RoadmapAction = 'create' | 'update' | 'move' | 'status' | 'link' | 'delete' | 'restore' | 'undo' | 'ready_override';
 export interface RoadmapEvent {
   seq: number; id: string; projectId: string; itemId: string;
   /** 'owner', a participant id, or 'orchestrator:<run>'. */

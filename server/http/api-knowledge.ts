@@ -41,8 +41,9 @@ export function registerKnowledgeRoutes(r: Router, deps: KnowledgeDeps) {
   });
   r.post('/projects/:id/documents', ({ params, body }) => {
     must(store.project(params.id), 'project');
-    const res = artifacts.create({ projectId: params.id, groupId: body.groupId ?? null, discussionId: body.discussionId ?? null,
-      title: text(body.title ?? 'Untitled', 'title', 200), content: text(body.content ?? '', 'content'), authorKind: 'owner' });
+    const res = wrap(() => artifacts.create({ projectId: params.id, groupId: body.groupId ?? null, discussionId: body.discussionId ?? null,
+      title: text(body.title ?? 'Untitled', 'title', 200), content: text(body.content ?? '', 'content'), authorKind: 'owner',
+      kind: body.kind === undefined ? undefined : String(body.kind) }));
     changed(res.artifact.id);
     return res;
   });
@@ -51,12 +52,14 @@ export function registerKnowledgeRoutes(r: Router, deps: KnowledgeDeps) {
     return { document: a, head: artifacts.head(a.id), approved: artifacts.approved(a.id) ?? null,
       versions: artifacts.versions(a.id).map(v => ({ ...v, content: undefined })), proposals: artifacts.proposals(a.id) };
   });
-  r.patch('/documents/:id', ({ params, body }) => {
+  r.patch('/documents/:id', ({ params, body }) => wrap(() => {
     must(artifacts.get(params.id), 'document');
-    const a = artifacts.rename(params.id, text(body.title, 'title', 200));
+    if (body.title !== undefined) artifacts.rename(params.id, text(body.title, 'title', 200));
+    if (body.kind !== undefined) artifacts.setKind(params.id, String(body.kind));
+    const a = artifacts.get(params.id)!;
     changed(a.id);
     return a;
-  });
+  }));
   r.get('/documents/:id/versions/:vid', ({ params }) => must(artifacts.version(params.vid), 'version'));
   r.post('/documents/:id/edit', ({ params, body }) => wrap(() => {
     const v = artifacts.ownerEdit(params.id, text(body.content, 'content'), { baseVersionId: body.baseVersionId, note: body.note });

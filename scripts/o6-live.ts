@@ -92,7 +92,8 @@ async function setup() {
   const item = await add({ level: 'step', parentId: sub.id, title: 'Add greetFormally(name) returning "Good day, <name>."',
     summary: 'A tiny change for the live check: one function in src/greet.ts and its test.',
     acceptance: ['greetFormally("Ada") returns "Good day, Ada."', 'A test in test/greet.test.ts covers it', '`node --test` passes'] });
-  await api(`/roadmap/items/${item.id}/status`, { method: 'POST', body: { status: 'ready', reason: 'O6 live check' } });
+  // A throwaway project has no spec document to approve, so Ready goes through the owner's explicit, audited override.
+  await api(`/roadmap/items/${item.id}/ready-override`, { method: 'POST', body: { reason: 'O6 live check: throwaway project without a spec' } });
   const state: State = { projectId: project.id, repoPath, repoId, itemId: item.id, createdAt: new Date().toISOString() };
   fs.writeFileSync(stateFile, JSON.stringify(state, null, 2));
   console.log(`Project: ${project.id} ("O6 live check"), reviewer gpt ${reviewerModel}, check \`node --test\`, Ready step ${item.id}.`);

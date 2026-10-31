@@ -18,6 +18,10 @@ export interface Proposal {
 }
 export interface Section { path: string; level: number; title: string; start: number; end: number; text: string; hash: string }
 
+/** Document kinds (explicit; approval gates check them): a product spec, a UI/UX design, or anything else. */
+export const DOC_KINDS = ['spec', 'design', 'other'] as const;
+export type DocKind = typeof DOC_KINDS[number];
+
 export class ArtifactError extends Error {
   readonly status: number;
   constructor(message: string, status = 400) { super(message); this.status = status; }
@@ -88,6 +92,7 @@ export class Artifacts {
 
   create(a: { projectId: string; groupId?: string | null; discussionId?: string | null; title: string; content: string; kind?: string;
     authorKind: 'owner' | 'agent'; participantId?: string | null; messageId?: string | null; runId?: string | null; note?: string }): { artifact: Artifact; version: ArtifactVersion } {
+    if (a.kind !== undefined && !(DOC_KINDS as readonly string[]).includes(a.kind)) throw new ArtifactError(`kind must be one of ${DOC_KINDS.join(', ')}`);
     return tx(this.db, () => {
       const id = newId('art_'); const now = nowIso();
       this.db.prepare(`INSERT INTO artifacts (id, project_id, group_id, discussion_id, title, kind, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?)`)
@@ -114,6 +119,13 @@ export class Artifacts {
     if (!opts.groupId) return this.db.prepare('SELECT * FROM artifacts WHERE project_id=? ORDER BY updated_at DESC').all(projectId).map(mapA);
     return this.db.prepare(`SELECT * FROM artifacts WHERE project_id=? AND (group_id IS NULL OR group_id=?) ORDER BY updated_at DESC`)
       .all(projectId, opts.groupId).map(mapA);
+  }
+  /** Owner: change a document's kind (spec | design | other). Gates read it at the time of each status change. */
+  setKind(id: string, kind: string) {
+    if (!(DOC_KINDS as readonly string[]).includes(kind)) throw new ArtifactError(`kind must be one of ${DOC_KINDS.join(', ')}`);
+    this.mustGet(id);
+    this.db.prepare('UPDATE artifacts SET kind=?, updated_at=? WHERE id=?').run(kind, nowIso(), id);
+    return this.get(id)!;
   }
   rename(id: string, title: string) {
     this.db.prepare('UPDATE artifacts SET title=?, updated_at=? WHERE id=?').run(title, nowIso(), id);

@@ -282,7 +282,7 @@ test('tickets: cut from Ready leaves; the procedure drives the roadmap as the or
   const tk = new Tickets(db, rm);
   assert.throws(() => tk.create(pid, step.id), /Only Ready items/);
   assert.throws(() => tk.create(pid, sf.id), /Only Ready items|leaf/);
-  rm.setStatus(step.id, owner, 'ready');
+  rm.markReadyWithoutApproval(step.id, 'test setup: no spec document');
   const t = tk.create(pid, step.id);
   assert.throws(() => tk.create(pid, step.id), /already has an open ticket/);
   const runId = 'orch_1';
@@ -309,7 +309,7 @@ test('tickets: cut from Ready leaves; the procedure drives the roadmap as the or
 
   // A second item through to Done with merge evidence.
   const s2 = rm.add(pid, owner, { parentId: sf.id, level: 'step', title: 'Second' });
-  rm.setStatus(s2.id, owner, 'ready');
+  rm.markReadyWithoutApproval(s2.id, 'test setup: no spec document');
   const t2 = tk.create(pid, s2.id);
   for (const e of [{ type: 'start' }, { type: 'output_ready' }, { type: 'checks_passed' }, { type: 'review_approved' }, { type: 'merged', mergeCommit: 'def', checksPassed: true, by: 'cto' }]) tk.apply(t2.id, e as any, runId);
   assert.equal(rm.item(s2.id)!.status, 'done');

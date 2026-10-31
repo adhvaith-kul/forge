@@ -2,7 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { openDb } from '../server/db/index.ts';
 import { Store } from '../server/core/store.ts';
-import { Roadmap, derive, type Actor } from '../server/core/roadmap.ts';
+import { Roadmap, derive, stageOf, type Actor } from '../server/core/roadmap.ts';
+import { Artifacts } from '../server/core/artifacts.ts';
 import { boot } from './app-helpers.ts';
 
 const owner: Actor = { kind: 'owner' };
@@ -10,7 +11,17 @@ const model = (discussionId = 'd1', participantId = 'gpt'): Actor => ({ kind: 'm
 function fresh() {
   const db = openDb(':memory:');
   const p = new Store(db).createProject({ name: 'Learning Platform' });
-  return { rm: new Roadmap(db), pid: p.id, db };
+  const artifacts = new Artifacts(db);
+  // An approved spec document every gated test can link to.
+  const spec = artifacts.create({ projectId: p.id, title: 'Spec', content: '# Spec\n\n## Scoring\n\nScores are stored.\n', authorKind: 'owner' });
+  artifacts.approveVersion(spec.version.id);
+  const rm = new Roadmap(db);
+  /** Owner: acceptance criteria + a link to the approved spec, so the item passes the specified/ready gates. */
+  const prep = (id: string) => {
+    rm.update(id, owner, { acceptance: ['works'] });
+    rm.addLink(id, owner, { type: 'spec', ref: spec.artifact.id, section: 'Scoring', version: 1 });
+  };
+  return { rm, pid: p.id, db, artifacts, specId: spec.artifact.id, prep };
 }
 /** Phase 1 › Feature A › {step1, step2}; Phase 2 › Feature B */
 function seed() {
@@ -38,6 +49,7 @@ test('levels nest exactly one step down; tree has derived statuses and progress'
   const t = seed();
   assert.throws(() => t.rm.add(t.pid, owner, { parentId: t.p1.id, level: 'step', title: 'x' }), /children of a phase are features/);
   assert.throws(() => t.rm.add(t.pid, owner, { level: 'feature', title: 'x' }), /Top-level items must be phases/);
+  t.prep(t.s1.id);
   t.rm.setStatus(t.s1.id, owner, 'done');
   const [p1] = t.rm.tree(t.pid);
   assert.equal(p1.derived, true);
@@ -58,7 +70,7 @@ test('discussion models: add/edit planned work, mark specified only with accepta
   assert.throws(() => t.rm.setStatus(f.id, m, 'specified'), /acceptance criteria/);
   t.rm.update(f.id, m, { acceptance: ['Re-scores keep the original score'] });
   assert.throws(() => t.rm.setStatus(f.id, m, 'specified'), /spec section/);
-  t.rm.addLink(f.id, m, { type: 'spec', ref: 'art_1', section: 'Scoring', version: 3 });
+  t.rm.addLink(f.id, m, { type: 'spec', ref: t.specId, section: 'Scoring', version: 1 });
   assert.equal(t.rm.setStatus(f.id, m, 'specified').status, 'specified');
   for (const s of ['ready', 'in_progress', 'done', 'dropped'] as const) assert.throws(() => t.rm.setStatus(f.id, m, s), /owner/);
   assert.equal(t.rm.setStatus(f.id, m, 'planned').status, 'planned');
@@ -81,6 +93,7 @@ test('orchestrator moves items only along the pipeline, Done only with evidence'
   const t = seed();
   const o: Actor = { kind: 'orchestrator', runId: 'w1' };
   assert.throws(() => t.rm.setStatus(t.s1.id, o, 'in_progress'), /cannot move an item from planned/);
+  t.prep(t.s1.id);
   t.rm.setStatus(t.s1.id, owner, 'ready');
   t.rm.setStatus(t.s1.id, o, 'in_progress');
   t.rm.setStatus(t.s1.id, o, 'in_review');
@@ -99,6 +112,7 @@ test('undo applies the inverse as a new event; refused if the item changed after
   assert.equal(t.rm.item(t.fa.id)!.title, 'Question bank');
   assert.throws(() => t.rm.undo(rename.id), /already undone/);
 
+  t.prep(t.s1.id);
   t.rm.setStatus(t.s1.id, owner, 'ready');
   const statusEv = t.rm.events(t.pid).at(-1)!;
   t.rm.update(t.s1.id, owner, { summary: 'later change' });
@@ -117,6 +131,7 @@ test('Next up: in progress, then in review, then ready with dependencies done, t
   const t = seed();
   const s3 = t.rm.add(t.pid, owner, { parentId: t.fb.id, level: 'subfeature', title: 'API surface' });
   const st = t.rm.add(t.pid, owner, { parentId: s3.id, level: 'step', title: 'Endpoint' });
+  for (const id of [t.s1.id, t.s2.id, st.id]) t.prep(id);
   t.rm.setStatus(t.s2.id, owner, 'specified');
   t.rm.setStatus(st.id, owner, 'ready');
   t.rm.update(st.id, owner, { dependsOn: [t.s1.id] });
@@ -153,10 +168,16 @@ test('through the app: model tool calls update the roadmap live, messages carry 
     assert.deepEqual(msg.meta.roadmapChanges, { count: 3, summary: 'added 1 phase, added 2 features' });
     await t.api(`/projects/${t.project.id}/roadmap/seen`, { method: 'POST', body: {} });
     assert.equal((await t.api(`/projects/${t.project.id}/roadmap`)).body.unseen.length, 0);
-    // Owner marks a feature ready; undo through the API.
+    // Owner: Ready is gated (no spec approved yet, with a specific refusal); the audited override works; undo through the API.
     const fid = rm.tree[0].children[0].id;
-    await t.api(`/roadmap/items/${fid}/status`, { method: 'POST', body: { status: 'ready' } });
+    const refused = await t.api(`/roadmap/items/${fid}/status`, { method: 'POST', body: { status: 'ready' } });
+    assert.equal(refused.status, 409);
+    assert.match(refused.body.error, /Can't mark "Versioned questions" Ready yet: it needs acceptance criteria and a link to its spec section/);
+    assert.deepEqual((await t.api(`/roadmap/items/${fid}/gate?status=ready`)).body.missing, ['acceptance criteria', 'a link to its spec section']);
+    assert.equal((await t.api(`/roadmap/items/${fid}/ready-override`, { method: 'POST', body: {} })).status, 400, 'a reason is required');
+    assert.equal((await t.api(`/roadmap/items/${fid}/ready-override`, { method: 'POST', body: { reason: 'Prototype spike' } })).body.status, 'ready');
     const ev = (await t.api(`/projects/${t.project.id}/roadmap/events`)).body.events.at(-1);
+    assert.equal(ev.action, 'ready_override');
     await t.api(`/roadmap/events/${ev.id}/undo`, { method: 'POST', body: {} });
     assert.equal((await t.api(`/projects/${t.project.id}/roadmap`)).body.tree[0].children[0].status, 'planned');
     // Briefing for the next discussion includes the outline.
@@ -166,5 +187,131 @@ test('through the app: model tool calls update the roadmap live, messages carry 
     const other = (await t.api('/projects', { method: 'POST', body: { name: 'Billing' } })).body;
     assert.equal((await t.api(`/projects/${other.id}/roadmap`)).body.tree.length, 0);
     assert.equal((await t.api(`/roadmap/items/${phaseId}/move`, { method: 'POST', body: { parentId: null, afterId: null } })).status, 200);
+  } finally { await t.close(); }
+});
+
+test('gates: specified needs acceptance + spec link; Ready needs the spec approved; refusals list what is missing', () => {
+  const t = seed();
+  const draft = t.artifacts.create({ projectId: t.pid, title: 'Draft spec', content: '# Draft\n', authorKind: 'owner' });
+  assert.throws(() => t.rm.setStatus(t.s1.id, owner, 'specified'), /needs acceptance criteria and a link to its spec section/);
+  t.rm.update(t.s1.id, owner, { acceptance: ['a'] });
+  t.rm.addLink(t.s1.id, owner, { type: 'spec', ref: draft.artifact.id });
+  t.rm.setStatus(t.s1.id, owner, 'specified');
+  assert.throws(() => t.rm.setStatus(t.s1.id, owner, 'ready'), /Can't mark "Immutable versions" Ready yet: it needs an approved version of the spec "Draft spec"/);
+  assert.throws(() => t.rm.setStatus(t.s1.id, owner, 'done'), /an approved version of the spec/, 'skipping past Ready is gated too');
+  t.artifacts.approveVersion(draft.version.id);
+  const r = t.rm.setStatus(t.s1.id, owner, 'ready');
+  assert.equal(r.status, 'ready');
+  const ev = t.rm.events(t.pid).at(-1)!;
+  assert.deepEqual(ev.evidence.specApproved, [{ document: draft.artifact.id, version: 1 }], 'the approval relied on is recorded');
+  // Backward moves and dropping are never gated.
+  assert.equal(t.rm.setStatus(t.s1.id, owner, 'planned').status, 'planned');
+  assert.equal(t.rm.setStatus(t.s2.id, owner, 'dropped').status, 'dropped');
+  // New items start planned: they cannot have the approvals a later status needs.
+  assert.throws(() => t.rm.add(t.pid, owner, { parentId: t.sa.id, level: 'step', title: 'x', status: 'ready' }), /New items start as planned/);
+});
+
+test('UI items pass through designed: a design link to an approved design document; models may set designed, never Ready', () => {
+  const t = seed();
+  const m = model();
+  t.prep(t.s1.id);
+  t.rm.update(t.s1.id, m, { hasUi: true });
+  assert.equal(t.rm.item(t.s1.id)!.hasUi, true);
+  t.rm.setStatus(t.s1.id, m, 'specified');
+  assert.equal(t.rm.tree(t.pid)[0].children[0].children[0].children[0].stage, 'design', 'specified + UI → Design stage');
+  assert.throws(() => t.rm.setStatus(t.s1.id, owner, 'ready'), /needs to be designed first \(it has a UI\)/);
+  assert.throws(() => t.rm.setStatus(t.s1.id, m, 'designed'), /needs a link to its design/);
+  // A spec document is not a design document.
+  t.rm.addLink(t.s1.id, m, { type: 'design', ref: t.specId });
+  assert.throws(() => t.rm.setStatus(t.s1.id, m, 'designed'), /needs a design document \("Spec" is a spec document\)/);
+  const design = t.artifacts.create({ projectId: t.pid, title: 'Scoring screens', kind: 'design', content: '# Screens\n', authorKind: 'agent' });
+  t.rm.addLink(t.s1.id, m, { type: 'design', ref: design.artifact.id });
+  assert.throws(() => t.rm.setStatus(t.s1.id, m, 'designed'), /needs an approved version of the design "Scoring screens"/);
+  t.artifacts.approveVersion(design.version.id);
+  const d = t.rm.setStatus(t.s1.id, m, 'designed');
+  assert.equal(d.status, 'designed');
+  assert.equal(d.links.find(l => l.ref === design.artifact.id)!.version, 1, 'the approved design version is recorded on the link');
+  assert.throws(() => t.rm.setStatus(t.s1.id, m, 'ready'), /owner/);
+  assert.throws(() => t.rm.update(t.s1.id, owner, { hasUi: false }), /only change while the item is planned or specified/);
+  assert.equal(t.rm.setStatus(t.s1.id, owner, 'ready').status, 'ready');
+  assert.equal(stageOf(t.rm.item(t.s1.id)!), 'build');
+});
+
+test('items without a UI skip designed; the owner override is explicit, needs a reason and records what was missing', () => {
+  const t = seed();
+  t.prep(t.s1.id);
+  t.rm.setStatus(t.s1.id, owner, 'specified');
+  assert.equal(stageOf(t.rm.item(t.s1.id)!), 'plan');
+  assert.throws(() => t.rm.setStatus(t.s1.id, owner, 'designed'), /"has a UI" set/);
+  assert.equal(t.rm.setStatus(t.s1.id, owner, 'ready').status, 'ready', 'no UI: specified → ready');
+  assert.throws(() => t.rm.markReadyWithoutApproval(t.s2.id, '  '), /reason is required/);
+  const o = t.rm.markReadyWithoutApproval(t.s2.id, 'Spike: no spec needed');
+  assert.equal(o.status, 'ready');
+  const ev = t.rm.events(t.pid).at(-1)!;
+  assert.equal(ev.action, 'ready_override');
+  assert.equal(ev.reason, 'Spike: no spec needed');
+  assert.deepEqual(ev.evidence.missing, ['acceptance criteria', 'a link to its spec section']);
+  assert.throws(() => t.rm.markReadyWithoutApproval(t.s2.id, 'again'), /already ready/);
+});
+
+test('document kinds: spec by default, only spec | design | other, changeable by the owner; migration maps others', () => {
+  const t = fresh();
+  assert.equal(t.artifacts.get(t.specId)!.kind, 'spec');
+  assert.throws(() => t.artifacts.create({ projectId: t.pid, title: 'x', content: '', kind: 'wireframe', authorKind: 'owner' }), /kind must be one of spec, design, other/);
+  assert.equal(t.artifacts.setKind(t.specId, 'design').kind, 'design');
+  assert.throws(() => t.artifacts.setKind(t.specId, 'plan'), /kind must be one of/);
+  // Migration 14 maps any other stored kind to "other".
+  t.db.prepare("UPDATE artifacts SET kind='plan' WHERE id=?").run(t.specId);
+  t.db.exec("UPDATE artifacts SET kind = 'other' WHERE kind NOT IN ('spec', 'design', 'other');");
+  assert.equal(t.artifacts.get(t.specId)!.kind, 'other');
+});
+
+test('through the app: design tools (kind, has_ui, design link, designed) and the stage summary', async () => {
+  let ids: { step?: string; design?: string } = {};
+  const t = await boot(async (_who, req) => {
+    const last = req.input.at(-1)!.text;
+    const call = async (name: string, args: Record<string, unknown>) => (await req.executeTool!({ id: name, name, arguments: args })).output;
+    if (last.includes('design it')) {
+      const made = await call('create_document', { title: 'Scoring screens', markdown: '# Screens\n\n## Score page\n\nShows the score.\n', kind: 'design' });
+      ids.design = made.match(/\[(art_[0-9a-z]+)\]/)![1];
+      assert.match(made, /Created design document/);
+      const phase = (await call('roadmap_add_item', { level: 'phase', title: 'MVP', reason: 'r' })).match(/\[(rm_[0-9a-z]+)\]/)![1];
+      const feat = (await call('roadmap_add_item', { level: 'feature', parent_id: phase, title: 'Scores', reason: 'r' })).match(/\[(rm_[0-9a-z]+)\]/)![1];
+      const sub = (await call('roadmap_add_item', { level: 'subfeature', parent_id: feat, title: 'Score page', reason: 'r' })).match(/\[(rm_[0-9a-z]+)\]/)![1];
+      ids.step = (await call('roadmap_add_item', { level: 'step', parent_id: sub, title: 'Render the score', acceptance: ['shows it'], reason: 'r' })).match(/\[(rm_[0-9a-z]+)\]/)![1];
+      assert.match(await call('roadmap_update_item', { item_id: ids.step, has_ui: true, reason: 'it is a screen' }), /Updated/);
+      assert.match(await call('roadmap_link', { item_id: ids.step, type: 'spec', ref: ids.design, reason: 'r' }), /Linked spec/);
+      assert.match(await call('roadmap_set_status', { item_id: ids.step, status: 'specified', reason: 'r' }), /is now specified/);
+      assert.match(await call('roadmap_link', { item_id: ids.step, type: 'design', ref: ids.design, section: 'Score page', reason: 'r' }), /Linked design/);
+      assert.match(await call('roadmap_set_status', { item_id: ids.step, status: 'designed', reason: 'r' }), /needs an approved version of the design "Scoring screens"/);
+      return { text: 'Drafted the design.' };
+    }
+    if (last.includes('mark designed')) {
+      assert.match(await call('roadmap_set_status', { item_id: ids.step!, status: 'designed', reason: 'design approved' }), /is now designed/);
+      return { text: 'Designed.' };
+    }
+    return { text: 'ok' };
+  });
+  try {
+    await t.say('@GPT design it');
+    let st = (await t.api(`/projects/${t.project.id}/stages`)).body;
+    assert.deepEqual(st.design, { needsDesign: 1, designed: 0, documents: { approved: 0, changed: 0, never: 1 } });
+    assert.equal(st.define.discussions.active, 1);
+    assert.equal(st.build.workMode, false);
+    // The owner approves the design document (its kind can also be changed explicitly).
+    const doc = (await t.api(`/documents/${ids.design}`)).body;
+    assert.equal(doc.document.kind, 'design');
+    await t.api(`/documents/${ids.design}/versions/${doc.head.id}/approve`, { method: 'POST', body: {} });
+    await t.say('@GPT mark designed');
+    st = (await t.api(`/projects/${t.project.id}/stages`)).body;
+    assert.equal(st.design.designed, 1);
+    assert.equal(st.plan.byStatus.designed, 1);
+    assert.equal(st.design.documents.approved, 1);
+    // Owner marks it Ready: the spec link points at the approved design document here, so both gates pass.
+    assert.equal((await t.api(`/roadmap/items/${ids.step}/status`, { method: 'POST', body: { status: 'ready' } })).body.status, 'ready');
+    st = (await t.api(`/projects/${t.project.id}/stages`)).body;
+    assert.equal(st.plan.ready, 1);
+    assert.deepEqual(st.build.tickets, {});
+    assert.equal((await t.api(`/documents/${ids.design}`, { method: 'PATCH', body: { kind: 'wireframe' } })).status, 400);
   } finally { await t.close(); }
 });

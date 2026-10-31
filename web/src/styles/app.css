@@ -653,6 +653,7 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .rm-detail-status { display: flex; align-items: center; gap: 1ch; }
 .rm-derived { font-size: var(--text-small); color: var(--ink); }
 .rm-provenance { margin: 0; }
+.rm-gate { display: flex; flex-direction: column; align-items: flex-start; gap: var(--s-1); }
 .rm-summary { margin: 0; white-space: pre-wrap; color: var(--ink); }
 .rm-section { display: flex; flex-direction: column; gap: 4px; }
 .rm-section h4 { margin: var(--s-1) 0 0; font-size: var(--text-small); font-weight: var(--w-strong); color: var(--ink-2); }
