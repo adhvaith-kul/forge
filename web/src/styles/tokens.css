@@ -83,7 +83,8 @@
   --py-1: 0px; --py-2: 0px; --py-3: 0px; --py-4: 0px; --py-5: 0px; --py-6: 0px;
   --px-1: 1ch; --px-2: 1ch; --px-3: 1ch; --px-4: 1ch; --px-5: 1ch; --px-6: 1ch;
   --gx-1: 1ch; --gx-2: 1ch; --gx-3: 1ch; --gx-4: 1ch; --gx-5: 1ch; --gx-6: 1ch;
-  --s-1: 0px; --s-2: 0px; --s-3: 0px; --s-4: var(--row-line); --s-6: var(--row-line); --s-8: calc(2 * var(--row-line));
+  /* Small gaps are half a row (room between a heading, its text and its buttons); larger gaps stay whole rows. */
+  --s-1: 0px; --s-2: calc(0.5 * var(--row-line)); --s-3: calc(0.5 * var(--row-line)); --s-4: var(--row-line); --s-6: var(--row-line); --s-8: calc(2 * var(--row-line));
   --sx-1: 1ch; --sx-2: 1ch; --sx-3: 1ch; --sx-4: 2ch; --sx-6: 2ch; --sx-8: 3ch;
   --r-control: 0px; --r-pane: 0px;
   --header-h: calc(2 * var(--lh-ui));
