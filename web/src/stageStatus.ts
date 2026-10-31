@@ -10,8 +10,11 @@ export interface StageSummary {
 }
 
 export type StageId = 'define' | 'design' | 'plan' | 'build';
-/** `attention`: something waits for the owner; `active`: work is going on; `done`: the stage's hand-off is approved; `idle`. */
-export type StageTone = 'attention' | 'active' | 'done' | 'idle';
+/**
+ * `attention`: something waits for the owner (amber); `changed`: an approved hand-off changed since (cyan, like every
+ * unseen-change marker); `active`: work is going on; `done`: the stage's hand-off is approved; `idle`.
+ */
+export type StageTone = 'attention' | 'changed' | 'active' | 'done' | 'idle';
 /**
  * `status`: one fact, at most STATUS_MAX characters, so it never truncates beside the stage name in the sidebar;
  * `detail`: the rest, for the tooltip. `planFilter`: the status links to Plan with this stage filter (e.g. "2 items to
@@ -29,7 +32,7 @@ const line = (id: StageId, status: string, tone: StageTone, detail = status, ext
 export function defineLine(s: StageSummary): StageLine {
   const d = s.define.documents;
   const discussions = s.define.discussions.active + s.define.discussions.ended;
-  if (d.changed) return line('define', `${plural(d.changed, 'spec')} changed`, 'attention', `${plural(d.changed, 'spec')} changed since approval`);
+  if (d.changed) return line('define', `${plural(d.changed, 'spec')} changed`, 'changed', `${plural(d.changed, 'spec')} changed since approval`);
   if (d.approved) return line('define', d.approved === 1 ? 'spec approved' : `${d.approved} specs approved`, 'done');
   if (d.never) return line('define', d.never === 1 ? 'spec not approved' : `${d.never} specs unapproved`, 'attention');
   if (discussions) return line('define', plural(discussions, 'discussion'), 'idle', `${plural(discussions, 'discussion')} · no spec yet`);
@@ -42,7 +45,7 @@ export function designLine(s: StageSummary): StageLine {
     return line('design', `${plural(g.needsDesign, 'item')} to design`, 'attention',
       `${plural(g.needsDesign, 'item')} to design${g.designed ? ` · ${g.designed} designed` : ''}`, { planFilter: 'design' });
   }
-  if (g.documents.changed) return line('design', 'design changed', 'attention', 'The design changed since approval');
+  if (g.documents.changed) return line('design', 'design changed', 'changed', 'The design changed since approval');
   if (g.documents.never) return line('design', 'design not approved', 'attention');
   if (g.designed) return line('design', `${plural(g.designed, 'item')} designed`, 'done');
   if (g.documents.approved) return line('design', 'design approved', 'done');

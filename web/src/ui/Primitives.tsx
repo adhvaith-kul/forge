@@ -87,9 +87,12 @@ export function CardRow({ cols, children, className }: { cols?: 2 | 3; children:
   return <div className={cx('card-row', cols && `card-row-${cols}`, className)}>{children}</div>;
 }
 
-/** A run of short facts on one line (e.g. "attempt 1/2  output 1/3  Merged  1:40 AM"): one shared gap between items, wraps. */
-export function MetaLine({ children, className }: { children: ReactNode; className?: string }) {
-  return <span className={cx('meta-line', className)}>{children}</span>;
+/**
+ * A run of short facts on one line (e.g. "attempt 1/2  output 1/3  Merged  1:40 AM"): one shared gap between items, wraps.
+ * `tone="meta"` dims the whole line to ink-3: machine facts (hashes, diff stats, times) that support, not lead.
+ */
+export function MetaLine({ children, className, tone, as: Tag = 'span' }: { children: ReactNode; className?: string; tone?: 'meta'; as?: 'span' | 'p' }) {
+  return <Tag className={cx('meta-line', tone && `tone-${tone}`, className)}>{children}</Tag>;
 }
 
 /** The ▸/▾ marker of an expandable row. */

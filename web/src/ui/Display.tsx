@@ -105,7 +105,7 @@ export const Card = forwardRef<HTMLElement, CardProps>(function Card(
 });
 
 /** A small kind label ("ticket", "decision", "protected"): a chip, never brackets (brackets mean an action). */
-export function Tag({ children, tone, tip }: { children: ReactNode; tone?: 'warn' | 'accent'; tip?: string }) {
+export function Tag({ children, tone, tip }: { children: ReactNode; tone?: 'warn' | 'info' | 'accent'; tip?: string }) {
   return <span className={cx('tag', tone && `tag-${tone}`)} data-tip={tip}>{children}</span>;
 }
 

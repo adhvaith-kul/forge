@@ -227,7 +227,7 @@ select.control, .field select, .kb-form select { padding-right: 3ch; }
 .tab-count::before { content: "("; font-weight: var(--w-regular); } .tab-count::after { content: ")"; font-weight: var(--w-regular); }
 .tab.is-selected .tab-count { color: inherit; }
 /* Unseen (not actionable): a dot, never a number. */
-.tab-dot { display: inline-block; width: .5em; height: .5em; margin-left: .5ch; border-radius: 50%; background: var(--accent); vertical-align: .15em; }
+.tab-dot { display: inline-block; width: .5em; height: .5em; margin-left: .5ch; border-radius: 50%; background: var(--info); vertical-align: .15em; }
 .tab.is-selected .tab-dot { background: currentColor; }
 
 /* ---------- Status: a word with a glyph (● draft/neutral, ◐ in review, ✓ approved, ✗ error, braille spinner in progress) ---------- */
@@ -302,6 +302,7 @@ select.control, .field select, .kb-form select { padding-right: 3ch; }
 .tag { display: inline-flex; align-items: center; flex: none; height: 18px; padding: 0 .5ch; border: 1px solid var(--line-strong); border-radius: var(--r-control);
   color: var(--ink-2); font-size: var(--text-micro); line-height: 16px; font-weight: var(--w-regular); white-space: nowrap; }
 .tag-warn { border-color: var(--draft); color: var(--draft); }
+.tag-info { border-color: var(--info); color: var(--info); }
 
 /* ---------- Table: one style for every table of figures or key/value rows ---------- */
 .table { width: 100%; border-collapse: collapse; font-size: var(--text-small); line-height: var(--lh-small); font-variant-numeric: tabular-nums; }
@@ -437,5 +438,13 @@ select.control, .field select, .kb-form select { padding-right: 3ch; }
 .collapsible-toggle { align-self: flex-start; margin-top: var(--s-2); }
 
 /* MetaLine: short facts on one line, separated by one shared gap (2ch); wraps as a unit. Twisty: ▸/▾ of an expandable row. */
-.meta-line { display: inline-flex; align-items: baseline; flex-wrap: wrap; gap: 0 2ch; min-width: 0; }
+.meta-line { display: inline-flex; align-items: baseline; flex-wrap: wrap; gap: 0 2ch; min-width: 0;
+  font-size: var(--text-small); line-height: var(--lh-small); color: var(--ink-2); }
+/* tone="meta": machine facts the owner rarely reads (hashes, diff stats, times, attempt/output) recede to ink-3. */
+.meta-line.tone-meta, .meta-line .tone-meta { color: var(--ink-3); }
+.meta-line.tone-meta code, .meta-line .tone-meta code { color: inherit; }
+/* CommitHash: 7 characters, the full hash in the tooltip, click to copy. */
+.commit-hash { font-size: var(--text-code-sm); color: var(--ink-3); }
+.commit-hash:hover:not(:disabled) { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
+.commit-hash code { color: inherit; }
 .twisty { flex: none; width: 1ch; color: var(--ink-3); }

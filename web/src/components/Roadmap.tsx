@@ -409,7 +409,7 @@ function RoadmapBody() {
         </div>
       ) : nextPlace ? (
         // Nothing selected: the first Next up item (explicit server data), never an empty placeholder.
-        <aside className="rm-full-detail rm-next" aria-label="Next up">
+        <aside className="rm-full-detail rm-next-pane" aria-label="Next up">
           <SectionHeader title="Next up" />
           <ItemDetail key={nextPlace.node.id} place={nextPlace} index={index} events={events} onReveal={reveal} />
         </aside>

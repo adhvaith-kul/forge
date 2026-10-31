@@ -59,12 +59,25 @@ for (const [key, v] of Object.entries(V)) {
   const t = { ...v, syn: { ...v.syn } };
   const shade = mode === 'dark' ? v.ink : '#000000';
   for (const role of ['ink', 'ink2', 'ink3', 'accent', 'accent2', 'info', 'approved', 'draft', 'danger']) t[role] = ensure(key, role, v[role], bgs, role === 'ink' ? (mode === 'dark' ? '#FFFFFF' : '#000000') : shade);
-  t.selInk = ensure(key, 'selection text', v.selInk, [v.sel], mode === 'dark' ? '#FFFFFF' : '#000000');
+  // Light modes: a real emphasis ladder. The upstream light palettes put ink, ink-2 and ink-3 within ~1.05–1.3:1 of each
+  // other (and Tokyo Night Day's ink is nearly its link blue), so "dimmed" text did not read as dimmer. Ink is shaded
+  // toward black (keeping its hue) to ≈9:1; ink-2 and ink-3 are ink mixed toward the canvas down to ≈6.5:1 and ≈5:1 —
+  // every step still ≥4.5:1 on canvas and surface. Dark modes already step 1.3–1.7 and are left as upstream.
+  if (mode === 'light') {
+    const towardBlack = (c, target) => { let x = c, k = 0; while (cr(x, v.canvas) < target && k < 1) { k += .01; x = mix(c, '#000000', k); } return x; };
+    const towardCanvas = (c, target) => { let best = c; for (let k = .01; k < 1; k += .01) { const x = mix(c, v.canvas, k); if (cr(x, v.canvas) >= target && cr(x, v.surface) >= 4.5) best = x; else break; } return best; };
+    const ink = towardBlack(v.ink, 9);
+    const ladder = { ink, ink2: towardCanvas(ink, 6.5), ink3: towardCanvas(ink, 5) };
+    for (const [role, c] of Object.entries(ladder)) if (c !== t[role]) adjustments.push(`${key} ${role} (ladder): ${v[role]} → ${c} (${cr(c, v.canvas).toFixed(2)} on canvas / ${cr(c, v.surface).toFixed(2)} on surface)`);
+    Object.assign(t, ladder);
+  }
+  // Selected rows keep the body ink where upstream used the ink colour for them.
+  t.selInk = ensure(key, 'selection text', v.selInk === v.ink ? t.ink : v.selInk, [v.sel], mode === 'dark' ? '#FFFFFF' : '#000000');
   t.accentInk = ensure(key, 'text on accent', v.accentInk, [t.accent], mode === 'dark' ? '#000000' : '#FFFFFF');
   for (const k of Object.keys(v.syn)) t.syn[k] = ensure(key, `code ${k}`, v.syn[k], [v.surface], shade);
   t.avatarNames = v.avatars.map((c, i) => ensure(key, `participant ${i + 1} (name)`, c, [v.canvas], shade));
   t.avatarInk = ensure(key, 'avatar initials', v.avatarInk, v.avatars, mode === 'dark' ? '#000000' : '#FFFFFF', 3);
-  report.push(`${key}: ink ${cr(t.ink, v.canvas).toFixed(1)} · ink-2 ${cr(t.ink2, v.canvas).toFixed(1)} · ink-3 ${cr(t.ink3, v.canvas).toFixed(1)} · accent ${cr(t.accent, v.canvas).toFixed(1)} · approved ${cr(t.approved, v.canvas).toFixed(1)} · draft ${cr(t.draft, v.canvas).toFixed(1)} · danger ${cr(t.danger, v.canvas).toFixed(1)}`);
+  report.push(`${key}: ink ${cr(t.ink, v.canvas).toFixed(1)} · ink-2 ${cr(t.ink2, v.canvas).toFixed(1)} · ink-3 ${cr(t.ink3, v.canvas).toFixed(1)} (steps ${cr(t.ink, t.ink2).toFixed(2)} / ${cr(t.ink2, t.ink3).toFixed(2)}) · accent ${cr(t.accent, v.canvas).toFixed(1)} · approved ${cr(t.approved, v.canvas).toFixed(1)} · draft ${cr(t.draft, v.canvas).toFixed(1)} · danger ${cr(t.danger, v.canvas).toFixed(1)}`);
   const sel = `:root[data-palette="${palette}"][data-mode="${mode}"]`;
   const body = `
   --desk: ${v.desk}; --canvas: ${v.canvas}; --surface: ${v.surface}; --surface-hover: ${v.hover};

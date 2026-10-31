@@ -6,6 +6,7 @@
   --accent-tint-2: color-mix(in srgb, var(--accent) 20%, var(--canvas));
   --approved-tint: color-mix(in srgb, var(--approved) 13%, var(--canvas));
   --draft-tint: color-mix(in srgb, var(--draft) 13%, var(--canvas));
+  --info-tint: color-mix(in srgb, var(--info) 13%, var(--canvas));
   --danger-tint: color-mix(in srgb, var(--danger) 13%, var(--canvas));
   --scrim: color-mix(in srgb, var(--desk) 72%, transparent);
 

@@ -5,7 +5,8 @@ import { api } from '../api.ts';
 import { attempt, loadReview, refreshTickets, toast, useStore } from '../store.ts';
 import { REVIEW_ROLE_LABEL, type MergeBase, type MergeCard, type MergeStatus, type ModelInfo, type OrchSettings, type ReviewerKind } from '../types.ts';
 import { EFFORT_LABEL, timeLabel } from '../lib.ts';
-import { Banner, Button, Checkbox, IconButton, RadioGroup, Select, Status, Stepper, confirmAction, cx, type StatusKind, SectionHeader, Tag, Card } from '../ui/index.ts';
+import { Banner, Button, Checkbox, IconButton, MetaLine, RadioGroup, Select, Status, Stepper, confirmAction, cx, type StatusKind, SectionHeader, Tag, Card } from '../ui/index.ts';
+import { CommitHash, SHORT_SHA } from './CommitHash.tsx';
 
 export const MERGE_STATUS: Record<MergeStatus, { label: string; kind: StatusKind }> = {
   awaiting_owner: { label: 'Waits for you', kind: 'review' },
@@ -22,7 +23,7 @@ const REVIEW_STATUS: Record<string, string> = { approved: 'approved', changes: '
 const CHECKS_LABEL: Record<string, string> = {
   passed: 'passed', failed: 'failed', not_configured: 'no check commands configured', running: 'running', cancelled: 'not run', same_tree: 'same tree as the reviewed output (already passed)',
 };
-const short = (sha: string | null | undefined) => (sha ? sha.slice(0, 12) : '');
+const short = (sha: string | null | undefined) => (sha ? sha.slice(0, SHORT_SHA) : '');
 const PENDING: MergeStatus[] = ['awaiting_owner', 'ready_to_merge'];
 
 /** One merge candidate: what the owner decides on. `compact` drops the header (inside ticket details). */
@@ -65,13 +66,13 @@ export function MergeCardView({ m, compact }: { m: MergeCard; compact?: boolean 
           <Status kind={st.kind} dot>{st.label}</Status>
         </header>
       )}
-      <p className="meta-line">
+      <MetaLine as="p" tone="meta">
         {compact && <Status kind={st.kind} dot>{st.label}</Status>}
         <span>attempt {m.attempt} · output {m.output}</span>
-        <span><code data-tip={m.commitSha}>{short(m.commitSha)}</code></span>
+        <CommitHash sha={m.commitSha} />
         {m.diffStat && <span className="num">{m.diffStat}</span>}
         <span>{timeLabel(m.createdAt)}</span>
-      </p>
+      </MetaLine>
       {m.outcome && !pending && <p className={cx('merge-outcome', m.status === 'refused' && 'is-error')}>{m.outcome}</p>}
       {pending && m.reasons.length > 0 && (
         <div className="merge-reasons">
@@ -183,8 +184,7 @@ export function MergeFeed() {
             <li key={m.id} className={cx(m.status === 'reverted' && 'is-reverted')}>
               <span className={cx('merge-by', m.mergedBy === 'cto' && 'is-cto')}>{m.mergedBy === 'cto' ? 'CTO' : 'You'}</span>
               <span className="merge-feed-title">{m.ticketTitle}</span>
-              <code data-tip={m.mergeCommit ?? undefined}>{short(m.mergeCommit)}</code>
-              <span className="hint">{m.mergedAt ? timeLabel(m.mergedAt) : ''}</span>
+              <MetaLine tone="meta"><CommitHash sha={m.mergeCommit} />{m.mergedAt && <span>{timeLabel(m.mergedAt)}</span>}</MetaLine>
               {m.status === 'reverted'
                 ? <span className="hint">reverted</span>
                 : <Button variant="danger" size="sm" onClick={() => void revert(m)}>Revert</Button>}
