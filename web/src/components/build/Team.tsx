@@ -20,8 +20,22 @@ export function TeamTab() {
   const workMode = work.agents!.workMode;
   const nodes = work.agents!.nodes;
   const selectedNode = selected ? nodes.find(n => n.id === selected) : undefined;
+  // Escape closes the open transcript wherever focus is in the view — but never while a dialog or menu is open, or a
+  // field is being typed in (Escape belongs to them then).
+  useEffect(() => {
+    if (!selected) return;
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (!is('view.close', e) || e.defaultPrevented) return;
+      const t = e.target as HTMLElement | null;
+      if (t?.closest('input, textarea, select, [contenteditable="true"]') || document.querySelector('[role=dialog], [role=menu], [role=listbox]')) return;
+      e.preventDefault();
+      selectWorkNode(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [selected]);
   return (
-    <div className="build-team" onKeyDown={e => { if (is('view.close', e) && selected && !e.defaultPrevented) { e.preventDefault(); selectWorkNode(null); } }}>
+    <div className="build-team">
       <section className="build-team-tree" aria-label="Org chart">
         <OrgChart nodes={nodes} tickets={work.tickets ?? []} cto={work.cto!} workMode={workMode} running={work.agents!.running} selected={selected} />
       </section>

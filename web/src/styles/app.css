@@ -719,10 +719,11 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .org-head, .org-main { grid-column: 3; min-width: 0; display: inline-flex; align-items: baseline; flex-wrap: wrap; gap: 0 1ch; }
 .org-clip { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .org-head:has(.org-clip) { flex-wrap: nowrap; }
-.org-name { font-weight: var(--w-strong); }
+.org-name { font-weight: var(--w-strong); white-space: nowrap; }
 .org-name.is-muted { font-weight: var(--w-regular); color: var(--ink-2); }
 
-.org-model { font-size: var(--text-small); color: var(--ink-2); }
+/* A model id never breaks at its hyphens: it moves to the next line whole, and shortens with … if it still does not fit. */
+.org-model { font-size: var(--text-small); color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; max-width: 100%; }
 .org-node .org-task { grid-column: 3 / span 2; grid-row: 2; padding-left: 2ch; }
 .org-task { min-width: 0; font-size: var(--text-small); line-height: var(--lh-small); color: var(--ink-2); overflow-wrap: anywhere; }
 .org-cto { display: flex; gap: 1ch; }
@@ -1100,13 +1101,14 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .build-settings-body { padding-top: var(--s-3); }
 /* A ticket's steps: working › checks › review › merge (the current one marked; earlier ones done). */
 .pipe-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
-.pipe-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 2ch; min-height: var(--row); }
+/* Fixed columns so every row's steps line up: title · steps · a note (escalated, paused, not started). */
+.pipe-row { display: grid; grid-template-columns: minmax(0, 1fr) max-content 20ch; align-items: center; gap: 2ch; min-height: var(--row); }
 .pipe-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; justify-self: start; max-width: 100%; }
 .pipe-steps { font-size: var(--text-small); line-height: var(--lh-small); color: var(--ink-3); white-space: nowrap; }
 .pipe-step.is-done { color: var(--approved); }
 .pipe-step.is-now { color: var(--accent); font-weight: var(--w-strong); }
-.pipe-step.is-now::before { content: "▸"; }
-.pipe-flag { font-size: var(--text-small); line-height: var(--lh-small); color: var(--ink-3); white-space: nowrap; }
+.pipe-step.is-now::before { content: "▸ "; }
+.pipe-flag { font-size: var(--text-small); line-height: var(--lh-small); color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pipe-flag .is-attention { color: var(--draft); }
 @media (max-width: 1100px) {
   .build-team { grid-template-columns: minmax(0, 1fr); }

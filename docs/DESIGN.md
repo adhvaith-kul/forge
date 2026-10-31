@@ -61,6 +61,14 @@ Sentence case everywhere: no all-caps labels, no tracked-out eyebrows, no letter
 - **Corners:** 8px for pane frames and dialogs (like Charm's `╭╮`), 3px for controls, menus, code and cells.
 - **Depth:** no drop shadows. Panes, dialogs and menus are separated by frames; dashed rules divide rows and sections.
 - **Motion:** state changes only (≤120ms) and the braille spinner; `prefers-reduced-motion` freezes the spinner.
+- **Density (Settings → Appearance):** **Grid** (the default) snaps everything to the character grid like a real terminal UI:
+  every row and line height is one row (`--lh-ui`, 20px), vertical spacing is 0 or whole rows, horizontal spacing whole
+  `ch`, square corners. Compact and Comfortable loosen it. All sizes come from tokens (`tokens.css`): row heights
+  `--row-xs … --row-xl`, small spacings `--py-N` (vertical) / `--px-N` (horizontal) / `--gx-N` (a gap's column part),
+  `--sx-N` (the column part of `gap: var(--s-N)`). Each token keeps its pre-Grid value under Comfortable and snaps under
+  `:root[data-density="grid"]`, so components follow without per-component rules. Text keeps its sizes (small text stays
+  small, so nothing wraps more); documents keep their serif measure. Measured on the dev seed at 1440×900: the same six
+  messages take 1,274px in Grid vs 1,591px in Comfortable (−20%); the org chart 680px vs 714px; the stage list 160px vs 222px.
 
 ## Layout
 ```
@@ -78,6 +86,16 @@ Sentence case everywhere: no all-caps labels, no tracked-out eyebrows, no letter
 - Agent messages are unboxed: a name line with a dashed rule, then text. The owner's message is a prompt line (`❯`), left-aligned.
 - The discussion header adapts to the pane's own width (container queries): the meter's gauge, then the meter, then the topic field give way.
 - ≤1180px the side pane overlays the discussion; ≤900px the sidebar slides in.
+
+### Stages (the assembly line)
+The sidebar lists a project's stages in order, each with a one-line status (fixed formats in `web/src/stageStatus.ts`
+over the counts from `GET /projects/:id/stages`): **1 Define** (the group chats and discussions — requirements and
+specs; the tree hangs under it), **2 Design** (the UI/UX designer, S3), **3 Plan** (the roadmap, full width), **4 Build**
+(the CTO and its team). ⌥1–⌥4 (Alt+Shift+1–4 elsewhere) switch stages. URLs: Define is the discussion URL
+(`/p/<id>/define` opens it), `/p/<id>/design`, `/p/<id>/plan`, `/p/<id>/build/<tab>` (Team: `/build/team/a/<agent>`); the
+old `/roadmap` and `/work` URLs are replaced by `/plan` and `/build/…`. Build has sub-tabs — Overview (Work mode, Needs
+you, a working › checks › review › merge strip per ticket, the CTO's latest update), Team (org chart + transcript),
+Tickets, Merges, CTO (chat, questions, decisions, notes) — and a gear for its settings (Reviews and merging; the CTO).
 
 ## Principles
 1. **Structure encodes information.** A frame, glyph, colour or label appears only if it tells you something. Colour in the changes view means added, removed or changed; status colours mean status.

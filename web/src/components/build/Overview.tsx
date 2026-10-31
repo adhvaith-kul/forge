@@ -1,5 +1,5 @@
 // Build › Overview: Work mode, what needs the owner, a progress strip per active ticket, and the CTO's latest update.
-import { useState, type ReactNode } from 'react';
+import { Fragment, useState, type ReactNode } from 'react';
 import { api } from '../../api.ts';
 import { attempt, openTicket, selectBuildTab, selectWorkNode, setState, useStore } from '../../store.ts';
 import type { AgentNode, CtoView, Ticket, TicketPhase } from '../../types.ts';
@@ -61,9 +61,10 @@ function Pipeline({ tickets }: { tickets: Ticket[] }) {
                 <LinkButton size="sm" className="pipe-title" onClick={() => openTicket(t.id)}>{t.title}</LinkButton>
                 <span className="pipe-steps" aria-label={at ? `At ${PIPE_LABEL[at]}` : t.state.phase}>
                   {PIPE.map((p, i) => (
-                    <span key={p} className={cx('pipe-step', i < atIdx && 'is-done', i === atIdx && 'is-now')}>
-                      {i > 0 && <span className="pipe-sep" aria-hidden="true"> › </span>}{PIPE_LABEL[p]}
-                    </span>
+                    <Fragment key={p}>
+                      {i > 0 && <span className="pipe-sep" aria-hidden="true"> › </span>}
+                      <span className={cx('pipe-step', i < atIdx && 'is-done', i === atIdx && 'is-now')}>{PIPE_LABEL[p]}</span>
+                    </Fragment>
                   ))}
                 </span>
                 <span className="pipe-flag">
