@@ -730,4 +730,44 @@ CREATE TABLE design_approvals (
 );
 ALTER TABLE ticket_reviews ADD COLUMN role TEXT;
 `,
+  /* 16 — Specialists (docs/ORCHESTRATOR.md §3.7b). QA runs write a ticket's acceptance tests before its worker starts
+     (qa_runs; the tests must fail on the base: the red check); a worker may change those test files only with the CTO's
+     audited approval (qa_test_changes). Tickets get a kind: 'step' (from a Ready roadmap step) or 'docs' (the technical
+     writer's documentation update after merges, docs_sources = the merge commits it covers; it never moves roadmap items).
+     security_requested: the CTO explicitly asked for the security reviewer on this ticket. */ `
+ALTER TABLE tickets ADD COLUMN kind TEXT NOT NULL DEFAULT 'step';
+ALTER TABLE tickets ADD COLUMN docs_sources TEXT;
+ALTER TABLE tickets ADD COLUMN security_requested INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE qa_runs (
+  id TEXT PRIMARY KEY,
+  ticket_id TEXT NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
+  project_id TEXT NOT NULL,
+  status TEXT NOT NULL,                     -- running | red | satisfied | failed | cancelled | skipped
+  node_id TEXT,
+  worktree_path TEXT,
+  branch TEXT,
+  git_dir TEXT,
+  base_sha TEXT,
+  commit_sha TEXT,                          -- the QA tests, committed by the app on the qa branch
+  test_files TEXT,                          -- JSON: paths the QA run added or changed (protected from workers)
+  report TEXT,                              -- JSON: the typed qa_report
+  base_check TEXT,                          -- JSON: check commands on the base alone (must pass)
+  red_check TEXT,                           -- JSON: check commands on base + QA tests (must fail, unless criteria are already satisfied)
+  turns INTEGER NOT NULL DEFAULT 0,
+  error TEXT,
+  reason TEXT,                              -- why it was skipped (the CTO's explicit reason)
+  created_at TEXT NOT NULL,
+  ended_at TEXT
+);
+CREATE INDEX qa_runs_ticket ON qa_runs(ticket_id, created_at);
+CREATE TABLE qa_test_changes (
+  id TEXT PRIMARY KEY,
+  ticket_id TEXT NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
+  paths TEXT NOT NULL,                      -- JSON: QA test files the worker may now change
+  reason TEXT NOT NULL,
+  approved_by TEXT NOT NULL,                -- cto | owner
+  turn_id TEXT,
+  created_at TEXT NOT NULL
+);
+`,
 ];

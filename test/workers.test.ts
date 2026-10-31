@@ -72,11 +72,10 @@ async function setup(name: string, settings: Record<string, unknown>, script: Re
   const phase = rm.add(project.id, { kind: 'owner' }, { level: 'phase', title: 'Core' });
   const item = rm.add(project.id, { kind: 'owner' }, { parentId: phase.id, level: 'feature', title: `${name} feature`, acceptance: ['It works'] });
   rm.markReadyWithoutApproval(item.id, 'test setup: no spec document');
+  // These tests cover the O3 procedure; the S4 specialists (QA before workers, security by path rule) are tested in specialists.test.ts.
+  const r = await api(`/projects/${project.id}/orchestrator/settings`, { method: 'PATCH', body: { specialists: { qa: { enabled: false }, security: { enabled: false } }, ...settings } });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
   const ticket = app.tickets.create(project.id, item.id);
-  if (Object.keys(settings).length) {
-    const r = await api(`/projects/${project.id}/orchestrator/settings`, { method: 'PATCH', body: settings });
-    assert.equal(r.status, 200, JSON.stringify(r.body));
-  }
   const tool = async (name: string, args: Record<string, unknown>) => {
     const r = await app.cto['execute'](project.id, { id: 'x', name, arguments: args });
     return r.output;

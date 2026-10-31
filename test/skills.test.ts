@@ -14,7 +14,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 test('built-in skills load and follow the Agent Skills naming rules', () => {
   const { skills, warnings } = loadSkills([{ path: path.join(ROOT, 'skills'), origin: 'builtin' }]);
   assert.deepEqual(warnings, []);
-  assert.deepEqual(skills.map(s => s.name), ['architecture-review', 'critical-review', 'product-discovery', 'spec-finalization']);
+  assert.deepEqual(skills.map(s => s.name), ['architecture-review', 'critical-review', 'product-discovery', 'security-review', 'spec-finalization']);
   for (const s of skills) assert.ok(s.description.length > 40 && s.description.length <= 1024);
 });
 

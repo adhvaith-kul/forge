@@ -2,6 +2,9 @@
 //   "Worker …"    takes the next entry of FAKE_SCRIPT's `worker` list for each turn
 //   "Reviewer …"  takes the next entry of its `reviewer` list (one per process)
 //   "Designer …"  (the designer reviewing a UI ticket) takes the next entry of its `designer` list, like a reviewer
+//   "Security …"  (the security reviewer) takes the next entry of its `security` list, like a reviewer
+//   "QA …"        (the QA engineer) takes the next entry of its `qa` list per turn: { write?, report? (qa_report) }
+//   "Writer …"    (the technical writer) takes the next entry of its `writer` list per turn: { write?, report? (docs_report) }
 //   anything else (the CTO) just answers "ok".
 // Worker entry: { write?: {path: content}, report?: object, result?: subtype, api429?: true, crash?: true, sleep?: ms }
 // Reviewer entry: { invalid?: object, verdict?: object, sleep?: ms }   (no verdict → the turn ends without review_submit)
@@ -29,7 +32,8 @@ if (argv.includes('--version')) { process.stdout.write('2.1.400 (Claude Code)\n'
 
 const flag = (n: string) => { const i = argv.indexOf(n); return i >= 0 ? argv[i + 1] : undefined; };
 const name = flag('--name') ?? '';
-const role = name.startsWith('Worker') ? 'worker' : name.startsWith('Reviewer') ? 'reviewer' : name.startsWith('Designer') ? 'designer' : 'cto';
+const role = name.startsWith('Worker') ? 'worker' : name.startsWith('Reviewer') ? 'reviewer' : name.startsWith('Designer') ? 'designer'
+  : name.startsWith('Security') ? 'security' : name.startsWith('QA') ? 'qa' : name.startsWith('Writer') ? 'writer' : 'cto';
 log({ argv, cwd: process.cwd(), name, role });
 const sessionId = flag('--session-id') ?? flag('--resume') ?? 'sess';
 const model = flag('--model') ?? 'claude-opus-5-5';
@@ -74,7 +78,11 @@ async function turn(text: string) {
     if (s.report) await callTool('worker_report', s.report);
     if (s.api429) result = { subtype: 'error_during_execution', is_error: true, api_error_status: 429 };
     else if (s.result) result = { subtype: s.result, is_error: s.result !== 'success' };
-  } else if (role === 'reviewer' || role === 'designer') {
+  } else if (role === 'qa' || role === 'writer') {
+    const s = next() ?? {};
+    for (const [f, c] of Object.entries(s.write ?? {})) { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, String(c)); }
+    if (s.report) await callTool(role === 'qa' ? 'qa_report' : 'docs_report', s.report);
+  } else if (role === 'reviewer' || role === 'designer' || role === 'security') {
     const s = next() ?? { verdict: APPROVE };
     if (s.sleep) await new Promise(r => setTimeout(r, s.sleep));
     if (s.invalid) await callTool('review_submit', s.invalid);

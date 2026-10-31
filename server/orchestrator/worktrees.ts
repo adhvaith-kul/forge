@@ -50,6 +50,48 @@ export class Worktrees {
     return { path: wt, branch, baseSha, gitDir };
   }
 
+  /**
+   * A worktree for a specialist's own work (the QA engineer's tests): <root>/<projectId>/<name> on branch al/<name>,
+   * from `baseRef`. `name` is an explicit safe id (e.g. <ticketId>-qa-<n>).
+   */
+  async createNamed(o: { repoPath: string; projectId: string; name: string; baseRef: string }): Promise<Worktree> {
+    if (!SAFE_ID.test(o.projectId) || !SAFE_ID.test(o.name)) throw new WorktreeError('Invalid worktree name.');
+    if (o.baseRef.startsWith('-')) throw new WorktreeError('Invalid base ref.');
+    const wt = path.join(this.root, o.projectId, o.name);
+    const branch = `al/${o.name}`;
+    if (fs.existsSync(wt)) throw new WorktreeError(`Worktree already exists: ${wt}`);
+    const baseSha = (await gitOk(['rev-parse', '--verify', '--end-of-options', `${o.baseRef}^{commit}`], { cwd: o.repoPath })).trim();
+    const exists = await git(['show-ref', '--verify', '--quiet', `refs/heads/${branch}`], { cwd: o.repoPath });
+    if (exists.code === 0) throw new WorktreeError(`Branch ${branch} already exists.`);
+    fs.mkdirSync(path.dirname(wt), { recursive: true, mode: 0o700 });
+    await gitOk(['worktree', 'add', '-b', branch, '--', wt, baseSha], { cwd: o.repoPath, timeoutMs: 120_000 });
+    const gitDir = (await gitOk(['rev-parse', '--absolute-git-dir'], { cwd: wt })).trim();
+    return { path: wt, branch, baseSha, gitDir };
+  }
+
+  /** Of `paths`, those whose content in the worktree differs from `sha` (changed or deleted since that commit). */
+  async differFrom(wt: { path: string; gitDir: string }, sha: string, paths: string[]): Promise<string[]> {
+    if (!SHA.test(sha)) throw new WorktreeError('Invalid commit.');
+    if (!paths.length) return [];
+    const out = await this.wtGit(wt, ['diff', '--name-only', '-z', sha, '--', ...paths]);
+    return out.split('\0').filter(Boolean).sort();
+  }
+
+  /** Restores `paths` in the worktree to their content at `sha` (the app undoing a forbidden change). */
+  async restorePaths(wt: { path: string; gitDir: string }, sha: string, paths: string[]) {
+    if (!SHA.test(sha)) throw new WorktreeError('Invalid commit.');
+    if (!paths.length) return;
+    await this.wtGit(wt, ['checkout', sha, '--', ...paths]);
+  }
+
+  /** Paths changed in the worktree (committed, staged, unstaged, untracked) since `base`, with its metadata dir passed explicitly. */
+  async changedSince(wt: { path: string; gitDir: string }, base: string): Promise<string[]> {
+    if (!SHA.test(base)) throw new WorktreeError('Invalid commit.');
+    const diff = await this.wtGit(wt, ['diff', '--name-only', '-z', base, '--']);
+    const untracked = await this.wtGit(wt, ['ls-files', '--others', '--exclude-standard', '-z']);
+    return [...new Set([...diff.split('\0'), ...untracked.split('\0')].filter(Boolean))].sort();
+  }
+
   /** git in a worker's worktree, with its metadata dir passed explicitly. */
   private wtGit(wt: { path: string; gitDir: string }, args: string[], timeoutMs = 120_000) {
     if (!path.resolve(wt.path).startsWith(this.root + path.sep)) throw new WorktreeError('Not an Assembly Line worktree.');

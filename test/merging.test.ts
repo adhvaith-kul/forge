@@ -58,7 +58,8 @@ async function project(name: string, settings: Record<string, unknown>, script: 
   const { repo, done: cloned } = app.repos.connect(p.id, { localPath: src });
   await cloned;
   await app.cto.updateSettings(p.id, { repoId: repo.id });
-  const r = await api(`/projects/${p.id}/orchestrator/settings`, { method: 'PATCH', body: settings });
+  // These tests cover merging; the S4 specialists (QA before workers, security by path rule) are tested in specialists.test.ts.
+  const r = await api(`/projects/${p.id}/orchestrator/settings`, { method: 'PATCH', body: { specialists: { qa: { enabled: false }, security: { enabled: false } }, ...settings } });
   assert.equal(r.status, 200, JSON.stringify(r.body));
   const phase = app.roadmap.add(p.id, { kind: 'owner' }, { level: 'phase', title: 'Core' });
   const tool = async (tname: string, args: Record<string, unknown>) => (await app.cto['execute'](p.id, { id: 'x', name: tname, arguments: args })).output;

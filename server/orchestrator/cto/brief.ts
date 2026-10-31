@@ -1,6 +1,6 @@
 // The CTO's opening brief and its wake messages, rendered by code from the database (docs/ORCHESTRATOR.md §3.2).
 // Never summarised by a model: every line is a record or a field copied from one.
-import type { OrchSettings } from '../settings.ts';
+import { securityReviewer, type OrchSettings } from '../settings.ts';
 import type { Store } from '../../core/store.ts';
 import type { Roadmap, TreeNode } from '../../core/roadmap.ts';
 import { renderTree } from '../../core/roadmapTools.ts';
@@ -42,7 +42,19 @@ export function renderProjectSettings(s: OrchSettings | undefined): string {
     `Protected paths (always wait for the owner): ${list(s.protectedGlobs)}`,
     `Network for Claude workers: ${list(s.allowedDomains)}`,
     `Worker turn limit: ${s.workerMaxTurns ?? 'none'}`,
+    ...renderSpecialists(s),
   ].join('\n');
+}
+
+/** The specialists, as the CTO sees them (brief and settings_get). */
+export function renderSpecialists(s: OrchSettings): string[] {
+  const sp = s.specialists;
+  const sec = securityReviewer(s);
+  return [
+    `QA / test engineer: ${sp.qa.enabled ? `on (${sp.qa.model}${sp.qa.effort ? `, ${sp.qa.effort}` : ''}; test paths ${sp.qa.testGlobs.join(', ')}). Every new ticket's acceptance tests are written first and must fail on the base; start its worker after qa_ready. Workers may not change those tests without qa_test_change_approve.` : 'off (qa_request still runs it for one ticket).'}`,
+    `Security reviewer: ${sp.security.enabled ? `on (${sec.kind} ${sec.model}); a required reviewer when an output changes ${sp.security.securityGlobs.length ? sp.security.securityGlobs.join(', ') : 'no listed paths'}, or when you request it (security_review_request). High or critical findings always go to the owner.` : 'off.'}`,
+    `Technical writer: ${sp.writer.enabled ? `on (${sp.writer.model}; docs paths ${sp.writer.docsGlobs.join(', ')}). After merges it opens a docs ticket that is checked, reviewed and merged like any other.` : 'off.'}`,
+  ];
 }
 
 export function ticketLine(t: Ticket): string {
@@ -173,5 +185,22 @@ function renderEvent(e: CtoEvent, lookup: { topic: (discussionId: string) => str
       return `The owner reverted the merge of ticket ${p.ticketId} (${String(p.mergeCommit).slice(0, 12)}, revert ${String(p.revertCommit).slice(0, 12)}). Its roadmap item is back to Ready; do not start it again unless the owner asks.`;
     case 'schedule':
       return `schedule: ${JSON.stringify(p)}`;
+    case 'qa_ready': {
+      const lists = [
+        Array.isArray(p.notCovered) && p.notCovered.length ? `Not covered by tests:\n${p.notCovered.map((n: any) => `- criterion ${n.index}: ${n.reason}`).join('\n')}` : '',
+        Array.isArray(p.alreadySatisfied) && p.alreadySatisfied.length ? `Already met by the current code (their tests pass now):\n${p.alreadySatisfied.map((n: any) => `- criterion ${n.index}: ${n.reason}`).join('\n')}` : '',
+      ].filter(Boolean).join('\n');
+      return `QA tests for ticket ${p.ticketId} "${p.title}" are ready (${p.status === 'red' ? 'they fail on the base, as they should' : 'every covered criterion is already met by the base'}): ` +
+        `${p.tests} tests in ${(p.testFiles ?? []).join(', ')}, commit ${String(p.commitSha).slice(0, 12)}, covering criteria ${(p.criteriaCovered ?? []).join(', ') || 'none'}.` +
+        `${lists ? `\n${untrusted('qa-report', lists)}` : ''}\nStart the worker with worker_spawn; it starts from these tests and may not change them without qa_test_change_approve.`;
+    }
+    case 'qa_failed':
+      return `QA could not prepare acceptance tests for ticket ${p.ticketId}${p.title ? ` "${p.title}"` : ''}: ${p.reason}\nRetry with qa_request, or start the worker without tests (worker_spawn with without_qa_reason) and tell the owner why.`;
+    case 'qa_tests_protected':
+      return `The worker on ticket ${p.ticketId} (attempt ${p.attempt}, output ${p.output}) changed QA test files (${(p.paths ?? []).join(', ')}); the app undid it and told the worker.`;
+    case 'writer_done':
+      return p.skipped
+        ? `The technical writer did not start for the merges ${(p.merges ?? []).map((m: any) => String(m.mergeCommit).slice(0, 12)).join(', ')}: ${p.reason}`
+        : `The technical writer produced output ${p.output} on docs ticket ${p.ticketId} (${(p.files ?? []).map((f: any) => f.path).join(', ') || 'no files listed'}); it goes through checks, review and merge like any ticket.`;
   }
 }
