@@ -16,6 +16,8 @@ export interface Project {
 export interface Group {
   id: string; projectId: string; name: string; instructions: string; defaultRoute: string; defaultMode: Mode;
   autoLimit: number; settleCeiling: number; approveEach: boolean; synthesizerId: string | null; createdAt: string; lastActivityAt: string;
+  /** Tool-call rounds one reply may make (owner setting, 1–500). */
+  maxToolRounds: number;
 }
 export interface Participant {
   id: string; groupId: string; name: string; handle: string; provider: ProviderId; model: string; effort: Effort | null;
@@ -69,13 +71,24 @@ export interface GroupView { group: Group; participants: Participant[]; discussi
 export interface DiscussionView {
   discussion: Discussion; messages: Message[]; runs: Run[]; budgets: Budget[]; repoId?: string | null; repo?: Repo | null;
   document?: DiscussionDocument | null;
+  /** runId → number of stored activity entries (reasoning, tool calls/results). */
+  activity?: Record<string, number>;
 }
+
+/** One entry of a reply's activity, exactly as the provider streamed it (server/core/activity.ts). */
+export type ActivityKind = 'reasoning' | 'tool_call' | 'tool_result' | 'notice' | 'truncated';
+export interface ActivityEntry {
+  seq: number; kind: ActivityKind; createdAt?: string;
+  text?: string; callId?: string; name?: string; args?: string; ok?: boolean;
+}
+export interface ActivityUpdate extends ActivityEntry { append?: boolean }
 
 /** Every event carries the project it belongs to (provider.status, handled separately, has none). */
 export type AppEvent =
   | { type: 'message.created' | 'message.updated'; projectId?: string; discussionId: string; message: Message }
   | { type: 'run.updated'; projectId?: string; discussionId: string; run: Run }
   | { type: 'run.delta'; projectId?: string; discussionId: string; runId: string; delta: string }
+  | { type: 'run.activity'; projectId?: string; discussionId: string; runId: string; update: ActivityUpdate }
   | { type: 'discussion.updated'; projectId?: string; discussionId: string; discussion: Discussion }
   | { type: 'artifact.updated'; discussionId?: string; projectId: string; artifactId: string }
   | { type: 'kb.updated'; projectId: string }
@@ -337,7 +350,7 @@ export interface CtoView {
 // ---------- settings (server/core/appSettings.ts, http/api-settings.ts) ----------
 export type DefaultsProvider = 'chatgpt' | 'claude-cli' | 'openrouter';
 export interface DiscussionDefaults {
-  template: 'product' | 'critical' | 'blank'; mode: Mode; autoLimit: number; settleCeiling: number;
+  template: 'product' | 'critical' | 'blank'; mode: Mode; autoLimit: number; settleCeiling: number; maxToolRounds: number;
   models: Partial<Record<DefaultsProvider, { model: string; effort: Effort | null }>>;
 }
 export interface WorkDefaults extends Omit<OrchSettings, 'notes'> { ctoModel: string; ctoEffort: string }

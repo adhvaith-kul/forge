@@ -8,6 +8,10 @@ export interface FakeReply {
   /** Text is streamed in chunks of this many characters (default: whole words). */
   chunkDelayMs?: number;
   toolCalls?: { name: string; arguments: unknown }[];
+  /** Reasoning streamed before the tool calls and text (each string is one delta). */
+  reasoning?: string[];
+  /** Pause after each reasoning delta (lets live views be exercised). */
+  reasoningDelayMs?: number;
   error?: { code: string; message: string; retryable?: boolean };
   reportedModel?: string;
 }
@@ -52,14 +56,19 @@ export class FakeProvider implements ProviderAdapter {
       yield { type: 'error', code: 'model_mismatch', message: `reported ${reply.reportedModel}`, retryable: false };
       return;
     }
-    if (reply.error) {
-      yield { type: 'error', code: reply.error.code, message: reply.error.message, retryable: !!reply.error.retryable };
-      return;
+    // Reasoning and tool calls come first, so an error can follow them (like a real tool-limit stop).
+    for (const delta of reply.reasoning ?? []) {
+      if (reply.reasoningDelayMs && await sleep(reply.reasoningDelayMs, req.signal)) { yield { type: 'cancelled', partialText: '' }; return; }
+      yield { type: 'reasoning', delta };
     }
     for (const [i, tc] of (reply.toolCalls ?? []).entries()) {
       const call: ToolCall = { id: `call_${idx}_${i}`, name: tc.name, arguments: tc.arguments };
       yield { type: 'tool_call', call };
       if (req.executeTool) yield { type: 'tool_result', result: await req.executeTool(call) };
+    }
+    if (reply.error) {
+      yield { type: 'error', code: reply.error.code, message: reply.error.message, retryable: !!reply.error.retryable };
+      return;
     }
     const text = reply.text ?? '';
     let partial = '';

@@ -247,6 +247,23 @@ async function turn(content: string) {
     prefix = `Tool said: ${r.text}. `;
   }
 
+  // Thinking (shapes of Claude Code stream-json): streamed deltas + the full block in the assistant message
+  // ([[thinking]]), only the full block ([[thinking_full]]), or a redacted block ([[thinking_redacted]]).
+  if (tags.has('thinking') || tags.has('thinking_redacted')) {
+    const ev = (event: Record<string, unknown>) => out({ type: 'stream_event', event, parent_tool_use_id: null, session_id: sessionId, uuid: uuid() });
+    ev({ type: 'message_start', message: { model: asstModel, id: 'msg_t' } });
+    if (tags.has('thinking_redacted')) ev({ type: 'content_block_start', index: 0, content_block: { type: 'redacted_thinking', data: 'xyz' } });
+    else {
+      ev({ type: 'content_block_start', index: 0, content_block: { type: 'thinking', thinking: '' } });
+      for (const d of ['Let me check ', 'the repository.']) ev({ type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: d } });
+      ev({ type: 'content_block_stop', index: 0 });
+    }
+    out({ type: 'assistant', message: { model: asstModel, role: 'assistant', id: 'msg_t', content: [tags.has('thinking_redacted') ? { type: 'redacted_thinking', data: 'xyz' } : { type: 'thinking', thinking: 'Let me check the repository.', signature: 's' }] }, parent_tool_use_id: null, session_id: sessionId, uuid: uuid() });
+  }
+  if (tags.has('thinking_full')) {
+    out({ type: 'assistant', message: { model: asstModel, role: 'assistant', id: 'msg_f', content: [{ type: 'thinking', thinking: 'Whole block only.', signature: 's' }] }, parent_tool_use_id: null, session_id: sessionId, uuid: uuid() });
+  }
+
   const reply = `${prefix}Echo(turn=${turnNo}): ${clean}`;
   const slow = tags.has('slow') || tags.has('ignore_interrupt');
   if (tags.has('crash')) {

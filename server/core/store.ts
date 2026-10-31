@@ -12,9 +12,15 @@ export interface Project {
   /** Orchestrator work mode (docs/ORCHESTRATOR.md §6): off = no implementation agent may start for this project. */
   workMode: boolean;
 }
+/** Tool-call rounds one reply may make, unless the group says otherwise (owner setting, 1–500). */
+export const DEFAULT_MAX_TOOL_ROUNDS = 40;
+export const MAX_TOOL_ROUNDS_RANGE = [1, 500] as const;
+
 export interface Group {
   id: string; projectId: string; name: string; instructions: string;
   defaultRoute: string; defaultMode: Mode; autoLimit: number; settleCeiling: number; approveEach: boolean;
+  /** Owner setting: tool-call rounds one reply may make (GPT and OpenRouter; Claude Code runs its own loop). */
+  maxToolRounds: number;
   synthesizerId: string | null; createdAt: string; lastActivityAt: string;
 }
 export interface Participant {
@@ -96,6 +102,7 @@ const mapProject = (r: Row): Project => ({
 const mapGroup = (r: Row): Group => ({
   id: r.id, projectId: r.project_id, name: r.name, instructions: r.instructions, defaultRoute: r.default_route,
   defaultMode: r.default_mode, autoLimit: r.auto_limit, settleCeiling: r.settle_ceiling, approveEach: !!r.approve_each,
+  maxToolRounds: r.max_tool_rounds ?? 40,
   synthesizerId: r.synthesizer_id, createdAt: r.created_at, lastActivityAt: r.last_activity_at,
 });
 const mapParticipant = (r: Row): Participant => ({
@@ -178,12 +185,12 @@ export class Store {
 
   // ---------- groups ----------
   createGroup(g: { projectId: string; name: string; instructions?: string; defaultRoute?: string; defaultMode?: Mode;
-    autoLimit?: number; settleCeiling?: number; approveEach?: boolean }): Group {
+    autoLimit?: number; settleCeiling?: number; approveEach?: boolean; maxToolRounds?: number }): Group {
     const id = newId('g_'); const now = nowIso();
     this.db.prepare(`INSERT INTO groups (id, project_id, name, instructions, default_route, default_mode, auto_limit,
-      settle_ceiling, approve_each, created_at, last_activity_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)`)
+      settle_ceiling, approve_each, max_tool_rounds, created_at, last_activity_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`)
       .run(id, g.projectId, g.name, g.instructions ?? '', g.defaultRoute ?? 'last', g.defaultMode ?? 'manual',
-        g.autoLimit ?? 4, g.settleCeiling ?? 12, g.approveEach ? 1 : 0, now, now);
+        g.autoLimit ?? 4, g.settleCeiling ?? 12, g.approveEach ? 1 : 0, g.maxToolRounds ?? DEFAULT_MAX_TOOL_ROUNDS, now, now);
     return this.group(id)!;
   }
   group(id: string) { const r = this.db.prepare('SELECT * FROM groups WHERE id=?').get(id); return r ? mapGroup(r) : undefined; }
@@ -194,8 +201,9 @@ export class Store {
     const cur = this.group(id); if (!cur) throw new Error('group not found');
     const n = merge(cur, patch);
     this.db.prepare(`UPDATE groups SET name=?, instructions=?, default_route=?, default_mode=?, auto_limit=?, settle_ceiling=?,
-      approve_each=?, synthesizer_id=? WHERE id=?`)
-      .run(n.name, n.instructions, n.defaultRoute, n.defaultMode, n.autoLimit, n.settleCeiling, n.approveEach ? 1 : 0, n.synthesizerId, id);
+      approve_each=?, max_tool_rounds=?, synthesizer_id=? WHERE id=?`)
+      .run(n.name, n.instructions, n.defaultRoute, n.defaultMode, n.autoLimit, n.settleCeiling, n.approveEach ? 1 : 0, n.maxToolRounds,
+        n.synthesizerId, id);
     return this.group(id)!;
   }
   touchGroup(id: string) { this.db.prepare('UPDATE groups SET last_activity_at=? WHERE id=?').run(nowIso(), id); }

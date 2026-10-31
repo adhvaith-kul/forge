@@ -11,7 +11,7 @@ import {
 import { DOC_FONTS, INSTALLED_FONT_NAME, UI_FONTS, type DocFontId, type UiFontId } from '../fonts.ts';
 import { IS_MAC, SHORTCUTS, is, keysOf, type Shortcut, type ShortcutGroup } from '../shortcuts.ts';
 import { MODE_DESC, MODE_LABEL, providerLabel } from '../lib.ts';
-import { AccountsPanel, ModelPicker } from './Dialogs.tsx';
+import { AccountsPanel, ModelPicker, TOOL_ROUNDS_HINT } from './Dialogs.tsx';
 import { OrchSettingsFields, fromOrchForm, toOrchForm, type OrchForm } from './Merge.tsx';
 import { Banner, Button, Checkbox, ClaudeStar, IconButton, RadioGroup, Segmented, Stepper, Tabs, confirmAction, SectionHeader, OptionCard, Card } from '../ui/index.ts';
 import { hasOpenLayer } from '../ui/overlay/layers.ts';
@@ -242,7 +242,7 @@ function DiscussionDefaultsCard({ value }: { value: DiscussionDefaults }) {
       // Providers whose default was removed are sent as null (the owner then chooses each time).
       const models: Record<string, { model: string; effort: Effort | null } | null> = {};
       for (const p of PROVIDERS) models[p] = d.models[p] ?? null;
-      await api.updateDiscussionDefaults({ template: d.template, mode: d.mode, autoLimit: d.autoLimit, settleCeiling: d.settleCeiling, models });
+      await api.updateDiscussionDefaults({ template: d.template, mode: d.mode, autoLimit: d.autoLimit, settleCeiling: d.settleCeiling, maxToolRounds: d.maxToolRounds, models });
       await loadSettings();
       toast('Discussion defaults saved', 'info');
     } catch (e) { setError((e as Error).message); }
@@ -262,6 +262,10 @@ function DiscussionDefaultsCard({ value }: { value: DiscussionDefaults }) {
       <div className="settings-row">
         <span className="field-label">“{MODE_LABEL.settle}” maximum turns</span>
         <Stepper label="Maximum automatic turns" value={d.settleCeiling} min={1} max={100} onChange={settleCeiling => setD({ ...d, settleCeiling })} />
+      </div>
+      <div className="settings-row">
+        <span className="field-label" data-tip={TOOL_ROUNDS_HINT}>Tool rounds per reply</span>
+        <Stepper label="Tool rounds per reply" value={d.maxToolRounds} min={1} max={500} onChange={maxToolRounds => setD({ ...d, maxToolRounds })} />
       </div>
       <fieldset className="orch-group">
         <legend className="field-label">Models · preselected for a new participant on each provider</legend>

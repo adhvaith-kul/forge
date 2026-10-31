@@ -5,7 +5,8 @@ import { Avatar, Button, ClaudeStar, Icon, IconButton, Status, LinkButton, Parti
 import { Markdown } from './Markdown.tsx';
 import { REASON_LABEL, participantInk, startsWithMention, timeLabel } from '../lib.ts';
 import { api } from '../api.ts';
-import { attempt, openDocVersion, openRoadmapChanges, openWork, toast } from '../store.ts';
+import { attempt, openDocVersion, openRoadmapChanges, openWork, toast, useStore } from '../store.ts';
+import { ActivityDisclosure, LiveActivity, stopRun } from './Activity.tsx';
 import { scrollMotion } from '../theme.ts';
 
 export function scrollToMessage(id: string) {
@@ -48,6 +49,8 @@ export const MessageItem = memo(function MessageItem({ m, people, byId, onReply,
   const model = m.meta.modelReported;
   const edits = m.meta.documentEdits ?? [];
   const roadmap = m.runId ? m.meta.roadmapChanges : undefined;
+  // Stored activity entries for this reply (from the server's count, or what streamed live).
+  const activityCount = useStore(s => (m.runId ? s.discussionView?.activity?.[m.runId] : undefined)) ?? 0;
 
   const copy = () => void navigator.clipboard.writeText(m.text).then(() => toast('Copied', 'info'));
   const canRetry = !owner && (m.status === 'failed' || m.status === 'stopped' || m.status === 'unknown') && discussionActive && !superseded;
@@ -95,6 +98,7 @@ export const MessageItem = memo(function MessageItem({ m, people, byId, onReply,
             </div>
           )}
         </div>
+        {!owner && m.runId && activityCount > 0 && <ActivityDisclosure runId={m.runId} count={activityCount} />}
         {(edits.length > 0 || roadmap) && (
           <div className="doc-edits">
             {edits.map(e => (
@@ -187,6 +191,7 @@ export function LiveRun({ run, text, p }: { run: Run; text: string | undefined; 
           {run.automatic && <span className="msg-meta">Automatic</span>}
           {run.kind === 'synthesis' && <span className="msg-meta">Writing the wrap-up</span>}
         </header>
+        <LiveActivity runId={run.id} onStop={stopRun(run.id)} />
         <div className={`bubble${run.kind === 'synthesis' ? ' synthesis' : ''}`}>
           {text ? <Markdown text={text} />
             : p?.provider === 'claude-cli' ? <ClaudeStar color={participantInk(p.color)} label={`${name} is thinking`} />

@@ -683,4 +683,17 @@ CREATE TABLE app_settings_log (
 DELETE FROM work_usage WHERE root_id IS NOT NULL;
 UPDATE work_usage_cursor SET seq = 0 WHERE id = 1;
 `,
+  /* 13 — Live activity: a per-group limit on tool-call rounds per reply (owner setting, default 40), and each reply's
+     activity (reasoning text and tool calls/results exactly as the provider streamed them), kept for the
+     "Reasoning and activity" disclosure. Activity is display-only: it is never sent back to a model. */ `
+ALTER TABLE groups ADD COLUMN max_tool_rounds INTEGER NOT NULL DEFAULT 40;
+CREATE TABLE run_activity (
+  run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+  seq INTEGER NOT NULL,                     -- 1, 2, … within the run
+  kind TEXT NOT NULL,                       -- reasoning | tool_call | tool_result | notice | truncated
+  payload TEXT NOT NULL,                    -- JSON: { text } | { callId, name, args } | { callId, ok, text } | { text }
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (run_id, seq)
+);
+`,
 ];

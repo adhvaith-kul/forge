@@ -119,6 +119,21 @@ const devSwitch = (req: TurnRequest): FakeReply | undefined => {
   if (t.lastIndexOf('[simulate long reply]') > t.lastIndexOf('<message ')) {
     return { text: LONG_REPLY, chunkDelayMs: 2 };
   }
+  // Dev-only: '[simulate activity]' streams reasoning, a few tool calls (one failing) and then the reply, slowly, so the
+  // live "Reasoning and activity" block and the disclosure afterwards can be watched (and stopped).
+  if (t.lastIndexOf('[simulate activity]') > t.lastIndexOf('<message ')) {
+    return {
+      reasoning: ['The owner wants the shopping list scoped. ', 'I should check the spec and the roadmap first, ', 'then propose the smallest step.',
+        '\n\nThe spec already defines Ingredient and Recipe; ', 'aggregation by name and unit is the missing piece.'],
+      reasoningDelayMs: 250,
+      toolCalls: [
+        { name: 'list_documents', arguments: {} },
+        { name: 'roadmap_read', arguments: {} },
+        { name: 'read_document', arguments: { document_id: 'missing', section: 'Shopping list' } },
+      ],
+      text: 'Checked the spec and the roadmap: the next step is `buildShoppingList(plan)`, merging ingredients by name and unit.', chunkDelayMs: 25,
+    };
+  }
   // Dev-only: '[simulate roadmap]' makes the participant plan work through the roadmap tools (live roadmap updates + chip).
   if (t.lastIndexOf('[simulate roadmap]') > t.lastIndexOf('<message ')) return roadmapReply(req);
   // Dev-only: '[simulate work]' animates a worker and a reviewer on the next open ticket (Work view, live org chart).

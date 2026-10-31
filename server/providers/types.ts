@@ -80,6 +80,8 @@ export type TurnEvent =
   | { type: 'session'; providerSessionId: string; resumed: boolean }
   | { type: 'model'; reported: string }
   | { type: 'text'; delta: string }
+  /** Reasoning text exactly as the provider streams it (GPT: reasoning summaries; Claude: thinking). Display only. */
+  | { type: 'reasoning'; delta: string }
   | { type: 'tool_call'; call: ToolCall }
   | { type: 'tool_result'; result: ToolResult }
   | { type: 'notice'; level: 'info' | 'warn'; code: string; message: string }
