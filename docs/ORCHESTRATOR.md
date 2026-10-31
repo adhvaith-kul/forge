@@ -293,14 +293,20 @@ live in `web/src/teamModel.ts` (pure, tested).
   come first, then reviewers newest output first; sub-agents nest under their parent; earlier attempts fold into one row.
   Default folding: Done tickets, earlier attempts, and a finished agent's sub-agents; anything live or waiting for the
   owner never folds; manual folds are remembered.
-- **Chart (v2, role lanes):** the CTO centred on top (sticky: it stays over the visible columns while the chart scrolls),
+- **Chart (v2, role lanes):** the CTO centred over the span of the ticket columns,
   one column per ticket (waiting for you first, then in progress; **Active | All** adds Done, muted, last), joined to
   the CTO by a bus line. Below, one **lane per role** in a fixed order — QA · Worker · GPT / Claude / OpenRouter review ·
   Design review · Security review · Writer — with the current attempt's latest agent of that role in each column, or an
-  aligned empty slot (`·`); a lane appears only when a visible column uses it; lane labels and the ticket row are
-  pinned. Every box is one size (`ChartBox`, 30ch × 3 single lines; full text in the tooltip). Sub-agents are a `⑂n`
+  aligned blank slot; a lane appears only when a visible column uses it. There is no label margin: every box names its
+  role (icon + "Worker", "Reviewer", "Designer", "Security", "QA", "Writer"), and each row is a named group for assistive
+  tech. Every box is one size (`ChartBox`, 30ch × 3 single lines; full text in the tooltip). Sub-agents are a `⑂n`
   badge on their worker (explicit `subagentCount`); earlier attempts a `↻n` badge on the ticket. Layout:
   `teamModel.chartLanes`; keys: ↑/↓ rows (skipping empty slots), ←/→ columns, Enter into the side pane.
+  - **Effort shown:** the set or observed effort; for an agent started without one, the model's default exactly as its
+    harness reports it — Codex app-server `model/list` (`defaultReasoningEffort`, read on startup and when the ChatGPT
+    account changes; no turn) — shown as "low (default)". Claude Code's `initialize` reports supported levels but no
+    default, so a Claude agent without an effort shows "the model's default (not reported)". Settings selects name the
+    empty option the same way ("Default (low)" / "Default (not reported)") and offer only reported values.
   - **Box lines** (fixed per kind): CTO — state · model·effort · "wakes on events · n queued"; ticket — title ·
     pipeline (work › checks › review › merge) + phase · the one action (Review merge / Answer / Reply) and verdict
     badges, or attempt/output + badges; worker — role + state · model·effort · time · ▸ tool · ⑂n; reviewer — role +

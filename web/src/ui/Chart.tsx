@@ -3,7 +3,8 @@
 //    right, two more single lines (cut with … and the full text in the tooltip) and an optional action. Its tone sets the
 //    emphasis by a fixed table: attention and danger are loud, live medium, quiet for finished work.
 //  - LaneGrid: boxes on a grid of role lanes — a centred top box, a row of column heads joined to it by a bus line, then
-//    one row per lane with pinned labels; empty slots keep the columns aligned and connectors pass straight through.
+//    one row per lane. Boxes describe themselves (no label margin; each row is a named group for assistive tech); empty
+//    slots are blank but keep the columns aligned, and connectors pass straight through them.
 //    When it is wider than its card, "← n" / "n more columns →" buttons say how many columns are out of view and scroll
 //    to them (keyboard reachable).
 //  - SidePane: a docked pane beside a view (close, full width), for the details of the selected box.
@@ -17,8 +18,10 @@ import { RowButton } from './Primitives.tsx';
 
 export type ChartTone = 'attention' | 'danger' | 'live' | 'normal' | 'quiet';
 
-export function ChartBox({ id, icon, name, state, line2, line3, tone = 'normal', selected, tip, tabStop, level, expanded, onSelect, className }: {
+export function ChartBox({ id, icon, name, label, state, line2, line3, tone = 'normal', selected, tip, tabStop, level, expanded, onSelect, className }: {
   id: string; icon: string; name: ReactNode;
+  /** Accessible name: the role and what it belongs to (e.g. "Reviewer for Implement setMeal, Done"). */
+  label?: string;
   /** The right side of line 1: a state glyph and word. */
   state?: ReactNode;
   line2?: ReactNode; line3?: ReactNode;
@@ -26,7 +29,7 @@ export function ChartBox({ id, icon, name, state, line2, line3, tone = 'normal',
   onSelect: () => void; className?: string;
 }) {
   return (
-    <RowButton data-chart-id={id} role="treeitem" aria-level={level} aria-selected={!!selected} aria-expanded={expanded}
+    <RowButton data-chart-id={id} role="treeitem" aria-label={label} aria-level={level} aria-selected={!!selected} aria-expanded={expanded}
       selected={selected} tabIndex={tabStop ? 0 : -1} data-tip={tip} onClick={onSelect}
       className={cx('chart-box', `tone-${tone}`, className)}>
       <span className="chart-line chart-l1">
@@ -40,16 +43,17 @@ export function ChartBox({ id, icon, name, state, line2, line3, tone = 'normal',
   );
 }
 
-/** An empty slot in a lane: the box's footprint with a muted dot, so the columns stay aligned. */
+/** An empty slot in a lane: the box's blank footprint, so the columns stay aligned. */
 export function ChartSlot() {
-  return <span className="chart-slot" aria-hidden="true">·</span>;
+  return <span className="chart-slot" aria-hidden="true" />;
 }
 
 export interface LaneGridColumn { id: string; head: ReactNode; cells: (ReactNode | null)[]; muted?: boolean }
 
 /**
- * Lanes × columns. `top` sits centred over the span of the columns; column heads join it by a bus line; each lane row has a
- * pinned label. A vertical connector runs down a column from its head to its last filled cell, through empty slots.
+ * Lanes × columns. `top` sits centred over the span of the columns; column heads join it by a bus line. Lane names are not
+ * drawn (every box names its role); they label each row for assistive tech. A vertical connector runs down a column from
+ * its head to its last filled cell, through empty slots.
  */
 export function LaneGrid({ top, headLabel, lanes, columns, label, onKeyDown, gridRef }: {
   top: ReactNode; headLabel: string; lanes: string[]; columns: LaneGridColumn[]; label: string;
@@ -77,22 +81,19 @@ export function LaneGrid({ top, headLabel, lanes, columns, label, onKeyDown, gri
       {/* ui-allow: --cols is the column count, the one dynamic value the centring of the top box needs. */}
       <div className="lane-grid" style={{ '--cols': columns.length } as CSSProperties}>
         <div className="lane-top-row">
-          <span className="lane-label lane-label-top" aria-hidden="true" />
           <div className={cx('lane-top', columns.length === 0 && 'is-alone')}>{top}</div>
         </div>
-        <div className={cx('lane-row lane-heads', columns.length === 1 && 'is-single')}>
-          <span className="lane-label">{headLabel}</span>
+        <div className={cx('lane-row lane-heads', columns.length === 1 && 'is-single')} role="group" aria-label={headLabel}>
           {columns.map(c => <div key={c.id} className={cx('lane-cell lane-head', c.muted && 'is-muted')}>{c.head}</div>)}
         </div>
         {lanes.map((lane, li) => (
-          <div key={lane} className="lane-row">
-            <span className="lane-label">{lane}</span>
+          <div key={`${li}:${lane}`} className="lane-row" role="group" aria-label={lane}>
             {columns.map((c, ci) => {
               const cell = c.cells[li];
               const through = li <= lastFilled[ci];
               return (
                 <div key={c.id} className={cx('lane-cell', through && 'is-joined', !cell && 'is-empty', c.muted && 'is-muted')}>
-                  {cell ?? <span className="chart-slot" aria-hidden="true">·</span>}
+                  {cell ?? <ChartSlot />}
                 </div>
               );
             })}
@@ -106,7 +107,7 @@ export function LaneGrid({ top, headLabel, lanes, columns, label, onKeyDown, gri
 
 /**
  * How many columns are out of view on each side of a scrolling LaneGrid (a column counts when any part of its head is
- * hidden; the pinned lane labels cover the left edge), and a scroll that brings the next hidden ones into view.
+ * hidden), and a scroll that brings the next hidden ones into view.
  */
 function useColumnOverflow(scroller: React.RefObject<HTMLDivElement | null>, count: number) {
   const [state, setState] = useState({ left: 0, right: 0 });
@@ -114,11 +115,10 @@ function useColumnOverflow(scroller: React.RefObject<HTMLDivElement | null>, cou
     const el = scroller.current;
     if (!el) return;
     const box = el.getBoundingClientRect();
-    const label = el.querySelector<HTMLElement>('.lane-heads > .lane-label')?.getBoundingClientRect().width ?? 0;
     let left = 0; let right = 0;
     for (const h of el.querySelectorAll<HTMLElement>('.lane-heads > .lane-head')) {
       const r = h.getBoundingClientRect();
-      if (r.left < box.left + label - 1) left++;
+      if (r.left < box.left - 1) left++;
       else if (r.right > box.right + 1) right++;
     }
     setState(s => (s.left === left && s.right === right ? s : { left, right }));
@@ -136,14 +136,13 @@ function useColumnOverflow(scroller: React.RefObject<HTMLDivElement | null>, cou
     const el = scroller.current;
     if (!el) return;
     const box = el.getBoundingClientRect();
-    const label = el.querySelector<HTMLElement>('.lane-heads > .lane-label')?.getBoundingClientRect().width ?? 0;
     const heads = [...el.querySelectorAll<HTMLElement>('.lane-heads > .lane-head')];
     // The first hidden head on that side ends up fully in view at that edge.
     const target = side === 'right' ? heads.find(h => h.getBoundingClientRect().right > box.right + 1)
-      : [...heads].reverse().find(h => h.getBoundingClientRect().left < box.left + label - 1);
+      : [...heads].reverse().find(h => h.getBoundingClientRect().left < box.left - 1);
     if (!target) return;
     const r = target.getBoundingClientRect();
-    const delta = side === 'right' ? r.right - box.right : r.left - (box.left + label);
+    const delta = side === 'right' ? r.right - box.right : r.left - box.left;
     el.scrollBy({ left: delta, behavior: scrollMotion() });
   };
   return { ...state, show };

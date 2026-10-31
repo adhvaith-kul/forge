@@ -201,6 +201,12 @@ export class CodexLimits {
     }
   }
 
+  /** Codex `model/list`: the models this account can use, with each one's reported default and supported efforts (no turn). */
+  async models(): Promise<unknown> {
+    await this.start();
+    return this.request('model/list', {});
+  }
+
   stop() { this.child?.kill(); }
 }
 

@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { attempt, setWorkMode, toast, useStore } from '../../store.ts';
 import { REVIEW_ROLE_LABEL, TERMINAL_STATES, WORKER_ROLE_LABEL, type AgentBlocked, type AgentNode, type CtoView, type MergeCard, type NodeState, type ReviewRole, type Ticket, type TicketPhase, type WorkerRole } from '../../types.ts';
 import { MergeCardView } from '../Merge.tsx';
+import { EFFORT_LABEL } from '../../lib.ts';
 import { Dialog, Switch, confirmAction } from '../../ui/index.ts';
 
 // ------------------------------------------------------------------ fixed mappings (mirrors of server constants)
@@ -37,6 +38,17 @@ export const nodeLabel = (n: AgentNode) => (n.kind === 'subagent' ? n.name
     : n.kind === 'worker' && n.role && n.role in WORKER_ROLE_LABEL ? WORKER_ROLE_LABEL[n.role as WorkerRole] : KIND_LABEL[n.kind]);
 export const modelOf = (n: AgentNode) => n.modelObserved ?? n.modelRequested;
 export const effortOf = (n: AgentNode) => n.effortObserved ?? n.effortRequested;
+/**
+ * The effort to show for an agent: the set or observed one; else the model's default exactly as its harness reported it
+ * ("low (default)"); else "not reported". `short` is for the chart's boxes.
+ */
+export function effortShown(n: AgentNode, short: Record<string, string>): { text: string | null; long: string } {
+  const set = effortOf(n);
+  if (set) return { text: short[set] ?? set, long: `${EFFORT_LABEL[set] ?? set} effort` };
+  const d = n.effortDefault;
+  if (d?.value) return { text: `${short[d.value] ?? d.value} (default)`, long: `${EFFORT_LABEL[d.value] ?? d.value} effort — the model's default, as ${d.source} reports it` };
+  return { text: null, long: "the model's default effort (not reported)" };
+}
 
 export function fmtTokens(n: number) {
   if (n < 1000) return String(n);

@@ -2,7 +2,7 @@
 import { HttpError, Router, type Ctx } from './server.ts';
 import type { Engine } from '../core/engine.ts';
 import { MAX_TOOL_ROUNDS_RANGE, type Store, type Mode } from '../core/store.ts';
-import type { Effort, ProviderAdapter, ProviderId } from '../providers/types.ts';
+import type { Effort, ModelCatalog, ProviderAdapter, ProviderId } from '../providers/types.ts';
 
 export interface SignInCapable {
   beginSignIn(): Promise<{ authorizeUrl: string }>;
@@ -22,6 +22,8 @@ export interface ApiDeps {
   groupDefaults?: () => { mode: Mode; autoLimit: number; settleCeiling: number; maxToolRounds?: number };
   /** Called after the owner creates a project, to copy the app-wide Work defaults into it. Returns notes for the owner. */
   onProjectCreated?: (projectId: string) => Promise<string[]> | string[];
+  /** Adds reported facts to a provider's model list (e.g. Codex default efforts for ChatGPT models). */
+  decorateModels?: (catalog: ModelCatalog) => ModelCatalog;
   /** Extra discussion fields owned by later milestones (e.g. the connected repo): PATCH input and GET output. */
   discussionExtras?: { patch(discussionId: string, body: any): void; view(discussionId: string): Record<string, unknown> };
 }
@@ -70,7 +72,8 @@ export function buildApi(deps: ApiDeps): Router {
   }));
   r.get('/providers/:id/models', async ({ params, query }) => {
     const p = must(deps.providers.find(x => x.id === params.id), 'provider');
-    return p.listModels({ refresh: query.get('refresh') === '1' });
+    const catalog = await p.listModels({ refresh: query.get('refresh') === '1' });
+    return deps.decorateModels ? deps.decorateModels(catalog) : catalog;
   });
   r.post('/providers/:id/signin', async ({ params }) => {
     const s = deps.signIn?.[params.id as ProviderId];

@@ -1,6 +1,6 @@
 // Build › Team › Chart (v2, docs/ORCHESTRATOR.md §4.3): role lanes. The CTO centred on top; one column per ticket,
 // joined to the CTO by a bus line; below, one row per role (QA, Worker, each reviewer, Writer) with the current
-// attempt's latest agent of that role in each column, or an aligned empty slot. Every box is the same size (ChartBox,
+// attempt's latest agent of that role in each column, or an aligned blank slot. No label margin: boxes name their role. Every box is the same size (ChartBox,
 // 28ch × 3 lines); sub-agents and earlier attempts are badges, details live in the side pane. Layout: teamModel.chartLanes;
 // keys: the shortcut registry. Explicit fields only.
 import { useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
@@ -9,7 +9,7 @@ import type { AgentNode, CtoView, Ticket } from '../../types.ts';
 import { EFFORT_LABEL } from '../../lib.ts';
 import { ChartBox, LaneGrid, LinkButton, PhasePipeline, Segmented, StateGlyph, cx, type ChartTone } from '../../ui/index.ts';
 import { is } from '../../shortcuts.ts';
-import { PAUSE_LABEL, PHASE_LABEL, ctoState, effortOf, elapsed, fmtDuration, modelOf, tokensDetail, useNow } from './shared.tsx';
+import { PAUSE_LABEL, PHASE_LABEL, ctoState, effortShown, elapsed, fmtDuration, modelOf, tokensDetail, useNow } from './shared.tsx';
 import {
   CTO_KEY, EFFORT_SHORT, laneLabels, PIPELINE_STEPS, agentTone, boxName, chartLanes, kindIcon, laneMove, laneOf, pipelineOf, qaLine, reviewLine,
   shownState, ticketActionOf, ticketBadges, ticketTone, type Badge, type LaneColumn, type Team,
@@ -47,7 +47,7 @@ export function TeamChart({ team, cto, workMode, selected, onMerge, onAnswer, on
   };
 
   const ctoBox = (
-    <ChartBox id={CTO_KEY} icon="cto" level={1} expanded name="CTO" tabStop={tabStop === CTO_KEY} selected={selected === CTO_KEY}
+    <ChartBox id={CTO_KEY} icon="cto" level={1} expanded name="CTO" label={`CTO, ${cs.label}`} tabStop={tabStop === CTO_KEY} selected={selected === CTO_KEY}
       tone={cs.tone === 'busy' ? 'live' : cs.tone === 'blocked' ? 'attention' : cs.tone === 'asleep' || cs.tone === 'off' ? 'quiet' : 'normal'}
       state={<><StateGlyph state={`cto-${cs.tone}`} claude /> {cs.label}</>}
       line2={`${cto.settings.model} · ${EFFORT_SHORT[cto.settings.effort] ?? cto.settings.effort}`} line3={<span className="hint">{cs.detail}</span>}
@@ -69,7 +69,7 @@ export function TeamChart({ team, cto, workMode, selected, onMerge, onAnswer, on
         }}><span className="chart-action-glyph" aria-hidden="true">{action.kind === 'merge' ? '▲' : '?'}</span> {action.label}</LinkButton>
       : null;
     return (
-      <ChartBox id={c.id} icon="ticket" level={2} expanded name={t.title} tabStop={tabStop === c.id} selected={selected === c.id}
+      <ChartBox id={c.id} icon="ticket" level={2} expanded name={t.title} label={`Ticket ${t.title}, ${phaseText(t)}`} tabStop={tabStop === c.id} selected={selected === c.id}
         tone={ticketTone(c.group)} tip={`${t.title} · ${phaseText(t)}`}
         line2={<><PhasePipeline steps={pipelineOf(t.state.phase)} labels={PIPELINE_STEPS} /> <span className={`tt-phase ph-${t.state.phase}`}>{phaseText(t)}</span></>}
         line3={<>{act}{act && badges.length ? ' ' : ''}<Badges badges={act ? badges.filter(b => b.tone !== 'plain') : badges} /></>}
@@ -80,7 +80,7 @@ export function TeamChart({ team, cto, workMode, selected, onMerge, onAnswer, on
   const agentBox = (n: AgentNode, c: LaneColumn): ReactNode => {
     const st = shownState(n);
     const age = elapsed(n, now);
-    const model = modelOf(n); const effort = effortOf(n);
+    const model = modelOf(n); const eff = effortShown(n, EFFORT_SHORT);
     const lane = laneOf(n);
     const t = c.group ? ticketsById.get(c.group.ticket.id) : undefined;
     let line3: ReactNode;
@@ -94,10 +94,11 @@ export function TeamChart({ team, cto, workMode, selected, onMerge, onAnswer, on
       line3 = <span className="num">{parts.join(' · ') || ' '}</span>;
     }
     return (
-      <ChartBox id={n.id} icon={kindIcon(n)} level={3} name={boxName(n)} tabStop={tabStop === n.id} selected={selected === n.id}
+      <ChartBox id={n.id} icon={kindIcon(n)} level={3} name={boxName(n)}
+        label={`${boxName(n)}${c.group ? ` for ${c.group.ticket.title}` : ''}, ${st.label}`} tabStop={tabStop === n.id} selected={selected === n.id}
         tone={agentTone(n) as ChartTone} state={<><StateGlyph state={st.key} claude={n.harness === 'claude_code'} /> {st.label}</>}
-        line2={`${model ?? '—'}${effort ? ` · ${EFFORT_SHORT[effort] ?? effort}` : ''}`} line3={line3}
-        tip={`${model ?? 'model not reported'}${effort ? ` · ${EFFORT_LABEL[effort] ?? effort} effort` : ''} · ${tokensDetail(n.tokens)}${n.subagentCount ? ` · ${n.subagentCount} sub-agent${n.subagentCount === 1 ? '' : 's'}` : ''}`}
+        line2={`${model ?? '—'}${eff.text ? ` · ${eff.text}` : ''}`} line3={line3}
+        tip={`${model ?? 'model not reported'} · ${eff.long} · ${tokensDetail(n.tokens)}${n.subagentCount ? ` · ${n.subagentCount} sub-agent${n.subagentCount === 1 ? '' : 's'}` : ''}`}
         onSelect={() => open(n.id)} />
     );
   };

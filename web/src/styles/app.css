@@ -1125,25 +1125,19 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .team-chart-bar { display: flex; justify-content: flex-end; }
 .team-chart-empty { margin: 0; text-align: center; }
 /* Chart geometry is computed ONCE on .lane-grid and inherited as absolute lengths: a 'ch' would otherwise resolve
-   against each element's own font size (labels are smaller text), so rows of "the same width" would differ. */
+   against each element's own font size, so rows of "the same width" could differ. */
 @property --box-w { syntax: '<length>'; inherits: true; initial-value: 0px; }
-@property --label-w { syntax: '<length>'; inherits: true; initial-value: 0px; }
 @property --cell-w { syntax: '<length>'; inherits: true; initial-value: 0px; }
 /* When the grid is wider than its card: "← n" / "n more columns →" above it, at its two edges. */
 .lane-wrap { display: flex; flex-direction: column; min-width: 0; }
 .lane-overflow { display: flex; align-items: center; min-height: var(--row-xs); }
-/* The grid scrolls sideways inside its own area (lane labels stay pinned on the left); vertically it grows with its
-   content and the page scrolls, so the last lane is never clipped behind a hidden scrollbar. */
+/* The grid scrolls sideways inside its own area; vertically it grows with its content and the page scrolls, so the last
+   lane is never clipped behind a hidden scrollbar. Boxes name their own role, so there is no label margin: the boxes are
+   what is centred in the card. */
 .lane-scroll { overflow-x: auto; overflow-y: hidden; container-type: inline-size; padding-bottom: var(--sx-2); }
 .lane-grid { display: flex; flex-direction: column; width: max-content; margin-inline: auto; /* centred when it fits; scrolls from the left when wider */
-  --box-w: 30ch; --cell-w: calc(30ch + 2ch); --box-h: calc(3 * var(--lh-ui) + 2 * var(--py-2) + 2px); --lane-gap: var(--lh-ui); --label-w: 18ch; }
+  --box-w: 30ch; --cell-w: calc(30ch + 2ch); --box-h: calc(3 * var(--lh-ui) + 2 * var(--py-2) + 2px); --lane-gap: var(--lh-ui); }
 .lane-row, .lane-top-row { display: flex; align-items: stretch; }
-/* A twin of the lane-label column on the right, so the boxes — not boxes + labels — are what is centred in the card. */
-.lane-row::after, .lane-top-row::after { content: ""; flex: none; width: var(--label-w); }
-.lane-label { flex: none; width: var(--label-w); position: sticky; left: 0; z-index: 2; background: var(--canvas); padding-right: 1ch;
-  display: flex; align-items: flex-end; justify-content: flex-end; padding-bottom: calc(var(--box-h) / 2 - var(--lh-small) / 2);
-  font-size: var(--text-small); line-height: var(--lh-small); color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.lane-label-top { padding: 0; }
 /* The CTO sits centred over the span of the ticket columns (exactly as wide as them), so its stem always lands on the
    bus line's midpoint — or straight on the head's stem when there is one column. --cols is the column count. */
 .lane-top { position: relative; flex: none; width: calc(max(var(--cols), 1) * var(--cell-w)); display: flex; justify-content: center; padding-bottom: var(--lane-gap); }
@@ -1154,17 +1148,16 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
   height: calc(var(--box-h) + var(--lane-gap)); }
 /* Bus line: from the CTO across the heads; each head joins it. */
 .lane-heads .lane-cell::before { content: ""; position: absolute; top: 0; left: 0; right: 0; border-top: 1px solid var(--line-strong); }
-.lane-heads .lane-cell:nth-child(2)::before { left: 50%; }
+.lane-heads .lane-cell:first-child::before { left: 50%; }
 .lane-heads .lane-cell:last-child::before { right: 50%; }
 .lane-heads.is-single .lane-cell::before { display: none; }
 .lane-heads .lane-cell::after { content: ""; position: absolute; top: 0; left: 50%; height: var(--lane-gap); border-left: 1px solid var(--line-strong); }
 .lane-heads { position: sticky; top: 0; z-index: 1; background: var(--canvas); }
-.lane-heads .lane-label { z-index: 3; }
 /* Connectors run straight down a column to its last filled cell, through empty slots. */
 .lane-cell.is-joined::after { content: ""; position: absolute; top: 0; left: 50%; height: var(--lane-gap); border-left: 1px solid var(--line-strong); }
 .lane-cell.is-joined.is-empty::after { height: 100%; }
 .lane-cell.is-empty { align-items: center; padding-top: var(--lane-gap); }
-.chart-slot { width: var(--box-w); height: var(--box-h); display: flex; align-items: center; justify-content: center; color: var(--ink-3); position: relative; z-index: 1; }
+.chart-slot { width: var(--box-w); height: var(--box-h); display: block; position: relative; z-index: 1; }
 .lane-cell.is-joined.is-empty .chart-slot { background: transparent; }
 .lane-cell.is-muted .chart-box:not(.is-selected) { opacity: .8; }
 

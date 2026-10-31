@@ -11,6 +11,9 @@ export interface ModelInfo {
   /** Effort values this model accepts. `undefined` = not yet known (needs a live probe). */
   efforts?: Effort[];
   defaultEffort?: Effort;
+  /** ChatGPT models: what Codex app-server `model/list` reports (Codex runs GPT reviewers/workers). null = no default reported. */
+  codexDefaultEffort?: Effort | null;
+  codexEfforts?: Effort[];
   /** Free-form notes, e.g. "may bill usage credits". */
   notes?: string[];
 }

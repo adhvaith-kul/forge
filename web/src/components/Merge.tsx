@@ -270,6 +270,18 @@ export function OrchSettingsFields({ form, onChange }: { form: OrchForm; onChang
   const models = useReviewerModels();
   const set = (p: Partial<OrchForm>) => onChange({ ...form, ...p });
   const { on, model, effort } = form;
+  // Effort options for a model, from its harness's own report: GPT reviewers run in Codex (`model/list` reports the
+  // default and supported values); Claude Code reports supported values but no default. Nothing is assumed.
+  const effortOptions = (k: 'gpt' | 'claude', modelId: string) => {
+    const info = models[k].find(m => m.id === modelId);
+    const def = k === 'gpt' ? info?.codexDefaultEffort ?? null : null;
+    const reported = k === 'gpt' ? info?.codexEfforts : info?.efforts;
+    const values = reported?.length ? reported : REVIEW_EFFORTS;
+    return [
+      { value: '', label: def ? `Default (${(EFFORT_LABEL[def] ?? def).toLowerCase()})` : 'Default (not reported)' },
+      ...values.map(x => ({ value: x, label: EFFORT_LABEL[x] ?? x })),
+    ];
+  };
   const modelOptions = (k: 'gpt' | 'claude', current = model[k]) => [
     { value: '', label: 'Choose a model' },
     ...models[k].map(m => ({ value: m.id, label: m.displayName, secondary: m.id })),
@@ -290,7 +302,7 @@ export function OrchSettingsFields({ form, onChange }: { form: OrchForm; onChang
                   : <Select label={`${REVIEWER_LABEL[k]} reviewer model`} value={model[k]} onChange={v => set({ model: { ...model, [k]: v } })} options={modelOptions(k)} showSecondary mono />}
                 {k !== 'openrouter' && (
                   <Select label={`${REVIEWER_LABEL[k]} reviewer effort`} value={effort[k]} onChange={v => set({ effort: { ...effort, [k]: v } })}
-                    options={[{ value: '', label: 'Default effort' }, ...REVIEW_EFFORTS.map(x => ({ value: x, label: EFFORT_LABEL[x] ?? x }))]} />
+                    options={effortOptions(k as 'gpt' | 'claude', model[k])} />
                 )}
               </div>
             )}
@@ -304,7 +316,7 @@ export function OrchSettingsFields({ form, onChange }: { form: OrchForm; onChang
         <div className="row orch-reviewer-model">
           <Select label="Designer model" value={form.designerModel} onChange={v => set({ designerModel: v })} options={modelOptions('claude', form.designerModel)} showSecondary mono />
           <Select label="Designer effort" value={form.designerEffort} onChange={v => set({ designerEffort: v })}
-            options={[{ value: '', label: 'Default effort' }, ...REVIEW_EFFORTS.map(x => ({ value: x, label: EFFORT_LABEL[x] ?? x }))]} />
+            options={effortOptions('claude', form.designerModel)} />
         </div>
       </fieldset>
       <fieldset className="orch-group">
@@ -317,7 +329,7 @@ export function OrchSettingsFields({ form, onChange }: { form: OrchForm; onChang
               <div className="row orch-reviewer-model">
                 <Select label="QA model" value={form.qaModel} onChange={v => set({ qaModel: v })} options={modelOptions('claude', form.qaModel)} showSecondary mono />
                 <Select label="QA effort" value={form.qaEffort} onChange={v => set({ qaEffort: v })}
-                  options={[{ value: '', label: 'Default effort' }, ...REVIEW_EFFORTS.map(x => ({ value: x, label: EFFORT_LABEL[x] ?? x }))]} />
+                  options={effortOptions('claude', form.qaModel)} />
               </div>
               <label className="field">
                 <span className="field-label">Test paths · one per line; the only files QA may write</span>
@@ -351,7 +363,7 @@ export function OrchSettingsFields({ form, onChange }: { form: OrchForm; onChang
               <div className="row orch-reviewer-model">
                 <Select label="Writer model" value={form.writerModel} onChange={v => set({ writerModel: v })} options={modelOptions('claude', form.writerModel)} showSecondary mono />
                 <Select label="Writer effort" value={form.writerEffort} onChange={v => set({ writerEffort: v })}
-                  options={[{ value: '', label: 'Default effort' }, ...REVIEW_EFFORTS.map(x => ({ value: x, label: EFFORT_LABEL[x] ?? x }))]} />
+                  options={effortOptions('claude', form.writerModel)} />
               </div>
               <label className="field">
                 <span className="field-label">Documentation paths · one per line; the only files the writer may change</span>
