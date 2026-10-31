@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react';
-import { openMessage, openSettings, openUsage, openWork, selectDiscussion, selectGroup, useStore, attempt } from '../store.ts';
+import { STAGES, currentStage, openMessage, openSettings, openStage, openUsage, selectDiscussion, selectGroup, useStore, attempt, type StageId } from '../store.ts';
 import { ProjectSwitcher } from './Projects.tsx';
 import { api } from '../api.ts';
 import type { SearchResult } from '../types.ts';
-import { Button, Icon, IconButton, RowButton, Status } from '../ui/index.ts';
+import { Button, Icon, IconButton, RowButton, Status, cx } from '../ui/index.ts';
+import { digitKeys } from '../shortcuts.ts';
+import type { StageStatus } from '../types.ts';
 import { relativeDay } from '../lib.ts';
 
 export function Sidebar({ onNewProject, onNewGroup, onProviders, onNewDiscussion, onProjectSettings, onQuickSwitch }: {
@@ -18,9 +20,8 @@ export function Sidebar({ onNewProject, onNewGroup, onProviders, onNewDiscussion
   const providers = useStore(s => s.providers);
   const open = useStore(s => s.sidebarOpen);
   const appView = useStore(s => s.appView);
-  const workMode = useStore(s => s.projects.find(p => p.id === s.activeProjectId)?.workMode === true);
-  // Open CTO questions, as listed by the server for the Review inbox (explicit count).
-  const ctoQuestions = useStore(s => s.review?.questions?.length ?? 0);
+  const stage = useStore(s => currentStage(s));
+  const stages = useStore(s => s.stages);
   const [showEnded, setShowEnded] = useState(false);
 
   // A4 (explicit rule): the Settings entry flags accounts only while a provider used by the open group (or any provider,
@@ -43,59 +44,59 @@ export function Sidebar({ onNewProject, onNewGroup, onProviders, onNewDiscussion
       <div className="sidebar-scroll">
         {!projectId && <p className="sidebar-empty">No projects yet.</p>}
         {projectId && (
-          <ul className="group-list" aria-label="Group chats">
-            {groups && groups.length === 0 && (
-              <li><Button size="sm" onClick={() => onNewGroup(projectId)}>Create a group chat</Button></li>
-            )}
-            {(groups ?? []).map(g => (
-              <li key={g.id}>
-                <RowButton className="group-item" current={g.id === selectedGroupId}
-                  onClick={() => void attempt(() => selectGroup(g.id))}>
-                  <span className="group-hash">#</span>
-                  <span className="group-name">{g.name}</span>
-                </RowButton>
-                {g.id === selectedGroupId && groupView && (
-                  <ul className="disc-list" aria-label="Discussions">
-                    {visible.map(d => (
-                      <li key={d.id}>
-                        <RowButton className="disc-item" current={d.id === selectedDiscussionId}
-                          onClick={() => void attempt(() => selectDiscussion(d.id))}>
-                          <span className={`disc-dot ${d.status}`} data-tip={d.status === 'ended' ? 'Ended' : d.status === 'wrapping' ? 'Wrapping up' : 'Open'} aria-hidden="true" />
-                          <span className="disc-topic" title={d.topic || 'Untitled discussion'}>{d.topic || 'Untitled discussion'}</span>
-                          <span className="disc-date">{relativeDay(d.createdAt)}</span>
-                        </RowButton>
-                      </li>
-                    ))}
-                    {endedCount > 0 && (
-                      <li className="disc-more">
-                        <Button variant="more" size="sm" aria-expanded={showEnded} onClick={() => setShowEnded(v => !v)}>
-                          {showEnded ? 'Hide ended' : `Show ended (${endedCount})`}
-                        </Button>
-                      </li>
-                    )}
-                    <li>
-                      <RowButton className="disc-item disc-new" onClick={onNewDiscussion}>
-                        <span className="disc-new-plus" aria-hidden="true">+</span>
-                        <span className="disc-topic">New discussion</span>
+          <ol className="stage-list" aria-label="Stages">
+            {STAGES.map((id, i) => (
+              <li key={id} className={cx('stage', `stage-${id}`)}>
+                <StageRow id={id} n={i + 1} current={stage === id} status={stages?.find(x => x.id === id)} />
+                {id === 'define' && (
+                <ul className="group-list" aria-label="Group chats">
+                  {groups && groups.length === 0 && (
+                    <li><Button size="sm" onClick={() => onNewGroup(projectId)}>Create a group chat</Button></li>
+                  )}
+                  {(groups ?? []).map(g => (
+                    <li key={g.id}>
+                      <RowButton className="group-item" current={g.id === selectedGroupId}
+                        onClick={() => void attempt(() => selectGroup(g.id))}>
+                        <span className="group-hash">#</span>
+                        <span className="group-name">{g.name}</span>
                       </RowButton>
+                      {g.id === selectedGroupId && groupView && (
+                        <ul className="disc-list" aria-label="Discussions">
+                          {visible.map(d => (
+                            <li key={d.id}>
+                              <RowButton className="disc-item" current={d.id === selectedDiscussionId}
+                                onClick={() => void attempt(() => selectDiscussion(d.id))}>
+                                <span className={`disc-dot ${d.status}`} data-tip={d.status === 'ended' ? 'Ended' : d.status === 'wrapping' ? 'Wrapping up' : 'Open'} aria-hidden="true" />
+                                <span className="disc-topic" title={d.topic || 'Untitled discussion'}>{d.topic || 'Untitled discussion'}</span>
+                                <span className="disc-date">{relativeDay(d.createdAt)}</span>
+                              </RowButton>
+                            </li>
+                          ))}
+                          {endedCount > 0 && (
+                            <li className="disc-more">
+                              <Button variant="more" size="sm" aria-expanded={showEnded} onClick={() => setShowEnded(v => !v)}>
+                                {showEnded ? 'Hide ended' : `Show ended (${endedCount})`}
+                              </Button>
+                            </li>
+                          )}
+                          <li>
+                            <RowButton className="disc-item disc-new" onClick={onNewDiscussion}>
+                              <span className="disc-new-plus" aria-hidden="true">+</span>
+                              <span className="disc-topic">New discussion</span>
+                            </RowButton>
+                          </li>
+                        </ul>
+                      )}
                     </li>
-                  </ul>
+                  ))}
+                </ul>
                 )}
               </li>
             ))}
-          </ul>
+          </ol>
         )}
       </div>
       <div className="sidebar-foot">
-        {/* Work belongs to the open project: its org chart, tickets and CTO. */}
-        {projectId && (
-          <RowButton className="provider-btn" selected={appView === 'work'} onClick={() => openWork()} aria-current={appView === 'work' ? 'page' : undefined}>
-            <Icon name="org" size={14} />
-            <span>Work</span>
-            <span className={`work-flag${workMode ? ' is-on' : ''}`}>{workMode ? 'on' : 'off'}</span>
-            {ctoQuestions > 0 && <Status kind="review" dot tip="Open questions from the CTO">{ctoQuestions}</Status>}
-          </RowButton>
-        )}
         {/* Usage is app-wide, so it lives here rather than in a project's menus. */}
         <RowButton className="provider-btn" selected={appView === 'usage'} onClick={openUsage} aria-current={appView === 'usage' ? 'page' : undefined}>
           <Icon name="gauge" size={14} />
@@ -110,6 +111,26 @@ export function Sidebar({ onNewProject, onNewGroup, onProviders, onNewDiscussion
         </RowButton>
       </div>
     </nav>
+  );
+}
+
+const STAGE_NAME: Record<StageId, string> = { define: 'Define', design: 'Design', plan: 'Plan', build: 'Build' };
+const STAGE_HINT: Record<StageId, string> = {
+  define: 'Requirements and specs: your discussions with the product manager and tech lead',
+  design: 'The UI/UX designer: flows, screens and mockups',
+  plan: 'The roadmap: phases, features and steps',
+  build: 'The CTO and its team: tickets, workers, reviews and merges',
+};
+
+/** One stage of the assembly line: its number, name and one-line status (explicit, server-formatted). */
+function StageRow({ id, n, current, status }: { id: StageId; n: number; current: boolean; status?: StageStatus }) {
+  return (
+    <RowButton className="stage-row" current={current} aria-current={current ? 'page' : undefined} onClick={() => openStage(id)}
+      data-tip={`${STAGE_HINT[id]} · ${digitKeys('app.stage', n)}`}>
+      <span className="stage-num" aria-hidden="true">{n}</span>
+      <span className="stage-name">{STAGE_NAME[id]}</span>
+      {status && <span className={cx('stage-status', `tone-${status.tone}`)} data-tip={status.status}>{status.status}</span>}
+    </RowButton>
   );
 }
 

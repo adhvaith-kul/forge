@@ -16,7 +16,8 @@ export const UI_FONTS = ['jetbrains-mono', 'ibm-plex-mono', 'iosevka', 'fira-cod
 export const DOC_FONTS = ['ibm-plex-serif', 'source-serif-4', 'literata', 'newsreader'] as const;
 export const TEXT_SIZES = [90, 100, 110, 120] as const;
 export const LINE_SPACINGS = ['tight', 'normal', 'relaxed'] as const;
-export const DENSITIES = ['compact', 'comfortable'] as const;
+/** Grid: the strict character grid (the default); Compact and Comfortable loosen it. */
+export const DENSITIES = ['grid', 'compact', 'comfortable'] as const;
 export const MOTIONS = ['system', 'reduce', 'full'] as const;
 /** A font installed on the Mac, by family name: letters, digits, spaces, dots, hyphens and underscores only. */
 export const INSTALLED_FONT_NAME = /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}$/;
@@ -36,7 +37,7 @@ export interface AppearanceSettings {
 }
 export const DEFAULT_APPEARANCE: AppearanceSettings = {
   palette: 'tokyonight', mode: 'system', uiFont: { kind: 'bundled', id: 'jetbrains-mono' }, docFont: { kind: 'bundled', id: 'ibm-plex-serif' },
-  textSize: 100, lineSpacing: 'normal', density: 'comfortable', motion: 'system',
+  textSize: 100, lineSpacing: 'normal', density: 'grid', motion: 'system',
 };
 
 // ------------------------------------------------------------------------------------------------ defaults

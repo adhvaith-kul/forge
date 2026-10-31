@@ -241,6 +241,9 @@ export interface RoadmapEvent {
 }
 export interface RoadmapView { tree: RoadmapNode[]; nextUp: RoadmapNode[]; lastSeq: number; seenSeq: number; unseen: RoadmapEvent[] }
 
+/** One stage of the project's assembly line with its status line (server/http/api-stages.ts; fixed formats over explicit facts). */
+export interface StageStatus { id: 'define' | 'design' | 'plan' | 'build'; status: string; tone: 'attention' | 'active' | 'done' | 'idle' }
+
 // ---------- orchestrator (server/orchestrator/types.ts, tickets.ts, attempts.ts) ----------
 export type NodeKind = 'cto' | 'worker' | 'reviewer' | 'subagent';
 export type NodeState = 'queued' | 'starting' | 'running' | 'waiting_input' | 'idle' | 'completed' | 'failed' | 'stopped' | 'interrupted';

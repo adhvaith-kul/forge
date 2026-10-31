@@ -9,7 +9,8 @@ import { activeProject, connectEvents, loadInitial, openSettings, setState, toas
 import { BriefingDialog } from './components/Knowledge.tsx';
 import { UsageDashboard } from './components/Usage.tsx';
 import { RoadmapFull } from './components/Roadmap.tsx';
-import { WorkView } from './components/Work.tsx';
+import { BuildView } from './components/Build.tsx';
+import { DesignView } from './components/Design.tsx';
 import { token } from './api.ts';
 import { ConfirmHost, Toast, TooltipLayer } from './ui/index.ts';
 
@@ -40,7 +41,7 @@ export function App() {
   // Provider sign-in and keys live in Settings → Accounts.
   const openAccounts = useCallback(() => openSettings('accounts'), []);
   return (
-    <div className={`app${docsOpen && appView === 'main' ? ' with-docs' : ''}${appView === 'usage' ? ' is-usage' : ''}${appView === 'roadmap' ? ' is-roadmap' : ''}${appView === 'work' ? ' is-work' : ''}${appView === 'settings' ? ' is-settings' : ''}`}>
+    <div className={`app${docsOpen && appView === 'main' ? ' with-docs' : ''}${appView === 'usage' ? ' is-usage' : ''}${appView === 'roadmap' ? ' is-roadmap' : ''}${appView === 'work' ? ' is-work' : ''}${appView === 'design' ? ' is-work is-design' : ''}${appView === 'settings' ? ' is-settings' : ''}`}>
       <Sidebar onNewProject={() => setDialog({ kind: 'project' })} onNewGroup={pid => setDialog({ kind: 'group', projectId: pid })}
         onProviders={openAccounts} onNewDiscussion={() => setDialog({ kind: 'discussion' })}
         onProjectSettings={() => setDialog({ kind: 'projectSettings' })} onQuickSwitch={openQuick} />
@@ -52,10 +53,13 @@ export function App() {
         // App-wide usage dashboard (not project-scoped); the project view underneath keeps its state.
         <UsageDashboard />
       ) : appView === 'work' ? (
-        // The active project's Work view (org chart, tickets, the CTO), full width in place of the discussion.
-        <WorkView key={`work-${projectId ?? 'none'}`} />
+        // Stage 4 · Build: the CTO and its team, with sub-tabs.
+        <BuildView key={`build-${projectId ?? 'none'}`} />
+      ) : appView === 'design' ? (
+        // Stage 2 · Design (milestone S3 fills it).
+        <DesignView key={`design-${projectId ?? 'none'}`} />
       ) : appView === 'roadmap' ? (
-        // The active project's roadmap, full width in place of the discussion; Back returns to it.
+        // Stage 3 · Plan: the roadmap, full width.
         <RoadmapFull key={`roadmap-${projectId ?? 'none'}`} />
       ) : (<>
         {/* Keyed by project: local UI state (open forms, filters, expanded rows) never carries over to another project. */}
