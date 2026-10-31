@@ -7,7 +7,7 @@ import type { AgentNode, CtoDecision, CtoNote, CtoNoteLog, CtoQuestion, CtoView,
 import { timeLabel } from '../../lib.ts';
 import { StarterChips } from '../Starters.tsx';
 import { Markdown } from '../Markdown.tsx';
-import { Prose, Button, Card, Checkbox, ClaudeStar, IconButton, RadioGroup, Tabs, Tag, confirmAction, cx } from '../../ui/index.ts';
+import { Prose, Button, Card, Checkbox, ClaudeStar, IconButton, ParticipantName, RadioGroup, Tabs, Tag, confirmAction, cx } from '../../ui/index.ts';
 import { is } from '../../shortcuts.ts';
 import { NOTE_KEY, NOTE_MAX, clip, ctoState } from './shared.tsx';
 import { toast } from '../../store.ts';
@@ -286,7 +286,7 @@ function CtoNotes({ notes }: { notes: CtoNote[] }) {
       {editing === '' && <NoteEditor onDone={() => setEditing(null)} />}
       {notes.length === 0 && editing !== '' && <p className="hint">No notes yet.</p>}
       {notes.map(n => (
-        <article key={n.key} className="kb-item cto-note">
+        <article key={n.key} className="kb-item">
           <header><span className="cto-note-key">{n.key}</span><span className="spacer" /><span className="hint num">{n.body.length}/{NOTE_MAX}</span></header>
           {editing === n.key ? <NoteEditor note={n} onDone={() => setEditing(null)} /> : <>
             <div className="cto-note-body"><Markdown text={n.body} /></div>
@@ -301,7 +301,7 @@ function CtoNotes({ notes }: { notes: CtoNote[] }) {
         <ol className="rm-history cto-log">
           {[...log].reverse().map(l => (
             <li key={l.seq} className="rm-event">
-              <span className="rm-event-text"><span className="rm-actor">{l.actor === 'owner' ? 'You' : 'CTO'}</span>{' '}
+              <span className="rm-event-text"><ParticipantName>{l.actor === 'owner' ? 'You' : 'CTO'}</ParticipantName>{' '}
                 <span className="rm-event-what">{l.before === null ? 'created' : l.after === null ? 'deleted' : 'edited'} “{l.key}”</span></span>
               <span className="rm-time">{timeLabel(l.at)}</span>
             </li>

@@ -90,7 +90,7 @@ export function UsageMeter() {
     <Chip className={cx('usage-meter', `tone-${meterTone(pct)}`)} onClick={openUsage} data-tip={tip}
       aria-label={`Usage: ${PROVIDER_SHORT[top.provider]} ${top.short} at ${pct} percent. Open the usage dashboard.`}>
       <Meter size="sm" value={pct} tone={meterTone(pct)} />
-      <span className="meter-text">{PROVIDER_SHORT[top.provider]} {top.short} · <strong>{pct}%</strong></span>
+      <span>{PROVIDER_SHORT[top.provider]} {top.short} · <strong>{pct}%</strong></span>
     </Chip>
   );
 }
@@ -201,7 +201,7 @@ function LimitBar({ w, now }: { w: LimitWindow; now: number }) {
   return (
     <li className={cx('limit', flagged && 'is-flagged')}>
       <div className="limit-row">
-        <span className="limit-label">{w.label}</span>
+        <span>{w.label}</span>
         <span className="limit-pct">{w.usedPercent}%</span>
       </div>
       <Meter value={w.usedPercent} tone={flagged ? 'warn' : 'accent'} label={`${w.label}: ${w.usedPercent}% used`} />
@@ -245,7 +245,7 @@ function OpenRouterCard({ snap, now, busy, onRefresh }: { snap?: OpenRouterUsage
           <>
             {k.limit != null ? (
               <div className="limit">
-                <div className="limit-row"><span className="limit-label">Key limit{k.limitReset ? ` ${LIMIT_RESET_LABEL[k.limitReset] ?? `(${k.limitReset})`}` : ''}</span>
+                <div className="limit-row"><span>Key limit{k.limitReset ? ` ${LIMIT_RESET_LABEL[k.limitReset] ?? `(${k.limitReset})`}` : ''}</span>
                   <span className="limit-pct">{usd(k.limitRemaining)} left of {usd(k.limit)}</span></div>
                 <Meter value={k.limit > 0 && k.limitRemaining != null ? Math.min(100, Math.max(0, ((k.limit - k.limitRemaining) / k.limit) * 100)) : 0} />
               </div>
@@ -496,7 +496,7 @@ function DayCharts({ rows, since, days, providers }: { rows: DayRow[]; since: st
   }, [since, days]);
   const value = (p: ProviderId, day: string, f: ChartField) => { const r = rows.find(x => x.day === day && x.provider === p); return r ? r[f] : null; };
   return (
-    <section className="usection day-charts" aria-label="Tokens per day">
+    <section className="usection" aria-label="Tokens per day">
       <div className="chart-top">
         <h3 className="usection-title">Tokens per day</h3>
         <Segmented label="Token type" value={active} onChange={v => setField(v as ChartField)}

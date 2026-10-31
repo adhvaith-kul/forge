@@ -217,7 +217,7 @@ export function Collapsible({ rows, expanded, onToggle, children, enabled = true
  * sits in the view's toolbar or card actions; the panel goes where the view puts it. HelpDisclosure keeps both together.
  */
 export function HelpToggle({ open, onToggle, controls, label = 'How to read this' }: { open: boolean; onToggle: (open: boolean) => void; controls?: string; label?: string }) {
-  return <Button variant="more" size="sm" className="help-toggle" aria-expanded={open} aria-controls={controls} onClick={() => onToggle(!open)}>{label}</Button>;
+  return <Button variant="more" size="sm" aria-expanded={open} aria-controls={controls} onClick={() => onToggle(!open)}>{label}</Button>;
 }
 export function HelpPanel({ id, children }: { id?: string; children: ReactNode }) {
   return <div id={id} className="help-panel" role="note">{children}</div>;

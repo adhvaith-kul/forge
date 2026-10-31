@@ -84,7 +84,7 @@ export function TeamTab() {
     );
   }
   return (
-    <div className="build-team-wrap">
+    <div>
       <Card className="team-card" label="Team" title="Team"
         meta={<span data-tip={tokensDetail(totals)}>{`${team.totals.running} running · ${team.totals.agents} agent${team.totals.agents === 1 ? '' : 's'} · ${fmtTokens(totals.output)} out · ${fmtTokens(totals.cacheRead)} cached`}</span>}
         actions={<>
@@ -211,7 +211,7 @@ function TeamTable({ team, cto, workMode, selected, compact, onMerge }: {
         ? [{ from: 'agent', to: 'agent', content: t.title }, { from: 'state', to: 'time', content: phaseText(t) }]
         : [{ from: 'agent', to: 'task', content: <span className="tt-title"><span className="tt-title-text">{t.title}</span><span className="hint">{ticketPosition(t)}</span></span> },
           { from: 'model', to: 'effort', content: <span className="hint" data-tip={ticketVerdicts(t) || undefined}>{ticketVerdicts(t)}</span> },
-          { from: 'state', to: 'state', content: <span className={`tt-phase ph-${t.state.phase}`}>{phaseText(t)}</span> },
+          { from: 'state', to: 'state', content: <span className={`tk-phase ph-${t.state.phase}`}>{phaseText(t)}</span> },
           { from: 'time', to: 'cached', align: 'end', content: ticketAction(g, onMerge) ?? (collapsed && agents ? <span className="hint">{agents} agent{agents === 1 ? '' : 's'}</span> : null) }],
     };
     if (collapsed) return [head];
@@ -248,7 +248,7 @@ function TeamTable({ team, cto, workMode, selected, compact, onMerge }: {
   if (!sections.length) sections.push({ key: 'empty', rows: [] });
   return (
     <>
-      <TreeTable label="Agents" columns={COLUMNS} sections={sections} lead={lead} compact={compact} followFocus={compact} className="team-table" />
+      <TreeTable label="Agents" columns={COLUMNS} sections={sections} lead={lead} compact={compact} followFocus={compact} />
       {!team.groups.length && !team.others.length && (
         <EmptyState inline icon="org">No workers yet. The CTO cuts tickets from <strong>Ready</strong> roadmap items and starts workers on them.</EmptyState>
       )}

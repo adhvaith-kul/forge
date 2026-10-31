@@ -203,7 +203,7 @@ function ParticipantsMenu({ people, d, onSettings }: { people: Participant[]; d?
   const names = joinList(people.map(p => p.name));
   return (
     <Popover kind="dialog" label="Participants" placement="bottom-end" width={340} panelClassName="pp-panel" trigger={({ triggerProps }) => (
-      <Button size="sm" className="people-btn" {...triggerProps} aria-label={`Participants: ${names}`} data-tip={`Participants: ${names}`}>
+      <Button size="sm" {...triggerProps} aria-label={`Participants: ${names}`} data-tip={`Participants: ${names}`}>
         <span className="people-avatars" aria-hidden="true">
           {people.map(p => (
             <span key={p.id} className="people-avatar">

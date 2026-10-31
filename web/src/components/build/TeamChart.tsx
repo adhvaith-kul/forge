@@ -71,7 +71,7 @@ export function TeamChart({ team, cto, workMode, selected, onMerge, onAnswer, on
     return (
       <ChartBox id={c.id} icon="ticket" level={2} expanded name={t.title} label={`Ticket ${t.title}, ${phaseText(t)}`} tabStop={tabStop === c.id} selected={selected === c.id}
         tone={ticketTone(c.group)} tip={`${t.title} · ${phaseText(t)}`}
-        line2={<><PhasePipeline steps={pipelineOf(t.state.phase)} labels={PIPELINE_STEPS} /> <span className={`tt-phase ph-${t.state.phase}`}>{phaseText(t)}</span></>}
+        line2={<><PhasePipeline steps={pipelineOf(t.state.phase)} labels={PIPELINE_STEPS} /> <span className={`tk-phase ph-${t.state.phase}`}>{phaseText(t)}</span></>}
         line3={<>{act}{act && badges.length ? ' ' : ''}<Badges badges={act ? badges.filter(b => b.tone !== 'plain') : badges} /></>}
         onSelect={() => open(c.id)} />
     );

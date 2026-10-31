@@ -32,7 +32,7 @@ export function ChartBox({ id, icon, name, label, state, line2, line3, tone = 'n
     <RowButton data-chart-id={id} role="treeitem" aria-label={label} aria-level={level} aria-selected={!!selected} aria-expanded={expanded}
       selected={selected} tabIndex={tabStop ? 0 : -1} data-tip={tip} onClick={onSelect}
       className={cx('chart-box', `tone-${tone}`, className)}>
-      <span className="chart-line chart-l1">
+      <span className="chart-line">
         <span className="chart-icon"><Icon name={icon} size={14} /></span>
         <span className="chart-name">{name}</span>
         {state && <span className="chart-state">{state}</span>}
@@ -70,10 +70,10 @@ export function LaneGrid({ top, headLabel, lanes, columns, label, onKeyDown, gri
     <div className="lane-wrap">
     {(left > 0 || right > 0) && (
       <div className="lane-overflow">
-        {left > 0 && <Button size="sm" className="lane-more is-left" onClick={() => show('left')}
+        {left > 0 && <Button size="sm" onClick={() => show('left')}
           aria-label={`Scroll to the ${left} column${left === 1 ? '' : 's'} on the left`}>← {left}</Button>}
         <span className="spacer" />
-        {right > 0 && <Button size="sm" className="lane-more is-right" onClick={() => show('right')}
+        {right > 0 && <Button size="sm" onClick={() => show('right')}
           aria-label={`Scroll to the ${right} column${right === 1 ? '' : 's'} on the right`}>{right} more column{right === 1 ? '' : 's'} →</Button>}
       </div>
     )}

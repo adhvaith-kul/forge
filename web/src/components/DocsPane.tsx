@@ -45,7 +45,7 @@ export function DocsPane() {
   return (
     <aside className="docs" aria-label="Documents and knowledge" ref={ref}>
       <header className="docs-head">
-        <Tabs className="pane-tabs" label="Side pane" value={top} onChange={t => setRightTab(t === 'library' ? (tab === 'sources' ? 'sources' : 'knowledge') : t)} items={[
+        <Tabs label="Side pane" value={top} onChange={t => setRightTab(t === 'library' ? (tab === 'sources' ? 'sources' : 'knowledge') : t)} items={[
           // Counts only where something waits for the owner (Review); a dot marks unseen changes.
           { id: 'review' as const, label: 'Review', count: toReview },
           // A narrow (pinned) pane shows the short label; the long one stays the tab's accessible name.
@@ -56,7 +56,7 @@ export function DocsPane() {
           { id: 'library' as const, label: <>Library{processing > 0 && <span className="spinner" aria-label={`${processing} processing`} />}</> },
         ]} />
         {pinnable && (
-          <IconButton icon="pane" className="pane-pin" pressed={pinned && !pane.pinRefused} onClick={togglePanePinned}
+          <IconButton icon="pane" pressed={pinned && !pane.pinRefused} onClick={togglePanePinned}
             label={pinned ? 'Unpin: open the pane over the chat' : 'Pin the pane beside the chat'}
             tip={canPin(windowW) ? (pinned ? 'Unpin: the pane opens over the chat' : 'Pin the pane beside the chat') : 'Too narrow to pin: the chat needs at least 560px beside it'} />
         )}
@@ -241,7 +241,7 @@ function DocumentView({ detail, picker, onNewDocument }: { detail: DocDetail; pi
       )}
 
       {mode === 'read' && (
-        <div className={`doc-content doc-prose${shown.status === 'approved' ? ' approved' : ' draft'}${canCompare && showChanges && viewing === 'head' ? ' comparing' : ''}`}>
+        <div className="doc-content doc-prose">
           {canCompare && showChanges && viewing === 'head'
             ? <ChangesView approved={approved!.content!} head={head.content!} onUndo={h => void undo(h)} busyHunk={undoing} />
             : shown.content?.trim() ? <Markdown text={shown.content} /> : <p className="muted">This document is empty. Choose Edit to start writing.</p>}
