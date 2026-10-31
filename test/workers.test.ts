@@ -71,7 +71,7 @@ async function setup(name: string, settings: Record<string, unknown>, script: Re
   const rm = app.roadmap;
   const phase = rm.add(project.id, { kind: 'owner' }, { level: 'phase', title: 'Core' });
   const item = rm.add(project.id, { kind: 'owner' }, { parentId: phase.id, level: 'feature', title: `${name} feature`, acceptance: ['It works'] });
-  rm.setStatus(item.id, { kind: 'owner' }, 'ready');
+  rm.markReadyWithoutApproval(item.id, 'test setup: no spec document');
   const ticket = app.tickets.create(project.id, item.id);
   if (Object.keys(settings).length) {
     const r = await api(`/projects/${project.id}/orchestrator/settings`, { method: 'PATCH', body: settings });

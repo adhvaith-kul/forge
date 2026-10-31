@@ -5,7 +5,7 @@ import { api } from '../api.ts';
 import type { SearchResult } from '../types.ts';
 import { Button, Icon, IconButton, RowButton, Status, cx } from '../ui/index.ts';
 import { digitKeys } from '../shortcuts.ts';
-import type { StageStatus } from '../types.ts';
+import type { StageLine } from '../stageStatus.ts';
 import { relativeDay } from '../lib.ts';
 
 export function Sidebar({ onNewProject, onNewGroup, onProviders, onNewDiscussion, onProjectSettings, onQuickSwitch }: {
@@ -123,7 +123,7 @@ const STAGE_HINT: Record<StageId, string> = {
 };
 
 /** One stage of the assembly line: its number, name and one-line status (explicit, server-formatted). */
-function StageRow({ id, n, current, status }: { id: StageId; n: number; current: boolean; status?: StageStatus }) {
+function StageRow({ id, n, current, status }: { id: StageId; n: number; current: boolean; status?: StageLine }) {
   return (
     <RowButton className="stage-row" current={current} aria-current={current ? 'page' : undefined} onClick={() => openStage(id)}
       data-tip={`${STAGE_HINT[id]} · ${digitKeys('app.stage', n)}`}>

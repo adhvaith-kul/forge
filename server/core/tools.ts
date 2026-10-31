@@ -165,16 +165,17 @@ export function buildTools(deps: { store: Store; artifacts: Artifacts; kb: Knowl
     {
       spec: {
         name: 'create_document',
-        description: 'Create this discussion\'s living document (spec, plan, design) when it has none yet. Each discussion has exactly one; once it exists, use edit_document instead. It starts as an unapproved draft in the owner\'s document pane.',
-        parameters: obj({ title: S('Document title'), markdown: S('Initial Markdown content, with headings') }, ['title', 'markdown']),
+        description: 'Create this discussion\'s living document when it has none yet. Each discussion has exactly one; once it exists, use edit_document instead. It starts as an unapproved draft in the owner\'s document pane. kind: "spec" (product requirements, the default), "design" (UI/UX design) or "other".',
+        parameters: obj({ title: S('Document title'), markdown: S('Initial Markdown content, with headings'),
+          kind: { type: 'string', enum: ['spec', 'design', 'other'], description: 'Document kind (default "spec")' } }, ['title', 'markdown']),
       },
       run(a, ctx) {
         const existing = artifacts.forDiscussion(ctx.discussionId);
         if (existing) return `This discussion already has its document [${existing.id}] "${existing.title}". Use read_document and edit_document to change it.`;
         const { artifact, version } = artifacts.create({ projectId: ctx.projectId, groupId: ctx.groupId, discussionId: ctx.discussionId,
           title: String(a.title ?? 'Untitled'), content: String(a.markdown ?? ''), authorKind: 'agent', participantId: ctx.participantId,
-          runId: ctx.runId, note: 'Created' });
-        return `Created document [${artifact.id}] "${artifact.title}" v${version.number} (draft). In the chat, summarise it briefly; do not paste the document.`;
+          runId: ctx.runId, note: 'Created', kind: a.kind === undefined ? 'spec' : String(a.kind) });
+        return `Created ${artifact.kind} document [${artifact.id}] "${artifact.title}" v${version.number} (draft). In the chat, summarise it briefly; do not paste the document.`;
       },
     },
     {

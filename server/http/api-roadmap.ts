@@ -41,8 +41,9 @@ export function registerRoadmapRoutes(r: Router, deps: { store: Store; roadmap: 
   }));
   r.patch('/roadmap/items/:id', ({ params, body }) => wrap(() => {
     const pid = itemProject(params.id);
+    if (body.hasUi !== undefined && typeof body.hasUi !== 'boolean') throw new HttpError(400, 'hasUi must be true or false');
     const item = roadmap.update(params.id, owner, { title: str(body.title, 'title', 200), summary: str(body.summary, 'summary'),
-      acceptance: list(body.acceptance, 'acceptance'), dependsOn: list(body.dependsOn, 'dependsOn') }, str(body.reason, 'reason', 300));
+      acceptance: list(body.acceptance, 'acceptance'), dependsOn: list(body.dependsOn, 'dependsOn'), hasUi: body.hasUi }, str(body.reason, 'reason', 300));
     changed(pid);
     return item;
   }));
@@ -61,10 +62,24 @@ export function registerRoadmapRoutes(r: Router, deps: { store: Store; roadmap: 
   }));
   r.post('/roadmap/items/:id/links', ({ params, body }) => wrap(() => {
     const pid = itemProject(params.id);
-    const types: LinkType[] = ['spec', 'knowledge', 'message', 'ticket', 'pr', 'commit'];
+    const types: LinkType[] = ['spec', 'design', 'knowledge', 'message', 'ticket', 'pr', 'commit'];
     if (!types.includes(body.type)) throw new HttpError(400, `type must be one of ${types.join(', ')}`);
     const item = roadmap.addLink(params.id, owner, { type: body.type, ref: str(body.ref, 'ref', 500) ?? '', section: str(body.section, 'section', 500),
       version: Number.isInteger(body.version) ? body.version : undefined, note: str(body.note, 'note', 200) }, str(body.reason, 'reason', 300));
+    changed(pid);
+    return item;
+  }));
+  /** What a move to `status` still needs (empty list: allowed), so the UI can show it before the owner tries. */
+  r.get('/roadmap/items/:id/gate', ({ params, query }) => wrap(() => {
+    itemProject(params.id);
+    const status = query.get('status') ?? 'ready';
+    if (!STATUSES.includes(status as Status)) throw new HttpError(400, `status must be one of ${STATUSES.join(', ')}`);
+    return { status, missing: roadmap.gateCheck(params.id, status as Status) };
+  }));
+  /** Owner's explicit, audited override: Ready although approvals are missing (reason required; shown distinctly in history). */
+  r.post('/roadmap/items/:id/ready-override', ({ params, body }) => wrap(() => {
+    const pid = itemProject(params.id);
+    const item = roadmap.markReadyWithoutApproval(params.id, str(body.reason, 'reason', 300) ?? '');
     changed(pid);
     return item;
   }));
