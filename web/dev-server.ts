@@ -269,7 +269,7 @@ app = await createApp({
   config: { dataDir, port },
   providers: [chatgptFake, new FakeProvider(scripted(claude), 'claude-cli'), new OpenRouterAdapter({ account: orAccount, baseUrl: fakeOr.apiBase })],
   openrouter: orAccount,
-  orchestrator: { claudeBin: process.execPath, claudeBinArgs: [FAKE_CTO], codexBin: process.execPath, codexBinArgs: [FAKE_CTO] },
+  orchestrator: { claudeBin: process.execPath, claudeBinArgs: [FAKE_CTO], codexBin: process.execPath, codexBinArgs: [FAKE_CTO], ctoWakeBatchMs: 2000 },
 });
 // '[simulate work]' in the CTO chat also animates the next open ticket.
 const handledCto = new Set<string>();

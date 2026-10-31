@@ -8,6 +8,7 @@ import { execFileSync } from 'node:child_process';
 import { createApp } from '../server/app.ts';
 import { FakeProvider } from '../server/providers/fake.ts';
 import { BRIEF_SECTIONS } from '../server/orchestrator/cto/brief.ts';
+import { WAKE_POLICY, wakeRule } from '../server/orchestrator/cto/wake.ts';
 import { CTO_PARTICIPANT_ID } from '../server/core/store.ts';
 
 const FAKE_CLAUDE = path.resolve(import.meta.dirname, 'fixtures/fake-cto-claude.ts');
@@ -19,7 +20,7 @@ const gpt = new FakeProvider(() => ({ text: 'gpt reply' }), 'chatgpt');
 const app = await createApp({
   config: { dataDir, port: 0 }, token: 'tok', staticDir: dataDir,
   providers: [gpt, new FakeProvider(() => ({ text: 'claude reply' }), 'claude-cli')],
-  orchestrator: { claudeBin: process.execPath, claudeBinArgs: [FAKE_CLAUDE], codexBin: process.execPath, codexBinArgs: [FAKE_CODEX], initTimeoutMs: 10_000 },
+  orchestrator: { claudeBin: process.execPath, claudeBinArgs: [FAKE_CLAUDE], codexBin: process.execPath, codexBinArgs: [FAKE_CODEX], initTimeoutMs: 10_000, ctoWakeBatchMs: 30 },
 });
 after(() => app.close());
 
@@ -50,7 +51,7 @@ function setup(name: string) {
   const turns = () => log().filter(l => l.turn !== undefined);
   const invocations = () => log().filter(l => l.argv && !l.argv.includes('--help') && !l.argv.includes('--version'));
   const tools = () => log().filter(l => l.tool);
-  const idle = () => until(() => { const v = app.cto.view(project.id); return !v.session.busy && v.pendingEvents === 0 && v; }, 'the CTO to be idle');
+  const idle = () => until(() => { const v = app.cto.view(project.id); return !v.session.busy && v.wakingEvents === 0 && v; }, 'the CTO to be idle');
   const say = async (text: string) => { const r = await api(`/projects/${project.id}/cto/messages`, { method: 'POST', body: { text } }); assert.equal(r.status, 200, JSON.stringify(r.body)); return r.body.message; };
   return { project, log, turns, invocations, tools, idle, say };
 }
@@ -247,7 +248,7 @@ test('@CTO in a discussion: explicit mention with Work mode on, answered in the 
   assert.equal(t.turns().length, before);
 });
 
-test('worker_spawn: a worktree and worker per attempt, typed refusals, and the worker finishing wakes the CTO', async (ctx) => {
+test('worker_spawn: a worktree and worker per attempt, typed refusals, and the worker\'s finished turn reaches the CTO (with the next wake)', async (ctx) => {
   const t = setup('Workers');
   // Even if an assertion fails, stop this test's agents (and anything the procedure would start next) so nothing
   // writes into the next test's log.
@@ -342,4 +343,49 @@ test('owner chat needs Work mode; settings validate', async () => {
   assert.equal((await api(`/projects/${p.id}/cto/settings`, { method: 'PATCH', body: { effort: 'ultra' } })).status, 400);
   assert.deepEqual((await api(`/projects/${p.id}/cto/settings`, { method: 'PATCH', body: { model: 'claude-sonnet-5-5', effort: 'medium' } })).body,
     { model: 'claude-sonnet-5-5', effort: 'medium', maxCompactions: null, repoId: null });
+});
+
+// ------------------------------------------------------------------------------------------- wake policy (§3.4)
+
+test('wake policy: every event kind is classified explicitly; merge readiness wakes only when the CTO may merge', () => {
+  assert.deepEqual(Object.keys(WAKE_POLICY).sort(), ['attempt_failed', 'ci_completed', 'discussion_mention', 'merge_readiness', 'merge_refused', 'merge_rejected',
+    'merge_reverted', 'merged', 'owner_message', 'question_answered', 'review_failed', 'review_verdict', 'schedule', 'ticket_escalated', 'ticket_paused',
+    'worker_failed', 'worker_finished', 'worker_waiting']);
+  assert.equal(wakeRule({ kind: 'owner_message', payload: {} }), 'immediate');
+  assert.equal(wakeRule({ kind: 'worker_finished', payload: {} }), 'queued');
+  assert.equal(wakeRule({ kind: 'ci_completed', payload: {} }), 'queued');
+  assert.equal(wakeRule({ kind: 'merge_readiness', payload: { eligible: true } }), 'batched');
+  assert.equal(wakeRule({ kind: 'merge_readiness', payload: { eligible: false } }), 'queued');
+});
+
+test('information never starts a turn; the next decision event delivers it, in order, in the same turn', async () => {
+  const t = setup('WakeInfo');
+  app.cto.notify(t.project.id, 'worker_finished', { nodeId: 'ag_x', kind: 'worker', name: 'Worker', ticketId: 't_1', state: 'idle' }, 'info:1');
+  app.cto.notify(t.project.id, 'ci_completed', { ticketId: 't_1', attempt: 1, output: 1, commitSha: 'abc123', status: 'passed' }, 'info:2');
+  await new Promise(r => setTimeout(r, 300));
+  assert.equal(t.turns().length, 0, 'no turn for information alone');
+  assert.equal(app.cto.view(t.project.id).pendingEvents, 2, 'queued for the next wake');
+  assert.equal(app.cto.view(t.project.id).wakingEvents, 0, 'nothing that would start a turn');
+  app.cto.notify(t.project.id, 'ticket_paused', { ticketId: 't_1', reason: 'owner_stopped', detail: 'stopped' }, 'decide:1');
+  await until(() => t.turns().length === 1, 'one turn');
+  await t.idle();
+  const text = t.turns()[0].text!;
+  assert.ok(text.indexOf('Checks on ticket t_1') >= 0 && text.indexOf('Ticket t_1 is paused') > text.indexOf('Checks on ticket t_1'), 'delivered together, in order');
+  assert.equal(t.turns().length, 1);
+});
+
+test('a burst of decision events inside the batching window becomes one turn; the owner\'s message starts at once with everything queued', async () => {
+  const t = setup('WakeBurst');
+  for (let i = 1; i <= 4; i++) app.cto.notify(t.project.id, 'ticket_paused', { ticketId: `t_${i}`, reason: 'usage_limit', detail: `limit ${i}` }, `burst:${i}`);
+  await until(() => t.turns().length === 1, 'one turn');
+  await t.idle();
+  assert.equal(t.turns().length, 1, 'four events within the window → one turn');
+  assert.equal((t.turns()[0].text!.match(/is paused/g) ?? []).length, 4);
+
+  app.cto.notify(t.project.id, 'worker_finished', { nodeId: 'ag_y', kind: 'worker', name: 'Worker', ticketId: 't_9', state: 'idle' }, 'burst:info');
+  await t.say('status?');
+  await until(() => t.turns().length === 2, 'owner turn');
+  await t.idle();
+  assert.match(t.turns()[1].text!, /status\?/);
+  assert.match(t.turns()[1].text!, /t_9/, 'queued information goes with the owner\'s message');
 });

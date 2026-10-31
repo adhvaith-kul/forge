@@ -69,7 +69,7 @@ export interface AppOptions {
   /** OpenRouter account for the key/account routes (tests; created automatically with the real providers). */
   openrouter?: OpenRouterAccount;
   /** Orchestrator binaries (tests point these at fake CLIs run through node). */
-  orchestrator?: { claudeBin?: string; claudeBinArgs?: string[]; codexBin?: string; codexBinArgs?: string[]; initTimeoutMs?: number };
+  orchestrator?: { claudeBin?: string; claudeBinArgs?: string[]; codexBin?: string; codexBinArgs?: string[]; initTimeoutMs?: number; /** CTO wake batching window (tests). */ ctoWakeBatchMs?: number };
   /** Shows a folder in Finder (tests replace it). Default: macOS `open <dir>`. */
   revealPath?: (dir: string) => Promise<void>;
 }
@@ -258,6 +258,7 @@ export async function createApp(opts: AppOptions = {}) {
     merger: () => merger,
     reviewers: projectId => orchSettings.get(projectId).reviewers,
     projectSettings: projectId => orchSettings.get(projectId),
+    wakeBatchMs: opts.orchestrator?.ctoWakeBatchMs,
   });
 
   // Workers and reviewers (docs/ORCHESTRATOR.md §8 O3): the attempt procedure's checks, reviews and merge readiness.
