@@ -114,6 +114,8 @@ export class CtoService {
   private closed = false;
   /** Project → the pending batched wake (WAKE_POLICY 'batched'). */
   private readonly wakeTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  /** Turns started by kick() and not yet settled (tracked so close() can wait for them). */
+  private readonly inflight = new Set<Promise<unknown>>();
 
   constructor(o: CtoServiceOptions) {
     this.o = o;
@@ -276,14 +278,19 @@ export class CtoService {
     this.clearWakeTimer(projectId);
     this.starting.add(projectId);
     setImmediate(() => {
-      void this.runTurn(projectId)
-        .catch(e => { this.blocked.add(projectId); this.problem(projectId, `The CTO could not start: ${(e as Error).message}`); })
-        .finally(() => { this.starting.delete(projectId); if (!this.busy.has(projectId)) this.kickLater(projectId); });
+      if (this.closed) { this.starting.delete(projectId); return; }
+      const turn = this.runTurn(projectId)
+        .catch(e => { if (!this.closed) { this.blocked.add(projectId); this.problem(projectId, `The CTO could not start: ${(e as Error).message}`); } })
+        .finally(() => { this.starting.delete(projectId); this.inflight.delete(turn); if (!this.busy.has(projectId)) this.kickLater(projectId); });
+      this.inflight.add(turn);
     });
   }
 
+  /** Every turn still running (or starting) has settled — for a deterministic close (app.close awaits it before the db closes). */
+  async idle() { while (this.inflight.size || this.starting.size) { await Promise.all([...this.inflight]); if (!this.inflight.size && this.starting.size) await new Promise(r => setImmediate(r)); } }
+
   /** After a turn: deliver whatever arrived meanwhile (not a retry of a failed start). */
-  private kickLater(projectId: string) { setImmediate(() => this.kick(projectId, false)); }
+  private kickLater(projectId: string) { if (!this.closed) setImmediate(() => this.kick(projectId, false)); }
 
   private async runTurn(projectId: string) {
     const mem = this.o.memory;

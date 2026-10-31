@@ -214,3 +214,19 @@ test('CTO state: Asleep between wakes (app closed the idle process, Work mode on
   assert.equal(ctoState(cto({ session: { busy: false, running: false, sessionId: null } }), true).label, 'Not started');
   assert.equal(ctoState(cto({ wakingEvents: 3 }), true).label, '3 queued');
 });
+
+test('a lane exists only when a column in the CURRENT filter has an agent for it — Active and All', () => {
+  const live = ticket({ phase: 'working' });
+  const done = ticket({ phase: 'merged' });
+  const worker = node({ ticketId: live.id, ticketAttempt: 1 });
+  const writer = node({ ticketId: done.id, ticketAttempt: 1, role: 'writer', state: 'completed' });
+  const security = node({ ticketId: done.id, ticketAttempt: 1, kind: 'reviewer', role: 'security', ticketOutput: 1, state: 'completed' });
+  const team = buildTeam([worker, writer, security], [live, done]);
+  const active = chartLanes(team, false);
+  assert.deepEqual(active.lanes, ['worker'], 'Active: the writer and security lanes belong only to a done ticket, so they are absent');
+  assert.ok(active.columns.every(c => active.lanes.some(l => c.cells[l]) || !Object.keys(c.cells).length));
+  const all = chartLanes(team, true);
+  assert.deepEqual(all.lanes, ['worker', 'review:security', 'writer'], 'All: the done ticket is shown, so its lanes appear');
+  // Every lane shown has at least one filled cell in the shown columns.
+  for (const l of [active, all]) for (const lane of l.lanes) assert.ok(l.columns.some(c => c.cells[lane]), `${lane} has an agent in a shown column`);
+});

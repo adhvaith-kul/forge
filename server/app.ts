@@ -413,6 +413,11 @@ export async function createApp(opts: AppOptions = {}) {
     config, db, store, bus, engine, usage, roadmap, artifacts, kb, providers, http, sources, repos, gh, agents, supervisor, tickets, cto: ctoService, ctoMemory,
     controller: ticketController, orchSettings, worktrees, merger: mergeExecutor, workUsage, appSettings, mockups, specialists: specialistsService,
     url: `http://127.0.0.1:${http.port}/`,
+    /**
+     * Deterministic shutdown: stop starting new work (timers, CTO wakes, procedure steps), stop every agent process,
+     * then wait until everything already in flight — CTO turns, the ticket procedure's queued steps, specialists'
+     * steps and merge queues — has settled, and only then close the database (nothing writes to a closed db).
+     */
     async close() {
       usage.stop();
       codexLimits?.stop();
@@ -420,12 +425,18 @@ export async function createApp(opts: AppOptions = {}) {
       ticketController.close();
       specialistsService.close();
       await supervisor.stopAll();
+      await settleAll([ctoService.idle(), ticketController.idle(), specialistsService.idle(), mergeExecutor.idleAll()]);
+      // Steps that were waiting on the stopped processes may have queued one last (skipped) step: drain again.
+      await settleAll([ticketController.idle(), specialistsService.idle(), mergeExecutor.idleAll(), ctoService.idle()]);
       await engine.shutdown();
       await http.close();
       db.close();
     },
   };
 }
+
+/** Waits for every promise to settle (never rejects; a close must not fail half-way). */
+async function settleAll(ps: Promise<unknown>[]) { await Promise.allSettled(ps); }
 
 /** One line of metadata (never content) for the briefing's source list. */
 function sourceLine(s: Source): string {
