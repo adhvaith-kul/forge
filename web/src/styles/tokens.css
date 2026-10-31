@@ -91,5 +91,14 @@
   --gap-pane: 1ch;
 }
 
+/* Shared geometry (docs/DESIGN.md → Alignment): lengths that several elements must agree on are registered <length>
+   properties, computed once on <body> (the UI font at the UI size) and inherited as px — `ch` written directly in a rule
+   resolves against that element's own font size, so a 2ch in small text is not the 2ch of a header.
+   --pane-gutter: every pane's one left edge (its label box, its header's first control, its content, its composer).
+   --reading-measure: the longest line of reading text (replies, documents). */
+@property --pane-gutter { syntax: '<length>'; inherits: true; initial-value: 16px; }
+@property --reading-measure { syntax: '<length>'; inherits: true; initial-value: 600px; }
+body { --pane-gutter: 2ch; --reading-measure: 76ch; }
+
 /* Reduce motion (Settings → Appearance; "System" follows the OS): theme.ts sets data-motion on <html>. */
 :root[data-motion="reduce"] { --t-fast: 0ms; }

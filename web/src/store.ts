@@ -12,10 +12,11 @@ import type {
 } from './types.ts';
 import { connectAppearanceSaver, receiveAppearance, scrollMotion } from './theme.ts';
 import { stageLines, type StageLine } from './stageStatus.ts';
+import { canPin, paneLayout, paneOpenOnEnter, type PaneLayout } from './layout.ts';
 import {
   BUILD_TABS, DEFINE_RE, STAGES, buildPath, designPath, designProjectFromPath, planFilterFromSearch, roadmapPath, roadmapProjectFromPath, stageOfPath, workFromPath,
   type PlanFilter, type PaneTab, discussionStageTarget, paneTabFor,
-  groupsInStage, stageOfDiscussionView, stageOfGroup, type BuildTab, type StageId,
+  defaultPaneTab, groupsInStage, stageOfDiscussionView, stageOfGroup, type BuildTab, type StageId,
 } from './routes.ts';
 export { BUILD_TABS, STAGES, buildPath, designPath, roadmapPath, stageOfPath, workFromPath, type BuildTab, type PlanFilter, type StageId };
 
@@ -80,6 +81,10 @@ export interface State {
   mockupFocus: { documentId: string; screen: string; version: number } | null;
   /** The right pane in its wide mode (for mockups and long documents); a per-browser preference. */
   paneWide: boolean;
+  /** The window's width (CSS px): with panePinned it decides how the pane sits (layout.ts). */
+  windowW: number;
+  /** Between 1180 and 1499px the pane is a drawer unless the owner pins it beside the chat (a per-browser preference). */
+  panePinned: boolean;
   /**
    * What fills the window. Project stages: 'main' = a discussion (Define or Design, by its group chat's stage),
    * 'design' = Design with no design discussion yet (its empty state), 'roadmap' = Plan, 'work' = Build.
@@ -144,6 +149,8 @@ let state: State = {
   projects: [], archivedProjects: null, activeProjectId: null, groupsByProject: {}, optimistic: [], providers: [], designTick: 0,
   connection: 'connecting', sidebarOpen: false, toast: null, loaded: false, paneProjectId: null, ...blankSlice(null),
   paneWide: readPref<boolean>('paneWide', false),
+  windowW: typeof window === 'undefined' ? 1440 : window.innerWidth,
+  panePinned: readPref<boolean>('panePinned', false),
   appView: typeof location === 'undefined' ? 'main' : location.pathname === USAGE_PATH ? 'usage'
     : settingsTabFromPath(location.pathname) ? 'settings'
     : roadmapProjectFromPath(location.pathname) ? 'roadmap' : workFromPath(location.pathname) ? 'work'
@@ -390,7 +397,7 @@ export async function refreshGroup() {
 }
 
 export async function selectDiscussion(id: string, opts: { history?: HistoryMode } = {}) {
-  setState({ selectedDiscussionId: id, docsOpen: paneFor(id).open && wideScreen(), docFocus: null });
+  setState({ selectedDiscussionId: id, docsOpen: paneOpenOnEnter(paneMode(), paneFor(id).open), docFocus: null });
   if (state.activeProjectId) writePlace(state.activeProjectId, { groupId: state.selectedGroupId, discussionId: id });
   syncUrl(opts.history ?? 'push');
   const view = await api.discussion(id);
@@ -400,6 +407,8 @@ export async function selectDiscussion(id: string, opts: { history?: HistoryMode
   setState({ discussionView: view, live, activity: {} });
   // A reply already running when the discussion opens: catch up on its activity so far (live updates follow).
   for (const r of view.runs) if (r.status === 'running') void loadRunActivity(r.id);
+  // The pane opens on the stage's default tab (explicit: Design → Mockups; Define → Review when items wait, else Documents).
+  setState({ rightTab: defaultPaneTab(stageOfDiscussionView(state.groupView?.group.stage), state.review?.count ?? 0) });
   // Show this discussion's living document in the pane when it has one.
   if (view.document && state.selectedDocId !== view.document.id) void selectDoc(view.document.id).catch(() => {});
   maybeAutoOpen();
@@ -410,12 +419,37 @@ export async function selectDiscussion(id: string, opts: { history?: HistoryMode
 interface PanePref { open: boolean; auto: boolean }
 /** Per-discussion pane state: `open` follows the owner's toggle; `auto` = the one-time auto-open already happened. */
 function paneFor(discussionId: string): PanePref {
-  return readPref<PanePref>(`pane.${discussionId}`, { open: false, auto: false });
+  // Docked (wide windows): open by default; closing it is remembered per discussion.
+  return readPref<PanePref>(`pane.${discussionId}`, { open: true, auto: false });
 }
 function writePane(discussionId: string, p: Partial<PanePref>) {
   writePref(`pane.${discussionId}`, { ...paneFor(discussionId), ...p });
 }
-const wideScreen = () => typeof window === 'undefined' || window.innerWidth >= 1180;
+const wideScreen = () => paneMode() === 'docked';
+
+/** How the right pane sits now (layout.ts: window width and the pin). */
+export const paneOf = (s: Pick<State, 'windowW' | 'panePinned'> = state): PaneLayout => paneLayout(s.windowW, s.panePinned);
+const paneMode = () => paneOf().mode;
+
+/**
+ * The window was resized. Crossing into docked mode restores the discussion's remembered pane state; crossing into the
+ * drawer or overlay closes it (closed by default there).
+ */
+export function setWindowWidth(w: number) {
+  const before = paneOf().mode;
+  const after = paneLayout(w, state.panePinned).mode;
+  if (before === after) { if (w !== state.windowW) setState({ windowW: w }); return; }
+  const id = state.selectedDiscussionId;
+  setState({ windowW: w, docsOpen: after === 'docked' && !!id && paneFor(id).open });
+}
+
+/** Pin the pane beside the chat (1180–1499px), or unpin it back to a drawer. Refused when the chat would get too narrow. */
+export function togglePanePinned() {
+  const pinned = !state.panePinned;
+  if (pinned && !canPin(state.windowW)) { toast('The window is too narrow to pin the pane: the chat needs at least 560px beside it.', 'info'); return; }
+  writePref('panePinned', pinned);
+  setState({ panePinned: pinned, docsOpen: pinned ? true : state.docsOpen });
+}
 
 /**
  * Explicit rule (no guessing): the pane opens by itself once per discussion, the first time that discussion has a
@@ -956,7 +990,8 @@ export function markWrapAccepted(discussionId: string) {
 
 export function toggleDocs() {
   const open = !state.docsOpen;
-  if (state.selectedDiscussionId) writePane(state.selectedDiscussionId, { open });
+  // Only the docked pane remembers its state per discussion; the drawer always starts closed.
+  if (state.selectedDiscussionId && paneMode() === 'docked') writePane(state.selectedDiscussionId, { open, auto: true });
   setState({ docsOpen: open });
 }
 

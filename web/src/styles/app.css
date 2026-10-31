@@ -1,16 +1,34 @@
 /* Screens and layout. Uses only tokens and the component set (ui/ui.css). */
 
 /* ---------- shell: three framed panes on a desk, with numbered titles (lazygit-style) ---------- */
-.app { display: grid; grid-template-columns: var(--sidebar-w) minmax(0, 1fr); gap: var(--gap-pane); height: 100%; overflow: hidden;
+/* Responsive layout (docs/DESIGN.md → Responsive layout; web/src/layout.ts sets the classes from the window width):
+   pane-docked / pane-drawer / pane-overlay, sidebar-full / sidebar-rail / sidebar-overlay, pane-pinned. */
+.app { --sidebar-col: var(--sidebar-w); --drawer-w: 480px;
+  display: grid; grid-template-columns: var(--sidebar-col) minmax(0, 1fr); gap: var(--gap-pane); height: 100%; overflow: hidden;
   padding: 12px var(--gap-pane) var(--gap-pane); background: var(--desk); }
-.app.with-docs { grid-template-columns: var(--sidebar-w) minmax(0, 1fr) var(--pane-w); }
+.app.with-docs.pane-docked { grid-template-columns: var(--sidebar-col) minmax(0, 1fr) var(--pane-w); }
+.app.pane-pinned { --pane-w: 360px; }
+/* Drawer (1180–1499px, unless pinned) and overlay (narrow windows): the pane opens over the chat from the right. */
+.app:is(.pane-drawer, .pane-overlay) .docs { position: fixed; top: 12px; right: var(--gap-pane); bottom: var(--gap-pane);
+  width: min(var(--drawer-w), calc(100vw - 2 * var(--gap-pane))); z-index: 30; }
+.app:is(.pane-drawer, .pane-overlay) .pane-scrim { display: block; position: fixed; inset: 0; z-index: 29; background: var(--scrim); }
+.app:is(.pane-drawer, .pane-overlay) .docs-head .pane-close { display: inline-grid; }
+.app.pane-wide:is(.pane-drawer, .pane-overlay) { --drawer-w: min(70vw, 960px); }
+/* Rail (900–1179px): a 44px column of stage numbers; it expands over the chat on hover or focus (⌥⌘1). */
+.app.sidebar-rail { --sidebar-col: 44px; }
+.app.sidebar-rail .sidebar { width: 44px; z-index: 31; overflow: hidden; transition: width var(--t-fast) var(--ease); }
+.app.sidebar-rail .sidebar:is(:hover, :focus-within) { width: var(--sidebar-w); }
+.app.sidebar-rail .sidebar:not(:hover):not(:focus-within) :is(.sidebar-head, .search, .group-list, .stage-name, .stage-status, .rm-outline, .provider-btn > span) { display: none; }
+.app.sidebar-rail .sidebar:not(:hover):not(:focus-within)::before { display: none; }
+.app.sidebar-rail .sidebar:not(:hover):not(:focus-within) :is(.sidebar-scroll, .sidebar-foot) { padding-left: 0; padding-right: 0; }
 /* The right pane's wide mode (mockups, long documents): the chat keeps at least 72ch so its header never clips. */
-.app.pane-wide { --pane-w: min(60vw, 960px, calc(100vw - var(--sidebar-w) - 72ch)); }
+.app.pane-wide.pane-docked { --pane-w: min(60vw, 960px, calc(100vw - var(--sidebar-col) - 72ch)); }
 .pane-wide-btn { flex: none; }
 .sidebar, .chat, .docs { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0;
   background: var(--canvas); border: 1px solid var(--frame); border-radius: var(--r-pane); transition: border-color var(--t-fast) var(--ease); }
 .sidebar::before, .chat::before, .docs::before {
-  position: absolute; top: -.75em; left: 1.5ch; z-index: 2; padding: 0 1ch; background: var(--desk);
+  /* The label box's left edge is the pane's gutter: the one left edge its header, content and composer share. */
+  position: absolute; top: -.75em; left: var(--pane-gutter); z-index: 2; padding: 0 1ch; background: var(--desk);
   font-size: var(--text-micro); line-height: 1.5; color: var(--ink-2); pointer-events: none; transition: color var(--t-fast) var(--ease);
 }
 .sidebar::before { content: "[1] workspace"; }
@@ -30,7 +48,7 @@
 .scrim, .pane-scrim, .pane-close { display: none; }
 
 /* ---------- sidebar: project switcher, then an ASCII tree of groups and discussions ---------- */
-.sidebar-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s-1) var(--sx-1); height: var(--header-h); flex: none; padding: 0 var(--s-1) 0 1ch; }
+.sidebar-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s-1) var(--sx-1); height: var(--header-h); flex: none; padding: 0 var(--pane-gutter); }
 /* A Chip, at the sidebar head's size. */
 .proj-switch { min-width: 0; height: var(--row-md); font-size: var(--text-ui); line-height: var(--lh-ui); font-weight: var(--w-strong); color: var(--ink); }
 .proj-switch-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -48,7 +66,7 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .lb-row:is(:focus, :focus-visible, .is-active) kbd { color: inherit; border-color: currentColor; }
 .dialog-foot > .footer-start { margin-right: auto; }
 .empty .btn { margin-top: var(--s-2); }
-.search { position: relative; padding: 0 1ch var(--s-2); }
+.search { position: relative; padding: 0 var(--pane-gutter) var(--s-2); }
 .search-box { display: flex; align-items: center; gap: 1ch; height: var(--row-md); padding: 0 var(--s-1) 0 1ch; border-radius: var(--r-control);
   background: var(--canvas); border: 1px solid var(--line-strong); color: var(--ink-3); }
 .search-box::before { content: "/"; }
@@ -64,7 +82,7 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .search-where { display: flex; gap: 1ch; font-size: var(--text-small); line-height: var(--lh-small); color: var(--ink-2); }
 .search-where > span:first-child { font-weight: var(--w-strong); color: var(--ink); }
 .search-snippet { font-size: var(--text-small); line-height: var(--lh-small); color: var(--ink-2); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
-.sidebar-scroll { flex: 1; overflow-y: auto; padding: var(--s-1) 1ch var(--s-4); scrollbar-gutter: stable; }
+.sidebar-scroll { flex: 1; overflow-y: auto; padding: var(--s-1) var(--pane-gutter) var(--s-4); }
 .sidebar-empty { padding: var(--s-2) 1ch; color: var(--ink-2); }
 .group-list, .disc-list { list-style: none; margin: 0; padding: 0; }
 .group-item { display: flex; align-items: center; gap: 1ch; height: var(--row); padding: 0 1ch; color: var(--ink); font-size: var(--text-ui); }
@@ -96,7 +114,7 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .disc-new:hover .disc-new-plus { color: inherit; }
 .disc-list > li.disc-more { display: flex; align-items: center; height: var(--row); padding-left: 4ch; }
 .disc-list > li.disc-more::before { content: "│"; }
-.sidebar-foot { display: flex; flex-direction: column; gap: var(--py-2) var(--gx-2); flex: none; padding: var(--s-1) 1ch; border-top: 1px dashed var(--line-strong); }
+.sidebar-foot { display: flex; flex-direction: column; gap: var(--py-2) var(--gx-2); flex: none; padding: var(--s-2) var(--pane-gutter); border-top: 1px dashed var(--line-strong); }
 .provider-btn { display: flex; align-items: center; gap: 1ch; height: var(--row); padding: 0 1ch; color: var(--ink-2); min-width: 0; }
 /* Labels shorten instead of pushing the row past the sidebar edge; the icon and badges keep their size. */
 .provider-btn > span:not(.status):not(.work-flag) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -111,9 +129,9 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 @container chat (max-width: 900px) { .chat-head .usage-meter .meter { display: none; } }
 @container chat (max-width: 780px) { .chat-head .usage-meter { display: none; } }
 @container chat (max-width: 560px) { .chat-title .topic-input { display: none; } }
-.chat-head { display: flex; align-items: center; gap: 2ch; height: var(--header-h); flex: none; padding: 0 1ch 0 2ch; border-bottom: 1px solid var(--line); }
+.chat-head { display: flex; align-items: center; gap: 2ch; height: var(--header-h); flex: none; padding: 0 var(--pane-gutter); border-bottom: 1px solid var(--line); }
 .chat-head.minimal { border-bottom: 0; }
-.chat-title { display: flex; align-items: baseline; gap: 2ch; flex: 1; min-width: 0; overflow: hidden; padding: var(--py-2) 0 var(--py-2) var(--px-2); margin-left: -2px; }
+.chat-title { display: flex; align-items: baseline; gap: 1ch; flex: 1; min-width: 0; overflow: hidden; }
 .group-title { font-size: var(--text-ui); font-weight: var(--w-strong); white-space: nowrap; }
 .topic-input { flex: 1; min-width: 10ch; height: var(--row-sm); padding: 0 1ch; margin-left: -1ch; border: 1px solid transparent; border-radius: var(--r-control); background: transparent;
   font-size: var(--text-ui); color: var(--ink-2); text-overflow: ellipsis; caret-color: var(--accent); }
@@ -224,7 +242,7 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .welcome-model { margin-left: auto; color: var(--ink-3); font-size: var(--text-small); }
 
 /* activity line + composer: braille spinner, │-separated parts, a shell prompt */
-.activity { display: flex; align-items: center; gap: 2ch; flex: none; min-height: var(--row-lg); padding: var(--py-4) 1ch var(--py-4) 3ch; border-top: 1px dashed var(--line-strong);
+.activity { display: flex; align-items: center; gap: 2ch; flex: none; min-height: var(--row-lg); padding: var(--py-4) var(--pane-gutter); border-top: 1px dashed var(--line-strong);
   font-size: var(--text-ui); color: var(--ink-2); }
 .activity-parts { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: var(--py-2) 1ch; }
 .activity-part { display: inline-flex; align-items: center; gap: 1ch; }
@@ -232,8 +250,7 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .activity-part strong { font-weight: var(--w-strong); color: var(--ink); }
 .activity .approval { display: inline-flex; align-items: center; gap: 1ch; color: var(--ink); }
 .activity .counter { font-variant-numeric: tabular-nums; }
-.composer { flex: none; padding: var(--py-6) 3ch var(--s-3); }
-.composer > * { max-width: 900px; margin-left: auto; margin-right: auto; }
+.composer { flex: none; padding: var(--s-2) var(--pane-gutter) var(--s-3); }
 .composer-bar { display: flex; align-items: center; gap: 1ch; padding: var(--py-1) var(--px-2) var(--py-1) 1ch; margin-bottom: var(--py-6); border-left: 2px solid var(--accent);
   background: var(--surface); font-size: var(--text-small); color: var(--ink-2); }
 .composer-bar > span { flex: 1; min-width: 0; }
@@ -295,9 +312,9 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .avatar-all { width: 2ch; height: 16px; background: transparent; color: var(--ink-2); font-size: var(--text-micro); box-shadow: inset 0 0 0 1px var(--line-strong); }
 
 /* ---------- side pane ---------- */
-.docs-head { display: flex; align-items: center; height: var(--header-h); flex: none; padding: 0 1ch; border-bottom: 1px solid var(--line); }
+.docs-head { display: flex; align-items: center; gap: 1ch; height: var(--header-h); flex: none; padding: 0 var(--pane-gutter); border-bottom: 1px solid var(--line); }
 .docs-head .tabs { flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; }
-.docs-body { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: var(--s-4) var(--sx-4); padding: var(--s-4) 2ch var(--s-8); scrollbar-gutter: stable; }
+.docs-body { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: var(--s-4) var(--sx-4); padding: var(--s-4) var(--pane-gutter) var(--s-8); }
 .doc-picker { display: flex; gap: 1ch; }
 .doc-picker > .select-trigger, .doc-picker input { flex: 1; min-width: 0; }
 .inline-form { flex-direction: row; gap: 1ch; }
@@ -499,16 +516,14 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 /* ---------- usage (app-wide dashboard + header meter) ---------- */
 /* Chart series follow the provider in a fixed order — 1 Claude, 2 ChatGPT, 3 OpenRouter, 4 fake — and come from the palette
    (palettes.css). Some light-mode series sit near 3:1, so the chart always has a legend and a table view. */
-.app.is-usage { grid-template-columns: var(--sidebar-w) minmax(0, 1fr); }
 /* Header meter (a Chip with a small Meter): neutral < 70 %, draft 70–89 %, danger ≥ 90 % (METER_WARN / METER_DANGER in Usage.tsx). */
 .usage-meter strong { font-weight: var(--w-strong); font-variant-numeric: tabular-nums; color: var(--ink); }
 .usage-meter.tone-warn strong { color: var(--draft); }
 .usage-meter.tone-danger strong { color: var(--danger); }
 
-.usage-main .chat-head { padding-left: 2ch; }
 .usage-sub { color: var(--ink-2); font-size: var(--text-small); }
 .usage-scroll { flex: 1; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; }
-.usage-inner { max-width: 1120px; margin: 0 auto; padding: var(--s-6) 3ch var(--s-8); display: flex; flex-direction: column; gap: var(--s-8) var(--sx-8); }
+.usage-inner { max-width: 1120px; padding: var(--s-6) var(--pane-gutter) var(--s-8); display: flex; flex-direction: column; gap: var(--s-8) var(--sx-8); }
 
 .limit-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--s-3) var(--sx-3); }
 .limit { display: flex; flex-direction: column; gap: var(--py-4) var(--gx-4); }
@@ -581,7 +596,6 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 
 /* ---------- responsive ---------- */
 /* ---------- roadmap: a rail of phases with a nested checklist (components/Roadmap.tsx) ---------- */
-.app.is-roadmap { grid-template-columns: var(--sidebar-w) minmax(0, 1fr); }
 .rm-pane { gap: var(--s-3) var(--sx-3); }
 .rm-toolbar { display: flex; align-items: flex-start; gap: 1ch; min-height: var(--row-xs); }
 .rm-nextup { min-width: 0; font-size: var(--text-small); line-height: var(--lh-small); color: var(--ink-2); }
@@ -677,8 +691,8 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 
 /* full width: the rail on the left, details on the right */
 .rm-full-scroll { flex: 1; min-height: 0; overflow-y: auto; scrollbar-gutter: stable; }
-.rm-full { display: grid; grid-template-columns: minmax(0, 1fr) minmax(320px, 400px); gap: 3ch; max-width: 1240px; margin: 0 auto;
-  padding: var(--s-6) 3ch var(--s-8); align-items: start; }
+.rm-full { display: grid; grid-template-columns: minmax(0, 1fr) minmax(320px, 400px); gap: 3ch; max-width: 1240px;
+  padding: var(--s-6) var(--pane-gutter) var(--s-8); align-items: start; }
 .rm-full-left { min-width: 0; display: flex; flex-direction: column; gap: var(--s-4) var(--sx-4); }
 .rm-full-detail { position: sticky; top: var(--s-4); max-height: calc(100vh - 140px); overflow-y: auto; }
 .rm-detail-hint { margin: 0; padding: var(--s-3) 2ch; border: 1px dashed var(--line); border-radius: var(--r-control); }
@@ -687,7 +701,6 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .mk-chip::before { content: "▣"; }
 
 /* ---------- work: org chart, tickets, transcripts and the CTO (components/Work.tsx) ---------- */
-.app.is-work { grid-template-columns: var(--sidebar-w) minmax(0, 1fr); }
 .work-flag { margin-left: auto; font-size: var(--text-micro); color: var(--ink-3); }
 .work-flag::before { content: "○ "; }
 .work-flag.is-on { color: var(--accent); }
@@ -696,7 +709,7 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .work-mode { padding: var(--s-2) 2ch; border: 1px dashed var(--line-strong); border-radius: var(--r-control); }
 .work-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; }
 .work-loading { padding: var(--s-6) 3ch; }
-.work-inner { max-width: 1480px; margin: 0 auto; padding: var(--s-4) 3ch var(--s-6); display: flex; flex-direction: column; gap: var(--s-4) var(--sx-4); }
+.work-inner { max-width: 1480px; padding: var(--s-4) var(--pane-gutter) var(--s-6); display: flex; flex-direction: column; gap: var(--s-4) var(--sx-4); }
 .work-grid { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(380px, 1fr); gap: 3ch; align-items: start; }
 .work-left { min-width: 0; display: flex; flex-direction: column; gap: var(--s-4) var(--sx-4); }
 .work-right { min-width: 0; position: sticky; top: 0; height: calc(100vh - 128px); min-height: 420px; display: flex; }
@@ -850,34 +863,25 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 }
 
 @media (max-width: 1180px) {
-  .app.with-docs { grid-template-columns: var(--sidebar-w) minmax(0, 1fr); }
-  .app.with-docs .docs { position: fixed; top: 12px; right: var(--gap-pane); bottom: var(--gap-pane); width: min(var(--pane-w), calc(100vw - 2 * var(--gap-pane))); z-index: 30; }
-  .docs-head .pane-close { display: inline-grid; margin-left: 1ch; }
-  .pane-scrim { display: block; position: fixed; inset: 0; z-index: 29; background: var(--scrim); }
   .card-row-3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 900px) {
+  body { --pane-gutter: 1ch; }
   .app, .app.with-docs, .app.is-usage, .app.is-roadmap, .app.is-work { grid-template-columns: minmax(0, 1fr); padding: 10px var(--px-4) var(--py-4); }
-  .work-inner { padding: var(--s-3) 1ch var(--s-6); }
   .work-mode .checkbox-desc { display: none; }
   .work-right { height: 560px; }
-  .rm-full { grid-template-columns: 1fr; padding: var(--s-4) 2ch; }
+  .rm-full { grid-template-columns: 1fr; }
   .rm-full-detail { position: static; max-height: none; }
   .sidebar { position: fixed; top: 10px; left: 4px; bottom: 4px; width: min(300px, 86vw); z-index: 40; transform: translateX(calc(-100% - 8px));
     transition: transform var(--t-fast) var(--ease); }
   .sidebar.open { transform: none; }
   .scrim { display: block; position: fixed; inset: 0; z-index: 35; background: var(--scrim); }
   .mobile-only { display: inline-grid !important; }
-  .chat-head { padding: 0 1ch; gap: 1ch; }
   .chat-title .topic-input, .head-right .usage-meter .meter { display: none; }
   .chat-inner { padding: var(--s-3) 2ch var(--s-6); }
-  .composer { padding: var(--py-6) 1ch var(--s-2); }
-  .activity { padding: var(--py-4) 1ch var(--py-4) 2ch; }
   .grid-2, .grid-3, .model-picker.is-full, .model-picker.is-compact, .template-cards, .card-row { grid-template-columns: 1fr; }
-  .docs-body { padding: var(--s-3) 1ch var(--s-6) 2ch; }
   .dialog-backdrop { padding: var(--s-2); }
   .dialog-head, .dialog-body, .dialog-foot { padding-left: 1ch; padding-right: 1ch; }
-  .usage-inner { padding: var(--s-4) 2ch; }
 }
 
 /* Question text in the Needs you strip renders its inline formatting on one line. */
@@ -940,10 +944,9 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .tr-reply-error { font-size: var(--text-small); line-height: var(--lh-small); }
 
 /* ---------- settings (components/Settings.tsx) ---------- */
-.app.is-settings { grid-template-columns: var(--sidebar-w) minmax(0, 1fr); }
 .settings-main::before { content: "[2] settings"; }
-.settings-tabs { flex: none; padding: var(--s-2) 2ch 0; border-bottom: 1px solid var(--line); }
-.settings-inner { max-width: 1180px; margin: 0 auto; padding: var(--s-4) 3ch var(--s-8); display: flex; flex-direction: column; gap: var(--s-4) var(--sx-4); }
+.settings-tabs { flex: none; padding: var(--s-2) var(--pane-gutter) 0; border-bottom: 1px solid var(--line); }
+.settings-inner { max-width: 1180px; padding: var(--s-4) var(--pane-gutter) var(--s-8); display: flex; flex-direction: column; gap: var(--s-4) var(--sx-4); }
 .settings-lead { margin: 0; max-width: 88ch; }
 .settings-row { display: flex; align-items: center; justify-content: space-between; gap: 2ch; flex-wrap: wrap; }
 .settings-row > .field-label { margin: 0; }
@@ -1029,7 +1032,7 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .stage-define > .group-list { margin-left: 2ch; }
 
 /* ---------- Build (components/Build.tsx and components/build/*) ---------- */
-.build-tabs { flex: none; padding: var(--s-2) 2ch 0; border-bottom: 1px solid var(--line); }
+.build-tabs { flex: none; padding: var(--s-2) var(--pane-gutter) 0; border-bottom: 1px solid var(--line); }
 .build-overview, .build-merges { display: flex; flex-direction: column; gap: var(--s-4) var(--sx-4); max-width: 120ch; }
 .build-cto { display: flex; max-width: 120ch; height: calc(100vh - 190px); min-height: 420px; }
 .build-cto > .card { flex: 1; min-height: 0; }
@@ -1224,3 +1227,7 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
   .build-team.is-open { grid-template-columns: minmax(0, 1fr); }
   .build-team.is-open .build-team-main { display: none; }
 }
+
+/* Library: knowledge and sources behind one pane tab (DocsPane.tsx). */
+.library { display: flex; flex-direction: column; min-height: 0; flex: 1; }
+.library-switch { flex: none; padding: var(--s-2) var(--pane-gutter) 0; }

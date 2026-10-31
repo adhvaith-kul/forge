@@ -1,11 +1,13 @@
 import type React from 'react';
 // Right pane: durable documents (versioned, with proposals and diffs) and the project knowledge base.
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError, api, download } from '../api.ts';
-import { attempt, clearDocFocus, effectiveRightTab, inDesignDiscussion, loadDocs, openMessage, selectDoc, setRightTab, toast, toggleDocs, togglePaneWide, useStore } from '../store.ts';
+import { attempt, clearDocFocus, effectiveRightTab, inDesignDiscussion, loadDocs, openMessage, paneOf, selectDoc, setRightTab, toast, toggleDocs, togglePanePinned, togglePaneWide, useStore } from '../store.ts';
+import { BREAK, canPin } from '../layout.ts';
+import { paneTopTab } from '../routes.ts';
 import type { DocDetail, DocVersion, Participant, Proposal } from '../types.ts';
 import { participantInk, timeLabel } from '../lib.ts';
-import { Banner, Button, Checkbox, EmptyState, Icon, IconButton, Menu, MenuItem, MenuSeparator, Segmented, Select, Status, Tabs, SectionHeader, RowButton, LinkButton, ParticipantName } from '../ui/index.ts';
+import { Banner, Button, Checkbox, EmptyState, Icon, IconButton, Menu, MenuItem, MenuSeparator, Segmented, Select, Status, Tabs, SectionHeader, RowButton, LinkButton, ParticipantName, useSidePane } from '../ui/index.ts';
 import { Markdown } from './Markdown.tsx';
 import { DiffView } from './DiffView.tsx';
 import { ChangesView } from './Changes.tsx';
@@ -22,31 +24,63 @@ export function DocsPane() {
   const tab = useStore(s => effectiveRightTab(s));
   const design = useStore(s => inDesignDiscussion(s));
   const wide = useStore(s => s.paneWide);
+  const pane = useStore(s => paneOf(s));
+  const windowW = useStore(s => s.windowW);
+  const pinned = useStore(s => s.panePinned);
   const toReview = useStore(s => s.review?.count ?? 0);
   const roadmapNew = useStore(s => s.roadmap?.unseen.length ?? 0);
   const project = useStore(s => s.paneProjectId);
   const processing = useStore(s => s.sources.filter(x => x.status === 'pending').length + s.repos.filter(r => r.status === 'cloning' || r.status === 'syncing').length);
+  const ref = useRef<HTMLElement>(null);
+  const floating = pane.mode !== 'docked';
+  // As a drawer (or overlay) the pane behaves like every side pane: Esc closes it and returns focus to its toggle;
+  // ⌥Enter toggles the wide mode.
+  const close = useCallback(() => { toggleDocs(); requestAnimationFrame(() => document.querySelector<HTMLElement>('.pane-toggle')?.focus()); }, []);
+  useSidePane({ open: open && floating, pane: ref, onClose: close, onReturnFocus: close, full: wide, onToggleFull: togglePaneWide });
   if (!open) return null;
+  const top = paneTopTab(tab);
+  // The pin exists between the drawer breakpoints (layout.ts); below the chat's minimum width it is refused, with the reason.
+  const pinnable = windowW >= BREAK.drawer && windowW < BREAK.docked;
   return (
-    <aside className="docs" aria-label="Documents and knowledge">
+    <aside className="docs" aria-label="Documents and knowledge" ref={ref}>
       <header className="docs-head">
-        <Tabs className="pane-tabs" label="Side pane" value={tab} onChange={setRightTab} items={[
-          { id: 'review', label: 'Review', count: toReview },
-          { id: 'docs', label: 'Documents' },
+        <Tabs className="pane-tabs" label="Side pane" value={top} onChange={t => setRightTab(t === 'library' ? (tab === 'sources' ? 'sources' : 'knowledge') : t)} items={[
+          // Counts only where something waits for the owner (Review); a dot marks unseen changes.
+          { id: 'review' as const, label: 'Review', count: toReview },
+          { id: 'docs' as const, label: 'Documents' },
           // Design discussions (explicit group.stage) also show the designer's mockups here.
           ...(design ? [{ id: 'mockups' as const, label: 'Mockups' }] : []),
-          { id: 'roadmap', label: 'Roadmap', count: roadmapNew },
-          { id: 'knowledge', label: 'Knowledge' },
-          { id: 'sources', label: <>Sources{processing > 0 && <span className="spinner" aria-label={`${processing} processing`} />}</> },
+          { id: 'roadmap' as const, label: 'Roadmap', dot: roadmapNew > 0, dotLabel: `${roadmapNew} unseen change${roadmapNew === 1 ? '' : 's'}` },
+          { id: 'library' as const, label: <>Library{processing > 0 && <span className="spinner" aria-label={`${processing} processing`} />}</> },
         ]} />
-        <IconButton label={wide ? 'Narrow the pane' : 'Widen the pane'} icon="expand" className="pane-wide-btn" aria-pressed={wide} onClick={togglePaneWide} />
-        {/* Only shown when the pane overlays the chat (narrow windows), where the header toggle is covered. */}
-        <IconButton label="Close pane" icon="close" className="pane-close" onClick={toggleDocs} />
+        <span className="spacer" />
+        {pinnable && (
+          <IconButton icon="pane" className="pane-pin" pressed={pinned && !pane.pinRefused} onClick={togglePanePinned}
+            label={pinned ? 'Unpin: open the pane over the chat' : 'Pin the pane beside the chat'}
+            tip={canPin(windowW) ? (pinned ? 'Unpin: the pane opens over the chat' : 'Pin the pane beside the chat') : 'Too narrow to pin: the chat needs at least 560px beside it'} />
+        )}
+        <IconButton label={wide ? 'Narrow the pane' : 'Widen the pane'} icon="expand" className="pane-wide-btn" pressed={wide} onClick={togglePaneWide} />
+        {/* Only as a drawer or overlay, where the header toggle can be covered. */}
+        <IconButton label="Close pane" icon="close" className="pane-close" onClick={close} />
       </header>
       {!project
         ? <EmptyState>Open a group chat to see its documents and project knowledge.</EmptyState>
-        : tab === 'review' ? <ReviewTab /> : tab === 'docs' ? <DocumentsTab /> : tab === 'mockups' ? <MockupsTab /> : tab === 'roadmap' ? <RoadmapTab /> : tab === 'knowledge' ? <KnowledgeTab /> : <SourcesTab />}
+        : tab === 'review' ? <ReviewTab /> : tab === 'docs' ? <DocumentsTab /> : tab === 'mockups' ? <MockupsTab /> : tab === 'roadmap' ? <RoadmapTab />
+          : <LibraryTab tab={tab === 'sources' ? 'sources' : 'knowledge'} />}
     </aside>
+  );
+}
+
+/** Library: the project's reference material — approved knowledge and uploaded sources — behind one tab with a sub-switch. */
+function LibraryTab({ tab }: { tab: 'knowledge' | 'sources' }) {
+  return (
+    <div className="library">
+      <div className="library-switch">
+        <Segmented label="Library" value={tab} onChange={v => setRightTab(v)}
+          options={[{ value: 'knowledge' as const, label: 'Knowledge' }, { value: 'sources' as const, label: 'Sources' }]} />
+      </div>
+      {tab === 'knowledge' ? <KnowledgeTab /> : <SourcesTab />}
+    </div>
   );
 }
 

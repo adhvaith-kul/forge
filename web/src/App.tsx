@@ -5,7 +5,8 @@ import { DocsPane } from './components/DocsPane.tsx';
 import { CreateGroupDialog, CreateProjectDialog, GroupSettingsDialog, NewDesignDiscussionDialog, NewDiscussionDialog } from './components/Dialogs.tsx';
 import { SettingsView } from './components/Settings.tsx';
 import { ProjectSettingsDialog, QuickSwitcher, usePaneShortcuts, useProjectShortcuts } from './components/Projects.tsx';
-import { activeProject, connectEvents, loadInitial, openSettings, setState, toast, toggleDocs, useStore } from './store.ts';
+import { activeProject, connectEvents, loadInitial, openSettings, paneOf, setState, setWindowWidth, toast, toggleDocs, useStore } from './store.ts';
+import { sidebarMode } from './layout.ts';
 import { BriefingDialog } from './components/Knowledge.tsx';
 import { UsageDashboard } from './components/Usage.tsx';
 import { RoadmapFull } from './components/Roadmap.tsx';
@@ -26,6 +27,16 @@ export function App() {
   const project = useStore(activeProject);
   const appView = useStore(s => s.appView);
   const paneWide = useStore(s => s.paneWide);
+  const windowW = useStore(s => s.windowW);
+  const pane = useStore(s => paneOf(s));
+
+  // The layout follows the window width (layout.ts); one update per frame while resizing.
+  useEffect(() => {
+    let frame = 0;
+    const onResize = () => { cancelAnimationFrame(frame); frame = requestAnimationFrame(() => setWindowWidth(window.innerWidth)); };
+    window.addEventListener('resize', onResize);
+    return () => { cancelAnimationFrame(frame); window.removeEventListener('resize', onResize); };
+  }, []);
 
   useEffect(() => {
     if (!token) { toast('Missing session token. Open the app from the URL printed by the server.'); return; }
@@ -41,7 +52,7 @@ export function App() {
   // Provider sign-in and keys live in Settings → Accounts.
   const openAccounts = useCallback(() => openSettings('accounts'), []);
   return (
-    <div className={`app${docsOpen && appView === 'main' ? ' with-docs' : ''}${appView === 'usage' ? ' is-usage' : ''}${appView === 'roadmap' ? ' is-roadmap' : ''}${appView === 'work' ? ' is-work' : ''}${paneWide ? ' pane-wide' : ''}${appView === 'settings' ? ' is-settings' : ''}`}>
+    <div className={`app pane-${pane.mode} sidebar-${sidebarMode(windowW)}${pane.mode === 'docked' && pane.width === 360 ? ' pane-pinned' : ''}${docsOpen && appView === 'main' ? ' with-docs' : ''}${appView === 'usage' ? ' is-usage' : ''}${appView === 'roadmap' ? ' is-roadmap' : ''}${appView === 'work' ? ' is-work' : ''}${paneWide ? ' pane-wide' : ''}${appView === 'settings' ? ' is-settings' : ''}`}>
       <Sidebar onNewProject={() => setDialog({ kind: 'project' })} onNewGroup={pid => setDialog({ kind: 'group', projectId: pid })} onNewDesign={() => setDialog({ kind: 'design' })}
         onProviders={openAccounts} onNewDiscussion={() => setDialog({ kind: 'discussion' })}
         onProjectSettings={() => setDialog({ kind: 'projectSettings' })} onQuickSwitch={openQuick} />

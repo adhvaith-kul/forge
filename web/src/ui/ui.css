@@ -226,6 +226,9 @@ select.control, .field select, .kb-form select { padding-right: 3ch; }
 .tab-count { color: var(--draft); font-weight: var(--w-strong); }
 .tab-count::before { content: "("; font-weight: var(--w-regular); } .tab-count::after { content: ")"; font-weight: var(--w-regular); }
 .tab.is-selected .tab-count { color: inherit; }
+/* Unseen (not actionable): a dot, never a number. */
+.tab-dot { display: inline-block; width: .5em; height: .5em; margin-left: .5ch; border-radius: 50%; background: var(--accent); vertical-align: .15em; }
+.tab.is-selected .tab-dot { background: currentColor; }
 
 /* ---------- Status: a word with a glyph (● draft/neutral, ◐ in review, ✓ approved, ✗ error, braille spinner in progress) ---------- */
 .status { display: inline-flex; align-items: center; gap: .75ch; font-size: var(--text-small); line-height: var(--lh-small); white-space: nowrap; }
