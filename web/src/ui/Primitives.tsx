@@ -86,3 +86,13 @@ export function SeriesSwatch({ provider }: { provider: string }) {
 export function CardRow({ cols, children, className }: { cols?: 2 | 3; children: ReactNode; className?: string }) {
   return <div className={cx('card-row', cols && `card-row-${cols}`, className)}>{children}</div>;
 }
+
+/** A run of short facts on one line (e.g. "attempt 1/2  output 1/3  Merged  1:40 AM"): one shared gap between items, wraps. */
+export function MetaLine({ children, className }: { children: ReactNode; className?: string }) {
+  return <span className={cx('meta-line', className)}>{children}</span>;
+}
+
+/** The ▸/▾ marker of an expandable row. */
+export function Twisty({ open }: { open: boolean }) {
+  return <span className="twisty" aria-hidden="true">{open ? '▾' : '▸'}</span>;
+}
