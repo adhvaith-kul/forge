@@ -1,18 +1,19 @@
 // Project roadmap (docs/ORCHESTRATOR.md §2): a vertical rail of phases with a nested checklist of features,
 // subfeatures and steps. Changes apply live (models edit through tools); the owner sees what changed since they last
-// marked the roadmap seen, and can undo any change. Shown as a tab in the side pane and full width at /p/<id>/roadmap.
+// marked the roadmap seen, and can undo any change. Plan (/p/<id>/roadmap) is the editor: the tree with the selected
+// item in the shared SidePane. A discussion's Roadmap tab lists only that discussion's changes and items.
 import type React from 'react';
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { api } from '../api.ts';
 import {
-  actorName, attempt, clearRoadmapFocus, closeRoadmapFull, loadRoadmap, loadRoadmapEvents, markRoadmapSeen, openKnowledgeItem, openMessage,
-  openRoadmapFull, openSpecLink, readPref, selectRoadmapItem, setRoadmapStage, toast, useStore, writePref,
+  actorName, attempt, clearRoadmapFocus, closeRoadmapFull, getState, loadRoadmap, loadRoadmapEvents, markRoadmapSeen, openKnowledgeItem, openMessage,
+  openRoadmapItem, openSpecLink, openStage, readPref, selectRoadmapItem, setRoadmapChangesOpen, setRoadmapStage, toast, useStore, writePref,
 } from '../store.ts';
 import {
   ROADMAP_STATUSES, type RoadmapEvent, type RoadmapItem, type RoadmapLevel, type RoadmapLink, type RoadmapNode, type RoadmapStage, type RoadmapStatus,
 } from '../types.ts';
 import { participantInk, timeLabel } from '../lib.ts';
-import { Button, Checkbox, EmptyState, IconButton, Segmented, Select, confirmAction, cx, SectionHeader, LinkButton, ParticipantName, Tag } from '../ui/index.ts';
+import { Button, Checkbox, EmptyState, IconButton, RowButton, Segmented, Select, SidePane, confirmAction, cx, SectionHeader, LinkButton, ParticipantName, Tag, useSidePane } from '../ui/index.ts';
 import { scrollMotion } from '../theme.ts';
 import { is } from '../shortcuts.ts';
 
@@ -143,9 +144,62 @@ function describe(e: RoadmapEvent, titleOf: (id: string | null | undefined) => s
 
 // ------------------------------------------------------------------ entry points
 
-/** The side pane's Roadmap tab. */
+/**
+ * The side pane's Roadmap tab, narrowed to the open discussion: the roadmap changes its replies made (each with Undo;
+ * a message's roadmap chip highlights that reply's) and the items created in it. The whole roadmap is edited in Plan.
+ */
 export function RoadmapTab() {
-  return <div className="docs-body rm-pane"><RoadmapBody full={false} /></div>;
+  const pid = useStore(s => s.activeProjectId);
+  const did = useStore(s => s.selectedDiscussionId);
+  const data = useStore(s => s.roadmap);
+  const people = useStore(s => s.people);
+  const focus = useStore(s => s.roadmapFocus);
+  const [events, setEvents] = useState<RoadmapEvent[] | null>(null);
+  const lastSeq = data?.lastSeq;
+  useEffect(() => { if (!data) void loadRoadmap().catch(() => {}); }, [data]);
+  useEffect(() => {
+    if (!pid || !did) return;
+    let live = true;
+    void attempt(async () => { const r = await api.roadmapEventsForDiscussion(pid, did); if (live) setEvents(r.events); });
+    return () => { live = false; };
+  }, [pid, did, lastSeq]);
+  const index = useMemo(() => indexTree(data?.tree ?? []), [data]);
+  const titleOf = (id: string | null | undefined) => (id ? index.get(id)?.node.title : undefined);
+  const items = useMemo(() => [...index.values()].map(p => p.node).filter(n => n.createdInDiscussion === did), [index, did]);
+  if (!data || !events) return <div className="docs-body rm-pane"><EmptyState>Loading the roadmap…</EmptyState></div>;
+  const focusIds = new Set(focus ? events.filter(e => e.runId === focus.runId).map(e => e.id) : []);
+  return (
+    <div className="docs-body rm-pane">
+      {focus && (
+        <div className="rm-focus" role="status">
+          <span>Highlighting {focus.count} change{focus.count === 1 ? '' : 's'} from one reply</span>
+          <span className="spacer" />
+          <Button size="sm" onClick={clearRoadmapFocus}>Clear</Button>
+        </div>
+      )}
+      {events.length > 0
+        ? <EventList title="Changed in this discussion" count={events.length} events={events} people={people} titleOf={titleOf} index={index}
+            onReveal={id => openRoadmapItem(id)} limit={8} highlight={focusIds} />
+        : <EmptyState icon="branch" inline title="No roadmap changes from this discussion">Changes the participants make to the roadmap here appear in this list, each with Undo.</EmptyState>}
+      {items.length > 0 && (
+        <section className="rm-changes" aria-label="Items from this discussion">
+          <SectionHeader title="Items from this discussion" count={items.length} />
+          <ul className="rm-items">
+            {items.map(n => (
+              <li key={n.id}>
+                <RowButton className="rm-item-row" onClick={() => openRoadmapItem(n.id)} data-tip={`${LEVEL_LABEL[n.level]} · ${STATUS_LABEL[n.effectiveStatus]} · open in Plan`}>
+                  <span className="rm-ol-glyph" aria-hidden="true">{glyph(n.level, n.effectiveStatus)}</span>
+                  <span className="rm-item-title">{n.title}</span>
+                  <span className="rm-item-status">{STATUS_LABEL[n.effectiveStatus]}</span>
+                </RowButton>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+      <div className="rm-add-row"><LinkButton size="sm" onClick={() => openStage('plan')}>Open the whole roadmap in Plan</LinkButton></div>
+    </div>
+  );
 }
 
 /** Full width in place of the discussion (/p/<project>/roadmap). */
@@ -163,14 +217,14 @@ export function RoadmapFull() {
           {project && <span className="usage-sub">{project.name}{total > 0 && ` · ${done}/${total} done`}</span>}
         </div>
       </header>
-      <div className="rm-full-scroll"><RoadmapBody full /></div>
+      <div className="rm-full-scroll"><RoadmapBody /></div>
     </main>
   );
 }
 
 // ------------------------------------------------------------------ body
 
-function RoadmapBody({ full }: { full: boolean }) {
+function RoadmapBody() {
   const pid = useStore(s => s.activeProjectId);
   const data = useStore(s => s.roadmap);
   const events = useStore(s => s.roadmapEvents);
@@ -183,6 +237,16 @@ function RoadmapBody({ full }: { full: boolean }) {
   // Shared with the other roadmap view and set by a Plan URL's ?stage= (store.roadmapStage, remembered per project).
   const stage = useStore(s => s.roadmapStage);
   const pickStage = (v: StageFilter) => setRoadmapStage(v);
+  const changesOpen = useStore(s => s.roadmapChangesOpen);
+  // The selected item's details: the shared SidePane (Esc closes it and returns focus to the row; ⌥Enter widens it).
+  const pane = useRef<HTMLDivElement>(null);
+  const closePane = useCallback(() => {
+    const was = getState().roadmapSelected;
+    selectRoadmapItem(null);
+    if (was) requestAnimationFrame(() => document.getElementById(`rm-${was}`)?.focus());
+  }, []);
+  const returnFocus = useCallback(() => { const was = getState().roadmapSelected; if (was) document.getElementById(`rm-${was}`)?.focus(); }, []);
+  const { full: paneFull, toggleFull: togglePaneFull } = useSidePane({ open: !!selected, pane, onClose: closePane, onReturnFocus: returnFocus });
 
   useEffect(() => { if (!data) void loadRoadmap().catch(e => toast((e as Error).message)); }, [data]);
 
@@ -219,6 +283,9 @@ function RoadmapBody({ full }: { full: boolean }) {
     shownFocus.current = focus.runId;
     if (first) reveal(first, false);
   }, [focus, focusEvents]);
+
+  // An item selected from outside (the sidebar outline, a message) is brought into view with its ancestors expanded.
+  useEffect(() => { if (selected && index.has(selected)) reveal(selected, false); }, [selected, index.size]);
 
   // Item history needs the full event list; load it once the details are open.
   useEffect(() => { if (selected && !events) void loadRoadmapEvents().catch(() => {}); }, [selected, events]);
@@ -271,12 +338,6 @@ function RoadmapBody({ full }: { full: boolean }) {
             <RowView row={r} selected={isSel} next={nextIds.has(n.id)} changed={changed.has(n.id)} focused={focused.has(n.id)}
               collapsed={collapsed.has(n.id)} tabbable={tabStop === n.id}
               onToggle={() => toggle(n.id)} onSelect={() => { setFocusId(n.id); selectRoadmapItem(isSel ? null : n.id); }} />
-            {isSel && !full && sel && (
-              // ui-allow: style — the indent follows the row's depth in the tree (dynamic geometry).
-              <div className="rm-inline-detail" style={{ '--rm-indent': `${Math.min(r.prefix.length, 9) + 2}ch` } as React.CSSProperties}>
-                <ItemDetail key={sel.node.id} place={sel} index={index} events={events} onReveal={reveal} />
-              </div>
-            )}
           </div>
         );
       })}
@@ -288,7 +349,10 @@ function RoadmapBody({ full }: { full: boolean }) {
       <div className="rm-toolbar">
         {!empty && <NextUp nodes={data.nextUp} onPick={id => reveal(id)} />}
         <span className="spacer" />
-        {!full && <IconButton label="Open full width" icon="expand" size="sm" onClick={openRoadmapFull} />}
+        {data.unseen.length > 0 && (
+          <Button size="sm" pressed={changesOpen} aria-expanded={changesOpen} onClick={() => setRoadmapChangesOpen(!changesOpen)}>
+            Changes since you last looked ({data.unseen.length})</Button>
+        )}
       </div>
       {!empty && (
         <div className="rm-toolbar">
@@ -307,9 +371,9 @@ function RoadmapBody({ full }: { full: boolean }) {
       {focus && focusEvents.length > 0 && (
         <EventList title="Changes from that reply" events={focusEvents} people={people} titleOf={titleOf} index={index} onReveal={reveal} />
       )}
-      {data.unseen.length > 0 && (
+      {changesOpen && data.unseen.length > 0 && (
         <EventList title="Changes since you last looked" count={data.unseen.length} events={data.unseen} people={people} titleOf={titleOf}
-          index={index} onReveal={reveal} limit={full ? 8 : 4}
+          index={index} onReveal={reveal} limit={8}
           action={<Button size="sm" onClick={() => void attempt(markRoadmapSeen)}>Mark all seen</Button>} />
       )}
       {!empty && !rows.length && <p className="hint">No items are in the {STAGE_LABEL[stage as Exclude<StageFilter, 'all'>]} stage.</p>}
@@ -329,14 +393,17 @@ function RoadmapBody({ full }: { full: boolean }) {
     </>
   );
 
-  if (!full) return left;
   return (
-    <div className="rm-full">
+    <div className={cx('rm-full', sel && 'is-open', paneFull && sel && 'is-full')}>
       <div className="rm-full-left">{left}</div>
-      <aside className="rm-full-detail" aria-label="Item details">
-        {sel ? <ItemDetail key={sel.node.id} place={sel} index={index} events={events} onReveal={reveal} onClose={() => selectRoadmapItem(null)} />
-          : <p className="hint rm-detail-hint">{empty ? '' : 'Select an item to see its details, history and actions. ↑↓ move · → ← expand · ⏎ open · ⌥↑↓ reorder'}</p>}
-      </aside>
+      {sel ? (
+        <div className="rm-full-detail" ref={pane}>
+          <SidePane label="Item details" title={<span className="pane-title-text">{LEVEL_LABEL[sel.node.level]} · {sel.node.title}</span>}
+            full={paneFull} onToggleFull={togglePaneFull} onClose={closePane}>
+            <ItemDetail key={sel.node.id} place={sel} index={index} events={events} onReveal={reveal} />
+          </SidePane>
+        </div>
+      ) : !empty && <p className="hint rm-detail-hint">Select an item to see its details, history and actions. ↑↓ move · → ← expand · ⏎ open · ⌥↑↓ reorder</p>}
     </div>
   );
 }
@@ -408,10 +475,10 @@ function Legend() {
 
 // ------------------------------------------------------------------ change lists
 
-function EventList({ title, count, events, people, titleOf, index, onReveal, limit, action }: {
+function EventList({ title, count, events, people, titleOf, index, onReveal, limit, action, highlight }: {
   title: string; count?: number; events: RoadmapEvent[]; people: Record<string, { name: string; color: string }>;
   titleOf: (id: string | null | undefined) => string | undefined; index: Map<string, Place>; onReveal: (id: string) => void;
-  limit?: number; action?: React.ReactNode;
+  limit?: number; action?: React.ReactNode; highlight?: ReadonlySet<string>;
 }) {
   const [all, setAll] = useState(false);
   const newest = [...events].reverse();
@@ -420,7 +487,7 @@ function EventList({ title, count, events, people, titleOf, index, onReveal, lim
     <section className="rm-changes" aria-label={title}>
       <SectionHeader title={title} count={count} actions={action} />
       <ul>
-        {shown.map(e => <EventRow key={e.id} e={e} people={people} titleOf={titleOf} exists={index.has(e.itemId)} onReveal={onReveal} />)}
+        {shown.map(e => <EventRow key={e.id} e={e} people={people} titleOf={titleOf} exists={index.has(e.itemId)} onReveal={onReveal} highlighted={highlight?.has(e.id)} />)}
       </ul>
       {limit && newest.length > limit && (
         <Button variant="more" size="sm" aria-expanded={all} onClick={() => setAll(v => !v)}>
@@ -430,9 +497,9 @@ function EventList({ title, count, events, people, titleOf, index, onReveal, lim
   );
 }
 
-function EventRow({ e, people, titleOf, exists, onReveal }: {
+function EventRow({ e, people, titleOf, exists, onReveal, highlighted }: {
   e: RoadmapEvent; people: Record<string, { name: string; color: string }>; titleOf: (id: string | null | undefined) => string | undefined;
-  exists: boolean; onReveal?: (id: string) => void;
+  exists: boolean; onReveal?: (id: string) => void; highlighted?: boolean;
 }) {
   const [busy, setBusy] = useState(false);
   const who = actorName(e.actor, people);
@@ -446,7 +513,7 @@ function EventRow({ e, people, titleOf, exists, onReveal }: {
     if (ok) { toast('Undone', 'info'); void loadRoadmap().catch(() => {}); }
   };
   return (
-    <li className={cx('rm-event', e.undoneBy && 'is-undone')}>
+    <li className={cx('rm-event', e.undoneBy && 'is-undone', highlighted && 'is-focus')}>
       <span className="rm-event-text">
         <ParticipantName color={color}>{who}</ParticipantName>{' '}
         {exists && onReveal

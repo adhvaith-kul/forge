@@ -23,7 +23,7 @@ export function useSidePane(o: {
       if (e.defaultPrevented || document.querySelector(LAYER)) return;
       if (is('pane.full', e)) { e.preventDefault(); if (onToggleFull) onToggleFull(); else setFull(f => !f); return; }
       if (!is('view.close', e)) return;
-      const t = e.target as HTMLElement | null;
+      const t = e.target instanceof Element ? e.target : null;
       if (t?.closest(TEXT_FIELD)) return;
       e.preventDefault();
       if (t && pane.current?.contains(t)) onReturnFocus(); else onClose();

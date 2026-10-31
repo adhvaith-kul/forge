@@ -150,6 +150,9 @@ export const api = {
   stages: (projectId: string) => call<StageSummary>('GET', `/projects/${projectId}/stages`),
   roadmapEvents: (projectId: string, after = 0, limit = 500) =>
     call<{ events: RoadmapEvent[] }>('GET', `/projects/${projectId}/roadmap/events?after=${after}&limit=${limit}`),
+  /** The roadmap changes made in one discussion (newest last). */
+  roadmapEventsForDiscussion: (projectId: string, discussionId: string, limit = 200) =>
+    call<{ events: RoadmapEvent[] }>('GET', `/projects/${projectId}/roadmap/events?discussion=${encodeURIComponent(discussionId)}&limit=${limit}`),
   /** Explicit only: the owner pressed "Mark all seen". */
   roadmapSeen: (projectId: string, seq?: number) => call<{ seenSeq: number }>('POST', `/projects/${projectId}/roadmap/seen`, seq != null ? { seq } : {}),
   addRoadmapItem: (projectId: string, b: { level: RoadmapLevel; parentId?: string | null; title: string; summary?: string; acceptance?: string[];
