@@ -2,7 +2,7 @@ import type React from 'react';
 // Right pane: durable documents (versioned, with proposals and diffs) and the project knowledge base.
 import { useEffect, useMemo, useState } from 'react';
 import { ApiError, api, download } from '../api.ts';
-import { attempt, clearDocFocus, loadDocs, openMessage, selectDoc, setRightTab, toast, toggleDocs, useStore } from '../store.ts';
+import { attempt, clearDocFocus, effectiveRightTab, inDesignDiscussion, loadDocs, openMessage, selectDoc, setRightTab, toast, toggleDocs, togglePaneWide, useStore } from '../store.ts';
 import type { DocDetail, DocVersion, Participant, Proposal } from '../types.ts';
 import { participantInk, timeLabel } from '../lib.ts';
 import { Banner, Button, Checkbox, EmptyState, Icon, IconButton, Menu, MenuItem, MenuSeparator, Segmented, Select, Status, Tabs, SectionHeader, RowButton, LinkButton, ParticipantName } from '../ui/index.ts';
@@ -14,11 +14,14 @@ import { KnowledgeTab } from './Knowledge.tsx';
 import { SourcesTab } from './Sources.tsx';
 import { ReviewTab } from './Review.tsx';
 import { RoadmapTab } from './Roadmap.tsx';
+import { MockupsTab } from './Mockups.tsx';
 import { is } from '../shortcuts.ts';
 
 export function DocsPane() {
   const open = useStore(s => s.docsOpen);
-  const tab = useStore(s => s.rightTab);
+  const tab = useStore(s => effectiveRightTab(s));
+  const design = useStore(s => inDesignDiscussion(s));
+  const wide = useStore(s => s.paneWide);
   const toReview = useStore(s => s.review?.count ?? 0);
   const roadmapNew = useStore(s => s.roadmap?.unseen.length ?? 0);
   const project = useStore(s => s.paneProjectId);
@@ -30,16 +33,19 @@ export function DocsPane() {
         <Tabs className="pane-tabs" label="Side pane" value={tab} onChange={setRightTab} items={[
           { id: 'review', label: 'Review', count: toReview },
           { id: 'docs', label: 'Documents' },
+          // Design discussions (explicit group.stage) also show the designer's mockups here.
+          ...(design ? [{ id: 'mockups' as const, label: 'Mockups' }] : []),
           { id: 'roadmap', label: 'Roadmap', count: roadmapNew },
           { id: 'knowledge', label: 'Knowledge' },
           { id: 'sources', label: <>Sources{processing > 0 && <span className="spinner" aria-label={`${processing} processing`} />}</> },
         ]} />
+        <IconButton label={wide ? 'Narrow the pane' : 'Widen the pane'} icon="expand" className="pane-wide-btn" aria-pressed={wide} onClick={togglePaneWide} />
         {/* Only shown when the pane overlays the chat (narrow windows), where the header toggle is covered. */}
         <IconButton label="Close pane" icon="close" className="pane-close" onClick={toggleDocs} />
       </header>
       {!project
         ? <EmptyState>Open a group chat to see its documents and project knowledge.</EmptyState>
-        : tab === 'review' ? <ReviewTab /> : tab === 'docs' ? <DocumentsTab /> : tab === 'roadmap' ? <RoadmapTab /> : tab === 'knowledge' ? <KnowledgeTab /> : <SourcesTab />}
+        : tab === 'review' ? <ReviewTab /> : tab === 'docs' ? <DocumentsTab /> : tab === 'mockups' ? <MockupsTab /> : tab === 'roadmap' ? <RoadmapTab /> : tab === 'knowledge' ? <KnowledgeTab /> : <SourcesTab />}
     </aside>
   );
 }

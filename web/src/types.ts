@@ -43,6 +43,8 @@ export interface MessageMeta {
   effort?: string; automatic?: boolean;
   /** Document versions written by the run that produced this message. */
   documentEdits?: DocumentEdit[];
+  /** Mockup versions written by the run that produced this message (design discussions). */
+  mockupEdits?: { documentId: string; screen: string; title: string; version: number; created: boolean }[];
   /** Roadmap changes made by the run that produced this message (server/core/roadmap.ts summarizeEvents). */
   roadmapChanges?: { count: number; summary: string };
   /** The owner addressed @CTO in this message (server engine). */
@@ -52,7 +54,7 @@ export interface MessageMeta {
 }
 export interface DocumentEdit { artifactId: string; title: string; versionId: string; number: number; created: boolean }
 /** The discussion's one living document. */
-export interface DiscussionDocument { id: string; title: string; headNumber: number; approvedNumber: number | null; headVersionId: string }
+export interface DiscussionDocument { id: string; title: string; kind?: 'spec' | 'design' | 'other'; headNumber: number; approvedNumber: number | null; headVersionId: string }
 export interface Message {
   id: string; discussionId: string; seq: number; authorKind: 'owner' | 'agent' | 'system'; participantId: string | null;
   kind: 'chat' | 'synthesis' | 'notice'; targets: string[]; replyToId: string | null; causeId: string | null;

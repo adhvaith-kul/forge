@@ -80,6 +80,13 @@ test('in a design discussion: the design note is in the standing instructions, t
 
     const doc = (await t.api(`/projects/${t.project.id}/documents`)).body.documents.find((x: any) => x.discussionId === d);
     assert.equal(doc.kind, 'design');
+    // The reply carries chips for the mockup versions its run wrote (the Mockups tab opens them), and the discussion's
+    // document says it is a design document (the pane's Mockups tab uses it).
+    const dv = (await t.api(`/discussions/${d}`)).body;
+    const designReply = dv.messages.find((m: any) => m.authorKind === 'agent');
+    assert.deepEqual(designReply.meta.mockupEdits.map((x: any) => [x.screen, x.version, x.created, x.documentId === doc.id]),
+      [['week-plan', 1, true, true], ['shopping-list', 1, true, true]]);
+    assert.equal(dv.document.kind, 'design');
     let mk = (await t.api(`/documents/${doc.id}/mockups`)).body;
     assert.deepEqual(mk.screens.map((s: any) => [s.screen, s.version, s.changedSinceApproved]), [['week-plan', 1, true], ['shopping-list', 1, true]]);
     assert.equal(mk.approved, null);
@@ -94,6 +101,8 @@ test('in a design discussion: the design note is in the standing instructions, t
     step = 'update';
     await t.say('@Designer make the link clearer', d);
     mk = (await t.api(`/documents/${doc.id}/mockups`)).body;
+    const upd = (await t.api(`/discussions/${d}`)).body.messages.filter((m: any) => m.authorKind === 'agent').at(-1);
+    assert.deepEqual(upd.meta.mockupEdits.map((x: any) => [x.screen, x.version, x.created]), [['week-plan', 2, false]]);
     const wp = mk.screens.find((s: any) => s.screen === 'week-plan');
     assert.deepEqual([wp.version, wp.approvedVersion, wp.changedSinceApproved, wp.versions], [2, 1, true, [2, 1]]);
     assert.match((await t.api(`/documents/${doc.id}/mockups/week-plan/1`)).body.html, />List</, 'older versions stay readable');

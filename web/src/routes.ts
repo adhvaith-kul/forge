@@ -11,8 +11,17 @@ export const STAGES: StageId[] = ['define', 'design', 'plan', 'build'];
 export type BuildTab = 'overview' | 'team' | 'tickets' | 'merges' | 'cto';
 export const BUILD_TABS: BuildTab[] = ['overview', 'team', 'tickets', 'merges', 'cto'];
 const enc = encodeURIComponent;
-/** Plan: the full-width roadmap. */
-export const roadmapPath = (projectId: string) => `/p/${enc(projectId)}/plan`;
+/** The roadmap's stage filter (Plan and the right pane's Roadmap tab share it per project). */
+export type PlanFilter = 'all' | 'define' | 'design' | 'plan' | 'build' | 'done';
+export const PLAN_FILTERS: PlanFilter[] = ['all', 'define', 'design', 'plan', 'build', 'done'];
+/** Plan: the full-width roadmap; `?stage=<filter>` opens it with that stage filter applied (e.g. from the Design status line). */
+export const roadmapPath = (projectId: string, filter?: PlanFilter) =>
+  `/p/${enc(projectId)}/plan${filter && filter !== 'all' ? `?stage=${filter}` : ''}`;
+/** The stage filter a Plan URL's query names (undefined when absent or not a known filter). */
+export const planFilterFromSearch = (search: string): PlanFilter | undefined => {
+  const v = new URLSearchParams(search).get('stage');
+  return v && (PLAN_FILTERS as string[]).includes(v) ? v as PlanFilter : undefined;
+};
 export const designPath = (projectId: string) => `/p/${enc(projectId)}/design`;
 const teamSuffix = (sel: string) => (sel === 'cto' ? '/cto' : sel.startsWith('ticket:') ? `/t/${enc(sel.slice(7))}` : `/a/${enc(sel)}`);
 export const buildPath = (projectId: string, tab: BuildTab = 'overview', nodeId?: string | null) =>
@@ -57,3 +66,22 @@ export function groupsInStage<G extends { stage?: 'define' | 'design'; lastActiv
 }
 /** The stage a discussion view shows: its group chat's stage. */
 export const stageOfDiscussionView = (groupStage: 'define' | 'design' | undefined): StageId => (groupStage === 'design' ? 'design' : 'define');
+
+/**
+ * What opening a discussion stage (Define or Design — they work the same way) shows: the open discussion if its group
+ * chat is in that stage, else the stage's most recently active group chat, else the stage's empty state.
+ */
+export type DiscussionStageTarget = { kind: 'stay' } | { kind: 'group'; groupId: string } | { kind: 'empty' };
+export function discussionStageTarget<G extends { id: string; stage?: 'define' | 'design'; lastActivityAt: string }>(
+  stage: 'define' | 'design', groups: readonly G[], openGroup: { stage?: 'define' | 'design' } | null | undefined,
+): DiscussionStageTarget {
+  if (openGroup && stageOfGroup(openGroup) === stage) return { kind: 'stay' };
+  const first = groupsInStage(groups, stage)[0];
+  return first ? { kind: 'group', groupId: first.id } : { kind: 'empty' };
+}
+
+/** The right pane's tabs; 'mockups' exists only in design discussions (explicit group.stage === 'design'). */
+export type PaneTab = 'review' | 'docs' | 'roadmap' | 'knowledge' | 'sources' | 'mockups';
+/** The tab the pane shows: the chosen one, except Mockups outside a design discussion (then Documents). */
+export const paneTabFor = (chosen: PaneTab, groupStage: 'define' | 'design' | undefined): PaneTab =>
+  chosen === 'mockups' && groupStage !== 'design' ? 'docs' : chosen;
