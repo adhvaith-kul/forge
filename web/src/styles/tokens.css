@@ -72,6 +72,10 @@
   --pane-w: 440px;
   --header-h: calc(32px + 12px * var(--dn));
   --gap-pane: 6px;
+  /* Room above the panes for their frame labels ([1] workspace …); 10px on narrow windows. */
+  --frame-top: 12px;
+  /* The checkbox square; text that hangs under a checkbox's label indents by this plus 1ch. */
+  --check-w: 15px;
 }
 
 /* Grid density (Settings → Appearance → Density: Grid, the default): everything snaps to the character grid like a real

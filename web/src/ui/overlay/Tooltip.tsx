@@ -1,9 +1,10 @@
 // Tooltips: any element with `data-tip="…"` gets one. Render <TooltipLayer /> once.
 // Shown after 500ms of hover, or immediately when the element gets keyboard focus; hidden on leave, blur, Escape,
-// scroll or any pointer press. One line in the small text size on an ink background, placed below (flips above).
+// scroll or any pointer press. One line in the small text size on an ink background, placed below (flips above),
+// aligned to the control's start or end edge by which half of the viewport it is in (tipPlacement).
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { computePosition, rectOf, type Placement } from './position.ts';
+import { computePosition, rectOf, tipPlacement, type Placement } from './position.ts';
 import { lastInputWasKeyboard } from './layers.ts';
 
 const DELAY = 500;
@@ -53,9 +54,10 @@ export function TooltipLayer() {
 
   useEffect(() => {
     if (!tip || !box.current) { setPos(null); return; }
-    const placement = (tip.el.dataset.tipPlacement as Placement | undefined) ?? 'bottom-center';
     const b = box.current;
-    const p = computePosition(rectOf(tip.el.getBoundingClientRect()), { width: b.offsetWidth, height: b.offsetHeight },
+    const anchor = rectOf(tip.el.getBoundingClientRect());
+    const placement = (tip.el.dataset.tipPlacement as Placement | undefined) ?? tipPlacement(anchor, window.innerWidth);
+    const p = computePosition(anchor, { width: b.offsetWidth, height: b.offsetHeight },
       { width: window.innerWidth, height: window.innerHeight }, placement, 6);
     setPos({ top: p.top, left: p.left });
   }, [tip]);

@@ -53,3 +53,12 @@ export function computePosition(trigger: Rect, panel: Size, viewport: Size, plac
 /** Build a Rect from a DOMRect-like object. */
 export const rectOf = (r: { top: number; left: number; right: number; bottom: number; width: number; height: number }): Rect =>
   ({ top: r.top, left: r.left, right: r.right, bottom: r.bottom, width: r.width, height: r.height });
+
+/**
+ * Tooltip placement (docs/DESIGN.md → Alignment): below the control, aligned to its start edge when the control's
+ * centre is in the left half of the viewport and to its end edge in the right half, so a tip grows into the room
+ * and lines up with its control instead of hanging centred off either side.
+ */
+export function tipPlacement(trigger: Rect, viewportWidth: number): Placement {
+  return trigger.left + trigger.width / 2 < viewportWidth / 2 ? 'bottom-start' : 'bottom-end';
+}

@@ -5,7 +5,7 @@
    pane-docked / pane-drawer / pane-overlay, sidebar-full / sidebar-rail / sidebar-overlay, pane-pinned. */
 .app { --sidebar-col: var(--sidebar-w); --drawer-w: 480px;
   display: grid; grid-template-columns: var(--sidebar-col) minmax(0, 1fr); gap: var(--gap-pane); height: 100%; overflow: hidden;
-  padding: 12px var(--gap-pane) var(--gap-pane); background: var(--desk); }
+  padding: var(--frame-top) var(--gap-pane) var(--gap-pane); background: var(--desk); }
 .app.with-docs.pane-docked { grid-template-columns: var(--sidebar-col) minmax(0, 1fr) var(--pane-w); }
 .app.pane-pinned { --pane-w: 360px; }
 /* Drawer (1180–1499px, unless pinned) and overlay (narrow windows): the pane opens over the chat from the right. */
@@ -506,7 +506,7 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .finish-list .checkbox { flex: 1; min-width: 60%; }
 .finish-item-title { font-weight: var(--w-strong); }
 .finish-item-actions { display: flex; gap: 2ch; padding-top: var(--py-2); }
-.finish-list .kb-body { flex-basis: 100%; padding-left: calc(15px + 1ch); }
+.finish-list .kb-body { flex-basis: 100%; padding-left: calc(var(--check-w) + 1ch); }
 .finish-list > li.rejected .finish-item-title { text-decoration: line-through; color: var(--ink-2); }
 
 /* dialogs: group creation & settings */
@@ -589,7 +589,7 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 /* Per-project usage: reported counts with like-for-like shares */
 .usage-foot { margin: var(--s-2) 0 0; color: var(--ink-2); font-size: var(--text-small); line-height: var(--lh-small); }
 .not-reported { color: var(--ink-3); font-style: italic; }
-.partial { margin-left: 2px; color: var(--draft); cursor: help; }
+.partial { color: var(--draft); cursor: help; }
 .share { display: inline-block; min-width: 6ch; margin-left: 1ch; color: var(--ink-2); text-align: right; font-variant-numeric: tabular-nums; }
 .proj-usage { gap: var(--s-4) var(--sx-4); }
 .proj-block { display: flex; flex-direction: column; gap: var(--s-2) var(--sx-2); min-width: 0; }
@@ -885,7 +885,7 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 }
 @media (max-width: 900px) {
   body { --pane-gutter: 1ch; }
-  .app, .app.with-docs, .app.is-usage, .app.is-roadmap, .app.is-work { grid-template-columns: minmax(0, 1fr); padding: 10px var(--px-4) var(--py-4); }
+  .app, .app.with-docs, .app.is-usage, .app.is-roadmap, .app.is-work { grid-template-columns: minmax(0, 1fr); padding: var(--frame-top) var(--px-4) var(--py-4); --frame-top: 10px; }
   .work-mode .checkbox-desc { display: none; }
   .work-right { height: 560px; }
   .rm-full { grid-template-columns: 1fr; }
@@ -1024,7 +1024,7 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 
 @media (max-width: 1080px) { .appearance { grid-template-columns: minmax(0, 1fr); } .preview { position: static; } }
 @media (max-width: 900px) {
-  .app.is-settings { grid-template-columns: minmax(0, 1fr); padding: 10px var(--px-4) var(--py-4); }
+  .app.is-settings { grid-template-columns: minmax(0, 1fr); padding: var(--frame-top) var(--px-4) var(--py-4); --frame-top: 10px; }
   .settings-inner { padding: var(--s-3) 1ch var(--s-6); }
   .settings-tabs { padding: var(--s-2) 1ch 0; overflow-x: auto; }
   .palette-cards { grid-template-columns: minmax(0, 1fr); }
