@@ -103,7 +103,7 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 /* discussion state: ● open · ◐ wrapping up · ○ ended */
 .disc-dot { font-size: 10px; line-height: 1; color: var(--approved); }
 .disc-dot::before { content: "●"; }
-.disc-dot.wrapping { color: var(--draft); }
+.disc-dot.wrapping { color: var(--accent); }
 .disc-dot.wrapping::before { content: "◐"; }
 .disc-dot.ended { color: var(--ink-3); }
 .disc-dot.ended::before { content: "○"; }
@@ -146,7 +146,7 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .people-avatars { display: inline-flex; gap: .5ch; }
 .people-avatar { position: relative; display: inline-grid; }
 .people-count { display: none; font-variant-numeric: tabular-nums; }
-.pbadge-dot { position: absolute; right: -3px; top: -3px; width: 7px; height: 7px; background: var(--draft); box-shadow: 0 0 0 2px var(--canvas); }
+.pbadge-dot { position: absolute; right: -3px; top: -3px; width: 7px; height: 7px; background: var(--info); box-shadow: 0 0 0 2px var(--canvas); }
 /* After the base rules above, so the narrow header wins. */
 .finish-icon { display: none; }
 @container chat (max-width: 520px) { .finish-btn { display: none; } .finish-icon { display: inline-grid; } }
@@ -194,7 +194,7 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .msg.superseded .msg-body { opacity: .5; }
 .msg.optimistic .msg-body { opacity: .7; }
 .msg.optimistic.failed .msg-body { opacity: 1; }
-.command-text { font-size: var(--text-ui); color: var(--draft); }
+.command-text { font-size: var(--text-ui); color: var(--accent); }
 .synthesis-label { margin-bottom: var(--s-2); }
 .msg-body.synthesis, .synthesis-block { padding: var(--s-3) 2ch; border: 1px solid var(--line-strong); border-radius: var(--r-control); }
 /* The footer row: changes, Activity, hand-offs and states on one wrapping row, under the body's rule. */
@@ -210,7 +210,6 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .reply-quote-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .status-line { display: flex; align-items: center; gap: 2ch; flex-wrap: wrap; margin-top: var(--py-4); font-size: var(--text-small); color: var(--ink-2); }
 .status-line.failed, .status-line.unknown { color: var(--danger); }
-.status-line.stopped { color: var(--draft); }
 /* A reply's activity (components/Activity.tsx): reasoning and tool calls exactly as streamed; display only. */
 .act { display: flex; flex-direction: column; align-items: flex-start; gap: var(--s-1) var(--sx-1); margin: var(--py-2) 0 var(--s-1); max-width: 100%; }
 .act-live { align-items: stretch; padding: var(--s-2) 1ch; border: 1px dashed var(--line-strong); border-radius: var(--r-control); }
@@ -269,7 +268,7 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .to-chip, .mode-chip { height: var(--row-xs); }
 .to-sep { color: var(--ink-3); padding: 0 1ch; }
 .to-chip:disabled, .to-chip.fixed { cursor: default; }
-.to-chip.command { color: var(--draft); }
+.to-chip.command { color: var(--accent); }
 .to-chip:not(:disabled):not(.fixed)::after { content: "▾"; color: var(--ink-3); }
 .to-label { color: var(--ink-3); }
 .to-label::after { content: ":"; }
@@ -310,8 +309,8 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .pp-id { display: flex; flex-direction: column; gap: 0; min-width: 0; }
 .pp-id strong { font-size: var(--text-ui); font-weight: var(--w-strong); }
 .pp-sub { display: flex; flex-wrap: wrap; gap: 0 2ch; font-size: var(--text-small); line-height: var(--lh-small); color: var(--ink-2); }
-.pp-note { display: flex; align-items: baseline; justify-content: space-between; gap: 2ch; padding: var(--py-4) 1ch; border-left: 2px solid var(--draft);
-  background: var(--draft-tint); font-size: var(--text-small); line-height: var(--lh-small); color: var(--ink); }
+.pp-note { display: flex; align-items: baseline; justify-content: space-between; gap: 2ch; padding: var(--py-4) 1ch; border-left: 2px solid var(--info);
+  background: var(--info-tint); font-size: var(--text-small); line-height: var(--lh-small); color: var(--ink); }
 .pp-actions { display: flex; align-items: center; gap: 1ch; margin: 0 -2ch calc(var(--s-3) * -1); padding: var(--py-6) 2ch; border-top: 1px dashed var(--line-strong); }
 
 /* model + effort pickers */
@@ -413,7 +412,7 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .chg-added::before { content: "+"; }
 .chg-removed { --chg: var(--danger); background: var(--danger-tint); }
 .chg-removed::before { content: "−"; }
-.chg-changed { --chg: var(--draft); background: var(--draft-tint); }
+.chg-changed { --chg: var(--info); background: var(--info-tint); }
 .chg-changed::before { content: "~"; }
 .chg-bar { display: flex; align-items: center; gap: 2ch; margin-bottom: var(--py-4); }
 /* The first block inside a change sits right under its label (no doc-level top margin). */
@@ -477,7 +476,7 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .source-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--py-2) var(--gx-2); }
 .source-title { font-size: var(--text-ui); font-weight: var(--w-strong); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .source-meta { display: flex; flex-wrap: wrap; gap: var(--py-2) 2ch; font-size: var(--text-small); color: var(--ink-2); }
-.source-note { font-size: var(--text-small); color: var(--draft); }
+.source-note { font-size: var(--text-small); color: var(--ink-2); }
 .source-note.error-text { color: var(--danger); }
 .source-badges { flex: none; display: flex; flex-direction: column; align-items: flex-end; gap: var(--py-4) var(--gx-4); }
 .row-actions { display: flex; gap: 2ch; margin-top: var(--py-4); }
@@ -590,7 +589,7 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 /* Per-project usage: reported counts with like-for-like shares */
 .usage-foot { margin: var(--s-2) 0 0; color: var(--ink-2); font-size: var(--text-small); line-height: var(--lh-small); }
 .not-reported { color: var(--ink-3); font-style: italic; }
-.partial { color: var(--draft); cursor: help; }
+.partial { color: var(--ink-2); cursor: help; }
 .share { display: inline-block; min-width: 6ch; margin-left: 1ch; color: var(--ink-2); text-align: right; font-variant-numeric: tabular-nums; }
 .proj-usage { gap: var(--s-4) var(--sx-4); }
 .proj-block { display: flex; flex-direction: column; gap: var(--s-2) var(--sx-2); min-width: 0; }
@@ -684,7 +683,7 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .rm-status.st-planned, .rm-status.st-dropped { color: var(--ink-3); }
 .rm-status.st-ready { color: var(--info); }
 .rm-status.st-in_progress { color: var(--accent); }
-.rm-status.st-in_review { color: var(--draft); }
+.rm-status.st-in_review { color: var(--accent); }
 .rm-add-row { display: flex; }
 .rm-add { margin: 0; }
 
@@ -723,7 +722,8 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .work-flag.is-on { color: var(--accent); }
 .work-flag.is-on::before { content: "● "; }
 .provider-btn .work-flag + .status { margin-left: 1ch; }
-.work-mode { padding: var(--s-2) 2ch; border: 1px dashed var(--line-strong); border-radius: var(--r-control); }
+.work-mode { display: flex; flex-direction: column; gap: var(--s-2) 0; padding: var(--s-2) 2ch; border: 1px dashed var(--line-strong); border-radius: var(--r-control); }
+.work-mode-line { display: flex; align-items: center; flex-wrap: wrap; gap: 0 2ch; }
 .work-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; }
 .work-loading { padding: var(--s-6) 3ch; }
 .work-inner { max-width: 1480px; padding: var(--s-4) var(--pane-gutter) var(--s-6); display: flex; flex-direction: column; gap: var(--s-4) var(--sx-4); }
@@ -885,7 +885,6 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 @media (max-width: 900px) {
   body { --pane-gutter: 1ch; }
   .app, .app.with-docs, .app.is-usage, .app.is-roadmap, .app.is-work { grid-template-columns: minmax(0, 1fr); padding: var(--frame-top) var(--px-4) var(--py-4); --frame-top: 10px; }
-  .work-mode .checkbox-desc { display: none; }
   .work-right { height: 560px; }
   .rm-full { grid-template-columns: 1fr; }
   .rm-full-detail { position: static; max-height: none; }
@@ -941,7 +940,6 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .merge-feed li { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 1.5ch; min-height: var(--row); padding: var(--py-3) 0; border-top: 1px dashed var(--line); font-size: var(--text-small); }
 .merge-feed li.is-reverted .merge-feed-title { text-decoration: line-through; color: var(--ink-3); }
 .merge-feed-title { flex: 1 1 20ch; min-width: 0; overflow-wrap: anywhere; color: var(--ink); }
-.merge-feed code { font-size: var(--text-code-sm); color: var(--ink-2); }
 .merge-by { width: 4ch; color: var(--ink-2); }
 .merge-by.is-cto { color: var(--accent); }
 .orch-settings { display: flex; flex-direction: column; gap: var(--s-4) var(--sx-4); }
@@ -1040,6 +1038,7 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .stage-status { justify-self: end; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   font-size: var(--text-micro); line-height: var(--lh-micro); color: var(--ink-3); }
 .stage-status.tone-attention { color: var(--draft); }
+.stage-status.tone-changed { color: var(--info); }
 .stage-status.tone-active { color: var(--accent); }
 .stage-status.tone-done { color: var(--approved); }
 .stage-row.is-selected .stage-status { color: inherit; }
@@ -1268,7 +1267,7 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 
 /* Roadmap outline under Plan in the sidebar (roadmapOutline.ts): phases, the current phase's features. */
 .rm-outline { margin-left: 2ch; display: flex; flex-direction: column; }
-.rm-ol-changes { align-self: flex-start; padding-left: 2ch; color: var(--draft); }
+.rm-ol-changes { align-self: flex-start; padding-left: 2ch; color: var(--info); }
 .rm-ol-list { list-style: none; margin: 0; padding: 0; }
 .rm-ol-item { display: grid; grid-template-columns: 2ch minmax(0, 1fr); align-items: center; }
 .rm-ol-item.is-feature { padding-left: 2ch; }
@@ -1280,7 +1279,7 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .rm-ol-glyph { color: var(--ink-3); }
 .rm-ol-glyph.st-done { color: var(--approved); }
 .rm-ol-glyph:is(.st-in_progress, .st-in_review) { color: var(--accent); }
-.rm-ol-dot { color: var(--draft); font-size: var(--text-micro); }
+.rm-ol-dot { color: var(--info); font-size: var(--text-micro); }
 .rm-ol-progress { color: var(--ink-3); font-size: var(--text-small); font-variant-numeric: tabular-nums; }
 .row-btn.is-selected :is(.rm-ol-glyph, .rm-ol-progress) { color: inherit; }
 
@@ -1297,4 +1296,5 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 /* In the SidePane the pane is the frame: the item details drop their own. */
 .side-pane .rm-detail { padding: 0; border: 0; }
 .rm-full.no-side { grid-template-columns: minmax(0, 1fr); }
-.rm-next { display: flex; flex-direction: column; gap: var(--s-2) 0; }
+/* Plan with nothing selected shows the first Next up item. Its own class: `.rm-next` is the bold accent "← next" marker. */
+.rm-next-pane { display: flex; flex-direction: column; gap: var(--s-2) 0; }

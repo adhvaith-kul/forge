@@ -48,10 +48,10 @@
 :root[data-palette="tokyonight"][data-mode="light"] {
   --desk: #D0D5E3; --canvas: #E1E2E7; --surface: #D0D5E3; --surface-hover: #C4C8DA;
   --line: #C4C8DA; --line-strong: #A8AECB; --frame: #A8AECB;
-  --ink: #3358B0; --ink-2: #4A5786; --ink-3: #535A7B;
+  --ink: #1F366B; --ink-2: #384C7B; --ink-3: #4A5C86;
   --accent: #215AA8; --accent-2: #7440B7; --accent-ink: #E1E2E7; --info: #006385;
   --approved: #4A6230; --draft: #705632; --danger: #9E3636;
-  --sel-bg: #B7C1E3; --sel-ink: #2A4991;
+  --sel-bg: #B7C1E3; --sel-ink: #1F366B;
   --syn-keyword: #7440B7; --syn-string: #4A6230; --syn-number: #8E4A00; --syn-function: #215AA8;
   --syn-type: #12616F; --syn-comment: #545A74; --syn-attr: #31635C;
   --avatar-1: #2E7DE9; --avatar-1-name: #235FB1;
@@ -68,10 +68,10 @@
   :root:not([data-mode]) {
     --desk: #D0D5E3; --canvas: #E1E2E7; --surface: #D0D5E3; --surface-hover: #C4C8DA;
     --line: #C4C8DA; --line-strong: #A8AECB; --frame: #A8AECB;
-    --ink: #3358B0; --ink-2: #4A5786; --ink-3: #535A7B;
+    --ink: #1F366B; --ink-2: #384C7B; --ink-3: #4A5C86;
     --accent: #215AA8; --accent-2: #7440B7; --accent-ink: #E1E2E7; --info: #006385;
     --approved: #4A6230; --draft: #705632; --danger: #9E3636;
-    --sel-bg: #B7C1E3; --sel-ink: #2A4991;
+    --sel-bg: #B7C1E3; --sel-ink: #1F366B;
     --syn-keyword: #7440B7; --syn-string: #4A6230; --syn-number: #8E4A00; --syn-function: #215AA8;
     --syn-type: #12616F; --syn-comment: #545A74; --syn-attr: #31635C;
     --avatar-1: #2E7DE9; --avatar-1-name: #235FB1;
@@ -111,7 +111,7 @@
 :root[data-palette="kanagawa"][data-mode="light"] {
   --desk: #E7DBA0; --canvas: #F2ECBC; --surface: #E5DDB0; --surface-hover: #DCD5AC;
   --line: #DCD5AC; --line-strong: #A09CAC; --frame: #A09CAC;
-  --ink: #545464; --ink-2: #636155; --ink-3: #5E5D57;
+  --ink: #3C3C48; --ink-2: #525156; --ink-3: #626160;
   --accent: #47618F; --accent-2: #624C83; --accent-ink: #F2ECBC; --info: #4C6470;
   --approved: #506338; --draft: #6E5D3E; --danger: #A83646;
   --sel-bg: #C9CBD1; --sel-ink: #43436C;
@@ -153,10 +153,10 @@
 :root[data-palette="catppuccin"][data-mode="light"] {
   --desk: #DCE0E8; --canvas: #EFF1F5; --surface: #E6E9EF; --surface-hover: #CCD0DA;
   --line: #CCD0DA; --line-strong: #BCC0CC; --frame: #ACB0BE;
-  --ink: #4C4F69; --ink-2: #5C5F77; --ink-3: #63667A;
+  --ink: #3D3F54; --ink-2: #525467; --ink-3: #646677;
   --accent: #8337E5; --accent-2: #1C5EE1; --accent-ink: #EFF1F5; --info: #177282;
   --approved: #2E731F; --draft: #8F5B13; --danger: #CA0E37;
-  --sel-bg: #CCD0DA; --sel-ink: #4C4F69;
+  --sel-bg: #CCD0DA; --sel-ink: #3D3F54;
   --syn-keyword: #8337E5; --syn-string: #2E731F; --syn-number: #AD4407; --syn-function: #1C5EE1;
   --syn-type: #8F5B13; --syn-comment: #636676; --syn-attr: #116F74;
   --avatar-1: #1E66F5; --avatar-1-name: #1D62EB;

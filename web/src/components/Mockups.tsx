@@ -128,7 +128,7 @@ function MockupPreview({ documentId }: { documentId: string }) {
                 <RowButton className="mockup-screen" current={s.screen === screen} role="tab" aria-selected={s.screen === screen} onClick={() => pick(s.screen)}>
                   <span className="mockup-screen-title">{s.title}</span>
                   <span className="hint">v{s.version}</span>
-                  {s.changedSinceApproved && <Tag tone="warn" tip={s.approvedVersion ? `Approved: v${s.approvedVersion}` : 'Not in any approval yet'}>changed</Tag>}
+                  {s.changedSinceApproved && <Tag tone="info" tip={s.approvedVersion ? `Approved: v${s.approvedVersion}` : 'Not in any approval yet'}>changed</Tag>}
                 </RowButton>
               </li>
             ))}

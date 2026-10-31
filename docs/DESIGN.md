@@ -27,16 +27,42 @@ Tokyo Night (default), Kanagawa and Catppuccin, each with its official dark and 
 | `--canvas` | pane background |
 | `--surface`, `--surface-hover` | code blocks, title bars, wells; hover |
 | `--line`, `--line-strong`, `--frame` | rules inside panes; control borders; pane, dialog and menu frames |
-| `--ink`, `--ink-2`, `--ink-3` | primary, secondary and tertiary text (all ≥ 4.5:1) |
-| `--accent`, `--accent-ink`, `--accent-2`, `--info` | focus, primary action (reverse video), links, prompt; text on accent; secondary accents |
-| `--approved`, `--draft`, `--danger` | status only |
+| `--ink`, `--ink-2`, `--ink-3` | primary, secondary and tertiary text (all ≥ 4.5:1, each step ≥ 1.25× the next in contrast) |
+| `--accent`, `--accent-ink`, `--accent-2` | focus, primary action (reverse video), links, prompt, work in progress; text on accent; secondary accents |
+| `--info` | unseen or changed since you looked (see Colour roles) |
+| `--approved`, `--draft`, `--danger` | done or approved; needs you; failed or destructive |
 | `--sel-bg`, `--sel-ink` | the selected row, tab or segment (the scheme's visual-selection colour) |
 | `--syn-*` | code highlighting (keyword, string, number, function, type, comment, attr) |
 | `--avatar-1…6`, `--avatar-N-name`, `--avatar-ink` | participant colours (blue, teal, violet, yellow, green, orange), their AA text variant, initials |
 | `--series-1…4` | usage chart: Claude, ChatGPT, OpenRouter, fake |
 
-Tints (`--accent-tint`, `--approved-tint`, `--draft-tint`, `--danger-tint`, `--scrim`) are mixed from these in
+Tints (`--accent-tint`, `--approved-tint`, `--draft-tint`, `--info-tint`, `--danger-tint`, `--scrim`) are mixed from these in
 `tokens.css`, so every scheme gets them without new hues. Participant colours appear only on avatars and names.
+
+#### Colour roles (hierarchy review, 2026-10-31)
+Each hue means one thing, so a glance can find what matters:
+
+| Hue | Means | Examples |
+|---|---|---|
+| amber `--draft` | **needs you**: something waits for the owner | merge to approve, escalation, a question to answer, a flagged review, a failed gate, an unapproved draft, a limit warning, a message waiting for you to Send |
+| cyan `--info` | **unseen or changed** since you looked or since approval | roadmap "changes" link and dot, the side pane's Roadmap tab dot, "spec changed" / "design changed" in the sidebar stages, a mockup's `changed` tag, `~` changed blocks in a diff, a participant's per-discussion settings |
+| blue `--accent` | links, focus, the primary action; work in progress | building / in review, a discussion wrapping up, typed commands |
+| green `--approved` | done, approved, merged | |
+| red `--danger` | failed, refused, destructive | |
+
+The one exception is `<mark>` (search hits), which keeps the amber tint by convention. Tab counts follow the same rule:
+a tab shows a count only when the items wait for the owner (Merges to approve, CTO questions, Review); an unseen change
+is a cyan dot, never a count. `test/stages.test.ts` pins the sidebar stage tones.
+
+#### Dimming: three ink levels, one rule
+- `--ink`: what you read — titles, names, message and document text.
+- `--ink-2`: what explains it — hints, labels, captions, notes.
+- `--ink-3`: machine facts that support but never lead — commit hashes, diff stats, times, attempt/output counters,
+  glyph rails. Use `MetaLine tone="meta"` for such a run; a commit hash is always `CommitHash` (7 characters, the full
+  hash in the tooltip, click to copy).
+
+The light variants step the three levels apart by at least 1.25× contrast (light ladder in DESIGN-TERMINAL.md §3), so
+the dimming reads in light mode as well as in dark.
 
 ### Type: one mono grid, a serif for documents
 - **JetBrains Mono** (400, 400 italic, 700): interface, chat and code. Its 0.6em advance makes `1ch` the horizontal unit;

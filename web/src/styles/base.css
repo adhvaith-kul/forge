@@ -38,8 +38,6 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s-3) var(--sx-3); }
 .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--s-3) var(--sx-3); }
 form { display: flex; flex-direction: column; gap: var(--s-3) var(--sx-3); }
-/* Metadata as separate spaced items (no joining punctuation). */
-.meta-line { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: var(--py-2) 2ch; font-size: var(--text-small); line-height: var(--lh-small); color: var(--ink-2); }
 
 /* ---------- activity: a braille spinner (one glyph cycling through ten frames), never a rotating ring ---------- */
 @keyframes spin-frames {

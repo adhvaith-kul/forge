@@ -52,7 +52,7 @@ test('Define: the spec\'s approval state from the explicit document counts', () 
   assert.deepEqual(brief(defineLine(sum({ define: { documents: docs(0, 0, 1) } }))), { id: 'define', status: 'spec not approved', tone: 'attention' });
   assert.deepEqual(brief(defineLine(sum({ define: { documents: docs(1) } }))), { id: 'define', status: 'spec approved', tone: 'done' });
   const changed = defineLine(sum({ define: { documents: docs(1, 1) } }));
-  assert.deepEqual(brief(changed), { id: 'define', status: '1 spec changed', tone: 'attention' });
+  assert.deepEqual(brief(changed), { id: 'define', status: '1 spec changed', tone: 'changed' });
   assert.equal(changed.detail, '1 spec changed since approval');
   assert.equal(defineLine(sum({ define: { documents: docs(2) } })).status, '2 specs approved');
 });

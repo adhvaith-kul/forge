@@ -20,7 +20,6 @@ export function BuildView() {
   const ready = !!work?.agents && !!work.cto;
   const openQuestions = work?.cto?.questions.filter(q => q.status === 'open').length ?? 0;
   const waitingMerges = (work?.merges?.merges ?? NO_MERGES).filter(m => m.status === 'awaiting_owner').length;
-  const openTickets = (work?.tickets ?? []).filter(t => !['merged', 'cancelled'].includes(t.state.phase)).length;
   return (
     <main className="chat work-main build-main" aria-label="Build">
       <header className="chat-head">
@@ -31,10 +30,11 @@ export function BuildView() {
         <span className="spacer" />
         <IconButton label="Build settings: reviews and merging, the CTO" icon="settings" onClick={() => setSettingsOpen(true)} />
       </header>
+      {/* Counts only where something waits for you: merges to approve, questions to answer. */}
       <Tabs className="build-tabs" label="Build" value={tab} onChange={(t: BuildTab) => selectBuildTab(t)} items={[
         { id: 'overview', label: 'Overview' },
         { id: 'team', label: 'Team' },
-        { id: 'tickets', label: 'Tickets', count: openTickets },
+        { id: 'tickets', label: 'Tickets' },
         { id: 'merges', label: 'Merges', count: waitingMerges },
         { id: 'cto', label: 'CTO', count: openQuestions },
       ]} />

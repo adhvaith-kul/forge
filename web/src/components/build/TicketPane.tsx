@@ -9,7 +9,8 @@ import type { Attempt, OutputTimelineEntry, QaRunView, Ticket, TicketDetail } fr
 import { timeLabel } from '../../lib.ts';
 import { Markdown } from '../Markdown.tsx';
 import { MergeCardView } from '../Merge.tsx';
-import { Button, LinkButton, PhasePipeline, SectionHeader, StateGlyph, Tag, cx } from '../../ui/index.ts';
+import { Button, LinkButton, MetaLine, PhasePipeline, SectionHeader, StateGlyph, Tag, cx } from '../../ui/index.ts';
+import { CommitHash } from '../CommitHash.tsx';
 import { MAX_ATTEMPTS, MAX_OUTPUTS, PAUSE_LABEL, PHASE_LABEL } from './shared.tsx';
 import { Badges } from './TeamChart.tsx';
 import { PIPELINE_STEPS, reviewerTitle, pipelineOf, ticketActionOf, ticketBadges } from '../../teamModel.ts';
@@ -158,7 +159,7 @@ function Timeline({ attempts, outputs, current }: { attempts: Attempt[]; outputs
               </details>
             ) : (
               <>
-                <p className="tp-attempt-head"><StateGlyph state={failed ? 'failed' : a?.outcome === 'approved' ? 'done' : 'running'} /> Attempt {n}{a?.createdAt ? <span className="hint"> · {timeLabel(a.createdAt)}</span> : null}</p>
+                <p className="tp-attempt-head"><StateGlyph state={failed ? 'failed' : a?.outcome === 'approved' ? 'done' : 'running'} /> Attempt {n}{a?.createdAt ? <> <MetaLine tone="meta"><span>{timeLabel(a.createdAt)}</span></MetaLine></> : null}</p>
                 <ol className="tp-outputs">{body}</ol>
               </>
             )}
@@ -173,8 +174,10 @@ function OutputEntry({ o }: { o: OutputTimelineEntry }) {
   return (
     <li>
       <p className="tp-output-head">
-        Output {o.output}{o.commit ? <> · <code>{o.commit.slice(0, 8)}</code></> : null}
-        {o.diffStat ? <span className="hint"> · {o.diffStat}</span> : o.filesChanged != null ? <span className="hint"> · {o.filesChanged} files</span> : null}
+        Output {o.output}{(o.commit || o.diffStat || o.filesChanged != null) && <> <MetaLine tone="meta">
+          <CommitHash sha={o.commit} />
+          {o.diffStat ? <span className="num">{o.diffStat}</span> : o.filesChanged != null ? <span>{o.filesChanged} files</span> : null}
+        </MetaLine></>}
         {o.workerNodeId && <> · <LinkButton size="sm" onClick={() => selectWorkNode(o.workerNodeId)}>worker transcript</LinkButton></>}
       </p>
       {o.checks && (

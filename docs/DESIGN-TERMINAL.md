@@ -73,11 +73,11 @@ to its slot in the active scheme (`participantFill` / `participantInk`). A colou
 | Variant | ink | ink-2 | ink-3 | ink-3 on surface | accent | approved | draft | danger | selection | text on accent |
 |---|---|---|---|---|---|---|---|---|---|---|
 | Tokyo Night Night | 10.6 | 8.1 | 5.1 | 4.6 | 6.8 | 9.4 | 8.5 | 6.5 | 7.6 | 6.8 |
-| Tokyo Night Day | 5.1 | 5.4 | 5.2 | 4.6 | 5.2 | 5.3 | 5.3 | 5.3 | 4.8 | 5.2 |
+| Tokyo Night Day | 9.0 | 6.5 | 5.1 | 4.5 | 5.2 | 5.3 | 5.3 | 5.3 | 6.5 | 5.2 |
 | Kanagawa Wave | 11.3 | 8.9 | 5.2 | 4.5 | 5.9 | 7.5 | 9.7 | 5.2 | 8.9 | 5.9 |
-| Kanagawa Lotus | 6.2 | 5.2 | 5.5 | 4.8 | 5.2 | 5.5 | 5.3 | 5.3 | 5.7 | 5.2 |
+| Kanagawa Lotus | 9.1 | 6.6 | 5.1 | 4.5 | 5.2 | 5.5 | 5.3 | 5.3 | 5.7 | 5.2 |
 | Catppuccin Mocha | 11.3 | 9.3 | 5.8 | 6.2 | 8.1 | 11.0 | 12.9 | 7.1 | 6.3 | 8.1 |
-| Catppuccin Latte | 7.1 | 5.5 | 5.0 | 4.7 | 5.1 | 5.2 | 5.1 | 5.1 | 5.2 | 5.1 |
+| Catppuccin Latte | 9.1 | 6.6 | 5.0 | 4.7 | 5.1 | 5.2 | 5.1 | 5.1 | 6.7 | 5.1 |
 
 Every text role is ≥ 4.5:1 on both canvas and surface; syntax colours ≥ 4.5:1 on the code surface; participant name
 colours ≥ 4.5:1 on canvas. Avatar initials are held to 3:1 (a graphical identifier; the name is always shown beside it).
@@ -88,6 +88,19 @@ Where an official colour fell short of AA it was shaded by the smallest 4% step 
 scheme's own foreground, light variants toward black (keeping the hue). The official Day and Lotus/Latte palettes put
 several accents below 4.5:1 on their own backgrounds (Day's `fg` on `bg` is 4.52 by design), so light variants needed
 the most. Run `node web/tools/palettes.mjs` to reproduce.
+
+**Light ink ladder (deviation from upstream, 2026-10-31).** Upstream light text levels sit almost on top of each other
+(contrast steps of about 1.05–1.28; Lotus's ink-3 was darker than its ink-2), so dimming did not read in light mode.
+The script now derives the three light inks from each scheme's own `fg` hue: ink is shaded toward black to 9:1, then
+ink-2 and ink-3 are mixed back toward the canvas to 6.5:1 and 5:1, each still ≥ 4.5:1 on the surface. Tokyo Night Day's
+text becomes dark navy (owner decision); blue stays for links. The selected-row text follows ink. Dark variants are
+unchanged.
+
+| Variant | ink | ink-2 | ink-3 | steps |
+|---|---|---|---|---|
+| Tokyo Night Day | #3760BF → #1F366B | #6172B0 → #384C7B | #68709A → #4A5C86 | 1.38 / 1.27 |
+| Kanagawa Lotus | #545464 → #3C3C48 | #716E61 → #525156 | #8A8980 → #626160 | 1.38 / 1.27 |
+| Catppuccin Latte | #4C4F69 → #3D3F54 | #5C5F77 → #525467 | #6C6F85 → #646677 | 1.39 / 1.31 |
 
 - **Tokyo Night · Night:** ink3: #737AA2 → #828AB3; code comment: #565F89 → #808AB4.
 - **Tokyo Night · Day:** ink: #3760BF → #3358B0; ink2: #6172B0 → #4A5786; ink3: #68709A → #535A7B; accent: #2E7DE9 → #215AA8; accent2: #9854F1 → #7440B7; info: #007197 → #006385; approved: #587539 → #4A6230; draft: #8C6C3E → #705632; danger: #C64343 → #9E3636; selection text: #3760BF → #2A4991; code kw: #9854F1 → #7440B7; code str: #587539 → #4A6230; code num: #B15C00 → #8E4A00; code fn: #2E7DE9 → #215AA8; code type: #188092 → #12616F; code comment: #848CB5 → #545A74; code attr: #387068 → #31635C; participant 1 (name): #2E7DE9 → #235FB1; participant 2 (name): #118C74 → #0E705D; participant 3 (name): #9854F1 → #7A43C1; participant 4 (name): #8C6C3E → #7B5F37; participant 5 (name): #587539 → #516C34; participant 6 (name): #B15C00 → #9C5100.
