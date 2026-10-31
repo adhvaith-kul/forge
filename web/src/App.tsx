@@ -5,8 +5,8 @@ import { DocsPane } from './components/DocsPane.tsx';
 import { CreateGroupDialog, CreateProjectDialog, GroupSettingsDialog, NewDesignDiscussionDialog, NewDiscussionDialog } from './components/Dialogs.tsx';
 import { SettingsView } from './components/Settings.tsx';
 import { ProjectSettingsDialog, QuickSwitcher, usePaneShortcuts, useProjectShortcuts } from './components/Projects.tsx';
-import { activeProject, connectEvents, loadInitial, openSettings, paneOf, setState, setWindowWidth, toast, toggleDocs, useStore } from './store.ts';
-import { sidebarMode } from './layout.ts';
+import { activeProject, connectEvents, loadInitial, openSettings, setState, setWindowWidth, toast, toggleDocs, useStore } from './store.ts';
+import { paneLayout, sidebarMode } from './layout.ts';
 import { BriefingDialog } from './components/Knowledge.tsx';
 import { UsageDashboard } from './components/Usage.tsx';
 import { RoadmapFull } from './components/Roadmap.tsx';
@@ -28,7 +28,8 @@ export function App() {
   const appView = useStore(s => s.appView);
   const paneWide = useStore(s => s.paneWide);
   const windowW = useStore(s => s.windowW);
-  const pane = useStore(s => paneOf(s));
+  const pinned = useStore(s => s.panePinned);
+  const pane = paneLayout(windowW, pinned);
 
   // The layout follows the window width (layout.ts); one update per frame while resizing.
   useEffect(() => {

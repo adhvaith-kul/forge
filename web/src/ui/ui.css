@@ -431,3 +431,7 @@ select.control, .field select, .kb-form select { padding-right: 3ch; }
 .tt-section-h { padding: 0 1ch; }
 .tt-section-h .section-h-title { font-size: var(--text-small); text-transform: uppercase; letter-spacing: .04em; color: var(--ink-2); }
 .tt.is-compact .tt-head { display: none; }
+
+/* Collapsible: a long region cut to a whole number of lines, with a "Show N more lines" toggle below it. */
+.collapsible.is-cut { overflow: hidden; }
+.collapsible-toggle { align-self: flex-start; margin-top: var(--s-2); }

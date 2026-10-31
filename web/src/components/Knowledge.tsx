@@ -4,7 +4,7 @@ import { api } from '../api.ts';
 import { attempt, clearKbFocus, loadKb, openMessage, setRightTab, toast, useStore } from '../store.ts';
 import { KB_KINDS, type KbHistory, type KbItem, type KbKind } from '../types.ts';
 import { timeLabel } from '../lib.ts';
-import { Button, Dialog, EmptyState, Icon, Select, Status, confirmAction, type ListOption, SectionHeader, LinkButton, Tag } from '../ui/index.ts';
+import { Prose, Button, Dialog, EmptyState, Icon, Select, Status, confirmAction, type ListOption, SectionHeader, LinkButton, Tag } from '../ui/index.ts';
 import { Markdown } from './Markdown.tsx';
 import { scrollMotion } from '../theme.ts';
 
@@ -189,7 +189,7 @@ export function KbCard({ item, review, showKind }: { item: KbItem; review?: bool
         </div>
       ) : open && (
         <>
-          {item.body.trim() && <div className="kb-body"><Markdown text={item.body} /></div>}
+          {item.body.trim() && <Prose className="kb-body"><Markdown text={item.body} /></Prose>}
           <p className="meta-line">
             <span>{item.status === 'approved' ? `Approved ${item.approvedAt ? timeLabel(item.approvedAt) : ''}` : `Proposed by ${author}`}</span>
             <span>Created {timeLabel(item.createdAt)}</span>

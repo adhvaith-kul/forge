@@ -2,7 +2,7 @@
 export { Button, IconButton, cx } from './Button.tsx';
 export { Field, Checkbox, Switch, RadioGroup, Stepper, Segmented } from './Field.tsx';
 export { Dialog } from './Dialog.tsx';
-export { Tabs, Status, Avatar, Banner, Toast, EmptyState, ClaudeStar, SectionHeader, Card, Tag, ParticipantName, type CardProps, type StatusKind } from './Display.tsx';
+export { Tabs, Status, Avatar, Banner, Toast, EmptyState, ClaudeStar, SectionHeader, Card, Tag, ParticipantName, Prose, Collapsible, type CardProps, type StatusKind } from './Display.tsx';
 export { Icon } from './Icon.tsx';
 export { StateGlyph, TreeTable, type TreeColumn, type TreeRowSpec, type TreeSection } from './Tree.tsx';
 export { ChartBox, ChartSlot, LaneGrid, SidePane, PhasePipeline, type ChartTone, type LaneGridColumn, type PipelineStep } from './Chart.tsx';

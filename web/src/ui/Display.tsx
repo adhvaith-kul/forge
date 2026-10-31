@@ -1,6 +1,6 @@
 // Display components: Tabs, Status, Avatar, Banner, Toast, EmptyState.
-import { forwardRef, useRef, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
-import { cx } from './Button.tsx';
+import { forwardRef, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
+import { Button, cx } from './Button.tsx';
 import { Icon } from './Icon.tsx';
 import { initials, participantFill, participantInk } from '../lib.ts';
 
@@ -148,4 +148,66 @@ export function EmptyState({ icon, title, children, action, className, inline, e
 export function ClaudeStar({ color, label }: { color?: string; label?: string }) {
   return <span className="claude-star" style={color ? ({ '--star': color } as CSSProperties) : undefined}
     role={label ? 'img' : undefined} aria-label={label} aria-hidden={label ? undefined : true} />;
+}
+
+/**
+ * A reading region (docs/DESIGN.md → Density): replies, knowledge text, wrap-up summaries. Grid density stays for
+ * structure, but here lines get 1.5 rows and blocks one blank row between them, up to the reading measure. `rule` (a
+ * participant colour) draws a 1px left rule in that colour's text variant — a reply's frame, instead of a box.
+ */
+export function Prose({ children, rule, className }: { children: ReactNode; rule?: string; className?: string }) {
+  const ink = rule ? participantInk(rule) : undefined;
+  return <div className={cx('prose', ink && 'has-rule', className)} style={ink ? ({ '--pc': ink } as CSSProperties) : undefined}>{children}</div>;
+}
+
+/**
+ * Content cut after a fixed number of lines (measured on the element: its height against its own line height), with
+ * "Show N more lines" / "Show less". `expanded` is owned by the caller so it can be remembered (e.g. per message).
+ */
+export function Collapsible({ rows, expanded, onToggle, children, enabled = true }: {
+  rows: number; expanded: boolean; onToggle: (expanded: boolean) => void; children: ReactNode; enabled?: boolean;
+}) {
+  const box = useRef<HTMLDivElement>(null);
+  const [hidden, setHidden] = useState(0);
+  const [limit, setLimit] = useState<number | null>(null);
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el || !enabled) { setHidden(0); return; }
+    const measure = () => {
+      const probe = el.querySelector<HTMLElement>('.md') ?? el;
+      const lh = parseFloat(getComputedStyle(probe).lineHeight) || 20;
+      const max = rows * lh;
+      const total = el.scrollHeight;
+      // Cut only when more than one line would be hidden (never "Show 1 more line" for a line that would fit).
+      if (total <= max + lh) { setHidden(0); return; }
+      // Cut at the bottom of the last whole line inside the limit (a rect no taller than one line is a line or a piece of one) (code blocks and block gaps are not multiples of
+      // — code blocks and block gaps are not multiples of the prose line, so rows × line height alone can cut a line in half.
+      const top = el.getBoundingClientRect().top;
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      let cut = 0;
+      for (const rect of range.getClientRects()) {
+        const bottom = rect.bottom - top;
+        if (rect.height > 0 && rect.height <= lh && bottom <= max && bottom > cut) cut = bottom;
+      }
+      if (!cut) cut = max;
+      setLimit(Math.ceil(cut));
+      setHidden(Math.ceil((total - cut) / lh));
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [rows, enabled, children]);
+  const cut = hidden > 0 && !expanded;
+  return (
+    <>
+      <div ref={box} className={cx('collapsible', cut && 'is-cut')} style={cut && limit ? { maxHeight: limit } : undefined}>{children}</div>
+      {hidden > 0 && (
+        <Button variant="more" size="sm" className="collapsible-toggle" aria-expanded={expanded} onClick={() => onToggle(!expanded)}>
+          {expanded ? 'Show less' : `Show ${hidden} more line${hidden === 1 ? '' : 's'}`}
+        </Button>
+      )}
+    </>
+  );
 }

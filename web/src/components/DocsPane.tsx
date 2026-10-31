@@ -2,8 +2,8 @@ import type React from 'react';
 // Right pane: durable documents (versioned, with proposals and diffs) and the project knowledge base.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError, api, download } from '../api.ts';
-import { attempt, clearDocFocus, effectiveRightTab, inDesignDiscussion, loadDocs, openMessage, paneOf, selectDoc, setRightTab, toast, toggleDocs, togglePanePinned, togglePaneWide, useStore } from '../store.ts';
-import { BREAK, canPin } from '../layout.ts';
+import { attempt, clearDocFocus, effectiveRightTab, inDesignDiscussion, loadDocs, openMessage, selectDoc, setRightTab, toast, toggleDocs, togglePanePinned, togglePaneWide, useStore } from '../store.ts';
+import { BREAK, canPin, paneLayout } from '../layout.ts';
 import { paneTopTab } from '../routes.ts';
 import type { DocDetail, DocVersion, Participant, Proposal } from '../types.ts';
 import { participantInk, timeLabel } from '../lib.ts';
@@ -24,9 +24,9 @@ export function DocsPane() {
   const tab = useStore(s => effectiveRightTab(s));
   const design = useStore(s => inDesignDiscussion(s));
   const wide = useStore(s => s.paneWide);
-  const pane = useStore(s => paneOf(s));
   const windowW = useStore(s => s.windowW);
   const pinned = useStore(s => s.panePinned);
+  const pane = paneLayout(windowW, pinned);
   const toReview = useStore(s => s.review?.count ?? 0);
   const roadmapNew = useStore(s => s.roadmap?.unseen.length ?? 0);
   const project = useStore(s => s.paneProjectId);
@@ -130,7 +130,7 @@ function DocumentsTab() {
         </EmptyState>
       )}
       {detail && detail.document.id === selected && (focus && focus.artifactId === selected
-        ? <FocusedVersion key={focus.versionId} detail={detail} versionId={focus.versionId} />
+        ? <FocusedVersion key={`${focus.fromVersionId ?? ''}:${focus.versionId}`} detail={detail} versionId={focus.versionId} fromVersionId={focus.fromVersionId} />
         : <DocumentView key={detail.document.id} detail={detail} />)}
     </div>
   );
@@ -248,18 +248,21 @@ function DocumentView({ detail }: { detail: DocDetail }) {
 }
 
 /** The changes one version made (opened from a message's document chip). */
-function FocusedVersion({ detail, versionId }: { detail: DocDetail; versionId: string }) {
+function FocusedVersion({ detail, versionId, fromVersionId }: { detail: DocDetail; versionId: string; fromVersionId?: string }) {
   const groupView = useStore(s => s.groupView);
-  const [pair, setPair] = useState<{ v: DocVersion; parent: DocVersion | null } | null>(null);
+  const [pair, setPair] = useState<{ v: DocVersion; parent: DocVersion | null; from: DocVersion | null } | null>(null);
   useEffect(() => {
     let live = true;
     void attempt(async () => {
       const v = await api.version(detail.document.id, versionId);
-      const parent = v.parentId ? await api.version(detail.document.id, v.parentId) : null;
-      if (live) setPair({ v, parent });
+      // A merged range (one reply wrote several versions): diff from before the first to the last.
+      const from = fromVersionId ? await api.version(detail.document.id, fromVersionId) : null;
+      const base = from ?? v;
+      const parent = base.parentId ? await api.version(detail.document.id, base.parentId) : null;
+      if (live) setPair({ v, parent, from });
     });
     return () => { live = false; };
-  }, [versionId, detail.document.id]);
+  }, [versionId, fromVersionId, detail.document.id]);
   const who = (v: DocVersion) => v.authorKind === 'owner' ? 'You' : groupView?.participants.find(p => p.id === v.participantId)?.name ?? 'A participant';
   return (
     <div className="doc">
@@ -268,7 +271,7 @@ function FocusedVersion({ detail, versionId }: { detail: DocDetail; versionId: s
         <h3 className="focus-title">{detail.document.title}</h3>
         {pair && (
           <p className="meta-line">
-            <span>{pair.parent ? 'Changes' : 'Created'} by {who(pair.v)}</span><span>{timeLabel(pair.v.createdAt)}</span><span>Version {pair.v.number}</span>
+            <span>{pair.parent ? 'Changes' : 'Created'} by {who(pair.v)}</span><span>{timeLabel(pair.v.createdAt)}</span><span>{pair.from ? `Versions ${pair.from.number}–${pair.v.number}` : `Version ${pair.v.number}`}</span>
             {pair.v.id !== detail.head.id && <span>A newer version exists</span>}
           </p>
         )}

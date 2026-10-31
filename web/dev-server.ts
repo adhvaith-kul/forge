@@ -342,6 +342,38 @@ if (!app.store.projects().length) {
   // Dev-only (AL_DEV_SEED_CHARTS=1): small projects whose Team chart has exactly one and two ticket columns (plus a done
   // ticket for the Active/All toggle), for the chart geometry checks in .tmp/ux-measure.ts.
   if (process.env.AL_DEV_SEED_CHARTS === '1') { seedChartProject('Chart · one ticket', 1, 0); seedChartProject('Chart · two tickets', 2, 1); }
+  // Dev-only (AL_DEV_SEED_THREAD=1): a filled thread in the first discussion (prose, a long reply, a merged document range,
+  // a retried failure), for the message-anatomy screenshots in .tmp/ux-measure.ts.
+  if (process.env.AL_DEV_SEED_THREAD === '1') seedThread(project.id, group.id, firstDisc.id);
+}
+
+/** Dev-only: a thread that shows every part of a message (docs/DESIGN.md → Message anatomy). */
+function seedThread(projectId: string, groupId: string, discussionId: string) {
+  const [gpt, claude] = app.store.participants(groupId);
+  const say = (m: Parameters<typeof app.store.appendMessage>[0]) => app.store.appendMessage(m).message;
+  const ask = say({ discussionId, authorKind: 'owner', targets: [gpt.id, claude.id],
+    text: '@GPT @Claude How should we store attempts so that re-scoring after a rubric change is cheap and auditable?' });
+  const thread = { replyToId: ask.id, causeId: ask.id, rootId: ask.id };
+  say({ discussionId, authorKind: 'agent', participantId: gpt.id, ...thread, meta: { modelReported: 'fake-large', effort: 'high' },
+    text: 'Treat every attempt as an **append-only event**. Scores are a projection, never the source of truth.\n\n' +
+      '## What this buys us\n\n- Re-scoring is a replay: run the new rubric over the stored answers.\n- Audits read the log; nothing is overwritten.\n' +
+      '- Learners see which rubric version scored them.\n\nThe open question is retention: do we keep raw answers forever, or for the certification window only? ' +
+      'I would ask legal before we commit to `forever`.' });
+  const failed = say({ discussionId, authorKind: 'agent', participantId: claude.id, ...thread, status: 'failed', text: '',
+    meta: { error: { code: 'timeout', message: 'The reply took too long.' } } });
+  const spec = app.artifacts.create({ projectId, groupId, discussionId, title: 'Attempt log spec', authorKind: 'agent', participantId: claude.id,
+    content: '# Attempt log\n\n## Events\nAttemptStarted, AnswerSubmitted, AttemptScored.\n' });
+  const v2 = app.artifacts.ownerEdit(spec.artifact.id, '# Attempt log\n\n## Events\nAttemptStarted, AnswerSubmitted, AttemptScored, AttemptRescored.\n');
+  const lines = Array.from({ length: 14 }, (_, i) => `${i + 1}. Step ${i + 1} of the replay: read the next event, apply the rubric version it names, write the projection row.`);
+  const reply = say({ discussionId, authorKind: 'agent', participantId: claude.id, ...thread, meta: { modelReported: 'fake-large', effort: 'high',
+    documentEdits: [
+      { artifactId: spec.artifact.id, title: 'Attempt log spec', versionId: spec.version.id, number: spec.version.number, created: true },
+      { artifactId: spec.artifact.id, title: 'Attempt log spec', versionId: v2.id, number: v2.number, created: false }],
+    roadmapChanges: { count: 2, summary: 'Added 2 steps under Assessment engine' } },
+    text: 'Agreed with GPT on the log. I wrote **Attempt log spec** with the event list and added the re-score event.\n\n' +
+      '```ts\ntype AttemptEvent =\n  | { kind: "started"; attemptId: string; rubric: number }\n  | { kind: "scored"; attemptId: string; score: number };\n```\n\n' +
+      'The replay, step by step:\n\n' + lines.join('\n') + '\n\nRetention is a product call; I have no preference beyond keeping the rubric version with every score.' });
+  app.store.patchMessageMeta(failed.id, { supersededBy: 'run:fixture', retriedAs: reply.id });
 }
 
 /** Dev-only: a project with `open` open tickets and `done` cancelled ones (no agents), for the chart checks. */
