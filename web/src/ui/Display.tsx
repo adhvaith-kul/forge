@@ -6,7 +6,8 @@ import { initials, participantFill, participantInk } from '../lib.ts';
 
 /** Tabs with roving tabindex: one tab stop, arrow keys move between tabs. */
 export function Tabs<T extends string>({ items, value, onChange, label, className }: {
-  items: { id: T; label: ReactNode; count?: number }[]; value: T; onChange: (id: T) => void; label: string; className?: string;
+  /** `count`: something waits for the owner (actionable); `dot`: something unseen (not a count). */
+  items: { id: T; label: ReactNode; count?: number; dot?: boolean; dotLabel?: string }[]; value: T; onChange: (id: T) => void; label: string; className?: string;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
@@ -25,6 +26,7 @@ export function Tabs<T extends string>({ items, value, onChange, label, classNam
           className={cx('tab', t.id === value && 'is-selected')} onClick={() => onChange(t.id)}>
           {t.label}
           {!!t.count && <span className="tab-count">{t.count}</span>}
+          {t.dot && <span className="tab-dot" role="img" aria-label={t.dotLabel ?? 'unseen changes'} />}
         </button>
       ))}
     </div>

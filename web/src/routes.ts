@@ -85,3 +85,13 @@ export type PaneTab = 'review' | 'docs' | 'roadmap' | 'knowledge' | 'sources' | 
 /** The tab the pane shows: the chosen one, except Mockups outside a design discussion (then Documents). */
 export const paneTabFor = (chosen: PaneTab, groupStage: 'define' | 'design' | undefined): PaneTab =>
   chosen === 'mockups' && groupStage !== 'design' ? 'docs' : chosen;
+
+/**
+ * The tab the pane opens on when a discussion opens (explicit, per stage): Design → Mockups; Define → Review when items
+ * wait for the owner in the project, else Documents.
+ */
+export const defaultPaneTab = (stage: StageId, reviewCount: number): PaneTab =>
+  stage === 'design' ? 'mockups' : reviewCount > 0 ? 'review' : 'docs';
+/** The pane's top-level tabs: Knowledge and Sources share one tab, Library, with a sub-switch. */
+export type PaneTopTab = 'review' | 'docs' | 'mockups' | 'roadmap' | 'library';
+export const paneTopTab = (tab: PaneTab): PaneTopTab => (tab === 'knowledge' || tab === 'sources' ? 'library' : tab);
