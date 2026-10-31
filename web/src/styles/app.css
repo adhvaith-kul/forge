@@ -323,22 +323,35 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 /* ---------- side pane ---------- */
 .docs-head { display: flex; align-items: center; gap: 1ch; height: var(--header-h); flex: none; padding: 0 var(--pane-gutter); border-bottom: 1px solid var(--line); }
 .docs-head .tabs { flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+/* The pinned pane (360px) keeps every tab visible: the widen control goes (unpin to get the drawer back) and long tab
+   labels switch to short ones (the long label stays as the accessible name). */
+.docs { container: pane / inline-size; }
+.lbl-short { display: none; }
+@container pane (max-width: 400px) {
+  .lbl-short { display: inline; }
+  .lbl-long { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+}
+.app.pane-pinned .docs-head .pane-wide-btn { display: none; }
 .docs-body { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: var(--s-4) var(--sx-4); padding: var(--s-4) var(--pane-gutter) var(--s-8); }
 .doc-picker { display: flex; gap: 1ch; }
 .doc-picker > .select-trigger, .doc-picker input { flex: 1; min-width: 0; }
+.doc-actions { display: flex; align-items: center; gap: 1ch; flex-wrap: wrap; }
 .inline-form { flex-direction: row; gap: 1ch; }
 .inline-form input { flex: 1; min-width: 0; }
 .doc { display: flex; flex-direction: column; gap: var(--s-3) var(--sx-3); }
+/* The document's one-line header: title (picker) · status · Edit · Approve · ⋯; it wraps only when the pane is too narrow. */
+.doc-line { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s-1) 1ch; }
+.doc-select { flex: 0 1 auto; width: auto; min-width: 12ch; margin-left: -1ch; border-color: transparent; font-weight: var(--w-strong); }
+.doc-select:hover:not(:disabled) { border-color: var(--line-strong); }
+.doc-line .status { white-space: nowrap; }
+.doc-view-switch { display: flex; }
+.doc-note { margin: 0; }
 .doc-head { display: flex; flex-direction: column; gap: var(--s-2) var(--sx-2); }
-.doc-title-row { display: flex; align-items: center; gap: var(--s-1) var(--sx-1); }
-.doc-title-row .doc-title { flex: 1; min-width: 0; }
-.doc-title { width: 100%; padding: var(--py-1) 1ch; margin-left: -1ch; border: 1px solid transparent; border-radius: var(--r-control); background: transparent;
+.doc-title { flex: 1 1 16ch; min-width: 12ch; padding: 0 1ch; margin-left: -1ch; height: var(--row-xs); border: 1px solid transparent; border-radius: var(--r-control); background: transparent;
   font-size: var(--text-ui); line-height: var(--lh-ui); font-weight: var(--w-strong); color: var(--ink); caret-color: var(--accent); }
 .doc-title:hover { background: var(--surface-hover); }
 .doc-title:focus { background: var(--canvas); border-color: var(--accent); }
-.doc-actions { display: flex; align-items: center; gap: 1ch; flex-wrap: wrap; }
 .doc-status { display: flex; align-items: center; gap: 2ch; flex-wrap: wrap; }
-.changes-toggle, .changes-toggle .checkbox-label { font-size: var(--text-small); color: var(--ink-2); }
 .doc-content { padding-top: var(--s-2); border-top: 1px dashed var(--line-strong); }
 .doc-content > .md > :first-child { margin-top: var(--s-2); }
 .doc-editor { display: flex; flex-direction: column; gap: var(--s-2) var(--sx-2); }

@@ -28,6 +28,8 @@
   --text-chat: calc(14px * var(--fs));    --lh-chat: calc(22px * var(--fs) * var(--ls));
   /* documents (serif) */
   --text-doc: calc(16px * var(--fs));     --lh-doc: calc(26px * var(--fs) * var(--ls));
+  /* Documents in the side pane: a step smaller, so a 440px pane still holds a readable line. */
+  --text-doc-pane: calc(15px * var(--fs)); --lh-doc-pane: calc(24px * var(--fs) * var(--ls));
   --text-h1: calc(22px * var(--fs));      --lh-h1: calc(30px * var(--fs) * var(--ls));      --track-h1: -.01em;
   --text-h2: calc(18px * var(--fs));      --lh-h2: calc(26px * var(--fs) * var(--ls));      --track-h2: -.005em;
   --text-h3: calc(16px * var(--fs));      --lh-h3: calc(26px * var(--fs) * var(--ls));
