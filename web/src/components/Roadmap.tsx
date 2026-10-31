@@ -9,25 +9,32 @@ import {
   openRoadmapFull, openSpecLink, readPref, selectRoadmapItem, toast, useStore, writePref,
 } from '../store.ts';
 import {
-  ROADMAP_STATUSES, type RoadmapEvent, type RoadmapItem, type RoadmapLevel, type RoadmapLink, type RoadmapNode, type RoadmapStatus,
+  ROADMAP_STATUSES, type RoadmapEvent, type RoadmapItem, type RoadmapLevel, type RoadmapLink, type RoadmapNode, type RoadmapStage, type RoadmapStatus,
 } from '../types.ts';
 import { participantInk, timeLabel } from '../lib.ts';
-import { Button, EmptyState, IconButton, Select, confirmAction, cx, SectionHeader, LinkButton, ParticipantName, Tag } from '../ui/index.ts';
+import { Button, Checkbox, EmptyState, IconButton, Segmented, Select, confirmAction, cx, SectionHeader, LinkButton, ParticipantName, Tag } from '../ui/index.ts';
 import { scrollMotion } from '../theme.ts';
 import { is } from '../shortcuts.ts';
 
 // ------------------------------------------------------------------ fixed mappings
 
 export const STATUS_LABEL: Record<RoadmapStatus, string> = {
-  planned: 'Planned', specified: 'Specified', ready: 'Ready', in_progress: 'In progress', in_review: 'In review', done: 'Done', dropped: 'Dropped',
+  planned: 'Planned', specified: 'Specified', designed: 'Designed', ready: 'Ready', in_progress: 'In progress', in_review: 'In review', done: 'Done',
+  dropped: 'Dropped',
 };
+/** The product stage of an item (server stageOf, a fixed table of status + hasUi). */
+export const STAGE_LABEL: Record<RoadmapStage, string> = { define: 'Define', design: 'Design', plan: 'Plan', build: 'Build', done: 'Done', dropped: 'Dropped' };
+type StageFilter = 'all' | Exclude<RoadmapStage, 'dropped'>;
+const STAGE_FILTERS: StageFilter[] = ['all', 'define', 'design', 'plan', 'build', 'done'];
+/** Statuses before Ready: the forward moves out of these are gated (approvals). */
+const PRE_READY: RoadmapStatus[] = ['planned', 'specified', 'designed'];
 const LEVEL_LABEL: Record<RoadmapLevel, string> = { phase: 'Phase', feature: 'Feature', subfeature: 'Subfeature', step: 'Step' };
 /** The level a new child gets (the server enforces exactly one level down). */
 const CHILD_LEVEL: Record<RoadmapLevel, RoadmapLevel | null> = { phase: 'feature', feature: 'subfeature', subfeature: 'step', step: null };
 
 /**
  * Status → glyph (fixed mapping, also shown in the legend):
- *   phases       ● done · ◐ in progress or in review · ○ not started (planned, specified, ready) · ✗ dropped
+ *   phases       ● done · ◐ in progress or in review · ○ not started (planned, specified, designed, ready) · ✗ dropped
  *   other items  ✓ done (title struck through) · ◐ in progress or in review · ○ not started · ✗ dropped (struck through, muted)
  */
 function glyph(level: RoadmapLevel, s: RoadmapStatus): string {
@@ -57,6 +64,17 @@ function ancestors(id: string, index: Map<string, Place>): string[] {
   let p = index.get(id)?.parent ?? null;
   while (p) { out.push(p.id); p = index.get(p.id)?.parent ?? null; }
   return out;
+}
+
+/** Only the branches that contain a leaf in `stage` (their ancestors kept for context). `all` keeps everything. */
+function filterTree(tree: RoadmapNode[], stage: StageFilter): RoadmapNode[] {
+  if (stage === 'all') return tree;
+  const keep = (n: RoadmapNode): RoadmapNode | null => {
+    if (!n.children.length) return n.stage === stage ? n : null;
+    const children = n.children.map(keep).filter((c): c is RoadmapNode => c !== null);
+    return children.length ? { ...n, children } : null;
+  };
+  return tree.map(keep).filter((n): n is RoadmapNode => n !== null);
 }
 
 interface Row { node: RoadmapNode; depth: number; prefix: string; lastPhase: boolean }
@@ -100,6 +118,7 @@ function describe(e: RoadmapEvent, titleOf: (id: string | null | undefined) => s
       if (a && b && a.summary !== b.summary) parts.push('summary');
       if (a && b && JSON.stringify(a.acceptance) !== JSON.stringify(b.acceptance)) parts.push('acceptance criteria');
       if (a && b && JSON.stringify(a.dependsOn) !== JSON.stringify(b.dependsOn)) parts.push('dependencies');
+      if (a && b && a.hasUi !== b.hasUi) return `marked ${title} as ${a.hasUi ? 'having' : 'not having'} a UI`;
       return parts.length ? `edited the ${parts.join(' and ')} of ${title}` : `edited ${title}`;
     }
     case 'move':
@@ -109,13 +128,14 @@ function describe(e: RoadmapEvent, titleOf: (id: string | null | undefined) => s
       return `marked ${title} ${STATUS_LABEL[a?.status ?? 'planned']}${b ? ` (was ${STATUS_LABEL[b.status]})` : ''}`;
     case 'link': {
       const added = (a?.links ?? []).find(l => !(b?.links ?? []).some(x => JSON.stringify(x) === JSON.stringify(l)));
-      const what = !added ? 'evidence' : added.type === 'spec' ? 'a spec section' : added.type === 'knowledge' ? 'a knowledge item'
+      const what = !added ? 'evidence' : added.type === 'spec' ? 'a spec section' : added.type === 'design' ? 'a design' : added.type === 'knowledge' ? 'a knowledge item'
         : added.type === 'message' ? 'a message' : `a ${added.type}`;
       return `linked ${what} to ${title}`;
     }
     case 'delete': return `removed ${level} ${title}`;
     case 'restore': return `restored ${title}`;
     case 'undo': return `undid a change to ${title}`;
+    case 'ready_override': return `marked ${title} Ready without approval`;
   }
   return `${e.action} ${title}`;
 }
@@ -159,12 +179,15 @@ function RoadmapBody({ full }: { full: boolean }) {
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set(readPref<string[]>(`roadmap.collapsed.${pid}`, [])));
   const [focusId, setFocusId] = useState<string | null>(null);
   const [addingPhase, setAddingPhase] = useState(false);
+  const [stage, setStage] = useState<StageFilter>(() => readPref<StageFilter>(`roadmap.stage.${pid}`, 'all'));
+  const pickStage = (v: StageFilter) => { setStage(v); writePref(`roadmap.stage.${pid}`, v); };
 
   useEffect(() => { if (!data) void loadRoadmap().catch(e => toast((e as Error).message)); }, [data]);
 
   const tree = data?.tree ?? [];
   const index = useMemo(() => indexTree(tree), [tree]);
-  const rows = useMemo(() => flatten(tree, collapsed), [tree, collapsed]);
+  const shown = useMemo(() => filterTree(tree, stage), [tree, stage]);
+  const rows = useMemo(() => flatten(shown, collapsed), [shown, collapsed]);
   const titleOf = (id: string | null | undefined) => (id ? index.get(id)?.node.title : undefined);
   const nextIds = useMemo(() => new Set((data?.nextUp ?? []).map(n => n.id)), [data]);
   const changed = useMemo(() => new Set((data?.unseen ?? []).map(e => e.itemId)), [data]);
@@ -265,6 +288,12 @@ function RoadmapBody({ full }: { full: boolean }) {
         <span className="spacer" />
         {!full && <IconButton label="Open full width" icon="expand" size="sm" onClick={openRoadmapFull} />}
       </div>
+      {!empty && (
+        <div className="rm-toolbar">
+          <Segmented label="Show items in stage" value={stage} onChange={pickStage}
+            options={STAGE_FILTERS.map(f => ({ value: f, label: f === 'all' ? 'All' : STAGE_LABEL[f] }))} />
+        </div>
+      )}
       {focus && (
         <div className="rm-focus" role="status">
           <span>Highlighting {focus.count} change{focus.count === 1 ? '' : 's'} from one reply</span>
@@ -281,6 +310,7 @@ function RoadmapBody({ full }: { full: boolean }) {
           index={index} onReveal={reveal} limit={full ? 8 : 4}
           action={<Button size="sm" onClick={() => void attempt(markRoadmapSeen)}>Mark all seen</Button>} />
       )}
+      {!empty && !rows.length && <p className="hint">No items are in the {STAGE_LABEL[stage as Exclude<StageFilter, 'all'>]} stage.</p>}
       {empty && !addingPhase ? (
         <EmptyState icon="branch" action={<Button variant="primary" size="sm" onClick={() => setAddingPhase(true)}>+ Add phase</Button>}>
           No roadmap yet — ask a participant to draft one, or add a phase
@@ -336,6 +366,8 @@ function RowView({ row, selected, next, changed, focused, collapsed, tabbable, o
       </span>
       <span className="rm-meta">
         {next && <span className="rm-next">← next</span>}
+        {!parent && !['done', 'dropped'].includes(n.stage) && <Tag>{STAGE_LABEL[n.stage]}</Tag>}
+        {!parent && n.hasUi && <span className="hint" data-tip="Has a UI: designed before Ready">UI</span>}
         {!parent && s !== 'done' && <span className={`rm-status st-${s}`}>{s === 'dropped' ? 'dropped' : STATUS_LABEL[s]}</span>}
         {parent && n.level === 'phase' && n.progress.total > 0 && (
           <span className="rm-bar" aria-hidden="true"><span className="rm-bar-fill">{fill}</span>{rest}</span>
@@ -366,7 +398,8 @@ function NextUp({ nodes, onPick }: { nodes: RoadmapNode[]; onPick: (id: string) 
 function Legend() {
   return (
     <p className="rm-legend hint" aria-label="Legend">
-      ● done · ◐ in progress · ○ not started · ✗ dropped · ✓ done item · ← next = next up
+      ● done · ◐ in progress · ○ not started (planned, specified, designed, ready) · ✗ dropped · ✓ done item · ← next = next up ·
+      stages: Define (planned) › Design (specified, has a UI) › Plan (specified or designed) › Build (ready on)
     </p>
   );
 }
@@ -446,7 +479,21 @@ function ItemDetail({ place, index, events, onReveal, onClose }: {
   const creator = actorName(n.createdBy, people);
   const discussion = useStore(s => s.groupView?.discussions.find(d => d.id === n.createdInDiscussion)?.topic);
 
-  const setStatus = (status: RoadmapStatus) => void attempt(async () => { await api.setRoadmapStatus(n.id, status); await loadRoadmap(); });
+  const [statusError, setStatusError] = useState<string | null>(null);
+  const [overriding, setOverriding] = useState(false);
+  // What Ready (or Designed, for UI items not designed yet) still needs, from the server's gates — shown before the owner tries.
+  const nextGated: RoadmapStatus | null = !leaf || !PRE_READY.includes(n.status) ? null : n.hasUi && n.status !== 'designed' ? 'designed' : 'ready';
+  const [gate, setGate] = useState<{ status: RoadmapStatus; missing: string[] } | null>(null);
+  useEffect(() => {
+    setGate(null);
+    if (nextGated) void api.roadmapGate(n.id, nextGated).then(setGate).catch(() => {});
+  }, [n.id, n.status, n.hasUi, JSON.stringify(n.links), n.acceptance.length, nextGated]);
+  const setStatus = async (status: RoadmapStatus) => {
+    setStatusError(null);
+    try { await api.setRoadmapStatus(n.id, status); await loadRoadmap(); }
+    catch (e) { setStatusError((e as Error).message); }
+  };
+  const setHasUi = (v: boolean) => void attempt(async () => { await api.updateRoadmapItem(n.id, { hasUi: v }); await loadRoadmap(); });
   const remove = async () => {
     const kids = countDescendants(n);
     const ok = await confirmAction({
@@ -472,7 +519,7 @@ function ItemDetail({ place, index, events, onReveal, onClose }: {
         <h3 className={cx('rm-detail-title', `st-${n.effectiveStatus}`)}>{n.title}</h3>
         <div className="rm-detail-status">
           {leaf ? (
-            <Select label="Status" size="sm" value={n.status} onChange={setStatus}
+            <Select label="Status" size="sm" value={n.status} onChange={v => void setStatus(v)}
               options={ROADMAP_STATUSES.map(s => ({ value: s, label: `${glyph(n.level, s)} ${STATUS_LABEL[s]}`, text: STATUS_LABEL[s] }))} />
           ) : (
             <span className="rm-derived" data-tip="Parents take their status from their sub-items; set the status on the steps instead.">
@@ -480,8 +527,28 @@ function ItemDetail({ place, index, events, onReveal, onClose }: {
             </span>
           )}
         </div>
+        {statusError && <p className="field-error" role="alert">{statusError}</p>}
+        {gate && gate.missing.length > 0 && (
+          <div className="rm-gate">
+            <p className="hint">To mark it {STATUS_LABEL[gate.status]}, it needs {gate.missing.join(', ')}.</p>
+            {gate.status === 'ready' && !overriding && (
+              <Button size="sm" variant="danger" onClick={() => setOverriding(true)}
+                data-tip="Recorded in the history as Ready without approval, with your reason">Mark Ready without approval</Button>
+            )}
+          </div>
+        )}
+        {overriding && (
+          <AddForm label="Reason for marking it Ready without approval" placeholder="Why the missing approvals are not needed"
+            onCancel={() => setOverriding(false)}
+            onAdd={async reason => {
+              const r = await attempt(() => api.roadmapReadyOverride(n.id, reason));
+              if (r) { setOverriding(false); await loadRoadmap(); }
+            }} />
+        )}
+        <Checkbox label="Has a user interface" description="Items with a UI are designed (and the design approved) before Ready."
+          checked={n.hasUi} disabled={!['planned', 'specified'].includes(n.status)} onChange={e => setHasUi(e.target.checked)} />
         <p className="rm-provenance hint">
-          Added by {creator}{discussion ? <> in “{discussion}”</> : null} · {timeLabel(n.createdAt)}
+          <Tag>{STAGE_LABEL[n.stage]}</Tag> Added by {creator}{discussion ? <> in “{discussion}”</> : null} · {timeLabel(n.createdAt)}
         </p>
         {n.summary ? <p className="rm-summary">{n.summary}</p> : <p className="hint">No summary.</p>}
         {n.acceptance.length > 0 && (
@@ -555,13 +622,13 @@ async function move(place: Place, dir: -1 | 1) {
 function LinkRow({ link }: { link: RoadmapLink }) {
   const docs = useStore(s => s.docs);
   const kb = useStore(s => s.kb);
-  if (link.type === 'spec') {
+  if (link.type === 'spec' || link.type === 'design') {
     const doc = docs.find(d => d.id === link.ref);
     const newer = doc?.headNumber != null && link.version != null && doc.headNumber > link.version;
     return (
       <li>
         <LinkButton onClick={() => void openSpecLink(link.ref, link.section)}>
-          {doc?.title ?? 'Spec'}{link.section ? ` § ${link.section}` : ''}</LinkButton>
+          {link.type === 'design' ? 'Design: ' : ''}{doc?.title ?? (link.type === 'design' ? 'design' : 'Spec')}{link.section ? ` § ${link.section}` : ''}</LinkButton>
         {link.version != null && <span className="hint"> · version {link.version}{newer ? ` (now ${doc!.headNumber})` : ''}</span>}
         {link.note && <span className="hint"> — {link.note}</span>}
       </li>

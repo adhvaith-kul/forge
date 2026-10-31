@@ -404,6 +404,13 @@ function seedWorkUsageHistory(projectId: string, scale: number) {
   }
 }
 
+/** Dev-only: give a seeded step what the Ready gate needs (acceptance criteria and a link to the approved spec). */
+function prepareSeeded(rm: Roadmap, itemId: string, specId: string) {
+  const i = rm.item(itemId)!;
+  if (!i.acceptance.length) rm.update(itemId, { kind: 'owner' }, { acceptance: ['Works as described in the spec'] }, 'Seeded');
+  if (!i.links.some(l => l.type === 'spec')) rm.addLink(itemId, { kind: 'owner' }, { type: 'spec', ref: specId, version: 1 }, 'Seeded');
+}
+
 /**
  * Dev-only: a realistic roadmap for the first project — a finished phase, one in progress and one not started, with
  * acceptance criteria, a spec link and a dependency. Everything up to the first model edits is marked seen; the last few
@@ -416,6 +423,8 @@ function seedRoadmap(projectId: string, groupId: string, discussionId: string) {
   const model = (p: { id: string }): Actor => ({ kind: 'model', participantId: p.id, discussionId, runId: 'seed' });
   const spec = app.artifacts.list(projectId).find(a => a.title === 'Assessment engine spec')
     ?? app.artifacts.create({ projectId, groupId, discussionId: null, title: 'Assessment engine spec', authorKind: 'owner', content: SPEC }).artifact;
+  // The spec is approved, so seeded steps can pass the Ready gate (docs/ORCHESTRATOR.md §2.6).
+  if (!app.artifacts.get(spec.id)!.approvedVersionId) app.artifacts.approveVersion(app.artifacts.head(spec.id).id);
   type Node = { t: string; s?: Status; sum?: string; acc?: string[]; kids?: Node[] };
   const ids = new Map<string, string>();
   const LEVELS: Level[] = ['phase', 'feature', 'subfeature', 'step'];
@@ -423,7 +432,10 @@ function seedRoadmap(projectId: string, groupId: string, discussionId: string) {
     const item = rm.add(projectId, by, { level: LEVELS[depth], parentId, title: n.t, summary: n.sum, acceptance: n.acc, reason: 'Initial plan' });
     ids.set(n.t, item.id);
     for (const k of n.kids ?? []) add(k, depth + 1, item.id, by);
-    if (n.s && n.s !== 'planned' && !n.kids?.length) rm.setStatus(item.id, owner, n.s, 'Seeded');
+    if (n.s && n.s !== 'planned' && !n.kids?.length) {
+      if (n.s !== 'dropped') prepareSeeded(rm, item.id, spec.id);
+      rm.setStatus(item.id, owner, n.s, 'Seeded');
+    }
   };
   const plan: Node[] = [
     { t: 'Foundations', kids: [
@@ -533,7 +545,11 @@ function seedWork(projectId: string, rm: Roadmap, id: (t: string) => string) {
   const owner: Actor = { kind: 'owner' };
   const t = app.tickets;
   const wt = (ticket: string, n: number) => ({ worktreePath: path.join(dataDir, 'worktrees', `${ticket}-${n}`), branch: `al/${ticket}-${n}` });
-  for (const item of ['Show worked solution after submit', 'Item response model v1']) rm.setStatus(id(item), owner, 'ready', 'Ready for the CTO');
+  const spec = app.artifacts.list(projectId).find(a => a.title === 'Assessment engine spec')!;
+  for (const item of ['Show worked solution after submit', 'Item response model v1']) {
+    prepareSeeded(rm, id(item), spec.id);
+    rm.setStatus(id(item), owner, 'ready', 'Ready for the CTO');
+  }
 
   // CTO: two earlier processes (each exits when idle long enough or on restart).
   for (const [ago, text] of [[190, 'Cut tickets for the four Ready steps and started workers on three of them.'], [35, 'Sent output 1 of *Append-only attempt log* back with the reviewer\'s findings.']] as const) {
@@ -749,6 +765,7 @@ async function seedMerging(projectId: string) {
     const sibling = rm.item(c.roadmapItemId)!;
     // E — merged by the CTO (eligible: every reviewer approved, checks passed, no protected path).
     const item = rm.add(projectId, owner, { parentId: sibling.parentId, level: sibling.level, title: 'Explain wrong answers', acceptance: ['Each wrong option shows why it is wrong'] });
+    prepareSeeded(rm, item.id, app.artifacts.list(projectId).find(a => a.title === 'Assessment engine spec')!.id);
     rm.setStatus(item.id, owner, 'ready', 'Ready for the CTO');
     const e = app.tickets.create(projectId, item.id);
     for (const ev of [{ type: 'start' }, { type: 'output_ready' }, { type: 'checks_passed' }, { type: 'review_approved' }] as const) app.tickets.apply(e.id, ev as never, 'seed');

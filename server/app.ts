@@ -14,6 +14,7 @@ import { buildApi } from './http/api.ts';
 import { registerKnowledgeRoutes, pendingKnowledgeCount } from './http/api-knowledge.ts';
 import { registerReviewRoutes } from './http/api-review.ts';
 import { registerRoadmapRoutes } from './http/api-roadmap.ts';
+import { registerStageSummaryRoutes } from './http/api-stage-summary.ts';
 import { Roadmap, summarizeEvents } from './core/roadmap.ts';
 import { roadmapTools } from './core/roadmapTools.ts';
 import { startServer } from './http/server.ts';
@@ -322,6 +323,7 @@ export async function createApp(opts: AppOptions = {}) {
       registerKnowledgeRoutes(r, kdeps);
       registerReviewRoutes(r, { ...kdeps, engine, ctoMemory, merges: projectId => ticketController.merges(projectId, 'awaiting_owner').map(m => mergeExecutor.card(m)) });
       registerRoadmapRoutes(r, { store, roadmap, bus });
+      registerStageSummaryRoutes(r, { store, roadmap, artifacts, tickets: pid => tickets.list(pid), merges: pid => mergeExecutor.list(pid), agents: pid => agents.roots(pid) });
       registerOrchestratorRoutes(r, { store, bus, supervisor, tickets, ctoMessage: (pid, text) => ctoService.postOwnerMessage(pid, text) });
       registerCtoRoutes(r, { store, bus, cto: ctoService, memory: ctoMemory });
       registerWorkerRoutes(r, { store, bus, tickets, controller: ticketController, settings: orchSettings, merger: mergeExecutor, dataDir: config.dataDir, openrouterReady });
