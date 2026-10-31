@@ -44,3 +44,8 @@ test('one implementation per role: no Button link variant, no hand-drawn series 
   assert.deepEqual(violations(/variant="link"|variant="ghost"/), []);
   assert.deepEqual(violations(/seriesVar\([^)]*\)\s*\}\}|meter-track|limit-track|limit-fill/), []);
 });
+
+test('legends are never always on: "How to read this" comes only from HelpToggle, and no screen keeps a legend line', () => {
+  assert.deepEqual(violations(/How to read this/), []);
+  assert.deepEqual(violations(/className="(rm-legend|team-help)"/), []);
+});

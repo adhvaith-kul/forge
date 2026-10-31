@@ -684,7 +684,6 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .rm-status.st-ready { color: var(--info); }
 .rm-status.st-in_progress { color: var(--accent); }
 .rm-status.st-in_review { color: var(--draft); }
-.rm-legend { margin: 0; padding-top: var(--s-2); border-top: 1px dashed var(--line); color: var(--ink-3); }
 .rm-add-row { display: flex; }
 .rm-add { margin: 0; }
 
@@ -1065,8 +1064,9 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .build-team-detail > .card, .build-team-detail > .side-pane { flex: 1; min-height: 0; }
 .build-team-detail > .side-pane { max-height: none; position: static; }
 .team-card .section-h-actions { display: inline-flex; align-items: center; gap: 1ch; }
-.team-help { padding: 0 1ch var(--sx-2); }
-.team-help-list { list-style: none; margin: 0 0 var(--sx-1); padding: 0; display: flex; flex-wrap: wrap; gap: 0 3ch; }
+.help-panel { display: flex; flex-direction: column; gap: var(--s-1) 0; padding: var(--s-2) 1ch; border: 1px dashed var(--line); border-radius: var(--r-control); }
+.help-panel .hint { margin: 0; }
+.help-list, .team-help-list { list-style: none; margin: 0 0 var(--sx-1); padding: 0; display: flex; flex-wrap: wrap; gap: 0 3ch; }
 .tt-name { font-weight: var(--w-strong); }
 .tt-state { color: var(--ink-2); }
 .tt-state:is(.st-running, .st-cto-busy) { color: var(--accent); }

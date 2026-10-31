@@ -13,7 +13,7 @@ import {
   ROADMAP_STATUSES, type RoadmapEvent, type RoadmapItem, type RoadmapLevel, type RoadmapLink, type RoadmapNode, type RoadmapStage, type RoadmapStatus,
 } from '../types.ts';
 import { participantInk, timeLabel } from '../lib.ts';
-import { Button, Checkbox, EmptyState, IconButton, RowButton, Segmented, Select, SidePane, confirmAction, cx, SectionHeader, LinkButton, ParticipantName, Tag, useSidePane } from '../ui/index.ts';
+import { Button, Checkbox, EmptyState, HelpPanel, HelpToggle, IconButton, RowButton, Segmented, Select, SidePane, confirmAction, cx, SectionHeader, LinkButton, ParticipantName, Tag, useSidePane } from '../ui/index.ts';
 import { scrollMotion } from '../theme.ts';
 import { is } from '../shortcuts.ts';
 
@@ -238,6 +238,7 @@ function RoadmapBody() {
   const stage = useStore(s => s.roadmapStage);
   const pickStage = (v: StageFilter) => setRoadmapStage(v);
   const changesOpen = useStore(s => s.roadmapChangesOpen);
+  const [help, setHelp] = useState(false);
   // The selected item's details: the shared SidePane (Esc closes it and returns focus to the row; ⌥Enter widens it).
   const pane = useRef<HTMLDivElement>(null);
   const closePane = useCallback(() => {
@@ -358,8 +359,11 @@ function RoadmapBody() {
         <div className="rm-toolbar">
           <Segmented label="Show items in stage" value={stage} onChange={pickStage}
             options={STAGE_FILTERS.map(f => ({ value: f, label: f === 'all' ? 'All' : STAGE_LABEL[f] }))} />
+          <span className="spacer" />
+          <HelpToggle open={help} onToggle={setHelp} controls="rm-help" />
         </div>
       )}
+      {help && !empty && <HelpPanel id="rm-help"><RoadmapHelp /></HelpPanel>}
       {focus && (
         <div className="rm-focus" role="status">
           <span>Highlighting {focus.count} change{focus.count === 1 ? '' : 's'} from one reply</span>
@@ -389,7 +393,6 @@ function RoadmapBody() {
               if (item) { await loadRoadmap(); setAddingPhase(false); reveal(item.id, false); }
             }} />
         : !empty && <div className="rm-add-row"><Button size="sm" onClick={() => setAddingPhase(true)}>Add phase</Button></div>)}
-      {!empty && <Legend />}
     </>
   );
 
@@ -403,7 +406,7 @@ function RoadmapBody() {
             <ItemDetail key={sel.node.id} place={sel} index={index} events={events} onReveal={reveal} />
           </SidePane>
         </div>
-      ) : !empty && <p className="hint rm-detail-hint">Select an item to see its details, history and actions. ↑↓ move · → ← expand · ⏎ open · ⌥↑↓ reorder</p>}
+      ) : !empty && <p className="hint rm-detail-hint">Select an item to see its details, history and actions.</p>}
     </div>
   );
 }
@@ -464,12 +467,17 @@ function NextUp({ nodes, onPick }: { nodes: RoadmapNode[]; onPick: (id: string) 
   );
 }
 
-function Legend() {
+/** How to read the roadmap: glyphs and stages (HelpToggle / HelpPanel; never always on). */
+function RoadmapHelp() {
   return (
-    <p className="rm-legend hint" aria-label="Legend">
-      ● done · ◐ in progress · ○ not started (planned, specified, designed, ready) · ✗ dropped · ✓ done item · ← next = next up ·
-      stages: Define (planned) › Design (specified, has a UI) › Plan (specified or designed) › Build (ready on)
-    </p>
+    <>
+      <ul className="help-list">
+        <li>● done phase · ✓ done item</li><li>◐ in progress or in review</li><li>○ not started (planned, specified, designed, ready)</li>
+        <li>✗ dropped</li><li>← next = next up</li>
+      </ul>
+      <p className="hint">Stages: Define (planned) › Design (specified, has a UI) › Plan (specified or designed) › Build (ready on).
+        Keys: ↑↓ move · → ← expand · ⏎ open · ⌥↑↓ reorder.</p>
+    </>
   );
 }
 

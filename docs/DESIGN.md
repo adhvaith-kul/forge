@@ -155,6 +155,11 @@ GP GPT · Product Manager · 10:41                      (hover: model · effort 
   `GET /projects/:id/roadmap/events?discussion=`, each with Undo; a message's roadmap chip highlights that reply's
   changes) and "Items from this discussion" (`createdInDiscussion`), each opening Plan. Editing happens in Plan.
 
+### Help, on demand
+Views explain their glyphs and groupings behind one shared control: `HelpToggle` ("How to read this", in the toolbar
+or card actions) and `HelpPanel` where the view puts it (`HelpDisclosure` keeps both together). No legend is always on;
+`test/ui-consistency.test.ts` checks it. Team (Build) and Plan use it.
+
 ### Starters
 An empty discussion's welcome card (Define and Design) and the empty CTO chat (Build) offer three fixed starter prompts
 per stage (`web/src/starters.ts`), as chips under "Try:". Picking one only fills the message box (`prefillComposer`)

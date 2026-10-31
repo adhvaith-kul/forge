@@ -1,5 +1,5 @@
 // Display components: Tabs, Status, Avatar, Banner, Toast, EmptyState.
-import { forwardRef, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
+import { forwardRef, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
 import { Button, cx } from './Button.tsx';
 import { Icon } from './Icon.tsx';
 import { initials, participantFill, participantInk } from '../lib.ts';
@@ -210,4 +210,20 @@ export function Collapsible({ rows, expanded, onToggle, children, enabled = true
       )}
     </>
   );
+}
+
+/**
+ * "How to read this": the one way a view explains its glyphs and groupings (legends are never always on). The toggle
+ * sits in the view's toolbar or card actions; the panel goes where the view puts it. HelpDisclosure keeps both together.
+ */
+export function HelpToggle({ open, onToggle, controls, label = 'How to read this' }: { open: boolean; onToggle: (open: boolean) => void; controls?: string; label?: string }) {
+  return <Button variant="more" size="sm" className="help-toggle" aria-expanded={open} aria-controls={controls} onClick={() => onToggle(!open)}>{label}</Button>;
+}
+export function HelpPanel({ id, children }: { id?: string; children: ReactNode }) {
+  return <div id={id} className="help-panel" role="note">{children}</div>;
+}
+export function HelpDisclosure({ label, children }: { label?: string; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  return <>{<HelpToggle open={open} onToggle={setOpen} controls={id} label={label} />}{open && <HelpPanel id={id}>{children}</HelpPanel>}</>;
 }
