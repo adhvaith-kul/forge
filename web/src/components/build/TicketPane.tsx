@@ -12,7 +12,7 @@ import { MergeCardView } from '../Merge.tsx';
 import { Button, LinkButton, PhasePipeline, SectionHeader, StateGlyph, Tag, cx } from '../../ui/index.ts';
 import { MAX_ATTEMPTS, MAX_OUTPUTS, PAUSE_LABEL, PHASE_LABEL } from './shared.tsx';
 import { Badges } from './TeamChart.tsx';
-import { PIPELINE_STEPS, REVIEWER_SHORT, pipelineOf, ticketActionOf, ticketBadges } from '../../teamModel.ts';
+import { PIPELINE_STEPS, reviewerTitle, pipelineOf, ticketActionOf, ticketBadges } from '../../teamModel.ts';
 
 const STAGE_LABEL: Record<string, string> = { define: 'Define', design: 'Design', plan: 'Plan', build: 'Build', done: 'Done', dropped: 'Dropped' };
 const CHECK_WORD: Record<string, string> = { passed: 'passed', failed: 'failed', running: 'running', not_configured: 'not configured', cancelled: 'cancelled' };
@@ -188,7 +188,7 @@ function OutputEntry({ o }: { o: OutputTimelineEntry }) {
       {o.reviews.map(r => (
         <div key={r.id} className="tp-review">
           <StateGlyph state={r.verdict === 'approve' ? 'done' : r.verdict === 'request_changes' || r.verdict === 'failed' ? 'failed' : 'running'} />
-          <span className="tp-review-who">{REVIEWER_SHORT[r.role ?? r.reviewer] ?? r.reviewer}</span>
+          <span className="tp-review-who">{reviewerTitle(r.role)}</span>
           <span className="hint"> {r.model}</span>
           <span> · {VERDICT_WORD[r.verdict ?? 'pending']}</span>
           {r.flaggedForOwner && <span className="badge tone-flag" data-tip={r.flagReason ?? undefined}> ⚑ flagged for you</span>}

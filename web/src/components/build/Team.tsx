@@ -19,7 +19,7 @@ import {
   sumTokens, tokensDetail, useNow, clip,
 } from './shared.tsx';
 import {
-  CTO_KEY, SECTION_TITLE, agentName, agentPeek, agentTask, buildTeam, isCollapsed, parseSelection, shownState, teamSections, type AgentLine, type Team, type TicketGroup,
+  CTO_KEY, SECTION_TITLE, agentName, reviewerTitle, agentPeek, agentTask, buildTeam, isCollapsed, parseSelection, shownState, teamSections, type AgentLine, type Team, type TicketGroup,
 } from '../../teamModel.ts';
 import { TeamChart } from './TeamChart.tsx';
 import { TicketPane, TicketPaneTitle } from './TicketPane.tsx';
@@ -138,8 +138,6 @@ const COLUMNS: TreeColumn[] = [
   { key: 'cached', head: 'Cached', width: 7, align: 'end' },
 ];
 
-/** A reviewer's provider or rule role, short, for the ticket summary ("GPT ✓ · Designer …"). */
-const REVIEWER_SHORT: Record<string, string> = { gpt: 'GPT', claude: 'Claude', openrouter: 'OpenRouter', designer: 'Designer' };
 const VERDICT_MARK = { approve: '✓', request_changes: '✗', failed: '!', pending: '…' } as const;
 const CHECK_MARK = { passed: 'checks ✓', failed: 'checks ✗', running: 'checks …', not_configured: 'no checks' } as const;
 
@@ -149,7 +147,7 @@ const ticketPosition = (t: Ticket) => `attempt ${Math.max(1, t.state.attempt)}/$
 function ticketVerdicts(t: Ticket): string {
   const parts: string[] = [];
   if (t.latest?.checks) parts.push(CHECK_MARK[t.latest.checks]);
-  for (const r of t.latest?.reviews ?? []) parts.push(`${REVIEWER_SHORT[r.role ?? r.reviewer] ?? r.reviewer} ${VERDICT_MARK[r.verdict]}`);
+  for (const r of t.latest?.reviews ?? []) parts.push(`${reviewerTitle(r.role)} ${VERDICT_MARK[r.verdict]}`);
   return parts.join(' · ');
 }
 const phaseText = (t: Ticket) => `${PHASE_LABEL[t.state.phase]}${t.state.paused ? ` · ${PAUSE_LABEL[t.state.paused.reason]}` : ''}`;
