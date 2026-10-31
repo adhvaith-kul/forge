@@ -54,6 +54,8 @@ export interface MessageMeta {
   unrouted?: { participantId: string; reason: string }[];
   editOf?: string;
   supersededBy?: string;
+  /** On a message superseded by Retry: the message the retry produced (explicit link, set when it is written). */
+  retriedAs?: string;
   command?: string;
   notice?: string;
   error?: { code: string; message: string };

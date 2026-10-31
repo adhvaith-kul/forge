@@ -166,6 +166,11 @@ test('through the app: model tool calls update the roadmap live, messages carry 
     assert.equal(rm.unseen.length, 3);
     const msg = (await t.api(`/discussions/${t.discussion.id}`)).body.messages.find((m: any) => m.authorKind === 'agent');
     assert.deepEqual(msg.meta.roadmapChanges, { count: 3, summary: 'added 1 phase, added 2 features' });
+    // The discussion pane's Roadmap tab: only the changes made in this discussion.
+    const inDiscussion = (await t.api(`/projects/${t.project.id}/roadmap/events?discussion=${t.discussion.id}`)).body.events;
+    assert.equal(inDiscussion.length, 3);
+    assert.ok(inDiscussion.every((e: any) => e.discussionId === t.discussion.id));
+    assert.equal((await t.api(`/projects/${t.project.id}/roadmap/events?discussion=d_none`)).body.events.length, 0);
     await t.api(`/projects/${t.project.id}/roadmap/seen`, { method: 'POST', body: {} });
     assert.equal((await t.api(`/projects/${t.project.id}/roadmap`)).body.unseen.length, 0);
     // Owner: Ready is gated (no spec approved yet, with a specific refusal); the audited override works; undo through the API.

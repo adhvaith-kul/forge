@@ -519,6 +519,18 @@ export class Engine {
     }
   }
 
+  /**
+   * A retried reply (Retry marks the old message `supersededBy: run:<id>`) links forward to the message the retry produced,
+   * as an explicit `retriedAs`, so the transcript can show the old one as "retried as #n".
+   */
+  private linkRetry(run: Run, message: Message | undefined) {
+    if (!message) return;
+    const old = this.store.messages(run.discussionId).find(m => m.meta.supersededBy === `run:${run.id}`);
+    if (!old) return;
+    this.store.patchMessageMeta(old.id, { retriedAs: message.id });
+    this.emitMessage(this.store.message(old.id)!, false);
+  }
+
   private finish(run: Run, outcome: 'done' | 'cancelled' | 'error', text: string, err: { code: string; message: string } | undefined,
     reported: string | null) {
     const d = this.mustDiscussion(run.discussionId);
@@ -536,6 +548,7 @@ export class Engine {
         message = this.store.appendMessage({ ...base, kind: run.kind === 'synthesis' ? 'synthesis' : 'chat', status, text,
           meta: { ...extra, ...(err ? { error: err, modelReported: reported ?? undefined } : {}) } }).message;
         this.emitMessage(message, true);
+        this.linkRetry(run, message);
       }
       this.emitRun(this.store.updateRun(run.id, {
         status: status === 'stopped' ? 'cancelled' : 'failed', endedAt: nowIso(), messageId: message?.id ?? null,
@@ -555,6 +568,7 @@ export class Engine {
     if (run.kind === 'synthesis') {
       const { message } = this.store.appendMessage({ ...base, kind: 'synthesis', text: tokens.cleaned || text, meta: { ...extra, modelReported: reported ?? undefined } });
       this.emitMessage(message, true);
+      this.linkRetry(run, message);
       this.emitRun(this.store.updateRun(run.id, { status: 'done', endedAt: nowIso(), messageId: message.id, partialText: null, modelReported: reported }));
       // Back to manual after a wrap-up so the debate cannot restart on its own.
       this.store.updateDiscussion(d.id, { status: 'active', mode: 'manual', synthesisMessageId: message.id });
@@ -565,6 +579,7 @@ export class Engine {
     if (tokens.pass) {
       const { message } = this.store.appendMessage({ ...base, text: '', meta: { ...extra, passed: true, modelReported: reported ?? undefined } });
       this.emitMessage(message, true);
+      this.linkRetry(run, message);
       this.emitRun(this.store.updateRun(run.id, { status: 'done', endedAt: nowIso(), messageId: message.id, partialText: null, modelReported: reported }));
       return;
     }
@@ -579,6 +594,7 @@ export class Engine {
     this.emitRun(this.store.updateRun(run.id, { status: 'done', endedAt: nowIso(), messageId: message.id, partialText: null, modelReported: reported }));
     this.route(d, message, run, tokens);
     this.emitMessage(this.store.message(message.id)!, true);
+    this.linkRetry(run, message);
   }
 
   /** Agent → agent routing. All limits are enforced here. */
