@@ -13,6 +13,8 @@ export interface NodeViewDeps {
   ticket(ticketId: string): Ticket | undefined;
   /** The latest stop request's `by` for a root (nodes recorded before `stoppedBy` existed). */
   stopRequestedBy(rootId: string): AgentNode['stoppedBy'];
+  /** The reported default effort for a harness + model (orchestrator/modelEfforts.ts); absent = not decorated. */
+  effortDefault?(harness: string, model: string | null): { value: string | null; source: string };
 }
 
 /** Recorded review status → the verdict shown; running, skipped and cancelled reviews have no verdict yet. */
@@ -41,6 +43,10 @@ export function decorateNodes(nodes: AgentNode[], deps: NodeViewDeps): AgentNode
     let out = n;
     if (n.parentId === null && n.kind !== 'cto') out = { ...out, subagentCount: kids.get(n.id) ?? 0 };
     if (n.stoppedBy == null && n.parentId === null && n.meta.stopRequested === true) out = { ...out, stoppedBy: deps.stopRequestedBy(n.rootId) };
+    // Started without an effort: show what the model runs at by default, only as its harness reports it.
+    if (deps.effortDefault && n.effortRequested == null && n.effortObserved == null && n.kind !== 'subagent') {
+      out = { ...out, effortDefault: deps.effortDefault(n.harness, n.modelObserved ?? n.modelRequested) };
+    }
     if (!n.ticketId || n.parentId !== null) return out;
     const c = of(n.ticketId);
     if (n.kind === 'reviewer') {
