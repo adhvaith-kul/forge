@@ -141,6 +141,11 @@ GP GPT · Product Manager · 10:41                      (hover: model · effort 
 - **Trees:** Define and Design use the same tree (`GroupTree`) at the same indent; each ends with a group-level
   "+ New group chat" / "+ New design discussion" row, and the open group ends with "+ New discussion".
 
+### Starters
+An empty discussion's welcome card (Define and Design) and the empty CTO chat (Build) offer three fixed starter prompts
+per stage (`web/src/starters.ts`), as chips under "Try:". Picking one only fills the message box (`prefillComposer`)
+with the caret at the end; the owner edits and sends it. Starters never address anyone — the To: line decides.
+
 ### Documents in the side pane
 ```
 Attempt log spec ▾   ● Draft v12                     [ Edit ]  Approve  ⋯

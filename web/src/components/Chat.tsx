@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api } from '../api.ts';
 import {
-  activeProject, attempt, dismissOptimistic, refreshGroup, refreshProviders, rememberModel, retryOptimistic, reviewCount, setDiscussionRepo, setRightTab, setState,
+  activeProject, attempt, dismissOptimistic, prefillComposer, refreshGroup, refreshProviders, rememberModel, retryOptimistic, reviewCount, setDiscussionRepo, setRightTab, setState,
   toast, toggleDocs, useStore,
 } from '../store.ts';
 import type { Discussion, DiscussionView, Effort, Message, Mode, Participant, Run } from '../types.ts';
@@ -18,6 +18,7 @@ import { groupsInStage } from '../routes.ts';
 import { Composer } from './Composer.tsx';
 import { ModelPicker } from './Dialogs.tsx';
 import { FinishSheet } from './Finish.tsx';
+import { StarterChips } from './Starters.tsx';
 import { UsageMenuItem, UsageMeter } from './Usage.tsx';
 import { AppearanceSubmenu } from './Appearance.tsx';
 
@@ -105,7 +106,7 @@ export function Chat(actions: ChatActions) {
       <ProviderBanner view={view} people={activePeople} onProviders={actions.onProviders} />
       <div className="chat-scroll" ref={scroller} onScroll={onScroll}>
         <div className="chat-inner">
-          {messages.length === 0 && optimistic.length === 0 && <Welcome people={activePeople} mode={d.mode} autoLimit={d.mode === 'settle' ? d.settleCeiling : d.autoLimit} />}
+          {messages.length === 0 && optimistic.length === 0 && <Welcome people={activePeople} mode={d.mode} autoLimit={d.mode === 'settle' ? d.settleCeiling : d.autoLimit} stage={groupView.group.stage === 'design' ? 'design' : 'define'} active={active} />}
           {items}
           {optimistic.map(o => (
             <article key={o.clientId} className={`msg msg-owner optimistic${o.error ? ' failed' : ''}`}>
@@ -475,7 +476,7 @@ function readDismissed(): string[] {
 }
 function writeDismissed(ids: string[]) { try { localStorage.setItem('fo.dismissedBanners', JSON.stringify(ids)); } catch { /* ignore */ } }
 
-function Welcome({ people, mode, autoLimit }: { people: Participant[]; mode: Mode; autoLimit: number }) {
+function Welcome({ people, mode, autoLimit, stage, active }: { people: Participant[]; mode: Mode; autoLimit: number; stage: 'define' | 'design'; active: boolean }) {
   return (
     <Card as="div" className="welcome" title="New discussion" headingAs="h3">
       <p>Address someone with an @mention. The mode is <strong>{modeLabel(mode, autoLimit)}</strong>: {MODE_DESC[mode].charAt(0).toLowerCase() + MODE_DESC[mode].slice(1)}</p>
@@ -489,6 +490,7 @@ function Welcome({ people, mode, autoLimit }: { people: Participant[]; mode: Mod
           </li>
         ))}
       </ul>
+      {active && <StarterChips stage={stage} onPick={prefillComposer} />}
       <p className="hint">Enter sends and Shift+Enter adds a line. Type <code>/wrap</code> to wrap up or <code>/stop</code> to stop everything.</p>
     </Card>
   );

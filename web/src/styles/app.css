@@ -1252,3 +1252,10 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 /* Library: knowledge and sources behind one pane tab (DocsPane.tsx). */
 .library { display: flex; flex-direction: column; min-height: 0; flex: 1; }
 .library-switch { flex: none; padding: var(--s-2) var(--pane-gutter) 0; }
+
+/* Starter prompts: a wrapping row of chips where a chat is empty (fixed templates, starters.ts). */
+.starters { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: 0 1ch; }
+.starters-label { grid-row: 1 / span 3; line-height: var(--row-xs); color: var(--ink-3); }
+.starters > .starter { grid-column: 2; justify-self: start; }
+.starters-label::after { content: ":"; }
+.starter { height: auto; min-height: var(--row-xs); white-space: normal; text-align: left; color: var(--accent); }

@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import type { Discussion, Message, Participant } from '../types.ts';
 import { CTO_PARTICIPANT_ID, defaultTargets, ownerRecipients, isCommand, withCto } from '../lib.ts';
-import { attempt, openSettings, openWork, sendMessage, useStore } from '../store.ts';
+import { attempt, openSettings, openWork, sendMessage, setState, useStore } from '../store.ts';
 import { api } from '../api.ts';
 import { Avatar, Button, ComboboxPopup, Icon, IconButton, MultiSelect, Popover, listKey, type ListOption, LinkButton, Chip } from '../ui/index.ts';
 import { SHORTCUTS, is } from '../shortcuts.ts';
@@ -42,6 +42,14 @@ export function Composer({ people, discussion, defaultRoute, replyTo, onClearRep
   useEffect(() => { try { if (!editing) localStorage.setItem(draftKey, text); } catch { /* ignore */ } }, [text, draftKey, editing]);
   useEffect(() => { if (editing) { setText(editing.text); ta.current?.focus(); } }, [editing]);
   useEffect(() => { if (replyTo) ta.current?.focus(); }, [replyTo]);
+  // A starter chip filled the composer: take the text once, then put the caret at its end.
+  const prefill = useStore(s => s.composerPrefill);
+  useEffect(() => {
+    if (!prefill) return;
+    setText(prefill.text);
+    setState({ composerPrefill: null });
+    requestAnimationFrame(() => { const el = ta.current; if (el) { el.focus(); el.setSelectionRange(prefill.text.length, prefill.text.length); } });
+  }, [prefill]);
 
   // Autosize
   useEffect(() => {
