@@ -11,7 +11,7 @@ import { ChartBox, LaneGrid, LinkButton, PhasePipeline, Segmented, StateGlyph, c
 import { is } from '../../shortcuts.ts';
 import { PAUSE_LABEL, PHASE_LABEL, ctoState, effortOf, elapsed, fmtDuration, modelOf, tokensDetail, useNow } from './shared.tsx';
 import {
-  CTO_KEY, EFFORT_SHORT, LANE_LABEL, PIPELINE_STEPS, agentTone, boxName, chartLanes, kindIcon, laneMove, laneOf, pipelineOf, qaLine, reviewLine,
+  CTO_KEY, EFFORT_SHORT, laneLabels, PIPELINE_STEPS, agentTone, boxName, chartLanes, kindIcon, laneMove, laneOf, pipelineOf, qaLine, reviewLine,
   shownState, ticketActionOf, ticketBadges, ticketTone, type Badge, type LaneColumn, type Team,
 } from '../../teamModel.ts';
 
@@ -109,7 +109,7 @@ export function TeamChart({ team, cto, workMode, selected, onMerge, onAnswer, on
           options={[{ value: 'active', label: 'Active' }, { value: 'all', label: layout.doneCount ? `All (${layout.doneCount} done)` : 'All' }]} />
       </div>
       <LaneGrid label="Org chart" headLabel="Tickets" top={ctoBox} gridRef={grid} onKeyDown={onKey}
-        lanes={layout.lanes.map(k => LANE_LABEL[k])}
+        lanes={laneLabels(layout)}
         columns={layout.columns.map(c => ({ id: c.id, muted: c.muted, head: head(c), cells: layout.lanes.map(k => (c.cells[k] ? agentBox(c.cells[k]!, c) : null)) }))} />
       {layout.columns.length === 0 && (
         <p className="hint team-chart-empty">{layout.doneCount ? `No active tickets. Choose All to see the ${layout.doneCount} done.` : 'No tickets yet. The CTO cuts tickets from Ready roadmap items.'}</p>
