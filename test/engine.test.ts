@@ -269,6 +269,9 @@ test('retry re-runs a failed reply without consuming the automatic budget', asyn
   await t.engine.waitIdle(t.discussion.id);
   assert.ok(t.transcript().some(m => m.text === 'done now'));
   assert.equal(t.store.budget(t.transcript()[0].id)!.launches, 0);
+  // The superseded failure links forward to the reply the retry produced (explicit, set when that reply is written).
+  const retried = t.transcript().find(m => m.text === 'done now')!;
+  assert.equal(t.store.message(failed.id)!.meta.retriedAs, retried.id);
 });
 
 test('edit-and-resend supersedes the old message and stops its chain', async () => {

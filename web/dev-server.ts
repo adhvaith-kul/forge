@@ -339,6 +339,29 @@ if (!app.store.projects().length) {
   seedRoadmap(project.id, group.id, firstDisc.id);
   await seedMerging(project.id);
   seedDesign(project.id, group.id);
+  // Dev-only (AL_DEV_SEED_CHARTS=1): small projects whose Team chart has exactly one and two ticket columns (plus a done
+  // ticket for the Active/All toggle), for the chart geometry checks in .tmp/ux-measure.ts.
+  if (process.env.AL_DEV_SEED_CHARTS === '1') { seedChartProject('Chart · one ticket', 1, 0); seedChartProject('Chart · two tickets', 2, 1); }
+}
+
+/** Dev-only: a project with `open` open tickets and `done` cancelled ones (no agents), for the chart checks. */
+function seedChartProject(name: string, open: number, done: number) {
+  const p = app.store.createProject({ name, description: 'Chart geometry fixture.' });
+  const g = app.store.createGroup({ projectId: p.id, name: 'Product', defaultMode: 'manual' });
+  app.store.addParticipant({ groupId: g.id, name: 'GPT', provider: 'chatgpt', model: 'fake-large', effort: 'high', roleTitle: 'Product Manager', color: '#2F7478' });
+  app.store.createDiscussion({ groupId: g.id, topic: 'Scope' });
+  app.orchSettings.update(p.id, { specialists: { qa: { enabled: false } } }, { openrouterReady: false });
+  const rm = new Roadmap(app.db);
+  const owner: Actor = { kind: 'owner' };
+  const phase = rm.add(p.id, owner, { level: 'phase', title: 'MVP', reason: 'fixture' });
+  const feature = rm.add(p.id, owner, { level: 'feature', parentId: phase.id, title: 'Core', reason: 'fixture' });
+  const sub = rm.add(p.id, owner, { level: 'subfeature', parentId: feature.id, title: 'Functions', reason: 'fixture' });
+  for (let i = 0; i < open + done; i++) {
+    const step = rm.add(p.id, owner, { level: 'step', parentId: sub.id, title: `Implement step ${i + 1} + tests`, acceptance: ['Tests pass'], reason: 'fixture' });
+    rm.markReadyWithoutApproval(step.id, 'Chart fixture');
+    const t = app.tickets.create(p.id, step.id);
+    if (i >= open) app.tickets.apply(t.id, { type: 'cancel' } as never, 'seed');
+  }
 }
 
 /**

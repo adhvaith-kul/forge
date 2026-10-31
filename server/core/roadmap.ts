@@ -143,8 +143,13 @@ export class Roadmap {
     return pick.slice(0, limit);
   }
 
-  events(projectId: string, opts: { afterSeq?: number; limit?: number; runId?: string } = {}) {
+  events(projectId: string, opts: { afterSeq?: number; limit?: number; runId?: string; discussionId?: string } = {}) {
     if (opts.runId) return this.db.prepare('SELECT * FROM roadmap_events WHERE run_id=? ORDER BY seq').all(opts.runId).map(mapEvent);
+    // The changes made in one discussion (its models' tool calls record the discussion on each event).
+    if (opts.discussionId) {
+      return this.db.prepare('SELECT * FROM roadmap_events WHERE project_id=? AND discussion_id=? AND seq > ? ORDER BY seq DESC LIMIT ?')
+        .all(projectId, opts.discussionId, opts.afterSeq ?? 0, opts.limit ?? 200).map(mapEvent).reverse();
+    }
     return this.db.prepare('SELECT * FROM roadmap_events WHERE project_id=? AND seq > ? ORDER BY seq DESC LIMIT ?')
       .all(projectId, opts.afterSeq ?? 0, opts.limit ?? 200).map(mapEvent).reverse();
   }

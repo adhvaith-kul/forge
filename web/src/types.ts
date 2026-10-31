@@ -37,7 +37,7 @@ export interface Discussion {
 }
 export interface MessageMeta {
   settled?: boolean; needsOwner?: boolean; passed?: boolean; pendingTargets?: string[];
-  unrouted?: { participantId: string; reason: string }[]; editOf?: string; supersededBy?: string; command?: string;
+  unrouted?: { participantId: string; reason: string }[]; editOf?: string; supersededBy?: string; retriedAs?: string; command?: string;
   error?: { code: string; message: string }; modelReported?: string;
   /** Effort the run used and whether it was launched automatically — both recorded by the server. */
   effort?: string; automatic?: boolean;

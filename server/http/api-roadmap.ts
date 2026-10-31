@@ -23,7 +23,8 @@ export function registerRoadmapRoutes(r: Router, deps: { store: Store; roadmap: 
       unseen: roadmap.events(pid, { afterSeq: seen }) };
   });
   r.get('/projects/:id/roadmap/events', ({ params, query }) => ({
-    events: roadmap.events(project(params.id), { afterSeq: Number(query.get('after')) || 0, limit: Math.min(500, Number(query.get('limit')) || 200) }),
+    events: roadmap.events(project(params.id), { afterSeq: Number(query.get('after')) || 0, limit: Math.min(500, Number(query.get('limit')) || 200),
+      discussionId: query.get('discussion') || undefined }),
   }));
   r.post('/projects/:id/roadmap/seen', ({ params, body }) => {
     const pid = project(params.id);
