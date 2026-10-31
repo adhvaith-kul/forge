@@ -123,7 +123,7 @@ export function MergeCardView({ m, compact }: { m: MergeCard; compact?: boolean 
       <section aria-label="Changed files">
         <span className="subhead">Changed files <span className="hint num">{m.files.length}</span></span>
         <ul className="merge-files">
-          {m.files.map(f => <li key={f.path} className={cx(f.protected && 'is-protected')}><code>{f.path}</code>{f.protected && <Tag tone="warn">protected</Tag>}</li>)}
+          {m.files.map(f => <li key={f.path} className={cx(f.protected && 'is-protected')}><code>{f.path}</code>{f.protected && <> <Tag tone="warn">protected</Tag></>}</li>)}
         </ul>
       </section>
       {pending && (
@@ -297,7 +297,7 @@ export function OrchSettingsFields({ form, onChange }: { form: OrchForm; onChang
             {on[k] && (
               <div className="row orch-reviewer-model">
                 {k === 'openrouter'
-                  ? <input className="control mono" value={model.openrouter} placeholder="provider/model" aria-label="OpenRouter model"
+                  ? <input className="control" value={model.openrouter} placeholder="provider/model" aria-label="OpenRouter model"
                       onChange={e => set({ model: { ...model, openrouter: e.target.value } })} />
                   : <Select label={`${REVIEWER_LABEL[k]} reviewer model`} value={model[k]} onChange={v => set({ model: { ...model, [k]: v } })} options={modelOptions(k)} showSecondary mono />}
                 {k !== 'openrouter' && (
@@ -333,7 +333,7 @@ export function OrchSettingsFields({ form, onChange }: { form: OrchForm; onChang
               </div>
               <label className="field">
                 <span className="field-label">Test paths · one per line; the only files QA may write</span>
-                <textarea className="control mono" rows={3} value={form.testGlobs} onChange={e => set({ testGlobs: e.target.value })} />
+                <textarea className="control" rows={3} value={form.testGlobs} onChange={e => set({ testGlobs: e.target.value })} />
               </label>
             </>
           )}
@@ -350,7 +350,7 @@ export function OrchSettingsFields({ form, onChange }: { form: OrchForm; onChang
               </div>
               <label className="field">
                 <span className="field-label">Security paths · one per line; a change touching one gets the security reviewer</span>
-                <textarea className="control mono" rows={4} value={form.securityGlobs} onChange={e => set({ securityGlobs: e.target.value })} />
+                <textarea className="control" rows={4} value={form.securityGlobs} onChange={e => set({ securityGlobs: e.target.value })} />
               </label>
             </>
           )}
@@ -367,7 +367,7 @@ export function OrchSettingsFields({ form, onChange }: { form: OrchForm; onChang
               </div>
               <label className="field">
                 <span className="field-label">Documentation paths · one per line; the only files the writer may change</span>
-                <textarea className="control mono" rows={3} value={form.docsGlobs} onChange={e => set({ docsGlobs: e.target.value })} />
+                <textarea className="control" rows={3} value={form.docsGlobs} onChange={e => set({ docsGlobs: e.target.value })} />
               </label>
             </>
           )}
@@ -380,20 +380,20 @@ export function OrchSettingsFields({ form, onChange }: { form: OrchForm; onChang
       ]} />
       <label className="field">
         <span className="field-label">Protected paths · one per line; a change touching one always waits for you</span>
-        <textarea className="control mono" rows={5} value={form.globs} onChange={e => set({ globs: e.target.value })} />
+        <textarea className="control" rows={5} value={form.globs} onChange={e => set({ globs: e.target.value })} />
       </label>
       <label className="field">
         <span className="field-label">Check commands · one per line, run in the OS sandbox before each review and on the merge result</span>
-        <textarea className="control mono" rows={2} value={form.checks} onChange={e => set({ checks: e.target.value })} placeholder="npm test" />
+        <textarea className="control" rows={2} value={form.checks} onChange={e => set({ checks: e.target.value })} placeholder="npm test" />
         <span className="field-hint">Without one, nothing is eligible for the CTO to merge.</span>
       </label>
       <label className="field">
         <span className="field-label">Network for Claude workers · domains, one per line (check commands never get network)</span>
-        <textarea className="control mono" rows={2} value={form.domains} onChange={e => set({ domains: e.target.value })} placeholder="registry.npmjs.org" />
+        <textarea className="control" rows={2} value={form.domains} onChange={e => set({ domains: e.target.value })} placeholder="registry.npmjs.org" />
       </label>
       <label className="field">
         <span className="field-label">Readable paths in your home folder · one per line; nothing else in home is readable by workers' commands and checks</span>
-        <textarea className="control mono" rows={4} value={form.readable} onChange={e => set({ readable: e.target.value })} placeholder="~/.npm" />
+        <textarea className="control" rows={4} value={form.readable} onChange={e => set({ readable: e.target.value })} placeholder="~/.npm" />
         <span className="field-hint">For toolchains and caches. Credential folders and Assembly Line's data are never readable.</span>
       </label>
       <div className="field">

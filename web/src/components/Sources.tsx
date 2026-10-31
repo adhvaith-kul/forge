@@ -28,7 +28,7 @@ export function SourcesTab() {
   if (open) return <SourceDetail source={open} initialChunk={focusChunk} onBack={() => { setOpenId(null); setFocusChunk(null); }} />;
   return (
     // E3: files can be dropped anywhere on the pane; a full-size drop zone is shown only while there are no sources.
-    <div className={`docs-body sources${dragging ? ' dragging' : ''}`}
+    <div className="docs-body sources"
       onDragEnter={e => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setDragging(true); } }}
       onDragOver={e => { if (e.dataTransfer.types.includes('Files')) e.preventDefault(); }}
       onDragLeave={e => { if (e.currentTarget === e.target || !e.currentTarget.contains(e.relatedTarget as Node)) setDragging(false); }}

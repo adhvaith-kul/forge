@@ -44,9 +44,9 @@ export function KnowledgeTab() {
     .filter(([, list]) => list.length > 0), [approved]);
 
   return (
-    <div className="docs-body kb">
+    <div className="docs-body">
       <div className="doc-picker">
-        <input className="control kb-filter" value={filter} onChange={e => setFilter(e.target.value)} placeholder="Filter knowledge…" aria-label="Filter knowledge" />
+        <input className="control" value={filter} onChange={e => setFilter(e.target.value)} placeholder="Filter knowledge…" aria-label="Filter knowledge" />
         <Button size="sm" onClick={() => setAdding(v => !v)} aria-expanded={adding}><Icon name="plus" size={14} />Add item</Button>
       </div>
       {adding && projectId && <AddItem projectId={projectId} onDone={() => setAdding(false)} />}

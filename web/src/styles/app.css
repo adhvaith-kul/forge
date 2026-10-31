@@ -1199,7 +1199,7 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .phase-step.is-done { color: var(--approved); }
 .phase-step.is-current { color: var(--accent); font-weight: var(--w-strong); }
 .phase-step.is-attention { color: var(--draft); font-weight: var(--w-strong); }
-.phase-sep { color: var(--ink-3); font-weight: normal; }
+.phase-sep { color: var(--ink-3); font-weight: normal; white-space: pre; } /* keeps the spaces round › inside the inline-flex pipeline */
 
 /* The side pane beside the table or chart (60ch; ⤢ full width). */
 .build-team.is-open.is-chart { grid-template-columns: minmax(0, 1fr) min(62ch, 48%); gap: 2ch; }

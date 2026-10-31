@@ -145,7 +145,7 @@ function FontPicker({ kind, title, hint }: { kind: 'ui' | 'doc'; title: string; 
         {defs.map(f => {
           const on = choice.kind === 'bundled' && choice.id === f.id;
           return (
-            <OptionCard key={f.id} compact checked={on} className="font-option"
+            <OptionCard key={f.id} compact checked={on}
               onClick={() => set({ kind: 'bundled', id: f.id as UiFontId & DocFontId })}>
               <span className="font-option-mark" aria-hidden="true">{on ? '●' : '○'}</span>
               <span>{f.label}</span>{f.note && <span className="hint">{f.note}</span>}
@@ -156,7 +156,7 @@ function FontPicker({ kind, title, hint }: { kind: 'ui' | 'doc'; title: string; 
           <span className="font-option-mark" aria-hidden="true">{installedOn ? '●' : '○'}</span>
           <label className="font-installed-field">
             <span>Installed on this Mac</span>
-            <input className="control mono" value={name} placeholder={kind === 'ui' ? 'e.g. Berkeley Mono' : 'e.g. Charter'} maxLength={64}
+            <input className="control" value={name} placeholder={kind === 'ui' ? 'e.g. Berkeley Mono' : 'e.g. Charter'} maxLength={64}
               aria-label={`${title}: installed font name`} onChange={e => { setName(e.target.value); setResult(null); }}
               onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); useInstalled(); } }} />
           </label>
@@ -386,7 +386,7 @@ function DataSection() {
           <Button size="sm" disabled={!sys || sys.platform !== 'darwin'} onClick={() => void attempt(() => api.reveal('backups'))}>Show backups in Finder</Button>
         </div>
         {backups && (backups.length
-          ? <table className="table backup-table">
+          ? <table className="table">
             <thead><tr><th scope="col">File</th><th scope="col" className="num">Size</th><th scope="col">Created</th></tr></thead>
             <tbody>{backups.map(b => (
               <tr key={b.file}><td><code className="selectable">{b.file}</code></td><td className="num">{mb(b.bytes)}</td><td>{new Date(b.createdAt).toLocaleString()}</td></tr>

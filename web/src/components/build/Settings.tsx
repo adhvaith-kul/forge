@@ -17,7 +17,7 @@ export function BuildSettingsDialog({ onClose, initial = 'reviews' }: { onClose:
   return (
     <Dialog title="Build settings" onClose={onClose} size="lg"
       footer={<><span className="spacer" /><Button onClick={onClose}>Close</Button></>}>
-      <Tabs className="build-settings-tabs" label="Build settings" value={section} onChange={setSection}
+      <Tabs label="Build settings" value={section} onChange={setSection}
         items={[{ id: 'reviews', label: 'Reviews and merging' }, { id: 'cto', label: 'CTO' }]} />
       <div className="build-settings-body">
         {section === 'reviews' && <OrchSettingsPanel />}

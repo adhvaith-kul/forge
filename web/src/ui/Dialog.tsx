@@ -52,7 +52,7 @@ export function Dialog({ title, label, onClose, children, footer, size = 'md', v
           aria-label={label ?? (typeof title === 'string' ? title : undefined)} ref={ref} tabIndex={-1}>
           <header className="dialog-head">
             <h2 className="dialog-title">{title}</h2>
-            <IconButton label="Close" icon="close" className="dialog-close" onClick={onClose} />
+            <IconButton label="Close" icon="close" onClick={onClose} />
           </header>
           <div className="dialog-body">{children}</div>
           {footer && <footer className="dialog-foot">{footer}</footer>}

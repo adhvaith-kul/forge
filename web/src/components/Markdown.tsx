@@ -43,7 +43,7 @@ function CodeBlock({ lang, code }: { lang: string; code: string }) {
           void navigator.clipboard.writeText(code).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1200); });
         }}>{copied ? 'Copied' : 'Copy'}</Button>
       </div>
-      <pre>{html != null ? <code className="hljs" dangerouslySetInnerHTML={{ __html: html }} /> : <code>{code}</code>}</pre>
+      <pre>{html != null ? <code dangerouslySetInnerHTML={{ __html: html }} /> : <code>{code}</code>}</pre>
     </div>
   );
 }
@@ -60,7 +60,7 @@ const components: Components = {
     const text = String(children ?? '');
     const m = /language-([\w+-]+)/.exec(className ?? '');
     if (m || text.includes('\n')) return <CodeBlock lang={m?.[1] ?? ''} code={text.replace(/\n$/, '')} />;
-    return <code className="inline-code">{children}</code>;
+    return <code>{children}</code>;
   },
   table: ({ children }) => <div className="table-wrap"><table>{children}</table></div>,
 };
