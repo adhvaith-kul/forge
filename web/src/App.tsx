@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Sidebar } from './components/Sidebar.tsx';
-import { Chat } from './components/Chat.tsx';
+import { Chat, EmptyMain } from './components/Chat.tsx';
 import { DocsPane } from './components/DocsPane.tsx';
 import { CreateGroupDialog, CreateProjectDialog, GroupSettingsDialog, NewDesignDiscussionDialog, NewDiscussionDialog } from './components/Dialogs.tsx';
 import { SettingsView } from './components/Settings.tsx';
@@ -10,7 +10,6 @@ import { BriefingDialog } from './components/Knowledge.tsx';
 import { UsageDashboard } from './components/Usage.tsx';
 import { RoadmapFull } from './components/Roadmap.tsx';
 import { BuildView } from './components/Build.tsx';
-import { DesignView } from './components/Design.tsx';
 import { token } from './api.ts';
 import { ConfirmHost, Toast, TooltipLayer } from './ui/index.ts';
 
@@ -26,6 +25,7 @@ export function App() {
   const projectId = useStore(s => s.activeProjectId);
   const project = useStore(activeProject);
   const appView = useStore(s => s.appView);
+  const paneWide = useStore(s => s.paneWide);
 
   useEffect(() => {
     if (!token) { toast('Missing session token. Open the app from the URL printed by the server.'); return; }
@@ -41,7 +41,7 @@ export function App() {
   // Provider sign-in and keys live in Settings → Accounts.
   const openAccounts = useCallback(() => openSettings('accounts'), []);
   return (
-    <div className={`app${docsOpen && appView === 'main' ? ' with-docs' : ''}${appView === 'usage' ? ' is-usage' : ''}${appView === 'roadmap' ? ' is-roadmap' : ''}${appView === 'work' ? ' is-work' : ''}${appView === 'design' ? ' is-work is-design' : ''}${appView === 'settings' ? ' is-settings' : ''}`}>
+    <div className={`app${docsOpen && appView === 'main' ? ' with-docs' : ''}${appView === 'usage' ? ' is-usage' : ''}${appView === 'roadmap' ? ' is-roadmap' : ''}${appView === 'work' ? ' is-work' : ''}${paneWide ? ' pane-wide' : ''}${appView === 'settings' ? ' is-settings' : ''}`}>
       <Sidebar onNewProject={() => setDialog({ kind: 'project' })} onNewGroup={pid => setDialog({ kind: 'group', projectId: pid })} onNewDesign={() => setDialog({ kind: 'design' })}
         onProviders={openAccounts} onNewDiscussion={() => setDialog({ kind: 'discussion' })}
         onProjectSettings={() => setDialog({ kind: 'projectSettings' })} onQuickSwitch={openQuick} />
@@ -56,8 +56,8 @@ export function App() {
         // Stage 4 · Build: the CTO and its team, with sub-tabs.
         <BuildView key={`build-${projectId ?? 'none'}`} />
       ) : appView === 'design' ? (
-        // Stage 2 · Design: the designer's discussions, design documents and their mockups.
-        <DesignView key={`design-${projectId ?? 'none'}`} onNewDesign={() => setDialog({ kind: 'design' })} />
+        // Stage 2 · Design with no design discussion yet: the same empty state Define uses. Its discussions open as 'main'.
+        <EmptyMain key={`design-${projectId ?? 'none'}`} stage="design" onNewProject={() => setDialog({ kind: 'project' })} onNewGroup={() => setDialog({ kind: 'design' })} />
       ) : appView === 'roadmap' ? (
         // Stage 3 · Plan: the roadmap, full width.
         <RoadmapFull key={`roadmap-${projectId ?? 'none'}`} />
