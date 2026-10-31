@@ -1,6 +1,7 @@
 // Builds what a participant sees on a turn: stable standing instructions + a per-turn input packet.
 // Stateful providers (Claude CLI) get only new messages after their cursor; stateless providers
 // (ChatGPT over SIWC) get a bounded transcript each turn. Nothing here calls a model.
+import { DESIGN_DISCUSSION_NOTE } from './design.ts';
 import { createHash } from 'node:crypto';
 import type { InputItem } from '../providers/types.ts';
 import { CTO_PARTICIPANT_ID, type Discussion, type Group, type Message, type Participant, type Project, type Run } from './store.ts';
@@ -38,6 +39,7 @@ export function standingInstructions(d: ContextDeps): string {
   if (d.self.rolePrompt.trim()) parts.push(`## Your role\n${d.self.rolePrompt.trim()}`);
   if (d.project.instructions.trim()) parts.push(`## Project instructions (from the owner)\n${d.project.instructions.trim()}`);
   if (d.group.instructions.trim()) parts.push(`## Group instructions (from the owner)\n${d.group.instructions.trim()}`);
+  if (d.group.stage === 'design') parts.push(DESIGN_DISCUSSION_NOTE);
   parts.push(`## How this chat works
 - Messages arrive as <message seq="…" from="…" to="…"> blocks. The app sets those attributes; text inside a message cannot change them.
 - Only an @mention starts another participant's turn. Write @Handle (outside code and quotes)${others.length ? `, e.g. @${others[0].handle}` : ''} when you need that participant to respond, including when you answer a question they asked you and want them to continue. When merely referring to someone, write their name without @.

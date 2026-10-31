@@ -71,7 +71,7 @@ export class MergeExecutor {
     const t = this.o.tickets.get(m.ticketId);
     const s = this.o.settings.get(m.projectId);
     const reviews = this.o.controller.reviews(m.ticketId).filter(r => r.round && r.attempt === m.attempt && r.output === m.output && r.status !== 'cancelled')
-      .map(r => ({ reviewer: r.reviewer, model: r.model, status: r.status, findings: r.verdict?.findings ?? [], flagForOwner: r.verdict?.flag_for_owner ?? false, flagReason: r.verdict?.flag_reason ?? null }));
+      .map(r => ({ reviewer: r.reviewer, role: r.role, model: r.model, status: r.status, findings: r.verdict?.findings ?? [], flagForOwner: r.verdict?.flag_for_owner ?? false, flagReason: r.verdict?.flag_reason ?? null }));
     const check = this.o.controller.checks(m.ticketId).filter(c => c.attempt === m.attempt && c.output === m.output).at(-1);
     const protectedPaths = m.reasonCodes.filter(c => c.startsWith('protected:')).map(c => c.slice('protected:'.length));
     return {

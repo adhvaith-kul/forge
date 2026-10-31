@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Sidebar } from './components/Sidebar.tsx';
 import { Chat } from './components/Chat.tsx';
 import { DocsPane } from './components/DocsPane.tsx';
-import { CreateGroupDialog, CreateProjectDialog, GroupSettingsDialog, NewDiscussionDialog } from './components/Dialogs.tsx';
+import { CreateGroupDialog, CreateProjectDialog, GroupSettingsDialog, NewDesignDiscussionDialog, NewDiscussionDialog } from './components/Dialogs.tsx';
 import { SettingsView } from './components/Settings.tsx';
 import { ProjectSettingsDialog, QuickSwitcher, usePaneShortcuts, useProjectShortcuts } from './components/Projects.tsx';
 import { activeProject, connectEvents, loadInitial, openSettings, setState, toast, toggleDocs, useStore } from './store.ts';
@@ -15,7 +15,7 @@ import { token } from './api.ts';
 import { ConfirmHost, Toast, TooltipLayer } from './ui/index.ts';
 
 type Dialog = { kind: 'project' } | { kind: 'group'; projectId: string } | { kind: 'settings'; participantId?: string } | { kind: 'briefing' }
-  | { kind: 'discussion' } | { kind: 'projectSettings' } | { kind: 'quick' } | null;
+  | { kind: 'discussion' } | { kind: 'projectSettings' } | { kind: 'quick' } | { kind: 'design' } | null;
 
 export function App() {
   const [dialog, setDialog] = useState<Dialog>(null);
@@ -42,7 +42,7 @@ export function App() {
   const openAccounts = useCallback(() => openSettings('accounts'), []);
   return (
     <div className={`app${docsOpen && appView === 'main' ? ' with-docs' : ''}${appView === 'usage' ? ' is-usage' : ''}${appView === 'roadmap' ? ' is-roadmap' : ''}${appView === 'work' ? ' is-work' : ''}${appView === 'design' ? ' is-work is-design' : ''}${appView === 'settings' ? ' is-settings' : ''}`}>
-      <Sidebar onNewProject={() => setDialog({ kind: 'project' })} onNewGroup={pid => setDialog({ kind: 'group', projectId: pid })}
+      <Sidebar onNewProject={() => setDialog({ kind: 'project' })} onNewGroup={pid => setDialog({ kind: 'group', projectId: pid })} onNewDesign={() => setDialog({ kind: 'design' })}
         onProviders={openAccounts} onNewDiscussion={() => setDialog({ kind: 'discussion' })}
         onProjectSettings={() => setDialog({ kind: 'projectSettings' })} onQuickSwitch={openQuick} />
       {sidebarOpen && <div className="scrim" onClick={() => setState({ sidebarOpen: false })} aria-hidden="true" />}
@@ -56,8 +56,8 @@ export function App() {
         // Stage 4 · Build: the CTO and its team, with sub-tabs.
         <BuildView key={`build-${projectId ?? 'none'}`} />
       ) : appView === 'design' ? (
-        // Stage 2 · Design (milestone S3 fills it).
-        <DesignView key={`design-${projectId ?? 'none'}`} />
+        // Stage 2 · Design: the designer's discussions, design documents and their mockups.
+        <DesignView key={`design-${projectId ?? 'none'}`} onNewDesign={() => setDialog({ kind: 'design' })} />
       ) : appView === 'roadmap' ? (
         // Stage 3 · Plan: the roadmap, full width.
         <RoadmapFull key={`roadmap-${projectId ?? 'none'}`} />
@@ -75,6 +75,7 @@ export function App() {
       {/* E4: a new project goes straight on to creating its first group. */}
       {dialog?.kind === 'project' && <CreateProjectDialog onClose={close} onCreated={pid => setDialog({ kind: 'group', projectId: pid })} />}
       {dialog?.kind === 'discussion' && <NewDiscussionDialog onClose={close} />}
+      {dialog?.kind === 'design' && projectId && <NewDesignDiscussionDialog onClose={close} />}
       {dialog?.kind === 'group' && <CreateGroupDialog projectId={dialog.projectId} onClose={close} />}
       {dialog?.kind === 'settings' && <GroupSettingsDialog onClose={close} participantId={dialog.participantId} />}
       {dialog?.kind === 'briefing' && <BriefingDialog onClose={close} />}
