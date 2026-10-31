@@ -57,6 +57,17 @@ export function fmtTokens(n: number) {
   if (n < 1_000_000) return `${(n / 1000).toFixed(n < 10_000 ? 1 : 0)}k`;
   return `${(n / 1_000_000).toFixed(1)}M`;
 }
+/** Sums the reported token fields of several nodes. */
+const sumTokens = (ns: AgentNode[]) => ns.reduce((t, n) => ({ input: t.input + n.tokens.input, output: t.output + n.tokens.output,
+  cacheRead: t.cacheRead + n.tokens.cacheRead, cacheWrite: t.cacheWrite + n.tokens.cacheWrite, total: t.total + n.tokens.total }),
+  { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 });
+/** All four reported numbers, for tooltips and details. */
+const tokensDetail = (t: AgentNode['tokens']) =>
+  `Reported: output ${t.output.toLocaleString()} · cache read ${t.cacheRead.toLocaleString()} · cache write ${t.cacheWrite.toLocaleString()} · input ${t.input.toLocaleString()}`;
+/** Output and cached tokens shown apart (cache reads re-send context and dominate the total), with every number in the tooltip. */
+function TokenCount({ tokens }: { tokens: AgentNode['tokens'] }) {
+  return <span className="num" data-tip={tokensDetail(tokens)}>{fmtTokens(tokens.output)} out · {fmtTokens(tokens.cacheRead)} cached</span>;
+}
 export function fmtDuration(ms: number) {
   const s = Math.max(0, Math.floor(ms / 1000));
   if (s < 60) return `${s}s`;
@@ -296,10 +307,10 @@ function OrgChart({ nodes, tickets, cto, workMode, running, selected }: {
     e.preventDefault();
     items[Math.max(0, Math.min(items.length - 1, to))]?.focus();
   };
-  const totalTokens = nodes.reduce((s, n) => s + n.tokens.total, 0);
+  const totals = sumTokens(nodes);
   const active = nodes.filter(n => !isTerminal(n.state)).length;
   return (
-    <Card className="org" label="Org chart" title="Org chart" meta={`${active} active · ${nodes.length} agent${nodes.length === 1 ? '' : 's'} · ${fmtTokens(totalTokens)} tokens reported`}>
+    <Card className="org" label="Org chart" title="Org chart" meta={<span data-tip={tokensDetail(totals)}>{`${active} active · ${nodes.length} agent${nodes.length === 1 ? '' : 's'} · ${fmtTokens(totals.output)} out · ${fmtTokens(totals.cacheRead)} cached`}</span>}>
       <div className="org-tree" role="tree" aria-label="Agents" ref={list} onKeyDown={onKey}>
         <RowButton data-row role="treeitem" className="org-row org-cto" selected={!selected} aria-selected={!selected}
           tabIndex={0} onClick={() => selectWorkNode(null)}>
@@ -309,7 +320,7 @@ function OrgChart({ nodes, tickets, cto, workMode, running, selected }: {
             <span className="org-task">{cto.settings.model} · {EFFORT_LABEL[cto.settings.effort] ?? cto.settings.effort} effort</span>
           </span>
           <span className="org-meta">
-            {ctoRoot && <span className="num">{fmtTokens(nodes.filter(n => n.rootId === ctoRoot.id).reduce((s, n) => s + n.tokens.total, 0))} tok</span>}
+            {ctoRoot && <TokenCount tokens={sumTokens(nodes.filter(n => n.rootId === ctoRoot.id))} />}
             <span className="org-state">{ctoState(cto, workMode).label}</span>
           </span>
         </RowButton>
@@ -388,7 +399,7 @@ function NodeRow({ row, n, now, selected, collapsed, onToggle }: {
       </span>
       <span className="org-meta">
         {n.state === 'running' && n.lastToolName && <span className="org-tool" data-tip="Last tool used">{n.lastToolName}</span>}
-        {n.tokens.total > 0 && <span className="num" data-tip="Tokens reported by the provider">{fmtTokens(n.tokens.total)} tok</span>}
+        {n.tokens.total > 0 && <TokenCount tokens={n.tokens} />}
         {age !== null && <span className="num org-age" data-tip={isTerminal(n.state) ? 'Ran for' : 'Running for'}>{fmtDuration(age)}</span>}
         <span className={cx('org-state', `st-${n.state}`)}>{STATE_LABEL[n.state]}</span>
       </span>
@@ -568,7 +579,7 @@ function Transcript({ node, nodes, running, tickets }: { node: AgentNode; nodes:
         <dt>Effort</dt><dd>{node.effortObserved ?? node.effortRequested ?? '—'}{node.effortObserved && node.effortRequested && node.effortObserved !== node.effortRequested ? ` (requested ${node.effortRequested})` : ''}</dd>
         <dt>Harness</dt><dd>{node.harness === 'codex' ? 'Codex' : 'Claude Code'}{root.cliVersion ? ` ${root.cliVersion}` : ''} · {node.location}</dd>
         {node.branch && <><dt>Branch</dt><dd><code>{node.branch}</code></dd></>}
-        <dt>Tokens</dt><dd className="num">{node.tokens.total.toLocaleString()}{node.toolUses ? ` · ${node.toolUses} tool uses` : ''}</dd>
+        <dt>Tokens</dt><dd className="num">{node.tokens.output.toLocaleString()} output · {node.tokens.cacheRead.toLocaleString()} cache read · {node.tokens.cacheWrite.toLocaleString()} cache write · {node.tokens.input.toLocaleString()} input{node.toolUses ? ` · ${node.toolUses} tool uses` : ''}</dd>
         {age !== null && <><dt>{isTerminal(node.state) ? 'Ran for' : 'Running for'}</dt><dd className="num">{fmtDuration(age)}</dd></>}
         {node.waitingFor && <><dt>Waiting for</dt><dd>{node.waitingFor}</dd></>}
         {node.error && <><dt>Error</dt><dd className="is-error">{node.error}</dd></>}
@@ -709,9 +720,11 @@ const BLOCKED_LABEL: Record<AgentBlocked['reason'], string> = {
 function ctoState(cto: CtoView, workMode: boolean): { label: string; tone: 'off' | 'busy' | 'blocked' | 'queued' | 'idle' | 'stopped' } {
   if (!workMode) return { label: 'Off', tone: 'off' };
   if (cto.session.busy) return { label: 'Thinking', tone: 'busy' };
-  if (cto.blocked && cto.blocked.reason !== 'work_mode_off' && (cto.pendingEvents > 0 || cto.blocked.reason !== 'error')) return { label: BLOCKED_LABEL[cto.blocked.reason], tone: 'blocked' };
-  if (cto.pendingEvents > 0) return { label: `${cto.pendingEvents} queued`, tone: 'queued' };
-  if (cto.session.running) return { label: 'Idle', tone: 'idle' };
+  if (cto.blocked && cto.blocked.reason !== 'work_mode_off' && (cto.wakingEvents > 0 || cto.blocked.reason !== 'error')) return { label: BLOCKED_LABEL[cto.blocked.reason], tone: 'blocked' };
+  if (cto.wakingEvents > 0) return { label: `${cto.wakingEvents} queued`, tone: 'queued' };
+  // Information that waits for the next wake (it never starts a turn on its own).
+  const later = cto.pendingEvents > 0 ? ` · ${cto.pendingEvents} for the next wake` : '';
+  if (cto.session.running) return { label: `Idle${later}`, tone: 'idle' };
   return { label: cto.session.sessionId ? 'Stopped' : 'Not started', tone: 'stopped' };
 }
 

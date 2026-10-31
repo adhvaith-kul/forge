@@ -343,6 +343,8 @@ export interface CtoView {
   };
   /** Events queued for the CTO's next turn. */
   pendingEvents: number;
+  /** Of those, the events that will start a turn; the rest wait for the next wake. */
+  wakingEvents: number;
   messages: CtoMessage[]; questions: CtoQuestion[]; decisions: CtoDecision[]; notes: CtoNote[]; statusPosts: CtoStatusPost[];
   reviewRequests: CtoReviewRequest[]; turns: CtoTurn[];
 }

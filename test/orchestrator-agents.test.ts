@@ -24,7 +24,7 @@ const dataDir = tmp('al-orch-');
 const app = await createApp({
   config: { dataDir, port: 0 }, token: 'tok', staticDir: dataDir,
   providers: [new FakeProvider(() => ({ text: 'x' }), 'chatgpt'), new FakeProvider(() => ({ text: 'x' }), 'claude-cli')],
-  orchestrator: { claudeBin: process.execPath, claudeBinArgs: [FAKE_CLAUDE], codexBin: process.execPath, codexBinArgs: [FAKE_CODEX], initTimeoutMs: 10_000 },
+  orchestrator: { claudeBin: process.execPath, claudeBinArgs: [FAKE_CLAUDE], codexBin: process.execPath, codexBinArgs: [FAKE_CODEX], initTimeoutMs: 10_000, ctoWakeBatchMs: 30 },
 });
 after(() => app.close());
 
