@@ -38,7 +38,7 @@ const CHILD_LEVEL: Record<RoadmapLevel, RoadmapLevel | null> = { phase: 'feature
  *   phases       ● done · ◐ in progress or in review · ○ not started (planned, specified, designed, ready) · ✗ dropped
  *   other items  ✓ done (title struck through) · ◐ in progress or in review · ○ not started · ✗ dropped (struck through, muted)
  */
-function glyph(level: RoadmapLevel, s: RoadmapStatus): string {
+export function glyph(level: RoadmapLevel, s: RoadmapStatus): string {
   if (s === 'done') return level === 'phase' ? '●' : '✓';
   if (s === 'dropped') return '✗';
   if (s === 'in_progress' || s === 'in_review') return '◐';

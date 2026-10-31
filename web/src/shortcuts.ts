@@ -37,6 +37,9 @@ const LIST = [
     match: (e, m) => (m ? e.metaKey && e.altKey && !e.ctrlKey : e.ctrlKey && e.altKey && !e.metaKey) && !e.shiftKey && digit(e, 1, 3) },
   { id: 'app.stage', group: 'Anywhere', label: 'Go to stage 1 Define, 2 Design, 3 Plan, 4 Build', keys: m => (m ? '⌥1 – ⌥4' : 'Alt+Shift+1 – Alt+Shift+4'),
     match: (e, m) => (m ? e.altKey && !e.shiftKey : e.altKey && e.shiftKey) && !e.metaKey && !e.ctrlKey && digit(e, 1, 4) },
+  // e.code, not e.key: ⌥R types "®" on macOS.
+  { id: 'app.outline', group: 'Anywhere', label: 'Show or hide the roadmap outline in the sidebar', keys: m => (m ? '⌥R' : 'Alt+R'),
+    match: e => e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey && e.code === 'KeyR' },
   { id: 'app.settings', group: 'Anywhere', label: 'Open Settings', keys: m => (m ? '⌘,' : 'Ctrl+,'),
     match: (e, m) => cmd(e, m) && e.key === ',' },
 

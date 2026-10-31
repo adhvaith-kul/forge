@@ -86,6 +86,10 @@ export interface State {
   windowW: number;
   /** Between 1180 and 1499px the pane is a drawer unless the owner pins it beside the chat (a per-browser preference). */
   panePinned: boolean;
+  /** The owner hid the roadmap outline in the sidebar (⌥R toggles it). */
+  outlineHidden: boolean;
+  /** Plan shows the "Changes since you last looked" list (the owner's toggle; the sidebar's change badge turns it on). */
+  roadmapChangesOpen: boolean;
   /**
    * What fills the window. Project stages: 'main' = a discussion (Define or Design, by its group chat's stage),
    * 'design' = Design with no design discussion yet (its empty state), 'roadmap' = Plan, 'work' = Build.
@@ -154,6 +158,8 @@ let state: State = {
   paneWide: readPref<boolean>('paneWide', false),
   windowW: typeof window === 'undefined' ? 1440 : window.innerWidth,
   panePinned: readPref<boolean>('panePinned', false),
+  outlineHidden: readPref<boolean>('outlineHidden', false),
+  roadmapChangesOpen: false,
   appView: typeof location === 'undefined' ? 'main' : location.pathname === USAGE_PATH ? 'usage'
     : settingsTabFromPath(location.pathname) ? 'settings'
     : roadmapProjectFromPath(location.pathname) ? 'roadmap' : workFromPath(location.pathname) ? 'work'
@@ -689,9 +695,10 @@ export function actorName(actor: string, people: State['people']): string {
 
 /** Open the roadmap in the side pane (optionally with one item's details open). */
 export function openRoadmapTab(itemId?: string) {
-  if (state.appView === 'roadmap') { if (itemId) setState({ roadmapSelected: itemId }); return; }
+  // An item's details live in Plan (the full editor); the discussion's tab lists this discussion's changes and items.
+  if (itemId) { openRoadmapItem(itemId); return; }
+  if (state.appView === 'roadmap') return;
   setRightTab('roadmap');
-  if (itemId) setState({ roadmapSelected: itemId });
   if (!state.roadmap) void loadRoadmap().catch(() => {});
 }
 /** From a message's roadmap chip: the Roadmap tab with that reply's changes highlighted. */
@@ -703,6 +710,13 @@ export function openRoadmapChanges(runId: string, count: number) {
 }
 export function clearRoadmapFocus() { setState({ roadmapFocus: null }); }
 export function selectRoadmapItem(id: string | null) { setState({ roadmapSelected: id }); }
+/** Open Plan (the full roadmap editor) with one item's details in its side pane. */
+export function openRoadmapItem(id: string) { openStage('plan'); setState({ roadmapSelected: id }); }
+/** Open Plan with "Changes since you last looked" shown (from the sidebar's change badge). */
+export function openRoadmapChangesInPlan() { openStage('plan'); setState({ roadmapChangesOpen: true }); }
+export function setRoadmapChangesOpen(open: boolean) { setState({ roadmapChangesOpen: open }); }
+/** ⌥R: show or hide the sidebar's roadmap outline (remembered). */
+export function toggleOutline() { const v = !state.outlineHidden; writePref('outlineHidden', v); setState({ outlineHidden: v }); }
 /** Explicit only (the owner pressed "Mark all seen"): changes up to the latest are no longer highlighted. */
 export async function markRoadmapSeen() {
   const pid = state.activeProjectId;

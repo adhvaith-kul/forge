@@ -2,7 +2,7 @@
 // shortcuts, the ⌥⌘1–3 pane shortcuts and the project settings dialog.
 import { useEffect, useId, useMemo, useState } from 'react';
 import {
-  activeProject, archiveProject, attempt, getState, loadArchivedProjects, openSettings, orderProjects, setState, switchProject, toggleDocs, unarchiveProject,
+  activeProject, archiveProject, attempt, getState, loadArchivedProjects, openSettings, orderProjects, setState, switchProject, toggleDocs, toggleOutline, unarchiveProject,
   updateProject, useStore, openStage, STAGES,
 } from '../store.ts';
 import type { Project } from '../types.ts';
@@ -121,6 +121,7 @@ export function useProjectShortcuts(openQuick: () => void, dialogOpen: boolean) 
     const onKey = (e: KeyboardEvent) => {
       if (is('app.quickSwitch', e)) { e.preventDefault(); if (!dialogOpen) openQuick(); return; }
       if (is('app.settings', e)) { e.preventDefault(); if (!dialogOpen) openSettings(); return; }
+      if (is('app.outline', e)) { e.preventDefault(); if (!dialogOpen) toggleOutline(); return; }
       const stage = digitOf('app.stage', e);
       if (stage !== null) { e.preventDefault(); if (!dialogOpen) openStage(STAGES[stage - 1]); return; }
       const nth = digitOf('app.project', e);
