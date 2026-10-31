@@ -93,7 +93,10 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .disc-list > li.disc-more { display: flex; align-items: center; height: 26px; padding-left: 4ch; }
 .disc-list > li.disc-more::before { content: "│"; }
 .sidebar-foot { display: flex; flex-direction: column; gap: 2px; flex: none; padding: var(--s-1) 1ch; border-top: 1px dashed var(--line-strong); }
-.provider-btn { display: flex; align-items: center; gap: 1ch; height: 26px; padding: 0 1ch; color: var(--ink-2); }
+.provider-btn { display: flex; align-items: center; gap: 1ch; height: 26px; padding: 0 1ch; color: var(--ink-2); min-width: 0; }
+/* Labels shorten instead of pushing the row past the sidebar edge; the icon and badges keep their size. */
+.provider-btn > span:not(.status):not(.work-flag) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.provider-btn > :is(.icon, svg, .status, .work-flag) { flex: none; }
 .provider-btn:hover { color: var(--ink); }
 .provider-btn .status { margin-left: auto; }
 

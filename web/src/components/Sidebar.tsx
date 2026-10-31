@@ -105,7 +105,7 @@ export function Sidebar({ onNewProject, onNewGroup, onProviders, onNewDiscussion
           onClick={() => (notReady > 0 ? onProviders() : openSettings())}>
           <Icon name="settings" size={14} />
           <span>Settings</span>
-          {notReady > 0 && <Status kind="review" dot tip="Open Settings → Accounts">{notReady} account{notReady === 1 ? '' : 's'} need{notReady === 1 ? 's' : ''} attention</Status>}
+          {notReady > 0 && <Status kind="review" dot tip={`${notReady} account${notReady === 1 ? '' : 's'} need${notReady === 1 ? 's' : ''} attention · Settings → Accounts`}>{notReady}</Status>}
         </RowButton>
       </div>
     </nav>
