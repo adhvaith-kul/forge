@@ -56,7 +56,7 @@ export function Composer({ people, discussion, defaultRoute, replyTo, onClearRep
     const el = ta.current;
     if (!el) return;
     el.style.height = 'auto';
-    el.style.height = `${Math.min(el.scrollHeight, 260)}px`;
+    el.style.height = `${el.scrollHeight}px`; // CSS clamps it between --composer-min and --composer-max
   }, [text]);
 
   const mentioned = useMemo(() => ownerRecipients(text, addressable), [text, addressable]);
