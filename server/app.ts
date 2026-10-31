@@ -15,6 +15,9 @@ import { registerKnowledgeRoutes, pendingKnowledgeCount } from './http/api-knowl
 import { registerReviewRoutes } from './http/api-review.ts';
 import { registerRoadmapRoutes } from './http/api-roadmap.ts';
 import { registerStageSummaryRoutes } from './http/api-stage-summary.ts';
+import { registerDesignRoutes } from './http/api-design.ts';
+import { MOCKUP_FRAME_CSP, MockupFrames, Mockups } from './core/mockups.ts';
+import { designTools, renderDesignContext } from './core/design.ts';
 import { Roadmap, summarizeEvents } from './core/roadmap.ts';
 import { roadmapTools } from './core/roadmapTools.ts';
 import { startServer } from './http/server.ts';
@@ -93,6 +96,8 @@ export async function createApp(opts: AppOptions = {}) {
     return p;
   });
   const artifacts = new Artifacts(db);
+  const mockups = new Mockups(db, artifacts);
+  const mockupFrames = new MockupFrames(mockups);
   const kb = new Knowledge(db);
   const roadmap = new Roadmap(db);
   const mcp = createMcpRegistry();
@@ -140,7 +145,7 @@ export async function createApp(opts: AppOptions = {}) {
   // The CTO is created after the engine (it posts discussion replies through it); the engine reaches it late-bound.
   let cto: CtoService | undefined;
   const tools = buildTools({ store, artifacts, kb,
-    extra: [...roadmapTools({ roadmap, artifacts, kb, store }), ...skillTools(() => skills), ...sourceTools(sources), ...(opts.extraTools?.({ store, artifacts, kb }) ?? [])] });
+    extra: [...roadmapTools({ roadmap, artifacts, kb, store }), ...designTools({ store, artifacts, mockups }), ...skillTools(() => skills), ...sourceTools(sources), ...(opts.extraTools?.({ store, artifacts, kb }) ?? [])] });
   const engine = new Engine(store, bus, providers, {
     cto: { available: projectId => cto?.available(projectId) ?? false, mention: (d, projectId, m) => cto?.mention(d, projectId, m) },
     expandSkills: text => {
@@ -270,6 +275,7 @@ export async function createApp(opts: AppOptions = {}) {
     notify: (projectId, kind, payload, key) => ctoService.notify(projectId, kind, payload, key),
     askOwner: (projectId, q) => { const question = ctoMemory.ask(projectId, q); bus.emit({ type: 'cto.updated', projectId, what: 'questions' }); return question.id; },
     recordReviewUsage: u => workUsage.recordReview(u),
+    designContext: item => renderDesignContext(item, { artifacts, mockups }),
   });
   const ticketController = controller;
   // Merging (docs/ORCHESTRATOR.md §8 O4): in the app's clone only, one per project at a time, never pushed.
@@ -323,6 +329,8 @@ export async function createApp(opts: AppOptions = {}) {
       registerKnowledgeRoutes(r, kdeps);
       registerReviewRoutes(r, { ...kdeps, engine, ctoMemory, merges: projectId => ticketController.merges(projectId, 'awaiting_owner').map(m => mergeExecutor.card(m)) });
       registerRoadmapRoutes(r, { store, roadmap, bus });
+      registerDesignRoutes(r, { store, artifacts, mockups, frames: mockupFrames, bus, settings: orchSettings,
+        groupDefaults: () => { const d = appSettings.discussions(); return { mode: d.mode, autoLimit: d.autoLimit, settleCeiling: d.settleCeiling, maxToolRounds: d.maxToolRounds }; } });
       registerStageSummaryRoutes(r, { store, roadmap, artifacts, tickets: pid => tickets.list(pid), merges: pid => mergeExecutor.list(pid), agents: pid => agents.roots(pid) });
       registerOrchestratorRoutes(r, { store, bus, supervisor, tickets, ctoMessage: (pid, text) => ctoService.postOwnerMessage(pid, text) });
       registerCtoRoutes(r, { store, bus, cto: ctoService, memory: ctoMemory });
@@ -342,6 +350,7 @@ export async function createApp(opts: AppOptions = {}) {
     port: config.port, bus, router, token: opts.token,
     staticDir: opts.staticDir ?? path.join(ROOT, 'web', 'dist'),
     mcp: (req, res) => mcp.handle(req, res),
+    mockupFrame: { page: ticket => mockupFrames.page(ticket), csp: MOCKUP_FRAME_CSP },
   });
   httpPort = http.port;
   cto.start();
@@ -349,7 +358,7 @@ export async function createApp(opts: AppOptions = {}) {
 
   return {
     config, db, store, bus, engine, usage, roadmap, artifacts, kb, providers, http, sources, repos, gh, agents, supervisor, tickets, cto: ctoService, ctoMemory,
-    controller: ticketController, orchSettings, worktrees, merger: mergeExecutor, workUsage, appSettings,
+    controller: ticketController, orchSettings, worktrees, merger: mergeExecutor, workUsage, appSettings, mockups,
     url: `http://127.0.0.1:${http.port}/`,
     async close() {
       usage.stop();

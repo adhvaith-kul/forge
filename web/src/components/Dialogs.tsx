@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { ApiError, api, type NewParticipant } from '../api.ts';
-import { attempt, loadUsage, createProject, getState, lastModelFor, loadGroups, newDiscussion, refreshGroup, refreshProviders, rememberModel, selectGroup, setState, toast, useStore } from '../store.ts';
+import { attempt, loadUsage, createProject, createDesignDiscussion, getState, groupsOf, lastModelFor, loadGroups, newDiscussion, refreshGroup, refreshProviders, rememberModel, selectGroup, setState, toast, useStore } from '../store.ts';
 import type { DefaultsProvider, Effort, Mode, ModelCatalog, OpenRouterAccountView, Participant } from '../types.ts';
 import { EFFORT_LABEL, LIMIT_RESET_LABEL, MODE_DESC, MODE_LABEL, PALETTE, ROLE_PRESETS, defaultDiscussionName, participantFill, planLabel, providerLabel, usd } from '../lib.ts';
 import { Avatar, Button, Checkbox, Dialog, Field, Select, Status, Stepper, Tabs, confirmAction, type ListOption, SectionHeader, OptionCard } from '../ui/index.ts';
@@ -599,6 +599,61 @@ export function NewDiscussionDialog({ onClose }: { onClose: () => void }) {
         <Field label="Topic (optional)" hint="Left empty, the discussion is named with the date and time. Each discussion starts fresh model sessions with the project briefing.">
           <input value={topic} onChange={e => setTopic(e.target.value)} placeholder={placeholder} maxLength={300} />
         </Field>
+      </form>
+    </Dialog>
+  );
+}
+
+/**
+ * A new design discussion (Design stage): the UI/UX designer (Claude, per the project's designer setting) plus any of the
+ * product manager / tech lead etc. from the most recently active Define group chat, copied in.
+ */
+export function NewDesignDiscussionDialog({ onClose }: { onClose: () => void }) {
+  const projectId = useStore(s => s.activeProjectId)!;
+  const defineGroup = useStore(s => groupsOf(projectId, 'define', s)[0]);
+  const [people, setPeople] = useState<Participant[]>([]);
+  const [include, setInclude] = useState<Record<string, boolean>>({});
+  const [name, setName] = useState('Design');
+  const [topic, setTopic] = useState('');
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (!defineGroup) return;
+    void attempt(async () => {
+      const v = await api.group(defineGroup.id);
+      const active = v.participants.filter(p => p.active);
+      setPeople(active);
+      setInclude(Object.fromEntries(active.map(p => [p.id, true])));
+    });
+  }, [defineGroup?.id]);
+  const submit = async () => {
+    setBusy(true);
+    const ok = await attempt(async () => { await createDesignDiscussion({ name: name.trim() || 'Design', topic: topic.trim(),
+      includeParticipantIds: people.filter(p => include[p.id]).map(p => p.id) }); return true; });
+    setBusy(false);
+    if (ok !== undefined) onClose();
+  };
+  return (
+    <Dialog title="New design discussion" onClose={onClose} footer={<>
+      <Button onClick={onClose}>Cancel</Button>
+      <Button variant="primary" disabled={busy} onClick={() => void submit()}>Start design discussion</Button>
+    </>}>
+      <form onSubmit={e => { e.preventDefault(); void submit(); }}>
+        <p className="field-hint">The UI/UX designer (Claude) works from your approved spec: flows, screens, components, states and accessibility, as a design document with mockups you can click through. You approve the design.</p>
+        <Field label="Group chat name">
+          <input value={name} onChange={e => setName(e.target.value)} maxLength={200} />
+        </Field>
+        <Field label="Topic (optional)" hint="Left empty, the discussion is named with the date and time.">
+          <input value={topic} onChange={e => setTopic(e.target.value)} placeholder="Week plan screens" maxLength={300} />
+        </Field>
+        {people.length > 0 && (
+          <fieldset className="orch-group">
+            <legend className="field-label">Also invite, from “{defineGroup?.name}”</legend>
+            {people.map(p => (
+              <Checkbox key={p.id} label={p.name} description={[p.roleTitle, p.model].filter(Boolean).join(' · ')} checked={!!include[p.id]}
+                onChange={e => setInclude(x => ({ ...x, [p.id]: e.target.checked }))} />
+            ))}
+          </fieldset>
+        )}
       </form>
     </Dialog>
   );

@@ -2,36 +2,31 @@ import { useEffect, useState } from 'react';
 import { STAGES, currentStage, openMessage, openSettings, openStage, openUsage, selectDiscussion, selectGroup, useStore, attempt, type StageId } from '../store.ts';
 import { ProjectSwitcher } from './Projects.tsx';
 import { api } from '../api.ts';
-import type { SearchResult } from '../types.ts';
+import type { Group, SearchResult } from '../types.ts';
 import { Button, Icon, IconButton, RowButton, Status, cx } from '../ui/index.ts';
 import { digitKeys } from '../shortcuts.ts';
+import { groupsInStage, stageOfGroup } from '../routes.ts';
 import type { StageLine } from '../stageStatus.ts';
 import { relativeDay } from '../lib.ts';
 
-export function Sidebar({ onNewProject, onNewGroup, onProviders, onNewDiscussion, onProjectSettings, onQuickSwitch }: {
-  onNewProject: () => void; onNewGroup: (projectId: string) => void; onProviders: () => void; onNewDiscussion: () => void;
+export function Sidebar({ onNewProject, onNewGroup, onNewDesign, onProviders, onNewDiscussion, onProjectSettings, onQuickSwitch }: {
+  onNewProject: () => void; onNewGroup: (projectId: string) => void; onNewDesign: () => void; onProviders: () => void; onNewDiscussion: () => void;
   onProjectSettings: () => void; onQuickSwitch: () => void;
 }) {
   const projectId = useStore(s => s.activeProjectId);
   const groups = useStore(s => (s.activeProjectId ? s.groupsByProject[s.activeProjectId] : undefined));
-  const selectedGroupId = useStore(s => s.selectedGroupId);
-  const selectedDiscussionId = useStore(s => s.selectedDiscussionId);
   const groupView = useStore(s => s.groupView);
   const providers = useStore(s => s.providers);
   const open = useStore(s => s.sidebarOpen);
   const appView = useStore(s => s.appView);
   const stage = useStore(s => currentStage(s));
   const stages = useStore(s => s.stages);
-  const [showEnded, setShowEnded] = useState(false);
 
   // A4 (explicit rule): the Settings entry flags accounts only while a provider used by the open group (or any provider,
   // with no group open) reports not ready.
   const used = groupView ? new Set(groupView.participants.filter(p => p.active).map(p => p.provider)) : null;
   // OpenRouter is optional: with no group open it never needs attention (only when a participant uses it).
   const notReady = providers.filter(p => !p.ready && (used ? used.has(p.provider) : p.provider !== 'fake' && p.provider !== 'openrouter')).length;
-  const discussions = groupView?.discussions ?? [];
-  const visible = showEnded ? discussions : discussions.filter(d => d.status !== 'ended' || d.id === selectedDiscussionId);
-  const endedCount = discussions.filter(d => d.status === 'ended').length;
 
   return (
     <nav className={`sidebar${open ? ' open' : ''}`} aria-label="Project">
@@ -48,48 +43,10 @@ export function Sidebar({ onNewProject, onNewGroup, onProviders, onNewDiscussion
             {STAGES.map((id, i) => (
               <li key={id} className={cx('stage', `stage-${id}`)}>
                 <StageRow id={id} n={i + 1} current={stage === id} status={stages?.find(x => x.id === id)} />
-                {id === 'define' && (
-                <ul className="group-list" aria-label="Group chats">
-                  {groups && groups.length === 0 && (
-                    <li><Button size="sm" onClick={() => onNewGroup(projectId)}>Create a group chat</Button></li>
-                  )}
-                  {(groups ?? []).map(g => (
-                    <li key={g.id}>
-                      <RowButton className="group-item" current={g.id === selectedGroupId}
-                        onClick={() => void attempt(() => selectGroup(g.id))}>
-                        <span className="group-hash">#</span>
-                        <span className="group-name">{g.name}</span>
-                      </RowButton>
-                      {g.id === selectedGroupId && groupView && (
-                        <ul className="disc-list" aria-label="Discussions">
-                          {visible.map(d => (
-                            <li key={d.id}>
-                              <RowButton className="disc-item" current={d.id === selectedDiscussionId}
-                                onClick={() => void attempt(() => selectDiscussion(d.id))}>
-                                <span className={`disc-dot ${d.status}`} data-tip={d.status === 'ended' ? 'Ended' : d.status === 'wrapping' ? 'Wrapping up' : 'Open'} aria-hidden="true" />
-                                <span className="disc-topic" title={d.topic || 'Untitled discussion'}>{d.topic || 'Untitled discussion'}</span>
-                                <span className="disc-date">{relativeDay(d.createdAt)}</span>
-                              </RowButton>
-                            </li>
-                          ))}
-                          {endedCount > 0 && (
-                            <li className="disc-more">
-                              <Button variant="more" size="sm" aria-expanded={showEnded} onClick={() => setShowEnded(v => !v)}>
-                                {showEnded ? 'Hide ended' : `Show ended (${endedCount})`}
-                              </Button>
-                            </li>
-                          )}
-                          <li>
-                            <RowButton className="disc-item disc-new" onClick={onNewDiscussion}>
-                              <span className="disc-new-plus" aria-hidden="true">+</span>
-                              <span className="disc-topic">New discussion</span>
-                            </RowButton>
-                          </li>
-                        </ul>
-                      )}
-                    </li>
-                  ))}
-                </ul>
+                {(id === 'define' || id === 'design') && (
+                  <GroupTree stage={id} groups={groupsInStage(groups ?? [], id)}
+                    empty={groups !== undefined && !groups.some(g => stageOfGroup(g) === id)}
+                    onNewGroup={id === 'define' ? () => onNewGroup(projectId) : onNewDesign} onNewDiscussion={onNewDiscussion} />
                 )}
               </li>
             ))}
@@ -111,6 +68,73 @@ export function Sidebar({ onNewProject, onNewGroup, onProviders, onNewDiscussion
         </RowButton>
       </div>
     </nav>
+  );
+}
+
+/**
+ * One stage's group chats (Define: requirements and specs; Design: the designer's discussions), the open one expanded with
+ * its discussions. The same component for both stages.
+ */
+function GroupTree({ stage, groups, empty, onNewGroup, onNewDiscussion }: {
+  stage: 'define' | 'design'; groups: Group[]; empty: boolean; onNewGroup: () => void; onNewDiscussion: () => void;
+}) {
+  const selectedGroupId = useStore(s => s.selectedGroupId);
+  const selectedDiscussionId = useStore(s => s.selectedDiscussionId);
+  const groupView = useStore(s => s.groupView);
+  const [showEnded, setShowEnded] = useState(false);
+  const discussions = groupView?.discussions ?? [];
+  const visible = showEnded ? discussions : discussions.filter(d => d.status !== 'ended' || d.id === selectedDiscussionId);
+  const endedCount = discussions.filter(d => d.status === 'ended').length;
+  return (
+    <ul className="group-list" aria-label={stage === 'define' ? 'Group chats' : 'Design discussions'}>
+      {stage === 'define' && empty && (
+        <li><Button size="sm" onClick={onNewGroup}>Create a group chat</Button></li>
+      )}
+      {groups.map(g => (
+        <li key={g.id}>
+          <RowButton className="group-item" current={g.id === selectedGroupId}
+            onClick={() => void attempt(() => selectGroup(g.id))}>
+            <span className="group-hash">#</span>
+            <span className="group-name">{g.name}</span>
+          </RowButton>
+          {g.id === selectedGroupId && groupView && (
+            <ul className="disc-list" aria-label="Discussions">
+              {visible.map(d => (
+                <li key={d.id}>
+                  <RowButton className="disc-item" current={d.id === selectedDiscussionId}
+                    onClick={() => void attempt(() => selectDiscussion(d.id))}>
+                    <span className={`disc-dot ${d.status}`} data-tip={d.status === 'ended' ? 'Ended' : d.status === 'wrapping' ? 'Wrapping up' : 'Open'} aria-hidden="true" />
+                    <span className="disc-topic" title={d.topic || 'Untitled discussion'}>{d.topic || 'Untitled discussion'}</span>
+                    <span className="disc-date">{relativeDay(d.createdAt)}</span>
+                  </RowButton>
+                </li>
+              ))}
+              {endedCount > 0 && (
+                <li className="disc-more">
+                  <Button variant="more" size="sm" aria-expanded={showEnded} onClick={() => setShowEnded(v => !v)}>
+                    {showEnded ? 'Hide ended' : `Show ended (${endedCount})`}
+                  </Button>
+                </li>
+              )}
+              <li>
+                <RowButton className="disc-item disc-new" onClick={onNewDiscussion}>
+                  <span className="disc-new-plus" aria-hidden="true">+</span>
+                  <span className="disc-topic">New discussion</span>
+                </RowButton>
+              </li>
+            </ul>
+          )}
+        </li>
+      ))}
+      {stage === 'design' && (
+        <li>
+          <RowButton className="disc-item disc-new group-new" onClick={onNewGroup}>
+            <span className="disc-new-plus" aria-hidden="true">+</span>
+            <span className="disc-topic">New design discussion</span>
+          </RowButton>
+        </li>
+      )}
+    </ul>
   );
 }
 

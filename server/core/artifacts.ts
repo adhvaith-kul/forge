@@ -88,6 +88,8 @@ export function replaceSection(md: string, sec: Section, newText: string): strin
 
 export class Artifacts {
   readonly db: Db;
+  /** Called inside the approval's transaction (e.g. the design stage binds the current mockup versions to it). */
+  readonly onApproved: ((v: ArtifactVersion) => void)[] = [];
   constructor(db: Db) { this.db = db; }
 
   create(a: { projectId: string; groupId?: string | null; discussionId?: string | null; title: string; content: string; kind?: string;
@@ -256,7 +258,9 @@ export class Artifacts {
       if (!v) throw new ArtifactError('Version not found', 404);
       this.db.prepare(`UPDATE artifact_versions SET status='approved' WHERE id=?`).run(v.id);
       this.db.prepare('UPDATE artifacts SET approved_version_id=?, updated_at=? WHERE id=?').run(v.id, nowIso(), v.artifactId);
-      return this.version(v.id)!;
+      const approved = this.version(v.id)!;
+      for (const h of this.onApproved) h(approved);
+      return approved;
     });
   }
 

@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api.ts';
 import { attempt, loadReview, refreshTickets, toast, useStore } from '../store.ts';
-import type { MergeBase, MergeCard, MergeStatus, ModelInfo, OrchSettings, ReviewerKind } from '../types.ts';
+import { REVIEW_ROLE_LABEL, type MergeBase, type MergeCard, type MergeStatus, type ModelInfo, type OrchSettings, type ReviewerKind } from '../types.ts';
 import { EFFORT_LABEL, timeLabel } from '../lib.ts';
 import { Banner, Button, Checkbox, IconButton, RadioGroup, Select, Status, Stepper, confirmAction, cx, type StatusKind, SectionHeader, Tag, Card } from '../ui/index.ts';
 
@@ -93,11 +93,11 @@ export function MergeCardView({ m, compact }: { m: MergeCard; compact?: boolean 
               {m.reviews.map((r, i) => (
                 <li key={i}>
                   <span className={cx('merge-verdict', `is-${r.status}`)}>{r.status === 'approved' ? '✓' : r.status === 'changes' ? '✗' : '·'}</span>{' '}
-                  <strong>{REVIEWER_LABEL[r.reviewer]}</strong> <span className="hint">{r.model}</span> {REVIEW_STATUS[r.status] ?? r.status}
+                  <strong>{r.role ? REVIEW_ROLE_LABEL[r.role] : REVIEWER_LABEL[r.reviewer]}</strong> <span className="hint">{r.model}</span> {REVIEW_STATUS[r.status] ?? r.status}
                   {r.flagForOwner && <span className="merge-flag" data-tip={r.flagReason ?? undefined}> · flagged for you{r.flagReason ? `: ${r.flagReason}` : ''}</span>}
                   {r.findings.length > 0 && (
                     <ul className="tk-findings">{r.findings.map((f, j) => (
-                      <li key={j}><span className="merge-sev">[{f.severity}]</span> <code>{f.file}{f.line ? `:${f.line}` : ''}</code> — {f.summary}</li>
+                      <li key={j}><span className="merge-sev">[{f.severity}{f.area ? ` · ${f.area}` : ''}]</span> <code>{f.file}{f.line ? `:${f.line}` : ''}</code> — {f.summary}</li>
                     ))}</ul>
                   )}
                 </li>
@@ -215,17 +215,20 @@ const lines = (s: string) => s.split('\n').map(x => x.trim()).filter(Boolean);
 export interface OrchForm {
   on: Record<ReviewerKind, boolean>; model: Record<ReviewerKind, string>; effort: Record<ReviewerKind, string>;
   policy: OrchSettings['mergePolicy']; globs: string; checks: string; domains: string; readable: string; turnsOn: boolean; turns: number;
+  designerModel: string; designerEffort: string;
 }
 export function toOrchForm(x: Omit<OrchSettings, 'notes'>): OrchForm {
   const on = { gpt: false, claude: false, openrouter: false }, model = { gpt: '', claude: '', openrouter: '' }, effort = { gpt: '', claude: '', openrouter: '' };
   for (const r of x.reviewers) { on[r.kind] = true; model[r.kind] = r.model; effort[r.kind] = r.effort ?? ''; }
   return { on, model, effort, policy: x.mergePolicy, globs: x.protectedGlobs.join('\n'), checks: x.checkCommands.join('\n'),
-    domains: x.allowedDomains.join('\n'), readable: (x.readablePaths ?? []).join('\n'), turnsOn: x.workerMaxTurns !== null, turns: x.workerMaxTurns ?? 40 };
+    domains: x.allowedDomains.join('\n'), readable: (x.readablePaths ?? []).join('\n'), turnsOn: x.workerMaxTurns !== null, turns: x.workerMaxTurns ?? 40,
+    designerModel: x.designer?.model ?? 'claude-opus-5-5', designerEffort: x.designer?.effort ?? '' };
 }
 export function fromOrchForm(f: OrchForm): Omit<OrchSettings, 'notes'> {
   const reviewers = KINDS.filter(k => f.on[k]).map(k => ({ kind: k, model: f.model[k].trim(), ...(k !== 'openrouter' && f.effort[k] ? { effort: f.effort[k] } : {}) }));
   return { reviewers, mergePolicy: f.policy, protectedGlobs: lines(f.globs), checkCommands: lines(f.checks), allowedDomains: lines(f.domains),
-    readablePaths: lines(f.readable), workerMaxTurns: f.turnsOn ? f.turns : null };
+    readablePaths: lines(f.readable), workerMaxTurns: f.turnsOn ? f.turns : null,
+    designer: { model: f.designerModel.trim(), effort: f.designerEffort || null } };
 }
 
 /** Model lists for the reviewer pickers (the providers' own catalogs). */
@@ -243,10 +246,10 @@ export function OrchSettingsFields({ form, onChange }: { form: OrchForm; onChang
   const models = useReviewerModels();
   const set = (p: Partial<OrchForm>) => onChange({ ...form, ...p });
   const { on, model, effort } = form;
-  const modelOptions = (k: 'gpt' | 'claude') => [
+  const modelOptions = (k: 'gpt' | 'claude', current = model[k]) => [
     { value: '', label: 'Choose a model' },
     ...models[k].map(m => ({ value: m.id, label: m.displayName, secondary: m.id })),
-    ...(model[k] && !models[k].some(m => m.id === model[k]) ? [{ value: model[k], label: model[k], secondary: 'current' }] : []),
+    ...(current && !models[k].some(m => m.id === current) ? [{ value: current, label: current, secondary: 'current' }] : []),
   ];
   return (
     <>
@@ -270,6 +273,15 @@ export function OrchSettingsFields({ form, onChange }: { form: OrchForm; onChang
           </div>
         ))}
         <p className="field-hint">Any model may review, including the one a worker uses. A reviewer from another provider usually catches more.</p>
+      </fieldset>
+      <fieldset className="orch-group">
+        <legend className="field-label">UI/UX designer · Claude on your Claude plan</legend>
+        <p className="field-hint">Leads design discussions in the Design stage, and reviews every output of a ticket whose roadmap item has a user interface (in addition to the reviewers above).</p>
+        <div className="row orch-reviewer-model">
+          <Select label="Designer model" value={form.designerModel} onChange={v => set({ designerModel: v })} options={modelOptions('claude', form.designerModel)} showSecondary mono />
+          <Select label="Designer effort" value={form.designerEffort} onChange={v => set({ designerEffort: v })}
+            options={[{ value: '', label: 'Default effort' }, ...REVIEW_EFFORTS.map(x => ({ value: x, label: EFFORT_LABEL[x] ?? x }))]} />
+        </div>
       </fieldset>
       <RadioGroup label="Merging" value={form.policy} onChange={policy => set({ policy })} options={[
         { value: 'owner_approves_all', label: 'I approve every merge', description: 'Approved changes wait for you in the Review inbox.' },

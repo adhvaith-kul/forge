@@ -3,7 +3,12 @@
 // OpenRouter as a function tool) or as a Codex turn's schema-constrained final message. Nothing is inferred from prose.
 import type { ToolSpec } from '../providers/types.ts';
 
-export interface Finding { file: string; line?: number; severity: 'blocker' | 'major' | 'minor' | 'nit'; summary: string }
+export interface Finding { file: string; line?: number; severity: 'blocker' | 'major' | 'minor' | 'nit'; summary: string;
+  /** The designer's review only: which part of the approved design the finding concerns. */
+  area?: DesignArea }
+/** Design-conformance areas a designer's finding is tagged with (explicit enum in its review_submit schema). */
+export const DESIGN_AREAS = ['flow', 'layout', 'states', 'interaction', 'accessibility', 'responsive', 'copy', 'visual'] as const;
+export type DesignArea = typeof DESIGN_AREAS[number];
 export interface Verdict { verdict: 'approve' | 'request_changes'; findings: Finding[]; flag_for_owner: boolean; flag_reason?: string }
 export interface WorkerReport { summary: string; tests_run: { command: string; result: string }[]; known_gaps: string[] }
 
@@ -45,6 +50,28 @@ export const REVIEW_SUBMIT: ToolSpec = {
   parameters: VERDICT_SCHEMA as unknown as Record<string, unknown>,
 };
 
+/** The designer's verdict: the same contract, and every finding names the design area it concerns. */
+export const DESIGN_VERDICT_SCHEMA = {
+  ...VERDICT_SCHEMA,
+  properties: {
+    ...VERDICT_SCHEMA.properties,
+    findings: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: { ...VERDICT_SCHEMA.properties.findings.items.properties, area: { type: 'string', enum: [...DESIGN_AREAS], description: 'Which part of the approved design this concerns' } },
+        required: ['file', 'line', 'severity', 'summary', 'area'], additionalProperties: false,
+      },
+    },
+  },
+};
+
+export const DESIGN_REVIEW_SUBMIT: ToolSpec = {
+  name: 'review_submit',
+  description: 'Submit your design review of this change. This is the only way your review counts; call it exactly once, at the end. Tag every finding with the design area it concerns.',
+  parameters: DESIGN_VERDICT_SCHEMA as unknown as Record<string, unknown>,
+};
+
 export const WORKER_REPORT: ToolSpec = {
   name: 'worker_report',
   description: 'Report this output when you finish your turn: what changed, the tests you ran and their results, and anything left undone.',
@@ -55,8 +82,8 @@ export class ContractError extends Error {}
 
 const isStr = (v: unknown, max: number): v is string => typeof v === 'string' && v.length <= max;
 
-/** Strict validation of a verdict object (no coercion, no defaults beyond optional nulls). */
-export function validateVerdict(v: unknown): Verdict {
+/** Strict validation of a verdict object (no coercion, no defaults beyond optional nulls). `designAreas`: the designer's contract. */
+export function validateVerdict(v: unknown, opts: { designAreas?: boolean } = {}): Verdict {
   if (!v || typeof v !== 'object' || Array.isArray(v)) throw new ContractError('The verdict must be an object.');
   const o = v as Record<string, unknown>;
   for (const k of Object.keys(o)) if (!['verdict', 'findings', 'flag_for_owner', 'flag_reason'].includes(k)) throw new ContractError(`Unknown field "${k}".`);
@@ -72,7 +99,10 @@ export function validateVerdict(v: unknown): Verdict {
     if (x.line !== undefined && x.line !== null && !(Number.isInteger(x.line) && (x.line as number) >= 0)) throw new ContractError(`findings[${i}].line must be a line number.`);
     if (!SEVERITIES.includes(x.severity as Finding['severity'])) throw new ContractError(`findings[${i}].severity must be one of ${SEVERITIES.join(', ')}.`);
     if (!isStr(x.summary, 4000) || !x.summary.trim()) throw new ContractError(`findings[${i}].summary must be text.`);
-    return { file: x.file, ...(x.line !== undefined && x.line !== null ? { line: x.line as number } : {}), severity: x.severity as Finding['severity'], summary: x.summary };
+    for (const k of Object.keys(x)) if (!['file', 'line', 'severity', 'summary', ...(opts.designAreas ? ['area'] : [])].includes(k)) throw new ContractError(`findings[${i}] has an unknown field "${k}".`);
+    if (opts.designAreas && !DESIGN_AREAS.includes(x.area as DesignArea)) throw new ContractError(`findings[${i}].area must be one of ${DESIGN_AREAS.join(', ')}.`);
+    return { file: x.file, ...(x.line !== undefined && x.line !== null ? { line: x.line as number } : {}), severity: x.severity as Finding['severity'], summary: x.summary,
+      ...(opts.designAreas ? { area: x.area as DesignArea } : {}) };
   });
   if (o.verdict === 'request_changes' && !findings.length) throw new ContractError('request_changes needs at least one finding.');
   return { verdict: o.verdict, findings, flag_for_owner: o.flag_for_owner, ...(o.flag_for_owner ? { flag_reason: String(o.flag_reason) } : {}) };
@@ -103,5 +133,5 @@ export function verdictFromSchemaOutput(text: string): Verdict {
 }
 
 export function findingLine(reviewer: string, f: Finding): string {
-  return `${reviewer}: [${f.severity}] ${f.file}${f.line !== undefined ? `:${f.line}` : ''} — ${f.summary}`;
+  return `${reviewer}: [${f.severity}${f.area ? ` · ${f.area}` : ''}] ${f.file}${f.line !== undefined ? `:${f.line}` : ''} — ${f.summary}`;
 }
