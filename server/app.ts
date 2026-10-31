@@ -41,6 +41,8 @@ import { AgentSupervisor } from './orchestrator/supervisor.ts';
 import { Tickets } from './orchestrator/tickets.ts';
 import { gate, type StreamLimitState } from './orchestrator/gating.ts';
 import { registerOrchestratorRoutes } from './http/api-orchestrator.ts';
+import { decorateNodes, ticketLatest } from './orchestrator/nodeView.ts';
+import type { AgentNode } from './orchestrator/types.ts';
 import { Worktrees } from './orchestrator/worktrees.ts';
 import { CtoMemory } from './orchestrator/cto/memory.ts';
 import { CtoService } from './orchestrator/cto/service.ts';
@@ -219,7 +221,9 @@ export async function createApp(opts: AppOptions = {}) {
 
   // Orchestrator (docs/ORCHESTRATOR.md §8 O1): app-owned agent processes, their event log and org-chart nodes, tickets.
   const agents = new AgentStore(db);
-  agents.onNodes = (projectId, nodes) => bus.emit({ type: 'agent.updated', projectId, nodes });
+  // Nodes go out with the org chart's explicit facts from the ticket procedure (reviews, outputs; orchestrator/nodeView.ts).
+  let viewNodes: (nodes: AgentNode[]) => AgentNode[] = nodes => nodes;
+  agents.onNodes = (projectId, nodes) => bus.emit({ type: 'agent.updated', projectId, nodes: viewNodes(nodes) });
   // Work usage (provider-reported tokens of CTO, workers, reviewers): catch up on stored events, then record live ones.
   const workUsage = new WorkUsage(db);
   workUsage.catchUp();
@@ -242,7 +246,12 @@ export async function createApp(opts: AppOptions = {}) {
     },
   });
   const tickets = new Tickets(db, roadmap);
-  tickets.onChange = t => { bus.emit({ type: 'ticket.updated', projectId: t.projectId, ticketId: t.id }); bus.emit({ type: 'roadmap.updated', projectId: t.projectId }); };
+  tickets.onChange = t => {
+    bus.emit({ type: 'ticket.updated', projectId: t.projectId, ticketId: t.id }); bus.emit({ type: 'roadmap.updated', projectId: t.projectId });
+    // A recorded review or output changes how the ticket's agents read (verdict, output number): send them again.
+    const mine = agents.nodes(t.projectId).filter(n => n.ticketId === t.id && n.parentId === null);
+    if (mine.length) bus.emit({ type: 'agent.updated', projectId: t.projectId, nodes: viewNodes(mine) });
+  };
 
   // The CTO (docs/ORCHESTRATOR.md §3, §8 O2): one read-only Claude Code session per project, woken by events.
   const ctoMemory = new CtoMemory(db);
@@ -272,6 +281,11 @@ export async function createApp(opts: AppOptions = {}) {
     recordReviewUsage: u => workUsage.recordReview(u),
   });
   const ticketController = controller;
+  const nodeViewDeps = {
+    reviews: (id: string) => ticketController.reviews(id), outputs: (id: string) => ticketController.outputs(id),
+    ticket: (id: string) => tickets.get(id), stopRequestedBy: (rootId: string) => agents.stopRequestedBy(rootId),
+  };
+  viewNodes = nodes => decorateNodes(nodes, nodeViewDeps);
   // Merging (docs/ORCHESTRATOR.md §8 O4): in the app's clone only, one per project at a time, never pushed.
   const mergeExecutor = merger = new MergeExecutor({
     db, tickets, controller: ticketController, settings: orchSettings, worktrees, roadmap, bus, dataDir: config.dataDir,
@@ -324,7 +338,8 @@ export async function createApp(opts: AppOptions = {}) {
       registerReviewRoutes(r, { ...kdeps, engine, ctoMemory, merges: projectId => ticketController.merges(projectId, 'awaiting_owner').map(m => mergeExecutor.card(m)) });
       registerRoadmapRoutes(r, { store, roadmap, bus });
       registerStageSummaryRoutes(r, { store, roadmap, artifacts, tickets: pid => tickets.list(pid), merges: pid => mergeExecutor.list(pid), agents: pid => agents.roots(pid) });
-      registerOrchestratorRoutes(r, { store, bus, supervisor, tickets, ctoMessage: (pid, text) => ctoService.postOwnerMessage(pid, text) });
+      registerOrchestratorRoutes(r, { store, bus, supervisor, tickets, ctoMessage: (pid, text) => ctoService.postOwnerMessage(pid, text),
+        view: { nodes: viewNodes, ticket: t => ({ ...t, latest: ticketLatest(t, { view: id => ticketController.view(id) }) }) } });
       registerCtoRoutes(r, { store, bus, cto: ctoService, memory: ctoMemory });
       registerWorkerRoutes(r, { store, bus, tickets, controller: ticketController, settings: orchSettings, merger: mergeExecutor, dataDir: config.dataDir, openrouterReady });
       registerSettingsRoutes(r, {
