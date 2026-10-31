@@ -101,7 +101,7 @@ export const MessageItem = memo(function MessageItem({ m, people, byId, onReply,
     : m.text ? <Markdown text={m.text} /> : m.status === 'complete' && <span className="muted">(no text)</span>;
 
   return (
-    <article id={`m-${m.id}`} className={`msg ${owner ? 'msg-owner' : 'msg-agent'}${m.kind === 'synthesis' ? ' msg-synthesis' : ''}${superseded ? ' superseded' : ''}`}
+    <article id={`m-${m.id}`} className={cx('msg', owner && 'msg-owner', superseded && 'superseded')}
       aria-label={`${name}, message ${m.seq}`}>
       <header className="msg-head">
         {!owner && <Avatar name={name} color={p?.color} size={20} />}
@@ -115,7 +115,7 @@ export const MessageItem = memo(function MessageItem({ m, people, byId, onReply,
           {!owner && model && m.meta.effort && <span className="msg-meta" data-tip="Reasoning effort">{m.meta.effort} effort</span>}
           <span className="msg-meta msg-seq">#{m.seq}</span>
           {auto && cause && (
-            <LinkButton size="sm" className="provenance" onClick={() => scrollToMessage(cause.id)}>
+            <LinkButton size="sm" onClick={() => scrollToMessage(cause.id)}>
               Automatic reply to {people.get(cause.participantId ?? '')?.name ?? 'message'} #{cause.seq}
             </LinkButton>
           )}
@@ -216,7 +216,7 @@ export function LiveRun({ run, text, p }: { run: Run; text: string | undefined; 
     );
   }
   return (
-    <article className={`msg msg-agent live${run.kind === 'synthesis' ? ' msg-synthesis' : ''}`} aria-live="polite" aria-busy="true">
+    <article className="msg" aria-live="polite" aria-busy="true">
       <header className="msg-head">
         <Avatar name={name} color={p?.color} size={20} />
         <ParticipantName className="msg-name" color={p?.color} tip={`${run.modelRequested}${run.effort ? `, ${run.effort} effort` : ''}`}>{name}</ParticipantName>

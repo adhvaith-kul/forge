@@ -18,7 +18,7 @@ export function ChangesView({ approved, head, onUndo, busyHunk }: {
   if (!hunks.length) return <p className="hint">No changes since the approved version.</p>;
   return (
     <div className="changes doc-prose">
-      <p className="changes-summary hint">{summary(hunks)} since the approved version</p>
+      <p className="hint">{summary(hunks)} since the approved version</p>
       {segments.map(seg => seg.kind === 'same'
         ? <div key={`s${seg.index}`} className="chg-same"><Markdown text={seg.block.text} /></div>
         : <HunkBlock key={seg.hunk.id} hunk={seg.hunk} onUndo={onUndo} busy={busyHunk === seg.hunk.id} />)}
@@ -60,7 +60,7 @@ function HunkBlock({ hunk, onUndo, busy }: { hunk: Hunk; onUndo?: (h: Hunk) => v
         )}
       </header>
       {hunk.kind !== 'removed' && <div className="chg-new"><Markdown text={after} /></div>}
-      {hunk.kind === 'removed' && !open && <p className="chg-collapsed hint">{hunk.before.length} passage{hunk.before.length === 1 ? '' : 's'} removed</p>}
+      {hunk.kind === 'removed' && !open && <p className="hint">{hunk.before.length} passage{hunk.before.length === 1 ? '' : 's'} removed</p>}
       {open && hunk.kind === 'removed' && <div className="chg-old"><Markdown text={before} /></div>}
       {open && hunk.kind === 'changed' && (words
         ? <div className="chg-words" aria-label="Word changes">{words.map((w, i) => (

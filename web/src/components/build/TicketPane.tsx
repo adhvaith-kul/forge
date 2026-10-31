@@ -48,7 +48,7 @@ export function TicketPane({ t, onMerge, onAnswer }: { t: Ticket; onMerge: (tick
       <section className="tp-head" aria-label="Where it is">
         <div className="tp-row">
           <PhasePipeline words steps={pipelineOf(t.state.phase)} labels={PIPELINE_STEPS} />
-          <span className={`tt-phase ph-${t.state.phase}`}>{PHASE_LABEL[t.state.phase]}{t.state.paused ? ` · ${PAUSE_LABEL[t.state.paused.reason]}` : ''}</span>
+          <span className={`tk-phase ph-${t.state.phase}`}>{PHASE_LABEL[t.state.phase]}{t.state.paused ? ` · ${PAUSE_LABEL[t.state.paused.reason]}` : ''}</span>
         </div>
         <div className="tp-row hint">
           <span className="num">attempt {Math.max(1, t.state.attempt)}/{MAX_ATTEMPTS} · output {Math.max(1, t.state.output)}/{MAX_OUTPUTS}</span>
@@ -126,7 +126,7 @@ function Acceptance({ criteria, qa }: { criteria: string[]; qa: QaRunView | unde
           return (
             <li key={i} className="tp-criterion">
               <StateGlyph state={ts.length ? 'done' : n ? 'failed' : 'idle'} />
-              <span className="tp-criterion-text">{c}</span>
+              <span>{c}</span>
               <span className="hint tp-criterion-tests">
                 {ts.length ? ts.map(x => x.file).filter((f, k, all) => all.indexOf(f) === k).join(', ') : n ? `not covered: ${n.reason}` : a ? `already met: ${a.reason}` : ''}
               </span>
@@ -171,7 +171,7 @@ function Timeline({ attempts, outputs, current }: { attempts: Attempt[]; outputs
 
 function OutputEntry({ o }: { o: OutputTimelineEntry }) {
   return (
-    <li className="tp-output">
+    <li>
       <p className="tp-output-head">
         Output {o.output}{o.commit ? <> · <code>{o.commit.slice(0, 8)}</code></> : null}
         {o.diffStat ? <span className="hint"> · {o.diffStat}</span> : o.filesChanged != null ? <span className="hint"> · {o.filesChanged} files</span> : null}
@@ -182,7 +182,7 @@ function OutputEntry({ o }: { o: OutputTimelineEntry }) {
           <StateGlyph state={o.checks.status === 'passed' ? 'done' : o.checks.status === 'failed' ? 'failed' : o.checks.status === 'running' ? 'running' : 'idle'} />
           <span>checks {CHECK_WORD[o.checks.status] ?? o.checks.status}</span>
           {o.checks.commands.length > 0 && <span className="hint"> · {o.checks.commands.map(c => `${c.command}${c.exitCode != null ? ` (exit ${c.exitCode})` : ''}`).join(', ')}</span>}
-          {o.checks.tail && <details className="tp-tail"><summary>output</summary><pre className="tr-json">{o.checks.tail}</pre></details>}
+          {o.checks.tail && <details><summary>output</summary><pre className="tr-json">{o.checks.tail}</pre></details>}
         </div>
       )}
       {o.reviews.map(r => (

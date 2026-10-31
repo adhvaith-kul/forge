@@ -15,7 +15,7 @@ import {
 } from '../../ui/index.ts';
 import { is } from '../../shortcuts.ts';
 import {
-  MAX_ATTEMPTS, MAX_OUTPUTS, MergeDialog, PAUSE_LABEL, PHASE_LABEL, ctoState, effortOf, elapsed, fmtDuration, fmtTokens, isTerminal, modelOf, nodeLabel,
+  MAX_ATTEMPTS, MAX_OUTPUTS, MergeDialog, PAUSE_LABEL, PHASE_LABEL, ctoState, effortOf, effortShown, elapsed, fmtDuration, fmtTokens, isTerminal, modelOf, nodeLabel,
   sumTokens, tokensDetail, useNow, clip,
 } from './shared.tsx';
 import {
@@ -27,7 +27,11 @@ import { CtoPanel, type CtoTab } from './Cto.tsx';
 
 type TeamView = 'table' | 'chart';
 
+/** Table effort words (lowercase so a reported default reads "low (default)"). */
+const EFFORT_SHORT_TABLE: Record<string, string> = { none: 'none', minimal: 'minimal', low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh', max: 'max' };
+
 /** Build › Team: the table or chart, and the selected box's details (agent, ticket or CTO) in a docked side pane. */
+
 export function TeamTab() {
   const work = useStore(s => s.work)!;
   const pid = useStore(s => s.activeProjectId)!;
@@ -80,7 +84,7 @@ export function TeamTab() {
     );
   }
   return (
-    <div className="build-team-wrap">
+    <div>
       <Card className="team-card" label="Team" title="Team"
         meta={<span data-tip={tokensDetail(totals)}>{`${team.totals.running} running · ${team.totals.agents} agent${team.totals.agents === 1 ? '' : 's'} · ${fmtTokens(totals.output)} out · ${fmtTokens(totals.cacheRead)} cached`}</span>}
         actions={<>
@@ -131,7 +135,8 @@ const COLUMNS: TreeColumn[] = [
   { key: 'agent', head: 'Agent', width: 22, compact: true },
   { key: 'task', head: 'Task', width: 'flex', min: 28 },
   { key: 'model', head: 'Model', width: 18, hideBelow: 110 },
-  { key: 'effort', head: 'Effort', width: 7, hideBelow: 124 },
+  // 13ch: "low (default)" — a model's reported default is labelled as such, never shown as if it were set.
+  { key: 'effort', head: 'Effort', width: 13, hideBelow: 124 },
   { key: 'state', head: 'State', width: 15, compact: true },
   { key: 'time', head: 'Time', width: 8, align: 'end', compact: true },
   { key: 'out', head: 'Out', width: 6, align: 'end' },
@@ -176,16 +181,16 @@ function TeamTable({ team, cto, workMode, selected, compact, onMerge }: {
     const kidsLive = l.children.some(c => !isTerminal(c.node.state));
     const collapsed = l.children.length ? isCollapsed(n.id, 'agent', { finished: st.finished, live: kidsLive }, overrides) : false;
     const peek = agentPeek(n);
-    const model = modelOf(n); const effort = effortOf(n);
+    const model = modelOf(n); const eff = effortShown(n, EFFORT_SHORT_TABLE);
     const row: TreeRowSpec = {
       key: n.id, depth, kind: 'item', muted: st.finished, selected: selected === n.id,
       glyph: <StateGlyph state={st.key} claude={n.harness === 'claude_code'} />,
       expanded: l.children.length ? !collapsed : undefined, onToggle: () => toggle(n.id, collapsed), onOpen: () => selectWorkNode(n.id),
-      label: `${agentName(n)}, ${st.label}`, tip: `${model ?? 'model not reported'}${effort ? ` · ${EFFORT_LABEL[effort] ?? effort}` : ''} · ${tokensDetail(n.tokens)}`,
+      label: `${agentName(n)}, ${st.label}`, tip: `${model ?? 'model not reported'} · ${eff.long} · ${tokensDetail(n.tokens)}`,
       peek: peek?.text, peekError: peek?.error,
       cells: {
         agent: <span className="tt-name">{agentName(n)}{n.location === 'cloud' && <> <Tag tip="Runs in the cloud">cloud</Tag></>}</span>,
-        task: agentTask(n), model: model ?? '—', effort: effort ? EFFORT_LABEL[effort] ?? effort : '—',
+        task: agentTask(n), model: model ?? '—', effort: eff.text ?? '—',
         state: <span className={`tt-state st-${st.key}`}>{st.label}</span>,
         time: <span className="num">{age === null ? '—' : fmtDuration(age)}</span>,
         out: <span className="num">{fmtTokens(n.tokens.output)}</span>, cached: <span className="num">{fmtTokens(n.tokens.cacheRead)}</span>,
@@ -206,7 +211,7 @@ function TeamTable({ team, cto, workMode, selected, compact, onMerge }: {
         ? [{ from: 'agent', to: 'agent', content: t.title }, { from: 'state', to: 'time', content: phaseText(t) }]
         : [{ from: 'agent', to: 'task', content: <span className="tt-title"><span className="tt-title-text">{t.title}</span><span className="hint">{ticketPosition(t)}</span></span> },
           { from: 'model', to: 'effort', content: <span className="hint" data-tip={ticketVerdicts(t) || undefined}>{ticketVerdicts(t)}</span> },
-          { from: 'state', to: 'state', content: <span className={`tt-phase ph-${t.state.phase}`}>{phaseText(t)}</span> },
+          { from: 'state', to: 'state', content: <span className={`tk-phase ph-${t.state.phase}`}>{phaseText(t)}</span> },
           { from: 'time', to: 'cached', align: 'end', content: ticketAction(g, onMerge) ?? (collapsed && agents ? <span className="hint">{agents} agent{agents === 1 ? '' : 's'}</span> : null) }],
     };
     if (collapsed) return [head];
@@ -243,7 +248,7 @@ function TeamTable({ team, cto, workMode, selected, compact, onMerge }: {
   if (!sections.length) sections.push({ key: 'empty', rows: [] });
   return (
     <>
-      <TreeTable label="Agents" columns={COLUMNS} sections={sections} lead={lead} compact={compact} followFocus={compact} className="team-table" />
+      <TreeTable label="Agents" columns={COLUMNS} sections={sections} lead={lead} compact={compact} followFocus={compact} />
       {!team.groups.length && !team.others.length && (
         <EmptyState inline icon="org">No workers yet. The CTO cuts tickets from <strong>Ready</strong> roadmap items and starts workers on them.</EmptyState>
       )}
@@ -340,7 +345,7 @@ function Transcript({ node, nodes, running, tickets, ctoProcesses }: { node: Age
         {parent && <><dt>Started by</dt><dd><LinkButton size="sm" onClick={() => selectWorkNode(parent.id)}>{nodeLabel(parent)}</LinkButton></dd></>}
         {ticket && <><dt>Ticket</dt><dd>{ticket.title}</dd></>}
         <dt>Model</dt><dd>{node.modelObserved ?? '—'}{node.modelRequested && node.modelRequested !== node.modelObserved ? ` (requested ${node.modelRequested})` : ''}</dd>
-        <dt>Effort</dt><dd>{node.effortObserved ?? node.effortRequested ?? '—'}{node.effortObserved && node.effortRequested && node.effortObserved !== node.effortRequested ? ` (requested ${node.effortRequested})` : ''}</dd>
+        <dt>Effort</dt><dd>{effortOf(node) ? <>{effortOf(node)}{node.effortObserved && node.effortRequested && node.effortObserved !== node.effortRequested ? ` (requested ${node.effortRequested})` : ''}</> : effortShown(node, EFFORT_LABEL).long}</dd>
         <dt>Harness</dt><dd>{node.harness === 'codex' ? 'Codex' : 'Claude Code'}{root.cliVersion ? ` ${root.cliVersion}` : ''} · {node.location}</dd>
         {node.branch && <><dt>Branch</dt><dd><code>{node.branch}</code></dd></>}
         <dt>Tokens</dt><dd className="num">{node.tokens.output.toLocaleString()} output · {node.tokens.cacheRead.toLocaleString()} cache read · {node.tokens.cacheWrite.toLocaleString()} cache write · {node.tokens.input.toLocaleString()} input{node.toolUses ? ` · ${node.toolUses} tool uses` : ''}</dd>

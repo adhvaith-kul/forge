@@ -69,7 +69,11 @@ export interface Run {
   createdAt: string; startedAt: string | null;
 }
 export interface Budget { rootId: string; maxAuto: number; launches: number; closed: number | boolean; closeReason: string | null }
-export interface ModelInfo { id: string; displayName: string; efforts?: Effort[]; defaultEffort?: Effort; notes?: string[] }
+export interface ModelInfo {
+  id: string; displayName: string; efforts?: Effort[]; defaultEffort?: Effort; notes?: string[];
+  /** ChatGPT models: what Codex `model/list` reports (Codex runs GPT reviewers and workers). null = no default reported. */
+  codexDefaultEffort?: Effort | null; codexEfforts?: Effort[];
+}
 export interface ModelCatalog { provider: ProviderId; models: ModelInfo[]; fetchedAt: string; source: 'provider' | 'static-fallback' }
 export interface ProviderStatus { provider: ProviderId; ready: boolean; account?: string; detail?: string }
 
@@ -263,6 +267,8 @@ export interface AgentNode {
   id: string; projectId: string; rootId: string; parentId: string | null; externalKey: string; kind: NodeKind; harness: 'claude_code' | 'codex';
   location: 'local' | 'cloud'; role: string | null; name: string; sessionId: string | null; spawnDepth: number;
   modelRequested: string | null; modelObserved: string | null; effortRequested: string | null; effortObserved: string | null;
+  /** Started without an effort: the model's default as its harness reports it (value null = not reported). */
+  effortDefault?: { value: string | null; source: string } | null;
   taskLabel: string;
   /** Written by the model itself; always shown labelled as such. */
   modelSummary: string | null;

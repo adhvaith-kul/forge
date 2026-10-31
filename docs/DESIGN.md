@@ -204,7 +204,7 @@ GP GPT · Product Manager · 10:41                      (hover: model · effort 
 
 ### Chart overflow
 When the Team chart is wider than its card, `[ n more columns → ]` and `[ ← n ]` sit above it at its two edges. n counts
-the column heads cut at the right edge, or hidden under the pinned lane labels on the left (measured from the heads'
+the column heads cut at the right or left edge (measured from the heads'
 boxes on scroll and resize — a count, not an estimate). Each is a keyboard-reachable button that scrolls the next
 hidden column fully into view (instantly under reduced motion). Neither shows when the chart fits. The measurement
 script checks both counts at scroll start and end, at 1340×860 and 1440×900.
@@ -295,6 +295,10 @@ One look per role, everywhere, enforced in code: screens reuse `web/src/ui` and 
 a meter or an inline style. `test/ui-consistency.test.ts` fails on a raw `<button`, a hand-written `card` class,
 `card-row`/`ucard`, a `style={` without a `ui-allow:` comment, `variant="link"`/`"ghost"`, or a hand-drawn meter or
 series swatch. If a new screen needs something not listed here, add it to `web/src/ui` and here first.
+`test/css-classes.test.ts` fails when a component sets a class that no stylesheet defines (className literals, the static
+parts of className templates, and `cx(...)` class arguments; `is-`/`has-` state modifiers aside). A class used only by
+JavaScript goes in its `CLASS_HOOKS` list with the reason; any other unstyled class is removed. Text that runs side by side
+needs a visible space: a space in the markup, a `gap`, or `MetaLine` for a run of facts, never two spans glued together.
 
 **The component for each job** (`web/src/ui`):
 | Job | Component |
@@ -305,7 +309,7 @@ series swatch. If a new screen needs something not listed here, add it to `web/s
 | A table whose rows nest | `TreeTable` (columns in ch with `compact` / `hideBelow`, sections via SectionHeader, group rows with spans, a peek line, keyboard from the shortcut registry) |
 | An agent's or ticket's state | `StateGlyph` (`st-<state>`: running, waiting_input, idle, done, failed, stopped, interrupted, attention, cto-*; `claude` for Claude's star) |
 | A node of an org chart | `ChartBox` — one fixed size (30ch × 3 single lines: icon · name · state glyph+word / line 2 / line 3), `tone` attention · danger · live · normal · quiet (loud → quiet by a fixed table), full text in the tooltip |
-| Boxes on role lanes | `LaneGrid` — a centred top box, a bus line to the column heads, one row per lane with pinned labels; empty slots (`·`) keep columns aligned and connectors pass through them |
+| Boxes on role lanes | `LaneGrid` — a centred top box, a bus line to the column heads, one row per lane; no label margin (each box names its role; rows are named groups for assistive tech); blank empty slots keep columns aligned and connectors pass through them |
 | Details of the selected item beside a view | `SidePane` (close, ⤢ full width) + `useSidePane` (Esc in the pane → back to the item, Esc elsewhere → close, ⌥Enter → full width; never while a layer or text field has the key) |
 | A ticket's progress | `PhasePipeline` — work › checks › review › merge as dots (`●` done · `◐` now · `▲` needs you · `○` not yet) or words |
 | A compact header/toolbar trigger | `Chip` (`inverse` for the "new messages" pill) |

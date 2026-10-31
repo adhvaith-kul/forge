@@ -26,6 +26,8 @@ export interface AgentNode {
   modelObserved: string | null;
   effortRequested: string | null;
   effortObserved: string | null;
+  /** View only (orchestrator/nodeView.ts): with no requested or observed effort, the model's reported default and its source. */
+  effortDefault?: { value: string | null; source: string } | null;
   taskLabel: string;
   /** Written by the model itself (e.g. a task notification summary); always shown labelled as such. */
   modelSummary: string | null;

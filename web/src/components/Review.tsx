@@ -34,8 +34,8 @@ export function ReviewTab() {
   const list = [...groups.values()].sort((a, b) => (b.discussionId === current ? 1 : 0) - (a.discussionId === current ? 1 : 0));
 
   return (
-    <div className="docs-body review">
-      <p className="hint review-intro">
+    <div className="docs-body">
+      <p className="hint">
         Nothing here counts as decided until you approve it. Approved document versions and knowledge go into the briefing for future discussions.
       </p>
       {(review.questions ?? []).length > 0 && (
