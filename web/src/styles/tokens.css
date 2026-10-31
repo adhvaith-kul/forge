@@ -43,6 +43,8 @@
   --ff-doc: "kern" 1, "liga" 1, "calt" 1;
   --measure-chat: 84ch;
   --measure-doc: 68ch;
+  /* The message box starts at three lines and grows with its text up to twelve. */
+  --composer-min: calc(3 * var(--lh-ui) + 2 * var(--py-5)); --composer-max: calc(12 * var(--lh-ui) + 2 * var(--py-5));
 
   /* space (4px base; horizontal gutters prefer ch) */
   --s-1: calc(4px * var(--dn)); --s-2: calc(8px * var(--dn)); --s-3: calc(12px * var(--dn)); --s-4: calc(16px * var(--dn)); --s-6: calc(24px * var(--dn)); --s-8: calc(32px * var(--dn));

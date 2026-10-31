@@ -280,7 +280,7 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .input-wrap::before { content: var(--glyph-prompt); position: absolute; left: 1ch; top: calc(var(--py-3) + var(--py-5)); color: var(--accent); font-weight: var(--w-strong);
   font-size: var(--text-chat); line-height: var(--lh-chat); }
 .input-wrap:focus-within { border-color: var(--accent); }
-.input-wrap textarea { flex: 1; min-height: var(--row-lg); max-height: 260px; padding: var(--py-5) 0; border: 0; background: transparent; resize: none;
+.input-wrap textarea { flex: 1; min-height: var(--composer-min); max-height: var(--composer-max); padding: var(--py-5) 0; border: 0; background: transparent; resize: none;
   font-size: var(--text-chat); line-height: var(--lh-chat); caret-color: var(--accent); }
 .input-wrap textarea::placeholder { color: var(--ink-3); }
 .input-wrap textarea:focus-visible { outline: none; }
@@ -333,6 +333,8 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 }
 .app.pane-pinned .docs-head .pane-wide-btn { display: none; }
 .docs-body { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: var(--s-4) var(--sx-4); padding: var(--s-4) var(--pane-gutter) var(--s-8); }
+/* A widened pane keeps a readable column centred in it (spare width becomes margin); mockups use the full width. */
+.docs-body:not(.mockups-body) > * { width: 100%; max-width: var(--measure-chat); align-self: center; }
 .doc-picker { display: flex; gap: 1ch; }
 .doc-picker > .select-trigger, .doc-picker input { flex: 1; min-width: 0; }
 .doc-actions { display: flex; align-items: center; gap: 1ch; flex-wrap: wrap; }
@@ -842,7 +844,7 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .cto-msg.is-post .msg-name { color: var(--ink-2); font-weight: var(--w-regular); }
 .cto-thinking { margin: 0; font-size: var(--text-small); color: var(--accent); display: inline-flex; gap: 1ch; }
 .cto-input { flex: none; }
-.cto-input textarea { min-height: 44px; }
+.cto-input textarea { min-height: var(--composer-min); max-height: var(--composer-max); }
 .cto-off { margin: 0; padding: var(--s-2) 0; border-top: 1px dashed var(--line); }
 .composer-bar.is-error { color: var(--danger); border-color: var(--danger); }
 .cto-q { padding-left: 0; }

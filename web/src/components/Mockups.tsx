@@ -27,14 +27,14 @@ export function MockupsTab() {
   const shown = focus?.documentId ?? documentId;
   if (!shown) {
     return (
-      <div className="docs-body">
+      <div className="docs-body mockups-body">
         <EmptyState icon="doc" title="No design document yet">
           The designer creates this discussion's design document, then adds one self-contained HTML mockup per screen.
         </EmptyState>
       </div>
     );
   }
-  return <div className="docs-body"><MockupPreview key={shown} documentId={shown} /></div>;
+  return <div className="docs-body mockups-body"><MockupPreview key={shown} documentId={shown} /></div>;
 }
 
 /** One design document's mockups: screen list, device widths, versions, approval coverage, and Approve. */
