@@ -57,13 +57,13 @@ test('nesting: workers first, reviewers newest output first, sub-agents under th
   assert.deepEqual(g.current[0].children.map(l => l.node.id), [sub.id]);
   assert.equal(g.earlier.length, 1); assert.equal(g.earlier[0].failure, 'tests failed');
   assert.deepEqual(team.others.map(l => l.node.id), [loose.id]);
-  assert.equal(agentName(r2), 'Reviewer · Designer'); assert.equal(agentName(r1), 'Reviewer · GPT');
+  assert.equal(agentName(r2), 'Reviewer · Designer'); assert.equal(agentName(r1), 'Reviewer', 'general reviewers are named by role, never by provider');
   // S4 specialists: explicit roles name them in the table and the chart.
   assert.equal(agentName({ ...r1, role: 'security' }), 'Reviewer · Security');
   assert.equal(agentName({ ...w, role: 'qa' }), 'QA');
   assert.equal(agentName({ ...w, role: 'writer' }), 'Writer');
   assert.equal(agentName({ ...w, role: 'worker' }), 'Worker');
-  assert.equal(agentName({ ...r1, review: { id: 'x', reviewer: 'openrouter', output: 1, role: null, verdict: 'approve', findings: 0, flaggedForOwner: false } }), 'Reviewer · OpenRouter');
+  assert.equal(agentName({ ...r1, review: { id: 'x', reviewer: 'openrouter', output: 1, role: null, verdict: 'approve', findings: 0, flaggedForOwner: false } }), 'Reviewer', 'the provider is the owner setting (shown as the model), not part of the name');
   assert.equal(agentTask({ ...r1, review: { id: 'x', reviewer: 'gpt', output: 1, role: null, verdict: 'request_changes', findings: 2, flaggedForOwner: false } }), 'reviewed output 1 · changes requested (2)');
   assert.equal(agentTask({ ...w, ticketOutput: 2, lastToolName: 'Edit' }), 'output 2 · ▸ Edit');
   assert.deepEqual(teamSections(team).map(s => s.key), ['progress']);
@@ -107,7 +107,7 @@ test('chart: CTO › tickets (waiting first) › agents; done tickets fold into 
 
 // ------------------------------------------------------------------------------------------------ chart v2 (role lanes)
 import {
-  CTO_KEY, chartLanes, laneMove, laneOf, parseSelection, pipelineOf, qaLine, reviewLine, ticketActionOf, ticketBadges, ticketKey, ticketTone, agentTone,
+  CTO_KEY, chartLanes, laneLabels, laneMove, laneOf, parseSelection, pipelineOf, qaLine, reviewLine, ticketActionOf, ticketBadges, ticketKey, ticketTone, agentTone,
 } from '../web/src/teamModel.ts';
 
 test('Done for Codex reviewers: a completed turn (meta.lastResult from turn/completed) or a recorded verdict, when the app stopped it', () => {
@@ -188,7 +188,7 @@ test('box contents: pipeline, badges, action, QA and review lines, and tones —
   assert.deepEqual(pipelineOf('merged'), ['done', 'done', 'done', 'done']);
   const t = ticket({ phase: 'awaiting_merge', attempt: 2, latest: { attempt: 2, output: 1, checks: 'passed', mergeStatus: 'awaiting_owner',
     reviews: [{ reviewer: 'gpt', role: null, nodeId: null, verdict: 'approve' }, { reviewer: 'gpt', role: 'security', nodeId: null, verdict: 'request_changes', findings: 1, flaggedForOwner: true }] } });
-  assert.deepEqual(ticketBadges(t).map(b => b.text), ['↻2', 'out 1/3', '✓chk', '✓GPT', '⚑Sec']);
+  assert.deepEqual(ticketBadges(t).map(b => b.text), ['↻2', 'out 1/3', '✓chk', '✓rev', '⚑Sec']);
   assert.deepEqual(ticketActionOf(t), { kind: 'merge', label: 'Review merge' });
   assert.equal(ticketActionOf(ticket({ phase: 'working', waitingQuestion: { source: 'cto', text: 'q', questionId: 'q1', nodeId: null } }))!.kind, 'answer');
   assert.equal(ticketActionOf(ticket({ phase: 'working' })), null);
@@ -229,4 +229,16 @@ test('a lane exists only when a column in the CURRENT filter has an agent for it
   assert.deepEqual(all.lanes, ['worker', 'review:security', 'writer'], 'All: the done ticket is shown, so its lanes appear');
   // Every lane shown has at least one filled cell in the shown columns.
   for (const l of [active, all]) for (const lane of l.lanes) assert.ok(l.columns.some(c => c.cells[lane]), `${lane} has an agent in a shown column`);
+});
+
+test('no provider names in reviewer labels: one general review lane reads "Review"; several are told apart by their model', () => {
+  const a = ticket({ phase: 'reviewing' });
+  const g = node({ ticketId: a.id, ticketAttempt: 1, kind: 'reviewer', harness: 'codex', ticketOutput: 1, modelRequested: 'gpt-6.1-sol' });
+  const w = node({ ticketId: a.id, ticketAttempt: 1 });
+  const one = chartLanes(buildTeam([w, g], [a]), false);
+  assert.deepEqual(laneLabels(one), ['Worker', 'Review']);
+  const c = node({ ticketId: a.id, ticketAttempt: 1, kind: 'reviewer', harness: 'claude_code', ticketOutput: 1, modelRequested: 'claude-opus-5-5' });
+  const two = chartLanes(buildTeam([w, g, c], [a]), false);
+  assert.deepEqual(laneLabels(two), ['Worker', 'Review · gpt-6.1-sol', 'Review · claude-opus-5-5']);
+  for (const l of [...laneLabels(one), ...laneLabels(two)]) assert.doesNotMatch(l, /\b(GPT|OpenRouter)\b/);
 });
