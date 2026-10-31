@@ -134,7 +134,7 @@ function GroupTree({ stage, groups, active, onNewGroup, onNewDiscussion }: {
       ))}
       {/* Every stage tree ends with the same "+ New …" row at group level. */}
       <li>
-        <RowButton className="disc-item disc-new group-new" onClick={onNewGroup}>
+        <RowButton className="disc-item disc-new" onClick={onNewGroup}>
           <span className="disc-new-plus" aria-hidden="true">+</span>
           <span className="disc-topic">{stage === 'define' ? 'New group chat' : 'New design discussion'}</span>
         </RowButton>

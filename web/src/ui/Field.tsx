@@ -23,7 +23,7 @@ export function Checkbox({ label, description, className, ...rest }: BoxProps) {
     <label className={cx('checkbox', className)}>
       <input type="checkbox" {...rest} />
       <span className="checkbox-text">
-        <span className="checkbox-label">{label}</span>
+        <span>{label}</span>
         {description && <span className="checkbox-desc">{description}</span>}
       </span>
     </label>
@@ -36,7 +36,7 @@ export function Switch({ label, description, className, ...rest }: BoxProps) {
       <input type="checkbox" role="switch" {...rest} />
       <span className="switch-track" aria-hidden="true"><span className="switch-thumb" /></span>
       <span className="checkbox-text">
-        <span className="checkbox-label">{label}</span>
+        <span>{label}</span>
         {description && <span className="checkbox-desc">{description}</span>}
       </span>
     </label>
@@ -106,7 +106,7 @@ export function RadioGroup<V extends string>({ value, onChange, options, label }
         <label key={o.value} className={cx('radio', o.disabled && 'is-disabled')}>
           <input type="radio" name={name} value={o.value} checked={o.value === value} disabled={o.disabled} onChange={() => onChange(o.value)} />
           <span className="checkbox-text">
-            <span className="checkbox-label">{o.label}</span>
+            <span>{o.label}</span>
             {o.description && <span className="checkbox-desc">{o.description}</span>}
           </span>
         </label>

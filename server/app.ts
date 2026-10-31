@@ -47,6 +47,7 @@ import { Tickets } from './orchestrator/tickets.ts';
 import { gate, type StreamLimitState } from './orchestrator/gating.ts';
 import { registerOrchestratorRoutes } from './http/api-orchestrator.ts';
 import { decorateNodes, outputsTimeline, ticketContext, ticketLatest } from './orchestrator/nodeView.ts';
+import { ModelEffortCatalog, codexEffortsFromList } from './orchestrator/modelEfforts.ts';
 import type { AgentNode } from './orchestrator/types.ts';
 import { Worktrees } from './orchestrator/worktrees.ts';
 import { CtoMemory } from './orchestrator/cto/memory.ts';
@@ -77,6 +78,8 @@ export interface AppOptions {
   /** OpenRouter account for the key/account routes (tests; created automatically with the real providers). */
   openrouter?: OpenRouterAccount;
   /** Orchestrator binaries (tests point these at fake CLIs run through node). */
+  /** Codex `model/list` source (tests; with real providers it is read from codex app-server). */
+  codexModelList?: () => Promise<unknown>;
   orchestrator?: { claudeBin?: string; claudeBinArgs?: string[]; codexBin?: string; codexBinArgs?: string[]; initTimeoutMs?: number; /** CTO wake batching window (tests). */ ctoWakeBatchMs?: number;
     /** The technical writer's merge batching window (tests). */ writerBatchMs?: number };
   /** Shows a folder in Finder (tests replace it). Default: macOS `open <dir>`. */
@@ -220,6 +223,16 @@ export async function createApp(opts: AppOptions = {}) {
     };
   }
   usage = new UsageService(db, bus, usageSources);
+
+  // Model default efforts as the harness reports them (orchestrator/modelEfforts.ts): Codex `model/list` on startup and
+  // whenever the ChatGPT account changes. No turn runs; nothing is assumed when a report is missing.
+  const modelEfforts = new ModelEffortCatalog();
+  const codexModelList = opts.codexModelList ?? (codexLimits ? () => codexLimits!.models() : undefined);
+  const refreshModelEfforts = () => {
+    if (!codexModelList) return;
+    void codexModelList().then(r => modelEfforts.setCodex(codexEffortsFromList(r)), (e: Error) => modelEfforts.setError(e.message));
+  };
+  refreshModelEfforts();
   const usageKey = { 'claude-cli': 'claude', chatgpt: 'chatgpt', openrouter: 'openrouter' } as const;
   bus.subscribe(({ event }) => {
     if (event.type === 'run.updated' && ['done', 'failed', 'cancelled'].includes(event.run.status)) {
@@ -227,6 +240,7 @@ export async function createApp(opts: AppOptions = {}) {
       if (key) usage.refreshSoon(key);
     }
     if (event.type === 'provider.status' && event.provider === 'openrouter') void usage.refresh('openrouter');
+    if (event.type === 'provider.status' && event.provider === 'chatgpt') refreshModelEfforts();
   });
 
   // Orchestrator (docs/ORCHESTRATOR.md §8 O1): app-owned agent processes, their event log and org-chart nodes, tickets.
@@ -312,6 +326,7 @@ export async function createApp(opts: AppOptions = {}) {
   const nodeViewDeps = {
     reviews: (id: string) => ticketController.reviews(id), outputs: (id: string) => ticketController.outputs(id),
     ticket: (id: string) => tickets.get(id), stopRequestedBy: (rootId: string) => agents.stopRequestedBy(rootId),
+    effortDefault: (harness: string, model: string | null) => modelEfforts.effortDefault(harness, model),
   };
   viewNodes = nodes => decorateNodes(nodes, nodeViewDeps);
   // The chart's side pane: what a ticket waits on, why its merge waits for the owner, and its roadmap item (explicit records).
@@ -333,7 +348,7 @@ export async function createApp(opts: AppOptions = {}) {
   const appSettings = new AppSettings(db);
   const openrouterReady = async () => { const p = providers.find(x => x.id === 'openrouter'); return p ? (await p.status()).ready : false; };
   const router = buildApi({
-    store, engine, providers,
+    store, engine, providers, decorateModels: catalog => modelEfforts.decorate(catalog),
     groupDefaults: () => { const d = appSettings.discussions(); return { mode: d.mode, autoLimit: d.autoLimit, settleCeiling: d.settleCeiling, maxToolRounds: d.maxToolRounds }; },
     onProjectCreated: async projectId => {
       // Settings → Defaults → Work, copied into the new project. Unchanged defaults write nothing.

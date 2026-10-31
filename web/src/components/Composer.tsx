@@ -203,7 +203,7 @@ export function Composer({ people, discussion, defaultRoute, replyTo, onClearRep
           <ModeMenu d={discussion} />
           <span className="spacer" />
           <Popover kind="dialog" label="Keyboard shortcuts" placement="top-end" width={400} trigger={({ triggerProps }) => (
-            <IconButton label="Keyboard shortcuts and commands" icon="help" size="sm" className="help-btn" {...triggerProps} tip="Shortcuts" />
+            <IconButton label="Keyboard shortcuts and commands" icon="help" size="sm" {...triggerProps} tip="Shortcuts" />
           )}>
             {() => (
               <dl className="shortcuts">

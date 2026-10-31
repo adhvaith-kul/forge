@@ -52,8 +52,8 @@ test('legends are never always on: "How to read this" comes only from HelpToggle
 
 test('the chart overflow hints are buttons with a spoken count (keyboard reachable), from the shared LaneGrid', () => {
   const chart = fs.readFileSync(path.join(web, 'ui', 'Chart.tsx'), 'utf8');
-  assert.match(chart, /<Button size="sm" className="lane-more is-left" onClick=\{\(\) => show\('left'\)\}\s+aria-label=\{`Scroll to the \$\{left\} column/);
-  assert.match(chart, /<Button size="sm" className="lane-more is-right" onClick=\{\(\) => show\('right'\)\}\s+aria-label=\{`Scroll to the \$\{right\} column/);
+  assert.match(chart, /<Button size="sm" onClick=\{\(\) => show\('left'\)\}\s+aria-label=\{`Scroll to the \$\{left\} column/);
+  assert.match(chart, /<Button size="sm" onClick=\{\(\) => show\('right'\)\}\s+aria-label=\{`Scroll to the \$\{right\} column/);
   assert.match(chart, /\{right\} more column\{right === 1 \? '' : 's'\} →/);
 });
 

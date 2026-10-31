@@ -29,7 +29,7 @@ export function ActivityList({ entries, live }: { entries: ActivityEntry[]; live
 function ToolLine({ call, result, live }: { call?: ActivityEntry; result?: ActivityEntry; live?: boolean }) {
   const [open, setOpen] = useState(false);
   return (
-    <li className="act-tool">
+    <li>
       <div className="act-tool-line">
         <span className="act-tool-mark" aria-hidden="true">▸</span>
         <span className="act-tool-name">{call?.name ?? 'tool result'}</span>
