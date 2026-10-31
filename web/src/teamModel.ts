@@ -37,8 +37,17 @@ export function shownState(n: AgentNode): ShownState {
   }
 }
 
-/** The reviewer's provider as it is named in the app (explicit recorded reviewer kind, else the harness). */
-const REVIEWER_NAME: Record<string, string> = { gpt: 'GPT', claude: 'Claude', openrouter: 'OpenRouter' };
+/**
+ * Reviewers are named by ROLE, never by provider: which provider/model reviews is the owner's setting and is shown as the
+ * model, so nothing in the UI hard-codes "GPT". Rule roles keep their names (Designer, Security).
+ */
+export function reviewerTitle(role: string | null | undefined): string {
+  return role === 'designer' ? 'Designer' : role === 'security' ? 'Security' : 'Reviewer';
+}
+/** Short form for badges. */
+export function reviewerShort(role: string | null | undefined): string {
+  return role === 'designer' ? 'Design' : role === 'security' ? 'Sec' : 'rev';
+}
 
 /** The agent's name in a row: role, plus "· GPT"/"· Designer" for reviewers, or the sub-agent's own name. */
 export function agentName(n: AgentNode): string {
@@ -46,8 +55,7 @@ export function agentName(n: AgentNode): string {
   if (n.kind === 'cto') return 'CTO';
   if (n.kind === 'worker') return n.role && n.role in WORKER_ROLE_LABEL ? WORKER_ROLE_LABEL[n.role as WorkerRole] : 'Worker';
   if (n.role && n.role in REVIEW_ROLE_LABEL) return `Reviewer · ${REVIEW_ROLE_LABEL[n.role as ReviewRole]}`;
-  const who = n.review ? REVIEWER_NAME[n.review.reviewer] ?? n.review.reviewer : n.harness === 'codex' ? 'GPT' : 'Claude';
-  return `Reviewer · ${who}`;
+  return 'Reviewer';
 }
 
 const VERDICT_TEXT = { approve: 'approved', request_changes: 'changes requested', failed: 'review failed' } as const;
@@ -248,12 +256,26 @@ export type LaneKey = 'qa' | 'worker' | 'review:gpt' | 'review:claude' | 'review
 export const LANE_ORDER: LaneKey[] = ['qa', 'worker', 'review:gpt', 'review:claude', 'review:openrouter', 'review:designer', 'review:security', 'writer'];
 /** Lane labels (pinned on the left of each row). */
 export const LANE_LABEL: Record<LaneKey, string> = {
-  qa: 'QA', worker: 'Worker', 'review:gpt': 'GPT review', 'review:claude': 'Claude review', 'review:openrouter': 'OpenRouter review',
+  qa: 'QA', worker: 'Worker', 'review:gpt': 'Review', 'review:claude': 'Review', 'review:openrouter': 'Review',
   'review:designer': 'Design review', 'review:security': 'Security review', writer: 'Writer',
 };
+const GENERAL_REVIEW: LaneKey[] = ['review:gpt', 'review:claude', 'review:openrouter'];
+/**
+ * Lane labels for a layout: general review lanes read "Review"; when more than one is shown (the owner selected several
+ * reviewers), each is told apart by the model its agents report — data from the owner's settings, never a provider name.
+ */
+export function laneLabels(layout: LaneLayout): string[] {
+  const general = layout.lanes.filter(k => GENERAL_REVIEW.includes(k));
+  return layout.lanes.map(k => {
+    if (!GENERAL_REVIEW.includes(k) || general.length < 2) return LANE_LABEL[k];
+    const n = layout.columns.map(c => c.cells[k]).find(Boolean);
+    const model = n ? n.modelObserved ?? n.modelRequested : null;
+    return model ? `Review · ${model}` : `Review ${general.indexOf(k) + 1}`;
+  });
+}
 /** The role on a box (its lane in a word). */
 const BOX_ROLE: Record<LaneKey, string> = {
-  qa: 'QA', worker: 'Worker', 'review:gpt': 'GPT', 'review:claude': 'Claude', 'review:openrouter': 'OpenRouter',
+  qa: 'QA', worker: 'Worker', 'review:gpt': 'Reviewer', 'review:claude': 'Reviewer', 'review:openrouter': 'Reviewer',
   'review:designer': 'Designer', 'review:security': 'Security', writer: 'Writer',
 };
 
@@ -370,8 +392,6 @@ export function pipelineOf(phase: Ticket['state']['phase']): StepState[] {
   }
 }
 
-/** Short reviewer names for badges (explicit role, else recorded kind). */
-export const REVIEWER_SHORT: Record<string, string> = { gpt: 'GPT', claude: 'Claude', openrouter: 'OpenRouter', designer: 'Design', security: 'Sec' };
 export interface Badge { text: string; tone: 'ok' | 'bad' | 'flag' | 'pending' | 'plain'; tip?: string }
 
 /** The ticket box's third line: attempt/output position and each verdict for the current output (explicit `latest`). */
@@ -384,12 +404,12 @@ export function ticketBadges(t: Ticket): Badge[] {
   else if (ch === 'failed') out.push({ text: '✗chk', tone: 'bad', tip: 'Checks failed' });
   else if (ch === 'running') out.push({ text: '…chk', tone: 'pending', tip: 'Checks running' });
   for (const r of t.latest?.reviews ?? []) {
-    const who = REVIEWER_SHORT[r.role ?? r.reviewer] ?? r.reviewer;
-    if (r.flaggedForOwner) out.push({ text: `⚑${who}`, tone: 'flag', tip: `${who} flagged this for you` });
-    else if (r.verdict === 'approve') out.push({ text: `✓${who}`, tone: 'ok', tip: `${who} approved` });
-    else if (r.verdict === 'request_changes') out.push({ text: `✗${who}${r.findings ? ` ${r.findings}` : ''}`, tone: 'bad', tip: `${who} requested changes${r.findings ? ` (${r.findings} findings)` : ''}` });
-    else if (r.verdict === 'failed') out.push({ text: `!${who}`, tone: 'bad', tip: `${who}'s review failed` });
-    else out.push({ text: `…${who}`, tone: 'pending', tip: `${who} is reviewing` });
+    const who = reviewerShort(r.role);
+    if (r.flaggedForOwner) out.push({ text: `⚑${who}`, tone: 'flag', tip: `${reviewerTitle(r.role)} flagged this for you` });
+    else if (r.verdict === 'approve') out.push({ text: `✓${who}`, tone: 'ok', tip: `${reviewerTitle(r.role)} approved` });
+    else if (r.verdict === 'request_changes') out.push({ text: `✗${who}${r.findings ? ` ${r.findings}` : ''}`, tone: 'bad', tip: `${reviewerTitle(r.role)} requested changes${r.findings ? ` (${r.findings} findings)` : ''}` });
+    else if (r.verdict === 'failed') out.push({ text: `!${who}`, tone: 'bad', tip: `${reviewerTitle(r.role)}'s review failed` });
+    else out.push({ text: `…${who}`, tone: 'pending', tip: `${reviewerTitle(r.role)} is reviewing` });
   }
   return out;
 }

@@ -93,7 +93,7 @@ export function MergeCardView({ m, compact }: { m: MergeCard; compact?: boolean 
               {m.reviews.map((r, i) => (
                 <li key={i}>
                   <span className={cx('merge-verdict', `is-${r.status}`)}>{r.status === 'approved' ? '✓' : r.status === 'changes' ? '✗' : '·'}</span>{' '}
-                  <strong>{r.role ? REVIEW_ROLE_LABEL[r.role] : REVIEWER_LABEL[r.reviewer]}</strong> <span className="hint">{r.model}</span> {REVIEW_STATUS[r.status] ?? r.status}
+                  <strong>{r.role ? REVIEW_ROLE_LABEL[r.role] : 'Reviewer'}</strong> <span className="hint">{r.model}</span> {REVIEW_STATUS[r.status] ?? r.status}
                   {r.flagForOwner && <span className="merge-flag" data-tip={r.flagReason ?? undefined}> · flagged for you{r.flagReason ? `: ${r.flagReason}` : ''}</span>}
                   {r.findings.length > 0 && (
                     <ul className="tk-findings">{r.findings.map((f, j) => (
