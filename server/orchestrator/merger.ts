@@ -147,6 +147,8 @@ export class MergeExecutor {
 
   /** Waits for the project's queued merges (tests). */
   async idle(projectId: string) { while (this.queues.get(projectId)) await this.queues.get(projectId); }
+  /** Waits for every project's queued merges (app.close, before the db closes). */
+  async idleAll() { while (this.queues.size) await Promise.all([...this.queues.values()]); }
 
   private enqueue<T>(projectId: string, fn: () => Promise<T>): Promise<T> {
     const prev = this.queues.get(projectId) ?? Promise.resolve();
