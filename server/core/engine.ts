@@ -62,7 +62,7 @@ export class Engine {
     this.store = store;
     this.bus = bus;
     this.providers = new Map(providers.map(p => [p.id, p]));
-    this.opts = { transcriptChars: 48_000, runTimeoutMs: 15 * 60_000, checkpointMs: 1500, maxToolRounds: 8, ...opts };
+    this.opts = { transcriptChars: 48_000, runTimeoutMs: 15 * 60_000, checkpointMs: 1500, maxToolRounds: 40, ...opts };
   }
 
   provider(id: ProviderId) { return this.providers.get(id); }
