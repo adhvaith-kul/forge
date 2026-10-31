@@ -702,4 +702,32 @@ CREATE TABLE run_activity (
 ALTER TABLE roadmap_items ADD COLUMN has_ui INTEGER NOT NULL DEFAULT 0;
 UPDATE artifacts SET kind = 'other' WHERE kind NOT IN ('spec', 'design', 'other');
 `,
+  /* 15 — The Design stage (docs/ORCHESTRATOR.md §2.6, ARCHITECTURE.md §6.5): group chats belong to a stage (define |
+     design); design documents carry HTML/CSS mockups, one versioned row per screen version; approving a design document
+     version binds the mockup versions current at that moment (design_approvals); procedure reviews record why they
+     run (role NULL = a reviewer the owner selected, 'designer' = the explicit UI rule). */ `
+ALTER TABLE groups ADD COLUMN stage TEXT NOT NULL DEFAULT 'define';
+CREATE TABLE mockups (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  document_id TEXT NOT NULL REFERENCES artifacts(id) ON DELETE CASCADE,
+  screen TEXT NOT NULL,                     -- slug, e.g. week-plan
+  title TEXT NOT NULL,
+  html TEXT NOT NULL,                       -- a self-contained page (inline CSS/JS, no external URLs)
+  version INTEGER NOT NULL,                 -- 1, 2, … per (document, screen)
+  summary TEXT NOT NULL DEFAULT '',
+  author_kind TEXT NOT NULL,                -- agent | owner
+  participant_id TEXT,
+  run_id TEXT,
+  created_at TEXT NOT NULL,
+  UNIQUE (document_id, screen, version)
+);
+CREATE INDEX mockups_doc ON mockups(document_id, screen, version);
+CREATE TABLE design_approvals (
+  version_id TEXT NOT NULL REFERENCES artifact_versions(id) ON DELETE CASCADE,
+  mockup_id TEXT NOT NULL REFERENCES mockups(id) ON DELETE CASCADE,
+  PRIMARY KEY (version_id, mockup_id)
+);
+ALTER TABLE ticket_reviews ADD COLUMN role TEXT;
+`,
 ];

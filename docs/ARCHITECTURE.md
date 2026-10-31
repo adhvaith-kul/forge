@@ -271,6 +271,26 @@ Sections are ordered from most stable to most changing, which maximises prompt-p
 2. The owner reviews them: approve, edit, reject, or Approve all.
 3. Approved items join future briefings.
 
+### 6.6 The Design stage (S3, 2026-10-31)
+- **Design discussions** are group chats with `stage = 'design'` (`groups.stage`, migration 15; everything older is
+  `define`). The sidebar lists them under 2 Design; a design discussion counts as the Design stage. *New design
+  discussion* (`POST /projects/:id/design-groups`) creates one with the **UI/UX designer** preset (Claude Code, the
+  project's designer model/effort; `server/core/design.ts`) plus copies of the Define participants the owner picks.
+- Design discussions get a standing note: their living document is a **design** document (`create_document` defaults to
+  kind `design` there), and the mockup tools apply.
+- **Mockups** (`mockups` table): one immutable row per screen version on a design document. Tools: `mockup_create`,
+  `mockup_update`, `mockup_list`, `mockup_read` (design discussions only). Pages are self-contained (inline CSS/JS, data:
+  URLs), at most 200 kB, and are refused when they reference anything external (explicit patterns; `validateMockupHtml`).
+- **Approval binds mockups:** approving a design document version records the mockup versions current at that moment
+  (`design_approvals`); the Design stage shows which versions an approval covers and marks screens changed since.
+- **Preview, isolated:** the app never renders a mockup inside its own document. The page asks (with its API token) for a
+  short-lived link (`POST /mockups/:id/frame`, 10 minutes, one version) and loads `/mockup-frame/<ticket>` in an iframe
+  with `sandbox="allow-scripts"`. That response carries its own policy (`MOCKUP_FRAME_CSP`: `default-src 'none'`, inline
+  style/script and data: media only, `form-action 'none'`, `frame-ancestors 'self'`, `sandbox allow-scripts`), so the page
+  has an opaque origin and can reach neither the app, its API nor the network. (A `srcdoc` frame would inherit the app's
+  own CSP, which blocks inline scripts.) Links marked `data-screen="<slug>"` post `{ type: 'al-mockup-navigate', screen }`
+  to the app, which accepts it only from that iframe and only for a screen of the same document.
+
 ---
 
 ## 7. Routing and discussion control

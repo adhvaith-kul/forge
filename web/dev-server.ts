@@ -15,6 +15,7 @@ import { OpenRouterAdapter } from '../server/providers/openrouter/adapter.ts';
 import { FileStore } from '../server/secrets/store.ts';
 import { claudeLimitsFromEvents, codexLimitsFromResult } from '../server/usage/limits.ts';
 import { Roadmap, type Actor, type Level, type Status } from '../server/core/roadmap.ts';
+import { designerParticipant } from '../server/core/design.ts';
 import { newId } from '../server/db/index.ts';
 import type { RootSpec } from '../server/orchestrator/types.ts';
 
@@ -337,6 +338,95 @@ if (!app.store.projects().length) {
   }
   seedRoadmap(project.id, group.id, firstDisc.id);
   await seedMerging(project.id);
+  seedDesign(project.id, group.id);
+}
+
+/**
+ * Dev-only: the Design stage — a design discussion with the designer (and the PM copied in), its design document, three
+ * clickable mockups (approved v1, then a newer week plan so "changed since approved" shows), and UI items on the roadmap.
+ */
+function seedDesign(projectId: string, defineGroupId: string) {
+  const g = app.store.createGroup({ projectId, name: 'Screens', stage: 'design', defaultMode: 'manual' });
+  const designer = app.store.addParticipant({ groupId: g.id, ...designerParticipant('fake-large', 'high') });
+  const pm = app.store.participants(defineGroupId)[0];
+  app.store.addParticipant({ groupId: g.id, name: pm.name, provider: pm.provider, model: pm.model, effort: pm.effort, roleTitle: pm.roleTitle, color: pm.color });
+  const d = app.store.createDiscussion({ groupId: g.id, topic: 'Practice session screens' });
+  const { message } = app.store.appendMessage({ discussionId: d.id, authorKind: 'owner', targets: [designer.id],
+    text: '@Designer design the practice flow from the approved spec: the question list, a question, and the results.' });
+  app.store.appendMessage({ discussionId: d.id, authorKind: 'agent', participantId: designer.id, replyToId: message.id, causeId: message.id, rootId: message.id,
+    text: 'Drafted **Practice session design** v1 with three screens you can click through: *Question list* → *Question* → *Results*. Every control is keyboard-reachable with a visible focus ring; contrast is 4.5:1 or better. Open question: should results show the correct answer for wrong items, or only the score? (Spec §Scoring is silent.)' });
+  const { artifact } = app.artifacts.create({ projectId, groupId: g.id, discussionId: d.id, kind: 'design', title: 'Practice session design', authorKind: 'agent',
+    participantId: designer.id, content: designDoc() });
+  const page = (title: string, body: string) => `<!doctype html><html lang="en"><head><title>${title}</title><style>
+  *{box-sizing:border-box} body{margin:0;font:16px/1.5 system-ui,sans-serif;color:#1b1f24;background:#f6f7f9}
+  header{background:#22324a;color:#fff;padding:14px 20px;font-weight:600} main{padding:20px;max-width:720px;margin:0 auto}
+  .card{background:#fff;border:1px solid #d5d9e0;border-radius:8px;padding:16px;margin:0 0 12px}
+  .btn{display:inline-block;background:#2457c5;color:#fff;border:0;border-radius:6px;padding:10px 16px;font:inherit;cursor:pointer;min-height:44px}
+  .btn.secondary{background:#fff;color:#2457c5;border:1px solid #2457c5} .btn:focus-visible{outline:3px solid #f2a900;outline-offset:2px}
+  ul{list-style:none;padding:0;margin:0} li{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px 0;border-bottom:1px solid #e6e9ee}
+  .muted{color:#5b6573} .ok{color:#1d7a3a;font-weight:600} .bad{color:#b3261e;font-weight:600}
+  label{display:flex;gap:10px;align-items:center;padding:10px;border:1px solid #d5d9e0;border-radius:6px;margin:0 0 8px;background:#fff}
+</style></head><body><header>${title}</header><main>${body}</main></body></html>`;
+  const by = { authorKind: 'agent' as const, participantId: designer.id };
+  app.mockups.create({ documentId: artifact.id, screen: 'question-list', title: 'Question list', ...by, html: page('Practice · Data modelling',
+    `<p class="muted">12 questions · about 15 minutes</p><div class="card"><ul>
+     <li><span>1. Normal forms</span><button class="btn secondary" data-screen="question">Start</button></li>
+     <li><span>2. Keys and indexes</span><span class="muted">Not started</span></li><li><span>3. Versioning</span><span class="muted">Not started</span></li></ul></div>
+     <button class="btn" data-screen="question">Start practice</button>`) });
+  app.mockups.create({ documentId: artifact.id, screen: 'question', title: 'Question', ...by, html: page('Question 1 of 12',
+    `<div class="card"><p><strong>Which normal form removes transitive dependencies?</strong></p><fieldset style="border:0;padding:0">
+     <legend class="muted">Choose one</legend><label><input type="radio" name="a"> First normal form</label><label><input type="radio" name="a"> Second normal form</label>
+     <label><input type="radio" name="a" checked> Third normal form</label></fieldset></div>
+     <button class="btn secondary" data-screen="question-list">Back to the list</button> <button class="btn" data-screen="results">Submit answer</button>`) });
+  app.mockups.create({ documentId: artifact.id, screen: 'results', title: 'Results', ...by, html: page('Results',
+    `<div class="card"><p class="ok">10 of 12 correct</p><p class="muted">Scored with rubric v3 at submission.</p></div>
+     <div class="card"><ul><li><span>4. Composite keys</span><span class="bad">Incorrect</span></li><li><span>9. Soft deletes</span><span class="bad">Incorrect</span></li></ul></div>
+     <button class="btn" data-screen="question-list">Practice again</button>`) });
+  // The owner approved v1 with its mockups; the designer then refined the question screen (changed since approved).
+  app.artifacts.approveVersion(app.artifacts.head(artifact.id).id);
+  app.mockups.update({ documentId: artifact.id, screen: 'question', summary: 'Larger answer targets and a progress bar', ...by, html: page('Question 1 of 12',
+    `<div role="progressbar" aria-valuenow="1" aria-valuemin="0" aria-valuemax="12" style="height:6px;background:#e6e9ee;border-radius:3px;margin:0 0 16px"><div style="width:8%;height:6px;background:#2457c5;border-radius:3px"></div></div>
+     <div class="card"><p><strong>Which normal form removes transitive dependencies?</strong></p><fieldset style="border:0;padding:0">
+     <legend class="muted">Choose one</legend><label><input type="radio" name="a"> First normal form</label><label><input type="radio" name="a"> Second normal form</label>
+     <label><input type="radio" name="a" checked> Third normal form</label></fieldset></div>
+     <button class="btn secondary" data-screen="question-list">Back to the list</button> <button class="btn" data-screen="results">Submit answer</button>`) });
+  // UI items on the roadmap: leaves still planned/specified get "has a UI" (they now pass through Design).
+  const rm = new Roadmap(app.db);
+  const owner: Actor = { kind: 'owner' };
+  const leaves: { id: string; status: string }[] = [];
+  const walk = (ns: ReturnType<Roadmap['tree']>) => { for (const n of ns) { if (!n.children.length) leaves.push(n); walk(n.children); } };
+  walk(rm.tree(projectId));
+  for (const l of leaves.filter(x => x.status === 'specified' || x.status === 'planned').slice(0, 3)) rm.update(l.id, owner, { hasUi: true }, 'Has screens');
+}
+
+/** Dev-only seed text (a function so the top-level seeding above can use it). */
+function designDoc() {
+  return `# Practice session design
+
+## Flows
+1. **Start practice:** Question list → *Start practice* → Question 1.
+2. **Answer:** choose an option → *Submit answer* → next question; after the last one → Results.
+3. **Leave and resume:** *Back to the list* keeps answers; the list shows progress per question.
+
+## Screens
+| Screen | Purpose | Spec |
+|---|---|---|
+| Question list | Choose where to start; see progress | §Goals |
+| Question | Answer one question | §Data model › Questions |
+| Results | Score and the items to revisit | §Scoring |
+
+## Components and states
+- **Answer option:** default, hover, focus (3px ring), selected, disabled (after submit).
+- **Primary button:** default, hover, focus, disabled, loading ("Submitting…").
+- **Empty state:** "No questions in this set yet."
+
+## Accessibility
+- WCAG 2.2 AA: text contrast ≥ 4.5:1, focus visible on every control, options are a radio group with a legend.
+- Targets are at least 44px high; the whole label is clickable.
+
+## Responsive
+- Mobile 390px: one column, sticky submit bar. Tablet 834px and desktop 1280px: centred 720px column.
+`;
 }
 
 console.log(`Assembly Line (fake providers) → ${app.url}\nData: ${dataDir}`);

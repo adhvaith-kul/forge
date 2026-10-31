@@ -213,6 +213,23 @@ table classifies every event kind (`server/orchestrator/cto/wake.ts`, `WAKE_POLI
 4. CI passes.
 5. Merge, under the owner's merge policy (§6, item 5). An owner approval is bound to the commit SHA. Requested changes go back to the same worker, within the attempt procedure (§6, item 6).
 
+### 3.7a Extra reviewers by explicit rule (S3, 2026-10-31)
+The owner selects the reviewers every output needs (§6.4). A **review rule** adds one more required reviewer when an
+explicit condition on the ticket holds; nothing is inferred (`server/orchestrator/reviewRules.ts`, `REVIEW_RULES`).
+
+| Rule | Condition (one recorded field) | Reviewer | Contract |
+|---|---|---|---|
+| `designer-ui` | the ticket's roadmap item has `hasUi === true` | the UI/UX designer: Claude Code, the project's designer model/effort (Build settings › Reviews and merging; Settings › Defaults › Work), read-only like every reviewer | `review_submit` with the same verdict shape, and every finding names a design `area` (flow, layout, states, interaction, accessibility, responsive, copy, visual) |
+
+- A rule reviewer runs in every review round of the ticket, next to the owner's reviewers, and must approve like them.
+  Its review row records `role = 'designer'` (`ticket_reviews.role`, migration 15); merge readiness counts it under that
+  role (`Reviewer designer has not reviewed this change.`), the org chart and merge card label it "Designer".
+- The designer reviews against the **approved design**: each `design` link on the item → the linked document version
+  (recorded on the link, else the approved one; the linked section when given) and the mockup versions bound to that
+  approval, rendered as untrusted data in its prompt (`renderDesignContext`). An item without a design link says so, and
+  the designer is asked to flag it for the owner.
+- S4 adds further roles (e.g. a security reviewer on explicit path rules) through the same mechanism.
+
 ## 4. Org chart
 
 ### 4.1 Process model

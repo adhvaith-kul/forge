@@ -13,8 +13,12 @@ export interface Project {
   /** Work mode (docs/ORCHESTRATOR.md §6): when on, the CTO takes messages and may start agents. Off by default. */
   workMode?: boolean;
 }
+/** The assembly-line stage a group chat belongs to (server/core/store.ts GROUP_STAGES). */
+export type GroupStage = 'define' | 'design';
 export interface Group {
   id: string; projectId: string; name: string; instructions: string; defaultRoute: string; defaultMode: Mode;
+  /** Define (requirements and specs) or Design (the UI/UX designer's discussions). */
+  stage: GroupStage;
   autoLimit: number; settleCeiling: number; approveEach: boolean; synthesizerId: string | null; createdAt: string; lastActivityAt: string;
   /** Tool-call rounds one reply may make (owner setting, 1–500). */
   maxToolRounds: number;
@@ -290,7 +294,7 @@ export interface Attempt {
 // ---------- merging (server/orchestrator/merger.ts, controller.ts MergeRow; docs/ORCHESTRATOR.md §8 O4) ----------
 export type MergeStatus = 'ready_to_merge' | 'awaiting_owner' | 'merging' | 'merged' | 'refused' | 'rejected' | 'superseded' | 'reverted';
 export interface MergeCheckRun { command: string; exitCode: number | null; timedOut: boolean; tail?: string }
-export interface ReviewFinding { file: string; line?: number | null; severity: string; summary: string }
+export interface ReviewFinding { file: string; line?: number | null; severity: string; summary: string; /** The designer's findings only. */ area?: string }
 export interface MergeCard {
   id: string; ticketId: string; projectId: string; attempt: number; output: number; commitSha: string; eligible: boolean;
   reasons: string[]; reasonCodes: string[]; status: MergeStatus; createdAt: string; baseSha: string | null; changedPaths: string[]; diffStat: string | null;
@@ -298,7 +302,7 @@ export interface MergeCard {
   mergeChecks: { status: 'passed' | 'failed' | 'not_configured' | 'same_tree'; results: MergeCheckRun[] } | null;
   mergeCommit: string | null; mergedBy: 'cto' | 'owner' | null; mergedAt: string | null; outcome: string | null; revertCommit: string | null; revertedAt: string | null;
   ticketTitle: string; roadmapItemId: string | null; mergePolicy: MergePolicy;
-  reviews: { reviewer: ReviewerKind; model: string; status: string; findings: ReviewFinding[]; flagForOwner: boolean; flagReason: string | null }[];
+  reviews: { reviewer: ReviewerKind; /** Set when an explicit review rule added it (e.g. 'designer'). */ role?: ReviewRole | null; model: string; status: string; findings: ReviewFinding[]; flagForOwner: boolean; flagReason: string | null }[];
   checks: { status: 'running' | 'passed' | 'failed' | 'not_configured' | 'cancelled'; results: MergeCheckRun[] } | null;
   files: { path: string; protected: boolean }[];
 }
@@ -307,10 +311,15 @@ export interface MergesView { merges: MergeCard[]; base: MergeBase | null }
 
 // ---------- orchestrator settings (server/orchestrator/settings.ts) ----------
 export type ReviewerKind = 'gpt' | 'claude' | 'openrouter';
+/** Reviewers added by an explicit review rule (server/orchestrator/reviewRules.ts). */
+export type ReviewRole = 'designer';
+export const REVIEW_ROLE_LABEL: Record<ReviewRole, string> = { designer: 'Designer' };
 export type MergePolicy = 'owner_approves_all' | 'cto_merges_eligible';
 export interface ReviewerSetting { kind: ReviewerKind; model: string; effort?: string }
 export interface OrchSettings {
   reviewers: ReviewerSetting[]; mergePolicy: MergePolicy; protectedGlobs: string[]; checkCommands: string[]; workerMaxTurns: number | null; allowedDomains: string[]; readablePaths: string[];
+  /** The UI/UX designer (Claude): Design stage preset and required reviewer of UI tickets. */
+  designer: { model: string; effort: string | null };
   /** Information only (e.g. a reviewer on a model the workers use); never a refusal. */
   notes?: string[];
 }
@@ -365,3 +374,15 @@ export interface WorkDefaults extends Omit<OrchSettings, 'notes'> { ctoModel: st
 export interface AppSettingsView { appearance: import('./theme.ts').Appearance; defaults: { discussions: DiscussionDefaults; work: WorkDefaults } }
 export interface SystemInfo { version: string; dataDir: string; dbFile: string; node: string; platform: string }
 export interface BackupInfo { file: string; path: string; bytes: number; createdAt: string }
+
+// ---------- the Design stage (server/core/mockups.ts, server/http/api-design.ts) ----------
+export interface MockupInfo {
+  id: string; projectId: string; documentId: string; screen: string; title: string; version: number; summary: string;
+  authorKind: 'agent' | 'owner'; participantId: string | null; runId: string | null; createdAt: string; bytes: number;
+}
+export interface Mockup extends Omit<MockupInfo, 'bytes'> { html: string }
+export interface MockupScreen extends MockupInfo { approvedVersion: number | null; changedSinceApproved: boolean; versions: number[] }
+export interface MockupsView {
+  documentId: string; screens: MockupScreen[];
+  approved: { versionId: string; number: number; mockups: MockupInfo[] } | null;
+}

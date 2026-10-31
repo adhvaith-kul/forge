@@ -245,7 +245,9 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .to-name .avatar { width: 2ch !important; height: 14px !important; font-size: 8px !important; }
 .input-wrap { position: relative; display: flex; align-items: flex-end; gap: 1ch; padding: var(--py-3) var(--px-3) var(--py-3) 3ch; border: 1px solid var(--line-strong); border-radius: var(--r-control);
   background: var(--canvas); transition: border-color var(--t-fast) var(--ease); }
-.input-wrap::before { content: var(--glyph-prompt); position: absolute; left: 1ch; top: 8px; color: var(--accent); font-weight: var(--w-strong); line-height: var(--lh-chat); }
+/* The prompt sits on the textarea's first line in every density: the same top offset (wrap + textarea padding), font size and line height. */
+.input-wrap::before { content: var(--glyph-prompt); position: absolute; left: 1ch; top: calc(var(--py-3) + var(--py-5)); color: var(--accent); font-weight: var(--w-strong);
+  font-size: var(--text-chat); line-height: var(--lh-chat); }
 .input-wrap:focus-within { border-color: var(--accent); }
 .input-wrap textarea { flex: 1; min-height: var(--row-lg); max-height: 260px; padding: var(--py-5) 0; border: 0; background: transparent; resize: none;
   font-size: var(--text-chat); line-height: var(--lh-chat); caret-color: var(--accent); }
@@ -1115,3 +1117,21 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
   .build-team-detail { position: static; height: auto; min-height: 60vh; }
   .pipe-row { grid-template-columns: minmax(0, 1fr); gap: 0 1ch; }
 }
+
+/* ---------- design stage (components/Design.tsx) ---------- */
+.design-items, .design-groups, .design-docs, .mockup-screens { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.design-item { display: flex; align-items: baseline; gap: var(--sx-2); min-height: var(--row); }
+.design-item-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.design-group, .design-doc, .mockup-screen { display: flex; align-items: baseline; gap: var(--sx-2); min-height: var(--row); padding: 0 var(--sx-1); }
+.design-doc-title, .mockup-screen-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mockup-preview { display: flex; flex-direction: column; gap: var(--s-2); padding-top: var(--py-2); border-top: 1px dashed var(--line); margin-top: var(--py-2); }
+.mockup-coverage { margin: 0; }
+.mockup-layout { display: grid; grid-template-columns: minmax(18ch, 26ch) minmax(0, 1fr); gap: var(--s-3) var(--sx-3); align-items: start; }
+.mockup-stage { min-width: 0; display: flex; flex-direction: column; gap: var(--s-2); }
+.mockup-toolbar { display: flex; align-items: center; gap: var(--sx-2); flex-wrap: wrap; }
+/* The page renders at the device's width and is scaled down to fit (Design.tsx); narrower devices are centred. */
+.mockup-viewport { overflow: hidden; border: 1px solid var(--line-strong); border-radius: var(--r-control); background: var(--surface);
+  display: flex; justify-content: center; }
+.mockup-scaler { position: relative; overflow: hidden; }
+.mockup-frame { display: block; border: 0; background: #fff; transform-origin: 0 0; }
+@media (max-width: 900px) { .mockup-layout { grid-template-columns: minmax(0, 1fr); } }

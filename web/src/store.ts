@@ -14,7 +14,7 @@ import { connectAppearanceSaver, receiveAppearance, scrollMotion } from './theme
 import { stageLines, type StageLine } from './stageStatus.ts';
 import {
   BUILD_TABS, DEFINE_RE, STAGES, buildPath, designPath, designProjectFromPath, roadmapPath, roadmapProjectFromPath, stageOfPath, workFromPath,
-  type BuildTab, type StageId,
+  groupsInStage, stageOfDiscussionView, stageOfGroup, type BuildTab, type StageId,
 } from './routes.ts';
 export { BUILD_TABS, STAGES, buildPath, designPath, roadmapPath, stageOfPath, workFromPath, type BuildTab, type StageId };
 
@@ -93,6 +93,8 @@ export interface State {
   settings: AppSettingsView | null;
   /** The active project's roadmap (tree, Next up, changes since the owner last marked them seen). */
   roadmap: RoadmapView | null;
+  /** Bumped on every artifact.updated event (documents and mockups); the Design stage refetches on it. */
+  designTick: number;
   /** Full roadmap history (newest last), loaded when an item's history or a message's changes are shown. */
   roadmapEvents: RoadmapEvent[] | null;
   /** When set, the roadmap highlights the changes one run made (opened from a message's roadmap chip). */
@@ -129,7 +131,7 @@ const blankSlice = (projectId: string | null): Slice => ({
 });
 
 let state: State = {
-  projects: [], archivedProjects: null, activeProjectId: null, groupsByProject: {}, optimistic: [], providers: [],
+  projects: [], archivedProjects: null, activeProjectId: null, groupsByProject: {}, optimistic: [], providers: [], designTick: 0,
   connection: 'connecting', sidebarOpen: false, toast: null, loaded: false, paneProjectId: null, ...blankSlice(null),
   appView: typeof location === 'undefined' ? 'main' : location.pathname === USAGE_PATH ? 'usage'
     : settingsTabFromPath(location.pathname) ? 'settings'
@@ -525,6 +527,7 @@ function scheduleReview() {
   reviewTimer = setTimeout(() => void loadReview().catch(() => {}), 150);
 }
 function onArtifactUpdated(artifactId: string) {
+  setState(s => ({ designTick: s.designTick + 1 }));
   clearTimeout(docTimer);
   docTimer = setTimeout(() => {
     void loadDocs().catch(() => {});
@@ -747,20 +750,44 @@ export function openTicket(ticketId: string | null) {
 /** Leaving Build from its header goes to Define (the discussion). */
 export function closeWork() { openStage('define'); }
 
+/** The project's group chats of one stage, most recently active first. */
+export function groupsOf(projectId: string, stage: 'define' | 'design', s: Pick<State, 'groupsByProject'> = state) {
+  return groupsInStage(s.groupsByProject[projectId] ?? [], stage);
+}
+
+/** A new design discussion (the designer + chosen Define participants), opened right away. */
+export async function createDesignDiscussion(b: { name?: string; topic?: string; includeParticipantIds?: string[] }) {
+  const pid = state.activeProjectId;
+  if (!pid) return;
+  const view = await api.createDesignGroup(pid, b);
+  await loadGroups(pid);
+  await selectGroup(view.group.id);
+  void loadStages();
+}
+
 /** Switch to a stage of the active project (a history entry; Back returns to the previous stage). */
 export function openStage(stage: StageId) {
   const pid = state.activeProjectId;
   if (!pid) return;
   if (stage === 'build') { openBuild(); return; }
+  // Define opens a Define group chat: the open one if it is one, else the most recently active.
+  if (stage === 'define' && state.groupView && stageOfGroup(state.groupView.group) !== 'define') {
+    const define = groupsOf(pid, 'define')[0];
+    if (define) { void attempt(() => selectGroup(define.id)); return; }
+  }
   const view = stage === 'define' ? 'main' : stage === 'design' ? 'design' : 'roadmap';
   setState({ appView: view, sidebarOpen: false });
   const path = stage === 'define' ? pathFor(pid, state.selectedGroupId, state.selectedDiscussionId) : stage === 'design' ? designPath(pid) : roadmapPath(pid);
   if (location.pathname !== path) history.pushState(null, '', path);
   if (stage === 'plan') void loadRoadmap().catch(() => {});
 }
-/** The stage the window shows now (undefined for app-wide pages). */
-export function currentStage(s: Pick<State, 'appView'> = state): StageId | undefined {
-  return s.appView === 'main' ? 'define' : s.appView === 'design' ? 'design' : s.appView === 'roadmap' ? 'plan' : s.appView === 'work' ? 'build' : undefined;
+/**
+ * The stage the window shows now (undefined for app-wide pages). A discussion belongs to its group chat's stage: a design
+ * discussion is part of Design (explicit `group.stage`).
+ */
+export function currentStage(s: Pick<State, 'appView'> & Partial<Pick<State, 'groupView'>> = state): StageId | undefined {
+  if (s.appView === 'main') return stageOfDiscussionView(s.groupView?.group.stage);
+  return s.appView === 'design' ? 'design' : s.appView === 'roadmap' ? 'plan' : s.appView === 'work' ? 'build' : undefined;
 }
 
 /**

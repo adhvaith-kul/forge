@@ -42,3 +42,12 @@ export function stageOfPath(path: string): StageId | undefined {
   return undefined;
 }
 
+
+/** The stage a group chat belongs to (its explicit `stage`; rows from before the Design stage are Define). */
+export const stageOfGroup = (g: { stage?: 'define' | 'design' }): 'define' | 'design' => (g.stage === 'design' ? 'design' : 'define');
+/** One stage's group chats, most recently active first (the sidebar lists them under that stage). */
+export function groupsInStage<G extends { stage?: 'define' | 'design'; lastActivityAt: string }>(groups: readonly G[], stage: 'define' | 'design'): G[] {
+  return groups.filter(g => stageOfGroup(g) === stage).sort((a, b) => b.lastActivityAt.localeCompare(a.lastActivityAt));
+}
+/** The stage a discussion view shows: its group chat's stage. */
+export const stageOfDiscussionView = (groupStage: 'define' | 'design' | undefined): StageId => (groupStage === 'design' ? 'design' : 'define');
