@@ -435,3 +435,7 @@ select.control, .field select, .kb-form select { padding-right: 3ch; }
 /* Collapsible: a long region cut to a whole number of lines, with a "Show N more lines" toggle below it. */
 .collapsible.is-cut { overflow: hidden; }
 .collapsible-toggle { align-self: flex-start; margin-top: var(--s-2); }
+
+/* MetaLine: short facts on one line, separated by one shared gap (2ch); wraps as a unit. Twisty: ▸/▾ of an expandable row. */
+.meta-line { display: inline-flex; align-items: baseline; flex-wrap: wrap; gap: 0 2ch; min-width: 0; }
+.twisty { flex: none; width: 1ch; color: var(--ink-3); }
