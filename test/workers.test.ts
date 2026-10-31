@@ -503,3 +503,12 @@ test('verdict contract: strict validation, schema output parsed only as exact JS
   assert.throws(() => verdictFromSchemaOutput('Approve. {"verdict":"approve"}'), /not the JSON/);
   assert.equal(verdictFromSchemaOutput(JSON.stringify(CHANGES('x'))).findings[0].summary, 'x');
 });
+
+test('worker instructions name the exact commands it may run and say files change only through the editing tools', async () => {
+  const { WORKER_PROMPT_FOR } = await import('../server/orchestrator/controller.ts');
+  const p = WORKER_PROMPT_FOR('claude_code', ['node --test']);
+  assert.match(p, /The commands you may run are exactly: `node --test`\./);
+  assert.match(p, /writing files through the shell is blocked/);
+  assert.match(p, /call worker_report/);
+  assert.match(WORKER_PROMPT_FOR('codex', []), /No commands are configured/);
+});

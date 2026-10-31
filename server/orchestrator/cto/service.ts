@@ -548,7 +548,7 @@ export class CtoService {
       node = await this.o.supervisor.spawn({
         projectId, kind: 'worker', harness: a.harness, name: `Worker ${t.id}-${attempt}`, role: 'worker', model: a.model, effort: a.effort, ticketAttempt: attempt,
         taskLabel: t.title, ticketId: t.id, worktreePath: wt.path, branch: wt.branch, cwd: wt.path, prompt, profile: 'worktree_write',
-        systemPrompt: WORKER_PROMPT_FOR(a.harness), ...fields, deferPrompt: true,
+        systemPrompt: WORKER_PROMPT_FOR(a.harness, this.o.projectSettings?.(projectId).checkCommands ?? []), ...fields, deferPrompt: true,
       });
     } catch (e) {
       cleanup();
