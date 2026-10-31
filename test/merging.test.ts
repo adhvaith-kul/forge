@@ -65,7 +65,7 @@ async function project(name: string, settings: Record<string, unknown>, script: 
   /** A Ready leaf item, its ticket, and attempt 1 started. Waits until the approved output is a merge candidate. */
   const ticket = async (title: string, until_: 'candidate' | 'started' = 'candidate') => {
     const item = app.roadmap.add(p.id, { kind: 'owner' }, { parentId: phase.id, level: 'feature', title, acceptance: ['It works'] });
-    app.roadmap.setStatus(item.id, { kind: 'owner' }, 'ready');
+    app.roadmap.markReadyWithoutApproval(item.id, 'test setup: no spec document');
     const t = app.tickets.create(p.id, item.id);
     assert.match(await tool('worker_spawn', { ticket_id: t.id, harness: 'claude_code', model: 'claude-sonnet-5-5', instructions: 'Build it' }), /^Started worker/);
     if (until_ === 'candidate') await candidate(t.id);

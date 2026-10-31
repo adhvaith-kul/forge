@@ -5,7 +5,7 @@ import type {
   ModelCatalog, OpenRouterAccountView, Participant, Project, Proposal, ProviderStatus, Repo, ReviewData, RoadmapEvent, RoadmapItem, RoadmapLevel,
   RoadmapLink, RoadmapStatus, RoadmapView, Run, SearchResult, Source, SourceChunk, SourceHit, SourceOutline, UsageView,
   AgentEvent, AgentsView, CtoDecision, CtoMessage, CtoNote, CtoNoteLog, CtoQuestion, CtoSettings, CtoView, Ticket, TicketDetail,
-  MergeCard, MergesView, OrchSettings, AppSettingsView, DiscussionDefaults, WorkDefaults, SystemInfo, BackupInfo, StageStatus,
+  MergeCard, MergesView, OrchSettings, AppSettingsView, DiscussionDefaults, WorkDefaults, SystemInfo, BackupInfo, StageSummary,
 } from './types.ts';
 import type { Appearance } from './theme.ts';
 
@@ -138,16 +138,20 @@ export const api = {
   sourceOriginalUrl: (id: string) => `/api/sources/${id}/original`,
 
   roadmap: (projectId: string) => call<RoadmapView>('GET', `/projects/${projectId}/roadmap`),
-  /** The project's stages with their one-line status (server/http/api-stages.ts). */
-  stages: (projectId: string) => call<{ stages: StageStatus[] }>('GET', `/projects/${projectId}/stages`),
+  /** Explicit counts per product stage (server/http/api-stage-summary.ts); web/src/stageStatus.ts formats the lines. */
+  stages: (projectId: string) => call<StageSummary>('GET', `/projects/${projectId}/stages`),
   roadmapEvents: (projectId: string, after = 0, limit = 500) =>
     call<{ events: RoadmapEvent[] }>('GET', `/projects/${projectId}/roadmap/events?after=${after}&limit=${limit}`),
   /** Explicit only: the owner pressed "Mark all seen". */
   roadmapSeen: (projectId: string, seq?: number) => call<{ seenSeq: number }>('POST', `/projects/${projectId}/roadmap/seen`, seq != null ? { seq } : {}),
   addRoadmapItem: (projectId: string, b: { level: RoadmapLevel; parentId?: string | null; title: string; summary?: string; acceptance?: string[];
     afterId?: string | null }) => call<RoadmapItem>('POST', `/projects/${projectId}/roadmap/items`, b),
-  updateRoadmapItem: (id: string, b: { title?: string; summary?: string; acceptance?: string[]; dependsOn?: string[] }) =>
+  updateRoadmapItem: (id: string, b: { title?: string; summary?: string; acceptance?: string[]; dependsOn?: string[]; hasUi?: boolean }) =>
     call<RoadmapItem>('PATCH', `/roadmap/items/${id}`, b),
+  /** What a move to `status` still needs (server gates, docs/ORCHESTRATOR.md §2.6); empty = allowed. */
+  roadmapGate: (id: string, status: RoadmapStatus) => call<{ status: RoadmapStatus; missing: string[] }>('GET', `/roadmap/items/${id}/gate?status=${status}`),
+  /** Owner's explicit, audited override: Ready although approvals are missing (reason required). */
+  roadmapReadyOverride: (id: string, reason: string) => call<RoadmapItem>('POST', `/roadmap/items/${id}/ready-override`, { reason }),
   moveRoadmapItem: (id: string, b: { parentId: string | null; afterId: string | null }) => call<RoadmapItem>('POST', `/roadmap/items/${id}/move`, b),
   setRoadmapStatus: (id: string, status: RoadmapStatus) => call<RoadmapItem>('POST', `/roadmap/items/${id}/status`, { status }),
   addRoadmapLink: (id: string, link: RoadmapLink) => call<RoadmapItem>('POST', `/roadmap/items/${id}/links`, link),

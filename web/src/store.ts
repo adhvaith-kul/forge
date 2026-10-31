@@ -8,9 +8,10 @@ import { useSyncExternalStore } from 'react';
 import { ApiError, api, token } from './api.ts';
 import type {
   ActivityEntry, ActivityUpdate, AppEvent, Discussion, DiscussionView, DocDetail, DocumentSummary, Effort, Group, GroupView, KbItem, Message, Project, ProviderStatus, Repo,
-  ReviewData, RoadmapEvent, RoadmapView, Run, Source, UsageView, AgentNode, AgentsView, CtoView, Ticket, MergesView, AppSettingsView, StageStatus,
+  ReviewData, RoadmapEvent, RoadmapView, Run, Source, UsageView, AgentNode, AgentsView, CtoView, Ticket, MergesView, AppSettingsView,
 } from './types.ts';
 import { connectAppearanceSaver, receiveAppearance, scrollMotion } from './theme.ts';
+import { stageLines, type StageLine } from './stageStatus.ts';
 import {
   BUILD_TABS, DEFINE_RE, STAGES, buildPath, designPath, designProjectFromPath, roadmapPath, roadmapProjectFromPath, stageOfPath, workFromPath,
   type BuildTab, type StageId,
@@ -84,8 +85,8 @@ export interface State {
   workTicket: string | null;
   /** The open sub-tab of Build › CTO. */
   ctoTab: 'chat' | 'questions' | 'decisions' | 'notes';
-  /** The active project's stages with their one-line status (GET /projects/:id/stages). */
-  stages: StageStatus[] | null;
+  /** The active project's stages with their one-line status (counts from GET /projects/:id/stages, formatted by stageStatus.ts). */
+  stages: StageLine[] | null;
   /** The open Settings tab (also in the URL). */
   settingsTab: SettingsTab;
   /** App-wide settings (appearance and defaults), loaded at start and on settings.updated. */
@@ -799,8 +800,8 @@ async function openStageFromUrl(path: string): Promise<boolean> {
 export async function loadStages() {
   const pid = state.activeProjectId;
   if (!pid) return;
-  const { stages } = await api.stages(pid);
-  if (state.activeProjectId === pid) setState({ stages });
+  const summary = await api.stages(pid);
+  if (state.activeProjectId === pid) setState({ stages: stageLines(summary) });
 }
 let stagesTimer: ReturnType<typeof setTimeout> | undefined;
 /** Events that can change a stage's line (documents, roadmap, agents, tickets, the CTO, discussions) refetch it once per burst. */

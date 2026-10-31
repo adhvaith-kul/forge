@@ -39,7 +39,8 @@ A project has exactly one roadmap. It is a tree of **items**:
 | `status` | See §2.2. |
 | `acceptance` | Ordered list of acceptance criteria (text). Needed before an item can be **Ready**. |
 | `dependsOn` | IDs of items that must be Done first. |
-| `links` | Typed references: `spec` (document ID + section path + version), `knowledge` (item ID), `message` (message ID), and later `ticket`, `pr`, `commit`. |
+| `hasUi` | Explicit flag: the item has a user interface, so it passes through Design (status **Designed**) before Ready. Changeable only while Planned or Specified. |
+| `links` | Typed references: `spec` (document ID + section path + version), `design` (a design document ID + optional section; the approved version is recorded when the item becomes Designed), `knowledge` (item ID), `message` (message ID), and `ticket`, `pr`, `commit`. |
 | `createdBy` | `owner`, a participant ID, or `orchestrator`. |
 
 ### 2.2 Statuses and who may set them
@@ -53,15 +54,25 @@ Only **leaf items** (items with no children) store a status. A parent's status i
 |---|---|---|
 | **Planned** | Agreed direction, not yet specified | Owner; discussion models |
 | **Specified** | Has acceptance criteria and a linked spec section | Owner; discussion models (only if those exist) |
-| **Ready** | Approved for implementation | **Owner only** |
+| **Designed** | Has a UI and a linked design document with an approved version (items without a UI skip it) | Owner; discussion models, e.g. the designer (only if those exist) |
+| **Ready** | Approved for implementation: the linked spec has an approved version, and a UI item is Designed | **Owner only** |
 | **In progress** | A ticket is being worked on | Owner (until the orchestrator exists); orchestrator, when it starts a ticket |
 | **In review** | Work is awaiting review or merge | Owner (until then); orchestrator, when a PR or merge request opens |
 | **Done** | Merged and its checks passed | Owner; orchestrator only with evidence: merge commit plus passing checks |
 | **Dropped** | No longer planned | **Owner only** |
 
 - **Reopening:** only the owner can move an item out of Done or Dropped.
-- **Moving back a step:** discussion models may move Specified back to Planned. Nothing else moves backwards without the owner.
-- **What models may edit:** discussion models may edit, reorder, add children to, or link only items whose own or derived status is still Planned or Specified. Anything Ready or later belongs to the owner, or later the orchestrator.
+- **Moving back a step:** discussion models may move Specified back to Planned and Designed back to Specified. Nothing else moves backwards without the owner.
+- **What models may edit:** discussion models may edit, reorder, add children to, or link only items whose own or derived status is still Planned, Specified or Designed. Anything Ready or later belongs to the owner, or the orchestrator.
+- **Approval gates (owner decision 2026-10-31, "per feature, approvals gate"):** every forward move out of Planned, Specified or Designed checks what it needs, for every actor **including the owner**:
+  - → Specified: acceptance criteria and a `spec` link.
+  - → Designed: that, plus "has a UI" and a `design` link to a document of kind `design` that has an approved version.
+  - → Ready (or any later status, so skipping is gated too): acceptance criteria, a `spec` link whose document has an approved version, and — with a UI — status Designed with its design still approved.
+  - Refusals name everything missing (`Can't mark "X" Ready yet: it needs …`); `GET /roadmap/items/:id/gate?status=` returns the same list before trying.
+  - Not gated: moving back, Dropped, and the orchestrator's pipeline from Ready on (In progress, In review, Done with evidence). The merge revert moves Done back to Ready, which is a backward move.
+  - New items always start Planned (they cannot have the approvals a later status needs).
+  - **Override:** the owner may mark an item Ready without its approvals through a separate action (`POST /roadmap/items/:id/ready-override {reason}`), with a required reason. It is recorded as its own event (`ready_override`, evidence lists what was missing) and shown in the history as "marked Ready without approval".
+- **Document kinds:** documents have an explicit kind, `spec` (default), `design` or `other`; the owner can change it (`PATCH /documents/:id {kind}`), `create_document` takes an optional kind.
 - **Enforcement:** these rules are enforced by the app for each kind of actor. A prompt cannot widen them.
 
 ### 2.3 Events: the full history
@@ -72,10 +83,10 @@ Every change is an append-only **roadmap event**:
 | `id` | Event ID |
 | `itemId` | The item it changed |
 | `actor` | `owner`, a participant ID, or `orchestrator:<run>` |
-| `action` | `create`, `update`, `move`, `status`, `link` or `delete` |
+| `action` | `create`, `update`, `move`, `status`, `link`, `delete`, `restore`, `undo` or `ready_override` |
 | `before`, `after` | The item before and after the change |
 | `reason` | Why it changed (one line) |
-| `evidence` | What it came from: message ID, ticket ID, PR URL, commit SHA or check results |
+| `evidence` | What it came from: message ID, ticket ID, PR URL, commit SHA or check results; for gated moves, the approved spec/design versions relied on (`specApproved`, `designApproved`) |
 | `at` | Timestamp |
 
 - **Undo** writes the inverse change as a new event. History is never rewritten.
@@ -84,10 +95,10 @@ Every change is an append-only **roadmap event**:
 ### 2.4 Discussion model tools
 - `roadmap_read`: the whole tree, or one branch of it.
 - `roadmap_add_item`: add an item under a parent.
-- `roadmap_update_item`: change title, summary or acceptance criteria.
+- `roadmap_update_item`: change title, summary, acceptance criteria, dependencies or `has_ui`.
 - `roadmap_move_item`: reorder, or move to another parent at the same level.
-- `roadmap_set_status`: only the transitions §2.2 allows models.
-- `roadmap_link`: add a link to an item.
+- `roadmap_set_status`: only the transitions §2.2 allows models (planned ↔ specified ↔ designed, one step, gated forward).
+- `roadmap_link`: add a link to an item (`spec`, `design`, `knowledge`, `message`; a design link must point to a design document).
 
 Each call requires a one-line `reason` and records the message it came from. The wrap-up synthesis ends by bringing the roadmap in line with what was concluded.
 
@@ -104,12 +115,20 @@ Each call requires a one-line `reason` and records the message it came from. The
   1. leaf items In progress, in roadmap order;
   2. then In review;
   3. then the first Ready leaf items whose dependencies are Done;
-  4. then the first Specified ones.
+  4. then Designed ones (waiting for the owner's Ready);
+  5. then the first Specified ones.
   Shows at most 5.
 - **Done** items show ✓ and are struck through. **Dropped** items are struck through, muted, and marked "Dropped".
 - **Progress:** each parent shows "x of y done", counting Done leaves out of all leaves that aren't Dropped.
 - **Recent changes:** items changed since the owner last viewed the roadmap are highlighted. Each agent message that changed the roadmap gets a chip ("Roadmap: added 2 features to Phase 2") that opens those changes.
 - **Briefing:** every discussion's briefing includes the roadmap outline (phases and features with their statuses, plus Next up).
+- **Stages (per item, fixed table `stageOf`):** Planned → **Define**; Specified with a UI → **Design**; Specified without a UI or Designed → **Plan**; Ready, In progress, In review → **Build**; Done; Dropped. Parents use their derived status and their own `hasUi`. The roadmap shows each leaf's stage as a tag and filters by stage.
+- **Stage summary:** `GET /projects/:id/stages` returns explicit counts for the stage status lines:
+  `define { documents {approved, changed, never} (kind spec), discussions {active, ended}, items (planned) }`,
+  `design { needsDesign (UI items specified), designed, documents {approved, changed, never} (kind design) }`,
+  `plan { byStatus {…every status}, ready, readyWaitingOnDependencies }`,
+  `build { tickets {phase: count}, mergesAwaitingOwner, runningAgents, workMode }`.
+  A document counts as `approved` when its head is the approved version, `changed` when an older version is approved, `never` otherwise.
 
 ## 3. The CTO agent
 

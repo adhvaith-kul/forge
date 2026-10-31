@@ -4,21 +4,40 @@ import { newId, nowIso, json, type Db, tx } from '../db/index.ts';
 
 export const LEVELS = ['phase', 'feature', 'subfeature', 'step'] as const;
 export type Level = typeof LEVELS[number];
-export const STATUSES = ['planned', 'specified', 'ready', 'in_progress', 'in_review', 'done', 'dropped'] as const;
+export const STATUSES = ['planned', 'specified', 'designed', 'ready', 'in_progress', 'in_review', 'done', 'dropped'] as const;
 export type Status = typeof STATUSES[number];
 
-export type LinkType = 'spec' | 'knowledge' | 'message' | 'ticket' | 'pr' | 'commit';
+export type LinkType = 'spec' | 'design' | 'knowledge' | 'message' | 'ticket' | 'pr' | 'commit';
 export interface Link { type: LinkType; ref: string; section?: string; version?: number; note?: string }
 
 export interface Item {
   id: string; projectId: string; parentId: string | null; level: Level; title: string; summary: string; position: number;
   status: Status; acceptance: string[]; dependsOn: string[]; links: Link[]; createdBy: string; createdInDiscussion: string | null;
+  /** Explicit: the item has a user interface, so it passes through Design (status `designed`) before Ready. */
+  hasUi: boolean;
   createdAt: string; updatedAt: string; deletedAt: string | null;
 }
+
+/** The product stage an item is in (docs/ORCHESTRATOR.md §2.6), from its status and hasUi by a fixed table. */
+export type Stage = 'define' | 'design' | 'plan' | 'build' | 'done' | 'dropped';
+export function stageOf(i: { status: Status; hasUi: boolean }): Stage {
+  switch (i.status) {
+    case 'planned': return 'define';
+    case 'specified': return i.hasUi ? 'design' : 'plan';
+    case 'designed': return 'plan';
+    case 'ready': case 'in_progress': case 'in_review': return 'build';
+    case 'done': return 'done';
+    case 'dropped': return 'dropped';
+  }
+}
+/** Statuses before an item is approved for implementation; forward moves out of these pass the gates. */
+const PRE_READY: Status[] = ['planned', 'specified', 'designed'];
 
 export interface TreeNode extends Item {
   /** Own status for leaves; derived for parents (fixed rules in `derive`). */
   effectiveStatus: Status;
+  /** Stage of the effective status (leaves: own; parents: derived status, hasUi of the parent itself). */
+  stage: Stage;
   derived: boolean;
   progress: { done: number; total: number };
   children: TreeNode[];
@@ -45,7 +64,8 @@ type Row = Record<string, any>;
 const mapItem = (r: Row): Item => ({
   id: r.id, projectId: r.project_id, parentId: r.parent_id, level: r.level, title: r.title, summary: r.summary, position: r.position,
   status: r.status, acceptance: json(r.acceptance, []), dependsOn: json(r.depends_on, []), links: json(r.links, []),
-  createdBy: r.created_by, createdInDiscussion: r.created_in_discussion, createdAt: r.created_at, updatedAt: r.updated_at, deletedAt: r.deleted_at,
+  createdBy: r.created_by, createdInDiscussion: r.created_in_discussion, hasUi: !!r.has_ui, createdAt: r.created_at, updatedAt: r.updated_at,
+  deletedAt: r.deleted_at,
 });
 const mapEvent = (r: Row): RoadmapEvent => ({
   seq: r.seq, id: r.id, projectId: r.project_id, itemId: r.item_id, actor: r.actor, action: r.action, before: json(r.before, null),
@@ -56,7 +76,7 @@ const mapEvent = (r: Row): RoadmapEvent => ({
 const rank = (s: Status) => STATUSES.indexOf(s);
 const actorId = (a: Actor) => a.kind === 'owner' ? 'owner' : a.kind === 'model' ? a.participantId : `orchestrator:${a.runId}`;
 /** Statuses a discussion model may still edit (anything later is approved for or under implementation). */
-const MODEL_EDITABLE: Status[] = ['planned', 'specified'];
+const MODEL_EDITABLE: Status[] = ['planned', 'specified', 'designed'];
 
 /**
  * Derived status of a parent from its non-deleted leaf descendants (docs/ORCHESTRATOR.md §2.2):
@@ -94,17 +114,18 @@ export class Roadmap {
     }
     const build = (i: Item): TreeNode => {
       const children = (byParent.get(i.id) ?? []).sort((a, b) => a.position - b.position).map(build);
-      if (!children.length) return { ...i, effectiveStatus: i.status, derived: false, children, progress: i.status === 'dropped' ? { done: 0, total: 0 } : { done: i.status === 'done' ? 1 : 0, total: 1 } };
+      if (!children.length) return { ...i, effectiveStatus: i.status, stage: stageOf(i), derived: false, children, progress: i.status === 'dropped' ? { done: 0, total: 0 } : { done: i.status === 'done' ? 1 : 0, total: 1 } };
       const leaves = children.flatMap(leafStatuses);
       const progress = children.reduce((p, c) => ({ done: p.done + c.progress.done, total: p.total + c.progress.total }), { done: 0, total: 0 });
-      return { ...i, effectiveStatus: derive(leaves), derived: true, children, progress };
+      const effectiveStatus = derive(leaves);
+      return { ...i, effectiveStatus, stage: stageOf({ status: effectiveStatus, hasUi: i.hasUi }), derived: true, children, progress };
     };
     return (byParent.get(null) ?? []).sort((a, b) => a.position - b.position).map(build);
   }
 
   /**
    * Next up (fixed rule): leaf items In progress in roadmap order, then In review, then Ready whose dependencies are all Done,
-   * then Specified. At most `limit`.
+   * then Designed (waiting for the owner's Ready), then Specified. At most `limit`.
    */
   nextUp(projectId: string, limit = 5): TreeNode[] {
     const flat: TreeNode[] = [];
@@ -116,6 +137,7 @@ export class Roadmap {
       ...flat.filter(n => n.status === 'in_progress'),
       ...flat.filter(n => n.status === 'in_review'),
       ...flat.filter(n => n.status === 'ready' && depsDone(n)),
+      ...flat.filter(n => n.status === 'designed'),
       ...flat.filter(n => n.status === 'specified'),
     ];
     return pick.slice(0, limit);
@@ -140,7 +162,7 @@ export class Roadmap {
   // ------------------------------------------------------------------ writes
 
   add(projectId: string, actor: Actor, input: { parentId?: string | null; level: Level; title: string; summary?: string; acceptance?: string[];
-    afterId?: string | null; status?: Status; reason?: string }): Item {
+    afterId?: string | null; status?: Status; hasUi?: boolean; reason?: string }): Item {
     return tx(this.db, () => {
       if (!LEVELS.includes(input.level)) throw new RoadmapError(`level must be one of ${LEVELS.join(', ')}`);
       const title = input.title?.trim();
@@ -153,33 +175,40 @@ export class Roadmap {
       if (actor.kind === 'orchestrator' && input.level !== 'step') throw new RoadmapError('The orchestrator may only add steps.', 403);
       const status = input.status ?? 'planned';
       if (actor.kind !== 'owner' && status !== 'planned') throw new RoadmapError('New items start as planned; use roadmap_set_status to mark one specified.', 403);
+      if (!STATUSES.includes(status)) throw new RoadmapError(`status must be one of ${STATUSES.join(', ')}`);
+      // A new item has no spec link or approvals yet, so it can only start at a status that needs none.
+      if (!['planned', 'dropped'].includes(status)) throw new RoadmapError(`New items start as planned (link the spec, then move it on); "${status}" needs approvals a new item cannot have.`);
       const position = this.positionAfter(projectId, parent?.id ?? null, input.afterId);
       const id = newId('rm_'); const now = nowIso();
       this.db.prepare(`INSERT INTO roadmap_items (id, project_id, parent_id, level, title, summary, position, status, acceptance, created_by,
-        created_in_discussion, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(id, projectId, parent?.id ?? null, input.level,
+        created_in_discussion, has_ui, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(id, projectId, parent?.id ?? null, input.level,
         title.slice(0, 200), (input.summary ?? '').trim(), position, status, JSON.stringify(cleanList(input.acceptance)), actorId(actor),
-        actor.kind === 'model' ? actor.discussionId : null, now, now);
+        actor.kind === 'model' ? actor.discussionId : null, input.hasUi ? 1 : 0, now, now);
       const item = this.item(id)!;
       this.record(projectId, item.id, actor, 'create', null, item, input.reason);
       return item;
     });
   }
 
-  update(id: string, actor: Actor, patch: { title?: string; summary?: string; acceptance?: string[]; dependsOn?: string[] }, reason?: string): Item {
+  update(id: string, actor: Actor, patch: { title?: string; summary?: string; acceptance?: string[]; dependsOn?: string[]; hasUi?: boolean }, reason?: string): Item {
     return tx(this.db, () => {
       const before = this.mustLive(id);
       if (actor.kind === 'model') this.requireModelEditable(before, 'edit');
       if (actor.kind === 'orchestrator') throw new RoadmapError('The orchestrator does not edit titles, acceptance criteria or structure; ask the owner.', 403);
       if (patch.dependsOn) for (const d of patch.dependsOn) this.mustLive(d, before.projectId);
+      if (patch.hasUi !== undefined && patch.hasUi !== before.hasUi && !['planned', 'specified'].includes(before.status)) {
+        throw new RoadmapError(`"Has a UI" can only change while the item is planned or specified ("${before.title}" is ${label(before.status)}); move it back to specified first.`, 409);
+      }
       const n = {
         title: patch.title !== undefined ? patch.title.trim().slice(0, 200) : before.title,
         summary: patch.summary !== undefined ? patch.summary.trim() : before.summary,
         acceptance: patch.acceptance !== undefined ? cleanList(patch.acceptance) : before.acceptance,
         dependsOn: patch.dependsOn !== undefined ? [...new Set(patch.dependsOn.filter(d => d !== id))] : before.dependsOn,
+        hasUi: patch.hasUi !== undefined ? patch.hasUi : before.hasUi,
       };
       if (!n.title) throw new RoadmapError('title must not be empty');
-      this.db.prepare('UPDATE roadmap_items SET title=?, summary=?, acceptance=?, depends_on=?, updated_at=? WHERE id=?')
-        .run(n.title, n.summary, JSON.stringify(n.acceptance), JSON.stringify(n.dependsOn), nowIso(), id);
+      this.db.prepare('UPDATE roadmap_items SET title=?, summary=?, acceptance=?, depends_on=?, has_ui=?, updated_at=? WHERE id=?')
+        .run(n.title, n.summary, JSON.stringify(n.acceptance), JSON.stringify(n.dependsOn), n.hasUi ? 1 : 0, nowIso(), id);
       const after = this.item(id)!;
       this.record(before.projectId, id, actor, 'update', before, after, reason);
       return after;
@@ -214,9 +243,38 @@ export class Roadmap {
       if (this.liveChildren(id).length) throw new RoadmapError(`"${before.title}" has sub-items; its status is derived from them.`);
       if (status === before.status) return before;
       this.checkTransition(before, status, actor, evidence);
-      this.db.prepare('UPDATE roadmap_items SET status=?, updated_at=? WHERE id=?').run(status, nowIso(), id);
+      const gate = this.gateFor(before, status, actor);
+      if (gate && gate.missing.length) throw new RoadmapError(gateMessage(before, status, gate.missing), 409);
+      // The approved versions the gate relied on are recorded on the links (design) and in the event's evidence.
+      const links = gate ? before.links.map(l => (l.type === 'design' && gate.designVersions[l.ref] != null ? { ...l, version: gate.designVersions[l.ref] } : l)) : before.links;
+      this.db.prepare('UPDATE roadmap_items SET status=?, links=?, updated_at=? WHERE id=?').run(status, JSON.stringify(links), nowIso(), id);
       const after = this.item(id)!;
-      this.record(before.projectId, id, actor, 'status', before, after, reason, evidence);
+      this.record(before.projectId, id, actor, 'status', before, after, reason, gate ? { ...evidence, ...gate.evidence } : evidence);
+      return after;
+    });
+  }
+
+  /** What a move to `status` would still need (empty: allowed). For the UI to show before the owner tries. */
+  gateCheck(id: string, status: Status, actor: Actor = { kind: 'owner' }): string[] {
+    const item = this.mustLive(id);
+    return this.gateFor(item, status, actor)?.missing ?? [];
+  }
+
+  /**
+   * Owner only, explicit and audited: mark a leaf Ready although its approvals are missing. Requires a reason; recorded as
+   * its own action (`ready_override`) with the missing approvals listed, so it is never mistaken for a gated Ready.
+   */
+  markReadyWithoutApproval(id: string, reason: string): Item {
+    return tx(this.db, () => {
+      const before = this.mustLive(id);
+      const why = (reason ?? '').trim();
+      if (!why) throw new RoadmapError('A reason is required to mark an item Ready without its approvals.');
+      if (this.liveChildren(id).length) throw new RoadmapError(`"${before.title}" has sub-items; its status is derived from them.`);
+      if (!PRE_READY.includes(before.status)) throw new RoadmapError(`"${before.title}" is already ${label(before.status)}.`, 409);
+      const missing = this.gateFor(before, 'ready', { kind: 'owner' })?.missing ?? [];
+      this.db.prepare('UPDATE roadmap_items SET status=?, updated_at=? WHERE id=?').run('ready', nowIso(), id);
+      const after = this.item(id)!;
+      this.record(before.projectId, id, { kind: 'owner' }, 'ready_override', before, after, why, { override: true, missing });
       return after;
     });
   }
@@ -282,8 +340,8 @@ export class Roadmap {
         this.db.prepare('UPDATE roadmap_items SET deleted_at=?, updated_at=? WHERE id=?').run(now, now, ev.itemId);
       } else if (before) {
         this.db.prepare(`UPDATE roadmap_items SET parent_id=?, title=?, summary=?, position=?, status=?, acceptance=?, depends_on=?, links=?,
-          deleted_at=?, updated_at=? WHERE id=?`).run(before.parentId, before.title, before.summary, before.position, before.status,
-          JSON.stringify(before.acceptance), JSON.stringify(before.dependsOn), JSON.stringify(before.links), before.deletedAt, now, ev.itemId);
+          has_ui=?, deleted_at=?, updated_at=? WHERE id=?`).run(before.parentId, before.title, before.summary, before.position, before.status,
+          JSON.stringify(before.acceptance), JSON.stringify(before.dependsOn), JSON.stringify(before.links), before.hasUi ? 1 : 0, before.deletedAt, now, ev.itemId);
       }
       const after = this.item(ev.itemId)!;
       const undoId = this.record(current.projectId, ev.itemId, { kind: 'owner' }, ev.action === 'delete' ? 'restore' : 'undo', current, after, reason, {}, ev.id);
@@ -334,18 +392,73 @@ export class Roadmap {
   private checkTransition(item: Item, to: Status, actor: Actor, evidence: Record<string, unknown>) {
     if (actor.kind === 'owner') return;                       // the owner may set any status, including reopening
     if (actor.kind === 'model') {
-      if (to === 'specified' && item.status === 'planned') {
-        if (!item.acceptance.length) throw new RoadmapError('Add acceptance criteria before marking it specified.');
-        if (!item.links.some(l => l.type === 'spec')) throw new RoadmapError('Link the spec section (roadmap_link type "spec") before marking it specified.');
-        return;
-      }
-      if (to === 'planned' && item.status === 'specified') return;
-      throw new RoadmapError(`Discussion models can only move items between planned and specified. "${to}" is set by the owner${['in_progress', 'in_review', 'done'].includes(to) ? ' (or, later, the orchestrator)' : ''}.`, 403);
+      // Forward one step (the gates in gateFor check what each needs) or back one step; nothing beyond designed.
+      const allowed: [Status, Status][] = [['planned', 'specified'], ['specified', 'planned'], ['specified', 'designed'], ['designed', 'specified']];
+      if (allowed.some(([a, b]) => a === item.status && b === to)) return;
+      throw new RoadmapError(`Discussion models can move items between planned, specified and designed only (one step at a time). "${to}" is set by the owner${['in_progress', 'in_review', 'done'].includes(to) ? ' (or the orchestrator)' : ''}.`, 403);
     }
     // Orchestrator (future): only along the build pipeline, with evidence for Done.
     const allowed: Partial<Record<Status, Status>> = { ready: 'in_progress', in_progress: 'in_review', in_review: 'done' };
     if (allowed[item.status] !== to) throw new RoadmapError(`The orchestrator cannot move an item from ${item.status} to ${to}.`, 403);
     if (to === 'done' && !(evidence.mergeCommit && evidence.checksPassed === true)) throw new RoadmapError('Done requires evidence: mergeCommit and checksPassed.', 403);
+  }
+
+  /**
+   * The approval gates (docs/ORCHESTRATOR.md §2.6), for every actor including the owner. Only forward moves out of the
+   * pre-Ready statuses are gated; moving back, dropping and the orchestrator's build pipeline (from Ready on) are not.
+   *   → specified: acceptance criteria and a spec link.
+   *   → designed: specified's needs, "has a UI", and a design link whose document is a design document with an approved version.
+   *   → ready or later: a spec link whose document has an approved version; with a UI, the item must be designed and its
+   *     design link's document still approved. Returns null when the move is not gated.
+   */
+  private gateFor(item: Item, to: Status, actor: Actor): { missing: string[]; designVersions: Record<string, number>; evidence: Record<string, unknown> } | null {
+    if (actor.kind === 'orchestrator') return null;
+    if (!PRE_READY.includes(item.status) || rank(to) <= rank(item.status) || to === 'dropped') return null;
+    const missing: string[] = [];
+    const designVersions: Record<string, number> = {};
+    const evidence: Record<string, unknown> = {};
+    const specLinks = item.links.filter(l => l.type === 'spec');
+    if (!item.acceptance.length) missing.push('acceptance criteria');
+    if (!specLinks.length) missing.push('a link to its spec section');
+    const designOk = () => {
+      if (!item.hasUi) { missing.push('"has a UI" set (only items with a UI are designed)'); return; }
+      const designLinks = item.links.filter(l => l.type === 'design');
+      if (!designLinks.length) { missing.push('a link to its design'); return; }
+      const approved = designLinks.map(l => ({ l, d: this.doc(l.ref, item.projectId) })).filter(x => x.d && x.d.kind === 'design' && x.d.approvedNumber != null);
+      if (!approved.length) {
+        // Name the most specific gap: an unapproved design document if one is linked, else what the first link is.
+        const docs = designLinks.map(l => ({ l, d: this.doc(l.ref, item.projectId) }));
+        const design = docs.find(x => x.d?.kind === 'design');
+        const first = docs[0];
+        missing.push(design ? `an approved version of the design "${design.d!.title}"`
+          : !first.d ? `the linked design document (${first.l.ref} not found)` : `a design document ("${first.d.title}" is a ${first.d.kind} document)`);
+        return;
+      }
+      for (const x of approved) designVersions[x.l.ref] = x.d!.approvedNumber!;
+      evidence.designApproved = approved.map(x => ({ document: x.l.ref, version: x.d!.approvedNumber }));
+    };
+    if (to === 'designed') { designOk(); return { missing, designVersions, evidence }; }
+    if (to === 'specified') return { missing, designVersions, evidence };
+    // → ready, in_progress, in_review or done
+    if (specLinks.length) {
+      const approved = specLinks.map(l => ({ l, d: this.doc(l.ref, item.projectId) })).filter(x => x.d && x.d.approvedNumber != null);
+      if (!approved.length) {
+        const d = this.doc(specLinks[0].ref, item.projectId);
+        missing.push(d ? `an approved version of the spec "${d.title}"` : `the linked spec document (${specLinks[0].ref} not found)`);
+      } else evidence.specApproved = approved.map(x => ({ document: x.l.ref, version: x.d!.approvedNumber }));
+    }
+    if (item.hasUi) {
+      if (item.status !== 'designed') missing.push('to be designed first (it has a UI)');
+      else designOk();
+    }
+    return { missing, designVersions, evidence };
+  }
+
+  /** A linked document (same project): its kind and approved version number, read from the artifacts tables. */
+  private doc(id: string, projectId: string): { title: string; kind: string; approvedNumber: number | null } | undefined {
+    const r = this.db.prepare(`SELECT a.title, a.kind, v.number AS approved FROM artifacts a LEFT JOIN artifact_versions v ON v.id = a.approved_version_id
+      WHERE a.id = ? AND a.project_id = ?`).get(id, projectId) as Row | undefined;
+    return r ? { title: r.title, kind: r.kind, approvedNumber: r.approved ?? null } : undefined;
   }
 
   private requireModelEditable(item: Item, verb: string) {
@@ -394,6 +507,13 @@ export class Roadmap {
 }
 
 function leafStatuses(n: TreeNode): Status[] { return n.children.length ? n.children.flatMap(leafStatuses) : [n.status]; }
+const label = (s: Status) => s.replace('_', ' ');
+const STATUS_WORD: Record<Status, string> = { planned: 'Planned', specified: 'Specified', designed: 'Designed', ready: 'Ready', in_progress: 'In progress',
+  in_review: 'In review', done: 'Done', dropped: 'Dropped' };
+/** One specific refusal listing every missing approval, e.g. `Can't mark "X" Ready yet: it needs an approved version of the spec "Y".` */
+function gateMessage(item: Item, to: Status, missing: string[]): string {
+  return `Can't mark "${item.title}" ${STATUS_WORD[to]} yet: it needs ${missing.length > 1 ? `${missing.slice(0, -1).join(', ')} and ${missing.at(-1)}` : missing[0]}.`;
+}
 const cleanList = (xs: unknown) => (Array.isArray(xs) ? xs.map(x => String(x).trim()).filter(Boolean).slice(0, 50) : []);
 const clean = (l: Link): Link => ({ type: l.type, ref: String(l.ref), ...(l.section ? { section: String(l.section) } : {}),
   ...(l.version != null ? { version: Number(l.version) } : {}), ...(l.note ? { note: String(l.note).slice(0, 200) } : {}) });
@@ -401,7 +521,8 @@ const clean = (l: Link): Link => ({ type: l.type, ref: String(l.ref), ...(l.sect
 /** Deterministic summary of a run's roadmap changes for the message chip, e.g. "added 2 features, updated 1 step". */
 export function summarizeEvents(events: RoadmapEvent[]): string {
   const counts = new Map<string, number>();
-  const verb: Record<string, string> = { create: 'added', update: 'updated', move: 'moved', status: 'changed status of', link: 'linked', delete: 'removed' };
+  const verb: Record<string, string> = { create: 'added', update: 'updated', move: 'moved', status: 'changed status of', link: 'linked', delete: 'removed',
+    ready_override: 'marked Ready without approval', restore: 'restored', undo: 'undid a change to' };
   for (const e of events) {
     const level = ((e.after ?? e.before) as Item | null)?.level ?? 'item';
     const key = `${verb[e.action] ?? e.action}|${level}`;
