@@ -27,9 +27,9 @@ Open **Providers** in the sidebar and choose **Sign in with ChatGPT**. Claude wo
 - **Structure.** Projects contain **groups**: persistent chats with chosen participants. Groups contain **discussions**: bounded sessions that start with fresh model sessions and the project briefing. A new discussion asks for a topic; left empty, it is named with the date and time.
 - **Addressing.** Use `@GPT`, `@Claude` or `@all`. A message that starts with @mentions goes only to those participants. With no mention, the "To" chip shows who will get it.
 - **Modes** (the menu in the header):
-  - **Only who I address:** agents' questions to each other wait for your click.
-  - **Let them discuss:** agents can ask each other, up to N automatic turns.
-  - **Until they agree:** continues until every agent marks [settled], one needs you, or the ceiling is reached.
+  - **Reply only when asked:** agents' questions to each other wait for your click.
+  - **Automatic, up to N turns:** agents can ask each other, up to N automatic turns.
+  - **Until they settle:** continues until every agent marks [settled], one needs you, or the ceiling is reached.
 
   All limits are enforced by the app.
 - **While models work**, one line above the composer shows who is replying, who is next, the automatic-turn count, and Stop.

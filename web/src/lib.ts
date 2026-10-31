@@ -153,11 +153,14 @@ export const EFFORT_LABEL: Record<string, string> = {
   none: 'None', minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max',
 };
 
-export const MODE_LABEL = { manual: 'Only who I address', auto: 'Let them discuss', settle: 'Until they agree' } as const;
+/** The discussion modes' names; `modeLabel` adds the automatic mode's turn limit ("Automatic, up to 3 turns"). */
+export const MODE_LABEL = { manual: 'Reply only when asked', auto: 'Automatic', settle: 'Until they settle' } as const;
+export const modeLabel = (mode: keyof typeof MODE_LABEL, limit: number) =>
+  mode === 'auto' ? `Automatic, up to ${limit} turn${limit === 1 ? '' : 's'}` : MODE_LABEL[mode];
 export const MODE_DESC = {
   manual: 'Agents answer you; their questions to each other wait for your click.',
   auto: 'Agents can ask each other, up to a limit per message.',
-  settle: 'Continues until they agree, need you, or reach the ceiling.',
+  settle: 'Continues until they settle (agree), need you, or reach the ceiling.',
 } as const;
 
 export const REASON_LABEL: Record<string, string> = {
