@@ -5,6 +5,7 @@ import { api } from '../../api.ts';
 import { attempt, loadReview, readPref, refreshCto, setState, useStore, writePref } from '../../store.ts';
 import type { AgentNode, CtoDecision, CtoNote, CtoNoteLog, CtoQuestion, CtoView, Ticket } from '../../types.ts';
 import { timeLabel } from '../../lib.ts';
+import { StarterChips } from '../Starters.tsx';
 import { Markdown } from '../Markdown.tsx';
 import { Prose, Button, Card, Checkbox, ClaudeStar, IconButton, RadioGroup, Tabs, Tag, confirmAction, cx } from '../../ui/index.ts';
 import { is } from '../../shortcuts.ts';
@@ -67,6 +68,7 @@ function CtoChat({ cto, workMode }: { cto: CtoView; workMode: boolean }) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const scroller = useRef<HTMLDivElement>(null);
+  const input = useRef<HTMLTextAreaElement>(null);
   const items: ChatItem[] = useMemo(() => [
     ...cto.messages.map(m => ({ id: m.id, at: m.createdAt, kind: m.role, text: m.text })),
     ...cto.statusPosts.map(p => ({ id: p.id, at: p.createdAt, kind: 'post' as const, text: p.text })),
@@ -84,7 +86,10 @@ function CtoChat({ cto, workMode }: { cto: CtoView; workMode: boolean }) {
   return (
     <div className="cto-chat">
       <div className="cto-scroll" ref={scroller}>
-        {items.length === 0 && <p className="hint cto-empty">Ask the CTO what is being built, what is blocked, or to plan the next tickets. It reads the roadmap, tickets and agent runs, and can only read the repository.</p>}
+        {items.length === 0 && <>
+          <p className="hint cto-empty">Ask the CTO what is being built, what is blocked, or to plan the next tickets. It reads the roadmap, tickets and agent runs, and can only read the repository.</p>
+          {workMode && <StarterChips stage="build" onPick={t => { setText(t); requestAnimationFrame(() => input.current?.focus()); }} />}
+        </>}
         {items.map(i => i.kind === 'app' ? <p key={i.id} className="notice">{i.text}</p> : (
           <article key={i.id} className={cx('cto-msg', `is-${i.kind}`)}>
             <header className="msg-head">
@@ -100,7 +105,7 @@ function CtoChat({ cto, workMode }: { cto: CtoView; workMode: boolean }) {
         <IconButton label="Dismiss" icon="close" size="sm" onClick={() => setError(null)} /></div>}
       {workMode ? (
         <div className="input-wrap cto-input">
-          <textarea value={text} rows={2} aria-label="Message the CTO" placeholder="Message the CTO…" onChange={e => setText(e.target.value)}
+          <textarea ref={input} value={text} rows={2} aria-label="Message the CTO" placeholder="Message the CTO…" onChange={e => setText(e.target.value)}
             onKeyDown={e => { if (is('cto.send', { ...e, isComposing: e.nativeEvent.isComposing })) { e.preventDefault(); void send(); } }} />
           <IconButton label="Send" icon="send" className="send-btn" disabled={!text.trim() || busy} onClick={() => void send()} />
         </div>

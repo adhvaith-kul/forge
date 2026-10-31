@@ -108,6 +108,8 @@ export interface State {
   roadmap: RoadmapView | null;
   /** Bumped on every artifact.updated event (documents and mockups); the Design stage refetches on it. */
   designTick: number;
+  /** Text a starter chip put into the discussion composer (consumed once; `id` makes each pick distinct). */
+  composerPrefill: { id: number; text: string } | null;
   /** Full roadmap history (newest last), loaded when an item's history or a message's changes are shown. */
   roadmapEvents: RoadmapEvent[] | null;
   /** When set, the roadmap highlights the changes one run made (opened from a message's roadmap chip). */
@@ -147,7 +149,7 @@ const blankSlice = (projectId: string | null): Slice => ({
 });
 
 let state: State = {
-  projects: [], archivedProjects: null, activeProjectId: null, groupsByProject: {}, optimistic: [], providers: [], designTick: 0,
+  projects: [], archivedProjects: null, activeProjectId: null, groupsByProject: {}, optimistic: [], providers: [], designTick: 0, composerPrefill: null,
   connection: 'connecting', sidebarOpen: false, toast: null, loaded: false, paneProjectId: null, ...blankSlice(null),
   paneWide: readPref<boolean>('paneWide', false),
   windowW: typeof window === 'undefined' ? 1440 : window.innerWidth,
@@ -1352,3 +1354,7 @@ export function participantsById(): Map<string, NonNullable<State['groupView']>[
 }
 
 export type { Run };
+
+/** A starter chip: put a fixed prompt into the discussion composer (the owner edits and sends it). */
+let prefillSeq = 0;
+export function prefillComposer(text: string) { setState({ composerPrefill: { id: ++prefillSeq, text } }); }
