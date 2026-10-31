@@ -640,6 +640,9 @@ function reviewerEvents(thread: string, verdict: string, tokens: number): Ev[] {
 function seedWork(projectId: string, rm: Roadmap, id: (t: string) => string) {
   // Seeded history must not drive the live procedure (checks, reviewers); seedMerging restores the controller afterwards.
   quietTickets = app.tickets.effectListeners.splice(0);
+  // The seeded tickets have no repository: the live QA hook (which runs before a worker starts) is off for this seed;
+  // the QA lane is seeded explicitly below.
+  app.orchSettings.update(projectId, { specialists: { qa: { enabled: false } } }, { openrouterReady: false });
   const owner: Actor = { kind: 'owner' };
   const t = app.tickets;
   const wt = (ticket: string, n: number) => ({ worktreePath: path.join(dataDir, 'worktrees', `${ticket}-${n}`), branch: `al/${ticket}-${n}` });
@@ -814,9 +817,6 @@ function seedWork(projectId: string, rm: Roadmap, id: (t: string) => string) {
     say('Documenting the CSV export in docs/analytics.md, citing a1b2c3d.', 'claude-sonnet-5-5', { name: 'Edit', input: { file_path: 'docs/analytics.md' } }),
   ], 2, 0);
   t.recordAttempt(docs.id, 1, { workerNodeId: w1, ...dw, baseSha: 'a1b2c3d' });
-
-  // Seeded tickets have no repository, so the live QA hook's own runs failed at creation; keep only the seeded QA run.
-  app.db.prepare("DELETE FROM qa_runs WHERE project_id=? AND status='failed'").run(projectId);
 
   // The CTO's memory.
   const m = app.ctoMemory;

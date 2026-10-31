@@ -104,3 +104,113 @@ test('chart: CTO › tickets (waiting first) › agents; done tickets fold into 
   assert.equal(chartMove(folded, ids, wp.id, 'up'), `t:${tp.id}`);
   assert.equal(chartMove(folded, ids, `t:${tp.id}`, 'up'), 'cto');
 });
+
+// ------------------------------------------------------------------------------------------------ chart v2 (role lanes)
+import {
+  CTO_KEY, chartLanes, laneMove, laneOf, parseSelection, pipelineOf, qaLine, reviewLine, ticketActionOf, ticketBadges, ticketKey, ticketTone, agentTone,
+} from '../web/src/teamModel.ts';
+
+test('Done for Codex reviewers: a completed turn (meta.lastResult from turn/completed) or a recorded verdict, when the app stopped it', () => {
+  assert.equal(shownState(node({ kind: 'reviewer', harness: 'codex', state: 'stopped', stoppedBy: 'app', meta: { lastResult: { subtype: 'success', source: 'codex' } } })).label, 'Done');
+  assert.equal(shownState(node({ kind: 'reviewer', harness: 'codex', state: 'stopped', stoppedBy: 'app',
+    review: { id: 'r', reviewer: 'gpt', output: 1, role: null, verdict: 'approve', findings: 0, flaggedForOwner: false } })).label, 'Done', 'older nodes: the recorded verdict');
+  assert.equal(shownState(node({ kind: 'reviewer', harness: 'codex', state: 'stopped', stoppedBy: 'app' })).key, 'stopped', 'no result and no verdict: Stopped');
+  assert.equal(shownState(node({ kind: 'reviewer', harness: 'codex', state: 'stopped', stoppedBy: 'owner',
+    review: { id: 'r', reviewer: 'gpt', output: 1, role: null, verdict: 'approve', findings: 0, flaggedForOwner: false } })).label, 'Stopped by you');
+});
+
+test('lanes: one row per role in a fixed order, only the lanes some visible column uses; empty slots keep columns aligned', () => {
+  const a = ticket({ phase: 'reviewing' }); const b = ticket({ phase: 'working' }); const done = ticket({ phase: 'merged' });
+  const nodes = [
+    node({ ticketId: a.id, ticketAttempt: 1, role: 'qa', state: 'stopped', stoppedBy: 'app', meta: { lastResult: { subtype: 'success' } } }),
+    node({ ticketId: a.id, ticketAttempt: 1 }),
+    node({ ticketId: a.id, ticketAttempt: 1, kind: 'reviewer', harness: 'codex', ticketOutput: 1 }),
+    node({ ticketId: a.id, ticketAttempt: 1, kind: 'reviewer', role: 'designer', ticketOutput: 1 }),
+    node({ ticketId: b.id, ticketAttempt: 1 }),
+    node({ ticketId: done.id, ticketAttempt: 1, kind: 'reviewer', role: 'security', ticketOutput: 1, state: 'completed' }),
+  ];
+  const team = buildTeam(nodes, [a, b, done]);
+  const active = chartLanes(team, false);
+  assert.deepEqual(active.lanes, ['qa', 'worker', 'review:gpt', 'review:designer'], 'security lane only appears with its (done) ticket shown');
+  assert.deepEqual(active.columns.map(c => c.id), [ticketKey(a.id), ticketKey(b.id)]);
+  assert.equal(active.doneCount, 1);
+  const bCol = active.columns[1];
+  assert.equal(bCol.cells.qa, undefined, 'an empty slot where the ticket has no QA');
+  assert.ok(bCol.cells.worker);
+  const all = chartLanes(team, true);
+  assert.deepEqual(all.columns.map(c => c.id).at(-1), ticketKey(done.id), 'done tickets last, with All');
+  assert.ok(all.columns.at(-1)!.muted);
+  assert.ok(all.lanes.includes('review:security'));
+});
+
+test('lanes: the latest agent of a role wins (newest output); sub-agents are never boxes; laneOf by explicit role, kind or harness', () => {
+  const t = ticket({ phase: 'reviewing' });
+  const r1 = node({ ticketId: t.id, ticketAttempt: 1, kind: 'reviewer', harness: 'codex', ticketOutput: 1, state: 'completed' });
+  const r2 = node({ ticketId: t.id, ticketAttempt: 1, kind: 'reviewer', harness: 'codex', ticketOutput: 2 });
+  const w = node({ ticketId: t.id, ticketAttempt: 1 });
+  const sub = node({ ticketId: t.id, parentId: w.id, rootId: w.id, kind: 'subagent', name: 'Explore' });
+  const l = chartLanes(buildTeam([r1, r2, w, sub], [t]), false);
+  assert.equal(l.columns[0].cells['review:gpt']!.id, r2.id);
+  assert.equal(laneOf(sub), null);
+  assert.equal(laneOf(node({ kind: 'reviewer', harness: 'claude_code' })), 'review:claude');
+  assert.equal(laneOf(node({ kind: 'reviewer', harness: 'codex', review: { id: 'x', reviewer: 'openrouter', output: 1, role: null, verdict: 'approve', findings: 0, flaggedForOwner: false } })), 'review:openrouter');
+  assert.equal(laneOf(node({ kind: 'worker', role: 'writer' })), 'writer');
+});
+
+test('keyboard on the lane grid: ↓ from the CTO to the first ticket, ↓ skips empty slots, ← → stay in the row, ↑ from a ticket to the CTO', () => {
+  const a = ticket({ phase: 'reviewing' }); const b = ticket({ phase: 'working' });
+  const aw = node({ ticketId: a.id, ticketAttempt: 1 });
+  const ar = node({ ticketId: a.id, ticketAttempt: 1, kind: 'reviewer', harness: 'codex', ticketOutput: 1 });
+  const bq = node({ ticketId: b.id, ticketAttempt: 1, role: 'qa' });
+  const br = node({ ticketId: b.id, ticketAttempt: 1, kind: 'reviewer', harness: 'codex', ticketOutput: 1 });
+  const l = chartLanes(buildTeam([aw, ar, bq, br], [a, b]), false);
+  assert.deepEqual(l.lanes, ['qa', 'worker', 'review:gpt']);
+  assert.equal(laneMove(l, CTO_KEY, 'down'), ticketKey(a.id));
+  assert.equal(laneMove(l, ticketKey(a.id), 'up'), CTO_KEY);
+  assert.equal(laneMove(l, ticketKey(a.id), 'down'), aw.id, 'skips A\'s empty QA slot');
+  assert.equal(laneMove(l, aw.id, 'down'), ar.id);
+  assert.equal(laneMove(l, ar.id, 'right'), br.id);
+  assert.equal(laneMove(l, aw.id, 'right'), null, 'B has no worker in that row');
+  assert.equal(laneMove(l, br.id, 'up'), bq.id, 'skips B\'s empty worker slot');
+  assert.equal(laneMove(l, ticketKey(a.id), 'right'), ticketKey(b.id));
+});
+
+test('selection keys: CTO, ticket:<id>, or an agent id', () => {
+  assert.deepEqual(parseSelection('cto'), { kind: 'cto' });
+  assert.deepEqual(parseSelection('ticket:t_1'), { kind: 'ticket', id: 't_1' });
+  assert.deepEqual(parseSelection('ag_1'), { kind: 'agent', id: 'ag_1' });
+  assert.equal(parseSelection(null), null);
+});
+
+test('box contents: pipeline, badges, action, QA and review lines, and tones — fixed tables over explicit fields', () => {
+  assert.deepEqual(pipelineOf('reviewing'), ['done', 'done', 'current', 'todo']);
+  assert.deepEqual(pipelineOf('awaiting_merge'), ['done', 'done', 'done', 'attention']);
+  assert.deepEqual(pipelineOf('merged'), ['done', 'done', 'done', 'done']);
+  const t = ticket({ phase: 'awaiting_merge', attempt: 2, latest: { attempt: 2, output: 1, checks: 'passed', mergeStatus: 'awaiting_owner',
+    reviews: [{ reviewer: 'gpt', role: null, nodeId: null, verdict: 'approve' }, { reviewer: 'gpt', role: 'security', nodeId: null, verdict: 'request_changes', findings: 1, flaggedForOwner: true }] } });
+  assert.deepEqual(ticketBadges(t).map(b => b.text), ['↻2', 'out 1/3', '✓chk', '✓GPT', '⚑Sec']);
+  assert.deepEqual(ticketActionOf(t), { kind: 'merge', label: 'Review merge' });
+  assert.equal(ticketActionOf(ticket({ phase: 'working', waitingQuestion: { source: 'cto', text: 'q', questionId: 'q1', nodeId: null } }))!.kind, 'answer');
+  assert.equal(ticketActionOf(ticket({ phase: 'working' })), null);
+  assert.equal(qaLine(ticket({ latest: { attempt: 1, output: 1, checks: null, reviews: [], mergeStatus: null, qa: { status: 'red', redCheck: 'failed_as_expected', covered: 4, total: 4 } } })), 'red ✓ · 4/4 criteria');
+  assert.equal(qaLine(undefined), 'tests first');
+  assert.equal(reviewLine(node({ kind: 'reviewer', review: { id: 'r', reviewer: 'gpt', output: 2, role: null, verdict: 'request_changes', findings: 2, flaggedForOwner: false } })).text, '✗ changes · 2 findings');
+  assert.equal(reviewLine(node({ kind: 'reviewer', ticketOutput: 1 })).text, 'reviewing output 1');
+  assert.equal(agentTone(node({ state: 'waiting_input' })), 'attention');
+  assert.equal(agentTone(node({ state: 'failed' })), 'danger');
+  assert.equal(agentTone(node({ state: 'running' })), 'live');
+  assert.equal(agentTone(node({ state: 'completed' })), 'quiet');
+  const team = buildTeam([], [t]);
+  assert.equal(ticketTone(team.groups[0]), 'attention');
+});
+
+test('CTO state: Asleep between wakes (app closed the idle process, Work mode on, not blocked); Stopped only by the owner', async () => {
+  const { ctoState } = await import('../web/src/teamModel.ts');
+  const cto = (o: Record<string, unknown> = {}) => ({ session: { busy: false, running: false, sessionId: 's1', rotatePending: null }, blocked: null, wakingEvents: 0, pendingEvents: 2, ...o }) as never;
+  assert.deepEqual(ctoState(cto(), true), { label: 'Asleep', tone: 'asleep', detail: 'wakes on events · 2 queued' });
+  assert.equal(ctoState(cto(), true, node({ kind: 'cto', state: 'stopped', stoppedBy: 'owner' })).label, 'Stopped by you');
+  assert.equal(ctoState(cto(), false).label, 'Off');
+  assert.equal(ctoState(cto({ session: { busy: false, running: true, sessionId: 's1' } }), true).label, 'Idle');
+  assert.equal(ctoState(cto({ session: { busy: false, running: false, sessionId: null } }), true).label, 'Not started');
+  assert.equal(ctoState(cto({ wakingEvents: 3 }), true).label, '3 queued');
+});

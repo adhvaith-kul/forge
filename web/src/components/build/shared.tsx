@@ -94,30 +94,7 @@ export function TicketProgress({ t }: { t: Ticket }) {
 
 // ------------------------------------------------------------------ the CTO
 
-/** Typed blocked reasons (server/orchestrator/cto/service.ts AgentBlocked) in words. */
-export const BLOCKED_LABEL: Record<AgentBlocked['reason'], string> = {
-  rate_limited: 'Paused by a usage limit', usage_warning: 'Paused: usage warning', extra_usage: 'Paused: extra usage in use',
-  sandbox_unavailable: 'Sandbox not running', work_mode_off: 'Off', error: 'Waiting',
-};
-
-export type CtoTone = 'off' | 'busy' | 'blocked' | 'queued' | 'idle' | 'asleep' | 'stopped';
-/**
- * The CTO's state in words, from explicit server fields only. "Asleep": its session exists, the app closed the idle
- * process between wakes, Work mode is on and nothing blocks it — it resumes on the next waking event. "Stopped" only
- * when the owner or the CTO's own stop request ended its process (`root.stoppedBy`). `detail` is the box's third line.
- */
-export function ctoState(cto: CtoView, workMode: boolean, root?: AgentNode): { label: string; tone: CtoTone; detail: string } {
-  if (!workMode) return { label: 'Off', tone: 'off', detail: 'Work mode is off' };
-  const later = cto.pendingEvents > 0 ? ` · ${cto.pendingEvents} for the next wake` : '';
-  if (cto.session.busy) return { label: 'Thinking', tone: 'busy', detail: cto.wakingEvents ? `${cto.wakingEvents} queued` : 'working on a turn' };
-  if (cto.blocked && cto.blocked.reason !== 'work_mode_off' && (cto.wakingEvents > 0 || cto.blocked.reason !== 'error')) return { label: BLOCKED_LABEL[cto.blocked.reason], tone: 'blocked', detail: cto.blocked.detail };
-  if (cto.wakingEvents > 0) return { label: `${cto.wakingEvents} queued`, tone: 'queued', detail: 'wakes within seconds' };
-  // Information that waits for the next wake (it never starts a turn on its own).
-  if (cto.session.running) return { label: 'Idle', tone: 'idle', detail: `session open${later}` };
-  if (!cto.session.sessionId) return { label: 'Not started', tone: 'stopped', detail: 'starts on your first message' };
-  if (root?.stoppedBy === 'owner' || root?.stoppedBy === 'cto') return { label: root.stoppedBy === 'owner' ? 'Stopped by you' : 'Stopped', tone: 'stopped', detail: 'resumes on the next event' };
-  return { label: 'Asleep', tone: 'asleep', detail: `wakes on events · ${cto.pendingEvents} queued` };
-}
+export { BLOCKED_LABEL, ctoState, type CtoTone } from '../../teamModel.ts';
 
 /** The ticket's undecided merge candidate, as a dialog (from Needs you). */
 export function MergeDialog({ ticketId, onClose }: { ticketId: string; onClose: () => void }) {

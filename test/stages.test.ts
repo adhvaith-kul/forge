@@ -14,6 +14,12 @@ test('stage URLs: Define is the discussion, Design, Plan and Build have their ow
   assert.equal(buildPath('p1', 'team', 'ag_1'), '/p/p1/build/team/a/ag_1');
   assert.equal(buildPath('p1', 'tickets', 'ag_1'), '/p/p1/build/tickets', 'only Team carries an agent');
   assert.deepEqual(workFromPath('/p/p1/build/team/a/ag_1'), { projectId: 'p1', tab: 'team', nodeId: 'ag_1', legacy: false });
+  // Team's side pane: a ticket (/t/<id>) and the CTO (/cto), with the selection keys ticket:<id> and cto.
+  assert.equal(buildPath('p1', 'team', 'ticket:t_1'), '/p/p1/build/team/t/t_1');
+  assert.equal(buildPath('p1', 'team', 'cto'), '/p/p1/build/team/cto');
+  assert.deepEqual(workFromPath('/p/p1/build/team/t/t_1'), { projectId: 'p1', tab: 'team', nodeId: 'ticket:t_1', legacy: false });
+  assert.deepEqual(workFromPath('/p/p1/build/team/cto'), { projectId: 'p1', tab: 'team', nodeId: 'cto', legacy: false });
+  assert.deepEqual(workFromPath('/p/p1/build/cto'), { projectId: 'p1', tab: 'cto', nodeId: null, legacy: false }, 'the CTO tab is not the Team pane');
   assert.deepEqual(workFromPath('/p/p1/build/merges'), { projectId: 'p1', tab: 'merges', nodeId: null, legacy: false });
   assert.deepEqual(workFromPath('/p/p1/build/nonsense'), { projectId: 'p1', tab: 'overview', nodeId: null, legacy: false });
   assert.deepEqual(workFromPath('/p/p1/work'), { projectId: 'p1', tab: 'overview', nodeId: null, legacy: true });
