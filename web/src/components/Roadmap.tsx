@@ -288,8 +288,8 @@ function RoadmapBody() {
   // An item selected from outside (the sidebar outline, a message) is brought into view with its ancestors expanded.
   useEffect(() => { if (selected && index.has(selected)) reveal(selected, false); }, [selected, index.size]);
 
-  // Item history needs the full event list; load it once the details are open.
-  useEffect(() => { if (selected && !events) void loadRoadmapEvents().catch(() => {}); }, [selected, events]);
+  // Item history needs the full event list; load it once details are shown (the selected item, or Next up).
+  useEffect(() => { if ((selected || data?.nextUp.length) && !events) void loadRoadmapEvents().catch(() => {}); }, [selected, events, data]);
 
   if (!data) return <EmptyState>Loading the roadmap…</EmptyState>;
 
@@ -326,6 +326,7 @@ function RoadmapBody() {
   };
 
   const sel = selected ? index.get(selected) : undefined;
+  const nextPlace = !sel && data.nextUp[0] ? index.get(data.nextUp[0].id) : undefined;
   const empty = !tree.length;
   const tabStop = focusId && rows.some(r => r.node.id === focusId) ? focusId : rows[0]?.node.id;
 
@@ -397,7 +398,7 @@ function RoadmapBody() {
   );
 
   return (
-    <div className={cx('rm-full', sel && 'is-open', paneFull && sel && 'is-full')}>
+    <div className={cx('rm-full', sel && 'is-open', paneFull && sel && 'is-full', !sel && !nextPlace && 'no-side')}>
       <div className="rm-full-left">{left}</div>
       {sel ? (
         <div className="rm-full-detail" ref={pane}>
@@ -406,7 +407,13 @@ function RoadmapBody() {
             <ItemDetail key={sel.node.id} place={sel} index={index} events={events} onReveal={reveal} />
           </SidePane>
         </div>
-      ) : !empty && <p className="hint rm-detail-hint">Select an item to see its details, history and actions.</p>}
+      ) : nextPlace ? (
+        // Nothing selected: the first Next up item (explicit server data), never an empty placeholder.
+        <aside className="rm-full-detail rm-next" aria-label="Next up">
+          <SectionHeader title="Next up" />
+          <ItemDetail key={nextPlace.node.id} place={nextPlace} index={index} events={events} onReveal={reveal} />
+        </aside>
+      ) : null}
     </div>
   );
 }

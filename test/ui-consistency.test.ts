@@ -56,3 +56,27 @@ test('the chart overflow hints are buttons with a spoken count (keyboard reachab
   assert.match(chart, /<Button size="sm" className="lane-more is-right" onClick=\{\(\) => show\('right'\)\}\s+aria-label=\{`Scroll to the \$\{right\} column/);
   assert.match(chart, /\{right\} more column\{right === 1 \? '' : 's'\} →/);
 });
+
+test('L1/L3: inline code in chat prose is a 1px tinted underline (no fill or padding box); the owner\'s ❯ is quiet', () => {
+  const base = fs.readFileSync(path.join(web, 'styles', 'base.css'), 'utf8');
+  const rule = /\.prose \.md :not\(pre\) > code \{([^}]*)\}/.exec(base)?.[1] ?? '';
+  assert.match(rule, /padding: 0/); assert.match(rule, /background: none/);
+  assert.match(rule, /text-decoration-thickness: 1px/); assert.match(rule, /text-decoration-color: var\(--code-inline-rule\)/);
+  const app = fs.readFileSync(path.join(web, 'styles', 'app.css'), 'utf8');
+  const glyph = /\.msg-body\.is-owner::before \{([^}]*)\}/.exec(app)?.[1] ?? '';
+  assert.match(glyph, /color: var\(--owner-glyph\)/);
+  assert.doesNotMatch(app, /\.msg-owner[^{]*\{[^}]*(text-align: right|margin-left: auto|justify-content: flex-end)/, 'owner messages are never right-aligned');
+});
+
+test('Prose reads on the grid: one row per line, one blank row between blocks, no gap between items of a list', () => {
+  const base = fs.readFileSync(path.join(web, 'styles', 'base.css'), 'utf8');
+  assert.match(base, /:root\[data-density="grid"\] \{ --lh-prose: var\(--row-line\); --s-prose: var\(--row-line\); \}/);
+  assert.match(base, /\.prose \.md > \* \+ \*, \.prose \.md li > \* \+ \* \{ margin-top: var\(--s-prose\); \}/);
+  assert.match(base, /\.prose \.md li \{ margin: 0; \}/);
+});
+
+test('no empty placeholders: Plan shows the Next up item\'s details when nothing is selected', () => {
+  const rm = fs.readFileSync(path.join(web, 'components', 'Roadmap.tsx'), 'utf8');
+  assert.doesNotMatch(rm, /Select an item to see/);
+  assert.match(rm, /const nextPlace = !sel && data\.nextUp\[0\] \? index\.get\(data\.nextUp\[0\]\.id\) : undefined;/);
+});
