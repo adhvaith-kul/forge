@@ -1259,3 +1259,21 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .starters > .starter { grid-column: 2; justify-self: start; }
 .starters-label::after { content: ":"; }
 .starter { height: auto; min-height: var(--row-xs); white-space: normal; text-align: left; color: var(--accent); }
+
+/* Roadmap outline under Plan in the sidebar (roadmapOutline.ts): phases, the current phase's features. */
+.rm-outline { margin-left: 2ch; display: flex; flex-direction: column; }
+.rm-ol-changes { align-self: flex-start; padding-left: 2ch; color: var(--draft); }
+.rm-ol-list { list-style: none; margin: 0; padding: 0; }
+.rm-ol-item { display: grid; grid-template-columns: 2ch minmax(0, 1fr); align-items: center; }
+.rm-ol-item.is-feature { padding-left: 2ch; }
+.rm-ol-twisty { width: 2ch; justify-content: center; color: var(--ink-3); text-decoration: none; }
+.rm-ol-row { display: grid; grid-template-columns: 1ch minmax(0, 1fr) auto auto; align-items: center; gap: 1ch; height: var(--row); padding: 0 1ch;
+  font-size: var(--text-ui); color: var(--ink-2); }
+.rm-ol-item.is-phase .rm-ol-row { color: var(--ink); }
+.rm-ol-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rm-ol-glyph { color: var(--ink-3); }
+.rm-ol-glyph.st-done { color: var(--approved); }
+.rm-ol-glyph:is(.st-in_progress, .st-in_review) { color: var(--accent); }
+.rm-ol-dot { color: var(--draft); font-size: var(--text-micro); }
+.rm-ol-progress { color: var(--ink-3); font-size: var(--text-small); font-variant-numeric: tabular-nums; }
+.row-btn.is-selected :is(.rm-ol-glyph, .rm-ol-progress) { color: inherit; }

@@ -8,6 +8,7 @@ import { digitKeys } from '../shortcuts.ts';
 import { groupsInStage } from '../routes.ts';
 import type { StageLine } from '../stageStatus.ts';
 import { relativeDay } from '../lib.ts';
+import { RoadmapOutline } from './RoadmapOutline.tsx';
 
 export function Sidebar({ onNewProject, onNewGroup, onNewDesign, onProviders, onNewDiscussion, onProjectSettings, onQuickSwitch }: {
   onNewProject: () => void; onNewGroup: (projectId: string) => void; onNewDesign: () => void; onProviders: () => void; onNewDiscussion: () => void;
@@ -48,6 +49,7 @@ export function Sidebar({ onNewProject, onNewGroup, onNewDesign, onProviders, on
               return (
                 <li key={id} className={cx('stage', `stage-${id}`)}>
                   <StageRow id={id} n={i + 1} current={stage === id && !holdsGroup} trail={holdsGroup} status={stages?.find(x => x.id === id)} />
+                  {id === 'plan' && <RoadmapOutline projectId={projectId} />}
                   {(id === 'define' || id === 'design') && (
                     <GroupTree stage={id} groups={tree} active={stage === id}
                       onNewGroup={id === 'define' ? () => onNewGroup(projectId) : onNewDesign} onNewDiscussion={onNewDiscussion} />
