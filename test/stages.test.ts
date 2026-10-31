@@ -47,7 +47,8 @@ test('Define: the spec\'s approval state from the explicit document counts', () 
 
 test('Design: items with a UI waiting for design come first; then design documents and designed items', () => {
   assert.deepEqual(designLine(sum()), { id: 'design', status: 'not started', tone: 'idle' });
-  assert.deepEqual(designLine(sum({ design: { needsDesign: 2, designed: 1 } })), { id: 'design', status: '2 items to design', tone: 'attention' });
+  assert.deepEqual(designLine(sum({ design: { needsDesign: 2, designed: 1 } })), { id: 'design', status: '2 items to design', tone: 'attention', planFilter: 'design' },
+    'it links to Plan filtered to Design');
   assert.equal(designLine(sum({ design: { documents: docs(0, 0, 1) } })).status, 'design not approved yet');
   assert.deepEqual(designLine(sum({ design: { designed: 3 } })), { id: 'design', status: '3 items designed', tone: 'done' });
 });

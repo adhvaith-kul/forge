@@ -90,10 +90,25 @@ Sentence case everywhere: no all-caps labels, no tracked-out eyebrows, no letter
 ### Stages (the assembly line)
 The sidebar lists a project's stages in order, each with a one-line status (fixed formats in `web/src/stageStatus.ts`
 over the counts from `GET /projects/:id/stages`): **1 Define** (the group chats and discussions — requirements and
-specs; the tree hangs under it), **2 Design** (the UI/UX designer, S3), **3 Plan** (the roadmap, full width), **4 Build**
-(the CTO and its team). ⌥1–⌥4 (Alt+Shift+1–4 elsewhere) switch stages. URLs: Define is the discussion URL
-(`/p/<id>/define` opens it), `/p/<id>/design`, `/p/<id>/plan`, `/p/<id>/build/<tab>` (Team: `/build/team/a/<agent>`); the
-old `/roadmap` and `/work` URLs are replaced by `/plan` and `/build/…`. Build has sub-tabs — Overview (Work mode, Needs
+specs; the tree hangs under it), **2 Design** (the UI/UX designer's discussions; their tree hangs under it), **3 Plan**
+(the roadmap, full width), **4 Build** (the CTO and its team). ⌥1–⌥4 (Alt+Shift+1–4 elsewhere) switch stages.
+
+**Define and Design are the same workflow with a different scope, so they share one layout:** a stage opens one of its
+own discussions (the open one if it belongs to that stage, else the stage's most recently active group chat —
+`routes.ts discussionStageTarget`) in the same discussion view: chat, composer, Finish and the right pane. A stage
+without a group chat shows the same empty state, worded for it. The only difference is one extra pane tab in design
+discussions (explicit `group.stage === 'design'`): **Mockups** — screen list, device widths, the sandboxed clickable
+preview, versions, approval coverage, Approve. The pane's expand control (⤢, `.app.pane-wide`) widens it for mockups and
+long documents; the chat keeps at least 72ch. A reply's mockup versions show as chips that open that screen and version.
+Design documents stay in Documents (kind `design`). Items waiting for design are found in Plan with the Design filter:
+the Design status line ("n items to design") links to `/p/<id>/plan?stage=design`.
+
+URLs: a discussion's URL is its own (`/p/<id>/g/<group>/d/<discussion>`); `/p/<id>/define` and `/p/<id>/design` open that
+stage's discussion (or its empty state); `/p/<id>/plan[?stage=…]`, `/p/<id>/build/<tab>` (Team: `/build/team/a/<agent>`);
+the old `/roadmap` and `/work` URLs are replaced by `/plan` and `/build/…`.
+
+**Change chips** under a reply (document versions, mockup versions, roadmap changes) are one component (`EditChip`) and
+always exactly one row: the label is cut with … (full text in the tooltip) and the version never hides. Build has sub-tabs — Overview (Work mode, Needs
 you, a working › checks › review › merge strip per ticket, the CTO's latest update), Team (org chart + transcript),
 Tickets, Merges, CTO (chat, questions, decisions, notes) — and a gear for its settings (Reviews and merging; the CTO).
 

@@ -6,7 +6,7 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { api } from '../api.ts';
 import {
   actorName, attempt, clearRoadmapFocus, closeRoadmapFull, loadRoadmap, loadRoadmapEvents, markRoadmapSeen, openKnowledgeItem, openMessage,
-  openRoadmapFull, openSpecLink, readPref, selectRoadmapItem, toast, useStore, writePref,
+  openRoadmapFull, openSpecLink, readPref, selectRoadmapItem, setRoadmapStage, toast, useStore, writePref,
 } from '../store.ts';
 import {
   ROADMAP_STATUSES, type RoadmapEvent, type RoadmapItem, type RoadmapLevel, type RoadmapLink, type RoadmapNode, type RoadmapStage, type RoadmapStatus,
@@ -24,6 +24,7 @@ export const STATUS_LABEL: Record<RoadmapStatus, string> = {
 };
 /** The product stage of an item (server stageOf, a fixed table of status + hasUi). */
 export const STAGE_LABEL: Record<RoadmapStage, string> = { define: 'Define', design: 'Design', plan: 'Plan', build: 'Build', done: 'Done', dropped: 'Dropped' };
+/** The same values as routes.ts PlanFilter. */
 type StageFilter = 'all' | Exclude<RoadmapStage, 'dropped'>;
 const STAGE_FILTERS: StageFilter[] = ['all', 'define', 'design', 'plan', 'build', 'done'];
 /** Statuses before Ready: the forward moves out of these are gated (approvals). */
@@ -179,8 +180,9 @@ function RoadmapBody({ full }: { full: boolean }) {
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set(readPref<string[]>(`roadmap.collapsed.${pid}`, [])));
   const [focusId, setFocusId] = useState<string | null>(null);
   const [addingPhase, setAddingPhase] = useState(false);
-  const [stage, setStage] = useState<StageFilter>(() => readPref<StageFilter>(`roadmap.stage.${pid}`, 'all'));
-  const pickStage = (v: StageFilter) => { setStage(v); writePref(`roadmap.stage.${pid}`, v); };
+  // Shared with the other roadmap view and set by a Plan URL's ?stage= (store.roadmapStage, remembered per project).
+  const stage = useStore(s => s.roadmapStage);
+  const pickStage = (v: StageFilter) => setRoadmapStage(v);
 
   useEffect(() => { if (!data) void loadRoadmap().catch(e => toast((e as Error).message)); }, [data]);
 

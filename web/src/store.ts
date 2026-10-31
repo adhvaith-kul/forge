@@ -13,14 +13,16 @@ import type {
 import { connectAppearanceSaver, receiveAppearance, scrollMotion } from './theme.ts';
 import { stageLines, type StageLine } from './stageStatus.ts';
 import {
-  BUILD_TABS, DEFINE_RE, STAGES, buildPath, designPath, designProjectFromPath, roadmapPath, roadmapProjectFromPath, stageOfPath, workFromPath,
+  BUILD_TABS, DEFINE_RE, STAGES, buildPath, designPath, designProjectFromPath, planFilterFromSearch, roadmapPath, roadmapProjectFromPath, stageOfPath, workFromPath,
+  type PlanFilter, type PaneTab, discussionStageTarget, paneTabFor,
   groupsInStage, stageOfDiscussionView, stageOfGroup, type BuildTab, type StageId,
 } from './routes.ts';
-export { BUILD_TABS, STAGES, buildPath, designPath, roadmapPath, stageOfPath, workFromPath, type BuildTab, type StageId };
+export { BUILD_TABS, STAGES, buildPath, designPath, roadmapPath, stageOfPath, workFromPath, type BuildTab, type PlanFilter, type StageId };
 
 export interface Optimistic { clientId: string; discussionId: string; text: string; targets: string[]; replyToId: string | null; error?: string }
 
-export type RightTab = 'review' | 'docs' | 'roadmap' | 'knowledge' | 'sources';
+/** The right pane's tabs ('mockups' only in design discussions; routes.ts paneTabFor). */
+export type RightTab = PaneTab;
 
 /** The app-wide usage dashboard's route. */
 export const USAGE_PATH = '/usage';
@@ -74,8 +76,13 @@ export interface State {
   paneGroupId: string | null;
   /** When set, the documents tab shows this version's changes (opened from a message's document chip). */
   docFocus: { artifactId: string; versionId: string } | null;
+  /** When set, the Mockups tab opens this screen (and version) of this design document (from a message's mockup chip). */
+  mockupFocus: { documentId: string; screen: string; version: number } | null;
+  /** The right pane in its wide mode (for mockups and long documents); a per-browser preference. */
+  paneWide: boolean;
   /**
-   * What fills the window. Project stages: 'main' = Define (the discussion), 'design', 'roadmap' = Plan, 'work' = Build.
+   * What fills the window. Project stages: 'main' = a discussion (Define or Design, by its group chat's stage),
+   * 'design' = Design with no design discussion yet (its empty state), 'roadmap' = Plan, 'work' = Build.
    * App-wide: 'usage' (/usage) and 'settings' (/settings/<tab>).
    */
   appView: 'main' | 'design' | 'usage' | 'roadmap' | 'work' | 'settings';
@@ -99,6 +106,8 @@ export interface State {
   roadmapEvents: RoadmapEvent[] | null;
   /** When set, the roadmap highlights the changes one run made (opened from a message's roadmap chip). */
   roadmapFocus: { runId: string; count: number } | null;
+  /** The roadmap's stage filter (Plan and the pane's Roadmap tab; remembered per project; a Plan URL's ?stage= sets it). */
+  roadmapStage: PlanFilter;
   /** The roadmap item whose details are open. */
   roadmapSelected: string | null;
   /** When set, the knowledge tab scrolls to and opens this item (opened from a roadmap link). */
@@ -116,8 +125,8 @@ export interface State {
 
 /** The fields that belong to one project and are swapped on a project switch. */
 const SLICE_KEYS = ['selectedGroupId', 'selectedDiscussionId', 'groupView', 'discussionView', 'live', 'activity', 'docsOpen', 'rightTab', 'review',
-  'sources', 'repos', 'ghAvailable', 'docs', 'selectedDocId', 'docDetail', 'kb', 'paneGroupId', 'docFocus',
-  'roadmap', 'roadmapEvents', 'roadmapFocus', 'roadmapSelected', 'kbFocus', 'work', 'workSelected', 'workTicket', 'stages'] as const;
+  'sources', 'repos', 'ghAvailable', 'docs', 'selectedDocId', 'docDetail', 'kb', 'paneGroupId', 'docFocus', 'mockupFocus',
+  'roadmap', 'roadmapEvents', 'roadmapFocus', 'roadmapSelected', 'roadmapStage', 'kbFocus', 'work', 'workSelected', 'workTicket', 'stages'] as const;
 type SliceKey = typeof SLICE_KEYS[number];
 type Slice = Pick<State, SliceKey>;
 
@@ -125,14 +134,16 @@ const blankSlice = (projectId: string | null): Slice => ({
   selectedGroupId: null, selectedDiscussionId: null, groupView: null, discussionView: null, live: {}, activity: {},
   // The pane is closed by default; it is opened per discussion (see paneFor / maybeAutoOpen).
   docsOpen: false, rightTab: projectId ? readPref<RightTab>(`rightTab.${projectId}`, 'docs') : 'docs',
-  review: null, sources: [], repos: [], ghAvailable: false, docs: [], selectedDocId: null, docDetail: null, kb: [], paneGroupId: null, docFocus: null,
-  roadmap: null, roadmapEvents: null, roadmapFocus: null, roadmapSelected: null, kbFocus: null, work: null, workSelected: null,
+  review: null, sources: [], repos: [], ghAvailable: false, docs: [], selectedDocId: null, docDetail: null, kb: [], paneGroupId: null, docFocus: null, mockupFocus: null,
+  roadmap: null, roadmapEvents: null, roadmapFocus: null, roadmapSelected: null,
+  roadmapStage: projectId ? readPref<PlanFilter>(`roadmap.stage.${projectId}`, 'all') : 'all', kbFocus: null, work: null, workSelected: null,
   workTicket: null, stages: null,
 });
 
 let state: State = {
   projects: [], archivedProjects: null, activeProjectId: null, groupsByProject: {}, optimistic: [], providers: [], designTick: 0,
   connection: 'connecting', sidebarOpen: false, toast: null, loaded: false, paneProjectId: null, ...blankSlice(null),
+  paneWide: readPref<boolean>('paneWide', false),
   appView: typeof location === 'undefined' ? 'main' : location.pathname === USAGE_PATH ? 'usage'
     : settingsTabFromPath(location.pathname) ? 'settings'
     : roadmapProjectFromPath(location.pathname) ? 'roadmap' : workFromPath(location.pathname) ? 'work'
@@ -516,7 +527,29 @@ export async function loadReview() {
 export function setRightTab(tab: RightTab) {
   if (state.activeProjectId) writePref(`rightTab.${state.activeProjectId}`, tab);
   if (state.selectedDiscussionId) writePane(state.selectedDiscussionId, { open: true });
-  setState({ rightTab: tab, docsOpen: true, docFocus: null });
+  setState({ rightTab: tab, docsOpen: true, docFocus: null, mockupFocus: null });
+}
+
+/** Whether the open discussion belongs to a design group chat (explicit group.stage): only those have a Mockups tab. */
+export function inDesignDiscussion(s: Pick<State, 'groupView'> = state): boolean {
+  return s.groupView?.group.stage === 'design';
+}
+/** The tab the pane shows: the chosen one, except Mockups outside a design discussion (then Documents). */
+export function effectiveRightTab(s: Pick<State, 'rightTab' | 'groupView'> = state): RightTab {
+  return paneTabFor(s.rightTab, s.groupView?.group.stage);
+}
+/** Open the Mockups tab at one screen and version of a design document (from a message's mockup chip). */
+export function openMockup(documentId: string, screen: string, version: number) {
+  if (state.selectedDiscussionId) writePane(state.selectedDiscussionId, { open: true });
+  if (state.activeProjectId) writePref(`rightTab.${state.activeProjectId}`, 'mockups');
+  setState({ docsOpen: true, rightTab: 'mockups', docFocus: null, mockupFocus: { documentId, screen, version } });
+}
+export function clearMockupFocus() { setState({ mockupFocus: null }); }
+/** The right pane's wide mode (remembered in this browser). */
+export function togglePaneWide() {
+  const wide = !state.paneWide;
+  writePref('paneWide', wide);
+  setState({ paneWide: wide });
 }
 
 let docTimer: ReturnType<typeof setTimeout> | undefined;
@@ -769,20 +802,42 @@ export async function createDesignDiscussion(b: { name?: string; topic?: string;
 }
 
 /** Switch to a stage of the active project (a history entry; Back returns to the previous stage). */
-export function openStage(stage: StageId) {
+export function openStage(stage: StageId, opts: { planFilter?: PlanFilter } = {}) {
   const pid = state.activeProjectId;
   if (!pid) return;
   if (stage === 'build') { openBuild(); return; }
-  // Define opens a Define group chat: the open one if it is one, else the most recently active.
-  if (stage === 'define' && state.groupView && stageOfGroup(state.groupView.group) !== 'define') {
-    const define = groupsOf(pid, 'define')[0];
-    if (define) { void attempt(() => selectGroup(define.id)); return; }
+  if (stage === 'define' || stage === 'design') { void attempt(() => openDiscussionStage(pid, stage, 'push')); return; }
+  if (opts.planFilter) setRoadmapStage(opts.planFilter);
+  setState({ appView: 'roadmap', sidebarOpen: false });
+  const path = roadmapPath(pid, opts.planFilter);
+  if (location.pathname + location.search !== path) history.pushState(null, '', path);
+  void loadRoadmap().catch(() => {});
+}
+
+/** The roadmap's stage filter (explicit owner choice, or a Plan URL's ?stage=); remembered per project. */
+export function setRoadmapStage(v: PlanFilter) {
+  if (state.activeProjectId) writePref(`roadmap.stage.${state.activeProjectId}`, v);
+  setState({ roadmapStage: v });
+}
+
+/**
+ * Define and Design work the same way: a stage opens one of its own discussions — the open one if it belongs to that
+ * stage, else the stage's most recently active group chat — in the same discussion view. A stage with no group chat yet
+ * shows its empty state (Define: 'main' with no group open; Design: 'design').
+ */
+async function openDiscussionStage(pid: string, stage: 'define' | 'design', mode: HistoryMode) {
+  const target = discussionStageTarget(stage, state.groupsByProject[pid] ?? [], state.groupView?.group);
+  if (target.kind === 'stay') {
+    setState({ appView: 'main', sidebarOpen: false });
+    syncUrl(mode);
+    return;
   }
-  const view = stage === 'define' ? 'main' : stage === 'design' ? 'design' : 'roadmap';
-  setState({ appView: view, sidebarOpen: false });
-  const path = stage === 'define' ? pathFor(pid, state.selectedGroupId, state.selectedDiscussionId) : stage === 'design' ? designPath(pid) : roadmapPath(pid);
-  if (location.pathname !== path) history.pushState(null, '', path);
-  if (stage === 'plan') void loadRoadmap().catch(() => {});
+  if (target.kind === 'group') { await selectGroup(target.groupId, undefined, { history: mode }); return; }
+  // No group chat in this stage yet: its empty state, with nothing of the other stage left selected.
+  setState({ selectedGroupId: null, groupView: null, selectedDiscussionId: null, discussionView: null, sidebarOpen: false,
+    appView: stage === 'design' ? 'design' : 'main' });
+  const path = stage === 'design' ? designPath(pid) : pathFor(pid, null, null);
+  if (mode !== 'none' && location.pathname !== path) { if (mode === 'replace') history.replaceState(null, '', path); else history.pushState(null, '', path); }
 }
 /**
  * The stage the window shows now (undefined for app-wide pages). A discussion belongs to its group chat's stage: a design
@@ -807,7 +862,9 @@ async function openStageFromUrl(path: string): Promise<boolean> {
   if (!projectId) return false;
   await attempt(async () => {
     if (projectId !== state.activeProjectId) await switchProject(projectId, undefined, { history: 'none' });
-    if (define) { setState({ appView: 'main' }); history.replaceState(null, '', pathFor(projectId, state.selectedGroupId, state.selectedDiscussionId)); return; }
+    // /define and /design open that stage's discussion (the URL becomes the discussion's), or its empty state.
+    if (define) { await openDiscussionStage(projectId, 'define', 'replace'); return; }
+    if (design) { await openDiscussionStage(projectId, 'design', 'replace'); return; }
     if (work) {
       setState({ appView: 'work', buildTab: work.tab, workSelected: work.nodeId });
       if (work.legacy) history.replaceState(null, '', buildPath(projectId, work.tab, work.nodeId));
@@ -815,12 +872,12 @@ async function openStageFromUrl(path: string): Promise<boolean> {
       return;
     }
     if (plan) {
+      const filter = planFilterFromSearch(location.search);
+      if (filter) setRoadmapStage(filter);
       setState({ appView: 'roadmap' });
-      if (!/\/plan\/?$/.test(path)) history.replaceState(null, '', roadmapPath(projectId));
+      if (!/\/plan\/?$/.test(path)) history.replaceState(null, '', roadmapPath(projectId, planFilterFromSearch(location.search)));
       void loadRoadmap().catch(() => {});
-      return;
     }
-    setState({ appView: 'design' });
   });
   return true;
 }

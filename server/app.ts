@@ -188,7 +188,9 @@ export async function createApp(opts: AppOptions = {}) {
     annotate: run => {
       const versions = artifacts.versionsByRun(run.id);
       const rmEvents = roadmap.events('', { runId: run.id });
+      const shots = mockups.byRun(run.id);
       return {
+        ...(shots.length ? { mockupEdits: shots.map(m => ({ documentId: m.documentId, screen: m.screen, title: m.title, version: m.version, created: m.version === 1 })) } : {}),
         ...(versions.length ? { documentEdits: versions.map(v => ({ artifactId: v.artifactId, title: artifacts.get(v.artifactId)?.title ?? 'Document',
           versionId: v.id, number: v.number, created: v.parentId === null })) } : {}),
         ...(rmEvents.length ? { roadmapChanges: { count: rmEvents.length, summary: summarizeEvents(rmEvents) } } : {}),
@@ -443,7 +445,7 @@ function withDocumentView(inner: { patch(id: string, body: any): void; view(id: 
       const approved = doc?.approvedVersionId ? artifacts.version(doc.approvedVersionId) : undefined;
       return {
         ...inner.view(discussionId),
-        document: doc ? { id: doc.id, title: doc.title, headNumber: head?.number ?? null, approvedNumber: approved?.number ?? null,
+        document: doc ? { id: doc.id, title: doc.title, kind: doc.kind, headNumber: head?.number ?? null, approvedNumber: approved?.number ?? null,
           headVersionId: doc.headVersionId } : null,
       };
     },

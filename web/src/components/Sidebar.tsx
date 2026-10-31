@@ -3,7 +3,7 @@ import { STAGES, currentStage, openMessage, openSettings, openStage, openUsage, 
 import { ProjectSwitcher } from './Projects.tsx';
 import { api } from '../api.ts';
 import type { Group, SearchResult } from '../types.ts';
-import { Button, Icon, IconButton, RowButton, Status, cx } from '../ui/index.ts';
+import { Button, Icon, IconButton, LinkButton, RowButton, Status, cx } from '../ui/index.ts';
 import { digitKeys } from '../shortcuts.ts';
 import { groupsInStage, stageOfGroup } from '../routes.ts';
 import type { StageLine } from '../stageStatus.ts';
@@ -153,7 +153,11 @@ function StageRow({ id, n, current, status }: { id: StageId; n: number; current:
       data-tip={`${STAGE_HINT[id]} · ${digitKeys('app.stage', n)}`}>
       <span className="stage-num" aria-hidden="true">{n}</span>
       <span className="stage-name">{STAGE_NAME[id]}</span>
-      {status && <span className={cx('stage-status', `tone-${status.tone}`)} data-tip={status.status}>{status.status}</span>}
+      {status && (status.planFilter
+        // The status names roadmap items: it opens Plan with that stage filter (an explicit link, not the row's action).
+        ? <LinkButton wrap size="sm" className={cx('stage-status', `tone-${status.tone}`)} data-tip={`${status.status} · open Plan filtered to ${STAGE_NAME[status.planFilter]}`}
+            onClick={e => { e.stopPropagation(); openStage('plan', { planFilter: status.planFilter }); }}>{status.status}</LinkButton>
+        : <span className={cx('stage-status', `tone-${status.tone}`)} data-tip={status.status}>{status.status}</span>)}
     </RowButton>
   );
 }
