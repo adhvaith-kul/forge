@@ -10,7 +10,7 @@ import type { AgentEvent, AgentNode, CtoView, Ticket } from '../../types.ts';
 import { EFFORT_LABEL, timeLabel } from '../../lib.ts';
 import { Markdown } from '../Markdown.tsx';
 import {
-  Button, Card, Checkbox, EmptyState, LinkButton, Segmented, Select, SidePane, StateGlyph, Tag, TreeTable, confirmAction, cx, useSidePane,
+  Button, Card, Checkbox, EmptyState, HelpPanel, HelpToggle, LinkButton, Segmented, Select, SidePane, StateGlyph, Tag, TreeTable, confirmAction, cx, useSidePane,
   type TreeColumn, type TreeRowSpec, type TreeSection,
 } from '../../ui/index.ts';
 import { is } from '../../shortcuts.ts';
@@ -84,10 +84,10 @@ export function TeamTab() {
       <Card className="team-card" label="Team" title="Team"
         meta={<span data-tip={tokensDetail(totals)}>{`${team.totals.running} running · ${team.totals.agents} agent${team.totals.agents === 1 ? '' : 's'} · ${fmtTokens(totals.output)} out · ${fmtTokens(totals.cacheRead)} cached`}</span>}
         actions={<>
-          <Button variant="more" size="sm" aria-expanded={help} onClick={() => setHelp(v => !v)}>How to read this</Button>
+          <HelpToggle open={help} onToggle={setHelp} controls="team-legend" />
           <Segmented label="Team view" value={view} onChange={setView} options={[{ value: 'table', label: 'Table' }, { value: 'chart', label: 'Chart' }]} />
         </>}>
-        {help && <TeamHelp />}
+        {help && <HelpPanel id="team-legend"><TeamHelp /></HelpPanel>}
         <div className={cx('build-team', selected && 'is-open', full && selected && 'is-full', `is-${view}`)}>
           <section className="build-team-main" aria-label={view === 'table' ? 'Agents' : 'Org chart'}>
             {view === 'table'
@@ -106,11 +106,11 @@ export function TeamTab() {
   );
 }
 
-/** The legend, on demand (replaces the always-on legend line). */
+/** The legend, on demand (HelpToggle / HelpPanel; never always on). */
 function TeamHelp() {
   const g = (state: string, text: string, claude?: boolean) => <li><StateGlyph state={state} claude={claude} /> {text}</li>;
   return (
-    <div className="team-help">
+    <>
       <ul className="team-help-list">
         {g('running', 'running (Claude agents show Claude\'s star)', false)}
         {g('waiting_input', 'waiting for input')}
@@ -121,7 +121,7 @@ function TeamHelp() {
       </ul>
       <p className="hint">Tickets are grouped: <strong>Waiting for you</strong> (a merge, an escalation or a question needs you), <strong>In progress</strong>, and <strong>Done</strong>.
         Finished agents are dimmed. Out and Cached are the tokens each agent's provider reported; hover a row for all four numbers.</p>
-    </div>
+    </>
   );
 }
 
