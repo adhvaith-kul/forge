@@ -295,6 +295,10 @@ One look per role, everywhere, enforced in code: screens reuse `web/src/ui` and 
 a meter or an inline style. `test/ui-consistency.test.ts` fails on a raw `<button`, a hand-written `card` class,
 `card-row`/`ucard`, a `style={` without a `ui-allow:` comment, `variant="link"`/`"ghost"`, or a hand-drawn meter or
 series swatch. If a new screen needs something not listed here, add it to `web/src/ui` and here first.
+`test/css-classes.test.ts` fails when a component sets a class that no stylesheet defines (className literals, the static
+parts of className templates, and `cx(...)` class arguments; `is-`/`has-` state modifiers aside). A class used only by
+JavaScript goes in its `CLASS_HOOKS` list with the reason; any other unstyled class is removed. Text that runs side by side
+needs a visible space: a space in the markup, a `gap`, or `MetaLine` for a run of facts, never two spans glued together.
 
 **The component for each job** (`web/src/ui`):
 | Job | Component |
