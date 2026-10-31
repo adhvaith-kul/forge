@@ -121,3 +121,16 @@ worker (claude-sonnet-5-5, low, max 20 turns); the app committed its output (`ea
   (`thread_id = claude:<session_id>`), and migration 12 rebuilds the recorded rows. `modelUsage` also carries per-model
   `thinkingTokens` (now recorded as reasoning) and a `costUSD` with `costBasis: "list"` (a list-price figure, not a charge; not shown).
 - **19. Codex token totals: pass.** `thread/tokenUsage/updated` `total` only increased (17,574 → 35,642); `last` holds the turn.
+
+**Steps 3–4 (2026-10-30, owner-approved): merge and revert.**
+- **20. Merge in the app's clone: pass.** Owner approval → re-check → no-fast-forward merge `32195133f3de` on the clone's `main`
+  (`Merge ticket t_…: Add greetFormally…`). The throwaway repo itself was untouched (still at `35d9978`). The attempt's worktree
+  and branch were removed. The roadmap step became Done via the orchestrator with evidence
+  `{ mergeCommit: 32195133…, checksPassed: true }` (checks on the merge result were skipped because its tree equals the reviewed,
+  passing output); its parents derive Done. The CTO started a fresh session (#2) on that event, as designed (a phase closed),
+  and reported the merge.
+- **21. Pull command: pass.** `git pull "<clone>" main` in the throwaway repo fast-forwarded to the merge; `node --test` passes there.
+- **22. Revert: pass.** A revert commit `d2e5e48` on the clone's `main`; the step went back to Ready (parents derive Ready).
+- **23. Large repos / LFS / submodules:** not observed (toy repo).
+- Work mode was turned off afterwards (1 agent stopped). Not exercised live: sandbox denials on owner request (7), sub-agents
+  under the sandbox (8), `Edit(./.git)` (10), compaction (3), a rate-limit rejection (17).
