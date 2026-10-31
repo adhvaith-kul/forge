@@ -37,6 +37,8 @@ export interface ModelCapabilities {
   efforts?: Partial<Record<Effort, CapabilityState>>;
   /** The `reasoning` parameter as a whole was rejected for this model. */
   reasoning?: CapabilityState;
+  /** `reasoning.summary` (streamed reasoning summaries): learned from the first reply that asks for it. */
+  summary?: CapabilityState;
   probedAt?: string;
 }
 export type CapabilityCache = Record<string, ModelCapabilities>;
@@ -283,11 +285,12 @@ export class ChatGptAdapter implements ProviderAdapter {
       return out;
     }
     if (cap.reasoning === 'unsupported') { out.efforts = []; out.notes = ['Reasoning effort is not supported for this model on ChatGPT plan usage.']; return out; }
+    if (cap.summary === 'unsupported') out.notes = ['Reasoning summaries are not available for this model.'];
     const supported = PROBE_EFFORTS.filter((e) => cap.efforts?.[e] === 'supported');
     const known = PROBE_EFFORTS.filter((e) => cap.efforts?.[e] !== undefined);
     if (known.length === 0) return out;
     out.efforts = supported;
-    if (known.length < PROBE_EFFORTS.length) out.notes = ['Some reasoning-effort values have not been probed yet.'];
+    if (known.length < PROBE_EFFORTS.length) out.notes = [...(out.notes ?? []), 'Some reasoning-effort values have not been probed yet.'];
     return out;
   }
 
@@ -295,10 +298,13 @@ export class ChatGptAdapter implements ProviderAdapter {
     return this.capabilities[model];
   }
 
-  private record(model: string, effort: Effort | 'reasoning', state: CapabilityState) {
+  private record(model: string, effort: Effort | 'reasoning' | 'summary', state: CapabilityState) {
     const cap = this.capabilities[model] ?? {};
     if (effort === 'reasoning') cap.reasoning = state;
-    else {
+    else if (effort === 'summary') {
+      cap.summary = state;
+      if (state === 'supported') cap.reasoning = 'supported';
+    } else {
       cap.efforts = { ...cap.efforts, [effort]: state };
       if (state === 'supported') cap.reasoning = 'supported';
     }
@@ -397,6 +403,13 @@ export class ChatGptAdapter implements ProviderAdapter {
       effortUnverified = st === undefined;
       reasoning = { effort: req.effort };
     }
+    // Reasoning summaries (shown live as the reply's activity): asked for unless this model explicitly rejected them
+    // (or the whole `reasoning` parameter) before. Learned like effort: accepted → supported; an explicit rejection of
+    // `reasoning.summary` → unsupported, a notice on the reply, and the round is sent again without it (once — the
+    // capability is now recorded, so it is never asked for again).
+    const capNow = this.capabilities[req.model];
+    let summaryOn = capNow?.summary !== 'unsupported' && capNow?.reasoning !== 'unsupported';
+    let summaryUnverified = summaryOn && capNow?.summary === undefined;
 
     const tools = this.buildTools(req);
     const maxRounds = req.maxToolRounds ?? this.defaultMaxToolRounds;
@@ -414,7 +427,9 @@ export class ChatGptAdapter implements ProviderAdapter {
         stream: true,
       };
       if (tools) body.tools = tools;
-      if (reasoning) body.reasoning = reasoning;
+      const reasoningParam = summaryOn ? { ...(reasoning ?? {}), summary: 'auto' } : reasoning;
+      if (reasoningParam) body.reasoning = reasoningParam;
+      const textBefore = text;
 
       const events: TurnEvent[] = [];
       let round: RoundResult;
@@ -437,6 +452,15 @@ export class ChatGptAdapter implements ProviderAdapter {
         }
         const se = e instanceof SiwcError ? e : new SiwcError('provider_error', (e as Error)?.message ?? String(e));
         const param = e instanceof ApiError ? e.param ?? '' : '';
+        // The summary request itself was rejected (explicit `param`), before any reply text: record it and resend.
+        const summaryRejected = summaryOn && text === textBefore && e instanceof ApiError
+          && (/^reasoning\.summary$/i.test(param) || (!reasoning && /^reasoning$/i.test(param)));
+        if (summaryRejected) {
+          this.record(req.model, /^reasoning$/i.test(param) ? 'reasoning' : 'summary', 'unsupported');
+          summaryOn = false; summaryUnverified = false;
+          yield { type: 'notice', level: 'info', code: 'reasoning_summary_unavailable', message: 'GPT reasoning summaries aren\'t available for this model.' };
+          continue;
+        }
         if (se.code === 'unsupported_capability' && reasoning && /^reasoning/i.test(param)) {
           this.record(req.model, req.effort!, 'unsupported');
           yield* usageEvent();
@@ -449,6 +473,7 @@ export class ChatGptAdapter implements ProviderAdapter {
       }
       addUsage(round.usage);
       if (effortUnverified && reasoning) { this.record(req.model, req.effort!, 'supported'); effortUnverified = false; }
+      if (summaryUnverified && summaryOn) { this.record(req.model, 'summary', 'supported'); summaryUnverified = false; }
 
       const calls = round.outputItems.filter((it) => it.type === 'function_call');
       if (calls.length === 0) {
@@ -526,6 +551,9 @@ export class ChatGptAdapter implements ProviderAdapter {
     const requestId = res.headers.get('x-request-id') ?? undefined;
 
     const items: Item[] = [];
+    const summaryParts = new Set<string>();
+    const summaryStreamed = new Set<string>();
+    const summaryKey = (ev: Item) => `${String(ev.item_id ?? '')}:${String(ev.summary_index ?? 0)}`;
     const checkModel = (resp: Item | undefined) => {
       const reported = typeof resp?.model === 'string' ? resp.model : undefined;
       if (!reported) return;
@@ -547,6 +575,19 @@ export class ChatGptAdapter implements ProviderAdapter {
             break;
           case 'response.output_text.delta':
             if (typeof ev.delta === 'string' && ev.delta) emit({ type: 'text', delta: ev.delta });
+            break;
+          // Reasoning summaries: one or more parts per reasoning item; parts after the first start a new paragraph.
+          case 'response.reasoning_summary_part.added':
+            if (summaryParts.size > 0) emit({ type: 'reasoning', delta: '\n\n' });
+            summaryParts.add(summaryKey(ev));
+            break;
+          case 'response.reasoning_summary_text.delta':
+            summaryParts.add(summaryKey(ev));
+            if (typeof ev.delta === 'string' && ev.delta) { summaryStreamed.add(summaryKey(ev)); emit({ type: 'reasoning', delta: ev.delta }); }
+            break;
+          case 'response.reasoning_summary_text.done':
+            // Only when no deltas arrived for this part (the full text is otherwise already shown).
+            if (!summaryStreamed.has(summaryKey(ev)) && typeof ev.text === 'string' && ev.text) emit({ type: 'reasoning', delta: ev.text });
             break;
           case 'response.output_item.done':
             if (ev.item && typeof ev.item === 'object') items.push(ev.item as Item);

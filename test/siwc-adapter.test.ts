@@ -90,7 +90,7 @@ test('request body: store:false, stream:true, instructions, no rejected fields, 
   assert.equal(body.model, 'gpt-test-1');
   assert.equal(body.instructions, 'You are GPT in Assembly Line.');
   for (const f of [...REJECTED_FIELDS, ...FAKE_REJECTED_FIELDS]) assert.ok(!(f in body), `must not send ${f}`);
-  assert.ok(!('reasoning' in body));
+  assert.deepEqual(body.reasoning, { summary: 'auto' }, 'no effort chosen: only reasoning summaries are asked for');
   const input = body.input as Record<string, unknown>[];
   assert.deepEqual(input.map((i) => i.role), ['user', 'assistant', 'user']);
   assert.equal(input[0].content, '[Owner]: hi');
@@ -292,7 +292,7 @@ test('effort: unknown is sent and learned; unsupported → effort_unsupported wi
   fake.script = [{ kind: 'text', chunks: ['ok'] }];
   let t = terminal(await collect(adapter.runTurn(req({ effort: 'high' }))));
   assert.equal(t.type, 'done');
-  assert.deepEqual(fake.responsesRequests.at(-1)!.body.reasoning, { effort: 'high' });
+  assert.deepEqual(fake.responsesRequests.at(-1)!.body.reasoning, { effort: 'high', summary: 'auto' });
   assert.equal(caps['gpt-test-1'].efforts?.high, 'supported');
   // Unknown and rejected: surfaced as effort_unsupported (never silently dropped) and recorded.
   t = terminal(await collect(adapter.runTurn(req({ effort: 'xhigh' }))));
@@ -318,7 +318,7 @@ test('effort: unknown is sent and learned; unsupported → effort_unsupported wi
 
   t = terminal(await collect(adapter.runTurn(req({ effort: 'medium' }))));
   assert.equal(t.type, 'done');
-  assert.deepEqual(fake.responsesRequests.at(-1)!.body.reasoning, { effort: 'medium' });
+  assert.deepEqual(fake.responsesRequests.at(-1)!.body.reasoning, { effort: 'medium', summary: 'auto' });
 
   // Provider later rejects a cached-supported effort → recorded and surfaced, not dropped.
   fake.effortSupport['gpt-test-1'] = ['low'];
@@ -393,4 +393,37 @@ test('refresh token persistence failure blocks use of the new access token', asy
   const t = terminal(await collect(ad.runTurn(req())));
   assert.equal(t.type === 'error' && t.code, 'storage');
   assert.equal(fake.responsesRequests.length, 0);
+});
+
+test('reasoning summaries stream as reasoning activity; parts are separated; done-only text is shown once', async () => {
+  fake.script = [{ kind: 'text', chunks: ['Answer.'], summary: [['Checking ', 'the spec.'], ['Then the roadmap.']] }];
+  const evs = await collect(adapter.runTurn(req()));
+  assert.equal(terminal(evs).type, 'done');
+  const reasoning = evs.filter((e) => e.type === 'reasoning').map((e) => (e as { delta: string }).delta).join('');
+  assert.equal(reasoning, 'Checking the spec.\n\nThen the roadmap.', 'deltas only (the .done text is not repeated)');
+  assert.equal(caps['gpt-test-1'].summary, 'supported', 'learned from the accepted request');
+  assert.ok(!evs.some((e) => e.type === 'text' && (e as { delta: string }).delta.includes('Checking')), 'reasoning never mixes into the reply text');
+
+  fake.script = [{ kind: 'text', chunks: ['ok'], summaryDoneOnly: 'Only a done event.' }];
+  const evs2 = await collect(adapter.runTurn(req()));
+  assert.deepEqual(evs2.filter((e) => e.type === 'reasoning').map((e) => (e as { delta: string }).delta), ['Only a done event.']);
+});
+
+test('an explicit rejection of reasoning.summary is learned: notice, the round is resent once without it, never asked again', async () => {
+  fake.summaryRejected.add('gpt-test-1');
+  fake.script = [{ kind: 'text', chunks: ['Fine.'] }];
+  const evs = await collect(adapter.runTurn(req()));
+  assert.equal(terminal(evs).type, 'done');
+  const notice = evs.find((e) => e.type === 'notice') as { code: string; message: string } | undefined;
+  assert.equal(notice?.code, 'reasoning_summary_unavailable');
+  assert.equal(notice?.message, "GPT reasoning summaries aren't available for this model.");
+  assert.equal(caps['gpt-test-1'].summary, 'unsupported');
+  assert.equal(fake.responsesRequests.length, 2, 'one rejected request, one resend');
+  assert.ok(!('reasoning' in fake.responsesRequests[1].body), 'resent without the summary');
+  const n = fake.responsesRequests.length;
+  const evs2 = await collect(adapter.runTurn(req()));
+  assert.equal(terminal(evs2).type, 'done');
+  assert.equal(fake.responsesRequests.length, n + 1, 'no rejected attempt the second time');
+  assert.ok(!evs2.some((e) => e.type === 'notice'));
+  assert.match((await adapter.listModels()).models.find((m) => m.id === 'gpt-test-1')!.notes!.join(' '), /Reasoning summaries are not available/);
 });

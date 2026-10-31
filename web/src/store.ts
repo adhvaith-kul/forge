@@ -7,7 +7,7 @@
 import { useSyncExternalStore } from 'react';
 import { ApiError, api, token } from './api.ts';
 import type {
-  AppEvent, Discussion, DiscussionView, DocDetail, DocumentSummary, Effort, Group, GroupView, KbItem, Message, Project, ProviderStatus, Repo,
+  ActivityEntry, ActivityUpdate, AppEvent, Discussion, DiscussionView, DocDetail, DocumentSummary, Effort, Group, GroupView, KbItem, Message, Project, ProviderStatus, Repo,
   ReviewData, RoadmapEvent, RoadmapView, Run, Source, UsageView, AgentNode, AgentsView, CtoView, Ticket, MergesView, AppSettingsView,
 } from './types.ts';
 import { connectAppearanceSaver, receiveAppearance, scrollMotion } from './theme.ts';
@@ -57,6 +57,8 @@ export interface State {
   groupView: GroupView | null;
   discussionView: DiscussionView | null;
   live: Record<string, string>;        // runId → streamed text
+  /** runId → the reply's activity (live while it runs; loaded on demand for the disclosure). */
+  activity: Record<string, ActivityEntry[]>;
   optimistic: Optimistic[];
   providers: ProviderStatus[];
   connection: 'connecting' | 'open' | 'down';
@@ -107,14 +109,14 @@ export interface State {
 }
 
 /** The fields that belong to one project and are swapped on a project switch. */
-const SLICE_KEYS = ['selectedGroupId', 'selectedDiscussionId', 'groupView', 'discussionView', 'live', 'docsOpen', 'rightTab', 'review',
+const SLICE_KEYS = ['selectedGroupId', 'selectedDiscussionId', 'groupView', 'discussionView', 'live', 'activity', 'docsOpen', 'rightTab', 'review',
   'sources', 'repos', 'ghAvailable', 'docs', 'selectedDocId', 'docDetail', 'kb', 'paneGroupId', 'docFocus',
   'roadmap', 'roadmapEvents', 'roadmapFocus', 'roadmapSelected', 'kbFocus', 'work', 'workSelected'] as const;
 type SliceKey = typeof SLICE_KEYS[number];
 type Slice = Pick<State, SliceKey>;
 
 const blankSlice = (projectId: string | null): Slice => ({
-  selectedGroupId: null, selectedDiscussionId: null, groupView: null, discussionView: null, live: {},
+  selectedGroupId: null, selectedDiscussionId: null, groupView: null, discussionView: null, live: {}, activity: {},
   // The pane is closed by default; it is opened per discussion (see paneFor / maybeAutoOpen).
   docsOpen: false, rightTab: projectId ? readPref<RightTab>(`rightTab.${projectId}`, 'docs') : 'docs',
   review: null, sources: [], repos: [], ghAvailable: false, docs: [], selectedDocId: null, docDetail: null, kb: [], paneGroupId: null, docFocus: null,
@@ -401,7 +403,9 @@ export async function selectDiscussion(id: string, opts: { history?: HistoryMode
   if (state.selectedDiscussionId !== id) return;
   const live: Record<string, string> = {};
   for (const r of view.runs) if (r.status === 'running') live[r.id] = state.live[r.id] ?? '';
-  setState({ discussionView: view, live });
+  setState({ discussionView: view, live, activity: {} });
+  // A reply already running when the discussion opens: catch up on its activity so far (live updates follow).
+  for (const r of view.runs) if (r.status === 'running') void loadRunActivity(r.id);
   // Show this discussion's living document in the pane when it has one.
   if (view.document && state.selectedDocId !== view.document.id) void selectDoc(view.document.id).catch(() => {});
   maybeAutoOpen();
@@ -894,7 +898,7 @@ function applyEvent(e: AppEvent) {
     }));
     return;
   }
-  if (e.type === 'run.delta') { pendingDeltas.push(e); if (!frame) frame = requestAnimationFrame(flush); return; }
+  if (e.type === 'run.delta' || e.type === 'run.activity') { pendingDeltas.push(e); if (!frame) frame = requestAnimationFrame(flush); return; }
   if (!view || view.discussion.id !== e.discussionId) return;
   switch (e.type) {
     case 'message.created':
@@ -903,8 +907,11 @@ function applyEvent(e: AppEvent) {
       setState(s => {
         const live = { ...s.live };
         if (m.runId) delete live[m.runId];
+        // The reply's activity count, from what was streamed live (the server's count arrives with the next refetch).
+        const shown = m.runId ? s.activity[m.runId]?.filter(a => a.kind !== 'truncated').length : undefined;
+        const counts = m.runId && shown ? { ...s.discussionView!.activity, [m.runId]: shown } : s.discussionView!.activity;
         return {
-          discussionView: { ...s.discussionView!, messages: mergeMessages(s.discussionView!.messages, [m]) },
+          discussionView: { ...s.discussionView!, messages: mergeMessages(s.discussionView!.messages, [m]), activity: counts },
           optimistic: m.clientId ? s.optimistic.filter(o => o.clientId !== m.clientId) : s.optimistic,
           live,
         };
@@ -930,6 +937,31 @@ function applyEvent(e: AppEvent) {
   }
 }
 
+/** Applies one live update: a new entry (by seq), or more text for the open reasoning entry. */
+export function applyActivity(list: ActivityEntry[], u: ActivityUpdate): ActivityEntry[] {
+  const i = list.findIndex(a => a.seq === u.seq);
+  const { append, ...entry } = u;
+  if (i < 0) return [...list, append ? { ...entry } : entry].sort((a, b) => a.seq - b.seq);
+  const copy = list.slice();
+  copy[i] = append ? { ...copy[i], text: (copy[i].text ?? '') + (u.text ?? '') } : { ...copy[i], ...entry };
+  return copy;
+}
+
+/** Loads a reply's stored activity (the disclosure, or catching up on a reply that is already running). */
+export async function loadRunActivity(runId: string) {
+  const { entries } = await api.runActivity(runId);
+  setState(s => {
+    // Live updates that arrived meanwhile win (they are newer); stored entries fill the rest.
+    const cur = s.activity[runId] ?? [];
+    const bySeq = new Map(entries.map(e => [e.seq, e]));
+    for (const e of cur) {
+      const stored = bySeq.get(e.seq);
+      bySeq.set(e.seq, stored && e.kind === 'reasoning' && (stored.text ?? '').length > (e.text ?? '').length ? stored : { ...stored, ...e });
+    }
+    return { activity: { ...s.activity, [runId]: [...bySeq.values()].sort((a, b) => a.seq - b.seq) } };
+  });
+}
+
 function upsertDiscussion(list: Discussion[], d: Discussion) {
   const i = list.findIndex(x => x.id === d.id);
   if (i < 0) return [d, ...list];
@@ -942,7 +974,7 @@ function upsertDiscussion(list: Discussion[], d: Discussion) {
 let pendingDeltas: AppEvent[] = [];
 let frame = 0;
 function enqueue(e: AppEvent) {
-  if (e.type !== 'run.delta') flush();
+  if (e.type !== 'run.delta' && e.type !== 'run.activity') flush();
   applyEvent(e);
 }
 function flush() {
@@ -953,10 +985,14 @@ function flush() {
   if (!batch.length) return;
   const add: Record<string, string> = {};
   for (const e of batch) if (e.type === 'run.delta' && e.discussionId === state.selectedDiscussionId) add[e.runId] = (add[e.runId] ?? '') + e.delta;
+  const updates = batch.filter((e): e is Extract<AppEvent, { type: 'run.activity' }> => e.type === 'run.activity' && e.discussionId === state.selectedDiscussionId);
   setState(s => {
     const live = { ...s.live };
     for (const [k, v] of Object.entries(add)) live[k] = (live[k] ?? '') + v;
-    return { live };
+    if (!updates.length) return { live };
+    const activity = { ...s.activity };
+    for (const e of updates) activity[e.runId] = applyActivity(activity[e.runId] ?? [], e.update);
+    return { live, activity };
   });
 }
 
@@ -974,7 +1010,7 @@ export function connectEvents() {
   source.addEventListener('resync', () => { void resyncAll(); });
   // Provider sign-in/limit changes: refresh the status shown in the banner and the Providers dialog.
   source.addEventListener('provider.status', () => { void refreshProviders(); });
-  for (const t of ['message.created', 'message.updated', 'run.updated', 'run.delta', 'discussion.updated', 'artifact.updated', 'kb.updated', 'sources.updated',
+  for (const t of ['message.created', 'message.updated', 'run.updated', 'run.delta', 'run.activity', 'discussion.updated', 'artifact.updated', 'kb.updated', 'sources.updated',
     'usage.updated', 'consumption.updated', 'roadmap.updated', 'agent.updated', 'ticket.updated', 'work_mode.updated', 'cto.updated', 'settings.updated']) {
     source.addEventListener(t, ev => {
       try { enqueue(JSON.parse((ev as MessageEvent).data) as AppEvent); } catch { /* ignore malformed */ }

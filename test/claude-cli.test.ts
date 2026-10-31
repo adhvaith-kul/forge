@@ -396,4 +396,17 @@ describe('ClaudeCliAdapter', () => {
       server.close();
     }
   });
+
+  test('thinking streams as reasoning activity (deltas once, full-block fallback, redacted marker), never as reply text', async () => {
+    const { adapter } = setup();
+    const reasoningOf = (evs: TurnEvent[]) => evs.filter((e) => e.type === 'reasoning').map((e) => (e as { delta: string }).delta).join('');
+    const evs = await collect(adapter.runTurn(req({ input: [{ role: 'user', text: '[[thinking]] hi' }] })));
+    assert.equal(terminal(evs).type, 'done');
+    assert.equal(reasoningOf(evs), 'Let me check the repository.', 'streamed deltas; the full block in the assistant message is not repeated');
+    assert.ok(!(terminal(evs) as { text: string }).text.includes('Let me check'), 'reasoning is not part of the reply');
+    const full = await collect(adapter.runTurn(req({ input: [{ role: 'user', text: '[[thinking_full]] again' }] })));
+    assert.equal(reasoningOf(full), 'Whole block only.');
+    const red = await collect(adapter.runTurn(req({ input: [{ role: 'user', text: '[[thinking_redacted]] again' }] })));
+    assert.equal(reasoningOf(red), '(redacted)', 'one marker (the assistant copy of the block is not repeated)');
+  });
 });

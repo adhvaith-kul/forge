@@ -1,12 +1,15 @@
 // In-process event bus with monotonically increasing ids and a replay buffer for SSE reconnects.
 import type { Discussion, Message, Run } from './store.ts';
 import type { AgentNode } from '../orchestrator/types.ts';
+import type { ActivityUpdate } from './activity.ts';
 
 export type AppEvent =
   | { type: 'message.created'; discussionId: string; message: Message }
   | { type: 'message.updated'; discussionId: string; message: Message }
   | { type: 'run.updated'; discussionId: string; run: Run }
   | { type: 'run.delta'; discussionId: string; runId: string; delta: string }
+  /** A reply's live activity (reasoning, tool calls/results); see core/activity.ts. */
+  | { type: 'run.activity'; discussionId: string; runId: string; update: ActivityUpdate }
   | { type: 'discussion.updated'; discussionId: string; discussion: Discussion }
   | { type: 'provider.status'; discussionId?: undefined; provider: string; detail: unknown }
   | { type: 'artifact.updated'; discussionId?: string; projectId: string; artifactId: string }
