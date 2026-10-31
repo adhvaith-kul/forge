@@ -1130,6 +1130,9 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 @property --box-w { syntax: '<length>'; inherits: true; initial-value: 0px; }
 @property --label-w { syntax: '<length>'; inherits: true; initial-value: 0px; }
 @property --cell-w { syntax: '<length>'; inherits: true; initial-value: 0px; }
+/* When the grid is wider than its card: "← n" / "n more columns →" above it, at its two edges. */
+.lane-wrap { display: flex; flex-direction: column; min-width: 0; }
+.lane-overflow { display: flex; align-items: center; min-height: var(--row-xs); }
 /* The grid scrolls sideways inside its own area (lane labels stay pinned on the left); vertically it grows with its
    content and the page scrolls, so the last lane is never clipped behind a hidden scrollbar. */
 .lane-scroll { overflow-x: auto; overflow-y: hidden; container-type: inline-size; padding-bottom: var(--sx-2); }

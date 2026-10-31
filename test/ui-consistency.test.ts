@@ -49,3 +49,10 @@ test('legends are never always on: "How to read this" comes only from HelpToggle
   assert.deepEqual(violations(/How to read this/), []);
   assert.deepEqual(violations(/className="(rm-legend|team-help)"/), []);
 });
+
+test('the chart overflow hints are buttons with a spoken count (keyboard reachable), from the shared LaneGrid', () => {
+  const chart = fs.readFileSync(path.join(web, 'ui', 'Chart.tsx'), 'utf8');
+  assert.match(chart, /<Button size="sm" className="lane-more is-left"[^>]*\n?\s*aria-label=\{`Scroll to the \$\{left\} column/);
+  assert.match(chart, /<Button size="sm" className="lane-more is-right"[^>]*\n?\s*aria-label=\{`Scroll to the \$\{right\} column/);
+  assert.match(chart, /\{right\} more column\{right === 1 \? '' : 's'\} →/);
+});

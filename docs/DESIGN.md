@@ -155,6 +155,13 @@ GP GPT · Product Manager · 10:41                      (hover: model · effort 
   `GET /projects/:id/roadmap/events?discussion=`, each with Undo; a message's roadmap chip highlights that reply's
   changes) and "Items from this discussion" (`createdInDiscussion`), each opening Plan. Editing happens in Plan.
 
+### Chart overflow
+When the Team chart is wider than its card, `[ n more columns → ]` and `[ ← n ]` sit above it at its two edges. n counts
+the column heads cut at the right edge, or hidden under the pinned lane labels on the left (measured from the heads'
+boxes on scroll and resize — a count, not an estimate). Each is a keyboard-reachable button that scrolls the next
+hidden column fully into view (instantly under reduced motion). Neither shows when the chart fits. The measurement
+script checks both counts at scroll start and end, at 1340×860 and 1440×900.
+
 ### Help, on demand
 Views explain their glyphs and groupings behind one shared control: `HelpToggle` ("How to read this", in the toolbar
 or card actions) and `HelpPanel` where the view puts it (`HelpDisclosure` keeps both together). No legend is always on;
