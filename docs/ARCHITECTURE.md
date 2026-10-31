@@ -246,6 +246,25 @@ Sections are ordered from most stable to most changing, which maximises prompt-p
 - **Changing model or effort mid-discussion:** for Claude, a new session seeded with the bounded transcript, because resuming across models is untested. For GPT nothing extra is needed, since it is stateless anyway. The UI shows a "session restarted" marker.
 - A Claude `compact_boundary` event is recorded and shown. The durable record is unaffected.
 
+### 6.4a Reply activity and the tool-round limit (2026-10-30)
+- **What the owner sees while a model works.** Each reply streams its activity: reasoning text and every tool call with its
+  result, inside the reply, with Stop in the block's header. Afterwards the reply keeps a collapsed "Reasoning and activity (n)"
+  disclosure. Failed replies keep theirs (e.g. one stopped by the tool-round limit).
+- **Sources, explicit only.** GPT: reasoning *summaries* (`reasoning.summary: "auto"`; events
+  `response.reasoning_summary_part.added` / `…_text.delta` / `…_text.done`), not raw chain of thought. Claude: `thinking`
+  blocks from Claude Code's stream (`thinking_delta`, or the whole block in the assistant message when not streamed;
+  `redacted_thinking` shows "(redacted)"). OpenRouter: the delta's `reasoning`, else readable `reasoning_details`.
+  Tool calls and results: the adapters' own `tool_call` / `tool_result` events (one source for every tool kind, so nothing is
+  counted twice). The app never summarizes or interprets this text.
+- **GPT summary capability** is learned like effort: asked for until a model explicitly rejects `reasoning.summary`; then it
+  is recorded as unsupported, the reply shows "GPT reasoning summaries aren't available for this model", and that round is
+  sent once more without it (never again for that model).
+- **Display only.** Activity lives in `run_activity` (per run, capped at 200,000 characters / 2,000 entries with one
+  `truncated` entry), streams as SSE `run.activity`, and is listed by `GET /runs/:id/activity`. It is never part of any
+  model's context.
+- **Tool rounds per reply** are a group setting (`maxToolRounds`, 1–500, default 40; Settings → Defaults fills new groups).
+  They bound GPT's and OpenRouter's tool loops; Claude Code runs its own loop.
+
 ### 6.5 Finalization
 **Wrap Up**: the synthesizing model writes the synthesis and proposes knowledge items itself, through `propose_knowledge`. In a synthesis turn the tool accepts only `decision`, `question` and `disagreement`, and this is enforced in code. The app never parses the synthesis text.
 1. **End discussion** makes no model call. It reports how many of the discussion's items are still awaiting review.

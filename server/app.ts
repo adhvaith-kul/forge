@@ -281,7 +281,7 @@ export async function createApp(opts: AppOptions = {}) {
   const openrouterReady = async () => { const p = providers.find(x => x.id === 'openrouter'); return p ? (await p.status()).ready : false; };
   const router = buildApi({
     store, engine, providers,
-    groupDefaults: () => { const d = appSettings.discussions(); return { mode: d.mode, autoLimit: d.autoLimit, settleCeiling: d.settleCeiling }; },
+    groupDefaults: () => { const d = appSettings.discussions(); return { mode: d.mode, autoLimit: d.autoLimit, settleCeiling: d.settleCeiling, maxToolRounds: d.maxToolRounds }; },
     onProjectCreated: async projectId => {
       // Settings → Defaults → Work, copied into the new project. Unchanged defaults write nothing.
       const { ctoModel, ctoEffort, ...orch } = appSettings.work();

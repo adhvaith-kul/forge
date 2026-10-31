@@ -2,7 +2,7 @@
 // new projects. Every value is validated against explicit lists and ranges; every change is logged with its
 // before/after values. Defaults are copied at creation only: existing groups and projects never change with them.
 import { json, nowIso, tx, type Db } from '../db/index.ts';
-import type { Mode } from './store.ts';
+import { DEFAULT_MAX_TOOL_ROUNDS, MAX_TOOL_ROUNDS_RANGE, type Mode } from './store.ts';
 import { applyOrchPatch, DEFAULT_SETTINGS as ORCH_DEFAULTS, SettingsError, type OrchSettings } from '../orchestrator/settings.ts';
 import { checkCtoChoice, CtoError, DEFAULT_CTO_EFFORT, DEFAULT_CTO_MODEL } from '../orchestrator/cto/memory.ts';
 
@@ -51,10 +51,12 @@ export interface DiscussionDefaults {
   mode: Mode;
   autoLimit: number;
   settleCeiling: number;
+  /** Tool-call rounds per reply for new groups (GPT and OpenRouter). */
+  maxToolRounds: number;
   /** Model (and effort) a new participant on each provider starts with. Missing: the owner chooses each time. */
   models: Partial<Record<typeof MODEL_PROVIDERS[number], ModelChoice>>;
 }
-export const DEFAULT_DISCUSSIONS: DiscussionDefaults = { template: 'product', mode: 'manual', autoLimit: 4, settleCeiling: 12, models: {} };
+export const DEFAULT_DISCUSSIONS: DiscussionDefaults = { template: 'product', mode: 'manual', autoLimit: 4, settleCeiling: 12, maxToolRounds: DEFAULT_MAX_TOOL_ROUNDS, models: {} };
 
 export interface WorkDefaults extends OrchSettings { ctoModel: string; ctoEffort: string }
 export const DEFAULT_WORK: WorkDefaults = { ...ORCH_DEFAULTS, ctoModel: DEFAULT_CTO_MODEL, ctoEffort: DEFAULT_CTO_EFFORT };
@@ -114,6 +116,7 @@ export function applyDiscussionPatch(before: DiscussionDefaults, patch: Record<s
   if (patch.mode !== undefined) d.mode = oneOf(patch.mode, ['manual', 'auto', 'settle'] as const, 'mode');
   if (patch.autoLimit !== undefined) d.autoLimit = intIn(patch.autoLimit, 'autoLimit', 0, 50);
   if (patch.settleCeiling !== undefined) d.settleCeiling = intIn(patch.settleCeiling, 'settleCeiling', 1, 100);
+  if (patch.maxToolRounds !== undefined) d.maxToolRounds = intIn(patch.maxToolRounds, 'maxToolRounds', MAX_TOOL_ROUNDS_RANGE[0], MAX_TOOL_ROUNDS_RANGE[1]);
   if (patch.models !== undefined) {
     if (!isObj(patch.models)) throw new AppSettingsError('models must be an object keyed by provider.');
     for (const [provider, choice] of Object.entries(patch.models)) {

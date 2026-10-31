@@ -181,6 +181,18 @@ function mapUsage(u: Record<string, unknown>): UsageMeasured {
 }
 
 /** Merges streamed reasoning_details fragments (by index) so they can be replayed in the tool loop. */
+/** The reasoning text a stream delta carries, exactly as reported (no interpretation). */
+export function readableReasoning(delta: Record<string, unknown>): string {
+  if (typeof delta.reasoning === 'string' && delta.reasoning) return delta.reasoning;
+  if (!Array.isArray(delta.reasoning_details)) return '';
+  let s = '';
+  for (const p of delta.reasoning_details as Msg[]) {
+    if (p?.type === 'reasoning.text' && typeof p.text === 'string') s += p.text;
+    else if (p?.type === 'reasoning.summary' && typeof p.summary === 'string') s += p.summary;
+  }
+  return s;
+}
+
 function mergeReasoningDetails(into: Msg[], parts: unknown) {
   if (!Array.isArray(parts)) return;
   for (const [pos, p] of parts.entries()) {
@@ -501,6 +513,10 @@ export class OpenRouterAdapter implements ProviderAdapter {
             if (typeof fn.arguments === 'string') p.arguments += fn.arguments;
           }
         }
+        // Reasoning activity (display only): the plain `reasoning` delta when present; otherwise the readable parts of
+        // `reasoning_details` (reasoning.text → text, reasoning.summary → summary; encrypted parts are skipped).
+        const shown = readableReasoning(delta);
+        if (shown) yield { type: 'reasoning', delta: shown };
         mergeReasoningDetails(out.reasoningDetails, delta.reasoning_details);
         if (typeof choice?.finish_reason === 'string' && choice.finish_reason) out.finishReason = choice.finish_reason;
         if (chunk.usage && typeof chunk.usage === 'object') usage = mapUsage(chunk.usage as Record<string, unknown>);

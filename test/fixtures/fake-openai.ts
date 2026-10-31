@@ -21,7 +21,9 @@ export const FAKE_REJECTED_FIELDS = [
 ];
 
 export type Scenario =
-  | { kind: 'text'; chunks: string[]; model?: string; createdModel?: string; usage?: Record<string, unknown> }
+  | { kind: 'text'; chunks: string[]; model?: string; createdModel?: string; usage?: Record<string, unknown>;
+      /** Reasoning summary parts streamed before the text: each part is a list of deltas ('' part = done text only). */
+      summary?: string[][]; summaryDoneOnly?: string }
   | { kind: 'tools'; calls: { name: string; args: unknown; namespace?: string }[]; text?: string; reasoning?: boolean; model?: string }
   | { kind: 'failed'; code: string; message?: string; param?: string; chunks?: string[] }
   | { kind: 'http'; status: number; body: unknown; headers?: Record<string, string> }
@@ -65,6 +67,8 @@ export class FakeOpenAI {
   email = 'owner@example.com';
   /** model -> supported efforts; 'reject-all' -> the `reasoning` param is unsupported. */
   effortSupport: Record<string, string[] | 'reject-all'> = {};
+  /** Models that reject `reasoning.summary` (subscription_sharing_unsupported_capability, param reasoning.summary). */
+  summaryRejected = new Set<string>();
   /** Responses scenarios, consumed in order (last one repeats). */
   script: Scenario[] = [];
   /** Respond to the next N /v1 calls with 401 regardless of token. */
@@ -288,9 +292,10 @@ export class FakeOpenAI {
     const model = String(body.model);
     if (body.reasoning) {
       const sup = this.effortSupport[model];
-      const effort = (body.reasoning as { effort?: string }).effort ?? '';
+      const r = body.reasoning as { effort?: string; summary?: string };
       if (sup === 'reject-all') return apiErr(400, 'subscription_sharing_unsupported_capability', 'reasoning is not supported', 'reasoning');
-      if (!sup || !sup.includes(effort)) return apiErr(400, 'subscription_sharing_unsupported_capability', `effort ${effort} unsupported`, 'reasoning.effort');
+      if (r.effort !== undefined && (!sup || !sup.includes(r.effort))) return apiErr(400, 'subscription_sharing_unsupported_capability', `effort ${r.effort} unsupported`, 'reasoning.effort');
+      if (r.summary !== undefined && this.summaryRejected.has(model)) return apiErr(400, 'subscription_sharing_unsupported_capability', 'reasoning summaries are not supported', 'reasoning.summary');
     }
 
     const sc = this.nextScenario();
@@ -310,6 +315,12 @@ export class FakeOpenAI {
 
     switch (sc.kind) {
       case 'text': {
+        (sc.summary ?? []).forEach((part, i) => {
+          send({ type: 'response.reasoning_summary_part.added', item_id: 'rs_1', output_index: 0, summary_index: i, part: { type: 'summary_text', text: '' } });
+          for (const d of part) send({ type: 'response.reasoning_summary_text.delta', item_id: 'rs_1', output_index: 0, summary_index: i, delta: d });
+          send({ type: 'response.reasoning_summary_text.done', item_id: 'rs_1', output_index: 0, summary_index: i, text: part.join('') });
+        });
+        if (sc.summaryDoneOnly) send({ type: 'response.reasoning_summary_text.done', item_id: 'rs_2', output_index: 0, summary_index: 0, text: sc.summaryDoneOnly });
         streamText(sc.chunks);
         const item = textItem(sc.chunks.join(''));
         send({ type: 'response.output_item.done', output_index: 0, item });

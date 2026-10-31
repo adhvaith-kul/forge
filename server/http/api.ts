@@ -1,7 +1,7 @@
 // JSON API routes. Thin: validation + delegation to Store / Engine.
 import { HttpError, Router, type Ctx } from './server.ts';
 import type { Engine } from '../core/engine.ts';
-import type { Store, Mode } from '../core/store.ts';
+import { MAX_TOOL_ROUNDS_RANGE, type Store, type Mode } from '../core/store.ts';
 import type { Effort, ProviderAdapter, ProviderId } from '../providers/types.ts';
 
 export interface SignInCapable {
@@ -19,7 +19,7 @@ export interface ApiDeps {
   /** Extra routes registered by later milestones (artifacts, knowledge, sources...). */
   extend?: (r: Router) => void;
   /** App-wide defaults copied into a new group when its request leaves them out (Settings → Defaults). */
-  groupDefaults?: () => { mode: Mode; autoLimit: number; settleCeiling: number };
+  groupDefaults?: () => { mode: Mode; autoLimit: number; settleCeiling: number; maxToolRounds?: number };
   /** Called after the owner creates a project, to copy the app-wide Work defaults into it. Returns notes for the owner. */
   onProjectCreated?: (projectId: string) => Promise<string[]> | string[];
   /** Extra discussion fields owned by later milestones (e.g. the connected repo): PATCH input and GET output. */
@@ -40,6 +40,14 @@ const int = (v: unknown, name: string): number | undefined => {
   if (v == null) return undefined;
   if (!Number.isInteger(v)) throw new HttpError(400, `${name} must be an integer`);
   return v as number;
+};
+/** Tool-call rounds per reply: an integer within MAX_TOOL_ROUNDS_RANGE. */
+const toolRounds = (v: unknown): number | undefined => {
+  const n = int(v, 'maxToolRounds');
+  if (n === undefined) return undefined;
+  const [lo, hi] = MAX_TOOL_ROUNDS_RANGE;
+  if (n < lo || n > hi) throw new HttpError(400, `maxToolRounds must be from ${lo} to ${hi}`);
+  return n;
 };
 const oneOf = <T extends string>(v: unknown, list: readonly T[], name: string): T | undefined => {
   if (v == null) return undefined;
@@ -118,6 +126,7 @@ export function buildApi(deps: ApiDeps): Router {
         projectId: project.id, name: str(body.name, 'name', { max: 200 })!, instructions: str(body.instructions, 'instructions', { optional: true }),
         defaultMode: oneOf(body.defaultMode, MODES, 'defaultMode') ?? defaults?.mode, autoLimit: int(body.autoLimit, 'autoLimit') ?? defaults?.autoLimit,
         settleCeiling: int(body.settleCeiling, 'settleCeiling') ?? defaults?.settleCeiling, defaultRoute: str(body.defaultRoute, 'defaultRoute', { optional: true }),
+        maxToolRounds: toolRounds(body.maxToolRounds) ?? defaults?.maxToolRounds,
       });
       for (const p of participants) addParticipant(g.id, p);
       store.createDiscussion({ groupId: g.id, topic: str(body.topic, 'topic', { optional: true, allowEmpty: true }) ?? '' });
@@ -137,6 +146,7 @@ export function buildApi(deps: ApiDeps): Router {
       defaultMode: oneOf(body.defaultMode, MODES, 'defaultMode'), autoLimit: int(body.autoLimit, 'autoLimit'),
       settleCeiling: int(body.settleCeiling, 'settleCeiling'), defaultRoute: str(body.defaultRoute, 'defaultRoute', { optional: true }),
       synthesizerId: body.synthesizerId, approveEach: typeof body.approveEach === 'boolean' ? body.approveEach : undefined,
+      maxToolRounds: toolRounds(body.maxToolRounds),
     } as never);
     return groupView(params.id);
   });
@@ -173,6 +183,8 @@ export function buildApi(deps: ApiDeps): Router {
     const discussion = must(store.discussion(params.id), 'discussion');
     return {
       discussion, messages: store.messages(discussion.id),
+      /** Stored activity entries per run (the "Reasoning and activity (n)" disclosure). */
+      activity: engine.activity.counts([...new Set(store.messages(discussion.id).map(m => m.runId).filter((x): x is string => !!x))]),
       runs: store.runs(discussion.id).filter(x => ['queued', 'awaiting_approval', 'running'].includes(x.status)),
       sessions: store.sessions(discussion.id).map(s => ({ ...s, providerSessionId: s.providerSessionId ? 'set' : null })),
       budgets: store.db.prepare('SELECT root_id rootId, max_auto maxAuto, launches, closed, close_reason closeReason FROM budgets WHERE discussion_id=?').all(discussion.id),
@@ -222,6 +234,10 @@ export function buildApi(deps: ApiDeps): Router {
   r.post('/messages/:id/edit', ({ params, body }) => engine.editAndResend(params.id, str(body.text, 'text', { max: 100_000 })!,
     str(body.clientId, 'clientId', { optional: true, max: 100 })));
   r.post('/messages/:id/send-pending', ({ params, body }) => engine.sendPending(params.id, str(body.participantId, 'participantId', { max: 100 })!));
+  r.get('/runs/:id/activity', ({ params, query }) => {
+    const run = must(store.run(params.id), 'run');
+    return { runId: run.id, entries: engine.activity.list(run.id, Number(query.get('after')) || 0) };
+  });
   r.post('/runs/:id/stop', ({ params }) => { engine.stopRun(params.id); return { ok: true }; });
   r.post('/runs/:id/approve', ({ params }) => { engine.approveRun(params.id); return { ok: true }; });
   r.post('/runs/:id/reject', ({ params }) => { engine.rejectRun(params.id); return { ok: true }; });

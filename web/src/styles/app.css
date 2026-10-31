@@ -170,6 +170,21 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .status-line.failed, .status-line.unknown { color: var(--danger); }
 .status-line.stopped { color: var(--draft); }
 .doc-edits { display: flex; flex-wrap: wrap; gap: 1ch; margin-top: 2px; }
+/* A reply's activity (components/Activity.tsx): reasoning and tool calls exactly as streamed; display only. */
+.act { display: flex; flex-direction: column; align-items: flex-start; gap: var(--s-1); margin: 2px 0 var(--s-1); max-width: 100%; }
+.act-live { align-items: stretch; padding: var(--s-2) 1ch; border: 1px dashed var(--line-strong); border-radius: var(--r-control); }
+.act-scroll { max-height: 18lh; overflow: auto; align-self: stretch; overscroll-behavior: contain; }
+.act-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--s-1);
+  font-size: var(--text-small); line-height: var(--lh-small); }
+.act-reasoning { color: var(--ink-3); white-space: pre-wrap; overflow-wrap: anywhere; }
+.act-note { color: var(--ink-3); font-style: italic; }
+.act-tool-line { display: flex; align-items: baseline; gap: 1ch; min-width: 0; color: var(--ink-2); }
+.act-tool-mark { flex: none; color: var(--accent); }
+.act-tool-name { flex: none; color: var(--ink); }
+.act-tool-args { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-3); }
+.act-tool-line > :is(.status, .btn) { flex: none; }
+.act-result { margin: 2px 0 0 2ch; padding: var(--s-1) 1ch; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink-2);
+  border-left: 1px solid var(--line-strong); font: inherit; }
 .doc-chip { display: inline-flex; align-items: center; gap: 1ch; height: 26px; padding: 0 1ch; border: 1px dashed var(--line-strong); border-radius: var(--r-control);
   font-size: var(--text-small); color: var(--ink); }
 .doc-chip::before { content: "↳"; color: var(--accent); }

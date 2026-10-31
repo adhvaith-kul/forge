@@ -7,6 +7,7 @@ import { nowIso } from '../db/index.ts';
 import { buildTurn, type ContextDeps } from './context.ts';
 import { findMentions, ownerRecipients, parseControlTokens, parseOwnerCommand } from './mentions.ts';
 import type { EventBus } from './events.ts';
+import { ActivityRecorder, RunActivity } from './activity.ts';
 import { CTO_PARTICIPANT_ID, type Discussion, type Message, type MessageMeta, type Mode, type Participant, type Run, type Store } from './store.ts';
 
 export class EngineError extends Error {
@@ -51,6 +52,8 @@ interface Active { controller: AbortController; run: Run; partial: string; timer
 
 export class Engine {
   readonly store: Store;
+  /** Each reply's stored activity (reasoning, tool calls/results); display only. */
+  readonly activity: RunActivity;
   readonly bus: EventBus;
   private providers: Map<ProviderId, ProviderAdapter>;
   private opts: Required<Pick<EngineOptions, 'transcriptChars' | 'runTimeoutMs' | 'checkpointMs' | 'maxToolRounds'>> & EngineOptions;
@@ -60,6 +63,7 @@ export class Engine {
 
   constructor(store: Store, bus: EventBus, providers: ProviderAdapter[], opts: EngineOptions = {}) {
     this.store = store;
+    this.activity = new RunActivity(store.db);
     this.bus = bus;
     this.providers = new Map(providers.map(p => [p.id, p]));
     this.opts = { transcriptChars: 48_000, runTimeoutMs: 15 * 60_000, checkpointMs: 1500, maxToolRounds: 40, ...opts };
@@ -378,6 +382,7 @@ export class Engine {
     this.emitRun(run);
     let finalText = '';
     let outcome: 'done' | 'cancelled' | 'error' = 'error';
+    let recorder: ActivityRecorder | undefined;
     let errorInfo: { code: string; message: string } | undefined;
     let reported: string | null = null;
     let packetSeq = 0;
@@ -429,10 +434,12 @@ export class Engine {
         active.controller.abort();
       }, this.opts.runTimeoutMs);
       let lastCheckpoint = Date.now();
+      recorder = new ActivityRecorder({ store: this.activity, runId: run.id, flushMs: this.opts.checkpointMs,
+        emit: update => { if (this.store.discussion(d.id)!.epoch === run.epoch) this.bus.emit({ type: 'run.activity', discussionId: d.id, runId: run.id, update }); } });
 
       const events: AsyncIterable<TurnEvent> = adapter.runTurn({
         sessionKey: sess.key, model: run.modelRequested, effort: run.effort ?? undefined, instructions: packet.instructions,
-        input: packet.input, tools: tools?.tools, executeTool: tools?.execute, maxToolRounds: this.opts.maxToolRounds,
+        input: packet.input, tools: tools?.tools, executeTool: tools?.execute, maxToolRounds: group.maxToolRounds ?? this.opts.maxToolRounds,
         repoDir, signal: active.controller.signal,
       });
       for await (const ev of events) {
@@ -452,6 +459,15 @@ export class Engine {
               lastCheckpoint = Date.now();
             }
             break;
+          case 'reasoning':
+            recorder.reasoning(ev.delta);
+            break;
+          case 'tool_call':
+            recorder.toolCall(ev.call);
+            break;
+          case 'tool_result':
+            recorder.toolResult(ev.result);
+            break;
           case 'usage':
             this.store.updateRun(run.id, { usage: mergeUsage(this.store.run(run.id)!.usage, ev.usage) });
             break;
@@ -459,7 +475,8 @@ export class Engine {
             this.store.updateRun(run.id, { limits: ev.limits });
             break;
           case 'notice':
-            if (ev.level === 'warn') this.notice(d.id, `${p.name}: ${ev.message}`);
+            if (ev.code === 'reasoning_summary_unavailable') recorder.notice(ev.message);
+            else if (ev.level === 'warn') this.notice(d.id, `${p.name}: ${ev.message}`);
             break;
           case 'done':
             finalText = ev.text || active.partial;
@@ -485,6 +502,7 @@ export class Engine {
       finalText = active.partial;
     } finally {
       if (active.timer) clearTimeout(active.timer);
+      recorder?.close();
     }
 
     // Deliveries count as seen when the provider processed the turn (done or interrupted mid-stream).
