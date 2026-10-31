@@ -5,7 +5,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode }
 import { closeUsage, openSettings, openUsage, refreshUsageNow, setUsageDays, useStore } from '../store.ts';
 import type { LimitWindow, LimitsSnapshot, OpenRouterUsage, ProjectUsage, ProviderId, ProviderProjectUsage, RecentRun, UsageCell, UsageField, UsageSums, UsageView } from '../types.ts';
 import { LIMIT_RESET_LABEL, planLabel, providerLabel, usd } from '../lib.ts';
-import { Button, Card, CardRow, Chip, EmptyState, Icon, IconButton, LinkButton, Meter, SectionHeader, Segmented, SeriesSwatch, Status, cx, SERIES as UI_SERIES, type MeterTone } from '../ui/index.ts';
+import { Button, Card, CardRow, Chip, EmptyState, Icon, IconButton, LinkButton, Meter, SectionHeader, Segmented, SeriesSwatch, Status, cx, MenuItem, SERIES as UI_SERIES, type MeterTone } from '../ui/index.ts';
 
 // ---------------------------------------------------------------------------------------------- formatting
 
@@ -92,6 +92,20 @@ export function UsageMeter() {
       <Meter size="sm" value={pct} tone={meterTone(pct)} />
       <span className="meter-text">{PROVIDER_SHORT[top.provider]} {top.short} · <strong>{pct}%</strong></span>
     </Chip>
+  );
+}
+
+/** The usage meter as the first row of a discussion's ⋯ menu: the most-used window, opening the Usage dashboard. */
+export function UsageMenuItem() {
+  const usage = useStore(s => s.usage);
+  const entries = meterEntries(usage);
+  if (!entries.length) return <MenuItem onSelect={openUsage}>Usage</MenuItem>;
+  const top = entries.reduce((a, b) => (b.window.usedPercent > a.window.usedPercent ? b : a));
+  const pct = top.window.usedPercent;
+  return (
+    <MenuItem onSelect={openUsage} leading={<Meter size="sm" value={pct} tone={meterTone(pct)} />} secondary={`${pct}%`}>
+      Usage · {PROVIDER_SHORT[top.provider]} {top.short}
+    </MenuItem>
   );
 }
 

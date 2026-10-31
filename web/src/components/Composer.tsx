@@ -6,6 +6,7 @@ import { api } from '../api.ts';
 import { Avatar, Button, ComboboxPopup, Icon, IconButton, MultiSelect, Popover, listKey, type ListOption, LinkButton, Chip } from '../ui/index.ts';
 import { SHORTCUTS, is } from '../shortcuts.ts';
 import { ShortcutRow } from './Settings.tsx';
+import { ModeMenu } from './ModeMenu.tsx';
 
 interface Props {
   people: Participant[];
@@ -190,6 +191,8 @@ export function Composer({ people, discussion, defaultRoute, replyTo, onClearRep
                 </>
               )} />
           )}
+          <span className="to-sep" aria-hidden="true">·</span>
+          <ModeMenu d={discussion} />
           <span className="spacer" />
           <Popover kind="dialog" label="Keyboard shortcuts" placement="top-end" width={400} trigger={({ triggerProps }) => (
             <IconButton label="Keyboard shortcuts and commands" icon="help" size="sm" className="help-btn" {...triggerProps} tip="Shortcuts" />

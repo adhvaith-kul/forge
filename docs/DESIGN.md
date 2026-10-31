@@ -95,6 +95,24 @@ sets its own rhythm on top of the grid, still in monospace:
   filled chip, so it doesn't break the line rhythm;
 - an optional participant-coloured left rule (`rule`) replaces the old message box.
 
+### Discussion header and routing
+```
+# Architecture › Assessment engine                       [ GP CL ▾ ]  [ Finish ]  ▣³  ⋯
+…
+To: GP GPT ▾ · Reply only when asked ▾                                                   ?
+❯ Message GPT…                                                                           →
+```
+- **Title** `# Group › topic`: truncates, keeps at least 16ch, and is never pushed out by the controls.
+- **Participants** (avatars ▾) open a list; a row opens that person's model and effort for this discussion or the group.
+- **Finish** ("Wrap up and end this discussion"); the **pane toggle** carries only the Review count; **⋯** holds the usage
+  meter (first row, opens Usage), Briefing, the read-only repository with its commit, settings and End without review.
+- Every header control is one row high (`btn-sm` / `icon-btn`; avatars 16px inside the participants button).
+- **Collapse order** (container queries on the discussion pane): < 640px participants become "n ▾"; < 520px Finish
+  becomes its icon button; < 400px the topic hides.
+- **Routing lives in the composer:** the To: line holds the recipients and the discussion mode — "Reply only when asked",
+  "Automatic, up to N turns", "Until they settle" (`MODE_LABEL` / `modeLabel` in `lib.ts`). While anything runs, one
+  status line above the composer says who is replying, waiting or next, with Stop.
+
 ### Message anatomy
 ```
 GP GPT · Product Manager · 10:41                      (hover: model · effort · #12 · provenance)   [actions]

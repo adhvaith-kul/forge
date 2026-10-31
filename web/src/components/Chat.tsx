@@ -1,25 +1,24 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api } from '../api.ts';
 import {
-  activeProject, attempt, openUsage, dismissOptimistic, refreshGroup, refreshProviders, rememberModel, retryOptimistic, reviewCount, setDiscussionRepo, setRightTab, setState,
+  activeProject, attempt, dismissOptimistic, refreshGroup, refreshProviders, rememberModel, retryOptimistic, reviewCount, setDiscussionRepo, setRightTab, setState,
   toast, toggleDocs, useStore,
 } from '../store.ts';
 import type { Discussion, DiscussionView, Effort, Message, Mode, Participant, Run } from '../types.ts';
-import { CTO_PERSON, EFFORT_LABEL, MODE_DESC, MODE_LABEL, REASON_LABEL, participantInk, providerLabel, relativeDay } from '../lib.ts';
+import { CTO_PERSON, EFFORT_LABEL, MODE_DESC, modeLabel, REASON_LABEL, participantInk, providerLabel, relativeDay } from '../lib.ts';
 import {
-  Avatar, Banner, Button, ClaudeStar, EmptyState, Icon, IconButton, Listbox, Menu, MenuGroup, MenuItem, MenuItemRadio, MenuSeparator, Popover, PopoverSection,
-  RadioGroup, Stepper, Submenu, Switch, confirmAction, type ListOption,
-  SectionHeader,
+  Avatar, Banner, Button, ClaudeStar, EmptyState, Icon, IconButton, Menu, MenuGroup, MenuItem, MenuItemRadio, MenuSeparator, Popover,
+  RadioGroup, Submenu, confirmAction,
   Chip,
   Card,
-  Prose,
+  Prose, LinkButton, RowButton,
 } from '../ui/index.ts';
 import { LiveRun, MessageItem } from './MessageItem.tsx';
 import { groupsInStage } from '../routes.ts';
 import { Composer } from './Composer.tsx';
 import { ModelPicker } from './Dialogs.tsx';
 import { FinishSheet } from './Finish.tsx';
-import { UsageMeter } from './Usage.tsx';
+import { UsageMenuItem, UsageMeter } from './Usage.tsx';
 import { AppearanceSubmenu } from './Appearance.tsx';
 
 export interface ChatActions {
@@ -106,7 +105,7 @@ export function Chat(actions: ChatActions) {
       <ProviderBanner view={view} people={activePeople} onProviders={actions.onProviders} />
       <div className="chat-scroll" ref={scroller} onScroll={onScroll}>
         <div className="chat-inner">
-          {messages.length === 0 && optimistic.length === 0 && <Welcome people={activePeople} mode={d.mode} />}
+          {messages.length === 0 && optimistic.length === 0 && <Welcome people={activePeople} mode={d.mode} autoLimit={d.mode === 'settle' ? d.settleCeiling : d.autoLimit} />}
           {items}
           {optimistic.map(o => (
             <article key={o.clientId} className={`msg msg-owner optimistic${o.error ? ' failed' : ''}`}>
@@ -145,7 +144,12 @@ export function Chat(actions: ChatActions) {
   );
 }
 
-/** One row: "# Group  Topic" on the left; participants, mode, run controls, pane toggle and ⋯ on the right. */
+/**
+ * One row (docs/DESIGN.md → Discussion header): "# Group › topic" on the left — it truncates but is never pushed out —
+ * then the participants (avatars ▾), Finish, the side-pane toggle (with the Review count) and ⋯ (repository, usage).
+ * The discussion mode lives in the composer's To: line. Narrow containers collapse, in order: participants to "n ▾"
+ * (< 640px), Finish to its icon (< 520px), the topic (< 400px).
+ */
 function ChatHeader({ onSettings, onBriefing, onProviders, onFinish }: ChatActions & { onFinish: () => void }) {
   const groupView = useStore(s => s.groupView)!;
   const view = useStore(s => s.discussionView);
@@ -160,6 +164,7 @@ function ChatHeader({ onSettings, onBriefing, onProviders, onFinish }: ChatActio
       <div className="chat-title">
         <span className="group-title"># {groupView.group.name}</span>
         {d && <>
+          <span className="title-sep" aria-hidden="true">›</span>
           <input className="topic-input" value={topic} placeholder="Add a topic…" aria-label="Discussion topic"
             onChange={e => setTopic(e.target.value)}
             onBlur={() => { if (topic !== d.topic) void attempt(() => api.updateDiscussion(d.id, { topic })); }}
@@ -167,21 +172,13 @@ function ChatHeader({ onSettings, onBriefing, onProviders, onFinish }: ChatActio
         </>}
       </div>
       <div className="head-right">
-        <UsageMeter />
-        <div className="avatar-stack" aria-label="Participants">
-          {people.map(p => <ParticipantBadge key={p.id} p={p} d={d} override={d?.overrides[p.id]} onEditRole={() => onSettings(p.id)} />)}
-        </div>
-        {d && <ModeMenu d={d} />}
-        {view?.repo && (
-          <span className="repo-chip-head" data-tip="Read-only. Change it under Repository in the ⋯ menu.">
-            <Icon name="branch" size={14} />{view.repo.name}{view.repo.shortSha && <code>{view.repo.shortSha}</code>}
-            <span className="sr-only">: participants can read this repository (read-only)</span>
-          </span>
-        )}
+        {people.length > 0 && <ParticipantsMenu people={people} d={d} onSettings={onSettings} />}
         {d && d.status !== 'ended' && (
-          <Button size="sm" onClick={onFinish} data-tip="Write the wrap-up, review what came out of it, and end the discussion">
-            <Icon name="wrap" size={14} /> Finish
-          </Button>
+          <>
+            <Button size="sm" className="finish-btn" onClick={onFinish} data-tip="Wrap up and end this discussion">Finish</Button>
+            {/* The narrow header's Finish (< 520px): the same action as an icon (text buttons carry no pictograms). */}
+            <IconButton icon="wrap" className="finish-icon" label="Finish" tip="Wrap up and end this discussion" onClick={onFinish} />
+          </>
         )}
         <PaneToggle />
         <MoreMenu d={d} onSettings={() => onSettings()} onBriefing={onBriefing} onProviders={onProviders} />
@@ -200,42 +197,64 @@ function PaneToggle() {
   );
 }
 
-const MODE_OPTIONS: ListOption<Mode>[] = (['manual', 'auto', 'settle'] as Mode[]).map(m => ({ value: m, label: MODE_LABEL[m], description: MODE_DESC[m] }));
-
-/** C1 + C3: the discussion mode (a list with check marks) plus the chosen mode's turn limit and per-turn approval. */
-function ModeMenu({ d }: { d: Discussion }) {
-  const ended = d.status === 'ended';
-  const setMode = (mode: Mode) => void attempt(() => api.updateDiscussion(d.id, { mode }));
-  const limit = d.mode === 'settle' ? d.settleCeiling : d.autoLimit;
-  const setLimit = (n: number) => void attempt(() => api.updateDiscussion(d.id, d.mode === 'settle' ? { settleCeiling: n } : { autoLimit: n }));
+/** The participants: their avatars ▾ (or "n ▾" in a narrow header), opening a list; a row opens that person's settings. */
+function ParticipantsMenu({ people, d, onSettings }: { people: Participant[]; d?: Discussion; onSettings: (participantId?: string) => void }) {
+  const names = joinList(people.map(p => p.name));
   return (
-    <Popover kind="dialog" label="Discussion mode" placement="bottom-start" width={320} panelClassName="mode-panel" trigger={({ triggerProps }) => (
-      <Button size="sm" className="mode-btn" {...triggerProps} disabled={ended}>
-        {MODE_LABEL[d.mode]}
-        {d.mode !== 'manual' && <span className="mode-limit" aria-label={`, up to ${limit} automatic turns`}>{limit}</span>}
-        <Icon name="chevronDown" size={14} />
+    <Popover kind="dialog" label="Participants" placement="bottom-end" width={340} panelClassName="pp-panel" trigger={({ triggerProps }) => (
+      <Button size="sm" className="people-btn" {...triggerProps} aria-label={`Participants: ${names}`} data-tip={`Participants: ${names}`}>
+        <span className="people-avatars" aria-hidden="true">
+          {people.map(p => (
+            <span key={p.id} className="people-avatar">
+              <Avatar name={p.name} color={p.color} size={16} />
+              {d?.overrides[p.id] && <span className="pbadge-dot" />}
+            </span>
+          ))}
+        </span>
+        <span className="people-count" aria-hidden="true">{people.length}</span>
+        <span className="people-caret" aria-hidden="true">▾</span>
       </Button>
     )}>
-      {close => (<>
-        <Listbox label="Discussion mode" options={MODE_OPTIONS} value={d.mode} activeSelected
-          onChange={m => { if (m !== d.mode) setMode(m); if (m === 'manual') close(); }} />
-        {d.mode !== 'manual' && (
-          <PopoverSection label="Automatic turn settings">
-            <div className="pop-field-row">
-              <span>{d.mode === 'settle' ? 'Maximum automatic turns' : 'Automatic turns per message'}</span>
-              <Stepper size="sm" label={d.mode === 'settle' ? 'Maximum automatic turns' : 'Automatic turns per message'} value={limit}
-                min={d.mode === 'settle' ? 1 : 0} max={d.mode === 'settle' ? 100 : 50} onChange={setLimit} />
-            </div>
-            <Switch label="Ask before each automatic turn" checked={d.approveEach}
-              onChange={e => void attempt(() => api.updateDiscussion(d.id, { approveEach: e.target.checked }))} />
-          </PopoverSection>
-        )}
-      </>)}
+      {close => <ParticipantsPanel people={people} d={d} close={close} onEditRole={id => { close(); onSettings(id); }} />}
     </Popover>
   );
 }
 
-/** ⋯: Briefing · Repository ▸ | Group settings · Providers · Usage · Hide side pane · Appearance ▸ | End without review. */
+function ParticipantsPanel({ people, d, close, onEditRole }: {
+  people: Participant[]; d?: Discussion; close: () => void; onEditRole: (participantId: string) => void;
+}) {
+  const [selected, setSelected] = useState<string | null>(people.length === 1 ? people[0].id : null);
+  const p = people.find(x => x.id === selected);
+  if (p) {
+    return (
+      <div className="pp-wrap">
+        {people.length > 1 && <LinkButton size="sm" className="pp-back" onClick={() => setSelected(null)}>← All participants</LinkButton>}
+        <ParticipantPopover p={p} d={d} override={d?.overrides[p.id]} close={close} onEditRole={() => onEditRole(p.id)} />
+      </div>
+    );
+  }
+  return (
+    <ul className="pp-list" aria-label="Participants">
+      {people.map(x => {
+        const o = d?.overrides[x.id];
+        const model = o?.model ?? x.model;
+        const effort = o && 'effort' in o ? o.effort : x.effort;
+        return (
+          <li key={x.id}><RowButton className="pp-row" onClick={() => setSelected(x.id)} aria-label={`${x.name} settings`}>
+            <Avatar name={x.name} color={x.color} size={20} />
+            <span className="pp-row-name">{x.name}</span>
+            <span className="pp-row-role">{x.roleTitle}</span>
+            <span className="pp-row-model">{model}{effort ? ` · ${EFFORT_LABEL[effort] ?? effort}` : ''}{o ? ' · this discussion' : ''}</span>
+          </RowButton></li>
+        );
+      })}
+    </ul>
+  );
+}
+
+const joinList = (names: string[]) => (names.length <= 1 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`);
+
+/** ⋯: the usage meter (opens Usage) | Briefing · Repository ▸ (read-only, with its commit) | Group settings · Accounts · Hide side pane · Appearance ▸ | End without review. */
 function MoreMenu({ d, onSettings, onBriefing, onProviders }: { d?: Discussion; onSettings: () => void; onBriefing: () => void; onProviders: () => void }) {
   const open = useStore(s => s.docsOpen);
   const endWithoutReview = async (disc: Discussion) => {
@@ -257,12 +276,13 @@ function MoreMenu({ d, onSettings, onBriefing, onProviders }: { d?: Discussion; 
       <IconButton label="More" icon="more" {...triggerProps} />
     )}>
       {() => <>
+        <UsageMenuItem />
+        {d && <MenuSeparator />}
         {d && <MenuItem onSelect={onBriefing}>Briefing</MenuItem>}
         {d && <RepoSubmenu d={d} />}
-        {d && <MenuSeparator />}
+        <MenuSeparator />
         <MenuItem onSelect={onSettings}>Group settings</MenuItem>
         <MenuItem onSelect={onProviders}>Accounts…</MenuItem>
-        <MenuItem onSelect={openUsage}>Usage</MenuItem>
         <MenuItem onSelect={toggleDocs}>{open ? 'Hide side pane' : 'Show side pane'}</MenuItem>
         <AppearanceSubmenu />
         {d && d.status !== 'ended' && <>
@@ -282,7 +302,7 @@ function RepoSubmenu({ d }: { d: Discussion }) {
   const ready = repos.filter(r => r.status === 'ready' || r.id === view.repoId);
   const current = ready.find(r => r.id === view.repoId);
   return (
-    <Submenu label="Repository" value={current ? current.name : 'None'} disabled={d.status === 'ended'}>
+    <Submenu label="Repository" value={current ? `${current.name}${current.shortSha ? ` @ ${current.shortSha}` : ''} · read-only` : 'None'} disabled={d.status === 'ended'}>
       <MenuGroup label="Participants can read it; answers cite the commit">
         <MenuItemRadio checked={!view.repoId} onSelect={() => void setDiscussionRepo(null)}>None</MenuItemRadio>
         {ready.map(r => (
@@ -292,26 +312,6 @@ function RepoSubmenu({ d }: { d: Discussion }) {
       </MenuGroup>
       {!ready.length && <p className="lb-empty">Connect a repository in the Sources tab.</p>}
     </Submenu>
-  );
-}
-
-/** E2: click an avatar to change that participant's model and effort — for this discussion, or for the whole group. */
-function ParticipantBadge({ p, d, override, onEditRole }: {
-  p: Participant; d?: Discussion; override?: { model?: string; effort?: Effort | null }; onEditRole: () => void;
-}) {
-  const model = override?.model ?? p.model;
-  const effort = override && 'effort' in override ? override.effort : p.effort;
-  return (
-    <Popover kind="dialog" label={`${p.name} settings`} placement="bottom-end" width={320} panelClassName="pp-panel"
-      trigger={({ triggerProps }) => (
-        <Chip className="pbadge" {...triggerProps} aria-label={`${p.name} settings`}
-          data-tip={`${p.name}: ${model}${effort ? `, ${EFFORT_LABEL[effort] ?? effort} effort` : ''}${override ? ' (this discussion)' : ''}`}>
-          <Avatar name={p.name} color={p.color} size={26} />
-          {override && <span className="pbadge-dot" aria-hidden="true" />}
-        </Chip>
-      )}>
-      {close => <ParticipantPopover p={p} d={d} override={override} close={close} onEditRole={() => { close(); onEditRole(); }} />}
-    </Popover>
   );
 }
 
@@ -475,10 +475,10 @@ function readDismissed(): string[] {
 }
 function writeDismissed(ids: string[]) { try { localStorage.setItem('fo.dismissedBanners', JSON.stringify(ids)); } catch { /* ignore */ } }
 
-function Welcome({ people, mode }: { people: Participant[]; mode: Mode }) {
+function Welcome({ people, mode, autoLimit }: { people: Participant[]; mode: Mode; autoLimit: number }) {
   return (
     <Card as="div" className="welcome" title="New discussion" headingAs="h3">
-      <p>Address someone with an @mention. The mode is <strong>{MODE_LABEL[mode]}</strong>: {MODE_DESC[mode].charAt(0).toLowerCase() + MODE_DESC[mode].slice(1)}</p>
+      <p>Address someone with an @mention. The mode is <strong>{modeLabel(mode, autoLimit)}</strong>: {MODE_DESC[mode].charAt(0).toLowerCase() + MODE_DESC[mode].slice(1)}</p>
       <ul>
         {people.map(p => (
           <li key={p.id}>

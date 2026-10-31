@@ -123,33 +123,43 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .provider-btn .status { margin-left: auto; }
 
 /* ---------- chat ---------- */
-/* The header adapts to the discussion pane's own width (it narrows when the side pane opens): first the meter's
-   gauge goes, then the meter (Usage stays in the sidebar), then the topic field. */
+/* The header adapts to the discussion pane's own width (it narrows when the side pane opens). The title truncates but
+   keeps at least 16ch; the controls collapse in a fixed order: participants to "n ▾", Finish to its icon, the topic. */
 .chat { container: chat / inline-size; }
-@container chat (max-width: 900px) { .chat-head .usage-meter .meter { display: none; } }
-@container chat (max-width: 780px) { .chat-head .usage-meter { display: none; } }
-@container chat (max-width: 560px) { .chat-title .topic-input { display: none; } }
+
+@container chat (max-width: 400px) { .chat-title .topic-input, .chat-title .title-sep { display: none; } }
 .chat-head { display: flex; align-items: center; gap: 2ch; height: var(--header-h); flex: none; padding: 0 var(--pane-gutter); border-bottom: 1px solid var(--line); }
 .chat-head.minimal { border-bottom: 0; }
-.chat-title { display: flex; align-items: baseline; gap: 1ch; flex: 1; min-width: 0; overflow: hidden; }
-.group-title { font-size: var(--text-ui); font-weight: var(--w-strong); white-space: nowrap; }
+.chat-title { display: flex; align-items: baseline; gap: 1ch; flex: 1 1 auto; min-width: min(16ch, 100%); overflow: hidden; }
+.title-sep { color: var(--ink-3); flex: none; }
+.group-title { font-size: var(--text-ui); font-weight: var(--w-strong); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; min-width: 4ch; }
 .topic-input { flex: 1; min-width: 10ch; height: var(--row-sm); padding: 0 1ch; margin-left: -1ch; border: 1px solid transparent; border-radius: var(--r-control); background: transparent;
   font-size: var(--text-ui); color: var(--ink-2); text-overflow: ellipsis; caret-color: var(--accent); }
 .topic-input:hover:not(:disabled) { background: var(--surface-hover); }
 .topic-input:focus { color: var(--ink); border-color: var(--accent); background: var(--canvas); }
 .topic-input::placeholder { color: var(--ink-3); }
 .head-right { display: flex; align-items: center; gap: 1ch; flex: none; }
-.avatar-stack { display: flex; gap: .5ch; margin-right: .5ch; }
-.pbadge { position: relative; display: inline-grid; height: auto; padding: 0; }
-.pbadge:hover:not(:disabled), .pbadge[aria-expanded="true"] { background: none; }
-.pbadge:hover .avatar { outline: 1px solid var(--ink-2); outline-offset: 1px; }
+.head-right { min-width: 0; }
+/* Participants: their avatars ▾; "n ▾" in a narrow header. */
+.people-caret { color: var(--ink-3); }
+.mode-chip::after { content: "▾"; color: var(--ink-3); }
+.people-avatars { display: inline-flex; gap: .5ch; }
+.people-avatar { position: relative; display: inline-grid; }
+.people-count { display: none; font-variant-numeric: tabular-nums; }
 .pbadge-dot { position: absolute; right: -3px; top: -3px; width: 7px; height: 7px; background: var(--draft); box-shadow: 0 0 0 2px var(--canvas); }
-.mode-btn::after { content: " ▾"; color: var(--ink-3); white-space: pre; margin-left: -1ch; }
-.mode-btn[aria-expanded="true"] { background: var(--surface-hover); }
-.mode-limit { color: var(--ink-2); font-variant-numeric: tabular-nums; }
-.mode-limit::before { content: "×"; }
-.repo-chip-head { display: inline-flex; align-items: center; gap: 1ch; height: var(--row-sm); padding: 0 1ch; font-size: var(--text-small); color: var(--ink-2); white-space: nowrap; }
-.repo-chip-head code { color: var(--ink-3); }
+/* After the base rules above, so the narrow header wins. */
+.finish-icon { display: none; }
+@container chat (max-width: 520px) { .finish-btn { display: none; } .finish-icon { display: inline-grid; } }
+@container chat (max-width: 640px) { .people-avatars { display: none; } .people-count { display: inline; } }
+.pp-list { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
+.pp-list .pp-row { width: 100%; }
+.pp-row { display: grid; grid-template-columns: auto auto 1fr; grid-template-areas: "av name role" "av model model"; align-items: baseline; gap: 0 1ch; text-align: left; }
+.pp-row .avatar { grid-area: av; align-self: start; }
+.pp-row-name { grid-area: name; font-weight: var(--w-strong); }
+.pp-row-role { grid-area: role; color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pp-row-model { grid-area: model; font-size: var(--text-small); color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pp-wrap { display: flex; flex-direction: column; gap: var(--s-2); }
+.pp-back { align-self: flex-start; }
 
 .provider-banners { display: flex; flex-direction: column; flex: none; }
 .chat-scroll { flex: 1; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; }
@@ -255,7 +265,8 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .composer-bar .clip { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .composer-row { display: flex; flex-direction: column; gap: var(--py-4) var(--gx-4); }
 .recipients { position: relative; display: flex; align-items: center; }
-.to-chip { height: var(--row-xs); }
+.to-chip, .mode-chip { height: var(--row-xs); }
+.to-sep { color: var(--ink-3); padding: 0 1ch; }
 .to-chip:disabled, .to-chip.fixed { cursor: default; }
 .to-chip.command { color: var(--draft); }
 .to-chip:not(:disabled):not(.fixed)::after { content: "▾"; color: var(--ink-3); }
@@ -873,7 +884,6 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
   .sidebar.open { transform: none; }
   .scrim { display: block; position: fixed; inset: 0; z-index: 35; background: var(--scrim); }
   .mobile-only { display: inline-grid !important; }
-  .chat-title .topic-input, .head-right .usage-meter .meter { display: none; }
   .grid-2, .grid-3, .model-picker.is-full, .model-picker.is-compact, .template-cards, .card-row { grid-template-columns: 1fr; }
   .dialog-backdrop { padding: var(--s-2); }
   .dialog-head, .dialog-body, .dialog-foot { padding-left: 1ch; padding-right: 1ch; }
