@@ -5,7 +5,7 @@ import { api } from '../api.ts';
 import type { Group, SearchResult } from '../types.ts';
 import { Button, Icon, IconButton, LinkButton, RowButton, Status, cx } from '../ui/index.ts';
 import { digitKeys } from '../shortcuts.ts';
-import { groupsInStage, stageOfGroup } from '../routes.ts';
+import { groupsInStage } from '../routes.ts';
 import type { StageLine } from '../stageStatus.ts';
 import { relativeDay } from '../lib.ts';
 
@@ -21,6 +21,7 @@ export function Sidebar({ onNewProject, onNewGroup, onNewDesign, onProviders, on
   const appView = useStore(s => s.appView);
   const stage = useStore(s => currentStage(s));
   const stages = useStore(s => s.stages);
+  const selectedGroupId = useStore(s => s.selectedGroupId);
 
   // A4 (explicit rule): the Settings entry flags accounts only while a provider used by the open group (or any provider,
   // with no group open) reports not ready.
@@ -40,16 +41,20 @@ export function Sidebar({ onNewProject, onNewGroup, onNewDesign, onProviders, on
         {!projectId && <p className="sidebar-empty">No projects yet.</p>}
         {projectId && (
           <ol className="stage-list" aria-label="Stages">
-            {STAGES.map((id, i) => (
-              <li key={id} className={cx('stage', `stage-${id}`)}>
-                <StageRow id={id} n={i + 1} current={stage === id} status={stages?.find(x => x.id === id)} />
-                {(id === 'define' || id === 'design') && (
-                  <GroupTree stage={id} groups={groupsInStage(groups ?? [], id)}
-                    empty={groups !== undefined && !groups.some(g => stageOfGroup(g) === id)}
-                    onNewGroup={id === 'define' ? () => onNewGroup(projectId) : onNewDesign} onNewDiscussion={onNewDiscussion} />
-                )}
-              </li>
-            ))}
+            {STAGES.map((id, i) => {
+              const tree = id === 'define' || id === 'design' ? groupsInStage(groups ?? [], id) : [];
+              // Selection (explicit): only the deepest selected row is highlighted; the rows above it carry a marker.
+              const holdsGroup = stage === id && tree.some(g => g.id === selectedGroupId);
+              return (
+                <li key={id} className={cx('stage', `stage-${id}`)}>
+                  <StageRow id={id} n={i + 1} current={stage === id && !holdsGroup} trail={holdsGroup} status={stages?.find(x => x.id === id)} />
+                  {(id === 'define' || id === 'design') && (
+                    <GroupTree stage={id} groups={tree} active={stage === id}
+                      onNewGroup={id === 'define' ? () => onNewGroup(projectId) : onNewDesign} onNewDiscussion={onNewDiscussion} />
+                  )}
+                </li>
+              );
+            })}
           </ol>
         )}
       </div>
@@ -75,8 +80,8 @@ export function Sidebar({ onNewProject, onNewGroup, onNewDesign, onProviders, on
  * One stage's group chats (Define: requirements and specs; Design: the designer's discussions), the open one expanded with
  * its discussions. The same component for both stages.
  */
-function GroupTree({ stage, groups, empty, onNewGroup, onNewDiscussion }: {
-  stage: 'define' | 'design'; groups: Group[]; empty: boolean; onNewGroup: () => void; onNewDiscussion: () => void;
+function GroupTree({ stage, groups, active, onNewGroup, onNewDiscussion }: {
+  stage: 'define' | 'design'; groups: Group[]; active: boolean; onNewGroup: () => void; onNewDiscussion: () => void;
 }) {
   const selectedGroupId = useStore(s => s.selectedGroupId);
   const selectedDiscussionId = useStore(s => s.selectedDiscussionId);
@@ -85,14 +90,13 @@ function GroupTree({ stage, groups, empty, onNewGroup, onNewDiscussion }: {
   const discussions = groupView?.discussions ?? [];
   const visible = showEnded ? discussions : discussions.filter(d => d.status !== 'ended' || d.id === selectedDiscussionId);
   const endedCount = discussions.filter(d => d.status === 'ended').length;
+  // Rows are selected only in the stage being shown; the deepest one is highlighted, the group above it is marked.
+  const discSelected = active && visible.some(d => d.id === selectedDiscussionId);
   return (
     <ul className="group-list" aria-label={stage === 'define' ? 'Group chats' : 'Design discussions'}>
-      {stage === 'define' && empty && (
-        <li><Button size="sm" onClick={onNewGroup}>Create a group chat</Button></li>
-      )}
       {groups.map(g => (
         <li key={g.id}>
-          <RowButton className="group-item" current={g.id === selectedGroupId}
+          <RowButton className={cx('group-item', active && g.id === selectedGroupId && discSelected && 'is-trail')} current={active && g.id === selectedGroupId && !discSelected}
             onClick={() => void attempt(() => selectGroup(g.id))}>
             <span className="group-hash">#</span>
             <span className="group-name">{g.name}</span>
@@ -101,7 +105,7 @@ function GroupTree({ stage, groups, empty, onNewGroup, onNewDiscussion }: {
             <ul className="disc-list" aria-label="Discussions">
               {visible.map(d => (
                 <li key={d.id}>
-                  <RowButton className="disc-item" current={d.id === selectedDiscussionId}
+                  <RowButton className="disc-item" current={active && d.id === selectedDiscussionId}
                     onClick={() => void attempt(() => selectDiscussion(d.id))}>
                     <span className={`disc-dot ${d.status}`} data-tip={d.status === 'ended' ? 'Ended' : d.status === 'wrapping' ? 'Wrapping up' : 'Open'} aria-hidden="true" />
                     <span className="disc-topic" title={d.topic || 'Untitled discussion'}>{d.topic || 'Untitled discussion'}</span>
@@ -126,14 +130,13 @@ function GroupTree({ stage, groups, empty, onNewGroup, onNewDiscussion }: {
           )}
         </li>
       ))}
-      {stage === 'design' && (
-        <li>
-          <RowButton className="disc-item disc-new group-new" onClick={onNewGroup}>
-            <span className="disc-new-plus" aria-hidden="true">+</span>
-            <span className="disc-topic">New design discussion</span>
-          </RowButton>
-        </li>
-      )}
+      {/* Every stage tree ends with the same "+ New …" row at group level. */}
+      <li>
+        <RowButton className="disc-item disc-new group-new" onClick={onNewGroup}>
+          <span className="disc-new-plus" aria-hidden="true">+</span>
+          <span className="disc-topic">{stage === 'define' ? 'New group chat' : 'New design discussion'}</span>
+        </RowButton>
+      </li>
     </ul>
   );
 }
@@ -147,17 +150,17 @@ const STAGE_HINT: Record<StageId, string> = {
 };
 
 /** One stage of the assembly line: its number, name and one-line status (explicit, server-formatted). */
-function StageRow({ id, n, current, status }: { id: StageId; n: number; current: boolean; status?: StageLine }) {
+function StageRow({ id, n, current, trail, status }: { id: StageId; n: number; current: boolean; trail: boolean; status?: StageLine }) {
   return (
-    <RowButton className="stage-row" current={current} aria-current={current ? 'page' : undefined} onClick={() => openStage(id)}
+    <RowButton className={cx('stage-row', trail && 'is-trail')} current={current} aria-current={current ? 'page' : undefined} onClick={() => openStage(id)}
       data-tip={`${STAGE_HINT[id]} · ${digitKeys('app.stage', n)}`}>
       <span className="stage-num" aria-hidden="true">{n}</span>
       <span className="stage-name">{STAGE_NAME[id]}</span>
       {status && (status.planFilter
         // The status names roadmap items: it opens Plan with that stage filter (an explicit link, not the row's action).
-        ? <LinkButton wrap size="sm" className={cx('stage-status', `tone-${status.tone}`)} data-tip={`${status.status} · open Plan filtered to ${STAGE_NAME[status.planFilter]}`}
+        ? <LinkButton wrap size="sm" className={cx('stage-status', `tone-${status.tone}`)} data-tip={`${status.detail} · open Plan filtered to ${STAGE_NAME[status.planFilter]}`}
             onClick={e => { e.stopPropagation(); openStage('plan', { planFilter: status.planFilter }); }}>{status.status}</LinkButton>
-        : <span className={cx('stage-status', `tone-${status.tone}`)} data-tip={status.status}>{status.status}</span>)}
+        : <span className={cx('stage-status', `tone-${status.tone}`)} data-tip={status.detail}>{status.status}</span>)}
     </RowButton>
   );
 }

@@ -132,6 +132,15 @@ GP GPT · Product Manager · 10:41                      (hover: model · effort 
 - **Retries:** a failure that was retried shows as one muted line linking to its retry through the explicit
   `meta.retriedAs` the engine writes; nothing is matched by time or text.
 
+### Sidebar
+- **Selection:** only the deepest selected row is highlighted (the open discussion; else the open group; else the
+  stage). Rows above it carry a 1-character marker `▸` in the gutter. Trees select rows only in the stage being shown.
+- **Stage status:** one fact per stage, at most 20 characters (`STATUS_MAX`, tested with two-digit counts), so it never
+  truncates beside the stage name; the full counts are its tooltip. Plan picks its fact in a fixed priority: building →
+  Ready → all done → items.
+- **Trees:** Define and Design use the same tree (`GroupTree`) at the same indent; each ends with a group-level
+  "+ New group chat" / "+ New design discussion" row, and the open group ends with "+ New discussion".
+
 ### Documents in the side pane
 ```
 Attempt log spec ▾   ● Draft v12                     [ Edit ]  Approve  ⋯
