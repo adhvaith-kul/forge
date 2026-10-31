@@ -20,7 +20,7 @@ import { MOCKUP_FRAME_CSP, MockupFrames, Mockups } from './core/mockups.ts';
 import { designTools, renderDesignContext } from './core/design.ts';
 import { Specialists, renderSpecContext } from './orchestrator/specialists/index.ts';
 import { findSection } from './core/artifacts.ts';
-import { Roadmap, summarizeEvents } from './core/roadmap.ts';
+import { Roadmap, stageOf, summarizeEvents } from './core/roadmap.ts';
 import { roadmapTools } from './core/roadmapTools.ts';
 import { startServer } from './http/server.ts';
 import { defaultSecretStore } from './secrets/store.ts';
@@ -46,7 +46,7 @@ import { AgentSupervisor } from './orchestrator/supervisor.ts';
 import { Tickets } from './orchestrator/tickets.ts';
 import { gate, type StreamLimitState } from './orchestrator/gating.ts';
 import { registerOrchestratorRoutes } from './http/api-orchestrator.ts';
-import { decorateNodes, ticketLatest } from './orchestrator/nodeView.ts';
+import { decorateNodes, outputsTimeline, ticketContext, ticketLatest } from './orchestrator/nodeView.ts';
 import type { AgentNode } from './orchestrator/types.ts';
 import { Worktrees } from './orchestrator/worktrees.ts';
 import { CtoMemory } from './orchestrator/cto/memory.ts';
@@ -312,6 +312,15 @@ export async function createApp(opts: AppOptions = {}) {
     ticket: (id: string) => tickets.get(id), stopRequestedBy: (rootId: string) => agents.stopRequestedBy(rootId),
   };
   viewNodes = nodes => decorateNodes(nodes, nodeViewDeps);
+  // The chart's side pane: what a ticket waits on, why its merge waits for the owner, and its roadmap item (explicit records).
+  const ticketContextDeps = {
+    openQuestions: (projectId: string) => ctoMemory.questions(projectId, 'open'),
+    agents: (ticketId: string) => { const t = tickets.get(ticketId); return t ? agents.nodes(t.projectId).filter(n => n.ticketId === ticketId) : []; },
+    mergeReasons: (ticketId: string) => ticketController.view(ticketId).merges.filter(m => ['awaiting_owner', 'ready_to_merge'].includes(m.status)).at(-1)?.reasons ?? [],
+    item: (itemId: string) => roadmap.item(itemId),
+    stageOf: (i: { status: string; hasUi: boolean }) => stageOf(i as never),
+    docTitle: (id: string) => artifacts.get(id)?.title ?? null,
+  };
   // Merging (docs/ORCHESTRATOR.md §8 O4): in the app's clone only, one per project at a time, never pushed.
   const mergeExecutor = merger = new MergeExecutor({
     db, tickets, controller: ticketController, settings: orchSettings, worktrees, roadmap, bus, dataDir: config.dataDir,
@@ -367,7 +376,14 @@ export async function createApp(opts: AppOptions = {}) {
         groupDefaults: () => { const d = appSettings.discussions(); return { mode: d.mode, autoLimit: d.autoLimit, settleCeiling: d.settleCeiling, maxToolRounds: d.maxToolRounds }; } });
       registerStageSummaryRoutes(r, { store, roadmap, artifacts, tickets: pid => tickets.list(pid), merges: pid => mergeExecutor.list(pid), agents: pid => agents.roots(pid) });
       registerOrchestratorRoutes(r, { store, bus, supervisor, tickets, ctoMessage: (pid, text) => ctoService.postOwnerMessage(pid, text),
-        view: { nodes: viewNodes, ticket: t => ({ ...t, latest: ticketLatest(t, { view: id => ticketController.view(id) }) }) } });
+        view: {
+          nodes: viewNodes,
+          ticket: t => ({ ...t, latest: ticketLatest(t, { view: id => ticketController.view(id), qaRuns: id => specialistsService.runs(id) }), ...ticketContext(t, ticketContextDeps) }),
+          detail: t => {
+            const v = ticketController.view(t.id);
+            return { outputs: outputsTimeline({ outputs: v.outputs, reviews: v.reviews, checks: v.checks, merges: v.merges }), qaRuns: specialistsService.runs(t.id) };
+          },
+        } });
       registerCtoRoutes(r, { store, bus, cto: ctoService, memory: ctoMemory });
       registerWorkerRoutes(r, { store, bus, tickets, controller: ticketController, settings: orchSettings, merger: mergeExecutor, dataDir: config.dataDir, openrouterReady });
       registerSettingsRoutes(r, {

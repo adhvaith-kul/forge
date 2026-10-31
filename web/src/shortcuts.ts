@@ -70,6 +70,10 @@ const LIST = [
   { id: 'roadmap.moveDown', group: 'Roadmap', label: 'Move the item down among its siblings', keys: m => (m ? '⌥↓' : 'Alt+↓'),
     match: e => e.key === 'ArrowDown' && e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey },
 
+  { id: 'chart.enterPane', group: 'Views', label: 'Org chart: move into the selected box\'s side pane', keys: () => 'Enter',
+    match: e => e.key === 'Enter' && plain(e) },
+  { id: 'pane.full', group: 'Views', label: 'Side pane: full width / back', keys: m => (m ? '⌥Enter' : 'Alt+Enter'),
+    match: e => e.key === 'Enter' && e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey },
   { id: 'view.close', group: 'Views', label: 'Close details or a transcript; leave Settings', keys: () => 'Esc',
     match: e => e.key === 'Escape' && plain(e) },
   { id: 'cto.send', group: 'Views', label: 'Send a message to the CTO (Work)', keys: () => 'Enter',

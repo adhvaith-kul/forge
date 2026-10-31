@@ -49,6 +49,8 @@ export interface AgentNode {
   stoppedBy: 'owner' | 'cto' | 'app' | null;
   /** Reviewer nodes: the recorded review this process produced (ticket procedure records; set by the API view). */
   review?: NodeReview | null;
+  /** Top-level workers and reviewers: how many sub-agents they started (org chart badge; nodeView.ts). */
+  subagentCount?: number;
   worktreePath: string | null;
   branch: string | null;
   cwd: string | null;

@@ -1,9 +1,9 @@
 // Build › CTO: the CTO's state, chat (with its status posts), questions, decisions and notes. Its model, effort, repository
 // and reset live behind the Build gear (BuildSettingsDialog). Explicit server fields only.
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api } from '../../api.ts';
 import { attempt, loadReview, readPref, refreshCto, setState, useStore, writePref } from '../../store.ts';
-import type { CtoDecision, CtoNote, CtoNoteLog, CtoQuestion, CtoView, Ticket } from '../../types.ts';
+import type { AgentNode, CtoDecision, CtoNote, CtoNoteLog, CtoQuestion, CtoView, Ticket } from '../../types.ts';
 import { timeLabel } from '../../lib.ts';
 import { Markdown } from '../Markdown.tsx';
 import { Button, Card, Checkbox, ClaudeStar, IconButton, RadioGroup, Tabs, Tag, confirmAction, cx } from '../../ui/index.ts';
@@ -24,11 +24,14 @@ export function CtoTabView() {
   );
 }
 
-function CtoPanel({ cto, workMode, tab, onTab }: { cto: CtoView; workMode: boolean; tab: CtoTab; onTab: (t: CtoTab) => void }) {
+/** The CTO's chat, questions, decisions and notes — the Build › CTO tab and the Team chart's CTO pane. `extra` sits in the header. */
+export function CtoPanel({ cto, workMode, tab, onTab, root, extra, className }: {
+  cto: CtoView; workMode: boolean; tab: CtoTab; onTab: (t: CtoTab) => void; root?: AgentNode; extra?: ReactNode; className?: string;
+}) {
   const open = cto.questions.filter(q => q.status === 'open').length;
-  const st = ctoState(cto, workMode);
+  const st = ctoState(cto, workMode, root);
   return (
-    <Card as="div" className="cto">
+    <Card as="div" className={cx('cto', className)}>
       <header className="cto-head">
         <span className="avatar cto-avatar" aria-hidden="true">CTO</span>
         <div className="cto-title">
@@ -36,10 +39,10 @@ function CtoPanel({ cto, workMode, tab, onTab }: { cto: CtoView; workMode: boole
           <span className={cx('cto-state', `tone-${st.tone}`)} role="status">
             {st.tone === 'busy' && <ClaudeStar />}{st.tone === 'busy' ? ' ' : ''}{st.label}
             {st.tone === 'blocked' && cto.blocked && <span className="cto-state-detail"> — {cto.blocked.detail}</span>}
-            {st.tone === 'idle' && <span className="cto-state-detail"> — session open</span>}
-            {st.tone === 'stopped' && workMode && <span className="cto-state-detail"> — {cto.session.sessionId ? 'resumes its session on the next event' : 'starts on your first message'}</span>}
+            {['idle', 'asleep', 'stopped', 'queued'].includes(st.tone) && <span className="cto-state-detail"> — {st.detail}</span>}
           </span>
         </div>
+        {extra}
       </header>
       {cto.session.rotatePending && <p className="hint cto-rotate">Next turn starts a fresh session ({cto.session.rotatePending}).</p>}
       <Tabs className="cto-tabs" label="CTO" value={tab} onChange={onTab} items={[

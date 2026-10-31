@@ -5,6 +5,8 @@ export { Dialog } from './Dialog.tsx';
 export { Tabs, Status, Avatar, Banner, Toast, EmptyState, ClaudeStar, SectionHeader, Card, Tag, ParticipantName, type CardProps, type StatusKind } from './Display.tsx';
 export { Icon } from './Icon.tsx';
 export { StateGlyph, TreeTable, type TreeColumn, type TreeRowSpec, type TreeSection } from './Tree.tsx';
+export { ChartBox, ChartSlot, LaneGrid, SidePane, PhasePipeline, type ChartTone, type LaneGridColumn, type PipelineStep } from './Chart.tsx';
+export { useSidePane } from './useSidePane.ts';
 export { LinkButton, RowButton, Chip, OptionCard, Meter, SeriesSwatch, SERIES, CardRow, type MeterTone } from './Primitives.tsx';
 // Overlays (docs/DESIGN.md → Overlays)
 export { Popover, Menu, MenuItem, MenuItemRadio, MenuItemCheckbox, MenuSeparator, MenuGroup, Submenu, PopoverSection, RowContent, Check,

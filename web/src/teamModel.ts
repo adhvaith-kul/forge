@@ -19,7 +19,9 @@ export interface ShownState { key: string; label: string; finished: boolean }
  * stopped it without a successful result). Explicit fields only.
  */
 export function shownState(n: AgentNode): ShownState {
-  const lastOk = (n.meta?.lastResult as { subtype?: string | null } | undefined)?.subtype === 'success';
+  // A successful last turn (Claude `result` or Codex `turn/completed`, both recorded as meta.lastResult), or — for nodes
+  // recorded before Codex turns were kept there — the reviewer's recorded verdict, which exists only after its turn ended.
+  const lastOk = (n.meta?.lastResult as { subtype?: string | null } | undefined)?.subtype === 'success' || !!n.review;
   switch (n.state) {
     case 'completed': return { key: 'done', label: 'Done', finished: true };
     case 'stopped': return n.stoppedBy === 'app' && lastOk
@@ -233,4 +235,210 @@ export function chartMove(layout: ChartLayout, ids: { cto: string; done: string 
     return other.boxes[Math.min(i, other.boxes.length - 1)]?.id ?? other.id;
   }
   return null;
+}
+
+
+// ------------------------------------------------------------------------------------------------ the chart (v2: role lanes)
+
+/**
+ * The chart's lanes, in a fixed order: one row per role across every ticket column, so boxes line up. Review lanes are
+ * keyed by the explicit rule role (designer, security), else the reviewer kind (gpt, claude, openrouter), else harness.
+ */
+export type LaneKey = 'qa' | 'worker' | 'review:gpt' | 'review:claude' | 'review:openrouter' | 'review:designer' | 'review:security' | 'writer';
+export const LANE_ORDER: LaneKey[] = ['qa', 'worker', 'review:gpt', 'review:claude', 'review:openrouter', 'review:designer', 'review:security', 'writer'];
+/** Lane labels (pinned on the left of each row). */
+export const LANE_LABEL: Record<LaneKey, string> = {
+  qa: 'QA', worker: 'Worker', 'review:gpt': 'GPT review', 'review:claude': 'Claude review', 'review:openrouter': 'OpenRouter review',
+  'review:designer': 'Design review', 'review:security': 'Security review', writer: 'Writer',
+};
+/** The role on a box (its lane in a word). */
+const BOX_ROLE: Record<LaneKey, string> = {
+  qa: 'QA', worker: 'Worker', 'review:gpt': 'GPT', 'review:claude': 'Claude', 'review:openrouter': 'OpenRouter',
+  'review:designer': 'Designer', 'review:security': 'Security', writer: 'Writer',
+};
+
+/** The lane an agent belongs to (explicit role, recorded reviewer kind, or harness); sub-agents and the CTO have none. */
+export function laneOf(n: AgentNode): LaneKey | null {
+  if (n.parentId !== null || n.kind === 'cto' || n.kind === 'subagent') return null;
+  if (n.kind === 'worker') return n.role === 'qa' ? 'qa' : n.role === 'writer' ? 'writer' : 'worker';
+  if (n.role === 'designer' || n.role === 'security') return `review:${n.role}`;
+  const kind = n.review?.reviewer ?? (n.harness === 'codex' ? 'gpt' : 'claude');
+  return kind === 'gpt' || kind === 'claude' || kind === 'openrouter' ? `review:${kind}` : 'review:claude';
+}
+
+/** The selection key of a chart box (also the Team pane's selection): the CTO, a ticket, or an agent's node id. */
+export const CTO_KEY = 'cto';
+export const ticketKey = (ticketId: string) => `ticket:${ticketId}`;
+export type TeamSelection = { kind: 'cto' } | { kind: 'ticket'; id: string } | { kind: 'agent'; id: string };
+export function parseSelection(sel: string | null): TeamSelection | null {
+  if (!sel) return null;
+  if (sel === CTO_KEY) return { kind: 'cto' };
+  if (sel.startsWith('ticket:')) return { kind: 'ticket', id: sel.slice('ticket:'.length) };
+  return { kind: 'agent', id: sel };
+}
+
+export interface LaneColumn {
+  /** Selection key: ticket:<id>, or 'others' for agents without a ticket. */
+  id: string; group: TicketGroup | null; title: string; muted: boolean;
+  /** The current attempt's latest agent per lane (null = an empty slot that keeps the columns aligned). */
+  cells: Partial<Record<LaneKey, AgentNode>>;
+}
+export interface LaneLayout { lanes: LaneKey[]; columns: LaneColumn[]; doneCount: number; showDone: boolean }
+
+const latestFirst = (a: AgentNode, b: AgentNode) => (b.ticketOutput ?? b.review?.output ?? 0) - (a.ticketOutput ?? a.review?.output ?? 0) || byCreated(b, a);
+
+function laneCells(ls: AgentLine[]): Partial<Record<LaneKey, AgentNode>> {
+  const out: Partial<Record<LaneKey, AgentNode>> = {};
+  const byLane = new Map<LaneKey, AgentNode[]>();
+  for (const l of ls) { const k = laneOf(l.node); if (k) { if (!byLane.has(k)) byLane.set(k, []); byLane.get(k)!.push(l.node); } }
+  for (const [k, ns] of byLane) out[k] = [...ns].sort(latestFirst)[0];
+  return out;
+}
+
+/**
+ * The lane layout: columns are tickets (waiting for you, then in progress, then — with "All" — done, muted and last),
+ * plus agents without a ticket; rows are the lanes any visible column uses, in LANE_ORDER. Each cell holds the current
+ * attempt's latest agent of that lane, or nothing (an aligned empty slot). Sub-agents and earlier attempts are badges.
+ */
+export function chartLanes(team: Team, showDone: boolean): LaneLayout {
+  const col = (g: TicketGroup): LaneColumn => ({ id: ticketKey(g.ticket.id), group: g, title: g.ticket.title, muted: g.section === 'done', cells: laneCells(g.current) });
+  const live = team.groups.filter(g => g.section !== 'done');
+  const done = team.groups.filter(g => g.section === 'done');
+  const columns = [...live.filter(g => g.section === 'waiting'), ...live.filter(g => g.section !== 'waiting'), ...(showDone ? done : [])].map(col);
+  if (team.others.length) columns.push({ id: 'others', group: null, title: SECTION_TITLE.other, muted: false, cells: laneCells(team.others) });
+  const used = new Set(columns.flatMap(c => Object.keys(c.cells)));
+  return { lanes: LANE_ORDER.filter(k => used.has(k)), columns, doneCount: done.length, showDone };
+}
+
+/** Keyboard moves on the lane grid: ↑/↓ between rows (CTO › tickets › lanes, skipping empty slots), ←/→ between columns (same row). */
+export function laneMove(layout: LaneLayout, from: string, dir: 'up' | 'down' | 'left' | 'right'): string | null {
+  const rows: (string | null)[][] = [
+    layout.columns.map(() => null),
+    layout.columns.map(c => c.id),
+    ...layout.lanes.map(k => layout.columns.map(c => c.cells[k]?.id ?? null)),
+  ];
+  if (from === CTO_KEY) return dir === 'down' ? rows[1][0] ?? null : null;
+  let r = -1, c = -1;
+  rows.forEach((row, ri) => { const ci = row.indexOf(from); if (ci >= 0 && r < 0) { r = ri; c = ci; } });
+  if (r < 0) return null;
+  if (dir === 'up' || dir === 'down') {
+    const step = dir === 'up' ? -1 : 1;
+    for (let ri = r + step; ri >= 1 && ri < rows.length; ri += step) if (rows[ri][c]) return rows[ri][c];
+    return dir === 'up' && r === 1 ? CTO_KEY : dir === 'up' ? rows[1][c] : null;
+  }
+  const step = dir === 'left' ? -1 : 1;
+  for (let ci = c + step; ci >= 0 && ci < rows[r].length; ci += step) if (rows[r][ci]) return rows[r][ci];
+  return null;
+}
+
+// ------------------------------------------------------------------------------------------------ what a box shows
+
+/** A box's emphasis (fixed table): needs you and failures are loud, live work medium, finished work quiet. */
+export type BoxTone = 'attention' | 'danger' | 'live' | 'normal' | 'quiet';
+
+export function agentTone(n: AgentNode): BoxTone {
+  const st = shownState(n);
+  if (n.state === 'waiting_input') return 'attention';
+  if (n.state === 'failed') return 'danger';
+  if (n.state === 'running' || n.state === 'starting') return 'live';
+  return st.finished ? 'quiet' : 'normal';
+}
+
+/** Ticket emphasis: waiting for the owner is loud; a failed attempt or escalation too; merged/cancelled quiet. */
+export function ticketTone(g: TicketGroup): BoxTone {
+  const t = g.ticket;
+  if (g.section === 'done') return 'quiet';
+  if (g.section === 'waiting' || t.state.phase === 'escalated' || t.waitingQuestion) return 'attention';
+  if (g.live) return 'live';
+  return 'normal';
+}
+
+/** The pipeline a ticket moves through (fixed steps) and where it is, from its explicit phase. */
+export const PIPELINE_STEPS = ['work', 'checks', 'review', 'merge'] as const;
+export type StepState = 'done' | 'current' | 'attention' | 'todo';
+export function pipelineOf(phase: Ticket['state']['phase']): StepState[] {
+  const at = (i: number, cur: StepState = 'current'): StepState[] => PIPELINE_STEPS.map((_, k) => (k < i ? 'done' : k === i ? cur : 'todo'));
+  switch (phase) {
+    case 'open': return at(-1);
+    case 'working': case 'cto_revision': return at(0);
+    case 'checking': return at(1);
+    case 'reviewing': return at(2);
+    case 'awaiting_merge': return at(3, 'attention');
+    case 'merged': return PIPELINE_STEPS.map(() => 'done');
+    case 'escalated': return at(0, 'attention');
+    case 'cancelled': return PIPELINE_STEPS.map(() => 'todo');
+  }
+}
+
+/** Short reviewer names for badges (explicit role, else recorded kind). */
+export const REVIEWER_SHORT: Record<string, string> = { gpt: 'GPT', claude: 'Claude', openrouter: 'OpenRouter', designer: 'Design', security: 'Sec' };
+export interface Badge { text: string; tone: 'ok' | 'bad' | 'flag' | 'pending' | 'plain'; tip?: string }
+
+/** The ticket box's third line: attempt/output position and each verdict for the current output (explicit `latest`). */
+export function ticketBadges(t: Ticket): Badge[] {
+  const out: Badge[] = [];
+  if (t.state.attempt > 1) out.push({ text: `↻${t.state.attempt}`, tone: 'plain', tip: `Attempt ${t.state.attempt} of 2 (an earlier attempt failed)` });
+  if (t.state.output > 0) out.push({ text: `out ${t.state.output}/3`, tone: 'plain', tip: `Output ${t.state.output} of 3 in this attempt` });
+  const ch = t.latest?.checks;
+  if (ch === 'passed') out.push({ text: '✓chk', tone: 'ok', tip: 'Checks passed' });
+  else if (ch === 'failed') out.push({ text: '✗chk', tone: 'bad', tip: 'Checks failed' });
+  else if (ch === 'running') out.push({ text: '…chk', tone: 'pending', tip: 'Checks running' });
+  for (const r of t.latest?.reviews ?? []) {
+    const who = REVIEWER_SHORT[r.role ?? r.reviewer] ?? r.reviewer;
+    if (r.flaggedForOwner) out.push({ text: `⚑${who}`, tone: 'flag', tip: `${who} flagged this for you` });
+    else if (r.verdict === 'approve') out.push({ text: `✓${who}`, tone: 'ok', tip: `${who} approved` });
+    else if (r.verdict === 'request_changes') out.push({ text: `✗${who}${r.findings ? ` ${r.findings}` : ''}`, tone: 'bad', tip: `${who} requested changes${r.findings ? ` (${r.findings} findings)` : ''}` });
+    else if (r.verdict === 'failed') out.push({ text: `!${who}`, tone: 'bad', tip: `${who}'s review failed` });
+    else out.push({ text: `…${who}`, tone: 'pending', tip: `${who} is reviewing` });
+  }
+  return out;
+}
+
+/** The one action a ticket box offers, by explicit state (merge for the owner, a question to answer, a reply). */
+export type TicketActionKind = 'merge' | 'answer' | 'reply' | 'escalated';
+export function ticketActionOf(t: Ticket): { kind: TicketActionKind; label: string } | null {
+  if (t.latest?.mergeStatus === 'awaiting_owner') return { kind: 'merge', label: 'Review merge' };
+  if (t.waitingQuestion?.source === 'cto') return { kind: 'answer', label: 'Answer' };
+  if (t.waitingQuestion?.source === 'agent') return { kind: 'reply', label: 'Reply' };
+  if (t.state.phase === 'escalated') return { kind: 'escalated', label: 'Escalated' };
+  return null;
+}
+
+/** A QA box's third line from the ticket's latest QA run (explicit status and report counts). */
+export function qaLine(t: Ticket | undefined): string {
+  const q = t?.latest?.qa;
+  if (!q) return 'tests first';
+  if (q.status === 'running') return 'writing tests…';
+  if (q.status === 'failed') return 'QA failed';
+  if (q.status === 'skipped' || q.status === 'cancelled') return q.status;
+  const crit = q.total ? ` · ${q.covered}/${q.total} criteria` : '';
+  return q.redCheck === 'failed_as_expected' ? `red ✓${crit}` : q.redCheck === 'passed_unexpectedly' ? `already passing${crit}` : `QA${crit}`;
+}
+
+/** A reviewer box's third line: its verdict and findings for the output it reviewed, or that it is reviewing. */
+export function reviewLine(n: AgentNode): { text: string; tone: Badge['tone'] } {
+  const out = n.review?.output ?? n.ticketOutput;
+  if (!n.review) return { text: out ? `reviewing output ${out}` : 'reviewing', tone: 'pending' };
+  const k = n.review.findings;
+  if (n.review.flaggedForOwner) return { text: `⚑ flagged · ${k} finding${k === 1 ? '' : 's'}`, tone: 'flag' };
+  if (n.review.verdict === 'approve') return { text: `✓ approved${k ? ` · ${k} finding${k === 1 ? '' : 's'}` : ''}`, tone: 'ok' };
+  if (n.review.verdict === 'request_changes') return { text: `✗ changes · ${k} finding${k === 1 ? '' : 's'}`, tone: 'bad' };
+  return { text: '! review failed', tone: 'bad' };
+}
+
+/** The icon of a box's kind (shared Icon set). */
+export function kindIcon(n: AgentNode): string {
+  if (n.kind === 'cto') return 'cto';
+  if (n.kind === 'subagent') return 'subagent';
+  const lane = laneOf(n);
+  if (lane === 'qa') return 'qa';
+  if (lane === 'writer') return 'writer';
+  if (lane === 'review:designer') return 'designer';
+  if (lane === 'review:security') return 'security';
+  return n.kind === 'reviewer' ? 'review' : 'worker';
+}
+/** The name on a box: the lane's role in a word ("Worker", "GPT", "Designer"), or the sub-agent's own name. */
+export function boxName(n: AgentNode): string {
+  const lane = laneOf(n);
+  return lane ? BOX_ROLE[lane] : agentName(n);
 }

@@ -5,7 +5,7 @@ import type { EventBus } from '../core/events.ts';
 import type { AgentSupervisor } from '../orchestrator/supervisor.ts';
 import type { Ticket, Tickets } from '../orchestrator/tickets.ts';
 import type { AgentNode } from '../orchestrator/types.ts';
-import type { TicketLatest } from '../orchestrator/nodeView.ts';
+import type { OutputTimelineEntry, TicketContext, TicketLatest } from '../orchestrator/nodeView.ts';
 
 /** Typed reasons an owner message to an agent is refused. */
 export type AgentMessageRefusal = 'empty' | 'too_long' | 'not_root' | 'not_live' | 'busy' | 'work_mode_off';
@@ -15,7 +15,12 @@ export function registerOrchestratorRoutes(r: Router, deps: {
   /** The CTO's chat (its messages go through the CTO's own queue and memory, never straight into its process). */
   ctoMessage?: (projectId: string, text: string) => unknown;
   /** The org chart's view: explicit facts from the ticket procedure added to nodes and tickets (orchestrator/nodeView.ts). */
-  view?: { nodes(nodes: AgentNode[]): AgentNode[]; ticket(t: Ticket): Ticket & { latest: TicketLatest } };
+  view?: {
+    nodes(nodes: AgentNode[]): AgentNode[];
+    ticket(t: Ticket): Ticket & { latest: TicketLatest } & TicketContext;
+    /** GET /tickets/:id: every output's commit, checks and reviews with findings, and the QA runs. */
+    detail?(t: Ticket): { outputs: OutputTimelineEntry[]; qaRuns: unknown[] };
+  };
 }) {
   const { store, bus, supervisor, tickets } = deps;
   const agents = supervisor.store;
@@ -92,6 +97,7 @@ export function registerOrchestratorRoutes(r: Router, deps: {
   r.get('/tickets/:id', ({ params }) => {
     const t = tickets.get(params.id);
     if (!t) throw new HttpError(404, 'ticket not found');
-    return { ticket: t, attempts: tickets.attempts(t.id), log: tickets.log(t.id) };
+    const view = deps.view;
+    return { ticket: view ? view.ticket(t) : t, attempts: tickets.attempts(t.id), log: tickets.log(t.id), ...(view?.detail ? view.detail(t) : {}) };
   });
 }
