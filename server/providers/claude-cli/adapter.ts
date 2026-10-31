@@ -400,6 +400,9 @@ export class ClaudeCliAdapter implements ProviderAdapter {
       let lastAssistantError: string | undefined;
       let apiStatus: number | undefined;
       let rejectedLimit = false;
+      // Reasoning (thinking) activity: whether any was shown this turn, and whether this message's thinking already streamed as deltas.
+      let reasoningSeen = false;
+      let thinkingStreamed = false;
       const reported = new Set<string>();
       const timers: NodeJS.Timeout[] = [];
       let ended = false;
@@ -518,7 +521,7 @@ export class ClaudeCliAdapter implements ProviderAdapter {
             case 'stream_event': {
               if (!top || forced) return;
               const ev = (m.event ?? {}) as Json;
-              if (ev.type === 'message_start') checkModel(((ev.message ?? {}) as Json).model, 'message_start');
+              if (ev.type === 'message_start') { checkModel(((ev.message ?? {}) as Json).model, 'message_start'); thinkingStreamed = false; }
               else if (ev.type === 'content_block_start') {
                 // Separate text blocks (e.g. before and after a tool call) with a blank line.
                 const cb = (ev.content_block ?? {}) as Json;
@@ -526,11 +529,22 @@ export class ClaudeCliAdapter implements ProviderAdapter {
                   text += '\n\n';
                   emit({ type: 'text', delta: '\n\n' });
                 }
+                // Thinking blocks are the reply's reasoning activity (display only); each starts a new paragraph.
+                if (cb.type === 'thinking' || cb.type === 'redacted_thinking') {
+                  if (reasoningSeen) emit({ type: 'reasoning', delta: '\n\n' });
+                  if (cb.type === 'redacted_thinking') emit({ type: 'reasoning', delta: '(redacted)' });
+                  reasoningSeen = true;
+                  thinkingStreamed = true;
+                }
               } else if (ev.type === 'content_block_delta') {
                 const d = (ev.delta ?? {}) as Json;
                 if (d.type === 'text_delta' && typeof d.text === 'string' && d.text) {
                   text += d.text;
                   emit({ type: 'text', delta: d.text });
+                } else if (d.type === 'thinking_delta' && typeof d.thinking === 'string' && d.thinking) {
+                  reasoningSeen = true;
+                  thinkingStreamed = true;
+                  emit({ type: 'reasoning', delta: d.thinking });
                 }
               }
               return;
@@ -541,6 +555,12 @@ export class ClaudeCliAdapter implements ProviderAdapter {
               checkModel(msg.model, 'assistant');
               if (typeof m.error === 'string') lastAssistantError = m.error;
               for (const b of Array.isArray(msg.content) ? (msg.content as Json[]) : []) {
+                // Full thinking blocks only when they were not already streamed as deltas for this message.
+                if (!thinkingStreamed && (b?.type === 'thinking' || b?.type === 'redacted_thinking')) {
+                  if (reasoningSeen) emit({ type: 'reasoning', delta: '\n\n' });
+                  emit({ type: 'reasoning', delta: b.type === 'redacted_thinking' ? '(redacted)' : String(b.thinking ?? '') });
+                  reasoningSeen = true;
+                }
                 if (b?.type === 'tool_use') {
                   const name = String(b.name ?? '');
                   const prefix = `mcp__${MCP_SERVER_NAME}__`;

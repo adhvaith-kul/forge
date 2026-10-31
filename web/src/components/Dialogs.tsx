@@ -34,6 +34,9 @@ const MODE_OPTIONS: ListOption<Mode>[] = (['manual', 'auto', 'settle'] as Mode[]
  * empty model shows "Choose a model". Effort defaults to what the provider reports as the model's default, else none.
  * layout: 'full' (dialogs; with the catalog source and refresh), 'compact' (side by side), 'stack' (popovers).
  */
+/** Shown wherever the tool-round limit is set. */
+export const TOOL_ROUNDS_HINT = 'How many rounds of tool calls (reading, editing the document, updating the roadmap) one GPT or OpenRouter reply may make before it stops. Claude runs its own tool loop.';
+
 export function ModelPicker({ provider, model, effort, onChange, compact, layout }: {
   provider: string; model: string; effort: Effort | null; onChange: (model: string, effort: Effort | null) => void;
   compact?: boolean; layout?: 'full' | 'compact' | 'stack';
@@ -166,7 +169,7 @@ export function CreateGroupDialog({ projectId, onClose }: { projectId: string; o
     if (!valid) return;
     setBusy(true);
     const view = await attempt(() => api.createGroup(project, {
-      name: name.trim(), defaultMode: mode, autoLimit, settleCeiling: defaults?.settleCeiling, topic,
+      name: name.trim(), defaultMode: mode, autoLimit, settleCeiling: defaults?.settleCeiling, maxToolRounds: defaults?.maxToolRounds, topic,
       participants: drafts.map(({ key: _k, preset: _p, customize: _c, ...d }) => d),
     }));
     setBusy(false);
@@ -400,7 +403,7 @@ function GroupDefaults() {
   const groupView = useStore(s => s.groupView)!;
   const g = groupView.group;
   const [d, setD] = useState({ name: g.name, instructions: g.instructions, defaultMode: g.defaultMode, autoLimit: g.autoLimit,
-    settleCeiling: g.settleCeiling, defaultRoute: g.defaultRoute, synthesizerId: g.synthesizerId ?? '' });
+    settleCeiling: g.settleCeiling, defaultRoute: g.defaultRoute, synthesizerId: g.synthesizerId ?? '', maxToolRounds: g.maxToolRounds });
   const people = groupView.participants.filter(p => p.active);
   const save = async () => {
     const ok = await attempt(() => api.updateGroup(g.id, { ...d, synthesizerId: d.synthesizerId || null }));
@@ -433,6 +436,9 @@ function GroupDefaults() {
         <Field label={`“${MODE_LABEL.auto}” turn limit`}><Stepper label="Automatic turn limit" value={d.autoLimit} min={0} max={50} onChange={n => setD({ ...d, autoLimit: n })} /></Field>
         <Field label={`“${MODE_LABEL.settle}” maximum turns`}><Stepper label="Maximum automatic turns" value={d.settleCeiling} min={1} max={100} onChange={n => setD({ ...d, settleCeiling: n })} /></Field>
       </div>
+      <Field label="Tool rounds per reply" hint={TOOL_ROUNDS_HINT}>
+        <Stepper label="Tool rounds per reply" value={d.maxToolRounds} min={1} max={500} onChange={n => setD({ ...d, maxToolRounds: n })} />
+      </Field>
       <div className="row"><span className="spacer" /><Button variant="primary" onClick={() => void save()}>Save group settings</Button></div>
     </div>
   );

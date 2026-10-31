@@ -1,5 +1,6 @@
 // Thin API client. The per-launch token is injected by the server into <meta name="al-token">.
 import type {
+  ActivityEntry,
   Discussion, DiscussionView, DocDetail, DocVersion, DocumentSummary, Effort, GroupView, KbHistory, KbItem, KbKind, Message, Mode,
   ModelCatalog, OpenRouterAccountView, Participant, Project, Proposal, ProviderStatus, Repo, ReviewData, RoadmapEvent, RoadmapItem, RoadmapLevel,
   RoadmapLink, RoadmapStatus, RoadmapView, Run, SearchResult, Source, SourceChunk, SourceHit, SourceOutline, UsageView,
@@ -62,7 +63,7 @@ export const api = {
   updateProject: (id: string, b: { name?: string; description?: string; instructions?: string; archived?: boolean }) =>
     call<Project>('PATCH', `/projects/${id}`, b),
 
-  createGroup: (projectId: string, b: { name: string; defaultMode: Mode; autoLimit: number; settleCeiling?: number;
+  createGroup: (projectId: string, b: { name: string; defaultMode: Mode; autoLimit: number; settleCeiling?: number; maxToolRounds?: number;
     participants: NewParticipant[]; topic?: string; instructions?: string }) => call<GroupView>('POST', `/projects/${projectId}/groups`, b),
   group: (id: string) => call<GroupView>('GET', `/groups/${id}`),
   updateGroup: (id: string, b: Record<string, unknown>) => call<GroupView>('PATCH', `/groups/${id}`, b),
@@ -92,6 +93,7 @@ export const api = {
   edit: (messageId: string, text: string, clientId: string) => call('POST', `/messages/${messageId}/edit`, { text, clientId }),
   sendPending: (messageId: string, participantId: string) => call<Run>('POST', `/messages/${messageId}/send-pending`, { participantId }),
   stopRun: (id: string) => call('POST', `/runs/${id}/stop`, {}),
+  runActivity: (id: string, after = 0) => call<{ runId: string; entries: ActivityEntry[] }>('GET', `/runs/${id}/activity?after=${after}`),
   approveRun: (id: string) => call('POST', `/runs/${id}/approve`, {}),
   rejectRun: (id: string) => call('POST', `/runs/${id}/reject`, {}),
 

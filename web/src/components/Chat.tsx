@@ -34,6 +34,7 @@ export function Chat(actions: ChatActions) {
   const groupView = useStore(s => s.groupView);
   const view = useStore(s => s.discussionView);
   const live = useStore(s => s.live);
+  const activity = useStore(s => s.activity);
   const optimisticAll = useStore(s => s.optimistic);
   const [replyTo, setReplyTo] = useState<Message | null>(null);
   const [editing, setEditing] = useState<Message | null>(null);
@@ -121,7 +122,8 @@ export function Chat(actions: ChatActions) {
             </article>
           ))}
           {/* B4: only replies that are streaming text appear in the transcript; who is running or next shows in the activity line. */}
-          {runs.filter(r => r.status === 'running' && live[r.id]).map(r => <LiveRun key={r.id} run={r} text={live[r.id]} p={people.get(r.participantId)} />)}
+          {/* A running reply also appears once it shows activity (reasoning or tool calls) before any text. */}
+          {runs.filter(r => r.status === 'running' && (live[r.id] || activity[r.id]?.length)).map(r => <LiveRun key={r.id} run={r} text={live[r.id]} p={people.get(r.participantId)} />)}
         </div>
       </div>
       {unseen && (
