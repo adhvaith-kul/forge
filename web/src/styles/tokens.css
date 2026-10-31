@@ -73,11 +73,11 @@
 }
 
 /* Grid density (Settings → Appearance → Density: Grid, the default): everything snaps to the character grid like a real
-   terminal UI. One cell is 1ch × one line (--lh-ui): every row is one line, vertical spacing is 0 or whole lines,
-   horizontal spacing whole ch, one text size for the interface, square corners. Documents keep their serif measure. */
+   terminal UI. One row is one line (--lh-ui): every row and line height is one row, vertical spacing is 0 or whole rows,
+   horizontal spacing whole ch, square corners. Documents keep their serif measure. */
 :root[data-density="grid"] {
   --row-line: var(--lh-ui);
-  --text-micro: var(--text-ui); --text-small: var(--text-ui); --text-chat: var(--text-ui); --text-code: var(--text-ui); --text-code-sm: var(--text-ui);
+  /* Text keeps its sizes (small text stays small, so lines do not wrap more); every line height is one grid row. */
   --lh-micro: var(--lh-ui); --lh-small: var(--lh-ui); --lh-chat: var(--lh-ui); --lh-code: var(--lh-ui); --lh-code-sm: var(--lh-ui);
   --row-xs: var(--row-line); --row-sm: var(--row-line); --row: var(--row-line); --row-md: var(--row-line); --row-lg: var(--row-line); --row-xl: var(--row-line);
   --py-1: 0px; --py-2: 0px; --py-3: 0px; --py-4: 0px; --py-5: 0px; --py-6: 0px;
