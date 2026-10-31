@@ -18,6 +18,8 @@ import { registerStageSummaryRoutes } from './http/api-stage-summary.ts';
 import { registerDesignRoutes } from './http/api-design.ts';
 import { MOCKUP_FRAME_CSP, MockupFrames, Mockups } from './core/mockups.ts';
 import { designTools, renderDesignContext } from './core/design.ts';
+import { Specialists, renderSpecContext } from './orchestrator/specialists/index.ts';
+import { findSection } from './core/artifacts.ts';
 import { Roadmap, summarizeEvents } from './core/roadmap.ts';
 import { roadmapTools } from './core/roadmapTools.ts';
 import { startServer } from './http/server.ts';
@@ -73,7 +75,8 @@ export interface AppOptions {
   /** OpenRouter account for the key/account routes (tests; created automatically with the real providers). */
   openrouter?: OpenRouterAccount;
   /** Orchestrator binaries (tests point these at fake CLIs run through node). */
-  orchestrator?: { claudeBin?: string; claudeBinArgs?: string[]; codexBin?: string; codexBinArgs?: string[]; initTimeoutMs?: number; /** CTO wake batching window (tests). */ ctoWakeBatchMs?: number };
+  orchestrator?: { claudeBin?: string; claudeBinArgs?: string[]; codexBin?: string; codexBinArgs?: string[]; initTimeoutMs?: number; /** CTO wake batching window (tests). */ ctoWakeBatchMs?: number;
+    /** The technical writer's merge batching window (tests). */ writerBatchMs?: number };
   /** Shows a folder in Finder (tests replace it). Default: macOS `open <dir>`. */
   revealPath?: (dir: string) => Promise<void>;
 }
@@ -255,6 +258,7 @@ export async function createApp(opts: AppOptions = {}) {
   const worktrees = new Worktrees(config.dataDir);
   let controller: TicketController | undefined;
   let merger: MergeExecutor | undefined;
+  let specialists: Specialists | undefined;
   const orchSettings = new OrchSettingsStore(db);
   const ctoService = cto = new CtoService({
     store, roadmap, tickets, agents, supervisor, memory: ctoMemory, repos, worktrees, bus, engine, mcp,
@@ -265,6 +269,7 @@ export async function createApp(opts: AppOptions = {}) {
     reviewers: projectId => orchSettings.get(projectId).reviewers,
     projectSettings: projectId => orchSettings.get(projectId),
     wakeBatchMs: opts.orchestrator?.ctoWakeBatchMs,
+    specialists: () => specialists,
   });
 
   // Workers and reviewers (docs/ORCHESTRATOR.md §8 O3): the attempt procedure's checks, reviews and merge readiness.
@@ -276,8 +281,23 @@ export async function createApp(opts: AppOptions = {}) {
     askOwner: (projectId, q) => { const question = ctoMemory.ask(projectId, q); bus.emit({ type: 'cto.updated', projectId, what: 'questions' }); return question.id; },
     recordReviewUsage: u => workUsage.recordReview(u),
     designContext: item => renderDesignContext(item, { artifacts, mockups }),
+    specialists: () => specialists,
   });
   const ticketController = controller;
+  const repoFor = (projectId: string) => { const id = ctoMemory.state(projectId).repoId; const r = id ? repos.get(id) : undefined; return r ? { clonePath: r.clonePath, syncedSha: r.syncedSha, branch: r.branch } : undefined; };
+  // The specialists (docs/ORCHESTRATOR.md §3.7b): QA before workers, the security reviewer by rule, the writer after merges.
+  specialists = new Specialists({
+    db, tickets, roadmap, agents, supervisor, worktrees, settings: orchSettings, dataDir: config.dataDir, gate: gateFor, repoFor,
+    controller: () => controller,
+    notify: (projectId, kind, payload, key) => ctoService.notify(projectId, kind, payload, key),
+    specContext: item => renderSpecContext(item, {
+      get: id => artifacts.get(id), versionByNumber: (id, n) => artifacts.versionByNumber(id, n), version: id => artifacts.version(id),
+      section: (md, path) => { const sec = findSection(md, path); return sec ? { path: sec.path, text: sec.text } : undefined; },
+    }),
+    designContext: item => renderDesignContext(item, { artifacts, mockups }),
+    writerBatchMs: opts.orchestrator?.writerBatchMs,
+  });
+  const specialistsService = specialists;
   // Merging (docs/ORCHESTRATOR.md §8 O4): in the app's clone only, one per project at a time, never pushed.
   const mergeExecutor = merger = new MergeExecutor({
     db, tickets, controller: ticketController, settings: orchSettings, worktrees, roadmap, bus, dataDir: config.dataDir,
@@ -358,13 +378,14 @@ export async function createApp(opts: AppOptions = {}) {
 
   return {
     config, db, store, bus, engine, usage, roadmap, artifacts, kb, providers, http, sources, repos, gh, agents, supervisor, tickets, cto: ctoService, ctoMemory,
-    controller: ticketController, orchSettings, worktrees, merger: mergeExecutor, workUsage, appSettings, mockups,
+    controller: ticketController, orchSettings, worktrees, merger: mergeExecutor, workUsage, appSettings, mockups, specialists: specialistsService,
     url: `http://127.0.0.1:${http.port}/`,
     async close() {
       usage.stop();
       codexLimits?.stop();
       await ctoService.close();
       ticketController.close();
+      specialistsService.close();
       await supervisor.stopAll();
       await engine.shutdown();
       await http.close();

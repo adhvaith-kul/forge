@@ -21,10 +21,12 @@ export interface CtoTool { spec: ToolSpec; act: boolean; run(args: any, ctx: Cto
  */
 export type SpawnRefusalCode = 'concurrency_full' | 'budget_exhausted' | 'rate_limited' | 'ticket_locked' | 'work_mode_off' | 'no_repository' | 'invalid'
   // O3: no reviewers selected; no OS sandbox for the worker or its checks.
-  | 'not_configured' | 'sandbox_unavailable';
+  | 'not_configured' | 'sandbox_unavailable'
+  // S4: QA is on and the ticket's acceptance tests are being written, failed, or were never started.
+  | 'qa_pending' | 'qa_failed' | 'qa_missing';
 
 export interface CtoActions {
-  spawnWorker(projectId: string, a: { ticketId: string; harness: Harness; model?: string; effort?: string; instructions: string; budget?: { maxTurns?: number; tokenCap?: number } }, ctx: CtoToolCtx):
+  spawnWorker(projectId: string, a: { ticketId: string; harness: Harness; model?: string; effort?: string; instructions: string; budget?: { maxTurns?: number; tokenCap?: number }; withoutQaReason?: string }, ctx: CtoToolCtx):
     Promise<{ ok: true; nodeId: string; attempt: number; branch: string; worktree: string; note?: string } | { ok: false; code: SpawnRefusalCode; message: string }>;
   messageWorker(projectId: string, nodeId: string, text: string): string;
   stopWorker(projectId: string, nodeId: string): Promise<string>;
@@ -38,6 +40,12 @@ export interface CtoActions {
   /** Merges a ready_to_merge ticket (O4); a refusal comes back as text with its code and reasons. */
   mergeTicket(projectId: string, ticketId: string): Promise<string>;
   changed(projectId: string, what: 'questions' | 'memory' | 'tickets'): void;
+  /** S4: start a QA run for a ticket (it must have no worker running). */
+  requestQa(projectId: string, ticketId: string): Promise<string>;
+  /** S4: let workers change specific QA test files of a ticket (audited, with a reason). */
+  approveTestChange(projectId: string, ticketId: string, paths: string[], reason: string, ctx: CtoToolCtx): string;
+  /** S4: make the security reviewer required on a ticket's outputs. */
+  requestSecurityReview(projectId: string, ticketId: string, reason: string): string;
 }
 
 const S = (description: string) => ({ type: 'string', description });
@@ -201,18 +209,37 @@ export function ctoTools(deps: { roadmap: Roadmap; tickets: Tickets; agents: Age
     },
     {
       act: true,
-      spec: { name: 'worker_spawn', description: 'Start a worker on a ticket in a fresh worktree and branch. Starts attempt 1 of an open ticket, or the next attempt after a failed one (after you revised it). Returns the run, or a typed refusal: rate_limited, ticket_locked, work_mode_off, no_repository, invalid.',
+      spec: { name: 'worker_spawn', description: 'Start a worker on a ticket in a fresh worktree and branch. Starts attempt 1 of an open ticket, or the next attempt after a failed one (after you revised it). With QA on, the worker starts from the ticket\'s acceptance tests once they are ready. Docs tickets restart their technical writer. Returns the run, or a typed refusal: rate_limited, ticket_locked, work_mode_off, no_repository, qa_pending, qa_failed, qa_missing, invalid.',
         parameters: obj({
           ticket_id: S('Ticket id'), harness: { type: 'string', enum: ['claude_code', 'codex'] }, model: S('Model id (default: the harness default)'),
           effort: S('Reasoning effort, e.g. medium or high'), instructions: S('What the worker should do; it also gets the ticket and its acceptance criteria'),
           max_turns: I('Optional turn limit'), token_cap: I('Optional token cap; the worker is stopped if its reported usage exceeds it'),
+          without_qa_reason: S('Only when QA failed or has no tests for this ticket: why the worker should start without acceptance tests (recorded; tell the owner)'),
         }, ['ticket_id', 'harness', 'instructions']) },
       async run(a, c) {
         if (a.harness !== 'claude_code' && a.harness !== 'codex') return 'refused: invalid — harness must be claude_code or codex.';
         const r = await actions.spawnWorker(c.projectId, { ticketId: String(a.ticket_id), harness: a.harness, model: optStr(a.model, 'model'), effort: optStr(a.effort, 'effort', 20),
-          instructions: str(a.instructions, 'instructions'), budget: { maxTurns: a.max_turns, tokenCap: a.token_cap } }, c);
+          instructions: str(a.instructions, 'instructions'), budget: { maxTurns: a.max_turns, tokenCap: a.token_cap }, withoutQaReason: optStr(a.without_qa_reason, 'without_qa_reason', 2000) }, c);
         return r.ok ? `Started worker ${r.nodeId} (attempt ${r.attempt}) on branch ${r.branch} in ${r.worktree}.${r.note ? ` Note: ${r.note}` : ''}` : `refused: ${r.code} — ${r.message}`;
       },
+    },
+    {
+      act: true,
+      spec: { name: 'qa_request', description: 'Start the QA / test engineer on a ticket that has no worker running: it writes acceptance tests (test files only) that must fail on the current code. Use it to retry after qa_failed, or when QA is off and you want tests for one ticket. You are woken with qa_ready or qa_failed.',
+        parameters: obj({ ticket_id: S('Ticket id') }, ['ticket_id']) },
+      async run(a, c) { return actions.requestQa(c.projectId, ownTicket(c.projectId, a.ticket_id).id); },
+    },
+    {
+      act: true,
+      spec: { name: 'qa_test_change_approve', description: 'Allow the worker on a ticket to change specific QA acceptance test files (for example a test that is wrong). Recorded with your reason; without it, the app undoes the worker\'s changes to those files.',
+        parameters: obj({ ticket_id: S('Ticket id'), paths: { type: 'array', items: { type: 'string' }, description: 'QA test file paths' }, reason: S('Why the tests must change') }, ['ticket_id', 'paths', 'reason']) },
+      run(a, c) { return actions.approveTestChange(c.projectId, ownTicket(c.projectId, a.ticket_id).id, Array.isArray(a.paths) ? a.paths.map(String) : [], str(a.reason, 'reason', 2000), c); },
+    },
+    {
+      act: true,
+      spec: { name: 'security_review_request', description: 'Make the security reviewer required on every output of a ticket from now on (it is already required when an output touches the owner\'s security paths).',
+        parameters: obj({ ticket_id: S('Ticket id'), reason: S('Why this ticket needs a security review') }, ['ticket_id', 'reason']) },
+      run(a, c) { return actions.requestSecurityReview(c.projectId, ownTicket(c.projectId, a.ticket_id).id, str(a.reason, 'reason', 2000)); },
     },
     {
       act: true,

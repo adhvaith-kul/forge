@@ -32,6 +32,10 @@ export const WAKE_POLICY: Record<CtoEventKind, WakeRule | ((payload: Record<stri
   merge_reverted: 'batched',           // the owner reverted a merge
   worker_finished: 'queued',           // the procedure commits the output, runs checks and starts reviews by itself
   ci_completed: 'queued',              // the procedure acts on the check result by itself (pass → review, fail → back to the worker)
+  qa_ready: 'batched',                 // a ticket's acceptance tests are ready (they fail on the base): its worker can start now
+  qa_failed: 'batched',                // QA could not produce valid failing tests: retry (qa_request) or start without them, with a reason
+  qa_tests_protected: 'queued',        // the app undid a worker's change to the QA tests and told the worker (the procedure handles it)
+  writer_done: 'queued',               // the technical writer produced an output (it goes through checks, review and merge by itself)
 };
 
 export function wakeRule(e: Pick<CtoEvent, 'kind' | 'payload'>): WakeRule {

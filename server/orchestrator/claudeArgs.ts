@@ -73,6 +73,25 @@ export interface AgentArgs {
   maxTurns?: number;
   /** Required for the worktree_write profile: the OS sandbox for its Bash commands. */
   sandbox?: WorkerSandbox;
+  /**
+   * worktree_write only: the paths Edit/Write may touch, as project globs (glob.ts rules), instead of the whole working
+   * directory. The QA engineer gets the test paths, the technical writer the docs paths. Unlisted paths are denied.
+   */
+  writeScope?: string[];
+}
+
+/** Claude Code permission rules (gitignore-style, relative to the working directory) for a write scope given as project globs. */
+export function writeRules(globs: string[]): string[] {
+  const out: string[] = [];
+  for (const g0 of globs) {
+    let g = g0.trim().replace(/\\/g, '/').replace(/^\.\//, '');
+    if (!g || g.includes('(') || g.includes(')') || g.includes(',')) continue;
+    if (g.endsWith('/')) g += '**';
+    // A bare name matches at any depth (glob.ts), e.g. 'README.md' or '*.md'.
+    const rel = g.includes('/') ? `./${g}` : `./**/${g}`;
+    out.push(`Edit(${rel})`, `Write(${rel})`);
+  }
+  return out;
 }
 
 export function buildAgentArgs(a: AgentArgs): string[] {
@@ -80,7 +99,10 @@ export function buildAgentArgs(a: AgentArgs): string[] {
   if (a.profile === 'worktree_write' && !a.sandbox) throw new Error('Workers run only with the OS sandbox.');
   const settings: Record<string, unknown> = { switchModelsOnFlag: false };
   if (a.profile === 'worktree_write') settings.sandbox = sandboxSettings(a.sandbox!);
-  const allowed: string[] = [...p.allowed, ...(a.mcpTools ?? [])];
+  const base: string[] = a.profile === 'worktree_write' && a.writeScope
+    ? [...p.allowed.filter(r => r !== 'Edit(./**)' && r !== 'Write(./**)'), ...writeRules(a.writeScope)]
+    : [...p.allowed];
+  const allowed: string[] = [...base, ...(a.mcpTools ?? [])];
   if (a.profile === 'worktree_write') for (const r of a.bashAllow ?? []) if (/^Bash\([^()]+\)$/.test(r)) allowed.push(r);
   const args = [
     '-p',

@@ -47,7 +47,8 @@ async function setup(name: string, hasUi: boolean, script: Record<string, unknow
   const { repo, done } = app.repos.connect(project.id, { localPath: src });
   await done;
   await app.cto.updateSettings(project.id, { repoId: repo.id });
-  app.orchSettings.update(project.id, { reviewers: [{ kind: 'gpt', model: 'gpt-5.5' }] }, { openrouterReady: false });
+  // The S4 specialists (QA before workers, security by path rule) are tested in specialists.test.ts.
+  app.orchSettings.update(project.id, { reviewers: [{ kind: 'gpt', model: 'gpt-5.5' }], specialists: { qa: { enabled: false }, security: { enabled: false } } }, { openrouterReady: false });
   const owner = { kind: 'owner' as const };
   const phase = app.roadmap.add(project.id, owner, { level: 'phase', title: 'Core' });
   const item = app.roadmap.add(project.id, owner, { parentId: phase.id, level: 'feature', title: `${name} screen`, acceptance: ['Matches the design'], hasUi });
@@ -64,11 +65,13 @@ async function setup(name: string, hasUi: boolean, script: Record<string, unknow
 }
 
 test('review rules: the designer joins only when the item explicitly has a UI', () => {
-  assert.deepEqual(REVIEW_RULES.map(r => [r.id, r.role]), [['designer-ui', 'designer']]);
+  assert.deepEqual(REVIEW_RULES.map(r => [r.id, r.role]), [['designer-ui', 'designer'], ['security-paths', 'security']]);
   const s = { ...DEFAULT_SETTINGS, designer: { model: 'claude-opus-5-5', effort: 'high' } };
-  assert.deepEqual(ruleReviewers({ hasUi: true } as any, s).map(x => x.reviewer), [{ kind: 'claude', model: 'claude-opus-5-5', effort: 'high', role: 'designer' }]);
-  assert.deepEqual(ruleReviewers({ hasUi: false } as any, s), []);
-  assert.deepEqual(ruleReviewers(undefined, s), []);
+  // (Security is off here: these assertions are about the designer rule.)
+  const sd = { ...s, specialists: { ...s.specialists, security: { ...s.specialists.security, enabled: false } } };
+  assert.deepEqual(ruleReviewers({ hasUi: true } as any, sd).map(x => x.reviewer), [{ kind: 'claude', model: 'claude-opus-5-5', effort: 'high', role: 'designer' }]);
+  assert.deepEqual(ruleReviewers({ hasUi: false } as any, sd), []);
+  assert.deepEqual(ruleReviewers(undefined, sd), []);
 });
 
 test('a UI ticket: every output needs the designer too; its area-tagged findings go back to the worker; the merge waits on its approval', async () => {

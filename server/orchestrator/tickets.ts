@@ -14,7 +14,14 @@ export interface Ticket {
   needsOwner: boolean;
   /** What the controller redoes when the current pause ends (set together with the pause). */
   resumeAction: ResumeAction | null;
+  /** 'step': cut from a Ready roadmap step. 'docs': the technical writer's docs update after merges (never moves roadmap items). */
+  kind: TicketKind;
+  /** Docs tickets: the merge commits (and their tickets) the update covers. */
+  docsSources: { ticketId: string; mergeCommit: string }[];
+  /** The CTO explicitly asked for the security reviewer on this ticket. */
+  securityRequested: boolean;
 }
+export type TicketKind = 'step' | 'docs';
 export type ResumeAction =
   | { type: 'run_checks' }
   | { type: 'request_reviews' }
@@ -31,7 +38,8 @@ export interface LogEntry { seq: number; event: TicketEvent; before: TicketState
 type Row = Record<string, any>;
 const mapTicket = (r: Row): Ticket => ({ id: r.id, projectId: r.project_id, roadmapItemId: r.roadmap_item_id, title: r.title, instructions: r.instructions ?? '',
   state: json(r.state, initialTicketState()), escalation: json(r.escalation, null), createdAt: r.created_at, updatedAt: r.updated_at,
-  needsOwner: r.needs_owner === 1, resumeAction: json(r.resume_action, null) });
+  needsOwner: r.needs_owner === 1, resumeAction: json(r.resume_action, null), kind: r.kind === 'docs' ? 'docs' : 'step',
+  docsSources: json(r.docs_sources, []), securityRequested: r.security_requested === 1 });
 const mapAttempt = (r: Row): Attempt => ({ id: r.id, ticketId: r.ticket_id, number: r.number, workerNodeId: r.worker_node_id,
   worktreePath: r.worktree_path, branch: r.branch, baseSha: r.base_sha, outcome: r.outcome, failureReason: r.failure_reason,
   findings: json(r.findings, []), createdAt: r.created_at, endedAt: r.ended_at,
@@ -51,6 +59,8 @@ export class Tickets {
    * the owner). The controller performs them; create_worktree/spawn_worker are done by the CTO's worker_spawn itself.
    */
   readonly effectListeners: ((t: Ticket, effects: Effect[], event: TicketEvent) => void)[] = [];
+  /** Every new ticket, after its transaction commits (the QA specialist starts here). */
+  readonly createListeners: ((t: Ticket) => void)[] = [];
   constructor(db: Db, roadmap: Roadmap) { this.db = db; this.roadmap = roadmap; }
 
   get(id: string): Ticket | undefined { const r = this.db.prepare('SELECT * FROM tickets WHERE id=?').get(id); return r ? mapTicket(r) : undefined; }
@@ -63,7 +73,7 @@ export class Tickets {
 
   /** A ticket is cut from a Ready leaf item that has no open ticket. */
   create(projectId: string, roadmapItemId: string, title?: string): Ticket {
-    return tx(this.db, () => {
+    const t = tx(this.db, () => {
       const item = this.roadmap.item(roadmapItemId);
       if (!item || item.deletedAt || item.projectId !== projectId) throw new TicketError('Roadmap item not found.', 404);
       if (item.status !== 'ready') throw new TicketError(`Only Ready items become tickets ("${item.title}" is ${item.status.replace('_', ' ')}).`, 409);
@@ -76,6 +86,31 @@ export class Tickets {
         .run(id, projectId, roadmapItemId, title?.trim() || item.title, JSON.stringify(initialTicketState()), now, now);
       return this.get(id)!;
     });
+    for (const l of this.createListeners) l(t);
+    return t;
+  }
+
+  /**
+   * A docs ticket (the technical writer): attached to the roadmap item of the first merged ticket it covers, for
+   * context only. Its procedure never moves roadmap items (Tickets.apply skips their roadmap effects).
+   */
+  createDocs(projectId: string, sources: { ticketId: string; mergeCommit: string }[], title: string): Ticket {
+    if (!sources.length) throw new TicketError('A docs ticket covers at least one merge.');
+    const first = this.get(sources[0].ticketId);
+    if (!first || first.projectId !== projectId) throw new TicketError('Source ticket not found.', 404);
+    const id = newId('t_'); const now = nowIso();
+    this.db.prepare('INSERT INTO tickets (id, project_id, roadmap_item_id, title, state, created_at, updated_at, kind, docs_sources) VALUES (?,?,?,?,?,?,?,?,?)')
+      .run(id, projectId, first.roadmapItemId, title.slice(0, 200), JSON.stringify(initialTicketState()), now, now, 'docs', JSON.stringify(sources));
+    return this.get(id)!;
+  }
+
+  setSecurityRequested(ticketId: string): Ticket {
+    const t = this.get(ticketId);
+    if (!t) throw new TicketError('Ticket not found.', 404);
+    this.db.prepare('UPDATE tickets SET security_requested=1, updated_at=? WHERE id=?').run(nowIso(), t.id);
+    const out = this.get(t.id)!;
+    this.onChange(out);
+    return out;
   }
 
   /**
@@ -92,6 +127,7 @@ export class Tickets {
       let escalation: EscalationPackage | null = t.escalation;
       for (const fx of r.effects) {
         if (fx.type === 'roadmap') {
+          if (t.kind === 'docs') continue; // docs tickets never move roadmap items
           const actor = fx.actor === 'owner' ? { kind: 'owner' as const } : { kind: 'orchestrator' as const, runId };
           try { this.roadmap.setStatus(t.roadmapItemId, actor, fx.status, fx.actor === 'owner' ? `Ticket ${t.id}, merged with the owner's approval` : `Ticket ${t.id}`, fx.evidence ?? {}); }
           catch (e) { if (e instanceof RoadmapError) throw new TicketError(`Roadmap refused: ${e.message}`, 409); throw e; }

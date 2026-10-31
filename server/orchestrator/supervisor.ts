@@ -62,6 +62,8 @@ export interface SpawnRequest {
   maxTurns?: number;
   /** Claude Code workers (worktree_write): the OS sandbox for their Bash commands. Required; checked live before the first message. */
   sandbox?: WorkerSandbox;
+  /** Claude Code worktree_write only: Edit/Write limited to these project globs (QA: test paths; writer: docs paths). */
+  writeScope?: string[];
   /** Codex only: JSON Schema constraining each turn's final message (typed reports and review verdicts). */
   outputSchema?: Record<string, unknown>;
   /**
@@ -147,7 +149,7 @@ export class AgentSupervisor {
     const args = buildAgentArgs({
       sessionId, name: req.name, model: req.model, effort: req.effort, profile: req.profile, bashAllow: req.bashAllow,
       systemPromptFile, resume: !!req.resumeSessionId, maxTurns: req.maxTurns, mcpConfigFile: req.mcp?.configFile, mcpTools: req.mcp?.tools,
-      sandbox: req.sandbox,
+      sandbox: req.sandbox, writeScope: req.writeScope,
     });
     const proc = new ClaudeProcess(this.o.claudeBin, [...(this.o.claudeBinArgs ?? []), ...args], { cwd: req.cwd, env: agentEnv() });
     const l: Live = { harness: 'claude_code', projectId: req.projectId, proc };

@@ -31,12 +31,45 @@ export interface OrchSettings {
    * item has a UI", a required reviewer of every output in Build (review rules, ./reviewRules.ts).
    */
   designer: { model: string; effort: string | null };
+  /**
+   * The specialists (docs/ORCHESTRATOR.md §3.7b). Each is enforced by the app: what it may write, when it runs, what it is
+   * given and the typed report it must return. See ./specialists/.
+   */
+  specialists: Specialists;
 }
+
+export interface Specialists {
+  /** QA / test engineer: writes acceptance tests (test files only) before the worker starts; the tests must fail on the base. */
+  qa: { enabled: boolean; model: string; effort: string | null; testGlobs: string[] };
+  /**
+   * Security reviewer: a required reviewer when the output changes a path matching securityGlobs (or the CTO asked).
+   * `reviewer` null = the default: the selected GPT reviewer's model if GPT is selected, else Claude (the designer's model).
+   */
+  security: { enabled: boolean; reviewer: ReviewerSetting | null; securityGlobs: string[] };
+  /** Technical writer: after merges, updates docs (docsGlobs only) as a docs ticket that is checked, reviewed and merged. */
+  writer: { enabled: boolean; model: string; effort: string | null; docsGlobs: string[] };
+}
+
+export const DEFAULT_TEST_GLOBS = ['test/**', 'tests/**', '**/*.test.*', '**/*.spec.*'];
+export const DEFAULT_SECURITY_GLOBS = [
+  '**/auth/**', '**/payments/**', '**/billing/**', '**/crypto/**', '**/security/**',
+  'package.json', '**/package.json', 'package-lock.json', 'pnpm-lock.yaml', 'yarn.lock', 'Cargo.toml', 'Cargo.lock', 'go.mod', 'go.sum',
+  'requirements*.txt', 'pyproject.toml', 'poetry.lock', '**/.env*', '**/*.env', '.github/**', '.gitlab-ci.yml', '**/Dockerfile*',
+  '**/docker-compose*.yml', '**/migrations/**',
+];
+export const DEFAULT_DOCS_GLOBS = ['README.md', 'docs/**', 'CHANGELOG.md'];
+
+export const DEFAULT_SPECIALISTS: Specialists = {
+  qa: { enabled: true, model: 'claude-sonnet-5-5', effort: 'medium', testGlobs: [...DEFAULT_TEST_GLOBS] },
+  security: { enabled: true, reviewer: null, securityGlobs: [...DEFAULT_SECURITY_GLOBS] },
+  writer: { enabled: false, model: 'claude-sonnet-5-5', effort: 'low', docsGlobs: [...DEFAULT_DOCS_GLOBS] },
+};
 
 export const DEFAULT_SETTINGS: OrchSettings = {
   reviewers: [], mergePolicy: 'owner_approves_all', protectedGlobs: [...DEFAULT_PROTECTED_GLOBS], checkCommands: [], workerMaxTurns: null, allowedDomains: [],
   readablePaths: [...DEFAULT_READABLE_PATHS],
   designer: { model: 'claude-opus-5-5', effort: 'high' },
+  specialists: DEFAULT_SPECIALISTS,
 };
 
 export interface SettingsLogEntry { seq: number; before: OrchSettings; after: OrchSettings; at: string }
@@ -58,7 +91,13 @@ export class OrchSettingsStore {
 
   get(projectId: string): OrchSettings {
     const r = this.db.prepare('SELECT settings FROM orch_settings WHERE project_id=?').get(projectId) as { settings: string } | undefined;
-    return { ...DEFAULT_SETTINGS, ...(r ? json(r.settings, {}) : {}) };
+    const stored = (r ? json(r.settings, {}) : {}) as Partial<OrchSettings>;
+    const sp = (stored.specialists ?? {}) as Partial<Specialists>;
+    return { ...DEFAULT_SETTINGS, ...stored, specialists: {
+      qa: { ...DEFAULT_SPECIALISTS.qa, ...(sp.qa ?? {}) },
+      security: { ...DEFAULT_SPECIALISTS.security, ...(sp.security ?? {}) },
+      writer: { ...DEFAULT_SPECIALISTS.writer, ...(sp.writer ?? {}) },
+    } };
   }
 
   log(projectId: string): SettingsLogEntry[] {
@@ -82,7 +121,7 @@ export class OrchSettingsStore {
 
 /** Validates a partial update against `before` and returns the result (pure; throws SettingsError). */
 export function applyOrchPatch(before: OrchSettings, patch: Record<string, unknown>, ctx: { openrouterReady: boolean; dataDir?: string }): OrchSettings {
-  const known = ['reviewers', 'mergePolicy', 'protectedGlobs', 'checkCommands', 'workerMaxTurns', 'allowedDomains', 'readablePaths', 'designer'];
+  const known = ['reviewers', 'mergePolicy', 'protectedGlobs', 'checkCommands', 'workerMaxTurns', 'allowedDomains', 'readablePaths', 'designer', 'specialists'];
   for (const k of Object.keys(patch)) if (!known.includes(k)) throw new SettingsError(`Unknown setting "${k}".`);
   const after: OrchSettings = { ...before };
   if (patch.reviewers !== undefined) after.reviewers = validateReviewers(patch.reviewers, ctx);
@@ -111,7 +150,64 @@ export function applyOrchPatch(before: OrchSettings, patch: Record<string, unkno
     if (d.effort !== null && d.effort !== undefined && (typeof d.effort !== 'string' || !EFFORTS.includes(d.effort))) throw new SettingsError(`designer effort must be one of ${EFFORTS.join(', ')}, or null.`);
     after.designer = { model: d.model, effort: (d.effort as string | null | undefined) ?? null };
   }
+  if (patch.specialists !== undefined) after.specialists = applySpecialists(before.specialists ?? DEFAULT_SPECIALISTS, patch.specialists, ctx);
   return after;
+}
+
+const GLOB = (s: string) => s.length <= 300 && !/[\n(),]/.test(s) && !s.startsWith('/') && !s.split('/').includes('..');
+const obj = (v: unknown, name: string): Record<string, unknown> => {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) throw new SettingsError(`${name} must be an object.`);
+  return v as Record<string, unknown>;
+};
+const onlyKeys = (o: Record<string, unknown>, keys: string[], name: string) => { for (const k of Object.keys(o)) if (!keys.includes(k)) throw new SettingsError(`Unknown ${name} setting "${k}".`); };
+const bool = (v: unknown, name: string) => { if (typeof v !== 'boolean') throw new SettingsError(`${name} must be true or false.`); return v; };
+function claudeModel(v: unknown, who: string): string {
+  if (typeof v !== 'string' || !MODEL_ID.test(v)) throw new SettingsError(`The ${who} needs an explicit Claude model id.`);
+  if (isCreditModel(v)) throw new SettingsError(`Model ${v} may bill usage credits; it cannot be the ${who}.`);
+  return v;
+}
+function effortOrNull(v: unknown, who: string): string | null {
+  if (v === null || v === undefined) return null;
+  if (typeof v !== 'string' || !EFFORTS.includes(v)) throw new SettingsError(`${who} effort must be one of ${EFFORTS.join(', ')}, or null.`);
+  return v;
+}
+
+/** Validates a partial update of the specialists (each section is merged into the current one). */
+function applySpecialists(before: Specialists, patch: unknown, ctx: { openrouterReady: boolean }): Specialists {
+  const p = obj(patch, 'specialists');
+  onlyKeys(p, ['qa', 'security', 'writer'], 'specialists');
+  const out: Specialists = { qa: { ...before.qa }, security: { ...before.security }, writer: { ...before.writer } };
+  if (p.qa !== undefined) {
+    const q = obj(p.qa, 'specialists.qa'); onlyKeys(q, ['enabled', 'model', 'effort', 'testGlobs'], 'QA');
+    if (q.enabled !== undefined) out.qa.enabled = bool(q.enabled, 'QA enabled');
+    if (q.model !== undefined) out.qa.model = claudeModel(q.model, 'QA engineer');
+    if (q.effort !== undefined) out.qa.effort = effortOrNull(q.effort, 'QA');
+    if (q.testGlobs !== undefined) out.qa.testGlobs = stringList(q.testGlobs, 'testGlobs', 50, GLOB);
+    if (!out.qa.testGlobs.length) throw new SettingsError('QA needs at least one test path pattern.');
+  }
+  if (p.security !== undefined) {
+    const q = obj(p.security, 'specialists.security'); onlyKeys(q, ['enabled', 'reviewer', 'securityGlobs'], 'security');
+    if (q.enabled !== undefined) out.security.enabled = bool(q.enabled, 'Security enabled');
+    if (q.reviewer !== undefined) out.security.reviewer = q.reviewer === null ? null : validateReviewers([q.reviewer], ctx)[0];
+    if (q.securityGlobs !== undefined) out.security.securityGlobs = stringList(q.securityGlobs, 'securityGlobs', 200, GLOB);
+  }
+  if (p.writer !== undefined) {
+    const q = obj(p.writer, 'specialists.writer'); onlyKeys(q, ['enabled', 'model', 'effort', 'docsGlobs'], 'writer');
+    if (q.enabled !== undefined) out.writer.enabled = bool(q.enabled, 'Writer enabled');
+    if (q.model !== undefined) out.writer.model = claudeModel(q.model, 'technical writer');
+    if (q.effort !== undefined) out.writer.effort = effortOrNull(q.effort, 'Writer');
+    if (q.docsGlobs !== undefined) out.writer.docsGlobs = stringList(q.docsGlobs, 'docsGlobs', 50, GLOB);
+  }
+  return out;
+}
+
+/** The security reviewer actually used: the owner's choice, else the selected GPT reviewer's model, else Claude (the designer's model). */
+export function securityReviewer(s: OrchSettings): ReviewerSetting {
+  const set = s.specialists.security.reviewer;
+  if (set) return set;
+  const gpt = s.reviewers.find(r => r.kind === 'gpt');
+  if (gpt) return { kind: 'gpt', model: gpt.model, ...(gpt.effort ? { effort: gpt.effort } : {}) };
+  return { kind: 'claude', model: s.designer.model, ...(s.designer.effort ? { effort: s.designer.effort } : {}) };
 }
 
 function stringList(v: unknown, name: string, max: number, ok: (s: string) => boolean): string[] {
