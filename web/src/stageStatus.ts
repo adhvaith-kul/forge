@@ -12,43 +12,58 @@ export interface StageSummary {
 export type StageId = 'define' | 'design' | 'plan' | 'build';
 /** `attention`: something waits for the owner; `active`: work is going on; `done`: the stage's hand-off is approved; `idle`. */
 export type StageTone = 'attention' | 'active' | 'done' | 'idle';
-/** `planFilter`: the status links to Plan with this stage filter (e.g. "2 items to design" → Plan · Design). */
-export interface StageLine { id: StageId; status: string; tone: StageTone; planFilter?: 'design' }
+/**
+ * `status`: one fact, at most STATUS_MAX characters, so it never truncates beside the stage name in the sidebar;
+ * `detail`: the rest, for the tooltip. `planFilter`: the status links to Plan with this stage filter (e.g. "2 items to
+ * design" → Plan · Design).
+ */
+export interface StageLine { id: StageId; status: string; detail: string; tone: StageTone; planFilter?: 'design' }
+/** The longest status (counts up to 99): it fits the 264px sidebar beside "4 Build". */
+export const STATUS_MAX = 20;
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 /** Ticket phases that are finished (server/orchestrator/tickets.ts); every other phase is open. */
 const CLOSED_PHASES = new Set(['merged', 'cancelled']);
+const line = (id: StageId, status: string, tone: StageTone, detail = status, extra: Partial<StageLine> = {}): StageLine => ({ id, status, detail, tone, ...extra });
 
 export function defineLine(s: StageSummary): StageLine {
   const d = s.define.documents;
   const discussions = s.define.discussions.active + s.define.discussions.ended;
-  if (d.changed) return { id: 'define', status: `${plural(d.changed, 'spec')} changed since approval`, tone: 'attention' };
-  if (d.approved) return { id: 'define', status: d.approved === 1 ? 'spec approved' : `${d.approved} specs approved`, tone: 'done' };
-  if (d.never) return { id: 'define', status: `${d.never === 1 ? 'spec' : `${d.never} specs`} not approved yet`, tone: 'attention' };
-  if (discussions) return { id: 'define', status: `${plural(discussions, 'discussion')} · no spec yet`, tone: 'idle' };
-  return { id: 'define', status: 'not started', tone: 'idle' };
+  if (d.changed) return line('define', `${plural(d.changed, 'spec')} changed`, 'attention', `${plural(d.changed, 'spec')} changed since approval`);
+  if (d.approved) return line('define', d.approved === 1 ? 'spec approved' : `${d.approved} specs approved`, 'done');
+  if (d.never) return line('define', d.never === 1 ? 'spec not approved' : `${d.never} specs unapproved`, 'attention');
+  if (discussions) return line('define', plural(discussions, 'discussion'), 'idle', `${plural(discussions, 'discussion')} · no spec yet`);
+  return line('define', 'not started', 'idle');
 }
 
 export function designLine(s: StageSummary): StageLine {
   const g = s.design;
-  if (g.needsDesign) return { id: 'design', status: `${plural(g.needsDesign, 'item')} to design`, tone: 'attention', planFilter: 'design' };
-  if (g.documents.changed) return { id: 'design', status: 'design changed since approval', tone: 'attention' };
-  if (g.documents.never) return { id: 'design', status: 'design not approved yet', tone: 'attention' };
-  if (g.designed) return { id: 'design', status: `${plural(g.designed, 'item')} designed`, tone: 'done' };
-  if (g.documents.approved) return { id: 'design', status: 'design approved', tone: 'done' };
-  return { id: 'design', status: 'not started', tone: 'idle' };
+  if (g.needsDesign) {
+    return line('design', `${plural(g.needsDesign, 'item')} to design`, 'attention',
+      `${plural(g.needsDesign, 'item')} to design${g.designed ? ` · ${g.designed} designed` : ''}`, { planFilter: 'design' });
+  }
+  if (g.documents.changed) return line('design', 'design changed', 'attention', 'The design changed since approval');
+  if (g.documents.never) return line('design', 'design not approved', 'attention');
+  if (g.designed) return line('design', `${plural(g.designed, 'item')} designed`, 'done');
+  if (g.documents.approved) return line('design', 'design approved', 'done');
+  return line('design', 'not started', 'idle');
 }
 
+/** One fact in a fixed priority: building, then Ready, then all done, then the item count; every count in the detail. */
 export function planLine(s: StageSummary): StageLine {
   const b = s.plan.byStatus;
   const total = Object.entries(b).filter(([k]) => k !== 'dropped').reduce((n, [, v]) => n + v, 0);
-  if (!total) return { id: 'plan', status: 'no roadmap yet', tone: 'idle' };
+  if (!total) return line('plan', 'no roadmap yet', 'idle');
   const building = (b.in_progress ?? 0) + (b.in_review ?? 0);
   const parts = [plural(total, 'item')];
-  if (s.plan.ready) parts.push(`${s.plan.ready} Ready${s.plan.readyWaitingOnDependencies ? ` (${s.plan.readyWaitingOnDependencies} waiting)` : ''}`);
+  if (s.plan.ready) parts.push(`${s.plan.ready} Ready${s.plan.readyWaitingOnDependencies ? ` (${s.plan.readyWaitingOnDependencies} waiting on dependencies)` : ''}`);
   if (building) parts.push(`${building} building`);
   if (b.done) parts.push(`${b.done} done`);
-  return { id: 'plan', status: parts.join(' · '), tone: b.done === total ? 'done' : building ? 'active' : 'idle' };
+  const detail = parts.join(' · ');
+  if (building) return line('plan', `${building} building`, 'active', detail);
+  if (s.plan.ready) return line('plan', `${s.plan.ready} Ready`, 'idle', detail);
+  if (b.done === total) return line('plan', total === 1 ? 'done' : `all ${total} done`, 'done', detail);
+  return line('plan', plural(total, 'item'), 'idle', detail);
 }
 
 export function buildLine(s: StageSummary): StageLine {
@@ -56,12 +71,12 @@ export function buildLine(s: StageSummary): StageLine {
   const escalated = b.tickets.escalated ?? 0;
   const open = Object.entries(b.tickets).filter(([phase]) => !CLOSED_PHASES.has(phase)).reduce((n, [, v]) => n + v, 0);
   // What waits for the owner comes first, in a fixed order.
-  if (b.mergesAwaitingOwner) return { id: 'build', status: `${plural(b.mergesAwaitingOwner, 'merge')} waiting for you`, tone: 'attention' };
-  if (escalated) return { id: 'build', status: `${plural(escalated, 'ticket')} escalated to you`, tone: 'attention' };
-  if (!b.workMode) return { id: 'build', status: 'off', tone: 'idle' };
-  if (b.runningAgents) return { id: 'build', status: `${plural(b.runningAgents, 'agent')} active`, tone: 'active' };
-  if (open) return { id: 'build', status: `on · ${plural(open, 'open ticket')}`, tone: 'idle' };
-  return { id: 'build', status: 'on · nothing running', tone: 'idle' };
+  if (b.mergesAwaitingOwner) return line('build', `${plural(b.mergesAwaitingOwner, 'merge')} to approve`, 'attention', `${plural(b.mergesAwaitingOwner, 'merge')} waiting for your approval`);
+  if (escalated) return line('build', `${escalated} escalated`, 'attention', `${plural(escalated, 'ticket')} escalated to you`);
+  if (!b.workMode) return line('build', 'off', 'idle', 'Work mode is off');
+  if (b.runningAgents) return line('build', `${plural(b.runningAgents, 'agent')} active`, 'active', `${plural(b.runningAgents, 'agent')} active · ${plural(open, 'open ticket')}`);
+  if (open) return line('build', plural(open, 'open ticket'), 'idle', `Work mode on · ${plural(open, 'open ticket')}`);
+  return line('build', 'on · idle', 'idle', 'Work mode on · nothing running');
 }
 
 export function stageLines(s: StageSummary): StageLine[] { return [defineLine(s), designLine(s), planLine(s), buildLine(s)]; }

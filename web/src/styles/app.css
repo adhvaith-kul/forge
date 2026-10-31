@@ -1047,7 +1047,10 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .stage-status.tone-done { color: var(--approved); }
 .stage-row.is-selected .stage-status { color: inherit; }
 /* Define holds the group chats: they hang under it like a tree. */
-.stage-define > .group-list { margin-left: 2ch; }
+.stage > .group-list { margin-left: 2ch; }
+/* The selection trail: rows above the highlighted one carry a 1-character marker in the gutter. */
+.stage-row.is-trail, .group-item.is-trail { position: relative; overflow: visible; }
+.stage-row.is-trail::before, .group-item.is-trail::before { content: "▸"; position: absolute; left: -1.5ch; color: var(--accent); }
 
 /* ---------- Build (components/Build.tsx and components/build/*) ---------- */
 .build-tabs { flex: none; padding: var(--s-2) var(--pane-gutter) 0; border-bottom: 1px solid var(--line); }

@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildPath, designPath, roadmapPath, stageOfPath, workFromPath } from '../web/src/routes.ts';
-import { buildLine, defineLine, designLine, planLine, stageLines, type StageSummary } from '../web/src/stageStatus.ts';
+import { STATUS_MAX, buildLine, defineLine, designLine, planLine, stageLines, type StageSummary } from '../web/src/stageStatus.ts';
 import { digitOf, is, type Keys } from '../web/src/shortcuts.ts';
 import { boot } from './app-helpers.ts';
 
@@ -42,39 +42,66 @@ const sum = (o: { define?: Partial<StageSummary['define']>; design?: Partial<Sta
 });
 const docs = (approved = 0, changed = 0, never = 0) => ({ approved, changed, never });
 
+const brief = (l: { id: string; status: string; tone: string; planFilter?: string }) => ({ id: l.id, status: l.status, tone: l.tone, ...(l.planFilter ? { planFilter: l.planFilter } : {}) });
+
 test('Define: the spec\'s approval state from the explicit document counts', () => {
-  assert.deepEqual(defineLine(sum()), { id: 'define', status: 'not started', tone: 'idle' });
-  assert.equal(defineLine(sum({ define: { discussions: { active: 1, ended: 1 } } })).status, '2 discussions · no spec yet');
-  assert.deepEqual(defineLine(sum({ define: { documents: docs(0, 0, 1) } })), { id: 'define', status: 'spec not approved yet', tone: 'attention' });
-  assert.deepEqual(defineLine(sum({ define: { documents: docs(1) } })), { id: 'define', status: 'spec approved', tone: 'done' });
-  assert.deepEqual(defineLine(sum({ define: { documents: docs(1, 1) } })), { id: 'define', status: '1 spec changed since approval', tone: 'attention' });
+  assert.deepEqual(brief(defineLine(sum())), { id: 'define', status: 'not started', tone: 'idle' });
+  const disc = defineLine(sum({ define: { discussions: { active: 1, ended: 1 } } }));
+  assert.equal(disc.status, '2 discussions');
+  assert.equal(disc.detail, '2 discussions · no spec yet');
+  assert.deepEqual(brief(defineLine(sum({ define: { documents: docs(0, 0, 1) } }))), { id: 'define', status: 'spec not approved', tone: 'attention' });
+  assert.deepEqual(brief(defineLine(sum({ define: { documents: docs(1) } }))), { id: 'define', status: 'spec approved', tone: 'done' });
+  const changed = defineLine(sum({ define: { documents: docs(1, 1) } }));
+  assert.deepEqual(brief(changed), { id: 'define', status: '1 spec changed', tone: 'attention' });
+  assert.equal(changed.detail, '1 spec changed since approval');
   assert.equal(defineLine(sum({ define: { documents: docs(2) } })).status, '2 specs approved');
 });
 
 test('Design: items with a UI waiting for design come first; then design documents and designed items', () => {
-  assert.deepEqual(designLine(sum()), { id: 'design', status: 'not started', tone: 'idle' });
-  assert.deepEqual(designLine(sum({ design: { needsDesign: 2, designed: 1 } })), { id: 'design', status: '2 items to design', tone: 'attention', planFilter: 'design' },
-    'it links to Plan filtered to Design');
-  assert.equal(designLine(sum({ design: { documents: docs(0, 0, 1) } })).status, 'design not approved yet');
-  assert.deepEqual(designLine(sum({ design: { designed: 3 } })), { id: 'design', status: '3 items designed', tone: 'done' });
+  assert.deepEqual(brief(designLine(sum())), { id: 'design', status: 'not started', tone: 'idle' });
+  const todo = designLine(sum({ design: { needsDesign: 2, designed: 1 } }));
+  assert.deepEqual(brief(todo), { id: 'design', status: '2 items to design', tone: 'attention', planFilter: 'design' }, 'it links to Plan filtered to Design');
+  assert.equal(todo.detail, '2 items to design · 1 designed');
+  assert.equal(designLine(sum({ design: { documents: docs(0, 0, 1) } })).status, 'design not approved');
+  assert.deepEqual(brief(designLine(sum({ design: { designed: 3 } }))), { id: 'design', status: '3 items designed', tone: 'done' });
 });
 
-test('Plan: leaf counts by status; dropped items do not count', () => {
+test('Plan: one fact by priority (building → Ready → all done → items); every count in the detail; dropped items do not count', () => {
   assert.equal(planLine(sum()).status, 'no roadmap yet');
-  assert.deepEqual(planLine(sum({ plan: { byStatus: { specified: 2, ready: 1, dropped: 4 }, ready: 1 } })), { id: 'plan', status: '3 items · 1 Ready', tone: 'idle' });
-  assert.deepEqual(planLine(sum({ plan: { byStatus: { ready: 2, in_review: 1 }, ready: 2, readyWaitingOnDependencies: 1 } })),
-    { id: 'plan', status: '3 items · 2 Ready (1 waiting) · 1 building', tone: 'active' });
-  assert.deepEqual(planLine(sum({ plan: { byStatus: { done: 1, dropped: 1 } } })), { id: 'plan', status: '1 item · 1 done', tone: 'done' });
+  const ready = planLine(sum({ plan: { byStatus: { specified: 2, ready: 1, dropped: 4 }, ready: 1 } }));
+  assert.deepEqual(brief(ready), { id: 'plan', status: '1 Ready', tone: 'idle' });
+  assert.equal(ready.detail, '3 items · 1 Ready');
+  const building = planLine(sum({ plan: { byStatus: { ready: 2, in_review: 1 }, ready: 2, readyWaitingOnDependencies: 1 } }));
+  assert.deepEqual(brief(building), { id: 'plan', status: '1 building', tone: 'active' });
+  assert.equal(building.detail, '3 items · 2 Ready (1 waiting on dependencies) · 1 building');
+  assert.deepEqual(brief(planLine(sum({ plan: { byStatus: { done: 1, dropped: 1 } } }))), { id: 'plan', status: 'done', tone: 'done' });
+  assert.equal(planLine(sum({ plan: { byStatus: { done: 4 } } })).status, 'all 4 done');
+  assert.equal(planLine(sum({ plan: { byStatus: { specified: 5, done: 1 } } })).status, '6 items');
 });
 
 test('Build: what waits for the owner first (fixed order), then active agents, then on/off', () => {
   const b = (o: Partial<StageSummary['build']>) => buildLine(sum({ build: o }));
-  assert.deepEqual(b({}), { id: 'build', status: 'off', tone: 'idle' });
-  assert.deepEqual(b({ mergesAwaitingOwner: 1, tickets: { escalated: 1 }, runningAgents: 3, workMode: true }), { id: 'build', status: '1 merge waiting for you', tone: 'attention' });
-  assert.equal(b({ tickets: { escalated: 2 } }).status, '2 tickets escalated to you');
-  assert.deepEqual(b({ workMode: true, runningAgents: 2 }), { id: 'build', status: '2 agents active', tone: 'active' });
-  assert.equal(b({ workMode: true, tickets: { working: 1, merged: 4 } }).status, 'on · 1 open ticket');
-  assert.equal(b({ workMode: true, tickets: { merged: 2 } }).status, 'on · nothing running');
+  assert.deepEqual(brief(b({})), { id: 'build', status: 'off', tone: 'idle' });
+  assert.deepEqual(brief(b({ mergesAwaitingOwner: 1, tickets: { escalated: 1 }, runningAgents: 3, workMode: true })), { id: 'build', status: '1 merge to approve', tone: 'attention' });
+  assert.equal(b({ tickets: { escalated: 2 } }).status, '2 escalated');
+  assert.equal(b({ tickets: { escalated: 2 } }).detail, '2 tickets escalated to you');
+  assert.deepEqual(brief(b({ workMode: true, runningAgents: 2 })), { id: 'build', status: '2 agents active', tone: 'active' });
+  assert.equal(b({ workMode: true, tickets: { working: 1, merged: 4 } }).status, '1 open ticket');
+  assert.equal(b({ workMode: true, tickets: { merged: 2 } }).status, 'on · idle');
+});
+
+test('every status is one short fact (at most STATUS_MAX characters with two-digit counts)', () => {
+  const n = 99;
+  const cases: StageSummary[] = [
+    sum({ define: { documents: docs(n, n, n) } }), sum({ define: { documents: docs(n) } }), sum({ define: { documents: docs(0, 0, n) } }),
+    sum({ define: { discussions: { active: n, ended: 0 } } }),
+    sum({ design: { needsDesign: n, designed: n } }), sum({ design: { designed: n } }), sum({ design: { documents: docs(0, n) } }),
+    sum({ plan: { byStatus: { in_progress: n, ready: n, done: n }, ready: n, readyWaitingOnDependencies: n } }),
+    sum({ plan: { byStatus: { ready: n }, ready: n } }), sum({ plan: { byStatus: { done: n } } }), sum({ plan: { byStatus: { specified: n } } }),
+    sum({ build: { mergesAwaitingOwner: n } }), sum({ build: { tickets: { escalated: n } } }), sum({ build: { workMode: true, runningAgents: n } }),
+    sum({ build: { workMode: true, tickets: { working: n } } }),
+  ];
+  for (const c of cases) for (const l of stageLines(c)) assert.ok(l.status.length <= STATUS_MAX, `${l.id}: "${l.status}" is ${l.status.length} characters`);
 });
 
 test('the lines read the real GET /projects/:id/stages counts', async () => {
@@ -89,12 +116,13 @@ test('the lines read the real GET /projects/:id/stages counts', async () => {
     const lines = async () => stageLines((await t.api(`/projects/${t.project.id}/stages`)).body);
     const first = await lines();
     assert.deepEqual(first.map(s => s.id), ['define', 'design', 'plan', 'build']);
-    assert.equal(first[0].status, '1 discussion · no spec yet');
+    assert.equal(first[0].status, '1 discussion');
+    assert.equal(first[0].detail, '1 discussion · no spec yet');
     assert.equal(first[3].status, 'off');
     await t.say('@GPT write the spec');
     const doc = (await t.api(`/projects/${t.project.id}/documents`)).body.documents[0];
     if (doc.kind === 'spec') {
-      assert.equal((await lines())[0].status, 'spec not approved yet');
+      assert.equal((await lines())[0].status, 'spec not approved');
       const full = (await t.api(`/documents/${doc.id}`)).body;
       await t.api(`/documents/${doc.id}/versions/${full.head.id}/approve`, { method: 'POST', body: {} });
       assert.equal((await lines())[0].status, 'spec approved');
