@@ -7,7 +7,7 @@ import { BREAK, canPin, paneLayout } from '../layout.ts';
 import { paneTopTab } from '../routes.ts';
 import type { DocDetail, DocVersion, Participant, Proposal } from '../types.ts';
 import { participantInk, timeLabel } from '../lib.ts';
-import { Banner, Button, Checkbox, EmptyState, Icon, IconButton, Menu, MenuItem, MenuSeparator, Segmented, Select, Status, Tabs, SectionHeader, RowButton, LinkButton, ParticipantName, useSidePane } from '../ui/index.ts';
+import { Banner, Button, EmptyState, Icon, IconButton, Menu, MenuItem, MenuSeparator, Segmented, Select, Status, Tabs, SectionHeader, RowButton, LinkButton, ParticipantName, useSidePane } from '../ui/index.ts';
 import { Markdown } from './Markdown.tsx';
 import { DiffView } from './DiffView.tsx';
 import { ChangesView } from './Changes.tsx';
@@ -18,6 +18,7 @@ import { ReviewTab } from './Review.tsx';
 import { RoadmapTab } from './Roadmap.tsx';
 import { MockupsTab } from './Mockups.tsx';
 import { is } from '../shortcuts.ts';
+import { docStatus } from '../docStatus.ts';
 
 export function DocsPane() {
   const open = useStore(s => s.docsOpen);
@@ -47,13 +48,13 @@ export function DocsPane() {
         <Tabs className="pane-tabs" label="Side pane" value={top} onChange={t => setRightTab(t === 'library' ? (tab === 'sources' ? 'sources' : 'knowledge') : t)} items={[
           // Counts only where something waits for the owner (Review); a dot marks unseen changes.
           { id: 'review' as const, label: 'Review', count: toReview },
-          { id: 'docs' as const, label: 'Documents' },
+          // A narrow (pinned) pane shows the short label; the long one stays the tab's accessible name.
+          { id: 'docs' as const, label: <><span className="lbl-long">Documents</span><span className="lbl-short" aria-hidden="true">Docs</span></> },
           // Design discussions (explicit group.stage) also show the designer's mockups here.
           ...(design ? [{ id: 'mockups' as const, label: 'Mockups' }] : []),
           { id: 'roadmap' as const, label: 'Roadmap', dot: roadmapNew > 0, dotLabel: `${roadmapNew} unseen change${roadmapNew === 1 ? '' : 's'}` },
           { id: 'library' as const, label: <>Library{processing > 0 && <span className="spinner" aria-label={`${processing} processing`} />}</> },
         ]} />
-        <span className="spacer" />
         {pinnable && (
           <IconButton icon="pane" className="pane-pin" pressed={pinned && !pane.pinRefused} onClick={togglePanePinned}
             label={pinned ? 'Unpin: open the pane over the chat' : 'Pin the pane beside the chat'}
@@ -107,31 +108,35 @@ function DocumentsTab() {
     await selectDoc(res.artifact.id);
   };
 
+  const picker = (
+    <Select label="Document" className="doc-select" value={selected} placeholder={docs.length ? 'Choose a document…' : 'No documents yet'} disabled={!docs.length}
+      onChange={id => void attempt(() => selectDoc(id))}
+      options={docs.map(d => ({
+        value: d.id, label: d.title, text: d.title, secondary: docState(d.headNumber, d.approvedNumber),
+        group: d.discussionId && d.discussionId === discussionId ? 'This discussion' : 'Other documents in the project',
+      }))} />
+  );
+  const newDocument = () => setCreating(true);
+
   return (
     <div className="docs-body">
-      <div className="doc-picker">
-        <Select label="Document" value={selected} placeholder={docs.length ? 'Choose a document…' : 'No documents yet'} disabled={!docs.length}
-          onChange={id => void attempt(() => selectDoc(id))}
-          options={docs.map(d => ({
-            value: d.id, label: d.title, text: d.title, secondary: docState(d.headNumber, d.approvedNumber),
-            group: d.discussionId && d.discussionId === discussionId ? 'This discussion' : 'Other documents in the project',
-          }))} />
-        <IconButton label="New document" icon="plus" onClick={() => setCreating(v => !v)} aria-expanded={creating} />
-      </div>
       {creating && (
         <form className="inline-form" onSubmit={e => { e.preventDefault(); void create(); }}>
-          <input className="control" autoFocus value={title} onChange={e => setTitle(e.target.value)} placeholder="Document title, e.g. Assessment engine spec" aria-label="New document title" />
+          <input className="control" autoFocus value={title} onChange={e => setTitle(e.target.value)} placeholder="Document title, e.g. Assessment engine spec" aria-label="New document title"
+            onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); setCreating(false); } }} />
           <Button variant="primary" size="sm" type="submit" disabled={!title.trim()}>Create</Button>
+          <Button size="sm" onClick={() => setCreating(false)}>Cancel</Button>
         </form>
       )}
       {!docs.length && !creating && (
-        <EmptyState icon="doc" title="No documents yet">
+        <EmptyState icon="doc" title="No documents yet" action={<Button size="sm" onClick={newDocument}>New document</Button>}>
           Each discussion has one living document. When a participant drafts a spec or plan it appears here, and you approve the versions you're happy with.
         </EmptyState>
       )}
+      {docs.length > 0 && !(detail && detail.document.id === selected) && <div className="doc-line">{picker}</div>}
       {detail && detail.document.id === selected && (focus && focus.artifactId === selected
         ? <FocusedVersion key={`${focus.fromVersionId ?? ''}:${focus.versionId}`} detail={detail} versionId={focus.versionId} fromVersionId={focus.fromVersionId} />
-        : <DocumentView key={detail.document.id} detail={detail} />)}
+        : <DocumentView key={detail.document.id} detail={detail} picker={picker} onNewDocument={newDocument} />)}
     </div>
   );
 }
@@ -144,7 +149,7 @@ function docState(headNumber?: number | null, approvedNumber?: number | null) {
   return approvedNumber === headNumber ? 'approved' : 'unapproved changes';
 }
 
-function DocumentView({ detail }: { detail: DocDetail }) {
+function DocumentView({ detail, picker, onNewDocument }: { detail: DocDetail; picker: React.ReactNode; onNewDocument: () => void }) {
   const groupView = useStore(s => s.groupView);
   const people = useMemo(() => new Map((groupView?.participants ?? []).map(p => [p.id, p])), [groupView]);
   const [mode, setMode] = useState<DocMode>('read');
@@ -153,8 +158,9 @@ function DocumentView({ detail }: { detail: DocDetail }) {
   const pending = detail.proposals.filter(p => p.status === 'pending');
   const headApproved = !!approved && approved.id === head.id;
   const shown = viewing === 'approved' && approved ? approved : head;
-  const status = !approved ? <Status kind="draft" dot>Draft</Status> : headApproved ? <Status kind="approved" dot>Approved</Status>
-    : <Status kind="draft" dot tip={`Version ${approved.number} is approved; the latest draft has changes since then`}>Unapproved changes</Status>;
+  const st = docStatus(head.number, approved?.number);
+  const status = <Status kind={st.kind} dot={st.kind === 'draft'} tip={st.tip}>{st.text}</Status>;
+  const [renaming, setRenaming] = useState(false);
 
   const approve = () => void attempt(async () => { await api.approveVersion(doc.id, head.id); toast('Approved', 'info'); });
   // D4: show changes since the last approved version (default on whenever the draft is newer than the approval).
@@ -180,45 +186,52 @@ function DocumentView({ detail }: { detail: DocDetail }) {
 
   return (
     <div className="doc">
-      <div className="doc-head">
-        <div className="doc-title-row">
-          <DocTitle id={doc.id} title={doc.title} />
-            <Menu label="Document actions" placement="bottom-end" trigger={({ triggerProps }) => (
-              <IconButton label="Document actions" icon="more" {...triggerProps} />
-            )}>
-              {() => <>
-                <MenuItem onSelect={() => setMode('history')}>Version history</MenuItem>
-                {approved && !headApproved && (
-                  <MenuItem onSelect={() => { setMode('read'); setViewing(v => v === 'approved' ? 'head' : 'approved'); }}>
-                    {viewing === 'approved' ? 'Show latest draft' : 'Show approved version'}
-                  </MenuItem>
-                )}
-                <MenuSeparator />
-                <MenuItem onSelect={() => exportAs('head')}>Export latest as Markdown</MenuItem>
-                <MenuItem disabled={!approved} onSelect={() => exportAs('approved')}>Export approved as Markdown</MenuItem>
-                {approved && !headApproved && <>
-                  <MenuSeparator />
-                  <MenuItem onSelect={() => void attempt(async () => {
-                    await api.restoreVersion(doc.id, approved.id); toast('Restored the approved version as the latest draft', 'info');
-                  })}>Restore approved version</MenuItem>
-                </>}
-              </>}
-            </Menu>
-        </div>
-        <div className="doc-actions">
-          {status}
-          {viewing === 'approved' && <span className="hint">Showing the approved version</span>}
-          <span className="spacer" />
-          {mode !== 'history' && (
-            <Button size="sm" pressed={mode === 'edit'} onClick={() => setMode(m => m === 'edit' ? 'read' : 'edit')}>
-              {mode === 'edit' ? 'Done editing' : 'Edit'}</Button>
-          )}
-          {mode === 'history' && <LinkButton size="sm" className="back-link" onClick={() => setMode('read')}>Back to document</LinkButton>}
-          {!headApproved && mode !== 'edit' && (
-            <Button variant="primary" size="sm" onClick={approve}>Approve version</Button>
-          )}
-        </div>
+      {/* One line: the title (a document picker; Rename in ⋯ edits it in place), the status, Edit, Approve and ⋯. */}
+      <div className="doc-line">
+        {renaming ? <DocTitle id={doc.id} title={doc.title} onDone={() => setRenaming(false)} /> : picker}
+        {status}
+        <span className="spacer" />
+        {mode !== 'history' && (
+          <Button size="sm" pressed={mode === 'edit'} onClick={() => setMode(m => m === 'edit' ? 'read' : 'edit')}>
+            {mode === 'edit' ? 'Done' : 'Edit'}</Button>
+        )}
+        {mode === 'history' && <LinkButton size="sm" className="back-link" onClick={() => setMode('read')}>Back to document</LinkButton>}
+        {!headApproved && mode !== 'edit' && (
+          <Button variant="primary" size="sm" onClick={approve} data-tip={`Approve version ${head.number}`}>Approve</Button>
+        )}
+        <Menu label="Document actions" placement="bottom-end" trigger={({ triggerProps }) => (
+          <IconButton label="Document actions" icon="more" {...triggerProps} />
+        )}>
+          {() => <>
+            <MenuItem onSelect={() => setRenaming(true)}>Rename…</MenuItem>
+            <MenuItem onSelect={onNewDocument}>New document…</MenuItem>
+            <MenuSeparator />
+            <MenuItem onSelect={() => setMode('history')}>Version history</MenuItem>
+            {approved && !headApproved && (
+              <MenuItem onSelect={() => { setMode('read'); setViewing(v => v === 'approved' ? 'head' : 'approved'); }}>
+                {viewing === 'approved' ? 'Show latest draft' : `Show approved version ${approved.number}`}
+              </MenuItem>
+            )}
+            <MenuSeparator />
+            <MenuItem onSelect={() => exportAs('head')}>Export latest as Markdown</MenuItem>
+            <MenuItem disabled={!approved} onSelect={() => exportAs('approved')}>Export approved as Markdown</MenuItem>
+            {approved && !headApproved && <>
+              <MenuSeparator />
+              <MenuItem onSelect={() => void attempt(async () => {
+                await api.restoreVersion(doc.id, approved.id); toast('Restored the approved version as the latest draft', 'info');
+              })}>Restore approved version</MenuItem>
+            </>}
+          </>}
+        </Menu>
       </div>
+      {viewing === 'approved' && mode === 'read' && <p className="hint doc-note">Showing approved version {approved?.number}. <LinkButton size="sm" onClick={() => setViewing('head')}>Show latest draft</LinkButton></p>}
+      {mode === 'read' && viewing === 'head' && canCompare && (
+        <div className="doc-view-switch">
+          <Segmented label="Document view" value={showChanges ? 'changes' : 'full'} onChange={v => setShowChanges(v === 'changes')} options={[
+            { value: 'changes', label: `Changes since v${approved!.number}` }, { value: 'full', label: 'Full' },
+          ]} />
+        </div>
+      )}
 
       {pending.length > 0 && mode === 'read' && (
         <section className="proposals" aria-label="Proposed changes">
@@ -226,13 +239,6 @@ function DocumentView({ detail }: { detail: DocDetail }) {
           {pending.map(p => <ProposalCard key={p.id} p={p} author={people.get(p.participantId ?? '')} />)}
         </section>
       )}
-
-      {mode === 'read' && viewing === 'head' && (canCompare ? (
-        <Checkbox className="changes-toggle" label={`Highlight changes since approved version ${approved!.number}`} checked={showChanges}
-          onChange={() => setShowChanges(v => !v)} />
-      ) : !approved && head.content?.trim() ? (
-        <p className="hint changes-note">Not approved yet. Approve a version to track changes from it.</p>
-      ) : null)}
 
       {mode === 'read' && (
         <div className={`doc-content doc-prose${shown.status === 'approved' ? ' approved' : ' draft'}${canCompare && showChanges && viewing === 'head' ? ' comparing' : ''}`}>
@@ -282,13 +288,17 @@ function FocusedVersion({ detail, versionId, fromVersionId }: { detail: DocDetai
   );
 }
 
-function DocTitle({ id, title }: { id: string; title: string }) {
+/** Rename in place: Enter or leaving the field saves, Esc cancels. */
+function DocTitle({ id, title, onDone }: { id: string; title: string; onDone: () => void }) {
   const [t, setT] = useState(title);
   useEffect(() => setT(title), [title]);
   return (
-    <input className="doc-title" value={t} aria-label="Document title" onChange={e => setT(e.target.value)}
-      onBlur={() => { if (t.trim() && t !== title) void attempt(() => api.renameDocument(id, t.trim())); else setT(title); }}
-      onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }} />
+    <input className="doc-title" value={t} aria-label="Document title" autoFocus onChange={e => setT(e.target.value)}
+      onBlur={() => { if (t.trim() && t !== title) void attempt(() => api.renameDocument(id, t.trim())); onDone(); }}
+      onKeyDown={e => {
+        if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
+        if (e.key === 'Escape') { e.stopPropagation(); setT(title); onDone(); }
+      }} />
   );
 }
 

@@ -132,6 +132,20 @@ GP GPT · Product Manager · 10:41                      (hover: model · effort 
 - **Retries:** a failure that was retried shows as one muted line linking to its retry through the explicit
   `meta.retriedAs` the engine writes; nothing is matched by time or text.
 
+### Documents in the side pane
+```
+Attempt log spec ▾   ● Draft v12                     [ Edit ]  Approve  ⋯
+[ Changes since v11 | Full ]                           (only when the draft is newer than an approval)
+```
+- One line: the title is the document picker; the status is one fact from `docStatus` (`✓ Approved v11` / `Draft v12`),
+  with the detail in its tooltip; Edit; Approve (the latest version); ⋯ holds Rename (in place: Enter saves, Esc
+  cancels), New document, Version history, the approved version, export and restore. It wraps to a second row only when
+  the pane is too narrow (the 360px pinned pane).
+- The document body is serif at 15/24 in the pane (`--text-doc-pane`), 16/26 elsewhere.
+- Pane tabs: Review (count) · Documents · Mockups (design discussions) · Roadmap (dot for unseen changes) · Library
+  (Knowledge | Sources). In the pinned pane "Documents" shows as "Docs" (the long label stays the accessible name) and
+  the widen control is hidden, so no tab hides behind scrolling.
+
 ### Responsive layout (`web/src/layout.ts`)
 Explicit window-width breakpoints; the window width and the owner's pin are the only inputs.
 

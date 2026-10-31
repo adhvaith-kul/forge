@@ -118,6 +118,7 @@ form { display: flex; flex-direction: column; gap: var(--s-3) var(--sx-3); }
 /* ---------- document prose: a proportional serif inside the terminal frame ---------- */
 .doc-prose .md, .doc-prose.md { font-family: var(--font-serif); font-size: var(--text-doc); line-height: var(--lh-doc);
   font-feature-settings: var(--ff-doc); font-variant-ligatures: normal; max-width: var(--measure-doc); }
+.docs .doc-prose .md, .docs .doc-prose.md { font-size: var(--text-doc-pane); line-height: var(--lh-doc-pane); }
 .doc-prose .md :is(h1, h2, h3, h4) { font-family: var(--font-serif); font-weight: var(--w-doc-heading); color: var(--ink); }
 /* signature: the heading level as dimmed markdown hashes, set in the interface mono */
 .doc-prose .md :is(h1, h2, h3, h4)::before { font-family: var(--font-ui); font-size: var(--text-ui); font-weight: var(--w-regular); color: var(--ink-3);
