@@ -176,7 +176,7 @@ export function PhasePipeline({ steps, labels, words, label }: { steps: Pipeline
     <span className="phase-pipe" role="img" aria-label={aria}>
       {steps.map((s, i) => (
         <span key={i} className={cx('phase-step', `is-${s}`)} data-tip={words ? undefined : `${labels[i]}: ${s === 'todo' ? 'not yet' : s === 'done' ? 'done' : s === 'attention' ? 'needs you' : 'now'}`}>
-          {words ? <>{i > 0 && <span className="phase-sep" aria-hidden="true"> › </span>}{labels[i]}</> : STEP_GLYPH[s]}
+          {words ? <>{i > 0 && <span className="phase-sep" aria-hidden="true">›</span>}{labels[i]}</> : STEP_GLYPH[s]}
         </span>
       ))}
     </span>
