@@ -178,6 +178,7 @@ function Preview() {
   return (
     <Card as="aside" className="preview" label="Preview" title="Preview">
       <div className="preview-chat">
+        <span className="field-label">Interface and chat · interface font</span>
         <p className="preview-line"><span className="preview-prompt">❯</span> @Claude can the scoring job re-run safely?</p>
         <div className="preview-msg">
           <span className="preview-head"><span className="preview-name">Claude</span><span className="hint">Technical Lead</span></span>
@@ -188,10 +189,13 @@ function Preview() {
         </div>
         <p className="preview-line hint"><ClaudeStar /> Claude is replying · <span className="spinner" aria-hidden="true" /> GPT is up next</p>
       </div>
-      <div className="preview-doc doc-prose">
-        <div className="md">
-          <h2>Scoring</h2>
-          <p>Every attempt keeps the rubric version it was scored with, so <em>re-scoring</em> never rewrites history.</p>
+      <div className="preview-doc">
+        <span className="field-label">Documents · document font</span>
+        <div className="doc-prose">
+          <div className="md">
+            <h2>Scoring</h2>
+            <p>Every attempt keeps the rubric version it was scored with, so <em>re-scoring</em> never rewrites history.</p>
+          </div>
         </div>
       </div>
       <p className="preview-line">
