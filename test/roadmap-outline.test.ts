@@ -45,3 +45,12 @@ test('unseen changes mark the row that holds them, at any depth', () => {
   const rows = outlineRows(tree, { open: [], closed: [] }, new Set([step.id]));
   assert.deepEqual(rows.map(r => r.changed), [true, true]);
 });
+
+test('a discussion\'s Roadmap tab reads only that discussion\'s events (the explicit ?discussion= filter)', async () => {
+  const fs = await import('node:fs');
+  const api = fs.readFileSync(new URL('../web/src/api.ts', import.meta.url), 'utf8');
+  assert.match(api, /roadmap\/events\?discussion=\$\{encodeURIComponent\(discussionId\)\}/);
+  const tab = fs.readFileSync(new URL('../web/src/components/Roadmap.tsx', import.meta.url), 'utf8');
+  assert.match(tab, /api\.roadmapEventsForDiscussion\(pid, did\)/);
+  assert.match(tab, /n\.createdInDiscussion === did/);
+});

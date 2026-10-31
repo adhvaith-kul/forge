@@ -689,7 +689,6 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .rm-add { margin: 0; }
 
 /* item details: inline under the row in the pane; a side column full width */
-.rm-inline-detail { margin: var(--py-2) 0 var(--s-2) var(--rm-indent, 4ch); }
 .rm-detail { display: flex; flex-direction: column; gap: var(--s-2) var(--sx-2); padding: var(--s-3) 2ch; border: 1px dashed var(--line-strong); border-radius: var(--r-control);
   background: var(--canvas); font-size: var(--text-ui); line-height: var(--lh-ui); }
 .rm-detail-head { display: flex; align-items: center; gap: 1ch; min-height: var(--row-xs); }
@@ -1277,3 +1276,16 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .rm-ol-dot { color: var(--draft); font-size: var(--text-micro); }
 .rm-ol-progress { color: var(--ink-3); font-size: var(--text-small); font-variant-numeric: tabular-nums; }
 .row-btn.is-selected :is(.rm-ol-glyph, .rm-ol-progress) { color: inherit; }
+
+/* Plan: the selected item in the shared SidePane; ⌥Enter widens it over the tree. */
+.rm-full.is-full { grid-template-columns: minmax(0, 1fr); }
+.rm-full.is-full .rm-full-left { display: none; }
+.rm-full-detail .side-pane { height: 100%; }
+/* A discussion's Roadmap tab: this discussion's changes (a reply's highlighted from its chip) and items. */
+.rm-event.is-focus { background: var(--accent-tint); }
+.rm-items { list-style: none; margin: 0; padding: 0; }
+.rm-item-row { display: grid; grid-template-columns: 1ch minmax(0, 1fr) auto; align-items: center; gap: 1ch; height: var(--row); padding: 0 1ch; }
+.rm-item-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rm-item-status { color: var(--ink-3); font-size: var(--text-small); }
+/* In the SidePane the pane is the frame: the item details drop their own. */
+.side-pane .rm-detail { padding: 0; border: 0; }

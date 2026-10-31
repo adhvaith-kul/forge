@@ -141,6 +141,20 @@ GP GPT · Product Manager · 10:41                      (hover: model · effort 
 - **Trees:** Define and Design use the same tree (`GroupTree`) at the same indent; each ends with a group-level
   "+ New group chat" / "+ New design discussion" row, and the open group ends with "+ New discussion".
 
+### Roadmap: outline, Plan, and a discussion's tab
+- **Sidebar outline** (under 3 Plan; `roadmapOutline.ts`): phases with status glyph and done/total steps; a phase shows
+  its features when the owner opened it, or when it is the current phase (the first neither done nor dropped) and the
+  owner has not closed it — the owner's choice is remembered and always wins. Steps never appear. A ● marks rows with
+  unseen changes; "● n changes" opens Plan with its change list. A row opens Plan with that item selected. ⌥R (matched
+  on `e.code` KeyR, since ⌥R types ® on macOS) shows or hides the outline.
+- **Plan is the editor:** the full tree on the left, the selected item's details in the shared `SidePane` (Esc closes it
+  and returns focus to the row, ⌥Enter widens it). "Changes since you last looked (n)" is a toggle in the toolbar; the
+  list (with Undo and Mark all seen) shows only when it is on. Items selected from elsewhere are revealed (ancestors
+  expanded, scrolled into view).
+- **A discussion's Roadmap tab** lists only this discussion: "Changed in this discussion" (from
+  `GET /projects/:id/roadmap/events?discussion=`, each with Undo; a message's roadmap chip highlights that reply's
+  changes) and "Items from this discussion" (`createdInDiscussion`), each opening Plan. Editing happens in Plan.
+
 ### Starters
 An empty discussion's welcome card (Define and Design) and the empty CTO chat (Build) offer three fixed starter prompts
 per stage (`web/src/starters.ts`), as chips under "Try:". Picking one only fills the message box (`prefillComposer`)
