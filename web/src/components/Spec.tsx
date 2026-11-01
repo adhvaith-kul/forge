@@ -1,6 +1,8 @@
 // Define's spec (docs/DESIGN.md → Define): the stage's output — the document with an outline of its
-// headings, the sections changed since the approved version marked in both, and one approval bar ("3 sections changed
-// since v2" · Review changes · Approve v4). The conversation sits beside it (ChatLayout).
+// headings, the sections changed since the approved version marked in both. Its controls are the output's one bar
+// (ChatLayout's OutputBar): `Spec ▾ · ● Draft v4 · 3 changed ▾ · Review changes · [Approve v4] · ⋯` (G7). What else
+// waits for the owner in Define is answered where it was asked (decision cards in the chat) and counted in the sidebar
+// and the Inbox, not repeated over the spec. The conversation sits beside it (ChatLayout).
 //
 // Explicit sources only:
 // - Which document: the room's document (groups.document_id, the server's record), listed first in the switcher; the
@@ -10,29 +12,27 @@
 // - "Review changes": the exact block diff against the approved version (web/src/docDiff.ts), with Undo per change.
 // - A message's document chip scrolls the spec to the sections that reply changed (store.specFocus), in place.
 import type React from 'react';
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError, api, download } from '../api.ts';
 import {
-  attempt, clearSpecFocus, loadDocs, openRoomView, readPref, selectDoc, setRoomDocument, toast, useStore, writePref,
-  showSpec,
+  attempt, clearSpecFocus, loadDocs, openRoomView, selectDoc, setRoomDocument, toast, useStore, showSpec,
 } from '../store.ts';
-import { CHAT_LAYOUTS, reviewOutput } from '../chatLayouts.ts';
-import type { DocDetail, InboxItem, Participant, SectionChanges } from '../types.ts';
+import { reviewOutput } from '../chatLayouts.ts';
+import type { DocDetail, Participant, SectionChanges } from '../types.ts';
 import { modeLabel } from '../lib.ts';
 import {
-  Button, Card, EmptyState, IconButton, LinkButton, RowButton, Menu, MenuGroup, MenuItem, MenuSeparator, Select, Status, Twisty, cx, useChatView,
+  Button, Card, EmptyState, IconButton, LinkButton, RowButton, Menu, MenuGroup, MenuItem, MenuSeparator, OutputBar, Select, Status, cx,
 } from '../ui/index.ts';
 import { Markdown } from './Markdown.tsx';
 import { ChangesView } from './Changes.tsx';
 import { DocEditor, DocTitle, History, ProposalCard } from './Documents.tsx';
-import { InboxList, InboxTitle } from './Inbox.tsx';
 import { hunkLabel, undoHunk, type Hunk } from '../docDiff.ts';
 import { docStatus } from '../docStatus.ts';
 import { plainTitle, sectionName, specBlocks, specSections } from '../specSections.ts';
 import { scrollMotion } from '../theme.ts';
 
 
-/** Define's main surface: what needs the owner here, then the spec (or its empty state). */
+/** Define's output: the spec (or its empty state), its controls in the output's bar. */
 export function SpecWorkspace() {
   const docs = useStore(s => s.docs);
   const selected = useStore(s => s.selectedDocId);
@@ -56,7 +56,7 @@ export function SpecWorkspace() {
   // The switcher: the room's document first, then the room's other documents and the project-wide ones (explicit order).
   const ordered = useMemo(() => [...docs].sort((a, b) => Number(b.id === roomDocId) - Number(a.id === roomDocId)), [docs, roomDocId]);
   const picker = (
-    <Select label="Document" className="doc-select spec-picker" value={selected} placeholder={docs.length ? 'Choose a document…' : 'No documents yet'} disabled={!docs.length}
+    <Select size="sm" label="Document" className="doc-select" value={selected} placeholder={docs.length ? 'Choose a document…' : 'No documents yet'} disabled={!docs.length}
       onChange={id => void attempt(() => selectDoc(id))}
       options={ordered.map(d => ({
         value: d.id, label: d.title, text: d.title, secondary: d.approvedNumber === d.headNumber ? `approved v${d.headNumber}` : `draft v${d.headNumber}`,
@@ -67,8 +67,8 @@ export function SpecWorkspace() {
 
   return (
     <div className="spec-scroll">
+      {!shown && <OutputBar>{docs.length ? picker : <span className="pane-title">Spec</span>}</OutputBar>}
       <div className="spec-page">
-        <NeedsYouHere shownDocId={shown?.document.id ?? null} />
         {creating && (
           <form className="inline-form spec-create" onSubmit={e => { e.preventDefault(); void create(); }}>
             <input className="control" autoFocus value={title} onChange={e => setTitle(e.target.value)} placeholder="Document title, e.g. Recipe planner spec" aria-label="New document title"
@@ -82,7 +82,7 @@ export function SpecWorkspace() {
             Describe the product in the chat; the PM drafts the spec here. You approve the versions you want to keep.
           </EmptyState>
         )}
-        {docs.length > 0 && !shown && <div className="spec-head">{picker}<p className="hint">Loading…</p></div>}
+        {docs.length > 0 && !shown && <p className="hint spec-loading">Loading…</p>}
         {shown && <SpecDocument key={shown.document.id} detail={shown} picker={picker} isRoomDoc={shown.document.id === roomDocId}
           onNewDocument={() => setCreating(true)} />}
       </div>
@@ -160,54 +160,48 @@ function SpecDocument({ detail, picker, isRoomDoc, onNewDocument }: { detail: Do
     }));
   }, [focus, doc.id, detail.versions, head.number]);
 
+  const deciding = !headApproved && mode !== 'edit' && mode !== 'history';
   return (
     <>
-      {/* Sticky: the document line (switcher, status, Edit, ⋯) and, while the latest draft is not approved, the approval bar. */}
-      <div className="spec-top">
-        <div className="spec-head">
-          {renaming ? <DocTitle id={doc.id} title={doc.title} onDone={() => setRenaming(false)} /> : picker}
-          <Status kind={st.kind} dot={st.kind === 'draft'} tip={st.tip}>{st.text}</Status>
-          {!isRoomDoc && <span className="spec-other" data-tip="The agents in this chat work on its own document; this is another document of the project">Not this chat's document</span>}
-          <span className="spacer" />
-          {mode === 'history'
-            ? <LinkButton size="sm" onClick={() => setMode('read')}>Back to document</LinkButton>
-            : <Button size="sm" pressed={mode === 'edit'} onClick={() => setMode(m => m === 'edit' ? 'read' : 'edit')}>{mode === 'edit' ? 'Done' : 'Edit'}</Button>}
-          <Menu label="Document actions" placement="bottom-end" trigger={({ triggerProps }) => <IconButton label="Document actions" icon="more" {...triggerProps} />}>
-            {() => <>
-              <MenuItem onSelect={() => setRenaming(true)}>Rename…</MenuItem>
-              <MenuItem onSelect={onNewDocument}>New document…</MenuItem>
-              {!isRoomDoc && <MenuItem onSelect={() => void attempt(async () => { await setRoomDocument(doc.id); toast('This is now the chat\'s document', 'info'); })}
-                description="Its agents edit it, and Define opens on it">Use as this chat's document</MenuItem>}
+      {/* The output's one bar (G7): the document (switcher), its state, the changed sections, Review changes and the
+          stage's one strong action, Approve vN; then ⋯ (ChatLayout adds Full view and Close). */}
+      <OutputBar>
+        {renaming ? <DocTitle id={doc.id} title={doc.title} onDone={() => setRenaming(false)} /> : picker}
+        <Status kind={st.kind} dot={st.kind === 'draft'} tip={isRoomDoc ? st.tip : `${st.tip} · not this chat's document: its agents work on their own`}>{st.text}</Status>
+        {!isRoomDoc && <span className="spec-other" data-tip="The agents in this chat work on its own document; this is another document of the project">Not this chat's</span>}
+        {deciding && approved && <ChangedSections changes={changes} approvedNumber={approved.number} onPick={p => { setMode('read'); setViewing('head'); requestAnimationFrame(() => scrollTo([p])); }} />}
+        <span className="spacer" />
+        {mode === 'edit' && <Button size="sm" pressed onClick={() => setMode('read')} data-tip="Close the editor (unsaved text is kept until you leave)">Done editing</Button>}
+        {mode === 'history' && <Button size="sm" onClick={() => setMode('read')}>Back to document</Button>}
+        {deciding && canReview && <Button size="sm" pressed={mode === 'review'} onClick={() => { setViewing('head'); if (mode !== 'review') reviewOutput('define'); setMode(mode === 'review' ? 'read' : 'review'); }}
+          data-tip={`Every change since version ${approved!.number}, with Undo per change`}>Review changes</Button>}
+        {deciding && <Button size="sm" variant="positive" loading={approving} onClick={() => void approve()}
+          data-tip={approved ? `Approve version ${head.number}; changes are then tracked from it` : `Version ${head.number} has never been approved`}>Approve v{head.number}</Button>}
+        <Menu label="Document actions" placement="bottom-end" trigger={({ triggerProps }) => <IconButton label="Document actions" icon="more" size="sm" {...triggerProps} />}>
+          {() => <>
+            {mode !== 'edit' && <MenuItem onSelect={() => setMode('edit')} description="Write a new draft version yourself">Edit</MenuItem>}
+            <MenuItem onSelect={() => setRenaming(true)}>Rename…</MenuItem>
+            <MenuItem onSelect={onNewDocument}>New document…</MenuItem>
+            {!isRoomDoc && <MenuItem onSelect={() => void attempt(async () => { await setRoomDocument(doc.id); toast('This is now the chat\'s document', 'info'); })}
+              description="Its agents edit it, and Define opens on it">Use as this chat's document</MenuItem>}
+            <MenuSeparator />
+            <MenuItem onSelect={() => setMode('history')}>Version history</MenuItem>
+            {approved && !headApproved && (
+              <MenuItem onSelect={() => { setMode('read'); setViewing(v => v === 'approved' ? 'head' : 'approved'); }}>
+                {viewing === 'approved' ? 'Show latest draft' : `Show approved version ${approved.number}`}
+              </MenuItem>
+            )}
+            <MenuSeparator />
+            <MenuItem onSelect={() => exportAs('head')}>Export latest as Markdown</MenuItem>
+            <MenuItem disabled={!approved} onSelect={() => exportAs('approved')}>Export approved as Markdown</MenuItem>
+            {approved && !headApproved && <>
               <MenuSeparator />
-              <MenuItem onSelect={() => setMode('history')}>Version history</MenuItem>
-              {approved && !headApproved && (
-                <MenuItem onSelect={() => { setMode('read'); setViewing(v => v === 'approved' ? 'head' : 'approved'); }}>
-                  {viewing === 'approved' ? 'Show latest draft' : `Show approved version ${approved.number}`}
-                </MenuItem>
-              )}
-              <MenuSeparator />
-              <MenuItem onSelect={() => exportAs('head')}>Export latest as Markdown</MenuItem>
-              <MenuItem disabled={!approved} onSelect={() => exportAs('approved')}>Export approved as Markdown</MenuItem>
-              {approved && !headApproved && <>
-                <MenuSeparator />
-                <MenuItem onSelect={() => void attempt(async () => { await api.restoreVersion(doc.id, approved.id); toast('Restored the approved version as the latest draft', 'info'); })}>
-                  Restore approved version</MenuItem>
-              </>}
+              <MenuItem onSelect={() => void attempt(async () => { await api.restoreVersion(doc.id, approved.id); toast('Restored the approved version as the latest draft', 'info'); })}>
+                Restore approved version</MenuItem>
             </>}
-          </Menu>
-        </div>
-        {!headApproved && mode !== 'edit' && mode !== 'history' && (
-          <div className="spec-approve" role="region" aria-label="Approval">
-            {approved
-              ? <ChangedSections changes={changes} approvedNumber={approved.number} onPick={p => { setMode('read'); setViewing('head'); requestAnimationFrame(() => scrollTo([p])); }} />
-              : <span className="spec-approve-text">Version {head.number} has never been approved</span>}
-            <span className="spacer" />
-            {canReview && <Button size="sm" pressed={mode === 'review'} onClick={() => { setViewing('head'); if (mode !== 'review') reviewOutput('define'); setMode(mode === 'review' ? 'read' : 'review'); }}
-              data-tip={`Every change since version ${approved!.number}, with Undo per change`}>Review changes</Button>}
-            <Button size="sm" variant="positive" loading={approving} onClick={() => void approve()}>Approve v{head.number}</Button>
-          </div>
-        )}
-      </div>
+          </>}
+        </Menu>
+      </OutputBar>
 
       {viewing === 'approved' && mode === 'read' && (
         <p className="hint spec-note">Showing approved version {approved?.number}. <LinkButton size="sm" onClick={() => setViewing('head')}>Show latest draft</LinkButton></p>
@@ -238,12 +232,13 @@ function SpecDocument({ detail, picker, isRoomDoc, onNewDocument }: { detail: Do
 /** "3 sections changed since v2 ▾": the recorded sections, each one scrolls the spec to it. */
 function ChangedSections({ changes, approvedNumber, onPick }: { changes: SectionChanges | null; approvedNumber: number; onPick: (path: string) => void }) {
   const list = changes?.sections ?? [];
-  if (!list.length) return <span className="spec-approve-text">Changed since v{approvedNumber}</span>;
-  const label = `${list.length} section${list.length === 1 ? '' : 's'} changed since v${approvedNumber}`;
+  if (!list.length) return <span className="spec-changed-text" data-tip={`Changed since version ${approvedNumber}`}>Changed</span>;
+  const label = `${list.length} changed`;
   const gone = list.filter(s => !s.inHead);
   return (
     <Menu label="Changed sections" placement="bottom-start" width={320} trigger={({ triggerProps }) => (
-      <Button size="sm" variant="more" {...triggerProps} className="spec-approve-count">{label}</Button>
+      <Button size="sm" variant="more" {...triggerProps} className="spec-changed" aria-label={`${list.length} section${list.length === 1 ? '' : 's'} changed since version ${approvedNumber}`}
+        data-tip={`Sections changed since version ${approvedNumber}`}>{label}</Button>
     )}>
       {() => <>
         <MenuGroup label={`Since version ${approvedNumber}`}>
@@ -307,32 +302,6 @@ function SpecText({ content, changes }: { content: string; changes: SectionChang
         );
       })}
     </article>
-  );
-}
-
-const NEEDS_KEY = 'define.needsOpen';
-
-/**
- * Define's part of the Inbox, in the room (no count: the sidebar has it). Items this page already shows in their own
- * place are left out by explicit rule: the shown document's version (the approval bar) and, while the conversation is
- * on screen, the chapter title to confirm (its confirm bar above the composer).
- */
-function NeedsYouHere({ shownDocId }: { shownDocId: string | null }) {
-  const inbox = useStore(s => s.inbox);
-  const layout = useChatView(CHAT_LAYOUTS.define.id);
-  const [open, setOpen] = useState(() => readPref<boolean>(NEEDS_KEY, false));
-  const exclude = (i: InboxItem) => (i.kind === 'document_version' && i.documentId === shownDocId) || (i.kind === 'chapter_title' && layout.shown !== 'output');
-  const items = (inbox?.items ?? []).filter(i => i.stage === 'define' && !exclude(i));
-  if (!items.length) return null;
-  const toggle = () => { writePref(NEEDS_KEY, !open); setOpen(!open); };
-  return (
-    <section className={cx('spec-needs', open && 'is-open')} aria-label="Needs you">
-      <RowButton className="spec-needs-head" expanded={open} onClick={toggle}>
-        <Twisty open={open} /><span className="spec-needs-title">Needs you</span>
-        {!open && <span className="spec-needs-peek">{items.map((i, k) => <Fragment key={i.id}>{k > 0 && ' · '}<InboxTitle item={i} /></Fragment>)}</span>}
-      </RowButton>
-      {open && <InboxList stage="define" exclude={exclude} className="spec-needs-list" />}
-    </section>
   );
 }
 

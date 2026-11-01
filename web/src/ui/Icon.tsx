@@ -7,7 +7,7 @@ import {
   Network, NotebookText, PanelLeft, PanelRight, PenLine, PenTool, Pencil, Play, Plug, Plus, Reply, RotateCw, Search,
   Settings, ShieldCheck, Square, SquareTerminal, Ticket, Upload, Wrench, WrapText, X, CornerDownRight,
   GitPullRequestArrow, ClipboardList, CodeXml, Compass, BookOpen, ChartLine, Bot, MessagesSquare, GitMerge, TriangleAlert, CircleX, KeyRound,
-  Signpost, Heading, type LucideIcon,
+  Signpost, Heading, Smartphone, Tablet, Monitor, MessageSquare, type LucideIcon,
 } from 'lucide-react';
 import type { RoleIcon } from '../roleIcons.ts';
 
@@ -47,6 +47,11 @@ const ICONS: Record<string, LucideIcon> = {
   help: CircleHelp,
   replies: MessagesSquare,
   pane: PanelRight,
+  // Design's device widths (Figma's device frames) and its notes (Figma's comments).
+  mobile: Smartphone,
+  tablet: Tablet,
+  desktop: Monitor,
+  note: MessageSquare,
   branch: GitBranch,
   pr: GitPullRequestArrow,
   history: History,

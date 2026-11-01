@@ -42,12 +42,12 @@
   --text-chat: calc(15px * var(--fs));    --lh-chat: calc(21px * var(--fs) * var(--ls));
   /* the page header's breadcrumb */
   --text-crumb: calc(14px * var(--fs));
-  /* documents (the interface font, a step larger) */
+  /* documents (the interface font, a step larger): ChatGPT's writing blocks — text 16/26, h1 24/32, h2 20/28, h3 16/24 */
   --text-doc: calc(16px * var(--fs));     --lh-doc: calc(26px * var(--fs) * var(--ls));
   /* Documents in a column (Plan's Technical design, a ticket's summary): a step smaller, so a narrow column holds a readable line. */
   --text-doc-pane: calc(15px * var(--fs)); --lh-doc-pane: calc(24px * var(--fs) * var(--ls));
   --text-h1: calc(24px * var(--fs));      --lh-h1: calc(32px * var(--fs) * var(--ls));      --track-h1: -.02em;
-  --text-h2: calc(18px * var(--fs));      --lh-h2: calc(26px * var(--fs) * var(--ls));      --track-h2: -.01em;
+  --text-h2: calc(20px * var(--fs));      --lh-h2: calc(28px * var(--fs) * var(--ls));      --track-h2: -.01em;
   /* An object's title (a ticket, a roadmap item): 20/28, the size of ChatGPT's document h2. */
   --text-object: calc(20px * var(--fs)); --lh-object: calc(28px * var(--fs) * var(--ls));
   --text-h3: calc(16px * var(--fs));      --lh-h3: calc(24px * var(--fs) * var(--ls));
@@ -60,7 +60,8 @@
   --ff-code: "kern" 0, "liga" 0, "calt" 0;
   --ff-doc: "kern" 1, "liga" 1, "calt" 1;
   --measure-chat: 84ch;
-  --measure-doc: 68ch;
+  /* A document's text column: ChatGPT's 768px (the same as --doc-w; narrower panes take what they have). */
+  --measure-doc: 768px;
   /* Full-width stage pages (Usage, Settings, Plan, Build): content is capped at this width and centred; spare width is margin. */
   --page-max: 1440px;
   /* The message box's text area (Claude Code's): one 28px line beside the Send square, growing to twelve lines. */

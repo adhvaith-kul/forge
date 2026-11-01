@@ -620,7 +620,7 @@ function ChapterBar({ c, lead }: { c: ChapterView; lead?: Participant }) {
       ) : (
         <span><strong>Chapter {c.n} closed.</strong> {c.proposalError ?? 'No title was proposed.'}</span>
       )}
-      {/* The buttons wrap as one group, under the text when the column is narrow. */}
+      {/* The buttons wrap as one group, under the text when the column is narrow. Secondary: the page's one strong action is the stage's approval in the output's bar (docs/DESIGN.md → Outputs). */}
       <div className="composer-bar-actions">
         {c.state === 'proposed' && c.proposedTitle && <Button size="sm" onClick={() => void confirmChapter(c.id, {})}>Confirm</Button>}
         {c.state === 'proposed' && <Button size="sm" onClick={() => setEditing(true)}>{c.proposedTitle ? 'Edit…' : 'Name it…'}</Button>}

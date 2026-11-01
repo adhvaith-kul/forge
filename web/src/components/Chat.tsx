@@ -7,10 +7,11 @@
 import { activeProject, openRoomView, useStore, type StageId } from '../store.ts';
 import { PlanRoom } from './Plan.tsx';
 import { STAGE_NAME, STAGE_NUMBER } from '../routes.ts';
-import { Button, EmptyState, HeaderActivity, OpenOutputButton, PageHeader, ChatLayout, useChatView, type PageHeaderViews } from '../ui/index.ts';
+import { Button, EmptyState, HeaderActivity, OutputChip, PageHeader, ChatLayout, useChatView, type PageHeaderViews } from '../ui/index.ts';
 import { ChapterCrumb, RoomConversation, RoomParticipants, roomMenuItems, useRoomActivity, useRoomShortcuts } from './RoomConversation.tsx';
 import { DefineWelcome, SpecWorkspace } from './Spec.tsx';
 import { CHAT_LAYOUTS } from '../chatLayouts.ts';
+import { specChip } from '../outputChips.ts';
 import { UsageMeter } from './Usage.tsx';
 import { DesignRoom } from './design/DesignRoom.tsx';
 import type { ReactNode } from 'react';
@@ -57,14 +58,19 @@ export function RoomHeader({ stage, actions, views, conversationVisible, extra, 
   );
 }
 
-/** Define: the conversation and the spec, in chat, split or full view (ChatLayout). */
+/**
+ * Define: the conversation and the spec, in chat, split or full view (ChatLayout). The spec's bar (its switcher, state,
+ * changes and Approve vN) comes from the spec itself (OutputBar); in chat view the header's chip shows its state.
+ */
 function DefineRoom(actions: ChatActions) {
   const ws = CHAT_LAYOUTS.define;
   const layout = useChatView(ws.id);
+  const roomDoc = useStore(s => s.docs.find(d => d.id === s.roomDocId) ?? null);
+  const chip = specChip(roomDoc);
   return (
     <main className="chat page-main" aria-label="Define">
-      <RoomHeader stage="define" actions={actions} conversationVisible={layout.shown !== 'output'} extra={<OpenOutputButton id={ws.id} label="Spec" />} />
-      <ChatLayout id={ws.id} outputLabel="Spec" outputBar={<span className="pane-title">Spec</span>}
+      <RoomHeader stage="define" actions={actions} conversationVisible={layout.shown !== 'output'} extra={<OutputChip id={ws.id} {...chip} />} />
+      <ChatLayout id={ws.id} outputLabel="Spec"
         output={<SpecWorkspace />}
         conversation={<RoomConversation onProviders={actions.onProviders} welcome={<DefineWelcome />} />} />
     </main>

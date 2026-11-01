@@ -15,6 +15,8 @@ import { connectAppearanceSaver, receiveAppearance, scrollMotion } from './theme
 import { revealOutput } from './chatLayouts.ts';
 import { stageLines, type StageLine, type StageSummary } from './stageStatus.ts';
 import { parseSidebar, sidebarMode, type SidebarPref } from './layout.ts';
+import { readPref, writePref } from './prefs.ts';
+export { readPref, writePref };
 import {
   BUILD_TABS, DEFINE_RE, STAGES, buildPath, designPath, designProjectFromPath, planFilterFromSearch, roadmapPath, roadmapProjectFromPath, stageOfPath, workFromPath,
   type PlanFilter, type PaneTab, stageTarget,
@@ -183,7 +185,7 @@ const blankSlice = (projectId: string | null): Slice => ({
 
 let state: State = {
   projects: [], archivedProjects: null, activeProjectId: null, groupsByProject: {}, optimistic: [], providers: [], designTick: 0, composerPrefill: null,
-  connection: 'connecting', sidebarOpen: false, sidebar: parseSidebar(null), toasts: [], loaded: false, paneProjectId: null, ...blankSlice(null),
+  connection: 'connecting', sidebarOpen: false, sidebar: parseSidebar(readPref<unknown>('sidebar', null)), toasts: [], loaded: false, paneProjectId: null, ...blankSlice(null),
   windowW: typeof window === 'undefined' ? 1440 : window.innerWidth,
   roadmapChangesOpen: false,
   appView: typeof location === 'undefined' ? 'main' : location.pathname === USAGE_PATH ? 'usage'
@@ -211,20 +213,8 @@ const snapshots = new Map<string, Slice>();
 
 // ---------------------------------------------------------------- preferences (localStorage, best effort)
 
-const PREFIX = 'al.';
-/** Prefix used before the rename to Assembly Line; read as a fallback so existing preferences carry over. */
-const LEGACY_PREFIX = 'fo.';
+// readPref / writePref live in prefs.ts (imported above), so the initial state's reads see saved values.
 
-export function readPref<T>(k: string, d: T): T {
-  try {
-    const v = localStorage.getItem(PREFIX + k) ?? localStorage.getItem(LEGACY_PREFIX + k);
-    return v == null ? d : JSON.parse(v) as T;
-  } catch { return d; }
-}
-export function writePref(k: string, v: unknown) { try { localStorage.setItem(PREFIX + k, JSON.stringify(v)); } catch { /* ignore */ } }
-
-// The sidebar's remembered width and collapsed state (read here, after the preference helpers are defined).
-state.sidebar = parseSidebar(readPref<unknown>('sidebar', null));
 /** Resize (clamped to 240–400) or collapse the sidebar; remembered. */
 export function setSidebar(p: Partial<SidebarPref>) {
   const next = parseSidebar({ ...state.sidebar, ...p });
