@@ -335,3 +335,50 @@ test('nothing can push: no tool or code path runs git push or touches a remote',
     assert.ok(!/['"]push['"]/.test(src), `${path.relative(process.cwd(), f)} passes "push" to a command`);
   }
 });
+
+test('a step with an open block is held: no CTO merge, no owner merge decision, dependents wait; resolved, the same output merges (no rework)', { skip }, async () => {
+  const s = await project('Held', { reviewers: REVIEWER, mergePolicy: 'cto_merges_eligible', checkCommands: ['test -f held.txt'] },
+    { worker: [{ write: { 'held.txt': 'held\n' } }] });
+  await app.rooms.ensure(s.p.id);
+  const { item, t } = await s.ticket('Held step');
+  const m = app.merger.pending(t.id)!;
+  assert.equal(m.status, 'ready_to_merge');
+  // A dependent step waits for this one by the dependency rule.
+  const dependent = app.roadmap.add(s.p.id, { kind: 'owner' }, { parentId: item.parentId!, level: 'feature', title: 'After held', acceptance: ['x'] });
+  app.roadmap.update(dependent.id, { kind: 'owner' }, { dependsOn: [item.id] });
+  app.roadmap.markReadyWithoutApproval(dependent.id, 'test setup');
+  // The CTO raises a spec issue on the step (its spec link).
+  const define = app.rooms.roomOf(s.p.id, 'define')!;
+  const spec = app.artifacts.create({ projectId: s.p.id, groupId: define.id, title: 'Held spec', content: '# Spec\n\n## Rules\n\nSome.\n', authorKind: 'owner' });
+  app.roadmap.addLink(item.id, { kind: 'owner' }, { type: 'spec', ref: spec.artifact.id });
+  const r = app.feedback.raiseSpecIssue(s.p.id, { itemId: item.id, target: 'spec', documentId: spec.artifact.id, text: 'Which rule wins?' });
+
+  // Held: merge_ticket refuses, saying which block and how it clears; nothing merged; the candidate stays as it was.
+  const out = await s.tool('merge_ticket', { ticket_id: t.id });
+  assert.match(out, new RegExp(`^refused: blocked — Ticket ${t.id} is held: its roadmap item "Held step" \\[${item.id}\\] is blocked \\(spec issue: Which rule wins\\?\\)\\. It merges only after the owner resolves the block by answering question \\[${r.questionId}\\]`), out);
+  assert.equal(app.merger.row(m.id)!.status, 'ready_to_merge');
+  assert.equal(app.tickets.get(t.id)!.state.phase, 'awaiting_merge');
+  // Not offered to the owner either: not in the Inbox or the Review list; an approval is refused.
+  assert.ok(!(await api(`/projects/${s.p.id}/inbox`)).body.items.some((i: any) => i.kind === 'merge'));
+  assert.equal((await api(`/projects/${s.p.id}/review`)).body.merges.length, 0);
+  const approve = await api(`/tickets/${t.id}/merge`, { method: 'POST', body: { decision: 'approve', commitSha: m.commitSha } });
+  assert.equal(approve.status, 409);
+  assert.match(JSON.stringify(approve.body), /is held/);
+  // Build's merge list shows it, marked held.
+  const card = (await api(`/projects/${s.p.id}/merges`)).body.merges.find((x: any) => x.ticketId === t.id);
+  assert.deepEqual(card.heldBy, { itemId: item.id, reason: 'spec_issue', questionIds: [r.questionId] });
+  // The dependent step cannot get a ticket while this one is not Done.
+  assert.match(await s.tool('ticket_create', { item_id: dependent.id, title: 'After' }), /dependenc/i);
+
+  // The owner resolves the block (Change the approach keeps a running ticket): the same output merges, no rework.
+  const ans = await api(`/cto/questions/${r.questionId}/answer`, { method: 'POST', body: { option: 2, text: 'Keep it as built.' } });
+  assert.equal(ans.status, 200, JSON.stringify(ans.body));
+  assert.equal(app.tickets.get(t.id)!.state.phase, 'awaiting_merge');
+  const merged = await s.tool('merge_ticket', { ticket_id: t.id });
+  assert.match(merged, /^Merged ticket/, merged);
+  assert.equal(app.merger.row(m.id)!.commitSha, m.commitSha);
+  assert.equal(app.tickets.attempts(t.id).length, 1, 'no new attempt');
+  assert.equal(app.roadmap.item(item.id)!.status, 'done');
+  assert.match(await s.tool('ticket_create', { item_id: dependent.id, title: 'After' }), /t_\w+/);
+  await s.done();
+});

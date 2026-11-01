@@ -78,6 +78,8 @@ export interface MessageMeta {
   cto?: boolean;
   /** The CTO raised an issue with a document section from Build (spec_issue_raise; server/core/store.ts MessageMeta). */
   specIssue?: { itemId: string; target: 'spec' | 'design' | 'tech'; documentId: string; section: string | null; questionId: string; ticketId: string | null };
+  /** The owner's Clarify answer to a blocked roadmap item, posted to the room that owns the document (orchestrator/feedback.ts). */
+  clarification?: { itemId: string; questionId: string | null; target: 'spec' | 'design' | 'tech' | null; documentId: string | null; section: string | null };
 }
 export interface DocumentEdit { artifactId: string; title: string; versionId: string; number: number; created: boolean;
   /** The section paths the version changed (recorded by the server; absent on older messages). */
@@ -191,7 +193,7 @@ export type InboxItem = InboxBase & (
   | { kind: 'knowledge'; itemId: string; kbKind: string; body: string }
   /** runProposal: the run configuration this decision would apply (option 0 = "Use this run configuration"). */
   | { kind: 'decision'; requestId: string; participantId: string; options: DecisionOption[]; recommended: number | null; documentId: string | null; section: string | null; discussionId: string; runProposal?: RunConfigProposal }
-  | { kind: 'cto_question'; questionId: string; options: string[]; blocksTickets: string[]; runProposal?: RunConfigProposal }
+  | { kind: 'cto_question'; questionId: string; options: string[]; blocksTickets: string[]; runProposal?: RunConfigProposal; block?: QuestionBlock }
   | { kind: 'worker_input'; nodeId: string; ticketId: string | null; waitingFor: string | null }
   | { kind: 'merge'; mergeId: string; ticketId: string; reasons: string[] }
   | { kind: 'ticket_escalated'; ticketId: string; reason: string | null }
@@ -348,7 +350,12 @@ export interface RoadmapItem {
   blocked: RoadmapBlocked | null;
 }
 export type BlockReason = 'escalated' | 'attempts_failed' | 'cancelled' | 'spec_issue';
-export interface RoadmapBlocked { reason: BlockReason; since: string; ticketId: string | null; questionId: string | null; messageId: string | null; detail: string }
+export interface RoadmapBlocked {
+  reason: BlockReason; since: string; ticketId: string | null; questionId: string | null; messageId: string | null; detail: string;
+  /** Every Inbox question linked to the block (answering any one resolves it). */
+  questionIds?: string[];
+  target?: 'spec' | 'design' | 'tech' | null; documentId?: string | null; section?: string | null;
+}
 /** The owner's resolutions, in the order of a blocking question's options (server/core/roadmap.ts BLOCK_RESOLUTIONS). */
 export const BLOCK_RESOLUTIONS = ['clarify', 'relax', 'change_approach', 'drop'] as const;
 export type BlockResolution = typeof BLOCK_RESOLUTIONS[number];
@@ -468,6 +475,8 @@ export interface MergeCard {
   id: string; ticketId: string; projectId: string; attempt: number; output: number; commitSha: string; eligible: boolean;
   reasons: string[]; reasonCodes: string[]; status: MergeStatus; createdAt: string; baseSha: string | null; changedPaths: string[]; diffStat: string | null;
   requestedBy: 'cto' | 'owner' | null; requestedAt: string | null; overrideCodes: string[] | null; note: string | null;
+  /** Held while the ticket's roadmap item is blocked (§2.2a): not mergeable, not offered as an owner decision, until resolved. */
+  heldBy?: { itemId: string; reason: BlockReason; questionIds: string[] } | null;
   mergeChecks: { status: 'passed' | 'failed' | 'not_configured' | 'same_tree'; results: MergeCheckRun[] } | null;
   mergeCommit: string | null; mergedBy: 'cto' | 'owner' | null; mergedAt: string | null; outcome: string | null; revertCommit: string | null; revertedAt: string | null;
   ticketTitle: string; roadmapItemId: string | null; mergePolicy: MergePolicy;
@@ -543,9 +552,14 @@ export interface CtoDecision {
 export interface CtoNote { key: string; body: string; updatedBy: 'owner' | 'cto'; updatedAt: string }
 export interface CtoNoteLog { seq: number; key: string; before: string | null; after: string | null; actor: string; turnId: string | null; at: string }
 export interface CtoQuestion {
-  id: string; projectId: string; text: string; options: string[]; blocksTickets: string[]; status: 'open' | 'answered';
+  /** superseded: closed without an answer because another question about the same blocked item was answered (supersededBy). */
+  id: string; projectId: string; text: string; options: string[]; blocksTickets: string[]; status: 'open' | 'answered' | 'superseded';
   answerOption: number | null; answerText: string | null; turnId: string | null; createdAt: string; answeredAt: string | null;
+  supersededBy?: string | null;
+  /** Open questions that resolve a blocked roadmap item (§2.2a): the item, and its current acceptance criteria to prefill Relax. */
+  block?: QuestionBlock;
 }
+export interface QuestionBlock { itemId: string; itemTitle: string; reason: BlockReason; target: 'spec' | 'design' | 'tech' | null; acceptance: string[]; questionIds: string[] }
 export interface CtoStatusPost { id: string; projectId: string; text: string; turnId: string | null; eventSeqs: number[]; createdAt: string }
 export interface CtoReviewRequest { id: string; projectId: string; ticketId: string; harness: string; model: string; effort: string | null; status: string; turnId: string | null; createdAt: string }
 export interface CtoTurn { id: string; projectId: string; rootId: string; sessionId: string; fresh: boolean; startSeq: number; status: 'running' | 'done' | 'failed'; createdAt: string; endedAt: string | null }

@@ -410,6 +410,14 @@ export async function createApp(opts: AppOptions = {}) {
     db, roadmap, tickets, memory: ctoMemory, kb, artifacts,
     roomChapter: (projectId, stage) => { const room = rooms?.roomOf(projectId, stage); return room ? (rooms!.current(room.id) ?? rooms!.ensureCurrentChapter(room.id)).id : undefined; },
     postAsCto: (discussionId, text, meta) => engine.postExternalMessage({ discussionId, participantId: CTO_PARTICIPANT_ID, text, meta }),
+    postToRoomLead: (projectId, stage, text, meta) => {
+      const room = rooms?.roomOf(projectId, stage);
+      const lead = room?.synthesizerId ? store.participant(room.synthesizerId) : undefined;
+      if (!room || !lead) return undefined;
+      const discussionId = (rooms!.current(room.id) ?? rooms!.ensureCurrentChapter(room.id)).id;
+      const { message } = engine.postOwnerMessage({ discussionId, text: `@${lead.handle} ${text}`, targets: [lead.id], ignoreMentions: true, meta });
+      return { messageId: message.id, discussionId };
+    },
     changed: (projectId, what) => {
       if (what === 'questions') bus.emit({ type: 'cto.updated', projectId, what: 'questions' });
       else if (what === 'knowledge') bus.emit({ type: 'kb.updated', projectId });
@@ -480,15 +488,16 @@ export async function createApp(opts: AppOptions = {}) {
         return usage.view();
       });
       registerKnowledgeRoutes(r, kdeps);
-      registerReviewRoutes(r, { ...kdeps, engine, ctoMemory, merges: projectId => ticketController.merges(projectId, 'awaiting_owner').map(m => mergeExecutor.card(m)) });
+      registerReviewRoutes(r, { ...kdeps, engine, ctoMemory, merges: projectId => mergeExecutor.ownerCandidates(projectId).map(m => mergeExecutor.card(m)) });
       registerInboxRoutes(r, {
         store, artifacts, kb, decisions, providers,
         designPending: documentId => mockups.pending(documentId),
         rooms: projectId => roomService.view(projectId),
         ctoQuestions: projectId => ctoMemory.questions(projectId, 'open'),
+        questionBlock: questionId => feedbackService.questionBlock(questionId),
         agents: projectId => agents.nodes(projectId),
         tickets: projectId => tickets.list(projectId),
-        merges: projectId => ticketController.merges(projectId, 'awaiting_owner').map(m => mergeExecutor.card(m)),
+        merges: projectId => mergeExecutor.ownerCandidates(projectId).map(m => mergeExecutor.card(m)),
         budgetPause: projectId => budgets.openPause(projectId),
         answer: {
           currentChapter: groupId => roomService.current(groupId)?.id,
@@ -500,24 +509,24 @@ export async function createApp(opts: AppOptions = {}) {
       });
       registerRoadmapRoutes(r, { store, roadmap, bus, artifacts, tickets: pid => tickets.list(pid),
         resolveBlock: (itemId, body) => {
-          const qid = roadmap.item(itemId)?.blocked?.questionId;
-          const q = qid ? ctoMemory.question(qid) : undefined;
+          const blocked = roadmap.item(itemId)?.blocked;
+          const q = blocked ? feedbackService.openQuestionOf(blocked) : undefined;
           const resolution = BLOCK_RESOLUTIONS.indexOf(body.resolution as never);
-          if (q && q.status === 'open') {
+          if (q) {
             if (resolution < 0) throw new HttpError(400, `resolution must be one of ${BLOCK_RESOLUTIONS.join(', ')}.`);
             return { question: ctoService.answerQuestion(q.id, { option: resolution, text: body.text ?? undefined, acceptance: body.acceptance }) };
           }
           const r2 = feedbackService.resolveDirect(itemId, body);
           ctoService.blockResolved(r2.item.projectId, { itemId, resolution: String(body.resolution), label: BLOCK_OPTION_LABELS[body.resolution as never],
-            text: body.text ?? null, cancelledTicket: r2.cancelledTicket });
-          return { cancelledTicket: r2.cancelledTicket };
+            text: body.text ?? null, cancelledTicket: r2.cancelledTicket, roomMessageId: r2.roomMessageId });
+          return { cancelledTicket: r2.cancelledTicket, roomMessageId: r2.roomMessageId };
         } });
       registerRoomRoutes(r, { store, rooms: roomService });
       registerDesignRoutes(r, { store, artifacts, mockups, frames: mockupFrames, bus, settings: orchSettings, roadmap, notes: mockupNotes,
         currentChapter: groupId => roomService.current(groupId)?.id,
         post: input => engine.postOwnerMessage({ ...input, ignoreMentions: true }),
         groupDefaults: () => { const d = appSettings.discussions(); return { mode: d.mode, autoLimit: d.autoLimit, settleCeiling: d.settleCeiling, maxToolRounds: d.maxToolRounds }; } });
-      registerStageSummaryRoutes(r, { store, roadmap, artifacts, designPending: documentId => mockups.pending(documentId), tickets: pid => tickets.list(pid), merges: pid => mergeExecutor.list(pid), agents: pid => agents.roots(pid) });
+      registerStageSummaryRoutes(r, { store, roadmap, artifacts, designPending: documentId => mockups.pending(documentId), tickets: pid => tickets.list(pid), merges: pid => mergeExecutor.list(pid).filter(m => !mergeExecutor.heldBy(m.ticketId)), agents: pid => agents.roots(pid) });
       registerOrchestratorRoutes(r, { store, bus, supervisor, tickets, ctoMessage: (pid, text) => ctoService.postOwnerMessage(pid, text),
         // The CTO's tool calls in its transcript read like the room tools' activity (toolLabel.ts).
         describeTool: (n, call) => (n.kind === 'cto' ? ctoService.describeTool(n.projectId, call, n.cwd ?? undefined) : undefined),

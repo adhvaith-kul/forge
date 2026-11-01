@@ -55,7 +55,7 @@ test('block: every reason from every status follows BLOCK_TRANSITIONS exactly; o
       }
       const after = t.rm.block(item.id, orch, { reason, ticketId: 't_1', questionId: 'q_1', detail: `why ${reason}` });
       assert.equal(after.status, rule.to ?? s, `${reason} from ${s}`);
-      assert.deepEqual({ ...after.blocked, since: 'x' }, { reason, since: 'x', ticketId: 't_1', questionId: 'q_1', messageId: null, detail: `why ${reason}` });
+      assert.deepEqual({ ...after.blocked, since: 'x' }, { reason, since: 'x', ticketId: 't_1', questionId: 'q_1', questionIds: ['q_1'], target: null, documentId: null, section: null, messageId: null, detail: `why ${reason}` });
       const ev = t.rm.events(t.pid).filter(e => e.itemId === item.id).at(-1)!;
       assert.equal(ev.action, 'block');
       assert.equal(ev.actor, 'orchestrator:r1');
@@ -70,6 +70,8 @@ test('block: every reason from every status follows BLOCK_TRANSITIONS exactly; o
   const again = t.rm.block(both.id, orch, { reason: 'escalated', questionId: 'q_esc', detail: 'two attempts' });
   assert.equal(again.status, 'ready');
   assert.equal(again.blocked!.questionId, 'q_spec', 'the first marker (and its question) stays');
+  assert.deepEqual(again.blocked!.questionIds, ['q_spec', 'q_esc'], 'the later question is linked to the same block');
+  assert.equal(again.blocked!.reason, 'spec_issue');
 });
 
 test('resolve: every resolution follows BLOCK_TRANSITIONS; its needs are enforced; the marker clears; the answer is linked; never undone', () => {
@@ -247,6 +249,57 @@ test('spec_issue_raise: validated against the item\'s links; posts to the owning
   const ev = ctoEvents('question_answered').find(e => e.payload.questionId === r.questionId)!;
   assert.deepEqual([ev.payload.resolution, ev.payload.itemId, ev.payload.knowledgeId], ['clarify', item.id, kb.id]);
   assert.match(renderEvents([ev], { topic: () => undefined }), /back in Specified/);
+  // Clarify posts the owner's answer to the room that owns the document (spec → Product), addressed to its lead, who
+  // replies normally; the message is linked on the item.
+  const room = a.rooms.view(project.id).find(v => v.stage === 'define')!;
+  const lead = a.store.participant(room.leadId!)!;
+  const post = a.store.message(ev.payload.roomMessageId)!;
+  assert.equal(post.authorKind, 'owner');
+  assert.equal(post.discussionId, a.rooms.current(define.id)!.id);
+  assert.deepEqual(post.targets, [lead.id]);
+  assert.ok(post.text.startsWith(`@${lead.handle} The owner clarified the requirement for roadmap step "Score answers"`), post.text);
+  assert.match(post.text, /\*\*Clarification:\*\* Round half up to one decimal\.[\s\S]*Please update the spec "Spec for Score answers" › Spec > Scoring > Partial credit to reflect it\./);
+  assert.deepEqual(post.meta.clarification, { itemId: item.id, questionId: r.questionId, target: 'spec', documentId: spec.id, section: 'Spec > Scoring > Partial credit' });
+  assert.ok(a.roadmap.item(item.id)!.links.some(l => l.type === 'message' && l.ref === post.id));
+  assert.equal(ev.payload.room, 'Product');
+  await a.engine.waitIdle(post.discussionId);
+  const reply = a.store.messages(post.discussionId).find(m => m.authorKind === 'agent' && m.rootId === post.id);
+  assert.equal(reply?.participantId, lead.id, 'the lead replies to it');
+  assert.match(renderEvents([ev], { topic: () => undefined }), /clarification was posted in the Product room/);
+});
+
+test('one block, many questions: a re-escalation is linked to the open block; answering either resolves it and closes the other as superseded', async () => {
+  const { app: a, project } = app;
+  const { item, spec } = await setupItem('Grade essays');
+  const t = a.tickets.create(project.id, item.id);
+  a.tickets.apply(t.id, { type: 'start' }, 'cto');
+  const r = a.feedback.raiseSpecIssue(project.id, { itemId: item.id, target: 'spec', documentId: spec.id, text: 'Rubric missing.' });
+  a.tickets.apply(t.id, { type: 'escalate', reason: 'Cannot grade without the rubric.' }, 'cto');
+  const blocked = a.roadmap.item(item.id)!.blocked!;
+  assert.equal(blocked.reason, 'spec_issue', 'the first marker stays');
+  assert.equal(blocked.questionIds!.length, 2);
+  const [qSpec, qEsc] = blocked.questionIds!;
+  assert.equal(qSpec, r.questionId);
+  // Both are in the Inbox, each with the block (and the item's current acceptance criteria to prefill Relax).
+  const inbox = (await app.api(`/projects/${project.id}/inbox`)).body.items.filter((i: any) => i.kind === 'cto_question' && [qSpec, qEsc].includes(i.questionId));
+  assert.equal(inbox.length, 2);
+  for (const i of inbox) assert.deepEqual(i.block, { itemId: item.id, itemTitle: 'Grade essays', reason: 'spec_issue', target: 'spec', acceptance: ['scores'], questionIds: [qSpec, qEsc] });
+  const view = (await app.api(`/projects/${project.id}/cto`)).body;
+  assert.deepEqual(view.questions.find((q: any) => q.id === qEsc).block.acceptance, ['scores'], 'the CTO view carries it too');
+  // Resolving from Plan routes to the first open question; answering the escalation instead works the same.
+  const res = await app.api(`/cto/questions/${qEsc}/answer`, { method: 'POST', body: { option: 1, acceptance: ['scores', 'rubric optional'] } });
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  const after = a.roadmap.item(item.id)!;
+  assert.deepEqual([after.status, after.blocked, after.acceptance], ['ready', null, ['scores', 'rubric optional']]);
+  const closed = a.ctoMemory.question(qSpec)!;
+  assert.deepEqual([closed.status, closed.supersededBy, closed.answerOption], ['superseded', qEsc, null]);
+  assert.ok(!(await app.api(`/projects/${project.id}/inbox`)).body.items.some((i: any) => i.questionId === qSpec), 'it left the Inbox');
+  const late = await app.api(`/cto/questions/${qSpec}/answer`, { method: 'POST', body: { option: 0, text: 'x' } });
+  assert.equal(late.status, 409);
+  assert.match(JSON.stringify(late.body), new RegExp(`closed: question ${qEsc} about the same blocked item was answered`));
+  const ev = ctoEvents('question_answered').find(e => e.payload.questionId === qEsc)!;
+  assert.deepEqual(ev.payload.supersededQuestions, [qSpec]);
+  assert.match(renderEvents([ev], { topic: () => undefined }), new RegExp(`Questions \\[${qSpec}\\] about the same block were closed as superseded`));
 });
 
 test('escalation: the item is blocked with the question; Relax needs new criteria, then Ready, the escalated ticket is cancelled, the answer saved', async () => {
@@ -345,4 +398,34 @@ test('the CTO tool spec_issue_raise: explicit arguments passed through; a wrong 
   assert.deepEqual(calls.at(-1), { itemId: item.id, target: 'spec', documentId: spec.id, section: null, text: 'Which export format?' });
   assert.equal(a.roadmap.item(item.id)!.blocked?.reason, 'spec_issue');
   assert.ok(a.cto.toolSpecs().some(s => s.name === 'spec_issue_raise'), 'the CTO has the tool');
+});
+
+// Runs last: it gives the Engineering room's lead a session (its later turns resume it, without a fresh briefing).
+test('Clarify on an escalation: posted to the Product room when the item links a spec, else to the Engineering room', async () => {
+  const { app: a, project } = app;
+  const { item } = await setupItem('Escalated with spec');
+  const t = a.tickets.create(project.id, item.id);
+  a.tickets.apply(t.id, { type: 'start' }, 'cto');
+  a.tickets.apply(t.id, { type: 'escalate', reason: 'Ambiguous.' }, 'cto');
+  const qid = a.roadmap.item(item.id)!.blocked!.questionId!;
+  assert.equal((await app.api(`/cto/questions/${qid}/answer`, { method: 'POST', body: { option: 0, text: 'Use the first rule.' } })).status, 200);
+  const ev = ctoEvents('question_answered').find(e => e.payload.questionId === qid)!;
+  assert.equal(ev.payload.room, 'Product');
+  assert.match(a.store.message(ev.payload.roomMessageId)!.text, /Please update the spec "Spec for Escalated with spec" › Scoring to reflect it/);
+
+  // No spec link: the Engineering room; resolved directly from Plan (a cancelled ticket's block has no question).
+  const ph = a.roadmap.add(project.id, owner, { level: 'phase', title: 'Phase bare' });
+  const bare = a.roadmap.add(project.id, owner, { parentId: ph.id, level: 'feature', title: 'Bare step', acceptance: ['x'] });
+  a.roadmap.markReadyWithoutApproval(bare.id, 'test');
+  const t2 = a.tickets.create(project.id, bare.id);
+  a.tickets.apply(t2.id, { type: 'start' }, 'cto');
+  a.tickets.apply(t2.id, { type: 'cancel' }, 'owner');
+  const res = await app.api(`/roadmap/items/${bare.id}/resolve-block`, { method: 'POST', body: { resolution: 'clarify', text: 'Only CSV.' } });
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  const msg = a.store.message(res.body.result.roomMessageId)!;
+  const plan = a.rooms.roomOf(project.id, 'plan')!;
+  assert.equal(msg.discussionId, a.rooms.current(plan.id)!.id);
+  assert.match(msg.text, /\*\*Clarification:\*\* Only CSV\.[\s\S]*Please update the step's documents/);
+  assert.equal(ctoEvents('block_resolved').find(e => e.payload.itemId === bare.id)!.payload.roomMessageId, msg.id);
+  await a.engine.waitIdle(msg.discussionId);
 });

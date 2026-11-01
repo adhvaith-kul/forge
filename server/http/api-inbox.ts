@@ -28,6 +28,7 @@ import type { Decisions, DecisionOption } from '../core/decisions.ts';
 import { answerDecision, DecisionError, type AnswerDeps } from '../core/decisions.ts';
 import type { AgentNode } from '../orchestrator/types.ts';
 import type { Question } from '../orchestrator/cto/memory.ts';
+import type { QuestionBlock } from '../orchestrator/feedback.ts';
 import type { ProviderAdapter } from '../providers/types.ts';
 import type { RunConfigProposal } from '../run/config.ts';
 
@@ -56,7 +57,8 @@ export type InboxItem = Base & (
   | { kind: 'design_version'; documentId: string; versionId: string; number: number; approvedNumber: number | null; note: string; documentChanged: boolean; screens: number }
   | { kind: 'knowledge'; itemId: string; kbKind: string; body: string }
   | { kind: 'decision'; requestId: string; participantId: string; options: DecisionOption[]; recommended: number | null; documentId: string | null; section: string | null; discussionId: string; runProposal?: RunConfigProposal }
-  | { kind: 'cto_question'; questionId: string; options: string[]; blocksTickets: string[]; runProposal?: RunConfigProposal }
+  /** block: the blocked roadmap item the question resolves (§2.2a), with its current acceptance criteria for Relax. */
+  | { kind: 'cto_question'; questionId: string; options: string[]; blocksTickets: string[]; runProposal?: RunConfigProposal; block?: QuestionBlock }
   | { kind: 'worker_input'; nodeId: string; ticketId: string | null; waitingFor: string | null }
   | { kind: 'merge'; mergeId: string; ticketId: string; reasons: string[] }
   | { kind: 'ticket_escalated'; ticketId: string; reason: string | null }
@@ -77,6 +79,8 @@ export interface InboxDeps {
   /** The project's rooms and their chapters (core/rooms.ts). */
   rooms: (projectId: string) => { stage: InboxStage; name: string; group: { id: string }; chapters: ChapterView[] }[];
   ctoQuestions: (projectId: string) => Question[];
+  /** The blocked roadmap item a CTO question resolves (orchestrator/feedback.ts), if any. */
+  questionBlock?: (questionId: string) => QuestionBlock | undefined;
   agents: (projectId: string) => AgentNode[];
   tickets: (projectId: string) => { id: string; title: string; state: { phase: string; paused: { reason: string } | null; attempt?: number }; escalation: { reason?: string } | null; updatedAt: string }[];
   merges: (projectId: string) => { id: string; ticketId: string; ticketTitle: string; reasons: string[]; createdAt: string }[];
@@ -172,7 +176,8 @@ export async function inboxItems(d: InboxDeps, projectId: string): Promise<Inbox
   const ticketTitle = (id: string | null) => (id ? tickets.find(t => t.id === id)?.title ?? id : null);
   for (const q of d.ctoQuestions(projectId)) {
     items.push({ id: `cto_question:${q.id}`, kind: 'cto_question', stage: 'build', title: q.text, where: 'CTO', createdAt: q.createdAt,
-      questionId: q.id, options: q.options, blocksTickets: q.blocksTickets, ...withProposal(d.runProposal?.byQuestion(q.id)) });
+      questionId: q.id, options: q.options, blocksTickets: q.blocksTickets, ...withProposal(d.runProposal?.byQuestion(q.id)),
+      ...((b => (b ? { block: b } : {}))(d.questionBlock?.(q.id))) });
   }
   const nodes = d.agents(projectId);
   for (const n of nodes.filter(x => x.state === 'waiting_input')) {

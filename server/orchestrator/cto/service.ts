@@ -40,7 +40,7 @@ import { CTO_MESSAGE_DESIGN_NOTE, WORKER_PROMPT_FOR, type TicketController } fro
 import { DESIGN_CHANGE_OPTIONS } from '../designChanges.ts';
 import { describeClaudeTool } from '../../providers/claude-cli/builtinTools.ts';
 import type { ToolLabel } from '../../core/toolLabel.ts';
-import { CtoError, checkCtoChoice, type CtoEvent, type CtoMemory, type CtoState, type Question } from './memory.ts';
+import { CtoError, checkCtoChoice, closedMessage, type CtoEvent, type CtoMemory, type CtoState, type Question } from './memory.ts';
 import { ctoTools, sameModel, type CtoActions, type CtoTool, type CtoToolCtx, type SpawnRefusalCode } from './tools.ts';
 import type { MergeExecutor } from '../merger.ts';
 import { SAME_MODEL_NOTE } from '../controller.ts';
@@ -187,7 +187,7 @@ export class CtoService {
     const fb = this.o.feedback?.();
     const q0 = this.o.memory.question(id);
     if (!q0) throw new CtoError('Question not found.', 404);
-    if (q0.status !== 'open') throw new CtoError('This question was already answered.', 409);
+    if (q0.status !== 'open') throw new CtoError(closedMessage(q0), 409);
     // A design change request (§3.7c) is decided only by one of its two fixed options, never by free text alone.
     const controller = this.o.controller?.();
     const pending = controller?.designChanges.forQuestion(id);
@@ -199,6 +199,8 @@ export class CtoService {
       const q = this.o.memory.answer(id, a);
       return { q, outcome: fb?.answered(q, { acceptance: a.acceptance }) };
     });
+    // Clarify: the owner's answer goes to the room that owns the document, after the answer is recorded (§2.2a).
+    const clarified = fb && outcome ? fb.afterResolution(outcome) : null;
     const decided = pending && controller && q.answerOption !== null ? controller.designChanges.decide(id, q.answerOption, q.answerText) : undefined;
     if (decided?.status === 'approved') controller!.designChangeApproved(decided);
     this.o.onQuestionAnswered?.(q);
@@ -206,7 +208,8 @@ export class CtoService {
     this.enqueue(q.projectId, 'question_answered', {
       questionId: q.id, question: q.text, option: q.answerOption, optionText: q.answerOption !== null ? q.options[q.answerOption] : null, text: q.answerText,
       ...(decided ? { designChange: { id: decided.id, ticketId: decided.ticketId, status: decided.status } } : {}),
-      ...(outcome ? { knowledgeId: outcome.knowledgeId, itemId: outcome.itemId, resolution: outcome.resolution, cancelledTicket: outcome.cancelledTicket } : {}),
+      ...(outcome ? { knowledgeId: outcome.knowledgeId, itemId: outcome.itemId, resolution: outcome.resolution, cancelledTicket: outcome.cancelledTicket,
+        supersededQuestions: outcome.superseded, ...(clarified ? { roomMessageId: clarified.messageId, room: clarified.room } : {}) } : {}),
     }, `answer:${q.id}`);
     return q;
   }
@@ -227,7 +230,7 @@ export class CtoService {
   }
 
   /** The owner resolved a block that has no open question (§2.2a): the CTO is told, to pick the work up again. */
-  blockResolved(projectId: string, p: { itemId: string; resolution: string; label: string; text: string | null; cancelledTicket: string | null }) {
+  blockResolved(projectId: string, p: { itemId: string; resolution: string; label: string; text: string | null; cancelledTicket: string | null; roomMessageId?: string | null }) {
     this.enqueue(projectId, 'block_resolved', p, `block_resolved:${p.itemId}:${newId('x')}`);
   }
 
@@ -267,7 +270,8 @@ export class CtoService {
       pendingEvents: pending,
       wakingEvents: waking,
       messages: m.messages(projectId),
-      questions: m.questions(projectId),
+      // Each question with the blocked item it resolves (§2.2a; its acceptance criteria prefill Relax), when it has one.
+      questions: m.questions(projectId).map(q => { const b = q.status === 'open' ? this.o.feedback?.()?.questionBlock(q.id) : undefined; return b ? { ...q, block: b } : q; }),
       decisions: m.decisions(projectId),
       notes: m.notes(projectId),
       statusPosts: m.posts(projectId),

@@ -325,7 +325,7 @@ export function ctoTools(deps: { roadmap: Roadmap; tickets: Tickets; agents: Age
     {
       act: true,
       describe: (a, c) => label('merge', { noun: 'ticket', ...ticketObj(c.projectId, a.ticket_id) }),
-      spec: { name: 'merge_ticket', description: 'Merge a ticket whose approved output is ready to merge (only under the owner\'s "CTO merges eligible changes" policy; anything waiting for the owner is theirs). The app re-checks eligibility against the current base branch, merges in its own copy of the repository (never pushed), runs the checks on the merge result and marks the roadmap item Done. Otherwise it refuses with the reasons; conflicts or failing checks on the merge result send the ticket back to its worker.',
+      spec: { name: 'merge_ticket', description: 'Merge a ticket whose approved output is ready to merge (only under the owner\'s "CTO merges eligible changes" policy; anything waiting for the owner is theirs). Refused while the ticket\'s roadmap item is blocked (e.g. an open spec issue): the change waits until the owner resolves the block. The app re-checks eligibility against the current base branch, merges in its own copy of the repository (never pushed), runs the checks on the merge result and marks the roadmap item Done. Otherwise it refuses with the reasons; conflicts or failing checks on the merge result send the ticket back to its worker.',
         parameters: obj({ ticket_id: S('Ticket id') }, ['ticket_id']) },
       async run(a, c) { const r = await actions.mergeTicket(c.projectId, ownTicket(c.projectId, a.ticket_id).id); actions.changed(c.projectId, 'tickets'); return r; },
     },
