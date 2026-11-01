@@ -117,7 +117,7 @@ export function CommandPalette({ onClose, onNewProject, onProjectSettings }: { o
     const walk = (nodes: RoadmapNode[]) => { for (const n of nodes) { add('Roadmap', n.id, n.title, () => openRoadmapItem(n.id), n.level); walk(n.children); } };
     walk(roadmap?.tree ?? []);
     for (const t of tickets ?? []) add('Tickets', t.id, t.title, () => openTicket(t.id), t.state.phase.replace('_', ' '), 'ticket');
-    for (const [tab, name] of [['appearance', 'Appearance'], ['accounts', 'Accounts'], ['defaults', 'Defaults'], ['shortcuts', 'Shortcuts and data']] as const) {
+    for (const [tab, name] of [['appearance', 'Appearance'], ['accounts', 'Accounts'], ['defaults', 'Defaults'], ['budgets', 'Budgets'], ['shortcuts', 'Shortcuts and data']] as const) {
       add('Settings', tab, `Settings · ${name}`, () => openSettings(tab), undefined, 'settings');
     }
     for (const [i, p] of orderProjects(projects).entries()) add('Projects', p.id, p.name, () => void attempt(() => switchProject(p.id)), i < 9 ? digitKeys('app.project', i + 1) : undefined);

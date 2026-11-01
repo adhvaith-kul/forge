@@ -15,11 +15,13 @@ import { AgentReply } from './AgentReply.tsx';
 import { CodeDiff } from './CodeDiff.tsx';
 import { CommitHash, SHORT_SHA } from '../CommitHash.tsx';
 import {
-  Button, EmptyState, IconButton, LinkButton, Menu, MenuItem, MetaLine, SectionHeader, StateGlyph, Status, Tabs, Tag, confirmAction, cx, type StatusKind,
+  Button, EmptyState, Icon, IconButton, LinkButton, Menu, MenuItem, MetaLine, SectionHeader, StateGlyph, Status, Tabs, Tag, confirmAction, cx, type StatusKind,
 } from '../../ui/index.ts';
 import { MAX_ATTEMPTS, MAX_OUTPUTS, PAUSE_LABEL, PHASE_LABEL, elapsed, fmtDuration, fmtTokens, isTerminal, useNow } from './shared.tsx';
 import { agentName, agentTask, shownState } from '../../teamModel.ts';
 import { ticketAgents, ticketNeeds } from '../../buildModel.ts';
+import { openRunPanel, putStatus, useRun } from '../../runStore.ts';
+import { RUN_STATE_LABEL, isActive, ticketTarget } from '../../runModel.ts';
 
 type TvTab = 'summary' | 'changes' | 'reviews' | 'agents' | 'log';
 const NO_MERGES: MergeCard[] = [];
@@ -40,6 +42,34 @@ function phaseStatus(t: Ticket, needsYou: boolean): { kind: StatusKind; label: s
   if (needsYou) return { kind: 'review', label };
   if (t.state.paused || p === 'open') return { kind: 'neutral', label };
   return { kind: 'progress', label };
+}
+
+/**
+ * "Run this ticket": the product from this ticket's current output (target ticket:<id>, docs/ARCHITECTURE.md §9a), so the
+ * owner can try the change before approving its merge. Starts it and opens the Run panel on it; while it runs, the button
+ * shows its state and opens the panel. With no run configuration, it opens the panel's Set up.
+ */
+function RunTicketButton({ ticketId }: { ticketId: string }) {
+  const pid = useStore(s => s.activeProjectId);
+  const target = ticketTarget(ticketId);
+  const run = useRun(s => s.view?.targets.find(x => x.target === target));
+  const configured = useRun(s => !!s.view?.config);
+  const [busy, setBusy] = useState(false);
+  if (!pid) return null;
+  if (run && isActive(run.state)) {
+    return <Button size="sm" onClick={() => openRunPanel(target)} data-tip="This ticket's run · open the Run panel">
+      <span className="run-ctl-live" aria-hidden="true" />{RUN_STATE_LABEL[run.state]}</Button>;
+  }
+  const go = async () => {
+    openRunPanel(target);
+    if (!configured) return;
+    setBusy(true);
+    const r = await attempt(() => api.runStart(pid, target));
+    setBusy(false);
+    if (r) putStatus(r.run);
+  };
+  return <Button size="sm" loading={busy} onClick={() => void go()}
+    data-tip="Run the product from this ticket's change, on your computer, to try it before approving the merge"><Icon name="play" size={12} /> Run this ticket</Button>;
 }
 
 /** The open ticket's place in the list (TicketsView's order): "2 / 7" and its neighbours for ↑ ↓ (Linear's stepper). */
@@ -95,6 +125,7 @@ export function TicketView({ t, nav }: { t: Ticket; nav?: TicketNav | null }) {
           <h2 className="tv-title" data-tip={t.title}>{t.title}</h2>
           <Status kind={st.kind} dot={st.kind !== 'progress'}>{st.label}</Status>
           <span className="spacer" />
+          {(detail?.outputs?.length ?? 0) > 0 && t.state.phase !== 'cancelled' && <RunTicketButton ticketId={t.id} />}
           {nav && (
             <span className="tv-step" role="group" aria-label="Ticket in the list">
               <span className="num tv-step-pos">{nav.index + 1} / {nav.total}</span>

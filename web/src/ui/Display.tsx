@@ -251,3 +251,19 @@ export function HelpDisclosure({ label, children }: { label?: string; children: 
   const id = useId();
   return <>{<HelpToggle open={open} onToggle={setOpen} controls={id} label={label} />}{open && <HelpPanel id={id}>{children}</HelpPanel>}</>;
 }
+
+/**
+ * One setting (ChatGPT's and Claude's settings): the label (and its hint) on the left, the control on the right, in a
+ * 48px row; rows are divided by hairlines. Narrow: the control goes under the label.
+ */
+export function SettingRow({ label, hint, tip, children }: { label: ReactNode; hint?: ReactNode; tip?: string; children: ReactNode }) {
+  return (
+    <div className="settings-row">
+      <div className="settings-row-label">
+        <span className="field-label" data-tip={tip}>{label}</span>
+        {hint && <span className="field-hint">{hint}</span>}
+      </div>
+      <div className="settings-row-control">{children}</div>
+    </div>
+  );
+}

@@ -345,7 +345,8 @@ OS): the ring stands still, the dots hold at full strength, the star is still, `
                                                       ‾‾‾‾‾‾‾ 2px sand rule
 ```
 - One top bar on every page (Claude Code's: 45px with its hairline, 8px insets at both ends, every control 28px): the
-  breadcrumb, `meta`, the view tabs, then (right) the stage's activity, its controls, its one strong action and ⋯.
+  breadcrumb, `meta`, the view tabs, then (right) the stage's activity, its controls, its one strong action, the Run
+  control (see Run) and ⋯.
   Pages are siblings: no back arrows (Inbox, Library, Usage and Settings use the same header). When the sidebar is
   hidden (collapsed, or a window < 900px) a sidebar button comes first.
 - **Breadcrumb** (Claude.ai's "Projects / Name ▾"): `◆ Project ▾ / Stage / Object`. The project segment is the project
@@ -398,6 +399,41 @@ views (`ChatView`):
 - Props: `id`, `conversation`, `output`, `outputLabel` (names the pane and its buttons), `outputBar?`, `className?`.
   CSS: `.cl` with `.is-chat | .is-split | .is-output`, `.cl-chat`, `.cl-output`, `.cl-bar`; `.pane-title` for a plain
   name in a bar; `.doc-scroll` for a document filling a pane.
+
+### Run (`components/Run.tsx`, `web/src/runModel.ts`, `web/src/runStore.ts`, `styles/run.css`)
+Run the product (docs/ARCHITECTURE.md §9a; Conductor's Run panel). Nothing is guessed: the configuration is the owner's,
+or an agent's proposal the owner accepted.
+- **Run control**: the page header's last control before ⋯ on every project page (`HeaderEndSlot`, provided by the app;
+  not on Settings or Usage). Idle: `▶ Run` (starts Main; with no configuration it opens Set up; a draft-coloured dot when
+  an agent proposed one) and a terminal button for the panel. Setting up / starting: `○ Starting…` · ■. Running:
+  `● Running` (opens the panel) · `Open ↗` (the address, a new tab) · ■ Stop. Failed: `Failed` in the danger colour, the
+  error as its tooltip; it opens the panel. Which run the header shows (fixed): Main, unless Main is not in progress
+  and not failed while a ticket's run is in progress.
+- **Run panel**: a right-side sheet with the reading panel's look and bounds (45px header with 8px insets; 50% of the
+  window within 360–760px; Esc or the scrim closes it): the target (Main or a ticket), its state and commit, Start /
+  Stop / Restart with "Run setup first", the address with Open, the error of a failed run, then the **live log** (Geist
+  Mono 12/18 on the surface; stdout in ink, stderr in the danger colour, the app's own lines in ink-3; it follows new
+  lines while its bottom is within 24px of view and stays put when you scroll up; the page keeps the newest 2,000 lines,
+  `LOG_LINES_MAX`), then the **run configuration** (label/value rows, Edit). The form has one field per configuration
+  field: Command and Setup as **one argument per line** (a line is an argument; nothing is split or unquoted), Folder,
+  Address, Environment as NAME / value rows, Health check address, and the two time limits; the server's refusal shows
+  inline above Save ("Not saved: …").
+- **No configuration**: an empty state that explains it and offers Set up…; an agent's open proposal shows under it
+  readably with **Don't use it** / **Use this run configuration** (the decision's two options). Proposals also reach the
+  Inbox as decision items; their card shows the same configuration rows above the options.
+
+### Budgets (`components/Budgets.tsx`, `web/src/budgetModel.ts`)
+Owner budgets (docs/ORCHESTRATOR.md §3.6), as `SettingRow`s (now in `ui/Display.tsx`). Each limit is **No limit | Limit**
+(a two-way switch) and, for a limit, its amount (output tokens: a whole number; dollars: to the cent). Every number is a
+server sum; dollars are only what OpenRouter reports, and the page says so.
+- **Build settings › Budget** (per project): Today and Total rows (spent beside each: tokens with "n not reported",
+  dollars with how many reports), "Total counted since" with **Reset total…**, and Work's state on top: within budget,
+  a limit reached (nothing has tried to start yet), or **paused** (the open pause: which budget, spent of limit, since).
+- **Settings › Budgets** (all projects): the daily limits for all projects, **Stop new Work at** (1–100%), **Stop
+  discussion replies at** (Off | a percentage), one Save, and every project's state.
+- Labels: the Inbox kind `budget` ("Budget", wallet icon; Open goes to the budget that stopped Work), the CTO's blocked
+  reasons `plan_threshold` / `budget_exhausted`, and the ticket pause `budget_exhausted` ("paused: budget reached").
+  Refetched on `budget.updated`.
 
 ### SplitView (`ui/SplitView.tsx`, `shell.css`)
 A main area and a side panel on the right; only Build uses it (Agents, CTO). No swapping. Two kinds (`kind`):
@@ -520,7 +556,15 @@ Accounts) it is also Open. Decisions and CTO questions are answered in place; pr
 Edit, Reject — it has no other home). Below a 760px page the kind keeps only its icon; below 560 the actions go under the
 text. Keys on the page (`web/src/inboxKeys.ts`, registry ids `inbox.*`; never in fields, dialogs, menus or lists): J / K
 move the selection (the selection grey; the row takes focus), Enter opens, A presses the inline action. `InboxList {
-stage?, emptyText?, exclude?, keys? }` embeds one stage's part (Build's "Needs you", Define's strip) without the keys.
+stage?, emptyText?, exclude?, keys? }` embeds one stage's part (Build's "Waiting for you", Define's strip) without the keys.
+Answers use the shared **decision card** (`DecisionCard.tsx`) for both kinds: an agent's decision request (the
+recommended option chosen to start with, Dismiss beside Send answer) and the CTO's question. A question about a blocked
+roadmap item (`block`, docs/ORCHESTRATOR.md §2.2a) lists the four resolutions, each saying what it needs and does:
+**Clarify** needs your text (Answer stays disabled until it is written); **Relax** opens the item's **current acceptance
+criteria as an editable list** (edit, add, remove rows; Restore the current list) and sends it as `acceptance`;
+Change the approach and Drop need nothing more. A superseded question leaves the Inbox and the CTO's conversation.
+A room message the CTO posted from Build (`meta.specIssue`) carries the tag **Issue from Build** and "Open the roadmap
+item"; the owner's Clarify answer in a room carries **Clarification for Build**.
 The browser tab says `(n) Project · Assembly Line`.
 
 ### Library (`/p/<id>/library`)
@@ -529,7 +573,7 @@ Claude.ai's project page: a reading column of `--doc-w` (768) with the section's
 lists between hairlines. Knowledge titles are 14/500; a row has a kind tag only when its kind is not the one its heading
 names (`KIND_GROUPS[].main`: no "Decision" tag under Decisions).
 
-### Settings (`/settings/<tab>`, `components/Settings.tsx`)
+### Settings (`/settings/<tab>`, `components/Settings.tsx`: Appearance, Accounts, Defaults, Budgets, Shortcuts and data)
 ChatGPT's and Claude's settings: one form column of `--doc-w` (768); sections are cards; each setting is a `SettingRow` —
 the label (and a one-line hint) on the left, the control on the right, 48px, rows divided by hairlines; under a 560px page
 the control goes under its label. Appearance's live preview sits under the controls; its code block scrolls inside it.
@@ -654,14 +698,17 @@ The header: `Build › <open ticket>`, the view tabs **Tickets · Agents · CTO*
 open CTO questions), "● n agents working", "`main` is n commits ahead · Copy pull command" (only while merged work is
 not in the owner's checkout), the **Work mode** switch, ⋯ Build settings. Agents and CTO use a `SplitView`.
 - **Tickets** (default): the list on the left, 320px (`--panel-w`; Claude's panel, GitHub's tree), its filter in a 45px
-  bar, grouped by fixed rules in `buildModel.ts` — **Needs you**, **Running**, **Queued**, **Done** (13px labels on 32px
+  bar, grouped by fixed rules in `buildModel.ts` — **Tickets that need you**, **Running**, **Queued**, **Done** (13px labels on 32px
   rows, with counts). A row: state mark, title, the one word that waits on you, then one line of facts (the active agent,
   output n/3, running time, time since the last event — amber after 10 minutes, `STALE_AFTER_MS`), cut with an ellipsis.
-  The "Needs you" group is the list's one needs count (G15: no separate "Needs you in Build" row). With no ticket open
-  the detail shows `<InboxList stage="build" />`; ✕ in a ticket's header or Esc returns to it. Filter by title
+  The "Tickets that need you" group is the list's one ticket count (G15: no separate needs row). With no ticket open
+  the detail shows **Waiting for you · n** — the Inbox's Build items (`<InboxList stage="build" />`), which count Inbox
+  items, not tickets, so the two numbers have different names; ✕ in a ticket's header or Esc returns to it. Filter by title
   substring; J / K next / previous ticket.
 - **One ticket** (modelled on a pull request): Linear's header — the title (20/28, `--text-object`), status,
-  `2 / 7 ↑ ↓` (its place in the list's order, the same as J / K), ⋯ (Open in Plan, Resume, Revert merge… on a merged
+  **Run this ticket** (once it has an output: the product from this ticket's change, `ticket:<id>`, so you can try it
+  before approving the merge; while it runs it shows the run's state and opens the Run panel), `2 / 7 ↑ ↓` (its place in
+  the list's order, the same as J / K), ⋯ (Open in Plan, Resume, Revert merge… on a merged
   ticket), ✕ — then the meta line (attempt/output, roadmap item, spec and design links, branch, merged by). While
   anything waits, the **decision bar** (Conductor's status bar, `.tv-decide`) sits above the tabs: one 44px line per
   thing — `● Ready to merge · attempt · commit · size · n reasons ▸ · Send back · Approve and merge` (the reasons
@@ -676,7 +723,8 @@ not in the owner's checkout), the **Work mode** switch, ⋯ Build settings. Agen
 - **Changes** (`CodeDiff.tsx`, GitHub's "Files changed"): `git diff <base>...<commit>` — three-dot, against the merge
   base with the current base branch, so later merges never show as deletions. A 44px bar (output, commit, base, totals);
   the file tree (320px, 32px rows, files under their directory; choosing one opens it and scrolls to it) beside the
-  files when the ticket is at least 960px wide (a container query: at 1920 yes, at 1440 and 1280 no); each file's
+  files when the ticket is at least 960px wide (a container query: at 1920 yes, at 1440 and 1280 no); narrower, a
+  **Files** toggle (the first control of the bar) opens it over the diff from the left, and picking a file closes it; each file's
   header is 44px and sticks while its diff scrolls (`overflow: clip` on the file keeps it sticky); diff rows are 24px
   of 12px mono (`--diff-row`, `--diff-head`). Protected files first; small text files open by default, others load
   when opened; reviewer findings sit under the line their explicit `file:line` names.

@@ -31,8 +31,8 @@ export type RightTab = PaneTab;
 /** The app-wide usage dashboard's route. */
 export const USAGE_PATH = '/usage';
 /** Settings (app-wide): /settings/<tab>. */
-export type SettingsTab = 'appearance' | 'accounts' | 'defaults' | 'shortcuts';
-export const SETTINGS_TABS: SettingsTab[] = ['appearance', 'accounts', 'defaults', 'shortcuts'];
+export type SettingsTab = 'appearance' | 'accounts' | 'defaults' | 'budgets' | 'shortcuts';
+export const SETTINGS_TABS: SettingsTab[] = ['appearance', 'accounts', 'defaults', 'budgets', 'shortcuts'];
 export const settingsPath = (tab: SettingsTab) => `/settings/${tab}`;
 const SETTINGS_RE = /^\/settings(?:\/([a-z]+))?\/?$/;
 /** The tab a /settings URL names (unknown or missing tab: Appearance), or undefined for other URLs. */
@@ -126,6 +126,8 @@ export interface State {
   chapterJump: { id: string; seq: number } | null;
   /** The open Build sub-tab (also in the URL). */
   buildTab: BuildTab;
+  /** Build settings, open on this section (the ⋯ menu; an Inbox budget item opens Budget); null: closed. */
+  buildSettings: BuildSettingsSection | null;
   /** The ticket whose details are open in Build › Tickets. */
   workTicket: string | null;
   /** The open sub-tab of Build › CTO. */
@@ -192,6 +194,7 @@ let state: State = {
     : roadmapProjectFromPath(location.pathname) ? 'roadmap' : workFromPath(location.pathname) ? 'work' : 'main',
   buildTab: (typeof location === 'undefined' ? undefined : workFromPath(location.pathname)?.tab) ?? 'tickets',
   ctoTab: 'chat',
+  buildSettings: null,
   inboxFilter: typeof location === 'undefined' ? 'all' : inboxFilterFromSearch(location.search),
   libraryTab: (typeof location === 'undefined' ? undefined : libraryFromPath(location.pathname)?.tab) ?? 'knowledge',
   wrapUpOpen: false,
@@ -856,6 +859,12 @@ export function openBuild(tab: BuildTab = state.buildTab, id: string | null = ta
 /** For links elsewhere in the app (Review, a CTO reply, the composer): Build › Tickets, or Agents with one agent open. */
 export function openWork(nodeId: string | null = null) { if (nodeId) selectWorkNode(nodeId); else openBuild('tickets'); }
 export function selectBuildTab(tab: BuildTab) { openBuild(tab); }
+export type BuildSettingsSection = 'reviews' | 'budget' | 'cto';
+/** Opens Build with its settings on one section (null closes them). */
+export function openBuildSettings(section: BuildSettingsSection | null) {
+  if (section && state.appView !== 'work') openBuild(state.buildTab);
+  setState({ buildSettings: section });
+}
 /**
  * One destination per kind of link: an agent's id opens its transcript in Build › Agents (null closes it); `ticket:<id>`
  * opens that ticket in Build › Tickets; `cto` opens the CTO view. `replace` updates the URL without a new history entry
@@ -1208,7 +1217,21 @@ function applyToSnapshot(projectId: string, e: AppEvent) {
   }
 }
 
+/**
+ * Events that are not about a discussion and that a page keeps in its own state (the Run panel, the budget settings)
+ * reach it through these listeners: product_run.updated / product_run.log / run_config.updated / budget.updated.
+ */
+type SideEvent = Extract<AppEvent, { type: 'product_run.updated' | 'product_run.log' | 'run_config.updated' | 'budget.updated' }>;
+const sideListeners = new Set<(e: SideEvent) => void>();
+export function onSideEvent(fn: (e: SideEvent) => void): () => void { sideListeners.add(fn); return () => { sideListeners.delete(fn); }; }
+
 function applyEvent(e: AppEvent) {
+  if (e.type === 'product_run.updated' || e.type === 'product_run.log' || e.type === 'run_config.updated' || e.type === 'budget.updated') {
+    for (const l of sideListeners) l(e);
+    // A budget pause is an Inbox item (kind budget); a change can create or clear it.
+    if (e.type === 'budget.updated') scheduleInbox();
+    return;
+  }
   if (e.type === 'usage.updated' || e.type === 'consumption.updated') { scheduleUsageRefetch(250); return; }
   if (e.type === 'settings.updated') { void loadSettings(); return; }
   if (e.type === 'run.updated') {
@@ -1363,7 +1386,7 @@ export function connectEvents() {
   source.addEventListener('provider.status', () => { void refreshProviders(); scheduleInbox(); });
   for (const t of ['message.created', 'message.updated', 'run.updated', 'run.delta', 'run.activity', 'discussion.updated', 'artifact.updated', 'kb.updated', 'sources.updated',
     'usage.updated', 'consumption.updated', 'roadmap.updated', 'agent.updated', 'ticket.updated', 'work_mode.updated', 'cto.updated', 'settings.updated', 'room.updated',
-    'decision.updated']) {
+    'decision.updated', 'product_run.updated', 'product_run.log', 'run_config.updated', 'budget.updated']) {
     source.addEventListener(t, ev => {
       try { enqueue(JSON.parse((ev as MessageEvent).data) as AppEvent); } catch { /* ignore malformed */ }
     });

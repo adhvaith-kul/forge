@@ -22,12 +22,15 @@ test('tokens: list panels 320 (Claude), tables capped at 1280 (GitHub), diff row
   assert.match(t, /--text-object: calc\(20px \* var\(--fs\)\); --lh-object: calc\(28px \* var\(--fs\) \* var\(--ls\)\);/);
 });
 
-test('Tickets: a 320px list with no "Needs you in Build" row (G15: the Needs you group is the one count); Esc closes the ticket', () => {
+test('Tickets: a 320px list with no "Needs you in Build" row (G15: the list\'s group is the one ticket count); the overview counts Inbox items under its own name; Esc closes the ticket', () => {
   const css = read('styles/build.css');
   assert.match(rule(css, '.bt'), /grid-template-columns: var\(--panel-w\) minmax\(0, 1fr\)/);
   const src = read('components/build/Tickets.tsx');
   assert.doesNotMatch(src, /bt-needs-row/);
-  assert.equal((src.match(/Needs you in Build/g) ?? []).length, 2, 'only the overview (its label and heading) names it');
+  // Two different counts, two different names: the overview's Inbox items vs the list's tickets (they never read as one).
+  assert.doesNotMatch(src, /Needs you in Build/);
+  assert.match(src, /<SectionHeader as="h2" title="Waiting for you" count=\{buildItems\.length \|\| null\}/);
+  assert.match(read('buildModel.ts'), /needs: 'Tickets that need you'/);
   assert.match(src, /is\('view\.close', e\) && open/);
 });
 

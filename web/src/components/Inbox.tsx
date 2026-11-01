@@ -7,11 +7,14 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api.ts';
 import {
   attempt, confirmChapter, goToStage, loadInbox, loadWork, openDocVersion, openInbox, openKnowledgeItem, openSettings, openStage, openTicket, selectBuildTab,
-  openDesignApproval, selectWorkNode, setDesignView, setState, toast, useStore, type InboxFilter,
+  openBuildSettings, openDesignApproval, selectWorkNode, setDesignView, setState, toast, useStore, type InboxFilter,
 } from '../store.ts';
-import type { CtoQuestion, InboxItem, InboxStage } from '../types.ts';
+import type { CtoQuestion, InboxItem, InboxStage, RunConfigProposal } from '../types.ts';
+import { fmtAmount } from '../budgetModel.ts';
+import { DecisionCard } from './DecisionCard.tsx';
+import { RunConfigSummary } from './Run.tsx';
 import { STAGE_NAME, STAGES } from '../routes.ts';
-import { Button, EmptyState, Field, Icon, PageHeader, RadioGroup, Tag, cx } from '../ui/index.ts';
+import { Button, EmptyState, Icon, PageHeader, cx } from '../ui/index.ts';
 import { hasOpenLayer } from '../ui/overlay/layers.ts';
 import { inboxCommand, inboxStep } from '../inboxKeys.ts';
 import { KbCard } from './Knowledge.tsx';
@@ -23,6 +26,7 @@ import { InlineMarkdown } from './Markdown.tsx';
 export const KIND_LABEL: Record<InboxItem['kind'], string> = {
   chapter_title: 'Chapter title', document_version: 'Document', design_version: 'Design', knowledge: 'Knowledge', decision: 'Decision',
   cto_question: 'CTO question', worker_input: 'Input needed', merge: 'Merge', ticket_escalated: 'Escalation', agent_failed: 'Failed', account: 'Account',
+  budget: 'Budget',
 };
 
 /** "Stage › where" for a row; project-wide items say "Project". */
@@ -117,6 +121,7 @@ export function InboxList({ stage, emptyText, className, exclude, keys }: InboxL
 export const KIND_ICON: Record<InboxItem['kind'], string> = {
   chapter_title: 'heading', document_version: 'doc', design_version: 'designer', knowledge: 'brief', decision: 'decision',
   cto_question: 'help', worker_input: 'reply', merge: 'merge', ticket_escalated: 'alert', agent_failed: 'failed', account: 'account',
+  budget: 'budget',
 };
 
 /**
@@ -160,6 +165,7 @@ function InboxRow({ item, active, onActive }: { item: InboxItem; active: boolean
     case 'ticket_escalated': action = { label: 'Show ticket', act: open, opens: true }; break;
     case 'agent_failed': action = { label: 'Dismiss', act: () => void run(() => api.dismissAgent(item.nodeId)) }; break;
     case 'account': action = { label: 'Open Accounts', act: open, opens: true }; break;
+    case 'budget': action = { label: 'Open budget', act: open, opens: true }; break;
   }
   const answers = item.kind === 'decision' || item.kind === 'cto_question';
   const detail = rowDetail(item);
@@ -223,13 +229,14 @@ function rowDetail(i: InboxItem): string | null {
     case 'ticket_escalated': return i.reason;
     case 'agent_failed': return i.error;
     case 'account': return i.detail;
+    case 'budget': return `${fmtAmount(i.unit, i.spent)} of ${fmtAmount(i.unit, i.limit)}`;
     default: return null;
   }
 }
 
-const asQuestion = (i: Extract<InboxItem, { kind: 'cto_question' }>): CtoQuestion => ({
+const asQuestion = (i: Extract<InboxItem, { kind: 'cto_question' }>): CtoQuestion & { runProposal?: RunConfigProposal } => ({
   id: i.questionId, projectId: '', text: i.title, options: i.options, blocksTickets: i.blocksTickets, status: 'open',
-  answerOption: null, answerText: null, turnId: null, createdAt: i.createdAt, answeredAt: null,
+  answerOption: null, answerText: null, turnId: null, createdAt: i.createdAt, answeredAt: null, block: i.block, runProposal: i.runProposal,
 });
 
 /** Where Open goes for each kind (explicit). */
@@ -246,21 +253,26 @@ export function openItem(i: InboxItem) {
     case 'worker_input': case 'agent_failed': if (i.ticketId) openTicket(i.ticketId); else selectWorkNode(i.nodeId); return;
     case 'merge': case 'ticket_escalated': openTicket(i.ticketId); return;
     case 'account': openSettings('accounts'); return;
+    // The project's own limit is in Build settings › Budget; a limit for all projects in Settings › Budgets.
+    case 'budget': if (i.scope === 'global') openSettings('budgets'); else openBuildSettings('budget'); return;
   }
 }
 
-/** Answer an agent's decision request: pick one option (the recommended one is marked), add a note, send. */
+/**
+ * Answer an agent's decision request on the shared decision card: pick one option (the recommended one is marked and
+ * chosen to start with), add a note, send; or Dismiss. A run-configuration proposal is shown readably above the options.
+ */
 function DecisionAnswer({ item, onDone }: { item: Extract<InboxItem, { kind: 'decision' }>; onDone: () => void }) {
   const people = useStore(s => s.people);
-  const [option, setOption] = useState<string>(item.recommended !== null ? String(item.recommended) : '');
-  const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
-  const send = async () => {
-    if (option === '') return;
-    setBusy(true);
-    const ok = await attempt(() => api.answerDecision(item.requestId, Number(option), note.trim() || undefined));
-    setBusy(false);
-    if (ok) { toast(`Answer sent to ${people[item.participantId]?.name ?? 'the agent'}; recorded as a decision`, 'info'); onDone(); void loadInbox(); }
+  const asker = people[item.participantId];
+  const name = asker?.name ?? 'An agent';
+  const send = async (option: number | undefined, note: string) => {
+    if (option === undefined) return false;
+    const ok = await attempt(() => api.answerDecision(item.requestId, option, note || undefined));
+    if (!ok) return false;
+    toast(`Answer sent to ${name}; recorded as a decision`, 'info'); onDone(); void loadInbox();
+    return true;
   };
   const dismiss = async () => {
     setBusy(true);
@@ -268,24 +280,16 @@ function DecisionAnswer({ item, onDone }: { item: Extract<InboxItem, { kind: 'de
     setBusy(false);
     if (ok) { onDone(); void loadInbox(); }
   };
-  const asker = people[item.participantId]?.name ?? 'An agent';
   return (
-    <form className="inbox-answer decision-answer" onSubmit={e => { e.preventDefault(); void send(); }}>
-      <p className="hint">{asker} asks{item.section ? <> about <strong>{item.where}</strong></> : null}. Your answer goes to {asker} in the {item.stage ? STAGE_NAME[item.stage] : ''} chat and is recorded as a decision.</p>
-      <RadioGroup label="Your choice" value={option} onChange={setOption} options={item.options.map((o, i) => ({
-        value: String(i),
-        label: <>{o.label}{item.recommended === i && <> <Tag tone="accent">Recommended</Tag></>}</>,
-        description: o.consequence || undefined,
-      }))} />
-      <Field label="Note (optional)" hint="Sent with your choice.">
-        <textarea rows={2} value={note} onChange={e => setNote(e.target.value)} maxLength={2000} />
-      </Field>
-      <div className="row inbox-answer-actions">
-        <Button size="sm" disabled={busy} onClick={() => void dismiss()} data-tip="Remove it from the Inbox without answering">Dismiss</Button>
-        <span className="spacer" />
-        <Button size="sm" variant="primary" type="submit" loading={busy} disabled={option === ''}>Send answer</Button>
-      </div>
-    </form>
+    <div className="inbox-answer">
+      <DecisionCard asker={{ name, color: asker?.color }} askedAt={item.createdAt}
+        context={`your answer goes to ${name} in the ${item.stage ? `${STAGE_NAME[item.stage]} ` : ''}chat and is recorded as a decision`}
+        question={item.title} initial={item.recommended} requireOption answerLabel="Send answer"
+        attachment={item.runProposal ? <RunConfigSummary config={item.runProposal.config} /> : undefined}
+        options={item.options.map((o, i) => ({ label: o.label, description: o.consequence || undefined, recommended: item.recommended === i }))}
+        secondary={<Button size="sm" disabled={busy} onClick={() => void dismiss()} data-tip="Remove it from the Inbox without answering">Dismiss</Button>}
+        onAnswer={send} />
+    </div>
   );
 }
 

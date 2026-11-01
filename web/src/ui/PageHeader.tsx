@@ -1,6 +1,6 @@
 // PageHeader: the one header every page uses (docs/DESIGN.md → How to build a stage body). One 45px row, in a fixed order:
 //
-//   [sidebar button*] [◆ Project ▾ / Page / Object ▾]  [view tabs]  ········  [activity] [actions] [primary] [⋯]
+//   [sidebar button*] [◆ Project ▾ / Page / Object ▾]  [view tabs]  ········  [activity] [actions] [primary] [run] [⋯]
 //
 // - The breadcrumb (Claude.ai's "Projects / Name ▾"): the project segment is the project switcher (the app provides it
 //   through ProjectCrumbSlot; app-wide pages such as Settings and Usage have none); the page segment is the stage's or
@@ -9,6 +9,7 @@
 // - The view switch sits in the same place on every page (underlined tabs).
 // - `activity` is the stage's live state ("● 2 working" + Stop; HeaderActivity below); `primary` is the stage's one
 //   primary action; `menu` holds only this page's actions and settings (never app settings).
+// - `run` is the project's Run control (components/Run.tsx), the same on every project page (HeaderEndSlot).
 // - *The sidebar button shows when the sidebar is hidden: collapsed, or a narrow window (configurePageHeader wires it).
 import { createContext, forwardRef, useContext, type ButtonHTMLAttributes, type ReactNode } from 'react';
 import { Button, IconButton, cx } from './Button.tsx';
@@ -22,6 +23,8 @@ export function configurePageHeader(o: { openSidebar: () => void }) { openSideba
 
 /** The breadcrumb's first segment, the project switcher, provided by the app; null on app-wide pages (Settings, Usage). */
 export const ProjectCrumbSlot = createContext<ReactNode>(null);
+/** The header's project-wide control at its right end, before ⋯ (the Run control), provided by the app; null on app-wide pages. */
+export const HeaderEndSlot = createContext<ReactNode>(null);
 
 /**
  * A breadcrumb segment that opens a menu (`◆ Project ▾`, `Chapter 4 ▾`): Claude's 28px title button — 14px text,
@@ -74,6 +77,7 @@ export interface PageHeaderProps<V extends string = string> {
 
 export function PageHeader<V extends string = string>({ n, title, titleTip, object, objectTip, meta, views, activity, actions, primary, menu, menuLabel, className }: PageHeaderProps<V>) {
   const project = useContext(ProjectCrumbSlot);
+  const end = useContext(HeaderEndSlot);
   const tip = titleTip ?? (n !== undefined && title ? `Stage ${n} · ${title}` : undefined);
   return (
     <header className={cx('page-head', className)}>
@@ -82,7 +86,8 @@ export function PageHeader<V extends string = string>({ n, title, titleTip, obje
         <ol>
           {project && <li className="crumb">{project}</li>}
           {title && <li className="crumb"><h1 className="crumb-title" data-tip={tip}>{title}</h1></li>}
-          {object && <li className="crumb crumb-object" data-tip={objectTip}>{object}</li>}
+          {/* A plain-text object (a ticket title) truncates on one line like the other segments; a menu brings its own button. */}
+          {object && <li className="crumb crumb-object" data-tip={objectTip}>{typeof object === 'string' ? <span className="crumb-text">{object}</span> : object}</li>}
         </ol>
       </nav>
       {meta && <span className="page-head-meta">{meta}</span>}
@@ -91,6 +96,7 @@ export function PageHeader<V extends string = string>({ n, title, titleTip, obje
       {activity}
       {actions && <div className="page-head-actions">{actions}</div>}
       {primary}
+      {end}
       {menu && (
         <Menu label={menuLabel ?? `${title ?? 'Page'} actions`} placement="bottom-end" trigger={({ triggerProps }) => (
           <IconButton label={menuLabel ?? `${title ?? 'Page'} actions`} icon="more" {...triggerProps} />
