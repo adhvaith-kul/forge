@@ -23,7 +23,7 @@
 //   merge <ticketId> approve [--note N]             approve a merge that waits for you
 //   merge <ticketId> reject --note N                reject it; the note goes to the worker as findings (required)
 //   answer <questionId> [--option N] [--text T]     answer a question from the CTO
-//   revert <ticketId>                               revert a merged ticket (its step goes back to Ready)
+//   revert <ticketId>                               revert a merged ticket (a step ticket's step goes back to Ready; a docs ticket has no step)
 //
 // Every stage is resumable: finished steps are recorded in <data dir>-demo2/state.json, owner messages carry a fixed
 // client id (the app ignores a repeat), and waiting only reads explicit fields (run, chapter, document, ticket and merge
@@ -757,7 +757,7 @@ async function revert() {
   const id = positional[0] ?? die('revert <ticketId>');
   const t = (await api(`/tickets/${id}`)).ticket;
   if (t.state.phase !== 'merged') die(`"${t.title}" is ${t.state.phase}, not merged.`);
-  confirm([`revert the merge of "${t.title}" with a revert commit in the app's clone; its step goes back to Ready`]);
+  confirm([`revert the merge of "${t.title}" with a revert commit in the app's clone; ${t.kind === 'docs' ? 'it is a docs ticket, so no roadmap step changes' : 'its step goes back to Ready'}`]);
   const r = await api(`/tickets/${id}/revert`, { method: 'POST', body: {} });
   console.log(`Revert: ${r.merge?.status ?? 'done'} ${r.merge?.revertCommit ?? ''}`);
 }

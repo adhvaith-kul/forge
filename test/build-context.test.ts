@@ -209,7 +209,7 @@ test('every reviewer system prompt has the flag-for-owner list and the checks li
 
 test('an OpenRouter reviewer (no checkout) gets the approved documents inline; a checkout reviewer gets their paths', async () => {
   const s = await setup('Inline', {}, {}, { design: true });
-  const out = { id: 'o', ticketId: s.ticket.id, attempt: 1, output: 1, commitSha: 'b'.repeat(40), workerNodeId: null, report: null, createdAt: '' };
+  const out = { id: 'o', ticketId: s.ticket.id, attempt: 1, output: 1, commitSha: 'b'.repeat(40), workerNodeId: null, report: null, reason: null, changedPaths: null, createdAt: '' };
   const inline: string = app.controller['reviewPrompt'](s.t(), out, 'diff', false, null, [], { written: [] });
   assert.match(inline, /## The approved documents for this item[\s\S]*# Specification for ticket[\s\S]*Cups never convert[\s\S]*# Design for ticket[\s\S]*Mockup "week-plan"[\s\S]*# Technical design for ticket[\s\S]*Pure functions/);
   assert.ok(!inline.includes('DRAFT-ONLY'));

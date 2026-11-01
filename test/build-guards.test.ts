@@ -143,7 +143,7 @@ test('a docs ticket copies its sources and merges only: never "needs owner" or a
   assert.deepEqual({ needsOwner: docs.needsOwner, securityRequested: docs.securityRequested, instructions: docs.instructions }, DOCS_TICKET_FIELDS);
   assert.deepEqual(DOCS_TICKET_FIELDS, { needsOwner: false, securityRequested: false, instructions: '' });
   // Its reviewers see the merged tickets and the rule, never the step's acceptance criteria as if this ticket had them.
-  const out = { id: 'o', ticketId: docs.id, attempt: 1, output: 1, commitSha: 'b'.repeat(40), workerNodeId: null, report: null, createdAt: '' };
+  const out = { id: 'o', ticketId: docs.id, attempt: 1, output: 1, commitSha: 'b'.repeat(40), workerNodeId: null, report: null, createdAt: '', reason: null, changedPaths: null };
   const prompt: string = app.controller['reviewPrompt'](docs, out, 'diff', true);
   assert.match(prompt, /## Documentation ticket/);
   assert.ok(prompt.includes(DOCS_REVIEW_RULE));
@@ -266,6 +266,7 @@ test('every CTO tool has a describe(): labels from arguments and named records; 
     ['security_review_request', { ticket_id: T, reason: 'auth' }, 'request', `security review of ${title}`],
     ['design_change_request', { ticket_id: T, change: 'List on phones' }, 'request', `design change for ${title} “List on phones”`],
     ['worker_message', { run_id: 'ag_w', text: 'Hi' }, 'send', 'message to ag_w “Hi”'],
+    ['ticket_rework', { ticket_id: T, findings: 'Fix the README' }, 'request', `changes to ${title} “Fix the README”`],
     ['worker_stop', { run_id: 'ag_w' }, 'stop', 'ag_w'],
     ['review_request', { ticket_id: T, harness: 'codex', model: 'gpt-5.5' }, 'request', `review of ${title} by gpt-5.5`],
     ['merge_ticket', { ticket_id: T }, 'merge', `ticket ${title}`],
