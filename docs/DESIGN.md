@@ -1,11 +1,12 @@
 # Assembly Line design system
 
-**Direction (owner, 2026-10-31): a calm professional tool** — Slack and Linear rather than a terminal costume. Usability
-comes first; style serves reading and steering long conversations and reviewing their output. Inter for the interface
-and chat, JetBrains Mono for code, IBM Plex Serif for documents; the sidebar and the page are two framed panels on a desk;
-colour from real editor schemes. Components are our own small set on design tokens in plain CSS, with no UI library. The
-earlier terminal direction (2026-10-30) and why it was replaced are in `docs/DESIGN-TERMINAL.md` (history only: nothing
-in it is prescriptive any more).
+**Direction (owner, 2026-11-01): a calm professional tool, modelled on Conductor** (the Mac app for running parallel
+coding agents). Usability comes first; style serves reading and steering long conversations and reviewing their
+output. From Conductor we took the layout (a sidebar and the page edge to edge, a centre pane and a side pane), the
+neutral palette where colour marks state only, Geist for everything, Lucide icons, the sidebar's organisation, the
+message and message-box style, and a green action for "this is ready" (its Merge button). Components are our own small
+set on design tokens in plain CSS, with no UI library. Earlier directions are history only: the 2026-10-31 Slack/Inter
+direction is superseded, and `docs/DESIGN-TERMINAL.md` records the 2026-10-30 terminal direction.
 
 ## Brief
 - **Subject:** a workspace where one founder runs a software project with AI agents through four stages — Define,
@@ -16,24 +17,27 @@ in it is prescriptive any more).
 
 ## Principles
 1. **Each stage gets the layout its work needs; one shell makes them one product.** Every page is sidebar + `PageHeader`
-   + body. A stage's output is the main surface on the left; its conversation (or details) is a docked column on the
-   right (see Shell).
-2. **One primary action per place.** Only it is filled (`--accent`); every other action is an outlined secondary button;
-   links only navigate.
-3. **Each colour means one thing** (see Colour roles). Status is a word with a small mark; the mark never carries
-   meaning alone.
-4. **One needs-you mark everywhere:** the amber dot or amber badge. `◐` means only "in progress".
+   + body. A room stage's body is two panes, its output and its conversation; the owner chooses which is the centre
+   (see Shell).
+2. **The interface is neutral; colour is for state.** Ink on canvas for everything you operate; green, amber, red and
+   blue only say what state something is in (see Colour roles).
+3. **One strong button per page, not per row.** The page's main action is the ink-filled `primary` or, for the one
+   "this is ready" action, the green `positive`; every other action, including every row action, is an outlined
+   secondary button; links only navigate.
+4. **One needs-you colour, amber:** a plain amber number, an amber dot, or a 2px amber inner edge on a box that waits —
+   never an amber-filled box. `◐` means only "in progress".
 5. **Navigation rows are rows, not underlined text.** Underline is for links inside prose and explicit link buttons.
 6. **Explicit, never guessed.** Counts, statuses and groupings come from explicit server fields and fixed rules; the UI
-   never parses free-form model text into structure (owner's hard rule).
+   never parses free-form model text into structure (owner's hard rule). Nothing moves on its own: panes swap only when
+   the owner asks.
 7. **Plain, active copy** (`docs/COPY.md`): sentence case, verbs on buttons, errors say what happened and what to do.
-8. **Quality floor:** visible accent focus, WCAG AA for every text role in all six palette variants, every control
-   reachable by keyboard, works from 900px down, reduced motion respected.
+8. **Quality floor:** visible focus, WCAG AA for every text role in both modes, every control reachable by keyboard,
+   works from 900px down, reduced motion respected.
 
 ## Stylesheets
 `palettes.css` (generated colour) → `tokens.css` (derived tints, type, space, shape, motion, layout) → `base.css` (reset,
-type, Markdown, spinner, typing dots) → `web/src/ui/ui.css` (component set) → `app.css` (shared screens: the
-conversation, documents, knowledge, sources, usage, settings, Build's shared pieces) → `shell.css` (page header,
+type, Markdown, spinner, typing dots) → `web/src/ui/ui.css` (component set) → `app.css` (the frame and shared screens:
+the conversation, documents, knowledge, sources, usage, settings, Build's shared pieces) → `shell.css` (page header,
 workspace, sidebar navigation, Inbox, Library, palette) → one file per stage body (`define.css`, `design.css`,
 `plan.css`, `build.css`, plus `activity.css`). Components use tokens only; a one-off value needs a comment saying why.
 `test/css-classes.test.ts` fails when a component sets a class no stylesheet defines; `test/spacing.test.ts` rejects raw
@@ -41,84 +45,91 @@ pixel margins, paddings and gaps.
 
 ## Colour
 
-### Three schemes × light/dark, semantic roles only
-Tokyo Night (default), Kanagawa and Catppuccin, each with a dark and a light variant (Settings › Appearance; "System"
-follows macOS). `web/tools/palettes.mjs` generates `palettes.css` from the official palettes and verifies WCAG AA
-(4.5:1) for every text role on canvas and surface, shading a colour that falls short by the smallest step (dark: toward
-the variant's own foreground; light: toward black, keeping the hue). Regenerate with `node web/tools/palettes.mjs`;
-never edit `palettes.css` by hand.
+### One warm-neutral palette, dark and light
+One palette in a dark and a light mode (Settings › Appearance: System, Light or Dark); colour schemes are not a
+setting. Dark is a warm near-black canvas (`#13110F`) with the sidebar a step lighter and raised boxes lighter again;
+light is a white canvas with an off-white sidebar (`#FBFBFA`) and surfaces a step darker (saturated fills, so tints read
+as amber, green and red on white). `web/tools/palettes.mjs` generates `palettes.css` and verifies WCAG AA (4.5:1) for
+every text role on canvas, sidebar, surface and hover (status words also on their own tint; the accent, never text, at
+3:1), shading a colour that falls short in 2% steps and printing the change. Ink is ≈ 16:1 in both modes; ink-3 ≈ 5.6:1
+(dark), 5.2:1 (light). Regenerate with `node web/tools/palettes.mjs`; never edit `palettes.css` by hand.
 
 | Token | Use |
 |---|---|
-| `--desk` | behind the panels (the gaps around the sidebar and the page) |
-| `--canvas` | the page and every panel's background |
-| `--sidebar` | the sidebar (a step below the canvas in light modes; the canvas in dark modes) |
-| `--surface`, `--surface-hover` | wells, code blocks, inactive areas; hover |
-| `--line`, `--line-strong`, `--frame` | rules inside panels; control borders; panel, dialog and menu frames |
+| `--canvas` | the page and every pane's background |
+| `--sidebar` | the sidebar |
+| `--desk` | equals `--canvas` (there are no gaps between panes); kept for the design board and the scrim mix |
+| `--surface`, `--surface-hover` | wells, code blocks, the message box, secondary buttons; hover |
+| `--sel-bg`, `--sel-ink` | the selected row, tab or segment (a neutral grey) |
+| `--line`, `--line-strong`, `--frame` | hairlines inside panes; control borders and the sidebar edge; dialog, menu and focused-box frames |
 | `--ink`, `--ink-2`, `--ink-3` | primary, secondary and tertiary text (all ≥ 4.5:1) |
-| `--accent`, `--accent-ink`, `--accent-2` | focus, the primary action, links, work in progress; text on accent; secondary accent |
+| `--accent` | warm sand: the focus ring, the caret, the current tab's rule, work in progress. Never links, never the primary button |
+| `--primary`, `--primary-ink` | the neutral primary button and Send: ink-coloured fill, canvas-coloured text |
 | `--info` | unseen or changed since you looked |
 | `--approved`, `--draft`, `--danger` | done or approved; needs you (amber); failed or destructive |
-| `--draft-fill`, `--approved-fill`, `--danger-fill`, `--info-fill`, `--tint-pct` | the hues tints are mixed from, and how much |
-| `--sel-bg`, `--sel-ink` | the selected row, tab or segment |
+| `--approved-fill`, `--draft-fill`, `--danger-fill`, `--info-fill`, `--tint-pct` | the hues tints are mixed from, and how much |
 | `--syn-*` | code highlighting (keyword, string, number, function, type, comment, attr) |
-| `--avatar-1…6`, `--avatar-N-name`, `--avatar-ink` | participant colours, their AA text variant, initials |
+| `--avatar-1…6`, `--avatar-N-name` | participant colours and their AA text variant |
 | `--series-1…4` | usage charts: Claude, ChatGPT, OpenRouter, fake |
 
-**Tints** (`tokens.css`): `--approved-tint`, `--draft-tint`, `--info-tint`, `--danger-tint` mix the matching fill into the
-canvas by `--tint-pct` (13% dark, 16% light); `--accent-tint` / `--accent-tint-2` mix the accent (12% / 20%); `--scrim`,
-`--msg-hover`, `--msg-owner` are derived the same way. Participant colours appear only on avatars and names.
+**Derived** (`tokens.css`): `--approved-tint`, `--draft-tint`, `--info-tint`, `--danger-tint` mix the matching fill
+into the canvas by `--tint-pct` (14% dark, 12% light). `--accent-tint` is the selection grey (`--sel-bg`) and
+`--accent-tint-2` the hover surface, so a pressed or chosen control is neutral, not coloured. `--msg-owner` (your
+messages) is the hover surface; `--msg-hover` is a 3% ink wash; `--scrim` mixes the desk. Participant colours appear
+only on names and avatars.
 
-**Light modes** (`palettes.mjs` `LIGHT_SURFACES`): each scheme keeps its inks and accents but sits on a near-white canvas
-(≈ #FBFBFC, with a trace of the scheme's hue: Tokyo Night cool, Kanagawa warm, Catppuccin neutral), the sidebar and
-surfaces a step darker and the desk darker again; the selection is a 14% tint of the accent. Needs-you amber is one
-orange-amber (`#C2620A`, shaded to `#A45309` by the AA check, which also checks it on its own tint and on the sidebar)
-instead of the upstream olive/brown. Fills are saturated hues (`LIGHT_FILLS`), so draft, diff and status tints read as
-amber, green and red on white. The light inks are a real ladder: ink ≈ 9:1, ink-2 ≈ 6.5:1, ink-3 ≈ 5:1 on the canvas.
+**Links** are ink with a thin underline at reduced strength that firms up on hover (`.md a` in `base.css`,
+`.link-inline` in `ui.css`); a `title` link underlines on hover.
 
 ### Colour roles
 | Hue | Means | Examples |
 |---|---|---|
-| amber `--draft` | **needs you**: something waits for the owner | "n to you" badges, Inbox kinds, a merge to approve, a question, an unapproved draft or screen, a chapter to confirm, a limit warning |
+| amber `--draft` | **needs you**: something waits for the owner | "to you" counts, a merge to approve, a question, an unapproved draft or screen, a chapter to confirm, a limit warning |
 | cyan `--info` | **unseen or changed** since you looked | Plan's changed-row dot, changed sections in the spec outline, `~` changed blocks in a diff |
-| blue `--accent` | focus, links, the primary action; **work in progress** | spinners, running agents, In progress / In review |
-| green `--approved` | done, approved, merged | |
+| sand `--accent` | focus, the caret, the current tab; **work in progress** | spinners, typing dots, running agents, In progress / In review |
+| green `--approved` | done, approved, merged; the one "this is ready" button | Approve v4, Approve and merge |
 | red `--danger` | failed, refused, destructive | |
 
-`<mark>` (search hits) keeps the amber tint by convention. A count appears only where items wait for the owner (amber
-badge) or as a neutral badge on a section; an unseen change is a cyan dot, never a count. `test/stages.test.ts` pins the
-sidebar stage tones.
+How amber shows: as a plain number (`.nav-count`, `.seg-count`, the sidebar's stage count), an amber dot (`Status`),
+an amber badge on a `Tabs` tab (`.tab-count`), or a 2px amber inner edge on a box that waits (an open CTO question
+`.bc-question`, a ticket's decision bar `.tv-decide`, a waiting org-chart box `.chart-box.tone-attention`; merge reasons
+carry a 2px amber left rule). The Inbox's kind labels are ink-3, not amber. `<mark>` (search hits) keeps the amber tint
+by convention. An unseen change is a cyan dot, never a count. `test/stages.test.ts` pins the sidebar stage tones.
 
 ### Dimming: three ink levels, one rule
-- `--ink`: what you read — titles, names, message and document text, item names in lists.
+- `--ink`: what you read — titles, names, message and document text, item names in lists, links.
 - `--ink-2`: what explains it — hints, labels, captions.
-- `--ink-3`: machine facts that support but never lead — commit hashes, diff stats, times, attempt/output counters. Use
-  `MetaLine tone="meta"` for such a run; a commit hash is always `CommitHash` (7 characters, full hash in the tooltip,
-  click to copy).
+- `--ink-3`: machine facts that support but never lead — commit hashes, diff stats, times, attempt/output counters,
+  section labels. Use `MetaLine tone="meta"` for such a run; a commit hash is always `CommitHash` (7 characters, full
+  hash in the tooltip, click to copy).
 
 ## Type
-- **Inter** (variable; 400, 500 buttons, 600 titles and emphasis): interface and chat (Settings › Appearance can choose
-  another interface font, including monospaced ones, or a font installed on the Mac — checked by measuring, never
-  matched to a similar font).
-- **JetBrains Mono** (400, 400 italic, 700): code, ids and columns of figures; `--font-mono` is fixed whatever interface
-  font is chosen. Ligatures off.
-- **IBM Plex Serif** (400, 400 italic, 600): documents only. Headings carry no `#` marks.
-- Bundled locally (`@fontsource*`, OFL); no network fetch. `font-synthesis: none` (no faux bold or italic).
+- **Geist** (variable; 400, 500 buttons and names, 600 titles and emphasis): interface, chat **and documents**
+  (`--font-ui`; `--font-doc` is `var(--font-ui)`). Headings carry no `#` marks.
+- **Geist Mono** (variable): code, ids, versions and columns of figures (`--font-mono`), fixed whatever interface font
+  is chosen. Ligatures and contextual alternates off in code (`--ff-code`).
+- Both are bundled (`@fontsource-variable/geist`, `@fontsource-variable/geist-mono`, imported in `web/src/main.tsx`);
+  no network fetch. `font-synthesis: none` (no faux bold or italic).
+- **Settings › Appearance offers one font choice** (`web/src/fonts.ts`, `web/src/theme.ts`): Geist (default), Inter,
+  several monospace fonts (JetBrains Mono, IBM Plex Mono, Iosevka, Fira Code, Geist Mono, Commit Mono — loaded only when
+  chosen, `fontLoaders.ts`), or a font installed on the Mac, used only after a check by measuring, never matched to a
+  similar font. There is no separate document font. Settings saved by earlier versions with `palette` or `docFont` still
+  load; those keys are dropped on read (`server/core/appSettings.ts`, `theme.ts normalize`; `test/settings.test.ts`).
 
 | Role | Size / line height | Token |
 |---|---|---|
-| Micro (badges, avatar initials) | 11 / 16 | `--text-micro` |
+| Micro (badges, stage numbers) | 11 / 16 | `--text-micro` |
 | Small (metadata, hints, tabs) | 12 / 18 | `--text-small` |
 | UI (controls, lists, titles) | 13 / 20 | `--text-ui` |
 | Dialog and sheet titles | 15 | `--text-title` |
 | Chat body (Prose) | 14 / 22, max `--reading-measure` (76ch) | `--text-chat` |
-| Document body (serif) | 16 / 26, max 68ch; 15 / 24 in a column | `--text-doc`, `--text-doc-pane` |
-| Document H1 / H2 / H3 (serif) | 22/30, 18/26, 16/26 | `--text-h1…h3` |
+| Document body | 15 / 25, max 68ch (`--measure-doc`); 14 / 23 in a pane | `--text-doc`, `--text-doc-pane` |
+| Document H1 / H2 / H3 | 22/30, 17/26, 15/24 | `--text-h1…h3` |
 | Code / code small | 13 / 20, 12 / 18 | `--text-code`, `--text-code-sm` |
 
 Text size, line spacing and density are owner settings (`--fs`, `--ls`, `--dn`). **Sentence case everywhere:** no all-caps
 labels or tracked-out eyebrows, including group headings in lists. Tabular figures only for counters, badges, version
-lists and number columns. Inline code in serif documents is scaled (`--code-inline-doc`).
+lists and number columns. Inline code in documents is scaled (`--code-inline-doc`, .9em).
 
 **Prose** (`ui/Display.tsx` `Prose`) wraps every reading region — replies, knowledge bodies, wrap-up summaries, the CTO
 chat: line height `--lh-prose`, one `--s-prose` gap between blocks and none between items of one list, measure
@@ -126,53 +137,57 @@ chat: line height `--lh-prose`, one `--s-prose` gap between blocks and none betw
 headings drop the literal `##`. `InlineMarkdown` (`components/Markdown.tsx`) renders one line of an agent's Markdown
 (a question used as a title) with the same parser, inline elements only.
 
+### Icons
+Lucide (`lucide-react` 1.59.0, ISC licence) at a 1.75 stroke. `web/src/ui/Icon.tsx` maps role names ("inbox", "send",
+"swap", "column") to one Lucide icon each, so call sites name roles and one table decides the look. Icons are
+decorative unless given a `label`; an unknown name draws an empty square of the same size.
+
 ## Space, shape, depth, density
 | What | Value | Token |
 |---|---|---|
 | Horizontal spacing | whole `ch` (½ch only inside a control) | `--px-N`, `--gx-N`, `1ch`… |
-| A panel's inner edge (header, content, composer) | 2ch (1ch below 900px) | `--pane-gutter` |
-| Between and around the panels | 6px (1ch in Compact) | `--gap-pane`, `--frame-top` |
+| A pane's inner edge (header, content, message box) | 2ch (1ch in narrow windows) | `--pane-gutter` |
+| Between the sidebar and the page, between panes | none: one hairline | — |
+| An overlay's margin from the window edge | 6px (1ch in Compact) | `--gap-pane` |
 | Small gaps (a control and its hint) | quarter to half a row | `--s-1` … `--s-3` |
 | Between sections | one row | `--s-4` |
 | At the end of a scroll area | two rows | `--s-8` |
 | Row heights | 22–34px | `--row-xs … --row-xl` |
 
-- **Corners:** 10px panels, dialogs and cards (`--r-pane`); 6px controls, menus, code (`--r-control`); 8px message rows;
-  badges are pills.
-- **Depth:** 1px frames separate layers; hairlines divide rows and sections. Shadows only on floating layers: dialogs,
-  the overlay column, the message action toolbar; menus carry a thin desk-coloured ring.
+- **Corners:** 12px for the message box (`--r-box`); 10px for dialogs, cards, your messages, the Inbox list and boxes
+  that wait (`--r-pane`); 6px for controls, menus, chips and code (`--r-control`); badges are pills.
+- **Depth:** one hairline separates regions; shadows only on floating layers — dialogs, the overlay side pane, the
+  message action toolbar; menus carry a thin desk-coloured ring.
 - **Density** (Settings › Appearance): **Comfortable** (default) or **Compact** — every line height one row
-  (`--row-line`), whole-`ch` horizontal spacing, square corners, no spacing step ever zero (`test/ui-consistency.test.ts`).
-  Text keeps its sizes; documents keep their serif measure.
-- **Alignment:** one left edge per panel (header's first control, content, composer at `--pane-gutter`); every control
-  in a header row is one height (`--row-xs`); headers never scroll sideways; shared geometry uses registered lengths
+  (`--row-line`), whole-`ch` horizontal spacing, square controls and panels, no spacing step ever zero
+  (`test/ui-consistency.test.ts`). Text keeps its sizes.
+- **Alignment:** one left edge per pane (header's first control, content, message box at `--pane-gutter`); every control
+  in a header row is one height; headers never scroll sideways; shared geometry uses registered lengths
   (`@property --pane-gutter/--reading-measure/--box-w/--cell-w`), never `ch` across different font sizes.
 
 ## Layout and responsive rules
 ```
-┌ sidebar ─────────────┐ ┌ page ──────────────────────────────────────────────────────────────────────┐
-│ ◆ Learning Platform ▾│ │ 1 Define › Chapter 4 [Spec|Chat]          ● 2 replies  ▣  (PM TL ▾) [Close chapter… ▾] ⋯ │
-│ ⌕ Search…        ⌘K  │ ├──────────────────────────────────────────────────┬─────────────────────────┤
-│ ▣ Inbox            10│ │ main surface: the stage's output                 ┃ column: Chat · Chapter 4│
-│ 1 Define    4 to you │ │ (spec, screens board, roadmap, tickets…)         ┃ conversation or details │
-│ 2 Design    3 to you │ │                                                  ┃                         │
-│ 3 Plan  2 to mark Ready│                                                  ┃ To: PM ▾ · Only when…   │
-│ 4 Build     3 to you │ │                                                  ┃ [Message PM…]           │
-│ ⌄ 3 past chapters    │ │                                                  ┃                         │
-│ Library · Usage · Settings                                                 ┃                         │
-└──────────────────────┘ └──────────────────────────────────────────────────┴─────────────────────────┘
+┌ sidebar ─────────┬ page ─────────────────────────────────────────────────────────────────┐
+│ project switcher │ Stage › object   Tab  Tab               activity  controls  action  ⋯ │
+│ Inbox · Search   ├──────────────────────────────────────────────────┬────────────────────┤
+│ Library          │ centre pane: the conversation (or the output)    │ side pane    ⇄  ▯  │
+│ Stages  1–4      │                                                  │ (the other one)    │
+│ Past chapters    │ ╭ message box ─────────────────────────────────╮ │                    │
+│ Usage         ⚙  │ ╰ To: PM ▾ · mode            New topic  ?  [↑] ╯ │                    │
+└──────────────────┴──────────────────────────────────────────────────┴────────────────────┘
 ```
-Explicit window-width breakpoints; nothing is measured. The sidebar follows `web/src/layout.ts` (`sidebarMode`); a
-stage's right column follows `ui/StageWorkspace.tsx` (`COLUMN.dockAt`).
+The sidebar and the page sit edge to edge with one hairline between them (`app.css` `.app`, `.sidebar`); there are no
+desk gaps and no frame around the pane that holds focus. Explicit window-width breakpoints; nothing is measured. The
+sidebar follows `web/src/layout.ts` (`sidebarMode`); a stage's side pane follows `ui/StageWorkspace.tsx`
+(`COLUMN.dockAt`).
 
-| Window | Sidebar | A stage's right column |
+| Window | Sidebar | A stage's side pane |
 |---|---|---|
-| ≥ 1180px | 232px column | docked, resizable 360–720px, width and open state remembered per stage view |
-| 900–1179px | 44px rail with counts (expands on hover or focus) | overlay from the right with a scrim, closed by default |
+| ≥ 1180px | 248px column | docked on the right, resizable 360–720px (the centre keeps at least 480px), can be hidden |
+| 900–1179px | 44px rail with stage numbers and counts (expands on hover or focus) | overlay from the right (up to 480px) with a scrim, closed by default |
 | < 900px | overlay (the page header shows a sidebar button) | overlay; the gutter drops to 1ch |
 
-Esc closes an overlay. ⌥⌘1/2/3 focus the sidebar, the page and the right column; the panel holding keyboard focus gets
-the accent frame.
+Esc closes an overlay. ⌥⌘1/2/3 focus the sidebar, the page and the right column.
 
 ## Components and roles (`web/src/ui/`)
 One look per role, everywhere, enforced in code: screens reuse `web/src/ui` and never hand-write a `<button>`, a card,
@@ -182,13 +197,13 @@ here, add it to `web/src/ui` and here first.
 
 | Job | Component |
 |---|---|
-| An action | `Button` (`primary` / `secondary` / `danger` / `more`; `sm` / `md`; `pressed`, `loading`), `IconButton` (tooltip = label) |
-| Navigation | `LinkButton`: `inline` (underlined accent: links in prose, explicit link buttons), `row` (an item's name in a list, table or tree: ink, hover background, no underline), `title` (strong, accent on hover), `block` (a quote, callout or chip with its own class); `wrap` to wrap with a sentence |
+| An action | `Button` (`primary` / `positive` / `secondary` / `danger` / `more`; `sm` / `md`; `pressed`, `loading`), `IconButton` (tooltip = label) |
+| Navigation | `LinkButton`: `inline` (underlined ink: links in prose, explicit link buttons), `row` (an item's name in a list, table or tree: ink, hover background, no underline), `title` (strong, underlined on hover), `block` (a quote, callout or chip with its own class); `wrap` to wrap with a sentence |
 | A row in a list or tree | `RowButton` (`selected`, `current`, `expanded`) |
 | A header or toolbar trigger | `Chip` (`inverse` for the "new messages" pill) |
 | One choice among cards or compact rows | `OptionCard` (role=radio; `compact`) |
 | Fields | `Field` (label, input, hint, error), `Checkbox`, `Switch`, `RadioGroup` (native radios drawn as a ring with a filled centre), `Segmented`, `Stepper`, `Select`, `MultiSelect`, `ComboboxPopup` |
-| A view switch | `Segmented` (the chosen option on `--sel-bg`; a "to you" count as an amber badge, `.seg-count`) |
+| A view switch | `Segmented`: borderless text options, the chosen one on `--sel-bg` (`ui.css .segmented`); in a `PageHeader` drawn as underlined tabs. A count after an option is `.seg-count`, a plain amber number |
 | Tabs | `Tabs` (selected on `--sel-bg`; counts as amber badges, unseen as a cyan dot) |
 | A section heading | `SectionHeader` (title, count as a neutral badge, meta, actions); `.subhead` inside a section |
 | A framed block | `Card` (title, `sub`, footer) in a `CardRow` |
@@ -196,30 +211,33 @@ here, add it to `web/src/ui` and here first.
 | An agent's or ticket's state | `StateGlyph` (`st-<state>`; `claude` for Claude's star) |
 | A table whose rows nest | `TreeTable` |
 | An org-chart node / lanes | `ChartBox` (30ch × 3 lines, `tone`), `LaneGrid` |
-| Details beside a view | `SidePane` + `useSidePane` (Build's Agents and Team) |
+| Details beside a view | `SidePane` + `useSidePane` |
 | A ticket's progress | `PhasePipeline` (work › checks › review › merge) |
 | A gauge | `Meter` (`value`, `tone`, `size="sm"`): a solid rounded bar on a quiet track, a tick at the right end marking the limit |
 | A chart colour | `SeriesSwatch` |
 | A kind label | `Tag` (`warn`, `accent`, `info`) |
-| A participant | `Avatar` (initials, or an explicit `label`: the CTO is "CTO"), `ParticipantName` |
-| A count | `.count-badge` / `.section-h-count` (neutral pill); `.nav-count`, `.seg-count`, `.tab-count` (amber: "to you") |
+| A participant | `Avatar` (participant lists and the To: line; not on messages), `ParticipantName` |
+| A count | `.count-badge` / `.section-h-count` (neutral pill); `.nav-count`, `.seg-count` (plain amber number: "to you"); `.tab-count` (amber badge) |
 | Facts on one line | `MetaLine` (`tone="meta"` for machine facts), `CommitHash` |
 | Folding | `Twisty` (one chevron for everything that folds), `Collapsible` ("Show n more lines"), `HelpToggle` / `HelpPanel` / `HelpDisclosure` ("How to read this"; no legend is always on) |
 | Empty or failed content | `EmptyState` (`inline`, `error`), `Banner` (`warn`, `danger`, `info`) |
 | Dialogs | `Dialog` (and the sheet form), `confirmAction({ title, body, confirmLabel, danger })` |
 | Overlays | `Menu`, `Popover`, `Submenu`, `Listbox`, `TooltipLayer` |
 | The page frame | `PageHeader`, `HeaderActivity`, `StageWorkspace`, `ColumnToggle` (see Shell) |
+| An icon | `Icon` (a role name; see Icons) |
 
 ### Buttons by role
 | Role | Look | Use for | Examples |
 |---|---|---|---|
-| `primary` | filled accent | the one main action of a page, card or dialog | Approve v4 · Approve design… · Approve and merge · Answer · Save |
-| `secondary` (default) | outlined on `--surface`; `pressed` for toggles | every other action, including row actions | Review changes · Edit · Open · Retry · Undo · Cancel · Copy pull command |
+| `primary` | ink fill, canvas text (`--primary`) | the one main action of a page, card or dialog | Save · Answer · Send answer · Mark Ready · Create project |
+| `positive` | green fill, white text (`.btn-positive`) | the one "this is ready" action | Approve v4 (Define) · Approve design… (Design) · Approve and merge / Approve merge (Build) |
+| `secondary` (default) | outlined on `--surface`; `pressed` for toggles (selection grey, sand border) | every other action, including every row action | Review changes · Edit · Open · Retry · Undo · Cancel · Copy pull command |
 | `danger` | outlined, danger text | destroys or reverses something | Delete · Revert · Reject · Stop |
 | `more` | chevron + text | shows or hides more of the same place (`aria-expanded` / `aria-pressed`) | Show all 8 · Show as table · Details |
 | `LinkButton` | see above | navigation only, never an action | Show in chat · Open the design document · Transcript |
 
-There is no ghost or link variant of `Button`. Dialog footers: secondary actions, then the primary last on the right.
+There is no ghost or link variant of `Button`. A page has one strong button (`primary` or `positive`), not one per row:
+the Inbox's row actions are all secondary. Dialog footers: secondary actions, then the primary last on the right.
 
 ### Overlays (`web/src/ui/overlay/`)
 - Every panel (menu, popover, listbox) is portalled and anchored to its trigger (`position.ts`): `bottom-start/end`,
@@ -236,13 +254,14 @@ There is no ghost or link variant of `Button`. Dialog footers: secondary actions
 ## Status, marks and the needs-you vocabulary
 - `Status` is a word with a small mark: **draft** and **review** (waits for you) an amber dot · **approved** `✓` ·
   **error** `✗` · **neutral** a hollow ring · **progress** the ring spinner. The word always carries the meaning.
-- `StateGlyph`: running = the accent ring spinner (Claude Code agents and the CTO: Claude's star `✻`) · waiting for
-  input `?` · attention (waits for you) amber dot · done `✓` · failed `✗` · stopped `■` · interrupted `!` · queued `·` · starting
-  `◔` · CTO idle `◆`, asleep or off `◇`.
+- `StateGlyph`: running = the sand ring spinner (Claude Code agents and the CTO: Claude's star `✻`) · waiting for
+  input `?` · attention (waits for you) amber dot · done `✓` · failed `✗` · stopped `■` · interrupted `!` · queued `·` ·
+  starting `◔` · CTO idle `◆`, asleep or off `◇`.
 - **`◐` means only "in progress"** (roadmap status glyphs in `Roadmap.tsx`; the current step of `PhasePipeline`, whose
   other steps are done `✓`, waits for you amber `●`, not yet `○`).
-- **One needs-you mark:** the amber dot (on a row or status) or the amber badge (a count). Design's screen states use it
-  for "changed since approval" and "never approved" alike; the version text beside it tells them apart.
+- **One needs-you colour:** amber, as a number, a dot or a box's inner edge (see Colour roles). Design's screen states
+  use the amber dot for "changed since approval" and "never approved" alike; the version text beside it tells them
+  apart.
 - **Words:** "Needs you" for sections and lists (the Inbox, Build's groups, the Define strip), "n to you" for counts,
   verbs on buttons (Approve, Confirm, Answer…, Review merge, Reply…).
 
@@ -253,95 +272,122 @@ while an agent writes). Claude's star (`ClaudeStar`) cycles its frames. Reduced 
 OS): the ring stands still, the dots hold at full strength, the star is still, `--t-fast` is 0.
 
 ## Accessibility
-- Visible focus: 1px accent ring (`--focus-ring`) on every control; panels get the accent frame when focus is inside.
+- Visible focus: a 1px sand ring (`--focus-ring`) on every control; focused rows in Plan's table get a 2px inset ring.
+  Panes get no frame.
 - Marks are pseudo-elements or `aria-hidden`; roles, names and keyboard paths never depend on them.
 - Every new control has a keyboard path; shortcuts live in one registry (`web/src/shortcuts.ts`) and Settings ›
   Shortcuts and data lists them.
-- AA contrast for every text role in all six variants, checked by `palettes.mjs` at generation.
+- AA contrast for every text role in both modes, checked by `palettes.mjs` at generation.
 
 ## Shell
 
-### PageHeader (`ui/PageHeader.tsx`)
+### PageHeader (`ui/PageHeader.tsx`, `shell.css`)
 ```
-1 Define › Chapter 4   [Spec|Chat]                 ● 2 replies   ▣  (PM TL ▾)  [Close chapter… ▾]  ⋯
+Design › Practice session design  v2 approved   Screens  Document     ● 2 replies  (DE PM)  [Approve design…]  ⋯
+                                                ‾‾‾‾‾‾‾ 2px sand rule
 ```
-- One header on every page, one row: `n Stage › object`, `meta`, the view switch, then (right) the stage's activity,
-  its controls, its one primary action and ⋯. Pages are siblings: no back arrows (Inbox, Library, Usage and Settings
-  use the same header). Narrow windows (< 900px) show a sidebar button first.
-- **Names:** the stage as the sidebar says it (Define, Design, Plan, Build); the room's own name ("Product") is the
-  title's tooltip. The object is what the page shows inside the stage: a chapter, a document, a ticket.
+- One top bar on every page, one row with a hairline under it: `Stage › object`, `meta`, the view tabs, then (right)
+  the stage's activity, its controls, its one strong action and ⋯. Pages are siblings: no back arrows (Inbox, Library,
+  Usage and Settings use the same header). Narrow windows (< 900px) show a sidebar button first.
+- **View tabs** are a `Segmented` drawn as underlined text: the options in ink-3, the current one in ink with a 2px sand
+  rule on the header's bottom edge. A count after a tab is a plain amber number (`.seg-count`).
+- **Names:** the stage as the sidebar says it; the room's own name ("Product") is the title's tooltip. The object is a
+  chapter, a document or a ticket. The stage number (`n`) is in the markup but not drawn.
 - **⋯ holds only this page's actions and settings.** A room's ⋯: Briefing, Repository ▸ (read-only, with its commit),
   Chat settings. Build's ⋯: Build settings. App settings live in Settings and the palette; the project menu holds
   projects, New project, Project settings and Archived projects.
 - **One chapter control:** "Close chapter… ▾" holds Wrap up (summarise; the chapter stays open) and Close chapter (files
   it and starts the next; ⌥N).
 - **Activity:** `HeaderActivity` — "● n replies" (rooms) or "● n agents working" (Build). In a room the activity line
-  above the composer is the one Stop; the header adds Stop only when the conversation is not on screen.
+  above the message box is the one Stop; the header adds Stop only when the conversation is not on screen.
 - Props: `n`, `title`, `titleTip`, `object`, `objectTip`, `meta`, `views`, `activity`, `actions`, `primary`, `menu`,
   `menuLabel`. Container queries: < 640px the object and meta hide; < 520px the activity keeps only its dot.
 
-### StageWorkspace (`ui/StageWorkspace.tsx`)
-`id` (remembers width and open state per stage view, this browser), `main`, `column`, `columnLabel`, `columnHeader?`,
-`defaultWidth?` (360–720, default 440), `defaultOpen?`, `mainLabel?`. Docked (≥ 1180px) the column resizes by drag or
-from its focused handle (← → 16px, ⇧ 64px, Home/End, Enter hides, double-click resets) and collapses to a 28px rail;
-below 1180px it is an overlay. `ColumnToggle { id, label }` is the header button for the same column;
-`useWorkspaceColumn(id)` → `{ shown, setOpen, toggle, width }`.
+### StageWorkspace (`ui/StageWorkspace.tsx`, `shell.css`, `web/src/workspaces.ts`)
+Two panes: the stage's output (`main`) and its conversation or details (`column`). One is the **centre**, the other the
+**side pane** on the right.
+- **Swapping** (`swappable`): the owner chooses which pane is the centre — the Swap button in the side pane's bar, or
+  ⌘\ (`app.swap` in `shortcuts.ts`). Explicit only: nothing swaps because an agent replied. A deliberate review action
+  may put the output in the centre: "Review changes" in Define calls `centreOutput`.
+- **No remount:** both panes keep their place in the React tree and CSS grid areas place them, so scroll positions and a
+  half-written message survive a swap. The centre, the side pane's width and whether it is shown are remembered per
+  workspace id (localStorage `al.workspace.<id>`).
+- **Only the side pane has a bar** (`.ws-pane-head`): its name (`mainHeader` / `columnHeader`), Swap and Hide. The
+  centre sits directly under the page header. A hidden side pane leaves a 36px rail with Show and Swap.
+- **Docked** (≥ 1180px): resizable 360–720px by drag or from its focused handle (← → 16px, ⇧ 64px, Home/End, Enter
+  hides, double-click resets). **Below 1180px** the side pane is an overlay (Esc closes).
+- **Room stages** (`workspaces.ts` `WORKSPACES`): Define, Design and Plan all start chat-first (the owner's choice) with a
+  480px side pane. `revealOutput(stage)` and `revealConversation(stage)` bring a pane on screen without swapping (showing
+  the side pane if it is the hidden one); `centreOutput(stage)` makes the output the centre. Opening a document from a
+  message chip, the Inbox or a view switch reveals the output without swapping.
+- Props: `id`, `main`, `column`, `mainLabel?`, `columnLabel`, `mainHeader?`, `columnHeader?`, `swappable?`,
+  `defaultCentre?` (default `main`), `defaultWidth?` (default 440), `defaultOpen?`. `useWorkspaceColumn(id)` shares the
+  state; `ColumnToggle { id, label }` is a header button for the same side pane.
 
 ### RoomConversation (`components/RoomConversation.tsx`)
 `variant` ('full' | 'column'), `onProviders`, `welcome?`. Renders the open room's chapters, messages, activity line,
-composer and chapter confirm bar. Header pieces are separate exports: `RoomParticipants { onSettings }`, `ChapterMenu`,
+message box and chapter confirm bar. As the centre pane the reading column and the message box keep to the reading
+measure, centred. Header pieces are separate exports: `RoomParticipants { onSettings }`, `ChapterMenu`,
 `roomMenuItems({ onBriefing, onSettings })`, `useRoomActivity()` (→ `{ count, stop }`), `useRoomShortcuts()` (⌥N).
 - **One continuous scroll per room.** Past chapters come first as folded dividers:
   `⌄ <title> · <date> · <n> decisions · <Document> v<n> · <n> roadmap changes` (`chapters.ts dividerParts`; each part
   only when the records have it). Unfolded: the confirmed summary, then the messages, read-only. The current chapter's
   divider carries the day of its first message ("Chapter 4 · Today"); later day changes get their own divider.
-- **Message rows (Slack-style):** a 32px avatar column; header (name in the participant's colour, "You" for the owner,
-  role, `→ to`, time; model, effort and provenance on hover), body (`Prose`), footer. The whole row highlights on hover
-  or focus; the owner's messages carry a soft accent tint, never right-aligned, never a bubble. Reply, Copy, Edit and
-  resend, Retry float in a small toolbar over the row's top right. Replies longer than 24 lines are cut with "Show n
-  more lines" (expanded replies remembered, `messageFooter.ts`).
-- **Footer:** one wrapping row of change chips (`EditChip`, always one row: label cut with …, version never hidden;
-  versions of one document merge into a range "v10 → v11"; mockup screens by document + screen; roadmap changes), then
-  **Activity n**, pending hand-offs and states. A retried failure is one muted line linking to its retry through
-  `meta.retriedAs`.
-- **Activity line + composer:** who is replying, waiting or next (spinner; parts divided by thin rules) with Stop; the
-  To: line holds the recipients and the reply mode ("Only when addressed", automatic up to n, "Until they settle";
-  `MODE_LABEL` / `modeLabel` in `lib.ts`). Starters (`starters.ts`) only prefill the message box.
-- **Confirm bar:** while a closed chapter waits, a bar above the message box (amber rule) says "Chapter n closed. <Lead>
-  proposes “title”." with **Confirm**, **Edit…** and **Skip**.
+- **Messages** (`components/MessageItem.tsx`, `app.css` messages block): no avatars. **Your messages** are raised boxes
+  on the right (`--msg-owner`, at most 80% or 72ch wide); their recipients and time show on hover. **An agent's reply**
+  is plain text (`Prose`) under a name line — name in the participant's colour, role, time; model, effort and sequence
+  number on hover. Reply, Copy, Edit and resend, Retry float in a small toolbar over the message's top right on hover or
+  focus. Replies over 24 lines are cut with "Show n more lines" (`messageFooter.ts`). `test/ui-consistency.test.ts`
+  checks that your messages are boxes on the right and replies have no box.
+- **Footer:** one wrapping row of change chips (`EditChip`: an outlined box with a Lucide icon — document, screen,
+  notes, roadmap — the label cut with …, and the version in mono, never hidden; versions of one document merge into a
+  range "v10 → v11"), then **Activity n**, pending hand-offs and states. A retried failure is one muted line linking to
+  its retry through `meta.retriedAs`.
+- **Activity line:** who is replying, waiting or next (spinner; parts divided by thin rules) with Stop.
+- **Message box** (`components/Composer.tsx`, `app.css` composer block): one rounded box (`--r-box`, 12px, on
+  `--surface`) with the text on top and a toolbar inside along the bottom — on the left **To:** (recipients, a chip
+  that opens the picker) and the reply mode ("Only when addressed", automatic up to n, "Until they settle";
+  `MODE_LABEL` / `modeLabel` in `lib.ts`); on the right **New topic**, a help button (shortcuts and commands) and a
+  small square **Send** (ink fill when there is text). It grows from three lines to twelve. Reply, edit, refused and
+  confirm notices sit as bars above it. Starters (`starters.ts`) only prefill it.
+- **Confirm bar:** while a closed chapter waits, a bar above the message box (amber border) says "Chapter n closed.
+  <Lead> proposes “title”." with **Confirm**, **Edit…** and **Skip**.
 - **Guests:** @suggestions list other rooms' agents as "guest from <Room>"; members and @all first.
 
-### Sidebar (navigation only, `components/Sidebar.tsx`)
+### Sidebar (navigation only, `components/Sidebar.tsx`, `shell.css`)
 ```
-◆ Learning Platform ▾
-⌕ Search…              ⌘K   ← the command palette
-▣ Inbox                  10 ← amber badge: everything waiting for you (⌥0)
-1 Define         4 to you   ← amber badge, opens the Inbox filtered to the stage
-2 Design         3 to you
-3 Plan     2 to mark Ready
-4 Build          3 to you
-⌄ 3 past chapters           ← the current stage's chapters, indented under a thin guide line
-Library
-Usage      Claude 5 h 41%   ← the live plan limit
-Settings
+◆ Learning Platform ▾        ← the project switcher
+▣ Inbox                  10  ← plain amber number: everything waiting for you (⌥0)
+⌕ Search                 ⌘K  ← the command palette
+▤ Library
+─────────────────────────
+Stages                       ← section label (ink-3)
+1 Define                  4  ← bold name + amber count when items wait; the count opens the Inbox for the stage
+2 Design          design draft
+3 Plan          no roadmap yet
+4 Build                   3
+Past chapters          3  ⌄  ← the current stage's past chapters
+─────────────────────────
+◔ Usage   Claude 5 h 41%  ⚙  ← the live plan limit; Settings as an icon button
 ```
-- **One status per stage** (`stageStatus.ts`): if anything in the stage waits, the amber "n to you" badge (the Inbox's
-  count; it opens the Inbox filtered to the stage); otherwise one neutral fact in `--ink-3`, at most 20 characters. An
-  unapproved draft never reads "approved".
-- **Chapters:** only the current stage's past chapters (newest first, 8 before "Show all n"), behind a fold row; the
-  toggle is remembered per project and stage; a chapter waiting for its title says "to confirm" with the amber dot.
-- Rail (900–1179px): stage numbers keep their counts; the Inbox keeps its badge. ⌥1–⌥4 switch stages.
+- **Stages:** each row is a small numbered box, the name, and one right-aligned status (`stageStatus.ts`). If anything
+  in the stage waits, the name is bold and the status is replaced by an amber count (the Inbox's count) that opens the
+  Inbox filtered to the stage; otherwise one neutral fact in `--ink-3`. An unapproved draft never reads "approved".
+- **Past chapters:** only the current stage's (newest first, 8 before "Show all n"), behind a fold row; the toggle is
+  remembered per project and stage; a chapter waiting for its title says "to confirm" with the amber dot.
+- The current row sits on the selection grey. Rail (900–1179px): icons, stage numbers and counts. ⌥1–⌥4 switch stages.
 
 ### Inbox (`/p/<id>/inbox`, ⌥0, `components/Inbox.tsx`)
 One list of explicit kinds from `GET /projects/:id/inbox` (`server/http/api-inbox.ts` lists the event that creates and
 the event that clears each): chapter title, document version, design, knowledge, decision request, CTO question, worker
 input, merge, escalation, failed agent, account. Grouped by stage (project-wide last), oldest first, with a stage filter.
-A row: kind (amber), title (agent-written titles as inline Markdown), "Stage › where", age, a second fact, the one inline
-action and Open. Decisions and CTO questions are answered in place. `InboxList { stage?, emptyText?, exclude? }` embeds
-one stage's part (Build's "Needs you", Define's strip). The browser tab says `(n) Project · Assembly Line`.
+A row: kind (ink-3), title (agent-written titles as inline Markdown), "Stage › where", age, a second fact, the one inline
+action and Open — all secondary buttons. Decisions and CTO questions are answered in place. `InboxList { stage?,
+emptyText?, exclude? }` embeds one stage's part (Build's "Needs you", Define's strip). The browser tab says
+`(n) Project · Assembly Line`.
 
 ### Library (`/p/<id>/library`)
-Knowledge (approved, proposed, rejected), every document with its versions, and sources — a view switch in the header.
+Knowledge (approved, proposed, rejected), every document with its versions, and sources — view tabs in the header.
 
 ### Command palette (⌘K, `components/Palette.tsx`)
 Go to stages and views, the Inbox, Library sections, Usage, Settings tabs, chapters, documents, screens, roadmap items,
@@ -351,27 +397,27 @@ characters it also lists chat messages containing the words (the server's full-t
 selection background.
 
 ## Stage bodies
-Every stage puts its CSS in `web/src/styles/<stage>.css` (imported once in `main.tsx`). Rules: the main surface is the
-stage's output, never a placeholder; one primary action per page; stage-specific settings in the page's ⋯. The old
+Every stage puts its CSS in `web/src/styles/<stage>.css` (imported once in `main.tsx`). Rules: the output pane is the
+stage's output, never a placeholder; one strong action per page; stage-specific settings in the page's ⋯. The old
 side-pane tabs that other code still opens (`store.setRightTab`) route explicitly: Review → Inbox, Knowledge/Sources →
-Library, Roadmap → Plan, Documents → the stage's document view.
+Library, Roadmap → Plan, Documents → the stage's document view. View choices live in the store: `planView`
+(`'roadmap' | 'tech'`) and `designView` (`'screens' | 'document'`); Define has none.
 
 The reference example is Define (`components/Chat.tsx → DefineRoom`):
 ```tsx
+const ws = WORKSPACES.define;
 <main className="chat page-main" aria-label="Define">
-  <RoomHeader stage="define" views={{ label: 'Define view', value: view, onChange: setDefineView,
-    options: [{ value: 'spec', label: 'Spec' }, { value: 'chat', label: 'Chat' }] }}
-    extra={view === 'spec' ? <ColumnToggle id="define" label="Conversation" /> : undefined} … />
-  {view === 'chat'
-    ? <RoomConversation variant="full" onProviders={onProviders} />
-    : <StageWorkspace id="define" mainLabel="Spec" columnLabel="Conversation" defaultWidth={520}
-        columnHeader={<><span className="ws-column-name">Chat</span><span className="ws-column-meta">Chapter 4</span></>}
-        main={<SpecWorkspace />}
-        column={<RoomConversation variant="column" onProviders={onProviders} welcome={<DefineWelcome />} />} />}
+  <RoomHeader stage="define" actions={actions} conversationVisible />
+  <StageWorkspace id={ws.id} swappable defaultCentre={ws.centre} defaultWidth={ws.width} mainLabel="Spec" columnLabel="Chat"
+    mainHeader={<span className="ws-column-name">Spec</span>}
+    columnHeader={<><span className="ws-column-name">Chat</span><span className="ws-column-meta">Chapter 4</span></>}
+    main={<SpecWorkspace />}
+    column={<RoomConversation variant="column" onProviders={actions.onProviders} welcome={<DefineWelcome />} />} />
 </main>
 ```
 
-### Define: Spec · Chat (`components/Spec.tsx`, `styles/define.css`)
+### Define: spec and chat (`components/Spec.tsx`, `styles/define.css`)
+No view tabs: the spec and the conversation are the two panes.
 ```
 › Needs you  Do learners see … · Is partial credit …               (Define's Inbox items not shown elsewhere here)
 Assessment engine spec ▾  ● Draft v4                                 Edit  ⋯
@@ -381,57 +427,58 @@ Outline                 Assessment engine — specification
   Data model        ●  ┃ Data model                                   Changed in v4
 ```
 - The document is the room's document (`groups.document_id`), first in the switcher; ⋯ has "Use as this chat's
-  document" for another one.
+  document" for another one. **Approve vN** is the green `positive` button.
 - Changed sections come only from the server's per-version records (`detail.changes`), matched to headings by exact
   path; `specSections.ts` cuts the text at its headings exactly as the server's `parseSections`. The outline shows when
-  the main surface is ≥ 720px wide; the count menu lists the same sections at any width. Review changes is the exact
-  block diff (`docDiff.ts`) with Undo per change.
-- A message's document chip scrolls the spec to those sections and marks them briefly; it never swaps the surface for
-  a diff.
+  the spec's pane is ≥ 720px wide; the count menu lists the same sections at any width. **Review changes** is the exact
+  block diff (`docDiff.ts`) with Undo per change, and puts the spec in the centre (`centreOutput`).
+- A message's document chip reveals the spec (without swapping), scrolls it to those sections and marks them briefly;
+  it never swaps the pane for a diff.
 - "Needs you" is `InboxList stage="define"` minus what the page shows in its own place (the shown document's version →
-  the approval bar; the chapter title → the confirm bar while the column is open); folded to one line by default, no
-  count (the sidebar has it).
+  the approval bar; the chapter title → the confirm bar while the side pane is shown); folded to one line by default,
+  no count (the sidebar has it).
 - Documents (`components/Documents.tsx`) show one line: the title is the document picker, the status one fact from
-  `docStatus`, Edit, Approve, ⋯ (Rename, New document, Version history, the approved version, export, restore); body serif.
+  `docStatus`, Edit, Approve, ⋯ (Rename, New document, Version history, the approved version, export, restore).
 
-### Design: Screens · Document · Chat (`components/design/*`, `styles/design.css`)
+### Design: Screens · Document (`components/design/*`, `styles/design.css`)
 ```
-2 Design › Practice session design  v2 approved · 3 screens to approve  [Screens|Document|Chat]  ▣ (DE PM) [Close chapter…] [Approve design…] ⋯
-┌ Screens 5 ────────┬ ▣ All screens 5           [Mobile|Tablet|Desktop] [50% ▾] ┬ [Chat · Chapter 4 | Notes 2] ┐
-│ ● Question list v1│ ● Question list  v1 Approved   ● Question  v1 → v2 Changed │ messages …                    │
-│ ● Question v1 → v2│ ┌─────────┐                    ┌─────────┐                 │                               │
-│ Needs design 2    │ │ (frame) │                    │ (frame) │                 │ To: Designer · Only when…     │
-│ Designed 0        │ └─────────┘                    └─────────┘                 │ [Message Designer…]           │
+┌ Screens ──────────┬ ▣ All screens 5    [Mobile|Tablet|Desktop] [50% ▾] │ Chat and notes        ⇄ ▯ │
+│ ● Question list v1│ ● Question list  v1 Approved   ● Question  v1 → v2 │ Chat · Chapter 4  Notes 2 │
+│ Needs design 2    │ ┌─────────┐                    ┌─────────┐         │ messages …                │
 ```
-- **Screens** (default): the screens column (each screen's state from the latest approval set: green dot approved,
-  amber dot changed or never approved; an accent dot = a version newer than you last opened; note-count badges), then
-  the roadmap steps that **Need design** and are **Designed**. The main surface is the **board** (every screen as a live
-  frame at one shared scale per device, 25–75%, remembered; frames load only while on screen), one **screen** (Fit or
-  100%, versions ‹ v2 ›, click-through between screens) or **Compare** (two versions side by side). ▣ hides the screens
-  list.
-- **Document**: the screens table (each opens in Screens), then the design document (no Approve on the document line —
-  the page has one). **Chat**: the conversation full width.
-- The column has **Chat** and **Notes** tabs. A note is written on the open screen (version and device width recorded)
-  and stays a draft until **Send to Designer**: one owner message whose text the app writes from the notes' fields.
-- **Approve design…** (the page's primary action; also the Inbox's Review… and the palette) opens one sheet: the
-  document version, every screen with its version change (Compare), unsent notes, and the linked roadmap steps with a
-  **Mark Designed** checkbox each. The button says exactly what it approves ("Approve 3 screens"). Changed screens are
+- The output pane has two views, **Screens** (default) and **Document**; there is no Chat tab. The conversation pane
+  holds **Chat · Chapter n | Notes n** tabs inside the pane (not in its bar), so they stay whether it is the centre or
+  the side.
+- **Screens:** the screens column (each screen's state from the latest approval set: green dot approved, amber dot
+  changed or never approved; a sand dot = a version newer than you last opened; note-count badges), then the roadmap
+  steps that **Need design** and are **Designed**. The main area is the **board** (every screen as a live frame at one
+  shared scale per device, 25–75%, remembered; frames load only while on screen), one **screen** (Fit or 100%, versions
+  ‹ v2 ›, click-through between screens) or **Compare** (two versions side by side). ▣ hides the screens list; in a pane
+  under 720px wide the list is left out (container query) and every screen stays reachable from the board.
+- **Document:** the screens table (each opens in Screens), then the design document (no Approve on the document line —
+  the page has one).
+- A note is written on the open screen (version and device width recorded) and stays a draft until **Send to
+  Designer**: one owner message whose text the app writes from the notes' fields.
+- **Approve design…** (the page's green `positive` action; also the Inbox's Review… and the palette) opens one sheet:
+  the document version, every screen with its version change (Compare), unsent notes, and the linked roadmap steps with
+  a **Mark Designed** checkbox each. The button says exactly what it approves ("Approve 3 screens"). Changed screens are
   approved without a new document version.
 - Keys (never while typing): J/K screens, [ ] versions, 1–3 device, F Fit/100%, C Compare, N note, Esc back to the board.
 
-### Plan: Roadmap · Chat (`components/Plan.tsx`, `styles/plan.css`)
+### Plan: Roadmap · Technical design (`components/Plan.tsx`, `styles/plan.css`)
 ```
-3 Plan › Chapter 3  6/15 done  [Roadmap|Chat]                         ▣  (TL PM ▾)  [Close chapter… ▾]  ⋯
-[Needs you 2|Blocked 3|Building 5|All]  ⌕ Search steps…  /     ● Changed 5  Add │ Details · Engineering chat · Technical design
-☐ Item                              Status        S D T   Blocked by          Ticket │ Path to Ready …
-▾ Assessment engine                 ▬▬▭▭▭ 2/8                                         │
-  └ ▾ Scoring                       0/3                                               │
-☐     ├ ● Score at submission       ○ Specified   ✓ ✓ –                               │
-☐     └ ● Re-score job…             ○ Planned     ✓ – ✓   Score at submission         │
+Plan › Chapter 3  6/15 done   Roadmap  Technical design                (TL PM ▾)  [Close chapter… ▾]  ⋯
+[Needs you 2|Blocked 3|Building 5|All]  ⌕ Search steps…  /   ● Changed 5  Add │ Details: Path to Ready …
+☐ Item                              Status        S D T   Blocked by   Ticket   │
+☐     ├ ● Score at submission       ○ Specified   ✓ ✓ –                         │
 ```
-- **Roadmap**: the tree-table on the left; a `StageWorkspace` column (id `plan`) with **Details** (only while an item is
-  selected), **Engineering chat** and **Technical design**. **Chat**: the Engineering room full width. `/p/<id>/plan`
-  (and the old `/roadmap`) open it.
+- The output pane has two views, **Roadmap** and **Technical design** (an amber "!" after it when steps need a
+  technical design and none exists); the **Engineering chat** is the other pane. `/p/<id>/plan` (and the old
+  `/roadmap`) open it.
+- **Details** of a selected item open beside the roadmap inside the output pane (`.pl-split`: a 380px column when the
+  pane is ≥ 900px wide, below the table otherwise) — only while an item is selected. Selecting an item shows the
+  Roadmap view; a document chip shows Technical design; both reveal the output without swapping. "Ask in the
+  Engineering chat" prefills the message box and reveals the conversation.
 - **Views** from fixed server rules (`Roadmap.readiness`): **Needs you** · **Blocked** · **Building** · **All**
   (finished subtrees fold as "n done"). Search is a case-insensitive substring of titles. **Changed n** filters to
   items changed since you last looked, with Mark all seen.
@@ -445,12 +492,12 @@ Outline                 Assessment engine — specification
   offering only owner-settable statuses; **Path to Ready** (one line per gate, each failing line with its fix) and
   **Mark Ready**; Depends on (editable) and Blocks; History folded, Undo only where the server accepts it.
 - **Keys:** ↑↓ ← → Home End, Enter details, X check, R Mark Ready, N add, ⌥↑↓ reorder, / search, Esc.
-- **Sidebar status:** "n to mark Ready", then "n blocked", then building (`stageStatus.planLine`).
+- **Sidebar status:** the item count, "n to mark Ready", "n blocked", Ready, building, done (`stageStatus.planLine`).
 
 ### Build: Tickets · Agents · CTO (`components/Build.tsx`, `components/build/*`, `styles/build.css`)
-The header: `4 Build › <open ticket>`, the view switch **Tickets · Agents · CTO** (amber badges: Build's "n to you",
+The header: `Build › <open ticket>`, the view tabs **Tickets · Agents · CTO** (plain amber counts: Build's "n to you",
 open CTO questions), "● n agents working", "`main` is n commits ahead · Copy pull command" (only while merged work is
-not in the owner's checkout), the **Work mode** switch, ⋯ Build settings.
+not in the owner's checkout), the **Work mode** switch, ⋯ Build settings. Build's workspaces are not swappable.
 - **Tickets** (default): the list on the left grouped by fixed rules in `buildModel.ts` — **Needs you**, **Running**,
   **Queued**, **Done** (sentence-case headings with count badges). A row: state mark, title, the one word that waits on
   you, then the active agent, output n/3, running time and time since the last event (amber after 10 minutes,
@@ -458,17 +505,20 @@ not in the owner's checkout), the **Work mode** switch, ⋯ Build settings.
   J / K next / previous ticket.
 - **One ticket** (modelled on a pull request): title, status, ⋯ (Open in Plan, Resume, Revert merge… on a merged
   ticket), meta (attempt/output, roadmap item, spec and design links, branch, merged by). A **decision bar** pinned
-  above the tabs while anything waits (the merge: reasons, a note required to **Send back**, **Approve and merge**; the
-  CTO's question; a worker's request; an escalation; a failure). Tabs: **Summary** · **Changes** · **Reviews** (one row
-  per required reviewer, "not run" included, named by label: "ChatGPT reviewer", "Designer", "Security") · **Agents** ·
-  **Log**. A ticket waiting for a merge decision opens on Changes.
+  above the tabs while anything waits — a neutral box with a 2px amber inner edge (`.tv-decide`): the merge (reasons, a
+  note required to **Send back**, the green **Approve and merge**), the CTO's question, a worker's request, an
+  escalation, a failure. Tabs: **Summary** · **Changes** · **Reviews** (one row per required reviewer, "not run"
+  included, named by label: "ChatGPT reviewer", "Designer", "Security") · **Agents** · **Log**. A ticket waiting for a
+  merge decision opens on Changes. A merge card elsewhere offers **Reject** and the green **Approve merge**.
 - **Changes** (`CodeDiff.tsx`): `git diff <base>...<commit>` — three-dot, against the merge base with the current base
   branch, so later merges never show as deletions. Protected files first; small text files open by default, others load
   when opened; reviewer findings sit under the line their explicit `file:line` names.
-- **Agents**: the team table (or the Chart) full width in a `StageWorkspace`; an agent's transcript in the right
-  column; the reply box shows for an agent waiting for input. Groups: Needs you · In progress · Done.
-- **CTO**: the room's message anatomy (the CTO's avatar says "CTO"), status posts marked "status update", questions
-  inline with an "n open questions · Answer" bar above the composer; **Decisions · Notes** in the right column.
+- **Agents**: the team table (or the Chart) in a `StageWorkspace`; an agent's transcript in the side pane (hidden until
+  an agent is chosen); the reply box shows for an agent waiting for input. Groups: Needs you · In progress · Done.
+- **CTO**: the conversation in the room's message style (your messages as boxes on the right, the CTO's as plain text;
+  status posts marked "status update"), questions inline (an open one has the amber inner edge, `.bc-question`) with an
+  "n open questions · Answer" bar above the message box, which is the same box as the rooms' (To: CTO, Send). The side
+  pane holds **Decisions · Notes**.
 - **Chart overflow:** when the chart is wider than its card, "← n" and "n more columns →" buttons sit above it; n counts
   the column heads actually cut (measured on scroll and resize).
 

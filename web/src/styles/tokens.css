@@ -1,9 +1,9 @@
-/* Design tokens — docs/DESIGN.md. Colours come from palettes.css (one block per colour scheme and mode); this file holds
+/* Design tokens — docs/DESIGN.md. Colours come from palettes.css (one block per mode, dark and light); this file holds
    everything else: tints derived from those colours, type, space, shape, motion and layout. Components use tokens only. */
 :root {
   /* derived colour: tints of the semantic colours, so every palette gets them for free. A tint mixes the colour's fill
      (palettes.css: the text colour in dark modes, a saturated hue in light modes, so a tint on white still reads as amber,
-     green or red) into the canvas by --tint-pct (13% dark, 16% light). */
+     green or red) into the canvas by --tint-pct (14% dark, 12% light). */
   /* The interface is neutral: a pressed or chosen control sits on the selection grey, not a colour. */
   --accent-tint: var(--sel-bg);
   --accent-tint-2: var(--surface-hover);
@@ -87,7 +87,6 @@
   --header-h: calc(36px + 12px * var(--dn));
   /* No desk: the sidebar and the page meet at one hairline (overlays keep a small margin from the window edge). */
   --gap-pane: 6px;
-  --frame-top: 0px;
   /* The checkbox square; text that hangs under a checkbox's label indents by this plus 1ch. */
   --check-w: 15px;
   /* L1: inline code in chat prose is marked only by a subtle 1px underline in a tint (no fill, no padding box). */
@@ -96,7 +95,7 @@
 
 /* Compact density (Settings → Appearance → Density: Compact; Comfortable is the default): the densest layout — one text row
    per line, whole-ch horizontal spacing, square corners. No spacing step is ever zero: controls keep their small paddings,
-   the smallest gap is a quarter row, larger gaps are half and whole rows. Documents keep their serif measure. */
+   the smallest gap is a quarter row, larger gaps are half and whole rows. Documents keep their reading measure. */
 :root[data-density="compact"] {
   --row-line: var(--lh-ui);
   /* Text keeps its sizes; every line height is one row (the reading look of the chat and panes). */

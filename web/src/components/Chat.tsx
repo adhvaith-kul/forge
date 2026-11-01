@@ -1,4 +1,4 @@
-// A room's page (Define, Design, and Plan's Chat view): the shared PageHeader over the stage body.
+// A room's page (Define, Design, Plan): the shared PageHeader over the stage body.
 //  - Define is built on the shell's building blocks (the reference example in docs/DESIGN.md → How to build a stage
 //    body): a StageWorkspace with the spec (Spec.tsx: outline, changed sections, approval bar) and the conversation;
 //    either can be the centre (Swap, ⌘\), the conversation first.

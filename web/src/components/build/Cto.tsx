@@ -10,7 +10,7 @@ import { PALETTE, timeLabel } from '../../lib.ts';
 import { StarterChips } from '../Starters.tsx';
 import { Markdown } from '../Markdown.tsx';
 import {
-  Avatar, Prose, Button, Checkbox, ClaudeStar, Chip, IconButton, ParticipantName, RadioGroup, Segmented, StageWorkspace, Tag, confirmAction, cx,
+  Prose, Button, Checkbox, ClaudeStar, Chip, IconButton, ParticipantName, RadioGroup, Segmented, StageWorkspace, Tag, confirmAction, cx,
 } from '../../ui/index.ts';
 import { is } from '../../shortcuts.ts';
 import { NOTE_KEY, NOTE_MAX, clip, ctoState } from './shared.tsx';
@@ -140,7 +140,6 @@ function CtoMessage({ item }: { item: Extract<Item, { kind: 'msg' | 'post' }> })
   const name = owner ? 'You' : 'CTO';
   return (
     <article className={cx('msg', owner && 'msg-owner', item.kind === 'post' && 'bc-post')} aria-label={`${name}${item.kind === 'post' ? ', status update' : ''}`}>
-      <span className="msg-avatar"><Avatar name={name} label={owner ? undefined : 'CTO'} color={owner ? undefined : CTO_COLOR} size={32} owner={owner} /></span>
       <header className="msg-head">
         {owner ? <span className="msg-name msg-you">You</span> : <ParticipantName className="msg-name" color={CTO_COLOR}>CTO</ParticipantName>}
         {item.kind === 'post' && <span className="msg-role">status update</span>}

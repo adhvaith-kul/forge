@@ -25,7 +25,7 @@
 .act-object.is-mono, .act-raw-args { font-family: var(--font-mono); font-size: var(--text-code-sm); font-feature-settings: var(--ff-code); }
 .act-object.is-link { display: inline; color: var(--ink); text-decoration: underline; text-decoration-color: var(--line-strong);
   text-decoration-thickness: 1px; text-underline-offset: 3px; cursor: pointer; }
-.act-object.is-link:hover { color: var(--accent); text-decoration-color: currentColor; }
+.act-object.is-link:hover { color: var(--ink); text-decoration-color: currentColor; }
 .act-object.is-link:focus-visible { outline: var(--focus-ring); outline-offset: 1px; border-radius: var(--py-2); }
 .act-detail { color: var(--ink-2); }
 .act-summary { color: var(--ink-3); }

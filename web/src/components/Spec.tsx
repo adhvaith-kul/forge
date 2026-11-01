@@ -32,7 +32,6 @@ import { docStatus } from '../docStatus.ts';
 import { plainTitle, sectionName, specBlocks, specSections } from '../specSections.ts';
 import { scrollMotion } from '../theme.ts';
 
-/** The workspace column's id and default width (Chat.tsx DefineRoom passes the same to StageWorkspace). */
 
 /** Define's main surface: what needs the owner here, then the spec (or its empty state). */
 export function SpecWorkspace() {

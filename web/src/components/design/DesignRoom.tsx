@@ -1,8 +1,8 @@
-// The Design stage (docs/DESIGN.md → Design): a review workspace on the shell's building blocks. The header's view switch
-// is Screens (default: the screens column, the board / one screen / Compare, and the chat column) · Document (the design
-// document, with its screens listed at the top, and the chat column) · Chat (the conversation full width). The page's one
-// primary action is "Approve design…", a sheet that lists exactly what the approval covers. The chat column has a second
-// tab, Notes: the owner's notes on screens, sent to the Designer with an explicit button.
+// The Design stage (docs/DESIGN.md → Design): a review workspace on the shell's building blocks. The output pane's views
+// are Screens (default: the screens column, the board / one screen / Compare) · Document (the design document, with its
+// screens listed at the top); the conversation is the other pane (either can be the centre: Swap, ⌘\). The page's one
+// primary action is "Approve design…", a sheet that lists exactly what the approval covers. The conversation pane has a
+// second tab, Notes: the owner's notes on screens, sent to the Designer with an explicit button.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { clearMockupFocus, closeDesignApproval, openDesignApproval, readPref, selectDoc, setDesignView, useStore, writePref } from '../../store.ts';
 import { STAGE_NAME, STAGE_NUMBER } from '../../routes.ts';

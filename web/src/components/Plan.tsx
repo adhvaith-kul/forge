@@ -1,10 +1,10 @@
-// Plan (stage 3; docs/DESIGN.md → Plan). One page, two views:
+// Plan (stage 3; docs/DESIGN.md → Plan). The output pane has two views, beside the Engineering chat (either can be the
+// centre: Swap, ⌘\):
 //  - Roadmap (default): the roadmap as a tree-table — hierarchy kept, one row per item, columns Status · Gates (Spec ·
 //    Design · Tech) · Blocked by · Ticket — with the views Needs you · Blocked · Building · All (fixed server rules,
 //    server/core/roadmap.ts Roadmap.readiness), a substring search, checkboxes for Mark Ready on several, and inline add.
-//    The right column (StageWorkspace) holds Details (the selected item: Path to Ready, dependencies, status, history),
-//    the Engineering chat, and the Technical design.
-//  - Chat: the Engineering room full width.
+//    A selected item's details (Path to Ready, dependencies, status, history) open beside the table in the same pane.
+//  - Technical design: the room's technical design document.
 // Everything shown is server data by explicit fields; nothing is inferred from text.
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { api } from '../api.ts';

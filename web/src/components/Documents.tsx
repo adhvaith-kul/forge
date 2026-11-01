@@ -130,7 +130,7 @@ function DocumentView({ detail, picker, onNewDocument, showApprove = true }: { d
         )}
         {mode === 'history' && <LinkButton size="sm" className="back-link" onClick={() => setMode('read')}>Back to document</LinkButton>}
         {showApprove && !headApproved && mode !== 'edit' && (
-          <Button variant="primary" size="sm" onClick={approve} data-tip={`Approve version ${head.number}`}>Approve</Button>
+          <Button variant="positive" size="sm" onClick={approve} data-tip={`Approve version ${head.number}`}>Approve</Button>
         )}
         <Menu label="Document actions" placement="bottom-end" trigger={({ triggerProps }) => (
           <IconButton label="Document actions" icon="more" {...triggerProps} />

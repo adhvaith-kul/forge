@@ -52,7 +52,7 @@ export function ApproveDesignSheet({ documentId, onCompare, onOpenDocument, onOp
   const footer = (
     <>
       <Button onClick={close}>Cancel</Button>
-      <Button variant="primary" loading={busy} disabled={!p || p.nothingNew || !p.head} onClick={() => void approve()}>
+      <Button variant="positive" loading={busy} disabled={!p || p.nothingNew || !p.head} onClick={() => void approve()}>
         {p && !p.nothingNew ? approveLabel(p) : 'Approve'}
       </Button>
     </>

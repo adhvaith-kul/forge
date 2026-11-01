@@ -62,6 +62,10 @@ for (const [mode, v] of Object.entries(V)) {
   // Status words also sit on their own tint (badges, changed sections).
   for (const role of ['approved', 'draft', 'danger', 'info']) t[role] = ensure(mode, `${role} on its tint`, t[role], [...bgs, tintOf(v.fills[role])], toward);
   t.primaryInk = ensure(mode, 'text on primary', v.primaryInk, [v.primary], mode === 'dark' ? '#000000' : '#FFFFFF');
+  // The positive button (Approve, Merge): white text on the green fill, the fill darkened until the text passes AA.
+  t.positive = v.fills.approved;
+  while (cr('#FFFFFF', t.positive) < 4.5) t.positive = mix(t.positive, '#000000', .02);
+  if (t.positive !== v.fills.approved) adjustments.push(`${mode} positive button: ${v.fills.approved} → ${t.positive} (white text ${cr('#FFFFFF', t.positive).toFixed(2)})`);
   for (const k of Object.keys(v.syn)) t.syn[k] = ensure(mode, `code ${k}`, v.syn[k], [v.surface, v.canvas], toward);
   t.avatarNames = v.avatars.map((c, i) => ensure(mode, `participant ${i + 1} (name)`, c, bgs, toward));
   report.push(`${mode}: ink ${cr(t.ink, v.canvas).toFixed(1)} · ink-2 ${cr(t.ink2, v.canvas).toFixed(1)} · ink-3 ${cr(t.ink3, v.canvas).toFixed(1)} · approved ${cr(t.approved, v.canvas).toFixed(1)} · draft ${cr(t.draft, v.canvas).toFixed(1)} · danger ${cr(t.danger, v.canvas).toFixed(1)} · accent ${cr(t.accent, v.canvas).toFixed(1)}`);
@@ -69,7 +73,7 @@ for (const [mode, v] of Object.entries(V)) {
   --canvas: ${v.canvas}; --sidebar: ${v.sidebar}; --surface: ${v.surface}; --surface-hover: ${v.hover}; --sel-bg: ${v.sel}; --sel-ink: ${t.ink};
   --line: ${v.line}; --line-strong: ${v.lineStrong}; --frame: ${v.frame}; --desk: ${v.canvas};
   --ink: ${t.ink}; --ink-2: ${t.ink2}; --ink-3: ${t.ink3};
-  --accent: ${t.accent}; --primary: ${v.primary}; --primary-ink: ${t.primaryInk}; --info: ${t.info};
+  --accent: ${t.accent}; --primary: ${v.primary}; --primary-ink: ${t.primaryInk}; --positive: ${t.positive}; --positive-ink: #FFFFFF; --info: ${t.info};
   --approved: ${t.approved}; --draft: ${t.draft}; --danger: ${t.danger};
   --approved-fill: ${v.fills.approved}; --draft-fill: ${v.fills.draft}; --danger-fill: ${v.fills.danger}; --info-fill: ${v.fills.info}; --tint-pct: ${v.tint}%;
   --syn-keyword: ${t.syn.kw}; --syn-string: ${t.syn.str}; --syn-number: ${t.syn.num}; --syn-function: ${t.syn.fn};
