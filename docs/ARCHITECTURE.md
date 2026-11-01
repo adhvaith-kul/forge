@@ -338,6 +338,26 @@ stage; its discussions are **chapters** (`server/core/rooms.ts`, `server/http/ap
 
 ---
 
+### 6.8 The Inbox and decision requests (2026-11-01)
+**One list of what waits for the owner** (`GET /projects/:id/inbox`, `server/http/api-inbox.ts`): explicit item kinds,
+each created by one recorded event and cleared by another — chapter titles to confirm, document and design versions to
+approve, proposed knowledge, decision requests, the CTO's questions, Build agents waiting for input, merges awaiting the
+owner, escalated or owner-paused tickets, failed agents not dismissed, and accounts used by the project's chats that are
+not ready. Every item has a stage (or none: project-wide). The per-stage counts in the same response are the only source
+of "n to you": the sidebar's stage statuses, the Inbox badge, the browser tab's count and Build's "Needs you" all read
+them, so they cannot disagree. The client refetches on the events that can change an item (artifact, kb, room, agent,
+ticket, cto, decision, provider status).
+
+**Decision requests** (`server/core/decisions.ts`, migration 18 `decision_requests`): an agent calls
+`request_decision { question, options: [{ label, consequence }] (2–6), recommended?, document_id?, section? }` instead
+of writing "decisions needed" prose (the room notes say so: `DECISIONS_NOTE`). Validation is explicit (lengths, distinct
+labels, the section must exist in the document's current version); the same open question is not stored twice (exact
+text). The owner answers in the Inbox (`POST /decisions/:id/answer { option, note? }`): the answer is posted as an owner
+message (`meta.decision`) into the asking chapter — or the room's current chapter if that one has closed — addressed to
+the agent that asked (mentions in the text are ignored), and recorded as an approved knowledge item of kind decision
+(evidence: that message), so later briefings include it. `POST /decisions/:id/dismiss` clears it without an answer.
+Event: `decision.updated`.
+
 ## 7. Routing and discussion control
 
 **Recipients:**

@@ -52,7 +52,7 @@ descriptions are written for models and are not covered (unless their text is sh
 |---|---|---|
 | Product, Design, Engineering | The fixed chat for each stage (Define, Design, Plan). Build has the CTO chat. Card title is the name alone. | room, channel, group |
 | chat | The stage's single ongoing chat; the generic noun when one is needed ("the Design chat", "Agents in this chat"). | room, channel, conversation, thread |
-| chapter | A filed section of a chat: started with New topic, filed with Close chapter. | topic, session, discussion |
+| chapter | A filed section of a chat: filed with Close chapter (⌥N), which starts the next one. | topic, session, discussion |
 | agent | An AI participant (PM, Tech Lead, Designer, CTO, worker, reviewer, QA, Security, Writer). | person, someone, teammate, bot |
 | spec | The product specification document. | PRD, living doc |
 | design | The design document and its mockups. | UX doc |
@@ -66,6 +66,9 @@ descriptions are written for models and are not covered (unless their text is sh
 | Work mode | Whether the CTO and its agents may work on a project. | — |
 | plan limits | Usage limits of the owner's Claude and ChatGPT plans. | quota |
 | Knowledge | Approved decisions and facts the agents rely on. | memory |
+| Inbox | Everything waiting for the owner, in one list. Sections say "Needs you"; counts say "n to you"; buttons are verbs (Approve, Confirm, Answer…). | Review, waiting for you, notifications |
+| decision request | An agent's question to the owner with explicit options; shown as "Decision" in the Inbox. | open question, decisions needed |
+| Library | Knowledge, every document with its versions, and sources. | — |
 
 ## Banned in UI text
 

@@ -359,9 +359,41 @@ if (!app.store.projects().length) {
   // The rooms (Product from "Architecture", Design from "Screens", Engineering new), each with several past chapters.
   await app.rooms.ensure(project.id);
   seedChapters(project.id);
+  seedDecisions(project.id);
 }
 // Every project has its rooms (the server also does this at startup, before this seed ran).
 for (const p of app.store.projects()) await app.rooms.ensure(p.id);
+
+/**
+ * Dev-only: open decision requests (core/decisions.ts) for the Inbox — two from the PM in the Product room (one tied to a
+ * spec section, with a recommendation) and one from the Designer — as the request_decision tool would store them.
+ */
+function seedDecisions(projectId: string) {
+  const rooms = app.rooms.view(projectId);
+  const at = (minutesAgo: number) => new Date(Date.now() - minutesAgo * 60_000).toISOString();
+  const add = (stage: 'define' | 'design', handle: string, minutesAgo: number, d: { question: string; options: { label: string; consequence: string }[]; recommended: number | null; section?: string }) => {
+    const room = rooms.find(r => r.stage === stage);
+    const who = room?.participants.find(p => p.handle === handle) ?? room?.participants[0];
+    if (!room || !who) return;
+    const doc = d.section ? app.artifacts.forDiscussion(room.current.id) ?? app.artifacts.list(projectId).find(a => a.groupId === room.group.id) : undefined;
+    const req = app.decisions.create({ projectId, groupId: room.group.id, discussionId: room.current.id, participantId: who.id, runId: null,
+      question: d.question, options: d.options, recommended: d.recommended, documentId: doc?.id ?? null, section: doc ? d.section! : null });
+    app.db.prepare('UPDATE decision_requests SET created_at=? WHERE id=?').run(at(minutesAgo), req.id);
+  };
+  add('define', 'PM', 95, { question: 'Do learners see the correct answer immediately after a wrong attempt?', recommended: 1, section: 'Scoring', options: [
+    { label: 'Immediately', consequence: 'Faster feedback; learners may guess their way through practice sets.' },
+    { label: 'After the set', consequence: 'Keeps practice honest; needs a review screen at the end of each set.' },
+    { label: 'Teacher decides per set', consequence: 'Most flexible; adds a setting to every assignment.' },
+  ] });
+  add('define', 'PM', 40, { question: 'Is partial credit in scope for the first release?', recommended: null, options: [
+    { label: 'Out of scope', consequence: 'Scores stay all-or-nothing; simpler rubric versions.' },
+    { label: 'Multi-select only', consequence: 'Partial credit for multi-select questions; about three extra days.' },
+  ] });
+  add('design', 'Designer', 12, { question: 'Which layout should the week planner use on phones?', recommended: 0, options: [
+    { label: 'One day at a time', consequence: 'Large tap targets; swiping between days.' },
+    { label: 'Compact week list', consequence: 'Whole week visible; smaller rows.' },
+  ] });
+}
 
 /**
  * Dev-only: past chapters in each room (docs/ARCHITECTURE.md §6.7), oldest first, a few days apart — closed ones with a
