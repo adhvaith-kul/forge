@@ -602,6 +602,8 @@ function ChapterDivider({ c, open, messages, people }: { c: ChapterView; open: b
 /**
  * The closed chapter waiting for the owner (amber: it needs you): while the lead writes, a line saying so; then its
  * proposal with Confirm (one click), Edit… (a sheet with the title and summary) and Skip (title "Chapter n · date").
+ * Confirm is a secondary button: the page's one strong button is the stage's own action (G8). The bar wraps rather than
+ * cut its text (G19).
  */
 function ChapterBar({ c, lead }: { c: ChapterView; lead?: Participant }) {
   const [editing, setEditing] = useState(false);
@@ -610,15 +612,18 @@ function ChapterBar({ c, lead }: { c: ChapterView; lead?: Participant }) {
   return (
     <div className="composer-bar is-attention" role="status">
       {c.state === 'closing' ? (
-        <span className="clip"><strong>Chapter {c.n} closed.</strong> {who} is proposing a title and summary…</span>
+        <span><strong>Chapter {c.n} closed.</strong> {who} is proposing a title and summary…</span>
       ) : c.proposedTitle ? (
-        <span className="clip" data-tip={c.proposedSummary ?? undefined}><strong>Chapter {c.n} closed.</strong> {who} proposes “{c.proposedTitle}”.</span>
+        <span data-tip={c.proposedSummary ?? undefined}><strong>Chapter {c.n} closed.</strong> {who} proposes “{c.proposedTitle}”.</span>
       ) : (
-        <span className="clip"><strong>Chapter {c.n} closed.</strong> {c.proposalError ?? 'No title was proposed.'}</span>
+        <span><strong>Chapter {c.n} closed.</strong> {c.proposalError ?? 'No title was proposed.'}</span>
       )}
-      {c.state === 'proposed' && c.proposedTitle && <Button size="sm" variant="primary" onClick={() => void confirmChapter(c.id, {})}>Confirm</Button>}
-      {c.state === 'proposed' && <Button size="sm" onClick={() => setEditing(true)}>{c.proposedTitle ? 'Edit…' : 'Name it…'}</Button>}
-      <Button size="sm" onClick={() => void confirmChapter(c.id, { skip: true })} data-tip={`Title it “${fallback}”, with no summary`}>Skip</Button>
+      {/* The buttons wrap as one group, under the text when the column is narrow. */}
+      <div className="composer-bar-actions">
+        {c.state === 'proposed' && c.proposedTitle && <Button size="sm" onClick={() => void confirmChapter(c.id, {})}>Confirm</Button>}
+        {c.state === 'proposed' && <Button size="sm" onClick={() => setEditing(true)}>{c.proposedTitle ? 'Edit…' : 'Name it…'}</Button>}
+        <Button size="sm" onClick={() => void confirmChapter(c.id, { skip: true })} data-tip={`Title it “${fallback}”, with no summary`}>Skip</Button>
+      </div>
       {editing && <ChapterSheet c={c} fallback={fallback} onClose={() => setEditing(false)} />}
     </div>
   );

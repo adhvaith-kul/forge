@@ -143,13 +143,9 @@
 .bc-state.tone-blocked { color: var(--draft); }
 .bc-empty { margin: var(--s-2) 0; }
 .bc-post .msg-body { color: var(--ink-2); }
-.bc-question { margin: var(--s-2) 0; padding: var(--py-6) var(--px-6); border: 1px solid var(--line-strong); border-radius: var(--r-pane); background: var(--surface); }
-.bc-question .kb-item { padding: 0; border: 0; }
-/* An open question: the amber edge only (the needs-you colour), no amber fill. */
-.bc-question:has(.cto-q:not(.is-answered)) { box-shadow: inset 2px 0 0 var(--draft); }
 .bc-working { margin: var(--s-2) 0 0; font-size: var(--text-small); color: var(--ink-2); }
 .bc-off { margin: 0; padding: var(--py-4) 0; }
-.bc-open { color: var(--draft); }
+.bc-open > span { color: var(--draft); }
 .bc-side { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: var(--s-2) var(--pane-gutter) var(--s-6); }
 .bc-side .cto-section { display: flex; flex-direction: column; gap: var(--s-2); }
 

@@ -1,8 +1,11 @@
 // The conversation map (docs/DESIGN.md → Shell → RoomConversation → Conversation map): a narrow rail along the right
-// edge of a room's scroll with one tick per message the owner sent, across every chapter of the room, each chapter led
-// by a longer tick. Ticks of your messages on screen are ink. Hover or focus shows the chapter, time and first line;
-// a click (or Enter) goes there, unfolding a past chapter first (toggleChapter, as its divider does). ⌥↑ / ⌥↓ step
-// between your messages (shortcuts.ts conv.prevTurn / conv.nextTurn).
+// edge of a conversation's scroll with one tick per message the owner sent (Conductor's 20×2 lines every 8px), across
+// every chapter of a room. Each chapter is led by its chapter mark, a dot (not a line, so a short chapter never reads as
+// a ☰ menu icon), after a larger gap. Ticks of your messages on screen are ink. Hover or focus shows the chapter, time and
+// first line; a click (or Enter) goes there, unfolding a past chapter first (toggleChapter, as its divider does).
+// ⌥↑ / ⌥↓ step between your messages (shortcuts.ts conv.prevTurn / conv.nextTurn).
+// MapRail draws any conversation's map from explicit groups; ConversationMap feeds it a room's chapters, and the CTO's
+// conversation (build/Cto.tsx) its one thread.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from 'react';
 import { api } from '../api.ts';
 import { jumpToChapter, toggleChapter } from '../store.ts';
@@ -27,7 +30,25 @@ interface Props {
   onJump: () => void;
 }
 
-interface Flat { t: MapTurn; c: ChapterView; current: boolean }
+/** One group of ticks on the rail: a room's chapter, or a conversation's single thread. */
+export interface RailGroup {
+  id: string;
+  /** The group mark's spoken name ("Chapter 4: Scoring · …") and its tip. */
+  name: string; tip: string;
+  /** Before each tick's time in its tip: "<title> · <date>". */
+  context: string;
+  /** The day the group is about (a tick's own day shows when it differs). */
+  day: string;
+  turns: MapTurn[];
+  /** The element standing in for this group's ticks while they are not rendered (a folded chapter's divider). */
+  anchorId?: string;
+  /** Goes to the group's start (its mark). */
+  open: () => void;
+  /** Makes the group's messages render before a tick scrolls to one (unfolds a past chapter). */
+  reveal?: () => void;
+}
+
+interface Flat { t: MapTurn; g: RailGroup }
 
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 
@@ -40,6 +61,7 @@ export function mapKeyTarget(target: EventTarget | null): boolean {
   return !target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="tree"], [role="treegrid"], [role="grid"], [role="listbox"], [role="menu"], [role="dialog"]');
 }
 
+/** A room's map: its chapters in order, the current one from its live messages, past ones from GET /rooms/:id/map. */
 export function ConversationMap({ scroller, groupId, chapters, currentId, messages, onJump }: Props) {
   // Past chapters' owner messages from the server (GET /rooms/:id/map), refetched when the room's chapters change.
   const [fetched, setFetched] = useState<{ groupId: string; chapters: ChapterTurns[] } | null>(null);
@@ -51,7 +73,30 @@ export function ConversationMap({ scroller, groupId, chapters, currentId, messag
   }, [groupId, chaptersKey]);
   const map = useMemo(() => buildMap(chapters, currentId, messages, fetched?.groupId === groupId ? fetched.chapters : null),
     [chapters, currentId, messages, fetched, groupId]);
-  const flat = useMemo<Flat[]>(() => map.flatMap(mc => mc.turns.map(t => ({ t, c: mc.chapter, current: mc.current }))), [map]);
+  const groups = useMemo<RailGroup[]>(() => map.map(mc => {
+    const c = mc.chapter;
+    const label = dividerParts(c).join(' · ');
+    const day = chapterDate(c.closedAt ?? c.createdAt);
+    return {
+      id: c.id, turns: mc.turns, day, anchorId: `chapter-${c.id}`, context: `${chapterTitle(c)} · ${day}`, tip: label,
+      // "Chapter 4: <title> · …", or just "Chapter 4 · …" while the chapter has no title of its own.
+      name: label.startsWith(`Chapter ${c.n} `) ? label : `Chapter ${c.n}: ${label}`,
+      open: () => {
+        if (!mc.current) { jumpToChapter(c.id); return; }
+        const el = document.getElementById(`chapter-${c.id}`);
+        if (el) el.scrollIntoView({ behavior: scrollMotion(), block: 'start' });
+        else scroller.current?.scrollTo({ top: 0, behavior: scrollMotion() });
+      },
+      reveal: mc.current ? undefined : () => toggleChapter(c.id, true),
+    };
+  }), [map, scroller]);
+  if (turnCount(map) < 2) return null;
+  return <MapRail scroller={scroller} groups={groups} onJump={onJump} />;
+}
+
+/** The rail (see the top of this file): ticks from `groups`, lit by what is on screen, ⌥↑ / ⌥↓ between them. */
+export function MapRail({ scroller, groups, onJump }: { scroller: RefObject<HTMLDivElement | null>; groups: readonly RailGroup[]; onJump: () => void }) {
+  const flat = useMemo<Flat[]>(() => groups.flatMap(g => g.turns.map(t => ({ t, g }))), [groups]);
 
   // Which of your messages are on screen: measured on the message elements (#m-<id>) against the scroll area.
   const positions = useRef<TurnPosition[]>([]);
@@ -64,11 +109,11 @@ export function ConversationMap({ scroller, groupId, chapters, currentId, messag
     // The rail sits just inside the scroll area's scrollbar (its width: offsetWidth − clientWidth − borders, here none).
     nav.current?.style.setProperty('--cm-scrollbar', `${sc.offsetWidth - sc.clientWidth}px`);
     const inside = (id: string) => { const el = document.getElementById(id); return el && sc.contains(el) ? el : null; };
-    const pos = flat.map(({ t, c }): TurnPosition => {
+    const pos = flat.map(({ t, g }): TurnPosition => {
       const el = inside(`m-${t.id}`);
       if (el) { const r = el.getBoundingClientRect(); return r.bottom <= box.top ? 'above' : r.top >= box.bottom ? 'below' : 'in'; }
-      // Not rendered (a folded past chapter): where its chapter's divider is.
-      const sec = inside(`chapter-${c.id}`);
+      // Not rendered (a folded past chapter): where its group's anchor is.
+      const sec = g.anchorId ? inside(g.anchorId) : null;
       return sec && sec.getBoundingClientRect().top < box.top ? 'above' : 'below';
     });
     positions.current = pos;
@@ -89,29 +134,22 @@ export function ConversationMap({ scroller, groupId, chapters, currentId, messag
   }, [measure, scroller]);
   const litSet = useMemo(() => new Set(lit.split(' ').filter(Boolean)), [lit]);
 
-  // Going there: a past chapter that is folded unfolds first (its messages load), then the message scrolls into view.
+  // Going there: a tick whose message is not rendered (a folded past chapter) is revealed first, then scrolled into view.
   const lastJump = useRef<string | null>(null);
   const goTurn = useCallback(async (x: Flat) => {
     onJump();
     lastJump.current = x.t.id;
     const sc = scroller.current;
     const found = () => { const el = document.getElementById(`m-${x.t.id}`); return !!el && !!sc?.contains(el); };
-    if (!found() && !x.current) {
-      toggleChapter(x.c.id, true);
+    if (!found() && x.g.reveal) {
+      x.g.reveal();
       for (let i = 0; i < 50 && !found(); i++) await sleep(80);
     }
     if (found()) scrollToMessage(x.t.id);
   }, [onJump, scroller]);
-  const goChapter = useCallback((c: ChapterView, current: boolean) => {
-    onJump();
-    lastJump.current = null;
-    if (!current) { jumpToChapter(c.id); return; }
-    const el = document.getElementById(`chapter-${c.id}`);
-    if (el) el.scrollIntoView({ behavior: scrollMotion(), block: 'start' });
-    else scroller.current?.scrollTo({ top: 0, behavior: scrollMotion() });
-  }, [onJump, scroller]);
+  const goGroup = useCallback((g: RailGroup) => { onJump(); lastJump.current = null; g.open(); }, [onJump]);
 
-  // ⌥↑ / ⌥↓ anywhere in the room (outside fields, trees, lists and dialogs; mapKeyTarget).
+  // ⌥↑ / ⌥↓ anywhere in the conversation (outside fields, trees, lists and dialogs; mapKeyTarget).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented) return;
@@ -149,41 +187,32 @@ export function ConversationMap({ scroller, groupId, chapters, currentId, messag
     ticks[Math.max(0, Math.min(ticks.length - 1, to))]?.focus();
   };
 
-  if (turnCount(map) < 2) return null;
   return (
     <nav ref={nav} className="conv-map" aria-label="Conversation map" onKeyDown={onNavKey}>
       <div className="cm-list" ref={list}>
-        {map.map(mc => {
-          const c = mc.chapter;
-          const label = dividerParts(c).join(' · ');
-          // "Chapter 4: <title> · …", or just "Chapter 4 · …" while the chapter has no title of its own.
-          const name = label.startsWith(`Chapter ${c.n} `) ? label : `Chapter ${c.n}: ${label}`;
-          const day = chapterDate(c.closedAt ?? c.createdAt);
-          const context = `${chapterTitle(c)} · ${day}`;
-          return (
-            <div className="cm-chapter" key={c.id}>
-              <RowButton className="cm-tick cm-tick-chapter" tabIndex={-1} aria-label={name}
-                data-tip={label} data-tip-placement="left-center" data-tip-delay="120" onClick={() => goChapter(c, mc.current)}>
-                <span className="cm-line" aria-hidden="true" />
-              </RowButton>
-              {mc.turns.map(t => {
-                // The time as the message header says it (with the day when it is not today).
-                const time = timeLabel(t.createdAt);
-                // The tip: "<chapter title> · <chapter date> · <time>" (the message's own day too when it differs), then its first line.
-                const clock = new Date(t.createdAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-                const at = chapterDate(t.createdAt) === day ? clock : `${chapterDate(t.createdAt)}, ${clock}`;
-                return (
-                  <RowButton key={t.id} className={cx('cm-tick', litSet.has(t.id) && 'is-lit')} tabIndex={t.id === tabStop ? 0 : -1}
-                    aria-label={`Your message at ${time}: ${t.firstLine}`} aria-current={litSet.has(t.id) ? 'location' : undefined}
-                    data-tip={`${context} · ${at}\n${t.firstLine}`} data-tip-placement="left-center" data-tip-delay="120"
-                    onClick={() => void goTurn({ t, c, current: mc.current })}>
-                    <span className="cm-line" aria-hidden="true" />
-                  </RowButton>
-                );
-              })}
-            </div>
-          );
-        })}
+        {groups.map(g => (
+          <div className="cm-chapter" key={g.id}>
+            <RowButton className="cm-tick" tabIndex={-1} aria-label={g.name}
+              data-tip={g.tip} data-tip-placement="left-center" data-tip-delay="120" onClick={() => goGroup(g)}>
+              <span className="cm-dot" aria-hidden="true" />
+            </RowButton>
+            {g.turns.map(t => {
+              // The time as the message header says it (with the day when it is not today).
+              const time = timeLabel(t.createdAt);
+              // The tip: "<group title> · <group date> · <time>" (the message's own day too when it differs), then its first line.
+              const clock = new Date(t.createdAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+              const at = chapterDate(t.createdAt) === g.day ? clock : `${chapterDate(t.createdAt)}, ${clock}`;
+              return (
+                <RowButton key={t.id} className={cx('cm-tick', litSet.has(t.id) && 'is-lit')} tabIndex={t.id === tabStop ? 0 : -1}
+                  aria-label={`Your message at ${time}: ${t.firstLine}`} aria-current={litSet.has(t.id) ? 'location' : undefined}
+                  data-tip={`${g.context} · ${at}\n${t.firstLine}`} data-tip-placement="left-center" data-tip-delay="120"
+                  onClick={() => void goTurn({ t, g })}>
+                  <span className="cm-line" aria-hidden="true" />
+                </RowButton>
+              );
+            })}
+          </div>
+        ))}
       </div>
     </nav>
   );
