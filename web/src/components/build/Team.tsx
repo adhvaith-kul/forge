@@ -11,8 +11,8 @@ import type { AgentEvent, AgentNode, CtoView, Ticket } from '../../types.ts';
 import { EFFORT_LABEL, timeLabel } from '../../lib.ts';
 import { Markdown } from '../Markdown.tsx';
 import {
-  Button, Card, Checkbox, EmptyState, HelpPanel, HelpToggle, LinkButton, Segmented, Select, StageWorkspace, StateGlyph, Tag, TreeTable, confirmAction, cx,
-  useWorkspaceColumn, type TreeColumn, type TreeRowSpec, type TreeSection,
+  Button, Card, Checkbox, EmptyState, HelpPanel, HelpToggle, LinkButton, Segmented, Select, SplitView, StateGlyph, Tag, TreeTable, confirmAction, cx,
+  useSplitView, type TreeColumn, type TreeRowSpec, type TreeSection,
 } from '../../ui/index.ts';
 import {
   MAX_ATTEMPTS, MAX_OUTPUTS, PAUSE_LABEL, PHASE_LABEL, ctoState, effortOf, effortShown, elapsed, fmtDuration, fmtTokens, isTerminal, modelOf, nodeLabel,
@@ -45,15 +45,15 @@ export function AgentsView() {
   const [view, setViewState] = useState<TeamView>(() => readPref<TeamView>(`team.view.${pid}`, 'table'));
   const setView = (v: TeamView) => { setViewState(v); writePref(`team.view.${pid}`, v); };
   const [help, setHelp] = useState(false);
-  const col = useWorkspaceColumn(AGENTS_WS, { share: 0.5, open: false });
+  const col = useSplitView(AGENTS_WS, { share: 0.5, open: false });
   // The column follows the open agent: opening one shows it, none open hides it (the owner can still hide it from its header).
   useEffect(() => { col.setOpen(!!selected); }, [selected]); // eslint-disable-line react-hooks/exhaustive-deps
   const node = selected ? nodes.find(n => n.id === selected) : undefined;
   const totals = sumTokens(nodes);
   const compact = col.shown && col.docked && !!node;
   return (
-    <StageWorkspace id={AGENTS_WS} defaultShare={0.5} defaultOpen={false} mainLabel="Agents" columnLabel="Transcript"
-      columnHeader={node ? <TranscriptTitle node={node} /> : <span className="ws-column-name">Transcript</span>}
+    <SplitView id={AGENTS_WS} defaultShare={0.5} defaultOpen={false} mainLabel="Agents" panelLabel="Transcript"
+      panelHeader={node ? <TranscriptTitle node={node} /> : <span className="pane-title">Transcript</span>}
       main={
         <div className="ba-main">
           <div className="ba-bar">
@@ -71,7 +71,7 @@ export function AgentsView() {
           </div>
         </div>
       }
-      column={node
+      panel={node
         ? <Transcript key={node.id} node={node} nodes={nodes} running={work.agents!.running} tickets={tickets} ctoProcesses={team.ctoProcesses} />
         : <EmptyState inline icon="org" title={selected ? 'Agent not found' : 'No agent open'}>{selected ? 'It is not part of this project.' : 'Choose an agent in the table or chart to read its transcript here.'}</EmptyState>} />
   );

@@ -1,16 +1,16 @@
-// The Design stage (docs/DESIGN.md → Design): a review workspace on the shell's building blocks. The output pane's views
-// are Screens (default: the screens column, the board / one screen / Compare) · Document (the design document, with its
-// screens listed at the top); the conversation is the other pane (either can be the centre: Swap, ⌘\). The page's one
-// primary action is "Approve design…", a sheet that lists exactly what the approval covers. The conversation pane has a
+// The Design stage (docs/DESIGN.md → Design): the Design chat with its output (ChatLayout: chat, split or full view). The
+// output's views are Screens (default: the screens column, the board / one screen / Compare) · Document (the design
+// document, with its screens listed at the top). The page's one
+// primary action is "Approve design…", a sheet that lists exactly what the approval covers. The conversation has a
 // second tab, Notes: the owner's notes on screens, sent to the Designer with an explicit button.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { clearMockupFocus, closeDesignApproval, openDesignApproval, readPref, selectDoc, setDesignView, useStore, writePref } from '../../store.ts';
 import { STAGE_NAME, STAGE_NUMBER } from '../../routes.ts';
-import { WORKSPACES } from '../../workspaces.ts';
+import { CHAT_LAYOUTS, revealConversation } from '../../chatLayouts.ts';
 import type { MockupsView } from '../../types.ts';
 import type { Device } from '../../mockup.ts';
 import { is } from '../../shortcuts.ts';
-import { Button, EmptyState, HeaderActivity, LinkButton, PageHeader, Segmented, StageWorkspace, Status, useWorkspaceColumn, type PageHeaderViews } from '../../ui/index.ts';
+import { Button, ChatLayout, EmptyState, HeaderActivity, LinkButton, OpenOutputButton, PageHeader, Segmented, Status, useChatView } from '../../ui/index.ts';
 import { ChapterMenu, RoomConversation, RoomParticipants, roomMenuItems, useRoomActivity } from '../RoomConversation.tsx';
 import { DocumentsTab } from '../Documents.tsx';
 import type { ChatActions } from '../Chat.tsx';
@@ -21,7 +21,7 @@ import { ApproveDesignSheet } from './ApproveDesign.tsx';
 import { useDesignData, useDesignDocument, useSeen } from './designData.ts';
 
 type DesignView = 'screens' | 'document';
-const WS = WORKSPACES.design;
+const WS = CHAT_LAYOUTS.design;
 
 export function DesignRoom(actions: ChatActions) {
   const view = useStore(s => s.designView);
@@ -36,7 +36,7 @@ export function DesignRoom(actions: ChatActions) {
   const data = useDesignData(doc?.id ?? null);
   const { seen, markSeen } = useSeen(doc?.id ?? null, data.view);
   const activity = useRoomActivity();
-  const col = useWorkspaceColumn(WS.id, { share: WS.share, centre: WS.centre });
+  const layout = useChatView(WS.id);
   const [columnTab, setColumnTab] = useState<'chat' | 'notes'>('chat');
   const notesRef = useRef<NotesHandle>(null);
 
@@ -60,28 +60,27 @@ export function DesignRoom(actions: ChatActions) {
   }, [focusRequest, data.view]);
 
   const openNotes = useCallback(() => {
-    col.setOpen(true);
+    revealConversation('design');
     setColumnTab('notes');
     requestAnimationFrame(() => notesRef.current?.focus());
-  }, [col]);
+  }, []);
 
   const screens = data.view?.screens ?? [];
   const pending = !!doc && (doc.headNumber !== doc.approvedNumber || screens.some(s => s.state !== 'approved'));
   const focused = focus ? screens.find(s => s.screen === focus.screen) ?? null : null;
   useDesignKeys({ active: view === 'screens' && !approveOpen, view: data.view, focus, setFocus, setDevice, setZoom, zoom, openNotes });
 
-  const views: PageHeaderViews<DesignView> = {
+  const views = {
     label: 'Design view', value: view, onChange: setDesignView,
-    options: [{ value: 'screens', label: 'Screens' }, { value: 'document', label: 'Document' }],
+    options: [{ value: 'screens' as DesignView, label: 'Screens' }, { value: 'document' as DesignView, label: 'Document' }],
   };
-  const conversationVisible = (col.shown || col.centre === 'column') && columnTab === 'chat';
+  const conversationVisible = layout.shown !== 'output' && columnTab === 'chat';
   const header = (
     <PageHeader n={STAGE_NUMBER.design} title={STAGE_NAME.design} titleTip={`${room?.name ?? 'Design'} chat`}
       object={doc?.title} objectTip={doc ? 'The design document of this chat' : undefined}
       meta={doc && data.view ? approvalMeta({ approvedNumber: doc.approvedNumber, headNumber: doc.headNumber, screens }) : undefined}
-      views={views as PageHeaderViews<string>}
       activity={<HeaderActivity count={activity.count} label={activity.count === 1 ? 'reply' : 'replies'} onStop={conversationVisible ? undefined : activity.stop} />}
-      actions={<><RoomParticipants onSettings={actions.onSettings} /><ChapterMenu /></>}
+      actions={<><OpenOutputButton id={WS.id} label="Screens" /><RoomParticipants onSettings={actions.onSettings} /><ChapterMenu /></>}
       primary={doc ? (
         <Button variant="positive" size="sm" disabled={!pending} onClick={() => void openDesignApproval()}
           data-tip={pending ? 'Review what the approval covers, then approve' : 'Nothing new to approve'}>Approve design…</Button>
@@ -112,11 +111,10 @@ export function DesignRoom(actions: ChatActions) {
   return (
     <main className="chat page-main design-page" aria-label="Design">
       {header}
-      <StageWorkspace id={WS.id} swappable defaultCentre={WS.centre} defaultShare={WS.share}
-            mainLabel={view === 'screens' ? 'Screens' : 'Design document'} columnLabel="Chat"
-            mainHeader={<span className="ws-column-name">{view === 'screens' ? 'Screens' : 'Design document'}</span>}
-            columnHeader={<span className="ws-column-name">Chat and notes</span>} column={column}
-            main={!doc ? <NoDesign /> : !data.view ? <p className="hint design-loading">{data.error ?? 'Loading…'}</p>
+      <ChatLayout id={WS.id} outputLabel={view === 'screens' ? 'Screens' : 'Design document'}
+            outputBar={<Segmented label={views.label} value={views.value} onChange={views.onChange} options={views.options} />}
+            conversation={column}
+            output={!doc ? <NoDesign /> : !data.view ? <p className="hint design-loading">{data.error ?? 'Loading…'}</p>
               : view === 'screens'
                 ? <ScreensView documentId={doc.id} view={data.view} items={data.items} seen={seen} focus={focus} setFocus={setFocus}
                     device={device} setDevice={setDevice} zoom={zoom} setZoom={setZoom} boardScale={boardScale} setBoardScale={setBoardScale}
@@ -162,7 +160,7 @@ function DesignDocument({ documentId, view, onOpenScreen }: { documentId: string
   }, [docs, documentId, selected]);
   const names = new Map(view.screens.map(s => [s.screen, s.title]));
   return (
-    <div className="ws-doc">
+    <div className="doc-scroll">
       {view.screens.length > 0 && (
         <section className="design-doc-screens" aria-label="Screens in this design">
           <h3 className="design-col-head"><span>Screens</span><span className="design-col-head-count">{view.screens.length}</span></h3>
@@ -217,7 +215,7 @@ function useDesignKeys(o: {
       else if (s && is('design.zoom', e)) setZoom(zoom === 'fit' ? 'actual' : 'fit');
       else if (s && focus && is('design.compare', e) && s.versions.length > 1) setFocus({ ...focus, compare: !focus.compare });
       else if (s && is('design.note', e)) openNotes();
-      else if (focus && is('design.board', e) && !(t && t.closest('.ws-column'))) setFocus(focus.compare ? { ...focus, compare: false } : null);
+      else if (focus && is('design.board', e) && !(t && t.closest('.cl-chat'))) setFocus(focus.compare ? { ...focus, compare: false } : null);
       else handled = false;
       if (handled) e.preventDefault();
     };

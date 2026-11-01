@@ -96,8 +96,8 @@ test('pages are laid out by the layout, not guessed: no "100vh − Npx" heights;
   assert.deepEqual(guessed, []);
   const ui = css[2];
   assert.match(ui, /\.page \{[^}]*max-width: var\(--page-max\);[^}]*margin-inline: auto;/);
-  // Plan and Build are stage bodies (StageWorkspace / list and detail panes that scroll on their own), not centred pages.
-  assert.match(fs.readFileSync(path.join(web, 'components', 'Plan.tsx'), 'utf8'), /<StageWorkspace id=\{WS\.id\} swappable/);
+  // Plan and Build are stage bodies (ChatLayout / SplitView: panes that scroll on their own), not centred pages.
+  assert.match(fs.readFileSync(path.join(web, 'components', 'Plan.tsx'), 'utf8'), /<ChatLayout id=\{WS\.id\}/);
   for (const f of ['components/Usage.tsx', 'components/Settings.tsx']) {
     const s = fs.readFileSync(path.join(web, f), 'utf8');
     assert.match(s, /page-scroll/, `${f} uses the shared page scroll`);

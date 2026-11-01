@@ -16,11 +16,11 @@ import {
   attempt, clearSpecFocus, loadDocs, openRoomView, prefillComposer, readPref, selectDoc, setRoomDocument, toast, useStore, writePref,
   showSpec,
 } from '../store.ts';
-import { WORKSPACES, centreOutput } from '../workspaces.ts';
+import { CHAT_LAYOUTS, reviewOutput } from '../chatLayouts.ts';
 import type { DocDetail, InboxItem, Participant, SectionChanges } from '../types.ts';
 import { modeLabel } from '../lib.ts';
 import {
-  Button, Card, EmptyState, IconButton, LinkButton, RowButton, Menu, MenuGroup, MenuItem, MenuSeparator, Select, Status, Twisty, cx, useWorkspaceColumn,
+  Button, Card, EmptyState, IconButton, LinkButton, RowButton, Menu, MenuGroup, MenuItem, MenuSeparator, Select, Status, Twisty, cx, useChatView,
 } from '../ui/index.ts';
 import { Markdown } from './Markdown.tsx';
 import { ChangesView } from './Changes.tsx';
@@ -203,7 +203,7 @@ function SpecDocument({ detail, picker, isRoomDoc, onNewDocument }: { detail: Do
               ? <ChangedSections changes={changes} approvedNumber={approved.number} onPick={p => { setMode('read'); setViewing('head'); requestAnimationFrame(() => scrollTo([p])); }} />
               : <span className="spec-approve-text">Version {head.number} has never been approved</span>}
             <span className="spacer" />
-            {canReview && <Button size="sm" pressed={mode === 'review'} onClick={() => { setViewing('head'); if (mode !== 'review') centreOutput('define'); setMode(mode === 'review' ? 'read' : 'review'); }}
+            {canReview && <Button size="sm" pressed={mode === 'review'} onClick={() => { setViewing('head'); if (mode !== 'review') reviewOutput('define'); setMode(mode === 'review' ? 'read' : 'review'); }}
               data-tip={`Every change since version ${approved!.number}, with Undo per change`}>Review changes</Button>}
             <Button size="sm" variant="positive" loading={approving} onClick={() => void approve()}>Approve v{head.number}</Button>
           </div>
@@ -320,9 +320,9 @@ const NEEDS_KEY = 'define.needsOpen';
  */
 function NeedsYouHere({ shownDocId }: { shownDocId: string | null }) {
   const inbox = useStore(s => s.inbox);
-  const column = useWorkspaceColumn(WORKSPACES.define.id, { share: WORKSPACES.define.share, centre: WORKSPACES.define.centre });
+  const layout = useChatView(CHAT_LAYOUTS.define.id);
   const [open, setOpen] = useState(() => readPref<boolean>(NEEDS_KEY, false));
-  const exclude = (i: InboxItem) => (i.kind === 'document_version' && i.documentId === shownDocId) || (i.kind === 'chapter_title' && column.shown);
+  const exclude = (i: InboxItem) => (i.kind === 'document_version' && i.documentId === shownDocId) || (i.kind === 'chapter_title' && layout.shown !== 'output');
   const items = (inbox?.items ?? []).filter(i => i.stage === 'define' && !exclude(i));
   if (!items.length) return null;
   const toggle = () => { writePref(NEEDS_KEY, !open); setOpen(!open); };

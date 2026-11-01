@@ -16,4 +16,5 @@ export { confirmAction, ConfirmHost } from './overlay/Confirm.tsx';
 export { TooltipLayer } from './overlay/Tooltip.tsx';
 // The shell's building blocks (docs/DESIGN.md → How to build a stage body)
 export { PageHeader, HeaderActivity, configurePageHeader, type PageHeaderProps, type PageHeaderViews } from './PageHeader.tsx';
-export { StageWorkspace, useWorkspaceColumn, COLUMN, type StageWorkspaceProps } from './StageWorkspace.tsx';
+export { SplitView, useSplitView, SPLIT_VIEW, type SplitViewProps } from './SplitView.tsx';
+export { ChatLayout, OpenOutputButton, useChatView, setChatView, CHAT_SPLIT, type ChatView, type ChatLayoutProps } from './ChatLayout.tsx';

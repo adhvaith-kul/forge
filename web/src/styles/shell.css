@@ -36,44 +36,62 @@
 @container page (max-width: 640px) { .page-head-object, .page-head-sep, .page-head-meta { display: none; } }
 @container page (max-width: 520px) { .page-head-activity > span:not(.page-head-live) { display: none; } }
 
-/* ---------- StageWorkspace: a centre pane and a side pane (swappable, resizable, can be hidden) ----------
-   Grid areas place the panes, so swapping never reorders the DOM: centre | handle | side. */
-.ws { --ws-share: 0.382; position: relative; flex: 1; min-height: 0; display: grid;
-  grid-template-columns: minmax(0, 1fr); grid-template-areas: "centre"; }
-/* The side pane: its share of the workspace (StageWorkspace), kept within 360–760px and leaving the centre ≥ 480px. */
-.ws-docked.is-open { grid-template-columns: minmax(0, 1fr) 0 clamp(360px, calc(var(--ws-share) * 100%), max(360px, min(760px, calc(100% - 480px))));
-  grid-template-areas: "centre handle side"; }
-.ws.is-collapsed { grid-template-columns: minmax(0, 1fr) 36px; grid-template-areas: "centre rail"; }
-.ws-overlay.is-open { grid-template-areas: "centre"; }
-.ws-centre { grid-area: centre; }
-.ws-side { grid-area: side; }
-.ws-handle { grid-area: handle; }
-.ws-rail { grid-area: rail; }
-.ws-main, .ws-column { min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; background: var(--canvas); }
-.ws-side { border-left: 1px solid var(--line); }
-.ws-pane-body, .ws-column-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-/* A pane's bar: Conductor's right-panel status row (a title, its state, its one action; the side pane adds swap + hide). */
-.ws-pane-head { display: flex; align-items: center; gap: var(--sx-2); height: var(--header-h); flex: none; padding: 0 var(--px-4) 0 var(--pane-gutter); border-bottom: 1px solid var(--line); }
-.ws-pane-title { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--sx-2); font-size: var(--text-ui); white-space: nowrap; overflow: hidden; }
-.ws-pane-controls { display: inline-flex; align-items: center; gap: var(--gx-2); flex: none; }
-.ws-column-name { font-weight: var(--w-medium); color: var(--ink); }
-.ws-column-meta { color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; }
-/* The drag handle: a zero-width grid track with a 9px hit area over the side pane's border. */
-.ws-handle { position: relative; z-index: 3; width: 0; cursor: col-resize; touch-action: none; }
-.ws-handle::before { content: ""; position: absolute; top: 0; bottom: 0; left: -4px; width: 9px; }
-.ws-handle::after { content: ""; position: absolute; top: 0; bottom: 0; left: -1px; width: 2px; background: transparent; transition: background var(--t-fast) var(--ease); }
-.ws-handle:hover::after, .ws.is-dragging .ws-handle::after { background: var(--line-strong); }
-.ws-handle:focus-visible { outline: none; }
-.ws-handle:focus-visible::after { background: var(--accent); }
-.ws.is-dragging { cursor: col-resize; user-select: none; }
-.ws-rail { display: flex; flex-direction: column; align-items: center; gap: var(--py-4); padding-top: var(--py-6); border-left: 1px solid var(--line); }
-/* Narrow windows (< 1180px): the side pane opens over the page from the right, with a scrim. */
-.ws-overlay .ws-side { position: fixed; top: var(--gap-pane); right: var(--gap-pane); bottom: var(--gap-pane); width: min(480px, calc(100vw - 2 * var(--gap-pane)));
+/* ---------- SplitView (ui/SplitView.tsx): a main area and a side panel on the right (Build) ---------- */
+.sv { --sv-share: 0.382; position: relative; flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); }
+/* The panel: its share of the layout, kept within 360–760px and leaving the main area ≥ 480px. */
+.sv-docked.is-open { grid-template-columns: minmax(0, 1fr) 0 clamp(360px, calc(var(--sv-share) * 100%), max(360px, min(760px, calc(100% - 480px)))); }
+.sv.is-collapsed { grid-template-columns: minmax(0, 1fr) 36px; }
+.sv-main, .sv-panel { min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; background: var(--canvas); }
+.sv-panel { border-left: 1px solid var(--line); }
+.sv-panel-head { display: flex; align-items: center; gap: var(--sx-2); height: var(--header-h); flex: none; padding: 0 var(--px-4) 0 var(--pane-gutter); border-bottom: 1px solid var(--line); }
+.sv-panel-title { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--sx-2); font-size: var(--text-ui); white-space: nowrap; overflow: hidden; }
+.sv-panel-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.sv-rail { display: flex; justify-content: center; padding-top: var(--py-6); border-left: 1px solid var(--line); }
+.sv-overlay .sv-panel { position: fixed; top: var(--gap-pane); right: var(--gap-pane); bottom: var(--gap-pane); width: min(480px, calc(100vw - 2 * var(--gap-pane)));
   z-index: 30; border: 1px solid var(--frame); border-radius: var(--r-pane); box-shadow: 0 8px 32px rgb(0 0 0 / .25); }
-.ws-scrim { position: fixed; inset: 0; z-index: 29; background: var(--scrim); }
-/* Define's reference main surface: the existing document view, at a reading width. */
-.ws-doc { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
-.ws-doc > .docs-body { max-width: calc(var(--measure-doc) + 2 * var(--pane-gutter)); margin-inline: auto; }
+.sv-scrim { position: fixed; inset: 0; z-index: 29; background: var(--scrim); }
+/* A pane's title text (panel headers, the output bar). */
+.pane-title { font-weight: var(--w-medium); color: var(--ink); overflow: hidden; text-overflow: ellipsis; }
+
+/* ---------- ChatLayout (ui/ChatLayout.tsx): the conversation with the stage's output — chat, split or full view ----------
+   Both panes stay in the tree in every view; grid areas and visibility place them. */
+.cl { --cl-share: 0.618; position: relative; flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-areas: "chat"; }
+/* Split: the output on the right at its share (≈ 62%), the chat keeps ≥ 360px and the output ≥ 420px. */
+.cl.is-split { grid-template-columns: minmax(360px, 1fr) 0 clamp(420px, calc(var(--cl-share) * 100%), calc(100% - 360px)); grid-template-areas: "chat handle output"; }
+.cl.is-output { grid-template-areas: "output"; }
+.cl-chat, .cl-output { min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; background: var(--canvas); }
+.cl-chat { grid-area: chat; }
+/* Chat view: the output is closed ([hidden]; the display rule above would otherwise keep it on screen). */
+.cl-output[hidden] { display: none; }
+.cl-output { grid-area: output; }
+.cl.is-split .cl-output { border-left: 1px solid var(--line); }
+.cl-output-body { flex: 1; min-height: 0; display: flex; flex-direction: column; container: output / inline-size; }
+/* The output's bar (ChatGPT's document toolbar): its views or title, then Full view and Close. */
+.cl-bar { display: flex; align-items: center; gap: var(--sx-2); height: var(--header-h); flex: none; padding: 0 var(--px-4) 0 var(--pane-gutter); border-bottom: 1px solid var(--line); }
+.cl-bar-main { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--sx-2); font-size: var(--text-ui); white-space: nowrap; overflow: hidden; }
+.cl-bar-controls { display: inline-flex; align-items: center; gap: var(--gx-2); flex: none; }
+.cl-handle { grid-area: handle; }
+/* Full view: the chat stays where it is, invisible and click-through, except its message box, which floats over the
+   bottom of the output (ChatGPT's full view). Scroll position and a draft survive. */
+.cl.is-output .cl-chat { grid-area: output; z-index: 5; visibility: hidden; pointer-events: none; background: none; }
+.cl.is-output .cl-chat .composer { visibility: visible; pointer-events: auto; width: 100%; max-width: calc(var(--reading-measure) + 2 * var(--pane-gutter)); margin-inline: auto; }
+.cl.is-output .cl-chat .composer-box { box-shadow: 0 8px 28px rgb(0 0 0 / .28); }
+/* The chat's reading column and message box at the reading measure, centred (in a narrow split they fill the pane). */
+.cl-chat .room-conv-column .chat-inner { max-width: calc(var(--reading-measure) + 2 * var(--pane-gutter)); margin-inline: auto; }
+.cl-chat .room-conv-column :is(.composer, .activity) { width: 100%; max-width: calc(var(--reading-measure) + 2 * var(--pane-gutter)); margin-inline: auto; }
+.cl-chat .room-conv-column .activity { border-top: 0; }
+
+/* The drag handles: a zero-width grid track with a 9px hit area over the border. */
+:is(.sv-handle, .cl-handle) { position: relative; z-index: 3; width: 0; cursor: col-resize; touch-action: none; }
+:is(.sv-handle, .cl-handle)::before { content: ""; position: absolute; top: 0; bottom: 0; left: -4px; width: 9px; }
+:is(.sv-handle, .cl-handle)::after { content: ""; position: absolute; top: 0; bottom: 0; left: -1px; width: 2px; background: transparent; transition: background var(--t-fast) var(--ease); }
+:is(.sv-handle, .cl-handle):hover::after, :is(.sv, .cl).is-dragging :is(.sv-handle, .cl-handle)::after { background: var(--line-strong); }
+:is(.sv-handle, .cl-handle):focus-visible { outline: none; }
+:is(.sv-handle, .cl-handle):focus-visible::after { background: var(--accent); }
+:is(.sv, .cl).is-dragging { cursor: col-resize; user-select: none; }
+/* A document's reading view (Design's Document, Plan's Technical design). */
+.doc-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.doc-scroll > .docs-body { max-width: calc(var(--measure-doc) + 2 * var(--pane-gutter)); margin-inline: auto; }
 
 /* ---------- RoomConversation ---------- */
 .room-conv { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
@@ -189,7 +207,3 @@
 /* ---------- narrow windows: the page header's sidebar button ---------- */
 @media (max-width: 900px) { .page-head-sidebar { display: inline-grid; } }
 
-/* The conversation as the centre pane: the reading column and the message box at the reading measure, centred. */
-.ws-centre .room-conv-column .chat-inner { max-width: calc(var(--reading-measure) + 2 * var(--pane-gutter)); margin-inline: auto; }
-.ws-centre .room-conv-column :is(.composer, .activity) { width: 100%; max-width: calc(var(--reading-measure) + 2 * var(--pane-gutter)); margin-inline: auto; }
-.ws-centre .room-conv-column .activity { border-top: 0; }
