@@ -320,3 +320,25 @@ test('through the app: design tools (kind, has_ui, design link, designed) and th
     assert.equal((await t.api(`/documents/${ids.design}`, { method: 'PATCH', body: { kind: 'wireframe' } })).status, 400);
   } finally { await t.close(); }
 });
+
+test('roadmap tools: an empty parent_id or after_id means "not given" (some providers send "" for every optional field)', async () => {
+  const outputs: string[] = [];
+  const t = await boot(async (who, req) => {
+    if (req.input.at(-1)!.text.includes('add a phase')) {
+      const call = async (name: string, args: Record<string, unknown>) => (await req.executeTool!({ id: name + outputs.length, name, arguments: args })).output;
+      outputs.push(await call('roadmap_add_item', { level: 'phase', parent_id: '', after_id: '', title: 'MVP', reason: 'r' }));
+      const id = outputs[0].match(/\[(rm_[0-9a-z]+)\]/)?.[1] ?? '';
+      outputs.push(await call('roadmap_add_item', { level: 'phase', parent_id: '', after_id: '', title: 'Later', reason: 'r' }));
+      outputs.push(await call('roadmap_move_item', { item_id: id, new_parent_id: '', after_id: '', reason: 'r' }));
+    }
+    return { text: 'ok' };
+  });
+  try {
+    await t.say('@GPT add a phase');
+    assert.match(outputs[0], /Added phase \[rm_/);
+    assert.match(outputs[1], /Added phase \[rm_/);
+    assert.match(outputs[2], /Moved/);
+    const rm = (await t.api(`/projects/${t.project.id}/roadmap`)).body;
+    assert.deepEqual(rm.tree.map((n: any) => n.title), ['Later', 'MVP'], 'an empty after_id puts the item last');
+  } finally { await t.close(); }
+});

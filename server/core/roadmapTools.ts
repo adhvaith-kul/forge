@@ -9,6 +9,8 @@ import type { Store } from './store.ts';
 const S = (description: string) => ({ type: 'string', description });
 const obj = (properties: Record<string, unknown>, required: string[] = []) => ({ type: 'object', properties, required, additionalProperties: false });
 const REASON = S('One line: why this change (shown to the owner in the roadmap history)');
+/** An optional id argument: missing, null or "" all mean "not given" (some providers send "" for every optional field). */
+const optId = (v: unknown): string | undefined => (v === undefined || v === null || v === '' ? undefined : String(v));
 const actor = (c: ToolCtx): Actor => ({ kind: 'model', participantId: c.participantId, discussionId: c.discussionId, runId: c.runId });
 
 export function renderTree(nodes: TreeNode[], depth = 0, detail = false): string {
@@ -63,8 +65,8 @@ export function roadmapTools(deps: { roadmap: Roadmap; artifacts: Artifacts; kb:
         }, ['level', 'title', 'reason']),
       },
       run(a, ctx) {
-        const item = roadmap.add(ctx.projectId, actor(ctx), { level: a.level as Level, parentId: a.parent_id ?? null, title: String(a.title ?? ''),
-          summary: a.summary, acceptance: a.acceptance, afterId: a.after_id, reason: a.reason });
+        const item = roadmap.add(ctx.projectId, actor(ctx), { level: a.level as Level, parentId: optId(a.parent_id) ?? null, title: String(a.title ?? ''),
+          summary: a.summary, acceptance: a.acceptance, afterId: optId(a.after_id), reason: a.reason });
         return `Added ${item.level} [${item.id}] "${item.title}" (planned).`;
       },
     },
@@ -98,8 +100,8 @@ export function roadmapTools(deps: { roadmap: Roadmap; artifacts: Artifacts; kb:
       run(a, ctx) {
         const cur = roadmap.item(String(a.item_id));
         const i = roadmap.move(String(a.item_id), actor(ctx), {
-          parentId: a.new_parent_id !== undefined ? a.new_parent_id : cur?.parentId,
-          afterId: a.after_id === 'start' ? null : a.after_id,
+          parentId: optId(a.new_parent_id) ?? cur?.parentId,
+          afterId: a.after_id === 'start' ? null : optId(a.after_id),
         }, a.reason);
         return `Moved [${i.id}] "${i.title}".`;
       },
