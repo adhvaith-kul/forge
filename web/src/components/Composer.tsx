@@ -83,12 +83,12 @@ export function Composer({ people, guests = [], guestRoom, onNewTopic, top, disc
     const list: ListOption[] = [
       ...people.map(p => ({ value: p.handle, label: `@${p.handle}`, text: p.handle, secondary: p.roleTitle || p.name,
         leading: <Avatar name={p.name} color={p.color} size={20} /> })),
-      ...(people.length > 1 ? [{ value: 'all', label: '@all', text: 'all', secondary: 'Everyone',
+      ...(people.length > 1 ? [{ value: 'all', label: '@all', text: 'all', secondary: 'All agents in this chat',
         leading: <span className="avatar avatar-all" aria-hidden="true">@</span> }] : []),
-      ...guestsFree.map(p => ({ value: p.handle, label: `@${p.handle}`, text: p.handle, secondary: `${p.roleTitle || p.name} · guest from ${guestRoom?.get(p.id) ?? 'another room'}`,
+      ...guestsFree.map(p => ({ value: p.handle, label: `@${p.handle}`, text: p.handle, secondary: `${p.roleTitle || p.name} · ${guestRoom?.get(p.id) ? `from the ${guestRoom.get(p.id)} chat` : 'from another chat'}`,
         leading: <Avatar name={p.name} color={p.color} size={20} /> })),
       ...(addressable.length > people.length ? [{ value: 'CTO', label: '@CTO', text: 'CTO',
-        secondary: workMode ? 'Your CTO · answers in this thread' : 'Your CTO · Work mode is off',
+        secondary: workMode ? 'Chief Technology Officer · answers in this chat' : 'Chief Technology Officer · available when Work mode is on',
         leading: <Avatar name="CTO" color="var(--ink)" size={20} /> }] : []),
     ];
     // Exact prefix match on the handle or the participant's name.
@@ -147,7 +147,7 @@ export function Composer({ people, guests = [], guestRoom, onNewTopic, top, disc
   };
 
   const recipientOptions: ListOption[] = [
-    ...(people.length > 1 ? [{ value: '__all', label: 'Everyone', leading: <span className="avatar avatar-all" aria-hidden="true">@</span> }] : []),
+    ...(people.length > 1 ? [{ value: '__all', label: 'All agents', leading: <span className="avatar avatar-all" aria-hidden="true">@</span> }] : []),
     ...people.map(p => ({ value: p.id, label: p.name, secondary: `@${p.handle}`, leading: <Avatar name={p.name} color={p.color} size={20} /> })),
   ];
   const everyone = people.length > 1 && people.every(p => recipients.includes(p.id));
@@ -159,7 +159,7 @@ export function Composer({ people, guests = [], guestRoom, onNewTopic, top, disc
 
   const wrapping = discussion.status === 'wrapping';
   const recipientNames = recipients.map(id => byId.get(id)?.name).filter(Boolean) as string[];
-  const placeholder = wrapping ? 'Wrapping up… your message will be delivered after the synthesis'
+  const placeholder = wrapping ? 'Writing the wrap-up. Your message is sent when it finishes.'
     : recipientNames.length ? `Message ${joinNames(recipientNames)}…` : 'Write a message…';
 
   return (
@@ -167,14 +167,14 @@ export function Composer({ people, guests = [], guestRoom, onNewTopic, top, disc
       {top}
       {editing && (
         <div className="composer-bar">
-          <Icon name="edit" size={14} /><span>Editing message #{editing.seq}. Sending will replace it and stop its replies.</span>
+          <Icon name="edit" size={14} /><span>Editing your message. Sending replaces it and stops its replies.</span>
           <IconButton label="Cancel edit" icon="close" size="sm" onClick={() => { onClearEdit(); setText(''); }} />
         </div>
       )}
       {refused && (
         <div className="composer-bar is-error" role="alert">
           <Icon name="close" size={14} /><span className="clip">Not sent: {refused}</span>
-          {!workMode && <LinkButton size="sm" onClick={() => openWork()}>Open Work</LinkButton>}
+          {!workMode && <LinkButton size="sm" onClick={() => openWork()}>Open Build</LinkButton>}
           <IconButton label="Dismiss" icon="close" size="sm" onClick={() => setRefused(null)} />
         </div>
       )}
@@ -188,7 +188,7 @@ export function Composer({ people, guests = [], guestRoom, onNewTopic, top, disc
       <div className="composer-row">
         <div className="recipients">
           {command ? (
-            <span className="to-chip command">Command: {command === 'wrap' ? 'wrap up' : 'stop everything'}</span>
+            <span className="to-chip command">Command: {command === 'wrap' ? 'wrap up' : 'stop all replies'}</span>
           ) : mentioned.length || editing ? (
             <span className="to-chip fixed" data-tip={mentioned.length ? 'Recipients come from your @mentions' : undefined}>
               <span className="to-label">To</span>
@@ -218,7 +218,7 @@ export function Composer({ people, guests = [], guestRoom, onNewTopic, top, disc
           <ModeMenu d={discussion} />
           <span className="spacer" />
           {onNewTopic && (
-            <Button size="sm" onClick={onNewTopic} data-tip={`Close this chapter (its lead proposes a title) and start a new one · ${keysOf('room.newTopic')}`}>
+            <Button size="sm" onClick={onNewTopic} data-tip={`Close this chapter and start a new one; the lead agent proposes a title · ${keysOf('room.newTopic')}`}>
               + New topic</Button>
           )}
           <Popover kind="dialog" label="Keyboard shortcuts" placement="top-end" width={400} trigger={({ triggerProps }) => (
@@ -227,9 +227,9 @@ export function Composer({ people, guests = [], guestRoom, onNewTopic, top, disc
             {() => (
               <dl className="shortcuts">
                 {SHORTCUTS.filter(k => k.group === 'Message box').map(k => <ShortcutRow key={k.id} k={k} />)}
-                <dt><kbd>@</kbd></dt><dd>Address a participant (or a guest from another room); a message that starts with @names goes only to them</dd>
-                <dt><code>/wrap</code></dt><dd>Stop the debate and write a synthesis</dd>
-                <dt><code>/stop</code></dt><dd>Stop everything that is running or queued</dd>
+                <dt><kbd>@</kbd></dt><dd>Mention an agent, including agents in other chats; a message that starts with mentions goes only to them</dd>
+                <dt><code>/wrap</code></dt><dd>Summarise this chapter so far</dd>
+                <dt><code>/stop</code></dt><dd>Stop all replies, including queued ones</dd>
                 <dt className="shortcuts-head">Anywhere</dt><dd hidden />
                 {SHORTCUTS.filter(k => k.group === 'Anywhere').map(k => <ShortcutRow key={k.id} k={k} />)}
                 <dt /><dd><LinkButton size="sm" onClick={() => openSettings('shortcuts')}>All shortcuts</LinkButton></dd>

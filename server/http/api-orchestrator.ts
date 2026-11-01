@@ -24,8 +24,8 @@ export function registerOrchestratorRoutes(r: Router, deps: {
 }) {
   const { store, bus, supervisor, tickets } = deps;
   const agents = supervisor.store;
-  const project = (id: string) => { const p = store.project(id); if (!p) throw new HttpError(404, 'project not found'); return p; };
-  const node = (id: string) => { const n = agents.node(id); if (!n) throw new HttpError(404, 'agent not found'); return n; };
+  const project = (id: string) => { const p = store.project(id); if (!p) throw new HttpError(404, 'Project not found.'); return p; };
+  const node = (id: string) => { const n = agents.node(id); if (!n) throw new HttpError(404, 'Agent not found.'); return n; };
 
   r.get('/projects/:id/agents', ({ params }) => {
     const p = project(params.id);
@@ -96,7 +96,7 @@ export function registerOrchestratorRoutes(r: Router, deps: {
   });
   r.get('/tickets/:id', ({ params }) => {
     const t = tickets.get(params.id);
-    if (!t) throw new HttpError(404, 'ticket not found');
+    if (!t) throw new HttpError(404, 'Ticket not found.');
     const view = deps.view;
     return { ticket: view ? view.ticket(t) : t, attempts: tickets.attempts(t.id), log: tickets.log(t.id), ...(view?.detail ? view.detail(t) : {}) };
   });

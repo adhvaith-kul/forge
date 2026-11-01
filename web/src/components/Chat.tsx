@@ -153,7 +153,7 @@ export function Chat(actions: ChatActions) {
             <ChapterDivider key={c.id} c={c} open={chaptersOpen.includes(c.id)} messages={chapterMessages[c.id]} people={people} />
           ))}
           {past.length > 0 && currentN && <div className="day-divider"><span>Chapter {currentN} · now</span></div>}
-          {messages.length === 0 && optimistic.length === 0 && <Welcome people={activePeople} guests={guests} room={room} n={currentN ?? 1}
+          {messages.length === 0 && optimistic.length === 0 && <Welcome people={activePeople} guests={guests} room={room}
             mode={d.mode} autoLimit={d.mode === 'settle' ? d.settleCeiling : d.autoLimit} active={active} />}
           {items}
           {optimistic.map(o => (
@@ -207,7 +207,7 @@ function ChatHeader({ onSettings, onBriefing, onProviders, onFinish, room }: Cha
   // Close chapter needs something to file: a message from the owner or a participant (the server checks the same).
   const hasMessages = !!view?.messages.some(m => m.authorKind !== 'system');
   const open = !!d && d.status !== 'ended' && (!room || chapter?.state === 'open');
-  const closeTip = hasMessages ? 'File this chapter: its lead proposes a title and summary, and the next chapter starts' : 'Nothing to close yet: this chapter has no messages';
+  const closeTip = hasMessages ? 'Close this chapter and start a new one; the lead agent proposes a title and summary' : 'This chapter has no messages yet';
 
   return (
     <header className="chat-head">
@@ -230,9 +230,9 @@ function ChatHeader({ onSettings, onBriefing, onProviders, onFinish, room }: Cha
         )}
         {open && (
           <>
-            <Button size="sm" className="finish-btn" onClick={onFinish} data-tip="Wrap up this chapter and review what it produced (ends nothing)">Wrap up</Button>
+            <Button size="sm" className="finish-btn" onClick={onFinish} data-tip={WRAP_TIP}>Wrap up</Button>
             {/* The narrow header's Wrap up (< 520px): the same action as an icon (text buttons carry no pictograms). */}
-            <IconButton icon="wrap" className="finish-icon" label="Wrap up" tip="Wrap up this chapter and review what it produced (ends nothing)" onClick={onFinish} />
+            <IconButton icon="wrap" className="finish-icon" label="Wrap up" tip={WRAP_TIP} onClick={onFinish} />
           </>
         )}
         <PaneToggle />
@@ -248,7 +248,7 @@ function ChatHeader({ onSettings, onBriefing, onProviders, onFinish, room }: Cha
  */
 export function PlanViewSwitch({ value }: { value: 'room' | 'roadmap' }) {
   return (
-    <Segmented label="Plan view" value={value} options={[{ value: 'room', label: 'Room' }, { value: 'roadmap', label: 'Roadmap' }]}
+    <Segmented label="Plan view" value={value} options={[{ value: 'room', label: 'Chat' }, { value: 'roadmap', label: 'Roadmap' }]}
       onChange={v => { if (v !== value) { if (v === 'roadmap') openRoadmapView(); else openStage('plan'); } }} />
   );
 }
@@ -267,8 +267,8 @@ function PaneToggle() {
 function ParticipantsMenu({ people, d, onSettings }: { people: Participant[]; d?: Discussion; onSettings: (participantId?: string) => void }) {
   const names = joinList(people.map(p => p.name));
   return (
-    <Popover kind="dialog" label="Participants" placement="bottom-end" width={340} panelClassName="pp-panel" trigger={({ triggerProps }) => (
-      <Button size="sm" {...triggerProps} aria-label={`Participants: ${names}`} data-tip={`Participants: ${names}`}>
+    <Popover kind="dialog" label="Agents" placement="bottom-end" width={340} panelClassName="pp-panel" trigger={({ triggerProps }) => (
+      <Button size="sm" {...triggerProps} aria-label={`Agents: ${names}`} data-tip={`Agents: ${names}`}>
         <span className="people-avatars" aria-hidden="true">
           {people.map(p => (
             <span key={p.id} className="people-avatar">
@@ -294,13 +294,13 @@ function ParticipantsPanel({ people, d, close, onEditRole }: {
   if (p) {
     return (
       <div className="pp-wrap">
-        {people.length > 1 && <LinkButton size="sm" className="pp-back" onClick={() => setSelected(null)}>← All participants</LinkButton>}
+        {people.length > 1 && <LinkButton size="sm" className="pp-back" onClick={() => setSelected(null)}>← All agents</LinkButton>}
         <ParticipantPopover p={p} d={d} override={d?.overrides[p.id]} close={close} onEditRole={() => onEditRole(p.id)} />
       </div>
     );
   }
   return (
-    <ul className="pp-list" aria-label="Participants">
+    <ul className="pp-list" aria-label="Agents">
       {people.map(x => {
         const o = d?.overrides[x.id];
         const model = o?.model ?? x.model;
@@ -310,13 +310,15 @@ function ParticipantsPanel({ people, d, close, onEditRole }: {
             <Avatar name={x.name} color={x.color} size={20} />
             <span className="pp-row-name">{x.name}</span>
             <span className="pp-row-role">{x.roleTitle}</span>
-            <span className="pp-row-model">{model}{effort ? ` · ${EFFORT_LABEL[effort] ?? effort}` : ''}{o ? ' · this discussion' : ''}</span>
+            <span className="pp-row-model">{model}{effort ? ` · ${EFFORT_LABEL[effort] ?? effort}` : ''}{o ? ' · this chapter' : ''}</span>
           </RowButton></li>
         );
       })}
     </ul>
   );
 }
+
+const WRAP_TIP = 'Summarise this chapter so far and review the knowledge it proposes; the chapter stays open';
 
 const joinList = (names: string[]) => (names.length <= 1 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`);
 
@@ -335,7 +337,7 @@ function MoreMenu({ d, room, onSettings, onBriefing, onProviders }: { d?: Discus
         {d && <MenuItem onSelect={onBriefing}>Briefing</MenuItem>}
         {d && <RepoSubmenu d={d} />}
         <MenuSeparator />
-        <MenuItem onSelect={onSettings}>{room ? 'Room settings' : 'Group settings'}</MenuItem>
+        <MenuItem onSelect={onSettings}>Chat settings</MenuItem>
         <MenuItem onSelect={onProviders}>Accounts…</MenuItem>
         <MenuItem onSelect={toggleDocs}>{open ? 'Hide side pane' : 'Show side pane'}</MenuItem>
         <AppearanceSubmenu />
@@ -353,7 +355,7 @@ function RepoSubmenu({ d }: { d: Discussion }) {
   const current = ready.find(r => r.id === view.repoId);
   return (
     <Submenu label="Repository" value={current ? `${current.name}${current.shortSha ? ` @ ${current.shortSha}` : ''} · read-only` : 'None'} disabled={d.status === 'ended'}>
-      <MenuGroup label="Participants can read it; answers cite the commit">
+      <MenuGroup label="Agents can read it; answers cite the commit">
         <MenuItemRadio checked={!view.repoId} onSelect={() => void setDiscussionRepo(null)}>None</MenuItemRadio>
         {ready.map(r => (
           <MenuItemRadio key={r.id} checked={r.id === view.repoId} secondary={r.shortSha ?? undefined}
@@ -383,12 +385,12 @@ function ParticipantPopover({ p, d, override, close, onEditRole }: {
       return true;
     });
     setBusy(false);
-    if (ok) { toast(discussionScope ? `Saved for this discussion. ${p.name} uses it from the next turn.` : `Saved for all discussions in this group.`, 'info'); close(); }
+    if (ok) { toast(discussionScope ? `Saved for this chapter. ${p.name} uses it from its next reply.` : 'Saved for every chapter in this chat', 'info'); close(); }
   };
   const reset = async () => {
     if (!d) return;
     const ok = await attempt(() => api.clearOverride(d.id, p.id));
-    if (ok) { toast(`${p.name} uses the group settings again`, 'info'); close(); }
+    if (ok) { toast(`${p.name} uses the chat settings again`, 'info'); close(); }
   };
   return (
     <div className="pp">
@@ -402,14 +404,14 @@ function ParticipantPopover({ p, d, override, close, onEditRole }: {
       <ModelPicker layout="stack" provider={p.provider} model={model} effort={effort} onChange={(m, e) => { setModel(m); setEffort(e); }} />
       {override && !ended && (
         <p className="pp-note">
-          <span>This discussion uses its own settings.</span>
+          <span>This chapter uses its own settings.</span>
           <Button size="sm" onClick={() => void reset()}>Reset</Button>
         </p>
       )}
       <RadioGroup label="Applies to" value={discussionScope ? 'discussion' : 'group'} onChange={v => setScope(v)} options={[
-        { value: 'discussion', label: 'This discussion', disabled: ended,
-          description: p.provider === 'claude-cli' ? 'Starts a new Claude session with a catch-up' : undefined },
-        { value: 'group', label: 'All discussions in this group' },
+        { value: 'discussion', label: 'This chapter', disabled: ended,
+          description: p.provider === 'claude-cli' ? 'Claude starts afresh with a summary of the chapter so far' : undefined },
+        { value: 'group', label: 'Every chapter in this chat' },
       ]} />
       <footer className="pp-actions">
         <Button size="sm" onClick={onEditRole}>Edit role…</Button>
@@ -429,7 +431,7 @@ function ActivityLine({ view, people }: { view: DiscussionView; people: Map<stri
   const runs = view.runs;
   if (!runs.length) return null;
   const d = view.discussion;
-  const name = (r: Run) => people.get(r.participantId)?.name ?? 'Participant';
+  const name = (r: Run) => people.get(r.participantId)?.name ?? 'Agent';
   const ordered = [...runs].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   const running = ordered.filter(r => r.status === 'running');
   const waiting = ordered.filter(r => r.status === 'awaiting_approval');
@@ -448,7 +450,7 @@ function ActivityLine({ view, people }: { view: DiscussionView; people: Map<stri
   for (const r of waiting) {
     parts.push(
       <span key={r.id} className="approval">
-        <strong>{name(r)}</strong> wants an automatic turn
+        <strong>{name(r)}</strong> asks to reply automatically
         <Button variant="primary" size="sm" onClick={() => void attempt(() => api.approveRun(r.id))}>Allow</Button>
         <Button size="sm" onClick={() => void attempt(() => api.rejectRun(r.id))}>Skip</Button>
       </span>,
@@ -457,8 +459,8 @@ function ActivityLine({ view, people }: { view: DiscussionView; people: Map<stri
   if (queued.length) parts.push(<span key="q">{queued.map(name).join(', ')} next</span>);
   if (d.mode !== 'manual' && budget && budget.maxAuto > 0) {
     parts.push(<span key="b" className={`counter${budget.closed ? ' muted' : ''}`}
-      data-tip={budget.closeReason ? `Automatic turns stopped: ${REASON_LABEL[budget.closeReason] ?? budget.closeReason}` : 'Automatic turns used in this exchange'}>
-      Automatic turns {budget.launches} of {budget.maxAuto}</span>);
+      data-tip={budget.closeReason ? `Automatic replies stopped: ${REASON_LABEL[budget.closeReason] ?? budget.closeReason}` : 'Automatic replies used for your last message'}>
+      Automatic replies {budget.launches} of {budget.maxAuto}</span>);
   }
   return (
     <div className="activity" role="status" aria-live="polite">
@@ -466,7 +468,7 @@ function ActivityLine({ view, people }: { view: DiscussionView; people: Map<stri
       <div className="activity-parts">
         {parts.map((p, i) => <span key={i} className="activity-part">{p}</span>)}
       </div>
-      <Button size="sm" onClick={() => void attempt(() => api.stop(d.id))} data-tip="Stop all running and queued turns">
+      <Button size="sm" onClick={() => void attempt(() => api.stop(d.id))} data-tip="Stop all replies, including queued ones">
         <Icon name="stop" size={12} /> Stop
       </Button>
     </div>
@@ -525,32 +527,39 @@ function readDismissed(): string[] {
 }
 function writeDismissed(ids: string[]) { try { localStorage.setItem('fo.dismissedBanners', JSON.stringify(ids)); } catch { /* ignore */ } }
 
-/** An empty chapter: the room's purpose, who is here (and who can be @mentioned as a guest), and how chapters work. */
-function Welcome({ people, guests, room, n, mode, autoLimit, active }: {
-  people: Participant[]; guests: Participant[]; room?: RoomView; n: number; mode: Mode; autoLimit: number; active: boolean;
+/**
+ * An empty chapter: the stage's purpose, the agents in this chat (and the other agents that can be @mentioned), how
+ * replies work, starter prompts and how chapters work.
+ */
+function Welcome({ people, guests, room, mode, autoLimit, active }: {
+  people: Participant[]; guests: Participant[]; room?: RoomView; mode: Mode; autoLimit: number; active: boolean;
 }) {
-  const first = !room || n === 1;
+  const handles = guests.map(g => `@${g.handle}`);
   return (
-    <Card as="div" className="welcome" title={room ? `${room.name} room${first ? '' : ` · Chapter ${n}`}` : 'Welcome'} headingAs="h3">
+    <Card as="div" className="welcome" title={room ? room.name : 'Welcome'} headingAs="h3">
       {room && <p>{room.purpose}</p>}
-      <p>Address someone with an @mention. The mode is <strong>{modeLabel(mode, autoLimit)}</strong>: {MODE_DESC[mode].charAt(0).toLowerCase() + MODE_DESC[mode].slice(1)}</p>
+      <p className="welcome-label">Agents in this chat</p>
       <ul>
         {people.map(p => (
           <li key={p.id}>
             <Avatar name={p.name} color={p.color} size={24} />
-            <span className="welcome-name">@{p.handle}</span>
-            <span className="welcome-role">{p.roleTitle}{room?.leadId === p.id ? ' · leads' : ''}</span>
-            <span className="welcome-model">{p.model}{p.effort ? `, ${p.effort} effort` : ''}</span>
+            <span className="welcome-name">{p.name}{room?.leadId === p.id ? ' (lead)' : ''}</span>
+            <span className="welcome-role">{p.roleTitle}</span>
+            <span className="welcome-model">{p.model}{p.effort ? ` · ${EFFORT_LABEL[p.effort] ?? p.effort}` : ''}</span>
           </li>
         ))}
       </ul>
-      {guests.length > 0 && <p className="hint">Guests: {guests.map(g => `@${g.handle}`).join(', ')} from the other rooms answer here when you @mention them.</p>}
+      {handles.length > 0 && <p className="hint">To involve another agent, mention {joinOr(handles)}.</p>}
+      <p><strong>Replies:</strong> {modeLabel(mode, autoLimit)}. {MODE_DESC[mode]} (Change this in the To: bar.)</p>
       {active && room && <StarterChips stage={room.stage} onPick={prefillComposer} />}
-      <p className="hint">Typing continues this chapter. <strong>New topic</strong> ({keysOf('room.newTopic')}) or <strong>Close chapter</strong> files it:
-        the lead proposes a title and summary, and you confirm them. Enter sends; <code>/wrap</code> wraps up, <code>/stop</code> stops everything.</p>
+      {room && <p className="hint"><strong>Chapters:</strong> Your messages continue this chapter. To start a new one, choose New topic
+        ({keysOf('room.newTopic')}) or Close chapter; the lead agent proposes a title and summary for you to confirm.</p>}
+      <p className="hint">Enter to send · <code>/wrap</code> to summarise · <code>/stop</code> to halt all replies</p>
     </Card>
   );
 }
+
+const joinOr = (items: string[]) => (items.length <= 1 ? items.join('') : `${items.slice(0, -1).join(', ')} or ${items[items.length - 1]}`);
 
 /**
  * A past chapter in the room's scroll: a folded divider "── title · date · n decisions · Spec v11 ──" (explicit records
@@ -587,7 +596,7 @@ function ChapterDivider({ c, open, messages, people }: { c: ChapterView; open: b
 function ChapterBar({ c, lead }: { c: ChapterView; lead?: Participant }) {
   const [editing, setEditing] = useState(false);
   const fallback = `Chapter ${c.n} · ${chapterDate(c.closedAt ?? c.createdAt)}`;
-  const who = lead?.name ?? 'The lead';
+  const who = lead?.name ?? 'The lead agent';
   return (
     <div className="composer-bar is-attention" role="status">
       {c.state === 'closing' ? (
@@ -645,7 +654,7 @@ export function EmptyMain({ onNewProject }: { onNewProject?: () => void }) {
       </div>
       {!loaded || project ? <EmptyState>Loading…</EmptyState>
         : <EmptyState icon="plus" title="Welcome to Assembly Line">
-            Each project is a separate workspace with its own rooms, documents and knowledge.
+            Each project is a separate workspace with its own chats, documents and knowledge.
             {onNewProject && <div><Button variant="primary" onClick={onNewProject}>New project</Button></div>}
           </EmptyState>}
     </main>

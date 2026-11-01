@@ -39,7 +39,7 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    if (!token) { toast('Missing session token. Open the app from the URL printed by the server.'); return; }
+    if (!token) { toast('Assembly Line could not verify this window. Open it from the address shown when Assembly Line started.'); return; }
     connectEvents();
     loadInitial().catch(e => toast((e as Error).message));
   }, []);

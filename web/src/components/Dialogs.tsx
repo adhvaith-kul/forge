@@ -35,7 +35,7 @@ const MODE_OPTIONS: ListOption<Mode>[] = (['manual', 'auto', 'settle'] as Mode[]
  * layout: 'full' (dialogs; with the catalog source and refresh), 'compact' (side by side), 'stack' (popovers).
  */
 /** Shown wherever the tool-round limit is set. */
-export const TOOL_ROUNDS_HINT = 'How many rounds of tool calls (reading, editing the document, updating the roadmap) one GPT or OpenRouter reply may make before it stops. Claude runs its own tool loop.';
+export const TOOL_ROUNDS_HINT = 'How many rounds of tool calls (reading, editing the document, updating the roadmap) one ChatGPT or OpenRouter reply can make before it stops. Claude manages its own tool calls.';
 
 export function ModelPicker({ provider, model, effort, onChange, compact, layout }: {
   provider: string; model: string; effort: Effort | null; onChange: (model: string, effort: Effort | null) => void;
@@ -74,7 +74,7 @@ export function ModelPicker({ provider, model, effort, onChange, compact, layout
           }} />
       </Field>
       <Field label="Reasoning effort" hint={model && !effortsKnown && info && mode !== 'compact'
-        ? 'Not yet tested with this provider. It is sent as chosen; if unsupported, the turn fails with a clear message.' : undefined}>
+        ? 'Not yet tested with this provider. If the provider does not support it, the reply fails and says why.' : undefined}>
         <Select label="Reasoning effort" value={effort ?? DEFAULT_EFFORT} options={effortOptions} disabled={!model}
           onChange={v => onChange(model, v === DEFAULT_EFFORT ? null : v as Effort)} />
       </Field>
@@ -104,7 +104,7 @@ export function CreateProjectDialog({ onClose, onCreated }: { onClose: () => voi
     </>}>
       <form onSubmit={e => { e.preventDefault(); void submit(); }}>
         <Field label="Name"><input value={name} onChange={e => setName(e.target.value)} placeholder="Learning Platform" maxLength={200} /></Field>
-        <Field label="Description" hint="Shared with every participant as part of the project briefing.">
+        <Field label="Description" hint="Every agent receives it as part of the project briefing.">
           <textarea rows={4} value={description} onChange={e => setDescription(e.target.value)} placeholder="What is this product or initiative?" />
         </Field>
       </form>
@@ -122,7 +122,7 @@ function draftFor(provider: string, i: number, preset: string, name?: string): D
   const preset_ = getState().settings?.defaults.discussions.models[provider as DefaultsProvider];
   const last = preset_ ?? (provider ? lastModelFor(provider) : null);
   return {
-    key: crypto.randomUUID(), name: name ?? (provider === 'chatgpt' ? 'GPT' : provider === 'claude-cli' ? 'Claude' : `Agent${i + 1}`), provider,
+    key: crypto.randomUUID(), name: name ?? pr?.name ?? `Agent${i + 1}`, provider,
     // E1: preselect only the default model or the one the owner last chose for this provider; otherwise "Choose a model".
     model: last?.model ?? '', effort: last?.effort ?? null,
     roleTitle: pr?.title ?? '', rolePrompt: pr?.prompt ?? '', color: PALETTE[i % PALETTE.length], preset: pr ? preset : 'custom', customize: false,
@@ -145,15 +145,15 @@ export function GroupSettingsDialog({ onClose, participantId }: { onClose: () =>
   if (!groupView) return null;
   const g = groupView.group;
   return (
-    <Dialog size="lg" label="Group settings" title={<>Group settings<span className="dialog-sub">{g.name}</span></>} onClose={onClose}>
+    <Dialog size="lg" label="Chat settings" title={<>Chat settings<span className="dialog-sub">{g.name}</span></>} onClose={onClose}>
       <Tabs label="Settings sections" value={tab} onChange={setTab} items={[
-        { id: 'participants', label: 'Participants' }, { id: 'discussion', label: 'This discussion' }, { id: 'group', label: 'Group defaults' },
+        { id: 'participants', label: 'Agents' }, { id: 'discussion', label: 'This chapter' }, { id: 'group', label: 'Chat defaults' },
       ]} />
       {tab === 'participants' && groupView.participants.map(p => <ParticipantEditor key={p.id} p={p} />)}
       {tab === 'participants' && <AddParticipant groupId={g.id} />}
       {tab === 'discussion' && view && (
         <div className="form-stack">
-          <p className="hint">Temporarily use a different model or effort in this discussion only. Changing a Claude participant's settings starts a new native session with a catch-up of the discussion.</p>
+          <p className="hint">Use a different model or effort in this chapter only. When you change a Claude agent's settings, it starts afresh with a summary of the chapter so far.</p>
           {groupView.participants.filter(p => p.active).map(p => <OverrideEditor key={p.id} p={p} discussionId={view.discussion.id} override={view.discussion.overrides[p.id]} />)}
         </div>
       )}
@@ -167,7 +167,7 @@ function ParticipantEditor({ p }: { p: Participant }) {
   const dirty = JSON.stringify(d) !== JSON.stringify({ name: p.name, model: p.model, effort: p.effort, roleTitle: p.roleTitle, rolePrompt: p.rolePrompt, color: p.color, active: p.active });
   const save = async () => {
     const ok = await attempt(() => api.updateParticipant(p.id, d));
-    if (ok) { rememberModel(p.provider, d.model, d.effort); await refreshGroup(); toast('Saved', 'info'); }
+    if (ok) { rememberModel(p.provider, d.model, d.effort); await refreshGroup(); toast('Agent saved', 'info'); }
   };
   return (
     <fieldset className="participant-card" id={`participant-${p.id}`}>
@@ -179,7 +179,7 @@ function ParticipantEditor({ p }: { p: Participant }) {
       <ModelPicker provider={p.provider} model={d.model} effort={d.effort} onChange={(model, effort) => setD(x => ({ ...x, model, effort }))} />
       <Field label="Role instructions"><textarea rows={4} value={d.rolePrompt} onChange={e => setD({ ...d, rolePrompt: e.target.value })} /></Field>
       <div className="row">
-        <Checkbox label="Active in this group" checked={d.active} onChange={e => setD({ ...d, active: e.target.checked })} />
+        <Checkbox label="Active in this chat" checked={d.active} onChange={e => setD({ ...d, active: e.target.checked })} />
         <span className="spacer" />
         <Button size="sm" disabled={!dirty} onClick={() => void save()}>Save changes</Button>
       </div>
@@ -191,11 +191,11 @@ function AddParticipant({ groupId }: { groupId: string }) {
   const providers = useStore(s => s.providers);
   const [open, setOpen] = useState(false);
   const [d, setD] = useState<Draft | null>(null);
-  if (!open) return <Button size="sm" onClick={() => { setD(draftFor(providers[0]?.provider ?? 'chatgpt', getState().groupView?.participants.length ?? 2, 'pm')); setOpen(true); }}>+ Add participant</Button>;
+  if (!open) return <Button size="sm" onClick={() => { setD(draftFor(providers[0]?.provider ?? 'chatgpt', getState().groupView?.participants.length ?? 2, 'pm')); setOpen(true); }}>+ Add agent</Button>;
   if (!d) return null;
   return (
     <fieldset className="participant-card">
-      <legend>New participant</legend>
+      <legend>New agent</legend>
       <div className="grid-2">
         <Field label="Name"><input value={d.name} onChange={e => setD({ ...d, name: e.target.value })} /></Field>
         <Field label="Provider">
@@ -225,8 +225,8 @@ function OverrideEditor({ p, discussionId, override }: { p: Participant; discuss
   const [effort, setEffort] = useState<Effort | null>(override && 'effort' in override ? override.effort ?? null : p.effort);
   return (
     <fieldset className="participant-card">
-      <legend><Avatar name={p.name} color={p.color} size={20} /><span>{p.name}</span><span className="meta-line"><span>Group default: {p.model}{p.effort ? `, ${p.effort} effort` : ''}</span></span></legend>
-      <Checkbox label="Use different settings in this discussion" checked={on} onChange={async e => {
+      <legend><Avatar name={p.name} color={p.color} size={20} /><span>{p.name}</span><span className="meta-line"><span>Chat default: {p.model}{p.effort ? ` · ${EFFORT_LABEL[p.effort] ?? p.effort}` : ''}</span></span></legend>
+      <Checkbox label="Use different settings in this chapter" checked={on} onChange={async e => {
         setOn(e.target.checked);
         if (!e.target.checked && override) await attempt(() => api.clearOverride(discussionId, p.id));
       }} />
@@ -234,8 +234,8 @@ function OverrideEditor({ p, discussionId, override }: { p: Participant; discuss
         <ModelPicker provider={p.provider} model={model} effort={effort} onChange={(m, ef) => { setModel(m); setEffort(ef); }} />
         <Button variant="primary" size="sm" onClick={() => void attempt(async () => {
           await api.setOverride(discussionId, p.id, { model, effort });
-          toast('Saved. It applies from the next turn.', 'info');
-        })}>Save for this discussion</Button>
+          toast('Saved. It applies from the next reply.', 'info');
+        })}>Save for this chapter</Button>
       </>}
     </fieldset>
   );
@@ -249,39 +249,39 @@ function GroupDefaults() {
   const people = groupView.participants.filter(p => p.active);
   const save = async () => {
     const ok = await attempt(() => api.updateGroup(g.id, { ...d, synthesizerId: d.synthesizerId || null }));
-    if (ok) { setState({ groupView: ok }); await loadGroups(g.projectId); toast('Saved', 'info'); }
+    if (ok) { setState({ groupView: ok }); await loadGroups(g.projectId); toast('Chat settings saved', 'info'); }
   };
   return (
     <div className="form-stack">
-      <Field label="Group name"><input value={d.name} onChange={e => setD({ ...d, name: e.target.value })} /></Field>
-      <Field label="Group instructions" hint="Standing instructions every participant in this group receives.">
+      <Field label="Name"><input value={d.name} onChange={e => setD({ ...d, name: e.target.value })} /></Field>
+      <Field label="Chat instructions" hint="Every agent in this chat receives these instructions with each message.">
         <textarea rows={4} value={d.instructions} onChange={e => setD({ ...d, instructions: e.target.value })} />
       </Field>
       <div className="grid-2">
         <Field label="Messages without an @mention go to">
           <Select label="Messages without an @mention go to" value={d.defaultRoute} onChange={v => setD({ ...d, defaultRoute: v })} options={[
-            { value: 'last', label: 'Whoever I addressed last' }, { value: 'all', label: 'Everyone' },
+            { value: 'last', label: 'The agents I addressed last' }, { value: 'all', label: 'All agents' },
             ...people.map(p => ({ value: `participant:${p.id}`, label: `Always ${p.name}` })),
           ]} />
         </Field>
-        <Field label="Wrap-up synthesis written by">
-          <Select label="Wrap-up synthesis written by" value={d.synthesizerId || FIRST} onChange={v => setD({ ...d, synthesizerId: v === FIRST ? '' : v })} options={[
-            { value: FIRST, label: 'First participant', secondary: people[0]?.name },
+        <Field label="Lead agent (writes wrap-ups and chapter summaries)">
+          <Select label="Lead agent" value={d.synthesizerId || FIRST} onChange={v => setD({ ...d, synthesizerId: v === FIRST ? '' : v })} options={[
+            { value: FIRST, label: 'First agent', secondary: people[0]?.name },
             ...people.map(p => ({ value: p.id, label: p.name })),
           ]} />
         </Field>
       </div>
       <div className="grid-3">
-        <Field label="Default mode for new discussions">
-          <Select label="Default mode for new discussions" value={d.defaultMode} onChange={v => setD({ ...d, defaultMode: v })} options={MODE_OPTIONS} />
+        <Field label="Replies in new chapters">
+          <Select label="Replies in new chapters" value={d.defaultMode} onChange={v => setD({ ...d, defaultMode: v })} options={MODE_OPTIONS} />
         </Field>
-        <Field label={`“${MODE_LABEL.auto}” turn limit`}><Stepper label="Automatic turn limit" value={d.autoLimit} min={0} max={50} onChange={n => setD({ ...d, autoLimit: n })} /></Field>
-        <Field label={`“${MODE_LABEL.settle}” maximum turns`}><Stepper label="Maximum automatic turns" value={d.settleCeiling} min={1} max={100} onChange={n => setD({ ...d, settleCeiling: n })} /></Field>
+        <Field label={`“${MODE_LABEL.auto}” reply limit`}><Stepper label="Automatic reply limit" value={d.autoLimit} min={0} max={50} onChange={n => setD({ ...d, autoLimit: n })} /></Field>
+        <Field label={`“${MODE_LABEL.settle}” maximum replies`}><Stepper label="Maximum automatic replies" value={d.settleCeiling} min={1} max={100} onChange={n => setD({ ...d, settleCeiling: n })} /></Field>
       </div>
       <Field label="Tool rounds per reply" hint={TOOL_ROUNDS_HINT}>
         <Stepper label="Tool rounds per reply" value={d.maxToolRounds} min={1} max={500} onChange={n => setD({ ...d, maxToolRounds: n })} />
       </Field>
-      <div className="row"><span className="spacer" /><Button variant="primary" onClick={() => void save()}>Save group settings</Button></div>
+      <div className="row"><span className="spacer" /><Button variant="primary" onClick={() => void save()}>Save chat settings</Button></div>
     </div>
   );
 }
@@ -313,7 +313,7 @@ export function AccountsPanel() {
 
   return (
     <div className="accounts">
-      <p className="hint">Models run on your existing subscriptions. The app never falls back to paid API billing or to another model.</p>
+      <p className="hint">Agents run on your existing subscriptions. Assembly Line never switches to paid API billing or to another model.</p>
       <ul className="provider-list">
         {providers.map(p => (
           <li key={p.provider} className={`provider-row${p.provider === 'openrouter' ? ' has-settings' : ''}`}>
@@ -322,7 +322,7 @@ export function AccountsPanel() {
                 {planOf(p.provider) && <span className="provider-plan">{planOf(p.provider)} plan</span>}
                 {p.ready ? <Status kind="approved" dot>Ready</Status> : <Status kind="review" dot>Not ready</Status>}</span>
               <span className="meta-line">{p.ready ? <>{p.account && <span>{p.account}</span>}{p.detail && <span>{p.detail}</span>}</> : <span>{p.detail ?? 'Not ready'}</span>}</span>
-              {p.provider === 'claude-cli' && <span className="field-hint">Your Claude Code login. Every run checks that it bills your Claude plan, never an API key.</span>}
+              {p.provider === 'claude-cli' && <span className="field-hint">Uses your Claude Code sign-in. Every request is checked to bill your Claude plan, never an API key.</span>}
             </div>
             {p.provider === 'chatgpt' && (p.ready
               ? <Button size="sm" onClick={() => void attempt(async () => { await api.signOut('chatgpt'); await refreshProviders(); })}>Sign out</Button>
@@ -334,7 +334,7 @@ export function AccountsPanel() {
             {p.provider === 'openrouter' && <OpenRouterSettings />}
           </li>
         ))}
-        {providers.length === 0 && <li className="hint">No providers are configured on the server.</li>}
+        {providers.length === 0 && <li className="hint">No providers are set up.</li>}
       </ul>
       <Button size="sm" onClick={() => void refreshProviders()}>Check again</Button>
     </div>
@@ -355,14 +355,14 @@ function OpenRouterSettings() {
   const k = account.keyStatus;
   return (
     <section className="or-settings" aria-label="OpenRouter keys">
-      <p className="hint">Optional, pay-as-you-go. Used only by participants you set to OpenRouter. The app never tops up credits, checks your key's limit before every request, and never switches models.</p>
+      <p className="hint">Optional and pay-as-you-go. Used only by agents you set to OpenRouter. Assembly Line checks your key's limit before every request, never buys credits and never switches models.</p>
       <KeyForm label="API key" placeholder="sk-or-v1-…" has={account.hasKey} error={account.keyError}
-        summary={k ? <>{k.label && <span>{k.label}</span>}<span>{k.limit != null ? `limit ${usd(k.limit)}${k.limitReset ? ` ${LIMIT_RESET_LABEL[k.limitReset] ?? `(${k.limitReset})`}` : ''}, ${usd(k.limitRemaining)} left` : 'no spending limit on this key'}</span></> : null}
+        summary={k ? <>{k.label && <span>{k.label}</span>}<span>{k.limit != null ? `Limit ${usd(k.limit)}${k.limitReset ? ` ${LIMIT_RESET_LABEL[k.limitReset] ?? `(${k.limitReset})`}` : ''}, ${usd(k.limitRemaining)} left` : 'No spending limit on this key'}</span></> : null}
         onSave={async v => { await api.setOpenRouterKey(v); await changed(); toast('OpenRouter key saved', 'info'); }}
         onRemove={async () => { await api.removeOpenRouterKey(); await changed(); toast('OpenRouter key removed', 'info'); }}
-        hint="Create one at openrouter.ai/keys. Set a spending limit on the key there for a hard cap." />
+        hint="Create a key at openrouter.ai/keys. To cap spending, set a limit on the key there." />
       <KeyForm label="Management key (optional)" placeholder="sk-or-v1-…" has={account.hasManagementKey} error={account.creditsError}
-        summary={account.credits ? <span>account credits: {usd(account.credits.totalCredits)} purchased, {usd(account.credits.totalUsage)} used</span> : null}
+        summary={account.credits ? <span>Account credits: {usd(account.credits.totalCredits)} purchased, {usd(account.credits.totalUsage)} used</span> : null}
         onSave={async v => { await api.setOpenRouterManagementKey(v); await changed(); toast('Management key saved', 'info'); }}
         onRemove={async () => { await api.removeOpenRouterManagementKey(); await changed(); toast('Management key removed', 'info'); }}
         hint="Only needed to show your total credit balance in Usage. It is never used for requests." />
@@ -387,7 +387,7 @@ function KeyForm({ label, placeholder, has, error, summary, onSave, onRemove, hi
   };
   const remove = async () => {
     if (!await confirmAction({ title: `Remove the OpenRouter ${label.toLowerCase().replace(' (optional)', '')}?`, confirmLabel: 'Remove', danger: true,
-      body: 'It is deleted from this Mac\'s Keychain. Participants set to OpenRouter stop working until you add a key again.' })) return;
+      body: 'The key is deleted from this Mac\'s Keychain. Agents set to OpenRouter stop working until you add a key again.' })) return;
     setBusy(true);
     try { await onRemove(); } catch (e) { toast((e as Error).message); } finally { setBusy(false); }
   };

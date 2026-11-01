@@ -24,7 +24,7 @@ function TicketList({ tickets, nodes, open, onOpen }: { tickets: Ticket[]; nodes
   return (
     <Card label="Tickets" ref={ref} title="Tickets" meta={`${tickets.filter(t => !['merged', 'cancelled'].includes(t.state.phase)).length} open · ${tickets.length} total`}>
       {tickets.length === 0 ? (
-        <p className="hint">No tickets yet. The CTO cuts one per <strong>Ready</strong> leaf item on the roadmap.</p>
+        <p className="hint">No tickets yet. The CTO creates one for each <strong>Ready</strong> roadmap step.</p>
       ) : (
         <ul className="tk-list">
           {tickets.map(t => (

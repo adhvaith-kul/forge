@@ -87,7 +87,7 @@ function CtoChat({ cto, workMode }: { cto: CtoView; workMode: boolean }) {
     <div className="cto-chat">
       <div className="cto-scroll" ref={scroller}>
         {items.length === 0 && <>
-          <p className="hint cto-empty">Ask the CTO what is being built, what is blocked, or to plan the next tickets. It reads the roadmap, tickets and agent runs, and can only read the repository.</p>
+          <p className="hint cto-empty">Ask the CTO what is being built, what is blocked, or to plan the next tickets. It can read the roadmap, tickets, agent transcripts and the repository, but can't change code.</p>
           {workMode && <StarterChips stage="build" onPick={t => { setText(t); requestAnimationFrame(() => input.current?.focus()); }} />}
         </>}
         {items.map(i => i.kind === 'app' ? <p key={i.id} className="notice">{i.text}</p> : (

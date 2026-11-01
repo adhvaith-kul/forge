@@ -58,14 +58,14 @@ export function DocsPane() {
         {pinnable && (
           <IconButton icon="pane" pressed={pinned && !pane.pinRefused} onClick={togglePanePinned}
             label={pinned ? 'Unpin: open the pane over the chat' : 'Pin the pane beside the chat'}
-            tip={canPin(windowW) ? (pinned ? 'Unpin: the pane opens over the chat' : 'Pin the pane beside the chat') : 'Too narrow to pin: the chat needs at least 560px beside it'} />
+            tip={canPin(windowW) ? (pinned ? 'Unpin: the pane opens over the chat' : 'Pin the pane beside the chat') : 'Too narrow to pin: the chat needs 560 px beside the pane'} />
         )}
         <IconButton label={wide ? 'Narrow the pane' : 'Widen the pane'} icon="expand" className="pane-wide-btn" pressed={wide} onClick={togglePaneWide} />
         {/* Only as a drawer or overlay, where the header toggle can be covered. */}
         <IconButton label="Close pane" icon="close" className="pane-close" onClick={close} />
       </header>
       {!project
-        ? <EmptyState>Open a group chat to see its documents and project knowledge.</EmptyState>
+        ? <EmptyState>Open a chat to see its documents and the project knowledge.</EmptyState>
         : tab === 'review' ? <ReviewTab /> : tab === 'docs' ? <DocumentsTab /> : tab === 'mockups' ? <MockupsTab /> : tab === 'roadmap' ? <RoadmapTab />
           : <LibraryTab tab={tab === 'sources' ? 'sources' : 'knowledge'} />}
     </aside>
@@ -113,7 +113,7 @@ function DocumentsTab() {
       onChange={id => void attempt(() => selectDoc(id))}
       options={docs.map(d => ({
         value: d.id, label: d.title, text: d.title, secondary: docState(d.headNumber, d.approvedNumber),
-        group: d.discussionId && d.discussionId === discussionId ? 'This discussion' : 'Other documents in the project',
+        group: d.discussionId && d.discussionId === discussionId ? 'This chat' : 'Other documents in the project',
       }))} />
   );
   const newDocument = () => setCreating(true);
@@ -130,7 +130,7 @@ function DocumentsTab() {
       )}
       {!docs.length && !creating && (
         <EmptyState icon="doc" title="No documents yet" action={<Button size="sm" onClick={newDocument}>New document</Button>}>
-          Each discussion has one living document. When a participant drafts a spec or plan it appears here, and you approve the versions you're happy with.
+          Each chat has one document. When an agent drafts it, it appears here, and you approve the versions you want to keep.
         </EmptyState>
       )}
       {docs.length > 0 && !(detail && detail.document.id === selected) && <div className="doc-line">{picker}</div>}
@@ -269,7 +269,7 @@ function FocusedVersion({ detail, versionId, fromVersionId }: { detail: DocDetai
     });
     return () => { live = false; };
   }, [versionId, fromVersionId, detail.document.id]);
-  const who = (v: DocVersion) => v.authorKind === 'owner' ? 'You' : groupView?.participants.find(p => p.id === v.participantId)?.name ?? 'A participant';
+  const who = (v: DocVersion) => v.authorKind === 'owner' ? 'You' : groupView?.participants.find(p => p.id === v.participantId)?.name ?? 'An agent';
   return (
     <div className="doc">
       <div className="doc-head">
@@ -355,7 +355,7 @@ function ProposalCard({ p, author }: { p: Proposal; author?: Participant }) {
   return (
     <article className="proposal">
       <header>
-        <ParticipantName color={author?.color}>{author?.name ?? 'Participant'}</ParticipantName>
+        <ParticipantName color={author?.color}>{author?.name ?? 'Agent'}</ParticipantName>
         <span className="hint">proposes a change to <strong>{p.sectionPath || 'the whole document'}</strong></span>
         {preview?.stale && <Status kind="draft">Out of date</Status>}
         {p.messageId && <LinkButton size="sm" onClick={() => void openMessage(p.messageId!)}>Show in chat</LinkButton>}
@@ -364,7 +364,7 @@ function ProposalCard({ p, author }: { p: Proposal; author?: Participant }) {
       <Button variant="more" size="sm" aria-expanded={open} onClick={() => setOpen(v => !v)}>{open ? 'Hide changes' : 'Show changes'}</Button>
       {open && (preview
         ? preview.stale
-          ? <p className="hint">The section changed since this was proposed, so it can't be applied automatically. Ask the participant to re-propose against the latest version.</p>
+          ? <p className="hint">The section changed since this was proposed, so it can't be applied automatically. Ask the agent to propose it again against the latest version.</p>
           : <DiffView before={preview.base} after={preview.result} />
         : <p className="hint">Loading…</p>)}
       {editing && (
@@ -408,7 +408,7 @@ function History({ detail, people }: { detail: DocDetail; people: Map<string, Pa
               {v.status === 'approved' ? <Status kind="approved" dot>Approved</Status> : <Status kind="draft" dot>Draft</Status>}
               {v.id === detail.head.id && <Status kind="neutral">Latest</Status>}
               <span className="version-meta">
-                <span>{v.authorKind === 'owner' ? 'You' : people.get(v.participantId ?? '')?.name ?? 'Participant'}</span>
+                <span>{v.authorKind === 'owner' ? 'You' : people.get(v.participantId ?? '')?.name ?? 'Agent'}</span>
                 <span>{timeLabel(v.createdAt)}</span>
                 {v.note && <span className="version-note">{v.note}</span>}
               </span>
@@ -444,7 +444,7 @@ function History({ detail, people }: { detail: DocDetail; people: Map<string, Pa
             {resolved.map(p => (
               <li key={p.id}>
                 <Status kind={p.status === 'accepted' ? 'approved' : 'neutral'}>{p.status === 'accepted' ? 'Accepted' : p.status === 'rejected' ? 'Rejected' : 'Out of date'}</Status>
-                <span>{people.get(p.participantId ?? '')?.name ?? 'Participant'}, {p.sectionPath || 'whole document'}</span>
+                <span>{people.get(p.participantId ?? '')?.name ?? 'Agent'}, {p.sectionPath || 'whole document'}</span>
                 {p.rationale && <span className="hint">{p.rationale.slice(0, 120)}</span>}
               </li>
             ))}

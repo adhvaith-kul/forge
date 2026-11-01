@@ -286,6 +286,11 @@ export class Store {
     return this.participant(id)!;
   }
 
+  /** Rename a participant and its @handle (the handle must stay unique in the group; the caller checks). */
+  renameParticipant(id: string, name: string, handle: string) {
+    this.db.prepare('UPDATE participants SET name=?, handle=? WHERE id=?').run(name, handle, id);
+  }
+
   // ---------- discussions ----------
   /** `untitled`: a room's chapter, titled only when it is closed (otherwise an empty topic gets the date and time). */
   createDiscussion(d: { groupId: string; topic?: string; mode?: Mode; untitled?: boolean }): Discussion {

@@ -25,7 +25,7 @@ export function ReviewTab() {
   const groups = new Map<string, Group>();
   const group = (discussionId: string | null, topic: string | null | undefined) => {
     const key = discussionId ?? 'none';
-    if (!groups.has(key)) groups.set(key, { key, discussionId, label: discussionId ? topic || 'Discussion' : 'Added outside a discussion', documents: [], knowledge: [] });
+    if (!groups.has(key)) groups.set(key, { key, discussionId, label: discussionId ? topic || 'Current chapter' : 'Added outside a chat', documents: [], knowledge: [] });
     return groups.get(key)!;
   };
   for (const d of review.documents) group(d.document.discussionId, d.document.discussionTopic).documents.push(d);
@@ -36,19 +36,19 @@ export function ReviewTab() {
   return (
     <div className="docs-body">
       <p className="hint">
-        Nothing here counts as decided until you approve it. Approved document versions and knowledge go into the briefing for future discussions.
+        Nothing here counts as decided until you approve it. Approved document versions and knowledge go into the briefing for future chapters.
       </p>
       {(review.questions ?? []).length > 0 && (
         <section className="review-group">
           <SectionHeader title="Questions from the CTO" count={review.questions!.length}
-            actions={<LinkButton size="sm" onClick={() => openWork()}>Open Work</LinkButton>} />
+            actions={<LinkButton size="sm" onClick={() => openWork()}>Open Build</LinkButton>} />
           {review.questions!.map(q => <QuestionCard key={q.id} q={q} tickets={tickets} />)}
         </section>
       )}
       {(review.merges ?? []).length > 0 && (
         <section className="review-group">
           <SectionHeader title="Merges waiting for you" count={review.merges!.length}
-            actions={<LinkButton size="sm" onClick={() => openWork()}>Open Work</LinkButton>} />
+            actions={<LinkButton size="sm" onClick={() => openWork()}>Open Build</LinkButton>} />
           {review.merges!.map(m => <MergeCardView key={m.id} m={m} />)}
         </section>
       )}
@@ -80,7 +80,7 @@ function ReviewSection({ g, projectId, isCurrent }: { g: Group; projectId: strin
   };
   return (
     <section className="review-group">
-      <SectionHeader title={g.label} count={g.documents.length + g.knowledge.length} meta={isCurrent ? 'This discussion' : undefined} />
+      <SectionHeader title={g.label} count={g.documents.length + g.knowledge.length} meta={isCurrent ? 'This chapter' : undefined} />
       {g.documents.map(d => <DocReviewCard key={d.document.id} d={d} />)}
       {g.knowledge.length > 0 && (
         <div className="review-kb">
@@ -111,7 +111,7 @@ function DocReviewCard({ d }: { d: ReviewDocument }) {
       setDiff({ before: base?.content ?? '', after: head.content ?? '' });
     });
   }, [open, diff, d]);
-  const who = d.head.authorKind === 'owner' ? 'You' : groupView?.participants.find(p => p.id === d.head.participantId)?.name ?? 'A participant';
+  const who = d.head.authorKind === 'owner' ? 'You' : groupView?.participants.find(p => p.id === d.head.participantId)?.name ?? 'An agent';
   const approve = () => void attempt(async () => {
     await api.approveVersion(d.document.id, d.head.id);
     toast('Approved', 'info');
