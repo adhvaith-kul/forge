@@ -37,6 +37,9 @@ export interface ActivityEntry {
   ok?: boolean;
 }
 
+/** What a reply's activity did (RunActivity.summaries): [verb, calls] in first-use order, failed calls, reasoning passages. */
+export interface ActivitySummary { tools: [verb: string, n: number][]; failed: number; reasoning: number }
+
 /** Live update sent to clients: a new entry (with its time), or (append) more text for the open reasoning entry. */
 export interface ActivityUpdate extends Omit<ActivityEntry, 'createdAt'> { createdAt?: string; append?: boolean }
 
@@ -85,6 +88,26 @@ export class RunActivity {
     const rows = this.db.prepare(`SELECT run_id, COUNT(*) AS n FROM run_activity WHERE kind <> 'truncated' AND run_id IN (${runIds.map(() => '?').join(',')})
       GROUP BY run_id`).all(...runIds) as { run_id: string; n: number }[];
     for (const r of rows) out[r.run_id] = r.n;
+    return out;
+  }
+  /**
+   * Per run, what its activity did, counted by explicit fields only (the stored tool_call label's verb; nothing parsed):
+   * the tool calls per verb in the order each verb was first used (a row without a label counts as 'use'), the calls
+   * whose result reported an error, and the reasoning passages. The reply's one-line summary ("Ran 2 commands, read
+   * 3 items") is built from this in the web app (web/src/activitySummary.ts).
+   */
+  summaries(runIds: string[]): Record<string, ActivitySummary> {
+    if (!runIds.length) return {};
+    const ids = runIds.map(() => '?').join(',');
+    const out: Record<string, ActivitySummary> = {};
+    const of = (id: string) => (out[id] ??= { tools: [], failed: 0, reasoning: 0 });
+    const tools = this.db.prepare(`SELECT run_id, COALESCE(json_extract(payload, '$.label.verb'), 'use') AS verb, COUNT(*) AS n, MIN(seq) AS first
+      FROM run_activity WHERE kind = 'tool_call' AND run_id IN (${ids}) GROUP BY run_id, verb ORDER BY run_id, first`).all(...runIds) as { run_id: string; verb: string; n: number }[];
+    for (const r of tools) of(r.run_id).tools.push([r.verb, r.n]);
+    const rest = this.db.prepare(`SELECT run_id, SUM(kind = 'reasoning') AS reasoning,
+      SUM(kind = 'tool_result' AND json_extract(payload, '$.ok') = 0) AS failed
+      FROM run_activity WHERE kind IN ('reasoning', 'tool_result') AND run_id IN (${ids}) GROUP BY run_id`).all(...runIds) as { run_id: string; reasoning: number; failed: number }[];
+    for (const r of rest) { if (!r.reasoning && !r.failed) continue; const s = of(r.run_id); s.reasoning = r.reasoning; s.failed = r.failed; }
     return out;
   }
   /** Stores one entry; returns its time. */

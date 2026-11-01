@@ -106,8 +106,9 @@ form { display: flex; flex-direction: column; gap: var(--s-3) var(--sx-3); }
 
 /* ---------- reading regions (the Prose component): Grid for structure, rhythm for reading ----------
    Lines get 1.5 rows and blocks one blank row between them (Grid density); Comfortable keeps its own rhythm. Headings are
-   bold text without markdown hashes; inline code is a tinted underline, not a box. Documents keep their serif rules below. */
-:root { --lh-prose: var(--lh-chat); --s-prose: .7em; }
+   bold text without markdown hashes (600); inline code is a grey chip (Claude Code's). Blocks are 0.75em apart (Claude
+   Code's paragraph gap, measured). Documents keep their own rules below. */
+:root { --lh-prose: var(--lh-chat); --s-prose: .75em; }
 /* Grid: one row per line (20px ≈ 1.43× the 14px chat text) and one blank row between blocks; items of one list sit
    on consecutive rows, so the block structure stays visible. */
 :root[data-density="compact"] { --lh-prose: var(--row-line); --s-prose: var(--row-line); }
@@ -117,8 +118,8 @@ form { display: flex; flex-direction: column; gap: var(--s-3) var(--sx-3); }
 .prose .md > * + *, .prose .md li > * + * { margin-top: var(--s-prose); }
 .prose .md li { margin: 0; }
 .prose .md :is(h1, h2, h3, h4)::before { content: none; }
-.prose .md :not(pre) > code { padding: 0; background: none; color: inherit;
-  text-decoration: underline; text-decoration-color: var(--code-inline-rule); text-decoration-thickness: 1px; text-underline-offset: 3px; }
+.prose .md :not(pre) > code { padding: var(--py-1) var(--px-4); border-radius: var(--r-code); background: var(--code-chip); color: inherit;
+  font-size: var(--text-code); -webkit-box-decoration-break: clone; box-decoration-break: clone; }
 .prose.has-rule { padding-left: calc(2ch - 1px); border-left: 1px solid var(--pc); }
 
 /* ---------- document prose: a proportional serif inside the terminal frame ---------- */

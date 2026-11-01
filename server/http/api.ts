@@ -195,10 +195,13 @@ export function buildApi(deps: ApiDeps): Router {
   });
   r.get('/discussions/:id', ({ params }) => {
     const discussion = must(store.discussion(params.id), 'discussion');
+    const runIds = [...new Set(store.messages(discussion.id).map(m => m.runId).filter((x): x is string => !!x))];
     return {
       discussion, messages: store.messages(discussion.id),
-      /** Stored activity entries per run (the "Reasoning and activity (n)" disclosure). */
-      activity: engine.activity.counts([...new Set(store.messages(discussion.id).map(m => m.runId).filter((x): x is string => !!x))]),
+      /** Stored activity entries per run (whether a reply has activity to show). */
+      activity: engine.activity.counts(runIds),
+      /** Per run: tool calls by verb, failures, reasoning (the reply's "Ran 2 commands, read 3 items ▸" line). */
+      activitySummary: engine.activity.summaries(runIds),
       runs: store.runs(discussion.id).filter(x => ['queued', 'awaiting_approval', 'running'].includes(x.status)),
       sessions: store.sessions(discussion.id).map(s => ({ ...s, providerSessionId: s.providerSessionId ? 'set' : null })),
       budgets: store.db.prepare('SELECT root_id rootId, max_auto maxAuto, launches, closed, close_reason closeReason FROM budgets WHERE discussion_id=?').all(discussion.id),
