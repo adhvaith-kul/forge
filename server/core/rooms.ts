@@ -170,7 +170,7 @@ export class Rooms {
     for (const d of store.discussions(groupId)) {
       if (d.status === 'ended' && d.chapterState === 'open') store.updateDiscussion(d.id, { chapterState: 'closed', closedAt: d.endedAt ?? nowIso() });
     }
-    return open[0] ?? store.createDiscussion({ groupId, topic: '' });
+    return open[0] ?? store.createDiscussion({ groupId, topic: '', untitled: true });
   }
 
   roomOf(projectId: string, stage: RoomStage): Group | undefined {
@@ -213,7 +213,7 @@ export class Rooms {
         roadmapChanges += m.meta.roadmapChanges?.count ?? 0;
       }
       const mine = items.filter(k => k.discussionId === d.id);
-      return { id: d.id, n: i + 1, title: d.chapterState === 'closed' ? d.topic : d.topic.trim() ? d.topic : '', state: d.chapterState, summary: d.chapterSummary,
+      return { id: d.id, n: i + 1, title: d.chapterState === 'closed' ? d.topic : '', state: d.chapterState, summary: d.chapterSummary,
         proposedTitle: d.proposedTitle, proposedSummary: d.proposedSummary, createdAt: d.createdAt, closedAt: d.closedAt, messageCount: msgs.length,
         documents: [...docs.values()], decisions: mine.filter(k => k.kind === 'decision').length, knowledge: mine.length, roadmapChanges,
         proposalError: d.chapterState === 'proposed' && !d.proposedTitle ? d.wrapError : null };
@@ -242,7 +242,7 @@ export class Rooms {
     if (d.status === 'wrapping') throw new RoomError('A wrap-up is running in this chapter; wait for it to finish, then close the chapter.', 409);
     const group = store.group(d.groupId)!;
     store.updateDiscussion(d.id, { chapterState: 'closing', closedAt: nowIso(), proposedTitle: null, proposedSummary: null, wrapError: null });
-    const next = store.createDiscussion({ groupId: group.id, topic: '' });
+    const next = store.createDiscussion({ groupId: group.id, topic: '', untitled: true });
     const lead = store.participants(group.id).find(p => p.id === group.synthesizerId) ?? store.participants(group.id)[0];
     if (lead) {
       try { this.d.requestSummary(d.id, lead.id); }
