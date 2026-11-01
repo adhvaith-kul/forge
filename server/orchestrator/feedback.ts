@@ -9,7 +9,7 @@
 import { tx, type Db } from '../db/index.ts';
 import {
   BLOCK_OPTION_LABELS, BLOCK_RESOLUTIONS, BLOCK_TRANSITIONS, RoadmapError, blockQuestionIds, blockResolutionMissing,
-  type BlockResolution, type Blocked, type Item, type Link, type Roadmap,
+  type BlockResolution, type Blocked, type Item, type Link, type RelaxKeep, type Roadmap, type Status,
 } from '../core/roadmap.ts';
 import { findSection, type Artifacts } from '../core/artifacts.ts';
 import type { Knowledge } from '../core/knowledge.ts';
@@ -51,10 +51,14 @@ export interface FeedbackDeps {
 }
 
 export interface SpecIssueArgs { itemId: string; target: SpecGapTarget; documentId: string; section?: string | null; text: string }
+/** The ticket Relax kept and how (`recheck`, `continue` or `mergeable`). */
+export interface Kept { ticketId: string; as: RelaxKeep }
 export interface AnswerOutcome {
   knowledgeId: string; itemId: string | null; resolution: BlockResolution | null; cancelledTicket: string | null;
   /** Relax kept the item's ticket with its finished output: sent back through checks and review against the new criteria. */
   recheckedTicket: string | null;
+  /** Relax kept the item's open ticket, and how (roadmap.ts BLOCK_TRANSITIONS `keep`); null when nothing was kept. */
+  kept: Kept | null;
   /** Other open questions linked to the same block, closed as superseded by this answer. */
   superseded: string[];
   /** Clarify: what afterResolution posts to the room (outside the answer's transaction). */
@@ -180,16 +184,16 @@ export class Feedback {
       evidence: item?.blocked?.messageId ? [{ type: 'message', ref: item.blocked.messageId }] : [],
     });
     let cancelledTicket: string | null = null;
-    let recheckedTicket: string | null = null;
+    let kept: Kept | null = null;
     let superseded: string[] = [];
     if (item && resolution) {
-      ({ cancelled: cancelledTicket, rechecked: recheckedTicket } = this.applyResolution(item, { resolution, text: q.answerText, acceptance: extra.acceptance, knowledgeId: kb.id, questionId: q.id }));
+      ({ cancelled: cancelledTicket, kept } = this.applyResolution(item, { resolution, text: q.answerText, acceptance: extra.acceptance, knowledgeId: kb.id, questionId: q.id }));
       superseded = this.supersedeOthers(q.projectId, item.blocked!, q.id);
     }
     this.o.changed(q.projectId, 'knowledge');
     const clarify = item && resolution === 'clarify' && q.answerText
       ? { projectId: q.projectId, itemId: item.id, itemTitle: item.title, blocked: item.blocked!, text: q.answerText, questionId: q.id } : null;
-    return { knowledgeId: kb.id, itemId: item?.id ?? null, resolution, cancelledTicket, recheckedTicket, superseded, clarify };
+    return { knowledgeId: kb.id, itemId: item?.id ?? null, resolution, cancelledTicket, recheckedTicket: rechecked(kept), kept, superseded, clarify };
   }
 
   /**
@@ -253,7 +257,7 @@ export class Feedback {
    * The owner resolves a block directly (a block without a question, e.g. a cancelled ticket). A block with an open
    * question is resolved by answering it (the caller routes it there), so the question never stays open alone.
    */
-  resolveDirect(itemId: string, body: { resolution: unknown; text?: string | null; acceptance?: unknown }): { item: Item; cancelledTicket: string | null; recheckedTicket: string | null; roomMessageId: string | null } {
+  resolveDirect(itemId: string, body: { resolution: unknown; text?: string | null; acceptance?: unknown }): { item: Item; cancelledTicket: string | null; recheckedTicket: string | null; kept: Kept | null; roomMessageId: string | null } {
     const item = this.o.roadmap.item(itemId);
     if (!item || item.deletedAt) throw new FeedbackError('Roadmap item not found.', 404);
     if (!item.blocked) throw new FeedbackError(`"${item.title}" is not blocked.`, 409);
@@ -279,30 +283,49 @@ export class Feedback {
     const posted = resolution === 'clarify' && text
       ? this.afterResolution({ clarify: { projectId: item.projectId, itemId: item.id, itemTitle: item.title, blocked: item.blocked, text, questionId: null } }) : null;
     this.o.changed(item.projectId, 'roadmap');
-    return { item: this.o.roadmap.item(item.id)!, cancelledTicket: out.cancelled, recheckedTicket: out.rechecked, roomMessageId: posted?.messageId ?? null };
+    return { item: this.o.roadmap.item(item.id)!, cancelledTicket: out.cancelled, recheckedTicket: rechecked(out.kept), kept: out.kept, roomMessageId: posted?.messageId ?? null };
   }
 
   /**
    * BLOCK_TRANSITIONS.resolve: the roadmap part first (status, acceptance, knowledge link, marker cleared), then the item's
-   * open step ticket is cancelled when the row says so — or, for a row with `withOutput` (Relax), kept when it has a
-   * finished output (hasFinishedOutput) and sent back through checks and review (`recheck`). The roadmap moved first, so
-   * the cancel does not block it again.
+   * open step tickets. A row with `keep` (Relax) keeps the one ticket relaxKeep names — `recheck` sends its finished output
+   * back through checks and review, `continue` and `mergeable` leave it as it is — and the item takes `keep[how]` (null:
+   * the ticket's own status). Any other open ticket is cancelled when the row says so. The roadmap moved first, so the
+   * cancel does not block it again.
    */
-  private applyResolution(item: Item, r: { resolution: BlockResolution; text?: string | null; acceptance?: string[]; knowledgeId: string | null; questionId: string | null }): { cancelled: string | null; rechecked: string | null } {
+  private applyResolution(item: Item, r: { resolution: BlockResolution; text?: string | null; acceptance?: string[]; knowledgeId: string | null; questionId: string | null }): { cancelled: string | null; kept: Kept | null } {
     const rule = BLOCK_TRANSITIONS.resolve[r.resolution];
     const open = this.o.tickets.list(item.projectId).filter(t => t.roadmapItemId === item.id && t.kind === 'step' && !['merged', 'cancelled'].includes(t.state.phase));
-    const keep = rule.withOutput ? open.find(t => this.hasFinishedOutput(t)) : undefined;
-    try { this.o.roadmap.resolveBlock(item.id, { ...r, keptTicket: keep?.id ?? null }); } catch (e) { if (e instanceof RoadmapError) throw new FeedbackError(e.message, e.status); throw e; }
+    let keep: { t: Ticket; as: RelaxKeep } | undefined;
+    if (rule.keep) for (const t of open) { const as = this.relaxKeep(t); if (as) { keep = { t, as }; break; } }
+    const status: Status | null = keep ? rule.keep![keep.as] ?? (keep.t.state.reachedReview ? 'in_review' : 'in_progress') : null;
+    try {
+      this.o.roadmap.resolveBlock(item.id, { ...r, kept: keep && status ? { ticketId: keep.t.id, as: keep.as, status } : null });
+    } catch (e) { if (e instanceof RoadmapError) throw new FeedbackError(e.message, e.status); throw e; }
     let cancelled: string | null = null;
     for (const t of open) {
-      if (t === keep) continue;
+      if (t === keep?.t) continue;
       const cancel = rule.cancelTicket === 'any' || rule.cancelTicket === 'without_output' || t.state.phase === 'escalated';
       if (cancel) { this.o.tickets.apply(t.id, { type: 'cancel' }, 'owner'); cancelled = t.id; }
     }
-    if (keep) this.o.tickets.apply(keep.id, { type: 'recheck' }, 'owner');
+    if (keep?.as === 'recheck') this.o.tickets.apply(keep.t.id, { type: 'recheck' }, 'owner');
     if (cancelled || keep) this.o.changed(item.projectId, 'tickets');
     this.o.changed(item.projectId, 'roadmap');
-    return { cancelled, rechecked: keep?.id ?? null };
+    return { cancelled, kept: keep ? { ticketId: keep.t.id, as: keep.as } : null };
+  }
+
+  /**
+   * How Relax keeps an open ticket (owner decisions 2026-11-01), by explicit fields only; null = not kept (cancelled):
+   *   mergeable  awaiting merge (every reviewer approved its output): it stays mergeable as it is;
+   *   continue   a worker producing a later output — rework after findings (output > 1) or attempt 2 — paused or not;
+   *   recheck    a finished output (hasFinishedOutput) in any other phase past the worker.
+   * Not started, or a worker producing attempt 1's first output: not kept.
+   */
+  relaxKeep(t: Ticket): RelaxKeep | null {
+    const s = t.state;
+    if (s.phase === 'awaiting_merge') return 'mergeable';
+    if (s.phase === 'working') return s.output > 1 || s.attempt > 1 ? 'continue' : null;
+    return this.hasFinishedOutput(t) ? 'recheck' : null;
   }
 
   /**
@@ -314,6 +337,9 @@ export class Feedback {
     return !!this.o.db.prepare('SELECT 1 FROM ticket_outputs WHERE ticket_id=? AND attempt=? AND output=?').get(t.id, t.state.attempt, t.state.output);
   }
 }
+
+/** The ticket Relax sent back through checks and review (the older field, kept for the CTO's events and the API). */
+const rechecked = (k: Kept | null) => k?.as === 'recheck' ? k.ticketId : null;
 
 const ROOM_NAME = (stage: RoomStage) => ROOM_INFO[stage].name;
 const firstLine = (s: string) => s.split('\n').find(l => l.trim())?.trim() ?? '';

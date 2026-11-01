@@ -100,21 +100,31 @@ field, every existing rule keeps working unchanged; the marker adds three explic
 | Owner's resolution (option of the Inbox question, in this order) | Needs | Status after | Open ticket of the item |
 |---|---|---|---|
 | **Clarify the requirement** | the clarification (text) | **Specified** (back through the gates; the rooms update the documents) | cancelled |
-| **Relax an acceptance criterion** | the new acceptance criteria (`acceptance: [...]`) | **Ready**; **In review** when its ticket is kept | kept when it has a **finished output** (below) and sent back through checks and review (`recheck`); otherwise cancelled |
+| **Relax an acceptance criterion** | the new acceptance criteria (`acceptance: [...]`) | **Ready**; when its ticket is kept: **In review** (rework that has not reached review yet: **In progress**) | **kept** (below): a finished output is rechecked; rework in progress goes on; an approved output waiting to merge stays mergeable; otherwise cancelled |
 | **Change the approach** | — | unchanged (Ready) | an escalated ticket is cancelled; a running one goes on |
 | **Drop the item** | — | **Dropped** | cancelled |
 
-- **Relax keeps finished work (owner decision, 2026-11-01).** A ticket has a *finished output* when its current output
-  (the ticket's attempt and output counters) is recorded in `ticket_outputs` and its phase is past the worker:
-  `checking`, `reviewing`, `awaiting_merge`, `escalated` or `cto_revision`, paused or not (`attempts.ts RECHECK_FROM`;
-  `feedback.ts hasFinishedOutput`). Relax then does not cancel it: the item goes to **In review**, the ticket gets the
-  event **`recheck`** (phase → `checking`, pause cleared, same attempt and output, no rework), and the existing path runs
-  again — the checks, then a review round whose reviewers read the item's new acceptance criteria, then merge readiness.
-  A merge candidate of that output that was waiting (`ready_to_merge` / `awaiting_owner`) is superseded until the new
-  verdict; a worktree the failed attempt removed is restored on its kept branch at the recorded output commit; only the
-  ticket's latest review round decides (an earlier round's verdicts are ignored). Anything else — not started, or a worker
-  still producing the current output (also a later output after findings) — is cancelled as before. The CTO's event
-  names the kept ticket (`recheckedTicket`). Clarify and Drop still cancel; Change the approach is unchanged.
+- **What Relax keeps (owner decisions, 2026-11-01).** The criteria only get looser, so work already done is not thrown
+  away. Relax looks at the item's open step ticket and keeps it by its phase (`feedback.ts relaxKeep`, the table row's
+  `keep` in `roadmap.ts BLOCK_TRANSITIONS`), using explicit fields only:
+  - **Mergeable** — `awaiting_merge` (every reviewer approved its output): it is **not** reviewed again and stays
+    mergeable as it is; its merge candidate (`ready_to_merge` / `awaiting_owner`) is kept. The item goes to **In review**.
+    The merge was held while the item was blocked; once the block is cleared the CTO (eligible) or the owner merges it.
+  - **Continue** — `working` on a later output: rework after findings (output > 1) or attempt 2's worker, paused or not.
+    It is **not** cancelled: the worker goes on, and its next output is reviewed against the new criteria (reviewers read
+    the item's criteria when their round starts). The item takes the ticket's own status: **In review** once the ticket
+    has reached review, otherwise **In progress**.
+  - **Recheck** — a *finished output* in any other phase past the worker (`checking`, `reviewing`, `escalated` or
+    `cto_revision`, paused or not; its current output, by the ticket's attempt and output counters, is recorded in
+    `ticket_outputs`: `attempts.ts RECHECK_FROM`, `feedback.ts hasFinishedOutput`). The item goes to **In review**, the
+    ticket gets the event **`recheck`** (phase → `checking`, pause cleared, same attempt and output, no rework), and the
+    existing path runs again — the checks, then a review round against the new criteria, then merge readiness. A merge
+    candidate of that output that was waiting is superseded until the new verdict; a worktree the failed attempt removed
+    is restored on its kept branch at the recorded output commit; only the ticket's latest review round decides.
+  - Anything else — not started, or attempt 1's worker still producing its first output — is cancelled as before.
+
+  The CTO's event names the kept ticket and how (`kept: {ticketId, as: 'recheck' | 'continue' | 'mergeable'}`;
+  `recheckedTicket` is still set for a recheck). Clarify and Drop still cancel; Change the approach is unchanged.
 - An item already blocked keeps its first marker; a later escalation still moves it back to Ready (the row's status), and its
   question is **linked to the same block** (`blocked.questionIds`, the first question first). Every question the app asks with
   the block options about a blocked item is linked this way. Answering any one of them resolves the block; the other open ones
@@ -122,7 +132,7 @@ field, every existing rule keeps working unchanged; the marker adds three explic
   Inbox, and an answer to them is refused (409, naming the question that was answered). The CTO's `question_answered` event
   lists them (`supersededQuestions`).
 - Resolving clears the marker, applies the row, links the saved answer (`knowledge` link, see below) and only then cancels (or,
-  for Relax with a finished output, rechecks) the ticket, so the cancel does not block it again. The CTO is woken (`question_answered` with `resolution`, or `block_resolved`).
+  for Relax, keeps — see above) the ticket, so the cancel does not block it again. The CTO is woken (`question_answered` with `resolution`, or `block_resolved`).
 - The owner resolves by answering the question (`POST /cto/questions/:id/answer {option, text?, acceptance?}`) or from the item
   (`POST /roadmap/items/:id/resolve-block {resolution, text?, acceptance?}`; a block with an open question is routed to that
   answer, so the question never stays open alone). A blocking question needs one of its options and that row's needs; a refused

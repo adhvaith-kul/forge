@@ -208,7 +208,7 @@ export class CtoService {
     this.enqueue(q.projectId, 'question_answered', {
       questionId: q.id, question: q.text, option: q.answerOption, optionText: q.answerOption !== null ? q.options[q.answerOption] : null, text: q.answerText,
       ...(decided ? { designChange: { id: decided.id, ticketId: decided.ticketId, status: decided.status } } : {}),
-      ...(outcome ? { knowledgeId: outcome.knowledgeId, itemId: outcome.itemId, resolution: outcome.resolution, cancelledTicket: outcome.cancelledTicket, recheckedTicket: outcome.recheckedTicket,
+      ...(outcome ? { knowledgeId: outcome.knowledgeId, itemId: outcome.itemId, resolution: outcome.resolution, cancelledTicket: outcome.cancelledTicket, recheckedTicket: outcome.recheckedTicket, kept: outcome.kept,
         supersededQuestions: outcome.superseded, ...(clarified ? { roomMessageId: clarified.messageId, room: clarified.room } : {}) } : {}),
     }, `answer:${q.id}`);
     return q;
@@ -230,7 +230,7 @@ export class CtoService {
   }
 
   /** The owner resolved a block that has no open question (§2.2a): the CTO is told, to pick the work up again. */
-  blockResolved(projectId: string, p: { itemId: string; resolution: string; label: string; text: string | null; cancelledTicket: string | null; recheckedTicket?: string | null; roomMessageId?: string | null }) {
+  blockResolved(projectId: string, p: { itemId: string; resolution: string; label: string; text: string | null; cancelledTicket: string | null; recheckedTicket?: string | null; kept?: { ticketId: string; as: string } | null; roomMessageId?: string | null }) {
     this.enqueue(projectId, 'block_resolved', p, `block_resolved:${p.itemId}:${newId('x')}`);
   }
 
