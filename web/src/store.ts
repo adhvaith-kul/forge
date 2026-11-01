@@ -80,6 +80,13 @@ export interface State {
   /** When set, the documents tab shows this version's changes (opened from a message's document chip). */
   /** fromVersionId: a merged range from one reply ("v10 → v11"): the diff runs from that version's parent to versionId. */
   docFocus: { artifactId: string; versionId: string; fromVersionId?: string } | null;
+  /** The open room's own document (explicit, groups.document_id; GET /projects/:id/documents?group=). */
+  roomDocId: string | null;
+  /**
+   * Define's Spec view: scroll the spec to these sections (exact paths) and mark them briefly (a message's document chip).
+   * `sections` absent: the versions' recorded sections from..to are used. `n` makes each request distinct.
+   */
+  specFocus: { artifactId: string; versionId: string; fromVersionId?: string; sections?: string[]; n: number } | null;
   /** When set, the Mockups tab opens this screen (and version) of this design document (from a message's mockup chip). */
   mockupFocus: { documentId: string; screen: string; version: number } | null;
   /** The right pane in its wide mode (for mockups and long documents); a per-browser preference. */
@@ -158,7 +165,7 @@ export interface State {
 const SLICE_KEYS = ['selectedGroupId', 'selectedDiscussionId', 'groupView', 'discussionView', 'rooms', 'chaptersOpen', 'chapterMessages', 'chapterJump',
   'live', 'activity', 'docsOpen', 'rightTab', 'review',
   'sources', 'repos', 'ghAvailable', 'docs', 'selectedDocId', 'docDetail', 'kb', 'paneGroupId', 'docFocus', 'mockupFocus',
-  'roadmap', 'roadmapEvents', 'roadmapFocus', 'roadmapSelected', 'roadmapStage', 'kbFocus', 'work', 'workSelected', 'workTicket', 'stages',
+  'roomDocId', 'specFocus', 'roadmap', 'roadmapEvents', 'roadmapFocus', 'roadmapSelected', 'roadmapStage', 'kbFocus', 'work', 'workSelected', 'workTicket', 'stages',
   'inbox', 'stageSummary'] as const;
 type SliceKey = typeof SLICE_KEYS[number];
 type Slice = Pick<State, SliceKey>;
@@ -169,7 +176,7 @@ const blankSlice = (projectId: string | null): Slice => ({
   // The pane is closed by default; it is opened per discussion (see paneFor / maybeAutoOpen).
   docsOpen: false, rightTab: projectId ? readPref<RightTab>(`rightTab.${projectId}`, 'docs') : 'docs',
   review: null, sources: [], repos: [], ghAvailable: false, docs: [], selectedDocId: null, docDetail: null, kb: [], paneGroupId: null, docFocus: null, mockupFocus: null,
-  roadmap: null, roadmapEvents: null, roadmapFocus: null, roadmapSelected: null,
+  roomDocId: null, specFocus: null, roadmap: null, roadmapEvents: null, roadmapFocus: null, roadmapSelected: null,
   roadmapStage: projectId ? readPref<PlanFilter>(`roadmap.stage.${projectId}`, 'all') : 'all', kbFocus: null, work: null, workSelected: null,
   workTicket: null, stages: null, inbox: null, stageSummary: null,
 });
@@ -522,9 +529,19 @@ export function reviewCount(s: State): number {
   return s.review?.count ?? 0;
 }
 
-/** Open the pane on a document version's changes (from a message's document chip). */
-export async function openDocVersion(artifactId: string, versionId: string, fromVersionId?: string) {
-  if (!hasLegacyPane() && state.appView === 'main') setDefineView('spec');
+/**
+ * A document version from a message's chip (or the Inbox). Define: the Spec view scrolls the spec to the sections that
+ * version range changed (`sections`, else the versions' records) and marks them. Rooms with the legacy pane: the pane
+ * shows that version's changes.
+ */
+export async function openDocVersion(artifactId: string, versionId: string, fromVersionId?: string, sections?: string[]) {
+  if (!hasLegacyPane() && state.appView === 'main') {
+    setDefineView('spec');
+    setState(s => ({ docFocus: null, specFocus: { artifactId, versionId, ...(fromVersionId && fromVersionId !== versionId ? { fromVersionId } : {}),
+      ...(sections ? { sections } : {}), n: (s.specFocus?.n ?? 0) + 1 } }));
+    if (state.selectedDocId !== artifactId || !state.docDetail) await attempt(() => selectDoc(artifactId));
+    return;
+  }
   const id = state.selectedDiscussionId;
   if (id) writePane(id, { open: true });
   if (state.activeProjectId) writePref(`rightTab.${state.activeProjectId}`, 'docs');
@@ -532,6 +549,14 @@ export async function openDocVersion(artifactId: string, versionId: string, from
   if (state.selectedDocId !== artifactId || !state.docDetail) await attempt(() => selectDoc(artifactId));
 }
 export function clearDocFocus() { setState({ docFocus: null }); }
+export function clearSpecFocus() { setState({ specFocus: null }); }
+/** Owner: make a document the open room's document (the one its agents edit and Define's Spec view opens on). */
+export async function setRoomDocument(documentId: string) {
+  const gid = state.paneGroupId;
+  if (!gid) return;
+  const res = await api.setRoomDocument(gid, documentId);
+  if (state.paneGroupId === gid) setState({ roomDocId: res.roomDocumentId });
+}
 
 let refetchTimer: ReturnType<typeof setTimeout> | undefined;
 /** Debounced refetch of the open discussion (keeps budgets and runs exact). */
@@ -560,7 +585,7 @@ function mergeMessages(a: Message[], b: Message[]) {
 export async function loadPane(projectId: string, groupId: string) {
   if (projectId !== state.activeProjectId) return;
   const changed = state.paneProjectId !== projectId || state.paneGroupId !== groupId;
-  setState(changed ? { paneProjectId: projectId, paneGroupId: groupId, docs: [], kb: [], review: null, selectedDocId: null, docDetail: null, sources: [], repos: [] } : {});
+  setState(changed ? { paneProjectId: projectId, paneGroupId: groupId, docs: [], roomDocId: null, kb: [], review: null, selectedDocId: null, docDetail: null, sources: [], repos: [] } : {});
   await Promise.all([loadDocs(), loadKb(), loadReview(), loadSources(), loadRepos()]).catch(e => toast((e as Error).message));
 }
 
@@ -568,12 +593,14 @@ export async function loadDocs() {
   const pid = state.paneProjectId;
   if (!pid) return;
   const gid = state.paneGroupId;
-  const { documents } = await api.documents(pid, gid ?? undefined);
+  const { documents, roomDocumentId } = await api.documents(pid, gid ?? undefined);
   if (state.paneProjectId !== pid || state.paneGroupId !== gid) return;
   const lastDoc = readPref<string | null>(`doc.${gid}`, null);
+  const roomDoc = roomDocumentId ?? null;
   let sel = state.selectedDocId;
-  if (!sel || !documents.some(d => d.id === sel)) sel = documents.find(d => d.id === lastDoc)?.id ?? documents[0]?.id ?? null;
-  setState({ docs: documents });
+  // Explicit order: the document last chosen in this room, else the room's document, else the newest.
+  if (!sel || !documents.some(d => d.id === sel)) sel = documents.find(d => d.id === lastDoc)?.id ?? documents.find(d => d.id === roomDoc)?.id ?? documents[0]?.id ?? null;
+  setState({ docs: documents, roomDocId: roomDoc });
   if (sel !== state.selectedDocId || (sel && !state.docDetail)) await selectDoc(sel);
   maybeAutoOpen();
 }
