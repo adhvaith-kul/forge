@@ -50,11 +50,11 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .search-where { display: flex; gap: 1ch; font-size: var(--text-small); line-height: var(--lh-small); color: var(--ink-2); }
 .search-where > span:first-child { font-weight: var(--w-strong); color: var(--ink); }
 .search-snippet { font-size: var(--text-small); line-height: var(--lh-small); color: var(--ink-2); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
-.sidebar-scroll { flex: 1; overflow-y: auto; padding: var(--s-1) var(--pane-gutter) var(--s-4); }
+.sidebar-scroll { flex: 1; overflow-y: auto; overscroll-behavior: contain; padding: var(--s-1) var(--pane-gutter) var(--s-4); }
 .sidebar-empty { padding: var(--s-2) 1ch; color: var(--ink-2); }
 /* A stage's past chapters: plain rows under their section label. */
 .disc-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--py-1); }
-.disc-item { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 1ch; height: var(--row-md); padding: 0 1ch;
+.disc-item { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 1ch; height: var(--row-nav); padding: 0 1ch;
   font-size: var(--text-ui); color: var(--ink-2); }
 .disc-item:hover { color: var(--ink); }
 .disc-topic { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -248,7 +248,7 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .avatar-all { width: 2ch; height: 16px; background: transparent; color: var(--ink-2); font-size: var(--text-micro); box-shadow: inset 0 0 0 1px var(--line-strong); }
 
 /* ---------- documents (components/Documents.tsx): Define's spec, Design's document, Plan's technical design ---------- */
-.docs-body { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: var(--s-4) var(--sx-4); padding: var(--s-4) var(--pane-gutter) var(--s-8); }
+.docs-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: var(--s-4) var(--sx-4); padding: var(--s-4) var(--pane-gutter) var(--s-8); }
 /* A wide surface keeps a readable column centred in it (spare width becomes margin). */
 .docs-body > * { width: 100%; max-width: var(--measure-chat); align-self: center; }
 .doc-picker { display: flex; gap: 1ch; }
@@ -584,7 +584,7 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 
 /* the CTO */
 .cto { gap: var(--s-2) var(--sx-2); }
-.cto-section { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: var(--s-2) var(--sx-2); padding: var(--s-2) 1ch 0 0; }
+.cto-section { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: var(--s-2) var(--sx-2); padding: var(--s-2) 1ch 0 0; }
 .cto-section > .row .hint { flex: 1 1 24ch; }
 .composer-bar.is-error { color: var(--danger); border-color: var(--danger); }
 .cto-q { padding-left: 0; }
@@ -733,7 +733,7 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 
 /* ---------- stages: the assembly line in the sidebar (components/Sidebar.tsx StageRow) ---------- */
 .stage-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
-.stage-row { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; align-items: center; gap: 1.25ch; height: var(--row-md); padding: 0 1ch;
+.stage-row { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; align-items: center; gap: 1.25ch; height: var(--row-nav); padding: 0 1ch;
   color: var(--ink-2); font-size: var(--text-ui); }
 .stage-row:hover, .stage-row.is-selected { color: var(--ink); }
 .stage-num { display: inline-grid; place-items: center; width: 16px; height: 16px; border: 1px solid var(--line-strong); border-radius: 4px;
@@ -873,7 +873,7 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
   min-height: 0; }
 .side-pane-head { display: flex; align-items: center; gap: 1ch; padding: var(--py-2) 1ch; border-bottom: 1px solid var(--line); }
 .side-pane-title { flex: 1 1 auto; min-width: 0; }
-.side-pane-body { overflow: auto; padding: var(--py-2) 1ch var(--py-3); display: flex; flex-direction: column; gap: var(--sx-2); min-height: 0; }
+.side-pane-body { overflow: auto; overscroll-behavior: contain; padding: var(--py-2) 1ch var(--py-3); display: flex; flex-direction: column; gap: var(--sx-2); min-height: 0; }
 .side-pane-body > .card { border: 0; padding: 0; }
 .pane-title { display: flex; align-items: baseline; gap: 1ch; min-width: 0; }
 .pane-title-text { font-weight: var(--w-strong); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }

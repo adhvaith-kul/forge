@@ -3,7 +3,7 @@
    look of an unfolded past chapter (RoomConversation, every room). Tokens only; imported once in main.tsx. */
 
 /* ---------- the main surface ---------- */
-.spec-scroll { flex: 1; min-height: 0; overflow-y: auto; container: spec / inline-size; scroll-padding-top: calc(var(--row-lg) * 2 + var(--s-4)); }
+.spec-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; container: spec / inline-size; scroll-padding-top: calc(var(--row-lg) * 2 + var(--s-4)); }
 .spec-page > .empty { margin-top: var(--s-8); }
 .spec-page { --outline-w: 0px; width: 100%; max-width: calc(var(--measure-doc) + var(--outline-w) + 2 * var(--pane-gutter)); margin-inline: auto;
   padding: 0 var(--pane-gutter) var(--s-8); display: flex; flex-direction: column; gap: var(--s-3); }

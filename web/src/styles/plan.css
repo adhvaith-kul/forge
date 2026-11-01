@@ -20,7 +20,7 @@
 .pl-refusals { flex: 1; min-width: 0; }
 .pl-refusals ul { margin: var(--py-1) 0 0; padding-left: 2ch; }
 
-.pl-scroll { flex: 1; min-height: 0; overflow: auto; }
+.pl-scroll { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; }
 .pl-table { min-width: 0; }
 .pl-row, .pl-addrow { display: grid; align-items: center; column-gap: var(--gx-2); padding: 0 var(--pane-gutter) 0 var(--px-2);
   grid-template-columns: 24px minmax(0, 1fr) 104px 66px minmax(0, 150px) 100px; min-height: var(--row-md); }
@@ -112,7 +112,7 @@
 /* ---------------------------------------------------------------- side column */
 .pl-coltabs { border-bottom: 0; min-width: 0; overflow: hidden; }
 .pl-ws .ws-column-title { overflow: visible; }
-.pl-detail { flex: 1; min-height: 0; overflow-y: auto; padding: var(--py-3) var(--pane-gutter) var(--py-6); display: flex; flex-direction: column; gap: var(--s-3); }
+.pl-detail { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: var(--py-3) var(--pane-gutter) var(--py-6); display: flex; flex-direction: column; gap: var(--s-3); }
 .pl-detail-head { display: flex; flex-direction: column; gap: var(--s-1); }
 .pl-crumbs { margin: 0; font-size: var(--text-micro); color: var(--ink-3); }
 .pl-detail-titlerow { display: flex; align-items: flex-start; gap: .5ch; }
@@ -155,7 +155,7 @@
    the pane is narrow (the side pane, or a small window) the details sit under the table instead. */
 .pl-split { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); container: pl-split / inline-size; }
 .pl-split-main { min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
-.pl-details { min-width: 0; min-height: 0; overflow-y: auto; border-left: 1px solid var(--line); background: var(--canvas); }
+.pl-details { min-width: 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; border-left: 1px solid var(--line); background: var(--canvas); }
 @container pl-split (min-width: 900px) { .pl-split.has-details { grid-template-columns: minmax(0, 1fr) 380px; } }
 @container pl-split (max-width: 899px) {
   .pl-split.has-details { grid-template-rows: minmax(0, 1fr) minmax(0, 1fr); }

@@ -320,7 +320,7 @@ const NEEDS_KEY = 'define.needsOpen';
  */
 function NeedsYouHere({ shownDocId }: { shownDocId: string | null }) {
   const inbox = useStore(s => s.inbox);
-  const column = useWorkspaceColumn(WORKSPACES.define.id, { width: WORKSPACES.define.width, centre: WORKSPACES.define.centre });
+  const column = useWorkspaceColumn(WORKSPACES.define.id, { share: WORKSPACES.define.share, centre: WORKSPACES.define.centre });
   const [open, setOpen] = useState(() => readPref<boolean>(NEEDS_KEY, false));
   const exclude = (i: InboxItem) => (i.kind === 'document_version' && i.documentId === shownDocId) || (i.kind === 'chapter_title' && column.shown);
   const items = (inbox?.items ?? []).filter(i => i.stage === 'define' && !exclude(i));

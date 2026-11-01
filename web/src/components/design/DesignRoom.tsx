@@ -36,7 +36,7 @@ export function DesignRoom(actions: ChatActions) {
   const data = useDesignData(doc?.id ?? null);
   const { seen, markSeen } = useSeen(doc?.id ?? null, data.view);
   const activity = useRoomActivity();
-  const col = useWorkspaceColumn(WS.id, { width: WS.width, centre: WS.centre });
+  const col = useWorkspaceColumn(WS.id, { share: WS.share, centre: WS.centre });
   const [columnTab, setColumnTab] = useState<'chat' | 'notes'>('chat');
   const notesRef = useRef<NotesHandle>(null);
 
@@ -112,7 +112,7 @@ export function DesignRoom(actions: ChatActions) {
   return (
     <main className="chat page-main design-page" aria-label="Design">
       {header}
-      <StageWorkspace id={WS.id} swappable defaultCentre={WS.centre} defaultWidth={WS.width}
+      <StageWorkspace id={WS.id} swappable defaultCentre={WS.centre} defaultShare={WS.share}
             mainLabel={view === 'screens' ? 'Screens' : 'Design document'} columnLabel="Chat"
             mainHeader={<span className="ws-column-name">{view === 'screens' ? 'Screens' : 'Design document'}</span>}
             columnHeader={<span className="ws-column-name">Chat and notes</span>} column={column}

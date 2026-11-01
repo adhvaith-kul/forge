@@ -45,14 +45,14 @@ export function AgentsView() {
   const [view, setViewState] = useState<TeamView>(() => readPref<TeamView>(`team.view.${pid}`, 'table'));
   const setView = (v: TeamView) => { setViewState(v); writePref(`team.view.${pid}`, v); };
   const [help, setHelp] = useState(false);
-  const col = useWorkspaceColumn(AGENTS_WS, { width: 600, open: false });
+  const col = useWorkspaceColumn(AGENTS_WS, { share: 0.5, open: false });
   // The column follows the open agent: opening one shows it, none open hides it (the owner can still hide it from its header).
   useEffect(() => { col.setOpen(!!selected); }, [selected]); // eslint-disable-line react-hooks/exhaustive-deps
   const node = selected ? nodes.find(n => n.id === selected) : undefined;
   const totals = sumTokens(nodes);
   const compact = col.shown && col.docked && !!node;
   return (
-    <StageWorkspace id={AGENTS_WS} defaultWidth={600} defaultOpen={false} mainLabel="Agents" columnLabel="Transcript"
+    <StageWorkspace id={AGENTS_WS} defaultShare={0.5} defaultOpen={false} mainLabel="Agents" columnLabel="Transcript"
       columnHeader={node ? <TranscriptTitle node={node} /> : <span className="ws-column-name">Transcript</span>}
       main={
         <div className="ba-main">

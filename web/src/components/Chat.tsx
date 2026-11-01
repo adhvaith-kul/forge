@@ -68,7 +68,7 @@ function DefineRoom(actions: ChatActions) {
   return (
     <main className="chat page-main" aria-label="Define">
       <RoomHeader stage="define" actions={actions} conversationVisible />
-      <StageWorkspace id={ws.id} swappable defaultCentre={ws.centre} defaultWidth={ws.width} mainLabel="Spec" columnLabel="Chat"
+      <StageWorkspace id={ws.id} swappable defaultCentre={ws.centre} defaultShare={ws.share} mainLabel="Spec" columnLabel="Chat"
         mainHeader={<span className="ws-column-name">Spec</span>}
         columnHeader={<><span className="ws-column-name">Chat</span>{chapter && <span className="ws-column-meta">Chapter {chapter.n}</span>}</>}
         main={<SpecWorkspace />}
