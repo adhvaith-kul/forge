@@ -8,12 +8,12 @@ import { checkCtoChoice, CtoError, DEFAULT_CTO_EFFORT, DEFAULT_CTO_MODEL } from 
 
 // ------------------------------------------------------------------------------------------------ appearance
 
-export const PALETTES = ['tokyonight', 'kanagawa', 'catppuccin'] as const;
+// One colour palette (warm neutral, dark and light). Settings saved by earlier versions may still hold `palette` and
+// `docFont`; appearance() drops them on read (the colour scheme and the document font are no longer choices).
+const RETIRED_APPEARANCE_KEYS = ['palette', 'docFont'] as const;
 export const COLOR_MODES = ['system', 'light', 'dark'] as const;
-/** Bundled interface fonts (monospace), by id. The web app maps each id to its @fontsource package. */
-export const UI_FONTS = ['inter', 'jetbrains-mono', 'ibm-plex-mono', 'iosevka', 'fira-code', 'geist-mono', 'commit-mono'] as const;
-/** Bundled document fonts (serif). */
-export const DOC_FONTS = ['ibm-plex-serif', 'source-serif-4', 'literata', 'newsreader'] as const;
+/** Bundled interface fonts, by id (also used for documents). The web app maps each id to its @fontsource package. */
+export const UI_FONTS = ['geist', 'inter', 'jetbrains-mono', 'ibm-plex-mono', 'iosevka', 'fira-code', 'geist-mono', 'commit-mono'] as const;
 export const TEXT_SIZES = [90, 100, 110, 120] as const;
 export const LINE_SPACINGS = ['tight', 'normal', 'relaxed'] as const;
 /** Grid: the strict character grid (the default); Compact and Comfortable loosen it. */
@@ -24,10 +24,8 @@ export const INSTALLED_FONT_NAME = /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}$/;
 
 export type FontChoice<Id extends string> = { kind: 'bundled'; id: Id } | { kind: 'installed'; name: string };
 export interface AppearanceSettings {
-  palette: typeof PALETTES[number];
   mode: typeof COLOR_MODES[number];
   uiFont: FontChoice<typeof UI_FONTS[number]>;
-  docFont: FontChoice<typeof DOC_FONTS[number]>;
   /** Percent of the default text sizes. */
   textSize: typeof TEXT_SIZES[number];
   lineSpacing: typeof LINE_SPACINGS[number];
@@ -36,7 +34,7 @@ export interface AppearanceSettings {
   motion: typeof MOTIONS[number];
 }
 export const DEFAULT_APPEARANCE: AppearanceSettings = {
-  palette: 'tokyonight', mode: 'system', uiFont: { kind: 'bundled', id: 'inter' }, docFont: { kind: 'bundled', id: 'ibm-plex-serif' },
+  mode: 'system', uiFont: { kind: 'bundled', id: 'geist' },
   textSize: 100, lineSpacing: 'normal', density: 'comfortable', motion: 'system',
 };
 
@@ -99,10 +97,8 @@ function font<Id extends string>(v: unknown, ids: readonly Id[], name: string): 
 export function applyAppearancePatch(before: AppearanceSettings, patch: Record<string, unknown>): AppearanceSettings {
   onlyKeys(patch, Object.keys(DEFAULT_APPEARANCE), 'appearance');
   const a = { ...before };
-  if (patch.palette !== undefined) a.palette = oneOf(patch.palette, PALETTES, 'palette');
   if (patch.mode !== undefined) a.mode = oneOf(patch.mode, COLOR_MODES, 'mode');
   if (patch.uiFont !== undefined) a.uiFont = font(patch.uiFont, UI_FONTS, 'uiFont');
-  if (patch.docFont !== undefined) a.docFont = font(patch.docFont, DOC_FONTS, 'docFont');
   if (patch.textSize !== undefined) a.textSize = oneOf(patch.textSize, TEXT_SIZES, 'textSize');
   if (patch.lineSpacing !== undefined) a.lineSpacing = oneOf(patch.lineSpacing, LINE_SPACINGS, 'lineSpacing');
   if (patch.density !== undefined) a.density = oneOf(patch.density === 'grid' ? 'compact' : patch.density, DENSITIES, 'density');
@@ -167,7 +163,8 @@ export class AppSettings {
   }
 
   appearance(): AppearanceSettings {
-    const a = this.read('appearance', DEFAULT_APPEARANCE);
+    const a = this.read('appearance', DEFAULT_APPEARANCE) as AppearanceSettings & Partial<Record<typeof RETIRED_APPEARANCE_KEYS[number], unknown>>;
+    for (const k of RETIRED_APPEARANCE_KEYS) delete a[k];
     // 'grid' (the retired strict density) is stored as Compact from now on.
     return (a.density as string) === 'grid' ? { ...a, density: 'compact' } : a;
   }

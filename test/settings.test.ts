@@ -8,8 +8,8 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { createApp } from '../server/app.ts';
 import { FakeProvider } from '../server/providers/fake.ts';
-import { DOC_FONTS as SERVER_DOC_FONTS, UI_FONTS as SERVER_UI_FONTS, INSTALLED_FONT_NAME as SERVER_FONT_NAME } from '../server/core/appSettings.ts';
-import { DOC_FONTS, UI_FONTS, INSTALLED_FONT_NAME, fontStack, isFontInstalled, type Measure } from '../web/src/fonts.ts';
+import { AppSettings, UI_FONTS as SERVER_UI_FONTS, INSTALLED_FONT_NAME as SERVER_FONT_NAME } from '../server/core/appSettings.ts';
+import { UI_FONTS, INSTALLED_FONT_NAME, fontStack, isFontInstalled, type Measure } from '../web/src/fonts.ts';
 import { SHORTCUTS, digitOf, is, type Keys } from '../web/src/shortcuts.ts';
 
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'al-settings-'));
@@ -31,27 +31,46 @@ const api = async (p: string, init: { method?: string; body?: unknown } = {}) =>
 test('appearance: defaults, validation of every field, and an audit entry per change', async () => {
   const s = (await api('/settings')).body;
   assert.deepEqual(s.appearance, {
-    palette: 'tokyonight', mode: 'system', uiFont: { kind: 'bundled', id: 'inter' }, docFont: { kind: 'bundled', id: 'ibm-plex-serif' },
+    mode: 'system', uiFont: { kind: 'bundled', id: 'geist' },
     textSize: 100, lineSpacing: 'normal', density: 'comfortable', motion: 'system',
   });
-  const ok = await api('/settings/appearance', { method: 'PATCH', body: { palette: 'kanagawa', uiFont: { kind: 'installed', name: 'Berkeley Mono' }, textSize: 110 } });
+  const ok = await api('/settings/appearance', { method: 'PATCH', body: { mode: 'light', uiFont: { kind: 'installed', name: 'Berkeley Mono' }, textSize: 110 } });
   assert.equal(ok.status, 200, JSON.stringify(ok.body));
-  assert.equal(ok.body.palette, 'kanagawa');
+  assert.equal(ok.body.mode, 'light');
   assert.deepEqual(ok.body.uiFont, { kind: 'installed', name: 'Berkeley Mono' });
   for (const bad of [
-    { palette: 'dracula' }, { textSize: 105 }, { density: 'cosy' }, { motion: 'off' }, { surprise: 1 },
+    { mode: 'dim' }, { textSize: 105 }, { density: 'cosy' }, { motion: 'off' }, { surprise: 1 },
     { uiFont: { kind: 'bundled', id: 'comic-mono' } }, { uiFont: { kind: 'bundled', id: 'literata' } }, // a serif is not an interface font
-    { docFont: { kind: 'installed', name: 'Evil"; } body { x' } }, { docFont: { kind: 'installed', name: '' } }, { uiFont: 'JetBrains Mono' },
+    { uiFont: { kind: 'installed', name: 'Evil"; } body { x' } }, { uiFont: { kind: 'installed', name: '' } }, { uiFont: 'JetBrains Mono' },
+    // retired settings: the colour scheme and the document font are no longer choices
+    { palette: 'kanagawa' }, { docFont: { kind: 'bundled', id: 'ibm-plex-serif' } },
   ]) {
     const r = await api('/settings/appearance', { method: 'PATCH', body: bad });
     assert.equal(r.status, 400, `${JSON.stringify(bad)} → ${JSON.stringify(r.body)}`);
   }
-  assert.equal((await api('/settings')).body.appearance.palette, 'kanagawa', 'a refused change leaves the settings as they were');
+  assert.equal((await api('/settings')).body.appearance.mode, 'light', 'a refused change leaves the settings as they were');
   const log = (await api('/settings/log')).body.log;
   assert.equal(log.length, 1, 'only the accepted change is logged');
   assert.equal(log[0].key, 'appearance');
-  assert.equal(log[0].before.palette, 'tokyonight');
-  assert.equal(log[0].after.palette, 'kanagawa');
+  assert.equal(log[0].before.mode, 'system');
+  assert.equal(log[0].after.mode, 'light');
+});
+
+test('appearance saved by an earlier version still loads: the retired palette and docFont are dropped', () => {
+  const db = new DatabaseSync(':memory:');
+  db.exec('CREATE TABLE app_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL); CREATE TABLE app_settings_log (seq INTEGER PRIMARY KEY, key TEXT, before TEXT, after TEXT, at TEXT)');
+  db.prepare('INSERT INTO app_settings (key, value, updated_at) VALUES (?,?,?)').run('appearance', JSON.stringify({
+    palette: 'kanagawa', mode: 'dark', uiFont: { kind: 'bundled', id: 'inter' }, docFont: { kind: 'bundled', id: 'literata' },
+    textSize: 110, lineSpacing: 'relaxed', density: 'grid', motion: 'reduce',
+  }), 'x');
+  const settings = new AppSettings(db as never);
+  assert.deepEqual(settings.appearance(), {
+    mode: 'dark', uiFont: { kind: 'bundled', id: 'inter' }, textSize: 110, lineSpacing: 'relaxed', density: 'compact', motion: 'reduce',
+  });
+  // A change rewrites the stored value without the retired keys.
+  settings.updateAppearance({ textSize: 100 });
+  assert.deepEqual(Object.keys(JSON.parse((db.prepare('SELECT value FROM app_settings WHERE key=?').get('appearance') as { value: string }).value)).sort(),
+    ['density', 'lineSpacing', 'mode', 'motion', 'textSize', 'uiFont']);
 });
 
 test('discussion defaults fill new groups only; explicit values win; existing groups keep theirs', async () => {
@@ -153,13 +172,12 @@ test('installed fonts: used only when measured as present; the stack falls back 
   assert.equal(isFontInstalled('Berkeley Mono', measure), true);
   assert.equal(isFontInstalled('Not A Font', measure), false);
   assert.equal(isFontInstalled('Bad"Name', () => 1), false, 'invalid names are never measured');
-  assert.equal(fontStack('ui', { kind: 'installed', name: 'Berkeley Mono' }), '"Berkeley Mono", "Inter Variable", -apple-system, BlinkMacSystemFont, system-ui, sans-serif');
-  assert.equal(fontStack('ui', { kind: 'installed', name: 'Not A Font' }, false), '"Inter Variable", -apple-system, BlinkMacSystemFont, system-ui, sans-serif');
-  assert.equal(fontStack('doc', { kind: 'bundled', id: 'literata' }), '"Literata", "IBM Plex Serif", "Iowan Old Style", Georgia, serif');
-  assert.equal(fontStack('doc', { kind: 'bundled', id: 'ibm-plex-serif' }), '"IBM Plex Serif", "Iowan Old Style", Georgia, serif');
-  // The web lists and the server's validation lists are the same.
+  assert.equal(fontStack({ kind: 'installed', name: 'Berkeley Mono' }), '"Berkeley Mono", "Geist Variable", -apple-system, BlinkMacSystemFont, system-ui, sans-serif');
+  assert.equal(fontStack({ kind: 'installed', name: 'Not A Font' }, false), '"Geist Variable", -apple-system, BlinkMacSystemFont, system-ui, sans-serif');
+  assert.equal(fontStack({ kind: 'bundled', id: 'inter' }), '"Inter Variable", "Geist Variable", -apple-system, BlinkMacSystemFont, system-ui, sans-serif');
+  assert.equal(fontStack({ kind: 'bundled', id: 'geist' }), '"Geist Variable", -apple-system, BlinkMacSystemFont, system-ui, sans-serif');
+  // The web list and the server's validation list are the same.
   assert.deepEqual(UI_FONTS.map(f => f.id), [...SERVER_UI_FONTS]);
-  assert.deepEqual(DOC_FONTS.map(f => f.id), [...SERVER_DOC_FONTS]);
   assert.equal(INSTALLED_FONT_NAME.source, SERVER_FONT_NAME.source);
 });
 

@@ -17,8 +17,11 @@
 .btn-secondary:hover:not(:disabled) { background: var(--surface-hover); }
 .btn-danger { color: var(--danger); }
 .btn-danger:hover:not(:disabled) { background: var(--danger-tint); }
-.btn-primary { background: var(--accent); color: var(--accent-ink); font-weight: var(--w-strong); }
-.btn-primary:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 85%, var(--ink)); }
+.btn-primary { background: var(--primary); color: var(--primary-ink); font-weight: var(--w-strong); }
+.btn-primary:hover:not(:disabled) { background: color-mix(in srgb, var(--primary) 86%, var(--canvas)); }
+/* positive: the one green action for "this is ready" — Approve, Merge (Conductor's Merge button) */
+.btn-positive { background: color-mix(in srgb, var(--approved-fill) 76%, #000000); color: #FFFFFF; font-weight: var(--w-strong); }
+.btn-positive:hover:not(:disabled) { background: color-mix(in srgb, var(--approved-fill) 66%, #000000); }
 .btn-secondary.is-pressed { background: var(--accent-tint); border-color: var(--accent); color: var(--ink); }
 /* more: show or hide more of the same place (▸ closed, ▾ open) */
 .btn-more { height: auto; padding: 0 var(--px-2); border: 0; background: none; font-weight: var(--w-regular); gap: 0; color: var(--ink-2); font-size: var(--text-small); line-height: var(--lh-small); }
@@ -67,8 +70,8 @@ select.control, .field select, .kb-form select { padding-right: 3ch; }
 /* Checkbox: a small rounded square with a check */
 .checkbox, .switch { display: inline-flex; align-items: flex-start; gap: 1ch; cursor: pointer; font-size: var(--text-ui); color: var(--ink); }
 .checkbox input { appearance: none; display: inline-grid; place-items: center; flex: none; width: var(--check-w); height: var(--check-w); margin: var(--py-2) 0 0;
-  border: 1px solid var(--line-strong); border-radius: var(--r-control); background: var(--canvas); color: var(--accent-ink); font-size: 11px; line-height: 1; }
-.checkbox input:checked { background: var(--accent); border-color: var(--accent); }
+  border: 1px solid var(--line-strong); border-radius: var(--r-control); background: var(--canvas); color: var(--primary-ink); font-size: 11px; line-height: 1; }
+.checkbox input:checked { background: var(--primary); border-color: var(--primary); }
 .checkbox input:checked::before { content: "✓"; font-weight: var(--w-strong); }
 .checkbox:has(input:disabled) { cursor: default; opacity: .6; }
 .checkbox-text { display: flex; flex-direction: column; gap: var(--py-2) var(--gx-2); min-width: 0; }
@@ -79,8 +82,8 @@ select.control, .field select, .kb-form select { padding-right: 3ch; }
   background: var(--canvas); transition: background var(--t-fast) var(--ease); }
 .switch-thumb { position: absolute; top: 2px; left: 2px; width: 10px; height: 10px; border-radius: 50%; background: var(--ink-3);
   transition: transform var(--t-fast) var(--ease); }
-.switch input:checked + .switch-track { background: var(--accent); border-color: var(--accent); }
-.switch input:checked + .switch-track .switch-thumb { transform: translateX(12px); background: var(--accent-ink); }
+.switch input:checked + .switch-track { background: var(--primary); border-color: var(--primary); }
+.switch input:checked + .switch-track .switch-thumb { transform: translateX(12px); background: var(--primary-ink); }
 .switch input:focus-visible + .switch-track { outline: var(--focus-ring); outline-offset: 1px; }
 
 /* Radio group: native radio inputs, drawn as a ring with a filled centre when chosen */
@@ -89,7 +92,7 @@ select.control, .field select, .kb-form select { padding-right: 3ch; }
 .radio { display: flex; align-items: flex-start; gap: 1ch; cursor: pointer; font-size: var(--text-ui); line-height: var(--lh-ui); color: var(--ink); }
 .radio input { appearance: none; flex: none; width: var(--check-w); height: var(--check-w); margin: var(--py-2) 0 0; border-radius: 50%; border: 1px solid var(--line-strong);
   background: var(--canvas); transition: border-color var(--t-fast) var(--ease); }
-.radio input:checked { border-color: var(--accent); background: radial-gradient(var(--accent) 0 3.5px, var(--canvas) 4px); }
+.radio input:checked { border-color: var(--primary); background: radial-gradient(var(--primary) 0 3.5px, var(--canvas) 4px); }
 .radio input:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
 .radio.is-disabled { cursor: default; color: var(--ink-3); }
 .radio.is-disabled .checkbox-desc { color: var(--ink-3); }
@@ -239,9 +242,9 @@ select.control, .field select, .kb-form select { padding-right: 3ch; }
 /* ---------- Avatar: a coloured rounded square with initials ---------- */
 .avatar {
   display: inline-grid; place-items: center; flex: none; border-radius: var(--r-control); background: var(--ink-3);
-  color: var(--avatar-ink); font-family: var(--font-ui); font-weight: var(--w-strong); line-height: 1; user-select: none;
+  color: var(--canvas); font-family: var(--font-ui); font-weight: var(--w-strong); line-height: 1; user-select: none;
 }
-.avatar-owner { background: var(--accent); color: var(--accent-ink); }
+.avatar-owner { background: var(--primary); color: var(--primary-ink); }
 
 /* ---------- Banner ---------- */
 .banner { display: flex; align-items: center; gap: 1ch; padding: var(--py-6) 2ch; font-size: var(--text-ui); line-height: var(--lh-ui); color: var(--ink);
@@ -339,7 +342,7 @@ select.control, .field select, .kb-form select { padding-right: 3ch; }
 .chip:hover:not(:disabled), .chip[aria-expanded="true"] { background: var(--surface-hover); color: var(--ink); }
 .chip:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
 .chip-inverse { background: var(--ink); color: var(--canvas); }
-.chip-inverse:hover:not(:disabled) { background: var(--accent); color: var(--accent-ink); }
+.chip-inverse:hover:not(:disabled) { background: var(--primary); color: var(--primary-ink); }
 
 /* OptionCard: one choice among several (role=radio). */
 .option-card { display: flex; flex-direction: column; align-items: flex-start; gap: var(--py-2) var(--gx-2); min-width: 0; padding: var(--s-2) 1ch; text-align: left;

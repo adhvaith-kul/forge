@@ -5,10 +5,10 @@ import { api } from '../api.ts';
 import { attempt, closeSettings, loadSettings, selectSettingsTab, toast, useStore, type SettingsTab } from '../store.ts';
 import type { BackupInfo, DefaultsProvider, DiscussionDefaults, Effort, Mode, SystemInfo, WorkDefaults } from '../types.ts';
 import {
-  DEFAULT_APPEARANCE, DENSITIES, LINE_SPACINGS, MODES, MOTIONS, PALETTES, TEXT_SIZES, installedFontOk, recheckInstalledFont, setAppearance,
+  DEFAULT_APPEARANCE, DENSITIES, LINE_SPACINGS, MODES, MOTIONS, TEXT_SIZES, installedFontOk, recheckInstalledFont, setAppearance,
   useAppearance, type Appearance,
 } from '../theme.ts';
-import { DOC_FONTS, INSTALLED_FONT_NAME, UI_FONTS, type DocFontId, type UiFontId } from '../fonts.ts';
+import { INSTALLED_FONT_NAME, UI_FONTS, type UiFontId } from '../fonts.ts';
 import { IS_MAC, SHORTCUTS, is, keysOf, type Shortcut, type ShortcutGroup } from '../shortcuts.ts';
 import { MODE_DESC, MODE_LABEL, providerLabel } from '../lib.ts';
 import { AccountsPanel, ModelPicker, TOOL_ROUNDS_HINT } from './Dialogs.tsx';
@@ -57,22 +57,13 @@ export function SettingsView() {
 function AppearanceTab() {
   const a = useAppearance();
   const reset = async () => {
-    if (!await confirmAction({ title: 'Reset appearance?', body: 'Colour scheme, fonts, text size, spacing, density and motion go back to the defaults.', confirmLabel: 'Reset appearance' })) return;
+    if (!await confirmAction({ title: 'Reset appearance?', body: 'Mode, font, text size, spacing, density and motion go back to the defaults.', confirmLabel: 'Reset appearance' })) return;
     setAppearance(DEFAULT_APPEARANCE);
   };
   return (
     <div className="appearance">
       <div className="appearance-controls">
         <Card title="Colours">
-          <div className="palette-cards" role="radiogroup" aria-label="Colour scheme">
-            {PALETTES.map(p => (
-              <OptionCard key={p.id} checked={a.palette === p.id} className="palette-card"
-                data-palette-preview={p.id} onClick={() => setAppearance({ palette: p.id })}>
-                <span className="palette-swatches" aria-hidden="true"><i /><i /><i /><i /><i /></span>
-                <strong>{p.label}</strong><span className="hint">{p.dark} · {p.light}</span>
-              </OptionCard>
-            ))}
-          </div>
           <div className="settings-row">
             <span className="field-label">Light or dark</span>
             <Segmented label="Light or dark" value={a.mode} onChange={mode => setAppearance({ mode })} options={MODES.map(m => ({ value: m.id, label: m.label }))} />
@@ -80,8 +71,7 @@ function AppearanceTab() {
         </Card>
 
         <Card title="Fonts">
-          <FontPicker kind="ui" title="Interface, chat and code" hint="A proportional font reads best in the conversation; a monospace font lines up ids and figures." />
-          <FontPicker kind="doc" title="Documents" hint="Serif fonts for the living documents." />
+          <FontPicker title="Interface, chat and documents" hint="Code always uses Geist Mono." />
         </Card>
 
         <Card title="Text and spacing">
@@ -115,14 +105,14 @@ function AppearanceTab() {
   );
 }
 
-function FontPicker({ kind, title, hint }: { kind: 'ui' | 'doc'; title: string; hint: string }) {
+function FontPicker({ title, hint }: { title: string; hint: string }) {
   const a = useAppearance();
-  const choice = kind === 'ui' ? a.uiFont : a.docFont;
-  const defs = kind === 'ui' ? UI_FONTS : DOC_FONTS;
+  const choice = a.uiFont;
+  const defs = UI_FONTS;
   const [name, setName] = useState(choice.kind === 'installed' ? choice.name : '');
   const [result, setResult] = useState<{ name: string; ok: boolean } | null>(null);
   const installedOn = choice.kind === 'installed';
-  const set = (c: Appearance['uiFont'] | Appearance['docFont']) => setAppearance(kind === 'ui' ? { uiFont: c as Appearance['uiFont'] } : { docFont: c as Appearance['docFont'] });
+  const set = (c: Appearance['uiFont']) => setAppearance({ uiFont: c });
   const useInstalled = () => {
     const n = name.trim();
     if (!INSTALLED_FONT_NAME.test(n)) { setResult({ name: n, ok: false }); return; }
@@ -140,7 +130,7 @@ function FontPicker({ kind, title, hint }: { kind: 'ui' | 'doc'; title: string; 
           const on = choice.kind === 'bundled' && choice.id === f.id;
           return (
             <OptionCard key={f.id} compact checked={on}
-              onClick={() => set({ kind: 'bundled', id: f.id as UiFontId & DocFontId })}>
+              onClick={() => set({ kind: 'bundled', id: f.id as UiFontId })}>
               <span className="font-option-mark" aria-hidden="true" />
               <span>{f.label}</span>{f.note && <span className="hint">{f.note}</span>}
             </OptionCard>
@@ -150,7 +140,7 @@ function FontPicker({ kind, title, hint }: { kind: 'ui' | 'doc'; title: string; 
           <span className="font-option-mark" aria-hidden="true" />
           <label className="font-installed-field">
             <span>Installed on this Mac</span>
-            <input className="control" value={name} placeholder={kind === 'ui' ? 'e.g. Berkeley Mono' : 'e.g. Charter'} maxLength={64}
+            <input className="control" value={name} placeholder="e.g. SF Pro Text" maxLength={64}
               aria-label={`${title}: installed font name`} onChange={e => { setName(e.target.value); setResult(null); }}
               onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); useInstalled(); } }} />
           </label>
@@ -173,7 +163,7 @@ function Preview() {
   return (
     <Card as="aside" className="preview" label="Preview" title="Preview">
       <div className="preview-chat">
-        <span className="field-label">Interface and chat · interface font</span>
+        <span className="field-label">Interface and chat</span>
         <div className="preview-msg is-owner">
           <span className="preview-head"><span className="preview-name">You</span><span className="hint">to Tech Lead</span></span>
           <p className="preview-line">Can the scoring job re-run safely?</p>
@@ -188,7 +178,7 @@ function Preview() {
         <p className="preview-line hint"><ClaudeStar /> Tech Lead is replying · <span className="spinner" aria-hidden="true" /> PM is up next</p>
       </div>
       <div className="preview-doc">
-        <span className="field-label">Documents · document font</span>
+        <span className="field-label">Documents</span>
         <div className="doc-prose">
           <div className="md">
             <h2>Scoring</h2>
