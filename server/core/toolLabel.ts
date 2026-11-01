@@ -32,6 +32,8 @@ export const VERBS = {
   record: ['Record', 'Recording', 'Recorded'],
   request: ['Request', 'Requesting', 'Requested'],
   approve: ['Approve', 'Approving', 'Approved'],
+  accept: ['Accept', 'Accepting', 'Accepted'],
+  reject: ['Reject', 'Rejecting', 'Rejected'],
   merge: ['Merge', 'Merging', 'Merged'],
   resume: ['Resume', 'Resuming', 'Resumed'],
   check: ['Check', 'Checking', 'Checked'],

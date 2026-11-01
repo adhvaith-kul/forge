@@ -38,8 +38,11 @@ export interface EngineOptions {
   /** Optional deterministic project briefing (KB + artifacts). */
   briefing?: (projectId: string, discussionId: string) => string;
   tools?: ToolProvider;
-  /** One line telling the model about the discussion's document (exists / version / state). */
-  documentLine?: (discussionId: string) => string | undefined;
+  /**
+   * The participant's view of the discussion's document for the turn note: exists / version / state and its writer;
+   * for the writer, the pending proposals to decide; for a proposer, its own proposals' statuses.
+   */
+  documentLine?: (discussionId: string, participantId: string) => string | undefined;
   /** Extra metadata for an agent's message, e.g. the document versions its run wrote. */
   annotate?: (run: Run) => Partial<MessageMeta>;
   /** Owner-explicit skills (`/skill-name` in the triggering owner message) → text added to the turn. */
@@ -461,7 +464,7 @@ export class Engine {
       const budgetLeft = budget && !budget.closed && budget.mode !== 'manual' ? Math.max(0, budget.maxAuto - budget.launches) : undefined;
       const repoDir = this.opts.repoDir?.(project.id, d.id);
       const messages = this.store.messages(d.id);
-      const probe = buildTurn(deps, { messages, cursorSeq: 0, stateful, freshSession: true, note: { run, trigger, budgetLeft, documentLine: this.opts.documentLine?.(d.id) } });
+      const probe = buildTurn(deps, { messages, cursorSeq: 0, stateful, freshSession: true, note: { run, trigger, budgetLeft, documentLine: this.opts.documentLine?.(d.id, p.id) } });
       const repoKey = repoDir ? `${repoDir}@${this.opts.repoRevision?.(project.id, d.id) ?? ''}` : undefined;
       const fp = sessionFingerprint(probe.fingerprint, run.modelRequested, run.effort, repoKey);
       const freshSession = !existing || existing.fingerprint !== fp;
@@ -471,7 +474,7 @@ export class Engine {
       }
       const packet = buildTurn(deps, {
         messages, cursorSeq: freshSession ? 0 : existing!.cursorSeq, stateful, freshSession,
-        note: { run, trigger, budgetLeft, documentLine: this.opts.documentLine?.(d.id) }, maxChars: this.opts.transcriptChars,
+        note: { run, trigger, budgetLeft, documentLine: this.opts.documentLine?.(d.id, p.id) }, maxChars: this.opts.transcriptChars,
       });
       if (trigger.authorKind === 'owner' && this.opts.expandSkills) {
         const extra = this.opts.expandSkills(trigger.text);

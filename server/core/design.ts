@@ -28,7 +28,7 @@ export function designerParticipant(model = DESIGNER_DEFAULT_MODEL, effort: stri
 
 /** Standing instructions added to every participant's turn in a design discussion. */
 export const DESIGN_DISCUSSION_NOTE = `## This is a design discussion
-- The living document of this discussion is a design document: create it with create_document kind "design" (then read_document and edit_document as usual).
+- The living document of this discussion is a design document: its writer (the room's lead) creates it with create_document kind "design", then read_document and edit_document as usual; everyone else proposes with propose_edit.
 - Mockups belong to that document: mockup_create (a new screen), mockup_update (a new version of a screen), mockup_list and mockup_read. Each is a complete, self-contained HTML page (inline CSS, optional inline JS, data: URLs for images; no external URLs, at most ${Math.round(MOCKUP_MAX_BYTES / 1000)} kB). Link screens with data-screen="<slug>".
 - The owner approves the design as a set: a document version together with the screen versions current at that moment. Changed screens can be approved without a new document version, so when only a screen changes, update it with mockup_update and keep the document as it is.
 - The owner's notes on a screen arrive as an owner message that names each screen by title, slug, version and device width; work from those references.`;

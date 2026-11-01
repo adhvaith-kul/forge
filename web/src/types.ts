@@ -281,6 +281,8 @@ export interface Proposal {
   id: string; artifactId: string; baseVersionId: string; sectionPath: string; baseHash: string; newText: string; rationale: string;
   participantId: string | null; messageId: string | null; runId: string | null; status: 'pending' | 'accepted' | 'rejected' | 'stale';
   resultVersionId: string | null; createdAt: string; resolvedAt: string | null;
+  /** The writer's participant id, or null for the owner. */
+  resolvedBy: string | null; resolutionNote: string;
 }
 export interface DocDetail { document: DocumentSummary; head: DocVersion; approved: DocVersion | null; versions: DocVersion[]; proposals: Proposal[];
   /** Sections changed since the approved version (null: nothing approved yet). */

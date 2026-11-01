@@ -1,5 +1,7 @@
-// App tools shared by every provider: retrieval over history/knowledge/documents and proposal tools.
-// Read tools are side-effect free; write tools only create *proposals* the owner must accept.
+// App tools shared by every provider: retrieval over history/knowledge/documents, document writing and proposal tools.
+// Read tools are side-effect free. A room's document has one writer, its lead (writer.ts): only the writer edits it
+// (edit_document, create_document) and decides on proposals; everyone else proposes (propose_edit). Knowledge is
+// only ever proposed; the owner approves it and document versions.
 import type { ToolCall, ToolResult, ToolSpec } from '../providers/types.ts';
 import type { Store, Run, Discussion, Participant } from './store.ts';
 import type { Artifacts } from './artifacts.ts';
@@ -7,6 +9,7 @@ import { KB_KINDS, type Knowledge, type KbKind } from './knowledge.ts';
 import type { ToolProvider } from './engine.ts';
 import { frameMessage } from './context.ts';
 import { arg, clip, count, join, label, quoted, sectionDetail, type ToolLabel, type ToolOutcome } from './toolLabel.ts';
+import { documentWriter, isWriter, notWriterMessage, roomWriter } from './writer.ts';
 
 export interface ToolCtx { projectId: string; groupId: string; discussionId: string; participantId: string; runId: string; runKind: 'reply' | 'synthesis' | 'chapter' }
 /** The only tool a chapter run (the lead's title and summary) has; it is not offered on any other run. */
@@ -48,6 +51,28 @@ export function buildTools(deps: { store: Store; artifacts: Artifacts; kb: Knowl
   const roomKind = (ctx: ToolCtx) => ({ design: 'design', plan: 'tech' } as Record<string, string>)[store.group(ctx.groupId)?.stage ?? ''] ?? 'spec';
   /** A document of the run's project, or undefined. */
   const doc = (id: string, ctx: ToolCtx) => { const d = id ? artifacts.get(id) : undefined; return d && d.projectId === ctx.projectId ? d : undefined; };
+  /** A pending proposal in this project that the caller may decide (it is the writer of its document), or a refusal. */
+  const writerProposal = (id: string, ctx: ToolCtx, what: string) => {
+    const p = artifacts.proposal(id);
+    const d = p && artifacts.get(p.artifactId);
+    if (!p || !d || d.projectId !== ctx.projectId) return `Proposal ${id} not found.`;
+    const w = documentWriter(store, d);
+    if (!isWriter(w, ctx.participantId)) return notWriterMessage(w, `${what} "${d.title}"`);
+    if (p.status !== 'pending') return `Proposal ${p.id} is already ${p.status}; nothing to do.`;
+    return { p, d };
+  };
+  /** "Accepted proposal from Ada for Spec › Scope → v5" / "Rejected proposal from Ada for Spec › Scope". */
+  const proposalLabel = (verb: 'accept' | 'reject', a: Record<string, unknown>, ctx: ToolCtx, outcome?: ToolOutcome): ToolLabel => {
+    const p = artifacts.proposal(arg(a.proposal_id));
+    const d = p && doc(p.artifactId, ctx);
+    if (!p || !d) return label(verb, { noun: 'proposal', object: arg(a.proposal_id), mono: true });
+    const by = p.participantId ? store.participant(p.participantId) : undefined;
+    // The version an accepted proposal became, once the call has finished.
+    const v = verb === 'accept' && outcome?.ok && p.resultVersionId ? artifacts.version(p.resultVersionId) : undefined;
+    return label(verb, { noun: by ? `proposal from ${by.name} for` : 'proposal for', object: d.title,
+      detail: join(sectionDetail(p.sectionPath), v && `→ v${v.number}`), note: verb === 'reject' ? clip(arg(a.reason), 160) : undefined,
+      link: { kind: 'document', documentId: d.id, versionId: v?.id, section: p.sectionPath || undefined } });
+  };
 
   const tools: AppTool[] = [
     {
@@ -153,7 +178,7 @@ export function buildTools(deps: { store: Store; artifacts: Artifacts; kb: Knowl
     {
       spec: {
         name: 'read_document',
-        description: 'Read a document (or one section) with its section outline and section hashes. You need a section path and its hash to propose an edit.',
+        description: 'Read a document (or one section) with its section outline and section hashes. You need a section path and its hash to edit it (writer) or to propose an edit (everyone else).',
         parameters: obj({
           document_id: S('Document id, e.g. art_...'),
           section: S('Optional section path like "Data model > Questions". Omit for the whole document.'),
@@ -189,7 +214,7 @@ export function buildTools(deps: { store: Store; artifacts: Artifacts; kb: Knowl
     {
       spec: {
         name: 'edit_document',
-        description: 'Edit one section of a document directly (including its heading line). The change becomes a new draft version immediately; the owner approves versions later. Read the section first with read_document to get its path and hash. Use section "" with the whole-document hash only for a full rewrite.',
+        description: 'Writer only: edit one section of a document directly (including its heading line). Each room\'s document has one writer, the room\'s lead; anyone else is refused and must use propose_edit. The change becomes a new draft version immediately; the owner approves versions later. Read the section first with read_document to get its path and hash. Use section "" with the whole-document hash only for a full rewrite.',
         parameters: obj({
           document_id: S('Document id'), section: S('Section path from read_document'), base_hash: S('Hash of that section from read_document'),
           new_markdown: S('Full replacement Markdown for the section, starting with its heading'), summary: S('One line: what you changed and why'),
@@ -198,6 +223,8 @@ export function buildTools(deps: { store: Store; artifacts: Artifacts; kb: Knowl
       run(a, ctx) {
         const d = artifacts.get(String(a.document_id));
         if (!d || d.projectId !== ctx.projectId) return `Document ${a.document_id} not found.`;
+        const w = documentWriter(store, d);
+        if (!isWriter(w, ctx.participantId)) return notWriterMessage(w, `edit "${d.title}"`);
         const v = artifacts.agentEdit({ artifactId: d.id, sectionPath: String(a.section ?? ''), baseHash: String(a.base_hash ?? ''),
           newText: String(a.new_markdown ?? ''), participantId: ctx.participantId, runId: ctx.runId, summary: String(a.summary ?? '') });
         return `Saved "${d.title}" as draft v${v.number}. In the chat, summarise what changed; do not paste the document.`;
@@ -214,13 +241,15 @@ export function buildTools(deps: { store: Store; artifacts: Artifacts; kb: Knowl
     {
       spec: {
         name: 'create_document',
-        description: 'Create this room\'s living document when it has none yet. Each room has exactly one, kept across chapters; once it exists, use edit_document instead. It starts as an unapproved draft in the owner\'s document pane. kind: "spec" (product requirements; the default in the Product room), "design" (UI/UX design; the default in the Design room), "tech" (technical design; the default in the Engineering room) or "other".',
+        description: 'Writer only (the room\'s lead): create this room\'s living document when it has none yet. Each room has exactly one, kept across chapters; once it exists, its writer uses edit_document and everyone else propose_edit. It starts as an unapproved draft in the owner\'s document pane. kind: "spec" (product requirements; the default in the Product room), "design" (UI/UX design; the default in the Design room), "tech" (technical design; the default in the Engineering room) or "other".',
         parameters: obj({ title: S('Document title'), markdown: S('Initial Markdown content, with headings'),
           kind: { type: 'string', enum: ['spec', 'design', 'tech', 'other'], description: 'Document kind (default: the room\'s kind)' } }, ['title', 'markdown']),
       },
       run(a, ctx) {
         const existing = artifacts.forDiscussion(ctx.discussionId);
-        if (existing) return `This room already has its document [${existing.id}] "${existing.title}". Use read_document and edit_document to change it.`;
+        if (existing) return `This room already has its document [${existing.id}] "${existing.title}". Use read_document, then edit_document if you are its writer, otherwise propose_edit.`;
+        const w = roomWriter(store, ctx.groupId);
+        if (!isWriter(w, ctx.participantId)) return notWriterMessage(w, 'create the room\'s document');
         const { artifact, version } = artifacts.create({ projectId: ctx.projectId, groupId: ctx.groupId, discussionId: ctx.discussionId,
           title: String(a.title ?? 'Untitled'), content: String(a.markdown ?? ''), authorKind: 'agent', participantId: ctx.participantId,
           runId: ctx.runId, note: 'Created', kind: a.kind === undefined ? roomKind(ctx) : String(a.kind) });
@@ -233,6 +262,72 @@ export function buildTools(deps: { store: Store; artifacts: Artifacts; kb: Knowl
         return label('create', { noun: ({ spec: 'spec', design: 'design', tech: 'technical design' } as Record<string, string>)[kind] ?? 'document', object: clip(arg(a.title) || 'Untitled'),
           detail: v ? `v${v.number}` : '', link: v ? { kind: 'document', documentId: v.artifactId, versionId: v.id } : undefined });
       },
+    },
+    {
+      spec: {
+        name: 'propose_edit',
+        description: 'Propose an edit to one section of a document you are not the writer of. Each room\'s document has one writer, the room\'s lead; everyone else (other members, guests, other rooms) proposes. The proposal waits for the writer (or the owner) to accept or reject it; nothing changes until then. Read the section first with read_document for its path and hash. Your turn note lists your proposals\' statuses (pending, accepted, rejected with a reason, or stale — stale means the section changed first: re-read and propose again).',
+        parameters: obj({
+          document_id: S('Document id'), section: S('Section path from read_document ("" for the whole document)'),
+          base_hash: S('Hash of that section from read_document'),
+          new_markdown: S('Full replacement Markdown for the section, starting with its heading'),
+          rationale: S('Why this change: one or two sentences for the writer'),
+        }, ['document_id', 'section', 'base_hash', 'new_markdown', 'rationale']),
+      },
+      run(a, ctx) {
+        const d = artifacts.get(String(a.document_id));
+        if (!d || d.projectId !== ctx.projectId) return `Document ${a.document_id} not found.`;
+        const w = documentWriter(store, d);
+        if (isWriter(w, ctx.participantId)) return `You are the writer of "${d.title}": use edit_document for your own changes.`;
+        if (!String(a.rationale ?? '').trim()) return 'Refused: give a rationale so the writer can decide.';
+        const p = artifacts.propose({ artifactId: d.id, sectionPath: String(a.section ?? ''), baseHash: String(a.base_hash ?? ''),
+          newText: String(a.new_markdown ?? ''), rationale: String(a.rationale).trim().slice(0, 1000), participantId: ctx.participantId, runId: ctx.runId });
+        const decider = w.writer ? `${w.writer.name} (@${w.writer.handle}), the document's writer, or the owner` : 'the owner';
+        return `Proposal ${p.id} recorded for "${d.title}", section "${p.sectionPath || '(whole document)'}". The document is unchanged until ${decider} accepts it; your turn note will show its status. In the chat, say briefly what you proposed; do not paste the text.`;
+      },
+      describe(a, ctx) {
+        const d = doc(arg(a.document_id), ctx);
+        if (!d) return label('propose', { noun: 'edit to document', object: arg(a.document_id), mono: true, note: clip(arg(a.rationale), 160) });
+        return label('propose', { noun: 'edit to', object: d.title, detail: sectionDetail(a.section), note: clip(arg(a.rationale), 160),
+          link: { kind: 'document', documentId: d.id, section: arg(a.section) || undefined } });
+      },
+    },
+    {
+      spec: {
+        name: 'accept_proposal',
+        description: 'Writer only: accept a pending proposal on your room\'s document (listed in your turn note). It is applied as a new draft version credited to the proposer. If the section changed since the proposal was made, nothing is merged: the proposal is marked stale and the proposer must re-propose.',
+        parameters: obj({ proposal_id: S('Proposal id, e.g. prop_...') }, ['proposal_id']),
+      },
+      run(a, ctx) {
+        const r = writerProposal(String(a.proposal_id), ctx, 'accept proposals on');
+        if (typeof r === 'string') return r;
+        const { p, d } = r;
+        const proposer = p.participantId ? store.participant(p.participantId) : undefined;
+        try {
+          const v = artifacts.accept(p.id, { by: { kind: 'writer', participantId: ctx.participantId, runId: ctx.runId }, proposerName: proposer?.name });
+          return `Accepted proposal ${p.id}${proposer ? ` from ${proposer.name}` : ''}: "${d.title}" is now draft v${v.number}.`;
+        } catch (e) {
+          if ((e as { code?: string }).code !== 'stale') throw e;
+          return `Proposal ${p.id} is stale: section "${p.sectionPath || '(whole document)'}" changed since ${proposer?.name ?? 'the proposer'} read it, so it was not applied and is now marked stale. Nothing was merged. If the change is still needed, ask ${proposer ? `@${proposer.handle}` : 'the proposer'} to re-read the section and propose again, or make the edit yourself with read_document + edit_document.`;
+        }
+      },
+      describe(a, ctx, outcome) { return proposalLabel('accept', a, ctx, outcome); },
+    },
+    {
+      spec: {
+        name: 'reject_proposal',
+        description: 'Writer only: reject a pending proposal on your room\'s document, with a reason the proposer will see in its turn note.',
+        parameters: obj({ proposal_id: S('Proposal id, e.g. prop_...'), reason: S('Why it is rejected (one or two sentences)') }, ['proposal_id', 'reason']),
+      },
+      run(a, ctx) {
+        const reason = String(a.reason ?? '').trim();
+        if (!reason) return 'Refused: give a reason; the proposer sees it.';
+        const r = writerProposal(String(a.proposal_id), ctx, 'reject proposals on');
+        if (typeof r === 'string') return r;
+        artifacts.reject(r.p.id, { reason, by: { kind: 'writer', participantId: ctx.participantId, runId: ctx.runId } });
+        return `Rejected proposal ${r.p.id}. The proposer sees your reason in its turn note.`;
+      },
+      describe(a, ctx, outcome) { return proposalLabel('reject', a, ctx, outcome); },
     },
     {
       spec: {
@@ -280,7 +375,7 @@ export function toolProvider(store: Store, tools: () => AppTool[], onChange?: (c
           try {
             const args = typeof call.arguments === 'string' ? JSON.parse(call.arguments || '{}') : call.arguments ?? {};
             const output = await t.run(args, ctx);
-            if (/^(propose_|create_|edit_|roadmap_(?!read)|mockup_(create|update))/.test(t.spec.name)) onChange?.(ctx, t.spec.name);
+            if (/^(propose_|create_|edit_|(accept|reject)_proposal|roadmap_(?!read)|mockup_(create|update))/.test(t.spec.name)) onChange?.(ctx, t.spec.name);
             return { callId: call.id, output };
           } catch (e) {
             return { callId: call.id, output: `Error: ${(e as Error).message}`, isError: true };

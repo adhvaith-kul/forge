@@ -30,6 +30,7 @@ const PHRASE: Record<string, [done: string, one: string, many: string]> = {
   move: ['moved', 'item', 'items'], mark: ['marked', 'item', 'items'], link: ['linked', 'item', 'items'],
   delete: ['deleted', 'item', 'items'], propose: ['proposed', 'item', 'items'], record: ['recorded', 'item', 'items'],
   approve: ['approved', 'item', 'items'], merge: ['merged', 'item', 'items'],
+  accept: ['accepted', 'proposal', 'proposals'], reject: ['rejected', 'proposal', 'proposals'],
   run: ['ran', 'command', 'commands'], delegate: ['delegated', 'task', 'tasks'], load: ['loaded', 'skill', 'skills'],
   request: ['requested', 'decision', 'decisions'], send: ['sent', 'message', 'messages'], post: ['posted', 'message', 'messages'],
   reply: ['replied to', 'message', 'messages'], use: ['used', 'tool', 'tools'],
