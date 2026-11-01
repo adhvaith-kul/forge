@@ -37,7 +37,11 @@
   width: 28px; height: var(--row); border-radius: var(--r-control); color: var(--ink-2);
   transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
 }
-.icon-btn-sm { width: 24px; height: var(--row-xs); }
+/* A view header's controls are one height (docs/DESIGN.md → Alignment rule 2): text buttons are btn-sm, so icon buttons in a
+   header take the small size too, and a segmented switch fits the same row. */
+.icon-btn-sm, .chat-head .icon-btn { width: 24px; height: var(--row-xs); }
+.chat-head :is(.segmented, .chip) { height: var(--row-xs); }
+.chat-head .segmented button { padding-block: 0; }
 .icon-btn:hover:not(:disabled) { background: var(--surface-hover); color: var(--ink); }
 .icon-btn:disabled { opacity: .4; }
 .icon-btn.is-pressed { color: var(--accent); background: var(--accent-tint); }
