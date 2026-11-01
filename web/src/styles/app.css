@@ -1022,9 +1022,9 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 /* ---------- stages: the assembly line in the sidebar (components/Sidebar.tsx StageRow) ---------- */
 .stage-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
 .stage-list > .stage + .stage { margin-top: var(--py-2); }
-.stage-row { display: grid; grid-template-columns: 2ch auto minmax(0, 1fr); align-items: center; gap: 1ch; height: var(--row); padding: 0 1ch;
+.stage-row { display: grid; grid-template-columns: 1ch auto minmax(0, 1fr); /* the number sits on the sidebar's text edge */ align-items: center; gap: 1ch; height: var(--row); padding: 0 1ch;
   color: var(--ink); font-size: var(--text-ui); }
-.stage-num { color: var(--ink-3); text-align: right; }
+.stage-num { color: var(--ink-3); }
 .stage-row.is-selected .stage-num { color: inherit; }
 .stage-name { font-weight: var(--w-strong); }
 .stage-status { justify-self: end; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
