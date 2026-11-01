@@ -7,8 +7,8 @@
 .spec-page > .empty { margin-top: var(--s-8); }
 /* The document's column: ChatGPT's 768px (--doc-w), outline included, centred; the full-view message box takes the same
    column (shell.css), and the scroll area reserves the same scrollbar gutter as the chat's. */
-.spec-page { --outline-w: 0px; width: 100%; max-width: calc(var(--doc-w) + 2 * var(--pane-gutter)); margin-inline: auto;
-  padding: 0 var(--pane-gutter) var(--s-8); display: flex; flex-direction: column; gap: var(--s-3); }
+.spec-page { --outline-w: 0px; width: 100%; max-width: calc(var(--doc-w) + 2 * var(--gutter)); margin-inline: auto;
+  padding: 0 var(--gutter) var(--s-8); display: flex; flex-direction: column; gap: var(--s-3); }
 @container spec (min-width: 720px) { .spec-page { --outline-w: calc(22ch + var(--sx-6)); } }
 .spec-create { margin-top: var(--s-3); }
 

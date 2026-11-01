@@ -57,10 +57,10 @@ test('the sidebar\'s top is a quiet app row (◆ Assembly Line, ⌘K search, col
   assert.match(sidebar, /<div className="sidebar-head">\s*<span className="app-name">.*Assembly Line.*\n\s*<IconButton icon="search"[^\n]*app\.palette[^\n]*\n\s*<IconButton icon="sidebar"[^\n]*app\.sidebar[^\n]*onClick=\{toggleSidebar\}/);
   assert.match(sidebar, /<WidthHandle className="sidebar-handle" label="Resize the sidebar" value=\{w\} min=\{SIDEBAR\.min\} max=\{SIDEBAR\.max\} initial=\{SIDEBAR\.initial\}/);
   assert.match(read('ui/WidthHandle.tsx'), /role="separator" aria-orientation="vertical" aria-label=\{label\}/);
-  // Its hairline is the top bar's: both 45px (--header-h) with a --line-strong rule.
+  // Its hairline is the top bar's: both 45px (--bar-h) with a --line-strong rule.
   const app = read('styles/app.css');
-  assert.match(app, /\.sidebar-head \{[^}]*height: var\(--header-h\);[^}]*border-bottom: 1px solid var\(--line-strong\);/);
-  assert.match(read('styles/shell.css'), /\.page-head \{[^}]*height: var\(--header-h\);[^}]*border-bottom: 1px solid var\(--line-strong\);/);
+  assert.match(app, /\.sidebar-head \{[^}]*height: var\(--bar-h\);[^}]*border-bottom: 1px solid var\(--line-strong\);/);
+  assert.match(read('styles/shell.css'), /\.page-head \{[^}]*height: var\(--bar-h\);[^}]*border-bottom: 1px solid var\(--line-strong\);/);
 });
 
 test('breadcrumb: `◆ Project ▾ / Page / Object` in one ordered list; the project segment is the switcher, absent outside a project', () => {

@@ -20,7 +20,7 @@
 .cl-bar-slot > .pl-search { display: flex; flex: 0 1 180px; min-width: 96px; }
 .pl-search .control { width: 100%; height: var(--row); padding: 0 1ch; font-size: var(--text-small); }
 .pl-selcount { font-weight: var(--w-strong); font-size: var(--text-small); color: var(--ink); }
-.pl-banner { display: flex; align-items: flex-start; gap: var(--sx-2); padding: var(--py-2) var(--pane-gutter); border-bottom: 1px solid var(--line);
+.pl-banner { display: flex; align-items: flex-start; gap: var(--sx-2); padding: var(--py-2) var(--gutter); border-bottom: 1px solid var(--line);
   background: var(--info-tint); font-size: var(--text-small); flex: none; }
 .pl-banner.is-refused { background: var(--danger-tint); }
 .pl-refusals { flex: 1; min-width: 0; }
@@ -28,7 +28,7 @@
 
 .pl-scroll { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; }
 .pl-table { min-width: 0; }
-.pl-row, .pl-addrow { display: grid; align-items: center; column-gap: var(--gx-2); padding: 0 var(--pane-gutter) 0 var(--px-2);
+.pl-row, .pl-addrow { display: grid; align-items: center; column-gap: var(--gx-2); padding: 0 var(--gutter) 0 var(--px-2);
   grid-template-columns: 24px minmax(0, 1fr) 104px 66px minmax(0, 150px) 100px; min-height: var(--row-lg); }
 .pl-row { border-bottom: 1px solid var(--line); cursor: default; position: relative; }
 .pl-row:hover { background: var(--surface-hover); }
@@ -101,11 +101,11 @@
 .pl-addrow-form { grid-column: 2 / -1; padding-block: var(--py-1); }
 .pl-addrow-form .inline-form { margin: 0; }
 
-.pl-empty { padding: var(--py-4) var(--pane-gutter); }
-.pl-foot { display: flex; align-items: center; gap: var(--sx-2); padding: var(--py-2) var(--pane-gutter); }
-.pl-scroll > .help-panel { margin: 0 var(--pane-gutter) var(--s-4); }
+.pl-empty { padding: var(--py-4) var(--gutter); }
+.pl-foot { display: flex; align-items: center; gap: var(--sx-2); padding: var(--py-2) var(--gutter); }
+.pl-scroll > .help-panel { margin: 0 var(--gutter) var(--s-4); }
 .pl-scroll > .help-panel p { margin: 0; font-size: var(--text-small); color: var(--ink-2); }
-.pl-ask { padding: 0 var(--pane-gutter) var(--py-2); flex: none; }
+.pl-ask { padding: 0 var(--gutter) var(--py-2); flex: none; }
 
 /* narrower main surface: drop Blocked by (the tooltip and the details keep it), then the ticket */
 @container plan (max-width: 680px) {
@@ -119,8 +119,7 @@
 }
 
 /* ---------------------------------------------------------------- side column */
-.pl-coltabs { border-bottom: 0; min-width: 0; overflow: hidden; }
-.pl-detail { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: var(--py-3) var(--pane-gutter) var(--py-6); display: flex; flex-direction: column; gap: var(--s-3); }
+.pl-detail { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: var(--py-3) var(--gutter) var(--py-6); display: flex; flex-direction: column; gap: var(--s-3); }
 .pl-detail-head { display: flex; flex-direction: column; gap: var(--s-1); }
 .pl-crumbs { margin: 0; font-size: var(--text-micro); color: var(--ink-3); }
 .pl-detail-titlerow { display: flex; align-items: flex-start; gap: .5ch; }

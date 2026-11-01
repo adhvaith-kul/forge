@@ -77,7 +77,7 @@ test('SplitView: a reading panel is a share within 360–760; a list panel is 32
   assert.match(sv, /p\.docked && kind === 'reading' && \(\s*<div className="sv-handle"/);
   const shell = read('styles/shell.css');
   assert.match(shell, /\.sv-docked\.sv-list\.is-open \{ grid-template-columns: minmax\(0, 1fr\) var\(--panel-w\); \}/);
-  assert.match(rule(shell, '.sv-panel-head'), /height: var\(--header-h\);[^}]*padding: 0 8px;/);
+  assert.match(rule(shell, '.sv-panel-head'), /height: var\(--bar-h\);[^}]*padding: 0 8px;/);
   assert.match(read('components/build/Cto.tsx'), /<SplitView id=\{CTO_WS\} kind="list"/);
   assert.match(rule(read('styles/build.css'), '.bc-row'), /min-height: var\(--row-nav\)/);
 });

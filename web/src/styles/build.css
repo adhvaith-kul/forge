@@ -6,7 +6,7 @@
    ba-  Agents     bc-  the CTO (its 320px side panel) */
 
 .build-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-.build-body > .work-loading { padding: var(--s-4) var(--pane-gutter); }
+.build-body > .work-loading { padding: var(--s-4) var(--gutter); }
 
 /* ---------- header controls ---------- */
 .bh-pull { display: inline-flex; align-items: center; gap: 1ch; font-size: var(--text-small); color: var(--ink-2); white-space: nowrap; }
@@ -18,7 +18,7 @@
 .bt { flex: 1; min-height: 0; display: grid; grid-template-columns: var(--panel-w) minmax(0, 1fr); }
 .bt-list { min-height: 0; display: flex; flex-direction: column; border-right: 1px solid var(--line); background: var(--canvas); }
 /* The filter is the list's bar: 45px with its hairline, a 28px field, 8px insets (Claude's bars). */
-.bt-filter { flex: none; display: flex; align-items: center; height: var(--header-h); padding: 0 8px; border-bottom: 1px solid var(--line); }
+.bt-filter { flex: none; display: flex; align-items: center; height: var(--bar-h); padding: 0 8px; border-bottom: 1px solid var(--line); }
 .bt-filter .control { width: 100%; height: var(--row); }
 .bt-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 8px var(--s-6); }
 .bt-empty { margin: var(--s-2) 8px; }
@@ -45,12 +45,12 @@
 .bt-row-meta .is-stale { color: var(--draft); }
 .bt-row.is-selected .bt-row-meta { color: inherit; opacity: .8; }
 .bt-detail { min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
-.bt-overview { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: var(--s-4) var(--pane-gutter) var(--s-8); display: flex; flex-direction: column; gap: var(--s-3);
-  max-width: calc(var(--page-w) + 2 * var(--pane-gutter)); width: 100%; }
+.bt-overview { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: var(--s-4) var(--gutter) var(--s-8); display: flex; flex-direction: column; gap: var(--s-3);
+  max-width: calc(var(--page-w) + 2 * var(--gutter)); width: 100%; }
 
 /* ---------- one ticket ---------- */
 .tv { flex: 1; min-height: 0; display: flex; flex-direction: column; container: tv / inline-size; }
-.tv-head { flex: none; display: flex; flex-direction: column; gap: var(--py-4); padding: var(--s-3) 8px var(--s-2) var(--pane-gutter); }
+.tv-head { flex: none; display: flex; flex-direction: column; gap: var(--py-4); padding: var(--s-3) 8px var(--s-2) var(--gutter); }
 /* Linear's issue header: title (20/28) · state · 1 / n ↑ ↓ · ⋯ · ✕, 28px controls. */
 .tv-title-row { display: flex; align-items: center; gap: 12px; min-width: 0; min-height: var(--row); }
 .tv-title { margin: 0; min-width: 0; font-size: var(--text-object); line-height: var(--lh-object); letter-spacing: var(--track-h2); font-weight: var(--w-strong); color: var(--ink);
@@ -69,7 +69,7 @@
    details ▸ · actions. Details unfold under their line; the bar never takes more than half the ticket's height. */
 .tv-decide { flex: none; max-height: 50%; overflow-y: auto; overscroll-behavior: contain; border-block: 1px solid var(--line); background: var(--surface); }
 .tv-need + .tv-need { border-top: 1px solid var(--line); }
-.tv-need-line { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 8px 8px 8px var(--pane-gutter); min-width: 0; }
+.tv-need-line { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 8px 8px 8px var(--gutter); min-width: 0; }
 .tv-need-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--draft); }
 .tv-need.is-error .tv-need-dot { background: var(--danger); }
 .tv-need-kind { flex: none; font-size: var(--text-ui); line-height: var(--lh-ui); font-weight: var(--w-strong); color: var(--ink); white-space: nowrap; }
@@ -82,7 +82,7 @@
 .tv-need-actions { flex: none; display: inline-flex; align-items: center; gap: 8px; }
 .tv-need-actions .btn-sm { height: var(--row); }
 /* Folded details: indented to the line's text (gutter + dot + gap). */
-.tv-need-more { display: flex; flex-direction: column; gap: var(--s-2); padding: 0 8px var(--s-3) calc(var(--pane-gutter) + 16px); }
+.tv-need-more { display: flex; flex-direction: column; gap: var(--s-2); padding: 0 8px var(--s-3) calc(var(--gutter) + 16px); }
 .tv-need-more .kb-item { padding: 0; border: 0; }
 .tv-need-more .tr-reply { border-top: 0; padding-top: 0; }
 .tv-need-why { margin: 0; font-size: var(--text-small); color: var(--ink-2); }
@@ -95,7 +95,7 @@
 
 /* GitHub's pull-request tabs: 40px, 14px text, a count after the label, the current tab underlined; they scroll
    sideways inside their own bar when the ticket is narrow. */
-.tv-tabs { flex: none; height: 40px; gap: 4px; padding: 0 var(--pane-gutter); border-bottom: 1px solid var(--line); overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+.tv-tabs { flex: none; height: 40px; gap: 4px; padding: 0 var(--gutter); border-bottom: 1px solid var(--line); overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
 .tv-tabs .tab { position: relative; height: 100%; padding: 0 8px; border-radius: 0; background: none; font-size: var(--text-ui); line-height: var(--lh-ui); color: var(--ink-2); }
 .tv-tabs .tab:hover { background: none; color: var(--ink); }
 .tv-tabs .tab.is-selected { background: none; color: var(--ink); font-weight: var(--w-medium); }
@@ -103,10 +103,10 @@
 .tab-meta { margin-left: .75ch; color: var(--ink-3); font-variant-numeric: tabular-nums; font-weight: var(--w-regular); }
 .tv-tabs .tab-meta { display: inline-grid; place-items: center; min-width: 20px; height: 18px; padding: 0 6px; border-radius: 999px; margin-left: 6px;
   background: color-mix(in srgb, var(--ink) 9%, transparent); color: var(--ink-2); font-size: var(--text-micro); line-height: 1; }
-.tv-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: var(--s-3) var(--pane-gutter) var(--s-8); }
+.tv-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: var(--s-3) var(--gutter) var(--s-8); }
 /* Changes manage their own scrolling (the file tree and the files scroll apart). */
 .tv-body.is-flush { padding: 0; overflow: hidden; display: flex; flex-direction: column; }
-.tv-body.is-flush > :is(.hint, .empty) { margin: var(--s-3) var(--pane-gutter); }
+.tv-body.is-flush > :is(.hint, .empty) { margin: var(--s-3) var(--gutter); }
 .tv-summary, .tv-reviews, .tv-log { display: flex; flex-direction: column; gap: var(--s-4); max-width: var(--doc-w); }
 .tv-prose { font-size: var(--text-ui); line-height: var(--lh-ui); }
 .tv-report { display: flex; flex-direction: column; gap: var(--py-3); }
@@ -133,7 +133,7 @@
 
 /* ---------- the code diff (GitHub's "Files changed") ---------- */
 .cd { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-.cd-bar { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: var(--py-2) 2ch; min-height: var(--diff-head); padding: 8px 8px 8px var(--pane-gutter);
+.cd-bar { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: var(--py-2) 2ch; min-height: var(--diff-head); padding: 8px 8px 8px var(--gutter);
   border-bottom: 1px solid var(--line); font-size: var(--text-small); }
 .cd-add { color: var(--approved); }
 .cd-del { color: var(--danger); }
@@ -160,7 +160,7 @@
 .cd-tree-findings { flex: none; display: inline-grid; place-items: center; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px;
   background: var(--draft-tint); color: var(--draft); font-size: var(--text-micro); font-weight: var(--w-medium); font-variant-numeric: tabular-nums; }
 /* No top padding: a sticky header sticks at the scroller's padding edge, so the space above the first file is its margin. */
-.cd-scroll { min-width: 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 var(--pane-gutter) var(--s-8); display: flex; flex-direction: column; gap: var(--s-3); }
+.cd-scroll { min-width: 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 var(--gutter) var(--s-8); display: flex; flex-direction: column; gap: var(--s-3); }
 .cd-scroll > :first-child { margin-top: var(--s-3); }
 .cd-files { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--s-3); }
 /* overflow: clip (not hidden) keeps the rounded corners without making the file a scroll container, so its header can stick. */
@@ -198,14 +198,14 @@
 .cd-elsewhere { display: flex; flex-direction: column; gap: var(--py-3); }
 
 /* ---------- Agents (Linear's list): the table capped at 1280, 32px rows, a sticky header row ---------- */
-.ba-main { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 0 var(--pane-gutter) var(--s-8); display: flex; flex-direction: column; gap: var(--s-2); }
+.ba-main { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 0 var(--gutter) var(--s-8); display: flex; flex-direction: column; gap: var(--s-2); }
 .ba-main > * { width: 100%; max-width: var(--page-w); margin-inline: auto; }
 .ba-bar { display: flex; align-items: center; gap: 1.5ch; min-height: 44px; flex-wrap: wrap; }
 .ba-main .tt-head { position: sticky; top: 0; z-index: 2; min-height: var(--row-nav); align-content: center; background: var(--canvas); }
 .ba-main .tt-row { min-height: var(--row-nav); align-content: center; }
 .ba-main .tt-section-h { min-height: var(--row-nav); display: flex; align-items: center; }
-.sv-panel-body > .transcript { flex: 1; min-height: 0; border: 0; border-radius: 0; padding: var(--s-2) var(--pane-gutter); }
-.sv-panel-body > .empty { padding: var(--s-6) var(--pane-gutter); }
+.sv-panel-body > .transcript { flex: 1; min-height: 0; border: 0; border-radius: 0; padding: var(--s-2) var(--gutter); }
+.sv-panel-body > .empty { padding: var(--s-6) var(--gutter); }
 
 /* ---------- the CTO ---------- */
 .bc-state { margin: 0 0 var(--s-3); font-size: var(--text-small); color: var(--ink-2); }

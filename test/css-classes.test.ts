@@ -98,3 +98,32 @@ test('every listed hook is still used somewhere (no stale allowlist entries)', (
   const src = walk(ROOT).filter(f => /\.tsx?$/.test(f)).map(f => fs.readFileSync(f, 'utf8')).join('\n');
   for (const cls of Object.keys(CLASS_HOOKS)) assert.ok(new RegExp(`(^|[^\\w-])${cls}([^\\w-]|$)`).test(src), `${cls} is listed as a hook but no longer used`);
 });
+
+/** Classes styled for markup that is not ours (each with why it is kept). */
+const FOREIGN = /^hljs-/; // highlight.js puts these on highlighted code (Markdown code blocks)
+
+/**
+ * Dead rules, the other way round: every class a stylesheet styles is set by some component — named literally (in a
+ * className, cx(...) or any string) or built from a prefix a template fills (`tone-${x}` keeps every `.tone-…`).
+ */
+export function deadClasses(): { cls: string; files: string[] }[] {
+  const files = walk(ROOT);
+  const src = files.filter(f => /\.tsx?$/.test(f)).map(f => fs.readFileSync(f, 'utf8')).join('\n') + fs.readFileSync(path.join(ROOT, '..', 'index.html'), 'utf8');
+  const prefixes = new Set([...src.matchAll(/([a-zA-Z_][\w-]*-)\$\{/g)].map(m => m[1]));
+  const out = new Map<string, Set<string>>();
+  for (const f of files.filter(f => f.endsWith('.css'))) {
+    for (const cls of definedClasses(fs.readFileSync(f, 'utf8').replace(/url\([^)]*\)/g, ''))) {
+      if (FOREIGN.test(cls) || /^\d/.test(cls)) continue;
+      if (new RegExp(`(^|[^\\w-])${cls.replace(/[-]/g, '\\-')}([^\\w-]|$)`).test(src)) continue;
+      if ([...prefixes].some(p => cls.startsWith(p))) continue;
+      if (!out.has(cls)) out.set(cls, new Set());
+      out.get(cls)!.add(path.relative(ROOT, f));
+    }
+  }
+  return [...out].map(([cls, fs_]) => ({ cls, files: [...fs_] })).sort((a, b) => a.cls.localeCompare(b.cls));
+}
+
+test('every class a stylesheet styles is used by some component (no dead rules)', () => {
+  const dead = deadClasses();
+  assert.deepEqual(dead, [], `classes styled but used nowhere (delete their rules):\n${dead.map(d => `  ${d.cls}  (${d.files.join(', ')})`).join('\n')}`);
+});
