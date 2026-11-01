@@ -116,6 +116,12 @@ test('every app tool has a describe(); the table of labels (call and outcome) fo
     const phase = roadmap.add(t.project.id, { kind: 'owner' }, { level: 'phase', title: 'MVP' });
     const feature = roadmap.add(t.project.id, { kind: 'owner' }, { level: 'feature', parentId: phase.id, title: 'Planner grid' });
     const k = kb.create({ projectId: t.project.id, kind: 'decision', title: 'No partial credit', proposedBy: 'owner' });
+    // Proposals from a non-writer member: one the owner accepts (→ v2), one left pending.
+    const critic = store.addParticipant({ groupId: g.group.id, name: 'Critic', provider: 'fake', model: 'm' });
+    const base = hashText(artifacts.head(doc.id).content);
+    const accepted = artifacts.propose({ artifactId: doc.id, sectionPath: '', baseHash: base, newText: '# Design\n\n## Week\nRows.', rationale: 'r', participantId: critic.id });
+    const pending = artifacts.propose({ artifactId: doc.id, sectionPath: '', baseHash: base, newText: '# Design\n\n## Week\nCols.', rationale: 'r', participantId: critic.id });
+    artifacts.accept(accepted.id);
 
     type Row = [name: string, args: Record<string, unknown>, outcome: ToolOutcome | undefined, expected: ReturnType<typeof shape>];
     const rows: Row[] = [
@@ -134,6 +140,14 @@ test('every app tool has a describe(); the table of labels (call and outcome) fo
       ['create_document', { title: 'Spec', kind: 'spec' }, undefined, { verb: 'create', text: 'spec Spec' }],
       ['create_document', { title: 'Recipe planner design' }, { ok: true }, { verb: 'create', text: 'design Recipe planner design v1', link: 'document' }],
       ['propose_knowledge', { kind: 'decision', title: 'Weeks start on Monday' }, undefined, { verb: 'propose', text: 'decision Weeks start on Monday' }],
+      ['propose_edit', { document_id: doc.id, section: 'Week', rationale: 'Rows read better' }, undefined,
+        { verb: 'propose', text: 'edit to Recipe planner design › Week', note: 'Rows read better', link: 'document' }],
+      ['propose_edit', { document_id: 'art_missing' }, undefined, { verb: 'propose', text: 'edit to document art_missing', mono: true }],
+      ['accept_proposal', { proposal_id: accepted.id }, { ok: true },
+        { verb: 'accept', text: 'proposal from Critic for Recipe planner design › whole document → v2', link: 'document' }],
+      ['accept_proposal', { proposal_id: 'prop_missing' }, undefined, { verb: 'accept', text: 'proposal prop_missing', mono: true }],
+      ['reject_proposal', { proposal_id: pending.id, reason: 'Columns stay' }, undefined,
+        { verb: 'reject', text: 'proposal from Critic for Recipe planner design › whole document', note: 'Columns stay', link: 'document' }],
       ['roadmap_read', {}, undefined, { verb: 'read', text: 'roadmap' }],
       ['roadmap_read', { item_id: feature.id }, undefined, { verb: 'read', text: 'feature Planner grid', link: 'roadmap' }],
       ['roadmap_add_item', { level: 'subfeature', parent_id: feature.id, title: 'Drag a recipe' }, undefined,

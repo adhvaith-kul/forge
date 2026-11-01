@@ -1017,4 +1017,12 @@ ALTER TABLE ticket_attempts ADD COLUMN token_cap INTEGER;
      status 'superseded' and superseded_by = the answered question. */ `
 ALTER TABLE cto_questions ADD COLUMN superseded_by TEXT;
 `,
+  /* 27 — Single writer per document (docs/ARCHITECTURE.md §6.8a). Only the room's lead edits its document; everyone else
+     proposes section edits (artifact_proposals) that the writer or the owner accepts or rejects. Who resolved a proposal
+     and why are explicit, so the proposer reads the outcome in its turn note. */ `
+ALTER TABLE artifact_proposals ADD COLUMN resolved_by TEXT;                       -- participant id of the writer; NULL = owner
+ALTER TABLE artifact_proposals ADD COLUMN resolution_note TEXT NOT NULL DEFAULT '';  -- the reject reason, or why it went stale
+CREATE INDEX artifact_proposals_by ON artifact_proposals(participant_id, created_at);
+CREATE INDEX artifact_proposals_doc ON artifact_proposals(artifact_id, status);
+`,
 ];

@@ -95,12 +95,15 @@ export function registerKnowledgeRoutes(r: Router, deps: KnowledgeDeps) {
   r.get('/proposals/:id/preview', ({ params }) => wrap(() => artifacts.previewProposal(params.id)));
   r.post('/proposals/:id/accept', ({ params, body }) => wrap(() => {
     const p = must(artifacts.proposal(params.id), 'proposal');
-    const v = artifacts.accept(p.id, { editedText: typeof body?.editedText === 'string' ? body.editedText : undefined });
-    changed(p.artifactId);
-    return v;
+    // The owner decides like the writer would: a stale proposal is marked stale (409), never merged.
+    const proposer = p.participantId ? store.participant(p.participantId) : undefined;
+    try {
+      return artifacts.accept(p.id, { editedText: typeof body?.editedText === 'string' ? text(body.editedText, 'editedText') : undefined,
+        by: { kind: 'owner' }, proposerName: proposer?.name });
+    } finally { changed(p.artifactId); }
   }));
-  r.post('/proposals/:id/reject', ({ params }) => wrap(() => {
-    const p = artifacts.reject(params.id);
+  r.post('/proposals/:id/reject', ({ params, body }) => wrap(() => {
+    const p = artifacts.reject(params.id, { by: { kind: 'owner' }, reason: body?.reason == null ? undefined : text(body.reason, 'reason', 1000) });
     changed(p.artifactId);
     return p;
   }));
