@@ -18,6 +18,8 @@ import { registerStageSummaryRoutes } from './http/api-stage-summary.ts';
 import { registerDesignRoutes } from './http/api-design.ts';
 import { MOCKUP_FRAME_CSP, MockupFrames, Mockups } from './core/mockups.ts';
 import { designTools, renderDesignContext } from './core/design.ts';
+import { Rooms, chapterSummaryTool } from './core/rooms.ts';
+import { registerRoomRoutes } from './http/api-rooms.ts';
 import { Specialists, renderSpecContext } from './orchestrator/specialists/index.ts';
 import { findSection } from './core/artifacts.ts';
 import { Roadmap, stageOf, summarizeEvents } from './core/roadmap.ts';
@@ -152,10 +154,15 @@ export async function createApp(opts: AppOptions = {}) {
 
   // The CTO is created after the engine (it posts discussion replies through it); the engine reaches it late-bound.
   let cto: CtoService | undefined;
+  // Rooms (one per discussion stage) are created after the settings they read; the engine reaches them late-bound.
+  let rooms: Rooms | undefined;
   const tools = buildTools({ store, artifacts, kb,
-    extra: [...roadmapTools({ roadmap, artifacts, kb, store }), ...designTools({ store, artifacts, mockups }), ...skillTools(() => skills), ...sourceTools(sources), ...(opts.extraTools?.({ store, artifacts, kb }) ?? [])] });
+    extra: [...roadmapTools({ roadmap, artifacts, kb, store }), ...designTools({ store, artifacts, mockups }), chapterSummaryTool(store), ...skillTools(() => skills), ...sourceTools(sources), ...(opts.extraTools?.({ store, artifacts, kb }) ?? [])] });
   const engine = new Engine(store, bus, providers, {
     cto: { available: projectId => cto?.available(projectId) ?? false, mention: (d, projectId, m) => cto?.mention(d, projectId, m) },
+    // Guests: the project's other rooms' participants, reachable by @mention in a room (docs/ARCHITECTURE.md §6.7).
+    guests: d => { const g = store.group(d.groupId); return g && rooms?.isRoom(g) ? rooms.guests(d) : []; },
+    onChapterRun: (run, outcome, err) => rooms?.onChapterRun(run.discussionId, outcome, err),
     expandSkills: text => {
       const picked = explicitSkills(text, skills);
       return picked.length ? picked.map(skillContent).join('\n') : undefined;
@@ -168,7 +175,7 @@ export async function createApp(opts: AppOptions = {}) {
         sources: groupId ? sources.list(projectId, { groupId }).map(s => ({ id: s.id, title: s.title, line: sourceLine(s) })) : undefined,
         repo: repo ? { name: repo.name, sha: repo.syncedSha!, branch: repo.branch, syncedAt: repo.syncedAt } : undefined,
         roadmap: roadmap.outline(projectId) || undefined,
-      });
+      }) + (rooms ? `\n\n${rooms.earlierChapters(discussionId)}`.trimEnd() : '');
     },
     tools: withRunTools(toolProvider(store, () => tools, (ctx, name) => {
       if (name === 'propose_knowledge') bus.emit({ type: 'kb.updated', projectId: ctx.projectId });
@@ -181,11 +188,11 @@ export async function createApp(opts: AppOptions = {}) {
     // B3: every turn states whether the discussion's living document exists and its current version.
     documentLine: discussionId => {
       const doc = artifacts.forDiscussion(discussionId);
-      if (!doc) return 'Discussion document: none yet. Create it with create_document when you produce a spec, plan or design.';
+      if (!doc) return 'Room document: none yet. Create it with create_document when you produce a spec, design or technical design.';
       const head = artifacts.version(doc.headVersionId!)!;
       const approved = doc.approvedVersionId ? artifacts.version(doc.approvedVersionId) : undefined;
       const state = approved ? (approved.id === head.id ? 'approved' : `draft; v${approved.number} approved`) : 'draft, never approved';
-      return `Discussion document: "${doc.title}" [${doc.id}], v${head.number} (${state}). Edit it with read_document + edit_document.`;
+      return `Room document: "${doc.title}" [${doc.id}], v${head.number} (${state}). Edit it with read_document + edit_document.`;
     },
     // Tag each agent message with the document versions its run wrote.
     annotate: run => {
@@ -346,6 +353,25 @@ export async function createApp(opts: AppOptions = {}) {
 
   const kdeps = { store, artifacts, kb, bus };
   const appSettings = new AppSettings(db);
+  const roomService = rooms = new Rooms({
+    store, artifacts, kb,
+    // A new room's participants: Settings → Defaults → Discussions models, else the newest participant on that provider,
+    // else the provider's first listed model (fixed order, explicit data only).
+    modelFor: async provider => {
+      const set = (appSettings.discussions().models as Record<string, { model: string; effort: string | null } | undefined>)[provider];
+      if (set?.model) return { model: set.model, effort: (set.effort ?? null) as never };
+      const last = db.prepare('SELECT model, effort FROM participants WHERE provider=? ORDER BY created_at DESC LIMIT 1').get(provider) as { model: string; effort: string | null } | undefined;
+      if (last) return { model: last.model, effort: (last.effort ?? null) as never };
+      const p = providers.find(x => x.id === provider);
+      const first = p ? (await p.listModels().catch(() => null))?.models?.[0] : undefined;
+      return first ? { model: first.id, effort: null } : null;
+    },
+    designer: projectId => { const s = orchSettings.get(projectId).designer; return { model: s.model, effort: s.effort }; },
+    groupDefaults: () => { const d = appSettings.discussions(); return { mode: d.mode, autoLimit: d.autoLimit, settleCeiling: d.settleCeiling, maxToolRounds: d.maxToolRounds }; },
+    requestSummary: (discussionId, leadId) => engine.requestChapterSummary(discussionId, leadId),
+    endDiscussion: id => engine.endDiscussion(id),
+    changed: (projectId, groupId) => { bus.emit({ type: 'room.updated', projectId, groupId }); },
+  });
   const openrouterReady = async () => { const p = providers.find(x => x.id === 'openrouter'); return p ? (await p.status()).ready : false; };
   const router = buildApi({
     store, engine, providers, decorateModels: catalog => modelEfforts.decorate(catalog),
@@ -389,6 +415,7 @@ export async function createApp(opts: AppOptions = {}) {
       registerKnowledgeRoutes(r, kdeps);
       registerReviewRoutes(r, { ...kdeps, engine, ctoMemory, merges: projectId => ticketController.merges(projectId, 'awaiting_owner').map(m => mergeExecutor.card(m)) });
       registerRoadmapRoutes(r, { store, roadmap, bus });
+      registerRoomRoutes(r, { store, rooms: roomService });
       registerDesignRoutes(r, { store, artifacts, mockups, frames: mockupFrames, bus, settings: orchSettings,
         groupDefaults: () => { const d = appSettings.discussions(); return { mode: d.mode, autoLimit: d.autoLimit, settleCeiling: d.settleCeiling, maxToolRounds: d.maxToolRounds }; } });
       registerStageSummaryRoutes(r, { store, roadmap, artifacts, tickets: pid => tickets.list(pid), merges: pid => mergeExecutor.list(pid), agents: pid => agents.roots(pid) });
@@ -422,11 +449,13 @@ export async function createApp(opts: AppOptions = {}) {
   });
   httpPort = http.port;
   cto.start();
+  // Every project has its rooms (existing group chats become them; see migration 17).
+  for (const p of store.projects()) void roomService.ensure(p.id).catch(e => console.warn('[rooms]', (e as Error).message));
   void ticketController.recover();
 
   return {
     config, db, store, bus, engine, usage, roadmap, artifacts, kb, providers, http, sources, repos, gh, agents, supervisor, tickets, cto: ctoService, ctoMemory,
-    controller: ticketController, orchSettings, worktrees, merger: mergeExecutor, workUsage, appSettings, mockups, specialists: specialistsService,
+    controller: ticketController, orchSettings, worktrees, merger: mergeExecutor, workUsage, appSettings, mockups, specialists: specialistsService, rooms: roomService,
     url: `http://127.0.0.1:${http.port}/`,
     /**
      * Deterministic shutdown: stop starting new work (timers, CTO wakes, procedure steps), stop every agent process,

@@ -7,7 +7,9 @@ import { KB_KINDS, type Knowledge, type KbKind } from './knowledge.ts';
 import type { ToolProvider } from './engine.ts';
 import { frameMessage } from './context.ts';
 
-export interface ToolCtx { projectId: string; groupId: string; discussionId: string; participantId: string; runId: string; runKind: 'reply' | 'synthesis' }
+export interface ToolCtx { projectId: string; groupId: string; discussionId: string; participantId: string; runId: string; runKind: 'reply' | 'synthesis' | 'chapter' }
+/** The only tool a chapter run (the lead's title and summary) has; it is not offered on any other run. */
+export const CHAPTER_TOOL = 'chapter_summary';
 
 /** Knowledge kinds a wrap-up synthesis may propose (owner decision D2). */
 export const SYNTHESIS_KINDS = ['decision', 'question', 'disagreement'];
@@ -165,16 +167,16 @@ export function buildTools(deps: { store: Store; artifacts: Artifacts; kb: Knowl
     {
       spec: {
         name: 'create_document',
-        description: 'Create this discussion\'s living document when it has none yet. Each discussion has exactly one; once it exists, use edit_document instead. It starts as an unapproved draft in the owner\'s document pane. kind: "spec" (product requirements; the default in Define discussions), "design" (UI/UX design; the default in Design discussions) or "other".',
+        description: 'Create this room\'s living document when it has none yet. Each room has exactly one, kept across chapters; once it exists, use edit_document instead. It starts as an unapproved draft in the owner\'s document pane. kind: "spec" (product requirements; the default in the Product room), "design" (UI/UX design; the default in the Design room), "tech" (technical design; the default in the Engineering room) or "other".',
         parameters: obj({ title: S('Document title'), markdown: S('Initial Markdown content, with headings'),
-          kind: { type: 'string', enum: ['spec', 'design', 'other'], description: 'Document kind (default "spec")' } }, ['title', 'markdown']),
+          kind: { type: 'string', enum: ['spec', 'design', 'tech', 'other'], description: 'Document kind (default: the room\'s kind)' } }, ['title', 'markdown']),
       },
       run(a, ctx) {
         const existing = artifacts.forDiscussion(ctx.discussionId);
-        if (existing) return `This discussion already has its document [${existing.id}] "${existing.title}". Use read_document and edit_document to change it.`;
+        if (existing) return `This room already has its document [${existing.id}] "${existing.title}". Use read_document and edit_document to change it.`;
         const { artifact, version } = artifacts.create({ projectId: ctx.projectId, groupId: ctx.groupId, discussionId: ctx.discussionId,
           title: String(a.title ?? 'Untitled'), content: String(a.markdown ?? ''), authorKind: 'agent', participantId: ctx.participantId,
-          runId: ctx.runId, note: 'Created', kind: a.kind === undefined ? (store.group(ctx.groupId)?.stage === 'design' ? 'design' : 'spec') : String(a.kind) });
+          runId: ctx.runId, note: 'Created', kind: a.kind === undefined ? ({ design: 'design', plan: 'tech' } as Record<string, string>)[store.group(ctx.groupId)?.stage ?? ''] ?? 'spec' : String(a.kind) });
         return `Created ${artifact.kind} document [${artifact.id}] "${artifact.title}" v${version.number} (draft). In the chat, summarise it briefly; do not paste the document.`;
       },
     },
@@ -188,7 +190,7 @@ export function buildTools(deps: { store: Store; artifacts: Artifacts; kb: Knowl
         }, ['kind', 'title']),
       },
       run(a, ctx) {
-        if (ctx.runKind === 'synthesis' && !SYNTHESIS_KINDS.includes(a.kind)) {
+        if (ctx.runKind !== 'reply' && !SYNTHESIS_KINDS.includes(a.kind)) {
           return `During a wrap-up only ${SYNTHESIS_KINDS.join(', ')} items may be proposed. Keep other points in the synthesis text.`;
         }
         const evidence = (Array.isArray(a.evidence_message_ids) ? a.evidence_message_ids : []).slice(0, 10)
@@ -210,7 +212,8 @@ const artifactsHelpers = { findSection, hashText };
 export function toolProvider(store: Store, tools: () => AppTool[], onChange?: (ctx: ToolCtx, toolName: string) => void): ToolProvider {
   return {
     forRun({ run, discussion, participant, projectId }: { run: Run; discussion: Discussion; participant: Participant; projectId: string }) {
-      const list = tools();
+      // A chapter run gets exactly the chapter_summary tool; every other run gets everything else.
+      const list = tools().filter(t => (run.kind === 'chapter') === (t.spec.name === CHAPTER_TOOL));
       const ctx: ToolCtx = { projectId, groupId: discussion.groupId, discussionId: discussion.id, participantId: participant.id, runId: run.id,
         runKind: run.kind };
       const byName = new Map(list.map(t => [t.spec.name, t]));

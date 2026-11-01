@@ -16,7 +16,7 @@ export function renderTree(nodes: TreeNode[], depth = 0, detail = false): string
   for (const n of nodes) {
     const pad = '  '.repeat(depth);
     const status = n.effectiveStatus.replace('_', ' ') + (n.derived ? ' (from sub-items)' : '');
-    out.push(`${pad}- [${n.id}] ${n.level}: ${n.title} — ${status}${n.hasUi ? ' · has UI' : ''}${n.children.length ? ` · ${n.progress.done}/${n.progress.total} done` : ''}`);
+    out.push(`${pad}- [${n.id}] ${n.level}: ${n.title} — ${status}${n.hasUi ? ' · has UI' : ''}${n.needsTechDesign ? ' · needs technical design' : ''}${n.children.length ? ` · ${n.progress.done}/${n.progress.total} done` : ''}`);
     if (detail) {
       if (n.summary) out.push(`${pad}    summary: ${n.summary}`);
       for (const a of n.acceptance) out.push(`${pad}    acceptance: ${a}`);
@@ -71,17 +71,18 @@ export function roadmapTools(deps: { roadmap: Roadmap; artifacts: Artifacts; kb:
     {
       spec: {
         name: 'roadmap_update_item',
-        description: 'Change an item\'s title, summary, acceptance criteria, dependencies or whether it has a UI. Only items still planned, specified or designed can be changed by discussion models; "has_ui" only while planned or specified.',
+        description: 'Change an item\'s title, summary, acceptance criteria, dependencies, whether it has a UI, or whether it needs a technical design. Only items still planned, specified or designed can be changed by discussion models; "has_ui" and "needs_tech_design" only while planned or specified.',
         parameters: obj({
           item_id: S('Item id'), title: S('New title'), summary: S('New summary'),
           has_ui: { type: 'boolean', description: 'True if the item has a user interface: it then passes through Design (status "designed") before Ready' },
+          needs_tech_design: { type: 'boolean', description: 'True if the item needs an approved technical design (architecture, data model, APIs) before Ready' },
           acceptance: { type: 'array', items: { type: 'string' }, description: 'Full replacement list of acceptance criteria' },
           depends_on: { type: 'array', items: { type: 'string' }, description: 'Full replacement list of item ids this depends on' }, reason: REASON,
         }, ['item_id', 'reason']),
       },
       run(a, ctx) {
         const i = roadmap.update(String(a.item_id), actor(ctx), { title: a.title, summary: a.summary, acceptance: a.acceptance, dependsOn: a.depends_on,
-          hasUi: typeof a.has_ui === 'boolean' ? a.has_ui : undefined }, a.reason);
+          hasUi: typeof a.has_ui === 'boolean' ? a.has_ui : undefined, needsTechDesign: typeof a.needs_tech_design === 'boolean' ? a.needs_tech_design : undefined }, a.reason);
         return `Updated [${i.id}] "${i.title}".`;
       },
     },
@@ -117,20 +118,21 @@ export function roadmapTools(deps: { roadmap: Roadmap; artifacts: Artifacts; kb:
     {
       spec: {
         name: 'roadmap_link',
-        description: 'Link an item to evidence: a spec section (document id + section path; the current version is recorded), a design (a design document + optional section), a knowledge item, or a message.',
+        description: 'Link an item to evidence: a spec section (document id + section path; the current version is recorded), a design (a design document + optional section), a technical design (a technical design document + optional section), a knowledge item, or a message.',
         parameters: obj({
-          item_id: S('Item id'), type: { type: 'string', enum: ['spec', 'design', 'knowledge', 'message'] },
-          ref: S('Document id (spec or design), knowledge id, or message id'), section: S('For spec and design links: the section path from read_document'),
+          item_id: S('Item id'), type: { type: 'string', enum: ['spec', 'design', 'tech', 'knowledge', 'message'] },
+          ref: S('Document id (spec, design or tech), knowledge id, or message id'), section: S('For document links: the section path from read_document'),
           note: S('Optional short note'), reason: REASON,
         }, ['item_id', 'type', 'ref', 'reason']),
       },
       run(a, ctx) {
-        const type = a.type as 'spec' | 'design' | 'knowledge' | 'message';
+        const type = a.type as 'spec' | 'design' | 'tech' | 'knowledge' | 'message';
         let version: number | undefined;
-        if (type === 'spec' || type === 'design') {
+        if (type === 'spec' || type === 'design' || type === 'tech') {
           const doc = deps.artifacts.get(String(a.ref));
           if (!doc || doc.projectId !== ctx.projectId) return `Document ${a.ref} not found in this project.`;
           if (type === 'design' && doc.kind !== 'design') return `"${doc.title}" is a ${doc.kind} document; design links point to a design document.`;
+          if (type === 'tech' && doc.kind !== 'tech') return `"${doc.title}" is a ${doc.kind} document; tech links point to a technical design document.`;
           const head = deps.artifacts.head(doc.id);
           if (a.section && !findSection(head.content, String(a.section))) return `Section "${a.section}" not found in "${doc.title}".`;
           version = head.number;

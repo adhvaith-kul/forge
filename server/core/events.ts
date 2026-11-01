@@ -11,6 +11,8 @@ export type AppEvent =
   /** A reply's live activity (reasoning, tool calls/results); see core/activity.ts. */
   | { type: 'run.activity'; discussionId: string; runId: string; update: ActivityUpdate }
   | { type: 'discussion.updated'; discussionId: string; discussion: Discussion }
+  /** A room or its chapters changed (a chapter closed, a proposal arrived, a title was confirmed). */
+  | { type: 'room.updated'; discussionId?: undefined; projectId: string; groupId: string }
   | { type: 'provider.status'; discussionId?: undefined; provider: string; detail: unknown }
   | { type: 'artifact.updated'; discussionId?: string; projectId: string; artifactId: string }
   | { type: 'kb.updated'; discussionId?: undefined; projectId: string }

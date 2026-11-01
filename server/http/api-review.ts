@@ -43,7 +43,8 @@ export function registerReviewRoutes(r: Router, deps: ReviewDeps) {
   });
 
   /**
-   * Finish = the owner's selections from the review sheet are applied together, then the discussion ends.
+   * Finish (Wrap up) = the owner's selections from the review sheet are applied together. In a room it applies to the
+   * current chapter and ends nothing: chapters end only by New topic / Close chapter (docs/ARCHITECTURE.md §6.7).
    * The wrap-up synthesis itself is requested beforehand with POST /discussions/:id/wrap (the sheet shows it).
    */
   r.post('/discussions/:id/finish', async ({ params, body }) => {
@@ -71,7 +72,7 @@ export function registerReviewRoutes(r: Router, deps: ReviewDeps) {
     });
     if (approve.length || reject.length) bus.emit({ type: 'kb.updated', projectId });
     if (versionId) bus.emit({ type: 'artifact.updated', projectId, artifactId: artifacts.version(versionId)!.artifactId, discussionId: d.id });
-    await engine.endDiscussion(d.id);
+    void engine;
     return { discussion: store.discussion(d.id), remaining: reviewItems(deps, projectId, d.id).count };
   });
 }
