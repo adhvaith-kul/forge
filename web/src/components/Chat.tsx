@@ -158,6 +158,7 @@ export function Chat(actions: ChatActions) {
           {items}
           {optimistic.map(o => (
             <article key={o.clientId} className={`msg msg-owner optimistic${o.error ? ' failed' : ''}`}>
+              <span className="msg-avatar"><Avatar name="You" size={32} owner /></span>
               <header className="msg-head"><span className="msg-name msg-you">You</span><span className="msg-time">{o.error ? 'not sent' : 'sending…'}</span></header>
               <Prose className="msg-body is-owner"><span className="pre-wrap">{o.text}</span>
                 {o.error && (
