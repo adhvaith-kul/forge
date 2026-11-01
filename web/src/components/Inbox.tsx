@@ -120,7 +120,7 @@ function InboxRow({ item }: { item: InboxItem }) {
         </div>
         <div className="inbox-actions">
           {secondary && <Button size="sm" disabled={busy} onClick={secondary.act}>{secondary.label}</Button>}
-          {primary && <Button size="sm" variant={item.kind === 'decision' || item.kind === 'cto_question' ? 'secondary' : 'primary'} loading={busy}
+          {primary && <Button size="sm" loading={busy}
             aria-expanded={item.kind === 'decision' || item.kind === 'cto_question' ? expanded : undefined} onClick={primary.act}>{primary.label}</Button>}
           {item.kind !== 'account' && item.kind !== 'worker_input' && item.kind !== 'ticket_escalated' && <Button size="sm" onClick={open}>Open</Button>}
         </div>

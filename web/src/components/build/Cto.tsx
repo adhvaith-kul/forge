@@ -115,10 +115,16 @@ function CtoConversation({ cto, workMode, jumpToQuestions }: { cto: CtoView; wor
         {error && <div className="composer-bar is-error" role="alert"><span className="clip">Not sent: {error}</span>
           <IconButton label="Dismiss" icon="close" size="sm" onClick={() => setError(null)} /></div>}
         {workMode ? (
-          <div className="input-wrap">
-            <textarea ref={input} value={text} rows={1} aria-label="Message the CTO" placeholder="Message the CTO…" onChange={e => setText(e.target.value)}
-              onKeyDown={e => { if (is('cto.send', { ...e, isComposing: e.nativeEvent.isComposing })) { e.preventDefault(); void send(); } }} />
-            <IconButton label="Send" icon="send" className="send-btn" disabled={!text.trim() || busy} onClick={() => void send()} />
+          <div className="composer-box">
+            <div className="input-wrap">
+              <textarea ref={input} value={text} rows={1} aria-label="Message the CTO" placeholder="Message the CTO…" onChange={e => setText(e.target.value)}
+                onKeyDown={e => { if (is('cto.send', { ...e, isComposing: e.nativeEvent.isComposing })) { e.preventDefault(); void send(); } }} />
+            </div>
+            <div className="composer-tools">
+              <span className="hint">To: CTO</span>
+              <span className="spacer" />
+              <IconButton label="Send" icon="send" className="send-btn" disabled={!text.trim() || busy} onClick={() => void send()} />
+            </div>
           </div>
         ) : (
           <p className="hint bc-off">The CTO answers messages when Work mode is on (the switch in Build's header).</p>

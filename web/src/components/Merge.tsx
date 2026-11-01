@@ -138,7 +138,7 @@ export function MergeCardView({ m, compact }: { m: MergeCard; compact?: boolean 
             {m.status === 'ready_to_merge' && <span className="hint">The CTO can merge this under your merge settings, or you can decide now.</span>}
             <span className="spacer" />
             <Button size="sm" disabled={busy} onClick={() => void decide('reject')}>Reject</Button>
-            <Button size="sm" variant="primary" loading={busy} onClick={() => void decide('approve')}>Approve merge</Button>
+            <Button size="sm" variant="positive" loading={busy} onClick={() => void decide('approve')}>Approve merge</Button>
           </div>
         </div>
       )}

@@ -57,9 +57,9 @@
 .tv-branch { font-size: var(--text-code-sm); color: var(--ink-2); }
 /* The decision bar: pinned above the tabs while the ticket needs the owner; long content scrolls inside it. */
 .tv-decide { flex: none; max-height: 45%; overflow-y: auto; margin: 0 var(--pane-gutter) var(--s-2); display: flex; flex-direction: column; gap: var(--py-4);
-  border: 1px solid var(--draft); border-radius: var(--r-control); background: var(--draft-tint); padding: var(--py-4) var(--px-4); }
+  border: 1px solid var(--line-strong); border-radius: var(--r-pane); background: var(--surface); box-shadow: inset 2px 0 0 var(--draft); padding: var(--py-6) var(--px-6); }
 .tv-card { display: flex; flex-direction: column; gap: var(--py-3); min-width: 0; }
-.tv-card + .tv-card { padding-top: var(--py-4); border-top: 1px solid color-mix(in srgb, var(--draft) 35%, transparent); }
+.tv-card + .tv-card { padding-top: var(--py-4); border-top: 1px solid var(--line); }
 .tv-card .kb-item { padding: 0; border: 0; }
 .tv-card-head { margin: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--py-1) 1.5ch; color: var(--ink); }
 .tv-card-kind { font-size: var(--text-small); font-weight: var(--w-strong); color: var(--draft); }
@@ -139,14 +139,15 @@
 
 /* ---------- the CTO ---------- */
 .bc-state { margin: 0 0 var(--s-3); font-size: var(--text-small); color: var(--ink-2); }
-.bc-state.tone-busy, .bc-state.tone-idle, .bc-state.tone-queued { color: var(--accent); }
+.bc-state.tone-busy, .bc-state.tone-idle, .bc-state.tone-queued { color: var(--ink-2); }
 .bc-state.tone-blocked { color: var(--draft); }
 .bc-empty { margin: var(--s-2) 0; }
 .bc-post .msg-body { color: var(--ink-2); }
-.bc-question { margin: var(--s-2) 0 var(--s-2) calc(var(--msg-av) + var(--msg-gap)); padding: var(--py-4) var(--px-4); border: 1px solid var(--line); border-radius: var(--r-control); background: var(--surface); }
+.bc-question { margin: var(--s-2) 0; padding: var(--py-6) var(--px-6); border: 1px solid var(--line-strong); border-radius: var(--r-pane); background: var(--surface); }
 .bc-question .kb-item { padding: 0; border: 0; }
-.bc-question:has(.cto-q:not(.is-answered)) { border-color: var(--draft); background: var(--draft-tint); }
-.bc-working { margin: var(--s-2) 0 0; font-size: var(--text-small); color: var(--accent); }
+/* An open question: the amber edge only (the needs-you colour), no amber fill. */
+.bc-question:has(.cto-q:not(.is-answered)) { box-shadow: inset 2px 0 0 var(--draft); }
+.bc-working { margin: var(--s-2) 0 0; font-size: var(--text-small); color: var(--ink-2); }
 .bc-off { margin: 0; padding: var(--py-4) 0; }
 .bc-open { color: var(--draft); }
 .bc-side { flex: 1; min-height: 0; overflow-y: auto; padding: var(--s-2) var(--pane-gutter) var(--s-6); }
