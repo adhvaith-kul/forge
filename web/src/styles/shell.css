@@ -84,13 +84,56 @@
 .cl-chat { grid-area: chat; }
 /* Chat view: the output is closed ([hidden]; the display rule above would otherwise keep it on screen). */
 .cl-output[hidden] { display: none; }
-.cl-output { grid-area: output; }
+/* The output pane is a container (cl-out) for its bar: the bar's own parts fold by the pane's width (e.g. Plan's views
+   inline from 900px, a select below; Design's screens-list toggle from 720px, where the list can show). */
+.cl-output { grid-area: output; container: cl-out / inline-size; }
 .cl.is-split .cl-output { border-left: 1px solid var(--line); }
 .cl-output-body { flex: 1; min-height: 0; display: flex; flex-direction: column; container: output / inline-size; }
-/* The output's bar (ChatGPT's document toolbar): its views or title, then Full view and Close. */
+/* The output's one bar (ChatGPT's document toolbar; decision 2): its views (underlined tabs) or name, its state, the
+   stage's one strong action, then Full view and Close — 45px (Claude's bar), 28px controls, 16px in on the left and 8px
+   on the right (Claude's insets). The output fills the slot (OutputBar, a portal; display: contents keeps its parts in
+   this row); a .spacer pushes what follows to the right. Nothing wraps into a second row: the parts are sized and
+   folded by container queries so the row fits (scripts/check-layout.mjs measures it). */
 .cl-bar { display: flex; align-items: center; gap: var(--sx-2); height: var(--header-h); flex: none; padding: 0 var(--s-2) 0 var(--pane-gutter); border-bottom: 1px solid var(--line); }
-.cl-bar-main { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--sx-2); font-size: var(--text-ui); white-space: nowrap; overflow: hidden; }
+.cl-bar-main { flex: 1; min-width: 0; align-self: stretch; display: flex; align-items: center; gap: var(--s-2); font-size: var(--text-ui); white-space: nowrap; overflow: hidden; }
+.cl-bar-main > *, .cl-bar-slot > * { flex: none; }
+.cl-bar-main > .spacer, .cl-bar-slot > .spacer { flex: 1 1 0; min-width: 0; }
+.cl-bar-slot { display: contents; }
 .cl-bar-controls { display: inline-flex; align-items: center; gap: var(--gx-2); flex: none; }
+/* View switches in the bar are underlined tabs, like the page bar's (principle 5): the current one in ink with a 2px
+   sand rule on the bar's bottom edge. */
+.cl-tabs { align-self: stretch; display: flex; margin-left: calc(-1 * var(--s-1)); }
+.cl-tabs .segmented { align-self: stretch; height: auto; gap: var(--s-4); padding: 0 var(--s-1); }
+.cl-tabs .segmented button { position: relative; height: 100%; padding: 0 .25ch; border-radius: 0; background: none; color: var(--ink-3); font-weight: var(--w-regular); font-size: var(--text-ui); }
+.cl-tabs .segmented button:hover:not(:disabled):not([aria-checked="true"]) { background: none; color: var(--ink); }
+.cl-tabs .segmented button[aria-checked="true"] { background: none; color: var(--ink); }
+.cl-tabs .segmented button[aria-checked="true"]::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; background: var(--accent); }
+@container cl-out (max-width: 679px) { .cl-tabs .segmented { gap: var(--s-3); } }
+/* Filters and modes in the bar are grey segmented pills at the bar's 28px. */
+.cl-bar .segmented button { height: var(--row); }
+.cl-bar .cl-tabs .segmented button { height: 100%; }
+/* The page header's status chip (OutputChip, chat view): the output's name and state, a dot for what waits (amber) or is
+   approved (green); it opens split. */
+.cl-chip { gap: 1ch; max-width: 40ch; font-weight: var(--w-regular); color: var(--ink-2); }
+.cl-chip:hover { color: var(--ink); }
+.cl-chip-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.cl-chip-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; }
+.cl-chip-dot.is-draft { background: var(--draft); }
+.cl-chip-dot.is-approved { background: var(--approved); }
+@container page (max-width: 760px) { .cl-chip { max-width: 22ch; } }
+/* A document's line in the bar (DocumentsTab): a hairline after the views, then its title (it gives way first). */
+.doc-line-sep { width: 1px; height: 16px; background: var(--line-strong); }
+.cl-bar .doc-select { flex: 0 1 auto; min-width: 8ch; max-width: 32ch; margin-left: 0; }
+.cl-bar .doc-select .select-value { overflow: hidden; text-overflow: ellipsis; }
+.cl-bar .doc-title { flex: 0 1 28ch; min-width: 8ch; margin-left: 0; height: var(--row); }
+@container cl-out (max-width: 679px) { .cl-bar .doc-line-sep ~ .status { display: none; } }
+/* A document in the output (Design's Document, Plan's Technical design) reads at ChatGPT's 16/26 once the output is
+   600px wide; a narrower output keeps the pane size, 15/24. */
+@container output (min-width: 600px) { .cl-output .docs :is(.doc-prose .md, .doc-prose.md) { font-size: var(--text-doc); line-height: var(--lh-doc); } }
+/* Full view: each output's scroll area ends with the floating message box's height (--cl-foot, measured by ChatLayout)
+   plus a 32px gap of space, so its last lines can scroll clear of the box (ChatGPT). */
+.cl.is-output .cl-output-body :is(.spec-page, .doc-scroll, .pl-scroll, .design-board, .design-viewport, .design-compare, .design-notes-body, .pl-details) {
+  padding-bottom: calc(var(--cl-foot, 0px) + var(--s-8)); }
 .cl-handle { grid-area: handle; }
 /* Full view: the chat stays where it is, invisible and click-through, except its message box, which floats over the
    bottom of the output (ChatGPT's full view) in the document's column: 768px centred (A4), the same box as .spec-page's

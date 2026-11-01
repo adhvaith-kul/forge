@@ -6,7 +6,10 @@ import { ApiError, api, download } from '../api.ts';
 import { attempt, clearDocFocus, loadDocs, openMessage, selectDoc, toast, useStore } from '../store.ts';
 import type { DocDetail, DocVersion, Participant, Proposal } from '../types.ts';
 import { timeLabel } from '../lib.ts';
-import { Banner, Button, EmptyState, IconButton, Menu, MenuItem, MenuSeparator, Segmented, Select, Status, SectionHeader, RowButton, LinkButton, ParticipantName } from '../ui/index.ts';
+import {
+  Banner, Button, EmptyState, IconButton, Menu, MenuItem, MenuSeparator, OutputBar, Segmented, Select, Status, SectionHeader, RowButton, LinkButton, ParticipantName,
+  useInOutput,
+} from '../ui/index.ts';
 import { Markdown } from './Markdown.tsx';
 import { DiffView } from './DiffView.tsx';
 import { ChangesView } from './Changes.tsx';
@@ -18,7 +21,7 @@ import { docStatus } from '../docStatus.ts';
 
 /** The open room's documents: the picker, the selected document and its versions. Define's Spec view shows it as its main surface. */
 export function DocumentsTab({ showApprove = true }: {
-  /** false: the page header holds the approve action (Design's "Approve design…"), so the document line has none. */
+  /** false: the output's bar holds the stage's approve action (Design's "Approve design…"), so the document line has none. */
   showApprove?: boolean;
 } = {}) {
   const docs = useStore(s => s.docs);
@@ -42,7 +45,7 @@ export function DocumentsTab({ showApprove = true }: {
   };
 
   const picker = (
-    <Select label="Document" className="doc-select" value={selected} placeholder={docs.length ? 'Choose a document…' : 'No documents yet'} disabled={!docs.length}
+    <Select size="sm" label="Document" className="doc-select" value={selected} placeholder={docs.length ? 'Choose a document…' : 'No documents yet'} disabled={!docs.length}
       onChange={id => void attempt(() => selectDoc(id))}
       options={docs.map(d => ({
         value: d.id, label: d.title, text: d.title, secondary: docState(d.headNumber, d.approvedNumber),
@@ -66,12 +69,17 @@ export function DocumentsTab({ showApprove = true }: {
           Each chat has one document. When an agent drafts it, it appears here, and you approve the versions you want to keep.
         </EmptyState>
       )}
-      {docs.length > 0 && !(detail && detail.document.id === selected) && <div className="doc-line">{picker}</div>}
+      {docs.length > 0 && !(detail && detail.document.id === selected) && <DocLine>{picker}</DocLine>}
       {detail && detail.document.id === selected && (focus && focus.artifactId === selected
         ? <FocusedVersion key={`${focus.fromVersionId ?? ''}:${focus.versionId}`} detail={detail} versionId={focus.versionId} fromVersionId={focus.fromVersionId} />
         : <DocumentView key={detail.document.id} detail={detail} picker={picker} onNewDocument={newDocument} showApprove={showApprove} />)}
     </div>
   );
+}
+
+/** The document's line: in the output's bar inside a stage's output (OutputBar), else a row of its own. */
+function DocLine({ children }: { children: React.ReactNode }) {
+  return useInOutput() ? <OutputBar><span className="doc-line-sep" aria-hidden="true" />{children}</OutputBar> : <div className="doc-line">{children}</div>;
 }
 
 type DocMode = 'read' | 'edit' | 'history';
@@ -116,11 +124,13 @@ function DocumentView({ detail, picker, onNewDocument, showApprove = true }: { d
     }
   };
   const exportAs = (which: 'head' | 'approved') => void attempt(() => download(api.exportUrl(doc.id, which), `${doc.title}.md`));
+  const inOutput = useInOutput();
 
   return (
     <div className="doc">
-      {/* One line: the title (a document picker; Rename in ⋯ edits it in place), the status, Edit, Approve and ⋯. */}
-      <div className="doc-line">
+      {/* One line: the title (a document picker; Rename in ⋯ edits it in place), the status, Edit, Approve and ⋯ — in the
+          output's bar when the document is a stage's output (Design's Document, Plan's Technical design: G7), else its own row. */}
+      <DocLine>
         {renaming ? <DocTitle id={doc.id} title={doc.title} onDone={() => setRenaming(false)} /> : picker}
         {status}
         <span className="spacer" />
@@ -133,7 +143,7 @@ function DocumentView({ detail, picker, onNewDocument, showApprove = true }: { d
           <Button variant="positive" size="sm" onClick={approve} data-tip={`Approve version ${head.number}`}>Approve</Button>
         )}
         <Menu label="Document actions" placement="bottom-end" trigger={({ triggerProps }) => (
-          <IconButton label="Document actions" icon="more" {...triggerProps} />
+          <IconButton label="Document actions" icon="more" size={inOutput ? 'sm' : undefined} {...triggerProps} />
         )}>
           {() => <>
             <MenuItem onSelect={() => setRenaming(true)}>Rename…</MenuItem>
@@ -156,7 +166,7 @@ function DocumentView({ detail, picker, onNewDocument, showApprove = true }: { d
             </>}
           </>}
         </Menu>
-      </div>
+      </DocLine>
       {viewing === 'approved' && mode === 'read' && <p className="hint doc-note">Showing approved version {approved?.number}. <LinkButton size="sm" onClick={() => setViewing('head')}>Show latest draft</LinkButton></p>}
       {mode === 'read' && viewing === 'head' && canCompare && (
         <div className="doc-view-switch">
