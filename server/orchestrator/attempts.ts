@@ -24,8 +24,9 @@ export type Phase =
 /**
  * Why a ticket is paused. None of these counts as a failure. `review_failed`: a reviewer could not deliver a verdict
  * (process error, no verdict submitted, no eligible reviewer); the worker's output is not judged until it is resumed.
+ * `budget_exhausted`: the owner's Work budget (usage/budgets.ts) was reached; resumed by the app when the budget allows Work again.
  */
-export type PauseReason = 'usage_limit' | 'owner_stopped' | 'waiting_for_owner' | 'review_failed';
+export type PauseReason = 'usage_limit' | 'budget_exhausted' | 'owner_stopped' | 'waiting_for_owner' | 'review_failed';
 
 export interface TicketState {
   phase: Phase;

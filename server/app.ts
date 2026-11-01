@@ -51,6 +51,8 @@ import { AgentStore } from './orchestrator/store.ts';
 import { AgentSupervisor } from './orchestrator/supervisor.ts';
 import { Tickets } from './orchestrator/tickets.ts';
 import { gate, type StreamLimitState } from './orchestrator/gating.ts';
+import { Budgets } from './usage/budgets.ts';
+import { registerBudgetRoutes } from './http/api-budgets.ts';
 import { registerOrchestratorRoutes } from './http/api-orchestrator.ts';
 import { decorateNodes, outputsTimeline, ticketContext, ticketLatest } from './orchestrator/nodeView.ts';
 import { ModelEffortCatalog, codexEffortsFromList } from './orchestrator/modelEfforts.ts';
@@ -92,7 +94,8 @@ export interface AppOptions {
   /** Codex `model/list` source (tests; with real providers it is read from codex app-server). */
   codexModelList?: () => Promise<unknown>;
   orchestrator?: { claudeBin?: string; claudeBinArgs?: string[]; codexBin?: string; codexBinArgs?: string[]; initTimeoutMs?: number; /** CTO wake batching window (tests). */ ctoWakeBatchMs?: number;
-    /** The technical writer's merge batching window (tests). */ writerBatchMs?: number };
+    /** The technical writer's merge batching window (tests). */ writerBatchMs?: number;
+    /** The clock budgets read (local calendar days; tests move it). */ budgetNow?: () => Date };
   /** Shows a folder in Finder (tests replace it). Default: macOS `open <dir>`. */
   revealPath?: (dir: string) => Promise<void>;
   /** Run the product (server/run): process timings (tests shorten them). */
@@ -176,7 +179,12 @@ export async function createApp(opts: AppOptions = {}) {
   const tools = buildTools({ store, artifacts, kb,
     extra: [...roadmapTools({ roadmap, artifacts, kb, store }), decisionTool({ store, artifacts, decisions, changed: projectId => bus.emit({ type: 'decision.updated', projectId }) }),
     proposeRunConfigTool({ store, decisions, configs: runConfigs, changed: projectId => { bus.emit({ type: 'decision.updated', projectId }); runConfigChanged(projectId); } }), ...designTools({ store, artifacts, mockups }), chapterSummaryTool(store), ...skillTools(() => skills), ...sourceTools(sources), ...(opts.extraTools?.({ store, artifacts, kb }) ?? [])] });
+  // Owner budgets (usage/budgets.ts): Work limits per project and for all projects, and the plan stop-at percentages.
+  const budgets = new Budgets(db, { bus, now: opts.orchestrator?.budgetNow });
+  // The plan gate for discussion replies, bound once usage limits are known (below).
+  let planGate: ((provider: string) => { allowed: boolean; reason?: string }) | undefined;
   const engine = new Engine(store, bus, providers, {
+    planGate: provider => planGate?.(provider) ?? { allowed: true },
     cto: { available: projectId => cto?.available(projectId) ?? false, mention: (d, projectId, m) => cto?.mention(d, projectId, m) },
     // Guests: the project's other rooms' participants, reachable by @mention in a room (docs/ARCHITECTURE.md §6.7).
     guests: d => { const g = store.group(d.groupId); return g && rooms?.isRoom(g) ? rooms.guests(d) : []; },
@@ -280,15 +288,25 @@ export async function createApp(opts: AppOptions = {}) {
   agents.eventListeners.push(ev => workUsage.record(ev));
   agents.markInterruptedOnStartup();
   const streamLimits: StreamLimitState = {};
-  const gateFor = (h: 'claude_code' | 'codex') =>
-    gate(h, { claude: usage.snapshot('claude') as LimitsSnapshot | undefined, chatgpt: usage.snapshot('chatgpt') as LimitsSnapshot | undefined }, streamLimits);
+  const planSnapshots = () => ({ claude: usage.snapshot('claude') as LimitsSnapshot | undefined, chatgpt: usage.snapshot('chatgpt') as LimitsSnapshot | undefined });
+  const gateFor = (h: 'claude_code' | 'codex') => gate(h, planSnapshots(), streamLimits, { stopAtPercent: budgets.global().workStopAtPercent });
+  // Discussions: the plan gate before every reply on a plan, at hard limits only (early warnings do not refuse a reply);
+  // the owner's discussion stop-at percentage only when set.
+  const PLAN_HARNESS: Record<string, 'claude_code' | 'codex'> = { 'claude-cli': 'claude_code', chatgpt: 'codex' };
+  planGate = provider => {
+    const h = PLAN_HARNESS[provider];
+    return h ? gate(h, planSnapshots(), streamLimits, { stopAtPercent: budgets.global().discussionStopAtPercent ?? 100, warnings: false }) : { allowed: true };
+  };
+  // Every Work start (CTO turn, worker, reviewer) asks this; a refusal records the project's budget pause (the Inbox item).
+  const budgetFor = (projectId: string) => { const b = budgets.enforce(projectId); return { allowed: b.allowed, reason: b.reason }; };
+  budgets.start();
   const supervisor = new AgentSupervisor({
     store: agents, dataDir: config.dataDir,
     claudeBin: opts.orchestrator?.claudeBin ?? config.claudeBin, claudeBinArgs: opts.orchestrator?.claudeBinArgs,
     codexBin: opts.orchestrator?.codexBin ?? config.codexBin, codexBinArgs: opts.orchestrator?.codexBinArgs,
     initTimeoutMs: opts.orchestrator?.initTimeoutMs,
     workModeOn: id => store.project(id)?.workMode === true,
-    gate: gateFor,
+    gate: gateFor, budget: budgetFor,
     onClaudeRateLimit: info => {
       streamLimits.claude = { status: String(info.status ?? ''), at: new Date().toISOString(), overageInUse: info.isUsingOverage === true || info.overageInUse === true };
       usage.refreshSoon('claude');
@@ -313,7 +331,7 @@ export async function createApp(opts: AppOptions = {}) {
   const orchSettings = new OrchSettingsStore(db);
   const ctoService = cto = new CtoService({
     store, roadmap, tickets, agents, supervisor, memory: ctoMemory, repos, worktrees, bus, engine, mcp,
-    mcpUrl: () => `http://127.0.0.1:${httpPort}/mcp`, dataDir: config.dataDir, gate: gateFor,
+    mcpUrl: () => `http://127.0.0.1:${httpPort}/mcp`, dataDir: config.dataDir, gate: gateFor, budget: budgetFor,
     usage: () => ({ claude: usage.snapshot('claude') ?? null, chatgpt: usage.snapshot('chatgpt') ?? null, openrouter: usage.snapshot('openrouter') ?? null }),
     controller: () => controller,
     merger: () => merger,
@@ -329,7 +347,7 @@ export async function createApp(opts: AppOptions = {}) {
   // Workers and reviewers (docs/ORCHESTRATOR.md §8 O3): the attempt procedure's checks, reviews and merge readiness.
   controller = new TicketController({
     db, roadmap, tickets, agents, supervisor, repos, worktrees, settings: orchSettings, bus, mcp,
-    mcpUrl: () => `http://127.0.0.1:${httpPort}/mcp`, dataDir: config.dataDir, gate: gateFor, providers,
+    mcpUrl: () => `http://127.0.0.1:${httpPort}/mcp`, dataDir: config.dataDir, gate: gateFor, budget: budgetFor, providers,
     repoFor: projectId => { const id = ctoMemory.state(projectId).repoId; const r = id ? repos.get(id) : undefined; return r ? { clonePath: r.clonePath, syncedSha: r.syncedSha, branch: r.branch } : undefined; },
     notify: (projectId, kind, payload, key) => ctoService.notify(projectId, kind, payload, key),
     askOwner: (projectId, q) => { const question = ctoMemory.ask(projectId, q); bus.emit({ type: 'cto.updated', projectId, what: 'questions' }); return question.id; },
@@ -341,7 +359,7 @@ export async function createApp(opts: AppOptions = {}) {
   const repoFor = (projectId: string) => { const id = ctoMemory.state(projectId).repoId; const r = id ? repos.get(id) : undefined; return r ? { clonePath: r.clonePath, syncedSha: r.syncedSha, branch: r.branch } : undefined; };
   // The specialists (docs/ORCHESTRATOR.md §3.7b): QA before workers, the security reviewer by rule, the writer after merges.
   specialists = new Specialists({
-    db, tickets, roadmap, agents, supervisor, worktrees, settings: orchSettings, dataDir: config.dataDir, gate: gateFor, repoFor,
+    db, tickets, roadmap, agents, supervisor, worktrees, settings: orchSettings, dataDir: config.dataDir, gate: gateFor, budget: budgetFor, repoFor,
     controller: () => controller,
     notify: (projectId, kind, payload, key) => ctoService.notify(projectId, kind, payload, key),
     specContext: item => renderSpecContext(item, {
@@ -471,6 +489,7 @@ export async function createApp(opts: AppOptions = {}) {
         agents: projectId => agents.nodes(projectId),
         tickets: projectId => tickets.list(projectId),
         merges: projectId => ticketController.merges(projectId, 'awaiting_owner').map(m => mergeExecutor.card(m)),
+        budgetPause: projectId => budgets.openPause(projectId),
         answer: {
           currentChapter: groupId => roomService.current(groupId)?.id,
           post: input => engine.postOwnerMessage({ ...input, ignoreMentions: true }),
@@ -512,6 +531,7 @@ export async function createApp(opts: AppOptions = {}) {
         } });
       registerRunRoutes(r, { store, bus, configs: runConfigs, runner, clonePath: async projectId => repoFor(projectId)?.clonePath });
       registerCtoRoutes(r, { store, bus, cto: ctoService, memory: ctoMemory });
+      registerBudgetRoutes(r, { store, budgets });
       registerWorkerRoutes(r, { store, bus, tickets, controller: ticketController, settings: orchSettings, merger: mergeExecutor, dataDir: config.dataDir, openrouterReady });
       registerSettingsRoutes(r, {
         settings: appSettings, bus, db, dataDir: config.dataDir, openrouterReady, revealPath: opts.revealPath ?? openInFinder,
@@ -538,7 +558,7 @@ export async function createApp(opts: AppOptions = {}) {
 
   return {
     config, db, store, bus, engine, usage, roadmap, artifacts, kb, providers, http, sources, repos, gh, agents, supervisor, tickets, cto: ctoService, ctoMemory,
-    controller: ticketController, orchSettings, worktrees, merger: mergeExecutor, workUsage, appSettings, mockups, mockupNotes, specialists: specialistsService, rooms: roomService, decisions, runConfigs, runner, feedback: feedbackService,
+    controller: ticketController, orchSettings, budgets, worktrees, merger: mergeExecutor, workUsage, appSettings, mockups, mockupNotes, specialists: specialistsService, rooms: roomService, decisions, runConfigs, runner, feedback: feedbackService,
     url: `http://127.0.0.1:${http.port}/`,
     /**
      * Deterministic shutdown: stop starting new work (timers, CTO wakes, procedure steps), stop every agent process,
@@ -547,6 +567,7 @@ export async function createApp(opts: AppOptions = {}) {
      */
     async close() {
       usage.stop();
+      budgets.close();
       codexLimits?.stop();
       // The owner's product runs: stopped (SIGTERM, then SIGKILL after the timeout) and awaited.
       await runner.stopAll();

@@ -7,6 +7,7 @@ import type {
   AgentEvent, AgentsView, CtoDecision, CtoMessage, CtoNote, CtoNoteLog, CtoQuestion, CtoSettings, CtoView, Ticket, TicketDetail,
   MergeCard, MergesView, TicketDiff, TicketDiffFile, RequiredReviewer, OrchSettings, AppSettingsView, DiscussionDefaults, WorkDefaults, SystemInfo, BackupInfo, StageSummary, Mockup, MockupsView,
   InboxView, RunConfig, RunConfigInput, RunConfigLogEntry, RunConfigProposal, RunLogs, ProductRunStatus, RunTarget, RunView,
+  BudgetsView, GlobalBudgetView, ProjectBudgetView, BudgetLogEntry, GlobalBudget, ProjectBudget, BudgetPause, PeriodLimit,
 } from './types.ts';
 import type { Appearance } from './theme.ts';
 import type { RoleIcon } from './roleIcons.ts';
@@ -58,6 +59,14 @@ export const api = {
   backupNow: () => call<{ backup: BackupInfo; backups: BackupInfo[] }>('POST', '/system/backups', {}),
 
   usage: (days = 7) => call<UsageView>('GET', `/usage?days=${days}`),
+  // Owner budgets (server/http/api-budgets.ts). null clears a limit; total.reset restarts the total period now.
+  budgets: () => call<BudgetsView>('GET', '/budgets'),
+  updateGlobalBudget: (patch: { daily?: Partial<PeriodLimit>; workStopAtPercent?: number; discussionStopAtPercent?: number | null }) => call<GlobalBudgetView>('PATCH', '/budgets', patch),
+  globalBudgetLog: () => call<{ log: BudgetLogEntry<GlobalBudget>[] }>('GET', '/budgets/log'),
+  projectBudget: (projectId: string) => call<ProjectBudgetView>('GET', `/projects/${projectId}/budget`),
+  updateProjectBudget: (projectId: string, patch: { daily?: Partial<PeriodLimit>; total?: Partial<PeriodLimit> & { reset?: true } }) =>
+    call<ProjectBudgetView>('PATCH', `/projects/${projectId}/budget`, patch),
+  projectBudgetLog: (projectId: string) => call<{ log: BudgetLogEntry<ProjectBudget>[]; pauses: BudgetPause[] }>('GET', `/projects/${projectId}/budget/log`),
   refreshUsage: (provider?: 'claude' | 'chatgpt' | 'openrouter') => call<UsageView>('POST', '/usage/refresh', provider ? { provider } : {}),
 
   projects: (includeArchived = false) => call<{ projects: Project[] }>('GET', `/projects${includeArchived ? '?include=archived' : ''}`),
