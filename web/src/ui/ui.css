@@ -315,7 +315,7 @@ select.control, .field select, .kb-form select { padding-right: 3ch; }
 .subhead, .usection-title { margin: 0; font-size: var(--text-ui); line-height: var(--lh-ui); font-weight: var(--w-strong); color: var(--ink); }
 
 .card { display: flex; flex-direction: column; gap: var(--s-3) var(--sx-3); min-width: 0; padding: var(--s-3) 2ch;
-  border: 1px solid var(--line-strong); border-radius: var(--r-pane); background: var(--canvas); }
+  border: 1px solid var(--line-strong); border-radius: var(--r-card); background: var(--canvas); }
 .card-body { flex: 1; display: flex; flex-direction: column; gap: var(--s-3) var(--sx-3); min-width: 0; min-height: 0; }
 .card-foot { margin-top: auto; padding-top: var(--s-2); border-top: 1px dashed var(--line); color: var(--ink-2); font-size: var(--text-small); line-height: var(--lh-small); }
 .card-foot p { margin: 0; }
@@ -495,7 +495,7 @@ select.control, .field select, .kb-form select { padding-right: 3ch; }
    scrollbar-gutter on both edges keeps the centring symmetric when a scrollbar appears. Sizes come from the layout —
    no "100vh − Npx" guesses anywhere. */
 .page-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable both-edges; }
-.page { width: 100%; max-width: var(--page-max); margin-inline: auto; padding: var(--s-4) var(--pane-gutter) var(--s-8);
+.page { width: 100%; max-width: var(--page-max); margin-inline: auto; padding: var(--s-4) var(--gutter) var(--s-8);
   display: flex; flex-direction: column; gap: var(--s-6) var(--sx-4); min-width: 0; }
 /* A page whose content fills the visible height (its own columns scroll, the page does not): the page stretches. */
 .page-scroll.is-fill { overflow-y: hidden; display: flex; flex-direction: column; }

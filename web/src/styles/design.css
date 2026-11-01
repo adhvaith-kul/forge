@@ -4,7 +4,7 @@
    bar come from ChatLayout (shell.css). Spacing uses tokens only. */
 
 .design-page .cl-output { background: var(--canvas); }
-.design-loading { padding: var(--py-4) var(--pane-gutter); }
+.design-loading { padding: var(--py-4) var(--gutter); }
 .design-empty { margin: auto; max-width: 52ch; }
 
 /* ---------- Screens view: screens list + stage + Notes panel ---------- */
@@ -34,11 +34,11 @@
 
 .design-col { min-height: 0; overflow-y: auto; overscroll-behavior: contain; border-right: 1px solid var(--line); padding: var(--py-2) 0 var(--py-4); display: flex; flex-direction: column; gap: var(--s-4); }
 .design-col-section { display: flex; flex-direction: column; }
-.design-col-head { display: flex; gap: 1ch; margin: 0; padding: 0 var(--pane-gutter); height: var(--row-sm); align-items: center;
+.design-col-head { display: flex; gap: 1ch; margin: 0; padding: 0 var(--gutter); height: var(--row-sm); align-items: center;
   font-size: var(--text-small); font-weight: var(--w-strong); color: var(--ink-2); }
 .design-col-head-count { display: inline-grid; place-items: center; min-width: 2.2ch; height: 1.5em; padding: 0 .6ch; border-radius: 999px; background: color-mix(in srgb, var(--ink) 9%, transparent); color: var(--ink-2); font-size: var(--text-micro); line-height: 1; font-weight: var(--w-medium); font-variant-numeric: tabular-nums; }
-.design-col-list { list-style: none; margin: 0; padding: 0 calc(var(--pane-gutter) / 2); display: flex; flex-direction: column; }
-.design-col-row { display: flex; align-items: center; gap: 1ch; min-height: var(--row-md); padding: 0 calc(var(--pane-gutter) / 2); font-size: var(--text-ui); }
+.design-col-list { list-style: none; margin: 0; padding: 0 calc(var(--gutter) / 2); display: flex; flex-direction: column; }
+.design-col-row { display: flex; align-items: center; gap: 1ch; min-height: var(--row-md); padding: 0 calc(var(--gutter) / 2); font-size: var(--text-ui); }
 .design-col-row.is-board { color: var(--ink-2); }
 .design-col-row.is-item { font-size: var(--text-small); color: var(--ink-2); }
 .design-col-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -46,7 +46,7 @@
 .row-btn.is-selected .design-col-meta { color: inherit; }
 .design-col-count { flex: none; min-width: 2.2ch; padding: 0 .6ch; border-radius: 999px; background: var(--surface-hover); color: var(--ink-2);
   font-size: var(--text-micro); line-height: var(--row-xs); text-align: center; }
-.design-col-empty { margin: 0; padding: 0 var(--pane-gutter); font-size: var(--text-small); color: var(--ink-3); }
+.design-col-empty { margin: 0; padding: 0 var(--gutter); font-size: var(--text-small); color: var(--ink-3); }
 
 /* A screen's approval state, in the status colours: approved (green), changed since approval or never approved (amber). */
 .design-state-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; box-sizing: border-box; }
@@ -58,20 +58,19 @@
 
 /* ---------- one screen's header (the screen, its versions and state; Compare, Add note) and info line ---------- */
 .design-toolbar { flex: none; display: flex; align-items: center; gap: var(--gx-2); min-height: var(--row-lg);
-  padding: var(--py-2) var(--pane-gutter); border-bottom: 1px solid var(--line); flex-wrap: wrap; row-gap: var(--s-1); }
+  padding: var(--py-2) var(--gutter); border-bottom: 1px solid var(--line); flex-wrap: wrap; row-gap: var(--s-1); }
 .design-toolbar .spacer { flex: 1; }
 .design-toolbar-title { font-weight: var(--w-strong); color: var(--ink); white-space: nowrap; }
-.design-toolbar-meta { margin-left: .5ch; font-weight: var(--w-regular); color: var(--ink-3); }
 .design-crumb { color: var(--ink-3); }
 .design-version { display: inline-flex; align-items: center; gap: .5ch; }
 .design-prev svg { transform: scaleX(-1); }
-.design-info { flex: none; margin: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s-1) var(--gx-3); padding: var(--py-1) var(--pane-gutter);
+.design-info { flex: none; margin: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s-1) var(--gx-3); padding: var(--py-1) var(--gutter);
   font-size: var(--text-small); color: var(--ink-2); border-bottom: 1px solid var(--line); }
 .design-info-summary { color: var(--ink); }
 .design-info-links { color: var(--ink-3); }
 
 /* ---------- board: every screen at one shared scale ---------- */
-.design-board { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; background: var(--desk); padding: var(--py-4) var(--pane-gutter); }
+.design-board { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; background: var(--desk); padding: var(--py-4) var(--gutter); }
 .design-board-grid { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--s-6) 28px; }
 .design-tile { position: relative; display: flex; flex-direction: column; gap: var(--s-1); min-width: 0; }
 .design-tile-head, .design-tile-foot { display: flex; align-items: center; gap: 1ch; min-width: 0; font-size: var(--text-small); }
@@ -108,7 +107,7 @@
 /* ---------- the Notes panel (Figma's comments): beside the stage, its own scroll; Send at its foot ---------- */
 .design-notes-panel { min-width: 0; min-height: 0; display: flex; flex-direction: column; border-left: 1px solid var(--line); background: var(--canvas); }
 .design-notes { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-.design-notes-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: var(--s-3) var(--pane-gutter); display: flex; flex-direction: column; gap: var(--s-4); }
+.design-notes-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: var(--s-3) var(--gutter); display: flex; flex-direction: column; gap: var(--s-4); }
 .design-notes-hint { margin: 0; }
 .design-notes-section { display: flex; flex-direction: column; gap: var(--s-1); }
 .design-notes-section .design-col-head { padding: 0; }
@@ -125,7 +124,7 @@
 .design-note-row { display: flex; align-items: flex-start; gap: .5ch; }
 .design-note-text { flex: 1; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink); }
 .design-note-list.is-sent .design-note-text { color: var(--ink-2); }
-.design-notes-foot { flex: none; display: flex; justify-content: flex-end; padding: var(--s-2) var(--pane-gutter); border-top: 1px solid var(--line); }
+.design-notes-foot { flex: none; display: flex; justify-content: flex-end; padding: var(--s-2) var(--gutter); border-top: 1px solid var(--line); }
 
 /* ---------- Approve design… sheet ---------- */
 .design-approve { display: flex; flex-direction: column; gap: var(--s-6); }
@@ -144,7 +143,7 @@
 .design-approve-items { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--s-2); }
 
 /* ---------- Document view: the screens of this design above the document ---------- */
-.design-doc-screens { max-width: calc(var(--doc-w) + 2 * var(--pane-gutter)); margin: var(--py-4) auto 0; padding: 0 var(--pane-gutter);
+.design-doc-screens { max-width: calc(var(--doc-w) + 2 * var(--gutter)); margin: var(--py-4) auto 0; padding: 0 var(--gutter);
   display: flex; flex-direction: column; gap: var(--s-1); }
 .design-doc-screens .design-col-head { padding: 0; }
 .design-doc-links { color: var(--ink-2); }
@@ -152,7 +151,6 @@
 .design-mono { font-variant-numeric: tabular-nums; white-space: nowrap; }
 
 /* The header's approval meta gives way first (the screens column shows each screen's state anyway). */
-.design-page .page-head-title { overflow: hidden; }
 .design-page .page-head-meta { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @container page (max-width: 1000px) { .design-page .page-head-meta { display: none; } }
 

@@ -134,7 +134,7 @@ test('documents at ChatGPT\'s scale (16/26, h1 24/32, h2 20/28, h3 16/24, a 768p
   assert.match(tokens, /--text-h1: calc\(24px \* var\(--fs\)\);\s+--lh-h1: calc\(32px/);
   assert.match(tokens, /--text-h2: calc\(20px \* var\(--fs\)\);\s+--lh-h2: calc\(28px/);
   assert.match(tokens, /--text-h3: calc\(16px \* var\(--fs\)\);\s+--lh-h3: calc\(24px/);
-  assert.match(tokens, /--measure-doc: 768px;/);
+  assert.match(tokens, /--doc-w: 768px;/);
   assert.match(read('styles/shell.css'), /\.cl\.is-output \.cl-output-body :is\(\.spec-page, \.doc-scroll,[^)]*\) \{\s*padding-bottom: calc\(var\(--cl-foot, 0px\) \+ var\(--s-8\)\); \}/);
 });
 

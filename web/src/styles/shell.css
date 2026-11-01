@@ -7,7 +7,7 @@
 /* ---------- PageHeader: Claude Code's top bar ----------
    One 45px row with a hairline under it: the breadcrumb, the view tabs (underlined, like Conductor's session tabs), then
    the page's controls on the right. 8px insets on both ends (Claude's); every control is 28px. */
-.page-head { display: flex; align-items: stretch; gap: var(--sx-3); height: var(--header-h); flex: none; padding: 0 var(--s-2);
+.page-head { display: flex; align-items: stretch; gap: var(--sx-3); height: var(--bar-h); flex: none; padding: 0 var(--s-2);
   border-bottom: 1px solid var(--line-strong); background: var(--surface); min-width: 0; }
 .page-head > * { align-self: center; }
 /* Shown while the sidebar is hidden: collapsed, or a narrow window (its overlay). */
@@ -66,13 +66,13 @@
 .sv-main, .sv-panel { min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; background: var(--canvas); }
 .sv-panel { border-left: 1px solid var(--line); }
 /* Claude's panel bar: 45px with its hairline, 28px controls, 8px insets; a plain title's text sits 8px further in (as in a control). */
-.sv-panel-head { display: flex; align-items: center; gap: var(--sx-2); height: var(--header-h); flex: none; padding: 0 8px; border-bottom: 1px solid var(--line); }
+.sv-panel-head { display: flex; align-items: center; gap: var(--sx-2); height: var(--bar-h); flex: none; padding: 0 8px; border-bottom: 1px solid var(--line); }
 .sv-panel-title > .pane-title { padding-left: 8px; }
 .sv-panel-title { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--sx-2); font-size: var(--text-ui); white-space: nowrap; overflow: hidden; }
 .sv-panel-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .sv-rail { display: flex; justify-content: center; padding-top: var(--py-6); border-left: 1px solid var(--line); }
 .sv-overlay .sv-panel { position: fixed; top: var(--gap-pane); right: var(--gap-pane); bottom: var(--gap-pane); width: min(480px, calc(100vw - 2 * var(--gap-pane)));
-  z-index: 30; border: 1px solid var(--frame); border-radius: var(--r-pane); box-shadow: 0 8px 32px rgb(0 0 0 / .25); }
+  z-index: 30; border: 1px solid var(--frame); border-radius: var(--r-card); box-shadow: 0 8px 32px rgb(0 0 0 / .25); }
 .sv-scrim { position: fixed; inset: 0; z-index: 29; background: var(--scrim); }
 /* A pane's title text (panel headers, the output bar). */
 .pane-title { font-weight: var(--w-medium); color: var(--ink); overflow: hidden; text-overflow: ellipsis; }
@@ -97,7 +97,7 @@
    on the right (Claude's insets). The output fills the slot (OutputBar, a portal; display: contents keeps its parts in
    this row); a .spacer pushes what follows to the right. Nothing wraps into a second row: the parts are sized and
    folded by container queries so the row fits (scripts/check-layout.mjs measures it). */
-.cl-bar { display: flex; align-items: center; gap: var(--sx-2); height: var(--header-h); flex: none; padding: 0 var(--s-2) 0 var(--pane-gutter); border-bottom: 1px solid var(--line); }
+.cl-bar { display: flex; align-items: center; gap: var(--sx-2); height: var(--bar-h); flex: none; padding: 0 var(--s-2) 0 var(--gutter); border-bottom: 1px solid var(--line); }
 .cl-bar-main { flex: 1; min-width: 0; align-self: stretch; display: flex; align-items: center; gap: var(--s-2); font-size: var(--text-ui); white-space: nowrap; overflow: hidden; }
 .cl-bar-main > *, .cl-bar-slot > * { flex: none; }
 .cl-bar-main > .spacer, .cl-bar-slot > .spacer { flex: 1 1 0; min-width: 0; }
@@ -142,7 +142,7 @@
    bottom of the output (ChatGPT's full view) in the document's column: 768px centred (A4), the same box as .spec-page's
    and .doc-scroll's content, whose scroll areas reserve the same scrollbar gutter. Scroll position and a draft survive. */
 .cl.is-output .cl-chat { grid-area: output; z-index: 5; visibility: hidden; pointer-events: none; background: none; }
-.cl.is-output .cl-chat .conv-col { width: min(var(--doc-w), calc(100% - 2 * var(--pane-gutter))); margin-inline: auto; }
+.cl.is-output .cl-chat .conv-col { width: min(var(--doc-w), calc(100% - 2 * var(--gutter))); margin-inline: auto; }
 .cl.is-output .cl-chat .composer { visibility: visible; pointer-events: auto; background: var(--canvas); }
 .cl.is-output .cl-chat .composer-box { box-shadow: inset 0 0 0 1px var(--box-line), 0 8px 28px rgb(0 0 0 / .28); }
 
@@ -156,7 +156,7 @@
 :is(.sv, .cl).is-dragging { cursor: col-resize; user-select: none; }
 /* A document's reading view (Design's Document, Plan's Technical design). */
 .doc-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; }
-.doc-scroll > .docs-body { max-width: calc(var(--doc-w) + 2 * var(--pane-gutter)); margin-inline: auto; }
+.doc-scroll > .docs-body { max-width: calc(var(--doc-w) + 2 * var(--gutter)); margin-inline: auto; }
 
 /* ---------- RoomConversation (and the CTO's conversation, build/Cto.tsx) ----------
    One column per conversation (docs/DESIGN.md → Alignment, A1–A6). .conv-col, inside the scroll area, is the only box
@@ -168,10 +168,10 @@
    rail sits in the right margin, a gutter from the text. Narrower, the column starts at the 16px gutter and ends where
    the rail begins (16px from the edge when there is no map), at most 676px. */
 .room-conv { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
-.chat-area { --conv-r: var(--pane-gutter); position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; container: conv / inline-size; }
+.chat-area { --conv-r: var(--gutter); position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; container: conv / inline-size; }
 .chat-area:has(> .conv-map) { --conv-r: var(--cm-w); }
-.conv-col { flex: 1 0 auto; display: flex; flex-direction: column; width: min(var(--reading-measure), calc(100% - var(--pane-gutter) - var(--conv-r)));
-  margin-left: var(--pane-gutter); }
+.conv-col { flex: 1 0 auto; display: flex; flex-direction: column; width: min(var(--measure), calc(100% - var(--gutter) - var(--conv-r)));
+  margin-left: var(--gutter); }
 .conv-foot { position: sticky; bottom: 0; z-index: 3; display: flex; flex-direction: column; background: var(--canvas); }
 
 /* Conversation map (components/ConversationMap.tsx): a 28px rail along the conversation's right side (placement above),
@@ -196,7 +196,7 @@
 /* A5 (see RoomConversation above): the wide placement. */
 @container conv (min-width: 780px) {
   .conv-col { margin-inline: auto; }
-  .conv-map { right: auto; left: calc((100cqw - var(--cm-scrollbar, 0px) - var(--reading-measure)) / 2 + var(--reading-measure) + var(--pane-gutter)); }
+  .conv-map { right: auto; left: calc((100cqw - var(--cm-scrollbar, 0px) - var(--measure)) / 2 + var(--measure) + var(--gutter)); }
 }
 
 /* ---------- sidebar: navigation rows (Claude Code's dimensions, Conductor's order) ----------
@@ -248,7 +248,7 @@
 .page.inbox-page { max-width: var(--page-w); }
 .inbox-groups { display: flex; flex-direction: column; gap: var(--s-6) var(--sx-6); }
 .inbox-group-head { display: flex; align-items: center; gap: 8px; margin: 0 0 var(--s-2); font-size: var(--text-ui); font-weight: var(--w-strong); color: var(--ink); }
-.inbox-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: var(--r-pane); background: var(--canvas); overflow: hidden; }
+.inbox-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: var(--r-card); background: var(--canvas); overflow: hidden; }
 .inbox-row + .inbox-row { border-top: 1px solid var(--line); }
 .inbox-row:hover { background: var(--surface-hover); }
 .inbox-row.is-expanded, .inbox-row.is-expanded:hover { background: var(--surface); }
@@ -271,9 +271,7 @@
 .inbox-actions { display: flex; align-items: center; gap: 8px; flex: none; }
 /* What opens under a row (an answer, a proposed item) lines up with the title column. */
 .inbox-answer { padding: 0 8px 12px calc(12px + 136px + 12px); display: flex; flex-direction: column; gap: var(--s-2); }
-.inbox-answer .cto-q { margin: 0; }
 .inbox-answer > .kb-item { padding-top: 0; border-top: 0; }
-.decision-answer .radio-group { gap: var(--s-2); }
 .inbox-answer-actions { display: flex; align-items: center; gap: 8px; }
 .inbox-page, .library-page { display: flex; flex-direction: column; gap: var(--s-4); }
 /* Narrow: the kind keeps only its icon; under 560px the actions go under the text. */
@@ -289,7 +287,7 @@
 }
 
 /* ---------- the Library (Claude.ai's project page: tabs in the bar, a reading column of --doc-w, h1 24/32) ---------- */
-.page.library-page { max-width: calc(var(--doc-w) + 2 * var(--pane-gutter)); }
+.page.library-page { max-width: calc(var(--doc-w) + 2 * var(--gutter)); }
 .page-h1 { margin: 0; font-size: var(--text-h1); line-height: var(--lh-h1); letter-spacing: var(--track-h1); font-weight: var(--w-strong); color: var(--ink); }
 /* The tabs' bodies are also panes elsewhere (their own scroll and gutters); on this page the page scrolls and sets the column. */
 .library-page > .docs-body { flex: none; padding: 0; overflow: visible; }
@@ -300,7 +298,7 @@
 .library-page .kb-section > .kb-item { padding: 6px 0; }
 /* An opened item (its body, meta and actions under the title) keeps room below. */
 .library-page .kb-section > .kb-item:has(> :nth-child(2):not(:empty)) { padding-bottom: 12px; }
-.lib-docs { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: var(--r-pane); overflow: hidden; }
+.lib-docs { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: var(--r-card); overflow: hidden; }
 .lib-doc + .lib-doc { border-top: 1px solid var(--line); }
 .lib-doc-line { display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; align-items: center; gap: var(--sx-2); padding: var(--py-2) var(--px-4); }
 .lib-doc-toggle { display: flex; align-items: center; gap: 1ch; min-width: 0; height: var(--row); padding: 0 .5ch; }

@@ -112,7 +112,7 @@ form { display: flex; flex-direction: column; gap: var(--s-3) var(--sx-3); }
 /* Grid: one row per line (20px ≈ 1.43× the 14px chat text) and one blank row between blocks; items of one list sit
    on consecutive rows, so the block structure stays visible. */
 :root[data-density="compact"] { --lh-prose: var(--row-line); --s-prose: var(--row-line); }
-.prose .md { line-height: var(--lh-prose); max-width: var(--reading-measure); }
+.prose .md { line-height: var(--lh-prose); max-width: var(--measure); }
 /* :where keeps the reset at zero specificity, so the block gap below wins. */
 .prose .md :where(p, ul, ol, blockquote, hr, h1, h2, h3, h4, .table-wrap, .codeblock) { margin: 0; }
 .prose .md > * + *, .prose .md li > * + * { margin-top: var(--s-prose); }
@@ -124,7 +124,7 @@ form { display: flex; flex-direction: column; gap: var(--s-3) var(--sx-3); }
 
 /* ---------- document prose: a proportional serif inside the terminal frame ---------- */
 .doc-prose .md, .doc-prose.md { font-family: var(--font-doc); font-size: var(--text-doc); line-height: var(--lh-doc);
-  font-feature-settings: var(--ff-doc); font-variant-ligatures: normal; max-width: var(--measure-doc); }
+  font-feature-settings: var(--ff-doc); font-variant-ligatures: normal; max-width: var(--doc-w); }
 .docs .doc-prose .md, .docs .doc-prose.md { font-size: var(--text-doc-pane); line-height: var(--lh-doc-pane); }
 .doc-prose .md :is(h1, h2, h3, h4) { font-family: var(--font-doc); font-weight: var(--w-doc-heading); color: var(--ink); }
 /* signature: the heading level as dimmed markdown hashes, set in the interface mono */

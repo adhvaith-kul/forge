@@ -29,7 +29,7 @@
 /* ---------- sidebar: the app row (navigation rows: shell.css) ----------
    Claude Code's quiet product row: ◆ Assembly Line, then ⌘K search and collapse at the right. 45px with its hairline,
    so the line meets the top bar's at the same height. The name sits on the rows' text edge (8px inset + 12px padding). */
-.sidebar-head { display: flex; align-items: center; gap: var(--gx-2); height: var(--header-h); flex: none; padding: 0 var(--s-2);
+.sidebar-head { display: flex; align-items: center; gap: var(--gx-2); height: var(--bar-h); flex: none; padding: 0 var(--s-2);
   border-bottom: 1px solid var(--line-strong); }
 .app-name { flex: 1; min-width: 0; display: flex; align-items: center; gap: 1ch; padding-left: var(--s-3);
   font-size: var(--text-ui); line-height: var(--lh-ui); font-weight: var(--w-medium); color: var(--ink-2); white-space: nowrap; }
@@ -46,7 +46,7 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .lb-row:is(:focus, :focus-visible, .is-active) kbd { color: inherit; border-color: currentColor; }
 .dialog-foot > .footer-start { margin-right: auto; }
 .empty .btn { margin-top: var(--s-2); }
-.search { position: relative; padding: 0 var(--pane-gutter) var(--s-2); }
+.search { position: relative; padding: 0 var(--gutter) var(--s-2); }
 .search-box { display: flex; align-items: center; gap: 1ch; height: var(--row-md); padding: 0 var(--s-1) 0 1ch; border-radius: var(--r-control);
   background: var(--canvas); border: 1px solid var(--line-strong); color: var(--ink-3); }
 .search-box svg { flex: none; }
@@ -114,7 +114,7 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .chapter-divider:hover { color: var(--ink); }
 .chapter-label { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chapter-body { display: flex; flex-direction: column; padding-bottom: var(--s-4); border-bottom: 1px solid var(--line); margin-bottom: var(--s-2); }
-.chapter-summary { margin: 0 0 var(--s-2); color: var(--ink-2); font-size: var(--text-ui); max-width: var(--reading-measure); }
+.chapter-summary { margin: 0 0 var(--s-2); color: var(--ink-2); font-size: var(--text-ui); max-width: var(--measure); }
 
 /* messages (docs/DESIGN.md → Message anatomy), Conductor's style: your messages are raised boxes on the right; an
    agent's reply is plain text under a name line (name in the agent's colour, role, time; details on hover), its changes
@@ -161,7 +161,7 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .msg.optimistic.failed .msg-body { opacity: 1; }
 .command-text { font-family: var(--font-mono); font-size: var(--text-ui); color: var(--ink-2); }
 .synthesis-label { margin-bottom: var(--s-2); }
-.msg-body.synthesis, .synthesis-block { padding: var(--s-3) var(--sx-4); border: 1px solid var(--line-strong); border-radius: var(--r-pane); background: var(--canvas); }
+.msg-body.synthesis, .synthesis-block { padding: var(--s-3) var(--sx-4); border: 1px solid var(--line-strong); border-radius: var(--r-card); background: var(--canvas); }
 /* The footer row: changes (file chips), Activity, hand-offs and states on one wrapping row under the body. */
 .msg-foot { display: flex; flex-wrap: wrap; align-items: center; gap: var(--py-6) var(--sx-2); min-height: var(--row-sm); font-size: var(--text-small); line-height: var(--lh-small); }
 /* A superseded failure: one muted line that points at its retry. */
@@ -295,7 +295,7 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .model-picker.is-stack { grid-template-columns: 1fr; }
 
 /* ---------- documents (components/Documents.tsx): Define's spec, Design's document, Plan's technical design ---------- */
-.docs-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: var(--s-4) var(--sx-4); padding: var(--s-4) var(--pane-gutter) var(--s-8); }
+.docs-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: var(--s-4) var(--sx-4); padding: var(--s-4) var(--gutter) var(--s-8); }
 /* A wide surface keeps a readable column centred in it (spare width becomes margin). */
 .docs-body > * { width: 100%; max-width: var(--measure-chat); align-self: center; }
 .doc-picker { display: flex; gap: 1ch; }
@@ -447,7 +447,7 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .outline-row:hover { color: var(--ink); }
 .chunk { padding: var(--s-3) 0; }
 .chunk-head { display: flex; justify-content: space-between; gap: 1ch; margin-bottom: var(--s-2); font-size: var(--text-ui); }
-.chunk-text { white-space: pre-wrap; font: var(--text-doc)/var(--lh-doc) var(--font-doc); font-feature-settings: var(--ff-doc); overflow-wrap: anywhere; max-width: var(--measure-doc); }
+.chunk-text { white-space: pre-wrap; font: var(--text-doc)/var(--lh-doc) var(--font-doc); font-feature-settings: var(--ff-doc); overflow-wrap: anywhere; max-width: var(--doc-w); }
 .repos-section { gap: var(--s-2) var(--sx-2); }
 .repo-row { border-top: 1px solid var(--line); }
 
@@ -601,7 +601,6 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .tk-phase.ph-escalated { color: var(--draft); font-weight: var(--w-strong); }
 .tk-phase.ph-cancelled { color: var(--ink-3); text-decoration: line-through; }
 .tk-findings { padding-left: 2ch; color: var(--ink-2); }
-.cto-older summary { cursor: pointer; color: var(--ink-2); font-size: var(--text-small); }
 
 /* transcript of one agent */
 .transcript { gap: var(--s-2) var(--sx-2); }
@@ -656,14 +655,11 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .dc-answer strong { color: var(--ink); font-weight: var(--w-strong); }
 .dc-form { display: flex; flex-direction: column; gap: var(--s-2); }
 .dc-actions { display: flex; justify-content: flex-end; }
-.cto-older { display: flex; flex-direction: column; gap: var(--s-2) var(--sx-2); }
 .cto-form { padding: var(--s-2) 0; }
-.cto-dec header { flex-wrap: nowrap; }
 .cto-dec-text { font-weight: var(--w-strong); color: var(--ink); overflow-wrap: anywhere; }
 .cto-dec-why { margin: 0; }
 .cto-pin { flex: none; font-size: var(--text-micro); color: var(--accent); }
 .cto-pin::before { content: "◆ "; }
-.cto-dec.superseded .cto-dec-text { text-decoration: line-through; text-decoration-color: var(--ink-3); }
 .cto-note-key { font-weight: var(--w-strong); color: var(--ink); }
 .cto-note-body { font-size: var(--text-small); line-height: var(--lh-small); }
 .cto-note-body :first-child { margin-top: 0; } .cto-note-body :last-child { margin-bottom: 0; }
@@ -680,7 +676,7 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
   .card-row-3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 900px) {
-  body { --pane-gutter: 8px; }   /* px, not ch (shared geometry) */
+  body { --gutter: 8px; }   /* px, not ch (shared geometry) */
   .app, .app.is-usage, .app.is-roadmap, .app.is-work { grid-template-columns: minmax(0, 1fr); padding: var(--py-4) var(--px-4); }
   .sidebar { position: fixed; top: 4px; left: 4px; bottom: 4px; width: min(300px, 86vw); z-index: 40; transform: translateX(calc(-100% - 8px));
     transition: transform var(--t-fast) var(--ease); }
@@ -738,7 +734,7 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 /* ---------- settings (components/Settings.tsx) ---------- */
 /* ChatGPT's and Claude's settings: one form column of --doc-w (768), its sections as cards, each setting a 48px row with
    the label on the left and the control on the right, rows divided by hairlines. */
-.page.settings-inner { max-width: calc(var(--doc-w) + 2 * var(--pane-gutter)); }
+.page.settings-inner { max-width: calc(var(--doc-w) + 2 * var(--gutter)); }
 .settings-lead { margin: 0; }
 .settings-row { display: flex; align-items: center; justify-content: space-between; gap: var(--s-2) var(--sx-6); min-height: 48px; padding: var(--s-2) 0; }
 .settings-row + .settings-row { border-top: 1px solid var(--line); }
@@ -939,7 +935,7 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 /* The side pane beside the table or chart (60ch; ⤢ full width). */
 .build-team.is-open.is-chart { grid-template-columns: minmax(0, 1fr) min(62ch, 48%); gap: 2ch; }
 .build-team.is-open.is-full:is(.is-chart, .is-table) { grid-template-columns: minmax(0, 1fr); }
-.side-pane { display: flex; flex-direction: column; min-width: 0; border: 1px solid var(--line-strong); border-radius: var(--r-pane); background: var(--canvas);
+.side-pane { display: flex; flex-direction: column; min-width: 0; border: 1px solid var(--line-strong); border-radius: var(--r-card); background: var(--canvas);
   min-height: 0; }
 .side-pane-head { display: flex; align-items: center; gap: 1ch; padding: var(--py-2) 1ch; border-bottom: 1px solid var(--line); }
 .side-pane-title { flex: 1 1 auto; min-width: 0; }
