@@ -16,7 +16,8 @@ import { createApp } from '../server/app.ts';
 import { FakeProvider } from '../server/providers/fake.ts';
 import { sandboxAvailable } from '../server/orchestrator/sandbox.ts';
 import { CTO_MESSAGE_DESIGN_NOTE, DESIGN_BINDING_RULE, DESIGNER_REVIEWER_SYSTEM_PROMPT, DOCS_REVIEW_RULE, NO_CHANGES_REASON, REVIEWER_SYSTEM_PROMPT,
-  REVIEW_DESIGN_FILE } from '../server/orchestrator/controller.ts';
+  } from '../server/orchestrator/controller.ts';
+import { CONTEXT_DIR, CONTEXT_FILES } from '../server/orchestrator/documents.ts';
 import { REVIEWER_CHECKS_LINE, SECURITY_REVIEWER_SYSTEM_PROMPT } from '../server/orchestrator/specialists/prompts.ts';
 import { DESIGN_CHANGE_OPTIONS } from '../server/orchestrator/designChanges.ts';
 import { DOCS_TICKET_FIELDS } from '../server/orchestrator/tickets.ts';
@@ -225,13 +226,13 @@ test('an approved design is binding: the worker\'s brief says so, CTO messages c
   assert.match(log.find(l => l.role === 'designer' && l.turn === 1).text, /Show the week as a list on phones/);
   // The GPT reviewer reads it from its checkout with its own tools; its prompt says where.
   const gpt: string = log.find(l => l.method === 'turn/start' && l.params?.outputSchema).params.input[0].text;
-  assert.ok(gpt.includes(`\`${REVIEW_DESIGN_FILE}\``));
-  const file: string = log.find(l => 'reviewContext' in l && l.reviewContext).reviewContext;
-  assert.match(file, /"Week plan design" v1 \(approved\)[\s\S]*A grid of 7 days[\s\S]*Mockup "week-plan"[\s\S]*Show the week as a list on phones/);
+  assert.ok(gpt.includes(`\`${CONTEXT_FILES.design}\``));
+  const file: string = log.find(l => l.contextFiles?.design && l.cwd?.includes('review-')).contextFiles.design;
+  assert.match(file, /"Week plan design" \(document art_[0-9a-z]+\), approved version 1[\s\S]*A grid of 7 days[\s\S]*Mockup "week-plan"[\s\S]*Show the week as a list on phones/);
   // The file never becomes part of the change: the output commit does not contain it.
   const repo = app.repos.get(s.repo.id)!;
   const files = execFileSync('git', ['ls-tree', '-r', '--name-only', s.work().outputs[0].commitSha], { cwd: repo.clonePath }).toString();
-  assert.ok(!files.includes('.assembly-line-review'));
+  assert.ok(!files.includes(CONTEXT_DIR));
   await s.end();
 });
 
@@ -254,6 +255,8 @@ test('every CTO tool has a describe(): labels from arguments and named records; 
     ['git_branch_status', {}, 'list', 'attempt branches'],
     ['git_branch_status', { branch: 'al/t_x-1' }, 'check', 'branch al/t_x-1'],
     ['settings_get', {}, 'read', 'reviews and merging settings'],
+    ['documents_list', {}, 'list', 'documents'],
+    ['document_read', { document_id: 'art_nope', section: 'Units' }, 'read', 'document art_nope › Units'],
     ['usage_get', {}, 'check', 'plan usage'],
     ['ticket_create', { item_id: s.item.id }, 'create', `ticket ${s.item.title}`],
     ['ticket_update', { ticket_id: T, instructions: 'x', needs_owner: true }, 'update', `ticket ${title} · instructions, needs owner`],
