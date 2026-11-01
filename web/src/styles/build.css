@@ -23,10 +23,12 @@
 .bt-empty { margin: var(--s-2) var(--px-2); }
 .bt-group { margin-top: var(--s-3); }
 .bt-group ul { list-style: none; margin: 0; padding: 0; }
-.bt-group-head { display: flex; align-items: center; gap: 1ch; margin: 0 0 var(--py-2); padding: 0 var(--px-2); font-size: var(--text-micro); line-height: var(--lh-micro);
-  font-weight: var(--w-strong); letter-spacing: .04em; text-transform: uppercase; color: var(--ink-3); }
+.bt-group-head { display: flex; align-items: center; gap: 1ch; margin: 0 0 var(--py-2); padding: 0 var(--px-2); font-size: var(--text-small); line-height: var(--lh-small);
+  font-weight: var(--w-strong); color: var(--ink-2); }
 .bt-group-head.is-attention { color: var(--draft); }
-.bt-group-count { font-variant-numeric: tabular-nums; font-weight: var(--w-regular); }
+/* Group counts: the neutral badge; the "Needs you" group's is the amber one. */
+.bt-group-count { display: inline-grid; place-items: center; min-width: 2.2ch; height: 1.5em; padding: 0 .6ch; border-radius: 999px; background: color-mix(in srgb, var(--ink) 9%, transparent); color: var(--ink-2); font-size: var(--text-micro); line-height: 1; font-weight: var(--w-medium); font-variant-numeric: tabular-nums; }
+.bt-group-head.is-attention .bt-group-count { background: var(--draft-tint); color: var(--draft); font-weight: var(--w-strong); }
 .bt-row { display: grid; grid-template-columns: 2ch minmax(0, 1fr); align-items: start; column-gap: .5ch; padding: var(--py-3) var(--px-2); }
 .bt-row > .state-glyph { margin-top: .2em; }
 .bt-row.is-muted:not(.is-selected) { color: var(--ink-2); }

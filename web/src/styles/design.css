@@ -14,8 +14,8 @@
 .design-col { min-height: 0; overflow-y: auto; border-right: 1px solid var(--line); padding: var(--py-2) 0 var(--py-4); display: flex; flex-direction: column; gap: var(--s-4); }
 .design-col-section { display: flex; flex-direction: column; }
 .design-col-head { display: flex; gap: 1ch; margin: 0; padding: 0 var(--pane-gutter); height: var(--row-sm); align-items: center;
-  font-size: var(--text-micro); font-weight: var(--w-strong); letter-spacing: .04em; text-transform: uppercase; color: var(--ink-3); }
-.design-col-head-count { font-weight: var(--w-regular); letter-spacing: 0; }
+  font-size: var(--text-small); font-weight: var(--w-strong); color: var(--ink-2); }
+.design-col-head-count { display: inline-grid; place-items: center; min-width: 2.2ch; height: 1.5em; padding: 0 .6ch; border-radius: 999px; background: color-mix(in srgb, var(--ink) 9%, transparent); color: var(--ink-2); font-size: var(--text-micro); line-height: 1; font-weight: var(--w-medium); font-variant-numeric: tabular-nums; }
 .design-col-list { list-style: none; margin: 0; padding: 0 calc(var(--pane-gutter) / 2); display: flex; flex-direction: column; }
 .design-col-row { display: flex; align-items: center; gap: 1ch; min-height: var(--row-md); padding: 0 calc(var(--pane-gutter) / 2); font-size: var(--text-ui); }
 .design-col-row.is-board { color: var(--ink-2); }
@@ -28,12 +28,11 @@
 .design-col-empty { margin: 0; padding: 0 var(--pane-gutter); font-size: var(--text-small); color: var(--ink-3); }
 .design-col-foot { margin-top: auto; padding: 0 var(--pane-gutter); }
 
-/* A screen's approval state, in the status colours: approved (filled, green), changed since approval (half, amber: it
-   waits for the owner), never approved (hollow, amber). */
+/* A screen's approval state, in the status colours: approved (green), changed since approval or never approved (amber). */
 .design-state-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; box-sizing: border-box; }
 .design-state-dot.is-approved { background: var(--approved); }
-.design-state-dot.is-changed { background: linear-gradient(90deg, var(--draft) 50%, transparent 50%); border: 1.5px solid var(--draft); }
-.design-state-dot.is-new { border: 1.5px solid var(--draft); }
+/* Both wait for the owner, so both carry the one needs-you mark; the version text beside it tells them apart. */
+.design-state-dot:is(.is-changed, .is-new) { background: var(--draft); }
 /* New since the owner last opened the screen (this browser). */
 .design-unseen { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
 
