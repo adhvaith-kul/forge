@@ -13,7 +13,7 @@ import { IS_MAC, SHORTCUTS, is, keysOf, type Shortcut, type ShortcutGroup } from
 import { MODE_DESC, MODE_LABEL, providerLabel } from '../lib.ts';
 import { AccountsPanel, ModelPicker, TOOL_ROUNDS_HINT } from './Dialogs.tsx';
 import { OrchSettingsFields, fromOrchForm, toOrchForm, type OrchForm } from './Merge.tsx';
-import { Banner, Button, Checkbox, ClaudeStar, IconButton, RadioGroup, Segmented, StateGlyph, Stepper, Tabs, confirmAction, SectionHeader, OptionCard, Card } from '../ui/index.ts';
+import { Banner, Button, Checkbox, ClaudeStar, IconButton, RadioGroup, Segmented, StateGlyph, Stepper, Tabs, confirmAction, SectionHeader, OptionCard, Card, PageHeader } from '../ui/index.ts';
 import { hasOpenLayer } from '../ui/overlay/layers.ts';
 
 const TABS: { id: SettingsTab; label: string }[] = [
@@ -35,14 +35,8 @@ export function SettingsView() {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
   return (
-    <main className="chat settings-main" aria-label="Settings">
-      <header className="chat-head">
-        <IconButton label="Back" icon="arrowLeft" onClick={closeSettings} />
-        <div className="chat-title">
-          <span className="group-title">Settings</span>
-          <span className="usage-sub">{keysOf('app.settings')}</span>
-        </div>
-      </header>
+    <main className="chat page-main settings-main" aria-label="Settings">
+      <PageHeader title="Settings" titleTip={`Settings · ${keysOf('app.settings')}`} />
       <div className="settings-tabs">
         <Tabs label="Settings" items={TABS} value={tab} onChange={selectSettingsTab} />
       </div>

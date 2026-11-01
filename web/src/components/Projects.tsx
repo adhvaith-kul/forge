@@ -1,34 +1,33 @@
-// Projects as separate workspaces: the switcher at the top of the sidebar, the quick switcher (⌘K), the ⌃1–⌃9
-// shortcuts, the ⌥⌘1–3 pane shortcuts and the project settings dialog.
-import { useEffect, useId, useMemo, useState } from 'react';
+// Projects as separate workspaces: the switcher at the top of the sidebar, the ⌃1–⌃9 shortcuts, the global shortcuts
+// (the command palette ⌘K, the Inbox ⌥0, stages ⌥1–⌥4, Settings ⌘,), the ⌥⌘1–3 focus shortcuts and project settings.
+import { useEffect, useMemo, useState } from 'react';
 import {
-  activeProject, archiveProject, attempt, getState, loadArchivedProjects, openSettings, orderProjects, setState, switchProject, toggleDocs, toggleOutline, unarchiveProject,
-  updateProject, useStore, openStage, STAGES,
+  activeProject, archiveProject, attempt, getState, loadArchivedProjects, openInbox, openSettings, orderProjects, setState, switchProject, toggleDocs, unarchiveProject,
+  updateProject, useStore, openStage, STAGES, hasLegacyPane,
 } from '../store.ts';
 import type { Project } from '../types.ts';
 import {
-  Button, Dialog, Field, Icon, ListboxView, Menu, MenuGroup, MenuItem, MenuItemRadio, MenuSeparator, Submenu, confirmAction, listKey,
-  type ListOption,
+  Button, Dialog, Field, Icon, Menu, MenuGroup, MenuItem, MenuItemRadio, MenuSeparator, Submenu, confirmAction,
   Chip,
 } from '../ui/index.ts';
-import { AppearanceSubmenu } from './Appearance.tsx';
 import { digitKeys, digitOf, is, keysOf } from '../shortcuts.ts';
 
 /** Menu and help hints for the project shortcuts, from the shortcut registry (web/src/shortcuts.ts). */
 export const SHORTCUT = {
-  quick: keysOf('app.quickSwitch'),
+  palette: keysOf('app.palette'),
   nth: (n: number) => digitKeys('app.project', n),
   pane: (n: number) => digitKeys('app.pane', n),
 };
 
 /** Small dot shown on a project while any of its agents is replying. */
-function WorkingDot({ count }: { count: number }) {
+export function WorkingDot({ count }: { count: number }) {
   if (!count) return <span className="proj-dot-slot" aria-hidden="true" />;
   return <span className="proj-dot" role="img" aria-label="Working" data-tip={`Agents working · ${count} ${count === 1 ? 'reply' : 'replies'} in progress`} />;
 }
 
-export function ProjectSwitcher({ onNewProject, onSettings, onQuickSwitch }: {
-  onNewProject: () => void; onSettings: () => void; onQuickSwitch: () => void;
+/** The project menu: projects (⌃1–⌃9), New project, Project settings, Archived projects. App settings live in Settings. */
+export function ProjectSwitcher({ onNewProject, onSettings, onPalette }: {
+  onNewProject: () => void; onSettings: () => void; onPalette: () => void;
 }) {
   const projects = useStore(s => s.projects);
   const current = useStore(activeProject);
@@ -36,7 +35,7 @@ export function ProjectSwitcher({ onNewProject, onSettings, onQuickSwitch }: {
   const ordered = useMemo(() => orderProjects(projects), [projects]);
   return (
     <Menu label="Projects" placement="bottom-start" width={280} trigger={({ triggerProps, open }) => (
-      <Chip className="proj-switch" {...triggerProps} data-tip={`Switch project (${SHORTCUT.quick})`}
+      <Chip className="proj-switch" {...triggerProps} data-tip="Switch project"
         onClick={() => { triggerProps.onClick(); if (!open && archived === null) void loadArchivedProjects().catch(() => {}); }}>
         <span className="brand-mark" aria-hidden="true" />
         <span className="proj-switch-name">{current?.name ?? 'Assembly Line'}</span>
@@ -53,11 +52,9 @@ export function ProjectSwitcher({ onNewProject, onSettings, onQuickSwitch }: {
           ))}
         </MenuGroup>
         <MenuSeparator />
-        <MenuItem onSelect={onQuickSwitch} trailing={<kbd>{SHORTCUT.quick}</kbd>}>Switch project…</MenuItem>
+        <MenuItem onSelect={onPalette} trailing={<kbd className="kbd-quiet">{SHORTCUT.palette}</kbd>}>Find a project…</MenuItem>
         <MenuItem onSelect={onNewProject}>New project…</MenuItem>
         {current && <MenuItem onSelect={onSettings}>Project settings…</MenuItem>}
-        <AppearanceSubmenu />
-        <MenuItem onSelect={() => openSettings()} trailing={<kbd>{keysOf('app.settings')}</kbd>}>Settings…</MenuItem>
         {archived && archived.length > 0 && (
           <Submenu label="Archived projects" value={String(archived.length)}>
             <MenuGroup label="Restore to the project list">
@@ -72,56 +69,17 @@ export function ProjectSwitcher({ onNewProject, onSettings, onQuickSwitch }: {
   );
 }
 
-/** ⌘K: filter projects by name (case-insensitive substring) and switch with Enter. */
-export function QuickSwitcher({ onClose }: { onClose: () => void }) {
-  const projects = useStore(s => s.projects);
-  const currentId = useStore(s => s.activeProjectId);
-  const [q, setQ] = useState('');
-  const ordered = useMemo(() => orderProjects(projects), [projects]);
-  const matches = useMemo(() => {
-    const needle = q.trim().toLowerCase();
-    return needle ? ordered.filter(p => p.name.toLowerCase().includes(needle)) : ordered;
-  }, [ordered, q]);
-  const [active, setActive] = useState(0);
-  useEffect(() => { setActive(matches.length ? 0 : -1); }, [matches]);
-  const id = useId();
-  const options: ListOption[] = matches.map(p => ({
-    value: p.id, label: p.name, text: p.name, leading: <WorkingDot count={p.activeRuns ?? 0} />,
-    secondary: p.id === currentId ? 'Current' : undefined,
-  }));
-  const pick = (i: number) => {
-    const p = matches[i];
-    if (!p) return;
-    onClose();
-    void attempt(() => switchProject(p.id));
-  };
-  return (
-    <Dialog size="sm" title="Switch project" onClose={onClose}>
-      <div className="quick-switch">
-        <input data-autofocus className="control" value={q} onChange={e => setQ(e.target.value)} placeholder="Project name" aria-label="Filter projects"
-          role="combobox" aria-expanded aria-controls={`${id}-list`} aria-activedescendant={active >= 0 ? `${id}-o${active}` : undefined}
-          onKeyDown={e => { listKey(e, options, active, setActive, pick); }} />
-        <div id={`${id}-list`} role="listbox" aria-label="Projects" className="quick-switch-list">
-          <ListboxView id={id} options={options} active={active} isSelected={v => v === currentId} onHover={setActive} onPick={pick}
-            label="Projects" />
-        </div>
-        <p className="hint">Enter to switch. {SHORTCUT.nth(1)}–{SHORTCUT.nth(9)} jump straight to a project.</p>
-      </div>
-    </Dialog>
-  );
-}
-
 /**
- * Global shortcuts: the quick switcher, Settings, and the Nth project in switcher order. Digits are ignored while a dialog is
- * open so they never act behind one.
+ * Global shortcuts: the command palette, Settings, the Inbox, the stages and the Nth project in switcher order. They are
+ * ignored while a dialog is open so they never act behind one.
  */
-export function useProjectShortcuts(openQuick: () => void, dialogOpen: boolean) {
+export function useProjectShortcuts(openPalette: () => void, dialogOpen: boolean) {
   const projects = useStore(s => s.projects);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (is('app.quickSwitch', e)) { e.preventDefault(); if (!dialogOpen) openQuick(); return; }
+      if (is('app.palette', e)) { e.preventDefault(); if (!dialogOpen) openPalette(); return; }
       if (is('app.settings', e)) { e.preventDefault(); if (!dialogOpen) openSettings(); return; }
-      if (is('app.outline', e)) { e.preventDefault(); if (!dialogOpen) toggleOutline(); return; }
+      if (is('app.inbox', e)) { e.preventDefault(); if (!dialogOpen) openInbox(); return; }
       const stage = digitOf('app.stage', e);
       if (stage !== null) { e.preventDefault(); if (!dialogOpen) openStage(STAGES[stage - 1]); return; }
       const nth = digitOf('app.project', e);
@@ -133,11 +91,11 @@ export function useProjectShortcuts(openQuick: () => void, dialogOpen: boolean) 
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [projects, openQuick, dialogOpen]);
+  }, [projects, openPalette, dialogOpen]);
 }
 
-/** The three panes, in the order of their numbered titles: [1] sidebar, [2] chat, [3] side pane. */
-const PANES = ['.sidebar', '.chat', '.docs'];
+/** The three focus areas, in order: 1 the sidebar, 2 the page (its main surface), 3 the right column (or the legacy pane). */
+const PANES = ['.sidebar', 'main.chat .ws-main, main.chat', '.ws-column, .docs'];
 
 /**
  * ⌥⌘1/2/3 (Ctrl+Alt+1/2/3 elsewhere) move focus to a pane; the focused pane shows the accent frame. A hidden pane is
@@ -151,7 +109,7 @@ export function usePaneShortcuts(dialogOpen: boolean) {
       e.preventDefault();
       const s = getState();
       if (n === 1 && matchMedia('(max-width: 900px)').matches) setState({ sidebarOpen: true });
-      if (n === 3 && !s.docsOpen && s.appView === 'main') toggleDocs();
+      if (n === 3 && !s.docsOpen && hasLegacyPane(s)) toggleDocs();
       requestAnimationFrame(() => {
         const pane = document.querySelector<HTMLElement>(PANES[n - 1]);
         if (!pane) return;

@@ -42,27 +42,31 @@ const sum = (o: { define?: Partial<StageSummary['define']>; design?: Partial<Sta
 });
 const docs = (approved = 0, changed = 0, never = 0) => ({ approved, changed, never });
 
-const brief = (l: { id: string; status: string; tone: string; planFilter?: string }) => ({ id: l.id, status: l.status, tone: l.tone, ...(l.planFilter ? { planFilter: l.planFilter } : {}) });
+const brief = (l: { id: string; status: string; tone: string }) => ({ id: l.id, status: l.status, tone: l.tone });
 
-test('Define: the spec\'s approval state from the explicit document counts', () => {
+test('Define: the spec\'s approval state from the explicit document counts; an unapproved draft never shows "approved"', () => {
   assert.deepEqual(brief(defineLine(sum())), { id: 'define', status: 'not started', tone: 'idle' });
   const disc = defineLine(sum({ define: { discussions: { active: 1, ended: 1 } } }));
   assert.equal(disc.status, '2 chapters');
   assert.equal(disc.detail, '2 chapters · no spec yet');
-  assert.deepEqual(brief(defineLine(sum({ define: { documents: docs(0, 0, 1) } }))), { id: 'define', status: 'spec not approved', tone: 'attention' });
+  assert.deepEqual(brief(defineLine(sum({ define: { documents: docs(0, 0, 1) } }))), { id: 'define', status: 'spec draft', tone: 'idle' });
   assert.deepEqual(brief(defineLine(sum({ define: { documents: docs(1) } }))), { id: 'define', status: 'spec approved', tone: 'done' });
   const changed = defineLine(sum({ define: { documents: docs(1, 1) } }));
-  assert.deepEqual(brief(changed), { id: 'define', status: '1 spec changed', tone: 'changed' });
+  assert.deepEqual(brief(changed), { id: 'define', status: 'spec draft', tone: 'idle' });
   assert.equal(changed.detail, '1 spec changed since approval');
   assert.equal(defineLine(sum({ define: { documents: docs(2) } })).status, '2 specs approved');
+  // The bug: one approved spec and one never-approved draft read "spec approved". Any draft wins.
+  assert.deepEqual(brief(defineLine(sum({ define: { documents: docs(1, 0, 1) } }))), { id: 'define', status: 'spec draft', tone: 'idle' });
+  assert.equal(defineLine(sum({ define: { documents: docs(1, 1, 1) } })).status, '2 spec drafts');
 });
 
-test('Design: items with a UI waiting for design come first; then design documents and designed items', () => {
+test('Design: items with a UI waiting for design come first; then a design draft, designed items, the approved design', () => {
   assert.deepEqual(brief(designLine(sum())), { id: 'design', status: 'not started', tone: 'idle' });
   const todo = designLine(sum({ design: { needsDesign: 2, designed: 1 } }));
-  assert.deepEqual(brief(todo), { id: 'design', status: '2 items to design', tone: 'attention', planFilter: 'design' }, 'it links to Plan filtered to Design');
-  assert.equal(todo.detail, '2 items to design · 1 designed');
-  assert.equal(designLine(sum({ design: { documents: docs(0, 0, 1) } })).status, 'design not approved');
+  assert.deepEqual(brief(todo), { id: 'design', status: '2 to design', tone: 'idle' });
+  assert.equal(todo.detail, '2 roadmap items with a UI to design · 1 designed');
+  assert.equal(designLine(sum({ design: { documents: docs(0, 0, 1) } })).status, 'design draft');
+  assert.equal(designLine(sum({ design: { documents: docs(1, 1, 0), designed: 3 } })).status, 'design draft', 'a changed design is a draft, not designed');
   assert.deepEqual(brief(designLine(sum({ design: { designed: 3 } }))), { id: 'design', status: '3 items designed', tone: 'done' });
 });
 
@@ -79,24 +83,34 @@ test('Plan: one fact by priority (building → Ready → all done → items); ev
   assert.equal(planLine(sum({ plan: { byStatus: { specified: 5, done: 1 } } })).status, '6 items');
 });
 
-test('Plan: the technical design comes after building — changed (cyan), waiting for approval (amber), steps that still need one', () => {
+test('Plan: the technical design comes after building — a draft (changed or never approved), then steps that still need one', () => {
   const tech = (o: Partial<StageSummary['plan']>) => planLine(sum({ plan: { byStatus: { specified: 3, ready: 1 }, ready: 1, ...o } }));
   assert.deepEqual(brief(tech({ needsTechDesign: 2 })), { id: 'plan', status: '2 need tech design', tone: 'idle' });
   assert.equal(tech({ needsTechDesign: 2 }).detail, '4 items · 1 Ready · 2 steps need a technical design');
-  assert.deepEqual(brief(tech({ needsTechDesign: 2, documents: { approved: 0, changed: 0, never: 1 } })), { id: 'plan', status: 'needs your approval', tone: 'attention' });
-  assert.deepEqual(brief(tech({ documents: { approved: 1, changed: 1, never: 0 } })), { id: 'plan', status: 'tech design changed', tone: 'changed' });
+  assert.deepEqual(brief(tech({ needsTechDesign: 2, documents: { approved: 0, changed: 0, never: 1 } })), { id: 'plan', status: 'tech design draft', tone: 'idle' });
+  assert.deepEqual(brief(tech({ documents: { approved: 1, changed: 1, never: 0 } })), { id: 'plan', status: 'tech design draft', tone: 'idle' });
   assert.deepEqual(brief(tech({ needsTechDesign: 1, byStatus: { in_progress: 1 } })), { id: 'plan', status: '1 building', tone: 'active' });
 });
 
-test('Build: what waits for the owner first (fixed order), then active agents, then on/off', () => {
+test('Build: active agents, open tickets, on/off (what waits for the owner comes from the Inbox count)', () => {
   const b = (o: Partial<StageSummary['build']>) => buildLine(sum({ build: o }));
   assert.deepEqual(brief(b({})), { id: 'build', status: 'off', tone: 'idle' });
-  assert.deepEqual(brief(b({ mergesAwaitingOwner: 1, tickets: { escalated: 1 }, runningAgents: 3, workMode: true })), { id: 'build', status: '1 merge to approve', tone: 'attention' });
-  assert.equal(b({ tickets: { escalated: 2 } }).status, '2 escalated');
-  assert.equal(b({ tickets: { escalated: 2 } }).detail, '2 tickets escalated to you');
   assert.deepEqual(brief(b({ workMode: true, runningAgents: 2 })), { id: 'build', status: '2 agents active', tone: 'active' });
   assert.equal(b({ workMode: true, tickets: { working: 1, merged: 4 } }).status, '1 open ticket');
   assert.equal(b({ workMode: true, tickets: { merged: 2 } }).status, 'on · idle');
+});
+
+test('the one sidebar rule: a stage where anything waits for the owner shows the Inbox\'s "n to you"; the fact moves to the tooltip', () => {
+  const lines = stageLines(sum({ define: { documents: docs(1) }, build: { workMode: true, runningAgents: 2 } }), { define: 0, design: 0, plan: 0, build: 3 });
+  assert.deepEqual(lines.map(brief), [
+    { id: 'define', status: 'spec approved', tone: 'done' },
+    { id: 'design', status: 'not started', tone: 'idle' },
+    { id: 'plan', status: 'no roadmap yet', tone: 'idle' },
+    { id: 'build', status: '3 to you', tone: 'attention' },
+  ]);
+  assert.equal(lines[3].toYou, 3);
+  assert.equal(lines[3].detail, '3 items in the Inbox · 2 agents active · 0 open tickets');
+  assert.deepEqual(stageLines(sum()).map(l => l.tone), ['idle', 'idle', 'idle', 'idle'], 'no counts loaded: facts only, never amber');
 });
 
 test('every status is one short fact (at most STATUS_MAX characters with two-digit counts)', () => {
@@ -109,10 +123,11 @@ test('every status is one short fact (at most STATUS_MAX characters with two-dig
     sum({ plan: { byStatus: { ready: n }, ready: n } }), sum({ plan: { byStatus: { done: n } } }), sum({ plan: { byStatus: { specified: n } } }),
     sum({ plan: { byStatus: { specified: n }, needsTechDesign: n } }), sum({ plan: { byStatus: { specified: n }, documents: docs(0, n, n) } }),
     sum({ plan: { byStatus: { specified: n }, documents: docs(0, 0, n) } }),
-    sum({ build: { mergesAwaitingOwner: n } }), sum({ build: { tickets: { escalated: n } } }), sum({ build: { workMode: true, runningAgents: n } }),
+    sum({ build: { workMode: true, runningAgents: n } }),
     sum({ build: { workMode: true, tickets: { working: n } } }),
   ];
-  for (const c of cases) for (const l of stageLines(c)) assert.ok(l.status.length <= STATUS_MAX, `${l.id}: "${l.status}" is ${l.status.length} characters`);
+  const counts = { define: n, design: n, plan: n, build: n };
+  for (const c of cases) for (const l of [...stageLines(c), ...stageLines(c, counts)]) assert.ok(l.status.length <= STATUS_MAX, `${l.id}: "${l.status}" is ${l.status.length} characters`);
 });
 
 test('the lines read the real GET /projects/:id/stages counts', async () => {
@@ -135,7 +150,7 @@ test('the lines read the real GET /projects/:id/stages counts', async () => {
     await t.say('@GPT write the spec');
     const doc = (await t.api(`/projects/${t.project.id}/documents`)).body.documents[0];
     if (doc.kind === 'spec') {
-      assert.equal((await lines())[0].status, 'spec not approved');
+      assert.equal((await lines())[0].status, 'spec draft');
       const full = (await t.api(`/documents/${doc.id}`)).body;
       await t.api(`/documents/${doc.id}/versions/${full.head.id}/approve`, { method: 'POST', body: {} });
       assert.equal((await lines())[0].status, 'spec approved');

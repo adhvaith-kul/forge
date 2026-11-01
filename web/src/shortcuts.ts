@@ -29,17 +29,17 @@ const digit = (e: Keys, from: number, to: number) => {
 };
 
 const LIST = [
-  { id: 'app.quickSwitch', group: 'Anywhere', label: 'Switch project', keys: m => (m ? '⌘K' : 'Ctrl+K'),
+  { id: 'app.palette', group: 'Anywhere', label: 'Search and commands: go to a stage, chapter, document, roadmap item, ticket, setting or project', keys: m => (m ? '⌘K' : 'Ctrl+K'),
     match: (e, m) => cmd(e, m) && e.key.toLowerCase() === 'k' },
+  // e.code, not e.key: ⌥0 types "º" on macOS.
+  { id: 'app.inbox', group: 'Anywhere', label: 'Open the Inbox', keys: m => (m ? '⌥0' : 'Alt+Shift+0'),
+    match: (e, m) => (m ? e.altKey && !e.shiftKey : e.altKey && e.shiftKey) && !e.metaKey && !e.ctrlKey && e.code === 'Digit0' },
   { id: 'app.project', group: 'Anywhere', label: 'Open the Nth project (in switcher order)', keys: m => (m ? '⌃1 – ⌃9' : 'Alt+1 – Alt+9'),
     match: (e, m) => (m ? e.ctrlKey && !e.metaKey && !e.altKey : e.altKey && !e.ctrlKey && !e.metaKey) && !e.shiftKey && digit(e, 1, 9) },
-  { id: 'app.pane', group: 'Anywhere', label: 'Focus [1] sidebar, [2] chat, [3] side pane', keys: m => (m ? '⌥⌘1 – ⌥⌘3' : 'Ctrl+Alt+1 – Ctrl+Alt+3'),
+  { id: 'app.pane', group: 'Anywhere', label: 'Focus 1 the sidebar, 2 the page, 3 the right column', keys: m => (m ? '⌥⌘1 – ⌥⌘3' : 'Ctrl+Alt+1 – Ctrl+Alt+3'),
     match: (e, m) => (m ? e.metaKey && e.altKey && !e.ctrlKey : e.ctrlKey && e.altKey && !e.metaKey) && !e.shiftKey && digit(e, 1, 3) },
   { id: 'app.stage', group: 'Anywhere', label: 'Go to stage 1 Define, 2 Design, 3 Plan, 4 Build', keys: m => (m ? '⌥1 – ⌥4' : 'Alt+Shift+1 – Alt+Shift+4'),
     match: (e, m) => (m ? e.altKey && !e.shiftKey : e.altKey && e.shiftKey) && !e.metaKey && !e.ctrlKey && digit(e, 1, 4) },
-  // e.code, not e.key: ⌥R types "®" on macOS.
-  { id: 'app.outline', group: 'Anywhere', label: 'Show or hide the roadmap outline in the sidebar', keys: m => (m ? '⌥R' : 'Alt+R'),
-    match: e => e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey && e.code === 'KeyR' },
   { id: 'app.settings', group: 'Anywhere', label: 'Open Settings', keys: m => (m ? '⌘,' : 'Ctrl+,'),
     match: (e, m) => cmd(e, m) && e.key === ',' },
 
@@ -50,7 +50,7 @@ const LIST = [
   { id: 'composer.acceptMention', group: 'Message box', label: 'Accept the highlighted @name suggestion', keys: () => 'Tab',
     match: e => e.key === 'Tab' && plain(e) },
   // e.code, not e.key: ⌥N is a dead key on macOS.
-  { id: 'room.newTopic', group: 'Message box', label: 'New topic: close this chapter and start the next; the lead agent proposes a title', keys: m => (m ? '⌥N' : 'Alt+N'),
+  { id: 'room.newTopic', group: 'Message box', label: 'Close chapter: file this chapter and start the next; the lead agent proposes a title', keys: m => (m ? '⌥N' : 'Alt+N'),
     match: e => e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey && e.code === 'KeyN' },
   { id: 'composer.cancel', group: 'Message box', label: 'Close suggestions, or cancel a reply or edit', keys: () => 'Esc',
     match: e => e.key === 'Escape' && plain(e) },

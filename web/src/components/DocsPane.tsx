@@ -87,7 +87,8 @@ function LibraryTab({ tab }: { tab: 'knowledge' | 'sources' }) {
 
 // ------------------------------------------------------------------ documents
 
-function DocumentsTab() {
+/** The open room's documents: the picker, the selected document and its versions. Define's Spec view shows it as its main surface. */
+export function DocumentsTab() {
   const docs = useStore(s => s.docs);
   const selected = useStore(s => s.selectedDocId);
   const detail = useStore(s => s.docDetail);

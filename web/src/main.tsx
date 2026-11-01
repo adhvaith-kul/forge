@@ -13,6 +13,7 @@ import './styles/tokens.css';
 import './styles/base.css';
 import './ui/ui.css';
 import './styles/app.css';
+import './styles/shell.css';
 import { App } from './App.tsx';
 import { initAppearance } from './theme.ts';
 

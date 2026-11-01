@@ -13,9 +13,10 @@ import {
   ROADMAP_STATUSES, type RoadmapEvent, type RoadmapItem, type RoadmapLevel, type RoadmapLink, type RoadmapNode, type RoadmapStage, type RoadmapStatus,
 } from '../types.ts';
 import { participantInk, timeLabel } from '../lib.ts';
-import { Button, Checkbox, EmptyState, HelpPanel, HelpToggle, IconButton, RowButton, Segmented, Select, SidePane, confirmAction, cx, SectionHeader, LinkButton, ParticipantName, Tag, useSidePane, Twisty } from '../ui/index.ts';
+import { Button, Checkbox, EmptyState, HelpPanel, HelpToggle, IconButton, RowButton, Segmented, Select, SidePane, confirmAction, cx, SectionHeader, LinkButton, ParticipantName, Tag, useSidePane, Twisty, PageHeader } from '../ui/index.ts';
 import { scrollMotion } from '../theme.ts';
-import { PlanViewSwitch } from './Chat.tsx';
+import { planViews } from './Chat.tsx';
+import { STAGE_NAME, STAGE_NUMBER } from '../routes.ts';
 import { is } from '../shortcuts.ts';
 
 // ------------------------------------------------------------------ fixed mappings
@@ -211,16 +212,10 @@ export function RoadmapFull() {
   const total = data?.tree.reduce((n, p) => n + p.progress.total, 0) ?? 0;
   const done = data?.tree.reduce((n, p) => n + p.progress.done, 0) ?? 0;
   return (
-    <main className="chat rm-main" aria-label="Roadmap">
-      <header className="chat-head">
-        <IconButton label="Open sidebar" icon="menu" className="mobile-only" onClick={() => setState({ sidebarOpen: true })} />
-        <div className="chat-title">
-          <span className="group-title">Roadmap</span>
-          {project && <span className="usage-sub">{project.name}{total > 0 && ` · ${done}/${total} done`}</span>}
-        </div>
-        {/* Plan's two views: the Engineering room and this roadmap (the same switch is in the room's header). */}
-        <div className="head-right"><PlanViewSwitch value="roadmap" /></div>
-      </header>
+    <main className="chat page-main rm-main" aria-label="Plan">
+      {/* Plan's two views (Roadmap | Chat) share one switch with the Engineering chat's header. */}
+      <PageHeader n={STAGE_NUMBER.plan} title={STAGE_NAME.plan} views={planViews('roadmap')}
+        meta={project && total > 0 ? `${done}/${total} done` : undefined} />
       <div className="page-scroll"><div className="page"><RoadmapBody /></div></div>
     </main>
   );

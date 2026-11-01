@@ -14,3 +14,6 @@ export { Popover, Menu, MenuItem, MenuItemRadio, MenuItemCheckbox, MenuSeparator
 export { Listbox, ListboxView, Select, MultiSelect, ComboboxPopup, listKey, optionText, type ListOption } from './overlay/Listbox.tsx';
 export { confirmAction, ConfirmHost } from './overlay/Confirm.tsx';
 export { TooltipLayer } from './overlay/Tooltip.tsx';
+// The shell's building blocks (docs/DESIGN.md → How to build a stage body)
+export { PageHeader, HeaderActivity, configurePageHeader, type PageHeaderProps, type PageHeaderViews } from './PageHeader.tsx';
+export { StageWorkspace, ColumnToggle, useWorkspaceColumn, COLUMN, type StageWorkspaceProps } from './StageWorkspace.tsx';

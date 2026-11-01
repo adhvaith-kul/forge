@@ -67,6 +67,8 @@ export interface MessageMeta {
   roadmapChanges?: { count: number; summary: string };
   /** The owner addressed @CTO in this message (server engine). */
   askedCto?: boolean;
+  /** The owner's answer to an agent's decision request, posted from the Inbox (server/core/decisions.ts). */
+  decision?: { requestId: string; question: string; option: number; label: string; note: string | null };
   /** Written by the project's CTO (participantId is CTO_PARTICIPANT_ID). */
   cto?: boolean;
 }
@@ -129,7 +131,38 @@ export type AppEvent =
   | { type: 'work_mode.updated'; projectId: string; on: boolean }
   | { type: 'cto.updated'; projectId: string; what: string }
   | { type: 'settings.updated'; what: string }
-  | { type: 'room.updated'; projectId: string; groupId: string };
+  | { type: 'room.updated'; projectId: string; groupId: string }
+  | { type: 'decision.updated'; projectId: string };
+
+// ---------- the Inbox (server/http/api-inbox.ts) ----------
+export type InboxStage = 'define' | 'design' | 'plan' | 'build';
+export type InboxKind = InboxItem['kind'];
+export interface DecisionOption { label: string; consequence: string }
+interface InboxBase {
+  /** Stable key `<kind>:<record id>`. */
+  id: string;
+  /** null: project-wide (an account, knowledge added outside a chat). */
+  stage: InboxStage | null;
+  title: string;
+  /** The object it is about, shown as "Stage › where". */
+  where: string;
+  createdAt: string;
+}
+/** One thing waiting for the owner; each kind is created and cleared by an explicit event (see the server file). */
+export type InboxItem = InboxBase & (
+  | { kind: 'chapter_title'; groupId: string; discussionId: string; n: number; state: 'closing' | 'proposed'; proposedTitle: string | null }
+  | { kind: 'document_version' | 'design_version'; documentId: string; versionId: string; number: number; approvedNumber: number | null; note: string }
+  | { kind: 'knowledge'; itemId: string; kbKind: string; body: string }
+  | { kind: 'decision'; requestId: string; participantId: string; options: DecisionOption[]; recommended: number | null; documentId: string | null; section: string | null; discussionId: string }
+  | { kind: 'cto_question'; questionId: string; options: string[]; blocksTickets: string[] }
+  | { kind: 'worker_input'; nodeId: string; ticketId: string | null; waitingFor: string | null }
+  | { kind: 'merge'; mergeId: string; ticketId: string; reasons: string[] }
+  | { kind: 'ticket_escalated'; ticketId: string; reason: string | null }
+  | { kind: 'agent_failed'; nodeId: string; ticketId: string | null; error: string | null }
+  | { kind: 'account'; provider: string; detail: string | null }
+);
+export interface InboxCounts { define: number; design: number; plan: number; build: number; project: number; total: number }
+export interface InboxView { items: InboxItem[]; counts: InboxCounts }
 
 // ---------- usage (server/usage) ----------
 /** One plan-limit window, exactly as the provider reported it. */
