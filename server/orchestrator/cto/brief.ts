@@ -70,10 +70,19 @@ export function agentLine(n: AgentNode): string {
     `${n.ticketId ? ` · ticket ${n.ticketId}` : ''} · ${n.tokens.total} tokens`;
 }
 
-function specLinks(nodes: TreeNode[], out: string[] = []): string[] {
+function specLinks(nodes: TreeNode[], type: 'spec' | 'tech' = 'spec', out: string[] = []): string[] {
   for (const n of nodes) {
-    for (const l of n.links) if (l.type === 'spec') out.push(`- ${n.title} [${n.id}]: document ${l.ref}${l.section ? ` § ${l.section}` : ''}${l.version ? ` v${l.version}` : ''}`);
-    specLinks(n.children, out);
+    for (const l of n.links) if (l.type === type) out.push(`- ${n.title} [${n.id}]: document ${l.ref}${l.section ? ` § ${l.section}` : ''}${l.version ? ` v${l.version}` : ''}`);
+    specLinks(n.children, type, out);
+  }
+  return out;
+}
+
+/** Steps flagged "needs technical design" (the Engineering room's work) that are not Ready yet. */
+function techPending(nodes: TreeNode[], out: string[] = []): string[] {
+  for (const n of nodes) {
+    if (!n.children.length && n.needsTechDesign && ['planned', 'specified', 'designed'].includes(n.status)) out.push(`- ${n.title} [${n.id}]`);
+    techPending(n.children, out);
   }
   return out;
 }
@@ -89,6 +98,11 @@ export function renderBrief(d: BriefDeps, projectId: string): string {
   if (p.instructions.trim()) charter.push('', 'Owner instructions:', p.instructions.trim());
   const specs = specLinks(tree);
   charter.push('', specs.length ? `Spec links:\n${specs.join('\n')}` : 'Spec links: none recorded on the roadmap yet.');
+  // Steps flagged "needs technical design" become Ready only with a "tech" link to an approved technical design.
+  const tech = specLinks(tree, 'tech');
+  if (tech.length) charter.push('', `Technical design links:\n${tech.join('\n')}`);
+  const pending = techPending(tree);
+  if (pending.length) charter.push('', `Waiting for an approved technical design (the Engineering room's work; not Ready yet):\n${pending.join('\n')}`);
   sec['Project charter'] = charter.join('\n');
 
   const tickets = d.tickets.list(projectId);

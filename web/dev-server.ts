@@ -108,7 +108,14 @@ Risks I'd watch: write amplification on \`score\` (fine below ~5k req/s), and mi
 
 // Dev-only switches for exercising the provider banner (A4) without real providers.
 let chatgptSignedOut = false;
+/** A closed chapter: the lead proposes its title and summary through the typed tool (the fake's fixed proposal). */
+const chapterProposal = (req: TurnRequest): FakeReply | undefined => (req.tools?.some(x => x.name === 'chapter_summary')
+  ? { toolCalls: [{ name: 'chapter_summary', arguments: { title: 'Kick-off and scope',
+    summary: 'We agreed what this chapter covered and what comes next. The open questions are listed in the document.' } }], text: '' }
+  : undefined);
 const devSwitch = (req: TurnRequest): FakeReply | undefined => {
+  const chapter = chapterProposal(req);
+  if (chapter) return chapter;
   const t = lastText(req);
   // Checked newest-first: a stateless participant's input also contains earlier owner messages.
   if (t.lastIndexOf('[simulate signed out]') > t.lastIndexOf('[simulate usage limit]')) {
@@ -199,6 +206,8 @@ const gpt = (req: TurnRequest, n: number): FakeReply => {
 };
 
 const claude = (req: TurnRequest, n: number): FakeReply => {
+  const chapter = chapterProposal(req);
+  if (chapter) return chapter;
   if (isWrap(req)) return { toolCalls: wrapKnowledge, text: SYNTH.replace('GPT** prefers', 'GPT** still prefers'), chunkDelayMs: 8 };
   const doc = discDoc(req);
   // Dev-only: '[simulate revision]' rewrites the document with one removal, one addition and one change (D4 demo).

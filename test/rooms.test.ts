@@ -10,6 +10,7 @@ import { Artifacts } from '../server/core/artifacts.ts';
 import { Knowledge } from '../server/core/knowledge.ts';
 import { Rooms } from '../server/core/rooms.ts';
 import { Roadmap, type Actor } from '../server/core/roadmap.ts';
+import { ownerRecipients } from '../server/core/mentions.ts';
 
 const isChapterRun = (req: TurnRequest) => !!req.tools?.some(t => t.name === 'chapter_summary');
 const inputText = (req: TurnRequest) => req.input.map(i => i.text).join('\n');
@@ -82,6 +83,9 @@ test('an @mentioned guest from another room answers in this room, recorded here;
     const pm = product.participants.find((p: any) => p.name === 'PM');
     const last = ((await t.api(`/discussions/${product.current.id}`)).body.messages as any[]).filter(m => m.authorKind === 'agent').at(-1);
     assert.equal(last.participantId, pm.id);
+    // @all means the room's members; a guest answers only when named (server/core/mentions.ts, as the engine calls it).
+    const members = product.participants.map((p: any) => ({ id: p.id, handle: p.handle }));
+    assert.deepEqual(ownerRecipients('@all thoughts?', members, [{ id: designer.id, handle: 'Designer' }]).sort(), members.map((m: any) => m.id).sort());
   } finally { await t.close(); }
 });
 
