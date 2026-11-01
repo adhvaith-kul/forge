@@ -282,7 +282,7 @@ function Repositories() {
       </span>
       {expanded && <>
       <p className="hint">
-        Cloned locally and opened read-only — participants can read and search the code, never change it.
+        Cloned to this Mac and opened read-only. Agents can read and search the code but never change it.
         {gh ? ' GitHub CLI detected: issue and PR metadata is available.' : ' Install and sign in to the GitHub CLI (gh) for issue and PR metadata.'}
       </p>
       <ul className="source-list">

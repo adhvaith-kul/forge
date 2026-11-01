@@ -217,8 +217,8 @@ function DefaultsTab() {
   if (!settings) return <p className="hint">Loading…</p>;
   return (
     <>
-      <p className="hint settings-lead">Defaults are copied when a project and its rooms are created. Existing rooms and projects keep their own settings,
-        and each can still be changed on its own (a room's members in its Room settings).</p>
+      <p className="hint settings-lead">Defaults are copied when a project and its chats are created. Existing projects and chats keep their own settings,
+        and you can change each one separately (a chat's agents in its Chat settings).</p>
       <DiscussionDefaultsCard value={settings.defaults.discussions} />
       <WorkDefaultsCard value={settings.defaults.work} />
     </>
