@@ -38,9 +38,9 @@ test('B3: one living document per discussion, edited directly; messages record t
 
     // Every turn tells the model about the document; instructions say how to use it.
     const claudeReq = t.claude.calls[0].req;
-    assert.match(claudeReq.input.at(-1)!.text, new RegExp(`Discussion document: "Assessment spec" \\[${docId}\\], v1 \\(draft, never approved\\)`));
+    assert.match(claudeReq.input.at(-1)!.text, new RegExp(`Room document: "Assessment spec" \\[${docId}\\], v1 \\(draft, never approved\\)`));
     assert.match(claudeReq.instructions, /Do not paste the document's content into the chat/);
-    assert.match(t.gpt.calls[0].req.input.at(-1)!.text, /Discussion document: none yet/);
+    assert.match(t.gpt.calls[0].req.input.at(-1)!.text, /Room document: none yet/);
 
     // Owner approves the version.
     const ver = (await t.api(`/documents/${docId}`)).body.head;

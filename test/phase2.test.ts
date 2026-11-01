@@ -39,7 +39,7 @@ test('D1: review lists unapproved document versions and proposed knowledge, per 
   } finally { await t.close(); }
 });
 
-test('C2: Finish applies only the ticked approvals atomically, then ends; unticked items stay proposed', async () => {
+test('C2: Finish applies only the ticked approvals atomically and ends nothing (chapters end only by New topic / Close chapter); unticked items stay proposed', async () => {
   const t = await boot(script());
   try {
     await t.say('@GPT draft it');
@@ -57,12 +57,12 @@ test('C2: Finish applies only the ticked approvals atomically, then ends; untick
     const res = await t.api(`/discussions/${t.discussion.id}/finish`, { method: 'POST',
       body: { approveKnowledge: [decision.id], approveVersionId: review.documents[0].head.id } });
     assert.equal(res.status, 200);
-    assert.equal(res.body.discussion.status, 'ended');
+    assert.equal(res.body.discussion.status, 'active', 'Finish ends nothing');
     assert.equal(res.body.remaining, 1, 'the unticked question is still awaiting review');
     assert.equal((await t.api(`/knowledge/${decision.id}`)).body.item.status, 'approved');
     assert.equal((await t.api(`/knowledge/${question.id}`)).body.item.status, 'proposed');
     assert.equal((await t.api(`/discussions/${t.discussion.id}`)).body.document.approvedNumber, 1);
-    assert.equal((await t.api(`/discussions/${t.discussion.id}/finish`, { method: 'POST', body: {} })).status, 409);
+    assert.equal((await t.api(`/discussions/${t.discussion.id}/finish`, { method: 'POST', body: {} })).status, 200, 'Finish can be used again in the same chapter');
   } finally { await t.close(); }
 });
 

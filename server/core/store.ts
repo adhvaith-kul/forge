@@ -29,6 +29,8 @@ export interface Group {
   stage: GroupStage;
   /** Set when the group was retired in favour of its stage's room (kept, hidden). */
   archivedAt: string | null;
+  /** Explicit: this group is its stage's room (set once, by Rooms.ensure). */
+  isRoom: boolean;
   defaultRoute: string; defaultMode: Mode; autoLimit: number; settleCeiling: number; approveEach: boolean;
   /** Owner setting: tool-call rounds one reply may make (GPT and OpenRouter; Claude Code runs its own loop). */
   maxToolRounds: number;
@@ -129,7 +131,7 @@ const mapProject = (r: Row): Project => ({
 });
 const mapGroup = (r: Row): Group => ({
   id: r.id, projectId: r.project_id, name: r.name, instructions: r.instructions, stage: (GROUP_STAGES as readonly string[]).includes(r.stage) ? r.stage : 'define',
-  archivedAt: r.archived_at ?? null, defaultRoute: r.default_route,
+  archivedAt: r.archived_at ?? null, isRoom: !!r.is_room, defaultRoute: r.default_route,
   defaultMode: r.default_mode, autoLimit: r.auto_limit, settleCeiling: r.settle_ceiling, approveEach: !!r.approve_each,
   maxToolRounds: r.max_tool_rounds ?? 40,
   synthesizerId: r.synthesizer_id, createdAt: r.created_at, lastActivityAt: r.last_activity_at,
@@ -231,6 +233,7 @@ export class Store {
       .all(projectId).map(mapGroup);
   }
   archiveGroup(id: string) { this.db.prepare('UPDATE groups SET archived_at=? WHERE id=?').run(nowIso(), id); }
+  markRoom(id: string) { this.db.prepare('UPDATE groups SET is_room=1 WHERE id=?').run(id); }
   updateGroup(id: string, patch: Partial<Omit<Group, 'id' | 'projectId' | 'createdAt' | 'lastActivityAt' | 'stage'>>) {
     const cur = this.group(id); if (!cur) throw new Error('group not found');
     const n = merge(cur, patch);
