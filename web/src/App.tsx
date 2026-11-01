@@ -12,7 +12,6 @@ import { CommandPalette } from './components/Palette.tsx';
 import { paneLayout, sidebarMode } from './layout.ts';
 import { BriefingDialog } from './components/Knowledge.tsx';
 import { UsageDashboard } from './components/Usage.tsx';
-import { RoadmapFull } from './components/Roadmap.tsx';
 import { BuildView } from './components/Build.tsx';
 import { token } from './api.ts';
 import { ConfirmHost, Toast, TooltipLayer, configurePageHeader } from './ui/index.ts';
@@ -83,14 +82,11 @@ export function App() {
       ) : appView === 'work' ? (
         // Stage 4 · Build: the CTO and its team, with sub-tabs.
         <BuildView key={`build-${projectId ?? 'none'}`} />
-      ) : appView === 'roadmap' ? (
-        // Stage 3 · Plan, its Roadmap view: the roadmap, full width (its Room view is the Engineering room).
-        <RoadmapFull key={`roadmap-${projectId ?? 'none'}`} />
       ) : (<>
         {/* Keyed by project: local UI state (open forms, filters, expanded rows) never carries over to another project. */}
         <Chat key={`chat-${projectId ?? 'none'}`} onSettings={participantId => setDialog({ kind: 'settings', participantId })}
           onBriefing={() => setDialog({ kind: 'briefing' })} onProviders={openAccounts} onNewProject={() => setDialog({ kind: 'project' })} />
-        {/* LEGACY side pane (Design and Plan rooms only; see hasLegacyPane). */}
+        {/* LEGACY side pane (the Design room only; see hasLegacyPane). */}
         {legacyPane && docsOpen && <div className="pane-scrim" onClick={toggleDocs} aria-hidden="true" />}
         {legacyPane && <DocsPane key={`pane-${projectId ?? 'none'}`} />}
       </>)}

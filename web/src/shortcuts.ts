@@ -76,6 +76,15 @@ const LIST = [
   { id: 'roadmap.moveDown', group: 'Roadmap', label: 'Move the item down among its siblings', keys: m => (m ? '⌥↓' : 'Alt+↓'),
     match: e => e.key === 'ArrowDown' && e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey },
 
+  { id: 'plan.check', group: 'Roadmap', label: 'Plan: check or uncheck the row (for Mark Ready on several)', keys: () => 'X',
+    match: e => e.key.toLowerCase() === 'x' && plain(e) },
+  { id: 'plan.ready', group: 'Roadmap', label: 'Plan: Mark Ready (the checked rows, or the focused one)', keys: () => 'R',
+    match: e => e.key.toLowerCase() === 'r' && plain(e) },
+  { id: 'plan.add', group: 'Roadmap', label: 'Plan: add an item next to the focused one', keys: () => 'N',
+    match: e => e.key.toLowerCase() === 'n' && plain(e) },
+  { id: 'plan.search', group: 'Roadmap', label: 'Plan: search the roadmap', keys: () => '/',
+    match: e => e.key === '/' && !e.metaKey && !e.ctrlKey && !e.altKey },
+
   { id: 'chart.enterPane', group: 'Views', label: 'Org chart: move into the selected box\'s side pane', keys: () => 'Enter',
     match: e => e.key === 'Enter' && plain(e) },
   { id: 'pane.full', group: 'Views', label: 'Side pane: full width / back', keys: m => (m ? '⌥Enter' : 'Alt+Enter'),

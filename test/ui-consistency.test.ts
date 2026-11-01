@@ -75,10 +75,11 @@ test('Prose reads on the grid: one row per line, one blank row between blocks, n
   assert.match(base, /\.prose \.md li \{ margin: 0; \}/);
 });
 
-test('no empty placeholders: Plan shows the Next up item\'s details when nothing is selected', () => {
-  const rm = fs.readFileSync(path.join(web, 'components', 'Roadmap.tsx'), 'utf8');
-  assert.doesNotMatch(rm, /Select an item to see/);
-  assert.match(rm, /const nextPlace = !sel && data\.nextUp\[0\] \? index\.get\(data\.nextUp\[0\]\.id\) : undefined;/);
+test('no empty placeholders: Plan\'s column shows Details only with a selection, otherwise the Engineering chat', () => {
+  const plan = fs.readFileSync(path.join(web, 'components', 'Plan.tsx'), 'utf8');
+  assert.doesNotMatch(plan, /Select an item to see/);
+  assert.match(plan, /const shownTab: ColumnTab = tab === 'details' && !selected \? 'chat' : tab;/);
+  assert.match(plan, /\.\.\.\(hasSelection \? \[\{ id: 'details' as const, label: 'Details' \}\] : \[\]\)/);
 });
 
 test('Compact density has no zero spacing step (labels never glue to the box below), and the strict Grid density is gone', () => {
@@ -95,7 +96,9 @@ test('pages are laid out by the layout, not guessed: no "100vh − Npx" heights;
   assert.deepEqual(guessed, []);
   const ui = css[2];
   assert.match(ui, /\.page \{[^}]*max-width: var\(--page-max\);[^}]*margin-inline: auto;/);
-  for (const f of ['components/Usage.tsx', 'components/Settings.tsx', 'components/Build.tsx', 'components/Roadmap.tsx']) {
+  // Plan is a stage body (StageWorkspace: the roadmap main, the column beside it), not a centred page.
+  assert.match(fs.readFileSync(path.join(web, 'components', 'Plan.tsx'), 'utf8'), /<StageWorkspace id=\{COL\}/);
+  for (const f of ['components/Usage.tsx', 'components/Settings.tsx', 'components/Build.tsx']) {
     const s = fs.readFileSync(path.join(web, f), 'utf8');
     assert.match(s, /page-scroll/, `${f} uses the shared page scroll`);
     assert.match(s, /className=\{?[`"']page[ `"']/, `${f} uses the shared centred page`);

@@ -2,9 +2,12 @@
 //  - Define is built on the shell's building blocks (the reference example in docs/DESIGN.md → How to build a stage
 //    body): view switch Spec | Chat; Spec = the spec as the main surface and the conversation in a StageWorkspace column;
 //    Chat = the conversation full width.
-//  - Design and Plan still show the conversation full width with the LEGACY side pane beside it (App.tsx renders
-//    DocsPane for them). Their stage builders replace this with their own bodies; nothing new should use the side pane.
-import { activeProject, openRoadmapView, openRoomView, openStage, setDefineView, toggleDocs, useStore, type StageId } from '../store.ts';
+//  - Plan is its own body (components/Plan.tsx): Roadmap (the tree-table, details / Engineering chat / technical design in
+//    the column) | Chat.
+//  - Design still shows the conversation full width with the LEGACY side pane beside it (App.tsx renders DocsPane for
+//    it). Its stage builder replaces this with its own body; nothing new should use the side pane.
+import { activeProject, openRoomView, setDefineView, toggleDocs, useStore, type StageId } from '../store.ts';
+import { PlanRoom } from './Plan.tsx';
 import { STAGE_NAME, STAGE_NUMBER } from '../routes.ts';
 import { Button, ColumnToggle, EmptyState, HeaderActivity, IconButton, PageHeader, StageWorkspace, type PageHeaderViews } from '../ui/index.ts';
 import { ChapterMenu, RoomConversation, RoomParticipants, roomMenuItems, useRoomActivity, useRoomShortcuts } from './RoomConversation.tsx';
@@ -27,6 +30,7 @@ export function Chat(actions: ChatActions) {
   if (!groupView) return <EmptyMain onNewProject={actions.onNewProject} />;
   const stage: StageId = room?.stage ?? groupView.group.stage ?? 'define';
   if (stage === 'define') return <DefineRoom {...actions} />;
+  if (stage === 'plan') return <PlanRoom {...actions} />;
   return <LegacyRoom {...actions} stage={stage} />;
 }
 
@@ -35,8 +39,8 @@ export function Chat(actions: ChatActions) {
  * progress (Stop only when the conversation is not on screen; otherwise its activity line has it), the participants,
  * the chapter menu, and ⋯ with the room's own actions.
  */
-function RoomHeader({ stage, actions, views, conversationVisible, extra }: {
-  stage: StageId; actions: ChatActions; views?: PageHeaderViews<string>; conversationVisible: boolean; extra?: ReactNode;
+export function RoomHeader({ stage, actions, views, conversationVisible, extra, meta }: {
+  stage: StageId; actions: ChatActions; views?: PageHeaderViews<string>; conversationVisible: boolean; extra?: ReactNode; meta?: string;
 }) {
   const room = useStore(s => openRoomView(s));
   const groupView = useStore(s => s.groupView);
@@ -46,7 +50,7 @@ function RoomHeader({ stage, actions, views, conversationVisible, extra }: {
   return (
     <PageHeader n={STAGE_NUMBER[stage]} title={STAGE_NAME[stage]} titleTip={`${room?.name ?? groupView?.group.name ?? ''} chat`}
       object={chapter ? `Chapter ${chapter.n}` : undefined} objectTip={chapter ? `The current chapter of the ${room?.name} chat` : undefined}
-      views={views}
+      views={views} meta={meta}
       activity={<HeaderActivity count={activity.count} label={activity.count === 1 ? 'reply' : 'replies'}
         onStop={conversationVisible ? undefined : activity.stop} />}
       actions={<>{extra}<RoomParticipants onSettings={actions.onSettings} /><ChapterMenu /></>}
@@ -79,30 +83,17 @@ function DefineRoom(actions: ChatActions) {
   );
 }
 
-/** LEGACY (until the Design and Plan stage bodies replace it): the conversation full width, the old side pane beside it. */
+/** LEGACY (until the Design stage body replaces it): the conversation full width, the old side pane beside it. */
 function LegacyRoom({ stage, ...actions }: ChatActions & { stage: StageId }) {
   return (
     <main className="chat page-main" aria-label={STAGE_NAME[stage]}>
-      <RoomHeader stage={stage} actions={actions} views={stage === 'plan' ? planViews('room') as PageHeaderViews<string> : undefined}
-        conversationVisible extra={<LegacyPaneToggle />} />
+      <RoomHeader stage={stage} actions={actions} conversationVisible extra={<LegacyPaneToggle />} />
       <RoomConversation variant="full" onProviders={actions.onProviders} />
     </main>
   );
 }
 
-/**
- * Plan has one stage and two views: the Engineering chat, where the technical design is discussed and work is broken
- * into steps, and the Roadmap, the full editor. Both headers use this switch.
- */
-export function planViews(value: 'room' | 'roadmap'): PageHeaderViews<'room' | 'roadmap'> {
-  return {
-    label: 'Plan view', value,
-    options: [{ value: 'roadmap', label: 'Roadmap' }, { value: 'room', label: 'Chat' }],
-    onChange: v => { if (v !== value) { if (v === 'roadmap') openRoadmapView(); else openStage('plan'); } },
-  };
-}
-
-/** LEGACY: shows or hides the old side pane (Design and Plan rooms only, until their stage bodies replace it). */
+/** LEGACY: shows or hides the old side pane (the Design room only, until its stage body replaces it). */
 function LegacyPaneToggle() {
   const open = useStore(s => s.docsOpen);
   return <IconButton icon="pane" className="pane-toggle" onClick={toggleDocs} pressed={open} label={`${open ? 'Hide' : 'Show'} the side pane`} />;
