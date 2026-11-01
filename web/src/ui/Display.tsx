@@ -69,7 +69,7 @@ export function SectionHeader({ title, count, meta, actions, as: Tag = 'h3', id,
 }) {
   return (
     <div className={cx('section-h', className)}>
-      <Tag className="section-h-title" id={id}>{title}{count != null && <span className="section-h-count">({count})</span>}</Tag>
+      <Tag className="section-h-title" id={id}>{title}{count != null && <span className="section-h-count">{count}</span>}</Tag>
       {meta && <span className="section-h-meta">{meta}</span>}
       {actions && <span className="section-h-actions">{actions}</span>}
     </div>

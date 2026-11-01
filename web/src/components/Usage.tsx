@@ -2,7 +2,7 @@
 // Everything shown comes from the server: plan limits are provider-reported (read from the owner's Claude Code and Codex
 // logins, and the OpenRouter key); consumption is measured by the app from recorded runs. Nothing is projected or estimated.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { closeUsage, openSettings, openUsage, refreshUsageNow, setUsageDays, useStore } from '../store.ts';
+import { openSettings, openUsage, refreshUsageNow, setUsageDays, useStore } from '../store.ts';
 import type { LimitWindow, LimitsSnapshot, OpenRouterUsage, ProjectUsage, ProviderId, ProviderProjectUsage, RecentRun, UsageCell, UsageField, UsageSums, UsageView } from '../types.ts';
 import { LIMIT_RESET_LABEL, planLabel, providerLabel, usd } from '../lib.ts';
 import { Button, Card, CardRow, Chip, EmptyState, Icon, IconButton, LinkButton, Meter, SectionHeader, Segmented, SeriesSwatch, Status, cx, MenuItem, SERIES as UI_SERIES, type MeterTone, PageHeader } from '../ui/index.ts';
@@ -140,7 +140,7 @@ export function UsageDashboard() {
   };
 
   return (
-    <main className="chat page-main usage-main" aria-label="Usage">
+    <main className="chat page-main" aria-label="Usage">
       <PageHeader title="Usage" meta="all projects"
         primary={<Button size="sm" onClick={() => void refresh()} loading={busy === 'all'}><Icon name="retry" size={14} /> Refresh all</Button>} />
       <div className="page-scroll">

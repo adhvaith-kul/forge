@@ -22,7 +22,7 @@ import {
 } from '../ui/index.ts';
 import { Markdown } from './Markdown.tsx';
 import { ChangesView } from './Changes.tsx';
-import { DocEditor, DocTitle, History, ProposalCard } from './DocsPane.tsx';
+import { DocEditor, DocTitle, History, ProposalCard } from './Documents.tsx';
 import { InboxList } from './Inbox.tsx';
 import { StarterChips } from './Starters.tsx';
 import { hunkLabel, undoHunk, type Hunk } from '../docDiff.ts';

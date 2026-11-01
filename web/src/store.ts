@@ -13,18 +13,17 @@ import type {
 } from './types.ts';
 import { connectAppearanceSaver, receiveAppearance, scrollMotion } from './theme.ts';
 import { stageLines, type StageLine, type StageSummary } from './stageStatus.ts';
-import { canPin, paneLayout, paneOpenOnEnter, type PaneLayout } from './layout.ts';
 import {
   BUILD_TABS, DEFINE_RE, STAGES, buildPath, designPath, designProjectFromPath, planFilterFromSearch, roadmapPath, roadmapProjectFromPath, stageOfPath, workFromPath,
-  type PlanFilter, type PaneTab, paneTabFor, stageTarget,
-  defaultPaneTab, stageOfDiscussionView, type BuildTab, type StageId,
+  type PlanFilter, type PaneTab, stageTarget,
+  stageOfDiscussionView, type BuildTab, type StageId,
   INBOX_RE, inboxFilterFromSearch, inboxPath, libraryFromPath, libraryPath, type InboxFilter, type LibraryTab,
 } from './routes.ts';
 export { BUILD_TABS, STAGES, buildPath, designPath, roadmapPath, stageOfPath, workFromPath, type BuildTab, type PlanFilter, type StageId, type InboxFilter, type LibraryTab };
 
 export interface Optimistic { clientId: string; discussionId: string; text: string; targets: string[]; replyToId: string | null; error?: string }
 
-/** The right pane's tabs ('mockups' only in design discussions; routes.ts paneTabFor). */
+/** Where an old pane tab's content lives now (setRightTab). */
 export type RightTab = PaneTab;
 
 /** The app-wide usage dashboard's route. */
@@ -60,11 +59,9 @@ export interface State {
   optimistic: Optimistic[];
   providers: ProviderStatus[];
   connection: 'connecting' | 'open' | 'down';
-  docsOpen: boolean;
   sidebarOpen: boolean;
   toast: { kind: 'error' | 'info'; text: string } | null;
   loaded: boolean;
-  rightTab: RightTab;
   /** D1: everything awaiting the owner's approval in the open project (server-computed). */
   review: ReviewData | null;
   sources: Source[];
@@ -89,12 +86,8 @@ export interface State {
   specFocus: { artifactId: string; versionId: string; fromVersionId?: string; sections?: string[]; n: number } | null;
   /** When set, the Mockups tab opens this screen (and version) of this design document (from a message's mockup chip). */
   mockupFocus: { documentId: string; screen: string; version: number } | null;
-  /** The right pane in its wide mode (for mockups and long documents); a per-browser preference. */
-  paneWide: boolean;
-  /** The window's width (CSS px): with panePinned it decides how the pane sits (layout.ts). */
+  /** The window's width (CSS px): it decides how the sidebar sits (layout.ts). */
   windowW: number;
-  /** Between 1180 and 1499px the pane is a drawer unless the owner pins it beside the chat (a per-browser preference). */
-  panePinned: boolean;
   /** Plan shows the "Changes since you last looked" list (the owner's toggle; the sidebar's change badge turns it on). */
   roadmapChangesOpen: boolean;
   /**
@@ -169,7 +162,7 @@ export interface State {
 
 /** The fields that belong to one project and are swapped on a project switch. */
 const SLICE_KEYS = ['selectedGroupId', 'selectedDiscussionId', 'groupView', 'discussionView', 'rooms', 'chaptersOpen', 'chapterMessages', 'chapterJump',
-  'live', 'activity', 'docsOpen', 'rightTab', 'review',
+  'live', 'activity', 'review',
   'sources', 'repos', 'ghAvailable', 'docs', 'selectedDocId', 'docDetail', 'kb', 'paneGroupId', 'docFocus', 'mockupFocus',
   'roomDocId', 'specFocus', 'roadmap', 'roadmapEvents', 'roadmapFocus', 'roadmapSelected', 'roadmapStage', 'kbFocus', 'work', 'workSelected', 'workTicket', 'stages',
   'inbox', 'stageSummary'] as const;
@@ -179,8 +172,6 @@ type Slice = Pick<State, SliceKey>;
 const blankSlice = (projectId: string | null): Slice => ({
   selectedGroupId: null, selectedDiscussionId: null, groupView: null, discussionView: null, rooms: null, chaptersOpen: [], chapterMessages: {}, chapterJump: null,
   live: {}, activity: {},
-  // The pane is closed by default; it is opened per discussion (see paneFor / maybeAutoOpen).
-  docsOpen: false, rightTab: projectId ? readPref<RightTab>(`rightTab.${projectId}`, 'docs') : 'docs',
   review: null, sources: [], repos: [], ghAvailable: false, docs: [], selectedDocId: null, docDetail: null, kb: [], paneGroupId: null, docFocus: null, mockupFocus: null,
   roomDocId: null, specFocus: null, roadmap: null, roadmapEvents: null, roadmapFocus: null, roadmapSelected: null,
   roadmapStage: projectId ? readPref<PlanFilter>(`roadmap.stage.${projectId}`, 'all') : 'all', kbFocus: null, work: null, workSelected: null,
@@ -190,9 +181,7 @@ const blankSlice = (projectId: string | null): Slice => ({
 let state: State = {
   projects: [], archivedProjects: null, activeProjectId: null, groupsByProject: {}, optimistic: [], providers: [], designTick: 0, composerPrefill: null,
   connection: 'connecting', sidebarOpen: false, toast: null, loaded: false, paneProjectId: null, ...blankSlice(null),
-  paneWide: readPref<boolean>('paneWide', false),
   windowW: typeof window === 'undefined' ? 1440 : window.innerWidth,
-  panePinned: readPref<boolean>('panePinned', false),
   roadmapChangesOpen: false,
   appView: typeof location === 'undefined' ? 'main' : location.pathname === USAGE_PATH ? 'usage'
     : settingsTabFromPath(location.pathname) ? 'settings'
@@ -456,7 +445,7 @@ export async function selectDiscussion(id: string, opts: { history?: HistoryMode
   const room = state.rooms?.find(r => r.chapters.some(c => c.id === id));
   if (room && room.current.id !== id) { jumpToChapter(id); id = room.current.id; }
   if (state.selectedDiscussionId === id && state.discussionView?.discussion.id === id) { syncUrl(opts.history ?? 'push'); return; }
-  setState({ selectedDiscussionId: id, docsOpen: paneOpenOnEnter(paneMode(), paneFor(id).open), docFocus: null });
+  setState({ selectedDiscussionId: id, docFocus: null });
   if (state.activeProjectId) writePlace(state.activeProjectId, { groupId: state.selectedGroupId, discussionId: id });
   syncUrl(opts.history ?? 'push');
   const view = await api.discussion(id);
@@ -466,71 +455,13 @@ export async function selectDiscussion(id: string, opts: { history?: HistoryMode
   setState({ discussionView: view, live, activity: {} });
   // A reply already running when the discussion opens: catch up on its activity so far (live updates follow).
   for (const r of view.runs) if (r.status === 'running') void loadRunActivity(r.id);
-  // The pane opens on its default tab (Review when items wait, else Documents).
-  setState({ rightTab: defaultPaneTab(stageOfDiscussionView(state.groupView?.group.stage), state.review?.count ?? 0) });
-  // Show this discussion's living document in the pane when it has one.
+  // Show this discussion's living document (Define's spec, Design's document) when it has one.
   if (view.document && state.selectedDocId !== view.document.id) void selectDoc(view.document.id).catch(() => {});
-  maybeAutoOpen();
 }
 
-// ---------------------------------------------------------------- pane open/closed (per discussion)
-
-interface PanePref { open: boolean; auto: boolean }
-/** Per-discussion pane state: `open` follows the owner's toggle; `auto` = the one-time auto-open already happened. */
-function paneFor(discussionId: string): PanePref {
-  // Docked (wide windows): open by default; closing it is remembered per room (every chapter of a room shares it).
-  return readPref<PanePref>(`pane.${paneKey(discussionId)}`, { open: true, auto: false });
-}
-function writePane(discussionId: string, p: Partial<PanePref>) {
-  writePref(`pane.${paneKey(discussionId)}`, { ...paneFor(discussionId), ...p });
-}
-const paneKey = (discussionId: string) => state.rooms?.find(r => r.chapters.some(c => c.id === discussionId))?.group.id ?? discussionId;
-const wideScreen = () => paneMode() === 'docked';
-
-/** How the right pane sits now (layout.ts: window width and the pin). */
-export const paneOf = (s: Pick<State, 'windowW' | 'panePinned'> = state): PaneLayout => paneLayout(s.windowW, s.panePinned);
-const paneMode = () => paneOf().mode;
-
-/**
- * The window was resized. Crossing into docked mode restores the discussion's remembered pane state; crossing into the
- * drawer or overlay closes it (closed by default there).
- */
+/** The window was resized (layout.ts: the sidebar's mode follows the width). */
 export function setWindowWidth(w: number) {
-  const before = paneOf().mode;
-  const after = paneLayout(w, state.panePinned).mode;
-  if (before === after) { if (w !== state.windowW) setState({ windowW: w }); return; }
-  const id = state.selectedDiscussionId;
-  setState({ windowW: w, docsOpen: after === 'docked' && !!id && paneFor(id).open });
-}
-
-/** Pin the pane beside the chat (1180–1499px), or unpin it back to a drawer. Refused when the chat would get too narrow. */
-export function togglePanePinned() {
-  const pinned = !state.panePinned;
-  if (pinned && !canPin(state.windowW)) { toast('The window is too narrow to pin the pane. The chat needs 560 px beside it.', 'info'); return; }
-  writePref('panePinned', pinned);
-  setState({ panePinned: pinned, docsOpen: pinned ? true : state.docsOpen });
-}
-
-/**
- * Explicit rule (no guessing): the pane opens by itself once per discussion, the first time that discussion has a
- * document or a review item (a pending knowledge proposal from it). On narrow screens, where the pane would cover the
- * chat, it is not opened; the badge on the pane toggle shows the count instead.
- */
-export function maybeAutoOpen() {
-  const view = state.discussionView;
-  const id = state.selectedDiscussionId;
-  if (!view || !id || view.discussion.id !== id) return;
-  if (paneFor(id).auto) return;
-  const hasDoc = !!view.document || state.docs.some(d => d.discussionId === id);
-  const hasReview = !!state.review && (state.review.knowledge.some(i => i.discussionId === id)
-    || state.review.documents.some(d => d.document.discussionId === id));
-  if (!hasDoc && !hasReview) return;
-  if (!wideScreen()) { writePane(id, { auto: true }); return; }
-  writePane(id, { auto: true, open: true });
-  const tab: RightTab = hasDoc ? 'docs' : 'review';
-  if (state.activeProjectId) writePref(`rightTab.${state.activeProjectId}`, tab);
-  setState({ docsOpen: true, rightTab: tab });
-  if (view.document && state.selectedDocId !== view.document.id) void selectDoc(view.document.id).catch(() => {});
+  if (w !== state.windowW) setState({ windowW: w });
 }
 
 /** Items waiting for the owner, as counted by the server (GET /projects/:id/review). */
@@ -540,22 +471,19 @@ export function reviewCount(s: State): number {
 
 /**
  * A document version from a message's chip (or the Inbox). Define: the Spec view scrolls the spec to the sections that
- * version range changed (`sections`, else the versions' records) and marks them. Rooms with the legacy pane: the pane
- * shows that version's changes. Design: its Document view opens on that version.
+ * version range changed (`sections`, else the versions' records) and marks them. Design: its Document view opens on
+ * that version.
  */
 export async function openDocVersion(artifactId: string, versionId: string, fromVersionId?: string, sections?: string[]) {
-  if (!hasLegacyPane() && state.appView === 'main' && currentStage() !== 'design') {
+  if (state.appView === 'main' && currentStage() !== 'design') {
     setDefineView('spec');
     setState(s => ({ docFocus: null, specFocus: { artifactId, versionId, ...(fromVersionId && fromVersionId !== versionId ? { fromVersionId } : {}),
       ...(sections ? { sections } : {}), n: (s.specFocus?.n ?? 0) + 1 } }));
     if (state.selectedDocId !== artifactId || !state.docDetail) await attempt(() => selectDoc(artifactId));
     return;
   }
-  if (!hasLegacyPane() && state.appView === 'main') showStageDocument();
-  const id = state.selectedDiscussionId;
-  if (id) writePane(id, { open: true });
-  if (state.activeProjectId) writePref(`rightTab.${state.activeProjectId}`, 'docs');
-  setState({ docsOpen: true, rightTab: 'docs', docFocus: { artifactId, versionId, ...(fromVersionId && fromVersionId !== versionId ? { fromVersionId } : {}) } });
+  if (state.appView === 'main') showStageDocument();
+  setState({ docFocus: { artifactId, versionId, ...(fromVersionId && fromVersionId !== versionId ? { fromVersionId } : {}) } });
   if (state.selectedDocId !== artifactId || !state.docDetail) await attempt(() => selectDoc(artifactId));
 }
 export function clearDocFocus() { setState({ docFocus: null }); }
@@ -579,7 +507,6 @@ export function scheduleRefetch(delay = 250) {
       const view = await api.discussion(id);
       if (state.selectedDiscussionId !== id) return;
       setState(s => ({ discussionView: { ...view, messages: mergeMessages(s.discussionView?.discussion.id === id ? s.discussionView.messages : [], view.messages) } }));
-      maybeAutoOpen();
     } catch { /* transient */ }
   }, delay);
 }
@@ -612,7 +539,6 @@ export async function loadDocs() {
   if (!sel || !documents.some(d => d.id === sel)) sel = documents.find(d => d.id === lastDoc)?.id ?? documents.find(d => d.id === roomDoc)?.id ?? documents[0]?.id ?? null;
   setState({ docs: documents, roomDocId: roomDoc });
   if (sel !== state.selectedDocId || (sel && !state.docDetail)) await selectDoc(sel);
-  maybeAutoOpen();
 }
 
 export async function selectDoc(id: string | null) {
@@ -629,7 +555,6 @@ export async function loadKb() {
   if (!pid) return;
   const { items } = await api.knowledge(pid);
   if (state.paneProjectId === pid) setState({ kb: items });
-  maybeAutoOpen();
 }
 
 export async function loadReview() {
@@ -637,19 +562,12 @@ export async function loadReview() {
   if (!pid) return;
   const review = await api.review(pid);
   if (state.paneProjectId === pid) setState({ review });
-  maybeAutoOpen();
 }
 
 /** Define's view switch (remembered in this browser). */
 export function setDefineView(v: 'spec' | 'chat') { writePref('view.define', v); setState({ defineView: v }); }
 /** PLAN — Plan's view switch (remembered in this browser). */
 export function setPlanView(v: 'roadmap' | 'chat') { writePref('view.plan', v); setState({ planView: v }); }
-
-/**
- * Whether the open page still has the LEGACY side pane (DocsPane): the Design and Plan rooms, until their stage bodies
- * replace it. Define is built on StageWorkspace and has none.
- */
-export const hasLegacyPane = (s: Pick<State, 'appView' | 'groupView'> = state) => s.appView === 'main' && currentStage(s) !== 'define' && currentStage(s) !== 'plan' && currentStage(s) !== 'design';
 
 /** Design's view switch (remembered in this browser). */
 export function setDesignView(v: 'screens' | 'document' | 'chat') { writePref('view.design', v); setState({ designView: v }); }
@@ -664,8 +582,8 @@ export async function openDesignApproval() {
 }
 export function closeDesignApproval() { setState({ designApproveOpen: false }); }
 
-/** Where a pane tab's content lives on pages without the legacy pane (explicit, one place per tab). */
-function openWithoutPane(tab: RightTab) {
+/** Open where a former side-pane tab's content lives now (explicit, one place per tab). */
+export function setRightTab(tab: RightTab) {
   if (tab === 'review') openInbox();
   else if (tab === 'knowledge' || tab === 'sources') openLibrary(tab);
   else if (tab === 'roadmap') openRoadmapView();
@@ -673,17 +591,6 @@ function openWithoutPane(tab: RightTab) {
   else if (currentStage() !== 'plan') showStageDocument();
 }
 
-export function setRightTab(tab: RightTab) {
-  if (!hasLegacyPane()) { openWithoutPane(tab); return; }
-  if (state.activeProjectId) writePref(`rightTab.${state.activeProjectId}`, tab);
-  if (state.selectedDiscussionId) writePane(state.selectedDiscussionId, { open: true });
-  setState({ rightTab: tab, docsOpen: true, docFocus: null, mockupFocus: null });
-}
-
-/** The tab the pane shows: the chosen one (a remembered Mockups tab from before the Design page shows Documents). */
-export function effectiveRightTab(s: Pick<State, 'rightTab'> = state): RightTab {
-  return paneTabFor(s.rightTab);
-}
 /**
  * Open one screen and version of a design document in the Design stage's Screens view (from a message's chip, an
  * Activity row, the palette or the Inbox); the Design room opens first when another page is showing.
@@ -694,12 +601,6 @@ export function openMockup(documentId: string, screen: string, version: number) 
   void goToStage('design').then(focus);
 }
 export function clearMockupFocus() { setState({ mockupFocus: null }); }
-/** The right pane's wide mode (remembered in this browser). */
-export function togglePaneWide() {
-  const wide = !state.paneWide;
-  writePref('paneWide', wide);
-  setState({ paneWide: wide });
-}
 
 let docTimer: ReturnType<typeof setTimeout> | undefined;
 let kbTimer: ReturnType<typeof setTimeout> | undefined;
@@ -1177,14 +1078,14 @@ export function openLibrary(tab: LibraryTab = state.appView === 'library' ? stat
   if (location.pathname !== path) history.pushState(null, '', path);
 }
 /**
- * Open a document where it is worked on: its room's stage, showing the document (Define's Spec view, or the legacy
- * pane's Documents tab); a document outside the rooms opens in the Library.
+ * Open a document where it is worked on: its room's stage, showing the document (Define's Spec view, Design's Document
+ * view); a document outside the rooms opens in the Library.
  */
 export async function openDocument(id: string, groupId: string | null) {
   const room = roomOfGroup(groupId);
   if (!room) { openLibrary('documents'); return; }
   await attempt(() => openRoom(room.group.projectId, room.stage, 'push'));
-  if (hasLegacyPane()) setRightTab('docs'); else showStageDocument();
+  showStageDocument();
   setState({ docFocus: null });
   await attempt(() => selectDoc(id));
 }
@@ -1256,12 +1157,6 @@ export function markWrapAccepted(discussionId: string) {
         status: s.discussionView.discussion.status === 'ended' ? 'ended' : 'wrapping' } } } : {});
 }
 
-export function toggleDocs() {
-  const open = !state.docsOpen;
-  // Only the docked pane remembers its state per discussion; the drawer always starts closed.
-  if (state.selectedDiscussionId && paneMode() === 'docked') writePane(state.selectedDiscussionId, { open, auto: true });
-  setState({ docsOpen: open });
-}
 
 // ---------------------------------------------------------------- events
 

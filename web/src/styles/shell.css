@@ -22,8 +22,9 @@
 .page-head-actions { display: flex; align-items: center; gap: 1ch; flex: none; }
 .page-head-activity { display: inline-flex; align-items: center; gap: 1ch; flex: none; font-size: var(--text-small); color: var(--ink-2); }
 .page-head-live { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
-.seg-count { margin-left: .75ch; font-variant-numeric: tabular-nums; color: var(--draft); font-weight: var(--w-strong); }
-.segmented button[aria-checked="true"] .seg-count { color: inherit; }
+/* "To you" counts on a view switch: the amber badge. */
+.seg-count { display: inline-grid; place-items: center; min-width: 2.2ch; height: 1.4em; margin-left: .75ch; padding: 0 .55ch; border-radius: 999px; vertical-align: .05em;
+  background: var(--draft-tint); color: var(--draft); font-size: var(--text-micro); line-height: 1; font-weight: var(--w-strong); font-variant-numeric: tabular-nums; }
 .chapter-menu-btn { gap: .5ch; }
 /* Narrow page: the chapter (object) goes first, then the meta. */
 @container page (max-width: 640px) { .page-head-object, .page-head-sep, .page-head-meta { display: none; } }
@@ -51,7 +52,7 @@
 .ws.is-dragging { cursor: col-resize; user-select: none; }
 .ws-rail { display: flex; justify-content: center; padding-top: var(--py-4); border-left: 1px solid var(--line); }
 /* Narrow windows (< 1180px): the column opens over the page from the right, with a scrim. */
-.ws-overlay .ws-column { position: fixed; top: 12px; right: var(--gap-pane); bottom: var(--gap-pane); width: min(480px, calc(100vw - 2 * var(--gap-pane)));
+.ws-overlay .ws-column { position: fixed; top: var(--gap-pane); right: var(--gap-pane); bottom: var(--gap-pane); width: min(480px, calc(100vw - 2 * var(--gap-pane)));
   z-index: 30; border: 1px solid var(--frame); border-radius: var(--r-pane); box-shadow: 0 8px 32px rgb(0 0 0 / .25); }
 .ws-scrim { position: fixed; inset: 0; z-index: 29; background: var(--scrim); }
 /* Define's reference main surface: the existing document view, at a reading width. */

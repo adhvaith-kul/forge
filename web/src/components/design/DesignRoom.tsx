@@ -11,7 +11,7 @@ import type { Device } from '../../mockup.ts';
 import { is } from '../../shortcuts.ts';
 import { Button, ColumnToggle, EmptyState, HeaderActivity, LinkButton, PageHeader, Segmented, StageWorkspace, Status, useWorkspaceColumn, type PageHeaderViews } from '../../ui/index.ts';
 import { ChapterMenu, RoomConversation, RoomParticipants, roomMenuItems, useRoomActivity } from '../RoomConversation.tsx';
-import { DocumentsTab } from '../DocsPane.tsx';
+import { DocumentsTab } from '../Documents.tsx';
 import type { ChatActions } from '../Chat.tsx';
 import { BOARD_DEFAULT_SCALE, BOARD_SCALES, DEVICES, STATE_TIP, STATE_WORD, approvalMeta, stepScreen, stepVersion, type BoardScale, type Zoom } from '../../designStage.ts';
 import { ScreensView, type ScreenFocus } from './Screens.tsx';

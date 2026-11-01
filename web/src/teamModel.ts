@@ -71,7 +71,7 @@ export function agentTask(n: AgentNode): string {
     return `reviewed output ${out} · ${VERDICT_TEXT[n.review.verdict]}${n.review.verdict === 'request_changes' && k ? ` (${k})` : ''}${n.review.flaggedForOwner ? ' · flagged for you' : ''}`;
   }
   if (!n.ticketId) return n.taskLabel;
-  const tool = n.state === 'running' && n.lastToolName ? ` · ▸ ${n.lastToolName}` : '';
+  const tool = n.state === 'running' && n.lastToolName ? ` · using ${n.lastToolName}` : '';
   // The ticket's title is on its own row; a worker's row says which output (or attempt) it is on.
   return n.ticketOutput ? `output ${n.ticketOutput}${tool}` : n.ticketAttempt ? `attempt ${n.ticketAttempt}${tool}` : `${n.taskLabel}${tool}`;
 }

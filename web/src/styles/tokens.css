@@ -25,15 +25,16 @@
   --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
   --font-serif: "IBM Plex Serif", "Iowan Old Style", Georgia, serif;
   --w-regular: 400; --w-medium: 500; --w-strong: 600; --w-doc-heading: 600;
-  /* interface (no tracking: a terminal grid is never letter-spaced) */
+  /* interface */
   --text-micro: calc(11px * var(--fs));   --lh-micro: calc(16px * var(--fs) * var(--ls));
   --text-small: calc(12px * var(--fs));   --lh-small: calc(18px * var(--fs) * var(--ls));
   --text-ui: calc(13px * var(--fs));      --lh-ui: calc(20px * var(--fs) * var(--ls));
+  --text-title: calc(15px * var(--fs));   /* dialog and sheet titles */
   /* conversation */
   --text-chat: calc(14px * var(--fs));    --lh-chat: calc(22px * var(--fs) * var(--ls));
   /* documents (serif) */
   --text-doc: calc(16px * var(--fs));     --lh-doc: calc(26px * var(--fs) * var(--ls));
-  /* Documents in the side pane: a step smaller, so a 440px pane still holds a readable line. */
+  /* Documents in a column (Plan's Technical design, a ticket's summary): a step smaller, so a 440px column holds a readable line. */
   --text-doc-pane: calc(15px * var(--fs)); --lh-doc-pane: calc(24px * var(--fs) * var(--ls));
   --text-h1: calc(22px * var(--fs));      --lh-h1: calc(30px * var(--fs) * var(--ls));      --track-h1: -.01em;
   --text-h2: calc(18px * var(--fs));      --lh-h2: calc(26px * var(--fs) * var(--ls));      --track-h2: -.005em;
@@ -64,13 +65,12 @@
   --gx-1: 1px; --gx-2: 2px; --gx-3: 3px; --gx-4: 4px; --gx-5: 5px; --gx-6: 6px;
   --sx-1: var(--s-1); --sx-2: var(--s-2); --sx-3: var(--s-3); --sx-4: var(--s-4); --sx-6: var(--s-6); --sx-8: var(--s-8);
 
-  /* shape: near-square cells, rounded pane frames, no drop shadows (frames separate layers) */
+  /* shape: gently rounded controls and panels; frames (1px lines) separate layers, shadows only on floating layers */
   --r-control: 6px;
   --r-pane: 10px;
   --focus-ring: 1px solid var(--accent);
 
-  /* glyphs */
-  --glyph-prompt: "❯";
+  /* marks */
   --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9 6l6 6-6 6'/%3E%3C/svg%3E");
   --glyph-brand: "◆";
 
@@ -83,20 +83,17 @@
   --pane-w: 440px;
   --header-h: calc(32px + 12px * var(--dn));
   --gap-pane: 6px;
-  /* Room above the panes for their frame labels ([1] sidebar …); 10px on narrow windows. */
-  --frame-top: 12px;
+  /* The desk's margin above the sidebar and the page (the same as the gap between them). */
+  --frame-top: var(--gap-pane);
   /* The checkbox square; text that hangs under a checkbox's label indents by this plus 1ch. */
   --check-w: 15px;
   /* L1: inline code in chat prose is marked only by a subtle 1px underline in a tint (no fill, no padding box). */
   --code-inline-rule: color-mix(in srgb, var(--syn-string) 45%, transparent);
-  /* L3: the owner's prompt glyph (❯) before their messages: quiet, so it marks them without shouting. */
-  --owner-glyph: var(--ink-3);
 }
 
-/* Compact density (Settings → Appearance → Density: Compact, the default): the terminal look — one text row per line, whole-ch
-   horizontal spacing, square corners — with real vertical breathing room. No spacing step is ever zero: controls keep their
-   small paddings, the smallest gap is a quarter row, larger gaps are half and whole rows. (Replaces the strict Grid density,
-   whose zero vertical paddings glued labels to the boxes below them.) Documents keep their serif measure. */
+/* Compact density (Settings → Appearance → Density: Compact; Comfortable is the default): the densest layout — one text row
+   per line, whole-ch horizontal spacing, square corners. No spacing step is ever zero: controls keep their small paddings,
+   the smallest gap is a quarter row, larger gaps are half and whole rows. Documents keep their serif measure. */
 :root[data-density="compact"] {
   --row-line: var(--lh-ui);
   /* Text keeps its sizes; every line height is one row (the reading look of the chat and panes). */

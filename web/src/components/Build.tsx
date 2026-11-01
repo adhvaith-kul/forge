@@ -26,7 +26,7 @@ export function BuildView() {
   const openQuestions = work?.cto?.questions.filter(q => q.status === 'open').length ?? 0;
   const count = (n: number, tip: string) => (n ? <span className="seg-count" data-tip={tip}>{n}</span> : null);
   return (
-    <main className="chat page-main work-main build-main" aria-label="Build">
+    <main className="chat page-main" aria-label="Build">
       <PageHeader n={STAGE_NUMBER.build} title={STAGE_NAME.build}
         object={openTicket?.title} objectTip={openTicket?.title}
         views={{ label: 'Build view', value: tab, onChange: (v: BuildTab) => selectBuildTab(v), options: [

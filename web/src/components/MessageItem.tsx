@@ -1,7 +1,6 @@
-import type React from 'react';
 import { memo, useState, type ReactNode } from 'react';
 import type { Message, Participant, Run } from '../types.ts';
-import { Avatar, Button, ClaudeStar, Collapsible, IconButton, Status, LinkButton, ParticipantName, Prose, Tag, cx } from '../ui/index.ts';
+import { Avatar, Button, ClaudeStar, Collapsible, Icon, IconButton, Status, LinkButton, ParticipantName, Prose, Tag, cx } from '../ui/index.ts';
 import { Markdown } from './Markdown.tsx';
 import { REASON_LABEL, participantInk, startsWithMention, timeLabel } from '../lib.ts';
 import { api } from '../api.ts';
@@ -170,7 +169,7 @@ export const MessageItem = memo(function MessageItem({ m, people, byId, onReply,
               tip="Open the screen these notes are about" onClick={() => openMockup(x.documentId, x.screen, x.version)} />
           ))}
           {roadmap && (
-            <EditChip icon="◐" text={`Roadmap: ${roadmap.summary}`} tip="Show these changes on the roadmap" onClick={() => openRoadmapChanges(m.runId!, roadmap.count)} />
+            <EditChip icon={<Icon name="branch" size={12} />} text={`Roadmap: ${roadmap.summary}`} tip="Show these changes on the roadmap" onClick={() => openRoadmapChanges(m.runId!, roadmap.count)} />
           )}
           {!owner && m.runId && activityCount > 0 && (
             <Button variant="more" size="sm" aria-expanded={actOpen} onClick={() => setActOpen(v => !v)}
@@ -258,7 +257,7 @@ function chipSections(sections?: string[]) {
  * Always one row (Grid rule: heights are whole rows): the text is cut with … and shown in full in the tooltip; the
  * version never hides.
  */
-function EditChip({ icon, text, version, tip, onClick }: { icon: string; text: string; version?: string; tip: string; onClick: () => void }) {
+function EditChip({ icon, text, version, tip, onClick }: { icon: ReactNode; text: string; version?: string; tip: string; onClick: () => void }) {
   return (
     <LinkButton look="block" className="edit-chip" onClick={onClick}
       data-tip={`${text}${version ? ` · ${version}` : ''} — ${tip}`} aria-label={`${text}${version ? `, ${version}` : ''}. ${tip}`}>

@@ -1,16 +1,15 @@
 // Project roadmap (docs/ORCHESTRATOR.md §2): shared pieces of the roadmap UI — fixed status words and glyphs, change
-// wording, the change list with Undo, link rows and the edit/add forms. Plan (components/Plan.tsx) is the editor; the
-// LEGACY side pane's Roadmap tab (Design room) lists only that discussion's changes and items.
+// wording, the change list with Undo, link rows and the edit/add forms. Plan (components/Plan.tsx) is the editor.
 import type React from 'react';
-import { useEffect, useMemo, useState } from 'react';
+import { useState } from 'react';
 import { api } from '../api.ts';
 import {
-  actorName, attempt, clearRoadmapFocus, loadRoadmap, openKnowledgeItem, openMessage, openRoadmapItem, openSpecLink, openStage, openTicket,
+  actorName, attempt, loadRoadmap, openKnowledgeItem, openMessage, openSpecLink, openTicket,
   toast, useStore,
 } from '../store.ts';
 import type { RoadmapEvent, RoadmapItem, RoadmapLevel, RoadmapLink, RoadmapNode, RoadmapStage, RoadmapStatus } from '../types.ts';
 import { timeLabel } from '../lib.ts';
-import { Button, EmptyState, RowButton, SectionHeader, LinkButton, ParticipantName, cx } from '../ui/index.ts';
+import { Button, SectionHeader, LinkButton, ParticipantName, cx } from '../ui/index.ts';
 
 // ------------------------------------------------------------------ fixed mappings
 
@@ -97,66 +96,6 @@ export function describe(e: RoadmapEvent, titleOf: (id: string | null | undefine
     case 'ready_override': return `marked ${title} Ready without approval`;
   }
   return `${e.action} ${title}`;
-}
-
-// ------------------------------------------------------------------ entry points
-
-/**
- * The side pane's Roadmap tab, narrowed to the open discussion: the roadmap changes its replies made (each with Undo;
- * a message's roadmap chip highlights that reply's) and the items created in it. The whole roadmap is edited in Plan.
- */
-export function RoadmapTab() {
-  const pid = useStore(s => s.activeProjectId);
-  const did = useStore(s => s.selectedDiscussionId);
-  const data = useStore(s => s.roadmap);
-  const people = useStore(s => s.people);
-  const focus = useStore(s => s.roadmapFocus);
-  const [events, setEvents] = useState<RoadmapEvent[] | null>(null);
-  const lastSeq = data?.lastSeq;
-  useEffect(() => { if (!data) void loadRoadmap().catch(() => {}); }, [data]);
-  useEffect(() => {
-    if (!pid || !did) return;
-    let live = true;
-    void attempt(async () => { const r = await api.roadmapEventsForDiscussion(pid, did); if (live) setEvents(r.events); });
-    return () => { live = false; };
-  }, [pid, did, lastSeq]);
-  const index = useMemo(() => indexTree(data?.tree ?? []), [data]);
-  const titleOf = (id: string | null | undefined) => (id ? index.get(id)?.node.title : undefined);
-  const items = useMemo(() => [...index.values()].map(p => p.node).filter(n => n.createdInDiscussion === did), [index, did]);
-  if (!data || !events) return <div className="docs-body rm-pane"><EmptyState>Loading the roadmap…</EmptyState></div>;
-  const focusIds = new Set(focus ? events.filter(e => e.runId === focus.runId).map(e => e.id) : []);
-  return (
-    <div className="docs-body rm-pane">
-      {focus && (
-        <div className="rm-focus" role="status">
-          <span>Highlighting {focus.count} change{focus.count === 1 ? '' : 's'} from one reply</span>
-          <span className="spacer" />
-          <Button size="sm" onClick={clearRoadmapFocus}>Clear</Button>
-        </div>
-      )}
-      {events.length > 0
-        ? <EventList title="Changed in this chapter" count={events.length} events={events} people={people} titleOf={titleOf} index={index}
-            onReveal={id => openRoadmapItem(id)} limit={8} highlight={focusIds} />
-        : <EmptyState icon="branch" inline title="No roadmap changes in this chapter">Changes the agents make to the roadmap here appear in this list, each with Undo.</EmptyState>}
-      {items.length > 0 && (
-        <section className="rm-changes" aria-label="Items from this chapter">
-          <SectionHeader title="Items from this chapter" count={items.length} />
-          <ul className="rm-items">
-            {items.map(n => (
-              <li key={n.id}>
-                <RowButton className="rm-item-row" onClick={() => openRoadmapItem(n.id)} data-tip={`${LEVEL_LABEL[n.level]} · ${STATUS_LABEL[n.effectiveStatus]} · open in Plan`}>
-                  <span className="rm-ol-glyph" aria-hidden="true">{glyph(n.level, n.effectiveStatus)}</span>
-                  <span className="rm-item-title">{n.title}</span>
-                  <span className="rm-item-status">{STATUS_LABEL[n.effectiveStatus]}</span>
-                </RowButton>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
-      <div className="rm-add-row"><LinkButton size="sm" onClick={() => openStage('plan')}>Open the whole roadmap in Plan</LinkButton></div>
-    </div>
-  );
 }
 
 // ------------------------------------------------------------------ change lists
