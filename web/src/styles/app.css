@@ -178,11 +178,11 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .welcome { align-self: center; width: min(560px, 100%); margin: var(--s-8) 0; }
 .welcome p { color: var(--ink-2); font-size: var(--text-ui); }
 .welcome ul { list-style: none; padding: 0; display: flex; flex-direction: column; gap: var(--s-2) var(--sx-2); }
-.welcome li { display: flex; align-items: center; gap: 1ch; flex-wrap: wrap; }
+/* One line per agent (G22): the role cuts with … rather than wrap; the model is in the row's tip. */
+.welcome li { display: flex; align-items: center; gap: 1ch; min-width: 0; white-space: nowrap; }
+.welcome li > .welcome-role { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .welcome-name { font-weight: var(--w-strong); }
-.welcome .welcome-label { margin-bottom: 0; color: var(--ink-3); font-size: var(--text-small); }
 .welcome-role { color: var(--ink-2); }
-.welcome-model { margin-left: auto; color: var(--ink-3); font-size: var(--text-small); }
 
 /* activity line + composer: the replies in progress (a spinner, parts divided by thin rules), then the message box */
 .activity { display: flex; align-items: center; gap: 2ch; flex: none; min-height: var(--row-lg); padding: var(--py-4) 0;
@@ -936,6 +936,9 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .starters-label { grid-row: 1 / span 3; line-height: var(--row-xs); color: var(--ink-3); }
 .starters > .starter { grid-column: 2; justify-self: start; }
 .starters-label::after { content: ":"; }
+/* Under the message box in an empty chat (ChatGPT's new chat): inside the column's edges; a long starter cuts with …. */
+.conv-foot > .starters, .composer > .starters { min-width: 0; max-width: 100%; margin-bottom: var(--s-4); }
+:is(.conv-foot, .composer) > .starters .starter { max-width: 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .starter { height: auto; min-height: var(--row-xs); white-space: normal; text-align: left; color: var(--ink-2); }
 
 /* A reply's roadmap changes, highlighted from its chip (Plan's change list). */

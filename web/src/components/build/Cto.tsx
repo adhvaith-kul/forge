@@ -111,10 +111,9 @@ function CtoConversation({ cto, workMode, jumpToQuestions }: { cto: CtoView; wor
         <div className="conv-col">
         <div className="chat-inner">
           <CtoStateLine cto={cto} workMode={workMode} />
-          {items.length === 0 && <>
+          {items.length === 0 && (
             <p className="hint bc-empty">Ask the CTO what is being built, what is blocked, or to plan the next tickets. It can read the roadmap, tickets, agent transcripts and the repository, but can't change code.</p>
-            {workMode && <StarterChips stage="build" onPick={t => { setText(t); requestAnimationFrame(() => input.current?.focus()); }} />}
-          </>}
+          )}
           {items.map(i => i.kind === 'question'
             ? <QuestionCard key={i.id} id={`cq-${i.id}`} q={i.q} tickets={tickets} />
             : i.kind === 'msg' && i.role === 'app' ? <div key={i.id} className="notice" role="status">{i.text}</div>
@@ -143,6 +142,8 @@ function CtoConversation({ cto, workMode, jumpToQuestions }: { cto: CtoView; wor
           <div className="composer-tools">
             <span className="to-chip fixed"><span className="to-label">To</span><span className="to-name"><RoleMark p={CTO_PERSON} size={18} />CTO</span></span>
           </div>
+          {/* An empty conversation: the starters as chips under the box (as in the rooms). */}
+          {items.length === 0 && <StarterChips stage="build" onPick={t => { setText(t); requestAnimationFrame(() => input.current?.focus()); }} />}
         </>) : (
           <p className="hint bc-off">The CTO answers messages when Work mode is on (the switch in Build's header).</p>
         )}
