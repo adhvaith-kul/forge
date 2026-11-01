@@ -29,7 +29,7 @@ descriptions are written for models and are not covered (unless their text is sh
 - **Model names** exactly as the provider reports them, in code style where shown as data (`claude-opus-5-5`); efforts
   capitalised as labels: Low, Medium, High.
 - **Keys** written as symbols: ⌘K, ⌥N, ⌥⌘3, Enter, Esc.
-- **Paths through the app** use ›: Settings › Accounts, Build › Merges.
+- **Paths through the app** use ›: Settings › Accounts, Build › Tickets.
 - **Short forms** only where space is fixed: the sidebar's stage status (20 characters) may say "tech design". Everywhere else, write it out.
 - **Pane frame labels** (the terminal-style titles on each pane) are lowercase: [1] sidebar, [2] chat, [3] side pane.
 

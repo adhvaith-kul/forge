@@ -5,7 +5,7 @@ import type {
   ModelCatalog, OpenRouterAccountView, Participant, Project, Proposal, ProviderStatus, Repo, ReviewData, RoadmapEvent, RoadmapItem, RoadmapLevel,
   RoadmapLink, RoadmapLinkTarget, RoadmapStatus, RoadmapView, RoomView, Run, SearchResult, Source, SourceChunk, SourceHit, SourceOutline, UsageView,
   AgentEvent, AgentsView, CtoDecision, CtoMessage, CtoNote, CtoNoteLog, CtoQuestion, CtoSettings, CtoView, Ticket, TicketDetail,
-  MergeCard, MergesView, OrchSettings, AppSettingsView, DiscussionDefaults, WorkDefaults, SystemInfo, BackupInfo, StageSummary, Mockup, MockupsView,
+  MergeCard, MergesView, TicketDiff, TicketDiffFile, RequiredReviewer, OrchSettings, AppSettingsView, DiscussionDefaults, WorkDefaults, SystemInfo, BackupInfo, StageSummary, Mockup, MockupsView,
   InboxView,
 } from './types.ts';
 import type { Appearance } from './theme.ts';
@@ -196,6 +196,12 @@ export const api = {
   orchSettings: (projectId: string) => call<OrchSettings>('GET', `/projects/${projectId}/orchestrator/settings`),
   updateOrchSettings: (projectId: string, b: Partial<Omit<OrchSettings, 'notes'>>) => call<OrchSettings>('PATCH', `/projects/${projectId}/orchestrator/settings`, b),
   merges: (projectId: string) => call<MergesView>('GET', `/projects/${projectId}/merges`),
+  /** Build › Tickets › Changes: the change's files (three-dot against the base), then each file's patch on its own. */
+  ticketDiff: (ticketId: string, commit?: string) => call<TicketDiff>('GET', `/tickets/${ticketId}/diff${commit ? `?commit=${commit}` : ''}`),
+  ticketDiffFile: (ticketId: string, path: string, commit?: string) =>
+    call<TicketDiffFile>('GET', `/tickets/${ticketId}/diff/file?path=${encodeURIComponent(path)}${commit ? `&commit=${commit}` : ''}`),
+  ticketReviewers: (ticketId: string) => call<{ reviewers: RequiredReviewer[] }>('GET', `/tickets/${ticketId}/reviewers`),
+  resumeTicket: (ticketId: string) => call<Ticket>('POST', `/tickets/${ticketId}/resume`, {}),
   decideMerge: (ticketId: string, b: { decision: 'approve' | 'reject'; commitSha: string; note?: string }) =>
     call<{ merge: MergeCard; ticket: Ticket }>('POST', `/tickets/${ticketId}/merge`, b),
   revertMerge: (ticketId: string) => call<{ merge: MergeCard; ticket: Ticket }>('POST', `/tickets/${ticketId}/revert`, {}),

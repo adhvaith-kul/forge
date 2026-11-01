@@ -10,20 +10,34 @@ import { boot } from './app-helpers.ts';
 test('stage URLs: Define is the discussion, Design, Plan and Build have their own; old /roadmap and /work still resolve', () => {
   assert.equal(roadmapPath('p1'), '/p/p1/plan');
   assert.equal(designPath('p1'), '/p/p1/design');
-  assert.equal(buildPath('p1'), '/p/p1/build/overview');
-  assert.equal(buildPath('p1', 'team', 'ag_1'), '/p/p1/build/team/a/ag_1');
-  assert.equal(buildPath('p1', 'tickets', 'ag_1'), '/p/p1/build/tickets', 'only Team carries an agent');
-  assert.deepEqual(workFromPath('/p/p1/build/team/a/ag_1'), { projectId: 'p1', tab: 'team', nodeId: 'ag_1', legacy: false });
-  // Team's side pane: a ticket (/t/<id>) and the CTO (/cto), with the selection keys ticket:<id> and cto.
-  assert.equal(buildPath('p1', 'team', 'ticket:t_1'), '/p/p1/build/team/t/t_1');
-  assert.equal(buildPath('p1', 'team', 'cto'), '/p/p1/build/team/cto');
-  assert.deepEqual(workFromPath('/p/p1/build/team/t/t_1'), { projectId: 'p1', tab: 'team', nodeId: 'ticket:t_1', legacy: false });
-  assert.deepEqual(workFromPath('/p/p1/build/team/cto'), { projectId: 'p1', tab: 'team', nodeId: 'cto', legacy: false });
-  assert.deepEqual(workFromPath('/p/p1/build/cto'), { projectId: 'p1', tab: 'cto', nodeId: null, legacy: false }, 'the CTO tab is not the Team pane');
-  assert.deepEqual(workFromPath('/p/p1/build/merges'), { projectId: 'p1', tab: 'merges', nodeId: null, legacy: false });
-  assert.deepEqual(workFromPath('/p/p1/build/nonsense'), { projectId: 'p1', tab: 'overview', nodeId: null, legacy: false });
-  assert.deepEqual(workFromPath('/p/p1/work'), { projectId: 'p1', tab: 'overview', nodeId: null, legacy: true });
-  assert.deepEqual(workFromPath('/p/p1/work/a/ag_9'), { projectId: 'p1', tab: 'team', nodeId: 'ag_9', legacy: true });
+  // Build: Tickets (default; one ticket at /t/<id>), Agents (one transcript at /a/<id>), CTO.
+  assert.equal(buildPath('p1'), '/p/p1/build/tickets');
+  assert.equal(buildPath('p1', 'tickets', 't_1'), '/p/p1/build/tickets/t/t_1');
+  assert.equal(buildPath('p1', 'agents', 'ag_1'), '/p/p1/build/agents/a/ag_1');
+  assert.equal(buildPath('p1', 'cto', 'ag_1'), '/p/p1/build/cto', 'the CTO view carries no id');
+  const loc = (tab: string, o: { nodeId?: string; ticketId?: string; legacy?: boolean } = {}) =>
+    ({ projectId: 'p1', tab, nodeId: o.nodeId ?? null, ticketId: o.ticketId ?? null, legacy: o.legacy ?? false });
+  assert.deepEqual(workFromPath('/p/p1/build/tickets'), loc('tickets'));
+  assert.deepEqual(workFromPath('/p/p1/build/tickets/t/t_1'), loc('tickets', { ticketId: 't_1' }));
+  assert.deepEqual(workFromPath('/p/p1/build/agents/a/ag_1'), loc('agents', { nodeId: 'ag_1' }));
+  assert.deepEqual(workFromPath('/p/p1/build/cto'), loc('cto'));
+  // Old URLs redirect (legacy: the app replaces the URL): Overview and Merges → Tickets; Team → Agents; Team's ticket and
+  // CTO panes → that ticket in Tickets / the CTO view; a missing or unknown view → Tickets.
+  assert.deepEqual(workFromPath('/p/p1/build/overview'), loc('tickets', { legacy: true }));
+  assert.deepEqual(workFromPath('/p/p1/build/merges'), loc('tickets', { legacy: true }));
+  assert.deepEqual(workFromPath('/p/p1/build/team'), loc('agents', { legacy: true }));
+  assert.deepEqual(workFromPath('/p/p1/build/team/a/ag_1'), loc('agents', { nodeId: 'ag_1', legacy: true }));
+  assert.deepEqual(workFromPath('/p/p1/build/team/t/t_1'), loc('tickets', { ticketId: 't_1', legacy: true }));
+  assert.deepEqual(workFromPath('/p/p1/build/team/cto'), loc('cto', { legacy: true }));
+  assert.deepEqual(workFromPath('/p/p1/build'), loc('tickets', { legacy: true }));
+  assert.deepEqual(workFromPath('/p/p1/build/nonsense'), loc('tickets', { legacy: true }));
+  assert.deepEqual(workFromPath('/p/p1/work'), loc('tickets', { legacy: true }));
+  assert.deepEqual(workFromPath('/p/p1/work/a/ag_9'), loc('agents', { nodeId: 'ag_9', legacy: true }));
+  // Each redirect lands on the canonical URL.
+  for (const old of ['/p/p1/build/overview', '/p/p1/build/merges', '/p/p1/build/team/t/t_1', '/p/p1/build/team/a/ag_1', '/p/p1/build/team/cto']) {
+    const w = workFromPath(old)!;
+    assert.equal(workFromPath(buildPath(w.projectId, w.tab, w.tab === 'agents' ? w.nodeId : w.ticketId))!.legacy, false, old);
+  }
   assert.equal(stageOfPath('/p/p1/g/g1/d/d1'), 'define');
   assert.equal(stageOfPath('/p/p1/define'), 'define');
   assert.equal(stageOfPath('/p/p1/design'), 'design');
