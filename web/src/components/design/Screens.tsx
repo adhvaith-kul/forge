@@ -214,7 +214,7 @@ function Focused({ documentId, view, focus, setFocus, device, setDevice, zoom, s
     <div className="design-main">
       <div className="design-toolbar" role="toolbar" aria-label={`${s.title} toolbar`}>
         {listToggle}
-        <LinkButton size="sm" onClick={() => setFocus(null)} data-tip="Back to all screens · Esc">All screens</LinkButton>
+        <LinkButton look="row" size="sm" onClick={() => setFocus(null)} data-tip="Back to all screens · Esc">All screens</LinkButton>
         <span className="design-crumb" aria-hidden="true">›</span>
         <span className="design-toolbar-title">{s.title}</span>
         <span className="design-version">

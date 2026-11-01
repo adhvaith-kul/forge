@@ -4,7 +4,7 @@
 import { REVIEW_ROLE_LABEL, TERMINAL_STATES, WORKER_ROLE_LABEL, type AgentBlocked, type AgentNode, type CtoView, type NodeState, type ReviewRole, type Ticket, type WorkerRole } from './types.ts';
 
 export type TeamSection = 'waiting' | 'progress' | 'done' | 'other';
-export const SECTION_TITLE: Record<TeamSection, string> = { waiting: 'Waiting for you', progress: 'In progress', done: 'Done', other: 'Other agents' };
+export const SECTION_TITLE: Record<TeamSection, string> = { waiting: 'Needs you', progress: 'In progress', done: 'Done', other: 'Other agents' };
 
 const finished = (s: NodeState) => TERMINAL_STATES.includes(s);
 
@@ -101,7 +101,7 @@ export interface Team {
   totals: { agents: number; running: number };
 }
 
-/** Which section a ticket is in. Waiting for you: a merge for the owner, an escalation, a pause for the owner, or an agent waiting for input. */
+/** Which section a ticket is in. Needs you: a merge for the owner, an escalation, a pause for the owner, or an agent waiting for input. */
 export function ticketSection(t: Ticket, agents: AgentNode[]): TeamSection {
   if (t.state.phase === 'merged' || t.state.phase === 'cancelled') return 'done';
   if (t.latest?.mergeStatus === 'awaiting_owner' || t.state.phase === 'escalated' || t.state.paused?.reason === 'waiting_for_owner'

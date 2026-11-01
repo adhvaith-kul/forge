@@ -1,6 +1,6 @@
 // Build › Agents (docs/ORCHESTRATOR.md §4): who is working on what, full width, and one agent's transcript in the
 // workspace's right column. Two views of the same explicit fields:
-//  - Table: one line per agent on fixed columns, grouped Waiting for you / In progress / Done (teamModel.ts rules).
+//  - Table: one line per agent on fixed columns, grouped Needs you / In progress / Done (teamModel.ts rules).
 //  - Chart: a top-down org chart — the CTO on top, a box per ticket below it, each ticket's agents stacked under it.
 // A ticket (its row's action or its chart box) opens in Build › Tickets and the CTO in Build › CTO: one place each.
 // Transcripts render stored events by a fixed mapping; the reply box follows buildModel.replyBoxShown.
@@ -90,7 +90,7 @@ function TeamHelp() {
         {g('failed', 'failed')}
         {g('stopped', 'stopped by you or the CTO')}
       </ul>
-      <p className="hint">Tickets are grouped: <strong>Waiting for you</strong> (a merge, an escalation or a question needs you), <strong>In progress</strong>, and <strong>Done</strong>.
+      <p className="hint">Tickets are grouped: <strong>Needs you</strong> (a merge, an escalation or a question needs you), <strong>In progress</strong>, and <strong>Done</strong>.
         Finished agents are dimmed. Out and Cached are the tokens each agent's provider reported; hover a row for all four numbers.</p>
     </>
   );

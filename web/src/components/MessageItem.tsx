@@ -173,7 +173,7 @@ export const MessageItem = memo(function MessageItem({ m, people, byId, onReply,
           )}
           {!owner && m.runId && activityCount > 0 && (
             <Button variant="more" size="sm" aria-expanded={actOpen} onClick={() => setActOpen(v => !v)}
-              data-tip="The reply's reasoning and tool calls, as the provider streamed them">Activity ({activityCount})</Button>
+              data-tip="The reply's reasoning and tool calls, as the provider streamed them">Activity <span className="count-badge">{activityCount}</span></Button>
           )}
           {pending.map(pid => <PendingChip key={pid} m={m} pid={pid} to={people.get(pid)?.name ?? '?'} disabled={!discussionActive} />)}
           {states}

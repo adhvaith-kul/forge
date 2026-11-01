@@ -9,7 +9,7 @@ import { Banner, Button, Checkbox, MetaLine, RadioGroup, Select, Status, Stepper
 import { CommitHash, SHORT_SHA } from './CommitHash.tsx';
 
 export const MERGE_STATUS: Record<MergeStatus, { label: string; kind: StatusKind }> = {
-  awaiting_owner: { label: 'Waits for you', kind: 'review' },
+  awaiting_owner: { label: 'Needs you', kind: 'review' },
   ready_to_merge: { label: 'Ready · the CTO can merge it', kind: 'approved' },
   merging: { label: 'Merging', kind: 'progress' },
   merged: { label: 'Merged', kind: 'approved' },

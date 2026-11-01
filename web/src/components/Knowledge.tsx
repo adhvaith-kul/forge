@@ -73,7 +73,7 @@ export function KnowledgeTab() {
       {archived.length > 0 && (
         <section className="kb-section">
           <Button variant="more" size="sm" aria-expanded={showArchived} onClick={() => setShowArchived(v => !v)}>
-            {showArchived ? 'Hide' : 'Show'} rejected and superseded items ({archived.length})
+            {showArchived ? 'Hide' : 'Show'} rejected and superseded items <span className="count-badge">{archived.length}</span>
           </Button>
           {showArchived && archived.map(i => <KbCard key={i.id} item={i} />)}
         </section>

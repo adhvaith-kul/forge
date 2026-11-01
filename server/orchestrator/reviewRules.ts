@@ -5,6 +5,7 @@
 import type { Item as RoadmapItem } from '../core/roadmap.ts';
 import { securityReviewer, type OrchSettings, type ReviewerSetting } from './settings.ts';
 import { matchesAny } from './glob.ts';
+import { REVIEWER_LABEL } from './mergePolicy.ts';
 
 export type ReviewRole = 'designer' | 'security';
 
@@ -63,7 +64,7 @@ export function ruleReviewers(c: RuleContext | RoadmapItem | undefined, s: OrchS
   return REVIEW_RULES.filter(r => r.when(ctx, s)).map(rule => ({ rule, reviewer: rule.reviewer(s) }));
 }
 
-export const ROLE_LABEL: Record<ReviewRole, string> = { designer: 'Designer', security: 'Security' };
+export const ROLE_LABEL: Record<ReviewRole, string> = { designer: REVIEWER_LABEL.designer, security: REVIEWER_LABEL.security };
 
 /** The identity of a review for merge readiness and findings: the rule role, else the selected reviewer's kind. */
 export const reviewerKey = (r: { reviewer: string; role?: ReviewRole | null }) => r.role ?? r.reviewer;

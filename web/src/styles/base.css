@@ -59,6 +59,10 @@ form { display: flex; flex-direction: column; gap: var(--s-3) var(--sx-3); }
 .claude-star::before { content: "✻"; display: inline-block; animation: claude-star 1.2s steps(1) infinite; }
 :root[data-motion="reduce"] .claude-star::before { animation: none; content: "✻"; }
 
+/* ---------- inline Markdown (InlineMarkdown): a title's emphasis, code and links, on one line ---------- */
+.md-inline code { font-family: var(--font-mono); font-size: .92em; }
+.md-inline a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+
 /* ---------- rendered Markdown (chat): monospace, markdown-flavoured headings, boxed tables and code ---------- */
 .md { font-size: var(--text-chat); line-height: var(--lh-chat); overflow-wrap: anywhere; }
 .md > :first-child { margin-top: 0; }

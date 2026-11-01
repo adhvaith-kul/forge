@@ -341,7 +341,7 @@ function RoadmapTable({ onAskTechLead }: { onAskTechLead: (text: string) => void
           {changed.size > 0 && (
             <Button size="sm" pressed={onlyChanged} aria-pressed={onlyChanged} onClick={() => setOnlyChanged(v => !v)}
               data-tip="Only the items changed since you last looked">
-              <span className="pl-dot" aria-hidden="true" />Changed ({changed.size})</Button>
+              <span className="pl-dot" aria-hidden="true" />Changed <span className="count-badge">{changed.size}</span></Button>
           )}
           {onlyChanged && <Button size="sm" onClick={() => void attempt(async () => { await markRoadmapSeen(); setOnlyChanged(false); })}>Mark all seen</Button>}
           <Button size="sm" onClick={() => startAdd(selected)} data-tip={selected ? 'Add next to the selected item (N)' : 'Add a phase (N on a row adds next to it)'}>Add</Button>
@@ -464,13 +464,13 @@ function RowFrag({ row, index, readiness, tickets, selected, checked, changed, f
             <span className={cx('pl-blocked', n.status === 'ready' && 'is-ready')}
               data-tip={`${n.status === 'ready' ? 'Ready, but no ticket until these are Done: ' : 'Waits on: '}${blockers.map(b => `${b.title} (${STATUS_LABEL[b.effectiveStatus]})`).join(', ')}`}>
               {n.status === 'ready' && <span className="pl-warn" aria-hidden="true">⚠</span>}
-              <LinkButton className="pl-blocked-link" onClick={e => { e.stopPropagation(); onReveal(blockers[0].id); }}>{blockers[0].title}</LinkButton>
+              <LinkButton look="row" className="pl-blocked-link" onClick={e => { e.stopPropagation(); onReveal(blockers[0].id); }}>{blockers[0].title}</LinkButton>
               {blockers.length > 1 && <span className="pl-more">+{blockers.length - 1}</span>}
             </span>
           )}
         </span>
         <span className="pl-c-ticket" role="gridcell">
-          {ticket && <LinkButton className="pl-ticket" onClick={e => { e.stopPropagation(); openTicket(ticket.id); }}
+          {ticket && <LinkButton look="row" className="pl-ticket" onClick={e => { e.stopPropagation(); openTicket(ticket.id); }}
             data-tip={`Ticket “${ticket.title}” · open in Build`}>{PHASE_LABEL[ticket.phase]}</LinkButton>}
         </span>
       </div>
@@ -856,7 +856,7 @@ function Dependencies({ node: n, r, index }: { node: RoadmapNode; r?: Readiness;
             <li key={d.id} className={cx(unfinished.has(d.id) && 'is-open')}>
               {d.node ? <>
                 <StatusWord level={d.node.level} status={d.node.effectiveStatus} />
-                <LinkButton onClick={() => selectRoadmapItem(d.id)}>{d.node.title}</LinkButton>
+                <LinkButton look="row" onClick={() => selectRoadmapItem(d.id)}>{d.node.title}</LinkButton>
               </> : <span className="hint">(removed item: never blocks)</span>}
               <span className="spacer" />
               <IconButton icon="close" size="sm" label={`Remove the dependency on “${d.node?.title ?? 'removed item'}”`} onClick={() => save(n.dependsOn.filter(x => x !== d.id))} />
@@ -868,7 +868,7 @@ function Dependencies({ node: n, r, index }: { node: RoadmapNode; r?: Readiness;
       {blocks.length > 0 && <>
         <h4 className="pl-h">Blocks</h4>
         <ul className="pl-deps">{blocks.map(b => (
-          <li key={b.id}><StatusWord level={b.level} status={b.effectiveStatus} /><LinkButton onClick={() => selectRoadmapItem(b.id)}>{b.title}</LinkButton></li>
+          <li key={b.id}><StatusWord level={b.level} status={b.effectiveStatus} /><LinkButton look="row" onClick={() => selectRoadmapItem(b.id)}>{b.title}</LinkButton></li>
         ))}</ul>
       </>}
     </section>

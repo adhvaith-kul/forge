@@ -109,9 +109,12 @@ export function RoomConversation({ variant = 'full', onProviders, welcome }: Roo
   const currentN = room?.chapters.find(c => c.id === d.id)?.n;
   const pending = room ? pendingChapter(room.chapters) : null;
 
-  // Day dividers
+  // Day dividers. With earlier chapters above, the current chapter's own divider carries the day its first message was
+  // written ("Chapter 4 · Today"), so the two never stack; later day changes get their own divider.
+  const chapterDivider = past.length > 0 && !!currentN;
+  const firstDay = messages[0] ? relativeDay(messages[0].createdAt) : null;
   const items: ReactNode[] = [];
-  let lastDay = '';
+  let lastDay = chapterDivider && firstDay ? firstDay : '';
   let lastOwnerSeq = 0;
   for (const m of messages) {
     // A reply quote is only useful when the quoted message is no longer the latest thing the owner said.
@@ -134,7 +137,7 @@ export function RoomConversation({ variant = 'full', onProviders, welcome }: Roo
           {past.map(c => (
             <ChapterDivider key={c.id} c={c} open={chaptersOpen.includes(c.id)} messages={chapterMessages[c.id]} people={people} />
           ))}
-          {past.length > 0 && currentN && <div className="day-divider"><span>Chapter {currentN} · now</span></div>}
+          {chapterDivider && <div className="day-divider"><span>Chapter {currentN} · {firstDay ?? 'now'}</span></div>}
           {messages.length === 0 && optimistic.length === 0 && (welcome ?? <Welcome people={activePeople} guests={guests} room={room}
             mode={d.mode} autoLimit={d.mode === 'settle' ? d.settleCeiling : d.autoLimit} active={active} />)}
           {items}
