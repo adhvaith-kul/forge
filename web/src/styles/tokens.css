@@ -8,19 +8,23 @@
   --draft-tint: color-mix(in srgb, var(--draft) 13%, var(--canvas));
   --info-tint: color-mix(in srgb, var(--info) 13%, var(--canvas));
   --danger-tint: color-mix(in srgb, var(--danger) 13%, var(--canvas));
+  /* message rows: the hover highlight, and the owner's own messages (a soft tint of the accent) */
+  --msg-hover: color-mix(in srgb, var(--ink) 4%, transparent);
+  --msg-owner: color-mix(in srgb, var(--accent) 7%, transparent);
+  --msg-owner-hover: color-mix(in srgb, var(--accent) 10%, transparent);
+  --msg-av: 32px; --msg-gap: 12px;   /* the avatar column and its gap to the text column */
   --scrim: color-mix(in srgb, var(--desk) 72%, transparent);
 
   /* Settings → Appearance (set on <html> by theme.ts): text size (--fs, a factor of the sizes below), line spacing
      (--ls, a factor of the line heights) and density (--dn, a factor of the spacing scale). 1 = the defaults. */
   --fs: 1; --ls: 1; --dn: 1;
 
-  /* type: JetBrains Mono for the interface, the conversation and code; IBM Plex Serif for documents only.
-     JetBrains Mono has a 0.6em advance (as do the Menlo fallbacks for box-drawing and braille glyphs), so 1ch is the
-     grid unit for gutters, indents and glyph columns. */
-  --font-ui: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
-  --font-mono: var(--font-ui);
+  /* type: Inter for the interface and the conversation (Settings → Appearance can pick another); JetBrains Mono for code,
+     ids and anything that must line up in columns; IBM Plex Serif for documents. */
+  --font-ui: "Inter Variable", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
   --font-serif: "IBM Plex Serif", "Iowan Old Style", Georgia, serif;
-  --w-regular: 400; --w-strong: 700; --w-doc-heading: 600;
+  --w-regular: 400; --w-medium: 500; --w-strong: 600; --w-doc-heading: 600;
   /* interface (no tracking: a terminal grid is never letter-spaced) */
   --text-micro: calc(11px * var(--fs));   --lh-micro: calc(16px * var(--fs) * var(--ls));
   --text-small: calc(12px * var(--fs));   --lh-small: calc(18px * var(--fs) * var(--ls));
@@ -38,8 +42,9 @@
   --text-code: calc(13px * var(--fs));    --lh-code: calc(20px * var(--fs) * var(--ls));
   --text-code-sm: calc(12px * var(--fs)); --lh-code-sm: calc(18px * var(--fs) * var(--ls));
   --code-inline-doc: .84em;   /* the mono runs large next to the document serif */
-  /* OpenType features: ligatures and contextual alternates off in the grid; on for the document serif */
-  --ff-text: "kern" 0, "liga" 0, "calt" 0;
+  /* OpenType features: normal text kerning on; code keeps ligatures and contextual alternates off */
+  --ff-text: "kern" 1, "liga" 1, "calt" 1;
+  --ff-code: "kern" 0, "liga" 0, "calt" 0;
   --ff-doc: "kern" 1, "liga" 1, "calt" 1;
   --measure-chat: 84ch;
   --measure-doc: 68ch;
@@ -60,8 +65,8 @@
   --sx-1: var(--s-1); --sx-2: var(--s-2); --sx-3: var(--s-3); --sx-4: var(--s-4); --sx-6: var(--s-6); --sx-8: var(--s-8);
 
   /* shape: near-square cells, rounded pane frames, no drop shadows (frames separate layers) */
-  --r-control: 3px;
-  --r-pane: 8px;
+  --r-control: 6px;
+  --r-pane: 10px;
   --focus-ring: 1px solid var(--accent);
 
   /* glyphs */

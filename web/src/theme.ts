@@ -35,7 +35,7 @@ export const MOTIONS: { id: MotionPref; label: string }[] = [
 const KEY = 'al.appearance';
 export const DEFAULT_APPEARANCE: Appearance = {
   palette: 'tokyonight', mode: 'system', uiFont: { kind: 'bundled', id: DEFAULT_UI_FONT }, docFont: { kind: 'bundled', id: DEFAULT_DOC_FONT },
-  textSize: 100, lineSpacing: 'normal', density: 'compact', motion: 'system',
+  textSize: 100, lineSpacing: 'normal', density: 'comfortable', motion: 'system',
 };
 const media = typeof matchMedia === 'function' ? matchMedia('(prefers-color-scheme: dark)') : null;
 const motionMedia = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : null;

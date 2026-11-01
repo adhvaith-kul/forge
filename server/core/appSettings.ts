@@ -11,7 +11,7 @@ import { checkCtoChoice, CtoError, DEFAULT_CTO_EFFORT, DEFAULT_CTO_MODEL } from 
 export const PALETTES = ['tokyonight', 'kanagawa', 'catppuccin'] as const;
 export const COLOR_MODES = ['system', 'light', 'dark'] as const;
 /** Bundled interface fonts (monospace), by id. The web app maps each id to its @fontsource package. */
-export const UI_FONTS = ['jetbrains-mono', 'ibm-plex-mono', 'iosevka', 'fira-code', 'geist-mono', 'commit-mono'] as const;
+export const UI_FONTS = ['inter', 'jetbrains-mono', 'ibm-plex-mono', 'iosevka', 'fira-code', 'geist-mono', 'commit-mono'] as const;
 /** Bundled document fonts (serif). */
 export const DOC_FONTS = ['ibm-plex-serif', 'source-serif-4', 'literata', 'newsreader'] as const;
 export const TEXT_SIZES = [90, 100, 110, 120] as const;
@@ -36,8 +36,8 @@ export interface AppearanceSettings {
   motion: typeof MOTIONS[number];
 }
 export const DEFAULT_APPEARANCE: AppearanceSettings = {
-  palette: 'tokyonight', mode: 'system', uiFont: { kind: 'bundled', id: 'jetbrains-mono' }, docFont: { kind: 'bundled', id: 'ibm-plex-serif' },
-  textSize: 100, lineSpacing: 'normal', density: 'compact', motion: 'system',
+  palette: 'tokyonight', mode: 'system', uiFont: { kind: 'bundled', id: 'inter' }, docFont: { kind: 'bundled', id: 'ibm-plex-serif' },
+  textSize: 100, lineSpacing: 'normal', density: 'comfortable', motion: 'system',
 };
 
 // ------------------------------------------------------------------------------------------------ defaults

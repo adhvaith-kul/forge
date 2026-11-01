@@ -37,9 +37,9 @@ const setExpanded = (id: string, on: boolean) => {
 };
 
 /**
- * One message (docs/DESIGN.md → Message anatomy): a header line (avatar, name, role, → recipients, time; details on
- * hover), the body as a reading region with a rule in the participant's colour, then one footer row with everything the
- * reply changed or asks (documents, mockups, roadmap, Activity, hand-offs, states).
+ * One message (docs/DESIGN.md → Message anatomy): a row with the avatar in its own column; beside it a header line (name,
+ * role, → recipients, time; details on hover), the body, then one footer row with everything the reply changed or asks
+ * (documents, mockups, roadmap, Activity, hand-offs, states). Actions float over the row's top right on hover.
  */
 export const MessageItem = memo(function MessageItem({ m, people, byId, onReply, onEdit, discussionActive, hideQuote }: Props) {
   const [expanded, setExpandedState] = useState(() => isExpanded(m.id));
@@ -103,8 +103,8 @@ export const MessageItem = memo(function MessageItem({ m, people, byId, onReply,
   return (
     <article id={`m-${m.id}`} className={cx('msg', owner && 'msg-owner', superseded && 'superseded')}
       aria-label={`${name}, message ${m.seq}`}>
+      <span className="msg-avatar"><Avatar name={name} color={p?.color} size={32} owner={owner} /></span>
       <header className="msg-head">
-        {!owner && <Avatar name={name} color={p?.color} size={20} />}
         {owner ? <span className="msg-name msg-you">You</span> : <ParticipantName className="msg-name" color={p?.color}>{name}</ParticipantName>}
         {!owner && p?.roleTitle && <span className="msg-role">{p.roleTitle}</span>}
         {showTo && <span className="msg-to">→ {toNames.join(', ')}</span>}
@@ -135,7 +135,7 @@ export const MessageItem = memo(function MessageItem({ m, people, byId, onReply,
           <span className="reply-quote-text">{replyTo.text.slice(0, 160)}</span>
         </LinkButton>
       )}
-      <Prose rule={owner ? undefined : p?.color} className={cx('msg-body', owner && 'is-owner', m.kind === 'synthesis' && 'synthesis')}>
+      <Prose className={cx('msg-body', owner && 'is-owner', m.kind === 'synthesis' && 'synthesis')}>
         {m.kind === 'synthesis' && <div className="synthesis-label"><Tag>Wrap-up</Tag></div>}
         {owner ? body : (
           <Collapsible rows={REPLY_ROWS} expanded={expanded} onToggle={on => { setExpandedState(on); setExpanded(m.id, on); }}>{body}</Collapsible>
@@ -217,8 +217,8 @@ export function LiveRun({ run, text, p }: { run: Run; text: string | undefined; 
   }
   return (
     <article className="msg" aria-live="polite" aria-busy="true">
+      <span className="msg-avatar"><Avatar name={name} color={p?.color} size={32} /></span>
       <header className="msg-head">
-        <Avatar name={name} color={p?.color} size={20} />
         <ParticipantName className="msg-name" color={p?.color} tip={`${run.modelRequested}${run.effort ? `, ${run.effort} effort` : ''}`}>{name}</ParticipantName>
         {p?.roleTitle && <span className="msg-role">{p.roleTitle}</span>}
         {run.automatic && <span className="msg-meta">Automatic</span>}
@@ -228,7 +228,7 @@ export function LiveRun({ run, text, p }: { run: Run; text: string | undefined; 
         </span>
       </header>
       <LiveActivity runId={run.id} onStop={stopRun(run.id)} />
-      <Prose rule={p?.color} className={cx('msg-body', run.kind === 'synthesis' && 'synthesis')}>
+      <Prose className={cx('msg-body', run.kind === 'synthesis' && 'synthesis')}>
         {text ? <Markdown text={text} />
           : p?.provider === 'claude-cli' ? <ClaudeStar color={participantInk(p.color)} label={`${name} is thinking`} />
             : <span className="typing" aria-label={`${name} is thinking`}><i /><i /><i /></span>}
