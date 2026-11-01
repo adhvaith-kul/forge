@@ -69,6 +69,8 @@ export interface MessageMeta {
   askedCto?: boolean;
   /** The owner's answer to an agent's decision request, posted from the Inbox (server/core/decisions.ts). */
   decision?: { requestId: string; question: string; option: number; label: string; note: string | null };
+  /** The owner's notes on screens this message sent to the Designer (server/core/mockupNotes.ts). */
+  mockupNotes?: { noteId: string; documentId: string; screen: string; title: string; version: number; device: 'mobile' | 'tablet' | 'desktop'; text: string }[];
   /** Written by the project's CTO (participantId is CTO_PARTICIPANT_ID). */
   cto?: boolean;
 }
@@ -174,7 +176,9 @@ interface InboxBase {
 /** One thing waiting for the owner; each kind is created and cleared by an explicit event (see the server file). */
 export type InboxItem = InboxBase & (
   | { kind: 'chapter_title'; groupId: string; discussionId: string; n: number; state: 'closing' | 'proposed'; proposedTitle: string | null }
-  | { kind: 'document_version' | 'design_version'; documentId: string; versionId: string; number: number; approvedNumber: number | null; note: string }
+  | { kind: 'document_version'; documentId: string; versionId: string; number: number; approvedNumber: number | null; note: string }
+  /** A design waits for approval: its head (documentChanged) and/or `screens` screens not in its latest approval set. */
+  | { kind: 'design_version'; documentId: string; versionId: string; number: number; approvedNumber: number | null; note: string; documentChanged: boolean; screens: number }
   | { kind: 'knowledge'; itemId: string; kbKind: string; body: string }
   | { kind: 'decision'; requestId: string; participantId: string; options: DecisionOption[]; recommended: number | null; documentId: string | null; section: string | null; discussionId: string }
   | { kind: 'cto_question'; questionId: string; options: string[]; blocksTickets: string[] }
@@ -564,8 +568,18 @@ export interface MockupInfo {
   authorKind: 'agent' | 'owner'; participantId: string | null; runId: string | null; createdAt: string; bytes: number;
 }
 export interface Mockup extends Omit<MockupInfo, 'bytes'> { html: string }
-export interface MockupScreen extends MockupInfo { approvedVersion: number | null; changedSinceApproved: boolean; versions: number[] }
+/** A screen's state against the design's latest approval set (server/core/mockups.ts overview). */
+export type ScreenState = 'approved' | 'changed' | 'new';
+export interface MockupScreen extends MockupInfo {
+  approvedVersion: number | null; changedSinceApproved: boolean; versions: number[];
+  state: ScreenState;
+  /** The screens this page links to (its data-screen attributes). */
+  links: string[];
+  /** The owner's notes on this screen not sent yet. */
+  draftNotes: number;
+}
 export interface MockupsView {
   documentId: string; screens: MockupScreen[];
-  approved: { versionId: string; number: number; mockups: MockupInfo[] } | null;
+  /** The latest approval set: the approved document version and the screen versions approved with it. */
+  approved: { setId: string; versionId: string; number: number; approvedAt: string; mockups: MockupInfo[] } | null;
 }

@@ -82,6 +82,8 @@ export const MessageItem = memo(function MessageItem({ m, people, byId, onReply,
   const model = m.meta.modelReported;
   const docs = mergeDocEdits(m.meta.documentEdits ?? []);
   const shots = mergeMockupEdits(m.meta.mockupEdits ?? []);
+  // The owner's notes on screens this message carried (explicit refs written by the app): one chip per screen version and device.
+  const noted = (m.meta.mockupNotes ?? []).filter((r, i, all) => all.findIndex(x => x.screen === r.screen && x.version === r.version && x.device === r.device) === i);
   const roadmap = m.runId ? m.meta.roadmapChanges : undefined;
   const pending = m.meta.pendingTargets ?? [];
 
@@ -98,7 +100,7 @@ export const MessageItem = memo(function MessageItem({ m, people, byId, onReply,
       <Status key={`u-${u.participantId}`} kind="neutral">Not sent to {people.get(u.participantId)?.name}: {REASON_LABEL[u.reason] ?? u.reason}</Status>
     )),
   ].filter(Boolean);
-  const hasFooter = docs.length > 0 || shots.length > 0 || !!roadmap || (!owner && !!m.runId && activityCount > 0) || pending.length > 0 || states.length > 0;
+  const hasFooter = docs.length > 0 || shots.length > 0 || noted.length > 0 || !!roadmap || (!owner && !!m.runId && activityCount > 0) || pending.length > 0 || states.length > 0;
   const body = m.meta.command
     ? <span className="command-text">{m.text}</span>
     : m.text ? <Markdown text={m.text} /> : m.status === 'complete' && <span className="muted">(no text)</span>;
@@ -161,7 +163,11 @@ export const MessageItem = memo(function MessageItem({ m, people, byId, onReply,
           ))}
           {shots.map(x => (
             <EditChip key={`${x.documentId}:${x.screen}`} icon="◫" text={`${x.created && x.from === x.to ? 'Mockup ' : ''}${x.title}`} version={versionRange(x.from, x.to)}
-              tip="Open this screen in Mockups" onClick={() => openMockup(x.documentId, x.screen, x.to)} />
+              tip="Open this screen in Design" onClick={() => openMockup(x.documentId, x.screen, x.to)} />
+          ))}
+          {noted.map(x => (
+            <EditChip key={`n:${x.screen}:${x.version}:${x.device}`} icon="✎" text={`Notes · ${x.title} · ${x.device[0].toUpperCase()}${x.device.slice(1)}`} version={`v${x.version}`}
+              tip="Open the screen these notes are about" onClick={() => openMockup(x.documentId, x.screen, x.version)} />
           ))}
           {roadmap && (
             <EditChip icon="◐" text={`Roadmap: ${roadmap.summary}`} tip="Show these changes on the roadmap" onClick={() => openRoadmapChanges(m.runId!, roadmap.count)} />

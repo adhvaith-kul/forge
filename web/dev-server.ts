@@ -638,6 +638,9 @@ function seedDesign(projectId: string, defineGroupId: string) {
     .find(n => !n.children.length && n.status !== 'done' && n.status !== 'dropped');
   seedDesignActivity({ projectId, groupId: g.id, discussionId: d.id, designerId: designer.id, runId: run.id, documentId: artifact.id, replyAt: reply.createdAt,
     itemId: leaf?.id, page });
+  app.mockups.create({ documentId: artifact.id, screen: 'settings', title: 'Practice settings', ...by, html: page('Practice settings',
+    `<div class="card"><label><input type="checkbox" checked> Show the correct answer after each question</label>
+     <label><input type="checkbox"> Time limit per question</label></div><button class="btn" data-screen="question-list">Save</button>`) });
   // The owner approved the design with its mockups; the designer then refined the question screen (changed since approved).
   app.artifacts.approveVersion(app.artifacts.head(artifact.id).id);
   app.mockups.update({ documentId: artifact.id, screen: 'question', summary: 'Larger answer targets and a progress bar', authorKind: 'agent', participantId: designer.id, html: page('Question 1 of 12',
@@ -653,6 +656,22 @@ function seedDesign(projectId: string, defineGroupId: string) {
   const walk = (ns: ReturnType<Roadmap['tree']>) => { for (const n of ns) { if (!n.children.length) leaves.push(n); walk(n.children); } };
   walk(rm.tree(projectId));
   for (const l of leaves.filter(x => x.status === 'specified' || x.status === 'planned').slice(0, 3)) rm.update(l.id, owner, { hasUi: true }, 'Has screens');
+  // The Design stage's review state: a screen refined twice since approval, one never approved, the owner's draft notes,
+  // and a specified UI step linked to this design (the Approve design… sheet offers to mark it Designed).
+  for (const [n, summary] of [[2, 'Group the options under "During practice"'], [3, 'Time limit picker with presets']] as const) {
+    app.mockups.update({ documentId: artifact.id, screen: 'settings', summary, authorKind: 'agent', participantId: designer.id, html: page('Practice settings',
+      `<div class="card"><h2 style="font-size:16px;margin:0 0 8px">During practice</h2><label><input type="checkbox" checked> Show the correct answer after each question</label>
+       <label><input type="checkbox"${n === 3 ? ' checked' : ''}> Time limit per question</label>${n === 3 ? '<p class="muted">Presets: 30 s · 60 s · 90 s</p>' : ''}</div>
+       <button class="btn" data-screen="question-list">Save</button> <button class="btn secondary" data-screen="question-list">Cancel</button>`) });
+  }
+  app.mockups.create({ documentId: artifact.id, screen: 'review-answers', title: 'Review answers', ...by, summary: 'Walk through the wrong answers after Results', html: page('Review answers',
+    `<div class="card"><p class="muted">Question 4 of 12 · Incorrect</p><p><strong>Which key uniquely identifies a row across versions?</strong></p>
+     <p class="bad">Your answer: Surrogate key</p><p class="ok">Correct: Composite key (id, version)</p></div>
+     <button class="btn secondary" data-screen="results">Back to results</button> <button class="btn">Next wrong answer</button>`) });
+  app.mockupNotes.add({ documentId: artifact.id, screen: 'question', version: 2, device: 'mobile', text: 'The progress bar is hard to see at 6 px; make it 8 px and label it "1 of 12".' });
+  app.mockupNotes.add({ documentId: artifact.id, screen: 'results', version: 1, device: 'desktop', text: 'On desktop, put the score and the wrong answers side by side.' });
+  const ui = new Roadmap(app.db).items(projectId).filter(i => i.hasUi && i.status === 'specified');
+  for (const i of ui.slice(0, 2)) rm.addLink(i.id, owner, { type: 'design', ref: artifact.id }, 'Covered by the practice screens');
 }
 
 /**

@@ -823,4 +823,48 @@ UPDATE groups SET document_id = (SELECT a.id FROM artifacts a WHERE a.group_id =
   LIMIT 1);
 ALTER TABLE artifact_versions ADD COLUMN sections TEXT;
 `,
+  /* DESIGN — Approval sets and screen notes (docs/ARCHITECTURE.md §6.5). An approval of the design is its own record: a set
+     binds one approved document version to the screen versions approved with it, so screens can be approved without a new
+     document version, and each screen appears once per set (the old design_approvals table could bind two versions of a
+     screen to one document version). "Approved" = the document's latest set (highest rowid). Existing approvals move into
+     one set per approved design version (the document's current approved version last; per screen the highest version
+     bound). Notes: the owner's notes on one screen version at one device width, drafts until sent to the Designer as an
+     owner message (message_id). */ `
+CREATE TABLE design_approval_sets (
+  id TEXT PRIMARY KEY,
+  document_id TEXT NOT NULL REFERENCES artifacts(id) ON DELETE CASCADE,
+  version_id TEXT NOT NULL REFERENCES artifact_versions(id) ON DELETE CASCADE,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX design_approval_sets_doc ON design_approval_sets(document_id);
+CREATE TABLE design_approval_screens (
+  set_id TEXT NOT NULL REFERENCES design_approval_sets(id) ON DELETE CASCADE,
+  screen TEXT NOT NULL,
+  mockup_id TEXT NOT NULL REFERENCES mockups(id) ON DELETE CASCADE,
+  PRIMARY KEY (set_id, screen)
+);
+INSERT INTO design_approval_sets (id, document_id, version_id, created_at)
+  SELECT 'das_' || v.id, v.artifact_id, v.id, v.created_at FROM artifact_versions v JOIN artifacts a ON a.id = v.artifact_id
+  WHERE a.kind = 'design' AND v.status = 'approved'
+  ORDER BY v.artifact_id, (v.id = a.approved_version_id), v.number;
+INSERT OR IGNORE INTO design_approval_screens (set_id, screen, mockup_id)
+  SELECT 'das_' || da.version_id, m.screen, m.id FROM design_approvals da JOIN mockups m ON m.id = da.mockup_id
+  WHERE EXISTS (SELECT 1 FROM design_approval_sets s WHERE s.id = 'das_' || da.version_id)
+  ORDER BY m.version DESC;
+DROP TABLE design_approvals;
+CREATE TABLE mockup_notes (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL,
+  document_id TEXT NOT NULL REFERENCES artifacts(id) ON DELETE CASCADE,
+  screen TEXT NOT NULL,
+  version INTEGER NOT NULL,
+  device TEXT NOT NULL,                     -- mobile | tablet | desktop
+  text TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'draft',     -- draft | sent
+  message_id TEXT,                          -- the owner message that carried it to the Designer
+  created_at TEXT NOT NULL,
+  sent_at TEXT
+);
+CREATE INDEX mockup_notes_doc ON mockup_notes(document_id, status, created_at);
+`,
 ];

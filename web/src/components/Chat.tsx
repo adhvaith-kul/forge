@@ -4,8 +4,8 @@
 //    main surface and the conversation in a StageWorkspace column; Chat = the conversation full width.
 //  - Plan is its own body (components/Plan.tsx): Roadmap (the tree-table, details / Engineering chat / technical design in
 //    the column) | Chat.
-//  - Design still shows the conversation full width with the LEGACY side pane beside it (App.tsx renders DocsPane for
-//    it). Its stage builder replaces this with its own body; nothing new should use the side pane.
+//  - Design is its own body (components/design/DesignRoom.tsx): Screens · Document · Chat.
+//  No room uses the legacy side pane any more.
 import { activeProject, openRoomView, openStage, setDefineView, toggleDocs, useStore, type StageId } from '../store.ts';
 import { PlanRoom } from './Plan.tsx';
 import { STAGE_NAME, STAGE_NUMBER } from '../routes.ts';
@@ -13,6 +13,7 @@ import { Button, ColumnToggle, EmptyState, HeaderActivity, IconButton, PageHeade
 import { ChapterMenu, RoomConversation, RoomParticipants, roomMenuItems, useRoomActivity, useRoomShortcuts } from './RoomConversation.tsx';
 import { DEFINE_COLUMN, DefineWelcome, SpecWorkspace } from './Spec.tsx';
 import { UsageMeter } from './Usage.tsx';
+import { DesignRoom } from './design/DesignRoom.tsx';
 import type { ReactNode } from 'react';
 
 export interface ChatActions {
@@ -31,6 +32,7 @@ export function Chat(actions: ChatActions) {
   const stage: StageId = room?.stage ?? groupView.group.stage ?? 'define';
   if (stage === 'define') return <DefineRoom {...actions} />;
   if (stage === 'plan') return <PlanRoom {...actions} />;
+  if (stage === 'design') return <DesignRoom {...actions} />;
   return <LegacyRoom {...actions} stage={stage} />;
 }
 

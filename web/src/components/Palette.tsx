@@ -5,7 +5,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { api } from '../api.ts';
 import {
-  BUILD_TABS, STAGES, attempt, closeChapter, getState, newTopic, openBuild, openChapter, openDocument, openInbox, openLibrary, openMessage, openMockup,
+  BUILD_TABS, STAGES, attempt, closeChapter, getState, newTopic, openBuild, openChapter, openDocument, openInbox, openLibrary, openDesignApproval, openMessage, openMockup,
   openRoadmapItem, openRoadmapView, openRoomView, openSettings, openStage, openTicket, openUsage, openWrapUp, orderProjects, setWorkMode, switchProject,
   useStore, type BuildTab,
 } from '../store.ts';
@@ -104,6 +104,7 @@ export function CommandPalette({ onClose, onNewProject, onProjectSettings }: { o
       add('Commands', 'project-settings', 'Project settings…', onProjectSettings);
       add('Commands', 'work-mode', workMode ? 'Turn Work mode off' : 'Turn Work mode on', () => void attempt(() => setWorkMode(!workMode)));
     }
+    if (docs.some(d => d.kind === 'design')) add('Commands', 'approve-design', 'Approve design…', () => void openDesignApproval());
     add('Commands', 'light', 'Appearance: light', () => setAppearance({ mode: 'light' }));
     add('Commands', 'dark', 'Appearance: dark', () => setAppearance({ mode: 'dark' }));
     add('Commands', 'system', 'Appearance: follow the system', () => setAppearance({ mode: 'system' }));
@@ -112,7 +113,7 @@ export function CommandPalette({ onClose, onNewProject, onProjectSettings }: { o
       for (const c of pastChapters(r.chapters).slice().reverse()) add('Chapters', c.id, `${STAGE_NAME[r.stage]} › ${chapterTitle(c)}`, () => void openChapter(r.group.id, c.id));
     }
     for (const d of docs) add('Documents', d.id, d.title, () => void openDocument(d.id, d.groupId), d.headNumber ? `v${d.headNumber}` : undefined, 'doc');
-    for (const sc of screens) add('Screens', `${sc.documentId}:${sc.screen}`, `${sc.title} (${sc.docTitle})`, () => { openStage('design'); openMockup(sc.documentId, sc.screen, sc.version); }, `v${sc.version}`);
+    for (const sc of screens) add('Screens', `${sc.documentId}:${sc.screen}`, `${sc.title} (${sc.docTitle})`, () => openMockup(sc.documentId, sc.screen, sc.version), `v${sc.version}`);
     const walk = (nodes: RoadmapNode[]) => { for (const n of nodes) { add('Roadmap', n.id, n.title, () => openRoadmapItem(n.id), n.level); walk(n.children); } };
     walk(roadmap?.tree ?? []);
     for (const t of tickets ?? []) add('Tickets', t.id, t.title, () => openTicket(t.id), t.state.phase.replace('_', ' '), 'ticket');

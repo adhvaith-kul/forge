@@ -30,7 +30,8 @@ export function designerParticipant(model = DESIGNER_DEFAULT_MODEL, effort: stri
 export const DESIGN_DISCUSSION_NOTE = `## This is a design discussion
 - The living document of this discussion is a design document: create it with create_document kind "design" (then read_document and edit_document as usual).
 - Mockups belong to that document: mockup_create (a new screen), mockup_update (a new version of a screen), mockup_list and mockup_read. Each is a complete, self-contained HTML page (inline CSS, optional inline JS, data: URLs for images; no external URLs, at most ${Math.round(MOCKUP_MAX_BYTES / 1000)} kB). Link screens with data-screen="<slug>".
-- The owner approves a design version together with the mockups current at that moment.`;
+- The owner approves the design as a set: a document version together with the screen versions current at that moment. Changed screens can be approved without a new document version, so when only a screen changes, update it with mockup_update and keep the document as it is.
+- The owner's notes on a screen arrive as an owner message that names each screen by title, slug, version and device width; work from those references.`;
 
 const S = (description: string) => ({ type: 'string', description });
 const obj = (properties: Record<string, unknown>, required: string[] = []) => ({ type: 'object', properties, required, additionalProperties: false });
@@ -139,9 +140,10 @@ export function designTools(deps: { store: Store; artifacts: Artifacts; mockups:
 export const REVIEW_MOCKUP_CHARS = 20_000;
 
 /**
- * The approved design a UI change is reviewed against: each `design` link on the roadmap item → the linked document
- * version (the one recorded on the link, else the approved one; a section when the link names one) and the mockup versions
- * bound to that version's approval. Rendered as untrusted data for the designer's review prompt.
+ * The approved design a UI change is reviewed against: each `design` link on the roadmap item → the document's latest
+ * approval set (the latest set of the version recorded on the link, when it names one): its document version (a section when
+ * the link names one) and the screen versions approved with it — screens approved later without a new document version
+ * included. Rendered as untrusted data for the designer's review prompt.
  */
 export function renderDesignContext(item: { links: { type: string; ref: string; section?: string; version?: number }[] },
   deps: { artifacts: Artifacts; mockups: Mockups }): string {
@@ -151,12 +153,15 @@ export function renderDesignContext(item: { links: { type: string; ref: string; 
   for (const l of links) {
     const d = deps.artifacts.get(l.ref);
     if (!d) { out.push(`(Design document ${l.ref} no longer exists.)`); continue; }
-    const v = l.version ? deps.artifacts.versionByNumber(d.id, l.version) : d.approvedVersionId ? deps.artifacts.version(d.approvedVersionId) : undefined;
+    const pinned = l.version ? deps.artifacts.versionByNumber(d.id, l.version) : undefined;
+    // The latest approval: of the pinned version if the link names one (and it was approved), else of the document.
+    const set = pinned ? deps.mockups.setForVersion(pinned.id) : deps.mockups.latestSet(d.id);
+    const v = set ? deps.artifacts.version(set.versionId) : pinned ?? (d.approvedVersionId ? deps.artifacts.version(d.approvedVersionId) : undefined);
     if (!v) { out.push(`(Design document "${d.title}" has no approved version.)`); continue; }
     const sec = l.section ? findSection(v.content, l.section) : undefined;
     out.push(untrusted('design', `"${d.title}" v${v.number} (${v.status})${sec ? ` — section "${sec.path}"` : ''}\n\n${sec ? sec.text : v.content}`));
-    const bound = deps.mockups.approvedWith(v.id);
-    if (!bound.length) out.push('(No mockups are bound to this version.)');
+    const bound = set?.screens ?? [];
+    if (!bound.length) out.push('(No mockups are approved with this version.)');
     for (const m of bound) {
       const full = deps.mockups.get(m.id)!;
       const html = full.html.length > REVIEW_MOCKUP_CHARS ? `${full.html.slice(0, REVIEW_MOCKUP_CHARS)}\n<!-- cut at ${REVIEW_MOCKUP_CHARS} characters of ${full.html.length} -->` : full.html;
