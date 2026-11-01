@@ -8,14 +8,19 @@ import { execFileSync } from 'node:child_process';
 import { createApp } from '../server/app.ts';
 import { FakeProvider, type FakeReply } from '../server/providers/fake.ts';
 import { findSection } from '../server/core/artifacts.ts';
-import type { TurnRequest } from '../server/providers/types.ts';
+import type { ToolCall, TurnRequest } from '../server/providers/types.ts';
 import { FakeOpenRouter, DEFAULT_KEY_DATA } from '../test/fixtures/fake-openrouter.ts';
 import { OpenRouterAccount } from '../server/providers/openrouter/account.ts';
 import { OpenRouterAdapter } from '../server/providers/openrouter/adapter.ts';
 import { FileStore } from '../server/secrets/store.ts';
 import { claudeLimitsFromEvents, codexLimitsFromResult } from '../server/usage/limits.ts';
 import { Roadmap, type Actor, type Level, type Status } from '../server/core/roadmap.ts';
-import { designerParticipant } from '../server/core/design.ts';
+import { designerParticipant, designTools } from '../server/core/design.ts';
+import { buildTools, type ToolCtx } from '../server/core/tools.ts';
+import { roadmapTools } from '../server/core/roadmapTools.ts';
+import { ActivityRecorder } from '../server/core/activity.ts';
+import { fallbackLabel, type ToolLabel, type ToolOutcome } from '../server/core/toolLabel.ts';
+import { describeClaudeTool } from '../server/providers/claude-cli/builtinTools.ts';
 import { newId } from '../server/db/index.ts';
 import type { RootSpec } from '../server/orchestrator/types.ts';
 
@@ -485,10 +490,13 @@ function seedDesign(projectId: string, defineGroupId: string) {
   const d = app.store.createDiscussion({ groupId: g.id, topic: 'Practice session screens' });
   const { message } = app.store.appendMessage({ discussionId: d.id, authorKind: 'owner', targets: [designer.id],
     text: '@Designer design the practice flow from the approved spec: the question list, a question, and the results.' });
-  app.store.appendMessage({ discussionId: d.id, authorKind: 'agent', participantId: designer.id, replyToId: message.id, causeId: message.id, rootId: message.id,
-    text: 'Drafted **Practice session design** v1 with three screens you can click through: *Question list* → *Question* → *Results*. Every control is keyboard-reachable with a visible focus ring; contrast is 4.5:1 or better. Open question: should results show the correct answer for wrong items, or only the score? (Spec §Scoring is silent.)' });
+  // The designer's reply has a finished run: the document and screens below carry its id, and its Activity is seeded.
+  const run = app.store.createRun({ discussionId: d.id, participantId: designer.id, triggerMessageId: message.id, rootId: message.id, automatic: false,
+    epoch: 0, provider: 'claude-cli', model: 'fake-large', effort: 'high', status: 'done' });
+  const { message: reply } = app.store.appendMessage({ discussionId: d.id, authorKind: 'agent', participantId: designer.id, replyToId: message.id, causeId: message.id, rootId: message.id,
+    runId: run.id, text: 'Drafted **Practice session design** v1 with three screens you can click through: *Question list* → *Question* → *Results*. Every control is keyboard-reachable with a visible focus ring; contrast is 4.5:1 or better. Open question: should results show the correct answer for wrong items, or only the score? (Spec §Scoring is silent.)' });
   const { artifact } = app.artifacts.create({ projectId, groupId: g.id, discussionId: d.id, kind: 'design', title: 'Practice session design', authorKind: 'agent',
-    participantId: designer.id, content: designDoc() });
+    participantId: designer.id, runId: run.id, content: designDoc() });
   const page = (title: string, body: string) => `<!doctype html><html lang="en"><head><title>${title}</title><style>
   *{box-sizing:border-box} body{margin:0;font:16px/1.5 system-ui,sans-serif;color:#1b1f24;background:#f6f7f9}
   header{background:#22324a;color:#fff;padding:14px 20px;font-weight:600} main{padding:20px;max-width:720px;margin:0 auto}
@@ -499,7 +507,7 @@ function seedDesign(projectId: string, defineGroupId: string) {
   .muted{color:#5b6573} .ok{color:#1d7a3a;font-weight:600} .bad{color:#b3261e;font-weight:600}
   label{display:flex;gap:10px;align-items:center;padding:10px;border:1px solid #d5d9e0;border-radius:6px;margin:0 0 8px;background:#fff}
 </style></head><body><header>${title}</header><main>${body}</main></body></html>`;
-  const by = { authorKind: 'agent' as const, participantId: designer.id };
+  const by = { authorKind: 'agent' as const, participantId: designer.id, runId: run.id };
   app.mockups.create({ documentId: artifact.id, screen: 'question-list', title: 'Question list', ...by, html: page('Practice · Data modelling',
     `<p class="muted">12 questions · about 15 minutes</p><div class="card"><ul>
      <li><span>1. Normal forms</span><button class="btn secondary" data-screen="question">Start</button></li>
@@ -514,9 +522,13 @@ function seedDesign(projectId: string, defineGroupId: string) {
     `<div class="card"><p class="ok">10 of 12 correct</p><p class="muted">Scored with rubric v3 at submission.</p></div>
      <div class="card"><ul><li><span>4. Composite keys</span><span class="bad">Incorrect</span></li><li><span>9. Soft deletes</span><span class="bad">Incorrect</span></li></ul></div>
      <button class="btn" data-screen="question-list">Practice again</button>`) });
-  // The owner approved v1 with its mockups; the designer then refined the question screen (changed since approved).
+  const leaf = new Roadmap(app.db).tree(projectId).flatMap(function all(n): ReturnType<Roadmap['tree']> { return [n, ...n.children.flatMap(all)]; })
+    .find(n => !n.children.length && n.status !== 'done' && n.status !== 'dropped');
+  seedDesignActivity({ projectId, groupId: g.id, discussionId: d.id, designerId: designer.id, runId: run.id, documentId: artifact.id, replyAt: reply.createdAt,
+    itemId: leaf?.id, page });
+  // The owner approved the design with its mockups; the designer then refined the question screen (changed since approved).
   app.artifacts.approveVersion(app.artifacts.head(artifact.id).id);
-  app.mockups.update({ documentId: artifact.id, screen: 'question', summary: 'Larger answer targets and a progress bar', ...by, html: page('Question 1 of 12',
+  app.mockups.update({ documentId: artifact.id, screen: 'question', summary: 'Larger answer targets and a progress bar', authorKind: 'agent', participantId: designer.id, html: page('Question 1 of 12',
     `<div role="progressbar" aria-valuenow="1" aria-valuemin="0" aria-valuemax="12" style="height:6px;background:#e6e9ee;border-radius:3px;margin:0 0 16px"><div style="width:8%;height:6px;background:#2457c5;border-radius:3px"></div></div>
      <div class="card"><p><strong>Which normal form removes transitive dependencies?</strong></p><fieldset style="border:0;padding:0">
      <legend class="muted">Choose one</legend><label><input type="radio" name="a"> First normal form</label><label><input type="radio" name="a"> Second normal form</label>
@@ -529,6 +541,61 @@ function seedDesign(projectId: string, defineGroupId: string) {
   const walk = (ns: ReturnType<Roadmap['tree']>) => { for (const n of ns) { if (!n.children.length) leaves.push(n); walk(n.children); } };
   walk(rm.tree(projectId));
   for (const l of leaves.filter(x => x.status === 'specified' || x.status === 'planned').slice(0, 3)) rm.update(l.id, owner, { hasUi: true }, 'Has screens');
+}
+
+/**
+ * Dev-only: the Activity of the designer's seeded reply, recorded through the real recorder with the real tools'
+ * describe() (and Claude Code's built-in table), so the panel shows exactly what a live run would store: reasoning,
+ * Claude's own Read/Grep, document and mockup tools with their outcome links, a roadmap link, and one failed call.
+ * The tools' side effects that the labels point at (the edit's v2, the link) are made here with the run's id.
+ */
+function seedDesignActivity(o: { projectId: string; groupId: string; discussionId: string; designerId: string; runId: string; documentId: string;
+  replyAt: string; itemId?: string; page: (title: string, body: string) => string }) {
+  const ctx: ToolCtx = { projectId: o.projectId, groupId: o.groupId, discussionId: o.discussionId, participantId: o.designerId, runId: o.runId, runKind: 'reply' };
+  const rm = new Roadmap(app.db);
+  const tools = new Map([...buildTools({ store: app.store, artifacts: app.artifacts, kb: app.kb }), ...roadmapTools({ roadmap: rm, artifacts: app.artifacts, kb: app.kb, store: app.store }),
+    ...designTools({ store: app.store, artifacts: app.artifacts, mockups: app.mockups })].map(t => [t.spec.name, t]));
+  const repoDir = '/Users/owner/code/learning-platform';
+  const describe = (call: ToolCall, outcome?: ToolOutcome): ToolLabel =>
+    tools.get(call.name)?.describe(call.arguments as Record<string, unknown>, ctx, outcome) ?? describeClaudeTool(call, { repoDir }) ?? fallbackLabel(call.name);
+  const rec = new ActivityRecorder({ store: app.engine.activity, runId: o.runId, emit: () => {}, describe });
+  const spec = app.artifacts.list(o.projectId).find(a => a.kind === 'spec');
+  let n = 0;
+  const call = (name: string, args: Record<string, unknown>, output: string, isError = false) => {
+    const id = `seed_${++n}`;
+    rec.toolCall({ id, name, arguments: args });
+    rec.toolResult({ callId: id, output, isError });
+  };
+  rec.reasoning('The owner wants the practice flow: list → question → results. I should start from the approved spec, not the draft, and check what the current web app already has for questions so the screens match the components we have.\n\nThe spec\'s Scoring section is silent on showing correct answers; I\'ll ask rather than guess.');
+  if (spec) call('read_document', { document_id: spec.id, which: 'approved' }, `"${spec.title}" [${spec.id}] v2 (approved, current)\n…`);
+  call('Grep', { pattern: 'QuestionCard', path: `${repoDir}/web/src` }, 'web/src/practice/QuestionCard.tsx:12: export function QuestionCard');
+  call('Read', { file_path: `${repoDir}/web/src/practice/QuestionCard.tsx`, offset: 1, limit: 80 }, '1\timport { useState } from \'react\';\n…');
+  call('create_document', { title: 'Practice session design', kind: 'design', markdown: designDoc() }, `Created design document [${o.documentId}] "Practice session design" v1 (draft).`);
+  for (const [screen, title] of [['question-list', 'Question list'], ['question', 'Question'], ['results', 'Results']]) {
+    call('mockup_create', { screen, title, html: o.page(title, '<div class="card">…</div>'.repeat(40)) }, `Created screen "${screen}" v1 on "Practice session design".`);
+  }
+  call('mockup_create', { screen: 'Review Answers', title: 'Review answers', html: o.page('Review', '') }, 'screen must be a slug: lowercase letters, digits and dashes.', true);
+  rec.reasoning('Three screens exist now. The design document\'s Screens table should name the spec section each screen serves, so reviewers can trace them.');
+  const head = app.artifacts.head(o.documentId);
+  const sec = findSection(head.content, 'Screens');
+  if (sec) {
+    const v = app.artifacts.agentEdit({ artifactId: o.documentId, sectionPath: sec.path, baseHash: sec.hash, participantId: o.designerId, runId: o.runId,
+      summary: 'Each screen names the spec section it serves', newText: `${sec.text.trimEnd()}\n\nEvery screen links back to the spec section it serves.\n` });
+    call('edit_document', { document_id: o.documentId, section: sec.path, base_hash: sec.hash, new_markdown: sec.text, summary: 'Each screen names the spec section it serves' },
+      `Saved "Practice session design" as draft v${v.number}. In the chat, summarise what changed; do not paste the document.`);
+  }
+  if (o.itemId) {
+    const args = { item_id: o.itemId, type: 'design', ref: o.documentId, section: 'Screens', reason: 'The practice screens cover this step' };
+    try { rm.addLink(o.itemId, { kind: 'model', participantId: o.designerId, discussionId: o.discussionId, runId: o.runId }, { type: 'design', ref: o.documentId, section: 'Screens' }, args.reason); } catch { /* seed only */ }
+    call('roadmap_link', args, `Linked design to [${o.itemId}].`);
+  }
+  rec.close();
+  // Spread the entries over the 40 seconds before the reply, so rows show realistic durations.
+  const end = Date.parse(o.replyAt);
+  const rows = app.engine.activity.list(o.runId);
+  const offsets = [0, 4.2, 6.1, 6.4, 7.9, 8.2, 9.1, 9.3, 15.8, 16.1, 21.4, 21.9, 27.0, 27.3, 28.1, 28.4, 30.2, 30.6, 31.0, 34.8, 35.3, 37.9, 38.4];
+  rows.forEach((r, i) => app.db.prepare('UPDATE run_activity SET created_at=? WHERE run_id=? AND seq=?')
+    .run(new Date(end - 40_000 + (offsets[i] ?? 39) * 1000).toISOString(), o.runId, r.seq));
 }
 
 /** Dev-only seed text (a function so the top-level seeding above can use it). */
