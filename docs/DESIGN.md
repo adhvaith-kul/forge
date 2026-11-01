@@ -506,20 +506,45 @@ Past chapters          3  ⌄  ← the current stage's past chapters
 One list of explicit kinds from `GET /projects/:id/inbox` (`server/http/api-inbox.ts` lists the event that creates and
 the event that clears each): chapter title, document version, design, knowledge, decision request, CTO question, worker
 input, merge, escalation, failed agent, account. Grouped by stage (project-wide last), oldest first, with a stage filter.
-A row: kind (ink-3), title (agent-written titles as inline Markdown), "Stage › where", age, a second fact, the one inline
-action and Open — all secondary buttons. Decisions and CTO questions are answered in place. `InboxList { stage?,
-emptyText?, exclude? }` embeds one stage's part (Build's "Needs you", Define's strip). The browser tab says
-`(n) Project · Assembly Line`.
+Layout (Linear's Inbox): one list capped at `--page-w` (1280, GitHub's container). A row is two lines, 56px (8 + 20 + 2 +
+18 + 8): a 136px kind column (a 16px Lucide icon, `KIND_ICON`, beside its label), then the title (14/20; agent-written
+titles as inline Markdown) over "Stage › where · age · a second fact" (13/18, ink-3, one line, cut with …), then the
+row's **one** inline action and Open — 24px secondary buttons. Where the action is going there (Reply…, Show ticket, Open
+Accounts) it is also Open. Decisions and CTO questions are answered in place; proposed knowledge opens in place (Approve,
+Edit, Reject — it has no other home). Below a 760px page the kind keeps only its icon; below 560 the actions go under the
+text. Keys on the page (`web/src/inboxKeys.ts`, registry ids `inbox.*`; never in fields, dialogs, menus or lists): J / K
+move the selection (the selection grey; the row takes focus), Enter opens, A presses the inline action. `InboxList {
+stage?, emptyText?, exclude?, keys? }` embeds one stage's part (Build's "Needs you", Define's strip) without the keys.
+The browser tab says `(n) Project · Assembly Line`.
 
 ### Library (`/p/<id>/library`)
 Knowledge (approved, proposed, rejected), every document with its versions, and sources — view tabs in the header.
+Claude.ai's project page: a reading column of `--doc-w` (768) with the section's name as an h1 (24/32); rows are 32px
+lists between hairlines. Knowledge titles are 14/500; a row has a kind tag only when its kind is not the one its heading
+names (`KIND_GROUPS[].main`: no "Decision" tag under Decisions).
+
+### Settings (`/settings/<tab>`, `components/Settings.tsx`)
+ChatGPT's and Claude's settings: one form column of `--doc-w` (768); sections are cards; each setting is a `SettingRow` —
+the label (and a one-line hint) on the left, the control on the right, 48px, rows divided by hairlines; under a 560px page
+the control goes under its label. Appearance's live preview sits under the controls; its code block scrolls inside it.
+
+### Usage (`/usage`, `components/Usage.tsx`)
+Claude's usage page: plan cards with meters ("resets in …"), then consumption charts and tables, capped at `--page-w`.
 
 ### Command palette (⌘K, `components/Palette.tsx`)
 Go to stages and views, the Inbox, Library sections, Usage, Settings tabs, chapters, documents, screens, roadmap items,
 tickets and projects; run commands (Wrap up, Close chapter, New project, Project settings, Work mode, light/dark).
 Matching is a case-insensitive substring of each entry's name; sections keep a fixed order (no ranking). From three
-characters it also lists chat messages containing the words (the server's full-text search). The active row is the
-selection background.
+characters it also lists chat messages containing the words (the server's full-text search). Look (Claude.ai's search
+dialog, Linear's ⌘K): a 640px `Dialog` with no title bar (`bare`) at 12vh from the top, so it does not jump; one bare 48px
+input with a search icon, a hairline, 32px rows with a 16px icon slot (empty where an entry has none, so names form one
+column) under fixed section labels, and a one-line key hint. The active row is the selection background.
+
+### Empty states
+Lists (Linear): `EmptyState inline` is one ink-2 line — the title, then the text — and at most one action beside it.
+Rooms (ChatGPT's new chat): the welcome card in the column; agents are one line each in fixed columns (mark · name · role
+cut with … · model), the role dropping first in a narrow card (G22); starters are one-line pill chips (`.starters`, the
+same class wherever a room places them, e.g. under the message box).
 
 ## Stage bodies
 Every stage puts its CSS in `web/src/styles/<stage>.css` (imported once in `main.tsx`). Rules: the output is the

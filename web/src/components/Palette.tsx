@@ -136,7 +136,7 @@ export function CommandPalette({ onClose, onNewProject, onProjectSettings }: { o
     }
     for (const m of messages) {
       rows.push({ id: `msg:${m.message.id}`, section: 'Messages', name: `${m.groupName} · ${m.discussionTopic || 'Current chapter'}: ${plainSnippet(m.snippet)}`,
-        run: () => void openMessage(m.message.id, m.message.discussionId) });
+        icon: 'replies', run: () => void openMessage(m.message.id, m.message.discussionId) });
     }
     return rows;
   }, [entries, q, typed, messages]);
@@ -149,7 +149,8 @@ export function CommandPalette({ onClose, onNewProject, onProjectSettings }: { o
   const options: ListOption[] = shown.map(r => ({
     value: r.id, label: r.name, text: r.name, group: r.section, disabled: !!r.more,
     secondary: r.hint, leading: r.section === 'Projects' ? <WorkingDot count={projects.find(p => p.id === r.id.slice(9))?.activeRuns ?? 0} />
-      : r.icon ? <Icon name={r.icon} size={14} /> : undefined,
+      // Every row has the 16px leading slot (an empty one where the entry has no icon), so the names form one column.
+      : <Icon name={r.icon ?? ''} />,
   }));
   const pick = (i: number) => {
     const r = shown[i];
@@ -164,9 +165,10 @@ export function CommandPalette({ onClose, onNewProject, onProjectSettings }: { o
     setActive(i);
   };
   return (
-    <Dialog size="md" title="Search and commands" onClose={onClose}>
-      <div className="palette-body">
-        <input data-autofocus className="control palette-input" value={q} onChange={e => setQ(e.target.value)}
+    <Dialog size="md" bare className="palette" title="Search and commands" onClose={onClose}>
+      <div className="palette-search">
+        <Icon name="search" />
+        <input data-autofocus className="palette-input" value={q} onChange={e => setQ(e.target.value)}
           placeholder="Go to a stage, chapter, document, roadmap item, ticket or setting…" aria-label="Search and commands"
           role="combobox" aria-expanded aria-controls={`${id}-list`} aria-activedescendant={active >= 0 ? `${id}-o${active}` : undefined}
           onKeyDown={e => {
@@ -174,11 +176,11 @@ export function CommandPalette({ onClose, onNewProject, onProjectSettings }: { o
             else if (is('tree.up', e)) { e.preventDefault(); move(-1); }
             else if (is('composer.send', e)) { e.preventDefault(); pick(active); }
           }} />
-        <div id={`${id}-list`} role="listbox" aria-label="Results" className="palette-list" ref={listRef}>
-          <ListboxView id={id} options={options} active={active} isSelected={() => false} checks={false} onHover={setActive} onPick={pick} label="Matches" />
-        </div>
-        <p className="hint palette-foot">↑ ↓ to move · Enter to open · Esc to close. Matches names that contain what you type{getState().activeProjectId ? '; from three characters, also chat messages' : ''}.</p>
       </div>
+      <div id={`${id}-list`} role="listbox" aria-label="Results" className="palette-list" ref={listRef}>
+        <ListboxView id={id} options={options} active={active} isSelected={() => false} checks={false} onHover={setActive} onPick={pick} label="Matches" />
+      </div>
+      <p className="palette-foot">↑ ↓ to move · Enter to open · Esc to close{getState().activeProjectId ? ' · chat messages match from three characters' : ''}</p>
     </Dialog>
   );
 }

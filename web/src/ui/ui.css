@@ -405,10 +405,14 @@ select.control, .field select, .kb-form select { padding-right: 3ch; }
 .card .card-head { flex-wrap: nowrap; }
 .card .card-head .section-h-meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-/* EmptyState inside a card or list: start-aligned, compact; error text in the danger colour. */
-.empty-inline { flex: none; align-items: flex-start; justify-content: flex-start; text-align: left; padding: 0; gap: var(--s-2) var(--sx-2); font-size: var(--text-small); }
-.empty-inline .empty-text { font-size: var(--text-small); line-height: var(--lh-small); }
+/* EmptyState inside a list or card (Linear's empty list): one ink-2 line and its one action, start-aligned; error text in
+   the danger colour. */
+.empty-inline { flex: none; flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: flex-start; text-align: left; padding: 0; gap: var(--s-2) var(--sx-3); }
+.empty-line { margin: 0; min-width: 0; font-size: var(--text-ui); line-height: var(--lh-ui); color: var(--ink-2); }
+.empty-line > svg { margin-right: var(--sx-2); vertical-align: -3px; color: var(--ink-3); }
+.empty-inline .empty-title, .empty-inline .empty-text { font-size: inherit; line-height: inherit; font-weight: var(--w-regular); color: inherit; max-width: none; }
 .empty-inline .empty-action { margin-top: 0; }
+
 .empty-error .empty-text { color: var(--danger); overflow-wrap: anywhere; }
 
 /* ParticipantName: a participant's name in their colour (--pc, the AA text variant); ink when unknown. */
