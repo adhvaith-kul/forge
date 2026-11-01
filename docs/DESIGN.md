@@ -48,7 +48,7 @@ Each hue means one thing, so a glance can find what matters:
 | Hue | Means | Examples |
 |---|---|---|
 | amber `--draft` | **needs you**: something waits for the owner | merge to approve, escalation, a question to answer, a flagged review, a failed gate, an unapproved draft, a limit warning, a message waiting for you to Send |
-| cyan `--info` | **unseen or changed** since you looked or since approval | roadmap "changes" link and dot, the side pane's Roadmap tab dot, "spec changed" / "design changed" in the sidebar stages, a mockup's `changed` tag, `~` changed blocks in a diff, a participant's per-discussion settings |
+| cyan `--info` | **unseen or changed** since you looked or since approval | roadmap "changes" link and dot, the side pane's Roadmap tab dot, "spec changed" / "design changed" in the sidebar stages, `~` changed blocks in a diff, a participant's per-discussion settings |
 | blue `--accent` | links, focus, the primary action; work in progress | building / in review, a discussion wrapping up, typed commands |
 | green `--approved` | done, approved, merged | |
 | red `--danger` | failed, refused, destructive | |
@@ -341,14 +341,14 @@ Attempt log spec ▾   ● Draft v12                     [ Edit ]  Approve  ⋯
   cancels), New document, Version history, the approved version, export and restore. It wraps to a second row only when
   the pane is too narrow (the 360px pinned pane).
 - The document body is serif at 15/24 in the pane (`--text-doc-pane`), 16/26 elsewhere.
-- Pane tabs: Review (count) · Documents · Mockups (design discussions) · Roadmap (dot for unseen changes) · Library
+- Pane tabs: Review (count) · Documents · Roadmap (dot for unseen changes) · Library
   (Knowledge | Sources). In the pinned pane "Documents" shows as "Docs" (the long label stays the accessible name) and
   the widen control is hidden, so no tab hides behind scrolling.
 
 ### Responsive layout (`web/src/layout.ts`, `ui/StageWorkspace.tsx`)
 Explicit window-width breakpoints; nothing is measured.
 
-| Window | Sidebar | A stage's right column (StageWorkspace) | LEGACY side pane (Design room) |
+| Window | Sidebar | A stage's right column (StageWorkspace) | LEGACY side pane (no room uses it) |
 |---|---|---|---|
 | ≥ 1500px | 232px column | docked, 360–720px, remembered | docked 440px |
 | 1180–1499px | 232px column | docked, never a dimming drawer | drawer 480px, pinnable |
@@ -380,12 +380,40 @@ the current chapter (`routes.ts stageTarget`). ⌥1–⌥4 (Alt+Shift+1–4 else
   them. Members (and @all) come first.
 - **Plan has one stage and two views**: Roadmap (the tree-table with the Engineering chat in its column) and Chat (see Plan above).
 
-**The three rooms share one layout:** chat, composer, Close chapter / Wrap up and the right pane. The only difference is
-one extra pane tab in the Design room (explicit `group.stage === 'design'`): **Mockups** — screen list, device widths, the sandboxed clickable
-preview, versions, approval coverage, Approve. The pane's expand control (⤢, `.app.pane-wide`) widens it for mockups and
-long documents; the chat keeps at least 72ch. A reply's mockup versions show as chips that open that screen and version.
-Design documents stay in Documents (kind `design`). Items waiting for design are found in Plan with the Design filter:
-the Design status line ("n items to design") links to `/p/<id>/plan?stage=design`.
+**Each room's conversation is the same** (chat, composer, Close chapter / Wrap up); each stage gives it its own body
+(Define: Spec · Chat; Design: Screens · Document · Chat, below). A reply's mockup versions show as chips that open that
+screen and version in Design's Screens view.
+
+### Design (`components/design/*`, `styles/design.css`)
+```
+2 Design › Practice session design  v2 approved · 3 screens to approve  [Screens|Document|Chat]   ▣ (DE PM) [Close chapter…] [Approve design…] ⋯
+┌ screens column ───┬ ▣ All screens 5            [Mobile|Tablet|Desktop] [50% ▾] ┬ [Chat · Chapter 4 | Notes · 2] ┐
+│ SCREENS 5         │ ● Question list v1 Approved   ◐ Question v1 → v2 Changed   │ messages …                     │
+│ ● Question list v1│ ┌─────────┐                    ┌─────────┐                  │                                │
+│ ◐ Question v1 → v2│ │ (frame) │                    │ (frame) │                  │                                │
+│ ○ Review answers  │ └─────────┘                    └─────────┘                  │                                │
+│ NEEDS DESIGN 1    │ → Question                      → Question list, Results    │ To: Designer · Reply only when… │
+│ DESIGNED 0        │                                                              │ [Message Designer…]            │
+```
+- **Screens** (default): the screens column (each screen's approval state from the latest approval set: ● approved, ◐
+  changed since approval, ○ never approved, in the status colours; an accent dot = a version newer than the one you last
+  opened; draft-note counts), then the roadmap steps that **Need design** (UI, Specified) and are **Designed**. The main
+  surface is the **board** (every screen as a live frame at one shared scale per device: 25–75%, remembered; frames load
+  only while on screen), a **screen** (Fit or 100%, versions ‹ v2 ›, click-through between screens, its summary and
+  links), or **Compare** (two versions side by side; default the approved one and the current one). The device switch is
+  remembered; ▣ hides the screens list for a wider frame.
+- **Document**: the screens of this design (each opens in Screens), then the design document (Edit, history, ⋯ as in the
+  side pane; no Approve on the document line — the page has one).
+- **Chat**: the conversation full width.
+- The column has two tabs: **Chat** and **Notes**. A note is written on the screen open in Screens (its version and device
+  width are recorded with it) and stays a draft until **Send to Designer**: one owner message to the Designer whose text
+  the app writes from the notes' fields (screen, slug, version, width) and whose chips open those screens.
+- **Approve design…** (the page's primary action, the Inbox's Review…, the palette) opens one sheet: the document version,
+  every screen with its version change (Compare), notes not sent yet, and the roadmap steps linked to this design with a
+  **Mark Designed** checkbox each (ticked when nothing else is missing; otherwise disabled with what is missing). The
+  button says exactly what it approves ("Approve v3 and 2 screens"). Changed screens are approved without a new document
+  version.
+- Keys (never while typing): J/K screens, [ ] versions, 1–3 device, F Fit/100%, C Compare, N note, Esc back to the board.
 
 URLs: a room's URL is its current chapter's (`/p/<id>/g/<room>/d/<chapter>`; a past chapter's URL opens the room with that
 chapter unfolded); `/p/<id>/define` and `/p/<id>/design` open those rooms; `/p/<id>/plan[?stage=…]`, `/p/<id>/build/<view>` (Tickets: `/build/tickets/t/<ticket>`; Agents: `/build/agents/a/<agent>`;
@@ -437,9 +465,8 @@ The reference example is Define (`components/Chat.tsx → DefineRoom`):
 </main>
 ```
 Rules: the main surface is the stage's output, never a placeholder; one primary action per page; stage-specific
-settings go in the page's ⋯; nothing new uses the LEGACY side pane (`DocsPane`, still beside the Design room
-until their bodies replace it — `store.hasLegacyPane`). Pane tabs that other code still opens (`setRightTab`) route
-explicitly on pages without it: Review → Inbox, Knowledge/Sources → Library, Roadmap → Plan, Documents → Define's Spec.
+settings go in the page's ⋯; nothing new uses the LEGACY side pane (`DocsPane`; no room uses it any more — `store.hasLegacyPane`). Pane tabs that other code still opens (`setRightTab`) route
+explicitly on pages without it: Review → Inbox, Knowledge/Sources → Library, Roadmap → Plan, Documents → the stage's document view (Define's Spec, Design's Document).
 
 ### Build (`components/Build.tsx`, `components/build/*`, `styles/build.css`)
 The header: `4 Build › <open ticket>`, the view switch **Tickets · Agents · CTO** (amber counts: Build's "n to you", open

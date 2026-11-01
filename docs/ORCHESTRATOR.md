@@ -231,9 +231,10 @@ explicit condition on the ticket holds; nothing is inferred (`server/orchestrato
 - A rule reviewer runs in every review round of the ticket, next to the owner's reviewers, and must approve like them.
   Its review row records `role = 'designer'` (`ticket_reviews.role`, migration 15); merge readiness counts it under that
   role (`Reviewer designer has not reviewed this change.`), the org chart and merge card label it "Designer".
-- The designer reviews against the **approved design**: each `design` link on the item → the linked document version
-  (recorded on the link, else the approved one; the linked section when given) and the mockup versions bound to that
-  approval, rendered as untrusted data in its prompt (`renderDesignContext`). An item without a design link says so, and
+- The designer reviews against the **approved design**: each `design` link on the item → the document's latest approval
+  set (of the version recorded on the link, when it names one): that document version (the linked section when given)
+  and the screen versions approved with it, including screens approved later without a new document version — rendered
+  as untrusted data in its prompt (`renderDesignContext`). An item without a design link says so, and
   the designer is asked to flag it for the owner.
 - S4 adds the security reviewer through the same mechanism (`ticket_reviews.role = 'security'`, labelled "Security").
   Rule conditions read the item, the ticket's explicit flags and the output's changed paths (`git diff --name-only`

@@ -308,8 +308,8 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 }
 .app.pane-pinned .docs-head .pane-wide-btn { display: none; }
 .docs-body { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: var(--s-4) var(--sx-4); padding: var(--s-4) var(--pane-gutter) var(--s-8); }
-/* A widened pane keeps a readable column centred in it (spare width becomes margin); mockups use the full width. */
-.docs-body:not(.mockups-body) > * { width: 100%; max-width: var(--measure-chat); align-self: center; }
+/* A widened pane keeps a readable column centred in it (spare width becomes margin). */
+.docs-body > * { width: 100%; max-width: var(--measure-chat); align-self: center; }
 .doc-picker { display: flex; gap: 1ch; }
 .doc-picker > .select-trigger, .doc-picker input { flex: 1; min-width: 0; }
 .doc-actions { display: flex; align-items: center; gap: 1ch; flex-wrap: wrap; }
@@ -1079,23 +1079,6 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
   .pipe-row { grid-template-columns: minmax(0, 1fr); gap: 0 1ch; }
 }
 
-/* ---------- mockups (components/Mockups.tsx, the right pane in design discussions) ---------- */
-.mockup-screens { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
-.mockup-screen { display: flex; align-items: baseline; gap: var(--sx-2); min-height: var(--row); padding: 0 var(--sx-1); }
-.mockup-screen-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* The Mockups tab of the right pane (design discussions). Narrow pane: screens above the preview; wide pane: side by side. */
-.mockup-preview { display: flex; flex-direction: column; gap: var(--s-2); }
-.mockup-coverage { margin: 0; }
-.mockup-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s-2) var(--sx-3); align-items: start; }
-.mockup-preview.is-wide .mockup-layout { grid-template-columns: minmax(16ch, 24ch) minmax(0, 1fr); }
-.mockup-stage { min-width: 0; display: flex; flex-direction: column; gap: var(--s-2); }
-.mockup-toolbar { display: flex; align-items: center; gap: var(--sx-2); flex-wrap: wrap; }
-/* The page renders at the device's width and is scaled down to fit (Mockups.tsx); narrower devices are centred. */
-.mockup-viewport { overflow: hidden; border: 1px solid var(--line-strong); border-radius: var(--r-control); background: var(--surface);
-  display: flex; justify-content: center; }
-.mockup-scaler { position: relative; overflow: hidden; }
-.mockup-frame { display: block; border: 0; background: #fff; transform-origin: 0 0; }
-@media (max-width: 900px) { .mockup-preview.is-wide .mockup-layout { grid-template-columns: minmax(0, 1fr); } }
 .tt-title { display: flex; gap: 2ch; min-width: 0; }
 .tt-title-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .tt-title .hint { flex: none; font-weight: var(--w-regular); }

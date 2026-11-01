@@ -11,7 +11,8 @@ interface DocCounts { approved: number; changed: number; never: number }
 
 export interface StageSummary {
   define: { documents: DocCounts; discussions: { active: number; ended: number }; items: number };
-  design: { needsDesign: number; designed: number; documents: DocCounts };
+  /** documents: a design counts as changed when its head or any screen is not in its latest approval set; screensChanged: those screens. */
+  design: { needsDesign: number; designed: number; documents: DocCounts; screensChanged: number };
   /**
    * toMarkReady: steps the owner can mark Ready now (every gate passes); blocked: steps in Plan's Blocked view (an
    * unfinished dependency, or acceptance criteria / a link still missing). Both from Roadmap.readiness.
@@ -28,6 +29,8 @@ export interface StageSummaryDeps {
   tickets: (projectId: string) => { state: { phase: string } }[];
   merges: (projectId: string) => { status: string }[];
   agents: (projectId: string) => AgentNode[];
+  /** What an approval of a design document would add (core/mockups.ts pending); without it designs count by version only. */
+  designPending?: (documentId: string) => { document: boolean; screens: unknown[] };
 }
 
 export function stageSummary(d: StageSummaryDeps, projectId: string): StageSummary {
@@ -35,12 +38,14 @@ export function stageSummary(d: StageSummaryDeps, projectId: string): StageSumma
   const docCounts = (kind: string): DocCounts => {
     const c: DocCounts = { approved: 0, changed: 0, never: 0 };
     for (const a of docs.filter(x => x.kind === kind)) {
+      const screensPending = kind === 'design' && !!d.designPending && d.designPending(a.id).screens.length > 0;
       if (!a.approvedVersionId) c.never++;
-      else if (a.approvedVersionId === a.headVersionId) c.approved++;
+      else if (a.approvedVersionId === a.headVersionId && !screensPending) c.approved++;
       else c.changed++;
     }
     return c;
   };
+  const screensChanged = d.designPending ? docs.filter(x => x.kind === 'design').reduce((n, a) => n + d.designPending!(a.id).screens.length, 0) : 0;
   // The Product room's chapters that have messages (an empty current chapter is not counted).
   const discussions = d.store.groups(projectId).filter(g => g.stage === 'define').flatMap(g => d.store.discussions(g.id))
     .filter(x => d.store.messages(x.id).some(m => m.authorKind !== 'system'));
@@ -63,6 +68,7 @@ export function stageSummary(d: StageSummaryDeps, projectId: string): StageSumma
       needsDesign: leaves.filter(l => l.hasUi && l.status === 'specified').length,
       designed: byStatus.designed,
       documents: docCounts('design'),
+      screensChanged,
     },
     plan: { byStatus, ready: ready.length, readyWaitingOnDependencies: ready.filter(l => readiness[l.id]?.blockedBy.length).length,
       toMarkReady: leaves.filter(l => readiness[l.id]?.canMarkReady).length,
