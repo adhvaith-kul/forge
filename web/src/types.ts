@@ -586,3 +586,42 @@ export interface MockupsView {
   /** The latest approval set: the approved document version and the screen versions approved with it. */
   approved: { setId: string; versionId: string; number: number; approvedAt: string; mockups: MockupInfo[] } | null;
 }
+
+// ---------- owner budgets (server/usage/budgets.ts, server/http/api-budgets.ts) ----------
+export type BudgetPeriod = 'daily' | 'total';
+/** output_tokens: provider-reported output tokens; cost_usd: dollars OpenRouter reported (plans report no dollars). */
+export type BudgetUnit = 'output_tokens' | 'cost_usd';
+/** null = no limit. */
+export interface PeriodLimit { outputTokens: number | null; costUsd: number | null }
+export interface ProjectBudget { daily: PeriodLimit; total: PeriodLimit & { since: string | null } }
+export interface GlobalBudget { daily: PeriodLimit; workStopAtPercent: number; discussionStopAtPercent: number | null }
+/** Explicit sums of recorded Work usage in [from, to). */
+export interface BudgetSpend {
+  from: string; to: string | null;
+  outputTokens: number; outputNotReported: number;
+  costUsd: number; costReports: number;
+  rows: number;
+}
+export interface BudgetCheck {
+  allowed: boolean; code?: 'budget_exhausted'; reason?: string;
+  reached?: { scope: 'project' | 'global'; period: BudgetPeriod; unit: BudgetUnit; limit: number; spent: number; periodStart: string };
+}
+export interface BudgetPause {
+  id: string; projectId: string; scope: 'project' | 'global'; period: BudgetPeriod; unit: BudgetUnit; limit: number; spent: number;
+  periodStart: string; createdAt: string; clearedAt: string | null; clearedBy: 'budget_changed' | 'period_rollover' | null;
+}
+export interface ProjectBudgetView {
+  settings: ProjectBudget; global: GlobalBudget;
+  spend: { daily: BudgetSpend; total: BudgetSpend | null; globalDaily: BudgetSpend };
+  check: BudgetCheck; pause: BudgetPause | null;
+}
+export interface GlobalBudgetView { settings: GlobalBudget; spend: { globalDaily: BudgetSpend } }
+export interface BudgetsView extends GlobalBudgetView { projects: (ProjectBudgetView & { projectId: string; name: string })[] }
+/**
+ * The server also sends these, not yet in the unions above because the screens that key labels by them are being
+ * rebuilt: Inbox kind `budget` (BudgetInboxItem), AgentBlocked reasons `plan_threshold` and `budget_exhausted`, and the
+ * ticket pause reason `budget_exhausted`.
+ */
+export type BudgetInboxItem = InboxBase & { kind: 'budget'; pauseId: string; scope: 'project' | 'global'; period: BudgetPeriod; unit: BudgetUnit; limit: number; spent: number };
+export type BudgetBlockedReason = 'plan_threshold' | 'budget_exhausted';
+export interface BudgetLogEntry<T> { seq: number; scope: string; before: T; after: T; at: string }

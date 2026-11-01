@@ -64,6 +64,8 @@ export interface SpecialistsOptions {
   settings: OrchSettingsStore;
   dataDir: string;
   gate: (h: Harness) => GateResult;
+  /** The owner's Work budget (usage/budgets.ts enforce), checked before a specialist starts. */
+  budget?: (projectId: string) => GateResult;
   repoFor: (projectId: string) => { clonePath: string; syncedSha: string | null; branch: string | null } | undefined;
   controller: () => TicketController | undefined;
   notify: (projectId: string, kind: CtoEventKind, payload: Record<string, unknown>, dedupeKey: string) => void;
@@ -175,6 +177,8 @@ export class Specialists implements SpecialistHooks {
     if (!repo?.syncedSha) return { ok: false, message: 'No project repository is set, or it was never cloned.' };
     const sb = sandboxAvailable();
     if (!sb.ok) return { ok: false, message: sb.reason };
+    const b = this.o.budget?.(t.projectId);
+    if (b && !b.allowed) return { ok: false, message: b.reason ?? 'The Work budget for this project is reached.' };
     const g = this.o.gate('claude_code');
     if (!g.allowed) return { ok: false, message: `Claude reports a usage limit: ${g.reason ?? ''}`.trim() };
     const controller = this.o.controller();
@@ -458,6 +462,8 @@ export class Specialists implements SpecialistHooks {
     if (!repo?.syncedSha || !controller) return { ok: false, code: 'no_repository', message: 'No project repository is set, or it was never cloned.' };
     const sb = sandboxAvailable();
     if (!sb.ok) return { ok: false, code: 'sandbox_unavailable', message: sb.reason };
+    const b = this.o.budget?.(t.projectId);
+    if (b && !b.allowed) return { ok: false, code: 'budget_exhausted', message: b.reason ?? 'The Work budget for this project is reached.' };
     const g = this.o.gate('claude_code');
     if (!g.allowed) return { ok: false, code: 'rate_limited', message: g.reason ?? 'Claude reports a usage limit.' };
     const attempt = event.type === 'start' ? 1 : t.state.attempt + 1;

@@ -31,6 +31,8 @@ export interface Attempt {
   baseSha: string | null; outcome: 'approved' | 'failed' | null; failureReason: string | null; findings: string[];
   createdAt: string; endedAt: string | null;
   gitDir: string | null; harness: 'claude_code' | 'codex' | null; model: string | null; effort: string | null; prompt: string | null;
+  /** The CTO's token_cap for this attempt's workers (worker_spawn), or null. Stored so it survives restarts. */
+  tokenCap: number | null;
 }
 export interface EscalationPackage { reason: string; at: string; attempts: { number: number; outcome: string | null; failureReason: string | null; findings: string[]; branch: string | null }[] }
 export interface LogEntry { seq: number; event: TicketEvent; before: TicketState; after: TicketState; at: string }
@@ -43,7 +45,7 @@ const mapTicket = (r: Row): Ticket => ({ id: r.id, projectId: r.project_id, road
 const mapAttempt = (r: Row): Attempt => ({ id: r.id, ticketId: r.ticket_id, number: r.number, workerNodeId: r.worker_node_id,
   worktreePath: r.worktree_path, branch: r.branch, baseSha: r.base_sha, outcome: r.outcome, failureReason: r.failure_reason,
   findings: json(r.findings, []), createdAt: r.created_at, endedAt: r.ended_at,
-  gitDir: r.git_dir ?? null, harness: r.harness ?? null, model: r.model ?? null, effort: r.effort ?? null, prompt: r.prompt ?? null });
+  gitDir: r.git_dir ?? null, harness: r.harness ?? null, model: r.model ?? null, effort: r.effort ?? null, prompt: r.prompt ?? null, tokenCap: r.token_cap ?? null });
 
 export class TicketError extends Error {
   readonly status: number;
@@ -189,6 +191,13 @@ export class Tickets {
       patch.workerNodeId ?? a.workerNodeId, patch.worktreePath ?? a.worktreePath, patch.branch ?? a.branch, patch.baseSha ?? a.baseSha,
       patch.gitDir ?? a.gitDir, patch.harness ?? a.harness, patch.model !== undefined ? patch.model : a.model, patch.effort !== undefined ? patch.effort : a.effort,
       patch.prompt ?? a.prompt, a.id);
+  }
+
+  /** The CTO's per-worker token cap for one attempt (positive whole tokens). */
+  setAttemptTokenCap(ticketId: string, number: number, cap: number) {
+    if (!(Number.isInteger(cap) && cap > 0)) throw new TicketError('token_cap must be a positive number of tokens.');
+    const r = this.db.prepare('UPDATE ticket_attempts SET token_cap=? WHERE ticket_id=? AND number=?').run(cap, ticketId, number);
+    if (!r.changes) throw new TicketError(`Attempt ${number} does not exist.`, 404);
   }
 
   attempt(ticketId: string, number: number): Attempt | undefined { return this.attempts(ticketId).find(a => a.number === number); }

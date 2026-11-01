@@ -27,7 +27,9 @@ export type AppEvent =
   | { type: 'cto.updated'; discussionId?: undefined; projectId: string; what: string }
   | { type: 'settings.updated'; discussionId?: undefined; what: string }
   /** A decision request was made, answered or dismissed (core/decisions.ts); the Inbox refetches. */
-  | { type: 'decision.updated'; discussionId?: undefined; projectId: string };
+  | { type: 'decision.updated'; discussionId?: undefined; projectId: string }
+  /** An owner budget changed, Work was paused because a budget was reached, or that pause cleared (usage/budgets.ts). No projectId = all projects. */
+  | { type: 'budget.updated'; discussionId?: undefined; projectId?: string };
 
 /** Every event carries the project it belongs to (when it belongs to one), so clients can scope updates. */
 export type ScopedEvent = AppEvent & { projectId?: string };

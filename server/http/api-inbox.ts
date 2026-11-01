@@ -17,6 +17,8 @@
 //   agent_failed      a Build root agent failed and is not dismissed              the owner dismisses it, or its ticket started a
 //                                                                               later attempt (retried; the failure stays in the Log)
 //   account           a provider used by this project's chats reports not ready   the provider reports ready
+//   budget            Work paused because an owner budget was reached             the budget allows Work again after the owner
+//                     (usage/budgets.ts: a refused Work start)                     changed it, or the local day rolled over
 import { HttpError, type Router } from './server.ts';
 import type { Store } from '../core/store.ts';
 import type { Artifacts } from '../core/artifacts.ts';
@@ -31,7 +33,7 @@ import type { ProviderAdapter } from '../providers/types.ts';
 export type InboxStage = 'define' | 'design' | 'plan' | 'build';
 export const INBOX_STAGES: InboxStage[] = ['define', 'design', 'plan', 'build'];
 export const INBOX_KINDS = ['chapter_title', 'document_version', 'design_version', 'knowledge', 'decision', 'cto_question',
-  'worker_input', 'merge', 'ticket_escalated', 'agent_failed', 'account'] as const;
+  'worker_input', 'merge', 'ticket_escalated', 'agent_failed', 'account', 'budget'] as const;
 export type InboxKind = typeof INBOX_KINDS[number];
 
 interface Base {
@@ -59,6 +61,8 @@ export type InboxItem = Base & (
   | { kind: 'ticket_escalated'; ticketId: string; reason: string | null }
   | { kind: 'agent_failed'; nodeId: string; ticketId: string | null; error: string | null }
   | { kind: 'account'; provider: string; detail: string | null }
+  /** Work paused: which limit was reached (scope project|global, period daily|total, unit output_tokens|cost_usd). */
+  | { kind: 'budget'; pauseId: string; scope: 'project' | 'global'; period: 'daily' | 'total'; unit: 'output_tokens' | 'cost_usd'; limit: number; spent: number }
 );
 
 export interface InboxCounts { define: number; design: number; plan: number; build: number; project: number; total: number }
@@ -76,6 +80,8 @@ export interface InboxDeps {
   tickets: (projectId: string) => { id: string; title: string; state: { phase: string; paused: { reason: string } | null; attempt?: number }; escalation: { reason?: string } | null; updatedAt: string }[];
   merges: (projectId: string) => { id: string; ticketId: string; ticketTitle: string; reasons: string[]; createdAt: string }[];
   providers: ProviderAdapter[];
+  /** The project's open budget pause (usage/budgets.ts), if Work is paused because a budget was reached. */
+  budgetPause?: (projectId: string) => { id: string; scope: 'project' | 'global'; period: 'daily' | 'total'; unit: 'output_tokens' | 'cost_usd'; limit: number; spent: number; createdAt: string } | undefined;
   /**
    * What an approval of a design document would add (core/mockups.ts pending): whether its head is unapproved and the
    * screens whose current version is not in the latest approval set. Without it, design documents count by version only.
@@ -185,6 +191,15 @@ export async function inboxItems(d: InboxDeps, projectId: string): Promise<Inbox
   for (const n of nodes.filter(x => x.parentId === null && x.state === 'failed' && !x.dismissedAt && !retried(x))) {
     items.push({ id: `agent_failed:${n.id}`, kind: 'agent_failed', stage: 'build', title: `${n.name} failed`, where: ticketTitle(n.ticketId) ?? n.name,
       createdAt: n.endedAt ?? n.updatedAt, nodeId: n.id, ticketId: n.ticketId, error: n.error });
+  }
+
+  // Work paused because an owner budget was reached: one item per project while the pause is open.
+  const bp = d.budgetPause?.(projectId);
+  if (bp) {
+    const project = d.store.project(projectId)?.name ?? 'this project';
+    const which = `${bp.scope === 'global' ? 'all projects\' ' : ''}${bp.period} budget`;
+    items.push({ id: `budget:${bp.id}`, kind: 'budget', stage: 'build', title: `Work paused in ${project}: ${which} reached`, where: 'Settings › Budgets',
+      createdAt: bp.createdAt, pauseId: bp.id, scope: bp.scope, period: bp.period, unit: bp.unit, limit: bp.limit, spent: bp.spent });
   }
 
   // Accounts: providers used by an active participant of this project's chats that report not ready.
