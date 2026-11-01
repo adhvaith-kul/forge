@@ -13,6 +13,8 @@ import { buildTools, toolProvider, type AppTool } from './core/tools.ts';
 import { buildApi } from './http/api.ts';
 import { registerKnowledgeRoutes, pendingKnowledgeCount } from './http/api-knowledge.ts';
 import { registerReviewRoutes } from './http/api-review.ts';
+import { registerInboxRoutes } from './http/api-inbox.ts';
+import { Decisions, decisionTool } from './core/decisions.ts';
 import { registerRoadmapRoutes } from './http/api-roadmap.ts';
 import { registerStageSummaryRoutes } from './http/api-stage-summary.ts';
 import { registerDesignRoutes } from './http/api-design.ts';
@@ -156,8 +158,10 @@ export async function createApp(opts: AppOptions = {}) {
   let cto: CtoService | undefined;
   // Rooms (one per discussion stage) are created after the settings they read; the engine reaches them late-bound.
   let rooms: Rooms | undefined;
+  // Decision requests (core/decisions.ts): agents ask the owner to choose; the Inbox shows them.
+  const decisions = new Decisions(db);
   const tools = buildTools({ store, artifacts, kb,
-    extra: [...roadmapTools({ roadmap, artifacts, kb, store }), ...designTools({ store, artifacts, mockups }), chapterSummaryTool(store), ...skillTools(() => skills), ...sourceTools(sources), ...(opts.extraTools?.({ store, artifacts, kb }) ?? [])] });
+    extra: [...roadmapTools({ roadmap, artifacts, kb, store }), decisionTool({ store, artifacts, decisions, changed: projectId => bus.emit({ type: 'decision.updated', projectId }) }), ...designTools({ store, artifacts, mockups }), chapterSummaryTool(store), ...skillTools(() => skills), ...sourceTools(sources), ...(opts.extraTools?.({ store, artifacts, kb }) ?? [])] });
   const engine = new Engine(store, bus, providers, {
     cto: { available: projectId => cto?.available(projectId) ?? false, mention: (d, projectId, m) => cto?.mention(d, projectId, m) },
     // Guests: the project's other rooms' participants, reachable by @mention in a room (docs/ARCHITECTURE.md §6.7).
@@ -414,6 +418,19 @@ export async function createApp(opts: AppOptions = {}) {
       });
       registerKnowledgeRoutes(r, kdeps);
       registerReviewRoutes(r, { ...kdeps, engine, ctoMemory, merges: projectId => ticketController.merges(projectId, 'awaiting_owner').map(m => mergeExecutor.card(m)) });
+      registerInboxRoutes(r, {
+        store, artifacts, kb, decisions, providers,
+        rooms: projectId => roomService.view(projectId),
+        ctoQuestions: projectId => ctoMemory.questions(projectId, 'open'),
+        agents: projectId => agents.nodes(projectId),
+        tickets: projectId => tickets.list(projectId),
+        merges: projectId => ticketController.merges(projectId, 'awaiting_owner').map(m => mergeExecutor.card(m)),
+        answer: {
+          currentChapter: groupId => roomService.current(groupId)?.id,
+          post: input => engine.postOwnerMessage({ ...input, ignoreMentions: true }),
+          changed: projectId => { bus.emit({ type: 'decision.updated', projectId }); bus.emit({ type: 'kb.updated', projectId }); },
+        },
+      });
       registerRoadmapRoutes(r, { store, roadmap, bus });
       registerRoomRoutes(r, { store, rooms: roomService });
       registerDesignRoutes(r, { store, artifacts, mockups, frames: mockupFrames, bus, settings: orchSettings,
@@ -455,7 +472,7 @@ export async function createApp(opts: AppOptions = {}) {
 
   return {
     config, db, store, bus, engine, usage, roadmap, artifacts, kb, providers, http, sources, repos, gh, agents, supervisor, tickets, cto: ctoService, ctoMemory,
-    controller: ticketController, orchSettings, worktrees, merger: mergeExecutor, workUsage, appSettings, mockups, specialists: specialistsService, rooms: roomService,
+    controller: ticketController, orchSettings, worktrees, merger: mergeExecutor, workUsage, appSettings, mockups, specialists: specialistsService, rooms: roomService, decisions,
     url: `http://127.0.0.1:${http.port}/`,
     /**
      * Deterministic shutdown: stop starting new work (timers, CTO wakes, procedure steps), stop every agent process,

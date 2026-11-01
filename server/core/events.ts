@@ -25,7 +25,9 @@ export type AppEvent =
   | { type: 'ticket.updated'; discussionId?: undefined; projectId: string; ticketId: string }
   | { type: 'work_mode.updated'; discussionId?: undefined; projectId: string; on: boolean }
   | { type: 'cto.updated'; discussionId?: undefined; projectId: string; what: string }
-  | { type: 'settings.updated'; discussionId?: undefined; what: string };
+  | { type: 'settings.updated'; discussionId?: undefined; what: string }
+  /** A decision request was made, answered or dismissed (core/decisions.ts); the Inbox refetches. */
+  | { type: 'decision.updated'; discussionId?: undefined; projectId: string };
 
 /** Every event carries the project it belongs to (when it belongs to one), so clients can scope updates. */
 export type ScopedEvent = AppEvent & { projectId?: string };

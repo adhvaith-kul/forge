@@ -102,7 +102,11 @@ export class Engine {
 
   // ------------------------------------------------------------------ owner actions
 
-  postOwnerMessage(input: { discussionId: string; text: string; clientId?: string; replyToId?: string; targets?: string[] }) {
+  /**
+   * `meta` adds structured facts to the stored message (e.g. a decision answer); `ignoreMentions` routes only by `targets`
+   * (or the default route), never by @names in the text — for messages the app writes from structured input.
+   */
+  postOwnerMessage(input: { discussionId: string; text: string; clientId?: string; replyToId?: string; targets?: string[]; meta?: MessageMeta; ignoreMentions?: boolean }) {
     const d = this.mustDiscussion(input.discussionId);
     if (d.status === 'ended') throw new EngineError('This chapter is closed. Continue in the current chapter.', 409);
     const text = input.text.trim();
@@ -113,7 +117,7 @@ export class Engine {
       if (existing) return { message: this.store.message(existing.id)!, duplicate: true, runs: [] as Run[] };
     }
 
-    const command = parseOwnerCommand(text);
+    const command = input.ignoreMentions ? null : parseOwnerCommand(text);
     if (command) {
       const { message, duplicate } = this.store.appendMessage({
         discussionId: d.id, authorKind: 'owner', text, clientId: input.clientId, meta: { command: command.kind },
@@ -131,11 +135,11 @@ export class Engine {
     const guests = (this.opts.guests?.(d) ?? []).filter(g => !memberHandles.has(g.handle.toLowerCase()));
     const ctoHandle = this.opts.cto && !people.some(p => p.handle.toLowerCase() === 'cto') ? [{ id: CTO_PARTICIPANT_ID, handle: 'CTO' }] : [];
     // The CTO is reached only by its reserved handle (@CTO), never by @all (which means the room's members).
-    const withCto = ctoHandle.length ? ownerRecipients(text, people, [...guests, ...ctoHandle]) : [];
+    const withCto = ctoHandle.length && !input.ignoreMentions ? ownerRecipients(text, people, [...guests, ...ctoHandle]) : [];
     const asksCto = withCto.includes(CTO_PARTICIPANT_ID);
     const projectId = asksCto ? this.store.projectOfDiscussion(d.id)! : '';
     if (asksCto && !this.opts.cto!.available(projectId)) throw new EngineError('The CTO is available when Work mode is on for this project.', 409);
-    const targets = asksCto ? withCto.filter(id => id !== CTO_PARTICIPANT_ID) : this.resolveOwnerTargets(d, text, people, input.targets, guests);
+    const targets = asksCto ? withCto.filter(id => id !== CTO_PARTICIPANT_ID) : this.resolveOwnerTargets(d, input.ignoreMentions ? '' : text, people, input.targets, guests);
     if (!targets.length && !asksCto) throw new EngineError('No agent to send this to. Mention an agent with @, or add one in Chat settings.');
 
     // The owner speaking interrupts any automatic chain still in progress.
@@ -144,7 +148,7 @@ export class Engine {
     const { message, duplicate, runs } = this.store.tx(() => {
       const { message, duplicate } = this.store.appendMessage({
         discussionId: d.id, authorKind: 'owner', text, targets, replyToId: input.replyToId ?? null, clientId: input.clientId,
-        meta: asksCto ? { askedCto: true } : undefined,
+        meta: asksCto || input.meta ? { ...input.meta, ...(asksCto ? { askedCto: true } : {}) } : undefined,
       });
       if (duplicate) return { message, duplicate, runs: [] as Run[] };
       const mode = d.mode;

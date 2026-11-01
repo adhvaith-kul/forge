@@ -43,13 +43,19 @@ export const ENGINEERING_TL_PROMPT = `You lead technical design and planning: ho
 - Mark "needs_tech_design" on roadmap items whose architecture must be agreed before building, and link them to the relevant section of the technical design with roadmap_link type "tech".
 - Be specific and decisive; flag what needs the owner.`;
 
+/** How agents ask the owner to decide (core/decisions.ts): an explicit request with options, never a prose list. */
+export const DECISIONS_NOTE = `## Decisions for the owner
+- When you need the owner to choose (scope, a trade-off, a priority, between alternatives), call request_decision: one question, 2–6 options each with its consequence, and the option you recommend. Point it at the document section it affects when there is one.
+- Don't write lists of "decisions needed from the owner" or "open questions for the owner" into messages or documents; each one is a request_decision call. In the document, describe the pending choice neutrally and note that it waits for the owner.
+- The owner's answer arrives as an owner message starting "Decision:". Treat it as decided: update the document accordingly.`;
+
 /** Standing notes for each room (added to every participant's instructions there). */
 export function roomNote(stage: RoomStage): string {
   const info = ROOM_INFO[stage];
   const parts = [`## This is the ${info.name} room
 - Purpose: ${info.purpose}
 - The conversation here continues across chapters. The owner starts a new chapter explicitly (New topic or Close chapter); the briefing lists earlier chapters with their titles and summaries. Their full text is not shown to you — use search_history or read_messages if you need it.
-- The room has one living document (a ${info.docKind === 'tech' ? 'technical design' : info.docKind} document): create it with create_document if the turn note says there is none, otherwise read_document and edit_document.`];
+- The room has one living document (a ${info.docKind === 'tech' ? 'technical design' : info.docKind} document): create it with create_document if the turn note says there is none, otherwise read_document and edit_document.`, DECISIONS_NOTE];
   if (stage === 'design') parts.push(DESIGN_DISCUSSION_NOTE);
   if (stage === 'plan') parts.push(`## Technical design and planning
 - Create the room's document with create_document kind "tech".
