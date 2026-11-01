@@ -48,6 +48,8 @@
   --text-doc-pane: calc(15px * var(--fs)); --lh-doc-pane: calc(24px * var(--fs) * var(--ls));
   --text-h1: calc(24px * var(--fs));      --lh-h1: calc(32px * var(--fs) * var(--ls));      --track-h1: -.02em;
   --text-h2: calc(18px * var(--fs));      --lh-h2: calc(26px * var(--fs) * var(--ls));      --track-h2: -.01em;
+  /* An object's title (a ticket, a roadmap item): 20/28, the size of ChatGPT's document h2. */
+  --text-object: calc(20px * var(--fs)); --lh-object: calc(28px * var(--fs) * var(--ls));
   --text-h3: calc(16px * var(--fs));      --lh-h3: calc(24px * var(--fs) * var(--ls));
   /* code */
   --text-code: calc(13px * var(--fs));    --lh-code: calc(20px * var(--fs) * var(--ls));
@@ -65,8 +67,14 @@
   --composer-min: var(--row); --composer-max: calc(12 * var(--lh-chat) + var(--row) - var(--lh-chat));
   /* The document column (ChatGPT's 768px): documents in the output, and the message box floating over them in full view. */
   --doc-w: 768px;
-  /* Lists and tables (Inbox, Usage): GitHub's 1280px container. Reading and forms (Library, Settings) take --doc-w. */
+  /* List panels and list columns (Claude Code's right panel, 320px; GitHub's file tree): Build's ticket list and file tree,
+     the CTO's Decisions · Notes. */
+  --panel-w: 320px;
+  /* Lists and tables (Inbox, Usage, Build): GitHub's 1280px container; spare width is margin. Reading and forms (Library,
+     Settings) take --doc-w. */
   --page-w: 1280px;
+  /* Diff rows (GitHub's "Files changed", measured Nov 2026): 24px rows of 12px mono, a 44px sticky file header. */
+  --diff-row: 24px; --diff-head: 44px;
 
   /* space (4px base; horizontal gutters prefer ch) */
   --s-1: calc(4px * var(--dn)); --s-2: calc(8px * var(--dn)); --s-3: calc(12px * var(--dn)); --s-4: calc(16px * var(--dn)); --s-6: calc(24px * var(--dn)); --s-8: calc(32px * var(--dn));

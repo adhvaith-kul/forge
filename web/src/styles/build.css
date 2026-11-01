@@ -1,9 +1,9 @@
 /* Build (components/Build.tsx, components/build/*; docs/DESIGN.md → Build). Tokens only; imported once in main.tsx.
    bh-  the Build header's controls (pull status, Work mode)
-   bt-  Tickets: the list (left) and the detail (right)
+   bt-  Tickets: the list (left, 320px) and the detail (right)
    tv-  one ticket (the pull-request view): header, decision bar, tabs
-   cd-  the code diff (Changes)
-   ba-  Agents     bc-  the CTO */
+   cd-  the code diff (Changes; GitHub's "Files changed" dimensions)
+   ba-  Agents     bc-  the CTO (its 320px side panel) */
 
 .build-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .build-body > .work-loading { padding: var(--s-4) var(--pane-gutter); }
@@ -14,72 +14,107 @@
 .bh-work { display: inline-flex; align-items: center; font-size: var(--text-small); white-space: nowrap; }
 @container page (max-width: 900px) { .bh-pull > span { display: none; } }
 
-/* ---------- Tickets: list | detail ---------- */
-.bt { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(280px, 340px) minmax(0, 1fr); }
+/* ---------- Tickets: list (320, Claude's panel / GitHub's tree) | detail ---------- */
+.bt { flex: 1; min-height: 0; display: grid; grid-template-columns: var(--panel-w) minmax(0, 1fr); }
 .bt-list { min-height: 0; display: flex; flex-direction: column; border-right: 1px solid var(--line); background: var(--canvas); }
-.bt-filter { flex: none; padding: var(--py-4) var(--px-3); border-bottom: 1px solid var(--line); }
-.bt-filter .control { width: 100%; }
-.bt-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: var(--py-3) var(--px-2) var(--s-6); }
-.bt-empty { margin: var(--s-2) var(--px-2); }
-.bt-group { margin-top: var(--s-3); }
+/* The filter is the list's bar: 45px with its hairline, a 28px field, 8px insets (Claude's bars). */
+.bt-filter { flex: none; display: flex; align-items: center; height: var(--header-h); padding: 0 8px; border-bottom: 1px solid var(--line); }
+.bt-filter .control { width: 100%; height: var(--row); }
+.bt-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 8px var(--s-6); }
+.bt-empty { margin: var(--s-2) 8px; }
 .bt-group ul { list-style: none; margin: 0; padding: 0; }
-.bt-group-head { display: flex; align-items: center; gap: 1ch; margin: 0 0 var(--py-2); padding: 0 var(--px-2); font-size: var(--text-small); line-height: var(--lh-small);
-  font-weight: var(--w-strong); color: var(--ink-2); }
+/* Group labels: Claude's 13px section labels on a 32px row; the "Needs you" group is the list's one needs count (G15). */
+.bt-group-head { display: flex; align-items: center; gap: 1ch; height: var(--row-nav); margin: 0; padding: 0 8px; font-size: var(--text-small); line-height: var(--lh-small);
+  font-weight: var(--w-medium); color: var(--ink-2); }
+.bt-group + .bt-group { margin-top: var(--s-2); }
 .bt-group-head.is-attention { color: var(--draft); }
-/* Group counts: the neutral badge; the "Needs you" group's is the amber one. */
-.bt-group-count { display: inline-grid; place-items: center; min-width: 2.2ch; height: 1.5em; padding: 0 .6ch; border-radius: 999px; background: color-mix(in srgb, var(--ink) 9%, transparent); color: var(--ink-2); font-size: var(--text-micro); line-height: 1; font-weight: var(--w-medium); font-variant-numeric: tabular-nums; }
-.bt-group-head.is-attention .bt-group-count { background: var(--draft-tint); color: var(--draft); font-weight: var(--w-strong); }
-.bt-row { display: grid; grid-template-columns: 2ch minmax(0, 1fr); align-items: start; column-gap: .5ch; padding: var(--py-3) var(--px-2); }
+.bt-group-count { color: var(--ink-3); font-weight: var(--w-regular); font-variant-numeric: tabular-nums; }
+.bt-group-head.is-attention .bt-group-count { color: var(--draft); font-weight: var(--w-medium); }
+/* Two-line rows (title + facts) on Claude's 8px row inset and radius. */
+.bt-row { display: grid; grid-template-columns: 16px minmax(0, 1fr); align-items: start; column-gap: 8px; padding: 6px 8px; }
 .bt-row > .state-glyph { margin-top: .2em; }
 .bt-row.is-muted:not(.is-selected) { color: var(--ink-2); }
-.bt-needs-row { grid-template-columns: 2ch minmax(0, 1fr) auto; align-items: center; font-weight: var(--w-medium); }
-.bt-needs-row .nav-count.is-zero { background: none; color: var(--ink-3); font-weight: var(--w-regular); }
 .bt-row-main { min-width: 0; display: flex; flex-direction: column; gap: var(--py-1); }
 .bt-row-line { display: flex; align-items: baseline; gap: 1ch; min-width: 0; }
 .bt-title { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bt-word { flex: none; font-size: var(--text-small); color: var(--draft); font-weight: var(--w-medium); }
 .bt-row.is-selected .bt-word { color: inherit; }
-.bt-row-meta { display: flex; flex-wrap: wrap; gap: 0 1ch; font-size: var(--text-small); line-height: var(--lh-small); color: var(--ink-3); min-width: 0; }
-.bt-row-meta > span + span::before { content: "·"; margin-right: 1ch; }
+/* The facts: one line in the 320px column, cut with an ellipsis (never a wrapped line starting with a dot). */
+.bt-row-meta { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-small); line-height: var(--lh-small); color: var(--ink-3); min-width: 0; }
+.bt-row-meta > span + span::before { content: "·"; margin: 0 1ch; }
 .bt-row-meta .is-stale { color: var(--draft); }
 .bt-row.is-selected .bt-row-meta { color: inherit; opacity: .8; }
 .bt-detail { min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
 .bt-overview { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: var(--s-4) var(--pane-gutter) var(--s-8); display: flex; flex-direction: column; gap: var(--s-3);
-  max-width: calc(var(--page-max) + 2 * var(--pane-gutter)); width: 100%; }
+  max-width: calc(var(--page-w) + 2 * var(--pane-gutter)); width: 100%; }
 
 /* ---------- one ticket ---------- */
-.tv { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-.tv-head { flex: none; display: flex; flex-direction: column; gap: var(--py-2); padding: var(--s-3) var(--pane-gutter) var(--s-2); }
-.tv-title-row { display: flex; align-items: center; gap: 1.5ch; min-width: 0; }
-.tv-title { margin: 0; min-width: 0; font-size: var(--text-h2); line-height: var(--lh-h2); letter-spacing: var(--track-h2); font-weight: var(--w-strong); color: var(--ink);
+.tv { flex: 1; min-height: 0; display: flex; flex-direction: column; container: tv / inline-size; }
+.tv-head { flex: none; display: flex; flex-direction: column; gap: var(--py-4); padding: var(--s-3) 8px var(--s-2) var(--pane-gutter); }
+/* Linear's issue header: title (20/28) · state · 1 / n ↑ ↓ · ⋯ · ✕, 28px controls. */
+.tv-title-row { display: flex; align-items: center; gap: 12px; min-width: 0; min-height: var(--row); }
+.tv-title { margin: 0; min-width: 0; font-size: var(--text-object); line-height: var(--lh-object); letter-spacing: var(--track-h2); font-weight: var(--w-strong); color: var(--ink);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tv-meta { flex-wrap: wrap; row-gap: var(--py-1); }
+.tv-title-row > .status { flex: none; }
+.tv-title-row > .spacer { min-width: 0; }
+.tv-title-row .icon-btn { flex: none; width: var(--row); height: var(--row); }
+.tv-step { flex: none; display: inline-flex; align-items: center; gap: 2px; }
+.tv-step-pos { margin-right: 6px; font-size: var(--text-small); color: var(--ink-3); white-space: nowrap; }
+.tv-step-up svg { transform: rotate(-90deg); }
+.tv-step-down svg { transform: rotate(90deg); }
+.tv-meta { flex-wrap: wrap; row-gap: var(--py-1); padding-right: 8px; }
 .tv-branch { font-size: var(--text-code-sm); color: var(--ink-2); }
-/* The decision bar: pinned above the tabs while the ticket needs the owner; long content scrolls inside it. */
-.tv-decide { flex: none; max-height: 45%; overflow-y: auto; margin: 0 var(--pane-gutter) var(--s-2); display: flex; flex-direction: column; gap: var(--py-4);
-  border: 1px solid var(--line-strong); border-radius: var(--r-pane); background: var(--surface); box-shadow: inset 2px 0 0 var(--draft); padding: var(--py-6) var(--px-6); }
-.tv-card { display: flex; flex-direction: column; gap: var(--py-3); min-width: 0; }
-.tv-card + .tv-card { padding-top: var(--py-4); border-top: 1px solid var(--line); }
-.tv-card .kb-item { padding: 0; border: 0; }
-.tv-card-head { margin: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--py-1) 1.5ch; color: var(--ink); }
-.tv-card-kind { font-size: var(--text-small); font-weight: var(--w-strong); color: var(--draft); }
-.tv-card-kind.is-error { color: var(--danger); }
+
+/* The decision bar (Conductor's status bar): one 44px line per thing that waits for the owner — ● kind · what ·
+   details ▸ · actions. Details unfold under their line; the bar never takes more than half the ticket's height. */
+.tv-decide { flex: none; max-height: 50%; overflow-y: auto; overscroll-behavior: contain; border-block: 1px solid var(--line); background: var(--surface); }
+.tv-need + .tv-need { border-top: 1px solid var(--line); }
+.tv-need-line { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 8px 8px 8px var(--pane-gutter); min-width: 0; }
+.tv-need-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--draft); }
+.tv-need.is-error .tv-need-dot { background: var(--danger); }
+.tv-need-kind { flex: none; font-size: var(--text-ui); line-height: var(--lh-ui); font-weight: var(--w-strong); color: var(--ink); white-space: nowrap; }
+.tv-need-text { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-small); color: var(--ink-2); }
+/* The facts after the kind stay on the line: one row, cut with an ellipsis (the commit and size are in Changes too). */
+.tv-need-text.meta-line { display: block; }
+.tv-need-text.meta-line > * + * { margin-left: 2ch; }
+.tv-need-line > .btn-more { flex: none; white-space: nowrap; }
+.tv-need-line > .spacer { min-width: 0; }
+.tv-need-actions { flex: none; display: inline-flex; align-items: center; gap: 8px; }
+.tv-need-actions .btn-sm { height: var(--row); }
+/* Folded details: indented to the line's text (gutter + dot + gap). */
+.tv-need-more { display: flex; flex-direction: column; gap: var(--s-2); padding: 0 8px var(--s-3) calc(var(--pane-gutter) + 16px); }
+.tv-need-more .kb-item { padding: 0; border: 0; }
+.tv-need-more .tr-reply { border-top: 0; padding-top: 0; }
+.tv-need-why { margin: 0; font-size: var(--text-small); color: var(--ink-2); }
 .tv-reasons { margin: 0; padding-left: 2.5ch; font-size: var(--text-small); line-height: var(--lh-small); color: var(--ink); }
-.tv-merge-actions { display: flex; align-items: flex-start; gap: 1ch; }
-.tv-merge-actions textarea { flex: 1; min-width: 0; resize: vertical; min-height: var(--row); }
+.tv-sendback textarea { width: 100%; resize: vertical; }
+.tv-sendback .row .hint { flex: 1 1 24ch; }
 .tv-attempt-list { margin: 0; padding-left: 2.5ch; font-size: var(--text-small); }
-.tv-card .tr-reply { border-top: 0; padding-top: 0; }
-.tv-tabs { flex: none; padding: 0 var(--pane-gutter); border-bottom: 1px solid var(--line); }
+/* A narrow ticket: the line may wrap, actions keep their size. */
+@container tv (max-width: 560px) { .tv-need-line { flex-wrap: wrap; } }
+
+/* GitHub's pull-request tabs: 40px, 14px text, a count after the label, the current tab underlined; they scroll
+   sideways inside their own bar when the ticket is narrow. */
+.tv-tabs { flex: none; height: 40px; gap: 4px; padding: 0 var(--pane-gutter); border-bottom: 1px solid var(--line); overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+.tv-tabs .tab { position: relative; height: 100%; padding: 0 8px; border-radius: 0; background: none; font-size: var(--text-ui); line-height: var(--lh-ui); color: var(--ink-2); }
+.tv-tabs .tab:hover { background: none; color: var(--ink); }
+.tv-tabs .tab.is-selected { background: none; color: var(--ink); font-weight: var(--w-medium); }
+.tv-tabs .tab.is-selected::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; background: var(--accent); }
 .tab-meta { margin-left: .75ch; color: var(--ink-3); font-variant-numeric: tabular-nums; font-weight: var(--w-regular); }
+.tv-tabs .tab-meta { display: inline-grid; place-items: center; min-width: 20px; height: 18px; padding: 0 6px; border-radius: 999px; margin-left: 6px;
+  background: color-mix(in srgb, var(--ink) 9%, transparent); color: var(--ink-2); font-size: var(--text-micro); line-height: 1; }
 .tv-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: var(--s-3) var(--pane-gutter) var(--s-8); }
-.tv-summary, .tv-reviews, .tv-log { display: flex; flex-direction: column; gap: var(--s-4); max-width: calc(var(--reading-measure) + 20ch); }
+/* Changes manage their own scrolling (the file tree and the files scroll apart). */
+.tv-body.is-flush { padding: 0; overflow: hidden; display: flex; flex-direction: column; }
+.tv-body.is-flush > :is(.hint, .empty) { margin: var(--s-3) var(--pane-gutter); }
+.tv-summary, .tv-reviews, .tv-log { display: flex; flex-direction: column; gap: var(--s-4); max-width: var(--doc-w); }
 .tv-prose { font-size: var(--text-ui); line-height: var(--lh-ui); }
 .tv-report { display: flex; flex-direction: column; gap: var(--py-3); }
 .tv-report p { margin: 0; }
 .tv-list { margin: 0; padding-left: 2.5ch; font-size: var(--text-small); line-height: var(--lh-small); }
 .tv-more summary { cursor: pointer; color: var(--ink-2); font-size: var(--text-small); }
 .tv-review-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: var(--r-control); }
-.tv-review { padding: var(--py-4) var(--px-3); display: flex; flex-direction: column; gap: var(--py-2); }
+.tv-review { padding: 6px 12px; display: flex; flex-direction: column; gap: var(--py-2); }
 .tv-review + .tv-review { border-top: 1px solid var(--line); }
 .tv-review-line { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--py-1) 1.25ch; }
 .tv-review-who { color: var(--ink); }
@@ -96,34 +131,58 @@
 .tv-events li { display: grid; grid-template-columns: 9ch minmax(0, 1fr); gap: 1ch; }
 .tv-events li > span:last-child { grid-column: 2; }
 
-/* ---------- the code diff ---------- */
-.cd { display: flex; flex-direction: column; gap: var(--s-2); }
-.cd-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--py-2) 2ch; }
+/* ---------- the code diff (GitHub's "Files changed") ---------- */
+.cd { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.cd-bar { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: var(--py-2) 2ch; min-height: var(--diff-head); padding: 8px 8px 8px var(--pane-gutter);
+  border-bottom: 1px solid var(--line); font-size: var(--text-small); }
 .cd-add { color: var(--approved); }
 .cd-del { color: var(--danger); }
-.cd-files { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--py-4); }
-.cd-file { border: 1px solid var(--line); border-radius: var(--r-control); overflow: hidden; background: var(--canvas); }
+.cd-main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); }
+/* The file tree (320px, 32px rows) only where the ticket leaves the diff room for code: at least 960px wide. */
+.cd-tree { display: none; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 8px; border-right: 1px solid var(--line); }
+@container tv (min-width: 960px) {
+  .cd-main { grid-template-columns: var(--panel-w) minmax(0, 1fr); }
+  .cd-tree { display: block; }
+}
+.cd-tree ul { list-style: none; margin: 0; padding: 0; }
+.cd-tree-dir { display: block; height: var(--row-nav); padding: 0 8px; line-height: var(--row-nav); font-size: var(--text-small); color: var(--ink-3);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cd-tree-file { display: flex; align-items: center; gap: 8px; min-height: var(--row-nav); padding: 0 8px; font-size: var(--text-ui); }
+.cd-tree-file.is-nested { padding-left: 20px; }
+.cd-tree-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cd-tree-findings { flex: none; display: inline-grid; place-items: center; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px;
+  background: var(--draft-tint); color: var(--draft); font-size: var(--text-micro); font-weight: var(--w-medium); font-variant-numeric: tabular-nums; }
+/* No top padding: a sticky header sticks at the scroller's padding edge, so the space above the first file is its margin. */
+.cd-scroll { min-width: 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 var(--pane-gutter) var(--s-8); display: flex; flex-direction: column; gap: var(--s-3); }
+.cd-scroll > :first-child { margin-top: var(--s-3); }
+.cd-files { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--s-3); }
+/* overflow: clip (not hidden) keeps the rounded corners without making the file a scroll container, so its header can stick. */
+.cd-file { border: 1px solid var(--line); border-radius: var(--r-control); overflow: clip; background: var(--canvas); }
 .cd-file.is-protected { border-color: color-mix(in srgb, var(--draft) 55%, var(--line)); }
-.cd-file-head { display: flex; align-items: center; gap: 1ch; padding: var(--py-3) var(--px-3); border-radius: 0; background: var(--surface); }
+/* The file's header: 44px, sticky at the top of the files while its diff scrolls under it. */
+.cd-file-head { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 1ch; min-height: var(--diff-head); padding: 0 12px 0 8px; border-radius: 0; background: var(--surface); }
+.row-btn.cd-file-head:hover:not(:disabled) { background: var(--surface-hover); }
 .cd-path { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-code-sm); color: var(--ink); }
 .cd-counts { flex: none; font-size: var(--text-small); }
 .cd-file-body { border-top: 1px solid var(--line); overflow-x: auto; }
 .cd-pad { margin: 0; padding: var(--py-4) var(--px-3); }
 .cd-file-body > .banner { margin: var(--py-3) var(--px-3); }
-.cd-table { width: 100%; border-collapse: collapse; font-family: var(--font-mono); font-size: var(--text-code-sm); line-height: var(--lh-code-sm); }
-.cd-table td { padding: 0; vertical-align: top; }
-.cd-no { width: 1%; min-width: 5ch; padding: 0 1ch !important; text-align: right; color: var(--ink-3); user-select: none; white-space: nowrap; }
+/* Diff rows: 24px of 12px mono (a 20px line and 2px above and below); a wrapped line adds 20px. */
+.cd-table { width: 100%; border-collapse: collapse; font-family: var(--font-mono); font-size: var(--text-code-sm); line-height: calc(var(--diff-row) - 4px); }
+.cd-table td { padding: 2px 0; vertical-align: top; }
+.cd-line > td, .cd-hunk > td { height: var(--diff-row); }
+.cd-table .cd-no { width: 1%; min-width: 5ch; padding: 2px 1ch; text-align: right; color: var(--ink-3); user-select: none; white-space: nowrap; }
 .cd-code { width: 100%; }
-.cd-code code { display: block; padding: 0 1ch; white-space: pre-wrap; overflow-wrap: anywhere; font-size: inherit; background: none; }
+.cd-code code { display: block; padding: 0 1ch; white-space: pre-wrap; overflow-wrap: anywhere; font-size: inherit; line-height: inherit; background: none; }
 .cd-mark { display: inline-block; width: 2ch; color: var(--ink-3); user-select: none; }
 .cd-line.is-add { background: var(--approved-tint); }
 .cd-line.is-add .cd-mark { color: var(--approved); }
 .cd-line.is-del { background: var(--danger-tint); }
 .cd-line.is-del .cd-mark { color: var(--danger); }
 .cd-line.is-note td { color: var(--ink-3); font-style: italic; }
-.cd-hunk td { padding: var(--py-1) 1ch !important; background: var(--surface); color: var(--ink-3); }
-.cd-hunk code { font-size: inherit; background: none; }
-.cd-finding-row td { padding: var(--py-2) var(--px-3) !important; background: var(--draft-tint); border-block: 1px solid color-mix(in srgb, var(--draft) 35%, transparent); }
+.cd-table .cd-hunk td { padding: 2px 1ch; background: var(--surface); color: var(--ink-3); }
+.cd-hunk code { font-size: inherit; line-height: inherit; background: none; }
+.cd-table .cd-finding-row td { padding: var(--s-2) 12px; background: var(--draft-tint); border-block: 1px solid color-mix(in srgb, var(--draft) 35%, transparent); }
 .cd-findings { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--py-2); font-family: var(--font-ui); }
 .cd-finding { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--py-1) 1ch; font-size: var(--text-small); line-height: var(--lh-small); color: var(--ink); }
 .cd-finding-who { font-weight: var(--w-strong); }
@@ -131,9 +190,13 @@
 .cd-cut { margin: 0; padding: var(--py-3) var(--px-3); border-top: 1px dashed var(--draft); color: var(--draft); font-size: var(--text-small); }
 .cd-elsewhere { display: flex; flex-direction: column; gap: var(--py-3); }
 
-/* ---------- Agents ---------- */
-.ba-main { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: var(--s-2) var(--pane-gutter) var(--s-8); display: flex; flex-direction: column; gap: var(--s-2); }
-.ba-bar { display: flex; align-items: center; gap: 1.5ch; min-height: var(--row-lg); flex-wrap: wrap; }
+/* ---------- Agents (Linear's list): the table capped at 1280, 32px rows, a sticky header row ---------- */
+.ba-main { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 0 var(--pane-gutter) var(--s-8); display: flex; flex-direction: column; gap: var(--s-2); }
+.ba-main > * { width: 100%; max-width: var(--page-w); margin-inline: auto; }
+.ba-bar { display: flex; align-items: center; gap: 1.5ch; min-height: 44px; flex-wrap: wrap; }
+.ba-main .tt-head { position: sticky; top: 0; z-index: 2; min-height: var(--row-nav); align-content: center; background: var(--canvas); }
+.ba-main .tt-row { min-height: var(--row-nav); align-content: center; }
+.ba-main .tt-section-h { min-height: var(--row-nav); display: flex; align-items: center; }
 .sv-panel-body > .transcript { flex: 1; min-height: 0; border: 0; border-radius: 0; padding: var(--s-2) var(--pane-gutter); }
 .sv-panel-body > .empty { padding: var(--s-6) var(--pane-gutter); }
 
@@ -146,8 +209,28 @@
 .bc-working { margin: var(--s-2) 0 0; font-size: var(--text-small); color: var(--ink-2); }
 .bc-off { margin: 0; padding: var(--py-4) 0; }
 .bc-open > span { color: var(--draft); }
-.bc-side { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: var(--s-2) var(--pane-gutter) var(--s-6); }
-.bc-side .cto-section { display: flex; flex-direction: column; gap: var(--s-2); }
+/* The side panel (Decisions · Notes), Claude's right panel: 8px insets, 13px section labels and 32px rows that open in place. */
+.bc-side { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 8px 8px var(--s-6); }
+.bc-side .cto-section { flex: none; overflow: visible; display: flex; flex-direction: column; gap: 0; padding: 0; }
+.bc-label { display: flex; align-items: center; gap: 8px; min-height: var(--row-nav); padding-left: 8px; }
+.bc-label + .bc-label, .bc-hint + .bc-label, .bc-list + .bc-label { margin-top: var(--s-2); }
+.bc-label > .btn-more { margin-left: -8px; }
+.bc-label-text { flex: 1; min-width: 0; margin: 0; font-size: var(--text-small); line-height: var(--lh-small); font-weight: var(--w-medium); color: var(--ink-2); }
+.bc-list { list-style: none; margin: 0; padding: 0; }
+.bc-row { display: flex; align-items: center; gap: 8px; min-height: var(--row-nav); padding: 0 8px; font-size: var(--text-ui); line-height: var(--lh-ui); }
+.bc-row-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bc-row .cto-dec-text { font-weight: var(--w-regular); }
+.bc-row .cto-pin { flex: none; }
+.bc-row .cto-pin::before { content: "◆"; }
+.bc-item.is-open .bc-row-text { white-space: normal; padding-block: 6px; }
+.bc-item.superseded .bc-row { color: var(--ink-3); }
+.bc-item.superseded .cto-dec-text { text-decoration: line-through; text-decoration-color: var(--ink-3); }
+.bc-more { display: flex; flex-direction: column; gap: var(--s-2); padding: 0 8px var(--s-3); font-size: var(--text-small); line-height: var(--lh-small); }
+.bc-more p { margin: 0; }
+.bc-more .cto-dec-why { color: var(--ink-2); }
+.bc-actions { display: flex; gap: 8px; }
+.bc-hint { margin: 0; padding: 4px 8px; font-size: var(--text-small); }
+.bc-form { padding: 0 8px var(--s-2); }
 
 /* ---------- narrow pages ---------- */
 @container page (max-width: 820px) {
