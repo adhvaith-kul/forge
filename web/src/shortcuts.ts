@@ -60,7 +60,7 @@ const LIST = [
   { id: 'docs.save', group: 'Documents', label: 'Save the document you are editing', keys: m => (m ? '⌘S' : 'Ctrl+S'),
     match: (e, m) => cmd(e, m) && e.key.toLowerCase() === 's' },
 
-  { id: 'tree.down', group: 'Lists and trees', label: 'Next row (roadmap, org chart)', keys: () => '↓', match: e => e.key === 'ArrowDown' && plain(e) },
+  { id: 'tree.down', group: 'Lists and trees', label: 'Next row (roadmap, org chart, conversation map)', keys: () => '↓', match: e => e.key === 'ArrowDown' && plain(e) },
   { id: 'tree.up', group: 'Lists and trees', label: 'Previous row', keys: () => '↑', match: e => e.key === 'ArrowUp' && plain(e) },
   { id: 'tree.first', group: 'Lists and trees', label: 'First row', keys: () => 'Home', match: e => e.key === 'Home' && plain(e) },
   { id: 'tree.last', group: 'Lists and trees', label: 'Last row', keys: () => 'End', match: e => e.key === 'End' && plain(e) },
@@ -101,6 +101,13 @@ const LIST = [
   { id: 'design.board', group: 'Views', label: 'Design: back to all screens', keys: () => 'Esc', match: e => e.key === 'Escape' && plain(e) },
   { id: 'chart.enterPane', group: 'Views', label: 'Org chart: move into the selected box\'s side pane', keys: () => 'Enter',
     match: e => e.key === 'Enter' && plain(e) },
+  // The conversation map (RoomConversation). ⌥↑/⌥↓ are also the roadmap's move and the org chart's section keys: those
+  // handle them on their own rows (and prevent the default), so a room handles them only when focus is not in a text
+  // field, a tree, grid or listbox, or a dialog (ConversationMap.tsx mapKeyTarget).
+  { id: 'conv.prevTurn', group: 'Views', label: 'Conversation: go to your previous message (outside text fields, trees and lists)', keys: m => (m ? '⌥↑' : 'Alt+↑'),
+    match: e => e.key === 'ArrowUp' && e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey },
+  { id: 'conv.nextTurn', group: 'Views', label: 'Conversation: go to your next message (outside text fields, trees and lists)', keys: m => (m ? '⌥↓' : 'Alt+↓'),
+    match: e => e.key === 'ArrowDown' && e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey },
   { id: 'pane.full', group: 'Views', label: 'Side pane: full width / back', keys: m => (m ? '⌥Enter' : 'Alt+Enter'),
     match: e => e.key === 'Enter' && e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey },
   { id: 'view.close', group: 'Views', label: 'Close details or a transcript; leave Settings', keys: () => 'Esc',

@@ -268,7 +268,8 @@ the Inbox's row actions are all secondary. Dialog footers: secondary actions, th
 - **Rows** (`.lb-row`): the active row (hover or keyboard) sits on `--sel-bg`; the chosen value has a trailing `✓`;
   danger items are last, after a separator; either every item in a menu has a description or none does.
 - **Tooltip:** after 500ms of hover, immediately on keyboard focus; one line of small text on a dark chip; replaces
-  `title` on interactive controls.
+  `title` on interactive controls. Options on the element: `data-tip-placement`, `data-tip-delay` (ms), and lines
+  separated by "\n" (each one row cut with …, the first a step dimmer — the conversation map's ticks).
 - **Dialog / sheet:** a raised window; a plain 15px title with a close button, the body, then the actions. No native
   `<select>`, `confirm()` or `title` tooltips remain.
 
@@ -374,6 +375,27 @@ measure, centred. Header pieces are separate exports: `RoomParticipants { onSett
 - **Confirm bar:** while a closed chapter waits, a bar above the message box (amber border) says "Chapter n closed.
   <Lead> proposes “title”." with **Confirm**, **Edit…** and **Skip**.
 - **Guests:** @suggestions list other rooms' agents as "guest from <Room>"; members and @all first.
+- **Conversation map** (`components/ConversationMap.tsx`, `conversationMap.ts`, `shell.css`): a narrow rail (18px)
+  inside the scroll area's right edge, in both the centre and the side pane; the scroll area keeps its width free on the
+  right, so it never covers text. **One tick per message you sent** (`authorKind === 'owner'`, notices excluded) across
+  **every chapter** of the room, in order; chapters are apart by a small gap and each starts with a longer tick (14px,
+  `--ink-3`) for the chapter itself. Your messages' ticks are 9px × 2px lines (`--line-strong`) in 7px hit rows; those
+  whose message (`#m-<id>`) is on screen are `--ink` (measured on scroll and resize, nothing guessed). Past chapters'
+  messages come from `GET /rooms/:id/map` (per chapter: id, seq, time, first line ≤ 120 characters cut at the first
+  newline); the current chapter's from its live messages. Shown from two of your messages in the room.
+  - Hover (120ms) or focus: a two-line tip — "<chapter title> · <chapter date> · <time>" and the message's first line;
+    a chapter tick shows the folded divider's label (title · date · decisions · documents).
+  - Click or Enter: goes to the message (`scrollToMessage`: centred, flashed; `scrollMotion()` respects reduced
+    motion). A message in a folded past chapter unfolds it first with `toggleChapter` — the divider's own mechanism —
+    then scrolls once its messages are in. A chapter tick does what the sidebar's chapter link does (`jumpToChapter`:
+    unfold, divider into view); the current chapter's goes to its "Chapter n · day" divider (or the top).
+  - **⌥↑ / ⌥↓** (Alt+↑ / Alt+↓; `conv.prevTurn` / `conv.nextTurn`): your previous / next message, relative to the
+    topmost one on screen (or the one the map last went to, while it is still on screen); with none on screen, the
+    nearest above / below (`stepTurn`). Handled only when focus is not in a text field, a tree, grid, listbox, menu or
+    dialog (`mapKeyTarget`) — the roadmap's ⌥↑ move and the org chart's sections keep their keys there.
+  - A `nav` named "Conversation map"; ticks are buttons named "Your message at 10:46 AM: How should we store…" or
+    "Chapter 2: Scope of the first release · 26 Oct · 2 decisions". One tab stop (the first lit tick); ↑ ↓ Home End move
+    within. The rail centres vertically and, when taller than the pane, scrolls itself to keep the lit ticks in view.
 
 ### Sidebar (navigation only, `components/Sidebar.tsx`, `shell.css`)
 ```
