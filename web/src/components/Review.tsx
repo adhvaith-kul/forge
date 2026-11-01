@@ -54,7 +54,7 @@ export function ReviewTab() {
       )}
       {list.length === 0 && !(review.questions ?? []).length && !(review.merges ?? []).length && (
         <EmptyState icon="doc" title="Nothing to review">
-          Document versions written by participants, and knowledge they propose, appear here.
+          Document versions that agents write, and the knowledge they propose, appear here.
         </EmptyState>
       )}
       {list.map(g => <ReviewSection key={g.key} g={g} projectId={projectId!} isCurrent={g.discussionId === current} />)}

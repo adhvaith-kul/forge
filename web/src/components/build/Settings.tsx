@@ -67,7 +67,7 @@ export function CtoSettingsForm({ cto }: { cto: CtoView }) {
       <div className="grid-2">
         <div className="field"><span className="field-label">Model</span>
           <Select label="CTO model" value={model} onChange={setModel} options={modelOptions} showSecondary mono />
-          <span className="field-hint">Runs on your Claude subscription through Claude Code.</span></div>
+          <span className="field-hint">Runs on your Claude plan through Claude Code.</span></div>
         <div className="field"><span className="field-label">Reasoning effort</span>
           <Select label="CTO effort" value={effort} onChange={setEffort} options={efforts.map(e => ({ value: e, label: EFFORT_LABEL[e] ?? e }))} /></div>
       </div>

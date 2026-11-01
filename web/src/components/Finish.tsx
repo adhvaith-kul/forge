@@ -108,7 +108,7 @@ export function FinishSheet({ onClose }: { onClose: () => void }) {
           <span className="typing" aria-hidden="true"><i /><i /><i /></span>
           <div>
             <strong>Writing the wrap-up…</strong>
-            <p className="hint">Replies already running finish first, and no further debate starts. The wrap-up and the knowledge it proposes appear here for your review.</p>
+            <p className="hint">Replies already in progress finish first, and no new replies start. The wrap-up and the knowledge it proposes appear here for your review.</p>
           </div>
         </div>
       ) : failed ? (

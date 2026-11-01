@@ -388,7 +388,7 @@ function RoadmapBody() {
       {!empty && !rows.length && <p className="hint">No items are in the {STAGE_LABEL[stage as Exclude<StageFilter, 'all'>]} stage.</p>}
       {empty && !addingPhase ? (
         <EmptyState icon="branch" action={<Button variant="primary" size="sm" onClick={() => setAddingPhase(true)}>+ Add phase</Button>}>
-          No roadmap yet — ask a participant to draft one, or add a phase
+          No roadmap yet. Ask the Tech Lead in the Engineering chat to draft one, or add a phase.
         </EmptyState>
       ) : rail}
       {pid && (addingPhase
@@ -487,8 +487,8 @@ function RoadmapHelp() {
         <li>● done phase · ✓ done item</li><li>◐ in progress or in review</li><li>○ not started (planned, specified, designed, ready)</li>
         <li>✗ dropped</li><li>← next = next up</li>
       </ul>
-      <p className="hint">Stages: Define (planned) › Design (specified, has a UI) › Plan (specified or designed) › Build (ready on).
-        Keys: ↑↓ move · → ← expand · ⏎ open · ⌥↑↓ reorder.</p>
+      <p className="hint">Stages: Define (planned) › Design (specified, has a UI) › Plan (specified or designed) › Build (Ready and later).
+        Keys: ↑↓ move · → ← expand · Enter open · ⌥↑↓ reorder.</p>
     </>
   );
 }

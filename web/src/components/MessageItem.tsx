@@ -200,7 +200,7 @@ export function LiveRun({ run, text, p }: { run: Run; text: string | undefined; 
     return (
       <div className="approval-row">
         <Avatar name={name} color={p?.color} size={24} />
-        <span>{name} wants to take an automatic turn.</span>
+        <span>{name} asks to reply automatically.</span>
         <Button variant="primary" size="sm" onClick={() => void attempt(() => api.approveRun(run.id))}>Approve</Button>
         <Button size="sm" onClick={() => void attempt(() => api.rejectRun(run.id))}>Skip</Button>
       </div>
@@ -210,7 +210,7 @@ export function LiveRun({ run, text, p }: { run: Run; text: string | undefined; 
     return (
       <div className="queued-row">
         <span className="typing" aria-hidden="true"><i /><i /><i /></span>
-        <span>{name} is {run.kind === 'synthesis' ? 'preparing the synthesis' : 'up next'}{run.automatic ? ' (auto)' : ''}</span>
+        <span>{name} is {run.kind === 'synthesis' ? 'writing the wrap-up next' : 'up next'}{run.automatic ? ' (automatic reply)' : ''}</span>
         <Button size="sm" onClick={() => void attempt(() => api.stopRun(run.id))}>Cancel</Button>
       </div>
     );
