@@ -89,6 +89,19 @@ test('an @mentioned guest from another room answers in this room, recorded here;
   } finally { await t.close(); }
 });
 
+test('@all addresses the room\'s members only — never the CTO (reserved @CTO) or guests; with Work mode off it is not refused', async () => {
+  const t = await bootRooms(async who => ({ text: `${who} here` }));
+  try {
+    const product = await t.room('define');
+    const res = await t.say('define', '@all thoughts?');
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    const replies = ((await t.api(`/discussions/${product.current.id}`)).body.messages as any[]).filter(m => m.authorKind === 'agent');
+    assert.deepEqual(replies.map(m => m.participantId).sort(), product.participants.map((p: any) => p.id).sort());
+    assert.equal((await t.api(`/discussions/${product.current.id}/messages`, { method: 'POST', body: { text: '@CTO status?' } })).status, 409,
+      'the explicit @CTO is still refused while Work mode is off');
+  } finally { await t.close(); }
+});
+
 test('chapters end only by an explicit owner action: typing continues; New topic on an empty chapter changes nothing; Finish ends nothing', async () => {
   const t = await bootRooms(proposing());
   try {

@@ -59,6 +59,10 @@ test('guests are reached by @mention only: members win a clash, and @all means t
   assert.deepEqual(ownerRecipients('@PM and you?', members, guests), ['pm']);
   assert.deepEqual(findMentions('thoughts, @all?', members, guests), ['pm', 'tl']);
   assert.deepEqual(ownerRecipients('no mention', members, guests), []);
+  // The CTO is passed like a guest (the composer does): reached by @CTO only, never by @all.
+  const cto = p('cto', 'CTO');
+  assert.deepEqual(ownerRecipients('@all status?', members, [cto]).sort(), ['pm', 'tl']);
+  assert.deepEqual(ownerRecipients('@CTO status?', members, [cto]), ['cto']);
 });
 
 test('⌥N (Alt+N elsewhere) is New topic, by the key’s position; it is not the stage or project shortcut', () => {
