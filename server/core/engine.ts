@@ -2,12 +2,13 @@
 // Every automatic (agent-to-agent) launch is gated here, in code — never by prompt alone.
 // Budget and stop semantics adapted from Parley (MIT, see NOTICE).
 import { createHash } from 'node:crypto';
-import type { Effort, ProviderAdapter, ProviderId, ToolSpec, ToolExecutor, TurnEvent } from '../providers/types.ts';
+import type { Effort, ProviderAdapter, ProviderId, ToolCall, ToolSpec, ToolExecutor, TurnEvent } from '../providers/types.ts';
 import { nowIso } from '../db/index.ts';
 import { buildTurn, type ContextDeps } from './context.ts';
 import { findMentions, ownerRecipients, parseControlTokens, parseOwnerCommand } from './mentions.ts';
 import type { EventBus } from './events.ts';
 import { ActivityRecorder, RunActivity } from './activity.ts';
+import { fallbackLabel, type ToolLabel, type ToolOutcome } from './toolLabel.ts';
 import { CTO_PARTICIPANT_ID, type Discussion, type Message, type MessageMeta, type Mode, type Participant, type Run, type Store } from './store.ts';
 
 export class EngineError extends Error {
@@ -20,7 +21,13 @@ const STATEFUL: ReadonlySet<ProviderId> = new Set(['claude-cli']);
 
 export interface ToolProvider {
   /** Tools available to a participant for this run (retrieval, proposals...). */
-  forRun(ctx: { run: Run; discussion: Discussion; participant: Participant; projectId: string }): { tools: ToolSpec[]; execute: ToolExecutor } | undefined;
+  forRun(ctx: { run: Run; discussion: Discussion; participant: Participant; projectId: string }): RunTools | undefined;
+}
+export interface RunTools {
+  tools: ToolSpec[];
+  execute: ToolExecutor;
+  /** The Activity label of a call to one of these tools (toolLabel.ts); undefined for a name it doesn't serve. */
+  describe?: (call: ToolCall, outcome?: ToolOutcome) => ToolLabel | undefined;
 }
 
 export interface EngineOptions {
@@ -461,7 +468,13 @@ export class Engine {
         active.controller.abort();
       }, this.opts.runTimeoutMs);
       let lastCheckpoint = Date.now();
-      recorder = new ActivityRecorder({ store: this.activity, runId: run.id, flushMs: this.opts.checkpointMs,
+      // Each call's Activity label: the app tool's own describe(), else the provider's table for its native tools, else
+      // "Used <name>". A label never breaks a run.
+      const describe = (call: ToolCall, outcome?: ToolOutcome): ToolLabel => {
+        try { return tools?.describe?.(call, outcome) ?? adapter.describeTool?.(call, { repoDir }) ?? fallbackLabel(call.name); }
+        catch { return fallbackLabel(call.name); }
+      };
+      recorder = new ActivityRecorder({ store: this.activity, runId: run.id, flushMs: this.opts.checkpointMs, describe,
         emit: update => { if (this.store.discussion(d.id)!.epoch === run.epoch) this.bus.emit({ type: 'run.activity', discussionId: d.id, runId: run.id, update }); } });
 
       const events: AsyncIterable<TurnEvent> = adapter.runTurn({

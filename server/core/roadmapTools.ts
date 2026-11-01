@@ -5,6 +5,7 @@ import { LEVELS, type Roadmap, type TreeNode, type Actor, type Level } from './r
 import { findSection, type Artifacts } from './artifacts.ts';
 import type { Knowledge } from './knowledge.ts';
 import type { Store } from './store.ts';
+import { arg, clip, join, label, type LabelParts, type Verb } from './toolLabel.ts';
 
 const S = (description: string) => ({ type: 'string', description });
 const obj = (properties: Record<string, unknown>, required: string[] = []) => ({ type: 'object', properties, required, additionalProperties: false });
@@ -36,6 +37,14 @@ export function roadmapTools(deps: { roadmap: Roadmap; artifacts: Artifacts; kb:
     for (const n of nodes) { if (n.id === id) return n; const f = findNode(n.children, id); if (f) return f; }
     return undefined;
   };
+  /** A roadmap item of the run's project (deleted ones too: a delete is described after it happened). */
+  const item = (id: string | undefined, ctx: ToolCtx) => { const i = id ? roadmap.item(id) : undefined; return i && i.projectId === ctx.projectId ? i : undefined; };
+  /** "<verb> <level> <title>" for a call on one item; an unknown id is shown as given. */
+  const on = (verb: Verb, i: ReturnType<typeof item>, a: Record<string, unknown>, parts: Omit<LabelParts, 'link'> & { link?: LabelParts['link'] | null } = {}) => {
+    const { link, ...rest } = parts;
+    return i ? label(verb, { noun: i.level, object: clip(i.title), ...rest, link: link === null ? undefined : link ?? { kind: 'roadmap', itemId: i.id } })
+      : label(verb, { noun: 'roadmap item', object: String(a.item_id ?? ''), mono: true, ...rest, link: undefined });
+  };
   return [
     {
       spec: {
@@ -53,6 +62,11 @@ export function roadmapTools(deps: { roadmap: Roadmap; artifacts: Artifacts; kb:
         const next = roadmap.nextUp(ctx.projectId);
         return untrusted('roadmap', `${renderTree(tree)}${next.length ? `\n\nNext up: ${next.map(n => `${n.title} [${n.id}]`).join('; ')}` : ''}`);
       },
+      describe(a, ctx) {
+        const i = item(optId(a.item_id), ctx);
+        if (optId(a.item_id) && !i) return label('read', { noun: 'roadmap item', object: String(a.item_id), mono: true });
+        return i ? label('read', { noun: i.level, object: clip(i.title), link: { kind: 'roadmap', itemId: i.id } }) : label('read', { object: 'roadmap' });
+      },
     },
     {
       spec: {
@@ -68,6 +82,13 @@ export function roadmapTools(deps: { roadmap: Roadmap; artifacts: Artifacts; kb:
         const item = roadmap.add(ctx.projectId, actor(ctx), { level: a.level as Level, parentId: optId(a.parent_id) ?? null, title: String(a.title ?? ''),
           summary: a.summary, acceptance: a.acceptance, afterId: optId(a.after_id), reason: a.reason });
         return `Added ${item.level} [${item.id}] "${item.title}" (planned).`;
+      },
+      describe(a, ctx, outcome) {
+        const parent = item(optId(a.parent_id), ctx);
+        // The item this run created with exactly this title (the roadmap records the run on every change), once finished.
+        const made = outcome?.ok ? roadmap.events('', { runId: ctx.runId }).filter(e => e.action === 'create' && (e.after as { title?: string } | null)?.title === String(a.title ?? '')).at(-1) : undefined;
+        return label('add', { noun: arg(a.level) || 'item', object: clip(arg(a.title)), detail: parent ? `under ${clip(parent.title, 50)}` : '',
+          link: made ? { kind: 'roadmap', itemId: made.itemId } : undefined });
       },
     },
     {
@@ -87,6 +108,12 @@ export function roadmapTools(deps: { roadmap: Roadmap; artifacts: Artifacts; kb:
           hasUi: typeof a.has_ui === 'boolean' ? a.has_ui : undefined, needsTechDesign: typeof a.needs_tech_design === 'boolean' ? a.needs_tech_design : undefined }, a.reason);
         return `Updated [${i.id}] "${i.title}".`;
       },
+      describe(a, ctx) {
+        const i = item(optId(a.item_id), ctx);
+        const fields = ([['title', 'title'], ['summary', 'summary'], ['acceptance', 'acceptance criteria'], ['depends_on', 'dependencies'],
+          ['has_ui', 'has UI'], ['needs_tech_design', 'needs technical design']] as const).filter(([k]) => a[k] !== undefined && a[k] !== null).map(([, n]) => n);
+        return on('update', i, a, { detail: fields.length ? `· ${fields.join(', ')}` : '' });
+      },
     },
     {
       spec: {
@@ -105,6 +132,10 @@ export function roadmapTools(deps: { roadmap: Roadmap; artifacts: Artifacts; kb:
         }, a.reason);
         return `Moved [${i.id}] "${i.title}".`;
       },
+      describe(a, ctx) {
+        const parent = item(optId(a.new_parent_id), ctx);
+        return on('move', item(optId(a.item_id), ctx), a, { detail: parent ? `under ${clip(parent.title, 50)}` : a.after_id === 'start' ? 'to the top' : '' });
+      },
     },
     {
       spec: {
@@ -116,6 +147,7 @@ export function roadmapTools(deps: { roadmap: Roadmap; artifacts: Artifacts; kb:
         const i = roadmap.setStatus(String(a.item_id), actor(ctx), a.status, a.reason);
         return `[${i.id}] "${i.title}" is now ${i.status}.`;
       },
+      describe: (a, ctx) => on('mark', item(optId(a.item_id), ctx), a, { detail: arg(a.status) }),
     },
     {
       spec: {
@@ -150,6 +182,20 @@ export function roadmapTools(deps: { roadmap: Roadmap; artifacts: Artifacts; kb:
         const i = roadmap.addLink(String(a.item_id), actor(ctx), { type, ref: String(a.ref), section: a.section, version, note: a.note }, a.reason);
         return `Linked ${type} to [${i.id}] "${i.title}".`;
       },
+      describe(a, ctx) {
+        const type = arg(a.type);
+        const ref = arg(a.ref);
+        let target = '';
+        if (type === 'spec' || type === 'design' || type === 'tech') {
+          const d = ref ? deps.artifacts.get(ref) : undefined;
+          target = d && d.projectId === ctx.projectId ? clip(d.title, 50) : ref;
+        } else if (type === 'knowledge') {
+          const k = ref ? deps.kb.get(ref) : undefined;
+          target = k && k.projectId === ctx.projectId ? `“${clip(k.title, 50)}”` : ref;
+        } else if (type === 'message') target = 'a message';
+        const kind = ({ spec: 'spec', design: 'design', tech: 'technical design', knowledge: 'knowledge', message: '' } as Record<string, string>)[type] ?? type;
+        return on('link', item(optId(a.item_id), ctx), a, { detail: join('to', kind, target, arg(a.section) && `› ${clip(arg(a.section), 40)}`) });
+      },
     },
     {
       spec: {
@@ -161,6 +207,7 @@ export function roadmapTools(deps: { roadmap: Roadmap; artifacts: Artifacts; kb:
         roadmap.delete(String(a.item_id), actor(ctx), a.reason);
         return `Deleted [${a.item_id}].`;
       },
+      describe: (a, ctx) => on('delete', item(optId(a.item_id), ctx), a, { link: null }),
     },
   ];
 }

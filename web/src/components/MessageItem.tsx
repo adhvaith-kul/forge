@@ -7,7 +7,7 @@ import { REASON_LABEL, participantInk, startsWithMention, timeLabel } from '../l
 import { api } from '../api.ts';
 import { attempt, openDocVersion, openMockup, openRoadmapChanges, openWork, readPref, toast, useStore, writePref } from '../store.ts';
 import { setExpandedIn, mergeDocEdits, mergeMockupEdits, versionRange } from '../messageFooter.ts';
-import { ActivityPanel, LiveActivity, stopRun } from './Activity.tsx';
+import { ActivityPanel, LiveActivity } from './Activity.tsx';
 import { scrollMotion } from '../theme.ts';
 
 export function scrollToMessage(id: string) {
@@ -227,7 +227,7 @@ export function LiveRun({ run, text, p }: { run: Run; text: string | undefined; 
           <IconButton label="Stop this reply" icon="stop" size="sm" onClick={() => void attempt(() => api.stopRun(run.id))} />
         </span>
       </header>
-      <LiveActivity runId={run.id} onStop={stopRun(run.id)} />
+      <LiveActivity runId={run.id} />
       <Prose className={cx('msg-body', run.kind === 'synthesis' && 'synthesis')}>
         {text ? <Markdown text={text} />
           : p?.provider === 'claude-cli' ? <ClaudeStar color={participantInk(p.color)} label={`${name} is thinking`} />

@@ -109,8 +109,29 @@ export interface DiscussionView {
 export type ActivityKind = 'reasoning' | 'tool_call' | 'tool_result' | 'notice' | 'truncated';
 export interface ActivityEntry {
   seq: number; kind: ActivityKind; createdAt?: string;
-  text?: string; callId?: string; name?: string; args?: string; ok?: boolean;
+  text?: string; callId?: string; name?: string; ok?: boolean;
+  /** tool_call / tool_result: how the call reads (server/core/toolLabel.ts); the result's carries its outcome. */
+  label?: ToolLabel;
+  /** tool_call: the arguments, each string value cut at the server's ARG_FIELD_CHARS; `cut` = field path → full length. */
+  input?: unknown; cut?: Record<string, number>;
+  /** tool_result: the result text's full length when `text` was cut. */
+  textLength?: number;
+  /** Rows recorded before labels: the arguments as compact JSON, first 500 characters (shown raw). */
+  args?: string;
 }
+/** Mirrors server/core/toolLabel.ts. `forms` = [base (failed), doing (running), done]. */
+export interface ToolLabel {
+  verb: string; forms: [string, string, string];
+  noun?: string; object?: string; mono?: boolean; detail?: string; note?: string; link?: ToolLink;
+}
+export type ToolLink =
+  | { kind: 'document'; documentId: string; versionId?: string; section?: string }
+  | { kind: 'mockup'; documentId: string; screen: string; version: number }
+  | { kind: 'roadmap'; itemId: string }
+  | { kind: 'knowledge'; id: string }
+  | { kind: 'message'; id: string }
+  | { kind: 'ticket'; id: string }
+  | { kind: 'url'; href: string };
 export interface ActivityUpdate extends ActivityEntry { append?: boolean }
 
 /** Every event carries the project it belongs to (provider.status, handled separately, has none). */
