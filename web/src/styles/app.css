@@ -141,8 +141,7 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .head-right { display: flex; align-items: center; gap: 1ch; flex: none; }
 .head-right { min-width: 0; }
 /* Participants: their avatars ▾; "n ▾" in a narrow header. */
-.people-caret { color: var(--ink-3); }
-.mode-chip::after { content: "▾"; color: var(--ink-3); }
+.mode-chip::after { content: ""; display: inline-block; width: 1ch; height: 1em; vertical-align: -0.15em; margin-left: .5ch; background: var(--ink-3); -webkit-mask: var(--chevron) center / .9em no-repeat; mask: var(--chevron) center / .9em no-repeat; transform: rotate(90deg); }
 .people-avatars { display: inline-flex; gap: .5ch; }
 .people-avatar { position: relative; display: inline-grid; }
 .people-count { display: none; font-variant-numeric: tabular-nums; }
@@ -269,7 +268,7 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .to-sep { color: var(--ink-3); padding: 0 1ch; }
 .to-chip:disabled, .to-chip.fixed { cursor: default; }
 .to-chip.command { color: var(--accent); }
-.to-chip:not(:disabled):not(.fixed)::after { content: "▾"; color: var(--ink-3); }
+.to-chip:not(:disabled):not(.fixed)::after { content: ""; display: inline-block; width: 1ch; height: 1em; vertical-align: -0.15em; margin-left: .5ch; background: var(--ink-3); -webkit-mask: var(--chevron) center / .9em no-repeat; mask: var(--chevron) center / .9em no-repeat; transform: rotate(90deg); }
 .to-label { color: var(--ink-3); }
 .to-label::after { content: ":"; }
 .to-name { display: inline-flex; align-items: center; gap: .5ch; color: var(--ink); }
@@ -660,8 +659,6 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .rm-glyph { color: var(--ink-3); }
 .rm-title { min-width: 0; display: flex; align-items: baseline; gap: 1ch; }
 .rm-title-text { min-width: 0; overflow-wrap: anywhere; }
-.rm-twisty { flex: none; width: 1ch; color: var(--ink-3); }
-.rm-twisty:hover { color: var(--accent); }
 .rm-hidden-count { color: var(--ink-3); font-size: var(--text-small); white-space: nowrap; }
 .rm-meta { display: inline-flex; align-items: baseline; gap: 1.5ch; padding-left: 2ch; font-size: var(--text-small); white-space: nowrap; }
 .rm-next { color: var(--accent); font-weight: var(--w-strong); }
@@ -1048,7 +1045,8 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .stage > .group-list { margin-left: 2ch; }
 /* The selection trail: rows above the highlighted one carry a 1-character marker in the gutter. */
 .stage-row.is-trail, .group-item.is-trail { position: relative; overflow: visible; }
-.stage-row.is-trail::before, .group-item.is-trail::before { content: "▸"; position: absolute; left: -1.5ch; color: var(--accent); }
+/* The path to the open discussion: a thin accent bar at the row's left edge (not a chevron — chevrons mean "folds"). */
+.stage-row.is-trail::before, .group-item.is-trail::before { content: ""; position: absolute; left: -1ch; top: 20%; bottom: 20%; width: 2px; background: var(--accent); }
 
 /* ---------- Build (components/Build.tsx and components/build/*) ---------- */
 .build-tabs { flex: none; padding: var(--s-2) var(--pane-gutter) 0; border-bottom: 1px solid var(--line); }

@@ -104,7 +104,7 @@ form { display: flex; flex-direction: column; gap: var(--s-3) var(--sx-3); }
 :root { --lh-prose: var(--lh-chat); --s-prose: .7em; }
 /* Grid: one row per line (20px ≈ 1.43× the 14px chat text) and one blank row between blocks; items of one list sit
    on consecutive rows, so the block structure stays visible. */
-:root[data-density="grid"] { --lh-prose: var(--row-line); --s-prose: var(--row-line); }
+:root[data-density="compact"] { --lh-prose: var(--row-line); --s-prose: var(--row-line); }
 .prose .md { line-height: var(--lh-prose); max-width: var(--reading-measure); }
 /* :where keeps the reset at zero specificity, so the block gap below wins. */
 .prose .md :where(p, ul, ol, blockquote, hr, h1, h2, h3, h4, .table-wrap, .codeblock) { margin: 0; }

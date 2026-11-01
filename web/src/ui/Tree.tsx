@@ -6,7 +6,7 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
 import { cx } from './Button.tsx';
 import { SectionHeader } from './Display.tsx';
-import { RowButton } from './Primitives.tsx';
+import { RowButton, Twisty } from './Primitives.tsx';
 import { is } from '../shortcuts.ts';
 
 /**
@@ -134,7 +134,7 @@ export function TreeTable({ columns, sections, label, compact, followFocus, lead
         <span className="tt-lead" role="gridcell">
           <span className="tt-twisty" aria-hidden="true"
             onClick={e => { if (r.expanded !== undefined && r.kind === 'item') { e.stopPropagation(); r.onToggle?.(); } }}>
-            {r.expanded === undefined ? ' ' : r.expanded ? '▾' : '▸'}
+            <Twisty open={r.expanded} />
           </span>
           {r.glyph}
         </span>
