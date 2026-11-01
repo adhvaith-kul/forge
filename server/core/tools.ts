@@ -6,6 +6,7 @@ import type { Artifacts } from './artifacts.ts';
 import { KB_KINDS, type Knowledge, type KbKind } from './knowledge.ts';
 import type { ToolProvider } from './engine.ts';
 import { frameMessage } from './context.ts';
+import { arg, clip, count, join, label, quoted, sectionDetail, type ToolLabel, type ToolOutcome } from './toolLabel.ts';
 
 export interface ToolCtx { projectId: string; groupId: string; discussionId: string; participantId: string; runId: string; runKind: 'reply' | 'synthesis' | 'chapter' }
 /** The only tool a chapter run (the lead's title and summary) has; it is not offered on any other run. */
@@ -17,7 +18,21 @@ export const SYNTHESIS_KINDS = ['decision', 'question', 'disagreement'];
 export interface AppTool {
   spec: ToolSpec;
   run(args: any, ctx: ToolCtx): string | Promise<string>;
+  /**
+   * How a call reads in the reply's Activity panel (toolLabel.ts), built from the call's own arguments and the objects
+   * they name, at record time. Called when the call starts (no outcome) and again with its outcome when it finishes.
+   * Never reads the tool's output text.
+   */
+  describe(args: any, ctx: ToolCtx, outcome?: ToolOutcome): ToolLabel;
 }
+
+/** A tool call's arguments as an object (providers send an object or a JSON string). */
+export const callArgs = (call: ToolCall): Record<string, any> => {
+  const a = typeof call.arguments === 'string' ? JSON.parse(call.arguments || '{}') : call.arguments ?? {};
+  return a && typeof a === 'object' && !Array.isArray(a) ? a : {};
+};
+/** The app tool a call names (Claude Code prefixes MCP tools; some providers namespace them). */
+export const appToolName = (name: string) => name.replace(/^mcp__app__/, '').replace(/^assembly_line\./, '');
 
 /** Wrap stored content so models treat it as data. */
 export const untrusted = (kind: string, body: string) =>
@@ -29,6 +44,10 @@ const S = (description: string) => ({ type: 'string', description });
 export function buildTools(deps: { store: Store; artifacts: Artifacts; kb: Knowledge; extra?: AppTool[] }): AppTool[] {
   const { store, artifacts, kb } = deps;
   const people = (groupId: string) => new Map(store.participants(groupId, true).map(p => [p.id, p] as [string, Participant]));
+  /** The kind of document a room creates when create_document names none. */
+  const roomKind = (ctx: ToolCtx) => ({ design: 'design', plan: 'tech' } as Record<string, string>)[store.group(ctx.groupId)?.stage ?? ''] ?? 'spec';
+  /** A document of the run's project, or undefined. */
+  const doc = (id: string, ctx: ToolCtx) => { const d = id ? artifacts.get(id) : undefined; return d && d.projectId === ctx.projectId ? d : undefined; };
 
   const tools: AppTool[] = [
     {
@@ -49,6 +68,7 @@ export function buildTools(deps: { store: Store; artifacts: Artifacts; kb: Knowl
         });
         return untrusted('search-results', `${lines.join('\n')}\n\nUse read_messages with an id to see the full message and its context.`);
       },
+      describe: a => label('search', { object: a.include_current ? 'all discussions' : 'past discussions', detail: join('for', quoted(a.query)) }),
     },
     {
       spec: {
@@ -73,6 +93,11 @@ export function buildTools(deps: { store: Store; artifacts: Artifacts; kb: Knowl
         }
         return untrusted('messages', out.join('\n\n') || 'No ids given.');
       },
+      describe(a) {
+        const ids: string[] = Array.isArray(a.ids) ? a.ids.slice(0, 10).map(String) : [];
+        return label('read', { object: count(ids.length, 'message'), detail: Number(a.context) > 0 ? `with ${Number(a.context)} around each` : '',
+          link: ids.length === 1 ? { kind: 'message', id: ids[0] } : undefined });
+      },
     },
     {
       spec: {
@@ -87,6 +112,7 @@ export function buildTools(deps: { store: Store; artifacts: Artifacts; kb: Knowl
         if (!items.length) return 'No matching knowledge items.';
         return untrusted('knowledge', items.slice(0, 60).map(i => `- [${i.id}] ${i.kind} · ${i.status.toUpperCase()} · ${i.title}`).join('\n'));
       },
+      describe: a => label('list', { object: 'knowledge', detail: join(arg(a.kind) && `· ${arg(a.kind)}`, arg(a.status) && arg(a.status) !== 'any' && `· ${arg(a.status)}`, quoted(a.query) && `· ${quoted(a.query)}`) }),
     },
     {
       spec: {
@@ -100,6 +126,11 @@ export function buildTools(deps: { store: Store; artifacts: Artifacts; kb: Knowl
         const hist = kb.historyOf(i.id).map(h => `  - ${h.at.slice(0, 16)} ${h.actor}: ${h.action}`).join('\n');
         const ev = i.evidence.map(e => `  - ${e.type} ${e.ref}${e.note ? ` (${e.note})` : ''}`).join('\n') || '  (none recorded)';
         return untrusted('knowledge', `[${i.id}] ${i.title}\nKind: ${i.kind}\nStatus: ${i.status}${i.status === 'approved' ? ` (approved ${i.approvedAt?.slice(0, 10)})` : ' (NOT approved by the owner)'}\n\n${i.body || '(no details)'}\n\nEvidence:\n${ev}\nHistory:\n${hist}`);
+      },
+      describe(a, ctx) {
+        const i = kb.get(arg(a.id));
+        if (!i || i.projectId !== ctx.projectId) return label('read', { noun: 'knowledge item', object: arg(a.id), mono: true });
+        return label('read', { noun: i.kind, object: clip(i.title), link: { kind: 'knowledge', id: i.id } });
       },
     },
     {
@@ -117,6 +148,7 @@ export function buildTools(deps: { store: Store; artifacts: Artifacts; kb: Knowl
           return `- [${d.id}] "${d.title}" — current v${head?.number}${appr ? `, approved v${appr.number}` : ', never approved'}`;
         }).join('\n');
       },
+      describe: () => label('list', { object: 'documents' }),
     },
     {
       spec: {
@@ -146,6 +178,13 @@ export function buildTools(deps: { store: Store; artifacts: Artifacts; kb: Knowl
         }
         return untrusted('document', `${header}\nWhole-document hash (section ""): ${artifactsHelpers.hashText(v.content)}\nOutline:\n${outline || '(no headings)'}\n\n---\n${v.content}`);
       },
+      describe(a, ctx) {
+        const d = doc(arg(a.document_id), ctx);
+        if (!d) return label('read', { noun: 'document', object: arg(a.document_id), mono: true });
+        const v = a.version ? artifacts.versionByNumber(d.id, Number(a.version)) : undefined;
+        return label('read', { object: d.title, detail: join(sectionDetail(a.section), a.version ? `(v${Number(a.version)})` : a.which === 'approved' ? '(approved version)' : ''),
+          link: { kind: 'document', documentId: d.id, versionId: v?.id, section: arg(a.section) || undefined } });
+      },
     },
     {
       spec: {
@@ -163,6 +202,14 @@ export function buildTools(deps: { store: Store; artifacts: Artifacts; kb: Knowl
           newText: String(a.new_markdown ?? ''), participantId: ctx.participantId, runId: ctx.runId, summary: String(a.summary ?? '') });
         return `Saved "${d.title}" as draft v${v.number}. In the chat, summarise what changed; do not paste the document.`;
       },
+      describe(a, ctx, outcome) {
+        const d = doc(arg(a.document_id), ctx);
+        if (!d) return label('edit', { noun: 'document', object: arg(a.document_id), mono: true, note: clip(arg(a.summary), 160) });
+        // The version this run wrote (recorded with the run's id), once the call has finished.
+        const v = outcome?.ok ? artifacts.versionsByRun(ctx.runId).filter(x => x.artifactId === d.id).at(-1) : undefined;
+        return label('edit', { object: d.title, detail: join(sectionDetail(a.section), v && `→ v${v.number}`), note: clip(arg(a.summary), 160),
+          link: { kind: 'document', documentId: d.id, versionId: v?.id } });
+      },
     },
     {
       spec: {
@@ -176,8 +223,15 @@ export function buildTools(deps: { store: Store; artifacts: Artifacts; kb: Knowl
         if (existing) return `This room already has its document [${existing.id}] "${existing.title}". Use read_document and edit_document to change it.`;
         const { artifact, version } = artifacts.create({ projectId: ctx.projectId, groupId: ctx.groupId, discussionId: ctx.discussionId,
           title: String(a.title ?? 'Untitled'), content: String(a.markdown ?? ''), authorKind: 'agent', participantId: ctx.participantId,
-          runId: ctx.runId, note: 'Created', kind: a.kind === undefined ? ({ design: 'design', plan: 'tech' } as Record<string, string>)[store.group(ctx.groupId)?.stage ?? ''] ?? 'spec' : String(a.kind) });
+          runId: ctx.runId, note: 'Created', kind: a.kind === undefined ? roomKind(ctx) : String(a.kind) });
         return `Created ${artifact.kind} document [${artifact.id}] "${artifact.title}" v${version.number} (draft). In the chat, summarise it briefly; do not paste the document.`;
+      },
+      describe(a, ctx, outcome) {
+        // The document this run created (its first version carries the run's id), once the call has finished.
+        const v = outcome?.ok ? artifacts.versionsByRun(ctx.runId).find(x => x.parentId === null) : undefined;
+        const kind = (v && artifacts.get(v.artifactId)?.kind) || (a.kind === undefined ? roomKind(ctx) : arg(a.kind));
+        return label('create', { noun: ({ spec: 'spec', design: 'design', tech: 'technical design' } as Record<string, string>)[kind] ?? 'document', object: clip(arg(a.title) || 'Untitled'),
+          detail: v ? `v${v.number}` : '', link: v ? { kind: 'document', documentId: v.artifactId, versionId: v.id } : undefined });
       },
     },
     {
@@ -199,6 +253,7 @@ export function buildTools(deps: { store: Store; artifacts: Artifacts; kb: Knowl
           evidence, proposedBy: ctx.participantId, discussionId: ctx.discussionId });
         return `Proposed ${i.kind} [${i.id}]. The owner must approve it before it counts as decided.`;
       },
+      describe: a => label('propose', { noun: arg(a.kind) || 'knowledge item', object: clip(arg(a.title)) }),
     },
     ...(deps.extra ?? []),
   ];
@@ -220,7 +275,7 @@ export function toolProvider(store: Store, tools: () => AppTool[], onChange?: (c
       return {
         tools: list.map(t => t.spec),
         execute: async (call: ToolCall): Promise<ToolResult> => {
-          const t = byName.get(call.name.replace(/^mcp__app__/, '').replace(/^assembly_line\./, ''));
+          const t = byName.get(appToolName(call.name));
           if (!t) return { callId: call.id, output: `Unknown tool ${call.name}`, isError: true };
           try {
             const args = typeof call.arguments === 'string' ? JSON.parse(call.arguments || '{}') : call.arguments ?? {};
@@ -230,6 +285,10 @@ export function toolProvider(store: Store, tools: () => AppTool[], onChange?: (c
           } catch (e) {
             return { callId: call.id, output: `Error: ${(e as Error).message}`, isError: true };
           }
+        },
+        describe: (call, outcome) => {
+          const t = byName.get(appToolName(call.name));
+          return t ? t.describe(callArgs(call), ctx, outcome) : undefined;
         },
       };
     },

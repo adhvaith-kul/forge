@@ -6,6 +6,7 @@ import type { Store } from './store.ts';
 import type { Effort } from '../providers/types.ts';
 import { findSection, type Artifacts } from './artifacts.ts';
 import { MOCKUP_MAX_BYTES, type Mockups } from './mockups.ts';
+import { arg, clip, label } from './toolLabel.ts';
 
 export const DESIGNER_HANDLE = 'Designer';
 export const DESIGNER_DEFAULT_MODEL = 'claude-opus-5-5';
@@ -45,6 +46,8 @@ export function designTools(deps: { store: Store; artifacts: Artifacts; mockups:
     if (d.kind !== 'design') return `This discussion's document "${d.title}" is a ${d.kind} document; mockups belong to design documents.`;
     return d;
   };
+  /** The discussion's design document for a label (undefined when there is none). */
+  const docOf = (ctx: ToolCtx) => { const d = doc(ctx); return typeof d === 'string' ? undefined : d; };
   return [
     {
       spec: {
@@ -59,6 +62,7 @@ export function designTools(deps: { store: Store; artifacts: Artifacts; mockups:
         if (!rows.length) return `"${d.title}" has no mockups yet. Create screens with mockup_create.`;
         return rows.map(m => `- ${m.screen}: "${m.title}" v${m.version}${m.approvedVersion ? (m.changedSinceApproved ? ` (approved v${m.approvedVersion}; changed since)` : ' (approved)') : ' (never approved)'} · ${m.bytes} bytes`).join('\n');
       },
+      describe: () => label('list', { object: 'mockup screens' }),
     },
     {
       spec: {
@@ -74,6 +78,13 @@ export function designTools(deps: { store: Store; artifacts: Artifacts; mockups:
         if (!m) return `Screen "${screen}"${a.version ? ` v${a.version}` : ''} not found. Use mockup_list.`;
         return untrusted('mockup', `Screen "${m.screen}" — "${m.title}" v${m.version}\n\n${m.html}`);
       },
+      describe(a, ctx) {
+        const d = docOf(ctx);
+        const screen = arg(a.screen);
+        const m = d ? (a.version ? mockups.byVersion(d.id, screen, Number(a.version)) : mockups.current(d.id).find(x => x.screen === screen)) : undefined;
+        if (!d || !m) return label('read', { noun: 'screen', object: screen, mono: true, detail: a.version ? `v${Number(a.version)}` : '' });
+        return label('read', { noun: 'screen', object: clip(m.title), detail: `v${m.version}`, link: { kind: 'mockup', documentId: d.id, screen: m.screen, version: m.version } });
+      },
     },
     {
       spec: {
@@ -87,6 +98,14 @@ export function designTools(deps: { store: Store; artifacts: Artifacts; mockups:
         const m = mockups.create({ documentId: d.id, screen: String(a.screen ?? ''), title: String(a.title ?? ''), html: String(a.html ?? ''),
           authorKind: 'agent', participantId: ctx.participantId, runId: ctx.runId });
         return `Created screen "${m.screen}" v1 on "${d.title}". In the chat, say what it shows; do not paste the HTML.`;
+      },
+      describe(a, ctx, outcome) {
+        const d = docOf(ctx);
+        const screen = arg(a.screen);
+        // The screen this run saved (recorded with the run's id), once the call has finished.
+        const m = outcome?.ok && d ? mockups.byRun(ctx.runId).filter(x => x.documentId === d.id && x.screen === screen).at(-1) : undefined;
+        return label('create', { noun: 'screen', object: clip(arg(a.title) || screen), detail: m ? `v${m.version}` : '',
+          link: m ? { kind: 'mockup', documentId: m.documentId, screen: m.screen, version: m.version } : undefined });
       },
     },
     {
@@ -102,6 +121,15 @@ export function designTools(deps: { store: Store; artifacts: Artifacts; mockups:
         const m = mockups.update({ documentId: d.id, screen: String(a.screen ?? ''), html: String(a.html ?? ''), title: a.title === undefined ? undefined : String(a.title),
           summary: String(a.summary ?? ''), authorKind: 'agent', participantId: ctx.participantId, runId: ctx.runId });
         return `Saved screen "${m.screen}" as v${m.version}. In the chat, say what changed; do not paste the HTML.`;
+      },
+      describe(a, ctx, outcome) {
+        const d = docOf(ctx);
+        const screen = arg(a.screen);
+        const cur = d ? mockups.current(d.id).find(x => x.screen === screen) : undefined;
+        const m = outcome?.ok && d ? mockups.byRun(ctx.runId).filter(x => x.documentId === d.id && x.screen === screen).at(-1) : undefined;
+        const title = arg(a.title) || cur?.title;
+        return label('update', { noun: 'screen', object: title ? clip(title) : screen, mono: !title, detail: m ? `→ v${m.version}` : '', note: clip(arg(a.summary), 160),
+          link: m ? { kind: 'mockup', documentId: m.documentId, screen: m.screen, version: m.version } : undefined });
       },
     },
   ];
