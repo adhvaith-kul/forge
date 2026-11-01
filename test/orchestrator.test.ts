@@ -109,6 +109,22 @@ test('attempt procedure: pauses never count; invalid events are refused; merge n
   assert.equal(esc.state.phase, 'escalated');
 });
 
+test('attempt procedure: recheck (the owner relaxed the criteria) judges the current output again from every phase past the worker', () => {
+  const approved = run([{ type: 'start' }, ...toReview, { type: 'review_approved' }]).s;
+  const escalated = run([{ type: 'escalate', reason: 'unsure' }], approved).s;
+  const revising = run([{ type: 'start' }, { type: 'output_ready' }, { type: 'checks_failed', detail: 'a' }, { type: 'output_ready' }, { type: 'checks_failed', detail: 'b' },
+    { type: 'output_ready' }, { type: 'checks_failed', detail: 'c' }]).s;
+  assert.equal(revising.phase, 'cto_revision');
+  const pausedReview = run([{ type: 'start' }, ...toReview, { type: 'pause', reason: 'review_failed' }]).s;
+  for (const from of [approved, escalated, revising, pausedReview, run([{ type: 'start' }, { type: 'output_ready' }]).s]) {
+    const r = transition(from, { type: 'recheck' });
+    assert.deepEqual([r.state.phase, r.state.attempt, r.state.output, r.state.paused, r.state.reachedReview], ['checking', from.attempt, from.output, null, true], from.phase);
+    assert.deepEqual(r.effects, [{ type: 'run_checks', attempt: from.attempt, output: from.output }], 'no rework: the same output, and no roadmap move (the owner set In review)');
+  }
+  assert.throws(() => transition(initialTicketState(), { type: 'recheck' }), TicketTransitionError, 'nothing to judge before the worker');
+  assert.throws(() => transition(run([{ type: 'start' }]).s, { type: 'recheck' }), TicketTransitionError, 'a worker is producing the output');
+});
+
 // ------------------------------------------------------------------------------------------- gating
 
 test('gating: only explicit provider fields block a start', () => {

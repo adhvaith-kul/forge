@@ -269,6 +269,13 @@ export class TicketController {
 
   private onEffects(t: Ticket, effects: Effect[], event: TicketEvent) {
     if (this.closed) return;
+    // §2.2a Relax: the current output is judged again. Its worktree comes back first when the failed attempt removed it,
+    // and a merge candidate of it waits for the new verdict.
+    if (event.type === 'recheck') {
+      this.chain(t.id, () => this.restoreWorktree(t.id));
+      const n = this.o.db.prepare("UPDATE ticket_merges SET status='superseded', outcome='The acceptance criteria changed; the output is checked and reviewed again.' WHERE ticket_id=? AND status IN ('ready_to_merge','awaiting_owner')").run(t.id).changes;
+      if (n) this.o.bus.emit({ type: 'ticket.updated', projectId: t.projectId, ticketId: t.id });
+    }
     for (const fx of effects) {
       switch (fx.type) {
         case 'run_checks': this.chain(t.id, () => this.runChecks(t.id)); break;
@@ -287,6 +294,17 @@ export class TicketController {
       }
     }
     if (event.type === 'review_approved') this.chain(t.id, () => this.mergeReadiness(t.id));
+  }
+
+  /** The current attempt's worktree, back at its recorded current output when a failed attempt removed it (recheck). */
+  private async restoreWorktree(ticketId: string) {
+    const t = this.o.tickets.get(ticketId);
+    const a = t && this.o.tickets.attempt(t.id, t.state.attempt);
+    const out = t && this.output(t.id, t.state.attempt, t.state.output);
+    const repo = t && this.o.repoFor(t.projectId);
+    if (!t || !a?.worktreePath || !a.branch || !out || !repo || fs.existsSync(a.worktreePath)) return;
+    const { gitDir } = await this.o.worktrees.restore(repo.clonePath, a.worktreePath, a.branch, out.commitSha);
+    this.o.tickets.recordAttempt(t.id, a.number, { gitDir });
   }
 
   private chain(ticketId: string, fn: () => Promise<unknown> | unknown) {
@@ -836,7 +854,10 @@ export class TicketController {
 
   /** When every reviewer of a round has finished: one procedure event from the recorded verdicts. */
   private async checkRound(ticketId: string, round: string) {
-    const rows = this.reviews(ticketId).filter(r => r.round === round);
+    const all = this.reviews(ticketId);
+    // Only the ticket's latest round decides: an earlier round's verdicts (e.g. before a recheck) are not applied.
+    if (all.filter(r => r.round).at(-1)?.round !== round) return;
+    const rows = all.filter(r => r.round === round);
     if (rows.some(r => r.status === 'running')) return;
     const t = this.o.tickets.get(ticketId);
     if (!t || t.state.phase !== 'reviewing' || t.state.paused) return;
