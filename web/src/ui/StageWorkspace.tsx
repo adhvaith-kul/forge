@@ -73,7 +73,11 @@ export function useWorkspaceColumn(id: string, defaults: Partial<ColumnPref> = {
   return {
     docked, shown, width: pref.width,
     setOpen, toggle: () => setOpen(!shown),
-    setWidth: (w: number) => writePref(id, { ...readPref(id, d), width: clamp(w) }),
+    /** A width, or an update from the current remembered width (keyboard steps). */
+    setWidth: (w: number | ((current: number) => number)) => {
+      const cur = readPref(id, d);
+      writePref(id, { ...cur, width: clamp(typeof w === 'function' ? w(cur.width) : w) });
+    },
   };
 }
 
@@ -133,8 +137,8 @@ export function StageWorkspace({ id, main, column, columnLabel, columnHeader, de
   };
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     const step = e.shiftKey ? 64 : 16;
-    const next = e.key === 'ArrowLeft' ? col.width + step : e.key === 'ArrowRight' ? col.width - step
-      : e.key === 'Home' ? COLUMN.min : e.key === 'End' ? COLUMN.max : null;
+    const next = e.key === 'ArrowLeft' ? (w: number) => w + step : e.key === 'ArrowRight' ? (w: number) => w - step
+      : e.key === 'Home' ? () => COLUMN.min : e.key === 'End' ? () => COLUMN.max : null;
     if (next !== null) { e.preventDefault(); col.setWidth(next); return; }
     if (e.key === 'Enter') { e.preventDefault(); col.setOpen(false); }
   };
