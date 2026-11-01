@@ -22,6 +22,7 @@ import { is, keysOf } from '../shortcuts.ts';
 import { ModelPicker } from './Dialogs.tsx';
 import { FinishSheet } from './Finish.tsx';
 import { StarterChips } from './Starters.tsx';
+import { ConversationMap } from './ConversationMap.tsx';
 
 export interface RoomConversationProps {
   /** full: the reading column centred in a full-width page (a stage's Chat view); column: fills a StageWorkspace column. */
@@ -81,6 +82,8 @@ export function RoomConversation({ variant = 'full', onProviders, welcome }: Roo
     atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
     if (atBottom.current) setUnseen(false);
   };
+  // The conversation map scrolls elsewhere: stop following the bottom until the owner scrolls back down.
+  const stopFollowing = useCallback(() => { atBottom.current = false; }, []);
   const toBottom = useCallback((smooth = false) => {
     const el = scroller.current;
     if (el) el.scrollTo({ top: el.scrollHeight, behavior: smooth ? 'smooth' : 'auto' });
@@ -131,13 +134,14 @@ export function RoomConversation({ variant = 'full', onProviders, welcome }: Roo
   return (
     <div className={cx('room-conv', `room-conv-${variant}`)}>
       <ProviderBanner view={view} people={activePeople} onProviders={onProviders} />
+      <div className="chat-area">
       <div className="chat-scroll" ref={scroller} onScroll={onScroll}>
         <div className="chat-inner">
           {/* Earlier chapters: folded dividers in the same scroll (unfold to read one). */}
           {past.map(c => (
             <ChapterDivider key={c.id} c={c} open={chaptersOpen.includes(c.id)} messages={chapterMessages[c.id]} people={people} />
           ))}
-          {chapterDivider && <div className="day-divider"><span>Chapter {currentN} · {firstDay ?? 'now'}</span></div>}
+          {chapterDivider && <div className="day-divider" id={`chapter-${d.id}`}><span>Chapter {currentN} · {firstDay ?? 'now'}</span></div>}
           {messages.length === 0 && optimistic.length === 0 && (welcome ?? <Welcome people={activePeople} guests={guests} room={room}
             mode={d.mode} autoLimit={d.mode === 'settle' ? d.settleCeiling : d.autoLimit} active={active} />)}
           {items}
@@ -158,6 +162,9 @@ export function RoomConversation({ variant = 'full', onProviders, welcome }: Roo
           {/* A running reply also appears once it shows activity (reasoning or tool calls) before any text. */}
           {runs.filter(r => r.status === 'running' && (live[r.id] || activity[r.id]?.length)).map(r => <LiveRun key={r.id} run={r} text={live[r.id]} p={people.get(r.participantId)} />)}
         </div>
+      </div>
+      {/* One tick per message you sent, across every chapter (ConversationMap.tsx); hidden below two. */}
+      {room && <ConversationMap scroller={scroller} groupId={room.group.id} chapters={room.chapters} currentId={d.id} messages={messages} onJump={stopFollowing} />}
       </div>
       {unseen && (
         <Chip tone="inverse" className="new-pill" onClick={() => { toBottom(true); setUnseen(false); }}>New messages</Chip>

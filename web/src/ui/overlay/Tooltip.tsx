@@ -2,6 +2,8 @@
 // Shown after 500ms of hover, or immediately when the element gets keyboard focus; hidden on leave, blur, Escape,
 // scroll or any pointer press. One line in the small text size on an ink background, placed below (flips above),
 // aligned to the control's start or end edge by which half of the viewport it is in (tipPlacement).
+// Options on the element: `data-tip-placement` (a Placement), `data-tip-delay` (ms of hover before it shows), and a tip
+// of several lines separated by "\n" (each line one row, cut with …; the conversation map's ticks use both).
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { computePosition, rectOf, tipPlacement, type Placement } from './position.ts';
@@ -22,7 +24,8 @@ export function TooltipLayer() {
       const el = target(e.target);
       if (!el || e.pointerType === 'touch') return;
       window.clearTimeout(timer.current);
-      timer.current = window.setTimeout(() => { if (el.isConnected && el.dataset.tip) setTip({ text: el.dataset.tip, el }); }, DELAY);
+      const delay = Number(el.dataset.tipDelay ?? DELAY);
+      timer.current = window.setTimeout(() => { if (el.isConnected && el.dataset.tip) setTip({ text: el.dataset.tip, el }); }, Number.isFinite(delay) ? delay : DELAY);
     };
     const onOut = (e: PointerEvent) => {
       const el = target(e.target);
@@ -65,7 +68,9 @@ export function TooltipLayer() {
   if (!tip) return null;
   return createPortal(
     <div ref={box} className="tooltip" role="tooltip" aria-hidden="true"
-      style={pos ? { top: pos.top, left: pos.left } : { top: 0, left: 0, opacity: 0 }}>{tip.text}</div>,
+      style={pos ? { top: pos.top, left: pos.left } : { top: 0, left: 0, opacity: 0 }}>
+      {tip.text.includes('\n') ? tip.text.split('\n').map((line, i) => <span key={i} className="tooltip-line">{line}</span>) : tip.text}
+    </div>,
     document.body,
   );
 }
