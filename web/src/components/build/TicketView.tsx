@@ -1,10 +1,11 @@
-// Build › Tickets › one ticket, modelled on a pull request: a header (title, state, where it comes from, ⋯), the decision
-// bar pinned above the tabs while the ticket needs the owner, then Summary · Changes · Reviews · Agents · Log.
+// Build › Tickets › one ticket, modelled on a pull request: a header (title 20/28, state, 1 / n ↑↓ — Linear's — ⋯, ✕),
+// the decision bar (Conductor's one-line status bar, details folded) while the ticket needs the owner, then the pull
+// request's tabs with counts (GitHub's): Summary · Changes n · Reviews n · Agents n · Log.
 // Everything is an explicit record: the ticket, GET /tickets/:id (outputs, checks, reviews, QA runs, log), the merge
 // candidates, the agents, the Inbox items about this ticket (buildModel.ticketNeeds) and GET /tickets/:id/reviewers.
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { api } from '../../api.ts';
-import { attempt, loadInbox, loadReview, openSpecLink, openStage, refreshTickets, selectRoadmapItem, selectWorkNode, toast, useStore } from '../../store.ts';
+import { attempt, loadInbox, loadReview, openSpecLink, openStage, openTicket, refreshTickets, selectRoadmapItem, selectWorkNode, toast, useStore } from '../../store.ts';
 import type { AgentNode, Attempt, CtoQuestion, InboxItem, MergeCard, OutputTimelineEntry, QaRunView, RequiredReviewer, Ticket, TicketDetail, TicketLogEntry } from '../../types.ts';
 import { timeLabel } from '../../lib.ts';
 import { Markdown } from '../Markdown.tsx';
@@ -41,7 +42,10 @@ function phaseStatus(t: Ticket, needsYou: boolean): { kind: StatusKind; label: s
   return { kind: 'progress', label };
 }
 
-export function TicketView({ t }: { t: Ticket }) {
+/** The open ticket's place in the list (TicketsView's order): "2 / 7" and its neighbours for ↑ ↓ (Linear's stepper). */
+export interface TicketNav { index: number; total: number; prev: string | null; next: string | null }
+
+export function TicketView({ t, nav }: { t: Ticket; nav?: TicketNav | null }) {
   const [detail, setDetail] = useState<TicketDetail | null>(null);
   const allMerges = useStore(s => s.work?.merges?.merges) ?? NO_MERGES;
   const nodes = useStore(s => s.work?.agents?.nodes) ?? NO_NODES;
@@ -66,6 +70,10 @@ export function TicketView({ t }: { t: Ticket }) {
   const st = phaseStatus(t, needs.length > 0);
   const item = t.item;
   const branch = detail?.attempts.find(a => a.number === t.state.attempt)?.branch;
+  // Tab counts (GitHub's): the current output's changed files and reviews (explicit fields), the ticket's agents.
+  const current = detail?.outputs?.filter(o => o.attempt === t.state.attempt && o.output === t.state.output).at(-1) ?? detail?.outputs?.at(-1);
+  const files = current?.filesChanged ?? null;
+  const reviews = t.latest?.reviews.length ?? 0;
   const revert = async () => {
     if (!merged) return;
     if (!(await confirmAction({ title: `Revert “${t.title}”?`, confirmLabel: 'Revert merge', danger: true,
@@ -78,13 +86,22 @@ export function TicketView({ t }: { t: Ticket }) {
     if (r) { toast('Resumed', 'info'); void refreshTickets().catch(() => {}); void loadInbox().catch(() => {}); }
   };
   const hasMenu = !!merged || !!t.state.paused || !!item;
+  const count = (n: number | null) => (n === null ? null : <span className="tab-meta">{n}</span>);
   return (
     <article className="tv" aria-label={`Ticket ${t.title}`}>
       <header className="tv-head">
+        {/* Linear's issue header: title · state · 1 / n ↑ ↓ · ⋯, and ✕ (back to Needs you in Build). */}
         <div className="tv-title-row">
-          <h2 className="tv-title">{t.title}</h2>
+          <h2 className="tv-title" data-tip={t.title}>{t.title}</h2>
           <Status kind={st.kind} dot={st.kind !== 'progress'}>{st.label}</Status>
           <span className="spacer" />
+          {nav && (
+            <span className="tv-step" role="group" aria-label="Ticket in the list">
+              <span className="num tv-step-pos">{nav.index + 1} / {nav.total}</span>
+              <IconButton icon="chevron" className="tv-step-up" label="Previous ticket (K)" disabled={!nav.prev} onClick={() => nav.prev && openTicket(nav.prev, { replace: true })} />
+              <IconButton icon="chevron" className="tv-step-down" label="Next ticket (J)" disabled={!nav.next} onClick={() => nav.next && openTicket(nav.next, { replace: true })} />
+            </span>
+          )}
           {hasMenu && (
             <Menu label="Ticket actions" placement="bottom-end" trigger={({ triggerProps }) => <IconButton label="Ticket actions" icon="more" {...triggerProps} />}>
               {() => <>
@@ -94,6 +111,7 @@ export function TicketView({ t }: { t: Ticket }) {
               </>}
             </Menu>
           )}
+          <IconButton icon="close" label="Close the ticket (Esc)" onClick={() => openTicket(null)} />
         </div>
         <MetaLine tone="meta" className="tv-meta">
           <Tag>{t.kind === 'docs' ? 'docs' : 'step'}</Tag>
@@ -112,12 +130,12 @@ export function TicketView({ t }: { t: Ticket }) {
       <DecisionBar t={t} needs={needs} pending={pending} nodes={nodes} running={running} />
       <Tabs className="tv-tabs" label="Ticket" value={tab} onChange={setTab} items={[
         { id: 'summary', label: 'Summary' },
-        { id: 'changes', label: 'Changes' },
-        { id: 'reviews', label: 'Reviews' },
-        { id: 'agents', label: <>Agents <span className="tab-meta">{agents.length}</span></> },
+        { id: 'changes', label: <>Changes{count(files)}</> },
+        { id: 'reviews', label: <>Reviews{count(reviews)}</> },
+        { id: 'agents', label: <>Agents{count(agents.length)}</> },
         { id: 'log', label: 'Log' },
       ]} />
-      <div className="tv-body">
+      <div className={cx('tv-body', tab === 'changes' && 'is-flush')}>
         {tab === 'summary' && <SummaryTab t={t} detail={detail} />}
         {tab === 'changes' && <CodeDiff ticketId={t.id} outputs={detail?.outputs ?? []} stamp={stamp} />}
         {tab === 'reviews' && <ReviewsTab t={t} detail={detail} stamp={stamp} />}
@@ -131,102 +149,187 @@ export function TicketView({ t }: { t: Ticket }) {
 // ------------------------------------------------------------------ the decision bar
 
 /**
- * What the ticket waits on from the owner, one card per Inbox item about it. The CTO's question and a worker's request
- * for input stay separate cards: nothing in the data links the two (a question records the tickets it blocks, not the
+ * One thing the ticket waits on from the owner, as one line of Conductor's status bar: ● kind · what · [details ▸] ·
+ * actions. Details (reasons, the attempts) stay folded until asked for.
+ */
+function NeedLine({ tone = 'attention', kind, text, tip, fold, actions, children }: {
+  tone?: 'attention' | 'error'; kind: string; text?: ReactNode; tip?: string;
+  /** The fold toggle's label ("2 attempts"); the folded content is `children`. */
+  fold?: string; actions?: ReactNode; children?: ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className={cx('tv-need', tone === 'error' && 'is-error')}>
+      <div className="tv-need-line">
+        <span className="tv-need-dot" aria-hidden="true" />
+        <strong className="tv-need-kind">{kind}</strong>
+        {text && <span className="tv-need-text" data-tip={tip}>{text}</span>}
+        {fold && children && <Button variant="more" size="sm" aria-expanded={open} onClick={() => setOpen(v => !v)}>{fold}</Button>}
+        <span className="spacer" />
+        {actions && <span className="tv-need-actions">{actions}</span>}
+      </div>
+      {open && children && <div className="tv-need-more">{children}</div>}
+    </div>
+  );
+}
+
+/**
+ * What the ticket waits on from the owner, one line per Inbox item about it. The CTO's question and a worker's request
+ * for input stay separate lines: nothing in the data links the two (a question records the tickets it blocks, not the
  * worker request it answers), so they are never merged by guessing.
  */
 function DecisionBar({ t, needs, pending, nodes, running }: { t: Ticket; needs: InboxItem[]; pending: MergeCard | undefined; nodes: AgentNode[]; running: string[] }) {
   const questions = useStore(s => s.work?.cto?.questions);
   const tickets = useStore(s => s.work?.tickets);
-  const cards: ReactNode[] = [];
-  if (pending) cards.push(<MergeDecision key="merge" m={pending} />);
+  const lines: ReactNode[] = [];
+  if (pending) lines.push(<MergeDecision key="merge" m={pending} />);
   for (const i of needs) {
     if (i.kind === 'cto_question') {
       const q: CtoQuestion = questions?.find(x => x.id === i.questionId) ?? { id: i.questionId, projectId: '', text: i.title, options: i.options, blocksTickets: i.blocksTickets,
         status: 'open', answerOption: null, answerText: null, turnId: null, createdAt: i.createdAt, answeredAt: null };
-      cards.push(<div key={i.id} className="tv-card"><QuestionCard q={q} tickets={tickets ?? undefined} onAnswered={() => void loadInbox().catch(() => {})} /></div>);
+      lines.push(<QuestionNeed key={i.id} q={q} tickets={tickets ?? undefined} />);
     } else if (i.kind === 'worker_input') {
       const n = nodes.find(x => x.id === i.nodeId);
-      cards.push(
-        <div key={i.id} className="tv-card">
-          <p className="tv-card-head"><span className="tv-card-kind">Input needed</span>
-            <span>{n ? agentName(n) : 'An agent'} is waiting for your input{i.waitingFor ? `: ${i.waitingFor}` : ''}</span>
-            {n && <LinkButton size="sm" onClick={() => selectWorkNode(n.id)}>Transcript</LinkButton>}</p>
-          {n && <AgentReply node={n} running={running} />}
-        </div>,
-      );
+      lines.push(<ReplyNeed key={i.id} who={n ? agentName(n) : 'An agent'} waitingFor={i.waitingFor} node={n} running={running} />);
     } else if (i.kind === 'ticket_escalated') {
-      cards.push(
-        <div key={i.id} className="tv-card">
-          <p className="tv-card-head"><span className="tv-card-kind">{t.state.phase === 'escalated' ? 'Escalation' : 'Paused'}</span>
-            <span>{t.state.phase === 'escalated' ? 'Escalated to you' : 'Needs you'}{i.reason ? `: ${i.reason}` : ''}</span></p>
-          {t.escalation && t.escalation.attempts.length > 0 && (
-            <ul className="tv-attempt-list">{t.escalation.attempts.map(a => (
+      const escalated = t.state.phase === 'escalated';
+      const attempts = t.escalation?.attempts ?? [];
+      lines.push(
+        <NeedLine key={i.id} kind={escalated ? 'Escalated to you' : 'Paused'} text={i.reason ?? undefined} tip={i.reason ?? undefined}
+          fold={attempts.length ? `${attempts.length} attempt${attempts.length === 1 ? '' : 's'}` : undefined}
+          actions={!needs.some(x => x.kind === 'cto_question') && t.state.paused
+            ? <Button size="sm" data-tip="Answer in the CTO chat, or resume the ticket" onClick={() => void attempt(async () => { await api.resumeTicket(t.id); void refreshTickets(); void loadInbox(); })}>Resume ticket</Button>
+            : undefined}>
+          {attempts.length > 0 && (
+            <ul className="tv-attempt-list">{attempts.map(a => (
               <li key={a.number}>Attempt {a.number}: {a.outcome ?? 'no outcome'}{a.failureReason ? ` — ${a.failureReason}` : ''}{a.findings.length ? ` · ${a.findings.length} unresolved finding${a.findings.length === 1 ? '' : 's'}` : ''}</li>
             ))}</ul>
           )}
-          {!needs.some(x => x.kind === 'cto_question') && t.state.paused && (
-            <div className="row"><span className="hint">Answer in the CTO chat, or resume the ticket.</span><span className="spacer" />
-              <Button size="sm" onClick={() => void attempt(async () => { await api.resumeTicket(t.id); void refreshTickets(); void loadInbox(); })}>Resume ticket</Button></div>
-          )}
-        </div>,
+        </NeedLine>,
       );
     } else if (i.kind === 'agent_failed') {
       const n = nodes.find(x => x.id === i.nodeId);
-      cards.push(
-        <div key={i.id} className="tv-card">
-          <p className="tv-card-head"><span className="tv-card-kind is-error">Failed</span><span>{n ? agentName(n) : 'An agent'} failed{i.error ? `: ${i.error}` : ''}</span></p>
-          <div className="row">
-            {n && <LinkButton size="sm" onClick={() => selectWorkNode(n.id)}>Transcript</LinkButton>}
-            <span className="spacer" />
-            <Button size="sm" onClick={() => void attempt(async () => { await api.dismissAgent(i.nodeId); void loadInbox(); })}>Dismiss</Button>
-          </div>
-        </div>,
+      const text = `${n ? agentName(n) : 'An agent'} failed${i.error ? `: ${i.error}` : ''}`;
+      lines.push(
+        <NeedLine key={i.id} tone="error" kind="Failed" text={text} tip={text} actions={<>
+          {n && <Button size="sm" onClick={() => selectWorkNode(n.id)}>Transcript</Button>}
+          <Button size="sm" onClick={() => void attempt(async () => { await api.dismissAgent(i.nodeId); void loadInbox(); })}>Dismiss</Button>
+        </>} />,
       );
     }
   }
-  if (!cards.length) return null;
-  return <section className="tv-decide" aria-label="Needs you">{cards}</section>;
+  if (!lines.length) return null;
+  return <section className="tv-decide" aria-label="Needs you">{lines}</section>;
 }
 
-/** The merge decision: the reasons it waits for the owner (once), a note, Send back (needs the note) and Approve and merge. */
+/** The CTO's question: one line; Answer… unfolds the shared question card (its options and note), the Inbox's verb. */
+function QuestionNeed({ q, tickets }: { q: CtoQuestion; tickets: Ticket[] | undefined }) {
+  const [open, setOpen] = useState(false);
+  const first = q.text.split('\n')[0];
+  return (
+    <div className="tv-need">
+      <div className="tv-need-line">
+        <span className="tv-need-dot" aria-hidden="true" />
+        <strong className="tv-need-kind">The CTO asks</strong>
+        <span className="tv-need-text" data-tip={q.text}>{first}</span>
+        <span className="spacer" />
+        <span className="tv-need-actions"><Button size="sm" aria-expanded={open} onClick={() => setOpen(v => !v)}>{open ? 'Hide' : 'Answer…'}</Button></span>
+      </div>
+      {open && <div className="tv-need-more"><QuestionCard q={q} tickets={tickets} onAnswered={() => void loadInbox().catch(() => {})} /></div>}
+    </div>
+  );
+}
+
+/** A worker waiting for input: one line; Reply… unfolds the reply box (the Inbox's verb). */
+function ReplyNeed({ who, waitingFor, node, running }: { who: string; waitingFor: string | null; node: AgentNode | undefined; running: string[] }) {
+  const [open, setOpen] = useState(false);
+  const text = `${who} is waiting for your input${waitingFor ? `: ${waitingFor}` : ''}`;
+  return (
+    <div className="tv-need">
+      <div className="tv-need-line">
+        <span className="tv-need-dot" aria-hidden="true" />
+        <strong className="tv-need-kind">Input needed</strong>
+        <span className="tv-need-text" data-tip={text}>{text}</span>
+        <span className="spacer" />
+        <span className="tv-need-actions">
+          {node && <Button size="sm" onClick={() => selectWorkNode(node.id)}>Transcript</Button>}
+          {node && <Button size="sm" aria-expanded={open} onClick={() => setOpen(v => !v)}>{open ? 'Hide' : 'Reply…'}</Button>}
+        </span>
+      </div>
+      {open && node && <div className="tv-need-more"><AgentReply node={node} running={running} /></div>}
+    </div>
+  );
+}
+
+/**
+ * The merge decision, Conductor's bar: ● Ready to merge · attempt · commit · n reasons ▸ · Send back · Approve and merge.
+ * The reasons it waits for the owner stay folded; Send back opens the note it needs (the worker gets it as findings).
+ */
 function MergeDecision({ m }: { m: MergeCard }) {
   const base = useStore(s => s.work?.merges?.base ?? null);
+  const [reasons, setReasons] = useState(false);
+  const [sending, setSending] = useState(false);
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
-  const decide = async (decision: 'approve' | 'reject') => {
-    const ok = await confirmAction(decision === 'approve' ? {
+  const done = () => { void refreshTickets().catch(() => {}); void loadReview().catch(() => {}); void loadInbox().catch(() => {}); };
+  const approve = async () => {
+    const ok = await confirmAction({
       title: `Merge “${m.ticketTitle}”?`, confirmLabel: 'Approve and merge',
       body: <>
         <p>Commit <code>{short(m.commitSha)}</code> is merged into <code>{base?.branch ?? 'the base branch'}</code> in Assembly Line's copy of the repository (not pushed).
           Assembly Line checks it again first; if anything changed, it comes back to you.</p>
         {m.reasons.length > 0 && <><p>Your approval covers:</p><ul>{m.reasons.map(r => <li key={r}>{r}</li>)}</ul></>}
       </>,
-    } : {
-      title: `Send “${m.ticketTitle}” back?`, confirmLabel: 'Send back', danger: true,
-      body: <p>Your note goes to the worker as findings for its next output. It counts as an output in the attempt.</p>,
     });
     if (!ok) return;
     setBusy(true);
-    const r = await attempt(() => api.decideMerge(m.ticketId, { decision, commitSha: m.commitSha, note: note.trim() || undefined }));
+    const r = await attempt(() => api.decideMerge(m.ticketId, { decision: 'approve', commitSha: m.commitSha }));
     setBusy(false);
-    if (r) {
-      toast(decision === 'approve' ? 'Approved · merging' : 'Sent back to the worker', 'info');
-      setNote('');
-      void refreshTickets().catch(() => {}); void loadReview().catch(() => {}); void loadInbox().catch(() => {});
-    }
+    if (r) { toast('Approved · merging', 'info'); done(); }
   };
+  // Send back is chosen with the bar's button; the note row is its confirmation (it says what the worker gets).
+  const sendBack = async () => {
+    if (!note.trim()) return;
+    setBusy(true);
+    const r = await attempt(() => api.decideMerge(m.ticketId, { decision: 'reject', commitSha: m.commitSha, note: note.trim() }));
+    setBusy(false);
+    if (r) { toast('Sent back to the worker', 'info'); setNote(''); setSending(false); done(); }
+  };
+  const n = m.reasons.length;
   return (
-    <div className="tv-card is-merge">
-      <p className="tv-card-head"><span className="tv-card-kind">Merge</span><span>Waits for your merge decision</span>
-        <MetaLine tone="meta"><span>attempt {m.attempt} · output {m.output}</span><CommitHash sha={m.commitSha} />{m.diffStat && <span className="num">{m.diffStat}</span>}</MetaLine></p>
-      {m.reasons.length > 0 && <ul className="tv-reasons">{m.reasons.map(r => <li key={r}>{r}</li>)}</ul>}
-      <div className="tv-merge-actions">
-        <textarea className="control" rows={1} value={note} onChange={e => setNote(e.target.value)} maxLength={4000}
-          aria-label="Note to the worker" placeholder="Note to the worker (needed to send it back)" />
-        <Button size="sm" disabled={busy || !note.trim()} data-tip={note.trim() ? undefined : 'Write what the worker should change first'} onClick={() => void decide('reject')}>Send back</Button>
-        <Button size="sm" variant="positive" loading={busy} onClick={() => void decide('approve')}>Approve and merge</Button>
+    <div className="tv-need is-merge">
+      <div className="tv-need-line">
+        <span className="tv-need-dot" aria-hidden="true" />
+        <strong className="tv-need-kind">Ready to merge</strong>
+        <MetaLine tone="meta" className="tv-need-text">
+          <span className="num">attempt {m.attempt} · output {m.output}</span><CommitHash sha={m.commitSha} />{m.diffStat && <span className="num">{m.diffStat}</span>}
+        </MetaLine>
+        {n > 0 && <Button variant="more" size="sm" aria-expanded={reasons} onClick={() => setReasons(v => !v)}>{n} reason{n === 1 ? '' : 's'}</Button>}
+        <span className="spacer" />
+        <span className="tv-need-actions">
+          <Button size="sm" pressed={sending} aria-expanded={sending} disabled={busy} onClick={() => setSending(v => !v)}>Send back</Button>
+          <Button size="sm" variant="positive" loading={busy && !sending} disabled={busy} onClick={() => void approve()}>Approve and merge</Button>
+        </span>
       </div>
+      {reasons && n > 0 && (
+        <div className="tv-need-more">
+          <p className="tv-need-why">It waits for your decision because:</p>
+          <ul className="tv-reasons">{m.reasons.map(r => <li key={r}>{r}</li>)}</ul>
+        </div>
+      )}
+      {sending && (
+        <form className="tv-need-more tv-sendback" onSubmit={e => { e.preventDefault(); void sendBack(); }}>
+          <textarea className="control" rows={2} value={note} onChange={e => setNote(e.target.value)} maxLength={4000} autoFocus
+            aria-label="Note to the worker" placeholder="What should the worker change?" />
+          <div className="row">
+            <span className="hint">The worker gets your note as findings for its next output; it counts as an output in the attempt.</span>
+            <span className="spacer" />
+            <Button size="sm" onClick={() => { setSending(false); setNote(''); }}>Cancel</Button>
+            <Button size="sm" variant="danger" type="submit" loading={busy} disabled={busy || !note.trim()}
+              data-tip={note.trim() ? undefined : 'Write what the worker should change first'}>Send back to the worker</Button>
+          </div>
+        </form>
+      )}
     </div>
   );
 }

@@ -116,8 +116,8 @@ the participant's name colour, or its **initials** (semibold, ≥ 10px, the name
 
 How amber shows: as a plain number (`.nav-count`, `.seg-count`, the sidebar's stage count), an amber dot (`Status`),
 an amber badge on a `Tabs` tab (`.tab-count`), or a 2px amber inner edge on a box that waits (an open CTO question
-`.bc-question`, a ticket's decision bar `.tv-decide`, a waiting org-chart box `.chart-box.tone-attention`; merge reasons
-carry a 2px amber left rule). The Inbox's kind labels are ink-3, not amber. `<mark>` (search hits) keeps the amber tint
+`.bc-question`, a waiting org-chart box `.chart-box.tone-attention`). A ticket's decision bar `.tv-decide` is
+Conductor's status bar: one line per thing that waits, each led by an amber dot (red for a failure). The Inbox's kind labels are ink-3, not amber. `<mark>` (search hits) keeps the amber tint
 by convention. An unseen change is a cyan dot, never a count. `test/stages.test.ts` pins the sidebar stage tones.
 
 ### Dimming: three ink levels, one rule
@@ -219,7 +219,7 @@ sidebar follows `web/src/layout.ts` (`sidebarMode`); a room's output follows `ui
 
 | Window | Sidebar | A room's output (ChatLayout) | Build's side panel (SplitView) |
 |---|---|---|---|
-| ≥ 1180px | 288px column (Claude Code) | chat, split or full view; in split 45–75% of the width (chat ≥ 360px, output ≥ 420px) | docked on the right, 25–62% within 360–760px (the main area keeps at least 480px), can be hidden |
+| ≥ 1180px | 288px column (Claude Code) | chat, split or full view; in split 45–75% of the width (chat ≥ 360px, output ≥ 420px) | docked on the right: a reading panel (a transcript) 50% within 360–760px and 25–62% (the main area keeps at least 480px); a list panel (Decisions · Notes) 320px; can be hidden |
 | 900–1179px | 44px rail with stage numbers and counts (expands on hover or focus) | split shows as full view | overlay from the right (up to 480px) with a scrim, closed by default |
 | < 900px | overlay (the page header shows a sidebar button) | as above | overlay |
 
@@ -377,13 +377,18 @@ views (`ChatView`):
   name in a bar; `.doc-scroll` for a document filling a pane.
 
 ### SplitView (`ui/SplitView.tsx`, `shell.css`)
-A main area and a side panel on the right; only Build uses it (Agents, CTO). No swapping.
-- **Docked** (≥ 1180px): the panel's share is 38.2% by default, within 360–760px and 25–62%, resizable by drag or from
-  its focused handle (← → 2%, ⇧ 8%, Home/End, Enter hides, double-click resets). It can be hidden from its header,
-  leaving a 36px rail with Show. **Below 1180px** the panel is an overlay (Esc closes).
-- The share and whether the panel is shown are remembered per id (localStorage `al.workspace.<id>`); `useSplitView(id)`
+A main area and a side panel on the right; only Build uses it (Agents, CTO). No swapping. Two kinds (`kind`):
+- **Reading** (a transcript; transcripts need a measure): docked (≥ 1180px), the panel's share is 50% by default,
+  within 360–760px and 25–62%, resizable by drag or from its focused handle (← → 2%, ⇧ 8%, Home/End, Enter hides,
+  double-click resets).
+- **List** (Decisions · Notes): a fixed 320px column (`--panel-w`, Claude Code's right panel), no handle.
+- Either can be hidden from its header, leaving a 36px rail with Show. **Below 1180px** the panel is an overlay (Esc
+  closes). The panel's header is Claude's bar: 45px with its hairline, 28px controls, 8px insets on both sides (a plain
+  title's text sits 8px further in, on the body's 16px gutter).
+- The share and whether the panel is shown are remembered per id (localStorage `al.split.<id>`); `useSplitView(id)`
   shares the state.
-- Props: `id`, `main`, `panel`, `mainLabel?`, `panelLabel`, `panelHeader?`, `defaultShare?`, `defaultOpen?`.
+- Props: `id`, `main`, `panel`, `mainLabel?`, `panelLabel`, `panelHeader?`, `kind?` (`reading` | `list`), `defaultShare?`,
+  `defaultOpen?`.
   CSS: `.sv-*`.
 
 ### RoomConversation (`components/RoomConversation.tsx`)
@@ -583,27 +588,45 @@ Roadmap  Technical design                                                       
 The header: `Build › <open ticket>`, the view tabs **Tickets · Agents · CTO** (plain amber counts: Build's "n to you",
 open CTO questions), "● n agents working", "`main` is n commits ahead · Copy pull command" (only while merged work is
 not in the owner's checkout), the **Work mode** switch, ⋯ Build settings. Agents and CTO use a `SplitView`.
-- **Tickets** (default): the list on the left grouped by fixed rules in `buildModel.ts` — **Needs you**, **Running**,
-  **Queued**, **Done** (sentence-case headings with count badges). A row: state mark, title, the one word that waits on
-  you, then the active agent, output n/3, running time and time since the last event (amber after 10 minutes,
-  `STALE_AFTER_MS`). The first row, "Needs you in Build", shows `<InboxList stage="build" />`. Filter by title substring;
-  J / K next / previous ticket.
-- **One ticket** (modelled on a pull request): title, status, ⋯ (Open in Plan, Resume, Revert merge… on a merged
-  ticket), meta (attempt/output, roadmap item, spec and design links, branch, merged by). A **decision bar** pinned
-  above the tabs while anything waits — a neutral box with a 2px amber inner edge (`.tv-decide`): the merge (reasons, a
-  note required to **Send back**, the green **Approve and merge**), the CTO's question, a worker's request, an
-  escalation, a failure. Tabs: **Summary** · **Changes** · **Reviews** (one row per required reviewer, "not run"
-  included, named by label: "ChatGPT reviewer", "Designer", "Security") · **Agents** · **Log**. A ticket waiting for a
-  merge decision opens on Changes. A merge card elsewhere offers **Reject** and the green **Approve merge**.
-- **Changes** (`CodeDiff.tsx`): `git diff <base>...<commit>` — three-dot, against the merge base with the current base
-  branch, so later merges never show as deletions. Protected files first; small text files open by default, others load
+- **Tickets** (default): the list on the left, 320px (`--panel-w`; Claude's panel, GitHub's tree), its filter in a 45px
+  bar, grouped by fixed rules in `buildModel.ts` — **Needs you**, **Running**, **Queued**, **Done** (13px labels on 32px
+  rows, with counts). A row: state mark, title, the one word that waits on you, then one line of facts (the active agent,
+  output n/3, running time, time since the last event — amber after 10 minutes, `STALE_AFTER_MS`), cut with an ellipsis.
+  The "Needs you" group is the list's one needs count (G15: no separate "Needs you in Build" row). With no ticket open
+  the detail shows `<InboxList stage="build" />`; ✕ in a ticket's header or Esc returns to it. Filter by title
+  substring; J / K next / previous ticket.
+- **One ticket** (modelled on a pull request): Linear's header — the title (20/28, `--text-object`), status,
+  `2 / 7 ↑ ↓` (its place in the list's order, the same as J / K), ⋯ (Open in Plan, Resume, Revert merge… on a merged
+  ticket), ✕ — then the meta line (attempt/output, roadmap item, spec and design links, branch, merged by). While
+  anything waits, the **decision bar** (Conductor's status bar, `.tv-decide`) sits above the tabs: one 44px line per
+  thing — `● Ready to merge · attempt · commit · size · n reasons ▸ · Send back · Approve and merge` (the reasons
+  unfold under the line; **Send back** opens the note it needs, with "Send back to the worker"; the green **Approve and
+  merge** asks to confirm), `● The CTO asks … · Answer…`, `● Input needed … · Transcript · Reply…`, `● Escalated to you
+  … · n attempts ▸ · Resume ticket`, `● Failed … · Transcript · Dismiss` (the Inbox's verbs). Details stay folded; the
+  bar never takes more than half the ticket. Tabs (GitHub's PR tabs: 40px, 14px, the current one underlined, counts as
+  grey pills; they scroll sideways inside their bar when narrow): **Summary** · **Changes n** (the current output's
+  files) · **Reviews n** (one row per required reviewer, "not run" included, named by label: "ChatGPT reviewer",
+  "Designer", "Security") · **Agents n** · **Log**. A ticket waiting for a merge decision opens on Changes. A merge card
+  elsewhere offers **Reject** and the green **Approve merge**.
+- **Changes** (`CodeDiff.tsx`, GitHub's "Files changed"): `git diff <base>...<commit>` — three-dot, against the merge
+  base with the current base branch, so later merges never show as deletions. A 44px bar (output, commit, base, totals);
+  the file tree (320px, 32px rows, files under their directory; choosing one opens it and scrolls to it) beside the
+  files when the ticket is at least 960px wide (a container query: at 1920 yes, at 1440 and 1280 no); each file's
+  header is 44px and sticks while its diff scrolls (`overflow: clip` on the file keeps it sticky); diff rows are 24px
+  of 12px mono (`--diff-row`, `--diff-head`). Protected files first; small text files open by default, others load
   when opened; reviewer findings sit under the line their explicit `file:line` names.
-- **Agents**: the team table (or the Chart) in a `SplitView`; an agent's transcript in the side panel (hidden until
-  an agent is chosen); the reply box shows for an agent waiting for input. Groups: Needs you · In progress · Done.
+- **Agents** (Linear's list): the team table (or the Chart), capped at 1280px (`--page-w`), rows and the sticky header
+  row 32px; a column shows only when all shown columns fit (Model from 118ch, Effort from 132ch). Row actions are the
+  Inbox's buttons and verbs (G17): **Review merge**, **Reply…**, **Show ticket**, **Open**. An agent's transcript opens
+  in a 50% reading panel (360–760px; hidden until an agent is chosen); the reply box shows for an agent waiting for
+  input. Groups: Needs you · In progress · Done.
 - **CTO**: the conversation in the room's message style (your messages as boxes on the right, the CTO's as plain text;
   status posts marked "status update"), questions inline (an open one has the amber inner edge, `.bc-question`) with an
   "n open questions · Answer" bar above the message box, which is the same box as the rooms' (To: CTO, Send). The side
-  panel holds **Decisions · Notes**.
+  panel (a 320px list panel, Claude's right panel) holds **Decisions · Notes**: 13px section labels with a + button
+  (Record a decision, Add a note), one 32px row per decision (◆ when pinned) or note (its key and size) that opens in
+  place (rationale, who decided, Pin / Revise; the note, Edit / Delete), the hint under the list, and folded
+  **Replaced n** and **History**.
 - **Chart overflow:** when the chart is wider than its card, "← n" and "n more columns →" buttons sit above it; n counts
   the column heads actually cut (measured on scroll and resize).
 

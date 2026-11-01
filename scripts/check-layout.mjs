@@ -11,6 +11,13 @@
 //   - the conversation's content starts at most 90px from the top of the window;
 //   - the map's rail never overlaps the column (and sits a 16px gutter from it when the column is centred);
 //   - full view: the floating box takes the document's column (min(768, pane − 32), centred; Define's spec page).
+// Build (Phase 4), at each width × mode with overlay scrollbars, against the seeded ticket that waits for a merge:
+//   - the ticket list is 320px; its filter bar 45px; the ticket's tabs 40px (GitHub's); the decision bar's merge line is
+//     one 44px line with Send back and Approve and merge inside the ticket's right edge (Conductor's bar);
+//   - Changes: diff rows 24px of 12px mono, file headers 44px and sticky; the file tree (320px, 32px rows) only where
+//     the ticket is ≥ 960px wide;
+//   - Agents: table rows and the sticky header row 32px, the table ≤ 1280px; the transcript a 50% reading panel
+//     (360–760px); the CTO's Decisions · Notes a 320px panel with 32px rows; panel headers 45px with 28px controls.
 // Options (env): CHROME=<path to Chrome>, SKIP_BUILD=1 measures the existing web/dist, SHOTS=<dir> saves a screenshot
 // per case. Exits 1 and lists every failure when a rule breaks.
 import { spawn, spawnSync } from 'node:child_process';
@@ -194,6 +201,90 @@ try {
       }
     }
   }
+  // Build (Phase 4).
+  await setBars(0);
+  const api = p => fetch(base + '/api' + p, { headers: { 'x-al-token': token } }).then(r => r.json());
+  const tickets = (await api(`/projects/${encodeURIComponent(projectId)}/tickets`)).tickets ?? [];
+  const awaiting = tickets.find(t => t.latest?.mergeStatus === 'awaiting_owner');
+  if (!awaiting) failures.push('build: the seed has no ticket waiting for a merge');
+  const buildUrl = v => `${base}/p/${encodeURIComponent(projectId)}/build/${v}`;
+  for (const w of WIDTHS) {
+    await send('Emulation.setDeviceMetricsOverride', { width: w, height: HEIGHT, deviceScaleFactor: 1, mobile: false });
+    for (const mode of MODES) {
+      await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: mode }] });
+      const name = `build ${w} ${mode}`;
+      const fail = msg => failures.push(`${name}: ${msg}`);
+      const h = (v, want, what) => { if (v == null) fail(`no ${what}`); else if (!near(v, want)) fail(`${what} is ${v.toFixed(1)}px (expected ${want})`); };
+      if (awaiting) {
+        await evaluate(`localStorage.removeItem('al.split.build-agents'); true`);
+        await load(buildUrl(`tickets/t/${encodeURIComponent(awaiting.id)}`), '.cd-line');
+        const m = await evaluate(`(() => {
+          const r = e => { if (!e) return null; const b = e.getBoundingClientRect(); return { l: b.left, r: b.right, t: b.top, h: b.height, w: b.width }; };
+          const q = s => document.querySelector(s);
+          const shown = e => e && e.getClientRects().length > 0;
+          const line = q('.tv-need.is-merge .tv-need-line');
+          const acts = line ? [...line.querySelectorAll('.tv-need-actions .btn')].map(r) : [];
+          // The tallest open file: scroll its header 60px past the top; it must stay at the top of the files.
+          const files = [...document.querySelectorAll('.cd-file')].filter(f => f.querySelector('.cd-table'));
+          const file = files.sort((x, y) => y.getBoundingClientRect().height - x.getBoundingClientRect().height)[0];
+          const sc = q('.cd-scroll'); const head = file?.querySelector('.cd-file-head') ?? null;
+          const before = head ? head.getBoundingClientRect().top - sc.getBoundingClientRect().top : null;
+          if (sc && head) sc.scrollTop += before + 60;
+          const stuck = head ? head.getBoundingClientRect().top - sc.getBoundingClientRect().top : null;
+          return { list: r(q('.bt-list')), filter: r(q('.bt-filter')), tv: r(q('.tv')), tabs: r(q('.tv-tabs')), line: r(line), acts,
+            rows: [...document.querySelectorAll('.cd-line')].slice(0, 8).filter(e => e.querySelector('code').getClientRects().length === 1).map(e => e.getBoundingClientRect().height),
+            code: q('.cd-table') ? parseFloat(getComputedStyle(q('.cd-table')).fontSize) : null, head: r(head), before, stuck,
+            tree: shown(q('.cd-tree')) ? r(q('.cd-tree')) : null, treeRow: shown(q('.cd-tree-file')) ? r(q('.cd-tree-file')) : null };
+        })()`);
+        cases++;
+        h(m.list?.w, 320, 'the ticket list');
+        h(m.filter?.h, 45, 'the list\'s filter bar');
+        h(m.tabs?.h, 40, 'the ticket tabs');
+        h(m.line?.h, 44, 'the merge decision line');
+        if (m.acts.length !== 2) fail(`the merge line has ${m.acts.length} actions (expected Send back and Approve and merge)`);
+        for (const a of m.acts) if (a.r > m.tv.r + TOL || a.t < m.line.t - TOL || a.t + a.h > m.line.t + m.line.h + TOL) fail(`a merge action ${a.l.toFixed(1)}–${a.r.toFixed(1)} leaves the line`);
+        if (!m.rows.length) fail('no diff rows'); else for (const x of m.rows) if (!near(x, 24)) { fail(`a diff row is ${x.toFixed(1)}px (expected 24)`); break; }
+        h(m.code, 12, 'diff code');
+        h(m.head?.h, 44, 'the file header');
+        if (m.stuck == null || !near(m.stuck, 0)) fail(`the file header does not stick (at ${m.stuck?.toFixed(1)}px after scrolling)`);
+        const wantTree = m.tv.w >= 960;
+        if (wantTree && !m.tree) fail(`no file tree in a ${m.tv.w.toFixed(0)}px ticket`);
+        if (!wantTree && m.tree) fail(`a file tree in a ${m.tv.w.toFixed(0)}px ticket (< 960)`);
+        if (m.tree) { h(m.tree.w, 320, 'the file tree'); h(m.treeRow?.h, 32, 'a file tree row'); }
+      }
+      await load(buildUrl('agents'), '.tt-row');
+      await evaluate(`[...document.querySelectorAll('.ba-main .tt-row')].find(r => r.getAttribute('aria-level') === '2')?.click(); true`);
+      await sleep(600);
+      const a = await evaluate(`(() => {
+        const r = e => { if (!e) return null; const b = e.getBoundingClientRect(); return { l: b.left, r: b.right, t: b.top, h: b.height, w: b.width }; };
+        const q = s => document.querySelector(s);
+        const one = [...document.querySelectorAll('.ba-main .tt-row')].filter(e => !e.querySelector('.tt-peek')).slice(0, 6).map(e => e.getBoundingClientRect().height);
+        const sc = q('.ba-main'); const th = q('.ba-main .tt-head');
+        if (sc) sc.scrollTop = 200;
+        return { rows: one, head: r(th), headTop: th && getComputedStyle(th).display !== 'none' ? th.getBoundingClientRect().top - sc.getBoundingClientRect().top : null, tt: r(q('.ba-main .tt')),
+          main: r(q('.sv-main')), panel: r(q('.sv-panel')), root: r(q('.sv')), ph: r(q('.sv-panel-head')), btn: r(q('.sv-panel-head .icon-btn')) };
+      })()`);
+      cases++;
+      for (const x of a.rows) if (!near(x, 32)) { fail(`an Agents row is ${x.toFixed(1)}px (expected 32)`); break; }
+      if (a.tt && a.tt.w > 1280 + TOL) fail(`the Agents table is ${a.tt.w.toFixed(0)}px (> 1280)`);
+      if (a.headTop !== null && !near(a.headTop, 0)) fail(`the Agents header row does not stick (at ${a.headTop.toFixed(1)}px)`);
+      if (w >= 1180) {
+        if (!a.panel) fail('no transcript panel');
+        else {
+          const want = Math.min(Math.max(360, 0.5 * a.root.w), Math.max(360, Math.min(760, a.root.w - 480)));
+          if (Math.abs(a.panel.w - want) > 1) fail(`the transcript panel is ${a.panel.w.toFixed(1)}px (expected ${want.toFixed(1)}, 50% within 360–760)`);
+          h(a.ph?.h, 45, 'the panel header'); h(a.btn?.h, 28, 'a panel header control');
+          if (a.btn && a.ph && !near(a.ph.r - a.btn.r, 8)) fail(`the panel header's right inset is ${(a.ph.r - a.btn.r).toFixed(1)}px (expected 8)`);
+        }
+        await load(buildUrl('cto'), '.bc-side');
+        const c = await evaluate(`(() => { const p = document.querySelector('.sv-panel'); const row = document.querySelector('.bc-row'); return { w: p?.getBoundingClientRect().width ?? null, row: row?.getBoundingClientRect().height ?? null }; })()`);
+        cases++;
+        h(c.w, 320, 'the CTO side panel');
+        h(c.row, 32, 'a Decisions row');
+      }
+      if (SHOTS) fs.writeFileSync(path.join(SHOTS, `${name.replaceAll(' ', '-')}.png`), Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
+    }
+  }
 } finally {
   ws.close();
   stopAll();
@@ -208,4 +299,4 @@ if (failures.length) {
   for (const f of failures) console.log('  ' + f);
   process.exit(1);
 }
-console.log(`✓ layout: ${cases} cases (3 widths × 3 views × 2 modes × 2 scrollbar kinds, Define/Design/Plan, and the CTO) — all edges agree`);
+console.log(`✓ layout: ${cases} cases (3 widths × 3 views × 2 modes × 2 scrollbar kinds, Define/Design/Plan, and the CTO; Build's tickets, diff, agents and panels) — all edges agree`);
