@@ -217,7 +217,7 @@ export function RoadmapFull() {
           {project && <span className="usage-sub">{project.name}{total > 0 && ` · ${done}/${total} done`}</span>}
         </div>
       </header>
-      <div className="rm-full-scroll"><RoadmapBody /></div>
+      <div className="page-scroll"><div className="page"><RoadmapBody /></div></div>
     </main>
   );
 }

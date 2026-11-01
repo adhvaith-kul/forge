@@ -84,7 +84,7 @@ export function TeamTab() {
     );
   }
   return (
-    <div>
+    <div className="team-view">
       <Card className="team-card" label="Team" title="Team"
         meta={<span data-tip={tokensDetail(totals)}>{`${team.totals.running} running · ${team.totals.agents} agent${team.totals.agents === 1 ? '' : 's'} · ${fmtTokens(totals.output)} out · ${fmtTokens(totals.cacheRead)} cached`}</span>}
         actions={<>
