@@ -230,7 +230,9 @@ Sections are ordered from most stable to most changing, which maximises prompt-p
 | `search_sources(query)` / `read_source(id, page\|section)` | Uploaded documents, with page/section refs. |
 | `read_artifact(id, section?, version?)` | Current or historical artifact text. |
 | `list_knowledge(filter)` / `read_knowledge(id)` | KB items and their evidence. |
-| `create_document(title, markdown)` / `edit_document(document, section, base_hash, new_markdown, summary)` | The discussion's one living document. Edits apply directly as new draft versions; a stale `base_hash` is refused. |
+| `create_document(title, markdown)` / `edit_document(document, section, base_hash, new_markdown, summary)` | **Writer only** (the room's lead, §6.8). The discussion's one living document. Edits apply directly as new draft versions; a stale `base_hash` is refused. |
+| `propose_edit(document, section, base_hash, new_markdown, rationale)` | Everyone except the writer: a pending section proposal (§6.8). |
+| `accept_proposal(id)` / `reject_proposal(id, reason)` | **Writer only:** decide a pending proposal on its document (§6.8). |
 | `propose_knowledge(kind, title, body, evidence)` | Creates a *proposed* KB item. |
 | `repo_tree / repo_grep / repo_read(path, lines)` | GPT's read-only repo access. Results are stamped with `repo@sha`. Claude uses native Read/Grep/Glob. |
 | `activate_skill(name)` | Loads a SKILL.md body on demand. |
@@ -336,6 +338,28 @@ stage; its discussions are **chapters** (`server/core/rooms.ts`, `server/http/ap
 - **Search** covers every chapter of every room (`GET /projects/:id/search`).
 - **Technical design gate:** see docs/ORCHESTRATOR.md §2.2 (`needsTechDesign`, `tech` links, kind `tech`).
 
+### 6.8 Single writer per document (2026-11-01)
+Why: agents answering one owner message in parallel both wrote the same document (different sections, so the section-hash
+check passed), then rewrote each other's text. Now each document has exactly one writer.
+- **The writer** is the lead of the document's room: `group.synthesizerId`, which must be an active member of that group
+  (`server/core/writer.ts`). Define → PM, Design → Designer, Engineering → Tech Lead. The first participant added to a
+  group becomes its lead unless one is set. A document with no room, or a room without a valid lead, has **no writer**:
+  every agent edit is refused with that reason and only the owner edits it.
+- **Enforced in the tools** (`server/core/tools.ts`), not only in prompts: `edit_document`, `create_document`,
+  `accept_proposal` and `reject_proposal` refuse anyone but the writer, naming the writer and pointing to `propose_edit`.
+  Other members, guests and agents of other rooms are non-writers. Owner edits (`ownerEdit`) are unaffected.
+- **Everyone else proposes** with `propose_edit` (section path + `base_hash` from `read_document`, the full new section,
+  a rationale). It is stored in `artifact_proposals` as `pending`; the document is unchanged.
+- **The writer decides.** Its turn note (`documentTurnNote`, every turn) lists the pending proposals on its document, oldest
+  first, in full (id, proposer, section, whether the section is still current, rationale, text) inside an
+  `<untrusted kind="proposals">` block. `accept_proposal` applies one as a new draft version attributed to the writer's
+  run, the note crediting the proposer; `reject_proposal` needs a reason. The owner can accept (optionally edited) or
+  reject (optional `reason`) in the document pane (`POST /proposals/:id/accept|reject`); the version is then the owner's.
+- **Stale means re-propose.** Accepting checks the section's hash against the proposal's base; if it changed, nothing is
+  merged, the proposal becomes `stale` (409 for the owner; an explanatory tool result for the writer).
+- **Proposers learn the outcome** from one explicit record: their turn note lists their five most recent proposals with
+  status (pending, accepted as vN, rejected by whom with the reason, stale). `resolved_by` / `resolution_note` store it.
+
 ---
 
 ## 7. Routing and discussion control
@@ -375,7 +399,7 @@ stage; its discussions are **chapters** (`server/core/rooms.ts`, `server/http/ap
 
 ## 8. Artifacts
 - Markdown documents scoped to a project or a discussion. Versions are immutable rows.
-- **One living document per discussion.** The models' rules say to write specs, plans and designs into it (`create_document`, then `edit_document`) and to give only a short summary in the chat. Every turn note states whether the document exists and its version. Agent edits apply directly as new draft versions, tagged with the run that wrote them, and each agent message lists the versions its run wrote. The owner approves versions. (Section proposals from Milestone 3 remain readable for older documents.)
+- **One living document per discussion, one writer** (§6.8). The models' rules say to write specs, plans and designs into it and to give only a short summary in the chat. Only the room's lead creates and edits it (`create_document`, `edit_document`); everyone else uses `propose_edit`, and the writer (or the owner) accepts or rejects. Every turn note states whether the document exists, its version and its writer. Edits and accepted proposals apply as new draft versions, tagged with the run that wrote them, and each agent message lists the versions its run wrote. The owner approves versions.
 - Owner edits create new versions directly.
 - Versions are marked `draft` or `approved`. Briefings use the latest approved version, and the latest draft is offered via tools.
 - Export as `.md`. Links back to the conversation are stored as `[^m142]` footnotes that resolve to message permalinks.

@@ -49,10 +49,10 @@ export function roomNote(stage: RoomStage): string {
   const parts = [`## This is the ${info.name} room
 - Purpose: ${info.purpose}
 - The conversation here continues across chapters. The owner starts a new chapter explicitly (New topic or Close chapter); the briefing lists earlier chapters with their titles and summaries. Their full text is not shown to you — use search_history or read_messages if you need it.
-- The room has one living document (a ${info.docKind === 'tech' ? 'technical design' : info.docKind} document): create it with create_document if the turn note says there is none, otherwise read_document and edit_document.`];
+- The room has one living document (a ${info.docKind === 'tech' ? 'technical design' : info.docKind} document). Its writer is the room's lead: the lead creates it with create_document if the turn note says there is none, otherwise edits it with read_document and edit_document. Everyone else proposes changes with propose_edit.`];
   if (stage === 'design') parts.push(DESIGN_DISCUSSION_NOTE);
   if (stage === 'plan') parts.push(`## Technical design and planning
-- Create the room's document with create_document kind "tech".
+- The lead creates the room's document with create_document kind "tech".
 - Roadmap items flagged needs_tech_design can only be marked Ready by the owner once a "tech" link points to an approved version of the technical design.`);
   return parts.join('\n\n');
 }

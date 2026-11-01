@@ -9,6 +9,7 @@ import { Engine } from './core/engine.ts';
 import { Artifacts } from './core/artifacts.ts';
 import { Knowledge } from './core/knowledge.ts';
 import { buildBriefing } from './core/briefing.ts';
+import { documentTurnNote } from './core/writer.ts';
 import { buildTools, toolProvider, type AppTool } from './core/tools.ts';
 import { buildApi } from './http/api.ts';
 import { registerKnowledgeRoutes, pendingKnowledgeCount } from './http/api-knowledge.ts';
@@ -185,15 +186,9 @@ export async function createApp(opts: AppOptions = {}) {
     // Claude CLI runs read the discussion's repo natively (--restricted, Read/Grep/Glob only) inside its checkout.
     repoDir: (_projectId, discussionId) => repos.forDiscussion(discussionId)?.clonePath,
     repoRevision: (_projectId, discussionId) => repos.forDiscussion(discussionId)?.syncedSha ?? undefined,
-    // B3: every turn states whether the discussion's living document exists and its current version.
-    documentLine: discussionId => {
-      const doc = artifacts.forDiscussion(discussionId);
-      if (!doc) return 'Room document: none yet. Create it with create_document when you produce a spec, design or technical design.';
-      const head = artifacts.version(doc.headVersionId!)!;
-      const approved = doc.approvedVersionId ? artifacts.version(doc.approvedVersionId) : undefined;
-      const state = approved ? (approved.id === head.id ? 'approved' : `draft; v${approved.number} approved`) : 'draft, never approved';
-      return `Room document: "${doc.title}" [${doc.id}], v${head.number} (${state}). Edit it with read_document + edit_document.`;
-    },
+    // B3: every turn states whether the discussion's living document exists, its version and its writer (§6.8); the
+    // writer also gets the pending proposals to decide, a proposer its own proposals' statuses.
+    documentLine: (discussionId, participantId) => documentTurnNote(store, artifacts, discussionId, participantId),
     // Tag each agent message with the document versions its run wrote.
     annotate: run => {
       const versions = artifacts.versionsByRun(run.id);

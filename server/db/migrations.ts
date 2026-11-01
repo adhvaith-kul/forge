@@ -784,4 +784,12 @@ ALTER TABLE discussions ADD COLUMN proposed_summary TEXT;
 ALTER TABLE discussions ADD COLUMN closed_at TEXT;
 ALTER TABLE roadmap_items ADD COLUMN needs_tech_design INTEGER NOT NULL DEFAULT 0;
 `,
+  /* 18 — Single writer per document (docs/ARCHITECTURE.md §6.8). Only the room's lead edits its document; everyone else
+     proposes section edits (artifact_proposals) that the writer or the owner accepts or rejects. Who resolved a proposal
+     and why are explicit, so the proposer reads the outcome in its turn note. */ `
+ALTER TABLE artifact_proposals ADD COLUMN resolved_by TEXT;                       -- participant id of the writer; NULL = owner
+ALTER TABLE artifact_proposals ADD COLUMN resolution_note TEXT NOT NULL DEFAULT '';  -- the reject reason, or why it went stale
+CREATE INDEX artifact_proposals_by ON artifact_proposals(participant_id, created_at);
+CREATE INDEX artifact_proposals_doc ON artifact_proposals(artifact_id, status);
+`,
 ];

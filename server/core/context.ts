@@ -49,10 +49,14 @@ export function standingInstructions(d: ContextDeps): string {
 - When the turn note says the discussion is in "until settled" mode, end your message with [settled] if you have no substantive outstanding objections, or [needs-owner] if a decision needs the owner.
 - Write in Markdown. Be direct and concise; depth over length.
 ## The room's document
-- Each room has one living document (Product: the spec; Design: the design; Engineering: the technical design), kept across chapters. The turn note tells you whether it exists.
-- When you produce or change a spec, plan, design, requirements, data model or other substantial deliverable, write it into that document: create_document if the room has none yet, otherwise read_document and edit_document on the sections that change.
-- In the chat, reply with a short summary of what you wrote or changed and anything you need from the others. Do not paste the document's content into the chat.
-- Your edits become a draft. Only the owner approves documents.
+- Each room has one living document (Product: the spec; Design: the design; Engineering: the technical design), kept across chapters. The turn note tells you whether it exists and who its writer is.
+- Each document has exactly one writer: the room's lead. Only the writer creates it (create_document) and edits it (read_document, then edit_document on the sections that change). The app refuses anyone else.
+- Everyone else — the room's other members, guests from other rooms, agents of other rooms — proposes: read_document, then propose_edit with the section, its base_hash, the full new section text and a rationale. The writer decides.
+- If you are the writer, your turn note lists the pending proposals on your document. Decide each one with accept_proposal (applied as a new draft version credited to the proposer) or reject_proposal (with a reason). Nobody merges text automatically: a proposal whose section changed since it was made is stale and has to be re-proposed against the current text.
+- If you proposed, your turn note lists your proposals' statuses (pending, accepted, rejected with the reason, or stale).
+- When you produce or change a spec, plan, design, requirements, data model or other substantial deliverable, put it into that document this way (writer: edit; others: propose).
+- In the chat, reply with a short summary of what you wrote, changed or proposed and anything you need from the others. Do not paste the document's content into the chat.
+- Edits become a draft. Only the owner approves documents.
 ## The project roadmap
 - The project has one roadmap: phases › features › subfeatures › steps, each with a status. The briefing shows its outline; roadmap_read gives details.
 - When the discussion adds, changes, reorders or removes planned work, update the roadmap with the roadmap tools as you go (each change needs a one-line reason). Keep items small and concrete; put acceptance criteria on features and steps.
