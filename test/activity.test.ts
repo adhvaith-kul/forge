@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { boot } from './app-helpers.ts';
 import { openDb } from '../server/db/index.ts';
-import { ActivityRecorder, RunActivity, RUN_ACTIVITY_CHARS, type ActivityUpdate } from '../server/core/activity.ts';
+import { ARG_FIELD_CHARS, ActivityRecorder, RunActivity, RUN_ACTIVITY_CHARS, type ActivityUpdate } from '../server/core/activity.ts';
 import { readableReasoning } from '../server/providers/openrouter/adapter.ts';
 
 test('a reply streams and keeps its activity: reasoning, tool calls and results, in order; never sent back as context', async () => {
@@ -28,7 +28,8 @@ test('a reply streams and keeps its activity: reasoning, tool calls and results,
     assert.deepEqual(act.map((e: any) => [e.seq, e.kind]), [[1, 'reasoning'], [2, 'tool_call'], [3, 'tool_result']]);
     assert.equal(act[0].text, 'Reading the roadmap first.');
     assert.equal(act[1].name, 'roadmap_read');
-    assert.equal(act[1].args, '{}');
+    assert.deepEqual(act[1].input, {});
+    assert.deepEqual([act[1].label.verb, act[1].label.object], ['read', 'roadmap'], 'labelled from the tool\'s describe()');
     assert.equal(act[2].ok, true);
     assert.equal(act[2].callId, act[1].callId);
     assert.equal(view.activity[reply.runId], 3);
@@ -66,8 +67,9 @@ test('activity is capped per run with one explicit truncated entry; reasoning is
   assert.equal(store.list('r1')[0].text, '', 'not yet flushed');
   now = 2000; rec.reasoning('b');
   assert.equal(store.list('r1')[0].text, 'a'.repeat(10) + 'b', 'flushed after flushMs');
-  rec.toolCall({ id: 'c1', name: 'edit_document', arguments: { text: 'x'.repeat(2000) } });
-  assert.ok(store.list('r1')[1].args!.length <= 501, 'arguments capped');
+  rec.toolCall({ id: 'c1', name: 'edit_document', arguments: { text: 'x'.repeat(ARG_FIELD_CHARS + 1) } });
+  assert.equal((store.list('r1')[1].input as { text: string }).text.length, ARG_FIELD_CHARS, 'each argument field capped');
+  assert.deepEqual(store.list('r1')[1].cut, { text: ARG_FIELD_CHARS + 1 });
   rec.reasoning('z'.repeat(RUN_ACTIVITY_CHARS));
   rec.toolResult({ callId: 'c1', output: 'after the cap' });
   const all = store.list('r1');

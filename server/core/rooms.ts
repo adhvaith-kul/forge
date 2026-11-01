@@ -9,6 +9,7 @@ import { type ChapterState, type Discussion, type Group, type GroupStage, type P
 import type { Artifacts } from './artifacts.ts';
 import type { Knowledge } from './knowledge.ts';
 import type { AppTool } from './tools.ts';
+import { label, quoted } from './toolLabel.ts';
 import { CHAPTER_TOOL } from './tools.ts';
 import { DESIGN_DISCUSSION_NOTE, designerParticipant } from './design.ts';
 
@@ -380,6 +381,7 @@ export function chapterSummaryTool(store: Store): AppTool {
         store.updateDiscussion(d.id, { proposedTitle: title, proposedSummary: summary });
         return 'Recorded. The owner will confirm or edit it.';
       },
+      describe: a => label('propose', { object: 'chapter title and summary', detail: quoted(a.title) }),
     };
 }
 

@@ -7,9 +7,10 @@ import path from 'node:path';
 import {
   ModelMismatchError,
   type LimitsReported, type ModelCatalog, type ModelInfo, type ProviderAdapter, type ProviderStatus,
-  type ToolExecutor, type TurnEvent, type TurnRequest, type UsageMeasured,
+  type ToolCall, type ToolExecutor, type TurnEvent, type TurnRequest, type UsageMeasured,
 } from '../types.ts';
 import type { McpRegistry } from '../../mcp/registry.ts';
+import type { ToolLabel } from '../../core/toolLabel.ts';
 import { newMcpToken } from '../../mcp/registry.ts';
 import {
   CLI_EFFORTS, MCP_SERVER_NAME, buildArgs, buildEnv, checkCli, mcpToolName, runCli, type CliCheck, type SpawnConfig,
@@ -18,6 +19,7 @@ import {
   isCreditModel, isIgnorableReportedModel, mapCliModels, modelMatches, staticModels,
 } from './models.ts';
 import { ClaudeProcess, type Json } from './process.ts';
+import { describeClaudeTool } from './builtinTools.ts';
 
 export interface ClaudeCliOptions {
   /** App data dir; the adapter uses `<dataDir>/claude-cli/`. */
@@ -199,6 +201,9 @@ export class ClaudeCliAdapter implements ProviderAdapter {
     l.idleTimer = setTimeout(() => { if (!l.turn) void this.closeLive(l); }, this.o.idleTimeoutMs);
     l.idleTimer.unref();
   }
+
+  /** Claude Code's own tools (Read, Grep, Glob…) from a fixed table (builtinTools.ts). */
+  describeTool(call: ToolCall, ctx: { repoDir?: string }): ToolLabel | undefined { return describeClaudeTool(call, ctx); }
 
   runTurn(req: TurnRequest): AsyncIterable<TurnEvent> {
     const q = new Queue<TurnEvent>();
