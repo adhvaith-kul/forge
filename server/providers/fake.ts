@@ -14,6 +14,12 @@ export interface FakeReply {
   reasoningDelayMs?: number;
   error?: { code: string; message: string; retryable?: boolean };
   reportedModel?: string;
+  /**
+   * An explicit stream, in order: text deltas and tool calls interleaved, as real providers stream a reply that writes,
+   * calls a tool, and writes again. When given, `text` and `toolCalls` are ignored; the final `done` carries every text
+   * piece joined (as the adapters report it).
+   */
+  steps?: ({ text: string } | { tool: { name: string; arguments: unknown } })[];
 }
 
 export type FakeResponder = (req: TurnRequest, callIndex: number) => FakeReply | Promise<FakeReply>;
@@ -54,6 +60,17 @@ export class FakeProvider implements ProviderAdapter {
     yield { type: 'model', reported: reply.reportedModel ?? req.model };
     if (reply.reportedModel && reply.reportedModel !== req.model) {
       yield { type: 'error', code: 'model_mismatch', message: `reported ${reply.reportedModel}`, retryable: false };
+      return;
+    }
+    if (reply.steps) {
+      let all = '';
+      for (const [i, st] of reply.steps.entries()) {
+        if ('text' in st) { all += st.text; yield { type: 'text', delta: st.text }; continue; }
+        const call: ToolCall = { id: `call_${idx}_s${i}`, name: st.tool.name, arguments: st.tool.arguments };
+        yield { type: 'tool_call', call };
+        if (req.executeTool) yield { type: 'tool_result', result: await req.executeTool(call) };
+      }
+      yield { type: 'done', text: all };
       return;
     }
     // Reasoning and tool calls come first, so an error can follow them (like a real tool-limit stop).

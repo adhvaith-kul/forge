@@ -234,6 +234,8 @@ Sections are ordered from most stable to most changing, which maximises prompt-p
 | `propose_edit(document, section, base_hash, new_markdown, rationale)` | Everyone except the writer: a pending section proposal (§6.8a). |
 | `accept_proposal(id)` / `reject_proposal(id, reason)` | **Writer only:** decide a pending proposal on its document (§6.8a). |
 | `propose_knowledge(kind, title, body, evidence)` | Creates a *proposed* KB item. |
+| `roadmap_*` write tools / `roadmap_propose(tool, arguments, rationale)` / `roadmap_accept_proposal(id)` / `roadmap_reject_proposal(id, reason)` | The roadmap's single writer per room (§6.8b): the lead writes; everyone else proposes one write call; the lead decides. |
+| `request_decision(question, options, recommended?, document_id?, section?, same_as?)` | Asks the owner (§6.8); `same_as` links to an open request instead of asking again. |
 | `repo_tree / repo_grep / repo_read(path, lines)` | GPT's read-only repo access. Results are stamped with `repo@sha`. Claude uses native Read/Grep/Glob. |
 | `activate_skill(name)` | Loads a SKILL.md body on demand. |
 
@@ -269,6 +271,15 @@ Sections are ordered from most stable to most changing, which maximises prompt-p
   `redacted_thinking` shows "(redacted)"). OpenRouter: the delta's `reasoning`, else readable `reasoning_details`.
   Tool calls and results: the adapters' own `tool_call` / `tool_result` events (one source for every tool kind, so nothing is
   counted twice). The app never summarizes or interprets this text.
+- **Narration is activity, not the message (2026-11-01).** Text a model writes between tool calls ("Now subfeatures. Now
+  UI steps…") is progress narration. The boundary is the stream's own structure: the provider's `tool_call` event closes
+  the text segment before it (`server/core/replyText.ts ReplySegments`, used by the engine for every provider). Each closed,
+  non-blank segment becomes a `narration` activity entry (shown in the folded Activity list as a plain line; the client's
+  live text starts afresh on it), and the stored message body is the text after the last tool call. A reply that wrote
+  nothing after its last call keeps its last segment as the body (never empty); a reply without tool calls is stored
+  whole, unchanged. Both adapters emit text deltas and tool calls in stream order (Claude Code: text blocks, then the
+  assistant message's `tool_use`; GPT: the round's text, then its `function_call` items), so the same rule holds for both;
+  the adapters' own `done.text` still carries the whole text. No words are read.
 - **GPT summary capability** is learned like effort: asked for until a model explicitly rejects `reasoning.summary`; then it
   is recorded as unsupported, the reply shows "GPT reasoning summaries aren't available for this model", and that round is
   sent once more without it (never again for that model).
@@ -384,10 +395,18 @@ ticket, cto, decision, provider status).
 `request_decision { question, options: [{ label, consequence }] (2–6), recommended?, document_id?, section? }` instead
 of writing "decisions needed" prose (the room notes say so: `DECISIONS_NOTE`). Validation is explicit (lengths, distinct
 labels, the section must exist in the document's current version); the same open question is not stored twice (exact
-text). The owner answers in the Inbox (`POST /decisions/:id/answer { option, note? }`): the answer is posted as an owner
+text). **Linked requests (2026-11-01):** duplicates are never detected by comparing wording. Instead every turn note lists
+the room's open requests (id, question, options, who asked and who asked the same; `decisionsTurnNote`), and
+`request_decision { question, same_as }` links a new request to an open one of the project: it is stored with
+`same_as` and status `linked` (migration 28), adds nothing to the Inbox (the open request's item lists `alsoAskedBy`),
+and needs no options. Linking to an answered, dismissed or linked request is refused with the reason; asking twice
+returns the existing link. The owner answers in the Inbox (`POST /decisions/:id/answer { option, note? }`): the answer is posted as an owner
 message (`meta.decision`) into the asking chapter — or the room's current chapter if that one has closed — addressed to
 the agent that asked (mentions in the text are ignored), and recorded as an approved knowledge item of kind decision
-(evidence: that message), so later briefings include it. `POST /decisions/:id/dismiss` clears it without an answer.
+(evidence: that message), so later briefings include it. The owner answers once: the linked requests are answered with the
+same option and knowledge item, and the answer message is addressed to every asker in that chapter (one message per
+chapter when a linked request came from another room; `meta.decision.linked` lists them).
+`POST /decisions/:id/dismiss` clears it without an answer, and its linked requests with it.
 Event: `decision.updated`.
 
 ### 6.8a Single writer per document (2026-11-01)
@@ -411,6 +430,36 @@ check passed), then rewrote each other's text. Now each document has exactly one
   merged, the proposal becomes `stale` (409 for the owner; an explanatory tool result for the writer).
 - **Proposers learn the outcome** from one explicit record: their turn note lists their five most recent proposals with
   status (pending, accepted as vN, rejected by whom with the reason, stale). `resolved_by` / `resolution_note` (migration 27) store it.
+- **No approval status in the text (2026-11-01).** The standing instructions tell every agent never to write approval
+  status into a document's text ("the document as a whole is not yet approved") and `propose_knowledge` says the same for
+  knowledge: the app shows each version's status, and such sentences go stale at approval. This is an instruction only;
+  the app never post-processes document or knowledge text.
+
+### 6.8b Single writer for the roadmap (2026-11-01)
+Why: in the second demo PM and Tech Lead each built a whole roadmap in parallel (two "MVP" phases, 30 steps). Now the
+roadmap has the same single writer per room as the document (`server/core/roadmapProposals.ts`, `roadmapTools.ts`).
+- **Who writes:** in each room, its lead (`roomWriter`, §6.8a): Product → PM (creates and shapes the roadmap), Design →
+  Designer (marks items designed, links the design), Engineering → Tech Lead (steps, dependencies, `needs_tech_design`,
+  tech links). The rule is the same in every room; what a lead may do to an item is still the roadmap contract's
+  (docs/ORCHESTRATOR.md §2.2: model-editable statuses, gates, deletes). A room without a valid lead has no roadmap writer.
+- **Enforced in the tools:** `roadmap_add_item`, `roadmap_update_item`, `roadmap_move_item`, `roadmap_set_status`,
+  `roadmap_link` and `roadmap_delete_item` refuse anyone but the room's lead (members, guests), naming the lead and
+  pointing to `roadmap_propose`. `roadmap_read` is open to all. The owner's API and the orchestrator are unaffected.
+- **Everyone else proposes one call:** `roadmap_propose { tool, arguments, rationale }` — the write tool's name and its
+  arguments exactly as that tool takes them. It is stored in `roadmap_proposals` (migration 28) as `pending`; ids the
+  call names must exist in the project; nothing changes on the roadmap. The proposal is the structured call itself, so
+  nothing is parsed from text.
+- **The lead decides.** Its turn note lists the room's pending roadmap proposals, oldest first (id, proposer, the call as
+  JSON, rationale) inside `<untrusted kind="roadmap-proposals">`. `roadmap_accept_proposal` runs the call through the same
+  code as the tool (`roadmapApplier`) as the lead's run, its reason crediting the proposer ("… (proposed by Tech Lead,
+  rmp_…)"); if the roadmap refuses it (e.g. the item is no longer editable) the proposal stays pending and the lead gets
+  the refusal. `roadmap_reject_proposal` needs a reason. The owner can do either (`GET /projects/:id/roadmap/proposals
+  ?status=`, `POST /roadmap/proposals/:id/accept`, `POST /roadmap/proposals/:id/reject {reason?}`); an accepted call is
+  then the owner's.
+- **Proposers learn the outcome** from their turn note (their five most recent roadmap proposals: pending, accepted by
+  whom with the result, rejected by whom with the reason).
+- Labels: "Proposed roadmap change: add step Render cells under Planner grid", "Accepted roadmap proposal from Tech Lead:
+  update feature Units · dependencies" (built from the proposed call's own label).
 
 ## 7. Routing and discussion control
 
@@ -433,6 +482,14 @@ check passed), then rewrote each other's text. Now each document has exactly one
 | Until Settled | runs | launched until every agent signals `[settled]` or one signals `[needs-owner]`, the hard ceiling (default 12) is hit, or the owner intervenes. There is no similarity heuristic. |
 
 - One run per participant at a time. Different participants may run in parallel.
+- **Several agents addressed by one owner message reply one after another (2026-11-01).** Fixed order (`replyOrder`):
+  the room's lead (the writer) first, then the other members by participant position, then guests in the room's guest
+  order — whatever order the mentions were typed in. Each run records the run it follows (`runs.after_run_id`,
+  migration 28) and the scheduler starts it only once that run has ended (done, failed or stopped), so a reviewer's turn
+  reads the author's reply and work. This is the only behaviour; none of the modes (manual, bounded auto, until settled)
+  asks for parallel replies, so there is no setting for it. A mentioned agent that already has a reply queued for the same
+  owner message gets no second run (and no "send?" chip) when an earlier reply @mentions it; its queued turn reads that
+  message.
 - **Stop:**
   1. Cancel queued runs.
   2. Interrupt running ones (Claude control request, GPT fetch abort).

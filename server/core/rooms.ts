@@ -49,6 +49,7 @@ export const ENGINEERING_TL_PROMPT = `You lead technical design and planning: ho
 export const DECISIONS_NOTE = `## Decisions for the owner
 - When you need the owner to choose (scope, a trade-off, a priority, between alternatives), call request_decision: one question, 2–6 options each with its consequence, and the option you recommend. Point it at the document section it affects when there is one.
 - Don't write lists of "decisions needed from the owner" or "open questions for the owner" into messages or documents; each one is a request_decision call. In the document, describe the pending choice neutrally and note that it waits for the owner.
+- Before asking, check the open decision requests in your turn note. If one already asks what you need decided (even in other words), call request_decision with same_as set to its id instead of asking again; the owner answers once and the answer reaches everyone who asked.
 - The owner's answer arrives as an owner message starting "Decision:". Treat it as decided: update the document accordingly.`;
 
 /** Standing notes for each room (added to every participant's instructions there). */
@@ -57,7 +58,9 @@ export function roomNote(stage: RoomStage): string {
   const parts = [`## This is the ${info.name} room
 - Purpose: ${info.purpose}
 - The conversation here continues across chapters. The owner starts a new chapter explicitly (New topic or Close chapter); the briefing lists earlier chapters with their titles and summaries. Their full text is not shown to you — use search_history or read_messages if you need it.
-- The room has one living document (a ${info.docKind === 'tech' ? 'technical design' : info.docKind} document). Its writer is the room's lead: the lead creates it with create_document if the turn note says there is none, otherwise edits it with read_document and edit_document. Everyone else proposes changes with propose_edit.`, DECISIONS_NOTE];
+- The room has one living document (a ${info.docKind === 'tech' ? 'technical design' : info.docKind} document). Its writer is the room's lead: the lead creates it with create_document if the turn note says there is none, otherwise edits it with read_document and edit_document. Everyone else proposes changes with propose_edit.
+- The lead is also the room's only roadmap writer. Everyone else proposes roadmap changes with roadmap_propose.
+- When the owner addresses several of you in one message, you reply one after another: the lead first, then the others in order, each seeing the replies before theirs. If you reply after the lead, review what the lead just did rather than redoing it.`, DECISIONS_NOTE];
   if (stage === 'design') parts.push(DESIGN_DISCUSSION_NOTE);
   if (stage === 'plan') parts.push(`## Technical design and planning
 - The lead creates the room's document with create_document kind "tech".
