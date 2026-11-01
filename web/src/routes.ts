@@ -8,12 +8,13 @@ export const STAGES: StageId[] = ['define', 'design', 'plan', 'build'];
 export const STAGE_NAME: Record<StageId, string> = { define: 'Define', design: 'Design', plan: 'Plan', build: 'Build' };
 export const STAGE_NUMBER: Record<StageId, number> = { define: 1, design: 2, plan: 3, build: 4 };
 /**
- * Build's sub-tabs (/p/<project>/build/<tab>). Team's side pane shows the selected box: an agent's transcript
- * (/build/team/a/<agent>), a ticket (/build/team/t/<ticket>) or the CTO (/build/team/cto). The selection key is the
- * agent's node id, `ticket:<id>` or `cto` (teamModel.parseSelection).
+ * Build's views (/p/<project>/build/<view>): Tickets (default; one ticket open at /build/tickets/t/<ticket>), Agents (one
+ * agent's transcript at /build/agents/a/<agent>) and the CTO (/build/cto). The old tabs redirect (LEGACY_BUILD_TAB).
  */
-export type BuildTab = 'overview' | 'team' | 'tickets' | 'merges' | 'cto';
-export const BUILD_TABS: BuildTab[] = ['overview', 'team', 'tickets', 'merges', 'cto'];
+export type BuildTab = 'tickets' | 'agents' | 'cto';
+export const BUILD_TABS: BuildTab[] = ['tickets', 'agents', 'cto'];
+/** Build's tabs before the redesign and the view each URL opens now (Overview and Merges → Tickets, Team → Agents). */
+export const LEGACY_BUILD_TAB: Record<string, BuildTab> = { overview: 'tickets', merges: 'tickets', team: 'agents' };
 const enc = encodeURIComponent;
 /** The roadmap's stage filter (Plan and the right pane's Roadmap tab share it per project). */
 export type PlanFilter = 'all' | 'define' | 'design' | 'plan' | 'build' | 'done';
@@ -27,9 +28,9 @@ export const planFilterFromSearch = (search: string): PlanFilter | undefined => 
   return v && (PLAN_FILTERS as string[]).includes(v) ? v as PlanFilter : undefined;
 };
 export const designPath = (projectId: string) => `/p/${enc(projectId)}/design`;
-const teamSuffix = (sel: string) => (sel === 'cto' ? '/cto' : sel.startsWith('ticket:') ? `/t/${enc(sel.slice(7))}` : `/a/${enc(sel)}`);
-export const buildPath = (projectId: string, tab: BuildTab = 'overview', nodeId?: string | null) =>
-  `/p/${enc(projectId)}/build/${tab}${tab === 'team' && nodeId ? teamSuffix(nodeId) : ''}`;
+/** A Build URL: `id` is the open ticket (Tickets) or the open agent (Agents); the CTO view has none. */
+export const buildPath = (projectId: string, tab: BuildTab = 'tickets', id?: string | null) =>
+  `/p/${enc(projectId)}/build/${tab}${id && tab === 'tickets' ? `/t/${enc(id)}` : id && tab === 'agents' ? `/a/${enc(id)}` : ''}`;
 /** Plan's URL; /p/<id>/roadmap (before the stages) still opens it and is replaced by /plan. */
 export const ROADMAP_RE = /^\/p\/([^/]+)\/(plan|roadmap)\/?$/;
 export const roadmapProjectFromPath = (path: string) => { const m = ROADMAP_RE.exec(path); return m ? decodeURIComponent(m[1]) : undefined; };
@@ -39,18 +40,29 @@ export const DEFINE_RE = /^\/p\/([^/]+)\/define\/?$/;
 export const BUILD_RE = /^\/p\/([^/]+)\/build(?:\/([a-z]+))?(?:\/(a|t)\/([^/]+)|\/(cto))?\/?$/;
 /** /p/<id>/work[/a/<agent>] (before the stages) still opens Build: Team with the agent, else Overview. */
 export const WORK_RE = /^\/p\/([^/]+)\/work(?:\/a\/([^/]+))?\/?$/;
-/** Build (or the old Work URL) as { project, tab, agent }; an unknown tab is Overview. */
-export const workFromPath = (path: string): { projectId: string; tab: BuildTab; nodeId: string | null; legacy: boolean } | undefined => {
+export interface BuildLocation { projectId: string; tab: BuildTab; nodeId: string | null; ticketId: string | null; legacy: boolean }
+/**
+ * Build (or an old Build/Work URL) as { project, view, open agent, open ticket }. `legacy` = the URL is not the canonical
+ * one (an old tab, a missing or unknown view): the app replaces it with buildPath(...). Fixed redirects:
+ * /build, /build/<unknown>, /build/overview, /build/merges → Tickets; /build/team → Agents; /build/team/t/<id> → that
+ * ticket in Tickets; /build/team/a/<id> → that agent in Agents; /build/team/cto → the CTO; /work[/a/<id>] likewise.
+ */
+export const workFromPath = (path: string): BuildLocation | undefined => {
   const b = BUILD_RE.exec(path);
   if (b) {
-    const tab = BUILD_TABS.includes(b[2] as BuildTab) ? b[2] as BuildTab : 'overview';
-    const sel = b[5] ? 'cto' : b[4] ? (b[3] === 't' ? `ticket:${decodeURIComponent(b[4])}` : decodeURIComponent(b[4])) : null;
-    return { projectId: decodeURIComponent(b[1]), tab, nodeId: tab === 'team' ? sel : null, legacy: false };
+    const named = b[2];
+    const current = BUILD_TABS.includes(named as BuildTab);
+    const id = b[4] ? decodeURIComponent(b[4]) : null;
+    // A suffix names its own view (t → Tickets, a → Agents, cto → CTO); otherwise the named (or redirected) view.
+    const tab: BuildTab = b[5] ? 'cto' : b[3] === 't' ? 'tickets' : b[3] === 'a' ? 'agents'
+      : current ? named as BuildTab : LEGACY_BUILD_TAB[named ?? ''] ?? 'tickets';
+    return { projectId: decodeURIComponent(b[1]), tab, nodeId: tab === 'agents' ? id : null, ticketId: tab === 'tickets' ? id : null,
+      legacy: !current || tab !== named };
   }
   const w = WORK_RE.exec(path);
   if (!w) return undefined;
   const nodeId = w[2] ? decodeURIComponent(w[2]) : null;
-  return { projectId: decodeURIComponent(w[1]), tab: nodeId ? 'team' : 'overview', nodeId, legacy: true };
+  return { projectId: decodeURIComponent(w[1]), tab: nodeId ? 'agents' : 'tickets', nodeId, ticketId: null, legacy: true };
 };
 /** Which stage a URL names (undefined for app-wide pages and the project root). */
 export function stageOfPath(path: string): StageId | undefined {

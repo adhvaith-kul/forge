@@ -1,0 +1,494 @@
+// Build › Tickets › one ticket, modelled on a pull request: a header (title, state, where it comes from, ⋯), the decision
+// bar pinned above the tabs while the ticket needs the owner, then Summary · Changes · Reviews · Agents · Log.
+// Everything is an explicit record: the ticket, GET /tickets/:id (outputs, checks, reviews, QA runs, log), the merge
+// candidates, the agents, the Inbox items about this ticket (buildModel.ticketNeeds) and GET /tickets/:id/reviewers.
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { api } from '../../api.ts';
+import { attempt, loadInbox, loadReview, openSpecLink, openStage, refreshTickets, selectRoadmapItem, selectWorkNode, toast, useStore } from '../../store.ts';
+import type { AgentNode, Attempt, CtoQuestion, InboxItem, MergeCard, OutputTimelineEntry, QaRunView, RequiredReviewer, Ticket, TicketDetail, TicketLogEntry } from '../../types.ts';
+import { timeLabel } from '../../lib.ts';
+import { Markdown } from '../Markdown.tsx';
+import { reviewerLabel } from '../Merge.tsx';
+import { QuestionCard } from './Cto.tsx';
+import { AgentReply } from './AgentReply.tsx';
+import { CodeDiff } from './CodeDiff.tsx';
+import { CommitHash, SHORT_SHA } from '../CommitHash.tsx';
+import {
+  Button, EmptyState, IconButton, LinkButton, Menu, MenuItem, MetaLine, SectionHeader, StateGlyph, Status, Tabs, Tag, confirmAction, cx, type StatusKind,
+} from '../../ui/index.ts';
+import { MAX_ATTEMPTS, MAX_OUTPUTS, PAUSE_LABEL, PHASE_LABEL, elapsed, fmtDuration, fmtTokens, isTerminal, useNow } from './shared.tsx';
+import { agentName, agentTask, shownState } from '../../teamModel.ts';
+import { ticketAgents, ticketNeeds } from '../../buildModel.ts';
+
+type TvTab = 'summary' | 'changes' | 'reviews' | 'agents' | 'log';
+const NO_MERGES: MergeCard[] = [];
+const NO_NODES: AgentNode[] = [];
+const NO_IDS: string[] = [];
+const NO_ITEMS: InboxItem[] = [];
+const STAGE_LABEL: Record<string, string> = { define: 'Define', design: 'Design', plan: 'Plan', build: 'Build', done: 'Done', dropped: 'Dropped' };
+const CHECK_WORD: Record<string, string> = { passed: 'passed', failed: 'failed', running: 'running', not_configured: 'no check commands configured', cancelled: 'not run' };
+const VERDICT_WORD: Record<string, string> = { approve: 'approved', request_changes: 'requested changes', failed: 'review failed', pending: 'reviewing' };
+const short = (sha: string | null | undefined) => (sha ? sha.slice(0, SHORT_SHA) : '');
+
+/** The ticket's state as one status word (explicit phase and pause). */
+function phaseStatus(t: Ticket, needsYou: boolean): { kind: StatusKind; label: string } {
+  const p = t.state.phase;
+  const label = `${PHASE_LABEL[p]}${t.state.paused ? ` · ${PAUSE_LABEL[t.state.paused.reason]}` : ''}`;
+  if (p === 'merged') return { kind: 'approved', label };
+  if (p === 'cancelled') return { kind: 'neutral', label };
+  if (needsYou) return { kind: 'review', label };
+  if (t.state.paused || p === 'open') return { kind: 'neutral', label };
+  return { kind: 'progress', label };
+}
+
+export function TicketView({ t }: { t: Ticket }) {
+  const [detail, setDetail] = useState<TicketDetail | null>(null);
+  const allMerges = useStore(s => s.work?.merges?.merges) ?? NO_MERGES;
+  const nodes = useStore(s => s.work?.agents?.nodes) ?? NO_NODES;
+  const running = useStore(s => s.work?.agents?.running) ?? NO_IDS;
+  const items = useStore(s => s.inbox?.items) ?? NO_ITEMS;
+  const branchName = useStore(s => s.work?.merges?.base?.branch) ?? 'main';
+  // Newest first (the server's order).
+  const merges = useMemo(() => allMerges.filter(m => m.ticketId === t.id), [allMerges, t.id]);
+  const needs = useMemo(() => ticketNeeds(t.id, items), [items, t.id]);
+  const pending = merges.find(m => m.status === 'awaiting_owner');
+  const merged = merges.find(m => m.status === 'merged');
+  // The owner's merge decision is about the code: such a ticket opens on Changes; every other ticket on Summary.
+  const [tab, setTab] = useState<TvTab>(pending ? 'changes' : 'summary');
+  // Re-read the ticket's records whenever the ticket or its current output's verdicts change (ticket.updated).
+  const stamp = `${t.updatedAt}|${t.latest?.checks}|${t.latest?.reviews.map(r => r.verdict).join()}|${t.latest?.mergeStatus}`;
+  useEffect(() => {
+    let live = true;
+    api.ticket(t.id).then(d => { if (live) setDetail(d); }).catch(e => toast((e as Error).message));
+    return () => { live = false; };
+  }, [t.id, stamp]);
+  const agents = useMemo(() => ticketAgents(t.id, nodes), [t.id, nodes]);
+  const st = phaseStatus(t, needs.length > 0);
+  const item = t.item;
+  const branch = detail?.attempts.find(a => a.number === t.state.attempt)?.branch;
+  const revert = async () => {
+    if (!merged) return;
+    if (!(await confirmAction({ title: `Revert “${t.title}”?`, confirmLabel: 'Revert merge', danger: true,
+      body: <p>A revert commit undoes <code>{short(merged.mergeCommit)}</code> on <code>{branchName}</code>. The roadmap item goes back to Ready.</p> }))) return;
+    const r = await attempt(() => api.revertMerge(t.id));
+    if (r) { toast('Reverted', 'info'); void refreshTickets().catch(() => {}); }
+  };
+  const resume = async () => {
+    const r = await attempt(() => api.resumeTicket(t.id));
+    if (r) { toast('Resumed', 'info'); void refreshTickets().catch(() => {}); void loadInbox().catch(() => {}); }
+  };
+  const hasMenu = !!merged || !!t.state.paused || !!item;
+  return (
+    <article className="tv" aria-label={`Ticket ${t.title}`}>
+      <header className="tv-head">
+        <div className="tv-title-row">
+          <h2 className="tv-title">{t.title}</h2>
+          <Status kind={st.kind} dot={st.kind !== 'progress'}>{st.label}</Status>
+          <span className="spacer" />
+          {hasMenu && (
+            <Menu label="Ticket actions" placement="bottom-end" trigger={({ triggerProps }) => <IconButton label="Ticket actions" icon="more" {...triggerProps} />}>
+              {() => <>
+                {item && <MenuItem onSelect={() => { openStage('plan'); selectRoadmapItem(item.id); }}>Open in Plan</MenuItem>}
+                {t.state.paused && <MenuItem onSelect={() => void resume()} description="End the pause; the ticket continues where it stopped">Resume ticket</MenuItem>}
+                {merged && <MenuItem danger onSelect={() => void revert()} description={`A revert commit on ${branchName}; the item goes back to Ready`}>Revert merge…</MenuItem>}
+              </>}
+            </Menu>
+          )}
+        </div>
+        <MetaLine tone="meta" className="tv-meta">
+          <Tag>{t.kind === 'docs' ? 'docs' : 'step'}</Tag>
+          {t.state.attempt > 0 && <span className="num">attempt {t.state.attempt}/{MAX_ATTEMPTS} · output {Math.max(1, t.state.output)}/{MAX_OUTPUTS}</span>}
+          {item && <LinkButton size="sm" onClick={() => { openStage('plan'); selectRoadmapItem(item.id); }}>Roadmap › {item.title}</LinkButton>}
+          {item && <Tag tip="The roadmap item's stage">{STAGE_LABEL[item.stage] ?? item.stage}</Tag>}
+          {item?.specLink && <LinkButton size="sm" onClick={() => void openSpecLink(item.specLink!.ref, item.specLink!.section ?? undefined)}>
+            Spec{item.specLink.section ? ` § ${item.specLink.section}` : ''}{item.specLink.version ? ` v${item.specLink.version}` : ''}</LinkButton>}
+          {item?.designLink && <LinkButton size="sm" onClick={() => void openSpecLink(item.designLink!.ref, item.designLink!.section ?? undefined)}>
+            Design{item.designLink.version ? ` v${item.designLink.version}` : ''}</LinkButton>}
+          {branch && <code className="tv-branch" data-tip="The attempt's branch in Assembly Line's copy of the repository">{branch}</code>}
+          {merged?.mergeCommit && <span>merged by {merged.mergedBy === 'cto' ? 'the CTO' : 'you'} as <CommitHash sha={merged.mergeCommit} /></span>}
+          {t.latest?.mergeStatus === 'ready_to_merge' && <span>ready · the CTO can merge it</span>}
+        </MetaLine>
+      </header>
+      <DecisionBar t={t} needs={needs} pending={pending} nodes={nodes} running={running} />
+      <Tabs className="tv-tabs" label="Ticket" value={tab} onChange={setTab} items={[
+        { id: 'summary', label: 'Summary' },
+        { id: 'changes', label: 'Changes' },
+        { id: 'reviews', label: 'Reviews' },
+        { id: 'agents', label: <>Agents <span className="tab-meta">{agents.length}</span></> },
+        { id: 'log', label: 'Log' },
+      ]} />
+      <div className="tv-body">
+        {tab === 'summary' && <SummaryTab t={t} detail={detail} />}
+        {tab === 'changes' && <CodeDiff ticketId={t.id} outputs={detail?.outputs ?? []} stamp={stamp} />}
+        {tab === 'reviews' && <ReviewsTab t={t} detail={detail} stamp={stamp} />}
+        {tab === 'agents' && <AgentsTab agents={agents} running={running} />}
+        {tab === 'log' && <LogTab t={t} detail={detail} merges={merges} />}
+      </div>
+    </article>
+  );
+}
+
+// ------------------------------------------------------------------ the decision bar
+
+/**
+ * What the ticket waits on from the owner, one card per Inbox item about it. The CTO's question and a worker's request
+ * for input stay separate cards: nothing in the data links the two (a question records the tickets it blocks, not the
+ * worker request it answers), so they are never merged by guessing.
+ */
+function DecisionBar({ t, needs, pending, nodes, running }: { t: Ticket; needs: InboxItem[]; pending: MergeCard | undefined; nodes: AgentNode[]; running: string[] }) {
+  const questions = useStore(s => s.work?.cto?.questions);
+  const tickets = useStore(s => s.work?.tickets);
+  const cards: ReactNode[] = [];
+  if (pending) cards.push(<MergeDecision key="merge" m={pending} />);
+  for (const i of needs) {
+    if (i.kind === 'cto_question') {
+      const q: CtoQuestion = questions?.find(x => x.id === i.questionId) ?? { id: i.questionId, projectId: '', text: i.title, options: i.options, blocksTickets: i.blocksTickets,
+        status: 'open', answerOption: null, answerText: null, turnId: null, createdAt: i.createdAt, answeredAt: null };
+      cards.push(<div key={i.id} className="tv-card"><QuestionCard q={q} tickets={tickets ?? undefined} onAnswered={() => void loadInbox().catch(() => {})} /></div>);
+    } else if (i.kind === 'worker_input') {
+      const n = nodes.find(x => x.id === i.nodeId);
+      cards.push(
+        <div key={i.id} className="tv-card">
+          <p className="tv-card-head"><span className="tv-card-kind">Input needed</span>
+            <span>{n ? agentName(n) : 'An agent'} is waiting for your input{i.waitingFor ? `: ${i.waitingFor}` : ''}</span>
+            {n && <LinkButton size="sm" onClick={() => selectWorkNode(n.id)}>Transcript</LinkButton>}</p>
+          {n && <AgentReply node={n} running={running} />}
+        </div>,
+      );
+    } else if (i.kind === 'ticket_escalated') {
+      cards.push(
+        <div key={i.id} className="tv-card">
+          <p className="tv-card-head"><span className="tv-card-kind">{t.state.phase === 'escalated' ? 'Escalation' : 'Paused'}</span>
+            <span>{t.state.phase === 'escalated' ? 'Escalated to you' : 'Waiting for you'}{i.reason ? `: ${i.reason}` : ''}</span></p>
+          {t.escalation && t.escalation.attempts.length > 0 && (
+            <ul className="tv-attempt-list">{t.escalation.attempts.map(a => (
+              <li key={a.number}>Attempt {a.number}: {a.outcome ?? 'no outcome'}{a.failureReason ? ` — ${a.failureReason}` : ''}{a.findings.length ? ` · ${a.findings.length} unresolved finding${a.findings.length === 1 ? '' : 's'}` : ''}</li>
+            ))}</ul>
+          )}
+          {!needs.some(x => x.kind === 'cto_question') && t.state.paused && (
+            <div className="row"><span className="hint">Answer in the CTO chat, or resume the ticket.</span><span className="spacer" />
+              <Button size="sm" onClick={() => void attempt(async () => { await api.resumeTicket(t.id); void refreshTickets(); void loadInbox(); })}>Resume ticket</Button></div>
+          )}
+        </div>,
+      );
+    } else if (i.kind === 'agent_failed') {
+      const n = nodes.find(x => x.id === i.nodeId);
+      cards.push(
+        <div key={i.id} className="tv-card">
+          <p className="tv-card-head"><span className="tv-card-kind is-error">Failed</span><span>{n ? agentName(n) : 'An agent'} failed{i.error ? `: ${i.error}` : ''}</span></p>
+          <div className="row">
+            {n && <LinkButton size="sm" onClick={() => selectWorkNode(n.id)}>Transcript</LinkButton>}
+            <span className="spacer" />
+            <Button size="sm" onClick={() => void attempt(async () => { await api.dismissAgent(i.nodeId); void loadInbox(); })}>Dismiss</Button>
+          </div>
+        </div>,
+      );
+    }
+  }
+  if (!cards.length) return null;
+  return <section className="tv-decide" aria-label="Needs you">{cards}</section>;
+}
+
+/** The merge decision: the reasons it waits for the owner (once), a note, Send back (needs the note) and Approve and merge. */
+function MergeDecision({ m }: { m: MergeCard }) {
+  const base = useStore(s => s.work?.merges?.base ?? null);
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState(false);
+  const decide = async (decision: 'approve' | 'reject') => {
+    const ok = await confirmAction(decision === 'approve' ? {
+      title: `Merge “${m.ticketTitle}”?`, confirmLabel: 'Approve and merge',
+      body: <>
+        <p>Commit <code>{short(m.commitSha)}</code> is merged into <code>{base?.branch ?? 'the base branch'}</code> in Assembly Line's copy of the repository (not pushed).
+          Assembly Line checks it again first; if anything changed, it comes back to you.</p>
+        {m.reasons.length > 0 && <><p>Your approval covers:</p><ul>{m.reasons.map(r => <li key={r}>{r}</li>)}</ul></>}
+      </>,
+    } : {
+      title: `Send “${m.ticketTitle}” back?`, confirmLabel: 'Send back', danger: true,
+      body: <p>Your note goes to the worker as findings for its next output. It counts as an output in the attempt.</p>,
+    });
+    if (!ok) return;
+    setBusy(true);
+    const r = await attempt(() => api.decideMerge(m.ticketId, { decision, commitSha: m.commitSha, note: note.trim() || undefined }));
+    setBusy(false);
+    if (r) {
+      toast(decision === 'approve' ? 'Approved · merging' : 'Sent back to the worker', 'info');
+      setNote('');
+      void refreshTickets().catch(() => {}); void loadReview().catch(() => {}); void loadInbox().catch(() => {});
+    }
+  };
+  return (
+    <div className="tv-card is-merge">
+      <p className="tv-card-head"><span className="tv-card-kind">Merge</span><span>Waits for your merge decision</span>
+        <MetaLine tone="meta"><span>attempt {m.attempt} · output {m.output}</span><CommitHash sha={m.commitSha} />{m.diffStat && <span className="num">{m.diffStat}</span>}</MetaLine></p>
+      {m.reasons.length > 0 && <ul className="tv-reasons">{m.reasons.map(r => <li key={r}>{r}</li>)}</ul>}
+      <div className="tv-merge-actions">
+        <textarea className="control" rows={1} value={note} onChange={e => setNote(e.target.value)} maxLength={4000}
+          aria-label="Note to the worker" placeholder="Note to the worker (needed to send it back)" />
+        <Button size="sm" disabled={busy || !note.trim()} data-tip={note.trim() ? undefined : 'Write what the worker should change first'} onClick={() => void decide('reject')}>Send back</Button>
+        <Button size="sm" variant="primary" loading={busy} onClick={() => void decide('approve')}>Approve and merge</Button>
+      </div>
+    </div>
+  );
+}
+
+// ------------------------------------------------------------------ Summary
+
+function SummaryTab({ t, detail }: { t: Ticket; detail: TicketDetail | null }) {
+  const item = t.item;
+  const qa = detail?.qaRuns?.at(-1);
+  const report = detail?.outputs?.filter(o => o.report).at(-1);
+  return (
+    <div className="tv-summary">
+      {item && item.acceptance.length > 0 ? <Acceptance criteria={item.acceptance} qa={qa} />
+        : <section aria-label="Acceptance criteria"><SectionHeader title="Acceptance" /><p className="hint">The roadmap item has no acceptance criteria.</p></section>}
+      <section aria-label="Instructions from the CTO">
+        <SectionHeader title="Instructions from the CTO" />
+        {t.instructions ? <div className="tv-prose"><Markdown text={t.instructions} /></div> : <p className="hint">None yet. The CTO writes them when it starts a worker.</p>}
+      </section>
+      <section aria-label="Worker's report">
+        <SectionHeader title="Worker's report" meta={report ? `attempt ${report.attempt} · output ${report.output}` : undefined} />
+        {!detail ? <p className="hint">Loading…</p> : !report?.report ? <p className="hint">No report yet. The worker reports when it finishes an output.</p> : (
+          <div className="tv-report">
+            {report.report.summary && <p><Tag>Written by the worker</Tag> {report.report.summary}</p>}
+            {(report.report.tests_run?.length ?? 0) > 0 && (
+              <><span className="subhead">Tests it ran</span>
+                <ul className="tv-list">{report.report.tests_run!.map((x, i) => <li key={i}><code>{x.command}</code> — {x.result}</li>)}</ul></>
+            )}
+            {(report.report.known_gaps?.length ?? 0) > 0 && (
+              <><span className="subhead">Known gaps</span><ul className="tv-list">{report.report.known_gaps!.map((g, i) => <li key={i}>{g}</li>)}</ul></>
+            )}
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}
+
+/** Each acceptance criterion with the QA tests that check it (the QA report's explicit 1-based criterion numbers). */
+function Acceptance({ criteria, qa }: { criteria: string[]; qa: QaRunView | undefined }) {
+  const tests = (i: number) => qa?.report?.tests.filter(x => x.criterion === i + 1) ?? [];
+  const not = (i: number) => qa?.report?.notCovered.find(x => x.index === i + 1);
+  const already = (i: number) => qa?.report?.alreadySatisfied?.find(x => x.index === i + 1);
+  const covered = qa?.report ? criteria.filter((_, i) => tests(i).length).length : null;
+  return (
+    <section aria-label="Acceptance criteria">
+      <SectionHeader title="Acceptance" meta={covered != null ? `${covered}/${criteria.length} covered by QA tests` : qa ? `QA ${qa.status}` : 'no QA run'} />
+      <ol className="tp-criteria">
+        {criteria.map((c, i) => {
+          const ts = tests(i); const n = not(i); const a = already(i);
+          return (
+            <li key={i} className="tp-criterion">
+              <StateGlyph state={ts.length ? 'done' : n ? 'failed' : 'idle'} />
+              <span>{c}</span>
+              <span className="hint tp-criterion-tests">
+                {ts.length ? ts.map(x => x.file).filter((f, k, all) => all.indexOf(f) === k).join(', ') : n ? `not covered: ${n.reason}` : a ? `already met: ${a.reason}` : ''}
+              </span>
+            </li>
+          );
+        })}
+      </ol>
+    </section>
+  );
+}
+
+// ------------------------------------------------------------------ Reviews
+
+function ReviewsTab({ t, detail, stamp }: { t: Ticket; detail: TicketDetail | null; stamp: string }) {
+  const [required, setRequired] = useState<RequiredReviewer[] | null>(null);
+  useEffect(() => {
+    let live = true;
+    api.ticketReviewers(t.id).then(r => { if (live) setRequired(r.reviewers); }, () => { if (live) setRequired([]); });
+    return () => { live = false; };
+  }, [t.id, stamp]);
+  const out = detail?.outputs?.filter(o => o.attempt === t.state.attempt && o.output === t.state.output).at(-1) ?? detail?.outputs?.at(-1);
+  if (!detail || !required) return <p className="hint">Loading…</p>;
+  // One row per required reviewer (matched by its explicit key: the rule role, else the reviewer kind), then any other review.
+  const keyOf = (r: { reviewer: string; role: string | null }) => r.role ?? r.reviewer;
+  const reviews = out?.reviews ?? [];
+  const rows = [
+    ...required.map(q => ({ key: q.key, label: reviewerLabel({ reviewer: q.kind, role: q.role }), model: q.model, review: reviews.filter(r => keyOf(r) === q.key).at(-1) })),
+    ...reviews.filter(r => !required.some(q => q.key === keyOf(r))).map(r => ({ key: `x:${r.id}`, label: reviewerLabel(r), model: r.model, review: r })),
+  ];
+  return (
+    <div className="tv-reviews">
+      <section aria-label="Reviews">
+        <SectionHeader title="Reviews" meta={out ? `attempt ${out.attempt} · output ${out.output}` : 'no output yet'} />
+        {rows.length === 0 ? <p className="hint">No reviewers are selected for this project (Build settings).</p> : (
+          <ul className="tv-review-list">
+            {rows.map(r => {
+              const v = r.review;
+              const word = !v ? 'not run' : v.status === 'failed' || v.verdict === 'failed' ? 'review failed' : VERDICT_WORD[v.verdict ?? 'pending'] ?? v.status;
+              const glyph = !v ? 'idle' : v.verdict === 'approve' ? 'done' : v.verdict === 'request_changes' || v.verdict === 'failed' || v.status === 'failed' ? 'failed' : 'running';
+              return (
+                <li key={r.key} className={cx('tv-review', !v && 'is-missing')}>
+                  <div className="tv-review-line">
+                    <StateGlyph state={glyph} />
+                    <strong className="tv-review-who">{r.label}</strong>
+                    <span className="hint">{r.model}</span>
+                    <span className={cx('tv-review-word', !v && 'is-attention')}>{word}</span>
+                    {v?.flaggedForOwner && <Tag tone="warn" tip={v.flagReason ?? undefined}>flagged for you</Tag>}
+                    {v && v.findings.length > 0 && <span className="hint">{v.findings.length} finding{v.findings.length === 1 ? '' : 's'}</span>}
+                    <span className="spacer" />
+                    {v?.nodeId && <LinkButton size="sm" onClick={() => selectWorkNode(v.nodeId)}>Transcript</LinkButton>}
+                  </div>
+                  {v?.error && <p className="is-error">{v.error}</p>}
+                  {v && v.findings.length > 0 && (
+                    <ul className="tp-findings">{v.findings.map((f, i) => (
+                      <li key={i}><Tag tone={['blocker', 'critical', 'high', 'major'].includes(f.severity) ? 'warn' : undefined}>{f.severity}</Tag>
+                        {(f.area || f.category) && <Tag>{f.area ?? f.category}</Tag>}{' '}<code>{f.file}{f.line ? `:${f.line}` : ''}</code> {f.summary}</li>
+                    ))}</ul>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </section>
+      <section aria-label="Checks">
+        <SectionHeader title="Checks" />
+        {!out?.checks ? <p className="hint">Not run for this output.</p> : (
+          <>
+            <p className="tv-check"><StateGlyph state={out.checks.status === 'passed' ? 'done' : out.checks.status === 'failed' ? 'failed' : out.checks.status === 'running' ? 'running' : 'idle'} />
+              <span>{CHECK_WORD[out.checks.status] ?? out.checks.status}</span></p>
+            {out.checks.commands.length > 0 && <ul className="tv-list">{out.checks.commands.map((c, i) => <li key={i}><code>{c.command}</code> {c.timedOut ? 'timed out' : c.exitCode != null ? `exit ${c.exitCode}` : ''}</li>)}</ul>}
+            {out.checks.tail && <details className="tv-more"><summary>Output</summary><pre className="tr-json">{out.checks.tail}</pre></details>}
+          </>
+        )}
+      </section>
+    </div>
+  );
+}
+
+// ------------------------------------------------------------------ Agents
+
+function AgentsTab({ agents, running }: { agents: AgentNode[]; running: string[] }) {
+  const now = useNow(agents.some(n => !isTerminal(n.state)));
+  if (!agents.length) return <EmptyState inline icon="org" title="No agents yet">The CTO starts a worker when it takes the ticket.</EmptyState>;
+  return (
+    <table className="table tv-agents">
+      <thead><tr><th>Agent</th><th>Task</th><th>State</th><th className="num">Time</th><th className="num">Out</th><th /></tr></thead>
+      <tbody>
+        {agents.map(n => {
+          const st = shownState(n);
+          const age = elapsed(n, now);
+          return (
+            <tr key={n.id} className={cx(st.finished && 'is-muted')}>
+              <td><StateGlyph state={st.key} claude={n.harness === 'claude_code'} /> {agentName(n)}</td>
+              <td className="hint">{agentTask(n)}{n.ticketAttempt ? ` · attempt ${n.ticketAttempt}` : ''}</td>
+              <td><span className={`tt-state st-${st.key}`}>{st.label}</span>{running.includes(n.id) && st.key !== 'running' ? <span className="hint"> · process open</span> : null}</td>
+              <td className="num">{age === null ? '—' : fmtDuration(age)}</td>
+              <td className="num">{fmtTokens(n.tokens.output)}</td>
+              <td><LinkButton size="sm" onClick={() => selectWorkNode(n.id)}>Transcript</LinkButton></td>
+            </tr>
+          );
+        })}
+      </tbody>
+    </table>
+  );
+}
+
+// ------------------------------------------------------------------ Log
+
+/** The procedure log as sentences (a fixed table per event type; never the raw type). */
+const EVENT_TEXT: Record<string, (e: TicketLogEntry['event']) => string> = {
+  start: () => 'Started',
+  output_ready: () => 'Output ready',
+  checks_passed: () => 'Checks passed',
+  checks_failed: () => 'Checks failed',
+  review_approved: () => 'Reviewers approved',
+  review_changes: e => `Reviewers requested changes${Array.isArray(e.findings) ? ` (${e.findings.length})` : ''}`,
+  worker_failed: e => `Worker failed${typeof e.reason === 'string' ? `: ${e.reason}` : ''}`,
+  cto_revised: () => 'The CTO revised the instructions',
+  escalate: e => `Escalated to you${typeof e.reason === 'string' ? `: ${e.reason}` : ''}`,
+  pause: e => `Paused${typeof e.reason === 'string' && e.reason in PAUSE_LABEL ? ` (${PAUSE_LABEL[e.reason as keyof typeof PAUSE_LABEL].replace('paused: ', '')})` : ''}`,
+  resume: () => 'Resumed',
+  base_update: () => `The base branch moved; the worker gets it merged in`,
+  owner_rejected: () => 'You sent the merge back',
+  merged: e => `Merged by ${e.by === 'cto' ? 'the CTO' : 'you'}`,
+  cancel: () => 'Cancelled',
+};
+
+function LogTab({ t, detail, merges }: { t: Ticket; detail: TicketDetail | null; merges: MergeCard[] }) {
+  if (!detail) return <p className="hint">Loading…</p>;
+  const other = merges.filter(m => !['awaiting_owner', 'merged'].includes(m.status));
+  return (
+    <div className="tv-log">
+      <section aria-label="Attempts and outputs">
+        <SectionHeader title="Attempts" count={detail.attempts.length || null} />
+        <Timeline attempts={detail.attempts} outputs={detail.outputs ?? []} current={t.state.attempt} />
+      </section>
+      {other.length > 0 && (
+        <section aria-label="Merge candidates that did not merge">
+          <SectionHeader title="Not merged" />
+          <ul className="tv-list">{other.map(m => (
+            <li key={m.id}>attempt {m.attempt} · output {m.output} <CommitHash sha={m.commitSha} /> — {m.status.replace('_', ' ')}{m.outcome ? `: ${m.outcome}` : ''}{m.note ? ` · your note: “${m.note}”` : ''}</li>
+          ))}</ul>
+        </section>
+      )}
+      <section aria-label="Procedure log">
+        <SectionHeader title="Procedure" count={detail.log.length || null} />
+        <ol className="tv-events">
+          {detail.log.map(l => (
+            <li key={l.seq}><span className="rm-time">{timeLabel(l.at)}</span>
+              <span>{(EVENT_TEXT[l.event.type] ?? (() => 'Updated'))(l.event)}</span>
+              {l.before.phase !== l.after.phase && <span className="hint"> · {PHASE_LABEL[l.before.phase]} → {PHASE_LABEL[l.after.phase]}</span>}</li>
+          ))}
+        </ol>
+      </section>
+    </div>
+  );
+}
+
+/** Attempts › outputs, oldest first; earlier failed attempts collapsed with their reason. */
+function Timeline({ attempts, outputs, current }: { attempts: Attempt[]; outputs: OutputTimelineEntry[]; current: number }) {
+  if (!attempts.length && !outputs.length) return <p className="hint">No attempt has started yet.</p>;
+  const nums = [...new Set([...attempts.map(a => a.number), ...outputs.map(o => o.attempt)])].sort((a, b) => a - b);
+  return (
+    <ol className="tp-attempts">
+      {nums.map(n => {
+        const a = attempts.find(x => x.number === n);
+        const outs = outputs.filter(o => o.attempt === n);
+        const failed = a?.outcome === 'failed';
+        const body = outs.length ? outs.map(o => <OutputEntry key={`${o.attempt}:${o.output}`} o={o} />) : <li className="hint">No output yet.</li>;
+        return (
+          <li key={n} className={cx('tp-attempt', failed && 'is-failed')}>
+            {failed && n < current ? (
+              <details>
+                <summary><StateGlyph state="failed" /> Attempt {n} · failed{a?.failureReason ? `: ${a.failureReason}` : ''}</summary>
+                <ol className="tp-outputs">{body}</ol>
+              </details>
+            ) : (
+              <>
+                <p className="tp-attempt-head"><StateGlyph state={failed ? 'failed' : a?.outcome === 'approved' ? 'done' : 'running'} /> Attempt {n}
+                  {a?.branch && <> <code className="hint">{a.branch}</code></>}{a?.createdAt ? <> <MetaLine tone="meta"><span>{timeLabel(a.createdAt)}</span></MetaLine></> : null}</p>
+                <ol className="tp-outputs">{body}</ol>
+              </>
+            )}
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+function OutputEntry({ o }: { o: OutputTimelineEntry }) {
+  return (
+    <li>
+      <p className="tp-output-head">
+        Output {o.output}{(o.commit || o.diffStat || o.filesChanged != null) && <> <MetaLine tone="meta">
+          <CommitHash sha={o.commit} />
+          {o.diffStat ? <span className="num">{o.diffStat}</span> : o.filesChanged != null ? <span>{o.filesChanged} files</span> : null}
+        </MetaLine></>}
+        {o.workerNodeId && <> · <LinkButton size="sm" onClick={() => selectWorkNode(o.workerNodeId)}>worker transcript</LinkButton></>}
+      </p>
+      {o.checks && <p className="tp-check"><StateGlyph state={o.checks.status === 'passed' ? 'done' : o.checks.status === 'failed' ? 'failed' : 'idle'} /> checks {CHECK_WORD[o.checks.status] ?? o.checks.status}</p>}
+      {o.reviews.map(r => (
+        <p key={r.id} className="tp-review">
+          <StateGlyph state={r.verdict === 'approve' ? 'done' : r.verdict === 'request_changes' || r.verdict === 'failed' ? 'failed' : 'running'} />
+          <span className="tp-review-who">{reviewerLabel(r)}</span> <span className="hint">{r.model}</span> · {VERDICT_WORD[r.verdict ?? 'pending']}
+          {r.findings.length > 0 && <span className="hint"> · {r.findings.length} finding{r.findings.length === 1 ? '' : 's'}</span>}
+        </p>
+      ))}
+    </li>
+  );
+}

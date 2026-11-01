@@ -84,6 +84,10 @@ const LIST = [
     match: e => e.key === 'Escape' && plain(e) },
   { id: 'cto.send', group: 'Views', label: 'Send a message to the CTO (Build)', keys: () => 'Enter',
     match: e => e.key === 'Enter' && plain(e) && !e.isComposing },
+  { id: 'build.next', group: 'Views', label: 'Open the next ticket (Build › Tickets, outside text fields)', keys: () => 'J',
+    match: e => e.key.toLowerCase() === 'j' && plain(e) },
+  { id: 'build.prev', group: 'Views', label: 'Open the previous ticket (Build › Tickets, outside text fields)', keys: () => 'K',
+    match: e => e.key.toLowerCase() === 'k' && plain(e) },
   { id: 'agent.reply', group: 'Views', label: 'Send a reply to an agent from its transcript (Build)', keys: m => (m ? '⌘Enter' : 'Ctrl+Enter'),
     match: e => e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && !e.isComposing },
 ] as const satisfies ReadonlyArray<Omit<Shortcut, 'id'> & { id: string }>;

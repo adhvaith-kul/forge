@@ -95,7 +95,8 @@ test('pages are laid out by the layout, not guessed: no "100vh − Npx" heights;
   assert.deepEqual(guessed, []);
   const ui = css[2];
   assert.match(ui, /\.page \{[^}]*max-width: var\(--page-max\);[^}]*margin-inline: auto;/);
-  for (const f of ['components/Usage.tsx', 'components/Settings.tsx', 'components/Build.tsx', 'components/Roadmap.tsx']) {
+  // (Build is a stage body — list and detail panes that scroll on their own — not a centred page.)
+  for (const f of ['components/Usage.tsx', 'components/Settings.tsx', 'components/Roadmap.tsx']) {
     const s = fs.readFileSync(path.join(web, f), 'utf8');
     assert.match(s, /page-scroll/, `${f} uses the shared page scroll`);
     assert.match(s, /className=\{?[`"']page[ `"']/, `${f} uses the shared centred page`);
