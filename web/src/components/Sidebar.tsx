@@ -6,7 +6,7 @@ import type { RoomView, SearchResult } from '../types.ts';
 import { Button, Icon, IconButton, LinkButton, RowButton, Status, Twisty, cx } from '../ui/index.ts';
 import { digitKeys } from '../shortcuts.ts';
 import type { StageLine } from '../stageStatus.ts';
-import { chapterTitle, dividerParts, pastChapters } from '../chapters.ts';
+import { chapterListOpen, chapterTitle, dividerParts, pastChapters, pendingChapter } from '../chapters.ts';
 import { RoadmapOutline } from './RoadmapOutline.tsx';
 
 export function Sidebar({ onNewProject, onProviders, onProjectSettings, onQuickSwitch }: {
@@ -44,7 +44,7 @@ export function Sidebar({ onNewProject, onProviders, onProjectSettings, onQuickS
               return (
                 <li key={id} className={cx('stage', `stage-${id}`)}>
                   <StageRow id={id} n={i + 1} current={stage === id} room={room?.name} status={stages?.find(x => x.id === id)} />
-                  {room && <ChapterList room={room} />}
+                  {room && <ChapterList room={room} current={stage === id} projectId={projectId} />}
                   {id === 'plan' && <RoadmapOutline projectId={projectId} />}
                 </li>
               );
@@ -74,21 +74,26 @@ export function Sidebar({ onNewProject, onProviders, onProjectSettings, onQuickS
 const CHAPTERS_SHOWN = 8;
 
 /**
- * A room's past chapters under its stage, newest first (docs/DESIGN.md → Rooms and chapters). The list folds (its twisty
- * row says how many there are; remembered per room). A row scrolls the room to that chapter; a chapter waiting for the
- * owner to confirm its title says so (amber: it needs you).
+ * A room's past chapters under its stage, newest first (docs/DESIGN.md → Rooms and chapters). The list folds behind a
+ * twisty row that says how many there are: open for the stage being shown, closed for the others, unless the owner
+ * toggled it (remembered per project) — and always open while a chapter waits for the owner (chapters.ts chapterListOpen).
+ * A row scrolls the room to that chapter; a chapter waiting for the owner to confirm its title says so (amber: it needs you).
  */
-function ChapterList({ room }: { room: RoomView }) {
+function ChapterList({ room, current, projectId }: { room: RoomView; current: boolean; projectId: string }) {
   const past = pastChapters(room.chapters).slice().reverse();
-  const key = `chapters.open.${room.group.id}`;
-  const [open, setOpen] = useState(() => readPref<boolean>(key, true));
+  // The owner's toggles, per project and stage (absent = the default: open only for the stage being shown).
+  const key = `chapters.open.${projectId}`;
+  const [toggles, setToggles] = useState<Record<string, boolean>>(() => readPref<Record<string, boolean>>(key, {}));
   const [all, setAll] = useState(false);
   if (!past.length) return null;
+  const pending = !!pendingChapter(room.chapters);
+  const open = chapterListOpen({ current, pending, toggled: toggles[room.stage] });
   const shown = all ? past : past.slice(0, CHAPTERS_SHOWN);
-  const toggle = () => { setOpen(!open); writePref(key, !open); };
+  const toggle = () => { const next = { ...toggles, [room.stage]: !open }; setToggles(next); writePref(key, next); };
   return (
     <div className="chapter-tree">
-      <RowButton className="chapter-fold" aria-expanded={open} onClick={toggle}
+      <RowButton className="chapter-fold" aria-expanded={open} onClick={toggle} disabled={pending}
+        data-tip={pending ? 'Stays open while a chapter waits for you to confirm its title' : undefined}
         aria-label={`${open ? 'Hide' : 'Show'} the ${room.name} room's past chapters`}>
         <Twisty open={open} />
         <span className="disc-topic">{past.length} past chapter{past.length === 1 ? '' : 's'}</span>

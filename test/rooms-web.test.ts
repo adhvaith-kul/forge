@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { stageOfDiscussionView, stageTarget } from '../web/src/routes.ts';
-import { chapterTitle, dividerParts, pastChapters, pendingChapter } from '../web/src/chapters.ts';
+import { chapterListOpen, chapterTitle, dividerParts, pastChapters, pendingChapter } from '../web/src/chapters.ts';
 import { findMentions, ownerRecipients } from '../web/src/lib.ts';
 import { digitOf, is, keysOf, type Keys } from '../web/src/shortcuts.ts';
 import type { ChapterView, Participant } from '../web/src/types.ts';
@@ -49,6 +49,14 @@ test('past chapters are every filed one (the current is not); the confirm bar sh
   assert.deepEqual(pastChapters(list).map(c => c.id), ['a', 'b', 'c']);
   assert.equal(pendingChapter(list)?.id, 'b');
   assert.equal(pendingChapter([ch({}), ch({ state: 'open' })]), null);
+});
+
+test('sidebar chapter lists: only the shown stage is open by default; the owner\u2019s toggle wins; a chapter waiting for the owner keeps it open', () => {
+  assert.equal(chapterListOpen({ current: true, pending: false, toggled: undefined }), true);
+  assert.equal(chapterListOpen({ current: false, pending: false, toggled: undefined }), false);
+  assert.equal(chapterListOpen({ current: true, pending: false, toggled: false }), false);
+  assert.equal(chapterListOpen({ current: false, pending: false, toggled: true }), true);
+  assert.equal(chapterListOpen({ current: false, pending: true, toggled: false }), true);
 });
 
 test('guests are reached by @mention only: members win a clash, and @all means the room’s members', () => {
