@@ -21,7 +21,7 @@
 //                     (usage/budgets.ts: a refused Work start)                     changed it, or the local day rolled over
 import { HttpError, type Router } from './server.ts';
 import type { Store } from '../core/store.ts';
-import type { Artifacts } from '../core/artifacts.ts';
+import { findSection, type Artifacts } from '../core/artifacts.ts';
 import type { Knowledge } from '../core/knowledge.ts';
 import type { ChapterView } from '../core/rooms.ts';
 import type { Decisions, DecisionOption } from '../core/decisions.ts';
@@ -45,8 +45,11 @@ interface Base {
   stage: InboxStage | null;
   /** What waits (a question, a document title, a ticket). */
   title: string;
-  /** The object it is about, in the stage (a chapter, a document version, a ticket); shown as "Stage › where". */
-  where: string;
+  /**
+   * Where it is, after its stage, one segment per level from explicit fields: [chapter], [document vN], [document,
+   * section title], [ticket], ['Settings', 'Budgets']… The page shows "Stage › a › b" with one separator.
+   */
+  where: string[];
   /** When it started waiting. */
   createdAt: string;
 }
@@ -127,7 +130,7 @@ export async function inboxItems(d: InboxDeps, projectId: string): Promise<Inbox
     for (const c of r.chapters) {
       if (c.state !== 'closing' && c.state !== 'proposed') continue;
       items.push({ id: `chapter_title:${c.id}`, kind: 'chapter_title', stage: r.stage, title: c.state === 'closing' ? `Chapter ${c.n} closed · title being proposed` : c.proposedTitle ? `“${c.proposedTitle}”` : `Chapter ${c.n} needs a title`,
-        where: `Chapter ${c.n}`, createdAt: c.closedAt ?? c.createdAt, groupId: r.group.id, discussionId: c.id, n: c.n, state: c.state, proposedTitle: c.proposedTitle });
+        where: [`Chapter ${c.n}`], createdAt: c.closedAt ?? c.createdAt, groupId: r.group.id, discussionId: c.id, n: c.n, state: c.state, proposedTitle: c.proposedTitle });
     }
   }
 
@@ -145,13 +148,13 @@ export async function inboxItems(d: InboxDeps, projectId: string): Promise<Inbox
       const n = p.screens.length;
       const screens = n ? `${n} screen${n === 1 ? '' : 's'} to approve` : '';
       items.push({ id: `design_version:${a.id}`, kind: 'design_version', stage, title: a.title,
-        where: p.document ? `${a.title} v${head.number}${screens ? ` · ${screens}` : ''}` : `${a.title} · ${screens}`, createdAt: since,
+        where: [p.document ? `${a.title} v${head.number}${screens ? ` · ${screens}` : ''}` : `${a.title} · ${screens}`], createdAt: since,
         documentId: a.id, versionId: head.id, number: head.number, approvedNumber: approved?.number ?? null, note: head.note, documentChanged: p.document, screens: n });
       continue;
     }
     if (a.headVersionId === a.approvedVersionId) continue;
     const kind = a.kind === 'design' ? 'design_version' as const : 'document_version' as const;
-    const base = { id: `${kind}:${a.id}`, stage, title: a.title, where: `${a.title} v${head.number}`, createdAt: head.createdAt, documentId: a.id, versionId: head.id,
+    const base = { id: `${kind}:${a.id}`, stage, title: a.title, where: [`${a.title} v${head.number}`], createdAt: head.createdAt, documentId: a.id, versionId: head.id,
       number: head.number, approvedNumber: approved?.number ?? null, note: head.note };
     items.push(kind === 'design_version' ? { ...base, kind, documentChanged: true, screens: 0 } : { ...base, kind });
   }
@@ -159,14 +162,19 @@ export async function inboxItems(d: InboxDeps, projectId: string): Promise<Inbox
   // Knowledge proposed by agents.
   for (const i of d.kb.list(projectId, { status: ['proposed'] })) {
     items.push({ id: `knowledge:${i.id}`, kind: 'knowledge', stage: stageOfGroup(discussionGroup(i.discussionId)), title: i.title,
-      where: chapterLabel(i.discussionId) || 'Knowledge', createdAt: i.createdAt, itemId: i.id, kbKind: i.kind, body: i.body });
+      where: [chapterLabel(i.discussionId) || 'Knowledge'], createdAt: i.createdAt, itemId: i.id, kbKind: i.kind, body: i.body });
   }
 
   // Decisions requested by agents.
   for (const r of d.decisions.list(projectId, 'open')) {
     const doc = r.documentId ? d.artifacts.get(r.documentId) : undefined;
+    // The section by its own heading title (the stored path repeats the document's title heading and uses ">"): looked
+    // up in the document's current text with findSection, the rule agents' section paths resolve by everywhere; a
+    // section that no longer exists is left out.
+    const head = doc?.headVersionId ? d.artifacts.version(doc.headVersionId) : undefined;
+    const section = r.section && head ? findSection(head.content, r.section) : undefined;
     items.push({ id: `decision:${r.id}`, kind: 'decision', stage: stageOfGroup(r.groupId), title: r.question,
-      where: doc ? `${doc.title}${r.section ? ` › ${r.section}` : ''}` : chapterLabel(r.discussionId), createdAt: r.createdAt,
+      where: doc ? [doc.title, ...(section && section.level > 0 ? [section.title] : [])] : [chapterLabel(r.discussionId)].filter(Boolean), createdAt: r.createdAt,
       requestId: r.id, participantId: r.participantId, options: r.options, recommended: r.recommended, documentId: r.documentId, section: r.section,
       discussionId: r.discussionId, ...withProposal(d.runProposal?.byDecision(r.id)) });
   }
@@ -175,22 +183,22 @@ export async function inboxItems(d: InboxDeps, projectId: string): Promise<Inbox
   const tickets = d.tickets(projectId);
   const ticketTitle = (id: string | null) => (id ? tickets.find(t => t.id === id)?.title ?? id : null);
   for (const q of d.ctoQuestions(projectId)) {
-    items.push({ id: `cto_question:${q.id}`, kind: 'cto_question', stage: 'build', title: q.text, where: 'CTO', createdAt: q.createdAt,
+    items.push({ id: `cto_question:${q.id}`, kind: 'cto_question', stage: 'build', title: q.text, where: ['CTO'], createdAt: q.createdAt,
       questionId: q.id, options: q.options, blocksTickets: q.blocksTickets, ...withProposal(d.runProposal?.byQuestion(q.id)),
       ...((b => (b ? { block: b } : {}))(d.questionBlock?.(q.id))) });
   }
   const nodes = d.agents(projectId);
   for (const n of nodes.filter(x => x.state === 'waiting_input')) {
     items.push({ id: `worker_input:${n.id}`, kind: 'worker_input', stage: 'build', title: `${n.name} is waiting for your input`,
-      where: ticketTitle(n.ticketId) ?? n.name, createdAt: n.updatedAt, nodeId: n.id, ticketId: n.ticketId, waitingFor: n.waitingFor });
+      where: [ticketTitle(n.ticketId) ?? n.name], createdAt: n.updatedAt, nodeId: n.id, ticketId: n.ticketId, waitingFor: n.waitingFor });
   }
   for (const m of d.merges(projectId)) {
-    items.push({ id: `merge:${m.id}`, kind: 'merge', stage: 'build', title: `Merge ${m.ticketTitle}`, where: m.ticketTitle, createdAt: m.createdAt,
+    items.push({ id: `merge:${m.id}`, kind: 'merge', stage: 'build', title: `Merge ${m.ticketTitle}`, where: [m.ticketTitle], createdAt: m.createdAt,
       mergeId: m.id, ticketId: m.ticketId, reasons: m.reasons });
   }
   for (const t of tickets.filter(x => x.state.phase === 'escalated' || x.state.paused?.reason === 'waiting_for_owner')) {
     items.push({ id: `ticket_escalated:${t.id}`, kind: 'ticket_escalated', stage: 'build',
-      title: t.state.phase === 'escalated' ? `${t.title} was escalated to you` : `${t.title} is waiting for you`, where: t.title, createdAt: t.updatedAt,
+      title: t.state.phase === 'escalated' ? `${t.title} was escalated to you` : `${t.title} is waiting for you`, where: [t.title], createdAt: t.updatedAt,
       ticketId: t.id, reason: t.escalation?.reason ?? null });
   }
   // A failure whose ticket already started a later attempt was handled (retried): it is not the owner's to act on.
@@ -199,7 +207,7 @@ export async function inboxItems(d: InboxDeps, projectId: string): Promise<Inbox
     return !!t && t.state.attempt !== undefined && n.ticketAttempt != null && t.state.attempt > n.ticketAttempt;
   };
   for (const n of nodes.filter(x => x.parentId === null && x.state === 'failed' && !x.dismissedAt && !retried(x))) {
-    items.push({ id: `agent_failed:${n.id}`, kind: 'agent_failed', stage: 'build', title: `${n.name} failed`, where: ticketTitle(n.ticketId) ?? n.name,
+    items.push({ id: `agent_failed:${n.id}`, kind: 'agent_failed', stage: 'build', title: `${n.name} failed`, where: [ticketTitle(n.ticketId) ?? n.name],
       createdAt: n.endedAt ?? n.updatedAt, nodeId: n.id, ticketId: n.ticketId, error: n.error });
   }
 
@@ -208,7 +216,7 @@ export async function inboxItems(d: InboxDeps, projectId: string): Promise<Inbox
   if (bp) {
     const project = d.store.project(projectId)?.name ?? 'this project';
     const which = `${bp.scope === 'global' ? 'all projects\' ' : ''}${bp.period} budget`;
-    items.push({ id: `budget:${bp.id}`, kind: 'budget', stage: 'build', title: `Work paused in ${project}: ${which} reached`, where: 'Settings › Budgets',
+    items.push({ id: `budget:${bp.id}`, kind: 'budget', stage: 'build', title: `Work paused in ${project}: ${which} reached`, where: ['Settings', 'Budgets'],
       createdAt: bp.createdAt, pauseId: bp.id, scope: bp.scope, period: bp.period, unit: bp.unit, limit: bp.limit, spent: bp.spent });
   }
 
@@ -218,7 +226,7 @@ export async function inboxItems(d: InboxDeps, projectId: string): Promise<Inbox
   for (const p of d.providers.filter(x => used.has(x.id))) {
     const s = await p.status().catch(e => ({ ready: false, detail: (e as Error).message }));
     if (s.ready) continue;
-    items.push({ id: `account:${p.id}`, kind: 'account', stage: null, title: `${PROVIDER_LABEL[p.id] ?? p.id} isn't ready`, where: 'Settings › Accounts',
+    items.push({ id: `account:${p.id}`, kind: 'account', stage: null, title: `${PROVIDER_LABEL[p.id] ?? p.id} isn't ready`, where: ['Settings', 'Accounts'],
       createdAt: new Date(0).toISOString(), provider: p.id, detail: 'detail' in s && typeof s.detail === 'string' ? s.detail : null });
   }
 

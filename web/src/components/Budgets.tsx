@@ -7,10 +7,10 @@
 // report tokens and plan percentages, never dollars, and dollars are never estimated from tokens.
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../api.ts';
-import { attempt, onSideEvent, toast, useStore } from '../store.ts';
+import { attempt, onSideEvent, openProjectBudget, openSettings, toast, useStore } from '../store.ts';
 import type { BudgetsView, BudgetSpend, PeriodLimit, ProjectBudgetView } from '../types.ts';
-import { draftOf, fmtAmount, limitPatch, pauseText, reachedText, readPercent, spendText, type LimitDraft } from '../budgetModel.ts';
-import { Banner, Button, Card, Segmented, SettingRow, Status, confirmAction } from '../ui/index.ts';
+import { draftOf, fmtAmount, limitPatch, limitText, pauseText, reachedText, readLimit, readPercent, spendOfLimit, spendText, type LimitDraft } from '../budgetModel.ts';
+import { Banner, Button, Card, SectionHeader, Segmented, SettingRow, Status, confirmAction } from '../ui/index.ts';
 import { timeLabel } from '../lib.ts';
 
 const DOLLARS_NOTE = 'Dollars count only the cost OpenRouter reports (its reviewers). Claude and ChatGPT plans report tokens, never dollars, so their use never counts toward a dollar limit.';
@@ -36,7 +36,8 @@ function LimitField({ label, unit, draft, onChange, error }: {
         <span className="budget-amount">
           {unit === 'cost_usd' && <span aria-hidden="true">$</span>}
           <input className="control num" inputMode={unit === 'cost_usd' ? 'decimal' : 'numeric'} aria-label={label} aria-invalid={!!error || undefined}
-            value={draft.text} onChange={e => onChange({ ...draft, text: e.target.value })} placeholder={unit === 'cost_usd' ? '5.00' : '200000'} />
+            value={draft.text} onChange={e => onChange({ ...draft, text: e.target.value })} placeholder={unit === 'cost_usd' ? '5.00' : '200,000'}
+            onBlur={() => { const r = readLimit(unit, draft); if ('value' in r && r.value !== null) onChange({ ...draft, text: limitText(unit, r.value) }); }} />
           {unit === 'output_tokens' && <span className="hint">tokens</span>}
         </span>
       )}
@@ -45,7 +46,7 @@ function LimitField({ label, unit, draft, onChange, error }: {
 }
 
 type Drafts = { outputTokens: LimitDraft; costUsd: LimitDraft };
-const draftsOf = (l: PeriodLimit): Drafts => ({ outputTokens: draftOf(l.outputTokens), costUsd: draftOf(l.costUsd) });
+const draftsOf = (l: PeriodLimit): Drafts => ({ outputTokens: draftOf(l.outputTokens, 'output_tokens'), costUsd: draftOf(l.costUsd, 'cost_usd') });
 
 /** One period's two limits (tokens, dollars) as setting rows, with an inline error for the field that is wrong. */
 function LimitRows({ period, drafts, setDrafts, error, spent }: {
@@ -204,5 +205,48 @@ function GlobalBudgetsForm({ v }: { v: BudgetsView }) {
         <p className="hint">A project's own limits are in its Build settings › Budget{v.spend.globalDaily.outputTokens ? ` · all projects today: ${fmtAmount('output_tokens', v.spend.globalDaily.outputTokens)}` : ''}.</p>
       </Card>
     </>
+  );
+}
+
+/** A project's Work state from its budget's explicit fields: paused, a limit reached, or within budget. */
+function ProjectBudgetStatus({ p }: { p: Pick<ProjectBudgetView, 'pause' | 'check'> }) {
+  return p.pause ? <Status kind="review" dot>Paused</Status> : !p.check.allowed ? <Status kind="review" dot>Limit reached</Status>
+    : <Status kind="approved" dot>Within budget</Status>;
+}
+
+/**
+ * The Usage page's Budgets section: each project's Work budget today (spent of its daily limit, and its total when one is
+ * set), its state, and Edit budget (that project's Build settings › Budget); then all projects' daily limits (Settings ›
+ * Budgets). The same server view as Settings › Budgets (GET /budgets); nothing is computed here.
+ */
+export function UsageBudgets() {
+  const [v] = useBudget(() => api.budgets(), []);
+  if (!v) return null;
+  const g = v.settings.daily;
+  const gs = v.spend.globalDaily;
+  return (
+    <section className="usage-section" aria-labelledby="budgets-h">
+      <SectionHeader as="h2" id="budgets-h" title="Work budgets" />
+      <div className="settings-rows">
+        {v.projects.map(p => (
+          <SettingRow key={p.projectId} label={p.name}
+            hint={p.pause ? pauseText(p.pause) : !p.check.allowed ? reachedText(p.check)
+              : <>Today: {spendOfLimit('output_tokens', p.spend.daily.outputTokens, p.settings.daily.outputTokens)}
+                {p.settings.daily.costUsd !== null && <> · {spendOfLimit('cost_usd', p.spend.daily.costUsd, p.settings.daily.costUsd)}</>}
+                {p.spend.total && p.settings.total.outputTokens !== null && <> · total {spendOfLimit('output_tokens', p.spend.total.outputTokens, p.settings.total.outputTokens)}</>}
+                {p.spend.total && p.settings.total.costUsd !== null && <> · total {spendOfLimit('cost_usd', p.spend.total.costUsd, p.settings.total.costUsd)}</>}</>}>
+            <span className="usage-budget-end">
+              <ProjectBudgetStatus p={p} />
+              <Button size="sm" onClick={() => void openProjectBudget(p.projectId).catch(e => toast((e as Error).message, 'error'))}>Edit budget…</Button>
+            </span>
+          </SettingRow>
+        ))}
+        <SettingRow label="All projects" hint={<>Today: {spendOfLimit('output_tokens', gs.outputTokens, g.outputTokens)}
+          {g.costUsd !== null && <> · {spendOfLimit('cost_usd', gs.costUsd, g.costUsd)}</>}</>}>
+          <Button size="sm" onClick={() => openSettings('budgets')}>Edit limits…</Button>
+        </SettingRow>
+      </div>
+      <p className="usage-foot">Budgets limit Work (the CTO, workers, reviewers and specialists); discussions are not counted.</p>
+    </section>
   );
 }

@@ -26,7 +26,7 @@ export function BuildView() {
   const count = (n: number, tip: string) => (n ? <span className="seg-count" data-tip={tip}>{n}</span> : null);
   return (
     <main className="chat page-main" aria-label="Build">
-      <PageHeader n={STAGE_NUMBER.build} title={STAGE_NAME.build}
+      <PageHeader n={STAGE_NUMBER.build} title={STAGE_NAME.build} className="build-head"
         object={openTicket?.title} objectTip={openTicket?.title}
         views={{ label: 'Build view', value: tab, onChange: (v: BuildTab) => selectBuildTab(v), options: [
           { value: 'tickets', label: <>Tickets{count(needs, `${needs} waiting for you in Build`)}</> },
@@ -57,7 +57,7 @@ function PullStatus() {
   const copy = () => void navigator.clipboard?.writeText(base.pullCommand).then(() => toast('Pull command copied', 'info'), () => toast('Could not copy', 'error'));
   return (
     <span className="bh-pull" data-tip={`Merges land on ${base.branch} in Assembly Line's copy of the repository; nothing is pushed. ${base.pullCommand}`}>
-      <span><code>{base.branch}</code> is {base.aheadOfSynced} commit{base.aheadOfSynced === 1 ? '' : 's'} ahead</span>
+      <span className="bh-pull-text"><code>{base.branch}</code> is {base.aheadOfSynced} commit{base.aheadOfSynced === 1 ? '' : 's'} ahead</span>
       <Button size="sm" onClick={copy}>Copy pull command</Button>
     </span>
   );

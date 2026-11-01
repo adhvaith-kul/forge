@@ -38,18 +38,40 @@ export function spendText(s: BudgetSpend): { tokens: string; dollars: string } {
 // ---------------------------------------------------------------- the limit field: No limit, or an amount
 
 export interface LimitDraft { on: boolean; text: string }
-export const draftOf = (v: number | null): LimitDraft => ({ on: v !== null, text: v === null ? '' : String(v) });
+/** A limit as the field shows it: thousands separators (2,000,000; 1,250.50). The API keeps plain numbers. */
+export function limitText(unit: BudgetUnit, v: number): string {
+  return unit === 'output_tokens' ? Math.round(v).toLocaleString('en-US')
+    : v.toLocaleString('en-US', { minimumFractionDigits: Number.isInteger(v) ? 0 : 2, maximumFractionDigits: 2 });
+}
+export const draftOf = (v: number | null, unit: BudgetUnit = 'output_tokens'): LimitDraft => ({ on: v !== null, text: v === null ? '' : limitText(unit, v) });
 
-/** The draft's value (null = no limit), or an error. Tokens: a whole number ≥ 1; dollars: ≥ 0.01 with at most 2 decimals. */
+/** Digits, either plain (2000000) or grouped by threes with commas (2,000,000) — two explicit forms, nothing else. */
+const WHOLE = /^(\d+|\d{1,3}(,\d{3})+)$/;
+const DOLLARS = /^(\d+|\d{1,3}(,\d{3})+)(\.\d{1,2})?$/;
+
+/**
+ * The draft's value (null = no limit), or an error. Tokens: a whole number ≥ 1; dollars: ≥ 0.01 with at most 2 decimals.
+ * Either may be typed plain or with thousands separators; the value is the plain number.
+ */
 export function readLimit(unit: BudgetUnit, d: LimitDraft): { value: number | null } | { error: string } {
   if (!d.on) return { value: null };
   const t = d.text.trim();
+  const n = Number(t.replaceAll(',', ''));
   if (unit === 'output_tokens') {
-    if (!/^\d+$/.test(t) || Number(t) < 1) return { error: 'A whole number of output tokens, 1 or more.' };
-    return { value: Number(t) };
+    if (!WHOLE.test(t) || n < 1) return { error: 'A whole number of output tokens, 1 or more (e.g. 2,000,000).' };
+    return { value: n };
   }
-  if (!/^\d+(\.\d{1,2})?$/.test(t) || Number(t) < 0.01) return { error: 'An amount in dollars, e.g. 5 or 2.50.' };
-  return { value: Number(t) };
+  if (!DOLLARS.test(t) || n < 0.01) return { error: 'An amount in dollars, e.g. 5 or 2.50.' };
+  return { value: n };
+}
+
+/** A period's spend against its limit, e.g. "572,234 of 2,000,000 output tokens" or "572,234 output tokens · no limit". */
+export function spendOfLimit(unit: BudgetUnit, spent: number, limit: number | null): string {
+  if (unit === 'output_tokens') {
+    const s = Math.round(spent).toLocaleString('en-US');
+    return limit === null ? `${s} output tokens · no limit` : `${s} of ${limitText(unit, limit)} output tokens`;
+  }
+  return limit === null ? `${fmtUsd(spent)} · no limit` : `${fmtUsd(spent)} of $${limitText(unit, limit)}`;
 }
 
 /** The changed fields of a period's limits (only those that differ are sent), or the first error. */
