@@ -59,7 +59,7 @@ export function KnowledgeTab() {
 
       {byGroup.length === 0 && proposed.length === 0 && (
         <EmptyState icon="brief" title="No project knowledge yet">
-          Approved decisions, requirements and constraints appear here and go into every new discussion's briefing. Participants propose items, for example in a wrap-up, for you to review.
+          Approved decisions, requirements and constraints appear here and go into the briefing for every new chapter. Agents propose items, for example in a wrap-up, for you to review.
         </EmptyState>
       )}
 
@@ -94,7 +94,7 @@ export function ReviewGroup({ projectId, discussionId, items }: { projectId: str
   const current = useStore(s => s.selectedDiscussionId);
   const [busy, setBusy] = useState(false);
   const d = discussions.find(x => x.id === discussionId);
-  const label = !discussionId ? 'Added outside a discussion' : d?.topic || items[0]?.discussionTopic || 'Discussion';
+  const label = !discussionId ? 'Added outside a chat' : d?.topic || items[0]?.discussionTopic || 'Current chapter';
   const bulk = async (status: 'approved' | 'rejected') => {
     if (status === 'rejected' && !(await confirmAction({ title: `Reject ${items.length} proposed item${items.length === 1 ? '' : 's'}?`,
       body: `From “${label}”. Rejected items stay in the project history and can be reconsidered later.`, confirmLabel: 'Reject all', danger: true }))) return;
@@ -105,7 +105,7 @@ export function ReviewGroup({ projectId, discussionId, items }: { projectId: str
   };
   return (
     <div className="kb-group">
-      <SectionHeader title={label} count={items.length} meta={discussionId && discussionId === current ? 'This discussion' : undefined}
+      <SectionHeader title={label} count={items.length} meta={discussionId && discussionId === current ? 'This chapter' : undefined}
         actions={items.length > 1 ? <>
           <Button size="sm" disabled={busy} onClick={() => void bulk('rejected')}>Reject all</Button>
           <Button variant="primary" size="sm" disabled={busy} onClick={() => void bulk('approved')}>Approve all</Button>
@@ -158,7 +158,7 @@ export function KbCard({ item, review, showKind }: { item: KbItem; review?: bool
     return () => clearTimeout(t);
   }, [focused, item.id]);
   const author = item.proposedBy === 'owner' ? 'You'
-    : groupView?.participants.find(p => p.id === item.proposedBy)?.name ?? (item.proposedBy === 'synthesis' ? 'Wrap-up synthesis' : 'A participant');
+    : groupView?.participants.find(p => p.id === item.proposedBy)?.name ?? (item.proposedBy === 'synthesis' ? 'Wrap-up' : 'An agent');
 
   const setStatus = (status: 'approved' | 'rejected' | 'proposed', msg: string) =>
     void attempt(async () => { await api.updateKnowledge(item.id, { status }); toast(msg, 'info'); });
@@ -242,10 +242,10 @@ export function BriefingDialog({ onClose }: { onClose: () => void }) {
     void attempt(async () => setText((await api.briefing(projectId, groupId ?? undefined)).text));
   }, [projectId, groupId]);
   return (
-    <Dialog size="lg" title="Briefing for new discussions" onClose={onClose}>
+    <Dialog size="lg" title="Briefing" onClose={onClose}>
       <p className="hint">
-        Generated from approved knowledge and documents, with no model summarising. Each participant receives it when a fresh
-        session starts, together with the discussion so far. Anything not shown here stays retrievable through history search.
+        Built only from approved knowledge and documents; no agent summarises it. Each agent receives it when it starts afresh,
+        together with the chapter so far. Agents can still search anything not shown here.
       </p>
       <pre className="briefing" aria-label="Briefing text">{text ?? 'Loading…'}</pre>
     </Dialog>

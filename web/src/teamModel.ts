@@ -26,7 +26,7 @@ export function shownState(n: AgentNode): ShownState {
     case 'completed': return { key: 'done', label: 'Done', finished: true };
     case 'stopped': return n.stoppedBy === 'app' && lastOk
       ? { key: 'done', label: 'Done', finished: true }
-      : { key: 'stopped', label: n.stoppedBy === 'owner' ? 'Stopped by you' : n.stoppedBy === 'cto' ? 'Stopped by CTO' : 'Stopped', finished: true };
+      : { key: 'stopped', label: n.stoppedBy === 'owner' ? 'Stopped by you' : n.stoppedBy === 'cto' ? 'Stopped by the CTO' : 'Stopped', finished: true };
     case 'failed': return { key: 'failed', label: 'Failed', finished: true };
     case 'interrupted': return { key: 'interrupted', label: 'Interrupted', finished: true };
     case 'waiting_input': return { key: 'waiting_input', label: 'Needs input', finished: false };
@@ -480,11 +480,11 @@ export type CtoTone = 'off' | 'busy' | 'blocked' | 'queued' | 'idle' | 'asleep' 
 export function ctoState(cto: CtoView, workMode: boolean, root?: AgentNode): { label: string; tone: CtoTone; detail: string } {
   if (!workMode) return { label: 'Off', tone: 'off', detail: 'Work mode is off' };
   const later = cto.pendingEvents > 0 ? ` · ${cto.pendingEvents} for the next wake` : '';
-  if (cto.session.busy) return { label: 'Thinking', tone: 'busy', detail: cto.wakingEvents ? `${cto.wakingEvents} queued` : 'working on a turn' };
+  if (cto.session.busy) return { label: 'Thinking', tone: 'busy', detail: cto.wakingEvents ? `${cto.wakingEvents} queued` : 'working on a reply' };
   if (cto.blocked && cto.blocked.reason !== 'work_mode_off' && (cto.wakingEvents > 0 || cto.blocked.reason !== 'error')) return { label: BLOCKED_LABEL[cto.blocked.reason], tone: 'blocked', detail: cto.blocked.detail };
   if (cto.wakingEvents > 0) return { label: `${cto.wakingEvents} queued`, tone: 'queued', detail: 'wakes within seconds' };
   // Information that waits for the next wake (it never starts a turn on its own).
-  if (cto.session.running) return { label: 'Idle', tone: 'idle', detail: `session open${later}` };
+  if (cto.session.running) return { label: 'Idle', tone: 'idle', detail: `ready${later}` };
   if (!cto.session.sessionId) return { label: 'Not started', tone: 'stopped', detail: 'starts on your first message' };
   if (root?.stoppedBy === 'owner' || root?.stoppedBy === 'cto') return { label: root.stoppedBy === 'owner' ? 'Stopped by you' : 'Stopped', tone: 'stopped', detail: 'resumes on the next event' };
   return { label: 'Asleep', tone: 'asleep', detail: `wakes on events · ${cto.pendingEvents} queued` };

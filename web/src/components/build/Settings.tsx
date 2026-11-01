@@ -54,44 +54,44 @@ export function CtoSettingsForm({ cto }: { cto: CtoView }) {
     setBusy(true);
     const r = await attempt(() => api.ctoSettings(pid, { model, effort, maxCompactions: rotate === 'never' ? null : max, repoId: repoId || null }));
     setBusy(false);
-    if (r) { toast('CTO settings saved · used from its next turn', 'info'); void refreshCto(); }
+    if (r) { toast('CTO settings saved. They apply from its next reply.', 'info'); void refreshCto(); }
   };
   const reset = async () => {
     if (!(await confirmAction({ title: 'Reset the CTO?', confirmLabel: 'Reset CTO', danger: true,
-      body: 'Its next turn starts a fresh session with a new opening brief built from the roadmap, tickets, decisions and notes. Its memory tables are kept.' }))) return;
+      body: 'The CTO starts afresh on its next reply, with a new opening brief built from the roadmap, tickets, decisions and notes. Its decisions, notes and questions are kept.' }))) return;
     const r = await attempt(() => api.ctoReset(pid));
-    if (r) { toast('The CTO starts fresh on its next turn', 'info'); void refreshCto(); }
+    if (r) { toast('The CTO starts afresh on its next reply', 'info'); void refreshCto(); }
   };
   return (
     <div className="cto-section cto-settings">
       <div className="grid-2">
         <div className="field"><span className="field-label">Model</span>
           <Select label="CTO model" value={model} onChange={setModel} options={modelOptions} showSecondary mono />
-          <span className="field-hint">Runs on your Claude subscription through Claude Code.</span></div>
+          <span className="field-hint">Runs on your Claude plan through Claude Code.</span></div>
         <div className="field"><span className="field-label">Reasoning effort</span>
           <Select label="CTO effort" value={effort} onChange={setEffort} options={efforts.map(e => ({ value: e, label: EFFORT_LABEL[e] ?? e }))} /></div>
       </div>
-      <div className="field"><span className="field-label">Fresh session</span>
+      <div className="field"><span className="field-label">Start afresh</span>
         <div className="row">
-          <Segmented label="Fresh session" value={rotate} onChange={setRotate}
-            options={[{ value: 'never', label: 'Only when I reset' }, { value: 'after', label: 'After compactions' }]} />
-          {rotate === 'after' && <Stepper label="Compactions" value={max} min={1} max={50} onChange={setMax} />}
+          <Segmented label="Start afresh" value={rotate} onChange={setRotate}
+            options={[{ value: 'never', label: 'Only when I reset' }, { value: 'after', label: 'After its context is compacted' }]} />
+          {rotate === 'after' && <Stepper label="Times compacted" value={max} min={1} max={50} onChange={setMax} />}
         </div>
-        <span className="field-hint">A finished roadmap phase also starts a fresh session. This session has compacted {cto.session.compactions} time{cto.session.compactions === 1 ? '' : 's'} (session #{cto.session.generation}).</span>
+        <span className="field-hint">The CTO also starts afresh when a roadmap phase is finished. Its context has been compacted {cto.session.compactions} time{cto.session.compactions === 1 ? '' : 's'} since it last started afresh.</span>
       </div>
       <div className="field"><span className="field-label">Repository it reads</span>
         <Select label="CTO repository" value={repoId} onChange={setRepoId}
           options={[{ value: '', label: 'None', secondary: 'an empty folder' }, ...repos.map(r => ({ value: r.id, label: r.name, secondary: r.shortSha ?? r.status }))]} showSecondary />
-        <span className="field-hint">Read-only: it can read files and git history, never write.</span></div>
+        <span className="field-hint">Read-only: the CTO can read files and git history but never change them.</span></div>
       <div className="row"><Button size="sm" onClick={() => void attempt(async () => setBrief((await api.ctoBrief(pid)).brief))}>View the opening brief</Button>
         <span className="spacer" /><Button variant="primary" size="sm" disabled={!dirty} loading={busy} onClick={() => void save()}>Save settings</Button></div>
       <div className="cto-danger">
-        <div><span className="subhead">Reset the CTO</span><p className="hint">Starts a fresh session on its next turn. Decisions, notes and questions stay.</p></div>
+        <div><span className="subhead">Reset the CTO</span><p className="hint">The CTO starts afresh on its next reply. Decisions, notes and questions are kept.</p></div>
         <Button variant="danger" size="sm" onClick={() => void reset()}>Reset CTO</Button>
       </div>
       {brief !== null && (
         <Dialog title="Opening brief" onClose={() => setBrief(null)} size="lg">
-          <p className="hint">What a fresh CTO session receives first, built from the database (no model summaries).</p>
+          <p className="hint">What the CTO receives first when it starts afresh. It is built from your project's records; no agent summarises it.</p>
           <pre className="cto-brief">{brief}</pre>
         </Dialog>
       )}

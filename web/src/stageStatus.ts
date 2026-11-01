@@ -71,7 +71,7 @@ export function planLine(s: StageSummary): StageLine {
   const detail = parts.join(' · ');
   if (building) return line('plan', `${building} building`, 'active', detail);
   if (tech.changed) return line('plan', 'tech design changed', 'changed', `The technical design changed since approval · ${detail}`);
-  if (tech.never) return line('plan', 'tech doc unapproved', 'attention', `The technical design waits for your approval · ${detail}`);
+  if (tech.never) return line('plan', 'needs your approval', 'attention', `The technical design waits for your approval · ${detail}`);
   if (s.plan.needsTechDesign) return line('plan', `${s.plan.needsTechDesign} need tech design`, 'idle', detail);
   if (s.plan.ready) return line('plan', `${s.plan.ready} Ready`, 'idle', detail);
   if (b.done === total) return line('plan', total === 1 ? 'done' : `all ${total} done`, 'done', detail);

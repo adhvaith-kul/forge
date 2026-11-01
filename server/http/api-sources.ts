@@ -57,7 +57,7 @@ export function registerSourceRoutes(r: Router, deps: SourcesDeps) {
   });
   r.get('/sources/:id/chunks/:cid', ({ params }) => {
     const c = sources.chunk(params.cid);
-    if (!c || c.sourceId !== params.id) throw new HttpError(404, 'chunk not found');
+    if (!c || c.sourceId !== params.id) throw new HttpError(404, 'Passage not found.');
     return c;
   });
   r.patch('/sources/:id', ({ params, body }) => wrap(() => {
@@ -70,7 +70,7 @@ export function registerSourceRoutes(r: Router, deps: SourcesDeps) {
   }));
   r.get('/sources/:id/original', ({ params, res }) => {
     const s = must(sources.get(params.id), 'source');
-    if (!fs.existsSync(s.storedPath)) throw new HttpError(410, 'The original file is missing');
+    if (!fs.existsSync(s.storedPath)) throw new HttpError(410, 'The original file is missing.');
     const ascii = s.filename.replace(/[^\x20-\x7e]/g, '_').replace(/["\\]/g, '_');
     res.writeHead(200, {
       'Content-Type': DOWNLOAD_TYPES.has(s.mime) ? s.mime : 'application/octet-stream',

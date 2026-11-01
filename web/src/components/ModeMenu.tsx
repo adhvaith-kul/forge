@@ -17,22 +17,22 @@ export function ModeMenu({ d }: { d: Discussion }) {
   const setLimit = (n: number) => void attempt(() => api.updateDiscussion(d.id, d.mode === 'settle' ? { settleCeiling: n } : { autoLimit: n }));
   const options: ListOption<Mode>[] = (['manual', 'auto', 'settle'] as Mode[]).map(m => ({ value: m, label: modeLabel(m, d.autoLimit), description: MODE_DESC[m] }));
   return (
-    <Popover kind="dialog" label="Discussion mode" placement="top-start" width={340} panelClassName="mode-panel" trigger={({ triggerProps }) => (
+    <Popover kind="dialog" label="Replies" placement="top-start" width={340} panelClassName="mode-panel" trigger={({ triggerProps }) => (
       <Chip className="mode-chip" {...triggerProps} disabled={ended} data-tip={MODE_DESC[d.mode]}>
         {modeLabel(d.mode, limit)}
       </Chip>
     )}>
       {close => (<>
-        <Listbox label="Discussion mode" options={options} value={d.mode} activeSelected
+        <Listbox label="Replies" options={options} value={d.mode} activeSelected
           onChange={m => { if (m !== d.mode) setMode(m); if (m === 'manual') close(); }} />
         {d.mode !== 'manual' && (
-          <PopoverSection label="Automatic turn settings">
+          <PopoverSection label="Automatic replies">
             <div className="pop-field-row">
-              <span>{d.mode === 'settle' ? 'Maximum automatic turns' : 'Automatic turns per message'}</span>
-              <Stepper size="sm" label={d.mode === 'settle' ? 'Maximum automatic turns' : 'Automatic turns per message'} value={limit}
+              <span>{d.mode === 'settle' ? 'Maximum automatic replies' : 'Automatic replies per message'}</span>
+              <Stepper size="sm" label={d.mode === 'settle' ? 'Maximum automatic replies' : 'Automatic replies per message'} value={limit}
                 min={d.mode === 'settle' ? 1 : 0} max={d.mode === 'settle' ? 100 : 50} onChange={setLimit} />
             </div>
-            <Switch label="Ask before each automatic turn" checked={d.approveEach}
+            <Switch label="Ask before each automatic reply" checked={d.approveEach}
               onChange={e => void attempt(() => api.updateDiscussion(d.id, { approveEach: e.target.checked }))} />
           </PopoverSection>
         )}

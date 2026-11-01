@@ -38,7 +38,7 @@ test('bounded auto: exactly N automatic launches even when agents keep asking fo
   assert.equal(runs.filter(r => !r.automatic).length, 1);
   assert.equal(t.calls(t.gpt).length + t.calls(t.claude).length, 4);
   const notice = t.transcript().find(m => m.kind === 'notice');
-  assert.match(notice!.text, /limit reached \(3\/3\)/);
+  assert.match(notice!.text, /limit reached \(3 of 3\)/);
   // The provenance chain is intact.
   const root = t.transcript()[0];
   for (const m of t.transcript().filter(m => m.authorKind === 'agent')) assert.equal(m.rootId, root.id);
@@ -211,7 +211,7 @@ test('changing a participant model starts a new native session with catch-up', a
   assert.notEqual(calls[2].sessionKey, calls[1].sessionKey);
   assert.equal(calls[0].sessionKey, calls[1].sessionKey);
   assert.match(lastUserText(calls[2]), /\[Discussion so far\][\s\S]*one[\s\S]*two/);
-  assert.ok(t.transcript().some(m => m.kind === 'notice' && /new Claude session/.test(m.text)));
+  assert.ok(t.transcript().some(m => m.kind === 'notice' && /started afresh with a summary/.test(m.text)));
 });
 
 test('model mismatch fails the turn and never posts text as the wrong model', async () => {
@@ -304,7 +304,7 @@ test('ended discussions reject new messages and close native sessions', async ()
   const t = setup();
   await t.say('@Claude hi');
   await t.engine.endDiscussion(t.discussion.id);
-  assert.throws(() => t.engine.postOwnerMessage({ discussionId: t.discussion.id, text: '@GPT hi' }), /ended/);
+  assert.throws(() => t.engine.postOwnerMessage({ discussionId: t.discussion.id, text: '@GPT hi' }), /closed/);
   assert.equal((t.claudeP as FakeProvider).closed.length, 1);
 });
 

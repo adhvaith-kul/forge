@@ -18,7 +18,7 @@ import { hasOpenLayer } from '../ui/overlay/layers.ts';
 
 const TABS: { id: SettingsTab; label: string }[] = [
   { id: 'appearance', label: 'Appearance' }, { id: 'accounts', label: 'Accounts' },
-  { id: 'defaults', label: 'Defaults' }, { id: 'shortcuts', label: 'Shortcuts & data' },
+  { id: 'defaults', label: 'Defaults' }, { id: 'shortcuts', label: 'Shortcuts and data' },
 ];
 
 export function SettingsView() {
@@ -106,13 +106,13 @@ function AppearanceTab() {
             <Segmented label="Density" value={a.density} onChange={density => setAppearance({ density })}
               options={DENSITIES.map(d => ({ value: d.id, label: d.label }))} />
           </div>
-          <p className="field-hint">Grid snaps everything to the character grid, like a terminal: one-line rows, whole-character spacing, square corners.</p>
+          <p className="field-hint">Compact fits more on screen, with spacing in whole characters and square corners, like a terminal. Comfortable adds space between elements.</p>
           <div className="settings-row">
             <span className="field-label">Motion</span>
             <Segmented label="Motion" value={a.motion} onChange={motion => setAppearance({ motion })}
               options={MOTIONS.map(m => ({ value: m.id, label: m.label }))} />
           </div>
-          <p className="field-hint">“Follow the system” uses macOS → Accessibility → Display → Reduce motion. Reduced motion stills the spinners and Claude's star and stops smooth scrolling.</p>
+          <p className="field-hint">“Follow the system” uses macOS → Accessibility → Display → Reduce motion. Reduced motion stops the spinners, Claude's star and smooth scrolling.</p>
         </Card>
         <div className="settings-actions"><Button size="sm" onClick={() => void reset()}>Reset appearance to defaults</Button></div>
       </div>
@@ -180,15 +180,15 @@ function Preview() {
     <Card as="aside" className="preview" label="Preview" title="Preview">
       <div className="preview-chat">
         <span className="field-label">Interface and chat · interface font</span>
-        <p className="preview-line"><span className="preview-prompt">❯</span> @Claude can the scoring job re-run safely?</p>
+        <p className="preview-line"><span className="preview-prompt">❯</span> @TechLead can the scoring job re-run safely?</p>
         <div className="preview-msg">
-          <span className="preview-head"><span className="preview-name">Claude</span><span className="hint">Technical Lead</span></span>
+          <span className="preview-head"><span className="preview-name">Tech Lead</span><span className="hint">Technical Lead</span></span>
           <div className="md">
             <p>Yes — attempts are <strong>append-only</strong>, so a re-run writes a new score row. See <code>scoreAttempt()</code>.</p>
             <pre><code>{'const score = rubric.apply(attempt); // 0–100'}</code></pre>
           </div>
         </div>
-        <p className="preview-line hint"><ClaudeStar /> Claude is replying · <span className="spinner" aria-hidden="true" /> GPT is up next</p>
+        <p className="preview-line hint"><ClaudeStar /> Tech Lead is replying · <span className="spinner" aria-hidden="true" /> PM is up next</p>
       </div>
       <div className="preview-doc">
         <span className="field-label">Documents · document font</span>
@@ -217,8 +217,8 @@ function DefaultsTab() {
   if (!settings) return <p className="hint">Loading…</p>;
   return (
     <>
-      <p className="hint settings-lead">Defaults are copied when a project and its rooms are created. Existing rooms and projects keep their own settings,
-        and each can still be changed on its own (a room's members in its Room settings).</p>
+      <p className="hint settings-lead">Defaults are copied when a project and its chats are created. Existing projects and chats keep their own settings,
+        and you can change each one separately (a chat's agents in its Chat settings).</p>
       <DiscussionDefaultsCard value={settings.defaults.discussions} />
       <WorkDefaultsCard value={settings.defaults.work} />
     </>
@@ -240,39 +240,38 @@ function DiscussionDefaultsCard({ value }: { value: DiscussionDefaults }) {
       for (const p of PROVIDERS) models[p] = d.models[p] ?? null;
       await api.updateDiscussionDefaults({ template: d.template, mode: d.mode, autoLimit: d.autoLimit, settleCeiling: d.settleCeiling, maxToolRounds: d.maxToolRounds, models });
       await loadSettings();
-      toast('Discussion defaults saved', 'info');
+      toast('Chat defaults saved', 'info');
     } catch (e) { setError((e as Error).message); }
     finally { setBusy(false); }
   };
   const available = PROVIDERS.filter(p => providers.some(x => x.provider === p));
   return (
-    <Card title="New rooms">
+    <Card title="New chats">
       {error && <Banner tone="danger">{error}</Banner>}
-      <p className="hint">Every project has three rooms with fixed roles: <strong>Product</strong> (the product manager leads, with the tech lead),
-        {' '}<strong>Design</strong> (the designer leads, with the product manager) and <strong>Engineering</strong> (the tech lead leads, with the
-        product manager). The product manager uses the ChatGPT model below, the tech lead the Claude model, and the designer the designer model
-        under Work.</p>
-      <RadioGroup label="Discussion mode" value={d.mode} onChange={mode => setD({ ...d, mode: mode as Mode })}
+      <p className="hint">Every project has three chats with fixed agents: <strong>Product</strong> (led by the PM, with the Tech Lead),
+        {' '}<strong>Design</strong> (led by the Designer, with the PM) and <strong>Engineering</strong> (led by the Tech Lead, with the PM).
+        The PM uses the ChatGPT model below, the Tech Lead the Claude model, and the Designer the designer model set under Build.</p>
+      <RadioGroup label="Replies" value={d.mode} onChange={mode => setD({ ...d, mode: mode as Mode })}
         options={(['manual', 'auto', 'settle'] as Mode[]).map(m => ({ value: m, label: MODE_LABEL[m], description: MODE_DESC[m] }))} />
       <div className="settings-row">
-        <span className="field-label">“{MODE_LABEL.auto}” turn limit</span>
-        <Stepper label="Automatic turns per message" value={d.autoLimit} min={0} max={50} onChange={autoLimit => setD({ ...d, autoLimit })} />
+        <span className="field-label">“{MODE_LABEL.auto}” reply limit</span>
+        <Stepper label="Automatic replies per message" value={d.autoLimit} min={0} max={50} onChange={autoLimit => setD({ ...d, autoLimit })} />
       </div>
       <div className="settings-row">
-        <span className="field-label">“{MODE_LABEL.settle}” maximum turns</span>
-        <Stepper label="Maximum automatic turns" value={d.settleCeiling} min={1} max={100} onChange={settleCeiling => setD({ ...d, settleCeiling })} />
+        <span className="field-label">“{MODE_LABEL.settle}” maximum replies</span>
+        <Stepper label="Maximum automatic replies" value={d.settleCeiling} min={1} max={100} onChange={settleCeiling => setD({ ...d, settleCeiling })} />
       </div>
       <div className="settings-row">
         <span className="field-label" data-tip={TOOL_ROUNDS_HINT}>Tool rounds per reply</span>
         <Stepper label="Tool rounds per reply" value={d.maxToolRounds} min={1} max={500} onChange={maxToolRounds => setD({ ...d, maxToolRounds })} />
       </div>
       <fieldset className="orch-group">
-        <legend className="field-label">Models · preselected for a new participant on each provider</legend>
+        <legend className="field-label">Models · preselected for a new agent on each provider</legend>
         {available.map(p => {
           const m = d.models[p];
           return (
             <div key={p} className="orch-reviewer">
-              <Checkbox label={providerLabel(p)} description={m ? undefined : 'Not set: you choose a model each time (or the one you last used is offered).'}
+              <Checkbox label={providerLabel(p)} description={m ? undefined : 'Not set: you choose a model each time, starting from the one you used last.'}
                 checked={!!m} onChange={e => setD({ ...d, models: { ...d.models, [p]: e.target.checked ? { model: '', effort: null } : undefined } })} />
               {m && <ModelPicker provider={p} model={m.model} effort={m.effort} layout="compact"
                 onChange={(model, effort) => setD({ ...d, models: { ...d.models, [p]: { model, effort } } })} />}
@@ -283,7 +282,7 @@ function DiscussionDefaultsCard({ value }: { value: DiscussionDefaults }) {
       <div className="settings-actions">
         <Button size="sm" disabled={!dirty || busy} onClick={() => setD(value)}>Discard changes</Button>
         <Button variant="primary" size="sm" loading={busy} disabled={!dirty || Object.values(d.models).some(m => m && !m.model)} onClick={() => void save()}>
-          Save group defaults</Button>
+          Save chat defaults</Button>
       </div>
     </Card>
   );
@@ -304,13 +303,13 @@ function WorkDefaultsCard({ value }: { value: WorkDefaults }) {
     finally { setBusy(false); }
   };
   return (
-    <Card title="New projects · Work">
+    <Card title="New projects · Build">
       {error && <Banner tone="danger">{error}</Banner>}
       <div className="field">
         <span className="field-label">CTO model and effort</span>
         <ModelPicker provider="claude-cli" model={cto.model} effort={cto.effort as Effort} layout="compact"
           onChange={(model, effort) => setCto({ model, effort: effort ?? 'high' })} />
-        <span className="field-hint">The CTO runs on Claude Code with efforts low to max.</span>
+        <span className="field-hint">The CTO runs on Claude Code. Effort ranges from Low to Max.</span>
       </div>
       <OrchSettingsFields form={form} onChange={setForm} />
       <div className="settings-actions">
@@ -333,7 +332,7 @@ export function ShortcutRow({ k }: { k: Shortcut }) {
 function ShortcutsSection() {
   return (
     <Card title="Keyboard shortcuts">
-      <p className="hint">Every shortcut the app handles. This list is generated from the same registry the key handlers use.</p>
+      <p className="hint">Every keyboard shortcut in Assembly Line.</p>
       {GROUPS.map(g => (
         <div key={g} className="shortcut-group">
           <h3 className="subhead">{g}</h3>
@@ -375,10 +374,10 @@ function DataSection() {
         <div className="settings-actions start">
           <Button size="sm" disabled={!sys || sys.platform !== 'darwin'} onClick={() => void attempt(() => api.reveal('data'))}>Show in Finder</Button>
         </div>
-        <p className="field-hint">Everything stays on this Mac: discussions, documents, knowledge, settings and agent transcripts. Sign-in tokens and keys are in the macOS Keychain, not in this folder.</p>
+        <p className="field-hint">Everything stays on this Mac: chats, documents, knowledge, settings and agent transcripts. Sign-ins and keys are stored in the macOS Keychain, not in this folder.</p>
       </Card>
       <Card title="Backups">
-        <p className="hint">A backup is a complete copy of the database, written by SQLite while the app keeps running.</p>
+        <p className="hint">A backup is a complete copy of the database. You can keep working while it is made.</p>
         <div className="settings-actions start">
           <Button variant="primary" size="sm" loading={busy} onClick={() => void backup()}>Back up now</Button>
           <Button size="sm" disabled={!sys || sys.platform !== 'darwin'} onClick={() => void attempt(() => api.reveal('backups'))}>Show backups in Finder</Button>

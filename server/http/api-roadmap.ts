@@ -11,8 +11,8 @@ export function registerRoadmapRoutes(r: Router, deps: { store: Store; roadmap: 
     try { return fn(); } catch (e) { const s = (e as { status?: number }).status; throw s && !(e instanceof HttpError) ? new HttpError(s, (e as Error).message) : e; }
   };
   const changed = (projectId: string) => bus.emit({ type: 'roadmap.updated', projectId });
-  const project = (id: string) => { if (!store.project(id)) throw new HttpError(404, 'project not found'); return id; };
-  const itemProject = (id: string) => { const i = roadmap.item(id); if (!i || i.deletedAt) throw new HttpError(404, 'roadmap item not found'); return i.projectId; };
+  const project = (id: string) => { if (!store.project(id)) throw new HttpError(404, 'Project not found.'); return id; };
+  const itemProject = (id: string) => { const i = roadmap.item(id); if (!i || i.deletedAt) throw new HttpError(404, 'Roadmap item not found.'); return i.projectId; };
   const str = (v: unknown, n: string, max = 20_000) => { if (v === undefined) return undefined; if (typeof v !== 'string' || v.length > max) throw new HttpError(400, `${n} must be a string`); return v; };
   const list = (v: unknown, n: string) => { if (v === undefined) return undefined; if (!Array.isArray(v)) throw new HttpError(400, `${n} must be a list`); return v.map(x => String(x)); };
 

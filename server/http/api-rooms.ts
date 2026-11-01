@@ -11,13 +11,13 @@ export function registerRoomRoutes(r: Router, deps: { store: Store; rooms: Rooms
   };
   const room = (groupId: string) => {
     const g = store.group(groupId);
-    if (!g || !rooms.isRoom(g)) throw new HttpError(404, 'room not found');
+    if (!g || !rooms.isRoom(g)) throw new HttpError(404, 'Chat not found.');
     return g;
   };
 
   /** The project's rooms with their members, lead, current chapter and chapters (created on first use; idempotent). */
   r.get('/projects/:id/rooms', ({ params }) => wrap(async () => {
-    if (!store.project(params.id)) throw new HttpError(404, 'project not found');
+    if (!store.project(params.id)) throw new HttpError(404, 'Project not found.');
     await rooms.ensure(params.id);
     return { rooms: rooms.view(params.id) };
   }));
@@ -27,14 +27,14 @@ export function registerRoomRoutes(r: Router, deps: { store: Store; rooms: Rooms
   /** Close chapter: files the open chapter (its lead proposes a title and summary) and opens the next one. */
   r.post('/discussions/:id/close-chapter', ({ params }) => wrap(() => {
     const d = store.discussion(params.id);
-    if (!d) throw new HttpError(404, 'chapter not found');
+    if (!d) throw new HttpError(404, 'Chapter not found.');
     room(d.groupId);
     return rooms.closeChapter(d.id);
   }));
   /** The owner confirms the proposal (optionally edited) or skips it ("Chapter n · <date>"). */
   r.post('/discussions/:id/chapter', ({ params, body }) => wrap(async () => {
     const d = store.discussion(params.id);
-    if (!d) throw new HttpError(404, 'chapter not found');
+    if (!d) throw new HttpError(404, 'Chapter not found.');
     room(d.groupId);
     const title = body.title === undefined ? undefined : String(body.title);
     const summary = body.summary === undefined ? undefined : String(body.summary);

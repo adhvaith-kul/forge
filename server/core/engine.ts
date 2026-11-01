@@ -96,7 +96,7 @@ export class Engine {
     }
     for (const row of this.store.db.prepare(`SELECT id FROM discussions WHERE status='wrapping'`).all() as { id: string }[]) {
       this.store.updateDiscussion(row.id, { status: 'active', wrapError: 'The app restarted before the wrap-up finished.' });
-      this.notice(row.id, 'Wrap-up was interrupted by an app restart. Choose Finish again to complete it.');
+      this.notice(row.id, 'The wrap-up was interrupted when Assembly Line restarted. Choose Wrap up to write it again.');
     }
   }
 
@@ -104,9 +104,9 @@ export class Engine {
 
   postOwnerMessage(input: { discussionId: string; text: string; clientId?: string; replyToId?: string; targets?: string[] }) {
     const d = this.mustDiscussion(input.discussionId);
-    if (d.status === 'ended') throw new EngineError('This discussion has ended. Start a new discussion to continue.', 409);
+    if (d.status === 'ended') throw new EngineError('This chapter is closed. Continue in the current chapter.', 409);
     const text = input.text.trim();
-    if (!text) throw new EngineError('Message is empty');
+    if (!text) throw new EngineError('Write a message before sending.');
 
     if (input.clientId) {
       const existing = this.store.db.prepare('SELECT id FROM messages WHERE client_id=?').get(input.clientId) as { id: string } | undefined;
@@ -136,7 +136,7 @@ export class Engine {
     const projectId = asksCto ? this.store.projectOfDiscussion(d.id)! : '';
     if (asksCto && !this.opts.cto!.available(projectId)) throw new EngineError('The CTO is available when Work mode is on for this project.', 409);
     const targets = asksCto ? withCto.filter(id => id !== CTO_PARTICIPANT_ID) : this.resolveOwnerTargets(d, text, people, input.targets, guests);
-    if (!targets.length && !asksCto) throw new EngineError('No participant to send this to. Add a participant or @mention one.');
+    if (!targets.length && !asksCto) throw new EngineError('No agent to send this to. Mention an agent with @, or add one in Chat settings.');
 
     // The owner speaking interrupts any automatic chain still in progress.
     this.interruptAutomaticChains(d.id, 'owner_intervened');
@@ -168,7 +168,7 @@ export class Engine {
   /** A reply written outside a provider run (the CTO's discussion_reply), threaded under the owner's message. */
   postExternalReply(input: { discussionId: string; participantId: string; replyToId: string; text: string; meta?: MessageMeta }): Message {
     const d = this.mustDiscussion(input.discussionId);
-    if (d.status === 'ended') throw new EngineError('This discussion has ended.', 409);
+    if (d.status === 'ended') throw new EngineError('This chapter is closed.', 409);
     const { message } = this.store.appendMessage({
       discussionId: d.id, authorKind: 'agent', participantId: input.participantId, replyToId: input.replyToId, causeId: input.replyToId,
       rootId: input.replyToId, text: input.text, meta: input.meta,
@@ -181,7 +181,7 @@ export class Engine {
   /** Owner edits a previous message: the old one is superseded, its chain stopped, and the new text sent. */
   editAndResend(messageId: string, text: string, clientId?: string) {
     const old = this.store.message(messageId);
-    if (!old || old.authorKind !== 'owner') throw new EngineError('Only your own messages can be edited', 400);
+    if (!old || old.authorKind !== 'owner') throw new EngineError('You can edit only your own messages.', 400);
     this.cancelRoot(old.discussionId, old.rootId ?? old.id, 'edited');
     const res = this.postOwnerMessage({ discussionId: old.discussionId, text, clientId, replyToId: old.replyToId ?? undefined, targets: undefined });
     this.store.patchMessageMeta(res.message.id, { editOf: old.id });
@@ -194,11 +194,11 @@ export class Engine {
   /** Manual mode: owner forwards an agent's @mention to its target. */
   sendPending(messageId: string, participantId: string) {
     const m = this.store.message(messageId);
-    if (!m || m.authorKind !== 'agent') throw new EngineError('Not an agent message');
+    if (!m || m.authorKind !== 'agent') throw new EngineError('This is not an agent reply.');
     const pending = m.meta.pendingTargets ?? [];
-    if (!pending.includes(participantId)) throw new EngineError('No pending request for that participant');
+    if (!pending.includes(participantId)) throw new EngineError('No request is waiting for that agent.');
     const d = this.mustDiscussion(m.discussionId);
-    if (d.status !== 'active') throw new EngineError('Discussion is not active', 409);
+    if (d.status !== 'active') throw new EngineError('This chapter is not active.', 409);
     const run = this.store.tx(() => {
       this.store.patchMessageMeta(m.id, { pendingTargets: pending.filter(p => p !== participantId) });
       return this.createRunFor(d, participantId, m, m.rootId ?? m.id, false);
@@ -211,14 +211,14 @@ export class Engine {
 
   approveRun(runId: string) {
     const run = this.store.run(runId);
-    if (!run || run.status !== 'awaiting_approval') throw new EngineError('Run is not awaiting approval');
+    if (!run || run.status !== 'awaiting_approval') throw new EngineError('This reply is no longer waiting for approval.');
     this.emitRun(this.store.updateRun(runId, { status: 'queued' }));
     this.pump(run.discussionId);
   }
 
   rejectRun(runId: string) {
     const run = this.store.run(runId);
-    if (!run || run.status !== 'awaiting_approval') throw new EngineError('Run is not awaiting approval');
+    if (!run || run.status !== 'awaiting_approval') throw new EngineError('This reply is no longer waiting for approval.');
     this.emitRun(this.store.updateRun(runId, { status: 'cancelled', endedAt: nowIso(), errorCode: 'rejected' }));
     this.checkIdle(run.discussionId);
   }
@@ -226,10 +226,10 @@ export class Engine {
   /** Retry a failed/stopped/unknown agent reply. Owner-initiated, so it does not consume the automatic budget. */
   retry(messageId: string) {
     const m = this.store.message(messageId);
-    if (!m?.runId || m.authorKind !== 'agent') throw new EngineError('Nothing to retry');
+    if (!m?.runId || m.authorKind !== 'agent') throw new EngineError('Nothing to retry.');
     const prev = this.store.run(m.runId)!;
     const d = this.mustDiscussion(m.discussionId);
-    if (d.status === 'ended') throw new EngineError('Discussion has ended', 409);
+    if (d.status === 'ended') throw new EngineError('This chapter is closed.', 409);
     const trigger = this.store.message(prev.triggerMessageId)!;
     const run = this.createRunFor(d, prev.participantId, trigger, prev.rootId, false, prev.kind);
     this.store.patchMessageMeta(m.id, { supersededBy: `run:${run.id}` });
@@ -241,8 +241,8 @@ export class Engine {
 
   setMode(discussionId: string, patch: { mode?: Mode; autoLimit?: number; settleCeiling?: number; approveEach?: boolean }) {
     const d = this.mustDiscussion(discussionId);
-    if (patch.autoLimit != null && (patch.autoLimit < 0 || patch.autoLimit > 50)) throw new EngineError('autoLimit must be 0–50');
-    if (patch.settleCeiling != null && (patch.settleCeiling < 1 || patch.settleCeiling > 100)) throw new EngineError('settleCeiling must be 1–100');
+    if (patch.autoLimit != null && (patch.autoLimit < 0 || patch.autoLimit > 50)) throw new EngineError('The automatic reply limit must be from 0 to 50.');
+    if (patch.settleCeiling != null && (patch.settleCeiling < 1 || patch.settleCeiling > 100)) throw new EngineError('The maximum number of automatic replies must be from 1 to 100.');
     const next = this.store.updateDiscussion(d.id, patch);
     // Switching to manual stops any chain in progress from launching more automatic turns.
     if (patch.mode === 'manual') this.interruptAutomaticChains(d.id, 'mode_manual');
@@ -291,13 +291,13 @@ export class Engine {
    */
   wrapUp(discussionId: string, synthesizerId?: string, purpose: 'synthesis' | 'chapter' = 'synthesis') {
     const d = this.mustDiscussion(discussionId);
-    if (d.status === 'ended') throw new EngineError('Discussion has ended', 409);
+    if (d.status === 'ended') throw new EngineError('This chapter is closed.', 409);
     if (d.status === 'wrapping') return;
     const people = this.store.participants(d.groupId);
-    if (!people.length) throw new EngineError('No participants to write the synthesis');
+    if (!people.length) throw new EngineError('No agent is available to write the wrap-up.');
     const group = this.store.group(d.groupId)!;
     const synth = synthesizerId ?? group.synthesizerId ?? people[0].id;
-    if (!people.some(p => p.id === synth)) throw new EngineError('Synthesizer is not a participant');
+    if (!people.some(p => p.id === synth)) throw new EngineError('The agent chosen to write the wrap-up is not in this chat.');
     this.store.updateDiscussion(d.id, { status: 'wrapping', wrapError: null });
     this.store.closeAllBudgets(d.id, 'wrap_up');
     for (const r of this.store.runs(d.id, ['queued', 'awaiting_approval'])) {
@@ -356,7 +356,7 @@ export class Engine {
   private createRunFor(d: Discussion, participantId: string, trigger: Message, rootId: string, automatic: boolean,
     kind: Run['kind'] = 'reply'): Run {
     const p = this.store.participant(participantId);
-    if (!p) throw new EngineError('Unknown participant');
+    if (!p) throw new EngineError('Agent not found.');
     const { model, effort } = effectiveSettings(d, p);
     const fresh = this.store.discussion(d.id)!;
     return this.store.createRun({
@@ -434,7 +434,7 @@ export class Engine {
       const freshSession = !existing || existing.fingerprint !== fp;
       if (existing && existing.fingerprint !== fp) {
         await adapter.closeSession(sessionKey(d.id, p.id, existing.fingerprint)).catch(() => {});
-        if (stateful) this.notice(d.id, `${p.name}'s settings changed, so a new ${providerLabel(p.provider)} session was started with a catch-up of this discussion.`);
+        if (stateful) this.notice(d.id, `${p.name}'s settings changed, so ${p.name} started afresh with a summary of this chapter so far.`);
       }
       const packet = buildTurn(deps, {
         messages, cursorSeq: freshSession ? 0 : existing!.cursorSeq, stateful, freshSession,
@@ -668,16 +668,16 @@ export class Engine {
       const people = this.store.discussionParticipants(d.id);
       const names = unrouted.map(u => people.find(p => p.id === u.participantId)?.name).filter(Boolean).join(', ');
       const text = reason === 'limit'
-        ? `Automatic turn limit reached (${b?.launches}/${b?.maxAuto}). ${names} was not invoked. Mention them yourself to continue.`
-        : reason === 'settled' ? `The participants marked this exchange settled. ${names} was not invoked.`
-          : reason === 'needs_owner' ? `A participant needs your input. Automatic turns paused.`
-              : reason === 'wrap_up' ? `Wrapping up. ${names} was not invoked.`
-                : `${names} was not invoked (${reason.replace(/_/g, ' ')}).`;
+        ? `Automatic reply limit reached (${b?.launches} of ${b?.maxAuto}). ${names} did not reply. Mention ${names} to continue.`
+        : reason === 'settled' ? `The agents agreed, so ${names} did not reply.`
+          : reason === 'needs_owner' ? `An agent needs your input. Automatic replies are paused.`
+              : reason === 'wrap_up' ? `Writing the wrap-up, so ${names} did not reply.`
+                : `${names} did not reply (${reason.replace(/_/g, ' ')}).`;
       this.notice(d.id, text, msg.rootId ?? undefined);
     } else if (tokens.needsOwner || (budget?.mode === 'settle' && this.store.budget(run.rootId)?.closed)) {
       const b = this.store.budget(run.rootId)!;
-      if (b.closeReason === 'needs_owner') this.notice(d.id, 'A participant needs your input. Automatic turns paused.', msg.rootId ?? undefined);
-      else if (b.closeReason === 'settled') this.notice(d.id, 'The participants marked this exchange settled.', msg.rootId ?? undefined);
+      if (b.closeReason === 'needs_owner') this.notice(d.id, 'An agent needs your input. Automatic replies are paused.', msg.rootId ?? undefined);
+      else if (b.closeReason === 'settled') this.notice(d.id, 'The agents agreed. Automatic replies have stopped.', msg.rootId ?? undefined);
     }
   }
 
@@ -728,7 +728,7 @@ export class Engine {
 
   private mustDiscussion(id: string) {
     const d = this.store.discussion(id);
-    if (!d) throw new EngineError('Discussion not found', 404);
+    if (!d) throw new EngineError('Chapter not found.', 404);
     return d;
   }
 

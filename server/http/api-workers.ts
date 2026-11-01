@@ -24,8 +24,8 @@ export function registerWorkerRoutes(r: Router, deps: {
   const wrap = async <T>(fn: () => T | Promise<T>): Promise<T> => {
     try { return await fn(); } catch (e) { const s = (e as { status?: number }).status; throw s && !(e instanceof HttpError) ? new HttpError(s, (e as Error).message) : e; }
   };
-  const project = (id: string) => { if (!store.project(id)) throw new HttpError(404, 'project not found'); return id; };
-  const ticket = (id: string) => { const t = tickets.get(id); if (!t) throw new HttpError(404, 'ticket not found'); return t; };
+  const project = (id: string) => { if (!store.project(id)) throw new HttpError(404, 'Project not found.'); return id; };
+  const ticket = (id: string) => { const t = tickets.get(id); if (!t) throw new HttpError(404, 'Ticket not found.'); return t; };
 
   r.get('/projects/:id/orchestrator/settings', ({ params }) => { const pid = project(params.id); return withNotes(pid, settings.get(pid)); });
   r.patch('/projects/:id/orchestrator/settings', ({ params, body }) => wrap(async () => {
