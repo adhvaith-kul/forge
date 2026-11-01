@@ -14,7 +14,8 @@ tree connectors, the braille spinner).
 
 ## Stylesheets
 `palettes.css` (generated colour) → `tokens.css` (derived tints, type, space, shape, motion, layout) → `base.css` (reset,
-type, Markdown, spinner) → `web/src/ui/ui.css` (component set) → `app.css` (screens). Components use tokens only; a
+type, Markdown, spinner) → `web/src/ui/ui.css` (component set) → `app.css` (screens) → `shell.css` (page header,
+workspace, sidebar navigation, Inbox, Library, palette) → one file per stage body (`<stage>.css`). Components use tokens only; a
 one-off value needs a comment saying why.
 
 ## Tokens
@@ -172,22 +173,27 @@ sets its own rhythm on top of the grid, still in monospace:
   filled chip, so it doesn't break the line rhythm;
 - an optional participant-coloured left rule (`rule`) replaces the old message box.
 
-### Discussion header and routing
+### Page header (`ui/PageHeader.tsx`) and room controls
 ```
-Product › Chapter 4                       [ GP CL ▾ ]  [ Close chapter ]  [ Wrap up ]  ▣³  ⋯
-…
-To: GP GPT ▾ · Reply only when asked ▾                                  [ + New topic ]  ?
-❯ Message GPT…                                                                           →
+1 Define › Chapter 4   [Spec|Chat]                 ● 2 replies   ▣  (PM TL ▾)  [Close chapter… ▾]  ⋯
 ```
-- **Title** `Room › Chapter n`: truncates, keeps at least 16ch, and is never pushed out by the controls.
-- **Participants** (avatars ▾) open a list; a row opens that person's model and effort for this discussion or the group.
-- **Close chapter** (files it; the lead proposes a title) and **Wrap up** (synthesis and review of the current chapter;
-  ends nothing); the **pane toggle** carries only the Review count; **⋯** holds the usage meter (first row, opens Usage),
-  New topic, Briefing, the read-only repository with its commit, Room settings, Accounts and Appearance.
-- Every header control is one height, the small row (`--row-xs`): `btn-sm`; icon buttons, segmented switches and chips in a
-  `.chat-head` take the same size (ui.css); avatars 16px inside the participants button.
-- **Collapse order** (container queries on the discussion pane): < 640px participants become "n ▾"; < 520px Close chapter
-  and Wrap up become icon buttons; < 400px the chapter label hides.
+- One header on every page, one row: `n Stage › object`, the view switch, then (right) the stage's activity, its controls,
+  its one primary action and ⋯. Pages are siblings: no back arrows (Usage, Settings, Inbox and Library use the same
+  header). Narrow windows (< 900px) show a sidebar button first.
+- **Names:** the stage's name as the sidebar says it (Define, Design, Plan, Build), never the room's ("Product" is the
+  title's tooltip). The object is what the page shows inside the stage: a chapter, a document, a ticket.
+- **View switch** (`Segmented`) sits right after the title on every stage, e.g. Define **Spec · Chat**, Plan **Roadmap ·
+  Chat**, the Inbox's stage filter, the Library's sections.
+- **⋯ holds only this page's actions and settings.** A room's ⋯: Briefing, Repository ▸ (read-only, with its commit), Chat
+  settings. Build's ⋯: Build settings. App things (Appearance, Accounts, Usage) live in Settings and the palette only; the
+  project menu holds projects, New project, Project settings and Archived projects.
+- **One chapter control:** "Close chapter… ▾" opens Wrap up (summarise and review; the chapter stays open) and Close
+  chapter (files it and starts the next; ⌥N). The composer has no "+ New topic".
+- **Activity:** `HeaderActivity` shows "● n replies" (rooms) or "● n agents working" (Build). In a room the activity line
+  above the composer ("PM is replying · Stop") is the one global Stop; the header adds Stop only when the conversation is
+  not on screen (Define's Spec view).
+- Every header control is the small row height (`--row-xs`). Container queries on the page: < 640px the object and meta
+  hide; < 520px the activity keeps only its dot.
 - **Routing lives in the composer:** the To: line holds the recipients and the discussion mode — "Reply only when asked",
   "Automatic, up to N turns", "Until they settle" (`MODE_LABEL` / `modeLabel` in `lib.ts`). While anything runs, one
   status line above the composer says who is replying, waiting or next, with Stop.
@@ -217,32 +223,38 @@ To: GP GPT ▾ · Reply only when asked ▾                                  [ +
 - **Retries:** a failure that was retried shows as one muted line, on the text column, linking to its retry through the
   explicit `meta.retriedAs` the engine writes; nothing is matched by time or text.
 
-### Sidebar
-- **Selection:** the stage whose room (or Plan's Roadmap view, or Build) is shown is the one highlighted row. Chapter rows
-  are jump links, never selected.
-- **Stage status:** one fact per stage, at most 20 characters (`STATUS_MAX`, tested with two-digit counts), so it never
-  truncates beside the stage name; the full counts are its tooltip. Plan picks its fact in a fixed priority: building →
-  Ready → all done → items.
-- **Chapters:** under 1 Define, 2 Design and 3 Plan, the room's past chapters hang as a tree (newest first, at most 8 before
-  "Show all (n)"), behind a fold row "n past chapters" (`Twisty`): open for the stage being shown and closed for the
-  others by default; the owner's toggles are remembered per project; a chapter waiting for confirmation keeps its list open. A row shows the title (the full
-  divider text and summary in its tooltip) and scrolls the room to that chapter, unfolded. A chapter waiting for the owner
-  to confirm its title carries an amber "confirm" status (it needs you). There is no way to create groups or discussions.
+### Sidebar (navigation only)
+```
+◆ Learning Platform ▾
+⌕ Search…            ⌘K      ← opens the command palette
+▣ Inbox               8      ← amber badge: everything waiting for you (⌥0)
+1 Define        2 to you     ← amber badge opens the Inbox filtered to the stage
+2 Design        design draft
+3 Plan          4 building
+4 Build         4 to you
+──────────────
+⌄ 3 past chapters            ← the current stage's chapters only
+Library
+Usage        Claude 5 h 41%  ← the live plan limit
+Settings
+```
+- **One status per stage, one rule** (`stageStatus.ts`): if anything in the stage waits for the owner, the status is the
+  amber "n to you" — the Inbox's explicit count for that stage — and it opens the Inbox filtered to the stage; otherwise a
+  neutral fact in `--ink-3` ("spec approved", "4 building"), at most 20 characters (`STATUS_MAX`), the full counts in the
+  tooltip. An unapproved draft never reads "approved": any spec draft wins.
+- **Chapters:** only the current stage's past chapters (newest first, 8 before "Show all n"), behind a fold row that is
+  open by default; the owner's toggle is remembered per project and stage. A chapter waiting for its title says "to
+  confirm".
+- Not here: the roadmap outline (Plan is the outline), other stages' chapter trees, search results (the palette).
+- **Rail** (900–1179px): stage numbers keep their "to you" counts; the Inbox keeps its badge.
 
-### Roadmap: outline, Plan, and a discussion's tab
-- **Sidebar outline** (under 3 Plan; `roadmapOutline.ts`): phases with status glyph and done/total steps; a phase shows
-  its features when the owner opened it, or when it is the current phase (the first neither done nor dropped) and the
-  owner has not closed it — the owner's choice is remembered and always wins. Steps never appear. A ● marks rows with
-  unseen changes; "● n changes" opens Plan with its change list. A row opens Plan with that item selected. ⌥R (matched
-  on `e.code` KeyR, since ⌥R types ® on macOS) shows or hides the outline.
+### Roadmap: Plan, and a discussion's tab
 - **Plan is the editor:** the full tree on the left, the selected item's details in the shared `SidePane` (Esc closes it
   and returns focus to the row, ⌥Enter widens it). "Changes since you last looked (n)" is a toggle in the toolbar; the
   list (with Undo and Mark all seen) shows only when it is on. Items selected from elsewhere are revealed (ancestors
   expanded, scrolled into view). With nothing selected the right side shows the first Next up item's details (server
   data); with no Next up item the tree takes the full width — never an empty placeholder.
-- **A discussion's Roadmap tab** lists only this discussion: "Changed in this discussion" (from
-  `GET /projects/:id/roadmap/events?discussion=`, each with Undo; a message's roadmap chip highlights that reply's
-  changes) and "Items from this discussion" (`createdInDiscussion`), each opening Plan. Editing happens in Plan.
+- **A discussion's Roadmap tab** (LEGACY side pane) lists only this discussion's changes and items, each opening Plan.
 
 ### Chart overflow
 When the Team chart is wider than its card, `[ n more columns → ]` and `[ ← n ]` sit above it at its two edges. n counts
@@ -275,19 +287,17 @@ Attempt log spec ▾   ● Draft v12                     [ Edit ]  Approve  ⋯
   (Knowledge | Sources). In the pinned pane "Documents" shows as "Docs" (the long label stays the accessible name) and
   the widen control is hidden, so no tab hides behind scrolling.
 
-### Responsive layout (`web/src/layout.ts`)
-Explicit window-width breakpoints; the window width and the owner's pin are the only inputs.
+### Responsive layout (`web/src/layout.ts`, `ui/StageWorkspace.tsx`)
+Explicit window-width breakpoints; nothing is measured.
 
-| Window | Sidebar | Right pane |
-|---|---|---|
-| ≥ 1500px | 264px column | docked 440px; open by default, remembered per discussion |
-| 1180–1499px | 264px column | drawer 480px over the chat, closed by default; pinnable (docked at 360px) only while the chat keeps 560px |
-| 900–1179px | 44px rail of stage numbers; expands over the chat on hover or focus | overlay drawer |
-| < 900px | overlay | overlay drawer; the pane gutter drops to 1ch |
+| Window | Sidebar | A stage's right column (StageWorkspace) | LEGACY side pane (Design, Plan rooms) |
+|---|---|---|---|
+| ≥ 1500px | 232px column | docked, 360–720px, remembered | docked 440px |
+| 1180–1499px | 232px column | docked, never a dimming drawer | drawer 480px, pinnable |
+| 900–1179px | 44px rail with counts | overlay from the right, closed by default | overlay drawer |
+| < 900px | overlay | overlay | overlay drawer; the gutter drops to 1ch |
 
-Esc closes a drawer and focus returns to the pane toggle. The pin control explains a refused pin ("Too narrow to pin…").
-Every pane shares one horizontal gutter, the registered length `--pane-gutter` (2ch), so the frame label, the first
-header control, the content and the composer start on the same column (see Alignment).
+Esc closes an overlay. Every pane shares one horizontal gutter, `--pane-gutter` (2ch).
 
 ### Stages (the assembly line)
 The sidebar lists a project's stages in order, each with a one-line status (fixed formats in `web/src/stageStatus.ts`
@@ -329,6 +339,63 @@ the old `/roadmap` and `/work` URLs are replaced by `/plan` and `/build/…`.
 always exactly one row: the label is cut with … (full text in the tooltip) and the version never hides. Build has sub-tabs — Overview (Work mode, Needs
 you, a working › checks › review › merge strip per ticket, the CTO's latest update), Team (org chart + transcript),
 Tickets, Merges, CTO (chat, questions, decisions, notes) — and a gear for its settings (Reviews and merging; the CTO).
+
+## How to build a stage body (the shell's building blocks)
+Every page is sidebar + `PageHeader` + body. A stage body puts **the stage's output as the main surface on the left and
+its conversation (or details) in a docked column on the right**. Four blocks, each with small props; put the stage's CSS
+in `web/src/styles/<stage>.css` (imported once in `main.tsx`), shell CSS lives in `styles/shell.css`.
+
+**`PageHeader`** (`ui/PageHeader.tsx`) — `n`, `title` (the stage name), `titleTip`, `object` ("Chapter 4", a document, a
+ticket), `meta`, `views` ({ label, value, options, onChange } → the Segmented view switch), `activity`
+(`<HeaderActivity count label onStop? />`), `actions` (secondary controls), `primary` (the one primary Button), `menu`
+(`close => <MenuItem…/>`, this page's actions only).
+
+**`StageWorkspace`** (`ui/StageWorkspace.tsx`) — `id` (remembers width and open state per stage view, this browser),
+`main`, `column`, `columnLabel`, `columnHeader?`, `defaultWidth?` (360–720, default 440), `defaultOpen?`, `mainLabel?`.
+≥ 1180px the column is docked and resizable (drag; on the focused handle ← → 16px, ⇧ 64px, Home/End, Enter hides,
+double-click resets); < 1180px it is an overlay. `ColumnToggle { id, label }` is the header button for the same column;
+`useWorkspaceColumn(id)` gives `{ shown, setOpen, toggle, width }` (e.g. a chip that opens the column).
+
+**`RoomConversation`** (`components/RoomConversation.tsx`) — `variant` ('full' | 'column'), `onProviders`. It renders the
+open room's chapters, messages, activity line, composer and chapter confirm bar. Its header controls are separate exports
+for the PageHeader: `RoomParticipants { onSettings }`, `ChapterMenu`, `roomMenuItems({ onBriefing, onSettings })`,
+`useRoomActivity()` (→ `{ count, stop }`) and `useRoomShortcuts()` (⌥N; call once per room page). Wrap up opens with
+`openWrapUp()` from the store.
+
+**`InboxList`** (`components/Inbox.tsx`) — `stage?` (one stage's items, no headers), `emptyText?`. The rows act in place
+(Approve, Confirm, Answer…, Review merge) and `openItem(item)` goes to each item's place. Build's "Needs you" is
+`<InboxList stage="build" />`.
+
+The reference example is Define (`components/Chat.tsx → DefineRoom`):
+```tsx
+<main className="chat page-main" aria-label="Define">
+  <RoomHeader stage="define" views={{ label: 'Define view', value: view, onChange: setDefineView,
+    options: [{ value: 'spec', label: 'Spec' }, { value: 'chat', label: 'Chat' }] }}
+    extra={view === 'spec' ? <ColumnToggle id="define" label="Conversation" /> : undefined} … />
+  {view === 'chat'
+    ? <RoomConversation variant="full" onProviders={onProviders} />
+    : <StageWorkspace id="define" mainLabel="Spec" columnLabel="Conversation" defaultWidth={520}
+        columnHeader={<><span className="ws-column-name">Chat</span><span className="ws-column-meta">Chapter 4</span></>}
+        main={<div className="ws-doc"><DocumentsTab /></div>}
+        column={<RoomConversation variant="column" onProviders={onProviders} />} />}
+</main>
+```
+Rules: the main surface is the stage's output, never a placeholder; one primary action per page; stage-specific
+settings go in the page's ⋯; nothing new uses the LEGACY side pane (`DocsPane`, still beside the Design and Plan rooms
+until their bodies replace it — `store.hasLegacyPane`). Pane tabs that other code still opens (`setRightTab`) route
+explicitly on pages without it: Review → Inbox, Knowledge/Sources → Library, Roadmap → Plan, Documents → Define's Spec.
+
+### Inbox (`/p/<id>/inbox`, ⌥0)
+One list of explicit kinds from `GET /projects/:id/inbox` (server/http/api-inbox.ts lists which event creates and which
+clears each). Grouped by stage (project-wide last), oldest first. A row: kind (amber), title, "Stage › where", age, a
+second fact, the one inline action and Open. Decisions and CTO questions answer in place. The browser tab shows
+`(n) Project · Assembly Line`.
+
+### Command palette (⌘K)
+Go to stages and views, the Inbox, Library sections, Usage, Settings tabs, chapters, documents, screens, roadmap items,
+tickets and projects; run commands (Wrap up, Close chapter, New project, Project settings, Work mode, light/dark). Matching
+is a case-insensitive substring of each entry's name; sections keep a fixed order and entries their own (no ranking).
+From three characters it also lists chat messages that contain the words (the server's full-text search).
 
 ## Principles
 1. **Structure encodes information.** A frame, glyph, colour or label appears only if it tells you something. Colour in the changes view means added, removed or changed; status colours mean status.
