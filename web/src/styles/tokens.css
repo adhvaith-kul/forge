@@ -75,6 +75,7 @@
   --r-control: 6px;
   --r-pane: 10px;
   --r-box: 12px;
+  --r-mark: 5px;   /* a participant's role mark (RoleMark) */
   --focus-ring: 1px solid var(--accent);
 
   /* marks */

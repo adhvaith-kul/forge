@@ -867,4 +867,17 @@ CREATE TABLE mockup_notes (
 );
 CREATE INDEX mockup_notes_doc ON mockup_notes(document_id, status, created_at);
 `,
+  /* 21 — Role icons (docs/DESIGN.md → Participants). A participant's icon is an explicit field: one of the fixed ids in
+     server/core/role-icons.ts, or NULL (the UI shows its initials). Existing rows are backfilled by an exact, listed
+     mapping of the built-in role titles only (rooms.ts ROLE_NAMES, the Designer, the web's role presets); every other
+     participant keeps NULL until the owner picks an icon. */ `
+ALTER TABLE participants ADD COLUMN icon TEXT;
+UPDATE participants SET icon = CASE role_title
+  WHEN 'Product Manager' THEN 'pm'
+  WHEN 'Technical Lead' THEN 'tech-lead'
+  WHEN 'UI/UX Designer' THEN 'designer'
+  WHEN 'Critical Reviewer' THEN 'reviewer'
+END
+WHERE role_title IN ('Product Manager', 'Technical Lead', 'UI/UX Designer', 'Critical Reviewer');
+`,
 ];

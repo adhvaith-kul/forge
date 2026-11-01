@@ -63,7 +63,7 @@ export function registerDesignRoutes(r: Router, deps: DesignDeps) {
       store.addParticipant({ groupId: g.id, ...designerParticipant(s.model, s.effort) });
       for (const p of copies) {
         store.addParticipant({ groupId: g.id, name: p.name, handle: p.handle, provider: p.provider, model: p.model, effort: p.effort,
-          roleTitle: p.roleTitle, rolePrompt: p.rolePrompt, color: p.color });
+          roleTitle: p.roleTitle, rolePrompt: p.rolePrompt, color: p.color, icon: p.icon });
       }
       store.createDiscussion({ groupId: g.id, topic });
       return { group: store.group(g.id), participants: store.participants(g.id, true), discussions: store.discussions(g.id) };

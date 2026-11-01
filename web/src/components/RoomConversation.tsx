@@ -12,7 +12,7 @@ import {
 import type { ChapterView, Discussion, DiscussionView, Effort, Message, Mode, Participant, RoomView, Run } from '../types.ts';
 import { CTO_PERSON, EFFORT_LABEL, MODE_DESC, modeLabel, REASON_LABEL, participantInk, providerLabel, relativeDay } from '../lib.ts';
 import {
-  Avatar, Banner, Button, ClaudeStar, EmptyState, Icon, IconButton, Menu, MenuGroup, MenuItem, MenuItemRadio, Popover,
+  RoleMark, Banner, Button, ClaudeStar, EmptyState, Icon, IconButton, Menu, MenuGroup, MenuItem, MenuItemRadio, Popover,
   RadioGroup, Submenu, Chip, Card, Prose, LinkButton, RowButton, Twisty, Status, Dialog, Field, cx,
 } from '../ui/index.ts';
 import { LiveRun, MessageItem } from './MessageItem.tsx';
@@ -143,7 +143,6 @@ export function RoomConversation({ variant = 'full', onProviders, welcome }: Roo
           {items}
           {optimistic.map(o => (
             <article key={o.clientId} className={`msg msg-owner optimistic${o.error ? ' failed' : ''}`}>
-              <span className="msg-avatar"><Avatar name="You" size={32} owner /></span>
               <header className="msg-head"><span className="msg-name msg-you">You</span><span className="msg-time">{o.error ? 'not sent' : 'sending…'}</span></header>
               <Prose className="msg-body is-owner"><span className="pre-wrap">{o.text}</span>
                 {o.error && (
@@ -256,19 +255,23 @@ function RoomMenuItems({ onBriefing, onSettings }: { onBriefing: () => void; onS
   </>;
 }
 
-/** The participants: their avatars ▾ (or "n ▾" in a narrow header), opening a list; a row opens that person's settings. */
+/** How many role marks the header shows before "+n". */
+const PEOPLE_SHOWN = 4;
+
+/** The participants: their role marks ▾ (or "n ▾" in a narrow header), opening a list; a row opens that person's settings. */
 function ParticipantsMenu({ people, d, onSettings }: { people: Participant[]; d?: Discussion; onSettings: (participantId?: string) => void }) {
   const names = joinList(people.map(p => p.name));
   return (
     <Popover kind="dialog" label="Agents" placement="bottom-end" width={340} panelClassName="pp-panel" trigger={({ triggerProps }) => (
       <Button size="sm" {...triggerProps} aria-label={`Agents: ${names}`} data-tip={`Agents: ${names}`}>
         <span className="people-avatars" aria-hidden="true">
-          {people.map(p => (
+          {people.slice(0, PEOPLE_SHOWN).map(p => (
             <span key={p.id} className="people-avatar">
-              <Avatar name={p.name} color={p.color} size={16} />
+              <RoleMark p={p} />
               {d?.overrides[p.id] && <span className="pbadge-dot" />}
             </span>
           ))}
+          {people.length > PEOPLE_SHOWN && <span className="people-more">+{people.length - PEOPLE_SHOWN}</span>}
         </span>
         <span className="people-count" aria-hidden="true">{people.length}</span>
         <Twisty open />
@@ -300,7 +303,7 @@ function ParticipantsPanel({ people, d, close, onEditRole }: {
         const effort = o && 'effort' in o ? o.effort : x.effort;
         return (
           <li key={x.id}><RowButton className="pp-row" onClick={() => setSelected(x.id)} aria-label={`${x.name} settings`}>
-            <Avatar name={x.name} color={x.color} size={20} />
+            <RoleMark p={x} />
             <span className="pp-row-name">{x.name}</span>
             <span className="pp-row-role">{x.roleTitle}</span>
             <span className="pp-row-model">{model}{effort ? ` · ${EFFORT_LABEL[effort] ?? effort}` : ''}{o ? ' · this chapter' : ''}</span>
@@ -362,7 +365,7 @@ function ParticipantPopover({ p, d, override, close, onEditRole }: {
   return (
     <div className="pp">
       <header className="pp-head">
-        <Avatar name={p.name} color={p.color} size={32} />
+        <RoleMark p={p} size={24} />
         <div className="pp-id">
           <strong>{p.name}</strong>
           <span className="pp-sub">{p.roleTitle && <span>{p.roleTitle}</span>}<span>{providerLabel(p.provider)}</span></span>
@@ -509,7 +512,7 @@ function Welcome({ people, guests, room, mode, autoLimit, active }: {
       <ul>
         {people.map(p => (
           <li key={p.id}>
-            <Avatar name={p.name} color={p.color} size={24} />
+            <RoleMark p={p} />
             <span className="welcome-name">{p.name}{room?.leadId === p.id ? ' (lead)' : ''}</span>
             <span className="welcome-role">{p.roleTitle}</span>
             <span className="welcome-model">{p.model}{p.effort ? ` · ${EFFORT_LABEL[p.effort] ?? p.effort}` : ''}</span>

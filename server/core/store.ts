@@ -1,6 +1,7 @@
 // Typed data access for the conversation domain. All writes are synchronous SQLite calls.
 import { type Db, newId, nowIso, json, tx } from '../db/index.ts';
 import type { Effort, LimitsReported, ProviderId, UsageMeasured } from '../providers/types.ts';
+import type { RoleIcon } from './role-icons.ts';
 
 export type Mode = 'manual' | 'auto' | 'settle';
 export type DiscussionStatus = 'active' | 'wrapping' | 'ended';
@@ -39,6 +40,8 @@ export interface Group {
 export interface Participant {
   id: string; groupId: string; name: string; handle: string; provider: ProviderId; model: string;
   effort: Effort | null; roleTitle: string; rolePrompt: string; color: string; position: number; active: boolean; createdAt: string;
+  /** The role icon (one of ROLE_ICONS, role-icons.ts), chosen explicitly; null shows the participant's initials. */
+  icon: RoleIcon | null;
 }
 /**
  * A chapter's lifecycle (a room's discussions are its chapters): open (the room's current chapter) → closing (the owner
@@ -145,6 +148,7 @@ const mapGroup = (r: Row): Group => ({
 const mapParticipant = (r: Row): Participant => ({
   id: r.id, groupId: r.group_id, name: r.name, handle: r.handle, provider: r.provider, model: r.model, effort: r.effort,
   roleTitle: r.role_title, rolePrompt: r.role_prompt, color: r.color, position: r.position, active: !!r.active, createdAt: r.created_at,
+  icon: r.icon ?? null,
 });
 const mapDiscussion = (r: Row): Discussion => ({
   id: r.id, groupId: r.group_id, topic: r.topic, status: r.status, mode: r.mode, autoLimit: r.auto_limit,
@@ -253,7 +257,7 @@ export class Store {
 
   // ---------- participants ----------
   addParticipant(p: { groupId: string; name: string; handle?: string; provider: ProviderId; model: string; effort?: Effort | null;
-    roleTitle?: string; rolePrompt?: string; color?: string }): Participant {
+    roleTitle?: string; rolePrompt?: string; color?: string; icon?: RoleIcon | null }): Participant {
     const id = newId('a_');
     const handle = (p.handle ?? p.name).replace(/[^A-Za-z0-9_-]/g, '');
     if (!handle) throw new Error('participant needs a handle made of letters, digits, _ or -');
@@ -262,9 +266,9 @@ export class Store {
     const clash = this.db.prepare('SELECT 1 FROM participants WHERE group_id=? AND lower(handle)=lower(?)').get(p.groupId, handle);
     if (clash) throw new Error(`handle @${handle} already used in this group`);
     this.db.prepare(`INSERT INTO participants (id, group_id, name, handle, provider, model, effort, role_title, role_prompt, color,
-      position, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`)
+      position, created_at, icon) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`)
       .run(id, p.groupId, p.name, handle, p.provider, p.model, p.effort ?? null, p.roleTitle ?? '', p.rolePrompt ?? '',
-        p.color ?? '#6b7280', pos, nowIso());
+        p.color ?? '#6b7280', pos, nowIso(), p.icon ?? null);
     return this.participant(id)!;
   }
   participant(id: string) { const r = this.db.prepare('SELECT * FROM participants WHERE id=?').get(id); return r ? mapParticipant(r) : undefined; }
@@ -284,11 +288,11 @@ export class Store {
       WHERE r.discussion_id = ? AND p.group_id != ? ORDER BY p.position`).all(discussionId, d.groupId).map(mapParticipant);
     return [...members, ...guests];
   }
-  updateParticipant(id: string, patch: Partial<Pick<Participant, 'name' | 'model' | 'effort' | 'roleTitle' | 'rolePrompt' | 'color' | 'active' | 'provider'>>) {
+  updateParticipant(id: string, patch: Partial<Pick<Participant, 'name' | 'model' | 'effort' | 'roleTitle' | 'rolePrompt' | 'color' | 'active' | 'provider' | 'icon'>>) {
     const cur = this.participant(id); if (!cur) throw new Error('participant not found');
     const n = merge(cur, patch);
-    this.db.prepare(`UPDATE participants SET name=?, provider=?, model=?, effort=?, role_title=?, role_prompt=?, color=?, active=? WHERE id=?`)
-      .run(n.name, n.provider, n.model, n.effort, n.roleTitle, n.rolePrompt, n.color, n.active ? 1 : 0, id);
+    this.db.prepare(`UPDATE participants SET name=?, provider=?, model=?, effort=?, role_title=?, role_prompt=?, color=?, active=?, icon=? WHERE id=?`)
+      .run(n.name, n.provider, n.model, n.effort, n.roleTitle, n.rolePrompt, n.color, n.active ? 1 : 0, n.icon, id);
     return this.participant(id)!;
   }
 

@@ -326,8 +326,8 @@ if (!app.store.projects().length) {
   const group = app.store.createGroup({ projectId: project.id, name: 'Architecture', defaultMode: 'manual' });
   // This group chat becomes the Product room (explicit; the others of its stage are archived by Rooms.ensure).
   app.store.markRoom(group.id);
-  app.store.addParticipant({ groupId: group.id, name: 'GPT', provider: 'chatgpt', model: 'fake-large', effort: 'high', roleTitle: 'Product Manager', color: '#2F7478' });
-  app.store.addParticipant({ groupId: group.id, name: 'Claude', provider: 'claude-cli', model: 'fake-large', effort: 'high', roleTitle: 'Technical Lead', color: '#A24D37' });
+  app.store.addParticipant({ groupId: group.id, name: 'GPT', provider: 'chatgpt', model: 'fake-large', effort: 'high', roleTitle: 'Product Manager', icon: 'pm', color: '#2F7478' });
+  app.store.addParticipant({ groupId: group.id, name: 'Claude', provider: 'claude-cli', model: 'fake-large', effort: 'high', roleTitle: 'Technical Lead', icon: 'tech-lead', color: '#A24D37' });
   const firstDisc = app.store.createDiscussion({ groupId: group.id, topic: 'Assessment engine' });
   seedUsageHistory(firstDisc.id, group.id);
   seedWorkUsageHistory(project.id, 1);
@@ -340,8 +340,8 @@ if (!app.store.projects().length) {
     const billing = app.store.createProject({ name: 'Billing Platform', description: 'Usage-based billing for the API.',
       instructions: 'Invoices must be reproducible from raw usage events.' });
     const payments = app.store.createGroup({ projectId: billing.id, name: 'Payments', defaultMode: 'manual' });
-    const pg = app.store.addParticipant({ groupId: payments.id, name: 'GPT', provider: 'chatgpt', model: 'fake-large', effort: 'high', roleTitle: 'Product Manager', color: '#2F7478' });
-    app.store.addParticipant({ groupId: payments.id, name: 'Claude', provider: 'claude-cli', model: 'fake-large', effort: 'high', roleTitle: 'Technical Lead', color: '#A24D37' });
+    const pg = app.store.addParticipant({ groupId: payments.id, name: 'GPT', provider: 'chatgpt', model: 'fake-large', effort: 'high', roleTitle: 'Product Manager', icon: 'pm', color: '#2F7478' });
+    app.store.addParticipant({ groupId: payments.id, name: 'Claude', provider: 'claude-cli', model: 'fake-large', effort: 'high', roleTitle: 'Technical Lead', icon: 'tech-lead', color: '#A24D37' });
     const pd = app.store.createDiscussion({ groupId: payments.id, topic: 'Invoice generation' });
     app.artifacts.create({ projectId: billing.id, groupId: payments.id, discussionId: pd.id, title: 'Invoicing spec', authorKind: 'owner',
       content: '# Invoicing\n\n## Usage events\nEvents are immutable and idempotent by event id.\n' });
@@ -574,7 +574,7 @@ function seedSpecEdits(projectId: string, discussionId: string, pmId: string, tl
 function seedChartProject(name: string, open: number, done: number) {
   const p = app.store.createProject({ name, description: 'Chart geometry fixture.' });
   const g = app.store.createGroup({ projectId: p.id, name: 'Product', defaultMode: 'manual' });
-  app.store.addParticipant({ groupId: g.id, name: 'GPT', provider: 'chatgpt', model: 'fake-large', effort: 'high', roleTitle: 'Product Manager', color: '#2F7478' });
+  app.store.addParticipant({ groupId: g.id, name: 'GPT', provider: 'chatgpt', model: 'fake-large', effort: 'high', roleTitle: 'Product Manager', icon: 'pm', color: '#2F7478' });
   app.store.createDiscussion({ groupId: g.id, topic: 'Scope' });
   app.orchSettings.update(p.id, { specialists: { qa: { enabled: false } } }, { openrouterReady: false });
   const rm = new Roadmap(app.db);
@@ -598,7 +598,7 @@ function seedDesign(projectId: string, defineGroupId: string) {
   const g = app.store.createGroup({ projectId, name: 'Screens', stage: 'design', defaultMode: 'manual' });
   const designer = app.store.addParticipant({ groupId: g.id, ...designerParticipant('fake-large', 'high') });
   const pm = app.store.participants(defineGroupId)[0];
-  app.store.addParticipant({ groupId: g.id, name: pm.name, provider: pm.provider, model: pm.model, effort: pm.effort, roleTitle: pm.roleTitle, color: pm.color });
+  app.store.addParticipant({ groupId: g.id, name: pm.name, provider: pm.provider, model: pm.model, effort: pm.effort, roleTitle: pm.roleTitle, icon: pm.icon, color: pm.color });
   const d = app.store.createDiscussion({ groupId: g.id, topic: 'Practice session screens' });
   const { message } = app.store.appendMessage({ discussionId: d.id, authorKind: 'owner', targets: [designer.id],
     text: '@Designer design the practice flow from the approved spec: the question list, a question, and the results.' });
@@ -766,7 +766,7 @@ function seedUsageHistory(discussionId: string, groupId: string) {
   const people = app.store.participants(groupId);
   const research = app.store.createGroup({ projectId: app.store.group(groupId)!.projectId, name: 'Research', defaultMode: 'manual' });
   const orP = app.store.addParticipant({ groupId: research.id, name: 'Scout', provider: 'openrouter', model: 'openai/gpt-test', effort: 'low',
-    roleTitle: 'Researcher', color: '#7D4F84' });
+    roleTitle: 'Researcher', icon: 'researcher', color: '#7D4F84' });
   const orD = app.store.createDiscussion({ groupId: research.id, topic: 'Market scan' });
   const plan: [string, string, string, string, number, number, number | null][] = [];
   for (let day = 13; day >= 0; day--) {
