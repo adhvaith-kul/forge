@@ -225,7 +225,7 @@ function MergeDecision({ m }: { m: MergeCard }) {
         <textarea className="control" rows={1} value={note} onChange={e => setNote(e.target.value)} maxLength={4000}
           aria-label="Note to the worker" placeholder="Note to the worker (needed to send it back)" />
         <Button size="sm" disabled={busy || !note.trim()} data-tip={note.trim() ? undefined : 'Write what the worker should change first'} onClick={() => void decide('reject')}>Send back</Button>
-        <Button size="sm" variant="primary" loading={busy} onClick={() => void decide('approve')}>Approve and merge</Button>
+        <Button size="sm" variant="positive" loading={busy} onClick={() => void decide('approve')}>Approve and merge</Button>
       </div>
     </div>
   );

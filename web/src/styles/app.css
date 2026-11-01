@@ -638,7 +638,7 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .merge-title { flex: 1 1 24ch; min-width: 0; font-weight: var(--w-strong); color: var(--ink); overflow-wrap: anywhere; }
 .merge-outcome { margin: 0; font-size: var(--text-small); color: var(--ink-2); }
 .merge-outcome.is-error { color: var(--danger); }
-.merge-reasons { padding: var(--s-1) 1ch; border-left: 2px solid var(--draft); background: var(--draft-tint); font-size: var(--text-small); }
+.merge-reasons { padding: var(--s-1) 1ch; border-left: 2px solid var(--draft); font-size: var(--text-small); }
 .merge-reasons ul { margin: var(--py-2) 0 0; padding-left: 2ch; }
 .merge-done { margin: 0; font-size: var(--text-small); color: var(--approved); }
 .merge-grid { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: var(--s-2) 3ch; }
@@ -856,7 +856,7 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 /* The action's glyph carries the amber (a symbol needs 3:1); its words stay in ink for 4.5:1 on the tint. */
 .chart-action-glyph { color: var(--draft); }
 .chart-box:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
-.chart-box.tone-attention { border-color: var(--draft); background: var(--draft-tint); }
+.chart-box.tone-attention { border-color: var(--line-strong); box-shadow: inset 2px 0 0 var(--draft); }
 .chart-box.tone-attention .chart-name, .chart-box.tone-attention .chart-icon { color: var(--ink); }
 .chart-box.tone-danger { border-color: var(--danger); background: var(--danger-tint); }
 .chart-box.tone-live { border-color: var(--accent); }
@@ -914,7 +914,7 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .starters-label { grid-row: 1 / span 3; line-height: var(--row-xs); color: var(--ink-3); }
 .starters > .starter { grid-column: 2; justify-self: start; }
 .starters-label::after { content: ":"; }
-.starter { height: auto; min-height: var(--row-xs); white-space: normal; text-align: left; color: var(--accent); }
+.starter { height: auto; min-height: var(--row-xs); white-space: normal; text-align: left; color: var(--ink-2); }
 
 /* A reply's roadmap changes, highlighted from its chip (Plan's change list). */
 .rm-event.is-focus { background: var(--accent-tint); }

@@ -54,7 +54,7 @@ export function Sidebar({ onNewProject, onProjectSettings, onPalette }: {
           <h2 className="nav-section" id="nav-stages">Stages</h2>
           <ol className="stage-list" aria-labelledby="nav-stages">
             {STAGES.map((id, i) => (
-              <li key={id} className={cx('stage', `stage-${id}`)}>
+              <li key={id}>
                 <StageRow id={id} n={i + 1} current={stage === id} status={stages?.find(x => x.id === id)} />
               </li>
             ))}

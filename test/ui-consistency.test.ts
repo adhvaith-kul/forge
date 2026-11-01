@@ -57,15 +57,16 @@ test('the chart overflow hints are buttons with a spoken count (keyboard reachab
   assert.match(chart, /\{right\} more column\{right === 1 \? '' : 's'\} →/);
 });
 
-test('L1/L3: inline code in chat prose is a 1px tinted underline (no fill or padding box); the owner\'s messages carry a tint', () => {
+test('L1/L3: inline code in chat prose is a 1px tinted underline (no fill or padding box); the owner\'s messages are raised boxes on the right', () => {
   const base = fs.readFileSync(path.join(web, 'styles', 'base.css'), 'utf8');
   const rule = /\.prose \.md :not\(pre\) > code \{([^}]*)\}/.exec(base)?.[1] ?? '';
   assert.match(rule, /padding: 0/); assert.match(rule, /background: none/);
   assert.match(rule, /text-decoration-thickness: 1px/); assert.match(rule, /text-decoration-color: var\(--code-inline-rule\)/);
   const app = fs.readFileSync(path.join(web, 'styles', 'app.css'), 'utf8');
-  const owner = /\.msg-owner \{([^}]*)\}/.exec(app)?.[1] ?? '';
-  assert.match(owner, /background: var\(--msg-owner\)/);
-  assert.doesNotMatch(app, /\.msg-owner[^{]*\{[^}]*(text-align: right|margin-left: auto|justify-content: flex-end)/, 'owner messages are never right-aligned');
+  // Conductor's chat (the owner's choice): your messages sit on the right in a raised box; replies stay plain text.
+  assert.match(/\.msg-owner \{([^}]*)\}/.exec(app)?.[1] ?? '', /align-items: flex-end/);
+  assert.match(/\.msg-owner > \.msg-body \{([^}]*)\}/.exec(app)?.[1] ?? '', /background: var\(--msg-owner\)/);
+  assert.doesNotMatch(/\.msg \{([^}]*)\}/.exec(app)?.[1] ?? '', /background/, 'an agent\'s reply has no box');
 });
 
 test('Prose reads on the grid: one row per line, one blank row between blocks, no gap between items of a list', () => {
@@ -75,11 +76,10 @@ test('Prose reads on the grid: one row per line, one blank row between blocks, n
   assert.match(base, /\.prose \.md li \{ margin: 0; \}/);
 });
 
-test('no empty placeholders: Plan\'s column shows Details only with a selection, otherwise the Engineering chat', () => {
+test('no empty placeholders: Plan shows an item\'s details only while one is selected (beside the roadmap)', () => {
   const plan = fs.readFileSync(path.join(web, 'components', 'Plan.tsx'), 'utf8');
   assert.doesNotMatch(plan, /Select an item to see/);
-  assert.match(plan, /const shownTab: ColumnTab = tab === 'details' && !selected \? 'chat' : tab;/);
-  assert.match(plan, /\.\.\.\(hasSelection \? \[\{ id: 'details' as const, label: 'Details' \}\] : \[\]\)/);
+  assert.match(plan, /\{selected && \(\s*<aside className="pl-details"/);
 });
 
 test('Compact density has no zero spacing step (labels never glue to the box below), and the strict Grid density is gone', () => {
@@ -97,7 +97,7 @@ test('pages are laid out by the layout, not guessed: no "100vh − Npx" heights;
   const ui = css[2];
   assert.match(ui, /\.page \{[^}]*max-width: var\(--page-max\);[^}]*margin-inline: auto;/);
   // Plan and Build are stage bodies (StageWorkspace / list and detail panes that scroll on their own), not centred pages.
-  assert.match(fs.readFileSync(path.join(web, 'components', 'Plan.tsx'), 'utf8'), /<StageWorkspace id=\{COL\}/);
+  assert.match(fs.readFileSync(path.join(web, 'components', 'Plan.tsx'), 'utf8'), /<StageWorkspace id=\{WS\.id\} swappable/);
   for (const f of ['components/Usage.tsx', 'components/Settings.tsx']) {
     const s = fs.readFileSync(path.join(web, f), 'utf8');
     assert.match(s, /page-scroll/, `${f} uses the shared page scroll`);

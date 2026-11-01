@@ -123,12 +123,12 @@
 /* ---------- the Inbox ---------- */
 .inbox-groups { display: flex; flex-direction: column; gap: var(--s-6) var(--sx-6); }
 .inbox-group-head { display: flex; align-items: center; gap: 1ch; margin: 0 0 var(--s-2); font-size: var(--text-ui); font-weight: var(--w-strong); color: var(--ink); }
-.inbox-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: var(--r-control); background: var(--canvas); }
+.inbox-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: var(--r-pane); background: var(--canvas); overflow: hidden; }
 .inbox-row + .inbox-row { border-top: 1px solid var(--line); }
 .inbox-row:hover { background: var(--surface-hover); }
 .inbox-row.is-expanded, .inbox-row.is-expanded:hover { background: var(--surface); }
 .inbox-line { display: grid; grid-template-columns: 13ch minmax(0, 1fr) auto; align-items: center; gap: var(--sx-2); padding: var(--py-4) var(--px-4); }
-.inbox-kind { font-size: var(--text-small); color: var(--draft); font-weight: var(--w-medium); white-space: nowrap; }
+.inbox-kind { font-size: var(--text-small); color: var(--ink-3); white-space: nowrap; }
 .inbox-main { min-width: 0; display: flex; flex-direction: column; gap: var(--py-1); }
 .inbox-title { color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .inbox-meta { display: flex; flex-wrap: wrap; gap: 0 1ch; font-size: var(--text-small); color: var(--ink-3); min-width: 0; }

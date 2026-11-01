@@ -317,7 +317,7 @@ select.control, .field select, .kb-form select { padding-right: 3ch; }
    a list, table or tree (ink, a hover background, no underline); title = strong text, accent on hover; block = caller's look. */
 .link-btn { text-align: left; }
 .link-btn:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
-.link-inline { color: var(--accent); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; text-decoration-color: color-mix(in srgb, currentColor 45%, transparent); }
+.link-inline { color: var(--ink); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; text-decoration-color: color-mix(in srgb, currentColor 45%, transparent); }
 .link-inline:hover:not(:disabled) { text-decoration-color: currentColor; }
 .link-inline:hover:not(:disabled) { color: var(--ink); }
 .link-inline.is-sm { font-size: var(--text-small); line-height: var(--lh-small); }
@@ -326,7 +326,7 @@ select.control, .field select, .kb-form select { padding-right: 3ch; }
 .link-row:hover:not(:disabled) { background: var(--surface-hover); }
 .link-row.is-sm { font-size: var(--text-small); line-height: var(--lh-small); }
 .link-title { color: var(--ink); font-weight: var(--w-strong); }
-.link-title:hover:not(:disabled) { color: var(--accent); }
+.link-title:hover:not(:disabled) { color: var(--ink); text-decoration: underline; }
 .link-block { color: inherit; }
 .link-btn.is-wrap { cursor: pointer; }
 
