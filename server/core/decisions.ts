@@ -10,6 +10,7 @@ import type { Artifacts } from './artifacts.ts';
 import { findSection } from './artifacts.ts';
 import type { Knowledge } from './knowledge.ts';
 import type { AppTool } from './tools.ts';
+import { arg, clip, label } from './toolLabel.ts';
 
 export interface DecisionOption { label: string; consequence: string }
 export type DecisionStatus = 'open' | 'answered' | 'dismissed';
@@ -168,6 +169,9 @@ export function decisionTool(deps: { store: Store; artifacts: Artifacts; decisio
         },
       },
     },
+    // "Requested decision Which week start? · 3 options" (from the tool's own arguments).
+    describe: a => label('request', { noun: 'decision', object: clip(arg(a.question)),
+      detail: Array.isArray(a.options) ? `· ${a.options.length} options` : undefined }),
     run(a, ctx) {
       if (ctx.runKind !== 'reply') return 'Decision requests can only be made in a reply, not during a wrap-up.';
       const question = String(a.question ?? '').trim();

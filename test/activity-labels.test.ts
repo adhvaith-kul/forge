@@ -8,6 +8,7 @@ import { buildTools, type AppTool, type ToolCtx } from '../server/core/tools.ts'
 import { roadmapTools } from '../server/core/roadmapTools.ts';
 import { designTools } from '../server/core/design.ts';
 import { chapterSummaryTool } from '../server/core/rooms.ts';
+import { Decisions, decisionTool } from '../server/core/decisions.ts';
 import { skillTools } from '../server/skills/loader.ts';
 import { sourceTools } from '../server/sources/tools.ts';
 import { repoToolsFor } from '../server/repos/tools.ts';
@@ -101,6 +102,7 @@ test('every app tool has a describe(); the table of labels (call and outcome) fo
     const tools: AppTool[] = [
       ...buildTools({ store, artifacts, kb }),
       ...roadmapTools({ roadmap, artifacts, kb, store }), ...designTools({ store, artifacts, mockups }), chapterSummaryTool(store),
+      decisionTool({ store, artifacts, decisions: (t.app as any).decisions as Decisions, changed: () => {} }),
       ...skillTools(() => []), ...sourceTools(sources),
       ...repoToolsFor({ repos: { forDiscussion: () => repo } as any, gh: { available: () => true } as any }, { provider: 'chatgpt' }, d),
     ];
@@ -153,6 +155,8 @@ test('every app tool has a describe(); the table of labels (call and outcome) fo
       ['mockup_create', { screen: 'week', title: 'Week planner' }, { ok: true }, { verb: 'create', text: 'screen Week planner v1', link: 'mockup' }],
       ['mockup_update', { screen: 'week', summary: 'Bigger cells' }, undefined, { verb: 'update', text: 'screen Week planner', note: 'Bigger cells' }],
       ['chapter_summary', { title: 'Week grid', summary: '…' }, undefined, { verb: 'propose', text: 'chapter title and summary “Week grid”' }],
+      ['request_decision', { question: 'Which day starts the week?', options: [{ label: 'Monday' }, { label: 'Sunday' }] }, undefined,
+        { verb: 'request', text: 'decision Which day starts the week? · 2 options' }],
       ['activate_skill', { name: 'review' }, undefined, { verb: 'load', text: 'skill review', mono: true }],
       ['read_skill_resource', { name: 'review', path: 'checklist.md' }, undefined, { verb: 'read', text: 'checklist.md from skill review', mono: true }],
       ['list_sources', {}, undefined, { verb: 'list', text: 'sources' }],
