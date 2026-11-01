@@ -442,6 +442,8 @@ export async function createApp(opts: AppOptions = {}) {
         groupDefaults: () => { const d = appSettings.discussions(); return { mode: d.mode, autoLimit: d.autoLimit, settleCeiling: d.settleCeiling, maxToolRounds: d.maxToolRounds }; } });
       registerStageSummaryRoutes(r, { store, roadmap, artifacts, designPending: documentId => mockups.pending(documentId), tickets: pid => tickets.list(pid), merges: pid => mergeExecutor.list(pid), agents: pid => agents.roots(pid) });
       registerOrchestratorRoutes(r, { store, bus, supervisor, tickets, ctoMessage: (pid, text) => ctoService.postOwnerMessage(pid, text),
+        // The CTO's tool calls in its transcript read like the room tools' activity (toolLabel.ts).
+        describeTool: (n, call) => (n.kind === 'cto' ? ctoService.describeTool(n.projectId, call, n.cwd ?? undefined) : undefined),
         view: {
           nodes: viewNodes,
           ticket: t => ({ ...t, latest: ticketLatest(t, { view: id => ticketController.view(id), qaRuns: id => specialistsService.runs(id) }), ...ticketContext(t, ticketContextDeps) }),

@@ -148,7 +148,7 @@ test('happy path: failing check → findings → output 2 passes checks; every r
 
 test('requires-changes loops stop at output 3; attempt 2 is a fresh worker on a clean worktree; then the owner gets the escalation', async () => {
   const changes = Array.from({ length: 6 }, (_, i) => ({ message: CHANGES(`still wrong ${i + 1}`) }));
-  const s = await setup('Escalate', { reviewers: [{ kind: 'gpt', model: 'gpt-5.5' }] }, { worker: [{ write: { 'a1.txt': 'attempt 1' } }], codex: changes });
+  const s = await setup('Escalate', { reviewers: [{ kind: 'gpt', model: 'gpt-5.5' }] }, { worker: [{ write: { 'a1.txt': 'attempt 1' } }, {}, {}, { write: { 'a2.txt': 'attempt 2' } }], codex: changes });
   await s.spawn();
   await until(() => s.t().state.phase === 'cto_revision', 'attempt 1 failed');
   await app.controller.idle();
@@ -383,7 +383,7 @@ test('merge readiness: protected paths and "needs owner" send an approved change
   // An OpenRouter reviewer that answers in prose only: the review fails; nothing is read from its text.
   openrouterReply = () => ({ text: 'Looks good to me, approve!' });
   try {
-    const s2 = await setup('ProseOnly', { reviewers: [{ kind: 'openrouter', model: 'openai/gpt-x' }] }, { worker: [{}] });
+    const s2 = await setup('ProseOnly', { reviewers: [{ kind: 'openrouter', model: 'openai/gpt-x' }] }, { worker: [{ write: { 'x.txt': 'x' } }] });
     await s2.spawn();
     await until(() => s2.t().state.paused?.reason === 'review_failed', 'failed review');
     assert.match(s2.work().reviews[0].error!, /without calling review_submit/);

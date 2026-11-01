@@ -404,7 +404,9 @@ export interface AgentNode {
   createdAt: string; updatedAt: string;
 }
 /** One stored agent event: raw provider messages verbatim, plus the app's own lifecycle events (type 'al'). */
-export interface AgentEvent { seq: number; rootId: string; projectId: string; type: string; subtype: string | null; payload: Record<string, any>; receivedAt: string }
+export interface AgentEvent { seq: number; rootId: string; projectId: string; type: string; subtype: string | null; payload: Record<string, any>; receivedAt: string;
+  /** Activity labels of the event's tool calls, by tool_use id (the server's describe(); the CTO's tools). */
+  labels?: Record<string, ToolLabel> }
 export interface AgentsView { workMode: boolean; nodes: AgentNode[]; running: string[] }
 
 export type TicketPhase = 'open' | 'working' | 'checking' | 'reviewing' | 'cto_revision' | 'awaiting_merge' | 'merged' | 'escalated' | 'cancelled';

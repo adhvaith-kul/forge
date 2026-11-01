@@ -3,6 +3,7 @@
 //   SLEEP <ms>                wait before finishing the turn (keeps the CTO busy)
 //   COMPACT                   emit a compact_boundary event
 //   CRASH                     exit mid-turn
+//   WRITE <path> <text>       write a file in the working directory (a worker's change)
 // Env: FAKE_LOG — appends {argv} per invocation and {turn, text} / {tool, output, isError} per turn.
 import fs from 'node:fs';
 import readline from 'node:readline';
@@ -53,6 +54,8 @@ async function turn(text: string) {
     if (call) await callTool(call[1], JSON.parse(call[2]));
     const sleep = /^SLEEP (\d+)$/.exec(line.trim());
     if (sleep) await new Promise(r => setTimeout(r, Number(sleep[1])));
+    const write = /^WRITE (\S+) (.*)$/.exec(line.trim());
+    if (write) fs.writeFileSync(write[1], `${write[2]}\n`);
     if (line.trim() === 'COMPACT') sys('compact_boundary', { compact_metadata: { trigger: 'auto' } });
     if (line.trim() === 'CRASH') { process.stderr.write('crashed\n'); process.exit(4); }
   }

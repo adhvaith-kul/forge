@@ -22,6 +22,14 @@ export interface Ticket {
   securityRequested: boolean;
 }
 export type TicketKind = 'step' | 'docs';
+
+/**
+ * The inheritance rule for docs tickets (docs/ORCHESTRATOR.md §3.7b). Copied from the merged tickets: the project, the
+ * first one's roadmap item (context only) and the merges. Never copied — each starts at these values: "needs owner"
+ * (an owner-merge flag belongs to the reviewed code change, not to its documentation), the CTO's security request and
+ * the ticket instructions. The owner (or the CTO) can still set "needs owner" on the docs ticket itself.
+ */
+export const DOCS_TICKET_FIELDS = { needsOwner: false, securityRequested: false, instructions: '' } as const;
 export type ResumeAction =
   | { type: 'run_checks' }
   | { type: 'request_reviews' }
@@ -99,16 +107,21 @@ export class Tickets {
   }
 
   /**
-   * A docs ticket (the technical writer): attached to the roadmap item of the first merged ticket it covers, for
-   * context only. Its procedure never moves roadmap items (Tickets.apply skips their roadmap effects).
+   * A docs ticket (the technical writer). What it takes from the merged tickets it covers is fixed (DOCS_TICKET_FIELDS,
+   * docs/ORCHESTRATOR.md §3.7b): the project, the roadmap item of the first one (context only; its procedure never moves
+   * roadmap items, Tickets.apply skips their roadmap effects) and the merges themselves (`docs_sources`). Every flag
+   * starts at its own default: not "needs owner", no security request, no instructions. The merge policy, protected
+   * paths and the security path rule then apply to the docs change itself, like to any ticket.
    */
   createDocs(projectId: string, sources: { ticketId: string; mergeCommit: string }[], title: string): Ticket {
     if (!sources.length) throw new TicketError('A docs ticket covers at least one merge.');
     const first = this.get(sources[0].ticketId);
     if (!first || first.projectId !== projectId) throw new TicketError('Source ticket not found.', 404);
     const id = newId('t_'); const now = nowIso();
-    this.db.prepare('INSERT INTO tickets (id, project_id, roadmap_item_id, title, state, created_at, updated_at, kind, docs_sources) VALUES (?,?,?,?,?,?,?,?,?)')
-      .run(id, projectId, first.roadmapItemId, title.slice(0, 200), JSON.stringify(initialTicketState()), now, now, 'docs', JSON.stringify(sources));
+    this.db.prepare(`INSERT INTO tickets (id, project_id, roadmap_item_id, title, state, created_at, updated_at, kind, docs_sources, instructions, needs_owner, security_requested)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`)
+      .run(id, projectId, first.roadmapItemId, title.slice(0, 200), JSON.stringify(initialTicketState()), now, now, 'docs', JSON.stringify(sources),
+        DOCS_TICKET_FIELDS.instructions, DOCS_TICKET_FIELDS.needsOwner ? 1 : 0, DOCS_TICKET_FIELDS.securityRequested ? 1 : 0);
     return this.get(id)!;
   }
 

@@ -339,6 +339,10 @@ function Transcript({ node, nodes, running, tickets, ctoProcesses }: { node: Age
   );
 }
 
+/** A tool call's label as one line of text (done form): "Started worker on Week grid · Claude Code · claude-sonnet-5-5". */
+function labelText(l: NonNullable<AgentEvent['labels']>[string]): string {
+  return [l.forms[2], l.noun, l.object, l.detail].filter(Boolean).join(' ');
+}
 function toolInput(input: unknown): string {
   if (!input || typeof input !== 'object') return '';
   const o = input as Record<string, unknown>;
@@ -388,7 +392,9 @@ function EventLine({ e, raw, rootId }: { e: AgentEvent; raw: boolean; rootId: st
   if (e.type === 'assistant') {
     const blocks = (Array.isArray(p.message?.content) ? p.message.content : []) as Record<string, any>[];
     const parts = blocks.map((b, i) => b.type === 'text' && b.text ? <div key={i} className="tr-text"><Markdown text={String(b.text)} /></div>
-      : b.type === 'tool_use' ? <div key={i} className="tr-tool"><span className="tr-tool-name">{String(b.name)}</span> <code>{toolInput(b.input)}</code></div> : null).filter(Boolean);
+      : b.type === 'tool_use' ? <div key={i} className="tr-tool">{e.labels?.[b.id]
+        ? <span className="tr-tool-name">{labelText(e.labels[b.id])}</span>
+        : <><span className="tr-tool-name">{String(b.name)}</span> <code>{toolInput(b.input)}</code></>}</div> : null).filter(Boolean);
     return parts.length ? line('ev-assistant', parts) : null;
   }
   if (e.type === 'user') {
