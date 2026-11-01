@@ -770,4 +770,17 @@ CREATE TABLE qa_test_changes (
   created_at TEXT NOT NULL
 );
 `,
+  /* 17 — Rooms with chapters (docs/ARCHITECTURE.md §6.7). A project has one room per discussion stage (define = Product,
+     design = Design, plan = Engineering): a group with that stage, its chapters are the group's discussions. Extra group
+     chats of a stage are archived (kept, hidden). A chapter is closed only by an explicit owner action; the lead model
+     proposes its title and summary through a typed tool (proposed_*), the owner confirms or edits (chapter_summary, topic).
+     Roadmap items get an explicit "needs technical design" flag (Ready then needs an approved technical design). */ `
+ALTER TABLE groups ADD COLUMN archived_at TEXT;
+ALTER TABLE discussions ADD COLUMN chapter_state TEXT NOT NULL DEFAULT 'open';   -- open | closing | proposed | closed
+ALTER TABLE discussions ADD COLUMN chapter_summary TEXT NOT NULL DEFAULT '';
+ALTER TABLE discussions ADD COLUMN proposed_title TEXT;
+ALTER TABLE discussions ADD COLUMN proposed_summary TEXT;
+ALTER TABLE discussions ADD COLUMN closed_at TEXT;
+ALTER TABLE roadmap_items ADD COLUMN needs_tech_design INTEGER NOT NULL DEFAULT 0;
+`,
 ];

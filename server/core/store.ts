@@ -16,14 +16,19 @@ export interface Project {
 export const DEFAULT_MAX_TOOL_ROUNDS = 40;
 export const MAX_TOOL_ROUNDS_RANGE = [1, 500] as const;
 
-/** The assembly-line stage a group chat belongs to (explicit; set when it is created). */
-export const GROUP_STAGES = ['define', 'design'] as const;
+/**
+ * The assembly-line stage a group belongs to (explicit; set when it is created). Each stage has one room
+ * (docs/ARCHITECTURE.md §6.7): define = Product, design = Design, plan = Engineering.
+ */
+export const GROUP_STAGES = ['define', 'design', 'plan'] as const;
 export type GroupStage = typeof GROUP_STAGES[number];
 
 export interface Group {
   id: string; projectId: string; name: string; instructions: string;
-  /** Define (requirements and specs) or Design (the UI/UX designer's discussions). */
+  /** The stage whose room this is: Define (Product), Design or Plan (Engineering). */
   stage: GroupStage;
+  /** Set when the group was retired in favour of its stage's room (kept, hidden). */
+  archivedAt: string | null;
   defaultRoute: string; defaultMode: Mode; autoLimit: number; settleCeiling: number; approveEach: boolean;
   /** Owner setting: tool-call rounds one reply may make (GPT and OpenRouter; Claude Code runs its own loop). */
   maxToolRounds: number;
@@ -33,6 +38,12 @@ export interface Participant {
   id: string; groupId: string; name: string; handle: string; provider: ProviderId; model: string;
   effort: Effort | null; roleTitle: string; rolePrompt: string; color: string; position: number; active: boolean; createdAt: string;
 }
+/**
+ * A chapter's lifecycle (a room's discussions are its chapters): open (the room's current chapter) → closing (the owner
+ * closed it; the lead model is proposing a title and summary) → proposed (waiting for the owner to confirm or edit) →
+ * closed. Every transition is an explicit owner action except closing → proposed (the lead's chapter_summary call or failure).
+ */
+export type ChapterState = 'open' | 'closing' | 'proposed' | 'closed';
 export interface Discussion {
   id: string; groupId: string; topic: string; status: DiscussionStatus; mode: Mode; autoLimit: number;
   settleCeiling: number; approveEach: boolean; epoch: number; lastAddressedId: string | null;
@@ -40,6 +51,12 @@ export interface Discussion {
   synthesisMessageId: string | null; createdAt: string; endedAt: string | null;
   /** Why the most recent wrap-up did not produce a synthesis (null when none failed since the last request). */
   wrapError: string | null;
+  chapterState: ChapterState;
+  /** The confirmed chapter summary (the title is `topic`). */
+  chapterSummary: string;
+  /** The lead's proposal (chapter_summary tool), shown to the owner to confirm or edit. */
+  proposedTitle: string | null; proposedSummary: string | null;
+  closedAt: string | null;
 }
 /** Synthetic participant id for the project's CTO in discussions (docs/ORCHESTRATOR.md §3.5); never a participants row. */
 export const CTO_PARTICIPANT_ID = 'cto';
@@ -83,7 +100,8 @@ export interface Message {
 }
 export interface Run {
   id: string; discussionId: string; participantId: string; triggerMessageId: string; rootId: string;
-  kind: 'reply' | 'synthesis'; automatic: boolean; status: RunStatus; epoch: number; provider: ProviderId;
+  /** reply; synthesis (Wrap up); chapter (the lead's title and summary when the owner closes a chapter). */
+  kind: 'reply' | 'synthesis' | 'chapter'; automatic: boolean; status: RunStatus; epoch: number; provider: ProviderId;
   modelRequested: string; modelReported: string | null; effort: Effort | null; providerSessionId: string | null;
   messageId: string | null; partialText: string | null; usage: UsageMeasured | null; limits: LimitsReported | null;
   errorCode: string | null; errorMessage: string | null; createdAt: string; startedAt: string | null; endedAt: string | null;
@@ -110,7 +128,8 @@ const mapProject = (r: Row): Project => ({
   workMode: !!r.work_mode,
 });
 const mapGroup = (r: Row): Group => ({
-  id: r.id, projectId: r.project_id, name: r.name, instructions: r.instructions, stage: r.stage === 'design' ? 'design' : 'define', defaultRoute: r.default_route,
+  id: r.id, projectId: r.project_id, name: r.name, instructions: r.instructions, stage: (GROUP_STAGES as readonly string[]).includes(r.stage) ? r.stage : 'define',
+  archivedAt: r.archived_at ?? null, defaultRoute: r.default_route,
   defaultMode: r.default_mode, autoLimit: r.auto_limit, settleCeiling: r.settle_ceiling, approveEach: !!r.approve_each,
   maxToolRounds: r.max_tool_rounds ?? 40,
   synthesizerId: r.synthesizer_id, createdAt: r.created_at, lastActivityAt: r.last_activity_at,
@@ -124,6 +143,8 @@ const mapDiscussion = (r: Row): Discussion => ({
   settleCeiling: r.settle_ceiling, approveEach: !!r.approve_each, epoch: r.epoch, lastAddressedId: r.last_addressed_id,
   overrides: json(r.overrides, {}), synthesisMessageId: r.synthesis_message_id, createdAt: r.created_at, endedAt: r.ended_at,
   wrapError: r.wrap_error ?? null,
+  chapterState: r.chapter_state ?? 'open', chapterSummary: r.chapter_summary ?? '', proposedTitle: r.proposed_title ?? null,
+  proposedSummary: r.proposed_summary ?? null, closedAt: r.closed_at ?? null,
 });
 const mapMessage = (r: Row): Message => ({
   id: r.id, discussionId: r.discussion_id, seq: r.seq, authorKind: r.author_kind, participantId: r.participant_id,
@@ -205,9 +226,11 @@ export class Store {
     return this.group(id)!;
   }
   group(id: string) { const r = this.db.prepare('SELECT * FROM groups WHERE id=?').get(id); return r ? mapGroup(r) : undefined; }
-  groups(projectId: string) {
-    return this.db.prepare('SELECT * FROM groups WHERE project_id=? ORDER BY last_activity_at DESC').all(projectId).map(mapGroup);
+  groups(projectId: string, includeArchived = false) {
+    return this.db.prepare(`SELECT * FROM groups WHERE project_id=? ${includeArchived ? '' : 'AND archived_at IS NULL'} ORDER BY last_activity_at DESC`)
+      .all(projectId).map(mapGroup);
   }
+  archiveGroup(id: string) { this.db.prepare('UPDATE groups SET archived_at=? WHERE id=?').run(nowIso(), id); }
   updateGroup(id: string, patch: Partial<Omit<Group, 'id' | 'projectId' | 'createdAt' | 'lastActivityAt' | 'stage'>>) {
     const cur = this.group(id); if (!cur) throw new Error('group not found');
     const n = merge(cur, patch);
@@ -240,6 +263,18 @@ export class Store {
     return this.db.prepare(`SELECT * FROM participants WHERE group_id=? ${includeInactive ? '' : 'AND active=1'} ORDER BY position`)
       .all(groupId).map(mapParticipant);
   }
+  /**
+   * Everyone taking part in a discussion: its room's active members, plus guests from other rooms the owner @mentioned in
+   * it (explicit: a guest is anyone with a run in this discussion who is not a member). Members first, then guests.
+   */
+  discussionParticipants(discussionId: string): Participant[] {
+    const d = this.discussion(discussionId);
+    if (!d) return [];
+    const members = this.participants(d.groupId);
+    const guests = this.db.prepare(`SELECT DISTINCT p.* FROM participants p JOIN runs r ON r.participant_id = p.id
+      WHERE r.discussion_id = ? AND p.group_id != ? ORDER BY p.position`).all(discussionId, d.groupId).map(mapParticipant);
+    return [...members, ...guests];
+  }
   updateParticipant(id: string, patch: Partial<Pick<Participant, 'name' | 'model' | 'effort' | 'roleTitle' | 'rolePrompt' | 'color' | 'active' | 'provider'>>) {
     const cur = this.participant(id); if (!cur) throw new Error('participant not found');
     const n = merge(cur, patch);
@@ -263,13 +298,16 @@ export class Store {
     return this.db.prepare('SELECT * FROM discussions WHERE group_id=? ORDER BY created_at DESC').all(groupId).map(mapDiscussion);
   }
   updateDiscussion(id: string, patch: Partial<Pick<Discussion, 'topic' | 'status' | 'mode' | 'autoLimit' | 'settleCeiling' | 'approveEach' |
-    'lastAddressedId' | 'overrides' | 'synthesisMessageId' | 'endedAt' | 'wrapError'>>) {
+    'lastAddressedId' | 'overrides' | 'synthesisMessageId' | 'endedAt' | 'wrapError' | 'chapterState' | 'chapterSummary' | 'proposedTitle' |
+    'proposedSummary' | 'closedAt'>>) {
     const cur = this.discussion(id); if (!cur) throw new Error('discussion not found');
     const n = merge(cur, patch);
     this.db.prepare(`UPDATE discussions SET topic=?, status=?, mode=?, auto_limit=?, settle_ceiling=?, approve_each=?,
-      last_addressed_id=?, overrides=?, synthesis_message_id=?, ended_at=?, wrap_error=? WHERE id=?`)
+      last_addressed_id=?, overrides=?, synthesis_message_id=?, ended_at=?, wrap_error=?, chapter_state=?, chapter_summary=?,
+      proposed_title=?, proposed_summary=?, closed_at=? WHERE id=?`)
       .run(n.topic, n.status, n.mode, n.autoLimit, n.settleCeiling, n.approveEach ? 1 : 0, n.lastAddressedId,
-        JSON.stringify(n.overrides), n.synthesisMessageId, n.endedAt, n.wrapError, id);
+        JSON.stringify(n.overrides), n.synthesisMessageId, n.endedAt, n.wrapError, n.chapterState, n.chapterSummary,
+        n.proposedTitle, n.proposedSummary, n.closedAt, id);
     return this.discussion(id)!;
   }
   bumpEpoch(id: string): number {

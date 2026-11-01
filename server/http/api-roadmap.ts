@@ -43,8 +43,9 @@ export function registerRoadmapRoutes(r: Router, deps: { store: Store; roadmap: 
   r.patch('/roadmap/items/:id', ({ params, body }) => wrap(() => {
     const pid = itemProject(params.id);
     if (body.hasUi !== undefined && typeof body.hasUi !== 'boolean') throw new HttpError(400, 'hasUi must be true or false');
+    if (body.needsTechDesign !== undefined && typeof body.needsTechDesign !== 'boolean') throw new HttpError(400, 'needsTechDesign must be true or false');
     const item = roadmap.update(params.id, owner, { title: str(body.title, 'title', 200), summary: str(body.summary, 'summary'),
-      acceptance: list(body.acceptance, 'acceptance'), dependsOn: list(body.dependsOn, 'dependsOn'), hasUi: body.hasUi }, str(body.reason, 'reason', 300));
+      acceptance: list(body.acceptance, 'acceptance'), dependsOn: list(body.dependsOn, 'dependsOn'), hasUi: body.hasUi, needsTechDesign: body.needsTechDesign }, str(body.reason, 'reason', 300));
     changed(pid);
     return item;
   }));
@@ -63,7 +64,7 @@ export function registerRoadmapRoutes(r: Router, deps: { store: Store; roadmap: 
   }));
   r.post('/roadmap/items/:id/links', ({ params, body }) => wrap(() => {
     const pid = itemProject(params.id);
-    const types: LinkType[] = ['spec', 'design', 'knowledge', 'message', 'ticket', 'pr', 'commit'];
+    const types: LinkType[] = ['spec', 'design', 'tech', 'knowledge', 'message', 'ticket', 'pr', 'commit'];
     if (!types.includes(body.type)) throw new HttpError(400, `type must be one of ${types.join(', ')}`);
     const item = roadmap.addLink(params.id, owner, { type: body.type, ref: str(body.ref, 'ref', 500) ?? '', section: str(body.section, 'section', 500),
       version: Number.isInteger(body.version) ? body.version : undefined, note: str(body.note, 'note', 200) }, str(body.reason, 'reason', 300));

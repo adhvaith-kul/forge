@@ -12,7 +12,7 @@ interface DocCounts { approved: number; changed: number; never: number }
 export interface StageSummary {
   define: { documents: DocCounts; discussions: { active: number; ended: number }; items: number };
   design: { needsDesign: number; designed: number; documents: DocCounts };
-  plan: { byStatus: Record<Status, number>; ready: number; readyWaitingOnDependencies: number };
+  plan: { byStatus: Record<Status, number>; ready: number; readyWaitingOnDependencies: number; needsTechDesign: number; documents: DocCounts };
   build: { tickets: Record<string, number>; mergesAwaitingOwner: number; runningAgents: number; workMode: boolean };
 }
 
@@ -56,7 +56,10 @@ export function stageSummary(d: StageSummaryDeps, projectId: string): StageSumma
       designed: byStatus.designed,
       documents: docCounts('design'),
     },
-    plan: { byStatus, ready: ready.length, readyWaitingOnDependencies: ready.filter(l => !l.dependsOn.every(x => done.has(x))).length },
+    plan: { byStatus, ready: ready.length, readyWaitingOnDependencies: ready.filter(l => !l.dependsOn.every(x => done.has(x))).length,
+      // Items flagged "needs technical design" that are not yet Ready (the Engineering room's work), and its documents.
+      needsTechDesign: leaves.filter(l => l.needsTechDesign && ['planned', 'specified', 'designed'].includes(l.status)).length,
+      documents: docCounts('tech') },
     build: {
       tickets,
       mergesAwaitingOwner: d.merges(projectId).filter(m => m.status === 'awaiting_owner').length,

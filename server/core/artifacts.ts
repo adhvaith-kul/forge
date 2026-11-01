@@ -18,8 +18,8 @@ export interface Proposal {
 }
 export interface Section { path: string; level: number; title: string; start: number; end: number; text: string; hash: string }
 
-/** Document kinds (explicit; approval gates check them): a product spec, a UI/UX design, or anything else. */
-export const DOC_KINDS = ['spec', 'design', 'other'] as const;
+/** Document kinds (explicit; approval gates check them): a product spec, a UI/UX design, a technical design, or anything else. */
+export const DOC_KINDS = ['spec', 'design', 'tech', 'other'] as const;
 export type DocKind = typeof DOC_KINDS[number];
 
 export class ArtifactError extends Error {
@@ -144,9 +144,16 @@ export class Artifacts {
     const a = this.mustGet(artifactId);
     return this.version(a.headVersionId!)!;
   }
-  /** The discussion's living document (one per discussion; the oldest if several exist). */
+  /**
+   * The living document a discussion works on. Rooms (docs/ARCHITECTURE.md §6.7) have one document across all their
+   * chapters: the room's document of its stage's kind (spec, design, tech), else its oldest document. A discussion whose
+   * group has no document falls back to a document created in the discussion itself.
+   */
   forDiscussion(discussionId: string) {
-    const r = this.db.prepare('SELECT * FROM artifacts WHERE discussion_id=? ORDER BY created_at LIMIT 1').get(discussionId);
+    const r = this.db.prepare(`SELECT a.* FROM artifacts a JOIN discussions d ON d.group_id = a.group_id JOIN groups g ON g.id = d.group_id
+      WHERE d.id = ? ORDER BY CASE WHEN a.kind = (CASE g.stage WHEN 'design' THEN 'design' WHEN 'plan' THEN 'tech' ELSE 'spec' END) THEN 0 ELSE 1 END,
+      a.created_at LIMIT 1`).get(discussionId)
+      ?? this.db.prepare('SELECT * FROM artifacts WHERE discussion_id=? ORDER BY created_at LIMIT 1').get(discussionId);
     return r ? mapA(r) : undefined;
   }
   versionsByRun(runId: string) {

@@ -42,6 +42,13 @@ export interface EngineOptions {
    * as participants) is handed to it. A group participant whose handle is "CTO" takes precedence.
    */
   cto?: { available(projectId: string): boolean; mention(discussion: Discussion, projectId: string, message: Message): void };
+  /**
+   * Guests (docs/ARCHITECTURE.md §6.7): participants of the project's other rooms the owner may @mention in this
+   * discussion. A guest answers here; room membership does not change. Members' handles take precedence.
+   */
+  guests?: (discussion: Discussion) => Participant[];
+  /** A chapter run (the lead's title and summary after the owner closed the chapter) ended with this outcome. */
+  onChapterRun?: (run: Run, outcome: 'done' | 'cancelled' | 'error', error?: { code: string; message: string }) => void;
   /** Read-only repository dir for a participant's run, if repo access is enabled. */
   repoDir?: (projectId: string, discussionId: string) => string | undefined;
   /** Revision (commit SHA) of that repo dir; a change starts a fresh, caught-up native session so citations stay current. */
@@ -119,12 +126,15 @@ export class Engine {
     }
 
     const people = this.store.participants(d.groupId);
+    // Guests from the project's other rooms, addressable by @mention only; a member's handle always wins.
+    const memberHandles = new Set(people.map(p => p.handle.toLowerCase()));
+    const guests = (this.opts.guests?.(d) ?? []).filter(g => !memberHandles.has(g.handle.toLowerCase()));
     const ctoHandle = this.opts.cto && !people.some(p => p.handle.toLowerCase() === 'cto') ? [{ id: CTO_PARTICIPANT_ID, handle: 'CTO' }] : [];
-    const withCto = ctoHandle.length ? ownerRecipients(text, [...people, ...ctoHandle]) : [];
+    const withCto = ctoHandle.length ? ownerRecipients(text, [...people, ...guests, ...ctoHandle]) : [];
     const asksCto = withCto.includes(CTO_PARTICIPANT_ID);
     const projectId = asksCto ? this.store.projectOfDiscussion(d.id)! : '';
     if (asksCto && !this.opts.cto!.available(projectId)) throw new EngineError('The CTO is available when Work mode is on for this project.', 409);
-    const targets = asksCto ? withCto.filter(id => id !== CTO_PARTICIPANT_ID) : this.resolveOwnerTargets(d, text, people, input.targets);
+    const targets = asksCto ? withCto.filter(id => id !== CTO_PARTICIPANT_ID) : this.resolveOwnerTargets(d, text, people, input.targets, guests);
     if (!targets.length && !asksCto) throw new EngineError('No participant to send this to. Add a participant or @mention one.');
 
     // The owner speaking interrupts any automatic chain still in progress.
@@ -278,7 +288,7 @@ export class Engine {
    * Wrap Up: no new automatic turns; running turns finish; then exactly one synthesis turn.
    * Synthesis output is never routed, so it cannot restart the debate.
    */
-  wrapUp(discussionId: string, synthesizerId?: string) {
+  wrapUp(discussionId: string, synthesizerId?: string, purpose: 'synthesis' | 'chapter' = 'synthesis') {
     const d = this.mustDiscussion(discussionId);
     if (d.status === 'ended') throw new EngineError('Discussion has ended', 409);
     if (d.status === 'wrapping') return;
@@ -293,11 +303,20 @@ export class Engine {
       if (r.automatic) this.emitRun(this.store.updateRun(r.id, { status: 'cancelled', endedAt: nowIso(), errorCode: 'wrap_up' }));
     }
     this.wrapSynth.set(d.id, synth);
+    this.wrapPurpose.set(d.id, purpose);
     this.wrapPending.add(d.id);
     this.emitDiscussion(d.id);
     this.pump(d.id);
   }
   private wrapSynth = new Map<string, string>();
+  private wrapPurpose = new Map<string, 'synthesis' | 'chapter'>();
+
+  /**
+   * The owner closed a chapter (docs/ARCHITECTURE.md §6.7): exactly one turn of the room's lead, asked to propose the
+   * chapter's title and summary with the chapter_summary tool. Same mechanics as Wrap up (no automatic turns; running
+   * turns finish first; the output is never routed), but it writes no chat message.
+   */
+  requestChapterSummary(discussionId: string, leadId: string) { this.wrapUp(discussionId, leadId, 'chapter'); }
 
   /** End the discussion: native sessions closed; the transcript and synthesis stay. */
   async endDiscussion(discussionId: string) {
@@ -323,9 +342,10 @@ export class Engine {
 
   // ------------------------------------------------------------------ scheduling
 
-  private resolveOwnerTargets(d: Discussion, text: string, people: Participant[], explicit?: string[]): string[] {
+  private resolveOwnerTargets(d: Discussion, text: string, people: Participant[], explicit?: string[], guests: Participant[] = []): string[] {
     const ids = new Set(people.map(p => p.id));
-    const mentioned = ownerRecipients(text, people);
+    // Guests are reached only by an explicit @mention; default routing stays within the room's members.
+    const mentioned = ownerRecipients(text, [...people, ...guests]);
     if (mentioned.length) return mentioned;
     if (explicit?.length) return explicit.filter(id => ids.has(id));
     const group = this.store.group(d.groupId)!;
@@ -356,7 +376,7 @@ export class Engine {
         this.emitRun(this.store.updateRun(run.id, { status: 'cancelled', endedAt: nowIso(), errorCode: 'stale' }));
         continue;
       }
-      if (d.status === 'wrapping' && run.kind !== 'synthesis') continue; // owner turns wait until the synthesis is done
+      if (d.status === 'wrapping' && run.kind === 'reply') continue; // owner turns wait until the synthesis (or chapter summary) is done
       if (busy.has(run.participantId)) continue;
       busy.add(run.participantId);
       void this.execute(run);
@@ -367,7 +387,8 @@ export class Engine {
       const synthId = this.wrapSynth.get(d.id)!;
       const last = this.store.messages(d.id).filter(m => m.kind !== 'notice').at(-1);
       if (!last) { this.store.updateDiscussion(d.id, { status: 'active' }); this.emitDiscussion(d.id); this.checkIdle(d.id); return; }
-      const run = this.createRunFor(d, synthId, last, last.rootId ?? last.id, false, 'synthesis');
+      const run = this.createRunFor(d, synthId, last, last.rootId ?? last.id, false, this.wrapPurpose.get(d.id) ?? 'synthesis');
+      this.wrapPurpose.delete(d.id);
       this.emitRun(run);
       void this.execute(run);
       return;
@@ -394,7 +415,8 @@ export class Engine {
       if (!adapter) throw Object.assign(new Error(`Provider "${p.provider}" is not available`), { code: 'provider_unavailable' });
       const group = this.store.group(d.groupId)!;
       const project = this.store.project(group.projectId)!;
-      const people = this.store.participants(d.groupId);
+      // Members plus the guests taking part in this discussion (a guest's own run makes it one).
+      const people = this.store.discussionParticipants(d.id);
       const stateful = STATEFUL.has(p.provider);
       const existing = this.store.session(d.id, p.id);
       const deps: ContextDeps = {
@@ -541,6 +563,16 @@ export class Engine {
     const extra: Partial<MessageMeta> = { ...(this.opts.annotate?.(run) ?? {}), effort: run.effort ?? undefined,
       automatic: run.automatic || undefined };
 
+    if (run.kind === 'chapter') {
+      // The proposal arrives through the chapter_summary tool (explicit fields); the turn's text is not a chat message.
+      this.emitRun(this.store.updateRun(run.id, { status: outcome === 'done' ? 'done' : outcome === 'cancelled' ? 'cancelled' : 'failed',
+        endedAt: nowIso(), partialText: null, modelReported: reported, errorCode: err?.code ?? null, errorMessage: err?.message ?? null }));
+      this.store.updateDiscussion(d.id, { status: 'active', mode: 'manual' });
+      this.opts.onChapterRun?.(this.store.run(run.id)!, outcome, err);
+      this.emitDiscussion(d.id);
+      return;
+    }
+
     if (outcome !== 'done') {
       const status = outcome === 'cancelled' ? 'stopped' as const : 'failed' as const;
       let message: Message | undefined;
@@ -564,7 +596,7 @@ export class Engine {
     }
 
     const tokens = parseControlTokens(text);
-    const people = this.store.participants(d.groupId);
+    const people = this.store.discussionParticipants(d.id);
     if (run.kind === 'synthesis') {
       const { message } = this.store.appendMessage({ ...base, kind: 'synthesis', text: tokens.cleaned || text, meta: { ...extra, modelReported: reported ?? undefined } });
       this.emitMessage(message, true);
@@ -632,7 +664,7 @@ export class Engine {
       this.store.patchMessageMeta(msg.id, { unrouted });
       const b = this.store.budget(run.rootId);
       const reason = unrouted[0].reason;
-      const people = this.store.participants(d.groupId);
+      const people = this.store.discussionParticipants(d.id);
       const names = unrouted.map(u => people.find(p => p.id === u.participantId)?.name).filter(Boolean).join(', ');
       const text = reason === 'limit'
         ? `Automatic turn limit reached (${b?.launches}/${b?.maxAuto}). ${names} was not invoked. Mention them yourself to continue.`
