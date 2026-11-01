@@ -419,6 +419,18 @@ export interface MergeCard {
 }
 export interface MergeBase { branch: string; clonePath: string; tip: string; syncedSha: string; aheadOfSynced: number; behindSynced: number; pullCommand: string }
 export interface MergesView { merges: MergeCard[]; base: MergeBase | null }
+/** GET /tickets/:id/diff (server/orchestrator/ticketDiff.ts): `git diff <base.sha>...<commit>` file by file. */
+export interface TicketDiff {
+  commit: string; attempt: number; output: number; mergedAs: string | null;
+  /** 'current' = the base branch tip now; 'before_merge' = the base just before this change merged. */
+  base: { branch: string; sha: string; kind: 'current' | 'before_merge' }; mergeBase: string;
+  files: { path: string; status: 'added' | 'modified' | 'deleted' | 'type_changed' | 'other'; additions: number | null; deletions: number | null; binary: boolean; protected: boolean }[];
+  /** Each file's patch is cut at this many bytes (`truncated`). */
+  limit: number;
+}
+export interface TicketDiffFile { path: string; patch: string; truncated: boolean; limit: number }
+/** GET /tickets/:id/reviewers: the reviewers the current output needs (`key` = the rule role, else the reviewer kind). */
+export interface RequiredReviewer { key: string; kind: ReviewerKind; role: ReviewRole | null; model: string }
 
 // ---------- orchestrator settings (server/orchestrator/settings.ts) ----------
 export type ReviewerKind = 'gpt' | 'claude' | 'openrouter';

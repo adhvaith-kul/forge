@@ -1,38 +1,39 @@
-// Build › Team (docs/ORCHESTRATOR.md §4): who is working on what. Two views of the same explicit fields:
+// Build › Agents (docs/ORCHESTRATOR.md §4): who is working on what, full width, and one agent's transcript in the
+// workspace's right column. Two views of the same explicit fields:
 //  - Table: one line per agent on fixed columns, grouped Waiting for you / In progress / Done (teamModel.ts rules).
 //  - Chart: a top-down org chart — the CTO on top, a box per ticket below it, each ticket's agents stacked under it.
-// Selecting a row or box opens that agent's transcript beside the view (the table turns compact); nothing is shown on
-// the right until something is selected. Transcripts render stored events by a fixed mapping.
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+// A ticket (its row's action or its chart box) opens in Build › Tickets and the CTO in Build › CTO: one place each.
+// Transcripts render stored events by a fixed mapping; the reply box follows buildModel.replyBoxShown.
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api } from '../../api.ts';
-import { attempt, getState, readPref, selectBuildTab, selectWorkNode, toast, useStore, writePref } from '../../store.ts';
+import { attempt, openBuild, openTicket, readPref, selectWorkNode, toast, useStore, writePref } from '../../store.ts';
 import type { AgentEvent, AgentNode, CtoView, Ticket } from '../../types.ts';
 import { EFFORT_LABEL, timeLabel } from '../../lib.ts';
 import { Markdown } from '../Markdown.tsx';
 import {
-  Button, Card, Checkbox, EmptyState, HelpPanel, HelpToggle, LinkButton, Segmented, Select, SidePane, StateGlyph, Tag, TreeTable, confirmAction, cx, useSidePane,
-  type TreeColumn, type TreeRowSpec, type TreeSection,
+  Button, Card, Checkbox, EmptyState, HelpPanel, HelpToggle, LinkButton, Segmented, Select, StageWorkspace, StateGlyph, Tag, TreeTable, confirmAction, cx,
+  useWorkspaceColumn, type TreeColumn, type TreeRowSpec, type TreeSection,
 } from '../../ui/index.ts';
-import { is } from '../../shortcuts.ts';
 import {
-  MAX_ATTEMPTS, MAX_OUTPUTS, MergeDialog, PAUSE_LABEL, PHASE_LABEL, ctoState, effortOf, effortShown, elapsed, fmtDuration, fmtTokens, isTerminal, modelOf, nodeLabel,
+  MAX_ATTEMPTS, MAX_OUTPUTS, PAUSE_LABEL, PHASE_LABEL, ctoState, effortOf, effortShown, elapsed, fmtDuration, fmtTokens, isTerminal, modelOf, nodeLabel,
   sumTokens, tokensDetail, useNow, clip,
 } from './shared.tsx';
 import {
-  CTO_KEY, SECTION_TITLE, agentName, reviewerTitle, agentPeek, agentTask, buildTeam, isCollapsed, parseSelection, shownState, teamSections, type AgentLine, type Team, type TicketGroup,
+  CTO_KEY, SECTION_TITLE, agentName, reviewerTitle, agentPeek, agentTask, buildTeam, isCollapsed, shownState, teamSections, type AgentLine, type Team, type TicketGroup,
 } from '../../teamModel.ts';
 import { TeamChart } from './TeamChart.tsx';
-import { TicketPane, TicketPaneTitle } from './TicketPane.tsx';
-import { CtoPanel, type CtoTab } from './Cto.tsx';
+import { AgentReply } from './AgentReply.tsx';
 
 type TeamView = 'table' | 'chart';
 
 /** Table effort words (lowercase so a reported default reads "low (default)"). */
 const EFFORT_SHORT_TABLE: Record<string, string> = { none: 'none', minimal: 'minimal', low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh', max: 'max' };
 
-/** Build › Team: the table or chart, and the selected box's details (agent, ticket or CTO) in a docked side pane. */
+/** The workspace id of Build › Agents (its column width and open state are remembered per browser). */
+export const AGENTS_WS = 'build-agents';
 
-export function TeamTab() {
+/** Build › Agents: the table or chart full width; the open agent's transcript in the right column. */
+export function AgentsView() {
   const work = useStore(s => s.work)!;
   const pid = useStore(s => s.activeProjectId)!;
   const selected = useStore(s => s.workSelected);
@@ -40,73 +41,39 @@ export function TeamTab() {
   const nodes = work.agents!.nodes;
   const tickets = work.tickets ?? [];
   const team = useMemo(() => buildTeam(nodes, tickets), [nodes, tickets]);
+  // The Table is the default; the Chart is a toggle remembered per project.
   const [view, setViewState] = useState<TeamView>(() => readPref<TeamView>(`team.view.${pid}`, 'table'));
   const setView = (v: TeamView) => { setViewState(v); writePref(`team.view.${pid}`, v); };
   const [help, setHelp] = useState(false);
-  const [mergeOpen, setMergeOpen] = useState<string | null>(null);
-  const [ctoTab, setCtoTab] = useState<CtoTab>('chat');
-  const pane = useRef<HTMLDivElement>(null);
-  const sel = parseSelection(selected);
-  const boxSelector = (key: string) => `[data-tt-row="${CSS.escape(key)}"], [data-chart-id="${CSS.escape(key)}"]`;
-  const focusBox = (key: string) => requestAnimationFrame(() => document.querySelector<HTMLElement>(boxSelector(key))?.focus());
-  const enterPane = () => requestAnimationFrame(() => pane.current?.querySelector<HTMLElement>('.side-pane-body button, .side-pane-body [href], .side-pane-body textarea, .side-pane-body input, .side-pane-body [tabindex="0"]')?.focus());
-  const onAnswer = () => { setCtoTab('questions'); selectWorkNode(CTO_KEY); };
-  const close = useCallback(() => { const was = getState().workSelected; selectWorkNode(null); if (was) focusBox(was); }, []);
-  const returnFocus = useCallback(() => { const was = getState().workSelected; if (was) focusBox(was); }, []);
-  // Esc in the pane → back to the box; Esc on the chart/table → close; ⌥Enter → full width (useSidePane).
-  const { full, toggleFull } = useSidePane({ open: !!selected, pane, onClose: close, onReturnFocus: returnFocus });
+  const col = useWorkspaceColumn(AGENTS_WS, { width: 600, open: false });
+  // Opening an agent shows the column (the column itself can be hidden again from its header).
+  useEffect(() => { if (selected) col.setOpen(true); }, [selected]); // eslint-disable-line react-hooks/exhaustive-deps
+  const node = selected ? nodes.find(n => n.id === selected) : undefined;
   const totals = sumTokens(nodes);
-
-  let paneTitle: ReactNode = null; let paneBody: ReactNode = null; let paneLabel = 'Details';
-  if (sel?.kind === 'agent') {
-    const node = nodes.find(n => n.id === sel.id);
-    paneLabel = 'Transcript';
-    paneTitle = node ? <TranscriptTitle node={node} /> : 'Agent';
-    paneBody = node
-      ? <Transcript key={node.id} node={node} nodes={nodes} running={work.agents!.running} tickets={tickets} ctoProcesses={team.ctoProcesses} />
-      : <EmptyState icon="search" title="Agent not found" inline>It is not part of this project.</EmptyState>;
-  } else if (sel?.kind === 'ticket') {
-    const t = tickets.find(x => x.id === sel.id);
-    paneLabel = 'Ticket';
-    paneTitle = t ? <TicketPaneTitle t={t} /> : 'Ticket';
-    paneBody = t ? <TicketPane key={t.id} t={t} onMerge={setMergeOpen} onAnswer={onAnswer} />
-      : <EmptyState icon="search" title="Ticket not found" inline>It is not part of this project.</EmptyState>;
-  } else if (sel?.kind === 'cto') {
-    paneLabel = 'CTO';
-    paneTitle = <span className="pane-title"><StateGlyph state={`cto-${ctoState(work.cto!, workMode, team.cto).tone}`} claude /> <span className="pane-title-text">CTO</span></span>;
-    paneBody = (
-      <CtoPanel cto={work.cto!} workMode={workMode} tab={ctoTab} onTab={setCtoTab} root={team.cto} className="cto-in-pane"
-        extra={team.ctoProcesses.length > 0 && (
-          <Select size="sm" label="Open a CTO process's transcript" value="" placeholder={`Transcript · ${team.ctoProcesses.length} process${team.ctoProcesses.length === 1 ? '' : 'es'}`}
-            onChange={(id: string) => selectWorkNode(id)}
-            options={team.ctoProcesses.map((p, i) => ({ value: p.id, label: `Process ${i + 1} of ${team.ctoProcesses.length}`, secondary: timeLabel(p.createdAt) }))} />
-        )} />
-    );
-  }
+  const compact = col.shown && col.docked && !!node;
   return (
-    <div className="team-view">
-      <Card className="team-card" label="Team" title="Team"
-        meta={<span data-tip={tokensDetail(totals)}>{`${team.totals.running} running · ${team.totals.agents} agent${team.totals.agents === 1 ? '' : 's'} · ${fmtTokens(totals.output)} out · ${fmtTokens(totals.cacheRead)} cached`}</span>}
-        actions={<>
-          <HelpToggle open={help} onToggle={setHelp} controls="team-legend" />
-          <Segmented label="Team view" value={view} onChange={setView} options={[{ value: 'table', label: 'Table' }, { value: 'chart', label: 'Chart' }]} />
-        </>}>
-        {help && <HelpPanel id="team-legend"><TeamHelp /></HelpPanel>}
-        <div className={cx('build-team', selected && 'is-open', full && selected && 'is-full', `is-${view}`)}>
-          <section className="build-team-main" aria-label={view === 'table' ? 'Agents' : 'Org chart'}>
+    <StageWorkspace id={AGENTS_WS} defaultWidth={600} defaultOpen={false} mainLabel="Agents" columnLabel="Transcript"
+      columnHeader={node ? <TranscriptTitle node={node} /> : <span className="ws-column-name">Transcript</span>}
+      main={
+        <div className="ba-main">
+          <div className="ba-bar">
+            <span className="hint" data-tip={tokensDetail(totals)}>{`${team.totals.running} running · ${team.totals.agents} agent${team.totals.agents === 1 ? '' : 's'} · ${fmtTokens(totals.output)} out · ${fmtTokens(totals.cacheRead)} cached`}</span>
+            <span className="spacer" />
+            <HelpToggle open={help} onToggle={setHelp} controls="team-legend" />
+            <Segmented label="Agents view" value={view} onChange={setView} options={[{ value: 'table', label: 'Table' }, { value: 'chart', label: 'Chart' }]} />
+          </div>
+          {help && <HelpPanel id="team-legend"><TeamHelp /></HelpPanel>}
+          <div className={cx('build-team', `is-${view}`)}>
             {view === 'table'
-              ? <TeamTable team={team} cto={work.cto!} workMode={workMode} selected={selected} compact={!!selected} onMerge={setMergeOpen} />
-              : <TeamChart team={team} cto={work.cto!} workMode={workMode} selected={selected} onMerge={setMergeOpen} onAnswer={onAnswer} onEnterPane={enterPane} />}
-          </section>
-          {selected && (
-            <div className="build-team-detail" ref={pane}>
-              <SidePane label={paneLabel} title={paneTitle} full={full} onToggleFull={toggleFull} onClose={close}>{paneBody}</SidePane>
-            </div>
-          )}
+              ? <TeamTable team={team} cto={work.cto!} workMode={workMode} selected={selected} compact={compact} />
+              : <TeamChart team={team} cto={work.cto!} workMode={workMode} selected={selected} onMerge={id => openTicket(id)} onAnswer={() => openBuild('cto')}
+                onEnterPane={() => col.setOpen(true)} />}
+          </div>
         </div>
-      </Card>
-      {mergeOpen && <MergeDialog ticketId={mergeOpen} onClose={() => setMergeOpen(null)} />}
-    </div>
+      }
+      column={node
+        ? <Transcript key={node.id} node={node} nodes={nodes} running={work.agents!.running} tickets={tickets} ctoProcesses={team.ctoProcesses} />
+        : <EmptyState inline icon="org" title={selected ? 'Agent not found' : 'No agent open'}>{selected ? 'It is not part of this project.' : 'Choose an agent in the table or chart to read its transcript here.'}</EmptyState>} />
   );
 }
 
@@ -157,17 +124,18 @@ function ticketVerdicts(t: Ticket): string {
 }
 const phaseText = (t: Ticket) => `${PHASE_LABEL[t.state.phase]}${t.state.paused ? ` · ${PAUSE_LABEL[t.state.paused.reason]}` : ''}`;
 
-function ticketAction(g: TicketGroup, onMerge: (id: string) => void): ReactNode {
+/** A ticket row's one action. Everything about a ticket opens it in Build › Tickets; a waiting agent's reply is in its transcript. */
+function ticketAction(g: TicketGroup): ReactNode {
   const t = g.ticket;
-  if (t.latest?.mergeStatus === 'awaiting_owner') return <LinkButton wrap size="sm" onClick={e => { e.stopPropagation(); onMerge(t.id); }}>Review merge</LinkButton>;
+  const open = (e: { stopPropagation: () => void }) => { e.stopPropagation(); openTicket(t.id); };
+  if (t.latest?.mergeStatus === 'awaiting_owner') return <LinkButton wrap size="sm" onClick={open}>Review merge</LinkButton>;
   const waiting = [...g.current].map(l => l.node).find(n => n.state === 'waiting_input');
   if (waiting) return <LinkButton wrap size="sm" onClick={e => { e.stopPropagation(); selectWorkNode(waiting.id); }}>Reply</LinkButton>;
-  if (t.state.phase === 'escalated') return <LinkButton wrap size="sm" onClick={e => { e.stopPropagation(); selectBuildTab('cto'); }}>Open the CTO</LinkButton>;
-  return null;
+  return <LinkButton wrap size="sm" muted={t.state.phase !== 'escalated'} onClick={open}>Open ticket</LinkButton>;
 }
 
-function TeamTable({ team, cto, workMode, selected, compact, onMerge }: {
-  team: Team; cto: CtoView; workMode: boolean; selected: string | null; compact: boolean; onMerge: (ticketId: string) => void;
+function TeamTable({ team, cto, workMode, selected, compact }: {
+  team: Team; cto: CtoView; workMode: boolean; selected: string | null; compact: boolean;
 }) {
   const pid = useStore(s => s.activeProjectId)!;
   const [overrides, setOverrides] = useState<Record<string, boolean>>(() => readPref(`team.collapsed.${pid}`, {}));
@@ -205,14 +173,14 @@ function TeamTable({ team, cto, workMode, selected, compact, onMerge }: {
     const agents = g.current.length + g.earlier.reduce((k, e) => k + e.agents.length, 0);
     const head: TreeRowSpec = {
       key: g.key, depth: 0, kind: 'group', expanded: agents ? !collapsed : undefined, onToggle: () => toggle(g.key, collapsed),
-      muted: g.section === 'done', label: `Ticket ${t.title}, ${phaseText(t)}`, tip: t.title,
+      muted: g.section === 'done', label: `Ticket ${t.title}, ${phaseText(t)}`, tip: [t.title, ticketVerdicts(t)].filter(Boolean).join(' · '),
       glyph: <StateGlyph state={g.section === 'done' ? 'done' : g.section === 'waiting' ? 'attention' : g.live ? 'running' : 'idle'} />,
+      // Columns keep their meaning: the ticket's title spans Agent–Task, its phase Model–State, its one action Time–Cached.
       spans: compact
         ? [{ from: 'agent', to: 'agent', content: t.title }, { from: 'state', to: 'time', content: phaseText(t) }]
-        : [{ from: 'agent', to: 'task', content: <span className="tt-title"><span className="tt-title-text">{t.title}</span><span className="hint">{ticketPosition(t)}</span></span> },
-          { from: 'model', to: 'effort', content: <span className="hint" data-tip={ticketVerdicts(t) || undefined}>{ticketVerdicts(t)}</span> },
-          { from: 'state', to: 'state', content: <span className={`tk-phase ph-${t.state.phase}`}>{phaseText(t)}</span> },
-          { from: 'time', to: 'cached', align: 'end', content: ticketAction(g, onMerge) ?? (collapsed && agents ? <span className="hint">{agents} agent{agents === 1 ? '' : 's'}</span> : null) }],
+        : [{ from: 'agent', to: 'task', content: <span className="tt-title"><span className="tt-title-text">{t.title}</span><span className="hint">{ticketPosition(t)}{collapsed && agents ? ` · ${agents} agent${agents === 1 ? '' : 's'}` : ''}</span></span> },
+          { from: 'model', to: 'state', content: <span className={`tk-phase ph-${t.state.phase}`}>{phaseText(t)}</span> },
+          { from: 'time', to: 'cached', align: 'end', content: ticketAction(g) }],
     };
     if (collapsed) return [head];
     const earlier = g.earlier.flatMap(e => {
@@ -366,7 +334,7 @@ function Transcript({ node, nodes, running, tickets, ctoProcesses }: { node: Age
           : mine.length === 0 ? <p className="hint">No events recorded yet.</p>
             : <ol className="tr-list">{mine.map(e => <EventLine key={e.seq} e={e} raw={raw} rootId={node.rootId} />)}</ol>}
       </div>
-      {node.parentId === null && <AgentReply node={node} live={running.includes(node.id) || node.kind === 'cto'} />}
+      {node.parentId === null && <AgentReply node={node} running={running} />}
     </Card>
   );
 }
@@ -447,31 +415,4 @@ function EventLine({ e, raw, rootId }: { e: AgentEvent; raw: boolean; rootId: st
     return null;
   }
   return null;
-}
-
-/** The owner's reply box under a top-level agent's transcript; refusals come back as typed codes with a message. */
-function AgentReply({ node, live }: { node: AgentNode; live: boolean }) {
-  const [text, setText] = useState('');
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  if (!live) return <p className="hint tr-note">{nodeLabel(node)} is not running; messages reach running agents only.</p>;
-  const send = async () => {
-    if (!text.trim()) return;
-    setBusy(true); setError(null);
-    try { const r = await api.messageAgent(node.id, text.trim()); setText(''); toast(r.via === 'cto_chat' ? 'Sent to the CTO chat' : 'Sent', 'info'); }
-    catch (e) { setError((e as Error).message); }
-    finally { setBusy(false); }
-  };
-  return (
-    <form className="tr-reply" onSubmit={e => { e.preventDefault(); void send(); }}>
-      <textarea className="control" rows={2} value={text} placeholder={`Message ${nodeLabel(node).toLowerCase()}…`} aria-label={`Message ${nodeLabel(node)}`}
-        onChange={e => setText(e.target.value)} onKeyDown={e => { if (is('agent.reply', e)) { e.preventDefault(); void send(); } }} />
-      <div className="row">
-        {error && <span className="is-error tr-reply-error" role="alert">Not sent: {error}</span>}
-        <span className="spacer" />
-        <Button size="sm" type="submit" disabled={busy || !text.trim()}>Send</Button>
-      </div>
-      {node.kind === 'worker' && <p className="hint">Changes the worker makes after your message belong to its next output.</p>}
-    </form>
-  );
 }

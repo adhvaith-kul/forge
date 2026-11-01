@@ -1,80 +1,85 @@
-// Build › CTO: the CTO's state, chat (with its status posts), questions, decisions and notes. Its model, effort, repository
-// and reset live behind the Build gear (BuildSettingsDialog). Explicit server fields only.
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+// Build › CTO: the CTO's conversation with the same anatomy as the other rooms (avatar, name, time, body; the room's
+// scroll, reading width and composer), its status posts in the timeline, and its questions inline where it asked them
+// (answered in place; open ones also pinned above the composer). Decisions and Notes sit in the workspace's right column.
+// Its model, effort, repository and reset are in Build's ⋯ (BuildSettingsDialog). Explicit server fields only.
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../../api.ts';
 import { attempt, loadReview, readPref, refreshCto, setState, useStore, writePref } from '../../store.ts';
-import type { AgentNode, CtoDecision, CtoNote, CtoNoteLog, CtoQuestion, CtoView, Ticket } from '../../types.ts';
-import { timeLabel } from '../../lib.ts';
+import type { CtoDecision, CtoNote, CtoNoteLog, CtoQuestion, CtoView, Ticket } from '../../types.ts';
+import { PALETTE, timeLabel } from '../../lib.ts';
 import { StarterChips } from '../Starters.tsx';
 import { Markdown } from '../Markdown.tsx';
-import { Prose, Button, Card, Checkbox, ClaudeStar, IconButton, ParticipantName, RadioGroup, Tabs, Tag, confirmAction, cx } from '../../ui/index.ts';
+import {
+  Avatar, Prose, Button, Checkbox, ClaudeStar, Chip, IconButton, ParticipantName, RadioGroup, Segmented, StageWorkspace, Tag, confirmAction, cx,
+} from '../../ui/index.ts';
 import { is } from '../../shortcuts.ts';
 import { NOTE_KEY, NOTE_MAX, clip, ctoState } from './shared.tsx';
 import { toast } from '../../store.ts';
 
-export type CtoTab = 'chat' | 'questions' | 'decisions' | 'notes';
+/** The CTO's colour slot (violet) in the room anatomy. */
+const CTO_COLOR = PALETTE[2];
+export const CTO_WS = 'build-cto';
+type Side = 'decisions' | 'notes';
 
-/** Build › CTO. The sub-tab is kept in the store so Needs you can open Questions directly. */
-export function CtoTabView() {
+/** Build › CTO: the conversation (main), Decisions / Notes (right column). */
+export function CtoView() {
   const work = useStore(s => s.work)!;
-  const tab = useStore(s => s.ctoTab);
+  const storeTab = useStore(s => s.ctoTab);
+  const cto = work.cto!;
+  const side: Side = storeTab === 'notes' ? 'notes' : 'decisions';
+  const setSide = (s: Side) => setState({ ctoTab: s });
+  const inForce = cto.decisions.filter(d => !d.supersededBy).length;
   return (
-    <div className="build-cto">
-      <CtoPanel cto={work.cto!} workMode={work.agents!.workMode} tab={tab} onTab={t => setState({ ctoTab: t })} />
-    </div>
+    <StageWorkspace id={CTO_WS} defaultWidth={420} mainLabel="CTO conversation" columnLabel="Decisions and notes"
+      columnHeader={<Segmented label="Decisions or notes" value={side} onChange={setSide}
+        options={[{ value: 'decisions', label: <>Decisions <span className="tab-meta">{inForce}</span></> }, { value: 'notes', label: <>Notes <span className="tab-meta">{cto.notes.length}</span></> }]} />}
+      main={<CtoConversation cto={cto} workMode={work.agents!.workMode} jumpToQuestions={storeTab === 'questions'} />}
+      column={<div className="bc-side">{side === 'decisions' ? <CtoDecisions decisions={cto.decisions} /> : <CtoNotes notes={cto.notes} />}</div>} />
   );
 }
 
-/** The CTO's chat, questions, decisions and notes — the Build › CTO tab and the Team chart's CTO pane. `extra` sits in the header. */
-export function CtoPanel({ cto, workMode, tab, onTab, root, extra, className }: {
-  cto: CtoView; workMode: boolean; tab: CtoTab; onTab: (t: CtoTab) => void; root?: AgentNode; extra?: ReactNode; className?: string;
-}) {
-  const open = cto.questions.filter(q => q.status === 'open').length;
+type Item =
+  | { kind: 'msg'; id: string; at: string; role: 'owner' | 'cto' | 'app'; text: string }
+  | { kind: 'post'; id: string; at: string; text: string }
+  | { kind: 'question'; id: string; at: string; q: CtoQuestion };
+
+/** The CTO's state in words, from explicit fields (ctoState), as the first line of the conversation. */
+function CtoStateLine({ cto, workMode }: { cto: CtoView; workMode: boolean }) {
+  const root = useStore(s => s.work?.agents?.nodes.filter(n => n.kind === 'cto' && n.parentId === null).at(-1));
   const st = ctoState(cto, workMode, root);
   return (
-    <Card as="div" className={cx('cto', className)}>
-      <header className="cto-head">
-        <span className="avatar cto-avatar" aria-hidden="true">CTO</span>
-        <div className="cto-title">
-          <h2 className="section-h-title cto-name">CTO</h2>
-          <span className={cx('cto-state', `tone-${st.tone}`)} role="status">
-            {st.tone === 'busy' && <ClaudeStar />}{st.tone === 'busy' ? ' ' : ''}{st.label}
-            {st.tone === 'blocked' && cto.blocked && <span className="cto-state-detail"> — {cto.blocked.detail}</span>}
-            {['idle', 'asleep', 'stopped', 'queued'].includes(st.tone) && <span className="cto-state-detail"> — {st.detail}</span>}
-          </span>
-        </div>
-        {extra}
-      </header>
-      {cto.session.rotatePending && <p className="hint cto-rotate">Next turn starts a fresh session ({cto.session.rotatePending}).</p>}
-      <Tabs className="cto-tabs" label="CTO" value={tab} onChange={onTab} items={[
-        { id: 'chat', label: 'Chat' }, { id: 'questions', label: 'Questions', count: open }, { id: 'decisions', label: 'Decisions' },
-        { id: 'notes', label: 'Notes' },
-      ]} />
-      <div className="cto-body">
-        {tab === 'chat' && <CtoChat cto={cto} workMode={workMode} />}
-        {tab === 'questions' && <CtoQuestions cto={cto} />}
-        {tab === 'decisions' && <CtoDecisions decisions={cto.decisions} />}
-        {tab === 'notes' && <CtoNotes notes={cto.notes} />}
-      </div>
-    </Card>
+    <p className={cx('bc-state', `tone-${st.tone}`)} role="status">
+      {st.tone === 'busy' && <><ClaudeStar /> </>}<strong>CTO</strong> · {st.label}
+      {st.tone === 'blocked' && cto.blocked && <span className="hint"> — {cto.blocked.detail}</span>}
+      {['idle', 'asleep', 'stopped', 'queued'].includes(st.tone) && <span className="hint"> — {st.detail}</span>}
+      {cto.session.rotatePending && <span className="hint"> · next turn starts a fresh session ({cto.session.rotatePending})</span>}
+    </p>
   );
 }
 
-type ChatItem = { id: string; at: string; kind: 'owner' | 'cto' | 'app' | 'post'; text: string };
-
-function CtoChat({ cto, workMode }: { cto: CtoView; workMode: boolean }) {
+function CtoConversation({ cto, workMode, jumpToQuestions }: { cto: CtoView; workMode: boolean; jumpToQuestions: boolean }) {
   const pid = useStore(s => s.activeProjectId)!;
+  const tickets = useStore(s => s.work?.tickets ?? undefined);
   const [text, setText] = useState(() => readPref<string>(`ctoDraft.${pid}`, ''));
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const scroller = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
-  const items: ChatItem[] = useMemo(() => [
-    ...cto.messages.map(m => ({ id: m.id, at: m.createdAt, kind: m.role, text: m.text })),
-    ...cto.statusPosts.map(p => ({ id: p.id, at: p.createdAt, kind: 'post' as const, text: p.text })),
-  ].sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id)), [cto.messages, cto.statusPosts]);
+  const items: Item[] = useMemo(() => [
+    ...cto.messages.map(m => ({ kind: 'msg' as const, id: m.id, at: m.createdAt, role: m.role, text: m.text })),
+    ...cto.statusPosts.map(p => ({ kind: 'post' as const, id: p.id, at: p.createdAt, text: p.text })),
+    ...cto.questions.map(q => ({ kind: 'question' as const, id: q.id, at: q.createdAt, q })),
+  ].sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id)), [cto.messages, cto.statusPosts, cto.questions]);
+  const open = cto.questions.filter(q => q.status === 'open');
   useLayoutEffect(() => { scroller.current?.scrollTo({ top: scroller.current.scrollHeight }); }, [items.length, cto.session.busy]);
   useEffect(() => { writePref(`ctoDraft.${pid}`, text); }, [text, pid]);
+  const jump = () => {
+    const el = open[0] && document.getElementById(`cq-${open[0].id}`);
+    el?.scrollIntoView({ block: 'center' });
+    el?.querySelector<HTMLElement>('input, textarea')?.focus();
+  };
+  // Opened from the Inbox's "CTO question" (ctoTab 'questions'): go to the first open question once.
+  useEffect(() => { if (jumpToQuestions) { requestAnimationFrame(jump); setState({ ctoTab: 'decisions' }); } }, [jumpToQuestions]); // eslint-disable-line react-hooks/exhaustive-deps
   const send = async () => {
     const t = text.trim();
     if (!t || busy) return;
@@ -84,35 +89,59 @@ function CtoChat({ cto, workMode }: { cto: CtoView; workMode: boolean }) {
     finally { setBusy(false); }
   };
   return (
-    <div className="cto-chat">
-      <div className="cto-scroll" ref={scroller}>
-        {items.length === 0 && <>
-          <p className="hint cto-empty">Ask the CTO what is being built, what is blocked, or to plan the next tickets. It can read the roadmap, tickets, agent transcripts and the repository, but can't change code.</p>
-          {workMode && <StarterChips stage="build" onPick={t => { setText(t); requestAnimationFrame(() => input.current?.focus()); }} />}
-        </>}
-        {items.map(i => i.kind === 'app' ? <p key={i.id} className="notice">{i.text}</p> : (
-          <article key={i.id} className={cx('cto-msg', `is-${i.kind}`)}>
-            <header className="msg-head">
-              <span className="msg-name">{i.kind === 'owner' ? 'You' : i.kind === 'post' ? 'CTO · status' : 'CTO'}</span>
-              <span className="msg-time" data-tip={new Date(i.at).toLocaleString()}>{timeLabel(i.at)}</span>
-            </header>
-            <Prose className="bubble">{i.kind === 'owner' ? <span className="pre-wrap">{i.text}</span> : <Markdown text={i.text} />}</Prose>
-          </article>
-        ))}
-        {cto.session.busy && <p className="cto-thinking"><ClaudeStar /> CTO is working{cto.pendingEvents ? ` · ${cto.pendingEvents} more queued` : ''}</p>}
-      </div>
-      {error && <div className="composer-bar is-error" role="alert"><span>{error}</span>
-        <IconButton label="Dismiss" icon="close" size="sm" onClick={() => setError(null)} /></div>}
-      {workMode ? (
-        <div className="input-wrap cto-input">
-          <textarea ref={input} value={text} rows={2} aria-label="Message the CTO" placeholder="Message the CTO…" onChange={e => setText(e.target.value)}
-            onKeyDown={e => { if (is('cto.send', { ...e, isComposing: e.nativeEvent.isComposing })) { e.preventDefault(); void send(); } }} />
-          <IconButton label="Send" icon="send" className="send-btn" disabled={!text.trim() || busy} onClick={() => void send()} />
+    <div className="room-conv room-conv-full">
+      <div className="chat-scroll" ref={scroller}>
+        <div className="chat-inner">
+          <CtoStateLine cto={cto} workMode={workMode} />
+          {items.length === 0 && <>
+            <p className="hint bc-empty">Ask the CTO what is being built, what is blocked, or to plan the next tickets. It can read the roadmap, tickets, agent transcripts and the repository, but can't change code.</p>
+            {workMode && <StarterChips stage="build" onPick={t => { setText(t); requestAnimationFrame(() => input.current?.focus()); }} />}
+          </>}
+          {items.map(i => i.kind === 'question'
+            ? <div key={i.id} id={`cq-${i.id}`} className="bc-question"><QuestionCard q={i.q} tickets={tickets} /></div>
+            : i.kind === 'msg' && i.role === 'app' ? <div key={i.id} className="notice" role="status">{i.text}</div>
+              : <CtoMessage key={i.id} item={i} />)}
+          {cto.session.busy && <p className="bc-working"><ClaudeStar /> CTO is working{cto.pendingEvents ? ` · ${cto.pendingEvents} more queued` : ''}</p>}
         </div>
-      ) : (
-        <p className="hint cto-off">The CTO answers messages when Work mode is on.</p>
-      )}
+      </div>
+      <div className="composer">
+        {open.length > 0 && (
+          <div className="composer-bar bc-open">
+            <span>{open.length} open question{open.length === 1 ? '' : 's'} from the CTO</span>
+            <span className="spacer" />
+            <Chip onClick={jump}>Answer</Chip>
+          </div>
+        )}
+        {error && <div className="composer-bar is-error" role="alert"><span className="clip">Not sent: {error}</span>
+          <IconButton label="Dismiss" icon="close" size="sm" onClick={() => setError(null)} /></div>}
+        {workMode ? (
+          <div className="input-wrap">
+            <textarea ref={input} value={text} rows={1} aria-label="Message the CTO" placeholder="Message the CTO…" onChange={e => setText(e.target.value)}
+              onKeyDown={e => { if (is('cto.send', { ...e, isComposing: e.nativeEvent.isComposing })) { e.preventDefault(); void send(); } }} />
+            <IconButton label="Send" icon="send" className="send-btn" disabled={!text.trim() || busy} onClick={() => void send()} />
+          </div>
+        ) : (
+          <p className="hint bc-off">The CTO answers messages when Work mode is on (the switch in Build's header).</p>
+        )}
+      </div>
     </div>
+  );
+}
+
+/** One message or status post in the room anatomy (docs/DESIGN.md → Message anatomy). */
+function CtoMessage({ item }: { item: Extract<Item, { kind: 'msg' | 'post' }> }) {
+  const owner = item.kind === 'msg' && item.role === 'owner';
+  const name = owner ? 'You' : 'CTO';
+  return (
+    <article className={cx('msg', owner && 'msg-owner', item.kind === 'post' && 'bc-post')} aria-label={`${name}${item.kind === 'post' ? ', status update' : ''}`}>
+      <span className="msg-avatar"><Avatar name={name} color={owner ? undefined : CTO_COLOR} size={32} owner={owner} /></span>
+      <header className="msg-head">
+        {owner ? <span className="msg-name msg-you">You</span> : <ParticipantName className="msg-name" color={CTO_COLOR}>CTO</ParticipantName>}
+        {item.kind === 'post' && <span className="msg-role">status update</span>}
+        <span className="msg-time" data-tip={new Date(item.at).toLocaleString()}>{timeLabel(item.at)}</span>
+      </header>
+      <Prose className={cx('msg-body', owner && 'is-owner')}>{owner ? <span className="pre-wrap">{item.text}</span> : <Markdown text={item.text} />}</Prose>
+    </article>
   );
 }
 
@@ -159,22 +188,6 @@ export function QuestionCard({ q, tickets, onAnswered }: { q: CtoQuestion; ticke
   );
 }
 
-function CtoQuestions({ cto }: { cto: CtoView }) {
-  const tickets = useStore(s => s.work?.tickets ?? []);
-  const open = cto.questions.filter(q => q.status === 'open');
-  const answered = cto.questions.filter(q => q.status === 'answered').reverse();
-  return (
-    <div className="cto-section">
-      {open.length === 0 && <p className="hint">No open questions. When the CTO needs a decision from you it asks here and in the Review inbox.</p>}
-      {open.map(q => <QuestionCard key={q.id} q={q} tickets={tickets} />)}
-      {answered.length > 0 && (
-        <details className="cto-older"><summary>Answered ({answered.length})</summary>
-          {answered.map(q => <QuestionCard key={q.id} q={q} tickets={tickets} />)}
-        </details>
-      )}
-    </div>
-  );
-}
 
 function DecisionForm({ initial, supersedes, onDone }: { initial?: CtoDecision; supersedes?: string; onDone: () => void }) {
   const pid = useStore(s => s.activeProjectId)!;
