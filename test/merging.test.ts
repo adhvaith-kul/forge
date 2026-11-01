@@ -293,6 +293,37 @@ test('two merges requested together run one after the other on the moving base',
   await s.done();
 });
 
+test('a revert that conflicts with later merges: a clear error naming them and what to do; nothing changes; reverting newest first works', { skip }, async () => {
+  const s = await project('RevertConflict', { reviewers: REVIEWER, mergePolicy: 'cto_merges_eligible', checkCommands: ['true'] },
+    { worker: [{ write: { 'feature.txt': 'first\n' } }, { write: { 'feature.txt': 'second, rewritten\n', 'other.txt': 'x\n' } }] });
+  const A = await s.ticket('Add the feature file');
+  assert.match(await s.tool('merge_ticket', { ticket_id: A.t.id }), /^Merged ticket/);
+  // B starts from the base with A merged and rewrites the same file.
+  const B = await s.ticket('Rewrite the feature file');
+  const rb = await s.tool('merge_ticket', { ticket_id: B.t.id });
+  assert.match(rb, /^Merged ticket/, rb);
+  const shaB = rb.match(/as ([0-9a-f]{40})/)![1];
+  const tip = s.clone('rev-parse', 'refs/heads/main');
+
+  const rv = await api(`/tickets/${A.t.id}/revert`, { method: 'POST' });
+  assert.equal(rv.status, 409);
+  const msg: string = rv.body.error ?? rv.body.message;
+  assert.match(msg, /^Reverting "Add the feature file" \(merge [0-9a-f]{12}\) conflicts with later changes to the same files, so nothing was reverted; the base branch is unchanged\./);
+  assert.ok(msg.includes(`- "Rewrite the feature file" (ticket ${B.t.id}, merge ${shaB.slice(0, 12)}): feature.txt`), msg);
+  assert.match(msg, /What you can do: revert those later merges first \(newest first\), then revert this one; or keep this merge and ask the CTO for a ticket that removes the change\./);
+  assert.doesNotMatch(msg, /hint:|CONFLICT|error: could not revert/, 'none of git\'s raw output');
+  // Nothing changed: the base branch, the records, the clone's checkout, and no scratch checkout is left behind.
+  assert.equal(s.clone('rev-parse', 'refs/heads/main'), tip);
+  assert.equal(app.merger.list(s.p.id).find(m => m.ticketId === A.t.id && m.mergeCommit)!.status, 'merged');
+  assert.equal(s.clone('status', '--porcelain'), '');
+  assert.ok(!s.clone('worktree', 'list').includes('scratch-revert'), 'scratch checkout removed');
+  // Doing what the error says works: B first, then A.
+  assert.equal((await api(`/tickets/${B.t.id}/revert`, { method: 'POST' })).status, 200);
+  assert.equal((await api(`/tickets/${A.t.id}/revert`, { method: 'POST' })).status, 200);
+  assert.throws(() => s.clone('show', 'refs/heads/main:feature.txt'));
+  await s.done();
+});
+
 test('nothing can push: no tool or code path runs git push or touches a remote', () => {
   const names = app.cto.toolSpecs().map(s => s.name);
   assert.ok(!names.some(n => /push|remote/i.test(n)), names.join(','));

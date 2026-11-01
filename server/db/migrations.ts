@@ -880,4 +880,24 @@ UPDATE participants SET icon = CASE role_title
 END
 WHERE role_title IN ('Product Manager', 'Technical Lead', 'UI/UX Designer', 'Critical Reviewer');
 `,
+  /* 22 — Design changes in Build (docs/ORCHESTRATOR.md §3.7c). A ticket whose roadmap item links an approved design gives
+     its worker that design as binding; the CTO cannot change it by instruction. It asks the owner with
+     design_change_request: one row per request, bound to the owner question that decides it (option 0 approves, option 1
+     keeps the approved design). Approved changes are part of the binding design in the worker's brief and the reviewers'
+     design context. */ `
+CREATE TABLE design_changes (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL,
+  ticket_id TEXT NOT NULL,
+  item_id TEXT NOT NULL,
+  change TEXT NOT NULL,
+  reason TEXT NOT NULL,
+  question_id TEXT NOT NULL UNIQUE,
+  status TEXT NOT NULL DEFAULT 'pending',   -- pending | approved | rejected
+  owner_note TEXT,
+  created_at TEXT NOT NULL,
+  decided_at TEXT
+);
+CREATE INDEX design_changes_ticket ON design_changes(ticket_id, status);
+`,
 ];

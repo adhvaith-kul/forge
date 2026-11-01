@@ -33,6 +33,17 @@ export class MergeError extends Error {
   constructor(message: string, status = 409) { super(message); this.status = status; }
 }
 
+/** A revert refused because it conflicts with later changes: the conflicting files and the later merges that touched them. */
+export class RevertConflictError extends MergeError {
+  readonly conflicts: string[];
+  readonly laterMerges: { ticketId: string; title: string; mergeCommit: string; files: string[] }[];
+  constructor(message: string, conflicts: string[], laterMerges: RevertConflictError['laterMerges']) {
+    super(message, 409);
+    this.conflicts = conflicts;
+    this.laterMerges = laterMerges;
+  }
+}
+
 export interface MergerOptions {
   db: Db;
   tickets: Tickets;
@@ -130,8 +141,10 @@ export class MergeExecutor {
       if (cur.status !== 'merged' || !cur.mergeCommit) throw new MergeError('This change is not merged.');
       const base = await this.o.controller.base(cur.projectId);
       if (!base) throw new MergeError('The project repository is not available.');
-      const revertSha = await this.o.worktrees.withScratch(base.clonePath, cur.projectId, `revert-${cur.id}`, base.tip, dir => this.o.worktrees.revertMerge(dir, cur.mergeCommit!))
+      const r = await this.o.worktrees.withScratch(base.clonePath, cur.projectId, `revert-${cur.id}`, base.tip, dir => this.o.worktrees.revertMerge(dir, cur.mergeCommit!))
         .catch(e => { throw new MergeError(`Could not revert: ${(e as Error).message}`); });
+      if (!r.ok) throw await this.revertConflict(cur, base.clonePath, r.conflicts);
+      const revertSha = r.sha;
       await this.o.worktrees.moveBase(base.clonePath, base.branch, revertSha, base.tip, `Assembly Line: revert ticket ${cur.ticketId}`)
         .catch(() => { throw new MergeError('The base branch moved during the revert; try again.'); });
       this.o.db.prepare("UPDATE ticket_merges SET status='reverted', revert_commit=?, reverted_at=? WHERE id=?").run(revertSha, nowIso(), cur.id);
@@ -143,6 +156,35 @@ export class MergeExecutor {
       this.o.bus.emit({ type: 'roadmap.updated', projectId: cur.projectId });
       return this.row(cur.id)!;
     });
+  }
+
+  /**
+   * A revert that conflicts: nothing was committed and the base branch did not move (the scratch checkout is discarded).
+   * The error names the later merges (recorded merge rows of this project, merged after this one) whose merge commits
+   * changed a conflicting file, and what the owner can do. Files no recorded merge touched are listed as other changes.
+   */
+  private async revertConflict(cur: MergeRow, clonePath: string, conflicts: string[]): Promise<RevertConflictError> {
+    const later = this.list(cur.projectId).filter(m => m.status === 'merged' && m.id !== cur.id && m.mergeCommit && m.mergedAt && cur.mergedAt && m.mergedAt >= cur.mergedAt)
+      .sort((a, b) => (a.mergedAt! < b.mergedAt! ? 1 : -1));
+    const merges: RevertConflictError['laterMerges'] = [];
+    for (const m of later) {
+      let changed: string[] = [];
+      try { changed = await this.o.worktrees.mergeChanged(clonePath, m.mergeCommit!); } catch { continue; }
+      const files = changed.filter(p => conflicts.includes(p));
+      if (files.length) merges.push({ ticketId: m.ticketId, title: this.o.tickets.get(m.ticketId)?.title ?? m.ticketId, mergeCommit: m.mergeCommit!, files });
+    }
+    const covered = new Set(merges.flatMap(m => m.files));
+    const other = conflicts.filter(p => !covered.has(p));
+    const title = this.o.tickets.get(cur.ticketId)?.title ?? cur.ticketId;
+    const message = [
+      `Reverting "${title}" (merge ${cur.mergeCommit!.slice(0, 12)}) conflicts with later changes to the same files, so nothing was reverted; the base branch is unchanged.`,
+      ...(merges.length ? ['Later merges that changed those files (newest first):', ...merges.map(m => `- "${m.title}" (ticket ${m.ticketId}, merge ${m.mergeCommit.slice(0, 12)}): ${m.files.join(', ')}`)] : []),
+      ...(other.length ? [`Also changed later outside Assembly Line's merges: ${other.join(', ')}`] : []),
+      merges.length
+        ? 'What you can do: revert those later merges first (newest first), then revert this one; or keep this merge and ask the CTO for a ticket that removes the change.'
+        : 'What you can do: keep this merge and ask the CTO for a ticket that removes the change.',
+    ].join('\n');
+    return new RevertConflictError(message, conflicts, merges);
   }
 
   /** Waits for the project's queued merges (tests). */
