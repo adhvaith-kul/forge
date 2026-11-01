@@ -207,6 +207,8 @@ test('main: setting_up → starting → running; output captured and streamed; s
   assert.equal(log.source, 'memory');
   const texts = log.lines.map((x: any) => `${x.stream}:${x.text}`);
   assert.ok(texts.includes('stderr:stderr hello'));
+  // stderr is not a failure by itself (Node writes warnings there): only the app's own lines reporting a failure carry it.
+  assert.ok(log.lines.every((x: any) => !x.failure), 'no failure lines in a healthy run');
   assert.ok(texts.some((t: string) => t.startsWith('stdout:secret visible: no; greeting: hello there; cwd: ')), texts.join('\n'));
   assert.ok(texts.some((t: string) => t.startsWith(`system:$ ${NODE} server.mjs`)));
   // Log lines are streamed in batches: wait for the batch that carries the listening line.
@@ -347,6 +349,9 @@ test('exits and failures: a non-zero exit fails, exit 0 by itself is stopped, a 
   assert.equal(st.stopRequested, false);
   assert.match(st.error, /exited with code 3/);
   assert.ok((await s.logs()).lines.some((l: any) => l.text === 'exiting by myself'));
+  // The app's "Failed …" line is the one marked as a failure (explicit field; the UI shows only those in red).
+  const failed = (await s.logs()).lines.filter((l: any) => l.failure);
+  assert.deepEqual(failed.map((l: any) => [l.stream, /^Failed \(exit code 3\)/.test(l.text)]), [['system', true]]);
 
   await s.config({ command: [NODE, '-e', 'console.log("done")'] });
   await s.run('start');

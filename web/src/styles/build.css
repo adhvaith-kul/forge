@@ -12,7 +12,14 @@
 .bh-pull { display: inline-flex; align-items: center; gap: 1ch; font-size: var(--text-small); color: var(--ink-2); white-space: nowrap; }
 .bh-pull code { font-size: var(--text-code-sm); }
 .bh-work { display: inline-flex; align-items: center; font-size: var(--text-small); white-space: nowrap; }
-@container page (max-width: 900px) { .bh-pull > span { display: none; } }
+/* The Build header holds the most controls of any page (tabs with counts, agents working, the pull status, Work mode,
+   Run), so it folds by fixed page widths, in this order, and never overlaps (scripts/check-layout.mjs measures it at
+   1280/1440/1920 with and without a run): the ticket's title (the object segment) truncates first (shell.css); then
+   ≤ 1199px the Run control's labels collapse to their icons (run.css), ≤ 1099px the tabs' counts go (the sidebar's
+   Build row and the Inbox keep them), ≤ 1023px the pull sentence and "agents working" go (their tips keep them, the
+   number stays). The breadcrumb clips as a last resort (shell.css) rather than run under the tabs. */
+@container page (max-width: 1099px) { .build-head .seg-count { display: none; } }
+@container page (max-width: 1023px) { .build-head :is(.bh-pull-text, .page-head-activity-label) { display: none; } }
 
 /* ---------- Tickets: list (320, Claude's panel / GitHub's tree) | detail ---------- */
 .bt { flex: 1; min-height: 0; display: grid; grid-template-columns: var(--panel-w) minmax(0, 1fr); }

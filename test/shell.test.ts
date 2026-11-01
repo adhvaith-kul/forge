@@ -72,7 +72,7 @@ test('breadcrumb: `◆ Project ▾ / Page / Object` in one ordered list; the pro
   assert.match(header, /const project = useContext\(ProjectCrumbSlot\)/);
   // The app gives every page inside a project the switcher, and Settings and Usage none.
   const app = read('App.tsx');
-  assert.match(app, /const projectCrumb = appView === 'settings' \|\| appView === 'usage' \? null\s*: <ProjectSwitcher /);
+  assert.match(app, /const projectCrumb = appView === 'settings' \|\| appView === 'usage' \|\| appView === 'notfound' \? null\s*: <ProjectSwitcher /);
   assert.match(app, /<ProjectCrumbSlot\.Provider value=\{projectCrumb\}>/);
   // The switcher's menu: projects, Find, New project, Project settings, Archived projects.
   const projects = read('components/Projects.tsx');

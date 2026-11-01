@@ -115,9 +115,9 @@ export function PageHeader<V extends string = string>({ n, title, titleTip, obje
 export function HeaderActivity({ count, label = 'working', onStop, stopTip }: { count: number; label?: string; onStop?: () => void; stopTip?: string }) {
   if (!count) return null;
   return (
-    <span className="page-head-activity" role="status">
+    <span className="page-head-activity" role="status" data-tip={`${count} ${label}`}>
       <span className="page-head-live" aria-hidden="true" />
-      <span>{count} {label}</span>
+      <span>{count}<span className="page-head-activity-label"> {label}</span></span>
       {onStop && <Button size="sm" onClick={onStop} data-tip={stopTip ?? 'Stop all replies, including queued ones'}><Icon name="stop" size={12} /> Stop</Button>}
     </span>
   );
