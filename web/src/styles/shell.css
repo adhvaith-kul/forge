@@ -28,7 +28,7 @@
 .page-head-spacer { flex: 1 1 0; min-width: 0; }
 .page-head-actions { display: flex; align-items: center; gap: var(--gx-4); flex: none; }
 .page-head-activity { display: inline-flex; align-items: center; gap: 1ch; flex: none; font-size: var(--text-small); color: var(--ink-2); }
-.page-head-live { width: 7px; height: 7px; border-radius: 50%; background: var(--approved); }
+.page-head-live { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
 /* Counts after a tab or filter: a plain number in ink-3; amber when it waits for you. */
 .seg-count { margin-left: .75ch; color: var(--draft); font-size: var(--text-small); font-weight: var(--w-medium); font-variant-numeric: tabular-nums; }
 .chapter-menu-btn { gap: .5ch; }

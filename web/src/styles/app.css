@@ -109,7 +109,7 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .msg-avatar { display: none; }
 /* Yours: a box on the right, at most ~80% wide; the header shows only on hover (time, recipients). */
 .msg-owner { align-items: flex-end; }
-.msg-owner > .msg-body { max-width: min(80%, 72ch); padding: var(--py-6) var(--sx-4); border-radius: var(--r-pane); background: var(--msg-owner); }
+.msg-owner > .msg-body { max-width: min(80%, 72ch); padding: var(--py-6) var(--sx-4); border-radius: var(--r-box); background: var(--msg-owner); }
 .msg-owner > .msg-head { justify-content: flex-end; min-height: 0; height: 0; overflow: visible; }
 .msg-owner > .msg-head > :not(.msg-actions):not(.msg-to) { display: none; }
 .msg-owner > .msg-head > .msg-to { position: absolute; top: calc(-1 * var(--py-6)); right: 0; font-size: var(--text-small); opacity: 0; transition: opacity var(--t-fast) var(--ease); }
@@ -153,7 +153,7 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .edit-chip { display: inline-flex; align-items: center; gap: var(--gx-6); max-width: 100%; min-width: 0; height: var(--row-sm); padding: 0 var(--sx-2); white-space: nowrap; color: var(--ink-2);
   background: transparent; border: 1px solid var(--line-strong); border-radius: var(--r-control); }
 .edit-chip:hover { color: var(--ink); background: var(--surface-hover); }
-.edit-chip-icon { flex: none; display: inline-grid; color: var(--approved); }
+.edit-chip-icon { flex: none; display: inline-grid; color: var(--ink-3); }
 .edit-chip-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .edit-chip-version { flex: none; color: var(--ink-3); font-family: var(--font-mono); font-size: .92em; font-variant-numeric: tabular-nums; }
 .pending { display: inline-flex; align-items: center; gap: 1ch; color: var(--ink-2); }
@@ -688,20 +688,6 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .appearance { display: grid; grid-template-columns: minmax(0, 1fr) minmax(320px, 420px); gap: 3ch; align-items: start; }
 .appearance-controls { min-width: 0; display: flex; flex-direction: column; gap: var(--s-4) var(--sx-4); }
 .preview { position: sticky; top: var(--s-4); gap: var(--s-3) var(--sx-3); }
-.palette-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1ch; }
-.palette-card { gap: var(--py-4) var(--gx-4); }
-.palette-swatches { display: flex; gap: 0; border: 1px solid var(--line-strong); border-radius: var(--r-control); overflow: hidden; }
-.palette-swatches i { display: block; width: 3ch; height: 14px; }
-/* Each card shows its own scheme's colours (dark variant), whatever scheme is active. */
-[data-palette-preview="tokyonight"] i:nth-child(1) { background: #1A1B26; } [data-palette-preview="tokyonight"] i:nth-child(2) { background: #C0CAF5; }
-[data-palette-preview="tokyonight"] i:nth-child(3) { background: #7AA2F7; } [data-palette-preview="tokyonight"] i:nth-child(4) { background: #9ECE6A; }
-[data-palette-preview="tokyonight"] i:nth-child(5) { background: #FF9E64; }
-[data-palette-preview="kanagawa"] i:nth-child(1) { background: #1F1F28; } [data-palette-preview="kanagawa"] i:nth-child(2) { background: #DCD7BA; }
-[data-palette-preview="kanagawa"] i:nth-child(3) { background: #7E9CD8; } [data-palette-preview="kanagawa"] i:nth-child(4) { background: #98BB6C; }
-[data-palette-preview="kanagawa"] i:nth-child(5) { background: #FFA066; }
-[data-palette-preview="catppuccin"] i:nth-child(1) { background: #1E1E2E; } [data-palette-preview="catppuccin"] i:nth-child(2) { background: #CDD6F4; }
-[data-palette-preview="catppuccin"] i:nth-child(3) { background: #CBA6F7; } [data-palette-preview="catppuccin"] i:nth-child(4) { background: #A6E3A1; }
-[data-palette-preview="catppuccin"] i:nth-child(5) { background: #FAB387; }
 
 .font-picker { margin: 0; padding: 0; border: 0; display: flex; flex-direction: column; gap: var(--s-2) var(--sx-2); min-width: 0; }
 .font-picker + .font-picker { padding-top: var(--s-3); border-top: 1px dashed var(--line); }
@@ -743,7 +729,6 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
   .app.is-settings { grid-template-columns: minmax(0, 1fr); padding: var(--py-4) var(--px-4); }
   .settings-inner { padding: var(--s-3) 1ch var(--s-6); }
   .settings-tabs { padding: var(--s-2) 1ch 0; overflow-x: auto; }
-  .palette-cards { grid-template-columns: minmax(0, 1fr); }
 }
 
 /* ---------- stages: the assembly line in the sidebar (components/Sidebar.tsx StageRow) ---------- */

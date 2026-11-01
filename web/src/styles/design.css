@@ -41,7 +41,7 @@
 /* Both wait for the owner, so both carry the one needs-you mark; the version text beside it tells them apart. */
 .design-state-dot:is(.is-changed, .is-new) { background: var(--draft); }
 /* New since the owner last opened the screen (this browser). */
-.design-unseen { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+.design-unseen { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--info); }
 
 /* ---------- toolbar and info line ---------- */
 .design-toolbar { flex: none; display: flex; align-items: center; gap: var(--gx-2); min-height: calc(var(--row-lg) + 8px);

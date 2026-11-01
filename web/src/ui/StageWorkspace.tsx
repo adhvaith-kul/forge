@@ -117,13 +117,6 @@ export function centrePane(id: string, pane: Centre, defaults: Partial<ColumnPre
   writePref(id, { ...p, centre: pane, open: true });
 }
 
-/** Header button that shows or hides a workspace's side pane (pressed while shown). */
-export function ColumnToggle({ id, label, defaultOpen }: { id: string; label: string; defaultOpen?: boolean }) {
-  const col = useWorkspaceColumn(id, { open: defaultOpen });
-  return <IconButton icon="column" pressed={col.shown} onClick={col.toggle}
-    label={`${col.shown ? 'Hide' : 'Show'} the ${label.toLowerCase()}`} />;
-}
-
 export interface StageWorkspaceProps {
   /** Remembers this workspace's layout (one per stage view, e.g. "define"). */
   id: string;

@@ -20,8 +20,8 @@
 .btn-primary { background: var(--primary); color: var(--primary-ink); font-weight: var(--w-strong); }
 .btn-primary:hover:not(:disabled) { background: color-mix(in srgb, var(--primary) 86%, var(--canvas)); }
 /* positive: the one green action for "this is ready" — Approve, Merge (Conductor's Merge button) */
-.btn-positive { background: color-mix(in srgb, var(--approved-fill) 76%, #000000); color: #FFFFFF; font-weight: var(--w-strong); }
-.btn-positive:hover:not(:disabled) { background: color-mix(in srgb, var(--approved-fill) 66%, #000000); }
+.btn-positive { background: var(--positive); color: var(--positive-ink); font-weight: var(--w-strong); }
+.btn-positive:hover:not(:disabled) { background: color-mix(in srgb, var(--positive) 88%, #000000); }
 .btn-secondary.is-pressed { background: var(--accent-tint); border-color: var(--accent); color: var(--ink); }
 /* more: show or hide more of the same place (▸ closed, ▾ open) */
 .btn-more { height: auto; padding: 0 var(--px-2); border: 0; background: none; font-weight: var(--w-regular); gap: 0; color: var(--ink-2); font-size: var(--text-small); line-height: var(--lh-small); }
