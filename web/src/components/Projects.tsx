@@ -95,7 +95,7 @@ export function useProjectShortcuts(openPalette: () => void, dialogOpen: boolean
 }
 
 /** The three focus areas, in order: 1 the sidebar, 2 the page (its main surface), 3 the right column. */
-const PANES = ['.sidebar', 'main.chat .ws-main, main.chat', '.ws-column'];
+const PANES = ['.sidebar', 'main.chat .cl-chat, main.chat .sv-main, main.chat', '.cl-output, .sv-panel'];
 
 /**
  * ⌥⌘1/2/3 (Ctrl+Alt+1/2/3 elsewhere) move focus to a pane; the focused pane shows the accent frame. A hidden pane is

@@ -111,7 +111,6 @@
 
 /* ---------------------------------------------------------------- side column */
 .pl-coltabs { border-bottom: 0; min-width: 0; overflow: hidden; }
-.pl-ws .ws-column-title { overflow: visible; }
 .pl-detail { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: var(--py-3) var(--pane-gutter) var(--py-6); display: flex; flex-direction: column; gap: var(--s-3); }
 .pl-detail-head { display: flex; flex-direction: column; gap: var(--s-1); }
 .pl-crumbs { margin: 0; font-size: var(--text-micro); color: var(--ink-3); }

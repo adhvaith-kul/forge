@@ -34,7 +34,7 @@
   --text-ui: calc(14px * var(--fs));      --lh-ui: calc(20px * var(--fs) * var(--ls));
   --text-title: calc(16px * var(--fs));   /* dialog and sheet titles */
   /* conversation */
-  --text-chat: calc(14px * var(--fs));    --lh-chat: calc(24px * var(--fs) * var(--ls));
+  --text-chat: calc(15px * var(--fs));    --lh-chat: calc(24px * var(--fs) * var(--ls));   /* between Conductor (14) and ChatGPT (16) */
   /* documents (the interface font, a step larger) */
   --text-doc: calc(16px * var(--fs));     --lh-doc: calc(26px * var(--fs) * var(--ls));
   /* Documents in a column (Plan's Technical design, a ticket's summary): a step smaller, so a narrow column holds a readable line. */

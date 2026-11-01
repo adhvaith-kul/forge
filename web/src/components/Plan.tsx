@@ -1,5 +1,4 @@
-// Plan (stage 3; docs/DESIGN.md → Plan). The output pane has two views, beside the Engineering chat (either can be the
-// centre: Swap, ⌘\):
+// Plan (stage 3; docs/DESIGN.md → Plan). The Engineering chat with its output (ChatLayout), which has two views:
 //  - Roadmap (default): the roadmap as a tree-table — hierarchy kept, one row per item, columns Status · Gates (Spec ·
 //    Design · Tech) · Blocked by · Ticket — with the views Needs you · Blocked · Building · All (fixed server rules,
 //    server/core/roadmap.ts Roadmap.readiness), a substring search, checkboxes for Mark Ready on several, and inline add.
@@ -16,11 +15,11 @@ import type {
   GateKey, GateState, ItemTicket, PlanView, Readiness, ReadyStep, RoadmapLevel, RoadmapLinkTarget, RoadmapNode, RoadmapStatus,
 } from '../types.ts';
 import {
-  Button, Checkbox, EmptyState, IconButton, LinkButton, Menu, MenuItem, MenuSeparator, Popover, Segmented, Select, StageWorkspace,
+  Button, Checkbox, EmptyState, IconButton, LinkButton, Menu, MenuItem, MenuSeparator, Popover, Segmented, Select, ChatLayout, OpenOutputButton,
   Tag, Twisty, confirmAction, cx, type PageHeaderViews,
 } from '../ui/index.ts';
 import { scrollMotion } from '../theme.ts';
-import { WORKSPACES, revealConversation } from '../workspaces.ts';
+import { CHAT_LAYOUTS, revealConversation } from '../chatLayouts.ts';
 import { is } from '../shortcuts.ts';
 import { RoomHeader, type ChatActions } from './Chat.tsx';
 import { RoomConversation } from './RoomConversation.tsx';
@@ -45,7 +44,7 @@ const GATE_LABEL: Record<GateKey, string> = { spec: 'Spec', design: 'Design', te
 const GATE_MARK: Record<GateState, string> = { pass: '✓', fail: '✗', na: '–' };
 /** Where a link in the details goes: the Technical design view, or the Engineering chat. */
 type ColumnTab = 'chat' | 'tech';
-const WS = WORKSPACES.plan;
+const WS = CHAT_LAYOUTS.plan;
 /** The product stages an item can be in (server stageOf); the All view can be narrowed to one (old ?stage= links). */
 const STAGE_FILTERS = ['all', 'define', 'design', 'plan', 'build', 'done'] as const;
 type StageFilter = typeof STAGE_FILTERS[number];
@@ -53,9 +52,8 @@ type StageFilter = typeof STAGE_FILTERS[number];
 // ------------------------------------------------------------------ page
 
 /**
- * Plan's page: the Engineering room. The output pane has two views — Roadmap (the tree-table; a selected item's details
- * open beside it inside the pane) and Technical design — and the Engineering chat is the other pane; the owner chooses
- * which is the centre (Swap, ⌘\), the chat first.
+ * Plan's page: the Engineering chat with its output (ChatLayout: chat, split or full view). The output has two views —
+ * Roadmap (the tree-table; a selected item's details open beside it inside the output) and Technical design.
  */
 export function PlanRoom(actions: ChatActions) {
   const view = useStore(s => s.planView);
@@ -84,13 +82,11 @@ export function PlanRoom(actions: ChatActions) {
   };
   return (
     <main className="chat page-main" aria-label="Plan">
-      <RoomHeader stage="plan" actions={actions} views={views as PageHeaderViews<string>} conversationVisible
-        meta={view === 'roadmap' && total ? `${done}/${total} done` : undefined} />
-      <StageWorkspace id={WS.id} swappable defaultCentre={WS.centre} defaultShare={WS.share} className="pl-ws"
-        mainLabel={view === 'tech' ? 'Technical design' : 'Roadmap'} columnLabel="Engineering chat"
-        mainHeader={<span className="ws-column-name">{view === 'tech' ? 'Technical design' : 'Roadmap'}</span>}
-        columnHeader={<span className="ws-column-name">Engineering chat</span>}
-        main={view === 'tech' ? <TechDesignTab onAsk={ask} />
+      <RoomHeader stage="plan" actions={actions} conversationVisible
+        meta={total ? `${done}/${total} done` : undefined} extra={<OpenOutputButton id={WS.id} label="Roadmap" />} />
+      <ChatLayout id={WS.id} className="pl-ws" outputLabel={view === 'tech' ? 'Technical design' : 'Roadmap'}
+        outputBar={<Segmented label={views.label} value={views.value} onChange={views.onChange} options={views.options} />}
+        output={view === 'tech' ? <TechDesignTab onAsk={ask} />
           : <div className={cx('pl-split', selected && 'has-details')}>
               <div className="pl-split-main"><RoadmapTable onAskTechLead={ask} /></div>
               {selected && (
@@ -99,7 +95,7 @@ export function PlanRoom(actions: ChatActions) {
                 </aside>
               )}
             </div>}
-        column={<RoomConversation variant="column" onProviders={actions.onProviders} />} />
+        conversation={<RoomConversation variant="column" onProviders={actions.onProviders} />} />
     </main>
   );
 }
@@ -896,5 +892,5 @@ function TechDesignTab({ onAsk }: { onAsk: (text: string) => void }) {
       </EmptyState>
     );
   }
-  return <div className="ws-doc pl-tech"><DocumentsTab /></div>;
+  return <div className="doc-scroll pl-tech"><DocumentsTab /></div>;
 }

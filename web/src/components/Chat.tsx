@@ -1,16 +1,16 @@
 // A room's page (Define, Design, Plan): the shared PageHeader over the stage body.
 //  - Define is built on the shell's building blocks (the reference example in docs/DESIGN.md → How to build a stage
-//    body): a StageWorkspace with the spec (Spec.tsx: outline, changed sections, approval bar) and the conversation;
-//    either can be the centre (Swap, ⌘\), the conversation first.
+//    body): a ChatLayout with the conversation and the spec (Spec.tsx: outline, changed sections, approval bar) in
+//    chat, split or full view (ChatGPT's model), chat view first.
 //  - Plan is its own body (components/Plan.tsx): Roadmap · Technical design, beside the Engineering chat.
 //  - Design is its own body (components/design/DesignRoom.tsx): Screens · Document, beside the Design chat.
 import { activeProject, openRoomView, useStore, type StageId } from '../store.ts';
 import { PlanRoom } from './Plan.tsx';
 import { STAGE_NAME, STAGE_NUMBER } from '../routes.ts';
-import { Button, EmptyState, HeaderActivity, PageHeader, StageWorkspace, type PageHeaderViews } from '../ui/index.ts';
+import { Button, EmptyState, HeaderActivity, OpenOutputButton, PageHeader, ChatLayout, type PageHeaderViews } from '../ui/index.ts';
 import { ChapterMenu, RoomConversation, RoomParticipants, roomMenuItems, useRoomActivity, useRoomShortcuts } from './RoomConversation.tsx';
 import { DefineWelcome, SpecWorkspace } from './Spec.tsx';
-import { WORKSPACES } from '../workspaces.ts';
+import { CHAT_LAYOUTS } from '../chatLayouts.ts';
 import { UsageMeter } from './Usage.tsx';
 import { DesignRoom } from './design/DesignRoom.tsx';
 import type { ReactNode } from 'react';
@@ -59,20 +59,15 @@ export function RoomHeader({ stage, actions, views, conversationVisible, extra, 
   );
 }
 
-/** Define: the spec and the conversation, side by side; the owner chooses which is the centre (Swap, ⌘\). */
+/** Define: the conversation and the spec, in chat, split or full view (ChatLayout). */
 function DefineRoom(actions: ChatActions) {
-  const room = useStore(s => openRoomView(s));
-  const d = useStore(s => s.discussionView?.discussion);
-  const chapter = room?.chapters.find(c => c.id === d?.id);
-  const ws = WORKSPACES.define;
+  const ws = CHAT_LAYOUTS.define;
   return (
     <main className="chat page-main" aria-label="Define">
-      <RoomHeader stage="define" actions={actions} conversationVisible />
-      <StageWorkspace id={ws.id} swappable defaultCentre={ws.centre} defaultShare={ws.share} mainLabel="Spec" columnLabel="Chat"
-        mainHeader={<span className="ws-column-name">Spec</span>}
-        columnHeader={<><span className="ws-column-name">Chat</span>{chapter && <span className="ws-column-meta">Chapter {chapter.n}</span>}</>}
-        main={<SpecWorkspace />}
-        column={<RoomConversation variant="column" onProviders={actions.onProviders} welcome={<DefineWelcome />} />} />
+      <RoomHeader stage="define" actions={actions} conversationVisible extra={<OpenOutputButton id={ws.id} label="Spec" />} />
+      <ChatLayout id={ws.id} outputLabel="Spec" outputBar={<span className="pane-title">Spec</span>}
+        output={<SpecWorkspace />}
+        conversation={<RoomConversation variant="column" onProviders={actions.onProviders} welcome={<DefineWelcome />} />} />
     </main>
   );
 }

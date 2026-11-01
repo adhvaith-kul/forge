@@ -134,8 +134,8 @@
 /* ---------- Agents ---------- */
 .ba-main { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: var(--s-2) var(--pane-gutter) var(--s-8); display: flex; flex-direction: column; gap: var(--s-2); }
 .ba-bar { display: flex; align-items: center; gap: 1.5ch; min-height: var(--row-lg); flex-wrap: wrap; }
-.ws-column-body > .transcript { flex: 1; min-height: 0; border: 0; border-radius: 0; padding: var(--s-2) var(--pane-gutter); }
-.ws-column-body > .empty { padding: var(--s-6) var(--pane-gutter); }
+.sv-panel-body > .transcript { flex: 1; min-height: 0; border: 0; border-radius: 0; padding: var(--s-2) var(--pane-gutter); }
+.sv-panel-body > .empty { padding: var(--s-6) var(--pane-gutter); }
 
 /* ---------- the CTO ---------- */
 .bc-state { margin: 0 0 var(--s-3); font-size: var(--text-small); color: var(--ink-2); }

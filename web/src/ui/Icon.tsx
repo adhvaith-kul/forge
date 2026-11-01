@@ -3,7 +3,7 @@
 // decides the look. Decorative unless `label` is given. An unknown name draws nothing (an empty square of the same size).
 import {
   ArrowDown, ArrowLeft, ArrowLeftRight, ArrowUp, ArrowUpRight, Check, ChevronDown, ChevronRight, CircleHelp, Copy, Diamond,
-  Ellipsis, Eye, FileText, FlaskConical, GitBranch, Gauge, History, House, Inbox, Library, Link, Maximize2, Menu, Minus,
+  Ellipsis, Eye, FileText, Minimize2, FlaskConical, GitBranch, Gauge, History, House, Inbox, Library, Link, Maximize2, Menu, Minus,
   Network, NotebookText, PanelLeft, PanelRight, PenLine, PenTool, Pencil, Play, Plug, Plus, Reply, RotateCw, Search,
   Settings, ShieldCheck, Square, SquareTerminal, Ticket, Upload, Wrench, WrapText, X, CornerDownRight,
   GitPullRequestArrow, ClipboardList, CodeXml, Compass, BookOpen, ChartLine, Bot, type LucideIcon,
@@ -38,6 +38,7 @@ const ICONS: Record<string, LucideIcon> = {
   arrowLeft: ArrowLeft,
   external: ArrowUpRight,
   expand: Maximize2,
+  minimize: Minimize2,
   gauge: Gauge,
   brief: NotebookText,
   search: Search,

@@ -12,7 +12,7 @@ import type {
   InboxView,
 } from './types.ts';
 import { connectAppearanceSaver, receiveAppearance, scrollMotion } from './theme.ts';
-import { revealOutput } from './workspaces.ts';
+import { revealOutput } from './chatLayouts.ts';
 import { stageLines, type StageLine, type StageSummary } from './stageStatus.ts';
 import {
   BUILD_TABS, DEFINE_RE, STAGES, buildPath, designPath, designProjectFromPath, planFilterFromSearch, roadmapPath, roadmapProjectFromPath, stageOfPath, workFromPath,

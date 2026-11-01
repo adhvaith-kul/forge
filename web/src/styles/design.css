@@ -2,7 +2,7 @@
    board / one screen / Compare on the desk colour so white mockup pages read as pages; the chat column comes from
    StageWorkspace (shell.css). Spacing uses tokens only. */
 
-.design-page .ws-main { background: var(--canvas); }
+.design-page .cl-output { background: var(--canvas); }
 .design-loading { padding: var(--py-4) var(--pane-gutter); }
 .design-empty { margin: auto; max-width: 52ch; }
 
@@ -10,8 +10,7 @@
 .design-screens { flex: 1; min-height: 0; display: grid; grid-template-columns: 216px minmax(0, 1fr); }
 /* As the side pane (or any pane under 720px) the screens column is left out: the board and the screen's own header
    carry the names, versions and states, and every screen stays reachable from the board. */
-.ws-pane-body { container: ws-pane / inline-size; }
-@container ws-pane (max-width: 719px) {
+@container output (max-width: 719px) {
   .design-screens { grid-template-columns: minmax(0, 1fr); }
   .design-screens > .design-col { display: none; }
 }
