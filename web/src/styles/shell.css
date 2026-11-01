@@ -8,7 +8,7 @@
    One row with a hairline under it: the stage and its object, the view tabs (underlined, like Conductor's session
    tabs), then the page's controls on the right. */
 .page-head { display: flex; align-items: stretch; gap: var(--sx-3); height: var(--header-h); flex: none; padding: 0 var(--px-2) 0 var(--pane-gutter);
-  border-bottom: 1px solid var(--line); min-width: 0; }
+  border-bottom: 1px solid var(--line-strong); background: var(--surface); min-width: 0; }
 .page-head > * { align-self: center; }
 .page-head-sidebar { display: none; }
 .page-head-title { display: flex; align-items: baseline; gap: 1ch; min-width: 0; flex: 0 1 auto; margin: 0;
@@ -38,9 +38,11 @@
 
 /* ---------- StageWorkspace: a centre pane and a side pane (swappable, resizable, can be hidden) ----------
    Grid areas place the panes, so swapping never reorders the DOM: centre | handle | side. */
-.ws { --ws-col-w: 440px; position: relative; flex: 1; min-height: 0; display: grid;
+.ws { --ws-share: 0.382; position: relative; flex: 1; min-height: 0; display: grid;
   grid-template-columns: minmax(0, 1fr); grid-template-areas: "centre"; }
-.ws-docked.is-open { grid-template-columns: minmax(0, 1fr) 0 min(var(--ws-col-w), max(360px, calc(100% - 480px))); grid-template-areas: "centre handle side"; }
+/* The side pane: its share of the workspace (StageWorkspace), kept within 360–760px and leaving the centre ≥ 480px. */
+.ws-docked.is-open { grid-template-columns: minmax(0, 1fr) 0 clamp(360px, calc(var(--ws-share) * 100%), max(360px, min(760px, calc(100% - 480px))));
+  grid-template-areas: "centre handle side"; }
 .ws.is-collapsed { grid-template-columns: minmax(0, 1fr) 36px; grid-template-areas: "centre rail"; }
 .ws-overlay.is-open { grid-template-areas: "centre"; }
 .ws-centre { grid-area: centre; }
@@ -51,7 +53,7 @@
 .ws-side { border-left: 1px solid var(--line); }
 .ws-pane-body, .ws-column-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 /* A pane's bar: Conductor's right-panel status row (a title, its state, its one action; the side pane adds swap + hide). */
-.ws-pane-head { display: flex; align-items: center; gap: var(--sx-2); height: var(--row-xl); flex: none; padding: 0 var(--px-4) 0 var(--pane-gutter); border-bottom: 1px solid var(--line); }
+.ws-pane-head { display: flex; align-items: center; gap: var(--sx-2); height: var(--header-h); flex: none; padding: 0 var(--px-4) 0 var(--pane-gutter); border-bottom: 1px solid var(--line); }
 .ws-pane-title { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--sx-2); font-size: var(--text-ui); white-space: nowrap; overflow: hidden; }
 .ws-pane-controls { display: inline-flex; align-items: center; gap: var(--gx-2); flex: none; }
 .ws-column-name { font-weight: var(--w-medium); color: var(--ink); }
@@ -70,7 +72,7 @@
   z-index: 30; border: 1px solid var(--frame); border-radius: var(--r-pane); box-shadow: 0 8px 32px rgb(0 0 0 / .25); }
 .ws-scrim { position: fixed; inset: 0; z-index: 29; background: var(--scrim); }
 /* Define's reference main surface: the existing document view, at a reading width. */
-.ws-doc { flex: 1; min-height: 0; overflow-y: auto; }
+.ws-doc { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 .ws-doc > .docs-body { max-width: calc(var(--measure-doc) + 2 * var(--pane-gutter)); margin-inline: auto; }
 
 /* ---------- RoomConversation ---------- */
@@ -84,7 +86,7 @@
    Icon + label rows at the top (Inbox, Search, Library); then labelled sections (Stages, Chapters) of plain rows with a
    quiet fact on the right, like Conductor's workspace times. A stage with something waiting for you is bold, with an
    amber count. The current row sits on the selection grey. */
-.nav-row { display: flex; align-items: center; gap: 1.25ch; height: var(--row-md); padding: 0 1ch; width: 100%; color: var(--ink-2); font-size: var(--text-ui); min-width: 0; }
+.nav-row { display: flex; align-items: center; gap: 1.25ch; height: var(--row-nav); padding: 0 1ch; width: 100%; color: var(--ink-2); font-size: var(--text-ui); min-width: 0; }
 .nav-row:hover { color: var(--ink); }
 .nav-row.is-selected { color: var(--ink); }
 .nav-row > svg { flex: none; color: var(--ink-3); }
@@ -114,6 +116,9 @@
 /* The foot: Usage and Settings as one quiet row of icon buttons, like Conductor's help and settings. */
 .sidebar-foot-row { flex-direction: row; align-items: center; gap: var(--gx-2); }
 .sidebar-foot-row > .nav-row { width: auto; flex: 1; min-width: 0; }
+/* The label keeps its width; the live limit after it is what shortens (… with the full figures in its tooltip). */
+.sidebar-foot-row .nav-label { flex: none; }
+.sidebar-foot-row .nav-status { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 /* Rail (900–1179px): icons and stage numbers only. */
 .app.sidebar-rail .sidebar:not(:hover):not(:focus-within) :is(.nav-label, .nav-status, .nav-search > kbd, .stage-status, .nav-section) { display: none; }
 .app.sidebar-rail .sidebar:not(:hover):not(:focus-within) .stage-toyou { right: 1px; padding: 0 .5ch; font-size: 0; gap: 0; }

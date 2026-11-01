@@ -44,7 +44,7 @@
 .bt-row-meta .is-stale { color: var(--draft); }
 .bt-row.is-selected .bt-row-meta { color: inherit; opacity: .8; }
 .bt-detail { min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
-.bt-overview { flex: 1; min-height: 0; overflow-y: auto; padding: var(--s-4) var(--pane-gutter) var(--s-8); display: flex; flex-direction: column; gap: var(--s-3);
+.bt-overview { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: var(--s-4) var(--pane-gutter) var(--s-8); display: flex; flex-direction: column; gap: var(--s-3);
   max-width: calc(var(--page-max) + 2 * var(--pane-gutter)); width: 100%; }
 
 /* ---------- one ticket ---------- */
@@ -132,7 +132,7 @@
 .cd-elsewhere { display: flex; flex-direction: column; gap: var(--py-3); }
 
 /* ---------- Agents ---------- */
-.ba-main { flex: 1; min-height: 0; overflow: auto; padding: var(--s-2) var(--pane-gutter) var(--s-8); display: flex; flex-direction: column; gap: var(--s-2); }
+.ba-main { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: var(--s-2) var(--pane-gutter) var(--s-8); display: flex; flex-direction: column; gap: var(--s-2); }
 .ba-bar { display: flex; align-items: center; gap: 1.5ch; min-height: var(--row-lg); flex-wrap: wrap; }
 .ws-column-body > .transcript { flex: 1; min-height: 0; border: 0; border-radius: 0; padding: var(--s-2) var(--pane-gutter); }
 .ws-column-body > .empty { padding: var(--s-6) var(--pane-gutter); }
@@ -150,7 +150,7 @@
 .bc-working { margin: var(--s-2) 0 0; font-size: var(--text-small); color: var(--ink-2); }
 .bc-off { margin: 0; padding: var(--py-4) 0; }
 .bc-open { color: var(--draft); }
-.bc-side { flex: 1; min-height: 0; overflow-y: auto; padding: var(--s-2) var(--pane-gutter) var(--s-6); }
+.bc-side { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: var(--s-2) var(--pane-gutter) var(--s-6); }
 .bc-side .cto-section { display: flex; flex-direction: column; gap: var(--s-2); }
 
 /* ---------- narrow pages ---------- */

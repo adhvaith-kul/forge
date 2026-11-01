@@ -26,20 +26,22 @@
   --font-mono: "Geist Mono Variable", ui-monospace, "SF Mono", Menlo, monospace;
   --font-doc: var(--font-ui);
   --w-regular: 400; --w-medium: 500; --w-strong: 600; --w-doc-heading: 600;
+  /* Sizes follow Conductor, measured from its app (capital height 10px in Geist ≈ 14px text, 24px line pitch in its
+     chat); where it shows no value, VS Code's defaults stand in (11px badges, 13px secondary text). */
   /* interface */
   --text-micro: calc(11px * var(--fs));   --lh-micro: calc(16px * var(--fs) * var(--ls));
-  --text-small: calc(12px * var(--fs));   --lh-small: calc(18px * var(--fs) * var(--ls));
-  --text-ui: calc(13px * var(--fs));      --lh-ui: calc(20px * var(--fs) * var(--ls));
-  --text-title: calc(15px * var(--fs));   /* dialog and sheet titles */
+  --text-small: calc(13px * var(--fs));   --lh-small: calc(18px * var(--fs) * var(--ls));
+  --text-ui: calc(14px * var(--fs));      --lh-ui: calc(20px * var(--fs) * var(--ls));
+  --text-title: calc(16px * var(--fs));   /* dialog and sheet titles */
   /* conversation */
-  --text-chat: calc(14px * var(--fs));    --lh-chat: calc(22px * var(--fs) * var(--ls));
+  --text-chat: calc(14px * var(--fs));    --lh-chat: calc(24px * var(--fs) * var(--ls));
   /* documents (the interface font, a step larger) */
-  --text-doc: calc(15px * var(--fs));     --lh-doc: calc(25px * var(--fs) * var(--ls));
+  --text-doc: calc(16px * var(--fs));     --lh-doc: calc(26px * var(--fs) * var(--ls));
   /* Documents in a column (Plan's Technical design, a ticket's summary): a step smaller, so a narrow column holds a readable line. */
-  --text-doc-pane: calc(14px * var(--fs)); --lh-doc-pane: calc(23px * var(--fs) * var(--ls));
-  --text-h1: calc(22px * var(--fs));      --lh-h1: calc(30px * var(--fs) * var(--ls));      --track-h1: -.02em;
-  --text-h2: calc(17px * var(--fs));      --lh-h2: calc(26px * var(--fs) * var(--ls));      --track-h2: -.01em;
-  --text-h3: calc(15px * var(--fs));      --lh-h3: calc(24px * var(--fs) * var(--ls));
+  --text-doc-pane: calc(15px * var(--fs)); --lh-doc-pane: calc(24px * var(--fs) * var(--ls));
+  --text-h1: calc(24px * var(--fs));      --lh-h1: calc(32px * var(--fs) * var(--ls));      --track-h1: -.02em;
+  --text-h2: calc(18px * var(--fs));      --lh-h2: calc(26px * var(--fs) * var(--ls));      --track-h2: -.01em;
+  --text-h3: calc(16px * var(--fs));      --lh-h3: calc(24px * var(--fs) * var(--ls));
   /* code */
   --text-code: calc(13px * var(--fs));    --lh-code: calc(20px * var(--fs) * var(--ls));
   --text-code-sm: calc(12px * var(--fs)); --lh-code-sm: calc(18px * var(--fs) * var(--ls));
@@ -60,7 +62,9 @@
 
   /* Row heights and small fixed spacings (named, so Grid density can snap them; these are the default values). py = a
      vertical spacing, px = a horizontal one, gx = the column part of a gap, sx-N = the column part of gap: var(--s-N). */
-  --row-xs: 22px; --row-sm: 24px; --row: 26px; --row-md: 28px; --row-lg: 32px; --row-xl: 34px;
+  --row-xs: 22px; --row-sm: 24px; --row: 28px; --row-md: 30px; --row-lg: 32px; --row-xl: 34px;
+  /* Sidebar rows: Conductor's 34px (measured). */
+  --row-nav: 34px;
   --py-1: 1px; --py-2: 2px; --py-3: 3px; --py-4: 4px; --py-5: 5px; --py-6: 6px;
   --px-1: 1px; --px-2: 2px; --px-3: 3px; --px-4: 4px; --px-5: 5px; --px-6: 6px;
   --gx-1: 1px; --gx-2: 2px; --gx-3: 3px; --gx-4: 4px; --gx-5: 5px; --gx-6: 6px;
@@ -82,9 +86,11 @@
   --ease: cubic-bezier(.2, .7, .2, 1);
 
   /* layout */
-  --sidebar-w: 248px;
+  /* The sidebar: 16% of the window within 248–296px (Conductor's is ≈18% at 1400px; VS Code's side bar starts ≈ 300px). */
+  --sidebar-w: clamp(248px, 16vw, 296px);
   --pane-w: 440px;
-  --header-h: calc(36px + 12px * var(--dn));
+  /* Bars (the page header, a pane's bar): Conductor's 38px top bar (measured); VS Code's title and tab bars are 35px. */
+  --header-h: 38px;
   /* No desk: the sidebar and the page meet at one hairline (overlays keep a small margin from the window edge). */
   --gap-pane: 6px;
   /* The checkbox square; text that hangs under a checkbox's label indents by this plus 1ch. */

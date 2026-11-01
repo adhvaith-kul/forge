@@ -86,7 +86,7 @@ export function PlanRoom(actions: ChatActions) {
     <main className="chat page-main" aria-label="Plan">
       <RoomHeader stage="plan" actions={actions} views={views as PageHeaderViews<string>} conversationVisible
         meta={view === 'roadmap' && total ? `${done}/${total} done` : undefined} />
-      <StageWorkspace id={WS.id} swappable defaultCentre={WS.centre} defaultWidth={WS.width} className="pl-ws"
+      <StageWorkspace id={WS.id} swappable defaultCentre={WS.centre} defaultShare={WS.share} className="pl-ws"
         mainLabel={view === 'tech' ? 'Technical design' : 'Roadmap'} columnLabel="Engineering chat"
         mainHeader={<span className="ws-column-name">{view === 'tech' ? 'Technical design' : 'Roadmap'}</span>}
         columnHeader={<span className="ws-column-name">Engineering chat</span>}

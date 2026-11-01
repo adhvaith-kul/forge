@@ -30,7 +30,7 @@ export function CtoView() {
   const setSide = (s: Side) => setState({ ctoTab: s });
   const inForce = cto.decisions.filter(d => !d.supersededBy).length;
   return (
-    <StageWorkspace id={CTO_WS} defaultWidth={420} mainLabel="CTO conversation" columnLabel="Decisions and notes"
+    <StageWorkspace id={CTO_WS} defaultShare={0.35} mainLabel="CTO conversation" columnLabel="Decisions and notes"
       columnHeader={<Segmented label="Decisions or notes" value={side} onChange={setSide}
         options={[{ value: 'decisions', label: <>Decisions <span className="tab-meta">{inForce}</span></> }, { value: 'notes', label: <>Notes <span className="tab-meta">{cto.notes.length}</span></> }]} />}
       main={<CtoConversation cto={cto} workMode={work.agents!.workMode} jumpToQuestions={storeTab === 'questions'} />}

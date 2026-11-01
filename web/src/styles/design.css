@@ -18,7 +18,7 @@
 .design-stage { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .design-main { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 
-.design-col { min-height: 0; overflow-y: auto; border-right: 1px solid var(--line); padding: var(--py-2) 0 var(--py-4); display: flex; flex-direction: column; gap: var(--s-4); }
+.design-col { min-height: 0; overflow-y: auto; overscroll-behavior: contain; border-right: 1px solid var(--line); padding: var(--py-2) 0 var(--py-4); display: flex; flex-direction: column; gap: var(--s-4); }
 .design-col-section { display: flex; flex-direction: column; }
 .design-col-head { display: flex; gap: 1ch; margin: 0; padding: 0 var(--pane-gutter); height: var(--row-sm); align-items: center;
   font-size: var(--text-small); font-weight: var(--w-strong); color: var(--ink-2); }
@@ -60,7 +60,7 @@
 .design-info-links { color: var(--ink-3); }
 
 /* ---------- board: every screen at one shared scale ---------- */
-.design-board { flex: 1; min-height: 0; overflow: auto; background: var(--desk); padding: var(--py-4) var(--pane-gutter); }
+.design-board { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; background: var(--desk); padding: var(--py-4) var(--pane-gutter); }
 .design-board-grid { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--s-6) 28px; }
 .design-tile { position: relative; display: flex; flex-direction: column; gap: var(--s-1); min-width: 0; }
 .design-tile-head, .design-tile-foot { display: flex; align-items: center; gap: 1ch; min-width: 0; font-size: var(--text-small); }
@@ -82,13 +82,13 @@
 .design-frame-note { position: absolute; inset: 0; display: grid; place-items: center; font-size: var(--text-small); color: #5b6573; }
 
 /* ---------- one screen ---------- */
-.design-viewport { flex: 1; min-height: 0; overflow: auto; display: flex; justify-content: center; align-items: flex-start;
+.design-viewport { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; display: flex; justify-content: center; align-items: flex-start;
   padding: 15px; background: var(--desk); }
 .design-viewport.is-actual { justify-content: safe center; }
 .design-frame.is-focused { box-shadow: 0 2px 10px rgb(0 0 0 / 25%); }
 
 /* ---------- compare: two versions side by side ---------- */
-.design-compare { flex: 1; min-height: 0; overflow: auto; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 24px;
+.design-compare { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 24px;
   padding: 15px; background: var(--desk); }
 .design-compare-pane { min-width: 0; display: flex; flex-direction: column; align-items: center; gap: var(--s-2); }
 .design-compare-head { align-self: stretch; display: flex; align-items: center; gap: 1ch; min-height: var(--row-lg); font-size: var(--text-small); }
@@ -98,7 +98,7 @@
 .design-column-pane { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .design-column-pane[hidden] { display: none; }
 .design-notes { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-.design-notes-body { flex: 1; min-height: 0; overflow-y: auto; padding: var(--py-3) var(--pane-gutter); display: flex; flex-direction: column; gap: var(--s-4); }
+.design-notes-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: var(--py-3) var(--pane-gutter); display: flex; flex-direction: column; gap: var(--s-4); }
 .design-notes-hint { margin: 0; }
 .design-notes-section { display: flex; flex-direction: column; gap: var(--s-1); }
 .design-notes-section .design-col-head { padding: 0; }
@@ -156,4 +156,4 @@
 @container page (max-width: 1000px) { .design-page .page-head-meta { display: none; } }
 
 /* The conversation pane's Chat | Notes switch: one row at its top, in the pane itself. */
-.design-column-tabs { display: flex; align-items: center; height: var(--row-xl); flex: none; padding: 0 var(--pane-gutter); border-bottom: 1px solid var(--line); }
+.design-column-tabs { display: flex; align-items: center; height: var(--header-h); flex: none; padding: 0 var(--pane-gutter); border-bottom: 1px solid var(--line); }

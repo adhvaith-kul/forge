@@ -1,6 +1,9 @@
 /* Base: reset, type, content (Markdown), utilities, the activity spinner. Tokens only — see tokens.css. */
 *, *::before, *::after { box-sizing: border-box; }
 html, body, #root { height: 100%; margin: 0; }
+/* The page itself never scrolls or rubber-bands: every region scrolls on its own, and a region that reaches its end does
+   not hand the scroll to the page (each scroll container also sets overscroll-behavior: contain). */
+html, body { overflow: hidden; overscroll-behavior: none; }
 body {
   font: var(--w-regular) var(--text-ui)/var(--lh-ui) var(--font-ui);
   color: var(--ink); background: var(--desk);
