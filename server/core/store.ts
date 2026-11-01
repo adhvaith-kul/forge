@@ -83,6 +83,8 @@ export interface MessageMeta {
   effort?: string;
   /** True when this reply was launched automatically by agent-to-agent routing (recorded, never inferred). */
   automatic?: boolean;
+  /** The owner's answer to an agent's decision request (core/decisions.ts), posted by the app from the Inbox. */
+  decision?: { requestId: string; question: string; option: number; label: string; note: string | null };
   /** The owner addressed @CTO in this message (handed to the CTO's wake queue). */
   askedCto?: boolean;
   /** Written by the project's CTO (participantId is CTO_PARTICIPANT_ID). */

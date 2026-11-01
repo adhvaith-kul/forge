@@ -1,0 +1,205 @@
+// The Inbox (docs/ARCHITECTURE.md §6.8): everything that waits for the owner in a project, as one list of explicit item
+// kinds. Each kind is a stored state that an explicit event creates and another explicit event clears — nothing is
+// inferred from text. The per-stage counts (the sidebar's "n to you", the browser tab's count, Build's needs-you) all
+// come from this one list, so they can never disagree.
+//
+//   kind              waits while (created by)                                    cleared by
+//   chapter_title     a room chapter is closing/proposed (owner closed it)        the owner confirms, edits or skips the title
+//   document_version  a spec/tech/other document's head ≠ its approved version    the owner approves that version
+//   design_version    the same, for a design document                             the owner approves that version
+//   knowledge         a knowledge item is proposed (propose_knowledge)            the owner approves or rejects it
+//   decision          an agent's request_decision is open                         the owner answers or dismisses it
+//   cto_question      the CTO's ask_owner question is open                        the owner answers it
+//   worker_input      a Build agent's state is waiting_input                      the agent leaves that state (owner replies)
+//   merge             a merge candidate's status is awaiting_owner                the owner merges or declines it
+//   ticket_escalated  a ticket is escalated, or paused waiting for the owner      the escalation is resolved / pause ends
+//   agent_failed      a Build root agent failed and is not dismissed              the owner dismisses it (or retries)
+//   account           a provider used by this project's chats reports not ready   the provider reports ready
+import { HttpError, type Router } from './server.ts';
+import type { Store } from '../core/store.ts';
+import type { Artifacts } from '../core/artifacts.ts';
+import type { Knowledge } from '../core/knowledge.ts';
+import type { ChapterView } from '../core/rooms.ts';
+import type { Decisions, DecisionOption } from '../core/decisions.ts';
+import { answerDecision, DecisionError, type AnswerDeps } from '../core/decisions.ts';
+import type { AgentNode } from '../orchestrator/types.ts';
+import type { Question } from '../orchestrator/cto/memory.ts';
+import type { ProviderAdapter } from '../providers/types.ts';
+
+export type InboxStage = 'define' | 'design' | 'plan' | 'build';
+export const INBOX_STAGES: InboxStage[] = ['define', 'design', 'plan', 'build'];
+export const INBOX_KINDS = ['chapter_title', 'document_version', 'design_version', 'knowledge', 'decision', 'cto_question',
+  'worker_input', 'merge', 'ticket_escalated', 'agent_failed', 'account'] as const;
+export type InboxKind = typeof INBOX_KINDS[number];
+
+interface Base {
+  /** Stable key: `<kind>:<record id>`. */
+  id: string;
+  /** The stage it belongs to; null for project-wide items (an account, knowledge added outside a chat). */
+  stage: InboxStage | null;
+  /** What waits (a question, a document title, a ticket). */
+  title: string;
+  /** The object it is about, in the stage (a chapter, a document version, a ticket); shown as "Stage › where". */
+  where: string;
+  /** When it started waiting. */
+  createdAt: string;
+}
+export type InboxItem = Base & (
+  | { kind: 'chapter_title'; groupId: string; discussionId: string; n: number; state: 'closing' | 'proposed'; proposedTitle: string | null }
+  | { kind: 'document_version' | 'design_version'; documentId: string; versionId: string; number: number; approvedNumber: number | null; note: string }
+  | { kind: 'knowledge'; itemId: string; kbKind: string; body: string }
+  | { kind: 'decision'; requestId: string; participantId: string; options: DecisionOption[]; recommended: number | null; documentId: string | null; section: string | null; discussionId: string }
+  | { kind: 'cto_question'; questionId: string; options: string[]; blocksTickets: string[] }
+  | { kind: 'worker_input'; nodeId: string; ticketId: string | null; waitingFor: string | null }
+  | { kind: 'merge'; mergeId: string; ticketId: string; reasons: string[] }
+  | { kind: 'ticket_escalated'; ticketId: string; reason: string | null }
+  | { kind: 'agent_failed'; nodeId: string; ticketId: string | null; error: string | null }
+  | { kind: 'account'; provider: string; detail: string | null }
+);
+
+export interface InboxCounts { define: number; design: number; plan: number; build: number; project: number; total: number }
+export interface InboxView { items: InboxItem[]; counts: InboxCounts }
+
+export interface InboxDeps {
+  store: Store;
+  artifacts: Artifacts;
+  kb: Knowledge;
+  decisions: Decisions;
+  /** The project's rooms and their chapters (core/rooms.ts). */
+  rooms: (projectId: string) => { stage: InboxStage; name: string; group: { id: string }; chapters: ChapterView[] }[];
+  ctoQuestions: (projectId: string) => Question[];
+  agents: (projectId: string) => AgentNode[];
+  tickets: (projectId: string) => { id: string; title: string; state: { phase: string; paused: { reason: string } | null }; escalation: { reason?: string } | null; updatedAt: string }[];
+  merges: (projectId: string) => { id: string; ticketId: string; ticketTitle: string; reasons: string[]; createdAt: string }[];
+  providers: ProviderAdapter[];
+  /** The owner answered or dismissed a decision request through the routes below. */
+  answer?: Omit<AnswerDeps, 'decisions' | 'store' | 'kb'>;
+}
+
+const DOC_STAGE: Record<string, InboxStage> = { spec: 'define', design: 'design', tech: 'plan' };
+const PROVIDER_LABEL: Record<string, string> = { chatgpt: 'ChatGPT', 'claude-cli': 'Claude', openrouter: 'OpenRouter', fake: 'Fake provider' };
+
+/** Every item waiting for the owner in a project, grouped in stage order (project-wide last), oldest first within a stage. */
+export async function inboxItems(d: InboxDeps, projectId: string): Promise<InboxView> {
+  const items: InboxItem[] = [];
+  const groups = new Map(d.store.groups(projectId, true).map(g => [g.id, g]));
+  const stageOfGroup = (groupId: string | null | undefined): InboxStage | null => {
+    const s = groupId ? groups.get(groupId)?.stage : undefined;
+    return s === 'define' || s === 'design' || s === 'plan' ? s : null;
+  };
+  const discussionGroup = (discussionId: string | null) => (discussionId ? d.store.discussion(discussionId)?.groupId ?? null : null);
+  const rooms = d.rooms(projectId);
+  const chapterLabel = (discussionId: string | null): string => {
+    if (!discussionId) return '';
+    for (const r of rooms) {
+      const c = r.chapters.find(x => x.id === discussionId);
+      if (c) return c.state === 'closed' && c.title ? c.title : `Chapter ${c.n}`;
+    }
+    return d.store.discussion(discussionId)?.topic || '';
+  };
+
+  // Chapters waiting for the owner to confirm their title.
+  for (const r of rooms) {
+    for (const c of r.chapters) {
+      if (c.state !== 'closing' && c.state !== 'proposed') continue;
+      items.push({ id: `chapter_title:${c.id}`, kind: 'chapter_title', stage: r.stage, title: c.state === 'closing' ? `Chapter ${c.n} closed · title being proposed` : c.proposedTitle ? `“${c.proposedTitle}”` : `Chapter ${c.n} needs a title`,
+        where: `Chapter ${c.n}`, createdAt: c.closedAt ?? c.createdAt, groupId: r.group.id, discussionId: c.id, n: c.n, state: c.state, proposedTitle: c.proposedTitle });
+    }
+  }
+
+  // Document versions to approve (the head is not the approved version).
+  for (const a of d.artifacts.list(projectId)) {
+    if (!a.headVersionId || a.headVersionId === a.approvedVersionId) continue;
+    const head = d.artifacts.version(a.headVersionId)!;
+    const approved = a.approvedVersionId ? d.artifacts.version(a.approvedVersionId) : undefined;
+    const stage = stageOfGroup(a.groupId ?? discussionGroup(a.discussionId)) ?? DOC_STAGE[a.kind] ?? null;
+    items.push({ id: `${a.kind === 'design' ? 'design_version' : 'document_version'}:${a.id}`, kind: a.kind === 'design' ? 'design_version' : 'document_version',
+      stage, title: a.title, where: `${a.title} v${head.number}`, createdAt: head.createdAt, documentId: a.id, versionId: head.id, number: head.number,
+      approvedNumber: approved?.number ?? null, note: head.note });
+  }
+
+  // Knowledge proposed by agents.
+  for (const i of d.kb.list(projectId, { status: ['proposed'] })) {
+    items.push({ id: `knowledge:${i.id}`, kind: 'knowledge', stage: stageOfGroup(discussionGroup(i.discussionId)), title: i.title,
+      where: chapterLabel(i.discussionId) || 'Knowledge', createdAt: i.createdAt, itemId: i.id, kbKind: i.kind, body: i.body });
+  }
+
+  // Decisions requested by agents.
+  for (const r of d.decisions.list(projectId, 'open')) {
+    const doc = r.documentId ? d.artifacts.get(r.documentId) : undefined;
+    items.push({ id: `decision:${r.id}`, kind: 'decision', stage: stageOfGroup(r.groupId), title: r.question,
+      where: doc ? `${doc.title}${r.section ? ` › ${r.section}` : ''}` : chapterLabel(r.discussionId), createdAt: r.createdAt,
+      requestId: r.id, participantId: r.participantId, options: r.options, recommended: r.recommended, documentId: r.documentId, section: r.section,
+      discussionId: r.discussionId });
+  }
+
+  // Build: the CTO's questions, agents waiting for input, merges, escalations and failures (the same rules Build used).
+  const tickets = d.tickets(projectId);
+  const ticketTitle = (id: string | null) => (id ? tickets.find(t => t.id === id)?.title ?? id : null);
+  for (const q of d.ctoQuestions(projectId)) {
+    items.push({ id: `cto_question:${q.id}`, kind: 'cto_question', stage: 'build', title: q.text, where: 'CTO', createdAt: q.createdAt,
+      questionId: q.id, options: q.options, blocksTickets: q.blocksTickets });
+  }
+  const nodes = d.agents(projectId);
+  for (const n of nodes.filter(x => x.state === 'waiting_input')) {
+    items.push({ id: `worker_input:${n.id}`, kind: 'worker_input', stage: 'build', title: `${n.name} is waiting for your input`,
+      where: ticketTitle(n.ticketId) ?? n.name, createdAt: n.updatedAt, nodeId: n.id, ticketId: n.ticketId, waitingFor: n.waitingFor });
+  }
+  for (const m of d.merges(projectId)) {
+    items.push({ id: `merge:${m.id}`, kind: 'merge', stage: 'build', title: `Merge ${m.ticketTitle}`, where: m.ticketTitle, createdAt: m.createdAt,
+      mergeId: m.id, ticketId: m.ticketId, reasons: m.reasons });
+  }
+  for (const t of tickets.filter(x => x.state.phase === 'escalated' || x.state.paused?.reason === 'waiting_for_owner')) {
+    items.push({ id: `ticket_escalated:${t.id}`, kind: 'ticket_escalated', stage: 'build',
+      title: t.state.phase === 'escalated' ? `${t.title} was escalated to you` : `${t.title} is waiting for you`, where: t.title, createdAt: t.updatedAt,
+      ticketId: t.id, reason: t.escalation?.reason ?? null });
+  }
+  for (const n of nodes.filter(x => x.parentId === null && x.state === 'failed' && !x.dismissedAt)) {
+    items.push({ id: `agent_failed:${n.id}`, kind: 'agent_failed', stage: 'build', title: `${n.name} failed`, where: ticketTitle(n.ticketId) ?? n.name,
+      createdAt: n.endedAt ?? n.updatedAt, nodeId: n.id, ticketId: n.ticketId, error: n.error });
+  }
+
+  // Accounts: providers used by an active participant of this project's chats that report not ready.
+  const used = new Set<string>();
+  for (const g of d.store.groups(projectId)) for (const p of d.store.participants(g.id)) if (p.active) used.add(p.provider);
+  for (const p of d.providers.filter(x => used.has(x.id))) {
+    const s = await p.status().catch(e => ({ ready: false, detail: (e as Error).message }));
+    if (s.ready) continue;
+    items.push({ id: `account:${p.id}`, kind: 'account', stage: null, title: `${PROVIDER_LABEL[p.id] ?? p.id} isn't ready`, where: 'Settings › Accounts',
+      createdAt: new Date(0).toISOString(), provider: p.id, detail: 'detail' in s && typeof s.detail === 'string' ? s.detail : null });
+  }
+
+  const order = (s: InboxStage | null) => (s ? INBOX_STAGES.indexOf(s) : INBOX_STAGES.length);
+  items.sort((a, b) => order(a.stage) - order(b.stage) || a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
+  return { items, counts: inboxCounts(items) };
+}
+
+export function inboxCounts(items: Pick<InboxItem, 'stage'>[]): InboxCounts {
+  const c: InboxCounts = { define: 0, design: 0, plan: 0, build: 0, project: 0, total: items.length };
+  for (const i of items) if (i.stage) c[i.stage]++; else c.project++;
+  return c;
+}
+
+export function registerInboxRoutes(r: Router, d: InboxDeps) {
+  r.get('/projects/:id/inbox', async ({ params }) => {
+    if (!d.store.project(params.id)) throw new HttpError(404, 'Project not found.');
+    return inboxItems(d, params.id);
+  });
+  r.get('/projects/:id/decisions', ({ params, query }) => {
+    if (!d.store.project(params.id)) throw new HttpError(404, 'Project not found.');
+    const status = query.get('status');
+    return { decisions: d.decisions.list(params.id, status === 'open' || status === 'answered' || status === 'dismissed' ? status : undefined) };
+  });
+  const wrap = <T>(fn: () => T): T => {
+    try { return fn(); } catch (e) { if (e instanceof DecisionError) throw new HttpError(e.status, e.message); throw e; }
+  };
+  r.post('/decisions/:id/answer', ({ params, body }) => {
+    if (!d.answer) throw new HttpError(501, 'Answering is not available.');
+    return wrap(() => answerDecision({ ...d.answer!, decisions: d.decisions, store: d.store, kb: d.kb }, params.id, body ?? {}));
+  });
+  r.post('/decisions/:id/dismiss', ({ params }) => wrap(() => {
+    const req = d.decisions.dismiss(params.id);
+    d.answer?.changed(req.projectId);
+    return { request: req };
+  }));
+}

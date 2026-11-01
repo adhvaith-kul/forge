@@ -784,4 +784,30 @@ ALTER TABLE discussions ADD COLUMN proposed_summary TEXT;
 ALTER TABLE discussions ADD COLUMN closed_at TEXT;
 ALTER TABLE roadmap_items ADD COLUMN needs_tech_design INTEGER NOT NULL DEFAULT 0;
 `,
+  /* 18 — Decision requests (docs/ARCHITECTURE.md §6.8). An agent asks the owner to choose between explicit options through
+     the request_decision tool; the request waits in the Inbox until the owner answers (one option, an optional note) or
+     dismisses it. The answer is posted into the room as an owner message (answer_message_id) and recorded as approved
+     knowledge (answer_kb_id). */ `
+CREATE TABLE decision_requests (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL,
+  group_id TEXT NOT NULL,
+  discussion_id TEXT NOT NULL,
+  participant_id TEXT NOT NULL,
+  run_id TEXT,
+  question TEXT NOT NULL,
+  options TEXT NOT NULL,                    -- JSON: [{ label, consequence }]
+  recommended INTEGER,                      -- index into options, or NULL
+  document_id TEXT,                         -- the document section the decision belongs to (optional)
+  section TEXT,
+  status TEXT NOT NULL DEFAULT 'open',      -- open | answered | dismissed
+  answer_option INTEGER,
+  answer_note TEXT,
+  answer_message_id TEXT,
+  answer_kb_id TEXT,
+  created_at TEXT NOT NULL,
+  answered_at TEXT
+);
+CREATE INDEX decision_requests_project ON decision_requests(project_id, status, created_at);
+`,
 ];
