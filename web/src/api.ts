@@ -6,6 +6,7 @@ import type {
   RoadmapLink, RoadmapStatus, RoadmapView, RoomView, Run, SearchResult, Source, SourceChunk, SourceHit, SourceOutline, UsageView,
   AgentEvent, AgentsView, CtoDecision, CtoMessage, CtoNote, CtoNoteLog, CtoQuestion, CtoSettings, CtoView, Ticket, TicketDetail,
   MergeCard, MergesView, OrchSettings, AppSettingsView, DiscussionDefaults, WorkDefaults, SystemInfo, BackupInfo, StageSummary, Mockup, MockupsView,
+  InboxView,
 } from './types.ts';
 import type { Appearance } from './theme.ts';
 
@@ -149,6 +150,11 @@ export const api = {
   roadmap: (projectId: string) => call<RoadmapView>('GET', `/projects/${projectId}/roadmap`),
   /** Explicit counts per product stage (server/http/api-stage-summary.ts); web/src/stageStatus.ts formats the lines. */
   stages: (projectId: string) => call<StageSummary>('GET', `/projects/${projectId}/stages`),
+  /** Everything waiting for the owner, as explicit item kinds, with per-stage counts (server/http/api-inbox.ts). */
+  inbox: (projectId: string) => call<InboxView>('GET', `/projects/${projectId}/inbox`),
+  /** Answer an agent's decision request: an option index and an optional note (posted into its room). */
+  answerDecision: (id: string, option: number, note?: string) => call<{ messageId: string }>('POST', `/decisions/${id}/answer`, { option, note }),
+  dismissDecision: (id: string) => call<unknown>('POST', `/decisions/${id}/dismiss`, {}),
   roadmapEvents: (projectId: string, after = 0, limit = 500) =>
     call<{ events: RoadmapEvent[] }>('GET', `/projects/${projectId}/roadmap/events?after=${after}&limit=${limit}`),
   /** The roadmap changes made in one discussion (newest last). */

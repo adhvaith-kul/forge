@@ -4,6 +4,9 @@
 // open those rooms; /p/<project>/plan is the full roadmap (Plan's "Roadmap" view; its "Room" view is the Engineering room).
 export type StageId = 'define' | 'design' | 'plan' | 'build';
 export const STAGES: StageId[] = ['define', 'design', 'plan', 'build'];
+/** Stage names everywhere (the sidebar, page headers, the palette): never the room's name. */
+export const STAGE_NAME: Record<StageId, string> = { define: 'Define', design: 'Design', plan: 'Plan', build: 'Build' };
+export const STAGE_NUMBER: Record<StageId, number> = { define: 1, design: 2, plan: 3, build: 4 };
 /**
  * Build's sub-tabs (/p/<project>/build/<tab>). Team's side pane shows the selected box: an agent's transcript
  * (/build/team/a/<agent>), a ticket (/build/team/t/<ticket>) or the CTO (/build/team/cto). The selection key is the
@@ -58,6 +61,26 @@ export function stageOfPath(path: string): StageId | undefined {
   return undefined;
 }
 
+
+/** The Inbox (/p/<project>/inbox, optionally ?stage=<stage>): everything waiting for the owner (server/http/api-inbox.ts). */
+export type InboxFilter = 'all' | StageId;
+export const INBOX_FILTERS: InboxFilter[] = ['all', ...STAGES];
+export const inboxPath = (projectId: string, filter: InboxFilter = 'all') => `/p/${enc(projectId)}/inbox${filter !== 'all' ? `?stage=${filter}` : ''}`;
+export const INBOX_RE = /^\/p\/([^/]+)\/inbox\/?$/;
+export const inboxFilterFromSearch = (search: string): InboxFilter => {
+  const v = new URLSearchParams(search).get('stage');
+  return v && (INBOX_FILTERS as string[]).includes(v) ? v as InboxFilter : 'all';
+};
+/** The Library (/p/<project>/library/<tab>): knowledge, every document with its versions, and sources. */
+export type LibraryTab = 'knowledge' | 'documents' | 'sources';
+export const LIBRARY_TABS: LibraryTab[] = ['knowledge', 'documents', 'sources'];
+export const libraryPath = (projectId: string, tab: LibraryTab = 'knowledge') => `/p/${enc(projectId)}/library${tab === 'knowledge' ? '' : `/${tab}`}`;
+export const LIBRARY_RE = /^\/p\/([^/]+)\/library(?:\/([a-z]+))?\/?$/;
+export const libraryFromPath = (path: string): { projectId: string; tab: LibraryTab } | undefined => {
+  const m = LIBRARY_RE.exec(path);
+  if (!m) return undefined;
+  return { projectId: decodeURIComponent(m[1]), tab: LIBRARY_TABS.includes(m[2] as LibraryTab) ? m[2] as LibraryTab : 'knowledge' };
+};
 
 /** The stages that have a room (Build is the CTO). */
 export type RoomStage = 'define' | 'design' | 'plan';

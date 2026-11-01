@@ -1,0 +1,146 @@
+/* The shell (docs/DESIGN.md → How to build a stage body): PageHeader, StageWorkspace, RoomConversation, the sidebar's
+   navigation rows, the Inbox, the Library and the command palette. Tokens only; imported once in main.tsx. */
+
+/* ---------- page frame: every page's <main className="chat page-main"> ---------- */
+.page-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; container: page / inline-size; }
+
+/* ---------- PageHeader ---------- */
+.page-head { display: flex; align-items: center; gap: var(--sx-2); height: var(--header-h); flex: none; padding: 0 var(--pane-gutter);
+  border-bottom: 1px solid var(--line); min-width: 0; }
+.page-head-sidebar { display: none; }
+.page-head-title { display: flex; align-items: baseline; gap: 1ch; min-width: 0; flex: 0 1 auto; margin: 0;
+  font-size: var(--text-ui); line-height: var(--lh-ui); font-weight: var(--w-strong); white-space: nowrap; }
+.page-head-name { display: inline-flex; align-items: baseline; gap: .75ch; flex: none; }
+.page-head-n { color: var(--ink-3); font-weight: var(--w-regular); font-variant-numeric: tabular-nums; }
+.page-head-sep { color: var(--ink-3); flex: none; font-weight: var(--w-regular); }
+.page-head-object { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: var(--w-regular); color: var(--ink-2); }
+.page-head-meta { flex: none; font-weight: var(--w-regular); font-size: var(--text-small); color: var(--ink-3); }
+.page-head-views { flex: none; }
+.page-head .segmented { height: var(--row-xs); }
+.page-head .segmented button { padding-block: 0; }
+.page-head-spacer { flex: 1 1 0; min-width: 0; }
+.page-head-actions { display: flex; align-items: center; gap: 1ch; flex: none; }
+.page-head-activity { display: inline-flex; align-items: center; gap: 1ch; flex: none; font-size: var(--text-small); color: var(--ink-2); }
+.page-head-live { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+.seg-count { margin-left: .75ch; font-variant-numeric: tabular-nums; color: var(--draft); font-weight: var(--w-strong); }
+.segmented button[aria-checked="true"] .seg-count { color: inherit; }
+.chapter-menu-btn { gap: .5ch; }
+/* Narrow page: the chapter (object) goes first, then the meta. */
+@container page (max-width: 640px) { .page-head-object, .page-head-sep, .page-head-meta { display: none; } }
+@container page (max-width: 520px) { .page-head-activity > span:not(.page-head-live) { display: none; } }
+
+/* ---------- StageWorkspace: main surface + docked, resizable right column ---------- */
+.ws { --ws-col-w: 440px; position: relative; flex: 1; min-height: 0; display: grid;
+  grid-template-columns: minmax(0, 1fr); }
+.ws-docked.is-open { grid-template-columns: minmax(0, 1fr) 0 min(var(--ws-col-w), max(360px, calc(100% - 480px))); }
+.ws-docked.is-collapsed { grid-template-columns: minmax(0, 1fr) 28px; }
+.ws-main { min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.ws-column { min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--canvas); border-left: 1px solid var(--line); }
+.ws-column-head { display: flex; align-items: center; gap: 1ch; height: var(--row-lg); flex: none; padding: 0 var(--px-2) 0 var(--pane-gutter); border-bottom: 1px solid var(--line); }
+.ws-column-title { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 1ch; font-size: var(--text-small); white-space: nowrap; overflow: hidden; }
+.ws-column-name { font-weight: var(--w-strong); color: var(--ink); }
+.ws-column-meta { color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; }
+.ws-column-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+/* The drag handle: a zero-width grid track with a 9px hit area over the column's border. */
+.ws-handle { position: relative; z-index: 3; width: 0; cursor: col-resize; touch-action: none; }
+.ws-handle::before { content: ""; position: absolute; top: 0; bottom: 0; left: -4px; width: 9px; }
+.ws-handle::after { content: ""; position: absolute; top: 0; bottom: 0; left: -1px; width: 2px; background: transparent; transition: background var(--t-fast) var(--ease); }
+.ws-handle:hover::after, .ws.is-dragging .ws-handle::after { background: var(--line-strong); }
+.ws-handle:focus-visible { outline: none; }
+.ws-handle:focus-visible::after { background: var(--accent); }
+.ws.is-dragging { cursor: col-resize; user-select: none; }
+.ws-rail { display: flex; justify-content: center; padding-top: var(--py-4); border-left: 1px solid var(--line); }
+/* Narrow windows (< 1180px): the column opens over the page from the right, with a scrim. */
+.ws-overlay .ws-column { position: fixed; top: 12px; right: var(--gap-pane); bottom: var(--gap-pane); width: min(480px, calc(100vw - 2 * var(--gap-pane)));
+  z-index: 30; border: 1px solid var(--frame); border-radius: var(--r-pane); box-shadow: 0 8px 32px rgb(0 0 0 / .25); }
+.ws-scrim { position: fixed; inset: 0; z-index: 29; background: var(--scrim); }
+/* Define's reference main surface: the existing document view, at a reading width. */
+.ws-doc { flex: 1; min-height: 0; overflow-y: auto; }
+.ws-doc > .docs-body { max-width: calc(var(--measure-doc) + 2 * var(--pane-gutter)); margin-inline: auto; }
+
+/* ---------- RoomConversation ---------- */
+.room-conv { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+/* In a column the reading column fills it (no centring margins). */
+.room-conv-column .chat-inner { max-width: none; padding-left: var(--pane-gutter); padding-right: var(--pane-gutter); }
+/* Full width: the composer is never wider than the conversation it answers (one left edge). */
+.room-conv-full .composer, .room-conv-full .activity { width: 100%; max-width: calc(var(--reading-measure) + 44px + 2 * var(--pane-gutter)); margin-inline: auto; }
+
+/* ---------- sidebar: navigation rows ---------- */
+.nav-row { display: flex; align-items: center; gap: 1ch; height: var(--row); padding: 0 1ch; width: 100%; color: var(--ink-2); font-size: var(--text-ui); min-width: 0; }
+.nav-row:hover { color: var(--ink); }
+.nav-row > svg { flex: none; }
+.nav-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nav-row > .nav-count, .nav-row > .nav-status, .nav-row > kbd { margin-left: auto; flex: none; }
+.nav-search { margin-bottom: var(--py-2); border: 1px solid var(--line-strong); border-radius: var(--r-control); color: var(--ink-3); }
+.nav-search:hover { border-color: var(--accent); }
+.nav-row + .stage-list { margin-top: var(--s-2); }
+/* Counts are badges: amber for "to you", tabular figures. */
+.nav-count { display: inline-grid; place-items: center; min-width: 2.2ch; height: 1.5em; padding: 0 .6ch; border-radius: 999px;
+  background: var(--draft-tint); color: var(--draft); font-size: var(--text-micro); line-height: 1; font-weight: var(--w-strong); font-variant-numeric: tabular-nums; }
+.nav-status { font-size: var(--text-micro); line-height: var(--lh-micro); color: var(--ink-3); white-space: nowrap; }
+.nav-status.tone-warn { color: var(--draft); }
+.nav-status.tone-danger { color: var(--danger); }
+.sidebar-foot .nav-row { padding: 0 1ch; }
+/* A stage: the row (opens the stage) and, when something waits, its "n to you" badge (opens the Inbox for the stage). */
+.stage-line { position: relative; display: flex; align-items: center; }
+.stage-line > .stage-row { flex: 1; min-width: 0; }
+.row-btn.stage-toyou { width: auto; }
+.stage-toyou { position: absolute; right: .5ch; top: 50%; transform: translateY(-50%); display: inline-flex; align-items: center; gap: .5ch;
+  height: 1.6em; padding: 0 .8ch; border-radius: 999px; background: var(--draft-tint); color: var(--draft);
+  font-size: var(--text-micro); line-height: 1; font-weight: var(--w-strong); white-space: nowrap; }
+.row-btn.stage-toyou:hover:not(:disabled) { background: var(--draft); color: var(--canvas); }
+.stage-toyou-n { font-variant-numeric: tabular-nums; }
+.chapter-tree { margin: var(--s-2) 0 0; padding-top: var(--s-2); border-top: 1px solid var(--line); }
+/* Rail (900–1179px): stage numbers keep their counts. */
+.app.sidebar-rail .sidebar:not(:hover):not(:focus-within) :is(.nav-label, .nav-status, .nav-search > kbd, .stage-status) { display: none; }
+.app.sidebar-rail .sidebar:not(:hover):not(:focus-within) .stage-toyou { right: 1px; padding: 0 .5ch; font-size: 0; gap: 0; }
+.app.sidebar-rail .sidebar:not(:hover):not(:focus-within) .stage-toyou-n { font-size: var(--text-micro); }
+.app.sidebar-rail .sidebar:not(:hover):not(:focus-within) .nav-row > .nav-count { margin-left: -1ch; }
+.app.sidebar-rail .sidebar:not(:hover):not(:focus-within) .nav-search { border-color: transparent; }
+
+/* ---------- the Inbox ---------- */
+.inbox-groups { display: flex; flex-direction: column; gap: var(--s-6) var(--sx-6); }
+.inbox-group-head { display: flex; align-items: center; gap: 1ch; margin: 0 0 var(--s-2); font-size: var(--text-ui); font-weight: var(--w-strong); color: var(--ink); }
+.inbox-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: var(--r-control); background: var(--canvas); }
+.inbox-row + .inbox-row { border-top: 1px solid var(--line); }
+.inbox-row:hover { background: var(--surface-hover); }
+.inbox-row.is-expanded, .inbox-row.is-expanded:hover { background: var(--surface); }
+.inbox-line { display: grid; grid-template-columns: 13ch minmax(0, 1fr) auto; align-items: center; gap: var(--sx-2); padding: var(--py-4) var(--px-4); }
+.inbox-kind { font-size: var(--text-small); color: var(--draft); font-weight: var(--w-medium); white-space: nowrap; }
+.inbox-main { min-width: 0; display: flex; flex-direction: column; gap: var(--py-1); }
+.inbox-title { color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.inbox-meta { display: flex; flex-wrap: wrap; gap: 0 1ch; font-size: var(--text-small); color: var(--ink-3); min-width: 0; }
+.inbox-meta > span + span::before { content: "·"; margin-right: 1ch; }
+.inbox-actions { display: flex; align-items: center; gap: 1ch; flex: none; }
+.inbox-answer { padding: 0 var(--px-4) var(--py-6) calc(13ch + var(--sx-2) + var(--px-4)); display: flex; flex-direction: column; gap: var(--s-2); }
+.inbox-answer .cto-q { margin: 0; }
+.decision-answer .radio-group { gap: var(--s-2); }
+.inbox-answer-actions { display: flex; align-items: center; gap: 1ch; }
+.inbox-page, .library-page { display: flex; flex-direction: column; gap: var(--s-4); }
+@container page (max-width: 700px) {
+  .inbox-line { grid-template-columns: minmax(0, 1fr); }
+  .inbox-answer { padding-left: var(--px-4); }
+}
+
+/* ---------- the Library ---------- */
+.lib-docs { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: var(--r-control); }
+.lib-doc + .lib-doc { border-top: 1px solid var(--line); }
+.lib-doc-line { display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; align-items: center; gap: var(--sx-2); padding: var(--py-2) var(--px-4); }
+.lib-doc-toggle { display: flex; align-items: center; gap: 1ch; min-width: 0; height: var(--row); padding: 0 .5ch; }
+.lib-doc-title { color: var(--ink); font-weight: var(--w-medium); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lib-doc-meta { color: var(--ink-3); font-size: var(--text-small); white-space: nowrap; }
+.lib-doc-state { display: inline-flex; align-items: center; gap: 1ch; font-size: var(--text-small); color: var(--ink-2); white-space: nowrap; }
+.lib-doc-age { white-space: nowrap; }
+.lib-versions { list-style: none; margin: 0; padding: 0 var(--px-4) var(--py-6) calc(var(--px-4) + 4ch); display: flex; flex-direction: column; gap: var(--py-2); }
+.lib-version { display: grid; grid-template-columns: 5ch minmax(0, 1fr) auto auto; align-items: baseline; gap: 1ch; font-size: var(--text-small); }
+.lib-version-n { color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.lib-version-note { color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ---------- command palette ---------- */
+.palette-body { display: flex; flex-direction: column; gap: var(--s-2); }
+.palette-input { width: 100%; }
+.palette-list { max-height: min(56vh, 440px); overflow-y: auto; margin: 0 -2ch; }
+.palette-foot { margin: 0; }
+
+/* ---------- narrow windows: the page header's sidebar button ---------- */
+@media (max-width: 900px) { .page-head-sidebar { display: inline-grid; } }

@@ -79,7 +79,7 @@
   --ease: cubic-bezier(.2, .7, .2, 1);
 
   /* layout */
-  --sidebar-w: 264px;
+  --sidebar-w: 232px;
   --pane-w: 440px;
   --header-h: calc(32px + 12px * var(--dn));
   --gap-pane: 6px;

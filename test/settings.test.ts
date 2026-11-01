@@ -168,9 +168,14 @@ test('shortcuts: one registry, matched per platform; components read keys only t
   assert.equal(new Set(ids).size, ids.length);
   for (const s of SHORTCUTS) { assert.ok(s.label && s.keys(true) && s.keys(false), s.id); }
   const k = (p: Partial<Keys>): Keys => ({ key: '', metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, ...p });
-  assert.equal(is('app.quickSwitch', k({ key: 'k', metaKey: true }), true), true);
-  assert.equal(is('app.quickSwitch', k({ key: 'k', metaKey: true }), false), false);
-  assert.equal(is('app.quickSwitch', k({ key: 'k', ctrlKey: true }), false), true);
+  assert.equal(is('app.palette', k({ key: 'k', metaKey: true }), true), true);
+  assert.equal(is('app.palette', k({ key: 'k', metaKey: true }), false), false);
+  assert.equal(is('app.palette', k({ key: 'k', ctrlKey: true }), false), true);
+  // The Inbox: ⌥0 by the key's position (it types "º" on macOS); Alt+Shift+0 elsewhere, like the stage shortcut.
+  assert.equal(is('app.inbox', k({ key: 'º', code: 'Digit0', altKey: true }), true), true);
+  assert.equal(is('app.inbox', k({ key: '0', code: 'Digit0', altKey: true, shiftKey: true }), false), true);
+  assert.equal(is('app.inbox', k({ key: '0', code: 'Digit0', altKey: true }), false), false);
+  assert.equal(digitOf('app.stage', k({ code: 'Digit0', altKey: true }), true), null, 'stages are 1–4');
   assert.equal(is('app.settings', k({ key: ',', metaKey: true }), true), true);
   assert.equal(digitOf('app.project', k({ key: '3', code: 'Digit3', ctrlKey: true }), true), 3);
   assert.equal(digitOf('app.pane', k({ key: '4', code: 'Digit4', metaKey: true, altKey: true }), true), null);

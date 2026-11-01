@@ -18,7 +18,7 @@
 .app.sidebar-rail { --sidebar-col: 44px; }
 .app.sidebar-rail .sidebar { width: 44px; z-index: 31; overflow: hidden; transition: width var(--t-fast) var(--ease); }
 .app.sidebar-rail .sidebar:is(:hover, :focus-within) { width: var(--sidebar-w); }
-.app.sidebar-rail .sidebar:not(:hover):not(:focus-within) :is(.sidebar-head, .search, .chapter-tree, .stage-name, .stage-status, .rm-outline, .provider-btn > span) { display: none; }
+.app.sidebar-rail .sidebar:not(:hover):not(:focus-within) :is(.sidebar-head, .chapter-tree, .stage-name, .stage-status) { display: none; }
 .app.sidebar-rail .sidebar:not(:hover):not(:focus-within)::before { display: none; }
 .app.sidebar-rail .sidebar:not(:hover):not(:focus-within) :is(.sidebar-scroll, .sidebar-foot) { padding-left: 0; padding-right: 0; }
 /* The right pane's wide mode (mockups, long documents): the chat keeps at least 72ch so its header never clips. */
@@ -1252,7 +1252,6 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .starter { height: auto; min-height: var(--row-xs); white-space: normal; text-align: left; color: var(--accent); }
 
 /* Roadmap outline under Plan in the sidebar (roadmapOutline.ts): phases, the current phase's features. */
-.rm-outline { margin-left: 2ch; display: flex; flex-direction: column; }
 .rm-ol-changes { align-self: flex-start; padding-left: 2ch; color: var(--info); }
 .rm-ol-list { list-style: none; margin: 0; padding: 0; }
 .rm-ol-item { display: grid; grid-template-columns: 2ch minmax(0, 1fr); align-items: center; }

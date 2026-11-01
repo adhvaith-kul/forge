@@ -5,7 +5,7 @@
 /** Window widths (CSS px) where the layout changes. */
 export const BREAK = { docked: 1500, drawer: 1180, rail: 900 } as const;
 /** Fixed widths (CSS px). */
-export const SIDEBAR_W = 264;
+export const SIDEBAR_W = 232;
 export const RAIL_W = 44;
 export const PANE_DOCKED_W = 440;
 export const PANE_PINNED_W = 360;
