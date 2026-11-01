@@ -97,9 +97,9 @@ test('Plan: one fact by priority (building → Ready → all done → items); ev
   assert.equal(planLine(sum({ plan: { byStatus: { specified: 5, done: 1 } } })).status, '6 items');
 });
 
-test('Plan: steps to mark Ready come first (amber: only the owner marks Ready), then blocked steps, then building', () => {
+test('Plan: steps to mark Ready come first (a neutral fact: only the Inbox\'s count is amber, G13), then blocked steps, then building', () => {
   const p = (o: Partial<StageSummary['plan']>) => planLine(sum({ plan: { byStatus: { specified: 3, ready: 1, in_progress: 1 }, ready: 1, ...o } }));
-  assert.deepEqual(brief(p({ toMarkReady: 2, blocked: 1 })), { id: 'plan', status: '2 to mark Ready', tone: 'attention' });
+  assert.deepEqual(brief(p({ toMarkReady: 2, blocked: 1 })), { id: 'plan', status: '2 to mark Ready', tone: 'idle' });
   assert.match(p({ toMarkReady: 2, blocked: 1 }).detail, /2 to mark Ready · 1 blocked/);
   assert.deepEqual(brief(p({ blocked: 1 })), { id: 'plan', status: '1 blocked', tone: 'idle' });
   assert.deepEqual(brief(p({})), { id: 'plan', status: '1 building', tone: 'active' });

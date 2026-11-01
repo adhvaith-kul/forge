@@ -69,7 +69,8 @@ export function designLine(s: StageSummary): StageLine {
 }
 
 /**
- * Plan's own fact, in a fixed priority: steps to mark Ready (amber: only the owner marks Ready), then blocked steps, then
+ * Plan's own fact, in a fixed priority: steps to mark Ready (a neutral fact like every stage's — only the Inbox's count
+ * is amber, G13; marking Ready is not an Inbox item), then blocked steps, then
  * building, then the technical design (a draft; steps that still need one), then Ready, then all done, then the item
  * count; every count in the detail. (Anything in the Inbox for Plan still wins: "n to you", see withInbox.)
  */
@@ -89,7 +90,7 @@ export function planLine(s: StageSummary): StageLine {
   const tech = s.plan.documents;
   if (s.plan.needsTechDesign) parts.push(`${plural(s.plan.needsTechDesign, 'step')} need${s.plan.needsTechDesign === 1 ? 's' : ''} a technical design`);
   const detail = parts.join(' · ');
-  if (toMark) return line('plan', `${toMark} to mark Ready`, 'attention', detail);
+  if (toMark) return line('plan', `${toMark} to mark Ready`, 'idle', detail);
   if (blocked) return line('plan', `${blocked} blocked`, 'idle', detail);
   if (building) return line('plan', `${building} building`, 'active', detail);
   if (tech.changed || tech.never) return line('plan', 'tech design draft', 'idle', `The technical design is not approved at its latest version · ${detail}`);

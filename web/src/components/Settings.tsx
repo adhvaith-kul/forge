@@ -13,7 +13,7 @@ import { IS_MAC, SHORTCUTS, is, keysOf, type Shortcut, type ShortcutGroup } from
 import { MODE_DESC, MODE_LABEL, providerLabel } from '../lib.ts';
 import { AccountsPanel, ModelPicker, TOOL_ROUNDS_HINT } from './Dialogs.tsx';
 import { OrchSettingsFields, fromOrchForm, toOrchForm, type OrchForm } from './Merge.tsx';
-import { Banner, Button, Checkbox, ClaudeStar, RadioGroup, Segmented, StateGlyph, Stepper, Tabs, confirmAction, OptionCard, Card, PageHeader } from '../ui/index.ts';
+import { Banner, Button, Checkbox, ClaudeStar, RadioGroup, Segmented, StateGlyph, Stepper, confirmAction, OptionCard, Card, PageHeader } from '../ui/index.ts';
 import { hasOpenLayer } from '../ui/overlay/layers.ts';
 
 const TABS: { id: SettingsTab; label: string }[] = [
@@ -36,10 +36,10 @@ export function SettingsView() {
   }, []);
   return (
     <main className="chat page-main" aria-label="Settings">
-      <PageHeader title="Settings" titleTip={`Settings · ${keysOf('app.settings')}`} />
-      <div className="settings-tabs">
-        <Tabs label="Settings" items={TABS} value={tab} onChange={selectSettingsTab} />
-      </div>
+      {/* App-wide: no project segment. The sections are the bar's view tabs, as in the Library and Build (G9). */}
+      <PageHeader title="Settings" titleTip={`Settings · ${keysOf('app.settings')}`} views={{
+        label: 'Settings section', value: tab, onChange: selectSettingsTab, options: TABS.map(t => ({ value: t.id, label: t.label })),
+      }} />
       <div className="page-scroll">
         <div className="page settings-inner">
           {tab === 'appearance' && <AppearanceTab />}
