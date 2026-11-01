@@ -13,7 +13,8 @@
 //   worker_input      a Build agent's state is waiting_input                      the agent leaves that state (owner replies)
 //   merge             a merge candidate's status is awaiting_owner                the owner merges or declines it
 //   ticket_escalated  a ticket is escalated, or paused waiting for the owner      the escalation is resolved / pause ends
-//   agent_failed      a Build root agent failed and is not dismissed              the owner dismisses it (or retries)
+//   agent_failed      a Build root agent failed and is not dismissed              the owner dismisses it, or its ticket started a
+//                                                                               later attempt (retried; the failure stays in the Log)
 //   account           a provider used by this project's chats reports not ready   the provider reports ready
 import { HttpError, type Router } from './server.ts';
 import type { Store } from '../core/store.ts';
@@ -69,7 +70,7 @@ export interface InboxDeps {
   rooms: (projectId: string) => { stage: InboxStage; name: string; group: { id: string }; chapters: ChapterView[] }[];
   ctoQuestions: (projectId: string) => Question[];
   agents: (projectId: string) => AgentNode[];
-  tickets: (projectId: string) => { id: string; title: string; state: { phase: string; paused: { reason: string } | null }; escalation: { reason?: string } | null; updatedAt: string }[];
+  tickets: (projectId: string) => { id: string; title: string; state: { phase: string; paused: { reason: string } | null; attempt?: number }; escalation: { reason?: string } | null; updatedAt: string }[];
   merges: (projectId: string) => { id: string; ticketId: string; ticketTitle: string; reasons: string[]; createdAt: string }[];
   providers: ProviderAdapter[];
   /** The owner answered or dismissed a decision request through the routes below. */
@@ -154,7 +155,12 @@ export async function inboxItems(d: InboxDeps, projectId: string): Promise<Inbox
       title: t.state.phase === 'escalated' ? `${t.title} was escalated to you` : `${t.title} is waiting for you`, where: t.title, createdAt: t.updatedAt,
       ticketId: t.id, reason: t.escalation?.reason ?? null });
   }
-  for (const n of nodes.filter(x => x.parentId === null && x.state === 'failed' && !x.dismissedAt)) {
+  // A failure whose ticket already started a later attempt was handled (retried): it is not the owner's to act on.
+  const retried = (n: AgentNode) => {
+    const t = n.ticketId ? tickets.find(x => x.id === n.ticketId) : undefined;
+    return !!t && t.state.attempt !== undefined && n.ticketAttempt != null && t.state.attempt > n.ticketAttempt;
+  };
+  for (const n of nodes.filter(x => x.parentId === null && x.state === 'failed' && !x.dismissedAt && !retried(x))) {
     items.push({ id: `agent_failed:${n.id}`, kind: 'agent_failed', stage: 'build', title: `${n.name} failed`, where: ticketTitle(n.ticketId) ?? n.name,
       createdAt: n.endedAt ?? n.updatedAt, nodeId: n.id, ticketId: n.ticketId, error: n.error });
   }

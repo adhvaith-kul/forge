@@ -10,6 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { git, gitOk } from '../repos/git.ts';
 import { validBranch } from '../repos/repos.ts';
+import { FILE_DIFF_LIMIT, parseDiffFiles, type DiffFileEntry } from './ticketDiff.ts';
 
 const SAFE_ID = /^[A-Za-z0-9_-]{1,80}$/;
 
@@ -128,6 +129,33 @@ export class Worktrees {
     const r = await git(['diff', '--no-ext-diff', '--no-textconv', base, sha, '--'], { cwd: repoPath, maxStdout: maxBytes });
     if (r.code !== 0 && !r.truncated) throw new WorktreeError(`git diff failed: ${r.stderr.trim().split('\n')[0] ?? ''}`);
     return { text: `${stat.trim()}\n\n${r.stdout}${r.truncated ? `\n[diff truncated at ${maxBytes} bytes; read the files for the rest]` : ''}`, truncated: r.truncated };
+  }
+
+  /**
+   * The owner's view of a change (ticketDiff.ts): the files `sha` changes against its merge base with `base`
+   * (`git diff base...sha`, three-dot), one entry per file from git's fixed -z formats, and that merge base.
+   */
+  async diffFiles(repoPath: string, base: string, sha: string): Promise<{ mergeBase: string; files: DiffFileEntry[] }> {
+    if (!SHA.test(base) || !SHA.test(sha)) throw new WorktreeError('Invalid commit.');
+    const range = `${base}...${sha}`;
+    const mergeBase = (await gitOk(['merge-base', base, sha], { cwd: repoPath })).trim();
+    const numstat = await gitOk(['diff', '--no-ext-diff', '--no-renames', '--numstat', '-z', range, '--'], { cwd: repoPath });
+    const names = await gitOk(['diff', '--no-ext-diff', '--no-renames', '--name-status', '-z', range, '--'], { cwd: repoPath });
+    return { mergeBase, files: parseDiffFiles(numstat, names) };
+  }
+
+  /** One file's patch of `git diff base...sha`, cut at `maxBytes` (explicitly flagged as truncated). */
+  async diffFile(repoPath: string, base: string, sha: string, file: string, maxBytes = FILE_DIFF_LIMIT): Promise<{ patch: string; truncated: boolean }> {
+    if (!SHA.test(base) || !SHA.test(sha)) throw new WorktreeError('Invalid commit.');
+    const r = await git(['diff', '--no-ext-diff', '--no-textconv', '--no-renames', `${base}...${sha}`, '--', file], { cwd: repoPath, maxStdout: maxBytes });
+    if (r.code !== 0 && !r.truncated) throw new WorktreeError(`git diff failed: ${r.stderr.trim().split('\n')[0] ?? ''}`);
+    return { patch: r.stdout, truncated: r.truncated };
+  }
+
+  /** The full SHA a revision names (e.g. `<merge>^1`, the base just before a merge). */
+  async resolve(repoPath: string, rev: string): Promise<string> {
+    if (rev.startsWith('-')) throw new WorktreeError('Invalid ref.');
+    return (await gitOk(['rev-parse', '--verify', '--end-of-options', `${rev}^{commit}`], { cwd: repoPath })).trim();
   }
 
   /** Repo-relative paths changed in the worktree since its base (committed, staged, unstaged and untracked). */
