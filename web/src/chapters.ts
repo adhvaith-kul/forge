@@ -31,3 +31,13 @@ export function dividerParts(c: ChapterView): string[] {
 export const pastChapters = (chapters: readonly ChapterView[]) => chapters.filter(c => c.state !== 'open');
 /** The oldest chapter waiting for the owner (its lead is proposing, or has proposed, a title): the confirm sheet's. */
 export const pendingChapter = (chapters: readonly ChapterView[]) => chapters.find(c => c.state === 'closing' || c.state === 'proposed') ?? null;
+
+/**
+ * Whether a stage's "n past chapters" list is unfolded in the sidebar (explicit rule): a chapter waiting for the owner's
+ * confirmation keeps it open (it needs you); otherwise the owner's own toggle for that stage, remembered per project;
+ * otherwise only the stage being shown is open.
+ */
+export function chapterListOpen(o: { current: boolean; pending: boolean; toggled: boolean | undefined }): boolean {
+  if (o.pending) return true;
+  return o.toggled ?? o.current;
+}

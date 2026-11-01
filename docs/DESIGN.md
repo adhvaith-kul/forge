@@ -177,7 +177,8 @@ To: GP GPT ▾ · Reply only when asked ▾                                  [ +
 - **Close chapter** (files it; the lead proposes a title) and **Wrap up** (synthesis and review of the current chapter;
   ends nothing); the **pane toggle** carries only the Review count; **⋯** holds the usage meter (first row, opens Usage),
   New topic, Briefing, the read-only repository with its commit, Room settings, Accounts and Appearance.
-- Every header control is one row high (`btn-sm` / `icon-btn`; avatars 16px inside the participants button).
+- Every header control is one height, the small row (`--row-xs`): `btn-sm`; icon buttons, segmented switches and chips in a
+  `.chat-head` take the same size (ui.css); avatars 16px inside the participants button.
 - **Collapse order** (container queries on the discussion pane): < 640px participants become "n ▾"; < 520px Close chapter
   and Wrap up become icon buttons; < 400px the chapter label hides.
 - **Routing lives in the composer:** the To: line holds the recipients and the discussion mode — "Reply only when asked",
@@ -212,7 +213,8 @@ GP GPT · Product Manager · 10:41                      (hover: model · effort 
   truncates beside the stage name; the full counts are its tooltip. Plan picks its fact in a fixed priority: building →
   Ready → all done → items.
 - **Chapters:** under 1 Define, 2 Design and 3 Plan, the room's past chapters hang as a tree (newest first, at most 8 before
-  "Show all (n)"), behind a fold row "⌄ n past chapters" (`Twisty`; remembered per room). A row shows the title (the full
+  "Show all (n)"), behind a fold row "n past chapters" (`Twisty`): open for the stage being shown and closed for the
+  others by default; the owner's toggles are remembered per project; a chapter waiting for confirmation keeps its list open. A row shows the title (the full
   divider text and summary in its tooltip) and scrolls the room to that chapter, unfolded. A chapter waiting for the owner
   to confirm its title carries an amber "confirm" status (it needs you). There is no way to create groups or discussions.
 
