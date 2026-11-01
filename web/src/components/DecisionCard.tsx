@@ -12,18 +12,11 @@ import type { RoleIcon } from '../roleIcons.ts';
 export interface DecisionChoice { label: ReactNode; description?: string; recommended?: boolean }
 export interface DecisionAnswered { option: ReactNode | null; text: string | null; at: string | null }
 
-interface Props {
-  /** The asker, for its role mark and name ("CTO"). */
-  asker: { name: string; color?: string; icon?: RoleIcon | null };
-  askedAt: string;
-  /** A fact after the time ("blocks Checkout, Search"). */
-  context?: ReactNode;
-  question: string;
+/** The answer form, on its own: the options as radios, what the chosen option adds, a note and one secondary button. */
+export interface DecisionFormProps {
   options: DecisionChoice[];
   /** The option chosen to start with (a recommendation); none by default. */
   initial?: number | null;
-  /** Set once answered: the card shows the answer instead of the form. */
-  answered?: DecisionAnswered | null;
   /** Sends the answer (option index or none, and the note); resolves true when it was accepted. */
   onAnswer: (option: number | undefined, note: string) => Promise<boolean>;
   /** An option is required (a decision request; a blocking question): the note alone does not answer. */
@@ -34,32 +27,32 @@ interface Props {
   notePlaceholder?: (option: number | undefined) => string | undefined;
   /** Fields the chosen option adds under the options (e.g. Relax: the editable acceptance criteria). */
   extra?: (option: number | undefined) => ReactNode;
-  /** Something to read before answering, under the question (e.g. a proposed run configuration). */
-  attachment?: ReactNode;
   /** A quiet secondary action beside Answer (e.g. Dismiss). */
   secondary?: ReactNode;
   /** The answer button's label (default "Answer"). */
   answerLabel?: string;
+  /** The radios' group label (default "Your answer"). */
+  legend?: string;
+  /** Who the note is for, in its accessible name ("Note for CTO"). */
+  noteFor?: string;
+}
+
+interface Props extends DecisionFormProps {
+  /** The asker, for its role mark and name ("CTO"). */
+  asker: { name: string; color?: string; icon?: RoleIcon | null };
+  askedAt: string;
+  /** A fact after the time ("blocks Checkout, Search"). */
+  context?: ReactNode;
+  question: string;
+  /** Set once answered: the card shows the answer instead of the form. */
+  answered?: DecisionAnswered | null;
+  /** Something to read before answering, under the question (e.g. a proposed run configuration). */
+  attachment?: ReactNode;
   id?: string;
   className?: string;
 }
 
-export function DecisionCard({ asker, askedAt, context, question, options, initial = null, answered, onAnswer, id, className,
-  requireOption, needs, notePlaceholder, extra, attachment, secondary, answerLabel = 'Answer' }: Props) {
-  const [option, setOption] = useState<string>(initial !== null ? String(initial) : '');
-  const [note, setNote] = useState('');
-  const [busy, setBusy] = useState(false);
-  const chosen = option === '' ? undefined : Number(option);
-  const missing = needs?.(chosen, note.trim()) ?? null;
-  // An option, or (with no option chosen, where allowed) the note on its own; and whatever the option needs.
-  const ready = (option !== '' || (!requireOption && !!note.trim())) && !missing;
-  const submit = async () => {
-    if (!ready || busy) return;
-    setBusy(true);
-    const ok = await onAnswer(option === '' ? undefined : Number(option), note.trim());
-    setBusy(false);
-    if (ok) setNote('');
-  };
+export function DecisionCard({ asker, askedAt, context, question, answered, id, className, attachment, ...form }: Props) {
   return (
     <Card as="article" className={cx('decision-card', answered ? 'is-answered' : 'is-open', className)} label={`${asker.name} asks`}
       header={(
@@ -76,26 +69,47 @@ export function DecisionCard({ asker, askedAt, context, question, options, initi
         <p className="dc-answer"><Tag>Your answer</Tag>{' '}
           {answered.option !== null && <strong>{answered.option}</strong>}{answered.option !== null && answered.text ? ' — ' : ''}{answered.text}
           {answered.at && <span className="dc-meta"> · {timeLabel(answered.at)}</span>}</p>
-      ) : (
-        <form className="dc-form" onSubmit={e => { e.preventDefault(); void submit(); }}>
-          {options.length > 0 && (
-            <RadioGroup label="Your answer" value={option} onChange={setOption}
-              options={options.map((o, i) => ({
-                value: String(i),
-                label: <>{o.label}{o.recommended && <> <Tag tone="accent">Recommended</Tag></>}</>,
-                description: o.description || undefined,
-              }))} />
-          )}
-          {extra?.(chosen)}
-          <textarea className="control" rows={2} value={note} onChange={e => setNote(e.target.value)}
-            placeholder={notePlaceholder?.(chosen) ?? (options.length ? 'Add a note (optional)' : 'Your answer')} aria-label={options.length ? `Note for ${asker.name}` : 'Your answer'} />
-          <div className="dc-actions">
-            {missing && option !== '' && <span className="hint dc-needs">{missing}</span>}
-            {secondary}
-            <Button size="sm" type="submit" loading={busy} disabled={!ready}>{answerLabel}</Button>
-          </div>
-        </form>
-      )}
+      ) : <DecisionForm noteFor={asker.name} {...form} />}
     </Card>
+  );
+}
+
+/** The decision card's form without the card (e.g. Plan's resolution of a block that has no question). */
+export function DecisionForm({ options, initial = null, onAnswer, requireOption, needs, notePlaceholder, extra, secondary,
+  answerLabel = 'Answer', legend = 'Your answer', noteFor }: DecisionFormProps) {
+  const [option, setOption] = useState<string>(initial !== null ? String(initial) : '');
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState(false);
+  const chosen = option === '' ? undefined : Number(option);
+  const missing = needs?.(chosen, note.trim()) ?? null;
+  // An option, or (with no option chosen, where allowed) the note on its own; and whatever the option needs.
+  const ready = (option !== '' || (!requireOption && !!note.trim())) && !missing;
+  const submit = async () => {
+    if (!ready || busy) return;
+    setBusy(true);
+    const ok = await onAnswer(option === '' ? undefined : Number(option), note.trim());
+    setBusy(false);
+    if (ok) setNote('');
+  };
+  return (
+    <form className="dc-form" onSubmit={e => { e.preventDefault(); void submit(); }}>
+      {options.length > 0 && (
+        <RadioGroup label={legend} value={option} onChange={setOption}
+          options={options.map((o, i) => ({
+            value: String(i),
+            label: <>{o.label}{o.recommended && <> <Tag tone="accent">Recommended</Tag></>}</>,
+            description: o.description || undefined,
+          }))} />
+      )}
+      {extra?.(chosen)}
+      <textarea className="control" rows={2} value={note} onChange={e => setNote(e.target.value)}
+        placeholder={notePlaceholder?.(chosen) ?? (options.length ? 'Add a note (optional)' : 'Your answer')}
+        aria-label={options.length ? (noteFor ? `Note for ${noteFor}` : 'Note') : 'Your answer'} />
+      <div className="dc-actions">
+        {missing && option !== '' && <span className="hint dc-needs">{missing}</span>}
+        {secondary}
+        <Button size="sm" type="submit" loading={busy} disabled={!ready}>{answerLabel}</Button>
+      </div>
+    </form>
   );
 }

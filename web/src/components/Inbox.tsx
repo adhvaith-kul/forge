@@ -18,7 +18,7 @@ import { Button, EmptyState, Icon, PageHeader, cx } from '../ui/index.ts';
 import { hasOpenLayer } from '../ui/overlay/layers.ts';
 import { inboxCommand, inboxStep } from '../inboxKeys.ts';
 import { KbCard } from './Knowledge.tsx';
-import { QuestionCard } from './build/Cto.tsx';
+import { QuestionCard, asQuestion } from './build/Cto.tsx';
 import { MergeDialog } from './build/shared.tsx';
 import { InlineMarkdown } from './Markdown.tsx';
 
@@ -233,11 +233,6 @@ function rowDetail(i: InboxItem): string | null {
     default: return null;
   }
 }
-
-const asQuestion = (i: Extract<InboxItem, { kind: 'cto_question' }>): CtoQuestion & { runProposal?: RunConfigProposal } => ({
-  id: i.questionId, projectId: '', text: i.title, options: i.options, blocksTickets: i.blocksTickets, status: 'open',
-  answerOption: null, answerText: null, turnId: null, createdAt: i.createdAt, answeredAt: null, block: i.block, runProposal: i.runProposal,
-});
 
 /** Where Open goes for each kind (explicit). */
 export function openItem(i: InboxItem) {

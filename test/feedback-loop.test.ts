@@ -388,7 +388,11 @@ test('Relax keeps rework in progress (it goes on; its next output is reviewed ag
   a.tickets.apply(tr.id, { type: 'start' }, 'cto');
   setState(tr.id, { phase: 'working', attempt: 1, output: 2, paused: null, reachedReview: true });
   assert.equal(a.feedback.relaxKeep(a.tickets.get(tr.id)!), 'continue');
+  const stagesBlocked = async () => (await app.api(`/projects/${project.id}/stages`)).body.plan.blocked as number;
+  const before = await stagesBlocked();
   const qr = specIssue(r.item, r.spec);
+  // The sidebar's Plan fact counts steps with a block marker — the same as Plan's header chip.
+  assert.equal(await stagesBlocked(), before + 1);
   let res = await app.api(`/cto/questions/${qr}/answer`, { method: 'POST', body: { option: 1, acceptance: ['scores, rounded'] } });
   assert.equal(res.status, 200, JSON.stringify(res.body));
   const tAfter = a.tickets.get(tr.id)!;
@@ -396,6 +400,7 @@ test('Relax keeps rework in progress (it goes on; its next output is reviewed ag
   assert.ok(!a.tickets.log(tr.id).some(l => ['cancel', 'recheck'].includes((l.event as any).type)));
   const itemR = a.roadmap.item(r.item.id)!;
   assert.deepEqual([itemR.status, itemR.blocked, itemR.acceptance], ['in_review', null, ['scores, rounded']], 'it had reached review: In review, with the new criteria the next round reads');
+  assert.equal(await stagesBlocked(), before);
   let ev = ctoEvents('question_answered').find(e => e.payload.questionId === qr)!;
   assert.deepEqual([ev.payload.cancelledTicket, ev.payload.recheckedTicket, ev.payload.kept], [null, null, { ticketId: tr.id, as: 'continue' }]);
   assert.match(renderEvents([ev], { topic: () => undefined }), /goes on: its worker keeps producing the next output, which is reviewed against the new criteria/);

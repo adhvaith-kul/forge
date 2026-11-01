@@ -81,5 +81,6 @@ test('wiring: the Run control is in every project page header; budget labels exi
   assert.match(read('store.ts'), /'product_run\.updated', 'product_run\.log', 'run_config\.updated', 'budget\.updated'\]/);
   // The Inbox's own decision answers use the shared decision card; a blocking question's Relax prefills the criteria.
   assert.match(read('components/Inbox.tsx'), /<DecisionCard asker=/);
-  assert.match(read('components/build/Cto.tsx'), /useState<string\[\]>\(\(\) => \(block\?\.acceptance\.length \? block\.acceptance : \[''\]\)\)/);
+  assert.match(read('components/BlockAnswer.tsx'), /useState<string\[\]>\(\(\) => \(block\.acceptance\.length \? block\.acceptance : \[''\]\)\)/);
+  assert.match(read('components/build/Cto.tsx'), /\{\.\.\.\(block \? blockAnswer\.form : /);
 });

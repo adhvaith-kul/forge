@@ -14,8 +14,8 @@ export interface StageSummary {
   /** documents: a design counts as changed when its head or any screen is not in its latest approval set; screensChanged: those screens. */
   design: { needsDesign: number; designed: number; documents: DocCounts; screensChanged: number };
   /**
-   * toMarkReady: steps the owner can mark Ready now (every gate passes); blocked: steps in Plan's Blocked view (an
-   * unfinished dependency, or acceptance criteria / a link still missing). Both from Roadmap.readiness.
+   * toMarkReady: steps the owner can mark Ready now (every gate passes; Roadmap.readiness); blocked: steps Build stopped
+   * on — leaves with a block marker (§2.2a), the same count as Plan's header chip ("Roadmap · n blocked").
    */
   plan: { byStatus: Record<Status, number>; ready: number; readyWaitingOnDependencies: number; needsTechDesign: number; documents: DocCounts;
     toMarkReady: number; blocked: number };
@@ -72,7 +72,7 @@ export function stageSummary(d: StageSummaryDeps, projectId: string): StageSumma
     },
     plan: { byStatus, ready: ready.length, readyWaitingOnDependencies: ready.filter(l => readiness[l.id]?.blockedBy.length).length,
       toMarkReady: leaves.filter(l => readiness[l.id]?.canMarkReady).length,
-      blocked: leaves.filter(l => readiness[l.id]?.views.includes('blocked')).length,
+      blocked: leaves.filter(l => l.blocked).length,
       // Items flagged "needs technical design" that are not yet Ready (the Engineering room's work), and its documents.
       needsTechDesign: leaves.filter(l => l.needsTechDesign && ['planned', 'specified', 'designed'].includes(l.status)).length,
       documents: docCounts('tech') },

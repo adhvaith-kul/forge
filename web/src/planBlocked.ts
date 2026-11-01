@@ -19,20 +19,26 @@ export function blockReasonText(b: RoadmapBlocked): string {
 
 /** The row marker's tooltip: the reason, then what clears it. */
 export function blockedTip(b: RoadmapBlocked): string {
-  return `Blocked: ${blockReasonText(b)}. Waits for you: ${blockQuestionIds(b).length ? 'answer its question in the Inbox' : 'choose how to go on in its details'}.`;
+  return `Blocked: ${blockReasonText(b)}. Waits for you: ${blockQuestionIds(b).length ? 'answer its question in its details or the Inbox' : 'choose how to go on in its details'}.`;
 }
 
 /** The owner's options, in the order of a blocking question's (server/core/roadmap.ts BLOCK_OPTION_LABELS). */
 export const BLOCK_OPTION_LABELS: Record<BlockResolution, string> = {
   clarify: 'Clarify the requirement', relax: 'Relax an acceptance criterion', change_approach: 'Change the approach', drop: 'Drop the item',
 };
-/** What each option does to the step (server BLOCK_TRANSITIONS.resolve), shown under it. */
-export const BLOCK_OPTION_EFFECT: Record<BlockResolution, string> = {
-  clarify: 'Back to Specified; your answer goes to the room that owns the document. Its ticket is cancelled.',
-  relax: 'Stays Ready with the criteria below. Its ticket is cancelled.',
-  change_approach: 'Stays Ready; the CTO tries another way.',
-  drop: 'Dropped: not built. Its ticket is cancelled.',
+/** The room that owns each kind of document (a Clarify answer is posted there; server feedback.ts). */
+export const TARGET_ROOM: Record<'spec' | 'design' | 'tech', string> = { spec: 'the Product room', design: 'the Design room', tech: 'the Engineering room' };
+
+/** What each resolution needs and does (server/core/roadmap.ts BLOCK_TRANSITIONS.resolve), in words. */
+export const BLOCK_NEEDS: Record<BlockResolution, (room: string) => string> = {
+  clarify: room => `Needs your clarification (text). It goes to ${room} to update the document; the item goes back to Specified and its ticket is cancelled.`,
+  relax: () => 'Needs the new acceptance criteria (edit the list). Work already done is kept: an approved output stays mergeable, rework in progress goes on, and a finished output is checked and reviewed again against them. With no output yet, the ticket is cancelled and the item is Ready.',
+  change_approach: () => 'Nothing more. The CTO tries another way; an escalated ticket is cancelled, a running one goes on.',
+  drop: () => 'Nothing more. The item is dropped and its ticket cancelled.',
 };
+
+/** Relax's criteria as sent: each row trimmed, empty rows dropped. */
+export const cleanCriteria = (xs: string[]) => xs.map(x => x.trim()).filter(Boolean);
 
 /** Every question linked to the block, the first one first (server blockQuestionIds). */
 export function blockQuestionIds(b: RoadmapBlocked): string[] {
@@ -54,5 +60,3 @@ export function blockedSteps(tree: readonly RoadmapNode[]): RoadmapNode[] {
   return out;
 }
 
-/** Relax's criteria from the form's textarea: one per line, trimmed, empty lines dropped (EditForm's rule). */
-export const criteriaFromText = (s: string) => s.split('\n').map(x => x.trim()).filter(Boolean);

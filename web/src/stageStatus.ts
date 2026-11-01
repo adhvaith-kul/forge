@@ -6,7 +6,7 @@ export interface StageSummary {
   define: { documents: { approved: number; changed: number; never: number }; discussions: { active: number; ended: number }; items: number };
   design: { needsDesign: number; designed: number; documents: { approved: number; changed: number; never: number } };
   /** needsTechDesign: steps flagged as needing a technical design and not Ready yet; documents: the technical design documents. */
-  /** toMarkReady: steps the owner can mark Ready now; blocked: steps in Plan's Blocked view (server Roadmap.readiness). */
+  /** toMarkReady: steps the owner can mark Ready now; blocked: steps with a block marker (Build stopped on them; the header chip's count). */
   plan: { byStatus: Record<string, number>; ready: number; readyWaitingOnDependencies: number; needsTechDesign: number; documents: { approved: number; changed: number; never: number };
     toMarkReady?: number; blocked?: number };
   build: { tickets: Record<string, number>; mergesAwaitingOwner: number; runningAgents: number; workMode: boolean };
