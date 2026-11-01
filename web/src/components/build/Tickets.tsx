@@ -1,16 +1,19 @@
 // Build › Tickets (the default view): every ticket on the left, grouped Needs you / Running / Queued / Done by fixed rules
 // (buildModel.ts), and one ticket on the right (TicketView). With no ticket open, the right side lists what needs the owner
-// in Build (the Inbox's Build items, one definition everywhere). J / K open the next / previous ticket.
+// in Build (the Inbox's Build items, one definition everywhere). J / K open the next / previous ticket in list order (the
+// ticket header's 1 / n ↑↓ stepper, Linear's); Esc closes the ticket and shows that list again. The list column is 320px
+// (--panel-w); the "Needs you" group is the list's only needs count (G15).
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { openTicket, useStore } from '../../store.ts';
 import type { AgentNode, InboxItem, Ticket } from '../../types.ts';
 import { InboxList } from '../Inbox.tsx';
 import { EmptyState, RowButton, SectionHeader, StateGlyph, cx } from '../../ui/index.ts';
 import { is } from '../../shortcuts.ts';
+import { hasOpenLayer } from '../../ui/overlay/layers.ts';
 import { BUCKET_TITLE, STALE_AFTER_MS, isStale, ticketGroups, type TicketRow } from '../../buildModel.ts';
 import { PAUSE_LABEL, PHASE_LABEL, elapsed, useNow } from './shared.tsx';
 import { agentName } from '../../teamModel.ts';
-import { TicketView } from './TicketView.tsx';
+import { TicketView, type TicketNav } from './TicketView.tsx';
 
 const NO_TICKETS: Ticket[] = [];
 const NO_NODES: AgentNode[] = [];
@@ -30,6 +33,12 @@ function span(ms: number): string {
   if (s < 60) return `${s}s`;
   const m = Math.floor(s / 60);
   return m < 60 ? `${m}m` : `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m`;
+}
+
+/** The ticket's place in the list's order (the shown rows, filter applied) and its neighbours; null when filtered out. */
+function nav(order: string[], id: string): TicketNav | null {
+  const i = order.indexOf(id);
+  return i < 0 ? null : { index: i, total: order.length, prev: order[i - 1] ?? null, next: order[i + 1] ?? null };
 }
 
 export function TicketsView() {
@@ -53,6 +62,7 @@ export function TicketsView() {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement | null;
       if (el && (el.closest('input, textarea, select, [contenteditable="true"], [role="dialog"], [role="menu"], [role="listbox"]'))) return;
+      if (is('view.close', e) && open && !e.defaultPrevented && !hasOpenLayer()) { e.preventDefault(); openTicket(null); return; }
       const step = is('build.next', e) ? 1 : is('build.prev', e) ? -1 : 0;
       if (!step || !order.length) return;
       e.preventDefault();
@@ -72,11 +82,6 @@ export function TicketsView() {
           <input className="control" type="search" value={filter} onChange={e => setFilter(e.target.value)} placeholder="Filter tickets" aria-label="Filter tickets by title" />
         </div>
         <div className="bt-scroll">
-          <RowButton className="bt-row bt-needs-row" current={!open} onClick={() => openTicket(null)}>
-            <StateGlyph state={buildItems.length ? 'attention' : 'idle'} />
-            <span className="bt-title">Needs you in Build</span>
-            <span className={cx('nav-count', !buildItems.length && 'is-zero')}>{buildItems.length}</span>
-          </RowButton>
           {tickets.length === 0 && <p className="hint bt-empty">No tickets yet. The CTO creates one for each <strong>Ready</strong> roadmap step.</p>}
           {tickets.length > 0 && shown.length === 0 && <p className="hint bt-empty">No ticket title contains “{filter.trim()}”.</p>}
           {shown.map(g => (
@@ -88,7 +93,7 @@ export function TicketsView() {
         </div>
       </nav>
       <section className="bt-detail" aria-label={ticket ? 'Ticket' : 'Needs you in Build'}>
-        {ticket ? <TicketView key={ticket.id} t={ticket} />
+        {ticket ? <TicketView key={ticket.id} t={ticket} nav={nav(order, ticket.id)} />
           : open ? <EmptyState icon="search" title="Ticket not found">It is not part of this project.</EmptyState>
             : (
               <div className="bt-overview">

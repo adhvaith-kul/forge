@@ -113,7 +113,7 @@ const LIST = [
     match: e => e.key === 'ArrowDown' && e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey },
   { id: 'pane.full', group: 'Views', label: 'Side pane: full width / back', keys: m => (m ? '⌥Enter' : 'Alt+Enter'),
     match: e => e.key === 'Enter' && e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey },
-  { id: 'view.close', group: 'Views', label: 'Close details or a transcript; leave Settings', keys: () => 'Esc',
+  { id: 'view.close', group: 'Views', label: 'Close details, a transcript or a ticket; leave Settings', keys: () => 'Esc',
     match: e => e.key === 'Escape' && plain(e) },
   { id: 'cto.send', group: 'Views', label: 'Send a message to the CTO (Build)', keys: () => 'Enter',
     match: e => e.key === 'Enter' && plain(e) && !e.isComposing },
