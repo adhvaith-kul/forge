@@ -36,6 +36,7 @@
 .bt-row.is-muted:not(.is-selected) { color: var(--ink-2); }
 .bt-row-main { min-width: 0; display: flex; flex-direction: column; gap: var(--py-1); }
 .bt-row-line { display: flex; align-items: baseline; gap: 1ch; min-width: 0; }
+.bt-row-line > .fi { align-self: center; }
 .bt-title { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bt-word { flex: none; font-size: var(--text-small); color: var(--draft); font-weight: var(--w-medium); }
 .bt-row.is-selected .bt-word { color: inherit; }

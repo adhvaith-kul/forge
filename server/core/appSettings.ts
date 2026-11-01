@@ -11,7 +11,11 @@ import { checkCtoChoice, CtoError, DEFAULT_CTO_EFFORT, DEFAULT_CTO_MODEL } from 
 // One colour palette (warm neutral, dark and light). Settings saved by earlier versions may still hold `palette` and
 // `docFont`; appearance() drops them on read (the colour scheme and the document font are no longer choices).
 const RETIRED_APPEARANCE_KEYS = ['palette', 'docFont'] as const;
+/** The colour theme (Settings › Themes): the palette's light or dark mode, or follow the system. */
 export const COLOR_MODES = ['system', 'light', 'dark'] as const;
+/** Settings › Themes (VS Code's): file icon themes draw the project's things; product icon themes the interface. */
+export const FILE_ICON_THEMES = ['assembly-line', 'minimal'] as const;
+export const PRODUCT_ICON_THEMES = ['lucide', 'codicons'] as const;
 /** Bundled interface fonts, by id (also used for documents). The web app maps each id to its @fontsource package. */
 export const UI_FONTS = ['geist', 'inter', 'jetbrains-mono', 'ibm-plex-mono', 'iosevka', 'fira-code', 'geist-mono', 'commit-mono'] as const;
 export const TEXT_SIZES = [90, 100, 110, 120] as const;
@@ -25,6 +29,8 @@ export const INSTALLED_FONT_NAME = /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}$/;
 export type FontChoice<Id extends string> = { kind: 'bundled'; id: Id } | { kind: 'installed'; name: string };
 export interface AppearanceSettings {
   mode: typeof COLOR_MODES[number];
+  fileIcons: typeof FILE_ICON_THEMES[number];
+  productIcons: typeof PRODUCT_ICON_THEMES[number];
   uiFont: FontChoice<typeof UI_FONTS[number]>;
   /** Percent of the default text sizes. */
   textSize: typeof TEXT_SIZES[number];
@@ -34,7 +40,8 @@ export interface AppearanceSettings {
   motion: typeof MOTIONS[number];
 }
 export const DEFAULT_APPEARANCE: AppearanceSettings = {
-  mode: 'system', uiFont: { kind: 'bundled', id: 'geist' },
+  // Settings saved before the themes existed have no fileIcons / productIcons: read() fills these defaults.
+  mode: 'system', fileIcons: 'assembly-line', productIcons: 'lucide', uiFont: { kind: 'bundled', id: 'geist' },
   textSize: 100, lineSpacing: 'normal', density: 'comfortable', motion: 'system',
 };
 
@@ -98,6 +105,8 @@ export function applyAppearancePatch(before: AppearanceSettings, patch: Record<s
   onlyKeys(patch, Object.keys(DEFAULT_APPEARANCE), 'appearance');
   const a = { ...before };
   if (patch.mode !== undefined) a.mode = oneOf(patch.mode, COLOR_MODES, 'mode');
+  if (patch.fileIcons !== undefined) a.fileIcons = oneOf(patch.fileIcons, FILE_ICON_THEMES, 'fileIcons');
+  if (patch.productIcons !== undefined) a.productIcons = oneOf(patch.productIcons, PRODUCT_ICON_THEMES, 'productIcons');
   if (patch.uiFont !== undefined) a.uiFont = font(patch.uiFont, UI_FONTS, 'uiFont');
   if (patch.textSize !== undefined) a.textSize = oneOf(patch.textSize, TEXT_SIZES, 'textSize');
   if (patch.lineSpacing !== undefined) a.lineSpacing = oneOf(patch.lineSpacing, LINE_SPACINGS, 'lineSpacing');

@@ -395,7 +395,8 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .kb-section > .kb-item:last-child { border-bottom: 1px solid var(--line); }
 .kb-item.rejected, .kb-item.superseded { opacity: .6; }
 .kb-item header { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--py-2) 2ch; }
-.kb-item header > svg { align-self: center; color: var(--ink-3); flex: none; }
+/* The kind's file icon, 6px before the title (VS Code's icon padding; the header's 2ch gap is for the tags). */
+.kb-item header > .fi { align-self: center; margin-inline-end: calc(var(--gx-6) - 2ch); }
 .kb-title { flex: 1; min-width: 0; font-size: var(--text-ui); line-height: var(--lh-ui); }
 /* Titles are 14/500, not bold (G23): a list of bold titles has no emphasis left. */
 .kb-title.link-title { font-weight: var(--w-medium); }
@@ -432,7 +433,7 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .source-list > li { border-top: 1px solid var(--line); }
 .source-list > li:last-child { border-bottom: 1px solid var(--line); }
 .source-row, .repo-row { width: 100%; display: flex; align-items: flex-start; gap: 2ch; padding: var(--py-6) 1ch; }
-.file-icon { flex: none; display: grid; place-items: center; width: 5ch; height: 20px; border: 1px solid var(--line-strong); border-radius: var(--r-control);
+.file-icon { flex: none; display: grid; place-items: center; width: 16px; height: 20px;
   font-size: var(--text-micro); color: var(--ink-2); text-transform: lowercase; }
 .source-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--py-2) var(--gx-2); }
 .source-title { font-size: var(--text-ui); font-weight: var(--w-strong); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -781,6 +782,15 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .preview-name { font-weight: var(--w-strong); color: var(--avatar-6-name); }
 .preview-doc { display: flex; flex-direction: column; gap: var(--s-1) var(--sx-1); padding-top: var(--s-2); border-top: 1px solid var(--line); }
 .preview-doc .md h2::before { content: none; }
+/* Settings › Themes preview: file icons as a small Explorer tree in two newspaper columns (the roadmap's 16px indent per
+   level, VS Code's 6px between icon and name) and the product icons as one row of 28px cells (a bar's control size). */
+.theme-files { list-style: none; margin: 0; padding: 0; columns: 2 260px; column-gap: var(--s-6); }
+.theme-file { display: flex; align-items: center; gap: var(--gx-6); break-inside: avoid; min-height: var(--row-md); font-size: var(--text-ui); min-width: 0; }
+.theme-file span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.theme-file.depth-1 { padding-inline-start: var(--tree-indent); }
+.theme-file.depth-2 { padding-inline-start: calc(2 * var(--tree-indent)); }
+.theme-product { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--gx-1); color: var(--ink-2); }
+.theme-product li { display: inline-flex; align-items: center; justify-content: center; inline-size: var(--row); block-size: var(--row); }
 
 .shortcut-group { display: flex; flex-direction: column; gap: var(--s-1) var(--sx-1); }
 .shortcut-group + .shortcut-group { padding-top: var(--s-2); }
@@ -814,6 +824,8 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .chapter-fold { display: flex; align-items: center; gap: 1ch; height: var(--row); margin-top: var(--s-4); padding: 0 var(--s-3); font-size: var(--text-small); color: var(--ink-3); }
 .chapter-fold:hover { color: var(--ink); }
 .chapter-item .status { justify-self: end; }
+/* A past chapter: its file icon (16px, Claude Code's sidebar icons), the title, then "to confirm". */
+.disc-item.chapter-item { grid-template-columns: auto minmax(0, 1fr) auto; }
 
 /* ---------- Build (components/Build.tsx and components/build/*) ---------- */
 /* The CTO chat fills the page height (Build marks the page is-fill on this tab); its timeline scrolls inside. */

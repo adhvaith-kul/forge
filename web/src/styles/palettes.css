@@ -19,6 +19,7 @@
   --avatar-5: #8FD88F; --avatar-5-name: #8FD88F;
   --avatar-6: #F0997A; --avatar-6-name: #F0997A;
   --series-1: #F0997A;   --series-2: #8FD88F;   --series-3: #8CB4F0;   --series-4: #C9A6F0;
+  --fi-slate: #93A6BA; --fi-blue: #6FA8E6; --fi-teal: #4FC1B0; --fi-purple: #B591F0; --fi-pink: #E683B9; --fi-orange: #E8955F;
   color-scheme: dark;
 }
 /* Before the app script runs: follow the system scheme. */
@@ -38,6 +39,7 @@
   --avatar-5: #8FD88F; --avatar-5-name: #8FD88F;
   --avatar-6: #F0997A; --avatar-6-name: #F0997A;
   --series-1: #F0997A;   --series-2: #8FD88F;   --series-3: #8CB4F0;   --series-4: #C9A6F0;
+  --fi-slate: #93A6BA; --fi-blue: #6FA8E6; --fi-teal: #4FC1B0; --fi-purple: #B591F0; --fi-pink: #E683B9; --fi-orange: #E8955F;
   color-scheme: dark;
 }
 
@@ -58,6 +60,7 @@
   --avatar-5: #3B7A24; --avatar-5-name: #3B7A24;
   --avatar-6: #C23B33; --avatar-6-name: #C23B33;
   --series-1: #D9622B;   --series-2: #3FA346;   --series-3: #3B82F6;   --series-4: #9B5DE5;
+  --fi-slate: #5E7387; --fi-blue: #2F74C0; --fi-teal: #13867A; --fi-purple: #7E4FC4; --fi-pink: #B83C82; --fi-orange: #BD5A1E;
   color-scheme: light;
 }
 @media (prefers-color-scheme: light) {
@@ -77,6 +80,7 @@
     --avatar-5: #3B7A24; --avatar-5-name: #3B7A24;
     --avatar-6: #C23B33; --avatar-6-name: #C23B33;
     --series-1: #D9622B;   --series-2: #3FA346;   --series-3: #3B82F6;   --series-4: #9B5DE5;
+    --fi-slate: #5E7387; --fi-blue: #2F74C0; --fi-teal: #13867A; --fi-purple: #7E4FC4; --fi-pink: #B83C82; --fi-orange: #BD5A1E;
     color-scheme: light;
   }
 }

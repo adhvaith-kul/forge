@@ -7,7 +7,9 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { openTicket, useStore } from '../../store.ts';
 import type { AgentNode, InboxItem, Ticket } from '../../types.ts';
 import { InboxList } from '../Inbox.tsx';
-import { EmptyState, RowButton, SectionHeader, StateGlyph, cx } from '../../ui/index.ts';
+import { EmptyState, FileIcon, RowButton, SectionHeader, StateGlyph, cx } from '../../ui/index.ts';
+import { stepKind, ticketKind, type FileIconKind } from '../../fileIcons.ts';
+import { indexTree } from '../Roadmap.tsx';
 import { is } from '../../shortcuts.ts';
 import { hasOpenLayer } from '../../ui/overlay/layers.ts';
 import { BUCKET_TITLE, STALE_AFTER_MS, isStale, ticketGroups, type TicketRow } from '../../buildModel.ts';
@@ -106,9 +108,22 @@ export function TicketsView() {
   );
 }
 
+/**
+ * A ticket's file icon: a docs ticket is a docs ticket; a step ticket takes its roadmap step's kind (UI, technical design,
+ * task — looked up by the ticket's roadmapItemId), or the plain ticket icon while the roadmap is not loaded.
+ */
+function useTicketKind(t: Ticket): FileIconKind {
+  const tree = useStore(s => s.roadmap?.tree);
+  const index = useMemo(() => indexTree(tree ?? []), [tree]);
+  if (t.kind === 'docs') return ticketKind('docs');
+  const node = index.get(t.roadmapItemId)?.node;
+  return node ? stepKind(node) : ticketKind(t.kind);
+}
+
 /** One ticket: state glyph, title, the action word; below, the active agent, how long it has run and the last event. */
 function Row({ r, selected, now }: { r: TicketRow; selected: boolean; now: number }) {
   const t = r.ticket;
+  const kind = useTicketKind(t);
   const age = r.agent ? elapsed(r.agent, now) : null;
   const sinceLast = now - Date.parse(r.last);
   const stale = isStale(r.bucket, r.last, now);
@@ -123,6 +138,7 @@ function Row({ r, selected, now }: { r: TicketRow; selected: boolean; now: numbe
       <StateGlyph state={glyph} />
       <span className="bt-row-main">
         <span className="bt-row-line">
+          <FileIcon kind={kind} />
           <span className="bt-title">{t.title}</span>
           {r.word && <span className="bt-word">{r.word}</span>}
         </span>

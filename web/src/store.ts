@@ -33,8 +33,8 @@ export type RightTab = PaneTab;
 /** The app-wide usage dashboard's route. */
 export const USAGE_PATH = '/usage';
 /** Settings (app-wide): /settings/<tab>. */
-export type SettingsTab = 'appearance' | 'accounts' | 'defaults' | 'budgets' | 'shortcuts';
-export const SETTINGS_TABS: SettingsTab[] = ['appearance', 'accounts', 'defaults', 'budgets', 'shortcuts'];
+export type SettingsTab = 'appearance' | 'themes' | 'accounts' | 'defaults' | 'budgets' | 'shortcuts';
+export const SETTINGS_TABS: SettingsTab[] = ['appearance', 'themes', 'accounts', 'defaults', 'budgets', 'shortcuts'];
 export const settingsPath = (tab: SettingsTab) => `/settings/${tab}`;
 const SETTINGS_RE = /^\/settings(?:\/([a-z]+))?\/?$/;
 /** The tab a /settings URL names (unknown or missing tab: Appearance), or undefined for other URLs. */

@@ -10,7 +10,8 @@ import {
   useStore, type BuildTab,
 } from '../store.ts';
 import type { DocumentSummary, MockupScreen, RoadmapNode, SearchResult, Ticket } from '../types.ts';
-import { Dialog, Icon, ListboxView, type ListOption } from '../ui/index.ts';
+import { Dialog, FileIcon, Icon, ListboxView, type ListOption } from '../ui/index.ts';
+import { docKind, roadmapKind, ticketKind, type FileIconKind } from '../fileIcons.ts';
 import { STAGE_NAME, STAGE_NUMBER, type LibraryTab } from '../routes.ts';
 import { chapterTitle, pastChapters } from '../chapters.ts';
 import { setAppearance } from '../theme.ts';
@@ -18,7 +19,8 @@ import { digitKeys, is, keysOf } from '../shortcuts.ts';
 import { WorkingDot } from './Projects.tsx';
 
 /** One palette entry: an explicit name (what is matched), its section, and what choosing it does. */
-export interface PaletteEntry { id: string; section: string; name: string; hint?: string; icon?: string; run: () => void }
+/** `icon` is a product icon role; `file` a file icon kind (the project's things: chapters, documents, screens, roadmap items, tickets). */
+export interface PaletteEntry { id: string; section: string; name: string; hint?: string; icon?: string; file?: FileIconKind; run: () => void }
 
 /** Case-insensitive substring over the entry's name; the empty query keeps every entry. Order is preserved. */
 export function filterEntries<T extends { name: string }>(entries: T[], query: string): T[] {
@@ -77,7 +79,7 @@ export function CommandPalette({ onClose, onNewProject, onProjectSettings }: { o
 
   const entries = useMemo<PaletteEntry[]>(() => {
     const out: PaletteEntry[] = [];
-    const add = (section: string, id: string, name: string, run: () => void, hint?: string, icon?: string) => out.push({ id: `${section}:${id}`, section, name, run, hint, icon });
+    const add = (section: string, id: string, name: string, run: () => void, hint?: string, icon?: string, file?: FileIconKind) => out.push({ id: `${section}:${id}`, section, name, run, hint, icon, file });
     if (projectId) {
       add('Go to', 'inbox', 'Inbox', () => openInbox(), keysOf('app.inbox'), 'inbox');
       for (const st of STAGES) {
@@ -110,14 +112,14 @@ export function CommandPalette({ onClose, onNewProject, onProjectSettings }: { o
     add('Commands', 'system', 'Appearance: follow the system', () => setAppearance({ mode: 'system' }));
 
     for (const r of rooms ?? []) {
-      for (const c of pastChapters(r.chapters).slice().reverse()) add('Chapters', c.id, `${STAGE_NAME[r.stage]} › ${chapterTitle(c)}`, () => void openChapter(r.group.id, c.id));
+      for (const c of pastChapters(r.chapters).slice().reverse()) add('Chapters', c.id, `${STAGE_NAME[r.stage]} › ${chapterTitle(c)}`, () => void openChapter(r.group.id, c.id), undefined, undefined, 'chapter');
     }
-    for (const d of docs) add('Documents', d.id, d.title, () => void openDocument(d.id, d.groupId), d.headNumber ? `v${d.headNumber}` : undefined, 'doc');
-    for (const sc of screens) add('Screens', `${sc.documentId}:${sc.screen}`, `${sc.title} (${sc.docTitle})`, () => openMockup(sc.documentId, sc.screen, sc.version), `v${sc.version}`);
-    const walk = (nodes: RoadmapNode[]) => { for (const n of nodes) { add('Roadmap', n.id, n.title, () => openRoadmapItem(n.id), n.level); walk(n.children); } };
+    for (const d of docs) add('Documents', d.id, d.title, () => void openDocument(d.id, d.groupId), d.headNumber ? `v${d.headNumber}` : undefined, undefined, docKind(d.kind));
+    for (const sc of screens) add('Screens', `${sc.documentId}:${sc.screen}`, `${sc.title} (${sc.docTitle})`, () => openMockup(sc.documentId, sc.screen, sc.version), `v${sc.version}`, undefined, 'screen');
+    const walk = (nodes: RoadmapNode[]) => { for (const n of nodes) { add('Roadmap', n.id, n.title, () => openRoadmapItem(n.id), n.level, undefined, roadmapKind(n, false)); walk(n.children); } };
     walk(roadmap?.tree ?? []);
-    for (const t of tickets ?? []) add('Tickets', t.id, t.title, () => openTicket(t.id), t.state.phase.replace('_', ' '), 'ticket');
-    for (const [tab, name] of [['appearance', 'Appearance'], ['accounts', 'Accounts'], ['defaults', 'Defaults'], ['budgets', 'Budgets'], ['shortcuts', 'Shortcuts and data']] as const) {
+    for (const t of tickets ?? []) add('Tickets', t.id, t.title, () => openTicket(t.id), t.state.phase.replace('_', ' '), undefined, ticketKind(t.kind));
+    for (const [tab, name] of [['appearance', 'Appearance'], ['themes', 'Themes'], ['accounts', 'Accounts'], ['defaults', 'Defaults'], ['budgets', 'Budgets'], ['shortcuts', 'Shortcuts and data']] as const) {
       add('Settings', tab, `Settings · ${name}`, () => openSettings(tab), undefined, 'settings');
     }
     for (const [i, p] of orderProjects(projects).entries()) add('Projects', p.id, p.name, () => void attempt(() => switchProject(p.id)), i < 9 ? digitKeys('app.project', i + 1) : undefined);
@@ -150,7 +152,7 @@ export function CommandPalette({ onClose, onNewProject, onProjectSettings }: { o
     value: r.id, label: r.name, text: r.name, group: r.section, disabled: !!r.more,
     secondary: r.hint, leading: r.section === 'Projects' ? <WorkingDot count={projects.find(p => p.id === r.id.slice(9))?.activeRuns ?? 0} />
       // Every row has the 16px leading slot (an empty one where the entry has no icon), so the names form one column.
-      : <Icon name={r.icon ?? ''} />,
+      : r.file ? <FileIcon kind={r.file} /> : <Icon name={r.icon ?? ''} />,
   }));
   const pick = (i: number) => {
     const r = shown[i];

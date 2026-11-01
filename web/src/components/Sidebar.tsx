@@ -10,7 +10,7 @@ import {
   useStore, writePref, type StageId,
 } from '../store.ts';
 import type { RoomView } from '../types.ts';
-import { Button, Icon, IconButton, RowButton, Status, Twisty, WidthHandle, cx } from '../ui/index.ts';
+import { Button, FileIcon, Icon, IconButton, RowButton, Status, Twisty, WidthHandle, cx } from '../ui/index.ts';
 import { digitKeys, keysOf } from '../shortcuts.ts';
 import type { StageLine } from '../stageStatus.ts';
 import { chapterTitle, dividerParts, pastChapters } from '../chapters.ts';
@@ -129,6 +129,7 @@ function ChapterList({ room, projectId }: { room: RoomView; projectId: string })
               <li key={c.id}>
                 <RowButton className="disc-item chapter-item" onClick={() => void openChapter(room.group.id, c.id)}
                   data-tip={pending ? 'Closed · waiting for you to confirm its title' : `${dividerParts(c).join(' · ')}${c.summary ? `\n${c.summary}` : ''}`}>
+                  <FileIcon kind="chapter" />
                   <span className="disc-topic">{chapterTitle(c)}</span>
                   {pending && <Status kind="review" dot>to confirm</Status>}
                 </RowButton>
