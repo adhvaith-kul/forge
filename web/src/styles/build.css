@@ -86,6 +86,7 @@
 .tv-review.is-missing .tv-review-who { color: var(--ink-2); }
 .tv-check { margin: 0; display: flex; align-items: baseline; gap: 1ch; }
 .tv-log .tp-check, .tv-log .tp-review { margin: 0; }
+.tv-log .state-glyph { margin-right: .5ch; }
 .tv-agents { width: 100%; }
 .tv-agents td { vertical-align: baseline; }
 .tv-agents tr.is-muted td { color: var(--ink-2); }

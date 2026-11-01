@@ -1146,6 +1146,18 @@ async function seedOutput(projectId: string, ticketId: string, files: Record<str
   return sha;
 }
 
+/** The dev repository's result screen before and after "Show worked solution after submit" (a real modified file in Changes). */
+// (Functions, not consts: seeding runs at startup, before module-level consts further down are initialised.)
+function resultTsx(withSolution: boolean) {
+  return [
+    `import { Score } from './Score';`, ...(withSolution ? [`import { Solution } from './Solution';`] : []), '',
+    'export function Result({ attempt }: { attempt: Attempt }) {', '  return (', '    <section className="result">',
+    '      <Score value={attempt.score} />', '      <p>{attempt.feedback}</p>',
+    ...(withSolution ? ['      {attempt.submitted && <Solution text={attempt.question.solution} />}'] : []),
+    '    </section>', '  );', '}', '',
+  ].join('\n');
+}
+
 /** A dev repository connected to the project; one change merged by the CTO; one that waits for the owner (protected path). */
 async function seedMerging(projectId: string) {
   const gitIn = (cwd: string, ...a: string[]) => execFileSync('git', a, { cwd, stdio: 'pipe' }).toString().trim();
@@ -1154,7 +1166,7 @@ async function seedMerging(projectId: string) {
     const src = fs.mkdtempSync(path.join(os.tmpdir(), 'al-dev-repo-')); // the app refuses repositories inside its data directory
     fs.mkdirSync(path.join(src, 'web/src/result'), { recursive: true });
     fs.writeFileSync(path.join(src, 'README.md'), '# Learning Platform\n');
-    fs.writeFileSync(path.join(src, 'web/src/result/Result.tsx'), 'export function Result() { return null; }\n');
+    fs.writeFileSync(path.join(src, 'web/src/result/Result.tsx'), resultTsx(false));
     gitIn(src, 'init', '-q', '-b', 'main'); gitIn(src, 'config', 'user.email', 'dev@local'); gitIn(src, 'config', 'user.name', 'Dev');
     gitIn(src, 'add', '.'); gitIn(src, 'commit', '-qm', 'Initial commit');
     const { repo, done } = app.repos.connect(projectId, { localPath: src, name: 'learning-platform' });
@@ -1171,6 +1183,21 @@ async function seedMerging(projectId: string) {
     const owner: Actor = { kind: 'owner' };
     const c = app.tickets.list(projectId).find(x => x.title === 'Show worked solution after submit')!;
     const sibling = rm.item(c.roadmapItemId)!;
+    // C — approved, but it touches a migration: waits for the owner. Its attempt starts before E merges, so main moves
+    // ahead of C's base afterwards: Build › Changes (three-dot against the merge base) must not show E's file as deleted.
+    await seedOutput(projectId, c.id, {
+      'web/src/result/Result.tsx': resultTsx(true),
+      'web/src/result/Solution.tsx': 'import { Markdown } from \'../ui/Markdown\';\n\nexport function Solution({ text }: { text: string }) {\n  return <Markdown text={text} />;\n}\n',
+      'web/src/result/result.test.ts': 'test("solution only after submit", () => {});\n',
+      'migrations/0041_solution_visible.sql': 'ALTER TABLE attempt ADD COLUMN solution_shown_at TEXT;\n',
+    }, [
+      { reviewer: 'gpt', model: 'gpt-6.1-sol', findings: [
+        { file: 'web/src/result/Solution.tsx', line: 1, severity: 'minor', summary: 'Lazy-load the solution markdown; it is only needed after submit.' },
+        { file: 'web/src/result/Result.tsx', line: 9, severity: 'major', summary: 'The solution renders before the attempt is stored; gate it on the saved attempt, not on the click.' },
+      ] },
+      { reviewer: 'claude', model: 'claude-opus-5-5' },
+    ]);
+
     // E — merged by the CTO (eligible: every reviewer approved, checks passed, no protected path).
     const item = rm.add(projectId, owner, { parentId: sibling.parentId, level: sibling.level, title: 'Explain wrong answers', acceptance: ['Each wrong option shows why it is wrong'] });
     prepareSeeded(rm, item.id, app.artifacts.list(projectId).find(a => a.title === 'Assessment engine spec')!.id);
@@ -1182,16 +1209,6 @@ async function seedMerging(projectId: string) {
     await app.controller['mergeReadiness'](e.id);
     const merged = await app.merger.ctoMerge(projectId, e.id);
     if (!merged.ok) console.error('seed merge:', merged);
-
-    // C — approved, but it touches a migration: waits for the owner.
-    await seedOutput(projectId, c.id, {
-      'web/src/result/Solution.tsx': 'export function Solution() { return null; }\n',
-      'web/src/result/result.test.ts': 'test("solution only after submit", () => {});\n',
-      'migrations/0041_solution_visible.sql': 'ALTER TABLE attempt ADD COLUMN solution_shown_at TEXT;\n',
-    }, [
-      { reviewer: 'gpt', model: 'gpt-6.1-sol', findings: [{ file: 'web/src/result/Solution.tsx', line: 1, severity: 'minor', summary: 'Lazy-load the solution markdown; it is only needed after submit.' }] },
-      { reviewer: 'claude', model: 'claude-opus-5-5' },
-    ]);
     await app.controller['mergeReadiness'](c.id);
   } finally {
     app.tickets.effectListeners.push(...quietTickets);

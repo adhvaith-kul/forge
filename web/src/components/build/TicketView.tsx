@@ -430,8 +430,8 @@ function LogTab({ t, detail, merges }: { t: Ticket; detail: TicketDetail | null;
         <ol className="tv-events">
           {detail.log.map(l => (
             <li key={l.seq}><span className="rm-time">{timeLabel(l.at)}</span>
-              <span>{(EVENT_TEXT[l.event.type] ?? (() => 'Updated'))(l.event)}</span>
-              {l.before.phase !== l.after.phase && <span className="hint"> · {PHASE_LABEL[l.before.phase]} → {PHASE_LABEL[l.after.phase]}</span>}</li>
+              <span>{(EVENT_TEXT[l.event.type] ?? (() => 'Updated'))(l.event)}
+                {l.before.phase !== l.after.phase && <span className="hint"> · {PHASE_LABEL[l.before.phase]} → {PHASE_LABEL[l.after.phase]}</span>}</span></li>
           ))}
         </ol>
       </section>

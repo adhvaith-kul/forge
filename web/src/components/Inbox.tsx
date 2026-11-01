@@ -160,7 +160,8 @@ export function openItem(i: InboxItem) {
       return;
     case 'knowledge': openKnowledgeItem(i.itemId); return;
     case 'cto_question': setState({ ctoTab: 'questions' }); selectBuildTab('cto'); return;
-    case 'worker_input': case 'agent_failed': selectWorkNode(i.nodeId); return;
+    // An agent of a ticket: the ticket (its decision bar holds the reply / the failure); otherwise the agent's transcript.
+    case 'worker_input': case 'agent_failed': if (i.ticketId) openTicket(i.ticketId); else selectWorkNode(i.nodeId); return;
     case 'merge': case 'ticket_escalated': openTicket(i.ticketId); return;
     case 'account': openSettings('accounts'); return;
   }

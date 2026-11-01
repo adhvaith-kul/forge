@@ -332,13 +332,13 @@ Design documents stay in Documents (kind `design`). Items waiting for design are
 the Design status line ("n items to design") links to `/p/<id>/plan?stage=design`.
 
 URLs: a room's URL is its current chapter's (`/p/<id>/g/<room>/d/<chapter>`; a past chapter's URL opens the room with that
-chapter unfolded); `/p/<id>/define` and `/p/<id>/design` open those rooms; `/p/<id>/plan[?stage=…]`, `/p/<id>/build/<tab>` (Team: `/build/team/a/<agent>`);
-the old `/roadmap` and `/work` URLs are replaced by `/plan` and `/build/…`.
+chapter unfolded); `/p/<id>/define` and `/p/<id>/design` open those rooms; `/p/<id>/plan[?stage=…]`, `/p/<id>/build/<view>` (Tickets: `/build/tickets/t/<ticket>`; Agents: `/build/agents/a/<agent>`;
+`/build/cto`); the old `/roadmap` and `/work` URLs are replaced by `/plan` and `/build/…`, and Build's old tabs redirect
+(`/build/overview` and `/build/merges` → Tickets, `/build/team` → Agents, `/build/team/t/<id>` → that ticket, `/build/team/cto` → CTO).
 
 **Change chips** under a reply (document versions, mockup versions, roadmap changes) are one component (`EditChip`) and
-always exactly one row: the label is cut with … (full text in the tooltip) and the version never hides. Build has sub-tabs — Overview (Work mode, Needs
-you, a working › checks › review › merge strip per ticket, the CTO's latest update), Team (org chart + transcript),
-Tickets, Merges, CTO (chat, questions, decisions, notes) — and a gear for its settings (Reviews and merging; the CTO).
+always exactly one row: the label is cut with … (full text in the tooltip) and the version never hides. Build is described
+under "How to build a stage body → Build".
 
 ## How to build a stage body (the shell's building blocks)
 Every page is sidebar + `PageHeader` + body. A stage body puts **the stage's output as the main surface on the left and
@@ -384,6 +384,39 @@ Rules: the main surface is the stage's output, never a placeholder; one primary 
 settings go in the page's ⋯; nothing new uses the LEGACY side pane (`DocsPane`, still beside the Design and Plan rooms
 until their bodies replace it — `store.hasLegacyPane`). Pane tabs that other code still opens (`setRightTab`) route
 explicitly on pages without it: Review → Inbox, Knowledge/Sources → Library, Roadmap → Plan, Documents → Define's Spec.
+
+### Build (`components/Build.tsx`, `components/build/*`, `styles/build.css`)
+The header: `4 Build › <open ticket>`, the view switch **Tickets · Agents · CTO** (amber counts: Build's "n to you", open
+CTO questions), "● n agents working", "`main` is n commits ahead · Copy pull command" (only while merged work is not in
+the owner's checkout), the **Work mode** switch (turning it off with agents running asks first), ⋯ Build settings.
+- **Tickets** (default): the list on the left (340px) grouped by fixed rules in `buildModel.ts` — **Needs you** (the
+  ticket has an Inbox item: a merge for the owner, a CTO question that blocks it, an agent of it waiting for input, an
+  escalation or a pause for the owner, a failed agent not dismissed and not retried), **Running**, **Queued** (not
+  started or paused), **Done**. A row: state glyph, title, the one word that waits on you (merge / answer / reply /
+  escalated / failed), then the active agent, output n/3, its running time and the time since the last recorded event
+  (amber after 10 minutes, `STALE_AFTER_MS`). The first row, "Needs you in Build", shows `<InboxList stage="build" />`.
+  Filter: a case-insensitive substring of the title. J / K open the next / previous ticket.
+- **One ticket** (a pull request): title, status, ⋯ (Open in Plan, Resume ticket, **Revert merge…** on a merged
+  ticket), meta (attempt/output, roadmap item, spec and design links, branch, merged by…). The **decision bar** is
+  pinned above the tabs while anything waits: the merge (reasons once; a note — required to **Send back**; **Approve
+  and merge**), the CTO's question (radio form), a worker's request (its reply box), an escalation, a failure. The CTO's
+  question and the worker's request are separate cards: no field links them. Tabs: **Summary** (acceptance with QA
+  coverage, the CTO's instructions, the worker's report) · **Changes** · **Reviews** (one row per required reviewer from
+  `GET /tickets/:id/reviewers`, "not run" included, named by kind or role: "ChatGPT reviewer", "Designer", "Security";
+  then checks) · **Agents** · **Log** (attempts › outputs; the procedure as sentences; candidates that did not merge).
+  A ticket waiting for a merge decision opens on Changes, every other on Summary.
+- **Changes** (`CodeDiff.tsx`): `GET /tickets/:id/diff` is `git diff <base>...<commit>` — three-dot, against the merge
+  base with the current base branch (once merged: with the base just before the merge), so work merged since the
+  attempt started never shows as deletions. Protected files first; a file opens by default when it is text with ≤ 400
+  changed lines and among the first 12, else it loads when opened (`GET /tickets/:id/diff/file`). A patch over 256 KB
+  says so above and where it stops. Findings sit under the line their explicit `file:line` names; others at the top of
+  their file, or after the files when the file is not in the change.
+- **Agents**: the team table (or the Chart toggle) full width in a `StageWorkspace`; an agent's transcript in the right
+  column (shown while an agent is open). The reply box shows for a top-level agent that runs, waits for input, or is the
+  CTO (`replyBoxShown`). Ticket rows' actions open the ticket in Tickets; the CTO row opens the CTO view.
+- **CTO**: the room's message anatomy (avatar, name, time, body; `room-conv`, `chat-inner`, `composer`), status posts as
+  CTO messages marked "status update", questions inline where asked and an "n open questions · Answer" bar above the
+  composer; **Decisions · Notes** in the right column.
 
 ### Inbox (`/p/<id>/inbox`, ⌥0)
 One list of explicit kinds from `GET /projects/:id/inbox` (server/http/api-inbox.ts lists which event creates and which

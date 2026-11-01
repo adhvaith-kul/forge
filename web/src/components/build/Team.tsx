@@ -46,8 +46,8 @@ export function AgentsView() {
   const setView = (v: TeamView) => { setViewState(v); writePref(`team.view.${pid}`, v); };
   const [help, setHelp] = useState(false);
   const col = useWorkspaceColumn(AGENTS_WS, { width: 600, open: false });
-  // Opening an agent shows the column (the column itself can be hidden again from its header).
-  useEffect(() => { if (selected) col.setOpen(true); }, [selected]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The column follows the open agent: opening one shows it, none open hides it (the owner can still hide it from its header).
+  useEffect(() => { col.setOpen(!!selected); }, [selected]); // eslint-disable-line react-hooks/exhaustive-deps
   const node = selected ? nodes.find(n => n.id === selected) : undefined;
   const totals = sumTokens(nodes);
   const compact = col.shown && col.docked && !!node;
