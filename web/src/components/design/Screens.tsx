@@ -1,15 +1,16 @@
-// The Design stage's Screens view (docs/DESIGN.md → Design): the screens column (each screen's approval state, then the
-// roadmap items that need design or are designed), and the main surface — a board of every screen at one shared scale,
-// a focused screen (Fit or 100%, versions, click-through), or Compare (two versions side by side, default the approved
-// one and the current one).
+// The Design stage's Screens view (docs/DESIGN.md → Design), Figma's layout: the screens list on the left (240px, like
+// Figma's layers: each screen's approval state, then the roadmap items that need design or are designed), the main
+// surface — a board of every screen at one shared scale, a focused screen (Fit or 100%, versions, click-through), or
+// Compare (two versions side by side, default the approved one and the current one) — and the Notes panel on the right
+// (320px, like Figma's comments). Device, zoom and Notes are controls in the output's bar (DesignRoom).
 import { useEffect, useLayoutEffect, useState, type ReactNode } from 'react';
-import { openRoadmapItem, readPref, setDesignView, useStore, writePref } from '../../store.ts';
+import { openRoadmapItem, useStore } from '../../store.ts';
 import type { MockupScreen, MockupsView } from '../../types.ts';
 import { DEVICE_WIDTHS, type Device } from '../../mockup.ts';
 import { timeLabel } from '../../lib.ts';
-import { Button, EmptyState, IconButton, LinkButton, RowButton, Segmented, Select, Status, cx, type StatusKind } from '../../ui/index.ts';
+import { Button, EmptyState, IconButton, LinkButton, RowButton, Select, Status, cx, type StatusKind } from '../../ui/index.ts';
 import {
-  BOARD_SCALES, DEVICE_HEIGHTS, DEVICE_LABEL, DEVICES, STATE_TIP, STATE_WORD, frameScale, scaleLabel, stepVersion, unseen,
+  DEVICE_HEIGHTS, DEVICE_LABEL, STATE_TIP, STATE_WORD, frameScale, scaleLabel, stepVersion, unseen,
   type BoardScale, type SeenMap, type Zoom,
 } from '../../designStage.ts';
 import { MockupFrame } from './MockupFrame.tsx';
@@ -26,30 +27,28 @@ export interface ScreensProps {
   focus: ScreenFocus | null;
   setFocus: (f: ScreenFocus | null) => void;
   device: Device;
-  setDevice: (d: Device) => void;
   zoom: Zoom;
-  setZoom: (z: Zoom) => void;
   boardScale: BoardScale;
-  setBoardScale: (s: BoardScale) => void;
   onAddNote: () => void;
   markSeen: (screen: string, version: number) => void;
+  /** The screens list is shown (the owner's choice; hidden anyway when the output is under 720px). */
+  list: boolean;
+  /** The Notes panel, when open: beside the stage (under 720px it takes the stage's place). */
+  notes: ReactNode;
 }
 
 const STATE_KIND: Record<MockupScreen['state'], StatusKind> = { approved: 'approved', changed: 'review', new: 'draft' };
 
 export function ScreensView(p: ScreensProps) {
-  // The screens list can be hidden to give a frame the full width (remembered in this browser).
-  const [list, setListState] = useState(() => readPref<boolean>('design.list', true));
-  const setList = (v: boolean) => { writePref('design.list', v); setListState(v); };
-  const toggle = <IconButton size="sm" icon="pane" pressed={list} label={list ? 'Hide the screens list' : 'Show the screens list'} onClick={() => setList(!list)} />;
   return (
-    <div className={cx('design-screens', !list && 'is-list-hidden')}>
-      {list && <ScreenColumn {...p} />}
+    <div className={cx('design-screens', p.list && 'has-list', !!p.notes && 'has-notes')}>
+      {p.list && <ScreenColumn {...p} />}
       <div className="design-stage">
         {!p.view.screens.length
           ? <EmptyState icon="doc" title="No screens yet">The Designer adds a clickable mockup for each screen of the design. Ask for one in the chat.</EmptyState>
-          : p.focus ? <Focused key={p.focus.screen} {...p} focus={p.focus} listToggle={toggle} /> : <Board {...p} listToggle={toggle} />}
+          : p.focus ? <Focused key={p.focus.screen} {...p} focus={p.focus} /> : <Board {...p} />}
       </div>
+      {p.notes && <aside className="design-notes-panel" aria-label="Notes">{p.notes}</aside>}
     </div>
   );
 }
@@ -111,9 +110,6 @@ function ScreenColumn({ view, items, seen, focus, setFocus, documentId }: Screen
           </ul>
         ) : <p className="design-col-empty">No designed items yet.</p>}
       </ColumnSection>
-      <div className="design-col-foot">
-        <LinkButton size="sm" onClick={() => setDesignView('document')}>Open the design document</LinkButton>
-      </div>
     </nav>
   );
 }
@@ -127,12 +123,7 @@ function ColumnSection({ title, count, tip, children }: { title: string; count: 
   );
 }
 
-// ------------------------------------------------------------------------------------------------ toolbar pieces
-
-function DeviceSwitch({ device, setDevice }: { device: Device; setDevice: (d: Device) => void }) {
-  return <Segmented label="Device width" value={device} onChange={setDevice}
-    options={DEVICES.map(d => ({ value: d, label: <span data-tip={`${DEVICE_WIDTHS[d]} px wide · ${DEVICES.indexOf(d) + 1}`}>{DEVICE_LABEL[d]}</span> }))} />;
-}
+// ------------------------------------------------------------------------------------------------ frames
 
 /** The size of the area a frame may fill (measured: the frames scale to it). */
 function useBox<T extends HTMLElement>() {
@@ -150,18 +141,11 @@ function useBox<T extends HTMLElement>() {
 
 // ------------------------------------------------------------------------------------------------ board
 
-function Board({ view, device, setDevice, boardScale, setBoardScale, setFocus, seen, listToggle }: ScreensProps & { listToggle: ReactNode }) {
+/** Every screen on one canvas at the board's scale (the bar's device and zoom); each frame's title 13px above it. */
+function Board({ view, device, boardScale, setFocus, seen }: ScreensProps) {
   const names = new Map(view.screens.map(s => [s.screen, s.title]));
   return (
     <div className="design-main">
-      <div className="design-toolbar" role="toolbar" aria-label="Board">
-        {listToggle}
-        <span className="design-toolbar-title">All screens <span className="design-toolbar-meta">{view.screens.length}</span></span>
-        <span className="spacer" />
-        <DeviceSwitch device={device} setDevice={setDevice} />
-        <Select size="sm" label="Board zoom" value={String(boardScale)} onChange={v => setBoardScale(Number(v) as BoardScale)}
-          options={BOARD_SCALES.map(s => ({ value: String(s), label: scaleLabel(s) }))} />
-      </div>
       <div className="design-board" aria-label={`Screens at ${scaleLabel(boardScale)}, ${DEVICE_LABEL[device]} width`}>
         <ul className="design-board-grid">
           {view.screens.map(s => (
@@ -190,7 +174,7 @@ function Board({ view, device, setDevice, boardScale, setBoardScale, setFocus, s
 
 // ------------------------------------------------------------------------------------------------ one screen
 
-function Focused({ documentId, view, focus, setFocus, device, setDevice, zoom, setZoom, onAddNote, markSeen, listToggle }: ScreensProps & { focus: ScreenFocus; listToggle: ReactNode }) {
+function Focused({ documentId, view, focus, setFocus, device, zoom, onAddNote, markSeen, notes }: ScreensProps & { focus: ScreenFocus }) {
   const s = view.screens.find(x => x.screen === focus.screen);
   const people = useStore(st => st.groupView?.participants);
   const shown = focus.version ?? s?.version ?? null;
@@ -213,7 +197,6 @@ function Focused({ documentId, view, focus, setFocus, device, setDevice, zoom, s
   return (
     <div className="design-main">
       <div className="design-toolbar" role="toolbar" aria-label={`${s.title} toolbar`}>
-        {listToggle}
         <LinkButton look="row" size="sm" onClick={() => setFocus(null)} data-tip="Back to all screens · Esc">All screens</LinkButton>
         <span className="design-crumb" aria-hidden="true">›</span>
         <span className="design-toolbar-title">{s.title}</span>
@@ -230,16 +213,10 @@ function Focused({ documentId, view, focus, setFocus, device, setDevice, zoom, s
         <span className="spacer" />
         <Button size="sm" pressed={focus.compare} disabled={!canCompare} onClick={() => setFocus({ ...focus, compare: !focus.compare })}
           data-tip={canCompare ? 'Two versions side by side · C' : 'This screen has one version'}>Compare</Button>
-        <Button size="sm" onClick={onAddNote} data-tip="Write a note on this screen · N">Add note</Button>
-      </div>
-      <div className="design-toolbar is-sub" role="toolbar" aria-label="View">
-        <DeviceSwitch device={device} setDevice={setDevice} />
-        {!focus.compare && <Segmented label="Zoom" value={zoom} onChange={setZoom}
-          options={[{ value: 'fit', label: <span data-tip="Fit the width · F">Fit</span> }, { value: 'actual', label: <span data-tip="Real size · F">100%</span> }]} />}
-        {!focus.compare && <span className="design-toolbar-meta">{scaleLabel(scale)} of {DEVICE_WIDTHS[device]} px</span>}
+        {!notes && <Button size="sm" onClick={onAddNote} data-tip="Write a note on this screen · N">Add note</Button>}
       </div>
       {!focus.compare && <p className="design-info">
-        <span>v{shown}{author && ` · ${author}`}{info && ` · ${timeLabel(info.createdAt)}`}</span>
+        <span>v{shown}{author && ` · ${author}`}{info && ` · ${timeLabel(info.createdAt)}`} · <span data-tip={`${DEVICE_LABEL[device]} width`}>{scaleLabel(scale)} of {DEVICE_WIDTHS[device]} px</span></span>
         {info?.summary && <span className="design-info-summary">{info.summary}</span>}
         {s.links.length > 0 && (
           <span className="design-info-links">Links to{' '}

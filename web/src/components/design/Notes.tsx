@@ -1,6 +1,8 @@
-// Notes on screens (the Design column's Notes tab). A note belongs to one screen version at one device width; notes stay
-// drafts (on the server) until the owner presses "Send to Designer", which posts them as one owner message to the
-// Designer with the screen references attached (server/core/mockupNotes.ts). Nothing is sent by itself.
+// Notes on screens: the Notes panel beside the screens in Design's output (Figma's comments; decision 5). A note
+// belongs to one screen version at one device width; notes stay drafts (on the server) until the owner presses "Send
+// to Designer", which posts them as one owner message to the Designer with the screen references attached
+// (server/core/mockupNotes.ts). Nothing is sent by itself. Send is a secondary button: the page's one strong action is
+// Approve design… in the output's bar.
 import { forwardRef, useImperativeHandle, useRef, useState } from 'react';
 import { attempt, openMessage, toast } from '../../store.ts';
 import type { MockupScreen } from '../../types.ts';
@@ -127,7 +129,7 @@ export const NotesPanel = forwardRef<NotesHandle, {
         {!target && !drafts.length && !sent.length && <EmptyState inline icon="edit" title="No notes yet" />}
       </div>
       <div className="design-notes-foot">
-        <Button variant="primary" disabled={!drafts.length} loading={busy && !text.trim()} onClick={() => void send()}
+        <Button size="sm" disabled={!drafts.length} loading={busy && !text.trim()} onClick={() => void send()}
           data-tip={drafts.length ? 'One message to the Designer with each note\'s screen, version and device' : 'Add notes first'}>
           {drafts.length > 1 ? `Send ${drafts.length} notes to Designer` : 'Send to Designer'}
         </Button>

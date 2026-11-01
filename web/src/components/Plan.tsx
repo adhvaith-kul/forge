@@ -1,8 +1,10 @@
 // Plan (stage 3; docs/DESIGN.md → Plan). The Engineering chat with its output (ChatLayout), which has two views:
-//  - Roadmap (default): the roadmap as a tree-table — hierarchy kept, one row per item, columns Status · Gates (Spec ·
-//    Design · Tech) · Blocked by · Ticket — with the views Needs you · Blocked · Building · All (fixed server rules,
-//    server/core/roadmap.ts Roadmap.readiness), a substring search, checkboxes for Mark Ready on several, and inline add.
-//    A selected item's details (Path to Ready, dependencies, status, history) open beside the table in the same pane.
+//  - Roadmap (default): the roadmap as a tree-table — hierarchy kept, one 32px row per item, columns Status · Gates
+//    (Spec · Design · Tech) · Blocked by · Ticket — with the views Needs you · Blocked · Building · All (fixed server
+//    rules, server/core/roadmap.ts Roadmap.readiness), a substring search, checkboxes for Mark Ready on several, and
+//    inline add. The views, search, Changed and Add are in the output's one bar (OutputBar; G7): the views inline when
+//    the output is wide enough, else a "View" select (one container query). A selected item's details (Path to Ready,
+//    dependencies, status, history) open in a 320px panel beside the table when the output is ≥ 900px, else below it.
 //  - Technical design: the room's technical design document.
 // Everything shown is server data by explicit fields; nothing is inferred from text.
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
@@ -15,8 +17,8 @@ import type {
   GateKey, GateState, ItemTicket, PlanView, Readiness, ReadyStep, RoadmapLevel, RoadmapLinkTarget, RoadmapNode, RoadmapStatus,
 } from '../types.ts';
 import {
-  Button, Checkbox, EmptyState, IconButton, LinkButton, Menu, MenuItem, MenuSeparator, Popover, Segmented, Select, ChatLayout, OpenOutputButton, useChatView,
-  Tag, Twisty, confirmAction, cx, type PageHeaderViews,
+  Button, Checkbox, EmptyState, HelpPanel, HelpToggle, IconButton, LinkButton, Menu, MenuItem, MenuSeparator, OutputBar, OutputChip, Popover, Segmented,
+  Select, ChatLayout, useChatView, Tag, Twisty, confirmAction, cx,
 } from '../ui/index.ts';
 import { scrollMotion } from '../theme.ts';
 import { CHAT_LAYOUTS, revealConversation } from '../chatLayouts.ts';
@@ -25,6 +27,7 @@ import { RoomHeader, type ChatActions } from './Chat.tsx';
 import { RoomConversation } from './RoomConversation.tsx';
 import { DocumentsTab } from './Documents.tsx';
 import { PHASE_LABEL } from './build/shared.tsx';
+import { planChip } from '../outputChips.ts';
 import {
   AddForm, CHILD_LEVEL, EditForm, EventRow, LEVEL_LABEL, LinkRow, PRE_READY, STAGE_LABEL, STATUS_LABEL, ancestors, countDescendants, glyph,
   indexTree, move, type Place,
@@ -75,24 +78,30 @@ export function PlanRoom(actions: ChatActions) {
   const total = leaves.filter(l => l.status !== 'dropped').length;
   const docs = useStore(s => s.docs);
   const steps = useStore(s => s.stageSummary?.plan.needsTechDesign ?? 0);
-  const noTech = !docs.some(d => d.kind === 'tech') && steps > 0;
-  const views: PageHeaderViews<'roadmap' | 'tech'> = {
-    label: 'Plan view', value: view, onChange: setPlanView,
-    options: [{ value: 'roadmap', label: 'Roadmap' },
-      { value: 'tech', label: noTech ? <span data-tip="No technical design yet; steps need one">Technical design<span className="seg-count">!</span></span> : 'Technical design' }],
-  };
+  const toMark = useStore(s => s.stageSummary?.plan.toMarkReady ?? 0);
+  const tech = docs.find(d => d.kind === 'tech') ?? null;
+  const noTech = !tech && steps > 0;
+  // The checked steps (Mark Ready on several): while any is checked, the bar's Mark Ready is the page's one strong action.
+  const [checked, setChecked] = useState<Set<string>>(new Set());
+  const chip = planChip(view, toMark, tech);
+  const tabs = (
+    <span className="cl-tabs">
+      <Segmented label="Plan view" value={view} onChange={setPlanView}
+        options={[{ value: 'roadmap' as const, label: 'Roadmap' },
+          { value: 'tech' as const, label: noTech ? <span data-tip="No technical design yet; steps need one">Technical design<span className="seg-count">!</span></span> : 'Technical design' }]} />
+    </span>
+  );
   return (
     <main className="chat page-main" aria-label="Plan">
       <RoomHeader stage="plan" actions={actions} conversationVisible={layout.shown !== 'output'}
-        meta={total ? `${done}/${total} done` : undefined} extra={<OpenOutputButton id={WS.id} label={view === 'tech' ? 'Technical design' : 'Roadmap'} />} />
-      <ChatLayout id={WS.id} className="pl-ws" outputLabel={view === 'tech' ? 'Technical design' : 'Roadmap'}
-        outputBar={<Segmented label={views.label} value={views.value} onChange={views.onChange} options={views.options} />}
+        meta={total ? `${done}/${total} done` : undefined} extra={<OutputChip id={WS.id} {...chip} />} />
+      <ChatLayout id={WS.id} className="pl-ws" outputLabel={view === 'tech' ? 'Technical design' : 'Roadmap'} outputBar={tabs}
         output={view === 'tech' ? <TechDesignTab onAsk={ask} />
           : <div className={cx('pl-split', selected && 'has-details')}>
-              <div className="pl-split-main"><RoadmapTable onAskTechLead={ask} /></div>
+              <div className="pl-split-main"><RoadmapTable onAskTechLead={ask} checked={checked} setChecked={setChecked} /></div>
               {selected && (
                 <aside className="pl-details" aria-label="Item details">
-                  <ItemDetails key={selected} id={selected} onTab={onTab} />
+                  <ItemDetails key={selected} id={selected} onTab={onTab} strong={checked.size === 0} />
                 </aside>
               )}
             </div>}
@@ -159,7 +168,9 @@ function flatten(nodes: Shown[], collapsed: Set<string>, forceOpen: boolean): Ro
 
 // ------------------------------------------------------------------ main surface: the tree-table
 
-function RoadmapTable({ onAskTechLead }: { onAskTechLead: (text: string) => void }) {
+function RoadmapTable({ onAskTechLead, checked, setChecked }: {
+  onAskTechLead: (text: string) => void; checked: Set<string>; setChecked: (f: Set<string> | ((c: Set<string>) => Set<string>)) => void;
+}) {
   const pid = useStore(s => s.activeProjectId);
   const data = useStore(s => s.roadmap);
   const selected = useStore(s => s.roadmapSelected);
@@ -176,11 +187,13 @@ function RoadmapTable({ onAskTechLead }: { onAskTechLead: (text: string) => void
   const [query, setQuery] = useState('');
   const [onlyChanged, setOnlyChanged] = useState(false);
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set(readPref<string[]>(`roadmap.collapsed.${pid}`, [])));
-  const [checked, setChecked] = useState<Set<string>>(new Set());
   const [results, setResults] = useState<{ title: string; error: string }[] | null>(null);
   const [focusId, setFocusId] = useState<string | null>(null);
   const [adding, setAdding] = useState<{ parentId: string | null; level: RoadmapLevel; afterId?: string; at: string | null } | null>(null);
   const search = useRef<HTMLInputElement>(null);
+  // The bar's search: a ⌕ button that opens the field (/ too); the field stays while it has text.
+  const [searching, setSearching] = useState(false);
+  const [help, setHelp] = useState(false);
 
   // The sidebar's "changes" and a message's roadmap chip open Plan on these; ?stage= (old links) narrows All.
   useEffect(() => { if (changesOpen) { setOnlyChanged(true); setView('all'); setRoadmapChangesOpen(false); } }, [changesOpen]);
@@ -302,49 +315,59 @@ function RoadmapTable({ onAskTechLead }: { onAskTechLead: (text: string) => void
       else if (selected) { e.preventDefault(); selectRoadmapItem(null); }
     }
   };
+  const openSearch = () => { setSearching(true); requestAnimationFrame(() => search.current?.focus()); };
   const onSurfaceKey = (e: KeyboardEvent<HTMLDivElement>) => {
-    if (is('plan.search', e) && !(e.target as HTMLElement).closest('input, textarea')) { e.preventDefault(); search.current?.focus(); }
+    if (is('plan.search', e) && !(e.target as HTMLElement).closest('input, textarea')) { e.preventDefault(); openSearch(); }
   };
 
   const tabStop = focusId && rows.some(r => r.shown.node.id === focusId) ? focusId : rows[0]?.shown.node.id;
   const empty = !tree.length;
-  const viewOptions = (['needs_you', 'blocked', 'building', 'all'] as ViewId[]).map(v => ({
+  const VIEWS = ['needs_you', 'blocked', 'building', 'all'] as ViewId[];
+  const viewOptions = VIEWS.map(v => ({
     value: v, label: <>{VIEW_LABEL[v]}{v !== 'all' && <span className={cx('pl-count', v === 'needs_you' && !!counts?.needs_you && 'is-attention')}>{counts?.[v] ?? 0}</span>}</>,
   }));
+  const pickView = (v: ViewId) => { setView(v); setChecked(new Set()); };
+  const searchOpen = searching || !!query;
 
   return (
     <div className="pl-main" onKeyDown={onSurfaceKey}>
-      {checkedIds.length > 0 ? (
-        <div className="pl-toolbar pl-selbar" role="toolbar" aria-label="Selected items">
-          <span className="pl-selcount">{checkedIds.length} selected</span>
+      {/* The output's one bar (G7): the views (inline, or a select in a narrow output), ⌕, Changed n, Add — or, while
+          steps are checked, the selection and its Mark Ready. */}
+      <OutputBar>
+        {checkedIds.length > 0 ? <>
+          <span className="pl-selcount" role="status">{checkedIds.length} selected</span>
           <Button variant="primary" size="sm" disabled={!eligible.length} onClick={() => void markReady(checkedIds)}
             data-tip={eligible.length < checkedIds.length ? 'Marks the eligible items; the others are listed with what they still need' : 'Marks every selected item Ready'}>
             Mark Ready ({eligible.length} eligible)</Button>
           <span className="spacer" />
-          <Button size="sm" onClick={() => setChecked(new Set())}>Clear</Button>
-        </div>
-      ) : (
-        <div className="pl-toolbar" role="toolbar" aria-label="Roadmap view">
-          <Segmented label="Roadmap view" value={view} onChange={v => { setView(v); setChecked(new Set()); }} options={viewOptions} />
-          <label className="pl-search">
-            <span className="sr-only">Search the roadmap</span>
-            <input ref={search} className="control" type="search" value={query} placeholder="Search steps…  /" onChange={e => setQuery(e.target.value)}
-              onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); setQuery(''); (e.target as HTMLInputElement).blur(); } }} />
-          </label>
-          <span className="spacer" />
+          <Button size="sm" onClick={() => setChecked(new Set())} data-tip="Uncheck every step · Esc">Clear</Button>
+        </> : <>
+          <span className="pl-views-inline"><Segmented label="Roadmap view" value={view} onChange={pickView} options={viewOptions} /></span>
+          <span className="pl-views-select">
+            <Select size="sm" label="Roadmap view" value={view} onChange={pickView}
+              options={VIEWS.map(v => ({ value: v, label: <><span className="pl-view-prefix">View: </span>{VIEW_LABEL[v]}</>, text: `View: ${VIEW_LABEL[v]}`, secondary: v !== 'all' ? String(counts?.[v] ?? 0) : undefined }))} />
+          </span>
           {view === 'all' && stage !== 'all' && (
             <Tag tone="accent" tip="From a link: only items in this product stage">{STAGE_LABEL[stage]} stage
               <IconButton icon="close" size="sm" label="Show every stage" onClick={() => setRoadmapStage('all')} /></Tag>
           )}
+          <span className="spacer" />
+          {searchOpen ? (
+            <label className="pl-search">
+              <span className="sr-only">Search the roadmap</span>
+              <input ref={search} className="control" type="search" value={query} placeholder="Search steps…" onChange={e => setQuery(e.target.value)}
+                onBlur={() => { if (!query) setSearching(false); }}
+                onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); setQuery(''); setSearching(false); (e.target as HTMLInputElement).blur(); } }} />
+            </label>
+          ) : <IconButton size="sm" icon="search" label="Search the roadmap (/)" onClick={openSearch} />}
           {changed.size > 0 && (
-            <Button size="sm" pressed={onlyChanged} aria-pressed={onlyChanged} onClick={() => setOnlyChanged(v => !v)}
+            <Button size="sm" pressed={onlyChanged} aria-pressed={onlyChanged} onClick={() => setOnlyChanged(v => !v)} aria-label={`Changed since you last looked: ${changed.size}`}
               data-tip="Only the items changed since you last looked">
-              <span className="pl-dot" aria-hidden="true" />Changed <span className="count-badge">{changed.size}</span></Button>
+              <span className="pl-dot" aria-hidden="true" /><span className="pl-changed-word">Changed</span><span className="pl-count">{changed.size}</span></Button>
           )}
-          {onlyChanged && <Button size="sm" onClick={() => void attempt(async () => { await markRoadmapSeen(); setOnlyChanged(false); })}>Mark all seen</Button>}
           <Button size="sm" onClick={() => startAdd(selected)} data-tip={selected ? 'Add next to the selected item (N)' : 'Add a phase (N on a row adds next to it)'}>Add</Button>
-        </div>
-      )}
+        </>}
+      </OutputBar>
       {focus && (
         <div className="pl-banner" role="status">
           <span>Highlighting {focus.count} change{focus.count === 1 ? '' : 's'} from one reply</span>
@@ -398,11 +421,19 @@ function RoadmapTable({ onAskTechLead }: { onAskTechLead: (text: string) => void
           {!rows.length && <p className="pl-empty hint">{query.trim() ? `No item matches “${query.trim()}”.` : onlyChanged ? 'No changed item in this view.' : VIEW_EMPTY[view]}
             {view === 'needs_you' && (counts?.blocked ?? 0) > 0 && <> <LinkButton onClick={() => setView('blocked')}>Show the {counts!.blocked} blocked</LinkButton></>}</p>}
           <div className="pl-foot">
+            {onlyChanged && <span className="hint">Only changed items · <LinkButton onClick={() => void attempt(async () => { await markRoadmapSeen(); setOnlyChanged(false); })}>Mark all seen</LinkButton></span>}
             {hiddenDoneTotal > 0 && <span className="hint">{hiddenDoneTotal} done or dropped hidden · <LinkButton onClick={() => setShowDone(true)}>Show them</LinkButton></span>}
             {view === 'all' && showDone && <span className="hint"><LinkButton onClick={() => setShowDone(false)}>Hide done and dropped</LinkButton></span>}
             <span className="spacer" />
-            <span className="hint pl-keys">↑↓ move · Enter details · X check · R Mark Ready · N add · ⌥↑↓ reorder</span>
+            <HelpToggle open={help} onToggle={setHelp} controls="pl-help" />
           </div>
+          {help && (
+            <HelpPanel id="pl-help">
+              <p><strong>Gates</strong> (Spec · Design · Tech): ✓ passed · ✗ missing · – not needed. A step can be marked Ready when every gate passes.</p>
+              <p><span className="pl-dot" aria-hidden="true" /> Changed since you last looked · ⚠ waits on an unfinished dependency.</p>
+              <p><strong>Keys</strong>: ↑↓ move · Enter details · X check · R Mark Ready · N add · ⌥↑↓ reorder · / search · Esc clears.</p>
+            </HelpPanel>
+          )}
         </div>
       )}
       {view === 'blocked' && (counts?.blocked ?? 0) > 0 && (
@@ -515,7 +546,8 @@ function AddRow({ depth, adding, pid, onDone, onAdded }: {
 
 // ------------------------------------------------------------------ column: details
 
-function ItemDetails({ id, onTab }: { id: string; onTab: (t: ColumnTab) => void }) {
+/** One item's details. `strong`: its Mark Ready is the page's strong action (not while steps are checked: the bar's is). */
+function ItemDetails({ id, onTab, strong }: { id: string; onTab: (t: ColumnTab) => void; strong: boolean }) {
   const data = useStore(s => s.roadmap);
   const events = useStore(s => s.roadmapEvents);
   const people = useStore(s => s.people);
@@ -582,7 +614,7 @@ function ItemDetails({ id, onTab }: { id: string; onTab: (t: ColumnTab) => void 
         </section>
       )}
 
-      {pre && r && <PathToReady node={n} r={r} onEditAcceptance={() => setEditing(true)} onTab={onTab} />}
+      {pre && r && <PathToReady node={n} r={r} onEditAcceptance={() => setEditing(true)} onTab={onTab} strong={strong} />}
       {leaf && !pre && r && n.status !== 'dropped' && (
         <section className="pl-section" aria-label="Gates">
           <h4 className="pl-h">Gates</h4>
@@ -678,7 +710,7 @@ function StatusControl({ node: n, ticket, blocked }: { node: RoadmapNode; ticket
 }
 
 /** The Path to Ready: one line per requirement (server readiness steps), each failing line with the action that fixes it. */
-function PathToReady({ node: n, r, onEditAcceptance, onTab }: { node: RoadmapNode; r: Readiness; onEditAcceptance: () => void; onTab: (t: ColumnTab) => void }) {
+function PathToReady({ node: n, r, onEditAcceptance, onTab, strong }: { node: RoadmapNode; r: Readiness; onEditAcceptance: () => void; onTab: (t: ColumnTab) => void; strong: boolean }) {
   const [busy, setBusy] = useState(false);
   const editable = ['planned', 'specified'].includes(n.status);
   const requireUi = (v: boolean) => void attempt(async () => { await api.updateRoadmapItem(n.id, { hasUi: v }); await loadRoadmap(); });
@@ -705,7 +737,7 @@ function PathToReady({ node: n, r, onEditAcceptance, onTab }: { node: RoadmapNod
           data-tip={editable ? 'An approved technical design is linked before Ready' : 'Changes only while Planned or Specified'} />
       </div>
       <div className="pl-ready-row">
-        <Button variant="primary" size="sm" disabled={!r.canMarkReady} loading={busy} onClick={() => void ready()}
+        <Button variant={strong ? 'primary' : 'secondary'} size="sm" disabled={!r.canMarkReady} loading={busy} onClick={() => void ready()}
           data-tip={r.canMarkReady ? (n.hasUi && n.status !== 'designed' ? 'Records Designed, then Ready' : 'The CTO can cut its ticket') : 'Every line above must pass first'}>Mark Ready</Button>
         {!r.canMarkReady && <span className="hint">{open} line{open === 1 ? '' : 's'} still open</span>}
       </div>

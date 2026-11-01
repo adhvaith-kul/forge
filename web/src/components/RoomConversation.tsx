@@ -620,7 +620,8 @@ function ChapterBar({ c, lead }: { c: ChapterView; lead?: Participant }) {
       ) : (
         <span className="clip"><strong>Chapter {c.n} closed.</strong> {c.proposalError ?? 'No title was proposed.'}</span>
       )}
-      {c.state === 'proposed' && c.proposedTitle && <Button size="sm" variant="primary" onClick={() => void confirmChapter(c.id, {})}>Confirm</Button>}
+      {/* Secondary: the page's one strong action is the stage's approval in the output's bar (docs/DESIGN.md → Outputs). */}
+      {c.state === 'proposed' && c.proposedTitle && <Button size="sm" onClick={() => void confirmChapter(c.id, {})}>Confirm</Button>}
       {c.state === 'proposed' && <Button size="sm" onClick={() => setEditing(true)}>{c.proposedTitle ? 'Edit…' : 'Name it…'}</Button>}
       <Button size="sm" onClick={() => void confirmChapter(c.id, { skip: true })} data-tip={`Title it “${fallback}”, with no summary`}>Skip</Button>
       {editing && <ChapterSheet c={c} fallback={fallback} onClose={() => setEditing(false)} />}

@@ -10,7 +10,13 @@
 //   - Send is inside the message box, and the row under the box stays within the box's edges (nothing overflows);
 //   - the conversation's content starts at most 90px from the top of the window;
 //   - the map's rail never overlaps the column (and sits a 16px gutter from it when the column is centred);
-//   - full view: the floating box takes the document's column (min(768, pane − 32), centred; Define's spec page).
+//   - full view: the floating box takes the document's column (min(768, pane − 32), centred; Define's spec page);
+//   - outputs (split and full view): the chrome budget — the output's content starts at most 90px from the top (the
+//     45px page bar plus the 45px output bar, nothing stacked under them); the output's bar is one 45px row whose parts
+//     all fit inside it (nothing clipped or wrapped);
+//   - one strong action per page state: at most one visible primary or positive button;
+//   - chat view: the output is closed and the header shows its status chip (it replaces the bare open icon);
+//   - toasts never cover the message box: the toast stack's bottom (--toast-bottom) is 16px above the box's top.
 // Options (env): CHROME=<path to Chrome>, SKIP_BUILD=1 measures the existing web/dist, SHOTS=<dir> saves a screenshot
 // per case. Exits 1 and lists every failure when a rule breaks.
 import { spawn, spawnSync } from 'node:child_process';
@@ -29,6 +35,8 @@ const VIEWS = ['chat', 'split', 'output'];
 const MODES = ['dark', 'light'];
 const BARS = { overlay: 0, classic: 15 };
 const ROOMS = ['define', 'design', 'plan'];
+/** Each output's other view, by its saved choice: [room, preference key, value]. */
+const OTHER_VIEWS = [['design', 'view.design', 'document'], ['plan', 'view.plan', 'tech']];
 const TOL = 0.5;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const freePort = () => new Promise((res, rej) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => res(port)); }); s.on('error', rej); });
@@ -122,12 +130,42 @@ const MEASURE = `(() => {
     output: r(q('.cl-output')),
     spec: q('.spec-page') ? (() => { const e = q('.spec-page'); const b = e.getBoundingClientRect(); const cs = getComputedStyle(e); return { l: b.left + parseFloat(cs.paddingLeft), r: b.right - parseFloat(cs.paddingRight) }; })() : null,
     view: q('.cl')?.className ?? '',
+    outBody: visible(q('.cl-output')) ? r(q('.cl-output-body')) : null,
+    bar: visible(q('.cl-output')) ? r(q('.cl-bar')) : null,
+    barMain: (() => { const e = q('.cl-output:not([hidden]) .cl-bar-main'); return e ? { sw: e.scrollWidth, cw: e.clientWidth, ...r(e) } : null; })(),
+    barKids: [...document.querySelectorAll('.cl-output:not([hidden]) .cl-bar-main > *:not(.cl-bar-slot), .cl-output:not([hidden]) .cl-bar-slot > *, .cl-output:not([hidden]) .cl-bar-controls > *')]
+      .filter(visible).map(e => ({ ...r(e), name: (e.getAttribute('aria-label') || e.textContent || e.className).trim().slice(0, 30) })),
+    strong: [...document.querySelectorAll('.btn-primary, .btn-positive')].filter(visible).map(e => e.textContent.trim()),
+    chip: visible(q('.page-head .cl-chip')) ? q('.page-head .cl-chip').textContent : null,
+    composerTop: q('.cl-chat .composer') ? q('.cl-chat .composer').getBoundingClientRect().top : null,
+    toastBottom: parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--toast-bottom')) || null,
+    winH: window.innerHeight,
+    tab: q('.cl-output:not([hidden]) .cl-tabs [aria-checked="true"]')?.textContent ?? null,
   };
 })()`;
 
 const failures = [];
 let cases = 0;
 const near = (a, b) => Math.abs(a - b) <= TOL;
+/** The outputs' rules (docs/DESIGN.md → Outputs): chrome budget, one-row bar, one strong action, status chip, toasts. */
+function checkOutput(name, m, view) {
+  const fail = msg => failures.push(`${name}: ${msg}`);
+  const f = x => x?.toFixed(1);
+  if (m.strong.length > 1) fail(`${m.strong.length} strong buttons (${m.strong.join(', ')}); at most one per page`);
+  if (m.composerTop !== null && (m.toastBottom === null || Math.abs(m.toastBottom - (m.winH - m.composerTop + 16)) > 1))
+    fail(`toasts sit ${m.toastBottom}px from the bottom; the message box's top needs ${f(m.winH - m.composerTop + 16)}px`);
+  if (view === 'chat') {
+    if (m.outBody) fail('the output is open in chat view');
+    if (!m.chip) fail('no status chip in the header (chat view)');
+    return;
+  }
+  if (!m.outBody || !m.bar) return fail('no output');
+  if (m.outBody.t > 90 + TOL) fail(`the output's content starts at ${f(m.outBody.t)}px (> 90: page bar + output bar)`);
+  if (Math.abs(m.bar.b - m.bar.t - 45) > TOL) fail(`the output bar is ${f(m.bar.b - m.bar.t)}px tall (one 45px row)`);
+  if (m.barMain && m.barMain.sw > m.barMain.cw + TOL) fail(`the output bar's parts overflow it by ${m.barMain.sw - m.barMain.cw}px`);
+  for (const k of m.barKids) if (k.t < m.bar.t - TOL || k.b > m.bar.b + TOL || k.l < m.bar.l - TOL || k.r > m.bar.r + TOL) { fail(`“${k.name}” (${f(k.l)}–${f(k.r)}, ${f(k.t)}–${f(k.b)}) is outside the output bar`); break; }
+}
+
 function check(name, m, view, full) {
   const fail = msg => failures.push(`${name}: ${msg}`);
   const f = x => x?.toFixed(1);
@@ -183,7 +221,22 @@ try {
           const m = await evaluate(MEASURE);
           cases++;
           check(name, m, view, view === 'output');
+          checkOutput(name, m, view);
           if (SHOTS) { fs.mkdirSync(SHOTS, { recursive: true }); fs.writeFileSync(path.join(SHOTS, `${name.replaceAll(' ', '-')}.png`), Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64')); }
+        }
+        // The outputs' other views (a saved view choice the store reads at start): Design's Document and Plan's
+        // Technical design, whose document line joins the output's bar.
+        for (const [room, key, value] of OTHER_VIEWS) for (const view of ['split', 'output']) {
+          await evaluate(`localStorage.setItem('al.chat.${room}', JSON.stringify({ view: '${view}', share: 0.618 })); localStorage.setItem('al.${key}', '"${value}"'); true`);
+          const name = `${room} ${value} ${view} ${w} ${mode} ${barName}`;
+          await load(roomUrl[room], '.composer-box');
+          await sleep(300);
+          const m = await evaluate(MEASURE);
+          cases++;
+          checkOutput(name, m, view);
+          if (m.tab !== { document: 'Document', tech: 'Technical design' }[value]) failures.push(`${name}: the saved view did not open (tab: ${m.tab})`);
+          await evaluate(`localStorage.removeItem('al.${key}'); true`);
+          if (SHOTS) fs.writeFileSync(path.join(SHOTS, `${name.replaceAll(' ', '-')}.png`), Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
         }
         const name = `cto chat ${w} ${mode} ${barName}`;
         await load(`${base}/p/${encodeURIComponent(projectId)}/build/cto`, '.room-conv');
@@ -208,4 +261,4 @@ if (failures.length) {
   for (const f of failures) console.log('  ' + f);
   process.exit(1);
 }
-console.log(`✓ layout: ${cases} cases (3 widths × 3 views × 2 modes × 2 scrollbar kinds, Define/Design/Plan, and the CTO) — all edges agree`);
+console.log(`✓ layout: ${cases} cases (3 widths × 3 views × 2 modes × 2 scrollbar kinds, Define/Design/Plan, their other output views, and the CTO) — all edges agree; outputs within the 90px chrome budget, one-row bars, one strong action`);
