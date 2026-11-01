@@ -7,7 +7,7 @@
 import { activeProject, openRoomView, useStore, type StageId } from '../store.ts';
 import { PlanRoom } from './Plan.tsx';
 import { STAGE_NAME, STAGE_NUMBER } from '../routes.ts';
-import { Button, EmptyState, HeaderActivity, OpenOutputButton, PageHeader, ChatLayout, type PageHeaderViews } from '../ui/index.ts';
+import { Button, EmptyState, HeaderActivity, OpenOutputButton, PageHeader, ChatLayout, useChatView, type PageHeaderViews } from '../ui/index.ts';
 import { ChapterMenu, RoomConversation, RoomParticipants, roomMenuItems, useRoomActivity, useRoomShortcuts } from './RoomConversation.tsx';
 import { DefineWelcome, SpecWorkspace } from './Spec.tsx';
 import { CHAT_LAYOUTS } from '../chatLayouts.ts';
@@ -62,9 +62,10 @@ export function RoomHeader({ stage, actions, views, conversationVisible, extra, 
 /** Define: the conversation and the spec, in chat, split or full view (ChatLayout). */
 function DefineRoom(actions: ChatActions) {
   const ws = CHAT_LAYOUTS.define;
+  const layout = useChatView(ws.id);
   return (
     <main className="chat page-main" aria-label="Define">
-      <RoomHeader stage="define" actions={actions} conversationVisible extra={<OpenOutputButton id={ws.id} label="Spec" />} />
+      <RoomHeader stage="define" actions={actions} conversationVisible={layout.shown !== 'output'} extra={<OpenOutputButton id={ws.id} label="Spec" />} />
       <ChatLayout id={ws.id} outputLabel="Spec" outputBar={<span className="pane-title">Spec</span>}
         output={<SpecWorkspace />}
         conversation={<RoomConversation variant="column" onProviders={actions.onProviders} welcome={<DefineWelcome />} />} />

@@ -2,7 +2,7 @@
 // ("inbox", "send"); this table maps each role to one Lucide icon, so every call site stays the same and one place
 // decides the look. Decorative unless `label` is given. An unknown name draws nothing (an empty square of the same size).
 import {
-  ArrowDown, ArrowLeft, ArrowLeftRight, ArrowUp, ArrowUpRight, Check, ChevronDown, ChevronRight, CircleHelp, Copy, Diamond,
+  ArrowDown, ArrowLeft, ArrowUp, ArrowUpRight, Check, ChevronDown, ChevronRight, CircleHelp, Copy, Diamond,
   Ellipsis, Eye, FileText, Minimize2, FlaskConical, GitBranch, Gauge, History, House, Inbox, Library, Link, Maximize2, Menu, Minus,
   Network, NotebookText, PanelLeft, PanelRight, PenLine, PenTool, Pencil, Play, Plug, Plus, Reply, RotateCw, Search,
   Settings, ShieldCheck, Square, SquareTerminal, Ticket, Upload, Wrench, WrapText, X, CornerDownRight,
@@ -29,7 +29,6 @@ const ICONS: Record<string, LucideIcon> = {
   library: Library,
   column: PanelRight,
   sidebar: PanelLeft,
-  swap: ArrowLeftRight,
   minus: Minus,
   close: X,
   wrap: WrapText,

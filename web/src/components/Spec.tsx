@@ -1,6 +1,6 @@
-// Define's Spec view (docs/DESIGN.md → Define): the spec is the main surface — a serif document with an outline of its
+// Define's spec (docs/DESIGN.md → Define): the stage's output — the document with an outline of its
 // headings, the sections changed since the approved version marked in both, and one approval bar ("3 sections changed
-// since v2" · Review changes · Approve v4). The conversation sits in the StageWorkspace column beside it.
+// since v2" · Review changes · Approve v4). The conversation sits beside it (ChatLayout).
 //
 // Explicit sources only:
 // - Which document: the room's document (groups.document_id, the server's record), listed first in the switcher; the

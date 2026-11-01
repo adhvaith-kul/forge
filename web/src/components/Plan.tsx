@@ -15,7 +15,7 @@ import type {
   GateKey, GateState, ItemTicket, PlanView, Readiness, ReadyStep, RoadmapLevel, RoadmapLinkTarget, RoadmapNode, RoadmapStatus,
 } from '../types.ts';
 import {
-  Button, Checkbox, EmptyState, IconButton, LinkButton, Menu, MenuItem, MenuSeparator, Popover, Segmented, Select, ChatLayout, OpenOutputButton,
+  Button, Checkbox, EmptyState, IconButton, LinkButton, Menu, MenuItem, MenuSeparator, Popover, Segmented, Select, ChatLayout, OpenOutputButton, useChatView,
   Tag, Twisty, confirmAction, cx, type PageHeaderViews,
 } from '../ui/index.ts';
 import { scrollMotion } from '../theme.ts';
@@ -61,9 +61,10 @@ export function PlanRoom(actions: ChatActions) {
   const pid = useStore(s => s.activeProjectId);
   const selected = useStore(s => s.roadmapSelected);
   const docFocus = useStore(s => s.docFocus);
+  const layout = useChatView(WS.id);
   useEffect(() => { if (!data) void loadRoadmap().catch(e => toast((e as Error).message)); }, [data, pid]);
   // Selecting an item (a row, the palette, a message link) shows the roadmap with its details; a document chip shows
-  // the technical design. Both bring the output on screen without swapping.
+  // the technical design. Both bring the output on screen (chat view becomes split).
   useEffect(() => { if (selected) setPlanView('roadmap'); }, [selected]);
   useEffect(() => { if (docFocus) setPlanView('tech'); }, [docFocus]);
   const onTab = (t: ColumnTab) => { if (t === 'tech') setPlanView('tech'); else revealConversation('plan'); };
@@ -82,8 +83,8 @@ export function PlanRoom(actions: ChatActions) {
   };
   return (
     <main className="chat page-main" aria-label="Plan">
-      <RoomHeader stage="plan" actions={actions} conversationVisible
-        meta={total ? `${done}/${total} done` : undefined} extra={<OpenOutputButton id={WS.id} label="Roadmap" />} />
+      <RoomHeader stage="plan" actions={actions} conversationVisible={layout.shown !== 'output'}
+        meta={total ? `${done}/${total} done` : undefined} extra={<OpenOutputButton id={WS.id} label={view === 'tech' ? 'Technical design' : 'Roadmap'} />} />
       <ChatLayout id={WS.id} className="pl-ws" outputLabel={view === 'tech' ? 'Technical design' : 'Roadmap'}
         outputBar={<Segmented label={views.label} value={views.value} onChange={views.onChange} options={views.options} />}
         output={view === 'tech' ? <TechDesignTab onAsk={ask} />

@@ -1,6 +1,6 @@
 /* The Design stage (components/design/*, docs/DESIGN.md → Design). Screens view: a screens column on the left, then the
-   board / one screen / Compare on the desk colour so white mockup pages read as pages; the chat column comes from
-   StageWorkspace (shell.css). Spacing uses tokens only. */
+   board / one screen / Compare on the desk colour so white mockup pages read as pages; the conversation and the output's
+   bar come from ChatLayout (shell.css). Spacing uses tokens only. */
 
 .design-page .cl-output { background: var(--canvas); }
 .design-loading { padding: var(--py-4) var(--pane-gutter); }

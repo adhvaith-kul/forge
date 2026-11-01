@@ -19,7 +19,7 @@ import { useSidePane } from './useSidePane.ts';
 export const SPLIT_VIEW = { minShare: 0.25, maxShare: 0.62, defaultShare: 0.382, dockAt: 1180 } as const;
 
 interface Pref { share: number; open: boolean }
-const KEY = (id: string) => `al.workspace.${id}`;
+const KEY = (id: string) => `al.split.${id}`;
 const clamp = (f: number) => Math.round(Math.min(SPLIT_VIEW.maxShare, Math.max(SPLIT_VIEW.minShare, f)) * 1000) / 1000;
 
 const prefs = new Map<string, Pref>();
