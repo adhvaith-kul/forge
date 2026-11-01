@@ -44,6 +44,7 @@ import { CtoError, checkCtoChoice, closedMessage, type CtoEvent, type CtoMemory,
 import { ctoTools, sameModel, type CtoActions, type CtoTool, type CtoToolCtx, type SpawnRefusalCode } from './tools.ts';
 import type { MergeExecutor } from '../merger.ts';
 import { SAME_MODEL_NOTE } from '../controller.ts';
+import type { BuildDocuments } from '../documents.ts';
 
 export const CTO_SYSTEM_PROMPT = `You are the CTO of this project in Assembly Line. You plan and delegate implementation work; you rarely write code yourself.
 
@@ -101,6 +102,8 @@ export interface CtoServiceOptions {
   specialists?: () => Specialists | undefined;
   /** More tools for the CTO (e.g. propose_run_config, server/run/tools.ts). */
   extraTools?: CtoTool[];
+  /** The project's documents at their approved versions (documents_list, document_read, the brief; §3.7f). */
+  documents?: BuildDocuments;
   /** Called after the owner answered one of the CTO's questions (e.g. a run configuration proposal it carries). */
   onQuestionAnswered?: (q: Question) => void;
   /** Build → Define feedback (§2.2a), late-bound: spec_issue_raise, answers saved as knowledge, block resolutions. */
@@ -134,7 +137,7 @@ export class CtoService {
 
   constructor(o: CtoServiceOptions) {
     this.o = o;
-    this.tools = [...ctoTools({ roadmap: o.roadmap, tickets: o.tickets, agents: o.agents, memory: o.memory, actions: this.actions() }), ...(o.extraTools ?? [])];
+    this.tools = [...ctoTools({ roadmap: o.roadmap, tickets: o.tickets, agents: o.agents, memory: o.memory, actions: this.actions(), documents: o.documents }), ...(o.extraTools ?? [])];
     o.memory.failRunningTurns();
     o.agents.eventListeners.push(ev => queueMicrotask(() => this.onAgentEvent(ev)));
     o.bus.subscribe(({ event }) => {
@@ -705,11 +708,16 @@ export class CtoService {
     try { wt = await this.o.worktrees.create({ repoPath: repo.clonePath, projectId, ticketId: t.id, attempt, baseRef }); }
     catch (e) { return refuse('invalid', `Could not create the worktree: ${(e as Error).message}`); }
     const discard = () => this.o.worktrees.discard(repo.clonePath, wt).catch(() => {});
+    // The item's approved spec, design and technical design, as read-only files in the worktree (§3.7f).
+    let written: ReturnType<NonNullable<typeof controller>['writeContext']> = [];
+    try { written = controller?.writeContext(wt.path, t) ?? []; }
+    catch (e) { await discard(); return refuse('invalid', `Could not write the approved documents into the worktree: ${(e as Error).message}`); }
 
     const prior = this.o.tickets.attempts(t.id).filter(x => x.outcome === 'failed');
     const prompt = [
       `# Ticket ${t.id}: ${t.title}`,
       item ? untrusted('roadmap', [`${item.level}: ${item.title}`, item.summary ? `Summary: ${item.summary}` : '', ...item.acceptance.map(x => `Acceptance: ${x}`)].filter(Boolean).join('\n')) : '',
+      controller?.documentsSection(t, written) ?? '',
       t.instructions ? `## Ticket instructions\n${t.instructions}` : '',
       `## From the CTO\n${a.instructions}`,
       // The binding design comes after the CTO's text and says it prevails (§3.7c).

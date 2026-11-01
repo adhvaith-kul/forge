@@ -11,6 +11,7 @@ import type { Harness } from '../types.ts';
 import { agentLine, ticketLine } from './brief.ts';
 import type { CtoMemory } from './memory.ts';
 import { arg, clip, count, join, label, quoted, type ToolLabel, type ToolOutcome } from '../../core/toolLabel.ts';
+import type { BuildDocuments } from '../documents.ts';
 
 export interface CtoToolCtx { projectId: string; turnId: string | null; eventSeqs: number[] }
 
@@ -69,8 +70,15 @@ const str = (v: unknown, name: string, max = 20_000): string => {
 const changedFields = (fields: (string | false)[]) => { const f = fields.filter(Boolean); return f.length ? `· ${f.join(', ')}` : ''; };
 const optStr = (v: unknown, name: string, max = 200): string | undefined => (v === undefined || v === null || v === '' ? undefined : str(v, name, max));
 
-export function ctoTools(deps: { roadmap: Roadmap; tickets: Tickets; agents: AgentStore; memory: CtoMemory; actions: CtoActions }): CtoTool[] {
-  const { roadmap, tickets, agents, memory, actions } = deps;
+/** How a document's kind is named in labels. */
+const DOC_NOUN: Record<string, string> = { spec: 'spec', design: 'design', tech: 'technical design' };
+
+export function ctoTools(deps: { roadmap: Roadmap; tickets: Tickets; agents: AgentStore; memory: CtoMemory; actions: CtoActions; documents?: BuildDocuments }): CtoTool[] {
+  const { roadmap, tickets, agents, memory, actions, documents } = deps;
+  const docObj = (projectId: string, id: unknown) => {
+    const d = documents?.doc(projectId, arg(id));
+    return d ? { noun: DOC_NOUN[d.kind] ?? 'document', object: clip(d.title), link: { kind: 'document' as const, documentId: d.id } } : { noun: 'document', object: arg(id), mono: true };
+  };
   const ownTicket = (projectId: string, id: unknown) => {
     const t = tickets.get(String(id));
     if (!t || t.projectId !== projectId) throw new Error(`Ticket ${String(id)} not found in this project.`);
@@ -131,7 +139,9 @@ export function ctoTools(deps: { roadmap: Roadmap; tickets: Tickets; agents: Age
         const att = tickets.attempts(t.id).map(x => `- attempt ${x.number}: ${x.outcome ?? 'active'}${x.branch ? ` · branch ${x.branch}` : ''}${x.workerNodeId ? ` · worker ${x.workerNodeId}` : ''}` +
           `${x.failureReason ? ` · ${x.failureReason}` : ''}${x.findings.length ? `\n  findings: ${x.findings.join(' | ')}` : ''}`);
         const log = tickets.log(t.id).slice(-20).map(l => `- ${l.at} ${l.event.type}: ${l.before.phase} → ${l.after.phase}`);
-        return [ticketLine(t), t.instructions ? `Instructions:\n${t.instructions}` : 'Instructions: none yet.', att.length ? `Attempts:\n${att.join('\n')}` : 'Attempts: none.',
+        const item = t.kind === 'docs' ? undefined : roadmap.item(t.roadmapItemId);
+        const docs = item && documents ? `Linked documents (approved versions; the worker and reviewers get them as files; read them with document_read):\n${documents.listing(item).join('\n')}` : '';
+        return [ticketLine(t), t.instructions ? `Instructions:\n${t.instructions}` : 'Instructions: none yet.', docs, att.length ? `Attempts:\n${att.join('\n')}` : 'Attempts: none.',
           log.length ? `Log (latest 20):\n${log.join('\n')}` : ''].filter(Boolean).join('\n\n') + (t.escalation ? `\n\nEscalated: ${t.escalation.reason}` : '');
       },
     },
@@ -204,6 +214,22 @@ export function ctoTools(deps: { roadmap: Roadmap; tickets: Tickets; agents: Age
       describe: () => label('read', { object: 'reviews and merging settings' }),
       spec: { name: 'settings_get', description: 'The owner\'s reviews-and-merging settings for this project: reviewers, merge policy, check commands, protected paths, worker network and turn limit. Only the owner changes them.', parameters: obj({}) },
       run(_a, c) { return actions.projectSettings(c.projectId); },
+    },
+    {
+      act: false,
+      describe: () => label('list', { object: 'documents' }),
+      spec: { name: 'documents_list', description: 'Every document of the project (spec, design, technical design, other) with its id, kind and approved version, and whether a newer unapproved draft exists.', parameters: obj({}) },
+      run(_a, c) { return documents ? documents.list(c.projectId) : 'Documents are not available.'; },
+    },
+    {
+      act: false,
+      describe: (a, c) => label('read', { ...docObj(c.projectId, a.document_id), detail: arg(a.section) ? `› ${clip(arg(a.section), 80)}` : '' }),
+      spec: { name: 'document_read', description: 'Read a project document at its APPROVED version (never a draft; Build works only from approved versions), or one section of it by its heading path (e.g. "Units > Conversion"). Says when a newer draft exists. Workers and reviewers get the approved documents linked to their ticket\'s item as files; use this to read them yourself.',
+        parameters: obj({ document_id: S('Document id (documents_list, roadmap_get item links, ticket_get)'), section: S('Optional section heading path') }, ['document_id']) },
+      run(a, c) {
+        if (!documents) return 'Documents are not available.';
+        return documents.read(c.projectId, str(a.document_id, 'document_id', 100), optStr(a.section, 'section', 500));
+      },
     },
     {
       act: false,
