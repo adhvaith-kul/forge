@@ -36,6 +36,15 @@ import { SECURITY_REVIEWER_SYSTEM_PROMPT } from './specialists/prompts.ts';
 import type { CtoEventKind } from './cto/memory.ts';
 import { ROLE_LABEL, reviewerKey, ruleReviewers, securityMatches, type ReviewRole, type RuleContext, type RuleReviewer } from './reviewRules.ts';
 import type { Item as RoadmapItem } from '../core/roadmap.ts';
+import { FILE_DIFF_LIMIT, diffTarget, type DiffFileEntry } from './ticketDiff.ts';
+import { matchesAny } from './glob.ts';
+
+/** GET /tickets/:id/diff (ticketDiff.ts). `base.kind`: 'current' = the base branch tip now; 'before_merge' = just before its merge. */
+export interface TicketDiffView {
+  commit: string; attempt: number; output: number; mergedAs: string | null;
+  base: { branch: string; sha: string; kind: 'current' | 'before_merge' }; mergeBase: string;
+  files: (DiffFileEntry & { protected: boolean })[]; limit: number;
+}
 
 type J = Record<string, any>;
 
@@ -843,6 +852,55 @@ export class TicketController {
       cleanApply, changedPaths, protectedGlobs: s.protectedGlobs, itemNeedsOwner: t.needsOwner,
     });
     return { reasons: [...reasons, ...extra], changedPaths, cleanApply, diffStat };
+  }
+
+  /**
+   * The reviewers the ticket's current output needs (Build › Tickets › Reviews: one row each, "not run" included): the
+   * owner's selected reviewers, then the explicit review rules' reviewers for this ticket and output. Same lists as a
+   * review round and merge readiness use; `key` is what a review row is matched by (reviewRules.reviewerKey).
+   */
+  async requiredReviewers(ticketId: string): Promise<{ key: string; kind: ReviewerKind; role: ReviewRole | null; model: string }[]> {
+    const t = this.o.tickets.get(ticketId);
+    if (!t) return [];
+    const s = this.o.settings.get(t.projectId);
+    const out = this.currentOutput(t);
+    const ctx: RuleContext = out ? await this.ruleContext(t, out)
+      : { item: this.o.roadmap.item(t.roadmapItemId), ticket: { kind: t.kind, securityRequested: t.securityRequested }, changedPaths: null };
+    return [
+      ...s.reviewers.map(r => ({ key: r.kind as string, kind: r.kind, role: null, model: r.model })),
+      ...ruleReviewers(ctx, s).map(x => ({ key: x.rule.role as string, kind: x.reviewer.kind, role: x.rule.role, model: x.reviewer.model })),
+    ];
+  }
+
+  /**
+   * The owner's view of a ticket's change (ticketDiff.ts): which commit, against which base (three-dot), and its files
+   * (protected ones flagged by the owner's protected-path rules). `commit` must be one of the ticket's outputs.
+   */
+  async diff(ticketId: string, commit?: string | null): Promise<TicketDiffView> {
+    const t = this.o.tickets.get(ticketId);
+    if (!t) throw Object.assign(new Error('Ticket not found.'), { status: 404 });
+    const v = this.view(t.id);
+    const target = diffTarget({ outputs: v.outputs, merges: v.merges, commit });
+    if (!target.ok) throw Object.assign(new Error(target.message), { status: target.status });
+    const base = await this.base(t.projectId);
+    if (!base) throw Object.assign(new Error('The project repository is not available.'), { status: 409 });
+    const baseSha = target.mergedAs ? await this.o.worktrees.resolve(base.clonePath, `${target.mergedAs}^1`) : base.tip;
+    const { mergeBase, files } = await this.o.worktrees.diffFiles(base.clonePath, baseSha, target.commitSha);
+    const globs = this.o.settings.get(t.projectId).protectedGlobs;
+    return {
+      commit: target.commitSha, attempt: target.attempt, output: target.output, mergedAs: target.mergedAs,
+      base: { branch: base.branch, sha: baseSha, kind: target.mergedAs ? 'before_merge' : 'current' }, mergeBase,
+      files: files.map(f => ({ ...f, protected: matchesAny(f.path, globs) !== undefined })), limit: FILE_DIFF_LIMIT,
+    };
+  }
+
+  /** One file's patch in the same view (`path` must be one of its files). */
+  async diffFile(ticketId: string, commit: string | null, file: string): Promise<{ path: string; patch: string; truncated: boolean; limit: number }> {
+    const d = await this.diff(ticketId, commit);
+    if (!d.files.some(f => f.path === file)) throw Object.assign(new Error('That file is not part of this change.'), { status: 404 });
+    const base = (await this.base(this.o.tickets.get(ticketId)!.projectId))!;
+    const r = await this.o.worktrees.diffFile(base.clonePath, d.base.sha, d.commit, file, FILE_DIFF_LIMIT);
+    return { path: file, ...r, limit: FILE_DIFF_LIMIT };
   }
 
   /** The current output's recorded commit and output row (for the merge executor). */
