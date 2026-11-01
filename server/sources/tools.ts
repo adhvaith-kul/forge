@@ -2,6 +2,7 @@
 // Output is capped (never a whole large document) and always wrapped as untrusted data.
 import { untrusted, type AppTool } from '../core/tools.ts';
 import { normalizeLocator, type Source, type SourceChunk, type Sources } from './sources.ts';
+import { arg, clip, join, label as toolLabel, quoted } from '../core/toolLabel.ts';
 
 export const SOURCE_OUTPUT_CAP = 12_000;
 
@@ -28,6 +29,7 @@ export function sourceTools(sources: Sources): AppTool[] {
           return `- ${label(s)} ${kindOf(s)}, ${size}${s.chunkCount} chunks, ${s.groupId ? 'this group' : 'project-wide'} — ${state}`;
         }).join('\n'));
       },
+      describe: () => toolLabel('list', { object: 'sources' }),
     },
     {
       spec: {
@@ -43,6 +45,7 @@ export function sourceTools(sources: Sources): AppTool[] {
         const lines = hits.map(h => `- ${label(h.source)} ${h.chunk.locator} (chunk ${h.chunk.id}): ${h.snippet.replace(/\s+/g, ' ')}`);
         return untrusted('source-search-results', `${lines.join('\n')}\n\nCite as: "<title>", <page or section>. Use read_source with a chunk_id to read the passage.`);
       },
+      describe: a => toolLabel('search', { object: 'sources', detail: join('for', quoted(a.query)) }),
     },
     {
       spec: {
@@ -83,6 +86,12 @@ export function sourceTools(sources: Sources): AppTool[] {
           return untrusted('source', `${header}\nOutline (locator — chunk id):\n${outlineText(all)}\n\nRead a part with read_source {source_id, chunk_id} or {source_id, locator}.`);
         }
         return untrusted('source', render(header, picked, all));
+      },
+      describe(a, ctx) {
+        const s = sources.get(arg(a.source_id));
+        const detail = arg(a.locator) ? `› ${clip(arg(a.locator), 50)}` : arg(a.chunk_id) ? '' : '(outline)';
+        if (!s || !sources.visible(s, ctx.projectId, ctx.groupId)) return toolLabel('read', { noun: 'source', object: arg(a.source_id), mono: true, detail });
+        return toolLabel('read', { noun: 'source', object: clip(s.title), detail });
       },
     },
   ];

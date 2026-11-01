@@ -248,8 +248,19 @@ Sections are ordered from most stable to most changing, which maximises prompt-p
 
 ### 6.4a Reply activity and the tool-round limit (2026-10-30)
 - **What the owner sees while a model works.** Each reply streams its activity: reasoning text and every tool call with its
-  result, inside the reply, with Stop in the block's header. Afterwards the reply keeps a collapsed "Reasoning and activity (n)"
+  result, inside the reply (Stop is the reply row's own control). Afterwards the reply keeps a collapsed "Activity (n)"
   disclosure. Failed replies keep theirs (e.g. one stopped by the tool-round limit).
+- **Readable rows (2026-11-01).** One row per tool call: status, "Verb noun Object detail" (e.g. *Edited Practice session
+  design › Screens → v2*), duration, and the raw arguments and result behind Details; all reasoning folds into one
+  Thinking row. The label is a `ToolLabel` (`server/core/toolLabel.ts`: a verb from a fixed table, noun, object, detail,
+  the model's own `summary` argument, and an optional link to a document version, mockup screen, roadmap item, knowledge
+  item, message, ticket or URL). Every app tool has an explicit `describe(args, ctx, outcome?)` built from its structured
+  arguments and the objects they name, called when the call starts and again with `{ ok }` when it ends (outcome labels
+  look up what the run recorded under its id: the version written, the screen saved, the item created). Claude Code's
+  own tools use a fixed table (`providers/claude-cli/builtinTools.ts`, paths relative to the checkout); any other name is
+  "Used <name>". Labels never read model prose or tool output. Arguments are stored whole as an object, each string field
+  cut at 2,000 characters with its full length recorded (`cut`); results at 2,000 characters (`textLength`). Rows stored
+  before this have only `args` (compact JSON, first 500 characters) and are shown raw.
 - **Sources, explicit only.** GPT: reasoning *summaries* (`reasoning.summary: "auto"`; events
   `response.reasoning_summary_part.added` / `…_text.delta` / `…_text.done`), not raw chain of thought. Claude: `thinking`
   blocks from Claude Code's stream (`thinking_delta`, or the whole block in the assistant message when not streamed;
