@@ -75,6 +75,20 @@ export interface ChapterView {
 }
 export interface RoomView { stage: RoomStage; name: string; purpose: string; group: Group; participants: Participant[]; leadId: string | null; current: Discussion; chapters: ChapterView[] }
 
+/** One message the owner sent, for the conversation map (docs/DESIGN.md → Conversation map): explicit fields only. */
+export interface OwnerTurn { id: string; seq: number; createdAt: string; firstLine: string }
+/** A chapter's owner messages, in the room's chapter order. */
+export interface ChapterTurns { id: string; turns: OwnerTurn[] }
+
+/**
+ * The message's first line: leading whitespace dropped, cut at the first newline, trimmed, at most `max` characters (an
+ * ellipsis marks a cut). The same rule as web/src/conversationMap.ts firstLine (test/conversation-map.test.ts).
+ */
+export function firstLine(text: string, max = 120): string {
+  const line = text.trimStart().split('\n', 1)[0].trim();
+  return line.length > max ? `${line.slice(0, max - 1)}…` : line;
+}
+
 export class RoomError extends Error {
   readonly status: number;
   constructor(message: string, status = 400) { super(message); this.status = status; }
@@ -260,6 +274,19 @@ export class Rooms {
         documents: [...docs.values()], decisions: mine.filter(k => k.kind === 'decision').length, knowledge: mine.length, roadmapChanges,
         proposalError: d.chapterState === 'proposed' && !d.proposedTitle ? d.wrapError : null };
     });
+  }
+
+  /**
+   * The conversation map's data: for every chapter of the room (oldest first, as `chapters`), the messages the owner
+   * sent (authorKind 'owner', notices excluded) with their id, seq, time and first line.
+   */
+  ownerTurns(groupId: string): ChapterTurns[] {
+    const { store } = this.d;
+    return this.chapters(groupId).map(c => ({
+      id: c.id,
+      turns: store.messages(c.id).filter(m => m.authorKind === 'owner' && m.kind !== 'notice')
+        .map(m => ({ id: m.id, seq: m.seq, createdAt: m.createdAt, firstLine: firstLine(m.text) })),
+    }));
   }
 
   // ------------------------------------------------------------------ chapter boundaries (owner actions only)

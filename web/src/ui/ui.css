@@ -193,6 +193,9 @@ select.control, .field select, .kb-form select { padding-right: 3ch; }
   background: var(--ink); color: var(--canvas); font-size: var(--text-small); line-height: var(--lh-small);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
+/* A tip of several lines ("\n" in data-tip): one row each, cut with …; the first is the context, a step dimmer. */
+.tooltip-line { display: block; overflow: hidden; text-overflow: ellipsis; }
+.tooltip-line:first-child:not(:last-child) { opacity: .72; }
 
 /* ---------- Dialog & Sheet: a raised window; a plain title and a close button, then the body and the actions ---------- */
 .dialog-backdrop { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; padding: var(--s-6); background: var(--scrim); }
