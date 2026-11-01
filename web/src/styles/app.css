@@ -77,7 +77,7 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .pp-list { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
 .pp-list .pp-row { width: 100%; }
 .pp-row { display: grid; grid-template-columns: auto auto 1fr; grid-template-areas: "av name role" "av model model"; align-items: baseline; gap: 0 1ch; text-align: left; }
-.pp-row .role-mark { grid-area: av; align-self: start; }
+.pp-row .people-avatar { grid-area: av; align-self: start; }
 .pp-row-name { grid-area: name; font-weight: var(--w-strong); }
 .pp-row-role { grid-area: role; color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pp-row-model { grid-area: model; font-size: var(--text-small); color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -903,3 +903,14 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 
 /* A reply's roadmap changes, highlighted from its chip (Plan's change list). */
 .rm-event.is-focus { background: var(--accent-tint); }
+
+/* An agent's live state on its mark (RoomConversation useAgentStates): a dot on the mark's lower right corner, ringed in
+   the surface colour so it reads on any background. Sand and pulsing while the agent replies; amber when it waits for
+   the owner. Reduced motion: the dot stays, without the pulse. */
+.agent-state { position: absolute; right: -3px; bottom: -3px; width: 8px; height: 8px; border-radius: 50%; box-shadow: 0 0 0 2px var(--surface); }
+.agent-state.is-working { background: var(--accent); animation: agent-pulse 1.4s var(--ease) infinite; }
+.agent-state.is-waiting { background: var(--draft); }
+@keyframes agent-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .45; } }
+:root[data-motion="reduce"] .agent-state.is-working { animation: none; }
+.agent-state-text.is-working { color: var(--ink-2); }
+.agent-state-text.is-waiting { color: var(--draft); }
