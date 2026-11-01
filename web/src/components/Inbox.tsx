@@ -41,13 +41,15 @@ export interface InboxListProps {
   /** Shown when nothing waits. */
   emptyText?: string;
   className?: string;
+  /** Items the page already shows in its own place (e.g. Define's approval bar shows the open document's version). */
+  exclude?: (item: InboxItem) => boolean;
 }
 
 /** The Inbox's rows (from the store, loaded with the project and refetched on the events that change them). */
-export function InboxList({ stage, emptyText, className }: InboxListProps) {
+export function InboxList({ stage, emptyText, className, exclude }: InboxListProps) {
   const inbox = useStore(s => s.inbox);
   if (!inbox) return <p className="hint">Loading…</p>;
-  const items = stage ? inbox.items.filter(i => i.stage === stage) : inbox.items;
+  const items = (stage ? inbox.items.filter(i => i.stage === stage) : inbox.items).filter(i => !exclude?.(i));
   if (!items.length) return <EmptyState inline title="Nothing waits for you">{emptyText ?? 'Approvals, questions and decisions the agents need from you appear here.'}</EmptyState>;
   if (stage) return <ul className={cx('inbox-list', className)}>{items.map(i => <InboxRow key={i.id} item={i} />)}</ul>;
   const groups: { key: string; label: string; items: InboxItem[] }[] = [];

@@ -28,10 +28,12 @@ export interface RoomConversationProps {
   variant?: 'full' | 'column';
   /** Open Settings › Accounts (from a provider banner). */
   onProviders: () => void;
+  /** A stage's own card for an empty chapter (e.g. Define states the spec's state); default: the generic welcome. */
+  welcome?: ReactNode;
 }
 
 /** The open room's conversation (store: groupView, discussionView). */
-export function RoomConversation({ variant = 'full', onProviders }: RoomConversationProps) {
+export function RoomConversation({ variant = 'full', onProviders, welcome }: RoomConversationProps) {
   const groupView = useStore(s => s.groupView);
   const view = useStore(s => s.discussionView);
   const live = useStore(s => s.live);
@@ -133,8 +135,8 @@ export function RoomConversation({ variant = 'full', onProviders }: RoomConversa
             <ChapterDivider key={c.id} c={c} open={chaptersOpen.includes(c.id)} messages={chapterMessages[c.id]} people={people} />
           ))}
           {past.length > 0 && currentN && <div className="day-divider"><span>Chapter {currentN} · now</span></div>}
-          {messages.length === 0 && optimistic.length === 0 && <Welcome people={activePeople} guests={guests} room={room}
-            mode={d.mode} autoLimit={d.mode === 'settle' ? d.settleCeiling : d.autoLimit} active={active} />}
+          {messages.length === 0 && optimistic.length === 0 && (welcome ?? <Welcome people={activePeople} guests={guests} room={room}
+            mode={d.mode} autoLimit={d.mode === 'settle' ? d.settleCeiling : d.autoLimit} active={active} />)}
           {items}
           {optimistic.map(o => (
             <article key={o.clientId} className={`msg msg-owner optimistic${o.error ? ' failed' : ''}`}>
@@ -539,11 +541,14 @@ function ChapterDivider({ c, open, messages, people }: { c: ChapterView; open: b
         {pending && <Status kind="review" dot>to confirm</Status>}
       </RowButton>
       {open && (
-        <div className="chapter-body">
-          {c.summary && <p className="chapter-summary">{c.summary}</p>}
+        // Read-only: the chapter is filed; its messages keep Copy but have no Reply or Edit.
+        <div className="chapter-body" aria-label={`Chapter ${c.n}, read-only`}>
+          <p className="chapter-readonly">Chapter {c.n} · read-only
+            <LinkButton size="sm" onClick={() => toggleChapter(c.id)}>Fold</LinkButton></p>
+          {c.summary && <p className="chapter-summary"><span className="chapter-summary-label">Summary</span>{c.summary}</p>}
           {!messages ? <p className="hint">Loading…</p>
             : messages.filter(m => m.kind !== 'notice').map(m => (
-              <MessageItem key={m.id} m={m} people={people} byId={byId} onReply={() => {}} onEdit={() => {}} discussionActive={false} />
+              <MessageItem key={m.id} m={m} people={people} byId={byId} onReply={() => {}} onEdit={() => {}} discussionActive={false} readOnly />
             ))}
         </div>
       )}

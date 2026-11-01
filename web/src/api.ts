@@ -106,7 +106,8 @@ export const api = {
     call<{ text: string }>('GET', `/projects/${projectId}/briefing${groupId ? `?group=${encodeURIComponent(groupId)}` : ''}`),
 
   documents: (projectId: string, groupId?: string) =>
-    call<{ documents: DocumentSummary[] }>('GET', `/projects/${projectId}/documents${groupId ? `?group=${encodeURIComponent(groupId)}` : ''}`),
+    call<{ documents: DocumentSummary[]; roomDocumentId?: string | null }>('GET', `/projects/${projectId}/documents${groupId ? `?group=${encodeURIComponent(groupId)}` : ''}`),
+  setRoomDocument: (groupId: string, documentId: string) => call<{ roomDocumentId: string }>('PUT', `/groups/${groupId}/document`, { documentId }),
   createDocument: (projectId: string, b: { title: string; content?: string; groupId?: string | null; discussionId?: string | null }) =>
     call<{ artifact: DocumentSummary }>('POST', `/projects/${projectId}/documents`, b),
   document: (id: string) => call<DocDetail>('GET', `/documents/${id}`),

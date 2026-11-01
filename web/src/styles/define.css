@@ -1,0 +1,81 @@
+/* Define (docs/DESIGN.md → Define): the Spec view's document workspace — "Needs you", the sticky document line and
+   approval bar, the outline beside the serif spec, changed-section marks, and Define's welcome card. Also the read-only
+   look of an unfolded past chapter (RoomConversation, every room). Tokens only; imported once in main.tsx. */
+
+/* ---------- the main surface ---------- */
+.spec-scroll { flex: 1; min-height: 0; overflow-y: auto; container: spec / inline-size; scroll-padding-top: calc(var(--row-lg) * 2 + var(--s-4)); }
+.spec-page > .empty { margin-top: var(--s-8); }
+.spec-page { --outline-w: 0px; width: 100%; max-width: calc(var(--measure-doc) + var(--outline-w) + 2 * var(--pane-gutter)); margin-inline: auto;
+  padding: 0 var(--pane-gutter) var(--s-8); display: flex; flex-direction: column; gap: var(--s-3); }
+@container spec (min-width: 720px) { .spec-page { --outline-w: calc(22ch + var(--sx-6)); } }
+.spec-create { margin-top: var(--s-3); }
+
+/* The document line and the approval bar stay on screen while the spec scrolls. */
+.spec-top { position: sticky; top: 0; z-index: 2; margin: 0 calc(-1 * var(--pane-gutter)); padding: 0 var(--pane-gutter);
+  background: var(--canvas); border-bottom: 1px solid var(--line); }
+.spec-head { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s-1) 1ch; min-height: var(--row-lg); padding: var(--py-2) 0; }
+.spec-head .status { white-space: nowrap; }
+.spec-picker { max-width: 100%; }
+.spec-other { font-size: var(--text-small); color: var(--ink-3); white-space: nowrap; }
+.spec-approve { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s-1) 1ch; min-height: var(--row-lg); padding: var(--py-2) 0;
+  border-top: 1px solid var(--line); }
+.spec-approve-text { font-size: var(--text-small); color: var(--ink-2); }
+.spec-approve-count { gap: .5ch; color: var(--info); }
+.spec-note { margin: 0; }
+
+/* ---------- outline + text ---------- */
+.spec-body { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; gap: var(--sx-6); }
+.spec-outline { display: none; }
+@container spec (min-width: 720px) {
+  .spec-body { grid-template-columns: 22ch minmax(0, 1fr); }
+  .spec-outline:not(.is-empty) { display: block; position: sticky; top: calc(var(--row-lg) * 2 + var(--s-4)); max-height: calc(100vh - 12rem);
+    overflow-y: auto; padding-top: var(--s-4); }
+  .spec-outline.is-empty { display: block; }
+}
+.spec-outline-label { margin: 0 0 var(--s-1); font-size: var(--text-small); color: var(--ink-3); }
+.spec-outline ul { list-style: none; margin: 0; padding: 0; }
+.spec-outline-row { display: flex; align-items: center; gap: 1ch; min-height: var(--row-sm); padding: 0 var(--px-2); color: var(--ink-2); font-size: var(--text-small); }
+.spec-outline-row.depth-0 { color: var(--ink); }
+.spec-outline-row.depth-1 { padding-left: calc(var(--px-2) + 2ch); }
+.spec-outline-row.depth-2 { padding-left: calc(var(--px-2) + 4ch); }
+.spec-outline-row.depth-3 { padding-left: calc(var(--px-2) + 6ch); }
+.spec-outline-row:hover { color: var(--ink); }
+.spec-outline-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.spec-outline-row.is-changed { color: var(--ink); }
+/* The changed mark: the same colour as the rule on the section (info = changed, as in the changes view). */
+.spec-mark { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--info); }
+
+.spec-text { min-width: 0; padding-top: var(--s-2); border-top: 0; }
+.spec-text > .spec-sec:first-child > .md > :first-child { margin-top: var(--s-2); }
+.spec-sec { position: relative; display: flow-root; border-radius: var(--r-control); }
+.spec-sec > .md > :first-child { margin-top: var(--s-4); }
+.spec-sec > .md > :last-child { margin-bottom: 0; }
+/* A changed section: a rule in the gutter, its versions in small type at the heading's right. */
+.spec-sec.is-changed { margin-left: calc(-2ch - 2px); padding: 0 1ch 0 2ch; border-left: 2px solid var(--info); border-radius: 0 var(--r-control) var(--r-control) 0; }
+.spec-sec-tag { position: absolute; right: 1ch; top: var(--s-4); font-family: var(--font-ui); font-size: var(--text-small); color: var(--info); }
+.spec-sec.is-changed > .md > :is(h1, h2, h3, h4, h5, h6):first-child { padding-right: 14ch; }
+/* A chip's sections: marked briefly where the spec scrolled to. */
+.spec-sec.is-flash { animation: spec-flash 1.6s var(--ease); }
+@keyframes spec-flash { 0%, 40% { background: var(--info-tint); } 100% { background: transparent; } }
+@media (prefers-reduced-motion: reduce) { .spec-sec.is-flash { animation: none; background: var(--info-tint); } }
+
+.spec-review.doc-content { padding: var(--s-2) 0 0 var(--outline-w); border-top: 0; }
+
+/* ---------- Needs you (Define's part of the Inbox, in the room) ---------- */
+.spec-needs { margin-top: var(--s-2); }
+.spec-needs-head { display: flex; align-items: center; gap: 1ch; min-height: var(--row-sm); padding: 0 var(--px-1); color: var(--ink-2); font-size: var(--text-small); }
+.spec-needs-head:hover { color: var(--ink); }
+.spec-needs-title { flex: none; font-weight: var(--w-strong); color: var(--draft); }
+.spec-needs-peek { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.spec-needs-list { margin-top: var(--s-1); }
+
+/* ---------- Define's welcome card ---------- */
+.define-welcome .define-welcome-spec { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--s-1) 1ch; color: var(--ink); }
+.define-welcome-label { flex: none; font-size: var(--text-small); color: var(--ink-3); }
+
+/* ---------- an unfolded past chapter reads as read-only (every room) ---------- */
+.chapter.is-open > .chapter-body { margin-inline: calc(-1 * var(--sx-3) - 1px); padding: var(--s-2) var(--sx-3) var(--s-3); border: 1px solid var(--line); border-radius: var(--r-control);
+  background: var(--surface); }
+.chapter-readonly { display: flex; align-items: baseline; gap: 1ch; margin: 0 0 var(--s-2); font-size: var(--text-small); color: var(--ink-3); }
+.chapter-summary-label { display: block; margin-bottom: var(--s-1); font-size: var(--text-small); color: var(--ink-3); }
+.chapter.is-open .msg:hover { background: transparent; }

@@ -72,7 +72,9 @@ export interface MessageMeta {
   /** Written by the project's CTO (participantId is CTO_PARTICIPANT_ID). */
   cto?: boolean;
 }
-export interface DocumentEdit { artifactId: string; title: string; versionId: string; number: number; created: boolean }
+export interface DocumentEdit { artifactId: string; title: string; versionId: string; number: number; created: boolean;
+  /** The section paths the version changed (recorded by the server; absent on older messages). */
+  sections?: string[] }
 /** The discussion's one living document. */
 export interface DiscussionDocument { id: string; title: string; kind?: 'spec' | 'design' | 'tech' | 'other'; headNumber: number; approvedNumber: number | null; headVersionId: string }
 export interface Message {
@@ -246,13 +248,25 @@ export interface DocumentSummary {
 export interface DocVersion {
   id: string; artifactId: string; number: number; parentId: string | null; content?: string; authorKind: 'owner' | 'agent';
   participantId: string | null; messageId: string | null; status: 'draft' | 'approved'; note: string; createdAt: string;
+  /** The sections this version changed (the server's record; in GET /documents/:id's version list). */
+  sections?: SectionChange[] | null;
+}
+/** One section a version changed, by its exact heading path ("" = the text before the first heading). */
+export interface SectionChange { path: string; change: 'edited' | 'added' | 'removed' }
+/** The sections changed since a version (by default the approved one), from the versions' records. */
+export interface SectionChanges {
+  fromNumber: number; toNumber: number;
+  sections: { path: string; change: SectionChange['change']; versions: number[]; inHead: boolean }[];
+  unrecorded: number[];
 }
 export interface Proposal {
   id: string; artifactId: string; baseVersionId: string; sectionPath: string; baseHash: string; newText: string; rationale: string;
   participantId: string | null; messageId: string | null; runId: string | null; status: 'pending' | 'accepted' | 'rejected' | 'stale';
   resultVersionId: string | null; createdAt: string; resolvedAt: string | null;
 }
-export interface DocDetail { document: DocumentSummary; head: DocVersion; approved: DocVersion | null; versions: DocVersion[]; proposals: Proposal[] }
+export interface DocDetail { document: DocumentSummary; head: DocVersion; approved: DocVersion | null; versions: DocVersion[]; proposals: Proposal[];
+  /** Sections changed since the approved version (null: nothing approved yet). */
+  changes?: SectionChanges | null }
 
 // ---------- knowledge ----------
 export const KB_KINDS = ['objective', 'requirement', 'constraint', 'decision', 'rejected', 'question', 'disagreement', 'discovery', 'status'] as const;
