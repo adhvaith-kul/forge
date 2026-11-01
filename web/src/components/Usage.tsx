@@ -132,11 +132,11 @@ export function UsageDashboard() {
           <Button size="sm" onClick={() => void refresh()} loading={busy === 'all'}><Icon name="retry" size={14} /> Refresh all</Button>
         </div>
       </header>
-      <div className="usage-scroll">
+      <div className="page-scroll">
         {!usage ? (
           <EmptyState>{loadedAt ? 'Usage could not be loaded.' : 'Loading usage…'}</EmptyState>
         ) : (
-          <div className="usage-inner">
+          <div className="page usage-inner">
             <section className="usage-section" aria-labelledby="limits-h">
               <SectionHeader as="h2" id="limits-h" title="Plan limits" />
               <CardRow cols={3}>

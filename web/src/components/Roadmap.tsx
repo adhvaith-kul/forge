@@ -221,7 +221,7 @@ export function RoadmapFull() {
         {/* Plan's two views: the Engineering room and this roadmap (the same switch is in the room's header). */}
         <div className="head-right"><PlanViewSwitch value="roadmap" /></div>
       </header>
-      <div className="rm-full-scroll"><RoadmapBody /></div>
+      <div className="page-scroll"><div className="page"><RoadmapBody /></div></div>
     </main>
   );
 }

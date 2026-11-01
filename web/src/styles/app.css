@@ -542,8 +542,7 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .usage-meter.tone-danger strong { color: var(--danger); }
 
 .usage-sub { color: var(--ink-2); font-size: var(--text-small); }
-.usage-scroll { flex: 1; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; }
-.usage-inner { max-width: 1120px; padding: var(--s-6) var(--pane-gutter) var(--s-8); display: flex; flex-direction: column; gap: var(--s-8) var(--sx-8); }
+.usage-inner { gap: var(--s-8) var(--sx-8); } /* Usage's sections sit further apart than other pages' (kept: the owner likes this page) */
 
 .limit-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--s-3) var(--sx-3); }
 .limit { display: flex; flex-direction: column; gap: var(--py-4) var(--gx-4); }
@@ -706,11 +705,17 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .rm-field .control { width: 100%; }
 
 /* full width: the rail on the left, details on the right */
-.rm-full-scroll { flex: 1; min-height: 0; overflow-y: auto; scrollbar-gutter: stable; }
-.rm-full { display: grid; grid-template-columns: minmax(0, 1fr) minmax(320px, 400px); gap: 3ch; max-width: 1240px;
-  padding: var(--s-6) var(--pane-gutter) var(--s-8); align-items: start; }
+.rm-full { display: grid; grid-template-columns: minmax(0, 1fr) minmax(320px, 400px); gap: 3ch; align-items: start; }
 .rm-full-left { min-width: 0; display: flex; flex-direction: column; gap: var(--s-4) var(--sx-4); }
-.rm-full-detail { position: sticky; top: var(--s-4); max-height: calc(100vh - 140px); overflow-y: auto; }
+.rm-full-detail { min-width: 0; overflow-y: auto; }
+/* With details beside the tree, Plan fills the page height and each column scrolls on its own (Roadmap marks the page
+   is-fill); stacked on narrow windows, the page scrolls as one. */
+@media (min-width: 901px) {
+  .page-scroll:has(> .page > .rm-full:not(.no-side)) { overflow-y: hidden; display: flex; flex-direction: column; }
+  .page-scroll:has(> .page > .rm-full:not(.no-side)) > .page { flex: 1; min-height: 0; }
+  .page:has(> .rm-full:not(.no-side)) > .rm-full { flex: 1; min-height: 0; grid-template-rows: minmax(0, 1fr); align-items: stretch; }
+  .rm-full:not(.no-side) > .rm-full-left { overflow-y: auto; min-height: 0; }
+}
 
 /* ---------- work: org chart, tickets, transcripts and the CTO (components/Work.tsx) ---------- */
 .work-flag { margin-left: auto; font-size: var(--text-micro); color: var(--ink-3); }
@@ -720,13 +725,7 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .provider-btn .work-flag + .status { margin-left: 1ch; }
 .work-mode { display: flex; flex-direction: column; gap: var(--s-2) 0; padding: var(--s-2) 2ch; border: 1px dashed var(--line-strong); border-radius: var(--r-control); }
 .work-mode-line { display: flex; align-items: center; flex-wrap: wrap; gap: 0 2ch; }
-.work-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; }
 .work-loading { padding: var(--s-6) 3ch; }
-.work-inner { max-width: 1480px; padding: var(--s-4) var(--pane-gutter) var(--s-6); display: flex; flex-direction: column; gap: var(--s-4) var(--sx-4); }
-.work-grid { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(380px, 1fr); gap: 3ch; align-items: start; }
-.work-left { min-width: 0; display: flex; flex-direction: column; gap: var(--s-4) var(--sx-4); }
-.work-right { min-width: 0; position: sticky; top: 0; height: calc(100vh - 128px); min-height: 420px; display: flex; }
-.work-right > .card { flex: 1; min-height: 0; }
 
 /* Needs you: one line per item that waits on the owner (explicit states only) */
 .needs-you { display: flex; flex-direction: column; gap: var(--s-2) var(--sx-2); padding: var(--s-2) 1ch var(--s-2) 2ch; border-left: 2px solid var(--draft);
@@ -870,10 +869,6 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .cto-brief { margin: 0; padding: var(--s-2) 1ch; max-height: 60vh; overflow: auto; background: var(--surface); border-radius: var(--r-control);
   font-size: var(--text-code-sm); line-height: var(--lh-small); white-space: pre-wrap; }
 
-@media (max-width: 1180px) {
-  .work-grid { grid-template-columns: 1fr; }
-  .work-right { position: static; height: 640px; }
-}
 
 @media (max-width: 1180px) {
   .card-row-3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -881,7 +876,6 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 @media (max-width: 900px) {
   body { --pane-gutter: 1ch; }
   .app, .app.with-docs, .app.is-usage, .app.is-roadmap, .app.is-work { grid-template-columns: minmax(0, 1fr); padding: var(--frame-top) var(--px-4) var(--py-4); --frame-top: 10px; }
-  .work-right { height: 560px; }
   .rm-full { grid-template-columns: 1fr; }
   .rm-full-detail { position: static; max-height: none; }
   .sidebar { position: fixed; top: 10px; left: 4px; bottom: 4px; width: min(300px, 86vw); z-index: 40; transform: translateX(calc(-100% - 8px));
@@ -955,7 +949,6 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 /* ---------- settings (components/Settings.tsx) ---------- */
 .settings-main::before { content: "[2] settings"; }
 .settings-tabs { flex: none; padding: var(--s-2) var(--pane-gutter) 0; border-bottom: 1px solid var(--line); }
-.settings-inner { max-width: 1180px; padding: var(--s-4) var(--pane-gutter) var(--s-8); display: flex; flex-direction: column; gap: var(--s-4) var(--sx-4); }
 .settings-lead { margin: 0; max-width: 88ch; }
 .settings-row { display: flex; align-items: center; justify-content: space-between; gap: 2ch; flex-wrap: wrap; }
 .settings-row > .field-label { margin: 0; }
@@ -1046,24 +1039,27 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 
 /* ---------- Build (components/Build.tsx and components/build/*) ---------- */
 .build-tabs { flex: none; padding: var(--s-2) var(--pane-gutter) 0; border-bottom: 1px solid var(--line); }
-.build-overview, .build-merges { display: flex; flex-direction: column; gap: var(--s-4) var(--sx-4); max-width: 120ch; }
-.build-cto { display: flex; max-width: 120ch; height: calc(100vh - 190px); min-height: 420px; }
+.build-overview, .build-merges { display: flex; flex-direction: column; gap: var(--s-4) var(--sx-4); }
+/* The CTO chat fills the page height (Build marks the page is-fill on this tab); its timeline scrolls inside. */
+.build-cto { flex: 1; min-height: 0; display: flex; }
 .build-cto > .card { flex: 1; min-height: 0; }
 /* Team: the table or chart uses the full width; selecting an agent opens its transcript beside it (the table turns
    compact: Agent · State · Time). Nothing is shown on the right until something is selected. */
 .build-team { display: grid; grid-template-columns: minmax(0, 1fr); gap: 3ch; align-items: start; }
 .build-team.is-open.is-table { grid-template-columns: minmax(46ch, max-content) minmax(0, 1fr); }
 .build-team-main { min-width: 0; }
-.build-team-detail { min-width: 0; position: sticky; top: 0; height: calc(100vh - 190px); min-height: 420px; display: flex; }
+.build-team-detail { min-width: 0; display: flex; }
+/* Team's view root (the Team card and its help); fills the page when a details pane is open (rule below). */
+.team-view { min-width: 0; }
 .build-team-detail > .card, .build-team-detail > .side-pane { flex: 1; min-height: 0; }
 .build-team-detail > .side-pane { max-height: none; position: static; }
 /* With a details pane open (side by side), the Team view fills exactly the space under the tabs: the outer area never
    scrolls; the chart/table column and the pane each scroll on their own. Heights come from the layout, not a guessed
    "100vh − Npx" (which overflowed in short windows). */
 @media (min-width: 1101px) {
-  .work-scroll:has(.build-team.is-open) { overflow-y: hidden; display: flex; flex-direction: column; }
-  .work-scroll:has(.build-team.is-open) > .work-inner { flex: 1; min-height: 0; width: 100%; }
-  .work-inner > .build-team-wrap:has(.build-team.is-open) { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .page-scroll:has(.build-team.is-open) { overflow-y: hidden; display: flex; flex-direction: column; }
+  .page-scroll:has(.build-team.is-open) > .page { flex: 1; min-height: 0; }
+  .page > .team-view:has(.build-team.is-open) { flex: 1; min-height: 0; display: flex; flex-direction: column; }
   .team-card:has(.build-team.is-open) { flex: 1; min-height: 0; }
   .build-team.is-open { flex: 1; min-height: 0; align-items: stretch; grid-template-rows: minmax(0, 1fr); }
   .build-team.is-open .build-team-main { overflow: auto; min-height: 0; }
@@ -1213,7 +1209,7 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .build-team.is-open.is-full:is(.is-chart, .is-table) { grid-template-columns: minmax(0, 1fr); }
 .build-team.is-open.is-full .build-team-main { display: none; }
 .side-pane { display: flex; flex-direction: column; min-width: 0; border: 1px solid var(--line-strong); border-radius: var(--r-pane); background: var(--canvas);
-  max-height: calc(100dvh - 12 * var(--lh-ui)); position: sticky; top: 0; }
+  min-height: 0; }
 .side-pane-head { display: flex; align-items: center; gap: 1ch; padding: var(--py-2) 1ch; border-bottom: 1px solid var(--line); }
 .side-pane-title { flex: 1 1 auto; min-width: 0; }
 .side-pane-body { overflow: auto; padding: var(--py-2) 1ch var(--py-3); display: flex; flex-direction: column; gap: var(--sx-2); min-height: 0; }
