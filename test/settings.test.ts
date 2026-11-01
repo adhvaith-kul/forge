@@ -32,7 +32,7 @@ test('appearance: defaults, validation of every field, and an audit entry per ch
   const s = (await api('/settings')).body;
   assert.deepEqual(s.appearance, {
     palette: 'tokyonight', mode: 'system', uiFont: { kind: 'bundled', id: 'jetbrains-mono' }, docFont: { kind: 'bundled', id: 'ibm-plex-serif' },
-    textSize: 100, lineSpacing: 'normal', density: 'grid', motion: 'system',
+    textSize: 100, lineSpacing: 'normal', density: 'compact', motion: 'system',
   });
   const ok = await api('/settings/appearance', { method: 'PATCH', body: { palette: 'kanagawa', uiFont: { kind: 'installed', name: 'Berkeley Mono' }, textSize: 110 } });
   assert.equal(ok.status, 200, JSON.stringify(ok.body));

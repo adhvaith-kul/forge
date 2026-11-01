@@ -70,7 +70,7 @@ test('L1/L3: inline code in chat prose is a 1px tinted underline (no fill or pad
 
 test('Prose reads on the grid: one row per line, one blank row between blocks, no gap between items of a list', () => {
   const base = fs.readFileSync(path.join(web, 'styles', 'base.css'), 'utf8');
-  assert.match(base, /:root\[data-density="grid"\] \{ --lh-prose: var\(--row-line\); --s-prose: var\(--row-line\); \}/);
+  assert.match(base, /:root\[data-density="compact"\] \{ --lh-prose: var\(--row-line\); --s-prose: var\(--row-line\); \}/);
   assert.match(base, /\.prose \.md > \* \+ \*, \.prose \.md li > \* \+ \* \{ margin-top: var\(--s-prose\); \}/);
   assert.match(base, /\.prose \.md li \{ margin: 0; \}/);
 });
@@ -79,4 +79,12 @@ test('no empty placeholders: Plan shows the Next up item\'s details when nothing
   const rm = fs.readFileSync(path.join(web, 'components', 'Roadmap.tsx'), 'utf8');
   assert.doesNotMatch(rm, /Select an item to see/);
   assert.match(rm, /const nextPlace = !sel && data\.nextUp\[0\] \? index\.get\(data\.nextUp\[0\]\.id\) : undefined;/);
+});
+
+test('Compact density has no zero spacing step (labels never glue to the box below), and the strict Grid density is gone', () => {
+  const tokens = fs.readFileSync(path.join(web, 'styles', 'tokens.css'), 'utf8');
+  const block = tokens.slice(tokens.indexOf(':root[data-density="compact"] {'), tokens.indexOf('}', tokens.indexOf(':root[data-density="compact"] {')));
+  assert.ok(block.length > 0, 'compact block exists');
+  assert.doesNotMatch(block, /--(?:py|s)-\d+:\s*0px/, 'no vertical spacing token is zero');
+  assert.doesNotMatch(tokens, /data-density="grid"/);
 });

@@ -17,7 +17,7 @@ export const DOC_FONTS = ['ibm-plex-serif', 'source-serif-4', 'literata', 'newsr
 export const TEXT_SIZES = [90, 100, 110, 120] as const;
 export const LINE_SPACINGS = ['tight', 'normal', 'relaxed'] as const;
 /** Grid: the strict character grid (the default); Compact and Comfortable loosen it. */
-export const DENSITIES = ['grid', 'compact', 'comfortable'] as const;
+export const DENSITIES = ['compact', 'comfortable'] as const;
 export const MOTIONS = ['system', 'reduce', 'full'] as const;
 /** A font installed on the Mac, by family name: letters, digits, spaces, dots, hyphens and underscores only. */
 export const INSTALLED_FONT_NAME = /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}$/;
@@ -37,7 +37,7 @@ export interface AppearanceSettings {
 }
 export const DEFAULT_APPEARANCE: AppearanceSettings = {
   palette: 'tokyonight', mode: 'system', uiFont: { kind: 'bundled', id: 'jetbrains-mono' }, docFont: { kind: 'bundled', id: 'ibm-plex-serif' },
-  textSize: 100, lineSpacing: 'normal', density: 'grid', motion: 'system',
+  textSize: 100, lineSpacing: 'normal', density: 'compact', motion: 'system',
 };
 
 // ------------------------------------------------------------------------------------------------ defaults
@@ -105,7 +105,7 @@ export function applyAppearancePatch(before: AppearanceSettings, patch: Record<s
   if (patch.docFont !== undefined) a.docFont = font(patch.docFont, DOC_FONTS, 'docFont');
   if (patch.textSize !== undefined) a.textSize = oneOf(patch.textSize, TEXT_SIZES, 'textSize');
   if (patch.lineSpacing !== undefined) a.lineSpacing = oneOf(patch.lineSpacing, LINE_SPACINGS, 'lineSpacing');
-  if (patch.density !== undefined) a.density = oneOf(patch.density, DENSITIES, 'density');
+  if (patch.density !== undefined) a.density = oneOf(patch.density === 'grid' ? 'compact' : patch.density, DENSITIES, 'density');
   if (patch.motion !== undefined) a.motion = oneOf(patch.motion, MOTIONS, 'motion');
   return a;
 }
@@ -166,7 +166,11 @@ export class AppSettings {
     this.db.prepare('INSERT INTO app_settings_log (key, before, after, at) VALUES (?,?,?,?)').run(key, JSON.stringify(before), JSON.stringify(after), now);
   }
 
-  appearance(): AppearanceSettings { return this.read('appearance', DEFAULT_APPEARANCE); }
+  appearance(): AppearanceSettings {
+    const a = this.read('appearance', DEFAULT_APPEARANCE);
+    // 'grid' (the retired strict density) is stored as Compact from now on.
+    return (a.density as string) === 'grid' ? { ...a, density: 'compact' } : a;
+  }
   discussions(): DiscussionDefaults { return this.read('defaults.discussions', DEFAULT_DISCUSSIONS); }
   work(): WorkDefaults { return this.read('defaults.work', DEFAULT_WORK); }
   all(): AllSettings { return { appearance: this.appearance(), defaults: { discussions: this.discussions(), work: this.work() } }; }

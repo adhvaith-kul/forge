@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { loadRoadmap, openRoadmapChangesInPlan, openRoadmapItem, readPref, useStore, writePref } from '../store.ts';
 import { outlineRows, togglePhase, type OutlinePrefs } from '../roadmapOutline.ts';
 import { keysOf } from '../shortcuts.ts';
-import { LinkButton, RowButton, cx } from '../ui/index.ts';
+import { LinkButton, RowButton, Twisty, cx } from '../ui/index.ts';
 import { STATUS_LABEL, glyph } from './Roadmap.tsx';
 
 export function RoadmapOutline({ projectId }: { projectId: string }) {
@@ -32,7 +32,7 @@ export function RoadmapOutline({ projectId }: { projectId: string }) {
           <li key={r.id} className={cx('rm-ol-item', `is-${r.level}`)}>
             {r.expandable
               ? <LinkButton size="sm" className="rm-ol-twisty" aria-expanded={r.expanded} aria-label={`${r.expanded ? 'Hide' : 'Show'} the features of ${r.title}`}
-                  onClick={() => toggle(r.id, r.expanded)}>{r.expanded ? '▾' : '▸'}</LinkButton>
+                  onClick={() => toggle(r.id, r.expanded)}><Twisty open={r.expanded} /></LinkButton>
               : <span className="rm-ol-twisty" aria-hidden="true" />}
             <RowButton className="rm-ol-row" current={selected === r.id} onClick={() => openRoadmapItem(r.id)}
               data-tip={`${STATUS_LABEL[r.status]} · ${r.progress.done}/${r.progress.total} steps done · open in Plan`}>

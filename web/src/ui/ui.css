@@ -26,10 +26,10 @@
 .btn-secondary.is-pressed::before, .btn-secondary.is-pressed::after { color: inherit; }
 /* more: show or hide more of the same place (▸ closed, ▾ open) */
 .btn-more { height: auto; padding: 0 var(--px-2); gap: 0; color: var(--ink-2); font-size: var(--text-small); line-height: var(--lh-small); }
-.btn-more::before { content: "▸"; color: var(--ink-3); margin-right: 1ch; }
-.btn-more:is([aria-expanded="true"], [aria-pressed="true"])::before { content: "▾"; }
+.btn-more::before { content: ""; width: 1ch; height: 1em; margin-right: 1ch; flex: none; background: var(--ink-3); -webkit-mask: var(--chevron) center / .9em no-repeat; mask: var(--chevron) center / .9em no-repeat; transition: transform var(--t-fast) var(--ease); }
+.btn-more:is([aria-expanded="true"], [aria-pressed="true"])::before { transform: rotate(90deg); }
 .btn-more:hover:not(:disabled) { color: var(--ink); }
-.btn-more:hover:not(:disabled)::before { color: var(--ink-2); }
+.btn-more:hover:not(:disabled)::before { background: var(--ink-2); }
 
 /* ---------- IconButton ---------- */
 .icon-btn {
@@ -134,7 +134,7 @@ select.control, .field select, .kb-form select { padding-right: 3ch; }
 .select-lead { display: inline-flex; flex: none; }
 .select-chevron { display: inline-grid; flex: none; color: var(--ink-3); }
 .select-chevron svg { display: none; }
-.select-chevron::before { content: "▾"; }
+.select-chevron::before { content: ""; display: inline-block; width: 1ch; height: 1em; vertical-align: -0.15em; background: var(--ink-3); -webkit-mask: var(--chevron) center / .9em no-repeat; mask: var(--chevron) center / .9em no-repeat; transform: rotate(90deg); }
 .mono-secondary :is(.select-secondary, .lb-secondary) { font-size: var(--text-micro); }
 
 /* ---------- Overlays: one framed panel + one row model (docs/DESIGN.md → Overlays) ---------- */
@@ -422,7 +422,7 @@ select.control, .field select, .kb-form select { padding-right: 3ch; }
 .tt-group { font-weight: var(--w-strong); }
 .tt-group .tt-cell:not(.tt-first) { font-weight: var(--w-regular); }
 .tt-lead { display: inline-flex; gap: 1ch; white-space: pre; }
-.tt-twisty { width: 1ch; color: var(--ink-3); }
+.tt-twisty { width: 1ch; display: inline-flex; align-items: center; }
 .tt-cell { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tt-cell.is-end { text-align: right; justify-self: end; }
 .tt-span.is-end { display: inline-flex; justify-content: flex-end; gap: 1ch; }
@@ -447,4 +447,9 @@ select.control, .field select, .kb-form select { padding-right: 3ch; }
 .commit-hash { font-size: var(--text-code-sm); color: var(--ink-3); }
 .commit-hash:hover:not(:disabled) { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
 .commit-hash code { color: inherit; }
-.twisty { flex: none; width: 1ch; color: var(--ink-3); }
+/* The chevron (VS Code-style): one shape for everything that folds — points right when closed, down when open. */
+.twisty { flex: none; display: inline-block; width: 1ch; height: 1em; align-self: center; background: var(--ink-3);
+  -webkit-mask: var(--chevron) center / .9em no-repeat; mask: var(--chevron) center / .9em no-repeat; transition: transform var(--t-fast) var(--ease); }
+.twisty.is-open { transform: rotate(90deg); }
+.twisty.is-none { visibility: hidden; }
+:is(button, [role="button"], [role="treeitem"], .row-btn):hover > .twisty, .twisty:hover { background: var(--ink-2); }
