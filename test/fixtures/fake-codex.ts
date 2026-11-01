@@ -6,6 +6,7 @@
 //   FAKE_CODEX_PROVIDER    modelProvider from thread/start (default openai)
 //   FAKE_SCENARIO          normal (default) | hang
 import fs from 'node:fs';
+import path from 'node:path';
 import readline from 'node:readline';
 
 const env = process.env;
@@ -52,6 +53,7 @@ function scriptedTurn() {
   note('turn/completed', { threadId: 'th_main', turn: { id: 'turn1', status, ...(status === 'failed' ? { error: { message: 'failed', codexErrorInfo: e.errorInfo ?? 'other' } } : {}) } });
 }
 
+let threadCwd: string | null = null;
 const rl = readline.createInterface({ input: process.stdin });
 rl.on('line', (line) => {
   let m: any; try { m = JSON.parse(line); } catch { return; }
@@ -63,11 +65,14 @@ rl.on('line', (line) => {
     case 'initialized': return;
     case 'account/read': return reply({ account: { type: env.FAKE_CODEX_ACCOUNT ?? 'chatgpt', email: null, planType: 'plus' }, requiresOpenaiAuth: false });
     case 'thread/start':
+      threadCwd = typeof m.params.cwd === 'string' ? m.params.cwd : null;
       reply({ thread: thread('th_main'), model: 'gpt-5.5', modelProvider: env.FAKE_CODEX_PROVIDER ?? 'openai', reasoningEffort: 'medium',
         cwd: m.params.cwd, sandbox: m.params.sandbox, approvalPolicy: m.params.approvalPolicy });
       return note('thread/started', { thread: thread('th_main') });
     case 'turn/start':
       reply({ turn: { id: 'turn1', status: 'inProgress' } });
+      // What a reviewer could read in its working directory: the context file the app writes for reviewers.
+      if (threadCwd) { const f = path.join(threadCwd, '.assembly-line-review', 'design.md'); log({ reviewContext: fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : null }); }
       if (m.params.outputSchema && env.FAKE_SCRIPT) return scriptedTurn();
       return runTurn(m.params.input?.[0]?.text ?? '');
     case 'turn/interrupt':

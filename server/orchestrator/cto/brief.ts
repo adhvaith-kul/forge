@@ -167,7 +167,10 @@ function renderEvent(e: CtoEvent, lookup: { topic: (discussionId: string) => str
     }
     case 'question_answered':
       return `Owner answered your question [${p.questionId}] "${p.question}": ` +
-        `${p.option !== null && p.option !== undefined ? `option ${Number(p.option) + 1} "${p.optionText}"` : ''}${p.text ? `${p.option !== null && p.option !== undefined ? ' — ' : ''}${p.text}` : ''}`;
+        `${p.option !== null && p.option !== undefined ? `option ${Number(p.option) + 1} "${p.optionText}"` : ''}${p.text ? `${p.option !== null && p.option !== undefined ? ' — ' : ''}${p.text}` : ''}` +
+        (p.designChange ? (p.designChange.status === 'approved'
+          ? `\nThe design change for ticket ${p.designChange.ticketId} is approved: it is now part of the binding design, and the app gives it to the worker and the reviewers.`
+          : `\nThe design change for ticket ${p.designChange.ticketId} was declined: the approved design stays binding.`) : '');
     case 'ci_completed':
       return `Checks on ticket ${p.ticketId} (attempt ${p.attempt}, output ${p.output}, commit ${String(p.commitSha).slice(0, 12)}): ${p.status}.` +
         `${Array.isArray(p.results) && p.results.length ? '\n' + p.results.map((r: any) => `- ${r.command}: ${r.timedOut ? 'timed out' : `exit ${r.exitCode}`}`).join('\n') : ''}`;
@@ -214,6 +217,7 @@ function renderEvent(e: CtoEvent, lookup: { topic: (discussionId: string) => str
     case 'qa_tests_protected':
       return `The worker on ticket ${p.ticketId} (attempt ${p.attempt}, output ${p.output}) changed QA test files (${(p.paths ?? []).join(', ')}); the app undid it and told the worker.`;
     case 'writer_done':
+      if (p.noChanges) return `The technical writer changed nothing on docs ticket ${p.ticketId}, so the app closed it (cancelled: no changes). Nothing goes to review or merge.`;
       return p.skipped
         ? `The technical writer did not start for the merges ${(p.merges ?? []).map((m: any) => String(m.mergeCommit).slice(0, 12)).join(', ')}: ${p.reason}`
         : `The technical writer produced output ${p.output} on docs ticket ${p.ticketId} (${(p.files ?? []).map((f: any) => f.path).join(', ') || 'no files listed'}); it goes through checks, review and merge like any ticket.`;

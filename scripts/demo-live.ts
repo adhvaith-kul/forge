@@ -16,7 +16,8 @@
 //   confirm-chapter <chapterId> [--title T] [--summary S] [--skip]
 //   knowledge approve|reject <id…|all>
 //   ready <itemId…> | ready --eligible              mark steps Ready (each is checked against its gate first)
-//   merge <ticketId> approve|reject [--note N]      decide a merge that waits for you
+//   merge <ticketId> approve [--note N]             approve a merge that waits for you
+//   merge <ticketId> reject --note N                reject it; the note goes to the worker as findings (required)
 //   answer <questionId> [--option N] [--text T]     answer a question from the CTO
 //   revert <ticketId>                               revert a merged ticket (its step goes back to Ready)
 //
@@ -421,7 +422,7 @@ const WAITING_PAUSES = ['waiting_for_owner', 'review_failed', 'usage_limit'];
 function buildDecisions(s: Awaited<ReturnType<typeof snapshot>>) {
   const title = (id: string) => s.tickets.find(t => t.id === id)?.title ?? id;
   const out: string[] = [];
-  for (const m of s.review.merges as any[]) out.push(`Merge "${title(m.ticketId)}" waits for you (${(m.reasons ?? []).join('; ') || 'policy'}): node scripts/demo-live.ts merge ${m.ticketId} approve --yes  (or reject) · ${url.build('merges')}`);
+  for (const m of s.review.merges as any[]) out.push(`Merge "${title(m.ticketId)}" waits for you (${(m.reasons ?? []).join('; ') || 'policy'}): node scripts/demo-live.ts merge ${m.ticketId} approve --yes  (or reject --note \"…\" --yes) · ${url.build('merges')}`);
   for (const q of s.review.questions as any[]) out.push(`The CTO asks: ${one(q.text, 200)}${q.options?.length ? ` [options: ${q.options.map((o: string, i: number) => `${i}: ${o}`).join(' | ')}]` : ''}\n    node scripts/demo-live.ts answer ${q.id} --text "…" --yes  (or --option N)`);
   for (const t of s.tickets) {
     if (t.state.phase === 'escalated') out.push(`Ticket "${t.title}" is escalated to you: ${url.build('tickets')}`);
@@ -725,12 +726,16 @@ async function ready() {
 
 async function merge() {
   const [ticketId, verb] = positional;
-  if (!ticketId || (verb !== 'approve' && verb !== 'reject')) die('merge <ticketId> approve|reject [--note N]');
+  if (!ticketId || (verb !== 'approve' && verb !== 'reject')) die('merge <ticketId> approve [--note N] | merge <ticketId> reject --note N');
+  const note = flag('--note');
+  // A rejection reaches the worker as its next output's findings, so it needs the reason.
+  if (verb === 'reject' && !note?.trim()) die('merge <ticketId> reject needs --note "what to change" (the worker gets it as findings).');
   const card = ((await api(`/projects/${pid()}/review`)).merges as any[]).find(m => m.ticketId === ticketId) ?? die('That ticket has no merge waiting for you.');
   const t = (await api(`/tickets/${ticketId}`)).ticket;
   confirm([`${verb} the merge of "${t.title}" at ${card.commitSha.slice(0, 12)} (why it waits for you: ${(card.reasons ?? []).join('; ') || '—'})`,
-    ...(verb === 'approve' ? ['the app re-checks it and merges into the base branch of its own clone of the demo repo (nothing is pushed)'] : [])]);
-  const r = await api(`/tickets/${ticketId}/merge`, { method: 'POST', body: { decision: verb, commitSha: card.commitSha, ...(flag('--note') ? { note: flag('--note') } : {}) } });
+    ...(verb === 'approve' ? ['the app re-checks it and merges into the base branch of its own clone of the demo repo (nothing is pushed)'] : []),
+    ...(note ? [`with your note: "${note}"${verb === 'reject' ? ' (sent to the worker as findings)' : ''}`] : [])]);
+  const r = await api(`/tickets/${ticketId}/merge`, { method: 'POST', body: { decision: verb, commitSha: card.commitSha, ...(note ? { note } : {}) } });
   console.log(`Merge: ${r.merge?.status ?? 'recorded'}. Continue watching: node scripts/demo-live.ts build`);
 }
 

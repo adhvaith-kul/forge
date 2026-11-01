@@ -29,7 +29,7 @@ message twice. `status` and `decisions` are read-only; `decisions` lists everyth
 | Approve a document version | the document pane | `approve-doc <id> [--version N]` |
 | Approve or reject Knowledge | Review | `knowledge approve\|reject <id…\|all>` |
 | Mark steps Ready | Plan | `ready <id…>` or `ready --eligible` |
-| Decide a merge | Build › Tickets › the ticket's decision bar | `merge <ticketId> approve\|reject` |
+| Decide a merge | Build › Tickets › the ticket's decision bar | `merge <ticketId> approve [--note N]` or `merge <ticketId> reject --note N` (a rejection needs the note: the worker gets it as findings) |
 | Answer the CTO | Build › CTO | `answer <questionId> --option N \| --text "…"` |
 | Revert a merge | Build › Tickets › the merged ticket's ⋯ | `revert <ticketId>` |
 

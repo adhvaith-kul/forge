@@ -122,6 +122,16 @@ export class Worktrees {
     return out.split('\0').filter(Boolean).sort();
   }
 
+  /**
+   * Paths an output would change if merged into `base`: the three-dot diff from their merge base (`git diff --name-only
+   * base...sha`). Empty = the output changes nothing, and it is never reviewed or offered for merge (ORCHESTRATOR.md §3.7d).
+   */
+  async changedFromMergeBase(repoPath: string, base: string, sha: string): Promise<string[]> {
+    if (!SHA.test(base) || !SHA.test(sha)) throw new WorktreeError('Invalid commit.');
+    const out = await gitOk(['diff', '--name-only', '-z', `${base}...${sha}`, '--'], { cwd: repoPath });
+    return out.split('\0').filter(Boolean).sort();
+  }
+
   /** The diff a reviewer gets: stat, then the patch, cut at `maxBytes` with an explicit marker. */
   async diffText(repoPath: string, base: string, sha: string, maxBytes = 200_000): Promise<{ text: string; truncated: boolean }> {
     if (base.startsWith('-') || sha.startsWith('-')) throw new WorktreeError('Invalid ref.');
@@ -223,12 +233,26 @@ export class Worktrees {
     return { ok: false, conflicts, ...(conflicts.length ? {} : { error: r.stderr.trim().split('\n').slice(-2).join(' ') || `exit ${r.code}` }) };
   }
 
-  /** In a scratch worktree at the base tip: reverts a merge commit (mainline 1). Returns the revert commit. */
-  async revertMerge(dir: string, mergeSha: string): Promise<string> {
+  /**
+   * In a scratch worktree at the base tip: reverts a merge commit (mainline 1). Returns the revert commit, or the paths
+   * that conflict (from git's unmerged-path list; the revert is aborted and nothing is committed).
+   */
+  async revertMerge(dir: string, mergeSha: string): Promise<{ ok: true; sha: string } | { ok: false; conflicts: string[] }> {
     if (!SHA.test(mergeSha)) throw new WorktreeError('Invalid commit.');
     const r = await git([...IDENTITY, 'revert', '-m', '1', '--no-edit', mergeSha], { cwd: dir, timeoutMs: 120_000 });
-    if (r.code !== 0) throw new WorktreeError(`git revert failed: ${r.stderr.trim().split('\n').slice(-2).join(' ') || `exit ${r.code}`}`);
-    return (await gitOk(['rev-parse', 'HEAD'], { cwd: dir })).trim();
+    if (r.code === 0) return { ok: true, sha: (await gitOk(['rev-parse', 'HEAD'], { cwd: dir })).trim() };
+    const u = await git(['diff', '--name-only', '-z', '--diff-filter=U'], { cwd: dir });
+    const conflicts = u.stdout.split('\0').filter(Boolean).sort();
+    await git(['revert', '--abort'], { cwd: dir });
+    if (!conflicts.length) throw new WorktreeError(`git revert failed (exit ${r.code}).`);
+    return { ok: false, conflicts };
+  }
+
+  /** Paths a merge commit changed against its first parent (what merging it brought into the base branch). */
+  async mergeChanged(repoPath: string, mergeSha: string): Promise<string[]> {
+    if (!SHA.test(mergeSha)) throw new WorktreeError('Invalid commit.');
+    const out = await gitOk(['diff', '--name-only', '-z', `${mergeSha}^1`, mergeSha, '--'], { cwd: repoPath });
+    return out.split('\0').filter(Boolean).sort();
   }
 
   /** Moves the base branch from `expected` to `next`; fails if it moved meanwhile (compare-and-swap). */

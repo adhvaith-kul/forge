@@ -56,7 +56,11 @@ export type TicketEvent =
   | { type: 'owner_rejected'; note: string }
   /** `by: 'owner'` may merge without passing checks (the owner's explicit override); a CTO merge always needs them. */
   | { type: 'merged'; mergeCommit: string; checksPassed: boolean; by: 'cto' | 'owner' }
-  | { type: 'cancel' };
+  /**
+   * Ends the ticket. `reason: 'no_changes'`: a docs ticket whose writer changed nothing (the controller's explicit outcome
+   * for an empty output, docs/ORCHESTRATOR.md §3.7d); recorded in the ticket log with the event.
+   */
+  | { type: 'cancel'; reason?: 'no_changes' };
 
 export type Effect =
   | { type: 'roadmap'; status: 'in_progress' | 'in_review' | 'done'; evidence?: Record<string, unknown>; actor?: 'orchestrator' | 'owner' }
