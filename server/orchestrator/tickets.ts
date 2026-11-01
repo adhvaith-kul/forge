@@ -47,7 +47,7 @@ export interface LogEntry { seq: number; event: TicketEvent; before: TicketState
 
 type Row = Record<string, any>;
 const mapTicket = (r: Row): Ticket => ({ id: r.id, projectId: r.project_id, roadmapItemId: r.roadmap_item_id, title: r.title, instructions: r.instructions ?? '',
-  state: json(r.state, initialTicketState()), escalation: json(r.escalation, null), createdAt: r.created_at, updatedAt: r.updated_at,
+  state: { ...initialTicketState(), ...json(r.state, {}) }, escalation: json(r.escalation, null), createdAt: r.created_at, updatedAt: r.updated_at,
   needsOwner: r.needs_owner === 1, resumeAction: json(r.resume_action, null), kind: r.kind === 'docs' ? 'docs' : 'step',
   docsSources: json(r.docs_sources, []), securityRequested: r.security_requested === 1 });
 const mapAttempt = (r: Row): Attempt => ({ id: r.id, ticketId: r.ticket_id, number: r.number, workerNodeId: r.worker_node_id,
@@ -174,7 +174,7 @@ export class Tickets {
         // The current output is judged again: its attempt is active again (it may have been marked failed or approved).
         this.db.prepare('UPDATE ticket_attempts SET outcome=NULL, ended_at=NULL WHERE ticket_id=? AND number=?').run(t.id, t.state.attempt);
       }
-      if ((event.type === 'base_update' || event.type === 'owner_rejected') && r.state.phase === 'working') {
+      if ((event.type === 'base_update' || event.type === 'owner_rejected' || event.type === 'cto_rework') && r.state.phase === 'working') {
         // The approved output goes back to its worker: the attempt is active again.
         this.db.prepare('UPDATE ticket_attempts SET outcome=NULL, ended_at=NULL WHERE ticket_id=? AND number=?').run(t.id, t.state.attempt);
       }

@@ -133,18 +133,35 @@ export class MergeExecutor {
   /**
    * The owner's decision on a candidate, bound to its commit. Approve covers exactly the reasons shown on the card
    * (an explicit override of the policy); it runs the same executor. Reject sends the owner's note to the worker.
-   * Returns at once; the merge runs in the project's queue (`settled` resolves with its result).
+   * An approval is first checked against the current base tip (git merge-tree, exact, §3.7f): a change that no longer
+   * applies cleanly is refused with a plain message and goes back to its worker as a conflict rework. Otherwise it
+   * returns once the request is queued; the merge runs in the project's queue (`settled` resolves with its result).
    */
-  ownerDecide(ticketId: string, d: { decision: 'approve' | 'reject'; commitSha: string; note?: string }): { merge: MergeRow; settled: Promise<MergeResult> } {
-    const t = this.o.tickets.get(ticketId);
-    if (!t) throw new MergeError('Ticket not found.', 404);
-    const m = this.pending(t.id);
-    if (t.state.phase !== 'awaiting_merge' || !m) throw new MergeError('This ticket has no change waiting to merge.');
-    if (m.status === 'merging') throw new MergeError('This change is being merged already.');
-    if (m.commitSha !== d.commitSha) throw new MergeError(`The change to merge is now ${m.commitSha.slice(0, 12)}, not ${String(d.commitSha).slice(0, 12)}; review it again.`);
+  async ownerDecide(ticketId: string, d: { decision: 'approve' | 'reject'; commitSha: string; note?: string }): Promise<{ merge: MergeRow; settled: Promise<MergeResult> }> {
+    const check = () => {
+      const t = this.o.tickets.get(ticketId);
+      if (!t) throw new MergeError('Ticket not found.', 404);
+      const m = this.pending(t.id);
+      if (t.state.phase !== 'awaiting_merge' || !m) throw new MergeError('This ticket has no change waiting to merge.');
+      if (m.status === 'merging') throw new MergeError('This change is being merged already.');
+      if (m.commitSha !== d.commitSha) throw new MergeError(`The change to merge is now ${m.commitSha.slice(0, 12)}, not ${String(d.commitSha).slice(0, 12)}; review it again.`);
+      const held = d.decision === 'approve' ? this.heldBy(t.id) : null;
+      if (held) throw new MergeError(this.holdMessage(t.id, held));
+      return { t, m };
+    };
+    let { t, m } = check();
     const note = d.note?.trim() || null;
-    const held = d.decision === 'approve' ? this.heldBy(t.id) : null;
-    if (held) throw new MergeError(this.holdMessage(t.id, held));
+    if (d.decision === 'approve') {
+      const c = await this.o.controller.conflicts(t, m.commitSha);
+      ({ t, m } = check()); // nothing changed while git ran
+      if (c?.paths.length) {
+        this.o.controller.conflictRework(t, m.commitSha, c.base, c.paths, 'at_approval', m.id);
+        this.changed(t);
+        throw new MergeError(`Not merged: this change no longer applies cleanly to ${c.base.branch} (now ${c.base.tip.slice(0, 12)}), which moved after it was reviewed; ` +
+          `it conflicts in ${c.paths.join(', ')}. Nothing was merged. The ticket went back to its worker to resolve the conflicts on the new base ` +
+          '(this rework does not count toward its outputs), and it will be checked and reviewed again. Nothing is waiting for you on this ticket now.');
+      }
+    }
     if (d.decision === 'reject') {
       this.o.db.prepare("UPDATE ticket_merges SET status='rejected', note=?, outcome='Rejected by the owner.' WHERE id=?").run(note, m.id);
       this.o.tickets.apply(t.id, { type: 'owner_rejected', note: note ?? '' }, 'owner');
@@ -157,7 +174,10 @@ export class MergeExecutor {
     return { merge: this.row(m.id)!, settled };
   }
 
-  /** The owner reverts a merged change: a revert commit on the base branch; the roadmap item goes back to Ready. */
+  /**
+   * The owner reverts a merged change: a revert commit on the base branch. A step ticket's roadmap item goes back to
+   * Ready; a docs ticket has no step of its own (its item is context only), so no roadmap item changes.
+   */
   revert(ticketId: string): Promise<MergeRow> {
     const m = this.o.db.prepare("SELECT * FROM ticket_merges WHERE ticket_id=? AND status='merged' ORDER BY merged_at DESC LIMIT 1").get(ticketId);
     if (!m) throw new MergeError('This ticket has no merged change to revert.', 404);
@@ -175,11 +195,13 @@ export class MergeExecutor {
         .catch(() => { throw new MergeError('The base branch moved during the revert; try again.'); });
       this.o.db.prepare("UPDATE ticket_merges SET status='reverted', revert_commit=?, reverted_at=? WHERE id=?").run(revertSha, nowIso(), cur.id);
       const t = this.o.tickets.get(cur.ticketId)!;
-      const item = this.o.roadmap.item(t.roadmapItemId);
+      const item = t.kind === 'step' ? this.o.roadmap.item(t.roadmapItemId) : undefined;
       if (item && !item.deletedAt && item.status === 'done') this.o.roadmap.setStatus(item.id, { kind: 'owner' }, 'ready', `Merge ${cur.mergeCommit.slice(0, 12)} reverted by the owner`);
-      this.o.notify(cur.projectId, 'merge_reverted', { ticketId: cur.ticketId, mergeCommit: cur.mergeCommit, revertCommit: revertSha }, `merge_reverted:${cur.id}`);
+      this.o.notify(cur.projectId, 'merge_reverted', { ticketId: cur.ticketId, kind: t.kind, mergeCommit: cur.mergeCommit, revertCommit: revertSha }, `merge_reverted:${cur.id}`);
       this.changed(t);
       this.o.bus.emit({ type: 'roadmap.updated', projectId: cur.projectId });
+      // The base moved: candidates that no longer apply cleanly go back to their workers (§3.7f).
+      this.o.controller.recheckCandidates(cur.projectId);
       return this.row(cur.id)!;
     });
   }
@@ -287,9 +309,10 @@ export class MergeExecutor {
 
       if (!r.merged.ok) {
         if (!r.merged.conflicts.length) { backTo(prevStatus, `Could not merge: ${r.merged.error}`); return { ok: false, code: 'error', message: `Could not merge: ${r.merged.error}` }; }
-        const why = `It no longer merges cleanly into ${base.branch} (now ${base.tip.slice(0, 12)}): conflicts in ${r.merged.conflicts.join(', ')}.`;
-        this.sendBack(t, m, base.tip, why, [`The base branch moved and your change conflicts with it in: ${r.merged.conflicts.join(', ')}. Resolve the conflicts (keep both intents) and keep the tests passing.`]);
-        return { ok: false, code: 'conflict', message: `Not merged: ${why} The ticket went back to its worker.` };
+        // §3.7f: a conflict-only rework (not counted toward the worker's outputs).
+        const why = this.o.controller.conflictRework(t, m.commitSha, base, r.merged.conflicts, 'at_merge', m.id);
+        this.changed(t);
+        return { ok: false, code: 'conflict', message: `Not merged: ${why} The ticket went back to its worker to resolve the conflicts (this rework does not count toward its outputs).` };
       }
       const checks = r.checks!;
       this.o.db.prepare('UPDATE ticket_merges SET merge_checks=? WHERE id=?').run(JSON.stringify(checks), m.id);
@@ -310,6 +333,8 @@ export class MergeExecutor {
       await this.cleanup(t, base.clonePath);
       this.o.notify(t.projectId, 'merged', { ticketId: t.id, title: t.title, mergeCommit: r.merged.sha, branch: base.branch, by, checks: checks.status }, `merged:${m.id}`);
       this.changed(t);
+      // The base moved: other candidates that no longer apply cleanly go back to their workers before anyone decides on them (§3.7f).
+      this.o.controller.recheckCandidates(t.projectId);
       return { ok: true, mergeId: m.id, mergeCommit: r.merged.sha, checks: checks.status };
     } catch (e) {
       const cur = this.row(m.id);
@@ -318,10 +343,10 @@ export class MergeExecutor {
     }
   }
 
-  /** Conflicts or failing checks on the merge result: the worker gets the new base and the findings as its next output. */
+  /** Failing checks on the merge result: the worker gets the new base and the findings as its next output (counted). */
   private sendBack(t: Ticket, m: MergeRow, baseTip: string, why: string, findings: string[]) {
     this.o.db.prepare("UPDATE ticket_merges SET status='refused', outcome=? WHERE id=?").run(why, m.id);
-    this.o.tickets.apply(t.id, { type: 'base_update', baseSha: baseTip, findings }, 'merge');
+    this.o.tickets.apply(t.id, { type: 'base_update', baseSha: baseTip, findings, reason: 'checks' }, 'merge');
     this.o.notify(t.projectId, 'merge_refused', { ticketId: t.id, commitSha: m.commitSha, reasons: [why], outcome: 'sent back to the worker' }, `merge_refused:${m.id}:${newId('x')}`);
     this.changed(t);
   }
