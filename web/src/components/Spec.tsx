@@ -13,7 +13,7 @@ import type React from 'react';
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError, api, download } from '../api.ts';
 import {
-  attempt, clearSpecFocus, loadDocs, openRoomView, prefillComposer, readPref, selectDoc, setRoomDocument, toast, useStore, writePref,
+  attempt, clearSpecFocus, loadDocs, openRoomView, readPref, selectDoc, setRoomDocument, toast, useStore, writePref,
   showSpec,
 } from '../store.ts';
 import { CHAT_LAYOUTS, reviewOutput } from '../chatLayouts.ts';
@@ -26,7 +26,6 @@ import { Markdown } from './Markdown.tsx';
 import { ChangesView } from './Changes.tsx';
 import { DocEditor, DocTitle, History, ProposalCard } from './Documents.tsx';
 import { InboxList, InboxTitle } from './Inbox.tsx';
-import { StarterChips } from './Starters.tsx';
 import { hunkLabel, undoHunk, type Hunk } from '../docDiff.ts';
 import { docStatus } from '../docStatus.ts';
 import { plainTitle, sectionName, specBlocks, specSections } from '../specSections.ts';
@@ -363,7 +362,6 @@ export function DefineWelcome() {
       <p>{room.purpose}</p>
       <p className="define-welcome-spec"><span className="define-welcome-label">Spec</span><span>{state}</span>
         {doc && <LinkButton size="sm" onClick={() => showSpec()}>Show spec</LinkButton>}</p>
-      {active && <StarterChips stage="define" onPick={prefillComposer} />}
       <p className="hint">{names} · replies {modeLabel(d.mode, d.mode === 'settle' ? d.settleCeiling : d.autoLimit).toLowerCase()}</p>
     </Card>
   );

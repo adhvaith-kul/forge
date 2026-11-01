@@ -11,7 +11,7 @@ import {
   rememberModel, retryOptimistic, roomPeople, setDiscussionRepo, toast, toggleChapter, useStore,
 } from '../store.ts';
 import type { ChapterView, Discussion, DiscussionView, Effort, Message, Mode, Participant, RoomView, Run } from '../types.ts';
-import { CTO_PERSON, EFFORT_LABEL, MODE_DESC, modeLabel, REASON_LABEL, participantInk, providerLabel, relativeDay } from '../lib.ts';
+import { CTO_PERSON, EFFORT_LABEL, modeLabel, REASON_LABEL, participantInk, providerLabel, relativeDay } from '../lib.ts';
 import {
   RoleMark, Banner, Button, ClaudeStar, EmptyState, Icon, IconButton, Menu, MenuGroup, MenuItem, MenuItemRadio, Popover,
   RadioGroup, Submenu, Chip, Card, Prose, LinkButton, RowButton, Twisty, Status, Dialog, Field, CrumbButton, cx,
@@ -129,6 +129,7 @@ export function RoomConversation({ onProviders, welcome }: RoomConversationProps
       onEdit={x => { setEditing(x); setReplyTo(null); }} discussionActive={active} />);
   }
   const lead = room?.participants.find(p => p.id === room.leadId);
+  const empty = messages.length === 0 && optimistic.length === 0;
 
   return (
     <div className="room-conv">
@@ -144,7 +145,7 @@ export function RoomConversation({ onProviders, welcome }: RoomConversationProps
             <ChapterDivider key={c.id} c={c} open={chaptersOpen.includes(c.id)} messages={chapterMessages[c.id]} people={people} />
           ))}
           {chapterDivider && <div className="day-divider" id={`chapter-${d.id}`}><span>Chapter {currentN} · {firstDay ?? 'now'}</span></div>}
-          {messages.length === 0 && optimistic.length === 0 && (welcome ?? <Welcome people={activePeople} guests={guests} room={room}
+          {empty && (welcome ?? <Welcome people={activePeople} guests={guests} room={room}
             mode={d.mode} autoLimit={d.mode === 'settle' ? d.settleCeiling : d.autoLimit} active={active} />)}
           {items}
           {optimistic.map(o => (
@@ -169,14 +170,15 @@ export function RoomConversation({ onProviders, welcome }: RoomConversationProps
             <Chip tone="inverse" className="new-pill" onClick={() => { toBottom(true); setUnseen(false); }}>New messages</Chip>
           )}
           {active && <ActivityLine view={view} people={people} />}
-          {active ? (
+          {active && (
             <Composer people={activePeople} guests={guests} guestRoom={guestRoom} discussion={d} defaultRoute={groupView.group.defaultRoute}
               replyTo={replyTo} onClearReply={() => setReplyTo(null)} editing={editing} onClearEdit={() => setEditing(null)}
               top={pending && room ? <ChapterBar c={pending} lead={lead} /> : null}
               onSent={() => { atBottom.current = true; toBottom(true); }} />
-          ) : (
-            <div className="composer-ended">This chapter is closed. Its transcript is kept.</div>
           )}
+          {/* An empty chapter (ChatGPT's new chat): the starters as chips under the box, inside the column. */}
+          {active && empty && room && <StarterChips stage={room.stage} onPick={prefillComposer} />}
+          {!active && <div className="composer-ended">This chapter is closed. Its transcript is kept.</div>}
         </div>
         </div>
       </div>
@@ -549,23 +551,19 @@ function Welcome({ people, guests, room, mode, autoLimit, active }: {
   return (
     <Card as="div" className="welcome" title={room ? room.name : 'Welcome'} headingAs="h3">
       {room && <p>{room.purpose}</p>}
-      <p className="welcome-label">Agents in this chat</p>
+      {/* One line per agent (G22): mark, name, role; the model is in its tip (the role cuts with … rather than wrap). */}
       <ul>
         {people.map(p => (
-          <li key={p.id}>
+          <li key={p.id} data-tip={`${p.model}${p.effort ? ` · ${EFFORT_LABEL[p.effort] ?? p.effort}` : ''}`}>
             <RoleMark p={p} />
-            <span className="welcome-name">{p.name}{room?.leadId === p.id ? ' (lead)' : ''}</span>
+            <span className="welcome-name">{p.name}{room?.leadId === p.id ? ' · lead' : ''}</span>
             <span className="welcome-role">{p.roleTitle}</span>
-            <span className="welcome-model">{p.model}{p.effort ? ` · ${EFFORT_LABEL[p.effort] ?? p.effort}` : ''}</span>
           </li>
         ))}
       </ul>
-      {handles.length > 0 && <p className="hint">To involve another agent, mention {joinOr(handles)}.</p>}
-      <p><strong>Replies:</strong> {modeLabel(mode, autoLimit)}. {MODE_DESC[mode]} (Change this in the To: bar.)</p>
-      {active && room && <StarterChips stage={room.stage} onPick={prefillComposer} />}
-      {room && <p className="hint"><strong>Chapters:</strong> Your messages continue this chapter. To start a new one, choose Close chapter…
-        ({keysOf('room.newTopic')}) in the Chapter menu at the top; the lead agent proposes a title and summary for you to confirm.</p>}
-      <p className="hint">Enter to send · <code>/wrap</code> to summarise · <code>/stop</code> to halt all replies</p>
+      <p className="hint">Replies: {modeLabel(mode, autoLimit).toLowerCase()} (change it under the box).
+        {handles.length > 0 && <> Mention {joinOr(handles)} to bring in another agent.</>}
+        {room && <> {keysOf('room.newTopic')} starts a new chapter.</>}</p>
     </Card>
   );
 }
@@ -606,6 +604,8 @@ function ChapterDivider({ c, open, messages, people }: { c: ChapterView; open: b
 /**
  * The closed chapter waiting for the owner (amber: it needs you): while the lead writes, a line saying so; then its
  * proposal with Confirm (one click), Edit… (a sheet with the title and summary) and Skip (title "Chapter n · date").
+ * Confirm is a secondary button: the page's one strong button is the stage's own action (G8). The bar wraps rather than
+ * cut its text (G19).
  */
 function ChapterBar({ c, lead }: { c: ChapterView; lead?: Participant }) {
   const [editing, setEditing] = useState(false);
@@ -614,15 +614,18 @@ function ChapterBar({ c, lead }: { c: ChapterView; lead?: Participant }) {
   return (
     <div className="composer-bar is-attention" role="status">
       {c.state === 'closing' ? (
-        <span className="clip"><strong>Chapter {c.n} closed.</strong> {who} is proposing a title and summary…</span>
+        <span><strong>Chapter {c.n} closed.</strong> {who} is proposing a title and summary…</span>
       ) : c.proposedTitle ? (
-        <span className="clip" data-tip={c.proposedSummary ?? undefined}><strong>Chapter {c.n} closed.</strong> {who} proposes “{c.proposedTitle}”.</span>
+        <span data-tip={c.proposedSummary ?? undefined}><strong>Chapter {c.n} closed.</strong> {who} proposes “{c.proposedTitle}”.</span>
       ) : (
-        <span className="clip"><strong>Chapter {c.n} closed.</strong> {c.proposalError ?? 'No title was proposed.'}</span>
+        <span><strong>Chapter {c.n} closed.</strong> {c.proposalError ?? 'No title was proposed.'}</span>
       )}
-      {c.state === 'proposed' && c.proposedTitle && <Button size="sm" variant="primary" onClick={() => void confirmChapter(c.id, {})}>Confirm</Button>}
-      {c.state === 'proposed' && <Button size="sm" onClick={() => setEditing(true)}>{c.proposedTitle ? 'Edit…' : 'Name it…'}</Button>}
-      <Button size="sm" onClick={() => void confirmChapter(c.id, { skip: true })} data-tip={`Title it “${fallback}”, with no summary`}>Skip</Button>
+      {/* The buttons wrap as one group, under the text when the column is narrow. */}
+      <div className="composer-bar-actions">
+        {c.state === 'proposed' && c.proposedTitle && <Button size="sm" onClick={() => void confirmChapter(c.id, {})}>Confirm</Button>}
+        {c.state === 'proposed' && <Button size="sm" onClick={() => setEditing(true)}>{c.proposedTitle ? 'Edit…' : 'Name it…'}</Button>}
+        <Button size="sm" onClick={() => void confirmChapter(c.id, { skip: true })} data-tip={`Title it “${fallback}”, with no summary`}>Skip</Button>
+      </div>
       {editing && <ChapterSheet c={c} fallback={fallback} onClose={() => setEditing(false)} />}
     </div>
   );

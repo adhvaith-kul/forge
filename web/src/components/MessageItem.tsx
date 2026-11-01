@@ -7,6 +7,7 @@ import { api } from '../api.ts';
 import { attempt, openDocVersion, openMockup, openRoadmapChanges, openWork, readPref, toast, useStore, writePref } from '../store.ts';
 import { setExpandedIn, mergeDocEdits, mergeMockupEdits, versionRange } from '../messageFooter.ts';
 import { ActivityPanel, LiveActivity } from './Activity.tsx';
+import { summarize, summaryLine } from '../activitySummary.ts';
 import { scrollMotion } from '../theme.ts';
 import { sectionName } from '../specSections.ts';
 
@@ -46,8 +47,11 @@ const setExpanded = (id: string, on: boolean) => {
 export const MessageItem = memo(function MessageItem({ m, people, byId, onReply, onEdit, discussionActive, hideQuote, readOnly }: Props) {
   const [expanded, setExpandedState] = useState(() => isExpanded(m.id));
   const [actOpen, setActOpen] = useState(false);
-  // Stored activity entries for this reply (from the server's count, or what streamed live).
-  const activityCount = useStore(s => (m.runId ? s.discussionView?.activity?.[m.runId] : undefined)) ?? 0;
+  // The reply's activity in one line: from its entries when they are loaded (streamed live, or opened), else the server's
+  // per-verb counts (activitySummary.ts). Explicit counts only.
+  const entries = useStore(s => (m.runId ? s.activity[m.runId] : undefined));
+  const stored = useStore(s => (m.runId ? s.discussionView?.activitySummary?.[m.runId] : undefined));
+  const actLine = m.authorKind === 'owner' ? '' : summaryLine(entries?.length ? summarize(entries) : stored);
   if (m.kind === 'notice' || m.authorKind === 'system') {
     return <div className="notice" id={`m-${m.id}`} role="status">{m.text}</div>;
   }
@@ -99,7 +103,7 @@ export const MessageItem = memo(function MessageItem({ m, people, byId, onReply,
       <Status key={`u-${u.participantId}`} kind="neutral">Not sent to {people.get(u.participantId)?.name}: {REASON_LABEL[u.reason] ?? u.reason}</Status>
     )),
   ].filter(Boolean);
-  const hasFooter = docs.length > 0 || shots.length > 0 || noted.length > 0 || !!roadmap || (!owner && !!m.runId && activityCount > 0) || pending.length > 0 || states.length > 0;
+  const hasFooter = docs.length > 0 || shots.length > 0 || noted.length > 0 || !!roadmap || pending.length > 0 || states.length > 0;
   const body = m.meta.command
     ? <span className="command-text">{m.text}</span>
     : m.text ? <Markdown text={m.text} /> : m.status === 'complete' && <span className="muted">(no text)</span>;
@@ -139,6 +143,14 @@ export const MessageItem = memo(function MessageItem({ m, people, byId, onReply,
           <span className="reply-quote-text">{replyTo.text.slice(0, 160)}</span>
         </LinkButton>
       )}
+      {/* Claude Code's "Ran 2 commands, read 2 files ▸": one quiet line before the reply; open, every call. */}
+      {actLine && m.runId && (
+        <div className="msg-act">
+          <Button variant="more" size="sm" className="msg-act-toggle" aria-expanded={actOpen} onClick={() => setActOpen(v => !v)}
+            data-tip="The reply's reasoning and tool calls, as the provider streamed them">{actLine}</Button>
+          {actOpen && <ActivityPanel runId={m.runId} />}
+        </div>
+      )}
       <Prose className={cx('msg-body', owner && 'is-owner', m.kind === 'synthesis' && 'synthesis')}>
         {m.kind === 'synthesis' && <div className="synthesis-label"><Tag>Wrap-up</Tag></div>}
         {owner ? body : (
@@ -171,15 +183,10 @@ export const MessageItem = memo(function MessageItem({ m, people, byId, onReply,
           {roadmap && (
             <EditChip icon={<Icon name="branch" size={13} />} text={`Roadmap: ${roadmap.summary}`} tip="Show these changes on the roadmap" onClick={() => openRoadmapChanges(m.runId!, roadmap.count)} />
           )}
-          {!owner && m.runId && activityCount > 0 && (
-            <Button variant="more" size="sm" aria-expanded={actOpen} onClick={() => setActOpen(v => !v)}
-              data-tip="The reply's reasoning and tool calls, as the provider streamed them">Activity <span className="count-badge">{activityCount}</span></Button>
-          )}
           {pending.map(pid => <PendingChip key={pid} m={m} pid={pid} to={people.get(pid)?.name ?? '?'} disabled={!discussionActive} />)}
           {states}
         </footer>
       )}
-      {actOpen && m.runId && <ActivityPanel runId={m.runId} />}
     </article>
   );
 });

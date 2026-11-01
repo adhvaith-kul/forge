@@ -114,6 +114,8 @@ export interface DiscussionView {
   document?: DiscussionDocument | null;
   /** runId → number of stored activity entries (reasoning, tool calls/results). */
   activity?: Record<string, number>;
+  /** runId → its tool calls by verb, failures and reasoning (server/core/activity.ts summaries; web/src/activitySummary.ts). */
+  activitySummary?: Record<string, import('./activitySummary.ts').ActivitySummary>;
 }
 
 /** One entry of a reply's activity, exactly as the provider streamed it (server/core/activity.ts). */
