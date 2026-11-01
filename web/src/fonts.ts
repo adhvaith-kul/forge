@@ -2,7 +2,7 @@
 // loaded only when chosen; nothing is fetched from the network. An installed font is used only after an explicit
 // check that the Mac actually has it; otherwise the default font stays (no "similar" font is ever substituted).
 
-export type UiFontId = 'jetbrains-mono' | 'ibm-plex-mono' | 'iosevka' | 'fira-code' | 'geist-mono' | 'commit-mono';
+export type UiFontId = 'inter' | 'jetbrains-mono' | 'ibm-plex-mono' | 'iosevka' | 'fira-code' | 'geist-mono' | 'commit-mono';
 export type DocFontId = 'ibm-plex-serif' | 'source-serif-4' | 'literata' | 'newsreader';
 export type FontChoice<Id extends string> = { kind: 'bundled'; id: Id } | { kind: 'installed'; name: string };
 
@@ -10,7 +10,8 @@ interface FontDef<Id extends string> { id: Id; label: string; family: string; no
 
 // The files for each font are loaded by fontLoaders.ts (web build only).
 export const UI_FONTS: FontDef<UiFontId>[] = [
-  { id: 'jetbrains-mono', label: 'JetBrains Mono', family: 'JetBrains Mono', note: 'default' },
+  { id: 'inter', label: 'Inter', family: 'Inter Variable', note: 'default' },
+  { id: 'jetbrains-mono', label: 'JetBrains Mono', family: 'JetBrains Mono', note: 'monospace' },
   { id: 'ibm-plex-mono', label: 'IBM Plex Mono', family: 'IBM Plex Mono' },
   { id: 'iosevka', label: 'Iosevka', family: 'Iosevka', note: 'narrow' },
   { id: 'fira-code', label: 'Fira Code', family: 'Fira Code', note: 'no italic' },
@@ -25,13 +26,13 @@ export const DOC_FONTS: FontDef<DocFontId>[] = [
   { id: 'newsreader', label: 'Newsreader', family: 'Newsreader' },
 ];
 
-export const DEFAULT_UI_FONT: UiFontId = 'jetbrains-mono';
+export const DEFAULT_UI_FONT: UiFontId = 'inter';
 export const DEFAULT_DOC_FONT: DocFontId = 'ibm-plex-serif';
 /** Same rule as the server: a family name of letters, digits, spaces, dots, hyphens and underscores (no quotes). */
 export const INSTALLED_FONT_NAME = /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}$/;
 
-// Fallbacks after the chosen family: the system mono / serif stacks the design already used.
-const UI_FALLBACK = 'ui-monospace, "SF Mono", Menlo, monospace';
+// Fallbacks after the chosen family: the system sans / serif stacks.
+const UI_FALLBACK = '-apple-system, BlinkMacSystemFont, system-ui, sans-serif';
 const DOC_FALLBACK = '"Iowan Old Style", Georgia, serif';
 
 const familyOf = <Id extends string>(defs: FontDef<Id>[], id: Id, d: Id) => (defs.find(f => f.id === id) ?? defs.find(f => f.id === d)!).family;

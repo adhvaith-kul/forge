@@ -31,8 +31,8 @@ const api = async (p: string, init: { method?: string; body?: unknown } = {}) =>
 test('appearance: defaults, validation of every field, and an audit entry per change', async () => {
   const s = (await api('/settings')).body;
   assert.deepEqual(s.appearance, {
-    palette: 'tokyonight', mode: 'system', uiFont: { kind: 'bundled', id: 'jetbrains-mono' }, docFont: { kind: 'bundled', id: 'ibm-plex-serif' },
-    textSize: 100, lineSpacing: 'normal', density: 'compact', motion: 'system',
+    palette: 'tokyonight', mode: 'system', uiFont: { kind: 'bundled', id: 'inter' }, docFont: { kind: 'bundled', id: 'ibm-plex-serif' },
+    textSize: 100, lineSpacing: 'normal', density: 'comfortable', motion: 'system',
   });
   const ok = await api('/settings/appearance', { method: 'PATCH', body: { palette: 'kanagawa', uiFont: { kind: 'installed', name: 'Berkeley Mono' }, textSize: 110 } });
   assert.equal(ok.status, 200, JSON.stringify(ok.body));
@@ -153,8 +153,8 @@ test('installed fonts: used only when measured as present; the stack falls back 
   assert.equal(isFontInstalled('Berkeley Mono', measure), true);
   assert.equal(isFontInstalled('Not A Font', measure), false);
   assert.equal(isFontInstalled('Bad"Name', () => 1), false, 'invalid names are never measured');
-  assert.equal(fontStack('ui', { kind: 'installed', name: 'Berkeley Mono' }), '"Berkeley Mono", "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace');
-  assert.equal(fontStack('ui', { kind: 'installed', name: 'Not A Font' }, false), '"JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace');
+  assert.equal(fontStack('ui', { kind: 'installed', name: 'Berkeley Mono' }), '"Berkeley Mono", "Inter Variable", -apple-system, BlinkMacSystemFont, system-ui, sans-serif');
+  assert.equal(fontStack('ui', { kind: 'installed', name: 'Not A Font' }, false), '"Inter Variable", -apple-system, BlinkMacSystemFont, system-ui, sans-serif');
   assert.equal(fontStack('doc', { kind: 'bundled', id: 'literata' }), '"Literata", "IBM Plex Serif", "Iowan Old Style", Georgia, serif');
   assert.equal(fontStack('doc', { kind: 'bundled', id: 'ibm-plex-serif' }), '"IBM Plex Serif", "Iowan Old Style", Georgia, serif');
   // The web lists and the server's validation lists are the same.

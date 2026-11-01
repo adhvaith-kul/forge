@@ -1,9 +1,11 @@
 # Assembly Line design system
 
-**Direction (owner, 2026-10-30): a modern terminal UI** — lazygit, btop and Charm rather than a SaaS kit: framed panes on
-a desk, one monospace grid, structure drawn with text and rules, keyboard-style selection, colour from real editor
-schemes. Documents keep a proportional serif inside the frame. Components are our own small set on design tokens in plain
-CSS, with no UI library. The decision, the alternatives and the palette evidence are in `docs/DESIGN-TERMINAL.md`.
+**Direction (owner, 2026-10-31): a calm professional tool** — Slack and Linear rather than a terminal costume. Usability
+comes first; style serves reading and steering long conversations. Inter for the interface and chat, JetBrains Mono for
+code, IBM Plex Serif for documents; framed panes on a desk; colour from real editor schemes. Components are our own small
+set on design tokens in plain CSS, with no UI library. The earlier terminal direction (2026-10-30) and why it was
+replaced are in `docs/DESIGN-TERMINAL.md`; some of its grammar remains where it carries information (status glyphs,
+tree connectors, the braille spinner).
 
 ## Brief
 - **Subject:** a workspace where one founder runs product and architecture discussions with GPT and Claude, and turns them into specifications and approved decisions.
@@ -64,30 +66,35 @@ is a cyan dot, never a count. `test/stages.test.ts` pins the sidebar stage tones
 The light variants step the three levels apart by at least 1.25× contrast (light ladder in DESIGN-TERMINAL.md §3), so
 the dimming reads in light mode as well as in dark.
 
-### Type: one mono grid, a serif for documents
-- **JetBrains Mono** (400, 400 italic, 700): interface, chat and code. Its 0.6em advance makes `1ch` the horizontal unit;
-  box-drawing and braille glyphs fall back to Menlo at the same width.
-- **IBM Plex Serif** (400, 400 italic, 600): document body and headings only. Headings carry the level as dimmed mono `#`.
-- Bundled locally (`@fontsource/*`, OFL), no network fetch; the CSP is unchanged.
+### Type: a sans for reading, mono for code, a serif for documents
+- **Inter** (variable; 400, 500 for buttons, 600 for emphasis and titles): interface and chat (the default; Settings →
+  Appearance can choose a monospaced font instead).
+- **JetBrains Mono** (400, 400 italic, 700): code, ids and anything that must line up in columns, whatever interface font
+  is chosen (`--font-mono` is fixed). Tree connectors (`├─ │ └─`) use it so they stay aligned.
+- **IBM Plex Serif** (400, 400 italic, 600): document body and headings only. Headings carry no `#` marks.
+- Bundled locally (`@fontsource*`, OFL), no network fetch; the CSP is unchanged.
 
 | Role | Size / line height | Weight |
 |---|---|---|
 | Micro (counts, avatar initials) | 11 / 16 | 400 |
 | Small (metadata, hints, tabs) | 12 / 18 | 400 |
-| UI (controls, lists, titles) | 13 / 20 | 400, 700 for emphasis and titles |
-| Chat body and chat headings (Prose) | 14 / 22 (Grid: 14 / 20, one row), max 76ch | 400; headings 700, no `##` |
+| UI (controls, lists, titles) | 13 / 20 | 400; 500 buttons; 600 emphasis and titles |
+| Chat body and chat headings (Prose) | 14 / 22, max 76ch | 400; headings 600, no `##` |
 | Document body (serif) | 16 / 26, max 68ch | 400 |
 | Document H1 / H2 / H3 (serif) | 22/30, 18/26, 16/26 | 600 |
 | Code / code small | 13 / 20, 12 / 18 | 400 |
 
-Sentence case everywhere: no all-caps labels, no tracked-out eyebrows, no letter-spacing on the grid.
+Sentence case everywhere: no all-caps labels, no tracked-out eyebrows.
 
 ### Space, shape, depth
 - **Spacing:** see Spacing (spec) below. Horizontal in `ch`; vertical from the `--s-N` / `--py-N` tokens. Rows are 26px (controls), 20px (UI text), 22px (chat) in Comfortable; one 20px row in Grid.
-- **Corners:** 8px for pane frames and dialogs (like Charm's `╭╮`), 3px for controls, menus, code and cells.
-- **Depth:** no drop shadows. Panes, dialogs and menus are separated by frames; dashed rules divide rows and sections.
+- **Corners:** 10px for pane frames and dialogs, 6px for controls, menus, code and cells, 8px for message rows.
+- **Depth:** frames separate panes, dialogs and menus; solid hairlines (`--line`) divide rows and sections. The one
+  shadow is the message action toolbar, which floats over the text.
+- **Buttons:** secondary buttons are bordered on `--surface` (no `[ brackets ]`); primary is filled with `--accent`.
+- **Panes** carry no frame labels; the pane holding keyboard focus (⌥⌘1/2/3) gets the accent frame.
 - **Motion:** state changes only (≤120ms) and the braille spinner; `prefers-reduced-motion` freezes the spinner.
-- **Density (Settings → Appearance):** **Grid** (the default) snaps everything to the character grid like a real terminal UI:
+- **Density (Settings → Appearance):** Comfortable is the default. **Compact** snaps everything to the character grid like a real terminal UI:
   every row and line height is one row (`--lh-ui`, 20px), vertical spacing is 0 or whole rows, horizontal spacing whole
   `ch`, square corners. Compact and Comfortable loosen it. All sizes come from tokens (`tokens.css`): row heights
   `--row-xs … --row-xl`, small spacings `--py-N` (vertical) / `--px-N` (horizontal) / `--gx-N` (a gap's column part),
@@ -187,24 +194,28 @@ To: GP GPT ▾ · Reply only when asked ▾                                  [ +
 
 ### Message anatomy
 ```
-GP GPT · Product Manager · 10:41                      (hover: model · effort · #12 · provenance)   [actions]
-│ Treat every attempt as an **append-only event**…            ← Prose, rule in the participant's colour
-│ …                                                           ← cut after 24 lines: "▸ Show 16 more lines"
-✎ Attempt log spec v1 → v2   ◐ Roadmap 2   Activity (7)   ? asked Claude [Send]   Settled
-✗ Claude · failed (timed out) retried as #4                   ← a superseded failure, one muted line
+[PM]  PM  Product Manager  10:41        (hover: model · effort · #12 · provenance)      ┌ ↩ ⧉ ┐ ← floating toolbar
+      Treat every attempt as an **append-only event**…                                  ← body (Prose)
+      …                                                                                 ← cut after 24 lines
+      [✎ Attempt log spec v1 → v2]  [◐ Roadmap 2]  Activity (7)  ? asked Claude [Send]  Settled
+      ✗ Tech Lead · failed (timed out) retried as #4                                    ← a superseded failure
 ```
-- **Header:** avatar, name ("You" for the owner), role, `→ to` when addressed, time. Technical details appear on hover.
-- **Body:** `Prose` with the participant's rule. The owner's message (L3) has the same anatomy, width and edges — "You ·
-  time" on the header line, then the body on the same text edge as a reply — with a quiet `❯` (`--owner-glyph`) in the
-  rule's place; never right-aligned, never a bubble.
+- **Row (Slack-style):** the avatar (32px, `--msg-av`) in its own column; the header, body and footer share the text column
+  beside it. The whole row highlights on hover or keyboard focus (`--msg-hover`), so where a message starts and ends is
+  always visible. The owner's own messages carry a soft accent tint (`--msg-owner`); never right-aligned, never a bubble
+  (replies are long, multi-party and full of code and lists, which bubbles would squeeze).
+- **Header:** name (bold, in the participant's colour; "You" for the owner), role, `→ to` when addressed, time. Technical
+  details appear on hover.
+- **Actions:** Reply, Copy, Edit and resend, Retry float in a small raised toolbar over the row's top right edge, on hover
+  or focus.
 - **Collapse:** agent replies longer than 24 lines (`REPLY_ROWS`) are cut at the bottom of the last whole line inside the
   limit and get "Show N more lines"; a cut never hides just one line. Expanded replies are remembered (pref
   `expandedReplies`, the 500 most recent; `setExpandedIn` in `web/src/messageFooter.ts`).
-- **Footer:** one wrapping row. Versions of one document written by the reply merge by `artifactId` into a range
+- **Footer:** one wrapping row. Changes are chips: versions of one document merge by `artifactId` into a range
   ("v10 → v11", the diff runs from before the first to the last); mockup screens merge by document + screen; then the
   roadmap change count, Activity (opens the stored activity below), pending hand-offs and the message's states.
-- **Retries:** a failure that was retried shows as one muted line linking to its retry through the explicit
-  `meta.retriedAs` the engine writes; nothing is matched by time or text.
+- **Retries:** a failure that was retried shows as one muted line, on the text column, linking to its retry through the
+  explicit `meta.retriedAs` the engine writes; nothing is matched by time or text.
 
 ### Sidebar
 - **Selection:** the stage whose room (or Plan's Roadmap view, or Build) is shown is the one highlighted row. Chapter rows

@@ -1,6 +1,10 @@
 # Terminal aesthetic: decision record
 
-Status: **decided and built** (owner, 2026-10-30). Direction A · Modern TUI is the design of Assembly Line; the classic
+Status: **superseded** (owner, 2026-10-31). The terminal look got in the way of reading long conversations (monospace
+prose, bracketed buttons, frame labels); the owner chose a calm professional UI instead (`docs/DESIGN.md` → Direction),
+keeping the colour schemes and the glyphs that carry information. The record below is kept for history.
+
+Original status: **decided and built** (owner, 2026-10-30). Direction A · Modern TUI is the design of Assembly Line; the classic
 calm-professional UI, the `?theme` preview switch and directions B and C were removed. `docs/DESIGN.md` describes the
 system as built; this file records why, what was considered, the palette sources and the accessibility evidence.
 
