@@ -65,13 +65,20 @@ export const BLOCK_OPTION_LABELS: Record<BlockResolution, string> = {
  *   block    who: the orchestrator. `from`: the statuses the item may have; `to`: where it goes.
  *   resolve  who: the owner. `to`: where it goes; `needs`: what the owner must give; `cancelTicket`: which open ticket of
  *            the item the app cancels ('any' open ticket; only an 'escalated' one — an escalated ticket cannot go on; or
- *            'without_output' — one whose current output is not recorded). A ticket that is kept with its finished output
- *            (`withOutput`) is sent back through checks and review (the ticket event `recheck`), and the item goes to
- *            `withOutput.to` instead of `to`.
+ *            'without_output' — one Relax does not keep). `keep` (Relax, owner decisions 2026-11-01): an open ticket is kept
+ *            by its phase (orchestrator/feedback.ts relaxKeep) and the item goes to `keep[how]` instead of `to`:
+ *              recheck    a finished output (checking, reviewing, escalated, CTO revision) goes back through checks and
+ *                         review against the new criteria (ticket event `recheck`);
+ *              continue   a worker producing a later output (rework) goes on; its next output is reviewed against the new
+ *                         criteria (reviewers read the item's criteria when the round starts). `null`: the ticket's own
+ *                         status — In review once it has reached review, otherwise In progress;
+ *              mergeable  an output approved by every reviewer and waiting to merge stays mergeable as it is (the
+ *                         criteria only got looser): no recheck, its merge candidate is kept.
  */
+export type RelaxKeep = 'recheck' | 'continue' | 'mergeable';
 export const BLOCK_TRANSITIONS: {
   block: Record<BlockReason, { from: Status[]; to: Status | null }>;
-  resolve: Record<BlockResolution, { to: Status | null; needs: ('text' | 'acceptance')[]; cancelTicket: 'any' | 'escalated' | 'without_output'; withOutput?: { to: Status } }>;
+  resolve: Record<BlockResolution, { to: Status | null; needs: ('text' | 'acceptance')[]; cancelTicket: 'any' | 'escalated' | 'without_output'; keep?: Record<RelaxKeep, Status | null> }>;
 } = {
   block: {
     escalated:       { from: ['ready', 'in_progress', 'in_review'], to: 'ready' },
@@ -81,8 +88,8 @@ export const BLOCK_TRANSITIONS: {
   },
   resolve: {
     clarify:         { to: 'specified', needs: ['text'], cancelTicket: 'any' },
-    // A finished output is checked and reviewed again against the new criteria (no rework); the item is In review meanwhile.
-    relax:           { to: 'ready', needs: ['acceptance'], cancelTicket: 'without_output', withOutput: { to: 'in_review' } },
+    // A kept ticket (see `keep` above) is not cancelled; anything else open is (the item is Ready for a new ticket).
+    relax:           { to: 'ready', needs: ['acceptance'], cancelTicket: 'without_output', keep: { recheck: 'in_review', continue: null, mergeable: 'in_review' } },
     change_approach: { to: null, needs: [], cancelTicket: 'escalated' },
     drop:            { to: 'dropped', needs: [], cancelTicket: 'any' },
   },
@@ -566,8 +573,8 @@ export class Roadmap {
    * Cancelling the item's ticket is the orchestrator's part (orchestrator/feedback.ts), after this.
    */
   resolveBlock(id: string, r: { resolution: BlockResolution; text?: string | null; acceptance?: string[]; knowledgeId?: string | null; questionId?: string | null;
-    /** The item's open ticket is kept with its finished output (the row's `withOutput`): the item goes to `withOutput.to`. */
-    keptTicket?: string | null }): Item {
+    /** The item's open ticket is kept (the row's `keep`): the item goes to `status`, which the caller took from `keep`. */
+    kept?: { ticketId: string; as: RelaxKeep; status: Status } | null }): Item {
     return tx(this.db, () => {
       const before = this.mustLive(id);
       if (!before.blocked) throw new RoadmapError(`"${before.title}" is not blocked.`, 409);
@@ -578,11 +585,11 @@ export class Roadmap {
       const links = r.knowledgeId && !before.links.some(l => l.type === 'knowledge' && l.ref === r.knowledgeId)
         ? [...before.links, clean({ type: 'knowledge', ref: r.knowledgeId, note: `The owner's answer: ${BLOCK_OPTION_LABELS[r.resolution]}` })] : before.links;
       this.db.prepare('UPDATE roadmap_items SET status=?, acceptance=?, links=?, blocked=NULL, updated_at=? WHERE id=?')
-        .run((r.keptTicket && rule.withOutput ? rule.withOutput.to : rule.to) ?? before.status, JSON.stringify(acceptance), JSON.stringify(links), nowIso(), id);
+        .run((r.kept ? r.kept.status : rule.to) ?? before.status, JSON.stringify(acceptance), JSON.stringify(links), nowIso(), id);
       const after = this.item(id)!;
       this.record(before.projectId, id, { kind: 'owner' }, 'unblock', before, after, `Resolved: ${BLOCK_OPTION_LABELS[r.resolution]}`,
         { resolution: r.resolution, blocked: before.blocked, questionId: r.questionId ?? before.blocked.questionId, knowledgeId: r.knowledgeId ?? null,
-          ...(r.text ? { answer: r.text } : {}), ...(r.keptTicket ? { keptTicket: r.keptTicket } : {}) });
+          ...(r.text ? { answer: r.text } : {}), ...(r.kept ? { keptTicket: r.kept.ticketId, keptAs: r.kept.as } : {}) });
       return after;
     });
   }

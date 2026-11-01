@@ -261,7 +261,7 @@ const TARGET_ROOM: Record<'spec' | 'design' | 'tech', string> = { spec: 'the Pro
 /** What each resolution needs and does (server/core/roadmap.ts BLOCK_TRANSITIONS.resolve), in words. */
 const BLOCK_NEEDS: Record<BlockResolution, (room: string) => string> = {
   clarify: room => `Needs your clarification (text). It goes to ${room} to update the document; the item goes back to Specified and its ticket is cancelled.`,
-  relax: () => 'Needs the new acceptance criteria (edit the list). A finished output is checked and reviewed again against them, so it can merge without rework; with no output yet, the ticket is cancelled and the item is Ready.',
+  relax: () => 'Needs the new acceptance criteria (edit the list). Work already done is kept: an approved output stays mergeable, rework in progress goes on, and a finished output is checked and reviewed again against them. With no output yet, the ticket is cancelled and the item is Ready.',
   change_approach: () => 'Nothing more. The CTO tries another way; an escalated ticket is cancelled, a running one goes on.',
   drop: () => 'Nothing more. The item is dropped and its ticket cancelled.',
 };

@@ -85,7 +85,7 @@ test('resolve: every resolution follows BLOCK_TRANSITIONS; its needs are enforce
     assert.equal(t.rm.item(item.id)!.blocked?.reason, 'escalated', 'a refused resolution changes nothing');
     const after = t.rm.resolveBlock(item.id, { resolution, text: 'Scores are integers', acceptance: ['scores to one decimal'], knowledgeId: 'kb_1' });
     assert.equal(after.status, rule.to ?? 'ready', resolution);
-    if (resolution === 'relax') assert.deepEqual(rule.withOutput, { to: 'in_review' }, 'a kept ticket\'s item goes to In review');
+    if (resolution === 'relax') assert.deepEqual(rule.keep, { recheck: 'in_review', continue: null, mergeable: 'in_review' }, 'a kept ticket\'s item: In review, or the running ticket\'s own status');
     assert.equal(after.blocked, null);
     assert.deepEqual(after.acceptance, resolution === 'relax' ? ['scores to one decimal'] : ['scores']);
     assert.ok(after.links.some(l => l.type === 'knowledge' && l.ref === 'kb_1'), 'the saved answer is linked on the item');
@@ -375,6 +375,67 @@ test('Relax keeps a ticket with a finished output: no cancel, the item is In rev
   assert.deepEqual([ev.payload.resolution, ev.payload.cancelledTicket, ev.payload.recheckedTicket], ['relax', null, t.id]);
   assert.match(renderEvents([ev], { topic: () => undefined }), /keeps its finished output, which goes back through checks and review/);
   assert.equal(a.roadmap.item(item.id)!.status, 'in_review', 'the merge can move it to Done');
+});
+
+test('Relax keeps rework in progress (it goes on; its next output is reviewed against the new criteria) and an approved output waiting to merge (no re-review)', async () => {
+  const { app: a, project } = app;
+  const specIssue = (item: { id: string }, spec: { id: string }) => a.feedback.raiseSpecIssue(project.id, { itemId: item.id, target: 'spec', documentId: spec.id, text: 'Rounding is unspecified.' }).questionId;
+  const setState = (id: string, state: Record<string, unknown>) => a.db.prepare('UPDATE tickets SET state=? WHERE id=?').run(JSON.stringify(state), id);
+
+  // (a) Rework in progress: output 1 was reviewed with findings, the worker is producing output 2; a spec issue blocks the item.
+  const r = await setupItem('Relax rework');
+  const tr = a.tickets.create(project.id, r.item.id);
+  a.tickets.apply(tr.id, { type: 'start' }, 'cto');
+  setState(tr.id, { phase: 'working', attempt: 1, output: 2, paused: null, reachedReview: true });
+  assert.equal(a.feedback.relaxKeep(a.tickets.get(tr.id)!), 'continue');
+  const qr = specIssue(r.item, r.spec);
+  let res = await app.api(`/cto/questions/${qr}/answer`, { method: 'POST', body: { option: 1, acceptance: ['scores, rounded'] } });
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  const tAfter = a.tickets.get(tr.id)!;
+  assert.deepEqual([tAfter.state.phase, tAfter.state.attempt, tAfter.state.output], ['working', 1, 2], 'not cancelled, not rechecked: the worker goes on');
+  assert.ok(!a.tickets.log(tr.id).some(l => ['cancel', 'recheck'].includes((l.event as any).type)));
+  const itemR = a.roadmap.item(r.item.id)!;
+  assert.deepEqual([itemR.status, itemR.blocked, itemR.acceptance], ['in_review', null, ['scores, rounded']], 'it had reached review: In review, with the new criteria the next round reads');
+  let ev = ctoEvents('question_answered').find(e => e.payload.questionId === qr)!;
+  assert.deepEqual([ev.payload.cancelledTicket, ev.payload.recheckedTicket, ev.payload.kept], [null, null, { ticketId: tr.id, as: 'continue' }]);
+  assert.match(renderEvents([ev], { topic: () => undefined }), /goes on: its worker keeps producing the next output, which is reviewed against the new criteria/);
+  // Attempt 2's worker (a later output after a failed attempt) goes on too; one that never reached review leaves the item In progress.
+  const r2 = await setupItem('Relax attempt two');
+  const t2 = a.tickets.create(project.id, r2.item.id);
+  a.tickets.apply(t2.id, { type: 'start' }, 'cto');
+  setState(t2.id, { phase: 'working', attempt: 2, output: 1, paused: { reason: 'usage_limit', resumePhase: 'working' }, reachedReview: false });
+  res = await app.api(`/cto/questions/${specIssue(r2.item, r2.spec)}/answer`, { method: 'POST', body: { option: 1, acceptance: ['less'] } });
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  assert.deepEqual([a.tickets.get(t2.id)!.state.phase, a.tickets.get(t2.id)!.state.paused?.reason, a.roadmap.item(r2.item.id)!.status], ['working', 'usage_limit', 'in_progress']);
+
+  // (b) Approved and waiting to merge: stays mergeable as it is — no recheck, its merge candidate is kept.
+  const m = await setupItem('Relax mergeable');
+  const tm = a.tickets.create(project.id, m.item.id);
+  a.tickets.apply(tm.id, { type: 'start' }, 'cto');
+  a.db.prepare('INSERT INTO ticket_outputs (id, ticket_id, attempt, output, commit_sha, worker_node_id, report, created_at) VALUES (?,?,?,?,?,?,?,?)')
+    .run('to_relax_m', tm.id, 1, 1, 'cafe', null, null, new Date().toISOString());
+  setState(tm.id, { phase: 'awaiting_merge', attempt: 1, output: 1, paused: null, reachedReview: true });
+  a.db.prepare(`INSERT INTO ticket_merges (id, ticket_id, project_id, attempt, output, commit_sha, eligible, reasons, reason_codes, status, base_sha, changed_paths, diff_stat, created_at)
+    VALUES ('tm_relax_m', ?, ?, 1, 1, 'cafe', 1, '[]', '[]', 'ready_to_merge', NULL, '[]', NULL, ?)`).run(tm.id, project.id, new Date().toISOString());
+  assert.equal(a.feedback.relaxKeep(a.tickets.get(tm.id)!), 'mergeable');
+  const qm = specIssue(m.item, m.spec);
+  res = await app.api(`/cto/questions/${qm}/answer`, { method: 'POST', body: { option: 1, acceptance: ['scores'] } });
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  await a.controller.idle();
+  assert.equal(a.tickets.get(tm.id)!.state.phase, 'awaiting_merge');
+  assert.ok(!a.tickets.log(tm.id).some(l => ['cancel', 'recheck'].includes((l.event as any).type)));
+  assert.equal(a.controller.checks(tm.id).length, 0, 'not checked again');
+  assert.equal(a.db.prepare("SELECT status FROM ticket_merges WHERE id='tm_relax_m'").get()!.status, 'ready_to_merge', 'the merge candidate stays');
+  assert.deepEqual([a.roadmap.item(m.item.id)!.status, a.roadmap.item(m.item.id)!.blocked], ['in_review', null]);
+  ev = ctoEvents('question_answered').find(e => e.payload.questionId === qm)!;
+  assert.deepEqual(ev.payload.kept, { ticketId: tm.id, as: 'mergeable' });
+  assert.match(renderEvents([ev], { topic: () => undefined }), /stays mergeable as it is/);
+
+  // (c) Not kept: attempt 1's worker still producing its first output is cancelled as before.
+  const f = await setupItem('Relax first output');
+  const tf = a.tickets.create(project.id, f.item.id);
+  a.tickets.apply(tf.id, { type: 'start' }, 'cto');
+  assert.equal(a.feedback.relaxKeep(a.tickets.get(tf.id)!), null);
 });
 
 test('Relax without a finished output cancels the ticket (Ready); Clarify and Drop cancel even with one', async () => {

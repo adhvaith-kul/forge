@@ -172,7 +172,7 @@ function renderEvent(e: CtoEvent, lookup: { topic: (discussionId: string) => str
         (p.designChange ? (p.designChange.status === 'approved'
           ? `\nThe design change for ticket ${p.designChange.ticketId} is approved: it is now part of the binding design, and the app gives it to the worker and the reviewers.`
           : `\nThe design change for ticket ${p.designChange.ticketId} was declined: the approved design stays binding.`) : '') +
-        `${p.resolution ? `\nThis resolved the block on roadmap item ${p.itemId}${p.cancelledTicket ? `; ticket ${p.cancelledTicket} was cancelled` : ''}${recheckNote(p)}. ${resolutionNext(p.resolution, !!p.recheckedTicket)}` : ''}` +
+        `${p.resolution ? `\nThis resolved the block on roadmap item ${p.itemId}${p.cancelledTicket ? `; ticket ${p.cancelledTicket} was cancelled` : ''}${keptNote(p)}. ${resolutionNext(p.resolution, keptAs(p))}` : ''}` +
         `${Array.isArray(p.supersededQuestions) && p.supersededQuestions.length ? `\nQuestions ${p.supersededQuestions.map((x: string) => `[${x}]`).join(', ')} about the same block were closed as superseded.` : ''}` +
         `${p.roomMessageId ? `\nThe owner's clarification was posted in the ${p.room} room (message ${p.roomMessageId}) for its lead to update the document.` : ''}`;
     case 'ci_completed':
@@ -195,7 +195,7 @@ function renderEvent(e: CtoEvent, lookup: { topic: (discussionId: string) => str
         `${untrusted('worker-spec-gaps', gaps.join('\n'))}\nIf the owner must decide, raise it with spec_issue_raise (it posts to the room that owns the document, blocks the item and asks the owner); otherwise answer the worker yourself.`;
     }
     case 'block_resolved':
-      return `The owner resolved the block on roadmap item ${p.itemId}: ${p.label}${p.text ? ` — ${p.text}` : ''}${p.cancelledTicket ? `; ticket ${p.cancelledTicket} was cancelled` : ''}${recheckNote(p)}. ${resolutionNext(p.resolution, !!p.recheckedTicket)}` +
+      return `The owner resolved the block on roadmap item ${p.itemId}: ${p.label}${p.text ? ` — ${p.text}` : ''}${p.cancelledTicket ? `; ticket ${p.cancelledTicket} was cancelled` : ''}${keptNote(p)}. ${resolutionNext(p.resolution, keptAs(p))}` +
         `${p.roomMessageId ? `\nThe owner's clarification was posted to the room that owns the document (message ${p.roomMessageId}).` : ''}`;
     case 'ticket_escalated':
       return `Ticket ${p.ticketId} was escalated to the owner: ${p.reason}. Their Needs you inbox has question [${p.questionId}]. Add your diagnosis with status_post if useful.`;
@@ -237,13 +237,27 @@ function renderEvent(e: CtoEvent, lookup: { topic: (discussionId: string) => str
 }
 
 /** What a resolution means for the CTO (docs/ORCHESTRATOR.md §2.2a), fixed per resolution. */
-/** Relax kept a ticket with a finished output (§2.2a): it is checked and reviewed again, not cancelled. */
-function recheckNote(p: Record<string, any>): string {
-  return p.recheckedTicket ? `; ticket ${p.recheckedTicket} keeps its finished output, which goes back through checks and review against the new criteria` : '';
+/** How Relax kept the item's ticket (§2.2a; `kept.as`, or the older `recheckedTicket` field of earlier events). */
+function keptAs(p: Record<string, any>): 'recheck' | 'continue' | 'mergeable' | null {
+  if (p.kept && ['recheck', 'continue', 'mergeable'].includes(p.kept.as)) return p.kept.as;
+  return p.recheckedTicket ? 'recheck' : null;
 }
 
-function resolutionNext(resolution: unknown, rechecked = false): string {
-  if (resolution === 'relax' && rechecked) return 'The owner changed its acceptance criteria; the item is In review while the kept output is checked and reviewed again. No new ticket: follow its review and merge as usual.';
+/** Relax kept a ticket (§2.2a): it is not cancelled. */
+function keptNote(p: Record<string, any>): string {
+  const id = p.kept?.ticketId ?? p.recheckedTicket;
+  switch (keptAs(p)) {
+    case 'recheck': return `; ticket ${id} keeps its finished output, which goes back through checks and review against the new criteria`;
+    case 'continue': return `; ticket ${id} goes on: its worker keeps producing the next output, which is reviewed against the new criteria`;
+    case 'mergeable': return `; ticket ${id} keeps its approved output, which stays mergeable as it is (the criteria only got looser)`;
+    default: return '';
+  }
+}
+
+function resolutionNext(resolution: unknown, kept: 'recheck' | 'continue' | 'mergeable' | null = null): string {
+  if (resolution === 'relax' && kept === 'recheck') return 'The owner changed its acceptance criteria; the item is In review while the kept output is checked and reviewed again. No new ticket: follow its review and merge as usual.';
+  if (resolution === 'relax' && kept === 'continue') return 'The owner changed its acceptance criteria; the running ticket goes on and its next output is reviewed against them. No new ticket.';
+  if (resolution === 'relax' && kept === 'mergeable') return 'The owner changed its acceptance criteria; the approved output is not reviewed again and can be merged now. No new ticket.';
   switch (resolution) {
     case 'clarify': return 'The item is back in Specified: the rooms update the documents and the owner marks it Ready again; no ticket until then.';
     case 'relax': return 'The owner changed its acceptance criteria and it is Ready: cut a new ticket with the new criteria.';
