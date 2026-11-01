@@ -338,8 +338,17 @@ stage; its discussions are **chapters** (`server/core/rooms.ts`, `server/http/ap
   participant), so each chapter starts a fresh native session with that catch-up, and confirming a chapter ends its
   sessions (`engine.endDiscussion`): sessions rotate at every boundary. **GPT** is stateless: each turn gets the briefing
   and the current chapter's bounded transcript only.
-- **The room's document** is shared by all its chapters (`artifacts.forDiscussion` prefers the room's document of the
-  stage's kind), so a chapter continues the same spec, design or technical design.
+- **The room's document** is shared by all its chapters and recorded on the room (`groups.document_id`): the first
+  document created in a room becomes its document (rooms that existed before got the one the old lookup chose: the
+  oldest of the stage's kind, else the oldest); the owner can make another document of the room or project the room's
+  document (`PUT /groups/:id/document`). `artifacts.forDiscussion` reads it, so a chapter continues the same spec, design
+  or technical design and nothing guesses which document is "the spec".
+- **Sections changed per version** are recorded with each version (`artifact_versions.sections`, `[{ path, change }]`):
+  an agent's `edit_document` records the section it targeted (its exact path in the new version), an owner edit or
+  restore the exact per-section comparison with the parent (a section's own text, heading to the next heading; no
+  similarity matching). `GET /documents/:id` returns `changes` (each section changed since the approved version, with
+  the versions that changed it) and message `documentEdits` carry the section paths, so Define's Spec view marks and
+  scrolls to sections by exact path.
 - **Guests:** the owner may @mention any participant of the project's other rooms (one per handle, in stage order;
   members always win a clash; `@all` means the members only). The guest answers in this room's current chapter, in its own
   session there, and the reply is recorded here; room membership does not change. Guests are never default recipients.

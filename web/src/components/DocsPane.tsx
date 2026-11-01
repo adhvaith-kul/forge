@@ -290,7 +290,7 @@ function FocusedVersion({ detail, versionId, fromVersionId }: { detail: DocDetai
 }
 
 /** Rename in place: Enter or leaving the field saves, Esc cancels. */
-function DocTitle({ id, title, onDone }: { id: string; title: string; onDone: () => void }) {
+export function DocTitle({ id, title, onDone }: { id: string; title: string; onDone: () => void }) {
   const [t, setT] = useState(title);
   useEffect(() => setT(title), [title]);
   return (
@@ -303,7 +303,7 @@ function DocTitle({ id, title, onDone }: { id: string; title: string; onDone: ()
   );
 }
 
-function DocEditor({ detail, onDone }: { detail: DocDetail; onDone: () => void }) {
+export function DocEditor({ detail, onDone }: { detail: DocDetail; onDone: () => void }) {
   const [text, setText] = useState(detail.head.content ?? '');
   const [note, setNote] = useState('');
   const [base] = useState(detail.head.id);
@@ -337,7 +337,7 @@ function DocEditor({ detail, onDone }: { detail: DocDetail; onDone: () => void }
   );
 }
 
-function ProposalCard({ p, author }: { p: Proposal; author?: Participant }) {
+export function ProposalCard({ p, author }: { p: Proposal; author?: Participant }) {
   const [preview, setPreview] = useState<{ base: string; result: string; stale: boolean } | null>(null);
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -382,7 +382,7 @@ function ProposalCard({ p, author }: { p: Proposal; author?: Participant }) {
   );
 }
 
-function History({ detail, people }: { detail: DocDetail; people: Map<string, Participant> }) {
+export function History({ detail, people }: { detail: DocDetail; people: Map<string, Participant> }) {
   const versions = [...detail.versions].sort((a, b) => b.number - a.number);
   const [sel, setSel] = useState<string>(versions[0]?.id ?? '');
   const [pair, setPair] = useState<{ v: DocVersion; parent: DocVersion | null } | null>(null);
