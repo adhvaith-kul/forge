@@ -565,7 +565,7 @@ function ChapterDivider({ c, open, messages, people }: { c: ChapterView; open: b
         data-tip={c.summary || (pending ? 'Waiting for you to confirm its title' : `${c.messageCount} messages`)}>
         <Twisty open={open} />
         <span className="chapter-label">{dividerParts(c).join(' · ')}</span>
-        {pending && <Status kind="review" dot>title</Status>}
+        {pending && <Status kind="review" dot>to confirm</Status>}
       </RowButton>
       {open && (
         <div className="chapter-body">

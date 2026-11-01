@@ -287,10 +287,11 @@ export class Store {
   }
 
   // ---------- discussions ----------
-  createDiscussion(d: { groupId: string; topic?: string; mode?: Mode }): Discussion {
+  /** `untitled`: a room's chapter, titled only when it is closed (otherwise an empty topic gets the date and time). */
+  createDiscussion(d: { groupId: string; topic?: string; mode?: Mode; untitled?: boolean }): Discussion {
     const g = this.group(d.groupId); if (!g) throw new Error('group not found');
     const id = newId('d_');
-    const topic = d.topic?.trim() || defaultDiscussionName(new Date());
+    const topic = d.topic?.trim() || (d.untitled ? '' : defaultDiscussionName(new Date()));
     this.db.prepare(`INSERT INTO discussions (id, group_id, topic, mode, auto_limit, settle_ceiling, approve_each, created_at)
       VALUES (?,?,?,?,?,?,?,?)`).run(id, g.id, topic, d.mode ?? g.defaultMode, g.autoLimit, g.settleCeiling, g.approveEach ? 1 : 0, nowIso());
     this.touchGroup(g.id);

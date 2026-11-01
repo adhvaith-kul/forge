@@ -6,7 +6,7 @@ import type { RoomView, SearchResult } from '../types.ts';
 import { Button, Icon, IconButton, LinkButton, RowButton, Status, Twisty, cx } from '../ui/index.ts';
 import { digitKeys } from '../shortcuts.ts';
 import type { StageLine } from '../stageStatus.ts';
-import { chapterDate, chapterTitle, dividerParts, pastChapters } from '../chapters.ts';
+import { chapterTitle, dividerParts, pastChapters } from '../chapters.ts';
 import { RoadmapOutline } from './RoadmapOutline.tsx';
 
 export function Sidebar({ onNewProject, onProviders, onProjectSettings, onQuickSwitch }: {
@@ -102,7 +102,7 @@ function ChapterList({ room }: { room: RoomView }) {
                 <RowButton className="disc-item chapter-item" onClick={() => void openChapter(room.group.id, c.id)}
                   data-tip={pending ? 'Closed · waiting for you to confirm its title' : `${dividerParts(c).join(' · ')}${c.summary ? `\n${c.summary}` : ''}`}>
                   <span className="disc-topic">{chapterTitle(c)}</span>
-                  {pending ? <Status kind="review" dot>title</Status> : <span className="disc-date">{chapterDate(c.closedAt ?? c.createdAt)}</span>}
+                  {pending && <Status kind="review" dot>confirm</Status>}
                 </RowButton>
               </li>
             );

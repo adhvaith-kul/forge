@@ -310,6 +310,8 @@ void app.usage.refresh('openrouter');
 if (!app.store.projects().length) {
   const project = app.store.createProject({ name: 'Learning Platform', description: 'An adaptive learning product for professional certification.' });
   const group = app.store.createGroup({ projectId: project.id, name: 'Architecture', defaultMode: 'manual' });
+  // This group chat becomes the Product room (explicit; the others of its stage are archived by Rooms.ensure).
+  app.store.markRoom(group.id);
   app.store.addParticipant({ groupId: group.id, name: 'GPT', provider: 'chatgpt', model: 'fake-large', effort: 'high', roleTitle: 'Product Manager', color: '#2F7478' });
   app.store.addParticipant({ groupId: group.id, name: 'Claude', provider: 'claude-cli', model: 'fake-large', effort: 'high', roleTitle: 'Technical Lead', color: '#A24D37' });
   const firstDisc = app.store.createDiscussion({ groupId: group.id, topic: 'Assessment engine' });
@@ -345,6 +347,72 @@ if (!app.store.projects().length) {
   // Dev-only (AL_DEV_SEED_THREAD=1): a filled thread in the first discussion (prose, a long reply, a merged document range,
   // a retried failure), for the message-anatomy screenshots in .tmp/ux-measure.ts.
   if (process.env.AL_DEV_SEED_THREAD === '1') seedThread(project.id, group.id, firstDisc.id);
+  // The rooms (Product from "Architecture", Design from "Screens", Engineering new), each with several past chapters.
+  await app.rooms.ensure(project.id);
+  seedChapters(project.id);
+}
+// Every project has its rooms (the server also does this at startup, before this seed ran).
+for (const p of app.store.projects()) await app.rooms.ensure(p.id);
+
+/**
+ * Dev-only: past chapters in each room (docs/ARCHITECTURE.md §6.7), oldest first, a few days apart — closed ones with a
+ * confirmed title and summary, and in the Design room one closed chapter waiting for the owner to confirm the designer's
+ * proposal (the amber bar above the composer). Chapters are discussions; their dates are set explicitly.
+ */
+function seedChapters(projectId: string) {
+  type Line = [who: 'owner' | 0 | 1, text: string];
+  type Seed = { title: string; summary: string; daysAgo: number; lines: Line[]; decisions?: string[]; proposed?: boolean };
+  const seeds: Record<'define' | 'design' | 'plan', Seed[]> = {
+    define: [
+      { title: 'Who the product is for', daysAgo: 9, decisions: ['Target certification candidates, not schools'],
+        summary: 'We settled on certification candidates as the first users and left schools for later. Success is a pass rate above the national average after six weeks.',
+        lines: [['owner', '@GPT who exactly is this for?'], [0, 'Certification candidates studying alone, mostly on a phone in short sessions.'], [1, 'That rules out heavy authoring tools for now.']] },
+      { title: 'Scope of the first release', daysAgo: 6, decisions: ['Practice sessions before mock exams', 'No offline mode in v1'],
+        summary: 'The first release has practice sessions with immediate feedback and a results screen. Mock exams and offline mode wait for v2.',
+        lines: [['owner', '@all what is the smallest useful first release?'], [0, 'Practice sessions with feedback, nothing else.'], [1, 'Agreed; offline sync doubles the work.']] },
+      { title: 'Scoring and partial credit', daysAgo: 3, decisions: ['No partial credit'],
+        summary: 'Questions are scored right or wrong; partial credit is out because the exam itself has none. Scores are stored per attempt with the rubric version.',
+        lines: [['owner', '@TechLead can we support partial credit later?'], [1, 'Yes, if every score records its rubric version.'], [0, 'The real exam has no partial credit, so we leave it out.']] },
+    ],
+    design: [
+      { title: 'Practice flow', daysAgo: 5, summary: 'Three screens: the question list, a question, and the results. Every control is keyboard-reachable.',
+        lines: [['owner', '@Designer start from the approved spec.'], [0, 'Drafted the three screens with mockups.']] },
+      { title: 'Results screen', daysAgo: 2, summary: 'Results show the score and the wrong answers with the correct one. The PM asked for a retry button.',
+        lines: [['owner', '@Designer should results show the correct answers?'], [0, 'Yes, for wrong items only.'], [1, 'And a "Practice again" button.']] },
+      { title: 'Progress indicator', daysAgo: 1, proposed: true, summary: 'A progress bar on the question screen, announced to screen readers as "Question n of m".',
+        lines: [['owner', '@Designer people lose track of where they are.'], [0, 'Added a progress bar with an accessible label.']] },
+    ],
+    plan: [
+      { title: 'Attempt storage', daysAgo: 4, decisions: ['Attempts are an append-only log'],
+        summary: 'Attempts are stored as an append-only event log; scores are a projection that can be replayed after a rubric change.',
+        lines: [['owner', '@TechLead how do we store attempts?'], [0, 'An append-only log; scores are derived.'], [1, 'Fine by product, as long as results stay instant.']] },
+      { title: 'Breaking down practice sessions', daysAgo: 2, summary: 'Practice sessions split into five steps: the session API, the question list, the question screen, scoring and results.',
+        lines: [['owner', '@TechLead break practice sessions into steps.'], [0, 'Five steps, each one change with tests.']] },
+    ],
+  };
+  for (const room of app.rooms.view(projectId)) {
+    const people = room.participants;
+    for (const s of seeds[room.stage]) {
+      const at = (h: number) => new Date(Date.now() - s.daysAgo * 86_400_000 + h * 3600_000).toISOString();
+      const d = app.store.createDiscussion({ groupId: room.group.id, topic: '', untitled: true });
+      for (const [i, [who, text]] of s.lines.entries()) {
+        const m = who === 'owner'
+          ? app.store.appendMessage({ discussionId: d.id, authorKind: 'owner', text, targets: [people[0].id] }).message
+          : app.store.appendMessage({ discussionId: d.id, authorKind: 'agent', participantId: people[who].id, text }).message;
+        app.db.prepare('UPDATE messages SET created_at=? WHERE id=?').run(at(i * 0.1), m.id);
+      }
+      for (const title of s.decisions ?? []) {
+        const k = app.kb.create({ projectId, kind: 'decision', title, proposedBy: people[0].id, discussionId: d.id });
+        app.kb.setStatus(k.id, 'approved');
+      }
+      app.db.prepare('UPDATE discussions SET created_at=? WHERE id=?').run(at(0), d.id);
+      if (s.proposed) {
+        app.store.updateDiscussion(d.id, { chapterState: 'proposed', closedAt: at(1), proposedTitle: s.title, proposedSummary: s.summary });
+      } else {
+        app.store.updateDiscussion(d.id, { status: 'ended', endedAt: at(1), chapterState: 'closed', closedAt: at(1), topic: s.title, chapterSummary: s.summary });
+      }
+    }
+  }
 }
 
 /** Dev-only: a thread that shows every part of a message (docs/DESIGN.md → Message anatomy). */
