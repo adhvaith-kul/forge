@@ -12,7 +12,7 @@ export const cx = (...parts: (string | false | null | undefined)[]) => parts.fil
  *  (navigation to another place is LinkButton in ui/Primitives.tsx, never a Button)
  *  - more: shows or hides more of the same place (a chevron that turns, needs aria-expanded or aria-pressed)
  */
-type Variant = 'primary' | 'secondary' | 'danger' | 'more';
+type Variant = 'primary' | 'positive' | 'secondary' | 'danger' | 'more';
 
 export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: Variant;

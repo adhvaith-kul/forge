@@ -211,7 +211,7 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
   font-size: var(--text-chat); line-height: var(--lh-chat); caret-color: var(--accent); }
 .input-wrap textarea::placeholder { color: var(--ink-3); }
 .input-wrap textarea:focus-visible { outline: none; }
-.send-btn { background: var(--accent); color: var(--accent-ink); }
+.send-btn { background: var(--primary); color: var(--primary-ink); }
 .send-btn:hover:not(:disabled) { background: var(--ink); color: var(--canvas); }
 .send-btn:disabled { background: transparent; color: var(--ink-3); opacity: 1; }
 .shortcuts { display: grid; grid-template-columns: auto 1fr; gap: var(--py-6) 2ch; margin: 0; font-size: var(--text-small); line-height: var(--lh-small); }
@@ -337,7 +337,7 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .chg .chg-kind { color: var(--chg, var(--ink-2)); }
 .chg-old { margin-top: var(--s-2); color: var(--ink-2); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--danger) 60%, transparent); }
 .chg-words { margin-top: var(--s-2); padding: var(--s-2) 1ch; border-radius: var(--r-control); background: var(--canvas);
-  font: var(--text-doc)/var(--lh-doc) var(--font-serif); font-feature-settings: var(--ff-doc); white-space: pre-wrap; color: var(--ink-2); }
+  font: var(--text-doc)/var(--lh-doc) var(--font-doc); font-feature-settings: var(--ff-doc); white-space: pre-wrap; color: var(--ink-2); }
 .chg-words ins { text-decoration: none; background: var(--approved-tint); color: var(--approved); }
 .chg-words del { background: var(--danger-tint); color: var(--danger); }
 
@@ -396,7 +396,7 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .outline-row:hover { color: var(--ink); }
 .chunk { padding: var(--s-3) 0; }
 .chunk-head { display: flex; justify-content: space-between; gap: 1ch; margin-bottom: var(--s-2); font-size: var(--text-ui); }
-.chunk-text { white-space: pre-wrap; font: var(--text-doc)/var(--lh-doc) var(--font-serif); font-feature-settings: var(--ff-doc); overflow-wrap: anywhere; max-width: var(--measure-doc); }
+.chunk-text { white-space: pre-wrap; font: var(--text-doc)/var(--lh-doc) var(--font-doc); font-feature-settings: var(--ff-doc); overflow-wrap: anywhere; max-width: var(--measure-doc); }
 .repos-section { gap: var(--s-2) var(--sx-2); }
 .repo-row { border-top: 1px solid var(--line); }
 
