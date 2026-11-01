@@ -1,9 +1,9 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import type { Discussion, Message, Participant } from '../types.ts';
-import { CTO_PARTICIPANT_ID, defaultTargets, ownerRecipients, isCommand, withCto } from '../lib.ts';
+import { CTO_PARTICIPANT_ID, CTO_PERSON, defaultTargets, ownerRecipients, isCommand, withCto } from '../lib.ts';
 import { attempt, openSettings, openWork, sendMessage, setState, useStore } from '../store.ts';
 import { api } from '../api.ts';
-import { Avatar, Button, ComboboxPopup, Icon, IconButton, MultiSelect, Popover, listKey, type ListOption, LinkButton, Chip } from '../ui/index.ts';
+import { RoleMark, ParticipantDot, Button, ComboboxPopup, Icon, IconButton, MultiSelect, Popover, listKey, type ListOption, LinkButton, Chip } from '../ui/index.ts';
 import { SHORTCUTS, is, keysOf } from '../shortcuts.ts';
 import { ShortcutRow } from './Settings.tsx';
 import { ModeMenu } from './ModeMenu.tsx';
@@ -82,14 +82,14 @@ export function Composer({ people, guests = [], guestRoom, onNewTopic, top, disc
     const q = suggest.query.toLowerCase();
     const list: ListOption[] = [
       ...people.map(p => ({ value: p.handle, label: `@${p.handle}`, text: p.handle, secondary: p.roleTitle || p.name,
-        leading: <Avatar name={p.name} color={p.color} size={20} /> })),
+        leading: <RoleMark p={p} /> })),
       ...(people.length > 1 ? [{ value: 'all', label: '@all', text: 'all', secondary: 'All agents in this chat',
-        leading: <span className="avatar avatar-all" aria-hidden="true">@</span> }] : []),
+        leading: <span className="role-mark role-mark-all" aria-hidden="true">@</span> }] : []),
       ...guestsFree.map(p => ({ value: p.handle, label: `@${p.handle}`, text: p.handle, secondary: `${p.roleTitle || p.name} · ${guestRoom?.get(p.id) ? `from the ${guestRoom.get(p.id)} chat` : 'from another chat'}`,
-        leading: <Avatar name={p.name} color={p.color} size={20} /> })),
+        leading: <RoleMark p={p} /> })),
       ...(addressable.length > people.length ? [{ value: 'CTO', label: '@CTO', text: 'CTO',
         secondary: workMode ? 'Chief Technology Officer · answers in this chat' : 'Chief Technology Officer · available when Work mode is on',
-        leading: <Avatar name="CTO" label="CTO" color="var(--ink)" size={20} /> }] : []),
+        leading: <RoleMark p={CTO_PERSON} /> }] : []),
     ];
     // Exact prefix match on the handle or the participant's name.
     return list.filter(o => o.value.toLowerCase().startsWith(q)
@@ -147,8 +147,8 @@ export function Composer({ people, guests = [], guestRoom, onNewTopic, top, disc
   };
 
   const recipientOptions: ListOption[] = [
-    ...(people.length > 1 ? [{ value: '__all', label: 'All agents', leading: <span className="avatar avatar-all" aria-hidden="true">@</span> }] : []),
-    ...people.map(p => ({ value: p.id, label: p.name, secondary: `@${p.handle}`, leading: <Avatar name={p.name} color={p.color} size={20} /> })),
+    ...(people.length > 1 ? [{ value: '__all', label: 'All agents', leading: <span className="role-mark role-mark-all" aria-hidden="true">@</span> }] : []),
+    ...people.map(p => ({ value: p.id, label: p.name, secondary: `@${p.handle}`, leading: <RoleMark p={p} /> })),
   ];
   const everyone = people.length > 1 && people.every(p => recipients.includes(p.id));
   const toggleRecipient = (v: string) => {
@@ -208,7 +208,7 @@ export function Composer({ people, guests = [], guestRoom, onNewTopic, top, disc
             <span className="to-chip fixed" data-tip={mentioned.length ? 'Recipients come from your @mentions' : undefined}>
               <span className="to-label">To</span>
               {recipients.map(id => byId.get(id)).filter(Boolean).map(p => (
-                <span key={p!.id} className="to-name"><Avatar name={p!.name} color={p!.color} size={16} />{p!.name}</span>
+                <span key={p!.id} className="to-name"><ParticipantDot color={p!.color} />{p!.name}</span>
               ))}
             </span>
           ) : (
@@ -218,7 +218,7 @@ export function Composer({ people, guests = [], guestRoom, onNewTopic, top, disc
                 <Chip className="to-chip" {...triggerProps} aria-label={`To: ${joinNames(recipientNames)}. Change recipients`}>
                   <span className="to-label">To</span>
                   {recipients.map(id => byId.get(id)).filter(Boolean).map(p => (
-                    <span key={p!.id} className="to-name"><Avatar name={p!.name} color={p!.color} size={16} />{p!.name}</span>
+                    <span key={p!.id} className="to-name"><ParticipantDot color={p!.color} />{p!.name}</span>
                   ))}
                 </Chip>
               )}

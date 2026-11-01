@@ -6,8 +6,9 @@ import {
   Ellipsis, Eye, FileText, FlaskConical, GitBranch, Gauge, History, House, Inbox, Library, Link, Maximize2, Menu, Minus,
   Network, NotebookText, PanelLeft, PanelRight, PenLine, PenTool, Pencil, Play, Plug, Plus, Reply, RotateCw, Search,
   Settings, ShieldCheck, Square, SquareTerminal, Ticket, Upload, Wrench, WrapText, X, CornerDownRight,
-  GitPullRequestArrow, type LucideIcon,
+  GitPullRequestArrow, ClipboardList, CodeXml, Compass, BookOpen, ChartLine, Bot, type LucideIcon,
 } from 'lucide-react';
+import type { RoleIcon } from '../roleIcons.ts';
 
 const ICONS: Record<string, LucideIcon> = {
   plus: Plus,
@@ -70,4 +71,28 @@ export function Icon({ name, size = 16, label }: { name: IconName | string; size
   const a11y = label ? { role: 'img' as const, 'aria-label': label } : { 'aria-hidden': true as const };
   if (!Glyph) return <svg width={size} height={size} viewBox="0 0 24 24" {...a11y} />;
   return <Glyph size={size} strokeWidth={1.75} absoluteStrokeWidth={false} {...a11y} />;
+}
+
+/**
+ * Role icons (web/src/roleIcons.ts → Lucide): one explicit entry per id; RoleMark draws them. Where a role also appears
+ * in the org chart (designer, reviewer, QA, security, writer, engineer = worker) it uses the same glyph.
+ */
+export const ROLE_GLYPHS: Record<RoleIcon, LucideIcon> = {
+  pm: ClipboardList,
+  'tech-lead': CodeXml,
+  designer: PenTool,
+  cto: Compass,
+  engineer: Wrench,
+  reviewer: Eye,
+  qa: FlaskConical,
+  security: ShieldCheck,
+  writer: PenLine,
+  researcher: BookOpen,
+  analyst: ChartLine,
+  generic: Bot,
+};
+
+export function RoleGlyph({ icon, size }: { icon: RoleIcon; size: number }) {
+  const Glyph = ROLE_GLYPHS[icon];
+  return Glyph ? <Glyph size={size} strokeWidth={2} aria-hidden={true} /> : null;
 }

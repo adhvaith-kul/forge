@@ -23,7 +23,7 @@ export const DESIGNER_ROLE_PROMPT = `You are the product's UI/UX designer. You t
 /** The designer participant (Claude Code on the owner's plan). */
 export function designerParticipant(model = DESIGNER_DEFAULT_MODEL, effort: string | null = DESIGNER_DEFAULT_EFFORT) {
   return { name: 'Designer', handle: DESIGNER_HANDLE, provider: 'claude-cli' as const, model, effort: effort as Effort | null, roleTitle: 'UI/UX Designer',
-    rolePrompt: DESIGNER_ROLE_PROMPT, color: '#8e5bd0' };
+    rolePrompt: DESIGNER_ROLE_PROMPT, color: '#8e5bd0', icon: 'designer' as const };
 }
 
 /** Standing instructions added to every participant's turn in a design discussion. */

@@ -240,12 +240,29 @@ select.control, .field select, .kb-form select { padding-right: 3ch; }
 .status-error { color: var(--danger); }
 .status-neutral, .status-progress { color: var(--ink-2); }
 
-/* ---------- Avatar: a coloured rounded square with initials ---------- */
-.avatar {
-  display: inline-grid; place-items: center; flex: none; border-radius: var(--r-control); background: var(--ink-3);
-  color: var(--canvas); font-family: var(--font-ui); font-weight: var(--w-strong); line-height: 1; user-select: none;
+/* ---------- RoleMark: the participant's colour as a soft tint, its role icon (or initials) in its name colour ----------
+   --pf: the participant's fill, --pc: its AA name colour (set inline by RoleMark). The tint is --mark-pct of the fill in
+   the canvas (17% dark, 14% light); icons are drawn in --pc (≥ 6.2:1 dark, ≥ 4.3:1 light), initials in --pc with 15% ink
+   so text stays ≥ 4.5:1 in light mode too (docs/DESIGN.md → Participants). */
+.role-mark {
+  display: inline-grid; place-items: center; flex: none; border-radius: var(--r-mark);
+  background: color-mix(in srgb, var(--pf, var(--ink-3)) var(--mark-pct), var(--canvas)); color: var(--pc, var(--ink-2));
+  font-family: var(--font-ui); font-weight: var(--w-strong); line-height: 1; letter-spacing: 0; user-select: none;
 }
-.avatar-owner { background: var(--primary); color: var(--primary-ink); }
+.role-mark-initials { color: color-mix(in srgb, var(--pc, var(--ink-2)) 85%, var(--ink)); }
+.participant-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--ink-3); }
+/* "@all" / "All agents" in pickers: a neutral outlined mark of the same size. */
+.role-mark-all { width: 20px; height: 20px; background: transparent; color: var(--ink-2); font-size: var(--text-micro); box-shadow: inset 0 0 0 1px var(--line-strong); }
+
+/* RoleIconPicker: the marks in a grid of native radios (arrow keys move the choice). */
+.role-picker { margin: 0; padding: 0; border: 0; min-width: 0; }
+.role-picker-grid { display: flex; flex-wrap: wrap; gap: var(--gx-4); }
+.role-picker-option { position: relative; display: inline-grid; place-items: center; width: var(--row-lg); height: var(--row-lg);
+  border-radius: var(--r-control); box-shadow: inset 0 0 0 1px transparent; cursor: pointer; }
+.role-picker-option:hover { background: var(--surface-hover); }
+.role-picker-option input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer; }
+.role-picker-option:has(input:checked) { background: var(--sel-bg); box-shadow: inset 0 0 0 1px var(--line-strong); }
+.role-picker-option:has(input:focus-visible) { outline: var(--focus-ring); outline-offset: 1px; }
 
 /* ---------- Banner ---------- */
 .banner { display: flex; align-items: center; gap: 1ch; padding: var(--py-6) 2ch; font-size: var(--text-ui); line-height: var(--lh-ui); color: var(--ink);

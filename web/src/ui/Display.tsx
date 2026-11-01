@@ -1,7 +1,8 @@
-// Display components: Tabs, Status, Avatar, Banner, Toast, EmptyState.
+// Display components: Tabs, Status, RoleMark, Banner, Toast, EmptyState.
 import { forwardRef, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
 import { Button, cx } from './Button.tsx';
-import { Icon } from './Icon.tsx';
+import { Icon, RoleGlyph } from './Icon.tsx';
+import type { RoleIcon } from '../roleIcons.ts';
 import { initials, participantFill, participantInk } from '../lib.ts';
 
 /** Tabs with roving tabindex: one tab stop, arrow keys move between tabs. */
@@ -52,17 +53,24 @@ export function ParticipantName({ color, children, className, tip }: { color?: s
 }
 
 /**
- * A participant's avatar: initials of the name, or an explicit `label` where initials would mislead (the CTO is "CTO",
- * not "CT"). Three-letter labels use the owner's smaller type so they fit the square.
+ * A participant's role mark (docs/DESIGN.md → Participants): a small rounded square tinted with the participant's colour,
+ * holding the Lucide icon of its role (`icon`, an explicit field) in the participant's name colour; initials when it has
+ * no icon. Sizes: 18–24px (never smaller, so initials stay readable). Decorative: the name is always next to it.
  */
-export function Avatar({ name, color, size = 28, owner, label }: { name: string; color?: string; size?: number; owner?: boolean; label?: string }) {
-  const text = owner ? 'You' : label ?? initials(name);
+export function RoleMark({ p, size = 20 }: { p: { name: string; color?: string; icon?: RoleIcon | null }; size?: 18 | 20 | 24 }) {
+  const fill = participantFill(p.color);
+  const style = { width: size, height: size, '--pf': fill ?? 'var(--ink-3)', '--pc': participantInk(p.color) ?? 'var(--ink-2)' } as CSSProperties;
+  if (p.icon) return <span className="role-mark" aria-hidden="true" style={style}><RoleGlyph icon={p.icon} size={Math.round(size * 0.7)} /></span>;
   return (
-    <span className={cx('avatar', owner && 'avatar-owner')} aria-hidden="true"
-      style={{ width: size, height: size, fontSize: Math.round(size * (text.length > 2 ? 0.34 : 0.4)), background: owner ? undefined : participantFill(color) }}>
-      {text}
+    <span className="role-mark role-mark-initials" aria-hidden="true" style={{ ...style, fontSize: Math.max(10, Math.round(size * 0.55)) }}>
+      {initials(p.name)}
     </span>
   );
+}
+
+/** An 8px dot in the participant's colour, where the name is right beside it (the message box's To: chip). */
+export function ParticipantDot({ color }: { color?: string }) {
+  return <span className="participant-dot" aria-hidden="true" style={{ background: participantFill(color) }} />;
 }
 
 /**

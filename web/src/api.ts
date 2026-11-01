@@ -9,6 +9,7 @@ import type {
   InboxView,
 } from './types.ts';
 import type { Appearance } from './theme.ts';
+import type { RoleIcon } from './roleIcons.ts';
 
 export const token = document.querySelector<HTMLMetaElement>('meta[name="al-token"]')?.content ?? '';
 
@@ -30,7 +31,7 @@ export async function call<T>(method: string, path: string, body?: unknown): Pro
 }
 
 export interface NewParticipant {
-  name: string; handle?: string; provider: string; model: string; effort: Effort | null; roleTitle: string; rolePrompt: string; color: string;
+  name: string; handle?: string; provider: string; model: string; effort: Effort | null; roleTitle: string; rolePrompt: string; color: string; icon: RoleIcon | null;
 }
 
 export const api = {

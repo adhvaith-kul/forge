@@ -1,6 +1,6 @@
 import { memo, useState, type ReactNode } from 'react';
 import type { Message, Participant, Run } from '../types.ts';
-import { Avatar, Button, ClaudeStar, Collapsible, Icon, IconButton, Status, LinkButton, ParticipantName, Prose, Tag, cx } from '../ui/index.ts';
+import { RoleMark, Button, ClaudeStar, Collapsible, Icon, IconButton, Status, LinkButton, ParticipantName, Prose, Tag, cx } from '../ui/index.ts';
 import { Markdown } from './Markdown.tsx';
 import { REASON_LABEL, participantInk, startsWithMention, timeLabel } from '../lib.ts';
 import { api } from '../api.ts';
@@ -108,6 +108,7 @@ export const MessageItem = memo(function MessageItem({ m, people, byId, onReply,
     <article id={`m-${m.id}`} className={cx('msg', owner && 'msg-owner', superseded && 'superseded')}
       aria-label={`${name}, message ${m.seq}`}>
       <header className="msg-head">
+        {!owner && <RoleMark p={p ?? { name }} />}
         {owner ? <span className="msg-name msg-you">You</span> : <ParticipantName className="msg-name" color={p?.color}>{name}</ParticipantName>}
         {!owner && p?.roleTitle && <span className="msg-role">{p.roleTitle}</span>}
         {showTo && <span className="msg-to">→ {toNames.join(', ')}</span>}
@@ -206,7 +207,7 @@ export function LiveRun({ run, text, p }: { run: Run; text: string | undefined; 
   if (run.status === 'awaiting_approval') {
     return (
       <div className="approval-row">
-        <Avatar name={name} color={p?.color} size={24} />
+        <RoleMark p={p ?? { name }} />
         <span>{name} asks to reply automatically.</span>
         <Button variant="primary" size="sm" onClick={() => void attempt(() => api.approveRun(run.id))}>Approve</Button>
         <Button size="sm" onClick={() => void attempt(() => api.rejectRun(run.id))}>Skip</Button>
@@ -225,6 +226,7 @@ export function LiveRun({ run, text, p }: { run: Run; text: string | undefined; 
   return (
     <article className="msg" aria-live="polite" aria-busy="true">
       <header className="msg-head">
+        <RoleMark p={p ?? { name }} />
         <ParticipantName className="msg-name" color={p?.color} tip={`${run.modelRequested}${run.effort ? `, ${run.effort} effort` : ''}`}>{name}</ParticipantName>
         {p?.roleTitle && <span className="msg-role">{p.roleTitle}</span>}
         {run.automatic && <span className="msg-meta">Automatic</span>}
