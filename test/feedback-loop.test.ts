@@ -85,6 +85,7 @@ test('resolve: every resolution follows BLOCK_TRANSITIONS; its needs are enforce
     assert.equal(t.rm.item(item.id)!.blocked?.reason, 'escalated', 'a refused resolution changes nothing');
     const after = t.rm.resolveBlock(item.id, { resolution, text: 'Scores are integers', acceptance: ['scores to one decimal'], knowledgeId: 'kb_1' });
     assert.equal(after.status, rule.to ?? 'ready', resolution);
+    if (resolution === 'relax') assert.deepEqual(rule.withOutput, { to: 'in_review' }, 'a kept ticket\'s item goes to In review');
     assert.equal(after.blocked, null);
     assert.deepEqual(after.acceptance, resolution === 'relax' ? ['scores to one decimal'] : ['scores']);
     assert.ok(after.links.some(l => l.type === 'knowledge' && l.ref === 'kb_1'), 'the saved answer is linked on the item');
@@ -337,6 +338,74 @@ test('escalation: the item is blocked with the question; Relax needs new criteri
   assert.deepEqual([ev.payload.resolution, ev.payload.cancelledTicket], ['relax', t.id]);
   // A new ticket can be cut now.
   assert.equal(a.tickets.create(project.id, item.id).roadmapItemId, item.id);
+});
+
+test('Relax keeps a ticket with a finished output: no cancel, the item is In review, the same output goes back through checks and review', async () => {
+  const { app: a, project } = app;
+  const { item } = await setupItem('Relax kept');
+  const t = a.tickets.create(project.id, item.id);
+  a.tickets.apply(t.id, { type: 'start' }, 'cto');
+  // Its first output is recorded and approved, a merge candidate waits; then the CTO escalates (the item is blocked).
+  a.tickets.recordAttempt(t.id, 1, { worktreePath: '/nonexistent/relax-kept', branch: 'al/relax-kept-1', baseSha: 'abc' });
+  a.db.prepare('INSERT INTO ticket_outputs (id, ticket_id, attempt, output, commit_sha, worker_node_id, report, created_at) VALUES (?,?,?,?,?,?,?,?)')
+    .run('to_relax', t.id, 1, 1, 'f00dfeed', null, null, new Date().toISOString());
+  a.db.prepare('UPDATE tickets SET state=? WHERE id=?').run(JSON.stringify({ phase: 'awaiting_merge', attempt: 1, output: 1, paused: null, reachedReview: true }), t.id);
+  a.db.prepare(`INSERT INTO ticket_merges (id, ticket_id, project_id, attempt, output, commit_sha, eligible, reasons, reason_codes, status, base_sha, changed_paths, diff_stat, created_at)
+    VALUES ('tm_relax', ?, ?, 1, 1, 'f00dfeed', 0, '[]', '[]', 'awaiting_owner', NULL, '[]', NULL, ?)`).run(t.id, project.id, new Date().toISOString());
+  a.tickets.apply(t.id, { type: 'escalate', reason: 'One criterion cannot be met.' }, 'cto');
+  const qid = a.roadmap.item(item.id)!.blocked!.questionId!;
+  assert.ok(a.feedback.hasFinishedOutput(a.tickets.get(t.id)!));
+
+  const res = await app.api(`/cto/questions/${qid}/answer`, { method: 'POST', body: { option: 1, acceptance: ['scores, rounded'] } });
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  const after = a.roadmap.item(item.id)!;
+  assert.deepEqual([after.status, after.blocked, after.acceptance], ['in_review', null, ['scores, rounded']]);
+  const kept = a.tickets.get(t.id)!;
+  assert.notEqual(kept.state.phase, 'cancelled');
+  assert.deepEqual([kept.state.attempt, kept.state.output], [1, 1], 'the same output: no rework');
+  assert.ok(a.tickets.log(t.id).some(l => (l.event as any).type === 'recheck'));
+  assert.equal(a.db.prepare("SELECT status FROM ticket_merges WHERE id='tm_relax'").get()!.status, 'superseded', 'the old merge candidate waits for the new verdict');
+  await a.controller.idle();
+  // Checked again (no check commands: passed) and sent to review (this test project has no reviewers, so review pauses).
+  const checks = a.controller.checks(t.id);
+  assert.deepEqual(checks.map(c => [c.output, c.commitSha]), [[1, 'f00dfeed']]);
+  const now = a.tickets.get(t.id)!;
+  assert.deepEqual([now.state.phase, now.state.paused?.reason], ['reviewing', 'review_failed']);
+  const ev = ctoEvents('question_answered').find(e => e.payload.questionId === qid)!;
+  assert.deepEqual([ev.payload.resolution, ev.payload.cancelledTicket, ev.payload.recheckedTicket], ['relax', null, t.id]);
+  assert.match(renderEvents([ev], { topic: () => undefined }), /keeps its finished output, which goes back through checks and review/);
+  assert.equal(a.roadmap.item(item.id)!.status, 'in_review', 'the merge can move it to Done');
+});
+
+test('Relax without a finished output cancels the ticket (Ready); Clarify and Drop cancel even with one', async () => {
+  const { app: a, project } = app;
+  const withOutput = async (title: string) => {
+    const { item } = await setupItem(title);
+    const t = a.tickets.create(project.id, item.id);
+    a.tickets.apply(t.id, { type: 'start' }, 'cto');
+    a.db.prepare('INSERT INTO ticket_outputs (id, ticket_id, attempt, output, commit_sha, worker_node_id, report, created_at) VALUES (?,?,?,?,?,?,?,?)')
+      .run(`to_${title.replace(/\W/g, '')}`, t.id, 1, 1, 'beef', null, null, new Date().toISOString());
+    a.db.prepare('UPDATE tickets SET state=? WHERE id=?').run(JSON.stringify({ phase: 'awaiting_merge', attempt: 1, output: 1, paused: null, reachedReview: true }), t.id);
+    a.tickets.apply(t.id, { type: 'escalate', reason: 'stuck' }, 'cto');
+    return { item, t, qid: a.roadmap.item(item.id)!.blocked!.questionId! };
+  };
+  // Escalated while the worker was still producing output 1: nothing finished.
+  const { item: bare } = await setupItem('Relax bare');
+  const tb = a.tickets.create(project.id, bare.id);
+  a.tickets.apply(tb.id, { type: 'start' }, 'cto');
+  a.tickets.apply(tb.id, { type: 'escalate', reason: 'stuck' }, 'cto');
+  let r = await app.api(`/cto/questions/${a.roadmap.item(bare.id)!.blocked!.questionId}/answer`, { method: 'POST', body: { option: 1, acceptance: ['less'] } });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.deepEqual([a.roadmap.item(bare.id)!.status, a.tickets.get(tb.id)!.state.phase], ['ready', 'cancelled']);
+
+  const c = await withOutput('Clarify finished');
+  r = await app.api(`/cto/questions/${c.qid}/answer`, { method: 'POST', body: { option: 0, text: 'Scores are integers.' } });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.deepEqual([a.roadmap.item(c.item.id)!.status, a.tickets.get(c.t.id)!.state.phase], ['specified', 'cancelled']);
+  const d = await withOutput('Drop finished');
+  r = await app.api(`/cto/questions/${d.qid}/answer`, { method: 'POST', body: { option: 3 } });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.deepEqual([a.roadmap.item(d.item.id)!.status, a.tickets.get(d.t.id)!.state.phase], ['dropped', 'cancelled']);
 });
 
 test('change approach keeps the item Ready; drop drops it; a block without a question is resolved directly and the CTO is told', async () => {

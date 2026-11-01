@@ -513,8 +513,8 @@ export async function createApp(opts: AppOptions = {}) {
           }
           const r2 = feedbackService.resolveDirect(itemId, body);
           ctoService.blockResolved(r2.item.projectId, { itemId, resolution: String(body.resolution), label: BLOCK_OPTION_LABELS[body.resolution as never],
-            text: body.text ?? null, cancelledTicket: r2.cancelledTicket, roomMessageId: r2.roomMessageId });
-          return { cancelledTicket: r2.cancelledTicket, roomMessageId: r2.roomMessageId };
+            text: body.text ?? null, cancelledTicket: r2.cancelledTicket, recheckedTicket: r2.recheckedTicket, roomMessageId: r2.roomMessageId });
+          return { cancelledTicket: r2.cancelledTicket, recheckedTicket: r2.recheckedTicket, roomMessageId: r2.roomMessageId };
         } });
       registerRoomRoutes(r, { store, rooms: roomService });
       registerDesignRoutes(r, { store, artifacts, mockups, frames: mockupFrames, bus, settings: orchSettings, roadmap, notes: mockupNotes,

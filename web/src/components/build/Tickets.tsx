@@ -92,12 +92,12 @@ export function TicketsView() {
           ))}
         </div>
       </nav>
-      <section className="bt-detail" aria-label={ticket ? 'Ticket' : 'Needs you in Build'}>
+      <section className="bt-detail" aria-label={ticket ? 'Ticket' : 'Waiting for you in Build'}>
         {ticket ? <TicketView key={ticket.id} t={ticket} nav={nav(order, ticket.id)} />
           : open ? <EmptyState icon="search" title="Ticket not found">It is not part of this project.</EmptyState>
             : (
               <div className="bt-overview">
-                <SectionHeader as="h2" title="Needs you in Build" count={buildItems.length || null} />
+                <SectionHeader as="h2" title="Waiting for you" count={buildItems.length || null} meta="Inbox items in Build" />
                 <InboxList stage="build" emptyText="Merges to approve, the CTO's questions, agents waiting for input and escalations appear here." />
               </div>
             )}

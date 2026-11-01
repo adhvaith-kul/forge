@@ -170,6 +170,10 @@ export class Tickets {
           escalation = { reason: fx.reason, at: now, attempts: this.attempts(t.id).map(a => ({ number: a.number, outcome: a.outcome, failureReason: a.failureReason, findings: a.findings, branch: a.branch })) };
         }
       }
+      if (event.type === 'recheck') {
+        // The current output is judged again: its attempt is active again (it may have been marked failed or approved).
+        this.db.prepare('UPDATE ticket_attempts SET outcome=NULL, ended_at=NULL WHERE ticket_id=? AND number=?').run(t.id, t.state.attempt);
+      }
       if ((event.type === 'base_update' || event.type === 'owner_rejected') && r.state.phase === 'working') {
         // The approved output goes back to its worker: the attempt is active again.
         this.db.prepare('UPDATE ticket_attempts SET outcome=NULL, ended_at=NULL WHERE ticket_id=? AND number=?').run(t.id, t.state.attempt);
@@ -188,7 +192,7 @@ export class Tickets {
       this.db.prepare('UPDATE tickets SET state=?, escalation=?, updated_at=? WHERE id=?').run(JSON.stringify(r.state), escalation ? JSON.stringify(escalation) : null, now, t.id);
       this.db.prepare('INSERT INTO ticket_log (ticket_id, event, before, after, at) VALUES (?,?,?,?,?)')
         .run(t.id, JSON.stringify(event), JSON.stringify(t.state), JSON.stringify(r.state), now);
-      if (event.type === 'resume' || ['merged', 'cancelled', 'escalated'].includes(r.state.phase)) this.db.prepare('UPDATE tickets SET resume_action=NULL WHERE id=?').run(t.id);
+      if (event.type === 'resume' || event.type === 'recheck' || ['merged', 'cancelled', 'escalated'].includes(r.state.phase)) this.db.prepare('UPDATE tickets SET resume_action=NULL WHERE id=?').run(t.id);
       return { ticket: this.get(t.id)!, effects: r.effects.filter(fx => fx.type !== 'roadmap') };
     });
     this.onChange(out.ticket);

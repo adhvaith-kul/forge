@@ -6,13 +6,16 @@
 // Its model, effort, repository and reset are in Build's ⋯ (BuildSettingsDialog). Explicit server fields only.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { api } from '../../api.ts';
-import { attempt, loadReview, readPref, refreshCto, setState, useStore, writePref } from '../../store.ts';
-import type { CtoDecision, CtoNote, CtoNoteLog, CtoQuestion, CtoView, Ticket } from '../../types.ts';
+import { attempt, loadInbox, loadReview, readPref, refreshCto, setState, useStore, writePref } from '../../store.ts';
+import {
+  BLOCK_RESOLUTIONS, type BlockResolution, type CtoDecision, type CtoNote, type CtoNoteLog, type CtoQuestion, type CtoView, type RunConfigProposal, type Ticket,
+} from '../../types.ts';
+import { RunConfigSummary } from '../Run.tsx';
 import { CTO_PERSON, timeLabel } from '../../lib.ts';
 import { StarterChips } from '../Starters.tsx';
 import { Markdown } from '../Markdown.tsx';
 import {
-  Prose, Button, Checkbox, ClaudeStar, IconButton, ParticipantName, RoleMark, RowButton, Segmented, SplitView, confirmAction, cx,
+  Prose, Button, Checkbox, ClaudeStar, Icon, IconButton, ParticipantName, RoleMark, RowButton, Segmented, SplitView, confirmAction, cx,
 } from '../../ui/index.ts';
 import { DecisionCard } from '../DecisionCard.tsx';
 import { MapRail, type RailGroup } from '../ConversationMap.tsx';
@@ -73,7 +76,8 @@ function CtoConversation({ cto, workMode, jumpToQuestions }: { cto: CtoView; wor
   const items: Item[] = useMemo(() => [
     ...cto.messages.map(m => ({ kind: 'msg' as const, id: m.id, at: m.createdAt, role: m.role, text: m.text })),
     ...cto.statusPosts.map(p => ({ kind: 'post' as const, id: p.id, at: p.createdAt, text: p.text })),
-    ...cto.questions.map(q => ({ kind: 'question' as const, id: q.id, at: q.createdAt, q })),
+    // A superseded question (another answer about the same blocked item resolved it) leaves the conversation.
+    ...cto.questions.filter(q => q.status !== 'superseded').map(q => ({ kind: 'question' as const, id: q.id, at: q.createdAt, q })),
   ].sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id)), [cto.messages, cto.statusPosts, cto.questions]);
   const open = cto.questions.filter(q => q.status === 'open');
   // Open questions whose card is not on screen (measured against the scroll area): only those need the bar above the box.
@@ -209,23 +213,83 @@ function CtoMessage({ item }: { item: Extract<Item, { kind: 'msg' | 'post' }> })
 
 /**
  * A CTO question as the shared decision card (DecisionCard.tsx): in the CTO's conversation, a ticket and the Inbox.
- * Its options are radios; a note goes with the choice, or is the answer when there are no options.
+ * Its options are radios; a note goes with the choice, or is the answer when there are no options. A question about a
+ * blocked roadmap item (`block`, docs/ORCHESTRATOR.md §2.2a) has the four resolutions, each saying what it needs: Clarify
+ * needs your text; Relax needs the new acceptance criteria — an editable list prefilled with the item's current ones.
+ * A run-configuration proposal (`runProposal`) is shown readably above the options.
  */
-export function QuestionCard({ q, tickets, onAnswered, id }: { q: CtoQuestion; tickets?: Ticket[]; onAnswered?: () => void; id?: string }) {
+export function QuestionCard({ q, tickets, onAnswered, id }: {
+  q: CtoQuestion & { runProposal?: RunConfigProposal }; tickets?: Ticket[]; onAnswered?: () => void; id?: string;
+}) {
   // Ticket titles when the Work data is loaded; otherwise just how many tickets wait on the answer.
   const titles = q.blocksTickets.map(t => tickets?.find(x => x.id === t)?.title);
   const blocked = titles.every(Boolean) ? titles as string[] : q.blocksTickets.length ? [`${q.blocksTickets.length} ticket${q.blocksTickets.length === 1 ? '' : 's'}`] : [];
+  const block = q.status === 'open' ? q.block : undefined;
+  const [criteria, setCriteria] = useState<string[]>(() => (block?.acceptance.length ? block.acceptance : ['']));
+  const resolution = (option: number | undefined): BlockResolution | undefined => (block && option !== undefined ? BLOCK_RESOLUTIONS[option] : undefined);
   const answer = async (option: number | undefined, note: string) => {
-    const r = await attempt(() => api.answerQuestion(q.id, { option, text: note || undefined }));
-    if (!r) return false;
+    const relax = resolution(option) === 'relax';
+    const r = await attempt(() => api.answerQuestion(q.id, { option, text: note || undefined, ...(relax ? { acceptance: cleanCriteria(criteria) } : {}) }));
+    // A refused answer (e.g. superseded by an answer about the same item) refreshes the lists, so a closed question leaves.
+    if (!r) { void refreshCto(); void loadInbox().catch(() => {}); return false; }
     toast('Answer sent to the CTO', 'info'); void refreshCto(); void loadReview().catch(() => {}); onAnswered?.();
     return true;
   };
+  const room = block?.target ? TARGET_ROOM[block.target] : 'the room that owns its document';
   return (
-    <DecisionCard id={id} asker={CTO_PERSON} askedAt={q.createdAt} context={blocked.length > 0 ? `blocks ${blocked.join(', ')}` : undefined}
-      question={q.text} options={q.options.map(o => ({ label: o }))}
+    <DecisionCard id={id} asker={CTO_PERSON} askedAt={q.createdAt}
+      context={[block && `about ${block.itemTitle}`, blocked.length > 0 && `blocks ${blocked.join(', ')}`].filter(Boolean).join(' · ') || undefined}
+      question={q.text}
+      attachment={q.runProposal ? <RunConfigSummary config={q.runProposal.config} /> : undefined}
+      options={q.options.map((o, i) => ({ label: o, description: block && BLOCK_RESOLUTIONS[i] ? BLOCK_NEEDS[BLOCK_RESOLUTIONS[i]](room) : undefined }))}
+      requireOption={!!block}
+      needs={(option, note) => {
+        const r = resolution(option);
+        if (r === 'clarify' && !note) return 'Write your clarification below.';
+        if (r === 'relax' && !cleanCriteria(criteria).length) return 'Keep at least one acceptance criterion.';
+        return null;
+      }}
+      notePlaceholder={option => (resolution(option) === 'clarify' ? 'Your clarification (required)' : undefined)}
+      extra={option => (resolution(option) === 'relax'
+        ? <AcceptanceEditor value={criteria} onChange={setCriteria} original={block?.acceptance ?? []} /> : null)}
       answered={q.status === 'answered' ? { option: q.answerOption !== null ? q.options[q.answerOption] : null, text: q.answerText, at: q.answeredAt } : null}
       onAnswer={answer} />
+  );
+}
+
+const TARGET_ROOM: Record<'spec' | 'design' | 'tech', string> = { spec: 'the Product room', design: 'the Design room', tech: 'the Engineering room' };
+/** What each resolution needs and does (server/core/roadmap.ts BLOCK_TRANSITIONS.resolve), in words. */
+const BLOCK_NEEDS: Record<BlockResolution, (room: string) => string> = {
+  clarify: room => `Needs your clarification (text). It goes to ${room} to update the document; the item goes back to Specified and its ticket is cancelled.`,
+  relax: () => 'Needs the new acceptance criteria (edit the list). A finished output is checked and reviewed again against them, so it can merge without rework; with no output yet, the ticket is cancelled and the item is Ready.',
+  change_approach: () => 'Nothing more. The CTO tries another way; an escalated ticket is cancelled, a running one goes on.',
+  drop: () => 'Nothing more. The item is dropped and its ticket cancelled.',
+};
+const cleanCriteria = (xs: string[]) => xs.map(x => x.trim()).filter(Boolean);
+
+/** The item's acceptance criteria as an editable list: edit, add and remove rows (Relax sends the whole list). */
+export function AcceptanceEditor({ value, onChange, original }: { value: string[]; onChange: (v: string[]) => void; original: string[] }) {
+  const changed = cleanCriteria(value).join('\u0000') !== cleanCriteria(original).join('\u0000');
+  return (
+    <fieldset className="acc-edit">
+      <legend className="field-label">New acceptance criteria</legend>
+      <ol className="acc-list">
+        {value.map((c, i) => (
+          <li key={i} className="acc-row">
+            <span className="acc-n num" aria-hidden="true">{i + 1}.</span>
+            <textarea className="control" rows={1} value={c} aria-label={`Criterion ${i + 1}`}
+              onChange={e => onChange(value.map((x, j) => (j === i ? e.target.value : x)))} />
+            <IconButton size="sm" icon="close" label={`Remove criterion ${i + 1}`} disabled={value.length === 1}
+              onClick={() => onChange(value.filter((_, j) => j !== i))} />
+          </li>
+        ))}
+      </ol>
+      <div className="acc-tools">
+        <Button size="sm" onClick={() => onChange([...value, ''])}><Icon name="plus" size={12} /> Add criterion</Button>
+        {changed && <Button size="sm" onClick={() => onChange(original.length ? original : [''])}>Restore the current list</Button>}
+        <span className="hint">The list replaces the item's criteria.</span>
+      </div>
+    </fieldset>
   );
 }
 

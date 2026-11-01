@@ -172,7 +172,7 @@ function renderEvent(e: CtoEvent, lookup: { topic: (discussionId: string) => str
         (p.designChange ? (p.designChange.status === 'approved'
           ? `\nThe design change for ticket ${p.designChange.ticketId} is approved: it is now part of the binding design, and the app gives it to the worker and the reviewers.`
           : `\nThe design change for ticket ${p.designChange.ticketId} was declined: the approved design stays binding.`) : '') +
-        `${p.resolution ? `\nThis resolved the block on roadmap item ${p.itemId}${p.cancelledTicket ? `; ticket ${p.cancelledTicket} was cancelled` : ''}. ${resolutionNext(p.resolution)}` : ''}` +
+        `${p.resolution ? `\nThis resolved the block on roadmap item ${p.itemId}${p.cancelledTicket ? `; ticket ${p.cancelledTicket} was cancelled` : ''}${recheckNote(p)}. ${resolutionNext(p.resolution, !!p.recheckedTicket)}` : ''}` +
         `${Array.isArray(p.supersededQuestions) && p.supersededQuestions.length ? `\nQuestions ${p.supersededQuestions.map((x: string) => `[${x}]`).join(', ')} about the same block were closed as superseded.` : ''}` +
         `${p.roomMessageId ? `\nThe owner's clarification was posted in the ${p.room} room (message ${p.roomMessageId}) for its lead to update the document.` : ''}`;
     case 'ci_completed':
@@ -195,7 +195,7 @@ function renderEvent(e: CtoEvent, lookup: { topic: (discussionId: string) => str
         `${untrusted('worker-spec-gaps', gaps.join('\n'))}\nIf the owner must decide, raise it with spec_issue_raise (it posts to the room that owns the document, blocks the item and asks the owner); otherwise answer the worker yourself.`;
     }
     case 'block_resolved':
-      return `The owner resolved the block on roadmap item ${p.itemId}: ${p.label}${p.text ? ` — ${p.text}` : ''}. ${resolutionNext(p.resolution)}` +
+      return `The owner resolved the block on roadmap item ${p.itemId}: ${p.label}${p.text ? ` — ${p.text}` : ''}${p.cancelledTicket ? `; ticket ${p.cancelledTicket} was cancelled` : ''}${recheckNote(p)}. ${resolutionNext(p.resolution, !!p.recheckedTicket)}` +
         `${p.roomMessageId ? `\nThe owner's clarification was posted to the room that owns the document (message ${p.roomMessageId}).` : ''}`;
     case 'ticket_escalated':
       return `Ticket ${p.ticketId} was escalated to the owner: ${p.reason}. Their Needs you inbox has question [${p.questionId}]. Add your diagnosis with status_post if useful.`;
@@ -237,7 +237,13 @@ function renderEvent(e: CtoEvent, lookup: { topic: (discussionId: string) => str
 }
 
 /** What a resolution means for the CTO (docs/ORCHESTRATOR.md §2.2a), fixed per resolution. */
-function resolutionNext(resolution: unknown): string {
+/** Relax kept a ticket with a finished output (§2.2a): it is checked and reviewed again, not cancelled. */
+function recheckNote(p: Record<string, any>): string {
+  return p.recheckedTicket ? `; ticket ${p.recheckedTicket} keeps its finished output, which goes back through checks and review against the new criteria` : '';
+}
+
+function resolutionNext(resolution: unknown, rechecked = false): string {
+  if (resolution === 'relax' && rechecked) return 'The owner changed its acceptance criteria; the item is In review while the kept output is checked and reviewed again. No new ticket: follow its review and merge as usual.';
   switch (resolution) {
     case 'clarify': return 'The item is back in Specified: the rooms update the documents and the owner marks it Ready again; no ticket until then.';
     case 'relax': return 'The owner changed its acceptance criteria and it is Ready: cut a new ticket with the new criteria.';
