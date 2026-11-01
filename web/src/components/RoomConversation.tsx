@@ -262,12 +262,36 @@ function RoomMenuItems({ onBriefing, onSettings }: { onBriefing: () => void; onS
   </>;
 }
 
+/**
+ * Each agent's live state in the open chapter, from its runs (explicit statuses, nothing inferred): 'waiting' when a run
+ * of that agent waits for the owner's approval (awaiting_approval), else 'working' while one is running. Waiting wins.
+ */
+export type AgentState = 'working' | 'waiting';
+export function useAgentStates(): Record<string, AgentState> {
+  const view = useStore(s => s.discussionView);
+  return useMemo(() => {
+    const out: Record<string, AgentState> = {};
+    if (!view || view.discussion.status === 'ended') return out;
+    for (const r of view.runs) {
+      if (r.status === 'awaiting_approval') out[r.participantId] = 'waiting';
+      else if (r.status === 'running' && out[r.participantId] !== 'waiting') out[r.participantId] = 'working';
+    }
+    return out;
+  }, [view]);
+}
+const STATE_LABEL: Record<AgentState, string> = { working: 'replying', waiting: 'waits for you' };
+/** The dot on an agent's mark: pulsing sand while replying, amber when it waits for the owner. */
+function StateDot({ state }: { state?: AgentState }) {
+  return state ? <span className={`agent-state is-${state}`} aria-hidden="true" /> : null;
+}
+
 /** How many role marks the header shows before "+n". */
 const PEOPLE_SHOWN = 4;
 
 /** The participants: their role marks ▾ (or "n ▾" in a narrow header), opening a list; a row opens that person's settings. */
 function ParticipantsMenu({ people, d, onSettings }: { people: Participant[]; d?: Discussion; onSettings: (participantId?: string) => void }) {
-  const names = joinList(people.map(p => p.name));
+  const states = useAgentStates();
+  const names = joinList(people.map(p => (states[p.id] ? `${p.name} (${STATE_LABEL[states[p.id]]})` : p.name)));
   return (
     <Popover kind="dialog" label="Agents" placement="bottom-end" width={340} panelClassName="pp-panel" trigger={({ triggerProps }) => (
       <Button size="sm" {...triggerProps} aria-label={`Agents: ${names}`} data-tip={`Agents: ${names}`}>
@@ -275,6 +299,7 @@ function ParticipantsMenu({ people, d, onSettings }: { people: Participant[]; d?
           {people.slice(0, PEOPLE_SHOWN).map(p => (
             <span key={p.id} className="people-avatar">
               <RoleMark p={p} />
+              <StateDot state={states[p.id]} />
               {d?.overrides[p.id] && <span className="pbadge-dot" />}
             </span>
           ))}
@@ -293,6 +318,7 @@ function ParticipantsPanel({ people, d, close, onEditRole }: {
   people: Participant[]; d?: Discussion; close: () => void; onEditRole: (participantId: string) => void;
 }) {
   const [selected, setSelected] = useState<string | null>(people.length === 1 ? people[0].id : null);
+  const states = useAgentStates();
   const p = people.find(x => x.id === selected);
   if (p) {
     return (
@@ -310,9 +336,9 @@ function ParticipantsPanel({ people, d, close, onEditRole }: {
         const effort = o && 'effort' in o ? o.effort : x.effort;
         return (
           <li key={x.id}><RowButton className="pp-row" onClick={() => setSelected(x.id)} aria-label={`${x.name} settings`}>
-            <RoleMark p={x} />
+            <span className="people-avatar"><RoleMark p={x} /><StateDot state={states[x.id]} /></span>
             <span className="pp-row-name">{x.name}</span>
-            <span className="pp-row-role">{x.roleTitle}</span>
+            <span className="pp-row-role">{states[x.id] ? <span className={`agent-state-text is-${states[x.id]}`}>{STATE_LABEL[states[x.id]]}</span> : x.roleTitle}</span>
             <span className="pp-row-model">{model}{effort ? ` · ${EFFORT_LABEL[effort] ?? effort}` : ''}{o ? ' · this chapter' : ''}</span>
           </RowButton></li>
         );
