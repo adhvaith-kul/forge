@@ -12,7 +12,12 @@ interface DocCounts { approved: number; changed: number; never: number }
 export interface StageSummary {
   define: { documents: DocCounts; discussions: { active: number; ended: number }; items: number };
   design: { needsDesign: number; designed: number; documents: DocCounts };
-  plan: { byStatus: Record<Status, number>; ready: number; readyWaitingOnDependencies: number; needsTechDesign: number; documents: DocCounts };
+  /**
+   * toMarkReady: steps the owner can mark Ready now (every gate passes); blocked: steps in Plan's Blocked view (an
+   * unfinished dependency, or acceptance criteria / a link still missing). Both from Roadmap.readiness.
+   */
+  plan: { byStatus: Record<Status, number>; ready: number; readyWaitingOnDependencies: number; needsTechDesign: number; documents: DocCounts;
+    toMarkReady: number; blocked: number };
   build: { tickets: Record<string, number>; mergesAwaitingOwner: number; runningAgents: number; workMode: boolean };
 }
 
@@ -41,9 +46,10 @@ export function stageSummary(d: StageSummaryDeps, projectId: string): StageSumma
     .filter(x => d.store.messages(x.id).some(m => m.authorKind !== 'system'));
   const leaves: TreeNode[] = [];
   const walk = (n: TreeNode) => { if (!n.children.length) leaves.push(n); n.children.forEach(walk); };
-  d.roadmap.tree(projectId).forEach(walk);
+  const tree = d.roadmap.tree(projectId);
+  tree.forEach(walk);
+  const readiness = d.roadmap.readiness(projectId, tree);
   const byStatus = Object.fromEntries(STATUSES.map(s => [s, leaves.filter(l => l.status === s).length])) as Record<Status, number>;
-  const done = new Set(leaves.filter(l => l.status === 'done').map(l => l.id));
   const ready = leaves.filter(l => l.status === 'ready');
   const tickets: Record<string, number> = {};
   for (const t of d.tickets(projectId)) tickets[t.state.phase] = (tickets[t.state.phase] ?? 0) + 1;
@@ -58,7 +64,9 @@ export function stageSummary(d: StageSummaryDeps, projectId: string): StageSumma
       designed: byStatus.designed,
       documents: docCounts('design'),
     },
-    plan: { byStatus, ready: ready.length, readyWaitingOnDependencies: ready.filter(l => !l.dependsOn.every(x => done.has(x))).length,
+    plan: { byStatus, ready: ready.length, readyWaitingOnDependencies: ready.filter(l => readiness[l.id]?.blockedBy.length).length,
+      toMarkReady: leaves.filter(l => readiness[l.id]?.canMarkReady).length,
+      blocked: leaves.filter(l => readiness[l.id]?.views.includes('blocked')).length,
       // Items flagged "needs technical design" that are not yet Ready (the Engineering room's work), and its documents.
       needsTechDesign: leaves.filter(l => l.needsTechDesign && ['planned', 'specified', 'designed'].includes(l.status)).length,
       documents: docCounts('tech') },

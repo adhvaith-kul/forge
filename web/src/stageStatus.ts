@@ -6,7 +6,9 @@ export interface StageSummary {
   define: { documents: { approved: number; changed: number; never: number }; discussions: { active: number; ended: number }; items: number };
   design: { needsDesign: number; designed: number; documents: { approved: number; changed: number; never: number } };
   /** needsTechDesign: steps flagged as needing a technical design and not Ready yet; documents: the technical design documents. */
-  plan: { byStatus: Record<string, number>; ready: number; readyWaitingOnDependencies: number; needsTechDesign: number; documents: { approved: number; changed: number; never: number } };
+  /** toMarkReady: steps the owner can mark Ready now; blocked: steps in Plan's Blocked view (server Roadmap.readiness). */
+  plan: { byStatus: Record<string, number>; ready: number; readyWaitingOnDependencies: number; needsTechDesign: number; documents: { approved: number; changed: number; never: number };
+    toMarkReady?: number; blocked?: number };
   build: { tickets: Record<string, number>; mergesAwaitingOwner: number; runningAgents: number; workMode: boolean };
 }
 
@@ -67,21 +69,28 @@ export function designLine(s: StageSummary): StageLine {
 }
 
 /**
- * One fact in a fixed priority: building, then the technical design (a draft; steps that still need one), then Ready,
- * then all done, then the item count; every count in the detail.
+ * Plan's own fact, in a fixed priority: steps to mark Ready (amber: only the owner marks Ready), then blocked steps, then
+ * building, then the technical design (a draft; steps that still need one), then Ready, then all done, then the item
+ * count; every count in the detail. (Anything in the Inbox for Plan still wins: "n to you", see withInbox.)
  */
 export function planLine(s: StageSummary): StageLine {
   const b = s.plan.byStatus;
   const total = Object.entries(b).filter(([k]) => k !== 'dropped').reduce((n, [, v]) => n + v, 0);
   if (!total) return line('plan', 'no roadmap yet', 'idle');
   const building = (b.in_progress ?? 0) + (b.in_review ?? 0);
+  const toMark = s.plan.toMarkReady ?? 0;
+  const blocked = s.plan.blocked ?? 0;
   const parts = [plural(total, 'item')];
+  if (toMark) parts.push(`${toMark} to mark Ready`);
+  if (blocked) parts.push(`${blocked} blocked`);
   if (s.plan.ready) parts.push(`${s.plan.ready} Ready${s.plan.readyWaitingOnDependencies ? ` (${s.plan.readyWaitingOnDependencies} waiting on dependencies)` : ''}`);
   if (building) parts.push(`${building} building`);
   if (b.done) parts.push(`${b.done} done`);
   const tech = s.plan.documents;
   if (s.plan.needsTechDesign) parts.push(`${plural(s.plan.needsTechDesign, 'step')} need${s.plan.needsTechDesign === 1 ? 's' : ''} a technical design`);
   const detail = parts.join(' · ');
+  if (toMark) return line('plan', `${toMark} to mark Ready`, 'attention', detail);
+  if (blocked) return line('plan', `${blocked} blocked`, 'idle', detail);
   if (building) return line('plan', `${building} building`, 'active', detail);
   if (tech.changed || tech.never) return line('plan', 'tech design draft', 'idle', `The technical design is not approved at its latest version · ${detail}`);
   if (s.plan.needsTechDesign) return line('plan', `${s.plan.needsTechDesign} need tech design`, 'idle', detail);

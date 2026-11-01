@@ -83,6 +83,16 @@ test('Plan: one fact by priority (building → Ready → all done → items); ev
   assert.equal(planLine(sum({ plan: { byStatus: { specified: 5, done: 1 } } })).status, '6 items');
 });
 
+test('Plan: steps to mark Ready come first (amber: only the owner marks Ready), then blocked steps, then building', () => {
+  const p = (o: Partial<StageSummary['plan']>) => planLine(sum({ plan: { byStatus: { specified: 3, ready: 1, in_progress: 1 }, ready: 1, ...o } }));
+  assert.deepEqual(brief(p({ toMarkReady: 2, blocked: 1 })), { id: 'plan', status: '2 to mark Ready', tone: 'attention' });
+  assert.match(p({ toMarkReady: 2, blocked: 1 }).detail, /2 to mark Ready · 1 blocked/);
+  assert.deepEqual(brief(p({ blocked: 1 })), { id: 'plan', status: '1 blocked', tone: 'idle' });
+  assert.deepEqual(brief(p({})), { id: 'plan', status: '1 building', tone: 'active' });
+  // Anything in the Inbox for Plan still wins (the one sidebar rule).
+  assert.equal(stageLines(sum({ plan: { byStatus: { specified: 1 }, toMarkReady: 1 } }), { define: 0, design: 0, plan: 2, build: 0 })[2].status, '2 to you');
+});
+
 test('Plan: the technical design comes after building — a draft (changed or never approved), then steps that still need one', () => {
   const tech = (o: Partial<StageSummary['plan']>) => planLine(sum({ plan: { byStatus: { specified: 3, ready: 1 }, ready: 1, ...o } }));
   assert.deepEqual(brief(tech({ needsTechDesign: 2 })), { id: 'plan', status: '2 need tech design', tone: 'idle' });
@@ -121,6 +131,7 @@ test('every status is one short fact (at most STATUS_MAX characters with two-dig
     sum({ design: { needsDesign: n, designed: n } }), sum({ design: { designed: n } }), sum({ design: { documents: docs(0, n) } }),
     sum({ plan: { byStatus: { in_progress: n, ready: n, done: n }, ready: n, readyWaitingOnDependencies: n } }),
     sum({ plan: { byStatus: { ready: n }, ready: n } }), sum({ plan: { byStatus: { done: n } } }), sum({ plan: { byStatus: { specified: n } } }),
+    sum({ plan: { byStatus: { specified: n }, toMarkReady: n, blocked: n } }), sum({ plan: { byStatus: { specified: n }, blocked: n } }),
     sum({ plan: { byStatus: { specified: n }, needsTechDesign: n } }), sum({ plan: { byStatus: { specified: n }, documents: docs(0, n, n) } }),
     sum({ plan: { byStatus: { specified: n }, documents: docs(0, 0, n) } }),
     sum({ build: { workMode: true, runningAgents: n } }),
