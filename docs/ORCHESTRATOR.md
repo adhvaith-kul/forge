@@ -195,6 +195,10 @@ Every change is an append-only **roadmap event**:
 - `roadmap_set_status`: only the transitions §2.2 allows models (planned ↔ specified ↔ designed, one step, gated forward).
 - `roadmap_link`: add a link to an item (`spec`, `design`, `tech`, `knowledge`, `message`; a design link must point to a design document, a tech link to a tech document).
 
+- `roadmap_propose`, `roadmap_accept_proposal`, `roadmap_reject_proposal` (2026-11-01): in a room only its lead calls the
+  write tools above; everyone else proposes one of those calls and the lead (or the owner) accepts or rejects it
+  (docs/ARCHITECTURE.md §6.8b).
+
 Each call requires a one-line `reason` and records the message it came from. The wrap-up synthesis ends by bringing the roadmap in line with what was concluded.
 
 ### 2.5 Orchestrator interface (future)

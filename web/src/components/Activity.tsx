@@ -31,6 +31,8 @@ export function ActivityList({ entries, live }: { entries: ActivityEntry[]; live
         }
         // A result shows with its call; one without a matching call (not expected) is listed on its own.
         if (e.kind === 'tool_result') return calls.has(e.callId) ? null : <RawToolRow key={e.seq} result={e} />;
+        // Text the reply wrote before a tool call ("Now the steps…"); the message body is what it wrote after the last call.
+        if (e.kind === 'narration') return <li key={e.seq} className="act-note">{e.text}</li>;
         return <li key={e.seq} className="act-note">{e.text}</li>;
       })}
     </ol>

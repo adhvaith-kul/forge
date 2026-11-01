@@ -241,6 +241,8 @@ async function turn(content: string) {
 
   let prefix = '';
   if (tags.has('mcp_tool') || tags.has('mcp_modern')) {
+    // [[narrate]]: a text block before the tool call ("Now the tool."), streamed like Claude Code streams one.
+    if (tags.has('narrate')) await streamText('Now the tool.', asstModel, 5, 1);
     const r = await mcpCall(tags.has('mcp_modern'));
     out({ type: 'assistant', message: { model: asstModel, role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_1', name: `mcp__app__${r.name}`, input: { text: 'from-fake' } }] }, parent_tool_use_id: null, session_id: sessionId, uuid: uuid() });
     out({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_1', content: [{ type: 'text', text: r.text }] }] }, parent_tool_use_id: null, session_id: sessionId, uuid: uuid() });

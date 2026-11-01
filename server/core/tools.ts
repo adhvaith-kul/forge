@@ -332,7 +332,8 @@ export function buildTools(deps: { store: Store; artifacts: Artifacts; kb: Knowl
     {
       spec: {
         name: 'propose_knowledge',
-        description: 'Propose a project knowledge item (decision, requirement, rejected alternative, open question...) with evidence. It stays "proposed" until the owner approves it.',
+        description: 'Propose a project knowledge item (decision, requirement, rejected alternative, open question...) with evidence. It stays "proposed" until the owner approves it. '
+          + 'State the item itself only: never write its own or any document\'s approval status into the title or body ("pending approval", "not yet approved") — the app shows status, and such text goes stale once the owner approves.',
         parameters: obj({
           kind: { type: 'string', enum: [...KB_KINDS] }, title: S('One-line statement'), body: S('Details and rationale'),
           evidence_message_ids: { type: 'array', items: { type: 'string' }, description: 'Message ids that support this item' },

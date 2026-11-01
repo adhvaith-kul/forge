@@ -1,7 +1,10 @@
 // Roadmap tools for discussion models (docs/ORCHESTRATOR.md §2.4). Permissions are enforced by Roadmap, not here.
 import type { AppTool, ToolCtx } from './tools.ts';
 import { untrusted } from './tools.ts';
-import { LEVELS, indexNodes, unfinishedDependencies, type Roadmap, type TreeNode, type Actor, type Level } from './roadmap.ts';
+import { LEVELS, RoadmapError, indexNodes, unfinishedDependencies, type Roadmap, type TreeNode, type Actor, type Level } from './roadmap.ts';
+import { ROADMAP_WRITE_TOOLS, acceptRoadmapProposal, isRoadmapWriteTool, mayDecide, notDeciderMessage, notRoadmapWriterMessage, rejectRoadmapProposal,
+  type RoadmapApply, type RoadmapProposals, type RoadmapWriteTool } from './roadmapProposals.ts';
+import { isWriter, roomWriter } from './writer.ts';
 import { findSection, type Artifacts } from './artifacts.ts';
 import type { Knowledge } from './knowledge.ts';
 import type { Store } from './store.ts';
@@ -47,8 +50,81 @@ export function renderWaiting(tree: TreeNode[]): string {
   return lines.length ? `Ready but waiting on dependencies (ticket_create refuses these until every dependency is Done):\n${lines.join('\n')}` : '';
 }
 
-export function roadmapTools(deps: { roadmap: Roadmap; artifacts: Artifacts; kb: Knowledge; store: Store }): AppTool[] {
+/** roadmap_link's target is missing or of the wrong kind (checked here, before the roadmap's own rules). */
+export class LinkTargetError extends RoadmapError {}
+
+/**
+ * Runs one roadmap write tool's call as `who` (a model's run, or the owner when the owner accepts a proposal). The same
+ * code serves the tools and accepted proposals (roadmapProposals.ts), so a proposal does exactly what the call would.
+ */
+export function roadmapApplier(deps: { roadmap: Roadmap; artifacts: Artifacts; kb: Knowledge; store: Store }): RoadmapApply {
   const { roadmap } = deps;
+  return (tool, a: Record<string, any>, projectId, who) => {
+    switch (tool) {
+      case 'roadmap_add_item': {
+        const item = roadmap.add(projectId, who, { level: a.level as Level, parentId: optId(a.parent_id) ?? null, title: String(a.title ?? ''),
+          summary: a.summary, acceptance: a.acceptance, afterId: optId(a.after_id), reason: a.reason });
+        return `Added ${item.level} [${item.id}] "${item.title}" (planned).`;
+      }
+      case 'roadmap_update_item': {
+        const i = roadmap.update(String(a.item_id), who, { title: a.title, summary: a.summary, acceptance: a.acceptance, dependsOn: a.depends_on,
+          hasUi: typeof a.has_ui === 'boolean' ? a.has_ui : undefined, needsTechDesign: typeof a.needs_tech_design === 'boolean' ? a.needs_tech_design : undefined }, a.reason);
+        return `Updated [${i.id}] "${i.title}".`;
+      }
+      case 'roadmap_move_item': {
+        const cur = roadmap.item(String(a.item_id));
+        const i = roadmap.move(String(a.item_id), who, {
+          parentId: optId(a.new_parent_id) ?? cur?.parentId,
+          afterId: a.after_id === 'start' ? null : optId(a.after_id),
+        }, a.reason);
+        return `Moved [${i.id}] "${i.title}".`;
+      }
+      case 'roadmap_set_status': {
+        const i = roadmap.setStatus(String(a.item_id), who, a.status, a.reason);
+        return `[${i.id}] "${i.title}" is now ${i.status}.`;
+      }
+      case 'roadmap_link': {
+        const type = a.type as 'spec' | 'design' | 'tech' | 'knowledge' | 'message';
+        let version: number | undefined;
+        if (type === 'spec' || type === 'design' || type === 'tech') {
+          const doc = deps.artifacts.get(String(a.ref));
+          if (!doc || doc.projectId !== projectId) throw new LinkTargetError(`Document ${a.ref} not found in this project.`, 404);
+          if (type === 'design' && doc.kind !== 'design') throw new LinkTargetError(`"${doc.title}" is a ${doc.kind} document; design links point to a design document.`);
+          if (type === 'tech' && doc.kind !== 'tech') throw new LinkTargetError(`"${doc.title}" is a ${doc.kind} document; tech links point to a technical design document.`);
+          const head = deps.artifacts.head(doc.id);
+          if (a.section && !findSection(head.content, String(a.section))) throw new LinkTargetError(`Section "${a.section}" not found in "${doc.title}".`);
+          version = head.number;
+        } else if (type === 'knowledge') {
+          const k = deps.kb.get(String(a.ref));
+          if (!k || k.projectId !== projectId) throw new LinkTargetError(`Knowledge item ${a.ref} not found in this project.`, 404);
+        } else {
+          const m = deps.store.message(String(a.ref));
+          const d = m && deps.store.discussion(m.discussionId);
+          const g = d && deps.store.group(d.groupId);
+          if (!g || g.projectId !== projectId) throw new LinkTargetError(`Message ${a.ref} not found in this project.`, 404);
+        }
+        const i = roadmap.addLink(String(a.item_id), who, { type, ref: String(a.ref), section: a.section, version, note: a.note }, a.reason);
+        return `Linked ${type} to [${i.id}] "${i.title}".`;
+      }
+      case 'roadmap_delete_item':
+        roadmap.delete(String(a.item_id), who, a.reason);
+        return `Deleted [${a.item_id}].`;
+    }
+  };
+}
+
+export function roadmapTools(deps: { roadmap: Roadmap; artifacts: Artifacts; kb: Knowledge; store: Store; proposals: RoadmapProposals }): AppTool[] {
+  const { roadmap, store, proposals } = deps;
+  const apply = roadmapApplier(deps);
+  /** A write tool's call: only the room's writer (its lead) may make it; everyone else gets the refusal naming roadmap_propose. */
+  const write = (tool: RoadmapWriteTool, a: Record<string, unknown>, ctx: ToolCtx) => {
+    if (!isWriter(roomWriter(store, ctx.groupId), ctx.participantId)) return notRoadmapWriterMessage(store, ctx.groupId, tool);
+    try { return apply(tool, a, ctx.projectId, actor(ctx)); } catch (e) {
+      // A link whose target is missing or of the wrong kind reads as a plain answer, as before.
+      if (e instanceof LinkTargetError) return e.message;
+      throw e;
+    }
+  };
   const findNode = (nodes: TreeNode[], id: string): TreeNode | undefined => {
     for (const n of nodes) { if (n.id === id) return n; const f = findNode(n.children, id); if (f) return f; }
     return undefined;
@@ -61,7 +137,7 @@ export function roadmapTools(deps: { roadmap: Roadmap; artifacts: Artifacts; kb:
     return i ? label(verb, { noun: i.level, object: clip(i.title), ...rest, link: link === null ? undefined : link ?? { kind: 'roadmap', itemId: i.id } })
       : label(verb, { noun: 'roadmap item', object: String(a.item_id ?? ''), mono: true, ...rest, link: undefined });
   };
-  return [
+  const tools: AppTool[] = [
     {
       spec: {
         name: 'roadmap_read',
@@ -94,11 +170,7 @@ export function roadmapTools(deps: { roadmap: Roadmap; artifacts: Artifacts; kb:
           after_id: S('Optional sibling id to insert after (default: at the end)'), reason: REASON,
         }, ['level', 'title', 'reason']),
       },
-      run(a, ctx) {
-        const item = roadmap.add(ctx.projectId, actor(ctx), { level: a.level as Level, parentId: optId(a.parent_id) ?? null, title: String(a.title ?? ''),
-          summary: a.summary, acceptance: a.acceptance, afterId: optId(a.after_id), reason: a.reason });
-        return `Added ${item.level} [${item.id}] "${item.title}" (planned).`;
-      },
+      run: (a, ctx) => write('roadmap_add_item', a, ctx),
       describe(a, ctx, outcome) {
         const parent = item(optId(a.parent_id), ctx);
         // The item this run created with exactly this title (the roadmap records the run on every change), once finished.
@@ -119,11 +191,7 @@ export function roadmapTools(deps: { roadmap: Roadmap; artifacts: Artifacts; kb:
           depends_on: { type: 'array', items: { type: 'string' }, description: 'Full replacement list of item ids this depends on' }, reason: REASON,
         }, ['item_id', 'reason']),
       },
-      run(a, ctx) {
-        const i = roadmap.update(String(a.item_id), actor(ctx), { title: a.title, summary: a.summary, acceptance: a.acceptance, dependsOn: a.depends_on,
-          hasUi: typeof a.has_ui === 'boolean' ? a.has_ui : undefined, needsTechDesign: typeof a.needs_tech_design === 'boolean' ? a.needs_tech_design : undefined }, a.reason);
-        return `Updated [${i.id}] "${i.title}".`;
-      },
+      run: (a, ctx) => write('roadmap_update_item', a, ctx),
       describe(a, ctx) {
         const i = item(optId(a.item_id), ctx);
         const fields = ([['title', 'title'], ['summary', 'summary'], ['acceptance', 'acceptance criteria'], ['depends_on', 'dependencies'],
@@ -140,14 +208,7 @@ export function roadmapTools(deps: { roadmap: Roadmap; artifacts: Artifacts; kb:
           after_id: S('Sibling id to place it after; use "start" to make it first; omit to put it last'), reason: REASON,
         }, ['item_id', 'reason']),
       },
-      run(a, ctx) {
-        const cur = roadmap.item(String(a.item_id));
-        const i = roadmap.move(String(a.item_id), actor(ctx), {
-          parentId: optId(a.new_parent_id) ?? cur?.parentId,
-          afterId: a.after_id === 'start' ? null : optId(a.after_id),
-        }, a.reason);
-        return `Moved [${i.id}] "${i.title}".`;
-      },
+      run: (a, ctx) => write('roadmap_move_item', a, ctx),
       describe(a, ctx) {
         const parent = item(optId(a.new_parent_id), ctx);
         return on('move', item(optId(a.item_id), ctx), a, { detail: parent ? `under ${clip(parent.title, 50)}` : a.after_id === 'start' ? 'to the top' : '' });
@@ -159,10 +220,7 @@ export function roadmapTools(deps: { roadmap: Roadmap; artifacts: Artifacts; kb:
         description: 'Move a leaf item one step: planned → "specified" (needs acceptance criteria and a linked spec section), specified → "designed" (only items with has_ui; needs a link to an approved design document), or one step back. Ready, In progress, In review, Done and Dropped are set by the owner (or the orchestrator); Ready also needs the spec approved.',
         parameters: obj({ item_id: S('Item id'), status: { type: 'string', enum: ['planned', 'specified', 'designed'] }, reason: REASON }, ['item_id', 'status', 'reason']),
       },
-      run(a, ctx) {
-        const i = roadmap.setStatus(String(a.item_id), actor(ctx), a.status, a.reason);
-        return `[${i.id}] "${i.title}" is now ${i.status}.`;
-      },
+      run: (a, ctx) => write('roadmap_set_status', a, ctx),
       describe: (a, ctx) => on('mark', item(optId(a.item_id), ctx), a, { detail: arg(a.status) }),
     },
     {
@@ -175,29 +233,7 @@ export function roadmapTools(deps: { roadmap: Roadmap; artifacts: Artifacts; kb:
           note: S('Optional short note'), reason: REASON,
         }, ['item_id', 'type', 'ref', 'reason']),
       },
-      run(a, ctx) {
-        const type = a.type as 'spec' | 'design' | 'tech' | 'knowledge' | 'message';
-        let version: number | undefined;
-        if (type === 'spec' || type === 'design' || type === 'tech') {
-          const doc = deps.artifacts.get(String(a.ref));
-          if (!doc || doc.projectId !== ctx.projectId) return `Document ${a.ref} not found in this project.`;
-          if (type === 'design' && doc.kind !== 'design') return `"${doc.title}" is a ${doc.kind} document; design links point to a design document.`;
-          if (type === 'tech' && doc.kind !== 'tech') return `"${doc.title}" is a ${doc.kind} document; tech links point to a technical design document.`;
-          const head = deps.artifacts.head(doc.id);
-          if (a.section && !findSection(head.content, String(a.section))) return `Section "${a.section}" not found in "${doc.title}".`;
-          version = head.number;
-        } else if (type === 'knowledge') {
-          const k = deps.kb.get(String(a.ref));
-          if (!k || k.projectId !== ctx.projectId) return `Knowledge item ${a.ref} not found in this project.`;
-        } else {
-          const m = deps.store.message(String(a.ref));
-          const d = m && deps.store.discussion(m.discussionId);
-          const g = d && deps.store.group(d.groupId);
-          if (!g || g.projectId !== ctx.projectId) return `Message ${a.ref} not found in this project.`;
-        }
-        const i = roadmap.addLink(String(a.item_id), actor(ctx), { type, ref: String(a.ref), section: a.section, version, note: a.note }, a.reason);
-        return `Linked ${type} to [${i.id}] "${i.title}".`;
-      },
+      run: (a, ctx) => write('roadmap_link', a, ctx),
       describe(a, ctx) {
         const type = arg(a.type);
         const ref = arg(a.ref);
@@ -219,11 +255,104 @@ export function roadmapTools(deps: { roadmap: Roadmap; artifacts: Artifacts; kb:
         description: 'Delete a planned item you created in this discussion that has no sub-items. Anything else: ask the owner.',
         parameters: obj({ item_id: S('Item id'), reason: REASON }, ['item_id', 'reason']),
       },
-      run(a, ctx) {
-        roadmap.delete(String(a.item_id), actor(ctx), a.reason);
-        return `Deleted [${a.item_id}].`;
-      },
+      run: (a, ctx) => write('roadmap_delete_item', a, ctx),
       describe: (a, ctx) => on('delete', item(optId(a.item_id), ctx), a, { link: null }),
     },
   ];
+  const writers = new Map(tools.map(t => [t.spec.name, t]));
+  /** "add subfeature Drag a recipe under Planner grid": the proposed call, as that tool's own label reads (lower-case verb). */
+  const inner = (tool: unknown, args: unknown, ctx: ToolCtx) => {
+    const t = typeof tool === 'string' && isRoadmapWriteTool(tool) ? writers.get(tool) : undefined;
+    if (!t) return { text: arg(tool) || 'roadmap change', link: undefined };
+    const l = t.describe(args && typeof args === 'object' && !Array.isArray(args) ? args : {}, ctx);
+    return { text: join(l.forms[0].toLowerCase(), l.noun, l.object, l.detail), link: l.link };
+  };
+  /** A proposal of this project, or undefined. */
+  const proposal = (id: unknown, ctx: ToolCtx) => { const p = proposals.get(arg(id)); return p && p.projectId === ctx.projectId ? p : undefined; };
+  /** "Accepted roadmap proposal from PM: add step …" / "Rejected roadmap proposal from PM: …". */
+  const decided = (verb: 'accept' | 'reject', a: Record<string, unknown>, ctx: ToolCtx) => {
+    const p = proposal(a.proposal_id, ctx);
+    if (!p) return label(verb, { noun: 'roadmap proposal', object: arg(a.proposal_id), mono: true });
+    const by = store.participant(p.participantId);
+    const i = inner(p.tool, p.args, ctx);
+    return label(verb, { noun: by ? `roadmap proposal from ${by.name}:` : 'roadmap proposal:', object: clip(i.text, 120),
+      note: verb === 'reject' ? clip(arg(a.reason), 160) : undefined, link: i.link });
+  };
+  tools.push(
+    {
+      spec: {
+        name: 'roadmap_propose',
+        description: 'Propose one roadmap change to the room\'s lead, who alone changes the roadmap in this room (the turn note names the lead). '
+          + `Give the roadmap tool you would call (${ROADMAP_WRITE_TOOLS.join(', ')}) and its arguments exactly as that tool takes them, including its reason, `
+          + 'plus a rationale. The lead accepts it (the call then runs, credited to you) or rejects it with a reason; your turn note shows the outcome. '
+          + 'One change per proposal; propose items under existing parents.',
+        parameters: obj({
+          tool: { type: 'string', enum: [...ROADMAP_WRITE_TOOLS], description: 'The roadmap tool to call' },
+          arguments: { type: 'object', description: 'That tool\'s arguments, as its own schema defines them (e.g. item_id, title, depends_on, reason)' },
+          rationale: S('Why the lead should accept it'),
+        }, ['tool', 'arguments', 'rationale']),
+      },
+      run(a, ctx) {
+        const tool = String(a.tool ?? '');
+        if (!isRoadmapWriteTool(tool)) return `Error: tool must be one of ${ROADMAP_WRITE_TOOLS.join(', ')}.`;
+        const args = a.arguments && typeof a.arguments === 'object' && !Array.isArray(a.arguments) ? a.arguments as Record<string, unknown> : null;
+        if (!args) return 'Error: arguments must be an object with that tool\'s arguments.';
+        const rationale = String(a.rationale ?? '').trim();
+        if (!rationale) return 'Error: give a rationale.';
+        if (rationale.length > 2000) return 'Error: the rationale is longer than 2,000 characters.';
+        if (JSON.stringify(args).length > 20_000) return 'Error: the arguments are longer than 20,000 characters; propose a smaller change.';
+        const w = roomWriter(store, ctx.groupId);
+        if (isWriter(w, ctx.participantId)) return `You are the roadmap's writer in this room: call ${tool} directly instead of proposing it.`;
+        // The items the call names must exist in this project now (the full rules are checked when the lead accepts it).
+        for (const key of ['item_id', 'parent_id', 'new_parent_id', 'after_id'] as const) {
+          const id = optId(args[key]);
+          if (!id || (key === 'after_id' && id === 'start')) continue;
+          if (!item(id, ctx) || item(id, ctx)!.deletedAt) return `Error: ${key} ${id} is not a roadmap item of this project. Use roadmap_read for ids.`;
+        }
+        if (!item(optId(args.item_id), ctx) && tool !== 'roadmap_add_item') return 'Error: item_id is required for this tool.';
+        const p = proposals.create({ projectId: ctx.projectId, groupId: ctx.groupId, discussionId: ctx.discussionId, participantId: ctx.participantId,
+          runId: ctx.runId, tool, args, rationale });
+        return `Proposed (${p.id}). ${w.writer ? `${w.writer.name}, the room's lead,` : 'The owner'} will accept or reject it; your turn note shows the outcome. Nothing changed on the roadmap yet.`;
+      },
+      describe(a, ctx) {
+        const i = inner(a.tool, a.arguments, ctx);
+        return label('propose', { noun: 'roadmap change:', object: clip(i.text, 120), note: clip(arg(a.rationale), 160), link: i.link });
+      },
+    },
+    {
+      spec: {
+        name: 'roadmap_accept_proposal',
+        description: 'Lead only: accept a pending roadmap proposal from your turn note. Its call runs as yours, credited to the proposer. If the roadmap refuses the call (e.g. the item is no longer editable), the proposal stays pending; reject it with the reason.',
+        parameters: obj({ proposal_id: S('The roadmap proposal id (rmp_…)') }, ['proposal_id']),
+      },
+      run(a, ctx) {
+        const p = proposal(a.proposal_id, ctx);
+        if (!p) return `Roadmap proposal ${arg(a.proposal_id)} not found.`;
+        if (!mayDecide(store, p, ctx.participantId)) return notDeciderMessage(store, p.groupId);
+        if (p.status !== 'pending') return `Roadmap proposal ${p.id} is already ${p.status}; nothing to do.`;
+        const { result } = acceptRoadmapProposal({ store, proposals, apply }, p.id, { participantId: ctx.participantId, discussionId: ctx.discussionId, runId: ctx.runId });
+        return `Accepted ${p.id}: ${result}`;
+      },
+      describe: (a, ctx) => decided('accept', a, ctx),
+    },
+    {
+      spec: {
+        name: 'roadmap_reject_proposal',
+        description: 'Lead only: reject a pending roadmap proposal from your turn note, with a reason the proposer will read.',
+        parameters: obj({ proposal_id: S('The roadmap proposal id (rmp_…)'), reason: S('Why it is rejected') }, ['proposal_id', 'reason']),
+      },
+      run(a, ctx) {
+        const p = proposal(a.proposal_id, ctx);
+        if (!p) return `Roadmap proposal ${arg(a.proposal_id)} not found.`;
+        if (!mayDecide(store, p, ctx.participantId)) return notDeciderMessage(store, p.groupId);
+        if (p.status !== 'pending') return `Roadmap proposal ${p.id} is already ${p.status}; nothing to do.`;
+        const reason = arg(a.reason);
+        if (!reason) return 'Error: give a reason; the proposer reads it.';
+        rejectRoadmapProposal({ store, proposals, apply }, p.id, ctx.participantId, reason.slice(0, 2000));
+        return `Rejected ${p.id}.`;
+      },
+      describe: (a, ctx) => decided('reject', a, ctx),
+    },
+  );
+  return tools;
 }
