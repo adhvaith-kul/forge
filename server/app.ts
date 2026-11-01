@@ -206,7 +206,7 @@ export async function createApp(opts: AppOptions = {}) {
       return {
         ...(shots.length ? { mockupEdits: shots.map(m => ({ documentId: m.documentId, screen: m.screen, title: m.title, version: m.version, created: m.version === 1 })) } : {}),
         ...(versions.length ? { documentEdits: versions.map(v => ({ artifactId: v.artifactId, title: artifacts.get(v.artifactId)?.title ?? 'Document',
-          versionId: v.id, number: v.number, created: v.parentId === null })) } : {}),
+          versionId: v.id, number: v.number, created: v.parentId === null, sections: artifacts.sectionsOf(v).filter(c => c.change !== 'removed').map(c => c.path) })) } : {}),
         ...(rmEvents.length ? { roadmapChanges: { count: rmEvents.length, summary: summarizeEvents(rmEvents) } } : {}),
       };
     },

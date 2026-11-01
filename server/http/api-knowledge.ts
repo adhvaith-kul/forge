@@ -32,7 +32,10 @@ export function registerKnowledgeRoutes(r: Router, deps: KnowledgeDeps) {
   // ---------- documents ----------
   r.get('/projects/:id/documents', ({ params, query }) => {
     must(store.project(params.id), 'project');
+    const group = query.get('group');
     return {
+      // The room's own document (explicit, groups.document_id) when a room is given; its switcher lists it first.
+      ...(group ? { roomDocumentId: artifacts.roomDocumentId(group) } : {}),
       documents: artifacts.list(params.id, { groupId: query.get('group') ?? undefined }).map(a => ({
         ...a, headNumber: artifacts.version(a.headVersionId!)?.number, approvedNumber: a.approvedVersionId ? artifacts.version(a.approvedVersionId)?.number : null,
         pendingProposals: artifacts.proposals(a.id, 'pending').length,
@@ -50,8 +53,22 @@ export function registerKnowledgeRoutes(r: Router, deps: KnowledgeDeps) {
   r.get('/documents/:id', ({ params }) => {
     const a = must(artifacts.get(params.id), 'document');
     return { document: a, head: artifacts.head(a.id), approved: artifacts.approved(a.id) ?? null,
-      versions: artifacts.versions(a.id).map(v => ({ ...v, content: undefined })), proposals: artifacts.proposals(a.id) };
+      versions: artifacts.versions(a.id).map(v => ({ ...v, content: undefined, sections: artifacts.sectionsOf(v) })), proposals: artifacts.proposals(a.id),
+      // The sections changed since the approved version, from the versions' records (null when nothing is approved yet).
+      changes: artifacts.changesSince(a.id) ?? null };
   });
+  /** The sections changed after a version (default: the approved one), from the versions' records. */
+  r.get('/documents/:id/changes', ({ params, query }) => wrap(() => {
+    must(artifacts.get(params.id), 'document');
+    return { changes: artifacts.changesSince(params.id, query.get('since') ?? undefined) ?? null };
+  }));
+  /** Owner: make this document its room's document (the one the room's agents edit and its Spec view shows). */
+  r.put('/groups/:id/document', ({ params, body }) => wrap(() => {
+    const g = must(store.group(params.id), 'room');
+    const a = artifacts.setRoomDocument(g.id, text(body.documentId, 'documentId', 100));
+    changed(a.id);
+    return { roomDocumentId: a.id };
+  }));
   r.patch('/documents/:id', ({ params, body }) => wrap(() => {
     must(artifacts.get(params.id), 'document');
     if (body.title !== undefined) artifacts.rename(params.id, text(body.title, 'title', 200));
