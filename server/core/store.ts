@@ -259,6 +259,8 @@ export class Store {
       position, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`)
       .run(id, p.groupId, p.name, handle, p.provider, p.model, p.effort ?? null, p.roleTitle ?? '', p.rolePrompt ?? '',
         p.color ?? '#6b7280', pos, nowIso());
+    // The first participant added to a group is its lead (synthesizer, and its document's writer) unless one is set.
+    this.db.prepare('UPDATE groups SET synthesizer_id=? WHERE id=? AND synthesizer_id IS NULL').run(id, p.groupId);
     return this.participant(id)!;
   }
   participant(id: string) { const r = this.db.prepare('SELECT * FROM participants WHERE id=?').get(id); return r ? mapParticipant(r) : undefined; }

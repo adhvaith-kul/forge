@@ -21,7 +21,7 @@ Goal: a consistent document an engineer could implement from, grounded in approv
    - Acceptance criteria (testable, Given/When/Then where useful)
    - Implementation plan (milestones, risks, what to prototype first)
    - Open questions
-4. Apply changes as section-level proposals (propose_document_edit). Use create_document only for a new deliverable.
+4. Apply changes section by section. If you are the document's writer (the room's lead), use edit_document (create_document only when the room has no document yet); otherwise use propose_edit and let the writer decide.
 5. Mark clearly which content is based on approved decisions and which is a draft proposal awaiting the owner.
 
 ## Rules

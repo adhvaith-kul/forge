@@ -1,5 +1,6 @@
-// Durable, versioned Markdown artifacts. Models only propose section-level edits; the owner accepts
-// them and approves versions. Every version is an immutable row.
+// Durable, versioned Markdown artifacts. Each room's document has one writer (its lead, see tools.ts documentWriter) who
+// edits it directly; everyone else proposes section-level edits that the writer or the owner accepts or rejects. The owner
+// approves versions. Every version is an immutable row.
 import { createHash } from 'node:crypto';
 import { newId, nowIso, type Db, tx } from '../db/index.ts';
 
@@ -15,7 +16,13 @@ export interface Proposal {
   id: string; artifactId: string; baseVersionId: string; sectionPath: string; baseHash: string; newText: string; rationale: string;
   participantId: string | null; messageId: string | null; runId: string | null; status: 'pending' | 'accepted' | 'rejected' | 'stale';
   resultVersionId: string | null; createdAt: string; resolvedAt: string | null;
+  /** Who resolved it: the writer's participant id, or null for the owner (or not resolved yet). */
+  resolvedBy: string | null;
+  /** The reject reason, or why it went stale. */
+  resolutionNote: string;
 }
+/** Who accepts or rejects a proposal: the document's writer (a participant, during its run) or the owner. */
+export type Resolver = { kind: 'owner' } | { kind: 'writer'; participantId: string; runId: string | null };
 export interface Section { path: string; level: number; title: string; start: number; end: number; text: string; hash: string }
 
 /** Document kinds (explicit; approval gates check them): a product spec, a UI/UX design, a technical design, or anything else. */
@@ -35,7 +42,8 @@ const mapV = (r: Row): ArtifactVersion => ({ id: r.id, artifactId: r.artifact_id
   createdAt: r.created_at });
 const mapP = (r: Row): Proposal => ({ id: r.id, artifactId: r.artifact_id, baseVersionId: r.base_version_id, sectionPath: r.section_path,
   baseHash: r.base_hash, newText: r.new_text, rationale: r.rationale, participantId: r.participant_id, messageId: r.message_id, runId: r.run_id,
-  status: r.status, resultVersionId: r.result_version_id, createdAt: r.created_at, resolvedAt: r.resolved_at });
+  status: r.status, resultVersionId: r.result_version_id, createdAt: r.created_at, resolvedAt: r.resolved_at,
+  resolvedBy: r.resolved_by ?? null, resolutionNote: r.resolution_note ?? '' });
 
 export const hashText = (s: string) => createHash('sha256').update(s.replace(/\r\n/g, '\n')).digest('hex').slice(0, 12);
 
@@ -202,9 +210,9 @@ export class Artifacts {
     participantId?: string | null; messageId?: string | null; runId?: string | null }): Proposal {
     const head = this.head(p.artifactId);
     const sec = findSection(head.content, p.sectionPath);
-    if (!sec) throw new ArtifactError(`Section "${p.sectionPath}" not found. Call read_artifact to see the current sections.`);
+    if (!sec) throw new ArtifactError(`Section "${p.sectionPath}" not found. Call read_document to see the current sections.`);
     if (sec.hash !== p.baseHash) {
-      throw new ArtifactError(`Section "${sec.path || '(whole document)'}" changed since you read it (hash is now ${sec.hash}). Re-read it with read_artifact and propose again.`, 409);
+      throw new ArtifactError(`Section "${sec.path || '(whole document)'}" changed since you read it (hash is now ${sec.hash}). Re-read it with read_document and propose again.`, 409);
     }
     if (!p.newText.trim()) throw new ArtifactError('new_markdown must not be empty. To delete a section, explain that in your message instead.');
     const id = newId('prop_');
@@ -219,6 +227,16 @@ export class Artifacts {
     const rows = this.db.prepare('SELECT * FROM artifact_proposals WHERE artifact_id=? ORDER BY created_at DESC').all(artifactId).map(mapP);
     return status ? rows.filter(p => p.status === status) : rows;
   }
+  /** A participant's own proposals across the project's documents, newest first. */
+  proposalsBy(participantId: string, limit = 5) {
+    return this.db.prepare('SELECT * FROM artifact_proposals WHERE participant_id=? ORDER BY created_at DESC, rowid DESC LIMIT ?')
+      .all(participantId, limit).map(mapP);
+  }
+  /** Whether a pending proposal still applies: its section exists in the current head with the hash it was based on. */
+  proposalApplies(p: Proposal): boolean {
+    const sec = findSection(this.head(p.artifactId).content, p.sectionPath);
+    return !!sec && sec.hash === p.baseHash;
+  }
 
   /** Preview of the document with the proposal applied to the current head (for diff display). */
   previewProposal(id: string): { base: string; result: string; stale: boolean } {
@@ -229,32 +247,45 @@ export class Artifacts {
     return { base: head.content, result: replaceSection(head.content, sec, p.newText), stale: false };
   }
 
-  accept(id: string, opts: { editedText?: string } = {}): ArtifactVersion {
+  /**
+   * Apply a pending proposal as a new draft version, attributed to whoever accepted it (the writer's run, or the owner),
+   * crediting the proposer in the version note. If the section changed since the proposal's base, nothing is merged:
+   * the proposal is marked stale and an ArtifactError (409, code 'stale') is thrown.
+   */
+  accept(id: string, opts: { editedText?: string; by?: Resolver; proposerName?: string } = {}): ArtifactVersion {
+    const by: Resolver = opts.by ?? { kind: 'owner' };
+    const resolvedBy = by.kind === 'writer' ? by.participantId : null;
     const stale = tx(this.db, () => {
       const p = this.mustProposal(id);
       if (p.status !== 'pending') throw new ArtifactError(`Proposal is already ${p.status}`, 409);
-      const sec = findSection(this.head(p.artifactId).content, p.sectionPath);
-      if (sec && sec.hash === p.baseHash) return false;
-      this.db.prepare(`UPDATE artifact_proposals SET status='stale', resolved_at=? WHERE id=?`).run(nowIso(), id);
+      if (this.proposalApplies(p)) return false;
+      this.db.prepare(`UPDATE artifact_proposals SET status='stale', resolved_at=?, resolved_by=?, resolution_note=? WHERE id=?`)
+        .run(nowIso(), resolvedBy, `Section "${p.sectionPath || 'whole document'}" changed after the proposal was made.`, id);
       return true;
     });
-    if (stale) throw new ArtifactError('This section changed after the proposal was made, so it can no longer be applied automatically.', 409);
+    if (stale) throw Object.assign(new ArtifactError('This section changed after the proposal was made, so it can no longer be applied automatically. It is now marked stale; the proposer must re-propose against the current text.', 409), { code: 'stale' });
     return tx(this.db, () => {
       const p = this.mustProposal(id);
       const head = this.head(p.artifactId);
       const sec = findSection(head.content, p.sectionPath)!;
       const content = replaceSection(head.content, sec, opts.editedText ?? p.newText);
-      const v = this.addVersion(p.artifactId, head.id, content, 'agent', p.participantId, p.messageId,
-        `Accepted proposal for "${sec.path || 'whole document'}"${p.rationale ? `: ${p.rationale.slice(0, 200)}` : ''}`);
-      this.db.prepare(`UPDATE artifact_proposals SET status='accepted', result_version_id=?, resolved_at=? WHERE id=?`).run(v.id, nowIso(), id);
+      const from = opts.proposerName ? ` from ${opts.proposerName}` : '';
+      const note = `Accepted proposal${from} for "${sec.path || 'whole document'}"${p.rationale ? `: ${p.rationale.slice(0, 200)}` : ''}`;
+      const v = by.kind === 'writer'
+        ? this.addVersion(p.artifactId, head.id, content, 'agent', by.participantId, null, note, by.runId)
+        : this.addVersion(p.artifactId, head.id, content, 'owner', null, null, note);
+      this.db.prepare(`UPDATE artifact_proposals SET status='accepted', result_version_id=?, resolved_at=?, resolved_by=? WHERE id=?`)
+        .run(v.id, nowIso(), resolvedBy, id);
       return v;
     });
   }
 
-  reject(id: string) {
+  reject(id: string, opts: { reason?: string; by?: Resolver } = {}) {
     const p = this.mustProposal(id);
     if (p.status !== 'pending') throw new ArtifactError(`Proposal is already ${p.status}`, 409);
-    this.db.prepare(`UPDATE artifact_proposals SET status='rejected', resolved_at=? WHERE id=?`).run(nowIso(), id);
+    const by = opts.by ?? { kind: 'owner' };
+    this.db.prepare(`UPDATE artifact_proposals SET status='rejected', resolved_at=?, resolved_by=?, resolution_note=? WHERE id=?`)
+      .run(nowIso(), by.kind === 'writer' ? by.participantId : null, (opts.reason ?? '').trim().slice(0, 1000), id);
     return this.proposal(id)!;
   }
 
