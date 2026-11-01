@@ -11,7 +11,7 @@ import type { MockupsView } from '../../types.ts';
 import type { Device } from '../../mockup.ts';
 import { is } from '../../shortcuts.ts';
 import { Button, ChatLayout, EmptyState, HeaderActivity, LinkButton, OpenOutputButton, PageHeader, Segmented, Status, useChatView } from '../../ui/index.ts';
-import { ChapterMenu, RoomConversation, RoomParticipants, roomMenuItems, useRoomActivity } from '../RoomConversation.tsx';
+import { ChapterCrumb, RoomConversation, RoomParticipants, roomMenuItems, useRoomActivity } from '../RoomConversation.tsx';
 import { DocumentsTab } from '../Documents.tsx';
 import type { ChatActions } from '../Chat.tsx';
 import { BOARD_DEFAULT_SCALE, BOARD_SCALES, DEVICES, STATE_TIP, STATE_WORD, approvalMeta, stepScreen, stepVersion, type BoardScale, type Zoom } from '../../designStage.ts';
@@ -77,10 +77,10 @@ export function DesignRoom(actions: ChatActions) {
   const conversationVisible = layout.shown !== 'output' && columnTab === 'chat';
   const header = (
     <PageHeader n={STAGE_NUMBER.design} title={STAGE_NAME.design} titleTip={`${room?.name ?? 'Design'} chat`}
-      object={doc?.title} objectTip={doc ? 'The design document of this chat' : undefined}
+      object={<ChapterCrumb />}
       meta={doc && data.view ? approvalMeta({ approvedNumber: doc.approvedNumber, headNumber: doc.headNumber, screens }) : undefined}
       activity={<HeaderActivity count={activity.count} label={activity.count === 1 ? 'reply' : 'replies'} onStop={conversationVisible ? undefined : activity.stop} />}
-      actions={<><OpenOutputButton id={WS.id} label={view === 'screens' ? 'Screens' : 'Design document'} /><RoomParticipants onSettings={actions.onSettings} /><ChapterMenu /></>}
+      actions={<><OpenOutputButton id={WS.id} label={view === 'screens' ? 'Screens' : 'Design document'} /><RoomParticipants onSettings={actions.onSettings} /></>}
       primary={doc ? (
         <Button variant="positive" size="sm" disabled={!pending} onClick={() => void openDesignApproval()}
           data-tip={pending ? 'Review what the approval covers, then approve' : 'Nothing new to approve'}>Approve design…</Button>

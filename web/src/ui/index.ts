@@ -15,6 +15,7 @@ export { Listbox, ListboxView, Select, MultiSelect, ComboboxPopup, listKey, opti
 export { confirmAction, ConfirmHost } from './overlay/Confirm.tsx';
 export { TooltipLayer } from './overlay/Tooltip.tsx';
 // The shell's building blocks (docs/DESIGN.md → How to build a stage body)
-export { PageHeader, HeaderActivity, configurePageHeader, type PageHeaderProps, type PageHeaderViews } from './PageHeader.tsx';
+export { PageHeader, HeaderActivity, CrumbButton, ProjectCrumbSlot, configurePageHeader, type PageHeaderProps, type PageHeaderViews } from './PageHeader.tsx';
+export { WidthHandle, type WidthHandleProps } from './WidthHandle.tsx';
 export { SplitView, useSplitView, SPLIT_VIEW, type SplitViewProps } from './SplitView.tsx';
 export { ChatLayout, OpenOutputButton, useChatView, setChatView, CHAT_SPLIT, type ChatView, type ChatLayoutProps } from './ChatLayout.tsx';

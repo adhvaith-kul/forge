@@ -1,22 +1,42 @@
-// PageHeader: the one header every page uses (docs/DESIGN.md → How to build a stage body). One row, in a fixed order:
+// PageHeader: the one header every page uses (docs/DESIGN.md → How to build a stage body). One 45px row, in a fixed order:
 //
-//   [☰ narrow only] [n Stage › object]  [view switch]  ········  [activity] [actions] [primary] [⋯]
+//   [sidebar button*] [◆ Project ▾ / Page / Object ▾]  [view tabs]  ········  [activity] [actions] [primary] [⋯]
 //
-// - The title is the stage's name as the sidebar shows it ("2 Design"), or the page's name ("Inbox", "Usage"); the
-//   object is what the page shows inside it ("Chapter 4", a document, a ticket). No back arrows: pages are siblings.
-// - The view switch sits in the same place on every stage (a Segmented control).
+// - The breadcrumb (Claude.ai's "Projects / Name ▾"): the project segment is the project switcher (the app provides it
+//   through ProjectCrumbSlot; app-wide pages such as Settings and Usage have none); the page segment is the stage's or
+//   page's name, plain; the object is what the page shows inside it ("Chapter 4 ▾" with the chapter's actions, a ticket).
+//   No back arrows: pages are siblings. Below a 900px page width the object hides and the project shows its mark only.
+// - The view switch sits in the same place on every page (underlined tabs).
 // - `activity` is the stage's live state ("● 2 working" + Stop; HeaderActivity below); `primary` is the stage's one
 //   primary action; `menu` holds only this page's actions and settings (never app settings).
-// - Narrow windows show a sidebar button first (configurePageHeader wires it to the app's sidebar).
-import type { ReactNode } from 'react';
+// - *The sidebar button shows when the sidebar is hidden: collapsed, or a narrow window (configurePageHeader wires it).
+import { createContext, forwardRef, useContext, type ButtonHTMLAttributes, type ReactNode } from 'react';
 import { Button, IconButton, cx } from './Button.tsx';
 import { Segmented } from './Field.tsx';
 import { Icon } from './Icon.tsx';
 import { Menu } from './overlay/Popover.tsx';
 
 let openSidebar: () => void = () => {};
-/** Called once by the app: what the narrow-window sidebar button does (ui/ never imports the store). */
+/** Called once by the app: what the header's sidebar button does (ui/ never imports the store). */
 export function configurePageHeader(o: { openSidebar: () => void }) { openSidebar = o.openSidebar; }
+
+/** The breadcrumb's first segment, the project switcher, provided by the app; null on app-wide pages (Settings, Usage). */
+export const ProjectCrumbSlot = createContext<ReactNode>(null);
+
+/**
+ * A breadcrumb segment that opens a menu (`◆ Project ▾`, `Chapter 4 ▾`): Claude's 28px title button — 14px text,
+ * radius 8, no border until hovered. Pass the Menu's triggerProps.
+ */
+export const CrumbButton = forwardRef<HTMLButtonElement, ButtonHTMLAttributes<HTMLButtonElement>>(function CrumbButton(
+  { className, children, type = 'button', ...rest }, ref,
+) {
+  return (
+    <button ref={ref} type={type} className={cx('crumb-btn', className)} {...rest}>
+      {children}
+      <Icon name="chevronDown" size={14} />
+    </button>
+  );
+});
 
 export interface PageHeaderViews<V extends string> {
   /** Accessible name, e.g. "Define view". */
@@ -27,22 +47,22 @@ export interface PageHeaderViews<V extends string> {
 }
 
 export interface PageHeaderProps<V extends string = string> {
-  /** Stage pages: the stage's number (1–4), shown before its name. */
+  /** Stage pages: the stage's number (1–4), for the title's tooltip. */
   n?: number;
-  /** The stage's name as the sidebar says it ("Define"), or the page's name ("Inbox"). */
-  title: string;
+  /** The page segment: the stage's name as the sidebar says it ("Define"), or the page's name ("Inbox"). */
+  title?: string;
   /** Tooltip on the title, e.g. the room's own name ("Product chat"). */
   titleTip?: string;
-  /** What the page shows inside the stage: a chapter, a document, a ticket. Shown after "›"; truncates first. */
+  /** The object segment: what the page shows inside the stage (a chapter menu, a document, a ticket). Truncates first. */
   object?: ReactNode;
   objectTip?: string;
-  /** A quiet fact after the title (e.g. "all projects", "6/15 done"). */
+  /** A quiet fact after the breadcrumb (e.g. "all projects", "6/15 done"). */
   meta?: ReactNode;
-  /** The view switch (Segmented), always right after the title. */
+  /** The view switch, always right after the breadcrumb. */
   views?: PageHeaderViews<V>;
   /** The stage's live state, e.g. <HeaderActivity count={2} onStop={…} />. */
   activity?: ReactNode;
-  /** Secondary controls before the primary action (participants, a column toggle, a chapter menu). */
+  /** Secondary controls before the primary action (participants, the output chip). */
   actions?: ReactNode;
   /** The page's one primary action (Button variant="primary"). */
   primary?: ReactNode;
@@ -53,28 +73,27 @@ export interface PageHeaderProps<V extends string = string> {
 }
 
 export function PageHeader<V extends string = string>({ n, title, titleTip, object, objectTip, meta, views, activity, actions, primary, menu, menuLabel, className }: PageHeaderProps<V>) {
+  const project = useContext(ProjectCrumbSlot);
+  const tip = titleTip ?? (n !== undefined && title ? `Stage ${n} · ${title}` : undefined);
   return (
     <header className={cx('page-head', className)}>
-      <IconButton label="Open sidebar" icon="menu" className="page-head-sidebar" onClick={() => openSidebar()} />
-      <h1 className="page-head-title">
-        <span className="page-head-name" data-tip={titleTip}>
-          {n !== undefined && <span className="page-head-n" aria-hidden="true">{n}</span>}
-          {title}
-        </span>
-        {object && <>
-          <span className="page-head-sep" aria-hidden="true">›</span>
-          <span className="page-head-object" data-tip={objectTip}>{object}</span>
-        </>}
-        {meta && <span className="page-head-meta">{meta}</span>}
-      </h1>
+      <IconButton label="Show sidebar" icon="sidebar" className="page-head-sidebar" onClick={() => openSidebar()} />
+      <nav className="crumbs" aria-label="Breadcrumb">
+        <ol>
+          {project && <li className="crumb">{project}</li>}
+          {title && <li className="crumb"><h1 className="crumb-title" data-tip={tip}>{title}</h1></li>}
+          {object && <li className="crumb crumb-object" data-tip={objectTip}>{object}</li>}
+        </ol>
+      </nav>
+      {meta && <span className="page-head-meta">{meta}</span>}
       {views && <div className="page-head-views"><Segmented label={views.label} value={views.value} options={views.options} onChange={views.onChange} /></div>}
       <span className="page-head-spacer" />
       {activity}
       {actions && <div className="page-head-actions">{actions}</div>}
       {primary}
       {menu && (
-        <Menu label={menuLabel ?? `${title} actions`} placement="bottom-end" trigger={({ triggerProps }) => (
-          <IconButton label={menuLabel ?? `${title} actions`} icon="more" {...triggerProps} />
+        <Menu label={menuLabel ?? `${title ?? 'Page'} actions`} placement="bottom-end" trigger={({ triggerProps }) => (
+          <IconButton label={menuLabel ?? `${title ?? 'Page'} actions`} icon="more" {...triggerProps} />
         )}>
           {close => menu(close)}
         </Menu>

@@ -1,14 +1,13 @@
-// Projects as separate workspaces: the switcher at the top of the sidebar, the ⌃1–⌃9 shortcuts, the global shortcuts
+// Projects as separate workspaces: the switcher (the breadcrumb's first segment, `◆ Project ▾`), the ⌃1–⌃9 shortcuts, the global shortcuts
 // (the command palette ⌘K, the Inbox ⌥0, stages ⌥1–⌥4, Settings ⌘,), the ⌥⌘1–3 focus shortcuts and project settings.
 import { useEffect, useMemo, useState } from 'react';
 import {
   activeProject, archiveProject, attempt, loadArchivedProjects, openInbox, openSettings, orderProjects, setState, switchProject, unarchiveProject,
-  updateProject, useStore, openStage, STAGES,
+  updateProject, useStore, openStage, STAGES, toggleSidebar,
 } from '../store.ts';
 import type { Project } from '../types.ts';
 import {
-  Button, Dialog, Field, Icon, Menu, MenuGroup, MenuItem, MenuItemRadio, MenuSeparator, Submenu, confirmAction,
-  Chip,
+  Button, CrumbButton, Dialog, Field, Menu, MenuGroup, MenuItem, MenuItemRadio, MenuSeparator, Submenu, confirmAction,
 } from '../ui/index.ts';
 import { digitKeys, digitOf, is, keysOf } from '../shortcuts.ts';
 
@@ -25,7 +24,11 @@ export function WorkingDot({ count }: { count: number }) {
   return <span className="proj-dot" role="img" aria-label="Working" data-tip={`Agents working · ${count} ${count === 1 ? 'reply' : 'replies'} in progress`} />;
 }
 
-/** The project menu: projects (⌃1–⌃9), New project, Project settings, Archived projects. App settings live in Settings. */
+/**
+ * The breadcrumb's project segment, `◆ Project ▾` (Claude.ai's "Projects / Name ▾"): a menu with the projects (⌃1–⌃9),
+ * Find a project…, New project…, Project settings… and Archived projects. App settings live in Settings. Below a 900px
+ * page width it shows the mark only (its name stays its accessible name).
+ */
 export function ProjectSwitcher({ onNewProject, onSettings, onPalette }: {
   onNewProject: () => void; onSettings: () => void; onPalette: () => void;
 }) {
@@ -33,26 +36,28 @@ export function ProjectSwitcher({ onNewProject, onSettings, onPalette }: {
   const current = useStore(activeProject);
   const archived = useStore(s => s.archivedProjects);
   const ordered = useMemo(() => orderProjects(projects), [projects]);
+  const name = current?.name ?? 'No project';
   return (
     <Menu label="Projects" placement="bottom-start" width={280} trigger={({ triggerProps, open }) => (
-      <Chip className="proj-switch" {...triggerProps} data-tip="Switch project"
+      <CrumbButton className="proj-switch" {...triggerProps} aria-label={`Project: ${name}`} data-tip="Switch project"
         onClick={() => { triggerProps.onClick(); if (!open && archived === null) void loadArchivedProjects().catch(() => {}); }}>
         <span className="brand-mark" aria-hidden="true" />
-        <span className="proj-switch-name">{current?.name ?? 'Assembly Line'}</span>
+        <span className="proj-switch-name">{name}</span>
         {current && (current.activeRuns ?? 0) > 0 && <span className="proj-dot" aria-hidden="true" />}
-        <Icon name="chevronDown" size={14} />
-      </Chip>
+      </CrumbButton>
     )}>
       {() => <>
-        <MenuGroup label="Projects">
-          {ordered.map((p, i) => (
-            <MenuItemRadio key={p.id} checked={p.id === current?.id} leading={<WorkingDot count={p.activeRuns ?? 0} />}
-              secondary={i < 9 ? <kbd className="kbd-quiet">{SHORTCUT.nth(i + 1)}</kbd> : undefined}
-              onSelect={() => void attempt(() => switchProject(p.id))}>{p.name}</MenuItemRadio>
-          ))}
-        </MenuGroup>
-        <MenuSeparator />
-        <MenuItem onSelect={onPalette} trailing={<kbd className="kbd-quiet">{SHORTCUT.palette}</kbd>}>Find a project…</MenuItem>
+        {ordered.length > 0 && <>
+          <MenuGroup label="Projects">
+            {ordered.map((p, i) => (
+              <MenuItemRadio key={p.id} checked={p.id === current?.id} leading={<WorkingDot count={p.activeRuns ?? 0} />}
+                secondary={i < 9 ? <kbd className="kbd-quiet">{SHORTCUT.nth(i + 1)}</kbd> : undefined}
+                onSelect={() => void attempt(() => switchProject(p.id))}>{p.name}</MenuItemRadio>
+            ))}
+          </MenuGroup>
+          <MenuSeparator />
+          <MenuItem onSelect={onPalette} trailing={<kbd className="kbd-quiet">{SHORTCUT.palette}</kbd>}>Find a project…</MenuItem>
+        </>}
         <MenuItem onSelect={onNewProject}>New project…</MenuItem>
         {current && <MenuItem onSelect={onSettings}>Project settings…</MenuItem>}
         {archived && archived.length > 0 && (
@@ -79,6 +84,7 @@ export function useProjectShortcuts(openPalette: () => void, dialogOpen: boolean
     const onKey = (e: KeyboardEvent) => {
       if (is('app.palette', e)) { e.preventDefault(); if (!dialogOpen) openPalette(); return; }
       if (is('app.settings', e)) { e.preventDefault(); if (!dialogOpen) openSettings(); return; }
+      if (is('app.sidebar', e)) { e.preventDefault(); if (!dialogOpen) toggleSidebar(); return; }
       if (is('app.inbox', e)) { e.preventDefault(); if (!dialogOpen) openInbox(); return; }
       const stage = digitOf('app.stage', e);
       if (stage !== null) { e.preventDefault(); if (!dialogOpen) openStage(STAGES[stage - 1]); return; }
