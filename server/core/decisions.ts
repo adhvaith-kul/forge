@@ -97,6 +97,11 @@ export interface AnswerDeps {
   /** Posts the owner's message (engine.postOwnerMessage with explicit targets, mentions ignored). */
   post: (input: { discussionId: string; text: string; targets?: string[]; meta: Record<string, unknown> }) => { message: { id: string; discussionId: string } };
   changed: (projectId: string) => void;
+  /**
+   * Called once the owner answered (`option`) or dismissed (null) a request, e.g. to decide a run configuration proposal
+   * the request carries (server/run/tools.ts).
+   */
+  onResolved?: (d: DecisionRequest, option: number | null) => void;
 }
 
 /**
@@ -135,6 +140,7 @@ export function answerDecision(deps: AnswerDeps, id: string, body: { option?: un
     kbId = item.id;
     deps.decisions.markAnswered(d.id, { option, note, messageId: message.id, kbId });
   });
+  deps.onResolved?.(deps.decisions.get(d.id)!, option);
   deps.changed(d.projectId);
   return { request: deps.decisions.get(d.id)!, messageId: message.id };
 }

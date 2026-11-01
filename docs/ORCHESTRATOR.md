@@ -179,6 +179,7 @@ The closest prior art:
   - `review.request` with a reviewer harness, model and effort.
   - `status.post`, `question.ask`, `decision.record`, `notes.write`.
   - `design_change_request` (§3.7c): the only way to change an approved design linked to a ticket; it asks the owner.
+  - `propose_run_config` (2026-11-01): proposes how the owner runs the product; it becomes one of its questions to the owner and applies only if the owner chooses "Use this run configuration" (docs/ARCHITECTURE.md §9a).
 - **Activity labels:** every CTO tool has a `describe()` (like the room tools, `server/core/toolLabel.ts`): a label built
   from the call's own arguments and the records they name (ticket → title, run → agent name, item → title). The agent
   events API (`GET /agents/:id/events`) attaches them to the CTO's `tool_use` blocks (`labels[<tool_use id>]`; Claude

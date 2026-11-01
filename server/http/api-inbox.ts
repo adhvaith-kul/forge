@@ -27,6 +27,7 @@ import { answerDecision, DecisionError, type AnswerDeps } from '../core/decision
 import type { AgentNode } from '../orchestrator/types.ts';
 import type { Question } from '../orchestrator/cto/memory.ts';
 import type { ProviderAdapter } from '../providers/types.ts';
+import type { RunConfigProposal } from '../run/config.ts';
 
 export type InboxStage = 'define' | 'design' | 'plan' | 'build';
 export const INBOX_STAGES: InboxStage[] = ['define', 'design', 'plan', 'build'];
@@ -52,8 +53,8 @@ export type InboxItem = Base & (
   /** documentChanged: the head is not the approved version; screens: screens whose current version is not approved. */
   | { kind: 'design_version'; documentId: string; versionId: string; number: number; approvedNumber: number | null; note: string; documentChanged: boolean; screens: number }
   | { kind: 'knowledge'; itemId: string; kbKind: string; body: string }
-  | { kind: 'decision'; requestId: string; participantId: string; options: DecisionOption[]; recommended: number | null; documentId: string | null; section: string | null; discussionId: string }
-  | { kind: 'cto_question'; questionId: string; options: string[]; blocksTickets: string[] }
+  | { kind: 'decision'; requestId: string; participantId: string; options: DecisionOption[]; recommended: number | null; documentId: string | null; section: string | null; discussionId: string; runProposal?: RunConfigProposal }
+  | { kind: 'cto_question'; questionId: string; options: string[]; blocksTickets: string[]; runProposal?: RunConfigProposal }
   | { kind: 'worker_input'; nodeId: string; ticketId: string | null; waitingFor: string | null }
   | { kind: 'merge'; mergeId: string; ticketId: string; reasons: string[] }
   | { kind: 'ticket_escalated'; ticketId: string; reason: string | null }
@@ -83,7 +84,11 @@ export interface InboxDeps {
   designPending?: (documentId: string) => { document: boolean; screens: { createdAt: string }[] };
   /** The owner answered or dismissed a decision request through the routes below. */
   answer?: Omit<AnswerDeps, 'decisions' | 'store' | 'kb'>;
+  /** The run configuration proposal a decision request or CTO question carries (server/run/tools.ts), shown with it. */
+  runProposal?: { byDecision(id: string): RunConfigProposal | undefined; byQuestion(id: string): RunConfigProposal | undefined };
 }
+
+const withProposal = (p: RunConfigProposal | undefined) => (p ? { runProposal: p } : {});
 
 const DOC_STAGE: Record<string, InboxStage> = { spec: 'define', design: 'design', tech: 'plan' };
 const PROVIDER_LABEL: Record<string, string> = { chatgpt: 'ChatGPT', 'claude-cli': 'Claude', openrouter: 'OpenRouter', fake: 'Fake provider' };
@@ -153,7 +158,7 @@ export async function inboxItems(d: InboxDeps, projectId: string): Promise<Inbox
     items.push({ id: `decision:${r.id}`, kind: 'decision', stage: stageOfGroup(r.groupId), title: r.question,
       where: doc ? `${doc.title}${r.section ? ` › ${r.section}` : ''}` : chapterLabel(r.discussionId), createdAt: r.createdAt,
       requestId: r.id, participantId: r.participantId, options: r.options, recommended: r.recommended, documentId: r.documentId, section: r.section,
-      discussionId: r.discussionId });
+      discussionId: r.discussionId, ...withProposal(d.runProposal?.byDecision(r.id)) });
   }
 
   // Build: the CTO's questions, agents waiting for input, merges, escalations and failures (the same rules Build used).
@@ -161,7 +166,7 @@ export async function inboxItems(d: InboxDeps, projectId: string): Promise<Inbox
   const ticketTitle = (id: string | null) => (id ? tickets.find(t => t.id === id)?.title ?? id : null);
   for (const q of d.ctoQuestions(projectId)) {
     items.push({ id: `cto_question:${q.id}`, kind: 'cto_question', stage: 'build', title: q.text, where: 'CTO', createdAt: q.createdAt,
-      questionId: q.id, options: q.options, blocksTickets: q.blocksTickets });
+      questionId: q.id, options: q.options, blocksTickets: q.blocksTickets, ...withProposal(d.runProposal?.byQuestion(q.id)) });
   }
   const nodes = d.agents(projectId);
   for (const n of nodes.filter(x => x.state === 'waiting_input')) {
@@ -227,6 +232,7 @@ export function registerInboxRoutes(r: Router, d: InboxDeps) {
   });
   r.post('/decisions/:id/dismiss', ({ params }) => wrap(() => {
     const req = d.decisions.dismiss(params.id);
+    d.answer?.onResolved?.(req, null);
     d.answer?.changed(req.projectId);
     return { request: req };
   }));

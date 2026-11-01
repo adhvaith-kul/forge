@@ -66,6 +66,11 @@ import { registerWorkerRoutes } from './http/api-workers.ts';
 import type { LimitsSnapshot } from './usage/limits.ts';
 import { AppSettings, DEFAULT_WORK } from './core/appSettings.ts';
 import { registerSettingsRoutes } from './http/api-settings.ts';
+import { RunConfigStore } from './run/config.ts';
+import { ProductRunner } from './run/runner.ts';
+import { proposeRunConfigTool, proposeRunConfigCtoTool, resolveProposal } from './run/tools.ts';
+import { registerRunRoutes } from './http/api-run.ts';
+import { diffTarget } from './orchestrator/ticketDiff.ts';
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 
@@ -89,6 +94,8 @@ export interface AppOptions {
     /** The technical writer's merge batching window (tests). */ writerBatchMs?: number };
   /** Shows a folder in Finder (tests replace it). Default: macOS `open <dir>`. */
   revealPath?: (dir: string) => Promise<void>;
+  /** Run the product (server/run): process timings (tests shorten them). */
+  run?: { stopTimeoutMs?: number; healthIntervalMs?: number; logFlushMs?: number; ringLines?: number };
 }
 
 /** macOS: show a folder in Finder. Called only with the app's data folder or its backups folder. */
@@ -162,8 +169,12 @@ export async function createApp(opts: AppOptions = {}) {
   let rooms: Rooms | undefined;
   // Decision requests (core/decisions.ts): agents ask the owner to choose; the Inbox shows them.
   const decisions = new Decisions(db);
+  // Run the product (server/run): the run configuration, agents' proposals of it, and the app-owned runs.
+  const runConfigs = new RunConfigStore(db);
+  const runConfigChanged = (projectId: string) => bus.emit({ type: 'run_config.updated', projectId });
   const tools = buildTools({ store, artifacts, kb,
-    extra: [...roadmapTools({ roadmap, artifacts, kb, store }), decisionTool({ store, artifacts, decisions, changed: projectId => bus.emit({ type: 'decision.updated', projectId }) }), ...designTools({ store, artifacts, mockups }), chapterSummaryTool(store), ...skillTools(() => skills), ...sourceTools(sources), ...(opts.extraTools?.({ store, artifacts, kb }) ?? [])] });
+    extra: [...roadmapTools({ roadmap, artifacts, kb, store }), decisionTool({ store, artifacts, decisions, changed: projectId => bus.emit({ type: 'decision.updated', projectId }) }),
+    proposeRunConfigTool({ store, decisions, configs: runConfigs, changed: projectId => { bus.emit({ type: 'decision.updated', projectId }); runConfigChanged(projectId); } }), ...designTools({ store, artifacts, mockups }), chapterSummaryTool(store), ...skillTools(() => skills), ...sourceTools(sources), ...(opts.extraTools?.({ store, artifacts, kb }) ?? [])] });
   const engine = new Engine(store, bus, providers, {
     cto: { available: projectId => cto?.available(projectId) ?? false, mention: (d, projectId, m) => cto?.mention(d, projectId, m) },
     // Guests: the project's other rooms' participants, reachable by @mention in a room (docs/ARCHITECTURE.md §6.7).
@@ -308,6 +319,8 @@ export async function createApp(opts: AppOptions = {}) {
     projectSettings: projectId => orchSettings.get(projectId),
     wakeBatchMs: opts.orchestrator?.ctoWakeBatchMs,
     specialists: () => specialists,
+    extraTools: [proposeRunConfigCtoTool({ memory: ctoMemory, configs: runConfigs, changed: runConfigChanged, questionsChanged: projectId => bus.emit({ type: 'cto.updated', projectId, what: 'questions' }) })],
+    onQuestionAnswered: q => { if (resolveProposal(runConfigs, runConfigs.byQuestion(q.id), q.answerOption)) runConfigChanged(q.projectId); },
   });
 
   // Workers and reviewers (docs/ORCHESTRATOR.md §8 O3): the attempt procedure's checks, reviews and merge readiness.
@@ -356,6 +369,20 @@ export async function createApp(opts: AppOptions = {}) {
     db, tickets, controller: ticketController, settings: orchSettings, worktrees, roadmap, bus, dataDir: config.dataDir,
     notify: (projectId, kind, payload, key) => ctoService.notify(projectId, kind, payload, key),
   });
+
+  // Run the product: main (the base branch's tip in the clone) or a ticket's output commit, each in its own checkout.
+  const runner = new ProductRunner({
+    db, dataDir: config.dataDir, bus, configs: runConfigs, ...opts.run,
+    base: async projectId => { const b = await ticketController.base(projectId); return b ? { clonePath: b.clonePath, tip: b.tip } : undefined; },
+    ticketCommit: (ticketId, commit) => {
+      const t = tickets.get(ticketId);
+      if (!t) return { error: 'Ticket not found.', status: 404 };
+      const v = ticketController.view(t.id);
+      const target = diffTarget({ outputs: v.outputs, merges: v.merges, commit });
+      return target.ok ? { projectId: t.projectId, commitSha: target.commitSha } : { error: target.message, status: target.status };
+    },
+  });
+  runner.recover();
 
   const kdeps = { store, artifacts, kb, bus };
   const appSettings = new AppSettings(db);
@@ -432,7 +459,9 @@ export async function createApp(opts: AppOptions = {}) {
           currentChapter: groupId => roomService.current(groupId)?.id,
           post: input => engine.postOwnerMessage({ ...input, ignoreMentions: true }),
           changed: projectId => { bus.emit({ type: 'decision.updated', projectId }); bus.emit({ type: 'kb.updated', projectId }); },
+          onResolved: (d, option) => { if (resolveProposal(runConfigs, runConfigs.byDecision(d.id), option)) runConfigChanged(d.projectId); },
         },
+        runProposal: runConfigs,
       });
       registerRoadmapRoutes(r, { store, roadmap, bus, artifacts, tickets: pid => tickets.list(pid) });
       registerRoomRoutes(r, { store, rooms: roomService });
@@ -452,6 +481,7 @@ export async function createApp(opts: AppOptions = {}) {
             return { outputs: outputsTimeline({ outputs: v.outputs, reviews: v.reviews, checks: v.checks, merges: v.merges }), qaRuns: specialistsService.runs(t.id) };
           },
         } });
+      registerRunRoutes(r, { store, bus, configs: runConfigs, runner, clonePath: async projectId => repoFor(projectId)?.clonePath });
       registerCtoRoutes(r, { store, bus, cto: ctoService, memory: ctoMemory });
       registerWorkerRoutes(r, { store, bus, tickets, controller: ticketController, settings: orchSettings, merger: mergeExecutor, dataDir: config.dataDir, openrouterReady });
       registerSettingsRoutes(r, {
@@ -479,7 +509,7 @@ export async function createApp(opts: AppOptions = {}) {
 
   return {
     config, db, store, bus, engine, usage, roadmap, artifacts, kb, providers, http, sources, repos, gh, agents, supervisor, tickets, cto: ctoService, ctoMemory,
-    controller: ticketController, orchSettings, worktrees, merger: mergeExecutor, workUsage, appSettings, mockups, mockupNotes, specialists: specialistsService, rooms: roomService, decisions,
+    controller: ticketController, orchSettings, worktrees, merger: mergeExecutor, workUsage, appSettings, mockups, mockupNotes, specialists: specialistsService, rooms: roomService, decisions, runConfigs, runner,
     url: `http://127.0.0.1:${http.port}/`,
     /**
      * Deterministic shutdown: stop starting new work (timers, CTO wakes, procedure steps), stop every agent process,
@@ -489,6 +519,8 @@ export async function createApp(opts: AppOptions = {}) {
     async close() {
       usage.stop();
       codexLimits?.stop();
+      // The owner's product runs: stopped (SIGTERM, then SIGKILL after the timeout) and awaited.
+      await runner.stopAll();
       await ctoService.close();
       ticketController.close();
       specialistsService.close();

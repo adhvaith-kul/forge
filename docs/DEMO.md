@@ -16,6 +16,9 @@ node scripts/demo-live.ts product --yes
 node scripts/demo-live.ts design --yes
 node scripts/demo-live.ts engineering --yes
 node scripts/demo-live.ts build --yes
+node scripts/demo-live.ts run config --yes   # the explicit run configuration (build the page, serve web/ on :4380)
+node scripts/demo-live.ts run start --yes    # run main from the app's own checkout; prints the address to open
+node scripts/demo-live.ts run stop --yes     # (run status | run logs are read-only; --ticket <id> runs a ticket's output)
 node scripts/demo-live.ts off --yes          # when you are done
 ```
 
@@ -81,6 +84,7 @@ further batches of Ready.
 - [ ] **Merges, both paths** — the CTO merges eligible tickets; the `package.json` ticket waits for your merge.
 - [ ] **Writer** — a docs ticket after merges.
 - [ ] **Revert** — `revert <ticketId>` (or the merged ticket's ⋯ in Build › Tickets) on any merged ticket; its step goes back to Ready.
+- [ ] **Run the product** — `run config`, `run start` (setup, health check, running at the printed address), `run logs`, `run stop`; `--ticket <id>` runs a ticket's output next to main.
 - [ ] **Usage** — model usage per project (`/usage`).
 - [ ] **Activity view** — each reply's "Reasoning and activity" in the chats, and each agent's transcript in Team.
 

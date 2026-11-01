@@ -160,7 +160,11 @@ export type AppEvent =
   | { type: 'cto.updated'; projectId: string; what: string }
   | { type: 'settings.updated'; what: string }
   | { type: 'room.updated'; projectId: string; groupId: string }
-  | { type: 'decision.updated'; projectId: string };
+  | { type: 'decision.updated'; projectId: string }
+  // Run the product (not tied to a discussion; the chat store ignores them).
+  | { type: 'product_run.updated'; projectId: string; discussionId?: undefined; target: RunTarget; run: ProductRunStatus }
+  | { type: 'product_run.log'; projectId: string; discussionId?: undefined; target: RunTarget; runId: string; lines: RunLogLine[] }
+  | { type: 'run_config.updated'; projectId: string; discussionId?: undefined };
 
 // ---------- the Inbox (server/http/api-inbox.ts) ----------
 export type InboxStage = 'define' | 'design' | 'plan' | 'build';
@@ -183,8 +187,9 @@ export type InboxItem = InboxBase & (
   /** A design waits for approval: its head (documentChanged) and/or `screens` screens not in its latest approval set. */
   | { kind: 'design_version'; documentId: string; versionId: string; number: number; approvedNumber: number | null; note: string; documentChanged: boolean; screens: number }
   | { kind: 'knowledge'; itemId: string; kbKind: string; body: string }
-  | { kind: 'decision'; requestId: string; participantId: string; options: DecisionOption[]; recommended: number | null; documentId: string | null; section: string | null; discussionId: string }
-  | { kind: 'cto_question'; questionId: string; options: string[]; blocksTickets: string[] }
+  /** runProposal: the run configuration this decision would apply (option 0 = "Use this run configuration"). */
+  | { kind: 'decision'; requestId: string; participantId: string; options: DecisionOption[]; recommended: number | null; documentId: string | null; section: string | null; discussionId: string; runProposal?: RunConfigProposal }
+  | { kind: 'cto_question'; questionId: string; options: string[]; blocksTickets: string[]; runProposal?: RunConfigProposal }
   | { kind: 'worker_input'; nodeId: string; ticketId: string | null; waitingFor: string | null }
   | { kind: 'merge'; mergeId: string; ticketId: string; reasons: string[] }
   | { kind: 'ticket_escalated'; ticketId: string; reason: string | null }
@@ -588,3 +593,40 @@ export interface MockupsView {
   /** The latest approval set: the approved document version and the screen versions approved with it. */
   approved: { setId: string; versionId: string; number: number; approvedAt: string; mockups: MockupInfo[] } | null;
 }
+
+// ---------- Run the product (server/run, server/http/api-run.ts) ----------
+/** How the product runs; set by the owner (or an accepted agent proposal). Commands are argv lists; no shell runs. */
+export interface RunConfig {
+  command: string[];
+  /** Folder inside the repository; null = its root. */
+  cwd: string | null;
+  env: Record<string, string>;
+  /** The address to open. */
+  url: string | null;
+  /** Runs before start when the checkout's commit (or the setup) changed. */
+  setup: string[] | null;
+  /** Optional explicit health check (loopback): running once it answers 2xx. */
+  healthUrl: string | null;
+  healthTimeoutSec: number;
+  setupTimeoutSec: number;
+}
+/** What PUT accepts: command/setup may also be one string split on spaces (no quotes, $, pipes…). */
+export type RunConfigInput = Omit<RunConfig, 'command' | 'setup' | 'healthTimeoutSec' | 'setupTimeoutSec'> & {
+  command: string[] | string; setup?: string[] | string | null; healthTimeoutSec?: number; setupTimeoutSec?: number;
+};
+export interface RunConfigLogEntry { seq: number; before: RunConfig | null; after: RunConfig | null; source: 'owner' | 'proposal'; proposalId: string | null; at: string }
+export interface RunConfigProposal {
+  id: string; projectId: string; config: RunConfig; reason: string; proposedBy: 'cto' | 'agent'; participantId: string | null;
+  decisionId: string | null; questionId: string | null; status: 'open' | 'accepted' | 'rejected'; error: string | null; createdAt: string; decidedAt: string | null;
+}
+/** `main`, or `ticket:<ticketId>`. */
+export type RunTarget = 'main' | `ticket:${string}`;
+export type RunState = 'idle' | 'setting_up' | 'starting' | 'running' | 'stopped' | 'failed';
+export interface ProductRunStatus {
+  target: RunTarget; kind: 'main' | 'ticket'; ticketId: string | null; state: RunState; runId: string | null; commitSha: string | null;
+  url: string | null; pid: number | null; exitCode: number | null; signal: string | null; stopRequested: boolean; setupRan: boolean;
+  error: string | null; checkoutPath: string | null; logPath: string | null; startedAt: string | null; runningAt: string | null; endedAt: string | null;
+}
+export interface RunLogLine { seq: number; stream: 'stdout' | 'stderr' | 'system'; text: string; at: string }
+export interface RunView { config: RunConfig | null; proposals: RunConfigProposal[]; targets: ProductRunStatus[] }
+export interface RunLogs { runId: string | null; lines: RunLogLine[]; firstSeq: number | null; source: 'memory' | 'file' | 'none' }
