@@ -16,13 +16,12 @@ import {
   attempt, getState, goToStage, loadRoadmap, loadRoadmapEvents, markRoadmapSeen, openInbox, openMessage, openSpecLink, openTicket, prefillComposer, readPref,
   clearRoadmapFocus, selectDoc, selectRoadmapItem, showSpec, setPlanView, setRoadmapChangesOpen, setRoadmapStage, toast, useStore, writePref,
 } from '../store.ts';
-import { BLOCK_RESOLUTIONS } from '../types.ts';
 import type {
-  BlockResolution, GateKey, GateState, InboxItem, ItemTicket, PlanView, Readiness, ReadyStep, RoadmapBlocked, RoadmapLevel, RoadmapLinkTarget,
+  GateKey, GateState, InboxItem, ItemTicket, PlanView, Readiness, ReadyStep, RoadmapBlocked, RoadmapLevel, RoadmapLinkTarget,
   RoadmapNode, RoadmapStatus,
 } from '../types.ts';
 import {
-  Button, Checkbox, EmptyState, HelpPanel, HelpToggle, IconButton, LinkButton, Menu, MenuItem, MenuSeparator, OutputBar, OutputChip, Popover, RadioGroup, Segmented,
+  Button, Checkbox, EmptyState, HelpPanel, HelpToggle, IconButton, LinkButton, Menu, MenuItem, MenuSeparator, OutputBar, OutputChip, Popover, Segmented,
   Select, ChatLayout, useChatView, Tag, Twisty, confirmAction, cx,
 } from '../ui/index.ts';
 import { scrollMotion } from '../theme.ts';
@@ -32,9 +31,12 @@ import { RoomHeader, type ChatActions } from './Chat.tsx';
 import { RoomConversation } from './RoomConversation.tsx';
 import { DocumentsTab } from './Documents.tsx';
 import { PHASE_LABEL } from './build/shared.tsx';
+import { QuestionCard, asQuestion } from './build/Cto.tsx';
+import { useBlockAnswer } from './BlockAnswer.tsx';
+import { DecisionForm } from './DecisionCard.tsx';
 import { planChip } from '../outputChips.ts';
 import {
-  BLOCK_OPTION_EFFECT, BLOCK_OPTION_LABELS, blockInboxItem, blockQuestionIds, blockReasonText, blockedSteps, blockedTip, criteriaFromText,
+  BLOCK_OPTION_LABELS, blockInboxItem, blockQuestionIds, blockReasonText, blockedSteps, blockedTip,
 } from '../planBlocked.ts';
 import { timeLabel } from '../lib.ts';
 import {
@@ -45,10 +47,12 @@ import {
 // ------------------------------------------------------------------ fixed mappings
 
 type ViewId = PlanView | 'all';
-const VIEW_LABEL: Record<ViewId, string> = { needs_you: 'Needs you', blocked: 'Blocked', building: 'Building', all: 'All' };
+// The `blocked` view is wider than "blocked" (the chip and the sidebar count only steps Build stopped on, i.e. with a block
+// marker): it also holds steps waiting on an unfinished dependency or a missing link, so it has its own name.
+const VIEW_LABEL: Record<ViewId, string> = { needs_you: 'Needs you', blocked: 'Held up', building: 'Building', all: 'All' };
 const VIEW_EMPTY: Record<ViewId, string> = {
   needs_you: 'Nothing waits for you: no step can be marked Ready, and none waits only on your approval.',
-  blocked: 'Nothing is blocked: Build has not stopped on any step, and none waits on an unfinished dependency or a missing link.',
+  blocked: 'Nothing is held up: Build has not stopped on any step, and none waits on an unfinished dependency or a missing link.',
   building: 'Nothing is in Build: no step is Ready, In progress or In review.',
   all: 'No items match.',
 };
@@ -685,9 +689,10 @@ function ItemDetails({ id, onTab, strong }: { id: string; onTab: (t: ColumnTab) 
 
 /**
  * A blocked step's details (docs/ORCHESTRATOR.md §2.2a): why Build stopped and since when, the ticket and the CTO's message
- * (links), and the resolution. With an open question linked to the block, answering it resolves the block: the button
- * opens it in the Inbox. Without one (a cancelled ticket), the owner chooses here (POST /roadmap/items/:id/resolve-block):
- * Clarify needs the clarification, Relax the new acceptance criteria (prefilled with the current ones, editable).
+ * (links), and the resolution — one answer form everywhere (BlockAnswer.tsx: Clarify needs your text, Relax the new
+ * acceptance criteria as an editable list prefilled with the current ones). With an open question linked to the block,
+ * its decision card is answered here (answering it resolves the block; the Inbox shows the same card). Without one (a
+ * cancelled ticket), the same form resolves the block directly (POST /roadmap/items/:id/resolve-block).
  */
 function BlockedSection({ node: n, b, ticket, onTab }: { node: RoadmapNode; b: RoadmapBlocked; ticket?: ItemTicket; onTab: (t: ColumnTab) => void }) {
   const inbox = useStore(s => s.inbox);
@@ -708,12 +713,13 @@ function BlockedSection({ node: n, b, ticket, onTab }: { node: RoadmapNode; b: R
           {b.documentId && b.target && <DocLink type={b.target} docId={b.documentId} section={b.section ?? undefined} onTab={onTab} />}
         </ul>
       )}
-      {asked
-        ? <div className="pl-block-resolve">
-            <Button size="sm" onClick={() => openInboxItem(question)}>Answer in the Inbox</Button>
-            <span className="hint">Answering its question resolves the block.</span>
-          </div>
-        : <ResolveForm node={n} />}
+      {!asked ? <ResolveForm node={n} />
+        : question?.kind === 'cto_question'
+          ? <QuestionCard key={question.questionId} q={asQuestion(question)} onAnswered={() => void loadRoadmap()} />
+          : <div className="pl-block-resolve">
+              <Button size="sm" onClick={() => openInboxItem(question)}>Answer in the Inbox</Button>
+              <span className="hint">Answering its question resolves the block.</span>
+            </div>}
     </section>
   );
 }
@@ -734,37 +740,18 @@ function openInboxItem(item: InboxItem | undefined) {
   requestAnimationFrame(find);
 }
 
-/** The owner's resolution of a block without a question: the four options of a blocking question, with what each needs. */
+/** The owner's resolution of a block without a question: the blocking question's form (BlockAnswer.tsx) without the card. */
 function ResolveForm({ node: n }: { node: RoadmapNode }) {
-  const [choice, setChoice] = useState<BlockResolution | ''>('');
-  const [text, setText] = useState('');
-  const [criteria, setCriteria] = useState(n.acceptance.join('\n'));
-  const [busy, setBusy] = useState(false);
-  const list = criteriaFromText(criteria);
-  const ok = choice !== '' && (choice !== 'clarify' || !!text.trim()) && (choice !== 'relax' || list.length > 0);
-  const submit = async () => {
-    if (!ok || busy) return;
-    setBusy(true);
-    const res = await attempt(() => api.resolveRoadmapBlock(n.id, { resolution: choice as BlockResolution,
-      text: choice === 'clarify' ? text.trim() : undefined, acceptance: choice === 'relax' ? list : undefined }));
-    setBusy(false);
-    if (res) { toast(`Resolved: ${BLOCK_OPTION_LABELS[choice as BlockResolution]}`, 'info'); await loadRoadmap(); }
+  const answer = useBlockAnswer({ acceptance: n.acceptance, target: n.blocked?.target ?? null });
+  const resolve = async (option: number | undefined, note: string) => {
+    const resolution = answer.resolution(option);
+    if (!resolution) return false;
+    const res = await attempt(() => api.resolveRoadmapBlock(n.id, { resolution, text: note || undefined, acceptance: answer.acceptance(option) }));
+    if (!res) return false;
+    toast(`Resolved: ${BLOCK_OPTION_LABELS[resolution]}`, 'info'); await loadRoadmap();
+    return true;
   };
-  return (
-    <form className="pl-block-form" onSubmit={e => { e.preventDefault(); void submit(); }}>
-      <RadioGroup label="How should Build go on?" value={choice} onChange={setChoice}
-        options={BLOCK_RESOLUTIONS.map(r => ({ value: r, label: BLOCK_OPTION_LABELS[r], description: BLOCK_OPTION_EFFECT[r] }))} />
-      {choice === 'clarify' && (
-        <label className="rm-field"><span>Clarification</span>
-          <textarea className="control" rows={3} value={text} onChange={e => setText(e.target.value)} placeholder="What the requirement means" /></label>
-      )}
-      {choice === 'relax' && (
-        <label className="rm-field"><span>Acceptance criteria <span className="hint">one per line</span></span>
-          <textarea className="control" rows={4} value={criteria} onChange={e => setCriteria(e.target.value)} /></label>
-      )}
-      <div className="pl-block-resolve"><Button size="sm" type="submit" loading={busy} disabled={!ok}>Resolve</Button></div>
-    </form>
-  );
+  return <DecisionForm {...answer.form} legend="How should Build go on?" answerLabel="Resolve" onAnswer={resolve} />;
 }
 
 /**
