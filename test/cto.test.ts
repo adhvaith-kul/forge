@@ -95,6 +95,14 @@ test('the opening brief is rendered by code with exactly the expected sections; 
   assert.match(st.output, /Check commands: none/);
   assert.match(brief, /\(pinned\) Use SQLite — decided by owner/);
   assert.match(brief, /### conventions\nTests first\./);
+  // Steps flagged "needs technical design" are listed for the CTO until they are Ready (explicit flag, not inferred).
+  const add = async (b: Record<string, unknown>) => (await api(`/projects/${t.project.id}/roadmap/items`, { method: 'POST', body: b })).body;
+  const ph = await add({ level: 'phase', title: 'P' }); const f = await add({ level: 'feature', parentId: ph.id, title: 'F' });
+  const sf = await add({ level: 'subfeature', parentId: f.id, title: 'S' }); const step = await add({ level: 'step', parentId: sf.id, title: 'Scoring store' });
+  assert.equal((await api(`/roadmap/items/${step.id}`, { method: 'PATCH', body: { needsTechDesign: true } })).body.needsTechDesign, true);
+  const brief2 = (await api(`/projects/${t.project.id}/cto/brief`)).body.brief as string;
+  assert.match(brief2, new RegExp(`Waiting for an approved technical design[^\\n]*\\n- Scoring store \\[${step.id}\\]`));
+  assert.match(brief2, /Scoring store[^\n]*needs technical design/, 'the roadmap section marks it too');
 
   await t.say('first');
   await until(() => t.turns().length === 1, 'turn 1'); await t.idle();
