@@ -284,8 +284,10 @@ security on, writer off).
 | Transcript | The app's own copy of the event stream (`agent_events`). Claude's `.jsonl` files are only a fallback. |
 
 ### 4.3 UI
-Build › Team has two views of the same explicit fields, toggled **Table | Chart** (remembered per project); the rules
-live in `web/src/teamModel.ts` (pure, tested).
+Build › Agents (formerly Team) has two views of the same explicit fields, toggled **Table | Chart** (remembered per
+project); the rules live in `web/src/teamModel.ts` (pure, tested). One ticket's details live only in Build › Tickets
+(docs/DESIGN.md → Build); the CTO only in Build › CTO. The side pane below is now the Agents workspace's right column and
+holds an agent's transcript; ticket and CTO boxes open those views.
 - **Table:** one line per agent on fixed columns (Agent 22 · Task · Model 18 · Effort 7 · State 15 · Time 8 · Out 6 ·
   Cached 7 ch; Effort then Model move into the row tooltip below ~124/110 ch), grouped:
   - **Waiting for you** — the ticket's latest merge is `awaiting_owner`, it is `escalated`, it is paused
@@ -320,8 +322,9 @@ live in `web/src/teamModel.ts` (pure, tested).
   (pipeline, roadmap item with spec/design links, the main action with the merge's reasons or the blocking question,
   acceptance criteria with the QA test covering each, every attempt › output with commit, checks and each review's
   verdict and findings, the merge card, branches and the CTO's instructions), an **agent** (transcript, reply box) or
-  the **CTO** (chat, questions, decisions, notes; earlier processes in a picker). Deep links: `/build/team/t/<ticket>`,
-  `/a/<agent>`, `/cto`. With the pane open, arrow keys move the selection and the pane follows (URL replaced, not
+  the **CTO** (chat, questions, decisions, notes; earlier processes in a picker). (Redesign: ticket and CTO details moved
+  to Build › Tickets and Build › CTO; deep links are `/build/tickets/t/<ticket>`, `/build/agents/a/<agent>`, `/build/cto`,
+  and the old `/build/team/…` links redirect.) With the pane open, arrow keys move the selection and the pane follows (URL replaced, not
   pushed); Enter moves focus into the pane, Esc returns to the box, Esc again closes; ⌥Enter toggles full width.
 - **Done vs Stopped:** "Done" when the agent completed, or the app stopped its idle process after a successful turn
   (`stoppedBy: 'app'` and `meta.lastResult` a success — recorded from Claude's `result` and from Codex's
