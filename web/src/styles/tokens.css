@@ -65,6 +65,8 @@
   --composer-min: var(--row); --composer-max: calc(12 * var(--lh-chat) + var(--row) - var(--lh-chat));
   /* The document column (ChatGPT's 768px): documents in the output, and the message box floating over them in full view. */
   --doc-w: 768px;
+  /* Lists and tables (Inbox, Usage): GitHub's 1280px container. Reading and forms (Library, Settings) take --doc-w. */
+  --page-w: 1280px;
 
   /* space (4px base; horizontal gutters prefer ch) */
   --s-1: calc(4px * var(--dn)); --s-2: calc(8px * var(--dn)); --s-3: calc(12px * var(--dn)); --s-4: calc(16px * var(--dn)); --s-6: calc(24px * var(--dn)); --s-8: calc(32px * var(--dn));

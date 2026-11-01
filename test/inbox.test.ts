@@ -209,3 +209,62 @@ test('inboxCounts: per stage, project-wide and total from the same items', () =>
   assert.deepEqual(inboxCounts([{ stage: 'define' }, { stage: 'build' }, { stage: 'build' }, { stage: null }]),
     { define: 1, design: 0, plan: 0, build: 2, project: 1, total: 4 });
 });
+
+// The Inbox page's keys (web/src/inboxKeys.ts, Linear's Inbox): J / K move, Enter opens, A runs the row's inline action.
+import { inboxCommand, inboxStep, INBOX_KEYS_IGNORE } from '../web/src/inboxKeys.ts';
+import { SHORTCUTS, is, type Keys } from '../web/src/shortcuts.ts';
+import fs from 'node:fs';
+
+const key = (p: Partial<Keys>): Keys => ({ key: '', metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, ...p });
+/** A stand-in for the event target: `closest` answers from the selectors it is "inside". */
+const at = (...inside: string[]) => ({ closest: (sel: string) => (sel.split(',').map(s => s.trim()).some(s => inside.includes(s)) ? {} : null) });
+
+test('Inbox keys: J / K move, Enter opens, A acts; plain keys only, either case', () => {
+  assert.equal(inboxCommand(key({ key: 'j' }), at()), 'next');
+  assert.equal(inboxCommand(key({ key: 'J' }), at()), 'next', 'Caps Lock still moves');
+  assert.equal(inboxCommand(key({ key: 'k' }), at()), 'prev');
+  assert.equal(inboxCommand(key({ key: 'Enter' }), at()), 'open');
+  assert.equal(inboxCommand(key({ key: 'a' }), at()), 'act');
+  assert.equal(inboxCommand(key({ key: 'a', metaKey: true }), at()), null, '⌘A selects all');
+  assert.equal(inboxCommand(key({ key: 'k', metaKey: true }), at()), null, '⌘K is the palette');
+  assert.equal(inboxCommand(key({ key: 'j', shiftKey: true }), at()), null);
+  assert.equal(inboxCommand(key({ key: 'Enter', shiftKey: true }), at()), null);
+  assert.equal(inboxCommand(key({ key: 'x' }), at()), null);
+  assert.equal(inboxCommand(key({ key: 'a', isComposing: true }), at()), null);
+});
+
+test('Inbox keys never act while typing or inside a dialog, menu or list; Enter on a button presses the button', () => {
+  for (const where of INBOX_KEYS_IGNORE.split(',').map(s => s.trim())) {
+    for (const k of ['j', 'k', 'a', 'Enter']) assert.equal(inboxCommand(key({ key: k }), at(where)), null, `${k} in ${where}`);
+  }
+  assert.equal(inboxCommand(key({ key: 'Enter' }), at('button')), null);
+  assert.equal(inboxCommand(key({ key: 'Enter' }), at('a')), null);
+  assert.equal(inboxCommand(key({ key: 'a' }), at('button')), 'act', 'A still acts with focus on a row button');
+  assert.equal(inboxCommand(key({ key: 'j' }), null), 'next', 'no target (the page itself)');
+});
+
+test('Inbox J / K: list order, the first row when none is active, stopping at the ends', () => {
+  const order = ['a', 'b', 'c'];
+  assert.equal(inboxStep(order, null, 1), 'a');
+  assert.equal(inboxStep(order, null, -1), 'a');
+  assert.equal(inboxStep(order, 'a', 1), 'b');
+  assert.equal(inboxStep(order, 'c', 1), 'c');
+  assert.equal(inboxStep(order, 'a', -1), 'a');
+  assert.equal(inboxStep(order, 'b', -1), 'a');
+  assert.equal(inboxStep(order, 'gone', 1), 'a', 'an item that left the list starts again at the top');
+  assert.equal(inboxStep([], null, 1), null);
+});
+
+test('Inbox keys do not conflict: no app-wide shortcut takes J, K, A or Enter, and the Inbox reads its keys only through the registry', () => {
+  const anywhere = SHORTCUTS.filter(s => s.group === 'Anywhere');
+  for (const k of [key({ key: 'j' }), key({ key: 'k' }), key({ key: 'a' }), key({ key: 'Enter' })]) {
+    for (const s of anywhere) for (const mac of [true, false]) assert.equal(s.match(k, mac), false, `${s.id} also takes ${k.key}`);
+  }
+  assert.equal(is('inbox.act', key({ key: 'A' })), true);
+  const src = fs.readFileSync(new URL('../web/src/components/Inbox.tsx', import.meta.url), 'utf8');
+  assert.match(src, /<InboxList keys \/>/, 'the Inbox page turns the keys on');
+  assert.doesNotMatch(src, /e\.key\b/, 'no key is read directly');
+  // Each row has one inline action (data-inbox-act, what A presses) and Open (data-inbox-open, what Enter presses).
+  assert.equal(src.match(/data-inbox-act=""/g)?.length, 1);
+  assert.match(src, /data-inbox-open=""/);
+});

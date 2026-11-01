@@ -1,6 +1,6 @@
 // Settings (/settings/<tab>): Appearance, Accounts, Defaults (for new groups and projects), Shortcuts & data.
 // Every value is an explicit choice validated by the server; nothing here is inferred.
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { api } from '../api.ts';
 import { attempt, closeSettings, loadSettings, selectSettingsTab, toast, useStore, type SettingsTab } from '../store.ts';
 import type { BackupInfo, DefaultsProvider, DiscussionDefaults, Effort, Mode, SystemInfo, WorkDefaults } from '../types.ts';
@@ -54,6 +54,22 @@ export function SettingsView() {
 
 // ------------------------------------------------------------------------------------------------ appearance
 
+/**
+ * One setting (ChatGPT's and Claude's settings): the label (and its hint) on the left, the control on the right, in a
+ * 48px row; rows are divided by hairlines. Narrow: the control goes under the label.
+ */
+function SettingRow({ label, hint, tip, children }: { label: ReactNode; hint?: ReactNode; tip?: string; children: ReactNode }) {
+  return (
+    <div className="settings-row">
+      <div className="settings-row-label">
+        <span className="field-label" data-tip={tip}>{label}</span>
+        {hint && <span className="field-hint">{hint}</span>}
+      </div>
+      <div className="settings-row-control">{children}</div>
+    </div>
+  );
+}
+
 function AppearanceTab() {
   const a = useAppearance();
   const reset = async () => {
@@ -62,45 +78,36 @@ function AppearanceTab() {
   };
   return (
     <div className="appearance">
-      <div className="appearance-controls">
-        <Card title="Colours">
-          <div className="settings-row">
-            <span className="field-label">Light or dark</span>
-            <Segmented label="Light or dark" value={a.mode} onChange={mode => setAppearance({ mode })} options={MODES.map(m => ({ value: m.id, label: m.label }))} />
-          </div>
-        </Card>
+      <Card title="Colours">
+        <SettingRow label="Light or dark">
+          <Segmented label="Light or dark" value={a.mode} onChange={mode => setAppearance({ mode })} options={MODES.map(m => ({ value: m.id, label: m.label }))} />
+        </SettingRow>
+      </Card>
 
-        <Card title="Fonts">
-          <FontPicker title="Interface, chat and documents" hint="Code always uses Geist Mono." />
-        </Card>
+      <Card title="Fonts">
+        <FontPicker title="Interface, chat and documents" hint="Code always uses Geist Mono." />
+      </Card>
 
-        <Card title="Text and spacing">
-          <div className="settings-row">
-            <span className="field-label">Text size</span>
-            <Segmented label="Text size" value={String(a.textSize)} onChange={v => setAppearance({ textSize: Number(v) as Appearance['textSize'] })}
-              options={TEXT_SIZES.map(t => ({ value: String(t.id), label: `${t.label} ${t.id}%` }))} />
-          </div>
-          <div className="settings-row">
-            <span className="field-label">Line spacing</span>
-            <Segmented label="Line spacing" value={a.lineSpacing} onChange={lineSpacing => setAppearance({ lineSpacing })}
-              options={LINE_SPACINGS.map(l => ({ value: l.id, label: l.label }))} />
-          </div>
-          <div className="settings-row">
-            <span className="field-label">Density</span>
-            <Segmented label="Density" value={a.density} onChange={density => setAppearance({ density })}
-              options={DENSITIES.map(d => ({ value: d.id, label: d.label }))} />
-          </div>
-          <p className="field-hint">Compact fits more on screen: tighter rows and spacing, square corners. Comfortable (the default) adds space between elements.</p>
-          <div className="settings-row">
-            <span className="field-label">Motion</span>
-            <Segmented label="Motion" value={a.motion} onChange={motion => setAppearance({ motion })}
-              options={MOTIONS.map(m => ({ value: m.id, label: m.label }))} />
-          </div>
-          <p className="field-hint">“Follow the system” uses macOS → Accessibility → Display → Reduce motion. Reduced motion stops the spinners, Claude's star and smooth scrolling.</p>
-        </Card>
-        <div className="settings-actions"><Button size="sm" onClick={() => void reset()}>Reset appearance to defaults</Button></div>
-      </div>
+      <Card title="Text and spacing">
+        <SettingRow label="Text size">
+          <Segmented label="Text size" value={String(a.textSize)} onChange={v => setAppearance({ textSize: Number(v) as Appearance['textSize'] })}
+            options={TEXT_SIZES.map(t => ({ value: String(t.id), label: `${t.label} ${t.id}%` }))} />
+        </SettingRow>
+        <SettingRow label="Line spacing">
+          <Segmented label="Line spacing" value={a.lineSpacing} onChange={lineSpacing => setAppearance({ lineSpacing })}
+            options={LINE_SPACINGS.map(l => ({ value: l.id, label: l.label }))} />
+        </SettingRow>
+        <SettingRow label="Density" hint="Compact: tighter rows and spacing, square corners.">
+          <Segmented label="Density" value={a.density} onChange={density => setAppearance({ density })}
+            options={DENSITIES.map(d => ({ value: d.id, label: d.label }))} />
+        </SettingRow>
+        <SettingRow label="Motion" hint="Reduce motion stops spinners, Claude's star and smooth scrolling. “Follow the system” uses macOS → Accessibility → Reduce motion.">
+          <Segmented label="Motion" value={a.motion} onChange={motion => setAppearance({ motion })}
+            options={MOTIONS.map(m => ({ value: m.id, label: m.label }))} />
+        </SettingRow>
+      </Card>
       <Preview />
+      <div className="settings-actions"><Button size="sm" onClick={() => void reset()}>Reset appearance to defaults</Button></div>
     </div>
   );
 }
@@ -240,17 +247,16 @@ function DiscussionDefaultsCard({ value }: { value: DiscussionDefaults }) {
         The PM uses the ChatGPT model below, the Tech Lead the Claude model, and the Designer the designer model set under Build.</p>
       <RadioGroup label="Replies" value={d.mode} onChange={mode => setD({ ...d, mode: mode as Mode })}
         options={(['manual', 'auto', 'settle'] as Mode[]).map(m => ({ value: m, label: MODE_LABEL[m], description: MODE_DESC[m] }))} />
-      <div className="settings-row">
-        <span className="field-label">“{MODE_LABEL.auto}” reply limit</span>
-        <Stepper label="Automatic replies per message" value={d.autoLimit} min={0} max={50} onChange={autoLimit => setD({ ...d, autoLimit })} />
-      </div>
-      <div className="settings-row">
-        <span className="field-label">“{MODE_LABEL.settle}” maximum replies</span>
-        <Stepper label="Maximum automatic replies" value={d.settleCeiling} min={1} max={100} onChange={settleCeiling => setD({ ...d, settleCeiling })} />
-      </div>
-      <div className="settings-row">
-        <span className="field-label" data-tip={TOOL_ROUNDS_HINT}>Tool rounds per reply</span>
-        <Stepper label="Tool rounds per reply" value={d.maxToolRounds} min={1} max={500} onChange={maxToolRounds => setD({ ...d, maxToolRounds })} />
+      <div className="settings-rows">
+        <SettingRow label={<>“{MODE_LABEL.auto}” reply limit</>}>
+          <Stepper label="Automatic replies per message" value={d.autoLimit} min={0} max={50} onChange={autoLimit => setD({ ...d, autoLimit })} />
+        </SettingRow>
+        <SettingRow label={<>“{MODE_LABEL.settle}” maximum replies</>}>
+          <Stepper label="Maximum automatic replies" value={d.settleCeiling} min={1} max={100} onChange={settleCeiling => setD({ ...d, settleCeiling })} />
+        </SettingRow>
+        <SettingRow label="Tool rounds per reply" tip={TOOL_ROUNDS_HINT}>
+          <Stepper label="Tool rounds per reply" value={d.maxToolRounds} min={1} max={500} onChange={maxToolRounds => setD({ ...d, maxToolRounds })} />
+        </SettingRow>
       </div>
       <fieldset className="orch-group">
         <legend className="field-label">Models · preselected for a new agent on each provider</legend>
