@@ -60,6 +60,11 @@ export interface EngineOptions {
   repoDir?: (projectId: string, discussionId: string) => string | undefined;
   /** Revision (commit SHA) of that repo dir; a change starts a fresh, caught-up native session so citations stay current. */
   repoRevision?: (projectId: string, discussionId: string) => string | undefined;
+  /**
+   * The plan gate (orchestrator/gating.ts) for a reply on a subscription plan (Claude, ChatGPT), checked before every
+   * launch: refused replies fail with `usage_limit` and nothing is sent. Providers without a plan answer allowed.
+   */
+  planGate?: (provider: ProviderId) => { allowed: boolean; reason?: string };
 }
 
 interface Active { controller: AbortController; run: Run; partial: string; timer?: NodeJS.Timeout }
@@ -440,6 +445,8 @@ export class Engine {
       const p = this.store.participant(run.participantId)!;
       const adapter = this.providers.get(p.provider);
       if (!adapter) throw Object.assign(new Error(`Provider "${p.provider}" is not available`), { code: 'provider_unavailable' });
+      const plan = this.opts.planGate?.(p.provider);
+      if (plan && !plan.allowed) throw Object.assign(new Error(plan.reason ?? 'The provider reports a usage limit.'), { code: 'usage_limit' });
       const group = this.store.group(d.groupId)!;
       const project = this.store.project(group.projectId)!;
       // Members plus the guests taking part in this discussion (a guest's own run makes it one).

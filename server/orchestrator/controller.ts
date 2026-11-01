@@ -157,6 +157,8 @@ export interface ControllerOptions {
   mcpUrl: () => string;
   dataDir: string;
   gate: (h: Harness) => GateResult;
+  /** The owner's Work budget (usage/budgets.ts enforce): checked before a turn goes to a live worker and before OpenRouter reviews. */
+  budget?: (projectId: string) => GateResult;
   providers: ProviderAdapter[];
   /** The project's repository (the CTO's setting). */
   repoFor: (projectId: string) => { clonePath: string; syncedSha: string | null; branch: string | null } | undefined;
@@ -199,6 +201,9 @@ export class TicketController {
     o.bus.subscribe(({ event }) => {
       if (this.closed) return;
       if (event.type === 'usage.updated' || (event.type === 'work_mode.updated' && event.on)) this.retryUsagePauses();
+      // A budget change or the day rolling over: budget pauses resume where the budget allows Work again (and a changed
+      // stop-at percentage may allow usage-paused tickets).
+      if (event.type === 'budget.updated' || (event.type === 'work_mode.updated' && event.on)) { this.retryBudgetPauses(); this.retryUsagePauses(); }
     });
   }
 
@@ -305,7 +310,10 @@ export class TicketController {
     this.o.notify(t.projectId, 'ticket_paused', { ticketId, reason, detail }, `paused:${ticketId}:${newId('x')}`);
   }
 
-  /** Ends a pause and redoes what was interrupted. Owner, CTO, or (for usage limits) the app when the provider allows starts again. */
+  /**
+   * Ends a pause and redoes what was interrupted. Owner, CTO, or the app: for usage limits when the provider allows starts
+   * again, for a reached budget when the budget allows Work again (the owner changed it, or the day rolled over).
+   */
   resume(ticketId: string) {
     const t = this.o.tickets.get(ticketId);
     if (!t) throw new Error('Ticket not found.');
@@ -326,6 +334,23 @@ export class TicketController {
       const needs = this.harnessesFor(t);
       if (needs.every(h => this.o.gate(h).allowed)) { try { this.resume(id); } catch { /* changed meanwhile */ } }
     }
+  }
+
+  /** Fixed rule: a ticket paused because the budget was reached resumes when the project's budget allows Work again. */
+  private retryBudgetPauses() {
+    const rows = this.o.db.prepare("SELECT id, project_id FROM tickets WHERE json_extract(state, '$.paused.reason')='budget_exhausted'").all() as { id: string; project_id: string }[];
+    for (const { id, project_id } of rows) {
+      if (this.o.budget && !this.o.budget(project_id).allowed) continue;
+      const t = this.o.tickets.get(id);
+      if (t?.state.paused?.reason !== 'budget_exhausted') continue;
+      try { this.resume(id); } catch { /* changed meanwhile */ }
+    }
+  }
+
+  /** The budget's refusal for this project now, if any (recorded as the project's pause by the budget service). */
+  private budgetRefusal(projectId: string): string | undefined {
+    const b = this.o.budget?.(projectId);
+    return b && !b.allowed ? b.reason ?? 'The Work budget for this project is reached.' : undefined;
   }
 
   private harnessesFor(t: Ticket): Harness[] {
@@ -538,6 +563,8 @@ export class TicketController {
     if (!t || t.state.phase !== 'reviewing' || t.state.paused) return;
     const out = this.output(t.id, t.state.attempt, t.state.output);
     if (!out) throw new Error(`No recorded output ${t.state.output} for ticket ${t.id}.`);
+    const over = this.budgetRefusal(t.projectId);
+    if (over) return this.pause(t.id, 'budget_exhausted', { type: 'request_reviews' }, over);
     // A new round supersedes any reviewer still running for this output (e.g. after a pause).
     for (const r of this.reviews(t.id).filter(r => r.status === 'running' && r.round)) await this.cancelReview(r, 'superseded by a new round');
     const round = newId('rd_');
@@ -689,6 +716,7 @@ export class TicketController {
     } catch (e) {
       if (mcp) this.unregister(mcp);
       if (e instanceof SpawnRefused && e.code === 'usage_gate') return this.finishReview(row.id, { status: 'cancelled', error: `usage limit: ${e.message}` });
+      if (e instanceof SpawnRefused && e.code === 'budget_exhausted') return this.finishReview(row.id, { status: 'cancelled', error: `budget: ${e.message}` });
       return this.finishReview(row.id, { status: 'failed', error: (e as Error).message });
     }
   }
@@ -710,6 +738,8 @@ export class TicketController {
   private async runOpenRouterReview(t: Ticket, out: OutputRow, row: ReviewRow, r: ReviewerSetting, prompt: string, contract: ReturnType<typeof roleContract>) {
     const provider = this.o.providers.find(p => p.id === 'openrouter');
     if (!provider || !(await provider.status()).ready) return this.finishReview(row.id, { status: 'failed', error: 'OpenRouter is not set up (no key).' });
+    const over = this.budgetRefusal(t.projectId);
+    if (over) return this.finishReview(row.id, { status: 'cancelled', error: `budget: ${over}` });
     let error: string | null = null;
     let usage: UsageMeasured | undefined;
     let reported: string | undefined;
@@ -815,6 +845,10 @@ export class TicketController {
     const findings = live.filter(r => r.status === 'changes').flatMap(r => r.verdict!.findings.map(f => findingLine(reviewName(r), f)));
     const summary = { ticketId, attempt: t.state.attempt, output: t.state.output, findings,
       reviews: rows.map(r => ({ reviewer: reviewerKey(r), model: r.model, status: r.status, flagForOwner: r.verdict?.flag_for_owner ?? false, error: r.error })) };
+    if (live.some(r => r.status === 'cancelled' && r.error?.startsWith('budget: '))) {
+      for (const r of live.filter(x => x.status === 'running')) await this.cancelReview(r, 'budget reached');
+      return this.pause(ticketId, 'budget_exhausted', { type: 'request_reviews' }, live.find(r => r.error?.startsWith('budget: '))!.error!.slice('budget: '.length));
+    }
     if (live.some(r => r.status === 'cancelled' && r.error?.startsWith('usage limit'))) {
       for (const r of live.filter(x => x.status === 'running')) await this.cancelReview(r, 'usage limit');
       return this.pause(ticketId, 'usage_limit', { type: 'request_reviews' }, 'A reviewer could not start or finish because of a usage limit.');
@@ -896,6 +930,9 @@ export class TicketController {
     const message = approved ? `${message0}\n\n${approved}` : message0;
     const a = this.o.tickets.attempt(t.id, t.state.attempt);
     if (!a?.workerNodeId || !a.worktreePath) throw new Error(`Attempt ${t.state.attempt} of ${t.id} has no worker.`);
+    // A message to a live worker starts a new turn: the budget is checked first, like a start.
+    const over = this.budgetRefusal(t.projectId);
+    if (over) return this.pause(t.id, 'budget_exhausted', { type: 'resume_worker', message }, over);
     if (this.o.supervisor.isRunning(a.workerNodeId) && this.o.supervisor.send(a.workerNodeId, message)) return;
     const prev = this.o.agents.node(a.workerNodeId);
     const harness = a.harness ?? prev?.harness ?? 'claude_code';
@@ -919,6 +956,7 @@ export class TicketController {
     } catch (e) {
       cleanup();
       if (e instanceof SpawnRefused && e.code === 'usage_gate') return this.pause(t.id, 'usage_limit', { type: 'resume_worker', message }, e.message);
+      if (e instanceof SpawnRefused && e.code === 'budget_exhausted') return this.pause(t.id, 'budget_exhausted', { type: 'resume_worker', message }, e.message);
       if (e instanceof SpawnRefused) return this.pause(t.id, 'waiting_for_owner', { type: 'resume_worker', message }, e.message);
       throw e;
     }

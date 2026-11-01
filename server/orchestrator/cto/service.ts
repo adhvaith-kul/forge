@@ -84,6 +84,8 @@ export interface CtoServiceOptions {
   mcpUrl: () => string;
   dataDir: string;
   gate: (h: Harness) => GateResult;
+  /** The owner's Work budget (usage/budgets.ts enforce): checked before every CTO turn, live process or not. */
+  budget?: (projectId: string) => GateResult;
   usage: () => Record<string, unknown>;
   /** The ticket procedure (O3); bound after construction because it wakes the CTO through notify(). */
   controller?: () => TicketController | undefined;
@@ -109,7 +111,7 @@ interface Turn { id: string; rootId?: string; eventSeqs: number[] }
 interface Proc { rootId: string; sessionId: string; token: string }
 
 /** A typed reason an agent (or the CTO) cannot run, shown instead of a raw error. */
-export interface AgentBlocked { reason: 'rate_limited' | 'usage_warning' | 'extra_usage' | 'sandbox_unavailable' | 'work_mode_off' | 'error'; detail: string }
+export interface AgentBlocked { reason: 'rate_limited' | 'usage_warning' | 'extra_usage' | 'plan_threshold' | 'budget_exhausted' | 'sandbox_unavailable' | 'work_mode_off' | 'error'; detail: string }
 
 export class CtoService {
   private readonly o: CtoServiceOptions;
@@ -122,8 +124,8 @@ export class CtoService {
   private readonly procs = new Map<string, Proc>();
   /** Projects whose last start failed: not retried until something new happens (an event, Work mode on, a usage update). */
   private readonly blocked = new Set<string>();
-  /** Worker root → token cap set by the CTO. */
-  private readonly tokenCaps = new Map<string, number>();
+  /** Worker roots the app already stopped for exceeding their attempt's token cap (the cap itself is stored with the attempt). */
+  private readonly capStopped = new Set<string>();
   private closed = false;
   /** Project → the pending batched wake (WAKE_POLICY 'batched'). */
   private readonly wakeTimers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -140,7 +142,7 @@ export class CtoService {
       if (event.type === 'agent.updated') for (const n of event.nodes) this.onNode(n);
       else if (event.type === 'roadmap.updated') this.onRoadmap(event.projectId);
       else if (event.type === 'work_mode.updated' && event.on) this.kick(event.projectId);
-      else if (event.type === 'usage.updated') for (const p of o.memory.projectsWithPending()) this.kick(p);
+      else if (event.type === 'usage.updated' || event.type === 'budget.updated') for (const p of o.memory.projectsWithPending()) this.kick(p);
     });
   }
 
@@ -281,6 +283,10 @@ export class CtoService {
   blockedState(projectId: string, lastError: string | null, pending: number): AgentBlocked | null {
     if (this.o.store.project(projectId)?.workMode !== true) return { reason: 'work_mode_off', detail: 'Work mode is off for this project.' };
     const running = this.procs.get(projectId) && this.o.supervisor.isRunning(this.procs.get(projectId)!.rootId);
+    if (pending > 0 || lastError) {
+      const b = this.o.budget?.(projectId);
+      if (b && !b.allowed) return { reason: 'budget_exhausted', detail: b.reason ?? 'The Work budget for this project is reached.' };
+    }
     if (!running && (pending > 0 || lastError)) {
       const g = this.o.gate('claude_code');
       if (!g.allowed) return { reason: g.code ?? 'rate_limited', detail: g.reason ?? 'The provider reports a usage limit.' };
@@ -351,6 +357,10 @@ export class CtoService {
   private kickLater(projectId: string) { if (!this.closed) setImmediate(() => this.kick(projectId, false)); }
 
   private async runTurn(projectId: string) {
+    // Every turn — a new process or a message to the live one — is a Work start: the owner's budget is checked first.
+    // The events stay pending; the turn starts when the budget allows Work again (budget.updated kicks every project).
+    const b = this.o.budget?.(projectId);
+    if (b && !b.allowed) throw new SpawnRefused('budget_exhausted', b.reason ?? 'The Work budget for this project is reached.');
     const mem = this.o.memory;
     let st = mem.state(projectId);
     let proc = this.procs.get(projectId);
@@ -498,14 +508,17 @@ export class CtoService {
   private onNode(n: AgentNode) {
     // Reviewers report through the procedure's review events (review_verdict / review_failed), not their raw node states.
     if (n.externalKey !== 'root' || n.kind !== 'worker' || !n.ticketId) return;
-    const cap = this.tokenCaps.get(n.id);
-    if (cap !== undefined && !['completed', 'failed', 'stopped', 'interrupted'].includes(n.state)) {
-      const used = this.o.agents.nodes(n.projectId).filter(x => x.rootId === n.id).reduce((s, x) => s + x.tokens.total, 0);
+    // The CTO's token_cap is stored with the attempt (survives restarts) and covers every worker process of that attempt.
+    const cap = n.ticketAttempt !== null ? this.o.tickets.attempt(n.ticketId, n.ticketAttempt)?.tokenCap ?? null : null;
+    if (cap !== null && !this.capStopped.has(n.id) && !['completed', 'failed', 'stopped', 'interrupted'].includes(n.state)) {
+      const roots = new Set(this.o.agents.nodes(n.projectId).filter(x => x.parentId === null && x.kind === 'worker' && x.ticketId === n.ticketId && x.ticketAttempt === n.ticketAttempt).map(x => x.id));
+      roots.add(n.id);
+      const used = this.o.agents.nodes(n.projectId).filter(x => roots.has(x.rootId)).reduce((s, x) => s + x.tokens.total, 0);
       if (used > cap) {
-        this.tokenCaps.delete(n.id);
+        this.capStopped.add(n.id);
         void this.o.supervisor.stop(n.id);
         this.enqueue(n.projectId, 'worker_failed', { nodeId: n.id, kind: n.kind, name: n.name, ticketId: n.ticketId, state: 'stopped',
-          error: `Stopped by the app: reported usage ${used} tokens exceeded the cap of ${cap}.` }, `cap:${n.id}`);
+          error: `Stopped by the app: reported usage ${used} tokens of attempt ${n.ticketAttempt} exceeded the cap of ${cap}.` }, `cap:${n.id}`);
         return;
       }
     }
@@ -657,13 +670,15 @@ export class CtoService {
     if (t.kind === 'docs') {
       if (!specialists) return refuse('invalid', 'The technical writer is not available.');
       const r = await specialists.writerAttempt(t, event, `cto:${ctx.turnId ?? 'chat'}`);
-      return r.ok ? r : refuse((['rate_limited', 'no_repository', 'sandbox_unavailable', 'ticket_locked'].includes(r.code) ? r.code : 'invalid') as SpawnRefusalCode, r.message);
+      return r.ok ? r : refuse((['rate_limited', 'budget_exhausted', 'no_repository', 'sandbox_unavailable', 'ticket_locked'].includes(r.code) ? r.code : 'invalid') as SpawnRefusalCode, r.message);
     }
 
     const item = this.o.roadmap.item(t.roadmapItemId);
     if (event.type === 'start' && item?.status !== 'ready') return refuse('ticket_locked', `The roadmap item is ${item?.status ?? 'missing'}, not Ready.`);
     if (a.budget?.maxTurns !== undefined && !(Number.isInteger(a.budget.maxTurns) && a.budget.maxTurns > 0)) return refuse('invalid', 'max_turns must be a positive integer.');
     if (a.budget?.tokenCap !== undefined && !(Number.isInteger(a.budget.tokenCap) && a.budget.tokenCap > 0)) return refuse('invalid', 'token_cap must be a positive number of tokens.');
+    const b = this.o.budget?.(projectId);
+    if (b && !b.allowed) return refuse('budget_exhausted', b.reason ?? 'The Work budget for this project is reached.');
     const g = this.o.gate(a.harness);
     if (!g.allowed) return refuse('rate_limited', g.reason ?? 'The provider reports a usage limit.');
     const st = this.o.memory.state(projectId);
@@ -711,7 +726,7 @@ export class CtoService {
       cleanup();
       await discard();
       if (e instanceof SpawnRefused) {
-        const code: SpawnRefusalCode = e.code === 'usage_gate' ? 'rate_limited' : e.code === 'work_mode_off' ? 'work_mode_off' : e.code === 'sandbox_unavailable' ? 'sandbox_unavailable' : 'invalid';
+        const code: SpawnRefusalCode = e.code === 'usage_gate' ? 'rate_limited' : e.code === 'budget_exhausted' ? 'budget_exhausted' : e.code === 'work_mode_off' ? 'work_mode_off' : e.code === 'sandbox_unavailable' ? 'sandbox_unavailable' : 'invalid';
         return refuse(code, e.message);
       }
       return refuse('invalid', (e as Error).message);
@@ -720,6 +735,8 @@ export class CtoService {
     try {
       this.o.tickets.apply(t.id, event, `cto:${ctx.turnId ?? 'chat'}`);
       this.o.tickets.recordAttempt(t.id, attempt, { workerNodeId: node.id, worktreePath: wt.path, branch: wt.branch, baseSha: wt.baseSha });
+      // Stored with the attempt before the first message, so the cap holds from the first reported usage and after restarts.
+      if (a.budget?.tokenCap) this.o.tickets.setAttemptTokenCap(t.id, attempt, a.budget.tokenCap);
       controller?.workerStarted(t.id, attempt, node, wt, { harness: a.harness, model: a.model, effort: a.effort, prompt }, fields);
       // Only now, with the attempt recorded, does the worker get its first message.
       if (!this.o.supervisor.send(node.id, prompt)) throw new Error('The worker process ended before its first message.');
@@ -728,7 +745,6 @@ export class CtoService {
       await discard();
       return refuse('ticket_locked', (e as Error).message);
     }
-    if (a.budget?.tokenCap) this.tokenCaps.set(node.id, a.budget.tokenCap);
     const same = a.model ? (this.o.reviewers?.(projectId) ?? []).filter(r => sameModel(r.model, a.model!)) : [];
     const notes = [qa?.ok ? qa.note : undefined, same.length ? `${a.model} is also a selected reviewer (${same.map(r => r.kind).join(', ')}). ${SAME_MODEL_NOTE}` : undefined].filter(Boolean);
     return { ok: true, nodeId: node.id, attempt, branch: wt.branch, worktree: wt.path, ...(notes.length ? { note: notes.join(' ') } : {}) };

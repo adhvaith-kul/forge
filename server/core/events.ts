@@ -34,7 +34,9 @@ export type AppEvent =
   /** New output lines of a target's run (batched). */
   | { type: 'product_run.log'; discussionId?: undefined; projectId: string; target: string; runId: string; lines: RunLogLine[] }
   /** The run configuration or its proposals changed. */
-  | { type: 'run_config.updated'; discussionId?: undefined; projectId: string };
+  | { type: 'run_config.updated'; discussionId?: undefined; projectId: string }
+  /** An owner budget changed, Work was paused because a budget was reached, or that pause cleared (usage/budgets.ts). No projectId = all projects. */
+  | { type: 'budget.updated'; discussionId?: undefined; projectId?: string };
 
 /** Every event carries the project it belongs to (when it belongs to one), so clients can scope updates. */
 export type ScopedEvent = AppEvent & { projectId?: string };

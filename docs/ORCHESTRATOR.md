@@ -268,10 +268,65 @@ table classifies every event kind (`server/orchestrator/cto/wake.ts`, `WAKE_POLI
 - **Per worker:**
   - limits on how deep and how many sub-agents it may spawn;
   - `--max-turns`;
-  - a token cap enforced from reported usage, which stops the worker if breached.
+  - a token cap (`worker_spawn` `token_cap`) enforced from reported usage, which stops the worker if breached. It is stored
+    with the attempt (`ticket_attempts.token_cap`, migration 25), so it survives restarts and covers every worker process of
+    that attempt (a restarted worker counts the attempt's earlier processes too).
 - **Plan gating:**
-  - **What stops new work:** Claude reporting a warning or rejected status, or any reported limit at or above a threshold the owner set. Claude's or Codex's own `severity` field is used directly, with no projections.
+  - **What stops new work:** Claude reporting a warning or rejected status, or any reported limit at or above the owner's
+    **stop-at percentage** (below). Claude's or Codex's own `severity` field is used directly, with no projections.
   - **`credits_required`:** pauses work and asks the owner.
+- **Owner budgets (built, `server/usage/budgets.ts`; API `server/http/api-budgets.ts`; migration 25).** All explicit
+  settings, explicit sums of recorded usage, fixed rules:
+
+  | Setting | Scope | Default | Meaning |
+  |---|---|---|---|
+  | `daily.outputTokens` | per project | none | output tokens reported by the providers for this project's Work (CTO, workers, reviewers, specialists) today |
+  | `daily.costUsd` | per project | none | US dollars **reported by OpenRouter** for this project's Work today |
+  | `total.outputTokens`, `total.costUsd` | per project | none | the same, summed since `total.since` |
+  | `daily.outputTokens`, `daily.costUsd` | global (all projects) | none | the same sums over every project today |
+  | `workStopAtPercent` | global | 100 | no new Work starts while any Claude or ChatGPT plan window is at or above this percentage |
+  | `discussionStopAtPercent` | global | off (null) | the same rule for discussion replies |
+
+  - **Units.** *Output tokens* = the sum of `work_usage.output`, exactly as each provider reported it (Claude Code's
+    `modelUsage`/`usage`, Codex's thread totals, OpenRouter's usage). Rows whose provider reported no output count as
+    nothing and are listed as "not reported". *Dollars* = the sum of `work_usage.cost_usd`, which **only OpenRouter
+    reports** (its reviewer turns). Claude and ChatGPT plans report tokens and plan-window percentages, never dollars, so
+    their usage never counts towards a dollar budget, and dollars are **never estimated from tokens**. Discussion usage is
+    not counted (budgets are for Work); discussions use the stop-at percentage instead.
+  - **Periods (fixed).** `daily` = the current calendar day in the computer's local time, 00:00 to the next 00:00.
+    `total` = from the moment a total limit is first set (`since`); changing the limit keeps `since`; only the owner's
+    explicit `total.reset` restarts it; clearing both total limits clears it.
+  - **The rule.** A limit is reached when spent ≥ limit. Checked, in a fixed order (project daily, project total, global
+    daily; tokens before dollars), **before every Work start**: a CTO turn (a new process *or* a message to the live one),
+    `worker_spawn`, a restarted worker or a message that starts a worker's next turn (review findings, resume), every
+    reviewer (Claude, Codex and OpenRouter) and every specialist (QA, technical writer). The supervisor refuses any process
+    start with `budget_exhausted` as well, so nothing slips through.
+  - **What a refusal does.** `worker_spawn` returns `budget_exhausted`; a ticket whose next step was refused is paused with
+    the reason `budget_exhausted` and what to redo (`resume_worker` / `request_reviews`); the CTO's pending events wait and
+    its state shows `blocked.reason = 'budget_exhausted'`. The first refusal records **one** open pause per project
+    (`budget_pauses`), which is the Inbox item "Work paused in <project>: daily budget reached" (kind `budget`) and a
+    `budget.updated` bus event (the hook for notifications).
+  - **Running agents finish their current turn.** Nothing running is stopped by a budget; only new turns are refused. A
+    turn in progress can therefore take the spend past the limit by what that turn uses.
+  - **Resume (fixed rule, explicit events only).** When the owner changes a budget, and at local midnight (one timer for
+    the next midnight; nothing polls), every open pause whose project the budget now allows is cleared
+    (`cleared_by = budget_changed | period_rollover`), tickets paused with `budget_exhausted` resume, and the CTO's waiting
+    events are delivered. The owner can also resume a ticket by hand; it pauses again if the budget still refuses.
+  - **Stop-at percentage.** Replaces the hard-coded 100%: a window reported at or above it refuses new Work starts with
+    the gate code `plan_threshold` (100% stays `rate_limited`); tickets pause with `usage_limit` and resume on the next
+    usage update or budget change that allows starts.
+  - **Discussions.** Every reply on a plan (Claude, ChatGPT) goes through the plan gate before launch, but is refused
+    only at a hard limit: a reported window at 100% or more, Claude's `rejected` status, ChatGPT's `limitReached` or
+    ordinary usage not allowed, extra-usage credits in use — plus `discussionStopAtPercent` when the owner set it.
+    Early warnings (Claude's `allowed_warning` status, a window severity other than normal) do **not** refuse a reply;
+    they still stop new Work starts. A
+    refused reply fails with the existing `usage_limit` error (nothing is sent) and closes the automatic chain like a
+    provider-reported limit. OpenRouter replies are not plan-gated (its key limit is enforced by the adapter).
+  - **API.** `GET /budgets` (global settings, all projects' spend today, each project's view), `PATCH /budgets`
+    (`daily`, `workStopAtPercent`, `discussionStopAtPercent`), `GET /budgets/log`; `GET /projects/:id/budget` (settings,
+    spend for `daily` / `total` / `globalDaily`, the current check, the open pause), `PATCH /projects/:id/budget`
+    (`daily`, `total` with optional `reset: true`; `null` clears a limit), `GET /projects/:id/budget/log` (changes with
+    before/after, and the pause history). Every change is validated and logged with before/after.
 
 ### 3.7 Review and merge gates
 1. The worker finishes with a structured report: changed files, tests run, known gaps.
@@ -584,7 +639,7 @@ Each milestone ends with automated tests on fake CLIs (no subscription use), plu
 - **Fresh sessions (explicit triggers only):** first use; the owner's Reset (`POST /projects/:id/cto/reset`); a top-level roadmap phase becoming Done; the session reaching the owner's compaction limit (`compact_boundary` events counted). Rotation waits for the current turn to end. A fresh session's first message is the brief (`GET /projects/:id/cto/brief` shows it) followed by the events; its sections are always, in order: Project charter (with spec links from the roadmap), Roadmap and tickets, Active agents, Open questions to the owner, Decisions (pinned plus the latest 20 still in force), Your notes, Your recent status posts (latest 5).
 - **Wake queue (`cto_events`):** owner chat messages, `@CTO` mentions, answers to its questions, the ticket procedure's events, and ticket-bound workers finishing a turn, failing or waiting for input (agents started without a ticket never wake it). Whether an event wakes the CTO is decided by the wake policy (§3.4): immediate, batched over 10 s, or queued for the next wake. Each fact has a dedupe key, so it is queued once. A turn claims every pending event in one transaction; events arriving mid-turn wait and go out together when the turn's `result` arrives. If the process dies mid-turn, the turn is marked failed and the owner is told in the CTO chat; its events are **not** re-delivered, so no action is taken twice. A start that fails (refused billing source, usage gate, CLI problem) puts its events back and is retried only when something new happens (an event, Work mode on, a usage update). The only timer is the fixed 10-second batching window; nothing polls.
 - **Tools** (`mcp__app__<name>`): read: `roadmap_get`, `tickets_list`, `ticket_get`, `runs_list`, `run_get`, `run_transcript_tail`, `git_branch_status`, `usage_get`. Act (refused while Work mode is off): `ticket_create`, `ticket_update` (title, instructions, escalate), `worker_spawn`, `worker_message`, `worker_stop`, `review_request` (recorded in `cto_review_requests`; run in O3; any model, O4), `status_post`, `question_ask`, `decision_record`, `notes_write`, `discussion_reply`, and from O4 `merge_ticket`. No file-writing tool and nothing that pushes. CI results arrive as `ci_completed` events (O3); there is no `pr.get` (nothing is pushed).
-- **`worker_spawn`:** starts attempt 1 of an open ticket (`start`) or the next attempt after a failed one (`cto_revised`); creates `al/<ticket>-<attempt>` from the repository's synced commit, starts the worker in it, then advances the ticket and records the attempt. Refusals: `rate_limited` (usage gate), `ticket_locked` (any other phase, paused, or the roadmap item no longer Ready), `work_mode_off`, `no_repository`, `invalid`. `concurrency_full` is never returned (no cap, §6); `budget_exhausted` is reserved for per-ticket budgets, which are not built yet. A refused or failed start removes the worktree and its branch. `max_turns` becomes `--max-turns`; `token_cap` stops the worker when the summed reported tokens of its tree exceed it, and wakes the CTO.
+- **`worker_spawn`:** starts attempt 1 of an open ticket (`start`) or the next attempt after a failed one (`cto_revised`); creates `al/<ticket>-<attempt>` from the repository's synced commit, starts the worker in it, then advances the ticket and records the attempt. Refusals: `rate_limited` (usage gate), `ticket_locked` (any other phase, paused, or the roadmap item no longer Ready), `work_mode_off`, `no_repository`, `invalid`. `concurrency_full` is never returned (no cap, §6); `budget_exhausted` when the owner's Work budget for the project (or all projects) is reached (§3.6). A refused or failed start removes the worktree and its branch. `max_turns` becomes `--max-turns`; `token_cap` is stored with the attempt and stops the worker when the summed reported tokens of the attempt's worker trees exceed it, and wakes the CTO.
 - **Memory:** `cto_decisions` (decided by owner or CTO; superseding links both ways; the CTO cannot supersede an owner decision), `cto_notes` (≤ 2000 characters each, empty body deletes) with `cto_notes_log` recording every change by either side, `cto_questions` (options, blocked tickets, answer), `cto_status_posts` (linked to the turn and the event sequence numbers that woke it), `cto_messages` (the CTO chat: owner, CTO = each turn's `result` text, app notices), `cto_turns`.
 - **`@CTO` in discussions:** the engine treats `CTO` as an extra handle with the same leading-mention rule as participants (a group participant with the handle `CTO` takes precedence). With Work mode off the message is refused (409). The owner's message is stored with `meta.askedCto` and no participant targets unless others were also addressed. The CTO answers with `discussion_reply`, which posts an agent message with the synthetic participant id `cto` (`meta.cto`), threaded under the owner's message; one reply per mention. Other models see it as "CTO" in their transcript.
 - **Owner API:** `GET /projects/:id/cto` (settings, session, chat, questions, decisions, notes, status posts, review requests, turns), `POST /projects/:id/cto/messages` (409 unless Work mode is on), `PATCH /projects/:id/cto/settings`, `POST /projects/:id/cto/reset`, `GET /projects/:id/cto/brief`, `GET /projects/:id/cto/events`, `POST /projects/:id/cto/decisions`, `POST /cto/decisions/:id/pin`, `PUT /projects/:id/cto/notes/:key`, `GET /projects/:id/cto/notes/log`. Open questions appear in `GET /projects/:id/review` under `questions` (and in its `count`); `POST /cto/questions/:id/answer` takes `option` (index) and/or `text`. Bus event: `cto.updated`.
@@ -613,7 +668,7 @@ Each milestone ends with automated tests on fake CLIs (no subscription use), plu
 - **Check commands** run in the attempt's worktree under macOS `sandbox-exec` (the mechanism Claude Code's sandbox uses there): writes only in the worktree and a private temp dir, never its `.git`; no network, localhost included; credential stores and the app's data unreadable. Not macOS → workers that need checks are refused and checks pause the ticket (`waiting_for_owner`); never run unsandboxed. No commands configured → recorded `not_configured` (the procedure continues; the change is never CTO-mergeable).
 - **Verdicts are typed, never read from prose.** Claude Code reviewers call `review_submit` over the app's MCP endpoint; OpenRouter reviewers get the same function tool; Codex reviewers answer with the turn's `outputSchema` (Codex app-server `TurnStartParams.outputSchema`), accepted only if the whole final message is JSON passing the same strict validation. A reviewer that ends without a valid verdict fails its review. Reviewers read a throwaway detached checkout of exactly the reviewed commit, plus the diff in their prompt; OpenRouter reviewers see only the diff.
 - **A failed review is not the worker's failure:** the ticket pauses (`review_failed`) and the CTO is told; the CTO (`ticket_resume`) or the owner (`POST /tickets/:id/resume`) re-runs the round. Pauses for the owner (`owner_stopped`, `waiting_for_owner`) are resumed only by the owner.
-- **Usage limits:** a reviewer or restarted worker refused by the usage gate, a Claude turn ending with `api_error_status` 429 or after a `rejected` rate-limit event, or a Codex turn failing with `usageLimitExceeded`/`rateLimitExceeded` pauses the ticket (`usage_limit`) with what to redo; it resumes by itself on the next usage update that allows starts. A Claude turn ending with `error_max_turns` is judged as that output (the turn limit is the worker's budget).
+- **Usage limits:** a reviewer or restarted worker refused by the usage gate, a Claude turn ending with `api_error_status` 429 or after a `rejected` rate-limit event, or a Codex turn failing with `usageLimitExceeded`/`rateLimitExceeded` pauses the ticket (`usage_limit`) with what to redo; it resumes by itself on the next usage update that allows starts. A Claude turn ending with `error_max_turns` is judged as that output (the turn limit is the worker's budget). A reached owner budget (§3.6) pauses the ticket with `budget_exhausted` instead; it resumes when the budget allows Work again.
 - **Owner stop:** a worker stopped by the owner, the CTO or Work mode off pauses the ticket (`owner_stopped`); on resume a new process continues the same Claude session in the same worktree (a Codex worker gets a fresh thread with the ticket again).
 - **Merge readiness** after every reviewer approves: `evaluateMerge` on the output's commit (changed paths and clean apply via `git diff --name-only` / `git merge-tree` against the project's base branch in the clone, O4). Eligible under `cto_merges_eligible` → `ready_to_merge`; otherwise `awaiting_owner` with the reasons, listed in `GET /projects/:id/review` under `merges`. Merging itself is O4. "Needs owner" is a ticket flag: the owner sets or clears it (`POST /tickets/:id/needs-owner`); the CTO can only set it (`ticket_update needs_owner: true`).
 - **CTO events:** `ci_completed`, `review_verdict`, `review_failed`, `attempt_failed`, `ticket_escalated`, `ticket_paused`, `merge_readiness`. Reviewer processes no longer wake the CTO by themselves. `review_request` now runs an extra, advisory review on the latest output; the owner's selected reviewers decide.
