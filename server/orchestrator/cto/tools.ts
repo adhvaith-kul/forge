@@ -3,7 +3,7 @@
 // asks the app to merge an eligible change into the project's base branch in its own clone (§8 O4); the app re-checks.
 import type { ToolSpec } from '../../providers/types.ts';
 import type { Roadmap, TreeNode } from '../../core/roadmap.ts';
-import { renderTree } from '../../core/roadmapTools.ts';
+import { renderTree, renderWaiting } from '../../core/roadmapTools.ts';
 import { untrusted } from '../../core/tools.ts';
 import type { AgentStore } from '../store.ts';
 import type { Tickets } from '../tickets.ts';
@@ -86,7 +86,8 @@ export function ctoTools(deps: { roadmap: Roadmap; tickets: Tickets; agents: Age
         if (a.item_id) { const n = findNode(tree, String(a.item_id)); return n ? untrusted('roadmap', renderTree([n], 0, true)) : `Roadmap item ${a.item_id} not found.`; }
         if (!tree.length) return 'The roadmap is empty.';
         const next = roadmap.nextUp(c.projectId);
-        return untrusted('roadmap', `${renderTree(tree)}${next.length ? `\n\nNext up: ${next.map(n => `${n.title} [${n.id}]`).join('; ')}` : ''}`);
+        const waiting = renderWaiting(tree);
+        return untrusted('roadmap', `${renderTree(tree)}${next.length ? `\n\nNext up: ${next.map(n => `${n.title} [${n.id}]`).join('; ')}` : ''}${waiting ? `\n\n${waiting}` : ''}`);
       },
     },
     {
@@ -181,7 +182,7 @@ export function ctoTools(deps: { roadmap: Roadmap; tickets: Tickets; agents: Age
     // ------------------------------------------------------------------------------------------- act
     {
       act: true,
-      spec: { name: 'ticket_create', description: 'Cut a ticket from a Ready leaf roadmap item that has no open ticket.',
+      spec: { name: 'ticket_create', description: 'Cut a ticket from a Ready leaf roadmap item that has no open ticket and whose dependencies are all Done (refused otherwise, with the unfinished dependencies named).',
         parameters: obj({ item_id: S('Roadmap item id (must be Ready and a leaf)'), title: S('Optional ticket title (default: the item title)'), instructions: S('Optional instructions for the worker') }, ['item_id']) },
       run(a, c) {
         const t = tickets.create(c.projectId, String(a.item_id), optStr(a.title, 'title'));

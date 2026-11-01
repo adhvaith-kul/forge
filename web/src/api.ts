@@ -3,7 +3,7 @@ import type {
   ActivityEntry,
   Discussion, DiscussionView, DocDetail, DocVersion, DocumentSummary, Effort, GroupView, KbHistory, KbItem, KbKind, Message, Mode,
   ModelCatalog, OpenRouterAccountView, Participant, Project, Proposal, ProviderStatus, Repo, ReviewData, RoadmapEvent, RoadmapItem, RoadmapLevel,
-  RoadmapLink, RoadmapStatus, RoadmapView, RoomView, Run, SearchResult, Source, SourceChunk, SourceHit, SourceOutline, UsageView,
+  RoadmapLink, RoadmapLinkTarget, RoadmapStatus, RoadmapView, RoomView, Run, SearchResult, Source, SourceChunk, SourceHit, SourceOutline, UsageView,
   AgentEvent, AgentsView, CtoDecision, CtoMessage, CtoNote, CtoNoteLog, CtoQuestion, CtoSettings, CtoView, Ticket, TicketDetail,
   MergeCard, MergesView, OrchSettings, AppSettingsView, DiscussionDefaults, WorkDefaults, SystemInfo, BackupInfo, StageSummary, Mockup, MockupsView,
   InboxView,
@@ -175,6 +175,11 @@ export const api = {
   setRoadmapStatus: (id: string, status: RoadmapStatus) => call<RoadmapItem>('POST', `/roadmap/items/${id}/status`, { status }),
   addRoadmapLink: (id: string, link: RoadmapLink) => call<RoadmapItem>('POST', `/roadmap/items/${id}/links`, link),
   deleteRoadmapItem: (id: string) => call<{ ok: true }>('DELETE', `/roadmap/items/${id}`),
+  /** PLAN — Mark Ready for several items, each through the gates; per item ok or the exact refusal. */
+  markRoadmapReady: (projectId: string, ids: string[]) =>
+    call<{ results: { id: string; title: string; ok: boolean; error?: string }[] }>('POST', `/projects/${projectId}/roadmap/ready`, { ids }),
+  /** PLAN — documents an item can link to (spec, design, technical design) with their section paths. */
+  roadmapLinkTargets: (projectId: string) => call<{ documents: RoadmapLinkTarget[] }>('GET', `/projects/${projectId}/roadmap/link-targets`),
   undoRoadmapEvent: (eventId: string) => call<RoadmapItem>('POST', `/roadmap/events/${eventId}/undo`, {}),
 
   // Orchestrator (server/http/api-orchestrator.ts) and the CTO (server/http/api-cto.ts).

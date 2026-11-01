@@ -341,8 +341,29 @@ export interface RoadmapEvent {
   /** 'owner', a participant id, or 'orchestrator:<run>'. */
   actor: string; action: RoadmapAction; before: RoadmapItem | null; after: RoadmapItem | null; reason: string;
   evidence: Record<string, unknown>; runId: string | null; discussionId: string | null; undoOf: string | null; undoneBy: string | null; at: string;
+  /** The owner's Undo would be accepted now (server Roadmap.undoable). */
+  undoable?: boolean;
 }
-export interface RoadmapView { tree: RoadmapNode[]; nextUp: RoadmapNode[]; lastSeq: number; seenSeq: number; unseen: RoadmapEvent[] }
+export interface RoadmapView {
+  tree: RoadmapNode[]; nextUp: RoadmapNode[]; lastSeq: number; seenSeq: number; unseen: RoadmapEvent[];
+  /** PLAN — every item's readiness (server Roadmap.readiness), the view counts and each item's latest ticket. */
+  readiness: Record<string, Readiness>; views: Record<PlanView, number>; tickets: Record<string, ItemTicket>;
+}
+/** PLAN (server/core/roadmap.ts Readiness): fixed rules over explicit fields. */
+export type GateKey = 'spec' | 'design' | 'tech';
+export type GateState = 'pass' | 'fail' | 'na';
+export type ReadyStepKey = 'acceptance' | 'spec_link' | 'spec_approved' | 'design_link' | 'design_approved' | 'tech_link' | 'tech_approved';
+export type ReadyStepFix = 'edit_acceptance' | 'link_spec' | 'approve_spec' | 'link_design' | 'approve_design' | 'link_tech' | 'approve_tech';
+export interface ReadyStep {
+  key: ReadyStepKey; gate: GateKey; label: string; passed: boolean; pending: boolean; missing?: string; fix: ReadyStepFix;
+  ownerOnly: boolean; documentId?: string;
+}
+export type PlanView = 'needs_you' | 'blocked' | 'building';
+export interface Readiness {
+  itemId: string; gates: Record<GateKey, GateState>; steps: ReadyStep[]; canMarkReady: boolean; blockedBy: string[]; blocks: string[]; views: PlanView[];
+}
+export interface ItemTicket { id: string; title: string; phase: TicketPhase }
+export interface RoadmapLinkTarget { id: string; title: string; kind: 'spec' | 'design' | 'tech'; headNumber: number | null; approvedNumber: number | null; sections: string[] }
 
 export type { StageSummary } from './stageStatus.ts';
 

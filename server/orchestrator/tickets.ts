@@ -2,7 +2,7 @@
 // each change is logged with before/after, and roadmap effects are applied as the orchestrator actor, so
 // the roadmap's own permission rules (ready → in_progress → in_review → done, done needs evidence) still hold.
 import { json, newId, nowIso, tx, type Db } from '../db/index.ts';
-import { RoadmapError, type Roadmap } from '../core/roadmap.ts';
+import { RoadmapError, indexNodes, unfinishedDependencies, type Roadmap } from '../core/roadmap.ts';
 import { initialTicketState, transition, type Effect, type TicketEvent, type TicketState } from './attempts.ts';
 
 export interface Ticket {
@@ -81,6 +81,14 @@ export class Tickets {
       if (kids) throw new TicketError('Tickets are cut from leaf items; this item has sub-items.', 409);
       const open = this.list(projectId).find(t => t.roadmapItemId === roadmapItemId && !['merged', 'cancelled'].includes(t.state.phase));
       if (open) throw new TicketError('This item already has an open ticket.', 409);
+      // Dependencies first (roadmap.ts unfinishedDependencies, the rule Plan's "Blocked by" shows): a step is not started
+      // while anything it depends on is unfinished. The refusal names each one, so the CTO (and the owner) see why.
+      const nodes = indexNodes(this.roadmap.tree(projectId));
+      const waiting = unfinishedDependencies(item, nodes).map(d => nodes.get(d)!);
+      if (waiting.length) {
+        throw new TicketError(`"${item.title}" depends on unfinished work: ${waiting.map(w => `"${w.title}" (${w.effectiveStatus.replace('_', ' ')})`).join(', ')}. `
+          + 'Its ticket can be cut once every dependency is Done (or the owner removes the dependency in Plan).', 409);
+      }
       const id = newId('t_'); const now = nowIso();
       this.db.prepare('INSERT INTO tickets (id, project_id, roadmap_item_id, title, state, created_at, updated_at) VALUES (?,?,?,?,?,?,?)')
         .run(id, projectId, roadmapItemId, title?.trim() || item.title, JSON.stringify(initialTicketState()), now, now);
@@ -129,7 +137,7 @@ export class Tickets {
         if (fx.type === 'roadmap') {
           if (t.kind === 'docs') continue; // docs tickets never move roadmap items
           const actor = fx.actor === 'owner' ? { kind: 'owner' as const } : { kind: 'orchestrator' as const, runId };
-          try { this.roadmap.setStatus(t.roadmapItemId, actor, fx.status, fx.actor === 'owner' ? `Ticket ${t.id}, merged with the owner's approval` : `Ticket ${t.id}`, fx.evidence ?? {}); }
+          try { this.roadmap.setStatus(t.roadmapItemId, actor, fx.status, fx.actor === 'owner' ? `Ticket ${t.id}, merged with the owner's approval` : `Ticket ${t.id}`, { ...(fx.evidence ?? {}), ticketId: t.id }); }
           catch (e) { if (e instanceof RoadmapError) throw new TicketError(`Roadmap refused: ${e.message}`, 409); throw e; }
         } else if (fx.type === 'create_worktree') {
           this.db.prepare('INSERT OR IGNORE INTO ticket_attempts (id, ticket_id, number, created_at) VALUES (?,?,?,?)').run(newId('ta_'), t.id, fx.attempt, now);

@@ -627,7 +627,7 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .rm-row:hover { background: var(--surface-hover); }
 .rm-row:focus-visible { outline: var(--focus-ring); outline-offset: -1px; }
 .rm-row.is-selected { background: var(--sel-bg); color: var(--sel-ink); }
-.rm-row.is-changed { border-left-color: var(--accent); }
+.rm-row.is-changed { border-left-color: var(--info); }
 .rm-row.is-focused { border-left-color: var(--accent); background: var(--accent-tint); }
 .rm-row.is-selected.is-focused { background: var(--sel-bg); }
 .rm-guide { white-space: pre; color: var(--ink-3); font-family: var(--font-mono); font-feature-settings: var(--ff-code); }

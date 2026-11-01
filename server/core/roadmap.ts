@@ -62,6 +62,48 @@ export class RoadmapError extends Error {
   constructor(message: string, status = 400) { super(message); this.status = status; }
 }
 
+/**
+ * Plan's readiness model (docs/DESIGN.md → Plan). Fixed rules over explicit fields; the same gate code as setStatus, so the
+ * preview never disagrees with the refusal.
+ *   Gates (the roadmap's columns): spec = acceptance criteria + a spec link + an approved spec; design (items with a UI) =
+ *   a link to an approved design document; tech (items that need a technical design) = a link to an approved technical
+ *   design. Each is pass, fail or na (not needed).
+ *   Steps ("Path to Ready"): one line per requirement, each with the explicit action that fixes it.
+ */
+export type GateKey = 'spec' | 'design' | 'tech';
+export type GateState = 'pass' | 'fail' | 'na';
+export type StepKey = 'acceptance' | 'spec_link' | 'spec_approved' | 'design_link' | 'design_approved' | 'tech_link' | 'tech_approved';
+/** The action that fixes a failing step. Approvals are the owner's; the rest the owner or an agent can do. */
+export type StepFix = 'edit_acceptance' | 'link_spec' | 'approve_spec' | 'link_design' | 'approve_design' | 'link_tech' | 'approve_tech';
+export interface ReadyStep {
+  key: StepKey; gate: GateKey; label: string; passed: boolean;
+  /** The step can't be checked until the one before it passes (e.g. "Spec approved" before a spec is linked). */
+  pending: boolean;
+  /** What is missing, in the gate's own words (only when failing). */
+  missing?: string;
+  fix: StepFix;
+  /** Only the owner can do this step (an approval). */
+  ownerOnly: boolean;
+  /** The linked document the step is about (approvals), for "Review and approve". */
+  documentId?: string;
+}
+/** Plan's views (fixed rules in Roadmap.readiness); "All" is every item. */
+export type PlanView = 'needs_you' | 'blocked' | 'building';
+export const PLAN_VIEWS: PlanView[] = ['needs_you', 'blocked', 'building'];
+export interface Readiness {
+  itemId: string;
+  gates: Record<GateKey, GateState>;
+  steps: ReadyStep[];
+  /** The owner can mark it Ready now (Mark Ready passes every gate). */
+  canMarkReady: boolean;
+  /** Dependencies that are not finished (unfinishedDependencies), in dependsOn order. */
+  blockedBy: string[];
+  /** Live items that depend on this one. */
+  blocks: string[];
+  views: PlanView[];
+}
+export interface BatchResult { id: string; title: string; ok: boolean; error?: string }
+
 type Row = Record<string, any>;
 const mapItem = (r: Row): Item => ({
   id: r.id, projectId: r.project_id, parentId: r.parent_id, level: r.level, title: r.title, summary: r.summary, position: r.position,
@@ -132,17 +174,134 @@ export class Roadmap {
   nextUp(projectId: string, limit = 5): TreeNode[] {
     const flat: TreeNode[] = [];
     const walk = (n: TreeNode) => { if (!n.children.length) flat.push(n); n.children.forEach(walk); };
-    this.tree(projectId).forEach(walk);
-    const doneIds = new Set(flat.filter(n => n.status === 'done').map(n => n.id));
-    const depsDone = (n: TreeNode) => n.dependsOn.every(d => doneIds.has(d) || this.item(d)?.deletedAt);
+    const tree = this.tree(projectId);
+    tree.forEach(walk);
+    const nodes = indexNodes(tree);
     const pick = [
       ...flat.filter(n => n.status === 'in_progress'),
       ...flat.filter(n => n.status === 'in_review'),
-      ...flat.filter(n => n.status === 'ready' && depsDone(n)),
+      ...flat.filter(n => n.status === 'ready' && !unfinishedDependencies(n, nodes).length),
       ...flat.filter(n => n.status === 'designed'),
       ...flat.filter(n => n.status === 'specified'),
     ];
     return pick.slice(0, limit);
+  }
+
+  /**
+   * Readiness of every leaf (Plan's columns, views and "Path to Ready") and blocked-by/blocks for every item, in one pass.
+   * Views (fixed rules, leaves only):
+   *   needs_you  Planned/Specified/Designed and everything still missing is an approval only the owner gives (nothing
+   *              missing = ready to mark).
+   *   blocked    an unfinished dependency (Planned … Ready), or Specified/Designed with a step an agent (or the owner)
+   *              still has to do: acceptance criteria or a link. (A Planned item missing those is still being defined:
+   *              it is in All, not Blocked.)
+   *   building   Ready, In progress or In review.
+   */
+  readiness(projectId: string, tree: TreeNode[] = this.tree(projectId)): Record<string, Readiness> {
+    const nodes = indexNodes(tree);
+    const blocks = new Map<string, string[]>();
+    for (const n of nodes.values()) for (const d of n.dependsOn) if (nodes.has(d)) blocks.set(d, [...(blocks.get(d) ?? []), n.id]);
+    const out: Record<string, Readiness> = {};
+    for (const n of nodes.values()) {
+      const blockedBy = unfinishedDependencies(n, nodes);
+      const leaf = !n.children.length;
+      const steps = leaf && n.status !== 'dropped' ? this.readySteps(n) : [];
+      const gate = (g: GateKey): GateState => {
+        const s = steps.filter(x => x.gate === g);
+        return !s.length ? 'na' : s.every(x => x.passed) ? 'pass' : 'fail';
+      };
+      const pre = leaf && PRE_READY.includes(n.status);
+      const canMarkReady = pre && this.readyMissing(n).length === 0;
+      const failing = steps.filter(x => !x.passed && !x.pending);
+      const views: PlanView[] = [];
+      if (pre && failing.every(x => x.ownerOnly) && !steps.some(x => x.pending)) views.push('needs_you');
+      if (leaf && ((blockedBy.length && (pre || n.status === 'ready')) || (n.status !== 'planned' && pre && failing.some(x => !x.ownerOnly)))) views.push('blocked');
+      if (leaf && ['ready', 'in_progress', 'in_review'].includes(n.status)) views.push('building');
+      out[n.id] = { itemId: n.id, gates: { spec: gate('spec'), design: gate('design'), tech: gate('tech') }, steps, canMarkReady,
+        blockedBy, blocks: blocks.get(n.id) ?? [], views };
+    }
+    return out;
+  }
+
+  /** The "Path to Ready" checklist of a leaf, from its explicit fields and its linked documents' approvals. */
+  private readySteps(item: Item): ReadyStep[] {
+    const steps: ReadyStep[] = [];
+    const step = (s: Omit<ReadyStep, 'pending' | 'ownerOnly'> & { pending?: boolean; ownerOnly?: boolean }) => {
+      const out: ReadyStep = { pending: false, ownerOnly: false, ...s };
+      if (out.passed) delete out.missing;
+      steps.push(out);
+    };
+    step({ key: 'acceptance', gate: 'spec', label: 'Acceptance criteria', passed: item.acceptance.length > 0, missing: 'acceptance criteria', fix: 'edit_acceptance' });
+    const specs = item.links.filter(l => l.type === 'spec').map(l => ({ l, d: this.doc(l.ref, item.projectId) }));
+    step({ key: 'spec_link', gate: 'spec', label: 'Spec section linked', passed: specs.length > 0, missing: 'a link to its spec section', fix: 'link_spec' });
+    const specOk = specs.find(x => x.d && x.d.approvedNumber != null);
+    step({ key: 'spec_approved', gate: 'spec', label: 'Spec approved', passed: !!specOk, pending: !specs.length, ownerOnly: true, fix: 'approve_spec',
+      documentId: (specOk ?? specs.find(x => x.d))?.l.ref,
+      missing: !specs.length ? 'an approved spec' : specs[0].d ? `an approved version of the spec "${specs[0].d.title}"` : `the linked spec document (${specs[0].l.ref} not found)` });
+    const docGate = (type: 'design' | 'tech', noun: string, linkKey: StepKey, approvedKey: StepKey, linkFix: StepFix, approveFix: StepFix) => {
+      const links = item.links.filter(l => l.type === type).map(l => ({ l, d: this.doc(l.ref, item.projectId) }));
+      const ofKind = links.filter(x => x.d?.kind === type);
+      const wrong = links[0] && !ofKind.length
+        ? (!links[0].d ? `the linked ${noun} (${links[0].l.ref} not found)` : `a ${noun} document ("${links[0].d.title}" is a ${links[0].d.kind} document)`) : undefined;
+      const Noun = `${noun[0].toUpperCase()}${noun.slice(1)}`;
+      step({ key: linkKey, gate: type, label: `${Noun} linked`, passed: ofKind.length > 0, missing: wrong ?? `a link to its ${noun}`, fix: linkFix });
+      const ok = ofKind.find(x => x.d!.approvedNumber != null);
+      step({ key: approvedKey, gate: type, label: `${Noun} approved`, passed: !!ok, pending: !ofKind.length, ownerOnly: true, fix: approveFix,
+        documentId: (ok ?? ofKind[0])?.l.ref, missing: ofKind[0] ? `an approved version of the ${noun} "${ofKind[0].d!.title}"` : `an approved ${noun}` });
+    };
+    if (item.hasUi) docGate('design', 'design', 'design_link', 'design_approved', 'link_design', 'approve_design');
+    if (item.needsTechDesign) docGate('tech', 'technical design', 'tech_link', 'tech_approved', 'link_tech', 'approve_tech');
+    return steps;
+  }
+
+  /**
+   * What Mark Ready still needs (empty: allowed), from the same gates setStatus applies. An item with a UI that is not
+   * Designed yet passes the Designed gate first (Mark Ready records both moves).
+   */
+  private readyMissing(item: Item): string[] {
+    if (item.hasUi && item.status !== 'designed') {
+      const designed = this.gateFor(item, 'designed', { kind: 'owner' })?.missing ?? [];
+      const ready = this.gateFor({ ...item, status: 'designed' }, 'ready', { kind: 'owner' })?.missing ?? [];
+      return [...new Set([...designed, ...ready])];
+    }
+    return this.gateFor(item, 'ready', { kind: 'owner' })?.missing ?? [];
+  }
+
+  /**
+   * Owner: mark a leaf Ready through the gates. A UI item not Designed yet is moved to Designed first (both moves are
+   * recorded; if Ready is refused, neither is applied). The refusal names every missing piece.
+   */
+  markReady(id: string, reason = 'Marked Ready'): Item {
+    return tx(this.db, () => {
+      const item = this.mustLive(id);
+      if (this.liveChildren(id).length) throw new RoadmapError(`"${item.title}" has sub-items; its status is derived from them.`);
+      if (!PRE_READY.includes(item.status)) throw new RoadmapError(`"${item.title}" is already ${STATUS_WORD[item.status]}.`, 409);
+      const missing = this.readyMissing(item);
+      if (missing.length) throw new RoadmapError(gateMessage(item, 'ready', missing), 409);
+      if (item.hasUi && item.status !== 'designed') this.setStatus(id, { kind: 'owner' }, 'designed', reason);
+      return this.setStatus(id, { kind: 'owner' }, 'ready', reason);
+    });
+  }
+
+  /** Owner: Mark Ready for several items, each on its own (one refusal never blocks the others). */
+  markReadyMany(projectId: string, ids: string[], reason?: string): BatchResult[] {
+    return [...new Set(ids)].map(id => {
+      const item = this.item(id);
+      if (!item || item.deletedAt || item.projectId !== projectId) return { id, title: '', ok: false, error: 'Roadmap item not found.' };
+      try { this.markReady(id, reason); return { id, title: item.title, ok: true }; }
+      catch (e) { if (e instanceof RoadmapError) return { id, title: item.title, ok: false, error: e.message }; throw e; }
+    });
+  }
+
+  /**
+   * The events the owner can undo right now, by the same rules undo() applies: not undone, not itself an undo or restore,
+   * not made by Build (the orchestrator), the item's latest change, and (for an added item) no sub-items since.
+   */
+  undoable(projectId: string, events: RoadmapEvent[]): Set<string> {
+    const latest = new Map<string, number>();
+    for (const r of this.db.prepare('SELECT item_id, MAX(seq) seq FROM roadmap_events WHERE project_id=? AND undone_by IS NULL AND undo_of IS NULL GROUP BY item_id').all(projectId) as Row[]) latest.set(r.item_id, r.seq);
+    return new Set(events.filter(e => !e.undoneBy && e.action !== 'undo' && e.action !== 'restore' && !e.actor.startsWith('orchestrator:')
+      && latest.get(e.itemId) === e.seq && (e.action !== 'create' || !this.liveChildren(e.itemId).length)).map(e => e.id));
   }
 
   events(projectId: string, opts: { afterSeq?: number; limit?: number; runId?: string; discussionId?: string } = {}) {
@@ -341,6 +500,9 @@ export class Roadmap {
       if (!r) throw new RoadmapError('Event not found', 404);
       const ev = mapEvent(r);
       if (ev.undoneBy) throw new RoadmapError('That change was already undone.', 409);
+      if (ev.action === 'undo' || ev.action === 'restore') throw new RoadmapError('An undo is not undone; make the change again instead.', 409);
+      // Build's moves (Ready → In progress → In review → Done) follow a ticket; undoing one here would leave the ticket behind.
+      if (ev.actor.startsWith('orchestrator:')) throw new RoadmapError('This change came from Build (a ticket moved the item); it follows the ticket and is not undone on the roadmap.', 409);
       const later = this.db.prepare('SELECT COUNT(*) n FROM roadmap_events WHERE item_id=? AND seq > ? AND undone_by IS NULL AND undo_of IS NULL').get(ev.itemId, ev.seq) as Row;
       if (later.n > 0) throw new RoadmapError('This item changed afterwards; undo the later change first.', 409);
       const current = this.item(ev.itemId)!;
@@ -534,6 +696,23 @@ export class Roadmap {
       undoOf ?? null, nowIso());
     return id;
   }
+}
+
+/** Every node of a tree by id (parents carry their derived status). Only live items are in a tree. */
+export function indexNodes(tree: TreeNode[]): Map<string, TreeNode> {
+  const out = new Map<string, TreeNode>();
+  const walk = (n: TreeNode) => { out.set(n.id, n); n.children.forEach(walk); };
+  tree.forEach(walk);
+  return out;
+}
+
+/**
+ * The one dependency rule (Plan's "Blocked by", Next up, ticket creation and the stage counts): a dependency is finished
+ * when its status (derived, for a parent) is Done, or it was removed from the roadmap. Anything else blocks — a Dropped
+ * dependency too, so the owner removes that dependency explicitly instead of the app guessing it no longer matters.
+ */
+export function unfinishedDependencies(item: { dependsOn: string[] }, nodes: Map<string, TreeNode>): string[] {
+  return item.dependsOn.filter(d => { const n = nodes.get(d); return !!n && n.effectiveStatus !== 'done'; });
 }
 
 function leafStatuses(n: TreeNode): Status[] { return n.children.length ? n.children.flatMap(leafStatuses) : [n.status]; }
