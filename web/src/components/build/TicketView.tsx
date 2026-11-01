@@ -159,7 +159,7 @@ function DecisionBar({ t, needs, pending, nodes, running }: { t: Ticket; needs: 
       cards.push(
         <div key={i.id} className="tv-card">
           <p className="tv-card-head"><span className="tv-card-kind">{t.state.phase === 'escalated' ? 'Escalation' : 'Paused'}</span>
-            <span>{t.state.phase === 'escalated' ? 'Escalated to you' : 'Waiting for you'}{i.reason ? `: ${i.reason}` : ''}</span></p>
+            <span>{t.state.phase === 'escalated' ? 'Escalated to you' : 'Needs you'}{i.reason ? `: ${i.reason}` : ''}</span></p>
           {t.escalation && t.escalation.attempts.length > 0 && (
             <ul className="tv-attempt-list">{t.escalation.attempts.map(a => (
               <li key={a.number}>Attempt {a.number}: {a.outcome ?? 'no outcome'}{a.failureReason ? ` — ${a.failureReason}` : ''}{a.findings.length ? ` · ${a.findings.length} unresolved finding${a.findings.length === 1 ? '' : 's'}` : ''}</li>

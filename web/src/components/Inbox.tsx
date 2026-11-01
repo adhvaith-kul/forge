@@ -13,6 +13,7 @@ import { STAGE_NAME, STAGES } from '../routes.ts';
 import { Button, EmptyState, Field, PageHeader, RadioGroup, Tag, cx } from '../ui/index.ts';
 import { QuestionCard } from './build/Cto.tsx';
 import { MergeDialog } from './build/shared.tsx';
+import { InlineMarkdown } from './Markdown.tsx';
 
 /** What each kind is called on its row (fixed). */
 export const KIND_LABEL: Record<InboxItem['kind'], string> = {
@@ -113,8 +114,9 @@ function InboxRow({ item }: { item: InboxItem }) {
       <div className="inbox-line">
         <span className="inbox-kind">{KIND_LABEL[item.kind]}</span>
         <div className="inbox-main">
-          <span className="inbox-title">{item.title}</span>
-          <span className="inbox-meta"><span>{whereLabel(item)}</span>{age(item.createdAt) && <span>{age(item.createdAt)}</span>}{detail && <span>{detail}</span>}</span>
+          <span className="inbox-title"><InboxTitle item={item} /></span>
+          <span className="inbox-meta"><span>{whereLabel(item)}</span>{age(item.createdAt) && <span>{age(item.createdAt)}</span>}
+            {detail && <span>{PROSE_DETAIL.has(item.kind) ? <InlineMarkdown text={detail} /> : detail}</span>}</span>
         </div>
         <div className="inbox-actions">
           {secondary && <Button size="sm" disabled={busy} onClick={secondary.act}>{secondary.label}</Button>}
@@ -135,6 +137,16 @@ function InboxRow({ item }: { item: InboxItem }) {
 }
 
 /** A second fact on the row, from explicit fields only. */
+/** Kinds whose title is an agent's own words (Markdown): the CTO's question and an agent's decision request. */
+const PROSE_TITLE = new Set<InboxItem['kind']>(['cto_question', 'decision']);
+/** Kinds whose detail line is an agent's own words: what a worker is waiting for. */
+const PROSE_DETAIL = new Set<InboxItem['kind']>(['worker_input']);
+
+/** An item's title as text: inline Markdown where the title is an agent's own words, plain text otherwise. */
+export function InboxTitle({ item }: { item: InboxItem }) {
+  return PROSE_TITLE.has(item.kind) ? <InlineMarkdown text={item.title} /> : <>{item.title}</>;
+}
+
 function rowDetail(i: InboxItem): string | null {
   switch (i.kind) {
     case 'document_version': return i.approvedNumber ? `v${i.approvedNumber} is approved` : 'never approved';

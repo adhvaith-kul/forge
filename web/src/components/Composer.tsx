@@ -89,7 +89,7 @@ export function Composer({ people, guests = [], guestRoom, onNewTopic, top, disc
         leading: <Avatar name={p.name} color={p.color} size={20} /> })),
       ...(addressable.length > people.length ? [{ value: 'CTO', label: '@CTO', text: 'CTO',
         secondary: workMode ? 'Chief Technology Officer · answers in this chat' : 'Chief Technology Officer · available when Work mode is on',
-        leading: <Avatar name="CTO" color="var(--ink)" size={20} /> }] : []),
+        leading: <Avatar name="CTO" label="CTO" color="var(--ink)" size={20} /> }] : []),
     ];
     // Exact prefix match on the handle or the participant's name.
     return list.filter(o => o.value.toLowerCase().startsWith(q)

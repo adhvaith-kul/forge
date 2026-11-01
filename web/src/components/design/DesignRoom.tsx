@@ -104,7 +104,7 @@ export function DesignRoom(actions: ChatActions) {
   const drafts = data.notes.filter(n => n.status === 'draft').length;
   const columnHeader = (
     <Segmented label="Column" value={columnTab} onChange={setColumnTab}
-      options={[{ value: 'chat', label: chapterN ? `Chat · Chapter ${chapterN}` : 'Chat' }, { value: 'notes', label: drafts ? `Notes · ${drafts}` : 'Notes' }]} />
+      options={[{ value: 'chat', label: chapterN ? `Chat · Chapter ${chapterN}` : 'Chat' }, { value: 'notes', label: drafts ? <>Notes<span className="seg-count">{drafts}</span></> : 'Notes' }]} />
   );
 
   return (
@@ -169,7 +169,7 @@ function DesignDocument({ documentId, view, onOpenScreen }: { documentId: string
             <tbody>
               {view.screens.map(s => (
                 <tr key={s.screen}>
-                  <th scope="row"><LinkButton size="sm" onClick={() => onOpenScreen(s.screen)}>{s.title}</LinkButton></th>
+                  <th scope="row"><LinkButton look="row" size="sm" onClick={() => onOpenScreen(s.screen)}>{s.title}</LinkButton></th>
                   <td className="design-mono">{s.state === 'changed' ? `v${s.approvedVersion} → v${s.version}` : `v${s.version}`}</td>
                   <td><Status kind={s.state === 'approved' ? 'approved' : s.state === 'changed' ? 'review' : 'draft'} tip={STATE_TIP(s)}>{STATE_WORD[s.state]}</Status></td>
                   <td className="design-doc-links">{s.links.map(l => names.get(l) ?? l).join(', ') || '–'}</td>

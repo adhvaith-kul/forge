@@ -51,11 +51,16 @@ export function ParticipantName({ color, children, className, tip }: { color?: s
   return <span className={cx('pname', className)} style={ink ? ({ '--pc': ink } as CSSProperties) : undefined} data-tip={tip}>{children}</span>;
 }
 
-export function Avatar({ name, color, size = 28, owner }: { name: string; color?: string; size?: number; owner?: boolean }) {
+/**
+ * A participant's avatar: initials of the name, or an explicit `label` where initials would mislead (the CTO is "CTO",
+ * not "CT"). Three-letter labels use the owner's smaller type so they fit the square.
+ */
+export function Avatar({ name, color, size = 28, owner, label }: { name: string; color?: string; size?: number; owner?: boolean; label?: string }) {
+  const text = owner ? 'You' : label ?? initials(name);
   return (
     <span className={cx('avatar', owner && 'avatar-owner')} aria-hidden="true"
-      style={{ width: size, height: size, fontSize: Math.round(size * (owner ? 0.34 : 0.4)), background: owner ? undefined : participantFill(color) }}>
-      {owner ? 'You' : initials(name)}
+      style={{ width: size, height: size, fontSize: Math.round(size * (text.length > 2 ? 0.34 : 0.4)), background: owner ? undefined : participantFill(color) }}>
+      {text}
     </span>
   );
 }

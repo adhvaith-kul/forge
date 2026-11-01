@@ -134,7 +134,7 @@ function CtoMessage({ item }: { item: Extract<Item, { kind: 'msg' | 'post' }> })
   const name = owner ? 'You' : 'CTO';
   return (
     <article className={cx('msg', owner && 'msg-owner', item.kind === 'post' && 'bc-post')} aria-label={`${name}${item.kind === 'post' ? ', status update' : ''}`}>
-      <span className="msg-avatar"><Avatar name={name} color={owner ? undefined : CTO_COLOR} size={32} owner={owner} /></span>
+      <span className="msg-avatar"><Avatar name={name} label={owner ? undefined : 'CTO'} color={owner ? undefined : CTO_COLOR} size={32} owner={owner} /></span>
       <header className="msg-head">
         {owner ? <span className="msg-name msg-you">You</span> : <ParticipantName className="msg-name" color={CTO_COLOR}>CTO</ParticipantName>}
         {item.kind === 'post' && <span className="msg-role">status update</span>}
@@ -248,7 +248,7 @@ function CtoDecisions({ decisions }: { decisions: CtoDecision[] }) {
       {adding && <DecisionForm onDone={() => setAdding(false)} />}
       {inForce.length === 0 && !adding && <p className="hint">No decisions yet.</p>}
       {inForce.map(d => card(d))}
-      {replaced.length > 0 && <details className="cto-older"><summary>Replaced ({replaced.length})</summary>{replaced.map(d => card(d, true))}</details>}
+      {replaced.length > 0 && <details className="cto-older"><summary>Replaced <span className="count-badge">{replaced.length}</span></summary>{replaced.map(d => card(d, true))}</details>}
     </div>
   );
 }

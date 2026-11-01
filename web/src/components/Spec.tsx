@@ -10,7 +10,7 @@
 // - "Review changes": the exact block diff against the approved version (web/src/docDiff.ts), with Undo per change.
 // - A message's document chip scrolls the spec to the sections that reply changed (store.specFocus), in place.
 import type React from 'react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError, api, download } from '../api.ts';
 import {
   attempt, clearSpecFocus, loadDocs, openRoomView, prefillComposer, readPref, selectDoc, setDefineView, setRoomDocument, toast, useStore, writePref,
@@ -23,7 +23,7 @@ import {
 import { Markdown } from './Markdown.tsx';
 import { ChangesView } from './Changes.tsx';
 import { DocEditor, DocTitle, History, ProposalCard } from './Documents.tsx';
-import { InboxList } from './Inbox.tsx';
+import { InboxList, InboxTitle } from './Inbox.tsx';
 import { StarterChips } from './Starters.tsx';
 import { hunkLabel, undoHunk, type Hunk } from '../docDiff.ts';
 import { docStatus } from '../docStatus.ts';
@@ -330,7 +330,7 @@ function NeedsYouHere({ shownDocId }: { shownDocId: string | null }) {
     <section className={cx('spec-needs', open && 'is-open')} aria-label="Needs you">
       <RowButton className="spec-needs-head" expanded={open} onClick={toggle}>
         <Twisty open={open} /><span className="spec-needs-title">Needs you</span>
-        {!open && <span className="spec-needs-peek">{items.map(i => i.title).join(' · ')}</span>}
+        {!open && <span className="spec-needs-peek">{items.map((i, k) => <Fragment key={i.id}>{k > 0 && ' · '}<InboxTitle item={i} /></Fragment>)}</span>}
       </RowButton>
       {open && <InboxList stage="define" exclude={exclude} className="spec-needs-list" />}
     </section>

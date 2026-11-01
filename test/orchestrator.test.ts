@@ -36,8 +36,8 @@ test('merge policy: eligible only when every explicit check passes; each failure
   assert.deepEqual(evaluateMerge(eligible), { eligible: true });
   const reasons = (i: Partial<MergeInput>) => { const d = evaluateMerge({ ...eligible, ...i }); return d.eligible ? [] : d.reasons; };
   assert.match(reasons({ policy: 'owner_approves_all' })[0], /owner approves every merge/);
-  assert.match(reasons({ reviews: [{ reviewer: 'gpt', verdict: 'approve' }] })[0], /openrouter has not reviewed/);
-  assert.match(reasons({ reviews: [...eligible.reviews, { reviewer: 'gpt', verdict: 'request_changes' }] })[0], /gpt requested changes/, 'latest verdict counts');
+  assert.match(reasons({ reviews: [{ reviewer: 'gpt', verdict: 'approve' }] })[0], /OpenRouter reviewer has not reviewed/);
+  assert.match(reasons({ reviews: [...eligible.reviews, { reviewer: 'gpt', verdict: 'request_changes' }] })[0], /ChatGPT reviewer requested changes/, 'latest verdict counts');
   assert.deepEqual(reasons({ reviews: [{ reviewer: 'gpt', verdict: 'request_changes' }, ...eligible.reviews] }), [], 'a later approval supersedes');
   assert.match(reasons({ reviews: [...eligible.reviews.slice(0, 1), { reviewer: 'openrouter', verdict: 'approve', flagForOwner: true }] })[0], /flagged/);
   assert.match(reasons({ ci: 'failed' })[0], /CI failed/);

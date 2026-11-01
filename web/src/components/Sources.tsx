@@ -277,7 +277,7 @@ function Repositories() {
   return (
     <section className="kb-section repos-section">
       <span className="row">
-        <Button variant="more" aria-expanded={expanded} onClick={() => setOpen(v => !v)}>Repositories ({repos.length})</Button>
+        <Button variant="more" aria-expanded={expanded} onClick={() => setOpen(v => !v)}>Repositories <span className="count-badge">{repos.length}</span></Button>
         {busy && <span className="spinner" aria-label="Working" />}
       </span>
       {expanded && <>

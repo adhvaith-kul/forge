@@ -276,8 +276,8 @@ select.control, .field select, .kb-form select { padding-right: 3ch; }
 .section-h { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--py-2) 1ch; min-width: 0; margin: 0; }
 .section-h-title { display: inline-flex; align-items: baseline; gap: 1ch; min-width: 0; margin: 0;
   font-size: var(--text-ui); line-height: var(--lh-ui); font-weight: var(--w-strong); color: var(--ink); }
-/* A section's count: a neutral badge (amber badges are reserved for "to you" counts). */
-.section-h-count { display: inline-grid; place-items: center; align-self: center; min-width: 2.2ch; height: 1.5em; padding: 0 .6ch; border-radius: 999px;
+/* A count: a neutral badge (amber badges are reserved for "to you" counts). */
+.section-h-count, .count-badge { display: inline-grid; place-items: center; align-self: center; min-width: 2.2ch; height: 1.5em; padding: 0 .6ch; border-radius: 999px;
   background: color-mix(in srgb, var(--ink) 9%, transparent); color: var(--ink-2); font-size: var(--text-micro); line-height: 1; font-weight: var(--w-medium); font-variant-numeric: tabular-nums; }
 .section-h-meta { min-width: 0; color: var(--ink-2); font-size: var(--text-small); line-height: var(--lh-small); font-variant-numeric: tabular-nums; }
 .section-h-actions { display: inline-flex; align-items: center; gap: 1ch; margin-left: auto; flex: none; }
@@ -308,13 +308,18 @@ select.control, .field select, .kb-form select { padding-right: 3ch; }
 .table tr:last-child td { border-bottom: 0; }
 
 /* ---------- Interactive primitives (ui/Primitives.tsx): states live here, screens add only layout ---------- */
-/* LinkButton: navigation. inline = underlined accent text; title = strong text, accent on hover; block = caller's look. */
+/* LinkButton: navigation. inline = underlined accent text (links in prose, explicit link buttons); row = an item's name in
+   a list, table or tree (ink, a hover background, no underline); title = strong text, accent on hover; block = caller's look. */
 .link-btn { text-align: left; }
 .link-btn:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
-.link-inline { color: var(--accent); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
+.link-inline { color: var(--accent); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; text-decoration-color: color-mix(in srgb, currentColor 45%, transparent); }
+.link-inline:hover:not(:disabled) { text-decoration-color: currentColor; }
 .link-inline:hover:not(:disabled) { color: var(--ink); }
 .link-inline.is-sm { font-size: var(--text-small); line-height: var(--lh-small); }
 .link-inline.is-muted { color: var(--ink-2); }
+.link-row { color: var(--ink); border-radius: calc(var(--r-control) - 2px); margin-inline: -.4ch; padding-inline: .4ch; }
+.link-row:hover:not(:disabled) { background: var(--surface-hover); }
+.link-row.is-sm { font-size: var(--text-small); line-height: var(--lh-small); }
 .link-title { color: var(--ink); font-weight: var(--w-strong); }
 .link-title:hover:not(:disabled) { color: var(--accent); }
 .link-block { color: inherit; }
