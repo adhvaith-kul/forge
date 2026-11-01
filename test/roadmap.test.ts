@@ -262,7 +262,7 @@ test('items without a UI skip designed; the owner override is explicit, needs a 
 test('document kinds: spec by default, only spec | design | other, changeable by the owner; migration maps others', () => {
   const t = fresh();
   assert.equal(t.artifacts.get(t.specId)!.kind, 'spec');
-  assert.throws(() => t.artifacts.create({ projectId: t.pid, title: 'x', content: '', kind: 'wireframe', authorKind: 'owner' }), /kind must be one of spec, design, other/);
+  assert.throws(() => t.artifacts.create({ projectId: t.pid, title: 'x', content: '', kind: 'wireframe', authorKind: 'owner' }), /kind must be one of spec, design, tech, other/);
   assert.equal(t.artifacts.setKind(t.specId, 'design').kind, 'design');
   assert.throws(() => t.artifacts.setKind(t.specId, 'plan'), /kind must be one of/);
   // Migration 14 maps any other stored kind to "other".

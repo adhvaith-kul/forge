@@ -776,6 +776,7 @@ CREATE TABLE qa_test_changes (
      proposes its title and summary through a typed tool (proposed_*), the owner confirms or edits (chapter_summary, topic).
      Roadmap items get an explicit "needs technical design" flag (Ready then needs an approved technical design). */ `
 ALTER TABLE groups ADD COLUMN archived_at TEXT;
+ALTER TABLE groups ADD COLUMN is_room INTEGER NOT NULL DEFAULT 0;   -- explicit: this group is its stage's room
 ALTER TABLE discussions ADD COLUMN chapter_state TEXT NOT NULL DEFAULT 'open';   -- open | closing | proposed | closed
 ALTER TABLE discussions ADD COLUMN chapter_summary TEXT NOT NULL DEFAULT '';
 ALTER TABLE discussions ADD COLUMN proposed_title TEXT;

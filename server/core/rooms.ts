@@ -101,9 +101,10 @@ export class Rooms {
   // ------------------------------------------------------------------ rooms
 
   /**
-   * Make sure the project has exactly one room per stage (idempotent). The most recently active group of a stage becomes
-   * its room (renamed to the room's name); other groups of that stage are archived (kept, hidden) and their documents
-   * move to the room. A stage without a group gets a new room with its default members. Every room has one open chapter.
+   * Make sure the project has exactly one room per stage (idempotent). The stage's room is the group already marked as
+   * its room; the first time, the most recently active group of the stage becomes it (renamed to the room's name). Other
+   * groups of that stage are archived (kept, hidden) and their documents move to the room. A stage without a group gets a
+   * new room with its default members. Every room has one open chapter.
    */
   ensure(projectId: string): Promise<void> {
     const running = this.ensuring.get(projectId);
@@ -118,10 +119,11 @@ export class Rooms {
     if (!store.project(projectId)) throw new RoomError('project not found', 404);
     for (const stage of ROOM_STAGES) {
       const groups = store.groups(projectId).filter(g => g.stage === stage);
-      let room = groups[0];
+      let room = groups.find(g => g.isRoom) ?? groups[0];
       if (!room) room = await this.createRoom(projectId, stage);
       else {
-        for (const g of groups.slice(1)) {
+        if (!room.isRoom) store.markRoom(room.id);
+        for (const g of groups.filter(x => x.id !== room!.id)) {
           store.db.prepare('UPDATE artifacts SET group_id=? WHERE group_id=?').run(room.id, g.id);
           store.archiveGroup(g.id);
         }
@@ -152,6 +154,7 @@ export class Rooms {
         settleCeiling: def.settleCeiling, maxToolRounds: def.maxToolRounds });
       const added = people.filter((x): x is NonNullable<typeof x> => !!x).map(x => store.addParticipant({ groupId: g.id, ...x }));
       if (added[0]) store.updateGroup(g.id, { synthesizerId: added[0].id });
+      store.markRoom(g.id);
       return store.group(g.id)!;
     });
   }
@@ -171,10 +174,10 @@ export class Rooms {
   }
 
   roomOf(projectId: string, stage: RoomStage): Group | undefined {
-    return this.d.store.groups(projectId).find(g => g.stage === stage);
+    return this.d.store.groups(projectId).find(g => g.stage === stage && g.isRoom);
   }
-  /** True when the group is its stage's room (not archived). */
-  isRoom(group: Group) { return !group.archivedAt && this.roomOf(group.projectId, group.stage)?.id === group.id; }
+  /** True when the group is its stage's room (explicit flag, not archived). */
+  isRoom(group: Group) { return group.isRoom && !group.archivedAt; }
 
   current(groupId: string): Discussion | undefined {
     return this.d.store.discussions(groupId).find(d => d.chapterState === 'open' && d.status !== 'ended');
