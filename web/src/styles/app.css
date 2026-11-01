@@ -85,9 +85,9 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .pp-back { align-self: flex-start; }
 
 .provider-banners { display: flex; flex-direction: column; flex: none; }
-.chat-scroll { flex: 1; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; }
-/* The reading column: at most the reading measure (plus the reply's rule), centred in the chat; spare width is margin. */
-.chat-inner { max-width: calc(var(--reading-measure) + 44px + 2 * var(--pane-gutter)); margin: 0 auto; padding: var(--s-4) var(--pane-gutter) var(--s-8); display: flex; flex-direction: column; }
+.chat-scroll { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; }
+/* The messages: the column's width (shell.css → .conv-col); no side padding or cap of their own (A1). */
+.chat-inner { flex: 1 0 auto; padding: var(--s-4) 0 var(--s-8); display: flex; flex-direction: column; }
 .day-divider { display: flex; align-items: center; gap: 2ch; margin: var(--s-4) 0 var(--s-2); font-size: var(--text-small); color: var(--ink-3); }
 .day-divider::before, .day-divider::after { content: ""; flex: 1; border-top: 1px solid var(--line); }
 /* Past chapters (components/Chat.tsx ChapterDivider): a folded divider in the day-divider's shape — the twisty, the
@@ -163,8 +163,8 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .notice { align-self: center; max-width: 80%; margin: var(--s-2) 0; text-align: center; font-size: var(--text-small); line-height: var(--lh-small); color: var(--ink-2); }
 .notice.subtle { color: var(--ink-3); }
 .queued-row, .approval-row { display: flex; align-items: center; gap: 1ch; font-size: var(--text-small); color: var(--ink-2); padding: var(--s-1) 0; }
-/* A Chip (inverse), floating above the composer. */
-.new-pill { position: absolute; left: 50%; bottom: 150px; transform: translateX(-50%); z-index: 3; }
+/* A Chip (inverse), floating just above the conversation's footer (the activity line and the message box). */
+.new-pill { position: absolute; left: 50%; bottom: calc(100% + var(--s-2)); transform: translateX(-50%); z-index: 3; }
 .new-pill::before { content: "↓"; }
 
 .welcome { align-self: center; width: min(560px, 100%); margin: var(--s-8) 0; }
@@ -177,7 +177,7 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .welcome-model { margin-left: auto; color: var(--ink-3); font-size: var(--text-small); }
 
 /* activity line + composer: the replies in progress (a spinner, parts divided by thin rules), then the message box */
-.activity { display: flex; align-items: center; gap: 2ch; flex: none; min-height: var(--row-lg); padding: var(--py-4) var(--pane-gutter); border-top: 1px solid var(--line);
+.activity { display: flex; align-items: center; gap: 2ch; flex: none; min-height: var(--row-lg); padding: var(--py-4) 0;
   font-size: var(--text-ui); color: var(--ink-2); }
 .activity-parts { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: var(--py-2) 1ch; }
 .activity-part { display: inline-flex; align-items: center; gap: 1ch; }
@@ -185,25 +185,40 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .activity-part strong { font-weight: var(--w-strong); color: var(--ink); }
 .activity .approval { display: inline-flex; align-items: center; gap: 1ch; color: var(--ink); }
 .activity .counter { font-variant-numeric: tabular-nums; }
-.composer { flex: none; padding: var(--s-2) var(--pane-gutter) var(--s-4); }
+/* The composer: bars (reply, edit, a closed chapter), the message box, and the row under it — all at the column's width.
+   It is a container, so the row under the box folds by explicit widths (below). */
+.composer { flex: none; padding: var(--s-2) 0 var(--s-4); container: composer / inline-size; }
 .composer-bar { display: flex; align-items: center; gap: 1ch; padding: var(--py-2) var(--px-2) var(--py-2) 1.25ch; margin-bottom: var(--py-6); border: 1px solid var(--line);
   border-radius: var(--r-control); background: var(--surface); font-size: var(--text-small); color: var(--ink-2); }
 .composer-bar > span { flex: 1; min-width: 0; }
 .composer-bar .clip { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* A closed chapter waiting for the owner's confirmation: amber, the needs-you colour. */
 .composer-bar.is-attention { border-color: color-mix(in srgb, var(--draft) 45%, var(--line)); }
-/* The message box (Conductor's): one rounded box — the text on top, the toolbar inside along the bottom. */
-.composer-box { position: relative; display: flex; flex-direction: column; border: 1px solid var(--line-strong); border-radius: var(--r-box);
-  background: var(--surface); transition: border-color var(--t-fast) var(--ease); }
-.composer-box:focus-within { border-color: var(--frame); }
-.input-wrap { position: relative; display: flex; padding: var(--py-6) var(--sx-4) 0; }
-.input-wrap textarea { flex: 1; min-height: var(--composer-min); max-height: var(--composer-max); padding: var(--py-4) 0; border: 0; background: transparent; resize: none;
-  font-size: var(--text-chat); line-height: var(--lh-chat); caret-color: var(--accent); }
+/* The message box (Claude Code's): one line, 44px (padding 8 around the 28px Send square, on the right), growing with
+   the text to twelve lines; Send stays at the bottom right. Its hairline is an inset shadow, so it adds no height. */
+.composer-box { --box-line: var(--line-strong); position: relative; display: flex; align-items: flex-end; gap: var(--sx-2); padding: var(--s-2);
+  border-radius: var(--r-box); background: var(--surface); box-shadow: inset 0 0 0 1px var(--box-line); transition: box-shadow var(--t-fast) var(--ease); }
+.composer-box:focus-within { --box-line: var(--frame); }
+.composer-box > .send-btn { flex: none; }
+.input-wrap { position: relative; flex: 1; min-width: 0; display: flex; padding-left: var(--s-1); }
+.input-wrap textarea { flex: 1; min-width: 0; min-height: var(--composer-min); max-height: var(--composer-max); padding: calc((var(--row) - var(--lh-chat)) / 2) 0; border: 0;
+  background: transparent; resize: none; font-size: var(--text-chat); line-height: var(--lh-chat); caret-color: var(--accent); }
 .input-wrap textarea::placeholder { color: var(--ink-3); }
 .input-wrap textarea:focus-visible { outline: none; }
-.composer-tools { display: flex; align-items: center; gap: var(--gx-4); min-height: var(--row-xl); padding: var(--py-4) var(--px-6) var(--py-6) var(--sx-3); }
+/* The row under the box (Claude Code's): its first and last controls on the box's edges; it wraps rather than overflow. */
+.composer-tools { display: flex; flex-wrap: wrap; align-items: center; gap: var(--py-2) var(--gx-4); min-height: var(--row); padding-top: var(--py-4); }
+.composer-tools > * { min-width: 0; }
 .recipients { position: relative; }
-.to-chip, .mode-chip { height: var(--row-sm); }
+.to-chip, .mode-chip { height: var(--row); max-width: 100%; }
+/* Recipients that can't be changed here (from @mentions, a command, the CTO): the chip's shape without the button. */
+.to-chip:is(.fixed, .command) { display: inline-flex; align-items: center; gap: 1ch; padding: 0 1ch; font-size: var(--text-ui); }
+.to-names { display: inline-flex; align-items: center; gap: 1ch; min-width: 0; overflow: hidden; white-space: nowrap; }
+.to-count, .mode-icon { display: none; }
+.mode-icon { place-items: center; color: var(--ink-2); }
+/* Folding, in this order as the column narrows: help, then the mode's label (its icon stays), then the names (a count). */
+@container composer (max-width: 359px) { .composer-help { display: none; } }
+@container composer (max-width: 299px) { .mode-label { display: none; } .mode-icon { display: inline-grid; } }
+@container composer (max-width: 239px) { .to-names { display: none; } .to-count { display: inline; font-variant-numeric: tabular-nums; } }
 .to-sep { color: var(--ink-3); padding: 0 .25ch; }
 .to-chip:disabled, .to-chip.fixed { cursor: default; }
 .to-chip.command { color: var(--ink-2); }
@@ -619,7 +634,7 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
   .card-row-3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 900px) {
-  body { --pane-gutter: 1ch; }
+  body { --pane-gutter: 8px; }   /* px, not ch (shared geometry) */
   .app, .app.is-usage, .app.is-roadmap, .app.is-work { grid-template-columns: minmax(0, 1fr); padding: var(--py-4) var(--px-4); }
   .sidebar { position: fixed; top: 4px; left: 4px; bottom: 4px; width: min(300px, 86vw); z-index: 40; transform: translateX(calc(-100% - 8px));
     transition: transform var(--t-fast) var(--ease); }

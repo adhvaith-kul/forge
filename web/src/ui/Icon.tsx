@@ -6,7 +6,7 @@ import {
   Ellipsis, Eye, FileText, Minimize2, FlaskConical, GitBranch, Gauge, History, House, Inbox, Library, Link, Maximize2, Menu, Minus,
   Network, NotebookText, PanelLeft, PanelRight, PenLine, PenTool, Pencil, Play, Plug, Plus, Reply, RotateCw, Search,
   Settings, ShieldCheck, Square, SquareTerminal, Ticket, Upload, Wrench, WrapText, X, CornerDownRight,
-  GitPullRequestArrow, ClipboardList, CodeXml, Compass, BookOpen, ChartLine, Bot, type LucideIcon,
+  GitPullRequestArrow, ClipboardList, CodeXml, Compass, BookOpen, ChartLine, Bot, MessagesSquare, type LucideIcon,
 } from 'lucide-react';
 import type { RoleIcon } from '../roleIcons.ts';
 
@@ -44,6 +44,7 @@ const ICONS: Record<string, LucideIcon> = {
   upload: Upload,
   more: Ellipsis,
   help: CircleHelp,
+  replies: MessagesSquare,
   pane: PanelRight,
   branch: GitBranch,
   pr: GitPullRequestArrow,

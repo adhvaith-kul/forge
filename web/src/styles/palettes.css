@@ -5,7 +5,7 @@
 /* Dark */
 :root[data-mode="dark"] {
   --canvas: #13110F; --sidebar: #1B1918; --surface: #201E1C; --surface-hover: #272523; --sel-bg: #2C2927; --sel-ink: #F1EFEE;
-  --line: #262321; --line-strong: #343230; --frame: #3D3A37; --desk: #13110F;
+  --line: #262321; --line-strong: #343230; --frame: #3D3A37; --desk: #13110F; --map-line: #656362; --control-border: #6D6B6A;
   --ink: #F1EFEE; --ink-2: #ADABA9; --ink-3: #8F8C89;
   --accent: #D8C1B2; --primary: #F1EFEE; --primary-ink: #13110F; --positive: #418346; --positive-ink: #FFFFFF; --info: #8CB4F0;
   --approved: #67DA81; --draft: #F0B45A; --danger: #EA7674;
@@ -24,7 +24,7 @@
 /* Before the app script runs: follow the system scheme. */
 :root:not([data-mode]) {
   --canvas: #13110F; --sidebar: #1B1918; --surface: #201E1C; --surface-hover: #272523; --sel-bg: #2C2927; --sel-ink: #F1EFEE;
-  --line: #262321; --line-strong: #343230; --frame: #3D3A37; --desk: #13110F;
+  --line: #262321; --line-strong: #343230; --frame: #3D3A37; --desk: #13110F; --map-line: #656362; --control-border: #6D6B6A;
   --ink: #F1EFEE; --ink-2: #ADABA9; --ink-3: #8F8C89;
   --accent: #D8C1B2; --primary: #F1EFEE; --primary-ink: #13110F; --positive: #418346; --positive-ink: #FFFFFF; --info: #8CB4F0;
   --approved: #67DA81; --draft: #F0B45A; --danger: #EA7674;
@@ -44,7 +44,7 @@
 /* Light */
 :root[data-mode="light"] {
   --canvas: #FFFFFF; --sidebar: #FBFBFA; --surface: #F7F6F5; --surface-hover: #F0EFEE; --sel-bg: #EDECEA; --sel-ink: #222120;
-  --line: #EEEDEB; --line-strong: #E2E1DF; --frame: #D6D4D1; --desk: #FFFFFF;
+  --line: #EEEDEB; --line-strong: #E2E1DF; --frame: #D6D4D1; --desk: #FFFFFF; --map-line: #959593; --control-border: #8C8C8A;
   --ink: #222120; --ink-2: #5F5D5B; --ink-3: #6F6C68;
   --accent: #8E6B54; --primary: #222120; --primary-ink: #FFFFFF; --positive: #35853C; --positive-ink: #FFFFFF; --info: #2563C9;
   --approved: #2A7C34; --draft: #A45309; --danger: #C23B33;
@@ -63,7 +63,7 @@
 @media (prefers-color-scheme: light) {
   :root:not([data-mode]) {
     --canvas: #FFFFFF; --sidebar: #FBFBFA; --surface: #F7F6F5; --surface-hover: #F0EFEE; --sel-bg: #EDECEA; --sel-ink: #222120;
-    --line: #EEEDEB; --line-strong: #E2E1DF; --frame: #D6D4D1; --desk: #FFFFFF;
+    --line: #EEEDEB; --line-strong: #E2E1DF; --frame: #D6D4D1; --desk: #FFFFFF; --map-line: #959593; --control-border: #8C8C8A;
     --ink: #222120; --ink-2: #5F5D5B; --ink-3: #6F6C68;
     --accent: #8E6B54; --primary: #222120; --primary-ink: #FFFFFF; --positive: #35853C; --positive-ink: #FFFFFF; --info: #2563C9;
     --approved: #2A7C34; --draft: #A45309; --danger: #C23B33;

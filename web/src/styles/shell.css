@@ -7,7 +7,7 @@
 /* ---------- PageHeader: Conductor's top bar ----------
    One row with a hairline under it: the stage and its object, the view tabs (underlined, like Conductor's session
    tabs), then the page's controls on the right. */
-.page-head { display: flex; align-items: stretch; gap: var(--sx-3); height: var(--header-h); flex: none; padding: 0 var(--px-2) 0 var(--pane-gutter);
+.page-head { display: flex; align-items: stretch; gap: var(--sx-3); height: var(--header-h); flex: none; padding: 0 var(--s-2) 0 var(--pane-gutter);
   border-bottom: 1px solid var(--line-strong); background: var(--surface); min-width: 0; }
 .page-head > * { align-self: center; }
 .page-head-sidebar { display: none; }
@@ -26,6 +26,9 @@
 .page-head .segmented button[aria-checked="true"] { background: none; color: var(--ink); }
 .page-head .segmented button[aria-checked="true"]::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; background: var(--accent); }
 .page-head-spacer { flex: 1 1 0; min-width: 0; }
+/* Every control in a bar is one height, 28px (Claude Code's top bar), and bars keep an 8px inset on the right (Claude's). */
+:is(.page-head, .cl-bar, .sv-panel-head) :is(.btn-sm, .chip, .select-trigger.is-sm) { height: var(--row); }
+:is(.page-head, .cl-bar, .sv-panel-head) .icon-btn { width: var(--row); height: var(--row); }
 .page-head-actions { display: flex; align-items: center; gap: var(--gx-4); flex: none; }
 .page-head-activity { display: inline-flex; align-items: center; gap: 1ch; flex: none; font-size: var(--text-small); color: var(--ink-2); }
 .page-head-live { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
@@ -43,7 +46,7 @@
 .sv.is-collapsed { grid-template-columns: minmax(0, 1fr) 36px; }
 .sv-main, .sv-panel { min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; background: var(--canvas); }
 .sv-panel { border-left: 1px solid var(--line); }
-.sv-panel-head { display: flex; align-items: center; gap: var(--sx-2); height: var(--header-h); flex: none; padding: 0 var(--px-4) 0 var(--pane-gutter); border-bottom: 1px solid var(--line); }
+.sv-panel-head { display: flex; align-items: center; gap: var(--sx-2); height: var(--header-h); flex: none; padding: 0 var(--s-2) 0 var(--pane-gutter); border-bottom: 1px solid var(--line); }
 .sv-panel-title { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--sx-2); font-size: var(--text-ui); white-space: nowrap; overflow: hidden; }
 .sv-panel-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .sv-rail { display: flex; justify-content: center; padding-top: var(--py-6); border-left: 1px solid var(--line); }
@@ -67,19 +70,17 @@
 .cl.is-split .cl-output { border-left: 1px solid var(--line); }
 .cl-output-body { flex: 1; min-height: 0; display: flex; flex-direction: column; container: output / inline-size; }
 /* The output's bar (ChatGPT's document toolbar): its views or title, then Full view and Close. */
-.cl-bar { display: flex; align-items: center; gap: var(--sx-2); height: var(--header-h); flex: none; padding: 0 var(--px-4) 0 var(--pane-gutter); border-bottom: 1px solid var(--line); }
+.cl-bar { display: flex; align-items: center; gap: var(--sx-2); height: var(--header-h); flex: none; padding: 0 var(--s-2) 0 var(--pane-gutter); border-bottom: 1px solid var(--line); }
 .cl-bar-main { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--sx-2); font-size: var(--text-ui); white-space: nowrap; overflow: hidden; }
 .cl-bar-controls { display: inline-flex; align-items: center; gap: var(--gx-2); flex: none; }
 .cl-handle { grid-area: handle; }
 /* Full view: the chat stays where it is, invisible and click-through, except its message box, which floats over the
-   bottom of the output (ChatGPT's full view). Scroll position and a draft survive. */
+   bottom of the output (ChatGPT's full view) in the document's column: 768px centred (A4), the same box as .spec-page's
+   and .doc-scroll's content, whose scroll areas reserve the same scrollbar gutter. Scroll position and a draft survive. */
 .cl.is-output .cl-chat { grid-area: output; z-index: 5; visibility: hidden; pointer-events: none; background: none; }
-.cl.is-output .cl-chat .composer { visibility: visible; pointer-events: auto; width: 100%; max-width: calc(var(--reading-measure) + 2 * var(--pane-gutter)); margin-inline: auto; }
-.cl.is-output .cl-chat .composer-box { box-shadow: 0 8px 28px rgb(0 0 0 / .28); }
-/* The chat's reading column and message box at the reading measure, centred (in a narrow split they fill the pane). */
-.cl-chat .room-conv-column .chat-inner { max-width: calc(var(--reading-measure) + 2 * var(--pane-gutter)); margin-inline: auto; }
-.cl-chat .room-conv-column :is(.composer, .activity) { width: 100%; max-width: calc(var(--reading-measure) + 2 * var(--pane-gutter)); margin-inline: auto; }
-.cl-chat .room-conv-column .activity { border-top: 0; }
+.cl.is-output .cl-chat .conv-col { width: min(var(--doc-w), calc(100% - 2 * var(--pane-gutter))); margin-inline: auto; }
+.cl.is-output .cl-chat .composer { visibility: visible; pointer-events: auto; background: var(--canvas); }
+.cl.is-output .cl-chat .composer-box { box-shadow: inset 0 0 0 1px var(--box-line), 0 8px 28px rgb(0 0 0 / .28); }
 
 /* The drag handles: a zero-width grid track with a 9px hit area over the border. */
 :is(.sv-handle, .cl-handle) { position: relative; z-index: 3; width: 0; cursor: col-resize; touch-action: none; }
@@ -90,32 +91,44 @@
 :is(.sv-handle, .cl-handle):focus-visible::after { background: var(--accent); }
 :is(.sv, .cl).is-dragging { cursor: col-resize; user-select: none; }
 /* A document's reading view (Design's Document, Plan's Technical design). */
-.doc-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
-.doc-scroll > .docs-body { max-width: calc(var(--measure-doc) + 2 * var(--pane-gutter)); margin-inline: auto; }
+.doc-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; }
+.doc-scroll > .docs-body { max-width: calc(var(--doc-w) + 2 * var(--pane-gutter)); margin-inline: auto; }
 
-/* ---------- RoomConversation ---------- */
+/* ---------- RoomConversation (and the CTO's conversation, build/Cto.tsx) ----------
+   One column per conversation (docs/DESIGN.md → Alignment, A1–A6). .conv-col, inside the scroll area, is the only box
+   that sets the column: the messages, cards and notices fill it, and its sticky footer (.conv-foot: the activity line
+   and the composer) sits in it too, so everything shares the scroll area's content box. A classic scrollbar narrows
+   that box for all of them at once and can never shift the message box against the text (A2). Lengths are px (A6).
+   Placement (A5), one explicit container query on the chat area: when the pane has room for the 676px column, a 16px
+   gutter and the map's 28px rail on both sides (plus 16px for a classic scrollbar: 780px), the column is centred and the
+   rail sits in the right margin, a gutter from the text. Narrower, the column starts at the 16px gutter and ends where
+   the rail begins (16px from the edge when there is no map), at most 676px. */
 .room-conv { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
-/* In a column the reading column fills it (no centring margins). */
-.room-conv-column .chat-inner { max-width: none; padding-left: var(--pane-gutter); padding-right: var(--pane-gutter); }
-/* Full width: the composer is never wider than the conversation it answers (one left edge). */
-.room-conv-full .composer, .room-conv-full .activity { width: 100%; max-width: calc(var(--reading-measure) + 44px + 2 * var(--pane-gutter)); margin-inline: auto; }
+.chat-area { --conv-r: var(--pane-gutter); position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; container: conv / inline-size; }
+.chat-area:has(> .conv-map) { --conv-r: var(--cm-w); }
+.conv-col { flex: 1 0 auto; display: flex; flex-direction: column; width: min(var(--reading-measure), calc(100% - var(--pane-gutter) - var(--conv-r)));
+  margin-left: var(--pane-gutter); }
+.conv-foot { position: sticky; bottom: 0; z-index: 3; display: flex; flex-direction: column; background: var(--canvas); }
 
-/* Conversation map (components/ConversationMap.tsx): a narrow rail inside the scroll area's right edge, just left of
-   its scrollbar; the scroll area keeps the rail's width free on the right, so a tick never covers message text. One
-   tick per message you sent (a 2px line in a taller hit row), chapters apart by a small gap, each led by a longer tick;
-   ticks of your messages on screen are ink. Centred vertically; when taller than the pane it scrolls by itself. */
-.chat-area { --cm-w: 18px; position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
-.chat-area:has(> .conv-map) > .chat-scroll { padding-right: var(--cm-w); }
+/* Conversation map (components/ConversationMap.tsx): a 28px rail along the conversation's right side (placement above),
+   just left of the scroll area's scrollbar when narrow. One tick per message you sent (a 2px line in an 8px hit row),
+   chapters apart by a small gap, each led by a longer tick; ticks of your messages on screen are ink. Centred
+   vertically; when taller than the pane it scrolls by itself. */
 .conv-map { position: absolute; top: 0; bottom: 0; right: var(--cm-scrollbar, 0px); z-index: 2; width: var(--cm-w); display: flex; flex-direction: column; justify-content: center; pointer-events: none; }
-.cm-list { position: relative; max-height: 100%; overflow-y: auto; scrollbar-width: none; display: flex; flex-direction: column; gap: var(--s-2); padding-block: var(--s-4); pointer-events: auto; }
+.cm-list { position: relative; max-height: 100%; overflow-y: auto; scrollbar-width: none; display: flex; flex-direction: column; gap: var(--s-3); padding-block: var(--s-4); pointer-events: auto; }
 .cm-chapter { display: flex; flex-direction: column; }
-.cm-tick.row-btn { flex: none; display: flex; align-items: center; justify-content: flex-end; height: 7px; padding: 0 var(--s-1); border-radius: 0; }
+.cm-tick.row-btn { flex: none; display: flex; align-items: center; justify-content: center; height: 8px; padding: 0; border-radius: 0; }
 .cm-tick.row-btn:hover:not(:disabled):not(.is-selected) { background: transparent; }
 .cm-tick:focus-visible { outline-offset: -1px; }
-.cm-line { display: block; width: 9px; height: 2px; border-radius: 1px; background: var(--line-strong); transition: background var(--t-fast) var(--ease); }
-.cm-tick-chapter .cm-line { width: 14px; background: var(--ink-3); }
+.cm-line { display: block; width: 20px; height: 2px; border-radius: 1px; background: var(--map-line); transition: background var(--t-fast) var(--ease); }
+.cm-tick-chapter .cm-line { width: 24px; background: var(--ink-3); }
 .cm-tick:hover .cm-line, .cm-tick:focus-visible .cm-line { background: var(--ink-2); }
 .cm-tick.is-lit .cm-line { background: var(--ink); }
+/* A5 (see RoomConversation above): the wide placement. */
+@container conv (min-width: 780px) {
+  .conv-col { margin-inline: auto; }
+  .conv-map { right: auto; left: calc((100cqw - var(--cm-scrollbar, 0px) - var(--reading-measure)) / 2 + var(--reading-measure) + var(--pane-gutter)); }
+}
 
 /* ---------- sidebar: navigation rows (Conductor's sidebar) ----------
    Icon + label rows at the top (Inbox, Search, Library); then labelled sections (Stages, Chapters) of plain rows with a

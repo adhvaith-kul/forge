@@ -25,8 +25,6 @@ import { StarterChips } from './Starters.tsx';
 import { ConversationMap } from './ConversationMap.tsx';
 
 export interface RoomConversationProps {
-  /** full: the reading column centred in a full-width page; column: fills ChatLayout's conversation pane. */
-  variant?: 'full' | 'column';
   /** Open Settings › Accounts (from a provider banner). */
   onProviders: () => void;
   /** A stage's own card for an empty chapter (e.g. Define states the spec's state); default: the generic welcome. */
@@ -34,7 +32,7 @@ export interface RoomConversationProps {
 }
 
 /** The open room's conversation (store: groupView, discussionView). */
-export function RoomConversation({ variant = 'full', onProviders, welcome }: RoomConversationProps) {
+export function RoomConversation({ onProviders, welcome }: RoomConversationProps) {
   const groupView = useStore(s => s.groupView);
   const view = useStore(s => s.discussionView);
   const live = useStore(s => s.live);
@@ -105,7 +103,7 @@ export function RoomConversation({ variant = 'full', onProviders, welcome }: Roo
     };
     requestAnimationFrame(go);
   }, [jump]);
-  if (!groupView || !view) return <div className={cx('room-conv', `room-conv-${variant}`)}><EmptyState>Loading…</EmptyState></div>;
+  if (!groupView || !view) return <div className="room-conv"><EmptyState>Loading…</EmptyState></div>;
   const d = view.discussion;
   const active = d.status !== 'ended';
   const past = room ? pastChapters(room.chapters) : [];
@@ -132,10 +130,13 @@ export function RoomConversation({ variant = 'full', onProviders, welcome }: Roo
   const lead = room?.participants.find(p => p.id === room.leadId);
 
   return (
-    <div className={cx('room-conv', `room-conv-${variant}`)}>
+    <div className="room-conv">
       <ProviderBanner view={view} people={activePeople} onProviders={onProviders} />
       <div className="chat-area">
       <div className="chat-scroll" ref={scroller} onScroll={onScroll}>
+        {/* The column (docs/DESIGN.md → Alignment, A1/A2): one box holds the messages and, as a sticky footer, the
+            activity line and the message box, so they share the scroll area's content box and its two edges. */}
+        <div className="conv-col">
         <div className="chat-inner">
           {/* Earlier chapters: folded dividers in the same scroll (unfold to read one). */}
           {past.map(c => (
@@ -162,22 +163,25 @@ export function RoomConversation({ variant = 'full', onProviders, welcome }: Roo
           {/* A running reply also appears once it shows activity (reasoning or tool calls) before any text. */}
           {runs.filter(r => r.status === 'running' && (live[r.id] || activity[r.id]?.length)).map(r => <LiveRun key={r.id} run={r} text={live[r.id]} p={people.get(r.participantId)} />)}
         </div>
+        <div className="conv-foot">
+          {unseen && (
+            <Chip tone="inverse" className="new-pill" onClick={() => { toBottom(true); setUnseen(false); }}>New messages</Chip>
+          )}
+          {active && <ActivityLine view={view} people={people} />}
+          {active ? (
+            <Composer people={activePeople} guests={guests} guestRoom={guestRoom} discussion={d} defaultRoute={groupView.group.defaultRoute}
+              replyTo={replyTo} onClearReply={() => setReplyTo(null)} editing={editing} onClearEdit={() => setEditing(null)}
+              top={pending && room ? <ChapterBar c={pending} lead={lead} /> : null}
+              onSent={() => { atBottom.current = true; toBottom(true); }} />
+          ) : (
+            <div className="composer-ended">This chapter is closed. Its transcript is kept.</div>
+          )}
+        </div>
+        </div>
       </div>
       {/* One tick per message you sent, across every chapter (ConversationMap.tsx); hidden below two. */}
       {room && <ConversationMap scroller={scroller} groupId={room.group.id} chapters={room.chapters} currentId={d.id} messages={messages} onJump={stopFollowing} />}
       </div>
-      {unseen && (
-        <Chip tone="inverse" className="new-pill" onClick={() => { toBottom(true); setUnseen(false); }}>New messages</Chip>
-      )}
-      {active && <ActivityLine view={view} people={people} />}
-      {active ? (
-        <Composer people={activePeople} guests={guests} guestRoom={guestRoom} discussion={d} defaultRoute={groupView.group.defaultRoute}
-          replyTo={replyTo} onClearReply={() => setReplyTo(null)} editing={editing} onClearEdit={() => setEditing(null)}
-          top={pending && room ? <ChapterBar c={pending} lead={lead} /> : null}
-          onSent={() => { atBottom.current = true; toBottom(true); }} />
-      ) : (
-        <div className="composer-ended">This chapter is closed. Its transcript is kept.</div>
-      )}
       {finishing && <FinishSheet onClose={closeWrapUp} />}
     </div>
   );

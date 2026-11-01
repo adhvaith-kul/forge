@@ -89,8 +89,11 @@ function CtoConversation({ cto, workMode, jumpToQuestions }: { cto: CtoView; wor
     finally { setBusy(false); }
   };
   return (
-    <div className="room-conv room-conv-full">
+    <div className="room-conv">
+      <div className="chat-area">
       <div className="chat-scroll" ref={scroller}>
+        {/* The rooms' column (docs/DESIGN.md → Alignment): messages and the sticky message box share one box. */}
+        <div className="conv-col">
         <div className="chat-inner">
           <CtoStateLine cto={cto} workMode={workMode} />
           {items.length === 0 && <>
@@ -103,7 +106,7 @@ function CtoConversation({ cto, workMode, jumpToQuestions }: { cto: CtoView; wor
               : <CtoMessage key={i.id} item={i} />)}
           {cto.session.busy && <p className="bc-working"><ClaudeStar /> CTO is working{cto.pendingEvents ? ` · ${cto.pendingEvents} more queued` : ''}</p>}
         </div>
-      </div>
+        <div className="conv-foot">
       <div className="composer">
         {open.length > 0 && (
           <div className="composer-bar bc-open">
@@ -114,21 +117,24 @@ function CtoConversation({ cto, workMode, jumpToQuestions }: { cto: CtoView; wor
         )}
         {error && <div className="composer-bar is-error" role="alert"><span className="clip">Not sent: {error}</span>
           <IconButton label="Dismiss" icon="close" size="sm" onClick={() => setError(null)} /></div>}
-        {workMode ? (
+        {workMode ? (<>
           <div className="composer-box">
             <div className="input-wrap">
               <textarea ref={input} value={text} rows={1} aria-label="Message the CTO" placeholder="Message the CTO…" onChange={e => setText(e.target.value)}
                 onKeyDown={e => { if (is('cto.send', { ...e, isComposing: e.nativeEvent.isComposing })) { e.preventDefault(); void send(); } }} />
             </div>
-            <div className="composer-tools">
-              <span className="hint">To: CTO</span>
-              <span className="spacer" />
-              <IconButton label="Send" icon="send" className="send-btn" disabled={!text.trim() || busy} onClick={() => void send()} />
-            </div>
+            <IconButton label="Send" icon="send" className="send-btn" disabled={!text.trim() || busy} onClick={() => void send()} />
           </div>
-        ) : (
+          <div className="composer-tools">
+            <span className="to-chip fixed"><span className="to-label">To</span><span className="to-name">CTO</span></span>
+          </div>
+        </>) : (
           <p className="hint bc-off">The CTO answers messages when Work mode is on (the switch in Build's header).</p>
         )}
+      </div>
+        </div>
+        </div>
+      </div>
       </div>
     </div>
   );

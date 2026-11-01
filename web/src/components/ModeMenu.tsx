@@ -4,7 +4,7 @@ import { api } from '../api.ts';
 import { attempt } from '../store.ts';
 import type { Discussion, Mode } from '../types.ts';
 import { MODE_DESC, modeLabel } from '../lib.ts';
-import { Chip, Listbox, Popover, PopoverSection, Stepper, Switch, type ListOption } from '../ui/index.ts';
+import { Chip, Icon, Listbox, Popover, PopoverSection, Stepper, Switch, type ListOption } from '../ui/index.ts';
 
 /**
  * The discussion mode (a list with check marks) plus the chosen mode's turn limit and per-turn approval. It sits on the
@@ -18,8 +18,10 @@ export function ModeMenu({ d }: { d: Discussion }) {
   const options: ListOption<Mode>[] = (['manual', 'auto', 'settle'] as Mode[]).map(m => ({ value: m, label: modeLabel(m, d.autoLimit), description: MODE_DESC[m] }));
   return (
     <Popover kind="dialog" label="Replies" placement="top-start" width={340} panelClassName="mode-panel" trigger={({ triggerProps }) => (
-      <Chip className="mode-chip" {...triggerProps} disabled={ended} data-tip={MODE_DESC[d.mode]}>
-        {modeLabel(d.mode, limit)}
+      <Chip className="mode-chip" {...triggerProps} disabled={ended} data-tip={MODE_DESC[d.mode]} aria-label={`Replies: ${modeLabel(d.mode, limit)}`}>
+        {/* The icon shows only when a narrow column folds the label away (the composer's container query). */}
+        <span className="mode-icon"><Icon name="replies" size={14} /></span>
+        <span className="mode-label">{modeLabel(d.mode, limit)}</span>
       </Chip>
     )}>
       {close => (<>

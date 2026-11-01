@@ -185,8 +185,10 @@ export function Composer({ people, guests = [], guestRoom, onNewTopic, top, disc
           <IconButton label="Cancel reply" icon="close" size="sm" onClick={onClearReply} />
         </div>
       )}
-      {/* The message box (Conductor's): the text on top, a toolbar inside along the bottom — who it goes to and how
-          replies work on the left; New topic, help and Send on the right. */}
+      {/* The message box (Claude Code's, docs/DESIGN.md → Message box): one line that grows with the text, Send inside on
+          the right. Under it, a row aligned to the box's edges: who it goes to and how replies work on the left, New topic
+          and help on the right. The row folds as the column narrows (help, then the mode's label, then the names become a
+          count) and wraps rather than overflow. */}
       <div className="composer-box">
         <div className="input-wrap" ref={inputWrap}>
           <ComboboxPopup id={mentionId} label="Mention suggestions" anchor={() => inputWrap.current} open={!!suggest} options={options}
@@ -201,60 +203,68 @@ export function Composer({ people, guests = [], guestRoom, onNewTopic, top, disc
             onClick={e => updateSuggest(text, (e.target as HTMLTextAreaElement).selectionStart)}
             onBlur={() => setSuggest(null)} />
         </div>
-        <div className="composer-tools recipients">
-          {command ? (
-            <span className="to-chip command">Command: {command === 'wrap' ? 'wrap up' : 'stop all replies'}</span>
-          ) : mentioned.length || editing ? (
-            <span className="to-chip fixed" data-tip={mentioned.length ? 'Recipients come from your @mentions' : undefined}>
-              <span className="to-label">To</span>
-              {recipients.map(id => byId.get(id)).filter(Boolean).map(p => (
-                <span key={p!.id} className="to-name"><ParticipantDot color={p!.color} />{p!.name}</span>
-              ))}
-            </span>
-          ) : (
-            <MultiSelect label="Recipients" placement="top-start" options={recipientOptions}
-              values={everyone ? ['__all', ...recipients] : recipients} onToggle={toggleRecipient}
-              trigger={({ triggerProps }) => (
-                <Chip className="to-chip" {...triggerProps} aria-label={`To: ${joinNames(recipientNames)}. Change recipients`}>
-                  <span className="to-label">To</span>
-                  {recipients.map(id => byId.get(id)).filter(Boolean).map(p => (
-                    <span key={p!.id} className="to-name"><ParticipantDot color={p!.color} />{p!.name}</span>
-                  ))}
-                </Chip>
-              )}
-              footer={close => (
-                <>
-                  <span className="hint">{picked ? 'Chosen for this message' : 'Default recipients'}</span>
-                  <Button size="sm" disabled={!picked} onClick={() => { setPicked(null); close(); }}>Use default</Button>
-                </>
-              )} />
-          )}
-          <span className="to-sep" aria-hidden="true">·</span>
-          <ModeMenu d={discussion} />
-          <span className="spacer" />
-          {onNewTopic && (
-            <Button size="sm" className="composer-newtopic" onClick={onNewTopic} data-tip={`Close this chapter and start a new one; the lead agent proposes a title · ${keysOf('room.newTopic')}`}>
-              New topic</Button>
-          )}
-          <Popover kind="dialog" label="Keyboard shortcuts" placement="top-end" width={400} trigger={({ triggerProps }) => (
-            <IconButton label="Keyboard shortcuts and commands" icon="help" size="sm" {...triggerProps} tip="Shortcuts" />
-          )}>
-            {() => (
-              <dl className="shortcuts">
-                {SHORTCUTS.filter(k => k.group === 'Message box').map(k => <ShortcutRow key={k.id} k={k} />)}
-                <dt><kbd>@</kbd></dt><dd>Mention an agent, including agents in other chats; a message that starts with mentions goes only to them</dd>
-                <dt><code>/wrap</code></dt><dd>Summarise this chapter so far</dd>
-                <dt><code>/stop</code></dt><dd>Stop all replies, including queued ones</dd>
-                <dt className="shortcuts-head">Anywhere</dt><dd hidden />
-                {SHORTCUTS.filter(k => k.group === 'Anywhere').map(k => <ShortcutRow key={k.id} k={k} />)}
-                <dt /><dd><LinkButton size="sm" onClick={() => openSettings('shortcuts')}>All shortcuts</LinkButton></dd>
-              </dl>
+        <IconButton label={editing ? 'Save and resend' : 'Send'} icon="send" className="send-btn" onClick={() => void submit()} disabled={!text.trim()} />
+      </div>
+      <div className="composer-tools recipients">
+        {command ? (
+          <span className="to-chip command">Command: {command === 'wrap' ? 'wrap up' : 'stop all replies'}</span>
+        ) : mentioned.length || editing ? (
+          <span className="to-chip fixed" data-tip={mentioned.length ? 'Recipients come from your @mentions' : undefined}>
+            <ToNames recipients={recipients} byId={byId} />
+          </span>
+        ) : (
+          <MultiSelect label="Recipients" placement="top-start" options={recipientOptions}
+            values={everyone ? ['__all', ...recipients] : recipients} onToggle={toggleRecipient}
+            trigger={({ triggerProps }) => (
+              <Chip className="to-chip" {...triggerProps} aria-label={`To: ${joinNames(recipientNames)}. Change recipients`}>
+                <ToNames recipients={recipients} byId={byId} />
+              </Chip>
             )}
-          </Popover>
-          <IconButton label={editing ? 'Save and resend' : 'Send'} icon="send" className="send-btn" onClick={() => void submit()} disabled={!text.trim()} />
-        </div>
+            footer={close => (
+              <>
+                <span className="hint">{picked ? 'Chosen for this message' : 'Default recipients'}</span>
+                <Button size="sm" disabled={!picked} onClick={() => { setPicked(null); close(); }}>Use default</Button>
+              </>
+            )} />
+        )}
+        <span className="to-sep" aria-hidden="true">·</span>
+        <ModeMenu d={discussion} />
+        <span className="spacer" />
+        {onNewTopic && (
+          <Button size="sm" className="composer-newtopic" onClick={onNewTopic} data-tip={`Close this chapter and start a new one; the lead agent proposes a title · ${keysOf('room.newTopic')}`}>
+            New topic</Button>
+        )}
+        <Popover kind="dialog" label="Keyboard shortcuts" placement="top-end" width={400} trigger={({ triggerProps }) => (
+          <IconButton label="Keyboard shortcuts and commands" icon="help" className="composer-help" {...triggerProps} tip="Shortcuts" />
+        )}>
+          {() => (
+            <dl className="shortcuts">
+              {SHORTCUTS.filter(k => k.group === 'Message box').map(k => <ShortcutRow key={k.id} k={k} />)}
+              <dt><kbd>@</kbd></dt><dd>Mention an agent, including agents in other chats; a message that starts with mentions goes only to them</dd>
+              <dt><code>/wrap</code></dt><dd>Summarise this chapter so far</dd>
+              <dt><code>/stop</code></dt><dd>Stop all replies, including queued ones</dd>
+              <dt className="shortcuts-head">Anywhere</dt><dd hidden />
+              {SHORTCUTS.filter(k => k.group === 'Anywhere').map(k => <ShortcutRow key={k.id} k={k} />)}
+              <dt /><dd><LinkButton size="sm" onClick={() => openSettings('shortcuts')}>All shortcuts</LinkButton></dd>
+            </dl>
+          )}
+        </Popover>
       </div>
     </div>
+  );
+}
+
+/** "To: Ada, Lin" — or, when the column is narrow (CSS container query), the count: "To: 2". */
+function ToNames({ recipients, byId }: { recipients: string[]; byId: Map<string, Participant> }) {
+  const list = recipients.map(id => byId.get(id)).filter((p): p is Participant => !!p);
+  return (
+    <>
+      <span className="to-label">To</span>
+      <span className="to-names">
+        {list.map(p => <span key={p.id} className="to-name"><ParticipantDot color={p.color} />{p.name}</span>)}
+      </span>
+      <span className="to-count">{list.length}</span>
+    </>
   );
 }
 

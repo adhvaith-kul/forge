@@ -33,12 +33,12 @@
 /* ---------- IconButton ---------- */
 .icon-btn {
   position: relative; display: inline-grid; place-items: center; flex: none;
-  width: 28px; height: var(--row); border-radius: var(--r-control); color: var(--ink-2);
+  width: var(--row); height: var(--row); border-radius: var(--r-control); color: var(--ink-2);
   transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
 }
 /* A view header's controls are one height (docs/DESIGN.md → Alignment rule 2): text buttons are btn-sm, so icon buttons in a
    header take the small size too, and a segmented switch fits the same row. */
-.icon-btn-sm { width: 24px; height: var(--row-xs); }
+.icon-btn-sm { width: var(--row-sm); height: var(--row-sm); }
 .icon-btn:hover:not(:disabled) { background: var(--surface-hover); color: var(--ink); }
 .icon-btn:disabled { opacity: .4; }
 .icon-btn.is-pressed { color: var(--accent); background: var(--accent-tint); }
@@ -47,7 +47,9 @@
   background: var(--draft); color: var(--canvas); font-size: var(--text-micro); line-height: 14px; font-weight: var(--w-strong); text-align: center;
 }
 
-/* ---------- Field & controls ---------- */
+/* ---------- Field & controls ----------
+   Inputs, checkboxes, radios, switches, steppers and select triggers draw their boundary in --control-border (3:1,
+   palettes.mjs): the boundary is what identifies them. Text buttons keep the quiet --line-strong. */
 .field { display: flex; flex-direction: column; gap: var(--py-4) var(--gx-4); min-width: 0; }
 .field-label { font-size: var(--text-small); line-height: var(--lh-small); color: var(--ink-2); }
 .field-hint { font-size: var(--text-small); line-height: var(--lh-small); color: var(--ink-2); }
@@ -55,7 +57,7 @@
 .control, .field :is(input:not([type="checkbox"]):not([type="radio"]):not(.stepper-input), select, textarea),
 .kb-form :is(input:not([type="checkbox"]):not([type="radio"]):not(.stepper-input), select, textarea) {
   width: 100%; min-height: var(--row-md); padding: var(--py-3) 1ch; border-radius: var(--r-control);
-  border: 1px solid var(--line-strong); background: var(--canvas); color: var(--ink);
+  border: 1px solid var(--control-border); background: var(--canvas); color: var(--ink);
   font-size: var(--text-ui); line-height: var(--lh-ui); caret-color: var(--accent);
   transition: border-color var(--t-fast) var(--ease);
 }
@@ -70,7 +72,7 @@ select.control, .field select, .kb-form select { padding-right: 3ch; }
 /* Checkbox: a small rounded square with a check */
 .checkbox, .switch { display: inline-flex; align-items: flex-start; gap: 1ch; cursor: pointer; font-size: var(--text-ui); color: var(--ink); }
 .checkbox input { appearance: none; display: inline-grid; place-items: center; flex: none; width: var(--check-w); height: var(--check-w); margin: var(--py-2) 0 0;
-  border: 1px solid var(--line-strong); border-radius: var(--r-control); background: var(--canvas); color: var(--primary-ink); font-size: 11px; line-height: 1; }
+  border: 1px solid var(--control-border); border-radius: var(--r-control); background: var(--canvas); color: var(--primary-ink); font-size: 11px; line-height: 1; }
 .checkbox input:checked { background: var(--primary); border-color: var(--primary); }
 .checkbox input:checked::before { content: "✓"; font-weight: var(--w-strong); }
 .checkbox:has(input:disabled) { cursor: default; opacity: .6; }
@@ -78,7 +80,7 @@ select.control, .field select, .kb-form select { padding-right: 3ch; }
 .checkbox-desc { font-size: var(--text-small); line-height: var(--lh-small); color: var(--ink-2); }
 /* Switch: a rounded track with a round thumb */
 .switch input { position: absolute; opacity: 0; width: 1px; height: 1px; }
-.switch-track { position: relative; width: 28px; height: 16px; flex: none; margin-top: var(--py-2); border: 1px solid var(--line-strong); border-radius: 999px;
+.switch-track { position: relative; width: 28px; height: 16px; flex: none; margin-top: var(--py-2); border: 1px solid var(--control-border); border-radius: 999px;
   background: var(--canvas); transition: background var(--t-fast) var(--ease); }
 .switch-thumb { position: absolute; top: 2px; left: 2px; width: 10px; height: 10px; border-radius: 50%; background: var(--ink-3);
   transition: transform var(--t-fast) var(--ease); }
@@ -90,7 +92,7 @@ select.control, .field select, .kb-form select { padding-right: 3ch; }
 .radio-group { display: flex; flex-direction: column; gap: var(--py-6) var(--gx-6); min-width: 0; margin: 0; padding: 0; border: 0; }
 .radio-group legend { padding: 0; margin-bottom: var(--py-2); }
 .radio { display: flex; align-items: flex-start; gap: 1ch; cursor: pointer; font-size: var(--text-ui); line-height: var(--lh-ui); color: var(--ink); }
-.radio input { appearance: none; flex: none; width: var(--check-w); height: var(--check-w); margin: var(--py-2) 0 0; border-radius: 50%; border: 1px solid var(--line-strong);
+.radio input { appearance: none; flex: none; width: var(--check-w); height: var(--check-w); margin: var(--py-2) 0 0; border-radius: 50%; border: 1px solid var(--control-border);
   background: var(--canvas); transition: border-color var(--t-fast) var(--ease); }
 .radio input:checked { border-color: var(--primary); background: radial-gradient(var(--primary) 0 3.5px, var(--canvas) 4px); }
 .radio input:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
@@ -108,7 +110,7 @@ select.control, .field select, .kb-form select { padding-right: 3ch; }
 
 /* Stepper: − value + */
 .field .stepper, .kb-form .stepper { align-self: flex-start; }
-.stepper { display: inline-flex; align-items: stretch; height: var(--row-md); border: 1px solid var(--line-strong); border-radius: var(--r-control); background: var(--canvas); overflow: hidden; }
+.stepper { display: inline-flex; align-items: stretch; height: var(--row-md); border: 1px solid var(--control-border); border-radius: var(--r-control); background: var(--canvas); overflow: hidden; }
 .stepper.is-sm { height: var(--row-sm); }
 .stepper:focus-within { border-color: var(--accent); }
 .stepper-btn { display: grid; place-items: center; width: 3ch; color: var(--ink-2); }
@@ -122,11 +124,11 @@ select.control, .field select, .kb-form select { padding-right: 3ch; }
 /* Select trigger: looks like the other controls; the list opens in a listbox panel. */
 .select-trigger {
   display: flex; align-items: center; gap: 1ch; width: 100%; min-width: 0; height: var(--row-md); padding: 0 1ch;
-  border: 1px solid var(--line-strong); border-radius: var(--r-control); background: var(--canvas); color: var(--ink);
+  border: 1px solid var(--control-border); border-radius: var(--r-control); background: var(--canvas); color: var(--ink);
   font-size: var(--text-ui); line-height: var(--lh-ui); text-align: left; transition: border-color var(--t-fast) var(--ease);
 }
 .select-trigger.is-sm { width: auto; max-width: 100%; height: var(--row-sm); font-size: var(--text-small); }
-.select-trigger:hover:not(:disabled) { border-color: var(--frame); background: var(--surface-hover); }
+.select-trigger:hover:not(:disabled) { border-color: var(--ink-3); background: var(--surface-hover); }
 .select-trigger[aria-expanded="true"] { border-color: var(--accent); }
 .select-trigger:disabled { opacity: .5; }
 .select-trigger.is-placeholder .select-value { color: var(--ink-3); }

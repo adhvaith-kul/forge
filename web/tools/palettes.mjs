@@ -29,6 +29,9 @@ const V = {
     accent: '#D8C1B2', primary: '#F1EFEE', primaryInk: '#13110F', info: '#8CB4F0',
     approved: '#67DA81', draft: '#F0B45A', danger: '#EA7674',
     fills: { approved: '#4CA155', draft: '#E0A040', danger: '#E5484D', info: '#5B8DEF' }, tint: 14,
+    // A role mark's tile: this share of the participant's colour over the canvas (a step stronger than a status tint,
+    // so a 20px tile still reads as the participant's colour beside its name).
+    mark: 17,
     syn: { kw: '#D7A3E0', str: '#A8D98A', num: '#F0B27A', fn: '#8CB4F0', type: '#E8C77A', comment: '#8A8784', attr: '#7FCFC0' },
     avatars: ['#8CB4F0', '#7FCFC0', '#C9A6F0', '#F0B45A', '#8FD88F', '#F0997A'],
     series: ['#F0997A', '#8FD88F', '#8CB4F0', '#C9A6F0'],
@@ -41,6 +44,7 @@ const V = {
     accent: '#8E6B54', primary: '#222120', primaryInk: '#FFFFFF', info: '#2563C9',
     approved: '#2F8A3A', draft: '#A45309', danger: '#C23B33',
     fills: { approved: '#3FA346', draft: '#F5A524', danger: '#E5484D', info: '#3B82F6' }, tint: 12,
+    mark: 14,
     syn: { kw: '#8B3FB0', str: '#3B7A24', num: '#A3520B', fn: '#2563C9', type: '#8A6A00', comment: '#76736F', attr: '#127A6E' },
     avatars: ['#2563C9', '#127A6E', '#8B3FB0', '#A45309', '#3B7A24', '#C23B33'],
     series: ['#D9622B', '#3FA346', '#3B82F6', '#9B5DE5'],
@@ -56,6 +60,11 @@ for (const [mode, v] of Object.entries(V)) {
   const toward = mode === 'dark' ? '#FFFFFF' : '#000000';
   const t = { ...v, syn: { ...v.syn } };
   for (const role of ['ink', 'ink2', 'ink3', 'info', 'approved', 'draft', 'danger']) t[role] = ensure(mode, role, v[role], bgs, toward);
+  // The conversation map's lines are controls: 3:1 against the canvas (Conductor's own are ≈1.7:1, too faint to find).
+  t.mapLine = ensure(mode, 'map line', v.lineStrong, [v.canvas], toward, 3);
+  // Inputs, checkboxes, radios and switch tracks: the boundary identifies the control, so 3:1 (WCAG 1.4.11) against the
+  // canvas and the surface they sit on. Text buttons keep the quiet --line-strong: their label identifies them.
+  t.controlBorder = ensure(mode, 'control border', v.lineStrong, [v.canvas, v.surface], toward, 3);
   // Focus rings, the caret and the current-tab mark are not text: 3:1 is enough.
   t.accent = ensure(mode, 'accent', v.accent, [v.canvas, v.surface], toward, 3);
   const tintOf = c => mix(v.canvas, c, v.tint / 100);
@@ -68,14 +77,14 @@ for (const [mode, v] of Object.entries(V)) {
   if (t.positive !== v.fills.approved) adjustments.push(`${mode} positive button: ${v.fills.approved} → ${t.positive} (white text ${cr('#FFFFFF', t.positive).toFixed(2)})`);
   for (const k of Object.keys(v.syn)) t.syn[k] = ensure(mode, `code ${k}`, v.syn[k], [v.surface, v.canvas], toward);
   t.avatarNames = v.avatars.map((c, i) => ensure(mode, `participant ${i + 1} (name)`, c, bgs, toward));
-  report.push(`${mode}: ink ${cr(t.ink, v.canvas).toFixed(1)} · ink-2 ${cr(t.ink2, v.canvas).toFixed(1)} · ink-3 ${cr(t.ink3, v.canvas).toFixed(1)} · approved ${cr(t.approved, v.canvas).toFixed(1)} · draft ${cr(t.draft, v.canvas).toFixed(1)} · danger ${cr(t.danger, v.canvas).toFixed(1)} · accent ${cr(t.accent, v.canvas).toFixed(1)}`);
+  report.push(`${mode}: ink ${cr(t.ink, v.canvas).toFixed(1)} · ink-2 ${cr(t.ink2, v.canvas).toFixed(1)} · ink-3 ${cr(t.ink3, v.canvas).toFixed(1)} · approved ${cr(t.approved, v.canvas).toFixed(1)} · draft ${cr(t.draft, v.canvas).toFixed(1)} · danger ${cr(t.danger, v.canvas).toFixed(1)} · accent ${cr(t.accent, v.canvas).toFixed(1)} · map line ${cr(t.mapLine, v.canvas).toFixed(1)} · control border ${Math.min(cr(t.controlBorder, v.canvas), cr(t.controlBorder, v.surface)).toFixed(1)} · role-mark tint ${v.mark}%`);
   const body = `
   --canvas: ${v.canvas}; --sidebar: ${v.sidebar}; --surface: ${v.surface}; --surface-hover: ${v.hover}; --sel-bg: ${v.sel}; --sel-ink: ${t.ink};
-  --line: ${v.line}; --line-strong: ${v.lineStrong}; --frame: ${v.frame}; --desk: ${v.canvas};
+  --line: ${v.line}; --line-strong: ${v.lineStrong}; --frame: ${v.frame}; --desk: ${v.canvas}; --map-line: ${t.mapLine}; --control-border: ${t.controlBorder};
   --ink: ${t.ink}; --ink-2: ${t.ink2}; --ink-3: ${t.ink3};
   --accent: ${t.accent}; --primary: ${v.primary}; --primary-ink: ${t.primaryInk}; --positive: ${t.positive}; --positive-ink: #FFFFFF; --info: ${t.info};
   --approved: ${t.approved}; --draft: ${t.draft}; --danger: ${t.danger};
-  --approved-fill: ${v.fills.approved}; --draft-fill: ${v.fills.draft}; --danger-fill: ${v.fills.danger}; --info-fill: ${v.fills.info}; --tint-pct: ${v.tint}%;
+  --approved-fill: ${v.fills.approved}; --draft-fill: ${v.fills.draft}; --danger-fill: ${v.fills.danger}; --info-fill: ${v.fills.info}; --tint-pct: ${v.tint}%; --mark-pct: ${v.mark}%;
   --syn-keyword: ${t.syn.kw}; --syn-string: ${t.syn.str}; --syn-number: ${t.syn.num}; --syn-function: ${t.syn.fn};
   --syn-type: ${t.syn.type}; --syn-comment: ${t.syn.comment}; --syn-attr: ${t.syn.attr};
 ${v.avatars.map((c, i) => `  --avatar-${i + 1}: ${c}; --avatar-${i + 1}-name: ${t.avatarNames[i]};`).join('\n')}

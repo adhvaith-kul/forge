@@ -96,7 +96,7 @@ export function PlanRoom(actions: ChatActions) {
                 </aside>
               )}
             </div>}
-        conversation={<RoomConversation variant="column" onProviders={actions.onProviders} />} />
+        conversation={<RoomConversation onProviders={actions.onProviders} />} />
     </main>
   );
 }
