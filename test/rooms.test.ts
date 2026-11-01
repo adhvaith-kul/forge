@@ -387,3 +387,23 @@ test('technical design gate: flagged items need a tech link to an approved tech 
   const ev = rm.events(p.id).at(-1)!;
   assert.ok((ev.evidence.missing as string[]).some(x => /technical design/.test(x)), JSON.stringify(ev.evidence.missing));
 });
+
+test('a chat keeps its repository connection across chapters (New topic and Close chapter carry it forward)', async () => {
+  const t = await bootRooms(proposing());
+  try {
+    const room = await t.room('define');
+    const first = room.current.id;
+    t.app.store.db.prepare("INSERT INTO repos (id, project_id, name, clone_path, status, created_at) VALUES ('repo_x', ?, 'x', '/tmp/x', 'ready', '2026-01-01')").run(room.group.projectId);
+    t.app.store.db.prepare("UPDATE discussions SET repo_id = 'repo_x' WHERE id = ?").run(first);
+    await t.say('define', '@PM one');
+    const nt = await t.api(`/rooms/${room.group.id}/new-topic`, { method: 'POST' });
+    const next = nt.body.current.id;
+    assert.notEqual(next, first);
+    const repoOf = (id: string) => (t.app.store.db.prepare('SELECT repo_id FROM discussions WHERE id = ?').get(id) as { repo_id: string | null }).repo_id;
+    assert.equal(repoOf(next), 'repo_x');
+    await t.app.engine.waitIdle(first);
+    await t.say('define', '@PM two');
+    const cc = await t.api(`/discussions/${next}/close-chapter`, { method: 'POST' });
+    assert.equal(repoOf(cc.body.current.id), 'repo_x');
+  } finally { await t.close(); }
+});

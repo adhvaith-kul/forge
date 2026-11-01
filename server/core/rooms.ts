@@ -170,7 +170,16 @@ export class Rooms {
     for (const d of store.discussions(groupId)) {
       if (d.status === 'ended' && d.chapterState === 'open') store.updateDiscussion(d.id, { chapterState: 'closed', closedAt: d.endedAt ?? nowIso() });
     }
-    return open[0] ?? store.createDiscussion({ groupId, topic: '', untitled: true });
+    if (open[0]) return open[0];
+    const next = store.createDiscussion({ groupId, topic: '', untitled: true });
+    const prev = store.discussions(groupId).filter(d => d.id !== next.id).at(-1);
+    if (prev) this.carryRepo(prev.id, next.id);
+    return next;
+  }
+
+  /** A chat's repository connection belongs to the chat: each new chapter keeps the previous chapter's (explicit copy). */
+  private carryRepo(fromId: string, toId: string) {
+    this.d.store.db.prepare('UPDATE discussions SET repo_id = (SELECT repo_id FROM discussions WHERE id = ?) WHERE id = ?').run(fromId, toId);
   }
 
   roomOf(projectId: string, stage: RoomStage): Group | undefined {
@@ -243,6 +252,7 @@ export class Rooms {
     const group = store.group(d.groupId)!;
     store.updateDiscussion(d.id, { chapterState: 'closing', closedAt: nowIso(), proposedTitle: null, proposedSummary: null, wrapError: null });
     const next = store.createDiscussion({ groupId: group.id, topic: '', untitled: true });
+    this.carryRepo(d.id, next.id);
     const lead = store.participants(group.id).find(p => p.id === group.synthesizerId) ?? store.participants(group.id)[0];
     if (lead) {
       try { this.d.requestSummary(d.id, lead.id); }
