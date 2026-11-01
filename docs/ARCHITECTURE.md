@@ -294,8 +294,18 @@ Sections are ordered from most stable to most changing, which maximises prompt-p
 - **Mockups** (`mockups` table): one immutable row per screen version on a design document. Tools: `mockup_create`,
   `mockup_update`, `mockup_list`, `mockup_read` (design discussions only). Pages are self-contained (inline CSS/JS, data:
   URLs), at most 200 kB, and are refused when they reference anything external (explicit patterns; `validateMockupHtml`).
-- **Approval binds mockups:** approving a design document version records the mockup versions current at that moment
-  (`design_approvals`); the Design stage shows which versions an approval covers and marks screens changed since.
+- **Approval sets** (2026-11-01, replacing `design_approvals`): an approval of the design is its own record,
+  `design_approval_sets` (document, approved document version) + `design_approval_screens` (one row per screen: the
+  approved version). "Approved" = the document's latest set. Approving a design document version (any route) makes a set of
+  the screens current then; the owner can also approve changed screens **without a new document version**
+  (`POST /documents/:id/design-approval { versionId, screens: [{ screen, version }], markDesigned? }`: the head and every
+  screen version exactly as shown in the "Approve design…" sheet, else 409; `markDesigned` moves the listed roadmap steps
+  that link to this design to Designed through the roadmap's own gate). `GET /documents/:id/design-approval` previews it.
+  Each screen's state (`approved` / `changed` / `new`) is against the latest set; the Inbox's `design_version` item and the
+  Design stage summary count screens not in it. Existing approvals migrated to one set per approved version.
+- **Notes on screens** (`mockup_notes`): the owner's notes on one screen version at one device width, drafts until sent
+  with "Send to Designer" (`POST /documents/:id/notes/send { noteIds }`): one owner message to the room's Designer, its text
+  written by the app from the notes' fields, `meta.mockupNotes` carrying `{ screen, title, version, device, text }`.
 - **Preview, isolated:** the app never renders a mockup inside its own document. The page asks (with its API token) for a
   short-lived link (`POST /mockups/:id/frame`, 10 minutes, one version) and loads `/mockup-frame/<ticket>` in an iframe
   with `sandbox="allow-scripts"`. That response carries its own policy (`MOCKUP_FRAME_CSP`: `default-src 'none'`, inline

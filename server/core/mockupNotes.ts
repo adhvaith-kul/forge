@@ -85,7 +85,8 @@ export class MockupNotes {
     const notes = ids.map(id => this.get(id));
     if (notes.some(n => !n || n.documentId !== documentId)) throw new NoteError('A note was not found on this design.', 404);
     if (notes.some(n => n!.status !== 'draft')) throw new NoteError('A note was already sent. Reload the notes and try again.', 409);
-    const ordered = (notes as MockupNote[]).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    // In the order they were written (created_at, then insertion order).
+    const ordered = this.list(documentId).filter(n => ids.includes(n.id));
     const refs: NoteRef[] = ordered.map(n => ({ noteId: n.id, documentId: n.documentId, screen: n.screen, version: n.version, device: n.device, text: n.text,
       title: this.mockups.byVersion(n.documentId, n.screen, n.version)?.title ?? n.screen }));
     const message = post(noteMessage(refs), refs);
