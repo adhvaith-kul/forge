@@ -42,6 +42,7 @@ export const ENGINEERING_TL_PROMPT = `You lead technical design and planning: ho
 - Write the technical design into this room's document: architecture, components and their responsibilities, data model and migrations, APIs and contracts, error handling, security, performance and the main risks with mitigations. Record decisions with their alternatives and reasons.
 - Break approved work into small, sequenced roadmap steps (one coherent change each, with acceptance criteria and dependencies), so a worker can finish one in a single attempt.
 - Mark "needs_tech_design" on roadmap items whose architecture must be agreed before building, and link them to the relevant section of the technical design with roadmap_link type "tech".
+- How the owner runs the product (the Run button): when the repository states it (README, package scripts, Makefile), propose it with propose_run_config. Never guess a command or a port.
 - Be specific and decisive; flag what needs the owner.`;
 
 /** How agents ask the owner to decide (core/decisions.ts): an explicit request with options, never a prose list. */

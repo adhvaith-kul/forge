@@ -10,6 +10,10 @@
 //   node scripts/demo-live.ts build --yes           Work mode on, the CTO plans and starts; then watches tickets, reviews, merges
 //   node scripts/demo-live.ts status | decisions    read-only: where the demo is / what waits for you (with ids)
 //   node scripts/demo-live.ts off --yes             Work mode off (stops every agent of the project)
+//   node scripts/demo-live.ts run config --yes      set the demo's run configuration (explicit: build the page, serve web/ on
+//                                                    127.0.0.1:<--run-port, default 4380> with a tiny Node static server)
+//   node scripts/demo-live.ts run start|restart --yes   run main (the clone's base branch tip) from the app's own checkout
+//   node scripts/demo-live.ts run stop --yes | run status | run logs   (--ticket <id> runs that ticket's output instead)
 //
 // Your decisions (each needs --yes; `decisions` lists the ids):
 //   approve-doc <documentId> [--version N]          approve the head version (or version N) of a document
@@ -30,7 +34,7 @@ import { execFileSync } from 'node:child_process';
 
 // ------------------------------------------------------------------------------------------------ arguments
 
-const VALUE_FLAGS = new Set(['--port', '--version', '--title', '--summary', '--note', '--option', '--text', '--minutes', '--reviewer-model']);
+const VALUE_FLAGS = new Set(['--run-port', '--ticket', '--port', '--version', '--title', '--summary', '--note', '--option', '--text', '--minutes', '--reviewer-model']);
 const argv = process.argv.slice(2);
 const step = argv[0];
 const flags = new Map<string, string | true>();
@@ -759,10 +763,55 @@ async function off() {
   console.log(`Work mode off; ${r.stopped ?? 0} agent(s) stopped.`);
 }
 
+// ------------------------------------------------------------------------------------------------ run the product
+
+/** The demo's product is a static page: `npm run build:web` (setup), then a tiny Node static server for web/ (no shell, no deps). */
+const STATIC_SERVER = `const http=require('node:http'),fs=require('node:fs'),path=require('node:path');`
+  + `const root=path.resolve('web'),port=Number(process.env.PORT);`
+  + `const types={'.html':'text/html','.js':'text/javascript','.mjs':'text/javascript','.css':'text/css','.json':'application/json','.svg':'image/svg+xml'};`
+  + `http.createServer((q,r)=>{let f=path.join(root,decodeURIComponent(new URL(q.url,'http://x').pathname));`
+  + `if(!f.startsWith(root)){r.writeHead(403);return r.end();}if(fs.existsSync(f)&&fs.statSync(f).isDirectory())f=path.join(f,'index.html');`
+  + `fs.readFile(f,(e,b)=>{if(e){r.writeHead(404);return r.end('not found');}r.writeHead(200,{'content-type':types[path.extname(f)]||'application/octet-stream'});r.end(b);});`
+  + `}).listen(port,'127.0.0.1',()=>console.log('serving web/ on http://127.0.0.1:'+port));`;
+
+async function run() {
+  const action = positional[0] ?? die('run config | start | stop | restart | status | logs [--ticket <id>]');
+  const target = flag('--ticket') ? `ticket:${flag('--ticket')}` : 'main';
+  const show = (r: any) => console.log(`${r.target}: ${r.state}${r.commitSha ? ` at ${r.commitSha.slice(0, 12)}` : ''}${r.pid ? ` (pid ${r.pid})` : ''}`
+    + `${r.exitCode !== null && r.exitCode !== undefined ? ` exit ${r.exitCode}` : ''}${r.signal ? ` ${r.signal}` : ''}${r.error ? ` — ${r.error}` : ''}${r.url && r.state === 'running' ? `\n  open ${r.url}` : ''}`);
+  if (action === 'config') {
+    const port = Number(flag('--run-port') ?? 4380);
+    const config = { command: ['node', '-e', STATIC_SERVER], setup: ['npm', 'run', 'build:web'], env: { PORT: String(port) }, url: `http://127.0.0.1:${port}/`, healthUrl: `http://127.0.0.1:${port}/` };
+    confirm([`set the run configuration of "${PROJECT_NAME}": setup \`npm run build:web\`, then serve web/ on ${config.url} (health check on the same address)`]);
+    await api(`/projects/${pid()}/run/config`, { method: 'PUT', body: config });
+    console.log('Run configuration set. Start it: node scripts/demo-live.ts run start --yes');
+  } else if (action === 'status') {
+    const v = await api(`/projects/${pid()}/run`);
+    if (!v.config) console.log('No run configuration yet (node scripts/demo-live.ts run config --yes).');
+    for (const p of v.proposals) console.log(`Proposal waiting for you (${p.proposedBy}): ${p.config.command.join(' ')} — ${p.reason}`);
+    for (const t of v.targets) show(t);
+  } else if (action === 'logs') {
+    const l = await api(`/projects/${pid()}/run/logs?target=${encodeURIComponent(target)}&limit=200`);
+    for (const x of l.lines) console.log(`${x.stream === 'stdout' ? ' ' : x.stream === 'stderr' ? '!' : '#'} ${x.text}`);
+  } else if (action === 'start' || action === 'restart' || action === 'stop') {
+    confirm([`${action} ${target === 'main' ? 'main (the base branch tip in the app\'s clone)' : target} from the app's own checkout`]);
+    const r = (await api(`/projects/${pid()}/run/${action}`, { method: 'POST', body: { target } })).run;
+    if (action === 'stop') return show(r);
+    const end = Date.now() + 10 * 60_000;
+    let last = '';
+    for (;;) {
+      const t = (await api(`/projects/${pid()}/run`)).targets.find((x: any) => x.target === target);
+      if (t.state !== last) { show(t); last = t.state; }
+      if (!['setting_up', 'starting'].includes(t.state) || Date.now() > end) break;
+      await new Promise(res => setTimeout(res, 1000));
+    }
+  } else die(`Unknown run action "${action}".`);
+}
+
 // ------------------------------------------------------------------------------------------------ main
 
 const STEPS: Record<string, () => Promise<void>> = {
-  setup, status, decisions, off,
+  setup, status, decisions, off, run,
   product: async () => runStage(await productStage()),
   design: async () => runStage(await designStage()),
   engineering: async () => runStage(await engineeringStage()),

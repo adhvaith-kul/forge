@@ -6,7 +6,7 @@ import type {
   RoadmapLink, RoadmapLinkTarget, RoadmapStatus, RoadmapView, RoomView, Run, SearchResult, Source, SourceChunk, SourceHit, SourceOutline, UsageView,
   AgentEvent, AgentsView, CtoDecision, CtoMessage, CtoNote, CtoNoteLog, CtoQuestion, CtoSettings, CtoView, Ticket, TicketDetail,
   MergeCard, MergesView, TicketDiff, TicketDiffFile, RequiredReviewer, OrchSettings, AppSettingsView, DiscussionDefaults, WorkDefaults, SystemInfo, BackupInfo, StageSummary, Mockup, MockupsView,
-  InboxView,
+  InboxView, RunConfig, RunConfigInput, RunConfigLogEntry, RunConfigProposal, RunLogs, ProductRunStatus, RunTarget, RunView,
 } from './types.ts';
 import type { Appearance } from './theme.ts';
 import type { RoleIcon } from './roleIcons.ts';
@@ -196,6 +196,21 @@ export const api = {
   setWorkMode: (projectId: string, on: boolean) => call<{ workMode: boolean; stopped: number }>('POST', `/projects/${projectId}/work-mode`, { on }),
   tickets: (projectId: string) => call<{ tickets: Ticket[] }>('GET', `/projects/${projectId}/tickets`),
   ticket: (id: string) => call<TicketDetail>('GET', `/tickets/${id}`),
+  // Run the product (server/http/api-run.ts): the run configuration and app-owned runs of main or a ticket's output.
+  run: (projectId: string) => call<RunView>('GET', `/projects/${projectId}/run`),
+  runConfig: (projectId: string) => call<{ config: RunConfig | null; log: RunConfigLogEntry[] }>('GET', `/projects/${projectId}/run/config`),
+  setRunConfig: (projectId: string, config: RunConfigInput) => call<{ config: RunConfig }>('PUT', `/projects/${projectId}/run/config`, config),
+  clearRunConfig: (projectId: string) => call<{ config: null }>('DELETE', `/projects/${projectId}/run/config`),
+  runProposals: (projectId: string, status?: RunConfigProposal['status']) =>
+    call<{ proposals: RunConfigProposal[] }>('GET', `/projects/${projectId}/run/proposals${status ? `?status=${status}` : ''}`),
+  runStart: (projectId: string, target: RunTarget, o: { commit?: string; forceSetup?: boolean } = {}) =>
+    call<{ run: ProductRunStatus }>('POST', `/projects/${projectId}/run/start`, { target, ...o }),
+  runStop: (projectId: string, target: RunTarget) => call<{ run: ProductRunStatus }>('POST', `/projects/${projectId}/run/stop`, { target }),
+  runRestart: (projectId: string, target: RunTarget, o: { commit?: string; forceSetup?: boolean } = {}) =>
+    call<{ run: ProductRunStatus }>('POST', `/projects/${projectId}/run/restart`, { target, ...o }),
+  runLogs: (projectId: string, target: RunTarget, o: { after?: number; limit?: number } = {}) =>
+    call<RunLogs>('GET', `/projects/${projectId}/run/logs?target=${encodeURIComponent(target)}${o.after !== undefined ? `&after=${o.after}` : ''}${o.limit !== undefined ? `&limit=${o.limit}` : ''}`),
+  runRemoveCheckout: (projectId: string, target: RunTarget) => call<{ removed: boolean }>('POST', `/projects/${projectId}/run/checkout/remove`, { target }),
   // Workers, reviews and merging (server/http/api-workers.ts).
   orchSettings: (projectId: string) => call<OrchSettings>('GET', `/projects/${projectId}/orchestrator/settings`),
   updateOrchSettings: (projectId: string, b: Partial<Omit<OrchSettings, 'notes'>>) => call<OrchSettings>('PATCH', `/projects/${projectId}/orchestrator/settings`, b),

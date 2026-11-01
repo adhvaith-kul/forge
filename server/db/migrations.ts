@@ -880,4 +880,75 @@ UPDATE participants SET icon = CASE role_title
 END
 WHERE role_title IN ('Product Manager', 'Technical Lead', 'UI/UX Designer', 'Critical Reviewer');
 `,
+  /* 22 — Run the product (docs/ARCHITECTURE.md §9a). run_configs: the owner's run configuration per project (command
+     argv, cwd, env, url, setup argv, health check), validated by server/run/config.ts; run_config_log: every change with
+     its before/after (env values masked) and its source (the owner, or an accepted proposal). run_config_proposals: a
+     configuration an agent proposed with propose_run_config, linked to the owner decision that carries it (a room
+     agent's decision request or the CTO's question); it is applied only when the owner chooses "Use this run
+     configuration". product_runs: every start of a target (main, or one ticket's output commit) with its explicit state,
+     exit code and log file. run_checkouts: the app-owned detached worktree per target and the commit its setup last
+     passed on (setup runs again only when the commit changed). */ `
+CREATE TABLE run_configs (
+  project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+  config TEXT NOT NULL,                     -- JSON RunConfig
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE run_config_log (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  before TEXT,                              -- JSON RunConfig with env values masked, or NULL (none)
+  after TEXT,                               -- same; NULL = cleared
+  source TEXT NOT NULL,                     -- owner | proposal
+  proposal_id TEXT,
+  at TEXT NOT NULL
+);
+CREATE INDEX run_config_log_project ON run_config_log(project_id, seq);
+CREATE TABLE run_config_proposals (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  config TEXT NOT NULL,                     -- JSON RunConfig (validated when proposed and again when accepted)
+  reason TEXT NOT NULL,
+  proposed_by TEXT NOT NULL,                -- cto | agent
+  participant_id TEXT,                      -- the room agent (proposed_by = agent)
+  decision_id TEXT,                         -- decision_requests.id (room agent)
+  question_id TEXT,                         -- cto_questions.id (CTO)
+  status TEXT NOT NULL DEFAULT 'open',      -- open | accepted | rejected
+  error TEXT,                               -- why an accepted proposal could not be applied
+  created_at TEXT NOT NULL,
+  decided_at TEXT
+);
+CREATE INDEX run_config_proposals_project ON run_config_proposals(project_id, status, created_at);
+CREATE TABLE product_runs (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  target TEXT NOT NULL,                     -- main | ticket:<ticketId>
+  ticket_id TEXT,
+  commit_sha TEXT NOT NULL,
+  checkout_path TEXT NOT NULL,
+  config TEXT NOT NULL,                     -- JSON RunConfig used, env values masked
+  state TEXT NOT NULL,                      -- setting_up | starting | running | stopped | failed
+  setup_ran INTEGER NOT NULL DEFAULT 0,
+  pid INTEGER,
+  exit_code INTEGER,
+  signal TEXT,
+  stop_requested INTEGER NOT NULL DEFAULT 0,
+  error TEXT,
+  log_path TEXT NOT NULL,
+  started_at TEXT NOT NULL,
+  running_at TEXT,
+  ended_at TEXT
+);
+CREATE INDEX product_runs_target ON product_runs(project_id, target, started_at);
+CREATE TABLE run_checkouts (
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  target TEXT NOT NULL,
+  path TEXT NOT NULL,
+  git_dir TEXT NOT NULL,
+  commit_sha TEXT,
+  setup_sha TEXT,                           -- the commit the setup command last succeeded on
+  setup_key TEXT,                           -- the setup argv + cwd it succeeded with (JSON); a change runs setup again
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (project_id, target)
+);
+`,
 ];
