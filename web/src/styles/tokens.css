@@ -120,6 +120,8 @@
   --bar-h: 45px;
   /* The conversation map (Conductor's, measured): 20px lines every 8px, in a 28px rail. */
   --cm-w: 28px;
+  /* The document outline beside a spec (stated: fits a 3-level heading list at 13px), and its gap to the text. */
+  --outline-w: 220px; --outline-gap: var(--s-6);
   /* No desk: the sidebar and the page meet at one hairline. Sheets and overlays keep this margin from the window edge
      (stated: enough to show the page behind them as a frame). */
   --gap-pane: 6px;

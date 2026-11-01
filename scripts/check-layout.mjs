@@ -10,7 +10,8 @@
 //   - Send is inside the message box, and the row under the box stays within the box's edges (nothing overflows);
 //   - the conversation's content starts at most 90px from the top of the window;
 //   - the map's rail never overlaps the column (and sits a 16px gutter from it when the column is centred);
-//   - full view: the floating box takes the document's column (min(768, pane − 32), centred; Define's spec page);
+//   - full view: the floating box takes the document's column (min(768, pane − 32), centred; in Define the spec's text
+//     column, which beside an outline is narrower: the box must equal it);
 //   - outputs (split and full view): the chrome budget — the output's content starts at most 90px from the top (the
 //     45px page bar plus the 45px output bar, nothing stacked under them); the output's bar is one 45px row whose parts
 //     all fit inside it (nothing clipped or wrapped);
@@ -135,7 +136,7 @@ const MEASURE = `(() => {
     map: visible(q('.conv-map .cm-list')) ? r(q('.conv-map')) : null,
     pane: r(q('.cl-chat') ?? q('.room-conv')),
     output: r(q('.cl-output')),
-    spec: q('.spec-page') ? (() => { const e = q('.spec-page'); const b = e.getBoundingClientRect(); const cs = getComputedStyle(e); return { l: b.left + parseFloat(cs.paddingLeft), r: b.right - parseFloat(cs.paddingRight) }; })() : null,
+    spec: q('.spec-body > .spec-text') ? (() => { const b = q('.spec-body > .spec-text').getBoundingClientRect(); return { l: b.left, r: b.right }; })() : null,
     view: q('.cl')?.className ?? '',
     outBody: visible(q('.cl-output')) ? r(q('.cl-output-body')) : null,
     bar: visible(q('.cl-output')) ? r(q('.cl-bar')) : null,
@@ -186,7 +187,7 @@ function check(name, m, view, full) {
   if (full) {
     // A4: the document's column, centred in the output's scroll area.
     const expectW = Math.min(768, m.scroll.w - m.scrollbar - 32);
-    if (!near(m.box.w, expectW)) fail(`full-view box is ${f(m.box.w)}px, expected ${f(expectW)}px`);
+    if (!m.spec && !near(m.box.w, expectW)) fail(`full-view box is ${f(m.box.w)}px, expected ${f(expectW)}px`);
     if (m.spec && (!near(m.spec.l, m.box.l) || !near(m.spec.r, m.box.r))) fail(`full-view box ${f(m.box.l)}–${f(m.box.r)} ≠ document column ${f(m.spec.l)}–${f(m.spec.r)}`);
     return;
   }
