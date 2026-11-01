@@ -92,7 +92,9 @@ export interface MessageMeta {
   /** Roadmap changes this message's run made (count + deterministic summary). */
   roadmapChanges?: { count: number; summary: string };
   /** Document versions this message's run wrote (B3). */
-  documentEdits?: { artifactId: string; title: string; versionId: string; number: number; created: boolean }[];
+  documentEdits?: { artifactId: string; title: string; versionId: string; number: number; created: boolean;
+    /** The section paths the version changed (its recorded sections; absent on messages written before they were recorded). */
+    sections?: string[] }[];
   /** Mockup versions this message's run wrote (design discussions): the reply's mockup chips. */
   mockupEdits?: { documentId: string; screen: string; title: string; version: number; created: boolean }[];
 }

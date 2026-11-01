@@ -810,4 +810,17 @@ CREATE TABLE decision_requests (
 );
 CREATE INDEX decision_requests_project ON decision_requests(project_id, status, created_at);
 `,
+  /* DEFINE — The room's document and the sections each document version changed (docs/ARCHITECTURE.md §6.7).
+     groups.document_id: the room's one living document, explicit (the Spec view and the agents' "room document" read it;
+     until now it was looked up as the room's oldest document of its stage's kind). Existing rooms get exactly that
+     lookup's answer once, here; afterwards the first document created in a room becomes its document and the owner can
+     change it. artifact_versions.sections: JSON [{ path, change: edited | added | removed }] written with each version —
+     the section an agent edit targeted, or the sections an owner edit/restore changed (exact per-section comparison).
+     NULL for versions written before this migration. */ `
+ALTER TABLE groups ADD COLUMN document_id TEXT;
+UPDATE groups SET document_id = (SELECT a.id FROM artifacts a WHERE a.group_id = groups.id
+  ORDER BY CASE WHEN a.kind = (CASE groups.stage WHEN 'design' THEN 'design' WHEN 'plan' THEN 'tech' ELSE 'spec' END) THEN 0 ELSE 1 END, a.created_at
+  LIMIT 1);
+ALTER TABLE artifact_versions ADD COLUMN sections TEXT;
+`,
 ];
