@@ -6,7 +6,8 @@
 //   kind              waits while (created by)                                    cleared by
 //   chapter_title     a room chapter is closing/proposed (owner closed it)        the owner confirms, edits or skips the title
 //   document_version  a spec/tech/other document's head ≠ its approved version    the owner approves that version
-//   design_version    the same, for a design document                             the owner approves that version
+//   design_version    a design document's head ≠ its approved version, or a       the owner approves the design (an
+//                     screen's current version is not in the latest approval set   approval set: Approve design…)
 //   knowledge         a knowledge item is proposed (propose_knowledge)            the owner approves or rejects it
 //   decision          an agent's request_decision is open                         the owner answers or dismisses it
 //   cto_question      the CTO's ask_owner question is open                        the owner answers it
@@ -46,7 +47,9 @@ interface Base {
 }
 export type InboxItem = Base & (
   | { kind: 'chapter_title'; groupId: string; discussionId: string; n: number; state: 'closing' | 'proposed'; proposedTitle: string | null }
-  | { kind: 'document_version' | 'design_version'; documentId: string; versionId: string; number: number; approvedNumber: number | null; note: string }
+  | { kind: 'document_version'; documentId: string; versionId: string; number: number; approvedNumber: number | null; note: string }
+  /** documentChanged: the head is not the approved version; screens: screens whose current version is not approved. */
+  | { kind: 'design_version'; documentId: string; versionId: string; number: number; approvedNumber: number | null; note: string; documentChanged: boolean; screens: number }
   | { kind: 'knowledge'; itemId: string; kbKind: string; body: string }
   | { kind: 'decision'; requestId: string; participantId: string; options: DecisionOption[]; recommended: number | null; documentId: string | null; section: string | null; discussionId: string }
   | { kind: 'cto_question'; questionId: string; options: string[]; blocksTickets: string[] }
@@ -72,6 +75,11 @@ export interface InboxDeps {
   tickets: (projectId: string) => { id: string; title: string; state: { phase: string; paused: { reason: string } | null }; escalation: { reason?: string } | null; updatedAt: string }[];
   merges: (projectId: string) => { id: string; ticketId: string; ticketTitle: string; reasons: string[]; createdAt: string }[];
   providers: ProviderAdapter[];
+  /**
+   * What an approval of a design document would add (core/mockups.ts pending): whether its head is unapproved and the
+   * screens whose current version is not in the latest approval set. Without it, design documents count by version only.
+   */
+  designPending?: (documentId: string) => { document: boolean; screens: { createdAt: string }[] };
   /** The owner answered or dismissed a decision request through the routes below. */
   answer?: Omit<AnswerDeps, 'decisions' | 'store' | 'kb'>;
 }
@@ -107,15 +115,29 @@ export async function inboxItems(d: InboxDeps, projectId: string): Promise<Inbox
     }
   }
 
-  // Document versions to approve (the head is not the approved version).
+  // Document versions to approve (the head is not the approved version); for a design, also screens changed since its
+  // latest approval set.
   for (const a of d.artifacts.list(projectId)) {
-    if (!a.headVersionId || a.headVersionId === a.approvedVersionId) continue;
+    if (!a.headVersionId) continue;
     const head = d.artifacts.version(a.headVersionId)!;
     const approved = a.approvedVersionId ? d.artifacts.version(a.approvedVersionId) : undefined;
     const stage = stageOfGroup(a.groupId ?? discussionGroup(a.discussionId)) ?? DOC_STAGE[a.kind] ?? null;
-    items.push({ id: `${a.kind === 'design' ? 'design_version' : 'document_version'}:${a.id}`, kind: a.kind === 'design' ? 'design_version' : 'document_version',
-      stage, title: a.title, where: `${a.title} v${head.number}`, createdAt: head.createdAt, documentId: a.id, versionId: head.id, number: head.number,
-      approvedNumber: approved?.number ?? null, note: head.note });
+    if (a.kind === 'design' && d.designPending) {
+      const p = d.designPending(a.id);
+      if (!p.document && !p.screens.length) continue;
+      const since = [...(p.document ? [head.createdAt] : []), ...p.screens.map(s => s.createdAt)].sort()[0];
+      const n = p.screens.length;
+      const screens = n ? `${n} screen${n === 1 ? '' : 's'} ${approved ? 'changed' : 'to approve'}` : '';
+      items.push({ id: `design_version:${a.id}`, kind: 'design_version', stage, title: a.title,
+        where: p.document ? `${a.title} v${head.number}${screens ? ` · ${screens}` : ''}` : `${a.title} · ${screens}`, createdAt: since,
+        documentId: a.id, versionId: head.id, number: head.number, approvedNumber: approved?.number ?? null, note: head.note, documentChanged: p.document, screens: n });
+      continue;
+    }
+    if (a.headVersionId === a.approvedVersionId) continue;
+    const kind = a.kind === 'design' ? 'design_version' as const : 'document_version' as const;
+    const base = { id: `${kind}:${a.id}`, stage, title: a.title, where: `${a.title} v${head.number}`, createdAt: head.createdAt, documentId: a.id, versionId: head.id,
+      number: head.number, approvedNumber: approved?.number ?? null, note: head.note };
+    items.push(kind === 'design_version' ? { ...base, kind, documentChanged: true, screens: 0 } : { ...base, kind });
   }
 
   // Knowledge proposed by agents.
