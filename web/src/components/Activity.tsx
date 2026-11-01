@@ -121,7 +121,7 @@ function ObjectName({ label: l }: { label: ToolLabel }) {
   );
 }
 const LINK_TIP: Record<ToolLink['kind'], string> = {
-  document: 'Open this document', mockup: 'Open this screen in Mockups', roadmap: 'Open this item on the roadmap', knowledge: 'Open in Knowledge',
+  document: 'Open this document', mockup: 'Open this screen in Design', roadmap: 'Open this item on the roadmap', knowledge: 'Open in Knowledge',
   message: 'Go to this message', ticket: 'Open this ticket', url: 'Open in the browser',
 };
 /** Each link kind opens its target through the store action the rest of the app uses for it. */

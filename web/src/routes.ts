@@ -99,18 +99,13 @@ export function stageTarget(stage: StageId, rooms: readonly { stage: RoomStage; 
   return room ? { kind: 'room', groupId: room.group.id, discussionId: room.current.id } : { kind: 'loading' };
 }
 
-/** The right pane's tabs; 'mockups' exists only in the Design room (explicit group.stage === 'design'). */
-export type PaneTab = 'review' | 'docs' | 'roadmap' | 'knowledge' | 'sources' | 'mockups';
-/** The tab the pane shows: the chosen one, except Mockups outside a design discussion (then Documents). */
-export const paneTabFor = (chosen: PaneTab, groupStage: RoomStage | undefined): PaneTab =>
-  chosen === 'mockups' && groupStage !== 'design' ? 'docs' : chosen;
+/** The LEGACY right pane's tabs (Design's mockups have their own page now: the Design stage's Screens view). */
+export type PaneTab = 'review' | 'docs' | 'roadmap' | 'knowledge' | 'sources';
+/** The tab the pane shows: the chosen one; a Mockups tab remembered from before the Design page shows Documents. */
+export const paneTabFor = (chosen: PaneTab | 'mockups'): PaneTab => (chosen === 'mockups' ? 'docs' : chosen);
 
-/**
- * The tab the pane opens on when a discussion opens (explicit, per stage): Design → Mockups; Define → Review when items
- * wait for the owner in the project, else Documents.
- */
-export const defaultPaneTab = (stage: StageId, reviewCount: number): PaneTab =>
-  stage === 'design' ? 'mockups' : reviewCount > 0 ? 'review' : 'docs';
+/** The tab the pane opens on when a discussion opens: Review when items wait for the owner in the project, else Documents. */
+export const defaultPaneTab = (_stage: StageId, reviewCount: number): PaneTab => (reviewCount > 0 ? 'review' : 'docs');
 /** The pane's top-level tabs: Knowledge and Sources share one tab, Library, with a sub-switch. */
-export type PaneTopTab = 'review' | 'docs' | 'mockups' | 'roadmap' | 'library';
+export type PaneTopTab = 'review' | 'docs' | 'roadmap' | 'library';
 export const paneTopTab = (tab: PaneTab): PaneTopTab => (tab === 'knowledge' || tab === 'sources' ? 'library' : tab);

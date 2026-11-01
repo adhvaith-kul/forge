@@ -107,6 +107,10 @@ export interface State {
   wrapUpOpen: boolean;
   /** Define's view (header switch): the spec with the conversation in a column, or the conversation full width. */
   defineView: 'spec' | 'chat';
+  /** Design's view (header switch): Screens (the board and screens), Document (the design document) or Chat. */
+  designView: 'screens' | 'document' | 'chat';
+  /** The Approve design… sheet is open (from the Design header, the Inbox or the palette). */
+  designApproveOpen: boolean;
   /** The active project's rooms (one per discussion stage) with their chapters (GET /projects/:id/rooms). */
   rooms: RoomView[] | null;
   /** Past chapters the owner unfolded in the room's scroll (their dividers are expanded). */
@@ -191,6 +195,8 @@ let state: State = {
   libraryTab: (typeof location === 'undefined' ? undefined : libraryFromPath(location.pathname)?.tab) ?? 'knowledge',
   wrapUpOpen: false,
   defineView: readPref<'spec' | 'chat'>('view.define', 'spec'),
+  designView: readPref<'screens' | 'document' | 'chat'>('view.design', 'screens'),
+  designApproveOpen: false,
   settingsTab: (typeof location === 'undefined' ? undefined : settingsTabFromPath(location.pathname)) ?? 'appearance',
   settings: null,
   usage: null, usageDays: 7, usageLoadedAt: null, people: {},
@@ -450,7 +456,7 @@ export async function selectDiscussion(id: string, opts: { history?: HistoryMode
   setState({ discussionView: view, live, activity: {} });
   // A reply already running when the discussion opens: catch up on its activity so far (live updates follow).
   for (const r of view.runs) if (r.status === 'running') void loadRunActivity(r.id);
-  // The pane opens on the stage's default tab (explicit: Design → Mockups; Define → Review when items wait, else Documents).
+  // The pane opens on its default tab (Review when items wait, else Documents).
   setState({ rightTab: defaultPaneTab(stageOfDiscussionView(state.groupView?.group.stage), state.review?.count ?? 0) });
   // Show this discussion's living document in the pane when it has one.
   if (view.document && state.selectedDocId !== view.document.id) void selectDoc(view.document.id).catch(() => {});
@@ -524,7 +530,7 @@ export function reviewCount(s: State): number {
 
 /** Open the pane on a document version's changes (from a message's document chip). */
 export async function openDocVersion(artifactId: string, versionId: string, fromVersionId?: string) {
-  if (!hasLegacyPane() && state.appView === 'main') setDefineView('spec');
+  if (!hasLegacyPane() && state.appView === 'main') showStageDocument();
   const id = state.selectedDiscussionId;
   if (id) writePane(id, { open: true });
   if (state.activeProjectId) writePref(`rightTab.${state.activeProjectId}`, 'docs');
@@ -610,14 +616,27 @@ export function setDefineView(v: 'spec' | 'chat') { writePref('view.define', v);
  * Whether the open page still has the LEGACY side pane (DocsPane): the Design and Plan rooms, until their stage bodies
  * replace it. Define is built on StageWorkspace and has none.
  */
-export const hasLegacyPane = (s: Pick<State, 'appView' | 'groupView'> = state) => s.appView === 'main' && currentStage(s) !== 'define';
+export const hasLegacyPane = (s: Pick<State, 'appView' | 'groupView'> = state) => s.appView === 'main' && currentStage(s) !== 'define' && currentStage(s) !== 'design';
+
+/** Design's view switch (remembered in this browser). */
+export function setDesignView(v: 'screens' | 'document' | 'chat') { writePref('view.design', v); setState({ designView: v }); }
+/** The open stage's document view: Design's Document view in the Design room, else Define's Spec view. */
+function showStageDocument() {
+  if (currentStage() === 'design') setDesignView('document'); else setDefineView('spec');
+}
+/** Open the Approve design… sheet in the Design stage (from the Inbox, the palette or a notice). */
+export async function openDesignApproval() {
+  if (currentStage() !== 'design' || state.appView !== 'main') await goToStage('design');
+  setState({ designApproveOpen: true });
+}
+export function closeDesignApproval() { setState({ designApproveOpen: false }); }
 
 /** Where a pane tab's content lives on pages without the legacy pane (explicit, one place per tab). */
 function openWithoutPane(tab: RightTab) {
   if (tab === 'review') openInbox();
   else if (tab === 'knowledge' || tab === 'sources') openLibrary(tab);
   else if (tab === 'roadmap') openRoadmapView();
-  else setDefineView('spec');
+  else showStageDocument();
 }
 
 export function setRightTab(tab: RightTab) {
@@ -627,19 +646,18 @@ export function setRightTab(tab: RightTab) {
   setState({ rightTab: tab, docsOpen: true, docFocus: null, mockupFocus: null });
 }
 
-/** Whether the open discussion belongs to a design group chat (explicit group.stage): only those have a Mockups tab. */
-export function inDesignDiscussion(s: Pick<State, 'groupView'> = state): boolean {
-  return s.groupView?.group.stage === 'design';
+/** The tab the pane shows: the chosen one (a remembered Mockups tab from before the Design page shows Documents). */
+export function effectiveRightTab(s: Pick<State, 'rightTab'> = state): RightTab {
+  return paneTabFor(s.rightTab);
 }
-/** The tab the pane shows: the chosen one, except Mockups outside a design discussion (then Documents). */
-export function effectiveRightTab(s: Pick<State, 'rightTab' | 'groupView'> = state): RightTab {
-  return paneTabFor(s.rightTab, s.groupView?.group.stage);
-}
-/** Open the Mockups tab at one screen and version of a design document (from a message's mockup chip). */
+/**
+ * Open one screen and version of a design document in the Design stage's Screens view (from a message's chip, an
+ * Activity row, the palette or the Inbox); the Design room opens first when another page is showing.
+ */
 export function openMockup(documentId: string, screen: string, version: number) {
-  if (state.selectedDiscussionId) writePane(state.selectedDiscussionId, { open: true });
-  if (state.activeProjectId) writePref(`rightTab.${state.activeProjectId}`, 'mockups');
-  setState({ docsOpen: true, rightTab: 'mockups', docFocus: null, mockupFocus: { documentId, screen, version } });
+  const focus = () => { setDesignView('screens'); setState({ mockupFocus: { documentId, screen, version } }); };
+  if (currentStage() === 'design' && state.appView === 'main') { focus(); return; }
+  void goToStage('design').then(focus);
 }
 export function clearMockupFocus() { setState({ mockupFocus: null }); }
 /** The right pane's wide mode (remembered in this browser). */
@@ -1123,7 +1141,7 @@ export async function openDocument(id: string, groupId: string | null) {
   const room = roomOfGroup(groupId);
   if (!room) { openLibrary('documents'); return; }
   await attempt(() => openRoom(room.group.projectId, room.stage, 'push'));
-  if (hasLegacyPane()) setRightTab('docs'); else setDefineView('spec');
+  if (hasLegacyPane()) setRightTab('docs'); else showStageDocument();
   setState({ docFocus: null });
   await attempt(() => selectDoc(id));
 }

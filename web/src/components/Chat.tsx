@@ -2,14 +2,16 @@
 //  - Define is built on the shell's building blocks (the reference example in docs/DESIGN.md → How to build a stage
 //    body): view switch Spec | Chat; Spec = the spec as the main surface and the conversation in a StageWorkspace column;
 //    Chat = the conversation full width.
-//  - Design and Plan still show the conversation full width with the LEGACY side pane beside it (App.tsx renders
-//    DocsPane for them). Their stage builders replace this with their own bodies; nothing new should use the side pane.
+//  - Design has its own body (components/design/DesignRoom.tsx): Screens · Document · Chat.
+//  - Plan still shows the conversation full width with the LEGACY side pane beside it (App.tsx renders DocsPane for
+//    it). Its stage builder replaces this with its own body; nothing new should use the side pane.
 import { activeProject, openRoadmapView, openRoomView, openStage, setDefineView, toggleDocs, useStore, type StageId } from '../store.ts';
 import { STAGE_NAME, STAGE_NUMBER } from '../routes.ts';
 import { Button, ColumnToggle, EmptyState, HeaderActivity, IconButton, PageHeader, StageWorkspace, type PageHeaderViews } from '../ui/index.ts';
 import { ChapterMenu, RoomConversation, RoomParticipants, roomMenuItems, useRoomActivity, useRoomShortcuts } from './RoomConversation.tsx';
 import { DocumentsTab } from './DocsPane.tsx';
 import { UsageMeter } from './Usage.tsx';
+import { DesignRoom } from './design/DesignRoom.tsx';
 import type { ReactNode } from 'react';
 
 export interface ChatActions {
@@ -27,6 +29,7 @@ export function Chat(actions: ChatActions) {
   if (!groupView) return <EmptyMain onNewProject={actions.onNewProject} />;
   const stage: StageId = room?.stage ?? groupView.group.stage ?? 'define';
   if (stage === 'define') return <DefineRoom {...actions} />;
+  if (stage === 'design') return <DesignRoom {...actions} />;
   return <LegacyRoom {...actions} stage={stage} />;
 }
 

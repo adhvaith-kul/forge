@@ -2,7 +2,7 @@ import type React from 'react';
 // Right pane: durable documents (versioned, with proposals and diffs) and the project knowledge base.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError, api, download } from '../api.ts';
-import { attempt, clearDocFocus, effectiveRightTab, inDesignDiscussion, loadDocs, openMessage, selectDoc, setRightTab, toast, toggleDocs, togglePanePinned, togglePaneWide, useStore } from '../store.ts';
+import { attempt, clearDocFocus, effectiveRightTab, loadDocs, openMessage, selectDoc, setRightTab, toast, toggleDocs, togglePanePinned, togglePaneWide, useStore } from '../store.ts';
 import { BREAK, canPin, paneLayout } from '../layout.ts';
 import { paneTopTab } from '../routes.ts';
 import type { DocDetail, DocVersion, Participant, Proposal } from '../types.ts';
@@ -16,14 +16,12 @@ import { KnowledgeTab } from './Knowledge.tsx';
 import { SourcesTab } from './Sources.tsx';
 import { ReviewTab } from './Review.tsx';
 import { RoadmapTab } from './Roadmap.tsx';
-import { MockupsTab } from './Mockups.tsx';
 import { is } from '../shortcuts.ts';
 import { docStatus } from '../docStatus.ts';
 
 export function DocsPane() {
   const open = useStore(s => s.docsOpen);
   const tab = useStore(s => effectiveRightTab(s));
-  const design = useStore(s => inDesignDiscussion(s));
   const wide = useStore(s => s.paneWide);
   const windowW = useStore(s => s.windowW);
   const pinned = useStore(s => s.panePinned);
@@ -50,8 +48,6 @@ export function DocsPane() {
           { id: 'review' as const, label: 'Review', count: toReview },
           // A narrow (pinned) pane shows the short label; the long one stays the tab's accessible name.
           { id: 'docs' as const, label: <><span className="lbl-long">Documents</span><span className="lbl-short" aria-hidden="true">Docs</span></> },
-          // Design discussions (explicit group.stage) also show the designer's mockups here.
-          ...(design ? [{ id: 'mockups' as const, label: 'Mockups' }] : []),
           { id: 'roadmap' as const, label: 'Roadmap', dot: roadmapNew > 0, dotLabel: `${roadmapNew} unseen change${roadmapNew === 1 ? '' : 's'}` },
           { id: 'library' as const, label: <>Library{processing > 0 && <span className="spinner" aria-label={`${processing} processing`} />}</> },
         ]} />
@@ -66,7 +62,7 @@ export function DocsPane() {
       </header>
       {!project
         ? <EmptyState>Open a chat to see its documents and the project knowledge.</EmptyState>
-        : tab === 'review' ? <ReviewTab /> : tab === 'docs' ? <DocumentsTab /> : tab === 'mockups' ? <MockupsTab /> : tab === 'roadmap' ? <RoadmapTab />
+        : tab === 'review' ? <ReviewTab /> : tab === 'docs' ? <DocumentsTab /> : tab === 'roadmap' ? <RoadmapTab />
           : <LibraryTab tab={tab === 'sources' ? 'sources' : 'knowledge'} />}
     </aside>
   );
@@ -88,7 +84,10 @@ function LibraryTab({ tab }: { tab: 'knowledge' | 'sources' }) {
 // ------------------------------------------------------------------ documents
 
 /** The open room's documents: the picker, the selected document and its versions. Define's Spec view shows it as its main surface. */
-export function DocumentsTab() {
+export function DocumentsTab({ showApprove = true }: {
+  /** false: the page header holds the approve action (Design's "Approve design…"), so the document line has none. */
+  showApprove?: boolean;
+} = {}) {
   const docs = useStore(s => s.docs);
   const selected = useStore(s => s.selectedDocId);
   const detail = useStore(s => s.docDetail);
@@ -137,7 +136,7 @@ export function DocumentsTab() {
       {docs.length > 0 && !(detail && detail.document.id === selected) && <div className="doc-line">{picker}</div>}
       {detail && detail.document.id === selected && (focus && focus.artifactId === selected
         ? <FocusedVersion key={`${focus.fromVersionId ?? ''}:${focus.versionId}`} detail={detail} versionId={focus.versionId} fromVersionId={focus.fromVersionId} />
-        : <DocumentView key={detail.document.id} detail={detail} picker={picker} onNewDocument={newDocument} />)}
+        : <DocumentView key={detail.document.id} detail={detail} picker={picker} onNewDocument={newDocument} showApprove={showApprove} />)}
     </div>
   );
 }
@@ -150,7 +149,7 @@ function docState(headNumber?: number | null, approvedNumber?: number | null) {
   return approvedNumber === headNumber ? 'approved' : 'unapproved changes';
 }
 
-function DocumentView({ detail, picker, onNewDocument }: { detail: DocDetail; picker: React.ReactNode; onNewDocument: () => void }) {
+function DocumentView({ detail, picker, onNewDocument, showApprove = true }: { detail: DocDetail; picker: React.ReactNode; onNewDocument: () => void; showApprove?: boolean }) {
   const groupView = useStore(s => s.groupView);
   const people = useMemo(() => new Map((groupView?.participants ?? []).map(p => [p.id, p])), [groupView]);
   const [mode, setMode] = useState<DocMode>('read');
@@ -197,7 +196,7 @@ function DocumentView({ detail, picker, onNewDocument }: { detail: DocDetail; pi
             {mode === 'edit' ? 'Done' : 'Edit'}</Button>
         )}
         {mode === 'history' && <LinkButton size="sm" className="back-link" onClick={() => setMode('read')}>Back to document</LinkButton>}
-        {!headApproved && mode !== 'edit' && (
+        {showApprove && !headApproved && mode !== 'edit' && (
           <Button variant="primary" size="sm" onClick={approve} data-tip={`Approve version ${head.number}`}>Approve</Button>
         )}
         <Menu label="Document actions" placement="bottom-end" trigger={({ triggerProps }) => (

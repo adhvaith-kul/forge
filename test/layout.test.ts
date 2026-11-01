@@ -44,9 +44,8 @@ test('entering a discussion: docked restores the remembered state, a drawer star
   assert.equal(paneOpenOnEnter('overlay', true), false);
 });
 
-test('the pane opens on Mockups in Design, on Review when items wait, else Documents', () => {
-  assert.equal(defaultPaneTab('design', 0), 'mockups');
-  assert.equal(defaultPaneTab('design', 3), 'mockups');
+test('the pane opens on Review when items wait, else Documents', () => {
+  assert.equal(defaultPaneTab('plan', 3), 'review');
   assert.equal(defaultPaneTab('define', 2), 'review');
   assert.equal(defaultPaneTab('define', 0), 'docs');
 });
