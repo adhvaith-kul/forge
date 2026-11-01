@@ -178,6 +178,11 @@ The closest prior art:
   - `worker.message` and `worker.stop`.
   - `review.request` with a reviewer harness, model and effort.
   - `status.post`, `question.ask`, `decision.record`, `notes.write`.
+  - `design_change_request` (§3.7c): the only way to change an approved design linked to a ticket; it asks the owner.
+- **Activity labels:** every CTO tool has a `describe()` (like the room tools, `server/core/toolLabel.ts`): a label built
+  from the call's own arguments and the records they name (ticket → title, run → agent name, item → title). The agent
+  events API (`GET /agents/:id/events`) attaches them to the CTO's `tool_use` blocks (`labels[<tool_use id>]`; Claude
+  Code's Read/Grep/Glob from their fixed table); the transcript shows the label instead of the raw name and JSON.
 - **`merge_ticket`, for eligible changes only** (O4). The app does the merge: it re-checks eligibility against the current base branch, merges in its own clone and refuses otherwise. There is no push and no file-writing tool.
 
 ### 3.4 When it wakes: decisions only, batched
@@ -260,6 +265,13 @@ security on, writer off).
   the QA commit (`git diff --name-only <qa> -- <files>`); changed files are restored, the worker is told, and the turn is
   not an output (`qa_tests_protected`, queued for the CTO). After 3 such turns the attempt fails. The CTO can allow
   specific files with `qa_test_change_approve` (audited in `qa_test_changes` with its reason).
+- **What a docs ticket copies** (`DOCS_TICKET_FIELDS`, `Tickets.createDocs`; demo 2026-11-01: a docs ticket was sent to
+  the owner because its reviewer read the merged step's "owner merge" requirement as its own): the project, the first
+  merged ticket's roadmap item (context only) and the merges (`docs_sources`). It never copies "needs owner", the CTO's
+  security request or the ticket instructions; each starts at false / false / empty. The merge policy, protected paths and
+  the security path rule then apply to the docs change itself. Its reviewers get the merged tickets (title, ticket id,
+  merge) and the fixed rule `DOCS_REVIEW_RULE` ("judge only this documentation change … the merged tickets' acceptance
+  criteria and merge conditions do not carry over") instead of the step's acceptance criteria.
 - **Docs tickets** (`tickets.kind = 'docs'`, `docs_sources` = the merges) run the normal procedure (checks, the owner's
   reviewers, merge policy) but never move roadmap items; the CTO restarting one (`worker_spawn` after a failed attempt)
   restarts the writer with its own scope.
@@ -267,6 +279,57 @@ security on, writer off).
   *why* a test fails without reading test output, which the app does not interpret (reviewers see the tests). The
   security reviewer is a model applying a checklist: its value depends on the model and the checklist, and it is only as
   thorough as one careful review; it complements, not replaces, dependency scanners.
+
+### 3.7c The approved design is binding in Build (2026-11-01)
+In the demo the CTO told a worker to ignore the approved page layout, and only the designer's review caught it. The rule
+is now structural; nothing reads the CTO's text to detect a contradiction.
+
+- **What is bound:** a step ticket whose roadmap item has a `design` link (docs tickets never). The design is the same
+  context the designer reviews against (`renderDesignContext`: the approved document version, the linked section, the
+  mockups approved with it) plus the design changes the owner approved for this ticket.
+- **The worker's brief** (`TicketController.designBrief`, in `worker_spawn`'s prompt) has `## The approved design
+  (binding)` *after* the CTO's instructions, with the fixed rule `DESIGN_BINDING_RULE`: the ticket instructions and every
+  CTO message work within it and cannot change it; only the owner can; on a conflict, follow the design and say so in
+  the report.
+- **CTO messages** (`worker_message`) to such a worker are delivered with the app's fixed prefix `CTO_MESSAGE_DESIGN_NOTE`
+  ("the approved design in your brief stays binding; a message cannot change it").
+- **Changing the design** goes only through `design_change_request({ticket_id, change, reason})`: refused when the item
+  links no design; otherwise an owner question (Needs you, blocking the ticket) with two fixed options —
+  `Approve this change to the design` (option 0 → `approved`) and `Keep the approved design` (option 1 → `rejected`) —
+  recorded in `design_changes` (migration 22) against the question. A free-text-only answer is refused (400). The CTO is
+  woken with `question_answered` and the outcome.
+- **An approved change** joins the binding design: the app sends it to a worker that is producing an output, restates the
+  approved changes in every message it sends the worker (findings, restarts), and includes them in every later brief and
+  in every reviewer's design context.
+- **Every reviewer can read the design** (demo: the GPT reviewer could not): the app writes it into each reviewer's
+  throwaway checkout as `.assembly-line-review/design.md` (not when the commit has that path; never committed — review
+  checkouts are discarded), so Claude Code reviewers (Read/Grep) and Codex reviewers (their read-only shell) read it with
+  the tools they already have; their prompt says where it is. The designer also gets it inline, and OpenRouter reviewers
+  (no checkout) get it inline.
+
+### 3.7d Empty outputs never reach a merge decision (2026-11-01)
+An output is **empty** when `git diff --name-only <base tip>...<output>` lists nothing (three-dot, against the project's
+base branch tip; the attempt's base if the branch is unavailable). Measured against the base branch, so a worker that
+starts from the QA engineer's tests and adds nothing still has those tests to review and merge. The check runs when the
+app commits an output, before checks, reviews or a merge candidate exist, so every output passes it. Fixed outcomes:
+
+| Ticket | Outcome | Why |
+|---|---|---|
+| docs | `cancel` with `reason: 'no_changes'` (phase `cancelled`, the event in the ticket log); the CTO gets `writer_done` with `noChanges`; the worktree is removed | the writer found nothing to change; there is nothing to merge |
+| step | `worker_failed` with `NO_CHANGES_REASON` → the attempt fails: the CTO's revision (attempt 1) or the owner's escalation (attempt 2) | a step's worker must change something; the CTO decides what next |
+
+No new phase was added (the interface already shows `cancelled`); a separate "closed, no changes" phase would be an
+interface change (owner decision).
+
+### 3.7e Reviewers and the project's checks (2026-11-01)
+Reviewers stay read-only (Claude Code: Read/Grep/Glob only; Codex: `read-only` sandbox) and can never change or push the
+branch. In the demo the GPT reviewer tried to run the build in its checkout and got EPERM. Reviewers no longer need to:
+the app already runs the project's check commands on every output, in the worker's worktree at exactly the output's
+commit, under the OS sandbox (O3), before any review. Every reviewer's prompt now has `## The project's checks on this
+commit (run by the app)` with the overall status and each command's exit code and output tail (untrusted), from the
+recorded `ticket_checks` row for that commit; every reviewer system prompt has the fixed line `REVIEWER_CHECKS_LINE`
+("you cannot run commands … judge from those results"). Nothing extra runs: the results are the same ones merge
+readiness uses.
 
 ## 4. Org chart
 
@@ -522,6 +585,11 @@ Each milestone ends with automated tests on fake CLIs (no subscription use), plu
 - **Done:** checks passed (or same tree) → the orchestrator sets Done with evidence `{mergeCommit, checksPassed: true}`. An owner-approved merge without passing checks is the owner's own Done, recorded with `{mergeCommit, checksPassed: false}`.
 - **After a merge:** the attempt's worker stops, its worktree and branch are removed (the merge commit keeps the history), the CTO gets a `merged` event. Earlier failed attempts keep their branches.
 - **Revert** (owner, `POST /tickets/:id/revert`): a `git revert -m 1` commit on the base branch, made the same way; the candidate becomes `reverted`, the roadmap item goes back to Ready, the CTO gets `merge_reverted`.
+  A revert that conflicts with later changes (2026-11-01) is aborted in its scratch checkout (nothing committed, the base
+  branch unchanged) and refused with 409 and a plain message: the conflicting files, the later merges of this project
+  (merged after it) whose merge commits changed them — ticket title, id and merge commit, newest first — any other later
+  changes, and what the owner can do (revert those later merges first, newest first, then this one; or keep it and ask
+  the CTO for a ticket that removes the change). Never git's raw output.
 - **One merge per project at a time,** in request order (a per-project queue; reverts queue too). The CTO's `merge_ticket` waits for its result; the owner's approval does not.
 - **Re-evaluation:** changing the orchestrator settings or a ticket's "needs owner" flag evaluates every undecided candidate again (a new candidate replaces the old one, `superseded`).
 - **CTO events:** `merged`, `merge_refused`, `merge_rejected`, `merge_reverted`.

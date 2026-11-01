@@ -6,6 +6,7 @@ import type { AgentSupervisor } from '../orchestrator/supervisor.ts';
 import type { Ticket, Tickets } from '../orchestrator/tickets.ts';
 import type { AgentNode } from '../orchestrator/types.ts';
 import type { OutputTimelineEntry, TicketContext, TicketLatest } from '../orchestrator/nodeView.ts';
+import type { ToolLabel } from '../core/toolLabel.ts';
 
 /** Typed reasons an owner message to an agent is refused. */
 export type AgentMessageRefusal = 'empty' | 'too_long' | 'not_root' | 'not_live' | 'busy' | 'work_mode_off';
@@ -14,6 +15,8 @@ export function registerOrchestratorRoutes(r: Router, deps: {
   store: Store; bus: EventBus; supervisor: AgentSupervisor; tickets: Tickets;
   /** The CTO's chat (its messages go through the CTO's own queue and memory, never straight into its process). */
   ctoMessage?: (projectId: string, text: string) => unknown;
+  /** An agent's tool call as an Activity label (the CTO's tools: their describe()); undefined = shown raw. */
+  describeTool?: (n: AgentNode, call: { id: string; name: string; arguments: unknown }) => ToolLabel | undefined;
   /** The org chart's view: explicit facts from the ticket procedure added to nodes and tickets (orchestrator/nodeView.ts). */
   view?: {
     nodes(nodes: AgentNode[]): AgentNode[];
@@ -36,7 +39,20 @@ export function registerOrchestratorRoutes(r: Router, deps: {
   r.get('/agents/:id/events', ({ params, query }) => {
     const n = node(params.id);
     const events = agents.events(n.rootId, Number(query.get('after')) || 0, Math.min(2000, Number(query.get('limit')) || 500));
-    return { rootId: n.rootId, events };
+    const root = agents.node(n.rootId) ?? n;
+    // Each tool_use block of an assistant event gets its label (`labels[tool_use id]`), computed from the call's own arguments.
+    const labelled = deps.describeTool ? events.map(e => {
+      if (e.type !== 'assistant') return e;
+      const blocks = ((e.payload as { message?: { content?: unknown } }).message?.content);
+      const labels: Record<string, ToolLabel> = {};
+      for (const b of Array.isArray(blocks) ? blocks as Record<string, unknown>[] : []) {
+        if (b?.type !== 'tool_use' || typeof b.id !== 'string' || typeof b.name !== 'string') continue;
+        const l = deps.describeTool!(root, { id: b.id, name: b.name, arguments: b.input });
+        if (l) labels[b.id] = l;
+      }
+      return Object.keys(labels).length ? { ...e, labels } : e;
+    }) : events;
+    return { rootId: n.rootId, events: labelled };
   });
 
   /**

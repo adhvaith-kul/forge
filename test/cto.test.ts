@@ -285,7 +285,8 @@ test('worker_spawn: a worktree and worker per attempt, typed refusals, and the w
   assert.equal((await api(`/projects/${t.project.id}/cto/settings`, { method: 'PATCH', body: { repoId: repo.id } })).status, 200);
   // O3: a worker starts only when the project has reviewers (a different model from the worker's).
   assert.equal((await api(`/projects/${t.project.id}/orchestrator/settings`, { method: 'PATCH', body: { reviewers: [{ kind: 'claude', model: 'claude-opus-5-5' }], specialists: { qa: { enabled: false }, security: { enabled: false } } } })).status, 200);
-  await t.say(`CALL worker_spawn {"ticket_id":"${ticket.id}","harness":"claude_code","model":"claude-sonnet-5-5","effort":"medium","instructions":"Build it","max_turns":5}`);
+  // (The worker's message carries a WRITE line, so its output changes a file: an empty output is never reviewed.)
+  await t.say(`CALL worker_spawn {"ticket_id":"${ticket.id}","harness":"claude_code","model":"claude-sonnet-5-5","effort":"medium","instructions":"Build it\\nWRITE app.txt v1","max_turns":5}`);
   await until(() => t.tools().length === 3, 'spawn'); await t.idle();
   assert.match(t.tools()[2].output!, /^Started worker ag_[0-9a-z]+ \(attempt 1\) on branch al\/t_[0-9a-z]+-1/, t.tools()[2].output!);
   const tk = app.tickets.get(ticket.id)!;
