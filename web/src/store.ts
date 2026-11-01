@@ -12,6 +12,7 @@ import type {
   InboxView,
 } from './types.ts';
 import { connectAppearanceSaver, receiveAppearance, scrollMotion } from './theme.ts';
+import { revealOutput } from './workspaces.ts';
 import { stageLines, type StageLine, type StageSummary } from './stageStatus.ts';
 import {
   BUILD_TABS, DEFINE_RE, STAGES, buildPath, designPath, designProjectFromPath, planFilterFromSearch, roadmapPath, roadmapProjectFromPath, stageOfPath, workFromPath,
@@ -105,12 +106,10 @@ export interface State {
   stageSummary: StageSummary | null;
   /** The Wrap up sheet is open for the room's current chapter (opened from the chapter menu or the palette). */
   wrapUpOpen: boolean;
-  /** Define's view (header switch): the spec with the conversation in a column, or the conversation full width. */
-  defineView: 'spec' | 'chat';
-  /** PLAN — Plan's view switch: the Roadmap (tree-table + column) or the Engineering chat full width. */
-  planView: 'roadmap' | 'chat';
-  /** Design's view (header switch): Screens (the board and screens), Document (the design document) or Chat. */
-  designView: 'screens' | 'document' | 'chat';
+  /** Plan's output view: the roadmap or the technical design. */
+  planView: 'roadmap' | 'tech';
+  /** Design's output view: Screens (the board and screens) or Document (the design document). */
+  designView: 'screens' | 'document';
   /** The Approve design… sheet is open (from the Design header, the Inbox or the palette). */
   designApproveOpen: boolean;
   /** The active project's rooms (one per discussion stage) with their chapters (GET /projects/:id/rooms). */
@@ -192,9 +191,10 @@ let state: State = {
   inboxFilter: typeof location === 'undefined' ? 'all' : inboxFilterFromSearch(location.search),
   libraryTab: (typeof location === 'undefined' ? undefined : libraryFromPath(location.pathname)?.tab) ?? 'knowledge',
   wrapUpOpen: false,
-  defineView: readPref<'spec' | 'chat'>('view.define', 'spec'),
-  planView: readPref<'roadmap' | 'chat'>('view.plan', 'roadmap'),
-  designView: readPref<'screens' | 'document' | 'chat'>('view.design', 'screens'),
+  // Output views (the conversation is no longer a view: it is one of the two panes). Values saved by earlier versions
+  // ('chat') open the default output view.
+  planView: readPref<string>('view.plan', 'roadmap') === 'tech' ? 'tech' : 'roadmap',
+  designView: readPref<string>('view.design', 'screens') === 'document' ? 'document' : 'screens',
   designApproveOpen: false,
   settingsTab: (typeof location === 'undefined' ? undefined : settingsTabFromPath(location.pathname)) ?? 'appearance',
   settings: null,
@@ -475,8 +475,8 @@ export function reviewCount(s: State): number {
  * that version.
  */
 export async function openDocVersion(artifactId: string, versionId: string, fromVersionId?: string, sections?: string[]) {
-  if (state.appView === 'main' && currentStage() !== 'design') {
-    setDefineView('spec');
+  if (state.appView === 'main' && currentStage() !== 'design' && currentStage() !== 'plan') {
+    showSpec();
     setState(s => ({ docFocus: null, specFocus: { artifactId, versionId, ...(fromVersionId && fromVersionId !== versionId ? { fromVersionId } : {}),
       ...(sections ? { sections } : {}), n: (s.specFocus?.n ?? 0) + 1 } }));
     if (state.selectedDocId !== artifactId || !state.docDetail) await attempt(() => selectDoc(artifactId));
@@ -564,16 +564,16 @@ export async function loadReview() {
   if (state.paneProjectId === pid) setState({ review });
 }
 
-/** Define's view switch (remembered in this browser). */
-export function setDefineView(v: 'spec' | 'chat') { writePref('view.define', v); setState({ defineView: v }); }
-/** PLAN — Plan's view switch (remembered in this browser). */
-export function setPlanView(v: 'roadmap' | 'chat') { writePref('view.plan', v); setState({ planView: v }); }
-
-/** Design's view switch (remembered in this browser). */
-export function setDesignView(v: 'screens' | 'document' | 'chat') { writePref('view.design', v); setState({ designView: v }); }
-/** The open stage's document view: Design's Document view in the Design room, else Define's Spec view. */
+/** Bring Define's spec on screen (it is the output pane; shown without swapping). */
+export function showSpec() { revealOutput('define'); }
+/** Plan's output view (remembered in this browser); shows the output pane without swapping. */
+export function setPlanView(v: 'roadmap' | 'tech') { writePref('view.plan', v); setState({ planView: v }); revealOutput('plan'); }
+/** Design's output view (remembered in this browser); shows the output pane without swapping. */
+export function setDesignView(v: 'screens' | 'document') { writePref('view.design', v); setState({ designView: v }); revealOutput('design'); }
+/** The open stage's document: Design's Document view, Plan's Technical design, else Define's spec. */
 function showStageDocument() {
-  if (currentStage() === 'design') setDesignView('document'); else setDefineView('spec');
+  const stage = currentStage();
+  if (stage === 'design') setDesignView('document'); else if (stage === 'plan') setPlanView('tech'); else showSpec();
 }
 /** Open the Approve design… sheet in the Design stage (from the Inbox, the palette or a notice). */
 export async function openDesignApproval() {
@@ -587,8 +587,7 @@ export function setRightTab(tab: RightTab) {
   if (tab === 'review') openInbox();
   else if (tab === 'knowledge' || tab === 'sources') openLibrary(tab);
   else if (tab === 'roadmap') openRoadmapView();
-  // PLAN: Plan shows documents in its own Technical design tab (it follows docFocus / the selected document).
-  else if (currentStage() !== 'plan') showStageDocument();
+  else showStageDocument();
 }
 
 /**

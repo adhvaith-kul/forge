@@ -97,12 +97,13 @@ select.control, .field select, .kb-form select { padding-right: 3ch; }
 .radio.is-disabled { cursor: default; color: var(--ink-3); }
 .radio.is-disabled .checkbox-desc { color: var(--ink-3); }
 
-/* Segmented control: a row of options, the chosen one on the selection background */
-.segmented { display: inline-grid; grid-auto-flow: column; grid-auto-columns: 1fr; border: 1px solid var(--line-strong); border-radius: var(--r-control); }
-.segmented button { padding: var(--py-1) 1ch; font-size: var(--text-small); line-height: var(--lh-small); color: var(--ink-2); white-space: nowrap; }
-.segmented button + button { border-left: 1px solid var(--line); }
+/* Segmented control: borderless text options; the chosen one sits on the selection grey (Conductor's "All files ·
+   Changes · Checks"). In a page header it becomes underlined tabs (shell.css). */
+.segmented { display: inline-flex; align-items: center; gap: var(--gx-2); }
+.segmented button { display: inline-flex; align-items: center; height: var(--row-sm); padding: 0 1.1ch; border-radius: var(--r-control);
+  font-size: var(--text-ui); line-height: var(--lh-ui); color: var(--ink-2); white-space: nowrap; transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease); }
 .segmented button:hover:not(:disabled):not([aria-checked="true"]) { color: var(--ink); background: var(--surface-hover); }
-.segmented button[aria-checked="true"] { background: var(--sel-bg); color: var(--sel-ink); }
+.segmented button[aria-checked="true"] { background: var(--sel-bg); color: var(--ink); font-weight: var(--w-medium); }
 .segmented button:disabled { opacity: .45; }
 
 /* Stepper: − value + */

@@ -13,8 +13,10 @@ import type React from 'react';
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError, api, download } from '../api.ts';
 import {
-  attempt, clearSpecFocus, loadDocs, openRoomView, prefillComposer, readPref, selectDoc, setDefineView, setRoomDocument, toast, useStore, writePref,
+  attempt, clearSpecFocus, loadDocs, openRoomView, prefillComposer, readPref, selectDoc, setRoomDocument, toast, useStore, writePref,
+  showSpec,
 } from '../store.ts';
+import { WORKSPACES, centreOutput } from '../workspaces.ts';
 import type { DocDetail, InboxItem, Participant, SectionChanges } from '../types.ts';
 import { modeLabel } from '../lib.ts';
 import {
@@ -31,7 +33,6 @@ import { plainTitle, sectionName, specBlocks, specSections } from '../specSectio
 import { scrollMotion } from '../theme.ts';
 
 /** The workspace column's id and default width (Chat.tsx DefineRoom passes the same to StageWorkspace). */
-export const DEFINE_COLUMN = { id: 'define', width: 520 } as const;
 
 /** Define's main surface: what needs the owner here, then the spec (or its empty state). */
 export function SpecWorkspace() {
@@ -203,9 +204,9 @@ function SpecDocument({ detail, picker, isRoomDoc, onNewDocument }: { detail: Do
               ? <ChangedSections changes={changes} approvedNumber={approved.number} onPick={p => { setMode('read'); setViewing('head'); requestAnimationFrame(() => scrollTo([p])); }} />
               : <span className="spec-approve-text">Version {head.number} has never been approved</span>}
             <span className="spacer" />
-            {canReview && <Button size="sm" pressed={mode === 'review'} onClick={() => { setViewing('head'); setMode(m => m === 'review' ? 'read' : 'review'); }}
+            {canReview && <Button size="sm" pressed={mode === 'review'} onClick={() => { setViewing('head'); if (mode !== 'review') centreOutput('define'); setMode(mode === 'review' ? 'read' : 'review'); }}
               data-tip={`Every change since version ${approved!.number}, with Undo per change`}>Review changes</Button>}
-            <Button size="sm" variant="primary" loading={approving} onClick={() => void approve()}>Approve v{head.number}</Button>
+            <Button size="sm" variant="positive" loading={approving} onClick={() => void approve()}>Approve v{head.number}</Button>
           </div>
         )}
       </div>
@@ -320,7 +321,7 @@ const NEEDS_KEY = 'define.needsOpen';
  */
 function NeedsYouHere({ shownDocId }: { shownDocId: string | null }) {
   const inbox = useStore(s => s.inbox);
-  const column = useWorkspaceColumn(DEFINE_COLUMN.id, { width: DEFINE_COLUMN.width });
+  const column = useWorkspaceColumn(WORKSPACES.define.id, { width: WORKSPACES.define.width, centre: WORKSPACES.define.centre });
   const [open, setOpen] = useState(() => readPref<boolean>(NEEDS_KEY, false));
   const exclude = (i: InboxItem) => (i.kind === 'document_version' && i.documentId === shownDocId) || (i.kind === 'chapter_title' && column.shown);
   const items = (inbox?.items ?? []).filter(i => i.stage === 'define' && !exclude(i));
@@ -343,7 +344,6 @@ function NeedsYouHere({ shownDocId }: { shownDocId: string | null }) {
  */
 export function DefineWelcome() {
   const room = useStore(s => openRoomView(s));
-  const view = useStore(s => s.defineView);
   const d = useStore(s => s.discussionView?.discussion);
   const docs = useStore(s => s.docs);
   const roomDocId = useStore(s => s.roomDocId);
@@ -363,7 +363,7 @@ export function DefineWelcome() {
     <Card as="div" className="welcome define-welcome" title="Define" headingAs="h3">
       <p>{room.purpose}</p>
       <p className="define-welcome-spec"><span className="define-welcome-label">Spec</span><span>{state}</span>
-        {doc && view === 'chat' && <LinkButton size="sm" onClick={() => setDefineView('spec')}>Show spec</LinkButton>}</p>
+        {doc && <LinkButton size="sm" onClick={() => showSpec()}>Show spec</LinkButton>}</p>
       {active && <StarterChips stage="define" onPick={prefillComposer} />}
       <p className="hint">{names} · replies {modeLabel(d.mode, d.mode === 'settle' ? d.settleCeiling : d.autoLimit).toLowerCase()}</p>
     </Card>

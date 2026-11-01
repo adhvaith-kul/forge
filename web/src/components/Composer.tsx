@@ -185,8 +185,23 @@ export function Composer({ people, guests = [], guestRoom, onNewTopic, top, disc
           <IconButton label="Cancel reply" icon="close" size="sm" onClick={onClearReply} />
         </div>
       )}
-      <div className="composer-row">
-        <div className="recipients">
+      {/* The message box (Conductor's): the text on top, a toolbar inside along the bottom — who it goes to and how
+          replies work on the left; New topic, help and Send on the right. */}
+      <div className="composer-box">
+        <div className="input-wrap" ref={inputWrap}>
+          <ComboboxPopup id={mentionId} label="Mention suggestions" anchor={() => inputWrap.current} open={!!suggest} options={options}
+            active={suggest?.index ?? -1} onHover={i => suggest && setSuggest({ ...suggest, index: i })} onPick={i => choose(options[i].value)} />
+          <textarea ref={ta} value={text} rows={1} aria-label="Message"
+            placeholder={placeholder}
+            aria-autocomplete="list" aria-expanded={!!suggest && options.length > 0}
+            aria-controls={suggest && options.length ? mentionId : undefined}
+            aria-activedescendant={suggest && options.length && suggest.index >= 0 ? `${mentionId}-o${suggest.index}` : undefined}
+            onChange={e => { setText(e.target.value); updateSuggest(e.target.value, e.target.selectionStart); }}
+            onKeyDown={onKey}
+            onClick={e => updateSuggest(text, (e.target as HTMLTextAreaElement).selectionStart)}
+            onBlur={() => setSuggest(null)} />
+        </div>
+        <div className="composer-tools recipients">
           {command ? (
             <span className="to-chip command">Command: {command === 'wrap' ? 'wrap up' : 'stop all replies'}</span>
           ) : mentioned.length || editing ? (
@@ -218,8 +233,8 @@ export function Composer({ people, guests = [], guestRoom, onNewTopic, top, disc
           <ModeMenu d={discussion} />
           <span className="spacer" />
           {onNewTopic && (
-            <Button size="sm" onClick={onNewTopic} data-tip={`Close this chapter and start a new one; the lead agent proposes a title · ${keysOf('room.newTopic')}`}>
-              + New topic</Button>
+            <Button size="sm" className="composer-newtopic" onClick={onNewTopic} data-tip={`Close this chapter and start a new one; the lead agent proposes a title · ${keysOf('room.newTopic')}`}>
+              New topic</Button>
           )}
           <Popover kind="dialog" label="Keyboard shortcuts" placement="top-end" width={400} trigger={({ triggerProps }) => (
             <IconButton label="Keyboard shortcuts and commands" icon="help" size="sm" {...triggerProps} tip="Shortcuts" />
@@ -236,19 +251,6 @@ export function Composer({ people, guests = [], guestRoom, onNewTopic, top, disc
               </dl>
             )}
           </Popover>
-        </div>
-        <div className="input-wrap" ref={inputWrap}>
-          <ComboboxPopup id={mentionId} label="Mention suggestions" anchor={() => inputWrap.current} open={!!suggest} options={options}
-            active={suggest?.index ?? -1} onHover={i => suggest && setSuggest({ ...suggest, index: i })} onPick={i => choose(options[i].value)} />
-          <textarea ref={ta} value={text} rows={1} aria-label="Message"
-            placeholder={placeholder}
-            aria-autocomplete="list" aria-expanded={!!suggest && options.length > 0}
-            aria-controls={suggest && options.length ? mentionId : undefined}
-            aria-activedescendant={suggest && options.length && suggest.index >= 0 ? `${mentionId}-o${suggest.index}` : undefined}
-            onChange={e => { setText(e.target.value); updateSuggest(e.target.value, e.target.selectionStart); }}
-            onKeyDown={onKey}
-            onClick={e => updateSuggest(text, (e.target as HTMLTextAreaElement).selectionStart)}
-            onBlur={() => setSuggest(null)} />
           <IconButton label={editing ? 'Save and resend' : 'Send'} icon="send" className="send-btn" onClick={() => void submit()} disabled={!text.trim()} />
         </div>
       </div>

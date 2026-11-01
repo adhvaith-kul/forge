@@ -1,16 +1,16 @@
 // A room's page (Define, Design, and Plan's Chat view): the shared PageHeader over the stage body.
 //  - Define is built on the shell's building blocks (the reference example in docs/DESIGN.md → How to build a stage
-//    body): view switch Spec | Chat; Spec = the spec workspace (Spec.tsx: outline, changed sections, approval bar) as the
-//    main surface and the conversation in a StageWorkspace column; Chat = the conversation full width.
-//  - Plan is its own body (components/Plan.tsx): Roadmap (the tree-table, details / Engineering chat / technical design in
-//    the column) | Chat.
-//  - Design is its own body (components/design/DesignRoom.tsx): Screens · Document · Chat.
-import { activeProject, openRoomView, setDefineView, useStore, type StageId } from '../store.ts';
+//    body): a StageWorkspace with the spec (Spec.tsx: outline, changed sections, approval bar) and the conversation;
+//    either can be the centre (Swap, ⌘\), the conversation first.
+//  - Plan is its own body (components/Plan.tsx): Roadmap · Technical design, beside the Engineering chat.
+//  - Design is its own body (components/design/DesignRoom.tsx): Screens · Document, beside the Design chat.
+import { activeProject, openRoomView, useStore, type StageId } from '../store.ts';
 import { PlanRoom } from './Plan.tsx';
 import { STAGE_NAME, STAGE_NUMBER } from '../routes.ts';
-import { Button, ColumnToggle, EmptyState, HeaderActivity, PageHeader, StageWorkspace, type PageHeaderViews } from '../ui/index.ts';
+import { Button, EmptyState, HeaderActivity, PageHeader, StageWorkspace, type PageHeaderViews } from '../ui/index.ts';
 import { ChapterMenu, RoomConversation, RoomParticipants, roomMenuItems, useRoomActivity, useRoomShortcuts } from './RoomConversation.tsx';
-import { DEFINE_COLUMN, DefineWelcome, SpecWorkspace } from './Spec.tsx';
+import { DefineWelcome, SpecWorkspace } from './Spec.tsx';
+import { WORKSPACES } from '../workspaces.ts';
 import { UsageMeter } from './Usage.tsx';
 import { DesignRoom } from './design/DesignRoom.tsx';
 import type { ReactNode } from 'react';
@@ -59,26 +59,20 @@ export function RoomHeader({ stage, actions, views, conversationVisible, extra, 
   );
 }
 
-/** Define: Spec (the spec main, the conversation in a column) or Chat (the conversation full width). */
+/** Define: the spec and the conversation, side by side; the owner chooses which is the centre (Swap, ⌘\). */
 function DefineRoom(actions: ChatActions) {
-  const view = useStore(s => s.defineView);
   const room = useStore(s => openRoomView(s));
   const d = useStore(s => s.discussionView?.discussion);
   const chapter = room?.chapters.find(c => c.id === d?.id);
-  const views: PageHeaderViews<'spec' | 'chat'> = {
-    label: 'Define view', value: view, onChange: setDefineView,
-    options: [{ value: 'spec', label: 'Spec' }, { value: 'chat', label: 'Chat' }],
-  };
+  const ws = WORKSPACES.define;
   return (
     <main className="chat page-main" aria-label="Define">
-      <RoomHeader stage="define" actions={actions} views={views as PageHeaderViews<string>} conversationVisible={view === 'chat'}
-        extra={view === 'spec' ? <ColumnToggle id="define" label="Conversation" /> : undefined} />
-      {view === 'chat'
-        ? <RoomConversation variant="full" onProviders={actions.onProviders} welcome={<DefineWelcome />} />
-        : <StageWorkspace id={DEFINE_COLUMN.id} mainLabel="Spec" columnLabel="Conversation" defaultWidth={DEFINE_COLUMN.width}
-            columnHeader={<><span className="ws-column-name">Chat</span>{chapter && <span className="ws-column-meta">Chapter {chapter.n}</span>}</>}
-            main={<SpecWorkspace />}
-            column={<RoomConversation variant="column" onProviders={actions.onProviders} welcome={<DefineWelcome />} />} />}
+      <RoomHeader stage="define" actions={actions} conversationVisible />
+      <StageWorkspace id={ws.id} swappable defaultCentre={ws.centre} defaultWidth={ws.width} mainLabel="Spec" columnLabel="Chat"
+        mainHeader={<span className="ws-column-name">Spec</span>}
+        columnHeader={<><span className="ws-column-name">Chat</span>{chapter && <span className="ws-column-meta">Chapter {chapter.n}</span>}</>}
+        main={<SpecWorkspace />}
+        column={<RoomConversation variant="column" onProviders={actions.onProviders} welcome={<DefineWelcome />} />} />
     </main>
   );
 }

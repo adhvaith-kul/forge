@@ -107,7 +107,6 @@ export const MessageItem = memo(function MessageItem({ m, people, byId, onReply,
   return (
     <article id={`m-${m.id}`} className={cx('msg', owner && 'msg-owner', superseded && 'superseded')}
       aria-label={`${name}, message ${m.seq}`}>
-      <span className="msg-avatar"><Avatar name={name} color={p?.color} size={32} owner={owner} /></span>
       <header className="msg-head">
         {owner ? <span className="msg-name msg-you">You</span> : <ParticipantName className="msg-name" color={p?.color}>{name}</ParticipantName>}
         {!owner && p?.roleTitle && <span className="msg-role">{p.roleTitle}</span>}
@@ -156,20 +155,20 @@ export const MessageItem = memo(function MessageItem({ m, people, byId, onReply,
       {hasFooter && (
         <footer className="msg-foot">
           {docs.map(d => (
-            <EditChip key={d.artifactId} icon="✎" text={`${d.created && d.from === d.to ? 'Created ' : ''}${d.title}${chipSections(d.sections)}`} version={versionRange(d.from, d.to)}
+            <EditChip key={d.artifactId} icon={<Icon name="doc" size={13} />} text={`${d.created && d.from === d.to ? 'Created ' : ''}${d.title}${chipSections(d.sections)}`} version={versionRange(d.from, d.to)}
               tip={d.sections?.length ? 'Show the sections this reply changed in the document' : d.from === d.to ? 'Show what changed in this version' : 'Show what this reply changed, across its versions'}
               onClick={() => void openDocVersion(d.artifactId, d.toVersionId, d.fromVersionId, d.sections)} />
           ))}
           {shots.map(x => (
-            <EditChip key={`${x.documentId}:${x.screen}`} icon="◫" text={`${x.created && x.from === x.to ? 'Mockup ' : ''}${x.title}`} version={versionRange(x.from, x.to)}
+            <EditChip key={`${x.documentId}:${x.screen}`} icon={<Icon name="designer" size={13} />} text={`${x.created && x.from === x.to ? 'Mockup ' : ''}${x.title}`} version={versionRange(x.from, x.to)}
               tip="Open this screen in Design" onClick={() => openMockup(x.documentId, x.screen, x.to)} />
           ))}
           {noted.map(x => (
-            <EditChip key={`n:${x.screen}:${x.version}:${x.device}`} icon="✎" text={`Notes · ${x.title} · ${x.device[0].toUpperCase()}${x.device.slice(1)}`} version={`v${x.version}`}
+            <EditChip key={`n:${x.screen}:${x.version}:${x.device}`} icon={<Icon name="edit" size={13} />} text={`Notes · ${x.title} · ${x.device[0].toUpperCase()}${x.device.slice(1)}`} version={`v${x.version}`}
               tip="Open the screen these notes are about" onClick={() => openMockup(x.documentId, x.screen, x.version)} />
           ))}
           {roadmap && (
-            <EditChip icon={<Icon name="branch" size={12} />} text={`Roadmap: ${roadmap.summary}`} tip="Show these changes on the roadmap" onClick={() => openRoadmapChanges(m.runId!, roadmap.count)} />
+            <EditChip icon={<Icon name="branch" size={13} />} text={`Roadmap: ${roadmap.summary}`} tip="Show these changes on the roadmap" onClick={() => openRoadmapChanges(m.runId!, roadmap.count)} />
           )}
           {!owner && m.runId && activityCount > 0 && (
             <Button variant="more" size="sm" aria-expanded={actOpen} onClick={() => setActOpen(v => !v)}
@@ -225,7 +224,6 @@ export function LiveRun({ run, text, p }: { run: Run; text: string | undefined; 
   }
   return (
     <article className="msg" aria-live="polite" aria-busy="true">
-      <span className="msg-avatar"><Avatar name={name} color={p?.color} size={32} /></span>
       <header className="msg-head">
         <ParticipantName className="msg-name" color={p?.color} tip={`${run.modelRequested}${run.effort ? `, ${run.effort} effort` : ''}`}>{name}</ParticipantName>
         {p?.roleTitle && <span className="msg-role">{p.roleTitle}</span>}
