@@ -61,7 +61,7 @@ export function SpecWorkspace() {
       onChange={id => void attempt(() => selectDoc(id))}
       options={ordered.map(d => ({
         value: d.id, label: d.title, text: d.title, secondary: d.approvedNumber === d.headNumber ? `approved v${d.headNumber}` : `draft v${d.headNumber}`,
-        group: d.id === roomDocId ? 'This room\'s document' : 'Other documents',
+        group: d.id === roomDocId ? 'This chat\'s document' : 'Other documents',
       }))} />
   );
   const shown = detail && detail.document.id === selected ? detail : null;
@@ -69,23 +69,23 @@ export function SpecWorkspace() {
   return (
     <div className="spec-scroll">
       <div className="spec-page">
-      <NeedsYouHere shownDocId={shown?.document.id ?? null} />
-      {creating && (
-        <form className="inline-form spec-create" onSubmit={e => { e.preventDefault(); void create(); }}>
-          <input className="control" autoFocus value={title} onChange={e => setTitle(e.target.value)} placeholder="Document title, e.g. Recipe planner spec" aria-label="New document title"
-            onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); setCreating(false); } }} />
-          <Button variant="primary" size="sm" type="submit" disabled={!title.trim()}>Create</Button>
-          <Button size="sm" onClick={() => setCreating(false)}>Cancel</Button>
-        </form>
-      )}
-      {!docs.length && !creating && (
-        <EmptyState icon="doc" title="No spec yet" action={<Button size="sm" onClick={() => setCreating(true)}>New document</Button>}>
-          Describe the product in the chat; the PM drafts the spec here. You approve the versions you want to keep.
-        </EmptyState>
-      )}
-      {docs.length > 0 && !shown && <div className="spec-head">{picker}<p className="hint">Loading…</p></div>}
-      {shown && <SpecDocument key={shown.document.id} detail={shown} picker={picker} isRoomDoc={shown.document.id === roomDocId}
-        onNewDocument={() => setCreating(true)} />}
+        <NeedsYouHere shownDocId={shown?.document.id ?? null} />
+        {creating && (
+          <form className="inline-form spec-create" onSubmit={e => { e.preventDefault(); void create(); }}>
+            <input className="control" autoFocus value={title} onChange={e => setTitle(e.target.value)} placeholder="Document title, e.g. Recipe planner spec" aria-label="New document title"
+              onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); setCreating(false); } }} />
+            <Button variant="primary" size="sm" type="submit" disabled={!title.trim()}>Create</Button>
+            <Button size="sm" onClick={() => setCreating(false)}>Cancel</Button>
+          </form>
+        )}
+        {!docs.length && !creating && (
+          <EmptyState icon="doc" title="No spec yet" action={<Button size="sm" onClick={() => setCreating(true)}>New document</Button>}>
+            Describe the product in the chat; the PM drafts the spec here. You approve the versions you want to keep.
+          </EmptyState>
+        )}
+        {docs.length > 0 && !shown && <div className="spec-head">{picker}<p className="hint">Loading…</p></div>}
+        {shown && <SpecDocument key={shown.document.id} detail={shown} picker={picker} isRoomDoc={shown.document.id === roomDocId}
+          onNewDocument={() => setCreating(true)} />}
       </div>
     </div>
   );
@@ -168,7 +168,7 @@ function SpecDocument({ detail, picker, isRoomDoc, onNewDocument }: { detail: Do
         <div className="spec-head">
           {renaming ? <DocTitle id={doc.id} title={doc.title} onDone={() => setRenaming(false)} /> : picker}
           <Status kind={st.kind} dot={st.kind === 'draft'} tip={st.tip}>{st.text}</Status>
-          {!isRoomDoc && <span className="spec-other" data-tip="The room's agents work on the room's document; this one is another document of the project">Not this room's document</span>}
+          {!isRoomDoc && <span className="spec-other" data-tip="The agents in this chat work on its own document; this is another document of the project">Not this chat's document</span>}
           <span className="spacer" />
           {mode === 'history'
             ? <LinkButton size="sm" onClick={() => setMode('read')}>Back to document</LinkButton>
@@ -177,8 +177,8 @@ function SpecDocument({ detail, picker, isRoomDoc, onNewDocument }: { detail: Do
             {() => <>
               <MenuItem onSelect={() => setRenaming(true)}>Rename…</MenuItem>
               <MenuItem onSelect={onNewDocument}>New document…</MenuItem>
-              {!isRoomDoc && <MenuItem onSelect={() => void attempt(async () => { await setRoomDocument(doc.id); toast('This is now the room\'s document', 'info'); })}
-                description="The room's agents edit it and Define opens on it">Make this the room's document</MenuItem>}
+              {!isRoomDoc && <MenuItem onSelect={() => void attempt(async () => { await setRoomDocument(doc.id); toast('This is now the chat\'s document', 'info'); })}
+                description="Its agents edit it, and Define opens on it">Use as this chat's document</MenuItem>}
               <MenuSeparator />
               <MenuItem onSelect={() => setMode('history')}>Version history</MenuItem>
               {approved && !headApproved && (
@@ -327,9 +327,9 @@ function NeedsYouHere({ shownDocId }: { shownDocId: string | null }) {
   if (!items.length) return null;
   const toggle = () => { writePref(NEEDS_KEY, !open); setOpen(!open); };
   return (
-    <section className={cx('spec-needs', open && 'is-open')} aria-label="Needs you here">
+    <section className={cx('spec-needs', open && 'is-open')} aria-label="Needs you">
       <RowButton className="spec-needs-head" expanded={open} onClick={toggle}>
-        <Twisty open={open} /><span className="spec-needs-title">Needs you here</span>
+        <Twisty open={open} /><span className="spec-needs-title">Needs you</span>
         {!open && <span className="spec-needs-peek">{items.map(i => i.title).join(' · ')}</span>}
       </RowButton>
       {open && <InboxList stage="define" exclude={exclude} className="spec-needs-list" />}

@@ -273,7 +273,30 @@ An empty discussion's welcome card (Define and Design) and the empty CTO chat (B
 per stage (`web/src/starters.ts`), as chips under "Try:". Picking one only fills the message box (`prefillComposer`)
 with the caret at the end; the owner edits and sends it. Starters never address anyone — the To: line decides.
 
-### Documents in the side pane
+### Define: the Spec view (`components/Spec.tsx`, `styles/define.css`)
+```
+› Needs you  Do learners see … · Is partial credit …                (Define's Inbox items not shown elsewhere here)
+Assessment engine spec ▾  ● Draft v4                              [ Edit ]  ⋯
+› 3 sections changed since v1 ▾                  [ Review changes ]  Approve v4     (sticky; only while unapproved)
+Outline                 Assessment engine — specification
+  Goals                 Goals …
+  Data model        ●  ┃ Data model                                   Changed in v4
+  Scoring           ●  ┃ Scoring                                      Changed in v2
+```
+- The document is the room's document (`groups.document_id`), first in the switcher ("This chat's document", then
+  "Other documents"); ⋯ has "Use as this chat's document" for another one.
+- Changed sections come only from the server's per-version records (`detail.changes`), matched to headings by exact
+  path; `specSections.ts` cuts the text at its headings exactly as the server's `parseSections`, so the outline, the
+  marks and the scroll targets are the same paths. The outline shows when the main surface is ≥ 720px wide; the count
+  menu lists the same sections at any width. Review changes is the exact block diff (`docDiff.ts`) with Undo per change.
+- A message's document chip ("Assessment engine spec › Scoring v2", "› 2 sections") scrolls the spec to those sections
+  and marks them briefly; it never swaps the main surface for a diff.
+- "Needs you" is `InboxList stage="define"` minus what the page shows in its own place (the shown document's
+  version → the approval bar; the chapter title → the conversation's confirm bar while the column is open); folded by
+  default to one line, no count (the sidebar has it).
+- The welcome card of an empty chapter: purpose, the spec's state, starters, one line of agents and reply mode.
+
+### Documents in the side pane (LEGACY: Design and Plan rooms)
 ```
 Attempt log spec ▾   ● Draft v12                     [ Edit ]  Approve  ⋯
 [ Changes since v11 | Full ]                           (only when the draft is newer than an approval)
@@ -356,7 +379,7 @@ ticket), `meta`, `views` ({ label, value, options, onChange } → the Segmented 
 double-click resets); < 1180px it is an overlay. `ColumnToggle { id, label }` is the header button for the same column;
 `useWorkspaceColumn(id)` gives `{ shown, setOpen, toggle, width }` (e.g. a chip that opens the column).
 
-**`RoomConversation`** (`components/RoomConversation.tsx`) — `variant` ('full' | 'column'), `onProviders`. It renders the
+**`RoomConversation`** (`components/RoomConversation.tsx`) — `variant` ('full' | 'column'), `onProviders`, `welcome?` (a stage's own card for an empty chapter). It renders the
 open room's chapters, messages, activity line, composer and chapter confirm bar. Its header controls are separate exports
 for the PageHeader: `RoomParticipants { onSettings }`, `ChapterMenu`, `roomMenuItems({ onBriefing, onSettings })`,
 `useRoomActivity()` (→ `{ count, stop }`) and `useRoomShortcuts()` (⌥N; call once per room page). Wrap up opens with
@@ -376,8 +399,8 @@ The reference example is Define (`components/Chat.tsx → DefineRoom`):
     ? <RoomConversation variant="full" onProviders={onProviders} />
     : <StageWorkspace id="define" mainLabel="Spec" columnLabel="Conversation" defaultWidth={520}
         columnHeader={<><span className="ws-column-name">Chat</span><span className="ws-column-meta">Chapter 4</span></>}
-        main={<div className="ws-doc"><DocumentsTab /></div>}
-        column={<RoomConversation variant="column" onProviders={onProviders} />} />}
+        main={<SpecWorkspace />}
+        column={<RoomConversation variant="column" onProviders={onProviders} welcome={<DefineWelcome />} />} />}
 </main>
 ```
 Rules: the main surface is the stage's output, never a placeholder; one primary action per page; stage-specific

@@ -1,4 +1,4 @@
-/* Define (docs/DESIGN.md → Define): the Spec view's document workspace — "Needs you here", the sticky document line and
+/* Define (docs/DESIGN.md → Define): the Spec view's document workspace — "Needs you", the sticky document line and
    approval bar, the outline beside the serif spec, changed-section marks, and Define's welcome card. Also the read-only
    look of an unfolded past chapter (RoomConversation, every room). Tokens only; imported once in main.tsx. */
 
@@ -61,7 +61,7 @@
 
 .spec-review.doc-content { padding: var(--s-2) 0 0 var(--outline-w); border-top: 0; }
 
-/* ---------- Needs you here (Define's part of the Inbox, in the room) ---------- */
+/* ---------- Needs you (Define's part of the Inbox, in the room) ---------- */
 .spec-needs { margin-top: var(--s-2); }
 .spec-needs-head { display: flex; align-items: center; gap: 1ch; min-height: var(--row-sm); padding: 0 var(--px-1); color: var(--ink-2); font-size: var(--text-small); }
 .spec-needs-head:hover { color: var(--ink); }
