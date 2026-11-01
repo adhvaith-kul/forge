@@ -12,7 +12,7 @@ import { TERMINAL_STATES, type AgentNode, type InboxItem, type Ticket } from './
 
 export type TicketBucket = 'needs' | 'running' | 'queued' | 'done';
 export const BUCKET_ORDER: TicketBucket[] = ['needs', 'running', 'queued', 'done'];
-export const BUCKET_TITLE: Record<TicketBucket, string> = { needs: 'Needs you', running: 'Running', queued: 'Queued', done: 'Done' };
+export const BUCKET_TITLE: Record<TicketBucket, string> = { needs: 'Tickets that need you', running: 'Running', queued: 'Queued', done: 'Done' };
 
 /** A running ticket whose agents recorded nothing for this long is marked (a fixed threshold, not adaptive). */
 export const STALE_AFTER_MS = 10 * 60_000;

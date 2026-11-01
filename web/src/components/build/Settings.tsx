@@ -1,15 +1,17 @@
-// Build's settings (the gear in the stage header): one dialog with two sections — Reviews and merging (per project) and the
-// CTO (model, effort, fresh sessions, the repository it reads, its opening brief, and Reset).
+// Build's settings (⋯ in the stage header): one dialog with three sections — Reviews and merging (per project), Budget (the
+// project's Work limits, components/Budgets.tsx) and the CTO (model, effort, fresh sessions, the repository it reads, its
+// opening brief, and Reset).
 import { useEffect, useState } from 'react';
 import { api } from '../../api.ts';
-import { attempt, refreshCto, toast, useStore } from '../../store.ts';
+import { attempt, refreshCto, toast, useStore, type BuildSettingsSection } from '../../store.ts';
+import { ProjectBudgetPanel } from '../Budgets.tsx';
 import type { CtoView, ModelInfo, Repo } from '../../types.ts';
 import { EFFORT_LABEL } from '../../lib.ts';
 import { OrchSettingsPanel } from '../Merge.tsx';
 import { Button, Dialog, Segmented, Select, Stepper, Tabs, confirmAction, type ListOption } from '../../ui/index.ts';
 import { CTO_EFFORTS } from './shared.tsx';
 
-type Section = 'reviews' | 'cto';
+type Section = BuildSettingsSection;
 
 export function BuildSettingsDialog({ onClose, initial = 'reviews' }: { onClose: () => void; initial?: Section }) {
   const [section, setSection] = useState<Section>(initial);
@@ -18,9 +20,10 @@ export function BuildSettingsDialog({ onClose, initial = 'reviews' }: { onClose:
     <Dialog title="Build settings" onClose={onClose} size="lg"
       footer={<><span className="spacer" /><Button onClick={onClose}>Close</Button></>}>
       <Tabs label="Build settings" value={section} onChange={setSection}
-        items={[{ id: 'reviews', label: 'Reviews and merging' }, { id: 'cto', label: 'CTO' }]} />
+        items={[{ id: 'reviews', label: 'Reviews and merging' }, { id: 'budget', label: 'Budget' }, { id: 'cto', label: 'CTO' }]} />
       <div className="build-settings-body">
         {section === 'reviews' && <OrchSettingsPanel />}
+        {section === 'budget' && <ProjectBudgetPanel />}
         {section === 'cto' && (cto ? <CtoSettingsForm cto={cto} /> : <p className="hint">Loading…</p>)}
       </div>
     </Dialog>

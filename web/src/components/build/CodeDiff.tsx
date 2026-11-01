@@ -7,13 +7,14 @@
 // - A reviewer's finding sits under the line it names: an exact lookup of its explicit file and new-file line. Findings
 //   whose line is not in the shown hunks are listed at the top of their file; findings on other files after the files.
 // Layout (GitHub's "Files changed"): a 44px bar; the file tree (320px, 32px rows, files grouped under their directory)
-// beside the files when the ticket is at least 960px wide (an explicit container query); each file's header sticks at
+// beside the files when the ticket is at least 960px wide (an explicit container query); narrower, a Files toggle in the
+// bar opens it over the diff from the left (picking a file closes it); each file's header sticks at
 // the top while its diff scrolls (44px); diff rows are 24px of 12px mono.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../../api.ts';
 import type { OutputTimelineEntry, ReviewFinding, TicketDiff, TicketDiffFile } from '../../types.ts';
 import { parsePatch, shownNewLines, type ParsedPatch } from '../../unifiedDiff.ts';
-import { Banner, EmptyState, MetaLine, RowButton, Select, Tag, Twisty, cx } from '../../ui/index.ts';
+import { Banner, EmptyState, IconButton, MetaLine, RowButton, Select, Tag, Twisty, cx } from '../../ui/index.ts';
 import { CommitHash } from '../CommitHash.tsx';
 import { REVIEWER_LABEL } from '../Merge.tsx';
 import { REVIEW_ROLE_LABEL, type ReviewRole, type ReviewerKind } from '../../types.ts';
@@ -33,6 +34,8 @@ export function CodeDiff({ ticketId, outputs, stamp }: { ticketId: string; outpu
   const [d, setD] = useState<TicketDiff | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [jump, setJump] = useState({ path: '', seq: 0 });
+  // Below 960px the tree is hidden until the owner opens it (the toggle exists only there; CSS container query).
+  const [tree, setTree] = useState(false);
   useEffect(() => {
     let live = true;
     setError(null);
@@ -59,8 +62,10 @@ export function CodeDiff({ ticketId, outputs, stamp }: { ticketId: string; outpu
   const del = d.files.reduce((n, f) => n + (f.deletions ?? 0), 0);
   const elsewhere = [...findings.entries()].filter(([file]) => !d.files.some(f => f.path === file));
   return (
-    <div className="cd">
+    <div className={cx('cd', tree && 'is-tree-open')}>
       <div className="cd-bar">
+        {files.length > 0 && <IconButton size="sm" icon="files" className="cd-tree-toggle" pressed={tree}
+          label={tree ? 'Hide the changed files' : 'Show the changed files'} onClick={() => setTree(v => !v)} />}
         {withCommit.length > 1 ? (
           <Select size="sm" label="Output to show" value={d.commit} onChange={(c: string) => setCommit(c)}
             options={withCommit.map(o => ({ value: o.commit!, label: `Attempt ${o.attempt} · output ${o.output}`, secondary: o.commit!.slice(0, 8) }))} />
@@ -73,7 +78,7 @@ export function CodeDiff({ ticketId, outputs, stamp }: { ticketId: string; outpu
         </MetaLine>
       </div>
       <div className="cd-main">
-        {files.length > 0 && <FileTree files={files} findings={findings} onPick={path => setJump(j => ({ path, seq: j.seq + 1 }))} />}
+        {files.length > 0 && <FileTree files={files} findings={findings} onPick={path => { setJump(j => ({ path, seq: j.seq + 1 })); setTree(false); }} />}
         <div className="cd-scroll">
           {d.files.length === 0 ? <EmptyState inline title="No file changes">This output changes no files against {d.base.branch}.</EmptyState> : (
             <ul className="cd-files">

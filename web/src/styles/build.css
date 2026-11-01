@@ -143,6 +143,13 @@
 @container tv (min-width: 960px) {
   .cd-main { grid-template-columns: var(--panel-w) minmax(0, 1fr); }
   .cd-tree { display: block; }
+  .cd-tree-toggle { display: none; }
+}
+/* Narrower: the bar's Files toggle opens the tree over the diff from the left (the side panel's look), at most 320px. */
+.cd-main { position: relative; }
+@container tv (max-width: 959.98px) {
+  .cd.is-tree-open .cd-tree { display: block; position: absolute; z-index: 4; top: 0; bottom: 0; left: 0; width: min(var(--panel-w), 100%);
+    background: var(--canvas); box-shadow: 0 8px 32px rgb(0 0 0 / .25); }
 }
 .cd-tree ul { list-style: none; margin: 0; padding: 0; }
 .cd-tree-dir { display: block; height: var(--row-nav); padding: 0 8px; line-height: var(--row-nav); font-size: var(--text-small); color: var(--ink-3);

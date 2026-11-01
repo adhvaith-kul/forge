@@ -469,6 +469,7 @@ export function boxName(n: AgentNode): string {
 export const BLOCKED_LABEL: Record<AgentBlocked['reason'], string> = {
   rate_limited: 'Paused by a usage limit', usage_warning: 'Paused: usage warning', extra_usage: 'Paused: extra usage in use',
   sandbox_unavailable: 'Sandbox not running', work_mode_off: 'Off', error: 'Waiting',
+  plan_threshold: 'Paused: plan at your stop-at %', budget_exhausted: 'Paused: budget reached',
 };
 
 export type CtoTone = 'off' | 'busy' | 'blocked' | 'queued' | 'idle' | 'asleep' | 'stopped';

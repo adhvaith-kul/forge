@@ -1,4 +1,5 @@
-// Settings (/settings/<tab>): Appearance, Accounts, Defaults (for new groups and projects), Shortcuts & data.
+// Settings (/settings/<tab>): Appearance, Accounts, Defaults (for new groups and projects), Budgets (Work limits for all
+// projects, the plan stop-at percentages), Shortcuts & data.
 // Every value is an explicit choice validated by the server; nothing here is inferred.
 import { useEffect, useState, type ReactNode } from 'react';
 import { api } from '../api.ts';
@@ -13,12 +14,13 @@ import { IS_MAC, SHORTCUTS, is, keysOf, type Shortcut, type ShortcutGroup } from
 import { MODE_DESC, MODE_LABEL, providerLabel } from '../lib.ts';
 import { AccountsPanel, ModelPicker, TOOL_ROUNDS_HINT } from './Dialogs.tsx';
 import { OrchSettingsFields, fromOrchForm, toOrchForm, type OrchForm } from './Merge.tsx';
-import { Banner, Button, Checkbox, ClaudeStar, RadioGroup, Segmented, StateGlyph, Stepper, confirmAction, OptionCard, Card, PageHeader } from '../ui/index.ts';
+import { Banner, Button, Checkbox, ClaudeStar, RadioGroup, Segmented, SettingRow, StateGlyph, Stepper, confirmAction, OptionCard, Card, PageHeader } from '../ui/index.ts';
+import { GlobalBudgets } from './Budgets.tsx';
 import { hasOpenLayer } from '../ui/overlay/layers.ts';
 
 const TABS: { id: SettingsTab; label: string }[] = [
   { id: 'appearance', label: 'Appearance' }, { id: 'accounts', label: 'Accounts' },
-  { id: 'defaults', label: 'Defaults' }, { id: 'shortcuts', label: 'Shortcuts and data' },
+  { id: 'defaults', label: 'Defaults' }, { id: 'budgets', label: 'Budgets' }, { id: 'shortcuts', label: 'Shortcuts and data' },
 ];
 
 export function SettingsView() {
@@ -45,6 +47,7 @@ export function SettingsView() {
           {tab === 'appearance' && <AppearanceTab />}
           {tab === 'accounts' && <Card title="Accounts"><AccountsPanel /></Card>}
           {tab === 'defaults' && <DefaultsTab />}
+          {tab === 'budgets' && <GlobalBudgets />}
           {tab === 'shortcuts' && <><ShortcutsSection /><DataSection /></>}
         </div>
       </div>
@@ -53,22 +56,6 @@ export function SettingsView() {
 }
 
 // ------------------------------------------------------------------------------------------------ appearance
-
-/**
- * One setting (ChatGPT's and Claude's settings): the label (and its hint) on the left, the control on the right, in a
- * 48px row; rows are divided by hairlines. Narrow: the control goes under the label.
- */
-function SettingRow({ label, hint, tip, children }: { label: ReactNode; hint?: ReactNode; tip?: string; children: ReactNode }) {
-  return (
-    <div className="settings-row">
-      <div className="settings-row-label">
-        <span className="field-label" data-tip={tip}>{label}</span>
-        {hint && <span className="field-hint">{hint}</span>}
-      </div>
-      <div className="settings-row-control">{children}</div>
-    </div>
-  );
-}
 
 function AppearanceTab() {
   const a = useAppearance();

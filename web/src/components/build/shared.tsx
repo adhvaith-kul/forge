@@ -2,7 +2,7 @@
 // time formats, the ticket progress line, the CTO's state in words, Work mode and the merge dialog. Explicit fields only.
 import { useEffect, useState } from 'react';
 import { attempt, openTicket, setWorkMode, toast, useStore } from '../../store.ts';
-import { REVIEW_ROLE_LABEL, TERMINAL_STATES, WORKER_ROLE_LABEL, type AgentNode, type MergeCard, type NodeState, type ReviewRole, type Ticket, type TicketPhase, type WorkerRole } from '../../types.ts';
+import { REVIEW_ROLE_LABEL, TERMINAL_STATES, WORKER_ROLE_LABEL, type AgentNode, type MergeCard, type NodeState, type PauseReason, type ReviewRole, type Ticket, type TicketPhase, type WorkerRole } from '../../types.ts';
 import { MergeCardView } from '../Merge.tsx';
 import { EFFORT_LABEL } from '../../lib.ts';
 import { Dialog, LinkButton, confirmAction } from '../../ui/index.ts';
@@ -26,7 +26,10 @@ export const PHASE_LABEL: Record<TicketPhase, string> = {
   open: 'Open', working: 'Working', checking: 'Checking', reviewing: 'In review', cto_revision: 'CTO revising',
   awaiting_merge: 'Awaiting merge', merged: 'Merged', escalated: 'Escalated to you', cancelled: 'Cancelled',
 };
-export const PAUSE_LABEL = { usage_limit: 'paused: usage limit', owner_stopped: 'paused: stopped by you', waiting_for_owner: 'paused: waiting for you' } as const;
+export const PAUSE_LABEL: Record<PauseReason, string> = {
+  usage_limit: 'paused: usage limit', budget_exhausted: 'paused: budget reached', owner_stopped: 'paused: stopped by you',
+  waiting_for_owner: 'paused: waiting for you', review_failed: 'paused: review could not finish',
+};
 export const KIND_LABEL = { cto: 'CTO', worker: 'Worker', reviewer: 'Reviewer' } as const;
 
 export const isTerminal = (s: NodeState) => TERMINAL_STATES.includes(s);

@@ -13,7 +13,8 @@ import { BriefingDialog } from './components/Knowledge.tsx';
 import { UsageDashboard } from './components/Usage.tsx';
 import { BuildView } from './components/Build.tsx';
 import { token } from './api.ts';
-import { ConfirmHost, ProjectCrumbSlot, Toast, TooltipLayer, configurePageHeader } from './ui/index.ts';
+import { RunControl, RunSheet } from './components/Run.tsx';
+import { ConfirmHost, HeaderEndSlot, ProjectCrumbSlot, Toast, TooltipLayer, configurePageHeader } from './ui/index.ts';
 
 // The page header's sidebar button (shown while the sidebar is hidden) opens the overlay or shows the collapsed sidebar.
 configurePageHeader({ openSidebar: toggleSidebar });
@@ -62,6 +63,8 @@ export function App() {
   // The breadcrumb's first segment: the project switcher, on every page inside a project (not on Settings or Usage).
   const projectCrumb = appView === 'settings' || appView === 'usage' ? null
     : <ProjectSwitcher onNewProject={() => setDialog({ kind: 'project' })} onSettings={() => setDialog({ kind: 'projectSettings' })} onPalette={openPalette} />;
+  // The Run control on every project page's header (not on Settings or Usage).
+  const headerEnd = projectCrumb && projectId ? <RunControl /> : null;
   return (
     // ui-allow: the sidebar's width is the owner's dragged value (dynamic geometry)
     <div style={{ '--sidebar-w': `${sidebar.w}px` } as CSSProperties}
@@ -69,6 +72,7 @@ export function App() {
       <Sidebar onPalette={openPalette} />
       {sidebarOpen && <div className="scrim" onClick={() => setState({ sidebarOpen: false })} aria-hidden="true" />}
       <ProjectCrumbSlot.Provider value={projectCrumb}>
+      <HeaderEndSlot.Provider value={headerEnd}>
       {appView === 'settings' ? (
         // App-wide settings (/settings/<tab>); the project view underneath keeps its state.
         <SettingsView />
@@ -87,7 +91,9 @@ export function App() {
         <Chat key={`chat-${projectId ?? 'none'}`} onSettings={participantId => setDialog({ kind: 'settings', participantId })}
           onBriefing={() => setDialog({ kind: 'briefing' })} onProviders={openAccounts} onNewProject={() => setDialog({ kind: 'project' })} />
       )}
+      </HeaderEndSlot.Provider>
       </ProjectCrumbSlot.Provider>
+      {headerEnd && <RunSheet />}
       {connection === 'down' && <div className="conn-banner" role="status"><span className="spinner" aria-hidden="true" />Reconnecting to the local server…</div>}
       {/* Toasts: bottom-right, stacked, newest at the bottom (Linear, Vercel); clear of the message box. */}
       {toasts.length > 0 && <div className="toasts">{toasts.map(t => <Toast key={t.id} kind={t.kind} text={t.text} />)}</div>}

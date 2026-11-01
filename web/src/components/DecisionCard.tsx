@@ -26,16 +26,33 @@ interface Props {
   answered?: DecisionAnswered | null;
   /** Sends the answer (option index or none, and the note); resolves true when it was accepted. */
   onAnswer: (option: number | undefined, note: string) => Promise<boolean>;
+  /** An option is required (a decision request; a blocking question): the note alone does not answer. */
+  requireOption?: boolean;
+  /** What the chosen option still needs, as a sentence (e.g. Clarify needs your text); Answer stays disabled while set. */
+  needs?: (option: number | undefined, note: string) => string | null;
+  /** The note's placeholder for the chosen option (e.g. "Your clarification (required)"). */
+  notePlaceholder?: (option: number | undefined) => string | undefined;
+  /** Fields the chosen option adds under the options (e.g. Relax: the editable acceptance criteria). */
+  extra?: (option: number | undefined) => ReactNode;
+  /** Something to read before answering, under the question (e.g. a proposed run configuration). */
+  attachment?: ReactNode;
+  /** A quiet secondary action beside Answer (e.g. Dismiss). */
+  secondary?: ReactNode;
+  /** The answer button's label (default "Answer"). */
+  answerLabel?: string;
   id?: string;
   className?: string;
 }
 
-export function DecisionCard({ asker, askedAt, context, question, options, initial = null, answered, onAnswer, id, className }: Props) {
+export function DecisionCard({ asker, askedAt, context, question, options, initial = null, answered, onAnswer, id, className,
+  requireOption, needs, notePlaceholder, extra, attachment, secondary, answerLabel = 'Answer' }: Props) {
   const [option, setOption] = useState<string>(initial !== null ? String(initial) : '');
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
-  // An option, or (with no option chosen) the note on its own.
-  const ready = option !== '' || !!note.trim();
+  const chosen = option === '' ? undefined : Number(option);
+  const missing = needs?.(chosen, note.trim()) ?? null;
+  // An option, or (with no option chosen, where allowed) the note on its own; and whatever the option needs.
+  const ready = (option !== '' || (!requireOption && !!note.trim())) && !missing;
   const submit = async () => {
     if (!ready || busy) return;
     setBusy(true);
@@ -54,6 +71,7 @@ export function DecisionCard({ asker, askedAt, context, question, options, initi
         </header>
       )}>
       <div className="dc-question"><Markdown text={question} /></div>
+      {attachment && !answered && <div className="dc-attachment">{attachment}</div>}
       {answered ? (
         <p className="dc-answer"><Tag>Your answer</Tag>{' '}
           {answered.option !== null && <strong>{answered.option}</strong>}{answered.option !== null && answered.text ? ' — ' : ''}{answered.text}
@@ -68,10 +86,13 @@ export function DecisionCard({ asker, askedAt, context, question, options, initi
                 description: o.description || undefined,
               }))} />
           )}
+          {extra?.(chosen)}
           <textarea className="control" rows={2} value={note} onChange={e => setNote(e.target.value)}
-            placeholder={options.length ? 'Add a note (optional)' : 'Your answer'} aria-label={options.length ? `Note for ${asker.name}` : 'Your answer'} />
+            placeholder={notePlaceholder?.(chosen) ?? (options.length ? 'Add a note (optional)' : 'Your answer')} aria-label={options.length ? `Note for ${asker.name}` : 'Your answer'} />
           <div className="dc-actions">
-            <Button size="sm" type="submit" loading={busy} disabled={!ready}>Answer</Button>
+            {missing && option !== '' && <span className="hint dc-needs">{missing}</span>}
+            {secondary}
+            <Button size="sm" type="submit" loading={busy} disabled={!ready}>{answerLabel}</Button>
           </div>
         </form>
       )}
