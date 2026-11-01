@@ -431,7 +431,7 @@ export async function createApp(opts: AppOptions = {}) {
           changed: projectId => { bus.emit({ type: 'decision.updated', projectId }); bus.emit({ type: 'kb.updated', projectId }); },
         },
       });
-      registerRoadmapRoutes(r, { store, roadmap, bus });
+      registerRoadmapRoutes(r, { store, roadmap, bus, artifacts, tickets: pid => tickets.list(pid) });
       registerRoomRoutes(r, { store, rooms: roomService });
       registerDesignRoutes(r, { store, artifacts, mockups, frames: mockupFrames, bus, settings: orchSettings,
         groupDefaults: () => { const d = appSettings.discussions(); return { mode: d.mode, autoLimit: d.autoLimit, settleCeiling: d.settleCeiling, maxToolRounds: d.maxToolRounds }; } });

@@ -1,7 +1,7 @@
 // Roadmap tools for discussion models (docs/ORCHESTRATOR.md §2.4). Permissions are enforced by Roadmap, not here.
 import type { AppTool, ToolCtx } from './tools.ts';
 import { untrusted } from './tools.ts';
-import { LEVELS, type Roadmap, type TreeNode, type Actor, type Level } from './roadmap.ts';
+import { LEVELS, indexNodes, unfinishedDependencies, type Roadmap, type TreeNode, type Actor, type Level } from './roadmap.ts';
 import { findSection, type Artifacts } from './artifacts.ts';
 import type { Knowledge } from './knowledge.ts';
 import type { Store } from './store.ts';
@@ -29,6 +29,21 @@ export function renderTree(nodes: TreeNode[], depth = 0, detail = false): string
     out.push(renderTree(n.children, depth + 1, detail));
   }
   return out.filter(Boolean).join('\n');
+}
+
+/**
+ * Ready leaves that wait on unfinished dependencies (roadmap.ts unfinishedDependencies): no ticket is cut for them until
+ * every dependency is Done. Empty when none wait. For the CTO's brief and roadmap_get.
+ */
+export function renderWaiting(tree: TreeNode[]): string {
+  const nodes = indexNodes(tree);
+  const lines: string[] = [];
+  for (const n of nodes.values()) {
+    if (n.children.length || n.status !== 'ready') continue;
+    const waiting = unfinishedDependencies(n, nodes).map(d => nodes.get(d)!);
+    if (waiting.length) lines.push(`- [${n.id}] ${n.title} waits on: ${waiting.map(w => `${w.title} [${w.id}] (${w.effectiveStatus.replace('_', ' ')})`).join('; ')}`);
+  }
+  return lines.length ? `Ready but waiting on dependencies (ticket_create refuses these until every dependency is Done):\n${lines.join('\n')}` : '';
 }
 
 export function roadmapTools(deps: { roadmap: Roadmap; artifacts: Artifacts; kb: Knowledge; store: Store }): AppTool[] {

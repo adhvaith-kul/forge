@@ -3,7 +3,7 @@
 import { securityReviewer, type OrchSettings } from '../settings.ts';
 import type { Store } from '../../core/store.ts';
 import type { Roadmap, TreeNode } from '../../core/roadmap.ts';
-import { renderTree } from '../../core/roadmapTools.ts';
+import { renderTree, renderWaiting } from '../../core/roadmapTools.ts';
 import { untrusted } from '../../core/tools.ts';
 import type { AgentStore } from '../store.ts';
 import type { Tickets, Ticket } from '../tickets.ts';
@@ -108,6 +108,7 @@ export function renderBrief(d: BriefDeps, projectId: string): string {
   const tickets = d.tickets.list(projectId);
   sec['Roadmap and tickets'] = [
     tree.length ? untrusted('roadmap', renderTree(tree)) : 'The roadmap is empty.',
+    ...(renderWaiting(tree) ? ['', untrusted('roadmap', renderWaiting(tree))] : []),
     '',
     tickets.length ? `Tickets:\n${tickets.map(t => `- ${ticketLine(t)}`).join('\n')}` : 'Tickets: none.',
   ].join('\n');
