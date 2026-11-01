@@ -95,6 +95,8 @@ export interface MessageMeta {
   documentEdits?: { artifactId: string; title: string; versionId: string; number: number; created: boolean }[];
   /** Mockup versions this message's run wrote (design discussions): the reply's mockup chips. */
   mockupEdits?: { documentId: string; screen: string; title: string; version: number; created: boolean }[];
+  /** The owner's notes on screens this message sent to the Designer (core/mockupNotes.ts): explicit screen/version/device refs. */
+  mockupNotes?: { noteId: string; documentId: string; screen: string; title: string; version: number; device: 'mobile' | 'tablet' | 'desktop'; text: string }[];
 }
 export interface Message {
   id: string; discussionId: string; seq: number; authorKind: 'owner' | 'agent' | 'system';

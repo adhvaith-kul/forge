@@ -19,6 +19,7 @@ import { registerRoadmapRoutes } from './http/api-roadmap.ts';
 import { registerStageSummaryRoutes } from './http/api-stage-summary.ts';
 import { registerDesignRoutes } from './http/api-design.ts';
 import { MOCKUP_FRAME_CSP, MockupFrames, Mockups } from './core/mockups.ts';
+import { MockupNotes } from './core/mockupNotes.ts';
 import { designTools, renderDesignContext } from './core/design.ts';
 import { Rooms, chapterSummaryTool } from './core/rooms.ts';
 import { registerRoomRoutes } from './http/api-rooms.ts';
@@ -110,6 +111,7 @@ export async function createApp(opts: AppOptions = {}) {
   const artifacts = new Artifacts(db);
   const mockups = new Mockups(db, artifacts);
   const mockupFrames = new MockupFrames(mockups);
+  const mockupNotes = new MockupNotes(db, mockups);
   const kb = new Knowledge(db);
   const roadmap = new Roadmap(db);
   const mcp = createMcpRegistry();
@@ -420,6 +422,7 @@ export async function createApp(opts: AppOptions = {}) {
       registerReviewRoutes(r, { ...kdeps, engine, ctoMemory, merges: projectId => ticketController.merges(projectId, 'awaiting_owner').map(m => mergeExecutor.card(m)) });
       registerInboxRoutes(r, {
         store, artifacts, kb, decisions, providers,
+        designPending: documentId => mockups.pending(documentId),
         rooms: projectId => roomService.view(projectId),
         ctoQuestions: projectId => ctoMemory.questions(projectId, 'open'),
         agents: projectId => agents.nodes(projectId),
@@ -433,9 +436,11 @@ export async function createApp(opts: AppOptions = {}) {
       });
       registerRoadmapRoutes(r, { store, roadmap, bus });
       registerRoomRoutes(r, { store, rooms: roomService });
-      registerDesignRoutes(r, { store, artifacts, mockups, frames: mockupFrames, bus, settings: orchSettings,
+      registerDesignRoutes(r, { store, artifacts, mockups, frames: mockupFrames, bus, settings: orchSettings, roadmap, notes: mockupNotes,
+        currentChapter: groupId => roomService.current(groupId)?.id,
+        post: input => engine.postOwnerMessage({ ...input, ignoreMentions: true }),
         groupDefaults: () => { const d = appSettings.discussions(); return { mode: d.mode, autoLimit: d.autoLimit, settleCeiling: d.settleCeiling, maxToolRounds: d.maxToolRounds }; } });
-      registerStageSummaryRoutes(r, { store, roadmap, artifacts, tickets: pid => tickets.list(pid), merges: pid => mergeExecutor.list(pid), agents: pid => agents.roots(pid) });
+      registerStageSummaryRoutes(r, { store, roadmap, artifacts, designPending: documentId => mockups.pending(documentId), tickets: pid => tickets.list(pid), merges: pid => mergeExecutor.list(pid), agents: pid => agents.roots(pid) });
       registerOrchestratorRoutes(r, { store, bus, supervisor, tickets, ctoMessage: (pid, text) => ctoService.postOwnerMessage(pid, text),
         view: {
           nodes: viewNodes,
@@ -472,7 +477,7 @@ export async function createApp(opts: AppOptions = {}) {
 
   return {
     config, db, store, bus, engine, usage, roadmap, artifacts, kb, providers, http, sources, repos, gh, agents, supervisor, tickets, cto: ctoService, ctoMemory,
-    controller: ticketController, orchSettings, worktrees, merger: mergeExecutor, workUsage, appSettings, mockups, specialists: specialistsService, rooms: roomService, decisions,
+    controller: ticketController, orchSettings, worktrees, merger: mergeExecutor, workUsage, appSettings, mockups, mockupNotes, specialists: specialistsService, rooms: roomService, decisions,
     url: `http://127.0.0.1:${http.port}/`,
     /**
      * Deterministic shutdown: stop starting new work (timers, CTO wakes, procedure steps), stop every agent process,
