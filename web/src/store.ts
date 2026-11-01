@@ -194,7 +194,7 @@ let state: State = {
     : settingsTabFromPath(location.pathname) ? 'settings'
     : INBOX_RE.test(location.pathname) ? 'inbox' : libraryFromPath(location.pathname) ? 'library'
     : roadmapProjectFromPath(location.pathname) ? 'roadmap' : workFromPath(location.pathname) ? 'work' : 'main',
-  buildTab: (typeof location === 'undefined' ? undefined : workFromPath(location.pathname)?.tab) ?? 'overview',
+  buildTab: (typeof location === 'undefined' ? undefined : workFromPath(location.pathname)?.tab) ?? 'tickets',
   ctoTab: 'chat',
   inboxFilter: typeof location === 'undefined' ? 'all' : inboxFilterFromSearch(location.search),
   libraryTab: (typeof location === 'undefined' ? undefined : libraryFromPath(location.pathname)?.tab) ?? 'knowledge',
@@ -891,31 +891,37 @@ function scheduleAgents() {
   })().catch(() => {}), 300);
 }
 
-/** Build (/p/<project>/build/<tab>): open a sub-tab; Team may open one agent's transcript. Each change is a history entry. */
-export function openBuild(tab: BuildTab = state.buildTab, nodeId: string | null = tab === 'team' ? state.workSelected : null, opts: { replace?: boolean } = {}) {
+/**
+ * Build (/p/<project>/build/<view>): open a view; Tickets keeps its open ticket, Agents its open transcript (both in the
+ * URL). Each change is a history entry.
+ */
+export function openBuild(tab: BuildTab = state.buildTab, id: string | null = tab === 'agents' ? state.workSelected : tab === 'tickets' ? state.workTicket : null, opts: { replace?: boolean } = {}) {
   const pid = state.activeProjectId;
   if (!pid) return;
   const first = state.appView !== 'work';
-  setState({ appView: 'work', sidebarOpen: false, buildTab: tab, ...(tab === 'team' ? { workSelected: nodeId } : {}) });
-  const path = buildPath(pid, tab, tab === 'team' ? nodeId : null);
+  setState({ appView: 'work', sidebarOpen: false, buildTab: tab, ...(tab === 'agents' ? { workSelected: id } : tab === 'tickets' ? { workTicket: id } : {}) });
+  const path = buildPath(pid, tab, id);
   if (location.pathname !== path) { if (opts.replace) history.replaceState(null, '', path); else history.pushState(null, '', path); }
   if (first || !state.work) void loadWork().catch(e => toast((e as Error).message));
 }
-/** For links elsewhere in the app (Review, a CTO reply, the composer): Build › Overview, or Team with one agent open. */
-export function openWork(nodeId: string | null = null) { openBuild(nodeId ? 'team' : 'overview', nodeId); }
-export function selectBuildTab(tab: BuildTab) { openBuild(tab, tab === 'team' ? state.workSelected : null); }
+/** For links elsewhere in the app (Review, a CTO reply, the composer): Build › Tickets, or Agents with one agent open. */
+export function openWork(nodeId: string | null = null) { if (nodeId) selectWorkNode(nodeId); else openBuild('tickets'); }
+export function selectBuildTab(tab: BuildTab) { openBuild(tab); }
 /**
- * Open (or close, with null) Build › Team's side pane: an agent's transcript (its node id), a ticket (`ticket:<id>`) or
- * the CTO (`cto`). `replace` updates the URL without a new history entry (the pane following arrow-key moves).
+ * One destination per kind of link: an agent's id opens its transcript in Build › Agents (null closes it); `ticket:<id>`
+ * opens that ticket in Build › Tickets; `cto` opens the CTO view. `replace` updates the URL without a new history entry
+ * (the transcript following arrow-key moves).
  */
 export function selectWorkNode(nodeId: string | null, opts: { replace?: boolean } = {}) {
-  if (state.appView === 'work' && state.buildTab === 'team' && state.workSelected === nodeId) return;
-  openBuild('team', nodeId, opts);
+  if (nodeId === 'cto') { openBuild('cto'); return; }
+  if (nodeId?.startsWith('ticket:')) { openTicket(nodeId.slice('ticket:'.length)); return; }
+  if (state.appView === 'work' && state.buildTab === 'agents' && state.workSelected === nodeId) return;
+  openBuild('agents', nodeId, opts);
 }
-/** Build › Tickets with one ticket's details open. */
-export function openTicket(ticketId: string | null) {
-  setState({ workTicket: ticketId });
-  if (state.appView !== 'work' || state.buildTab !== 'tickets') openBuild('tickets');
+/** Build › Tickets with one ticket open (null: none, the Needs you list shows). */
+export function openTicket(ticketId: string | null, opts: { replace?: boolean } = {}) {
+  if (state.appView === 'work' && state.buildTab === 'tickets' && state.workTicket === ticketId) return;
+  openBuild('tickets', ticketId, opts);
 }
 /** Leaving Build from its header goes to Define (the discussion). */
 export function closeWork() { openStage('define'); }
@@ -1092,8 +1098,8 @@ async function openStageFromUrl(path: string): Promise<boolean> {
     if (define) { await openRoom(projectId, 'define', 'replace'); return; }
     if (design) { await openRoom(projectId, 'design', 'replace'); return; }
     if (work) {
-      setState({ appView: 'work', buildTab: work.tab, workSelected: work.nodeId });
-      if (work.legacy) history.replaceState(null, '', buildPath(projectId, work.tab, work.nodeId));
+      setState({ appView: 'work', buildTab: work.tab, ...(work.tab === 'agents' ? { workSelected: work.nodeId } : work.tab === 'tickets' ? { workTicket: work.ticketId } : {}) });
+      if (work.legacy) history.replaceState(null, '', buildPath(projectId, work.tab, work.tab === 'agents' ? work.nodeId : work.ticketId));
       void loadWork().catch(e => toast((e as Error).message));
       return;
     }

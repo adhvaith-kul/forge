@@ -172,13 +172,15 @@ test('Inbox Build kinds use explicit fields: CTO questions, agents waiting for i
         node({ id: 'w', state: 'waiting_input', waitingFor: 'permission' }),
         node({ id: 'f', state: 'failed', error: 'boom' }),
         node({ id: 'fd', state: 'failed', dismissedAt: '2026-01-02T00:00:00.000Z' }),
+        // Retried: its ticket (t3) is on attempt 2, so this attempt-1 failure was handled and stays in the ticket's Log.
+        node({ id: 'fr', state: 'failed', error: 'tests failed', ticketId: 't3', ticketAttempt: 1 }),
         node({ id: 'sub', parentId: 'f', state: 'failed' }),
         node({ id: 'r', state: 'running' }),
       ],
       tickets: () => [
         { id: 't1', title: 'Scoring', state: { phase: 'escalated', paused: null }, escalation: { reason: 'Three failed attempts' }, updatedAt: '2026-01-01T00:00:00.000Z' },
         { id: 't2', title: 'Login', state: { phase: 'working', paused: { reason: 'waiting_for_owner' } }, escalation: null, updatedAt: '2026-01-01T00:00:00.000Z' },
-        { id: 't3', title: 'Other', state: { phase: 'working', paused: { reason: 'usage_limit' } }, escalation: null, updatedAt: '2026-01-01T00:00:00.000Z' },
+        { id: 't3', title: 'Other', state: { phase: 'working', paused: { reason: 'usage_limit' }, attempt: 2 }, escalation: null, updatedAt: '2026-01-01T00:00:00.000Z' },
       ],
       merges: () => [{ id: 'm1', ticketId: 't1', ticketTitle: 'Scoring', reasons: ['touches a protected path'], createdAt: '2026-01-01T00:00:00.000Z' }],
     };

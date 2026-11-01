@@ -34,7 +34,7 @@ const SECTIONS: { name: string; typed?: boolean }[] = [
 /** At most this many entries per section (a section says how many more match). */
 const PER_SECTION = 8;
 
-const BUILD_TAB_NAME: Record<BuildTab, string> = { overview: 'Overview', team: 'Team', tickets: 'Tickets', merges: 'Merges', cto: 'CTO' };
+const BUILD_TAB_NAME: Record<BuildTab, string> = { tickets: 'Tickets', agents: 'Agents', cto: 'CTO' };
 const LIBRARY_TAB_NAME: Record<LibraryTab, string> = { knowledge: 'Knowledge', documents: 'Documents', sources: 'Sources' };
 
 export function CommandPalette({ onClose, onNewProject, onProjectSettings }: { onClose: () => void; onNewProject: () => void; onProjectSettings: () => void }) {
@@ -86,7 +86,7 @@ export function CommandPalette({ onClose, onNewProject, onProjectSettings }: { o
           add('Go to', 'plan-roadmap', `${n} Plan · Roadmap`, () => openRoadmapView(), digitKeys('app.stage', n));
           add('Go to', 'plan-chat', `${n} Plan · Chat`, () => openStage('plan'));
         } else if (st === 'build') {
-          for (const t of BUILD_TABS) add('Go to', `build-${t}`, `${n} Build · ${BUILD_TAB_NAME[t]}`, () => openBuild(t), t === 'overview' ? digitKeys('app.stage', n) : undefined);
+          for (const t of BUILD_TABS) add('Go to', `build-${t}`, `${n} Build · ${BUILD_TAB_NAME[t]}`, () => openBuild(t), t === 'tickets' ? digitKeys('app.stage', n) : undefined);
         } else add('Go to', st, `${n} ${STAGE_NAME[st]}`, () => openStage(st), digitKeys('app.stage', n));
       }
       for (const t of ['knowledge', 'documents', 'sources'] as LibraryTab[]) add('Go to', `library-${t}`, `Library · ${LIBRARY_TAB_NAME[t]}`, () => openLibrary(t), undefined, 'library');

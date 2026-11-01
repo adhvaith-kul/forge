@@ -16,6 +16,7 @@ import './styles/app.css';
 import './styles/shell.css';
 import './styles/define.css';
 import './styles/plan.css';
+import './styles/build.css';
 import { App } from './App.tsx';
 import { initAppearance } from './theme.ts';
 

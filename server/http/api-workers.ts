@@ -39,6 +39,20 @@ export function registerWorkerRoutes(r: Router, deps: {
   r.get('/projects/:id/orchestrator/settings/log', ({ params }) => ({ log: settings.log(project(params.id)) }));
 
   r.get('/tickets/:id/work', ({ params }) => { const t = ticket(params.id); return { ticket: t, attempts: tickets.attempts(t.id), ...controller.view(t.id) }; });
+  /**
+   * The ticket's change for the owner (Build › Tickets › Changes; orchestrator/ticketDiff.ts): the file list of
+   * `diff <base>...<commit>` (three-dot: against the merge base with the current base branch, or with the base just
+   * before its merge once merged). `?commit=` picks one of the ticket's outputs. Each file's patch loads on its own.
+   */
+  r.get('/tickets/:id/diff', ({ params, query }) => wrap(() => controller.diff(ticket(params.id).id, query.get('commit'))));
+  r.get('/tickets/:id/diff/file', ({ params, query }) => wrap(() => {
+    const t = ticket(params.id);
+    const file = query.get('path');
+    if (!file) throw new HttpError(400, 'path is required');
+    return controller.diffFile(t.id, query.get('commit'), file);
+  }));
+  /** The reviewers the ticket's current output needs: the owner's selection and the explicit review rules' reviewers. */
+  r.get('/tickets/:id/reviewers', ({ params }) => wrap(async () => ({ reviewers: await controller.requiredReviewers(ticket(params.id).id) })));
   /** Every merge candidate of the project, newest first (the "merged by CTO" feed included), and where merged work lives. */
   r.get('/projects/:id/merges', ({ params, query }) => wrap(async () => {
     const pid = project(params.id);

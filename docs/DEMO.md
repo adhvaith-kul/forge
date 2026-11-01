@@ -29,9 +29,9 @@ message twice. `status` and `decisions` are read-only; `decisions` lists everyth
 | Approve a document version | the document pane | `approve-doc <id> [--version N]` |
 | Approve or reject Knowledge | Review | `knowledge approve\|reject <id…\|all>` |
 | Mark steps Ready | Plan | `ready <id…>` or `ready --eligible` |
-| Decide a merge | Build › Merges | `merge <ticketId> approve\|reject` |
+| Decide a merge | Build › Tickets › the ticket's decision bar | `merge <ticketId> approve\|reject` |
 | Answer the CTO | Build › CTO | `answer <questionId> --option N \| --text "…"` |
-| Revert a merge | Build › Merges | `revert <ticketId>` |
+| Revert a merge | Build › Tickets › the merged ticket's ⋯ | `revert <ticketId>` |
 
 ## The stages
 
@@ -80,7 +80,7 @@ further batches of Ready.
 - [ ] **Reviewers** — the GPT reviewer on every ticket, the Designer on UI tickets, Security on the `package.json` step.
 - [ ] **Merges, both paths** — the CTO merges eligible tickets; the `package.json` ticket waits for your merge.
 - [ ] **Writer** — a docs ticket after merges.
-- [ ] **Revert** — `revert <ticketId>` (or Build › Merges) on any merged ticket; its step goes back to Ready.
+- [ ] **Revert** — `revert <ticketId>` (or the merged ticket's ⋯ in Build › Tickets) on any merged ticket; its step goes back to Ready.
 - [ ] **Usage** — model usage per project (`/usage`).
 - [ ] **Activity view** — each reply's "Reasoning and activity" in the chats, and each agent's transcript in Team.
 
