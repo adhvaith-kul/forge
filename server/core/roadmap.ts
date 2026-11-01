@@ -30,11 +30,28 @@ export interface Item {
 export const BLOCK_REASONS = ['escalated', 'attempts_failed', 'cancelled', 'spec_issue'] as const;
 export type BlockReason = typeof BLOCK_REASONS[number];
 export interface Blocked {
-  reason: BlockReason; since: string; ticketId: string | null; questionId: string | null;
+  reason: BlockReason; since: string; ticketId: string | null;
+  /** The first Inbox question about the block (null for a block without one, e.g. a cancelled ticket). */
+  questionId: string | null;
+  /**
+   * Every Inbox question linked to this block, in order (the first one included): a later escalation of the item's ticket
+   * while it is blocked adds its question here. Answering any one resolves the block; the others are closed as superseded.
+   * Markers written before this field existed have only `questionId` (blockQuestionIds reads both).
+   */
+  questionIds?: string[];
+  /** spec_issue: which linked document the issue is about (spec | design | tech); null for other reasons. */
+  target?: 'spec' | 'design' | 'tech' | null;
+  /** spec_issue: the linked document and section the issue is about. */
+  documentId?: string | null; section?: string | null;
   /** spec_issue: the CTO's message in the room that owns the document. */
   messageId: string | null;
   /** The escalation reason or the issue text. */
   detail: string;
+}
+/** Every question linked to a block, the first one first (explicit fields only). */
+export function blockQuestionIds(b: Blocked): string[] {
+  const ids = b.questionIds ?? [];
+  return b.questionId && !ids.includes(b.questionId) ? [b.questionId, ...ids] : ids;
 }
 export const BLOCK_RESOLUTIONS = ['clarify', 'relax', 'change_approach', 'drop'] as const;
 export type BlockResolution = typeof BLOCK_RESOLUTIONS[number];
@@ -501,7 +518,7 @@ export class Roadmap {
    * status back (In progress / In review → Ready: nothing is being built any more). Recorded as one `block` event.
    * An item that is already blocked keeps its first marker (returned unchanged).
    */
-  block(id: string, actor: Actor, b: { reason: BlockReason; ticketId?: string | null; questionId?: string | null; messageId?: string | null; detail: string }): Item {
+  block(id: string, actor: Actor, b: { reason: BlockReason; ticketId?: string | null; questionId?: string | null; messageId?: string | null; target?: Blocked['target']; documentId?: string | null; section?: string | null; detail: string }): Item {
     return tx(this.db, () => {
       const before = this.mustLive(id);
       if (actor.kind !== 'orchestrator') throw new RoadmapError('Only the orchestrator blocks roadmap items.', 403);
@@ -509,10 +526,17 @@ export class Roadmap {
       if (this.liveChildren(id).length) throw new RoadmapError(`"${before.title}" has sub-items; only leaf items are blocked.`);
       const rule = BLOCK_TRANSITIONS.block[b.reason];
       if (before.blocked) {
-        // Already blocked: the first marker (and its question) stays; the status still follows this reason's row, so an
-        // escalated ticket on an item blocked by a spec issue still sends it back to Ready.
-        if (!rule.to || before.status === rule.to || !rule.from.includes(before.status)) return before;
-        this.db.prepare('UPDATE roadmap_items SET status=?, updated_at=? WHERE id=?').run(rule.to, nowIso(), id);
+        // Already blocked: the first marker stays; a new question is linked to it (answering any one resolves the block),
+        // and the status still follows this reason's row, so an escalated ticket on an item blocked by a spec issue still
+        // sends it back to Ready.
+        const ids = blockQuestionIds(before.blocked);
+        const addQuestion = !!b.questionId && !ids.includes(b.questionId);
+        const move = !!rule.to && before.status !== rule.to && rule.from.includes(before.status);
+        if (!addQuestion && !move) return before;
+        const marker: Blocked = addQuestion
+          ? { ...before.blocked, questionId: before.blocked.questionId ?? b.questionId!, questionIds: [...ids, b.questionId!] }
+          : before.blocked;
+        this.db.prepare('UPDATE roadmap_items SET status=?, blocked=?, updated_at=? WHERE id=?').run(move ? rule.to : before.status, JSON.stringify(marker), nowIso(), id);
         const after = this.item(id)!;
         this.record(before.projectId, id, actor, 'block', before, after, `Still blocked; ${label(b.reason as never)}: ${String(b.detail ?? '').slice(0, 200)}`,
           { blocked: before.blocked, also: { reason: b.reason, ticketId: b.ticketId ?? null, questionId: b.questionId ?? null } });
@@ -521,7 +545,8 @@ export class Roadmap {
       if (!rule.from.includes(before.status)) {
         throw new RoadmapError(`"${before.title}" is ${label(before.status)}; only ${rule.from.map(label).join(', ')} items are blocked for ${label(b.reason as never)}.`, 409);
       }
-      const blocked: Blocked = { reason: b.reason, since: nowIso(), ticketId: b.ticketId ?? null, questionId: b.questionId ?? null, messageId: b.messageId ?? null,
+      const blocked: Blocked = { reason: b.reason, since: nowIso(), ticketId: b.ticketId ?? null, questionId: b.questionId ?? null,
+        questionIds: b.questionId ? [b.questionId] : [], target: b.target ?? null, documentId: b.documentId ?? null, section: b.section ?? null, messageId: b.messageId ?? null,
         detail: String(b.detail ?? '').slice(0, 2000) };
       this.db.prepare('UPDATE roadmap_items SET status=?, blocked=?, updated_at=? WHERE id=?').run(rule.to ?? before.status, JSON.stringify(blocked), nowIso(), id);
       const after = this.item(id)!;

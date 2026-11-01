@@ -94,6 +94,8 @@ export interface MessageMeta {
   cto?: boolean;
   /** The CTO raised an issue with a document section from Build (spec_issue_raise, docs/ORCHESTRATOR.md §2.2a). */
   specIssue?: { itemId: string; target: 'spec' | 'design' | 'tech'; documentId: string; section: string | null; questionId: string; ticketId: string | null };
+  /** The owner's Clarify answer to a blocked roadmap item, posted to the room that owns the document (orchestrator/feedback.ts). */
+  clarification?: { itemId: string; questionId: string | null; target: 'spec' | 'design' | 'tech' | null; documentId: string | null; section: string | null };
   /** Roadmap changes this message's run made (count + deterministic summary). */
   roadmapChanges?: { count: number; summary: string };
   /** Document versions this message's run wrote (B3). */

@@ -14,7 +14,7 @@
 //     (the new base is merged into its worktree) as the next output, within the attempt procedure.
 import { newId, nowIso, type Db } from '../db/index.ts';
 import type { EventBus } from '../core/events.ts';
-import type { Roadmap } from '../core/roadmap.ts';
+import { blockQuestionIds, type Blocked, type Roadmap } from '../core/roadmap.ts';
 import { untrusted } from '../core/tools.ts';
 import type { Tickets, Ticket } from './tickets.ts';
 import { mapMerge, type TicketController, type MergeRow, type MergeCheck } from './controller.ts';
@@ -23,7 +23,7 @@ import type { Worktrees } from './worktrees.ts';
 import { runSandboxed, sandboxAvailable, type CheckRun } from './sandbox.ts';
 import type { CtoEventKind } from './cto/memory.ts';
 
-export type MergeRefusalCode = 'not_ready' | 'needs_owner_approval' | 'ineligible' | 'conflict' | 'checks_failed' | 'no_repository' | 'stale' | 'base_moved' | 'error';
+export type MergeRefusalCode = 'blocked' | 'not_ready' | 'needs_owner_approval' | 'ineligible' | 'conflict' | 'checks_failed' | 'no_repository' | 'stale' | 'base_moved' | 'error';
 export type MergeResult =
   | { ok: true; mergeId: string; mergeCommit: string; checks: MergeCheck['status'] }
   | { ok: false; code: MergeRefusalCode; message: string; reasons?: string[] };
@@ -77,6 +77,27 @@ export class MergeExecutor {
     return this.o.db.prepare('SELECT * FROM ticket_merges WHERE project_id=? ORDER BY created_at DESC, rowid DESC').all(projectId).map(r => mapMerge(r as Record<string, unknown>));
   }
 
+  /**
+   * The open block on the ticket's roadmap item (§2.2a), if any. While it is open the ticket's change is held: the CTO's
+   * merge_ticket refuses it, no merge runs (CTO, owner, or a queued request), and it is not offered to the owner as a merge
+   * decision. The ready output waits as it is; once the owner resolves the block it is mergeable again (no rework).
+   */
+  heldBy(ticketId: string): { itemId: string; itemTitle: string; blocked: Blocked } | null {
+    const t = this.o.tickets.get(ticketId);
+    const item = t ? this.o.roadmap.item(t.roadmapItemId) : undefined;
+    return item && !item.deletedAt && item.blocked ? { itemId: item.id, itemTitle: item.title, blocked: item.blocked } : null;
+  }
+  /** Why a held change is not merged, and how the hold clears. */
+  private holdMessage(ticketId: string, h: NonNullable<ReturnType<MergeExecutor['heldBy']>>): string {
+    const qs = blockQuestionIds(h.blocked);
+    return `Ticket ${ticketId} is held: its roadmap item "${h.itemTitle}" [${h.itemId}] is blocked (${h.blocked.reason.replace('_', ' ')}: ${h.blocked.detail.slice(0, 300)}). ` +
+      `It merges only after the owner resolves the block${qs.length ? ` by answering question ${qs.map(q => `[${q}]`).join(' or ')}` : ' from Plan'}; the approved output waits as it is, no rework needed.`;
+  }
+  /** Merge candidates the owner decides now: awaiting_owner and not held by a block. */
+  ownerCandidates(projectId: string): MergeRow[] {
+    return this.o.controller.merges(projectId, 'awaiting_owner').filter(m => !this.heldBy(m.ticketId));
+  }
+
   /** Everything the owner's merge card shows: the candidate, its ticket, reviews (verdicts + findings), checks, files. */
   card(m: MergeRow) {
     const t = this.o.tickets.get(m.ticketId);
@@ -87,6 +108,7 @@ export class MergeExecutor {
     const protectedPaths = m.reasonCodes.filter(c => c.startsWith('protected:')).map(c => c.slice('protected:'.length));
     return {
       ...m, ticketTitle: t?.title ?? m.ticketId, roadmapItemId: t?.roadmapItemId ?? null, mergePolicy: s.mergePolicy,
+      heldBy: (() => { const h = this.heldBy(m.ticketId); return h ? { itemId: h.itemId, reason: h.blocked.reason, questionIds: blockQuestionIds(h.blocked) } : null; })(),
       reviews, checks: check ? { status: check.status, results: check.results.map(r => ({ command: r.command, exitCode: r.exitCode, timedOut: r.timedOut, tail: r.tail.slice(-1500) })) } : null,
       files: m.changedPaths.map(p => ({ path: p, protected: protectedPaths.includes(p) })),
     };
@@ -101,6 +123,8 @@ export class MergeExecutor {
     const m = this.pending(t.id);
     if (t.state.phase !== 'awaiting_merge' || !m) return { ok: false, code: 'not_ready', message: `Ticket ${t.id} has no approved output waiting to merge (it is ${t.state.phase.replace('_', ' ')}).` };
     if (m.status === 'merging') return { ok: false, code: 'not_ready', message: `Ticket ${t.id} is being merged already.` };
+    const held = this.heldBy(t.id);
+    if (held) return { ok: false, code: 'blocked', message: this.holdMessage(t.id, held) };
     if (m.status === 'awaiting_owner') return { ok: false, code: 'needs_owner_approval', message: 'This change waits for the owner\'s approval.', reasons: m.reasons };
     this.o.db.prepare("UPDATE ticket_merges SET requested_by='cto', requested_at=? WHERE id=?").run(nowIso(), m.id);
     return this.enqueue(projectId, () => this.execute(m.id, 'cto', []));
@@ -119,6 +143,8 @@ export class MergeExecutor {
     if (m.status === 'merging') throw new MergeError('This change is being merged already.');
     if (m.commitSha !== d.commitSha) throw new MergeError(`The change to merge is now ${m.commitSha.slice(0, 12)}, not ${String(d.commitSha).slice(0, 12)}; review it again.`);
     const note = d.note?.trim() || null;
+    const held = d.decision === 'approve' ? this.heldBy(t.id) : null;
+    if (held) throw new MergeError(this.holdMessage(t.id, held));
     if (d.decision === 'reject') {
       this.o.db.prepare("UPDATE ticket_merges SET status='rejected', note=?, outcome='Rejected by the owner.' WHERE id=?").run(note, m.id);
       this.o.tickets.apply(t.id, { type: 'owner_rejected', note: note ?? '' }, 'owner');
@@ -212,6 +238,9 @@ export class MergeExecutor {
       return { ok: false, code: 'stale', message: `Ticket ${t.id} changed since this merge was requested.` };
     }
     const prevStatus = m.status;
+    // A block raised after the request was queued holds it too: the candidate stays as it was.
+    const held = this.heldBy(t.id);
+    if (held) return { ok: false, code: 'blocked', message: this.holdMessage(t.id, held) };
     this.o.db.prepare("UPDATE ticket_merges SET status='merging' WHERE id=?").run(m.id);
     this.changed(t);
     const backTo = (status: string, why: string) => { this.o.db.prepare('UPDATE ticket_merges SET status=?, outcome=? WHERE id=?').run(status, why, m.id); this.changed(t); };

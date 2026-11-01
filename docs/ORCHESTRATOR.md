@@ -43,7 +43,7 @@ A project has exactly one roadmap. It is a tree of **items**:
 | `needsTechDesign` | Explicit flag: its architecture must be agreed first, so Ready needs a `tech` link to an approved technical design (written in the Engineering room). Set by the owner or a discussion model; changeable only while Planned or Specified. |
 | `links` | Typed references: `spec` (document ID + section path + version), `design` (a design document ID + optional section; the approved version is recorded when the item becomes Designed), `tech` (a document of kind `tech` + optional section; its approved version is recorded when the item becomes Ready), `knowledge` (item ID), `message` (message ID), and `ticket`, `pr`, `commit`. |
 | `createdBy` | `owner`, a participant ID, or `orchestrator`. |
-| `blocked` | `null`, or an explicit marker `{reason, since, ticketId, questionId, messageId, detail}` set when Build cannot go on with the item (§2.2a; migration 24). |
+| `blocked` | `null`, or an explicit marker `{reason, since, ticketId, questionId, questionIds, target, documentId, section, messageId, detail}` set when Build cannot go on with the item (§2.2a; migration 24). |
 
 ### 2.2 Statuses and who may set them
 Only **leaf items** (items with no children) store a status. A parent's status is **derived** by fixed rules:
@@ -104,13 +104,33 @@ field, every existing rule keeps working unchanged; the marker adds three explic
 | **Change the approach** | — | unchanged (Ready) | an escalated ticket is cancelled; a running one goes on |
 | **Drop the item** | — | **Dropped** | cancelled |
 
-- An item already blocked keeps its first marker and question; a later escalation still moves it back to Ready (the row's status).
+- An item already blocked keeps its first marker; a later escalation still moves it back to Ready (the row's status), and its
+  question is **linked to the same block** (`blocked.questionIds`, the first question first). Every question the app asks with
+  the block options about a blocked item is linked this way. Answering any one of them resolves the block; the other open ones
+  are closed with the explicit status **`superseded`** (`superseded_by` = the answered question, migration 26), leave the
+  Inbox, and an answer to them is refused (409, naming the question that was answered). The CTO's `question_answered` event
+  lists them (`supersededQuestions`).
 - Resolving clears the marker, applies the row, links the saved answer (`knowledge` link, see below) and only then cancels the
   ticket, so the cancel does not block it again. The CTO is woken (`question_answered` with `resolution`, or `block_resolved`).
 - The owner resolves by answering the question (`POST /cto/questions/:id/answer {option, text?, acceptance?}`) or from the item
   (`POST /roadmap/items/:id/resolve-block {resolution, text?, acceptance?}`; a block with an open question is routed to that
   answer, so the question never stays open alone). A blocking question needs one of its options and that row's needs; a refused
   answer leaves the question open.
+- **Relax prefill.** A blocking question carries its block in the Inbox (`cto_question.block`) and in the CTO view
+  (`questions[].block`): the item, the reason, the target and the item's **current acceptance criteria**, so the answer form
+  prefills an editable list. The server rule is unchanged: the answer's `acceptance` replaces the list.
+- **Clarify posts to the room.** Besides saving the answer as knowledge, "Clarify the requirement" posts the owner's answer as an
+  **owner message** into the open chapter of the room that owns the block's document, addressed to that room's lead (explicit
+  target, a normal model reply) so it updates the document. Which room, by a fixed rule: a spec issue's `target` (spec → Product,
+  design → Design, tech → Engineering); otherwise (escalations) the Product room when the item has a `spec` link, else the
+  Engineering room. The message (`meta.clarification`) is linked on the item (`message` link) and named in the CTO's event
+  (`roomMessageId`). It is posted after the resolution is recorded; a project without that room only skips the post.
+- **Merges are held while blocked.** A ticket whose roadmap item has an open block (any reason, a spec issue included) is not
+  merged until the owner resolves it: `merge_ticket` refuses with `blocked` (naming the block and the question that clears it),
+  an owner approval is refused (409), a queued merge request does not run, and the change is not offered to the owner as a
+  merge decision (Inbox, Review, the stage summary's count); Build's merge list shows it with `heldBy`. The approved output
+  waits as it is: once the block is resolved without cancelling the ticket (Change the approach), it is mergeable again with
+  no rework. Dependent steps already wait: a step's ticket is cut only when its dependencies are Done. No toggle.
 - Events: `block` (orchestrator) and `unblock` (owner, evidence `{resolution, blocked, questionId, knowledgeId, answer}`); neither is undone.
 
 **Raising an issue (`spec_issue_raise`, CTO tool).** Arguments are explicit: `item_id`, `target` (`spec` | `design` | `tech`),

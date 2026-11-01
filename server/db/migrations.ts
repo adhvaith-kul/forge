@@ -1012,4 +1012,9 @@ CREATE UNIQUE INDEX budget_pauses_open ON budget_pauses(project_id) WHERE cleare
 CREATE INDEX work_usage_project_time ON work_usage(project_id, created_at);
 ALTER TABLE ticket_attempts ADD COLUMN token_cap INTEGER;
 `,
+  /* 26 — Questions linked to a block (docs/ORCHESTRATOR.md §2.2a). Every open question about a blocked roadmap item is
+     linked to the block (roadmap_items.blocked.questionIds); answering one resolves the block and closes the others with
+     status 'superseded' and superseded_by = the answered question. */ `
+ALTER TABLE cto_questions ADD COLUMN superseded_by TEXT;
+`,
 ];
