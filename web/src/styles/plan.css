@@ -31,7 +31,7 @@
 .pl-row.is-checked:not(.is-selected) { background: var(--accent-tint); }
 .pl-row.is-focus { box-shadow: inset 3px 0 0 var(--info); }
 .pl-head { position: sticky; top: 0; z-index: 1; background: var(--canvas); min-height: var(--row-sm); color: var(--ink-3);
-  font-size: var(--text-micro); text-transform: uppercase; letter-spacing: .04em; }
+  font-size: var(--text-small); }
 .pl-head:hover { background: var(--canvas); }
 .pl-c-check { display: flex; align-items: center; justify-content: center; }
 .pl-check { margin: 0; accent-color: var(--accent); }

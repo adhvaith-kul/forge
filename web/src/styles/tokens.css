@@ -1,13 +1,15 @@
 /* Design tokens — docs/DESIGN.md. Colours come from palettes.css (one block per colour scheme and mode); this file holds
    everything else: tints derived from those colours, type, space, shape, motion and layout. Components use tokens only. */
 :root {
-  /* derived colour: tints of the semantic colours, so every palette gets them for free (no new hues) */
+  /* derived colour: tints of the semantic colours, so every palette gets them for free. A tint mixes the colour's fill
+     (palettes.css: the text colour in dark modes, a saturated hue in light modes, so a tint on white still reads as amber,
+     green or red) into the canvas by --tint-pct (13% dark, 16% light). */
   --accent-tint: color-mix(in srgb, var(--accent) 12%, var(--canvas));     /* soft selection, pressed state */
   --accent-tint-2: color-mix(in srgb, var(--accent) 20%, var(--canvas));
-  --approved-tint: color-mix(in srgb, var(--approved) 13%, var(--canvas));
-  --draft-tint: color-mix(in srgb, var(--draft) 13%, var(--canvas));
-  --info-tint: color-mix(in srgb, var(--info) 13%, var(--canvas));
-  --danger-tint: color-mix(in srgb, var(--danger) 13%, var(--canvas));
+  --approved-tint: color-mix(in srgb, var(--approved-fill) var(--tint-pct), var(--canvas));
+  --draft-tint: color-mix(in srgb, var(--draft-fill) var(--tint-pct), var(--canvas));
+  --info-tint: color-mix(in srgb, var(--info-fill) var(--tint-pct), var(--canvas));
+  --danger-tint: color-mix(in srgb, var(--danger-fill) var(--tint-pct), var(--canvas));
   /* message rows: the hover highlight, and the owner's own messages (a soft tint of the accent) */
   --msg-hover: color-mix(in srgb, var(--ink) 4%, transparent);
   --msg-owner: color-mix(in srgb, var(--accent) 7%, transparent);
