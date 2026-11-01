@@ -435,10 +435,70 @@ Event: `decision.updated`.
 - **Repos:** `git clone` into `data/repos/<id>` from a GitHub URL or a local path. Sync is a fetch plus a fast-forward of a detached checkout, recording the SHA. The app never pushes. Model access is read-only (§4.2, §6.3), and every answer is stamped with the SHA.
 - All retrieved text is wrapped as **untrusted data**. Instructions say it cannot change permissions or the owner's intent. The tool layer enforces read-only access regardless of what the text says.
 
+## 9a. Run the product (2026-11-01)
+The owner clicks **Run** and sees the product being built, working, without copying git commands (like Conductor's Run
+panel); the same works for a ticket's change while reviewing it. Code: `server/run/` (config, runner, tools),
+`server/http/api-run.ts`; migration 23 (`run_configs`, `run_config_log`, `run_config_proposals`, `product_runs`,
+`run_checkouts`); tests `test/run.test.ts` with a tiny HTTP product in `test/fixtures/run-app/`.
+
+**Nothing is guessed.** The app never reads package.json, scans ports or probes an address to decide how to run a
+project. The run configuration is set by the owner, or proposed by an agent through `propose_run_config` and accepted by
+the owner.
+
+**Run configuration** (per project; `PUT /projects/:id/run/config`; every change is logged with before/after and its
+source; env values are masked as `•••` in the log and in each run's record):
+
+| Field | Rule |
+|---|---|
+| `command` | argv list, the program first (looked up on PATH unless it contains `/`, then relative to cwd). A string is split by one rule: on runs of spaces/tabs, no quoting; a string containing a quote, backtick, `$`, backslash, `\|`, `&`, `;`, `<`, `>`, parentheses, braces, `*`, `?`, `!`, `~`, `#` or a line break is refused (use the list). No shell ever runs. |
+| `cwd` | optional folder relative to the repository (no absolute paths, no `..`); at start it must exist in the commit and stay inside the checkout after symlinks |
+| `env` | explicit `NAME: value` pairs (≤ 50). The product's environment is exactly these plus `PATH, HOME, USER, LOGNAME, SHELL, TMPDIR, LANG, LC_ALL, LC_CTYPE, TZ, TERM` from the app — never the app's provider tokens or API keys |
+| `url` | the address to open (http/https); shown, never probed |
+| `setup` | optional argv run before start when the checkout's commit, or the setup/cwd/env, changed since setup last passed (or when the owner asks: `forceSetup`); bounded by `setupTimeoutSec` (default 600) |
+| `healthUrl` | optional, loopback only: the run is `running` only once a GET answers 2xx (redirects not followed) within `healthTimeoutSec` (default 60); otherwise it fails and is stopped |
+
+**Targets and checkouts.** `main` runs the tip of the project's base branch in the app's clone (where merges land);
+`ticket:<id>` runs that ticket's output commit (the current one by the Changes view's rule, or an explicit `commit` that
+must be one of its outputs). Each target has its own detached worktree of the clone under
+`<dataDir>/run/<projectId>/<main | ticket-<id>>`, moved to the commit with `checkout --force --detach` + `clean -fd`
+(installed, ignored dependencies are kept). Never a worker's worktree, never the clone's own working tree. Main and a
+ticket may run at the same time; they share the configuration, so a product that needs a fixed port cannot run twice.
+
+**Process and states.** The app spawns the command without a shell, in its own process group; at most one run per
+target per project. States: `idle` (never ran) → `setting_up` (checkout, then setup when needed) → `starting` (spawned;
+with a `healthUrl`, until it answers) → `running` (the process is alive) → `stopped` (by the owner, the app's shutdown,
+or it exited by itself with code 0) | `failed` (setup failed or timed out, the program could not start, a non-zero exit
+or a signal nobody sent, the health check did not pass, or the app stopped while the run was active — recorded at the
+next start with the pid, which the app never kills because it cannot prove the process is still its own). Stop =
+SIGTERM to the group, SIGKILL after 5 s; when the main process exits, anything left in its group is killed. Every run is
+stopped on app shutdown. Output: each line (stdout, stderr, and the app's own `system` lines) goes to a ring buffer of
+the last 5,000 lines and to the run's log file (`<dataDir>/run/<projectId>/logs/`, capped at 20 MB), and is streamed as
+`product_run.log` events (batched); state changes are `product_run.updated`, configuration changes `run_config.updated`.
+
+**API** (token and Origin checks like every route): `GET /projects/:id/run` (config, open proposals, every target's
+status), `GET|PUT|DELETE /projects/:id/run/config`, `GET /projects/:id/run/proposals`,
+`POST /projects/:id/run/start|stop|restart { target, commit?, forceSetup? }`,
+`GET /projects/:id/run/logs?target=&after=&limit=`, `POST /projects/:id/run/checkout/remove { target }`.
+
+**Proposals.** `propose_run_config { command, cwd?, env?, url?, setup?, health_url?, health_timeout_sec?,
+setup_timeout_sec?, reason }` is offered to the Engineering room's agents (refused in other rooms) and to the CTO. It
+validates like the API and stores a proposal; one waits at a time. The owner decides through the existing mechanisms: a
+decision request in the Inbox (room agents) or a CTO question, each with exactly two options, "Use this run
+configuration" and "Don't use it", with the proposal attached to the Inbox item (`runProposal`). Only the first option
+applies it (logged with source `proposal`); the other option, a dismissal, or a free-text answer without the option
+rejects it.
+
+**Security.** This runs the owner's own project code on the owner's machine, unsandboxed (it needs its network and
+toolchain) — that is the point, and why only the owner can set or accept a configuration. The safeguards: no shell and
+no interpolation of any string; a scrubbed environment (above); the health check only reaches loopback; checkouts and
+logs live in the app's data folder; agents can only propose. A ticket's run executes code a worker wrote: the owner
+should look at the change before running it.
+
 ## 10. Security
 - Binds to `127.0.0.1` only. Host and Origin checks guard against DNS rebinding and CSRF. A per-launch random token is required on the API and SSE. Strict CSP.
 - The MCP endpoint uses per-session bearer tokens and only works while that session is alive.
 - Credentials live in the Keychain and never reach the browser or the logs. Child-process environments are scrubbed.
+- **Run the product** (§9a) runs the owner's own code unsandboxed, by the owner's explicit configuration only: no shell, a scrubbed environment without the app's keys or tokens, loopback-only health checks.
 - No telemetry. Data lives in `~/Library/Application Support/AssemblyLine` (configurable). Backup means exporting the SQLite DB plus the source files.
 
 ## 11. Usage accounting

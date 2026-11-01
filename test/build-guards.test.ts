@@ -273,6 +273,7 @@ test('every CTO tool has a describe(): labels from arguments and named records; 
     ['notes_write', { key: 'risks', body: 'x' }, 'write', 'note risks'],
     ['notes_write', { key: 'risks', body: '' }, 'delete', 'note risks'],
     ['discussion_reply', { message_id: 'm', text: 'Yes' }, 'reply', 'in the discussion “Yes”'],
+    ['propose_run_config', { command: ['npm', 'start'], reason: 'x' }, 'propose', 'run configuration npm start'],
   ];
   for (const [name, a, verb, expected] of rows) {
     const tool = tools.find(x => x.spec.name === name);
