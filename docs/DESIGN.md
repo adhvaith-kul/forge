@@ -116,7 +116,7 @@ the participant's name colour, or its **initials** (semibold, ≥ 10px, the name
 
 How amber shows: as a plain number (`.nav-count`, `.seg-count`, the sidebar's stage count), an amber dot (`Status`),
 an amber badge on a `Tabs` tab (`.tab-count`), or a 2px amber inner edge on a box that waits (an open CTO question
-`.bc-question`, a ticket's decision bar `.tv-decide`, a waiting org-chart box `.chart-box.tone-attention`; merge reasons
+`.decision-card.is-open`, a ticket's decision bar `.tv-decide`, a waiting org-chart box `.chart-box.tone-attention`; merge reasons
 carry a 2px amber left rule). The Inbox's kind labels are ink-3, not amber. `<mark>` (search hits) keeps the amber tint
 by convention. An unseen change is a cyan dot, never a count. `test/stages.test.ts` pins the sidebar stage tones.
 
@@ -157,8 +157,9 @@ lists and number columns. Inline code in documents is scaled (`--code-inline-doc
 
 **Prose** (`ui/Display.tsx` `Prose`) wraps every reading region — replies, knowledge bodies, wrap-up summaries, the CTO
 chat: line height `--lh-prose`, one `--s-prose` gap between blocks and none between items of one list, measure
-`--reading-measure`; inline code is marked only by a 1px tinted underline (`--code-inline-rule`), no filled chip;
-headings drop the literal `##`. `InlineMarkdown` (`components/Markdown.tsx`) renders one line of an agent's Markdown
+`--reading-measure`. Chat type is Claude Code's: 15/21, blocks 0.75em apart, bold 600. Inline code is Claude Code's grey
+chip (owner's decision 4): 13px mono on `--code-chip` (7.5% ink), radius `--r-code` (4px), padding 1px 4px — the old
+tinted underline read as a link (G14). Headings drop the literal `##`. `InlineMarkdown` (`components/Markdown.tsx`) renders one line of an agent's Markdown
 (a question used as a title) with the same parser, inline elements only.
 
 ### Icons
@@ -417,33 +418,46 @@ bar, all in one column (Space → One column, two edges); the CTO's conversation
   only when the records have it). Unfolded: the confirmed summary, then the messages, read-only. The current chapter's
   divider carries the day of its first message ("Chapter 4 · Today"); later day changes get their own divider.
 - **Messages** (`components/MessageItem.tsx`, `app.css` messages block): no avatar column. **Your messages** are raised boxes
-  on the right (`--msg-owner`, at most 80% or 72ch wide); their recipients and time show on hover. **An agent's reply**
+  on the right with Claude Code's numbers: at most 85% of the column (`--msg-max`), padding 12/16 (`--msg-pad`), radius
+  12 (`--r-msg`), on `--msg-owner` (the hover surface); the box's right edge is the column's right edge (A1). Their
+  recipients and time show on hover. **An agent's reply**
   is plain text (`Prose`) under a name line — a 20px role mark inline before the name, name in the participant's colour, role, time; model, effort and sequence
   number on hover. Reply, Copy, Edit and resend, Retry float in a small toolbar over the message's top right on hover or
   focus. Replies over 24 lines are cut with "Show n more lines" (`messageFooter.ts`). `test/ui-consistency.test.ts`
-  checks that your messages are boxes on the right and replies have no box.
+  checks that your messages are boxes on the right and replies have no box, with these numbers.
+- **Tool activity** (`activitySummary.ts`; Claude Code's "Ran 2 commands, read 2 files ▸"): one folded ink-2 line
+  between a reply's name line and its text — "Read 2 items, searched once, edited 1 item · 1 failed". It is built only
+  from explicit counts: the tool calls per label verb (`server/core/toolLabel.ts` VERBS) that the server counts per run
+  (`RunActivity.summaries`, sent as `activitySummary` with the discussion) — or, once a reply's entries are loaded or
+  streamed, the same count from them — through a fixed verb → phrase table (run → commands, load → skills, the verbs
+  that act on many kinds of thing → items, the query verbs → times). A reply that only reasoned reads "Thought". Open,
+  the full activity (`ActivityPanel`) sits under the line.
 - **Footer:** one wrapping row of change chips (`EditChip`: an outlined box with a Lucide icon — document, screen,
   notes, roadmap — the label cut with …, and the version in mono, never hidden; versions of one document merge into a
-  range "v10 → v11"), then **Activity n**, pending hand-offs and states. A retried failure is one muted line linking to
+  range "v10 → v11"), then pending hand-offs and states. A retried failure is one muted line linking to
   its retry through `meta.retriedAs`.
 - **Activity line:** who is replying, waiting or next (spinner; parts divided by thin rules) with Stop.
 - **Message box** (`components/Composer.tsx`, `app.css` composer block; Claude Code's): a one-line box (`--r-box`,
-  14px, padding 8, 44px tall, on `--surface`) with the text and a 28px square **Send** inside on the right (ink fill
+  14px, padding 8, 44px tall, on `--surface-hover`: `--surface` was only 1.13:1 against the canvas) with the text and a 28px square **Send** inside on the right (ink fill
   when there is text); it grows to twelve lines with Send at the bottom right. **Under the box**, a 28px row aligned to
   its edges: on the left **To:** (recipients, a chip that opens the picker) · the reply mode ("Only when addressed",
   automatic up to n, "Until they settle"; `MODE_LABEL` / `modeLabel` in `lib.ts`); on the right **New topic** (when
   given) and a help button (shortcuts and commands). The row never overflows: the composer is a container and the row
   folds at fixed widths, in this order — < 360px help hides; < 300px the mode keeps only its icon; < 240px the names
   become a count ("To: 2 ▾") — and it wraps rather than overflow. Reply, edit, refused and confirm notices sit as bars
-  above the box. Starters (`starters.ts`) only prefill it.
+  above the box, at the column's width; a bar's text wraps (never cut with …) and its buttons move under the text as
+  one group when the column is narrow (G19). Starters (`starters.ts`) only prefill it.
 - **Confirm bar:** while a closed chapter waits, a bar above the message box (amber border) says "Chapter n closed.
-  <Lead> proposes “title”." with **Confirm**, **Edit…** and **Skip**.
+  <Lead> proposes “title”." with **Confirm**, **Edit…** and **Skip** — all secondary: the page's one strong button is
+  the stage's own action (G8).
 - **Guests:** @suggestions list other rooms' agents as "guest from <Room>"; members and @all first.
 - **Conversation map** (`components/ConversationMap.tsx`, `conversationMap.ts`, `shell.css`; Conductor's size): a 28px
   rail beside the column — a 16px gutter to the right of a centred column, or in the pane's right gutter (just left of
   the scrollbar) when the column is left-anchored (Space → One column, two edges); it never covers text. **One tick per message you sent** (`authorKind === 'owner'`, notices excluded) across
-  **every chapter** of the room, in order; chapters are apart by a small gap and each starts with a longer tick (14px,
-  `--ink-3`, 24px) for the chapter itself. Your messages' ticks are 20px × 2px lines (`--map-line`, 3:1) in 8px hit rows; those
+  **every chapter** of the room, in order. Every tick is at the same 8px pitch. Each chapter is a timeline segment: a
+  1px spine (`--map-line`) down its left edge, a 5px `--ink-3` dot at its top for the chapter itself, its ticks
+  branching off the spine; chapters are 16px apart, so the spine breaks between them. (G6: a group of three equal
+  lines with gaps between groups read as a ☰ menu icon.) Your messages' ticks are 20px × 2px lines (`--map-line`, 3:1) in 8px hit rows; those
   whose message (`#m-<id>`) is on screen are `--ink` (measured on scroll and resize, nothing guessed). Past chapters'
   messages come from `GET /rooms/:id/map` (per chapter: id, seq, time, first line ≤ 120 characters cut at the first
   newline); the current chapter's from its live messages. Shown from two of your messages in the room.
@@ -625,10 +639,14 @@ not in the owner's checkout), the **Work mode** switch, ⋯ Build settings. Agen
   when opened; reviewer findings sit under the line their explicit `file:line` names.
 - **Agents**: the team table (or the Chart) in a `SplitView`; an agent's transcript in the side panel (hidden until
   an agent is chosen); the reply box shows for an agent waiting for input. Groups: Needs you · In progress · Done.
-- **CTO**: the conversation in the room's message style (your messages as boxes on the right, the CTO's as plain text;
-  status posts marked "status update"), questions inline (an open one has the amber inner edge, `.bc-question`) with an
-  "n open questions · Answer" bar above the message box, which is the same box as the rooms' (To: CTO, Send). The side
-  panel holds **Decisions · Notes**.
+- **CTO**: the rooms' chat component — the same column, message box (To: CTO, Send), the CTO's role mark (Compass,
+  `CTO_PERSON`) and the conversation map (`MapRail`, one segment for the whole thread). Your messages are boxes on the
+  right, the CTO's plain text; status posts are marked "status update". Its questions sit inline as the shared
+  **decision card** (`components/DecisionCard.tsx`, also in a ticket and the Inbox): a Card at the column's width,
+  radius 12, padding 12/16, the asker's mark · "CTO asks" · time · what it blocks, the question, the options as radios
+  (3:1 rings), a note and a secondary **Answer**; while open it has the amber inner edge. The "n open questions ·
+  Answer" bar above the message box shows only for open questions whose card is off screen (measured on scroll and
+  resize). The side panel holds **Decisions · Notes**.
 - **Chart overflow:** when the chart is wider than its card, "← n" and "n more columns →" buttons sit above it; n counts
   the column heads actually cut (measured on scroll and resize).
 

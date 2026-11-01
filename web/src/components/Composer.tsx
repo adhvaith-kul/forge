@@ -173,7 +173,7 @@ export function Composer({ people, guests = [], guestRoom, onNewTopic, top, disc
       )}
       {refused && (
         <div className="composer-bar is-error" role="alert">
-          <Icon name="close" size={14} /><span className="clip">Not sent: {refused}</span>
+          <Icon name="close" size={14} /><span>Not sent: {refused}</span>
           {!workMode && <LinkButton size="sm" onClick={() => openWork()}>Open Build</LinkButton>}
           <IconButton label="Dismiss" icon="close" size="sm" onClick={() => setRefused(null)} />
         </div>
@@ -181,7 +181,7 @@ export function Composer({ people, guests = [], guestRoom, onNewTopic, top, disc
       {replyTo && !editing && (
         <div className="composer-bar">
           <Icon name="reply" size={14} />
-          <span className="clip">Replying to <strong>{replyTo.authorKind === 'owner' ? 'yourself' : byId.get(replyTo.participantId ?? '')?.name ?? 'message'}</strong>: {replyTo.text.slice(0, 120)}</span>
+          <span>Replying to <strong>{replyTo.authorKind === 'owner' ? 'yourself' : byId.get(replyTo.participantId ?? '')?.name ?? 'message'}</strong>: {replyTo.text.slice(0, 120)}</span>
           <IconButton label="Cancel reply" icon="close" size="sm" onClick={onClearReply} />
         </div>
       )}

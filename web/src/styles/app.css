@@ -122,9 +122,10 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .msg { position: relative; display: flex; flex-direction: column; gap: var(--py-4); padding: var(--s-2) 0; }
 .msg > * { min-width: 0; }
 .msg + .msg, .msg-retried + .msg, .msg + .msg-retried { margin-top: var(--s-2); }
-/* Yours: a box on the right, at most ~80% wide; the header shows only on hover (time, recipients). */
+/* Yours (Claude Code's numbers): a box on the right, at most 85% of the column, padding 12/16, radius 12, on the hover
+   surface; its right edge is the column's right edge (A1). The header shows only on hover (time, recipients). */
 .msg-owner { align-items: flex-end; }
-.msg-owner > .msg-body { max-width: min(80%, 72ch); padding: var(--py-6) var(--sx-4); border-radius: var(--r-box); background: var(--msg-owner); }
+.msg-owner > .msg-body { max-width: var(--msg-max); padding: var(--msg-pad); border-radius: var(--r-msg); background: var(--msg-owner); }
 .msg-owner > .msg-head { justify-content: flex-end; min-height: 0; height: 0; overflow: visible; }
 .msg-owner > .msg-head > :not(.msg-actions):not(.msg-to) { display: none; }
 .msg-owner > .msg-head > .msg-to { position: absolute; top: calc(-1 * var(--py-6)); right: 0; font-size: var(--text-small); opacity: 0; transition: opacity var(--t-fast) var(--ease); }
@@ -132,6 +133,7 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .msg-owner > .msg-foot { justify-content: flex-end; }
 .msg.flash { animation: flash 1.4s var(--ease); }
 @keyframes flash { 0%, 50% { background: var(--surface-hover); } 100% { background: transparent; } }
+:root[data-motion="reduce"] .msg.flash { animation: none; }
 .msg-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 var(--sx-2); min-height: 20px; font-size: var(--text-small); line-height: 20px; }
 .msg-name { font-size: var(--text-ui); font-weight: var(--w-medium); }
 /* The role mark sits inline before the name, centred on the 20px name line, closer to the name than the other parts. */
@@ -148,6 +150,12 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .msg:hover .msg-actions, .msg:focus-within .msg-actions, .msg-actions.visible { opacity: 1; pointer-events: auto; }
 .msg-actions.visible { position: static; margin-left: auto; padding: 0; border: 0; box-shadow: none; background: none; }
 .msg-body { min-width: 0; overflow-wrap: anywhere; font-size: var(--text-chat); }
+/* The reply's activity in one line (Claude Code's "Ran 2 commands, read 2 files ▸"; activitySummary.ts): ink-2, folded;
+   open, every call under it. */
+.msg-act { display: flex; flex-direction: column; align-items: flex-start; }
+.msg-act-toggle.btn-more { max-width: 100%; min-height: var(--row-sm); justify-content: flex-start; white-space: normal; font-size: var(--text-ui); line-height: var(--lh-ui);
+  color: var(--ink-2); text-align: left; }
+.msg-act > .act { align-self: stretch; margin: var(--py-4) 0 0; }
 .msg.superseded .msg-body { opacity: .5; }
 .msg.optimistic .msg-body { opacity: .7; }
 .msg.optimistic.failed .msg-body { opacity: 1; }
@@ -185,11 +193,11 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .welcome { align-self: center; width: min(560px, 100%); margin: var(--s-8) 0; }
 .welcome p { color: var(--ink-2); font-size: var(--text-ui); }
 .welcome ul { list-style: none; padding: 0; display: flex; flex-direction: column; gap: var(--s-2) var(--sx-2); }
-.welcome li { display: flex; align-items: center; gap: 1ch; flex-wrap: wrap; }
+/* One line per agent (G22): the role cuts with … rather than wrap; the model is in the row's tip. */
+.welcome li { display: flex; align-items: center; gap: 1ch; min-width: 0; white-space: nowrap; }
+.welcome li > .welcome-role { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .welcome-name { font-weight: var(--w-strong); }
-.welcome .welcome-label { margin-bottom: 0; color: var(--ink-3); font-size: var(--text-small); }
 .welcome-role { color: var(--ink-2); }
-.welcome-model { margin-left: auto; color: var(--ink-3); font-size: var(--text-small); }
 
 /* activity line + composer: the replies in progress (a spinner, parts divided by thin rules), then the message box */
 .activity { display: flex; align-items: center; gap: 2ch; flex: none; min-height: var(--row-lg); padding: var(--py-4) 0;
@@ -203,16 +211,20 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 /* The composer: bars (reply, edit, a closed chapter), the message box, and the row under it — all at the column's width.
    It is a container, so the row under the box folds by explicit widths (below). */
 .composer { flex: none; padding: var(--s-2) 0 var(--s-4); container: composer / inline-size; }
-.composer-bar { display: flex; align-items: center; gap: 1ch; padding: var(--py-2) var(--px-2) var(--py-2) 1.25ch; margin-bottom: var(--py-6); border: 1px solid var(--line);
-  border-radius: var(--r-control); background: var(--surface); font-size: var(--text-small); color: var(--ink-2); }
-.composer-bar > span { flex: 1; min-width: 0; }
-.composer-bar .clip { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A bar above the box (replying, editing, refused, a closed chapter): the column's width, never cut — its text wraps and
+   its buttons move under the text when the column is narrow (G19). */
+.composer-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--py-4) 1ch; padding: var(--py-2) var(--px-2) var(--py-2) 1.25ch; margin-bottom: var(--py-6); border: 1px solid var(--line);
+  border-radius: var(--r-control); background: var(--surface); font-size: var(--text-small); line-height: var(--lh-small); color: var(--ink-2); }
+.composer-bar > svg { flex: none; }
+.composer-bar > span { flex: 1 1 24ch; min-width: 0; overflow-wrap: anywhere; }
+.composer-bar > .btn, .composer-bar > .icon-btn { flex: none; }
+.composer-bar-actions { flex: none; display: flex; gap: 1ch; margin-left: auto; }
 /* A closed chapter waiting for the owner's confirmation: amber, the needs-you colour. */
 .composer-bar.is-attention { border-color: color-mix(in srgb, var(--draft) 45%, var(--line)); }
 /* The message box (Claude Code's): one line, 44px (padding 8 around the 28px Send square, on the right), growing with
    the text to twelve lines; Send stays at the bottom right. Its hairline is an inset shadow, so it adds no height. */
 .composer-box { --box-line: var(--line-strong); position: relative; display: flex; align-items: flex-end; gap: var(--sx-2); padding: var(--s-2);
-  border-radius: var(--r-box); background: var(--surface); box-shadow: inset 0 0 0 1px var(--box-line); transition: box-shadow var(--t-fast) var(--ease); }
+  border-radius: var(--r-box); background: var(--surface-hover); box-shadow: inset 0 0 0 1px var(--box-line); transition: box-shadow var(--t-fast) var(--ease); }
 .composer-box:focus-within { --box-line: var(--frame); }
 .composer-box > .send-btn { flex: none; }
 .input-wrap { position: relative; flex: 1; min-width: 0; display: flex; padding-left: var(--s-1); }
@@ -617,14 +629,24 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .cto-section { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: var(--s-2) var(--sx-2); padding: var(--s-2) 1ch 0 0; }
 .cto-section > .row .hint { flex: 1 1 24ch; }
 .composer-bar.is-error { color: var(--danger); border-color: var(--danger); }
-.cto-q { padding-left: 0; }
-.cto-q.is-answered { opacity: .8; }
-.cto-q-who { font-weight: var(--w-strong); color: var(--draft); }
-.cto-q.is-answered .cto-q-who { color: var(--ink-2); }
-.cto-q-text { font-size: var(--text-ui); line-height: var(--lh-ui); }
-.cto-q-text :first-child { margin-top: 0; } .cto-q-text :last-child { margin-bottom: 0; }
-.cto-q-answer { margin: 0; font-size: var(--text-small); }
-.cto-q-form { display: flex; flex-direction: column; gap: var(--s-2) var(--sx-2); }
+/* The decision card (components/DecisionCard.tsx): one look for every question put to the owner (the CTO's questions in
+   its conversation, a ticket and the Inbox). A Card at the column's width, radius 12 and padding 12/16 like your
+   messages (Claude Code's); while open, the amber edge only (the needs-you colour, no amber fill). Radios draw their
+   ring in --control-border (3:1, ui.css). */
+.card.decision-card { gap: var(--s-2); padding: var(--msg-pad); border-radius: var(--r-msg); }
+.chat-inner > .decision-card { margin: var(--s-2) 0; }
+.decision-card.is-open { box-shadow: inset 2px 0 0 var(--draft); }
+.decision-card .card-body { gap: var(--s-2); }
+.dc-head { display: flex; align-items: center; flex-wrap: wrap; gap: 0 var(--sx-2); min-height: 20px; font-size: var(--text-small); line-height: 20px; }
+.dc-head > .role-mark { margin-right: calc(var(--sx-1) - var(--sx-2)); }
+.dc-who { font-size: var(--text-ui); font-weight: var(--w-medium); color: var(--ink); }
+.dc-meta { color: var(--ink-3); }
+.dc-question .md { font-size: var(--text-chat); line-height: var(--lh-chat); }
+.dc-question .md > * + * { margin-top: .75em; }
+.dc-answer { margin: 0; font-size: var(--text-small); line-height: var(--lh-small); color: var(--ink-2); }
+.dc-answer strong { color: var(--ink); font-weight: var(--w-strong); }
+.dc-form { display: flex; flex-direction: column; gap: var(--s-2); }
+.dc-actions { display: flex; justify-content: flex-end; }
 .cto-older { display: flex; flex-direction: column; gap: var(--s-2) var(--sx-2); }
 .cto-form { padding: var(--s-2) 0; }
 .cto-dec header { flex-wrap: nowrap; }
@@ -925,6 +947,9 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .starters-label { grid-row: 1 / span 3; line-height: var(--row-xs); color: var(--ink-3); }
 .starters > .starter { grid-column: 2; justify-self: start; }
 .starters-label::after { content: ":"; }
+/* Under the message box in an empty chat (ChatGPT's new chat): inside the column's edges; a long starter cuts with …. */
+.conv-foot > .starters, .composer > .starters { min-width: 0; max-width: 100%; margin-bottom: var(--s-4); }
+:is(.conv-foot, .composer) > .starters .starter { max-width: 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .starter { height: auto; min-height: var(--row-xs); white-space: normal; text-align: left; color: var(--ink-2); }
 
 /* A reply's roadmap changes, highlighted from its chip (Plan's change list). */

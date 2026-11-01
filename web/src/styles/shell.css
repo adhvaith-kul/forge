@@ -129,18 +129,23 @@
 .conv-foot { position: sticky; bottom: 0; z-index: 3; display: flex; flex-direction: column; background: var(--canvas); }
 
 /* Conversation map (components/ConversationMap.tsx): a 28px rail along the conversation's right side (placement above),
-   just left of the scroll area's scrollbar when narrow. One tick per message you sent (a 2px line in an 8px hit row),
-   chapters apart by a small gap, each led by a longer tick; ticks of your messages on screen are ink. Centred
-   vertically; when taller than the pane it scrolls by itself. */
+   just left of the scroll area's scrollbar when narrow. One tick per message you sent: Conductor's 20×2 line, one every
+   8px (an 8px hit row), always the same pitch. G6 — a short stack of equal lines must never read as a ☰ menu icon, so
+   each chapter is a segment of a timeline: a 1px spine down its left edge, a 5px dot at its top (the chapter mark) and
+   its ticks branching off the spine; chapters are 16px apart (two pitches), so the spine breaks between them. Ticks of
+   your messages on screen are ink. Lines and the spine are --map-line (3:1 against the canvas, palettes.mjs); the dot
+   is ink-3. Centred vertically; when taller than the pane the rail scrolls by itself. */
 .conv-map { position: absolute; top: 0; bottom: 0; right: var(--cm-scrollbar, 0px); z-index: 2; width: var(--cm-w); display: flex; flex-direction: column; justify-content: center; pointer-events: none; }
-.cm-list { position: relative; max-height: 100%; overflow-y: auto; scrollbar-width: none; display: flex; flex-direction: column; gap: var(--s-3); padding-block: var(--s-4); pointer-events: auto; }
-.cm-chapter { display: flex; flex-direction: column; }
-.cm-tick.row-btn { flex: none; display: flex; align-items: center; justify-content: center; height: 8px; padding: 0; border-radius: 0; }
+.cm-list { position: relative; max-height: 100%; overflow-y: auto; scrollbar-width: none; display: flex; flex-direction: column; gap: 16px; padding-block: var(--s-4); pointer-events: auto; }
+.cm-chapter { position: relative; display: flex; flex-direction: column; }
+/* The spine: from the dot's centre to the last tick's centre, through the ticks' left ends. */
+.cm-chapter::before { content: ""; position: absolute; left: 3px; top: 4px; bottom: 3px; width: 1px; background: var(--map-line); pointer-events: none; }
+.cm-tick.row-btn { position: relative; flex: none; display: flex; align-items: center; justify-content: flex-start; height: 8px; padding: 0 0 0 3px; border-radius: 0; }
 .cm-tick.row-btn:hover:not(:disabled):not(.is-selected) { background: transparent; }
 .cm-tick:focus-visible { outline-offset: -1px; }
-.cm-line { display: block; width: 20px; height: 2px; border-radius: 1px; background: var(--map-line); transition: background var(--t-fast) var(--ease); }
-.cm-tick-chapter .cm-line { width: 24px; background: var(--ink-3); }
-.cm-tick:hover .cm-line, .cm-tick:focus-visible .cm-line { background: var(--ink-2); }
+.cm-line { display: block; width: 20px; height: 2px; border-radius: 0 1px 1px 0; background: var(--map-line); transition: background var(--t-fast) var(--ease); }
+.cm-dot { display: block; width: 5px; height: 5px; margin-left: -1px; border-radius: 50%; background: var(--ink-3); transition: background var(--t-fast) var(--ease); }
+.cm-tick:hover :is(.cm-line, .cm-dot), .cm-tick:focus-visible :is(.cm-line, .cm-dot) { background: var(--ink-2); }
 .cm-tick.is-lit .cm-line { background: var(--ink); }
 /* A5 (see RoomConversation above): the wide placement. */
 @container conv (min-width: 780px) {

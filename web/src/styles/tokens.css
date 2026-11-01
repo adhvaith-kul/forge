@@ -14,6 +14,10 @@
   /* messages: the owner's own messages are raised boxes on the right; replies are plain text under a name line */
   --msg-hover: color-mix(in srgb, var(--ink) 3%, transparent);
   --msg-owner: var(--surface-hover);
+  /* Your message's box (Claude Code's, measured Nov 2026): radius 12, padding 12/16, at most 85% of the column. */
+  --r-msg: 12px; --msg-pad: 12px 16px; --msg-max: 85%;
+  /* Inline code in chat (Claude Code's chip, owner's decision 4): 13px mono on a 7.5% ink chip, radius 4, padding 1/4. */
+  --code-chip: color-mix(in srgb, var(--ink) 7.5%, transparent); --r-code: 4px;
   --scrim: color-mix(in srgb, var(--desk) 72%, transparent);
 
   /* Settings → Appearance (set on <html> by theme.ts): text size (--fs, a factor of the sizes below), line spacing
@@ -105,8 +109,6 @@
   --gap-pane: 6px;
   /* The checkbox square; text that hangs under a checkbox's label indents by this plus 1ch. */
   --check-w: 15px;
-  /* L1: inline code in chat prose is marked only by a subtle 1px underline in a tint (no fill, no padding box). */
-  --code-inline-rule: color-mix(in srgb, var(--syn-string) 45%, transparent);
 }
 
 /* Compact density (Settings → Appearance → Density: Compact; Comfortable is the default): the densest layout — one text row

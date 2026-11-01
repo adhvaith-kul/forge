@@ -2,7 +2,8 @@
 // duration and a Details disclosure holding the raw arguments and result; the reasoning folded into one Thinking row.
 // Labels are built on the server by each tool's describe() from its structured arguments (server/core/toolLabel.ts);
 // nothing here interprets text. Rows recorded before labels existed show the tool name and raw arguments, as before.
-// Live inside a running reply, and afterwards behind the "Activity n" toggle in the message's footer row.
+// Live inside a running reply, and afterwards behind the reply's one-line summary ("Ran 2 commands, read 3 items ▸",
+// activitySummary.ts) above its text.
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ActivityEntry, ToolLabel, ToolLink } from '../types.ts';
 import { Button, Icon, LinkButton, SectionHeader, cx } from '../ui/index.ts';
@@ -233,7 +234,7 @@ export function LiveActivity({ runId }: { runId: string }) {
   );
 }
 
-/** On a finished reply, under its footer when the footer's Activity toggle is on: the stored activity (loaded once). */
+/** On a finished reply, under its summary line when that is open: the stored activity (loaded once). */
 export function ActivityPanel({ runId }: { runId: string }) {
   const entries = useStore(s => s.activity[runId]);
   useEffect(() => { if (!entries) void attempt(() => loadRunActivity(runId)); }, [entries, runId]);

@@ -1,23 +1,26 @@
-// Build › CTO: the CTO's conversation with the same anatomy as the other rooms (avatar, name, time, body; the room's
-// scroll, reading width and composer), its status posts in the timeline, and its questions inline where it asked them
-// (answered in place; open ones also pinned above the composer). Decisions and Notes sit in the workspace's right column.
+// Build › CTO: the CTO's conversation on the rooms' chat component (the same column, message box, role mark — Compass —
+// and conversation map), its status posts in the timeline, and its questions inline where it asked them as the shared
+// decision card (answered in place; a bar above the box points at open ones only while their card is off screen). Decisions and Notes sit in the workspace's right column.
 // Its model, effort, repository and reset are in Build's ⋯ (BuildSettingsDialog). Explicit server fields only.
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { api } from '../../api.ts';
 import { attempt, loadReview, readPref, refreshCto, setState, useStore, writePref } from '../../store.ts';
 import type { CtoDecision, CtoNote, CtoNoteLog, CtoQuestion, CtoView, Ticket } from '../../types.ts';
-import { PALETTE, timeLabel } from '../../lib.ts';
+import { CTO_PERSON, timeLabel } from '../../lib.ts';
 import { StarterChips } from '../Starters.tsx';
 import { Markdown } from '../Markdown.tsx';
 import {
-  Prose, Button, Checkbox, ClaudeStar, Chip, IconButton, ParticipantName, RadioGroup, Segmented, SplitView, Tag, confirmAction, cx,
+  Prose, Button, Checkbox, ClaudeStar, IconButton, ParticipantName, RoleMark, Segmented, SplitView, confirmAction, cx,
 } from '../../ui/index.ts';
+import { DecisionCard } from '../DecisionCard.tsx';
+import { MapRail, type RailGroup } from '../ConversationMap.tsx';
+import { firstLine } from '../../conversationMap.ts';
+import { chapterDate } from '../../chapters.ts';
+import { scrollMotion } from '../../theme.ts';
 import { is } from '../../shortcuts.ts';
 import { NOTE_KEY, NOTE_MAX, clip, ctoState } from './shared.tsx';
 import { toast } from '../../store.ts';
 
-/** The CTO's colour slot (violet) in the room anatomy. */
-const CTO_COLOR = PALETTE[2];
 export const CTO_WS = 'build-cto';
 type Side = 'decisions' | 'notes';
 
@@ -71,15 +74,18 @@ function CtoConversation({ cto, workMode, jumpToQuestions }: { cto: CtoView; wor
     ...cto.questions.map(q => ({ kind: 'question' as const, id: q.id, at: q.createdAt, q })),
   ].sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id)), [cto.messages, cto.statusPosts, cto.questions]);
   const open = cto.questions.filter(q => q.status === 'open');
+  // Open questions whose card is not on screen (measured against the scroll area): only those need the bar above the box.
+  const offscreen = useOffscreen(scroller, open.map(q => `cq-${q.id}`));
   useLayoutEffect(() => { scroller.current?.scrollTo({ top: scroller.current.scrollHeight }); }, [items.length, cto.session.busy]);
   useEffect(() => { writePref(`ctoDraft.${pid}`, text); }, [text, pid]);
-  const jump = () => {
-    const el = open[0] && document.getElementById(`cq-${open[0].id}`);
-    el?.scrollIntoView({ block: 'center' });
-    el?.querySelector<HTMLElement>('input, textarea')?.focus();
+  const jump = (id = open[0]?.id) => {
+    const el = id && document.getElementById(`cq-${id}`);
+    if (!el) return;
+    el.scrollIntoView({ block: 'center', behavior: scrollMotion() });
+    el.querySelector<HTMLElement>('input, textarea')?.focus({ preventScroll: true });
   };
   // Opened from the Inbox's "CTO question" (ctoTab 'questions'): go to the first open question once.
-  useEffect(() => { if (jumpToQuestions) { requestAnimationFrame(jump); setState({ ctoTab: 'decisions' }); } }, [jumpToQuestions]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (jumpToQuestions) { requestAnimationFrame(() => jump()); setState({ ctoTab: 'decisions' }); } }, [jumpToQuestions]); // eslint-disable-line react-hooks/exhaustive-deps
   const send = async () => {
     const t = text.trim();
     if (!t || busy) return;
@@ -88,6 +94,15 @@ function CtoConversation({ cto, workMode, jumpToQuestions }: { cto: CtoView; wor
     catch (e) { setError((e as Error).message); }
     finally { setBusy(false); }
   };
+  // The map: one thread (the CTO's conversation has no chapters), one tick per message you sent.
+  const groups = useMemo<RailGroup[]>(() => {
+    const turns = cto.messages.filter(m => m.role === 'owner').map((m, i) => ({ id: m.id, seq: i + 1, createdAt: m.createdAt, firstLine: firstLine(m.text) }));
+    const day = chapterDate(turns[0]?.createdAt ?? new Date().toISOString());
+    return [{ id: 'cto', name: 'Start of the CTO conversation', tip: 'Start of the conversation', context: `CTO · ${day}`, day, turns,
+      open: () => scroller.current?.scrollTo({ top: 0, behavior: scrollMotion() }) }];
+  }, [cto.messages]);
+  const owned = groups[0].turns.length;
+  const waiting = open.filter(q => offscreen.has(`cq-${q.id}`));
   return (
     <div className="room-conv">
       <div className="chat-area">
@@ -96,26 +111,25 @@ function CtoConversation({ cto, workMode, jumpToQuestions }: { cto: CtoView; wor
         <div className="conv-col">
         <div className="chat-inner">
           <CtoStateLine cto={cto} workMode={workMode} />
-          {items.length === 0 && <>
+          {items.length === 0 && (
             <p className="hint bc-empty">Ask the CTO what is being built, what is blocked, or to plan the next tickets. It can read the roadmap, tickets, agent transcripts and the repository, but can't change code.</p>
-            {workMode && <StarterChips stage="build" onPick={t => { setText(t); requestAnimationFrame(() => input.current?.focus()); }} />}
-          </>}
+          )}
           {items.map(i => i.kind === 'question'
-            ? <div key={i.id} id={`cq-${i.id}`} className="bc-question"><QuestionCard q={i.q} tickets={tickets} /></div>
+            ? <QuestionCard key={i.id} id={`cq-${i.id}`} q={i.q} tickets={tickets} />
             : i.kind === 'msg' && i.role === 'app' ? <div key={i.id} className="notice" role="status">{i.text}</div>
               : <CtoMessage key={i.id} item={i} />)}
           {cto.session.busy && <p className="bc-working"><ClaudeStar /> CTO is working{cto.pendingEvents ? ` · ${cto.pendingEvents} more queued` : ''}</p>}
         </div>
         <div className="conv-foot">
       <div className="composer">
-        {open.length > 0 && (
-          <div className="composer-bar bc-open">
-            <span>{open.length} open question{open.length === 1 ? '' : 's'} from the CTO</span>
-            <span className="spacer" />
-            <Chip onClick={jump}>Answer</Chip>
+        {/* Only while an open question's card is off screen; with the card in view, the card is the place to answer. */}
+        {waiting.length > 0 && (
+          <div className="composer-bar bc-open" role="status">
+            <span>{waiting.length} open question{waiting.length === 1 ? '' : 's'} from the CTO</span>
+            <Button size="sm" onClick={() => jump(waiting[0].id)}>Answer</Button>
           </div>
         )}
-        {error && <div className="composer-bar is-error" role="alert"><span className="clip">Not sent: {error}</span>
+        {error && <div className="composer-bar is-error" role="alert"><span>Not sent: {error}</span>
           <IconButton label="Dismiss" icon="close" size="sm" onClick={() => setError(null)} /></div>}
         {workMode ? (<>
           <div className="composer-box">
@@ -126,8 +140,10 @@ function CtoConversation({ cto, workMode, jumpToQuestions }: { cto: CtoView; wor
             <IconButton label="Send" icon="send" className="send-btn" disabled={!text.trim() || busy} onClick={() => void send()} />
           </div>
           <div className="composer-tools">
-            <span className="to-chip fixed"><span className="to-label">To</span><span className="to-name">CTO</span></span>
+            <span className="to-chip fixed"><span className="to-label">To</span><span className="to-name"><RoleMark p={CTO_PERSON} size={18} />CTO</span></span>
           </div>
+          {/* An empty conversation: the starters as chips under the box (as in the rooms). */}
+          {items.length === 0 && <StarterChips stage="build" onPick={t => { setText(t); requestAnimationFrame(() => input.current?.focus()); }} />}
         </>) : (
           <p className="hint bc-off">The CTO answers messages when Work mode is on (the switch in Build's header).</p>
         )}
@@ -135,20 +151,53 @@ function CtoConversation({ cto, workMode, jumpToQuestions }: { cto: CtoView; wor
         </div>
         </div>
       </div>
+      {/* One tick per message you sent (ConversationMap.tsx MapRail); hidden below two. */}
+      {owned >= 2 && <MapRail scroller={scroller} groups={groups} onJump={() => {}} />}
       </div>
     </div>
   );
 }
 
-/** One message or status post in the room anatomy (docs/DESIGN.md → Message anatomy). */
+/**
+ * The ids among `ids` whose element is not (even partly) inside the scroll area's viewport, kept current on scroll and
+ * resize. Measured with getBoundingClientRect; an id with no element counts as off screen.
+ */
+function useOffscreen(scroller: RefObject<HTMLDivElement | null>, ids: string[]): Set<string> {
+  const key = ids.join(' ');
+  const [off, setOff] = useState('');
+  useEffect(() => {
+    const sc = scroller.current;
+    if (!sc || !key) { setOff(''); return; }
+    let frame = 0;
+    const measure = () => {
+      const box = sc.getBoundingClientRect();
+      const next = key.split(' ').filter(id => {
+        const r = document.getElementById(id)?.getBoundingClientRect();
+        return !r || r.bottom <= box.top || r.top >= box.bottom;
+      }).join(' ');
+      setOff(prev => (prev === next ? prev : next));
+    };
+    const schedule = () => { cancelAnimationFrame(frame); frame = requestAnimationFrame(measure); };
+    schedule();
+    sc.addEventListener('scroll', schedule, { passive: true });
+    const ro = new ResizeObserver(schedule);
+    ro.observe(sc);
+    if (sc.firstElementChild) ro.observe(sc.firstElementChild);
+    return () => { cancelAnimationFrame(frame); sc.removeEventListener('scroll', schedule); ro.disconnect(); };
+  }, [scroller, key]);
+  return useMemo(() => new Set(off.split(' ').filter(Boolean)), [off]);
+}
+
+/** One message or status post in the room anatomy (docs/DESIGN.md → Message anatomy): the CTO's role mark (Compass), its name. */
 function CtoMessage({ item }: { item: Extract<Item, { kind: 'msg' | 'post' }> }) {
   const owner = item.kind === 'msg' && item.role === 'owner';
   const name = owner ? 'You' : 'CTO';
   return (
-    <article className={cx('msg', owner && 'msg-owner', item.kind === 'post' && 'bc-post')} aria-label={`${name}${item.kind === 'post' ? ', status update' : ''}`}>
+    <article id={`m-${item.id}`} className={cx('msg', owner && 'msg-owner', item.kind === 'post' && 'bc-post')} aria-label={`${name}${item.kind === 'post' ? ', status update' : ''}`}>
       <header className="msg-head">
-        {owner ? <span className="msg-name msg-you">You</span> : <ParticipantName className="msg-name" color={CTO_COLOR}>CTO</ParticipantName>}
-        {item.kind === 'post' && <span className="msg-role">status update</span>}
+        {!owner && <RoleMark p={CTO_PERSON} />}
+        {owner ? <span className="msg-name msg-you">You</span> : <ParticipantName className="msg-name" color={CTO_PERSON.color}>CTO</ParticipantName>}
+        {!owner && <span className="msg-role">{item.kind === 'post' ? 'status update' : CTO_PERSON.roleTitle}</span>}
         <span className="msg-time" data-tip={new Date(item.at).toLocaleString()}>{timeLabel(item.at)}</span>
       </header>
       <Prose className={cx('msg-body', owner && 'is-owner')}>{owner ? <span className="pre-wrap">{item.text}</span> : <Markdown text={item.text} />}</Prose>
@@ -156,46 +205,25 @@ function CtoMessage({ item }: { item: Extract<Item, { kind: 'msg' | 'post' }> })
   );
 }
 
-/** A CTO question with its answer options. Shared by the Questions tab and the Review inbox. */
-export function QuestionCard({ q, tickets, onAnswered }: { q: CtoQuestion; tickets?: Ticket[]; onAnswered?: () => void }) {
-  const [option, setOption] = useState<string>(q.options.length ? '' : 'none');
-  const [note, setNote] = useState('');
-  const [busy, setBusy] = useState(false);
-  const answered = q.status === 'answered';
-  const submit = async () => {
-    const o = option === '' || option === 'none' ? undefined : Number(option);
-    if (o === undefined && !note.trim()) return;
-    setBusy(true);
-    const r = await attempt(() => api.answerQuestion(q.id, { option: o, text: note.trim() || undefined }));
-    setBusy(false);
-    if (r) { toast('Answer sent to the CTO', 'info'); void refreshCto(); void loadReview().catch(() => {}); onAnswered?.(); }
-  };
+/**
+ * A CTO question as the shared decision card (DecisionCard.tsx): in the CTO's conversation, a ticket and the Inbox.
+ * Its options are radios; a note goes with the choice, or is the answer when there are no options.
+ */
+export function QuestionCard({ q, tickets, onAnswered, id }: { q: CtoQuestion; tickets?: Ticket[]; onAnswered?: () => void; id?: string }) {
   // Ticket titles when the Work data is loaded; otherwise just how many tickets wait on the answer.
-  const titles = q.blocksTickets.map(id => tickets?.find(t => t.id === id)?.title);
+  const titles = q.blocksTickets.map(t => tickets?.find(x => x.id === t)?.title);
   const blocked = titles.every(Boolean) ? titles as string[] : q.blocksTickets.length ? [`${q.blocksTickets.length} ticket${q.blocksTickets.length === 1 ? '' : 's'}`] : [];
+  const answer = async (option: number | undefined, note: string) => {
+    const r = await attempt(() => api.answerQuestion(q.id, { option, text: note || undefined }));
+    if (!r) return false;
+    toast('Answer sent to the CTO', 'info'); void refreshCto(); void loadReview().catch(() => {}); onAnswered?.();
+    return true;
+  };
   return (
-    <article className={cx('kb-item cto-q', answered && 'is-answered')}>
-      <header><span className="cto-q-who">CTO asks</span><span className="hint">{timeLabel(q.createdAt)}</span>
-        {blocked.length > 0 && <span className="hint">blocks {blocked.join(', ')}</span>}</header>
-      <div className="cto-q-text"><Markdown text={q.text} /></div>
-      {answered ? (
-        <p className="cto-q-answer"><Tag>Your answer</Tag>{' '}
-          {q.answerOption !== null ? <strong>{q.options[q.answerOption]}</strong> : null}{q.answerOption !== null && q.answerText ? ' — ' : ''}{q.answerText}
-          {q.answeredAt && <span className="hint"> · {timeLabel(q.answeredAt)}</span>}</p>
-      ) : (
-        <div className="cto-q-form">
-          {q.options.length > 0 && (
-            <RadioGroup label="Your answer" value={option} onChange={setOption}
-              options={q.options.map((o, i) => ({ value: String(i), label: o }))} />
-          )}
-          <textarea className="control" rows={2} value={note} onChange={e => setNote(e.target.value)}
-            placeholder={q.options.length ? 'Add a note (optional)' : 'Your answer'} aria-label={q.options.length ? 'Note for the CTO' : 'Your answer'} />
-          <div className="row"><span className="spacer" />
-            <Button variant="primary" size="sm" loading={busy} disabled={(option === '' || option === 'none') && !note.trim()} onClick={() => void submit()}>Answer</Button>
-          </div>
-        </div>
-      )}
-    </article>
+    <DecisionCard id={id} asker={CTO_PERSON} askedAt={q.createdAt} context={blocked.length > 0 ? `blocks ${blocked.join(', ')}` : undefined}
+      question={q.text} options={q.options.map(o => ({ label: o }))}
+      answered={q.status === 'answered' ? { option: q.answerOption !== null ? q.options[q.answerOption] : null, text: q.answerText, at: q.answeredAt } : null}
+      onAnswer={answer} />
   );
 }
 
