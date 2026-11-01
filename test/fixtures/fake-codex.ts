@@ -71,8 +71,13 @@ rl.on('line', (line) => {
       return note('thread/started', { thread: thread('th_main') });
     case 'turn/start':
       reply({ turn: { id: 'turn1', status: 'inProgress' } });
-      // What a reviewer could read in its working directory: the context file the app writes for reviewers.
-      if (threadCwd) { const f = path.join(threadCwd, '.assembly-line-review', 'design.md'); log({ reviewContext: fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : null }); }
+      // What this agent can read in its working directory: each context file the app writes (documents.ts CONTEXT_FILES),
+      // read by the path its prompt gives, relative to the thread's cwd (as a reviewer's shell `cat` would).
+      if (threadCwd) {
+        const files: Record<string, string | null> = {};
+        for (const name of ['spec', 'design', 'tech']) { const f = path.join(threadCwd, '.assembly-line', 'context', `${name}.md`); files[name] = fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : null; }
+        log({ contextFiles: files, cwd: threadCwd });
+      }
       if (m.params.outputSchema && env.FAKE_SCRIPT) return scriptedTurn();
       return runTurn(m.params.input?.[0]?.text ?? '');
     case 'turn/interrupt':

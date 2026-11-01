@@ -9,6 +9,7 @@ import type { AgentStore } from '../store.ts';
 import type { Tickets, Ticket } from '../tickets.ts';
 import { TERMINAL_STATES, type AgentNode } from '../types.ts';
 import type { CtoEvent, CtoMemory } from './memory.ts';
+import type { BuildDocuments } from '../documents.ts';
 
 /** The brief's sections, in order. Every fresh session gets exactly these, each one present even when empty. */
 export const BRIEF_SECTIONS = [
@@ -29,6 +30,8 @@ export interface BriefDeps {
   store: Store; roadmap: Roadmap; tickets: Tickets; agents: AgentStore; memory: CtoMemory;
   /** The project's reviews-and-merging settings (owner-set). */
   projectSettings?: (projectId: string) => OrchSettings;
+  /** The project's documents at their approved versions (§3.7f). */
+  documents?: BuildDocuments;
 }
 
 /** The owner's reviews-and-merging settings, as the CTO sees them (brief section and settings_get). */
@@ -70,7 +73,7 @@ export function agentLine(n: AgentNode): string {
     `${n.ticketId ? ` · ticket ${n.ticketId}` : ''} · ${n.tokens.total} tokens`;
 }
 
-function specLinks(nodes: TreeNode[], type: 'spec' | 'tech' = 'spec', out: string[] = []): string[] {
+function specLinks(nodes: TreeNode[], type: 'spec' | 'tech' | 'design' = 'spec', out: string[] = []): string[] {
   for (const n of nodes) {
     for (const l of n.links) if (l.type === type) out.push(`- ${n.title} [${n.id}]: document ${l.ref}${l.section ? ` § ${l.section}` : ''}${l.version ? ` v${l.version}` : ''}`);
     specLinks(n.children, type, out);
@@ -99,6 +102,10 @@ export function renderBrief(d: BriefDeps, projectId: string): string {
   const specs = specLinks(tree);
   charter.push('', specs.length ? `Spec links:\n${specs.join('\n')}` : 'Spec links: none recorded on the roadmap yet.');
   // Steps flagged "needs technical design" become Ready only with a "tech" link to an approved technical design.
+  const design = specLinks(tree, 'design');
+  if (design.length) charter.push('', `Design links:\n${design.join('\n')}`);
+  // Every document with its approved version: what document_read returns, and what workers and reviewers get as files.
+  if (d.documents) charter.push('', `Project documents (read them with document_read; Build works only from approved versions, and each ticket's worker and reviewers get its item's linked documents as files):\n${d.documents.list(projectId)}`);
   const tech = specLinks(tree, 'tech');
   if (tech.length) charter.push('', `Technical design links:\n${tech.join('\n')}`);
   const pending = techPending(tree);

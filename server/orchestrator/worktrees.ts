@@ -11,6 +11,7 @@ import path from 'node:path';
 import { git, gitOk } from '../repos/git.ts';
 import { validBranch } from '../repos/repos.ts';
 import { FILE_DIFF_LIMIT, parseDiffFiles, type DiffFileEntry } from './ticketDiff.ts';
+import { CONTEXT_DIR, isContextPath } from './documents.ts';
 
 const SAFE_ID = /^[A-Za-z0-9_-]{1,80}$/;
 
@@ -90,7 +91,7 @@ export class Worktrees {
     if (!SHA.test(base)) throw new WorktreeError('Invalid commit.');
     const diff = await this.wtGit(wt, ['diff', '--name-only', '-z', base, '--']);
     const untracked = await this.wtGit(wt, ['ls-files', '--others', '--exclude-standard', '-z']);
-    return [...new Set([...diff.split('\0'), ...untracked.split('\0')].filter(Boolean))].sort();
+    return [...new Set([...diff.split('\0'), ...untracked.split('\0')].filter(p => p && !isContextPath(p)))].sort();
   }
 
   /** git in a worker's worktree, with its metadata dir passed explicitly. */
@@ -99,9 +100,12 @@ export class Worktrees {
     return gitOk([`--git-dir=${wt.gitDir}`, `--work-tree=${wt.path}`, ...args], { cwd: wt.path, timeoutMs });
   }
 
-  /** Commits everything in the worktree as one output (the app commits; workers cannot run git). Returns the commit SHA. */
+  /**
+   * Commits everything in the worktree as one output (the app commits; workers cannot run git). Returns the commit SHA.
+   * The app's context files (CONTEXT_DIR, documents.ts) are never part of an output: that path is reserved for the app.
+   */
   async commitOutput(wt: { path: string; gitDir: string }, message: string): Promise<string> {
-    await this.wtGit(wt, ['add', '-A', '--', '.']);
+    await this.wtGit(wt, ['add', '-A', '--', '.', `:(exclude)${CONTEXT_DIR}`]);
     await this.wtGit(wt, [...IDENTITY, 'commit', '--allow-empty', '--no-verify', '-q', '-m', message]);
     return (await this.wtGit(wt, ['rev-parse', 'HEAD'])).trim();
   }
@@ -172,7 +176,7 @@ export class Worktrees {
   async changedPaths(worktreePath: string, baseSha: string): Promise<string[]> {
     const diff = await gitOk(['diff', '--name-only', '-z', baseSha, '--'], { cwd: worktreePath });
     const untracked = await gitOk(['ls-files', '--others', '--exclude-standard', '-z'], { cwd: worktreePath });
-    return [...new Set([...diff.split('\0'), ...untracked.split('\0')].filter(Boolean))].sort();
+    return [...new Set([...diff.split('\0'), ...untracked.split('\0')].filter(p => p && !isContextPath(p)))].sort();
   }
 
   /** Whether `branch` merges into `target` without conflicts (git merge-tree; nothing is written to any branch). */

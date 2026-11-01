@@ -24,8 +24,12 @@ export const ALWAYS_DENIED = [
   'Bash(gh:*)', 'Bash(curl:*)', 'Bash(wget:*)', 'Bash(ssh:*)', 'Bash(scp:*)', 'Bash(sudo:*)', 'Bash(rm -rf:*)',
 ];
 
-/** Never writable by workers: the worktree's .git file (it points git at its metadata; the app never reads it, see worktrees.ts). */
-export const WORKER_DENIED = ['Edit(./.git)', 'Edit(./.git/**)', 'Write(./.git)', 'Write(./.git/**)'];
+/**
+ * Never writable by workers: the worktree's .git file (it points git at its metadata; the app never reads it, see
+ * worktrees.ts), and the approved documents the app writes for them (.assembly-line/context, documents.ts).
+ */
+export const WORKER_DENIED = ['Edit(./.git)', 'Edit(./.git/**)', 'Write(./.git)', 'Write(./.git/**)',
+  'Edit(./.assembly-line/context/**)', 'Write(./.assembly-line/context/**)'];
 
 /**
  * Claude Code's own OS sandbox for a worker's Bash commands (names confirmed against Claude Code 2.1.308's settings

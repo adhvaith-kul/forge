@@ -25,6 +25,7 @@ import { designTools, renderDesignContext } from './core/design.ts';
 import { Rooms, chapterSummaryTool } from './core/rooms.ts';
 import { registerRoomRoutes } from './http/api-rooms.ts';
 import { Specialists, renderSpecContext } from './orchestrator/specialists/index.ts';
+import { BuildDocuments } from './orchestrator/documents.ts';
 import { findSection } from './core/artifacts.ts';
 import { BLOCK_OPTION_LABELS, BLOCK_RESOLUTIONS, Roadmap, stageOf, summarizeEvents } from './core/roadmap.ts';
 import { Feedback } from './orchestrator/feedback.ts';
@@ -122,6 +123,8 @@ export async function createApp(opts: AppOptions = {}) {
   });
   const artifacts = new Artifacts(db);
   const mockups = new Mockups(db, artifacts);
+  // The approved documents Build agents work from (docs/ORCHESTRATOR.md §3.7f).
+  const buildDocuments = new BuildDocuments({ artifacts, mockups });
   const mockupFrames = new MockupFrames(mockups);
   const mockupNotes = new MockupNotes(db, mockups);
   const kb = new Knowledge(db);
@@ -334,6 +337,7 @@ export async function createApp(opts: AppOptions = {}) {
     projectSettings: projectId => orchSettings.get(projectId),
     wakeBatchMs: opts.orchestrator?.ctoWakeBatchMs,
     specialists: () => specialists,
+    documents: buildDocuments,
     extraTools: [proposeRunConfigCtoTool({ memory: ctoMemory, configs: runConfigs, changed: runConfigChanged, questionsChanged: projectId => bus.emit({ type: 'cto.updated', projectId, what: 'questions' }) })],
     onQuestionAnswered: q => { if (resolveProposal(runConfigs, runConfigs.byQuestion(q.id), q.answerOption)) runConfigChanged(q.projectId); },
     feedback: () => feedback,
@@ -348,6 +352,7 @@ export async function createApp(opts: AppOptions = {}) {
     askOwner: (projectId, q) => { const question = ctoMemory.ask(projectId, q); bus.emit({ type: 'cto.updated', projectId, what: 'questions' }); return question.id; },
     recordReviewUsage: u => workUsage.recordReview(u),
     designContext: item => renderDesignContext(item, { artifacts, mockups }),
+    documents: buildDocuments,
     specialists: () => specialists,
   });
   const ticketController = controller;
