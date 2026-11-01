@@ -4,7 +4,8 @@ import { api } from '../api.ts';
 import { attempt, clearKbFocus, loadKb, openMessage, setRightTab, toast, useStore } from '../store.ts';
 import { KB_KINDS, type KbHistory, type KbItem, type KbKind } from '../types.ts';
 import { timeLabel } from '../lib.ts';
-import { Prose, Button, Dialog, EmptyState, Icon, Select, Status, confirmAction, type ListOption, SectionHeader, LinkButton, Tag } from '../ui/index.ts';
+import { Prose, Button, Dialog, EmptyState, FileIcon, Icon, Select, Status, confirmAction, type ListOption, SectionHeader, LinkButton, Tag } from '../ui/index.ts';
+import { KB_KIND } from '../fileIcons.ts';
 import { Markdown } from './Markdown.tsx';
 import { scrollMotion } from '../theme.ts';
 
@@ -173,6 +174,7 @@ export function KbCard({ item, review, showKind }: { item: KbItem; review?: bool
   return (
     <article id={`kb-${item.id}`} className={`kb-item ${item.status}`}>
       <header>
+        <FileIcon kind={KB_KIND[item.kind]} />
         <LinkButton look="title" className="kb-title" onClick={() => setOpen(v => !v)} aria-expanded={open}>{item.title}</LinkButton>
         {(review || showKind || item.status !== 'approved') && <Tag>{KIND_SINGULAR[item.kind]}</Tag>}
         {item.status !== 'approved' && item.status !== 'proposed' && <Status kind="neutral">{item.status === 'rejected' ? 'Rejected' : 'Superseded'}</Status>}

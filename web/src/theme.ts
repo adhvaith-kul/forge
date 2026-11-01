@@ -1,17 +1,28 @@
-// Appearance (Settings → Appearance): light/dark mode, the font (interface, chat and documents), text size, line
+// Appearance (Settings → Appearance and Themes): the colour theme (light/dark mode), the file and product icon themes, the font (interface, chat and documents), text size, line
 // spacing, density and motion. There is one colour palette (palettes.css). Saved on the server (GET/PATCH /settings/appearance) and mirrored to localStorage only
 // so the first paint uses the last choice. Applied as attributes and variables on <html>:
-//   data-mode → a block in palettes.css; data-density, data-motion; --font-ui, --fs, --ls, --dn.
+//   data-mode → a block in palettes.css; data-file-icons, data-product-icons, data-density, data-motion; --font-ui, --fs,
+//   --ls, --dn.
 import { useSyncExternalStore } from 'react';
 import { DEFAULT_UI_FONT, canvasMeasure, fontStack, isFontInstalled, type FontChoice, type UiFontId } from './fonts.ts';
 import { loadBundled } from './fontLoaders.ts';
 
 // The appearance types live in appearance.ts (pure), so the shared web types can name them without loading fonts.
-import type { Appearance, Density, LineSpacing, ModePref, MotionPref, TextSize } from './appearance.ts';
-export type { Appearance, Density, LineSpacing, ModePref, MotionPref, TextSize } from './appearance.ts';
+import type { Appearance, Density, FileIconTheme, LineSpacing, ModePref, MotionPref, ProductIconTheme, TextSize } from './appearance.ts';
+export type { Appearance, Density, FileIconTheme, LineSpacing, ModePref, MotionPref, ProductIconTheme, TextSize } from './appearance.ts';
 
 export const MODES: { id: ModePref; label: string }[] = [
   { id: 'system', label: 'System' }, { id: 'light', label: 'Light' }, { id: 'dark', label: 'Dark' },
+];
+/** File icon themes (VS Code's "File Icon Theme"; the tables are in fileIcons.ts). */
+export const FILE_ICON_THEMES: { id: FileIconTheme; label: string; hint: string }[] = [
+  { id: 'assembly-line', label: 'Assembly Line', hint: 'A colour per kind, like VS Code’s Seti' },
+  { id: 'minimal', label: 'Minimal', hint: 'The same icons in grey; only status has colour' },
+];
+/** Product icon themes (VS Code's "Product Icon Theme"; the tables are in ui/icons.ts). */
+export const PRODUCT_ICON_THEMES: { id: ProductIconTheme; label: string; hint: string }[] = [
+  { id: 'lucide', label: 'Lucide', hint: 'Line icons' },
+  { id: 'codicons', label: 'Codicons', hint: 'VS Code’s own icons' },
 ];
 export const TEXT_SIZES: { id: TextSize; label: string }[] = [
   { id: 90, label: 'Small' }, { id: 100, label: 'Default' }, { id: 110, label: 'Large' }, { id: 120, label: 'Larger' },
@@ -29,7 +40,7 @@ export const MOTIONS: { id: MotionPref; label: string }[] = [
 
 const KEY = 'al.appearance';
 export const DEFAULT_APPEARANCE: Appearance = {
-  mode: 'system', uiFont: { kind: 'bundled', id: DEFAULT_UI_FONT },
+  mode: 'system', fileIcons: 'assembly-line', productIcons: 'lucide', uiFont: { kind: 'bundled', id: DEFAULT_UI_FONT },
   textSize: 100, lineSpacing: 'normal', density: 'comfortable', motion: 'system',
 };
 const media = typeof matchMedia === 'function' ? matchMedia('(prefers-color-scheme: dark)') : null;
@@ -44,6 +55,8 @@ function normalize(v: Partial<Appearance> | null | undefined): Appearance {
   const pick = <T>(x: unknown, list: { id: T }[], d: T) => (list.some(o => o.id === x) ? x as T : d);
   return {
     mode: pick(v?.mode, MODES, DEFAULT_APPEARANCE.mode),
+    fileIcons: pick(v?.fileIcons, FILE_ICON_THEMES, DEFAULT_APPEARANCE.fileIcons),
+    productIcons: pick(v?.productIcons, PRODUCT_ICON_THEMES, DEFAULT_APPEARANCE.productIcons),
     uiFont: isFont(v?.uiFont) ? v!.uiFont as FontChoice<UiFontId> : DEFAULT_APPEARANCE.uiFont,
     textSize: pick(v?.textSize, TEXT_SIZES, DEFAULT_APPEARANCE.textSize),
     lineSpacing: pick(v?.lineSpacing, LINE_SPACINGS, DEFAULT_APPEARANCE.lineSpacing),
@@ -84,6 +97,8 @@ export function scrollMotion(): ScrollBehavior { return reducedMotion() ? 'auto'
 function apply() {
   const root = document.documentElement;
   root.dataset.mode = resolvedMode();
+  root.dataset.fileIcons = current.fileIcons;
+  root.dataset.productIcons = current.productIcons;
   root.dataset.motion = reducedMotion() ? 'reduce' : 'full';
   root.dataset.density = current.density;
   const ui = current.uiFont;

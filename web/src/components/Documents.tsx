@@ -7,9 +7,10 @@ import { attempt, clearDocFocus, loadDocs, openMessage, selectDoc, toast, useSto
 import type { DocDetail, DocVersion, Participant, Proposal } from '../types.ts';
 import { timeLabel } from '../lib.ts';
 import {
-  Banner, Button, EmptyState, IconButton, Menu, MenuItem, MenuSeparator, OutputBar, Segmented, Select, Status, SectionHeader, RowButton, LinkButton, ParticipantName,
+  Banner, Button, EmptyState, FileIcon, IconButton, Menu, MenuItem, MenuSeparator, OutputBar, Segmented, Select, Status, SectionHeader, RowButton, LinkButton, ParticipantName,
   useInOutput,
 } from '../ui/index.ts';
+import { docKind } from '../fileIcons.ts';
 import { Markdown } from './Markdown.tsx';
 import { DiffView } from './DiffView.tsx';
 import { ChangesView } from './Changes.tsx';
@@ -48,7 +49,7 @@ export function DocumentsTab({ showApprove = true }: {
     <Select size="sm" label="Document" className="doc-select" value={selected} placeholder={docs.length ? 'Choose a document…' : 'No documents yet'} disabled={!docs.length}
       onChange={id => void attempt(() => selectDoc(id))}
       options={docs.map(d => ({
-        value: d.id, label: d.title, text: d.title, secondary: docState(d.headNumber, d.approvedNumber),
+        value: d.id, label: d.title, text: d.title, secondary: docState(d.headNumber, d.approvedNumber), leading: <FileIcon kind={docKind(d.kind)} />,
         group: d.discussionId && d.discussionId === discussionId ? 'This chat' : 'Other documents in the project',
       }))} />
   );

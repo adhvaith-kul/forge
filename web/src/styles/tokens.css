@@ -91,6 +91,9 @@
   --row-xs: 22px; --row-sm: 24px; --row: 28px; --row-md: 28px; --row-lg: 32px; --row-xl: 36px;
   /* Sidebar and side-panel rows: Claude's 32px (measured). */
   --row-nav: 32px;
+  /* Trees (the roadmap, the Themes preview): one level of indent = one 16px icon slot, with its indent guide at the slot's
+     centre (VS Code's Explorer with workbench.tree.indent 16 and renderIndentGuides). */
+  --tree-indent: 16px;
   --py-1: 1px; --py-2: 2px; --py-3: 3px; --py-4: 4px; --py-6: 6px;
   --px-1: 1px; --px-2: 2px; --px-3: 3px; --px-4: 4px;
   --gx-1: 1px; --gx-2: 2px; --gx-3: 3px; --gx-4: 4px; --gx-6: 6px;
@@ -127,6 +130,13 @@
   --gap-pane: 6px;
   /* The checkbox square (stated: the size of macOS's native checkbox); text under a checkbox's label indents by this plus 1ch. */
   --check-w: 15px;
+}
+
+/* The Codicons product icon theme (Settings › Themes; theme.ts sets data-product-icons): every chevron drawn from the
+   mask above becomes Codicons' chevron-right (@vscode/codicons, CC BY 4.0), so twisties, selects and "more" buttons
+   change with the other icons. */
+:root[data-product-icons="codicons"] {
+  --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M6.146 3.146a.5.5 0 0 0 0 .707L10.292 8l-4.146 4.146a.5.5 0 0 0 .707.707l4.5-4.5a.5.5 0 0 0 0-.707l-4.5-4.5a.5.5 0 0 0-.707 0Z'/%3E%3C/svg%3E");
 }
 
 /* Compact density (Settings → Appearance → Density: Compact; Comfortable is the default): the densest layout — one text row

@@ -1,5 +1,6 @@
 // Plan (stage 3; docs/DESIGN.md → Plan). The Engineering chat with its output (ChatLayout), which has two views:
-//  - Roadmap (default): the roadmap as a tree-table — hierarchy kept, one 32px row per item, columns Status · Gates
+//  - Roadmap (default): the roadmap as an Explorer tree (VS Code's: indent guides, chevrons, a file icon per row from
+//    fileIcons.ts, the title tinted by its state like a git decoration) with columns — one 32px row per item, Status · Gates
 //    (Spec · Design · Tech) · Blocked by · Ticket — with the views Needs you · Blocked · Building · All (fixed server
 //    rules, server/core/roadmap.ts Roadmap.readiness), a substring search, checkboxes for Mark Ready on several, and
 //    inline add. The views, search, Changed and Add are in the output's one bar (OutputBar; G7): the views inline when
@@ -22,8 +23,9 @@ import type {
 } from '../types.ts';
 import {
   Button, Checkbox, EmptyState, HelpPanel, HelpToggle, IconButton, LinkButton, Menu, MenuItem, MenuSeparator, OutputBar, OutputChip, Popover, Segmented,
-  Select, ChatLayout, useChatView, Tag, Twisty, confirmAction, cx,
+  Select, ChatLayout, useChatView, Tag, Twisty, FileIcon, confirmAction, cx,
 } from '../ui/index.ts';
+import { roadmapKind } from '../fileIcons.ts';
 import { scrollMotion } from '../theme.ts';
 import { CHAT_LAYOUTS, revealConversation } from '../chatLayouts.ts';
 import { is } from '../shortcuts.ts';
@@ -109,7 +111,7 @@ export function PlanRoom(actions: ChatActions) {
     <main className="chat page-main" aria-label="Plan">
       <RoomHeader stage="plan" actions={actions} conversationVisible={layout.shown !== 'output'}
         meta={total ? `${done}/${total} done` : undefined} extra={<OutputChip id={WS.id} {...chip} />} />
-      <ChatLayout id={WS.id} className="pl-ws" outputLabel={view === 'tech' ? 'Technical design' : 'Roadmap'} outputBar={tabs}
+      <ChatLayout id={WS.id} outputLabel={view === 'tech' ? 'Technical design' : 'Roadmap'} outputBar={tabs}
         output={view === 'tech' ? <TechDesignTab onAsk={ask} />
           : <div className={cx('pl-split', selected && 'has-details')}>
               <div className="pl-split-main"><RoadmapTable onAskTechLead={ask} checked={checked} setChecked={setChecked} /></div>
@@ -166,18 +168,28 @@ function shownTree(tree: RoadmapNode[], o: { view: ViewId; readiness: Record<str
   return tree.map(n => walk(n, false)).filter((n): n is Shown => n !== null);
 }
 
-interface Row { shown: Shown; depth: number; /** Per ancestor level: a later sibling follows, so the guide line continues. */ rails: boolean[]; last: boolean }
+/** A shown row: its depth, its ancestors' ids from the top (one indent guide each, VS Code's), and whether it is open. */
+interface Row { shown: Shown; depth: number; ancestors: string[]; open: boolean }
 function flatten(nodes: Shown[], collapsed: Set<string>, forceOpen: boolean): Row[] {
   const rows: Row[] = [];
-  const walk = (list: Shown[], depth: number, rails: boolean[]) => {
-    list.forEach((s, i) => {
-      const last = i === list.length - 1;
-      rows.push({ shown: s, depth, rails, last });
-      if (s.children.length && (forceOpen || !collapsed.has(s.node.id))) walk(s.children, depth + 1, depth === 0 ? [] : [...rails, !last]);
-    });
+  const walk = (list: Shown[], depth: number, ancestors: string[]) => {
+    for (const s of list) {
+      const open = s.children.length > 0 && (forceOpen || !collapsed.has(s.node.id));
+      rows.push({ shown: s, depth, ancestors, open });
+      if (open) walk(s.children, depth + 1, [...ancestors, s.node.id]);
+    }
   };
   walk(nodes, 0, []);
   return rows;
+}
+/**
+ * The branch whose indent guide is lit (VS Code's active indent guide): the hovered row's, else the selected row's — an
+ * open parent lights its own children's guide, any other row its parent's.
+ */
+function activeBranch(rows: Row[], id: string | null): string | null {
+  const r = id ? rows.find(x => x.shown.node.id === id) : undefined;
+  if (!r) return null;
+  return r.open ? r.shown.node.id : r.ancestors.at(-1) ?? null;
 }
 
 // ------------------------------------------------------------------ main surface: the tree-table
@@ -208,6 +220,7 @@ function RoadmapTable({ onAskTechLead, checked, setChecked }: {
   // The bar's search: a ⌕ button that opens the field (/ too); the field stays while it has text.
   const [searching, setSearching] = useState(false);
   const [help, setHelp] = useState(false);
+  const [hoverId, setHoverId] = useState<string | null>(null);
 
   // The sidebar's "changes" and a message's roadmap chip open Plan on these; ?stage= (old links) narrows All.
   useEffect(() => { if (changesOpen) { setOnlyChanged(true); setView('all'); setRoadmapChangesOpen(false); } }, [changesOpen]);
@@ -225,6 +238,7 @@ function RoadmapTable({ onAskTechLead, checked, setChecked }: {
   const filtered = view !== 'all' || !!query.trim() || onlyChanged;
   const rows = useMemo(() => flatten(shown, collapsed, filtered), [shown, collapsed, filtered]);
   const hiddenDoneTotal = view === 'all' && !showDone ? leavesOf(tree).filter(isFinished).length : 0;
+  const lit = activeBranch(rows, hoverId ?? selected);
 
   const saveCollapsed = (next: Set<string>) => { setCollapsed(next); writePref(`roadmap.collapsed.${pid}`, [...next]); };
   const toggle = (id: string, open?: boolean) => {
@@ -406,7 +420,7 @@ function RoadmapTable({ onAskTechLead, checked, setChecked }: {
         </EmptyState>
       ) : (
         <div className="pl-scroll">
-          <div className="pl-table" role="treegrid" aria-label="Roadmap" aria-multiselectable="true" onKeyDown={onKey}>
+          <div className="pl-table" role="treegrid" aria-label="Roadmap" aria-multiselectable="true" onKeyDown={onKey} onMouseLeave={() => setHoverId(null)}>
             <div className="pl-row pl-head" role="row">
               <span className="pl-c-check" role="columnheader">
                 <input type="checkbox" className="pl-check" aria-label={allChecked ? 'Uncheck every shown step' : 'Check every shown step'} checked={allChecked}
@@ -422,7 +436,8 @@ function RoadmapTable({ onAskTechLead, checked, setChecked }: {
             {rows.map(r => (
               <RowFrag key={r.shown.node.id} row={r} index={index} readiness={readiness} tickets={data.tickets}
                 selected={selected === r.shown.node.id} checked={checked.has(r.shown.node.id)} changed={changed.has(r.shown.node.id)}
-                focused={focusIds.has(r.shown.node.id)} collapsed={!filtered && collapsed.has(r.shown.node.id)} tabbable={tabStop === r.shown.node.id}
+                focused={focusIds.has(r.shown.node.id)} collapsed={!filtered && collapsed.has(r.shown.node.id)} tabbable={tabStop === r.shown.node.id} lit={lit}
+                onHover={() => setHoverId(r.shown.node.id)}
                 onToggle={() => toggle(r.shown.node.id)} onCheck={() => toggleCheck(r.shown.node.id)}
                 onSelect={() => { setFocusId(r.shown.node.id); selectRoadmapItem(selected === r.shown.node.id ? null : r.shown.node.id); }}
                 onReveal={id => selectRoadmapItem(id)}
@@ -457,10 +472,12 @@ function RoadmapTable({ onAskTechLead, checked, setChecked }: {
   );
 }
 
-function RowFrag({ row, index, readiness, tickets, selected, checked, changed, focused, collapsed, tabbable, onToggle, onCheck, onSelect, onReveal, after }: {
+function RowFrag({ row, index, readiness, tickets, selected, checked, changed, focused, collapsed, tabbable, lit, onHover, onToggle, onCheck, onSelect, onReveal, after }: {
   row: Row; index: Map<string, Place>; readiness: Record<string, Readiness>; tickets: Record<string, ItemTicket>;
   selected: boolean; checked: boolean; changed: boolean; focused: boolean; collapsed: boolean; tabbable: boolean;
-  onToggle: () => void; onCheck: () => void; onSelect: () => void; onReveal: (id: string) => void; after: ReactNode;
+  /** The branch whose indent guide is lit (activeBranch). */
+  lit: string | null;
+  onHover: () => void; onToggle: () => void; onCheck: () => void; onSelect: () => void; onReveal: (id: string) => void; after: ReactNode;
 }) {
   const n = row.shown.node;
   const leaf = isLeaf(n);
@@ -473,17 +490,21 @@ function RowFrag({ row, index, readiness, tickets, selected, checked, changed, f
     <>
       <div id={`pl-${n.id}`} data-pl-id={n.id} role="row" aria-level={row.depth + 1} aria-selected={selected}
         aria-expanded={parentHasKids ? !collapsed : undefined} tabIndex={tabbable ? 0 : -1}
-        className={cx('pl-row', `lvl-${n.level}`, `st-${s}`, selected && 'is-selected', checked && 'is-checked', focused && 'is-focus', !leaf && 'is-parent')}
-        onClick={onSelect}>
+        className={cx('pl-row', `lvl-${n.level}`, `st-${s}`, selected && 'is-selected', checked && 'is-checked', focused && 'is-focus', !leaf && 'is-parent',
+          leaf && n.blocked && 'is-blocked')}
+        onClick={onSelect} onMouseEnter={onHover}>
         <span className="pl-c-check" role="gridcell" onClick={e => e.stopPropagation()}>
           {leaf && <input type="checkbox" className="pl-check" tabIndex={-1} checked={checked} onChange={onCheck} aria-label={`Check “${n.title}”`} />}
         </span>
         <span className="pl-c-title" role="gridcell">
           {row.depth > 0 && <span className="pl-guides" aria-hidden="true">
-            {row.rails.map((on, i) => <span key={i} className={cx('pl-guide', on && 'is-rail')} />)}
-            <span className={cx('pl-guide', row.last ? 'is-elbow' : 'is-tee')} />
+            {row.ancestors.map(a => <span key={a} className={cx('pl-guide', a === lit && 'is-lit')} />)}
           </span>}
-          {parentHasKids ? <Twisty open={!collapsed} onClick={e => { e.stopPropagation(); onToggle(); }} /> : !leaf ? <Twisty open={undefined} /> : null}
+          {/* The chevron's slot is kept on steps too, so every icon of a level sits in one column (VS Code's twistie). */}
+          <span className="pl-twisty" onClick={parentHasKids ? e => { e.stopPropagation(); onToggle(); } : undefined}>
+            {parentHasKids && <Twisty open={!collapsed} />}
+          </span>
+          <FileIcon kind={roadmapKind(n, parentHasKids && !collapsed)} />
           {changed && <span className="pl-dot" role="img" aria-label="Changed since you last looked" data-tip="Changed since you last looked" />}
           <span className="pl-title-text" data-tip={n.title}>{n.title}</span>
           {!leaf && collapsed && <span className="pl-meta-note">{countDescendants(n)} inside</span>}
@@ -552,7 +573,7 @@ function AddRow({ depth, adding, pid, onDone, onAdded }: {
     <div className="pl-addrow" role="row">
       <span className="pl-c-check" />
       {/* ui-allow: the add row's indent follows the tree depth (data) */}
-      <span className="pl-addrow-form" style={{ paddingInlineStart: `calc(${depth} * var(--pl-indent))` }}>
+      <span className="pl-addrow-form" style={{ paddingInlineStart: `calc(${depth} * var(--tree-indent))` }}>
         <AddForm label={`New ${LEVEL_LABEL[adding.level].toLowerCase()}`} placeholder={`${LEVEL_LABEL[adding.level]} name · Enter adds, Esc closes`} onCancel={onDone}
           onAdd={async title => {
             if (!pid) return;

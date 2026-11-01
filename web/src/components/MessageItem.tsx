@@ -1,6 +1,7 @@
 import { memo, useState, type ReactNode } from 'react';
 import type { Message, Participant, Run } from '../types.ts';
-import { RoleMark, Button, ClaudeStar, Collapsible, Icon, IconButton, Status, LinkButton, ParticipantName, Prose, Tag, cx } from '../ui/index.ts';
+import { RoleMark, Button, ClaudeStar, Collapsible, FileIcon, Icon, IconButton, Status, LinkButton, ParticipantName, Prose, Tag, cx } from '../ui/index.ts';
+import { docKind } from '../fileIcons.ts';
 import { Markdown } from './Markdown.tsx';
 import { REASON_LABEL, participantInk, startsWithMention, timeLabel } from '../lib.ts';
 import { api } from '../api.ts';
@@ -84,6 +85,7 @@ export const MessageItem = memo(function MessageItem({ m, people, byId, onReply,
   // Only what the provider reported for this reply (no fallback to the participant's current settings).
   const model = m.meta.modelReported;
   const docs = mergeDocEdits(m.meta.documentEdits ?? []);
+  const projectDocs = useStore(s => s.docs);
   const shots = mergeMockupEdits(m.meta.mockupEdits ?? []);
   // The owner's notes on screens this message carried (explicit refs written by the app): one chip per screen version and device.
   const noted = (m.meta.mockupNotes ?? []).filter((r, i, all) => all.findIndex(x => x.screen === r.screen && x.version === r.version && x.device === r.device) === i);
@@ -174,20 +176,20 @@ export const MessageItem = memo(function MessageItem({ m, people, byId, onReply,
       {hasFooter && (
         <footer className="msg-foot">
           {docs.map(d => (
-            <EditChip key={d.artifactId} icon={<Icon name="doc" size={13} />} text={`${d.created && d.from === d.to ? 'Created ' : ''}${d.title}${chipSections(d.sections)}`} version={versionRange(d.from, d.to)}
+            <EditChip key={d.artifactId} icon={<FileIcon kind={docKind(projectDocs.find(x => x.id === d.artifactId)?.kind)} size={14} />} text={`${d.created && d.from === d.to ? 'Created ' : ''}${d.title}${chipSections(d.sections)}`} version={versionRange(d.from, d.to)}
               tip={d.sections?.length ? 'Show the sections this reply changed in the document' : d.from === d.to ? 'Show what changed in this version' : 'Show what this reply changed, across its versions'}
               onClick={() => void openDocVersion(d.artifactId, d.toVersionId, d.fromVersionId, d.sections)} />
           ))}
           {shots.map(x => (
-            <EditChip key={`${x.documentId}:${x.screen}`} icon={<Icon name="designer" size={13} />} text={`${x.created && x.from === x.to ? 'Mockup ' : ''}${x.title}`} version={versionRange(x.from, x.to)}
+            <EditChip key={`${x.documentId}:${x.screen}`} icon={<FileIcon kind="screen" size={14} />} text={`${x.created && x.from === x.to ? 'Mockup ' : ''}${x.title}`} version={versionRange(x.from, x.to)}
               tip="Open this screen in Design" onClick={() => openMockup(x.documentId, x.screen, x.to)} />
           ))}
           {noted.map(x => (
-            <EditChip key={`n:${x.screen}:${x.version}:${x.device}`} icon={<Icon name="edit" size={13} />} text={`Notes · ${x.title} · ${x.device[0].toUpperCase()}${x.device.slice(1)}`} version={`v${x.version}`}
+            <EditChip key={`n:${x.screen}:${x.version}:${x.device}`} icon={<Icon name="note" size={14} />} text={`Notes · ${x.title} · ${x.device[0].toUpperCase()}${x.device.slice(1)}`} version={`v${x.version}`}
               tip="Open the screen these notes are about" onClick={() => openMockup(x.documentId, x.screen, x.version)} />
           ))}
           {roadmap && (
-            <EditChip icon={<Icon name="branch" size={13} />} text={`Roadmap: ${roadmap.summary}`} tip="Show these changes on the roadmap" onClick={() => openRoadmapChanges(m.runId!, roadmap.count)} />
+            <EditChip icon={<Icon name="branch" size={14} />} text={`Roadmap: ${roadmap.summary}`} tip="Show these changes on the roadmap" onClick={() => openRoadmapChanges(m.runId!, roadmap.count)} />
           )}
           {pending.map(pid => <PendingChip key={pid} m={m} pid={pid} to={people.get(pid)?.name ?? '?'} disabled={!discussionActive} />)}
           {states}

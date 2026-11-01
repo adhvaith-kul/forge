@@ -1,4 +1,4 @@
-// Settings (/settings/<tab>): Appearance, Accounts, Defaults (for new groups and projects), Budgets (Work limits for all
+// Settings (/settings/<tab>): Appearance, Themes (colour, file icon and product icon themes, like VS Code's), Accounts, Defaults (for new groups and projects), Budgets (Work limits for all
 // projects, the plan stop-at percentages), Shortcuts & data.
 // Every value is an explicit choice validated by the server; nothing here is inferred.
 import { useEffect, useState, type ReactNode } from 'react';
@@ -6,7 +6,7 @@ import { api } from '../api.ts';
 import { attempt, closeSettings, loadSettings, selectSettingsTab, toast, useStore, type SettingsTab } from '../store.ts';
 import type { BackupInfo, DefaultsProvider, DiscussionDefaults, Effort, Mode, SystemInfo, WorkDefaults } from '../types.ts';
 import {
-  DEFAULT_APPEARANCE, DENSITIES, LINE_SPACINGS, MODES, MOTIONS, TEXT_SIZES, installedFontOk, recheckInstalledFont, setAppearance,
+  DEFAULT_APPEARANCE, DENSITIES, FILE_ICON_THEMES, LINE_SPACINGS, MODES, MOTIONS, PRODUCT_ICON_THEMES, TEXT_SIZES, installedFontOk, recheckInstalledFont, setAppearance,
   useAppearance, type Appearance,
 } from '../theme.ts';
 import { INSTALLED_FONT_NAME, UI_FONTS, type UiFontId } from '../fonts.ts';
@@ -14,12 +14,14 @@ import { IS_MAC, SHORTCUTS, is, keysOf, type Shortcut, type ShortcutGroup } from
 import { MODE_DESC, MODE_LABEL, providerLabel } from '../lib.ts';
 import { AccountsPanel, ModelPicker, TOOL_ROUNDS_HINT } from './Dialogs.tsx';
 import { OrchSettingsFields, fromOrchForm, toOrchForm, type OrchForm } from './Merge.tsx';
-import { Banner, Button, Checkbox, ClaudeStar, RadioGroup, Segmented, SettingRow, StateGlyph, Stepper, confirmAction, OptionCard, Card, PageHeader } from '../ui/index.ts';
+import { Banner, Button, Checkbox, ClaudeStar, RadioGroup, Segmented, SettingRow, StateGlyph, Stepper, confirmAction, OptionCard, Card, PageHeader, FileIcon, Icon } from '../ui/index.ts';
+import type { FileIconKind } from '../fileIcons.ts';
+import type { IconRole } from '../ui/icons.ts';
 import { GlobalBudgets } from './Budgets.tsx';
 import { hasOpenLayer } from '../ui/overlay/layers.ts';
 
 const TABS: { id: SettingsTab; label: string }[] = [
-  { id: 'appearance', label: 'Appearance' }, { id: 'accounts', label: 'Accounts' },
+  { id: 'appearance', label: 'Appearance' }, { id: 'themes', label: 'Themes' }, { id: 'accounts', label: 'Accounts' },
   { id: 'defaults', label: 'Defaults' }, { id: 'budgets', label: 'Budgets' }, { id: 'shortcuts', label: 'Shortcuts and data' },
 ];
 
@@ -45,6 +47,7 @@ export function SettingsView() {
       <div className="page-scroll">
         <div className="page settings-inner">
           {tab === 'appearance' && <AppearanceTab />}
+          {tab === 'themes' && <ThemesTab />}
           {tab === 'accounts' && <Card title="Accounts"><AccountsPanel /></Card>}
           {tab === 'defaults' && <DefaultsTab />}
           {tab === 'budgets' && <GlobalBudgets />}
@@ -60,17 +63,12 @@ export function SettingsView() {
 function AppearanceTab() {
   const a = useAppearance();
   const reset = async () => {
-    if (!await confirmAction({ title: 'Reset appearance?', body: 'Mode, font, text size, spacing, density and motion go back to the defaults.', confirmLabel: 'Reset appearance' })) return;
-    setAppearance(DEFAULT_APPEARANCE);
+    if (!await confirmAction({ title: 'Reset appearance?', body: 'Font, text size, spacing, density and motion go back to the defaults. Themes stay as they are.', confirmLabel: 'Reset appearance' })) return;
+    const { uiFont, textSize, lineSpacing, density, motion } = DEFAULT_APPEARANCE;
+    setAppearance({ uiFont, textSize, lineSpacing, density, motion });
   };
   return (
     <div className="appearance">
-      <Card title="Colours">
-        <SettingRow label="Light or dark">
-          <Segmented label="Light or dark" value={a.mode} onChange={mode => setAppearance({ mode })} options={MODES.map(m => ({ value: m.id, label: m.label }))} />
-        </SettingRow>
-      </Card>
-
       <Card title="Fonts">
         <FontPicker title="Interface, chat and documents" hint="Code always uses Geist Mono." />
       </Card>
@@ -95,6 +93,65 @@ function AppearanceTab() {
       </Card>
       <Preview />
       <div className="settings-actions"><Button size="sm" onClick={() => void reset()}>Reset appearance to defaults</Button></div>
+    </div>
+  );
+}
+
+// ------------------------------------------------------------------------------------------------ themes
+
+/** The file icons the preview shows, as a small Explorer tree (depth, kind, name). */
+const PREVIEW_FILES: [number, FileIconKind, string][] = [
+  [0, 'folderOpen', 'Phase 1 · Assessments'],
+  [1, 'folder', 'Question bank'],
+  [1, 'folderOpen', 'Scoring'],
+  [2, 'stepUi', 'Score summary screen'],
+  [2, 'stepCode', 'Append-only attempt log'],
+  [2, 'stepTask', 'Re-score on rubric change'],
+  [0, 'docSpec', 'Assessment engine spec'],
+  [0, 'docDesign', 'Design document'],
+  [0, 'docTech', 'Technical design'],
+  [0, 'screen', 'Question list'],
+  [0, 'chapter', 'Chapter 3 · Scoring rules'],
+  [0, 'kbDecision', 'Attempts are append-only'],
+  [0, 'srcPdf', 'Rubric guidelines.pdf'],
+  [0, 'ticketStep', 'Score at submission'],
+];
+const PREVIEW_PRODUCT: [IconRole, string][] = [
+  ['inbox', 'Inbox'], ['search', 'Search'], ['library', 'Library'], ['settings', 'Settings'], ['plus', 'Add'], ['edit', 'Edit'],
+  ['copy', 'Copy'], ['branch', 'Branch'], ['merge', 'Merge'], ['play', 'Run'], ['terminal', 'Terminal'], ['more', 'More'],
+  ['expand', 'Full view'], ['close', 'Close'],
+];
+
+/** Settings › Themes (VS Code's Themes): the colour theme, the file icon theme and the product icon theme. */
+function ThemesTab() {
+  const a = useAppearance();
+  return (
+    <div className="appearance">
+      <Card title="Themes">
+        <SettingRow label="Colour theme" hint="The palette in light or dark, or following macOS.">
+          <Segmented label="Colour theme" value={a.mode} onChange={mode => setAppearance({ mode })} options={MODES.map(m => ({ value: m.id, label: m.label }))} />
+        </SettingRow>
+        <SettingRow label="File icon theme" hint={FILE_ICON_THEMES.find(t => t.id === a.fileIcons)!.hint}>
+          <Segmented label="File icon theme" value={a.fileIcons} onChange={fileIcons => setAppearance({ fileIcons })}
+            options={FILE_ICON_THEMES.map(t => ({ value: t.id, label: t.label }))} />
+        </SettingRow>
+        <SettingRow label="Product icon theme" hint={PRODUCT_ICON_THEMES.find(t => t.id === a.productIcons)!.hint}>
+          <Segmented label="Product icon theme" value={a.productIcons} onChange={productIcons => setAppearance({ productIcons })}
+            options={PRODUCT_ICON_THEMES.map(t => ({ value: t.id, label: t.label }))} />
+        </SettingRow>
+      </Card>
+      <Card as="aside" className="preview" label="Theme preview" title="Preview">
+        <span className="field-label">File icons: the roadmap, documents, knowledge, sources and tickets</span>
+        <ul className="theme-files" aria-label="File icons">
+          {PREVIEW_FILES.map(([depth, kind, name], i) => (
+            <li key={i} className={`theme-file depth-${depth}`}><FileIcon kind={kind} /><span>{name}</span></li>
+          ))}
+        </ul>
+        <span className="field-label">Product icons: the interface</span>
+        <ul className="theme-product" aria-label="Product icons">
+          {PREVIEW_PRODUCT.map(([role, name]) => <li key={role} data-tip={name}><Icon name={role} label={name} /></li>)}
+        </ul>
+      </Card>
     </div>
   );
 }

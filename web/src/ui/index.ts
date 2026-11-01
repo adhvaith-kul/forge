@@ -4,6 +4,7 @@ export { Field, Checkbox, Switch, RadioGroup, Stepper, Segmented, RoleIconPicker
 export { Dialog } from './Dialog.tsx';
 export { Tabs, Status, RoleMark, ParticipantDot, Banner, Toast, EmptyState, ClaudeStar, SectionHeader, Card, Tag, ParticipantName, Prose, Collapsible, HelpToggle, HelpPanel, HelpDisclosure, SettingRow, type CardProps, type StatusKind } from './Display.tsx';
 export { Icon } from './Icon.tsx';
+export { FileIcon } from './FileIcon.tsx';
 export { StateGlyph, TreeTable, type TreeColumn, type TreeRowSpec, type TreeSection } from './Tree.tsx';
 export { ChartBox, ChartSlot, LaneGrid, SidePane, PhasePipeline, type ChartTone, type LaneGridColumn, type PipelineStep } from './Chart.tsx';
 export { useSidePane } from './useSidePane.ts';

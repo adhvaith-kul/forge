@@ -502,3 +502,15 @@ select.control, .field select, .kb-form select { padding-right: 3ch; }
 /* A page whose content fills the visible height (its own columns scroll, the page does not): the page stretches. */
 .page-scroll.is-fill { overflow-y: hidden; display: flex; flex-direction: column; }
 .page-scroll.is-fill > .page { flex: 1; min-height: 0; }
+
+/* Icons (docs/DESIGN.md → Icons, Themes). Product icons: Lucide strokes or Codicons' filled glyphs (Icon.tsx), same box.
+   File icons (FileIcon.tsx): the kind's hue under the "Assembly Line" file icon theme, ink-2 under "Minimal". */
+.codicon { flex: none; }
+.fi { flex: none; }
+.fi-slate { color: var(--fi-slate); }
+.fi-blue { color: var(--fi-blue); }
+.fi-teal { color: var(--fi-teal); }
+.fi-purple { color: var(--fi-purple); }
+.fi-pink { color: var(--fi-pink); }
+.fi-orange { color: var(--fi-orange); }
+:root[data-file-icons="minimal"] .fi { color: var(--ink-2); }

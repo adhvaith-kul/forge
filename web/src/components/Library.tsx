@@ -5,7 +5,8 @@ import { api } from '../api.ts';
 import { attempt, openDocument, openLibrary, useStore, type LibraryTab } from '../store.ts';
 import type { DocDetail, DocumentSummary } from '../types.ts';
 import { STAGE_NAME } from '../routes.ts';
-import { Button, EmptyState, PageHeader, Status, Twisty, RowButton } from '../ui/index.ts';
+import { Button, EmptyState, FileIcon, PageHeader, Status, Twisty, RowButton } from '../ui/index.ts';
+import { docKind } from '../fileIcons.ts';
 import { KnowledgeTab } from './Knowledge.tsx';
 import { SourcesTab } from './Sources.tsx';
 import { age } from './Inbox.tsx';
@@ -66,6 +67,7 @@ function DocRow({ d, stage }: { d: DocumentSummary; stage?: 'define' | 'design' 
       <div className="lib-doc-line">
         <RowButton className="lib-doc-toggle" aria-expanded={open} onClick={() => setOpen(v => !v)}>
           <Twisty open={open} />
+          <FileIcon kind={docKind(d.kind)} />
           <span className="lib-doc-title">{d.title}</span>
           <span className="lib-doc-meta">{KIND_LABEL[d.kind] ?? d.kind}{stage ? ` · ${STAGE_NAME[stage]}` : ''}</span>
         </RowButton>
