@@ -168,9 +168,11 @@ function renderEvent(e: CtoEvent, lookup: { topic: (discussionId: string) => str
     case 'question_answered':
       return `Owner answered your question [${p.questionId}] "${p.question}": ` +
         `${p.option !== null && p.option !== undefined ? `option ${Number(p.option) + 1} "${p.optionText}"` : ''}${p.text ? `${p.option !== null && p.option !== undefined ? ' — ' : ''}${p.text}` : ''}` +
+        `${p.knowledgeId ? ` (saved as project knowledge ${p.knowledgeId})` : ''}` +
         (p.designChange ? (p.designChange.status === 'approved'
           ? `\nThe design change for ticket ${p.designChange.ticketId} is approved: it is now part of the binding design, and the app gives it to the worker and the reviewers.`
-          : `\nThe design change for ticket ${p.designChange.ticketId} was declined: the approved design stays binding.`) : '');
+          : `\nThe design change for ticket ${p.designChange.ticketId} was declined: the approved design stays binding.`) : '') +
+        `${p.resolution ? `\nThis resolved the block on roadmap item ${p.itemId}${p.cancelledTicket ? `; ticket ${p.cancelledTicket} was cancelled` : ''}. ${resolutionNext(p.resolution)}` : ''}`;
     case 'ci_completed':
       return `Checks on ticket ${p.ticketId} (attempt ${p.attempt}, output ${p.output}, commit ${String(p.commitSha).slice(0, 12)}): ${p.status}.` +
         `${Array.isArray(p.results) && p.results.length ? '\n' + p.results.map((r: any) => `- ${r.command}: ${r.timedOut ? 'timed out' : `exit ${r.exitCode}`}`).join('\n') : ''}`;
@@ -185,6 +187,13 @@ function renderEvent(e: CtoEvent, lookup: { topic: (discussionId: string) => str
       return `Attempt ${p.attempt} of ticket ${p.ticketId} failed: ${p.reason}. Its branch ${p.branch ?? ''} is kept.` +
         `${Array.isArray(p.findings) && p.findings.length ? `\nUnresolved findings:\n${untrusted('review-findings', p.findings.join('\n'))}` : ''}` +
         `\nThis was the first attempt: review what happened, revise the ticket (ticket_update) and/or pick another model or a higher effort, then start attempt 2 with worker_spawn. If attempt 2 fails it goes to the owner.`;
+    case 'spec_gap_reported': {
+      const gaps = (Array.isArray(p.gaps) ? p.gaps : []).map((g: any) => `- ${g.target}${g.section ? ` › ${g.section}` : ''}: ${g.text}`);
+      return `The worker on ticket ${p.ticketId} (attempt ${p.attempt}, output ${p.output}) reported ${gaps.length === 1 ? 'a gap' : `${gaps.length} gaps`} in the documents of roadmap item ${p.itemId}:\n` +
+        `${untrusted('worker-spec-gaps', gaps.join('\n'))}\nIf the owner must decide, raise it with spec_issue_raise (it posts to the room that owns the document, blocks the item and asks the owner); otherwise answer the worker yourself.`;
+    }
+    case 'block_resolved':
+      return `The owner resolved the block on roadmap item ${p.itemId}: ${p.label}${p.text ? ` — ${p.text}` : ''}. ${resolutionNext(p.resolution)}`;
     case 'ticket_escalated':
       return `Ticket ${p.ticketId} was escalated to the owner: ${p.reason}. Their Needs you inbox has question [${p.questionId}]. Add your diagnosis with status_post if useful.`;
     case 'ticket_paused':
@@ -221,5 +230,16 @@ function renderEvent(e: CtoEvent, lookup: { topic: (discussionId: string) => str
       return p.skipped
         ? `The technical writer did not start for the merges ${(p.merges ?? []).map((m: any) => String(m.mergeCommit).slice(0, 12)).join(', ')}: ${p.reason}`
         : `The technical writer produced output ${p.output} on docs ticket ${p.ticketId} (${(p.files ?? []).map((f: any) => f.path).join(', ') || 'no files listed'}); it goes through checks, review and merge like any ticket.`;
+  }
+}
+
+/** What a resolution means for the CTO (docs/ORCHESTRATOR.md §2.2a), fixed per resolution. */
+function resolutionNext(resolution: unknown): string {
+  switch (resolution) {
+    case 'clarify': return 'The item is back in Specified: the rooms update the documents and the owner marks it Ready again; no ticket until then.';
+    case 'relax': return 'The owner changed its acceptance criteria and it is Ready: cut a new ticket with the new criteria.';
+    case 'change_approach': return 'It stays Ready: choose a different approach (instructions, model, effort) and cut a new ticket, or continue the running one with the new approach.';
+    case 'drop': return 'The item is Dropped: no further work on it.';
+    default: return '';
   }
 }

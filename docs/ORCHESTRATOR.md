@@ -43,6 +43,7 @@ A project has exactly one roadmap. It is a tree of **items**:
 | `needsTechDesign` | Explicit flag: its architecture must be agreed first, so Ready needs a `tech` link to an approved technical design (written in the Engineering room). Set by the owner or a discussion model; changeable only while Planned or Specified. |
 | `links` | Typed references: `spec` (document ID + section path + version), `design` (a design document ID + optional section; the approved version is recorded when the item becomes Designed), `tech` (a document of kind `tech` + optional section; its approved version is recorded when the item becomes Ready), `knowledge` (item ID), `message` (message ID), and `ticket`, `pr`, `commit`. |
 | `createdBy` | `owner`, a participant ID, or `orchestrator`. |
+| `blocked` | `null`, or an explicit marker `{reason, since, ticketId, questionId, messageId, detail}` set when Build cannot go on with the item (§2.2a; migration 24). |
 
 ### 2.2 Statuses and who may set them
 Only **leaf items** (items with no children) store a status. A parent's status is **derived** by fixed rules:
@@ -63,7 +64,7 @@ Only **leaf items** (items with no children) store a status. A parent's status i
 | **Dropped** | No longer planned | **Owner only** |
 
 - **Reopening:** only the owner can move an item out of Done or Dropped.
-- **Moving back a step:** discussion models may move Specified back to Planned and Designed back to Specified. Nothing else moves backwards without the owner.
+- **Moving back a step:** discussion models may move Specified back to Planned and Designed back to Specified. Nothing else moves backwards without the owner, except one orchestrator move: In progress / In review → Ready, only together with a `blocked` marker (§2.2a).
 - **What models may edit:** discussion models may edit, reorder, add children to, or link only items whose own or derived status is still Planned, Specified or Designed. Anything Ready or later belongs to the owner, or the orchestrator.
 - **Approval gates (owner decision 2026-10-31, "per feature, approvals gate"):** every forward move out of Planned, Specified or Designed checks what it needs, for every actor **including the owner**:
   - → Specified: acceptance criteria and a `spec` link.
@@ -76,6 +77,58 @@ Only **leaf items** (items with no children) store a status. A parent's status i
 - **Document kinds:** documents have an explicit kind, `spec` (default), `design`, `tech` (the Engineering room's technical design) or `other`; the owner can change it (`PATCH /documents/:id {kind}`), `create_document` takes an optional kind.
 - **Enforcement:** these rules are enforced by the app for each kind of actor. A prompt cannot widen them.
 
+### 2.2a Blocked: Build → Define feedback (2026-11-01)
+When Build cannot go on with a step, the item gets an explicit **`blocked` marker** next to its status, and the problem goes
+back to where it can be fixed. Code: `server/core/roadmap.ts` (`BLOCK_TRANSITIONS`, `Roadmap.block`, `Roadmap.resolveBlock`),
+`server/orchestrator/feedback.ts` (the tool, the answers, ticket cancellation).
+
+**Why a marker, not a status.** "Blocked" is not a further step on the Planned → Done line: an item is blocked *at* a
+status (Ready waiting for the owner; or In progress while its ticket keeps running, for a spec issue). A `blocked` status would
+lose where it was and would need its own rules for every gate, derivation (§2.2 parent rules), stage (§2.6) and Next up. As a
+field, every existing rule keeps working unchanged; the marker adds three explicit effects: Plan's **Blocked** view includes it,
+`ticket_create` refuses it, and the orchestrator cannot start it (Ready → In progress is refused while blocked).
+
+**The one transition table** (`BLOCK_TRANSITIONS`):
+
+| Trigger | Who | From | Status after | Marker |
+|---|---|---|---|---|
+| Ticket escalated by the CTO (`ticket_update escalate_reason`) | orchestrator | Ready, In progress, In review | **Ready** | `escalated` + ticket + Inbox question |
+| Attempt 2 failed (terminal failure → escalation) | orchestrator | Ready, In progress, In review | **Ready** | `attempts_failed` + ticket + Inbox question |
+| Step ticket cancelled while its item is In progress / In review | orchestrator | In progress, In review | **Ready** | `cancelled` + ticket (no question; the owner resolves it from Plan) |
+| `spec_issue_raise` (the CTO) | orchestrator | Ready, In progress, In review | unchanged (a running ticket goes on; the CTO decides) | `spec_issue` + ticket (if open) + room message + Inbox question |
+
+| Owner's resolution (option of the Inbox question, in this order) | Needs | Status after | Open ticket of the item |
+|---|---|---|---|
+| **Clarify the requirement** | the clarification (text) | **Specified** (back through the gates; the rooms update the documents) | cancelled |
+| **Relax an acceptance criterion** | the new acceptance criteria (`acceptance: [...]`) | **Ready** | cancelled |
+| **Change the approach** | — | unchanged (Ready) | an escalated ticket is cancelled; a running one goes on |
+| **Drop the item** | — | **Dropped** | cancelled |
+
+- An item already blocked keeps its first marker and question; a later escalation still moves it back to Ready (the row's status).
+- Resolving clears the marker, applies the row, links the saved answer (`knowledge` link, see below) and only then cancels the
+  ticket, so the cancel does not block it again. The CTO is woken (`question_answered` with `resolution`, or `block_resolved`).
+- The owner resolves by answering the question (`POST /cto/questions/:id/answer {option, text?, acceptance?}`) or from the item
+  (`POST /roadmap/items/:id/resolve-block {resolution, text?, acceptance?}`; a block with an open question is routed to that
+  answer, so the question never stays open alone). A blocking question needs one of its options and that row's needs; a refused
+  answer leaves the question open.
+- Events: `block` (orchestrator) and `unblock` (owner, evidence `{resolution, blocked, questionId, knowledgeId, answer}`); neither is undone.
+
+**Raising an issue (`spec_issue_raise`, CTO tool).** Arguments are explicit: `item_id`, `target` (`spec` | `design` | `tech`),
+`document_id`, optional `section`, `text`. The document must be one of the item's own links of that type; the section must
+exist in the document's current version and be the link's section or inside it (path prefix `A > B`); omitted, it is the
+link's section. Effects: a message **attributed to the CTO** (`meta.specIssue`) in the open chapter of the room that owns the
+target (spec → Product, design → Design, tech → Engineering; room agents read it in their context like any message), a
+`message` link on the item, the `spec_issue` block, and an Inbox question with the four options. Refused when the item is not in
+Build or already blocked.
+
+**Workers' gaps.** The worker report has a typed `spec_gaps` list (`item_id`, `target`, `section`, `text`; the item must be
+the ticket's) next to the free-text `known_gaps`. Each output with gaps wakes the CTO with `spec_gap_reported` carrying them as
+data; the CTO may then call `spec_issue_raise`.
+
+**Answers become knowledge.** Every answer to a CTO question (escalations and spec issues included) is saved as approved
+knowledge of kind `decision` (question, chosen option, the owner's note, new criteria, the item), the same way room decision
+answers are (`core/decisions.ts`), so every room's briefing includes it.
+
 ### 2.3 Events: the full history
 Every change is an append-only **roadmap event**:
 
@@ -84,7 +137,7 @@ Every change is an append-only **roadmap event**:
 | `id` | Event ID |
 | `itemId` | The item it changed |
 | `actor` | `owner`, a participant ID, or `orchestrator:<run>` |
-| `action` | `create`, `update`, `move`, `status`, `link`, `delete`, `restore`, `undo` or `ready_override` |
+| `action` | `create`, `update`, `move`, `status`, `link`, `delete`, `restore`, `undo`, `ready_override`, `block` or `unblock` (§2.2a) |
 | `before`, `after` | The item before and after the change |
 | `reason` | Why it changed (one line) |
 | `evidence` | What it came from: message ID, ticket ID, PR URL, commit SHA or check results; for gated moves, the approved spec/design versions relied on (`specApproved`, `designApproved`) |
@@ -107,7 +160,8 @@ Each call requires a one-line `reason` and records the message it came from. The
 - **Reads:** Ready items, with their acceptance criteria, dependencies and linked spec sections at the referenced version.
 - **Writes:**
   - status changes (In progress, In review, Done), each with evidence;
-  - `ticket`, `pr` and `commit` links;
+  - `ticket`, `pr` and `commit` links: a `ticket` link when a ticket starts, a `commit` link (the merge commit) when it merges; the evidence stays in the events too;
+  - the `blocked` marker and the backward move to Ready that comes with it (§2.2a);
   - new **steps** under a feature (implementation sub-tasks), marked created by the orchestrator.
 - **Never** edits titles, acceptance criteria or structure above step level; it asks the owner instead.
 - **Dependencies are honoured:** a ticket is cut only from a Ready leaf whose dependencies are all Done (or removed from
@@ -180,6 +234,7 @@ The closest prior art:
   - `status.post`, `question.ask`, `decision.record`, `notes.write`.
   - `design_change_request` (§3.7c): the only way to change an approved design linked to a ticket; it asks the owner.
   - `propose_run_config` (2026-11-01): proposes how the owner runs the product; it becomes one of its questions to the owner and applies only if the owner chooses "Use this run configuration" (docs/ARCHITECTURE.md §9a).
+  - `spec_issue_raise({item_id, target, document_id, section?, text})`: takes a problem in a linked document back to the room that owns it and to the owner; the item is blocked until the owner answers (§2.2a).
 - **Activity labels:** every CTO tool has a `describe()` (like the room tools, `server/core/toolLabel.ts`): a label built
   from the call's own arguments and the records they name (ticket → title, run → agent name, item → title). The agent
   events API (`GET /agents/:id/events`) attaches them to the CTO's `tool_use` blocks (`labels[<tool_use id>]`; Claude
@@ -194,7 +249,7 @@ table classifies every event kind (`server/orchestrator/cto/wake.ts`, `WAKE_POLI
 | Rule | Event kinds | What happens |
 |---|---|---|
 | **immediate** | `owner_message`, `discussion_mention` | The owner is waiting: a turn starts now and takes everything queued with it. |
-| **batched** | `question_answered`, `schedule`, `worker_failed`, `worker_waiting`, `attempt_failed`, `ticket_escalated`, `ticket_paused`, `review_verdict`, `review_failed`, `merged`, `merge_refused`, `merge_rejected`, `merge_reverted`, `merge_readiness` when `eligible: true` (the CTO may merge), `qa_ready`, `qa_failed` (S4) | A turn starts after a fixed **10-second** window (`WAKE_BATCH_MS`); everything that arrives meanwhile goes into the same turn. |
+| **batched** | `question_answered`, `schedule`, `worker_failed`, `worker_waiting`, `attempt_failed`, `ticket_escalated`, `ticket_paused`, `review_verdict`, `review_failed`, `merged`, `merge_refused`, `merge_rejected`, `merge_reverted`, `merge_readiness` when `eligible: true` (the CTO may merge), `qa_ready`, `qa_failed` (S4), `spec_gap_reported`, `block_resolved` (§2.2a) | A turn starts after a fixed **10-second** window (`WAKE_BATCH_MS`); everything that arrives meanwhile goes into the same turn. |
 | **queued** | `worker_finished`, `ci_completed`, `merge_readiness` when not eligible (it waits for the owner), `qa_tests_protected` and `writer_done` (S4) | Never starts a turn: the app's procedure acts on these itself (commit, checks, reviews). They are delivered, in order, with the next wake. |
 
 - **Exactly once:** a turn claims every pending event (all three rules) in one transaction; events arriving mid-turn wait and go out together when the turn ends.

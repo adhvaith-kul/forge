@@ -17,8 +17,55 @@ export interface Item {
   hasUi: boolean;
   /** Explicit: Ready needs an approved technical design (a `tech` link to a technical design document). */
   needsTechDesign: boolean;
+  /** Explicit: Build cannot go on with this item until the owner resolves it (§2.2a). Null when not blocked. */
+  blocked: Blocked | null;
   createdAt: string; updatedAt: string; deletedAt: string | null;
 }
+
+/**
+ * Build → Define feedback (docs/ORCHESTRATOR.md §2.2a). A blocked item carries an explicit marker next to its status:
+ * why Build stopped, since when, the ticket and the owner's Inbox question it belongs to. Set only by the orchestrator
+ * (BLOCK_TRANSITIONS.block); cleared only by the owner's resolution (BLOCK_TRANSITIONS.resolve).
+ */
+export const BLOCK_REASONS = ['escalated', 'attempts_failed', 'cancelled', 'spec_issue'] as const;
+export type BlockReason = typeof BLOCK_REASONS[number];
+export interface Blocked {
+  reason: BlockReason; since: string; ticketId: string | null; questionId: string | null;
+  /** spec_issue: the CTO's message in the room that owns the document. */
+  messageId: string | null;
+  /** The escalation reason or the issue text. */
+  detail: string;
+}
+export const BLOCK_RESOLUTIONS = ['clarify', 'relax', 'change_approach', 'drop'] as const;
+export type BlockResolution = typeof BLOCK_RESOLUTIONS[number];
+/** The owner's options, in this order, on every blocking Inbox question (the answer's option index picks the resolution). */
+export const BLOCK_OPTION_LABELS: Record<BlockResolution, string> = {
+  clarify: 'Clarify the requirement', relax: 'Relax an acceptance criterion', change_approach: 'Change the approach', drop: 'Drop the item',
+};
+
+/**
+ * The one table of feedback transitions (§2.2a). `to: null` = the status does not change.
+ *   block    who: the orchestrator. `from`: the statuses the item may have; `to`: where it goes.
+ *   resolve  who: the owner. `to`: where it goes; `needs`: what the owner must give; `cancelTicket`: which open ticket of
+ *            the item the app cancels ('any' open ticket, or only an 'escalated' one — an escalated ticket cannot go on).
+ */
+export const BLOCK_TRANSITIONS: {
+  block: Record<BlockReason, { from: Status[]; to: Status | null }>;
+  resolve: Record<BlockResolution, { to: Status | null; needs: ('text' | 'acceptance')[]; cancelTicket: 'any' | 'escalated' }>;
+} = {
+  block: {
+    escalated:       { from: ['ready', 'in_progress', 'in_review'], to: 'ready' },
+    attempts_failed: { from: ['ready', 'in_progress', 'in_review'], to: 'ready' },
+    cancelled:       { from: ['in_progress', 'in_review'], to: 'ready' },
+    spec_issue:      { from: ['ready', 'in_progress', 'in_review'], to: null },
+  },
+  resolve: {
+    clarify:         { to: 'specified', needs: ['text'], cancelTicket: 'any' },
+    relax:           { to: 'ready', needs: ['acceptance'], cancelTicket: 'any' },
+    change_approach: { to: null, needs: [], cancelTicket: 'escalated' },
+    drop:            { to: 'dropped', needs: [], cancelTicket: 'any' },
+  },
+};
 
 /** The product stage an item is in (docs/ORCHESTRATOR.md §2.6), from its status and hasUi by a fixed table. */
 export type Stage = 'define' | 'design' | 'plan' | 'build' | 'done' | 'dropped';
@@ -108,7 +155,7 @@ type Row = Record<string, any>;
 const mapItem = (r: Row): Item => ({
   id: r.id, projectId: r.project_id, parentId: r.parent_id, level: r.level, title: r.title, summary: r.summary, position: r.position,
   status: r.status, acceptance: json(r.acceptance, []), dependsOn: json(r.depends_on, []), links: json(r.links, []),
-  createdBy: r.created_by, createdInDiscussion: r.created_in_discussion, hasUi: !!r.has_ui, needsTechDesign: !!r.needs_tech_design, createdAt: r.created_at, updatedAt: r.updated_at,
+  createdBy: r.created_by, createdInDiscussion: r.created_in_discussion, hasUi: !!r.has_ui, needsTechDesign: !!r.needs_tech_design, blocked: json(r.blocked, null), createdAt: r.created_at, updatedAt: r.updated_at,
   deletedAt: r.deleted_at,
 });
 const mapEvent = (r: Row): RoadmapEvent => ({
@@ -192,9 +239,9 @@ export class Roadmap {
    * Views (fixed rules, leaves only):
    *   needs_you  Planned/Specified/Designed and everything still missing is an approval only the owner gives (nothing
    *              missing = ready to mark).
-   *   blocked    an unfinished dependency (Planned … Ready), or Specified/Designed with a step an agent (or the owner)
-   *              still has to do: acceptance criteria or a link. (A Planned item missing those is still being defined:
-   *              it is in All, not Blocked.)
+   *   blocked    an explicit blocked marker (§2.2a: Build stopped and waits for the owner), an unfinished dependency
+   *              (Planned … Ready), or Specified/Designed with a step an agent (or the owner) still has to do: acceptance
+   *              criteria or a link. (A Planned item missing those is still being defined: it is in All, not Blocked.)
    *   building   Ready, In progress or In review.
    */
   readiness(projectId: string, tree: TreeNode[] = this.tree(projectId)): Record<string, Readiness> {
@@ -215,7 +262,7 @@ export class Roadmap {
       const failing = steps.filter(x => !x.passed && !x.pending);
       const views: PlanView[] = [];
       if (pre && failing.every(x => x.ownerOnly) && !steps.some(x => x.pending)) views.push('needs_you');
-      if (leaf && ((blockedBy.length && (pre || n.status === 'ready')) || (n.status !== 'planned' && pre && failing.some(x => !x.ownerOnly)))) views.push('blocked');
+      if (leaf && (n.blocked || (blockedBy.length && (pre || n.status === 'ready')) || (n.status !== 'planned' && pre && failing.some(x => !x.ownerOnly)))) views.push('blocked');
       if (leaf && ['ready', 'in_progress', 'in_review'].includes(n.status)) views.push('building');
       out[n.id] = { itemId: n.id, gates: { spec: gate('spec'), design: gate('design'), tech: gate('tech') }, steps, canMarkReady,
         blockedBy, blocks: blocks.get(n.id) ?? [], views };
@@ -300,7 +347,7 @@ export class Roadmap {
   undoable(projectId: string, events: RoadmapEvent[]): Set<string> {
     const latest = new Map<string, number>();
     for (const r of this.db.prepare('SELECT item_id, MAX(seq) seq FROM roadmap_events WHERE project_id=? AND undone_by IS NULL AND undo_of IS NULL GROUP BY item_id').all(projectId) as Row[]) latest.set(r.item_id, r.seq);
-    return new Set(events.filter(e => !e.undoneBy && e.action !== 'undo' && e.action !== 'restore' && !e.actor.startsWith('orchestrator:')
+    return new Set(events.filter(e => !e.undoneBy && e.action !== 'undo' && e.action !== 'restore' && !NOT_UNDONE.includes(e.action) && !e.actor.startsWith('orchestrator:')
       && latest.get(e.itemId) === e.seq && (e.action !== 'create' || !this.liveChildren(e.itemId).length)).map(e => e.id));
   }
 
@@ -449,6 +496,66 @@ export class Roadmap {
     });
   }
 
+  /**
+   * The orchestrator blocks a leaf (BLOCK_TRANSITIONS.block): sets the marker and, where the table says so, moves the
+   * status back (In progress / In review → Ready: nothing is being built any more). Recorded as one `block` event.
+   * An item that is already blocked keeps its first marker (returned unchanged).
+   */
+  block(id: string, actor: Actor, b: { reason: BlockReason; ticketId?: string | null; questionId?: string | null; messageId?: string | null; detail: string }): Item {
+    return tx(this.db, () => {
+      const before = this.mustLive(id);
+      if (actor.kind !== 'orchestrator') throw new RoadmapError('Only the orchestrator blocks roadmap items.', 403);
+      if (!BLOCK_REASONS.includes(b.reason)) throw new RoadmapError(`reason must be one of ${BLOCK_REASONS.join(', ')}`);
+      if (this.liveChildren(id).length) throw new RoadmapError(`"${before.title}" has sub-items; only leaf items are blocked.`);
+      const rule = BLOCK_TRANSITIONS.block[b.reason];
+      if (before.blocked) {
+        // Already blocked: the first marker (and its question) stays; the status still follows this reason's row, so an
+        // escalated ticket on an item blocked by a spec issue still sends it back to Ready.
+        if (!rule.to || before.status === rule.to || !rule.from.includes(before.status)) return before;
+        this.db.prepare('UPDATE roadmap_items SET status=?, updated_at=? WHERE id=?').run(rule.to, nowIso(), id);
+        const after = this.item(id)!;
+        this.record(before.projectId, id, actor, 'block', before, after, `Still blocked; ${label(b.reason as never)}: ${String(b.detail ?? '').slice(0, 200)}`,
+          { blocked: before.blocked, also: { reason: b.reason, ticketId: b.ticketId ?? null, questionId: b.questionId ?? null } });
+        return after;
+      }
+      if (!rule.from.includes(before.status)) {
+        throw new RoadmapError(`"${before.title}" is ${label(before.status)}; only ${rule.from.map(label).join(', ')} items are blocked for ${label(b.reason as never)}.`, 409);
+      }
+      const blocked: Blocked = { reason: b.reason, since: nowIso(), ticketId: b.ticketId ?? null, questionId: b.questionId ?? null, messageId: b.messageId ?? null,
+        detail: String(b.detail ?? '').slice(0, 2000) };
+      this.db.prepare('UPDATE roadmap_items SET status=?, blocked=?, updated_at=? WHERE id=?').run(rule.to ?? before.status, JSON.stringify(blocked), nowIso(), id);
+      const after = this.item(id)!;
+      this.record(before.projectId, id, actor, 'block', before, after, `Blocked (${label(b.reason as never)}): ${blocked.detail}`, { blocked });
+      return after;
+    });
+  }
+
+  /**
+   * The owner resolves a blocked leaf (BLOCK_TRANSITIONS.resolve): clears the marker, applies the resolution's status
+   * (moving back is never gated) and, for relax, the owner's new acceptance criteria; the saved answer is linked
+   * (`knowledge`). Recorded as one `unblock` event whose evidence names the resolution, the answer and the question.
+   * Cancelling the item's ticket is the orchestrator's part (orchestrator/feedback.ts), after this.
+   */
+  resolveBlock(id: string, r: { resolution: BlockResolution; text?: string | null; acceptance?: string[]; knowledgeId?: string | null; questionId?: string | null }): Item {
+    return tx(this.db, () => {
+      const before = this.mustLive(id);
+      if (!before.blocked) throw new RoadmapError(`"${before.title}" is not blocked.`, 409);
+      const missing = blockResolutionMissing(r);
+      if (missing) throw new RoadmapError(missing);
+      const rule = BLOCK_TRANSITIONS.resolve[r.resolution];
+      const acceptance = r.resolution === 'relax' ? cleanList(r.acceptance) : before.acceptance;
+      const links = r.knowledgeId && !before.links.some(l => l.type === 'knowledge' && l.ref === r.knowledgeId)
+        ? [...before.links, clean({ type: 'knowledge', ref: r.knowledgeId, note: `The owner's answer: ${BLOCK_OPTION_LABELS[r.resolution]}` })] : before.links;
+      this.db.prepare('UPDATE roadmap_items SET status=?, acceptance=?, links=?, blocked=NULL, updated_at=? WHERE id=?')
+        .run(rule.to ?? before.status, JSON.stringify(acceptance), JSON.stringify(links), nowIso(), id);
+      const after = this.item(id)!;
+      this.record(before.projectId, id, { kind: 'owner' }, 'unblock', before, after, `Resolved: ${BLOCK_OPTION_LABELS[r.resolution]}`,
+        { resolution: r.resolution, blocked: before.blocked, questionId: r.questionId ?? before.blocked.questionId, knowledgeId: r.knowledgeId ?? null,
+          ...(r.text ? { answer: r.text } : {}) });
+      return after;
+    });
+  }
+
   addLink(id: string, actor: Actor, link: Link, reason?: string): Item {
     return tx(this.db, () => {
       const before = this.mustLive(id);
@@ -501,6 +608,7 @@ export class Roadmap {
       const ev = mapEvent(r);
       if (ev.undoneBy) throw new RoadmapError('That change was already undone.', 409);
       if (ev.action === 'undo' || ev.action === 'restore') throw new RoadmapError('An undo is not undone; make the change again instead.', 409);
+      if (NOT_UNDONE.includes(ev.action)) throw new RoadmapError('Blocking and resolving follow Build and the owner\'s answer; they are not undone on the roadmap.', 409);
       // Build's moves (Ready → In progress → In review → Done) follow a ticket; undoing one here would leave the ticket behind.
       if (ev.actor.startsWith('orchestrator:')) throw new RoadmapError('This change came from Build (a ticket moved the item); it follows the ticket and is not undone on the roadmap.', 409);
       const later = this.db.prepare('SELECT COUNT(*) n FROM roadmap_events WHERE item_id=? AND seq > ? AND undone_by IS NULL AND undo_of IS NULL').get(ev.itemId, ev.seq) as Row;
@@ -574,6 +682,7 @@ export class Roadmap {
     // Orchestrator (future): only along the build pipeline, with evidence for Done.
     const allowed: Partial<Record<Status, Status>> = { ready: 'in_progress', in_progress: 'in_review', in_review: 'done' };
     if (allowed[item.status] !== to) throw new RoadmapError(`The orchestrator cannot move an item from ${item.status} to ${to}.`, 403);
+    if (to === 'in_progress' && item.blocked) throw new RoadmapError(`"${item.title}" is blocked (${item.blocked.reason.replace('_', ' ')}); the owner resolves it first.`, 409);
     if (to === 'done' && !(evidence.mergeCommit && evidence.checksPassed === true)) throw new RoadmapError('Done requires evidence: mergeCommit and checksPassed.', 403);
   }
 
@@ -715,6 +824,19 @@ export function unfinishedDependencies(item: { dependsOn: string[] }, nodes: Map
   return item.dependsOn.filter(d => { const n = nodes.get(d); return !!n && n.effectiveStatus !== 'done'; });
 }
 
+/** Events that follow Build or the owner's answer to it; never undone on the roadmap. */
+const NOT_UNDONE = ['block', 'unblock'];
+
+/** What a resolution still needs from the owner (BLOCK_TRANSITIONS.resolve `needs`), as a refusal; undefined when complete. */
+export function blockResolutionMissing(r: { resolution: unknown; text?: string | null; acceptance?: unknown }): string | undefined {
+  if (!BLOCK_RESOLUTIONS.includes(r.resolution as BlockResolution)) return `resolution must be one of ${BLOCK_RESOLUTIONS.join(', ')}.`;
+  const res = r.resolution as BlockResolution;
+  const needs = BLOCK_TRANSITIONS.resolve[res].needs;
+  if (needs.includes('text') && !(typeof r.text === 'string' && r.text.trim())) return `"${BLOCK_OPTION_LABELS[res]}" needs your clarification as text.`;
+  if (needs.includes('acceptance') && !cleanList(r.acceptance).length) return `"${BLOCK_OPTION_LABELS[res]}" needs the new acceptance criteria (acceptance: a list of criteria).`;
+  return undefined;
+}
+
 function leafStatuses(n: TreeNode): Status[] { return n.children.length ? n.children.flatMap(leafStatuses) : [n.status]; }
 const label = (s: Status) => s.replace('_', ' ');
 const STATUS_WORD: Record<Status, string> = { planned: 'Planned', specified: 'Specified', designed: 'Designed', ready: 'Ready', in_progress: 'In progress',
@@ -731,7 +853,7 @@ const clean = (l: Link): Link => ({ type: l.type, ref: String(l.ref), ...(l.sect
 export function summarizeEvents(events: RoadmapEvent[]): string {
   const counts = new Map<string, number>();
   const verb: Record<string, string> = { create: 'added', update: 'updated', move: 'moved', status: 'changed status of', link: 'linked', delete: 'removed',
-    ready_override: 'marked Ready without approval', restore: 'restored', undo: 'undid a change to' };
+    ready_override: 'marked Ready without approval', restore: 'restored', undo: 'undid a change to', block: 'blocked', unblock: 'resolved the block on' };
   for (const e of events) {
     const level = ((e.after ?? e.before) as Item | null)?.level ?? 'item';
     const key = `${verb[e.action] ?? e.action}|${level}`;

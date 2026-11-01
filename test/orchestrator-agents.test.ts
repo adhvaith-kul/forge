@@ -304,7 +304,7 @@ test('tickets: cut from Ready leaves; the procedure drives the roadmap as the or
   assert.match(esc.escalation!.reason, /Attempt 2 failed: crashed twice/);
   assert.throws(() => go({ type: 'output_ready' }), /not allowed/);
   assert.equal(tk.log(t.id).length, 12);
-  const evs = rm.events(pid, { runId });
+  const evs = rm.events(pid, { runId }).filter(e => e.action === 'status');
   assert.deepEqual(evs.map(e => (e.after as any).status), ['in_progress', 'in_review'], 'roadmap moved only by the orchestrator actor, forward only');
 
   // A second item through to Done with merge evidence.
