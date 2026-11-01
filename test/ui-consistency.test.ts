@@ -121,12 +121,13 @@ test('the CTO\'s conversation is the rooms\' chat component: role mark, map, the
   assert.match(fs.readFileSync(path.join(web, 'ui', 'ui.css'), 'utf8'), /\.radio input \{[^}]*border: 1px solid var\(--control-border\)/);
 });
 
-test('G6: the conversation map never reads as a ☰ menu icon: one 8px pitch, each chapter a timeline segment (spine, dot) after a larger gap', () => {
+test('the conversation map: Conductor\'s plain lines (one 8px pitch), a chapter marked by a gap and a longer first line, hidden in split view', () => {
   const shell = fs.readFileSync(path.join(web, 'styles', 'shell.css'), 'utf8');
   assert.match(shell, /\.cm-tick\.row-btn \{[^}]*height: 8px;/);
   assert.match(shell, /\.cm-line \{[^}]*width: 20px; height: 2px;[^}]*background: var\(--map-line\)/);
-  assert.match(shell, /\.cm-dot \{[^}]*width: 5px; height: 5px;[^}]*border-radius: 50%;/);
-  assert.match(shell, /\.cm-chapter::before \{[^}]*width: 1px; background: var\(--map-line\)/, 'each chapter is a timeline segment with a spine');
+  assert.match(shell, /\.cm-dot \{[^}]*width: 28px; height: 2px;/, 'the chapter mark is a longer line');
+  assert.doesNotMatch(shell, /\.cm-chapter::before/, 'no spine');
+  assert.match(shell, /\.cl\.is-split \.conv-map \{ display: none; \}/, 'hidden while the output is open beside the chat');
   assert.match(shell, /\.cm-list \{[^}]*gap: 16px;/);
   assert.doesNotMatch(shell, /cm-tick-chapter/, 'the chapter mark is not a line');
   const map = fs.readFileSync(path.join(web, 'components', 'ConversationMap.tsx'), 'utf8');

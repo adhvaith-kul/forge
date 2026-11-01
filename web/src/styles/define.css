@@ -5,11 +5,11 @@
 /* ---------- the main surface ---------- */
 .spec-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; container: spec / inline-size; scroll-padding-top: var(--s-4); }
 .spec-page > .empty { margin-top: var(--s-8); }
-/* The document's column: ChatGPT's 768px (--doc-w), outline included, centred; the full-view message box takes the same
-   column (shell.css), and the scroll area reserves the same scrollbar gutter as the chat's. */
-.spec-page { --outline-w: 0px; width: 100%; max-width: calc(var(--doc-w) + 2 * var(--gutter)); margin-inline: auto;
-  padding: 0 var(--gutter) var(--s-8); display: flex; flex-direction: column; gap: var(--s-3); }
-@container spec (min-width: 720px) { .spec-page { --outline-w: calc(22ch + var(--sx-6)); } }
+/* The page spans the output; the outline sits on its left edge (at the gutter) and the text is ChatGPT's 768px column
+   (--doc-w) centred in the output — a mirror track on the right keeps it centred, so the full-view message box (shell.css)
+   takes the same column. Below 720px the outline is hidden and the text fills the gutters. */
+.spec-page { width: 100%; padding: 0 var(--gutter) var(--s-8); display: flex; flex-direction: column; gap: var(--s-3); }
+.spec-page > :not(.spec-body) { width: 100%; max-width: var(--doc-w); margin-inline: auto; }
 .spec-create { margin-top: var(--s-3); }
 
 /* The spec's parts of the output's bar (ChatLayout, one row): the document switcher (its title; it gives way first),
@@ -22,10 +22,13 @@
 .spec-note { margin: var(--s-2) 0 0; }
 
 /* ---------- outline + text ---------- */
-.spec-body { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; gap: var(--sx-6); }
+.spec-body { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; column-gap: var(--outline-gap); }
+.spec-body > .spec-text { width: 100%; max-width: var(--doc-w); justify-self: center; }
 .spec-outline { display: none; }
 @container spec (min-width: 720px) {
-  .spec-body { grid-template-columns: 22ch minmax(0, 1fr); }
+  /* outline | text (centred, ≤ 768) | an empty mirror of the outline's track */
+  .spec-body { grid-template-columns: var(--outline-w) minmax(0, 1fr) var(--outline-w); }
+  .spec-body > .spec-text { grid-column: 2; }
   .spec-outline:not(.is-empty) { display: block; position: sticky; top: 0; max-height: calc(100vh - 8rem);
     overflow-y: auto; padding-top: var(--s-4); }
   .spec-outline.is-empty { display: block; }
