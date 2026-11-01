@@ -1,14 +1,14 @@
 // A room's page (Define, Design, and Plan's Chat view): the shared PageHeader over the stage body.
 //  - Define is built on the shell's building blocks (the reference example in docs/DESIGN.md → How to build a stage
-//    body): view switch Spec | Chat; Spec = the spec as the main surface and the conversation in a StageWorkspace column;
-//    Chat = the conversation full width.
+//    body): view switch Spec | Chat; Spec = the spec workspace (Spec.tsx: outline, changed sections, approval bar) as the
+//    main surface and the conversation in a StageWorkspace column; Chat = the conversation full width.
 //  - Design and Plan still show the conversation full width with the LEGACY side pane beside it (App.tsx renders
 //    DocsPane for them). Their stage builders replace this with their own bodies; nothing new should use the side pane.
 import { activeProject, openRoadmapView, openRoomView, openStage, setDefineView, toggleDocs, useStore, type StageId } from '../store.ts';
 import { STAGE_NAME, STAGE_NUMBER } from '../routes.ts';
 import { Button, ColumnToggle, EmptyState, HeaderActivity, IconButton, PageHeader, StageWorkspace, type PageHeaderViews } from '../ui/index.ts';
 import { ChapterMenu, RoomConversation, RoomParticipants, roomMenuItems, useRoomActivity, useRoomShortcuts } from './RoomConversation.tsx';
-import { DocumentsTab } from './DocsPane.tsx';
+import { DEFINE_COLUMN, DefineWelcome, SpecWorkspace } from './Spec.tsx';
 import { UsageMeter } from './Usage.tsx';
 import type { ReactNode } from 'react';
 
@@ -70,11 +70,11 @@ function DefineRoom(actions: ChatActions) {
       <RoomHeader stage="define" actions={actions} views={views as PageHeaderViews<string>} conversationVisible={view === 'chat'}
         extra={view === 'spec' ? <ColumnToggle id="define" label="Conversation" /> : undefined} />
       {view === 'chat'
-        ? <RoomConversation variant="full" onProviders={actions.onProviders} />
-        : <StageWorkspace id="define" mainLabel="Spec" columnLabel="Conversation" defaultWidth={520}
+        ? <RoomConversation variant="full" onProviders={actions.onProviders} welcome={<DefineWelcome />} />
+        : <StageWorkspace id={DEFINE_COLUMN.id} mainLabel="Spec" columnLabel="Conversation" defaultWidth={DEFINE_COLUMN.width}
             columnHeader={<><span className="ws-column-name">Chat</span>{chapter && <span className="ws-column-meta">Chapter {chapter.n}</span>}</>}
-            main={<div className="ws-doc"><DocumentsTab /></div>}
-            column={<RoomConversation variant="column" onProviders={actions.onProviders} />} />}
+            main={<SpecWorkspace />}
+            column={<RoomConversation variant="column" onProviders={actions.onProviders} welcome={<DefineWelcome />} />} />}
     </main>
   );
 }

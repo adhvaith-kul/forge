@@ -488,6 +488,37 @@ function seedThread(projectId: string, groupId: string, discussionId: string) {
       '```ts\ntype AttemptEvent =\n  | { kind: "started"; attemptId: string; rubric: number }\n  | { kind: "scored"; attemptId: string; score: number };\n```\n\n' +
       'The replay, step by step:\n\n' + lines.join('\n') + '\n\nRetention is a product call; I have no preference beyond keeping the rubric version with every score.' });
   app.store.patchMessageMeta(failed.id, { supersededBy: 'run:fixture', retriedAs: reply.id });
+  seedSpecEdits(projectId, discussionId, gpt.id, claude.id, ask.id);
+}
+
+/**
+ * Dev-only (with the thread): the room's spec gets section edits after its approved v1 — PM edits Scoring and Open
+ * questions (v2, v3), Tech Lead the Data model (v4) — each recorded with its section, and the replies that made them carry
+ * document chips with those sections (as the server's annotate writes them). Exercises Define's approval bar, outline
+ * marks and chip scrolling.
+ */
+function seedSpecEdits(projectId: string, discussionId: string, pmId: string, tlId: string, askId: string) {
+  const spec = app.artifacts.list(projectId).find(a => a.title === 'Assessment engine spec');
+  if (!spec) return;
+  const edit = (pid: string, path: string, fn: (s: string) => string, summary: string) => {
+    const sec = findSection(app.artifacts.head(spec.id).content, path)!;
+    return app.artifacts.agentEdit({ artifactId: spec.id, sectionPath: sec.path, baseHash: sec.hash, newText: fn(sec.text), participantId: pid, runId: null, summary });
+  };
+  const chip = (v: ReturnType<typeof edit>) => ({ artifactId: spec.id, title: spec.title, versionId: v.id, number: v.number, created: false,
+    sections: app.artifacts.sectionsOf(v).filter(c => c.change !== 'removed').map(c => c.path) });
+  const top = 'Assessment engine — specification > ';
+  const v2 = edit(pmId, `${top}Scoring`, s => `${s.trimEnd()}\n\nMulti-select questions give **partial credit**: one point per correct option, minus one per wrong option, never below zero.\n\n`,
+    'Partial credit for multi-select');
+  const v3 = edit(pmId, `${top}Open questions`, () => '## Open questions\n- How long do we keep raw answers: the certification window, or forever?\n- Do learners see the rubric version that scored them?\n',
+    'Retention and rubric visibility');
+  app.store.appendMessage({ discussionId, authorKind: 'agent', participantId: pmId, replyToId: askId, causeId: askId, rootId: askId,
+    meta: { modelReported: 'fake-large', effort: 'high', documentEdits: [chip(v2), chip(v3)] },
+    text: 'I updated the spec: **Scoring** now defines partial credit for multi-select questions, and **Open questions** lists retention and rubric visibility.' });
+  const v4 = edit(tlId, `${top}Data model`, s => s.replace('| Attempt | A learner\'s answer to a specific QuestionVersion |',
+    '| Attempt | A learner\'s answer to a specific QuestionVersion |\n| Rubric | Versioned scoring rules; every score names the rubric version |'), 'Rubric entity');
+  app.store.appendMessage({ discussionId, authorKind: 'agent', participantId: tlId, replyToId: askId, causeId: askId, rootId: askId,
+    meta: { modelReported: 'fake-large', effort: 'high', documentEdits: [chip(v4)] },
+    text: 'Added **Rubric** to the data model so re-scoring can name the rubric version it used.' });
 }
 
 /** Dev-only: a project with `open` open tickets and `done` cancelled ones (no agents), for the chart checks. */

@@ -9,6 +9,7 @@ import { attempt, openDocVersion, openMockup, openRoadmapChanges, openWork, read
 import { setExpandedIn, mergeDocEdits, mergeMockupEdits, versionRange } from '../messageFooter.ts';
 import { ActivityPanel, LiveActivity } from './Activity.tsx';
 import { scrollMotion } from '../theme.ts';
+import { sectionName } from '../specSections.ts';
 
 export function scrollToMessage(id: string) {
   const el = document.getElementById(`m-${id}`);
@@ -26,6 +27,8 @@ interface Props {
   onEdit: (m: Message) => void;
   discussionActive: boolean;
   hideQuote?: boolean;
+  /** A past chapter's message: read-only (no Reply or Edit; Copy stays). */
+  readOnly?: boolean;
 }
 
 /** Replies longer than this many lines are cut, with "Show N more lines" (owner messages never are). */
@@ -41,7 +44,7 @@ const setExpanded = (id: string, on: boolean) => {
  * role, → recipients, time; details on hover), the body, then one footer row with everything the reply changed or asks
  * (documents, mockups, roadmap, Activity, hand-offs, states). Actions float over the row's top right on hover.
  */
-export const MessageItem = memo(function MessageItem({ m, people, byId, onReply, onEdit, discussionActive, hideQuote }: Props) {
+export const MessageItem = memo(function MessageItem({ m, people, byId, onReply, onEdit, discussionActive, hideQuote, readOnly }: Props) {
   const [expanded, setExpandedState] = useState(() => isExpanded(m.id));
   const [actOpen, setActOpen] = useState(false);
   // Stored activity entries for this reply (from the server's count, or what streamed live).
@@ -121,9 +124,9 @@ export const MessageItem = memo(function MessageItem({ m, people, byId, onReply,
           )}
         </span>
         <span className="msg-actions" role="toolbar" aria-label="Message actions">
-          <IconButton label="Reply" icon="reply" size="sm" onClick={() => onReply(m)} />
+          {!readOnly && <IconButton label="Reply" icon="reply" size="sm" onClick={() => onReply(m)} />}
           <IconButton label="Copy" icon="copy" size="sm" onClick={copy} />
-          {owner && !m.meta.command && discussionActive && !superseded && (
+          {owner && !m.meta.command && discussionActive && !superseded && !readOnly && (
             <IconButton label="Edit and resend" icon="edit" size="sm" onClick={() => onEdit(m)} />
           )}
           {canRetry && <IconButton label="Retry" icon="retry" size="sm" onClick={() => void attempt(() => api.retry(m.id))} />}
@@ -152,9 +155,9 @@ export const MessageItem = memo(function MessageItem({ m, people, byId, onReply,
       {hasFooter && (
         <footer className="msg-foot">
           {docs.map(d => (
-            <EditChip key={d.artifactId} icon="✎" text={`${d.created && d.from === d.to ? 'Created ' : ''}${d.title}`} version={versionRange(d.from, d.to)}
-              tip={d.from === d.to ? 'Show what changed in this version' : 'Show what this reply changed, across its versions'}
-              onClick={() => void openDocVersion(d.artifactId, d.toVersionId, d.fromVersionId)} />
+            <EditChip key={d.artifactId} icon="✎" text={`${d.created && d.from === d.to ? 'Created ' : ''}${d.title}${chipSections(d.sections)}`} version={versionRange(d.from, d.to)}
+              tip={d.sections?.length ? 'Show the sections this reply changed in the document' : d.from === d.to ? 'Show what changed in this version' : 'Show what this reply changed, across its versions'}
+              onClick={() => void openDocVersion(d.artifactId, d.toVersionId, d.fromVersionId, d.sections)} />
           ))}
           {shots.map(x => (
             <EditChip key={`${x.documentId}:${x.screen}`} icon="◫" text={`${x.created && x.from === x.to ? 'Mockup ' : ''}${x.title}`} version={versionRange(x.from, x.to)}
@@ -235,6 +238,13 @@ export function LiveRun({ run, text, p }: { run: Run; text: string | undefined; 
       </Prose>
     </article>
   );
+}
+
+/** " › Scoring" for one changed section, " › 3 sections" for several (the server's recorded section paths). */
+function chipSections(sections?: string[]) {
+  if (!sections?.length) return '';
+  if (sections.length > 1) return ` › ${sections.length} sections`;
+  return ` › ${sectionName(sections[0])}`;
 }
 
 /**
