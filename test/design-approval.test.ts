@@ -56,7 +56,7 @@ test('approval sets: the design is approved as a set; a changed screen is approv
     // The Designer changes one screen: the design waits for the owner again, by screens only.
     t.app.mockups.update({ documentId: doc.id, screen: 'question', html: PAGE('<button data-screen="list">Back</button><progress></progress>'), summary: 'Progress bar', authorKind: 'agent' });
     items = await inbox();
-    assert.deepEqual([items.length, items[0].documentChanged, items[0].screens, items[0].where], [1, false, 1, 'Practice design · 1 screen changed']);
+    assert.deepEqual([items.length, items[0].documentChanged, items[0].screens, items[0].where], [1, false, 1, 'Practice design · 1 screen to approve']);
     mk = (await t.api(`/documents/${doc.id}/mockups`)).body;
     assert.deepEqual(mk.screens.map((s: any) => [s.screen, s.version, s.approvedVersion, s.state]), [['list', 1, 1, 'approved'], ['question', 2, 1, 'changed']]);
     stages = (await t.api(`/projects/${t.project.id}/stages`)).body.design;

@@ -136,7 +136,7 @@ function InboxRow({ item }: { item: InboxItem }) {
 function rowDetail(i: InboxItem): string | null {
   switch (i.kind) {
     case 'document_version': return i.approvedNumber ? `v${i.approvedNumber} is approved` : 'never approved';
-    case 'design_version': return !i.approvedNumber ? 'never approved' : i.documentChanged ? `v${i.approvedNumber} is approved` : `screens changed since approval`;
+    case 'design_version': return i.approvedNumber ? `v${i.approvedNumber} is approved` : 'never approved';
     case 'chapter_title': return i.state === 'closing' ? 'the lead is proposing a title' : 'proposed title';
     case 'knowledge': return i.kbKind;
     case 'decision': return `${i.options.length} options`;
