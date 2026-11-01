@@ -1,0 +1,71 @@
+/* Run the product (components/Run.tsx), owner budgets (components/Budgets.tsx) and the feedback loop's answer form
+   (components/build/Cto.tsx AcceptanceEditor). docs/DESIGN.md → Run, Budgets. */
+
+/* ---------- the header's Run control: 28px buttons like every header control (shell.css), 8px apart ---------- */
+.run-ctl { display: inline-flex; align-items: center; gap: var(--gx-4); flex: none; }
+.run-ctl .btn { gap: .5ch; }
+/* "● Running": the accent dot of the header's activity (HeaderActivity), hollow while it is still starting. */
+.run-ctl-live { width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--approved); }
+.run-ctl-live.is-starting { background: none; box-shadow: inset 0 0 0 1.5px var(--ink-3); }
+/* An agent proposed a configuration: a dot on Run (colour = state: attention). */
+.run-ctl-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--draft); margin-left: .25ch; }
+/* Failed: the danger colour on the quiet button (colour = state only). */
+.btn.run-ctl-failed { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 45%, var(--line)); }
+
+/* ---------- the Run panel: a right-side sheet with the reading panel's bounds (SplitView 'reading': 360–760px, 50%) ---------- */
+.run-scrim { z-index: 39; }
+.sv-panel.run-sheet { position: fixed; z-index: 40; top: var(--gap-pane); right: var(--gap-pane); bottom: var(--gap-pane);
+  width: min(calc(100vw - 2 * var(--gap-pane)), clamp(360px, 50vw, 760px));
+  border: 1px solid var(--frame); border-radius: var(--r-pane); box-shadow: 0 8px 32px rgb(0 0 0 / .25); }
+.run-body { overflow: hidden; }
+.run-panel { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.run-pad { padding: var(--s-3) var(--pane-gutter); }
+.run-top { flex: none; display: flex; flex-direction: column; gap: var(--s-2); border-bottom: 1px solid var(--line); }
+.run-line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2) var(--gx-4); min-width: 0; }
+.run-actions .checkbox { font-size: var(--text-small); }
+.run-url { display: inline-flex; align-items: center; gap: var(--gx-4); min-width: 0; max-width: 100%; }
+.run-url code { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-code-sm); color: var(--ink-2); }
+.run-facts { margin: 0; }
+
+/* The live log: Geist Mono 12/18 (the diff's rows), the remaining height, scrolls on its own. */
+.run-log { flex: 1 1 0; min-height: 160px; overflow: auto; overscroll-behavior: contain; padding: var(--s-2) var(--pane-gutter);
+  background: var(--surface); font-family: var(--font-mono); font-feature-settings: var(--ff-code); font-size: var(--text-code-sm); line-height: 18px; }
+.run-log:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
+.run-log-line { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink); }
+.run-log-line.is-stderr { color: var(--danger); }
+.run-log-line.is-system { color: var(--ink-3); }
+.run-log-empty { margin: 0; color: var(--ink-3); font-family: var(--font-ui); font-size: var(--text-small); }
+
+.run-config { flex: none; max-height: 40%; overflow-y: auto; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: var(--s-2); }
+.run-config .subhead, .run-form .subhead { margin: 0; }
+.run-dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--py-2) 2ch; margin: 0; font-size: var(--text-small); }
+.run-dl dt { color: var(--ink-3); }
+.run-dl dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.run-dl code { font-size: var(--text-code-sm); }
+.run-form { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: var(--s-3); }
+.run-env-row { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) auto; gap: var(--gx-4); align-items: center; margin-bottom: var(--s-1); }
+.run-empty { overflow-y: auto; display: flex; flex-direction: column; gap: var(--s-4); }
+.run-proposal { display: flex; flex-direction: column; gap: var(--s-2); padding: var(--s-3); border: 1px solid var(--line); border-radius: var(--r-card); }
+.run-proposal p { margin: 0; }
+/* A proposal inside a decision card (the Inbox, the CTO's question). */
+.dc-attachment { padding: var(--s-2) var(--sx-3); border: 1px solid var(--line); border-radius: var(--r-control); background: var(--surface); }
+
+/* ---------- budgets ---------- */
+.budget-panel { display: flex; flex-direction: column; gap: var(--s-3); }
+.budget-panel .subhead { margin: var(--s-3) 0 0; }
+.budget-limit { display: inline-flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--gx-4); }
+.budget-amount { display: inline-flex; align-items: center; gap: .5ch; }
+.budget-amount .control { width: 12ch; text-align: right; }
+.budget-since { display: inline-flex; align-items: center; gap: var(--gx-4); font-size: var(--text-small); }
+
+/* ---------- the Relax answer: the item's acceptance criteria as an editable list ---------- */
+.acc-edit { margin: 0; padding: 0; border: 0; display: flex; flex-direction: column; gap: var(--s-2); min-width: 0; }
+.acc-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--s-1); }
+.acc-row { display: grid; grid-template-columns: 3ch minmax(0, 1fr) auto; gap: var(--gx-4); align-items: start; }
+.acc-n { padding-top: var(--s-2); color: var(--ink-3); font-size: var(--text-small); text-align: right; }
+.acc-row .control { resize: vertical; min-height: var(--row); field-sizing: content; }
+.acc-tools { display: flex; flex-wrap: wrap; align-items: center; gap: var(--gx-4); }
+.dc-actions { align-items: center; gap: var(--gx-4); }
+.dc-needs { margin-right: auto; }
+/* Fields that take code (commands, paths, addresses, env): Geist Mono at the code size. */
+.control.mono { font-family: var(--font-mono); font-feature-settings: var(--ff-code); font-size: var(--text-code); }

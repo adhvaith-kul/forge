@@ -303,6 +303,21 @@ export class Worktrees {
     await gitOk(['branch', '-D', '--', wt.branch], { cwd: repoPath });
   }
 
+  /**
+   * Brings back an attempt's removed worktree on its kept branch, at exactly `sha` (its recorded output), e.g. when the
+   * owner's Relax sends a failed attempt's finished output back through checks and review (§2.2a).
+   */
+  async restore(repoPath: string, worktreePath: string, branch: string, sha: string): Promise<{ gitDir: string }> {
+    if (!path.resolve(worktreePath).startsWith(this.root + path.sep)) throw new WorktreeError('Not an Assembly Line worktree.');
+    if (!/^al\/[A-Za-z0-9_-]+$/.test(branch) || !/^[0-9a-f]{7,64}$/.test(sha)) throw new WorktreeError('Invalid branch or commit.');
+    await git(['worktree', 'prune'], { cwd: repoPath });
+    fs.mkdirSync(path.dirname(worktreePath), { recursive: true, mode: 0o700 });
+    await gitOk(['worktree', 'add', '--', worktreePath, branch], { cwd: repoPath, timeoutMs: 120_000 });
+    const head = (await gitOk(['rev-parse', 'HEAD'], { cwd: worktreePath })).trim();
+    if (head !== sha) await gitOk(['reset', '--hard', sha], { cwd: worktreePath });
+    return { gitDir: (await gitOk(['rev-parse', '--absolute-git-dir'], { cwd: worktreePath })).trim() };
+  }
+
   /** Removes the worktree directory; the branch is kept. */
   async remove(repoPath: string, worktreePath: string) {
     if (!path.resolve(worktreePath).startsWith(this.root + path.sep)) throw new WorktreeError('Not an Assembly Line worktree.');

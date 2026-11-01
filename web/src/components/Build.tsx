@@ -4,8 +4,7 @@
 //   Tickets  the ticket list (Needs you / Running / Queued / Done) and one ticket, modelled on a pull request
 //   Agents   the team table (or chart) full width, a transcript in the right column
 //   CTO      the CTO's conversation, Decisions and Notes in the right column
-import { useState } from 'react';
-import { selectBuildTab, toast, useStore, type BuildTab } from '../store.ts';
+import { openBuildSettings, selectBuildTab, toast, useStore, type BuildTab } from '../store.ts';
 import { Button, HeaderActivity, MenuItem, PageHeader, Switch } from '../ui/index.ts';
 import { STAGE_NAME, STAGE_NUMBER } from '../routes.ts';
 import { TicketsView } from './build/Tickets.tsx';
@@ -19,7 +18,7 @@ export function BuildView() {
   const tab = useStore(s => s.buildTab);
   const openTicket = useStore(s => (s.buildTab === 'tickets' && s.workTicket ? s.work?.tickets?.find(t => t.id === s.workTicket) : undefined));
   const needs = useStore(s => s.inbox?.counts.build ?? 0);
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  const settings = useStore(s => s.buildSettings);
   const ready = !!work?.agents && !!work.cto;
   const running = work?.agents?.running.length ?? 0;
   const workMode = work?.agents?.workMode ?? false;
@@ -30,14 +29,17 @@ export function BuildView() {
       <PageHeader n={STAGE_NUMBER.build} title={STAGE_NAME.build}
         object={openTicket?.title} objectTip={openTicket?.title}
         views={{ label: 'Build view', value: tab, onChange: (v: BuildTab) => selectBuildTab(v), options: [
-          { value: 'tickets', label: <>Tickets{count(needs, `${needs} to you in Build`)}</> },
+          { value: 'tickets', label: <>Tickets{count(needs, `${needs} waiting for you in Build`)}</> },
           { value: 'agents', label: 'Agents' },
           { value: 'cto', label: <>CTO{count(openQuestions, `${openQuestions} open question${openQuestions === 1 ? '' : 's'}`)}</> },
         ] }}
         activity={<HeaderActivity count={running} label={running === 1 ? 'agent working' : 'agents working'} />}
         actions={ready ? <><PullStatus /><WorkModeControl on={workMode} running={running} /></> : undefined}
-        menuLabel="Build actions" menu={() => <MenuItem onSelect={() => setSettingsOpen(true)}>Build settings…</MenuItem>} />
-      {settingsOpen && <BuildSettingsDialog onClose={() => setSettingsOpen(false)} />}
+        menuLabel="Build actions" menu={() => <>
+          <MenuItem onSelect={() => openBuildSettings('reviews')}>Build settings…</MenuItem>
+          <MenuItem onSelect={() => openBuildSettings('budget')}>Budget…</MenuItem>
+        </>} />
+      {settings && <BuildSettingsDialog key={settings} initial={settings} onClose={() => openBuildSettings(null)} />}
       <div className={`build-body build-${tab}`}>
         {!ready ? <p className="hint work-loading">Loading…</p>
           : tab === 'tickets' ? <TicketsView />

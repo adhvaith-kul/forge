@@ -170,7 +170,9 @@ export type AppEvent =
   // Run the product (not tied to a discussion; the chat store ignores them).
   | { type: 'product_run.updated'; projectId: string; discussionId?: undefined; target: RunTarget; run: ProductRunStatus }
   | { type: 'product_run.log'; projectId: string; discussionId?: undefined; target: RunTarget; runId: string; lines: RunLogLine[] }
-  | { type: 'run_config.updated'; projectId: string; discussionId?: undefined };
+  | { type: 'run_config.updated'; projectId: string; discussionId?: undefined }
+  // A budget or a budget pause changed (projectId absent: the global settings).
+  | { type: 'budget.updated'; projectId?: string; discussionId?: undefined };
 
 // ---------- the Inbox (server/http/api-inbox.ts) ----------
 export type InboxStage = 'define' | 'design' | 'plan' | 'build';
@@ -201,6 +203,8 @@ export type InboxItem = InboxBase & (
   | { kind: 'ticket_escalated'; ticketId: string; reason: string | null }
   | { kind: 'agent_failed'; nodeId: string; ticketId: string | null; error: string | null }
   | { kind: 'account'; provider: string; detail: string | null }
+  /** Work is paused because a budget was reached (one open pause per project; server/usage/budgets.ts). */
+  | { kind: 'budget'; pauseId: string; scope: 'project' | 'global'; period: BudgetPeriod; unit: BudgetUnit; limit: number; spent: number }
 );
 export interface InboxCounts { define: number; design: number; plan: number; build: number; project: number; total: number }
 export interface InboxView { items: InboxItem[]; counts: InboxCounts }
@@ -434,10 +438,12 @@ export interface AgentEvent { seq: number; rootId: string; projectId: string; ty
   labels?: Record<string, ToolLabel> }
 export interface AgentsView { workMode: boolean; nodes: AgentNode[]; running: string[] }
 
+/** Why a ticket is paused (server/orchestrator/attempts.ts PauseReason); none counts as a failure. */
+export type PauseReason = 'usage_limit' | 'budget_exhausted' | 'owner_stopped' | 'waiting_for_owner' | 'review_failed';
 export type TicketPhase = 'open' | 'working' | 'checking' | 'reviewing' | 'cto_revision' | 'awaiting_merge' | 'merged' | 'escalated' | 'cancelled';
 export interface TicketState {
   phase: TicketPhase; attempt: number; output: number;
-  paused: null | { reason: 'usage_limit' | 'owner_stopped' | 'waiting_for_owner'; resumePhase: TicketPhase };
+  paused: null | { reason: PauseReason; resumePhase: TicketPhase };
   reachedReview: boolean;
 }
 export interface EscalationPackage { reason: string; at: string; attempts: { number: number; outcome: string | null; failureReason: string | null; findings: string[]; branch: string | null }[] }
@@ -569,7 +575,7 @@ export interface CtoReviewRequest { id: string; projectId: string; ticketId: str
 export interface CtoTurn { id: string; projectId: string; rootId: string; sessionId: string; fresh: boolean; startSeq: number; status: 'running' | 'done' | 'failed'; createdAt: string; endedAt: string | null }
 export interface CtoSettings { model: string; effort: string; maxCompactions: number | null; repoId: string | null }
 /** A typed reason an agent or the CTO cannot run (server/orchestrator/cto/service.ts AgentBlocked). */
-export interface AgentBlocked { reason: 'rate_limited' | 'usage_warning' | 'extra_usage' | 'sandbox_unavailable' | 'work_mode_off' | 'error'; detail: string }
+export interface AgentBlocked { reason: 'rate_limited' | 'usage_warning' | 'extra_usage' | 'sandbox_unavailable' | 'work_mode_off' | 'error' | BudgetBlockedReason; detail: string }
 
 export interface CtoView {
   blocked?: AgentBlocked | null;
@@ -688,11 +694,6 @@ export interface ProjectBudgetView {
 }
 export interface GlobalBudgetView { settings: GlobalBudget; spend: { globalDaily: BudgetSpend } }
 export interface BudgetsView extends GlobalBudgetView { projects: (ProjectBudgetView & { projectId: string; name: string })[] }
-/**
- * The server also sends these, not yet in the unions above because the screens that key labels by them are being
- * rebuilt: Inbox kind `budget` (BudgetInboxItem), AgentBlocked reasons `plan_threshold` and `budget_exhausted`, and the
- * ticket pause reason `budget_exhausted`.
- */
-export type BudgetInboxItem = InboxBase & { kind: 'budget'; pauseId: string; scope: 'project' | 'global'; period: BudgetPeriod; unit: BudgetUnit; limit: number; spent: number };
+/** The CTO's / an agent's blocked reasons from budgets (§3.6): a plan window at the stop-at percentage; a budget reached. */
 export type BudgetBlockedReason = 'plan_threshold' | 'budget_exhausted';
 export interface BudgetLogEntry<T> { seq: number; scope: string; before: T; after: T; at: string }

@@ -4,7 +4,7 @@ import { RoleMark, Button, ClaudeStar, Collapsible, Icon, IconButton, Status, Li
 import { Markdown } from './Markdown.tsx';
 import { REASON_LABEL, participantInk, startsWithMention, timeLabel } from '../lib.ts';
 import { api } from '../api.ts';
-import { attempt, openDocVersion, openMockup, openRoadmapChanges, openWork, readPref, toast, useStore, writePref } from '../store.ts';
+import { attempt, openDocVersion, openMockup, openRoadmapChanges, openStage, openWork, readPref, selectRoadmapItem, toast, useStore, writePref } from '../store.ts';
 import { setExpandedIn, mergeDocEdits, mergeMockupEdits, versionRange } from '../messageFooter.ts';
 import { ActivityPanel, LiveActivity } from './Activity.tsx';
 import { summarize, summaryLine } from '../activitySummary.ts';
@@ -95,6 +95,9 @@ export const MessageItem = memo(function MessageItem({ m, people, byId, onReply,
   const states: ReactNode[] = [
     m.meta.askedCto && <Status key="cto" kind="neutral" tip="The CTO answers in this thread">Sent to the CTO</Status>,
     m.meta.cto && <LinkButton key="work" size="sm" onClick={() => openWork()}>Open Build</LinkButton>,
+    (m.meta.specIssue ?? m.meta.clarification) && (
+      <LinkButton key="item" size="sm" onClick={() => { openStage('plan'); selectRoadmapItem((m.meta.specIssue ?? m.meta.clarification)!.itemId); }}>Open the roadmap item</LinkButton>
+    ),
     m.meta.settled && <Status key="settled" kind="approved" dot>Settled</Status>,
     m.meta.needsOwner && <Status key="owner" kind="review" dot>Needs your input</Status>,
     superseded && <Status key="sup" kind="neutral">{m.meta.supersededBy?.startsWith('run:') ? 'Retried' : 'Edited'}</Status>,
@@ -115,6 +118,9 @@ export const MessageItem = memo(function MessageItem({ m, people, byId, onReply,
         {!owner && <RoleMark p={p ?? { name }} />}
         {owner ? <span className="msg-name msg-you">You</span> : <ParticipantName className="msg-name" color={p?.color}>{name}</ParticipantName>}
         {!owner && p?.roleTitle && <span className="msg-role">{p.roleTitle}</span>}
+        {/* Build → Define feedback (docs/ORCHESTRATOR.md §2.2a): the CTO's issue with a document, and the owner's answer to it. */}
+        {m.meta.specIssue && <Tag tone="warn" tip="The CTO raised this from Build: a step cannot go on as the document says. Answer it in the Inbox.">Issue from Build</Tag>}
+        {m.meta.clarification && <Tag tip="Your Clarify answer to a blocked roadmap step, sent to this room's lead">Clarification for Build</Tag>}
         {showTo && <span className="msg-to">→ {toNames.join(', ')}</span>}
         <span className="msg-time" data-tip={new Date(m.createdAt).toLocaleString()}>{timeLabel(m.createdAt)}</span>
         {/* Details on hover / keyboard focus only. */}

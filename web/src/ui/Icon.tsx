@@ -7,7 +7,7 @@ import {
   Network, NotebookText, PanelLeft, PanelRight, PenLine, PenTool, Pencil, Play, Plug, Plus, Reply, RotateCw, Search,
   Settings, ShieldCheck, Square, SquareTerminal, Ticket, Upload, Wrench, WrapText, X, CornerDownRight,
   GitPullRequestArrow, ClipboardList, CodeXml, Compass, BookOpen, ChartLine, Bot, MessagesSquare, GitMerge, TriangleAlert, CircleX, KeyRound,
-  Signpost, Heading, Smartphone, Tablet, Monitor, MessageSquare, type LucideIcon,
+  Signpost, Heading, Smartphone, Tablet, Monitor, MessageSquare, Wallet, FolderTree, type LucideIcon,
 } from 'lucide-react';
 import type { RoleIcon } from '../roleIcons.ts';
 
@@ -76,6 +76,8 @@ const ICONS: Record<string, LucideIcon> = {
   alert: TriangleAlert,
   failed: CircleX,
   account: KeyRound,
+  budget: Wallet,
+  files: FolderTree,
 };
 
 export type IconName = keyof typeof ICONS;
