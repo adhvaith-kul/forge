@@ -16,8 +16,8 @@ export interface CtoToolCtx { projectId: string; turnId: string | null; eventSeq
 export interface CtoTool { spec: ToolSpec; act: boolean; run(args: any, ctx: CtoToolCtx): string | Promise<string> }
 
 /**
- * Typed refusal codes from worker_spawn (§3.3). `concurrency_full` is never returned (no cap, §6.2); `budget_exhausted` is
- * reserved for per-ticket budgets (not built yet).
+ * Typed refusal codes from worker_spawn (§3.3). `concurrency_full` is never returned (no cap, §6.2); `budget_exhausted`:
+ * the owner's Work budget for the project (or all projects) is reached (usage/budgets.ts).
  */
 export type SpawnRefusalCode = 'concurrency_full' | 'budget_exhausted' | 'rate_limited' | 'ticket_locked' | 'work_mode_off' | 'no_repository' | 'invalid'
   // O3: no reviewers selected; no OS sandbox for the worker or its checks.
@@ -210,11 +210,11 @@ export function ctoTools(deps: { roadmap: Roadmap; tickets: Tickets; agents: Age
     },
     {
       act: true,
-      spec: { name: 'worker_spawn', description: 'Start a worker on a ticket in a fresh worktree and branch. Starts attempt 1 of an open ticket, or the next attempt after a failed one (after you revised it). With QA on, the worker starts from the ticket\'s acceptance tests once they are ready. Docs tickets restart their technical writer. Returns the run, or a typed refusal: rate_limited, ticket_locked, work_mode_off, no_repository, qa_pending, qa_failed, qa_missing, invalid.',
+      spec: { name: 'worker_spawn', description: 'Start a worker on a ticket in a fresh worktree and branch. Starts attempt 1 of an open ticket, or the next attempt after a failed one (after you revised it). With QA on, the worker starts from the ticket\'s acceptance tests once they are ready. Docs tickets restart their technical writer. Returns the run, or a typed refusal: rate_limited, budget_exhausted, ticket_locked, work_mode_off, no_repository, qa_pending, qa_failed, qa_missing, invalid.',
         parameters: obj({
           ticket_id: S('Ticket id'), harness: { type: 'string', enum: ['claude_code', 'codex'] }, model: S('Model id (default: the harness default)'),
           effort: S('Reasoning effort, e.g. medium or high'), instructions: S('What the worker should do; it also gets the ticket and its acceptance criteria'),
-          max_turns: I('Optional turn limit'), token_cap: I('Optional token cap; the worker is stopped if its reported usage exceeds it'),
+          max_turns: I('Optional turn limit'), token_cap: I('Optional token cap for this attempt; the worker is stopped if the reported usage of the attempt\'s workers exceeds it (kept across restarts)'),
           without_qa_reason: S('Only when QA failed or has no tests for this ticket: why the worker should start without acceptance tests (recorded; tell the owner)'),
         }, ['ticket_id', 'harness', 'instructions']) },
       async run(a, c) {

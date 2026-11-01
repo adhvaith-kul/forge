@@ -880,4 +880,38 @@ UPDATE participants SET icon = CASE role_title
 END
 WHERE role_title IN ('Product Manager', 'Technical Lead', 'UI/UX Designer', 'Critical Reviewer');
 `,
+  /* 22 — Owner budgets (docs/ORCHESTRATOR.md §3.6). budget_settings: one row per scope ('global', or a project id) holding
+     the owner's validated settings as JSON; budget_settings_log: every change with its before/after. budget_pauses: Work
+     paused because a budget was reached — at most one open row per project (the Inbox item), cleared by an explicit
+     event (the owner raised the budget, the period rolled over). ticket_attempts.token_cap: the CTO's per-worker
+     token_cap (worker_spawn), kept with the attempt so it survives restarts and applies to a restarted worker. */ `
+CREATE TABLE budget_settings (
+  scope TEXT PRIMARY KEY,                   -- 'global' | <project id>
+  settings TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE budget_settings_log (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT,
+  scope TEXT NOT NULL,
+  before TEXT NOT NULL,
+  after TEXT NOT NULL,
+  at TEXT NOT NULL
+);
+CREATE TABLE budget_pauses (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL,
+  scope TEXT NOT NULL,                      -- project | global
+  period TEXT NOT NULL,                     -- daily | total
+  unit TEXT NOT NULL,                       -- output_tokens | cost_usd
+  limit_value REAL NOT NULL,
+  spent REAL NOT NULL,
+  period_start TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  cleared_at TEXT,
+  cleared_by TEXT                           -- budget_changed | period_rollover
+);
+CREATE UNIQUE INDEX budget_pauses_open ON budget_pauses(project_id) WHERE cleared_at IS NULL;
+CREATE INDEX work_usage_project_time ON work_usage(project_id, created_at);
+ALTER TABLE ticket_attempts ADD COLUMN token_cap INTEGER;
+`,
 ];

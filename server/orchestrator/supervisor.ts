@@ -1,6 +1,6 @@
 // Starts, feeds and stops the app-owned agent processes (Claude Code CLI and Codex app-server) and streams
 // every event they emit into the AgentStore. Every start is refused unless: work mode is on for the project,
-// the provider is not reporting a limit (gating), the CLI has every lockdown and event flag, and the login is
+// the owner's Work budget is not reached (usage/budgets.ts), the provider is not reporting a limit (gating), the CLI has every lockdown and event flag, and the login is
 // the owner's subscription (never an API key or credits). There is deliberately no cap on agent count.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -31,6 +31,8 @@ export interface SupervisorOptions {
   codexBinArgs?: string[];
   workModeOn: (projectId: string) => boolean;
   gate: (harness: Harness) => GateResult;
+  /** The owner's Work budget for the project (usage/budgets.ts enforce): a refusal is `budget_exhausted`. */
+  budget?: (projectId: string) => GateResult;
   /** Claude `rate_limit_event.rate_limit_info`, so gating sees stream-reported limits immediately. */
   onClaudeRateLimit?: (info: J) => void;
   initTimeoutMs?: number;
@@ -98,6 +100,8 @@ export class AgentSupervisor {
 
   private refuseUnlessAllowed(req: SpawnRequest) {
     if (!this.o.workModeOn(req.projectId)) throw new SpawnRefused('work_mode_off', 'Work mode is off for this project.');
+    const b = this.o.budget?.(req.projectId);
+    if (b && !b.allowed) throw new SpawnRefused('budget_exhausted', b.reason ?? 'The Work budget for this project is reached.');
     const g = this.o.gate(req.harness);
     if (!g.allowed) throw new SpawnRefused('usage_gate', g.reason ?? 'The provider reports a usage limit.');
     if (req.harness === 'claude_code' && req.model && isCreditModel(req.model)) {
