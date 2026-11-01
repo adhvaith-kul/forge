@@ -29,14 +29,16 @@ export function designChip(doc: DocNumbers | null, screens: readonly { state: 'a
 }
 
 /**
- * Plan: the view the output opens on. Roadmap: "Roadmap · 2 to mark Ready" (the server's toMarkReady count; neutral like
- * the sidebar's fact, G13), else "Roadmap"; Technical design: its version and state like the spec's.
+ * Plan: the view the output opens on. Roadmap: "Roadmap · 1 blocked ●" (amber: steps Build stopped on wait for you,
+ * docs/ORCHESTRATOR.md §2.2a), else "Roadmap · 2 to mark Ready" (the server's toMarkReady count; neutral like the
+ * sidebar's fact, G13), else "Roadmap"; Technical design: its version and state like the spec's.
  */
-export function planChip(view: 'roadmap' | 'tech', toMarkReady: number, tech: DocNumbers | null): Chip {
+export function planChip(view: 'roadmap' | 'tech', toMarkReady: number, tech: DocNumbers | null, blocked = 0): Chip {
   if (view === 'tech') {
     if (!tech?.headNumber) return { text: 'Technical design · none yet', tone: null };
     return tech.approvedNumber === tech.headNumber ? { text: `Technical design v${tech.headNumber} · Approved`, tone: 'approved' }
       : { text: `Technical design v${tech.headNumber} · Draft`, tone: 'draft' };
   }
+  if (blocked) return { text: `Roadmap · ${blocked} blocked`, tone: 'draft', tip: `Build stopped on ${blocked === 1 ? 'a step' : `${blocked} steps`}; ${blocked === 1 ? 'it waits' : 'they wait'} for your answer` };
   return toMarkReady ? { text: `Roadmap · ${toMarkReady} to mark Ready`, tone: null, tip: 'Steps whose every gate passes' } : { text: 'Roadmap', tone: null };
 }

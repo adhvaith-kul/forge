@@ -5,19 +5,24 @@
 //    inline add. The views, search, Changed and Add are in the output's one bar (OutputBar; G7): the views inline when
 //    the output is wide enough, else a "View" select (one container query). A selected item's details (Path to Ready,
 //    dependencies, status, history) open in a 320px panel beside the table when the output is ≥ 900px, else below it.
+//    A step Build stopped on (its `blocked` marker, docs/ORCHESTRATOR.md §2.2a) shows an amber "Blocked" in its status
+//    cell, a Blocked section at the top of its details (reason, since, ticket, message, and how to resolve it) and is
+//    counted in the header's chip ("Roadmap · 1 blocked ●").
 //  - Technical design: the room's technical design document.
 // Everything shown is server data by explicit fields; nothing is inferred from text.
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { api } from '../api.ts';
 import {
-  attempt, getState, goToStage, loadRoadmap, loadRoadmapEvents, markRoadmapSeen, openSpecLink, openTicket, prefillComposer, readPref,
+  attempt, getState, goToStage, loadRoadmap, loadRoadmapEvents, markRoadmapSeen, openInbox, openMessage, openSpecLink, openTicket, prefillComposer, readPref,
   clearRoadmapFocus, selectDoc, selectRoadmapItem, showSpec, setPlanView, setRoadmapChangesOpen, setRoadmapStage, toast, useStore, writePref,
 } from '../store.ts';
+import { BLOCK_RESOLUTIONS } from '../types.ts';
 import type {
-  GateKey, GateState, ItemTicket, PlanView, Readiness, ReadyStep, RoadmapLevel, RoadmapLinkTarget, RoadmapNode, RoadmapStatus,
+  BlockResolution, GateKey, GateState, InboxItem, ItemTicket, PlanView, Readiness, ReadyStep, RoadmapBlocked, RoadmapLevel, RoadmapLinkTarget,
+  RoadmapNode, RoadmapStatus,
 } from '../types.ts';
 import {
-  Button, Checkbox, EmptyState, HelpPanel, HelpToggle, IconButton, LinkButton, Menu, MenuItem, MenuSeparator, OutputBar, OutputChip, Popover, Segmented,
+  Button, Checkbox, EmptyState, HelpPanel, HelpToggle, IconButton, LinkButton, Menu, MenuItem, MenuSeparator, OutputBar, OutputChip, Popover, RadioGroup, Segmented,
   Select, ChatLayout, useChatView, Tag, Twisty, confirmAction, cx,
 } from '../ui/index.ts';
 import { scrollMotion } from '../theme.ts';
@@ -29,6 +34,10 @@ import { DocumentsTab } from './Documents.tsx';
 import { PHASE_LABEL } from './build/shared.tsx';
 import { planChip } from '../outputChips.ts';
 import {
+  BLOCK_OPTION_EFFECT, BLOCK_OPTION_LABELS, blockInboxItem, blockQuestionIds, blockReasonText, blockedSteps, blockedTip, criteriaFromText,
+} from '../planBlocked.ts';
+import { timeLabel } from '../lib.ts';
+import {
   AddForm, CHILD_LEVEL, EditForm, EventRow, LEVEL_LABEL, LinkRow, PRE_READY, STAGE_LABEL, STATUS_LABEL, ancestors, countDescendants, glyph,
   indexTree, move, type Place,
 } from './Roadmap.tsx';
@@ -39,7 +48,7 @@ type ViewId = PlanView | 'all';
 const VIEW_LABEL: Record<ViewId, string> = { needs_you: 'Needs you', blocked: 'Blocked', building: 'Building', all: 'All' };
 const VIEW_EMPTY: Record<ViewId, string> = {
   needs_you: 'Nothing waits for you: no step can be marked Ready, and none waits only on your approval.',
-  blocked: 'Nothing is blocked: no step waits on an unfinished dependency or a missing link.',
+  blocked: 'Nothing is blocked: Build has not stopped on any step, and none waits on an unfinished dependency or a missing link.',
   building: 'Nothing is in Build: no step is Ready, In progress or In review.',
   all: 'No items match.',
 };
@@ -83,7 +92,8 @@ export function PlanRoom(actions: ChatActions) {
   const noTech = !tech && steps > 0;
   // The checked steps (Mark Ready on several): while any is checked, the bar's Mark Ready is the page's one strong action.
   const [checked, setChecked] = useState<Set<string>>(new Set());
-  const chip = planChip(view, toMark, tech);
+  const blocked = useMemo(() => (data ? blockedSteps(data.tree).length : 0), [data]);
+  const chip = planChip(view, toMark, tech, blocked);
   const tabs = (
     <span className="cl-tabs">
       <Segmented label="Plan view" value={view} onChange={setPlanView}
@@ -430,7 +440,7 @@ function RoadmapTable({ onAskTechLead, checked, setChecked }: {
           {help && (
             <HelpPanel id="pl-help">
               <p><strong>Gates</strong> (Spec · Design · Tech): ✓ passed · ✗ missing · – not needed. A step can be marked Ready when every gate passes.</p>
-              <p><span className="pl-dot" aria-hidden="true" /> Changed since you last looked · ⚠ waits on an unfinished dependency.</p>
+              <p><span className="pl-dot" aria-hidden="true" /> Changed since you last looked · ⚠ waits on an unfinished dependency · <span className="pl-status is-blocked">Blocked</span>: Build stopped and waits for your answer.</p>
               <p><strong>Keys</strong>: ↑↓ move · Enter details · X check · R Mark Ready · N add · ⌥↑↓ reorder · / search · Esc clears.</p>
             </HelpPanel>
           )}
@@ -477,7 +487,7 @@ function RowFrag({ row, index, readiness, tickets, selected, checked, changed, f
         </span>
         <span className="pl-c-status" role="gridcell">
           {leaf ? <>
-              <StatusWord level={n.level} status={s} />
+              {n.blocked ? <BlockedWord b={n.blocked} status={s} /> : <StatusWord level={n.level} status={s} />}
               {/* Narrow tables drop the Blocked by column; the mark stays here (docs/DESIGN.md → Plan). */}
               {blockers.length > 0 && <span className="pl-status-warn" role="img" aria-label={`Blocked by ${blockers.map(b => b.title).join(', ')}`}
                 data-tip={`Waits on: ${blockers.map(b => `${b.title} (${STATUS_LABEL[b.effectiveStatus]})`).join(', ')}`}>⚠</span>}
@@ -506,6 +516,12 @@ function RowFrag({ row, index, readiness, tickets, selected, checked, changed, f
       {after}
     </>
   );
+}
+
+/** A blocked step's status cell: the amber word "Blocked" (amber = waits for you); the reason and its status in the tooltip. */
+function BlockedWord({ b, status }: { b: RoadmapBlocked; status: RoadmapStatus }) {
+  const tip = `${blockedTip(b)} Status: ${STATUS_LABEL[status]}.`;
+  return <span className="pl-status is-blocked" role="img" aria-label={tip} data-tip={tip}><span className="pl-glyph" aria-hidden="true">!</span>Blocked</span>;
 }
 
 function StatusWord({ level, status }: { level: RoadmapLevel; status: RoadmapStatus }) {
@@ -606,6 +622,8 @@ function ItemDetails({ id, onTab, strong }: { id: string; onTab: (t: ColumnTab) 
         <StatusControl node={n} ticket={ticket} blocked={!!r?.blockedBy.length} />
       </header>
 
+      {leaf && n.blocked && <BlockedSection node={n} b={n.blocked} ticket={ticket} onTab={onTab} />}
+
       {overriding && (
         <section className="pl-section">
           <AddForm label="Reason for marking it Ready without approval" placeholder="Why the missing approvals are not needed"
@@ -666,6 +684,90 @@ function ItemDetails({ id, onTab, strong }: { id: string; onTab: (t: ColumnTab) 
 }
 
 /**
+ * A blocked step's details (docs/ORCHESTRATOR.md §2.2a): why Build stopped and since when, the ticket and the CTO's message
+ * (links), and the resolution. With an open question linked to the block, answering it resolves the block: the button
+ * opens it in the Inbox. Without one (a cancelled ticket), the owner chooses here (POST /roadmap/items/:id/resolve-block):
+ * Clarify needs the clarification, Relax the new acceptance criteria (prefilled with the current ones, editable).
+ */
+function BlockedSection({ node: n, b, ticket, onTab }: { node: RoadmapNode; b: RoadmapBlocked; ticket?: ItemTicket; onTab: (t: ColumnTab) => void }) {
+  const inbox = useStore(s => s.inbox);
+  const question = blockInboxItem(b, inbox?.items);
+  const asked = blockQuestionIds(b).length > 0;
+  const ticketTitle = ticket && ticket.id === b.ticketId ? ticket.title : null;
+  return (
+    <section className="pl-section" aria-label="Blocked">
+      <div className="pl-h-row"><h4 className="pl-h pl-block-h">Blocked</h4>
+        <span className="hint" data-tip={new Date(b.since).toLocaleString()}>since {timeLabel(b.since)}</span></div>
+      <p className="pl-block-reason">{blockReasonText(b)}.</p>
+      {b.detail && <p className="pl-block-detail">{b.detail}</p>}
+      {(b.ticketId || b.messageId || b.documentId) && (
+        <ul className="pl-block-links">
+          {b.ticketId && <li><LinkButton onClick={() => openTicket(b.ticketId)}>{ticketTitle ? <>Ticket “{ticketTitle}”</> : 'Its ticket'}</LinkButton>
+            {ticket && ticket.id === b.ticketId && <span className="hint"> · {PHASE_LABEL[ticket.phase]}</span>}</li>}
+          {b.messageId && <li><LinkButton onClick={() => void attempt(() => openMessage(b.messageId!))}>The CTO's message in the room</LinkButton></li>}
+          {b.documentId && b.target && <DocLink type={b.target} docId={b.documentId} section={b.section ?? undefined} onTab={onTab} />}
+        </ul>
+      )}
+      {asked
+        ? <div className="pl-block-resolve">
+            <Button size="sm" onClick={() => openInboxItem(question)}>Answer in the Inbox</Button>
+            <span className="hint">Answering its question resolves the block.</span>
+          </div>
+        : <ResolveForm node={n} />}
+    </section>
+  );
+}
+
+/** Opens the Inbox on the question's stage and expands its answer (the row's own Answer… button). */
+function openInboxItem(item: InboxItem | undefined) {
+  openInbox(item?.stage ?? 'all');
+  if (!item) return;
+  let tries = 0;
+  const find = () => {
+    const row = document.querySelector<HTMLElement>(`[data-inbox-row="${CSS.escape(item.id)}"]`);
+    if (!row) { if (++tries < 30) requestAnimationFrame(find); return; }
+    row.scrollIntoView({ block: 'nearest', behavior: scrollMotion() });
+    const act = row.querySelector<HTMLElement>('[data-inbox-act]');
+    if (act && act.getAttribute('aria-expanded') === 'false') act.click();
+    row.focus({ preventScroll: true });
+  };
+  requestAnimationFrame(find);
+}
+
+/** The owner's resolution of a block without a question: the four options of a blocking question, with what each needs. */
+function ResolveForm({ node: n }: { node: RoadmapNode }) {
+  const [choice, setChoice] = useState<BlockResolution | ''>('');
+  const [text, setText] = useState('');
+  const [criteria, setCriteria] = useState(n.acceptance.join('\n'));
+  const [busy, setBusy] = useState(false);
+  const list = criteriaFromText(criteria);
+  const ok = choice !== '' && (choice !== 'clarify' || !!text.trim()) && (choice !== 'relax' || list.length > 0);
+  const submit = async () => {
+    if (!ok || busy) return;
+    setBusy(true);
+    const res = await attempt(() => api.resolveRoadmapBlock(n.id, { resolution: choice as BlockResolution,
+      text: choice === 'clarify' ? text.trim() : undefined, acceptance: choice === 'relax' ? list : undefined }));
+    setBusy(false);
+    if (res) { toast(`Resolved: ${BLOCK_OPTION_LABELS[choice as BlockResolution]}`, 'info'); await loadRoadmap(); }
+  };
+  return (
+    <form className="pl-block-form" onSubmit={e => { e.preventDefault(); void submit(); }}>
+      <RadioGroup label="How should Build go on?" value={choice} onChange={setChoice}
+        options={BLOCK_RESOLUTIONS.map(r => ({ value: r, label: BLOCK_OPTION_LABELS[r], description: BLOCK_OPTION_EFFECT[r] }))} />
+      {choice === 'clarify' && (
+        <label className="rm-field"><span>Clarification</span>
+          <textarea className="control" rows={3} value={text} onChange={e => setText(e.target.value)} placeholder="What the requirement means" /></label>
+      )}
+      {choice === 'relax' && (
+        <label className="rm-field"><span>Acceptance criteria <span className="hint">one per line</span></span>
+          <textarea className="control" rows={4} value={criteria} onChange={e => setCriteria(e.target.value)} /></label>
+      )}
+      <div className="pl-block-resolve"><Button size="sm" type="submit" loading={busy} disabled={!ok}>Resolve</Button></div>
+    </form>
+  );
+}
+
+/**
  * The status, with only what the owner sets here: before Ready, Planned · Specified · (Designed, with a UI) · Dropped
  * (forward moves pass the gates — Ready is the Path to Ready's button); Ready can go back while no ticket is open; In
  * progress, In review and Done come from Build (tickets and merges) and are shown, not set.
@@ -695,8 +797,9 @@ function StatusControl({ node: n, ticket, blocked }: { node: RoadmapNode; ticket
     body = <>
       <StatusWord level={n.level} status="ready" />
       {open ? <span className="hint">· {ticketLink}</span>
-        : <><span className="hint">· {blocked ? 'no ticket until its dependencies are Done' : 'the CTO can cut its ticket'}</span>
-            <Button size="sm" onClick={() => void set(back)} data-tip="Takes it out of Build's queue">Back to {STATUS_LABEL[back]}</Button></>}
+        : <><span className="hint">· {n.blocked ? 'no ticket until you resolve the block' : blocked ? 'no ticket until its dependencies are Done' : 'the CTO can cut its ticket'}</span>
+            {/* A blocked step goes back only through its resolution (Clarify → Specified), not around it. */}
+            {!n.blocked && <Button size="sm" onClick={() => void set(back)} data-tip="Takes it out of Build's queue">Back to {STATUS_LABEL[back]}</Button>}</>}
     </>;
   } else {
     body = <><StatusWord level={n.level} status={n.status} /><span className="hint">· from Build{ticket ? <> · {ticketLink}</> : null}</span></>;
