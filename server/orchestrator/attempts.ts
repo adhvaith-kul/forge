@@ -61,7 +61,12 @@ export type TicketEvent =
    * Ends the ticket. `reason: 'no_changes'`: a docs ticket whose writer changed nothing (the controller's explicit outcome
    * for an empty output, docs/ORCHESTRATOR.md §3.7d); recorded in the ticket log with the event.
    */
-  | { type: 'cancel'; reason?: 'no_changes' };
+  | { type: 'cancel'; reason?: 'no_changes' }
+  /**
+   * The owner relaxed the item's acceptance criteria (§2.2a): the current output, already recorded, is checked and reviewed
+   * again against them, so finished work can merge without rework. Clears a pause; the item is In review (reachedReview).
+   */
+  | { type: 'recheck' };
 
 export type Effect =
   | { type: 'roadmap'; status: 'in_progress' | 'in_review' | 'done'; evidence?: Record<string, unknown>; actor?: 'orchestrator' | 'owner' }
@@ -80,6 +85,8 @@ export class TicketTransitionError extends Error {}
 export const initialTicketState = (): TicketState => ({ phase: 'open', attempt: 0, output: 0, paused: null, reachedReview: false });
 
 const TERMINAL: Phase[] = ['merged', 'cancelled'];
+/** Phases from which `recheck` is accepted (paused or not): the current output has gone past the worker. */
+export const RECHECK_FROM: Phase[] = ['checking', 'reviewing', 'awaiting_merge', 'escalated', 'cto_revision'];
 
 export function transition(s: TicketState, e: TicketEvent): { state: TicketState; effects: Effect[] } {
   const bad = (why = `"${e.type}" is not allowed while ${s.phase}${s.paused ? ' (paused)' : ''}`) => { throw new TicketTransitionError(why); };
@@ -88,7 +95,7 @@ export function transition(s: TicketState, e: TicketEvent): { state: TicketState
   // Pauses: counters are untouched; only resume, cancel and escalate are accepted meanwhile.
   if (s.paused) {
     if (e.type === 'resume') return { state: { ...s, phase: s.paused.resumePhase, paused: null }, effects: [] };
-    if (e.type !== 'cancel' && e.type !== 'escalate') bad();
+    if (e.type !== 'cancel' && e.type !== 'escalate' && e.type !== 'recheck') bad();
   }
 
   switch (e.type) {
@@ -141,6 +148,9 @@ export function transition(s: TicketState, e: TicketEvent): { state: TicketState
       return { state: { ...s, phase: 'merged' }, effects: [e.checksPassed
         ? { type: 'roadmap', status: 'done', evidence: { mergeCommit: e.mergeCommit, checksPassed: true } }
         : { type: 'roadmap', status: 'done', evidence: { mergeCommit: e.mergeCommit, checksPassed: false }, actor: 'owner' }] };
+    case 'recheck':
+      if (!RECHECK_FROM.includes(s.phase)) bad();
+      return { state: { ...s, phase: 'checking', paused: null, reachedReview: true }, effects: [{ type: 'run_checks', attempt: s.attempt, output: s.output }] };
     case 'cancel':
       return { state: { ...s, phase: 'cancelled', paused: null }, effects: s.phase === 'working' ? [{ type: 'stop_worker', attempt: s.attempt }] : [] };
   }

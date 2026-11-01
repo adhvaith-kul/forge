@@ -201,14 +201,17 @@ test('main: setting_up → starting → running; output captured and streamed; s
   // The states it went through, in order, from the SSE stream; its output lines, in order, with their streams.
   const states = events.slice(from).filter(e => e.event.type === 'product_run.updated' && e.event.projectId === s.p.id).map(e => (e.event as any).run.state);
   assert.deepEqual([...new Set(states)], ['setting_up', 'starting', 'running']);
-  const log = await until(async () => { const l = await s.logs(); return l.lines.some((x: any) => x.text === `listening on ${port}`) && l; }, 'the listening line');
+  // stdout and stderr are separate pipes, so their lines arrive in no fixed order: wait for each line explicitly.
+  const want = (l: any) => [`listening on ${port}`, 'stderr hello'].every(t => l.lines.some((x: any) => x.text === t)) && l.lines.some((x: any) => x.text.startsWith('secret visible: '));
+  const log = await until(async () => { const l = await s.logs(); return want(l) && l; }, 'the listening, stderr and env lines');
   assert.equal(log.source, 'memory');
   const texts = log.lines.map((x: any) => `${x.stream}:${x.text}`);
   assert.ok(texts.includes('stderr:stderr hello'));
   assert.ok(texts.some((t: string) => t.startsWith('stdout:secret visible: no; greeting: hello there; cwd: ')), texts.join('\n'));
   assert.ok(texts.some((t: string) => t.startsWith(`system:$ ${NODE} server.mjs`)));
-  const streamed = events.slice(from).filter(e => e.event.type === 'product_run.log').flatMap(e => (e.event as any).lines.map((l: any) => l.text));
-  assert.ok(streamed.includes(`listening on ${port}`));
+  // Log lines are streamed in batches: wait for the batch that carries the listening line.
+  const streamedText = () => events.slice(from).filter(e => e.event.type === 'product_run.log').flatMap(e => (e.event as any).lines.map((l: any) => l.text as string));
+  await until(() => streamedText().includes(`listening on ${port}`), 'the listening line on the event stream');
   // Only new lines after a seq.
   const last = log.lines.at(-1).seq;
   assert.deepEqual((await s.logs('main', `&after=${last}`)).lines, []);
