@@ -40,7 +40,8 @@ A project has exactly one roadmap. It is a tree of **items**:
 | `acceptance` | Ordered list of acceptance criteria (text). Needed before an item can be **Ready**. |
 | `dependsOn` | IDs of items that must be Done first. |
 | `hasUi` | Explicit flag: the item has a user interface, so it passes through Design (status **Designed**) before Ready. Changeable only while Planned or Specified. |
-| `links` | Typed references: `spec` (document ID + section path + version), `design` (a design document ID + optional section; the approved version is recorded when the item becomes Designed), `knowledge` (item ID), `message` (message ID), and `ticket`, `pr`, `commit`. |
+| `needsTechDesign` | Explicit flag: its architecture must be agreed first, so Ready needs a `tech` link to an approved technical design (written in the Engineering room). Set by the owner or a discussion model; changeable only while Planned or Specified. |
+| `links` | Typed references: `spec` (document ID + section path + version), `design` (a design document ID + optional section; the approved version is recorded when the item becomes Designed), `tech` (a document of kind `tech` + optional section; its approved version is recorded when the item becomes Ready), `knowledge` (item ID), `message` (message ID), and `ticket`, `pr`, `commit`. |
 | `createdBy` | `owner`, a participant ID, or `orchestrator`. |
 
 ### 2.2 Statuses and who may set them
@@ -67,12 +68,12 @@ Only **leaf items** (items with no children) store a status. A parent's status i
 - **Approval gates (owner decision 2026-10-31, "per feature, approvals gate"):** every forward move out of Planned, Specified or Designed checks what it needs, for every actor **including the owner**:
   - → Specified: acceptance criteria and a `spec` link.
   - → Designed: that, plus "has a UI" and a `design` link to a document of kind `design` that has an approved version.
-  - → Ready (or any later status, so skipping is gated too): acceptance criteria, a `spec` link whose document has an approved version, and — with a UI — status Designed with its design still approved.
+  - → Ready (or any later status, so skipping is gated too): acceptance criteria, a `spec` link whose document has an approved version, and — with a UI — status Designed with its design still approved; and — flagged `needsTechDesign` — a `tech` link to a document of kind `tech` that has an approved version (owner decision 2026-10-31: the gate applies only to flagged steps).
   - Refusals name everything missing (`Can't mark "X" Ready yet: it needs …`); `GET /roadmap/items/:id/gate?status=` returns the same list before trying.
   - Not gated: moving back, Dropped, and the orchestrator's pipeline from Ready on (In progress, In review, Done with evidence). The merge revert moves Done back to Ready, which is a backward move.
   - New items always start Planned (they cannot have the approvals a later status needs).
-  - **Override:** the owner may mark an item Ready without its approvals through a separate action (`POST /roadmap/items/:id/ready-override {reason}`), with a required reason. It is recorded as its own event (`ready_override`, evidence lists what was missing) and shown in the history as "marked Ready without approval".
-- **Document kinds:** documents have an explicit kind, `spec` (default), `design` or `other`; the owner can change it (`PATCH /documents/:id {kind}`), `create_document` takes an optional kind.
+  - **Override:** the owner may mark an item Ready without its approvals (the technical design included) through a separate action (`POST /roadmap/items/:id/ready-override {reason}`), with a required reason. It is recorded as its own event (`ready_override`, evidence lists what was missing) and shown in the history as "marked Ready without approval".
+- **Document kinds:** documents have an explicit kind, `spec` (default), `design`, `tech` (the Engineering room's technical design) or `other`; the owner can change it (`PATCH /documents/:id {kind}`), `create_document` takes an optional kind.
 - **Enforcement:** these rules are enforced by the app for each kind of actor. A prompt cannot widen them.
 
 ### 2.3 Events: the full history
@@ -95,10 +96,10 @@ Every change is an append-only **roadmap event**:
 ### 2.4 Discussion model tools
 - `roadmap_read`: the whole tree, or one branch of it.
 - `roadmap_add_item`: add an item under a parent.
-- `roadmap_update_item`: change title, summary, acceptance criteria, dependencies or `has_ui`.
+- `roadmap_update_item`: change title, summary, acceptance criteria, dependencies, `has_ui` or `needs_tech_design`.
 - `roadmap_move_item`: reorder, or move to another parent at the same level.
 - `roadmap_set_status`: only the transitions §2.2 allows models (planned ↔ specified ↔ designed, one step, gated forward).
-- `roadmap_link`: add a link to an item (`spec`, `design`, `knowledge`, `message`; a design link must point to a design document).
+- `roadmap_link`: add a link to an item (`spec`, `design`, `tech`, `knowledge`, `message`; a design link must point to a design document, a tech link to a tech document).
 
 Each call requires a one-line `reason` and records the message it came from. The wrap-up synthesis ends by bringing the roadmap in line with what was concluded.
 
@@ -124,9 +125,9 @@ Each call requires a one-line `reason` and records the message it came from. The
 - **Briefing:** every discussion's briefing includes the roadmap outline (phases and features with their statuses, plus Next up).
 - **Stages (per item, fixed table `stageOf`):** Planned → **Define**; Specified with a UI → **Design**; Specified without a UI or Designed → **Plan**; Ready, In progress, In review → **Build**; Done; Dropped. Parents use their derived status and their own `hasUi`. The roadmap shows each leaf's stage as a tag and filters by stage.
 - **Stage summary:** `GET /projects/:id/stages` returns explicit counts for the stage status lines:
-  `define { documents {approved, changed, never} (kind spec), discussions {active, ended}, items (planned) }`,
+  `define { documents {approved, changed, never} (kind spec), discussions {active, ended} (the Product room's chapters with messages), items (planned) }`,
   `design { needsDesign (UI items specified), designed, documents {approved, changed, never} (kind design) }`,
-  `plan { byStatus {…every status}, ready, readyWaitingOnDependencies }`,
+  `plan { byStatus {…every status}, ready, readyWaitingOnDependencies, needsTechDesign (flagged steps not Ready yet), documents {approved, changed, never} (kind tech) }`,
   `build { tickets {phase: count}, mergesAwaitingOwner, runningAgents, workMode }`.
   A document counts as `approved` when its head is the approved version, `changed` when an older version is approved, `never` otherwise.
 
@@ -145,7 +146,8 @@ The closest prior art:
 - **One CTO session per project:** it runs while there's work and resumes by session ID.
 - **When it starts fresh:** only on explicit triggers. The owner presses "Reset CTO", a milestone closes, or the session reaches the number of context compactions the owner set. It never starts fresh because it was judged "stale".
 - **A fresh session's opening brief** is rendered from the database by code, never summarised by a model:
-  - project charter and spec links;
+  - project charter and spec links (plus technical design links, and the steps flagged `needsTechDesign` that are not Ready
+    yet — the Engineering room's work; the roadmap marks them "needs technical design");
   - the roadmap with ticket states;
   - active agents;
   - open questions to the owner;

@@ -140,13 +140,13 @@ drawer and pinned: `AL_PORT=4381 AL_DEV_SEED_CHARTS=1 AL_DEV_SEED_THREAD=1 node 
 ## Layout
 ```
  [1] workspace ─────╮ [2] discussion ──────────────────────────────╮ [3] pane ─────────────────╮
-│ ◆ Learning Platform ▾ + │ # Architecture  Topic   GP CL [Mode ▾] [Finish] ▣ ⋯ │ Review(9) [Documents] … │
+│ ◆ Learning Platform ▾   │ Product › Chapter 4  PM TL ▾ [Close chapter] [Wrap up] ▣ ⋯ │ Review(9) [Documents] … │
 │ / Search…               ├──────────────────────────────────────────────────────┤──────────────────────────│
-│ # Architecture          │ ❯ @GPT Design the architecture…                       │ Assessment engine spec   │
-│ ├─ ● Assessment engine  │ GP GPT  Product Manager  10:41 ┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄  │ ● Draft  Edit [Approve]  │
-│ └─ New discussion       │    ## What changes …   (mono, 84ch)                   │ # Serif title            │
-│ # Research              │ ┄ ⠙ GPT is replying │ Claude next ┄┄┄┄┄┄┄┄ [ Stop ]  │ + @@ added @@            │
-│ ─ Usage                 │ To: GPT ▾   ❯ Message GPT…                          → │                          │
+│ 1 Define  spec approved │ ── ⌄ Scope of the first release · 25 Oct · 2 decisions ──│ Assessment engine spec   │
+│   ⌄ 3 past chapters     │ ─────────────── Chapter 4 · now ─────────────────────│ ● Draft  Edit [Approve]  │
+│   ├─ Scoring and parti… │ GP PM  Product Manager  10:41 ┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄  │ # Serif title            │
+│ 2 Design …              │ ┄ ⠙ PM is replying │ Tech Lead next ┄┄┄┄┄┄┄ [ Stop ]  │ + @@ added @@            │
+│ ─ Usage                 │ To: PM ▾ · Reply only when asked ▾    [ + New topic ]│                          │
 ╰─────────────────────────╯──────────────────────────────────────────────────────╯──────────────────────────╯
 ```
 - Panes are frames with numbered titles; the pane holding focus gets the accent frame. ⌥⌘1/2/3 focus a pane.
@@ -167,18 +167,19 @@ sets its own rhythm on top of the grid, still in monospace:
 
 ### Discussion header and routing
 ```
-# Architecture › Assessment engine                       [ GP CL ▾ ]  [ Finish ]  ▣³  ⋯
+Product › Chapter 4                       [ GP CL ▾ ]  [ Close chapter ]  [ Wrap up ]  ▣³  ⋯
 …
-To: GP GPT ▾ · Reply only when asked ▾                                                   ?
+To: GP GPT ▾ · Reply only when asked ▾                                  [ + New topic ]  ?
 ❯ Message GPT…                                                                           →
 ```
-- **Title** `# Group › topic`: truncates, keeps at least 16ch, and is never pushed out by the controls.
+- **Title** `Room › Chapter n`: truncates, keeps at least 16ch, and is never pushed out by the controls.
 - **Participants** (avatars ▾) open a list; a row opens that person's model and effort for this discussion or the group.
-- **Finish** ("Wrap up and end this discussion"); the **pane toggle** carries only the Review count; **⋯** holds the usage
-  meter (first row, opens Usage), Briefing, the read-only repository with its commit, settings and End without review.
+- **Close chapter** (files it; the lead proposes a title) and **Wrap up** (synthesis and review of the current chapter;
+  ends nothing); the **pane toggle** carries only the Review count; **⋯** holds the usage meter (first row, opens Usage),
+  New topic, Briefing, the read-only repository with its commit, Room settings, Accounts and Appearance.
 - Every header control is one row high (`btn-sm` / `icon-btn`; avatars 16px inside the participants button).
-- **Collapse order** (container queries on the discussion pane): < 640px participants become "n ▾"; < 520px Finish
-  becomes its icon button; < 400px the topic hides.
+- **Collapse order** (container queries on the discussion pane): < 640px participants become "n ▾"; < 520px Close chapter
+  and Wrap up become icon buttons; < 400px the chapter label hides.
 - **Routing lives in the composer:** the To: line holds the recipients and the discussion mode — "Reply only when asked",
   "Automatic, up to N turns", "Until they settle" (`MODE_LABEL` / `modeLabel` in `lib.ts`). While anything runs, one
   status line above the composer says who is replying, waiting or next, with Stop.
@@ -205,13 +206,15 @@ GP GPT · Product Manager · 10:41                      (hover: model · effort 
   `meta.retriedAs` the engine writes; nothing is matched by time or text.
 
 ### Sidebar
-- **Selection:** only the deepest selected row is highlighted (the open discussion; else the open group; else the
-  stage). Rows above it carry a 1-character marker `▸` in the gutter. Trees select rows only in the stage being shown.
+- **Selection:** the stage whose room (or Plan's Roadmap view, or Build) is shown is the one highlighted row. Chapter rows
+  are jump links, never selected.
 - **Stage status:** one fact per stage, at most 20 characters (`STATUS_MAX`, tested with two-digit counts), so it never
   truncates beside the stage name; the full counts are its tooltip. Plan picks its fact in a fixed priority: building →
   Ready → all done → items.
-- **Trees:** Define and Design use the same tree (`GroupTree`) at the same indent; each ends with a group-level
-  "+ New group chat" / "+ New design discussion" row, and the open group ends with "+ New discussion".
+- **Chapters:** under 1 Define, 2 Design and 3 Plan, the room's past chapters hang as a tree (newest first, at most 8 before
+  "Show all (n)"), behind a fold row "⌄ n past chapters" (`Twisty`; remembered per room). A row shows the title (the full
+  divider text and summary in its tooltip) and scrolls the room to that chapter, unfolded. A chapter waiting for the owner
+  to confirm its title carries an amber "confirm" status (it needs you). There is no way to create groups or discussions.
 
 ### Roadmap: outline, Plan, and a discussion's tab
 - **Sidebar outline** (under 3 Plan; `roadmapOutline.ts`): phases with status glyph and done/total steps; a phase shows
@@ -275,22 +278,38 @@ header control, the content and the composer start on the same column (see Align
 
 ### Stages (the assembly line)
 The sidebar lists a project's stages in order, each with a one-line status (fixed formats in `web/src/stageStatus.ts`
-over the counts from `GET /projects/:id/stages`): **1 Define** (the group chats and discussions — requirements and
-specs; the tree hangs under it), **2 Design** (the UI/UX designer's discussions; their tree hangs under it), **3 Plan**
-(the roadmap, full width), **4 Build** (the CTO and its team). ⌥1–⌥4 (Alt+Shift+1–4 elsewhere) switch stages.
+over the counts from `GET /projects/:id/stages`): **1 Define** (the Product room), **2 Design** (the Design room),
+**3 Plan** (the Engineering room, and the roadmap), **4 Build** (the CTO and its team). Clicking a stage opens its room at
+the current chapter (`routes.ts stageTarget`). ⌥1–⌥4 (Alt+Shift+1–4 elsewhere) switch stages.
 
-**Define and Design are the same workflow with a different scope, so they share one layout:** a stage opens one of its
-own discussions (the open one if it belongs to that stage, else the stage's most recently active group chat —
-`routes.ts discussionStageTarget`) in the same discussion view: chat, composer, Finish and the right pane. A stage
-without a group chat shows the same empty state, worded for it. The only difference is one extra pane tab in design
-discussions (explicit `group.stage === 'design'`): **Mockups** — screen list, device widths, the sandboxed clickable
+### Rooms and chapters (2026-10-31; docs/ARCHITECTURE.md §6.7)
+- **One continuous scroll per room.** Past chapters come first as folded dividers in the day-divider's shape:
+  `── ⌄ <title> · <date> · <n> decisions · <Document> v<n> · <n> roadmap changes ──` (`chapters.ts dividerParts`; each
+  part only when the records have it). The twisty unfolds one: its confirmed summary, then its messages, read-only. A
+  "Chapter n · now" divider marks where the current chapter starts.
+- **Header:** `<Room> › Chapter n`, then (Plan only) the **Room | Roadmap** switch, participants, **Close chapter** (disabled
+  while the chapter is empty), **Wrap up** (the old Finish; ends nothing), the pane toggle and ⋯ (New topic, Briefing,
+  Repository, Room settings, …). Below 520px Close chapter and Wrap up become icons.
+- **Composer:** `[ + New topic ]` (⌥N, registry id `room.newTopic`) at the right of the To: line.
+- **Confirm bar:** while a closed chapter waits for the owner, a bar above the message box (amber rule: it needs you) says
+  "Chapter n closed. <Lead> proposes “title”." with **Confirm** (primary, one click), **Edit…** (a sheet with the title and
+  summary) and **Skip** (titles it "Chapter n · <date>"). While the lead writes, it says so; if no title came, it gives the
+  reason and offers Name it… / Skip.
+- **Guests:** the @suggestions list the other rooms' participants as "guest from <Room>"; the empty chapter's card names
+  them. Members (and @all) come first.
+- **Plan has one stage and two views** (like Team's Table | Chart): the Engineering room, where the technical design is
+  written and work is broken into steps, and the Roadmap, the full editor (`/p/<id>/plan`). The switch sits in both
+  headers; stage status links and roadmap rows open the Roadmap view.
+
+**The three rooms share one layout:** chat, composer, Close chapter / Wrap up and the right pane. The only difference is
+one extra pane tab in the Design room (explicit `group.stage === 'design'`): **Mockups** — screen list, device widths, the sandboxed clickable
 preview, versions, approval coverage, Approve. The pane's expand control (⤢, `.app.pane-wide`) widens it for mockups and
 long documents; the chat keeps at least 72ch. A reply's mockup versions show as chips that open that screen and version.
 Design documents stay in Documents (kind `design`). Items waiting for design are found in Plan with the Design filter:
 the Design status line ("n items to design") links to `/p/<id>/plan?stage=design`.
 
-URLs: a discussion's URL is its own (`/p/<id>/g/<group>/d/<discussion>`); `/p/<id>/define` and `/p/<id>/design` open that
-stage's discussion (or its empty state); `/p/<id>/plan[?stage=…]`, `/p/<id>/build/<tab>` (Team: `/build/team/a/<agent>`);
+URLs: a room's URL is its current chapter's (`/p/<id>/g/<room>/d/<chapter>`; a past chapter's URL opens the room with that
+chapter unfolded); `/p/<id>/define` and `/p/<id>/design` open those rooms; `/p/<id>/plan[?stage=…]`, `/p/<id>/build/<tab>` (Team: `/build/team/a/<agent>`);
 the old `/roadmap` and `/work` URLs are replaced by `/plan` and `/build/…`.
 
 **Change chips** under a reply (document versions, mockup versions, roadmap changes) are one component (`EditChip`) and
@@ -384,8 +403,8 @@ block with one action); an error is a `Banner` above the content or a danger sta
 **Names**: the provider is "Claude", "ChatGPT", "OpenRouter" (`providerLabel`). "Claude Code" and "Codex" appear only
 where the program itself is meant (harness, CLI login). Plan names come from `planLabel` (explicit provider fields only).
 
-**Sidebar**: discussions are a tree; the last rows are a quiet `▸ Show ended (n)` toggle and the action row
-`+ New discussion`. Long names end in an ellipsis with the full name as a tooltip.
+**Sidebar**: a room's past chapters are a tree under its stage; the last row is a quiet "Show all (n)" toggle. Long names
+end in an ellipsis with the full name as a tooltip.
 
 ## Overlays: menus, popovers, selects, pickers, confirmations, tooltips (review of 2026-10-30)
 

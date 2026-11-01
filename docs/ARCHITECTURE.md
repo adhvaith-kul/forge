@@ -241,7 +241,7 @@ Sections are ordered from most stable to most changing, which maximises prompt-p
 **Answering history questions** ("why did we reject graph storage?"): the instructions say to answer from `search_history`/`read_knowledge` results with message citations, and to say so when nothing is found. Every citation is a clickable link in the UI.
 
 ### 6.4 Sessions
-- A **new discussion** starts with fresh provider sessions, created lazily on first address.
+- A **new discussion** (a room's new chapter, §6.7) starts with fresh provider sessions, created lazily on first address.
 - **Resuming** a discussion: Claude uses `--resume` while the CLI session file exists. Otherwise it gets a fresh session plus the GPT-style bounded transcript.
 - **Changing model or effort mid-discussion:** for Claude, a new session seeded with the bounded transcript, because resuming across models is untested. For GPT nothing extra is needed, since it is stateless anyway. The UI shows a "session restarted" marker.
 - A Claude `compact_boundary` event is recorded and shown. The durable record is unaffected.
@@ -267,11 +267,13 @@ Sections are ordered from most stable to most changing, which maximises prompt-p
 
 ### 6.5 Finalization
 **Wrap Up**: the synthesizing model writes the synthesis and proposes knowledge items itself, through `propose_knowledge`. In a synthesis turn the tool accepts only `decision`, `question` and `disagreement`, and this is enforced in code. The app never parses the synthesis text.
-1. **End discussion** makes no model call. It reports how many of the discussion's items are still awaiting review.
+1. **Wrap up** (in a room, §6.7) applies to the current chapter and ends nothing; a chapter ends only by New topic or Close
+   chapter. (Ending a discussion makes no model call; it reports how many of its items still await review.)
 2. The owner reviews them: approve, edit, reject, or Approve all.
 3. Approved items join future briefings.
 
 ### 6.6 The Design stage (S3, 2026-10-31)
+- *Since §6.7 the Design stage is the **Design room**; the group-chat wording below is the history.*
 - **Design discussions** are group chats with `stage = 'design'` (`groups.stage`, migration 15; everything older is
   `define`). The sidebar lists them under 2 Design; a design discussion counts as the Design stage. *New design
   discussion* (`POST /projects/:id/design-groups`) creates one with the **UI/UX designer** preset (Claude Code, the
@@ -290,6 +292,49 @@ Sections are ordered from most stable to most changing, which maximises prompt-p
   has an opaque origin and can reach neither the app, its API nor the network. (A `srcdoc` frame would inherit the app's
   own CSP, which blocks inline scripts.) Links marked `data-screen="<slug>"` post `{ type: 'al-mockup-navigate', screen }`
   to the app, which accepts it only from that iframe and only for a screen of the same document.
+
+### 6.7 Rooms with chapters (2026-10-31)
+**One room per discussion stage**, instead of group chats and discussions. A room is a group with `is_room = 1` and its
+stage; its discussions are **chapters** (`server/core/rooms.ts`, `server/http/api-rooms.ts`, migration 17).
+
+| Stage | Room | Lead (`group.synthesizerId`) | Members | Its document (kind) |
+|---|---|---|---|---|
+| 1 Define | **Product** | PM (ChatGPT) | Tech Lead (Claude) | spec |
+| 2 Design | **Design** | Designer (Claude, the project's designer model) | PM | design, with mockups |
+| 3 Plan | **Engineering** | Tech Lead (Claude, `ENGINEERING_TL_PROMPT`) | PM | tech (technical design) + roadmap steps |
+| 4 Build | the CTO chat (unchanged) | | | |
+
+- **Created on first use** (`GET /projects/:id/rooms`, and for every project at startup; idempotent, deduplicated per
+  project). Models come from Settings › Defaults › Discussions (per provider), else the newest participant on that
+  provider, else the provider's first listed model. Members stay editable per room (Room settings).
+- **Migration (existing data):** per stage, the group already marked as the room wins; the first time, the most recently
+  active group of the stage becomes the room (renamed). Other groups of the stage are **archived** (`archived_at`; kept,
+  hidden from every list) and their documents move to the room. Ended discussions become closed chapters; a room keeps
+  exactly one open chapter (extra open ones are closed). Nothing is deleted.
+- **Chapters** (`discussions.chapter_state`): `open` (the current one; typing continues it) → `closing` (its lead is
+  proposing a title) → `proposed` (waiting for the owner) → `closed`. A boundary is **only** an explicit owner action:
+  **New topic** (composer, ⌥N; `POST /rooms/:id/new-topic`, a no-op on an empty chapter) or **Close chapter** (header;
+  `POST /discussions/:id/close-chapter`, refused while empty or wrapping up). Nothing infers a topic change. A room's group
+  refuses `POST /groups/:id/discussions`.
+- **Title and summary:** closing runs one `chapter` turn for the lead whose only tool is the typed
+  `chapter_summary {title, summary}` (offered on no other run; it records only while the chapter is `closing`). The owner
+  then confirms (one click), edits (title ≤ 80, summary ≤ 1,200 characters) or skips
+  (`POST /discussions/:id/chapter {title?, summary?, skip?}`); skipped or not proposed, the title is
+  **"Chapter n · <day month>"** with no summary. The lead's prose is never read as a title.
+- **What a new chapter's models see:** the briefing (project, room, chapter, knowledge, documents, roadmap outline) plus
+  **"Earlier chapters in this room"**: each earlier chapter's number, title, date and confirmed summary — never their
+  transcripts (`search_history` / `read_messages` reach them on request). **Claude:** sessions are per (discussion,
+  participant), so each chapter starts a fresh native session with that catch-up, and confirming a chapter ends its
+  sessions (`engine.endDiscussion`): sessions rotate at every boundary. **GPT** is stateless: each turn gets the briefing
+  and the current chapter's bounded transcript only.
+- **The room's document** is shared by all its chapters (`artifacts.forDiscussion` prefers the room's document of the
+  stage's kind), so a chapter continues the same spec, design or technical design.
+- **Guests:** the owner may @mention any participant of the project's other rooms (one per handle, in stage order;
+  members always win a clash; `@all` means the members only). The guest answers in this room's current chapter, in its own
+  session there, and the reply is recorded here; room membership does not change. Guests are never default recipients.
+- **Wrap up** (the old Finish) applies to the current chapter: synthesis, review and approvals. It ends nothing.
+- **Search** covers every chapter of every room (`GET /projects/:id/search`).
+- **Technical design gate:** see docs/ORCHESTRATOR.md §2.2 (`needsTechDesign`, `tech` links, kind `tech`).
 
 ---
 
