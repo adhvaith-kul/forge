@@ -23,7 +23,7 @@ import { scrollMotion } from '../theme.ts';
 import { is } from '../shortcuts.ts';
 import { RoomHeader, type ChatActions } from './Chat.tsx';
 import { RoomConversation } from './RoomConversation.tsx';
-import { DocumentsTab } from './DocsPane.tsx';
+import { DocumentsTab } from './Documents.tsx';
 import { PHASE_LABEL } from './build/shared.tsx';
 import {
   AddForm, CHILD_LEVEL, EditForm, EventRow, LEVEL_LABEL, LinkRow, PRE_READY, STAGE_LABEL, STATUS_LABEL, ancestors, countDescendants, glyph,

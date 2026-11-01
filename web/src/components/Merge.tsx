@@ -5,7 +5,7 @@ import { api } from '../api.ts';
 import { attempt, loadReview, refreshTickets, toast, useStore } from '../store.ts';
 import { REVIEW_ROLE_LABEL, type MergeCard, type MergeStatus, type ModelInfo, type OrchSettings, type ReviewerKind } from '../types.ts';
 import { EFFORT_LABEL, timeLabel } from '../lib.ts';
-import { Banner, Button, Checkbox, MetaLine, RadioGroup, Select, Status, Stepper, confirmAction, cx, type StatusKind, SectionHeader, Tag } from '../ui/index.ts';
+import { Banner, Button, Checkbox, MetaLine, RadioGroup, Select, Status, Stepper, confirmAction, cx, type StatusKind, Tag } from '../ui/index.ts';
 import { CommitHash, SHORT_SHA } from './CommitHash.tsx';
 
 export const MERGE_STATUS: Record<MergeStatus, { label: string; kind: StatusKind }> = {

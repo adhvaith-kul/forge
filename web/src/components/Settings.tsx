@@ -13,7 +13,7 @@ import { IS_MAC, SHORTCUTS, is, keysOf, type Shortcut, type ShortcutGroup } from
 import { MODE_DESC, MODE_LABEL, providerLabel } from '../lib.ts';
 import { AccountsPanel, ModelPicker, TOOL_ROUNDS_HINT } from './Dialogs.tsx';
 import { OrchSettingsFields, fromOrchForm, toOrchForm, type OrchForm } from './Merge.tsx';
-import { Banner, Button, Checkbox, ClaudeStar, IconButton, RadioGroup, Segmented, StateGlyph, Stepper, Tabs, confirmAction, SectionHeader, OptionCard, Card, PageHeader } from '../ui/index.ts';
+import { Banner, Button, Checkbox, ClaudeStar, RadioGroup, Segmented, StateGlyph, Stepper, Tabs, confirmAction, OptionCard, Card, PageHeader } from '../ui/index.ts';
 import { hasOpenLayer } from '../ui/overlay/layers.ts';
 
 const TABS: { id: SettingsTab; label: string }[] = [
@@ -35,7 +35,7 @@ export function SettingsView() {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
   return (
-    <main className="chat page-main settings-main" aria-label="Settings">
+    <main className="chat page-main" aria-label="Settings">
       <PageHeader title="Settings" titleTip={`Settings · ${keysOf('app.settings')}`} />
       <div className="settings-tabs">
         <Tabs label="Settings" items={TABS} value={tab} onChange={selectSettingsTab} />
@@ -80,7 +80,7 @@ function AppearanceTab() {
         </Card>
 
         <Card title="Fonts">
-          <FontPicker kind="ui" title="Interface, chat and code" hint="Monospace fonts keep the terminal grid." />
+          <FontPicker kind="ui" title="Interface, chat and code" hint="A proportional font reads best in the conversation; a monospace font lines up ids and figures." />
           <FontPicker kind="doc" title="Documents" hint="Serif fonts for the living documents." />
         </Card>
 
@@ -100,7 +100,7 @@ function AppearanceTab() {
             <Segmented label="Density" value={a.density} onChange={density => setAppearance({ density })}
               options={DENSITIES.map(d => ({ value: d.id, label: d.label }))} />
           </div>
-          <p className="field-hint">Compact fits more on screen, with spacing in whole characters and square corners, like a terminal. Comfortable adds space between elements.</p>
+          <p className="field-hint">Compact fits more on screen: tighter rows and spacing, square corners. Comfortable (the default) adds space between elements.</p>
           <div className="settings-row">
             <span className="field-label">Motion</span>
             <Segmented label="Motion" value={a.motion} onChange={motion => setAppearance({ motion })}
@@ -141,13 +141,13 @@ function FontPicker({ kind, title, hint }: { kind: 'ui' | 'doc'; title: string; 
           return (
             <OptionCard key={f.id} compact checked={on}
               onClick={() => set({ kind: 'bundled', id: f.id as UiFontId & DocFontId })}>
-              <span className="font-option-mark" aria-hidden="true">{on ? '●' : '○'}</span>
+              <span className="font-option-mark" aria-hidden="true" />
               <span>{f.label}</span>{f.note && <span className="hint">{f.note}</span>}
             </OptionCard>
           );
         })}
         <div className={`font-installed${installedOn ? ' is-on' : ''}`}>
-          <span className="font-option-mark" aria-hidden="true">{installedOn ? '●' : '○'}</span>
+          <span className="font-option-mark" aria-hidden="true" />
           <label className="font-installed-field">
             <span>Installed on this Mac</span>
             <input className="control" value={name} placeholder={kind === 'ui' ? 'e.g. Berkeley Mono' : 'e.g. Charter'} maxLength={64}
@@ -174,7 +174,10 @@ function Preview() {
     <Card as="aside" className="preview" label="Preview" title="Preview">
       <div className="preview-chat">
         <span className="field-label">Interface and chat · interface font</span>
-        <p className="preview-line"><span className="preview-prompt">❯</span> @TechLead can the scoring job re-run safely?</p>
+        <div className="preview-msg is-owner">
+          <span className="preview-head"><span className="preview-name">You</span><span className="hint">to Tech Lead</span></span>
+          <p className="preview-line">Can the scoring job re-run safely?</p>
+        </div>
         <div className="preview-msg">
           <span className="preview-head"><span className="preview-name">Tech Lead</span><span className="hint">Technical Lead</span></span>
           <div className="md">

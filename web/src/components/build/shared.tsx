@@ -2,7 +2,7 @@
 // time formats, the ticket progress line, the CTO's state in words, Work mode and the merge dialog. Explicit fields only.
 import { useEffect, useState } from 'react';
 import { attempt, openTicket, setWorkMode, toast, useStore } from '../../store.ts';
-import { REVIEW_ROLE_LABEL, TERMINAL_STATES, WORKER_ROLE_LABEL, type AgentBlocked, type AgentNode, type CtoView, type MergeCard, type NodeState, type ReviewRole, type Ticket, type TicketPhase, type WorkerRole } from '../../types.ts';
+import { REVIEW_ROLE_LABEL, TERMINAL_STATES, WORKER_ROLE_LABEL, type AgentNode, type MergeCard, type NodeState, type ReviewRole, type Ticket, type TicketPhase, type WorkerRole } from '../../types.ts';
 import { MergeCardView } from '../Merge.tsx';
 import { EFFORT_LABEL } from '../../lib.ts';
 import { Dialog, LinkButton, confirmAction } from '../../ui/index.ts';

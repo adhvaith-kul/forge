@@ -31,7 +31,6 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 .pre-wrap { white-space: pre-wrap; }
 .error-text { color: var(--danger); font-size: var(--text-small); }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-.mobile-only { display: none !important; }
 .row { display: flex; align-items: center; gap: var(--s-2) var(--sx-2); flex-wrap: wrap; }
 .actions { display: flex; align-items: center; gap: var(--s-2) var(--sx-2); justify-content: flex-end; flex-wrap: wrap; }
 .actions > :first-child:not(.btn-primary) { margin-right: auto; }
@@ -39,15 +38,18 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--s-3) var(--sx-3); }
 form { display: flex; flex-direction: column; gap: var(--s-3) var(--sx-3); }
 
-/* ---------- activity: a braille spinner (one glyph cycling through ten frames), never a rotating ring ---------- */
-@keyframes spin-frames {
-  0% { content: "⠋"; } 10% { content: "⠙"; } 20% { content: "⠹"; } 30% { content: "⠸"; } 40% { content: "⠼"; }
-  50% { content: "⠴"; } 60% { content: "⠦"; } 70% { content: "⠧"; } 80% { content: "⠇"; } 90% { content: "⠏"; }
-}
-.spinner, .typing { display: inline-block; flex: none; color: var(--accent); line-height: 1; }
-.spinner::before, .typing::before { content: "⠋"; display: inline-block; width: 1ch; animation: spin-frames 1s steps(1) infinite; }
-.typing i { display: none; }
-:root[data-motion="reduce"] :is(.spinner, .typing, .proj-dot)::before { animation: none; content: "⠿"; }
+/* ---------- activity: a small ring spinner (work in progress) and three typing dots (an agent is writing) ---------- */
+@keyframes spin { to { transform: rotate(360deg); } }
+@keyframes typing-dot { 0%, 80%, 100% { opacity: .25; } 40% { opacity: 1; } }
+.spinner { display: inline-block; flex: none; width: .85em; height: .85em; vertical-align: -.1em; color: var(--accent);
+  border: 1.5px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: spin .8s linear infinite; }
+.typing { display: inline-flex; flex: none; align-items: center; gap: .25em; color: var(--accent); line-height: 1; }
+.typing i { display: block; width: .35em; height: .35em; border-radius: 50%; background: currentColor; animation: typing-dot 1.2s ease-in-out infinite; }
+.typing i:nth-child(2) { animation-delay: .15s; }
+.typing i:nth-child(3) { animation-delay: .3s; }
+/* Reduced motion: the ring stands still (still readable as "in progress"); the dots hold at full strength. */
+:root[data-motion="reduce"] .spinner { animation: none; }
+:root[data-motion="reduce"] .typing i { animation: none; opacity: 1; }
 /* Claude's working star (ClaudeStar; Claude Code rows in Work): · ✢ ✳ ✶ ✻ ✽ and back, 120 ms a frame. */
 @keyframes claude-star {
   0% { content: "·"; } 10% { content: "✢"; } 20% { content: "✳"; } 30% { content: "✶"; } 40% { content: "✻"; }

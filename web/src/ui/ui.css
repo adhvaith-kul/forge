@@ -1,6 +1,7 @@
-/* Component set — docs/DESIGN.md. Tokens only. Terminal grammar: cells and frames, [ bracketed ] actions,
-   reverse video for the primary action and the selected row, status as glyphs. Glyphs are drawn in pseudo-elements,
-   so the accessible names and roles of the components are unchanged. */
+/* Component set — docs/DESIGN.md → Components. Tokens only. Calm, dense and professional: one filled primary action per
+   place, outlined secondary actions, a soft selection background for the chosen row, counts as small badges, status as a
+   word with a small mark (meaningful glyphs only: ✓ ✗ ? ! and the amber needs-you dot). Marks are drawn in
+   pseudo-elements, so the accessible names and roles of the components are unchanged. */
 
 /* ---------- Button ---------- */
 .btn {
@@ -34,9 +35,7 @@
 }
 /* A view header's controls are one height (docs/DESIGN.md → Alignment rule 2): text buttons are btn-sm, so icon buttons in a
    header take the small size too, and a segmented switch fits the same row. */
-.icon-btn-sm, .chat-head .icon-btn { width: 24px; height: var(--row-xs); }
-.chat-head :is(.segmented, .chip) { height: var(--row-xs); }
-.chat-head .segmented button { padding-block: 0; }
+.icon-btn-sm { width: 24px; height: var(--row-xs); }
 .icon-btn:hover:not(:disabled) { background: var(--surface-hover); color: var(--ink); }
 .icon-btn:disabled { opacity: .4; }
 .icon-btn.is-pressed { color: var(--accent); background: var(--accent-tint); }
@@ -61,12 +60,11 @@
   border-color: var(--accent); outline: none;
 }
 .control::placeholder, .field ::placeholder, .kb-form ::placeholder { color: var(--ink-3); }
-.control-sm { min-height: var(--row-sm); padding: var(--py-1) 1ch; font-size: var(--text-small); }
 textarea.control, .field textarea, .kb-form textarea { resize: vertical; }
 select.control, .field select, .kb-form select { padding-right: 3ch; }
 .has-error :is(input, select, textarea) { border-color: var(--danger); }
 
-/* Checkbox: a [✓] cell */
+/* Checkbox: a small rounded square with a check */
 .checkbox, .switch { display: inline-flex; align-items: flex-start; gap: 1ch; cursor: pointer; font-size: var(--text-ui); color: var(--ink); }
 .checkbox input { appearance: none; display: inline-grid; place-items: center; flex: none; width: var(--check-w); height: var(--check-w); margin: var(--py-2) 0 0;
   border: 1px solid var(--line-strong); border-radius: var(--r-control); background: var(--canvas); color: var(--accent-ink); font-size: 11px; line-height: 1; }
@@ -75,17 +73,17 @@ select.control, .field select, .kb-form select { padding-right: 3ch; }
 .checkbox:has(input:disabled) { cursor: default; opacity: .6; }
 .checkbox-text { display: flex; flex-direction: column; gap: var(--py-2) var(--gx-2); min-width: 0; }
 .checkbox-desc { font-size: var(--text-small); line-height: var(--lh-small); color: var(--ink-2); }
-/* Switch: a two-cell track with a block thumb */
+/* Switch: a rounded track with a round thumb */
 .switch input { position: absolute; opacity: 0; width: 1px; height: 1px; }
-.switch-track { position: relative; width: 4ch; height: 16px; flex: none; margin-top: var(--py-2); border: 1px solid var(--line-strong); border-radius: var(--r-control);
+.switch-track { position: relative; width: 28px; height: 16px; flex: none; margin-top: var(--py-2); border: 1px solid var(--line-strong); border-radius: 999px;
   background: var(--canvas); transition: background var(--t-fast) var(--ease); }
-.switch-thumb { position: absolute; top: 2px; left: 2px; width: calc(2ch - 4px); height: 10px; border-radius: var(--r-control); background: var(--ink-3);
+.switch-thumb { position: absolute; top: 2px; left: 2px; width: 10px; height: 10px; border-radius: 50%; background: var(--ink-3);
   transition: transform var(--t-fast) var(--ease); }
 .switch input:checked + .switch-track { background: var(--accent); border-color: var(--accent); }
-.switch input:checked + .switch-track .switch-thumb { transform: translateX(calc(2ch - 2px)); background: var(--accent-ink); }
+.switch input:checked + .switch-track .switch-thumb { transform: translateX(12px); background: var(--accent-ink); }
 .switch input:focus-visible + .switch-track { outline: var(--focus-ring); outline-offset: 1px; }
 
-/* Radio group: ( ) and (•) */
+/* Radio group: native radio inputs, drawn as a ring with a filled centre when chosen */
 .radio-group { display: flex; flex-direction: column; gap: var(--py-6) var(--gx-6); min-width: 0; margin: 0; padding: 0; border: 0; }
 .radio-group legend { padding: 0; margin-bottom: var(--py-2); }
 .radio { display: flex; align-items: flex-start; gap: 1ch; cursor: pointer; font-size: var(--text-ui); line-height: var(--lh-ui); color: var(--ink); }
@@ -96,7 +94,7 @@ select.control, .field select, .kb-form select { padding-right: 3ch; }
 .radio.is-disabled { cursor: default; color: var(--ink-3); }
 .radio.is-disabled .checkbox-desc { color: var(--ink-3); }
 
-/* Segmented control: a row of cells, the chosen one in reverse video */
+/* Segmented control: a row of options, the chosen one on the selection background */
 .segmented { display: inline-grid; grid-auto-flow: column; grid-auto-columns: 1fr; border: 1px solid var(--line-strong); border-radius: var(--r-control); }
 .segmented button { padding: var(--py-1) 1ch; font-size: var(--text-small); line-height: var(--lh-small); color: var(--ink-2); white-space: nowrap; }
 .segmented button + button { border-left: 1px solid var(--line); }
@@ -149,13 +147,12 @@ select.control, .field select, .kb-form select { padding-right: 3ch; }
 .listbox-panel { padding: var(--py-2) var(--px-2); }
 .combobox-panel { min-width: 260px; }
 
-/* Rows: the active row is reverse video with a ▸ cursor in the gutter. */
+/* Rows: the active row (keyboard or pointer) sits on the selection background; no cursor glyph. */
 .lb-row {
-  position: relative; display: flex; align-items: center; gap: 1ch; width: 100%; min-height: var(--row); padding: var(--py-3) 1ch var(--py-3) 2ch;
-  text-align: left; font-size: var(--text-ui); line-height: var(--lh-ui); color: var(--ink); cursor: default; user-select: none;
+  position: relative; display: flex; align-items: center; gap: 1ch; width: 100%; min-height: var(--row); padding: var(--py-3) 1ch;
+  border-radius: calc(var(--r-control) - 2px); text-align: left; font-size: var(--text-ui); line-height: var(--lh-ui); color: var(--ink); cursor: default; user-select: none;
 }
 .lb-row:focus, .lb-row:focus-visible, .lb-row.is-active { outline: none; background: var(--sel-bg); color: var(--sel-ink); }
-.lb-row:is(:focus, :focus-visible, .is-active)::before { content: "▸"; position: absolute; left: .5ch; color: var(--accent); }
 .lb-row:is(:focus, :focus-visible, .is-active) :is(.lb-desc, .lb-secondary, .lb-value, .lb-trail) { color: inherit; }
 .lb-row:disabled, .lb-row.is-disabled { color: var(--ink-3); }
 .lb-row.is-danger { color: var(--danger); }
@@ -177,35 +174,34 @@ select.control, .field select, .kb-form select { padding-right: 3ch; }
 .lb-row:is(:focus, :focus-visible, .is-active) .lb-check { color: inherit; }
 .lb-row:has(.lb-desc) .lb-trail { align-self: flex-start; margin-top: var(--py-1); }
 .lb-sep { height: 0; margin: var(--py-3) calc(-1 * var(--px-2)); border-top: 1px solid var(--line); flex: none; }
-.lb-group-label { padding: var(--py-6) 1ch var(--py-2) 2ch; font-size: var(--text-small); line-height: var(--lh-small); color: var(--ink-3); }
-.lb-empty { padding: var(--py-6) 2ch; font-size: var(--text-small); color: var(--ink-2); }
+.lb-group-label { padding: var(--py-6) 1ch var(--py-2); font-size: var(--text-small); line-height: var(--lh-small); color: var(--ink-3); }
+.lb-empty { padding: var(--py-6) 1ch; font-size: var(--text-small); color: var(--ink-2); }
 .lb-foot { display: flex; align-items: center; justify-content: space-between; gap: 1ch; margin: var(--py-2) calc(-1 * var(--px-2)) calc(-1 * var(--py-2));
-  padding: var(--py-4) 1ch var(--py-4) 2ch; border-top: 1px solid var(--line); }
+  padding: var(--py-4) 1ch; border-top: 1px solid var(--line); }
 .listbox { display: flex; flex-direction: column; outline: none; }
 .pop-section { display: flex; flex-direction: column; gap: var(--s-3) var(--sx-3); margin: var(--py-2) calc(-1 * var(--px-2)) 0; padding: var(--s-3) 2ch var(--s-2);
   border-top: 1px solid var(--line); }
 .pop-field-row { display: flex; align-items: center; justify-content: space-between; gap: 2ch; font-size: var(--text-ui); color: var(--ink); }
 
-/* Tooltip: reverse video */
+/* Tooltip: a small dark chip */
 .tooltip {
-  position: fixed; z-index: 95; max-width: 320px; padding: var(--py-1) 1ch; pointer-events: none;
+  position: fixed; z-index: 95; max-width: 320px; padding: var(--py-1) 1ch; border-radius: calc(var(--r-control) - 2px); pointer-events: none;
   background: var(--ink); color: var(--canvas); font-size: var(--text-small); line-height: var(--lh-small);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 
-/* ---------- Dialog & Sheet: a framed window with a title bar ---------- */
+/* ---------- Dialog & Sheet: a raised window; a plain title and a close button, then the body and the actions ---------- */
 .dialog-backdrop { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; padding: var(--s-6); background: var(--scrim); }
 .dialog {
   width: min(500px, 100%); max-height: calc(100vh - 48px); /* ui-allow: a modal keeps a margin to the window edge */ display: flex; flex-direction: column; overflow: hidden;
-  background: var(--canvas); border: 1px solid var(--frame); border-radius: var(--r-pane);
+  background: var(--canvas); border: 1px solid var(--frame); border-radius: var(--r-pane); box-shadow: 0 12px 40px rgb(0 0 0 / .22);
 }
 .dialog-lg { width: min(760px, 100%); }
 .dialog-sm { width: min(420px, 100%); }
 .confirm-body { font-size: var(--text-ui); line-height: var(--lh-ui); color: var(--ink-2); }
 .dialog:focus-visible { outline: none; border-color: var(--accent); }
-.dialog-head { display: flex; align-items: center; gap: 1ch; min-height: var(--row-xl); padding: var(--py-3) 1ch var(--py-3) 2ch; background: var(--surface); border-bottom: 1px solid var(--frame); }
-.dialog-title { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 2ch; font-size: var(--text-ui); line-height: var(--lh-ui); font-weight: var(--w-strong); }
-.dialog-title::before { content: "■"; color: var(--accent); margin-right: -1ch; font-weight: var(--w-regular); }
+.dialog-head { display: flex; align-items: center; gap: 1ch; min-height: var(--row-xl); padding: var(--s-3) 1ch 0 2ch; }
+.dialog-title { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 2ch; margin: 0; font-size: var(--text-title); line-height: var(--lh-ui); font-weight: var(--w-strong); color: var(--ink); }
 .dialog-sub { font-size: var(--text-ui); font-weight: var(--w-regular); color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dialog-body { flex: 1 1 auto; min-height: 0; padding: var(--s-4) 2ch var(--s-6); overflow-y: auto; display: flex; flex-direction: column; gap: var(--s-4) var(--sx-4); }
 .dialog-foot { display: flex; align-items: center; justify-content: flex-end; gap: 1ch; padding: var(--py-6) 2ch; border-top: 1px solid var(--line); }
@@ -213,7 +209,7 @@ select.control, .field select, .kb-form select { padding-right: 3ch; }
 .dialog-backdrop.is-sheet { place-items: stretch end; padding: var(--gap-pane); }
 .dialog.sheet { width: min(660px, 100%); height: auto; max-height: none; }
 
-/* ---------- Tabs: the selected tab in reverse video, counts in ( ) ---------- */
+/* ---------- Tabs: the selected tab on the selection background; counts as small badges ---------- */
 .tabs { display: flex; align-items: center; gap: 0; }
 .tab {
   display: inline-flex; align-items: center; gap: .5ch; height: var(--row-sm); padding: 0 1ch; border-radius: var(--r-control);
@@ -221,27 +217,26 @@ select.control, .field select, .kb-form select { padding-right: 3ch; }
 }
 .tab:hover { color: var(--ink); background: var(--surface-hover); }
 .tab.is-selected { background: var(--sel-bg); color: var(--sel-ink); }
-.tab-count { color: var(--draft); font-weight: var(--w-strong); }
-.tab-count::before { content: "("; font-weight: var(--w-regular); } .tab-count::after { content: ")"; font-weight: var(--w-regular); }
-.tab.is-selected .tab-count { color: inherit; }
+.tab-count { display: inline-grid; place-items: center; min-width: 2.2ch; height: 1.5em; padding: 0 .6ch; border-radius: 999px;
+  background: var(--draft-tint); color: var(--draft); font-size: var(--text-micro); line-height: 1; font-weight: var(--w-strong); font-variant-numeric: tabular-nums; }
+.tab.is-selected .tab-count { background: var(--draft); color: var(--canvas); }
 /* Unseen (not actionable): a dot, never a number. */
 .tab-dot { display: inline-block; width: .5em; height: .5em; margin-left: .5ch; border-radius: 50%; background: var(--info); vertical-align: .15em; }
 .tab.is-selected .tab-dot { background: currentColor; }
 
-/* ---------- Status: a word with a glyph (● draft/neutral, ◐ in review, ✓ approved, ✗ error, braille spinner in progress) ---------- */
+/* ---------- Status: a word with a mark (amber dot = draft or waits for you, ✓ approved, ✗ error, ring = neutral, spinner = in progress) ---------- */
 .status { display: inline-flex; align-items: center; gap: .75ch; font-size: var(--text-small); line-height: var(--lh-small); white-space: nowrap; }
 .status-dot { flex: none; }
-.status-dot::before { content: "●"; }
-.status-approved .status-dot::before { content: "✓"; }
-.status-error .status-dot::before { content: "✗"; }
-.status-review .status-dot::before { content: "◐"; }
-.status-neutral .status-dot::before { content: "○"; }
+.status-dot::before { content: ""; display: inline-block; width: .55em; height: .55em; border-radius: 50%; background: currentColor; vertical-align: .1em; }
+.status-approved .status-dot::before { content: "✓"; width: auto; height: auto; background: none; vertical-align: 0; }
+.status-error .status-dot::before { content: "✗"; width: auto; height: auto; background: none; vertical-align: 0; }
+.status-neutral .status-dot::before { background: none; box-shadow: inset 0 0 0 1.5px currentColor; }
 .status-draft, .status-review { color: var(--draft); }
 .status-approved { color: var(--approved); }
 .status-error { color: var(--danger); }
 .status-neutral, .status-progress { color: var(--ink-2); }
 
-/* ---------- Avatar: a coloured cell with initials ---------- */
+/* ---------- Avatar: a coloured rounded square with initials ---------- */
 .avatar {
   display: inline-grid; place-items: center; flex: none; border-radius: var(--r-control); background: var(--ink-3);
   color: var(--avatar-ink); font-family: var(--font-ui); font-weight: var(--w-strong); line-height: 1; user-select: none;
@@ -263,7 +258,7 @@ select.control, .field select, .kb-form select { padding-right: 3ch; }
 .banner-info::before { content: "i"; color: var(--info); }
 .dialog-body .banner, .docs-body .banner, .doc-editor .banner { border: 1px solid var(--line); border-radius: var(--r-control); }
 
-/* ---------- Toast: reverse video ---------- */
+/* ---------- Toast: a dark chip at the bottom of the window ---------- */
 .toast {
   position: fixed; left: 50%; bottom: var(--s-6); transform: translateX(-50%); z-index: 70; max-width: min(560px, 90vw);
   padding: var(--py-6) 2ch; background: var(--ink); color: var(--canvas); border-radius: var(--r-control); font-size: var(--text-ui); line-height: var(--lh-ui);
@@ -281,7 +276,9 @@ select.control, .field select, .kb-form select { padding-right: 3ch; }
 .section-h { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--py-2) 1ch; min-width: 0; margin: 0; }
 .section-h-title { display: inline-flex; align-items: baseline; gap: 1ch; min-width: 0; margin: 0;
   font-size: var(--text-ui); line-height: var(--lh-ui); font-weight: var(--w-strong); color: var(--ink); }
-.section-h-count { color: var(--ink-2); font-weight: var(--w-regular); font-variant-numeric: tabular-nums; }
+/* A section's count: a neutral badge (amber badges are reserved for "to you" counts). */
+.section-h-count { display: inline-grid; place-items: center; align-self: center; min-width: 2.2ch; height: 1.5em; padding: 0 .6ch; border-radius: 999px;
+  background: color-mix(in srgb, var(--ink) 9%, transparent); color: var(--ink-2); font-size: var(--text-micro); line-height: 1; font-weight: var(--w-medium); font-variant-numeric: tabular-nums; }
 .section-h-meta { min-width: 0; color: var(--ink-2); font-size: var(--text-small); line-height: var(--lh-small); font-variant-numeric: tabular-nums; }
 .section-h-actions { display: inline-flex; align-items: center; gap: 1ch; margin-left: auto; flex: none; }
 /* A sub-heading inside a section or card: the same type as the section title, without the rule. */
@@ -348,11 +345,12 @@ select.control, .field select, .kb-form select { padding-right: 3ch; }
 .option-card.is-compact { display: inline-flex; flex-direction: row; align-items: baseline; gap: 1ch; padding: var(--py-2) 1ch; border-color: transparent; white-space: nowrap; }
 .option-card.is-compact.on { background: none; border-color: transparent; color: var(--accent); }
 
-/* Meter: a gauge drawn as cells (▮▮▮▯), like a TUI. */
-.meter { position: relative; display: block; width: 100%; height: 10px; overflow: hidden; background: var(--line);
-  -webkit-mask: repeating-linear-gradient(90deg, #000 0 4px, transparent 4px 6px); mask: repeating-linear-gradient(90deg, #000 0 4px, transparent 4px 6px); }
-.meter-sm { display: inline-block; flex: none; width: 36px; }
-.meter-fill { position: absolute; inset: 0 auto 0 0; background: var(--accent); }
+/* Meter: a solid rounded bar on a quiet track; the tick at the right end is the limit (100 %). */
+.meter { position: relative; display: block; width: 100%; height: 6px; border-radius: 3px; background: color-mix(in srgb, var(--ink) 12%, transparent); }
+.meter::after { content: ""; position: absolute; top: -3px; bottom: -3px; right: -1px; border-left: 2px solid var(--ink-3); border-radius: 1px; }
+.meter-sm { display: inline-block; flex: none; width: 36px; height: 4px; vertical-align: middle; }
+.meter-sm::after { top: -2px; bottom: -2px; }
+.meter-fill { position: absolute; inset: 0 auto 0 0; border-radius: inherit; background: var(--accent); }
 .meter-neutral .meter-fill { background: var(--ink-2); }
 .meter-warn .meter-fill { background: var(--draft); }
 .meter-danger .meter-fill { background: var(--danger); }
@@ -381,16 +379,17 @@ select.control, .field select, .kb-form select { padding-right: 3ch; }
 /* ParticipantName: a participant's name in their colour (--pc, the AA text variant); ink when unknown. */
 .pname { --pc: var(--ink); font-weight: var(--w-strong); color: var(--pc); }
 
-/* ---------- StateGlyph (ui/Tree.tsx): one glyph set for agent and ticket states ---------- */
+/* ---------- StateGlyph (ui/Tree.tsx): one mark set for agent and ticket states (amber dot = waits for you; ring = working) ---------- */
 .state-glyph { flex: none; display: inline-block; width: 1ch; text-align: center; color: var(--ink-3); }
 .state-glyph::before { content: "○"; }
 .state-glyph.st-queued::before { content: "·"; }
 .state-glyph.st-starting::before { content: "◔"; }
-.state-glyph:is(.st-running, .st-cto-busy)::before { content: "⠋"; animation: spin-frames 1s steps(1) infinite; }
+.state-glyph:is(.st-running, .st-cto-busy)::before { content: ""; display: inline-block; box-sizing: border-box; width: .8em; height: .8em; vertical-align: -.05em;
+  border: 1.5px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: spin .8s linear infinite; }
 .state-glyph:is(.st-running, .st-cto-busy, .st-starting, .st-cto-idle, .st-cto-queued) { color: var(--accent); }
 .state-glyph.st-waiting_input::before { content: "?"; }
 .state-glyph:is(.st-waiting_input, .st-interrupted, .st-cto-blocked, .st-attention) { color: var(--draft); font-weight: var(--w-strong); }
-.state-glyph.st-attention::before { content: "◐"; }
+.state-glyph.st-attention::before { content: ""; display: inline-block; width: .55em; height: .55em; border-radius: 50%; background: currentColor; vertical-align: .1em; }
 .state-glyph:is(.st-done, .st-completed)::before { content: "✓"; }
 .state-glyph:is(.st-done, .st-completed) { color: var(--approved); }
 .state-glyph.st-failed::before { content: "✗"; }
@@ -402,7 +401,7 @@ select.control, .field select, .kb-form select { padding-right: 3ch; }
 .state-glyph.st-cto-blocked::before { content: "!"; }
 .state-glyph:is(.st-cto-stopped, .st-cto-off, .st-cto-asleep)::before { content: "◇"; }
 .is-selected .state-glyph { color: inherit; }
-:root[data-motion="reduce"] .state-glyph:is(.st-running, .st-cto-busy)::before { animation: none; content: "⠿"; }
+:root[data-motion="reduce"] .state-glyph:is(.st-running, .st-cto-busy)::before { animation: none; }
 /* Claude Code agents (and the CTO, which runs on Claude Code) work with Claude's star instead of the shared spinner. */
 .state-glyph.is-claude:is(.st-running, .st-cto-busy) { color: var(--avatar-6-name); }
 .state-glyph.is-claude:is(.st-running, .st-cto-busy)::before { content: "✻"; animation: claude-star 1.2s steps(1) infinite; }
@@ -427,7 +426,7 @@ select.control, .field select, .kb-form select { padding-right: 3ch; }
 .tt-peek.is-error { color: var(--danger); }
 .tt-section + .tt-section, .tt-row + .tt-section { margin-top: var(--sx-2); }
 .tt-section-h { padding: 0 1ch; }
-.tt-section-h .section-h-title { font-size: var(--text-small); text-transform: uppercase; letter-spacing: .04em; color: var(--ink-2); }
+.tt-section-h .section-h-title { font-size: var(--text-small); color: var(--ink-2); }
 .tt.is-compact .tt-head { display: none; }
 
 /* Collapsible: a long region cut to a whole number of lines, with a "Show N more lines" toggle below it. */

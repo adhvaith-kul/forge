@@ -6,7 +6,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api.ts';
 import { attempt, loadReview, markWrapAccepted, refreshGroup, scheduleRefetch, toast, useStore } from '../store.ts';
 import type { KbItem, ReviewDocument } from '../types.ts';
-import { Prose, Banner, Button, Checkbox, Dialog, cx, SectionHeader } from '../ui/index.ts';
+import { Prose, Banner, Button, Checkbox, Dialog, SectionHeader } from '../ui/index.ts';
 import { Markdown } from './Markdown.tsx';
 import { ChangesView } from './Changes.tsx';
 import { KIND_SINGULAR } from './Knowledge.tsx';

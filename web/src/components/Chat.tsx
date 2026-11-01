@@ -5,11 +5,10 @@
 //  - Plan is its own body (components/Plan.tsx): Roadmap (the tree-table, details / Engineering chat / technical design in
 //    the column) | Chat.
 //  - Design is its own body (components/design/DesignRoom.tsx): Screens · Document · Chat.
-//  No room uses the legacy side pane any more.
-import { activeProject, openRoomView, openStage, setDefineView, toggleDocs, useStore, type StageId } from '../store.ts';
+import { activeProject, openRoomView, setDefineView, useStore, type StageId } from '../store.ts';
 import { PlanRoom } from './Plan.tsx';
 import { STAGE_NAME, STAGE_NUMBER } from '../routes.ts';
-import { Button, ColumnToggle, EmptyState, HeaderActivity, IconButton, PageHeader, StageWorkspace, type PageHeaderViews } from '../ui/index.ts';
+import { Button, ColumnToggle, EmptyState, HeaderActivity, PageHeader, StageWorkspace, type PageHeaderViews } from '../ui/index.ts';
 import { ChapterMenu, RoomConversation, RoomParticipants, roomMenuItems, useRoomActivity, useRoomShortcuts } from './RoomConversation.tsx';
 import { DEFINE_COLUMN, DefineWelcome, SpecWorkspace } from './Spec.tsx';
 import { UsageMeter } from './Usage.tsx';
@@ -30,10 +29,9 @@ export function Chat(actions: ChatActions) {
   useRoomShortcuts();
   if (!groupView) return <EmptyMain onNewProject={actions.onNewProject} />;
   const stage: StageId = room?.stage ?? groupView.group.stage ?? 'define';
-  if (stage === 'define') return <DefineRoom {...actions} />;
   if (stage === 'plan') return <PlanRoom {...actions} />;
   if (stage === 'design') return <DesignRoom {...actions} />;
-  return <LegacyRoom {...actions} stage={stage} />;
+  return <DefineRoom {...actions} />;
 }
 
 /**
@@ -83,22 +81,6 @@ function DefineRoom(actions: ChatActions) {
             column={<RoomConversation variant="column" onProviders={actions.onProviders} welcome={<DefineWelcome />} />} />}
     </main>
   );
-}
-
-/** LEGACY (until the Design stage body replaces it): the conversation full width, the old side pane beside it. */
-function LegacyRoom({ stage, ...actions }: ChatActions & { stage: StageId }) {
-  return (
-    <main className="chat page-main" aria-label={STAGE_NAME[stage]}>
-      <RoomHeader stage={stage} actions={actions} conversationVisible extra={<LegacyPaneToggle />} />
-      <RoomConversation variant="full" onProviders={actions.onProviders} />
-    </main>
-  );
-}
-
-/** LEGACY: shows or hides the old side pane (the Design room only, until its stage body replaces it). */
-function LegacyPaneToggle() {
-  const open = useStore(s => s.docsOpen);
-  return <IconButton icon="pane" className="pane-toggle" onClick={toggleDocs} pressed={open} label={`${open ? 'Hide' : 'Show'} the side pane`} />;
 }
 
 /** No project open (or still loading): the welcome. Every project has its rooms, so there is always one to open. */

@@ -6,7 +6,6 @@
 import { useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { readPref, selectWorkNode, useStore, writePref } from '../../store.ts';
 import type { AgentNode, CtoView, Ticket } from '../../types.ts';
-import { EFFORT_LABEL } from '../../lib.ts';
 import { ChartBox, LaneGrid, LinkButton, PhasePipeline, Segmented, StateGlyph, cx, type ChartTone } from '../../ui/index.ts';
 import { is } from '../../shortcuts.ts';
 import { PAUSE_LABEL, PHASE_LABEL, ctoState, effortShown, elapsed, fmtDuration, modelOf, tokensDetail, useNow } from './shared.tsx';
@@ -89,7 +88,7 @@ export function TeamChart({ team, cto, workMode, selected, onMerge, onAnswer, on
     else if (lane?.startsWith('review:')) { const r = reviewLine(n); line3 = <span className={`badge tone-${r.tone}`}>{r.text}</span>; }
     else if (lane === 'qa') line3 = qaLine(t);
     else {
-      const parts = [age !== null ? fmtDuration(age) : null, n.state === 'running' && n.lastToolName ? `▸ ${n.lastToolName}` : null,
+      const parts = [age !== null ? fmtDuration(age) : null, n.state === 'running' && n.lastToolName ? `using ${n.lastToolName}` : null,
         n.subagentCount ? `⑂${n.subagentCount}` : null, lane === 'writer' && n.ticketOutput ? `docs · output ${n.ticketOutput}` : null].filter(Boolean);
       line3 = <span className="num">{parts.join(' · ') || ' '}</span>;
     }

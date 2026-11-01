@@ -2,8 +2,8 @@
 // (the command palette ⌘K, the Inbox ⌥0, stages ⌥1–⌥4, Settings ⌘,), the ⌥⌘1–3 focus shortcuts and project settings.
 import { useEffect, useMemo, useState } from 'react';
 import {
-  activeProject, archiveProject, attempt, getState, loadArchivedProjects, openInbox, openSettings, orderProjects, setState, switchProject, toggleDocs, unarchiveProject,
-  updateProject, useStore, openStage, STAGES, hasLegacyPane,
+  activeProject, archiveProject, attempt, loadArchivedProjects, openInbox, openSettings, orderProjects, setState, switchProject, unarchiveProject,
+  updateProject, useStore, openStage, STAGES,
 } from '../store.ts';
 import type { Project } from '../types.ts';
 import {
@@ -94,12 +94,12 @@ export function useProjectShortcuts(openPalette: () => void, dialogOpen: boolean
   }, [projects, openPalette, dialogOpen]);
 }
 
-/** The three focus areas, in order: 1 the sidebar, 2 the page (its main surface), 3 the right column (or the legacy pane). */
-const PANES = ['.sidebar', 'main.chat .ws-main, main.chat', '.ws-column, .docs'];
+/** The three focus areas, in order: 1 the sidebar, 2 the page (its main surface), 3 the right column. */
+const PANES = ['.sidebar', 'main.chat .ws-main, main.chat', '.ws-column'];
 
 /**
  * ⌥⌘1/2/3 (Ctrl+Alt+1/2/3 elsewhere) move focus to a pane; the focused pane shows the accent frame. A hidden pane is
- * shown first (the side pane opens; on narrow windows the sidebar slides in). Ignored while a dialog is open.
+ * shown first (on narrow windows the sidebar slides in). Ignored while a dialog is open.
  */
 export function usePaneShortcuts(dialogOpen: boolean) {
   useEffect(() => {
@@ -107,9 +107,7 @@ export function usePaneShortcuts(dialogOpen: boolean) {
       const n = digitOf('app.pane', e);
       if (n === null || dialogOpen) return;
       e.preventDefault();
-      const s = getState();
       if (n === 1 && matchMedia('(max-width: 900px)').matches) setState({ sidebarOpen: true });
-      if (n === 3 && !s.docsOpen && hasLegacyPane(s)) toggleDocs();
       requestAnimationFrame(() => {
         const pane = document.querySelector<HTMLElement>(PANES[n - 1]);
         if (!pane) return;
