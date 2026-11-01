@@ -121,6 +121,12 @@ const LIST = [
     match: e => e.key.toLowerCase() === 'j' && plain(e) },
   { id: 'build.prev', group: 'Views', label: 'Open the previous ticket (Build › Tickets, outside text fields)', keys: () => 'K',
     match: e => e.key.toLowerCase() === 'k' && plain(e) },
+  // The Inbox page (Linear's Inbox keys; outside text fields, dialogs and menus — inboxKeys.ts).
+  { id: 'inbox.next', group: 'Views', label: 'Inbox: next item', keys: () => 'J', match: e => e.key.toLowerCase() === 'j' && plain(e) },
+  { id: 'inbox.prev', group: 'Views', label: 'Inbox: previous item', keys: () => 'K', match: e => e.key.toLowerCase() === 'k' && plain(e) },
+  { id: 'inbox.open', group: 'Views', label: 'Inbox: open the item', keys: () => 'Enter', match: e => e.key === 'Enter' && plain(e) },
+  { id: 'inbox.act', group: 'Views', label: 'Inbox: the item\'s inline action (Approve, Answer…, Confirm, Review…)', keys: () => 'A',
+    match: e => e.key.toLowerCase() === 'a' && plain(e) },
   { id: 'agent.reply', group: 'Views', label: 'Send a reply to an agent from its transcript (Build)', keys: m => (m ? '⌘Enter' : 'Ctrl+Enter'),
     match: e => e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && !e.isComposing },
 ] as const satisfies ReadonlyArray<Omit<Shortcut, 'id'> & { id: string }>;

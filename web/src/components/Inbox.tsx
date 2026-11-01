@@ -1,8 +1,9 @@
 // The Inbox (docs/DESIGN.md → Inbox): everything waiting for the owner, from one server list of explicit item kinds
 // (server/http/api-inbox.ts). The page groups it by stage; InboxList is the reusable list, so a stage can embed its own
-// part (e.g. <InboxList stage="build" /> for Build's "Needs you"). Every row: kind, title, where (Stage › object), age,
-// one inline primary action and Open. One vocabulary: "Needs you" for sections, "n to you" for counts, verbs on buttons.
-import { useState } from 'react';
+// part (e.g. <InboxList stage="build" /> for Build's "Needs you"). Every row (two lines, 56px): kind (icon + label),
+// title over where (Stage › object) · age · detail, one inline action and Open; J / K / Enter / A on the page. One
+// vocabulary: "Needs you" for sections, "n to you" for counts, verbs on buttons.
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api.ts';
 import {
   attempt, confirmChapter, goToStage, loadInbox, loadWork, openDocVersion, openInbox, openKnowledgeItem, openSettings, openStage, openTicket, selectBuildTab,
@@ -10,7 +11,10 @@ import {
 } from '../store.ts';
 import type { CtoQuestion, InboxItem, InboxStage } from '../types.ts';
 import { STAGE_NAME, STAGES } from '../routes.ts';
-import { Button, EmptyState, Field, PageHeader, RadioGroup, Tag, cx } from '../ui/index.ts';
+import { Button, EmptyState, Field, Icon, PageHeader, RadioGroup, Tag, cx } from '../ui/index.ts';
+import { hasOpenLayer } from '../ui/overlay/layers.ts';
+import { inboxCommand, inboxStep } from '../inboxKeys.ts';
+import { KbCard } from './Knowledge.tsx';
 import { QuestionCard } from './build/Cto.tsx';
 import { MergeDialog } from './build/shared.tsx';
 import { InlineMarkdown } from './Markdown.tsx';
@@ -44,91 +48,151 @@ export interface InboxListProps {
   className?: string;
   /** Items the page already shows in its own place (e.g. Define's approval bar shows the open document's version). */
   exclude?: (item: InboxItem) => boolean;
+  /** The Inbox page's keys: J / K move, Enter opens, A runs the inline action (inboxKeys.ts). Off where a stage embeds it. */
+  keys?: boolean;
 }
 
 /** The Inbox's rows (from the store, loaded with the project and refetched on the events that change them). */
-export function InboxList({ stage, emptyText, className, exclude }: InboxListProps) {
+export function InboxList({ stage, emptyText, className, exclude, keys }: InboxListProps) {
   const inbox = useStore(s => s.inbox);
+  const [active, setActive] = useState<string | null>(null);
+  const root = useRef<HTMLElement | null>(null);
+  const setRoot = (el: HTMLElement | null) => { root.current = el; };
+  const items = useMemo(() => (inbox ? (stage ? inbox.items.filter(i => i.stage === stage) : inbox.items).filter(i => !exclude?.(i)) : []), [inbox, stage, exclude]);
+  const groups = useMemo(() => {
+    const out: { key: string; label: string; items: InboxItem[] }[] = [];
+    for (const i of items) {
+      const key = i.stage ?? 'project';
+      let g = out.find(x => x.key === key);
+      if (!g) { g = { key, label: i.stage ? STAGE_NAME[i.stage] : 'Project', items: [] }; out.push(g); }
+      g.items.push(i);
+    }
+    return out;
+  }, [items]);
+  // List order as shown (grouped), for J / K.
+  const order = useMemo(() => (stage ? items : groups.flatMap(g => g.items)).map(i => i.id), [stage, items, groups]);
+
+  useEffect(() => {
+    if (!keys) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || hasOpenLayer()) return;
+      const cmd = inboxCommand(e, e.target instanceof Element ? e.target : null);
+      if (!cmd || !order.length) return;
+      const row = (id: string | null) => (id ? root.current?.querySelector<HTMLElement>(`[data-inbox-row="${CSS.escape(id)}"]`) : null) ?? null;
+      if (cmd === 'next' || cmd === 'prev') {
+        e.preventDefault();
+        const to = inboxStep(order, active, cmd === 'next' ? 1 : -1);
+        setActive(to);
+        const el = row(to);
+        el?.focus({ preventScroll: true });
+        el?.scrollIntoView({ block: 'nearest' });
+        return;
+      }
+      const current = active && order.includes(active) ? active : null;
+      if (!current) return;
+      e.preventDefault();
+      row(current)?.querySelector<HTMLElement>(cmd === 'open' ? '[data-inbox-open]' : '[data-inbox-act]')?.click();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [keys, order, active]);
+
   if (!inbox) return <p className="hint">Loading…</p>;
-  const items = (stage ? inbox.items.filter(i => i.stage === stage) : inbox.items).filter(i => !exclude?.(i));
   if (!items.length) return <EmptyState inline title="Nothing waits for you">{emptyText ?? 'Approvals, questions and decisions the agents need from you appear here.'}</EmptyState>;
-  if (stage) return <ul className={cx('inbox-list', className)}>{items.map(i => <InboxRow key={i.id} item={i} />)}</ul>;
-  const groups: { key: string; label: string; items: InboxItem[] }[] = [];
-  for (const i of items) {
-    const key = i.stage ?? 'project';
-    let g = groups.find(x => x.key === key);
-    if (!g) { g = { key, label: i.stage ? STAGE_NAME[i.stage] : 'Project', items: [] }; groups.push(g); }
-    g.items.push(i);
-  }
+  const rowProps = (i: InboxItem) => ({ item: i, active: !!keys && active === i.id, onActive: keys ? () => setActive(i.id) : undefined });
+  if (stage) return <ul className={cx('inbox-list', className)} ref={setRoot}>{items.map(i => <InboxRow key={i.id} {...rowProps(i)} />)}</ul>;
   return (
-    <div className={cx('inbox-groups', className)}>
+    <div className={cx('inbox-groups', className)} ref={setRoot}>
       {groups.map(g => (
         <section key={g.key} aria-label={`${g.label}: ${g.items.length} to you`}>
           <h2 className="inbox-group-head">{g.label}<span className="nav-count">{g.items.length}</span></h2>
-          <ul className="inbox-list">{g.items.map(i => <InboxRow key={i.id} item={i} />)}</ul>
+          <ul className="inbox-list">{g.items.map(i => <InboxRow key={i.id} {...rowProps(i)} />)}</ul>
         </section>
       ))}
     </div>
   );
 }
 
-/** One item: kind · title · where · age, the primary action and Open; decisions and CTO questions answer in place. */
-function InboxRow({ item }: { item: InboxItem }) {
+/** Each kind's 16px Lucide icon, beside its label (fixed). */
+export const KIND_ICON: Record<InboxItem['kind'], string> = {
+  chapter_title: 'heading', document_version: 'doc', design_version: 'designer', knowledge: 'brief', decision: 'decision',
+  cto_question: 'help', worker_input: 'reply', merge: 'merge', ticket_escalated: 'alert', agent_failed: 'failed', account: 'account',
+};
+
+/**
+ * One item in two lines (56px): kind (icon + label) · title over where · age · detail · its one inline action and Open.
+ * Decisions and CTO questions are answered in place; proposed knowledge opens in place (Approve, Edit, Reject).
+ */
+function InboxRow({ item, active, onActive }: { item: InboxItem; active: boolean; onActive?: () => void }) {
   const [expanded, setExpanded] = useState(false);
   const [busy, setBusy] = useState(false);
   const [merge, setMerge] = useState<string | null>(null);
+  const kb = useStore(s => (item.kind === 'knowledge' ? s.kb.find(k => k.id === item.itemId) : undefined));
   const run = async (fn: () => Promise<unknown>, done?: string) => {
     setBusy(true);
     const ok = await attempt(fn);
     setBusy(false);
     if (ok !== undefined) { if (done) toast(done, 'info'); void loadInbox(); }
   };
-  const open = () => openItem(item);
-  let primary: { label: string; act: () => void } | null = null;
-  let secondary: { label: string; act: () => void } | null = null;
+  const toggle = () => setExpanded(v => !v);
+  // Open goes where the item lives (openItem); proposed knowledge lives only here, so it opens in place.
+  const inPlace = item.kind === 'knowledge';
+  const open = inPlace ? toggle : () => openItem(item);
+  /** The one inline action. Where the action is going there (Reply…, Show ticket, Open Accounts), it is also Open. */
+  let action: { label: string; act: () => void; opens?: boolean } | null = null;
   switch (item.kind) {
     case 'chapter_title':
-      if (item.state === 'proposed' && item.proposedTitle) primary = { label: 'Confirm', act: () => void run(async () => (await confirmChapter(item.discussionId, {})) || undefined) };
+      if (item.state === 'proposed' && item.proposedTitle) action = { label: 'Confirm', act: () => void run(async () => (await confirmChapter(item.discussionId, {})) || undefined) };
       break;
     case 'document_version':
-      primary = { label: `Approve v${item.number}`, act: () => void run(() => api.approveVersion(item.documentId, item.versionId), `Approved v${item.number}`) };
+      action = { label: `Approve v${item.number}`, act: () => void run(() => api.approveVersion(item.documentId, item.versionId), `Approved v${item.number}`) };
       break;
     // A design is approved as a set (document version + screens) from its sheet, which lists what the approval covers.
-    case 'design_version': primary = { label: 'Review…', act: () => void openDesignApproval() }; break;
+    case 'design_version': action = { label: 'Review…', act: () => void openDesignApproval() }; break;
     case 'knowledge':
-      primary = { label: 'Approve', act: () => void run(() => api.updateKnowledge(item.itemId, { status: 'approved' }), 'Approved — included in future briefings') };
-      secondary = { label: 'Reject', act: () => void run(() => api.updateKnowledge(item.itemId, { status: 'rejected' }), 'Rejected') };
+      action = { label: 'Approve', act: () => void run(() => api.updateKnowledge(item.itemId, { status: 'approved' }), 'Approved — included in future briefings') };
       break;
     case 'decision': case 'cto_question':
-      primary = { label: expanded ? 'Hide' : 'Answer…', act: () => setExpanded(v => !v) };
+      action = { label: expanded ? 'Hide' : 'Answer…', act: toggle };
       break;
-    case 'worker_input': primary = { label: 'Reply…', act: open }; break;
-    case 'merge': primary = { label: 'Review merge', act: () => { void loadWork().catch(() => {}); setMerge(item.ticketId); } }; break;
-    case 'ticket_escalated': primary = { label: 'Show ticket', act: open }; break;
-    case 'agent_failed': primary = { label: 'Dismiss', act: () => void run(() => api.dismissAgent(item.nodeId)) }; break;
-    case 'account': primary = { label: 'Open Accounts', act: open }; break;
+    case 'worker_input': action = { label: 'Reply…', act: open, opens: true }; break;
+    case 'merge': action = { label: 'Review merge', act: () => { void loadWork().catch(() => {}); setMerge(item.ticketId); } }; break;
+    case 'ticket_escalated': action = { label: 'Show ticket', act: open, opens: true }; break;
+    case 'agent_failed': action = { label: 'Dismiss', act: () => void run(() => api.dismissAgent(item.nodeId)) }; break;
+    case 'account': action = { label: 'Open Accounts', act: open, opens: true }; break;
   }
+  const answers = item.kind === 'decision' || item.kind === 'cto_question';
   const detail = rowDetail(item);
+  const when = age(item.createdAt);
   return (
-    <li className={cx('inbox-row', expanded && 'is-expanded')}>
+    <li className={cx('inbox-row', expanded && 'is-expanded', active && 'is-active')} data-inbox-row={item.id}
+      tabIndex={onActive ? (active ? 0 : -1) : undefined} aria-current={active || undefined} onFocus={onActive}>
       <div className="inbox-line">
-        <span className="inbox-kind">{KIND_LABEL[item.kind]}</span>
+        <span className="inbox-kind"><Icon name={KIND_ICON[item.kind]} /><span className="inbox-kind-label">{KIND_LABEL[item.kind]}</span></span>
         <div className="inbox-main">
           <span className="inbox-title"><InboxTitle item={item} /></span>
-          <span className="inbox-meta"><span>{whereLabel(item)}</span>{age(item.createdAt) && <span>{age(item.createdAt)}</span>}
-            {detail && <span>{PROSE_DETAIL.has(item.kind) ? <InlineMarkdown text={detail} /> : detail}</span>}</span>
+          <span className="inbox-meta"><span>{whereLabel(item)}</span>{when && <span>{when}</span>}
+            {detail && <span className="inbox-detail">{PROSE_DETAIL.has(item.kind) ? <InlineMarkdown text={detail} /> : detail}</span>}</span>
         </div>
         <div className="inbox-actions">
-          {secondary && <Button size="sm" disabled={busy} onClick={secondary.act}>{secondary.label}</Button>}
-          {primary && <Button size="sm" loading={busy}
-            aria-expanded={item.kind === 'decision' || item.kind === 'cto_question' ? expanded : undefined} onClick={primary.act}>{primary.label}</Button>}
-          {item.kind !== 'account' && item.kind !== 'worker_input' && item.kind !== 'ticket_escalated' && <Button size="sm" onClick={open}>Open</Button>}
+          {action && <Button size="sm" loading={busy} data-inbox-act="" data-inbox-open={action.opens ? '' : undefined}
+            aria-expanded={answers ? expanded : undefined} onClick={action.act}>{action.label}</Button>}
+          {!action?.opens && <Button size="sm" data-inbox-open="" aria-expanded={inPlace ? expanded : undefined} onClick={open}>{inPlace && expanded ? 'Hide' : 'Open'}</Button>}
         </div>
       </div>
       {expanded && item.kind === 'decision' && <DecisionAnswer item={item} onDone={() => setExpanded(false)} />}
       {expanded && item.kind === 'cto_question' && (
         <div className="inbox-answer">
           <QuestionCard q={asQuestion(item)} onAnswered={() => { setExpanded(false); void loadInbox(); }} />
+        </div>
+      )}
+      {expanded && item.kind === 'knowledge' && (
+        <div className="inbox-answer">
+          {kb ? <KbCard item={kb} review /> : (
+            <div className="row inbox-answer-actions">
+              <Button size="sm" disabled={busy} onClick={() => void run(() => api.updateKnowledge(item.itemId, { status: 'rejected' }), 'Rejected')}>Reject</Button>
+            </div>
+          )}
         </div>
       )}
       {merge && <MergeDialog ticketId={merge} onClose={() => setMerge(null)} />}
@@ -240,7 +304,7 @@ export function InboxPage() {
         }} />
       <div className="page-scroll">
         <div className="page inbox-page">
-          {filter === 'all' ? <InboxList /> : <InboxList stage={filter} emptyText={`Nothing in ${STAGE_NAME[filter]} waits for you.`} />}
+          {filter === 'all' ? <InboxList keys /> : <InboxList keys stage={filter} emptyText={`Nothing in ${STAGE_NAME[filter]} waits for you.`} />}
         </div>
       </div>
     </main>

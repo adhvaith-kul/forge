@@ -23,6 +23,7 @@ export function LibraryPage() {
       }} />
       <div className="page-scroll">
         <div className="page library-page">
+          <h1 className="page-h1">{TAB_LABEL[tab]}</h1>
           {tab === 'knowledge' ? <KnowledgeTab /> : tab === 'documents' ? <LibraryDocuments /> : <SourcesTab />}
         </div>
       </div>
@@ -43,7 +44,7 @@ function LibraryDocuments() {
     return () => { live = false; };
   }, [projectId, tick]);
   if (!docs) return <p className="hint">Loading…</p>;
-  if (!docs.length) return <EmptyState icon="doc" title="No documents yet">Each stage's chat has one living document: the spec, the design and the technical design.</EmptyState>;
+  if (!docs.length) return <EmptyState inline title="No documents yet">Each stage's chat writes one: the spec, the design and the technical design.</EmptyState>;
   const stageOf = (groupId: string | null) => rooms?.find(r => r.group.id === groupId)?.stage;
   return (
     <ul className="lib-docs">

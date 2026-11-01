@@ -6,7 +6,8 @@ import {
   Ellipsis, Eye, FileText, Minimize2, FlaskConical, GitBranch, Gauge, History, House, Inbox, Library, Link, Maximize2, Menu, Minus,
   Network, NotebookText, PanelLeft, PanelRight, PenLine, PenTool, Pencil, Play, Plug, Plus, Reply, RotateCw, Search,
   Settings, ShieldCheck, Square, SquareTerminal, Ticket, Upload, Wrench, WrapText, X, CornerDownRight,
-  GitPullRequestArrow, ClipboardList, CodeXml, Compass, BookOpen, ChartLine, Bot, MessagesSquare, type LucideIcon,
+  GitPullRequestArrow, ClipboardList, CodeXml, Compass, BookOpen, ChartLine, Bot, MessagesSquare, GitMerge, TriangleAlert, CircleX, KeyRound,
+  Signpost, Heading, type LucideIcon,
 } from 'lucide-react';
 import type { RoleIcon } from '../roleIcons.ts';
 
@@ -63,6 +64,13 @@ const ICONS: Record<string, LucideIcon> = {
   qa: FlaskConical,
   writer: PenLine,
   subagent: CornerDownRight,
+  // Inbox kinds (Inbox.tsx KIND_ICON).
+  heading: Heading,
+  decision: Signpost,
+  merge: GitMerge,
+  alert: TriangleAlert,
+  failed: CircleX,
+  account: KeyRound,
 };
 
 export type IconName = keyof typeof ICONS;

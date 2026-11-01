@@ -167,14 +167,21 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .new-pill { position: absolute; left: 50%; bottom: calc(100% + var(--s-2)); transform: translateX(-50%); z-index: 3; }
 .new-pill::before { content: "↓"; }
 
-.welcome { align-self: center; width: min(560px, 100%); margin: var(--s-8) 0; }
+.welcome { align-self: center; width: min(560px, 100%); margin: var(--s-8) 0; container: welcome / inline-size; }
 .welcome p { color: var(--ink-2); font-size: var(--text-ui); }
 .welcome ul { list-style: none; padding: 0; display: flex; flex-direction: column; gap: var(--s-2) var(--sx-2); }
-.welcome li { display: flex; align-items: center; gap: 1ch; flex-wrap: wrap; }
-.welcome-name { font-weight: var(--w-strong); }
+/* G22: an agent is one line in fixed columns — mark · name · role (shortened with …) · model — never wrapping into a
+   ragged second line. A narrow card drops the role first (container query). */
+.welcome li { display: grid; grid-template-columns: 20px auto minmax(0, 1fr) auto; align-items: center; gap: var(--s-2); min-height: var(--row); }
+.welcome-name { font-weight: var(--w-strong); white-space: nowrap; }
 .welcome .welcome-label { margin-bottom: 0; color: var(--ink-3); font-size: var(--text-small); }
-.welcome-role { color: var(--ink-2); }
-.welcome-model { margin-left: auto; color: var(--ink-3); font-size: var(--text-small); }
+.welcome-role { min-width: 0; color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.welcome-model { color: var(--ink-3); font-size: var(--text-small); white-space: nowrap; }
+@container welcome (max-width: 420px) {
+  .welcome li { grid-template-columns: 20px minmax(0, 1fr) auto; }
+  .welcome-role { display: none; }
+  .welcome-name { overflow: hidden; text-overflow: ellipsis; }
+}
 
 /* activity line + composer: the replies in progress (a spinner, parts divided by thin rules), then the message box */
 .activity { display: flex; align-items: center; gap: 2ch; flex: none; min-height: var(--row-lg); padding: var(--py-4) 0;
@@ -365,6 +372,8 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .kb-item header { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--py-2) 2ch; }
 .kb-item header > svg { align-self: center; color: var(--ink-3); flex: none; }
 .kb-title { flex: 1; min-width: 0; font-size: var(--text-ui); line-height: var(--lh-ui); }
+/* Titles are 14/500, not bold (G23): a list of bold titles has no emphasis left. */
+.kb-title.link-title { font-weight: var(--w-medium); }
 
 .kb-body .md { font-size: var(--text-ui); line-height: var(--lh-ui); color: var(--ink); }
 .kb-actions { gap: 1ch; }
@@ -456,7 +465,9 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .usage-meter.tone-warn strong { color: var(--draft); }
 .usage-meter.tone-danger strong { color: var(--danger); }
 
-.usage-inner { gap: var(--s-8) var(--sx-8); } /* Usage's sections sit further apart than other pages' (kept: the owner likes this page) */
+/* Usage's sections sit further apart than other pages' (kept: the owner likes this page). Lists and tables cap at --page-w
+   (GitHub's 1280 container), centred, like the Inbox. */
+.page.usage-inner { max-width: var(--page-w); gap: var(--s-8) var(--sx-8); }
 
 .limit-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--s-3) var(--sx-3); }
 .limit { display: flex; flex-direction: column; gap: var(--py-4) var(--gx-4); }
@@ -690,19 +701,28 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .tr-reply-error { font-size: var(--text-small); line-height: var(--lh-small); }
 
 /* ---------- settings (components/Settings.tsx) ---------- */
+/* ChatGPT's and Claude's settings: one form column of --doc-w (768), its sections as cards, each setting a 48px row with
+   the label on the left and the control on the right, rows divided by hairlines. */
 .settings-tabs { flex: none; padding: var(--s-2) var(--pane-gutter) 0; border-bottom: 1px solid var(--line); }
-.settings-lead { margin: 0; max-width: 88ch; }
-.settings-row { display: flex; align-items: center; justify-content: space-between; gap: 2ch; flex-wrap: wrap; }
-.settings-row > .field-label { margin: 0; }
-.settings-actions { display: flex; justify-content: flex-end; align-items: center; gap: 1ch; flex-wrap: wrap; }
+.page.settings-inner { max-width: calc(var(--doc-w) + 2 * var(--pane-gutter)); }
+.settings-lead { margin: 0; }
+.settings-row { display: flex; align-items: center; justify-content: space-between; gap: var(--s-2) var(--sx-6); min-height: 48px; padding: var(--s-2) 0; }
+.settings-row + .settings-row { border-top: 1px solid var(--line); }
+.settings-row-label { display: flex; flex-direction: column; gap: var(--py-2); min-width: 0; }
+.settings-row-label > .field-label { margin: 0; }
+.settings-row-label > .field-hint { margin: 0; }
+.settings-row-control { flex: none; display: flex; justify-content: flex-end; min-width: 0; max-width: 100%; }
+/* A card's rows sit edge to edge with its text: the card's own gap would split the hairlines from their rows. */
+.card-body:has(> .settings-row), .settings-rows { gap: 0; }
+.settings-rows { display: flex; flex-direction: column; }
+.settings-actions { display: flex; justify-content: flex-end; align-items: center; gap: var(--sx-2); flex-wrap: wrap; }
 .settings-actions.start { justify-content: flex-start; }
 .accounts { display: flex; flex-direction: column; gap: var(--s-3) var(--sx-3); align-items: flex-start; }
 .accounts .provider-list { align-self: stretch; }
 
-/* appearance: controls on the left, a live preview on the right */
-.appearance { display: grid; grid-template-columns: minmax(0, 1fr) minmax(320px, 420px); gap: 3ch; align-items: start; }
-.appearance-controls { min-width: 0; display: flex; flex-direction: column; gap: var(--s-4) var(--sx-4); }
-.preview { position: sticky; top: var(--s-4); gap: var(--s-3) var(--sx-3); }
+/* appearance: the controls, then the live preview under them (one column) */
+.appearance { display: flex; flex-direction: column; gap: var(--s-4) var(--sx-4); min-width: 0; }
+.preview { gap: var(--s-3) var(--sx-3); min-width: 0; }
 
 .font-picker { margin: 0; padding: 0; border: 0; display: flex; flex-direction: column; gap: var(--s-2) var(--sx-2); min-width: 0; }
 .font-picker + .font-picker { padding-top: var(--s-3); border-top: 1px dashed var(--line); }
@@ -721,7 +741,10 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 /* the preview uses the app's own classes, so it shows exactly what the settings do */
 .preview-chat { display: flex; flex-direction: column; gap: var(--s-2) var(--sx-2); }
 .preview-line { margin: 0; font-size: var(--text-ui); line-height: var(--lh-ui); display: flex; align-items: baseline; gap: 1ch; flex-wrap: wrap; }
-.preview-msg { display: flex; flex-direction: column; gap: var(--py-2) var(--gx-2); padding: var(--s-1) 1ch; border-radius: var(--r-control); }
+.preview-msg { display: flex; flex-direction: column; gap: var(--py-2) var(--gx-2); min-width: 0; padding: var(--s-1) 1ch; border-radius: var(--r-control); }
+/* G19: a long code line scrolls inside its block; it never runs out of the card. */
+.preview .md { min-width: 0; }
+.preview .md pre { max-width: 100%; overflow-x: auto; }
 .preview-msg.is-owner { background: var(--msg-owner); }
 .preview-msg.is-owner .preview-name { color: var(--ink); }
 .preview-head { display: inline-flex; gap: 1ch; align-items: baseline; font-size: var(--text-small); line-height: var(--lh-small); }
@@ -739,7 +762,8 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .licence-text { max-height: 360px; overflow: auto; margin: var(--s-2) 0 0; padding: var(--s-2) 1ch; border: 1px solid var(--line); border-radius: var(--r-control);
   font-size: var(--text-micro); line-height: var(--lh-micro); white-space: pre-wrap; color: var(--ink-2); }
 
-@media (max-width: 1080px) { .appearance { grid-template-columns: minmax(0, 1fr); } .preview { position: static; } }
+/* Narrow page: a setting's control goes under its label. */
+@container page (max-width: 560px) { .settings-row { flex-direction: column; align-items: stretch; } .settings-row-control { justify-content: flex-start; } }
 @media (max-width: 900px) {
   .app.is-settings { grid-template-columns: minmax(0, 1fr); padding: var(--py-4) var(--px-4); }
   .settings-inner { padding: var(--s-3) 1ch var(--s-6); }
@@ -909,12 +933,13 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
   .build-team.is-open { grid-template-columns: minmax(0, 1fr); }
 }
 
-/* Starter prompts: a wrapping row of chips where a chat is empty (fixed templates, starters.ts). */
-.starters { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: 0 1ch; }
-.starters-label { grid-row: 1 / span 3; line-height: var(--row-xs); color: var(--ink-3); }
-.starters > .starter { grid-column: 2; justify-self: start; }
-.starters-label::after { content: ":"; }
-.starter { height: auto; min-height: var(--row-xs); white-space: normal; text-align: left; color: var(--ink-2); }
+/* Starter prompts (ChatGPT's new chat): a wrapping row of chips where a chat is empty (fixed templates, starters.ts), under
+   a small "Get started" label. Each chip is one line; a long prompt ends in … (its full text is what it puts in the box).
+   The class is the same wherever a room shows it (in the welcome card, or under the message box). */
+.starters { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); min-width: 0; }
+.starters-label { flex-basis: 100%; font-size: var(--text-small); line-height: var(--lh-small); color: var(--ink-3); }
+.starter { max-width: 100%; height: var(--row); padding: 0 var(--sx-3); border: 1px solid var(--line); border-radius: 999px; color: var(--ink-2);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: inline-block; line-height: calc(var(--row) - 2px); }
 
 /* A reply's roadmap changes, highlighted from its chip (Plan's change list). */
 .rm-event.is-focus { background: var(--accent-tint); }

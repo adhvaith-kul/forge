@@ -137,14 +137,25 @@ export function Toast({ kind, text }: { kind: 'error' | 'info'; text: string }) 
 }
 
 /**
- * An empty area is an invitation to act: say what goes here and offer the action. `inline` sits at the start of a
- * card or list (no centring); `error` colours the text as an error.
+ * An empty area is an invitation to act: say what goes here and offer the action. `inline` is a list's or card's empty
+ * state (Linear's): one ink-2 line (the title, then the text) and its one action, at the start, no centring; `error`
+ * colours the text as an error.
  */
 export function EmptyState({ icon, title, children, action, className, inline, error }: {
   icon?: string; title?: ReactNode; children?: ReactNode; action?: ReactNode; className?: string; inline?: boolean; error?: boolean;
 }) {
+  if (inline) return (
+    <div className={cx('empty', 'empty-inline', error && 'empty-error', className)} role={error ? 'status' : undefined}>
+      <p className="empty-line">
+        {icon && <Icon name={icon} size={16} />}
+        {title && <span className="empty-title">{title}{children ? '.' : ''}</span>}{title && children ? ' ' : ''}
+        {children && <span className="empty-text">{children}</span>}
+      </p>
+      {action && <div className="empty-action">{action}</div>}
+    </div>
+  );
   return (
-    <div className={cx('empty', inline && 'empty-inline', error && 'empty-error', className)} role={error ? 'status' : undefined}>
+    <div className={cx('empty', error && 'empty-error', className)} role={error ? 'status' : undefined}>
       {icon && <span className="empty-icon" aria-hidden="true"><Icon name={icon} size={20} /></span>}
       {title && <p className="empty-title">{title}</p>}
       {children && <div className="empty-text">{children}</div>}
