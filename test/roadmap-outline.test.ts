@@ -7,7 +7,7 @@ import type { RoadmapNode, RoadmapStatus } from '../web/src/types.ts';
 let n = 0;
 const node = (level: RoadmapNode['level'], status: RoadmapStatus, children: RoadmapNode[] = []): RoadmapNode => ({
   id: `${level}${++n}`, projectId: 'p', parentId: null, level, title: `${level} ${n}`, summary: '', position: n, status, acceptance: [], dependsOn: [], links: [],
-  createdBy: 'owner', createdInDiscussion: null, createdAt: '', updatedAt: '', deletedAt: null, hasUi: false,
+  createdBy: 'owner', createdInDiscussion: null, createdAt: '', updatedAt: '', deletedAt: null, hasUi: false, needsTechDesign: false,
   effectiveStatus: status, stage: 'plan', derived: children.length > 0, progress: { done: 0, total: 1 }, children,
 });
 

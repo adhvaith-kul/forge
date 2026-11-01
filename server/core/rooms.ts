@@ -291,13 +291,18 @@ export class Rooms {
 
   // ------------------------------------------------------------------ guests and context
 
-  /** Other rooms' active participants in the same project, in stage order (the owner may @mention them as guests). */
+  /**
+   * Other rooms' active participants in the same project, in stage order (the owner may @mention them as guests). One
+   * guest per handle: the first room in stage order wins (members of this room win over any guest; see the engine).
+   */
   guests(d: Discussion): Participant[] {
     const { store } = this.d;
     const g = store.group(d.groupId);
     if (!g) return [];
+    const seen = new Set<string>();
     return ROOM_STAGES.map(s => this.roomOf(g.projectId, s)).filter((r): r is Group => !!r && r.id !== g.id)
-      .flatMap(r => store.participants(r.id));
+      .flatMap(r => store.participants(r.id))
+      .filter(p => { const k = p.handle.toLowerCase(); if (seen.has(k)) return false; seen.add(k); return true; });
   }
 
   /** Earlier chapters of the discussion's room (title + summary) for the briefing; never their transcripts. */

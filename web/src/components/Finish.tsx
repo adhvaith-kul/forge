@@ -1,11 +1,12 @@
-// C2: Finish = wrap up (if needed) → review what came out → approve selected & end, in one sheet.
+// C2: Wrap up = a synthesis of the current chapter (if needed) → review what came out → approve selected, in one sheet.
+// It ends nothing: the chapter goes on until the owner starts a new topic or closes it (docs/ARCHITECTURE.md §6.7).
 // All states come from explicit server fields: discussion.status, discussion.synthesisMessageId, discussion.wrapError
 // and GET /projects/:id/review. Nothing is inferred from message text.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api.ts';
 import { attempt, loadReview, markWrapAccepted, refreshGroup, scheduleRefetch, toast, useStore } from '../store.ts';
 import type { KbItem, ReviewDocument } from '../types.ts';
-import { Prose, Banner, Button, Checkbox, Dialog, confirmAction, cx, SectionHeader } from '../ui/index.ts';
+import { Prose, Banner, Button, Checkbox, Dialog, cx, SectionHeader } from '../ui/index.ts';
 import { Markdown } from './Markdown.tsx';
 import { ChangesView } from './Changes.tsx';
 import { KIND_SINGULAR } from './Knowledge.tsx';
@@ -66,7 +67,9 @@ export function FinishSheet({ onClose }: { onClose: () => void }) {
   const continued = !!synthesis && view.messages.some(m => m.seq > synthesis.seq && m.kind === 'chat' && !m.meta.passed);
 
   const knowledge = (review?.knowledge ?? []).filter(i => i.discussionId === d.id);
-  const doc: ReviewDocument | undefined = (review?.documents ?? []).find(x => x.document.discussionId === d.id);
+  // The room's document (every chapter shares it), else one this chapter created.
+  const doc: ReviewDocument | undefined = (review?.documents ?? []).find(x => x.document.id === view.document?.id)
+    ?? (review?.documents ?? []).find(x => x.document.discussionId === d.id);
   const approveIds = knowledge.filter(i => !unticked.has(i.id) && !rejected.has(i.id)).map(i => i.id);
   const rejectIds = knowledge.filter(i => rejected.has(i.id)).map(i => i.id);
   const approveVersionId = doc && !skipDoc ? doc.head.id : null;
@@ -78,20 +81,12 @@ export function FinishSheet({ onClose }: { onClose: () => void }) {
     setBusy(false);
     if (!res) return;
     const n = approveIds.length + (approveVersionId ? 1 : 0);
-    toast(`Discussion finished.${n ? ` Approved ${n} item${n === 1 ? '' : 's'}.` : ''}${res.remaining ? ` ${res.remaining} left in Review.` : ''}`, 'info');
+    toast(`Wrapped up.${n ? ` Approved ${n} item${n === 1 ? '' : 's'}.` : ''}${res.remaining ? ` ${res.remaining} left in Review.` : ''}`, 'info');
     await refreshGroup();
     onClose();
   };
-  const endWithoutReview = async () => {
-    if (!(await confirmAction({ title: 'End without approving anything?', confirmLabel: 'End discussion', danger: true,
-      body: 'The transcript stays and nothing is approved. Proposed items stay in the Review tab.' }))) return;
-    const ok = await attempt(() => api.end(d.id));
-    if (ok) { await refreshGroup(); onClose(); }
-  };
-
   const footer = writing || failed || !synthesis ? (
     <>
-      {failed && <Button variant="danger" onClick={() => void endWithoutReview()}>End without review</Button>}
       <span className="spacer" />
       <Button onClick={onClose}>Close</Button>
       {failed && <Button variant="primary" onClick={() => void requestWrap(synthId)}>Retry wrap-up</Button>}
@@ -101,13 +96,13 @@ export function FinishSheet({ onClose }: { onClose: () => void }) {
       <span className="hint">{approveIds.length + (approveVersionId ? 1 : 0)} selected{rejectIds.length ? `, ${rejectIds.length} to reject` : ''}</span>
       <span className="spacer" />
       <Button onClick={onClose}>Cancel</Button>
-      <Button variant="primary" disabled={busy} onClick={() => void finish()}>Approve selected & end</Button>
+      <Button variant="primary" disabled={busy} onClick={() => void finish()}>Approve selected</Button>
     </>
   );
 
   return (
-    <Dialog variant="sheet" size="lg" label="Finish discussion" onClose={onClose} footer={footer}
-      title={<>Finish discussion<span className="dialog-sub">{d.topic || 'Untitled discussion'}</span></>}>
+    <Dialog variant="sheet" size="lg" label="Wrap up" onClose={onClose} footer={footer}
+      title={<>Wrap up<span className="dialog-sub">{groupView?.group.name ?? ''} · this chapter</span></>}>
       {writing || (!synthesis && !failed) ? (
         <div className="finish-writing" role="status">
           <span className="typing" aria-hidden="true"><i /><i /><i /></span>
@@ -117,12 +112,12 @@ export function FinishSheet({ onClose }: { onClose: () => void }) {
           </div>
         </div>
       ) : failed ? (
-        <Banner tone="danger"><strong>The wrap-up didn't complete.</strong> {requestError ?? d.wrapError} Retry it, or end without review.</Banner>
+        <Banner tone="danger"><strong>The wrap-up didn't complete.</strong> {requestError ?? d.wrapError} Retry it, or close this and carry on.</Banner>
       ) : (
         <div className="finish-review">
           {continued && (
             <Banner tone="info" actions={<Button size="sm" onClick={() => void requestWrap(synthId)}>Write a new wrap-up</Button>}>
-              The discussion continued after this wrap-up.
+              The chapter continued after this wrap-up.
             </Banner>
           )}
           <section className="finish-synthesis">

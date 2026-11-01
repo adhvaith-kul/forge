@@ -5,7 +5,8 @@
 export interface StageSummary {
   define: { documents: { approved: number; changed: number; never: number }; discussions: { active: number; ended: number }; items: number };
   design: { needsDesign: number; designed: number; documents: { approved: number; changed: number; never: number } };
-  plan: { byStatus: Record<string, number>; ready: number; readyWaitingOnDependencies: number };
+  /** needsTechDesign: steps flagged as needing a technical design and not Ready yet; documents: the technical design documents. */
+  plan: { byStatus: Record<string, number>; ready: number; readyWaitingOnDependencies: number; needsTechDesign: number; documents: { approved: number; changed: number; never: number } };
   build: { tickets: Record<string, number>; mergesAwaitingOwner: number; runningAgents: number; workMode: boolean };
 }
 
@@ -35,7 +36,7 @@ export function defineLine(s: StageSummary): StageLine {
   if (d.changed) return line('define', `${plural(d.changed, 'spec')} changed`, 'changed', `${plural(d.changed, 'spec')} changed since approval`);
   if (d.approved) return line('define', d.approved === 1 ? 'spec approved' : `${d.approved} specs approved`, 'done');
   if (d.never) return line('define', d.never === 1 ? 'spec not approved' : `${d.never} specs unapproved`, 'attention');
-  if (discussions) return line('define', plural(discussions, 'discussion'), 'idle', `${plural(discussions, 'discussion')} · no spec yet`);
+  if (discussions) return line('define', plural(discussions, 'chapter'), 'idle', `${plural(discussions, 'chapter')} · no spec yet`);
   return line('define', 'not started', 'idle');
 }
 
@@ -52,7 +53,10 @@ export function designLine(s: StageSummary): StageLine {
   return line('design', 'not started', 'idle');
 }
 
-/** One fact in a fixed priority: building, then Ready, then all done, then the item count; every count in the detail. */
+/**
+ * One fact in a fixed priority: building, then the technical design (changed since approval, waiting for approval, steps
+ * that still need one), then Ready, then all done, then the item count; every count in the detail.
+ */
 export function planLine(s: StageSummary): StageLine {
   const b = s.plan.byStatus;
   const total = Object.entries(b).filter(([k]) => k !== 'dropped').reduce((n, [, v]) => n + v, 0);
@@ -62,8 +66,13 @@ export function planLine(s: StageSummary): StageLine {
   if (s.plan.ready) parts.push(`${s.plan.ready} Ready${s.plan.readyWaitingOnDependencies ? ` (${s.plan.readyWaitingOnDependencies} waiting on dependencies)` : ''}`);
   if (building) parts.push(`${building} building`);
   if (b.done) parts.push(`${b.done} done`);
+  const tech = s.plan.documents;
+  if (s.plan.needsTechDesign) parts.push(`${plural(s.plan.needsTechDesign, 'step')} need${s.plan.needsTechDesign === 1 ? 's' : ''} a technical design`);
   const detail = parts.join(' · ');
   if (building) return line('plan', `${building} building`, 'active', detail);
+  if (tech.changed) return line('plan', 'tech design changed', 'changed', `The technical design changed since approval · ${detail}`);
+  if (tech.never) return line('plan', 'tech doc unapproved', 'attention', `The technical design waits for your approval · ${detail}`);
+  if (s.plan.needsTechDesign) return line('plan', `${s.plan.needsTechDesign} need tech design`, 'idle', detail);
   if (s.plan.ready) return line('plan', `${s.plan.ready} Ready`, 'idle', detail);
   if (b.done === total) return line('plan', total === 1 ? 'done' : `all ${total} done`, 'done', detail);
   return line('plan', plural(total, 'item'), 'idle', detail);

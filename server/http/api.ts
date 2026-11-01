@@ -179,6 +179,8 @@ export function buildApi(deps: ApiDeps): Router {
   // ---------- discussions ----------
   r.post('/groups/:id/discussions', ({ params, body }) => {
     const g = must(store.group(params.id), 'group');
+    // A room has exactly one open chapter; the next one starts only by New topic or Close chapter (api-rooms.ts).
+    if (g.isRoom) throw new HttpError(409, 'This is a room: start a new chapter with New topic or Close chapter.');
     return store.createDiscussion({ groupId: g.id, topic: str(body.topic, 'topic', { optional: true, allowEmpty: true, max: 300 }) ?? '',
       mode: oneOf(body.mode, MODES, 'mode') });
   });

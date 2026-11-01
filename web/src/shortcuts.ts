@@ -49,6 +49,9 @@ const LIST = [
     match: e => e.key === 'Enter' && e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey },
   { id: 'composer.acceptMention', group: 'Message box', label: 'Accept the highlighted @name suggestion', keys: () => 'Tab',
     match: e => e.key === 'Tab' && plain(e) },
+  // e.code, not e.key: ⌥N is a dead key on macOS.
+  { id: 'room.newTopic', group: 'Message box', label: 'New topic: close this chapter (its lead proposes a title) and start the next', keys: m => (m ? '⌥N' : 'Alt+N'),
+    match: e => e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey && e.code === 'KeyN' },
   { id: 'composer.cancel', group: 'Message box', label: 'Close suggestions, or cancel a reply or edit', keys: () => 'Esc',
     match: e => e.key === 'Escape' && plain(e) },
 

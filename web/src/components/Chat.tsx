@@ -1,20 +1,21 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api } from '../api.ts';
 import {
-  activeProject, attempt, dismissOptimistic, prefillComposer, refreshGroup, refreshProviders, rememberModel, retryOptimistic, reviewCount, setDiscussionRepo, setRightTab, setState,
-  toast, toggleDocs, useStore,
+  activeProject, attempt, closeChapter, confirmChapter, dismissOptimistic, newTopic, openRoadmapView, openRoomView, openStage, prefillComposer, refreshGroup, refreshProviders,
+  rememberModel, retryOptimistic, reviewCount, roomPeople, setDiscussionRepo, setState, toast, toggleChapter, toggleDocs, useStore,
 } from '../store.ts';
-import type { Discussion, DiscussionView, Effort, Message, Mode, Participant, Run } from '../types.ts';
+import type { ChapterView, Discussion, DiscussionView, Effort, Message, Mode, Participant, RoomView, Run } from '../types.ts';
 import { CTO_PERSON, EFFORT_LABEL, MODE_DESC, modeLabel, REASON_LABEL, participantInk, providerLabel, relativeDay } from '../lib.ts';
 import {
   Avatar, Banner, Button, ClaudeStar, EmptyState, Icon, IconButton, Menu, MenuGroup, MenuItem, MenuItemRadio, MenuSeparator, Popover,
-  RadioGroup, Submenu, confirmAction,
+  RadioGroup, Submenu,
   Chip,
   Card,
-  Prose, LinkButton, RowButton, Twisty } from '../ui/index.ts';
+  Prose, LinkButton, RowButton, Twisty, Segmented, Status, Dialog, Field, cx } from '../ui/index.ts';
 import { LiveRun, MessageItem } from './MessageItem.tsx';
-import { groupsInStage } from '../routes.ts';
 import { Composer } from './Composer.tsx';
+import { chapterDate, chapterTitle, dividerParts, pastChapters, pendingChapter } from '../chapters.ts';
+import { is, keysOf } from '../shortcuts.ts';
 import { ModelPicker } from './Dialogs.tsx';
 import { FinishSheet } from './Finish.tsx';
 import { StarterChips } from './Starters.tsx';
@@ -22,13 +23,11 @@ import { UsageMenuItem, UsageMeter } from './Usage.tsx';
 import { AppearanceSubmenu } from './Appearance.tsx';
 
 export interface ChatActions {
-  /** Open group settings; with a participant id, focused on that participant. */
+  /** Open the room's settings; with a participant id, focused on that participant. */
   onSettings: (participantId?: string) => void;
   onBriefing: () => void;
   onProviders: () => void;
   onNewProject?: () => void;
-  onNewGroup?: () => void;
-  onNewDiscussion: () => void;
 }
 
 export function Chat(actions: ChatActions) {
@@ -37,13 +36,33 @@ export function Chat(actions: ChatActions) {
   const live = useStore(s => s.live);
   const activity = useStore(s => s.activity);
   const optimisticAll = useStore(s => s.optimistic);
+  const room = useStore(s => openRoomView(s));
+  const chaptersOpen = useStore(s => s.chaptersOpen);
+  const chapterMessages = useStore(s => s.chapterMessages);
+  const jump = useStore(s => s.chapterJump);
+  const allPeople = useStore(s => s.rooms);
   const [replyTo, setReplyTo] = useState<Message | null>(null);
   const [editing, setEditing] = useState<Message | null>(null);
   const [finishing, setFinishing] = useState(false);
 
-  // The project's CTO answers @CTO in discussions under its own id; it renders like a participant.
-  const people = useMemo(() => new Map([[CTO_PERSON.id, CTO_PERSON], ...(groupView?.participants ?? []).map(p => [p.id, p] as const)]), [groupView]);
+  // The project's CTO answers @CTO in discussions under its own id; it renders like a participant. Guests from the other
+  // rooms answer here too, under their own ids.
+  const people = useMemo(() => new Map([[CTO_PERSON.id, CTO_PERSON], ...roomPeople({ rooms: allPeople, groupView }).map(p => [p.id, p] as const)]), [groupView, allPeople]);
   const activePeople = useMemo(() => (groupView?.participants ?? []).filter(p => p.active), [groupView]);
+  // Guests: the other rooms' active participants whose handle no member has (members win; one per handle, in stage order).
+  const guests = useMemo(() => {
+    const taken = new Set(activePeople.map(p => p.handle.toLowerCase()));
+    const out: Participant[] = [];
+    for (const r of allPeople ?? []) {
+      if (r.group.id === groupView?.group.id) continue;
+      for (const p of r.participants) {
+        const h = p.handle.toLowerCase();
+        if (p.active && !taken.has(h)) { taken.add(h); out.push(p); }
+      }
+    }
+    return out;
+  }, [allPeople, groupView, activePeople]);
+  const guestRoom = useMemo(() => new Map((allPeople ?? []).flatMap(r => r.participants.map(p => [p.id, r.name] as const))), [allPeople]);
   const messages = view?.messages ?? [];
   const byId = useMemo(() => new Map(messages.map(m => [m.id, m])), [messages]);
   const optimistic = optimisticAll.filter(o => o.discussionId === view?.discussion.id);
@@ -68,21 +87,44 @@ export function Chat(actions: ChatActions) {
   }, [messages.length, liveLen, runs.length, optimistic.length, toBottom]);
   useEffect(() => { atBottom.current = true; setUnseen(false); setReplyTo(null); setEditing(null); setFinishing(false); requestAnimationFrame(() => toBottom()); },
     [view?.discussion.id, toBottom]);
+  // A jump to a past chapter (sidebar, search): its divider comes into view once it is unfolded.
+  useEffect(() => {
+    if (!jump) return;
+    atBottom.current = false;
+    let tries = 0;
+    const go = () => {
+      const el = document.getElementById(`chapter-${jump.id}`);
+      if (el) { el.scrollIntoView({ behavior: 'auto', block: 'start' }); return; }
+      if (++tries < 25) setTimeout(go, 80);
+    };
+    requestAnimationFrame(go);
+  }, [jump]);
+  // ⌥N anywhere in a room (outside dialogs): New topic.
+  useEffect(() => {
+    if (!room) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || !is('room.newTopic', e) || (e.target as Element | null)?.closest?.('[role="dialog"]')) return;
+      e.preventDefault();
+      void newTopic();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [room]);
 
-  if (!groupView) return <EmptyMain onNewProject={actions.onNewProject} onNewGroup={actions.onNewGroup} />;
+  if (!groupView) return <EmptyMain onNewProject={actions.onNewProject} />;
   if (!view) {
     return (
       <main className="chat">
-        <ChatHeader {...actions} onFinish={() => {}} />
-        <EmptyState icon="brief" title="No discussion selected"
-          action={<Button variant="primary" onClick={actions.onNewDiscussion}>Start a discussion</Button>}>
-          Pick one in the sidebar, or start a new one.
-        </EmptyState>
+        <ChatHeader {...actions} room={room} onFinish={() => {}} />
+        <EmptyState>Loading…</EmptyState>
       </main>
     );
   }
   const d = view.discussion;
   const active = d.status !== 'ended';
+  const past = room ? pastChapters(room.chapters) : [];
+  const currentN = room?.chapters.find(c => c.id === d.id)?.n;
+  const pending = room ? pendingChapter(room.chapters) : null;
 
   // Day dividers
   const items: ReactNode[] = [];
@@ -98,14 +140,21 @@ export function Chat(actions: ChatActions) {
     items.push(<MessageItem key={m.id} m={m} people={people} byId={byId} onReply={setReplyTo} hideQuote={hideQuote}
       onEdit={x => { setEditing(x); setReplyTo(null); }} discussionActive={active} />);
   }
+  const lead = room?.participants.find(p => p.id === room.leadId);
 
   return (
     <main className="chat" aria-label="Conversation">
-      <ChatHeader {...actions} onFinish={() => setFinishing(true)} />
+      <ChatHeader {...actions} room={room} onFinish={() => setFinishing(true)} />
       <ProviderBanner view={view} people={activePeople} onProviders={actions.onProviders} />
       <div className="chat-scroll" ref={scroller} onScroll={onScroll}>
         <div className="chat-inner">
-          {messages.length === 0 && optimistic.length === 0 && <Welcome people={activePeople} mode={d.mode} autoLimit={d.mode === 'settle' ? d.settleCeiling : d.autoLimit} stage={groupView.group.stage === 'design' ? 'design' : 'define'} active={active} />}
+          {/* Earlier chapters: folded dividers in the same scroll (unfold to read one). */}
+          {past.map(c => (
+            <ChapterDivider key={c.id} c={c} open={chaptersOpen.includes(c.id)} messages={chapterMessages[c.id]} people={people} />
+          ))}
+          {past.length > 0 && currentN && <div className="day-divider"><span>Chapter {currentN} · now</span></div>}
+          {messages.length === 0 && optimistic.length === 0 && <Welcome people={activePeople} guests={guests} room={room} n={currentN ?? 1}
+            mode={d.mode} autoLimit={d.mode === 'settle' ? d.settleCeiling : d.autoLimit} active={active} />}
           {items}
           {optimistic.map(o => (
             <article key={o.clientId} className={`msg msg-owner optimistic${o.error ? ' failed' : ''}`}>
@@ -130,14 +179,13 @@ export function Chat(actions: ChatActions) {
       )}
       {active && <ActivityLine view={view} people={people} />}
       {active ? (
-        <Composer people={activePeople} discussion={d} defaultRoute={groupView.group.defaultRoute}
+        <Composer people={activePeople} guests={guests} guestRoom={guestRoom} discussion={d} defaultRoute={groupView.group.defaultRoute}
           replyTo={replyTo} onClearReply={() => setReplyTo(null)} editing={editing} onClearEdit={() => setEditing(null)}
+          onNewTopic={room ? () => void newTopic() : undefined}
+          top={pending && room ? <ChapterBar c={pending} lead={lead} /> : null}
           onSent={() => { atBottom.current = true; toBottom(true); }} />
       ) : (
-        <div className="composer-ended">
-          This discussion has ended. Its transcript is kept.
-          <Button variant="primary" size="sm" onClick={actions.onNewDiscussion}>Start a new discussion</Button>
-        </div>
+        <div className="composer-ended">This chapter is closed. Its transcript is kept.</div>
       )}
       {finishing && <FinishSheet onClose={() => setFinishing(false)} />}
     </main>
@@ -145,45 +193,63 @@ export function Chat(actions: ChatActions) {
 }
 
 /**
- * One row (docs/DESIGN.md → Discussion header): "# Group › topic" on the left — it truncates but is never pushed out —
- * then the participants (avatars ▾), Finish, the side-pane toggle (with the Review count) and ⋯ (repository, usage).
- * The discussion mode lives in the composer's To: line. Narrow containers collapse, in order: participants to "n ▾"
- * (< 640px), Finish to its icon (< 520px), the topic (< 400px).
+ * One row (docs/DESIGN.md → Room header): "Room › Chapter n" on the left — it truncates but is never pushed out — then,
+ * in Plan, the Room | Roadmap switch, the participants (avatars ▾), Close chapter, Wrap up, the side-pane toggle (with the
+ * Review count) and ⋯ (New topic, repository, usage). The mode lives in the composer's To: line. Narrow containers
+ * collapse, in order: participants to "n ▾" (< 640px), Close chapter and Wrap up to icons (< 520px), the chapter (< 400px).
  */
-function ChatHeader({ onSettings, onBriefing, onProviders, onFinish }: ChatActions & { onFinish: () => void }) {
+function ChatHeader({ onSettings, onBriefing, onProviders, onFinish, room }: ChatActions & { onFinish: () => void; room?: RoomView }) {
   const groupView = useStore(s => s.groupView)!;
   const view = useStore(s => s.discussionView);
   const d = view?.discussion;
-  const [topic, setTopic] = useState(d?.topic ?? '');
-  useEffect(() => setTopic(d?.topic ?? ''), [d?.id, d?.topic]);
   const people = groupView.participants.filter(p => p.active);
+  const chapter = room?.chapters.find(c => c.id === d?.id);
+  // Close chapter needs something to file: a message from the owner or a participant (the server checks the same).
+  const hasMessages = !!view?.messages.some(m => m.authorKind !== 'system');
+  const open = !!d && d.status !== 'ended' && (!room || chapter?.state === 'open');
+  const closeTip = hasMessages ? 'File this chapter: its lead proposes a title and summary, and the next chapter starts' : 'Nothing to close yet: this chapter has no messages';
 
   return (
     <header className="chat-head">
       <IconButton label="Open sidebar" icon="menu" className="mobile-only" onClick={() => setState({ sidebarOpen: true })} />
       <div className="chat-title">
-        <span className="group-title"># {groupView.group.name}</span>
-        {d && <>
+        <span className="group-title">{groupView.group.name}</span>
+        {chapter && <>
           <span className="title-sep" aria-hidden="true">›</span>
-          <input className="topic-input" value={topic} placeholder="Add a topic…" aria-label="Discussion topic"
-            onChange={e => setTopic(e.target.value)}
-            onBlur={() => { if (topic !== d.topic) void attempt(() => api.updateDiscussion(d.id, { topic })); }}
-            onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }} disabled={d.status === 'ended'} />
+          <span className="chapter-name" data-tip={`Chapter ${chapter.n} · started ${chapterDate(chapter.createdAt)}`}>Chapter {chapter.n}</span>
         </>}
       </div>
       <div className="head-right">
+        {room?.stage === 'plan' && <PlanViewSwitch value="room" />}
         {people.length > 0 && <ParticipantsMenu people={people} d={d} onSettings={onSettings} />}
-        {d && d.status !== 'ended' && (
+        {open && room && (
           <>
-            <Button size="sm" className="finish-btn" onClick={onFinish} data-tip="Wrap up and end this discussion">Finish</Button>
-            {/* The narrow header's Finish (< 520px): the same action as an icon (text buttons carry no pictograms). */}
-            <IconButton icon="wrap" className="finish-icon" label="Finish" tip="Wrap up and end this discussion" onClick={onFinish} />
+            <Button size="sm" className="finish-btn" disabled={!hasMessages} onClick={() => void closeChapter()} data-tip={closeTip}>Close chapter</Button>
+            <IconButton icon="check" className="finish-icon" label="Close chapter" tip={closeTip} disabled={!hasMessages} onClick={() => void closeChapter()} />
+          </>
+        )}
+        {open && (
+          <>
+            <Button size="sm" className="finish-btn" onClick={onFinish} data-tip="Wrap up this chapter and review what it produced (ends nothing)">Wrap up</Button>
+            {/* The narrow header's Wrap up (< 520px): the same action as an icon (text buttons carry no pictograms). */}
+            <IconButton icon="wrap" className="finish-icon" label="Wrap up" tip="Wrap up this chapter and review what it produced (ends nothing)" onClick={onFinish} />
           </>
         )}
         <PaneToggle />
-        <MoreMenu d={d} onSettings={() => onSettings()} onBriefing={onBriefing} onProviders={onProviders} />
+        <MoreMenu d={d} room={room} onSettings={() => onSettings()} onBriefing={onBriefing} onProviders={onProviders} />
       </div>
     </header>
+  );
+}
+
+/**
+ * Plan has one stage and two views (like Team's Table | Chart): the Engineering room, where the technical design is
+ * discussed and work is broken into steps, and the Roadmap, the full editor. The switch sits in both headers.
+ */
+export function PlanViewSwitch({ value }: { value: 'room' | 'roadmap' }) {
+  return (
+    <Segmented label="Plan view" value={value} options={[{ value: 'room', label: 'Room' }, { value: 'roadmap', label: 'Roadmap' }]}
+      onChange={v => { if (v !== value) { if (v === 'roadmap') openRoadmapView(); else openStage('plan'); } }} />
   );
 }
 
@@ -254,41 +320,25 @@ function ParticipantsPanel({ people, d, close, onEditRole }: {
 
 const joinList = (names: string[]) => (names.length <= 1 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`);
 
-/** ⋯: the usage meter (opens Usage) | Briefing · Repository ▸ (read-only, with its commit) | Group settings · Accounts · Hide side pane · Appearance ▸ | End without review. */
-function MoreMenu({ d, onSettings, onBriefing, onProviders }: { d?: Discussion; onSettings: () => void; onBriefing: () => void; onProviders: () => void }) {
+/** ⋯: the usage meter (opens Usage) | New topic | Briefing · Repository ▸ (read-only, with its commit) | Room settings · Accounts · Hide side pane · Appearance ▸. */
+function MoreMenu({ d, room, onSettings, onBriefing, onProviders }: { d?: Discussion; room?: RoomView; onSettings: () => void; onBriefing: () => void; onProviders: () => void }) {
   const open = useStore(s => s.docsOpen);
-  const endWithoutReview = async (disc: Discussion) => {
-    const ok = await confirmAction({
-      title: 'End without review?', confirmLabel: 'End discussion', danger: true,
-      body: 'The transcript stays and nothing is approved. Proposed items stay in the Review tab. New messages will need a new discussion.',
-    });
-    if (!ok) return;
-    void attempt(async () => {
-      const res = await api.end(disc.id);
-      if (res.knowledgeProposals > 0) {
-        setRightTab('review');
-        toast(`${res.knowledgeProposals} knowledge item${res.knowledgeProposals === 1 ? '' : 's'} from this discussion await your review.`, 'info');
-      }
-    });
-  };
   return (
     <Menu label="More" placement="bottom-end" trigger={({ triggerProps }) => (
       <IconButton label="More" icon="more" {...triggerProps} />
     )}>
       {() => <>
         <UsageMenuItem />
+        {room && <MenuSeparator />}
+        {room && <MenuItem onSelect={() => void newTopic()} secondary={keysOf('room.newTopic')}>New topic</MenuItem>}
         {d && <MenuSeparator />}
         {d && <MenuItem onSelect={onBriefing}>Briefing</MenuItem>}
         {d && <RepoSubmenu d={d} />}
         <MenuSeparator />
-        <MenuItem onSelect={onSettings}>Group settings</MenuItem>
+        <MenuItem onSelect={onSettings}>{room ? 'Room settings' : 'Group settings'}</MenuItem>
         <MenuItem onSelect={onProviders}>Accounts…</MenuItem>
         <MenuItem onSelect={toggleDocs}>{open ? 'Hide side pane' : 'Show side pane'}</MenuItem>
         <AppearanceSubmenu />
-        {d && d.status !== 'ended' && <>
-          <MenuSeparator />
-          <MenuItem danger onSelect={() => void endWithoutReview(d)}>End without review</MenuItem>
-        </>}
       </>}
     </Menu>
   );
@@ -475,34 +525,117 @@ function readDismissed(): string[] {
 }
 function writeDismissed(ids: string[]) { try { localStorage.setItem('fo.dismissedBanners', JSON.stringify(ids)); } catch { /* ignore */ } }
 
-function Welcome({ people, mode, autoLimit, stage, active }: { people: Participant[]; mode: Mode; autoLimit: number; stage: 'define' | 'design'; active: boolean }) {
+/** An empty chapter: the room's purpose, who is here (and who can be @mentioned as a guest), and how chapters work. */
+function Welcome({ people, guests, room, n, mode, autoLimit, active }: {
+  people: Participant[]; guests: Participant[]; room?: RoomView; n: number; mode: Mode; autoLimit: number; active: boolean;
+}) {
+  const first = !room || n === 1;
   return (
-    <Card as="div" className="welcome" title="New discussion" headingAs="h3">
+    <Card as="div" className="welcome" title={room ? `${room.name} room${first ? '' : ` · Chapter ${n}`}` : 'Welcome'} headingAs="h3">
+      {room && <p>{room.purpose}</p>}
       <p>Address someone with an @mention. The mode is <strong>{modeLabel(mode, autoLimit)}</strong>: {MODE_DESC[mode].charAt(0).toLowerCase() + MODE_DESC[mode].slice(1)}</p>
       <ul>
         {people.map(p => (
           <li key={p.id}>
             <Avatar name={p.name} color={p.color} size={24} />
             <span className="welcome-name">@{p.handle}</span>
-            <span className="welcome-role">{p.roleTitle}</span>
+            <span className="welcome-role">{p.roleTitle}{room?.leadId === p.id ? ' · leads' : ''}</span>
             <span className="welcome-model">{p.model}{p.effort ? `, ${p.effort} effort` : ''}</span>
           </li>
         ))}
       </ul>
-      {active && <StarterChips stage={stage} onPick={prefillComposer} />}
-      <p className="hint">Enter sends and Shift+Enter adds a line. Type <code>/wrap</code> to wrap up or <code>/stop</code> to stop everything.</p>
+      {guests.length > 0 && <p className="hint">Guests: {guests.map(g => `@${g.handle}`).join(', ')} from the other rooms answer here when you @mention them.</p>}
+      {active && room && <StarterChips stage={room.stage} onPick={prefillComposer} />}
+      <p className="hint">Typing continues this chapter. <strong>New topic</strong> ({keysOf('room.newTopic')}) or <strong>Close chapter</strong> files it:
+        the lead proposes a title and summary, and you confirm them. Enter sends; <code>/wrap</code> wraps up, <code>/stop</code> stops everything.</p>
     </Card>
   );
 }
 
 /**
- * A discussion stage (Define or Design) with no discussion open: the same empty state for both, worded for the stage.
- * Define: "no group chats yet" → New group chat. Design: "no design discussions yet" → New design discussion.
+ * A past chapter in the room's scroll: a folded divider "── title · date · n decisions · Spec v11 ──" (explicit records
+ * only, chapters.ts dividerParts). Unfolded, it shows the confirmed summary and the chapter's messages, read-only.
  */
-export function EmptyMain({ stage = 'define', onNewProject, onNewGroup }: { stage?: 'define' | 'design'; onNewProject?: () => void; onNewGroup?: () => void }) {
+function ChapterDivider({ c, open, messages, people }: { c: ChapterView; open: boolean; messages?: Message[]; people: Map<string, Participant> }) {
+  const pending = c.state === 'closing' || c.state === 'proposed';
+  const byId = useMemo(() => new Map((messages ?? []).map(m => [m.id, m])), [messages]);
+  return (
+    <section className={cx('chapter', open && 'is-open')} id={`chapter-${c.id}`} aria-label={`Chapter ${c.n}: ${chapterTitle(c)}`}>
+      <RowButton className="chapter-divider" aria-expanded={open} onClick={() => toggleChapter(c.id)}
+        data-tip={c.summary || (pending ? 'Waiting for you to confirm its title' : `${c.messageCount} messages`)}>
+        <Twisty open={open} />
+        <span className="chapter-label">{dividerParts(c).join(' · ')}</span>
+        {pending && <Status kind="review" dot>title</Status>}
+      </RowButton>
+      {open && (
+        <div className="chapter-body">
+          {c.summary && <p className="chapter-summary">{c.summary}</p>}
+          {!messages ? <p className="hint">Loading…</p>
+            : messages.filter(m => m.kind !== 'notice').map(m => (
+              <MessageItem key={m.id} m={m} people={people} byId={byId} onReply={() => {}} onEdit={() => {}} discussionActive={false} />
+            ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
+/**
+ * The closed chapter waiting for the owner (amber: it needs you): while the lead writes, a line saying so; then its
+ * proposal with Confirm (one click), Edit… (a sheet with the title and summary) and Skip (title "Chapter n · date").
+ */
+function ChapterBar({ c, lead }: { c: ChapterView; lead?: Participant }) {
+  const [editing, setEditing] = useState(false);
+  const fallback = `Chapter ${c.n} · ${chapterDate(c.closedAt ?? c.createdAt)}`;
+  const who = lead?.name ?? 'The lead';
+  return (
+    <div className="composer-bar is-attention" role="status">
+      {c.state === 'closing' ? (
+        <span className="clip"><strong>Chapter {c.n} closed.</strong> {who} is proposing a title and summary…</span>
+      ) : c.proposedTitle ? (
+        <span className="clip" data-tip={c.proposedSummary ?? undefined}><strong>Chapter {c.n} closed.</strong> {who} proposes “{c.proposedTitle}”.</span>
+      ) : (
+        <span className="clip"><strong>Chapter {c.n} closed.</strong> {c.proposalError ?? 'No title was proposed.'}</span>
+      )}
+      {c.state === 'proposed' && c.proposedTitle && <Button size="sm" variant="primary" onClick={() => void confirmChapter(c.id, {})}>Confirm</Button>}
+      {c.state === 'proposed' && <Button size="sm" onClick={() => setEditing(true)}>{c.proposedTitle ? 'Edit…' : 'Name it…'}</Button>}
+      <Button size="sm" onClick={() => void confirmChapter(c.id, { skip: true })} data-tip={`Title it “${fallback}”, with no summary`}>Skip</Button>
+      {editing && <ChapterSheet c={c} fallback={fallback} onClose={() => setEditing(false)} />}
+    </div>
+  );
+}
+
+function ChapterSheet({ c, fallback, onClose }: { c: ChapterView; fallback: string; onClose: () => void }) {
+  const [title, setTitle] = useState(c.proposedTitle ?? '');
+  const [summary, setSummary] = useState(c.proposedSummary ?? '');
+  const [busy, setBusy] = useState(false);
+  const save = async () => {
+    setBusy(true);
+    const ok = await confirmChapter(c.id, { title: title.trim(), summary: summary.trim() });
+    setBusy(false);
+    if (ok) onClose();
+  };
+  return (
+    <Dialog variant="sheet" title={`Chapter ${c.n}`} onClose={onClose} footer={<>
+      <span className="spacer" />
+      <Button onClick={onClose}>Cancel</Button>
+      <Button variant="primary" loading={busy} onClick={() => void save()}>Save</Button>
+    </>}>
+      <form className="form-stack" onSubmit={e => { e.preventDefault(); void save(); }}>
+        <Field label="Title" hint={`Left empty: “${fallback}”.`}>
+          <input autoFocus value={title} onChange={e => setTitle(e.target.value)} maxLength={80} placeholder={fallback} />
+        </Field>
+        <Field label="Summary" hint="2–4 sentences. New chapters start from these summaries, not the transcript.">
+          <textarea rows={5} value={summary} onChange={e => setSummary(e.target.value)} maxLength={1200} />
+        </Field>
+      </form>
+    </Dialog>
+  );
+}
+
+/** No project open (or still loading): the welcome. Every project has its rooms, so there is always one to open. */
+export function EmptyMain({ onNewProject }: { onNewProject?: () => void }) {
   const project = useStore(activeProject);
-  const allGroups = useStore(s => (s.activeProjectId ? s.groupsByProject[s.activeProjectId] : undefined));
-  const groups = useMemo(() => (allGroups ? groupsInStage(allGroups, stage) : undefined), [allGroups, stage]);
   const loaded = useStore(s => s.loaded);
   return (
     <main className="chat">
@@ -510,23 +643,11 @@ export function EmptyMain({ stage = 'define', onNewProject, onNewGroup }: { stag
         <IconButton label="Open sidebar" icon="menu" className="mobile-only" onClick={() => setState({ sidebarOpen: true })} />
         <div className="head-right"><UsageMeter /></div>
       </div>
-      {!loaded ? <EmptyState>Loading…</EmptyState>
-        : !project
-          ? <EmptyState icon="plus" title="Welcome to Assembly Line">
-              Each project is a separate workspace with its own discussions, documents and knowledge.
-              {onNewProject && <div><Button variant="primary" onClick={onNewProject}>New project</Button></div>}
-            </EmptyState>
-          : groups && groups.length === 0
-            ? stage === 'design'
-              ? <EmptyState icon="plus" title={`${project.name} has no design discussions yet`}>
-                  The UI/UX designer turns the approved spec into flows, screens and clickable mockups. You can invite the product manager and tech lead.
-                  {onNewGroup && <div><Button variant="primary" onClick={onNewGroup}>New design discussion</Button></div>}
-                </EmptyState>
-              : <EmptyState icon="plus" title={`${project.name} has no group chats yet`}>
-                  A group chat holds the participants you discuss this project with.
-                  {onNewGroup && <div><Button variant="primary" onClick={onNewGroup}>New group chat</Button></div>}
-                </EmptyState>
-            : <EmptyState icon="menu" title="No group open">Pick a group chat in the sidebar.</EmptyState>}
+      {!loaded || project ? <EmptyState>Loading…</EmptyState>
+        : <EmptyState icon="plus" title="Welcome to Assembly Line">
+            Each project is a separate workspace with its own rooms, documents and knowledge.
+            {onNewProject && <div><Button variant="primary" onClick={onNewProject}>New project</Button></div>}
+          </EmptyState>}
     </main>
   );
 }

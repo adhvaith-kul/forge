@@ -1,15 +1,23 @@
-import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import type { Discussion, Message, Participant } from '../types.ts';
 import { CTO_PARTICIPANT_ID, defaultTargets, ownerRecipients, isCommand, withCto } from '../lib.ts';
 import { attempt, openSettings, openWork, sendMessage, setState, useStore } from '../store.ts';
 import { api } from '../api.ts';
 import { Avatar, Button, ComboboxPopup, Icon, IconButton, MultiSelect, Popover, listKey, type ListOption, LinkButton, Chip } from '../ui/index.ts';
-import { SHORTCUTS, is } from '../shortcuts.ts';
+import { SHORTCUTS, is, keysOf } from '../shortcuts.ts';
 import { ShortcutRow } from './Settings.tsx';
 import { ModeMenu } from './ModeMenu.tsx';
 
 interface Props {
   people: Participant[];
+  /** The other rooms' participants this room can @mention as guests (explicit mention only; never default recipients). */
+  guests?: Participant[];
+  /** Guest id → the room they belong to (shown in the suggestions). */
+  guestRoom?: Map<string, string>;
+  /** New topic (rooms): files the current chapter and starts the next. */
+  onNewTopic?: () => void;
+  /** A bar above the message box (the closed chapter waiting for the owner). */
+  top?: ReactNode;
   discussion: Discussion;
   defaultRoute: string;
   replyTo: Message | null;
@@ -21,7 +29,7 @@ interface Props {
 
 interface Suggest { start: number; query: string; index: number }
 
-export function Composer({ people, discussion, defaultRoute, replyTo, onClearReply, editing, onClearEdit, onSent }: Props) {
+export function Composer({ people, guests = [], guestRoom, onNewTopic, top, discussion, defaultRoute, replyTo, onClearReply, editing, onClearEdit, onSent }: Props) {
   const [text, setText] = useState('');
   const [picked, setPicked] = useState<string[] | null>(null);  // manual recipient override
   const [suggest, setSuggest] = useState<Suggest | null>(null);
@@ -29,6 +37,8 @@ export function Composer({ people, discussion, defaultRoute, replyTo, onClearRep
   const [refused, setRefused] = useState<string | null>(null);
   const workMode = useStore(s => s.projects.find(p => p.id === s.activeProjectId)?.workMode === true);
   const addressable = useMemo(() => withCto(people), [people]);
+  // Guests are reachable by @mention only; members (and @all) stay within the room.
+  const guestsFree = useMemo(() => guests.filter(g => !addressable.some(p => p.handle.toLowerCase() === g.handle.toLowerCase())), [guests, addressable]);
   const ta = useRef<HTMLTextAreaElement>(null);
   const inputWrap = useRef<HTMLDivElement>(null);
   const mentionId = useId();
@@ -59,11 +69,11 @@ export function Composer({ people, discussion, defaultRoute, replyTo, onClearRep
     el.style.height = `${el.scrollHeight}px`; // CSS clamps it between --composer-min and --composer-max
   }, [text]);
 
-  const mentioned = useMemo(() => ownerRecipients(text, addressable), [text, addressable]);
+  const mentioned = useMemo(() => ownerRecipients(text, addressable, guestsFree), [text, addressable, guestsFree]);
   const command = isCommand(text);
   const fallback = defaultTargets(defaultRoute, discussion.lastAddressedId, people);
   const recipients = mentioned.length ? mentioned : (picked ?? fallback);
-  const byId = new Map(addressable.map(p => [p.id, p]));
+  const byId = new Map([...guestsFree, ...addressable].map(p => [p.id, p]));
 
   const options = useMemo<ListOption[]>(() => {
     if (!suggest) return [];
@@ -73,14 +83,16 @@ export function Composer({ people, discussion, defaultRoute, replyTo, onClearRep
         leading: <Avatar name={p.name} color={p.color} size={20} /> })),
       ...(people.length > 1 ? [{ value: 'all', label: '@all', text: 'all', secondary: 'Everyone',
         leading: <span className="avatar avatar-all" aria-hidden="true">@</span> }] : []),
+      ...guestsFree.map(p => ({ value: p.handle, label: `@${p.handle}`, text: p.handle, secondary: `${p.roleTitle || p.name} · guest from ${guestRoom?.get(p.id) ?? 'another room'}`,
+        leading: <Avatar name={p.name} color={p.color} size={20} /> })),
       ...(addressable.length > people.length ? [{ value: 'CTO', label: '@CTO', text: 'CTO',
         secondary: workMode ? 'Your CTO · answers in this thread' : 'Your CTO · Work mode is off',
         leading: <Avatar name="CTO" color="var(--ink)" size={20} /> }] : []),
     ];
     // Exact prefix match on the handle or the participant's name.
     return list.filter(o => o.value.toLowerCase().startsWith(q)
-      || people.find(p => p.handle === o.value)?.name.toLowerCase().startsWith(q) || (o.value === 'all' && 'everyone'.startsWith(q)));
-  }, [suggest, people, addressable, workMode]);
+      || [...people, ...guestsFree].find(p => p.handle === o.value)?.name.toLowerCase().startsWith(q) || (o.value === 'all' && 'everyone'.startsWith(q)));
+  }, [suggest, people, addressable, guestsFree, guestRoom, workMode]);
 
   const updateSuggest = (value: string, caret: number) => {
     const before = value.slice(0, caret);
@@ -150,6 +162,7 @@ export function Composer({ people, discussion, defaultRoute, replyTo, onClearRep
 
   return (
     <div className="composer">
+      {top}
       {editing && (
         <div className="composer-bar">
           <Icon name="edit" size={14} /><span>Editing message #{editing.seq}. Sending will replace it and stop its replies.</span>
@@ -202,13 +215,17 @@ export function Composer({ people, discussion, defaultRoute, replyTo, onClearRep
           <span className="to-sep" aria-hidden="true">·</span>
           <ModeMenu d={discussion} />
           <span className="spacer" />
+          {onNewTopic && (
+            <Button size="sm" onClick={onNewTopic} data-tip={`Close this chapter (its lead proposes a title) and start a new one · ${keysOf('room.newTopic')}`}>
+              + New topic</Button>
+          )}
           <Popover kind="dialog" label="Keyboard shortcuts" placement="top-end" width={400} trigger={({ triggerProps }) => (
             <IconButton label="Keyboard shortcuts and commands" icon="help" size="sm" {...triggerProps} tip="Shortcuts" />
           )}>
             {() => (
               <dl className="shortcuts">
                 {SHORTCUTS.filter(k => k.group === 'Message box').map(k => <ShortcutRow key={k.id} k={k} />)}
-                <dt><kbd>@</kbd></dt><dd>Address a participant; a message that starts with @names goes only to them</dd>
+                <dt><kbd>@</kbd></dt><dd>Address a participant (or a guest from another room); a message that starts with @names goes only to them</dd>
                 <dt><code>/wrap</code></dt><dd>Stop the debate and write a synthesis</dd>
                 <dt><code>/stop</code></dt><dd>Stop everything that is running or queued</dd>
                 <dt className="shortcuts-head">Anywhere</dt><dd hidden />

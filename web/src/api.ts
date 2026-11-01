@@ -3,7 +3,7 @@ import type {
   ActivityEntry,
   Discussion, DiscussionView, DocDetail, DocVersion, DocumentSummary, Effort, GroupView, KbHistory, KbItem, KbKind, Message, Mode,
   ModelCatalog, OpenRouterAccountView, Participant, Project, Proposal, ProviderStatus, Repo, ReviewData, RoadmapEvent, RoadmapItem, RoadmapLevel,
-  RoadmapLink, RoadmapStatus, RoadmapView, Run, SearchResult, Source, SourceChunk, SourceHit, SourceOutline, UsageView,
+  RoadmapLink, RoadmapStatus, RoadmapView, RoomView, Run, SearchResult, Source, SourceChunk, SourceHit, SourceOutline, UsageView,
   AgentEvent, AgentsView, CtoDecision, CtoMessage, CtoNote, CtoNoteLog, CtoQuestion, CtoSettings, CtoView, Ticket, TicketDetail,
   MergeCard, MergesView, OrchSettings, AppSettingsView, DiscussionDefaults, WorkDefaults, SystemInfo, BackupInfo, StageSummary, Mockup, MockupsView,
 } from './types.ts';
@@ -63,14 +63,17 @@ export const api = {
   updateProject: (id: string, b: { name?: string; description?: string; instructions?: string; archived?: boolean }) =>
     call<Project>('PATCH', `/projects/${id}`, b),
 
-  createGroup: (projectId: string, b: { name: string; defaultMode: Mode; autoLimit: number; settleCeiling?: number; maxToolRounds?: number;
-    participants: NewParticipant[]; topic?: string; instructions?: string }) => call<GroupView>('POST', `/projects/${projectId}/groups`, b),
   group: (id: string) => call<GroupView>('GET', `/groups/${id}`),
   updateGroup: (id: string, b: Record<string, unknown>) => call<GroupView>('PATCH', `/groups/${id}`, b),
   addParticipant: (groupId: string, b: NewParticipant) => call<Participant>('POST', `/groups/${groupId}/participants`, b),
   updateParticipant: (id: string, b: Partial<Participant>) => call<Participant>('PATCH', `/participants/${id}`, b),
 
-  createDiscussion: (groupId: string, b: { topic?: string; mode?: Mode }) => call<Discussion>('POST', `/groups/${groupId}/discussions`, b),
+  // Rooms with chapters (server/http/api-rooms.ts)
+  rooms: (projectId: string) => call<{ rooms: RoomView[] }>('GET', `/projects/${projectId}/rooms`),
+  newTopic: (groupId: string) => call<{ closed: Discussion | null; current: Discussion }>('POST', `/rooms/${groupId}/new-topic`),
+  closeChapter: (discussionId: string) => call<{ closed: Discussion; current: Discussion }>('POST', `/discussions/${discussionId}/close-chapter`),
+  confirmChapter: (discussionId: string, b: { title?: string; summary?: string; skip?: boolean }) =>
+    call<{ chapter: Discussion }>('POST', `/discussions/${discussionId}/chapter`, b),
   discussion: (id: string) => call<DiscussionView>('GET', `/discussions/${id}`),
   updateDiscussion: (id: string, b: { topic?: string; mode?: Mode; autoLimit?: number; settleCeiling?: number; approveEach?: boolean; repoId?: string | null }) =>
     call<Discussion & { repoId?: string | null; repo?: Repo | null }>('PATCH', `/discussions/${id}`, b),
@@ -112,8 +115,6 @@ export const api = {
     call<DocVersion>('POST', `/documents/${id}/edit`, { content, baseVersionId, note }),
   approveVersion: (id: string, vid: string) => call<DocVersion>('POST', `/documents/${id}/versions/${vid}/approve`, {}),
   // The Design stage
-  createDesignGroup: (projectId: string, b: { name?: string; topic?: string; includeParticipantIds?: string[] }) =>
-    call<GroupView>('POST', `/projects/${projectId}/design-groups`, b),
   mockups: (documentId: string) => call<MockupsView>('GET', `/documents/${documentId}/mockups`),
   mockup: (documentId: string, screen: string, version: number) =>
     call<Mockup>('GET', `/documents/${documentId}/mockups/${encodeURIComponent(screen)}/${version}`),
@@ -157,7 +158,7 @@ export const api = {
   roadmapSeen: (projectId: string, seq?: number) => call<{ seenSeq: number }>('POST', `/projects/${projectId}/roadmap/seen`, seq != null ? { seq } : {}),
   addRoadmapItem: (projectId: string, b: { level: RoadmapLevel; parentId?: string | null; title: string; summary?: string; acceptance?: string[];
     afterId?: string | null }) => call<RoadmapItem>('POST', `/projects/${projectId}/roadmap/items`, b),
-  updateRoadmapItem: (id: string, b: { title?: string; summary?: string; acceptance?: string[]; dependsOn?: string[]; hasUi?: boolean }) =>
+  updateRoadmapItem: (id: string, b: { title?: string; summary?: string; acceptance?: string[]; dependsOn?: string[]; hasUi?: boolean; needsTechDesign?: boolean }) =>
     call<RoadmapItem>('PATCH', `/roadmap/items/${id}`, b),
   /** What a move to `status` still needs (server gates, docs/ORCHESTRATOR.md §2.6); empty = allowed. */
   roadmapGate: (id: string, status: RoadmapStatus) => call<{ status: RoadmapStatus; missing: string[] }>('GET', `/roadmap/items/${id}/gate?status=${status}`),

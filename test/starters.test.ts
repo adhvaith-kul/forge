@@ -5,7 +5,7 @@ import { STARTERS } from '../web/src/starters.ts';
 import fs from 'node:fs';
 
 test('every stage with a chat has three fixed starters, none addressing a participant by name', () => {
-  for (const stage of ['define', 'design', 'build'] as const) {
+  for (const stage of ['define', 'design', 'plan', 'build'] as const) {
     assert.equal(STARTERS[stage].length, 3);
     for (const t of STARTERS[stage]) assert.ok(!t.includes('@'), `${stage}: "${t}" must not address anyone (the To: line decides)`);
   }

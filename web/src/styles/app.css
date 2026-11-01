@@ -18,7 +18,7 @@
 .app.sidebar-rail { --sidebar-col: 44px; }
 .app.sidebar-rail .sidebar { width: 44px; z-index: 31; overflow: hidden; transition: width var(--t-fast) var(--ease); }
 .app.sidebar-rail .sidebar:is(:hover, :focus-within) { width: var(--sidebar-w); }
-.app.sidebar-rail .sidebar:not(:hover):not(:focus-within) :is(.sidebar-head, .search, .group-list, .stage-name, .stage-status, .rm-outline, .provider-btn > span) { display: none; }
+.app.sidebar-rail .sidebar:not(:hover):not(:focus-within) :is(.sidebar-head, .search, .chapter-tree, .stage-name, .stage-status, .rm-outline, .provider-btn > span) { display: none; }
 .app.sidebar-rail .sidebar:not(:hover):not(:focus-within)::before { display: none; }
 .app.sidebar-rail .sidebar:not(:hover):not(:focus-within) :is(.sidebar-scroll, .sidebar-foot) { padding-left: 0; padding-right: 0; }
 /* The right pane's wide mode (mockups, long documents): the chat keeps at least 72ch so its header never clips. */
@@ -84,34 +84,18 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .search-snippet { font-size: var(--text-small); line-height: var(--lh-small); color: var(--ink-2); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .sidebar-scroll { flex: 1; overflow-y: auto; padding: var(--s-1) var(--pane-gutter) var(--s-4); }
 .sidebar-empty { padding: var(--s-2) 1ch; color: var(--ink-2); }
-.group-list, .disc-list { list-style: none; margin: 0; padding: 0; }
-.group-item { display: flex; align-items: center; gap: 1ch; height: var(--row); padding: 0 1ch; color: var(--ink); font-size: var(--text-ui); }
-.group-item.is-selected { font-weight: var(--w-strong); }
-.group-hash { color: var(--ink-3); }
-.group-item.is-selected .group-hash { color: inherit; }
-.group-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.disc-list { list-style: none; margin: 0; padding: 0; }
 .disc-list { margin: 0 0 var(--s-2) 1ch; }
 .disc-list > li { position: relative; padding-left: 3ch; }
 .disc-list > li::before { content: "├─"; position: absolute; left: 0; top: 0; line-height: var(--row); color: var(--ink-3); }
 .disc-list > li:last-child::before { content: "└─"; }
-.disc-item { display: grid; grid-template-columns: 1ch minmax(0, 1fr) auto; align-items: center; gap: 1ch; height: var(--row); padding: 0 1ch;
+.disc-item { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 1ch; height: var(--row); padding: 0 1ch;
   font-size: var(--text-ui); color: var(--ink-2); }
 .disc-item:hover { color: var(--ink); }
 .disc-topic { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .disc-date { font-size: var(--text-micro); line-height: var(--lh-micro); color: var(--ink-3); }
 .disc-item.is-selected .disc-date { color: inherit; }
-/* discussion state: ● open · ◐ wrapping up · ○ ended */
-.disc-dot { font-size: 10px; line-height: 1; color: var(--approved); }
-.disc-dot::before { content: "●"; }
-.disc-dot.wrapping { color: var(--accent); }
-.disc-dot.wrapping::before { content: "◐"; }
-.disc-dot.ended { color: var(--ink-3); }
-.disc-dot.ended::before { content: "○"; }
-.disc-item.is-selected .disc-dot { color: inherit; }
-/* The last rows: an action row ("+ New discussion") and, above it, a quiet toggle for ended discussions. */
-.disc-new { color: var(--ink-2); }
-.disc-new-plus { color: var(--accent); text-align: center; }
-.disc-new:hover .disc-new-plus { color: inherit; }
+/* The last row: a quiet "Show all (n)" toggle. */
 .disc-list > li.disc-more { display: flex; align-items: center; height: var(--row); padding-left: 4ch; }
 .disc-list > li.disc-more::before { content: "│"; }
 .sidebar-foot { display: flex; flex-direction: column; gap: var(--py-2) var(--gx-2); flex: none; padding: var(--s-2) var(--pane-gutter); border-top: 1px dashed var(--line-strong); }
@@ -166,6 +150,17 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .chat-inner { max-width: calc(var(--reading-measure) + 2ch + 2 * var(--pane-gutter)); margin: 0 auto; padding: var(--s-4) var(--pane-gutter) var(--s-8); display: flex; flex-direction: column; }
 .day-divider { display: flex; align-items: center; gap: 2ch; margin: var(--s-4) 0 var(--s-2); font-size: var(--text-small); color: var(--ink-3); }
 .day-divider::before, .day-divider::after { content: ""; flex: 1; border-top: 1px dashed var(--line-strong); }
+/* Past chapters (components/Chat.tsx ChapterDivider): a folded divider in the day-divider's shape — the twisty, the
+   chapter's title · date · what it produced, between dashed rules; unfolded, its summary and messages, read-only. */
+.chapter { display: flex; flex-direction: column; scroll-margin-top: var(--s-4); }
+.chapter-divider { display: flex; align-items: center; gap: 1ch; width: 100%; height: var(--row); margin: var(--s-2) 0; padding: 0 1ch;
+  font-size: var(--text-small); color: var(--ink-2); }
+.chapter-divider::before, .chapter-divider::after { content: ""; flex: 1 1 2ch; min-width: 2ch; border-top: 1px dashed var(--line-strong); }
+.chapter-divider:hover { color: var(--ink); }
+.chapter-label { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chapter-body { display: flex; flex-direction: column; padding-bottom: var(--s-4); border-bottom: 1px dashed var(--line-strong); margin-bottom: var(--s-2); }
+.chapter-summary { margin: 0 0 var(--s-2); color: var(--ink-2); font-size: var(--text-ui); max-width: var(--reading-measure); }
+.chapter-name { font-size: var(--text-ui); color: var(--ink-2); white-space: nowrap; }
 
 /* messages (docs/DESIGN.md → Message anatomy): a header line (avatar, name, role, → to, time; details on hover), the body as
    a reading region (Prose) with a 1px rule in the participant's colour instead of a box, then one footer row. The owner's
@@ -262,6 +257,8 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
   background: var(--surface); font-size: var(--text-small); color: var(--ink-2); }
 .composer-bar > span { flex: 1; min-width: 0; }
 .composer-bar .clip { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A closed chapter waiting for the owner's confirmation: amber, the needs-you colour. */
+.composer-bar.is-attention { border-left-color: var(--draft); }
 .composer-row { display: flex; flex-direction: column; gap: var(--py-4) var(--gx-4); }
 .recipients { position: relative; display: flex; align-items: center; }
 .to-chip, .mode-chip { height: var(--row-xs); }
@@ -1041,12 +1038,11 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .stage-status.tone-active { color: var(--accent); }
 .stage-status.tone-done { color: var(--approved); }
 .stage-row.is-selected .stage-status { color: inherit; }
-/* Define holds the group chats: they hang under it like a tree. */
-.stage > .group-list { margin-left: 2ch; }
-/* The selection trail: rows above the highlighted one carry a 1-character marker in the gutter. */
-.stage-row.is-trail, .group-item.is-trail { position: relative; overflow: visible; }
-/* The path to the open discussion: a thin accent bar at the row's left edge (not a chevron — chevrons mean "folds"). */
-.stage-row.is-trail::before, .group-item.is-trail::before { content: ""; position: absolute; left: -1ch; top: 20%; bottom: 20%; width: 2px; background: var(--accent); }
+/* A room's past chapters hang under its stage like a tree; the fold row (twisty + count) opens and closes the list. */
+.chapter-tree { margin-left: 2ch; }
+.chapter-fold { display: flex; align-items: center; gap: 1ch; height: var(--row); padding: 0 1ch; font-size: var(--text-ui); color: var(--ink-3); }
+.chapter-fold:hover { color: var(--ink); }
+.chapter-item .status { justify-self: end; }
 
 /* ---------- Build (components/Build.tsx and components/build/*) ---------- */
 .build-tabs { flex: none; padding: var(--s-2) var(--pane-gutter) 0; border-bottom: 1px solid var(--line); }
