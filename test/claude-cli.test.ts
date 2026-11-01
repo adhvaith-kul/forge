@@ -7,6 +7,7 @@ import http from 'node:http';
 import { ClaudeCliAdapter, type ClaudeCliOptions } from '../server/providers/claude-cli/index.ts';
 import { createMcpRegistry } from '../server/mcp/registry.ts';
 import type { TurnEvent, TurnRequest } from '../server/providers/types.ts';
+import { ReplySegments } from '../server/core/replyText.ts';
 
 const FAKE = path.resolve(import.meta.dirname, 'fixtures/fake-claude.ts');
 const adapters: ClaudeCliAdapter[] = [];
@@ -392,6 +393,36 @@ describe('ClaudeCliAdapter', () => {
       const noMcp = setup();
       const t = terminal(await collect(noMcp.adapter.runTurn(req({ tools: [{ name: 'x', description: '', parameters: {} }], executeTool: async (c) => ({ callId: c.id, output: '' }) }))));
       assert.equal((t as { code: string }).code, 'config');
+    } finally {
+      server.close();
+    }
+  });
+
+  test('narration: text streamed before a tool call arrives before its tool_call event, so the reply body is the text after it', async () => {
+    const registry = createMcpRegistry();
+    const server = http.createServer((rq, rs) => { void registry.handle(rq, rs); });
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    const port = (server.address() as { port: number }).port;
+    try {
+      const { adapter } = setup({ mcp: { registry, url: `http://127.0.0.1:${port}/mcp` } });
+      const evs = await collect(adapter.runTurn(req({
+        input: [{ role: 'user', text: '[[mcp_tool]][[narrate]] use the tool' }],
+        tools: [{ name: 'echo', description: 'Echo text', parameters: { type: 'object', properties: { text: { type: 'string' } } } }],
+        executeTool: async (c) => ({ callId: c.id, output: 'ok' }),
+      })));
+      // The engine's rule (core/replyText.ts) applied to this provider's stream.
+      const seg = new ReplySegments();
+      const narration: string[] = [];
+      let body = '';
+      for (const e of evs) {
+        if (e.type === 'text') seg.text(e.delta);
+        else if (e.type === 'tool_call') { const n = seg.toolCall(); if (n) narration.push(n); }
+        else if (e.type === 'done') body = seg.body(e.text);
+      }
+      assert.deepEqual(narration, ['Now the tool.']);
+      assert.match(body, /^Tool said: ok\. Echo/);
+      assert.doesNotMatch(body, /Now the tool/);
+      assert.match((terminal(evs) as { text: string }).text, /^Now the tool\.\n\nTool said/, 'the adapter itself still reports the whole text');
     } finally {
       server.close();
     }

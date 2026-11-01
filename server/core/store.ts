@@ -87,7 +87,7 @@ export interface MessageMeta {
   /** True when this reply was launched automatically by agent-to-agent routing (recorded, never inferred). */
   automatic?: boolean;
   /** The owner's answer to an agent's decision request (core/decisions.ts), posted by the app from the Inbox. */
-  decision?: { requestId: string; question: string; option: number; label: string; note: string | null };
+  decision?: { requestId: string; question: string; option: number; label: string; note: string | null; /** Linked requests (same_as) this answer also resolves. */ linked?: string[] };
   /** The owner addressed @CTO in this message (handed to the CTO's wake queue). */
   askedCto?: boolean;
   /** Written by the project's CTO (participantId is CTO_PARTICIPANT_ID). */
@@ -120,6 +120,8 @@ export interface Run {
   modelRequested: string; modelReported: string | null; effort: Effort | null; providerSessionId: string | null;
   messageId: string | null; partialText: string | null; usage: UsageMeasured | null; limits: LimitsReported | null;
   errorCode: string | null; errorMessage: string | null; createdAt: string; startedAt: string | null; endedAt: string | null;
+  /** This reply starts only after that run has ended (one owner message to several agents: the lead first, §7). */
+  afterRunId: string | null;
 }
 export interface ProviderSession {
   discussionId: string; participantId: string; provider: ProviderId; providerSessionId: string | null;
@@ -173,6 +175,7 @@ const mapRun = (r: Row): Run => ({
   modelRequested: r.model_requested, modelReported: r.model_reported, effort: r.effort, providerSessionId: r.provider_session_id,
   messageId: r.message_id, partialText: r.partial_text, usage: json(r.usage, null), limits: json(r.limits, null),
   errorCode: r.error_code, errorMessage: r.error_message, createdAt: r.created_at, startedAt: r.started_at, endedAt: r.ended_at,
+  afterRunId: r.after_run_id ?? null,
 });
 const mapSession = (r: Row): ProviderSession => ({
   discussionId: r.discussion_id, participantId: r.participant_id, provider: r.provider, providerSessionId: r.provider_session_id,
@@ -377,12 +380,12 @@ export class Store {
 
   // ---------- runs ----------
   createRun(r: { discussionId: string; participantId: string; triggerMessageId: string; rootId: string; kind?: Run['kind'];
-    automatic: boolean; status?: RunStatus; epoch: number; provider: ProviderId; model: string; effort: Effort | null }): Run {
+    automatic: boolean; status?: RunStatus; epoch: number; provider: ProviderId; model: string; effort: Effort | null; afterRunId?: string | null }): Run {
     const id = newId('r_');
     this.db.prepare(`INSERT INTO runs (id, discussion_id, participant_id, trigger_message_id, root_id, kind, automatic, status, epoch,
-      provider, model_requested, effort, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+      provider, model_requested, effort, created_at, after_run_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
       .run(id, r.discussionId, r.participantId, r.triggerMessageId, r.rootId, r.kind ?? 'reply', r.automatic ? 1 : 0,
-        r.status ?? 'queued', r.epoch, r.provider, r.model, r.effort, nowIso());
+        r.status ?? 'queued', r.epoch, r.provider, r.model, r.effort, nowIso(), r.afterRunId ?? null);
     return this.run(id)!;
   }
   run(id: string) { const r = this.db.prepare('SELECT * FROM runs WHERE id=?').get(id); return r ? mapRun(r) : undefined; }

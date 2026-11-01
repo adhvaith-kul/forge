@@ -10,12 +10,13 @@ import { Artifacts } from './core/artifacts.ts';
 import { Knowledge } from './core/knowledge.ts';
 import { buildBriefing } from './core/briefing.ts';
 import { documentTurnNote } from './core/writer.ts';
+import { RoadmapProposals, roadmapTurnNote } from './core/roadmapProposals.ts';
 import { buildTools, toolProvider, type AppTool } from './core/tools.ts';
 import { buildApi } from './http/api.ts';
 import { registerKnowledgeRoutes, pendingKnowledgeCount } from './http/api-knowledge.ts';
 import { registerReviewRoutes } from './http/api-review.ts';
 import { registerInboxRoutes } from './http/api-inbox.ts';
-import { Decisions, decisionTool } from './core/decisions.ts';
+import { Decisions, decisionTool, decisionsTurnNote } from './core/decisions.ts';
 import { registerRoadmapRoutes } from './http/api-roadmap.ts';
 import { registerStageSummaryRoutes } from './http/api-stage-summary.ts';
 import { registerDesignRoutes } from './http/api-design.ts';
@@ -28,7 +29,7 @@ import { Specialists, renderSpecContext } from './orchestrator/specialists/index
 import { findSection } from './core/artifacts.ts';
 import { BLOCK_OPTION_LABELS, BLOCK_RESOLUTIONS, Roadmap, stageOf, summarizeEvents } from './core/roadmap.ts';
 import { Feedback } from './orchestrator/feedback.ts';
-import { roadmapTools } from './core/roadmapTools.ts';
+import { roadmapApplier, roadmapTools } from './core/roadmapTools.ts';
 import { HttpError, startServer } from './http/server.ts';
 import { defaultSecretStore } from './secrets/store.ts';
 import { createMcpRegistry } from './mcp/registry.ts';
@@ -174,11 +175,13 @@ export async function createApp(opts: AppOptions = {}) {
   let rooms: Rooms | undefined;
   // Decision requests (core/decisions.ts): agents ask the owner to choose; the Inbox shows them.
   const decisions = new Decisions(db);
+  // Roadmap proposals (core/roadmapProposals.ts): in a room only the lead changes the roadmap; the others propose.
+  const roadmapProposals = new RoadmapProposals(db);
   // Run the product (server/run): the run configuration, agents' proposals of it, and the app-owned runs.
   const runConfigs = new RunConfigStore(db);
   const runConfigChanged = (projectId: string) => bus.emit({ type: 'run_config.updated', projectId });
   const tools = buildTools({ store, artifacts, kb,
-    extra: [...roadmapTools({ roadmap, artifacts, kb, store }), decisionTool({ store, artifacts, decisions, changed: projectId => bus.emit({ type: 'decision.updated', projectId }) }),
+    extra: [...roadmapTools({ roadmap, artifacts, kb, store, proposals: roadmapProposals }), decisionTool({ store, artifacts, decisions, changed: projectId => bus.emit({ type: 'decision.updated', projectId }) }),
     proposeRunConfigTool({ store, decisions, configs: runConfigs, changed: projectId => { bus.emit({ type: 'decision.updated', projectId }); runConfigChanged(projectId); } }), ...designTools({ store, artifacts, mockups }), chapterSummaryTool(store), ...skillTools(() => skills), ...sourceTools(sources), ...(opts.extraTools?.({ store, artifacts, kb }) ?? [])] });
   // Owner budgets (usage/budgets.ts): Work limits per project and for all projects, and the plan stop-at percentages.
   const budgets = new Budgets(db, { bus, now: opts.orchestrator?.budgetNow });
@@ -214,7 +217,14 @@ export async function createApp(opts: AppOptions = {}) {
     repoRevision: (_projectId, discussionId) => repos.forDiscussion(discussionId)?.syncedSha ?? undefined,
     // B3: every turn states whether the discussion's living document exists, its version and its writer (§6.8a); the
     // writer also gets the pending proposals to decide, a proposer its own proposals' statuses.
-    documentLine: (discussionId, participantId) => documentTurnNote(store, artifacts, discussionId, participantId),
+    // The same note carries the roadmap's writer and its pending proposals (lead) or the participant's own proposals, and
+    // the room's open decision requests (so an agent links a request to an open one with same_as instead of re-asking).
+    documentLine: (discussionId, participantId) => {
+      const groupId = store.discussion(discussionId)?.groupId;
+      return [documentTurnNote(store, artifacts, discussionId, participantId),
+        groupId ? roadmapTurnNote(store, roadmapProposals, groupId, participantId) : '',
+        groupId ? decisionsTurnNote(store, decisions, groupId) : ''].filter(Boolean).join('\n\n');
+    },
     // Tag each agent message with the document versions its run wrote.
     annotate: run => {
       const versions = artifacts.versionsByRun(run.id);
@@ -503,6 +513,7 @@ export async function createApp(opts: AppOptions = {}) {
         runProposal: runConfigs,
       });
       registerRoadmapRoutes(r, { store, roadmap, bus, artifacts, tickets: pid => tickets.list(pid),
+        proposals: { list: roadmapProposals, apply: roadmapApplier({ roadmap, artifacts, kb, store }) },
         resolveBlock: (itemId, body) => {
           const blocked = roadmap.item(itemId)?.blocked;
           const q = blocked ? feedbackService.openQuestionOf(blocked) : undefined;
@@ -562,7 +573,7 @@ export async function createApp(opts: AppOptions = {}) {
 
   return {
     config, db, store, bus, engine, usage, roadmap, artifacts, kb, providers, http, sources, repos, gh, agents, supervisor, tickets, cto: ctoService, ctoMemory,
-    controller: ticketController, orchSettings, budgets, worktrees, merger: mergeExecutor, workUsage, appSettings, mockups, mockupNotes, specialists: specialistsService, rooms: roomService, decisions, runConfigs, runner, feedback: feedbackService,
+    controller: ticketController, orchSettings, budgets, worktrees, merger: mergeExecutor, workUsage, appSettings, mockups, mockupNotes, specialists: specialistsService, rooms: roomService, decisions, roadmapProposals, runConfigs, runner, feedback: feedbackService,
     url: `http://127.0.0.1:${http.port}/`,
     /**
      * Deterministic shutdown: stop starting new work (timers, CTO wakes, procedure steps), stop every agent process,

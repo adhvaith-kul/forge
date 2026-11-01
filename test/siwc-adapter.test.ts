@@ -9,6 +9,7 @@ import { SiwcAuth, SECRET_KEYS } from '../server/providers/siwc/oauth.ts';
 import { ChatGptAdapter, REJECTED_FIELDS, jsonFileCapabilities, sameModel } from '../server/providers/siwc/adapter.ts';
 import type { CapabilityCache, CapabilityPersistence } from '../server/providers/siwc/adapter.ts';
 import type { TurnEvent, TurnRequest, ToolCall } from '../server/providers/types.ts';
+import { ReplySegments } from '../server/core/replyText.ts';
 
 let fake: FakeOpenAI;
 let store: MemoryStore;
@@ -131,6 +132,30 @@ test('dated snapshot of the requested model is accepted; another model is a mism
   fake.script = [{ kind: 'text', chunks: ['a'], createdModel: 'gpt-test-1', model: 'gpt-other' }];
   const t2 = terminal(await collect(adapter.runTurn(req())));
   assert.equal(t2.type === 'error' && t2.code, 'model_mismatch');
+});
+
+test('narration: text before a function call is streamed before its tool_call event, so the reply body is the text after the last call', async () => {
+  fake.script = [
+    { kind: 'tools', text: 'Let me check. ', calls: [{ name: 'search_history', args: { query: 'x' } }] },
+    { kind: 'tools', text: 'Now the messages. ', calls: [{ name: 'search_history', args: { query: 'y' } }] },
+    { kind: 'text', chunks: ['We rejected it ', 'in #142.'] },
+  ];
+  const evs = await collect(adapter.runTurn(req({
+    tools: [{ name: 'search_history', description: 's', parameters: { type: 'object' } }], maxToolRounds: 5,
+    executeTool: async (c) => ({ callId: c.id, output: 'r' }),
+  })));
+  // The engine's rule (core/replyText.ts) applied to this provider's stream: the same as for Claude Code.
+  const seg = new ReplySegments();
+  const narration: string[] = [];
+  let body = '';
+  for (const e of evs) {
+    if (e.type === 'text') seg.text(e.delta);
+    else if (e.type === 'tool_call') { const n = seg.toolCall(); if (n) narration.push(n); }
+    else if (e.type === 'done') body = seg.body(e.text);
+  }
+  assert.deepEqual(narration, ['Let me check.', 'Now the messages.']);
+  assert.equal(body, 'We rejected it in #142.');
+  assert.equal((terminal(evs) as { text: string }).text, 'Let me check. Now the messages. We rejected it in #142.', 'the adapter itself still reports the whole text');
 });
 
 test('tool loop resends input + prior output items (incl. reasoning) + outputs; respects namespace', async () => {

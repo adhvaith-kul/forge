@@ -71,7 +71,7 @@ export interface MessageMeta {
   /** The owner addressed @CTO in this message (server engine). */
   askedCto?: boolean;
   /** The owner's answer to an agent's decision request, posted from the Inbox (server/core/decisions.ts). */
-  decision?: { requestId: string; question: string; option: number; label: string; note: string | null };
+  decision?: { requestId: string; question: string; option: number; label: string; note: string | null; /** Linked requests (same_as) this answer also resolves. */ linked?: string[] };
   /** The owner's notes on screens this message sent to the Designer (server/core/mockupNotes.ts). */
   mockupNotes?: { noteId: string; documentId: string; screen: string; title: string; version: number; device: 'mobile' | 'tablet' | 'desktop'; text: string }[];
   /** Written by the project's CTO (participantId is CTO_PARTICIPANT_ID). */
@@ -119,7 +119,8 @@ export interface DiscussionView {
 }
 
 /** One entry of a reply's activity, exactly as the provider streamed it (server/core/activity.ts). */
-export type ActivityKind = 'reasoning' | 'tool_call' | 'tool_result' | 'notice' | 'truncated';
+/** narration: reply text written before a tool call (the message body is the text after the last call). */
+export type ActivityKind = 'reasoning' | 'narration' | 'tool_call' | 'tool_result' | 'notice' | 'truncated';
 export interface ActivityEntry {
   seq: number; kind: ActivityKind; createdAt?: string;
   text?: string; callId?: string; name?: string; ok?: boolean;

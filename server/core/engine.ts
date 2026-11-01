@@ -8,6 +8,7 @@ import { buildTurn, type ContextDeps } from './context.ts';
 import { findMentions, ownerRecipients, parseControlTokens, parseOwnerCommand } from './mentions.ts';
 import type { EventBus } from './events.ts';
 import { ActivityRecorder, RunActivity } from './activity.ts';
+import { ReplySegments } from './replyText.ts';
 import { fallbackLabel, type ToolLabel, type ToolOutcome } from './toolLabel.ts';
 import { CTO_PARTICIPANT_ID, type Discussion, type Message, type MessageMeta, type Mode, type Participant, type Run, type Store } from './store.ts';
 
@@ -169,7 +170,12 @@ export class Engine {
       const mode = d.mode;
       const maxAuto = mode === 'auto' ? d.autoLimit : mode === 'settle' ? d.settleCeiling : 0;
       this.store.createBudget({ rootId: message.id, discussionId: d.id, mode, maxAuto });
-      const runs = targets.map(pid => this.createRunFor(d, pid, message, message.id, false));
+      // Several agents addressed at once reply one after another, in a fixed order (the room's lead — the writer — first,
+      // then by participant position; guests last), each waiting for the previous run, so a review sees the author's work.
+      const runs: Run[] = [];
+      for (const pid of replyOrder(targets, this.store.group(d.groupId)?.synthesizerId ?? null, people, guests)) {
+        runs.push(this.createRunFor(d, pid, message, message.id, false, 'reply', runs.at(-1)?.id ?? null));
+      }
       this.store.updateDiscussion(d.id, { lastAddressedId: targets.length === 1 ? targets[0] : d.lastAddressedId });
       return { message, duplicate, runs };
     });
@@ -388,7 +394,7 @@ export class Engine {
   }
 
   private createRunFor(d: Discussion, participantId: string, trigger: Message, rootId: string, automatic: boolean,
-    kind: Run['kind'] = 'reply'): Run {
+    kind: Run['kind'] = 'reply', afterRunId: string | null = null): Run {
     const p = this.store.participant(participantId);
     if (!p) throw new EngineError('Agent not found.');
     const { model, effort } = effectiveSettings(d, p);
@@ -396,7 +402,7 @@ export class Engine {
     return this.store.createRun({
       discussionId: d.id, participantId, triggerMessageId: trigger.id, rootId, kind, automatic,
       status: automatic && fresh.approveEach ? 'awaiting_approval' : 'queued',
-      epoch: fresh.epoch, provider: p.provider, model, effort,
+      epoch: fresh.epoch, provider: p.provider, model, effort, afterRunId,
     });
   }
 
@@ -413,6 +419,8 @@ export class Engine {
       }
       if (d.status === 'wrapping' && run.kind === 'reply') continue; // owner turns wait until the synthesis (or chapter summary) is done
       if (busy.has(run.participantId)) continue;
+      // Sequential replies: wait while the run it follows is still queued, waiting for approval or running.
+      if (run.afterRunId && ['queued', 'awaiting_approval', 'running'].includes(this.store.run(run.afterRunId)?.status ?? '')) continue;
       busy.add(run.participantId);
       void this.execute(run);
     }
@@ -443,6 +451,8 @@ export class Engine {
     let reported: string | null = null;
     let packetSeq = 0;
     let sess: { key: string; fingerprint: string } | undefined;
+    // Text between tool calls is narration (activity); the message body is the text after the last call (replyText.ts).
+    const segments = new ReplySegments();
     try {
       const d = this.mustDiscussion(run.discussionId);
       const p = this.store.participant(run.participantId)!;
@@ -518,6 +528,7 @@ export class Engine {
             break;
           case 'text':
             active.partial += ev.delta;
+            segments.text(ev.delta);
             if (this.store.discussion(d.id)!.epoch === run.epoch) this.bus.emit({ type: 'run.delta', discussionId: d.id, runId: run.id, delta: ev.delta });
             if (Date.now() - lastCheckpoint > this.opts.checkpointMs) {
               this.store.updateRun(run.id, { partialText: active.partial });
@@ -527,9 +538,12 @@ export class Engine {
           case 'reasoning':
             recorder.reasoning(ev.delta);
             break;
-          case 'tool_call':
+          case 'tool_call': {
+            const narration = segments.toolCall();
+            if (narration) recorder.narration(narration);
             recorder.toolCall(ev.call);
             break;
+          }
           case 'tool_result':
             recorder.toolResult(ev.result);
             break;
@@ -544,15 +558,15 @@ export class Engine {
             else if (ev.level === 'warn') this.notice(d.id, `${p.name}: ${ev.message}`);
             break;
           case 'done':
-            finalText = ev.text || active.partial;
+            finalText = segments.body(ev.text || active.partial);
             outcome = 'done';
             break;
           case 'cancelled':
-            finalText = ev.partialText || active.partial;
+            finalText = segments.body(ev.partialText || active.partial);
             outcome = errorInfo ? 'error' : 'cancelled';
             break;
           case 'error':
-            finalText = active.partial;
+            finalText = segments.body(active.partial);
             errorInfo = { code: ev.code, message: ev.message };
             outcome = 'error';
             break;
@@ -564,7 +578,7 @@ export class Engine {
     } catch (e) {
       outcome = 'error';
       errorInfo = { code: (e as { code?: string }).code ?? 'internal', message: (e as Error).message };
-      finalText = active.partial;
+      finalText = segments.body(active.partial);
     } finally {
       if (active.timer) clearTimeout(active.timer);
       recorder?.close();
@@ -675,15 +689,19 @@ export class Engine {
   /** Agent → agent routing. All limits are enforced here. */
   private route(d0: Discussion, msg: Message, run: Run, tokens: { settled: boolean; needsOwner: boolean }) {
     const d = this.mustDiscussion(d0.id);
-    if (!msg.targets.length && !tokens.needsOwner && !tokens.settled) return;
+    // A mentioned agent that already has a reply queued for this owner message (sequential replies, §7) answers in that
+    // turn, which reads this message; no second turn is started or offered for it.
+    const queued = new Set(this.store.runs(d.id, ['queued', 'awaiting_approval']).filter(r => r.rootId === run.rootId).map(r => r.participantId));
+    const targets = msg.targets.filter(t => !queued.has(t));
+    if (!targets.length && !tokens.needsOwner && !tokens.settled) return;
     const budget = this.store.budget(run.rootId);
     const unrouted: { participantId: string; reason: string }[] = [];
-    const block = (reason: string) => { for (const t of msg.targets) unrouted.push({ participantId: t, reason }); };
+    const block = (reason: string) => { for (const t of targets) unrouted.push({ participantId: t, reason }); };
 
     if (d.status !== 'active') block(d.status === 'wrapping' ? 'wrap_up' : 'ended');
     else if (run.epoch !== d.epoch) block('stopped');
     else if (d.mode === 'manual' || !budget || budget.mode === 'manual') {
-      if (msg.targets.length) this.store.patchMessageMeta(msg.id, { pendingTargets: msg.targets });
+      if (targets.length) this.store.patchMessageMeta(msg.id, { pendingTargets: targets });
       return;
     } else {
       if (budget.mode === 'settle') {
@@ -691,7 +709,7 @@ export class Engine {
         else if (this.allSettled(d.id, run.rootId, d.groupId)) this.store.closeBudget(run.rootId, 'settled');
       }
       const created: Run[] = [];
-      for (const t of msg.targets) {
+      for (const t of targets) {
         const b = this.store.budget(run.rootId)!;
         if (b.closed) { unrouted.push({ participantId: t, reason: b.closeReason ?? 'closed' }); continue; }
         if (!this.store.reserveLaunch(run.rootId)) {
@@ -792,6 +810,24 @@ export class Engine {
     for (const a of this.active.values()) a.controller.abort();
     for (const p of this.providers.values()) await p.shutdown().catch(() => {});
   }
+}
+
+/**
+ * The order in which several agents addressed by one owner message reply (fixed rule, docs/ARCHITECTURE.md §7): the
+ * room's lead first (the writer of its document and roadmap), then the other members by participant position, then
+ * guests in the order the room lists them. Only the given targets are returned; nothing else reorders them.
+ */
+export function replyOrder(targets: string[], leadId: string | null, members: Participant[], guests: Participant[] = []): string[] {
+  const wanted = new Set(targets);
+  const ordered = [...members].sort((a, b) => a.position - b.position).map(p => p.id);
+  const out = [
+    ...(leadId && wanted.has(leadId) ? [leadId] : []),
+    ...ordered.filter(id => id !== leadId && wanted.has(id)),
+    ...guests.map(g => g.id).filter(id => id !== leadId && wanted.has(id)),
+  ];
+  // Anything not found in either list keeps its given place at the end (not expected: targets come from those lists).
+  for (const id of targets) if (!out.includes(id)) out.push(id);
+  return [...new Set(out)];
 }
 
 export function defaultTargets(route: string, lastAddressed: string | null, people: Participant[]): string[] {
