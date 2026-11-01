@@ -36,7 +36,7 @@ test('sidebar preference: stored as JSON and read back defensively (missing or m
   for (const raw of [null, 42, 'x', []]) assert.deepEqual(parseSidebar(raw), { w: 288, collapsed: false });
   // The store uses exactly these rules for its one key.
   const store = read('store.ts');
-  assert.match(store, /state\.sidebar = parseSidebar\(readPref<unknown>\('sidebar', null\)\)/);
+  assert.match(store, /sidebar: parseSidebar\(readPref<unknown>\('sidebar', null\)\)/);
   assert.match(store, /const next = parseSidebar\(\{ \.\.\.state\.sidebar, \.\.\.p \}\);\s*writePref\('sidebar', next\);/);
 });
 
@@ -106,7 +106,7 @@ test('Settings: its sections are the bar\'s view tabs, like the Library and Buil
 
 test('toasts stack bottom-right, 16px from the edges, at most 360px wide; dialogs have radius 12; focus is a 2px sand ring 1px off', () => {
   const ui = read('ui/ui.css');
-  assert.match(ui, /\.toasts \{ position: fixed; right: var\(--s-4\); bottom: var\(--s-4\);[^}]*flex-direction: column;[^}]*width: min\(360px,/);
+  assert.match(ui, /\.toasts \{ position: fixed; right: var\(--s-4\); bottom: var\(--toast-bottom, var\(--s-4\)\);[^}]*flex-direction: column;[^}]*width: min\(360px,/);
   assert.doesNotMatch(ui, /\.toast \{[^}]*left: 50%/);
   assert.match(ui, /\.dialog \{[^}]*border-radius: var\(--r-card\);/);
   const tokens = read('styles/tokens.css');

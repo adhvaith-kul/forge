@@ -18,4 +18,4 @@ export { TooltipLayer } from './overlay/Tooltip.tsx';
 export { PageHeader, HeaderActivity, CrumbButton, ProjectCrumbSlot, configurePageHeader, type PageHeaderProps, type PageHeaderViews } from './PageHeader.tsx';
 export { WidthHandle, type WidthHandleProps } from './WidthHandle.tsx';
 export { SplitView, useSplitView, SPLIT_VIEW, type SplitViewProps } from './SplitView.tsx';
-export { ChatLayout, OpenOutputButton, useChatView, setChatView, CHAT_SPLIT, type ChatView, type ChatLayoutProps } from './ChatLayout.tsx';
+export { ChatLayout, OutputBar, OutputChip, useInOutput, useChatView, setChatView, CHAT_SPLIT, type ChatView, type ChatLayoutProps, type ChipTone } from './ChatLayout.tsx';
