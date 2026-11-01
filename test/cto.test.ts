@@ -357,9 +357,15 @@ test('owner chat needs Work mode; settings validate', async () => {
 // ------------------------------------------------------------------------------------------- wake policy (§3.4)
 
 test('wake policy: every event kind is classified explicitly; merge readiness wakes only when the CTO may merge', () => {
-  assert.deepEqual(Object.keys(WAKE_POLICY).sort(), ['attempt_failed', 'block_resolved', 'ci_completed', 'discussion_mention', 'merge_readiness', 'merge_refused', 'merge_rejected',
-    'merge_reverted', 'merged', 'owner_message', 'qa_failed', 'qa_ready', 'qa_tests_protected', 'question_answered', 'review_failed', 'review_verdict', 'schedule',
-    'spec_gap_reported', 'ticket_escalated', 'ticket_paused', 'worker_failed', 'worker_finished', 'worker_waiting', 'writer_done']);
+  assert.deepEqual(Object.keys(WAKE_POLICY).sort(), ['attempt_failed', 'block_resolved', 'ci_completed', 'conflict_rework', 'conflict_rework_limit', 'discussion_mention',
+    'merge_readiness', 'merge_refused', 'merge_rejected', 'merge_reverted', 'merged', 'owner_message', 'qa_failed', 'qa_ready', 'qa_tests_protected', 'question_answered',
+    'review_failed', 'review_verdict', 'schedule', 'spec_gap_reported', 'ticket_escalated', 'ticket_paused', 'worker_failed', 'worker_finished', 'worker_waiting', 'writer_done']);
+  // §3.7f: a finished turn the procedure does not handle (explicit field) wakes the CTO; a conflict rework is handled by
+  // the procedure, but running out of free conflict reworks needs the CTO.
+  assert.equal(wakeRule({ kind: 'worker_finished', payload: { procedureHandles: true } }), 'queued');
+  assert.equal(wakeRule({ kind: 'worker_finished', payload: { procedureHandles: false } }), 'batched');
+  assert.equal(wakeRule({ kind: 'conflict_rework', payload: {} }), 'queued');
+  assert.equal(wakeRule({ kind: 'conflict_rework_limit', payload: {} }), 'batched');
   // S4: QA results need the CTO (start the worker, or retry/skip); the rest is information the procedure handles.
   assert.equal(wakeRule({ kind: 'qa_ready', payload: {} }), 'batched');
   assert.equal(wakeRule({ kind: 'qa_failed', payload: {} }), 'batched');

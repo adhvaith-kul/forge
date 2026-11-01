@@ -270,7 +270,8 @@ The closest prior art:
 - **Act tools:**
   - `ticket.update`: follows the status rules in §2.2.
   - `worker.spawn({ticket, harness, model, effort, instructions, budget})`: returns a run, or a typed refusal (`concurrency_full`, `budget_exhausted`, `rate_limited`, `ticket_locked`).
-  - `worker.message` and `worker.stop`.
+  - `worker.message` and `worker.stop`. A ticket's worker takes messages only while its ticket is **working** (§3.7f).
+  - `ticket_rework({ticket_id, findings})` (2026-11-01, §3.7f): changes to an output that awaits merge; its candidate is withdrawn and the findings are the worker's next output.
   - `review.request` with a reviewer harness, model and effort.
   - `status.post`, `question.ask`, `decision.record`, `notes.write`.
   - `design_change_request` (§3.7c): the only way to change an approved design linked to a ticket; it asks the owner.
@@ -290,8 +291,19 @@ table classifies every event kind (`server/orchestrator/cto/wake.ts`, `WAKE_POLI
 | Rule | Event kinds | What happens |
 |---|---|---|
 | **immediate** | `owner_message`, `discussion_mention` | The owner is waiting: a turn starts now and takes everything queued with it. |
-| **batched** | `question_answered`, `schedule`, `worker_failed`, `worker_waiting`, `attempt_failed`, `ticket_escalated`, `ticket_paused`, `review_verdict`, `review_failed`, `merged`, `merge_refused`, `merge_rejected`, `merge_reverted`, `merge_readiness` when `eligible: true` (the CTO may merge), `qa_ready`, `qa_failed` (S4), `spec_gap_reported`, `block_resolved` (§2.2a) | A turn starts after a fixed **10-second** window (`WAKE_BATCH_MS`); everything that arrives meanwhile goes into the same turn. |
-| **queued** | `worker_finished`, `ci_completed`, `merge_readiness` when not eligible (it waits for the owner), `qa_tests_protected` and `writer_done` (S4) | Never starts a turn: the app's procedure acts on these itself (commit, checks, reviews). They are delivered, in order, with the next wake. |
+| **batched** | `question_answered`, `schedule`, `worker_failed`, `worker_waiting`, `attempt_failed`, `ticket_escalated`, `ticket_paused`, `review_verdict`, `review_failed`, `merged`, `merge_refused`, `merge_rejected`, `merge_reverted`, `merge_readiness` when `eligible: true` (the CTO may merge), `qa_ready`, `qa_failed` (S4), `spec_gap_reported`, `block_resolved` (§2.2a), `worker_finished` when `procedureHandles: false`, `conflict_rework_limit` (§3.7f) | A turn starts after a fixed **10-second** window (`WAKE_BATCH_MS`); everything that arrives meanwhile goes into the same turn. |
+| **queued** | `worker_finished` when `procedureHandles` is true, `ci_completed`, `merge_readiness` when not eligible (it waits for the owner), `qa_tests_protected` and `writer_done` (S4), `conflict_rework` (§3.7f) | Never starts a turn: the app's procedure acts on these itself (commit, checks, reviews, rebase). They are delivered, in order, with the next wake. |
+
+- **`worker_finished` carries `procedureHandles`** (2026-11-01), set by the app when the event is queued
+  (`TicketController.procedureHandlesTurn`): true when the agent is the current attempt's worker and its ticket is
+  working, checking or reviewing (that turn is, or is becoming, the output), or a running QA engineer; false for any
+  other finished turn, which the procedure records nowhere. False wakes the CTO, and the wake message says the turn was
+  not recorded and in which phase the ticket is.
+  - **Why (demo 2026-11-01):** the CTO messaged the writer of a docs ticket that already awaited merge. The writer's two
+    finished turns produced only `worker_finished` events, which were all `queued`, and nothing else followed, so the CTO
+    sat idle with `pendingEvents: 2` for 10 minutes. A storage-notices worker ending with `error_during_execution` while
+    its ticket awaited merge was queued the same way. Such messages are now refused (§3.7f); the field is the safety net
+    for any other turn nobody records.
 
 - **Exactly once:** a turn claims every pending event (all three rules) in one transaction; events arriving mid-turn wait and go out together when the turn ends.
 - **No polling loops.** Nothing "checks in" in the background, which matters for usage limits.
@@ -482,6 +494,51 @@ commit (run by the app)` with the overall status and each command's exit code an
 recorded `ticket_checks` row for that commit; every reviewer system prompt has the fixed line `REVIEWER_CHECKS_LINE`
 ("you cannot run commands … judge from those results"). Nothing extra runs: the results are the same ones merge
 readiness uses.
+
+### 3.7f Parallel tickets, conflicts and changes after approval (2026-11-01)
+Demo 2026-11-01: 9 merges were refused for conflicts in shared files (`src/lib/index.ts`, `web/app.js`); two attempts were
+used up by conflict-only rework; the owner was twice asked to approve a change that could not merge; README edits asked of
+a writer whose ticket awaited merge were lost and the CTO sat idle. Every rule below reads recorded fields or git; nothing
+parses model text, and the app never guesses which files a ticket will touch.
+
+- **Conflict rework does not count.** Whenever git finds that an output conflicts with the base branch tip
+  (`git merge-tree --write-tree --name-only`, `Worktrees.conflictsWith`, or the merge itself), the ticket gets
+  `base_update` with `reason: 'conflict'`: the new base is merged into the worker's worktree (conflict markers left in the
+  files) and the worker resolves them as the next output. That output is recorded with `ticket_outputs.reason =
+  'conflict'` (migration 28) and is not counted toward the 3 outputs (`TicketState.conflictReworks`; `countedOutputs =
+  output − conflictReworks`). The worker's message says so. **Cap:** `MAX_CONFLICT_REWORKS = 3` in a row
+  (`conflictStreak`, reset by any other rework and by a new attempt) are free; the next conflict counts like any rework
+  and the CTO gets `conflict_rework_limit` (batched) to serialise the colliding tickets. Checks failing on the merge
+  result (`reason: 'checks'`) are real rework and count. The CTO gets `conflict_rework` (queued) for each one.
+- **Where conflicts are found** (`ConflictWhen`): before an output's checks (so it is rebased before it is reviewed;
+  `base_update` is allowed from `checking` for a conflict), before it is offered for a merge decision (merge readiness),
+  after another merge or revert moved the base (every undecided candidate is checked again, `recheckCandidates`; those
+  held by a block wait as they are), at the owner's approval, and when merging.
+- **The owner is only offered changes that apply.** A change that does not apply cleanly to the current tip never becomes
+  an `awaiting_owner` (or `ready_to_merge`) candidate, so it is not in the Inbox or the decision bar. Approving is checked
+  again against the tip first (`MergeExecutor.ownerDecide`, now async): if it conflicts, nothing is queued or merged, the
+  ticket goes back as a conflict rework, and the 409 says so plainly ("Not merged: this change no longer applies cleanly
+  to main (now …), which moved after it was reviewed; it conflicts in … Nothing is waiting for you on this ticket now.").
+  A base that moved by the owner's own sync is caught at approval and at merge, not before (the sync does not re-check
+  candidates).
+- **Changed files, exact.** Each output records the paths it changes (`ticket_outputs.changed_paths`, `git diff
+  --name-only <tip>...<output>` when committed — the same diff that decides an empty output, §3.7d). The CTO's brief,
+  `tickets_list` and `ticket_get` show each open ticket's latest changed files and the **shared files** (changed by more
+  than one open ticket, with the tickets). Two fixed rules in the CTO's prompt: (1) do not start a ticket whose likely
+  files — the CTO's judgement, not the app's — overlap an open ticket's changed files unless it is needed now; (2) when two
+  open tickets change the same file, merge them one at a time and let the other be rebased before it is reviewed or
+  offered (the app enforces the rebase when they conflict, above).
+- **No work for a worker whose output is past it.** Fixed rule (chosen over recording late edits as a new output, which
+  would silently replace an approved candidate): `worker_message` to a ticket attempt's worker is delivered only while
+  that attempt is current and its ticket is **working**. In `checking`/`reviewing` it is refused (the findings come back
+  by themselves); in `awaiting_merge` it is refused with the way forward: `ticket_rework({ticket_id, findings})`, which
+  withdraws the candidate (`superseded`), sends the findings to the same worker as its next output (counted, like a
+  review finding; the attempt fails after output 3) and checks and reviews it again. Other phases: "takes no more work".
+  Agents that are not an attempt's worker (the QA engineer) are unaffected.
+- **Every unrecorded turn wakes the CTO:** `worker_finished` with `procedureHandles: false` (§3.4).
+- **Revert of a docs ticket:** a docs ticket has no step of its own, so a revert changes no roadmap item (it used to set the
+  first merged step back to Ready); the owner's confirmation and the CTO's `merge_reverted` message say which by
+  `tickets.kind`.
 
 ## 4. Org chart
 
@@ -732,11 +789,11 @@ Each milestone ends with automated tests on fake CLIs (no subscription use), plu
 - **The base branch** starts at the synced commit and fast-forwards to it whenever the synced commit descends from it (e.g. after the owner pulled merged work and pushed); it never rewinds. New attempts start from it, so later tickets build on earlier merges. Clean-apply checks and `git_branch_status` use it too.
 - **The executor re-checks at merge time, from recorded facts:** every merge-policy reason is evaluated again against the current base. A CTO merge needs none. An owner approval records the reason codes it was shown (`override_codes`) and covers exactly those; any new reason (e.g. a protected path added meanwhile) voids the approval and the candidate goes back to the owner with the reasons. Codes: `policy_owner`, `no_reviewers`, `reviewer_missing:*`, `reviewer_changes:*`, `reviewer_flag:*`, `ci_failed`, `ci_pending`, `ci_not_configured`, `not_clean`, `protected:<path>`, `needs_owner`, `repo_unavailable`, `git_error`.
 - **Merge, then checks on the merge result,** in the scratch worktree under the same OS sandbox. When the merge result has exactly the reviewed output's tree and its checks passed, they are not run twice (`same_tree`). No check commands → `not_configured` (only an owner override can merge then).
-- **Conflicts, or checks failing on the merge result → back to the worker** (`base_update`): the candidate is `refused`, the new base is merged into the worker's worktree with `git merge --no-commit` (conflicts stay marked in the files), the attempt's base moves to it, and the worker gets the conflicting files or the failing check as findings for its next output. That counts as an output under the attempt procedure; at output 3 the attempt fails as usual. An owner override of `ci_failed` also covers checks failing on the merge result.
-- **Owner reject** (`POST /tickets/:id/merge {decision:'reject', commitSha, note}`): the note goes to the worker as the next output's findings (same procedure). **Owner approve** (`{decision:'approve', commitSha, note?}`) returns at once; the merge runs in the project's queue. A commit SHA that is not the current candidate is refused (409).
+- **Conflicts, or checks failing on the merge result → back to the worker** (`base_update`): the candidate is `refused`, the new base is merged into the worker's worktree with `git merge --no-commit` (conflicts stay marked in the files), the attempt's base moves to it, and the worker gets the conflicting files or the failing check as findings for its next output. Failing checks count as an output under the attempt procedure (at output 3 the attempt fails as usual); a conflict is a conflict rework that does not count (up to 3 in a row, §3.7f), and conflicts are now also found before checks, before the owner is offered the change and after each merge. An owner override of `ci_failed` also covers checks failing on the merge result.
+- **Owner reject** (`POST /tickets/:id/merge {decision:'reject', commitSha, note}`): the note goes to the worker as the next output's findings (same procedure). **Owner approve** (`{decision:'approve', commitSha, note?}`) is first checked against the current base tip (a change that no longer applies is refused with a plain 409 and goes back to its worker, §3.7f); otherwise it returns at once and the merge runs in the project's queue. A commit SHA that is not the current candidate is refused (409).
 - **Done:** checks passed (or same tree) → the orchestrator sets Done with evidence `{mergeCommit, checksPassed: true}`. An owner-approved merge without passing checks is the owner's own Done, recorded with `{mergeCommit, checksPassed: false}`.
-- **After a merge:** the attempt's worker stops, its worktree and branch are removed (the merge commit keeps the history), the CTO gets a `merged` event. Earlier failed attempts keep their branches.
-- **Revert** (owner, `POST /tickets/:id/revert`): a `git revert -m 1` commit on the base branch, made the same way; the candidate becomes `reverted`, the roadmap item goes back to Ready, the CTO gets `merge_reverted`.
+- **After a merge:** the attempt's worker stops, its worktree and branch are removed (the merge commit keeps the history), the CTO gets a `merged` event, and every other undecided candidate is checked against the new tip (one that conflicts goes back to its worker, §3.7f). Earlier failed attempts keep their branches.
+- **Revert** (owner, `POST /tickets/:id/revert`): a `git revert -m 1` commit on the base branch, made the same way; the candidate becomes `reverted`, a step ticket's roadmap item goes back to Ready (a docs ticket has none; §3.7f), the base's other candidates are checked for conflicts again, the CTO gets `merge_reverted`.
   A revert that conflicts with later changes (2026-11-01) is aborted in its scratch checkout (nothing committed, the base
   branch unchanged) and refused with 409 and a plain message: the conflicting files, the later merges of this project
   (merged after it) whose merge commits changed them — ticket title, id and merge commit, newest first — any other later

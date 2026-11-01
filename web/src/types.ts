@@ -542,6 +542,8 @@ export interface OutputTimelineEntry {
   attempt: number; output: number; commit: string | null; at: string | null; filesChanged: number | null; diffStat: string | null;
   workerNodeId: string | null; report: { summary?: string; tests_run?: { command: string; result: string }[]; known_gaps?: string[];
     spec_gaps?: { item_id: string; target: 'spec' | 'design' | 'tech'; section: string | null; text: string }[] } | null;
+  /** 'conflict': produced only to resolve conflicts with a moved base branch (not counted toward the 3 outputs). Older servers omit it. */
+  reason?: 'conflict' | null;
   checks: { status: string; commands: { command: string; exitCode: number | null; timedOut: boolean }[]; tail: string | null } | null;
   reviews: { id: string; reviewer: string; role: string | null; model: string; nodeId: string | null; status: string;
     verdict: NodeReview['verdict'] | 'pending' | null; findings: ReviewFinding[]; flaggedForOwner: boolean; flagReason: string | null; error: string | null }[];

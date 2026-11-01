@@ -107,7 +107,7 @@ export function TicketView({ t, nav }: { t: Ticket; nav?: TicketNav | null }) {
   const revert = async () => {
     if (!merged) return;
     if (!(await confirmAction({ title: `Revert “${t.title}”?`, confirmLabel: 'Revert merge', danger: true,
-      body: <p>A revert commit undoes <code>{short(merged.mergeCommit)}</code> on <code>{branchName}</code>. The roadmap item goes back to Ready.</p> }))) return;
+      body: <p>A revert commit undoes <code>{short(merged.mergeCommit)}</code> on <code>{branchName}</code>. {revertEffect(t)}</p> }))) return;
     const r = await attempt(() => api.revertMerge(t.id));
     if (r) { toast('Reverted', 'info'); void refreshTickets().catch(() => {}); }
   };
@@ -138,7 +138,7 @@ export function TicketView({ t, nav }: { t: Ticket; nav?: TicketNav | null }) {
               {() => <>
                 {item && <MenuItem onSelect={() => { openStage('plan'); selectRoadmapItem(item.id); }}>Open in Plan</MenuItem>}
                 {t.state.paused && <MenuItem onSelect={() => void resume()} description="End the pause; the ticket continues where it stopped">Resume ticket</MenuItem>}
-                {merged && <MenuItem danger onSelect={() => void revert()} description={`A revert commit on ${branchName}; the item goes back to Ready`}>Revert merge…</MenuItem>}
+                {merged && <MenuItem danger onSelect={() => void revert()} description={`A revert commit on ${branchName}; ${t.kind === 'docs' ? 'no roadmap step changes' : 'the item goes back to Ready'}`}>Revert merge…</MenuItem>}
               </>}
             </Menu>
           )}
@@ -523,6 +523,14 @@ function AgentsTab({ agents, running }: { agents: AgentNode[]; running: string[]
 
 // ------------------------------------------------------------------ Log
 
+/**
+ * What a revert does besides the revert commit, by ticket kind (explicit field): a step ticket's roadmap step goes back
+ * to Ready; a docs ticket has no step of its own, so nothing on the roadmap changes.
+ */
+export const revertEffect = (t: Pick<Ticket, 'kind'>) => (t.kind === 'docs'
+  ? 'This is a documentation ticket, so no roadmap step changes.'
+  : 'Its roadmap step goes back to Ready.');
+
 /** The procedure log as sentences (a fixed table per event type; never the raw type). */
 const EVENT_TEXT: Record<string, (e: TicketLogEntry['event']) => string> = {
   start: () => 'Started',
@@ -536,7 +544,10 @@ const EVENT_TEXT: Record<string, (e: TicketLogEntry['event']) => string> = {
   escalate: e => `Escalated to you${typeof e.reason === 'string' ? `: ${e.reason}` : ''}`,
   pause: e => `Paused${typeof e.reason === 'string' && e.reason in PAUSE_LABEL ? ` (${PAUSE_LABEL[e.reason as keyof typeof PAUSE_LABEL].replace('paused: ', '')})` : ''}`,
   resume: () => 'Resumed',
-  base_update: () => `The base branch moved; the worker gets it merged in`,
+  base_update: e => (e.reason === 'conflict'
+    ? 'The base branch moved and the change conflicts; the worker resolves it (not counted toward its outputs)'
+    : 'The base branch moved; the worker gets it merged in'),
+  cto_rework: () => 'The CTO asked for changes before merging',
   owner_rejected: () => 'You sent the merge back',
   merged: e => `Merged by ${e.by === 'cto' ? 'the CTO' : 'you'}`,
   cancel: () => 'Cancelled',
@@ -613,6 +624,7 @@ function OutputEntry({ o }: { o: OutputTimelineEntry }) {
           <CommitHash sha={o.commit} />
           {o.diffStat ? <span className="num">{o.diffStat}</span> : o.filesChanged != null ? <span>{o.filesChanged} files</span> : null}
         </MetaLine></>}
+        {o.reason === 'conflict' && <> · <span data-tip="The base branch moved and the change conflicted; this output only resolves that, so it does not count toward the 3 outputs">conflict rework, not counted</span></>}
         {o.workerNodeId && <> · <LinkButton size="sm" onClick={() => selectWorkNode(o.workerNodeId)}>worker transcript</LinkButton></>}
       </p>
       {o.checks && <p className="tp-check"><StateGlyph state={o.checks.status === 'passed' ? 'done' : o.checks.status === 'failed' ? 'failed' : 'idle'} /> checks {CHECK_WORD[o.checks.status] ?? o.checks.status}</p>}

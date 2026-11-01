@@ -9,6 +9,7 @@ import type { AgentStore } from '../store.ts';
 import type { Tickets, Ticket } from '../tickets.ts';
 import { TERMINAL_STATES, type AgentNode } from '../types.ts';
 import type { CtoEvent, CtoMemory } from './memory.ts';
+import type { Db } from '../../db/index.ts';
 
 /** The brief's sections, in order. Every fresh session gets exactly these, each one present even when empty. */
 export const BRIEF_SECTIONS = [
@@ -59,8 +60,54 @@ export function renderSpecialists(s: OrchSettings): string[] {
 
 export function ticketLine(t: Ticket): string {
   const s = t.state;
-  const where = s.attempt ? ` · attempt ${s.attempt}, output ${s.output}` : '';
+  const reworks = s.conflictReworks ?? 0;
+  const where = s.attempt ? ` · attempt ${s.attempt}, output ${s.output}${reworks ? ` (${reworks} conflict rework${reworks === 1 ? '' : 's'}, not counted)` : ''}` : '';
   return `[${t.id}] "${t.title}" — ${s.phase.replace('_', ' ')}${where}${s.paused ? ` (paused: ${s.paused.reason.replace(/_/g, ' ')})` : ''} · roadmap item ${t.roadmapItemId}`;
+}
+
+/** Where a conflict rework was found (ConflictWhen in controller.ts), in words. */
+const CONFLICT_WHEN: Record<string, string> = {
+  before_checks: 'before its checks', before_offer: 'before it was offered for a merge decision', base_moved: 'after another merge moved the base',
+  at_approval: 'at the owner\'s approval', at_merge: 'when merging',
+};
+
+const OPEN = (t: Ticket) => !['merged', 'cancelled'].includes(t.state.phase);
+
+/**
+ * The paths each open ticket's latest output changes (§3.7f): `ticket_outputs.changed_paths`, recorded from git when the
+ * output was committed (`git diff --name-only <base tip>...<output>`). Exact; nothing is guessed. Tickets without a
+ * recorded output are left out.
+ */
+export function openTicketFiles(db: Db, tickets: Ticket[]): { ticket: Ticket; attempt: number; output: number; paths: string[] }[] {
+  const out: { ticket: Ticket; attempt: number; output: number; paths: string[] }[] = [];
+  for (const t of tickets.filter(OPEN)) {
+    const r = db.prepare('SELECT attempt, output, changed_paths FROM ticket_outputs WHERE ticket_id=? AND changed_paths IS NOT NULL ORDER BY attempt DESC, output DESC LIMIT 1').get(t.id) as
+      { attempt: number; output: number; changed_paths: string } | undefined;
+    if (r) out.push({ ticket: t, attempt: r.attempt, output: r.output, paths: JSON.parse(r.changed_paths) as string[] });
+  }
+  return out;
+}
+
+/** Files changed by more than one open ticket's latest output, with those tickets (path order). */
+export function sharedFiles(files: ReturnType<typeof openTicketFiles>): { path: string; tickets: Ticket[] }[] {
+  const by = new Map<string, Ticket[]>();
+  for (const f of files) for (const p of f.paths) by.set(p, [...(by.get(p) ?? []), f.ticket]);
+  return [...by].filter(([, ts]) => ts.length > 1).sort(([a], [b]) => (a < b ? -1 : 1)).map(([path, tickets]) => ({ path, tickets }));
+}
+
+/** The CTO's view of parallel work on the same files (brief, tickets_list): changed files per open ticket, then shared files. */
+export function renderChangedFiles(db: Db, tickets: Ticket[]): string {
+  const files = openTicketFiles(db, tickets);
+  if (!files.length) return 'Changed files of open tickets: none recorded yet (a ticket\'s files are recorded with its first output).';
+  const shared = sharedFiles(files);
+  return [
+    'Changed files of open tickets (latest output; exact, from git):',
+    ...files.map(f => `- [${f.ticket.id}] "${f.ticket.title}" (attempt ${f.attempt}, output ${f.output}, ${f.ticket.state.phase.replace('_', ' ')}): ${f.paths.join(', ')}`),
+    '',
+    shared.length
+      ? `Shared files (changed by more than one open ticket; merge those tickets one at a time):\n${shared.map(s => `- ${s.path}: ${s.tickets.map(t => `[${t.id}]`).join(', ')}`).join('\n')}`
+      : 'Shared files: none (no file is changed by more than one open ticket).',
+  ].join('\n');
 }
 
 export function agentLine(n: AgentNode): string {
@@ -111,6 +158,8 @@ export function renderBrief(d: BriefDeps, projectId: string): string {
     ...(renderWaiting(tree) ? ['', untrusted('roadmap', renderWaiting(tree))] : []),
     '',
     tickets.length ? `Tickets:\n${tickets.map(t => `- ${ticketLine(t)}`).join('\n')}` : 'Tickets: none.',
+    '',
+    renderChangedFiles(d.tickets.db, tickets),
   ].join('\n');
 
   sec['Reviews and merging'] = renderProjectSettings(d.projectSettings?.(projectId));
@@ -163,6 +212,9 @@ function renderEvent(e: CtoEvent, lookup: { topic: (discussionId: string) => str
       const what = e.kind === 'worker_finished' ? 'finished its turn' : e.kind === 'worker_failed' ? 'failed' : 'is waiting for input';
       return `${p.kind ?? 'worker'} "${p.name}" [${p.nodeId}]${p.ticketId ? ` on ticket ${p.ticketId}` : ''} ${what} (state ${p.state}).` +
         `${p.error ? `\nError: ${p.error}` : ''}${p.summary ? `\n${untrusted('agent-output', String(p.summary))}` : ''}` +
+        (e.kind === 'worker_finished' && p.procedureHandles === false
+          ? `\nThe app did not record this turn: ${p.ticketPhase ? `ticket ${p.ticketId} is ${String(p.ticketPhase).replace(/_/g, ' ')}, so ` : ''}no output, checks or review follow from it, and any changes it made are not part of a merge candidate. Decide what happens next (e.g. ticket_rework for an output awaiting merge, or merge what is waiting).`
+          : '') +
         '\nUse run_get / run_transcript_tail for details.';
     }
     case 'question_answered':
@@ -212,7 +264,14 @@ function renderEvent(e: CtoEvent, lookup: { topic: (discussionId: string) => str
     case 'merge_rejected':
       return `The owner rejected the merge of ticket ${p.ticketId} (commit ${String(p.commitSha).slice(0, 12)})${p.note ? `: ${p.note}` : ''}. The worker gets this as findings for its next output (or the attempt fails if it was output 3).`;
     case 'merge_reverted':
-      return `The owner reverted the merge of ticket ${p.ticketId} (${String(p.mergeCommit).slice(0, 12)}, revert ${String(p.revertCommit).slice(0, 12)}). Its roadmap item is back to Ready; do not start it again unless the owner asks.`;
+      return `The owner reverted the merge of ticket ${p.ticketId} (${String(p.mergeCommit).slice(0, 12)}, revert ${String(p.revertCommit).slice(0, 12)}). ` +
+        (p.kind === 'docs' ? 'It was a docs ticket, so no roadmap item changed.' : 'Its roadmap item is back to Ready; do not start it again unless the owner asks.');
+    case 'conflict_rework':
+      return `Ticket ${p.ticketId} conflicts with ${p.branch} (now ${String(p.baseTip).slice(0, 12)}) in ${(p.conflicts ?? []).join(', ')} (found ${CONFLICT_WHEN[p.when as string] ?? p.when}). ` +
+        `The app merged the new base into its worktree and sent it back to its worker for output ${p.output}${p.counted ? '' : ', which only resolves conflicts and does not count toward its outputs'}.`;
+    case 'conflict_rework_limit':
+      return `Ticket ${p.ticketId} "${p.title}" conflicted with the moved base ${p.reworks} times in a row (the free limit is ${p.limit}). This rework counts as output ${p.countedOutputs} of ${p.maxOutputs}. ` +
+        'Serialise the tickets that change the same files (see "Shared files" in tickets_list): merge one at a time and hold new work on those files until it lands.';
     case 'schedule':
       return `schedule: ${JSON.stringify(p)}`;
     case 'qa_ready': {

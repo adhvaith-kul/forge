@@ -8,7 +8,7 @@ import { untrusted } from '../../core/tools.ts';
 import type { AgentStore } from '../store.ts';
 import type { Tickets } from '../tickets.ts';
 import type { Harness } from '../types.ts';
-import { agentLine, ticketLine } from './brief.ts';
+import { agentLine, openTicketFiles, renderChangedFiles, sharedFiles, ticketLine } from './brief.ts';
 import type { CtoMemory } from './memory.ts';
 import { arg, clip, count, join, label, quoted, type ToolLabel, type ToolOutcome } from '../../core/toolLabel.ts';
 
@@ -34,6 +34,8 @@ export interface CtoActions {
   spawnWorker(projectId: string, a: { ticketId: string; harness: Harness; model?: string; effort?: string; instructions: string; budget?: { maxTurns?: number; tokenCap?: number }; withoutQaReason?: string }, ctx: CtoToolCtx):
     Promise<{ ok: true; nodeId: string; attempt: number; branch: string; worktree: string; note?: string } | { ok: false; code: SpawnRefusalCode; message: string }>;
   messageWorker(projectId: string, nodeId: string, text: string): string;
+  /** §3.7f: changes to an output awaiting merge (the candidate is withdrawn; the findings are the worker's next output). */
+  reworkTicket(projectId: string, ticketId: string, findings: string, ctx: CtoToolCtx): string;
   stopWorker(projectId: string, nodeId: string): Promise<string>;
   discussionReply(projectId: string, messageId: string, text: string, ctx: CtoToolCtx): string;
   usage(): Record<string, unknown>;
@@ -118,8 +120,11 @@ export function ctoTools(deps: { roadmap: Roadmap; tickets: Tickets; agents: Age
     {
       act: false,
       describe: () => label('list', { object: 'tickets' }),
-      spec: { name: 'tickets_list', description: 'Every ticket in the project with its phase, attempt and output.', parameters: obj({}) },
-      run(_a, c) { const ts = tickets.list(c.projectId); return ts.length ? ts.map(t => `- ${ticketLine(t)}`).join('\n') : 'No tickets yet. Cut one from a Ready leaf item with ticket_create.'; },
+      spec: { name: 'tickets_list', description: 'Every ticket in the project with its phase, attempt and output; then the files each open ticket\'s latest output changes (exact, from git) and the files more than one open ticket changes.', parameters: obj({}) },
+      run(_a, c) {
+        const ts = tickets.list(c.projectId);
+        return ts.length ? `${ts.map(t => `- ${ticketLine(t)}`).join('\n')}\n\n${renderChangedFiles(tickets.db, ts)}` : 'No tickets yet. Cut one from a Ready leaf item with ticket_create.';
+      },
     },
     {
       act: false,
@@ -131,8 +136,17 @@ export function ctoTools(deps: { roadmap: Roadmap; tickets: Tickets; agents: Age
         const att = tickets.attempts(t.id).map(x => `- attempt ${x.number}: ${x.outcome ?? 'active'}${x.branch ? ` · branch ${x.branch}` : ''}${x.workerNodeId ? ` · worker ${x.workerNodeId}` : ''}` +
           `${x.failureReason ? ` · ${x.failureReason}` : ''}${x.findings.length ? `\n  findings: ${x.findings.join(' | ')}` : ''}`);
         const log = tickets.log(t.id).slice(-20).map(l => `- ${l.at} ${l.event.type}: ${l.before.phase} → ${l.after.phase}`);
+        // §3.7f: this ticket's changed files (exact) and which other open tickets change the same files.
+        const files = openTicketFiles(tickets.db, tickets.list(c.projectId));
+        const mine = files.find(f => f.ticket.id === t.id);
+        const shared = mine ? sharedFiles(files).filter(s => s.tickets.some(x => x.id === t.id)) : [];
+        const changed = mine
+          ? `Changed files (attempt ${mine.attempt}, output ${mine.output}; exact, from git): ${mine.paths.join(', ')}` +
+            (shared.length ? `\nAlso changed by other open tickets:\n${shared.map(s => `- ${s.path}: ${s.tickets.filter(x => x.id !== t.id).map(x => `[${x.id}] "${x.title}"`).join(', ')}`).join('\n')}` : '\nNo other open ticket changes these files.')
+          : 'Changed files: none recorded (no output yet, or the ticket is closed).';
+        const conflictNote = t.state.conflictReworks ? `Conflict reworks this attempt: ${t.state.conflictReworks} (not counted toward its outputs; ${t.state.conflictStreak} in a row).` : '';
         return [ticketLine(t), t.instructions ? `Instructions:\n${t.instructions}` : 'Instructions: none yet.', att.length ? `Attempts:\n${att.join('\n')}` : 'Attempts: none.',
-          log.length ? `Log (latest 20):\n${log.join('\n')}` : ''].filter(Boolean).join('\n\n') + (t.escalation ? `\n\nEscalated: ${t.escalation.reason}` : '');
+          changed, conflictNote, log.length ? `Log (latest 20):\n${log.join('\n')}` : ''].filter(Boolean).join('\n\n') + (t.escalation ? `\n\nEscalated: ${t.escalation.reason}` : '');
       },
     },
     {
@@ -292,8 +306,15 @@ export function ctoTools(deps: { roadmap: Roadmap; tickets: Tickets; agents: Age
     {
       act: true,
       describe: (a, c) => label('send', { noun: 'message to', ...runObj(c.projectId, a.run_id), detail: quoted(a.text) }),
-      spec: { name: 'worker_message', description: 'Send a message to a running worker (answers, clarifications, revision requests).', parameters: obj({ run_id: S('Worker agent id'), text: S('Message') }, ['run_id', 'text']) },
+      spec: { name: 'worker_message', description: 'Send a message to a running worker (answers, clarifications, revision requests). A ticket\'s worker gets messages only while its ticket is working (producing an output): what it changes afterwards would be recorded nowhere. Refused otherwise, with the reason; for an output that awaits merge use ticket_rework.', parameters: obj({ run_id: S('Worker agent id'), text: S('Message') }, ['run_id', 'text']) },
       run(a, c) { return actions.messageWorker(c.projectId, String(a.run_id), str(a.text, 'text')); },
+    },
+    {
+      act: true,
+      describe: (a, c) => label('request', { noun: 'changes to', ...ticketObj(c.projectId, a.ticket_id), detail: quoted(a.findings) }),
+      spec: { name: 'ticket_rework', description: 'Ask for changes to a ticket\'s output that awaits merge (approved, not merged yet). Its merge candidate is withdrawn and your findings go to the same worker as its next output, which is checked and reviewed again before it can merge. Counts as an output like any review finding (the attempt fails after output 3). Refused unless the ticket awaits merge.',
+        parameters: obj({ ticket_id: S('Ticket id'), findings: S('What must change, stated so the worker can act on it') }, ['ticket_id', 'findings']) },
+      run(a, c) { const r = actions.reworkTicket(c.projectId, ownTicket(c.projectId, a.ticket_id).id, str(a.findings, 'findings', 8000), c); actions.changed(c.projectId, 'tickets'); return r; },
     },
     {
       act: true,

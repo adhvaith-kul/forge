@@ -41,7 +41,9 @@ export type CtoEventKind =
   // S4: specialists. QA tests ready (red check passed) or failed; a worker's change to the QA tests undone; the writer's output.
   | 'qa_ready' | 'qa_failed' | 'qa_tests_protected' | 'writer_done'
   // Build → Define feedback (§2.2a): a worker's typed spec gaps; the owner resolved a blocked item without a question.
-  | 'spec_gap_reported' | 'block_resolved';
+  | 'spec_gap_reported' | 'block_resolved'
+  // §3.7f: an output sent back only to resolve conflicts with the moved base; the free conflict reworks in a row used up.
+  | 'conflict_rework' | 'conflict_rework_limit';
 export interface CtoEvent { seq: number; projectId: string; kind: CtoEventKind; payload: Record<string, any>; createdAt: string; turnId: string | null; deliveredAt: string | null }
 export interface CtoTurn { id: string; projectId: string; rootId: string; sessionId: string; fresh: boolean; startSeq: number; status: 'running' | 'done' | 'failed'; createdAt: string; endedAt: string | null }
 export interface CtoMessage { id: string; projectId: string; role: 'owner' | 'cto' | 'app'; text: string; turnId: string | null; createdAt: string }

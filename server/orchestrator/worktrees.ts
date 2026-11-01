@@ -184,6 +184,21 @@ export class Worktrees {
     throw new WorktreeError(`git merge-tree failed: ${r.stderr.trim().split('\n')[0] || `exit ${r.code}`}`);
   }
 
+  /**
+   * The paths that conflict when `branch` is merged into `target` (git merge-tree's conflicted-file list; nothing is
+   * written to any branch or worktree). Empty = it merges cleanly.
+   */
+  async conflictsWith(repoPath: string, target: string, branch: string): Promise<string[]> {
+    if (target.startsWith('-') || branch.startsWith('-')) throw new WorktreeError('Invalid ref.');
+    const r = await git(['merge-tree', '--write-tree', '--name-only', '--no-messages', '-z', target, branch], { cwd: repoPath, timeoutMs: 120_000 });
+    if (r.code === 0) return [];
+    if (r.code !== 1) throw new WorktreeError(`git merge-tree failed: ${r.stderr.trim().split('\n')[0] || `exit ${r.code}`}`);
+    // -z output: the tree id, then each conflicted path, NUL-terminated.
+    const paths = r.stdout.split('\0').slice(1).filter(Boolean);
+    if (!paths.length) throw new WorktreeError('git merge-tree reported a conflict without naming a file.');
+    return [...new Set(paths)].sort();
+  }
+
   // ------------------------------------------------------------------------------------------- merging (O4)
 
   /**

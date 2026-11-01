@@ -159,6 +159,8 @@ export function ticketContext(t: Ticket, deps: TicketContextDeps): TicketContext
 export interface OutputTimelineEntry {
   attempt: number; output: number; commit: string | null; at: string | null; filesChanged: number | null; diffStat: string | null;
   workerNodeId: string | null; report: unknown;
+  /** "conflict": produced only to resolve conflicts with a moved base (not counted toward the output limit, §3.7f). */
+  reason: 'conflict' | null;
   checks: { status: string; commands: { command: string; exitCode: number | null; timedOut: boolean }[]; tail: string | null } | null;
   reviews: { id: string; reviewer: string; role: string | null; model: string; nodeId: string | null; status: string;
     verdict: NodeReview['verdict'] | 'pending' | null; findings: Finding[]; flaggedForOwner: boolean; flagReason: string | null; error: string | null }[];
@@ -181,7 +183,8 @@ export function outputsTimeline(d: TimelineDeps): OutputTimelineEntry[] {
     const m = d.merges.filter(same).at(-1);
     const tail = c?.results.map(r => r.tail ?? '').filter(Boolean).join('\n').slice(-4000) || null;
     return {
-      attempt, output, commit: o?.commitSha ?? null, at: o?.createdAt ?? null, filesChanged: m ? m.changedPaths.length : null, diffStat: m?.diffStat ?? null,
+      attempt, output, commit: o?.commitSha ?? null, at: o?.createdAt ?? null, filesChanged: m ? m.changedPaths.length : o?.changedPaths ? o.changedPaths.length : null, diffStat: m?.diffStat ?? null,
+      reason: o?.reason ?? null,
       workerNodeId: o?.workerNodeId ?? null, report: o?.report ?? null,
       checks: c ? { status: c.status, commands: c.results.map(r => ({ command: r.command, exitCode: r.exitCode, timedOut: r.timedOut })), tail } : null,
       reviews: d.reviews.filter(same).filter(r => r.status !== 'cancelled' && r.status !== 'skipped').map(r => {
