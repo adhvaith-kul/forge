@@ -65,9 +65,10 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 /* ---------- the conversation (RoomConversation) ---------- */
 /* Every page's frame is <main className="chat page-main">; narrow conversations collapse the participants to "n ▾". */
 .chat { container: chat / inline-size; }
-/* Participants: their avatars ▾; "n ▾" in a narrow header. */
+/* Participants: their role marks (at most four, then "+n") ▾; "n ▾" in a narrow header. */
 .mode-chip::after { content: ""; display: inline-block; width: 1ch; height: 1em; vertical-align: -0.15em; margin-left: .5ch; background: var(--ink-3); -webkit-mask: var(--chevron) center / .9em no-repeat; mask: var(--chevron) center / .9em no-repeat; transform: rotate(90deg); }
-.people-avatars { display: inline-flex; gap: .5ch; }
+.people-avatars { display: inline-flex; align-items: center; gap: var(--gx-4); }
+.people-more { color: var(--ink-2); font-size: var(--text-small); font-variant-numeric: tabular-nums; }
 .people-avatar { position: relative; display: inline-grid; }
 .people-count { display: none; font-variant-numeric: tabular-nums; }
 .pbadge-dot { position: absolute; right: -3px; top: -3px; width: 7px; height: 7px; background: var(--info); box-shadow: 0 0 0 2px var(--canvas); }
@@ -76,7 +77,7 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .pp-list { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
 .pp-list .pp-row { width: 100%; }
 .pp-row { display: grid; grid-template-columns: auto auto 1fr; grid-template-areas: "av name role" "av model model"; align-items: baseline; gap: 0 1ch; text-align: left; }
-.pp-row .avatar { grid-area: av; align-self: start; }
+.pp-row .role-mark { grid-area: av; align-self: start; }
 .pp-row-name { grid-area: name; font-weight: var(--w-strong); }
 .pp-row-role { grid-area: role; color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pp-row-model { grid-area: model; font-size: var(--text-small); color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -106,7 +107,6 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .msg { position: relative; display: flex; flex-direction: column; gap: var(--py-4); padding: var(--s-2) 0; }
 .msg > * { min-width: 0; }
 .msg + .msg, .msg-retried + .msg, .msg + .msg-retried { margin-top: var(--s-2); }
-.msg-avatar { display: none; }
 /* Yours: a box on the right, at most ~80% wide; the header shows only on hover (time, recipients). */
 .msg-owner { align-items: flex-end; }
 .msg-owner > .msg-body { max-width: min(80%, 72ch); padding: var(--py-6) var(--sx-4); border-radius: var(--r-box); background: var(--msg-owner); }
@@ -119,6 +119,8 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 @keyframes flash { 0%, 50% { background: var(--surface-hover); } 100% { background: transparent; } }
 .msg-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 var(--sx-2); min-height: 20px; font-size: var(--text-small); line-height: 20px; }
 .msg-name { font-size: var(--text-ui); font-weight: var(--w-medium); }
+/* The role mark sits inline before the name, centred on the 20px name line, closer to the name than the other parts. */
+.msg-head > .role-mark { align-self: center; margin-right: calc(var(--sx-1) - var(--sx-2)); }
 .msg-you { color: var(--ink); }
 .msg-role, .msg-time, .msg-meta, .msg-to { color: var(--ink-3); }
 .msg-seq { font-variant-numeric: tabular-nums; }
@@ -209,7 +211,6 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .to-label { color: var(--ink-3); }
 .to-label::after { content: ":"; }
 .to-name { display: inline-flex; align-items: center; gap: .5ch; color: var(--ink); }
-.to-name .avatar { width: 2ch !important; height: 14px !important; font-size: 8px !important; }
 .composer-newtopic.btn { border-color: transparent; background: none; color: var(--ink-2); }
 .composer-newtopic.btn:hover:not(:disabled) { background: var(--surface-hover); color: var(--ink); }
 /* Send: Conductor's small square — ink on the box when there is text, quiet when empty. */
@@ -245,7 +246,6 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .model-picker.is-full { grid-template-columns: 2fr 1fr; }
 .model-picker.is-compact { grid-template-columns: minmax(0, 1fr) 17ch; gap: 1ch; }
 .model-picker.is-stack { grid-template-columns: 1fr; }
-.avatar-all { width: 2ch; height: 16px; background: transparent; color: var(--ink-2); font-size: var(--text-micro); box-shadow: inset 0 0 0 1px var(--line-strong); }
 
 /* ---------- documents (components/Documents.tsx): Define's spec, Design's document, Plan's technical design ---------- */
 .docs-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: var(--s-4) var(--sx-4); padding: var(--s-4) var(--pane-gutter) var(--s-8); }

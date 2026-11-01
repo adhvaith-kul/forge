@@ -70,13 +70,34 @@ every text role on canvas, sidebar, surface and hover (status words also on thei
 | `--approved-fill`, `--draft-fill`, `--danger-fill`, `--info-fill`, `--tint-pct` | the hues tints are mixed from, and how much |
 | `--syn-*` | code highlighting (keyword, string, number, function, type, comment, attr) |
 | `--avatar-1…6`, `--avatar-N-name` | participant colours and their AA text variant |
+| `--mark-pct` | how much of a participant's colour tints its role mark (17% dark, 14% light) |
 | `--series-1…4` | usage charts: Claude, ChatGPT, OpenRouter, fake |
 
 **Derived** (`tokens.css`): `--approved-tint`, `--draft-tint`, `--info-tint`, `--danger-tint` mix the matching fill
 into the canvas by `--tint-pct` (14% dark, 12% light). `--accent-tint` is the selection grey (`--sel-bg`) and
 `--accent-tint-2` the hover surface, so a pressed or chosen control is neutral, not coloured. `--msg-owner` (your
 messages) is the hover surface; `--msg-hover` is a 3% ink wash; `--scrim` mixes the desk. Participant colours appear
-only on names and avatars.
+only on names, role marks and the To: chip's dots.
+
+### Participants: role marks
+An agent is told apart by three things that agree: its **colour**, its **role mark** and its **name** (in the colour's
+AA text variant). The role mark (`RoleMark`, `ui/Display.tsx`) is a rounded square (`--r-mark`, 5px) tinted with the
+participant's colour (`--mark-pct` of its fill mixed into `--canvas`) holding the **Lucide icon of its role** drawn in
+the participant's name colour, or its **initials** (semibold, ≥ 10px, the name colour with 15% ink) when it has no icon.
+- **The icon is an explicit field**, `participants.icon`: one of a fixed list (`server/core/role-icons.ts`, mirrored in
+  `web/src/roleIcons.ts`; a test keeps them equal) or null. It is never derived from the role title. New rooms set it for
+  their built-in members (PM `pm`, Tech Lead `tech-lead`, Designer `designer`), the role presets name theirs, the CTO is
+  `cto`, and the owner picks it in Chat settings → Agents (`RoleIconPicker`: the marks in a grid of radios, plus
+  Initials). Migration 21 backfilled existing rows by exact built-in role title only.
+- **Icons** (`ROLE_GLYPHS`, `ui/Icon.tsx`): pm ClipboardList · tech-lead CodeXml · designer PenTool · cto Compass ·
+  engineer Wrench · reviewer Eye · qa FlaskConical · security ShieldCheck · writer PenLine · researcher BookOpen ·
+  analyst ChartLine · generic Bot (the org chart's glyphs where a role appears in both).
+- **Sizes:** 20px inline before the name in a message's name line (no avatar column), in the room header's stack (no
+  overlap, a 4px gap, at most four then "+n"), the agents menu, the Welcome card, @-suggestions and recipient lists and
+  the settings legends; 24px in an agent's popover head and the picker. Never smaller than 18px. The message box's To:
+  chip uses an 8px dot in the colour (`ParticipantDot`) beside the name instead.
+- **Contrast** (palette slots, both modes): the icon on its tint is ≥ 6.2:1 dark and ≥ 4.3:1 light (graphics need 3:1);
+  initials are ≥ 7.0:1 dark and ≥ 5.1:1 light (text needs 4.5:1).
 
 **Links** are ink with a thin underline at reduced strength that firms up on hover (`.md a` in `base.css`,
 `.link-inline` in `ui.css`); a `title` link underlines on hover.
@@ -216,7 +237,7 @@ here, add it to `web/src/ui` and here first.
 | A gauge | `Meter` (`value`, `tone`, `size="sm"`): a solid rounded bar on a quiet track, a tick at the right end marking the limit |
 | A chart colour | `SeriesSwatch` |
 | A kind label | `Tag` (`warn`, `accent`, `info`) |
-| A participant | `Avatar` (participant lists and the To: line; not on messages), `ParticipantName` |
+| A participant | `RoleMark` (role icon or initials; see Participants: role marks), `ParticipantName`, `ParticipantDot` (the To: chip), `RoleIconPicker` |
 | A count | `.count-badge` / `.section-h-count` (neutral pill); `.nav-count`, `.seg-count` (plain amber number: "to you"); `.tab-count` (amber badge) |
 | Facts on one line | `MetaLine` (`tone="meta"` for machine facts), `CommitHash` |
 | Folding | `Twisty` (one chevron for everything that folds), `Collapsible` ("Show n more lines"), `HelpToggle` / `HelpPanel` / `HelpDisclosure` ("How to read this"; no legend is always on) |
@@ -333,9 +354,9 @@ measure, centred. Header pieces are separate exports: `RoomParticipants { onSett
   `⌄ <title> · <date> · <n> decisions · <Document> v<n> · <n> roadmap changes` (`chapters.ts dividerParts`; each part
   only when the records have it). Unfolded: the confirmed summary, then the messages, read-only. The current chapter's
   divider carries the day of its first message ("Chapter 4 · Today"); later day changes get their own divider.
-- **Messages** (`components/MessageItem.tsx`, `app.css` messages block): no avatars. **Your messages** are raised boxes
+- **Messages** (`components/MessageItem.tsx`, `app.css` messages block): no avatar column. **Your messages** are raised boxes
   on the right (`--msg-owner`, at most 80% or 72ch wide); their recipients and time show on hover. **An agent's reply**
-  is plain text (`Prose`) under a name line — name in the participant's colour, role, time; model, effort and sequence
+  is plain text (`Prose`) under a name line — a 20px role mark inline before the name, name in the participant's colour, role, time; model, effort and sequence
   number on hover. Reply, Copy, Edit and resend, Retry float in a small toolbar over the message's top right on hover or
   focus. Replies over 24 lines are cut with "Show n more lines" (`messageFooter.ts`). `test/ui-consistency.test.ts`
   checks that your messages are boxes on the right and replies have no box.

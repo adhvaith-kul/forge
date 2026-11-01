@@ -1,8 +1,8 @@
 // The component set (docs/DESIGN.md). Screens use only these, plus layout classes from styles/app.css.
 export { Button, IconButton, cx } from './Button.tsx';
-export { Field, Checkbox, Switch, RadioGroup, Stepper, Segmented } from './Field.tsx';
+export { Field, Checkbox, Switch, RadioGroup, Stepper, Segmented, RoleIconPicker } from './Field.tsx';
 export { Dialog } from './Dialog.tsx';
-export { Tabs, Status, Avatar, Banner, Toast, EmptyState, ClaudeStar, SectionHeader, Card, Tag, ParticipantName, Prose, Collapsible, HelpToggle, HelpPanel, HelpDisclosure, type CardProps, type StatusKind } from './Display.tsx';
+export { Tabs, Status, RoleMark, ParticipantDot, Banner, Toast, EmptyState, ClaudeStar, SectionHeader, Card, Tag, ParticipantName, Prose, Collapsible, HelpToggle, HelpPanel, HelpDisclosure, type CardProps, type StatusKind } from './Display.tsx';
 export { Icon } from './Icon.tsx';
 export { StateGlyph, TreeTable, type TreeColumn, type TreeRowSpec, type TreeSection } from './Tree.tsx';
 export { ChartBox, ChartSlot, LaneGrid, SidePane, PhasePipeline, type ChartTone, type LaneGridColumn, type PipelineStep } from './Chart.tsx';

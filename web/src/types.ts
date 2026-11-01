@@ -1,4 +1,5 @@
 // Mirrors of the server's JSON shapes (server/core/store.ts, server/providers/types.ts).
+import type { RoleIcon } from './roleIcons.ts';
 export type Mode = 'manual' | 'auto' | 'settle';
 export type Effort = 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 export type ProviderId = 'chatgpt' | 'claude-cli' | 'openrouter' | 'fake';
@@ -28,6 +29,8 @@ export interface Group {
 export interface Participant {
   id: string; groupId: string; name: string; handle: string; provider: ProviderId; model: string; effort: Effort | null;
   roleTitle: string; rolePrompt: string; color: string; position: number; active: boolean;
+  /** The role icon (web/src/roleIcons.ts), chosen explicitly; null shows initials. */
+  icon: RoleIcon | null;
 }
 export interface Discussion {
   id: string; groupId: string; topic: string; status: 'active' | 'wrapping' | 'ended'; mode: Mode; autoLimit: number;
