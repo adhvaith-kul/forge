@@ -1,7 +1,9 @@
-// Form controls: Field (label + control + hint/error), Checkbox, Switch, RadioGroup, Stepper, Segmented.
+// Form controls: Field (label + control + hint/error), Checkbox, Switch, RadioGroup, Stepper, Segmented, RoleIconPicker.
 import { useEffect, useId, useState, type InputHTMLAttributes, type ReactNode } from 'react';
 import { cx } from './Button.tsx';
 import { Icon } from './Icon.tsx';
+import { RoleMark } from './Display.tsx';
+import { ROLE_ICONS, ROLE_ICON_LABEL, type RoleIcon } from '../roleIcons.ts';
 
 /** Wraps one input/select/textarea with its label, a hint and an error. */
 export function Field({ label, hint, error, children, className }: {
@@ -111,6 +113,32 @@ export function RadioGroup<V extends string>({ value, onChange, options, label }
           </span>
         </label>
       ))}
+    </fieldset>
+  );
+}
+
+/**
+ * A participant's role icon: the fixed list drawn as the marks themselves, plus "Initials" (no icon), in a small grid.
+ * Native radios, so Tab enters the group and the arrow keys move the choice; each mark's name is its label and tooltip.
+ */
+export function RoleIconPicker({ value, onChange, name, color, label = 'Icon' }: {
+  value: RoleIcon | null; onChange: (v: RoleIcon | null) => void; name: string; color?: string; label?: string;
+}) {
+  const group = useId();
+  const options: { value: RoleIcon | null; label: string }[] = [
+    ...ROLE_ICONS.map(i => ({ value: i, label: ROLE_ICON_LABEL[i] })), { value: null, label: 'Initials' },
+  ];
+  return (
+    <fieldset className="role-picker">
+      <legend className="field-label">{label}</legend>
+      <div className="role-picker-grid">
+        {options.map(o => (
+          <label key={o.value ?? 'initials'} className="role-picker-option" data-tip={o.label}>
+            <input type="radio" name={group} checked={o.value === value} onChange={() => onChange(o.value)} aria-label={o.label} />
+            <RoleMark p={{ name, color, icon: o.value }} size={24} />
+          </label>
+        ))}
+      </div>
     </fieldset>
   );
 }

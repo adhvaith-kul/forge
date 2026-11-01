@@ -3,7 +3,7 @@ import { ApiError, api, type NewParticipant } from '../api.ts';
 import { attempt, loadUsage, createProject, getState, lastModelFor, loadGroups, refreshGroup, refreshProviders, rememberModel, setState, toast, useStore } from '../store.ts';
 import type { DefaultsProvider, Effort, Mode, ModelCatalog, OpenRouterAccountView, Participant } from '../types.ts';
 import { EFFORT_LABEL, LIMIT_RESET_LABEL, MODE_DESC, MODE_LABEL, PALETTE, ROLE_PRESETS, planLabel, providerLabel, usd } from '../lib.ts';
-import { Avatar, Button, Checkbox, Dialog, Field, Select, Status, Stepper, Tabs, confirmAction, type ListOption } from '../ui/index.ts';
+import { RoleMark, RoleIconPicker, Button, Checkbox, Dialog, Field, Select, Status, Stepper, Tabs, confirmAction, type ListOption } from '../ui/index.ts';
 
 // ------------------------------------------------------------------ catalogs
 
@@ -125,7 +125,7 @@ function draftFor(provider: string, i: number, preset: string, name?: string): D
     key: crypto.randomUUID(), name: name ?? pr?.name ?? `Agent${i + 1}`, provider,
     // E1: preselect only the default model or the one the owner last chose for this provider; otherwise "Choose a model".
     model: last?.model ?? '', effort: last?.effort ?? null,
-    roleTitle: pr?.title ?? '', rolePrompt: pr?.prompt ?? '', color: PALETTE[i % PALETTE.length], preset: pr ? preset : 'custom', customize: false,
+    roleTitle: pr?.title ?? '', rolePrompt: pr?.prompt ?? '', icon: pr?.icon ?? null, color: PALETTE[i % PALETTE.length], preset: pr ? preset : 'custom', customize: false,
   };
 }
 
@@ -163,19 +163,21 @@ export function GroupSettingsDialog({ onClose, participantId }: { onClose: () =>
 }
 
 function ParticipantEditor({ p }: { p: Participant }) {
-  const [d, setD] = useState({ name: p.name, model: p.model, effort: p.effort, roleTitle: p.roleTitle, rolePrompt: p.rolePrompt, color: p.color, active: p.active });
-  const dirty = JSON.stringify(d) !== JSON.stringify({ name: p.name, model: p.model, effort: p.effort, roleTitle: p.roleTitle, rolePrompt: p.rolePrompt, color: p.color, active: p.active });
+  const saved = { name: p.name, model: p.model, effort: p.effort, roleTitle: p.roleTitle, rolePrompt: p.rolePrompt, color: p.color, icon: p.icon, active: p.active };
+  const [d, setD] = useState(saved);
+  const dirty = JSON.stringify(d) !== JSON.stringify(saved);
   const save = async () => {
     const ok = await attempt(() => api.updateParticipant(p.id, d));
     if (ok) { rememberModel(p.provider, d.model, d.effort); await refreshGroup(); toast('Agent saved', 'info'); }
   };
   return (
     <fieldset className="participant-card" id={`participant-${p.id}`}>
-      <legend><Avatar name={d.name} color={d.color} size={22} /><span>{d.name}</span><span className="meta-line"><span>@{p.handle}</span><span>{providerLabel(p.provider)}</span></span></legend>
+      <legend><RoleMark p={d} /><span>{d.name}</span><span className="meta-line"><span>@{p.handle}</span><span>{providerLabel(p.provider)}</span></span></legend>
       <div className="grid-2">
         <Field label="Name"><input value={d.name} onChange={e => setD({ ...d, name: e.target.value })} /></Field>
         <Field label="Role title"><input data-role-title value={d.roleTitle} onChange={e => setD({ ...d, roleTitle: e.target.value })} /></Field>
       </div>
+      <RoleIconPicker value={d.icon} onChange={icon => setD(x => ({ ...x, icon }))} name={d.name} color={d.color} />
       <ModelPicker provider={p.provider} model={d.model} effort={d.effort} onChange={(model, effort) => setD(x => ({ ...x, model, effort }))} />
       <Field label="Role instructions"><textarea rows={4} value={d.rolePrompt} onChange={e => setD({ ...d, rolePrompt: e.target.value })} /></Field>
       <div className="row">
@@ -205,6 +207,7 @@ function AddParticipant({ groupId }: { groupId: string }) {
       </div>
       <ModelPicker provider={d.provider} model={d.model} effort={d.effort} onChange={(model, effort) => setD(x => x && ({ ...x, model, effort }))} />
       <Field label="Role title"><input value={d.roleTitle} onChange={e => setD({ ...d, roleTitle: e.target.value })} /></Field>
+      <RoleIconPicker value={d.icon} onChange={icon => setD(x => x && ({ ...x, icon }))} name={d.name} color={d.color} />
       <Field label="Role instructions"><textarea rows={4} value={d.rolePrompt} onChange={e => setD({ ...d, rolePrompt: e.target.value })} /></Field>
       <div className="row">
         <Button size="sm" onClick={() => setOpen(false)}>Cancel</Button>
@@ -225,7 +228,7 @@ function OverrideEditor({ p, discussionId, override }: { p: Participant; discuss
   const [effort, setEffort] = useState<Effort | null>(override && 'effort' in override ? override.effort ?? null : p.effort);
   return (
     <fieldset className="participant-card">
-      <legend><Avatar name={p.name} color={p.color} size={20} /><span>{p.name}</span><span className="meta-line"><span>Chat default: {p.model}{p.effort ? ` · ${EFFORT_LABEL[p.effort] ?? p.effort}` : ''}</span></span></legend>
+      <legend><RoleMark p={p} /><span>{p.name}</span><span className="meta-line"><span>Chat default: {p.model}{p.effort ? ` · ${EFFORT_LABEL[p.effort] ?? p.effort}` : ''}</span></span></legend>
       <Checkbox label="Use different settings in this chapter" checked={on} onChange={async e => {
         setOn(e.target.checked);
         if (!e.target.checked && override) await attempt(() => api.clearOverride(discussionId, p.id));

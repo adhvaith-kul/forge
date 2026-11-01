@@ -175,8 +175,8 @@ export class Rooms {
     const def = this.d.groupDefaults?.() ?? {};
     const gpt = await this.d.modelFor('chatgpt');
     const claude = await this.d.modelFor('claude-cli');
-    const pm = gpt ? { name: 'PM', handle: 'PM', provider: 'chatgpt' as ProviderId, model: gpt.model, effort: gpt.effort, roleTitle: 'Product Manager', rolePrompt: PM_PROMPT, color: colors.pm } : null;
-    const tl = (prompt: string) => (claude ? { name: 'Tech Lead', handle: 'TechLead', provider: 'claude-cli' as ProviderId, model: claude.model, effort: claude.effort, roleTitle: 'Technical Lead', rolePrompt: prompt, color: colors.tl } : null);
+    const pm = gpt ? { name: 'PM', handle: 'PM', provider: 'chatgpt' as ProviderId, model: gpt.model, effort: gpt.effort, roleTitle: 'Product Manager', rolePrompt: PM_PROMPT, color: colors.pm, icon: 'pm' as const } : null;
+    const tl = (prompt: string) => (claude ? { name: 'Tech Lead', handle: 'TechLead', provider: 'claude-cli' as ProviderId, model: claude.model, effort: claude.effort, roleTitle: 'Technical Lead', rolePrompt: prompt, color: colors.tl, icon: 'tech-lead' as const } : null);
     const designer = this.d.designer(projectId);
     // Lead first (position 0); members after.
     const people = stage === 'define' ? [pm, tl(TL_PROMPT)]
