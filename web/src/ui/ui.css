@@ -361,6 +361,8 @@ select.control, .field select, .kb-form select { padding-right: 3ch; }
 .row-btn:hover:not(:disabled):not(.is-selected) { background: var(--surface-hover); }
 .row-btn.is-selected { background: var(--sel-bg); color: var(--sel-ink); }
 .row-btn.is-selected :is(.hint, .muted) { color: inherit; }
+/* Secondary text on the selection grey reads at ink-2: ink-3 there measures 4.3:1 (dark) and 4.4:1 (light), under AA's 4.5. */
+:is(.row-btn.is-selected, .segmented button[aria-checked="true"], .tab.is-selected) :is(.stage-status, .nav-status.tone-neutral, .tab-meta) { color: var(--ink-2); }
 .row-btn:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }   /* rows sit flush in clipped lists: the ring goes inside */
 
 /* Chip: a compact trigger in a header or toolbar. */
