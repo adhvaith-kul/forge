@@ -5,7 +5,7 @@ export type Palette = 'tokyonight' | 'kanagawa' | 'catppuccin';
 export type ModePref = 'system' | 'light' | 'dark';
 export type TextSize = 90 | 100 | 110 | 120;
 export type LineSpacing = 'tight' | 'normal' | 'relaxed';
-export type Density = 'grid' | 'compact' | 'comfortable';
+export type Density = 'compact' | 'comfortable';
 export type MotionPref = 'system' | 'reduce' | 'full';
 export interface Appearance {
   palette: Palette; mode: ModePref;

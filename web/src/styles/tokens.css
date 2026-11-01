@@ -64,6 +64,7 @@
 
   /* glyphs */
   --glyph-prompt: "❯";
+  --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9 6l6 6-6 6'/%3E%3C/svg%3E");
   --glyph-brand: "◆";
 
   /* motion: only in response to the user (plus the activity spinner) */
@@ -85,19 +86,17 @@
   --owner-glyph: var(--ink-3);
 }
 
-/* Grid density (Settings → Appearance → Density: Grid, the default): everything snaps to the character grid like a real
-   terminal UI. One row is one line (--lh-ui): every row and line height is one row, vertical spacing is 0 or whole rows,
-   horizontal spacing whole ch, square corners. Documents keep their serif measure. */
-:root[data-density="grid"] {
+/* Compact density (Settings → Appearance → Density: Compact, the default): the terminal look — one text row per line, whole-ch
+   horizontal spacing, square corners — with real vertical breathing room. No spacing step is ever zero: controls keep their
+   small paddings, the smallest gap is a quarter row, larger gaps are half and whole rows. (Replaces the strict Grid density,
+   whose zero vertical paddings glued labels to the boxes below them.) Documents keep their serif measure. */
+:root[data-density="compact"] {
   --row-line: var(--lh-ui);
-  /* Text keeps its sizes (small text stays small, so lines do not wrap more); every line height is one grid row. */
+  /* Text keeps its sizes; every line height is one row (the reading look of the chat and panes). */
   --lh-micro: var(--lh-ui); --lh-small: var(--lh-ui); --lh-chat: var(--lh-ui); --lh-code: var(--lh-ui); --lh-code-sm: var(--lh-ui);
-  --row-xs: var(--row-line); --row-sm: var(--row-line); --row: var(--row-line); --row-md: var(--row-line); --row-lg: var(--row-line); --row-xl: var(--row-line);
-  --py-1: 0px; --py-2: 0px; --py-3: 0px; --py-4: 0px; --py-5: 0px; --py-6: 0px;
   --px-1: 1ch; --px-2: 1ch; --px-3: 1ch; --px-4: 1ch; --px-5: 1ch; --px-6: 1ch;
   --gx-1: 1ch; --gx-2: 1ch; --gx-3: 1ch; --gx-4: 1ch; --gx-5: 1ch; --gx-6: 1ch;
-  /* Small gaps are half a row (room between a heading, its text and its buttons); larger gaps stay whole rows. */
-  --s-1: 0px; --s-2: calc(0.5 * var(--row-line)); --s-3: calc(0.5 * var(--row-line)); --s-4: var(--row-line); --s-6: var(--row-line); --s-8: calc(2 * var(--row-line));
+  --s-1: calc(0.25 * var(--row-line)); --s-2: calc(0.5 * var(--row-line)); --s-3: calc(0.5 * var(--row-line)); --s-4: var(--row-line); --s-6: var(--row-line); --s-8: calc(2 * var(--row-line));
   --sx-1: 1ch; --sx-2: 1ch; --sx-3: 1ch; --sx-4: 2ch; --sx-6: 2ch; --sx-8: 3ch;
   --r-control: 0px; --r-pane: 0px;
   --header-h: calc(2 * var(--lh-ui));

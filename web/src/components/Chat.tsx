@@ -11,8 +11,7 @@ import {
   RadioGroup, Submenu, confirmAction,
   Chip,
   Card,
-  Prose, LinkButton, RowButton,
-} from '../ui/index.ts';
+  Prose, LinkButton, RowButton, Twisty } from '../ui/index.ts';
 import { LiveRun, MessageItem } from './MessageItem.tsx';
 import { groupsInStage } from '../routes.ts';
 import { Composer } from './Composer.tsx';
@@ -213,7 +212,7 @@ function ParticipantsMenu({ people, d, onSettings }: { people: Participant[]; d?
           ))}
         </span>
         <span className="people-count" aria-hidden="true">{people.length}</span>
-        <span className="people-caret" aria-hidden="true">▾</span>
+        <Twisty open />
       </Button>
     )}>
       {close => <ParticipantsPanel people={people} d={d} close={close} onEditRole={id => { close(); onSettings(id); }} />}
