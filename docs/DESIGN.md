@@ -1,13 +1,10 @@
 # Assembly Line design system
 
-**Direction (owner, 2026-11-01): a calm professional tool, modelled on Conductor** (the Mac app for running parallel
-coding agents). Usability comes first; style serves reading and steering long conversations and reviewing their
-output. From Conductor we took the layout (a sidebar and the page edge to edge, panes divided by one hairline), the
-neutral palette where colour marks state only, Geist for everything, Lucide icons, the sidebar's organisation, the
-message and message-box style, and a green action for "this is ready" (its Merge button). Components are our own small
-set on design tokens in plain CSS, with no UI library. From ChatGPT's documents we took how a conversation shows its
-output: closed, beside the chat, or in full view. Earlier directions are history only: the 2026-10-31 Slack/Inter
-direction is superseded, and `docs/DESIGN-TERMINAL.md` records the 2026-10-30 terminal direction.
+**Direction (owner, 2026-11-01): a calm professional tool.** Usability comes first; style serves reading and steering
+long conversations and reviewing their output. Every value comes from **one named reference per area, never an
+average** (below), and the owner's decisions where the references disagree. Components are our own small set on design
+tokens in plain CSS, with no UI library. Earlier directions are history only: the 2026-10-31 Slack/Inter direction is
+superseded, and `docs/DESIGN-TERMINAL.md` records the 2026-10-30 terminal direction.
 
 ## Brief
 - **Subject:** a workspace where one founder runs a software project with AI agents through four stages — Define,
@@ -16,71 +13,180 @@ direction is superseded, and `docs/DESIGN-TERMINAL.md` records the 2026-10-30 te
 - **Primary job:** read and steer long technical conversations, review what the agents produce, and answer what waits
   for the owner — quickly and with confidence that what is shown is exact.
 
-## Principles
-1. **Each stage gets the layout its work needs; one shell makes them one product.** Every page is sidebar + `PageHeader`
-   + body. A room stage's body is its conversation with its output attached, in chat, split or full view; the owner
-   chooses the view (see Shell).
-2. **The interface is neutral; colour is for state.** Ink on canvas for everything you operate; green, amber, red and
-   blue only say what state something is in (see Colour roles).
-3. **One strong button per page, not per row.** The page's main action is the ink-filled `primary` or, for the one
-   "this is ready" action, the green `positive`; every other action, including every row action, is an outlined
-   secondary button; links only navigate.
-4. **One needs-you colour, amber:** a plain amber number, an amber dot, or a 2px amber inner edge on a box that waits —
-   never an amber-filled box. `◐` means only "in progress".
-5. **Navigation rows are rows, not underlined text.** Underline is for links inside prose and explicit link buttons.
-6. **Explicit, never guessed.** Counts, statuses and groupings come from explicit server fields and fixed rules; the UI
-   never parses free-form model text into structure (owner's hard rule). Nothing moves on its own: the view changes only
-   when the owner asks.
-7. **Plain, active copy** (`docs/COPY.md`): sentence case, verbs on buttons, errors say what happened and what to do.
-8. **Quality floor:** visible focus, WCAG AA for every text role in both modes, every control reachable by keyboard,
-   works from 900px down, reduced motion respected.
+## Principles (each has a check)
+1. **One strong action per page, in one place.** At most one `primary` or `positive` button is visible per page state.
+   A stage's approval sits on the output it approves (the output's bar), never in two places. *Check:*
+   `npm run check:layout` counts them per page state.
+2. **Dimensions come from one named reference per area; never average.** Shell, chat and side panels: Claude Code.
+   Documents beside chat: ChatGPT. Diffs and file trees: GitHub. Colour, the conversation map and the merge bar:
+   Conductor. Canvas, layers and comments: Figma. Lists, filters and the Inbox: Linear. Badges: VS Code. Every size
+   token's comment names its source or states its reason. *Check:* `test/tokens.test.ts`.
+3. **One column, two edges.** In a conversation everything shares the column's left and right edges (A1–A7 below).
+   *Check:* `npm run check:layout`.
+4. **Chrome budget.** At most two 45px bars sit above any pane's content (the page bar plus one pane bar): content starts
+   ≤ 90px from the window's top. Filters, status and the stage's action go into those bars, not new rows. *Check:*
+   `npm run check:layout`.
+5. **One look per job.** View switches are underlined tabs in a bar; filters and modes are grey segmented pills; every
+   control in a bar is 28px; every list row is 32px. *Check:* `test/ui-consistency.test.ts`.
+6. **Colour is state only.** The interface is neutral; green, amber, red, cyan and sand only say what state something is
+   in (Colour roles). One needs-you colour, amber: a plain number, a dot, or a 2px inner edge — never an amber-filled
+   box. `◐` means only "in progress".
+7. **Explicit, never guessed** (the owner's hard rule). Counts, statuses and groupings come from explicit server fields
+   and fixed rules; the UI never parses free-form model text into structure. Layout changes only at explicit width
+   breakpoints and container queries, never by measuring content or guessing intent. Nothing moves on its own: the
+   view changes only when the owner asks.
+8. **Accessibility floor.** AA (4.5:1) for all text in both modes; 3:1 for every control boundary that identifies the
+   control (inputs, checkboxes, radios, switches, the map's ticks, the focus ring); a visible 2px focus ring; everything
+   keyboard-reachable; reduced motion respected. *Check:* `web/tools/palettes.mjs` verifies the tokens (`test/palettes.test.ts`).
+9. **Navigation rows are rows, not underlined text.** Underline is for links inside prose and explicit link buttons.
+10. **Plain, active copy** (`docs/COPY.md`): sentence case, verbs on buttons, errors say what happened and what to do.
 
-## Stylesheets
+## References
+| Part | Reference | Exactly what we took |
+|---|---|---|
+| Shell, sidebar | **Claude Code** (claude.ai/code, measured Nov 2026) | Sidebar 288px (drag 240–400, collapsible), rows 32px, radius 8, inset 8, 14px text, 16px icons; app row at the top; "Usage · Claude 5 h 41%" + ⚙ at the foot. Section order and right-aligned facts: Conductor. |
+| Top bar, breadcrumb | **Claude Code / Claude.ai project page** | 45px bar (44 + hairline), 28px controls, 8px insets both ends; `◆ Project ▾ / Stage / Object ▾`, crumb buttons 28px, 14px, padding 0 12, radius 8. |
+| Chat | **Claude Code** | Text 15/21; measure 676px; paragraph gap 0.75em; bold 600; inline code a 13px mono chip on 7.5% ink, radius 4 (owner's decision 4). |
+| Your messages | **Claude Code**, aligned by **our rule** | At most 85% of the column, padding 12/16, radius 12, on `--surface-hover`; its right edge is the column's edge. |
+| Agent messages | **Conductor** | Plain text under a name line: 20px role mark, name 14/500, role and time in ink-3. |
+| Message box | **Claude Code** for size, **our rule** for width | Radius 14, padding 8, starts 44px, grows to 12 lines, `+`/Send inside; the controls row under the box (owner's decision 1); width = the column (Claude's is 32px wider; rejected). |
+| Tool activity | **Claude Code** "Ran 2 commands, read 2 files ▸" | One folded ink-2 line built from explicit tool-label counts. |
+| Outputs, documents | **ChatGPT** writing blocks | Chat / split / full view; text 16/26, h1 24/32, h2 20/28, h3 16/24; a 768px column; the full-view box floats at 768. |
+| Split share | **Owner's 62%** (ChatGPT measured 68%) | 62% default, 45–75% by drag, chat ≥ 360, output ≥ 420. 68% would leave a 325px text column at 1440. |
+| Design board | **Figma** | Canvas a step darker than the panes; a 240px screens list (layers); frame titles above frames; device and zoom at the bar's right end; Notes as a 320px panel (comments; owner's decision 5). |
+| Plan roadmap | **Linear** list views + **Claude Code** rows | Tree table, 32px rows; view filters in the output's bar; details in a 320px right panel. |
+| Build tickets, diffs | **GitHub** PR + **Conductor**'s merge bar + **Linear**'s stepper | PR tabs 40px with counts; diff rows 24px of 12px mono; sticky 44px file header; file tree 320px with 32px rows; one-line decision bar; `2 / 7 ↑ ↓`. |
+| Build agents, CTO | **Linear** list + **Claude Code** right panel | Table rows 32px; a transcript in a 50% reading panel; list panels 320px; the CTO on the rooms' chat component. |
+| Inbox | **Linear** Inbox | One list grouped by stage, two-line 56px rows, kind as icon + label, one inline action + Open, J/K/Enter/A; capped at 1280 (GitHub's container). |
+| Library | **Claude.ai** project page | Tabs in the bar; a 768 reading column; h1 24. |
+| Settings | **ChatGPT / Claude** settings | Tabs in the page bar; a 768 form column; label-left/control-right rows of 48px with hairlines. |
+| Usage | **Claude** usage page | Plan cards with meters ("resets in …"); capped at 1280. |
+| Palette | **Claude.ai** search dialog, **Linear** ⌘K | A centred bare dialog, one input, 32px rows under fixed sections. |
+| Empty states | **ChatGPT** new chat (rooms), **Linear** (lists) | Rooms: a welcome card in the column, starters as chips. Lists: one ink-2 line + one action. |
+| Toasts | **Linear / Vercel** | Bottom-right, 16px from the edges, max 360px, stacked. |
+| Dialogs | **Claude.ai** | Radius 12, title 16/600, body 14/20, actions right; widths 420/500/760. |
+| Colour, map | **Conductor** | The warm-neutral palette, colour = state only; the map's 20px lines every 8px, raised to 3:1 (Conductor's own are ≈ 1.7:1). |
+| Badges | **VS Code** | 11/16 micro text. |
+
+**Conflicts, resolved:** top bar Claude 45 over Conductor 38; chat type Claude's 15/21 (documents keep ChatGPT's 16/26);
+rows Claude's 32 over Conductor's 34; box width = the column (our rule) over Claude's wider box; Claude's nav weight 435
+belongs to Anthropic Sans and is not copied (Geist keeps 400/500/600).
+
+## Tokens
 `palettes.css` (generated colour) → `tokens.css` (derived tints, type, space, shape, motion, layout) → `base.css` (reset,
-type, Markdown, spinner, typing dots) → `web/src/ui/ui.css` (component set) → `app.css` (the frame and shared screens:
-the conversation, documents, knowledge, sources, usage, settings, Build's shared pieces) → `shell.css` (page header,
-split view, chat layout, sidebar navigation, Inbox, Library, palette) → one file per stage body (`define.css`,
-`design.css`, `plan.css`, `build.css`, plus `activity.css`). Components use tokens only; a one-off value needs a comment saying why.
-`test/css-classes.test.ts` fails when a component sets a class no stylesheet defines; `test/spacing.test.ts` rejects raw
-pixel margins, paddings and gaps.
+type, Markdown, spinner, typing dots) → `web/src/ui/ui.css` (the component set) → `app.css` (the frame and shared
+screens) → `shell.css` (page header, split view, chat layout, sidebar, Inbox, Library, palette) → one file per stage body
+(`define.css`, `design.css`, `plan.css`, `build.css`, `run.css`, plus `activity.css`). Components use tokens only; a
+one-off value carries a comment saying why. Every size token's comment in `tokens.css` names its reference or a stated
+reason (`test/tokens.test.ts` fails otherwise).
 
-## Colour
+### Grid
+| Line | Value | Token | Source |
+|---|---|---|---|
+| Sidebar | 288 default; drag 240–400; collapsible (remembered) | `--sidebar-w` | Claude Code |
+| Sidebar row inset / padding | 8 / 12 | — | Claude Code |
+| Bars (page, output, side panel) | 45 incl. hairline; contents 28; inset 8 left and 8 right | `--bar-h`, `--row` | Claude Code |
+| Pane gutter | 16 (8 below 900px) | `--gutter` | Claude Code's panel inset; px because `ch` changes with the font size |
+| Chat column | `min(676, pane − 16 − rail)` | `--measure` | Claude Code's text measure |
+| Map rail | 28 | `--cm-w` | Conductor |
+| Output split | 62% (45–75%), chat ≥ 360, output ≥ 420; split from a 1180px window | — | Owner |
+| Document column | 768 centred; 16px gutters when narrower | `--doc-w` | ChatGPT |
+| List panels (details, decisions, notes), list columns (tickets, file tree) | 320 (Design's screens list 240) | `--panel-w` | Claude Code right panel / GitHub tree / Figma layers |
+| Reading panels (transcripts, the Run sheet) | 50%, 360–760 | — | stated: transcripts need a measure |
+| Page caps | lists and tables 1280; reading and forms 768; the `.page` frame 1440 | `--page-w`, `--doc-w`, `--page-max` | GitHub container / ChatGPT column |
+| Breakpoints | ≥ 1180 full sidebar; 900–1179 rail; < 900 overlay | `layout.ts` | stated |
 
-### One warm-neutral palette, dark and light
-One palette in a dark and a light mode (Settings › Appearance: System, Light or Dark); colour schemes are not a
-setting. Dark is a warm near-black canvas (`#13110F`) with the sidebar a step lighter and raised boxes lighter again;
-light is a white canvas with an off-white sidebar (`#FBFBFA`) and surfaces a step darker (saturated fills, so tints read
-as amber, green and red on white). `web/tools/palettes.mjs` generates `palettes.css` and verifies WCAG AA (4.5:1) for
-every text role on canvas, sidebar, surface and hover (status words also on their own tint; the accent, never text, at
-3:1), shading a colour that falls short in 2% steps and printing the change. Ink is ≈ 16:1 in both modes; ink-3 ≈ 5.6:1
-(dark), 5.2:1 (light). Regenerate with `node web/tools/palettes.mjs`; never edit `palettes.css` by hand.
+**Layout per window width** (sidebar 288; chat column = pane − 16 − 28 when narrow):
+
+| Window | Page | Chat view: column | Split: chat pane / column / output |
+|---|---|---|---|
+| 1920 | 1632 | 676, centred | 620 / 576 / 1012 |
+| 1440 | 1152 | 676, centred | 438 / 394 / 714 |
+| 1280 | 992 | 676, centred | 377 / 333 / 615 |
+
+### Type (Geist; Geist Mono for code)
+| Role | Size / line | Weight | Token | Source |
+|---|---|---|---|---|
+| Micro (badges, stage numbers) | 11 / 16 | 500 | `--text-micro` | VS Code |
+| Small (meta, hints, section labels) | 13 / 18 | 400 | `--text-small` | Claude Code section labels |
+| UI (controls, lists, breadcrumb) | 14 / 20 | 400; names and buttons 500 | `--text-ui`, `--text-crumb` | Claude Code |
+| Dialog and sheet titles | 16 / 24 | 600 | `--text-title` | Claude.ai |
+| Chat | 15 / 21; paragraph gap 0.75em | 400; bold 600 | `--text-chat` | Claude Code |
+| Inline code in chat | 13 on a chip | 400 | `--code-chip`, `--r-code` | Claude Code |
+| Document body | 16 / 26 (15 / 24 in an output under 600px) | 400 | `--text-doc`, `--text-doc-pane` | ChatGPT |
+| Doc h1 / h2 / h3 | 24/32 · 20/28 · 16/24 | 600 | `--text-h1…h3` | ChatGPT |
+| Object title (ticket, roadmap item) | 20 / 28 | 600 | `--text-object` | = ChatGPT's h2 |
+| Code block / diff | 13 / 20 · 12 in 24px rows | 400 | `--text-code`, `--text-code-sm`, `--diff-row` | — / GitHub |
+
+- **Geist** (variable; 400, 500 buttons and names, 600 titles and emphasis) for the interface, chat and documents
+  (`--font-ui`; `--font-doc` is `var(--font-ui)`). **Geist Mono** for code, ids, versions and columns of figures
+  (`--font-mono`), whatever interface font is chosen; ligatures and contextual alternates off in code (`--ff-code`).
+  Both are bundled (`@fontsource-variable/*`, imported in `main.tsx`); no network fetch; `font-synthesis: none`.
+- **Settings › Appearance offers one font choice** (`fonts.ts`, `theme.ts`): Geist (default), Inter, several monospace
+  fonts (loaded only when chosen, `fontLoaders.ts`), or a font installed on the Mac, used only after a check by
+  measuring, never matched to a similar font. Text size, line spacing and density are owner settings (`--fs`, `--ls`,
+  `--dn`). Settings saved with the old `palette` or `docFont` keys still load; the keys are dropped on read.
+- **Sentence case everywhere:** no all-caps labels or tracked-out eyebrows. Tabular figures only for counters, badges,
+  versions and number columns. Inline code in documents is scaled (`--code-inline-doc`, .9em).
+- **Prose** (`ui/Display.tsx` `Prose`) wraps every reading region: line height `--lh-prose`, one `--s-prose` (0.75em) gap
+  between blocks, none between items of one list, measure `--measure`. Headings drop the literal `##`. `InlineMarkdown`
+  renders one line of an agent's Markdown (a question used as a title), inline elements only.
+
+### Sizes, radii, icons
+- **Rows:** 32 for nav, lists, tables, menus and the palette (`--row-lg`, `--row-nav`); 24 for diffs (`--diff-row`); 56
+  for the Inbox's two-line rows.
+- **Controls:** 28 in bars and the message box (`--row`); 24 inside rows, cards and chips (`--row-sm`); the send button is
+  a 28 square.
+- **Radii:** 8 controls and rows (`--r-control`, Claude Code) · 12 cards, framed lists, side panes, sheets, dialogs and
+  your messages (`--r-card`, `--r-msg`, Claude.ai) · 14 the message box (`--r-box`, Claude Code) · 4 code chips
+  (`--r-code`) · 5 role marks (`--r-mark`) · badges are pills.
+- **Space:** a 4px base (`--s-1 … --s-8`); small fixed spacings are named (`--py-N`, `--px-N`, `--gx-N`, `--sx-N`) so
+  Compact density can snap them. Between sections one row (`--s-4`); at the end of a scroll area two (`--s-8`).
+- **Depth:** one hairline separates regions; shadows only on floating layers (dialogs, sheets, the overlay side panel,
+  the message box floating in full view, the message toolbar); menus carry a thin desk-coloured ring. No desk gaps: the
+  sidebar and the page meet at one hairline; overlays keep `--gap-pane` (6px) from the window edge.
+- **Density** (Settings › Appearance): Comfortable (default) or Compact — every line height one row (`--row-line`),
+  whole-`ch` horizontal spacing, square corners (`--r-control`, `--r-card` 0), no spacing step ever zero; text keeps its
+  sizes (`test/ui-consistency.test.ts`).
+- **Icons:** Lucide (`lucide-react` 1.59.0, ISC) at a 1.75 stroke: 16 in rows and bars, 14 in 24px buttons and chips, 12
+  in micro. `ui/Icon.tsx` maps role names ("inbox", "send", "expand") to one Lucide icon each, so call sites name roles;
+  icons are decorative unless given a `label`; an unknown name draws an empty square of the same size.
+
+### Colour
+One warm-neutral palette (Conductor's) in a dark and a light mode (Settings › Appearance: System, Light or Dark).
+Dark is a warm near-black canvas (`#13110F`) with the sidebar a step lighter and raised boxes lighter again; light is a
+white canvas with an off-white sidebar (`#FBFBFA`) and surfaces a step darker (saturated fills, so tints read as amber,
+green and red on white). `web/tools/palettes.mjs` generates `palettes.css` and verifies: AA (4.5:1) for every text role
+on canvas, sidebar, surface and hover (status words also on their own tint); 3:1 for `--control-border` and `--map-line`;
+the role-mark tint; shading a colour that falls short in 2% steps and printing the change. Ink ≈ 16:1 in both modes,
+ink-2 8.2 / 6.6, ink-3 5.6 / 5.2 (dark / light). Regenerate with `node web/tools/palettes.mjs`; never edit
+`palettes.css` by hand.
 
 | Token | Use |
 |---|---|
 | `--canvas` | the page and every pane's background |
 | `--sidebar` | the sidebar |
-| `--desk` | equals `--canvas` (there are no gaps between panes); kept for the design board and the scrim mix |
-| `--surface`, `--surface-hover` | wells, code blocks, the message box, secondary buttons; hover |
-| `--sel-bg`, `--sel-ink` | the selected row, tab or segment (a neutral grey) |
+| `--desk` | equals `--canvas` (no gaps between panes); the design board's canvas and the scrim mix |
+| `--surface`, `--surface-hover` | wells, code blocks, secondary buttons; hover; the message box and your messages (`--surface-hover`: `--surface` was only 1.13:1 against the canvas) |
+| `--sel-bg`, `--sel-ink` | the selected row, tab or segment (a neutral grey); secondary text on it reads at ink-2 (ink-3 there is 4.3–4.4:1) |
 | `--line`, `--line-strong`, `--frame` | hairlines inside panes; text buttons' borders and the sidebar edge; dialog, menu and focused-box frames |
-| `--control-border` | the boundary of inputs, checkboxes, radios, switches, steppers and select triggers: 3:1 against canvas and surface (generated) |
+| `--control-border` | the boundary of inputs, checkboxes, radios, switches, steppers and select triggers: 3:1 against canvas and surface (generated; owner's decision 6). Text buttons keep the quiet border: their label identifies them |
 | `--map-line` | the conversation map's ticks: 3:1 against the canvas (generated) |
-| `--ink`, `--ink-2`, `--ink-3` | primary, secondary and tertiary text (all ≥ 4.5:1) |
+| `--ink`, `--ink-2`, `--ink-3` | what you read; what explains it (hints, labels); machine facts that support but never lead (hashes, times, counters, section labels) |
 | `--accent` | warm sand: the focus ring, the caret, the current tab's rule, work in progress. Never links, never the primary button |
-| `--primary`, `--primary-ink` | the neutral primary button and Send: ink-coloured fill, canvas-coloured text |
+| `--primary`, `--primary-ink` | the neutral primary button and Send: ink fill, canvas text |
 | `--info` | unseen or changed since you looked |
 | `--approved`, `--draft`, `--danger` | done or approved; needs you (amber); failed or destructive |
-| `--approved-fill`, `--draft-fill`, `--danger-fill`, `--info-fill`, `--tint-pct` | the hues tints are mixed from, and how much |
-| `--syn-*` | code highlighting (keyword, string, number, function, type, comment, attr) |
+| `--approved-fill`, `--draft-fill`, `--danger-fill`, `--info-fill`, `--tint-pct` | the hues tints are mixed from, and how much (14% dark, 12% light) |
+| `--syn-*` | code highlighting |
 | `--avatar-1…6`, `--avatar-N-name` | participant colours and their AA text variant |
-| `--mark-pct` | how much of a participant's colour tints its role mark (17% dark, 14% light; emitted by `palettes.mjs`) |
+| `--mark-pct` | how much of a participant's colour tints its role mark (17% dark, 14% light) |
 | `--series-1…4` | usage charts: Claude, ChatGPT, OpenRouter, fake |
 
 **Derived** (`tokens.css`): `--approved-tint`, `--draft-tint`, `--info-tint`, `--danger-tint` mix the matching fill
-into the canvas by `--tint-pct` (14% dark, 12% light). `--accent-tint` is the selection grey (`--sel-bg`) and
-`--accent-tint-2` the hover surface, so a pressed or chosen control is neutral, not coloured. `--msg-owner` (your
-messages) is the hover surface; `--msg-hover` is a 3% ink wash; `--scrim` mixes the desk. Participant colours appear
-only on names, role marks and the To: chip's dots.
+into the canvas by `--tint-pct`. `--accent-tint` is the selection grey, so a pressed or chosen control is neutral.
+`--msg-owner` (your messages) is the hover surface; `--msg-hover` a 3% ink wash; `--code-chip` a 7.5% ink chip;
+`--scrim` the desk at 72%. Participant colours appear only on names, role marks and the To: chip's dots.
 
 ### Participants: role marks
 An agent is told apart by three things that agree: its **colour**, its **role mark** and its **name** (in the colour's
@@ -121,119 +227,100 @@ rule). A ticket's decision bar `.tv-decide` is Conductor's status bar: one line 
 dot (red for a failure). The Inbox's kind labels are ink-3, not amber. `<mark>` (search hits) keeps the amber tint
 by convention. An unseen change is a cyan dot, never a count. `test/stages.test.ts` pins the sidebar stage tones.
 
-### Dimming: three ink levels, one rule
+### Dimming: three ink levels
 - `--ink`: what you read — titles, names, message and document text, item names in lists, links.
 - `--ink-2`: what explains it — hints, labels, captions.
 - `--ink-3`: machine facts that support but never lead — commit hashes, diff stats, times, attempt/output counters,
   section labels. Use `MetaLine tone="meta"` for such a run; a commit hash is always `CommitHash` (7 characters, full
   hash in the tooltip, click to copy).
 
-## Type
-- **Geist** (variable; 400, 500 buttons and names, 600 titles and emphasis): interface, chat **and documents**
-  (`--font-ui`; `--font-doc` is `var(--font-ui)`). Headings carry no `#` marks.
-- **Geist Mono** (variable): code, ids, versions and columns of figures (`--font-mono`), fixed whatever interface font
-  is chosen. Ligatures and contextual alternates off in code (`--ff-code`).
-- Both are bundled (`@fontsource-variable/geist`, `@fontsource-variable/geist-mono`, imported in `web/src/main.tsx`);
-  no network fetch. `font-synthesis: none` (no faux bold or italic).
-- **Settings › Appearance offers one font choice** (`web/src/fonts.ts`, `web/src/theme.ts`): Geist (default), Inter,
-  several monospace fonts (JetBrains Mono, IBM Plex Mono, Iosevka, Fira Code, Geist Mono, Commit Mono — loaded only when
-  chosen, `fontLoaders.ts`), or a font installed on the Mac, used only after a check by measuring, never matched to a
-  similar font. There is no separate document font. Settings saved by earlier versions with `palette` or `docFont` still
-  load; those keys are dropped on read (`server/core/appSettings.ts`, `theme.ts normalize`; `test/settings.test.ts`).
+## States
+- **Hover:** `--surface-hover`. **Selected:** `--sel-bg`. **Disabled:** 45% opacity, no hover.
+- **Focus:** a 2px sand ring 1px off the control (`--focus-ring`, `:focus-visible` only; WCAG 2.2 focus appearance) on
+  every control; rows (`RowButton`) draw it 2px inside, since they sit flush in clipped lists, and focused rows in Plan's
+  table get a 2px inset ring. Panes get no frame.
 
-| Role | Size / line height | Token |
-|---|---|---|
-| Micro (badges, stage numbers) | 11 / 16 | `--text-micro` |
-| Small (metadata, hints, tabs) | 13 / 18 | `--text-small` |
-| UI (controls, lists, titles) | 14 / 20 | `--text-ui` |
-| Dialog and sheet titles | 16 | `--text-title` |
-| Chat body (Prose) | 15 / 21 (Claude Code), max `--reading-measure` (676px, Claude Code's measure) | `--text-chat` |
-| Document body | 16 / 26, max 68ch (`--measure-doc`); 15 / 24 in a pane | `--text-doc`, `--text-doc-pane` |
-| Document H1 / H2 / H3 | 24/32, 20/28, 16/24 (ChatGPT's; text 16/26 in a 768px column) | `--text-h1…h3` |
-| Code / code small | 13 / 20, 12 / 18 | `--text-code`, `--text-code-sm` |
+## Alignment (A1–A7)
+One column, two edges. The rules exist because of a real bug: the message box once sat 9px right of the text and 17px
+wider in split, and Claude Code itself has three different right edges (text, your bubbles, box).
+- **A1 — one box sets the column.** Each conversation pane has one column box (`.conv-col`, inside the scroll area).
+  Messages, your messages, cards, notices, the activity line, the confirm bar and the message box take their width from
+  it; no child sets its own `max-width` or side margin. Replies' left edge = the box's left edge; your messages' right
+  edge = the box's right edge = the column's right edge.
+- **A2 — the message box lives in the scroll area.** The activity line and the composer are the column's sticky footer
+  (`.conv-foot`, `position: sticky; bottom: 0`), so they share the scroller's content box: a classic scrollbar narrows
+  everything at once and can never shift the box against the text.
+- **A3 — nothing overflows the column.** The composer is a container; the row under the box folds at fixed widths in a
+  fixed order — < 360px help hides; < 300px the reply mode keeps only its icon; < 240px the names become a count
+  ("To: 2 ▾") — and wraps rather than overflow. Notice bars wrap their text and move their buttons under it.
+- **A4 — the full-view box matches what is under it.** In full view the floating box takes the document's column:
+  `min(768, pane − 32)`, centred (`--doc-w`); the chat and the document scroll areas reserve the same stable scrollbar
+  gutter, and each output's scroll area ends with the box's height plus 32px (`--cl-foot`) so its last lines scroll clear.
+- **A5 — the map's rail never pushes the column off-centre when there is room.** One container query on `.chat-area`:
+  when the pane is ≥ 780px (676 + 2 × 16 + 2 × 28, plus 16 for a classic scrollbar), the column is centred and the rail
+  sits a 16px gutter to its right; narrower, the column starts at the 16px gutter and ends where the rail begins (16px
+  from the edge without a map).
+- **A6 — px, not ch.** Shared geometry is px only, in registered `<length>` properties computed once on `<body>`
+  (`@property --gutter`, `--measure`; the org chart's `--box-w`, `--cell-w`); `ch` written in a rule resolves against that
+  element's own font size.
+- **A7 — automated geometry check.** `npm run check:layout` (`scripts/check-layout.mjs`) rebuilds `web/dist`, starts the
+  offline playground on a spare port and measures with headless Chrome over CDP at 1280/1440/1920 × chat/split/full view
+  × dark/light, with overlay (0px) and forced classic (15px) scrollbars, in Define, Design (both views), Plan (both views)
+  and the CTO, plus Build. It asserts, to ≤ 0.5px:
+  - the messages, the activity line and the box share the column's edges; replies' left = box left; your messages'
+    right = box right = column right; Send is inside the box and the row under it within the box's edges;
+  - the conversation's content starts ≤ 90px from the top; the map's rail never overlaps the column (and sits 16px from
+    a centred one); full view's box = the document's column;
+  - outputs (split and full view): content starts ≤ 90px from the top (the chrome budget) and the output's bar is one
+    45px row whose parts all fit inside it;
+  - at most one visible primary or positive button per page state; in chat view the output is closed and the header
+    shows its status chip; toasts sit 16px above the message box;
+  - Build: the ticket list 320px, its filter bar 45px, the ticket's tabs 40px, the decision bar's merge line one 44px
+    line inside the ticket's edge; diff rows 24px of 12px mono, file headers 44px and sticky, the file tree only where the
+    ticket is ≥ 960px wide; Agents rows and the sticky header 32px, the table ≤ 1280px, the transcript a 50% reading
+    panel (360–760), the CTO's Decisions · Notes a 320px panel with 32px rows, panel heads 45px with 28px controls.
 
-Text size, line spacing and density are owner settings (`--fs`, `--ls`, `--dn`). **Sentence case everywhere:** no all-caps
-labels or tracked-out eyebrows, including group headings in lists. Tabular figures only for counters, badges, version
-lists and number columns. Inline code in documents is scaled (`--code-inline-doc`, .9em).
+  `SHOTS=<dir>` saves a screenshot per case; `SKIP_BUILD=1` measures the existing build. It currently passes 186 cases.
 
-**Prose** (`ui/Display.tsx` `Prose`) wraps every reading region — replies, knowledge bodies, wrap-up summaries, the CTO
-chat: line height `--lh-prose`, one `--s-prose` gap between blocks and none between items of one list, measure
-`--reading-measure`. Chat type is Claude Code's: 15/21, blocks 0.75em apart, bold 600. Inline code is Claude Code's grey
-chip (owner's decision 4): 13px mono on `--code-chip` (7.5% ink), radius `--r-code` (4px), padding 1px 4px — the old
-tinted underline read as a link (G14). Headings drop the literal `##`. `InlineMarkdown` (`components/Markdown.tsx`) renders one line of an agent's Markdown
-(a question used as a title) with the same parser, inline elements only.
-
-### Icons
-Lucide (`lucide-react` 1.59.0, ISC licence) at a 1.75 stroke. `web/src/ui/Icon.tsx` maps role names ("inbox", "send",
-"expand", "column") to one Lucide icon each, so call sites name roles and one table decides the look. Icons are
-decorative unless given a `label`; an unknown name draws an empty square of the same size.
-
-## Space, shape, depth, density
-| What | Value | Token |
-|---|---|---|
-| Horizontal spacing | whole `ch` (½ch only inside a control) | `--px-N`, `--gx-N`, `1ch`… |
-| A pane's inner edge (header, content, message box) | 16px (Claude Code's panel inset); 8px below 900px | `--pane-gutter` |
-| A bar's right inset (page header, output bar, side panel) | 8px (Claude Code) | `--s-2` |
-| The document column; the full-view message box | 768px (ChatGPT) | `--doc-w` |
-| Between the sidebar and the page, between panes | none: one hairline | — |
-| An overlay's margin from the window edge | 6px (1ch in Compact) | `--gap-pane` |
-| Small gaps (a control and its hint) | quarter to half a row | `--s-1` … `--s-3` |
-| Between sections | one row | `--s-4` |
-| At the end of a scroll area | two rows | `--s-8` |
-| Row heights | 22–34px | `--row-xs … --row-xl` |
-
-- **Corners:** 14px for the message box (`--r-box`, Claude Code's); 12px for dialogs (`--r-card`, Claude.ai's); 10px for
-  cards, your messages, the Inbox list and boxes that wait (`--r-pane`); 8px for controls, rows, menus, chips and code
-  (`--r-control`, Claude Code's); badges are pills.
-- **Depth:** one hairline separates regions; shadows only on floating layers — dialogs, the overlay side panel, the
-  message box floating in full view, the message action toolbar; menus carry a thin desk-coloured ring.
-- **Density** (Settings › Appearance): **Comfortable** (default) or **Compact** — every line height one row
-  (`--row-line`), whole-`ch` horizontal spacing, square controls and panels, no spacing step ever zero
-  (`test/ui-consistency.test.ts`). Text keeps its sizes.
-- **Alignment:** one left edge per pane (header's first control, content, message box at `--pane-gutter`); every control
-  in a bar is one height, 28px (`--row`); headers never scroll sideways; shared geometry is px in registered lengths
-  (`@property --pane-gutter/--reading-measure/--box-w/--cell-w`), never `ch` (it changes with the font size).
-- **One column, two edges (conversations, A1–A7).** A conversation has one column box (`.conv-col`, inside the scroll
-  area); the messages, cards, notices, the activity line, the confirm bar and the message box all take its width and
-  set no width or side margin of their own. The activity line and the composer are its sticky footer (`.conv-foot`), so
-  they share the scroll area's content box: a classic scrollbar narrows everything at once and can't shift the box
-  against the text. Replies' left edge = the box's left edge; your messages' right edge = the box's right edge = the
-  column's right edge. Placement is one container query on `.chat-area`: ≥ 780px (676 + 2 × 16 gutter + 2 × 28 rail,
-  plus 16 for a classic scrollbar) the column is 676px and centred with the map's rail a gutter to its right;
-  narrower, it starts at the 16px gutter and ends at the rail (or 16px from the edge without a map). In full view the
-  floating box takes the document's column (`--doc-w`, centred; the chat and the document scroll areas both reserve a
-  stable scrollbar gutter). **`npm run check:layout`** proves it (below).
+## Other checks
+- `test/tokens.test.ts`: every size token names its source; the §3.7 names are in use and the old ones gone.
+- `test/css-classes.test.ts`: every class a component sets is styled somewhere (or listed as a JavaScript hook with its
+  reason), and every class a stylesheet styles is set by some component (no dead rules; highlight.js classes excepted).
+- `test/ui-consistency.test.ts`: screens reuse `web/src/ui` (no hand-written buttons, cards, meters or inline styles;
+  exceptions carry a `ui-allow:` comment); chat boxes take Claude Code's numbers and the column's edges; the CTO uses the
+  rooms' chat component; Compact density has no zero spacing step; no guessed `100vh − Npx` heights.
+- `test/spacing.test.ts`: no raw pixel margins, paddings or gaps outside the token file.
+- `test/palettes.test.ts`: `palettes.css` is exactly what `palettes.mjs` generates; every block has the mark tint, the
+  3:1 control border and the map line; controls draw their boundary in `--control-border`.
 
 ## Layout and responsive rules
 ```
 ┌ sidebar ─────────┬ page ─────────────────────────────────────────────────────────────────┐
-│ ◆ Assembly Line ⌕◧│ ◆ Project ▾ / Stage / Chapter n ▾  meta   activity controls action ⋯ │
+│ ◆ Assembly Line ⌕◧│ ◆ Project ▾ / Stage / Chapter n ▾  meta   activity controls ▶ Run ⋯ │
 │ Inbox · Search   ├────────────────────────────┬──────────────────────────────────────────┤
-│ Library          │ the conversation           │ output bar: Screens  Document      ⤢  ✕  │
+│ Library          │ the conversation           │ output bar: Screens  Document  … [Approve] ⤢ ✕ │
 │ Stages  1–4      │                            │ the output (≈ 62%, resizable)            │
-│ Past chapters    │ ╭ message box ───────────╮ │                                          │
-│ Usage         ⚙  │ ╰ To: PM ▾ · mode    [↑] ╯ │                                          │
+│ Past chapters    │ ╭ message box ─────── [↑] ╮ │                                          │
+│ Usage         ⚙  │ ╰─────────────────────────╯ │                                          │
+│                  │  To: PM ▾ · mode        ?   │                                          │
 └──────────────────┴────────────────────────────┴──────────────────────────────────────────┘
 ```
-The sidebar and the page sit edge to edge with one hairline between them (`app.css` `.app`, `.sidebar`); there are no
-desk gaps and no frame around the pane that holds focus. Explicit window-width breakpoints; nothing is measured. The
-sidebar follows `web/src/layout.ts` (`sidebarMode`); a room's output follows `ui/ChatLayout.tsx`
-(`CHAT_SPLIT.splitAt`), Build's side panel `ui/SplitView.tsx` (`SPLIT_VIEW.dockAt`).
+Explicit window-width breakpoints; nothing is measured to decide a layout. The sidebar follows `web/src/layout.ts`
+(`sidebarMode`); a room's output follows `ui/ChatLayout.tsx` (`CHAT_SPLIT.splitAt`), Build's side panel
+`ui/SplitView.tsx` (`SPLIT_VIEW.dockAt`).
 
 | Window | Sidebar | A room's output (ChatLayout) | Build's side panel (SplitView) |
 |---|---|---|---|
-| ≥ 1180px | 288px column (Claude Code), drag its edge for 240–400px; collapsible | chat, split or full view; in split 45–75% of the width (chat ≥ 360px, output ≥ 420px) | docked on the right: a reading panel (a transcript) 50% within 360–760px and 25–62% (the main area keeps at least 480px); a list panel (Decisions · Notes) 320px; can be hidden |
+| ≥ 1180px | 288px (drag 240–400); collapsible | chat, split or full view; split 45–75% (chat ≥ 360px, output ≥ 420px) | docked right: a reading panel 50% within 360–760px (the main area keeps ≥ 480px), or a 320px list panel; can be hidden |
 | 900–1179px | 44px rail with stage numbers and counts (expands on hover or focus); collapsible | split shows as full view | overlay from the right (up to 480px) with a scrim, closed by default |
 | < 900px | overlay (the page header shows a sidebar button) | as above | overlay |
 
-The sidebar's width and collapsed state are one remembered preference (`al.sidebar`, `layout.ts` `parseSidebar`:
-whole px clamped to 240–400, anything malformed → 288 and shown). Collapse — the app row's button or ⌘B — removes the
-sidebar column in the full and rail modes; the page header then shows a sidebar button first. The overlay (< 900px) is
-never "collapsed": it is closed until opened (the same button or ⌘B).
-Esc closes an overlay. ⌥⌘1/2/3 focus the sidebar, the page (the conversation or Build's main area) and the right pane
-(the output or the side panel).
+The sidebar's width and collapsed state are one remembered preference (`al.sidebar`, `layout.ts parseSidebar`: whole px
+clamped to 240–400, anything malformed → 288 and shown). Collapse (the app row's button or ⌘B) removes the sidebar column
+in the full and rail modes; the page header then shows a sidebar button first. The overlay (< 900px) is closed until
+opened. Esc closes an overlay. ⌥⌘1/2/3 focus the sidebar, the page and the right pane.
 
-## Components and roles (`web/src/ui/`)
+## Components (`web/src/ui/`)
 One look per role, everywhere, enforced in code: screens reuse `web/src/ui` and never hand-write a `<button>`, a card,
 a meter or an inline style (`test/ui-consistency.test.ts`; an exception carries a `ui-allow:` comment). A class used only
 by JavaScript goes in `CLASS_HOOKS` (`test/css-classes.test.ts`) with its reason. If a screen needs something not listed
@@ -247,7 +334,7 @@ here, add it to `web/src/ui` and here first.
 | A header or toolbar trigger | `Chip` (`inverse` for the "new messages" pill) |
 | One choice among cards or compact rows | `OptionCard` (role=radio; `compact`) |
 | Fields | `Field` (label, input, hint, error), `Checkbox`, `Switch`, `RadioGroup` (native radios drawn as a ring with a filled centre), `Segmented`, `Stepper`, `Select`, `MultiSelect`, `ComboboxPopup` |
-| A view switch | `Segmented`: borderless text options, the chosen one on `--sel-bg` (`ui.css .segmented`); in a `PageHeader` drawn as underlined tabs. A count after an option is `.seg-count`, a plain amber number |
+| A view switch or filter | `Segmented`: borderless text options, the chosen one on `--sel-bg` (`ui.css .segmented`) — a filter or mode; in a bar (`PageHeader`, an output's bar) drawn as underlined tabs — a view. A count after an option is `.seg-count`, a plain amber number |
 | Tabs | `Tabs` (selected on `--sel-bg`; counts as amber badges, unseen as a cyan dot) |
 | A section heading | `SectionHeader` (title, count as a neutral badge, meta, actions); `.subhead` inside a section |
 | A framed block | `Card` (title, `sub`, footer) in a `CardRow` |
@@ -266,6 +353,8 @@ here, add it to `web/src/ui` and here first.
 | Folding | `Twisty` (one chevron for everything that folds), `Collapsible` ("Show n more lines"), `HelpToggle` / `HelpPanel` / `HelpDisclosure` ("How to read this"; no legend is always on) |
 | Empty or failed content | `EmptyState` (`inline`, `error`), `Banner` (`warn`, `danger`, `info`) |
 | Dialogs | `Dialog` (and the sheet form), `confirmAction({ title, body, confirmLabel, danger })` |
+| A question to the owner | `DecisionCard` (the card) and `DecisionForm` (the same form without the card), `components/DecisionCard.tsx`; `useBlockAnswer` (`components/BlockAnswer.tsx`) adds a blocked item's four resolutions |
+| A setting | `SettingRow` (`ui/Display.tsx`): label and hint left, control right, 48px |
 | Overlays | `Menu`, `Popover`, `Submenu`, `Listbox`, `TooltipLayer` |
 | The page frame | `PageHeader`, `HeaderActivity`, `ChatLayout`, `OutputBar`, `OutputChip`, `SplitView` (see Shell) |
 | An icon | `Icon` (a role name; see Icons) |
@@ -293,12 +382,7 @@ the Inbox's row actions are all secondary. Dialog footers: secondary actions, th
 - **Tooltip:** after 500ms of hover, immediately on keyboard focus; one line of small text on a dark chip; replaces
   `title` on interactive controls. Options on the element: `data-tip-placement`, `data-tip-delay` (ms), and lines
   separated by "\n" (each one row cut with …, the first a step dimmer — the conversation map's ticks).
-- **Dialog / sheet:** a raised window (radius 12, Claude.ai's); a plain title with a close button, the body, then the
-  actions. No native `<select>`, `confirm()` or `title` tooltips remain.
-- **Toasts** (`toast()` in the store, `Toast`): dark chips stacked at the bottom-right, 16px from the edges, at most
-  360px wide, newest at the bottom, at most three (the oldest leaves first; Linear's and Vercel's); each leaves after
-  5s; the same message is not stacked twice. On a page with a conversation the stack sits 16px above the message box's
-  measured top (`--toast-bottom`, set by ChatLayout), so a toast never covers it.
+- Dialogs and toasts: see Shell › Dialogs and toasts.
 
 ## Status, marks and the needs-you vocabulary
 - `Status` is a word with a small mark: **draft** and **review** (waits for you) an amber dot · **approved** `✓` ·
@@ -321,25 +405,15 @@ while an agent writes). Claude's star (`ClaudeStar`) cycles its frames. Reduced 
 OS): the ring stands still, the dots hold at full strength, the star is still, `--t-fast` is 0.
 
 ## Accessibility
-- Visible focus: a 2px sand ring 1px off the control (`--focus-ring`, `:focus-visible` only; WCAG 2.2 focus appearance)
-  on every control; rows (`RowButton`) draw it 2px inside, since they sit flush in clipped lists, and focused rows in
-  Plan's table get a 2px inset ring.
-  Panes get no frame.
-- Marks are pseudo-elements or `aria-hidden`; roles, names and keyboard paths never depend on them.
-- Every new control has a keyboard path; shortcuts live in one registry (`web/src/shortcuts.ts`) and Settings ›
-  Shortcuts and data lists them.
-- AA contrast for every text role in both modes, checked by `palettes.mjs` at generation; 3:1 for control boundaries
-  (`--control-border`) and the map's ticks (`--map-line`), generated and reported the same way.
-- **Geometry check** (`npm run check:layout`, `scripts/check-layout.mjs`): rebuilds `web/dist`, starts the offline
-  playground on a spare port, and measures with headless Chrome at 1280/1440/1920 × chat/split/full view × dark/light,
-  with overlay (0px) and forced classic (15px) scrollbars, in Define, Design, Plan and the CTO. It asserts, to ≤ 0.5px:
-  messages, activity line and box share the column's edges; replies' left = box left; your messages' right = box right;
-  Send inside the box and the row under it within the box's edges; the conversation's content starts ≤ 90px from the
-  top; the map's rail never overlaps the column (16px from a centred one); full view's box = the document's column.
-  `SHOTS=<dir>` saves a screenshot per case; `SKIP_BUILD=1` measures the existing build.
+- AA contrast for every text role in both modes (checked by `palettes.mjs` at generation and spot-checked on rendered
+  pages); 3:1 for control boundaries (`--control-border`) and the map's ticks (`--map-line`).
+- A visible 2px focus ring on every control (States). Marks are pseudo-elements or `aria-hidden`; roles, names and
+  keyboard paths never depend on them.
+- Every control has a keyboard path; shortcuts live in one registry (`web/src/shortcuts.ts`) and Settings › Shortcuts
+  and data lists them.
+- Reduced motion (Motion) and the geometry check (A7) are part of the floor.
 
 ## Shell
-
 ### PageHeader (`ui/PageHeader.tsx`, `shell.css`)
 ```
 ◆ Learning Platform ▾ / Build / Score at submission   Tickets 2  Agents  CTO 1     ● 3 agents working   Work mode ●   ⋯
@@ -370,10 +444,38 @@ OS): the ring stands still, the dots hold at full strength, the star is still, `
   confirmed when they close). A chapter that can no longer be closed shows as plain text.
 - **Activity:** `HeaderActivity` — "● n replies" (rooms) or "● n agents working" (Build). In a room the activity line
   above the message box is the one Stop; the header adds Stop only when the conversation is not on screen.
-- **Settings** puts its sections (Appearance, Accounts, Defaults, Shortcuts and data) in the bar's view tabs, like the
-  Library and Build.
+- **Settings** puts its sections (Appearance, Accounts, Defaults, Budgets, Shortcuts and data) in the bar's view tabs,
+  like the Library and Build.
 - Props: `n`, `title`, `titleTip`, `object`, `objectTip`, `meta`, `views`, `activity`, `actions`, `primary`, `menu`,
   `menuLabel`. Container queries: < 640px the object and meta hide; < 520px the activity keeps only its dot.
+
+### Sidebar (navigation only, `components/Sidebar.tsx`, `shell.css`)
+Claude Code's dimensions: 288px (drag its right edge for 240–400px; ← → on the focused edge, double-click resets),
+collapsible; rows 32px, radius 8, 8px from the sidebar's edges with the text 12px into the row; 14px text, 16px icons.
+```
+◆ Assembly Line        ⌕  ◧  ← the app row (45px; its hairline meets the top bar's): ⌘K search, collapse (⌘B)
+▣ Inbox                  10  ← plain amber number: everything waiting for you (⌥0)
+⌕ Search                 ⌘K  ← the command palette
+▤ Library
+─────────────────────────
+Stages                       ← section label (ink-3)
+1 Define                  4  ← bold name + amber count when items wait; the count opens the Inbox for the stage
+2 Design          design draft
+3 Plan          no roadmap yet
+4 Build                   3
+Past chapters          3  ⌄  ← the current stage's past chapters
+─────────────────────────
+◔ Usage   Claude 5 h 41%  ⚙  ← the live plan limit; Settings as an icon button
+```
+- **Stages:** each row is a small numbered box, the name, and one right-aligned status (`stageStatus.ts`) in one of two
+  forms: if anything in the stage waits, the name is bold and the status is an amber count (the Inbox's count) that
+  opens the Inbox filtered to the stage; otherwise one neutral fact in `--ink-3` (ink-2 on the selected row), never
+  coloured — Plan's "2 to mark Ready" included (marking Ready is not an Inbox item). Plan's "n blocked" counts the steps
+  with a block marker, the same count as Plan's header chip. An unapproved draft never reads "approved".
+- The project switcher is not here: it is the top bar's first breadcrumb segment.
+- **Past chapters:** only the current stage's (newest first, 8 before "Show all n"), behind a fold row; the toggle is
+  remembered per project and stage; a chapter waiting for its title says "to confirm" with the amber dot.
+- The current row sits on the selection grey. Rail (900–1179px): icons, stage numbers and counts. ⌥1–⌥4 switch stages.
 
 ### ChatLayout (`ui/ChatLayout.tsx`, `shell.css`, `web/src/chatLayouts.ts`)
 A room stage's conversation with its output attached (Define, Design, Plan), modelled on ChatGPT's documents. Three
@@ -383,7 +485,7 @@ views (`ChatView`):
   drag or from the focused handle (← → 2%, ⇧ 8%, Home/End; double-click resets); the chat keeps ≥ 360px, the output
   ≥ 420px.
 - **output** (full view): the output alone. The conversation stays in the tree, invisible and click-through, except its
-  message box, which floats at the bottom in the document's column (768px, centred; on the canvas, so the document
+  message box, which floats at the bottom in the document's column (A4: 768px, centred; on the canvas, so the document
   doesn't show through the row under it).
 - **Controls, explicit only:** in chat view the page header's **status chip** (`OutputChip { id, text, tone, tip }`,
   decision 2): the output's name and state from explicit fields (`web/src/outputChips.ts`: `Spec v4 · Draft ●`,
@@ -415,41 +517,6 @@ views (`ChatView`):
   CSS: `.cl` with `.is-chat | .is-split | .is-output`, `.cl-chat`, `.cl-output`, `.cl-bar`; `.pane-title` for a plain
   name in a bar; `.doc-scroll` for a document filling a pane.
 
-### Run (`components/Run.tsx`, `web/src/runModel.ts`, `web/src/runStore.ts`, `styles/run.css`)
-Run the product (docs/ARCHITECTURE.md §9a; Conductor's Run panel). Nothing is guessed: the configuration is the owner's,
-or an agent's proposal the owner accepted.
-- **Run control**: the page header's last control before ⋯ on every project page (`HeaderEndSlot`, provided by the app;
-  not on Settings or Usage). Idle: `▶ Run` (starts Main; with no configuration it opens Set up; a draft-coloured dot when
-  an agent proposed one) and a terminal button for the panel. Setting up / starting: `○ Starting…` · ■. Running:
-  `● Running` (opens the panel) · `Open ↗` (the address, a new tab) · ■ Stop. Failed: `Failed` in the danger colour, the
-  error as its tooltip; it opens the panel. Which run the header shows (fixed): Main, unless Main is not in progress
-  and not failed while a ticket's run is in progress.
-- **Run panel**: a right-side sheet with the reading panel's look and bounds (45px header with 8px insets; 50% of the
-  window within 360–760px; Esc or the scrim closes it): the target (Main or a ticket), its state and commit, Start /
-  Stop / Restart with "Run setup first", the address with Open, the error of a failed run, then the **live log** (Geist
-  Mono 12/18 on the surface; stdout in ink, stderr in the danger colour, the app's own lines in ink-3; it follows new
-  lines while its bottom is within 24px of view and stays put when you scroll up; the page keeps the newest 2,000 lines,
-  `LOG_LINES_MAX`), then the **run configuration** (label/value rows, Edit). The form has one field per configuration
-  field: Command and Setup as **one argument per line** (a line is an argument; nothing is split or unquoted), Folder,
-  Address, Environment as NAME / value rows, Health check address, and the two time limits; the server's refusal shows
-  inline above Save ("Not saved: …").
-- **No configuration**: an empty state that explains it and offers Set up…; an agent's open proposal shows under it
-  readably with **Don't use it** / **Use this run configuration** (the decision's two options). Proposals also reach the
-  Inbox as decision items; their card shows the same configuration rows above the options.
-
-### Budgets (`components/Budgets.tsx`, `web/src/budgetModel.ts`)
-Owner budgets (docs/ORCHESTRATOR.md §3.6), as `SettingRow`s (now in `ui/Display.tsx`). Each limit is **No limit | Limit**
-(a two-way switch) and, for a limit, its amount (output tokens: a whole number; dollars: to the cent). Every number is a
-server sum; dollars are only what OpenRouter reports, and the page says so.
-- **Build settings › Budget** (per project): Today and Total rows (spent beside each: tokens with "n not reported",
-  dollars with how many reports), "Total counted since" with **Reset total…**, and Work's state on top: within budget,
-  a limit reached (nothing has tried to start yet), or **paused** (the open pause: which budget, spent of limit, since).
-- **Settings › Budgets** (all projects): the daily limits for all projects, **Stop new Work at** (1–100%), **Stop
-  discussion replies at** (Off | a percentage), one Save, and every project's state.
-- Labels: the Inbox kind `budget` ("Budget", wallet icon; Open goes to the budget that stopped Work), the CTO's blocked
-  reasons `plan_threshold` / `budget_exhausted`, and the ticket pause `budget_exhausted` ("paused: budget reached").
-  Refetched on `budget.updated`.
-
 ### SplitView (`ui/SplitView.tsx`, `shell.css`)
 A main area and a side panel on the right; only Build uses it (Agents, CTO). No swapping. Two kinds (`kind`):
 - **Reading** (a transcript; transcripts need a measure): docked (≥ 1180px), the panel's share is 50% by default,
@@ -467,7 +534,7 @@ A main area and a side panel on the right; only Build uses it (Agents, CTO). No 
 
 ### RoomConversation (`components/RoomConversation.tsx`)
 `onProviders`, `welcome?`. Renders the open room's chapters, messages, activity line, message box and chapter confirm
-bar, all in one column (Space → One column, two edges); the CTO's conversation (`build/Cto.tsx`) uses the same
+bar, all in one column (Alignment, A1–A6); the CTO's conversation (`build/Cto.tsx`) uses the same
 `.chat-area › .chat-scroll › .conv-col › .chat-inner + .conv-foot` structure. Header pieces are separate exports: `RoomParticipants { onSettings }`, `ChapterMenu`,
 `roomMenuItems({ onBriefing, onSettings })`, `useRoomActivity()` (→ `{ count, stop }`), `useRoomShortcuts()` (⌥N).
 - **One continuous scroll per room.** Past chapters come first as folded dividers:
@@ -510,7 +577,7 @@ bar, all in one column (Space → One column, two edges); the CTO's conversation
 - **Guests:** @suggestions list other rooms' agents as "guest from <Room>"; members and @all first.
 - **Conversation map** (`components/ConversationMap.tsx`, `conversationMap.ts`, `shell.css`; Conductor's size): a 28px
   rail beside the column — a 16px gutter to the right of a centred column, or in the pane's right gutter (just left of
-  the scrollbar) when the column is left-anchored (Space → One column, two edges); it never covers text. **One tick per message you sent** (`authorKind === 'owner'`, notices excluded) across
+  the scrollbar) when the column is left-anchored (A5); it never covers text. **One tick per message you sent** (`authorKind === 'owner'`, notices excluded) across
   **every chapter** of the room, in order. Every tick is at the same 8px pitch. Each chapter is a timeline segment: a
   1px spine (`--map-line`) down its left edge, a 5px `--ink-3` dot at its top for the chapter itself, its ticks
   branching off the spine; chapters are 16px apart, so the spine breaks between them. (G6: a group of three equal
@@ -532,69 +599,27 @@ bar, all in one column (Space → One column, two edges); the CTO's conversation
     "Chapter 2: Scope of the first release · 26 Oct · 2 decisions". One tab stop (the first lit tick); ↑ ↓ Home End move
     within. The rail centres vertically and, when taller than the pane, scrolls itself to keep the lit ticks in view.
 
-### Sidebar (navigation only, `components/Sidebar.tsx`, `shell.css`)
-Claude Code's dimensions: 288px (drag its right edge for 240–400px; ← → on the focused edge, double-click resets),
-collapsible; rows 32px, radius 8, 8px from the sidebar's edges with the text 12px into the row; 14px text, 16px icons.
-```
-◆ Assembly Line        ⌕  ◧  ← the app row (45px; its hairline meets the top bar's): ⌘K search, collapse (⌘B)
-▣ Inbox                  10  ← plain amber number: everything waiting for you (⌥0)
-⌕ Search                 ⌘K  ← the command palette
-▤ Library
-─────────────────────────
-Stages                       ← section label (ink-3)
-1 Define                  4  ← bold name + amber count when items wait; the count opens the Inbox for the stage
-2 Design          design draft
-3 Plan          no roadmap yet
-4 Build                   3
-Past chapters          3  ⌄  ← the current stage's past chapters
-─────────────────────────
-◔ Usage   Claude 5 h 41%  ⚙  ← the live plan limit; Settings as an icon button
-```
-- **Stages:** each row is a small numbered box, the name, and one right-aligned status (`stageStatus.ts`) in one of two
-  forms: if anything in the stage waits, the name is bold and the status is an amber count (the Inbox's count) that
-  opens the Inbox filtered to the stage; otherwise one neutral fact in `--ink-3`, never coloured — Plan's "2 to mark
-  Ready" included (marking Ready is not an Inbox item). An unapproved draft never reads "approved".
-- The project switcher is not here: it is the top bar's first breadcrumb segment.
-- **Past chapters:** only the current stage's (newest first, 8 before "Show all n"), behind a fold row; the toggle is
-  remembered per project and stage; a chapter waiting for its title says "to confirm" with the amber dot.
-- The current row sits on the selection grey. Rail (900–1179px): icons, stage numbers and counts. ⌥1–⌥4 switch stages.
-
-### Inbox (`/p/<id>/inbox`, ⌥0, `components/Inbox.tsx`)
-One list of explicit kinds from `GET /projects/:id/inbox` (`server/http/api-inbox.ts` lists the event that creates and
-the event that clears each): chapter title, document version, design, knowledge, decision request, CTO question, worker
-input, merge, escalation, failed agent, account. Grouped by stage (project-wide last), oldest first, with a stage filter.
-Layout (Linear's Inbox): one list capped at `--page-w` (1280, GitHub's container). A row is two lines, 56px (8 + 20 + 2 +
-18 + 8): a 136px kind column (a 16px Lucide icon, `KIND_ICON`, beside its label), then the title (14/20; agent-written
-titles as inline Markdown) over "Stage › where · age · a second fact" (13/18, ink-3, one line, cut with …), then the
-row's **one** inline action and Open — 24px secondary buttons. Where the action is going there (Reply…, Show ticket, Open
-Accounts) it is also Open. Decisions and CTO questions are answered in place; proposed knowledge opens in place (Approve,
-Edit, Reject — it has no other home). Below a 760px page the kind keeps only its icon; below 560 the actions go under the
-text. Keys on the page (`web/src/inboxKeys.ts`, registry ids `inbox.*`; never in fields, dialogs, menus or lists): J / K
-move the selection (the selection grey; the row takes focus), Enter opens, A presses the inline action. `InboxList {
-stage?, emptyText?, exclude?, keys? }` embeds one stage's part (Build's "Waiting for you", Define's strip) without the keys.
-Answers use the shared **decision card** (`DecisionCard.tsx`) for both kinds: an agent's decision request (the
-recommended option chosen to start with, Dismiss beside Send answer) and the CTO's question. A question about a blocked
-roadmap item (`block`, docs/ORCHESTRATOR.md §2.2a) lists the four resolutions, each saying what it needs and does:
-**Clarify** needs your text (Answer stays disabled until it is written); **Relax** opens the item's **current acceptance
-criteria as an editable list** (edit, add, remove rows; Restore the current list) and sends it as `acceptance`;
-Change the approach and Drop need nothing more. A superseded question leaves the Inbox and the CTO's conversation.
-A room message the CTO posted from Build (`meta.specIssue`) carries the tag **Issue from Build** and "Open the roadmap
-item"; the owner's Clarify answer in a room carries **Clarification for Build**.
-The browser tab says `(n) Project · Assembly Line`.
-
-### Library (`/p/<id>/library`)
-Knowledge (approved, proposed, rejected), every document with its versions, and sources — view tabs in the header.
-Claude.ai's project page: a reading column of `--doc-w` (768) with the section's name as an h1 (24/32); rows are 32px
-lists between hairlines. Knowledge titles are 14/500; a row has a kind tag only when its kind is not the one its heading
-names (`KIND_GROUPS[].main`: no "Decision" tag under Decisions).
-
-### Settings (`/settings/<tab>`, `components/Settings.tsx`: Appearance, Accounts, Defaults, Budgets, Shortcuts and data)
-ChatGPT's and Claude's settings: one form column of `--doc-w` (768); sections are cards; each setting is a `SettingRow` —
-the label (and a one-line hint) on the left, the control on the right, 48px, rows divided by hairlines; under a 560px page
-the control goes under its label. Appearance's live preview sits under the controls; its code block scrolls inside it.
-
-### Usage (`/usage`, `components/Usage.tsx`)
-Claude's usage page: plan cards with meters ("resets in …"), then consumption charts and tables, capped at `--page-w`.
+### Run (`components/Run.tsx`, `web/src/runModel.ts`, `web/src/runStore.ts`, `styles/run.css`)
+Run the product (docs/ARCHITECTURE.md §9a; Conductor's Run panel). Nothing is guessed: the configuration is the owner's,
+or an agent's proposal the owner accepted.
+- **Run control**: the page header's last control before ⋯ on every project page (`HeaderEndSlot`, provided by the app;
+  not on Settings or Usage). Idle: `▶ Run` (starts Main; with no configuration it opens Set up; a draft-coloured dot when
+  an agent proposed one) and a terminal button for the panel. Setting up / starting: `○ Starting…` · ■. Running:
+  `● Running` (opens the panel) · `Open ↗` (the address, a new tab) · ■ Stop. Failed: `Failed` in the danger colour, the
+  error as its tooltip; it opens the panel. Which run the header shows (fixed): Main, unless Main is not in progress
+  and not failed while a ticket's run is in progress.
+- **Run panel**: a right-side sheet with the reading panel's look and bounds (45px header with 8px insets; 50% of the
+  window within 360–760px; Esc or the scrim closes it): the target (Main or a ticket), its state and commit, Start /
+  Stop / Restart with "Run setup first", the address with Open, the error of a failed run, then the **live log** (Geist
+  Mono 12/18 on the surface; stdout in ink, stderr in the danger colour, the app's own lines in ink-3; it follows new
+  lines while its bottom is within 24px of view and stays put when you scroll up; the page keeps the newest 2,000 lines,
+  `LOG_LINES_MAX`), then the **run configuration** (label/value rows, Edit). The form has one field per configuration
+  field: Command and Setup as **one argument per line** (a line is an argument; nothing is split or unquoted), Folder,
+  Address, Environment as NAME / value rows, Health check address, and the two time limits; the server's refusal shows
+  inline above Save ("Not saved: …").
+- **No configuration**: an empty state that explains it and offers Set up…; an agent's open proposal shows under it
+  readably with **Don't use it** / **Use this run configuration** (the decision's two options). Proposals also reach the
+  Inbox as decision items; their card shows the same configuration rows above the options.
 
 ### Command palette (⌘K, `components/Palette.tsx`)
 Go to stages and views, the Inbox, Library sections, Usage, Settings tabs, chapters, documents, screens, roadmap items,
@@ -611,7 +636,14 @@ Rooms (ChatGPT's new chat): the welcome card in the column; agents are one line 
 cut with … · model), the role dropping first in a narrow card (G22); starters are one-line pill chips (`.starters`, the
 same class wherever a room places them, e.g. under the message box).
 
-## Stage bodies
+### Dialogs and toasts
+- **Dialog / sheet:** a raised window (radius 12, Claude.ai's); a plain title with a close button, the body, then the
+  actions (secondary first, the primary last on the right). No native `<select>`, `confirm()` or `title` tooltips.
+- **Toasts** (`toast()`): dark chips stacked at the bottom-right, 16px from the edges, at most 360px wide, newest at the
+  bottom, at most three; each leaves after 5s; the same message is not stacked twice. On a page with a conversation the
+  stack sits 16px above the message box's measured top (`--toast-bottom`, set by ChatLayout).
+
+## Pages: the stages
 Every stage puts its CSS in `web/src/styles/<stage>.css` (imported once in `main.tsx`). Rules: the output is the
 stage's output, never a placeholder; one strong action per page; stage-specific settings in the page's ⋯. The old
 right-column tabs that other code still opens (`store.setRightTab`) route explicitly: Review → Inbox, Knowledge/Sources →
@@ -687,7 +719,7 @@ Figma's layout: layers on the left, the canvas, comments on the right.
 ### Plan: Roadmap · Technical design (`components/Plan.tsx`, `styles/plan.css`)
 ```
 ◆ Learning Platform ▾ / Plan / Chapter 3 ▾  6/15 done                                     (TL PM ▾)  ⋯
-Roadmap  Technical design  [Needs you 2|Blocked 3|Building 5|All]        ⌕  ● Changed 5  Add   ⤢  ✕
+Roadmap  Technical design  [Needs you 2|Held up 5|Building 5|All]        ⌕  ● Changed 5  Add   ⤢  ✕
 ☐ Item                              Status        S D T   Blocked by   Ticket   │ Details (320px)
 ☐     ├ ● Score at submission       ○ Specified   ✓ ✓ –                         │ Path to Ready …
 ☐     ├ ● Append-only attempt log   ! Blocked     ✓ – –                Working  │ Blocked · since 2:03 PM …
@@ -703,8 +735,10 @@ Roadmap  Technical design  [Needs you 2|Blocked 3|Building 5|All]        ⌕  �
   output is ≥ 900px wide, below the table otherwise — only while an item is selected. Selecting an item shows the
   Roadmap view; a document chip shows Technical design; both open the output (`revealOutput`). "Ask in the
   Engineering chat" prefills the message box and brings the conversation back from full view.
-- **Views** from fixed server rules (`Roadmap.readiness`): **Needs you** · **Blocked** · **Building** · **All**
-  (finished subtrees fold as "n done"). Search is a case-insensitive substring of titles. **Changed n** filters to
+- **Views** from fixed server rules (`Roadmap.readiness`): **Needs you** · **Held up** · **Building** · **All**
+  (finished subtrees fold as "n done"). Held up is wider than "blocked": steps Build stopped on, and steps waiting on an
+  unfinished dependency or a missing link; so it has its own name, and "blocked" (the chip, the sidebar) means only steps
+  with a block marker. Search is a case-insensitive substring of titles. **Changed n** filters to
   items changed since you last looked; the table's foot then offers Mark all seen.
 - **Rows** are 32px (Claude's list row; the sidebar's). **Columns:** Status (glyph + word; parents a bar and done/total) ·
   Gates **S D T** (✓ passed, ✗ missing in amber, – not needed; the missing pieces in the tooltip) · Blocked by (the first
@@ -712,7 +746,7 @@ Roadmap  Technical design  [Needs you 2|Blocked 3|Building 5|All]        ⌕  �
   Hierarchy is indentation with CSS-border connectors. Below 680px of table width Blocked by drops, below 520px Ticket.
 - **Blocked steps** (Build stopped and waits for the owner: the item's `blocked` marker, docs/ORCHESTRATOR.md §2.2a;
   `planBlocked.ts`): the status cell shows an amber **! Blocked** in place of the status word (colour = state; amber =
-  waits for you), its tooltip the reason, what clears it and the step's status. The Blocked view includes them.
+  waits for you), its tooltip the reason, what clears it and the step's status. The Held up view includes them.
 - Unseen = a cyan `--info` dot before the title. A checkbox per step (X); Mark Ready on several lists every refusal in
   the server's own words.
 - **Details:** breadcrumb, title, ⋯ (Edit, Add child, Move, Mark Ready without approval…, Delete); a status control
@@ -721,16 +755,17 @@ Roadmap  Technical design  [Needs you 2|Blocked 3|Building 5|All]        ⌕  �
   (editable) and Blocks; History folded, Undo only where the server accepts it.
 - **Blocked** (first section of a blocked step's details, its heading amber): "since <time>", the reason as a sentence,
   the CTO's text, then links — the ticket (opens it in Build), the CTO's message in the room (`openMessage`), the
-  document section a spec issue is about — and the resolution. With a question linked to the block, **Answer in the
-  Inbox** opens the Inbox on that question's stage and expands its answer (answering any linked question resolves the
-  block). Without one (a cancelled ticket) the four options are radios here, each with its effect: Clarify needs the
-  clarification, Relax the acceptance criteria (prefilled with the current ones, one per line, editable), then
-  **Resolve** (secondary; `POST /roadmap/items/:id/resolve-block`). A blocked Ready step has no "Back to …" button: it
-  goes back only through its resolution. (The Inbox's own Clarify/Relax answer form is the `ui-int` branch's; once it is
-  merged this section can answer inline with it.)
+  document section a spec issue is about — and the resolution, in **one answer form** (`BlockAnswer.tsx`, the Inbox's):
+  the four options as radios, each saying what it needs and does; Clarify needs your text; Relax opens the item's
+  current acceptance criteria as an editable list. With a question linked to the block, its **decision card** is
+  answered right here (answering any linked question resolves the block; the question's text reads at 14/20 in the
+  320px panel); only while the Inbox has not loaded it, **Answer in the Inbox** opens it there. Without one (a cancelled
+  ticket) the same form without the card resolves it (**Resolve**, secondary; `POST /roadmap/items/:id/resolve-block`).
+  A blocked Ready step has no "Back to …" button: it goes back only through its resolution.
 - **Keys:** ↑↓ ← → Home End, Enter details, X check, R Mark Ready, N add, ⌥↑↓ reorder, / search, Esc — listed with the
   gates and marks under **How to read this** at the table's foot (no legend line always on).
-- **Sidebar status:** the item count, "n to mark Ready", "n blocked", Ready, building, done (`stageStatus.planLine`).
+- **Sidebar status:** the item count, "n to mark Ready", "n blocked" (steps with a block marker), Ready, building,
+  done (`stageStatus.planLine`).
 
 ### Build: Tickets · Agents · CTO (`components/Build.tsx`, `components/build/*`, `styles/build.css`)
 The header: `Build › <open ticket>`, the view tabs **Tickets · Agents · CTO** (plain amber counts: Build's "n to you",
@@ -785,6 +820,63 @@ not in the owner's checkout), the **Work mode** switch, ⋯ Build settings. Agen
   folded **Replaced n** and **History**.
 - **Chart overflow:** when the chart is wider than its card, "← n" and "n more columns →" buttons sit above it; n counts
   the column heads actually cut (measured on scroll and resize).
+
+## Pages: app and project
+
+### Inbox (`/p/<id>/inbox`, ⌥0, `components/Inbox.tsx`)
+One list of explicit kinds from `GET /projects/:id/inbox` (`server/http/api-inbox.ts` lists the event that creates and
+the event that clears each): chapter title, document version, design, knowledge, decision request, CTO question, worker
+input, merge, escalation, failed agent, account. Grouped by stage (project-wide last), oldest first, with a stage filter.
+Layout (Linear's Inbox): one list capped at `--page-w` (1280, GitHub's container). A row is two lines, 56px (8 + 20 + 2 +
+18 + 8): a 136px kind column (a 16px Lucide icon, `KIND_ICON`, beside its label), then the title (14/20; agent-written
+titles as inline Markdown) over "Stage › where · age · a second fact" (13/18, ink-3, one line, cut with …), then the
+row's **one** inline action and Open — 24px secondary buttons. Where the action is going there (Reply…, Show ticket, Open
+Accounts) it is also Open. Decisions and CTO questions are answered in place; proposed knowledge opens in place (Approve,
+Edit, Reject — it has no other home). Below a 760px page the kind keeps only its icon; below 560 the actions go under the
+text. Keys on the page (`web/src/inboxKeys.ts`, registry ids `inbox.*`; never in fields, dialogs, menus or lists): J / K
+move the selection (the selection grey; the row takes focus), Enter opens, A presses the inline action. `InboxList {
+stage?, emptyText?, exclude?, keys? }` embeds one stage's part (Build's "Waiting for you", Define's strip) without the keys.
+Answers use the shared **decision card** (`DecisionCard.tsx`) for both kinds: an agent's decision request (the
+recommended option chosen to start with, Dismiss beside Send answer) and the CTO's question. A question about a blocked
+roadmap item (`block`, docs/ORCHESTRATOR.md §2.2a) lists the four resolutions, each saying what it needs and does:
+**Clarify** needs your text (Answer stays disabled until it is written); **Relax** opens the item's **current acceptance
+criteria as an editable list** (edit, add, remove rows; Restore the current list) and sends it as `acceptance`;
+Change the approach and Drop need nothing more. The same card answers the question in Plan's Blocked section, and the same
+form without the card resolves a block that has no question (`BlockAnswer.tsx`). A superseded question leaves the Inbox
+and the CTO's conversation.
+A room message the CTO posted from Build (`meta.specIssue`) carries the tag **Issue from Build** and "Open the roadmap
+item"; the owner's Clarify answer in a room carries **Clarification for Build**.
+The browser tab says `(n) Project · Assembly Line`.
+
+### Library (`/p/<id>/library`)
+Knowledge (approved, proposed, rejected), every document with its versions, and sources — view tabs in the header.
+Claude.ai's project page: a reading column of `--doc-w` (768) with the section's name as an h1 (24/32); rows are 32px
+lists between hairlines. Knowledge titles are 14/500; a row has a kind tag only when its kind is not the one its heading
+names (`KIND_GROUPS[].main`: no "Decision" tag under Decisions).
+
+### Settings (`/settings/<tab>`, `components/Settings.tsx`)
+Appearance, Accounts, Defaults, Budgets, Shortcuts and data — the page bar's view tabs. ChatGPT's and Claude's settings:
+one form column of `--doc-w` (768); sections are cards; each setting is a `SettingRow` — the label (and a one-line hint)
+on the left, the control on the right, 48px, rows divided by hairlines; under a 560px page the control goes under its
+label. Appearance's live preview sits under the controls; its code block scrolls inside it. Settings is app-wide, so its
+breadcrumb has no project segment.
+
+### Budgets (`components/Budgets.tsx`, `web/src/budgetModel.ts`)
+Owner budgets (docs/ORCHESTRATOR.md §3.6), as `SettingRow`s (now in `ui/Display.tsx`). Each limit is **No limit | Limit**
+(a two-way switch) and, for a limit, its amount (output tokens: a whole number; dollars: to the cent). Every number is a
+server sum; dollars are only what OpenRouter reports, and the page says so.
+- **Build settings › Budget** (per project): Today and Total rows (spent beside each: tokens with "n not reported",
+  dollars with how many reports), "Total counted since" with **Reset total…**, and Work's state on top: within budget,
+  a limit reached (nothing has tried to start yet), or **paused** (the open pause: which budget, spent of limit, since).
+- **Settings › Budgets** (all projects): the daily limits for all projects, **Stop new Work at** (1–100%), **Stop
+  discussion replies at** (Off | a percentage), one Save, and every project's state.
+- Labels: the Inbox kind `budget` ("Budget", wallet icon; Open goes to the budget that stopped Work), the CTO's blocked
+  reasons `plan_threshold` / `budget_exhausted`, and the ticket pause `budget_exhausted` ("paused: budget reached").
+  Refetched on `budget.updated`.
+
+### Usage (`/usage`, `components/Usage.tsx`)
+Claude's usage page: plan cards with meters ("resets in …"), then consumption charts and tables, capped at `--page-w`;
+the bar's "Refresh all" sits 8px from the window's edge.
 
 ### URLs
 A room's URL is its current chapter's (`/p/<id>/g/<room>/d/<chapter>`); `/p/<id>/define`, `/design`, `/plan[?stage=…]`,
