@@ -447,7 +447,12 @@ function RowFrag({ row, index, readiness, tickets, selected, checked, changed, f
           {!leaf && row.shown.hiddenDone > 0 && <span className="pl-meta-note">{row.shown.hiddenDone} done</span>}
         </span>
         <span className="pl-c-status" role="gridcell">
-          {leaf ? <StatusWord level={n.level} status={s} />
+          {leaf ? <>
+              <StatusWord level={n.level} status={s} />
+              {/* Narrow tables drop the Blocked by column; the mark stays here (docs/DESIGN.md → Plan). */}
+              {blockers.length > 0 && <span className="pl-status-warn" role="img" aria-label={`Blocked by ${blockers.map(b => b.title).join(', ')}`}
+                data-tip={`Waits on: ${blockers.map(b => `${b.title} (${STATUS_LABEL[b.effectiveStatus]})`).join(', ')}`}>⚠</span>}
+            </>
             : <span className="pl-progress" data-tip={`${n.progress.done} of ${n.progress.total} steps done (dropped steps not counted)`}>
                 {n.level === 'phase' && <span className="pl-bar" aria-hidden="true"><span className="pl-bar-fill" style={{ inlineSize: `${n.progress.total ? (100 * n.progress.done) / n.progress.total : 0}%` /* ui-allow: the bar's fill is data */ }} /></span>}
                 <span className="pl-frac">{n.progress.done}/{n.progress.total}</span>
@@ -717,7 +722,7 @@ function StepRow({ step: s, node: n, onEditAcceptance, onTab }: { step: ReadySte
     if (s.fix === 'edit_acceptance') fix = <Button size="sm" onClick={onEditAcceptance}>Add criteria</Button>;
     else if (s.fix === 'link_spec') fix = <LinkPicker kind="spec" itemId={n.id} label="Link spec…" />;
     else if (s.fix === 'link_design') fix = <LinkPicker kind="design" itemId={n.id} label="Link design…" />;
-    else if (s.fix === 'link_tech') fix = <LinkPicker kind="tech" itemId={n.id} label="Link tech design…" />;
+    else if (s.fix === 'link_tech') fix = <LinkPicker kind="tech" itemId={n.id} label="Link technical design…" />;
     else if (s.documentId) fix = <Button size="sm" onClick={() => void openDocument(s.gate, s.documentId!, onTab)}
       data-tip="Open the document to review and approve it">Review…</Button>;
   }

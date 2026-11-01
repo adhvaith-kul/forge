@@ -248,13 +248,48 @@ Settings
 - Not here: the roadmap outline (Plan is the outline), other stages' chapter trees, search results (the palette).
 - **Rail** (900–1179px): stage numbers keep their "to you" counts; the Inbox keeps its badge.
 
-### Roadmap: Plan, and a discussion's tab
-- **Plan is the editor:** the full tree on the left, the selected item's details in the shared `SidePane` (Esc closes it
-  and returns focus to the row, ⌥Enter widens it). "Changes since you last looked (n)" is a toggle in the toolbar; the
-  list (with Undo and Mark all seen) shows only when it is on. Items selected from elsewhere are revealed (ancestors
-  expanded, scrolled into view). With nothing selected the right side shows the first Next up item's details (server
-  data); with no Next up item the tree takes the full width — never an empty placeholder.
-- **A discussion's Roadmap tab** (LEGACY side pane) lists only this discussion's changes and items, each opening Plan.
+### Plan (`components/Plan.tsx`, `styles/plan.css`)
+```
+3 Plan › Chapter 3  6/15 done  [Roadmap|Chat]                        ▣  (TL PM ▾)  [Close chapter… ▾]  ⋯
+[Needs you 2|Blocked 3|Building 5|All]  ⌕ Search steps…  /       ● Changed (5)  Add │ Details · Engineering chat · Technical design
+☐ ITEM                              STATUS        S D T   BLOCKED BY          TICKET │ Assessment engine › Attempts › Scoring
+▾ Assessment engine  2 done         ▬▬▭▭▭ 2/8                                         │ Partial credit for multi-select    ⋯ ✕
+  └ ▾ Scoring                       0/3                                               │ ○ Specified ▾  Ready is set with Mark Ready
+☐     ├ ● Score at submission       ○ Specified   ✓ ✓ –                               │ Path to Ready                     4 to go
+☐     └ ● Partial credit…           ○ Specified   ✓ ✗ ✗   Score at submission         │ ✓ 1 acceptance criterion
+☐ Pin rubric version on each score  ○ Ready       ✓ – –   ⚠ Append-only attempt log   │ ✗ Design linked        [Link design…]
+                                                                                     │ [Mark Ready]   Depends on · Blocks · History
+```
+- **One page, two views** (Define's pattern): **Roadmap** — the roadmap as a tree-table on the left, a StageWorkspace column
+  (id `plan`) on the right with **Details** (only while an item is selected), **Engineering chat** (RoomConversation) and
+  **Technical design** (the project's `tech` document; empty state: ask in the chat); **Chat** — the Engineering room full
+  width. `/p/<id>/plan` (and the old `/roadmap`) open the Engineering room's page on Roadmap; the URL is the room's chapter.
+- **Views** come from fixed server rules (`Roadmap.readiness`): **Needs you** (Planned/Specified/Designed and only owner
+  approvals missing, nothing missing = ready to mark) · **Blocked** (an unfinished dependency, or Specified/Designed with a
+  link or acceptance criteria missing) · **Building** (Ready, In progress, In review) · **All** (finished subtrees fold into
+  their parent row as "n done"; "Show them" in the footer). Search is a case-insensitive substring of titles (a parent's
+  match keeps its children). "Changed (n)" filters to items changed since the owner last looked, with Mark all seen.
+- **Columns:** Status (glyph + word; parents a bar and done/total) · Gates **Spec · Design · Tech** as ✓ passed, ✗ missing
+  (amber), – not needed, the missing pieces in the tooltip · Blocked by (first unfinished dependency +n; ⚠ amber when the
+  step is Ready but waits) · Ticket (phase, opens it in Build). Below 680px of table width Blocked by drops (the ⚠ moves
+  into Status), below 520px Ticket. Hierarchy is indentation with CSS-border connectors.
+- **Unseen = cyan `--info` dot** before the title (never the accent; selection uses `--sel-bg`).
+- **Several at once:** a checkbox per step (X toggles); the bar "n selected · Mark Ready (k eligible) · Clear" marks each
+  through the gates and lists every refusal in the server's own words.
+- **Details:** breadcrumb, title, ⋯ (Edit, Add child, Move up/down, Mark Ready without approval…, Delete); the status
+  control offers only what the owner sets here (Planned, Specified, Designed with a UI, Dropped; Ready → "Back to …" while
+  no ticket is open; In progress/In review/Done are Build's and only shown). **Path to Ready**: one line per gate step,
+  each failing line with its fix (Add criteria, Link spec… / Link design… / Link technical design… — a picker over the
+  documents' own section headings — or Review… for an approval), the Has a UI / Needs a technical design switches, and
+  **Mark Ready** (a UI step not yet Designed records Designed, then Ready). Depends on (Add…, ✕ to remove) and Blocks.
+  History is folded; **Undo shows only where the server would accept it** (`undoable`), never on Build's moves, which name
+  their ticket instead of an id.
+- **Keys** (the table): ↑↓ ← → Home End, Enter details, X check, R Mark Ready, N add next to the row (inline row: Enter
+  adds and stays open for the next, Esc closes), ⌥↑↓ reorder, / search, Esc clears the checks, then closes details.
+- **Sidebar status:** "n to mark Ready" (amber) first, then "n blocked", then building (`stageStatus.planLine`); anything
+  in the Inbox for Plan still shows "n to you".
+- **A discussion's Roadmap tab** (LEGACY side pane, Design room) lists only this discussion's changes and items, each
+  opening Plan.
 
 ### Chart overflow
 When the Team chart is wider than its card, `[ n more columns → ]` and `[ ← n ]` sit above it at its two edges. n counts
@@ -290,7 +325,7 @@ Attempt log spec ▾   ● Draft v12                     [ Edit ]  Approve  ⋯
 ### Responsive layout (`web/src/layout.ts`, `ui/StageWorkspace.tsx`)
 Explicit window-width breakpoints; nothing is measured.
 
-| Window | Sidebar | A stage's right column (StageWorkspace) | LEGACY side pane (Design, Plan rooms) |
+| Window | Sidebar | A stage's right column (StageWorkspace) | LEGACY side pane (Design room) |
 |---|---|---|---|
 | ≥ 1500px | 232px column | docked, 360–720px, remembered | docked 440px |
 | 1180–1499px | 232px column | docked, never a dimming drawer | drawer 480px, pinnable |
@@ -310,7 +345,7 @@ the current chapter (`routes.ts stageTarget`). ⌥1–⌥4 (Alt+Shift+1–4 else
   `── ⌄ <title> · <date> · <n> decisions · <Document> v<n> · <n> roadmap changes ──` (`chapters.ts dividerParts`; each
   part only when the records have it). The twisty unfolds one: its confirmed summary, then its messages, read-only. A
   "Chapter n · now" divider marks where the current chapter starts.
-- **Header:** `<Room> › Chapter n`, then (Plan only) the **Room | Roadmap** switch, participants, **Close chapter** (disabled
+- **Header:** `<Room> › Chapter n`, then the stage's view switch (Define Spec | Chat, Plan Roadmap | Chat), participants, **Close chapter** (disabled
   while the chapter is empty), **Wrap up** (the old Finish; ends nothing), the pane toggle and ⋯ (New topic, Briefing,
   Repository, Room settings, …). Below 520px Close chapter and Wrap up become icons.
 - **Composer:** `[ + New topic ]` (⌥N, registry id `room.newTopic`) at the right of the To: line.
@@ -320,9 +355,7 @@ the current chapter (`routes.ts stageTarget`). ⌥1–⌥4 (Alt+Shift+1–4 else
   reason and offers Name it… / Skip.
 - **Guests:** the @suggestions list the other rooms' participants as "guest from <Room>"; the empty chapter's card names
   them. Members (and @all) come first.
-- **Plan has one stage and two views** (like Team's Table | Chart): the Engineering room, where the technical design is
-  written and work is broken into steps, and the Roadmap, the full editor (`/p/<id>/plan`). The switch sits in both
-  headers; stage status links and roadmap rows open the Roadmap view.
+- **Plan has one stage and two views**: Roadmap (the tree-table with the Engineering chat in its column) and Chat (see Plan above).
 
 **The three rooms share one layout:** chat, composer, Close chapter / Wrap up and the right pane. The only difference is
 one extra pane tab in the Design room (explicit `group.stage === 'design'`): **Mockups** — screen list, device widths, the sandboxed clickable
@@ -381,7 +414,7 @@ The reference example is Define (`components/Chat.tsx → DefineRoom`):
 </main>
 ```
 Rules: the main surface is the stage's output, never a placeholder; one primary action per page; stage-specific
-settings go in the page's ⋯; nothing new uses the LEGACY side pane (`DocsPane`, still beside the Design and Plan rooms
+settings go in the page's ⋯; nothing new uses the LEGACY side pane (`DocsPane`, still beside the Design room
 until their bodies replace it — `store.hasLegacyPane`). Pane tabs that other code still opens (`setRightTab`) route
 explicitly on pages without it: Review → Inbox, Knowledge/Sources → Library, Roadmap → Plan, Documents → Define's Spec.
 
