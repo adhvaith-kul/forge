@@ -69,7 +69,9 @@ export function Composer({ people, guests = [], guestRoom, onNewTopic, top, disc
     el.style.height = `${el.scrollHeight}px`; // CSS clamps it between --composer-min and --composer-max
   }, [text]);
 
-  const mentioned = useMemo(() => ownerRecipients(text, addressable, guestsFree), [text, addressable, guestsFree]);
+  // @all means the members; the CTO (like a guest) is reached only by its own handle.
+  const ctoOnly = useMemo(() => addressable.filter(p => !people.includes(p)), [addressable, people]);
+  const mentioned = useMemo(() => ownerRecipients(text, people, [...guestsFree, ...ctoOnly]), [text, people, guestsFree, ctoOnly]);
   const command = isCommand(text);
   const fallback = defaultTargets(defaultRoute, discussion.lastAddressedId, people);
   const recipients = mentioned.length ? mentioned : (picked ?? fallback);

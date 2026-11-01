@@ -130,7 +130,8 @@ export class Engine {
     const memberHandles = new Set(people.map(p => p.handle.toLowerCase()));
     const guests = (this.opts.guests?.(d) ?? []).filter(g => !memberHandles.has(g.handle.toLowerCase()));
     const ctoHandle = this.opts.cto && !people.some(p => p.handle.toLowerCase() === 'cto') ? [{ id: CTO_PARTICIPANT_ID, handle: 'CTO' }] : [];
-    const withCto = ctoHandle.length ? ownerRecipients(text, [...people, ...ctoHandle], guests) : [];
+    // The CTO is reached only by its reserved handle (@CTO), never by @all (which means the room's members).
+    const withCto = ctoHandle.length ? ownerRecipients(text, people, [...guests, ...ctoHandle]) : [];
     const asksCto = withCto.includes(CTO_PARTICIPANT_ID);
     const projectId = asksCto ? this.store.projectOfDiscussion(d.id)! : '';
     if (asksCto && !this.opts.cto!.available(projectId)) throw new EngineError('The CTO is available when Work mode is on for this project.', 409);
