@@ -1,4 +1,4 @@
-/* The shell (docs/DESIGN.md → How to build a stage body): PageHeader, StageWorkspace, RoomConversation, the sidebar's
+/* The shell (docs/DESIGN.md → How to build a stage body): PageHeader, SplitView, ChatLayout, RoomConversation, the sidebar's
    navigation rows, the Inbox, the Library and the command palette. Tokens only; imported once in main.tsx. */
 
 /* ---------- page frame: every page's <main className="chat page-main"> ---------- */

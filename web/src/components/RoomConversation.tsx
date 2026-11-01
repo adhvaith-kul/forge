@@ -1,6 +1,6 @@
 // RoomConversation: a room's conversation as a building block (docs/DESIGN.md → How to build a stage body): earlier
 // chapters (folded), the current chapter's messages, the activity line, the composer and the chapter confirm bar. It
-// renders full width (a stage's Chat view) or in a StageWorkspace column; the room's header controls live outside it,
+// renders full width or as ChatLayout's conversation pane; the room's header controls live outside it,
 // in the page header: RoomParticipants, ChapterMenu (Wrap up / Close chapter), roomMenuItems (⋯) and useRoomShortcuts.
 // It shows the store's open room and chapter (selectGroup / openStage); nothing here picks a room by itself.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -25,7 +25,7 @@ import { StarterChips } from './Starters.tsx';
 import { ConversationMap } from './ConversationMap.tsx';
 
 export interface RoomConversationProps {
-  /** full: the reading column centred in a full-width page (a stage's Chat view); column: fills a StageWorkspace column. */
+  /** full: the reading column centred in a full-width page; column: fills ChatLayout's conversation pane. */
   variant?: 'full' | 'column';
   /** Open Settings › Accounts (from a provider banner). */
   onProviders: () => void;

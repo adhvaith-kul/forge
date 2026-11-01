@@ -80,7 +80,7 @@ export function DesignRoom(actions: ChatActions) {
       object={doc?.title} objectTip={doc ? 'The design document of this chat' : undefined}
       meta={doc && data.view ? approvalMeta({ approvedNumber: doc.approvedNumber, headNumber: doc.headNumber, screens }) : undefined}
       activity={<HeaderActivity count={activity.count} label={activity.count === 1 ? 'reply' : 'replies'} onStop={conversationVisible ? undefined : activity.stop} />}
-      actions={<><OpenOutputButton id={WS.id} label="Screens" /><RoomParticipants onSettings={actions.onSettings} /><ChapterMenu /></>}
+      actions={<><OpenOutputButton id={WS.id} label={view === 'screens' ? 'Screens' : 'Design document'} /><RoomParticipants onSettings={actions.onSettings} /><ChapterMenu /></>}
       primary={doc ? (
         <Button variant="positive" size="sm" disabled={!pending} onClick={() => void openDesignApproval()}
           data-tip={pending ? 'Review what the approval covers, then approve' : 'Nothing new to approve'}>Approve design…</Button>
@@ -90,7 +90,7 @@ export function DesignRoom(actions: ChatActions) {
   );
 
   const drafts = data.notes.filter(n => n.status === 'draft').length;
-  // Chat | Notes sit inside the pane (not in the side pane's bar), so they stay whether the pane is the centre or the side.
+  // Chat | Notes sit inside the conversation pane, so they stay in every view.
   const column = (
     <>
       <div className="design-column-tabs">

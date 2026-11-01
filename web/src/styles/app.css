@@ -2,7 +2,7 @@
 
 /* ---------- shell: the sidebar and the page, edge to edge, one hairline between them ---------- */
 /* Responsive layout (docs/DESIGN.md → Responsive layout; web/src/layout.ts sets the class from the window width):
-   sidebar-full / sidebar-rail / sidebar-overlay. A stage's right column docks or overlays by its own rule (StageWorkspace). */
+   sidebar-full / sidebar-rail / sidebar-overlay. A stage's output or side panel docks or overlays by its own rule (ChatLayout, SplitView). */
 .app { --sidebar-col: var(--sidebar-w);
   display: grid; grid-template-columns: var(--sidebar-col) minmax(0, 1fr); height: 100%; overflow: hidden; background: var(--canvas); }
 /* Rail (900–1179px): a 44px column of stage numbers; it expands over the chat on hover or focus (⌥⌘1). */
