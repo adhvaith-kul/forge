@@ -1,23 +1,19 @@
 /* Screens and layout. Uses only tokens and the component set (ui/ui.css). */
 
-/* ---------- shell: the sidebar and the page, two framed panels on a desk ---------- */
+/* ---------- shell: the sidebar and the page, edge to edge, one hairline between them ---------- */
 /* Responsive layout (docs/DESIGN.md → Responsive layout; web/src/layout.ts sets the class from the window width):
    sidebar-full / sidebar-rail / sidebar-overlay. A stage's right column docks or overlays by its own rule (StageWorkspace). */
 .app { --sidebar-col: var(--sidebar-w);
-  display: grid; grid-template-columns: var(--sidebar-col) minmax(0, 1fr); gap: var(--gap-pane); height: 100%; overflow: hidden;
-  padding: var(--frame-top) var(--gap-pane) var(--gap-pane); background: var(--desk); }
+  display: grid; grid-template-columns: var(--sidebar-col) minmax(0, 1fr); height: 100%; overflow: hidden; background: var(--canvas); }
 /* Rail (900–1179px): a 44px column of stage numbers; it expands over the chat on hover or focus (⌥⌘1). */
 .app.sidebar-rail { --sidebar-col: 44px; }
 .app.sidebar-rail .sidebar { width: 44px; z-index: 31; overflow: hidden; transition: width var(--t-fast) var(--ease); }
 .app.sidebar-rail .sidebar:is(:hover, :focus-within) { width: var(--sidebar-w); }
 .app.sidebar-rail .sidebar:not(:hover):not(:focus-within) :is(.sidebar-head, .chapter-tree, .stage-name, .stage-status) { display: none; }
 .app.sidebar-rail .sidebar:not(:hover):not(:focus-within) :is(.sidebar-scroll, .sidebar-foot) { padding-left: 0; padding-right: 0; }
-.sidebar, .chat { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0;
-  background: var(--canvas); border: 1px solid var(--frame); border-radius: var(--r-pane); transition: border-color var(--t-fast) var(--ease); }
-/* The sidebar sits a step below the page (light modes: --sidebar is darker than the canvas; dark modes: the same). */
-.sidebar { background: var(--sidebar); }
-/* The panel holding keyboard focus (Tab, or ⌥⌘1/2) gets the accent frame. */
-:is(.sidebar, .chat):has(:focus-visible) { border-color: var(--accent); }
+.sidebar, .chat { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--canvas); }
+/* The sidebar is a step lighter than the page (dark) or a step off-white (light), divided by one hairline. */
+.sidebar { background: var(--sidebar); border-right: 1px solid var(--line-strong); }
 :is(.sidebar, .chat):focus-visible { outline: none; }
 .conn-banner { position: fixed; top: var(--s-3); left: 50%; transform: translateX(-50%); z-index: 70; display: flex; align-items: center; gap: 1ch;
   padding: var(--py-2) 2ch; border-radius: var(--r-control); background: var(--ink); color: var(--canvas); font-size: var(--text-small); }
@@ -56,10 +52,9 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .search-snippet { font-size: var(--text-small); line-height: var(--lh-small); color: var(--ink-2); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .sidebar-scroll { flex: 1; overflow-y: auto; padding: var(--s-1) var(--pane-gutter) var(--s-4); }
 .sidebar-empty { padding: var(--s-2) 1ch; color: var(--ink-2); }
-/* A stage's past chapters: an indented list under its fold row, held together by one thin guide line (a border, not
-   box-drawing glyphs). */
-.disc-list { list-style: none; margin: 0 0 var(--s-2) 1.5ch; padding: 0 0 0 1ch; border-left: 1px solid var(--line); }
-.disc-item { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 1ch; height: var(--row); padding: 0 1ch;
+/* A stage's past chapters: plain rows under their section label. */
+.disc-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--py-1); }
+.disc-item { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 1ch; height: var(--row-md); padding: 0 1ch;
   font-size: var(--text-ui); color: var(--ink-2); }
 .disc-item:hover { color: var(--ink); }
 .disc-topic { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -105,31 +100,33 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .chapter-body { display: flex; flex-direction: column; padding-bottom: var(--s-4); border-bottom: 1px solid var(--line); margin-bottom: var(--s-2); }
 .chapter-summary { margin: 0 0 var(--s-2); color: var(--ink-2); font-size: var(--text-ui); max-width: var(--reading-measure); }
 
-/* messages (docs/DESIGN.md → Message anatomy): one row per message, Slack-style. The avatar sits in its own column; the
-   header (name, role, → to, time; details on hover), body and footer share the text column beside it. The whole row
-   highlights on hover, so where a message starts and ends is always visible; the owner's own messages carry a soft tint.
-   Actions float over the row's top right edge on hover or keyboard focus. */
-.msg { position: relative; display: grid; grid-template-columns: var(--msg-av) minmax(0, 1fr); column-gap: var(--msg-gap); row-gap: var(--s-1);
-  align-content: start; margin: 0 calc(-1 * var(--sx-3)); padding: var(--s-2) var(--sx-3); border-radius: 8px; transition: background var(--t-fast) var(--ease); }
-.msg > * { grid-column: 2; min-width: 0; }
-.msg > .msg-avatar { grid-column: 1; grid-row: 1 / span 2; align-self: start; padding-top: var(--py-2); }
-.msg + .msg, .msg-retried + .msg, .msg + .msg-retried { margin-top: var(--s-1); }
-.msg:hover, .msg:focus-within { background: var(--msg-hover); }
-.msg-owner { background: var(--msg-owner); }
-.msg-owner:hover, .msg-owner:focus-within { background: var(--msg-owner-hover); }
+/* messages (docs/DESIGN.md → Message anatomy), Conductor's style: your messages are raised boxes on the right; an
+   agent's reply is plain text under a name line (name in the agent's colour, role, time; details on hover), its changes
+   and activity on a row under it. Actions float over a message's top right edge on hover or keyboard focus. */
+.msg { position: relative; display: flex; flex-direction: column; gap: var(--py-4); padding: var(--s-2) 0; }
+.msg > * { min-width: 0; }
+.msg + .msg, .msg-retried + .msg, .msg + .msg-retried { margin-top: var(--s-2); }
+.msg-avatar { display: none; }
+/* Yours: a box on the right, at most ~80% wide; the header shows only on hover (time, recipients). */
+.msg-owner { align-items: flex-end; }
+.msg-owner > .msg-body { max-width: min(80%, 72ch); padding: var(--py-6) var(--sx-4); border-radius: var(--r-pane); background: var(--msg-owner); }
+.msg-owner > .msg-head { justify-content: flex-end; min-height: 0; height: 0; overflow: visible; }
+.msg-owner > .msg-head > :not(.msg-actions):not(.msg-to) { display: none; }
+.msg-owner > .msg-head > .msg-to { position: absolute; top: calc(-1 * var(--py-6)); right: 0; font-size: var(--text-small); opacity: 0; transition: opacity var(--t-fast) var(--ease); }
+.msg-owner:hover > .msg-head > .msg-to, .msg-owner:focus-within > .msg-head > .msg-to { opacity: 1; }
+.msg-owner > .msg-foot { justify-content: flex-end; }
 .msg.flash { animation: flash 1.4s var(--ease); }
-@keyframes flash { 0%, 50% { background: var(--accent-tint); } 100% { background: transparent; } }
+@keyframes flash { 0%, 50% { background: var(--surface-hover); } 100% { background: transparent; } }
 .msg-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 var(--sx-2); min-height: 20px; font-size: var(--text-small); line-height: 20px; }
-.msg-name { font-size: var(--text-ui); font-weight: var(--w-strong); }
+.msg-name { font-size: var(--text-ui); font-weight: var(--w-medium); }
 .msg-you { color: var(--ink); }
 .msg-role, .msg-time, .msg-meta, .msg-to { color: var(--ink-3); }
-.msg-role { color: var(--ink-2); }
 .msg-seq { font-variant-numeric: tabular-nums; }
 .msg-hover { display: inline-flex; align-items: baseline; gap: var(--sx-2); opacity: 0; transition: opacity var(--t-fast) var(--ease); }
 .msg:hover .msg-hover, .msg:focus-within .msg-hover { opacity: 1; }
-/* The floating toolbar: over the row's top right edge, in a small raised box. */
-.msg-actions { position: absolute; top: -14px; right: 12px; z-index: 2; display: inline-flex; gap: var(--gx-2); padding: var(--py-2);
-  background: var(--canvas); border: 1px solid var(--line-strong); border-radius: 6px; box-shadow: 0 2px 8px rgb(0 0 0 / .18);
+/* The floating toolbar: over the message's top right edge, in a small raised box. */
+.msg-actions { position: absolute; top: -10px; right: 0; z-index: 2; display: inline-flex; gap: var(--gx-2); padding: var(--py-2);
+  background: var(--canvas); border: 1px solid var(--line-strong); border-radius: var(--r-control); box-shadow: 0 2px 8px rgb(0 0 0 / .18);
   opacity: 0; pointer-events: none; transition: opacity var(--t-fast) var(--ease); }
 .msg:hover .msg-actions, .msg:focus-within .msg-actions, .msg-actions.visible { opacity: 1; pointer-events: auto; }
 .msg-actions.visible { position: static; margin-left: auto; padding: 0; border: 0; box-shadow: none; background: none; }
@@ -137,13 +134,13 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .msg.superseded .msg-body { opacity: .5; }
 .msg.optimistic .msg-body { opacity: .7; }
 .msg.optimistic.failed .msg-body { opacity: 1; }
-.command-text { font-family: var(--font-mono); font-size: var(--text-ui); color: var(--accent); }
+.command-text { font-family: var(--font-mono); font-size: var(--text-ui); color: var(--ink-2); }
 .synthesis-label { margin-bottom: var(--s-2); }
-.msg-body.synthesis, .synthesis-block { padding: var(--s-3) var(--sx-4); border: 1px solid var(--line-strong); border-radius: var(--r-control); background: var(--canvas); }
-/* The footer row: changes, Activity, hand-offs and states on one wrapping row under the body. */
-.msg-foot { display: flex; flex-wrap: wrap; align-items: center; gap: var(--py-6) var(--sx-2); margin-top: var(--s-1); min-height: var(--row-sm); font-size: var(--text-small); line-height: var(--lh-small); }
+.msg-body.synthesis, .synthesis-block { padding: var(--s-3) var(--sx-4); border: 1px solid var(--line-strong); border-radius: var(--r-pane); background: var(--canvas); }
+/* The footer row: changes (file chips), Activity, hand-offs and states on one wrapping row under the body. */
+.msg-foot { display: flex; flex-wrap: wrap; align-items: center; gap: var(--py-6) var(--sx-2); min-height: var(--row-sm); font-size: var(--text-small); line-height: var(--lh-small); }
 /* A superseded failure: one muted line that points at its retry. */
-.msg-retried { display: flex; align-items: center; gap: 1ch; padding: 0 0 0 calc(var(--msg-av) + var(--msg-gap)); min-height: var(--row); font-size: var(--text-small); color: var(--ink-3); }
+.msg-retried { display: flex; align-items: center; gap: 1ch; padding: 0; min-height: var(--row); font-size: var(--text-small); color: var(--ink-3); }
 .msg-retried-mark { color: var(--danger); }
 .reply-quote { display: flex; gap: 1ch; max-width: min(560px, 100%); padding: 0 0 0 2.4ch; position: relative; text-align: left;
   font-size: var(--text-small); line-height: var(--lh-small); color: var(--ink-2); }
@@ -153,12 +150,12 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .status-line { display: flex; align-items: center; gap: 2ch; flex-wrap: wrap; margin-top: var(--py-4); font-size: var(--text-small); color: var(--ink-2); }
 .status-line.failed, .status-line.unknown { color: var(--danger); }
 /* A change in the footer row: one row always (Grid: heights are whole rows); the text is cut with …, the version never hides. */
-.edit-chip { display: inline-flex; align-items: center; gap: var(--gx-6); max-width: 100%; min-width: 0; height: var(--row-sm); padding: 0 var(--sx-2); white-space: nowrap; color: var(--ink);
-  background: var(--surface); border: 1px solid var(--line); border-radius: 6px; }
-.edit-chip:hover { border-color: var(--line-strong); background: var(--surface-hover); }
-.edit-chip-icon { flex: none; color: var(--accent); }
+.edit-chip { display: inline-flex; align-items: center; gap: var(--gx-6); max-width: 100%; min-width: 0; height: var(--row-sm); padding: 0 var(--sx-2); white-space: nowrap; color: var(--ink-2);
+  background: transparent; border: 1px solid var(--line-strong); border-radius: var(--r-control); }
+.edit-chip:hover { color: var(--ink); background: var(--surface-hover); }
+.edit-chip-icon { flex: none; display: inline-grid; color: var(--approved); }
 .edit-chip-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.edit-chip-version { flex: none; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.edit-chip-version { flex: none; color: var(--ink-3); font-family: var(--font-mono); font-size: .92em; font-variant-numeric: tabular-nums; }
 .pending { display: inline-flex; align-items: center; gap: 1ch; color: var(--ink-2); }
 .pending-mark { color: var(--draft); font-weight: var(--w-strong); }
 .notice { align-self: center; max-width: 80%; margin: var(--s-2) 0; text-align: center; font-size: var(--text-small); line-height: var(--lh-small); color: var(--ink-2); }
@@ -186,34 +183,39 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .activity-part strong { font-weight: var(--w-strong); color: var(--ink); }
 .activity .approval { display: inline-flex; align-items: center; gap: 1ch; color: var(--ink); }
 .activity .counter { font-variant-numeric: tabular-nums; }
-.composer { flex: none; padding: var(--s-2) var(--pane-gutter) var(--s-3); }
-.composer-bar { display: flex; align-items: center; gap: 1ch; padding: var(--py-1) var(--px-2) var(--py-1) 1ch; margin-bottom: var(--py-6); border-left: 2px solid var(--accent);
-  background: var(--surface); font-size: var(--text-small); color: var(--ink-2); }
+.composer { flex: none; padding: var(--s-2) var(--pane-gutter) var(--s-4); }
+.composer-bar { display: flex; align-items: center; gap: 1ch; padding: var(--py-2) var(--px-2) var(--py-2) 1.25ch; margin-bottom: var(--py-6); border: 1px solid var(--line);
+  border-radius: var(--r-control); background: var(--surface); font-size: var(--text-small); color: var(--ink-2); }
 .composer-bar > span { flex: 1; min-width: 0; }
 .composer-bar .clip { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* A closed chapter waiting for the owner's confirmation: amber, the needs-you colour. */
-.composer-bar.is-attention { border-left-color: var(--draft); }
-.composer-row { display: flex; flex-direction: column; gap: var(--py-4) var(--gx-4); }
-.recipients { position: relative; display: flex; align-items: center; }
-.to-chip, .mode-chip { height: var(--row-xs); }
-.to-sep { color: var(--ink-3); padding: 0 1ch; }
+.composer-bar.is-attention { border-color: color-mix(in srgb, var(--draft) 45%, var(--line)); }
+/* The message box (Conductor's): one rounded box — the text on top, the toolbar inside along the bottom. */
+.composer-box { position: relative; display: flex; flex-direction: column; border: 1px solid var(--line-strong); border-radius: var(--r-box);
+  background: var(--surface); transition: border-color var(--t-fast) var(--ease); }
+.composer-box:focus-within { border-color: var(--frame); }
+.input-wrap { position: relative; display: flex; padding: var(--py-6) var(--sx-4) 0; }
+.input-wrap textarea { flex: 1; min-height: var(--composer-min); max-height: var(--composer-max); padding: var(--py-4) 0; border: 0; background: transparent; resize: none;
+  font-size: var(--text-chat); line-height: var(--lh-chat); caret-color: var(--accent); }
+.input-wrap textarea::placeholder { color: var(--ink-3); }
+.input-wrap textarea:focus-visible { outline: none; }
+.composer-tools { display: flex; align-items: center; gap: var(--gx-4); min-height: var(--row-xl); padding: var(--py-4) var(--px-6) var(--py-6) var(--sx-3); }
+.recipients { position: relative; }
+.to-chip, .mode-chip { height: var(--row-sm); }
+.to-sep { color: var(--ink-3); padding: 0 .25ch; }
 .to-chip:disabled, .to-chip.fixed { cursor: default; }
-.to-chip.command { color: var(--accent); }
+.to-chip.command { color: var(--ink-2); }
 .to-chip:not(:disabled):not(.fixed)::after { content: ""; display: inline-block; width: 1ch; height: 1em; vertical-align: -0.15em; margin-left: .5ch; background: var(--ink-3); -webkit-mask: var(--chevron) center / .9em no-repeat; mask: var(--chevron) center / .9em no-repeat; transform: rotate(90deg); }
 .to-label { color: var(--ink-3); }
 .to-label::after { content: ":"; }
 .to-name { display: inline-flex; align-items: center; gap: .5ch; color: var(--ink); }
 .to-name .avatar { width: 2ch !important; height: 14px !important; font-size: 8px !important; }
-.input-wrap { position: relative; display: flex; align-items: flex-end; gap: 1ch; padding: var(--py-3) var(--px-3) var(--py-3) var(--sx-3); border: 1px solid var(--line-strong); border-radius: var(--r-control);
-  background: var(--surface); transition: border-color var(--t-fast) var(--ease); }
-.input-wrap:focus-within { border-color: var(--accent); }
-.input-wrap textarea { flex: 1; min-height: var(--composer-min); max-height: var(--composer-max); padding: var(--py-5) 0; border: 0; background: transparent; resize: none;
-  font-size: var(--text-chat); line-height: var(--lh-chat); caret-color: var(--accent); }
-.input-wrap textarea::placeholder { color: var(--ink-3); }
-.input-wrap textarea:focus-visible { outline: none; }
-.send-btn { background: var(--primary); color: var(--primary-ink); }
-.send-btn:hover:not(:disabled) { background: var(--ink); color: var(--canvas); }
-.send-btn:disabled { background: transparent; color: var(--ink-3); opacity: 1; }
+.composer-newtopic.btn { border-color: transparent; background: none; color: var(--ink-2); }
+.composer-newtopic.btn:hover:not(:disabled) { background: var(--surface-hover); color: var(--ink); }
+/* Send: Conductor's small square — ink on the box when there is text, quiet when empty. */
+.send-btn { width: 28px; height: 28px; border-radius: var(--r-control); background: var(--primary); color: var(--primary-ink); }
+.send-btn:hover:not(:disabled) { background: color-mix(in srgb, var(--primary) 86%, var(--canvas)); color: var(--primary-ink); }
+.send-btn:disabled { background: var(--surface-hover); color: var(--ink-3); opacity: 1; }
 .shortcuts { display: grid; grid-template-columns: auto 1fr; gap: var(--py-6) 2ch; margin: 0; font-size: var(--text-small); line-height: var(--lh-small); }
 .shortcuts dt { white-space: nowrap; color: var(--ink); }
 .shortcuts dd { margin: 0; color: var(--ink-2); }
@@ -746,22 +748,19 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 
 /* ---------- stages: the assembly line in the sidebar (components/Sidebar.tsx StageRow) ---------- */
 .stage-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
-.stage-list > .stage + .stage { margin-top: var(--py-2); }
-.stage-row { display: grid; grid-template-columns: 1ch auto minmax(0, 1fr); /* the number sits on the sidebar's text edge */ align-items: center; gap: 1ch; height: var(--row); padding: 0 1ch;
-  color: var(--ink); font-size: var(--text-ui); }
-.stage-num { color: var(--ink-3); }
-.stage-row.is-selected .stage-num { color: inherit; }
-.stage-name { font-weight: var(--w-strong); }
+.stage-row { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; align-items: center; gap: 1.25ch; height: var(--row-md); padding: 0 1ch;
+  color: var(--ink-2); font-size: var(--text-ui); }
+.stage-row:hover, .stage-row.is-selected { color: var(--ink); }
+.stage-num { display: inline-grid; place-items: center; width: 16px; height: 16px; border: 1px solid var(--line-strong); border-radius: 4px;
+  color: var(--ink-3); font-size: var(--text-micro); line-height: 1; font-variant-numeric: tabular-nums; }
+.stage-row.is-selected .stage-num { color: var(--ink); border-color: var(--frame); }
+.stage-name { font-weight: var(--w-regular); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .stage-status { justify-self: end; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  font-size: var(--text-micro); line-height: var(--lh-micro); color: var(--ink-3); }
+  font-size: var(--text-small); line-height: var(--lh-small); color: var(--ink-3); }
 .stage-status.tone-attention { color: var(--draft); }
-.stage-status.tone-changed { color: var(--info); }
-.stage-status.tone-active { color: var(--accent); }
 .stage-status.tone-done { color: var(--approved); }
-.stage-row.is-selected .stage-status { color: inherit; }
-/* A room's past chapters hang under its stage like a tree; the fold row (twisty + count) opens and closes the list. */
-.chapter-tree { margin-left: 2ch; }
-.chapter-fold { display: flex; align-items: center; gap: 1ch; height: var(--row); padding: 0 1ch; font-size: var(--text-ui); color: var(--ink-3); }
+/* A room's past chapters: a labelled section of plain rows (Sidebar.tsx). */
+.chapter-fold { display: flex; align-items: center; gap: 1ch; height: var(--row); margin-top: var(--s-4); padding: 0 1ch; font-size: var(--text-small); color: var(--ink-3); }
 .chapter-fold:hover { color: var(--ink); }
 .chapter-item .status { justify-self: end; }
 

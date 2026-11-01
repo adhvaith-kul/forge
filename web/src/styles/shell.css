@@ -4,45 +4,59 @@
 /* ---------- page frame: every page's <main className="chat page-main"> ---------- */
 .page-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; container: page / inline-size; }
 
-/* ---------- PageHeader ---------- */
-.page-head { display: flex; align-items: center; gap: var(--sx-2); height: var(--header-h); flex: none; padding: 0 var(--pane-gutter);
+/* ---------- PageHeader: Conductor's top bar ----------
+   One row with a hairline under it: the stage and its object, the view tabs (underlined, like Conductor's session
+   tabs), then the page's controls on the right. */
+.page-head { display: flex; align-items: stretch; gap: var(--sx-3); height: var(--header-h); flex: none; padding: 0 var(--px-2) 0 var(--pane-gutter);
   border-bottom: 1px solid var(--line); min-width: 0; }
+.page-head > * { align-self: center; }
 .page-head-sidebar { display: none; }
 .page-head-title { display: flex; align-items: baseline; gap: 1ch; min-width: 0; flex: 0 1 auto; margin: 0;
-  font-size: var(--text-ui); line-height: var(--lh-ui); font-weight: var(--w-strong); white-space: nowrap; }
-.page-head-name { display: inline-flex; align-items: baseline; gap: .75ch; flex: none; }
-.page-head-n { color: var(--ink-3); font-weight: var(--w-regular); font-variant-numeric: tabular-nums; }
+  font-size: var(--text-ui); line-height: var(--lh-ui); font-weight: var(--w-medium); white-space: nowrap; }
+.page-head-name { display: inline-flex; align-items: baseline; gap: .75ch; flex: none; color: var(--ink); }
+.page-head-n { display: none; }
 .page-head-sep { color: var(--ink-3); flex: none; font-weight: var(--w-regular); }
 .page-head-object { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: var(--w-regular); color: var(--ink-2); }
 .page-head-meta { flex: none; font-weight: var(--w-regular); font-size: var(--text-small); color: var(--ink-3); }
-.page-head-views { flex: none; }
-.page-head .segmented { height: var(--row-xs); }
-.page-head .segmented button { padding-block: 0; }
+/* View tabs: text, the current one in ink with a 2px sand rule on the header's bottom edge. */
+.page-head-views { flex: none; align-self: stretch; display: flex; }
+.page-head .segmented { align-self: stretch; height: auto; gap: var(--sx-4); padding-left: var(--sx-2); }
+.page-head .segmented button { position: relative; height: 100%; padding: 0 .25ch; border-radius: 0; background: none; color: var(--ink-3); font-weight: var(--w-regular); }
+.page-head .segmented button:hover:not(:disabled):not([aria-checked="true"]) { background: none; color: var(--ink); }
+.page-head .segmented button[aria-checked="true"] { background: none; color: var(--ink); }
+.page-head .segmented button[aria-checked="true"]::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; background: var(--accent); }
 .page-head-spacer { flex: 1 1 0; min-width: 0; }
-.page-head-actions { display: flex; align-items: center; gap: 1ch; flex: none; }
+.page-head-actions { display: flex; align-items: center; gap: var(--gx-4); flex: none; }
 .page-head-activity { display: inline-flex; align-items: center; gap: 1ch; flex: none; font-size: var(--text-small); color: var(--ink-2); }
-.page-head-live { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
-/* "To you" counts on a view switch: the amber badge. */
-.seg-count { display: inline-grid; place-items: center; min-width: 2.2ch; height: 1.4em; margin-left: .75ch; padding: 0 .55ch; border-radius: 999px; vertical-align: .05em;
-  background: var(--draft-tint); color: var(--draft); font-size: var(--text-micro); line-height: 1; font-weight: var(--w-strong); font-variant-numeric: tabular-nums; }
+.page-head-live { width: 7px; height: 7px; border-radius: 50%; background: var(--approved); }
+/* Counts after a tab or filter: a plain number in ink-3; amber when it waits for you. */
+.seg-count { margin-left: .75ch; color: var(--draft); font-size: var(--text-small); font-weight: var(--w-medium); font-variant-numeric: tabular-nums; }
 .chapter-menu-btn { gap: .5ch; }
 /* Narrow page: the chapter (object) goes first, then the meta. */
 @container page (max-width: 640px) { .page-head-object, .page-head-sep, .page-head-meta { display: none; } }
 @container page (max-width: 520px) { .page-head-activity > span:not(.page-head-live) { display: none; } }
 
-/* ---------- StageWorkspace: main surface + docked, resizable right column ---------- */
+/* ---------- StageWorkspace: a centre pane and a side pane (swappable, resizable, can be hidden) ----------
+   Grid areas place the panes, so swapping never reorders the DOM: centre | handle | side. */
 .ws { --ws-col-w: 440px; position: relative; flex: 1; min-height: 0; display: grid;
-  grid-template-columns: minmax(0, 1fr); }
-.ws-docked.is-open { grid-template-columns: minmax(0, 1fr) 0 min(var(--ws-col-w), max(360px, calc(100% - 480px))); }
-.ws-docked.is-collapsed { grid-template-columns: minmax(0, 1fr) 28px; }
-.ws-main { min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
-.ws-column { min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--canvas); border-left: 1px solid var(--line); }
-.ws-column-head { display: flex; align-items: center; gap: 1ch; height: var(--row-lg); flex: none; padding: 0 var(--px-2) 0 var(--pane-gutter); border-bottom: 1px solid var(--line); }
-.ws-column-title { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 1ch; font-size: var(--text-small); white-space: nowrap; overflow: hidden; }
-.ws-column-name { font-weight: var(--w-strong); color: var(--ink); }
+  grid-template-columns: minmax(0, 1fr); grid-template-areas: "centre"; }
+.ws-docked.is-open { grid-template-columns: minmax(0, 1fr) 0 min(var(--ws-col-w), max(360px, calc(100% - 480px))); grid-template-areas: "centre handle side"; }
+.ws.is-collapsed { grid-template-columns: minmax(0, 1fr) 36px; grid-template-areas: "centre rail"; }
+.ws-overlay.is-open { grid-template-areas: "centre"; }
+.ws-centre { grid-area: centre; }
+.ws-side { grid-area: side; }
+.ws-handle { grid-area: handle; }
+.ws-rail { grid-area: rail; }
+.ws-main, .ws-column { min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; background: var(--canvas); }
+.ws-side { border-left: 1px solid var(--line); }
+.ws-pane-body, .ws-column-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+/* A pane's bar: Conductor's right-panel status row (a title, its state, its one action; the side pane adds swap + hide). */
+.ws-pane-head { display: flex; align-items: center; gap: var(--sx-2); height: var(--row-xl); flex: none; padding: 0 var(--px-4) 0 var(--pane-gutter); border-bottom: 1px solid var(--line); }
+.ws-pane-title { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--sx-2); font-size: var(--text-ui); white-space: nowrap; overflow: hidden; }
+.ws-pane-controls { display: inline-flex; align-items: center; gap: var(--gx-2); flex: none; }
+.ws-column-name { font-weight: var(--w-medium); color: var(--ink); }
 .ws-column-meta { color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; }
-.ws-column-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-/* The drag handle: a zero-width grid track with a 9px hit area over the column's border. */
+/* The drag handle: a zero-width grid track with a 9px hit area over the side pane's border. */
 .ws-handle { position: relative; z-index: 3; width: 0; cursor: col-resize; touch-action: none; }
 .ws-handle::before { content: ""; position: absolute; top: 0; bottom: 0; left: -4px; width: 9px; }
 .ws-handle::after { content: ""; position: absolute; top: 0; bottom: 0; left: -1px; width: 2px; background: transparent; transition: background var(--t-fast) var(--ease); }
@@ -50,9 +64,9 @@
 .ws-handle:focus-visible { outline: none; }
 .ws-handle:focus-visible::after { background: var(--accent); }
 .ws.is-dragging { cursor: col-resize; user-select: none; }
-.ws-rail { display: flex; justify-content: center; padding-top: var(--py-4); border-left: 1px solid var(--line); }
-/* Narrow windows (< 1180px): the column opens over the page from the right, with a scrim. */
-.ws-overlay .ws-column { position: fixed; top: var(--gap-pane); right: var(--gap-pane); bottom: var(--gap-pane); width: min(480px, calc(100vw - 2 * var(--gap-pane)));
+.ws-rail { display: flex; flex-direction: column; align-items: center; gap: var(--py-4); padding-top: var(--py-6); border-left: 1px solid var(--line); }
+/* Narrow windows (< 1180px): the side pane opens over the page from the right, with a scrim. */
+.ws-overlay .ws-side { position: fixed; top: var(--gap-pane); right: var(--gap-pane); bottom: var(--gap-pane); width: min(480px, calc(100vw - 2 * var(--gap-pane)));
   z-index: 30; border: 1px solid var(--frame); border-radius: var(--r-pane); box-shadow: 0 8px 32px rgb(0 0 0 / .25); }
 .ws-scrim { position: fixed; inset: 0; z-index: 29; background: var(--scrim); }
 /* Define's reference main surface: the existing document view, at a reading width. */
@@ -66,38 +80,45 @@
 /* Full width: the composer is never wider than the conversation it answers (one left edge). */
 .room-conv-full .composer, .room-conv-full .activity { width: 100%; max-width: calc(var(--reading-measure) + 44px + 2 * var(--pane-gutter)); margin-inline: auto; }
 
-/* ---------- sidebar: navigation rows ---------- */
-.nav-row { display: flex; align-items: center; gap: 1ch; height: var(--row); padding: 0 1ch; width: 100%; color: var(--ink-2); font-size: var(--text-ui); min-width: 0; }
+/* ---------- sidebar: navigation rows (Conductor's sidebar) ----------
+   Icon + label rows at the top (Inbox, Search, Library); then labelled sections (Stages, Chapters) of plain rows with a
+   quiet fact on the right, like Conductor's workspace times. A stage with something waiting for you is bold, with an
+   amber count. The current row sits on the selection grey. */
+.nav-row { display: flex; align-items: center; gap: 1.25ch; height: var(--row-md); padding: 0 1ch; width: 100%; color: var(--ink-2); font-size: var(--text-ui); min-width: 0; }
 .nav-row:hover { color: var(--ink); }
-.nav-row > svg { flex: none; }
+.nav-row.is-selected { color: var(--ink); }
+.nav-row > svg { flex: none; color: var(--ink-3); }
+.nav-row:hover > svg, .nav-row.is-selected > svg { color: var(--ink-2); }
 .nav-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .nav-row > .nav-count, .nav-row > .nav-status, .nav-row > kbd { margin-left: auto; flex: none; }
-.nav-search { margin-bottom: var(--py-2); border: 1px solid var(--line-strong); border-radius: var(--r-control); color: var(--ink-3); }
-.nav-search:hover { border-color: var(--accent); }
-.nav-row + .stage-list { margin-top: var(--s-2); }
-/* Counts are badges: amber for "to you", tabular figures. */
-.nav-count { display: inline-grid; place-items: center; min-width: 2.2ch; height: 1.5em; padding: 0 .6ch; border-radius: 999px;
-  background: var(--draft-tint); color: var(--draft); font-size: var(--text-micro); line-height: 1; font-weight: var(--w-strong); font-variant-numeric: tabular-nums; }
-.nav-status { font-size: var(--text-micro); line-height: var(--lh-micro); color: var(--ink-3); white-space: nowrap; }
+.nav-search { color: var(--ink-2); }
+.nav-section { margin: var(--s-4) 0 var(--py-2); padding: 0 1ch; font-size: var(--text-small); line-height: var(--lh-small); color: var(--ink-3); font-weight: var(--w-regular); }
+.nav-top { display: flex; flex-direction: column; gap: var(--py-1); padding-bottom: var(--s-3); margin: 0 calc(-1 * var(--pane-gutter)); padding-inline: var(--pane-gutter); border-bottom: 1px solid var(--line); }
+/* Counts: a plain amber number (waits for you). */
+.nav-count { color: var(--draft); font-size: var(--text-small); font-weight: var(--w-medium); font-variant-numeric: tabular-nums; }
+.nav-status { font-size: var(--text-small); line-height: var(--lh-small); color: var(--ink-3); white-space: nowrap; }
 .nav-status.tone-warn { color: var(--draft); }
 .nav-status.tone-danger { color: var(--danger); }
-.sidebar-foot .nav-row { padding: 0 1ch; }
-/* A stage: the row (opens the stage) and, when something waits, its "n to you" badge (opens the Inbox for the stage). */
+/* A stage: the row (opens the stage) and, when something waits, its count (opens the Inbox for the stage). */
+.stage-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--py-1); }
 .stage-line { position: relative; display: flex; align-items: center; }
 .stage-line > .stage-row { flex: 1; min-width: 0; }
+.stage-row.has-toyou .stage-name { color: var(--ink); font-weight: var(--w-strong); }
 .row-btn.stage-toyou { width: auto; }
 .stage-toyou { position: absolute; right: .5ch; top: 50%; transform: translateY(-50%); display: inline-flex; align-items: center; gap: .5ch;
-  height: 1.6em; padding: 0 .8ch; border-radius: 999px; background: var(--draft-tint); color: var(--draft);
-  font-size: var(--text-micro); line-height: 1; font-weight: var(--w-strong); white-space: nowrap; }
-.row-btn.stage-toyou:hover:not(:disabled) { background: var(--draft); color: var(--canvas); }
+  height: var(--row-xs); padding: 0 .75ch; border-radius: var(--r-control); color: var(--draft);
+  font-size: var(--text-small); line-height: 1; font-weight: var(--w-medium); white-space: nowrap; }
+.row-btn.stage-toyou:hover:not(:disabled) { background: var(--draft-tint); }
 .stage-toyou-n { font-variant-numeric: tabular-nums; }
-.chapter-tree { margin: var(--s-2) 0 0; padding-top: var(--s-2); border-top: 1px solid var(--line); }
-/* Rail (900–1179px): stage numbers keep their counts. */
-.app.sidebar-rail .sidebar:not(:hover):not(:focus-within) :is(.nav-label, .nav-status, .nav-search > kbd, .stage-status) { display: none; }
+.chapter-tree { margin: 0; }
+/* The foot: Usage and Settings as one quiet row of icon buttons, like Conductor's help and settings. */
+.sidebar-foot-row { flex-direction: row; align-items: center; gap: var(--gx-2); }
+.sidebar-foot-row > .nav-row { width: auto; flex: 1; min-width: 0; }
+/* Rail (900–1179px): icons and stage numbers only. */
+.app.sidebar-rail .sidebar:not(:hover):not(:focus-within) :is(.nav-label, .nav-status, .nav-search > kbd, .stage-status, .nav-section) { display: none; }
 .app.sidebar-rail .sidebar:not(:hover):not(:focus-within) .stage-toyou { right: 1px; padding: 0 .5ch; font-size: 0; gap: 0; }
 .app.sidebar-rail .sidebar:not(:hover):not(:focus-within) .stage-toyou-n { font-size: var(--text-micro); }
 .app.sidebar-rail .sidebar:not(:hover):not(:focus-within) .nav-row > .nav-count { margin-left: -1ch; }
-.app.sidebar-rail .sidebar:not(:hover):not(:focus-within) .nav-search { border-color: transparent; }
 
 /* ---------- the Inbox ---------- */
 .inbox-groups { display: flex; flex-direction: column; gap: var(--s-6) var(--sx-6); }
@@ -145,3 +166,8 @@
 
 /* ---------- narrow windows: the page header's sidebar button ---------- */
 @media (max-width: 900px) { .page-head-sidebar { display: inline-grid; } }
+
+/* The conversation as the centre pane: the reading column and the message box at the reading measure, centred. */
+.ws-centre .room-conv-column .chat-inner { max-width: calc(var(--reading-measure) + 2 * var(--pane-gutter)); margin-inline: auto; }
+.ws-centre .room-conv-column :is(.composer, .activity) { width: 100%; max-width: calc(var(--reading-measure) + 2 * var(--pane-gutter)); margin-inline: auto; }
+.ws-centre .room-conv-column .activity { border-top: 0; }

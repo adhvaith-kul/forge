@@ -147,3 +147,6 @@
 .design-page .page-head-title { overflow: hidden; }
 .design-page .page-head-meta { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @container page (max-width: 1000px) { .design-page .page-head-meta { display: none; } }
+
+/* The conversation pane's Chat | Notes switch: one row at its top, in the pane itself. */
+.design-column-tabs { display: flex; align-items: center; height: var(--row-xl); flex: none; padding: 0 var(--pane-gutter); border-bottom: 1px solid var(--line); }

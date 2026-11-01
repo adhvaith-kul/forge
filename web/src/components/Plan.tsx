@@ -10,16 +10,17 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNod
 import { api } from '../api.ts';
 import {
   attempt, getState, goToStage, loadRoadmap, loadRoadmapEvents, markRoadmapSeen, openSpecLink, openTicket, prefillComposer, readPref,
-  clearRoadmapFocus, selectDoc, selectRoadmapItem, setDefineView, setPlanView, setRoadmapChangesOpen, setRoadmapStage, toast, useStore, writePref,
+  clearRoadmapFocus, selectDoc, selectRoadmapItem, showSpec, setPlanView, setRoadmapChangesOpen, setRoadmapStage, toast, useStore, writePref,
 } from '../store.ts';
 import type {
   GateKey, GateState, ItemTicket, PlanView, Readiness, ReadyStep, RoadmapLevel, RoadmapLinkTarget, RoadmapNode, RoadmapStatus,
 } from '../types.ts';
 import {
-  Button, Checkbox, ColumnToggle, EmptyState, IconButton, LinkButton, Menu, MenuItem, MenuSeparator, Popover, Segmented, Select, StageWorkspace,
-  Tabs, Tag, Twisty, confirmAction, cx, useWorkspaceColumn, type PageHeaderViews,
+  Button, Checkbox, EmptyState, IconButton, LinkButton, Menu, MenuItem, MenuSeparator, Popover, Segmented, Select, StageWorkspace,
+  Tag, Twisty, confirmAction, cx, type PageHeaderViews,
 } from '../ui/index.ts';
 import { scrollMotion } from '../theme.ts';
+import { WORKSPACES, revealConversation } from '../workspaces.ts';
 import { is } from '../shortcuts.ts';
 import { RoomHeader, type ChatActions } from './Chat.tsx';
 import { RoomConversation } from './RoomConversation.tsx';
@@ -42,65 +43,65 @@ const VIEW_EMPTY: Record<ViewId, string> = {
 };
 const GATE_LABEL: Record<GateKey, string> = { spec: 'Spec', design: 'Design', tech: 'Tech' };
 const GATE_MARK: Record<GateState, string> = { pass: '✓', fail: '✗', na: '–' };
-type ColumnTab = 'details' | 'chat' | 'tech';
-const COL = 'plan';
+/** Where a link in the details goes: the Technical design view, or the Engineering chat. */
+type ColumnTab = 'chat' | 'tech';
+const WS = WORKSPACES.plan;
 /** The product stages an item can be in (server stageOf); the All view can be narrowed to one (old ?stage= links). */
 const STAGE_FILTERS = ['all', 'define', 'design', 'plan', 'build', 'done'] as const;
 type StageFilter = typeof STAGE_FILTERS[number];
 
 // ------------------------------------------------------------------ page
 
-/** Plan's page: the Engineering room with the roadmap as its main surface (Roadmap view), or its chat full width. */
+/**
+ * Plan's page: the Engineering room. The output pane has two views — Roadmap (the tree-table; a selected item's details
+ * open beside it inside the pane) and Technical design — and the Engineering chat is the other pane; the owner chooses
+ * which is the centre (Swap, ⌘\), the chat first.
+ */
 export function PlanRoom(actions: ChatActions) {
   const view = useStore(s => s.planView);
   const data = useStore(s => s.roadmap);
   const pid = useStore(s => s.activeProjectId);
   const selected = useStore(s => s.roadmapSelected);
   const docFocus = useStore(s => s.docFocus);
-  const col = useWorkspaceColumn(COL);
-  const [tab, setTabState] = useState<ColumnTab>(() => readPref<ColumnTab>('plan.tab', 'chat'));
-  const setTab = (t: ColumnTab) => { setTabState(t); writePref('plan.tab', t); };
   useEffect(() => { if (!data) void loadRoadmap().catch(e => toast((e as Error).message)); }, [data, pid]);
-  // Selecting an item (a row, the palette, a message link) shows its details; a document chip shows the document.
-  useEffect(() => { if (selected) { setTabState('details'); col.setOpen(true); } else if (tab === 'details') setTabState('chat'); }, [selected]);
-  useEffect(() => { if (docFocus) { setTab('tech'); col.setOpen(true); } }, [docFocus]);
+  // Selecting an item (a row, the palette, a message link) shows the roadmap with its details; a document chip shows
+  // the technical design. Both bring the output on screen without swapping.
+  useEffect(() => { if (selected) setPlanView('roadmap'); }, [selected]);
+  useEffect(() => { if (docFocus) setPlanView('tech'); }, [docFocus]);
+  const onTab = (t: ColumnTab) => { if (t === 'tech') setPlanView('tech'); else revealConversation('plan'); };
+  const ask = (text: string) => { prefillComposer(text); revealConversation('plan'); };
 
   const leaves = useMemo(() => (data ? leavesOf(data.tree) : []), [data]);
   const done = leaves.filter(l => l.status === 'done').length;
   const total = leaves.filter(l => l.status !== 'dropped').length;
-  const views: PageHeaderViews<'roadmap' | 'chat'> = {
-    label: 'Plan view', value: view, onChange: setPlanView,
-    options: [{ value: 'roadmap', label: 'Roadmap' }, { value: 'chat', label: 'Chat' }],
-  };
-  const shownTab: ColumnTab = tab === 'details' && !selected ? 'chat' : tab;
-  return (
-    <main className="chat page-main" aria-label="Plan">
-      <RoomHeader stage="plan" actions={actions} views={views as PageHeaderViews<string>}
-        conversationVisible={view === 'chat' || (col.shown && shownTab === 'chat')}
-        meta={view === 'roadmap' && total ? `${done}/${total} done` : undefined}
-        extra={view === 'roadmap' ? <ColumnToggle id={COL} label="Side column" /> : undefined} />
-      {view === 'chat'
-        ? <RoomConversation variant="full" onProviders={actions.onProviders} />
-        : <StageWorkspace id={COL} mainLabel="Roadmap" columnLabel="Side column" defaultWidth={400} className="pl-ws"
-            columnHeader={<ColumnTabs value={shownTab} onChange={setTab} hasSelection={!!selected} />}
-            main={<RoadmapTable onAskTechLead={text => { prefillComposer(text); setTab('chat'); col.setOpen(true); }} />}
-            column={shownTab === 'details' && selected ? <ItemDetails key={selected} id={selected} onTab={setTab} />
-              : shownTab === 'tech' ? <TechDesignTab onAsk={text => { prefillComposer(text); setTab('chat'); }} />
-              : <RoomConversation variant="column" onProviders={actions.onProviders} />} />}
-    </main>
-  );
-}
-
-function ColumnTabs({ value, onChange, hasSelection }: { value: ColumnTab; onChange: (t: ColumnTab) => void; hasSelection: boolean }) {
   const docs = useStore(s => s.docs);
   const steps = useStore(s => s.stageSummary?.plan.needsTechDesign ?? 0);
   const noTech = !docs.some(d => d.kind === 'tech') && steps > 0;
-  const items: { id: ColumnTab; label: string; dot?: boolean; dotLabel?: string }[] = [
-    ...(hasSelection ? [{ id: 'details' as const, label: 'Details' }] : []),
-    { id: 'chat', label: 'Engineering chat' },
-    { id: 'tech', label: 'Technical design', dot: noTech, dotLabel: 'No technical design yet; steps need one' },
-  ];
-  return <Tabs className="pl-coltabs" label="Side column" items={items} value={value} onChange={onChange} />;
+  const views: PageHeaderViews<'roadmap' | 'tech'> = {
+    label: 'Plan view', value: view, onChange: setPlanView,
+    options: [{ value: 'roadmap', label: 'Roadmap' },
+      { value: 'tech', label: noTech ? <span data-tip="No technical design yet; steps need one">Technical design<span className="seg-count">!</span></span> : 'Technical design' }],
+  };
+  return (
+    <main className="chat page-main" aria-label="Plan">
+      <RoomHeader stage="plan" actions={actions} views={views as PageHeaderViews<string>} conversationVisible
+        meta={view === 'roadmap' && total ? `${done}/${total} done` : undefined} />
+      <StageWorkspace id={WS.id} swappable defaultCentre={WS.centre} defaultWidth={WS.width} className="pl-ws"
+        mainLabel={view === 'tech' ? 'Technical design' : 'Roadmap'} columnLabel="Engineering chat"
+        mainHeader={<span className="ws-column-name">{view === 'tech' ? 'Technical design' : 'Roadmap'}</span>}
+        columnHeader={<span className="ws-column-name">Engineering chat</span>}
+        main={view === 'tech' ? <TechDesignTab onAsk={ask} />
+          : <div className={cx('pl-split', selected && 'has-details')}>
+              <div className="pl-split-main"><RoadmapTable onAskTechLead={ask} /></div>
+              {selected && (
+                <aside className="pl-details" aria-label="Item details">
+                  <ItemDetails key={selected} id={selected} onTab={onTab} />
+                </aside>
+              )}
+            </div>}
+        column={<RoomConversation variant="column" onProviders={actions.onProviders} />} />
+    </main>
+  );
 }
 
 // ------------------------------------------------------------------ tree helpers
@@ -742,7 +743,7 @@ function StepRow({ step: s, node: n, onEditAcceptance, onTab }: { step: ReadySte
 async function openDocument(gate: GateKey, documentId: string, onTab: (t: ColumnTab) => void, section?: string) {
   if (gate === 'tech') { onTab('tech'); await attempt(() => selectDoc(documentId)); return; }
   await goToStage(gate === 'spec' ? 'define' : 'design');
-  if (gate === 'spec') setDefineView('spec');
+  if (gate === 'spec') showSpec();
   await openSpecLink(documentId, section);
 }
 

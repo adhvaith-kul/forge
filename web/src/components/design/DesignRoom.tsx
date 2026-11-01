@@ -6,10 +6,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { clearMockupFocus, closeDesignApproval, openDesignApproval, readPref, selectDoc, setDesignView, useStore, writePref } from '../../store.ts';
 import { STAGE_NAME, STAGE_NUMBER } from '../../routes.ts';
+import { WORKSPACES } from '../../workspaces.ts';
 import type { MockupsView } from '../../types.ts';
 import type { Device } from '../../mockup.ts';
 import { is } from '../../shortcuts.ts';
-import { Button, ColumnToggle, EmptyState, HeaderActivity, LinkButton, PageHeader, Segmented, StageWorkspace, Status, useWorkspaceColumn, type PageHeaderViews } from '../../ui/index.ts';
+import { Button, EmptyState, HeaderActivity, LinkButton, PageHeader, Segmented, StageWorkspace, Status, useWorkspaceColumn, type PageHeaderViews } from '../../ui/index.ts';
 import { ChapterMenu, RoomConversation, RoomParticipants, roomMenuItems, useRoomActivity } from '../RoomConversation.tsx';
 import { DocumentsTab } from '../Documents.tsx';
 import type { ChatActions } from '../Chat.tsx';
@@ -19,8 +20,8 @@ import { NotesPanel, type NotesHandle } from './Notes.tsx';
 import { ApproveDesignSheet } from './ApproveDesign.tsx';
 import { useDesignData, useDesignDocument, useSeen } from './designData.ts';
 
-type DesignView = 'screens' | 'document' | 'chat';
-const WS = 'design';
+type DesignView = 'screens' | 'document';
+const WS = WORKSPACES.design;
 
 export function DesignRoom(actions: ChatActions) {
   const view = useStore(s => s.designView);
@@ -35,7 +36,7 @@ export function DesignRoom(actions: ChatActions) {
   const data = useDesignData(doc?.id ?? null);
   const { seen, markSeen } = useSeen(doc?.id ?? null, data.view);
   const activity = useRoomActivity();
-  const col = useWorkspaceColumn(WS, { width: 380 });
+  const col = useWorkspaceColumn(WS.id, { width: WS.width, centre: WS.centre });
   const [columnTab, setColumnTab] = useState<'chat' | 'notes'>('chat');
   const notesRef = useRef<NotesHandle>(null);
 
@@ -71,26 +72,32 @@ export function DesignRoom(actions: ChatActions) {
 
   const views: PageHeaderViews<DesignView> = {
     label: 'Design view', value: view, onChange: setDesignView,
-    options: [{ value: 'screens', label: 'Screens' }, { value: 'document', label: 'Document' }, { value: 'chat', label: 'Chat' }],
+    options: [{ value: 'screens', label: 'Screens' }, { value: 'document', label: 'Document' }],
   };
-  const conversationVisible = view === 'chat' || (col.shown && columnTab === 'chat');
+  const conversationVisible = (col.shown || col.centre === 'column') && columnTab === 'chat';
   const header = (
     <PageHeader n={STAGE_NUMBER.design} title={STAGE_NAME.design} titleTip={`${room?.name ?? 'Design'} chat`}
       object={doc?.title} objectTip={doc ? 'The design document of this chat' : undefined}
       meta={doc && data.view ? approvalMeta({ approvedNumber: doc.approvedNumber, headNumber: doc.headNumber, screens }) : undefined}
       views={views as PageHeaderViews<string>}
       activity={<HeaderActivity count={activity.count} label={activity.count === 1 ? 'reply' : 'replies'} onStop={conversationVisible ? undefined : activity.stop} />}
-      actions={<>{view !== 'chat' && <ColumnToggle id={WS} label="Conversation" />}<RoomParticipants onSettings={actions.onSettings} /><ChapterMenu /></>}
+      actions={<><RoomParticipants onSettings={actions.onSettings} /><ChapterMenu /></>}
       primary={doc ? (
-        <Button variant="primary" size="sm" disabled={!pending} onClick={() => void openDesignApproval()}
+        <Button variant="positive" size="sm" disabled={!pending} onClick={() => void openDesignApproval()}
           data-tip={pending ? 'Review what the approval covers, then approve' : 'Nothing new to approve'}>Approve design…</Button>
       ) : undefined}
       menuLabel="Chat actions"
       menu={() => roomMenuItems({ onBriefing: actions.onBriefing, onSettings: () => actions.onSettings() })} />
   );
 
+  const drafts = data.notes.filter(n => n.status === 'draft').length;
+  // Chat | Notes sit inside the pane (not in the side pane's bar), so they stay whether the pane is the centre or the side.
   const column = (
     <>
+      <div className="design-column-tabs">
+        <Segmented label="Chat or notes" value={columnTab} onChange={setColumnTab}
+          options={[{ value: 'chat', label: chapterN ? `Chat · Chapter ${chapterN}` : 'Chat' }, { value: 'notes', label: drafts ? <>Notes<span className="seg-count">{drafts}</span></> : 'Notes' }]} />
+      </div>
       <div className="design-column-pane" hidden={columnTab !== 'chat'}><RoomConversation variant="column" onProviders={actions.onProviders} /></div>
       {columnTab === 'notes' && doc && data.view && (
         <NotesPanel ref={notesRef} documentId={doc.id} screens={screens} notes={data.notes}
@@ -101,25 +108,20 @@ export function DesignRoom(actions: ChatActions) {
       {columnTab === 'notes' && !doc && <EmptyState inline title="No design yet">Notes are written on the Designer's screens.</EmptyState>}
     </>
   );
-  const drafts = data.notes.filter(n => n.status === 'draft').length;
-  const columnHeader = (
-    <Segmented label="Column" value={columnTab} onChange={setColumnTab}
-      options={[{ value: 'chat', label: chapterN ? `Chat · Chapter ${chapterN}` : 'Chat' }, { value: 'notes', label: drafts ? <>Notes<span className="seg-count">{drafts}</span></> : 'Notes' }]} />
-  );
 
   return (
     <main className="chat page-main design-page" aria-label="Design">
       {header}
-      {view === 'chat'
-        ? <RoomConversation variant="full" onProviders={actions.onProviders} />
-        : <StageWorkspace id={WS} mainLabel={view === 'screens' ? 'Screens' : 'Design document'} columnLabel="Conversation" defaultWidth={380}
-            columnHeader={columnHeader} column={column}
+      <StageWorkspace id={WS.id} swappable defaultCentre={WS.centre} defaultWidth={WS.width}
+            mainLabel={view === 'screens' ? 'Screens' : 'Design document'} columnLabel="Chat"
+            mainHeader={<span className="ws-column-name">{view === 'screens' ? 'Screens' : 'Design document'}</span>}
+            columnHeader={<span className="ws-column-name">Chat and notes</span>} column={column}
             main={!doc ? <NoDesign /> : !data.view ? <p className="hint design-loading">{data.error ?? 'Loading…'}</p>
               : view === 'screens'
                 ? <ScreensView documentId={doc.id} view={data.view} items={data.items} seen={seen} focus={focus} setFocus={setFocus}
                     device={device} setDevice={setDevice} zoom={zoom} setZoom={setZoom} boardScale={boardScale} setBoardScale={setBoardScale}
                     onAddNote={openNotes} markSeen={markSeen} />
-                : <DesignDocument documentId={doc.id} view={data.view} onOpenScreen={screen => { setDesignView('screens'); setFocus({ screen, version: null, compare: false }); }} />} />}
+                : <DesignDocument documentId={doc.id} view={data.view} onOpenScreen={screen => { setDesignView('screens'); setFocus({ screen, version: null, compare: false }); }} />} />
       {approveOpen && doc && (
         <ApproveDesignSheet documentId={doc.id}
           onCompare={screen => { setDesignView('screens'); setFocus({ screen, version: null, compare: true }); }}

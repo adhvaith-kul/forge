@@ -1,12 +1,12 @@
-// The sidebar is navigation only (docs/DESIGN.md → Sidebar): the project switcher, the search entry (opens the command
-// palette), the Inbox with its count, the four stages with one status each, the current stage's past chapters, then
-// Library, Usage (with the live limit as its status) and Settings. Nothing else lives here: no roadmap outline, no other
-// stages' chapter trees, no search results.
+// The sidebar is navigation only (docs/DESIGN.md → Sidebar), laid out like Conductor's: the project switcher; Inbox,
+// Search (opens the command palette) and Library as icon rows; a "Stages" section with the four stages and one status
+// each; the current stage's past chapters; and a foot with Usage (the live limit as its status) and Settings. Nothing
+// else lives here: no roadmap outline, no other stages' chapter trees, no search results.
 import { useState } from 'react';
 import { STAGES, currentStage, inboxCount, openChapter, openInbox, openLibrary, openSettings, openStage, openUsage, readPref, useStore, writePref, type StageId } from '../store.ts';
 import { ProjectSwitcher } from './Projects.tsx';
 import type { RoomView } from '../types.ts';
-import { Button, Icon, RowButton, Status, Twisty, cx } from '../ui/index.ts';
+import { Button, Icon, IconButton, RowButton, Status, Twisty, cx } from '../ui/index.ts';
 import { digitKeys, keysOf } from '../shortcuts.ts';
 import type { StageLine } from '../stageStatus.ts';
 import { chapterTitle, dividerParts, pastChapters } from '../chapters.ts';
@@ -33,18 +33,26 @@ export function Sidebar({ onNewProject, onProjectSettings, onPalette }: {
       <div className="sidebar-scroll">
         {!projectId && <p className="sidebar-empty">No projects yet.</p>}
         {projectId && <>
-          <RowButton className="nav-row nav-search" onClick={onPalette} aria-label={`Search and commands (${keysOf('app.palette')})`}>
-            <Icon name="search" size={14} />
-            <span className="nav-label">Search…</span>
-            <kbd className="kbd-quiet">{keysOf('app.palette')}</kbd>
-          </RowButton>
-          <RowButton className="nav-row" current={appView === 'inbox'} aria-current={appView === 'inbox' ? 'page' : undefined} onClick={() => openInbox()}
-            data-tip={`Everything that waits for you · ${keysOf('app.inbox')}`}>
-            <Icon name="inbox" size={14} />
-            <span className="nav-label">Inbox</span>
-            {waiting > 0 && <span className="nav-count" aria-label={`${waiting} to you`}>{waiting}</span>}
-          </RowButton>
-          <ol className="stage-list" aria-label="Stages">
+          <div className="nav-top">
+            <RowButton className="nav-row" current={appView === 'inbox'} aria-current={appView === 'inbox' ? 'page' : undefined} onClick={() => openInbox()}
+              data-tip={`Everything that waits for you · ${keysOf('app.inbox')}`}>
+              <Icon name="inbox" size={16} />
+              <span className="nav-label">Inbox</span>
+              {waiting > 0 && <span className="nav-count" aria-label={`${waiting} to you`}>{waiting}</span>}
+            </RowButton>
+            <RowButton className="nav-row nav-search" onClick={onPalette} aria-label={`Search and commands (${keysOf('app.palette')})`}>
+              <Icon name="search" size={16} />
+              <span className="nav-label">Search</span>
+              <kbd className="kbd-quiet">{keysOf('app.palette')}</kbd>
+            </RowButton>
+            <RowButton className="nav-row" current={appView === 'library'} aria-current={appView === 'library' ? 'page' : undefined} onClick={() => openLibrary()}
+              data-tip="Knowledge, every document with its versions, and sources">
+              <Icon name="library" size={16} />
+              <span className="nav-label">Library</span>
+            </RowButton>
+          </div>
+          <h2 className="nav-section" id="nav-stages">Stages</h2>
+          <ol className="stage-list" aria-labelledby="nav-stages">
             {STAGES.map((id, i) => (
               <li key={id} className={cx('stage', `stage-${id}`)}>
                 <StageRow id={id} n={i + 1} current={stage === id} status={stages?.find(x => x.id === id)} />
@@ -54,25 +62,14 @@ export function Sidebar({ onNewProject, onProjectSettings, onPalette }: {
           {room && <ChapterList key={room.group.id} room={room} projectId={projectId} />}
         </>}
       </div>
-      <div className="sidebar-foot">
-        {projectId && (
-          <RowButton className="nav-row" current={appView === 'library'} aria-current={appView === 'library' ? 'page' : undefined} onClick={() => openLibrary()}
-            data-tip="Knowledge, every document with its versions, and sources">
-            <Icon name="library" size={14} />
-            <span className="nav-label">Library</span>
-          </RowButton>
-        )}
+      <div className="sidebar-foot sidebar-foot-row">
         {/* Usage is app-wide; its status is the highest live plan limit. */}
         <RowButton className="nav-row" current={appView === 'usage'} onClick={openUsage} aria-current={appView === 'usage' ? 'page' : undefined}>
-          <Icon name="gauge" size={14} />
+          <Icon name="gauge" size={16} />
           <span className="nav-label">Usage</span>
           <UsageStatus />
         </RowButton>
-        <RowButton className="nav-row" current={appView === 'settings'} aria-current={appView === 'settings' ? 'page' : undefined}
-          onClick={() => openSettings()} data-tip={`Settings · ${keysOf('app.settings')}`}>
-          <Icon name="settings" size={14} />
-          <span className="nav-label">Settings</span>
-        </RowButton>
+        <IconButton icon="settings" label={`Settings (${keysOf('app.settings')})`} pressed={appView === 'settings'} onClick={() => openSettings()} />
       </div>
     </nav>
   );
@@ -98,8 +95,9 @@ function ChapterList({ room, projectId }: { room: RoomView; projectId: string })
   return (
     <section className="chapter-tree" aria-label={`${STAGE_NAME[room.stage]} chapters`}>
       <RowButton className="chapter-fold" aria-expanded={open} onClick={toggle}>
+        <span className="disc-topic">Past chapters</span>
+        <span className="nav-status">{past.length}</span>
         <Twisty open={open} />
-        <span className="disc-topic">{past.length} past chapter{past.length === 1 ? '' : 's'}</span>
       </RowButton>
       {open && (
         <ul className="disc-list">
@@ -142,7 +140,7 @@ const STAGE_HINT: Record<StageId, string> = {
 function StageRow({ id, n, current, status }: { id: StageId; n: number; current: boolean; status?: StageLine }) {
   return (
     <div className="stage-line">
-      <RowButton className="stage-row" current={current} aria-current={current ? 'page' : undefined} onClick={() => openStage(id)}
+      <RowButton className={cx('stage-row', status && status.toYou > 0 && 'has-toyou')} current={current} aria-current={current ? 'page' : undefined} onClick={() => openStage(id)}
         data-tip={`${STAGE_HINT[id]} · ${digitKeys('app.stage', n)}${status ? `\n${status.detail}` : ''}`}>
         <span className="stage-num" aria-hidden="true">{n}</span>
         <span className="stage-name">{STAGE_NAME[id]}</span>
@@ -151,7 +149,7 @@ function StageRow({ id, n, current, status }: { id: StageId; n: number; current:
       {status && status.toYou > 0 && (
         <RowButton className="stage-toyou" onClick={() => openInbox(id)} aria-label={`${status.status} in ${STAGE_NAME[id]}: open the Inbox for this stage`}
           data-tip={`${status.detail}\nOpen the Inbox filtered to ${STAGE_NAME[id]}`}>
-          <span className="stage-toyou-n">{status.toYou}</span> to you
+          <span className="stage-toyou-n">{status.toYou}</span>
         </RowButton>
       )}
     </div>
