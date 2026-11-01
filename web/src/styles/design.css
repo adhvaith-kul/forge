@@ -7,7 +7,7 @@
 .design-empty { margin: auto; max-width: 52ch; }
 
 /* ---------- Screens view: screens column + stage ---------- */
-.design-screens { flex: 1; min-height: 0; display: grid; grid-template-columns: 232px minmax(0, 1fr); }
+.design-screens { flex: 1; min-height: 0; display: grid; grid-template-columns: 216px minmax(0, 1fr); }
 .design-stage { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .design-main { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 
@@ -55,7 +55,7 @@
 
 /* ---------- board: every screen at one shared scale ---------- */
 .design-board { flex: 1; min-height: 0; overflow: auto; background: var(--desk); padding: var(--py-4) var(--pane-gutter); }
-.design-board-grid { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--s-6) var(--gx-5); }
+.design-board-grid { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--s-6) 28px; }
 .design-tile { position: relative; display: flex; flex-direction: column; gap: var(--s-1); min-width: 0; }
 .design-tile-head, .design-tile-foot { display: flex; align-items: center; gap: 1ch; min-width: 0; font-size: var(--text-small); }
 .design-tile-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: var(--w-strong); color: var(--ink); }
@@ -143,3 +143,8 @@
 }
 .design-screens.is-list-hidden { grid-template-columns: minmax(0, 1fr); }
 .design-mono { font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+/* The header's approval meta gives way first (the screens column shows each screen's state anyway). */
+.design-page .page-head-title { overflow: hidden; }
+.design-page .page-head-meta { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@container page (max-width: 1000px) { .design-page .page-head-meta { display: none; } }

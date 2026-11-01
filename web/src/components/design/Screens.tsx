@@ -238,7 +238,7 @@ function Focused({ documentId, view, focus, setFocus, device, setDevice, zoom, s
           options={[{ value: 'fit', label: <span data-tip="Fit the width · F">Fit</span> }, { value: 'actual', label: <span data-tip="Real size · F">100%</span> }]} />}
         {!focus.compare && <span className="design-toolbar-meta">{scaleLabel(scale)} of {DEVICE_WIDTHS[device]} px</span>}
       </div>
-      <p className="design-info">
+      {!focus.compare && <p className="design-info">
         <span>v{shown}{author && ` · ${author}`}{info && ` · ${timeLabel(info.createdAt)}`}</span>
         {info?.summary && <span className="design-info-summary">{info.summary}</span>}
         {s.links.length > 0 && (
@@ -250,7 +250,7 @@ function Focused({ documentId, view, focus, setFocus, device, setDevice, zoom, s
             ))}
           </span>
         )}
-      </p>
+      </p>}
       {focus.compare
         ? <Compare documentId={documentId} s={s} device={device} right={shown} />
         : (

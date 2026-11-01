@@ -29,11 +29,13 @@ export function DesignRoom(actions: ChatActions) {
   const chapter = useStore(s => s.discussionView?.discussion);
   const chapterN = room?.chapters.find(c => c.id === chapter?.id)?.n;
   const approveOpen = useStore(s => s.designApproveOpen);
+  // The sheet belongs to this page: leaving it closes the sheet.
+  useEffect(() => () => closeDesignApproval(), []);
   const focusRequest = useStore(s => s.mockupFocus);
   const data = useDesignData(doc?.id ?? null);
   const { seen, markSeen } = useSeen(doc?.id ?? null, data.view);
   const activity = useRoomActivity();
-  const col = useWorkspaceColumn(WS, { width: 400 });
+  const col = useWorkspaceColumn(WS, { width: 380 });
   const [columnTab, setColumnTab] = useState<'chat' | 'notes'>('chat');
   const notesRef = useRef<NotesHandle>(null);
 
@@ -110,7 +112,7 @@ export function DesignRoom(actions: ChatActions) {
       {header}
       {view === 'chat'
         ? <RoomConversation variant="full" onProviders={actions.onProviders} />
-        : <StageWorkspace id={WS} mainLabel={view === 'screens' ? 'Screens' : 'Design document'} columnLabel="Conversation" defaultWidth={400}
+        : <StageWorkspace id={WS} mainLabel={view === 'screens' ? 'Screens' : 'Design document'} columnLabel="Conversation" defaultWidth={380}
             columnHeader={columnHeader} column={column}
             main={!doc ? <NoDesign /> : !data.view ? <p className="hint design-loading">{data.error ?? 'Loading…'}</p>
               : view === 'screens'

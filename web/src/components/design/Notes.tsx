@@ -8,6 +8,7 @@ import type { Device } from '../../mockup.ts';
 import { timeLabel } from '../../lib.ts';
 import { Button, EmptyState, IconButton, LinkButton } from '../../ui/index.ts';
 import { DEVICE_LABEL } from '../../designStage.ts';
+import { is, keysOf } from '../../shortcuts.ts';
 import { designApi, type MockupNote } from './designData.ts';
 
 export interface NotesHandle { focus: () => void }
@@ -63,9 +64,9 @@ export const NotesPanel = forwardRef<NotesHandle, {
             <textarea id="design-note-input" ref={input} className="control design-note-input" value={text} rows={3} maxLength={2000}
               placeholder="What should change on this screen?"
               onChange={e => setText(e.target.value)}
-              onKeyDown={e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); void add(); } }} />
+              onKeyDown={e => { if (is('design.saveNote', e)) { e.preventDefault(); void add(); } }} />
             <div className="design-note-actions">
-              <span className="hint">Notes stay here until you send them. ⌘Enter adds.</span>
+              <span className="hint">Notes stay here until you send them. {keysOf('design.saveNote')} adds.</span>
               <Button size="sm" type="submit" disabled={!text.trim()} loading={busy && !!text.trim()}>Add note</Button>
             </div>
           </form>
@@ -85,8 +86,8 @@ export const NotesPanel = forwardRef<NotesHandle, {
                       <textarea className="control design-note-input" autoFocus rows={3} value={editing.text} aria-label="Edit note"
                         onChange={e => setEditing({ id: n.id, text: e.target.value })}
                         onKeyDown={e => {
-                          if (e.key === 'Escape') { e.stopPropagation(); setEditing(null); }
-                          if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); void saveEdit(); }
+                          if (is('composer.cancel', e)) { e.stopPropagation(); setEditing(null); }
+                          if (is('design.saveNote', e)) { e.preventDefault(); void saveEdit(); }
                         }} />
                       <div className="design-note-actions">
                         <span className="spacer" />

@@ -85,6 +85,8 @@ const LIST = [
   { id: 'design.zoom', group: 'Views', label: 'Design: Fit or 100%', keys: () => 'F', match: e => e.key.toLowerCase() === 'f' && plain(e) },
   { id: 'design.compare', group: 'Views', label: 'Design: compare two versions of the screen', keys: () => 'C', match: e => e.key.toLowerCase() === 'c' && plain(e) },
   { id: 'design.note', group: 'Views', label: 'Design: write a note on the screen', keys: () => 'N', match: e => e.key.toLowerCase() === 'n' && plain(e) },
+  { id: 'design.saveNote', group: 'Views', label: 'Design: add (or save) the note you are writing', keys: m => (m ? '⌘Enter' : 'Ctrl+Enter'),
+    match: e => e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && !e.isComposing },
   { id: 'design.board', group: 'Views', label: 'Design: back to all screens', keys: () => 'Esc', match: e => e.key === 'Escape' && plain(e) },
   { id: 'chart.enterPane', group: 'Views', label: 'Org chart: move into the selected box\'s side pane', keys: () => 'Enter',
     match: e => e.key === 'Enter' && plain(e) },

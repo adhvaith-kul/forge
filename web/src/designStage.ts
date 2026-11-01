@@ -84,15 +84,14 @@ export function approveLabel(p: Pick<ApprovalPreview, 'documentChanged' | 'head'
   return `Approve ${plural(screens, 'screen')}`;
 }
 
-/** The header's one-line approval state, e.g. "v1 approved · 1 screen changed". */
+/**
+ * The header's one-line approval state: the document's state, then how many screens wait for approval (changed since the
+ * latest approval or never approved), e.g. "v2 approved · 3 screens to approve", "v3 draft · v2 approved".
+ */
 export function approvalMeta(o: { approvedNumber: number | null; headNumber: number | null; screens: readonly Pick<MockupScreen, 'state'>[] }): string {
-  const changed = o.screens.filter(s => s.state === 'changed').length;
-  const fresh = o.screens.filter(s => s.state === 'new').length;
-  const parts: string[] = [];
-  if (o.approvedNumber === null) parts.push(o.headNumber ? `v${o.headNumber} not approved` : 'no document yet');
-  else if (o.headNumber !== null && o.headNumber !== o.approvedNumber) parts.push(`v${o.approvedNumber} approved · v${o.headNumber} draft`);
-  else parts.push(`v${o.approvedNumber} approved`);
-  if (changed) parts.push(`${plural(changed, 'screen')} changed`);
-  if (fresh && o.approvedNumber !== null) parts.push(`${plural(fresh, 'new screen')}`);
-  return parts.join(' · ');
+  const waiting = o.screens.filter(s => s.state !== 'approved').length;
+  const doc = o.approvedNumber === null ? (o.headNumber ? `v${o.headNumber} not approved` : 'no document yet')
+    : o.headNumber !== null && o.headNumber !== o.approvedNumber ? `v${o.headNumber} draft · v${o.approvedNumber} approved`
+      : `v${o.approvedNumber} approved`;
+  return waiting && o.approvedNumber !== null ? `${doc} · ${plural(waiting, 'screen')} to approve` : doc;
 }
