@@ -106,20 +106,15 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 
 /* ---------- chat ---------- */
 /* The header adapts to the discussion pane's own width (it narrows when the side pane opens). The title truncates but
-   keeps at least 16ch; the controls collapse in a fixed order: participants to "n ▾", Finish to its icon, the topic. */
+   keeps at least 16ch; the controls collapse in a fixed order: participants to "n ▾", Close chapter and Wrap up to icons, the chapter. */
 .chat { container: chat / inline-size; }
 
-@container chat (max-width: 400px) { .chat-title .topic-input, .chat-title .title-sep { display: none; } }
+@container chat (max-width: 400px) { .chat-title .chapter-name, .chat-title .title-sep { display: none; } }
 .chat-head { display: flex; align-items: center; gap: 2ch; height: var(--header-h); flex: none; padding: 0 var(--pane-gutter); border-bottom: 1px solid var(--line); }
 .chat-head.minimal { border-bottom: 0; }
 .chat-title { display: flex; align-items: baseline; gap: 1ch; flex: 1 1 auto; min-width: min(16ch, 100%); overflow: hidden; }
 .title-sep { color: var(--ink-3); flex: none; }
 .group-title { font-size: var(--text-ui); font-weight: var(--w-strong); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; min-width: 4ch; }
-.topic-input { flex: 1; min-width: 10ch; height: var(--row-sm); padding: 0 1ch; margin-left: -1ch; border: 1px solid transparent; border-radius: var(--r-control); background: transparent;
-  font-size: var(--text-ui); color: var(--ink-2); text-overflow: ellipsis; caret-color: var(--accent); }
-.topic-input:hover:not(:disabled) { background: var(--surface-hover); }
-.topic-input:focus { color: var(--ink); border-color: var(--accent); background: var(--canvas); }
-.topic-input::placeholder { color: var(--ink-3); }
 .head-right { display: flex; align-items: center; gap: 1ch; flex: none; }
 .head-right { min-width: 0; }
 /* Participants: their avatars ▾; "n ▾" in a narrow header. */
