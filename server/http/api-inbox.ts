@@ -127,7 +127,7 @@ export async function inboxItems(d: InboxDeps, projectId: string): Promise<Inbox
       if (!p.document && !p.screens.length) continue;
       const since = [...(p.document ? [head.createdAt] : []), ...p.screens.map(s => s.createdAt)].sort()[0];
       const n = p.screens.length;
-      const screens = n ? `${n} screen${n === 1 ? '' : 's'} ${approved ? 'changed' : 'to approve'}` : '';
+      const screens = n ? `${n} screen${n === 1 ? '' : 's'} to approve` : '';
       items.push({ id: `design_version:${a.id}`, kind: 'design_version', stage, title: a.title,
         where: p.document ? `${a.title} v${head.number}${screens ? ` · ${screens}` : ''}` : `${a.title} · ${screens}`, createdAt: since,
         documentId: a.id, versionId: head.id, number: head.number, approvedNumber: approved?.number ?? null, note: head.note, documentChanged: p.document, screens: n });
