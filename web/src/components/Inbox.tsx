@@ -6,7 +6,7 @@ import { useState } from 'react';
 import { api } from '../api.ts';
 import {
   attempt, confirmChapter, goToStage, loadInbox, loadWork, openDocVersion, openInbox, openKnowledgeItem, openSettings, openStage, openTicket, selectBuildTab,
-  selectWorkNode, setState, toast, useStore, type InboxFilter,
+  openDesignApproval, selectWorkNode, setDesignView, setState, toast, useStore, type InboxFilter,
 } from '../store.ts';
 import type { CtoQuestion, InboxItem, InboxStage } from '../types.ts';
 import { STAGE_NAME, STAGES } from '../routes.ts';
@@ -87,9 +87,11 @@ function InboxRow({ item }: { item: InboxItem }) {
     case 'chapter_title':
       if (item.state === 'proposed' && item.proposedTitle) primary = { label: 'Confirm', act: () => void run(async () => (await confirmChapter(item.discussionId, {})) || undefined) };
       break;
-    case 'document_version': case 'design_version':
+    case 'document_version':
       primary = { label: `Approve v${item.number}`, act: () => void run(() => api.approveVersion(item.documentId, item.versionId), `Approved v${item.number}`) };
       break;
+    // A design is approved as a set (document version + screens) from its sheet, which lists what the approval covers.
+    case 'design_version': primary = { label: 'Review…', act: () => void openDesignApproval() }; break;
     case 'knowledge':
       primary = { label: 'Approve', act: () => void run(() => api.updateKnowledge(item.itemId, { status: 'approved' }), 'Approved — included in future briefings') };
       secondary = { label: 'Reject', act: () => void run(() => api.updateKnowledge(item.itemId, { status: 'rejected' }), 'Rejected') };
@@ -133,7 +135,8 @@ function InboxRow({ item }: { item: InboxItem }) {
 /** A second fact on the row, from explicit fields only. */
 function rowDetail(i: InboxItem): string | null {
   switch (i.kind) {
-    case 'document_version': case 'design_version': return i.approvedNumber ? `v${i.approvedNumber} is approved` : 'never approved';
+    case 'document_version': return i.approvedNumber ? `v${i.approvedNumber} is approved` : 'never approved';
+    case 'design_version': return !i.approvedNumber ? 'never approved' : i.documentChanged ? `v${i.approvedNumber} is approved` : `screens changed since approval`;
     case 'chapter_title': return i.state === 'closing' ? 'the lead is proposing a title' : 'proposed title';
     case 'knowledge': return i.kbKind;
     case 'decision': return `${i.options.length} options`;
@@ -155,7 +158,8 @@ const asQuestion = (i: Extract<InboxItem, { kind: 'cto_question' }>): CtoQuestio
 export function openItem(i: InboxItem) {
   switch (i.kind) {
     case 'chapter_title': case 'decision': if (i.stage) openStage(i.stage); return;
-    case 'document_version': case 'design_version':
+    case 'design_version': setDesignView(i.documentChanged ? 'document' : 'screens'); openStage('design'); return;
+    case 'document_version':
       void (async () => { if (i.stage && i.stage !== 'build') await goToStage(i.stage); await openDocVersion(i.documentId, i.versionId); })();
       return;
     case 'knowledge': openKnowledgeItem(i.itemId); return;

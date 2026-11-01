@@ -76,6 +76,16 @@ const LIST = [
   { id: 'roadmap.moveDown', group: 'Roadmap', label: 'Move the item down among its siblings', keys: m => (m ? '⌥↓' : 'Alt+↓'),
     match: e => e.key === 'ArrowDown' && e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey },
 
+  // Design › Screens (single keys, never while typing in a field).
+  { id: 'design.next', group: 'Views', label: 'Design: next screen', keys: () => 'J', match: e => e.key.toLowerCase() === 'j' && plain(e) },
+  { id: 'design.prev', group: 'Views', label: 'Design: previous screen', keys: () => 'K', match: e => e.key.toLowerCase() === 'k' && plain(e) },
+  { id: 'design.olderVersion', group: 'Views', label: 'Design: previous version of the screen', keys: () => '[', match: e => e.key === '[' && !e.metaKey && !e.ctrlKey && !e.altKey },
+  { id: 'design.newerVersion', group: 'Views', label: 'Design: next version of the screen', keys: () => ']', match: e => e.key === ']' && !e.metaKey && !e.ctrlKey && !e.altKey },
+  { id: 'design.device', group: 'Views', label: 'Design: device width 1 Mobile, 2 Tablet, 3 Desktop', keys: () => '1 – 3', match: e => plain(e) && digit(e, 1, 3) },
+  { id: 'design.zoom', group: 'Views', label: 'Design: Fit or 100%', keys: () => 'F', match: e => e.key.toLowerCase() === 'f' && plain(e) },
+  { id: 'design.compare', group: 'Views', label: 'Design: compare two versions of the screen', keys: () => 'C', match: e => e.key.toLowerCase() === 'c' && plain(e) },
+  { id: 'design.note', group: 'Views', label: 'Design: write a note on the screen', keys: () => 'N', match: e => e.key.toLowerCase() === 'n' && plain(e) },
+  { id: 'design.board', group: 'Views', label: 'Design: back to all screens', keys: () => 'Esc', match: e => e.key === 'Escape' && plain(e) },
   { id: 'chart.enterPane', group: 'Views', label: 'Org chart: move into the selected box\'s side pane', keys: () => 'Enter',
     match: e => e.key === 'Enter' && plain(e) },
   { id: 'pane.full', group: 'Views', label: 'Side pane: full width / back', keys: m => (m ? '⌥Enter' : 'Alt+Enter'),
