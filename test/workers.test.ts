@@ -184,6 +184,36 @@ test('requires-changes loops stop at output 3; attempt 2 is a fresh worker on a 
   assert.match(q.text, /Attempt 2 \(claude_code claude-opus-5-5, high\): failed/);
   assert.ok(s.ctoKinds().includes('ticket_escalated'));
   assert.equal(s.work().outputs.length, 6);
+  // Terminal failure blocks the roadmap item explicitly (§2.2a): back to Ready, with the ticket and the Inbox question.
+  const item = app.roadmap.item(s.item.id)!;
+  assert.deepEqual([item.status, item.blocked?.reason, item.blocked?.ticketId, item.blocked?.questionId], ['ready', 'attempts_failed', s.ticket.id, q.id]);
+  assert.match(item.blocked!.detail, /Attempt 2 failed: Output 3 still required changes/);
+  await app.supervisor.stopAll();
+});
+
+test('a worker\'s typed spec_gaps reach the CTO as data with its output; a gap naming another item is refused to the worker', async () => {
+  const s = await setup('Gaps', { reviewers: [{ kind: 'gpt', model: 'gpt-5.5' }] }, {});
+  const gap = { item_id: s.item.id, target: 'spec', section: 'Scoring', text: 'Is partial credit rounded?' };
+  const report = (gaps: unknown[]) => ({ summary: 'cut', tests_run: [], known_gaps: ['docs later'], spec_gaps: gaps });
+  fs.writeFileSync(s.scriptFile, JSON.stringify({
+    worker: [{ write: { 'g.txt': '1' }, report: report([{ ...gap, item_id: 'rm_other' }]) }, { write: { 'g.txt': '2' }, report: report([gap]) }],
+    codex: [{ message: CHANGES('again') }, { message: APPROVE }],
+  }));
+  assert.match(await s.spawn(), /^Started worker/);
+  await until(() => s.t().state.phase === 'awaiting_merge', 'approved at output 2');
+  await app.controller.idle();
+  const calls = s.log().filter(l => l.tool === 'worker_report');
+  assert.equal(calls[0].isError, true);
+  assert.match(calls[0].output, /must be this ticket's roadmap item/);
+  assert.equal(calls[1].isError, false);
+  const [o1, o2] = s.work().outputs;
+  assert.equal(o1.report, null, 'a refused report is not recorded');
+  assert.deepEqual(o2.report!.spec_gaps, [gap]);
+  assert.deepEqual(o2.report!.known_gaps, ['docs later'], 'free-text notes stay separate');
+  const evs = app.ctoMemory.events(s.project.id, { limit: 500 }).filter(e => e.kind === 'spec_gap_reported');
+  assert.equal(evs.length, 1);
+  assert.deepEqual(evs[0].payload, { ticketId: s.ticket.id, itemId: s.item.id, attempt: 1, output: 2, gaps: [gap] });
+  assert.deepEqual(app.roadmap.item(s.item.id)!.links.filter(l => l.type === 'ticket').map(l => l.ref), [s.ticket.id], 'the ticket is linked on its item');
   await app.supervisor.stopAll();
 });
 

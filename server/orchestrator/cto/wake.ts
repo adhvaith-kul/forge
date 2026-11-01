@@ -35,7 +35,9 @@ export const WAKE_POLICY: Record<CtoEventKind, WakeRule | ((payload: Record<stri
   qa_ready: 'batched',                 // a ticket's acceptance tests are ready (they fail on the base): its worker can start now
   qa_failed: 'batched',                // QA could not produce valid failing tests: retry (qa_request) or start without them, with a reason
   qa_tests_protected: 'queued',        // the app undid a worker's change to the QA tests and told the worker (the procedure handles it)
-  writer_done: 'queued',               // the technical writer produced an output (it goes through checks, review and merge by itself)
+  writer_done: 'queued',
+  spec_gap_reported: 'batched',        // a worker reported a gap in the spec/design/tech design: the CTO may raise it (spec_issue_raise)
+  block_resolved: 'batched',           // the owner resolved a blocked item directly (not by answering a question): the CTO picks the work up again               // the technical writer produced an output (it goes through checks, review and merge by itself)
 };
 
 export function wakeRule(e: Pick<CtoEvent, 'kind' | 'payload'>): WakeRule {

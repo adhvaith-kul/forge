@@ -19,12 +19,13 @@ export function renderTree(nodes: TreeNode[], depth = 0, detail = false): string
   for (const n of nodes) {
     const pad = '  '.repeat(depth);
     const status = n.effectiveStatus.replace('_', ' ') + (n.derived ? ' (from sub-items)' : '');
-    out.push(`${pad}- [${n.id}] ${n.level}: ${n.title} — ${status}${n.hasUi ? ' · has UI' : ''}${n.needsTechDesign ? ' · needs technical design' : ''}${n.children.length ? ` · ${n.progress.done}/${n.progress.total} done` : ''}`);
+    out.push(`${pad}- [${n.id}] ${n.level}: ${n.title} — ${status}${n.hasUi ? ' · has UI' : ''}${n.needsTechDesign ? ' · needs technical design' : ''}${n.blocked ? ` · BLOCKED (${n.blocked.reason.replace('_', ' ')}${n.blocked.questionId ? `, waits for the owner's answer to ${n.blocked.questionId}` : ', waits for the owner'})` : ''}${n.children.length ? ` · ${n.progress.done}/${n.progress.total} done` : ''}`);
     if (detail) {
       if (n.summary) out.push(`${pad}    summary: ${n.summary}`);
       for (const a of n.acceptance) out.push(`${pad}    acceptance: ${a}`);
       for (const l of n.links) out.push(`${pad}    link: ${l.type} ${l.ref}${l.section ? ` § ${l.section}` : ''}${l.version ? ` v${l.version}` : ''}`);
       if (n.dependsOn.length) out.push(`${pad}    depends on: ${n.dependsOn.join(', ')}`);
+      if (n.blocked) out.push(`${pad}    blocked since ${n.blocked.since}: ${n.blocked.detail}${n.blocked.ticketId ? ` (ticket ${n.blocked.ticketId})` : ''}${n.blocked.messageId ? ` (message ${n.blocked.messageId})` : ''}`);
     }
     out.push(renderTree(n.children, depth + 1, detail));
   }

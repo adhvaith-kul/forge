@@ -880,4 +880,10 @@ UPDATE participants SET icon = CASE role_title
 END
 WHERE role_title IN ('Product Manager', 'Technical Lead', 'UI/UX Designer', 'Critical Reviewer');
 `,
+  /* 22 — Build → Define feedback (docs/ORCHESTRATOR.md §2.2a). roadmap_items.blocked: NULL, or JSON
+     { reason: escalated | attempts_failed | cancelled | spec_issue, since, ticketId, questionId, messageId, detail } — an
+     explicit marker set by the orchestrator when Build cannot go on with the item, cleared only by the owner's resolution.
+     (Numbered after 21 on branch feedback-loop; renumber if another branch lands a 22 first.) */ `
+ALTER TABLE roadmap_items ADD COLUMN blocked TEXT;
+`,
 ];

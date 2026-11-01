@@ -46,6 +46,8 @@ export interface CtoActions {
   approveTestChange(projectId: string, ticketId: string, paths: string[], reason: string, ctx: CtoToolCtx): string;
   /** S4: make the security reviewer required on a ticket's outputs. */
   requestSecurityReview(projectId: string, ticketId: string, reason: string): string;
+  /** §2.2a: raise an issue with a linked document section from Build (orchestrator/feedback.ts). */
+  raiseSpecIssue(projectId: string, a: { itemId: string; target: 'spec' | 'design' | 'tech'; documentId: string; section?: string | null; text: string }): string;
 }
 
 const S = (description: string) => ({ type: 'string', description });
@@ -320,6 +322,22 @@ export function ctoTools(deps: { roadmap: Roadmap; tickets: Tickets; agents: Age
         const n = memory.writeNote(c.projectId, String(a.key ?? ''), a.body, 'cto', c.turnId);
         actions.changed(c.projectId, 'memory');
         return n ? `Saved note "${n.key}" (${n.body.length}/2000).` : `Deleted note "${a.key}".`;
+      },
+    },
+    {
+      act: true,
+      spec: { name: 'spec_issue_raise', description: 'Take a problem in a linked document back to where it is fixed: when the spec, design or technical design of a roadmap item in Build is missing, ambiguous or contradictory (yours or a worker\'s spec_gaps). Posts the issue, attributed to you, in the room that owns the document (spec → Product, design → Design, tech → Engineering), links that message on the item, marks the item blocked (no new ticket until the owner answers) and asks the owner in their Inbox (Clarify / Relax a criterion / Change approach / Drop). The document and section must be one of the item\'s own links (roadmap_get item_id shows them). Refused if the item is already blocked or not in Build.',
+        parameters: obj({
+          item_id: S('Roadmap item id (Ready, In progress or In review)'),
+          target: { type: 'string', enum: ['spec', 'design', 'tech'], description: 'Which linked document: the spec, the design or the technical design' },
+          document_id: S('The document id of one of the item\'s links of that type'),
+          section: S('Optional section path in that document: the link\'s section or one inside it (default: the link\'s section)'),
+          text: S('The issue: what is missing or unclear, and what Build needs to know (at most 4000 characters)'),
+        }, ['item_id', 'target', 'document_id', 'text']) },
+      run(a, c) {
+        if (!['spec', 'design', 'tech'].includes(a.target)) throw new Error('target must be spec, design or tech.');
+        return actions.raiseSpecIssue(c.projectId, { itemId: str(a.item_id, 'item_id', 100), target: a.target, documentId: str(a.document_id, 'document_id', 100),
+          section: optStr(a.section, 'section', 500) ?? null, text: str(a.text, 'text', 4000) });
       },
     },
     {

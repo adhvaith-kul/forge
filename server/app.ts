@@ -3,7 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadConfig, type AppConfig } from './config.ts';
 import { openDb } from './db/index.ts';
-import { Store } from './core/store.ts';
+import { CTO_PARTICIPANT_ID, Store } from './core/store.ts';
 import { EventBus } from './core/events.ts';
 import { Engine } from './core/engine.ts';
 import { Artifacts } from './core/artifacts.ts';
@@ -25,9 +25,10 @@ import { Rooms, chapterSummaryTool } from './core/rooms.ts';
 import { registerRoomRoutes } from './http/api-rooms.ts';
 import { Specialists, renderSpecContext } from './orchestrator/specialists/index.ts';
 import { findSection } from './core/artifacts.ts';
-import { Roadmap, stageOf, summarizeEvents } from './core/roadmap.ts';
+import { BLOCK_OPTION_LABELS, BLOCK_RESOLUTIONS, Roadmap, stageOf, summarizeEvents } from './core/roadmap.ts';
+import { Feedback } from './orchestrator/feedback.ts';
 import { roadmapTools } from './core/roadmapTools.ts';
-import { startServer } from './http/server.ts';
+import { HttpError, startServer } from './http/server.ts';
 import { defaultSecretStore } from './secrets/store.ts';
 import { createMcpRegistry } from './mcp/registry.ts';
 import { SiwcAuth } from './providers/siwc/oauth.ts';
@@ -297,6 +298,7 @@ export async function createApp(opts: AppOptions = {}) {
   let controller: TicketController | undefined;
   let merger: MergeExecutor | undefined;
   let specialists: Specialists | undefined;
+  let feedback: Feedback | undefined;
   const orchSettings = new OrchSettingsStore(db);
   const ctoService = cto = new CtoService({
     store, roadmap, tickets, agents, supervisor, memory: ctoMemory, repos, worktrees, bus, engine, mcp,
@@ -308,6 +310,7 @@ export async function createApp(opts: AppOptions = {}) {
     projectSettings: projectId => orchSettings.get(projectId),
     wakeBatchMs: opts.orchestrator?.ctoWakeBatchMs,
     specialists: () => specialists,
+    feedback: () => feedback,
   });
 
   // Workers and reviewers (docs/ORCHESTRATOR.md §8 O3): the attempt procedure's checks, reviews and merge readiness.
@@ -357,6 +360,19 @@ export async function createApp(opts: AppOptions = {}) {
     notify: (projectId, kind, payload, key) => ctoService.notify(projectId, kind, payload, key),
   });
 
+  // Build → Define feedback (docs/ORCHESTRATOR.md §2.2a): spec issues to the rooms, answers saved as knowledge, block resolutions.
+  feedback = new Feedback({
+    db, roadmap, tickets, memory: ctoMemory, kb, artifacts,
+    roomChapter: (projectId, stage) => { const room = rooms?.roomOf(projectId, stage); return room ? (rooms!.current(room.id) ?? rooms!.ensureCurrentChapter(room.id)).id : undefined; },
+    postAsCto: (discussionId, text, meta) => engine.postExternalMessage({ discussionId, participantId: CTO_PARTICIPANT_ID, text, meta }),
+    changed: (projectId, what) => {
+      if (what === 'questions') bus.emit({ type: 'cto.updated', projectId, what: 'questions' });
+      else if (what === 'knowledge') bus.emit({ type: 'kb.updated', projectId });
+      else if (what === 'tickets') bus.emit({ type: 'cto.updated', projectId, what: 'tickets' });
+      else bus.emit({ type: 'roadmap.updated', projectId });
+    },
+  });
+  const feedbackService = feedback;
   const kdeps = { store, artifacts, kb, bus };
   const appSettings = new AppSettings(db);
   const roomService = rooms = new Rooms({
@@ -434,7 +450,20 @@ export async function createApp(opts: AppOptions = {}) {
           changed: projectId => { bus.emit({ type: 'decision.updated', projectId }); bus.emit({ type: 'kb.updated', projectId }); },
         },
       });
-      registerRoadmapRoutes(r, { store, roadmap, bus, artifacts, tickets: pid => tickets.list(pid) });
+      registerRoadmapRoutes(r, { store, roadmap, bus, artifacts, tickets: pid => tickets.list(pid),
+        resolveBlock: (itemId, body) => {
+          const qid = roadmap.item(itemId)?.blocked?.questionId;
+          const q = qid ? ctoMemory.question(qid) : undefined;
+          const resolution = BLOCK_RESOLUTIONS.indexOf(body.resolution as never);
+          if (q && q.status === 'open') {
+            if (resolution < 0) throw new HttpError(400, `resolution must be one of ${BLOCK_RESOLUTIONS.join(', ')}.`);
+            return { question: ctoService.answerQuestion(q.id, { option: resolution, text: body.text ?? undefined, acceptance: body.acceptance }) };
+          }
+          const r2 = feedbackService.resolveDirect(itemId, body);
+          ctoService.blockResolved(r2.item.projectId, { itemId, resolution: String(body.resolution), label: BLOCK_OPTION_LABELS[body.resolution as never],
+            text: body.text ?? null, cancelledTicket: r2.cancelledTicket });
+          return { cancelledTicket: r2.cancelledTicket };
+        } });
       registerRoomRoutes(r, { store, rooms: roomService });
       registerDesignRoutes(r, { store, artifacts, mockups, frames: mockupFrames, bus, settings: orchSettings, roadmap, notes: mockupNotes,
         currentChapter: groupId => roomService.current(groupId)?.id,
@@ -477,7 +506,7 @@ export async function createApp(opts: AppOptions = {}) {
 
   return {
     config, db, store, bus, engine, usage, roadmap, artifacts, kb, providers, http, sources, repos, gh, agents, supervisor, tickets, cto: ctoService, ctoMemory,
-    controller: ticketController, orchSettings, worktrees, merger: mergeExecutor, workUsage, appSettings, mockups, mockupNotes, specialists: specialistsService, rooms: roomService, decisions,
+    controller: ticketController, orchSettings, worktrees, merger: mergeExecutor, workUsage, appSettings, mockups, mockupNotes, specialists: specialistsService, rooms: roomService, decisions, feedback: feedbackService,
     url: `http://127.0.0.1:${http.port}/`,
     /**
      * Deterministic shutdown: stop starting new work (timers, CTO wakes, procedure steps), stop every agent process,

@@ -76,6 +76,8 @@ export interface MessageMeta {
   mockupNotes?: { noteId: string; documentId: string; screen: string; title: string; version: number; device: 'mobile' | 'tablet' | 'desktop'; text: string }[];
   /** Written by the project's CTO (participantId is CTO_PARTICIPANT_ID). */
   cto?: boolean;
+  /** The CTO raised an issue with a document section from Build (spec_issue_raise; server/core/store.ts MessageMeta). */
+  specIssue?: { itemId: string; target: 'spec' | 'design' | 'tech'; documentId: string; section: string | null; questionId: string; ticketId: string | null };
 }
 export interface DocumentEdit { artifactId: string; title: string; versionId: string; number: number; created: boolean;
   /** The section paths the version changed (recorded by the server; absent on older messages). */
@@ -337,7 +339,14 @@ export interface RoadmapItem {
   hasUi: boolean;
   /** Explicit: its architecture must be agreed first — Ready needs a "tech" link to an approved technical design. */
   needsTechDesign: boolean;
+  /** Build stopped and waits for the owner (server/core/roadmap.ts Blocked, docs/ORCHESTRATOR.md §2.2a); null when not blocked. */
+  blocked: RoadmapBlocked | null;
 }
+export type BlockReason = 'escalated' | 'attempts_failed' | 'cancelled' | 'spec_issue';
+export interface RoadmapBlocked { reason: BlockReason; since: string; ticketId: string | null; questionId: string | null; messageId: string | null; detail: string }
+/** The owner's resolutions, in the order of a blocking question's options (server/core/roadmap.ts BLOCK_RESOLUTIONS). */
+export const BLOCK_RESOLUTIONS = ['clarify', 'relax', 'change_approach', 'drop'] as const;
+export type BlockResolution = typeof BLOCK_RESOLUTIONS[number];
 export interface RoadmapNode extends RoadmapItem {
   /** Own status for leaves; derived from sub-items for parents (server rule). */
   effectiveStatus: RoadmapStatus; stage: RoadmapStage; derived: boolean; progress: { done: number; total: number }; children: RoadmapNode[];
@@ -505,7 +514,8 @@ export interface TicketDetail { ticket: Ticket; attempts: Attempt[]; log: Ticket
 /** One output of one attempt with its commit, checks and every review's findings (GET /tickets/:id). */
 export interface OutputTimelineEntry {
   attempt: number; output: number; commit: string | null; at: string | null; filesChanged: number | null; diffStat: string | null;
-  workerNodeId: string | null; report: { summary?: string; tests_run?: { command: string; result: string }[]; known_gaps?: string[] } | null;
+  workerNodeId: string | null; report: { summary?: string; tests_run?: { command: string; result: string }[]; known_gaps?: string[];
+    spec_gaps?: { item_id: string; target: 'spec' | 'design' | 'tech'; section: string | null; text: string }[] } | null;
   checks: { status: string; commands: { command: string; exitCode: number | null; timedOut: boolean }[]; tail: string | null } | null;
   reviews: { id: string; reviewer: string; role: string | null; model: string; nodeId: string | null; status: string;
     verdict: NodeReview['verdict'] | 'pending' | null; findings: ReviewFinding[]; flaggedForOwner: boolean; flagReason: string | null; error: string | null }[];

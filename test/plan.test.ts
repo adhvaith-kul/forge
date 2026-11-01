@@ -223,7 +223,7 @@ test('tickets honour dependencies: refused (naming each unfinished dependency) u
   for (const e of [{ type: 'start' }, { type: 'output_ready' }, { type: 'checks_passed' }, { type: 'review_approved' }]) tk.apply(a.id, e as never, 'run');
   tk.apply(a.id, { type: 'merged', mergeCommit: 'abc', checksPassed: true, by: 'cto' } as never, 'run');
   assert.equal(t.rm.item(first.id)!.status, 'done');
-  const done = t.rm.events(t.pid).filter(e => e.itemId === first.id).at(-1)!;
+  const done = t.rm.events(t.pid).filter(e => e.itemId === first.id && e.action === 'status').at(-1)!;
   assert.equal(done.evidence.ticketId, a.id, 'Build\'s moves name their ticket explicitly');
   assert.equal(renderWaiting(t.rm.tree(t.pid)), '');
   assert.equal(tk.create(t.pid, second.id).roadmapItemId, second.id);

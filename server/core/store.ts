@@ -92,6 +92,8 @@ export interface MessageMeta {
   askedCto?: boolean;
   /** Written by the project's CTO (participantId is CTO_PARTICIPANT_ID). */
   cto?: boolean;
+  /** The CTO raised an issue with a document section from Build (spec_issue_raise, docs/ORCHESTRATOR.md §2.2a). */
+  specIssue?: { itemId: string; target: 'spec' | 'design' | 'tech'; documentId: string; section: string | null; questionId: string; ticketId: string | null };
   /** Roadmap changes this message's run made (count + deterministic summary). */
   roadmapChanges?: { count: number; summary: string };
   /** Document versions this message's run wrote (B3). */
