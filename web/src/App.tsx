@@ -1,28 +1,29 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type CSSProperties } from 'react';
 import { Sidebar } from './components/Sidebar.tsx';
 import { Chat } from './components/Chat.tsx';
 import { CreateProjectDialog, GroupSettingsDialog } from './components/Dialogs.tsx';
 import { SettingsView } from './components/Settings.tsx';
-import { ProjectSettingsDialog, usePaneShortcuts, useProjectShortcuts } from './components/Projects.tsx';
-import { activeProject, connectEvents, inboxCount, loadInitial, openSettings, setState, setWindowWidth, toast, useStore } from './store.ts';
+import { ProjectSettingsDialog, ProjectSwitcher, usePaneShortcuts, useProjectShortcuts } from './components/Projects.tsx';
+import { activeProject, connectEvents, inboxCount, loadInitial, openSettings, setState, setWindowWidth, toast, toggleSidebar, useStore } from './store.ts';
 import { InboxPage } from './components/Inbox.tsx';
 import { LibraryPage } from './components/Library.tsx';
 import { CommandPalette } from './components/Palette.tsx';
-import { sidebarMode } from './layout.ts';
+import { sidebarCollapsed, sidebarMode } from './layout.ts';
 import { BriefingDialog } from './components/Knowledge.tsx';
 import { UsageDashboard } from './components/Usage.tsx';
 import { BuildView } from './components/Build.tsx';
 import { token } from './api.ts';
-import { ConfirmHost, Toast, TooltipLayer, configurePageHeader } from './ui/index.ts';
+import { ConfirmHost, ProjectCrumbSlot, Toast, TooltipLayer, configurePageHeader } from './ui/index.ts';
 
-// The page header's sidebar button (narrow windows) opens the sidebar overlay.
-configurePageHeader({ openSidebar: () => setState({ sidebarOpen: true }) });
+// The page header's sidebar button (shown while the sidebar is hidden) opens the overlay or shows the collapsed sidebar.
+configurePageHeader({ openSidebar: toggleSidebar });
 
 type Dialog = { kind: 'project' } | { kind: 'settings'; participantId?: string } | { kind: 'briefing' } | { kind: 'projectSettings' } | { kind: 'palette' } | null;
 
 export function App() {
   const [dialog, setDialog] = useState<Dialog>(null);
-  const toastMsg = useStore(s => s.toast);
+  const toasts = useStore(s => s.toasts);
+  const sidebar = useStore(s => s.sidebar);
   const connection = useStore(s => s.connection);
   const sidebarOpen = useStore(s => s.sidebarOpen);
   const projectId = useStore(s => s.activeProjectId);
@@ -57,11 +58,17 @@ export function App() {
   const close = () => setDialog(null);
   // Provider sign-in and keys live in Settings → Accounts.
   const openAccounts = useCallback(() => openSettings('accounts'), []);
+  const mode = sidebarMode(windowW);
+  // The breadcrumb's first segment: the project switcher, on every page inside a project (not on Settings or Usage).
+  const projectCrumb = appView === 'settings' || appView === 'usage' ? null
+    : <ProjectSwitcher onNewProject={() => setDialog({ kind: 'project' })} onSettings={() => setDialog({ kind: 'projectSettings' })} onPalette={openPalette} />;
   return (
-    <div className={`app sidebar-${sidebarMode(windowW)}${appView === 'usage' ? ' is-usage' : ''}${appView === 'roadmap' ? ' is-roadmap' : ''}${appView === 'work' ? ' is-work' : ''}${appView === 'settings' ? ' is-settings' : ''}${appView === 'inbox' ? ' is-inbox' : ''}${appView === 'library' ? ' is-library' : ''}`}>
-      <Sidebar onNewProject={() => setDialog({ kind: 'project' })}
-        onProjectSettings={() => setDialog({ kind: 'projectSettings' })} onPalette={openPalette} />
+    // ui-allow: the sidebar's width is the owner's dragged value (dynamic geometry)
+    <div style={{ '--sidebar-w': `${sidebar.w}px` } as CSSProperties}
+      className={`app sidebar-${mode}${sidebarCollapsed(mode, sidebar) ? ' sidebar-collapsed' : ''}${appView === 'usage' ? ' is-usage' : ''}${appView === 'roadmap' ? ' is-roadmap' : ''}${appView === 'work' ? ' is-work' : ''}${appView === 'settings' ? ' is-settings' : ''}${appView === 'inbox' ? ' is-inbox' : ''}${appView === 'library' ? ' is-library' : ''}`}>
+      <Sidebar onPalette={openPalette} />
       {sidebarOpen && <div className="scrim" onClick={() => setState({ sidebarOpen: false })} aria-hidden="true" />}
+      <ProjectCrumbSlot.Provider value={projectCrumb}>
       {appView === 'settings' ? (
         // App-wide settings (/settings/<tab>); the project view underneath keeps its state.
         <SettingsView />
@@ -80,8 +87,10 @@ export function App() {
         <Chat key={`chat-${projectId ?? 'none'}`} onSettings={participantId => setDialog({ kind: 'settings', participantId })}
           onBriefing={() => setDialog({ kind: 'briefing' })} onProviders={openAccounts} onNewProject={() => setDialog({ kind: 'project' })} />
       )}
+      </ProjectCrumbSlot.Provider>
       {connection === 'down' && <div className="conn-banner" role="status"><span className="spinner" aria-hidden="true" />Reconnecting to the local server…</div>}
-      {toastMsg && <Toast kind={toastMsg.kind} text={toastMsg.text} />}
+      {/* Toasts: bottom-right, stacked, newest at the bottom (Linear, Vercel); clear of the message box. */}
+      {toasts.length > 0 && <div className="toasts">{toasts.map(t => <Toast key={t.id} kind={t.kind} text={t.text} />)}</div>}
       {/* A new project opens in its Product room (its rooms are created with it). */}
       {dialog?.kind === 'project' && <CreateProjectDialog onClose={close} />}
       {dialog?.kind === 'settings' && <GroupSettingsDialog onClose={close} participantId={dialog.participantId} />}

@@ -8,7 +8,7 @@ import { activeProject, openRoomView, useStore, type StageId } from '../store.ts
 import { PlanRoom } from './Plan.tsx';
 import { STAGE_NAME, STAGE_NUMBER } from '../routes.ts';
 import { Button, EmptyState, HeaderActivity, OpenOutputButton, PageHeader, ChatLayout, useChatView, type PageHeaderViews } from '../ui/index.ts';
-import { ChapterMenu, RoomConversation, RoomParticipants, roomMenuItems, useRoomActivity, useRoomShortcuts } from './RoomConversation.tsx';
+import { ChapterCrumb, RoomConversation, RoomParticipants, roomMenuItems, useRoomActivity, useRoomShortcuts } from './RoomConversation.tsx';
 import { DefineWelcome, SpecWorkspace } from './Spec.tsx';
 import { CHAT_LAYOUTS } from '../chatLayouts.ts';
 import { UsageMeter } from './Usage.tsx';
@@ -35,25 +35,23 @@ export function Chat(actions: ChatActions) {
 }
 
 /**
- * The room's header: "n Stage › Chapter n" (the room's own name in the tooltip), an optional view switch, the replies in
- * progress (Stop only when the conversation is not on screen; otherwise its activity line has it), the participants,
- * the chapter menu, and ⋯ with the room's own actions.
+ * The room's header: the breadcrumb `◆ Project ▾ / Stage / Chapter n ▾` (the room's own name in the stage's tooltip; the
+ * chapter segment holds Wrap up and Close chapter), an optional view switch, the replies in progress (Stop only when the
+ * conversation is not on screen; otherwise its activity line has it), the participants, and ⋯ with the room's own actions.
  */
 export function RoomHeader({ stage, actions, views, conversationVisible, extra, meta }: {
   stage: StageId; actions: ChatActions; views?: PageHeaderViews<string>; conversationVisible: boolean; extra?: ReactNode; meta?: string;
 }) {
   const room = useStore(s => openRoomView(s));
   const groupView = useStore(s => s.groupView);
-  const d = useStore(s => s.discussionView?.discussion);
-  const chapter = room?.chapters.find(c => c.id === d?.id);
   const activity = useRoomActivity();
   return (
     <PageHeader n={STAGE_NUMBER[stage]} title={STAGE_NAME[stage]} titleTip={`${room?.name ?? groupView?.group.name ?? ''} chat`}
-      object={chapter ? `Chapter ${chapter.n}` : undefined} objectTip={chapter ? `The current chapter of the ${room?.name} chat` : undefined}
+      object={<ChapterCrumb />}
       views={views} meta={meta}
       activity={<HeaderActivity count={activity.count} label={activity.count === 1 ? 'reply' : 'replies'}
         onStop={conversationVisible ? undefined : activity.stop} />}
-      actions={<>{extra}<RoomParticipants onSettings={actions.onSettings} /><ChapterMenu /></>}
+      actions={<>{extra}<RoomParticipants onSettings={actions.onSettings} /></>}
       menuLabel="Chat actions"
       menu={() => roomMenuItems({ onBriefing: actions.onBriefing, onSettings: () => actions.onSettings() })} />
   );
@@ -79,7 +77,7 @@ export function EmptyMain({ onNewProject }: { onNewProject?: () => void }) {
   const loaded = useStore(s => s.loaded);
   return (
     <main className="chat page-main">
-      <PageHeader title={project?.name ?? 'Assembly Line'} actions={<UsageMeter />} />
+      <PageHeader title={project ? undefined : 'Assembly Line'} actions={<UsageMeter />} />
       {!loaded || project ? <EmptyState>Loading…</EmptyState>
         : <EmptyState icon="plus" title="Welcome to Assembly Line">
             Each project is a separate workspace with its own chats, documents and knowledge.

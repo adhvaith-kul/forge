@@ -1,7 +1,8 @@
 // RoomConversation: a room's conversation as a building block (docs/DESIGN.md → How to build a stage body): earlier
 // chapters (folded), the current chapter's messages, the activity line, the composer and the chapter confirm bar. It
 // renders full width or as ChatLayout's conversation pane; the room's header controls live outside it,
-// in the page header: RoomParticipants, ChapterMenu (Wrap up / Close chapter), roomMenuItems (⋯) and useRoomShortcuts.
+// in the page header: RoomParticipants, ChapterCrumb (the breadcrumb's `Chapter n ▾`: Wrap up / Close chapter), roomMenuItems (⋯)
+// and useRoomShortcuts.
 // It shows the store's open room and chapter (selectGroup / openStage); nothing here picks a room by itself.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api } from '../api.ts';
@@ -13,7 +14,7 @@ import type { ChapterView, Discussion, DiscussionView, Effort, Message, Mode, Pa
 import { CTO_PERSON, EFFORT_LABEL, MODE_DESC, modeLabel, REASON_LABEL, participantInk, providerLabel, relativeDay } from '../lib.ts';
 import {
   RoleMark, Banner, Button, ClaudeStar, EmptyState, Icon, IconButton, Menu, MenuGroup, MenuItem, MenuItemRadio, Popover,
-  RadioGroup, Submenu, Chip, Card, Prose, LinkButton, RowButton, Twisty, Status, Dialog, Field, cx,
+  RadioGroup, Submenu, Chip, Card, Prose, LinkButton, RowButton, Twisty, Status, Dialog, Field, CrumbButton, cx,
 } from '../ui/index.ts';
 import { LiveRun, MessageItem } from './MessageItem.tsx';
 import { Composer } from './Composer.tsx';
@@ -219,26 +220,29 @@ const WRAP_DESC = 'Summarise the chapter so far and review the knowledge it prop
 const CLOSE_DESC = 'File this chapter and start the next; the lead agent proposes a title and summary';
 
 /**
- * The one chapter control (rooms.md P4): "Close chapter…" opens a menu with Wrap up (the chapter stays open) and Close
- * chapter (⌥N). Shown only while the open chapter can still be closed.
+ * The breadcrumb's chapter segment (decision 3, rooms.md P4): `Chapter n ▾` opens this chapter's actions — Wrap up (the
+ * chapter stays open) and Close chapter (⌥N). There is no rename for chapters (their title is proposed and confirmed when
+ * they close). A chapter that can no longer be closed shows as plain text; no open chapter, nothing.
  */
-export function ChapterMenu() {
+export function ChapterCrumb() {
   const room = useStore(s => openRoomView(s));
   const view = useStore(s => s.discussionView);
   const d = view?.discussion;
   const chapter = room?.chapters.find(c => c.id === d?.id);
-  const open = !!d && d.status !== 'ended' && (!room || chapter?.state === 'open');
-  if (!open) return null;
+  if (!d || !chapter) return null;
+  const label = `Chapter ${chapter.n}`;
+  const open = d.status !== 'ended' && chapter.state === 'open';
+  if (!open) return <span className="crumb-text">{label}</span>;
   // Close chapter needs something to file: a message from the owner or a participant (the server checks the same).
   const hasMessages = !!view?.messages.some(m => m.authorKind !== 'system');
   return (
-    <Menu label="Chapter" placement="bottom-end" width={320} trigger={({ triggerProps }) => (
-      <Button size="sm" {...triggerProps} className="chapter-menu-btn">Close chapter…<Twisty open /></Button>
+    <Menu label={`${label} actions`} placement="bottom-start" width={320} trigger={({ triggerProps }) => (
+      <CrumbButton {...triggerProps} data-tip={`The current chapter of the ${room?.name ?? ''} chat · its actions`}>{label}</CrumbButton>
     )}>
       {() => <>
         <MenuItem onSelect={openWrapUp} description={WRAP_DESC}>Wrap up</MenuItem>
-        {room && <MenuItem onSelect={() => void closeChapter()} disabled={!hasMessages} secondary={keysOf('room.newTopic')}
-          description={hasMessages ? CLOSE_DESC : 'This chapter has no messages yet'}>Close chapter</MenuItem>}
+        <MenuItem onSelect={() => void closeChapter()} disabled={!hasMessages} secondary={keysOf('room.newTopic')}
+          description={hasMessages ? CLOSE_DESC : 'This chapter has no messages yet'}>Close chapter…</MenuItem>
       </>}
     </Menu>
   );
@@ -560,7 +564,7 @@ function Welcome({ people, guests, room, mode, autoLimit, active }: {
       <p><strong>Replies:</strong> {modeLabel(mode, autoLimit)}. {MODE_DESC[mode]} (Change this in the To: bar.)</p>
       {active && room && <StarterChips stage={room.stage} onPick={prefillComposer} />}
       {room && <p className="hint"><strong>Chapters:</strong> Your messages continue this chapter. To start a new one, choose Close chapter…
-        ({keysOf('room.newTopic')}) in the header; the lead agent proposes a title and summary for you to confirm.</p>}
+        ({keysOf('room.newTopic')}) in the Chapter menu at the top; the lead agent proposes a title and summary for you to confirm.</p>}
       <p className="hint">Enter to send · <code>/wrap</code> to summarise · <code>/stop</code> to halt all replies</p>
     </Card>
   );

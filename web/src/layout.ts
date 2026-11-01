@@ -13,3 +13,25 @@ export function sidebarMode(windowW: number): SidebarMode {
   if (windowW >= BREAK.rail) return 'rail';
   return 'overlay';
 }
+
+/**
+ * The sidebar's width (Claude Code's: 288px, drag-resizable 240–400) and whether it is collapsed (its button at the top,
+ * remembered). Collapse applies in the full and rail modes; the overlay (narrow windows) is hidden until opened anyway.
+ */
+export const SIDEBAR = { min: 240, max: 400, initial: 288 } as const;
+export interface SidebarPref { w: number; collapsed: boolean }
+
+/** A dragged or stored width as whole px within 240–400; anything that is not a finite number is the default 288. */
+export function clampSidebarW(w: unknown): number {
+  if (typeof w !== 'number' || !Number.isFinite(w)) return SIDEBAR.initial;
+  return Math.min(SIDEBAR.max, Math.max(SIDEBAR.min, Math.round(w)));
+}
+
+/** The stored preference (localStorage `al.sidebar`), read defensively: a missing or malformed field takes its default. */
+export function parseSidebar(raw: unknown): SidebarPref {
+  const o = raw && typeof raw === 'object' ? raw as Record<string, unknown> : {};
+  return { w: clampSidebarW(o.w), collapsed: o.collapsed === true };
+}
+
+/** Whether the sidebar is collapsed in this mode: only the full and rail modes collapse (the overlay is closed by default). */
+export const sidebarCollapsed = (mode: SidebarMode, pref: SidebarPref) => mode !== 'overlay' && pref.collapsed;

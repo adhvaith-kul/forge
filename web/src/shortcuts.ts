@@ -47,6 +47,9 @@ const LIST = [
     match: (e, m) => (m ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey) && e.shiftKey && !e.altKey && e.code === 'Backslash' },
   { id: 'app.settings', group: 'Anywhere', label: 'Open Settings', keys: m => (m ? '⌘,' : 'Ctrl+,'),
     match: (e, m) => cmd(e, m) && e.key === ',' },
+  // VS Code's and Claude Code's sidebar key; nothing else here uses ⌘B (there is no bold in the message box).
+  { id: 'app.sidebar', group: 'Anywhere', label: 'Collapse or show the sidebar', keys: m => (m ? '⌘B' : 'Ctrl+B'),
+    match: (e, m) => cmd(e, m) && e.key.toLowerCase() === 'b' },
 
   { id: 'composer.send', group: 'Message box', label: 'Send', keys: () => 'Enter',
     match: e => e.key === 'Enter' && plain(e) && !e.isComposing },

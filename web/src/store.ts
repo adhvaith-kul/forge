@@ -14,6 +14,7 @@ import type {
 import { connectAppearanceSaver, receiveAppearance, scrollMotion } from './theme.ts';
 import { revealOutput } from './chatLayouts.ts';
 import { stageLines, type StageLine, type StageSummary } from './stageStatus.ts';
+import { parseSidebar, sidebarMode, type SidebarPref } from './layout.ts';
 import {
   BUILD_TABS, DEFINE_RE, STAGES, buildPath, designPath, designProjectFromPath, planFilterFromSearch, roadmapPath, roadmapProjectFromPath, stageOfPath, workFromPath,
   type PlanFilter, type PaneTab, stageTarget,
@@ -61,7 +62,10 @@ export interface State {
   providers: ProviderStatus[];
   connection: 'connecting' | 'open' | 'down';
   sidebarOpen: boolean;
-  toast: { kind: 'error' | 'info'; text: string } | null;
+  /** The sidebar's width and collapsed state (layout.ts → SIDEBAR; remembered in localStorage `al.sidebar`). */
+  sidebar: SidebarPref;
+  /** Toasts on screen, oldest first (bottom-right, stacked; each leaves after TOAST_MS). */
+  toasts: Toast[];
   loaded: boolean;
   /** D1: everything awaiting the owner's approval in the open project (server-computed). */
   review: ReviewData | null;
@@ -179,7 +183,7 @@ const blankSlice = (projectId: string | null): Slice => ({
 
 let state: State = {
   projects: [], archivedProjects: null, activeProjectId: null, groupsByProject: {}, optimistic: [], providers: [], designTick: 0, composerPrefill: null,
-  connection: 'connecting', sidebarOpen: false, toast: null, loaded: false, paneProjectId: null, ...blankSlice(null),
+  connection: 'connecting', sidebarOpen: false, sidebar: parseSidebar(null), toasts: [], loaded: false, paneProjectId: null, ...blankSlice(null),
   windowW: typeof window === 'undefined' ? 1440 : window.innerWidth,
   roadmapChangesOpen: false,
   appView: typeof location === 'undefined' ? 'main' : location.pathname === USAGE_PATH ? 'usage'
@@ -219,6 +223,23 @@ export function readPref<T>(k: string, d: T): T {
 }
 export function writePref(k: string, v: unknown) { try { localStorage.setItem(PREFIX + k, JSON.stringify(v)); } catch { /* ignore */ } }
 
+// The sidebar's remembered width and collapsed state (read here, after the preference helpers are defined).
+state.sidebar = parseSidebar(readPref<unknown>('sidebar', null));
+/** Resize (clamped to 240–400) or collapse the sidebar; remembered. */
+export function setSidebar(p: Partial<SidebarPref>) {
+  const next = parseSidebar({ ...state.sidebar, ...p });
+  writePref('sidebar', next);
+  setState({ sidebar: next });
+}
+/**
+ * The sidebar's button and ⌘B: in a narrow window, open or close the overlay; otherwise collapse or show the sidebar
+ * (remembered).
+ */
+export function toggleSidebar() {
+  if (sidebarMode(state.windowW) === 'overlay') { setState({ sidebarOpen: !state.sidebarOpen }); return; }
+  setSidebar({ collapsed: !state.sidebar.collapsed });
+}
+
 /** Where the owner was in a project: restored when switching back. */
 interface Place { groupId?: string | null; discussionId?: string | null }
 const placeFor = (projectId: string) => readPref<Place>(`place.${projectId}`, {});
@@ -242,11 +263,20 @@ export function useStore<T>(sel: (s: State) => T): T {
   return useSyncExternalStore(cb => { listeners.add(cb); return () => listeners.delete(cb); }, () => sel(state));
 }
 
-let toastTimer: ReturnType<typeof setTimeout> | undefined;
+export interface Toast { id: number; kind: 'error' | 'info'; text: string }
+/** How long a toast stays, and how many stack at once (the oldest leaves first; Linear's and Vercel's stacks). */
+const TOAST_MS = 5000;
+const TOASTS_MAX = 3;
+let toastSeq = 0;
 export function toast(text: string, kind: 'error' | 'info' = 'error') {
-  setState({ toast: { kind, text } });
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => setState({ toast: null }), 5000);
+  // The same message again while it is still shown restarts nothing and does not stack a copy.
+  if (state.toasts.some(t => t.text === text && t.kind === kind)) return;
+  const id = ++toastSeq;
+  setState({ toasts: [...state.toasts, { id, kind, text }].slice(-TOASTS_MAX) });
+  setTimeout(() => dismissToast(id), TOAST_MS);
+}
+export function dismissToast(id: number) {
+  if (state.toasts.some(t => t.id === id)) setState({ toasts: state.toasts.filter(t => t.id !== id) });
 }
 /** Run an action, surfacing failures as a toast. */
 export async function attempt<T>(fn: () => Promise<T>): Promise<T | undefined> {

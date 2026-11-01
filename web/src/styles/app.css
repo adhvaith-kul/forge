@@ -9,8 +9,14 @@
 .app.sidebar-rail { --sidebar-col: 44px; }
 .app.sidebar-rail .sidebar { width: 44px; z-index: 31; overflow: hidden; transition: width var(--t-fast) var(--ease); }
 .app.sidebar-rail .sidebar:is(:hover, :focus-within) { width: var(--sidebar-w); }
-.app.sidebar-rail .sidebar:not(:hover):not(:focus-within) :is(.sidebar-head, .chapter-tree, .stage-name, .stage-status) { display: none; }
-.app.sidebar-rail .sidebar:not(:hover):not(:focus-within) :is(.sidebar-scroll, .sidebar-foot) { padding-left: 0; padding-right: 0; }
+.app.sidebar-rail .sidebar:not(:hover):not(:focus-within) :is(.app-name-text, .sidebar-head-btn, .chapter-tree, .stage-name, .stage-status) { display: none; }
+.app.sidebar-rail .sidebar:not(:hover):not(:focus-within) :is(.sidebar-head, .sidebar-scroll, .sidebar-foot) { padding-left: 0; padding-right: 0; }
+/* Collapsed (the app row's button or ⌘B; remembered): no sidebar column; the page header shows a button to bring it back.
+   The overlay mode (< 900px) never collapses: it is closed until opened. */
+.app.sidebar-collapsed { grid-template-columns: minmax(0, 1fr); }
+.app.sidebar-collapsed .sidebar { display: none; }
+/* While the sidebar's edge is dragged: the resize cursor everywhere, no text selection. */
+.app.is-resizing { cursor: col-resize; user-select: none; }
 .sidebar, .chat { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--canvas); }
 /* The sidebar is a step lighter than the page (dark) or a step off-white (light), divided by one hairline. */
 .sidebar { background: var(--sidebar); border-right: 1px solid var(--line-strong); }
@@ -20,12 +26,14 @@
 .conn-banner .spinner { color: inherit; }
 .scrim { display: none; }
 
-/* ---------- sidebar: the project switcher (navigation rows: shell.css) ---------- */
-.sidebar-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s-1) var(--sx-1); height: var(--header-h); flex: none; padding: 0 var(--pane-gutter); }
-/* A Chip, at the sidebar head's size. */
-.proj-switch { min-width: 0; height: var(--row-md); font-size: var(--text-ui); line-height: var(--lh-ui); font-weight: var(--w-strong); color: var(--ink); }
-.proj-switch-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.proj-switch svg { flex: none; color: var(--ink-3); }
+/* ---------- sidebar: the app row (navigation rows: shell.css) ----------
+   Claude Code's quiet product row: ◆ Assembly Line, then ⌘K search and collapse at the right. 45px with its hairline,
+   so the line meets the top bar's at the same height. The name sits on the rows' text edge (8px inset + 12px padding). */
+.sidebar-head { display: flex; align-items: center; gap: var(--gx-2); height: var(--header-h); flex: none; padding: 0 var(--s-2);
+  border-bottom: 1px solid var(--line-strong); }
+.app-name { flex: 1; min-width: 0; display: flex; align-items: center; gap: 1ch; padding-left: var(--s-3);
+  font-size: var(--text-ui); line-height: var(--lh-ui); font-weight: var(--w-medium); color: var(--ink-2); white-space: nowrap; }
+.app-name-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .brand-mark { flex: none; color: var(--accent); }
 .brand-mark::before { content: var(--glyph-brand); }
 /* "Working" marker: a project where GPT or Claude has queued, waiting or running turns (server-counted). */
@@ -50,17 +58,24 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .search-where { display: flex; gap: 1ch; font-size: var(--text-small); line-height: var(--lh-small); color: var(--ink-2); }
 .search-where > span:first-child { font-weight: var(--w-strong); color: var(--ink); }
 .search-snippet { font-size: var(--text-small); line-height: var(--lh-small); color: var(--ink-2); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
-.sidebar-scroll { flex: 1; overflow-y: auto; overscroll-behavior: contain; padding: var(--s-1) var(--pane-gutter) var(--s-4); }
-.sidebar-empty { padding: var(--s-2) 1ch; color: var(--ink-2); }
+.sidebar-scroll { flex: 1; overflow-y: auto; overscroll-behavior: contain; padding: var(--s-2) var(--s-2) var(--s-4); }
+.sidebar-empty { padding: var(--s-2) var(--s-3); color: var(--ink-2); }
 /* A stage's past chapters: plain rows under their section label. */
 .disc-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--py-1); }
-.disc-item { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 1ch; height: var(--row-nav); padding: 0 1ch;
+.disc-item { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 1ch; height: var(--row-nav); padding: 0 var(--s-3);
   font-size: var(--text-ui); color: var(--ink-2); }
 .disc-item:hover { color: var(--ink); }
 .disc-topic { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* The last row: a quiet "Show all n" toggle. */
-.disc-list > li.disc-more { display: flex; align-items: center; height: var(--row); padding-left: 1ch; }
-.sidebar-foot { display: flex; flex-direction: column; gap: var(--py-2) var(--gx-2); flex: none; padding: var(--s-2) var(--pane-gutter); border-top: 1px solid var(--line); }
+.disc-list > li.disc-more { display: flex; align-items: center; height: var(--row); padding-left: var(--s-3); }
+.sidebar-foot { display: flex; flex-direction: column; gap: var(--py-2) var(--gx-2); flex: none; padding: var(--s-2); border-top: 1px solid var(--line); }
+/* The sidebar's right edge: drag to resize (full mode only; the rail and the overlay keep their widths). */
+.sidebar-handle { position: absolute; top: 0; bottom: 0; right: -5px; width: 9px; z-index: 5; cursor: col-resize; touch-action: none; }
+.sidebar-handle::after { content: ""; position: absolute; top: 0; bottom: 0; left: 3px; width: 2px; background: transparent; transition: background var(--t-fast) var(--ease); }
+.sidebar-handle:hover::after, .sidebar-handle.is-dragging::after { background: var(--line-strong); }
+.sidebar-handle:focus-visible { outline: none; }
+.sidebar-handle:focus-visible::after { background: var(--accent); }
+.app:not(.sidebar-full) .sidebar-handle { display: none; }
 
 /* ---------- the conversation (RoomConversation) ---------- */
 /* Every page's frame is <main className="chat page-main">; narrow conversations collapse the participants to "n ▾". */
@@ -690,7 +705,6 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .tr-reply-error { font-size: var(--text-small); line-height: var(--lh-small); }
 
 /* ---------- settings (components/Settings.tsx) ---------- */
-.settings-tabs { flex: none; padding: var(--s-2) var(--pane-gutter) 0; border-bottom: 1px solid var(--line); }
 .settings-lead { margin: 0; max-width: 88ch; }
 .settings-row { display: flex; align-items: center; justify-content: space-between; gap: 2ch; flex-wrap: wrap; }
 .settings-row > .field-label { margin: 0; }
@@ -743,12 +757,11 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 @media (max-width: 900px) {
   .app.is-settings { grid-template-columns: minmax(0, 1fr); padding: var(--py-4) var(--px-4); }
   .settings-inner { padding: var(--s-3) 1ch var(--s-6); }
-  .settings-tabs { padding: var(--s-2) 1ch 0; overflow-x: auto; }
 }
 
 /* ---------- stages: the assembly line in the sidebar (components/Sidebar.tsx StageRow) ---------- */
 .stage-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
-.stage-row { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; align-items: center; gap: 1.25ch; height: var(--row-nav); padding: 0 1ch;
+.stage-row { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; align-items: center; gap: 1.25ch; height: var(--row-nav); padding: 0 var(--s-3);
   color: var(--ink-2); font-size: var(--text-ui); }
 .stage-row:hover, .stage-row.is-selected { color: var(--ink); }
 .stage-num { display: inline-grid; place-items: center; width: 16px; height: 16px; border: 1px solid var(--line-strong); border-radius: 4px;
@@ -757,10 +770,8 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .stage-name { font-weight: var(--w-regular); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .stage-status { justify-self: end; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   font-size: var(--text-small); line-height: var(--lh-small); color: var(--ink-3); }
-.stage-status.tone-attention { color: var(--draft); }
-.stage-status.tone-done { color: var(--approved); }
 /* A room's past chapters: a labelled section of plain rows (Sidebar.tsx). */
-.chapter-fold { display: flex; align-items: center; gap: 1ch; height: var(--row); margin-top: var(--s-4); padding: 0 1ch; font-size: var(--text-small); color: var(--ink-3); }
+.chapter-fold { display: flex; align-items: center; gap: 1ch; height: var(--row); margin-top: var(--s-4); padding: 0 var(--s-3); font-size: var(--text-small); color: var(--ink-3); }
 .chapter-fold:hover { color: var(--ink); }
 .chapter-item .status { justify-self: end; }
 
