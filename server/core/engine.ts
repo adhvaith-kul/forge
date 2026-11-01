@@ -189,6 +189,21 @@ export class Engine {
     return message;
   }
 
+  /**
+   * A message written outside a provider run that starts its own thread (the CTO's spec_issue_raise). It starts no
+   * runs; the room's agents read it in their context like any other message.
+   */
+  postExternalMessage(input: { discussionId: string; participantId: string; text: string; meta?: MessageMeta }): Message {
+    const d = this.mustDiscussion(input.discussionId);
+    if (d.status === 'ended') throw new EngineError('This chapter is closed.', 409);
+    const { message: m } = this.store.appendMessage({ discussionId: d.id, authorKind: 'agent', participantId: input.participantId, text: input.text, meta: input.meta });
+    this.store.db.prepare('UPDATE messages SET root_id=id WHERE id=?').run(m.id); // its own thread, like an owner message
+    const message = this.store.message(m.id)!;
+    this.emitMessage(message, true);
+    this.store.touchGroup(d.groupId);
+    return message;
+  }
+
   /** Owner edits a previous message: the old one is superseded, its chain stopped, and the new text sent. */
   editAndResend(messageId: string, text: string, clientId?: string) {
     const old = this.store.message(messageId);

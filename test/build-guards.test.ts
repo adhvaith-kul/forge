@@ -272,6 +272,8 @@ test('every CTO tool has a describe(): labels from arguments and named records; 
     ['decision_record', { text: 'Use SQLite', rationale: 'x' }, 'record', 'decision Use SQLite'],
     ['notes_write', { key: 'risks', body: 'x' }, 'write', 'note risks'],
     ['notes_write', { key: 'risks', body: '' }, 'delete', 'note risks'],
+    ['spec_issue_raise', { item_id: s.item.id, target: 'design', document_id: 'd', text: 'Which day starts the week?' }, 'post', `design issue on ${s.item.title} “Which day starts the week?”`],
+    ['spec_issue_raise', { item_id: 'ri_nope', target: 'spec', document_id: 'd', text: 'x' }, 'post', 'spec issue on ri_nope “x”'],
     ['discussion_reply', { message_id: 'm', text: 'Yes' }, 'reply', 'in the discussion “Yes”'],
     ['propose_run_config', { command: ['npm', 'start'], reason: 'x' }, 'propose', 'run configuration npm start'],
   ];

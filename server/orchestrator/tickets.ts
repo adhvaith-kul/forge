@@ -2,7 +2,7 @@
 // each change is logged with before/after, and roadmap effects are applied as the orchestrator actor, so
 // the roadmap's own permission rules (ready → in_progress → in_review → done, done needs evidence) still hold.
 import { json, newId, nowIso, tx, type Db } from '../db/index.ts';
-import { RoadmapError, indexNodes, unfinishedDependencies, type Roadmap } from '../core/roadmap.ts';
+import { BLOCK_TRANSITIONS, RoadmapError, indexNodes, unfinishedDependencies, type Roadmap } from '../core/roadmap.ts';
 import { initialTicketState, transition, type Effect, type TicketEvent, type TicketState } from './attempts.ts';
 
 export interface Ticket {
@@ -85,6 +85,7 @@ export class Tickets {
       const item = this.roadmap.item(roadmapItemId);
       if (!item || item.deletedAt || item.projectId !== projectId) throw new TicketError('Roadmap item not found.', 404);
       if (item.status !== 'ready') throw new TicketError(`Only Ready items become tickets ("${item.title}" is ${item.status.replace('_', ' ')}).`, 409);
+      if (item.blocked) throw new TicketError(`"${item.title}" is blocked (${item.blocked.reason.replace('_', ' ')}): it waits for the owner's answer${item.blocked.questionId ? ` to question ${item.blocked.questionId}` : ''}.`, 409);
       const kids = this.db.prepare('SELECT 1 FROM roadmap_items WHERE parent_id=? AND deleted_at IS NULL LIMIT 1').get(roadmapItemId);
       if (kids) throw new TicketError('Tickets are cut from leaf items; this item has sub-items.', 409);
       const open = this.list(projectId).find(t => t.roadmapItemId === roadmapItemId && !['merged', 'cancelled'].includes(t.state.phase));
@@ -150,8 +151,14 @@ export class Tickets {
         if (fx.type === 'roadmap') {
           if (t.kind === 'docs') continue; // docs tickets never move roadmap items
           const actor = fx.actor === 'owner' ? { kind: 'owner' as const } : { kind: 'orchestrator' as const, runId };
-          try { this.roadmap.setStatus(t.roadmapItemId, actor, fx.status, fx.actor === 'owner' ? `Ticket ${t.id}, merged with the owner's approval` : `Ticket ${t.id}`, { ...(fx.evidence ?? {}), ticketId: t.id }); }
-          catch (e) { if (e instanceof RoadmapError) throw new TicketError(`Roadmap refused: ${e.message}`, 409); throw e; }
+          try {
+            this.roadmap.setStatus(t.roadmapItemId, actor, fx.status, fx.actor === 'owner' ? `Ticket ${t.id}, merged with the owner's approval` : `Ticket ${t.id}`, { ...(fx.evidence ?? {}), ticketId: t.id });
+            // §2.5: the item links its tickets (when one starts) and its merge commits (when one lands); the evidence stays in the events.
+            const orch = { kind: 'orchestrator' as const, runId };
+            if (fx.status === 'in_progress') this.roadmap.addLink(t.roadmapItemId, orch, { type: 'ticket', ref: t.id, note: t.title }, `Ticket ${t.id} started`);
+            const mergeCommit = fx.evidence?.mergeCommit;
+            if (fx.status === 'done' && typeof mergeCommit === 'string') this.roadmap.addLink(t.roadmapItemId, orch, { type: 'commit', ref: mergeCommit, note: `Merge of ticket ${t.id}` }, `Ticket ${t.id} merged`);
+          } catch (e) { if (e instanceof RoadmapError) throw new TicketError(`Roadmap refused: ${e.message}`, 409); throw e; }
         } else if (fx.type === 'create_worktree') {
           this.db.prepare('INSERT OR IGNORE INTO ticket_attempts (id, ticket_id, number, created_at) VALUES (?,?,?,?)').run(newId('ta_'), t.id, fx.attempt, now);
         } else if (fx.type === 'attempt_failed') {
@@ -164,6 +171,14 @@ export class Tickets {
       if ((event.type === 'base_update' || event.type === 'owner_rejected') && r.state.phase === 'working') {
         // The approved output goes back to its worker: the attempt is active again.
         this.db.prepare('UPDATE ticket_attempts SET outcome=NULL, ended_at=NULL WHERE ticket_id=? AND number=?').run(t.id, t.state.attempt);
+      }
+      // §2.2a: a step ticket cancelled while its item is In progress or In review leaves the item blocked (back to Ready),
+      // until the owner resolves it. (A cancel after the owner's resolution finds the item already moved on.)
+      if (event.type === 'cancel' && t.kind === 'step') {
+        const item = this.roadmap.item(t.roadmapItemId);
+        if (item && !item.deletedAt && !item.blocked && BLOCK_TRANSITIONS.block.cancelled.from.includes(item.status)) {
+          this.roadmap.block(item.id, { kind: 'orchestrator', runId }, { reason: 'cancelled', ticketId: t.id, detail: `Ticket ${t.id} "${t.title}" was cancelled.` });
+        }
       }
       if (event.type === 'review_approved') {
         this.db.prepare("UPDATE ticket_attempts SET outcome='approved', ended_at=? WHERE ticket_id=? AND number=?").run(now, t.id, t.state.attempt);

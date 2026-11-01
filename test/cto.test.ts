@@ -357,9 +357,9 @@ test('owner chat needs Work mode; settings validate', async () => {
 // ------------------------------------------------------------------------------------------- wake policy (§3.4)
 
 test('wake policy: every event kind is classified explicitly; merge readiness wakes only when the CTO may merge', () => {
-  assert.deepEqual(Object.keys(WAKE_POLICY).sort(), ['attempt_failed', 'ci_completed', 'discussion_mention', 'merge_readiness', 'merge_refused', 'merge_rejected',
+  assert.deepEqual(Object.keys(WAKE_POLICY).sort(), ['attempt_failed', 'block_resolved', 'ci_completed', 'discussion_mention', 'merge_readiness', 'merge_refused', 'merge_rejected',
     'merge_reverted', 'merged', 'owner_message', 'qa_failed', 'qa_ready', 'qa_tests_protected', 'question_answered', 'review_failed', 'review_verdict', 'schedule',
-    'ticket_escalated', 'ticket_paused', 'worker_failed', 'worker_finished', 'worker_waiting', 'writer_done']);
+    'spec_gap_reported', 'ticket_escalated', 'ticket_paused', 'worker_failed', 'worker_finished', 'worker_waiting', 'writer_done']);
   // S4: QA results need the CTO (start the worker, or retry/skip); the rest is information the procedure handles.
   assert.equal(wakeRule({ kind: 'qa_ready', payload: {} }), 'batched');
   assert.equal(wakeRule({ kind: 'qa_failed', payload: {} }), 'batched');

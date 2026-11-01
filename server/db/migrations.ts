@@ -971,4 +971,10 @@ CREATE TABLE run_checkouts (
   PRIMARY KEY (project_id, target)
 );
 `,
+  /* 24 — Build → Define feedback (docs/ORCHESTRATOR.md §2.2a). roadmap_items.blocked: NULL, or JSON
+     { reason: escalated | attempts_failed | cancelled | spec_issue, since, ticketId, questionId, messageId, detail } — an
+     explicit marker set by the orchestrator when Build cannot go on with the item, cleared only by the owner's resolution.
+     (Numbered 22 on branch feedback-loop; renumbered 24 when merged after design_changes 22 and run 23.) */ `
+ALTER TABLE roadmap_items ADD COLUMN blocked TEXT;
+`,
 ];

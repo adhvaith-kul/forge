@@ -208,7 +208,7 @@ export class Rooms {
   }
 
   /** The room's single open chapter: the newest one; any older open chapter is closed (rooms have exactly one). */
-  private ensureCurrentChapter(groupId: string): Discussion {
+  ensureCurrentChapter(groupId: string): Discussion {
     const { store } = this.d;
     const open = store.discussions(groupId).filter(d => d.chapterState === 'open' && d.status !== 'ended');
     for (const extra of open.slice(1)) {

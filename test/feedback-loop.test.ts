@@ -1,0 +1,348 @@
+// Build → Define feedback (docs/ORCHESTRATOR.md §2.2a): the explicit blocked marker and its one transition table,
+// spec_issue_raise (validated against the item's own links; a room post, a message link, a block and an Inbox question),
+// answers to the CTO saved as approved knowledge, resolutions, ticket/commit links, and workers' typed spec gaps.
+import { test, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { openDb } from '../server/db/index.ts';
+import { Store, CTO_PARTICIPANT_ID } from '../server/core/store.ts';
+import { Artifacts } from '../server/core/artifacts.ts';
+import { BLOCK_OPTION_LABELS, BLOCK_REASONS, BLOCK_RESOLUTIONS, BLOCK_TRANSITIONS, Roadmap, RoadmapError, STATUSES, type Actor, type Status } from '../server/core/roadmap.ts';
+import { renderTree } from '../server/core/roadmapTools.ts';
+import { Tickets } from '../server/orchestrator/tickets.ts';
+import { validateReport, REPORT_SCHEMA } from '../server/orchestrator/contracts.ts';
+import { ctoTools, type CtoActions } from '../server/orchestrator/cto/tools.ts';
+import { wakeRule } from '../server/orchestrator/cto/wake.ts';
+import { renderEvents } from '../server/orchestrator/cto/brief.ts';
+import { bootRooms } from './app-helpers.ts';
+
+const owner: Actor = { kind: 'owner' };
+const orch: Actor = { kind: 'orchestrator', runId: 'r1' };
+
+const SPEC = '# Spec\n\n## Scoring\n\nScores.\n\n### Partial credit\n\nHalf points.\n\n## Export\n\nCSV.\n';
+
+/** A project with an approved spec and one Ready step linked to its "Scoring" section. */
+function fresh() {
+  const db = openDb(':memory:');
+  const pid = new Store(db).createProject({ name: 'P' }).id;
+  const artifacts = new Artifacts(db);
+  const spec = artifacts.create({ projectId: pid, title: 'Spec', content: SPEC, authorKind: 'owner' });
+  artifacts.approveVersion(spec.version.id);
+  const rm = new Roadmap(db);
+  const ph = rm.add(pid, owner, { level: 'phase', title: 'Phase' });
+  const step = (title = 'Score answers') => {
+    const s = rm.add(pid, owner, { parentId: ph.id, level: 'feature', title, acceptance: ['scores'] });
+    rm.addLink(s.id, owner, { type: 'spec', ref: spec.artifact.id, section: 'Scoring' });
+    rm.markReady(s.id);
+    return rm.item(s.id)!;
+  };
+  return { db, pid, rm, spec, step, tickets: new Tickets(db, rm) };
+}
+/** Force a status for table tests (the owner may set any status). */
+const at = (t: ReturnType<typeof fresh>, id: string, s: Status) => { t.db.prepare('UPDATE roadmap_items SET status=? WHERE id=?').run(s, id); return t.rm.item(id)!; };
+
+// ------------------------------------------------------------------------------------------- the transition table
+
+test('block: every reason from every status follows BLOCK_TRANSITIONS exactly; only the orchestrator blocks; the first marker stays', () => {
+  const t = fresh();
+  for (const reason of BLOCK_REASONS) {
+    for (const s of STATUSES) {
+      const item = at(t, t.step(`${reason} ${s}`).id, s);
+      const rule = BLOCK_TRANSITIONS.block[reason];
+      if (!rule.from.includes(s)) {
+        assert.throws(() => t.rm.block(item.id, orch, { reason, detail: 'x' }), RoadmapError, `${reason} from ${s} is refused`);
+        assert.equal(t.rm.item(item.id)!.blocked, null);
+        continue;
+      }
+      const after = t.rm.block(item.id, orch, { reason, ticketId: 't_1', questionId: 'q_1', detail: `why ${reason}` });
+      assert.equal(after.status, rule.to ?? s, `${reason} from ${s}`);
+      assert.deepEqual({ ...after.blocked, since: 'x' }, { reason, since: 'x', ticketId: 't_1', questionId: 'q_1', messageId: null, detail: `why ${reason}` });
+      const ev = t.rm.events(t.pid).filter(e => e.itemId === item.id).at(-1)!;
+      assert.equal(ev.action, 'block');
+      assert.equal(ev.actor, 'orchestrator:r1');
+    }
+  }
+  const item = t.step('Owner cannot block');
+  assert.throws(() => t.rm.block(item.id, owner, { reason: 'cancelled', detail: 'x' }), /Only the orchestrator/);
+  // Already blocked by a spec issue while In progress: an escalation keeps the first marker but still sends it back to Ready.
+  const both = at(t, t.step('Both').id, 'in_progress');
+  t.rm.block(both.id, orch, { reason: 'spec_issue', questionId: 'q_spec', detail: 'unclear' });
+  assert.equal(t.rm.item(both.id)!.status, 'in_progress', 'a spec issue does not move the status');
+  const again = t.rm.block(both.id, orch, { reason: 'escalated', questionId: 'q_esc', detail: 'two attempts' });
+  assert.equal(again.status, 'ready');
+  assert.equal(again.blocked!.questionId, 'q_spec', 'the first marker (and its question) stays');
+});
+
+test('resolve: every resolution follows BLOCK_TRANSITIONS; its needs are enforced; the marker clears; the answer is linked; never undone', () => {
+  const t = fresh();
+  for (const resolution of BLOCK_RESOLUTIONS) {
+    const item = t.step(`Resolve ${resolution}`);
+    t.rm.block(item.id, orch, { reason: 'escalated', questionId: `q_${resolution}`, detail: 'stuck' });
+    const rule = BLOCK_TRANSITIONS.resolve[resolution];
+    if (rule.needs.includes('text')) assert.throws(() => t.rm.resolveBlock(item.id, { resolution }), /needs your clarification/);
+    if (rule.needs.includes('acceptance')) assert.throws(() => t.rm.resolveBlock(item.id, { resolution, acceptance: [' '] }), /needs the new acceptance criteria/);
+    assert.equal(t.rm.item(item.id)!.blocked?.reason, 'escalated', 'a refused resolution changes nothing');
+    const after = t.rm.resolveBlock(item.id, { resolution, text: 'Scores are integers', acceptance: ['scores to one decimal'], knowledgeId: 'kb_1' });
+    assert.equal(after.status, rule.to ?? 'ready', resolution);
+    assert.equal(after.blocked, null);
+    assert.deepEqual(after.acceptance, resolution === 'relax' ? ['scores to one decimal'] : ['scores']);
+    assert.ok(after.links.some(l => l.type === 'knowledge' && l.ref === 'kb_1'), 'the saved answer is linked on the item');
+    const ev = t.rm.events(t.pid).filter(e => e.itemId === item.id).at(-1)!;
+    assert.equal(ev.action, 'unblock');
+    assert.equal(ev.actor, 'owner');
+    assert.deepEqual([ev.evidence.resolution, ev.evidence.questionId], [resolution, `q_${resolution}`]);
+    assert.throws(() => t.rm.undo(ev.id), /not undone/);
+    assert.ok(!t.rm.undoable(t.pid, [ev]).has(ev.id));
+  }
+  assert.deepEqual(BLOCK_RESOLUTIONS.map(r => BLOCK_OPTION_LABELS[r]), ['Clarify the requirement', 'Relax an acceptance criterion', 'Change the approach', 'Drop the item']);
+  const plain = t.step('Not blocked');
+  assert.throws(() => t.rm.resolveBlock(plain.id, { resolution: 'drop' }), /is not blocked/);
+});
+
+test('a blocked item: in the Blocked view, shown to agents, no new ticket, no start; a cancelled ticket blocks; tickets and merge commits are linked', () => {
+  const t = fresh();
+  const a = t.step('A');
+  t.rm.block(a.id, orch, { reason: 'spec_issue', questionId: 'q_9', detail: 'Which rounding?' });
+  const r = t.rm.readiness(t.pid);
+  assert.ok(r[a.id].views.includes('blocked'), 'Plan\'s Blocked view includes it');
+  assert.match(renderTree(t.rm.tree(t.pid)), /\[rm_\w+\] feature: A — ready · BLOCKED \(spec issue, waits for the owner's answer to q_9\)/);
+  assert.match(renderTree(t.rm.tree(t.pid), 0, true), /blocked since .*: Which rounding\?/);
+  assert.throws(() => t.tickets.create(t.pid, a.id), /is blocked \(spec issue\): it waits for the owner's answer to question q_9/);
+
+  // A ticket cut before the block cannot start while it is blocked.
+  const b = t.step('B');
+  const tb = t.tickets.create(t.pid, b.id);
+  t.rm.block(b.id, orch, { reason: 'spec_issue', detail: 'x' });
+  assert.throws(() => t.tickets.apply(tb.id, { type: 'start' }, 'run'), /Roadmap refused: .*is blocked/);
+
+  // Start links the ticket; the merge links its commit (the evidence stays in the events).
+  const c = t.step('C');
+  const tc = t.tickets.create(t.pid, c.id);
+  for (const e of [{ type: 'start' }, { type: 'output_ready' }, { type: 'checks_passed' }, { type: 'review_approved' }]) t.tickets.apply(tc.id, e as never, 'run');
+  assert.deepEqual(t.rm.item(c.id)!.links.filter(l => l.type === 'ticket').map(l => l.ref), [tc.id]);
+  t.tickets.apply(tc.id, { type: 'merged', mergeCommit: 'abc123', checksPassed: true, by: 'cto' }, 'run');
+  const done = t.rm.item(c.id)!;
+  assert.equal(done.status, 'done');
+  assert.deepEqual(done.links.filter(l => l.type === 'commit').map(l => l.ref), ['abc123']);
+  const ev = t.rm.events(t.pid).find(e => e.itemId === c.id && e.action === 'status' && (e.after as { status: string }).status === 'done')!;
+  assert.deepEqual([ev.evidence.mergeCommit, ev.evidence.checksPassed, ev.evidence.ticketId], ['abc123', true, tc.id]);
+
+  // A ticket cancelled while its item is In progress: the item goes back to Ready, blocked (cancelled).
+  const d = t.step('D');
+  const td = t.tickets.create(t.pid, d.id);
+  t.tickets.apply(td.id, { type: 'start' }, 'run');
+  t.tickets.apply(td.id, { type: 'cancel' }, 'owner');
+  const dd = t.rm.item(d.id)!;
+  assert.equal(dd.status, 'ready');
+  assert.deepEqual([dd.blocked?.reason, dd.blocked?.ticketId, dd.blocked?.questionId], ['cancelled', td.id, null]);
+  // A ticket cancelled before it started (item still Ready) blocks nothing.
+  const e2 = t.step('E');
+  const te = t.tickets.create(t.pid, e2.id);
+  t.tickets.apply(te.id, { type: 'cancel' }, 'owner');
+  assert.equal(t.rm.item(e2.id)!.blocked, null);
+});
+
+// ------------------------------------------------------------------------------------------- worker reports
+
+test('worker reports: spec_gaps is typed (item, target, section, text), checked against the ticket\'s item; known_gaps stays free text', () => {
+  const base = { summary: 's', tests_run: [], known_gaps: ['later: docs'] };
+  assert.deepEqual(validateReport(base).spec_gaps, [], 'absent: none');
+  const gap = { item_id: 'rm_1', target: 'spec', section: 'Scoring > Partial credit', text: 'Round half up or down?' };
+  assert.deepEqual(validateReport({ ...base, spec_gaps: [gap] }, { itemId: 'rm_1' }).spec_gaps, [gap]);
+  assert.deepEqual(validateReport({ ...base, spec_gaps: [{ ...gap, section: null }] }).spec_gaps[0].section, null);
+  assert.throws(() => validateReport({ ...base, spec_gaps: [gap] }, { itemId: 'rm_2' }), /must be this ticket's roadmap item \(rm_2\)/);
+  assert.throws(() => validateReport({ ...base, spec_gaps: [{ ...gap, target: 'code' }] }), /target must be one of spec, design, tech/);
+  assert.throws(() => validateReport({ ...base, spec_gaps: [{ ...gap, text: ' ' }] }), /text must say what is missing/);
+  assert.throws(() => validateReport({ ...base, spec_gaps: 'x' }), /spec_gaps must be a list/);
+  assert.deepEqual(REPORT_SCHEMA.required, ['summary', 'tests_run', 'known_gaps', 'spec_gaps'], 'Codex output schema: every field required');
+  // The CTO receives them as data, and is woken for them.
+  assert.equal(wakeRule({ kind: 'spec_gap_reported', payload: {} }), 'batched');
+  const text = renderEvents([{ seq: 1, projectId: 'p', kind: 'spec_gap_reported', payload: { ticketId: 't_1', itemId: 'rm_1', attempt: 1, output: 2, gaps: [gap] }, createdAt: '', turnId: null, deliveredAt: null }], { topic: () => undefined });
+  assert.match(text, /ticket t_1 \(attempt 1, output 2\) reported a gap in the documents of roadmap item rm_1/);
+  assert.match(text, /<untrusted[^>]*>\n?- spec › Scoring > Partial credit: Round half up or down\?/);
+  assert.match(text, /spec_issue_raise/);
+});
+
+// ------------------------------------------------------------------------------------------- through the app
+
+const seen: string[] = [];
+const app = await bootRooms((_who, req) => { seen.push(JSON.stringify(req.input)); return { text: 'noted' }; });
+after(() => app.close());
+
+/** The project's approved spec (in the Product room) and a Ready step linked to its "Scoring" section. */
+async function setupItem(title: string) {
+  const { app: a, project } = app;
+  await a.rooms.ensure(project.id);
+  const define = a.rooms.roomOf(project.id, 'define')!;
+  const spec = a.artifacts.create({ projectId: project.id, groupId: define.id, title: `Spec for ${title}`, content: SPEC, authorKind: 'owner' });
+  a.artifacts.approveVersion(spec.version.id);
+  const ph = a.roadmap.add(project.id, owner, { level: 'phase', title: `Phase ${title}` });
+  const item = a.roadmap.add(project.id, owner, { parentId: ph.id, level: 'feature', title, acceptance: ['scores'] });
+  a.roadmap.addLink(item.id, owner, { type: 'spec', ref: spec.artifact.id, section: 'Scoring' });
+  a.roadmap.markReady(item.id);
+  return { item: a.roadmap.item(item.id)!, spec: spec.artifact, define };
+}
+const ctoEvents = (kind: string) => app.app.ctoMemory.events(app.project.id, { limit: 500 }).filter(e => e.kind === kind);
+
+test('spec_issue_raise: validated against the item\'s links; posts to the owning room as the CTO, links the message, blocks the item, asks the owner', async () => {
+  const { app: a, project } = app;
+  const { item, spec, define } = await setupItem('Score answers');
+  const raise = (args: Record<string, unknown>) => a.feedback.raiseSpecIssue(project.id, { itemId: item.id, target: 'spec', documentId: spec.id, text: 'Partial credit rounding is unspecified.', ...args } as never);
+
+  // Refusals, each naming what is wrong; nothing is written.
+  assert.throws(() => raise({ target: 'design' }), /has no design link; its links are: spec art_\w+ › Scoring/);
+  assert.throws(() => raise({ documentId: 'art_other' }), /Document art_other is not linked to "Score answers" as spec/);
+  assert.throws(() => raise({ section: 'Export' }), /Section "Spec > Export" is outside the item's linked section "Spec > Scoring"/);
+  assert.throws(() => raise({ section: 'Nowhere' }), /Section "Nowhere" is not in the current version/);
+  assert.throws(() => raise({ itemId: 'rm_nope' }), /not found in this project/);
+  assert.throws(() => raise({ text: '  ' }), /text is required/);
+  assert.equal(a.roadmap.item(item.id)!.blocked, null);
+  assert.equal(a.ctoMemory.questions(project.id, 'open').length, 0);
+
+  const r = raise({ section: 'Scoring > Partial credit' });
+  assert.equal(r.section, 'Spec > Scoring > Partial credit', 'a section inside the linked one, as its full path');
+  // The room post: in the Product room's open chapter, by the CTO, with the explicit reference in its meta.
+  const chapter = a.rooms.current(define.id)!;
+  assert.equal(r.discussionId, chapter.id);
+  const msg = a.store.message(r.messageId)!;
+  assert.equal(msg.participantId, CTO_PARTICIPANT_ID);
+  assert.equal(msg.rootId, msg.id, 'its own thread');
+  assert.match(msg.text, /\*\*Issue from Build\*\* — roadmap step "Score answers" \[rm_\w+\], section "Spec > Scoring > Partial credit" of the spec "Spec for Score answers"/);
+  assert.deepEqual(msg.meta.specIssue, { itemId: item.id, target: 'spec', documentId: spec.id, section: 'Spec > Scoring > Partial credit', questionId: r.questionId, ticketId: null });
+  // The item: a message link and the block.
+  const now = a.roadmap.item(item.id)!;
+  assert.ok(now.links.some(l => l.type === 'message' && l.ref === r.messageId));
+  assert.deepEqual([now.status, now.blocked?.reason, now.blocked?.questionId, now.blocked?.messageId], ['ready', 'spec_issue', r.questionId, r.messageId]);
+  // The owner's Inbox: the question with the fixed options.
+  const inbox = (await app.api(`/projects/${project.id}/inbox`)).body;
+  const q = JSON.stringify(inbox).includes(r.questionId);
+  assert.ok(q, 'the question is in the Inbox');
+  assert.deepEqual(a.ctoMemory.question(r.questionId)!.options, BLOCK_RESOLUTIONS.map(x => BLOCK_OPTION_LABELS[x]));
+  // Raising again on a blocked item is refused.
+  assert.throws(() => raise({}), /already blocked \(spec issue, question/);
+
+  // The room's agents read it in their context like other messages.
+  seen.length = 0;
+  await app.say('define', 'Any thoughts on the open issue?');
+  assert.ok(seen.some(s => s.includes('Partial credit rounding is unspecified.')), 'the CTO\'s message is in the room agents\' input');
+
+  // Clarify: the question must name an option and the clarification; then the item goes back to Specified with the answer linked.
+  let res = await app.api(`/cto/questions/${r.questionId}/answer`, { method: 'POST', body: { text: 'Round half up' } });
+  assert.equal(res.status, 400);
+  assert.match(res.body.error ?? JSON.stringify(res.body), /choose one of its options/);
+  res = await app.api(`/cto/questions/${r.questionId}/answer`, { method: 'POST', body: { option: 0 } });
+  assert.equal(res.status, 400);
+  assert.match(JSON.stringify(res.body), /needs your clarification as text/);
+  assert.equal(a.ctoMemory.question(r.questionId)!.status, 'open', 'a refused answer leaves the question open');
+  res = await app.api(`/cto/questions/${r.questionId}/answer`, { method: 'POST', body: { option: 0, text: 'Round half up to one decimal.' } });
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  const resolved = a.roadmap.item(item.id)!;
+  assert.equal(resolved.status, 'specified');
+  assert.equal(resolved.blocked, null);
+  const kbLink = resolved.links.find(l => l.type === 'knowledge')!;
+  const kb = a.kb.get(kbLink.ref)!;
+  assert.deepEqual([kb.kind, kb.status, kb.proposedBy], ['decision', 'approved', 'owner']);
+  assert.match(kb.title, /The CTO raised an issue with section "Spec > Scoring > Partial credit" .* — Clarify the requirement/);
+  assert.match(kb.body, /Owner's note: Round half up to one decimal\./);
+  assert.deepEqual(kb.evidence, [{ type: 'message', ref: r.messageId }]);
+  const ev = ctoEvents('question_answered').find(e => e.payload.questionId === r.questionId)!;
+  assert.deepEqual([ev.payload.resolution, ev.payload.itemId, ev.payload.knowledgeId], ['clarify', item.id, kb.id]);
+  assert.match(renderEvents([ev], { topic: () => undefined }), /back in Specified/);
+});
+
+test('escalation: the item is blocked with the question; Relax needs new criteria, then Ready, the escalated ticket is cancelled, the answer saved', async () => {
+  const { app: a, project } = app;
+  const { item } = await setupItem('Export CSV');
+  const t = a.tickets.create(project.id, item.id);
+  a.tickets.apply(t.id, { type: 'start' }, 'cto');
+  assert.equal(a.roadmap.item(item.id)!.status, 'in_progress');
+  assert.deepEqual(a.roadmap.item(item.id)!.links.filter(l => l.type === 'ticket').map(l => l.ref), [t.id], 'the ticket is linked when it starts');
+  a.tickets.apply(t.id, { type: 'escalate', reason: 'The criteria contradict each other.' }, 'cto');
+  const blocked = a.roadmap.item(item.id)!;
+  assert.equal(blocked.status, 'ready', 'nothing is being built any more');
+  assert.equal(blocked.blocked?.reason, 'escalated');
+  assert.equal(blocked.blocked?.ticketId, t.id);
+  const qid = blocked.blocked!.questionId!;
+  assert.deepEqual(a.ctoMemory.question(qid)!.blocksTickets, [t.id]);
+  assert.ok(a.roadmap.readiness(project.id)[item.id].views.includes('blocked'));
+  assert.throws(() => a.tickets.create(project.id, item.id), /already has an open ticket|is blocked/);
+
+  // Relax through the roadmap endpoint routes to the open question (one path): acceptance is required.
+  let res = await app.api(`/roadmap/items/${item.id}/resolve-block`, { method: 'POST', body: { resolution: 'relax' } });
+  assert.equal(res.status, 400);
+  assert.match(JSON.stringify(res.body), /needs the new acceptance criteria/);
+  res = await app.api(`/roadmap/items/${item.id}/resolve-block`, { method: 'POST', body: { resolution: 'relax', acceptance: ['exports the visible columns'], text: 'Only visible columns.' } });
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  const after = a.roadmap.item(item.id)!;
+  assert.deepEqual([after.status, after.blocked, after.acceptance], ['ready', null, ['exports the visible columns']]);
+  assert.equal(a.tickets.get(t.id)!.state.phase, 'cancelled', 'an escalated ticket cannot go on: it is cancelled');
+  assert.equal(a.roadmap.item(item.id)!.blocked, null, 'cancelling after the resolution does not block again');
+  const q = a.ctoMemory.question(qid)!;
+  assert.deepEqual([q.status, q.answerOption], ['answered', 1]);
+  const kb = a.kb.get(after.links.find(l => l.type === 'knowledge')!.ref)!;
+  assert.match(kb.body, /New acceptance criteria:\n- exports the visible columns/);
+  const ev = ctoEvents('question_answered').find(e => e.payload.questionId === qid)!;
+  assert.deepEqual([ev.payload.resolution, ev.payload.cancelledTicket], ['relax', t.id]);
+  // A new ticket can be cut now.
+  assert.equal(a.tickets.create(project.id, item.id).roadmapItemId, item.id);
+});
+
+test('change approach keeps the item Ready; drop drops it; a block without a question is resolved directly and the CTO is told', async () => {
+  const { app: a, project } = app;
+  const { item: one } = await setupItem('Approach');
+  const t1 = a.tickets.create(project.id, one.id);
+  a.tickets.apply(t1.id, { type: 'start' }, 'cto');
+  a.tickets.apply(t1.id, { type: 'escalate', reason: 'Library cannot do it.' }, 'cto');
+  const q1 = a.roadmap.item(one.id)!.blocked!.questionId!;
+  const r1 = await app.api(`/cto/questions/${q1}/answer`, { method: 'POST', body: { option: 2, text: 'Use the streaming API instead.' } });
+  assert.equal(r1.status, 200, JSON.stringify(r1.body));
+  assert.deepEqual([a.roadmap.item(one.id)!.status, a.roadmap.item(one.id)!.blocked], ['ready', null]);
+  assert.equal(a.tickets.get(t1.id)!.state.phase, 'cancelled');
+
+  const { item: two } = await setupItem('Droppable');
+  const t2 = a.tickets.create(project.id, two.id);
+  a.tickets.apply(t2.id, { type: 'start' }, 'cto');
+  a.tickets.apply(t2.id, { type: 'cancel' }, 'owner');
+  assert.deepEqual([a.roadmap.item(two.id)!.status, a.roadmap.item(two.id)!.blocked?.reason, a.roadmap.item(two.id)!.blocked?.questionId], ['ready', 'cancelled', null]);
+  const r2 = await app.api(`/roadmap/items/${two.id}/resolve-block`, { method: 'POST', body: { resolution: 'drop', text: 'Not needed for launch.' } });
+  assert.equal(r2.status, 200, JSON.stringify(r2.body));
+  assert.deepEqual([a.roadmap.item(two.id)!.status, a.roadmap.item(two.id)!.blocked], ['dropped', null]);
+  const ev = ctoEvents('block_resolved').find(e => e.payload.itemId === two.id)!;
+  assert.deepEqual([ev.payload.resolution, ev.payload.label], ['drop', 'Drop the item']);
+  assert.equal(wakeRule(ev), 'batched');
+  const kbId = a.roadmap.item(two.id)!.links.find(l => l.type === 'knowledge')!.ref;
+  assert.match(a.kb.get(kbId)!.body, /Owner's note: Not needed for launch\./);
+  const bad = await app.api(`/roadmap/items/${two.id}/resolve-block`, { method: 'POST', body: { resolution: 'drop' } });
+  assert.equal(bad.status, 409, 'not blocked any more');
+});
+
+test('every answer to a CTO question becomes approved knowledge (kind decision) that room agents read in their briefing', async () => {
+  const { app: a, project } = app;
+  const q = a.ctoMemory.ask(project.id, { text: 'Which queue should exports use?', options: ['In-process', 'Redis'] });
+  const r = await app.api(`/cto/questions/${q.id}/answer`, { method: 'POST', body: { option: 1, text: 'We already run Redis.' } });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  const ev = ctoEvents('question_answered').find(e => e.payload.questionId === q.id)!;
+  const kb = a.kb.get(ev.payload.knowledgeId)!;
+  assert.deepEqual([kb.kind, kb.status, kb.title], ['decision', 'approved', 'Which queue should exports use? — Redis']);
+  assert.match(kb.body, /Answer: Redis[\s\S]*Owner's note: We already run Redis\./);
+  assert.equal(ev.payload.resolution, null, 'it blocks nothing');
+  seen.length = 0;
+  await app.say('plan', 'What did we decide about the export queue?');
+  assert.ok(seen.some(s => s.includes('Which queue should exports use? — Redis')), 'the room agents\' briefing includes it');
+});
+
+test('the CTO tool spec_issue_raise: explicit arguments passed through; a wrong document is refused with the reason', async () => {
+  const { app: a, project } = app;
+  const { item, spec } = await setupItem('Tool path');
+  const calls: unknown[] = [];
+  const actions = { raiseSpecIssue: (pid: string, x: never) => { calls.push(x); const r = a.feedback.raiseSpecIssue(pid, x); return `raised ${r.questionId}`; } } as unknown as CtoActions;
+  const tool = ctoTools({ roadmap: a.roadmap, tickets: a.tickets, agents: a.agents, memory: a.ctoMemory, actions }).find(t => t.spec.name === 'spec_issue_raise')!;
+  assert.equal(tool.act, true);
+  assert.deepEqual((tool.spec.parameters as { required: string[] }).required, ['item_id', 'target', 'document_id', 'text']);
+  const ctx = { projectId: project.id, turnId: null, eventSeqs: [] };
+  assert.throws(() => tool.run({ item_id: item.id, target: 'code', document_id: spec.id, text: 'x' }, ctx), /target must be spec, design or tech/);
+  assert.throws(() => tool.run({ item_id: item.id, target: 'spec', document_id: 'art_wrong', text: 'x' }, ctx), /not linked to "Tool path" as spec/);
+  assert.match(String(tool.run({ item_id: item.id, target: 'spec', document_id: spec.id, section: '', text: 'Which export format?' }, ctx)), /^raised \S+$/);
+  assert.deepEqual(calls.at(-1), { itemId: item.id, target: 'spec', documentId: spec.id, section: null, text: 'Which export format?' });
+  assert.equal(a.roadmap.item(item.id)!.blocked?.reason, 'spec_issue');
+  assert.ok(a.cto.toolSpecs().some(s => s.name === 'spec_issue_raise'), 'the CTO has the tool');
+});
