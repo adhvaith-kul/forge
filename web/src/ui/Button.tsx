@@ -6,11 +6,11 @@ export const cx = (...parts: (string | false | null | undefined)[]) => parts.fil
 
 /**
  * Roles (docs/DESIGN.md → Components and roles):
- *  - primary: the one main action of a view, card or dialog (filled, reverse video)
- *  - secondary: every other action ([ bracketed ]); `pressed` for toggles
- *  - danger: a destructive action ([ bracketed ] in the danger colour)
+ *  - primary: the one main action of a view, card or dialog (filled in the accent)
+ *  - secondary: every other action (outlined); `pressed` for toggles
+ *  - danger: a destructive action (outlined, in the danger colour)
  *  (navigation to another place is LinkButton in ui/Primitives.tsx, never a Button)
- *  - more: shows or hides more of the same place (▸/▾, needs aria-expanded or aria-pressed)
+ *  - more: shows or hides more of the same place (a chevron that turns, needs aria-expanded or aria-pressed)
  */
 type Variant = 'primary' | 'secondary' | 'danger' | 'more';
 

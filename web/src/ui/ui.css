@@ -297,6 +297,7 @@ select.control, .field select, .kb-form select { padding-right: 3ch; }
   color: var(--ink-2); font-size: var(--text-micro); line-height: 16px; font-weight: var(--w-regular); white-space: nowrap; }
 .tag-warn { border-color: var(--draft); color: var(--draft); }
 .tag-info { border-color: var(--info); color: var(--info); }
+.tag-accent { border-color: var(--accent); color: var(--accent); }
 
 /* ---------- Table: one style for every table of figures or key/value rows ---------- */
 .table { width: 100%; border-collapse: collapse; font-size: var(--text-small); line-height: var(--lh-small); font-variant-numeric: tabular-nums; }

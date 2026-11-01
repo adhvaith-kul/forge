@@ -25,7 +25,7 @@ export const LINE_SPACINGS: { id: LineSpacing; label: string; factor: number }[]
   { id: 'tight', label: 'Tight', factor: 0.9 }, { id: 'normal', label: 'Default', factor: 1 }, { id: 'relaxed', label: 'Relaxed', factor: 1.15 },
 ];
 export const DENSITIES: { id: Density; label: string; factor: number }[] = [
-  // Compact: the terminal look with no zero gaps (tokens.css :root[data-density="compact"]); its spacing is set there, so the factor is 1.
+  // Compact: the densest layout, with no zero gaps (tokens.css :root[data-density="compact"]); its spacing is set there, so the factor is 1.
   { id: 'compact', label: 'Compact', factor: 1 }, { id: 'comfortable', label: 'Comfortable', factor: 1 },
 ];
 export const MOTIONS: { id: MotionPref; label: string }[] = [
