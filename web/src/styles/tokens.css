@@ -77,11 +77,13 @@
 
   /* shape: gently rounded controls; larger radii for boxes (the message box, your messages, cards). One hairline
      separates regions; shadows only on floating layers. */
-  --r-control: 6px;
+  --r-control: 8px;   /* controls and rows: Claude Code's 8 (buttons, sidebar rows, the breadcrumb's title button) */
   --r-pane: 10px;
+  --r-card: 12px;     /* dialogs (Claude.ai's dialogs; cards follow in a later phase) */
   --r-box: 14px;   /* the message box (Claude's 14px) */
   --r-mark: 5px;   /* a participant's role mark (RoleMark) */
-  --focus-ring: 1px solid var(--accent);
+  /* Focus: a 2px sand ring, 1px off the control, on :focus-visible only (WCAG 2.2 focus appearance: at least 2px). */
+  --focus-ring: 2px solid var(--accent);
 
   /* marks */
   --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9 6l6 6-6 6'/%3E%3C/svg%3E");
@@ -92,7 +94,7 @@
   --ease: cubic-bezier(.2, .7, .2, 1);
 
   /* layout */
-  /* The sidebar: Claude's 288px. */
+  /* The sidebar: Claude's 288px by default; the owner drags it within 240–400 (layout.ts SIDEBAR; App sets the value). */
   --sidebar-w: 288px;
   --pane-w: 440px;
   /* Bars (the page header, a pane's bar): Claude's 45px top bar (measured; its hairline included). */

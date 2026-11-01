@@ -180,8 +180,9 @@ decorative unless given a `label`; an unknown name draws an empty square of the 
 | At the end of a scroll area | two rows | `--s-8` |
 | Row heights | 22–34px | `--row-xs … --row-xl` |
 
-- **Corners:** 14px for the message box (`--r-box`, Claude Code's); 10px for dialogs, cards, your messages, the Inbox list and boxes
-  that wait (`--r-pane`); 6px for controls, menus, chips and code (`--r-control`); badges are pills.
+- **Corners:** 14px for the message box (`--r-box`, Claude Code's); 12px for dialogs (`--r-card`, Claude.ai's); 10px for
+  cards, your messages, the Inbox list and boxes that wait (`--r-pane`); 8px for controls, rows, menus, chips and code
+  (`--r-control`, Claude Code's); badges are pills.
 - **Depth:** one hairline separates regions; shadows only on floating layers — dialogs, the overlay side panel, the
   message box floating in full view, the message action toolbar; menus carry a thin desk-coloured ring.
 - **Density** (Settings › Appearance): **Comfortable** (default) or **Compact** — every line height one row
@@ -204,7 +205,7 @@ decorative unless given a `label`; an unknown name draws an empty square of the 
 ## Layout and responsive rules
 ```
 ┌ sidebar ─────────┬ page ─────────────────────────────────────────────────────────────────┐
-│ project switcher │ Stage › object   meta                   activity  controls  action  ⋯ │
+│ ◆ Assembly Line ⌕◧│ ◆ Project ▾ / Stage / Chapter n ▾  meta   activity controls action ⋯ │
 │ Inbox · Search   ├────────────────────────────┬──────────────────────────────────────────┤
 │ Library          │ the conversation           │ output bar: Screens  Document      ⤢  ✕  │
 │ Stages  1–4      │                            │ the output (≈ 62%, resizable)            │
@@ -219,10 +220,14 @@ sidebar follows `web/src/layout.ts` (`sidebarMode`); a room's output follows `ui
 
 | Window | Sidebar | A room's output (ChatLayout) | Build's side panel (SplitView) |
 |---|---|---|---|
-| ≥ 1180px | 288px column (Claude Code) | chat, split or full view; in split 45–75% of the width (chat ≥ 360px, output ≥ 420px) | docked on the right, 25–62% within 360–760px (the main area keeps at least 480px), can be hidden |
-| 900–1179px | 44px rail with stage numbers and counts (expands on hover or focus) | split shows as full view | overlay from the right (up to 480px) with a scrim, closed by default |
+| ≥ 1180px | 288px column (Claude Code), drag its edge for 240–400px; collapsible | chat, split or full view; in split 45–75% of the width (chat ≥ 360px, output ≥ 420px) | docked on the right, 25–62% within 360–760px (the main area keeps at least 480px), can be hidden |
+| 900–1179px | 44px rail with stage numbers and counts (expands on hover or focus); collapsible | split shows as full view | overlay from the right (up to 480px) with a scrim, closed by default |
 | < 900px | overlay (the page header shows a sidebar button) | as above | overlay |
 
+The sidebar's width and collapsed state are one remembered preference (`al.sidebar`, `layout.ts` `parseSidebar`:
+whole px clamped to 240–400, anything malformed → 288 and shown). Collapse — the app row's button or ⌘B — removes the
+sidebar column in the full and rail modes; the page header then shows a sidebar button first. The overlay (< 900px) is
+never "collapsed": it is closed until opened (the same button or ⌘B).
 Esc closes an overlay. ⌥⌘1/2/3 focus the sidebar, the page (the conversation or Build's main area) and the right pane
 (the output or the side panel).
 
@@ -286,8 +291,11 @@ the Inbox's row actions are all secondary. Dialog footers: secondary actions, th
 - **Tooltip:** after 500ms of hover, immediately on keyboard focus; one line of small text on a dark chip; replaces
   `title` on interactive controls. Options on the element: `data-tip-placement`, `data-tip-delay` (ms), and lines
   separated by "\n" (each one row cut with …, the first a step dimmer — the conversation map's ticks).
-- **Dialog / sheet:** a raised window; a plain 15px title with a close button, the body, then the actions. No native
-  `<select>`, `confirm()` or `title` tooltips remain.
+- **Dialog / sheet:** a raised window (radius 12, Claude.ai's); a plain title with a close button, the body, then the
+  actions. No native `<select>`, `confirm()` or `title` tooltips remain.
+- **Toasts** (`toast()` in the store, `Toast`): dark chips stacked at the bottom-right, 16px from the edges, at most
+  360px wide, newest at the bottom, at most three (the oldest leaves first; Linear's and Vercel's); each leaves after
+  5s; the same message is not stacked twice. Bottom-right keeps them off the message box.
 
 ## Status, marks and the needs-you vocabulary
 - `Status` is a word with a small mark: **draft** and **review** (waits for you) an amber dot · **approved** `✓` ·
@@ -310,7 +318,9 @@ while an agent writes). Claude's star (`ClaudeStar`) cycles its frames. Reduced 
 OS): the ring stands still, the dots hold at full strength, the star is still, `--t-fast` is 0.
 
 ## Accessibility
-- Visible focus: a 1px sand ring (`--focus-ring`) on every control; focused rows in Plan's table get a 2px inset ring.
+- Visible focus: a 2px sand ring 1px off the control (`--focus-ring`, `:focus-visible` only; WCAG 2.2 focus appearance)
+  on every control; rows (`RowButton`) draw it 2px inside, since they sit flush in clipped lists, and focused rows in
+  Plan's table get a 2px inset ring.
   Panes get no frame.
 - Marks are pseudo-elements or `aria-hidden`; roles, names and keyboard paths never depend on them.
 - Every new control has a keyboard path; shortcuts live in one registry (`web/src/shortcuts.ts`) and Settings ›
@@ -329,24 +339,35 @@ OS): the ring stands still, the dots hold at full strength, the star is still, `
 
 ### PageHeader (`ui/PageHeader.tsx`, `shell.css`)
 ```
-Build › Score at submission   Tickets 2  Agents  CTO 1     ● 3 agents working   Work mode ●   ⋯
-                              ‾‾‾‾‾‾‾ 2px sand rule
+◆ Learning Platform ▾ / Build / Score at submission   Tickets 2  Agents  CTO 1     ● 3 agents working   Work mode ●   ⋯
+                                                      ‾‾‾‾‾‾‾ 2px sand rule
 ```
-- One top bar on every page, one row with a hairline under it: `Stage › object`, `meta`, the view tabs, then (right)
-  the stage's activity, its controls, its one strong action and ⋯. Pages are siblings: no back arrows (Inbox, Library,
-  Usage and Settings use the same header). Narrow windows (< 900px) show a sidebar button first.
+- One top bar on every page (Claude Code's: 45px with its hairline, 8px insets at both ends, every control 28px): the
+  breadcrumb, `meta`, the view tabs, then (right) the stage's activity, its controls, its one strong action and ⋯.
+  Pages are siblings: no back arrows (Inbox, Library, Usage and Settings use the same header). When the sidebar is
+  hidden (collapsed, or a window < 900px) a sidebar button comes first.
+- **Breadcrumb** (Claude.ai's "Projects / Name ▾"): `◆ Project ▾ / Stage / Object`. The project segment is the project
+  switcher (projects ⌃1–⌃9, Find a project…, New project…, Project settings…, Archived projects); the app provides it
+  through `ProjectCrumbSlot`, and app-wide pages (Settings, Usage) have none. The page segment is plain (the page's
+  `h1`). The object is what the page shows inside it — in a room, `Chapter n ▾` with the chapter's actions. Segments
+  with a menu are `CrumbButton`s (28px, 14px, radius 8, quiet until hovered); every segment has 8px of side padding,
+  so the first segment's text sits on the 16px gutter. Below a 900px **page** width (container query) the object hides
+  and the project shows its mark only.
 - **View tabs** are a `Segmented` drawn as underlined text: the options in ink-3, the current one in ink with a 2px sand
   rule on the header's bottom edge. A count after a tab is a plain amber number (`.seg-count`). Room stages have no
   view tabs here: their output's views sit in the output's bar (see ChatLayout); in chat view the header holds Open.
 - **Names:** the stage as the sidebar says it; the room's own name ("Product") is the title's tooltip. The object is a
-  chapter, a document or a ticket. The stage number (`n`) is in the markup but not drawn.
+  chapter or a ticket. The stage number (`n`) goes to the title's tooltip only.
 - **⋯ holds only this page's actions and settings.** A room's ⋯: Briefing, Repository ▸ (read-only, with its commit),
   Chat settings. Build's ⋯: Build settings. App settings live in Settings and the palette; the project menu holds
   projects, New project, Project settings and Archived projects.
-- **One chapter control:** "Close chapter… ▾" holds Wrap up (summarise; the chapter stays open) and Close chapter (files
-  it and starts the next; ⌥N).
+- **One chapter control:** the breadcrumb's `Chapter n ▾` (`ChapterCrumb`) holds Wrap up (summarise; the chapter stays
+  open) and Close chapter… (files it and starts the next; ⌥N). Chapters have no rename (their title is proposed and
+  confirmed when they close). A chapter that can no longer be closed shows as plain text.
 - **Activity:** `HeaderActivity` — "● n replies" (rooms) or "● n agents working" (Build). In a room the activity line
   above the message box is the one Stop; the header adds Stop only when the conversation is not on screen.
+- **Settings** puts its sections (Appearance, Accounts, Defaults, Shortcuts and data) in the bar's view tabs, like the
+  Library and Build.
 - Props: `n`, `title`, `titleTip`, `object`, `objectTip`, `meta`, `views`, `activity`, `actions`, `primary`, `menu`,
   `menuLabel`. Container queries: < 640px the object and meta hide; < 520px the activity keeps only its dot.
 
@@ -441,8 +462,10 @@ bar, all in one column (Space → One column, two edges); the CTO's conversation
     within. The rail centres vertically and, when taller than the pane, scrolls itself to keep the lit ticks in view.
 
 ### Sidebar (navigation only, `components/Sidebar.tsx`, `shell.css`)
+Claude Code's dimensions: 288px (drag its right edge for 240–400px; ← → on the focused edge, double-click resets),
+collapsible; rows 32px, radius 8, 8px from the sidebar's edges with the text 12px into the row; 14px text, 16px icons.
 ```
-◆ Learning Platform ▾        ← the project switcher
+◆ Assembly Line        ⌕  ◧  ← the app row (45px; its hairline meets the top bar's): ⌘K search, collapse (⌘B)
 ▣ Inbox                  10  ← plain amber number: everything waiting for you (⌥0)
 ⌕ Search                 ⌘K  ← the command palette
 ▤ Library
@@ -456,9 +479,11 @@ Past chapters          3  ⌄  ← the current stage's past chapters
 ─────────────────────────
 ◔ Usage   Claude 5 h 41%  ⚙  ← the live plan limit; Settings as an icon button
 ```
-- **Stages:** each row is a small numbered box, the name, and one right-aligned status (`stageStatus.ts`). If anything
-  in the stage waits, the name is bold and the status is replaced by an amber count (the Inbox's count) that opens the
-  Inbox filtered to the stage; otherwise one neutral fact in `--ink-3`. An unapproved draft never reads "approved".
+- **Stages:** each row is a small numbered box, the name, and one right-aligned status (`stageStatus.ts`) in one of two
+  forms: if anything in the stage waits, the name is bold and the status is an amber count (the Inbox's count) that
+  opens the Inbox filtered to the stage; otherwise one neutral fact in `--ink-3`, never coloured — Plan's "2 to mark
+  Ready" included (marking Ready is not an Inbox item). An unapproved draft never reads "approved".
+- The project switcher is not here: it is the top bar's first breadcrumb segment.
 - **Past chapters:** only the current stage's (newest first, 8 before "Show all n"), behind a fold row; the toggle is
   remembered per project and stage; a chapter waiting for its title says "to confirm" with the amber dot.
 - The current row sits on the selection grey. Rail (900–1179px): icons, stage numbers and counts. ⌥1–⌥4 switch stages.
@@ -551,7 +576,7 @@ Outline                 Assessment engine — specification
 
 ### Plan: Roadmap · Technical design (`components/Plan.tsx`, `styles/plan.css`)
 ```
-Plan › Chapter 3  6/15 done                                             (TL PM ▾)  [Close chapter… ▾]  ⋯
+◆ Learning Platform ▾ / Plan / Chapter 3 ▾  6/15 done                                     (TL PM ▾)  ⋯
 Roadmap  Technical design                                                                     ⤢  ✕
 [Needs you 2|Blocked 3|Building 5|All]  ⌕ Search steps…  /   ● Changed 5  Add │ Details: Path to Ready …
 ☐ Item                              Status        S D T   Blocked by   Ticket   │

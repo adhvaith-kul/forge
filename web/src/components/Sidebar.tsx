@@ -1,21 +1,24 @@
-// The sidebar is navigation only (docs/DESIGN.md → Sidebar), laid out like Conductor's: the project switcher; Inbox,
-// Search (opens the command palette) and Library as icon rows; a "Stages" section with the four stages and one status
-// each; the current stage's past chapters; and a foot with Usage (the live limit as its status) and Settings. Nothing
-// else lives here: no roadmap outline, no other stages' chapter trees, no search results.
+// The sidebar is navigation only (docs/DESIGN.md → Sidebar), with Claude Code's dimensions (288px, drag 240–400,
+// collapsible; 32px rows, radius 8, 8px inset, 14px text, 16px icons) and Conductor's section order: a quiet 45px app row
+// (◆ Assembly Line, ⌘K search, collapse) whose hairline lines up with the top bar's; Inbox, Search (the command palette)
+// and Library as icon rows; a "Stages" section with the four stages and one fact each; the current stage's past
+// chapters; and a foot with Usage (the live limit as its status) and Settings. The project switcher is the top bar's
+// first breadcrumb segment (PageHeader). Nothing else lives here.
 import { useState } from 'react';
-import { STAGES, currentStage, inboxCount, openChapter, openInbox, openLibrary, openSettings, openStage, openUsage, readPref, useStore, writePref, type StageId } from '../store.ts';
-import { ProjectSwitcher } from './Projects.tsx';
+import {
+  STAGES, currentStage, inboxCount, openChapter, openInbox, openLibrary, openSettings, openStage, openUsage, readPref, setSidebar, toggleSidebar,
+  useStore, writePref, type StageId,
+} from '../store.ts';
 import type { RoomView } from '../types.ts';
-import { Button, Icon, IconButton, RowButton, Status, Twisty, cx } from '../ui/index.ts';
+import { Button, Icon, IconButton, RowButton, Status, Twisty, WidthHandle, cx } from '../ui/index.ts';
 import { digitKeys, keysOf } from '../shortcuts.ts';
 import type { StageLine } from '../stageStatus.ts';
 import { chapterTitle, dividerParts, pastChapters } from '../chapters.ts';
 import { STAGE_NAME } from '../routes.ts';
+import { SIDEBAR } from '../layout.ts';
 import { UsageStatus } from './Usage.tsx';
 
-export function Sidebar({ onNewProject, onProjectSettings, onPalette }: {
-  onNewProject: () => void; onProjectSettings: () => void; onPalette: () => void;
-}) {
+export function Sidebar({ onPalette }: { onPalette: () => void }) {
   const projectId = useStore(s => s.activeProjectId);
   const rooms = useStore(s => s.rooms);
   const open = useStore(s => s.sidebarOpen);
@@ -28,7 +31,9 @@ export function Sidebar({ onNewProject, onProjectSettings, onPalette }: {
   return (
     <nav className={`sidebar${open ? ' open' : ''}`} aria-label="Project">
       <div className="sidebar-head">
-        <ProjectSwitcher onNewProject={onNewProject} onSettings={onProjectSettings} onPalette={onPalette} />
+        <span className="app-name"><span className="brand-mark" aria-hidden="true" /><span className="app-name-text">Assembly Line</span></span>
+        <IconButton icon="search" className="sidebar-head-btn" label={`Search and commands (${keysOf('app.palette')})`} onClick={onPalette} />
+        <IconButton icon="sidebar" className="sidebar-head-btn" label={`Collapse the sidebar (${keysOf('app.sidebar')})`} onClick={toggleSidebar} />
       </div>
       <div className="sidebar-scroll">
         {!projectId && <p className="sidebar-empty">No projects yet.</p>}
@@ -71,7 +76,24 @@ export function Sidebar({ onNewProject, onProjectSettings, onPalette }: {
         </RowButton>
         <IconButton icon="settings" label={`Settings (${keysOf('app.settings')})`} pressed={appView === 'settings'} onClick={() => openSettings()} />
       </div>
+      <SidebarHandle />
     </nav>
+  );
+}
+
+/**
+ * The sidebar's right edge (full mode only): drag to resize within 240–400px (WidthHandle: keyboard and double-click
+ * too). While dragging, the width is set on the app's grid directly, so the page is not re-rendered per pointer move;
+ * the store keeps (and remembers) the final width.
+ */
+function SidebarHandle() {
+  const w = useStore(s => s.sidebar.w);
+  const app = () => document.querySelector<HTMLElement>('.app');
+  return (
+    <WidthHandle className="sidebar-handle" label="Resize the sidebar" value={w} min={SIDEBAR.min} max={SIDEBAR.max} initial={SIDEBAR.initial}
+      onDrag={next => app()?.style.setProperty('--sidebar-w', `${next}px`)}
+      onDragState={on => app()?.classList.toggle('is-resizing', on)}
+      onChange={next => setSidebar({ w: next })} />
   );
 }
 
@@ -134,8 +156,9 @@ const STAGE_HINT: Record<StageId, string> = {
 };
 
 /**
- * One stage: its number, name and one status (stageStatus.ts): amber "n to you" when anything in the stage waits for
- * the owner — that count opens the Inbox filtered to the stage — otherwise one neutral fact. The row opens the stage.
+ * One stage: its number, name and one status (stageStatus.ts), in one of two forms (G13): an amber count when anything in
+ * the stage waits for the owner — the Inbox's count; it opens the Inbox filtered to the stage — otherwise one neutral
+ * fact in ink-3 (never coloured: in the sidebar, colour means "waits for you"). The row opens the stage.
  */
 function StageRow({ id, n, current, status }: { id: StageId; n: number; current: boolean; status?: StageLine }) {
   return (
@@ -144,7 +167,7 @@ function StageRow({ id, n, current, status }: { id: StageId; n: number; current:
         data-tip={`${STAGE_HINT[id]} · ${digitKeys('app.stage', n)}${status ? `\n${status.detail}` : ''}`}>
         <span className="stage-num" aria-hidden="true">{n}</span>
         <span className="stage-name">{STAGE_NAME[id]}</span>
-        {status && !status.toYou && <span className={cx('stage-status', `tone-${status.tone}`)}>{status.status}</span>}
+        {status && !status.toYou && <span className="stage-status">{status.status}</span>}
       </RowButton>
       {status && status.toYou > 0 && (
         <RowButton className="stage-toyou" onClick={() => openInbox(id)} aria-label={`${status.status} in ${STAGE_NAME[id]}: open the Inbox for this stage`}
