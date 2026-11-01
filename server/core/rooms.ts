@@ -17,9 +17,9 @@ export type RoomStage = GroupStage;
 
 /** Each room's purpose, its primary document kind and its name (fixed). */
 export const ROOM_INFO: Record<RoomStage, { name: string; docKind: 'spec' | 'design' | 'tech'; purpose: string }> = {
-  define: { name: 'Product', docKind: 'spec', purpose: 'What we build, for whom and why: problem, users, scope, requirements and acceptance criteria. Its document is the product spec.' },
-  design: { name: 'Design', docKind: 'design', purpose: 'How it works for the user: flows, screens, states and accessibility, from the approved spec. Its document is the design, with mockups.' },
-  plan: { name: 'Engineering', docKind: 'tech', purpose: 'How we build it: architecture, data model, APIs and risks, and breaking approved work into small, sequenced roadmap steps. Its document is the technical design.' },
+  define: { name: 'Product', docKind: 'spec', purpose: 'Define what to build, for whom and why: the problem, users, scope, requirements and acceptance criteria. The output is the spec.' },
+  design: { name: 'Design', docKind: 'design', purpose: 'Design how the product works for its users: flows, screens, states and accessibility, based on the approved spec. The output is the design document, with a mockup for each screen.' },
+  plan: { name: 'Engineering', docKind: 'tech', purpose: 'Plan how to build it: architecture, data model, APIs and risks, then break approved work into small, ordered roadmap steps. The output is the technical design.' },
 };
 
 export const PM_PROMPT = `You lead product discovery and specification.
@@ -93,6 +93,13 @@ export interface RoomsDeps {
 
 const colors = { pm: '#2f6f5e', tl: '#b4532a' };
 
+/** Each room role's name and @handle, keyed by its exact role title. */
+export const ROLE_NAMES: Record<string, { name: string; handle: string }> = {
+  'Product Manager': { name: 'PM', handle: 'PM' },
+  'Technical Lead': { name: 'Tech Lead', handle: 'TechLead' },
+  'UI/UX Designer': { name: 'Designer', handle: 'Designer' },
+};
+
 export class Rooms {
   private readonly d: RoomsDeps;
   private ensuring = new Map<string, Promise<void>>();
@@ -116,7 +123,7 @@ export class Rooms {
 
   private async doEnsure(projectId: string) {
     const { store } = this.d;
-    if (!store.project(projectId)) throw new RoomError('project not found', 404);
+    if (!store.project(projectId)) throw new RoomError('Project not found.', 404);
     for (const stage of ROOM_STAGES) {
       const groups = store.groups(projectId).filter(g => g.stage === stage);
       let room = groups.find(g => g.isRoom) ?? groups[0];
@@ -133,7 +140,26 @@ export class Rooms {
           if (first) store.updateGroup(room.id, { synthesizerId: first.id });
         }
       }
+      this.useRoleNames(room.id);
       this.ensureCurrentChapter(room.id);
+    }
+  }
+
+  /**
+   * Members are named by their role (PM, Tech Lead, Designer). Rooms made before that kept provider names (GPT, Claude);
+   * a member is renamed only when its role title is exactly one of ROLE_NAMES and the role's handle is free in the room.
+   */
+  private useRoleNames(groupId: string) {
+    const { store } = this.d;
+    const members = store.participants(groupId);
+    const handles = new Map(members.map(p => [p.id, p.handle.toLowerCase()]));
+    for (const p of members) {
+      const want = ROLE_NAMES[p.roleTitle];
+      if (!want || (p.name === want.name && p.handle === want.handle)) continue;
+      const taken = [...handles].some(([id, h]) => id !== p.id && h === want.handle.toLowerCase());
+      if (taken) continue;
+      store.renameParticipant(p.id, want.name, want.handle);
+      handles.set(p.id, want.handle.toLowerCase());
     }
   }
 
@@ -236,10 +262,10 @@ export class Rooms {
   closeChapter(discussionId: string): { closed: Discussion; current: Discussion } {
     const { store } = this.d;
     const d = store.discussion(discussionId);
-    if (!d) throw new RoomError('chapter not found', 404);
+    if (!d) throw new RoomError('Chapter not found.', 404);
     if (d.chapterState !== 'open' || d.status === 'ended') throw new RoomError('This chapter is already closed.', 409);
-    if (!this.hasMessages(d.id)) throw new RoomError('This chapter has no messages yet; there is nothing to close.', 409);
-    if (d.status === 'wrapping') throw new RoomError('A wrap-up is running in this chapter; wait for it to finish, then close the chapter.', 409);
+    if (!this.hasMessages(d.id)) throw new RoomError('This chapter has no messages yet, so there is nothing to close.', 409);
+    if (d.status === 'wrapping') throw new RoomError('A wrap-up is being written in this chapter. Close the chapter when it finishes.', 409);
     const group = store.group(d.groupId)!;
     store.updateDiscussion(d.id, { chapterState: 'closing', closedAt: nowIso(), proposedTitle: null, proposedSummary: null, wrapError: null });
     const next = store.createDiscussion({ groupId: group.id, topic: '', untitled: true });
@@ -247,7 +273,7 @@ export class Rooms {
     if (lead) {
       try { this.d.requestSummary(d.id, lead.id); }
       catch (e) { store.updateDiscussion(d.id, { chapterState: 'proposed', wrapError: (e as Error).message }); }
-    } else store.updateDiscussion(d.id, { chapterState: 'proposed', wrapError: 'This room has no participant to propose a title.' });
+    } else store.updateDiscussion(d.id, { chapterState: 'proposed', wrapError: 'This chat has no agent to propose a title.' });
     this.d.changed(group.projectId, group.id);
     return { closed: store.discussion(d.id)!, current: next };
   }
@@ -258,7 +284,7 @@ export class Rooms {
     const d = store.discussion(discussionId);
     if (!d || d.chapterState !== 'closing') return;
     const why = d.proposedTitle ? null
-      : outcome === 'done' ? 'The lead ended its turn without proposing a title.' : error?.message ?? 'The proposal was stopped.';
+      : outcome === 'done' ? 'The lead agent replied without proposing a title.' : error?.message ?? 'The proposal was stopped.';
     store.updateDiscussion(d.id, { chapterState: 'proposed', wrapError: why });
     const g = store.group(d.groupId)!;
     this.d.changed(g.projectId, g.id);
@@ -271,7 +297,7 @@ export class Rooms {
   async confirm(discussionId: string, input: { title?: string; summary?: string; skip?: boolean }): Promise<Discussion> {
     const { store } = this.d;
     const d = store.discussion(discussionId);
-    if (!d) throw new RoomError('chapter not found', 404);
+    if (!d) throw new RoomError('Chapter not found.', 404);
     if (d.chapterState === 'open') throw new RoomError('Close the chapter first.', 409);
     if (d.chapterState === 'closed') throw new RoomError('This chapter is already closed.', 409);
     const n = this.chapters(d.groupId).find(c => c.id === d.id)?.n ?? 1;

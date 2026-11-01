@@ -51,7 +51,7 @@ export const MessageItem = memo(function MessageItem({ m, people, byId, onReply,
   }
   const p = m.participantId ? people.get(m.participantId) : undefined;
   if (m.meta.passed) {
-    return <div className="notice subtle" id={`m-${m.id}`}>{p?.name ?? 'Participant'} passed — nothing to add.</div>;
+    return <div className="notice subtle" id={`m-${m.id}`}>{p?.name ?? 'Agent'} had nothing to add.</div>;
   }
   const owner = m.authorKind === 'owner';
   const superseded = !!m.meta.supersededBy;
@@ -86,7 +86,7 @@ export const MessageItem = memo(function MessageItem({ m, people, byId, onReply,
   const canRetry = !owner && (m.status === 'failed' || m.status === 'stopped' || m.status === 'unknown') && discussionActive && !superseded;
   const states: ReactNode[] = [
     m.meta.askedCto && <Status key="cto" kind="neutral" tip="The CTO answers in this thread">Sent to the CTO</Status>,
-    m.meta.cto && <LinkButton key="work" size="sm" onClick={() => openWork()}>Open Work</LinkButton>,
+    m.meta.cto && <LinkButton key="work" size="sm" onClick={() => openWork()}>Open Build</LinkButton>,
     m.meta.settled && <Status key="settled" kind="approved" dot>Settled</Status>,
     m.meta.needsOwner && <Status key="owner" kind="review" dot>Needs your input</Status>,
     superseded && <Status key="sup" kind="neutral">{m.meta.supersededBy?.startsWith('run:') ? 'Retried' : 'Edited'}</Status>,
@@ -195,7 +195,7 @@ function PendingChip({ m, pid, to, disabled }: { m: Message; pid: string; to: st
 }
 
 export function LiveRun({ run, text, p }: { run: Run; text: string | undefined; p?: Participant }) {
-  const name = p?.name ?? 'Participant';
+  const name = p?.name ?? 'Agent';
   if (run.status === 'awaiting_approval') {
     return (
       <div className="approval-row">

@@ -73,7 +73,7 @@ export function stageSummary(d: StageSummaryDeps, projectId: string): StageSumma
 
 export function registerStageSummaryRoutes(r: Router, deps: StageSummaryDeps) {
   r.get('/projects/:id/stages', ({ params }) => {
-    if (!deps.store.project(params.id)) throw new HttpError(404, 'project not found');
+    if (!deps.store.project(params.id)) throw new HttpError(404, 'Project not found.');
     return stageSummary(deps, params.id);
   });
 }

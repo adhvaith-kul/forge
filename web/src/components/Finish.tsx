@@ -73,7 +73,7 @@ export function FinishSheet({ onClose }: { onClose: () => void }) {
   const approveIds = knowledge.filter(i => !unticked.has(i.id) && !rejected.has(i.id)).map(i => i.id);
   const rejectIds = knowledge.filter(i => rejected.has(i.id)).map(i => i.id);
   const approveVersionId = doc && !skipDoc ? doc.head.id : null;
-  const author = (pid: string) => pid === 'owner' ? 'You' : groupView?.participants.find(p => p.id === pid)?.name ?? 'A participant';
+  const author = (pid: string) => pid === 'owner' ? 'You' : groupView?.participants.find(p => p.id === pid)?.name ?? 'An agent';
 
   const finish = async () => {
     setBusy(true);
@@ -128,11 +128,11 @@ export function FinishSheet({ onClose }: { onClose: () => void }) {
           <section>
             <SectionHeader title="Document" />
             {doc ? <DocChoice doc={doc} checked={!skipDoc} onToggle={() => setSkipDoc(v => !v)} />
-              : <p className="hint">{view.document ? 'The current version is already approved.' : 'This discussion has no document.'}</p>}
+              : <p className="hint">{view.document ? 'The current version is already approved.' : 'This chat has no document yet.'}</p>}
           </section>
 
           <section>
-            <SectionHeader title="Knowledge proposed in this discussion" count={knowledge.length} />
+            <SectionHeader title="Knowledge proposed in this chapter" count={knowledge.length} />
             {!knowledge.length && <p className="hint">Nothing proposed.</p>}
             <ul className="finish-list">
               {knowledge.map(i => (
@@ -142,7 +142,7 @@ export function FinishSheet({ onClose }: { onClose: () => void }) {
                   onReject={() => setRejected(s => { const n = new Set(s); if (n.has(i.id)) n.delete(i.id); else n.add(i.id); return n; })} />
               ))}
             </ul>
-            <p className="hint">Unticked items stay in the Review tab. Approved items join the briefing for future discussions.</p>
+            <p className="hint">Unticked items stay in the Review tab. Approved items join the briefing for future chapters.</p>
           </section>
         </div>
       )}

@@ -238,7 +238,7 @@ function TeamTable({ team, cto, workMode, selected, compact, onMerge }: {
     key: CTO_KEY, depth: 0, kind: 'item', selected: selected === CTO_KEY, label: `CTO, ${cs.label}`,
     glyph: <StateGlyph state={`cto-${cs.tone}`} claude />,
     onOpen: () => selectWorkNode(CTO_KEY),
-    tip: ctoRoot ? tokensDetail(ctoRoot.tokens) : 'The CTO has not run yet — open the CTO tab',
+    tip: ctoRoot ? tokensDetail(ctoRoot.tokens) : 'The CTO hasn\'t started yet · open the CTO tab',
     cells: {
       agent: <span className="tt-name">CTO</span>, task: 'Coordinates tickets, workers and merges', model: cto.settings.model,
       effort: EFFORT_LABEL[cto.settings.effort] ?? cto.settings.effort, state: <span className={`tt-state st-cto-${cs.tone}`}>{cs.label}</span>, time: '—',
@@ -250,7 +250,7 @@ function TeamTable({ team, cto, workMode, selected, compact, onMerge }: {
     <>
       <TreeTable label="Agents" columns={COLUMNS} sections={sections} lead={lead} compact={compact} followFocus={compact} />
       {!team.groups.length && !team.others.length && (
-        <EmptyState inline icon="org">No workers yet. The CTO cuts tickets from <strong>Ready</strong> roadmap items and starts workers on them.</EmptyState>
+        <EmptyState inline icon="org">No workers yet. The CTO creates tickets from <strong>Ready</strong> roadmap items and starts workers on them.</EmptyState>
       )}
     </>
   );
@@ -353,7 +353,7 @@ function Transcript({ node, nodes, running, tickets, ctoProcesses }: { node: Age
         {node.waitingFor && <><dt>Waiting for</dt><dd>{node.waitingFor}</dd></>}
         {node.error && <><dt>Error</dt><dd className="is-error">{node.error}</dd></>}
       </dl>
-      {node.modelSummary && <p className="tr-summary"><Tag>Model-written summary</Tag> {node.modelSummary}</p>}
+      {node.modelSummary && <p className="tr-summary"><Tag>Summary written by the agent</Tag> {node.modelSummary}</p>}
       <div className="tr-bar">
         <span className="hint">{mine.length} event{mine.length === 1 ? '' : 's'}{node.parentId === null && !raw ? ' · main thread' : ''}</span>
         <span className="spacer" />
@@ -391,7 +391,7 @@ function EventLine({ e, raw, rootId }: { e: AgentEvent; raw: boolean; rootId: st
   if (raw) return line('ev-raw', <><code>{e.type}{e.subtype ? `/${e.subtype}` : ''}</code><pre className="tr-json">{clip(JSON.stringify(p, null, 1), 4000)}</pre></>);
   if (e.type === 'al') {
     switch (e.subtype) {
-      case 'spawn': return line('ev-app', <>Started by the app · {String(p.modelRequested ?? 'default model')}{p.effortRequested ? ` · ${p.effortRequested} effort` : ''}{p.cwd ? <> · in <code>{String(p.cwd)}</code></> : null}</>);
+      case 'spawn': return line('ev-app', <>Started by Assembly Line · {String(p.modelRequested ?? 'default model')}{p.effortRequested ? ` · ${p.effortRequested} effort` : ''}{p.cwd ? <> · in <code>{String(p.cwd)}</code></> : null}</>);
       case 'stop_requested': return line('ev-app', 'Stop requested');
       case 'exit': return line('ev-app', `Process exited${p.code !== undefined && p.code !== null ? ` (code ${p.code})` : ''}${p.signal ? ` · ${p.signal}` : ''}`);
       case 'failed': return line('ev-error', `Failed: ${String(p.error ?? '')}`);
@@ -399,7 +399,7 @@ function EventLine({ e, raw, rootId }: { e: AgentEvent; raw: boolean; rootId: st
       case 'interrupted': return line('ev-app', `Interrupted${p.reason ? `: ${p.reason}` : ''}`);
       case 'session': return line('ev-app', `Session ${String(p.sessionId ?? '')}`);
       case 'input': return line(p.from === 'owner' ? 'ev-owner' : 'ev-input', <>
-        <Tag tone={p.from === 'owner' ? 'accent' : undefined}>{p.from === 'owner' ? 'You' : p.from === 'cto' ? 'From the CTO' : 'From the app'}</Tag>
+        <Tag tone={p.from === 'owner' ? 'accent' : undefined}>{p.from === 'owner' ? 'You' : p.from === 'cto' ? 'From the CTO' : 'From Assembly Line'}</Tag>
         <details className="tr-result" open={p.from === 'owner'}><summary>{clip(String(p.text ?? '').split('\n')[0], 120)}</summary>
           <pre className="tr-json">{clip(String(p.text ?? ''), 8000)}</pre></details></>);
       case 'dismissed': return line('ev-app', 'Dismissed by you');
@@ -433,7 +433,7 @@ function EventLine({ e, raw, rootId }: { e: AgentEvent; raw: boolean; rootId: st
   if (e.type === 'result') {
     const u = (p.usage ?? {}) as Record<string, number>;
     const tok = (u.input_tokens ?? 0) + (u.output_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0);
-    return line(p.is_error ? 'ev-error' : 'ev-app', `Turn ended · ${p.is_error ? 'error' : String(p.subtype ?? 'done')}${p.num_turns ? ` · ${p.num_turns} steps` : ''} · ${tok.toLocaleString()} tokens`);
+    return line(p.is_error ? 'ev-error' : 'ev-app', `Response ended · ${p.is_error ? 'error' : String(p.subtype ?? 'done')}${p.num_turns ? ` · ${p.num_turns} steps` : ''} · ${tok.toLocaleString()} tokens`);
   }
   if (e.type === 'rate_limit_event') return line('ev-app', `Rate limit: ${String(p.rate_limit_info?.status ?? 'update')}`);
   if (e.type === 'codex') {
@@ -441,8 +441,8 @@ function EventLine({ e, raw, rootId }: { e: AgentEvent; raw: boolean; rootId: st
     if (e.subtype === 'item/completed' && item.type === 'agentMessage') return line('ev-assistant', <div className="tr-text"><Markdown text={String(item.text ?? '')} /></div>);
     if (e.subtype === 'item/completed' && item.type === 'commandExecution') return line('ev-assistant', <div className="tr-tool"><span className="tr-tool-name">$</span> <code>{clip(String(item.command ?? ''), 200)}</code>{item.exitCode !== undefined ? <span className="hint"> exit {item.exitCode}</span> : null}</div>);
     if (e.subtype === 'item/completed' && item.type === 'fileChange') return line('ev-assistant', <div className="tr-tool"><span className="tr-tool-name">Edit</span> <code>{(item.changes ?? []).map((c: any) => c.path).join(', ')}</code></div>);
-    if (e.subtype === 'turn/started') return line('ev-app', 'Turn started');
-    if (e.subtype === 'turn/completed') return line('ev-app', `Turn ${String(p.turn?.status ?? 'ended')}`);
+    if (e.subtype === 'turn/started') return line('ev-app', 'Response started');
+    if (e.subtype === 'turn/completed') return line('ev-app', `Response ${String(p.turn?.status ?? 'ended')}`);
     if (e.subtype === 'thread/started') return line('ev-app', <>Thread started · {String(p.thread?.model ?? '')}</>);
     return null;
   }

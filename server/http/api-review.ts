@@ -38,7 +38,7 @@ export function registerReviewRoutes(r: Router, deps: ReviewDeps) {
   const { store, artifacts, kb, bus, engine } = deps;
 
   r.get('/projects/:id/review', ({ params, query }) => {
-    if (!store.project(params.id)) throw new HttpError(404, 'project not found');
+    if (!store.project(params.id)) throw new HttpError(404, 'Project not found.');
     return reviewItems(deps, params.id, query.get('discussion') ?? undefined);
   });
 
@@ -49,8 +49,8 @@ export function registerReviewRoutes(r: Router, deps: ReviewDeps) {
    */
   r.post('/discussions/:id/finish', async ({ params, body }) => {
     const d = store.discussion(params.id);
-    if (!d) throw new HttpError(404, 'discussion not found');
-    if (d.status === 'ended') throw new HttpError(409, 'Discussion has already ended');
+    if (!d) throw new HttpError(404, 'Chapter not found.');
+    if (d.status === 'ended') throw new HttpError(409, 'This chapter is already closed.');
     const projectId = store.group(d.groupId)!.projectId;
     const ids = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string').slice(0, 500) : []);
     const approve = ids(body.approveKnowledge);

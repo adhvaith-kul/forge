@@ -24,7 +24,7 @@ const ticket = (o: Partial<Ticket> & { phase?: Ticket['state']['phase']; attempt
 test('Done vs Stopped: the app stopping an idle process after a successful turn is Done; the owner or CTO stopping it is Stopped', () => {
   assert.deepEqual(shownState(node({ state: 'stopped', stoppedBy: 'app', meta: { lastResult: { subtype: 'success' } } })), { key: 'done', label: 'Done', finished: true });
   assert.equal(shownState(node({ state: 'stopped', stoppedBy: 'owner', meta: { lastResult: { subtype: 'success' } } })).label, 'Stopped by you');
-  assert.equal(shownState(node({ state: 'stopped', stoppedBy: 'cto' })).label, 'Stopped by CTO');
+  assert.equal(shownState(node({ state: 'stopped', stoppedBy: 'cto' })).label, 'Stopped by the CTO');
   assert.equal(shownState(node({ state: 'stopped', stoppedBy: 'app', meta: { lastResult: { subtype: 'error_max_turns' } } })).key, 'stopped');
   assert.equal(shownState(node({ state: 'stopped', stoppedBy: null })).key, 'stopped', 'no explicit stop record: never read as Done');
   assert.equal(shownState(node({ state: 'completed' })).label, 'Done');

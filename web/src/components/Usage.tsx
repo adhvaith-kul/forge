@@ -134,7 +134,7 @@ export function UsageDashboard() {
       </header>
       <div className="page-scroll">
         {!usage ? (
-          <EmptyState>{loadedAt ? 'Usage could not be loaded.' : 'Loading usage…'}</EmptyState>
+          <EmptyState>{loadedAt ? "Couldn't load usage. Choose Refresh all to try again." : 'Loading usage…'}</EmptyState>
         ) : (
           <div className="page usage-inner">
             <section className="usage-section" aria-labelledby="limits-h">
@@ -425,8 +425,8 @@ function ProviderProjects({ block }: { block: ProviderProjectUsage }) {
                 <td className="num">{nf.format(p.all.runs)}</td>
                 {fields.map(f => <ShareCell key={f} cell={p.all} field={f} whole={t} of={`${label}`} />)}
               </tr>,
-              sub('Discussions', p.discussion, t, label, 'proj-sub', `${p.projectId}:d`),
-              sub('Work', p.work, t, label, 'proj-sub', `${p.projectId}:w`),
+              sub('Chats', p.discussion, t, label, 'proj-sub', `${p.projectId}:d`),
+              sub('Build', p.work, t, label, 'proj-sub', `${p.projectId}:w`),
               ...(isOpen ? [
                 <tr key={`${p.projectId}:mh`} className="proj-model-head"><td colSpan={2 + fields.length}>By model · share of each model's total across projects</td></tr>,
                 ...p.models.map(m => sub(m.model, m.all, m.totals, m.model, 'proj-model', `${p.projectId}:m:${m.model}`)),
@@ -449,7 +449,7 @@ function RecentTable({ rows }: { rows: RecentRun[] }) {
       <h3 className="usection-title">Recent requests</h3>
       <div className="table utable-wrap">
       <table className="table utable">
-        <thead><tr><th scope="col">Time</th><th scope="col">Project</th><th scope="col">Participant</th><th scope="col">Model</th>
+        <thead><tr><th scope="col">Time</th><th scope="col">Project</th><th scope="col">Agent</th><th scope="col">Model</th>
           <th scope="col">Effort</th>{shown.map(f => <th key={f} scope="col" className="num" title={FIELD_TIP[f]}>{FIELD_HEAD[f]}</th>)}
           <th scope="col">Status</th></tr></thead>
         <tbody>
@@ -457,7 +457,7 @@ function RecentTable({ rows }: { rows: RecentRun[] }) {
             <tr key={r.id}>
               <td title={new Date(r.createdAt).toLocaleString()}>{when(r.createdAt)}</td>
               <td>{r.project}</td>
-              <td>{r.source === 'work' ? <>{ROLE_LABEL[r.participant ?? ''] ?? 'Work'}<span className="hint"> · Work</span></> : r.participant ?? '—'}{r.automatic ? <span className="hint"> · auto</span> : null}</td>
+              <td>{r.source === 'work' ? <>{ROLE_LABEL[r.participant ?? ''] ?? 'Build'}<span className="hint"> · Build</span></> : r.participant ?? '—'}{r.automatic ? <span className="hint"> · automatic</span> : null}</td>
               <td><span className="series-name"><SeriesSwatch provider={r.provider} /><code>{r.model}</code></span></td>
               <td>{r.effort ?? '—'}</td>
               {shown.map(f => <td key={f} className="num"><Value v={r[f]} cost={f === 'costUsd'} /></td>)}

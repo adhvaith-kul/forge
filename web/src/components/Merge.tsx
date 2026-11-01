@@ -10,15 +10,15 @@ import { CommitHash, SHORT_SHA } from './CommitHash.tsx';
 
 export const MERGE_STATUS: Record<MergeStatus, { label: string; kind: StatusKind }> = {
   awaiting_owner: { label: 'Waits for you', kind: 'review' },
-  ready_to_merge: { label: 'Ready · the CTO may merge it', kind: 'approved' },
+  ready_to_merge: { label: 'Ready · the CTO can merge it', kind: 'approved' },
   merging: { label: 'Merging', kind: 'progress' },
   merged: { label: 'Merged', kind: 'approved' },
-  refused: { label: 'Not merged · sent back', kind: 'error' },
+  refused: { label: 'Not merged · sent back to the worker', kind: 'error' },
   rejected: { label: 'Rejected by you', kind: 'neutral' },
   superseded: { label: 'Replaced by a newer output', kind: 'neutral' },
   reverted: { label: 'Reverted', kind: 'neutral' },
 };
-const REVIEWER_LABEL: Record<ReviewerKind, string> = { gpt: 'GPT', claude: 'Claude', openrouter: 'OpenRouter' };
+const REVIEWER_LABEL: Record<ReviewerKind, string> = { gpt: 'ChatGPT', claude: 'Claude', openrouter: 'OpenRouter' };
 const REVIEW_STATUS: Record<string, string> = { approved: 'approved', changes: 'requested changes', failed: 'failed', running: 'reviewing', skipped: 'skipped' };
 const CHECKS_LABEL: Record<string, string> = {
   passed: 'passed', failed: 'failed', not_configured: 'no check commands configured', running: 'running', cancelled: 'not run', same_tree: 'same tree as the reviewed output (already passed)',
@@ -39,7 +39,7 @@ export function MergeCardView({ m, compact }: { m: MergeCard; compact?: boolean 
       title: `Merge “${m.ticketTitle}”?`, confirmLabel: 'Approve and merge',
       body: <>
         <p>Commit <code>{short(m.commitSha)}</code> is merged into <code>{base?.branch ?? 'the base branch'}</code> in Assembly Line's copy of the repository (not pushed).
-          The app re-checks it first; anything new sends it back to you.</p>
+          Assembly Line checks it again first; if anything changed, it comes back to you.</p>
         {reasons.length > 0 && <><p>Your approval covers:</p><ul>{reasons.map(r => <li key={r}>{r}</li>)}</ul></>}
       </>,
     } : {
@@ -132,7 +132,7 @@ export function MergeCardView({ m, compact }: { m: MergeCard; compact?: boolean 
           <textarea className="control" rows={2} value={note} onChange={e => setNote(e.target.value)} aria-label="Note"
             placeholder="Note (optional; on reject it goes to the worker)" maxLength={4000} />
           <div className="row">
-            {m.status === 'ready_to_merge' && <span className="hint">Eligible: the CTO may merge it under your policy. You can decide now.</span>}
+            {m.status === 'ready_to_merge' && <span className="hint">The CTO can merge this under your merge settings, or you can decide now.</span>}
             <span className="spacer" />
             <Button size="sm" disabled={busy} onClick={() => void decide('reject')}>Reject</Button>
             <Button size="sm" variant="primary" loading={busy} onClick={() => void decide('approve')}>Approve merge</Button>
@@ -308,11 +308,11 @@ export function OrchSettingsFields({ form, onChange }: { form: OrchForm; onChang
             )}
           </div>
         ))}
-        <p className="field-hint">Any model may review, including the one a worker uses. A reviewer from another provider usually catches more.</p>
+        <p className="field-hint">Any model can review, including the one a worker uses. A reviewer from a different provider usually finds more issues.</p>
       </fieldset>
       <fieldset className="orch-group">
         <legend className="field-label">UI/UX designer · Claude on your Claude plan</legend>
-        <p className="field-hint">Leads design discussions in the Design stage, and reviews every output of a ticket whose roadmap item has a user interface (in addition to the reviewers above).</p>
+        <p className="field-hint">Leads the Design chat, and reviews every output of a ticket whose roadmap item has a user interface, in addition to the reviewers above.</p>
         <div className="row orch-reviewer-model">
           <Select label="Designer model" value={form.designerModel} onChange={v => set({ designerModel: v })} options={modelOptions('claude', form.designerModel)} showSecondary mono />
           <Select label="Designer effort" value={form.designerEffort} onChange={v => set({ designerEffort: v })}
@@ -320,10 +320,10 @@ export function OrchSettingsFields({ form, onChange }: { form: OrchForm; onChang
         </div>
       </fieldset>
       <fieldset className="orch-group">
-        <legend className="field-label">Specialists · each is held to its job by the app, not just its instructions</legend>
+        <legend className="field-label">Specialists · Assembly Line enforces each one's limits, not only its instructions</legend>
         <div className="orch-reviewer">
           <Checkbox label="QA / test engineer" checked={form.qaOn} onChange={e => set({ qaOn: e.target.checked })}
-            description="Before a ticket's worker starts, writes its acceptance tests. It can change only test files, and its tests must fail on the current code. Workers may not change them without the CTO's recorded approval." />
+            description="Before a ticket's worker starts, writes its acceptance tests. It can change only test files, and its tests must fail on the current code. Workers can't change them without the CTO's recorded approval." />
           {form.qaOn && (
             <>
               <div className="row orch-reviewer-model">
@@ -332,7 +332,7 @@ export function OrchSettingsFields({ form, onChange }: { form: OrchForm; onChang
                   options={effortOptions('claude', form.qaModel)} />
               </div>
               <label className="field">
-                <span className="field-label">Test paths · one per line; the only files QA may write</span>
+                <span className="field-label">Test paths · one per line; the only files QA can change</span>
                 <textarea className="control" rows={3} value={form.testGlobs} onChange={e => set({ testGlobs: e.target.value })} />
               </label>
             </>
@@ -340,12 +340,12 @@ export function OrchSettingsFields({ form, onChange }: { form: OrchForm; onChang
         </div>
         <div className="orch-reviewer">
           <Checkbox label="Security reviewer" checked={form.secOn} onChange={e => set({ secOn: e.target.checked })}
-            description="Read-only. Required on any output that changes a security path below (or when the CTO asks). Every finding names its category and severity; high or critical always comes to you." />
+            description="Read-only. Reviews every output that changes a security path below, and any output the CTO sends it. Each finding has a category and severity; high and critical findings always come to you." />
           {form.secOn && (
             <>
               <div className="row orch-reviewer-model">
                 <Select label="Security reviewer" value={form.secKind} onChange={v => set({ secKind: v as OrchForm['secKind'], secModel: '' })}
-                  options={[{ value: '', label: 'Default: the GPT reviewer, else Claude' }, { value: 'gpt', label: 'GPT' }, { value: 'claude', label: 'Claude' }]} />
+                  options={[{ value: '', label: 'Default: the ChatGPT reviewer, otherwise Claude' }, { value: 'gpt', label: 'ChatGPT' }, { value: 'claude', label: 'Claude' }]} />
                 {form.secKind && <Select label="Security reviewer model" value={form.secModel} onChange={v => set({ secModel: v })} options={modelOptions(form.secKind, form.secModel)} showSecondary mono />}
               </div>
               <label className="field">
@@ -357,7 +357,7 @@ export function OrchSettingsFields({ form, onChange }: { form: OrchForm; onChang
         </div>
         <div className="orch-reviewer">
           <Checkbox label="Technical writer" checked={form.writerOn} onChange={e => set({ writerOn: e.target.checked })}
-            description="After merges, updates the documentation. It can change only the docs paths below and run no commands; its report must cite the merges, and its change is checked, reviewed and merged like any other." />
+            description="Updates the documentation after merges. It can change only the documentation paths below and can't run commands. Its report cites the merges, and its change is checked, reviewed and merged like any other." />
           {form.writerOn && (
             <>
               <div className="row orch-reviewer-model">
@@ -366,7 +366,7 @@ export function OrchSettingsFields({ form, onChange }: { form: OrchForm; onChang
                   options={effortOptions('claude', form.writerModel)} />
               </div>
               <label className="field">
-                <span className="field-label">Documentation paths · one per line; the only files the writer may change</span>
+                <span className="field-label">Documentation paths · one per line; the only files the writer can change</span>
                 <textarea className="control" rows={3} value={form.docsGlobs} onChange={e => set({ docsGlobs: e.target.value })} />
               </label>
             </>
@@ -376,31 +376,31 @@ export function OrchSettingsFields({ form, onChange }: { form: OrchForm; onChang
       <RadioGroup label="Merging" value={form.policy} onChange={policy => set({ policy })} options={[
         { value: 'owner_approves_all', label: 'I approve every merge', description: 'Approved changes wait for you in the Review inbox.' },
         { value: 'cto_merges_eligible', label: 'The CTO merges eligible changes',
-          description: 'Every reviewer approved, checks passed, it applies cleanly, no protected path, nothing flagged for you. Everything else waits for you.' },
+          description: 'A change is eligible when every reviewer approved, the checks passed, it merges cleanly, it touches no protected path and nothing is flagged for you. Everything else waits for you.' },
       ]} />
       <label className="field">
         <span className="field-label">Protected paths · one per line; a change touching one always waits for you</span>
         <textarea className="control" rows={5} value={form.globs} onChange={e => set({ globs: e.target.value })} />
       </label>
       <label className="field">
-        <span className="field-label">Check commands · one per line, run in the OS sandbox before each review and on the merge result</span>
+        <span className="field-label">Check commands · one per line; run in a sandbox before each review and on the merge result</span>
         <textarea className="control" rows={2} value={form.checks} onChange={e => set({ checks: e.target.value })} placeholder="npm test" />
-        <span className="field-hint">Without one, nothing is eligible for the CTO to merge.</span>
+        <span className="field-hint">Without a check command, the CTO can't merge anything.</span>
       </label>
       <label className="field">
-        <span className="field-label">Network for Claude workers · domains, one per line (check commands never get network)</span>
+        <span className="field-label">Network access for Claude workers · domains, one per line; check commands never have network access</span>
         <textarea className="control" rows={2} value={form.domains} onChange={e => set({ domains: e.target.value })} placeholder="registry.npmjs.org" />
       </label>
       <label className="field">
-        <span className="field-label">Readable paths in your home folder · one per line; nothing else in home is readable by workers' commands and checks</span>
+        <span className="field-label">Readable paths in your home folder · one per line; workers' commands and checks can't read anything else there</span>
         <textarea className="control" rows={4} value={form.readable} onChange={e => set({ readable: e.target.value })} placeholder="~/.npm" />
         <span className="field-hint">For toolchains and caches. Credential folders and Assembly Line's data are never readable.</span>
       </label>
       <div className="field">
-        <span className="field-label">Worker turn limit</span>
+        <span className="field-label">Worker step limit</span>
         <div className="row">
-          <Checkbox label="Limit each worker turn" checked={form.turnsOn} onChange={e => set({ turnsOn: e.target.checked })} />
-          {form.turnsOn && <Stepper label="Turns" value={form.turns} min={1} max={1000} onChange={turns => set({ turns })} />}
+          <Checkbox label="Limit the steps in each worker attempt" checked={form.turnsOn} onChange={e => set({ turnsOn: e.target.checked })} />
+          {form.turnsOn && <Stepper label="Steps" value={form.turns} min={1} max={1000} onChange={turns => set({ turns })} />}
         </div>
       </div>
     </>
@@ -432,7 +432,7 @@ export function OrchSettingsPanel() {
     <div className="orch-settings">
       {error && <Banner tone="danger">{error}</Banner>}
       {(s.notes ?? []).map(n => <Banner key={n} tone="info">{n}</Banner>)}
-      <p className="hint">Copied from Settings → Defaults when this project was created; changes here apply to this project only.</p>
+      <p className="hint">Copied from Settings › Defaults when this project was created. Changes here apply to this project only.</p>
       <OrchSettingsFields form={form} onChange={setForm} />
       <div className="row"><span className="spacer" /><Button variant="primary" loading={busy} onClick={() => void save()}>Save settings</Button></div>
     </div>
