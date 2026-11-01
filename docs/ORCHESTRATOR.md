@@ -178,6 +178,7 @@ The closest prior art:
   - `worker.message` and `worker.stop`.
   - `review.request` with a reviewer harness, model and effort.
   - `status.post`, `question.ask`, `decision.record`, `notes.write`.
+  - `propose_run_config` (2026-11-01): proposes how the owner runs the product; it becomes one of its questions to the owner and applies only if the owner chooses "Use this run configuration" (docs/ARCHITECTURE.md §9a).
 - **`merge_ticket`, for eligible changes only** (O4). The app does the merge: it re-checks eligibility against the current base branch, merges in its own clone and refuses otherwise. There is no push and no file-writing tool.
 
 ### 3.4 When it wakes: decisions only, batched

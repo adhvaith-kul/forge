@@ -2,6 +2,7 @@
 import type { Discussion, Message, Run } from './store.ts';
 import type { AgentNode } from '../orchestrator/types.ts';
 import type { ActivityUpdate } from './activity.ts';
+import type { RunLogLine, RunStatus } from '../run/runner.ts';
 
 export type AppEvent =
   | { type: 'message.created'; discussionId: string; message: Message }
@@ -27,7 +28,13 @@ export type AppEvent =
   | { type: 'cto.updated'; discussionId?: undefined; projectId: string; what: string }
   | { type: 'settings.updated'; discussionId?: undefined; what: string }
   /** A decision request was made, answered or dismissed (core/decisions.ts); the Inbox refetches. */
-  | { type: 'decision.updated'; discussionId?: undefined; projectId: string };
+  | { type: 'decision.updated'; discussionId?: undefined; projectId: string }
+  /** Run the product (server/run): a target's run changed state. */
+  | { type: 'product_run.updated'; discussionId?: undefined; projectId: string; target: string; run: RunStatus }
+  /** New output lines of a target's run (batched). */
+  | { type: 'product_run.log'; discussionId?: undefined; projectId: string; target: string; runId: string; lines: RunLogLine[] }
+  /** The run configuration or its proposals changed. */
+  | { type: 'run_config.updated'; discussionId?: undefined; projectId: string };
 
 /** Every event carries the project it belongs to (when it belongs to one), so clients can scope updates. */
 export type ScopedEvent = AppEvent & { projectId?: string };
