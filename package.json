@@ -16,7 +16,8 @@
     "build:web": "vite build web",
     "dev:web": "vite build web --watch",
     "dev:fake": "node web/dev-server.ts",
-    "typecheck:web": "tsc -p web/tsconfig.json"
+    "typecheck:web": "tsc -p web/tsconfig.json",
+    "check:layout": "node scripts/check-layout.mjs"
   },
   "devDependencies": {
     "@fontsource-variable/inter": "^5.3.0",

@@ -26,15 +26,18 @@
   --font-mono: "Geist Mono Variable", ui-monospace, "SF Mono", Menlo, monospace;
   --font-doc: var(--font-ui);
   --w-regular: 400; --w-medium: 500; --w-strong: 600; --w-doc-heading: 600;
-  /* Sizes follow Conductor, measured from its app (capital height 10px in Geist ≈ 14px text, 24px line pitch in its
-     chat); where it shows no value, VS Code's defaults stand in (11px badges, 13px secondary text). */
+  /* Dimensions follow one reference, Claude Code on the web (claude.ai/code, measured Nov 2026): 14px interface, lists
+     and breadcrumb; 15/21 chat; 13px section labels; a 45px top bar with 28px controls; 32px sidebar rows; a 288px
+     sidebar and a 320px side panel. Where it shows no value, VS Code's defaults stand in (11px badges). */
   /* interface */
   --text-micro: calc(11px * var(--fs));   --lh-micro: calc(16px * var(--fs) * var(--ls));
   --text-small: calc(13px * var(--fs));   --lh-small: calc(18px * var(--fs) * var(--ls));
   --text-ui: calc(14px * var(--fs));      --lh-ui: calc(20px * var(--fs) * var(--ls));
   --text-title: calc(16px * var(--fs));   /* dialog and sheet titles */
   /* conversation */
-  --text-chat: calc(15px * var(--fs));    --lh-chat: calc(24px * var(--fs) * var(--ls));   /* between Conductor (14) and ChatGPT (16) */
+  --text-chat: calc(15px * var(--fs));    --lh-chat: calc(21px * var(--fs) * var(--ls));
+  /* the page header's breadcrumb */
+  --text-crumb: calc(14px * var(--fs));
   /* documents (the interface font, a step larger) */
   --text-doc: calc(16px * var(--fs));     --lh-doc: calc(26px * var(--fs) * var(--ls));
   /* Documents in a column (Plan's Technical design, a ticket's summary): a step smaller, so a narrow column holds a readable line. */
@@ -54,17 +57,19 @@
   --measure-doc: 68ch;
   /* Full-width stage pages (Usage, Settings, Plan, Build): content is capped at this width and centred; spare width is margin. */
   --page-max: 1440px;
-  /* The message box starts at three lines and grows with its text up to twelve. */
-  --composer-min: calc(3 * var(--lh-ui) + 2 * var(--py-5)); --composer-max: calc(12 * var(--lh-ui) + 2 * var(--py-5));
+  /* The message box's text area (Claude Code's): one 28px line beside the Send square, growing to twelve lines. */
+  --composer-min: var(--row); --composer-max: calc(12 * var(--lh-chat) + var(--row) - var(--lh-chat));
+  /* The document column (ChatGPT's 768px): documents in the output, and the message box floating over them in full view. */
+  --doc-w: 768px;
 
   /* space (4px base; horizontal gutters prefer ch) */
   --s-1: calc(4px * var(--dn)); --s-2: calc(8px * var(--dn)); --s-3: calc(12px * var(--dn)); --s-4: calc(16px * var(--dn)); --s-6: calc(24px * var(--dn)); --s-8: calc(32px * var(--dn));
 
   /* Row heights and small fixed spacings (named, so Grid density can snap them; these are the default values). py = a
      vertical spacing, px = a horizontal one, gx = the column part of a gap, sx-N = the column part of gap: var(--s-N). */
-  --row-xs: 22px; --row-sm: 24px; --row: 28px; --row-md: 30px; --row-lg: 32px; --row-xl: 34px;
-  /* Sidebar rows: Conductor's 34px (measured). */
-  --row-nav: 34px;
+  --row-xs: 22px; --row-sm: 24px; --row: 28px; --row-md: 28px; --row-lg: 32px; --row-xl: 36px;
+  /* Sidebar and side-panel rows: Claude's 32px (measured). */
+  --row-nav: 32px;
   --py-1: 1px; --py-2: 2px; --py-3: 3px; --py-4: 4px; --py-5: 5px; --py-6: 6px;
   --px-1: 1px; --px-2: 2px; --px-3: 3px; --px-4: 4px; --px-5: 5px; --px-6: 6px;
   --gx-1: 1px; --gx-2: 2px; --gx-3: 3px; --gx-4: 4px; --gx-5: 5px; --gx-6: 6px;
@@ -74,7 +79,7 @@
      separates regions; shadows only on floating layers. */
   --r-control: 6px;
   --r-pane: 10px;
-  --r-box: 12px;
+  --r-box: 14px;   /* the message box (Claude's 14px) */
   --r-mark: 5px;   /* a participant's role mark (RoleMark) */
   --focus-ring: 1px solid var(--accent);
 
@@ -87,11 +92,13 @@
   --ease: cubic-bezier(.2, .7, .2, 1);
 
   /* layout */
-  /* The sidebar: 16% of the window within 248–296px (Conductor's is ≈18% at 1400px; VS Code's side bar starts ≈ 300px). */
-  --sidebar-w: clamp(248px, 16vw, 296px);
+  /* The sidebar: Claude's 288px. */
+  --sidebar-w: 288px;
   --pane-w: 440px;
-  /* Bars (the page header, a pane's bar): Conductor's 38px top bar (measured); VS Code's title and tab bars are 35px. */
-  --header-h: 38px;
+  /* Bars (the page header, a pane's bar): Claude's 45px top bar (measured; its hairline included). */
+  --header-h: 45px;
+  /* The conversation map (Conductor's, measured): 20px lines every 8px, in a 28px rail. */
+  --cm-w: 28px;
   /* No desk: the sidebar and the page meet at one hairline (overlays keep a small margin from the window edge). */
   --gap-pane: 6px;
   /* The checkbox square; text that hangs under a checkbox's label indents by this plus 1ch. */
@@ -119,11 +126,12 @@
 /* Shared geometry (docs/DESIGN.md → Alignment): lengths that several elements must agree on are registered <length>
    properties, computed once on <body> (the UI font at the UI size) and inherited as px — `ch` written directly in a rule
    resolves against that element's own font size, so a 2ch in small text is not the 2ch of a header.
-   --pane-gutter: every pane's one left edge (its label box, its header's first control, its content, its composer).
-   --reading-measure: the longest line of reading text (replies, documents). */
+   --pane-gutter: every pane's one left edge (its label box, its header's first control, its content, its composer):
+     16px, Claude Code's panel inset (px, not ch: ch changes with the font size).
+   --reading-measure: the conversation's column, 676px (Claude Code's chat text measure, measured Nov 2026). */
 @property --pane-gutter { syntax: '<length>'; inherits: true; initial-value: 16px; }
 @property --reading-measure { syntax: '<length>'; inherits: true; initial-value: 600px; }
-body { --pane-gutter: 2ch; --reading-measure: 76ch; }
+body { --pane-gutter: 16px; --reading-measure: 676px; }
 
 /* Reduce motion (Settings → Appearance; "System" follows the OS): theme.ts sets data-motion on <html>. */
 :root[data-motion="reduce"] { --t-fast: 0ms; }

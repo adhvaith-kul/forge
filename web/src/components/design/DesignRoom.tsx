@@ -97,7 +97,7 @@ export function DesignRoom(actions: ChatActions) {
         <Segmented label="Chat or notes" value={columnTab} onChange={setColumnTab}
           options={[{ value: 'chat', label: chapterN ? `Chat · Chapter ${chapterN}` : 'Chat' }, { value: 'notes', label: drafts ? <>Notes<span className="seg-count">{drafts}</span></> : 'Notes' }]} />
       </div>
-      <div className="design-column-pane" hidden={columnTab !== 'chat'}><RoomConversation variant="column" onProviders={actions.onProviders} /></div>
+      <div className="design-column-pane" hidden={columnTab !== 'chat'}><RoomConversation onProviders={actions.onProviders} /></div>
       {columnTab === 'notes' && doc && data.view && (
         <NotesPanel ref={notesRef} documentId={doc.id} screens={screens} notes={data.notes}
           target={view === 'screens' && focused ? { screen: focused, version: focus?.version ?? focused.version, device } : null}

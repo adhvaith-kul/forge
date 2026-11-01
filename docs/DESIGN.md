@@ -62,7 +62,9 @@ every text role on canvas, sidebar, surface and hover (status words also on thei
 | `--desk` | equals `--canvas` (there are no gaps between panes); kept for the design board and the scrim mix |
 | `--surface`, `--surface-hover` | wells, code blocks, the message box, secondary buttons; hover |
 | `--sel-bg`, `--sel-ink` | the selected row, tab or segment (a neutral grey) |
-| `--line`, `--line-strong`, `--frame` | hairlines inside panes; control borders and the sidebar edge; dialog, menu and focused-box frames |
+| `--line`, `--line-strong`, `--frame` | hairlines inside panes; text buttons' borders and the sidebar edge; dialog, menu and focused-box frames |
+| `--control-border` | the boundary of inputs, checkboxes, radios, switches, steppers and select triggers: 3:1 against canvas and surface (generated) |
+| `--map-line` | the conversation map's ticks: 3:1 against the canvas (generated) |
 | `--ink`, `--ink-2`, `--ink-3` | primary, secondary and tertiary text (all ≥ 4.5:1) |
 | `--accent` | warm sand: the focus ring, the caret, the current tab's rule, work in progress. Never links, never the primary button |
 | `--primary`, `--primary-ink` | the neutral primary button and Send: ink-coloured fill, canvas-coloured text |
@@ -71,7 +73,7 @@ every text role on canvas, sidebar, surface and hover (status words also on thei
 | `--approved-fill`, `--draft-fill`, `--danger-fill`, `--info-fill`, `--tint-pct` | the hues tints are mixed from, and how much |
 | `--syn-*` | code highlighting (keyword, string, number, function, type, comment, attr) |
 | `--avatar-1…6`, `--avatar-N-name` | participant colours and their AA text variant |
-| `--mark-pct` | how much of a participant's colour tints its role mark (17% dark, 14% light) |
+| `--mark-pct` | how much of a participant's colour tints its role mark (17% dark, 14% light; emitted by `palettes.mjs`) |
 | `--series-1…4` | usage charts: Claude, ChatGPT, OpenRouter, fake |
 
 **Derived** (`tokens.css`): `--approved-tint`, `--draft-tint`, `--info-tint`, `--danger-tint` mix the matching fill
@@ -144,7 +146,7 @@ by convention. An unseen change is a cyan dot, never a count. `test/stages.test.
 | Small (metadata, hints, tabs) | 13 / 18 | `--text-small` |
 | UI (controls, lists, titles) | 14 / 20 | `--text-ui` |
 | Dialog and sheet titles | 16 | `--text-title` |
-| Chat body (Prose) | 15 / 24, max `--reading-measure` (76ch) | `--text-chat` |
+| Chat body (Prose) | 15 / 21 (Claude Code), max `--reading-measure` (676px, Claude Code's measure) | `--text-chat` |
 | Document body | 16 / 26, max 68ch (`--measure-doc`); 15 / 24 in a pane | `--text-doc`, `--text-doc-pane` |
 | Document H1 / H2 / H3 | 24/32, 18/26, 16/24 | `--text-h1…h3` |
 | Code / code small | 13 / 20, 12 / 18 | `--text-code`, `--text-code-sm` |
@@ -168,7 +170,9 @@ decorative unless given a `label`; an unknown name draws an empty square of the 
 | What | Value | Token |
 |---|---|---|
 | Horizontal spacing | whole `ch` (½ch only inside a control) | `--px-N`, `--gx-N`, `1ch`… |
-| A pane's inner edge (header, content, message box) | 2ch (1ch in narrow windows) | `--pane-gutter` |
+| A pane's inner edge (header, content, message box) | 16px (Claude Code's panel inset); 8px below 900px | `--pane-gutter` |
+| A bar's right inset (page header, output bar, side panel) | 8px (Claude Code) | `--s-2` |
+| The document column; the full-view message box | 768px (ChatGPT) | `--doc-w` |
 | Between the sidebar and the page, between panes | none: one hairline | — |
 | An overlay's margin from the window edge | 6px (1ch in Compact) | `--gap-pane` |
 | Small gaps (a control and its hint) | quarter to half a row | `--s-1` … `--s-3` |
@@ -176,7 +180,7 @@ decorative unless given a `label`; an unknown name draws an empty square of the 
 | At the end of a scroll area | two rows | `--s-8` |
 | Row heights | 22–34px | `--row-xs … --row-xl` |
 
-- **Corners:** 12px for the message box (`--r-box`); 10px for dialogs, cards, your messages, the Inbox list and boxes
+- **Corners:** 14px for the message box (`--r-box`, Claude Code's); 10px for dialogs, cards, your messages, the Inbox list and boxes
   that wait (`--r-pane`); 6px for controls, menus, chips and code (`--r-control`); badges are pills.
 - **Depth:** one hairline separates regions; shadows only on floating layers — dialogs, the overlay side panel, the
   message box floating in full view, the message action toolbar; menus carry a thin desk-coloured ring.
@@ -184,8 +188,18 @@ decorative unless given a `label`; an unknown name draws an empty square of the 
   (`--row-line`), whole-`ch` horizontal spacing, square controls and panels, no spacing step ever zero
   (`test/ui-consistency.test.ts`). Text keeps its sizes.
 - **Alignment:** one left edge per pane (header's first control, content, message box at `--pane-gutter`); every control
-  in a header row is one height; headers never scroll sideways; shared geometry uses registered lengths
-  (`@property --pane-gutter/--reading-measure/--box-w/--cell-w`), never `ch` across different font sizes.
+  in a bar is one height, 28px (`--row`); headers never scroll sideways; shared geometry is px in registered lengths
+  (`@property --pane-gutter/--reading-measure/--box-w/--cell-w`), never `ch` (it changes with the font size).
+- **One column, two edges (conversations, A1–A7).** A conversation has one column box (`.conv-col`, inside the scroll
+  area); the messages, cards, notices, the activity line, the confirm bar and the message box all take its width and
+  set no width or side margin of their own. The activity line and the composer are its sticky footer (`.conv-foot`), so
+  they share the scroll area's content box: a classic scrollbar narrows everything at once and can't shift the box
+  against the text. Replies' left edge = the box's left edge; your messages' right edge = the box's right edge = the
+  column's right edge. Placement is one container query on `.chat-area`: ≥ 780px (676 + 2 × 16 gutter + 2 × 28 rail,
+  plus 16 for a classic scrollbar) the column is 676px and centred with the map's rail a gutter to its right;
+  narrower, it starts at the 16px gutter and ends at the rail (or 16px from the edge without a map). In full view the
+  floating box takes the document's column (`--doc-w`, centred; the chat and the document scroll areas both reserve a
+  stable scrollbar gutter). **`npm run check:layout`** proves it (below).
 
 ## Layout and responsive rules
 ```
@@ -205,9 +219,9 @@ sidebar follows `web/src/layout.ts` (`sidebarMode`); a room's output follows `ui
 
 | Window | Sidebar | A room's output (ChatLayout) | Build's side panel (SplitView) |
 |---|---|---|---|
-| ≥ 1180px | 248px column | chat, split or full view; in split 45–75% of the width (chat ≥ 360px, output ≥ 420px) | docked on the right, 25–62% within 360–760px (the main area keeps at least 480px), can be hidden |
+| ≥ 1180px | 288px column (Claude Code) | chat, split or full view; in split 45–75% of the width (chat ≥ 360px, output ≥ 420px) | docked on the right, 25–62% within 360–760px (the main area keeps at least 480px), can be hidden |
 | 900–1179px | 44px rail with stage numbers and counts (expands on hover or focus) | split shows as full view | overlay from the right (up to 480px) with a scrim, closed by default |
-| < 900px | overlay (the page header shows a sidebar button) | as above; the gutter drops to 1ch | overlay; the gutter drops to 1ch |
+| < 900px | overlay (the page header shows a sidebar button) | as above | overlay |
 
 Esc closes an overlay. ⌥⌘1/2/3 focus the sidebar, the page (the conversation or Build's main area) and the right pane
 (the output or the side panel).
@@ -301,7 +315,15 @@ OS): the ring stands still, the dots hold at full strength, the star is still, `
 - Marks are pseudo-elements or `aria-hidden`; roles, names and keyboard paths never depend on them.
 - Every new control has a keyboard path; shortcuts live in one registry (`web/src/shortcuts.ts`) and Settings ›
   Shortcuts and data lists them.
-- AA contrast for every text role in both modes, checked by `palettes.mjs` at generation.
+- AA contrast for every text role in both modes, checked by `palettes.mjs` at generation; 3:1 for control boundaries
+  (`--control-border`) and the map's ticks (`--map-line`), generated and reported the same way.
+- **Geometry check** (`npm run check:layout`, `scripts/check-layout.mjs`): rebuilds `web/dist`, starts the offline
+  playground on a spare port, and measures with headless Chrome at 1280/1440/1920 × chat/split/full view × dark/light,
+  with overlay (0px) and forced classic (15px) scrollbars, in Define, Design, Plan and the CTO. It asserts, to ≤ 0.5px:
+  messages, activity line and box share the column's edges; replies' left = box left; your messages' right = box right;
+  Send inside the box and the row under it within the box's edges; the conversation's content starts ≤ 90px from the
+  top; the map's rail never overlaps the column (16px from a centred one); full view's box = the document's column.
+  `SHOTS=<dir>` saves a screenshot per case; `SKIP_BUILD=1` measures the existing build.
 
 ## Shell
 
@@ -336,7 +358,8 @@ views (`ChatView`):
   drag or from the focused handle (← → 2%, ⇧ 8%, Home/End; double-click resets); the chat keeps ≥ 360px, the output
   ≥ 420px.
 - **output** (full view): the output alone. The conversation stays in the tree, invisible and click-through, except its
-  message box, which floats at the bottom, centred at the reading measure.
+  message box, which floats at the bottom in the document's column (768px, centred; on the canvas, so the document
+  doesn't show through the row under it).
 - **Controls, explicit only:** Open in the page header in chat view (`OpenOutputButton { id, label }`); Full view / Exit
   full view and Close in the output's bar; ⌘\ chat ↔ split (`app.output`) and ⌘⇧\ full view (`app.fullView`) in
   `shortcuts.ts`. Nothing changes the view because an agent replied. **Below 1180px** there is no room for split: it
@@ -364,9 +387,9 @@ A main area and a side panel on the right; only Build uses it (Agents, CTO). No 
   CSS: `.sv-*`.
 
 ### RoomConversation (`components/RoomConversation.tsx`)
-`variant` ('full' | 'column'), `onProviders`, `welcome?`. Renders the open room's chapters, messages, activity line,
-message box and chapter confirm bar. In a ChatLayout the reading column and the message box keep to the reading
-measure, centred. Header pieces are separate exports: `RoomParticipants { onSettings }`, `ChapterMenu`,
+`onProviders`, `welcome?`. Renders the open room's chapters, messages, activity line, message box and chapter confirm
+bar, all in one column (Space → One column, two edges); the CTO's conversation (`build/Cto.tsx`) uses the same
+`.chat-area › .chat-scroll › .conv-col › .chat-inner + .conv-foot` structure. Header pieces are separate exports: `RoomParticipants { onSettings }`, `ChapterMenu`,
 `roomMenuItems({ onBriefing, onSettings })`, `useRoomActivity()` (→ `{ count, stop }`), `useRoomShortcuts()` (⌥N).
 - **One continuous scroll per room.** Past chapters come first as folded dividers:
   `⌄ <title> · <date> · <n> decisions · <Document> v<n> · <n> roadmap changes` (`chapters.ts dividerParts`; each part
@@ -383,20 +406,23 @@ measure, centred. Header pieces are separate exports: `RoomParticipants { onSett
   range "v10 → v11"), then **Activity n**, pending hand-offs and states. A retried failure is one muted line linking to
   its retry through `meta.retriedAs`.
 - **Activity line:** who is replying, waiting or next (spinner; parts divided by thin rules) with Stop.
-- **Message box** (`components/Composer.tsx`, `app.css` composer block): one rounded box (`--r-box`, 12px, on
-  `--surface`) with the text on top and a toolbar inside along the bottom — on the left **To:** (recipients, a chip
-  that opens the picker) and the reply mode ("Only when addressed", automatic up to n, "Until they settle";
-  `MODE_LABEL` / `modeLabel` in `lib.ts`); on the right **New topic**, a help button (shortcuts and commands) and a
-  small square **Send** (ink fill when there is text). It grows from three lines to twelve. Reply, edit, refused and
-  confirm notices sit as bars above it. Starters (`starters.ts`) only prefill it.
+- **Message box** (`components/Composer.tsx`, `app.css` composer block; Claude Code's): a one-line box (`--r-box`,
+  14px, padding 8, 44px tall, on `--surface`) with the text and a 28px square **Send** inside on the right (ink fill
+  when there is text); it grows to twelve lines with Send at the bottom right. **Under the box**, a 28px row aligned to
+  its edges: on the left **To:** (recipients, a chip that opens the picker) · the reply mode ("Only when addressed",
+  automatic up to n, "Until they settle"; `MODE_LABEL` / `modeLabel` in `lib.ts`); on the right **New topic** (when
+  given) and a help button (shortcuts and commands). The row never overflows: the composer is a container and the row
+  folds at fixed widths, in this order — < 360px help hides; < 300px the mode keeps only its icon; < 240px the names
+  become a count ("To: 2 ▾") — and it wraps rather than overflow. Reply, edit, refused and confirm notices sit as bars
+  above the box. Starters (`starters.ts`) only prefill it.
 - **Confirm bar:** while a closed chapter waits, a bar above the message box (amber border) says "Chapter n closed.
   <Lead> proposes “title”." with **Confirm**, **Edit…** and **Skip**.
 - **Guests:** @suggestions list other rooms' agents as "guest from <Room>"; members and @all first.
-- **Conversation map** (`components/ConversationMap.tsx`, `conversationMap.ts`, `shell.css`): a narrow rail (18px)
-  inside the scroll area's right edge, in every view of the conversation; the scroll area keeps its width free on the
-  right, so it never covers text. **One tick per message you sent** (`authorKind === 'owner'`, notices excluded) across
+- **Conversation map** (`components/ConversationMap.tsx`, `conversationMap.ts`, `shell.css`; Conductor's size): a 28px
+  rail beside the column — a 16px gutter to the right of a centred column, or in the pane's right gutter (just left of
+  the scrollbar) when the column is left-anchored (Space → One column, two edges); it never covers text. **One tick per message you sent** (`authorKind === 'owner'`, notices excluded) across
   **every chapter** of the room, in order; chapters are apart by a small gap and each starts with a longer tick (14px,
-  `--ink-3`) for the chapter itself. Your messages' ticks are 9px × 2px lines (`--line-strong`) in 7px hit rows; those
+  `--ink-3`, 24px) for the chapter itself. Your messages' ticks are 20px × 2px lines (`--map-line`, 3:1) in 8px hit rows; those
   whose message (`#m-<id>`) is on screen are `--ink` (measured on scroll and resize, nothing guessed). Past chapters'
   messages come from `GET /rooms/:id/map` (per chapter: id, seq, time, first line ≤ 120 characters cut at the first
   newline); the current chapter's from its live messages. Shown from two of your messages in the room.

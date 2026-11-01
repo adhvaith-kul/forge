@@ -68,7 +68,7 @@ function DefineRoom(actions: ChatActions) {
       <RoomHeader stage="define" actions={actions} conversationVisible={layout.shown !== 'output'} extra={<OpenOutputButton id={ws.id} label="Spec" />} />
       <ChatLayout id={ws.id} outputLabel="Spec" outputBar={<span className="pane-title">Spec</span>}
         output={<SpecWorkspace />}
-        conversation={<RoomConversation variant="column" onProviders={actions.onProviders} welcome={<DefineWelcome />} />} />
+        conversation={<RoomConversation onProviders={actions.onProviders} welcome={<DefineWelcome />} />} />
     </main>
   );
 }
