@@ -7,16 +7,16 @@
 import { useSyncExternalStore } from 'react';
 import { ApiError, api, token } from './api.ts';
 import type {
-  ActivityEntry, ActivityUpdate, AppEvent, Discussion, DiscussionView, DocDetail, DocumentSummary, Effort, Group, GroupView, KbItem, Message, Project, ProviderStatus, Repo,
-  ReviewData, RoadmapEvent, RoadmapView, Run, Source, UsageView, AgentNode, AgentsView, CtoView, Ticket, MergesView, AppSettingsView,
+  ActivityEntry, ActivityUpdate, AppEvent, Discussion, DiscussionView, DocDetail, DocumentSummary, Effort, Group, GroupView, KbItem, Message, Participant, Project,
+  ProviderStatus, Repo, ReviewData, RoadmapEvent, RoadmapView, RoomView, Run, Source, UsageView, AgentNode, AgentsView, CtoView, Ticket, MergesView, AppSettingsView,
 } from './types.ts';
 import { connectAppearanceSaver, receiveAppearance, scrollMotion } from './theme.ts';
 import { stageLines, type StageLine } from './stageStatus.ts';
 import { canPin, paneLayout, paneOpenOnEnter, type PaneLayout } from './layout.ts';
 import {
   BUILD_TABS, DEFINE_RE, STAGES, buildPath, designPath, designProjectFromPath, planFilterFromSearch, roadmapPath, roadmapProjectFromPath, stageOfPath, workFromPath,
-  type PlanFilter, type PaneTab, discussionStageTarget, paneTabFor,
-  defaultPaneTab, groupsInStage, stageOfDiscussionView, stageOfGroup, type BuildTab, type StageId,
+  type PlanFilter, type PaneTab, paneTabFor, stageTarget,
+  defaultPaneTab, stageOfDiscussionView, type BuildTab, type StageId,
 } from './routes.ts';
 export { BUILD_TABS, STAGES, buildPath, designPath, roadmapPath, stageOfPath, workFromPath, type BuildTab, type PlanFilter, type StageId };
 
@@ -91,11 +91,18 @@ export interface State {
   /** Plan shows the "Changes since you last looked" list (the owner's toggle; the sidebar's change badge turns it on). */
   roadmapChangesOpen: boolean;
   /**
-   * What fills the window. Project stages: 'main' = a discussion (Define or Design, by its group chat's stage),
-   * 'design' = Design with no design discussion yet (its empty state), 'roadmap' = Plan, 'work' = Build.
-   * App-wide: 'usage' (/usage) and 'settings' (/settings/<tab>).
+   * What fills the window. Project stages: 'main' = a room (Product, Design or Engineering, by its explicit stage),
+   * 'roadmap' = Plan's Roadmap view (the full editor), 'work' = Build. App-wide: 'usage' (/usage) and 'settings'.
    */
-  appView: 'main' | 'design' | 'usage' | 'roadmap' | 'work' | 'settings';
+  appView: 'main' | 'usage' | 'roadmap' | 'work' | 'settings';
+  /** The active project's rooms (one per discussion stage) with their chapters (GET /projects/:id/rooms). */
+  rooms: RoomView[] | null;
+  /** Past chapters the owner unfolded in the room's scroll (their dividers are expanded). */
+  chaptersOpen: string[];
+  /** Messages of unfolded past chapters, loaded on demand. */
+  chapterMessages: Record<string, Message[]>;
+  /** A chapter to scroll to (the sidebar's chapter list or a search hit); `seq` makes each jump distinct. */
+  chapterJump: { id: string; seq: number } | null;
   /** The open Build sub-tab (also in the URL). */
   buildTab: BuildTab;
   /** The ticket whose details are open in Build › Tickets. */
@@ -136,14 +143,16 @@ export interface State {
 }
 
 /** The fields that belong to one project and are swapped on a project switch. */
-const SLICE_KEYS = ['selectedGroupId', 'selectedDiscussionId', 'groupView', 'discussionView', 'live', 'activity', 'docsOpen', 'rightTab', 'review',
+const SLICE_KEYS = ['selectedGroupId', 'selectedDiscussionId', 'groupView', 'discussionView', 'rooms', 'chaptersOpen', 'chapterMessages', 'chapterJump',
+  'live', 'activity', 'docsOpen', 'rightTab', 'review',
   'sources', 'repos', 'ghAvailable', 'docs', 'selectedDocId', 'docDetail', 'kb', 'paneGroupId', 'docFocus', 'mockupFocus',
   'roadmap', 'roadmapEvents', 'roadmapFocus', 'roadmapSelected', 'roadmapStage', 'kbFocus', 'work', 'workSelected', 'workTicket', 'stages'] as const;
 type SliceKey = typeof SLICE_KEYS[number];
 type Slice = Pick<State, SliceKey>;
 
 const blankSlice = (projectId: string | null): Slice => ({
-  selectedGroupId: null, selectedDiscussionId: null, groupView: null, discussionView: null, live: {}, activity: {},
+  selectedGroupId: null, selectedDiscussionId: null, groupView: null, discussionView: null, rooms: null, chaptersOpen: [], chapterMessages: {}, chapterJump: null,
+  live: {}, activity: {},
   // The pane is closed by default; it is opened per discussion (see paneFor / maybeAutoOpen).
   docsOpen: false, rightTab: projectId ? readPref<RightTab>(`rightTab.${projectId}`, 'docs') : 'docs',
   review: null, sources: [], repos: [], ghAvailable: false, docs: [], selectedDocId: null, docDetail: null, kb: [], paneGroupId: null, docFocus: null, mockupFocus: null,
@@ -162,8 +171,7 @@ let state: State = {
   roadmapChangesOpen: false,
   appView: typeof location === 'undefined' ? 'main' : location.pathname === USAGE_PATH ? 'usage'
     : settingsTabFromPath(location.pathname) ? 'settings'
-    : roadmapProjectFromPath(location.pathname) ? 'roadmap' : workFromPath(location.pathname) ? 'work'
-    : designProjectFromPath(location.pathname) ? 'design' : 'main',
+    : roadmapProjectFromPath(location.pathname) ? 'roadmap' : workFromPath(location.pathname) ? 'work' : 'main',
   buildTab: (typeof location === 'undefined' ? undefined : workFromPath(location.pathname)?.tab) ?? 'overview',
   ctoTab: 'chat',
   settingsTab: (typeof location === 'undefined' ? undefined : settingsTabFromPath(location.pathname)) ?? 'appearance',
@@ -271,7 +279,7 @@ export async function switchProject(projectId: string, place?: Place, opts: { hi
   }
   const wanted = place && (place.groupId || place.discussionId) ? place : null;
   const restored = !same && !wanted && snapshots.has(projectId) && state.selectedGroupId;
-  await loadGroups(projectId);
+  await Promise.all([loadGroups(projectId), loadRooms(projectId)]);
   if (state.activeProjectId !== projectId) return;
   void loadRoadmap().catch(() => {});
   void loadStages().catch(() => {});
@@ -286,9 +294,10 @@ export async function switchProject(projectId: string, place?: Place, opts: { hi
   }
   const groups = state.groupsByProject[projectId] ?? [];
   const remembered = placeFor(projectId);
+  // A project opens in the room the owner was in (or the one a link names); otherwise in the Product room.
   const groupId = [wanted?.groupId, same ? state.selectedGroupId : null, remembered.groupId].find(g => g && groups.some(x => x.id === g))
-    ?? [...groups].sort((a, b) => b.lastActivityAt.localeCompare(a.lastActivityAt))[0]?.id;
-  const discussionId = wanted?.discussionId ?? (groupId === remembered.groupId ? remembered.discussionId ?? undefined : undefined);
+    ?? state.rooms?.find(r => r.stage === 'define')?.group.id ?? groups[0]?.id;
+  const discussionId = wanted?.discussionId ?? undefined;
   if (groupId) await selectGroup(groupId, discussionId ?? undefined, { history: opts.history });
   else {
     setState({ ...blankSlice(projectId) });
@@ -387,7 +396,10 @@ export async function selectGroup(groupId: string, discussionId?: string, opts: 
     await switchProject(view.group.projectId, { groupId, discussionId }, opts);
     return;
   }
-  const disc = view.discussions.find(d => d.id === discussionId) ?? view.discussions.find(d => d.status !== 'ended') ?? view.discussions[0];
+  // A room opens at its current chapter (a past chapter is unfolded in its scroll instead; see selectDiscussion).
+  const current = roomOfGroup(groupId)?.current.id;
+  const disc = view.discussions.find(d => d.id === discussionId) ?? view.discussions.find(d => d.id === current)
+    ?? view.discussions.find(d => d.status !== 'ended') ?? view.discussions[0];
   setState({ selectedGroupId: groupId, groupView: view, sidebarOpen: false });
   void loadPane(view.group.projectId, groupId);
   if (disc) await selectDiscussion(disc.id, opts);
@@ -406,6 +418,10 @@ export async function refreshGroup() {
 }
 
 export async function selectDiscussion(id: string, opts: { history?: HistoryMode } = {}) {
+  // A room shows its current chapter; a past one is unfolded in place and scrolled to.
+  const room = state.rooms?.find(r => r.chapters.some(c => c.id === id));
+  if (room && room.current.id !== id) { jumpToChapter(id); id = room.current.id; }
+  if (state.selectedDiscussionId === id && state.discussionView?.discussion.id === id) { syncUrl(opts.history ?? 'push'); return; }
   setState({ selectedDiscussionId: id, docsOpen: paneOpenOnEnter(paneMode(), paneFor(id).open), docFocus: null });
   if (state.activeProjectId) writePlace(state.activeProjectId, { groupId: state.selectedGroupId, discussionId: id });
   syncUrl(opts.history ?? 'push');
@@ -428,12 +444,13 @@ export async function selectDiscussion(id: string, opts: { history?: HistoryMode
 interface PanePref { open: boolean; auto: boolean }
 /** Per-discussion pane state: `open` follows the owner's toggle; `auto` = the one-time auto-open already happened. */
 function paneFor(discussionId: string): PanePref {
-  // Docked (wide windows): open by default; closing it is remembered per discussion.
-  return readPref<PanePref>(`pane.${discussionId}`, { open: true, auto: false });
+  // Docked (wide windows): open by default; closing it is remembered per room (every chapter of a room shares it).
+  return readPref<PanePref>(`pane.${paneKey(discussionId)}`, { open: true, auto: false });
 }
 function writePane(discussionId: string, p: Partial<PanePref>) {
-  writePref(`pane.${discussionId}`, { ...paneFor(discussionId), ...p });
+  writePref(`pane.${paneKey(discussionId)}`, { ...paneFor(discussionId), ...p });
 }
+const paneKey = (discussionId: string) => state.rooms?.find(r => r.chapters.some(c => c.id === discussionId))?.group.id ?? discussionId;
 const wideScreen = () => paneMode() === 'docked';
 
 /** How the right pane sits now (layout.ts: window width and the pin). */
@@ -710,10 +727,10 @@ export function openRoadmapChanges(runId: string, count: number) {
 }
 export function clearRoadmapFocus() { setState({ roadmapFocus: null }); }
 export function selectRoadmapItem(id: string | null) { setState({ roadmapSelected: id }); }
-/** Open Plan (the full roadmap editor) with one item's details in its side pane. */
-export function openRoadmapItem(id: string) { openStage('plan'); setState({ roadmapSelected: id }); }
-/** Open Plan with "Changes since you last looked" shown (from the sidebar's change badge). */
-export function openRoadmapChangesInPlan() { openStage('plan'); setState({ roadmapChangesOpen: true }); }
+/** Open Plan's Roadmap view (the full editor) with one item's details in its side pane. */
+export function openRoadmapItem(id: string) { openRoadmapView(); setState({ roadmapSelected: id }); }
+/** Open Plan's Roadmap view with "Changes since you last looked" shown (from the sidebar's change badge). */
+export function openRoadmapChangesInPlan() { openRoadmapView(); setState({ roadmapChangesOpen: true }); }
 export function setRoadmapChangesOpen(open: boolean) { setState({ roadmapChangesOpen: open }); }
 /** ⌥R: show or hide the sidebar's roadmap outline (remembered). */
 export function toggleOutline() { const v = !state.outlineHidden; writePref('outlineHidden', v); setState({ outlineHidden: v }); }
@@ -726,10 +743,8 @@ export async function markRoadmapSeen() {
   await loadRoadmap();
 }
 
-/** Plan: the full-width roadmap at /p/<project>/plan. */
-export function openRoadmapFull() { openStage('plan'); }
-/** Leaving Plan from its header goes to Define (the discussion). */
-export function closeRoadmapFull() { openStage('define'); }
+/** Plan's Room view: the Engineering room. */
+export function closeRoadmapFull() { openStage('plan'); }
 
 /** Open a knowledge item from a roadmap link. */
 export function openKnowledgeItem(id: string) {
@@ -837,32 +852,122 @@ export function openTicket(ticketId: string | null) {
 /** Leaving Build from its header goes to Define (the discussion). */
 export function closeWork() { openStage('define'); }
 
-/** The project's group chats of one stage, most recently active first. */
-export function groupsOf(projectId: string, stage: 'define' | 'design', s: Pick<State, 'groupsByProject'> = state) {
-  return groupsInStage(s.groupsByProject[projectId] ?? [], stage);
-}
-
-/** A new design discussion (the designer + chosen Define participants), opened right away. */
-export async function createDesignDiscussion(b: { name?: string; topic?: string; includeParticipantIds?: string[] }) {
-  const pid = state.activeProjectId;
-  if (!pid) return;
-  const view = await api.createDesignGroup(pid, b);
-  await loadGroups(pid);
-  await selectGroup(view.group.id);
-  void loadStages();
-}
-
-/** Switch to a stage of the active project (a history entry; Back returns to the previous stage). */
+/**
+ * Switch to a stage of the active project (a history entry; Back returns to the previous stage): Define, Design and Plan
+ * open their room at its current chapter (routes.ts stageTarget); Build opens Build. A plan filter opens Plan's Roadmap
+ * view with that filter (the stage status links).
+ */
 export function openStage(stage: StageId, opts: { planFilter?: PlanFilter } = {}) {
   const pid = state.activeProjectId;
   if (!pid) return;
+  if (opts.planFilter) { openRoadmapView(opts.planFilter); return; }
   if (stage === 'build') { openBuild(); return; }
-  if (stage === 'define' || stage === 'design') { void attempt(() => openDiscussionStage(pid, stage, 'push')); return; }
-  if (opts.planFilter) setRoadmapStage(opts.planFilter);
+  void attempt(() => openRoom(pid, stage, 'push'));
+}
+
+/** Plan's Roadmap view (the full editor), optionally with a stage filter. */
+export function openRoadmapView(planFilter?: PlanFilter) {
+  const pid = state.activeProjectId;
+  if (!pid) return;
+  if (planFilter) setRoadmapStage(planFilter);
   setState({ appView: 'roadmap', sidebarOpen: false });
-  const path = roadmapPath(pid, opts.planFilter);
+  const path = roadmapPath(pid, planFilter);
   if (location.pathname + location.search !== path) history.pushState(null, '', path);
   void loadRoadmap().catch(() => {});
+}
+
+/** Open a stage's room at its current chapter (the rooms load first when they are not known yet). */
+async function openRoom(pid: string, stage: StageId, mode: HistoryMode) {
+  let target = stageTarget(stage, state.rooms);
+  if (target.kind === 'loading') { await loadRooms(pid); target = stageTarget(stage, state.rooms); }
+  if (target.kind === 'build') { openBuild(); return; }
+  if (target.kind !== 'room') return;
+  setState({ appView: 'main', sidebarOpen: false });
+  if (state.selectedGroupId === target.groupId && state.discussionView) { syncUrl(mode); return; }
+  await selectGroup(target.groupId, target.discussionId, { history: mode });
+}
+
+// ---------------------------------------------------------------- rooms and chapters (docs/ARCHITECTURE.md §6.7)
+
+/** The active project's rooms (created on first use by the server). */
+export async function loadRooms(projectId = state.activeProjectId) {
+  if (!projectId) return;
+  const { rooms } = await api.rooms(projectId);
+  if (state.activeProjectId !== projectId) return;
+  const people = { ...state.people };
+  for (const r of rooms) for (const p of r.participants) people[p.id] = { name: p.name, color: p.color };
+  setState({ rooms, people });
+  // The open room's current chapter changed (closed elsewhere): show the new one.
+  const open = rooms.find(r => r.group.id === state.selectedGroupId);
+  const shown = state.selectedDiscussionId;
+  if (open && shown && shown !== open.current.id && open.chapters.some(c => c.id === shown)) void selectDiscussion(open.current.id, { history: 'replace' });
+}
+let roomsTimer: ReturnType<typeof setTimeout> | undefined;
+function scheduleRooms() { clearTimeout(roomsTimer); roomsTimer = setTimeout(() => void loadRooms().catch(() => {}), 150); }
+
+/** The room a group is (undefined for any other group). */
+export const roomOfGroup = (groupId: string | null | undefined, s: Pick<State, 'rooms'> = state) => s.rooms?.find(r => r.group.id === groupId);
+/** The open room, when the window shows one. */
+export const openRoomView = (s: Pick<State, 'rooms' | 'selectedGroupId'> = state) => roomOfGroup(s.selectedGroupId, s);
+
+/**
+ * Every participant of the project's rooms (guests answer in other rooms by @mention), plus the open group's own: message
+ * authors, and the composer's @suggestions for guests.
+ */
+export function roomPeople(s: Pick<State, 'rooms' | 'groupView'> = state): Participant[] {
+  const all = new Map<string, Participant>();
+  for (const r of s.rooms ?? []) for (const p of r.participants) all.set(p.id, p);
+  for (const p of s.groupView?.participants ?? []) all.set(p.id, p);
+  return [...all.values()];
+}
+
+/** Unfold (or fold) a past chapter's divider; its messages load the first time. */
+export function toggleChapter(id: string, open = !state.chaptersOpen.includes(id)) {
+  setState(s => ({ chaptersOpen: open ? [...new Set([...s.chaptersOpen, id])] : s.chaptersOpen.filter(x => x !== id) }));
+  if (open && !state.chapterMessages[id]) void loadChapterMessages(id);
+}
+async function loadChapterMessages(id: string) {
+  const view = await attempt(() => api.discussion(id));
+  if (view) setState(s => ({ chapterMessages: { ...s.chapterMessages, [id]: view.messages } }));
+}
+/** Scroll the room to a past chapter (from the sidebar or a search hit): it unfolds and the divider comes into view. */
+export function jumpToChapter(id: string) {
+  toggleChapter(id, true);
+  setState(s => ({ chapterJump: { id, seq: (s.chapterJump?.seq ?? 0) + 1 } }));
+}
+/** Open a chapter from the sidebar: its room (if another is open), then scroll to it. */
+export async function openChapter(groupId: string, chapterId: string) {
+  const room = roomOfGroup(groupId);
+  if (!room) return;
+  if (state.appView !== 'main' || state.selectedGroupId !== groupId) await attempt(() => openRoom(room.group.projectId, room.stage, 'push'));
+  jumpToChapter(chapterId);
+}
+
+/** New topic (explicit owner action): files the current chapter if it has messages and opens the next one. */
+export async function newTopic() {
+  const room = openRoomView();
+  if (!room) return;
+  const res = await attempt(() => api.newTopic(room.group.id));
+  if (!res) return;
+  if (!res.closed) { toast('This chapter is still empty — it already is a new topic.', 'info'); return; }
+  await afterBoundary(res.current.id);
+}
+/** Close chapter (explicit owner action): files it — its lead proposes a title — and opens the next one. */
+export async function closeChapter() {
+  const id = state.selectedDiscussionId;
+  if (!id) return;
+  const res = await attempt(() => api.closeChapter(id));
+  if (res) await afterBoundary(res.current.id);
+}
+async function afterBoundary(currentId: string) {
+  await Promise.all([loadRooms(), refreshGroup()]);
+  await selectDiscussion(currentId);
+}
+/** The owner confirms (or edits) the lead's proposal, or skips it ("Chapter n · <date>"). */
+export async function confirmChapter(id: string, body: { title?: string; summary?: string; skip?: boolean }) {
+  const res = await attempt(() => api.confirmChapter(id, body));
+  if (res) await loadRooms();
+  return !!res;
 }
 
 /** The roadmap's stage filter (explicit owner choice, or a Plan URL's ?stage=); remembered per project. */
@@ -872,31 +977,11 @@ export function setRoadmapStage(v: PlanFilter) {
 }
 
 /**
- * Define and Design work the same way: a stage opens one of its own discussions — the open one if it belongs to that
- * stage, else the stage's most recently active group chat — in the same discussion view. A stage with no group chat yet
- * shows its empty state (Define: 'main' with no group open; Design: 'design').
- */
-async function openDiscussionStage(pid: string, stage: 'define' | 'design', mode: HistoryMode) {
-  const target = discussionStageTarget(stage, state.groupsByProject[pid] ?? [], state.groupView?.group);
-  if (target.kind === 'stay') {
-    setState({ appView: 'main', sidebarOpen: false });
-    syncUrl(mode);
-    return;
-  }
-  if (target.kind === 'group') { await selectGroup(target.groupId, undefined, { history: mode }); return; }
-  // No group chat in this stage yet: its empty state, with nothing of the other stage left selected.
-  setState({ selectedGroupId: null, groupView: null, selectedDiscussionId: null, discussionView: null, sidebarOpen: false,
-    appView: stage === 'design' ? 'design' : 'main' });
-  const path = stage === 'design' ? designPath(pid) : pathFor(pid, null, null);
-  if (mode !== 'none' && location.pathname !== path) { if (mode === 'replace') history.replaceState(null, '', path); else history.pushState(null, '', path); }
-}
-/**
- * The stage the window shows now (undefined for app-wide pages). A discussion belongs to its group chat's stage: a design
- * discussion is part of Design (explicit `group.stage`).
+ * The stage the window shows now (undefined for app-wide pages): a room's explicit stage; Plan's Roadmap view is Plan.
  */
 export function currentStage(s: Pick<State, 'appView'> & Partial<Pick<State, 'groupView'>> = state): StageId | undefined {
   if (s.appView === 'main') return stageOfDiscussionView(s.groupView?.group.stage);
-  return s.appView === 'design' ? 'design' : s.appView === 'roadmap' ? 'plan' : s.appView === 'work' ? 'build' : undefined;
+  return s.appView === 'roadmap' ? 'plan' : s.appView === 'work' ? 'build' : undefined;
 }
 
 /**
@@ -913,9 +998,9 @@ async function openStageFromUrl(path: string): Promise<boolean> {
   if (!projectId) return false;
   await attempt(async () => {
     if (projectId !== state.activeProjectId) await switchProject(projectId, undefined, { history: 'none' });
-    // /define and /design open that stage's discussion (the URL becomes the discussion's), or its empty state.
-    if (define) { await openDiscussionStage(projectId, 'define', 'replace'); return; }
-    if (design) { await openDiscussionStage(projectId, 'design', 'replace'); return; }
+    // /define and /design open that stage's room (the URL becomes the room's current chapter).
+    if (define) { await openRoom(projectId, 'define', 'replace'); return; }
+    if (design) { await openRoom(projectId, 'design', 'replace'); return; }
     if (work) {
       setState({ appView: 'work', buildTab: work.tab, workSelected: work.nodeId });
       if (work.legacy) history.replaceState(null, '', buildPath(projectId, work.tab, work.nodeId));
@@ -1057,6 +1142,7 @@ function applyEvent(e: AppEvent) {
   if (e.type === 'kb.updated') { onKbUpdated(); return; }
   if (e.type === 'sources.updated') { onSourcesUpdated(); return; }
   if (e.type === 'roadmap.updated') { scheduleRoadmap(); return; }
+  if (e.type === 'room.updated') { scheduleRooms(); scheduleStages(); if (e.groupId === state.selectedGroupId) void refreshGroup().catch(() => {}); return; }
   if (e.type === 'agent.updated') { mergeNodes(e.nodes); return; }
   if (e.type === 'ticket.updated') { scheduleTickets(); scheduleReview(); return; }
   if (e.type === 'cto.updated') { scheduleCto(); if (e.what === 'questions' || e.what === 'merges') scheduleReview(); if (e.what === 'merges') scheduleTickets(); return; }
@@ -1183,7 +1269,7 @@ export function connectEvents() {
   // Provider sign-in/limit changes: refresh the status shown in the banner and the Providers dialog.
   source.addEventListener('provider.status', () => { void refreshProviders(); });
   for (const t of ['message.created', 'message.updated', 'run.updated', 'run.delta', 'run.activity', 'discussion.updated', 'artifact.updated', 'kb.updated', 'sources.updated',
-    'usage.updated', 'consumption.updated', 'roadmap.updated', 'agent.updated', 'ticket.updated', 'work_mode.updated', 'cto.updated', 'settings.updated']) {
+    'usage.updated', 'consumption.updated', 'roadmap.updated', 'agent.updated', 'ticket.updated', 'work_mode.updated', 'cto.updated', 'settings.updated', 'room.updated']) {
     source.addEventListener(t, ev => {
       try { enqueue(JSON.parse((ev as MessageEvent).data) as AppEvent); } catch { /* ignore malformed */ }
     });
@@ -1195,7 +1281,7 @@ async function resyncAll() {
   // Saved snapshots may have missed events while disconnected; they are refreshed when switched back to anyway.
   await attempt(async () => {
     await refreshProjects();
-    if (state.activeProjectId) await loadGroups(state.activeProjectId);
+    if (state.activeProjectId) await Promise.all([loadGroups(state.activeProjectId), loadRooms(state.activeProjectId)]);
     if (state.selectedGroupId) await refreshGroup();
     if (state.selectedDiscussionId) await selectDiscussion(state.selectedDiscussionId, { history: 'none' });
     await Promise.all([loadDocs(), loadKb(), loadReview(), loadSources(), loadRepos(), loadRoadmap(), state.work ? loadWork() : Promise.resolve()]);
@@ -1318,15 +1404,6 @@ export function dismissOptimistic(clientId: string) {
   setState(s => ({ optimistic: s.optimistic.filter(x => x.clientId !== clientId) }));
 }
 
-export async function newDiscussion(topic = '') {
-  const g = state.selectedGroupId;
-  if (!g) return;
-  const d = await attempt(() => api.createDiscussion(g, { topic }));
-  if (!d) return;
-  await refreshGroup();
-  await selectDiscussion(d.id);
-}
-
 /** Create a project and make it the active one. */
 export async function createProject(b: { name: string; description?: string }) {
   const p = await api.createProject(b);
@@ -1363,8 +1440,8 @@ export async function unarchiveProject(id: string) {
   await switchProject(id);
 }
 
-export function participantsById(): Map<string, NonNullable<State['groupView']>['participants'][number]> {
-  return new Map((state.groupView?.participants ?? []).map(p => [p.id, p]));
+export function participantsById(): Map<string, Participant> {
+  return new Map(roomPeople().map(p => [p.id, p]));
 }
 
 export type { Run };

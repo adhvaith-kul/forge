@@ -1,6 +1,7 @@
 // URL routes for a project's stages (the assembly line). Pure: no DOM, no store — tested in test/stages.test.ts.
-// Define (discussions: requirements and specs) › Design › Plan (the roadmap) › Build (the CTO and its team). Each stage has
-// a URL; Define is the discussion URL itself (/p/<project>/g/<group>/d/<discussion>), and /p/<project>/define opens it.
+// Define (the Product room) › Design (the Design room) › Plan (the Engineering room, and the roadmap) › Build (the CTO and
+// its team). A room is the discussion URL itself (/p/<project>/g/<room>/d/<chapter>); /p/<project>/define and /design
+// open those rooms; /p/<project>/plan is the full roadmap (Plan's "Roadmap" view; its "Room" view is the Engineering room).
 export type StageId = 'define' | 'design' | 'plan' | 'build';
 export const STAGES: StageId[] = ['define', 'design', 'plan', 'build'];
 /**
@@ -58,32 +59,27 @@ export function stageOfPath(path: string): StageId | undefined {
 }
 
 
-/** The stage a group chat belongs to (its explicit `stage`; rows from before the Design stage are Define). */
-export const stageOfGroup = (g: { stage?: 'define' | 'design' }): 'define' | 'design' => (g.stage === 'design' ? 'design' : 'define');
-/** One stage's group chats, most recently active first (the sidebar lists them under that stage). */
-export function groupsInStage<G extends { stage?: 'define' | 'design'; lastActivityAt: string }>(groups: readonly G[], stage: 'define' | 'design'): G[] {
-  return groups.filter(g => stageOfGroup(g) === stage).sort((a, b) => b.lastActivityAt.localeCompare(a.lastActivityAt));
-}
-/** The stage a discussion view shows: its group chat's stage. */
-export const stageOfDiscussionView = (groupStage: 'define' | 'design' | undefined): StageId => (groupStage === 'design' ? 'design' : 'define');
+/** The stages that have a room (Build is the CTO). */
+export type RoomStage = 'define' | 'design' | 'plan';
+export const ROOM_STAGES: RoomStage[] = ['define', 'design', 'plan'];
+/** The stage a discussion view shows: its room's stage (explicit `group.stage`). */
+export const stageOfDiscussionView = (groupStage: RoomStage | undefined): StageId => groupStage ?? 'define';
 
 /**
- * What opening a discussion stage (Define or Design — they work the same way) shows: the open discussion if its group
- * chat is in that stage, else the stage's most recently active group chat, else the stage's empty state.
+ * What clicking a stage opens: Define, Design and Plan open their room at its current chapter; Build opens Build. Until
+ * the project's rooms are loaded there is nothing to open yet ('loading').
  */
-export type DiscussionStageTarget = { kind: 'stay' } | { kind: 'group'; groupId: string } | { kind: 'empty' };
-export function discussionStageTarget<G extends { id: string; stage?: 'define' | 'design'; lastActivityAt: string }>(
-  stage: 'define' | 'design', groups: readonly G[], openGroup: { stage?: 'define' | 'design' } | null | undefined,
-): DiscussionStageTarget {
-  if (openGroup && stageOfGroup(openGroup) === stage) return { kind: 'stay' };
-  const first = groupsInStage(groups, stage)[0];
-  return first ? { kind: 'group', groupId: first.id } : { kind: 'empty' };
+export type StageTarget = { kind: 'room'; groupId: string; discussionId: string } | { kind: 'build' } | { kind: 'loading' };
+export function stageTarget(stage: StageId, rooms: readonly { stage: RoomStage; group: { id: string }; current: { id: string } }[] | null): StageTarget {
+  if (stage === 'build') return { kind: 'build' };
+  const room = rooms?.find(r => r.stage === stage);
+  return room ? { kind: 'room', groupId: room.group.id, discussionId: room.current.id } : { kind: 'loading' };
 }
 
-/** The right pane's tabs; 'mockups' exists only in design discussions (explicit group.stage === 'design'). */
+/** The right pane's tabs; 'mockups' exists only in the Design room (explicit group.stage === 'design'). */
 export type PaneTab = 'review' | 'docs' | 'roadmap' | 'knowledge' | 'sources' | 'mockups';
 /** The tab the pane shows: the chosen one, except Mockups outside a design discussion (then Documents). */
-export const paneTabFor = (chosen: PaneTab, groupStage: 'define' | 'design' | undefined): PaneTab =>
+export const paneTabFor = (chosen: PaneTab, groupStage: RoomStage | undefined): PaneTab =>
   chosen === 'mockups' && groupStage !== 'design' ? 'docs' : chosen;
 
 /**

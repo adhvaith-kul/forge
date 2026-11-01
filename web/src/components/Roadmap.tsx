@@ -1,12 +1,12 @@
 // Project roadmap (docs/ORCHESTRATOR.md §2): a vertical rail of phases with a nested checklist of features,
 // subfeatures and steps. Changes apply live (models edit through tools); the owner sees what changed since they last
-// marked the roadmap seen, and can undo any change. Plan (/p/<id>/roadmap) is the editor: the tree with the selected
-// item in the shared SidePane. A discussion's Roadmap tab lists only that discussion's changes and items.
+// marked the roadmap seen, and can undo any change. Plan's Roadmap view (/p/<id>/plan) is the editor: the tree with the
+// selected item in the shared SidePane (Plan's Room view is the Engineering room). A discussion's Roadmap tab lists only that discussion's changes and items.
 import type React from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { api } from '../api.ts';
 import {
-  actorName, attempt, clearRoadmapFocus, closeRoadmapFull, getState, loadRoadmap, loadRoadmapEvents, markRoadmapSeen, openKnowledgeItem, openMessage,
+  actorName, attempt, clearRoadmapFocus, getState, setState, loadRoadmap, loadRoadmapEvents, markRoadmapSeen, openKnowledgeItem, openMessage,
   openRoadmapItem, openSpecLink, openStage, readPref, selectRoadmapItem, setRoadmapChangesOpen, setRoadmapStage, toast, useStore, writePref,
 } from '../store.ts';
 import {
@@ -15,6 +15,7 @@ import {
 import { participantInk, timeLabel } from '../lib.ts';
 import { Button, Checkbox, EmptyState, HelpPanel, HelpToggle, IconButton, RowButton, Segmented, Select, SidePane, confirmAction, cx, SectionHeader, LinkButton, ParticipantName, Tag, useSidePane, Twisty } from '../ui/index.ts';
 import { scrollMotion } from '../theme.ts';
+import { PlanViewSwitch } from './Chat.tsx';
 import { is } from '../shortcuts.ts';
 
 // ------------------------------------------------------------------ fixed mappings
@@ -121,6 +122,7 @@ function describe(e: RoadmapEvent, titleOf: (id: string | null | undefined) => s
       if (a && b && JSON.stringify(a.acceptance) !== JSON.stringify(b.acceptance)) parts.push('acceptance criteria');
       if (a && b && JSON.stringify(a.dependsOn) !== JSON.stringify(b.dependsOn)) parts.push('dependencies');
       if (a && b && a.hasUi !== b.hasUi) return `marked ${title} as ${a.hasUi ? 'having' : 'not having'} a UI`;
+      if (a && b && a.needsTechDesign !== b.needsTechDesign) return `marked ${title} as ${a.needsTechDesign ? 'needing' : 'not needing'} a technical design`;
       return parts.length ? `edited the ${parts.join(' and ')} of ${title}` : `edited ${title}`;
     }
     case 'move':
@@ -130,7 +132,7 @@ function describe(e: RoadmapEvent, titleOf: (id: string | null | undefined) => s
       return `marked ${title} ${STATUS_LABEL[a?.status ?? 'planned']}${b ? ` (was ${STATUS_LABEL[b.status]})` : ''}`;
     case 'link': {
       const added = (a?.links ?? []).find(l => !(b?.links ?? []).some(x => JSON.stringify(x) === JSON.stringify(l)));
-      const what = !added ? 'evidence' : added.type === 'spec' ? 'a spec section' : added.type === 'design' ? 'a design' : added.type === 'knowledge' ? 'a knowledge item'
+      const what = !added ? 'evidence' : added.type === 'spec' ? 'a spec section' : added.type === 'design' ? 'a design' : added.type === 'tech' ? 'a technical design' : added.type === 'knowledge' ? 'a knowledge item'
         : added.type === 'message' ? 'a message' : `a ${added.type}`;
       return `linked ${what} to ${title}`;
     }
@@ -211,11 +213,13 @@ export function RoadmapFull() {
   return (
     <main className="chat rm-main" aria-label="Roadmap">
       <header className="chat-head">
-        <IconButton label="Back to the discussion" icon="arrowLeft" onClick={closeRoadmapFull} />
+        <IconButton label="Open sidebar" icon="menu" className="mobile-only" onClick={() => setState({ sidebarOpen: true })} />
         <div className="chat-title">
           <span className="group-title">Roadmap</span>
           {project && <span className="usage-sub">{project.name}{total > 0 && ` · ${done}/${total} done`}</span>}
         </div>
+        {/* Plan's two views: the Engineering room and this roadmap (the same switch is in the room's header). */}
+        <div className="head-right"><PlanViewSwitch value="roadmap" /></div>
       </header>
       <div className="rm-full-scroll"><RoadmapBody /></div>
     </main>
@@ -447,6 +451,7 @@ function RowView({ row, selected, next, changed, focused, collapsed, tabbable, o
         {next && <span className="rm-next">← next</span>}
         {!parent && !['done', 'dropped'].includes(n.stage) && <Tag>{STAGE_LABEL[n.stage]}</Tag>}
         {!parent && n.hasUi && <span className="hint" data-tip="Has a UI: designed before Ready">UI</span>}
+        {!parent && n.needsTechDesign && <span className="hint" data-tip="Needs a technical design: an approved one is linked before Ready">Tech</span>}
         {!parent && s !== 'done' && <span className={`rm-status st-${s}`}>{s === 'dropped' ? 'dropped' : STATUS_LABEL[s]}</span>}
         {parent && n.level === 'phase' && n.progress.total > 0 && (
           <span className="rm-bar" aria-hidden="true"><span className="rm-bar-fill">{fill}</span>{rest}</span>
@@ -571,13 +576,18 @@ function ItemDetail({ place, index, events, onReveal, onClose }: {
   useEffect(() => {
     setGate(null);
     if (nextGated) void api.roadmapGate(n.id, nextGated).then(setGate).catch(() => {});
-  }, [n.id, n.status, n.hasUi, JSON.stringify(n.links), n.acceptance.length, nextGated]);
+  }, [n.id, n.status, n.hasUi, n.needsTechDesign, JSON.stringify(n.links), n.acceptance.length, nextGated]);
   const setStatus = async (status: RoadmapStatus) => {
     setStatusError(null);
     try { await api.setRoadmapStatus(n.id, status); await loadRoadmap(); }
     catch (e) { setStatusError((e as Error).message); }
   };
   const setHasUi = (v: boolean) => void attempt(async () => { await api.updateRoadmapItem(n.id, { hasUi: v }); await loadRoadmap(); });
+  const setNeedsTech = (v: boolean) => void attempt(async () => { await api.updateRoadmapItem(n.id, { needsTechDesign: v }); await loadRoadmap(); });
+  // The project's technical design documents (explicit kind 'tech'); one click links the item to one of them.
+  const techDocs = useStore(s => s.docs).filter(d => d.kind === 'tech');
+  const hasTechLink = n.links.some(l => l.type === 'tech');
+  const linkTech = (ref: string) => void attempt(async () => { await api.addRoadmapLink(n.id, { type: 'tech', ref }); await loadRoadmap(); });
   const remove = async () => {
     const kids = countDescendants(n);
     const ok = await confirmAction({
@@ -631,6 +641,13 @@ function ItemDetail({ place, index, events, onReveal, onClose }: {
         )}
         <Checkbox label="Has a user interface" description="Items with a UI are designed (and the design approved) before Ready."
           checked={n.hasUi} disabled={!['planned', 'specified'].includes(n.status)} onChange={e => setHasUi(e.target.checked)} />
+        <Checkbox label="Needs a technical design" description="Ready needs a link to an approved technical design (written in the Engineering room)."
+          checked={n.needsTechDesign} disabled={!['planned', 'specified'].includes(n.status)} onChange={e => setNeedsTech(e.target.checked)} />
+        {n.needsTechDesign && !hasTechLink && leaf && techDocs.length > 0 && (
+          <div className="row">
+            {techDocs.map(d => <Button key={d.id} size="sm" onClick={() => linkTech(d.id)}>Link “{d.title}”</Button>)}
+          </div>
+        )}
         <p className="rm-provenance hint">
           <Tag>{STAGE_LABEL[n.stage]}</Tag> Added by {creator}{discussion ? <> in “{discussion}”</> : null} · {timeLabel(n.createdAt)}
         </p>
@@ -706,13 +723,13 @@ async function move(place: Place, dir: -1 | 1) {
 function LinkRow({ link }: { link: RoadmapLink }) {
   const docs = useStore(s => s.docs);
   const kb = useStore(s => s.kb);
-  if (link.type === 'spec' || link.type === 'design') {
+  if (link.type === 'spec' || link.type === 'design' || link.type === 'tech') {
     const doc = docs.find(d => d.id === link.ref);
     const newer = doc?.headNumber != null && link.version != null && doc.headNumber > link.version;
     return (
       <li>
         <LinkButton onClick={() => void openSpecLink(link.ref, link.section)}>
-          {link.type === 'design' ? 'Design: ' : ''}{doc?.title ?? (link.type === 'design' ? 'design' : 'Spec')}{link.section ? ` § ${link.section}` : ''}</LinkButton>
+          {link.type === 'design' ? 'Design: ' : link.type === 'tech' ? 'Technical design: ' : ''}{doc?.title ?? (link.type === 'design' ? 'design' : link.type === 'tech' ? 'document' : 'Spec')}{link.section ? ` § ${link.section}` : ''}</LinkButton>
         {link.version != null && <span className="hint"> · version {link.version}{newer ? ` (now ${doc!.headNumber})` : ''}</span>}
         {link.note && <span className="hint"> — {link.note}</span>}
       </li>

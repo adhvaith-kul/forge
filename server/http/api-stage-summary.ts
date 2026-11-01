@@ -36,7 +36,9 @@ export function stageSummary(d: StageSummaryDeps, projectId: string): StageSumma
     }
     return c;
   };
-  const discussions = d.store.groups(projectId).flatMap(g => d.store.discussions(g.id));
+  // The Product room's chapters that have messages (an empty current chapter is not counted).
+  const discussions = d.store.groups(projectId).filter(g => g.stage === 'define').flatMap(g => d.store.discussions(g.id))
+    .filter(x => d.store.messages(x.id).some(m => m.authorKind !== 'system'));
   const leaves: TreeNode[] = [];
   const walk = (n: TreeNode) => { if (!n.children.length) leaves.push(n); n.children.forEach(walk); };
   d.roadmap.tree(projectId).forEach(walk);

@@ -15,9 +15,10 @@ export function maskNonProse(text: string): string {
 const MENTION_RE = /(^|[^\w@./])@([A-Za-z0-9_-]+)/g;
 
 /** Participant ids mentioned in prose, in order of first appearance. `@all`/`@everyone` expands to all. */
-export function findMentions(text: string, people: Handle[]): string[] {
+export function findMentions(text: string, people: Handle[], guests: Handle[] = []): string[] {
   const masked = maskNonProse(text);
-  const byHandle = new Map(people.map(p => [p.handle.toLowerCase(), p.id]));
+  // Members first: a member's handle wins over a guest's. `@all` means the members only.
+  const byHandle = new Map([...guests, ...people].map(p => [p.handle.toLowerCase(), p.id]));
   const out: string[] = [];
   for (const m of masked.matchAll(MENTION_RE)) {
     const h = m[2].toLowerCase();
@@ -35,13 +36,13 @@ export function findMentions(text: string, people: Handle[]): string[] {
  * Recipients of an owner message. If the message starts with @mentions, only that leading group is addressed
  * ("@GPT ask @Claude …" goes to GPT only); otherwise every mention counts ("thoughts, @Claude?").
  */
-export function ownerRecipients(text: string, people: Handle[]): string[] {
+export function ownerRecipients(text: string, people: Handle[], guests: Handle[] = []): string[] {
   const lead = maskNonProse(text).match(/^\s*((?:@[A-Za-z0-9_-]+[\s,]*(?:(?:and|&)\s+)?)+)/i);
   if (lead) {
-    const ids = findMentions(lead[1], people);
+    const ids = findMentions(lead[1], people, guests);
     if (ids.length) return ids;
   }
-  return findMentions(text, people);
+  return findMentions(text, people, guests);
 }
 
 export interface ControlTokens { pass: boolean; settled: boolean; needsOwner: boolean; cleaned: string }

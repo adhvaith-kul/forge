@@ -1,28 +1,25 @@
 import { useEffect, useState } from 'react';
-import { STAGES, currentStage, openMessage, openSettings, openStage, openUsage, selectDiscussion, selectGroup, useStore, attempt, type StageId } from '../store.ts';
+import { STAGES, currentStage, openChapter, openMessage, openSettings, openStage, openUsage, readPref, useStore, writePref, type StageId } from '../store.ts';
 import { ProjectSwitcher } from './Projects.tsx';
 import { api } from '../api.ts';
-import type { Group, SearchResult } from '../types.ts';
-import { Button, Icon, IconButton, LinkButton, RowButton, Status, cx } from '../ui/index.ts';
+import type { RoomView, SearchResult } from '../types.ts';
+import { Button, Icon, IconButton, LinkButton, RowButton, Status, Twisty, cx } from '../ui/index.ts';
 import { digitKeys } from '../shortcuts.ts';
-import { groupsInStage } from '../routes.ts';
 import type { StageLine } from '../stageStatus.ts';
-import { relativeDay } from '../lib.ts';
+import { chapterDate, chapterTitle, dividerParts, pastChapters } from '../chapters.ts';
 import { RoadmapOutline } from './RoadmapOutline.tsx';
 
-export function Sidebar({ onNewProject, onNewGroup, onNewDesign, onProviders, onNewDiscussion, onProjectSettings, onQuickSwitch }: {
-  onNewProject: () => void; onNewGroup: (projectId: string) => void; onNewDesign: () => void; onProviders: () => void; onNewDiscussion: () => void;
-  onProjectSettings: () => void; onQuickSwitch: () => void;
+export function Sidebar({ onNewProject, onProviders, onProjectSettings, onQuickSwitch }: {
+  onNewProject: () => void; onProviders: () => void; onProjectSettings: () => void; onQuickSwitch: () => void;
 }) {
   const projectId = useStore(s => s.activeProjectId);
-  const groups = useStore(s => (s.activeProjectId ? s.groupsByProject[s.activeProjectId] : undefined));
+  const rooms = useStore(s => s.rooms);
   const groupView = useStore(s => s.groupView);
   const providers = useStore(s => s.providers);
   const open = useStore(s => s.sidebarOpen);
   const appView = useStore(s => s.appView);
   const stage = useStore(s => currentStage(s));
   const stages = useStore(s => s.stages);
-  const selectedGroupId = useStore(s => s.selectedGroupId);
 
   // A4 (explicit rule): the Settings entry flags accounts only while a provider used by the open group (or any provider,
   // with no group open) reports not ready.
@@ -34,7 +31,6 @@ export function Sidebar({ onNewProject, onNewGroup, onNewDesign, onProviders, on
     <nav className={`sidebar${open ? ' open' : ''}`} aria-label="Project">
       <div className="sidebar-head">
         <ProjectSwitcher onNewProject={onNewProject} onSettings={onProjectSettings} onQuickSwitch={onQuickSwitch} />
-        {projectId && <IconButton label="New group chat" icon="plus" onClick={() => onNewGroup(projectId)} />}
       </div>
       {/* Keyed by project so a query or its results never carry over to another project. */}
       {projectId && <HistorySearch key={projectId} projectId={projectId} />}
@@ -43,17 +39,13 @@ export function Sidebar({ onNewProject, onNewGroup, onNewDesign, onProviders, on
         {projectId && (
           <ol className="stage-list" aria-label="Stages">
             {STAGES.map((id, i) => {
-              const tree = id === 'define' || id === 'design' ? groupsInStage(groups ?? [], id) : [];
-              // Selection (explicit): only the deepest selected row is highlighted; the rows above it carry a marker.
-              const holdsGroup = stage === id && tree.some(g => g.id === selectedGroupId);
+              // Define, Design and Plan each have a room; its past chapters hang under the stage (Build is the CTO).
+              const room = id === 'build' ? undefined : rooms?.find(r => r.stage === id);
               return (
                 <li key={id} className={cx('stage', `stage-${id}`)}>
-                  <StageRow id={id} n={i + 1} current={stage === id && !holdsGroup} trail={holdsGroup} status={stages?.find(x => x.id === id)} />
+                  <StageRow id={id} n={i + 1} current={stage === id} room={room?.name} status={stages?.find(x => x.id === id)} />
+                  {room && <ChapterList room={room} />}
                   {id === 'plan' && <RoadmapOutline projectId={projectId} />}
-                  {(id === 'define' || id === 'design') && (
-                    <GroupTree stage={id} groups={tree} active={stage === id}
-                      onNewGroup={id === 'define' ? () => onNewGroup(projectId) : onNewDesign} onNewDiscussion={onNewDiscussion} />
-                  )}
                 </li>
               );
             })}
@@ -78,83 +70,69 @@ export function Sidebar({ onNewProject, onNewGroup, onNewDesign, onProviders, on
   );
 }
 
+/** How many past chapters a stage lists before "Show all". */
+const CHAPTERS_SHOWN = 8;
+
 /**
- * One stage's group chats (Define: requirements and specs; Design: the designer's discussions), the open one expanded with
- * its discussions. The same component for both stages.
+ * A room's past chapters under its stage, newest first (docs/DESIGN.md → Rooms and chapters). The list folds (its twisty
+ * row says how many there are; remembered per room). A row scrolls the room to that chapter; a chapter waiting for the
+ * owner to confirm its title says so (amber: it needs you).
  */
-function GroupTree({ stage, groups, active, onNewGroup, onNewDiscussion }: {
-  stage: 'define' | 'design'; groups: Group[]; active: boolean; onNewGroup: () => void; onNewDiscussion: () => void;
-}) {
-  const selectedGroupId = useStore(s => s.selectedGroupId);
-  const selectedDiscussionId = useStore(s => s.selectedDiscussionId);
-  const groupView = useStore(s => s.groupView);
-  const [showEnded, setShowEnded] = useState(false);
-  const discussions = groupView?.discussions ?? [];
-  const visible = showEnded ? discussions : discussions.filter(d => d.status !== 'ended' || d.id === selectedDiscussionId);
-  const endedCount = discussions.filter(d => d.status === 'ended').length;
-  // Rows are selected only in the stage being shown; the deepest one is highlighted, the group above it is marked.
-  const discSelected = active && visible.some(d => d.id === selectedDiscussionId);
+function ChapterList({ room }: { room: RoomView }) {
+  const past = pastChapters(room.chapters).slice().reverse();
+  const key = `chapters.open.${room.group.id}`;
+  const [open, setOpen] = useState(() => readPref<boolean>(key, true));
+  const [all, setAll] = useState(false);
+  if (!past.length) return null;
+  const shown = all ? past : past.slice(0, CHAPTERS_SHOWN);
+  const toggle = () => { setOpen(!open); writePref(key, !open); };
   return (
-    <ul className="group-list" aria-label={stage === 'define' ? 'Group chats' : 'Design discussions'}>
-      {groups.map(g => (
-        <li key={g.id}>
-          <RowButton className={cx('group-item', active && g.id === selectedGroupId && discSelected && 'is-trail')} current={active && g.id === selectedGroupId && !discSelected}
-            onClick={() => void attempt(() => selectGroup(g.id))}>
-            <span className="group-hash">#</span>
-            <span className="group-name">{g.name}</span>
-          </RowButton>
-          {g.id === selectedGroupId && groupView && (
-            <ul className="disc-list" aria-label="Discussions">
-              {visible.map(d => (
-                <li key={d.id}>
-                  <RowButton className="disc-item" current={active && d.id === selectedDiscussionId}
-                    onClick={() => void attempt(() => selectDiscussion(d.id))}>
-                    <span className={`disc-dot ${d.status}`} data-tip={d.status === 'ended' ? 'Ended' : d.status === 'wrapping' ? 'Wrapping up' : 'Open'} aria-hidden="true" />
-                    <span className="disc-topic" title={d.topic || 'Untitled discussion'}>{d.topic || 'Untitled discussion'}</span>
-                    <span className="disc-date">{relativeDay(d.createdAt)}</span>
-                  </RowButton>
-                </li>
-              ))}
-              {endedCount > 0 && (
-                <li className="disc-more">
-                  <Button variant="more" size="sm" aria-expanded={showEnded} onClick={() => setShowEnded(v => !v)}>
-                    {showEnded ? 'Hide ended' : `Show ended (${endedCount})`}
-                  </Button>
-                </li>
-              )}
-              <li>
-                <RowButton className="disc-item disc-new" onClick={onNewDiscussion}>
-                  <span className="disc-new-plus" aria-hidden="true">+</span>
-                  <span className="disc-topic">New discussion</span>
+    <div className="chapter-tree">
+      <RowButton className="chapter-fold" aria-expanded={open} onClick={toggle}
+        aria-label={`${open ? 'Hide' : 'Show'} the ${room.name} room's past chapters`}>
+        <Twisty open={open} />
+        <span className="disc-topic">{past.length} past chapter{past.length === 1 ? '' : 's'}</span>
+      </RowButton>
+      {open && (
+        <ul className="disc-list" aria-label={`${room.name} chapters`}>
+          {shown.map(c => {
+            const pending = c.state === 'closing' || c.state === 'proposed';
+            return (
+              <li key={c.id}>
+                <RowButton className="disc-item chapter-item" onClick={() => void openChapter(room.group.id, c.id)}
+                  data-tip={pending ? 'Closed · waiting for you to confirm its title' : `${dividerParts(c).join(' · ')}${c.summary ? `\n${c.summary}` : ''}`}>
+                  <span className="disc-topic">{chapterTitle(c)}</span>
+                  {pending ? <Status kind="review" dot>title</Status> : <span className="disc-date">{chapterDate(c.closedAt ?? c.createdAt)}</span>}
                 </RowButton>
               </li>
-            </ul>
+            );
+          })}
+          {past.length > CHAPTERS_SHOWN && (
+            <li className="disc-more">
+              <Button variant="more" size="sm" aria-expanded={all} onClick={() => setAll(v => !v)}>
+                {all ? 'Show fewer' : `Show all (${past.length})`}
+              </Button>
+            </li>
           )}
-        </li>
-      ))}
-      {/* Every stage tree ends with the same "+ New …" row at group level. */}
-      <li>
-        <RowButton className="disc-item disc-new" onClick={onNewGroup}>
-          <span className="disc-new-plus" aria-hidden="true">+</span>
-          <span className="disc-topic">{stage === 'define' ? 'New group chat' : 'New design discussion'}</span>
-        </RowButton>
-      </li>
-    </ul>
+        </ul>
+      )}
+    </div>
   );
 }
 
 const STAGE_NAME: Record<StageId, string> = { define: 'Define', design: 'Design', plan: 'Plan', build: 'Build' };
 const STAGE_HINT: Record<StageId, string> = {
-  define: 'Requirements and specs: your discussions with the product manager and tech lead',
-  design: 'The UI/UX designer: flows, screens and mockups',
-  plan: 'The roadmap: phases, features and steps',
+  define: 'The Product room: requirements and the spec, with the product manager and tech lead',
+  design: 'The Design room: flows, screens and mockups, with the designer and product manager',
+  plan: 'The Engineering room: the technical design and the roadmap, with the tech lead and product manager',
   build: 'The CTO and its team: tickets, workers, reviews and merges',
 };
 
 /** One stage of the assembly line: its number, name and one-line status (explicit, server-formatted). */
-function StageRow({ id, n, current, trail, status }: { id: StageId; n: number; current: boolean; trail: boolean; status?: StageLine }) {
+function StageRow({ id, n, current, room, status }: { id: StageId; n: number; current: boolean; room?: string; status?: StageLine }) {
   return (
-    <RowButton className={cx('stage-row', trail && 'is-trail')} current={current} aria-current={current ? 'page' : undefined} onClick={() => openStage(id)}
+    <RowButton className="stage-row" current={current} aria-current={current ? 'page' : undefined} onClick={() => openStage(id)}
+      aria-label={room ? `${n} ${STAGE_NAME[id]}: the ${room} room` : undefined}
       data-tip={`${STAGE_HINT[id]} · ${digitKeys('app.stage', n)}`}>
       <span className="stage-num" aria-hidden="true">{n}</span>
       <span className="stage-name">{STAGE_NAME[id]}</span>
@@ -199,7 +177,7 @@ function HistorySearch({ projectId }: { projectId: string }) {
           {results.map(r => (
             <li key={r.message.id}>
               <RowButton className="search-hit" onClick={() => { void openMessage(r.message.id, r.message.discussionId); }}>
-                <span className="search-where"><span>#{r.groupName}</span><span>{r.discussionTopic || 'Untitled'}</span></span>
+                <span className="search-where"><span>{r.groupName}</span><span>{r.discussionTopic || 'Current chapter'}</span></span>
                 <span className="search-snippet">{renderSnippet(r.snippet)}</span>
               </RowButton>
             </li>

@@ -13,12 +13,14 @@ export interface Project {
   /** Work mode (docs/ORCHESTRATOR.md §6): when on, the CTO takes messages and may start agents. Off by default. */
   workMode?: boolean;
 }
-/** The assembly-line stage a group chat belongs to (server/core/store.ts GROUP_STAGES). */
-export type GroupStage = 'define' | 'design';
+/** The assembly-line stage a room belongs to (server/core/store.ts GROUP_STAGES): Product, Design, Engineering. */
+export type GroupStage = 'define' | 'design' | 'plan';
 export interface Group {
   id: string; projectId: string; name: string; instructions: string; defaultRoute: string; defaultMode: Mode;
-  /** Define (requirements and specs) or Design (the UI/UX designer's discussions). */
+  /** The stage whose room this is: Define (Product), Design (Design) or Plan (Engineering). */
   stage: GroupStage;
+  /** Explicit: this group is its stage's room (server/core/rooms.ts). */
+  isRoom?: boolean;
   autoLimit: number; settleCeiling: number; approveEach: boolean; synthesizerId: string | null; createdAt: string; lastActivityAt: string;
   /** Tool-call rounds one reply may make (owner setting, 1–500). */
   maxToolRounds: number;
@@ -34,6 +36,22 @@ export interface Discussion {
   createdAt: string; endedAt: string | null;
   /** Why the latest wrap-up failed, was stopped or interrupted; null once a new wrap-up starts (server-recorded). */
   wrapError: string | null;
+  /** A room's chapter: open (the current one) → closing (the lead is proposing a title) → proposed → closed. */
+  chapterState: ChapterState; chapterSummary: string; proposedTitle: string | null; proposedSummary: string | null; closedAt: string | null;
+}
+export type ChapterState = 'open' | 'closing' | 'proposed' | 'closed';
+/** One chapter of a room (server/core/rooms.ts ChapterView): what the folded divider and the sidebar show. */
+export interface ChapterView {
+  id: string; n: number; title: string; state: ChapterState; summary: string; proposedTitle: string | null; proposedSummary: string | null;
+  createdAt: string; closedAt: string | null; messageCount: number;
+  documents: { artifactId: string; title: string; from: number; to: number }[];
+  decisions: number; knowledge: number; roadmapChanges: number;
+  proposalError: string | null;
+}
+/** A room (one per discussion stage): its members, lead, current chapter and chapters, oldest first. */
+export interface RoomView {
+  stage: GroupStage; name: string; purpose: string; group: Group; participants: Participant[]; leadId: string | null;
+  current: Discussion; chapters: ChapterView[];
 }
 export interface MessageMeta {
   settled?: boolean; needsOwner?: boolean; passed?: boolean; pendingTargets?: string[];
@@ -54,7 +72,7 @@ export interface MessageMeta {
 }
 export interface DocumentEdit { artifactId: string; title: string; versionId: string; number: number; created: boolean }
 /** The discussion's one living document. */
-export interface DiscussionDocument { id: string; title: string; kind?: 'spec' | 'design' | 'other'; headNumber: number; approvedNumber: number | null; headVersionId: string }
+export interface DiscussionDocument { id: string; title: string; kind?: 'spec' | 'design' | 'tech' | 'other'; headNumber: number; approvedNumber: number | null; headVersionId: string }
 export interface Message {
   id: string; discussionId: string; seq: number; authorKind: 'owner' | 'agent' | 'system'; participantId: string | null;
   kind: 'chat' | 'synthesis' | 'notice'; targets: string[]; replyToId: string | null; causeId: string | null;
@@ -110,7 +128,8 @@ export type AppEvent =
   | { type: 'ticket.updated'; projectId: string; ticketId: string }
   | { type: 'work_mode.updated'; projectId: string; on: boolean }
   | { type: 'cto.updated'; projectId: string; what: string }
-  | { type: 'settings.updated'; what: string };
+  | { type: 'settings.updated'; what: string }
+  | { type: 'room.updated'; projectId: string; groupId: string };
 
 // ---------- usage (server/usage) ----------
 /** One plan-limit window, exactly as the provider reported it. */
@@ -230,7 +249,7 @@ export const ROADMAP_LEVELS = ['phase', 'feature', 'subfeature', 'step'] as cons
 export type RoadmapLevel = typeof ROADMAP_LEVELS[number];
 export const ROADMAP_STATUSES = ['planned', 'specified', 'designed', 'ready', 'in_progress', 'in_review', 'done', 'dropped'] as const;
 export type RoadmapStatus = typeof ROADMAP_STATUSES[number];
-export type RoadmapLinkType = 'spec' | 'design' | 'knowledge' | 'message' | 'ticket' | 'pr' | 'commit';
+export type RoadmapLinkType = 'spec' | 'design' | 'tech' | 'knowledge' | 'message' | 'ticket' | 'pr' | 'commit';
 /** server/core/roadmap.ts stageOf: the product stage of an item, from its status and hasUi (fixed table). */
 export type RoadmapStage = 'define' | 'design' | 'plan' | 'build' | 'done' | 'dropped';
 export interface RoadmapLink { type: RoadmapLinkType; ref: string; section?: string; version?: number; note?: string }
@@ -241,6 +260,8 @@ export interface RoadmapItem {
   createdBy: string; createdInDiscussion: string | null; createdAt: string; updatedAt: string; deletedAt: string | null;
   /** Explicit: the item has a user interface, so it is designed before Ready. */
   hasUi: boolean;
+  /** Explicit: its architecture must be agreed first — Ready needs a "tech" link to an approved technical design. */
+  needsTechDesign: boolean;
 }
 export interface RoadmapNode extends RoadmapItem {
   /** Own status for leaves; derived from sub-items for parents (server rule). */

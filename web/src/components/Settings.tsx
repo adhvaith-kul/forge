@@ -210,11 +210,6 @@ function Preview() {
 
 // ------------------------------------------------------------------------------------------------ defaults
 
-const TEMPLATES: { value: DiscussionDefaults['template']; label: string; description: string }[] = [
-  { value: 'product', label: 'Product team', description: 'GPT as Product Manager + Claude as Technical Lead' },
-  { value: 'critical', label: 'Critical review', description: 'GPT as Product Manager + Claude as Critical Reviewer' },
-  { value: 'blank', label: 'Blank', description: 'Choose participants and roles yourself' },
-];
 const PROVIDERS: DefaultsProvider[] = ['chatgpt', 'claude-cli', 'openrouter'];
 
 function DefaultsTab() {
@@ -222,8 +217,8 @@ function DefaultsTab() {
   if (!settings) return <p className="hint">Loading…</p>;
   return (
     <>
-      <p className="hint settings-lead">Defaults are copied when you create a group or a project. Existing groups and projects keep their own settings,
-        and each can still be changed on its own.</p>
+      <p className="hint settings-lead">Defaults are copied when a project and its rooms are created. Existing rooms and projects keep their own settings,
+        and each can still be changed on its own (a room's members in its Room settings).</p>
       <DiscussionDefaultsCard value={settings.defaults.discussions} />
       <WorkDefaultsCard value={settings.defaults.work} />
     </>
@@ -251,9 +246,12 @@ function DiscussionDefaultsCard({ value }: { value: DiscussionDefaults }) {
   };
   const available = PROVIDERS.filter(p => providers.some(x => x.provider === p));
   return (
-    <Card title="New group chats">
+    <Card title="New rooms">
       {error && <Banner tone="danger">{error}</Banner>}
-      <RadioGroup label="Participants" value={d.template} onChange={template => setD({ ...d, template })} options={TEMPLATES} />
+      <p className="hint">Every project has three rooms with fixed roles: <strong>Product</strong> (the product manager leads, with the tech lead),
+        {' '}<strong>Design</strong> (the designer leads, with the product manager) and <strong>Engineering</strong> (the tech lead leads, with the
+        product manager). The product manager uses the ChatGPT model below, the tech lead the Claude model, and the designer the designer model
+        under Work.</p>
       <RadioGroup label="Discussion mode" value={d.mode} onChange={mode => setD({ ...d, mode: mode as Mode })}
         options={(['manual', 'auto', 'settle'] as Mode[]).map(m => ({ value: m, label: MODE_LABEL[m], description: MODE_DESC[m] }))} />
       <div className="settings-row">
