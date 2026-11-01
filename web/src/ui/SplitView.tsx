@@ -6,17 +6,22 @@
 //   └───────────────────────────────────────────────┘┃└─────────────────────────┘
 //                                              drag handle (separator)
 //
+// Two kinds of panel (docs/DESIGN.md → Grid):
+// - 'reading' (a transcript): a share of the layout, default 50%, kept within 360–760px and 25–62%; resizable by dragging
+//   the handle or with the keyboard on it (← → 2%, ⇧ 8%, Home/End = min/max, Enter = hide); double-click resets it.
+//   Transcripts are reading and need a measure. CSS keeps the main area ≥ 480px wide.
+// - 'list' (Decisions · Notes, details): a fixed 320px column (--panel-w, Claude Code's right panel); no handle.
+// The panel's header is a 45px bar (hairline included) with 28px controls and an 8px inset on both sides (Claude's).
 // Explicit rules, no measuring or guessing:
-// - Window ≥ 1180px: the panel is docked beside the main area. Its width is a share of the layout (default 38.2%, the
-//   golden-ratio split), kept within 360–760px and 25–62%; resizable by dragging the handle or with the keyboard on it
-//   (← → 2%, ⇧ 8%, Home/End = min/max, Enter = hide); double-click resets it. CSS keeps the main area ≥ 480px wide.
+// - Window ≥ 1180px: the panel is docked beside the main area.
 // - Window < 1180px: the panel opens over the page from the right (closed by default; Esc closes it).
 // - The share and whether the panel is shown are remembered per layout id (this browser).
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
 import { IconButton, cx } from './Button.tsx';
 import { useSidePane } from './useSidePane.ts';
 
-export const SPLIT_VIEW = { minShare: 0.25, maxShare: 0.62, defaultShare: 0.382, dockAt: 1180 } as const;
+export const SPLIT_VIEW = { minShare: 0.25, maxShare: 0.62, defaultShare: 0.5, dockAt: 1180 } as const;
+export type PanelKind = 'reading' | 'list';
 
 interface Pref { share: number; open: boolean }
 const KEY = (id: string) => `al.split.${id}`;
@@ -79,12 +84,14 @@ export interface SplitViewProps {
   panelLabel: string;
   /** The panel's header (a title or a switch); a hide button is added at its end. */
   panelHeader?: ReactNode;
+  /** 'reading' (default): a resizable share; 'list': a fixed 320px column. */
+  kind?: PanelKind;
   defaultShare?: number;
   defaultOpen?: boolean;
   className?: string;
 }
 
-export function SplitView({ id, main, panel, mainLabel, panelLabel, panelHeader, defaultShare, defaultOpen, className }: SplitViewProps) {
+export function SplitView({ id, main, panel, mainLabel, panelLabel, panelHeader, kind = 'reading', defaultShare, defaultOpen, className }: SplitViewProps) {
   const p = useSplitView(id, { share: defaultShare, open: defaultOpen });
   const rootRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLElement>(null);
@@ -124,10 +131,10 @@ export function SplitView({ id, main, panel, mainLabel, panelLabel, panelHeader,
 
   return (
     // ui-allow: the panel's share is the owner's dragged value (dynamic geometry)
-    <div ref={rootRef} className={cx('sv', p.docked ? 'sv-docked' : 'sv-overlay', p.shown ? 'is-open' : 'is-collapsed', drag !== null && 'is-dragging', className)}
+    <div ref={rootRef} className={cx('sv', `sv-${kind}`, p.docked ? 'sv-docked' : 'sv-overlay', p.shown ? 'is-open' : 'is-collapsed', drag !== null && 'is-dragging', className)}
       style={{ '--sv-share': String(share) } as CSSProperties}>
       <section className="sv-main" aria-label={mainLabel}>{main}</section>
-      {p.shown && p.docked && (
+      {p.shown && p.docked && kind === 'reading' && (
         <div className="sv-handle" role="separator" aria-orientation="vertical" aria-label={`Resize the ${label}`}
           aria-valuemin={SPLIT_VIEW.minShare * 100} aria-valuemax={SPLIT_VIEW.maxShare * 100} aria-valuenow={Math.round(share * 100)}
           aria-valuetext={`${Math.round(share * 100)}% of the width`} tabIndex={0}

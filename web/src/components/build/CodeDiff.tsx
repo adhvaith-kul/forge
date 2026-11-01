@@ -6,7 +6,10 @@
 // - A patch the server cut at its byte limit says so at the top and where it stops; nothing partial looks complete.
 // - A reviewer's finding sits under the line it names: an exact lookup of its explicit file and new-file line. Findings
 //   whose line is not in the shown hunks are listed at the top of their file; findings on other files after the files.
-import { useEffect, useMemo, useState } from 'react';
+// Layout (GitHub's "Files changed"): a 44px bar; the file tree (320px, 32px rows, files grouped under their directory)
+// beside the files when the ticket is at least 960px wide (an explicit container query); each file's header sticks at
+// the top while its diff scrolls (44px); diff rows are 24px of 12px mono.
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../../api.ts';
 import type { OutputTimelineEntry, ReviewFinding, TicketDiff, TicketDiffFile } from '../../types.ts';
 import { parsePatch, shownNewLines, type ParsedPatch } from '../../unifiedDiff.ts';
@@ -29,6 +32,7 @@ export function CodeDiff({ ticketId, outputs, stamp }: { ticketId: string; outpu
   const [commit, setCommit] = useState<string | undefined>(undefined);
   const [d, setD] = useState<TicketDiff | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [jump, setJump] = useState({ path: '', seq: 0 });
   useEffect(() => {
     let live = true;
     setError(null);
@@ -68,28 +72,74 @@ export function CodeDiff({ ticketId, outputs, stamp }: { ticketId: string; outpu
           <span className="num">{d.files.length} file{d.files.length === 1 ? '' : 's'} · <span className="cd-add">+{add}</span> <span className="cd-del">−{del}</span></span>
         </MetaLine>
       </div>
-      {d.files.length === 0 ? <EmptyState inline title="No file changes">This output changes no files against {d.base.branch}.</EmptyState> : (
-        <ul className="cd-files">
-          {files.map((f, i) => (
-            <DiffFile key={`${d.commit}:${f.path}`} ticketId={ticketId} commit={d.commit} f={f} limit={d.limit} findings={findings.get(f.path) ?? []}
-              open={!f.binary && (f.additions ?? 0) + (f.deletions ?? 0) <= AUTO_OPEN_LINES && i < AUTO_OPEN_FILES} />
-          ))}
-        </ul>
-      )}
-      {elsewhere.length > 0 && (
-        <section className="cd-elsewhere" aria-label="Findings on files outside this change">
-          <h3 className="subhead">Findings on files outside this change</h3>
-          <ul className="cd-findings">{elsewhere.flatMap(([file, fs]) => fs.map((f, k) => <FindingRow key={`${file}:${k}`} f={f} where />))}</ul>
-        </section>
-      )}
+      <div className="cd-main">
+        {files.length > 0 && <FileTree files={files} findings={findings} onPick={path => setJump(j => ({ path, seq: j.seq + 1 }))} />}
+        <div className="cd-scroll">
+          {d.files.length === 0 ? <EmptyState inline title="No file changes">This output changes no files against {d.base.branch}.</EmptyState> : (
+            <ul className="cd-files">
+              {files.map((f, i) => (
+                <DiffFile key={`${d.commit}:${f.path}`} ticketId={ticketId} commit={d.commit} f={f} limit={d.limit} findings={findings.get(f.path) ?? []}
+                  jump={jump.path === f.path ? jump.seq : 0}
+                  open={!f.binary && (f.additions ?? 0) + (f.deletions ?? 0) <= AUTO_OPEN_LINES && i < AUTO_OPEN_FILES} />
+              ))}
+            </ul>
+          )}
+          {elsewhere.length > 0 && (
+            <section className="cd-elsewhere" aria-label="Findings on files outside this change">
+              <h3 className="subhead">Findings on files outside this change</h3>
+              <ul className="cd-findings">{elsewhere.flatMap(([file, fs]) => fs.map((f, k) => <FindingRow key={`${file}:${k}`} f={f} where />))}</ul>
+            </section>
+          )}
+        </div>
+      </div>
     </div>
   );
 }
 
-function DiffFile({ ticketId, commit, f, limit, findings, open: initial }: {
+/** A file's directory ("" at the root) and its name: the path split at its last "/". */
+const splitPath = (p: string) => { const i = p.lastIndexOf('/'); return { dir: i < 0 ? '' : p.slice(0, i), name: p.slice(i + 1) }; };
+
+/** GitHub's file tree, one level: each directory (in the files' order) with its files under it. Choosing a file opens it and scrolls to it. */
+function FileTree({ files, findings, onPick }: { files: TicketDiff['files']; findings: Map<string, PlacedFinding[]>; onPick: (path: string) => void }) {
+  const dirs: { dir: string; files: TicketDiff['files'] }[] = [];
+  for (const f of files) {
+    const { dir } = splitPath(f.path);
+    const g = dirs.find(x => x.dir === dir);
+    if (g) g.files.push(f); else dirs.push({ dir, files: [f] });
+  }
+  return (
+    <nav className="cd-tree" aria-label="Changed files">
+      <ul>
+        {dirs.map(g => (
+          <li key={g.dir}>
+            {g.dir && <span className="cd-tree-dir" data-tip={g.dir}>{g.dir}/</span>}
+            <ul>{g.files.map(f => {
+              const n = findings.get(f.path)?.length ?? 0;
+              return (
+                <li key={f.path}>
+                  <RowButton className={cx('cd-tree-file', !!g.dir && 'is-nested')} onClick={() => onPick(f.path)} data-tip={f.path}>
+                    <span className="cd-tree-name">{splitPath(f.path).name}</span>
+                    {n > 0 && <span className="cd-tree-findings" aria-label={`${n} finding${n === 1 ? '' : 's'}`}>{n}</span>}
+                    {f.binary ? <span className="hint">bin</span> : <span className="num cd-counts"><span className="cd-add">+{f.additions}</span> <span className="cd-del">−{f.deletions}</span></span>}
+                  </RowButton>
+                </li>
+              );
+            })}</ul>
+          </li>
+        ))}
+      </ul>
+    </nav>
+  );
+}
+
+function DiffFile({ ticketId, commit, f, limit, findings, open: initial, jump }: {
   ticketId: string; commit: string; f: TicketDiff['files'][number]; limit: number; findings: PlacedFinding[]; open: boolean;
+  /** Changes each time the file tree picks this file: open it and scroll it to the top. */
+  jump: number;
 }) {
   const [open, setOpen] = useState(initial);
+  const ref = useRef<HTMLLIElement>(null);
+  useEffect(() => { if (jump) { setOpen(true); ref.current?.scrollIntoView({ block: 'start' }); } }, [jump]);
   const [file, setFile] = useState<TicketDiffFile | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
@@ -101,7 +151,7 @@ function DiffFile({ ticketId, commit, f, limit, findings, open: initial }: {
   const parsed = useMemo(() => (file ? parsePatch(file.patch, file.truncated) : null), [file]);
   const lines = (f.additions ?? 0) + (f.deletions ?? 0);
   return (
-    <li className={cx('cd-file', f.protected && 'is-protected')}>
+    <li className={cx('cd-file', f.protected && 'is-protected')} ref={ref}>
       <RowButton className="cd-file-head" expanded={open} onClick={() => setOpen(v => !v)}>
         <Twisty open={open} />
         <code className="cd-path">{f.path}</code>

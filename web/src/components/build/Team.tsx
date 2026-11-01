@@ -52,7 +52,7 @@ export function AgentsView() {
   const totals = sumTokens(nodes);
   const compact = col.shown && col.docked && !!node;
   return (
-    <SplitView id={AGENTS_WS} defaultShare={0.5} defaultOpen={false} mainLabel="Agents" panelLabel="Transcript"
+    <SplitView id={AGENTS_WS} kind="reading" defaultShare={0.5} defaultOpen={false} mainLabel="Agents" panelLabel="Transcript"
       panelHeader={node ? <TranscriptTitle node={node} /> : <span className="pane-title">Transcript</span>}
       main={
         <div className="ba-main">
@@ -101,9 +101,12 @@ function TeamHelp() {
 const COLUMNS: TreeColumn[] = [
   { key: 'agent', head: 'Agent', width: 22, compact: true },
   { key: 'task', head: 'Task', width: 'flex', min: 28 },
-  { key: 'model', head: 'Model', width: 18, hideBelow: 110 },
+  // A column shows only when every shown column fits (the row's action buttons need their full width): the lead (4ch)
+  // + the columns' widths (the task at its 28ch minimum) + a 1ch gap between each + the row's 2ch padding. Without Model
+  // and Effort that is 99ch; with Model 118ch; with both 132ch.
+  { key: 'model', head: 'Model', width: 18, hideBelow: 118 },
   // 13ch: "low (default)" — a model's reported default is labelled as such, never shown as if it were set.
-  { key: 'effort', head: 'Effort', width: 13, hideBelow: 124 },
+  { key: 'effort', head: 'Effort', width: 13, hideBelow: 132 },
   { key: 'state', head: 'State', width: 15, compact: true },
   { key: 'time', head: 'Time', width: 8, align: 'end', compact: true },
   { key: 'out', head: 'Out', width: 6, align: 'end' },
@@ -124,14 +127,19 @@ function ticketVerdicts(t: Ticket): string {
 }
 const phaseText = (t: Ticket) => `${PHASE_LABEL[t.state.phase]}${t.state.paused ? ` · ${PAUSE_LABEL[t.state.paused.reason]}` : ''}`;
 
-/** A ticket row's one action. Everything about a ticket opens it in Build › Tickets; a waiting agent's reply is in its transcript. */
+/**
+ * A ticket row's one action, with the Inbox's component and verbs (G17: one vocabulary): Review merge, Reply…, Show
+ * ticket (escalated), else Open. Everything about a ticket opens it in Build › Tickets; a waiting agent's reply is in its
+ * transcript.
+ */
 function ticketAction(g: TicketGroup): ReactNode {
   const t = g.ticket;
   const open = (e: { stopPropagation: () => void }) => { e.stopPropagation(); openTicket(t.id); };
-  if (t.latest?.mergeStatus === 'awaiting_owner') return <LinkButton wrap size="sm" onClick={open}>Review merge</LinkButton>;
+  if (t.latest?.mergeStatus === 'awaiting_owner') return <Button size="sm" onClick={open}>Review merge</Button>;
   const waiting = [...g.current].map(l => l.node).find(n => n.state === 'waiting_input');
-  if (waiting) return <LinkButton wrap size="sm" onClick={e => { e.stopPropagation(); selectWorkNode(waiting.id); }}>Reply</LinkButton>;
-  return <LinkButton wrap size="sm" muted={t.state.phase !== 'escalated'} onClick={open}>Open ticket</LinkButton>;
+  if (waiting) return <Button size="sm" onClick={e => { e.stopPropagation(); selectWorkNode(waiting.id); }}>Reply…</Button>;
+  if (t.state.phase === 'escalated') return <Button size="sm" onClick={open}>Show ticket</Button>;
+  return <Button size="sm" onClick={open}>Open</Button>;
 }
 
 function TeamTable({ team, cto, workMode, selected, compact }: {

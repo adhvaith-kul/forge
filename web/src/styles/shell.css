@@ -59,12 +59,15 @@
 
 /* ---------- SplitView (ui/SplitView.tsx): a main area and a side panel on the right (Build) ---------- */
 .sv { --sv-share: 0.382; position: relative; flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); }
-/* The panel: its share of the layout, kept within 360–760px and leaving the main area ≥ 480px. */
+/* A reading panel: its share of the layout, kept within 360–760px and leaving the main area ≥ 480px. A list panel: 320px. */
 .sv-docked.is-open { grid-template-columns: minmax(0, 1fr) 0 clamp(360px, calc(var(--sv-share) * 100%), max(360px, min(760px, calc(100% - 480px)))); }
+.sv-docked.sv-list.is-open { grid-template-columns: minmax(0, 1fr) var(--panel-w); }
 .sv.is-collapsed { grid-template-columns: minmax(0, 1fr) 36px; }
 .sv-main, .sv-panel { min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; background: var(--canvas); }
 .sv-panel { border-left: 1px solid var(--line); }
-.sv-panel-head { display: flex; align-items: center; gap: var(--sx-2); height: var(--header-h); flex: none; padding: 0 var(--s-2) 0 var(--pane-gutter); border-bottom: 1px solid var(--line); }
+/* Claude's panel bar: 45px with its hairline, 28px controls, 8px insets; a plain title's text sits 8px further in (as in a control). */
+.sv-panel-head { display: flex; align-items: center; gap: var(--sx-2); height: var(--header-h); flex: none; padding: 0 8px; border-bottom: 1px solid var(--line); }
+.sv-panel-title > .pane-title { padding-left: 8px; }
 .sv-panel-title { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--sx-2); font-size: var(--text-ui); white-space: nowrap; overflow: hidden; }
 .sv-panel-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .sv-rail { display: flex; justify-content: center; padding-top: var(--py-6); border-left: 1px solid var(--line); }
