@@ -38,7 +38,7 @@
 .pl-c-title { display: flex; align-items: center; min-width: 0; gap: .5ch; align-self: stretch; }
 .pl-c-status, .pl-c-ticket { font-size: var(--text-small); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pl-c-gates { display: flex; gap: 0; font-variant-numeric: tabular-nums; }
-.pl-c-blocked { min-width: 0; font-size: var(--text-small); }
+.pl-c-blocked { min-width: 0; font-size: var(--text-small); overflow: hidden; white-space: nowrap; }
 .pl-gate-h { inline-size: 22px; text-align: center; }
 
 /* hierarchy: plain indentation with CSS-border connectors (no glyphs) */
@@ -84,6 +84,7 @@
 .pl-blocked { display: inline-flex; align-items: baseline; gap: .5ch; min-width: 0; max-width: 100%; }
 .pl-blocked-link { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pl-warn { color: var(--draft); flex: none; }
+.pl-status-warn { display: none; color: var(--draft); margin-inline-start: .75ch; }
 .pl-more { color: var(--ink-3); flex: none; }
 .pl-ticket { white-space: nowrap; }
 
@@ -100,6 +101,7 @@
 @container plan (max-width: 680px) {
   .pl-row, .pl-addrow { grid-template-columns: 24px minmax(0, 1fr) 104px 66px 0 96px; }
   .pl-c-blocked { visibility: hidden; }
+  .pl-status-warn { display: inline; }
   .pl-keys { display: none; }
 }
 @container plan (max-width: 520px) {
