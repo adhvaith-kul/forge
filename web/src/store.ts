@@ -1200,6 +1200,8 @@ function applyToSnapshot(projectId: string, e: AppEvent) {
   if (!snap) return;
   if (e.type === 'run.delta' && snap.selectedDiscussionId === e.discussionId) {
     snap.live = { ...snap.live, [e.runId]: (snap.live[e.runId] ?? '') + e.delta };
+  } else if (e.type === 'run.activity' && e.update.kind === 'narration' && snap.selectedDiscussionId === e.discussionId) {
+    snap.live = { ...snap.live, [e.runId]: '' };
   } else if (e.type === 'run.updated' && !['queued', 'awaiting_approval', 'running'].includes(e.run.status) && snap.live[e.run.id] != null) {
     const live = { ...snap.live };
     delete live[e.run.id];
@@ -1347,12 +1349,17 @@ function flush() {
   const batch = pendingDeltas;
   pendingDeltas = [];
   if (!batch.length) return;
-  const add: Record<string, string> = {};
-  for (const e of batch) if (e.type === 'run.delta' && e.discussionId === state.selectedDiscussionId) add[e.runId] = (add[e.runId] ?? '') + e.delta;
+  // In stream order: text adds to the reply's live text; a narration entry (text written before a tool call, now kept in
+  // the activity) starts the live text afresh, as the stored message body holds only the text after the last call.
+  const steps: [runId: string, text: string | null][] = [];
+  for (const e of batch) {
+    if (e.type === 'run.delta' && e.discussionId === state.selectedDiscussionId) steps.push([e.runId, e.delta]);
+    else if (e.type === 'run.activity' && e.discussionId === state.selectedDiscussionId && e.update.kind === 'narration') steps.push([e.runId, null]);
+  }
   const updates = batch.filter((e): e is Extract<AppEvent, { type: 'run.activity' }> => e.type === 'run.activity' && e.discussionId === state.selectedDiscussionId);
   setState(s => {
     const live = { ...s.live };
-    for (const [k, v] of Object.entries(add)) live[k] = (live[k] ?? '') + v;
+    for (const [k, v] of steps) live[k] = v === null ? '' : (live[k] ?? '') + v;
     if (!updates.length) return { live };
     const activity = { ...s.activity };
     for (const e of updates) activity[e.runId] = applyActivity(activity[e.runId] ?? [], e.update);

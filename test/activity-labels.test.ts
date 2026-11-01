@@ -101,7 +101,7 @@ test('every app tool has a describe(); the table of labels (call and outcome) fo
     const repo = { name: 'app', githubRepo: 'acme/app' };
     const tools: AppTool[] = [
       ...buildTools({ store, artifacts, kb }),
-      ...roadmapTools({ roadmap, artifacts, kb, store }), ...designTools({ store, artifacts, mockups }), chapterSummaryTool(store),
+      ...roadmapTools({ roadmap, artifacts, kb, store, proposals: t.app.roadmapProposals }), ...designTools({ store, artifacts, mockups }), chapterSummaryTool(store),
       decisionTool({ store, artifacts, decisions: (t.app as any).decisions as Decisions, changed: () => {} }),
       ...skillTools(() => []), ...sourceTools(sources),
       ...repoToolsFor({ repos: { forDiscussion: () => repo } as any, gh: { available: () => true } as any }, { provider: 'chatgpt' }, d),
@@ -122,6 +122,11 @@ test('every app tool has a describe(); the table of labels (call and outcome) fo
     const accepted = artifacts.propose({ artifactId: doc.id, sectionPath: '', baseHash: base, newText: '# Design\n\n## Week\nRows.', rationale: 'r', participantId: critic.id });
     const pending = artifacts.propose({ artifactId: doc.id, sectionPath: '', baseHash: base, newText: '# Design\n\n## Week\nCols.', rationale: 'r', participantId: critic.id });
     artifacts.accept(accepted.id);
+    // Roadmap proposals from the same non-writer: one decided, one pending.
+    const rmAccepted = t.app.roadmapProposals.create({ projectId: t.project.id, groupId: g.group.id, discussionId: d, participantId: critic.id, runId: null,
+      tool: 'roadmap_update_item', args: { item_id: feature.id, title: 'Planner grid', reason: 'r' }, rationale: 'r' });
+    const rmPending = t.app.roadmapProposals.create({ projectId: t.project.id, groupId: g.group.id, discussionId: d, participantId: critic.id, runId: null,
+      tool: 'roadmap_link', args: { item_id: feature.id, type: 'knowledge', ref: k.id, reason: 'r' }, rationale: 'r' });
 
     type Row = [name: string, args: Record<string, unknown>, outcome: ToolOutcome | undefined, expected: ReturnType<typeof shape>];
     const rows: Row[] = [
@@ -162,6 +167,15 @@ test('every app tool has a describe(); the table of labels (call and outcome) fo
         { verb: 'link', text: 'feature Planner grid to knowledge “No partial credit”', link: 'roadmap' }],
       ['roadmap_delete_item', { item_id: feature.id }, undefined, { verb: 'delete', text: 'feature Planner grid' }],
       ['roadmap_delete_item', { item_id: 'rm_missing' }, undefined, { verb: 'delete', text: 'roadmap item rm_missing', mono: true }],
+      ['roadmap_propose', { tool: 'roadmap_update_item', arguments: { item_id: feature.id, depends_on: [phase.id] }, rationale: 'Grid needs the MVP shell' }, undefined,
+        { verb: 'propose', text: 'roadmap change: update feature Planner grid · dependencies', note: 'Grid needs the MVP shell', link: 'roadmap' }],
+      ['roadmap_propose', { tool: 'roadmap_add_item', arguments: { level: 'step', parent_id: feature.id, title: 'Render cells' }, rationale: 'r' }, undefined,
+        { verb: 'propose', text: 'roadmap change: add step Render cells under Planner grid', note: 'r' }],
+      ['roadmap_accept_proposal', { proposal_id: rmAccepted.id }, { ok: true },
+        { verb: 'accept', text: 'roadmap proposal from Critic: update feature Planner grid · title', link: 'roadmap' }],
+      ['roadmap_accept_proposal', { proposal_id: 'rmp_missing' }, undefined, { verb: 'accept', text: 'roadmap proposal rmp_missing', mono: true }],
+      ['roadmap_reject_proposal', { proposal_id: rmPending.id, reason: 'Not now' }, undefined,
+        { verb: 'reject', text: 'roadmap proposal from Critic: link feature Planner grid to knowledge “No partial credit”', note: 'Not now', link: 'roadmap' }],
       ['mockup_list', {}, undefined, { verb: 'list', text: 'mockup screens' }],
       ['mockup_read', { screen: 'week' }, undefined, { verb: 'read', text: 'screen Week planner v1', link: 'mockup' }],
       ['mockup_read', { screen: 'nope' }, undefined, { verb: 'read', text: 'screen nope', mono: true }],
@@ -171,6 +185,8 @@ test('every app tool has a describe(); the table of labels (call and outcome) fo
       ['chapter_summary', { title: 'Week grid', summary: '…' }, undefined, { verb: 'propose', text: 'chapter title and summary “Week grid”' }],
       ['request_decision', { question: 'Which day starts the week?', options: [{ label: 'Monday' }, { label: 'Sunday' }] }, undefined,
         { verb: 'request', text: 'decision Which day starts the week? · 2 options' }],
+      ['request_decision', { question: 'Monday or Sunday?', same_as: 'dec_missing' }, undefined,
+        { verb: 'request', text: 'decision Monday or Sunday? · same as dec_missing' }],
       ['activate_skill', { name: 'review' }, undefined, { verb: 'load', text: 'skill review', mono: true }],
       ['read_skill_resource', { name: 'review', path: 'checklist.md' }, undefined, { verb: 'read', text: 'checklist.md from skill review', mono: true }],
       ['list_sources', {}, undefined, { verb: 'list', text: 'sources' }],

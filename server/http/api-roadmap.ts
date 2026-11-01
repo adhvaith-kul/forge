@@ -4,6 +4,7 @@ import type { Store } from '../core/store.ts';
 import type { EventBus } from '../core/events.ts';
 import { LEVELS, PLAN_VIEWS, STATUSES, type Roadmap, type Level, type Status, type LinkType, type PlanView, type RoadmapEvent } from '../core/roadmap.ts';
 import { parseSections, type Artifacts } from '../core/artifacts.ts';
+import { acceptRoadmapProposal, rejectRoadmapProposal, type RoadmapApply, type RoadmapProposals } from '../core/roadmapProposals.ts';
 
 /** A ticket as Plan's Ticket column shows it (the latest step ticket of an item). */
 export interface ItemTicket { id: string; title: string; phase: string }
@@ -19,6 +20,8 @@ export interface RoadmapRouteDeps {
    * question is resolved by answering that question (the same path as the Inbox); otherwise directly.
    */
   resolveBlock?: (itemId: string, body: { resolution: unknown; text?: string | null; acceptance?: string[] }) => unknown;
+  /** Agents' roadmap proposals (core/roadmapProposals.ts): the owner may accept or reject any pending one. */
+  proposals?: { list: RoadmapProposals; apply: RoadmapApply };
 }
 
 export function registerRoadmapRoutes(r: Router, deps: RoadmapRouteDeps) {
@@ -53,6 +56,25 @@ export function registerRoadmapRoutes(r: Router, deps: RoadmapRouteDeps) {
     return { tree, nextUp: roadmap.nextUp(pid), lastSeq: roadmap.lastSeq(pid), seenSeq: seen,
       unseen: withUndo(pid, roadmap.events(pid, { afterSeq: seen })), readiness, views, tickets };
   });
+  // Roadmap proposals (docs/ARCHITECTURE.md §6.8b): agents that are not their room's lead propose one roadmap tool call;
+  // the lead decides in its turn, or the owner here (accepting runs the call as the owner's).
+  r.get('/projects/:id/roadmap/proposals', ({ params, query }) => {
+    const pid = project(params.id);
+    if (!deps.proposals) return { proposals: [] };
+    const status = query.get('status');
+    return { proposals: deps.proposals.list.forProject(pid, status === 'pending' || status === 'accepted' || status === 'rejected' ? status : undefined) };
+  });
+  const decide = () => { if (!deps.proposals) throw new HttpError(501, 'Roadmap proposals are not available.'); return { store, proposals: deps.proposals.list, apply: deps.proposals.apply }; };
+  r.post('/roadmap/proposals/:id/accept', ({ params }) => wrap(() => {
+    const res = acceptRoadmapProposal(decide(), params.id, null);
+    changed(res.proposal.projectId);
+    return res;
+  }));
+  r.post('/roadmap/proposals/:id/reject', ({ params, body }) => wrap(() => {
+    const proposal = rejectRoadmapProposal(decide(), params.id, null, str(body?.reason, 'reason', 2000)?.trim() ?? '');
+    changed(proposal.projectId);
+    return { proposal };
+  }));
   r.get('/projects/:id/roadmap/events', ({ params, query }) => {
     const pid = project(params.id);
     return { events: withUndo(pid, roadmap.events(pid, { afterSeq: Number(query.get('after')) || 0, limit: Math.min(500, Number(query.get('limit')) || 200),

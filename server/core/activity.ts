@@ -11,14 +11,16 @@
 //                 Rows written before labels existed have only `args` (compact JSON, first 500 characters) and are
 //                 shown raw.
 //   notice        provider TurnEvent `notice` with code `reasoning_summary_unavailable` (shown on the reply).
+//   narration     reply text the model wrote before a tool call (replyText.ts): one entry per segment, closed by the
+//                 provider's `tool_call` event. The message body keeps only the text after the last call.
 import { json, nowIso, type Db } from '../db/index.ts';
 import type { ToolCall, ToolResult } from '../providers/types.ts';
 import type { ToolLabel, ToolOutcome } from './toolLabel.ts';
 
-export type ActivityKind = 'reasoning' | 'tool_call' | 'tool_result' | 'notice' | 'truncated';
+export type ActivityKind = 'reasoning' | 'narration' | 'tool_call' | 'tool_result' | 'notice' | 'truncated';
 export interface ActivityEntry {
   seq: number; kind: ActivityKind; createdAt: string;
-  /** reasoning, notice, tool_result: the text (tool results: the first RESULT_CHARS characters). */
+  /** reasoning, narration, notice, tool_result: the text (tool results: the first RESULT_CHARS characters). */
   text?: string;
   /** tool_call / tool_result */
   callId?: string;
@@ -178,6 +180,9 @@ export class ActivityRecorder {
   }
 
   notice(text: string) { this.add('notice', { text }, text.length); }
+
+  /** Text the reply wrote before a tool call (progress narration); not part of the message body. */
+  narration(text: string) { this.add('narration', { text }, text.length); }
 
   /** Writes the open reasoning text; called on every kind change and when the reply ends. */
   close() { this.flush(); this.open = undefined; }

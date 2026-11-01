@@ -56,7 +56,9 @@ export type InboxItem = Base & (
   /** documentChanged: the head is not the approved version; screens: screens whose current version is not approved. */
   | { kind: 'design_version'; documentId: string; versionId: string; number: number; approvedNumber: number | null; note: string; documentChanged: boolean; screens: number }
   | { kind: 'knowledge'; itemId: string; kbKind: string; body: string }
-  | { kind: 'decision'; requestId: string; participantId: string; options: DecisionOption[]; recommended: number | null; documentId: string | null; section: string | null; discussionId: string; runProposal?: RunConfigProposal }
+  | { kind: 'decision'; requestId: string; participantId: string; options: DecisionOption[]; recommended: number | null; documentId: string | null; section: string | null; discussionId: string; runProposal?: RunConfigProposal;
+      /** Other agents who asked the same through request_decision same_as (participant ids); answered together. */
+      alsoAskedBy?: string[] }
   /** block: the blocked roadmap item the question resolves (§2.2a), with its current acceptance criteria for Relax. */
   | { kind: 'cto_question'; questionId: string; options: string[]; blocksTickets: string[]; runProposal?: RunConfigProposal; block?: QuestionBlock }
   | { kind: 'worker_input'; nodeId: string; ticketId: string | null; waitingFor: string | null }
@@ -168,7 +170,8 @@ export async function inboxItems(d: InboxDeps, projectId: string): Promise<Inbox
     items.push({ id: `decision:${r.id}`, kind: 'decision', stage: stageOfGroup(r.groupId), title: r.question,
       where: doc ? `${doc.title}${r.section ? ` › ${r.section}` : ''}` : chapterLabel(r.discussionId), createdAt: r.createdAt,
       requestId: r.id, participantId: r.participantId, options: r.options, recommended: r.recommended, documentId: r.documentId, section: r.section,
-      discussionId: r.discussionId, ...withProposal(d.runProposal?.byDecision(r.id)) });
+      discussionId: r.discussionId, ...withProposal(d.runProposal?.byDecision(r.id)),
+      ...((ids => (ids.length ? { alsoAskedBy: ids } : {}))([...new Set(d.decisions.linked(r.id).map(x => x.participantId))])) });
   }
 
   // Build: the CTO's questions, agents waiting for input, merges, escalations and failures (the same rules Build used).

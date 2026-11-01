@@ -1025,4 +1025,32 @@ ALTER TABLE artifact_proposals ADD COLUMN resolution_note TEXT NOT NULL DEFAULT 
 CREATE INDEX artifact_proposals_by ON artifact_proposals(participant_id, created_at);
 CREATE INDEX artifact_proposals_doc ON artifact_proposals(artifact_id, status);
 `,
+  /* 28 — Room fixes (docs/ARCHITECTURE.md §6.8–§7). runs.after_run_id: a reply that waits for another run of the same
+     owner message to finish before it starts (several agents addressed at once reply one after another, the room's lead
+     first). roadmap_proposals: a single writer for the roadmap — in a room only the lead changes the roadmap with the
+     roadmap tools; everyone else proposes one roadmap tool call (tool + its arguments) that the lead or the owner accepts
+     (the call is then run as theirs) or rejects. decision_requests.same_as: a request linked to an open request asking the
+     same thing (status 'linked'); answering or dismissing that request resolves the linked ones with it. */ `
+ALTER TABLE runs ADD COLUMN after_run_id TEXT;
+CREATE TABLE roadmap_proposals (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL,
+  group_id TEXT NOT NULL,
+  discussion_id TEXT NOT NULL,
+  participant_id TEXT NOT NULL,
+  run_id TEXT,
+  tool TEXT NOT NULL,                       -- roadmap_add_item | roadmap_update_item | roadmap_move_item | roadmap_set_status | roadmap_link | roadmap_delete_item
+  args TEXT NOT NULL,                       -- JSON: that tool's arguments
+  rationale TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'pending',   -- pending | accepted | rejected
+  resolved_by TEXT,                         -- participant id of the lead; NULL = owner
+  resolution_note TEXT NOT NULL DEFAULT '', -- the reject reason
+  result TEXT,                              -- the applied call's result text
+  created_at TEXT NOT NULL,
+  resolved_at TEXT
+);
+CREATE INDEX roadmap_proposals_group ON roadmap_proposals(group_id, status, created_at);
+CREATE INDEX roadmap_proposals_by ON roadmap_proposals(participant_id, created_at);
+ALTER TABLE decision_requests ADD COLUMN same_as TEXT;
+`,
 ];
