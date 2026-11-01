@@ -3,7 +3,7 @@ import type {
   ActivityEntry,
   Discussion, DiscussionView, DocDetail, DocVersion, DocumentSummary, Effort, GroupView, KbHistory, KbItem, KbKind, Message, Mode,
   ModelCatalog, OpenRouterAccountView, Participant, Project, Proposal, ProviderStatus, Repo, ReviewData, RoadmapEvent, RoadmapItem, RoadmapLevel,
-  RoadmapLink, RoadmapLinkTarget, RoadmapStatus, RoadmapView, RoomView, Run, SearchResult, Source, SourceChunk, SourceHit, SourceOutline, UsageView,
+  BlockResolution, RoadmapLink, RoadmapLinkTarget, RoadmapStatus, RoadmapView, RoomView, Run, SearchResult, Source, SourceChunk, SourceHit, SourceOutline, UsageView,
   AgentEvent, AgentsView, CtoDecision, CtoMessage, CtoNote, CtoNoteLog, CtoQuestion, CtoSettings, CtoView, Ticket, TicketDetail,
   MergeCard, MergesView, TicketDiff, TicketDiffFile, RequiredReviewer, OrchSettings, AppSettingsView, DiscussionDefaults, WorkDefaults, SystemInfo, BackupInfo, StageSummary, Mockup, MockupsView,
   InboxView,
@@ -175,6 +175,9 @@ export const api = {
   roadmapGate: (id: string, status: RoadmapStatus) => call<{ status: RoadmapStatus; missing: string[] }>('GET', `/roadmap/items/${id}/gate?status=${status}`),
   /** Owner's explicit, audited override: Ready although approvals are missing (reason required). */
   roadmapReadyOverride: (id: string, reason: string) => call<RoadmapItem>('POST', `/roadmap/items/${id}/ready-override`, { reason }),
+  /** Resolve a blocked item (a block with an open question is resolved by answering it, server-side). */
+  resolveRoadmapBlock: (id: string, b: { resolution: BlockResolution; text?: string; acceptance?: string[] }) =>
+    call<{ item: RoadmapItem; result: unknown }>('POST', `/roadmap/items/${id}/resolve-block`, b),
   moveRoadmapItem: (id: string, b: { parentId: string | null; afterId: string | null }) => call<RoadmapItem>('POST', `/roadmap/items/${id}/move`, b),
   setRoadmapStatus: (id: string, status: RoadmapStatus) => call<RoadmapItem>('POST', `/roadmap/items/${id}/status`, { status }),
   addRoadmapLink: (id: string, link: RoadmapLink) => call<RoadmapItem>('POST', `/roadmap/items/${id}/links`, link),
@@ -220,7 +223,8 @@ export const api = {
   ctoWriteNote: (projectId: string, key: string, body: string) =>
     call<{ note: CtoNote | null }>('PUT', `/projects/${projectId}/cto/notes/${encodeURIComponent(key)}`, { body }),
   ctoNotesLog: (projectId: string) => call<{ log: CtoNoteLog[] }>('GET', `/projects/${projectId}/cto/notes/log`),
-  answerQuestion: (questionId: string, b: { option?: number; text?: string }) =>
+  /** `acceptance`: the new criteria when the answer to a blocking question is "Relax an acceptance criterion" (server/core/roadmap.ts BLOCK_TRANSITIONS). */
+  answerQuestion: (questionId: string, b: { option?: number; text?: string; acceptance?: string[] }) =>
     call<{ question: CtoQuestion }>('POST', `/cto/questions/${questionId}/answer`, b),
 
   repos: (projectId: string) => call<{ repos: Repo[]; github: { ghAvailable: boolean } }>('GET', `/projects/${projectId}/repos`),

@@ -14,6 +14,11 @@ export interface RoadmapRouteDeps {
   artifacts?: Artifacts;
   /** The project's tickets (Plan's Ticket column). */
   tickets?: (projectId: string) => { id: string; title: string; roadmapItemId: string; kind: string; state: { phase: string } }[];
+  /**
+   * The owner resolves a blocked item (docs/ORCHESTRATOR.md §2.2a, orchestrator/feedback.ts). A block with an open
+   * question is resolved by answering that question (the same path as the Inbox); otherwise directly.
+   */
+  resolveBlock?: (itemId: string, body: { resolution: unknown; text?: string | null; acceptance?: string[] }) => unknown;
 }
 
 export function registerRoadmapRoutes(r: Router, deps: RoadmapRouteDeps) {
@@ -138,6 +143,14 @@ export function registerRoadmapRoutes(r: Router, deps: RoadmapRouteDeps) {
     const item = roadmap.markReadyWithoutApproval(params.id, str(body.reason, 'reason', 300) ?? '');
     changed(pid);
     return item;
+  }));
+  /** Owner: resolve a blocked item — { resolution: clarify | relax | change_approach | drop, text?, acceptance? } (§2.2a). */
+  r.post('/roadmap/items/:id/resolve-block', ({ params, body }) => wrap(() => {
+    const pid = itemProject(params.id);
+    if (!deps.resolveBlock) throw new HttpError(501, 'Resolving blocks is not available.');
+    const out = deps.resolveBlock(params.id, { resolution: body?.resolution, text: str(body?.text, 'text', 4000) ?? null, acceptance: list(body?.acceptance, 'acceptance') });
+    changed(pid);
+    return { item: roadmap.item(params.id), result: out };
   }));
   r.delete('/roadmap/items/:id', ({ params }) => wrap(() => {
     const pid = itemProject(params.id);
