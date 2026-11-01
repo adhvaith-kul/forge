@@ -75,6 +75,9 @@
 .pl-status.st-done .pl-glyph { color: var(--approved); }
 .pl-status.st-done, .pl-status.st-dropped { color: var(--ink-3); }
 .pl-row.is-selected .pl-status { color: inherit; }
+/* A step Build stopped on: the amber word "Blocked" replaces its status (amber = waits for you; the status is in the tooltip
+   and the details). A selected row inherits its ink like every status word. */
+.pl-status.is-blocked { color: var(--draft); font-weight: var(--w-strong); }
 
 .pl-progress { display: inline-flex; align-items: center; gap: 1ch; font-weight: var(--w-regular); }
 .pl-bar { inline-size: 56px; block-size: 4px; border-radius: 2px; background: var(--line-strong); overflow: hidden; flex: none; }
@@ -131,6 +134,14 @@
 .pl-acceptance { margin: 0; padding-left: 2.5ch; font-size: var(--text-small); }
 .pl-gatesline { display: flex; align-items: center; gap: 1ch; margin: 0; }
 .pl-note { margin: 0; }
+/* The Blocked section (first in the details of a blocked step): reason, detail, links, then the resolution. */
+.pl-block-h { color: var(--draft); }
+.pl-block-reason, .pl-block-detail { margin: 0; font-size: var(--text-small); }
+.pl-block-detail { color: var(--ink-2); white-space: pre-wrap; overflow-wrap: anywhere; }
+.pl-block-links { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; font-size: var(--text-small); }
+.pl-block-links li { display: flex; align-items: center; min-height: var(--row-sm); }
+.pl-block-form { display: flex; flex-direction: column; gap: var(--s-2); font-size: var(--text-small); }
+.pl-block-resolve { display: flex; align-items: center; flex-wrap: wrap; gap: 1ch; }
 
 .pl-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
 .pl-step { display: flex; align-items: center; gap: 1ch; min-height: var(--row-md); border-bottom: 1px dashed var(--line); }

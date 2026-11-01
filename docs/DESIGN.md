@@ -646,10 +646,12 @@ Figma's layout: layers on the left, the canvas, comments on the right.
 Roadmap  Technical design  [Needs you 2|Blocked 3|Building 5|All]        ⌕  ● Changed 5  Add   ⤢  ✕
 ☐ Item                              Status        S D T   Blocked by   Ticket   │ Details (320px)
 ☐     ├ ● Score at submission       ○ Specified   ✓ ✓ –                         │ Path to Ready …
+☐     ├ ● Append-only attempt log   ! Blocked     ✓ – –                Working  │ Blocked · since 2:03 PM …
 ```
 - The output has two views, **Roadmap** and **Technical design** (an amber "!" after it when steps need a
   technical design and none exists), as underlined tabs in the output's one bar; the conversation is the **Engineering
-  chat**. `/p/<id>/plan` (and the old `/roadmap`) open it. In chat view the header's chip says `Roadmap · 2 to mark Ready`.
+  chat**. `/p/<id>/plan` (and the old `/roadmap`) open it. In chat view the header's chip says `Roadmap · 2 to mark Ready`
+  (neutral), or `Roadmap · 1 blocked ●` (amber, first) while Build has stopped on any step (`outputChips.planChip`).
 - **The bar (G7: no filter row):** the views inline when the output is ≥ 900px wide (Linear's view tabs), else one
   `View: Needs you ▾` select (the "View:" prefix and the word "Changed" drop under 680px); ⌕ opens a search field (also
   /); **Changed n**; Add. With steps checked the bar is "n selected · **Mark Ready (k eligible)** · Clear" instead.
@@ -664,12 +666,24 @@ Roadmap  Technical design  [Needs you 2|Blocked 3|Building 5|All]        ⌕  �
   Gates **S D T** (✓ passed, ✗ missing in amber, – not needed; the missing pieces in the tooltip) · Blocked by (the first
   unfinished dependency +n, a `row` link; ⚠ amber when Ready but waiting) · Ticket (its phase; opens it in Build).
   Hierarchy is indentation with CSS-border connectors. Below 680px of table width Blocked by drops, below 520px Ticket.
+- **Blocked steps** (Build stopped and waits for the owner: the item's `blocked` marker, docs/ORCHESTRATOR.md §2.2a;
+  `planBlocked.ts`): the status cell shows an amber **! Blocked** in place of the status word (colour = state; amber =
+  waits for you), its tooltip the reason, what clears it and the step's status. The Blocked view includes them.
 - Unseen = a cyan `--info` dot before the title. A checkbox per step (X); Mark Ready on several lists every refusal in
   the server's own words.
 - **Details:** breadcrumb, title, ⋯ (Edit, Add child, Move, Mark Ready without approval…, Delete); a status control
   offering only owner-settable statuses; **Path to Ready** (one line per gate, each failing line with its fix) and
   **Mark Ready** (the page's strong action; secondary while steps are checked, since the bar's is then); Depends on
   (editable) and Blocks; History folded, Undo only where the server accepts it.
+- **Blocked** (first section of a blocked step's details, its heading amber): "since <time>", the reason as a sentence,
+  the CTO's text, then links — the ticket (opens it in Build), the CTO's message in the room (`openMessage`), the
+  document section a spec issue is about — and the resolution. With a question linked to the block, **Answer in the
+  Inbox** opens the Inbox on that question's stage and expands its answer (answering any linked question resolves the
+  block). Without one (a cancelled ticket) the four options are radios here, each with its effect: Clarify needs the
+  clarification, Relax the acceptance criteria (prefilled with the current ones, one per line, editable), then
+  **Resolve** (secondary; `POST /roadmap/items/:id/resolve-block`). A blocked Ready step has no "Back to …" button: it
+  goes back only through its resolution. (The Inbox's own Clarify/Relax answer form is the `ui-int` branch's; once it is
+  merged this section can answer inline with it.)
 - **Keys:** ↑↓ ← → Home End, Enter details, X check, R Mark Ready, N add, ⌥↑↓ reorder, / search, Esc — listed with the
   gates and marks under **How to read this** at the table's foot (no legend line always on).
 - **Sidebar status:** the item count, "n to mark Ready", "n blocked", Ready, building, done (`stageStatus.planLine`).

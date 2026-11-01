@@ -440,6 +440,17 @@ function seedPlan(projectId: string) {
   rm.update(partial.id, byTl, { needsTechDesign: true, acceptance: ['Each option scores its share of the question'], dependsOn: [score.id] }, 'Needs the score storage first');
   rm.addLink(partial.id, byTl, { type: 'spec', ref: spec.id, section: 'Scoring' }, 'Spec section agreed');
   rm.setStatus(partial.id, byTl, 'specified', 'Acceptance criteria and spec section are in place');
+  // Blocked steps (docs/ORCHESTRATOR.md §2.2a): a spec issue the CTO raised on a step in Build (an Inbox question resolves
+  // it), and a step whose ticket was cancelled (no question: the owner resolves it in Plan's details).
+  const log = leaf('Append-only attempt log');
+  if (log) {
+    try {
+      app.feedback.raiseSpecIssue(projectId, { itemId: log.id, target: 'spec', documentId: spec.id, section: 'Data model',
+        text: 'The spec says corrections are new rows, but the admin fix-up script edits scores in place. Should fix-ups append a correction row instead?' });
+    } catch (e) { console.warn('[seed] spec issue:', (e as Error).message); }
+  }
+  const sso = leaf('SSO for teams');
+  if (sso) rm.block(sso.id, { kind: 'orchestrator', runId: 'seed-plan' }, { reason: 'cancelled', detail: 'The ticket was cancelled while its output was in review.' });
 }
 
 function techDesign() { return `# Assessment engine — technical design
