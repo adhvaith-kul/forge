@@ -9,6 +9,7 @@ import type {
   InboxView,
 } from './types.ts';
 import type { Appearance } from './theme.ts';
+import type { ChapterTurns } from './conversationMap.ts';
 
 export const token = document.querySelector<HTMLMetaElement>('meta[name="al-token"]')?.content ?? '';
 
@@ -71,6 +72,8 @@ export const api = {
 
   // Rooms with chapters (server/http/api-rooms.ts)
   rooms: (projectId: string) => call<{ rooms: RoomView[] }>('GET', `/projects/${projectId}/rooms`),
+  /** The conversation map: per chapter, the owner's messages (conversationMap.ts). */
+  roomMap: (groupId: string) => call<{ chapters: ChapterTurns[] }>('GET', `/rooms/${groupId}/map`),
   newTopic: (groupId: string) => call<{ closed: Discussion | null; current: Discussion }>('POST', `/rooms/${groupId}/new-topic`),
   closeChapter: (discussionId: string) => call<{ closed: Discussion; current: Discussion }>('POST', `/discussions/${discussionId}/close-chapter`),
   confirmChapter: (discussionId: string, b: { title?: string; summary?: string; skip?: boolean }) =>
