@@ -1,0 +1,150 @@
+/* Plan (components/Plan.tsx; docs/DESIGN.md → Plan): the roadmap as a tree-table with a docked side column.
+   Colour carries one meaning each: amber = needs you, cyan = changed since you looked, blue = in Build, green = done. */
+
+.pl-ws { --pl-indent: 18px; }
+
+/* ---------------------------------------------------------------- main surface */
+.pl-main { flex: 1; min-height: 0; display: flex; flex-direction: column; container: plan / inline-size; }
+.pl-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sx-2); padding: var(--py-2) var(--pane-gutter);
+  border-bottom: 1px solid var(--line); flex: none; min-height: var(--row-lg); }
+.pl-toolbar .segmented button { display: inline-flex; align-items: center; gap: .75ch; }
+.pl-count { font-size: var(--text-micro); font-variant-numeric: tabular-nums; color: var(--ink-3); }
+.pl-count.is-attention { color: var(--draft); font-weight: var(--w-strong); }
+.pl-search { display: flex; flex: 1 1 120px; max-width: 240px; min-width: 100px; }
+.pl-search .control { width: 100%; min-height: var(--row-sm); padding: var(--py-1) 1ch; font-size: var(--text-small); }
+.pl-selbar { background: var(--sel-bg); color: var(--sel-ink); }
+.pl-selcount { font-weight: var(--w-strong); font-size: var(--text-small); }
+.pl-banner { display: flex; align-items: flex-start; gap: var(--sx-2); padding: var(--py-2) var(--pane-gutter); border-bottom: 1px solid var(--line);
+  background: var(--info-tint); font-size: var(--text-small); flex: none; }
+.pl-banner.is-refused { background: var(--danger-tint); }
+.pl-refusals { flex: 1; min-width: 0; }
+.pl-refusals ul { margin: var(--py-1) 0 0; padding-left: 2ch; }
+
+.pl-scroll { flex: 1; min-height: 0; overflow: auto; }
+.pl-table { min-width: 0; }
+.pl-row, .pl-addrow { display: grid; align-items: center; column-gap: var(--gx-2); padding: 0 var(--pane-gutter) 0 var(--px-2);
+  grid-template-columns: 24px minmax(0, 1fr) 104px 66px minmax(0, 150px) 100px; min-height: var(--row-md); }
+.pl-row { border-bottom: 1px solid var(--line); cursor: default; position: relative; }
+.pl-row:hover { background: var(--surface-hover); }
+.pl-row:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--accent); }
+.pl-row.is-selected { background: var(--sel-bg); color: var(--sel-ink); }
+.pl-row.is-checked:not(.is-selected) { background: var(--accent-tint); }
+.pl-row.is-focus { box-shadow: inset 3px 0 0 var(--info); }
+.pl-head { position: sticky; top: 0; z-index: 1; background: var(--canvas); min-height: var(--row-sm); color: var(--ink-3);
+  font-size: var(--text-micro); text-transform: uppercase; letter-spacing: .04em; }
+.pl-head:hover { background: var(--canvas); }
+.pl-c-check { display: flex; align-items: center; justify-content: center; }
+.pl-check { margin: 0; accent-color: var(--accent); }
+.pl-c-title { display: flex; align-items: center; min-width: 0; gap: .5ch; align-self: stretch; }
+.pl-c-status, .pl-c-ticket { font-size: var(--text-small); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pl-c-gates { display: flex; gap: 0; font-variant-numeric: tabular-nums; }
+.pl-c-blocked { min-width: 0; font-size: var(--text-small); }
+.pl-gate-h { inline-size: 22px; text-align: center; }
+
+/* hierarchy: plain indentation with CSS-border connectors (no glyphs) */
+.pl-guides { display: flex; align-self: stretch; flex: none; }
+.pl-guide { inline-size: var(--pl-indent); position: relative; flex: none; }
+.pl-guide.is-rail::before, .pl-guide.is-tee::before { content: ""; position: absolute; inset-block: 0; inset-inline-start: 8px; border-inline-start: 1px solid var(--line-strong); }
+.pl-guide.is-elbow::before { content: ""; position: absolute; inset-block: 0 50%; inset-inline-start: 8px; border-inline-start: 1px solid var(--line-strong); }
+.pl-guide.is-tee::after, .pl-guide.is-elbow::after { content: ""; position: absolute; inset-block-start: 50%; inset-inline: 8px 2px; border-block-start: 1px solid var(--line-strong); }
+.pl-row .twisty { flex: none; }
+.pl-title-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pl-row.lvl-phase { font-weight: var(--w-strong); background: var(--surface); }
+.pl-row.lvl-phase.is-selected { background: var(--sel-bg); }
+.pl-row.lvl-feature .pl-title-text { font-weight: var(--w-medium); }
+.pl-row.st-done .pl-title-text, .pl-row.st-dropped .pl-title-text { color: var(--ink-3); }
+.pl-row.st-dropped .pl-title-text { text-decoration: line-through; }
+.pl-meta-note { flex: none; font-size: var(--text-micro); color: var(--ink-3); font-weight: var(--w-regular); }
+
+/* unseen = cyan (--info), never the accent (docs/DESIGN.md → Colour roles) */
+.pl-dot { display: inline-block; inline-size: 7px; block-size: 7px; border-radius: 50%; background: var(--info); flex: none; }
+.pl-toolbar .pl-dot { margin-inline-end: .75ch; }
+
+/* status: the word, its glyph coloured by status */
+.pl-status { display: inline-flex; align-items: baseline; gap: .75ch; }
+.pl-glyph { inline-size: 1.2ch; text-align: center; }
+.pl-status.st-planned, .pl-status.st-specified, .pl-status.st-designed { color: var(--ink-2); }
+.pl-status.st-ready .pl-glyph { color: var(--approved); }
+.pl-status.st-in_progress, .pl-status.st-in_review { color: var(--accent); }
+.pl-status.st-done .pl-glyph { color: var(--approved); }
+.pl-status.st-done, .pl-status.st-dropped { color: var(--ink-3); }
+.pl-row.is-selected .pl-status { color: inherit; }
+
+.pl-progress { display: inline-flex; align-items: center; gap: 1ch; font-weight: var(--w-regular); }
+.pl-bar { inline-size: 56px; block-size: 4px; border-radius: 2px; background: var(--line-strong); overflow: hidden; flex: none; }
+.pl-bar-fill { display: block; block-size: 100%; background: var(--approved); }
+.pl-frac { font-variant-numeric: tabular-nums; color: var(--ink-2); }
+
+.pl-gates { display: inline-flex; }
+.pl-gate { inline-size: 22px; text-align: center; font-size: var(--text-small); }
+.pl-gate.is-pass { color: var(--approved); }
+.pl-gate.is-fail { color: var(--draft); font-weight: var(--w-strong); }
+.pl-gate.is-na { color: var(--ink-3); }
+
+.pl-blocked { display: inline-flex; align-items: baseline; gap: .5ch; min-width: 0; max-width: 100%; }
+.pl-blocked-link { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pl-warn { color: var(--draft); flex: none; }
+.pl-more { color: var(--ink-3); flex: none; }
+.pl-ticket { white-space: nowrap; }
+
+.pl-addrow { border-bottom: 1px solid var(--line); background: var(--surface); }
+.pl-addrow-form { grid-column: 2 / -1; padding-block: var(--py-1); }
+.pl-addrow-form .inline-form { margin: 0; }
+
+.pl-empty { padding: var(--py-4) var(--pane-gutter); }
+.pl-foot { display: flex; align-items: center; gap: var(--sx-2); padding: var(--py-2) var(--pane-gutter); }
+.pl-keys { color: var(--ink-3); }
+.pl-ask { padding: 0 var(--pane-gutter) var(--py-2); flex: none; }
+
+/* narrower main surface: drop Blocked by (the tooltip and the details keep it), then the ticket */
+@container plan (max-width: 680px) {
+  .pl-row, .pl-addrow { grid-template-columns: 24px minmax(0, 1fr) 104px 66px 0 96px; }
+  .pl-c-blocked { visibility: hidden; }
+  .pl-keys { display: none; }
+}
+@container plan (max-width: 520px) {
+  .pl-row, .pl-addrow { grid-template-columns: 24px minmax(0, 1fr) 100px 66px 0 0; }
+  .pl-c-ticket { visibility: hidden; }
+}
+
+/* ---------------------------------------------------------------- side column */
+.pl-coltabs { border-bottom: 0; min-width: 0; overflow: hidden; }
+.pl-ws .ws-column-title { overflow: visible; }
+.pl-detail { flex: 1; min-height: 0; overflow-y: auto; padding: var(--py-3) var(--pane-gutter) var(--py-6); display: flex; flex-direction: column; gap: var(--s-3); }
+.pl-detail-head { display: flex; flex-direction: column; gap: var(--s-1); }
+.pl-crumbs { margin: 0; font-size: var(--text-micro); color: var(--ink-3); }
+.pl-detail-titlerow { display: flex; align-items: flex-start; gap: .5ch; }
+.pl-detail-title { flex: 1; min-width: 0; margin: 0; font-size: var(--text-h3); }
+.pl-detail-title.st-dropped { text-decoration: line-through; color: var(--ink-3); }
+.pl-statusline { display: flex; align-items: center; flex-wrap: wrap; gap: 1ch; margin: 0; font-size: var(--text-small); }
+.pl-section { display: flex; flex-direction: column; gap: var(--s-1); border-top: 1px solid var(--line); padding-top: var(--py-3); }
+.pl-h { margin: 0; font-size: var(--text-small); font-weight: var(--w-strong); color: var(--ink); }
+.pl-h-row { display: flex; align-items: baseline; justify-content: space-between; gap: 1ch; }
+.pl-summary { margin: 0; }
+.pl-acceptance { margin: 0; padding-left: 2.5ch; font-size: var(--text-small); }
+.pl-gatesline { display: flex; align-items: center; gap: 1ch; margin: 0; }
+.pl-note { margin: 0; }
+
+.pl-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.pl-step { display: flex; align-items: center; gap: 1ch; min-height: var(--row-md); border-bottom: 1px dashed var(--line); }
+.pl-step:last-child { border-bottom: 0; }
+.pl-step-mark { inline-size: 2ch; text-align: center; flex: none; font-weight: var(--w-strong); }
+.pl-step.is-pass .pl-step-mark { color: var(--approved); }
+.pl-step.is-fail .pl-step-mark { color: var(--draft); }
+.pl-step.is-pending { color: var(--ink-3); }
+.pl-step-text { flex: 1; min-width: 0; display: flex; flex-direction: column; font-size: var(--text-small); }
+.pl-requires { display: flex; flex-wrap: wrap; gap: var(--sx-1) var(--sx-3); font-size: var(--text-small); }
+.pl-ready-row { display: flex; align-items: center; gap: 1ch; }
+
+.pl-deps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; font-size: var(--text-small); }
+.pl-deps li { display: flex; align-items: center; gap: 1ch; min-height: var(--row-sm); }
+.pl-deps li.is-open .pl-status { color: var(--draft); }
+
+.pl-pick { display: flex; flex-direction: column; gap: var(--s-1); padding: var(--py-2); }
+.pl-pick-list { list-style: none; margin: 0; padding: 0; max-height: 300px; overflow-y: auto; }
+.pl-pick-opt { display: flex; flex-direction: column; padding: var(--py-1) 1ch; border-radius: var(--r-control); cursor: pointer; font-size: var(--text-small); }
+.pl-pick-opt.is-active { background: var(--sel-bg); color: var(--sel-ink); }
+.pl-pick-sec { font-size: var(--text-micro); color: var(--ink-3); }
+.pl-pick-opt.is-active .pl-pick-sec { color: inherit; }
+.pl-pick-empty { padding: var(--py-2) 1ch; margin: 0; }
+.pl-tech { display: flex; flex-direction: column; }

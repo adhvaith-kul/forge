@@ -1,0 +1,894 @@
+// Plan (stage 3; docs/DESIGN.md → Plan). One page, two views:
+//  - Roadmap (default): the roadmap as a tree-table — hierarchy kept, one row per item, columns Status · Gates (Spec ·
+//    Design · Tech) · Blocked by · Ticket — with the views Needs you · Blocked · Building · All (fixed server rules,
+//    server/core/roadmap.ts Roadmap.readiness), a substring search, checkboxes for Mark Ready on several, and inline add.
+//    The right column (StageWorkspace) holds Details (the selected item: Path to Ready, dependencies, status, history),
+//    the Engineering chat, and the Technical design.
+//  - Chat: the Engineering room full width.
+// Everything shown is server data by explicit fields; nothing is inferred from text.
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { api } from '../api.ts';
+import {
+  attempt, getState, goToStage, loadRoadmap, loadRoadmapEvents, markRoadmapSeen, openSpecLink, openTicket, prefillComposer, readPref,
+  clearRoadmapFocus, selectDoc, selectRoadmapItem, setDefineView, setPlanView, setRoadmapChangesOpen, setRoadmapStage, toast, useStore, writePref,
+} from '../store.ts';
+import type {
+  GateKey, GateState, ItemTicket, PlanView, Readiness, ReadyStep, RoadmapLevel, RoadmapLinkTarget, RoadmapNode, RoadmapStatus,
+} from '../types.ts';
+import {
+  Button, Checkbox, ColumnToggle, EmptyState, IconButton, LinkButton, Menu, MenuItem, MenuSeparator, Popover, Segmented, Select, StageWorkspace,
+  Tabs, Tag, Twisty, confirmAction, cx, useWorkspaceColumn, type PageHeaderViews,
+} from '../ui/index.ts';
+import { scrollMotion } from '../theme.ts';
+import { is } from '../shortcuts.ts';
+import { RoomHeader, type ChatActions } from './Chat.tsx';
+import { RoomConversation } from './RoomConversation.tsx';
+import { DocumentsTab } from './DocsPane.tsx';
+import { PHASE_LABEL } from './build/shared.tsx';
+import {
+  AddForm, CHILD_LEVEL, EditForm, EventRow, LEVEL_LABEL, LinkRow, PRE_READY, STAGE_LABEL, STATUS_LABEL, ancestors, countDescendants, glyph,
+  indexTree, move, type Place,
+} from './Roadmap.tsx';
+
+// ------------------------------------------------------------------ fixed mappings
+
+type ViewId = PlanView | 'all';
+const VIEW_LABEL: Record<ViewId, string> = { needs_you: 'Needs you', blocked: 'Blocked', building: 'Building', all: 'All' };
+const VIEW_EMPTY: Record<ViewId, string> = {
+  needs_you: 'Nothing waits for you: no step can be marked Ready, and none waits only on your approval.',
+  blocked: 'Nothing is blocked: no step waits on an unfinished dependency or a missing link.',
+  building: 'Nothing is in Build: no step is Ready, In progress or In review.',
+  all: 'No items match.',
+};
+const GATE_LABEL: Record<GateKey, string> = { spec: 'Spec', design: 'Design', tech: 'Tech' };
+const GATE_MARK: Record<GateState, string> = { pass: '✓', fail: '✗', na: '–' };
+type ColumnTab = 'details' | 'chat' | 'tech';
+const COL = 'plan';
+/** The product stages an item can be in (server stageOf); the All view can be narrowed to one (old ?stage= links). */
+const STAGE_FILTERS = ['all', 'define', 'design', 'plan', 'build', 'done'] as const;
+type StageFilter = typeof STAGE_FILTERS[number];
+
+// ------------------------------------------------------------------ page
+
+/** Plan's page: the Engineering room with the roadmap as its main surface (Roadmap view), or its chat full width. */
+export function PlanRoom(actions: ChatActions) {
+  const view = useStore(s => s.planView);
+  const data = useStore(s => s.roadmap);
+  const pid = useStore(s => s.activeProjectId);
+  const selected = useStore(s => s.roadmapSelected);
+  const docFocus = useStore(s => s.docFocus);
+  const col = useWorkspaceColumn(COL);
+  const [tab, setTabState] = useState<ColumnTab>(() => readPref<ColumnTab>('plan.tab', 'chat'));
+  const setTab = (t: ColumnTab) => { setTabState(t); writePref('plan.tab', t); };
+  useEffect(() => { if (!data) void loadRoadmap().catch(e => toast((e as Error).message)); }, [data, pid]);
+  // Selecting an item (a row, the palette, a message link) shows its details; a document chip shows the document.
+  useEffect(() => { if (selected) { setTabState('details'); col.setOpen(true); } else if (tab === 'details') setTabState('chat'); }, [selected]);
+  useEffect(() => { if (docFocus) { setTab('tech'); col.setOpen(true); } }, [docFocus]);
+
+  const leaves = useMemo(() => (data ? leavesOf(data.tree) : []), [data]);
+  const done = leaves.filter(l => l.status === 'done').length;
+  const total = leaves.filter(l => l.status !== 'dropped').length;
+  const views: PageHeaderViews<'roadmap' | 'chat'> = {
+    label: 'Plan view', value: view, onChange: setPlanView,
+    options: [{ value: 'roadmap', label: 'Roadmap' }, { value: 'chat', label: 'Chat' }],
+  };
+  const shownTab: ColumnTab = tab === 'details' && !selected ? 'chat' : tab;
+  return (
+    <main className="chat page-main" aria-label="Plan">
+      <RoomHeader stage="plan" actions={actions} views={views as PageHeaderViews<string>}
+        conversationVisible={view === 'chat' || (col.shown && shownTab === 'chat')}
+        meta={view === 'roadmap' && total ? `${done}/${total} done` : undefined}
+        extra={view === 'roadmap' ? <ColumnToggle id={COL} label="Side column" /> : undefined} />
+      {view === 'chat'
+        ? <RoomConversation variant="full" onProviders={actions.onProviders} />
+        : <StageWorkspace id={COL} mainLabel="Roadmap" columnLabel="Side column" defaultWidth={400} className="pl-ws"
+            columnHeader={<ColumnTabs value={shownTab} onChange={setTab} hasSelection={!!selected} />}
+            main={<RoadmapTable onAskTechLead={text => { prefillComposer(text); setTab('chat'); col.setOpen(true); }} />}
+            column={shownTab === 'details' && selected ? <ItemDetails key={selected} id={selected} onTab={setTab} />
+              : shownTab === 'tech' ? <TechDesignTab onAsk={text => { prefillComposer(text); setTab('chat'); }} />
+              : <RoomConversation variant="column" onProviders={actions.onProviders} />} />}
+    </main>
+  );
+}
+
+function ColumnTabs({ value, onChange, hasSelection }: { value: ColumnTab; onChange: (t: ColumnTab) => void; hasSelection: boolean }) {
+  const docs = useStore(s => s.docs);
+  const steps = useStore(s => s.stageSummary?.plan.needsTechDesign ?? 0);
+  const noTech = !docs.some(d => d.kind === 'tech') && steps > 0;
+  const items: { id: ColumnTab; label: string; dot?: boolean; dotLabel?: string }[] = [
+    ...(hasSelection ? [{ id: 'details' as const, label: 'Details' }] : []),
+    { id: 'chat', label: 'Engineering chat' },
+    { id: 'tech', label: 'Technical design', dot: noTech, dotLabel: 'No technical design yet; steps need one' },
+  ];
+  return <Tabs className="pl-coltabs" label="Side column" items={items} value={value} onChange={onChange} />;
+}
+
+// ------------------------------------------------------------------ tree helpers
+
+function leavesOf(tree: RoadmapNode[]): RoadmapNode[] {
+  const out: RoadmapNode[] = [];
+  const walk = (n: RoadmapNode) => { if (!n.children.length) out.push(n); n.children.forEach(walk); };
+  tree.forEach(walk);
+  return out;
+}
+const isLeaf = (n: RoadmapNode) => n.children.length === 0;
+const isFinished = (n: RoadmapNode) => n.status === 'done' || n.status === 'dropped';
+
+/** A shown node: its kept children, and how many finished leaves the "Show done" switch hides under it. */
+interface Shown { node: RoadmapNode; children: Shown[]; hiddenDone: number }
+
+/**
+ * The rows a view shows (fixed rules): a leaf is kept when it is in the view (server readiness views; All keeps every
+ * leaf, finished ones only with "Show done"), matches the search (its title or an ancestor's, case-insensitive substring),
+ * and — with "Changed" on — changed since the owner last looked. Parents are kept for the leaves under them; in All
+ * (no search, no Changed) every parent stays, so finished subtrees fold to "n done".
+ */
+function shownTree(tree: RoadmapNode[], o: { view: ViewId; readiness: Record<string, Readiness>; showDone: boolean; query: string;
+  changed: Set<string> | null; stage: StageFilter }): Shown[] {
+  const q = o.query.trim().toLowerCase();
+  const keepEmptyParents = o.view === 'all' && !q && !o.changed && o.stage === 'all';
+  const walk = (n: RoadmapNode, matched: boolean): Shown | null => {
+    const hit = matched || !q || n.title.toLowerCase().includes(q);
+    if (isLeaf(n)) {
+      const inView = o.view === 'all' ? (o.showDone || !isFinished(n)) : o.readiness[n.id]?.views.includes(o.view);
+      const inStage = o.stage === 'all' || n.stage === o.stage;
+      const ok = inView && inStage && hit && (!o.changed || o.changed.has(n.id));
+      return ok ? { node: n, children: [], hiddenDone: 0 } : null;
+    }
+    const hiddenDone = o.view === 'all' && !o.showDone ? leavesOf(n.children).filter(isFinished).length : 0;
+    // A finished subtree folds into its parent's row ("n done") instead of a stack of empty parents.
+    if (keepEmptyParents && !o.showDone && leavesOf(n.children).every(isFinished)) return { node: n, children: [], hiddenDone };
+    const kids = n.children.map(c => walk(c, hit)).filter((c): c is Shown => c !== null);
+    if (kids.length || (keepEmptyParents) || (o.changed?.has(n.id) && hit)) return { node: n, children: kids, hiddenDone };
+    return null;
+  };
+  return tree.map(n => walk(n, false)).filter((n): n is Shown => n !== null);
+}
+
+interface Row { shown: Shown; depth: number; /** Per ancestor level: a later sibling follows, so the guide line continues. */ rails: boolean[]; last: boolean }
+function flatten(nodes: Shown[], collapsed: Set<string>, forceOpen: boolean): Row[] {
+  const rows: Row[] = [];
+  const walk = (list: Shown[], depth: number, rails: boolean[]) => {
+    list.forEach((s, i) => {
+      const last = i === list.length - 1;
+      rows.push({ shown: s, depth, rails, last });
+      if (s.children.length && (forceOpen || !collapsed.has(s.node.id))) walk(s.children, depth + 1, depth === 0 ? [] : [...rails, !last]);
+    });
+  };
+  walk(nodes, 0, []);
+  return rows;
+}
+
+// ------------------------------------------------------------------ main surface: the tree-table
+
+function RoadmapTable({ onAskTechLead }: { onAskTechLead: (text: string) => void }) {
+  const pid = useStore(s => s.activeProjectId);
+  const data = useStore(s => s.roadmap);
+  const selected = useStore(s => s.roadmapSelected);
+  const focus = useStore(s => s.roadmapFocus);
+  const events = useStore(s => s.roadmapEvents);
+  const stage = useStore(s => s.roadmapStage) as StageFilter;
+  const changesOpen = useStore(s => s.roadmapChangesOpen);
+  const counts = data?.views;
+  const [view, setViewState] = useState<ViewId>(() => readPref<ViewId | null>(`plan.view.${pid}`, null)
+    ?? ((getState().roadmap?.views.needs_you ?? 0) > 0 ? 'needs_you' : 'all'));
+  const setView = (v: ViewId) => { setViewState(v); writePref(`plan.view.${pid}`, v); };
+  const [showDone, setShowDoneState] = useState(() => readPref<boolean>(`plan.showDone.${pid}`, false));
+  const setShowDone = (v: boolean) => { setShowDoneState(v); writePref(`plan.showDone.${pid}`, v); };
+  const [query, setQuery] = useState('');
+  const [onlyChanged, setOnlyChanged] = useState(false);
+  const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set(readPref<string[]>(`roadmap.collapsed.${pid}`, [])));
+  const [checked, setChecked] = useState<Set<string>>(new Set());
+  const [results, setResults] = useState<{ title: string; error: string }[] | null>(null);
+  const [focusId, setFocusId] = useState<string | null>(null);
+  const [adding, setAdding] = useState<{ parentId: string | null; level: RoadmapLevel; afterId?: string; at: string | null } | null>(null);
+  const search = useRef<HTMLInputElement>(null);
+
+  // The sidebar's "changes" and a message's roadmap chip open Plan on these; ?stage= (old links) narrows All.
+  useEffect(() => { if (changesOpen) { setOnlyChanged(true); setView('all'); setRoadmapChangesOpen(false); } }, [changesOpen]);
+  useEffect(() => { if (stage !== 'all') setView('all'); }, [stage]);
+  useEffect(() => { if (focus && !events) void loadRoadmapEvents().catch(() => {}); }, [focus, events]);
+
+  const tree = data?.tree ?? [];
+  const readiness = data?.readiness ?? {};
+  const index = useMemo(() => indexTree(tree), [tree]);
+  const changed = useMemo(() => new Set((data?.unseen ?? []).map(e => e.itemId)), [data]);
+  const focusIds = useMemo(() => new Set(focus && events ? events.filter(e => e.runId === focus.runId).map(e => e.itemId) : []), [focus, events]);
+  const shown = useMemo(() => shownTree(tree, { view, readiness, showDone, query, changed: onlyChanged ? changed : null, stage }),
+    [tree, readiness, view, showDone, query, onlyChanged, changed, stage]);
+  // Filtered views show every match (nothing hidden behind a fold); All keeps the owner's folds.
+  const filtered = view !== 'all' || !!query.trim() || onlyChanged;
+  const rows = useMemo(() => flatten(shown, collapsed, filtered), [shown, collapsed, filtered]);
+  const hiddenDoneTotal = view === 'all' && !showDone ? leavesOf(tree).filter(isFinished).length : 0;
+
+  const saveCollapsed = (next: Set<string>) => { setCollapsed(next); writePref(`roadmap.collapsed.${pid}`, [...next]); };
+  const toggle = (id: string, open?: boolean) => {
+    const next = new Set(collapsed);
+    if (open ?? next.has(id)) next.delete(id); else next.add(id);
+    saveCollapsed(next);
+  };
+  const reveal = (id: string) => {
+    const up = ancestors(id, index).filter(a => collapsed.has(a));
+    if (up.length) { const next = new Set(collapsed); up.forEach(a => next.delete(a)); saveCollapsed(next); }
+    setFocusId(id);
+    requestAnimationFrame(() => document.getElementById(`pl-${id}`)?.scrollIntoView({ behavior: scrollMotion(), block: 'nearest' }));
+  };
+  // Selected from elsewhere (palette, a message, a dependency link): show it — switch to All when this view hides it.
+  useEffect(() => {
+    if (!selected || !index.has(selected)) return;
+    if (!rows.some(r => r.shown.node.id === selected)) { setQuery(''); setOnlyChanged(false); if (view !== 'all') setView('all'); }
+    reveal(selected);
+  }, [selected, index.size]);
+  // A message chip: bring the first changed item into view once.
+  const shownFocus = useRef<string | null>(null);
+  useEffect(() => {
+    if (!focus || shownFocus.current === focus.runId || !focusIds.size) return;
+    shownFocus.current = focus.runId;
+    const first = [...index.keys()].find(id => focusIds.has(id));
+    if (first) { if (view !== 'all') setView('all'); reveal(first); }
+  }, [focus, focusIds]);
+
+  if (!data) return <EmptyState>Loading the roadmap…</EmptyState>;
+
+  const leafIds = rows.filter(r => isLeaf(r.shown.node)).map(r => r.shown.node.id);
+  const checkedIds = [...checked].filter(id => index.has(id));
+  const eligible = checkedIds.filter(id => readiness[id]?.canMarkReady);
+  const toggleCheck = (id: string) => setChecked(c => { const n = new Set(c); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  const allChecked = leafIds.length > 0 && leafIds.every(id => checked.has(id));
+  const markReady = async (ids: string[]) => {
+    if (!pid || !ids.length) return;
+    const res = await attempt(() => api.markRoadmapReady(pid, ids));
+    if (!res) return;
+    const ok = res.results.filter(r => r.ok);
+    const refused = res.results.filter(r => !r.ok).map(r => ({ title: r.title || 'Unknown item', error: r.error ?? 'Refused' }));
+    setResults(refused.length ? refused : null);
+    setChecked(c => { const n = new Set(c); ok.forEach(r => n.delete(r.id)); return n; });
+    if (ok.length) toast(`Marked ${ok.length} Ready`, 'info');
+    await loadRoadmap();
+  };
+  /** Add next to an item: under a parent (at the end), after a leaf (its sibling), or a phase at the end. */
+  const startAdd = (id: string | null) => {
+    const n = id ? index.get(id)?.node : undefined;
+    if (!n) { setAdding({ parentId: null, level: 'phase', at: null }); return; }
+    const child = CHILD_LEVEL[n.level];
+    if (!isLeaf(n) && child) { toggle(n.id, true); setAdding({ parentId: n.id, level: child, at: n.id }); return; }
+    const parent = index.get(n.id)?.parent ?? null;
+    setAdding({ parentId: parent?.id ?? null, level: n.level, afterId: n.id, at: n.id });
+  };
+  /** The row after which the add row shows: the anchor itself (a leaf) or its last shown descendant (a parent). */
+  const addAfterRow = (() => {
+    if (!adding) return null;
+    if (adding.at === null) return rows.at(-1)?.shown.node.id ?? null;
+    const i = rows.findIndex(r => r.shown.node.id === adding.at);
+    if (i < 0) return null;
+    if (adding.afterId) return adding.at;
+    let j = i;
+    while (j + 1 < rows.length && rows[j + 1].depth > rows[i].depth) j++;
+    return rows[j].shown.node.id;
+  })();
+  const addDepth = adding?.at ? (index.get(adding.at)?.depth ?? 0) + (adding.afterId ? 0 : 1) : 0;
+
+  const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
+    if ((e.target as HTMLElement).closest('input, textarea, [role="menu"], [role="listbox"]') && !(e.target as HTMLElement).classList.contains('pl-check')) return;
+    const ids = rows.map(r => r.shown.node.id);
+    const cur = (document.activeElement as HTMLElement | null)?.closest<HTMLElement>('[data-pl-id]')?.dataset.plId ?? focusId ?? ids[0];
+    const i = Math.max(0, ids.indexOf(cur ?? ''));
+    const row = rows[i];
+    if (!row) return;
+    const n = row.shown.node;
+    const go = (j: number) => { const id = ids[Math.max(0, Math.min(ids.length - 1, j))]; setFocusId(id); document.getElementById(`pl-${id}`)?.focus(); };
+    const up = is('roadmap.moveUp', e);
+    if (up || is('roadmap.moveDown', e)) {
+      e.preventDefault();
+      const place = index.get(n.id);
+      if (place) void move(place, up ? -1 : 1).then(() => requestAnimationFrame(() => document.getElementById(`pl-${n.id}`)?.focus()));
+      return;
+    }
+    if (is('tree.down', e)) { e.preventDefault(); go(i + 1); }
+    else if (is('tree.up', e)) { e.preventDefault(); go(i - 1); }
+    else if (is('tree.first', e)) { e.preventDefault(); go(0); }
+    else if (is('tree.last', e)) { e.preventDefault(); go(ids.length - 1); }
+    else if (is('tree.expand', e)) {
+      if (row.shown.children.length && collapsed.has(n.id) && !filtered) { e.preventDefault(); toggle(n.id, true); }
+      else if (row.shown.children.length) { e.preventDefault(); go(i + 1); }
+    } else if (is('tree.collapse', e)) {
+      e.preventDefault();
+      if (row.shown.children.length && !collapsed.has(n.id) && !filtered) toggle(n.id, false);
+      else { const parent = index.get(n.id)?.parent; if (parent) go(ids.indexOf(parent.id)); }
+    } else if (is('plan.check', e)) { if (isLeaf(n)) { e.preventDefault(); toggleCheck(n.id); } }
+    else if (is('plan.ready', e)) { e.preventDefault(); void markReady(checkedIds.length ? checkedIds : isLeaf(n) ? [n.id] : []); }
+    else if (is('plan.add', e)) { e.preventDefault(); startAdd(n.id); }
+    else if (is('tree.open', e)) { e.preventDefault(); selectRoadmapItem(selected === n.id ? null : n.id); }
+    else if (is('view.close', e)) {
+      if (checked.size) { e.preventDefault(); setChecked(new Set()); }
+      else if (selected) { e.preventDefault(); selectRoadmapItem(null); }
+    }
+  };
+  const onSurfaceKey = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (is('plan.search', e) && !(e.target as HTMLElement).closest('input, textarea')) { e.preventDefault(); search.current?.focus(); }
+  };
+
+  const tabStop = focusId && rows.some(r => r.shown.node.id === focusId) ? focusId : rows[0]?.shown.node.id;
+  const empty = !tree.length;
+  const viewOptions = (['needs_you', 'blocked', 'building', 'all'] as ViewId[]).map(v => ({
+    value: v, label: <>{VIEW_LABEL[v]}{v !== 'all' && <span className={cx('pl-count', v === 'needs_you' && !!counts?.needs_you && 'is-attention')}>{counts?.[v] ?? 0}</span>}</>,
+  }));
+
+  return (
+    <div className="pl-main" onKeyDown={onSurfaceKey}>
+      {checkedIds.length > 0 ? (
+        <div className="pl-toolbar pl-selbar" role="toolbar" aria-label="Selected items">
+          <span className="pl-selcount">{checkedIds.length} selected</span>
+          <Button variant="primary" size="sm" disabled={!eligible.length} onClick={() => void markReady(checkedIds)}
+            data-tip={eligible.length < checkedIds.length ? 'Marks the eligible items; the others are listed with what they still need' : 'Marks every selected item Ready'}>
+            Mark Ready ({eligible.length} eligible)</Button>
+          <span className="spacer" />
+          <Button size="sm" onClick={() => setChecked(new Set())}>Clear</Button>
+        </div>
+      ) : (
+        <div className="pl-toolbar" role="toolbar" aria-label="Roadmap view">
+          <Segmented label="Roadmap view" value={view} onChange={v => { setView(v); setChecked(new Set()); }} options={viewOptions} />
+          <label className="pl-search">
+            <span className="sr-only">Search the roadmap</span>
+            <input ref={search} className="control" type="search" value={query} placeholder="Search steps…  /" onChange={e => setQuery(e.target.value)}
+              onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); setQuery(''); (e.target as HTMLInputElement).blur(); } }} />
+          </label>
+          <span className="spacer" />
+          {view === 'all' && stage !== 'all' && (
+            <Tag tone="accent" tip="From a link: only items in this product stage">{STAGE_LABEL[stage]} stage
+              <IconButton icon="close" size="sm" label="Show every stage" onClick={() => setRoadmapStage('all')} /></Tag>
+          )}
+          {changed.size > 0 && (
+            <Button size="sm" pressed={onlyChanged} aria-pressed={onlyChanged} onClick={() => setOnlyChanged(v => !v)}
+              data-tip="Only the items changed since you last looked">
+              <span className="pl-dot" aria-hidden="true" />Changed ({changed.size})</Button>
+          )}
+          {onlyChanged && <Button size="sm" onClick={() => void attempt(async () => { await markRoadmapSeen(); setOnlyChanged(false); })}>Mark all seen</Button>}
+          <Button size="sm" onClick={() => startAdd(selected)} data-tip={selected ? 'Add next to the selected item (N)' : 'Add a phase (N on a row adds next to it)'}>Add</Button>
+        </div>
+      )}
+      {focus && (
+        <div className="pl-banner" role="status">
+          <span>Highlighting {focus.count} change{focus.count === 1 ? '' : 's'} from one reply</span>
+          {events && !focusIds.size && <span className="hint">(no longer in the recent history)</span>}
+          <span className="spacer" />
+          <Button size="sm" onClick={clearRoadmapFocus}>Clear</Button>
+        </div>
+      )}
+      {results && (
+        <div className="pl-banner is-refused" role="alert">
+          <div className="pl-refusals">
+            <strong>{results.length} not marked Ready</strong>
+            <ul>{results.map((r, i) => <li key={i}>{r.error}</li>)}</ul>
+          </div>
+          <IconButton icon="close" size="sm" label="Dismiss" onClick={() => setResults(null)} />
+        </div>
+      )}
+
+      {empty && !adding ? (
+        <EmptyState icon="branch" action={<Button variant="primary" size="sm" onClick={() => startAdd(null)}>Add phase</Button>}>
+          No roadmap yet. Ask the Tech Lead in the Engineering chat to draft one, or add a phase.
+        </EmptyState>
+      ) : (
+        <div className="pl-scroll">
+          <div className="pl-table" role="treegrid" aria-label="Roadmap" aria-multiselectable="true" onKeyDown={onKey}>
+            <div className="pl-row pl-head" role="row">
+              <span className="pl-c-check" role="columnheader">
+                <input type="checkbox" className="pl-check" aria-label={allChecked ? 'Uncheck every shown step' : 'Check every shown step'} checked={allChecked}
+                  disabled={!leafIds.length} onChange={() => setChecked(allChecked ? new Set() : new Set(leafIds))} />
+              </span>
+              <span className="pl-c-title" role="columnheader">Item</span>
+              <span className="pl-c-status" role="columnheader">Status</span>
+              <span className="pl-c-gates" role="columnheader" data-tip="Spec · Design · Tech: ✓ passed · ✗ missing · – not needed">
+                {(['spec', 'design', 'tech'] as GateKey[]).map(g => <span key={g} className="pl-gate-h">{GATE_LABEL[g][0]}</span>)}</span>
+              <span className="pl-c-blocked" role="columnheader">Blocked by</span>
+              <span className="pl-c-ticket" role="columnheader">Ticket</span>
+            </div>
+            {rows.map(r => (
+              <RowFrag key={r.shown.node.id} row={r} index={index} readiness={readiness} tickets={data.tickets}
+                selected={selected === r.shown.node.id} checked={checked.has(r.shown.node.id)} changed={changed.has(r.shown.node.id)}
+                focused={focusIds.has(r.shown.node.id)} collapsed={!filtered && collapsed.has(r.shown.node.id)} tabbable={tabStop === r.shown.node.id}
+                onToggle={() => toggle(r.shown.node.id)} onCheck={() => toggleCheck(r.shown.node.id)}
+                onSelect={() => { setFocusId(r.shown.node.id); selectRoadmapItem(selected === r.shown.node.id ? null : r.shown.node.id); }}
+                onReveal={id => selectRoadmapItem(id)}
+                after={adding && addAfterRow === r.shown.node.id ? <AddRow depth={addDepth} adding={adding} pid={pid} onDone={() => setAdding(null)}
+                  onAdded={(id) => setAdding(a => a && { ...a, afterId: id, at: id })} /> : null} />
+            ))}
+            {adding && addAfterRow === null && <AddRow depth={0} adding={adding} pid={pid} onDone={() => setAdding(null)}
+              onAdded={(id) => setAdding(a => a && { ...a, afterId: id, at: id })} />}
+          </div>
+          {!rows.length && <p className="pl-empty hint">{query.trim() ? `No item matches “${query.trim()}”.` : onlyChanged ? 'No changed item in this view.' : VIEW_EMPTY[view]}
+            {view === 'needs_you' && (counts?.blocked ?? 0) > 0 && <> <LinkButton onClick={() => setView('blocked')}>Show the {counts!.blocked} blocked</LinkButton></>}</p>}
+          <div className="pl-foot">
+            {hiddenDoneTotal > 0 && <span className="hint">{hiddenDoneTotal} done or dropped hidden · <LinkButton onClick={() => setShowDone(true)}>Show them</LinkButton></span>}
+            {view === 'all' && showDone && <span className="hint"><LinkButton onClick={() => setShowDone(false)}>Hide done and dropped</LinkButton></span>}
+            <span className="spacer" />
+            <span className="hint pl-keys">↑↓ move · Enter details · X check · R Mark Ready · N add · ⌥↑↓ reorder</span>
+          </div>
+        </div>
+      )}
+      {view === 'blocked' && (counts?.blocked ?? 0) > 0 && (
+        <p className="pl-ask hint">Missing links are the agents' work: <LinkButton onClick={() => onAskTechLead('Link the blocked steps in Plan to their technical design and design, and add what each still needs.')}>Ask in the Engineering chat</LinkButton></p>
+      )}
+    </div>
+  );
+}
+
+function RowFrag({ row, index, readiness, tickets, selected, checked, changed, focused, collapsed, tabbable, onToggle, onCheck, onSelect, onReveal, after }: {
+  row: Row; index: Map<string, Place>; readiness: Record<string, Readiness>; tickets: Record<string, ItemTicket>;
+  selected: boolean; checked: boolean; changed: boolean; focused: boolean; collapsed: boolean; tabbable: boolean;
+  onToggle: () => void; onCheck: () => void; onSelect: () => void; onReveal: (id: string) => void; after: ReactNode;
+}) {
+  const n = row.shown.node;
+  const leaf = isLeaf(n);
+  const r = readiness[n.id];
+  const s = n.effectiveStatus;
+  const blockers = (r?.blockedBy ?? []).map(id => index.get(id)?.node).filter((x): x is RoadmapNode => !!x);
+  const ticket = tickets[n.id];
+  const parentHasKids = n.children.length > 0;
+  return (
+    <>
+      <div id={`pl-${n.id}`} data-pl-id={n.id} role="row" aria-level={row.depth + 1} aria-selected={selected}
+        aria-expanded={parentHasKids ? !collapsed : undefined} tabIndex={tabbable ? 0 : -1}
+        className={cx('pl-row', `lvl-${n.level}`, `st-${s}`, selected && 'is-selected', checked && 'is-checked', focused && 'is-focus', !leaf && 'is-parent')}
+        onClick={onSelect}>
+        <span className="pl-c-check" role="gridcell" onClick={e => e.stopPropagation()}>
+          {leaf && <input type="checkbox" className="pl-check" tabIndex={-1} checked={checked} onChange={onCheck} aria-label={`Check “${n.title}”`} />}
+        </span>
+        <span className="pl-c-title" role="gridcell">
+          {row.depth > 0 && <span className="pl-guides" aria-hidden="true">
+            {row.rails.map((on, i) => <span key={i} className={cx('pl-guide', on && 'is-rail')} />)}
+            <span className={cx('pl-guide', row.last ? 'is-elbow' : 'is-tee')} />
+          </span>}
+          {parentHasKids ? <Twisty open={!collapsed} onClick={e => { e.stopPropagation(); onToggle(); }} /> : !leaf ? <Twisty open={undefined} /> : null}
+          {changed && <span className="pl-dot" role="img" aria-label="Changed since you last looked" data-tip="Changed since you last looked" />}
+          <span className="pl-title-text" data-tip={n.title}>{n.title}</span>
+          {!leaf && collapsed && <span className="pl-meta-note">{countDescendants(n)} inside</span>}
+          {!leaf && row.shown.hiddenDone > 0 && <span className="pl-meta-note">{row.shown.hiddenDone} done</span>}
+        </span>
+        <span className="pl-c-status" role="gridcell">
+          {leaf ? <StatusWord level={n.level} status={s} />
+            : <span className="pl-progress" data-tip={`${n.progress.done} of ${n.progress.total} steps done (dropped steps not counted)`}>
+                {n.level === 'phase' && <span className="pl-bar" aria-hidden="true"><span className="pl-bar-fill" style={{ inlineSize: `${n.progress.total ? (100 * n.progress.done) / n.progress.total : 0}%` /* ui-allow: the bar's fill is data */ }} /></span>}
+                <span className="pl-frac">{n.progress.done}/{n.progress.total}</span>
+              </span>}
+        </span>
+        <span className="pl-c-gates" role="gridcell">{leaf && r && n.status !== 'dropped' && <Gates r={r} />}</span>
+        <span className="pl-c-blocked" role="gridcell">
+          {blockers.length > 0 && (
+            <span className={cx('pl-blocked', n.status === 'ready' && 'is-ready')}
+              data-tip={`${n.status === 'ready' ? 'Ready, but no ticket until these are Done: ' : 'Waits on: '}${blockers.map(b => `${b.title} (${STATUS_LABEL[b.effectiveStatus]})`).join(', ')}`}>
+              {n.status === 'ready' && <span className="pl-warn" aria-hidden="true">⚠</span>}
+              <LinkButton className="pl-blocked-link" onClick={e => { e.stopPropagation(); onReveal(blockers[0].id); }}>{blockers[0].title}</LinkButton>
+              {blockers.length > 1 && <span className="pl-more">+{blockers.length - 1}</span>}
+            </span>
+          )}
+        </span>
+        <span className="pl-c-ticket" role="gridcell">
+          {ticket && <LinkButton className="pl-ticket" onClick={e => { e.stopPropagation(); openTicket(ticket.id); }}
+            data-tip={`Ticket “${ticket.title}” · open in Build`}>{PHASE_LABEL[ticket.phase]}</LinkButton>}
+        </span>
+      </div>
+      {after}
+    </>
+  );
+}
+
+function StatusWord({ level, status }: { level: RoadmapLevel; status: RoadmapStatus }) {
+  return <span className={cx('pl-status', `st-${status}`)}><span className="pl-glyph" aria-hidden="true">{glyph(level, status)}</span>{STATUS_LABEL[status]}</span>;
+}
+
+function Gates({ r }: { r: Readiness }) {
+  return (
+    <span className="pl-gates">
+      {(['spec', 'design', 'tech'] as GateKey[]).map(g => {
+        const st = r.gates[g];
+        const missing = r.steps.filter(s => s.gate === g && !s.passed).map(s => s.missing).filter(Boolean);
+        const tip = st === 'na' ? `${GATE_LABEL[g]}: not needed` : st === 'pass' ? `${GATE_LABEL[g]}: passed` : `${GATE_LABEL[g]}: needs ${missing.join(', ')}`;
+        return <span key={g} className={cx('pl-gate', `is-${st}`)} role="img" aria-label={tip} data-tip={tip}>{GATE_MARK[st]}</span>;
+      })}
+    </span>
+  );
+}
+
+function AddRow({ depth, adding, pid, onDone, onAdded }: {
+  depth: number; adding: { parentId: string | null; level: RoadmapLevel; afterId?: string }; pid: string | null; onDone: () => void; onAdded: (id: string) => void;
+}) {
+  return (
+    <div className="pl-addrow" role="row">
+      <span className="pl-c-check" />
+      {/* ui-allow: the add row's indent follows the tree depth (data) */}
+      <span className="pl-addrow-form" style={{ paddingInlineStart: `calc(${depth} * var(--pl-indent))` }}>
+        <AddForm label={`New ${LEVEL_LABEL[adding.level].toLowerCase()}`} placeholder={`${LEVEL_LABEL[adding.level]} name · Enter adds, Esc closes`} onCancel={onDone}
+          onAdd={async title => {
+            if (!pid) return;
+            const item = await attempt(() => api.addRoadmapItem(pid, { level: adding.level, parentId: adding.parentId, title, afterId: adding.afterId }));
+            if (item) { await loadRoadmap(); onAdded(item.id); }
+          }} />
+      </span>
+    </div>
+  );
+}
+
+// ------------------------------------------------------------------ column: details
+
+function ItemDetails({ id, onTab }: { id: string; onTab: (t: ColumnTab) => void }) {
+  const data = useStore(s => s.roadmap);
+  const events = useStore(s => s.roadmapEvents);
+  const people = useStore(s => s.people);
+  const pid = useStore(s => s.activeProjectId);
+  const index = useMemo(() => indexTree(data?.tree ?? []), [data]);
+  const place = index.get(id);
+  const [editing, setEditing] = useState(false);
+  const [overriding, setOverriding] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [adding, setAdding] = useState(false);
+  useEffect(() => { if (historyOpen && !events) void loadRoadmapEvents().catch(() => {}); }, [historyOpen, events]);
+  if (!data) return null;
+  if (!place) return <EmptyState inline title="This item is no longer on the roadmap" action={<Button size="sm" onClick={() => selectRoadmapItem(null)}>Close</Button>}>It was removed.</EmptyState>;
+  const n = place.node;
+  const r = data.readiness[n.id];
+  const leaf = isLeaf(n);
+  const ticket = data.tickets[n.id];
+  const path = ancestors(n.id, index).reverse().map(a => index.get(a)!.node.title);
+  const titleOf = (x: string | null | undefined) => (x ? index.get(x)?.node.title : undefined);
+  const history = (events ?? []).filter(e => e.itemId === n.id).reverse();
+  const child = CHILD_LEVEL[n.level];
+  const i = place.siblings.findIndex(x => x.id === n.id);
+  const pre = leaf && PRE_READY.includes(n.status);
+
+  const remove = async () => {
+    const kids = countDescendants(n);
+    const ok = await confirmAction({
+      title: `Delete ${LEVEL_LABEL[n.level].toLowerCase()} “${n.title}”?`,
+      body: `${kids ? `Its ${kids} sub-item${kids === 1 ? ' is' : 's are'} removed too. ` : ''}You can undo this from its history while it is the latest change.`,
+      confirmLabel: 'Delete', danger: true,
+    });
+    if (!ok) return;
+    if (await attempt(() => api.deleteRoadmapItem(n.id))) { selectRoadmapItem(null); toast('Deleted', 'info'); void loadRoadmap(); }
+  };
+
+  return (
+    <article className="pl-detail" aria-label={`${LEVEL_LABEL[n.level]} details`}>
+      <header className="pl-detail-head">
+        {path.length > 0 && <p className="pl-crumbs">{path.join(' › ')}</p>}
+        <div className="pl-detail-titlerow">
+          <h3 className={cx('pl-detail-title', `st-${n.effectiveStatus}`)}>{n.title}</h3>
+          <Menu label={`${LEVEL_LABEL[n.level]} actions`} trigger={({ triggerProps }) => <IconButton {...triggerProps} icon="more" size="sm" label={`${LEVEL_LABEL[n.level]} actions`} />}>
+            {() => <>
+              <MenuItem onSelect={() => setEditing(true)}>Edit title, summary and acceptance</MenuItem>
+              {child && <MenuItem onSelect={() => setAdding(true)}>Add {LEVEL_LABEL[child].toLowerCase()}</MenuItem>}
+              <MenuItem disabled={i <= 0} onSelect={() => void move(place, -1)} secondary="⌥↑">Move up</MenuItem>
+              <MenuItem disabled={i >= place.siblings.length - 1} onSelect={() => void move(place, 1)} secondary="⌥↓">Move down</MenuItem>
+              {pre && r && !r.canMarkReady && <><MenuSeparator /><MenuItem onSelect={() => setOverriding(true)}
+                description="Recorded in the history as Ready without approval, with your reason">Mark Ready without approval…</MenuItem></>}
+              <MenuSeparator />
+              <MenuItem danger onSelect={() => void remove()}>Delete…</MenuItem>
+            </>}
+          </Menu>
+          <IconButton icon="close" size="sm" label="Close details" onClick={() => selectRoadmapItem(null)} />
+        </div>
+        <StatusControl node={n} ticket={ticket} blocked={!!r?.blockedBy.length} />
+      </header>
+
+      {overriding && (
+        <section className="pl-section">
+          <AddForm label="Reason for marking it Ready without approval" placeholder="Why the missing approvals are not needed"
+            onCancel={() => setOverriding(false)}
+            onAdd={async reason => { if (await attempt(() => api.roadmapReadyOverride(n.id, reason))) { setOverriding(false); await loadRoadmap(); } }} />
+        </section>
+      )}
+
+      {pre && r && <PathToReady node={n} r={r} onEditAcceptance={() => setEditing(true)} onTab={onTab} />}
+      {leaf && !pre && r && n.status !== 'dropped' && (
+        <section className="pl-section" aria-label="Gates">
+          <h4 className="pl-h">Gates</h4>
+          <p className="pl-gatesline"><Gates r={r} /> <span className="hint">{n.status === 'done' ? 'Built and merged.' : 'Passed when it was marked Ready.'}</span></p>
+        </section>
+      )}
+
+      <Dependencies node={n} r={r} index={index} />
+
+      {editing ? <section className="pl-section"><EditForm item={n} onDone={() => setEditing(false)} /></section> : (
+        <section className="pl-section" aria-label="Summary">
+          <div className="pl-h-row"><h4 className="pl-h">Summary</h4><LinkButton onClick={() => setEditing(true)}>Edit</LinkButton></div>
+          {n.summary ? <p className="pl-summary">{n.summary}</p> : <p className="hint">No summary.</p>}
+          {leaf && <>
+            <h4 className="pl-h">Acceptance criteria</h4>
+            {n.acceptance.length ? <ul className="pl-acceptance">{n.acceptance.map((a, k) => <li key={k}>{a}</li>)}</ul>
+              : <p className="hint">None yet. <LinkButton onClick={() => setEditing(true)}>Add acceptance criteria</LinkButton></p>}
+          </>}
+        </section>
+      )}
+      {adding && child && pid && (
+        <section className="pl-section">
+          <AddForm label={`New ${LEVEL_LABEL[child].toLowerCase()}`} placeholder={`${LEVEL_LABEL[child]} name`} onCancel={() => setAdding(false)}
+            onAdd={async title => {
+              const item = await attempt(() => api.addRoadmapItem(pid, { level: child, parentId: n.id, title }));
+              if (item) { await loadRoadmap(); toast(`Added ${LEVEL_LABEL[child].toLowerCase()}`, 'info'); }
+            }} />
+        </section>
+      )}
+
+      {n.links.length > 0 && (
+        <section className="pl-section" aria-label="Links">
+          <h4 className="pl-h">Links</h4>
+          <ul className="rm-links">{n.links.map((l, k) => l.type === 'spec' || l.type === 'design' || l.type === 'tech'
+            ? <DocLink key={k} type={l.type} docId={l.ref} section={l.section} version={l.version} onTab={onTab} />
+            : <LinkRow key={k} link={l} />)}</ul>
+        </section>
+      )}
+
+      <section className="pl-section" aria-label="History">
+        <Button variant="more" size="sm" aria-expanded={historyOpen} onClick={() => setHistoryOpen(v => !v)}>
+          {historyOpen ? 'Hide history' : 'History'}</Button>
+        {historyOpen && (!events ? <p className="hint">Loading…</p> : !history.length ? <p className="hint">No changes recorded.</p> : (
+          <ul className="rm-history">{history.map(e => <EventRow key={e.id} e={e} people={people} titleOf={titleOf} exists={false} />)}</ul>
+        ))}
+      </section>
+    </article>
+  );
+}
+
+/**
+ * The status, with only what the owner sets here: before Ready, Planned · Specified · (Designed, with a UI) · Dropped
+ * (forward moves pass the gates — Ready is the Path to Ready's button); Ready can go back while no ticket is open; In
+ * progress, In review and Done come from Build (tickets and merges) and are shown, not set.
+ */
+function StatusControl({ node: n, ticket, blocked }: { node: RoadmapNode; ticket?: ItemTicket; blocked: boolean }) {
+  const [error, setError] = useState<string | null>(null);
+  const set = async (status: RoadmapStatus) => {
+    setError(null);
+    try { await api.setRoadmapStatus(n.id, status); await loadRoadmap(); } catch (e) { setError((e as Error).message); }
+  };
+  if (!isLeaf(n)) {
+    return <p className="pl-statusline"><StatusWord level={n.level} status={n.effectiveStatus} />
+      <span className="hint"> from its sub-items · {n.progress.done}/{n.progress.total} done</span></p>;
+  }
+  const open = ticket && !['merged', 'cancelled'].includes(ticket.phase);
+  const ticketLink = ticket && <LinkButton onClick={() => openTicket(ticket.id)}>ticket “{ticket.title}” ({PHASE_LABEL[ticket.phase]})</LinkButton>;
+  let body: ReactNode;
+  if (PRE_READY.includes(n.status) || n.status === 'dropped') {
+    const opts: RoadmapStatus[] = n.status === 'dropped' ? ['dropped', 'planned'] : ['planned', 'specified', ...(n.hasUi ? ['designed' as const] : []), 'dropped'];
+    body = <>
+      <Select label="Status" size="sm" value={n.status} onChange={v => void set(v)}
+        options={opts.map(s => ({ value: s, label: `${glyph(n.level, s)} ${STATUS_LABEL[s]}`, text: STATUS_LABEL[s] }))} />
+      <span className="hint">{n.status === 'dropped' ? 'Not built.' : 'Ready is set with Mark Ready below.'}</span>
+    </>;
+  } else if (n.status === 'ready') {
+    const back: RoadmapStatus = n.hasUi ? 'designed' : 'specified';
+    body = <>
+      <StatusWord level={n.level} status="ready" />
+      {open ? <span className="hint">· {ticketLink}</span>
+        : <><span className="hint">· {blocked ? 'no ticket until its dependencies are Done' : 'the CTO can cut its ticket'}</span>
+            <Button size="sm" onClick={() => void set(back)} data-tip="Takes it out of Build's queue">Back to {STATUS_LABEL[back]}</Button></>}
+    </>;
+  } else {
+    body = <><StatusWord level={n.level} status={n.status} /><span className="hint">· from Build{ticket ? <> · {ticketLink}</> : null}</span></>;
+  }
+  return (
+    <>
+      <div className="pl-statusline">{body}</div>
+      {error && <p className="field-error" role="alert">{error}</p>}
+    </>
+  );
+}
+
+/** The Path to Ready: one line per requirement (server readiness steps), each failing line with the action that fixes it. */
+function PathToReady({ node: n, r, onEditAcceptance, onTab }: { node: RoadmapNode; r: Readiness; onEditAcceptance: () => void; onTab: (t: ColumnTab) => void }) {
+  const [busy, setBusy] = useState(false);
+  const editable = ['planned', 'specified'].includes(n.status);
+  const requireUi = (v: boolean) => void attempt(async () => { await api.updateRoadmapItem(n.id, { hasUi: v }); await loadRoadmap(); });
+  const requireTech = (v: boolean) => void attempt(async () => { await api.updateRoadmapItem(n.id, { needsTechDesign: v }); await loadRoadmap(); });
+  const ready = async () => {
+    setBusy(true);
+    const res = await attempt(() => api.markRoadmapReady(n.projectId, [n.id]));
+    setBusy(false);
+    if (!res) return;
+    const one = res.results[0];
+    if (one?.ok) { toast('Marked Ready', 'info'); await loadRoadmap(); } else if (one) toast(one.error ?? 'Refused');
+  };
+  const open = r.steps.filter(s => !s.passed).length;
+  return (
+    <section className="pl-section" aria-label="Path to Ready">
+      <div className="pl-h-row"><h4 className="pl-h">Path to Ready</h4><span className="hint">{open ? `${open} to go` : 'every gate passes'}</span></div>
+      <ul className="pl-steps">
+        {r.steps.map(s => <StepRow key={s.key} step={s} node={n} onEditAcceptance={onEditAcceptance} onTab={onTab} />)}
+      </ul>
+      <div className="pl-requires">
+        <Checkbox label="Has a user interface" checked={n.hasUi} disabled={!editable} onChange={e => requireUi(e.target.checked)}
+          data-tip={editable ? 'Its design is linked and approved before Ready' : 'Changes only while Planned or Specified'} />
+        <Checkbox label="Needs a technical design" checked={n.needsTechDesign} disabled={!editable} onChange={e => requireTech(e.target.checked)}
+          data-tip={editable ? 'An approved technical design is linked before Ready' : 'Changes only while Planned or Specified'} />
+      </div>
+      <div className="pl-ready-row">
+        <Button variant="primary" size="sm" disabled={!r.canMarkReady} loading={busy} onClick={() => void ready()}
+          data-tip={r.canMarkReady ? (n.hasUi && n.status !== 'designed' ? 'Records Designed, then Ready' : 'The CTO can cut its ticket') : 'Every line above must pass first'}>Mark Ready</Button>
+        {!r.canMarkReady && <span className="hint">{open} line{open === 1 ? '' : 's'} still open</span>}
+      </div>
+    </section>
+  );
+}
+
+function StepRow({ step: s, node: n, onEditAcceptance, onTab }: { step: ReadyStep; node: RoadmapNode; onEditAcceptance: () => void; onTab: (t: ColumnTab) => void }) {
+  const label = s.key === 'acceptance' && s.passed ? `${n.acceptance.length} acceptance criteri${n.acceptance.length === 1 ? 'on' : 'a'}` : s.label;
+  let fix: ReactNode = null;
+  if (!s.passed && !s.pending) {
+    if (s.fix === 'edit_acceptance') fix = <Button size="sm" onClick={onEditAcceptance}>Add criteria</Button>;
+    else if (s.fix === 'link_spec') fix = <LinkPicker kind="spec" itemId={n.id} label="Link spec…" />;
+    else if (s.fix === 'link_design') fix = <LinkPicker kind="design" itemId={n.id} label="Link design…" />;
+    else if (s.fix === 'link_tech') fix = <LinkPicker kind="tech" itemId={n.id} label="Link tech design…" />;
+    else if (s.documentId) fix = <Button size="sm" onClick={() => void openDocument(s.gate, s.documentId!, onTab)}
+      data-tip="Open the document to review and approve it">Review…</Button>;
+  }
+  return (
+    <li className={cx('pl-step', s.passed ? 'is-pass' : s.pending ? 'is-pending' : 'is-fail')}>
+      <span className="pl-step-mark" aria-hidden="true">{s.passed ? '✓' : s.pending ? '·' : '✗'}</span>
+      <span className="pl-step-text">
+        <span>{label}</span>
+        {!s.passed && <span className="hint">{s.pending ? 'after the line above' : s.ownerOnly ? `needs you: ${s.missing}` : `needs ${s.missing}`}</span>}
+      </span>
+      {fix}
+    </li>
+  );
+}
+
+/** A linked document opens where it lives: a spec in Define, a design in Design, a technical design in this column. */
+async function openDocument(gate: GateKey, documentId: string, onTab: (t: ColumnTab) => void, section?: string) {
+  if (gate === 'tech') { onTab('tech'); await attempt(() => selectDoc(documentId)); return; }
+  await goToStage(gate === 'spec' ? 'define' : 'design');
+  if (gate === 'spec') setDefineView('spec');
+  await openSpecLink(documentId, section);
+}
+
+/** The project's linkable documents (titles, versions, sections), fetched once per roadmap change. */
+function useLinkTargets(): RoadmapLinkTarget[] | null {
+  const pid = useStore(s => s.activeProjectId);
+  const seq = useStore(s => s.roadmap?.lastSeq);
+  const [docs, setDocs] = useState<RoadmapLinkTarget[] | null>(null);
+  useEffect(() => {
+    if (!pid) return;
+    let live = true;
+    void api.roadmapLinkTargets(pid).then(r => { if (live) setDocs(r.documents); }).catch(() => {});
+    return () => { live = false; };
+  }, [pid, seq]);
+  return docs;
+}
+
+const LINK_NOUN = { spec: 'Spec', design: 'Design', tech: 'Technical design' } as const;
+function DocLink({ type, docId, section, version, onTab }: { type: GateKey; docId: string; section?: string; version?: number; onTab: (t: ColumnTab) => void }) {
+  const docs = useLinkTargets();
+  const d = docs?.find(x => x.id === docId);
+  const sec = section ? section.split(' > ').slice(d ? 1 : 0).join(' › ') || section : '';
+  return (
+    <li>
+      <span className="hint">{LINK_NOUN[type]}: </span>
+      <LinkButton onClick={() => void openDocument(type, docId, onTab, section)}>{d?.title ?? (docs ? 'removed document' : '…')}{sec ? ` › ${sec}` : ''}</LinkButton>
+      {d && <span className="hint"> · {d.approvedNumber != null ? `approved v${d.approvedNumber}` : 'not approved'}{version != null && d.headNumber != null && d.headNumber > version ? ` · linked at v${version}, now v${d.headNumber}` : ''}</span>}
+    </li>
+  );
+}
+
+// ------------------------------------------------------------------ pickers (explicit lists, substring filter)
+
+interface PickOption { id: string; label: string; secondary?: string }
+/** A filter box over a fixed list (case-insensitive substring of the label); ↑↓ move, Enter picks, Esc closes. */
+function PickList({ options, onPick, placeholder, empty }: { options: PickOption[]; onPick: (o: PickOption) => void; placeholder: string; empty: string }) {
+  const [q, setQ] = useState('');
+  const [active, setActive] = useState(0);
+  const shown = options.filter(o => o.label.toLowerCase().includes(q.trim().toLowerCase()));
+  const listId = useRef(`pl-pick-${Math.random().toString(36).slice(2, 8)}`).current;
+  return (
+    <div className="pl-pick">
+      <input className="control" autoFocus value={q} placeholder={placeholder} aria-label={placeholder} role="combobox" aria-expanded="true"
+        aria-controls={listId} aria-activedescendant={shown[active] ? `${listId}-${active}` : undefined}
+        onChange={e => { setQ(e.target.value); setActive(0); }}
+        onKeyDown={e => {
+          if (is('tree.down', e)) { e.preventDefault(); setActive(a => Math.min(shown.length - 1, a + 1)); }
+          else if (is('tree.up', e)) { e.preventDefault(); setActive(a => Math.max(0, a - 1)); }
+          else if (e.key === 'Enter' && shown[active]) { e.preventDefault(); onPick(shown[active]); }
+        }} />
+      <ul className="pl-pick-list" role="listbox" id={listId} aria-label={placeholder}>
+        {shown.map((o, k) => (
+          <li key={o.id} id={`${listId}-${k}`} role="option" aria-selected={k === active} className={cx('pl-pick-opt', k === active && 'is-active')}
+            onMouseEnter={() => setActive(k)} onMouseDown={e => { e.preventDefault(); onPick(o); }}>
+            <span>{o.label}</span>{o.secondary && <span className="pl-pick-sec">{o.secondary}</span>}
+          </li>
+        ))}
+        {!shown.length && <li className="pl-pick-empty hint">{empty}</li>}
+      </ul>
+    </div>
+  );
+}
+
+/** Link the item to a document of one kind, at a section (the document's own headings) or the whole document. */
+function LinkPicker({ kind, itemId, label }: { kind: 'spec' | 'design' | 'tech'; itemId: string; label: string }) {
+  const pid = useStore(s => s.activeProjectId);
+  const [docs, setDocs] = useState<RoadmapLinkTarget[] | null>(null);
+  const noun = kind === 'spec' ? 'spec' : kind === 'design' ? 'design document' : 'technical design';
+  return (
+    <Popover kind="dialog" label={label} width={380} placement="bottom-end"
+      onOpenChange={o => { if (o && pid) void api.roadmapLinkTargets(pid).then(r => setDocs(r.documents)).catch(e => toast((e as Error).message)); }}
+      trigger={({ triggerProps }) => <Button size="sm" {...triggerProps}>{label}</Button>}>
+      {close => !docs ? <p className="hint pl-pick-empty">Loading…</p> : (
+        <PickList placeholder={`Find a ${noun} section…`} empty={docs.some(d => d.kind === kind) ? 'No section matches.' : `No ${noun} in this project yet.`}
+          options={docs.filter(d => d.kind === kind).flatMap(d => [
+            { id: `${d.id}|`, label: d.title, secondary: `whole document · ${d.approvedNumber != null ? `approved v${d.approvedNumber}` : 'not approved'}` },
+            ...d.sections.map(sec => ({ id: `${d.id}|${sec}`, label: `${d.title} › ${sec.split(' > ').slice(1).join(' › ') || sec}`, secondary: 'section' })),
+          ])}
+          onPick={async o => {
+            const [ref, section] = o.id.split('|');
+            close();
+            if (await attempt(() => api.addRoadmapLink(itemId, { type: kind, ref, ...(section ? { section } : {}) }))) await loadRoadmap();
+          }} />
+      )}
+    </Popover>
+  );
+}
+
+/** Depends on (owner-editable: add from the roadmap, remove) and Blocks (read-only), with each item's status. */
+function Dependencies({ node: n, r, index }: { node: RoadmapNode; r?: Readiness; index: Map<string, Place> }) {
+  const deps = n.dependsOn.map(id => ({ id, node: index.get(id)?.node }));
+  const blocks = (r?.blocks ?? []).map(id => index.get(id)?.node).filter((x): x is RoadmapNode => !!x);
+  const unfinished = new Set(r?.blockedBy ?? []);
+  const save = (dependsOn: string[]) => void attempt(async () => { await api.updateRoadmapItem(n.id, { dependsOn }); await loadRoadmap(); });
+  const own = new Set([n.id, ...collectIds(n)]);
+  const options: PickOption[] = [...index.values()].filter(p => !own.has(p.node.id) && !n.dependsOn.includes(p.node.id))
+    .map(p => ({ id: p.node.id, label: p.node.title, secondary: `${LEVEL_LABEL[p.node.level]} · ${STATUS_LABEL[p.node.effectiveStatus]}` }));
+  return (
+    <section className="pl-section" aria-label="Dependencies">
+      <div className="pl-h-row">
+        <h4 className="pl-h">Depends on</h4>
+        <Popover kind="dialog" label="Add a dependency" width={380} placement="bottom-end"
+          trigger={({ triggerProps }) => <LinkButton {...triggerProps}>Add…</LinkButton>}>
+          {close => <PickList placeholder="Find an item…" empty="No item matches." options={options}
+            onPick={o => { close(); save([...n.dependsOn, o.id]); }} />}
+        </Popover>
+      </div>
+      {deps.length ? (
+        <ul className="pl-deps">
+          {deps.map(d => (
+            <li key={d.id} className={cx(unfinished.has(d.id) && 'is-open')}>
+              {d.node ? <>
+                <StatusWord level={d.node.level} status={d.node.effectiveStatus} />
+                <LinkButton onClick={() => selectRoadmapItem(d.id)}>{d.node.title}</LinkButton>
+              </> : <span className="hint">(removed item: never blocks)</span>}
+              <span className="spacer" />
+              <IconButton icon="close" size="sm" label={`Remove the dependency on “${d.node?.title ?? 'removed item'}”`} onClick={() => save(n.dependsOn.filter(x => x !== d.id))} />
+            </li>
+          ))}
+        </ul>
+      ) : <p className="hint">Nothing. It can be built on its own.</p>}
+      {unfinished.size > 0 && isLeaf(n) && <p className="hint pl-note">Build starts it only when every dependency is Done.</p>}
+      {blocks.length > 0 && <>
+        <h4 className="pl-h">Blocks</h4>
+        <ul className="pl-deps">{blocks.map(b => (
+          <li key={b.id}><StatusWord level={b.level} status={b.effectiveStatus} /><LinkButton onClick={() => selectRoadmapItem(b.id)}>{b.title}</LinkButton></li>
+        ))}</ul>
+      </>}
+    </section>
+  );
+}
+const collectIds = (n: RoadmapNode): string[] => n.children.flatMap(c => [c.id, ...collectIds(c)]);
+
+// ------------------------------------------------------------------ column: technical design
+
+/** The Engineering room's document: the project's technical design (explicit kind 'tech'), or how to get one. */
+function TechDesignTab({ onAsk }: { onAsk: (text: string) => void }) {
+  const docs = useStore(s => s.docs);
+  const selectedDoc = useStore(s => s.selectedDocId);
+  const steps = useStore(s => s.stageSummary?.plan.needsTechDesign ?? 0);
+  const tech = docs.filter(d => d.kind === 'tech');
+  const current = docs.find(d => d.id === selectedDoc);
+  // Show a technical design here unless a document was opened on purpose (a chip or a link).
+  useEffect(() => { if (tech.length && (!current || current.kind !== 'tech') && !getState().docFocus) void attempt(() => selectDoc(tech[0].id)); }, [tech.length, current?.id]);
+  if (!tech.length) {
+    return (
+      <EmptyState icon="doc" title="No technical design yet"
+        action={<Button size="sm" onClick={() => onAsk('Write the technical design for the steps that need one: storage, interfaces and the order of the work.')}>Ask in the Engineering chat</Button>}>
+        {steps ? `${steps} step${steps === 1 ? ' needs' : 's need'} an approved technical design before Ready.` : 'Steps marked “Needs a technical design” link to it before Ready.'}
+      </EmptyState>
+    );
+  }
+  return <div className="ws-doc pl-tech"><DocumentsTab /></div>;
+}
