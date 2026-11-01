@@ -13,7 +13,7 @@ import {
   ROADMAP_STATUSES, type RoadmapEvent, type RoadmapItem, type RoadmapLevel, type RoadmapLink, type RoadmapNode, type RoadmapStage, type RoadmapStatus,
 } from '../types.ts';
 import { participantInk, timeLabel } from '../lib.ts';
-import { Button, Checkbox, EmptyState, HelpPanel, HelpToggle, IconButton, RowButton, Segmented, Select, SidePane, confirmAction, cx, SectionHeader, LinkButton, ParticipantName, Tag, useSidePane } from '../ui/index.ts';
+import { Button, Checkbox, EmptyState, HelpPanel, HelpToggle, IconButton, RowButton, Segmented, Select, SidePane, confirmAction, cx, SectionHeader, LinkButton, ParticipantName, Tag, useSidePane, Twisty } from '../ui/index.ts';
 import { scrollMotion } from '../theme.ts';
 import { is } from '../shortcuts.ts';
 
@@ -438,7 +438,7 @@ function RowView({ row, selected, next, changed, focused, collapsed, tabbable, o
       <span className="rm-glyph" data-tip={tip} aria-label={tip}>{glyph(n.level, s)}</span>
       <span className="rm-title">
         {parent && (
-          <span className="rm-twisty" aria-hidden="true" onClick={e => { e.stopPropagation(); onToggle(); }}>{collapsed ? '▸' : '▾'}</span>
+          <Twisty open={!collapsed} onClick={e => { e.stopPropagation(); onToggle(); }} />
         )}
         <span className="rm-title-text">{n.title}</span>
         {collapsed && <span className="rm-hidden-count"> +{countDescendants(n)}</span>}

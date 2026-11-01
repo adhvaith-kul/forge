@@ -95,7 +95,7 @@ export function MetaLine({ children, className, tone, as: Tag = 'span' }: { chil
   return <Tag className={cx('meta-line', tone && `tone-${tone}`, className)}>{children}</Tag>;
 }
 
-/** The ▸/▾ marker of an expandable row. */
-export function Twisty({ open }: { open: boolean }) {
-  return <span className="twisty" aria-hidden="true">{open ? '▾' : '▸'}</span>;
+/** The chevron of an expandable row: right when closed, down when open (`open` undefined = no chevron, keeps the space). */
+export function Twisty({ open, onClick }: { open: boolean | undefined; onClick?: (e: React.MouseEvent) => void }) {
+  return <span className={cx('twisty', open && 'is-open', open === undefined && 'is-none')} aria-hidden="true" onClick={onClick} />;
 }
