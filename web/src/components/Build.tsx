@@ -3,7 +3,7 @@
 // Tickets, Merges and the CTO. Settings (reviews and merging, the CTO) sit behind the gear.
 import { useState } from 'react';
 import { selectBuildTab, useStore, type BuildTab } from '../store.ts';
-import { Card, EmptyState, IconButton, Tabs } from '../ui/index.ts';
+import { Card, EmptyState, IconButton, Tabs, cx } from '../ui/index.ts';
 import { MergeCardView, MergeFeed } from './Merge.tsx';
 import { OverviewTab } from './build/Overview.tsx';
 import { TeamTab } from './build/Team.tsx';
@@ -39,8 +39,8 @@ export function BuildView() {
         { id: 'cto', label: 'CTO', count: openQuestions },
       ]} />
       {settingsOpen && <BuildSettingsDialog onClose={() => setSettingsOpen(false)} />}
-      <div className="work-scroll">
-        <div className={`work-inner build-${tab}-wrap`}>
+      <div className={cx('page-scroll', tab === 'cto' && 'is-fill')}>
+        <div className={`page build-${tab}-wrap`}>
           {!ready ? <p className="hint work-loading">Loading…</p>
             : tab === 'overview' ? <OverviewTab />
               : tab === 'team' ? <TeamTab />

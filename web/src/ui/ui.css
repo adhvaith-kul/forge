@@ -198,7 +198,7 @@ select.control, .field select, .kb-form select { padding-right: 3ch; }
 /* ---------- Dialog & Sheet: a framed window with a title bar ---------- */
 .dialog-backdrop { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; padding: var(--s-6); background: var(--scrim); }
 .dialog {
-  width: min(500px, 100%); max-height: calc(100vh - 48px); display: flex; flex-direction: column; overflow: hidden;
+  width: min(500px, 100%); max-height: calc(100vh - 48px); /* ui-allow: a modal keeps a margin to the window edge */ display: flex; flex-direction: column; overflow: hidden;
   background: var(--canvas); border: 1px solid var(--frame); border-radius: var(--r-pane);
 }
 .dialog-lg { width: min(760px, 100%); }
@@ -453,3 +453,14 @@ select.control, .field select, .kb-form select { padding-right: 3ch; }
 .twisty.is-open { transform: rotate(90deg); }
 .twisty.is-none { visibility: hidden; }
 :is(button, [role="button"], [role="treeitem"], .row-btn):hover > .twisty, .twisty:hover { background: var(--ink-2); }
+
+/* Page: the shared frame for full-width stage pages (Usage, Settings, Plan, Build). One scroll area; inside it one content
+   column, capped at --page-max and CENTRED (spare width on a big monitor becomes equal margins, never a gap on the right).
+   scrollbar-gutter on both edges keeps the centring symmetric when a scrollbar appears. Sizes come from the layout —
+   no "100vh − Npx" guesses anywhere. */
+.page-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable both-edges; }
+.page { width: 100%; max-width: var(--page-max); margin-inline: auto; padding: var(--s-4) var(--pane-gutter) var(--s-8);
+  display: flex; flex-direction: column; gap: var(--s-6) var(--sx-4); min-width: 0; }
+/* A page whose content fills the visible height (its own columns scroll, the page does not): the page stretches. */
+.page-scroll.is-fill { overflow-y: hidden; display: flex; flex-direction: column; }
+.page-scroll.is-fill > .page { flex: 1; min-height: 0; }
