@@ -114,6 +114,8 @@ export interface State {
   wrapUpOpen: boolean;
   /** Define's view (header switch): the spec with the conversation in a column, or the conversation full width. */
   defineView: 'spec' | 'chat';
+  /** PLAN — Plan's view switch: the Roadmap (tree-table + column) or the Engineering chat full width. */
+  planView: 'roadmap' | 'chat';
   /** The active project's rooms (one per discussion stage) with their chapters (GET /projects/:id/rooms). */
   rooms: RoomView[] | null;
   /** Past chapters the owner unfolded in the room's scroll (their dividers are expanded). */
@@ -198,6 +200,7 @@ let state: State = {
   libraryTab: (typeof location === 'undefined' ? undefined : libraryFromPath(location.pathname)?.tab) ?? 'knowledge',
   wrapUpOpen: false,
   defineView: readPref<'spec' | 'chat'>('view.define', 'spec'),
+  planView: readPref<'roadmap' | 'chat'>('view.plan', 'roadmap'),
   settingsTab: (typeof location === 'undefined' ? undefined : settingsTabFromPath(location.pathname)) ?? 'appearance',
   settings: null,
   usage: null, usageDays: 7, usageLoadedAt: null, people: {},
@@ -632,19 +635,22 @@ export async function loadReview() {
 
 /** Define's view switch (remembered in this browser). */
 export function setDefineView(v: 'spec' | 'chat') { writePref('view.define', v); setState({ defineView: v }); }
+/** PLAN — Plan's view switch (remembered in this browser). */
+export function setPlanView(v: 'roadmap' | 'chat') { writePref('view.plan', v); setState({ planView: v }); }
 
 /**
  * Whether the open page still has the LEGACY side pane (DocsPane): the Design and Plan rooms, until their stage bodies
  * replace it. Define is built on StageWorkspace and has none.
  */
-export const hasLegacyPane = (s: Pick<State, 'appView' | 'groupView'> = state) => s.appView === 'main' && currentStage(s) !== 'define';
+export const hasLegacyPane = (s: Pick<State, 'appView' | 'groupView'> = state) => s.appView === 'main' && currentStage(s) !== 'define' && currentStage(s) !== 'plan';
 
 /** Where a pane tab's content lives on pages without the legacy pane (explicit, one place per tab). */
 function openWithoutPane(tab: RightTab) {
   if (tab === 'review') openInbox();
   else if (tab === 'knowledge' || tab === 'sources') openLibrary(tab);
   else if (tab === 'roadmap') openRoadmapView();
-  else setDefineView('spec');
+  // PLAN: Plan shows documents in its own Technical design tab (it follows docFocus / the selected document).
+  else if (currentStage() !== 'plan') setDefineView('spec');
 }
 
 export function setRightTab(tab: RightTab) {
@@ -935,14 +941,16 @@ export async function goToStage(stage: StageId) {
   await attempt(() => openRoom(pid, stage, 'push'));
 }
 
-/** Plan's Roadmap view (the full editor), optionally with a stage filter. */
+/**
+ * Plan's Roadmap view: the Engineering room's page with the roadmap as its main surface (PLAN — Plan is one page; its URL
+ * is the room's chapter URL, like Define), optionally with a stage filter.
+ */
 export function openRoadmapView(planFilter?: PlanFilter) {
   const pid = state.activeProjectId;
   if (!pid) return;
   if (planFilter) setRoadmapStage(planFilter);
-  setState({ appView: 'roadmap', sidebarOpen: false });
-  const path = roadmapPath(pid, planFilter);
-  if (location.pathname + location.search !== path) history.pushState(null, '', path);
+  setPlanView('roadmap');
+  if (state.appView !== 'main' || currentStage() !== 'plan') void attempt(() => openRoom(pid, 'plan', 'push'));
   void loadRoadmap().catch(() => {});
 }
 
@@ -1090,10 +1098,11 @@ async function openStageFromUrl(path: string): Promise<boolean> {
       return;
     }
     if (plan) {
+      // PLAN: /plan (and the old /roadmap) open the Engineering room's page on the Roadmap view.
       const filter = planFilterFromSearch(location.search);
       if (filter) setRoadmapStage(filter);
-      setState({ appView: 'roadmap' });
-      if (!/\/plan\/?$/.test(path)) history.replaceState(null, '', roadmapPath(projectId, planFilterFromSearch(location.search)));
+      setPlanView('roadmap');
+      await openRoom(projectId, 'plan', 'replace');
       void loadRoadmap().catch(() => {});
     }
   });

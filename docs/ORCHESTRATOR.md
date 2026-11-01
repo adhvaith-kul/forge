@@ -110,6 +110,10 @@ Each call requires a one-line `reason` and records the message it came from. The
   - `ticket`, `pr` and `commit` links;
   - new **steps** under a feature (implementation sub-tasks), marked created by the orchestrator.
 - **Never** edits titles, acceptance criteria or structure above step level; it asks the owner instead.
+- **Dependencies are honoured:** a ticket is cut only from a Ready leaf whose dependencies are all Done (or removed from
+  the roadmap; a Dropped dependency still blocks until the owner removes it). `ticket_create` refuses otherwise, naming
+  each unfinished dependency, and the CTO's brief and `roadmap_get` list the Ready steps that wait
+  (`roadmap.ts unfinishedDependencies`, the same rule as Plan's "Blocked by" and Next up).
 
 ### 2.6 Display rules (fixed, no guessing)
 - **Next up:**

@@ -105,7 +105,7 @@ test('eligible change: the CTO merges it into the base branch in the app\'s clon
   assert.equal(app.tickets.get(t.id)!.state.phase, 'merged');
   assert.equal(app.roadmap.item(item.id)!.status, 'done');
   const done = app.roadmap.events(s.p.id).filter(e => e.itemId === item.id && e.action === 'status').at(-1)!;
-  assert.deepEqual(done.evidence, { mergeCommit: sha, checksPassed: true });
+  assert.deepEqual(done.evidence, { mergeCommit: sha, checksPassed: true, ticketId: t.id });
   assert.match(done.actor, /^orchestrator/);
   const row = app.merger.row(m.id)!;
   assert.equal(row.status, 'merged'); assert.equal(row.mergedBy, 'cto'); assert.equal(row.mergeCommit, sha);
@@ -165,7 +165,7 @@ test('the owner decides: the CTO cannot merge what waits for the owner; approval
   // No checks ran, so Done is the owner's (with the merge commit), not the orchestrator's evidence.
   const done = app.roadmap.events(s.p.id).filter(e => e.itemId === A.item.id && e.action === 'status').at(-1)!;
   assert.equal(done.actor, 'owner');
-  assert.deepEqual(done.evidence, { mergeCommit: merged.mergeCommit, checksPassed: false });
+  assert.deepEqual(done.evidence, { mergeCommit: merged.mergeCommit, checksPassed: false, ticketId: A.t.id });
 
   // Reject: the note becomes the worker's findings for output 2; the candidate is closed.
   const B = await s.ticket('Reject me');

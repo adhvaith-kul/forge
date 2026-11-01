@@ -365,6 +365,7 @@ if (!app.store.projects().length) {
   await app.rooms.ensure(project.id);
   seedChapters(project.id);
   seedDecisions(project.id);
+  seedPlan(project.id);
 }
 // Every project has its rooms (the server also does this at startup, before this seed ran).
 for (const p of app.store.projects()) await app.rooms.ensure(p.id);
@@ -405,6 +406,54 @@ function seedDecisions(projectId: string) {
  * confirmed title and summary, and in the Design room one closed chapter waiting for the owner to confirm the designer's
  * proposal (the amber bar above the composer). Chapters are discussions; their dates are set explicitly.
  */
+/**
+ * Dev-only: Plan's states for the playground — the Engineering room's technical design (approved v1), and Scoring's steps
+ * in each view: one to mark Ready that has a UI (Mark Ready records Designed then Ready), one to mark Ready that waits on a
+ * dependency, one blocked on links (a design and a technical design), next to the seeded Ready step that waits on an
+ * unfinished dependency.
+ */
+function seedPlan(projectId: string) {
+  const rm = new Roadmap(app.db);
+  const eng = app.store.groups(projectId).find(g => g.stage === 'plan');
+  if (!eng) return;
+  const tl = app.store.participants(eng.id).find(p => /tech/i.test(p.roleTitle ?? '')) ?? app.store.participants(eng.id)[0];
+  const chapter = app.store.discussions(eng.id).find(d => d.status !== 'ended') ?? app.store.discussions(eng.id)[0];
+  const byTl: Actor = tl && chapter ? { kind: 'model', participantId: tl.id, discussionId: chapter.id, runId: 'seed-plan' } : { kind: 'owner' };
+  const { artifact: tech, version } = app.artifacts.create({ projectId, groupId: eng.id, discussionId: chapter?.id ?? null, kind: 'tech', authorKind: 'agent',
+    participantId: tl?.id ?? null, title: 'Assessment engine — technical design', content: techDesign() });
+  app.artifacts.approveVersion(version.id);
+  const spec = app.artifacts.list(projectId).find(a => a.title === 'Assessment engine spec')!;
+  const design = app.artifacts.list(projectId).find(a => a.kind === 'design');
+  const leaf = (title: string) => rm.tree(projectId).flatMap(function all(n): ReturnType<Roadmap['tree']> { return [n, ...n.children.flatMap(all)]; }).find(n => n.title === title);
+  const score = leaf('Score at submission');
+  const partial = leaf('Partial credit for multi-select');
+  const rescore = leaf('Re-score job when a rubric changes');
+  if (!score || !partial || !rescore) return;
+  // Score at submission: has a UI, specified, its design approved → Mark Ready (Designed, then Ready).
+  if (design) rm.addLink(score.id, byTl, { type: 'design', ref: design.id, section: 'Results' }, 'The results screen shows the stored score');
+  // Re-score job: no UI, needs the technical design (linked, approved) → Mark Ready; it waits on Score at submission.
+  rm.update(rescore.id, byTl, { hasUi: false, needsTechDesign: true, acceptance: ['Original score rows are never changed', 'A re-score writes new rows with the new rubric version'],
+    dependsOn: [score.id] }, 'Batch job, no screens; storage is in the technical design');
+  rm.addLink(rescore.id, byTl, { type: 'spec', ref: spec.id, section: 'Scoring' }, 'Spec section agreed');
+  rm.addLink(rescore.id, byTl, { type: 'tech', ref: tech.id, section: 'Re-scoring' }, 'Covered in the technical design');
+  // Partial credit: specified with a UI and a technical design still to link → Blocked.
+  rm.update(partial.id, byTl, { needsTechDesign: true, acceptance: ['Each option scores its share of the question'], dependsOn: [score.id] }, 'Needs the score storage first');
+  rm.addLink(partial.id, byTl, { type: 'spec', ref: spec.id, section: 'Scoring' }, 'Spec section agreed');
+  rm.setStatus(partial.id, byTl, 'specified', 'Acceptance criteria and spec section are in place');
+}
+
+function techDesign() { return `# Assessment engine — technical design
+
+## Storage
+Attempts and scores are append-only tables. A score row carries \`rubric_version_id\`; corrections are new rows.
+
+## Scoring at submission
+The submit handler scores synchronously inside the attempt's transaction (p95 under 300 ms at 50 questions).
+
+## Re-scoring
+A batch job reads attempts scored with an older rubric version and writes new score rows in batches of 10,000.
+`; }
+
 function seedChapters(projectId: string) {
   type Line = [who: 'owner' | 0 | 1, text: string];
   type Seed = { title: string; summary: string; daysAgo: number; lines: Line[]; decisions?: string[]; proposed?: boolean };
@@ -957,9 +1006,8 @@ function seedWork(projectId: string, rm: Roadmap, id: (t: string) => string) {
   ], 4, 12);
   seedReview(a.id, ra1, 'gpt', 'gpt-6.1-sol', 1, 'changes', ['scripts/fix-attempt.ts still updates attempt rows in place', 'No test covers the import job']);
 
-  // B — Pin rubric version on each score: ticket cut, waiting for its dependency.
-  const b = t.create(projectId, id('Pin rubric version on each score'));
-  t.setInstructions(b.id, 'Add `rubric_version_id` (non-null) to `score`; backfill in batches of 10,000. Starts after *Append-only attempt log* merges.');
+  // B — Pin rubric version on each score: Ready, but no ticket — it depends on *Append-only attempt log*, which is not
+  // Done yet (tickets honour dependencies; Plan shows it as Ready and blocked).
 
   // C — Show worked solution after submit: approved, waiting to merge.
   const c = t.create(projectId, id('Show worked solution after submit'));
