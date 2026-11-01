@@ -46,8 +46,8 @@ export function SettingsView() {
       <div className="settings-tabs">
         <Tabs label="Settings" items={TABS} value={tab} onChange={selectSettingsTab} />
       </div>
-      <div className="work-scroll">
-        <div className="settings-inner">
+      <div className="page-scroll">
+        <div className="page settings-inner">
           {tab === 'appearance' && <AppearanceTab />}
           {tab === 'accounts' && <Card title="Accounts"><AccountsPanel /></Card>}
           {tab === 'defaults' && <DefaultsTab />}

@@ -43,6 +43,8 @@
   --ff-doc: "kern" 1, "liga" 1, "calt" 1;
   --measure-chat: 84ch;
   --measure-doc: 68ch;
+  /* Full-width stage pages (Usage, Settings, Plan, Build): content is capped at this width and centred; spare width is margin. */
+  --page-max: 1440px;
   /* The message box starts at three lines and grows with its text up to twelve. */
   --composer-min: calc(3 * var(--lh-ui) + 2 * var(--py-5)); --composer-max: calc(12 * var(--lh-ui) + 2 * var(--py-5));
 
