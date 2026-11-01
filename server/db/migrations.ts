@@ -810,7 +810,7 @@ CREATE TABLE decision_requests (
 );
 CREATE INDEX decision_requests_project ON decision_requests(project_id, status, created_at);
 `,
-  /* DEFINE — The room's document and the sections each document version changed (docs/ARCHITECTURE.md §6.7).
+  /* 19 — The room's document and the sections each document version changed (docs/ARCHITECTURE.md §6.7).
      groups.document_id: the room's one living document, explicit (the Spec view and the agents' "room document" read it;
      until now it was looked up as the room's oldest document of its stage's kind). Existing rooms get exactly that
      lookup's answer once, here; afterwards the first document created in a room becomes its document and the owner can
@@ -823,7 +823,7 @@ UPDATE groups SET document_id = (SELECT a.id FROM artifacts a WHERE a.group_id =
   LIMIT 1);
 ALTER TABLE artifact_versions ADD COLUMN sections TEXT;
 `,
-  /* DESIGN — Approval sets and screen notes (docs/ARCHITECTURE.md §6.5). An approval of the design is its own record: a set
+  /* 20 — Approval sets and screen notes (docs/ARCHITECTURE.md §6.5). An approval of the design is its own record: a set
      binds one approved document version to the screen versions approved with it, so screens can be approved without a new
      document version, and each screen appears once per set (the old design_approvals table could bind two versions of a
      screen to one document version). "Approved" = the document's latest set (highest rowid). Existing approvals move into
