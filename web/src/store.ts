@@ -472,7 +472,7 @@ export function setWindowWidth(w: number) {
 /** Pin the pane beside the chat (1180–1499px), or unpin it back to a drawer. Refused when the chat would get too narrow. */
 export function togglePanePinned() {
   const pinned = !state.panePinned;
-  if (pinned && !canPin(state.windowW)) { toast('The window is too narrow to pin the pane: the chat needs at least 560px beside it.', 'info'); return; }
+  if (pinned && !canPin(state.windowW)) { toast('The window is too narrow to pin the pane. The chat needs 560 px beside it.', 'info'); return; }
   writePref('panePinned', pinned);
   setState({ panePinned: pinned, docsOpen: pinned ? true : state.docsOpen });
 }
@@ -707,7 +707,7 @@ async function loadPeople(projectId: string, actors: string[]) {
 export function actorName(actor: string, people: State['people']): string {
   if (actor === 'owner') return 'You';
   if (actor.startsWith('orchestrator:')) return 'Orchestrator';
-  return people[actor]?.name ?? 'A participant';
+  return people[actor]?.name ?? 'An agent';
 }
 
 /** Open the roadmap in the side pane (optionally with one item's details open). */

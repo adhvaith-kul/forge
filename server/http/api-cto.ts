@@ -11,7 +11,7 @@ export function registerCtoRoutes(r: Router, deps: { store: Store; bus: EventBus
   const wrap = async <T>(fn: () => T | Promise<T>): Promise<T> => {
     try { return await fn(); } catch (e) { const s = (e as { status?: number }).status; throw s && !(e instanceof HttpError) ? new HttpError(s, (e as Error).message) : e; }
   };
-  const project = (id: string) => { if (!store.project(id)) throw new HttpError(404, 'project not found'); return id; };
+  const project = (id: string) => { if (!store.project(id)) throw new HttpError(404, 'Project not found.'); return id; };
   const text = (v: unknown, n: string) => { if (typeof v !== 'string') throw new HttpError(400, `${n} must be a string`); return v; };
   const changed = (projectId: string) => bus.emit({ type: 'cto.updated', projectId, what: 'memory' });
 

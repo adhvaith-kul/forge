@@ -21,10 +21,10 @@ export const SHORTCUT = {
   pane: (n: number) => digitKeys('app.pane', n),
 };
 
-/** Small dot shown on a project while GPT or Claude is working in it. */
+/** Small dot shown on a project while any of its agents is replying. */
 function WorkingDot({ count }: { count: number }) {
   if (!count) return <span className="proj-dot-slot" aria-hidden="true" />;
-  return <span className="proj-dot" role="img" aria-label="Working" data-tip={`GPT/Claude working (${count} ${count === 1 ? 'turn' : 'turns'})`} />;
+  return <span className="proj-dot" role="img" aria-label="Working" data-tip={`Agents working · ${count} ${count === 1 ? 'reply' : 'replies'} in progress`} />;
 }
 
 export function ProjectSwitcher({ onNewProject, onSettings, onQuickSwitch }: {
@@ -136,7 +136,7 @@ export function useProjectShortcuts(openQuick: () => void, dialogOpen: boolean) 
   }, [projects, openQuick, dialogOpen]);
 }
 
-/** The three panes, in the order of their numbered titles: [1] workspace, [2] discussion, [3] pane. */
+/** The three panes, in the order of their numbered titles: [1] sidebar, [2] chat, [3] side pane. */
 const PANES = ['.sidebar', '.chat', '.docs'];
 
 /**
@@ -181,7 +181,7 @@ export function ProjectSettingsDialog({ project, onClose }: { project: Project; 
   const archive = async () => {
     const yes = await confirmAction({
       title: `Archive ${project.name}?`,
-      body: 'It leaves the project list; its discussions, documents and knowledge are kept. You can restore it from Archived projects in the project menu.',
+      body: 'It is removed from the project list. Its chats, documents and knowledge are kept, and you can restore it from Archived projects in the project menu.',
       confirmLabel: 'Archive project', danger: true,
     });
     if (!yes) return;
@@ -199,7 +199,7 @@ export function ProjectSettingsDialog({ project, onClose }: { project: Project; 
         <Field label="Description" hint="Included in the project briefing.">
           <textarea rows={3} value={description} onChange={e => setDescription(e.target.value)} placeholder="What is this product or initiative?" />
         </Field>
-        <Field label="Project instructions" hint="Sent to every participant at the start of each discussion in this project.">
+        <Field label="Project instructions" hint="Every agent in this project receives these instructions.">
           <textarea rows={6} value={instructions} onChange={e => setInstructions(e.target.value)}
             placeholder="e.g. This is an adaptive learning platform for secondary schools. Prefer boring, proven technology." />
         </Field>

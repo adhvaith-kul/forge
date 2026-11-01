@@ -9,7 +9,7 @@ export const CTO_PARTICIPANT_ID = 'cto';
  */
 export const CTO_PERSON: Participant = {
   id: CTO_PARTICIPANT_ID, groupId: '', name: 'CTO', handle: 'CTO', provider: 'claude-cli', model: '', effort: null,
-  roleTitle: 'Runs Work', rolePrompt: '', color: 'var(--ink)', position: 999, active: true,
+  roleTitle: 'Chief Technology Officer', rolePrompt: '', color: 'var(--ink)', position: 999, active: true,
 };
 /** The people an owner message can address: the group's participants plus the CTO when its handle is free. */
 export function withCto(people: Participant[]): Participant[] {
@@ -124,8 +124,9 @@ export function participantInk(color?: string): string | undefined {
   return color ? `color-mix(in srgb, ${color} 55%, var(--ink))` : undefined;
 }
 
-export const ROLE_PRESETS: Record<string, { title: string; prompt: string }> = {
+export const ROLE_PRESETS: Record<string, { name: string; title: string; prompt: string }> = {
   pm: {
+    name: 'PM',
     title: 'Product Manager',
     prompt: `You lead product discovery and specification.
 - Clarify the problem, target users, scope and explicit non-goals before proposing solutions.
@@ -135,6 +136,7 @@ export const ROLE_PRESETS: Record<string, { title: string; prompt: string }> = {
 - Ask the technical lead for critique where feasibility or complexity is uncertain.`,
   },
   tl: {
+    name: 'Tech Lead',
     title: 'Technical Lead',
     prompt: `You own technical feasibility and architecture quality.
 - Probe implementation complexity, data and service design, edge cases and failure modes.
@@ -144,6 +146,7 @@ export const ROLE_PRESETS: Record<string, { title: string; prompt: string }> = {
 - Don't agree for the sake of agreement; preserve real disagreements for the owner.`,
   },
   critic: {
+    name: 'Reviewer',
     title: 'Critical Reviewer',
     prompt: `You stress-test ideas. Challenge assumptions and consensus, identify failure modes, evaluate alternatives independently, and surface unresolved risks. Be specific and constructive.`,
   },
@@ -154,19 +157,19 @@ export const EFFORT_LABEL: Record<string, string> = {
   none: 'None', minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max',
 };
 
-/** The discussion modes' names; `modeLabel` adds the automatic mode's turn limit ("Automatic, up to 3 turns"). */
-export const MODE_LABEL = { manual: 'Reply only when asked', auto: 'Automatic', settle: 'Until they settle' } as const;
+/** The reply modes' names; `modeLabel` adds the automatic mode's limit ("Automatic, up to 3 replies"). */
+export const MODE_LABEL = { manual: 'Only when addressed', auto: 'Automatic', settle: 'Until agreement' } as const;
 export const modeLabel = (mode: keyof typeof MODE_LABEL, limit: number) =>
-  mode === 'auto' ? `Automatic, up to ${limit} turn${limit === 1 ? '' : 's'}` : MODE_LABEL[mode];
+  mode === 'auto' ? `Automatic, up to ${limit} ${limit === 1 ? 'reply' : 'replies'}` : MODE_LABEL[mode];
 export const MODE_DESC = {
-  manual: 'Agents answer you; their questions to each other wait for your click.',
-  auto: 'Agents can ask each other, up to a limit per message.',
-  settle: 'Continues until they settle (agree), need you, or reach the ceiling.',
+  manual: 'Agents answer you directly; questions they raise for each other wait for your approval.',
+  auto: 'Agents also answer each other, up to a set number of automatic replies per message.',
+  settle: 'Agents answer each other until they agree, need your input, or reach the maximum number of replies.',
 } as const;
 
 export const REASON_LABEL: Record<string, string> = {
-  limit: 'turn limit reached', settled: 'settled', needs_owner: 'needs your input', repetitive: 'repeating',
-  wrap_up: 'wrapping up', stopped: 'stopped', ended: 'discussion ended', owner_intervened: 'you replied', mode_manual: 'manual mode',
+  limit: 'reply limit reached', settled: 'agents agreed', needs_owner: 'needs your input', repetitive: 'replies were repeating',
+  wrap_up: 'wrapping up', stopped: 'stopped', ended: 'chapter closed', owner_intervened: 'you replied', mode_manual: 'replies only when addressed',
 };
 
 /**

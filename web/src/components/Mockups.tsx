@@ -29,7 +29,7 @@ export function MockupsTab() {
     return (
       <div className="docs-body mockups-body">
         <EmptyState icon="doc" title="No design document yet">
-          The designer creates this discussion's design document, then adds one self-contained HTML mockup per screen.
+          The Designer creates it here when work begins, with an interactive mockup for each screen.
         </EmptyState>
       </div>
     );
@@ -119,7 +119,7 @@ function MockupPreview({ documentId }: { documentId: string }) {
         </p>
       )}
       {view.screens.length === 0 ? (
-        <EmptyState inline icon="doc" title="No mockups yet">The designer adds one self-contained HTML page per screen.</EmptyState>
+        <EmptyState inline icon="doc" title="No mockups yet">The Designer adds an interactive mockup for each screen.</EmptyState>
       ) : (
         <div className="mockup-layout">
           <ul className="mockup-screens" role="tablist" aria-label="Screens">

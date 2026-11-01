@@ -63,7 +63,7 @@ export function Sidebar({ onNewProject, onProviders, onProjectSettings, onQuickS
           onClick={() => (notReady > 0 ? onProviders() : openSettings())}>
           <Icon name="settings" size={14} />
           <span>Settings</span>
-          {notReady > 0 && <Status kind="review" dot tip={`${notReady} account${notReady === 1 ? '' : 's'} need${notReady === 1 ? 's' : ''} attention · Settings → Accounts`}>{notReady}</Status>}
+          {notReady > 0 && <Status kind="review" dot tip={`${notReady} account${notReady === 1 ? '' : 's'} need${notReady === 1 ? 's' : ''} attention · Settings › Accounts`}>{notReady}</Status>}
         </RowButton>
       </div>
     </nav>
@@ -94,7 +94,7 @@ function ChapterList({ room, current, projectId }: { room: RoomView; current: bo
     <div className="chapter-tree">
       <RowButton className="chapter-fold" aria-expanded={open} onClick={toggle} disabled={pending}
         data-tip={pending ? 'Stays open while a chapter waits for you to confirm its title' : undefined}
-        aria-label={`${open ? 'Hide' : 'Show'} the ${room.name} room's past chapters`}>
+        aria-label={`${open ? 'Hide' : 'Show'} past chapters of the ${room.name} chat`}>
         <Twisty open={open} />
         <span className="disc-topic">{past.length} past chapter{past.length === 1 ? '' : 's'}</span>
       </RowButton>
@@ -127,17 +127,17 @@ function ChapterList({ room, current, projectId }: { room: RoomView; current: bo
 
 const STAGE_NAME: Record<StageId, string> = { define: 'Define', design: 'Design', plan: 'Plan', build: 'Build' };
 const STAGE_HINT: Record<StageId, string> = {
-  define: 'The Product room: requirements and the spec, with the product manager and tech lead',
-  design: 'The Design room: flows, screens and mockups, with the designer and product manager',
-  plan: 'The Engineering room: the technical design and the roadmap, with the tech lead and product manager',
-  build: 'The CTO and its team: tickets, workers, reviews and merges',
+  define: 'Product chat: requirements and the spec, with the PM and Tech Lead',
+  design: 'Design chat: flows, screens and mockups, with the Designer and PM',
+  plan: 'Engineering chat: the technical design and the roadmap, with the Tech Lead and PM',
+  build: 'The CTO and its agents: tickets, workers, reviews and merges',
 };
 
 /** One stage of the assembly line: its number, name and one-line status (explicit, server-formatted). */
 function StageRow({ id, n, current, room, status }: { id: StageId; n: number; current: boolean; room?: string; status?: StageLine }) {
   return (
     <RowButton className="stage-row" current={current} aria-current={current ? 'page' : undefined} onClick={() => openStage(id)}
-      aria-label={room ? `${n} ${STAGE_NAME[id]}: the ${room} room` : undefined}
+      aria-label={room ? `${n} ${STAGE_NAME[id]}: ${room} chat` : undefined}
       data-tip={`${STAGE_HINT[id]} · ${digitKeys('app.stage', n)}`}>
       <span className="stage-num" aria-hidden="true">{n}</span>
       <span className="stage-name">{STAGE_NAME[id]}</span>
@@ -172,7 +172,7 @@ function HistorySearch({ projectId }: { projectId: string }) {
     <div className="search">
       <div className="search-box">
         <Icon name="search" size={14} />
-        <input value={q} onChange={e => setQ(e.target.value)} placeholder={`Search ${projectName ?? 'history'}…`} aria-label="Search discussion history"
+        <input value={q} onChange={e => setQ(e.target.value)} placeholder={`Search ${projectName ?? 'history'}…`} aria-label="Search chat history"
           onKeyDown={e => { if (e.key === 'Escape') setQ(''); }} />
         {q && <IconButton label="Clear search" icon="close" size="sm" onClick={() => setQ('')} />}
       </div>

@@ -44,7 +44,7 @@ function Pipeline({ tickets }: { tickets: Ticket[] }) {
   return (
     <Card title="Tickets in progress" count={active.length} label="Tickets in progress"
       actions={<LinkButton size="sm" onClick={() => selectBuildTab('tickets')}>All tickets</LinkButton>}>
-      {active.length === 0 ? <p className="hint">Nothing in progress. The CTO cuts tickets from <strong>Ready</strong> roadmap items.</p> : (
+      {active.length === 0 ? <p className="hint">Nothing in progress. The CTO creates tickets from <strong>Ready</strong> roadmap items.</p> : (
         <ul className="pipe-list">
           {active.map(t => {
             return (

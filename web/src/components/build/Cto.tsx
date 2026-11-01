@@ -87,7 +87,7 @@ function CtoChat({ cto, workMode }: { cto: CtoView; workMode: boolean }) {
     <div className="cto-chat">
       <div className="cto-scroll" ref={scroller}>
         {items.length === 0 && <>
-          <p className="hint cto-empty">Ask the CTO what is being built, what is blocked, or to plan the next tickets. It reads the roadmap, tickets and agent runs, and can only read the repository.</p>
+          <p className="hint cto-empty">Ask the CTO what is being built, what is blocked, or to plan the next tickets. It can read the roadmap, tickets, agent transcripts and the repository, but can't change code.</p>
           {workMode && <StarterChips stage="build" onPick={t => { setText(t); requestAnimationFrame(() => input.current?.focus()); }} />}
         </>}
         {items.map(i => i.kind === 'app' ? <p key={i.id} className="notice">{i.text}</p> : (
@@ -110,7 +110,7 @@ function CtoChat({ cto, workMode }: { cto: CtoView; workMode: boolean }) {
           <IconButton label="Send" icon="send" className="send-btn" disabled={!text.trim() || busy} onClick={() => void send()} />
         </div>
       ) : (
-        <p className="hint cto-off">The CTO takes messages when Work mode is on.</p>
+        <p className="hint cto-off">The CTO answers messages when Work mode is on.</p>
       )}
     </div>
   );
@@ -230,7 +230,7 @@ function CtoDecisions({ decisions }: { decisions: CtoDecision[] }) {
   );
   return (
     <div className="cto-section">
-      <div className="row"><span className="hint">The CTO cannot change a decision you made.</span><span className="spacer" />
+      <div className="row"><span className="hint">The CTO can't change a decision you made.</span><span className="spacer" />
         {!adding && <Button size="sm" onClick={() => setAdding(true)}>Record a decision</Button>}</div>
       {adding && <DecisionForm onDone={() => setAdding(false)} />}
       {inForce.length === 0 && !adding && <p className="hint">No decisions yet.</p>}

@@ -31,13 +31,13 @@
   position: absolute; top: -.75em; left: var(--pane-gutter); z-index: 2; padding: 0 1ch; background: var(--desk);
   font-size: var(--text-micro); line-height: 1.5; color: var(--ink-2); pointer-events: none; transition: color var(--t-fast) var(--ease);
 }
-.sidebar::before { content: "[1] workspace"; }
-.chat::before { content: "[2] discussion"; }
+.sidebar::before { content: "[1] sidebar"; }
+.chat::before { content: "[2] chat"; }
 .usage-main::before { content: "[2] usage"; }
-.rm-main::before { content: "[2] plan"; }
+.rm-main::before { content: "[2] roadmap"; }
 .work-main::before { content: "[2] work"; }
 .build-main::before { content: "[2] build"; }
-.docs::before { content: "[3] pane"; }
+.docs::before { content: "[3] side pane"; }
 /* The pane holding focus (click, Tab, or ⌥⌘1/2/3) gets the accent frame. */
 :is(.sidebar, .chat, .docs):focus-within { border-color: var(--accent); }
 :is(.sidebar, .chat, .docs):focus-within::before { color: var(--accent); }
@@ -233,6 +233,7 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .welcome ul { list-style: none; padding: 0; display: flex; flex-direction: column; gap: var(--s-2) var(--sx-2); }
 .welcome li { display: flex; align-items: center; gap: 1ch; flex-wrap: wrap; }
 .welcome-name { font-weight: var(--w-strong); }
+.welcome .welcome-label { margin-bottom: 0; color: var(--ink-3); font-size: var(--text-small); }
 .welcome-role { color: var(--ink-2); }
 .welcome-model { margin-left: auto; color: var(--ink-3); font-size: var(--text-small); }
 

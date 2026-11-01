@@ -97,8 +97,8 @@ export function TicketProgress({ t }: { t: Ticket }) {
   const s = t.state;
   return (
     <>
-      {s.attempt > 0 && <span className="num" data-tip="Attempt (of 2)">attempt {s.attempt}/{MAX_ATTEMPTS}</span>}
-      {s.output > 0 && <span className="num" data-tip="Output in this attempt (of 3)">output {s.output}/{MAX_OUTPUTS}</span>}
+      {s.attempt > 0 && <span className="num" data-tip="Attempt, out of 2">attempt {s.attempt}/{MAX_ATTEMPTS}</span>}
+      {s.output > 0 && <span className="num" data-tip="Output in this attempt, out of 3">output {s.output}/{MAX_OUTPUTS}</span>}
       <span className={`tk-phase ph-${s.phase}`}>{PHASE_LABEL[s.phase]}{s.paused ? ` · ${PAUSE_LABEL[s.paused.reason]}` : ''}</span>
     </>
   );
@@ -126,7 +126,7 @@ export async function toggleWorkMode(on: boolean, running: number) {
     body: `${running} running agent${running === 1 ? '' : 's'} will be stopped. Stopped agents are recorded as stopped, not failed; tickets keep their place.`,
   }))) return;
   const res = await attempt(() => setWorkMode(on));
-  if (res) toast(on ? 'Work mode on' : `Work mode off${res.stopped ? ` · stopped ${res.stopped}` : ''}`, 'info');
+  if (res) toast(on ? 'Work mode on' : `Work mode off${res.stopped ? ` · ${res.stopped} agent${res.stopped === 1 ? '' : 's'} stopped` : ''}`, 'info');
 }
 
 /** One line: the switch and "What this does"; the explanation opens below on request. */
@@ -141,7 +141,7 @@ export function WorkModeSwitch({ on, running }: { on: boolean; running: number }
       </div>
       {help && (
         <HelpPanel id={id}>
-          <p className="hint">On: the CTO takes your messages, cuts tickets from Ready roadmap items and starts workers and reviewers on your Claude and ChatGPT plans.</p>
+          <p className="hint">On: the CTO answers your messages, creates tickets from Ready roadmap items, and starts workers and reviewers on your Claude and ChatGPT plans.</p>
           <p className="hint">Off: nothing runs. Your roadmap, tickets and past transcripts stay readable.</p>
         </HelpPanel>
       )}

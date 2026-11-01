@@ -51,7 +51,7 @@ export function TeamChart({ team, cto, workMode, selected, onMerge, onAnswer, on
       tone={cs.tone === 'busy' ? 'live' : cs.tone === 'blocked' ? 'attention' : cs.tone === 'asleep' || cs.tone === 'off' ? 'quiet' : 'normal'}
       state={<><StateGlyph state={`cto-${cs.tone}`} claude /> {cs.label}</>}
       line2={`${cto.settings.model} · ${EFFORT_SHORT[cto.settings.effort] ?? cto.settings.effort}`} line3={<span className="hint">{cs.detail}</span>}
-      tip={team.cto ? tokensDetail(team.cto.tokens) : 'The CTO has not run yet'} onSelect={() => open(CTO_KEY)} />
+      tip={team.cto ? tokensDetail(team.cto.tokens) : 'The CTO hasn\'t started yet'} onSelect={() => open(CTO_KEY)} />
   );
 
   const head = (c: LaneColumn): ReactNode => {
@@ -113,7 +113,7 @@ export function TeamChart({ team, cto, workMode, selected, onMerge, onAnswer, on
         lanes={laneLabels(layout)}
         columns={layout.columns.map(c => ({ id: c.id, muted: c.muted, head: head(c), cells: layout.lanes.map(k => (c.cells[k] ? agentBox(c.cells[k]!, c) : null)) }))} />
       {layout.columns.length === 0 && (
-        <p className="hint team-chart-empty">{layout.doneCount ? `No active tickets. Choose All to see the ${layout.doneCount} done.` : 'No tickets yet. The CTO cuts tickets from Ready roadmap items.'}</p>
+        <p className="hint team-chart-empty">{layout.doneCount ? `No active tickets. Choose All to see the ${layout.doneCount} done.` : 'No tickets yet. The CTO creates tickets from Ready roadmap items.'}</p>
       )}
     </div>
   );

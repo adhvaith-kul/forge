@@ -33,7 +33,7 @@ const LIST = [
     match: (e, m) => cmd(e, m) && e.key.toLowerCase() === 'k' },
   { id: 'app.project', group: 'Anywhere', label: 'Open the Nth project (in switcher order)', keys: m => (m ? '⌃1 – ⌃9' : 'Alt+1 – Alt+9'),
     match: (e, m) => (m ? e.ctrlKey && !e.metaKey && !e.altKey : e.altKey && !e.ctrlKey && !e.metaKey) && !e.shiftKey && digit(e, 1, 9) },
-  { id: 'app.pane', group: 'Anywhere', label: 'Focus [1] workspace, [2] discussion, [3] side pane', keys: m => (m ? '⌥⌘1 – ⌥⌘3' : 'Ctrl+Alt+1 – Ctrl+Alt+3'),
+  { id: 'app.pane', group: 'Anywhere', label: 'Focus [1] sidebar, [2] chat, [3] side pane', keys: m => (m ? '⌥⌘1 – ⌥⌘3' : 'Ctrl+Alt+1 – Ctrl+Alt+3'),
     match: (e, m) => (m ? e.metaKey && e.altKey && !e.ctrlKey : e.ctrlKey && e.altKey && !e.metaKey) && !e.shiftKey && digit(e, 1, 3) },
   { id: 'app.stage', group: 'Anywhere', label: 'Go to stage 1 Define, 2 Design, 3 Plan, 4 Build', keys: m => (m ? '⌥1 – ⌥4' : 'Alt+Shift+1 – Alt+Shift+4'),
     match: (e, m) => (m ? e.altKey && !e.shiftKey : e.altKey && e.shiftKey) && !e.metaKey && !e.ctrlKey && digit(e, 1, 4) },
@@ -50,7 +50,7 @@ const LIST = [
   { id: 'composer.acceptMention', group: 'Message box', label: 'Accept the highlighted @name suggestion', keys: () => 'Tab',
     match: e => e.key === 'Tab' && plain(e) },
   // e.code, not e.key: ⌥N is a dead key on macOS.
-  { id: 'room.newTopic', group: 'Message box', label: 'New topic: close this chapter (its lead proposes a title) and start the next', keys: m => (m ? '⌥N' : 'Alt+N'),
+  { id: 'room.newTopic', group: 'Message box', label: 'New topic: close this chapter and start the next; the lead agent proposes a title', keys: m => (m ? '⌥N' : 'Alt+N'),
     match: e => e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey && e.code === 'KeyN' },
   { id: 'composer.cancel', group: 'Message box', label: 'Close suggestions, or cancel a reply or edit', keys: () => 'Esc',
     match: e => e.key === 'Escape' && plain(e) },
@@ -82,9 +82,9 @@ const LIST = [
     match: e => e.key === 'Enter' && e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey },
   { id: 'view.close', group: 'Views', label: 'Close details or a transcript; leave Settings', keys: () => 'Esc',
     match: e => e.key === 'Escape' && plain(e) },
-  { id: 'cto.send', group: 'Views', label: 'Send a message to the CTO (Work)', keys: () => 'Enter',
+  { id: 'cto.send', group: 'Views', label: 'Send a message to the CTO (Build)', keys: () => 'Enter',
     match: e => e.key === 'Enter' && plain(e) && !e.isComposing },
-  { id: 'agent.reply', group: 'Views', label: 'Send a reply to an agent from its transcript (Work)', keys: m => (m ? '⌘Enter' : 'Ctrl+Enter'),
+  { id: 'agent.reply', group: 'Views', label: 'Send a reply to an agent from its transcript (Build)', keys: m => (m ? '⌘Enter' : 'Ctrl+Enter'),
     match: e => e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && !e.isComposing },
 ] as const satisfies ReadonlyArray<Omit<Shortcut, 'id'> & { id: string }>;
 

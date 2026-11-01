@@ -346,6 +346,29 @@ test('migration: existing group chats become the rooms; extra ones are archived 
   assert.deepEqual(created, [], 'migration asks no model for anything');
 });
 
+test('migration: members named after providers take their role names (by exact role title only); a taken handle is left alone', async () => {
+  const db = openDb(':memory:');
+  const store = new Store(db);
+  const p = store.createProject({ name: 'Old' });
+  const g = store.createGroup({ projectId: p.id, name: 'Product', stage: 'define' });
+  const pm = store.addParticipant({ groupId: g.id, name: 'GPT', provider: 'chatgpt', model: 'm', roleTitle: 'Product Manager' });
+  const tl = store.addParticipant({ groupId: g.id, name: 'Claude', provider: 'claude-cli', model: 'm', roleTitle: 'Technical Lead' });
+  const custom = store.addParticipant({ groupId: g.id, name: 'Critic', provider: 'chatgpt', model: 'm', roleTitle: 'Product manager (growth)' });
+  const d = store.createGroup({ projectId: p.id, name: 'Design', stage: 'design' });
+  store.addParticipant({ groupId: d.id, name: 'Designer', handle: 'Designer', provider: 'chatgpt', model: 'm', roleTitle: 'Brand' });
+  const des = store.addParticipant({ groupId: d.id, name: 'Claude', provider: 'claude-cli', model: 'm', roleTitle: 'UI/UX Designer' });
+  const rooms = new Rooms({ store, artifacts: new Artifacts(db), kb: new Knowledge(db),
+    modelFor: async () => ({ model: 'm', effort: null }), designer: () => ({ model: 'd', effort: null }),
+    requestSummary: () => {}, endDiscussion: async () => {}, changed: () => {} });
+  await rooms.ensure(p.id);
+  await rooms.ensure(p.id);
+  const who = (id: string) => { const x = store.participant(id)!; return [x.name, x.handle]; };
+  assert.deepEqual(who(pm.id), ['PM', 'PM']);
+  assert.deepEqual(who(tl.id), ['Tech Lead', 'TechLead']);
+  assert.deepEqual(who(custom.id), ['Critic', 'Critic'], 'a role title that is not an exact match is not renamed');
+  assert.deepEqual(who(des.id), ['Claude', 'Claude'], 'the handle @Designer is already taken in that room');
+});
+
 test('technical design gate: flagged items need a tech link to an approved tech document; the override still covers it', () => {
   const db = openDb(':memory:');
   const p = new Store(db).createProject({ name: 'P' });

@@ -83,7 +83,7 @@ test('Plan: the technical design comes after building — changed (cyan), waitin
   const tech = (o: Partial<StageSummary['plan']>) => planLine(sum({ plan: { byStatus: { specified: 3, ready: 1 }, ready: 1, ...o } }));
   assert.deepEqual(brief(tech({ needsTechDesign: 2 })), { id: 'plan', status: '2 need tech design', tone: 'idle' });
   assert.equal(tech({ needsTechDesign: 2 }).detail, '4 items · 1 Ready · 2 steps need a technical design');
-  assert.deepEqual(brief(tech({ needsTechDesign: 2, documents: { approved: 0, changed: 0, never: 1 } })), { id: 'plan', status: 'tech doc unapproved', tone: 'attention' });
+  assert.deepEqual(brief(tech({ needsTechDesign: 2, documents: { approved: 0, changed: 0, never: 1 } })), { id: 'plan', status: 'needs your approval', tone: 'attention' });
   assert.deepEqual(brief(tech({ documents: { approved: 1, changed: 1, never: 0 } })), { id: 'plan', status: 'tech design changed', tone: 'changed' });
   assert.deepEqual(brief(tech({ needsTechDesign: 1, byStatus: { in_progress: 1 } })), { id: 'plan', status: '1 building', tone: 'active' });
 });

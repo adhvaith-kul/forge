@@ -39,7 +39,7 @@ export function SourcesTab() {
         {sources.length === 0 ? <Uploader u={uploader} /> : <CompactUploader u={uploader} />}
         <section className="kb-section">
           <SectionHeader title="Sources" count={sources.length > 0 ? sources.length : null} />
-          {sources.length === 0 && <p className="hint">No sources yet. Uploaded files are stored and indexed on this Mac; participants retrieve only the passages they need.</p>}
+          {sources.length === 0 && <p className="hint">No sources yet. Files you add are stored and indexed on this Mac, and agents retrieve only the passages they need.</p>}
           {uploader.busy.length > 0 && <p className="hint">Uploading {uploader.busy.join(', ')}…</p>}
           <ul className="source-list">
             {sources.map(s => <SourceRow key={s.id} s={s} onOpen={() => setOpenId(s.id)} />)}
@@ -282,7 +282,7 @@ function Repositories() {
       </span>
       {expanded && <>
       <p className="hint">
-        Cloned locally and opened read-only — participants can read and search the code, never change it.
+        Cloned to this Mac and opened read-only. Agents can read and search the code but never change it.
         {gh ? ' GitHub CLI detected: issue and PR metadata is available.' : ' Install and sign in to the GitHub CLI (gh) for issue and PR metadata.'}
       </p>
       <ul className="source-list">

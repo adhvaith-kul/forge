@@ -58,11 +58,11 @@ test('Knowledge and Sources live under the Library tab', () => {
   assert.equal(paneTopTab('roadmap'), 'roadmap');
 });
 
-test('discussion mode labels: fixed names, the automatic mode names its turn limit', async () => {
+test('reply mode labels: fixed names, the automatic mode names its reply limit', async () => {
   const { MODE_LABEL, modeLabel } = await import('../web/src/lib.ts');
-  assert.deepEqual(MODE_LABEL, { manual: 'Reply only when asked', auto: 'Automatic', settle: 'Until they settle' });
-  assert.equal(modeLabel('auto', 3), 'Automatic, up to 3 turns');
-  assert.equal(modeLabel('auto', 1), 'Automatic, up to 1 turn');
-  assert.equal(modeLabel('manual', 3), 'Reply only when asked');
-  assert.equal(modeLabel('settle', 12), 'Until they settle');
+  assert.deepEqual(MODE_LABEL, { manual: 'Only when addressed', auto: 'Automatic', settle: 'Until agreement' });
+  assert.equal(modeLabel('auto', 3), 'Automatic, up to 3 replies');
+  assert.equal(modeLabel('auto', 1), 'Automatic, up to 1 reply');
+  assert.equal(modeLabel('manual', 3), 'Only when addressed');
+  assert.equal(modeLabel('settle', 12), 'Until agreement');
 });

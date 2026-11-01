@@ -180,12 +180,12 @@ export function RoadmapTab() {
         </div>
       )}
       {events.length > 0
-        ? <EventList title="Changed in this discussion" count={events.length} events={events} people={people} titleOf={titleOf} index={index}
+        ? <EventList title="Changed in this chapter" count={events.length} events={events} people={people} titleOf={titleOf} index={index}
             onReveal={id => openRoadmapItem(id)} limit={8} highlight={focusIds} />
-        : <EmptyState icon="branch" inline title="No roadmap changes from this discussion">Changes the participants make to the roadmap here appear in this list, each with Undo.</EmptyState>}
+        : <EmptyState icon="branch" inline title="No roadmap changes in this chapter">Changes the agents make to the roadmap here appear in this list, each with Undo.</EmptyState>}
       {items.length > 0 && (
-        <section className="rm-changes" aria-label="Items from this discussion">
-          <SectionHeader title="Items from this discussion" count={items.length} />
+        <section className="rm-changes" aria-label="Items from this chapter">
+          <SectionHeader title="Items from this chapter" count={items.length} />
           <ul className="rm-items">
             {items.map(n => (
               <li key={n.id}>
@@ -388,7 +388,7 @@ function RoadmapBody() {
       {!empty && !rows.length && <p className="hint">No items are in the {STAGE_LABEL[stage as Exclude<StageFilter, 'all'>]} stage.</p>}
       {empty && !addingPhase ? (
         <EmptyState icon="branch" action={<Button variant="primary" size="sm" onClick={() => setAddingPhase(true)}>+ Add phase</Button>}>
-          No roadmap yet — ask a participant to draft one, or add a phase
+          No roadmap yet. Ask the Tech Lead in the Engineering chat to draft one, or add a phase.
         </EmptyState>
       ) : rail}
       {pid && (addingPhase
@@ -450,8 +450,8 @@ function RowView({ row, selected, next, changed, focused, collapsed, tabbable, o
       <span className="rm-meta">
         {next && <span className="rm-next">← next</span>}
         {!parent && !['done', 'dropped'].includes(n.stage) && <Tag>{STAGE_LABEL[n.stage]}</Tag>}
-        {!parent && n.hasUi && <span className="hint" data-tip="Has a UI: designed before Ready">UI</span>}
-        {!parent && n.needsTechDesign && <span className="hint" data-tip="Needs a technical design: an approved one is linked before Ready">Tech</span>}
+        {!parent && n.hasUi && <span className="hint" data-tip="Has a user interface: its design is approved before it is Ready">UI</span>}
+        {!parent && n.needsTechDesign && <span className="hint" data-tip="Needs a technical design: an approved one is linked before it is Ready">Tech</span>}
         {!parent && s !== 'done' && <span className={`rm-status st-${s}`}>{s === 'dropped' ? 'dropped' : STATUS_LABEL[s]}</span>}
         {parent && n.level === 'phase' && n.progress.total > 0 && (
           <span className="rm-bar" aria-hidden="true"><span className="rm-bar-fill">{fill}</span>{rest}</span>
@@ -487,8 +487,8 @@ function RoadmapHelp() {
         <li>● done phase · ✓ done item</li><li>◐ in progress or in review</li><li>○ not started (planned, specified, designed, ready)</li>
         <li>✗ dropped</li><li>← next = next up</li>
       </ul>
-      <p className="hint">Stages: Define (planned) › Design (specified, has a UI) › Plan (specified or designed) › Build (ready on).
-        Keys: ↑↓ move · → ← expand · ⏎ open · ⌥↑↓ reorder.</p>
+      <p className="hint">Stages: Define (planned) › Design (specified, has a UI) › Plan (specified or designed) › Build (Ready and later).
+        Keys: ↑↓ move · → ← expand · Enter open · ⌥↑↓ reorder.</p>
     </>
   );
 }
@@ -616,7 +616,7 @@ function ItemDetail({ place, index, events, onReveal, onClose }: {
             <Select label="Status" size="sm" value={n.status} onChange={v => void setStatus(v)}
               options={ROADMAP_STATUSES.map(s => ({ value: s, label: `${glyph(n.level, s)} ${STATUS_LABEL[s]}`, text: STATUS_LABEL[s] }))} />
           ) : (
-            <span className="rm-derived" data-tip="Parents take their status from their sub-items; set the status on the steps instead.">
+            <span className="rm-derived" data-tip="A parent item takes its status from its sub-items. Set the status on its steps">
               {glyph(n.level, n.effectiveStatus)} {STATUS_LABEL[n.effectiveStatus]} <span className="hint">from sub-items · {n.progress.done}/{n.progress.total} done</span>
             </span>
           )}
@@ -639,9 +639,9 @@ function ItemDetail({ place, index, events, onReveal, onClose }: {
               if (r) { setOverriding(false); await loadRoadmap(); }
             }} />
         )}
-        <Checkbox label="Has a user interface" description="Items with a UI are designed (and the design approved) before Ready."
+        <Checkbox label="Has a user interface" description="Its design must be approved before it is Ready."
           checked={n.hasUi} disabled={!['planned', 'specified'].includes(n.status)} onChange={e => setHasUi(e.target.checked)} />
-        <Checkbox label="Needs a technical design" description="Ready needs a link to an approved technical design (written in the Engineering room)."
+        <Checkbox label="Needs a technical design" description="Before it is Ready, it needs a link to an approved technical design, written in the Engineering chat."
           checked={n.needsTechDesign} disabled={!['planned', 'specified'].includes(n.status)} onChange={e => setNeedsTech(e.target.checked)} />
         {n.needsTechDesign && !hasTechLink && leaf && techDocs.length > 0 && (
           <div className="row">
@@ -747,7 +747,7 @@ function LinkRow({ link }: { link: RoadmapLink }) {
   if (link.type === 'message') {
     return (
       <li>
-        <LinkButton onClick={() => void openMessage(link.ref)}>Message in the discussion</LinkButton>
+        <LinkButton onClick={() => void openMessage(link.ref)}>Open the message</LinkButton>
         {link.note && <span className="hint"> — {link.note}</span>}
       </li>
     );
