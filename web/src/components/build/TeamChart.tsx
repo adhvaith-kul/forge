@@ -65,7 +65,7 @@ export function TeamChart({ team, cto, workMode, selected, onMerge, onAnswer, on
       ? <LinkButton wrap size="sm" className="chart-action" onClick={e => {
           e.stopPropagation();
           if (action.kind === 'merge') onMerge(t.id); else if (action.kind === 'answer') onAnswer(); else if (t.waitingQuestion?.nodeId) selectWorkNode(t.waitingQuestion.nodeId);
-        }}><span className="chart-action-glyph" aria-hidden="true">{action.kind === 'merge' ? '▲' : '?'}</span> {action.label}</LinkButton>
+        }}><span className="chart-action-glyph" aria-hidden="true">{action.kind === 'merge' ? '●' : '?'}</span> {action.label}</LinkButton>
       : null;
     return (
       <ChartBox id={c.id} icon="ticket" level={2} expanded name={t.title} label={`Ticket ${t.title}, ${phaseText(t)}`} tabStop={tabStop === c.id} selected={selected === c.id}

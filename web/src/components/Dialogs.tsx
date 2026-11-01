@@ -103,7 +103,7 @@ export function CreateProjectDialog({ onClose, onCreated }: { onClose: () => voi
       <Button variant="primary" disabled={!name.trim() || busy} onClick={() => void submit()}>Create project</Button>
     </>}>
       <form onSubmit={e => { e.preventDefault(); void submit(); }}>
-        <Field label="Name"><input value={name} onChange={e => setName(e.target.value)} placeholder="Learning Platform" maxLength={200} /></Field>
+        <Field label="Name"><input data-autofocus value={name} onChange={e => setName(e.target.value)} placeholder="e.g. Recipe Planner" maxLength={200} /></Field>
         <Field label="Description" hint="Every agent receives it as part of the project briefing.">
           <textarea rows={4} value={description} onChange={e => setDescription(e.target.value)} placeholder="What is this product or initiative?" />
         </Field>

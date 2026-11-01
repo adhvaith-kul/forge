@@ -63,7 +63,7 @@ form { display: flex; flex-direction: column; gap: var(--s-3) var(--sx-3); }
 .md-inline code { font-family: var(--font-mono); font-size: .92em; }
 .md-inline a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
 
-/* ---------- rendered Markdown (chat): monospace, markdown-flavoured headings, boxed tables and code ---------- */
+/* ---------- rendered Markdown (chat and documents): headings, lists, quotes, tables and code ---------- */
 .md { font-size: var(--text-chat); line-height: var(--lh-chat); overflow-wrap: anywhere; }
 .md > :first-child { margin-top: 0; }
 .md > :last-child { margin-bottom: 0; }
@@ -77,8 +77,7 @@ form { display: flex; flex-direction: column; gap: var(--s-3) var(--sx-3); }
 .md li { margin: .15em 0; }
 .md li::marker { color: var(--ink-3); }
 .md strong { font-weight: var(--w-strong); }
-.md blockquote { position: relative; margin: .6em 0; padding-left: 2ch; color: var(--ink-2); }
-.md blockquote::before { content: ">"; position: absolute; left: 0; color: var(--ink-3); }
+.md blockquote { position: relative; margin: .6em 0; padding-left: calc(2ch - 2px); border-left: 2px solid var(--line-strong); color: var(--ink-2); }
 .md a { color: var(--accent); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
 .md a:hover { color: var(--ink); }
 .md hr { border: 0; border-top: 1px dashed var(--line-strong); margin: 1.2em 0; }
@@ -132,7 +131,7 @@ form { display: flex; flex-direction: column; gap: var(--s-3) var(--sx-3); }
 .doc-prose .md h3 { font-size: var(--text-h3); line-height: var(--lh-h3); margin: 1.3em 0 .3em; }
 .doc-prose .md h4 { font-size: var(--text-doc); line-height: var(--lh-doc); margin: 1.2em 0 .3em; }
 .doc-prose .md p { margin: .7em 0; }
-.doc-prose .md ul > li::before, .doc-prose .md blockquote::before { font-family: var(--font-ui); }
+.doc-prose .md ul > li::before { font-family: var(--font-ui); }
 /* Tables and code inside documents use the interface and code faces at their own sizes. */
 .doc-prose .md table { font-family: var(--font-ui); font-feature-settings: var(--ff-text); font-variant-ligatures: none; }
 .doc-prose .md pre { font-size: var(--text-code); line-height: var(--lh-code); }
