@@ -67,6 +67,10 @@ let queue = Promise.resolve();
 async function turn(text: string) {
   turns++;
   log({ name, role, turn: turns, text });
+  // What this agent can read in its working directory: the context files the app writes (documents.ts CONTEXT_FILES).
+  const ctx: Record<string, string | null> = {};
+  for (const n of ['spec', 'design', 'tech']) { const f = path.join('.assembly-line', 'context', `${n}.md`); ctx[n] = fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : null; }
+  log({ contextOf: name, contextRole: role, contextTurn: turns, contextFiles: ctx });
   sys('init', { model, apiKeySource: 'none', claude_code_version: '2.1.400', tools: [] });
   sys('session_state_changed', { state: 'running' });
   let result: Record<string, unknown> = { subtype: 'success', is_error: false };

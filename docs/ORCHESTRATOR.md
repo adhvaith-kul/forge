@@ -249,8 +249,9 @@ The closest prior art:
 - **One CTO session per project:** it runs while there's work and resumes by session ID.
 - **When it starts fresh:** only on explicit triggers. The owner presses "Reset CTO", a milestone closes, or the session reaches the number of context compactions the owner set. It never starts fresh because it was judged "stale".
 - **A fresh session's opening brief** is rendered from the database by code, never summarised by a model:
-  - project charter and spec links (plus technical design links, and the steps flagged `needsTechDesign` that are not Ready
-    yet — the Engineering room's work; the roadmap marks them "needs technical design");
+  - project charter and spec links (plus design and technical design links, the project's documents with their approved
+    versions (§3.7f), and the steps flagged `needsTechDesign` that are not Ready yet — the Engineering room's work; the
+    roadmap marks them "needs technical design");
   - the roadmap with ticket states;
   - active agents;
   - open questions to the owner;
@@ -270,7 +271,9 @@ The closest prior art:
   - `roadmap.get`, `tickets.list/get`, `runs.list/get`;
   - `run.transcript_tail`;
   - `git.branch_status`, `ci.status`, `pr.get`;
-  - `usage.get`, which returns the provider-reported limits from the usage dashboard.
+  - `usage.get`, which returns the provider-reported limits from the usage dashboard;
+  - `documents_list` and `document_read({document_id, section?})`: the project's documents at their **approved**
+    versions, never drafts (§3.7f).
 - **Act tools:**
   - `ticket.update`: follows the status rules in §2.2.
   - `worker.spawn({ticket, harness, model, effort, instructions, budget})`: returns a run, or a typed refusal (`concurrency_full`, `budget_exhausted`, `rate_limited`, `ticket_locked`).
@@ -457,11 +460,10 @@ is now structural; nothing reads the CTO's text to detect a contradiction.
 - **An approved change** joins the binding design: the app sends it to a worker that is producing an output, restates the
   approved changes in every message it sends the worker (findings, restarts), and includes them in every later brief and
   in every reviewer's design context.
-- **Every reviewer can read the design** (demo: the GPT reviewer could not): the app writes it into each reviewer's
-  throwaway checkout as `.assembly-line-review/design.md` (not when the commit has that path; never committed — review
-  checkouts are discarded), so Claude Code reviewers (Read/Grep) and Codex reviewers (their read-only shell) read it with
-  the tools they already have; their prompt says where it is. The designer also gets it inline, and OpenRouter reviewers
-  (no checkout) get it inline.
+- **Every reviewer can read the design**: it is one of the context files the app writes into the worker's and every
+  reviewer's checkout (`.assembly-line/context/design.md`, §3.7f). The designer also gets the binding design inline, and
+  OpenRouter reviewers (no checkout) get every context file inline. (The first version wrote
+  `.assembly-line-review/design.md` for reviewers only; the GPT reviewer still could not read it — see §3.7f for why.)
 
 ### 3.7d Empty outputs never reach a merge decision (2026-11-01)
 An output is **empty** when `git diff --name-only <base tip>...<output>` lists nothing (three-dot, against the project's
@@ -484,8 +486,71 @@ the app already runs the project's check commands on every output, in the worker
 commit, under the OS sandbox (O3), before any review. Every reviewer's prompt now has `## The project's checks on this
 commit (run by the app)` with the overall status and each command's exit code and output tail (untrusted), from the
 recorded `ticket_checks` row for that commit; every reviewer system prompt has the fixed line `REVIEWER_CHECKS_LINE`
-("you cannot run commands … judge from those results"). Nothing extra runs: the results are the same ones merge
-readiness uses.
+("do not try to build, test or change files … judge from those results"). Nothing extra runs: the results are the same
+ones merge readiness uses. (It first said "you cannot run commands", which kept Codex reviewers off their only
+file-reading tool; §3.7f.)
+
+### 3.7f Build agents read the approved documents (2026-11-01)
+In the second Recipe Planner demo nobody in Build could read the spec or the technical design: workers had the roadmap
+summary, acceptance criteria and the CTO's instructions; reviewers had the design for UI items only; the CTO had no
+document tool. Every code ticket was flagged for the owner and the owner pasted ~27k characters into answers by hand.
+Now the documents reach Build by fixed rules (`server/orchestrator/documents.ts`, `BuildDocuments`); nothing reads model
+text.
+
+- **Which documents.** A step ticket's roadmap item → its `spec`, `design` and `tech` links (docs tickets: none). Each
+  link resolves to an **approved** version by one rule (`resolveLink`): the version the link names, if that version is
+  approved; otherwise the document's approved version (with a note that the named one is not approved); no approved
+  version → nothing (a note says so). **Drafts are never given to Build.** A newer version is named ("a newer draft
+  (version N) exists; it is not approved and does not apply"). The linked section is found by its heading path
+  (`findSection`); a section not in that version is noted and the full document is the reference.
+- **Context files.** The app writes one read-only (0444) file per link type that has an approved document into the
+  **worker's worktree** (at `worker_spawn`, and again when a restarted worker's worktree was restored) and **every
+  reviewer's checkout** (owner-selected, designer, security): `.assembly-line/context/spec.md`, `design.md`, `tech.md`
+  (`CONTEXT_FILES`). Each file: a header naming the ticket, the roadmap item and every linked document (title, document id,
+  approved version, section, newer versions); then each linked section; then each approved document in full, once, for
+  reference. `design.md` adds the mockups approved with that version (`setForVersion`, full HTML) and the design changes
+  the owner approved for the ticket (§3.7c). Nothing is written when the directory already exists (the app wrote it
+  earlier, or the commit tracks that path — then reviewers get the documents inline).
+- **Never committed.** `.assembly-line/context/` is reserved for the app: `Worktrees.commitOutput` adds with
+  `:(exclude).assembly-line/context`, and the changed-path lists (`changedSince`, `changedPaths`) leave it out. Claude
+  workers also have `Edit/Write(./.assembly-line/context/**)` in their denied rules.
+- **Briefs and prompts list them.** The worker's brief has `## The approved documents for this item` right after the
+  roadmap item (before the CTO's instructions): each link with document id, approved version, section and its file path
+  (`CONTEXT_FILES_NOTE`: read them before you start). The worker system prompt says the same. Every reviewer's prompt has
+  the same section with the paths in its checkout; OpenRouter reviewers (no checkout) get the files' contents inline.
+- **Every reviewer harness can read them.** Each reviewer system prompt ends with `## How you work in this session`:
+  the harness's read line and submit line (`REVIEWER_READ_LINE`, `REVIEWER_SUBMIT_LINE`, `reviewerSystemPrompt`).
+  - *Why the GPT reviewer could not read the design (problem 3), found from the demo's Codex transcripts and confirmed
+    with live Codex 0.165 turns:* the file was there and readable (Codex's read-only sandbox reads the checkout, dot
+    directories included). But Codex's only file tool is its shell (`exec_command`), and every reviewer system prompt
+    said "You cannot run commands". Across 58 GPT reviews Codex never ran a command: it read files through the owner's own
+    `node_repl` MCP server (`js`, 56 calls) or gave up after `list_mcp_resources` — as in "Render the 7×3 planner grid"
+    ("design.md … was not accessible through the available file-reading tools"). With the old prompt a live turn read the
+    file through `node_repl`; with the new lines it read all three context files with `cat` in its sandbox.
+  - Codex: "Read files with your shell command tool. It runs in a read-only sandbox …; the context files … are inside a
+    dot-directory: use ls -a or rg --hidden". Claude Code: Read/Grep/Glob, open the files by path. OpenRouter: no file
+    tools; everything is in the message.
+- **Every reviewer role submits the same way (problem 7).** The owner-selected reviewer, the designer and the security
+  reviewer each have their role's `review_submit` (Claude Code: over MCP, `mcp__app__review_submit` in `--allowedTools`;
+  OpenRouter: inline tool); Codex submits the role's schema-constrained final message. The security reviewer in the demo
+  ran on Codex, whose system prompt told it to call a `review_submit` tool it does not have ("The review_submit tool was
+  unavailable"). Role prompts now name no mechanism; the harness's submit line does ("that structured message is your
+  review_submit (there is no separate tool to call)"). The org chart labels it "Security review".
+- **When to flag for the owner (problem 11).** Every reviewer system prompt has `FLAG_FOR_OWNER_RULE`: flag only for a
+  protected path or security-sensitive behaviour, a conflict with an approved document that the acceptance criteria do
+  not settle, a deviation from the approved design, or an approved document that is itself wrong; never for what the app
+  already does (checks, merging against the current base and re-running the checks on the merge result, the documents)
+  — a problem the worker can fix is a `request_changes` finding. The app still records whatever is flagged and never
+  reads the reason.
+- **The CTO.** Two read tools (with `describe()` labels): `documents_list` (every project document: id, kind, approved
+  version, newer draft) and `document_read({document_id, section?})` (the approved version or one section of it, never a
+  draft; says when a newer draft exists; refuses other projects' documents; an unknown section lists the sections).
+  `ticket_get` lists the ticket's linked documents (ids, approved versions, sections); the opening brief adds the design
+  links and the project's documents with their approved versions.
+- **Not covered.** QA engineers keep their inline linked spec section (§3.7b) and get no files; docs tickets get none.
+  Codex app-server processes still load the owner's `~/.codex/config.toml` MCP servers and plugins (e.g. `node_repl`,
+  computer use); the read line steers reviewers to the sandboxed shell, but disabling those for Assembly Line's Codex
+  processes is a separate lockdown decision.
 
 ## 4. Org chart
 
