@@ -22,6 +22,7 @@ import {
   type PlanFilter, type PaneTab, stageTarget,
   stageOfDiscussionView, type BuildTab, type StageId,
   INBOX_RE, inboxFilterFromSearch, inboxPath, libraryFromPath, libraryPath, type InboxFilter, type LibraryTab,
+  PLACE_RE, SETTINGS_RE, isKnownPath, projectOfPath,
 } from './routes.ts';
 export { BUILD_TABS, STAGES, buildPath, designPath, roadmapPath, stageOfPath, workFromPath, type BuildTab, type PlanFilter, type StageId, type InboxFilter, type LibraryTab };
 
@@ -36,7 +37,6 @@ export const USAGE_PATH = '/usage';
 export type SettingsTab = 'appearance' | 'themes' | 'accounts' | 'defaults' | 'budgets' | 'shortcuts';
 export const SETTINGS_TABS: SettingsTab[] = ['appearance', 'themes', 'accounts', 'defaults', 'budgets', 'shortcuts'];
 export const settingsPath = (tab: SettingsTab) => `/settings/${tab}`;
-const SETTINGS_RE = /^\/settings(?:\/([a-z]+))?\/?$/;
 /** The tab a /settings URL names (unknown or missing tab: Appearance), or undefined for other URLs. */
 const settingsTabFromPath = (path: string): SettingsTab | undefined => {
   const m = SETTINGS_RE.exec(path);
@@ -101,7 +101,7 @@ export interface State {
    * What fills the window. Project stages: 'main' = a room (Product, Design or Engineering, by its explicit stage),
    * 'roadmap' = Plan's Roadmap view (the full editor), 'work' = Build. App-wide: 'usage' (/usage) and 'settings'.
    */
-  appView: 'main' | 'usage' | 'roadmap' | 'work' | 'settings' | 'inbox' | 'library';
+  appView: 'main' | 'usage' | 'roadmap' | 'work' | 'settings' | 'inbox' | 'library' | 'notfound';
   /** Everything waiting for the owner in the active project, with per-stage counts (GET /projects/:id/inbox). */
   inbox: InboxView | null;
   /** The Inbox page's stage filter (also in its URL). */
@@ -190,7 +190,7 @@ let state: State = {
   connection: 'connecting', sidebarOpen: false, sidebar: parseSidebar(readPref<unknown>('sidebar', null)), toasts: [], loaded: false, paneProjectId: null, ...blankSlice(null),
   windowW: typeof window === 'undefined' ? 1440 : window.innerWidth,
   roadmapChangesOpen: false,
-  appView: typeof location === 'undefined' ? 'main' : location.pathname === USAGE_PATH ? 'usage'
+  appView: typeof location === 'undefined' ? 'main' : !isKnownPath(location.pathname) ? 'notfound' : location.pathname === USAGE_PATH ? 'usage'
     : settingsTabFromPath(location.pathname) ? 'settings'
     : INBOX_RE.test(location.pathname) ? 'inbox' : libraryFromPath(location.pathname) ? 'library'
     : roadmapProjectFromPath(location.pathname) ? 'roadmap' : workFromPath(location.pathname) ? 'work' : 'main',
@@ -343,7 +343,8 @@ export async function switchProject(projectId: string, place?: Place, opts: { hi
   // A project opens in the room the owner was in (or the one a link names); otherwise in the Product room.
   const groupId = [wanted?.groupId, same ? state.selectedGroupId : null, remembered.groupId].find(g => g && groups.some(x => x.id === g))
     ?? state.rooms?.find(r => r.stage === 'define')?.group.id ?? groups[0]?.id;
-  const discussionId = wanted?.discussionId ?? undefined;
+  if (wanted?.groupId && groupId !== wanted.groupId) toast('That conversation is not in this project; showing one of its rooms instead.', 'info');
+  const discussionId = groupId === wanted?.groupId ? wanted?.discussionId ?? undefined : undefined;
   if (groupId) await selectGroup(groupId, discussionId ?? undefined, { history: opts.history });
   else {
     setState({ ...blankSlice(projectId) });
@@ -360,7 +361,7 @@ export function pathFor(projectId: string | null, groupId?: string | null, discu
   return `/p/${encodeURIComponent(projectId)}${groupId ? `/g/${encodeURIComponent(groupId)}` : ''}${discussionId ? `/d/${encodeURIComponent(discussionId)}` : ''}`;
 }
 export function parsePath(path: string): { projectId?: string; groupId?: string; discussionId?: string } {
-  const m = path.match(/^\/p\/([^/]+)(?:\/g\/([^/]+)(?:\/d\/([^/]+))?)?\/?$/);
+  const m = PLACE_RE.exec(path);
   if (!m) return {};
   const dec = (v?: string) => (v ? decodeURIComponent(v) : undefined);
   return { projectId: dec(m[1]), groupId: dec(m[2]), discussionId: dec(m[3]) };
@@ -376,6 +377,7 @@ function syncUrl(mode: HistoryMode = 'push') {
 
 /** Back / Forward: open what the URL names without adding history entries. */
 async function onPopState() {
+  if (!isKnownPath(location.pathname)) { setState({ appView: 'notfound' }); return; }
   if (location.pathname === USAGE_PATH) { setState({ appView: 'usage' }); void loadUsage(); return; }
   const tab = settingsTabFromPath(location.pathname);
   if (tab) { setState({ appView: 'settings', settingsTab: tab }); return; }
@@ -404,10 +406,12 @@ export async function loadInitial() {
   void loadSettings();
   void loadUsage();
   startUsagePolling();
-  if (state.appView === 'usage' || state.appView === 'settings') {
-    // Opened at /usage or /settings: load the remembered project quietly behind it; the URL stays.
+  if (state.appView === 'usage' || state.appView === 'settings' || state.appView === 'notfound') {
+    // Opened at /usage, /settings or an unknown URL: load the remembered project (or the one the URL names) quietly behind
+    // it; the URL stays.
     const ordered = orderProjects(projects);
-    const id = readPref<string | null>('project', null);
+    const named = state.appView === 'notfound' ? projectOfPath(location.pathname) : undefined;
+    const id = named && ordered.some(p => p.id === named) ? named : readPref<string | null>('project', null);
     const projectId = id && ordered.some(p => p.id === id) ? id : ordered[0]?.id;
     if (projectId) await switchProject(projectId, undefined, { history: 'none' });
     return;
@@ -417,6 +421,9 @@ export async function loadInitial() {
   // Opened at a stage's URL (Design, Plan, Build — or the old /roadmap and /work): open the project quietly behind it.
   const stageProject = /^\/p\/([^/]+)\//.exec(location.pathname)?.[1];
   if (stageProject && ordered.some(p => p.id === decodeURIComponent(stageProject)) && await openStageFromUrl(location.pathname)) return;
+  // A known kind of URL whose project is not here (deleted, archived, mistyped): the remembered project, with a toast.
+  const urlProject = projectOfPath(location.pathname);
+  if (urlProject && !ordered.some(p => p.id === urlProject)) toast(`There is no project “${urlProject}” here (it may be archived); showing your last project instead.`, 'info');
   if (state.appView !== 'main') setState({ appView: 'main' });
   const fromUrl = parsePath(location.pathname);
   const known = (id?: string | null) => (id && ordered.some(p => p.id === id) ? id : undefined);
@@ -792,6 +799,21 @@ export async function loadWork() {
     projects: s.projects.map(p => p.id === pid ? { ...p, workMode: agents.workMode } : p),
   }));
 }
+/**
+ * A Build URL that names a ticket or an agent this project does not have (a known kind of page, a missing object): the
+ * nearest valid page — the view without it — with a toast that says so, the URL replaced. Exact ids only.
+ */
+function checkOpenWorkObject() {
+  const w = state.work;
+  if (!w || state.appView !== 'work') return;
+  if (state.buildTab === 'tickets' && state.workTicket && w.tickets && !w.tickets.some(t => t.id === state.workTicket)) {
+    toast(`There is no ticket “${state.workTicket}” in this project; showing Tickets.`, 'info');
+    openTicket(null, { replace: true });
+  } else if (state.buildTab === 'agents' && state.workSelected && w.agents && !w.agents.nodes.some(n => n.id === state.workSelected)) {
+    toast(`There is no agent “${state.workSelected}” in this project; showing Agents.`, 'info');
+    openBuild('agents', null, { replace: true });
+  }
+}
 async function loadCto() {
   const pid = state.activeProjectId;
   if (!pid || !state.work) return;
@@ -850,6 +872,12 @@ export function openBuild(tab: BuildTab = state.buildTab, id: string | null = ta
 export function openWork(nodeId: string | null = null) { if (nodeId) selectWorkNode(nodeId); else openBuild('tickets'); }
 export function selectBuildTab(tab: BuildTab) { openBuild(tab); }
 export type BuildSettingsSection = 'reviews' | 'budget' | 'cto';
+/** A project's Build settings › Budget, from anywhere (the Usage page's Edit budget): switches to the project first. */
+export async function openProjectBudget(projectId: string) {
+  if (state.activeProjectId !== projectId) await switchProject(projectId);
+  openBuild('tickets');
+  setState({ buildSettings: 'budget' });
+}
 /** Opens Build with its settings on one section (null closes them). */
 export function openBuildSettings(section: BuildSettingsSection | null) {
   if (section && state.appView !== 'work') openBuild(state.buildTab);
@@ -1048,7 +1076,7 @@ async function openStageFromUrl(path: string): Promise<boolean> {
     if (work) {
       setState({ appView: 'work', buildTab: work.tab, ...(work.tab === 'agents' ? { workSelected: work.nodeId } : work.tab === 'tickets' ? { workTicket: work.ticketId } : {}) });
       if (work.legacy) history.replaceState(null, '', buildPath(projectId, work.tab, work.tab === 'agents' ? work.nodeId : work.ticketId));
-      void loadWork().catch(e => toast((e as Error).message));
+      void loadWork().then(checkOpenWorkObject).catch(e => toast((e as Error).message));
       return;
     }
     if (plan) {

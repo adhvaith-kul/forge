@@ -27,7 +27,12 @@ import { maskEnv, type RunConfig, type RunConfigStore } from './config.ts';
 
 export type RunState = 'idle' | 'setting_up' | 'starting' | 'running' | 'stopped' | 'failed';
 export const ACTIVE_STATES: RunState[] = ['setting_up', 'starting', 'running'];
-export interface RunLogLine { seq: number; stream: 'stdout' | 'stderr' | 'system'; text: string; at: string }
+/**
+ * One log line. `stream` is where it came from: the process's stdout or stderr, or the app's own line (system).
+ * `failure` marks the app's own lines that report the run failing (the health check did not pass; Failed: …): the UI
+ * shows only those as an error. stderr is not an error by itself (Node writes warnings there).
+ */
+export interface RunLogLine { seq: number; stream: 'stdout' | 'stderr' | 'system'; text: string; at: string; failure?: true }
 export interface RunStatus {
   /** `main`, or `ticket:<ticketId>`. */
   target: string;
@@ -317,7 +322,7 @@ export class ProductRunner {
       } catch { /* not answering yet */ }
       if (Date.now() >= end) {
         a.failure = `The health check did not pass: ${url} did not answer 2xx within ${Math.round(timeoutMs / 1000)}s.`;
-        this.system(a, a.failure);
+        this.system(a, a.failure, true);
         this.terminate(a);
         return;
       }
@@ -367,7 +372,7 @@ export class ProductRunner {
     if (this.active.get(a.key) !== a) return;
     const exit = fields.exit_code !== undefined || fields.signal !== undefined
       ? ` (${fields.signal ? `signal ${String(fields.signal)}` : `exit code ${String(fields.exit_code)}`})` : '';
-    this.system(a, `${state === 'stopped' ? 'Stopped' : 'Failed'}${exit}${fields.error ? `: ${String(fields.error)}` : '.'}`);
+    this.system(a, `${state === 'stopped' ? 'Stopped' : 'Failed'}${exit}${fields.error ? `: ${String(fields.error)}` : '.'}`, state === 'failed');
     this.flush(a);
     if (a.log.fd !== null) { try { fs.closeSync(a.log.fd); } catch { /* already closed */ } a.log.fd = null; }
     this.active.delete(a.key);
@@ -436,16 +441,16 @@ export class ProductRunner {
     };
   }
 
-  private system(a: Active, text: string) { this.line(a, 'system', text); }
+  private system(a: Active, text: string, failure = false) { this.line(a, 'system', text, failure); }
 
-  private line(a: Active, stream: RunLogLine['stream'], text: string) {
+  private line(a: Active, stream: RunLogLine['stream'], text: string, failure = false) {
     const ring = this.rings.get(a.key);
     if (!ring || ring.runId !== a.runId) return;
-    const l: RunLogLine = { seq: ring.nextSeq++, stream, text: text.length > LINE_MAX ? `${text.slice(0, LINE_MAX)} […cut]` : text, at: nowIso() };
+    const l: RunLogLine = { seq: ring.nextSeq++, stream, text: text.length > LINE_MAX ? `${text.slice(0, LINE_MAX)} […cut]` : text, at: nowIso(), ...(failure ? { failure: true as const } : {}) };
     ring.lines.push(l);
     if (ring.lines.length > this.ringLines) ring.lines.splice(0, ring.lines.length - this.ringLines);
     if (a.log.fd !== null) {
-      const s = `${l.at} ${stream} ${l.text}\n`;
+      const s = `${l.at} ${failure ? 'system-failure' : stream} ${l.text}\n`;
       try {
         if (a.log.bytes + s.length <= LOG_FILE_MAX) { fs.writeSync(a.log.fd, s); a.log.bytes += s.length; }
         else if (a.log.bytes < LOG_FILE_MAX + 1) { fs.writeSync(a.log.fd, `${l.at} system [log file limit of ${LOG_FILE_MAX / 1024 / 1024} MB reached; later lines are only streamed]\n`); a.log.bytes = LOG_FILE_MAX + 1; }
@@ -523,6 +528,8 @@ function readTail(file: string, bytes: number): string[] {
 }
 
 function parseLogLine(s: string, seq: number): RunLogLine {
-  const m = /^(\S+) (stdout|stderr|system) (.*)$/.exec(s);
-  return m ? { seq, at: m[1], stream: m[2] as RunLogLine['stream'], text: m[3] } : { seq, at: '', stream: 'system', text: s };
+  // The log file's stream token: stdout, stderr, system, or system-failure (an app line reporting the failure).
+  const m = /^(\S+) (stdout|stderr|system|system-failure) (.*)$/.exec(s);
+  if (!m) return { seq, at: '', stream: 'system', text: s };
+  return m[2] === 'system-failure' ? { seq, at: m[1], stream: 'system', text: m[3], failure: true } : { seq, at: m[1], stream: m[2] as RunLogLine['stream'], text: m[3] };
 }

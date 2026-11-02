@@ -1,11 +1,13 @@
-// One `codex app-server` per orchestrator root (JSON-RPC over JSONL on stdio). Uses only the owner's
-// ChatGPT login: the account type and model provider are checked before any turn, and failing either
-// check stops the process. Approval requests are always declined (approvalPolicy 'never' should mean
+// One `codex app-server` per orchestrator root (JSON-RPC over JSONL on stdio). Runs on the app's own Codex profile
+// (CODEX_HOME=<dataDir>/codex, codexProfile.ts), never the owner's ~/.codex: the home the server reports is checked, and
+// so are the account type (a ChatGPT plan) and the model provider, before any turn; failing any check stops the process. Approval requests are always declined (approvalPolicy 'never' should mean
 // none arrive; any that do are refused rather than granted).
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
-import { scrubbedEnv } from '../providers/types.ts';
+import fs from 'node:fs';
+import { codexEnv } from './codexProfile.ts';
 
 type J = Record<string, any>;
+const real = (p: string) => { try { return fs.realpathSync(p); } catch { return p; } };
 
 export class CodexRefusal extends Error {}
 
@@ -29,8 +31,11 @@ export class CodexAppServer {
   private stderrTail = '';
   private pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void; timer: NodeJS.Timeout }>();
 
-  constructor(bin: string, binArgs: string[], cwd: string) {
-    this.child = spawn(bin, [...binArgs, 'app-server'], { cwd, env: scrubbedEnv(), detached: true, stdio: ['pipe', 'pipe', 'pipe'] }) as ChildProcessWithoutNullStreams;
+  /** `home`: the app's CODEX_HOME (codexProfile.ts); the process gets it as CODEX_HOME and nothing else. */
+  readonly home: string;
+  constructor(bin: string, binArgs: string[], cwd: string, home: string) {
+    this.home = home;
+    this.child = spawn(bin, [...binArgs, 'app-server'], { cwd, env: codexEnv(home), detached: true, stdio: ['pipe', 'pipe', 'pipe'] }) as ChildProcessWithoutNullStreams;
     this.child.stdout.setEncoding('utf8');
     this.child.stderr.setEncoding('utf8');
     this.child.stdout.on('data', (c: string) => this.onData(c));
@@ -87,10 +92,15 @@ export class CodexAppServer {
 
   /** initialize → account check → thread/start (with provider check). Throws CodexRefusal on a billing problem. */
   async open(o: CodexThreadOptions): Promise<J> {
-    await this.request('initialize', { clientInfo: { name: 'assembly-line', version: '0.1.0' } });
+    const init = await this.request<J>('initialize', { clientInfo: { name: 'assembly-line', version: '0.1.0' } });
+    // The server reports the CODEX_HOME it loaded; anything but the app's own profile is refused.
+    if (typeof init?.codexHome === 'string' && real(init.codexHome) !== real(this.home)) {
+      throw new CodexRefusal(`Refusing to run: Codex loaded the profile at ${init.codexHome} instead of Assembly Line's own (${this.home}).`);
+    }
     this.send({ method: 'initialized' });
     const acct = await this.request<J>('account/read', { refreshToken: false });
     const type = acct?.account?.type;
+    if (acct && acct.account === null) throw new CodexRefusal('Refusing to run: Codex for agents isn\'t signed in (Settings › Accounts › Codex for agents).');
     if (type !== 'chatgpt') throw new CodexRefusal(`Refusing to run: Codex is signed in with "${type ?? 'no account'}"; only a ChatGPT plan login may be used.`);
     const res = await this.request<J>('thread/start', {
       cwd: o.cwd, model: o.model ?? null, sandbox: o.sandbox, approvalPolicy: 'never',

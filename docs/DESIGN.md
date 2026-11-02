@@ -275,12 +275,18 @@ wider in split, and Claude Code itself has three different right edges (text, yo
     45px row whose parts all fit inside it;
   - at most one visible primary or positive button per page state; in chat view the output is closed and the header
     shows its status chip; toasts sit 16px above the message box;
+  - the page header (every page measured): no two of its parts overlap, and the breadcrumb's project and page segments
+    are whole (only the object truncates);
+  - an empty chapter (Define's chapter closed through the API) in full view: the message box ends at the pane's bottom,
+    as with messages — nothing hidden under it;
   - Build: the ticket list 320px, its filter bar 45px, the ticket's tabs 40px, the decision bar's merge line one 44px
     line inside the ticket's edge; diff rows 24px of 12px mono, file headers 44px and sticky, the file tree only where the
     ticket is ≥ 960px wide; Agents rows and the sticky header 32px, the table ≤ 1280px, the transcript a 50% reading
-    panel (360–760), the CTO's Decisions · Notes a 320px panel with 32px rows, panel heads 45px with 28px controls.
+    panel (360–760), the CTO's Decisions · Notes a 320px panel with 32px rows, panel heads 45px with 28px controls; the
+    header with a ticket open, without and with a run of the product in progress (a real process started in the
+    playground), at each width.
 
-  `SHOTS=<dir>` saves a screenshot per case; `SKIP_BUILD=1` measures the existing build. It currently passes 186 cases.
+  `SHOTS=<dir>` saves a screenshot per case; `SKIP_BUILD=1` measures the existing build. It currently passes 198 cases.
 
 ## Other checks
 - `test/tokens.test.ts`: every size token names its source; the §3.7 names are in use and the old ones gone.
@@ -431,6 +437,10 @@ OS): the ring stands still, the dots hold at full strength, the star is still, `
   with a menu are `CrumbButton`s (28px, 14px, radius 8, quiet until hovered); every segment has 8px of side padding,
   so the first segment's text sits on the 16px gutter. Below a 900px **page** width (container query) the object hides
   and the project shows its mark only.
+- **Folding, never overlap:** only the object segment shrinks (it truncates first); the project and page segments keep
+  their size, and every other part of the header is `flex: none`. A page with many controls folds them by fixed page
+  widths (Build, below); as a last resort the breadcrumb clips at its own edge (`overflow: clip`, a 4px margin for focus
+  rings) rather than run under the tabs. `npm run check:layout` asserts that no two header parts overlap.
 - **View tabs** are a `Segmented` drawn as underlined text: the options in ink-3, the current one in ink with a 2px sand
   rule on the header's bottom edge. A count after a tab is a plain amber number (`.seg-count`). Room stages have no
   view tabs here: their output's views sit in the output's bar (see ChatLayout); in chat view the header holds Open.
@@ -447,7 +457,9 @@ OS): the ring stands still, the dots hold at full strength, the star is still, `
 - **Settings** puts its sections (Appearance, Accounts, Defaults, Budgets, Shortcuts and data) in the bar's view tabs,
   like the Library and Build.
 - Props: `n`, `title`, `titleTip`, `object`, `objectTip`, `meta`, `views`, `activity`, `actions`, `primary`, `menu`,
-  `menuLabel`. Container queries: < 640px the object and meta hide; < 520px the activity keeps only its dot.
+  `menuLabel`, `className`. Container queries: < 640px the object and meta hide; < 520px the activity keeps only its
+  dot. The activity's words are their own span (`.page-head-activity-label`) so a page can keep only "● n" (its tooltip
+  keeps the words).
 
 ### Sidebar (navigation only, `components/Sidebar.tsx`, `shell.css`)
 Claude Code's dimensions: 288px (drag its right edge for 240–400px; ← → on the focused edge, double-click resets),
@@ -503,6 +515,9 @@ views (`ChatView`):
   that is a stage's output (DocumentsTab) puts its title line in the bar too (`useInOutput()`). The conversation has no bar.
 - **Chrome budget:** an output's content starts ≤ 90px from the window's top (page bar 45 + output bar 45), in split and
   full view (`npm run check:layout` measures it, the bar's fit and the strong-button count).
+- **An empty chapter in full view:** its starter chips (under the box in chat and split view) leave the layout, so the
+  box sits at the bottom of the pane as in a chapter with messages (hidden but still in the layout, they held it about
+  110px up over the document). `check:layout` measures it.
 - **Toasts and full view:** ChatLayout measures the message box; the toast stack sits 16px above its top
   (`--toast-bottom` on the root), and in full view each output's scroll area ends with the box's height plus 32px
   (`--cl-foot`), so the last lines scroll clear of the floating box.
@@ -607,11 +622,15 @@ or an agent's proposal the owner accepted.
   an agent proposed one) and a terminal button for the panel. Setting up / starting: `○ Starting…` · ■. Running:
   `● Running` (opens the panel) · `Open ↗` (the address, a new tab) · ■ Stop. Failed: `Failed` in the danger colour, the
   error as its tooltip; it opens the panel. Which run the header shows (fixed): Main, unless Main is not in progress
-  and not failed while a ticket's run is in progress.
+  and not failed while a ticket's run is in progress. Each button's words are a `.run-ctl-label` span with the name also
+  in `aria-label`, so a crowded header can show the icon only (Build, ≤ 1199px).
 - **Run panel**: a right-side sheet with the reading panel's look and bounds (45px header with 8px insets; 50% of the
   window within 360–760px; Esc or the scrim closes it): the target (Main or a ticket), its state and commit, Start /
   Stop / Restart with "Run setup first", the address with Open, the error of a failed run, then the **live log** (Geist
-  Mono 12/18 on the surface; stdout in ink, stderr in the danger colour, the app's own lines in ink-3; it follows new
+  Mono 12/18 on the surface; stdout in ink; stderr in ink-2 after a small `stderr` tag (10px, a hairline box —
+  GitHub Actions' annotations; Node writes warnings such as ExperimentalWarning there, so stderr is not an error by
+  itself); the app's own lines in ink-3, and **red only for the app's own lines that report the failure** (the log
+  line's explicit `failure` field: "Failed (exit code 1): …", a health check that did not pass — never the text); it follows new
   lines while its bottom is within 24px of view and stays put when you scroll up; the page keeps the newest 2,000 lines,
   `LOG_LINES_MAX`), then the **run configuration** (label/value rows, Edit). The form has one field per configuration
   field: Command and Setup as **one argument per line** (a line is an argument; nothing is split or unquoted), Folder,
@@ -770,7 +789,12 @@ Roadmap  Technical design  [Needs you 2|Held up 5|Building 5|All]        ⌕  �
 ### Build: Tickets · Agents · CTO (`components/Build.tsx`, `components/build/*`, `styles/build.css`)
 The header: `Build › <open ticket>`, the view tabs **Tickets · Agents · CTO** (plain amber counts: Build's "n to you",
 open CTO questions), "● n agents working", "`main` is n commits ahead · Copy pull command" (only while merged work is
-not in the owner's checkout), the **Work mode** switch, ⋯ Build settings. Agents and CTO use a `SplitView`.
+not in the owner's checkout), the **Work mode** switch, the Run control, ⋯ Build settings. Agents and CTO use a
+`SplitView`. It is the most crowded header, so it folds by fixed **page** widths (`.build-head`, container queries), in
+this order: the ticket's title truncates first; ≤ 1199px the Run control's buttons show their icons only (`● `, `↗`,
+■; their `aria-label`s keep the names); ≤ 1099px the tabs' counts go (the sidebar's Build row and the Inbox keep them);
+≤ 1023px the pull sentence and the words "agents working" go (their tooltips keep them; "● n" and Copy pull command
+stay). Measured at 1280/1440/1920 with and without a run (`check:layout`).
 - **Tickets** (default): the list on the left, 320px (`--panel-w`; Claude's panel, GitHub's tree), its filter in a 45px
   bar, grouped by fixed rules in `buildModel.ts` — **Tickets that need you**, **Running**, **Queued**, **Done** (13px labels on 32px
   rows, with counts). A row: state mark, title, the one word that waits on you, then one line of facts (the active agent,
@@ -847,6 +871,11 @@ and the CTO's conversation.
 A room message the CTO posted from Build (`meta.specIssue`) carries the tag **Issue from Build** and "Open the roadmap
 item"; the owner's Clarify answer in a room carries **Clarification for Build**.
 The browser tab says `(n) Project · Assembly Line`.
+**Where** is built from explicit fields, one separator (`›`): the item's stage, then its `where` segments from the server
+— a chapter, a document version, a ticket, `Settings › Budgets`; a decision about a document section is
+`Stage › document › section`, the section by its own heading title (looked up in the document's current text with
+`findSection`, the rule agents' section paths resolve by; the stored path repeats the document's title heading and uses
+`>`), and left out when that section no longer exists.
 
 ### Library (`/p/<id>/library`)
 Knowledge (approved, proposed, rejected), every document with its versions, and sources — view tabs in the header.
@@ -863,8 +892,10 @@ breadcrumb has no project segment.
 
 ### Budgets (`components/Budgets.tsx`, `web/src/budgetModel.ts`)
 Owner budgets (docs/ORCHESTRATOR.md §3.6), as `SettingRow`s (now in `ui/Display.tsx`). Each limit is **No limit | Limit**
-(a two-way switch) and, for a limit, its amount (output tokens: a whole number; dollars: to the cent). Every number is a
-server sum; dollars are only what OpenRouter reports, and the page says so.
+(a two-way switch) and, for a limit, its amount (output tokens: a whole number; dollars: to the cent). Amounts show
+**thousands separators** (2,000,000; $1,250.50) in the field and in text; the field accepts a number typed plain or
+grouped by threes (two explicit forms; anything else is an error) and regroups it on blur; the API keeps plain numbers.
+Every number is a server sum; dollars are only what OpenRouter reports, and the page says so.
 - **Build settings › Budget** (per project): Today and Total rows (spent beside each: tokens with "n not reported",
   dollars with how many reports), "Total counted since" with **Reset total…**, and Work's state on top: within budget,
   a limit reached (nothing has tried to start yet), or **paused** (the open pause: which budget, spent of limit, since).
@@ -875,14 +906,24 @@ server sum; dollars are only what OpenRouter reports, and the page says so.
   Refetched on `budget.updated`.
 
 ### Usage (`/usage`, `components/Usage.tsx`)
-Claude's usage page: plan cards with meters ("resets in …"), then consumption charts and tables, capped at `--page-w`;
-the bar's "Refresh all" sits 8px from the window's edge.
+Claude's usage page: plan cards with meters ("resets in …"), then **Work budgets**, then consumption charts and tables,
+capped at `--page-w`; the bar's "Refresh all" sits 8px from the window's edge. Work budgets (`UsageBudgets`, the same
+`GET /budgets` as Settings › Budgets): a `SettingRow` per project — today's spend of its daily limit ("60,740 of
+2,000,000 output tokens", "· no limit"; dollars and totals when set), or why Work is paused — with its state (Within
+budget / Limit reached / Paused) and **Edit budget…** (switches to the project and opens Build settings › Budget); then
+**All projects** with **Edit limits…** (Settings › Budgets).
 
 ### URLs
 A room's URL is its current chapter's (`/p/<id>/g/<room>/d/<chapter>`); `/p/<id>/define`, `/design`, `/plan[?stage=…]`,
 `/inbox`, `/library`, `/build/<view>` (`/build/tickets/t/<ticket>`, `/build/agents/a/<agent>`, `/build/cto`); `/usage`,
 `/settings/<tab>`. Old `/roadmap`, `/work` and Build tab URLs redirect (`/build/overview` and `/build/merges` →
 Tickets, `/build/team` → Agents).
+- **Known URLs are a fixed list** (`routes.ts` `isKnownPath`: the patterns above). Any other path shows the **not-found
+  page** (`components/NotFound.tsx`: "There is no page at this address", the address in mono, Open <project> and Inbox);
+  the remembered project loads quietly behind it. It never opens another page quietly.
+- **A known kind of URL whose object is missing** goes to the nearest valid page with a toast that names what was missing,
+  the URL replaced: a ticket (`/build/tickets/t/<id>`) → Tickets; an agent (`/build/agents/a/<id>`) → Agents; a project →
+  the last project; a room that is not in the project → one of its rooms. Exact ids only.
 
 ## Copy
 Every word follows `docs/COPY.md` (voice, sentence case, fixed verbs, counts as badges, the glossary and banned words).

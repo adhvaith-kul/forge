@@ -8,9 +8,10 @@ import { untrusted } from '../../core/tools.ts';
 import type { AgentStore } from '../store.ts';
 import type { Tickets } from '../tickets.ts';
 import type { Harness } from '../types.ts';
-import { agentLine, ticketLine } from './brief.ts';
+import { agentLine, openTicketFiles, renderChangedFiles, sharedFiles, ticketLine } from './brief.ts';
 import type { CtoMemory } from './memory.ts';
 import { arg, clip, count, join, label, quoted, type ToolLabel, type ToolOutcome } from '../../core/toolLabel.ts';
+import type { BuildDocuments } from '../documents.ts';
 
 export interface CtoToolCtx { projectId: string; turnId: string | null; eventSeqs: number[] }
 
@@ -28,12 +29,16 @@ export type SpawnRefusalCode = 'concurrency_full' | 'budget_exhausted' | 'rate_l
   // O3: no reviewers selected; no OS sandbox for the worker or its checks.
   | 'not_configured' | 'sandbox_unavailable'
   // S4: QA is on and the ticket's acceptance tests are being written, failed, or were never started.
-  | 'qa_pending' | 'qa_failed' | 'qa_missing';
+  | 'qa_pending' | 'qa_failed' | 'qa_missing'
+  // The app's own Codex profile is not signed in (codexProfile.ts): Codex agents do not start until the owner signs in.
+  | 'codex_signed_out';
 
 export interface CtoActions {
   spawnWorker(projectId: string, a: { ticketId: string; harness: Harness; model?: string; effort?: string; instructions: string; budget?: { maxTurns?: number; tokenCap?: number }; withoutQaReason?: string }, ctx: CtoToolCtx):
     Promise<{ ok: true; nodeId: string; attempt: number; branch: string; worktree: string; note?: string } | { ok: false; code: SpawnRefusalCode; message: string }>;
   messageWorker(projectId: string, nodeId: string, text: string): string;
+  /** §3.7g: changes to an output awaiting merge (the candidate is withdrawn; the findings are the worker's next output). */
+  reworkTicket(projectId: string, ticketId: string, findings: string, ctx: CtoToolCtx): string;
   stopWorker(projectId: string, nodeId: string): Promise<string>;
   discussionReply(projectId: string, messageId: string, text: string, ctx: CtoToolCtx): string;
   usage(): Record<string, unknown>;
@@ -69,8 +74,15 @@ const str = (v: unknown, name: string, max = 20_000): string => {
 const changedFields = (fields: (string | false)[]) => { const f = fields.filter(Boolean); return f.length ? `· ${f.join(', ')}` : ''; };
 const optStr = (v: unknown, name: string, max = 200): string | undefined => (v === undefined || v === null || v === '' ? undefined : str(v, name, max));
 
-export function ctoTools(deps: { roadmap: Roadmap; tickets: Tickets; agents: AgentStore; memory: CtoMemory; actions: CtoActions }): CtoTool[] {
-  const { roadmap, tickets, agents, memory, actions } = deps;
+/** How a document's kind is named in labels. */
+const DOC_NOUN: Record<string, string> = { spec: 'spec', design: 'design', tech: 'technical design' };
+
+export function ctoTools(deps: { roadmap: Roadmap; tickets: Tickets; agents: AgentStore; memory: CtoMemory; actions: CtoActions; documents?: BuildDocuments }): CtoTool[] {
+  const { roadmap, tickets, agents, memory, actions, documents } = deps;
+  const docObj = (projectId: string, id: unknown) => {
+    const d = documents?.doc(projectId, arg(id));
+    return d ? { noun: DOC_NOUN[d.kind] ?? 'document', object: clip(d.title), link: { kind: 'document' as const, documentId: d.id } } : { noun: 'document', object: arg(id), mono: true };
+  };
   const ownTicket = (projectId: string, id: unknown) => {
     const t = tickets.get(String(id));
     if (!t || t.projectId !== projectId) throw new Error(`Ticket ${String(id)} not found in this project.`);
@@ -118,8 +130,11 @@ export function ctoTools(deps: { roadmap: Roadmap; tickets: Tickets; agents: Age
     {
       act: false,
       describe: () => label('list', { object: 'tickets' }),
-      spec: { name: 'tickets_list', description: 'Every ticket in the project with its phase, attempt and output.', parameters: obj({}) },
-      run(_a, c) { const ts = tickets.list(c.projectId); return ts.length ? ts.map(t => `- ${ticketLine(t)}`).join('\n') : 'No tickets yet. Cut one from a Ready leaf item with ticket_create.'; },
+      spec: { name: 'tickets_list', description: 'Every ticket in the project with its phase, attempt and output; then the files each open ticket\'s latest output changes (exact, from git) and the files more than one open ticket changes.', parameters: obj({}) },
+      run(_a, c) {
+        const ts = tickets.list(c.projectId);
+        return ts.length ? `${ts.map(t => `- ${ticketLine(t)}`).join('\n')}\n\n${renderChangedFiles(tickets.db, ts)}` : 'No tickets yet. Cut one from a Ready leaf item with ticket_create.';
+      },
     },
     {
       act: false,
@@ -131,8 +146,19 @@ export function ctoTools(deps: { roadmap: Roadmap; tickets: Tickets; agents: Age
         const att = tickets.attempts(t.id).map(x => `- attempt ${x.number}: ${x.outcome ?? 'active'}${x.branch ? ` · branch ${x.branch}` : ''}${x.workerNodeId ? ` · worker ${x.workerNodeId}` : ''}` +
           `${x.failureReason ? ` · ${x.failureReason}` : ''}${x.findings.length ? `\n  findings: ${x.findings.join(' | ')}` : ''}`);
         const log = tickets.log(t.id).slice(-20).map(l => `- ${l.at} ${l.event.type}: ${l.before.phase} → ${l.after.phase}`);
-        return [ticketLine(t), t.instructions ? `Instructions:\n${t.instructions}` : 'Instructions: none yet.', att.length ? `Attempts:\n${att.join('\n')}` : 'Attempts: none.',
-          log.length ? `Log (latest 20):\n${log.join('\n')}` : ''].filter(Boolean).join('\n\n') + (t.escalation ? `\n\nEscalated: ${t.escalation.reason}` : '');
+        const item = t.kind === 'docs' ? undefined : roadmap.item(t.roadmapItemId);
+        const docs = item && documents ? `Linked documents (approved versions; the worker and reviewers get them as files; read them with document_read):\n${documents.listing(item).join('\n')}` : '';
+        // §3.7g: this ticket's changed files (exact) and which other open tickets change the same files.
+        const files = openTicketFiles(tickets.db, tickets.list(c.projectId));
+        const mine = files.find(f => f.ticket.id === t.id);
+        const shared = mine ? sharedFiles(files).filter(s => s.tickets.some(x => x.id === t.id)) : [];
+        const changed = mine
+          ? `Changed files (attempt ${mine.attempt}, output ${mine.output}; exact, from git): ${mine.paths.join(', ')}` +
+            (shared.length ? `\nAlso changed by other open tickets:\n${shared.map(s => `- ${s.path}: ${s.tickets.filter(x => x.id !== t.id).map(x => `[${x.id}] "${x.title}"`).join(', ')}`).join('\n')}` : '\nNo other open ticket changes these files.')
+          : 'Changed files: none recorded (no output yet, or the ticket is closed).';
+        const conflictNote = t.state.conflictReworks ? `Conflict reworks this attempt: ${t.state.conflictReworks} (not counted toward its outputs; ${t.state.conflictStreak} in a row).` : '';
+        return [ticketLine(t), t.instructions ? `Instructions:\n${t.instructions}` : 'Instructions: none yet.', docs, att.length ? `Attempts:\n${att.join('\n')}` : 'Attempts: none.',
+          changed, conflictNote, log.length ? `Log (latest 20):\n${log.join('\n')}` : ''].filter(Boolean).join('\n\n') + (t.escalation ? `\n\nEscalated: ${t.escalation.reason}` : '');
       },
     },
     {
@@ -204,6 +230,22 @@ export function ctoTools(deps: { roadmap: Roadmap; tickets: Tickets; agents: Age
       describe: () => label('read', { object: 'reviews and merging settings' }),
       spec: { name: 'settings_get', description: 'The owner\'s reviews-and-merging settings for this project: reviewers, merge policy, check commands, protected paths, worker network and turn limit. Only the owner changes them.', parameters: obj({}) },
       run(_a, c) { return actions.projectSettings(c.projectId); },
+    },
+    {
+      act: false,
+      describe: () => label('list', { object: 'documents' }),
+      spec: { name: 'documents_list', description: 'Every document of the project (spec, design, technical design, other) with its id, kind and approved version, and whether a newer unapproved draft exists.', parameters: obj({}) },
+      run(_a, c) { return documents ? documents.list(c.projectId) : 'Documents are not available.'; },
+    },
+    {
+      act: false,
+      describe: (a, c) => label('read', { ...docObj(c.projectId, a.document_id), detail: arg(a.section) ? `› ${clip(arg(a.section), 80)}` : '' }),
+      spec: { name: 'document_read', description: 'Read a project document at its APPROVED version (never a draft; Build works only from approved versions), or one section of it by its heading path (e.g. "Units > Conversion"). Says when a newer draft exists. Workers and reviewers get the approved documents linked to their ticket\'s item as files; use this to read them yourself.',
+        parameters: obj({ document_id: S('Document id (documents_list, roadmap_get item links, ticket_get)'), section: S('Optional section heading path') }, ['document_id']) },
+      run(a, c) {
+        if (!documents) return 'Documents are not available.';
+        return documents.read(c.projectId, str(a.document_id, 'document_id', 100), optStr(a.section, 'section', 500));
+      },
     },
     {
       act: false,
@@ -292,8 +334,15 @@ export function ctoTools(deps: { roadmap: Roadmap; tickets: Tickets; agents: Age
     {
       act: true,
       describe: (a, c) => label('send', { noun: 'message to', ...runObj(c.projectId, a.run_id), detail: quoted(a.text) }),
-      spec: { name: 'worker_message', description: 'Send a message to a running worker (answers, clarifications, revision requests).', parameters: obj({ run_id: S('Worker agent id'), text: S('Message') }, ['run_id', 'text']) },
+      spec: { name: 'worker_message', description: 'Send a message to a running worker (answers, clarifications, revision requests). A ticket\'s worker gets messages only while its ticket is working (producing an output): what it changes afterwards would be recorded nowhere. Refused otherwise, with the reason; for an output that awaits merge use ticket_rework.', parameters: obj({ run_id: S('Worker agent id'), text: S('Message') }, ['run_id', 'text']) },
       run(a, c) { return actions.messageWorker(c.projectId, String(a.run_id), str(a.text, 'text')); },
+    },
+    {
+      act: true,
+      describe: (a, c) => label('request', { noun: 'changes to', ...ticketObj(c.projectId, a.ticket_id), detail: quoted(a.findings) }),
+      spec: { name: 'ticket_rework', description: 'Ask for changes to a ticket\'s output that awaits merge (approved, not merged yet). Its merge candidate is withdrawn and your findings go to the same worker as its next output, which is checked and reviewed again before it can merge. Counts as an output like any review finding (the attempt fails after output 3). Refused unless the ticket awaits merge.',
+        parameters: obj({ ticket_id: S('Ticket id'), findings: S('What must change, stated so the worker can act on it') }, ['ticket_id', 'findings']) },
+      run(a, c) { const r = actions.reworkTicket(c.projectId, ownTicket(c.projectId, a.ticket_id).id, str(a.findings, 'findings', 8000), c); actions.changed(c.projectId, 'tickets'); return r; },
     },
     {
       act: true,

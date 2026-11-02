@@ -26,6 +26,7 @@ import { designTools, renderDesignContext } from './core/design.ts';
 import { Rooms, chapterSummaryTool } from './core/rooms.ts';
 import { registerRoomRoutes } from './http/api-rooms.ts';
 import { Specialists, renderSpecContext } from './orchestrator/specialists/index.ts';
+import { BuildDocuments } from './orchestrator/documents.ts';
 import { findSection } from './core/artifacts.ts';
 import { BLOCK_OPTION_LABELS, BLOCK_RESOLUTIONS, Roadmap, stageOf, summarizeEvents } from './core/roadmap.ts';
 import { Feedback } from './orchestrator/feedback.ts';
@@ -38,9 +39,11 @@ import { ChatGptAdapter, jsonFileCapabilities } from './providers/siwc/adapter.t
 import { ClaudeCliAdapter } from './providers/claude-cli/index.ts';
 import { OpenRouterAccount } from './providers/openrouter/account.ts';
 import { UsageService, type UsageSources, type OpenRouterUsage } from './usage/service.ts';
+import { CodexProfile, codexRefusalReason } from './orchestrator/codexProfile.ts';
 import { CodexLimits, readClaudeLimits, claudeUsageDir } from './usage/limits.ts';
 import { OpenRouterAdapter } from './providers/openrouter/adapter.ts';
 import { registerOpenRouterRoutes } from './http/api-openrouter.ts';
+import { registerCodexProfileRoutes } from './http/api-codex.ts';
 import type { ProviderAdapter } from './providers/types.ts';
 import { loadSkills, skillTools, explicitSkills, skillContent, type Skill } from './skills/loader.ts';
 import { registerSourceRoutes, discussionRepoHooks } from './http/api-sources.ts';
@@ -123,6 +126,8 @@ export async function createApp(opts: AppOptions = {}) {
   });
   const artifacts = new Artifacts(db);
   const mockups = new Mockups(db, artifacts);
+  // The approved documents Build agents work from (docs/ORCHESTRATOR.md §3.7f).
+  const buildDocuments = new BuildDocuments({ artifacts, mockups });
   const mockupFrames = new MockupFrames(mockups);
   const mockupNotes = new MockupNotes(db, mockups);
   const kb = new Knowledge(db);
@@ -241,12 +246,19 @@ export async function createApp(opts: AppOptions = {}) {
   engine.recover();
 
   // Usage dashboard: provider-reported limits (read from the owner's own CLIs / OpenRouter key) + measured consumption.
+  // The app's own Codex profile (orchestrator/codexProfile.ts): CODEX_HOME=<dataDir>/codex for every Codex process, its
+  // config.toml written now; the owner's ~/.codex is never read. Sign-in from Settings › Accounts › Codex for agents.
+  const codexBin = opts.orchestrator?.codexBin ?? config.codexBin;
+  const codexProfile = new CodexProfile({ dataDir: config.dataDir, bin: codexBin, binArgs: opts.orchestrator?.codexBinArgs });
+  /** Projects where a Codex agent was refused because the profile is not signed in (their Inbox `account` item). */
+  const codexRefusedProjects = new Set<string>();
+  codexProfile.onChange = () => bus.emit({ type: 'provider.status', provider: 'codex-agents', detail: 'login-ended' });
   let codexLimits: CodexLimits | undefined;
   const usageSources: UsageSources = {};
   let usage: UsageService;
   if (realProviders) {
     usageSources.claude = () => readClaudeLimits({ bin: config.claudeBin, workDir: claudeUsageDir(config.dataDir) });
-    codexLimits = new CodexLimits({ onUpdate: snap => usage.accept('chatgpt', snap) });
+    codexLimits = new CodexLimits({ bin: codexBin, home: codexProfile.home, onUpdate: snap => usage.accept('chatgpt', snap) });
     usageSources.chatgpt = () => codexLimits!.read();
   }
   if (openrouter) {
@@ -279,6 +291,8 @@ export async function createApp(opts: AppOptions = {}) {
     }
     if (event.type === 'provider.status' && event.provider === 'openrouter') void usage.refresh('openrouter');
     if (event.type === 'provider.status' && event.provider === 'chatgpt') refreshModelEfforts();
+    // The app's Codex profile signed in or out: its limits and model list come from that profile.
+    if (event.type === 'provider.status' && event.provider === 'codex-agents') { codexLimits?.stop(); refreshModelEfforts(); if (usageSources.chatgpt) void usage.refresh('chatgpt'); }
   });
 
   // Orchestrator (docs/ORCHESTRATOR.md §8 O1): app-owned agent processes, their event log and org-chart nodes, tickets.
@@ -308,7 +322,8 @@ export async function createApp(opts: AppOptions = {}) {
   const supervisor = new AgentSupervisor({
     store: agents, dataDir: config.dataDir,
     claudeBin: opts.orchestrator?.claudeBin ?? config.claudeBin, claudeBinArgs: opts.orchestrator?.claudeBinArgs,
-    codexBin: opts.orchestrator?.codexBin ?? config.codexBin, codexBinArgs: opts.orchestrator?.codexBinArgs,
+    codexBin, codexBinArgs: opts.orchestrator?.codexBinArgs, codexProfile,
+    onCodexSignedOut: projectId => codexRefusedProjects.add(projectId),
     initTimeoutMs: opts.orchestrator?.initTimeoutMs,
     workModeOn: id => store.project(id)?.workMode === true,
     gate: gateFor, budget: budgetFor,
@@ -344,6 +359,7 @@ export async function createApp(opts: AppOptions = {}) {
     projectSettings: projectId => orchSettings.get(projectId),
     wakeBatchMs: opts.orchestrator?.ctoWakeBatchMs,
     specialists: () => specialists,
+    documents: buildDocuments,
     extraTools: [proposeRunConfigCtoTool({ memory: ctoMemory, configs: runConfigs, changed: runConfigChanged, questionsChanged: projectId => bus.emit({ type: 'cto.updated', projectId, what: 'questions' }) })],
     onQuestionAnswered: q => { if (resolveProposal(runConfigs, runConfigs.byQuestion(q.id), q.answerOption)) runConfigChanged(q.projectId); },
     feedback: () => feedback,
@@ -358,6 +374,7 @@ export async function createApp(opts: AppOptions = {}) {
     askOwner: (projectId, q) => { const question = ctoMemory.ask(projectId, q); bus.emit({ type: 'cto.updated', projectId, what: 'questions' }); return question.id; },
     recordReviewUsage: u => workUsage.recordReview(u),
     designContext: item => renderDesignContext(item, { artifacts, mockups }),
+    documents: buildDocuments,
     specialists: () => specialists,
   });
   const ticketController = controller;
@@ -504,6 +521,12 @@ export async function createApp(opts: AppOptions = {}) {
         tickets: projectId => tickets.list(projectId),
         merges: projectId => mergeExecutor.ownerCandidates(projectId).map(m => mergeExecutor.card(m)),
         budgetPause: projectId => budgets.openPause(projectId),
+        codexAgents: async projectId => {
+          // Fixed rule: the project uses Codex for agents (a GPT reviewer is selected, or a Codex agent was refused).
+          if (!orchSettings.get(projectId).reviewers.some(x => x.kind === 'gpt') && !codexRefusedProjects.has(projectId)) return undefined;
+          const why = codexRefusalReason(await codexProfile.status(), codexBin);
+          return why ? { detail: why } : undefined;
+        },
         answer: {
           currentChapter: groupId => roomService.current(groupId)?.id,
           post: input => engine.postOwnerMessage({ ...input, ignoreMentions: true }),
@@ -554,6 +577,7 @@ export async function createApp(opts: AppOptions = {}) {
         notice: () => [readText(path.join(ROOT, 'NOTICE')), readText(path.join(ROOT, 'licenses', 'OFL-1.1.txt'))].filter(Boolean).join('\n\n'),
       });
       if (openrouter) registerOpenRouterRoutes(r, { account: openrouter, changed: () => bus.emit({ type: 'provider.status', provider: 'openrouter', detail: 'key-changed' }) });
+      registerCodexProfileRoutes(r, { profile: codexProfile, changed: () => bus.emit({ type: 'provider.status', provider: 'codex-agents', detail: 'changed' }) });
       registerSourceRoutes(r, { store, sources, repos, gh, changed: projectId => bus.emit({ type: 'sources.updated', projectId }) });
       r.get('/skills', () => ({ skills: skills.map(({ body: _b, dir: _d, ...rest }) => rest) }));
       r.post('/skills/reload', () => { const res = reloadSkills(); return { count: res.skills.length, warnings: res.warnings }; });
@@ -584,6 +608,7 @@ export async function createApp(opts: AppOptions = {}) {
       usage.stop();
       budgets.close();
       codexLimits?.stop();
+      codexProfile.stop();
       // The owner's product runs: stopped (SIGTERM, then SIGKILL after the timeout) and awaited.
       await runner.stopAll();
       await ctoService.close();

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ApiError, api, type NewParticipant } from '../api.ts';
 import { attempt, loadUsage, createProject, getState, lastModelFor, loadGroups, refreshGroup, refreshProviders, rememberModel, setState, toast, useStore } from '../store.ts';
-import type { DefaultsProvider, Effort, Mode, ModelCatalog, OpenRouterAccountView, Participant } from '../types.ts';
+import type { CodexAgentsView, DefaultsProvider, Effort, Mode, ModelCatalog, OpenRouterAccountView, Participant } from '../types.ts';
 import { EFFORT_LABEL, LIMIT_RESET_LABEL, MODE_DESC, MODE_LABEL, PALETTE, ROLE_PRESETS, planLabel, providerLabel, usd } from '../lib.ts';
 import { RoleMark, RoleIconPicker, Button, Checkbox, Dialog, Field, Select, Status, Stepper, Tabs, confirmAction, type ListOption } from '../ui/index.ts';
 
@@ -338,9 +338,59 @@ export function AccountsPanel() {
           </li>
         ))}
         {providers.length === 0 && <li className="hint">No providers are set up.</li>}
+        <CodexAgentsRow />
       </ul>
       <Button size="sm" onClick={() => void refreshProviders()}>Check again</Button>
     </div>
+  );
+}
+
+const CODEX_AGENTS_STATUS: Record<CodexAgentsView['state'], { kind: 'approved' | 'review'; label: string }> = {
+  signed_in: { kind: 'approved', label: 'Signed in' }, not_signed_in: { kind: 'review', label: 'Not signed in' },
+  other_login: { kind: 'review', label: 'Not signed in with ChatGPT' }, cli_missing: { kind: 'review', label: 'Codex not installed' },
+  error: { kind: 'review', label: 'Could not check' },
+};
+
+/**
+ * Codex for agents: the app's own Codex profile (server/orchestrator/codexProfile.ts). Its sign-in is separate from the
+ * owner's personal Codex; "Sign in with ChatGPT" runs `codex login` for that profile, which opens the browser.
+ */
+function CodexAgentsRow() {
+  const [view, setView] = useState<CodexAgentsView | null>(null);
+  const providers = useStore(s => s.providers); // provider.status events refresh this list; follow them
+  const load = async () => { try { setView(await api.codexAgents()); } catch (e) { if (!(e instanceof ApiError && e.status === 404)) toast((e as Error).message); } };
+  useEffect(() => { void load(); }, [providers]);
+  const running = !!view?.login.running;
+  useEffect(() => {
+    if (!running) return;
+    const t = setInterval(() => void load(), 2000);
+    return () => clearInterval(t);
+  }, [running]);
+  if (!view) return null;
+  const st = CODEX_AGENTS_STATUS[view.state];
+  const signedIn = view.state === 'signed_in';
+  const failed = !running && view.login.exitCode !== null && view.login.exitCode !== 0 && !signedIn;
+  return (
+    <li className="provider-row has-settings">
+      <div className="provider-info">
+        <span className="provider-name"><strong>Codex for agents</strong><span className="provider-plan">app profile</span>
+          <Status kind={st.kind} dot>{st.label}</Status></span>
+        {view.detail && view.state !== 'signed_in' && view.state !== 'not_signed_in' && <span className="meta-line"><span>{view.detail}</span></span>}
+        <span className="field-hint">Codex workers and reviewers run on Assembly Line's own Codex profile, never your personal Codex setup, so they get none of your MCP servers, plugins or apps. It needs its own sign-in with your ChatGPT plan.</span>
+      </div>
+      {running
+        ? <span className="codex-actions"><Button size="sm" disabled>Waiting for sign-in…</Button>
+          <Button size="sm" onClick={() => void attempt(async () => { setView(await api.codexAgentsCancelSignIn()); })}>Cancel</Button></span>
+        : signedIn || view.state === 'other_login'
+          ? <Button size="sm" onClick={() => void attempt(async () => { setView(await api.codexAgentsSignOut()); })}>Sign out</Button>
+          : view.state !== 'cli_missing' && <Button variant="primary" size="sm" onClick={() => void attempt(async () => { setView(await api.codexAgentsSignIn()); })}>Sign in with ChatGPT</Button>}
+      {(running || failed) && (
+        <section className="codex-login" aria-label="Codex sign-in">
+          <p className="hint">{running ? 'Finish signing in in the browser window Codex opened. If no window opened, open the link below.' : 'The sign-in did not finish. Codex said:'}</p>
+          <pre className="codex-login-output">{view.login.output.trim() || 'Starting Codex…'}</pre>
+        </section>
+      )}
+    </li>
   );
 }
 

@@ -249,8 +249,9 @@ The closest prior art:
 - **One CTO session per project:** it runs while there's work and resumes by session ID.
 - **When it starts fresh:** only on explicit triggers. The owner presses "Reset CTO", a milestone closes, or the session reaches the number of context compactions the owner set. It never starts fresh because it was judged "stale".
 - **A fresh session's opening brief** is rendered from the database by code, never summarised by a model:
-  - project charter and spec links (plus technical design links, and the steps flagged `needsTechDesign` that are not Ready
-    yet — the Engineering room's work; the roadmap marks them "needs technical design");
+  - project charter and spec links (plus design and technical design links, the project's documents with their approved
+    versions (§3.7f), and the steps flagged `needsTechDesign` that are not Ready yet — the Engineering room's work; the
+    roadmap marks them "needs technical design");
   - the roadmap with ticket states;
   - active agents;
   - open questions to the owner;
@@ -270,11 +271,14 @@ The closest prior art:
   - `roadmap.get`, `tickets.list/get`, `runs.list/get`;
   - `run.transcript_tail`;
   - `git.branch_status`, `ci.status`, `pr.get`;
-  - `usage.get`, which returns the provider-reported limits from the usage dashboard.
+  - `usage.get`, which returns the provider-reported limits from the usage dashboard;
+  - `documents_list` and `document_read({document_id, section?})`: the project's documents at their **approved**
+    versions, never drafts (§3.7f).
 - **Act tools:**
   - `ticket.update`: follows the status rules in §2.2.
   - `worker.spawn({ticket, harness, model, effort, instructions, budget})`: returns a run, or a typed refusal (`concurrency_full`, `budget_exhausted`, `rate_limited`, `ticket_locked`).
-  - `worker.message` and `worker.stop`.
+  - `worker.message` and `worker.stop`. A ticket's worker takes messages only while its ticket is **working** (§3.7g).
+  - `ticket_rework({ticket_id, findings})` (2026-11-01, §3.7g): changes to an output that awaits merge; its candidate is withdrawn and the findings are the worker's next output.
   - `review.request` with a reviewer harness, model and effort.
   - `status.post`, `question.ask`, `decision.record`, `notes.write`.
   - `design_change_request` (§3.7c): the only way to change an approved design linked to a ticket; it asks the owner.
@@ -294,8 +298,19 @@ table classifies every event kind (`server/orchestrator/cto/wake.ts`, `WAKE_POLI
 | Rule | Event kinds | What happens |
 |---|---|---|
 | **immediate** | `owner_message`, `discussion_mention` | The owner is waiting: a turn starts now and takes everything queued with it. |
-| **batched** | `question_answered`, `schedule`, `worker_failed`, `worker_waiting`, `attempt_failed`, `ticket_escalated`, `ticket_paused`, `review_verdict`, `review_failed`, `merged`, `merge_refused`, `merge_rejected`, `merge_reverted`, `merge_readiness` when `eligible: true` (the CTO may merge), `qa_ready`, `qa_failed` (S4), `spec_gap_reported`, `block_resolved` (§2.2a) | A turn starts after a fixed **10-second** window (`WAKE_BATCH_MS`); everything that arrives meanwhile goes into the same turn. |
-| **queued** | `worker_finished`, `ci_completed`, `merge_readiness` when not eligible (it waits for the owner), `qa_tests_protected` and `writer_done` (S4) | Never starts a turn: the app's procedure acts on these itself (commit, checks, reviews). They are delivered, in order, with the next wake. |
+| **batched** | `question_answered`, `schedule`, `worker_failed`, `worker_waiting`, `attempt_failed`, `ticket_escalated`, `ticket_paused`, `review_verdict`, `review_failed`, `merged`, `merge_refused`, `merge_rejected`, `merge_reverted`, `merge_readiness` when `eligible: true` (the CTO may merge), `qa_ready`, `qa_failed` (S4), `spec_gap_reported`, `block_resolved` (§2.2a), `worker_finished` when `procedureHandles: false`, `conflict_rework_limit` (§3.7g) | A turn starts after a fixed **10-second** window (`WAKE_BATCH_MS`); everything that arrives meanwhile goes into the same turn. |
+| **queued** | `worker_finished` when `procedureHandles` is true, `ci_completed`, `merge_readiness` when not eligible (it waits for the owner), `qa_tests_protected` and `writer_done` (S4), `conflict_rework` (§3.7g) | Never starts a turn: the app's procedure acts on these itself (commit, checks, reviews, rebase). They are delivered, in order, with the next wake. |
+
+- **`worker_finished` carries `procedureHandles`** (2026-11-01), set by the app when the event is queued
+  (`TicketController.procedureHandlesTurn`): true when the agent is the current attempt's worker and its ticket is
+  working, checking or reviewing (that turn is, or is becoming, the output), or a running QA engineer; false for any
+  other finished turn, which the procedure records nowhere. False wakes the CTO, and the wake message says the turn was
+  not recorded and in which phase the ticket is.
+  - **Why (demo 2026-11-01):** the CTO messaged the writer of a docs ticket that already awaited merge. The writer's two
+    finished turns produced only `worker_finished` events, which were all `queued`, and nothing else followed, so the CTO
+    sat idle with `pendingEvents: 2` for 10 minutes. A storage-notices worker ending with `error_during_execution` while
+    its ticket awaited merge was queued the same way. Such messages are now refused (§3.7g); the field is the safety net
+    for any other turn nobody records.
 
 - **Exactly once:** a turn claims every pending event (all three rules) in one transaction; events arriving mid-turn wait and go out together when the turn ends.
 - **No polling loops.** Nothing "checks in" in the background, which matters for usage limits.
@@ -457,11 +472,10 @@ is now structural; nothing reads the CTO's text to detect a contradiction.
 - **An approved change** joins the binding design: the app sends it to a worker that is producing an output, restates the
   approved changes in every message it sends the worker (findings, restarts), and includes them in every later brief and
   in every reviewer's design context.
-- **Every reviewer can read the design** (demo: the GPT reviewer could not): the app writes it into each reviewer's
-  throwaway checkout as `.assembly-line-review/design.md` (not when the commit has that path; never committed — review
-  checkouts are discarded), so Claude Code reviewers (Read/Grep) and Codex reviewers (their read-only shell) read it with
-  the tools they already have; their prompt says where it is. The designer also gets it inline, and OpenRouter reviewers
-  (no checkout) get it inline.
+- **Every reviewer can read the design**: it is one of the context files the app writes into the worker's and every
+  reviewer's checkout (`.assembly-line/context/design.md`, §3.7f). The designer also gets the binding design inline, and
+  OpenRouter reviewers (no checkout) get every context file inline. (The first version wrote
+  `.assembly-line-review/design.md` for reviewers only; the GPT reviewer still could not read it — see §3.7f for why.)
 
 ### 3.7d Empty outputs never reach a merge decision (2026-11-01)
 An output is **empty** when `git diff --name-only <base tip>...<output>` lists nothing (three-dot, against the project's
@@ -484,8 +498,117 @@ the app already runs the project's check commands on every output, in the worker
 commit, under the OS sandbox (O3), before any review. Every reviewer's prompt now has `## The project's checks on this
 commit (run by the app)` with the overall status and each command's exit code and output tail (untrusted), from the
 recorded `ticket_checks` row for that commit; every reviewer system prompt has the fixed line `REVIEWER_CHECKS_LINE`
-("you cannot run commands … judge from those results"). Nothing extra runs: the results are the same ones merge
-readiness uses.
+("do not try to build, test or change files … judge from those results"). Nothing extra runs: the results are the same
+ones merge readiness uses. (It first said "you cannot run commands", which kept Codex reviewers off their only
+file-reading tool; §3.7f.)
+
+### 3.7f Build agents read the approved documents (2026-11-01)
+In the second Recipe Planner demo nobody in Build could read the spec or the technical design: workers had the roadmap
+summary, acceptance criteria and the CTO's instructions; reviewers had the design for UI items only; the CTO had no
+document tool. Every code ticket was flagged for the owner and the owner pasted ~27k characters into answers by hand.
+Now the documents reach Build by fixed rules (`server/orchestrator/documents.ts`, `BuildDocuments`); nothing reads model
+text.
+
+- **Which documents.** A step ticket's roadmap item → its `spec`, `design` and `tech` links (docs tickets: none). Each
+  link resolves to an **approved** version by one rule (`resolveLink`): the version the link names, if that version is
+  approved; otherwise the document's approved version (with a note that the named one is not approved); no approved
+  version → nothing (a note says so). **Drafts are never given to Build.** A newer version is named ("a newer draft
+  (version N) exists; it is not approved and does not apply"). The linked section is found by its heading path
+  (`findSection`); a section not in that version is noted and the full document is the reference.
+- **Context files.** The app writes one read-only (0444) file per link type that has an approved document into the
+  **worker's worktree** (at `worker_spawn`, and again when a restarted worker's worktree was restored) and **every
+  reviewer's checkout** (owner-selected, designer, security): `.assembly-line/context/spec.md`, `design.md`, `tech.md`
+  (`CONTEXT_FILES`). Each file: a header naming the ticket, the roadmap item and every linked document (title, document id,
+  approved version, section, newer versions); then each linked section; then each approved document in full, once, for
+  reference. `design.md` adds the mockups approved with that version (`setForVersion`, full HTML) and the design changes
+  the owner approved for the ticket (§3.7c). Nothing is written when the directory already exists (the app wrote it
+  earlier, or the commit tracks that path — then reviewers get the documents inline).
+- **Never committed.** `.assembly-line/context/` is reserved for the app: `Worktrees.commitOutput` adds with
+  `:(exclude).assembly-line/context`, and the changed-path lists (`changedSince`, `changedPaths`) leave it out. Claude
+  workers also have `Edit/Write(./.assembly-line/context/**)` in their denied rules.
+- **Briefs and prompts list them.** The worker's brief has `## The approved documents for this item` right after the
+  roadmap item (before the CTO's instructions): each link with document id, approved version, section and its file path
+  (`CONTEXT_FILES_NOTE`: read them before you start). The worker system prompt says the same. Every reviewer's prompt has
+  the same section with the paths in its checkout; OpenRouter reviewers (no checkout) get the files' contents inline.
+- **Every reviewer harness can read them.** Each reviewer system prompt ends with `## How you work in this session`:
+  the harness's read line and submit line (`REVIEWER_READ_LINE`, `REVIEWER_SUBMIT_LINE`, `reviewerSystemPrompt`).
+  - *Why the GPT reviewer could not read the design (problem 3), found from the demo's Codex transcripts and confirmed
+    with live Codex 0.165 turns:* the file was there and readable (Codex's read-only sandbox reads the checkout, dot
+    directories included). But Codex's only file tool is its shell (`exec_command`), and every reviewer system prompt
+    said "You cannot run commands". Across 58 GPT reviews Codex never ran a command: it read files through the owner's own
+    `node_repl` MCP server (`js`, 56 calls) or gave up after `list_mcp_resources` — as in "Render the 7×3 planner grid"
+    ("design.md … was not accessible through the available file-reading tools"). With the old prompt a live turn read the
+    file through `node_repl`; with the new lines it read all three context files with `cat` in its sandbox.
+  - Codex: "Read files with your shell command tool. It runs in a read-only sandbox …; the context files … are inside a
+    dot-directory: use ls -a or rg --hidden". Claude Code: Read/Grep/Glob, open the files by path. OpenRouter: no file
+    tools; everything is in the message.
+- **Every reviewer role submits the same way (problem 7).** The owner-selected reviewer, the designer and the security
+  reviewer each have their role's `review_submit` (Claude Code: over MCP, `mcp__app__review_submit` in `--allowedTools`;
+  OpenRouter: inline tool); Codex submits the role's schema-constrained final message. The security reviewer in the demo
+  ran on Codex, whose system prompt told it to call a `review_submit` tool it does not have ("The review_submit tool was
+  unavailable"). Role prompts now name no mechanism; the harness's submit line does ("that structured message is your
+  review_submit (there is no separate tool to call)"). The org chart labels it "Security review".
+- **When to flag for the owner (problem 11).** Every reviewer system prompt has `FLAG_FOR_OWNER_RULE`: flag only for a
+  protected path or security-sensitive behaviour, a conflict with an approved document that the acceptance criteria do
+  not settle, a deviation from the approved design, or an approved document that is itself wrong; never for what the app
+  already does (checks, merging against the current base and re-running the checks on the merge result, the documents)
+  — a problem the worker can fix is a `request_changes` finding. The app still records whatever is flagged and never
+  reads the reason.
+- **The CTO.** Two read tools (with `describe()` labels): `documents_list` (every project document: id, kind, approved
+  version, newer draft) and `document_read({document_id, section?})` (the approved version or one section of it, never a
+  draft; says when a newer draft exists; refuses other projects' documents; an unknown section lists the sections).
+  `ticket_get` lists the ticket's linked documents (ids, approved versions, sections); the opening brief adds the design
+  links and the project's documents with their approved versions.
+- **Not covered.** QA engineers keep their inline linked spec section (§3.7b) and get no files; docs tickets get none.
+  (Codex agents no longer load the owner's `~/.codex` MCP servers and plugins, e.g. `node_repl` or computer use: since
+  2026-11-02 every Codex process runs on the app's own profile, `CODEX_HOME=<dataDir>/codex`, with no MCP servers,
+  plugins or apps, and its own sign-in — docs/ARCHITECTURE.md §10. A Codex reviewer's only file tool is now its
+  sandboxed shell, as the read line says.)
+
+### 3.7g Parallel tickets, conflicts and changes after approval (2026-11-01)
+Demo 2026-11-01: 9 merges were refused for conflicts in shared files (`src/lib/index.ts`, `web/app.js`); two attempts were
+used up by conflict-only rework; the owner was twice asked to approve a change that could not merge; README edits asked of
+a writer whose ticket awaited merge were lost and the CTO sat idle. Every rule below reads recorded fields or git; nothing
+parses model text, and the app never guesses which files a ticket will touch.
+
+- **Conflict rework does not count.** Whenever git finds that an output conflicts with the base branch tip
+  (`git merge-tree --write-tree --name-only`, `Worktrees.conflictsWith`, or the merge itself), the ticket gets
+  `base_update` with `reason: 'conflict'`: the new base is merged into the worker's worktree (conflict markers left in the
+  files) and the worker resolves them as the next output. That output is recorded with `ticket_outputs.reason =
+  'conflict'` (migration 28) and is not counted toward the 3 outputs (`TicketState.conflictReworks`; `countedOutputs =
+  output − conflictReworks`). The worker's message says so. **Cap:** `MAX_CONFLICT_REWORKS = 3` in a row
+  (`conflictStreak`, reset by any other rework and by a new attempt) are free; the next conflict counts like any rework
+  and the CTO gets `conflict_rework_limit` (batched) to serialise the colliding tickets. Checks failing on the merge
+  result (`reason: 'checks'`) are real rework and count. The CTO gets `conflict_rework` (queued) for each one.
+- **Where conflicts are found** (`ConflictWhen`): before an output's checks (so it is rebased before it is reviewed;
+  `base_update` is allowed from `checking` for a conflict), before it is offered for a merge decision (merge readiness),
+  after another merge or revert moved the base (every undecided candidate is checked again, `recheckCandidates`; those
+  held by a block wait as they are), at the owner's approval, and when merging.
+- **The owner is only offered changes that apply.** A change that does not apply cleanly to the current tip never becomes
+  an `awaiting_owner` (or `ready_to_merge`) candidate, so it is not in the Inbox or the decision bar. Approving is checked
+  again against the tip first (`MergeExecutor.ownerDecide`, now async): if it conflicts, nothing is queued or merged, the
+  ticket goes back as a conflict rework, and the 409 says so plainly ("Not merged: this change no longer applies cleanly
+  to main (now …), which moved after it was reviewed; it conflicts in … Nothing is waiting for you on this ticket now.").
+  A base that moved by the owner's own sync is caught at approval and at merge, not before (the sync does not re-check
+  candidates).
+- **Changed files, exact.** Each output records the paths it changes (`ticket_outputs.changed_paths`, `git diff
+  --name-only <tip>...<output>` when committed — the same diff that decides an empty output, §3.7d). The CTO's brief,
+  `tickets_list` and `ticket_get` show each open ticket's latest changed files and the **shared files** (changed by more
+  than one open ticket, with the tickets). Two fixed rules in the CTO's prompt: (1) do not start a ticket whose likely
+  files — the CTO's judgement, not the app's — overlap an open ticket's changed files unless it is needed now; (2) when two
+  open tickets change the same file, merge them one at a time and let the other be rebased before it is reviewed or
+  offered (the app enforces the rebase when they conflict, above).
+- **No work for a worker whose output is past it.** Fixed rule (chosen over recording late edits as a new output, which
+  would silently replace an approved candidate): `worker_message` to a ticket attempt's worker is delivered only while
+  that attempt is current and its ticket is **working**. In `checking`/`reviewing` it is refused (the findings come back
+  by themselves); in `awaiting_merge` it is refused with the way forward: `ticket_rework({ticket_id, findings})`, which
+  withdraws the candidate (`superseded`), sends the findings to the same worker as its next output (counted, like a
+  review finding; the attempt fails after output 3) and checks and reviews it again. Other phases: "takes no more work".
+  Agents that are not an attempt's worker (the QA engineer) are unaffected.
+- **Every unrecorded turn wakes the CTO:** `worker_finished` with `procedureHandles: false` (§3.4).
+- **Revert of a docs ticket:** a docs ticket has no step of its own, so a revert changes no roadmap item (it used to set the
+  first merged step back to Ready); the owner's confirmation and the CTO's `merge_reverted` message say which by
+  `tickets.kind`.
 
 ## 4. Org chart
 
@@ -736,11 +859,11 @@ Each milestone ends with automated tests on fake CLIs (no subscription use), plu
 - **The base branch** starts at the synced commit and fast-forwards to it whenever the synced commit descends from it (e.g. after the owner pulled merged work and pushed); it never rewinds. New attempts start from it, so later tickets build on earlier merges. Clean-apply checks and `git_branch_status` use it too.
 - **The executor re-checks at merge time, from recorded facts:** every merge-policy reason is evaluated again against the current base. A CTO merge needs none. An owner approval records the reason codes it was shown (`override_codes`) and covers exactly those; any new reason (e.g. a protected path added meanwhile) voids the approval and the candidate goes back to the owner with the reasons. Codes: `policy_owner`, `no_reviewers`, `reviewer_missing:*`, `reviewer_changes:*`, `reviewer_flag:*`, `ci_failed`, `ci_pending`, `ci_not_configured`, `not_clean`, `protected:<path>`, `needs_owner`, `repo_unavailable`, `git_error`.
 - **Merge, then checks on the merge result,** in the scratch worktree under the same OS sandbox. When the merge result has exactly the reviewed output's tree and its checks passed, they are not run twice (`same_tree`). No check commands → `not_configured` (only an owner override can merge then).
-- **Conflicts, or checks failing on the merge result → back to the worker** (`base_update`): the candidate is `refused`, the new base is merged into the worker's worktree with `git merge --no-commit` (conflicts stay marked in the files), the attempt's base moves to it, and the worker gets the conflicting files or the failing check as findings for its next output. That counts as an output under the attempt procedure; at output 3 the attempt fails as usual. An owner override of `ci_failed` also covers checks failing on the merge result.
-- **Owner reject** (`POST /tickets/:id/merge {decision:'reject', commitSha, note}`): the note goes to the worker as the next output's findings (same procedure). **Owner approve** (`{decision:'approve', commitSha, note?}`) returns at once; the merge runs in the project's queue. A commit SHA that is not the current candidate is refused (409).
+- **Conflicts, or checks failing on the merge result → back to the worker** (`base_update`): the candidate is `refused`, the new base is merged into the worker's worktree with `git merge --no-commit` (conflicts stay marked in the files), the attempt's base moves to it, and the worker gets the conflicting files or the failing check as findings for its next output. Failing checks count as an output under the attempt procedure (at output 3 the attempt fails as usual); a conflict is a conflict rework that does not count (up to 3 in a row, §3.7g), and conflicts are now also found before checks, before the owner is offered the change and after each merge. An owner override of `ci_failed` also covers checks failing on the merge result.
+- **Owner reject** (`POST /tickets/:id/merge {decision:'reject', commitSha, note}`): the note goes to the worker as the next output's findings (same procedure). **Owner approve** (`{decision:'approve', commitSha, note?}`) is first checked against the current base tip (a change that no longer applies is refused with a plain 409 and goes back to its worker, §3.7g); otherwise it returns at once and the merge runs in the project's queue. A commit SHA that is not the current candidate is refused (409).
 - **Done:** checks passed (or same tree) → the orchestrator sets Done with evidence `{mergeCommit, checksPassed: true}`. An owner-approved merge without passing checks is the owner's own Done, recorded with `{mergeCommit, checksPassed: false}`.
-- **After a merge:** the attempt's worker stops, its worktree and branch are removed (the merge commit keeps the history), the CTO gets a `merged` event. Earlier failed attempts keep their branches.
-- **Revert** (owner, `POST /tickets/:id/revert`): a `git revert -m 1` commit on the base branch, made the same way; the candidate becomes `reverted`, the roadmap item goes back to Ready, the CTO gets `merge_reverted`.
+- **After a merge:** the attempt's worker stops, its worktree and branch are removed (the merge commit keeps the history), the CTO gets a `merged` event, and every other undecided candidate is checked against the new tip (one that conflicts goes back to its worker, §3.7g). Earlier failed attempts keep their branches.
+- **Revert** (owner, `POST /tickets/:id/revert`): a `git revert -m 1` commit on the base branch, made the same way; the candidate becomes `reverted`, a step ticket's roadmap item goes back to Ready (a docs ticket has none; §3.7g), the base's other candidates are checked for conflicts again, the CTO gets `merge_reverted`.
   A revert that conflicts with later changes (2026-11-01) is aborted in its scratch checkout (nothing committed, the base
   branch unchanged) and refused with 409 and a plain message: the conflicting files, the later merges of this project
   (merged after it) whose merge commits changed them — ticket title, id and merge commit, newest first — any other later

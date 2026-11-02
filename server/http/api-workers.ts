@@ -67,12 +67,12 @@ export function registerWorkerRoutes(r: Router, deps: {
     };
   }));
   /** The owner's decision on the change waiting to merge, bound to its commit SHA. Approve runs the merge in the project's queue. */
-  r.post('/tickets/:id/merge', ({ params, body }) => wrap(() => {
+  r.post('/tickets/:id/merge', ({ params, body }) => wrap(async () => {
     const t = ticket(params.id);
     if (body?.decision !== 'approve' && body?.decision !== 'reject') throw new HttpError(400, 'decision must be approve or reject');
     if (typeof body.commitSha !== 'string' || !/^[0-9a-f]{7,64}$/.test(body.commitSha)) throw new HttpError(400, 'commitSha (the change you reviewed) is required');
     if (body.note !== undefined && (typeof body.note !== 'string' || body.note.length > 4000)) throw new HttpError(400, 'note must be text (max 4000 characters)');
-    const { merge } = merger.ownerDecide(t.id, { decision: body.decision, commitSha: body.commitSha, note: body.note });
+    const { merge } = await merger.ownerDecide(t.id, { decision: body.decision, commitSha: body.commitSha, note: body.note });
     return { merge: merger.card(merge), ticket: tickets.get(t.id) };
   }));
   r.post('/tickets/:id/revert', ({ params }) => wrap(async () => {

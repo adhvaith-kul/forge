@@ -4,6 +4,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { openSettings, openUsage, refreshUsageNow, setUsageDays, useStore } from '../store.ts';
 import type { LimitWindow, LimitsSnapshot, OpenRouterUsage, ProjectUsage, ProviderId, ProviderProjectUsage, RecentRun, UsageCell, UsageField, UsageSums, UsageView } from '../types.ts';
+import { UsageBudgets } from './Budgets.tsx';
 import { LIMIT_RESET_LABEL, planLabel, providerLabel, usd } from '../lib.ts';
 import { Button, Card, CardRow, Chip, EmptyState, Icon, IconButton, LinkButton, Meter, SectionHeader, Segmented, SeriesSwatch, Status, cx, MenuItem, SERIES as UI_SERIES, type MeterTone, PageHeader } from '../ui/index.ts';
 
@@ -159,6 +160,7 @@ export function UsageDashboard() {
               </CardRow>
               <p className="usage-foot">Plan limits are account-wide, not split by project.</p>
             </section>
+            <UsageBudgets />
             <Consumption usage={usage} days={days} />
           </div>
         )}
