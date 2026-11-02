@@ -58,9 +58,9 @@ export function RunControl() {
     };
     return (
       <span className="run-ctl">
-        <Button size="sm" loading={busy} onClick={() => void go()}
+        <Button size="sm" loading={busy} onClick={() => void go()} aria-label="Run"
           data-tip={view.config ? 'Run the product from main (the run configuration)' : 'Set up how the product runs'}>
-          <Icon name="play" size={12} /> Run{view.proposals.length > 0 && !view.config ? <span className="run-ctl-dot" aria-label="an agent proposed a run configuration" /> : null}
+          <Icon name="play" size={12} /><span className="run-ctl-label">Run</span>{view.proposals.length > 0 && !view.config ? <span className="run-ctl-dot" aria-label="an agent proposed a run configuration" /> : null}
         </Button>
         {view.config && <IconButton size="sm" icon="terminal" label="Run panel" onClick={() => openRunPanel('main')} />}
       </span>
@@ -69,20 +69,22 @@ export function RunControl() {
   if (run.state === 'failed') {
     return (
       <span className="run-ctl">
-        <Button size="sm" className="run-ctl-failed" onClick={() => openRunPanel(target)} data-tip={run.error ?? 'The run failed; open the panel for the log'}>
-          <Icon name="failed" size={12} /> {ticket ? 'Ticket run failed' : 'Failed'}
+        <Button size="sm" className="run-ctl-failed" onClick={() => openRunPanel(target)} aria-label={ticket ? 'Ticket run failed' : 'Run failed'}
+          data-tip={run.error ?? 'The run failed; open the panel for the log'}>
+          <Icon name="failed" size={12} /><span className="run-ctl-label">{ticket ? 'Ticket run failed' : 'Failed'}</span>
         </Button>
       </span>
     );
   }
   const url = run.url ?? view.config.url;
-  const label = run.state === 'running' ? 'Running' : `${RUN_STATE_LABEL[run.state]}…`;
+  const state = run.state === 'running' ? 'Running' : `${RUN_STATE_LABEL[run.state]}…`;
+  const label = ticket ? `Ticket ${state.toLowerCase()}` : state;
   return (
     <span className="run-ctl" role="status">
-      <Button size="sm" onClick={() => openRunPanel(target)} data-tip={`${targetLabel(target)} · open the Run panel`}>
-        <span className={cx('run-ctl-live', run.state !== 'running' && 'is-starting')} aria-hidden="true" />{ticket ? `Ticket ${label.toLowerCase()}` : label}
+      <Button size="sm" onClick={() => openRunPanel(target)} aria-label={label} data-tip={`${targetLabel(target)} · open the Run panel`}>
+        <span className={cx('run-ctl-live', run.state !== 'running' && 'is-starting')} aria-hidden="true" /><span className="run-ctl-label">{label}</span>
       </Button>
-      {run.state === 'running' && url && <Button size="sm" onClick={() => openUrl(url)} data-tip={url}>Open <Icon name="external" size={12} /></Button>}
+      {run.state === 'running' && url && <Button size="sm" onClick={() => openUrl(url)} aria-label="Open" data-tip={url}><span className="run-ctl-label">Open</span><Icon name="external" size={12} /></Button>}
       <IconButton size="sm" icon="stop" label={`Stop (${targetLabel(target)})`} onClick={() => void stop(pid, target)} />
     </span>
   );
@@ -180,7 +182,11 @@ function RunActions({ pid, target, status, url }: { pid: string; target: RunTarg
   );
 }
 
-/** The live log: monospace, stdout/stderr/the app's own lines; follows new lines unless the owner scrolled up. */
+/**
+ * The live log: monospace; stdout in ink, stderr in ink-2 after a small "stderr" tag (Node writes warnings there; it is
+ * not an error by itself), the app's own lines in ink-3, and only the app's lines that report the failure (`failure`) in
+ * red. Follows new lines unless the owner scrolled up.
+ */
 function RunLog({ target }: { target: RunTarget }) {
   const lines = useRun(s => s.logs[target]);
   const box = useRef<HTMLDivElement>(null);
@@ -197,7 +203,11 @@ function RunLog({ target }: { target: RunTarget }) {
   return (
     <div className="run-log" ref={box} onScroll={onScroll} role="log" aria-label="Run log" aria-live="off" tabIndex={0}>
       {!lines?.length ? <p className="run-log-empty">No output yet.</p>
-        : lines.map(l => <div key={l.seq} className={cx('run-log-line', `is-${l.stream}`)}>{l.text || ' '}</div>)}
+        : lines.map(l => (
+          <div key={l.seq} className={cx('run-log-line', `is-${l.stream}`, l.failure && 'is-failure')}>
+            {l.stream === 'stderr' && <span className="run-log-tag">stderr</span>}{l.text || ' '}
+          </div>
+        ))}
     </div>
   );
 }

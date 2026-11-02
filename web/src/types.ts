@@ -192,8 +192,8 @@ interface InboxBase {
   /** null: project-wide (an account, knowledge added outside a chat). */
   stage: InboxStage | null;
   title: string;
-  /** The object it is about, shown as "Stage › where". */
-  where: string;
+  /** Where it is after its stage, one segment per level (explicit fields; server/http/api-inbox.ts): "Stage › a › b". */
+  where: string[];
   createdAt: string;
 }
 /** One thing waiting for the owner; each kind is created and cleared by an explicit event (see the server file). */
@@ -671,7 +671,8 @@ export interface ProductRunStatus {
   url: string | null; pid: number | null; exitCode: number | null; signal: string | null; stopRequested: boolean; setupRan: boolean;
   error: string | null; checkoutPath: string | null; logPath: string | null; startedAt: string | null; runningAt: string | null; endedAt: string | null;
 }
-export interface RunLogLine { seq: number; stream: 'stdout' | 'stderr' | 'system'; text: string; at: string }
+/** `failure`: the app's own line reporting that the run failed (the only lines shown as an error; server/run/runner.ts). */
+export interface RunLogLine { seq: number; stream: 'stdout' | 'stderr' | 'system'; text: string; at: string; failure?: true }
 export interface RunView { config: RunConfig | null; proposals: RunConfigProposal[]; targets: ProductRunStatus[] }
 export interface RunLogs { runId: string | null; lines: RunLogLine[]; firstSeq: number | null; source: 'memory' | 'file' | 'none' }
 // ---------- owner budgets (server/usage/budgets.ts, server/http/api-budgets.ts) ----------

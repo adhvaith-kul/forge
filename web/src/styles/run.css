@@ -4,6 +4,8 @@
 /* ---------- the header's Run control: 28px buttons like every header control (shell.css), 8px apart ---------- */
 .run-ctl { display: inline-flex; align-items: center; gap: var(--gx-4); flex: none; }
 .run-ctl .btn { gap: .5ch; }
+/* The Build header's fold (build.css): ≤ 1199px each Run button shows its icon only (its aria-label keeps the name). */
+@container page (max-width: 1199px) { .build-head .run-ctl-label { display: none; } }
 /* "● Running": the accent dot of the header's activity (HeaderActivity), hollow while it is still starting. */
 .run-ctl-live { width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--approved); }
 .run-ctl-live.is-starting { background: none; box-shadow: inset 0 0 0 1.5px var(--ink-3); }
@@ -32,8 +34,14 @@
   background: var(--surface); font-family: var(--font-mono); font-feature-settings: var(--ff-code); font-size: var(--text-code-sm); line-height: 18px; }
 .run-log:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
 .run-log-line { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink); }
-.run-log-line.is-stderr { color: var(--danger); }
+.run-log-line.is-stderr { color: var(--ink-2); }
+/* stderr's tag: a small label before the line (GitHub Actions' annotations), not a colour — stderr is not an error by itself. */
+.run-log-tag { display: inline-block; margin-right: 1ch; padding: 0 .5ch; border-radius: 3px; background: var(--surface-hover);
+  box-shadow: inset 0 0 0 1px var(--line-strong); color: var(--ink-2); font-family: var(--font-ui); font-size: 10px; line-height: 14px;
+  vertical-align: 1px; user-select: none; }
 .run-log-line.is-system { color: var(--ink-3); }
+/* Red only for the app's own lines that report the failure (an explicit field, never the text). */
+.run-log-line.is-system.is-failure { color: var(--danger); }
 .run-log-empty { margin: 0; color: var(--ink-3); font-family: var(--font-ui); font-size: var(--text-small); }
 
 .run-config { flex: none; max-height: 40%; overflow-y: auto; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: var(--s-2); }
@@ -69,3 +77,5 @@
 .dc-needs { margin-right: auto; }
 /* Fields that take code (commands, paths, addresses, env): Geist Mono at the code size. */
 .control.mono { font-family: var(--font-mono); font-feature-settings: var(--ff-code); font-size: var(--text-code); }
+/* Usage › Work budgets: a project's state and its Edit budget button, 12px apart (the header's control gap), at the row's right. */
+.usage-budget-end { display: inline-flex; align-items: center; gap: var(--sx-3); flex: none; }

@@ -18,6 +18,10 @@
 //   - one strong action per page state: at most one visible primary or positive button;
 //   - chat view: the output is closed and the header shows its status chip (it replaces the bare open icon);
 //   - toasts never cover the message box: the toast stack's bottom (--toast-bottom) is 16px above the box's top.
+//   - the page header (every page measured): no two of its parts overlap, and the breadcrumb's project and page segments
+//     are never clipped (only the object segment truncates; the other parts fold by container rules);
+//   - an empty chapter in full view: the message box sits at the bottom of the pane (nothing hidden under it), as in a
+//     chapter with messages.
 // Build (Phase 4), at each width × mode with overlay scrollbars, against the seeded ticket that waits for a merge:
 //   - the ticket list is 320px; its filter bar 45px; the ticket's tabs 40px (GitHub's); the decision bar's merge line is
 //     one 44px line with Send back and Approve and merge inside the ticket's right edge (Conductor's bar);
@@ -25,6 +29,8 @@
 //     the ticket is ≥ 960px wide;
 //   - Agents: table rows and the sticky header row 32px, the table ≤ 1280px; the transcript a 50% reading panel
 //     (360–760px); the CTO's Decisions · Notes a 320px panel with 32px rows; panel headers 45px with 28px controls.
+//   - the Build header with a ticket open (the most crowded header) folds without overlap, without and with a run of
+//     the product in progress (a real run started in the playground).
 // Options (env): CHROME=<path to Chrome>, SKIP_BUILD=1 measures the existing web/dist, SHOTS=<dir> saves a screenshot
 // per case. Exits 1 and lists every failure when a rule breaks.
 import { spawn, spawnSync } from 'node:child_process';
@@ -118,6 +124,29 @@ async function load(url, ready) {
   await sleep(350);
 }
 
+// Runs in the page: the page header's parts (visible children of .page-head, in order) and the breadcrumb's fixed
+// segments (project and page; the object segment may truncate).
+const HEAD = `(() => {
+  const h = document.querySelector('.page-head');
+  if (!h) return null;
+  const r = e => { const b = e.getBoundingClientRect(); return { l: b.left, r: b.right, w: b.width }; };
+  const kids = [...h.children].filter(e => e.getClientRects().length > 0 && e.getBoundingClientRect().width > 0)
+    .map(e => ({ ...r(e), name: (e.className || e.tagName).toString().split(' ')[0] }));
+  const crumbs = h.querySelector('.crumbs');
+  const segs = crumbs ? [...crumbs.querySelectorAll('.crumb:not(.crumb-object)')].filter(e => e.getClientRects().length > 0).map(e => ({ ...r(e), name: e.textContent.trim().slice(0, 24) })) : [];
+  return { kids, crumbs: crumbs ? r(crumbs) : null, segs };
+})()`;
+/** The header's rule: no two parts overlap; the project and page segments are whole (not clipped by the breadcrumb). */
+function checkHead(name, hd) {
+  if (!hd) return;
+  const f = x => x.toFixed(1);
+  for (let i = 1; i < hd.kids.length; i++) {
+    const a = hd.kids[i - 1], b = hd.kids[i];
+    if (b.l < a.r - TOL) { failures.push(`${name}: header parts overlap: ${a.name} ${f(a.l)}–${f(a.r)} and ${b.name} ${f(b.l)}–${f(b.r)}`); break; }
+  }
+  if (hd.crumbs) for (const s of hd.segs) if (s.r > hd.crumbs.r + TOL) { failures.push(`${name}: the breadcrumb clips “${s.name}” (${f(s.r)} > ${f(hd.crumbs.r)})`); break; }
+}
+
 // Runs in the page: the measurements, as plain rectangles.
 const MEASURE = `(() => {
   const r = e => { if (!e) return null; const b = e.getBoundingClientRect(); return { l: b.left, r: b.right, t: b.top, b: b.bottom, w: b.width }; };
@@ -149,6 +178,7 @@ const MEASURE = `(() => {
     toastBottom: parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--toast-bottom')) || null,
     winH: window.innerHeight,
     tab: q('.cl-output:not([hidden]) .cl-tabs [aria-checked="true"]')?.textContent ?? null,
+    head: ${HEAD},
   };
 })()`;
 
@@ -230,6 +260,7 @@ try {
           cases++;
           check(name, m, view, view === 'output');
           checkOutput(name, m, view);
+          checkHead(name, m.head);
           if (SHOTS) { fs.mkdirSync(SHOTS, { recursive: true }); fs.writeFileSync(path.join(SHOTS, `${name.replaceAll(' ', '-')}.png`), Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64')); }
         }
         // The outputs' other views (a saved view choice the store reads at start): Design's Document and Plan's
@@ -255,9 +286,34 @@ try {
       }
     }
   }
-  // Build (Phase 4).
+  const api = (p, init) => fetch(base + '/api' + p, { ...init, headers: { 'x-al-token': token, 'content-type': 'application/json', ...init?.headers } }).then(r => r.json());
+  // An empty chapter in full view: close Define's chapter (a new, empty one opens), then the message box must sit at the
+  // bottom of the pane exactly as with messages — the composer's bottom is the chat pane's bottom, nothing hidden below.
   await setBars(0);
-  const api = p => fetch(base + '/api' + p, { headers: { 'x-al-token': token } }).then(r => r.json());
+  {
+    const rooms = await api(`/projects/${encodeURIComponent(projectId)}/rooms`);
+    const define = (rooms.rooms ?? rooms).find(r => r.stage === 'define');
+    await api(`/discussions/${encodeURIComponent(define.current.id)}/close-chapter`, { method: 'POST' });
+    for (const w of WIDTHS) for (const mode of MODES) {
+      await send('Emulation.setDeviceMetricsOverride', { width: w, height: HEIGHT, deviceScaleFactor: 1, mobile: false });
+      await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: mode }] });
+      await evaluate(`localStorage.setItem('al.chat.define', JSON.stringify({ view: 'output', share: 0.618 })); true`);
+      const name = `define empty chapter output ${w} ${mode}`;
+      await load(`${base}/p/${encodeURIComponent(projectId)}/define`, '.composer-box');
+      const e = await evaluate(`(() => {
+        const r = s => { const x = document.querySelector(s); if (!x) return null; const b = x.getBoundingClientRect(); return { t: b.top, b: b.bottom }; };
+        return { empty: !document.querySelector('.cl-chat .chat-inner .msg'), full: document.querySelector('.cl')?.classList.contains('is-output'),
+          composer: r('.cl-chat .composer'), pane: r('.cl-chat'), head: ${HEAD} };
+      })()`);
+      cases++;
+      if (!e.empty) failures.push(`${name}: the new chapter is not empty`);
+      if (!e.full) failures.push(`${name}: the page did not open in full view`);
+      else if (!e.composer || !e.pane || !near(e.composer.b, e.pane.b)) failures.push(`${name}: the message box ends at ${e.composer?.b.toFixed(1)}px, the pane at ${e.pane?.b.toFixed(1)}px (it floats)`);
+      checkHead(name, e.head);
+      if (SHOTS) fs.writeFileSync(path.join(SHOTS, `${name.replaceAll(' ', '-')}.png`), Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
+    }
+  }
+  // Build (Phase 4).
   const tickets = (await api(`/projects/${encodeURIComponent(projectId)}/tickets`)).tickets ?? [];
   const awaiting = tickets.find(t => t.latest?.mergeStatus === 'awaiting_owner');
   if (!awaiting) failures.push('build: the seed has no ticket waiting for a merge');
@@ -291,6 +347,7 @@ try {
             tree: shown(q('.cd-tree')) ? r(q('.cd-tree')) : null, treeRow: shown(q('.cd-tree-file')) ? r(q('.cd-tree-file')) : null };
         })()`);
         cases++;
+        checkHead(`${name} ticket, no run`, await evaluate(HEAD));
         h(m.list?.w, 320, 'the ticket list');
         h(m.filter?.h, 45, 'the list\'s filter bar');
         h(m.tabs?.h, 40, 'the ticket tabs');
@@ -339,6 +396,27 @@ try {
       if (SHOTS) fs.writeFileSync(path.join(SHOTS, `${name.replaceAll(' ', '-')}.png`), Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
     }
   }
+  // The Build header with a run of the product in progress (a real process: the playground runs it like the app does).
+  if (awaiting) {
+    const pid = encodeURIComponent(projectId);
+    await api(`/projects/${pid}/run/config`, { method: 'PUT', body: JSON.stringify({ command: [process.execPath, '-e', 'setInterval(() => {}, 1000)'], env: {}, url: 'http://127.0.0.1:9/' }) });
+    await api(`/projects/${pid}/run/start`, { method: 'POST', body: JSON.stringify({ target: 'main' }) });
+    let state = null;
+    for (let i = 0; i < 100 && state !== 'running'; i++) { await sleep(150); state = (await api(`/projects/${pid}/run`)).targets?.find(t => t.target === 'main')?.state ?? null; }
+    if (state !== 'running') failures.push(`build header with a run: the run did not start (${state})`);
+    for (const w of WIDTHS) for (const mode of MODES) {
+      await send('Emulation.setDeviceMetricsOverride', { width: w, height: HEIGHT, deviceScaleFactor: 1, mobile: false });
+      await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: mode }] });
+      const name = `build ${w} ${mode} ticket, run in progress`;
+      await load(buildUrl(`tickets/t/${encodeURIComponent(awaiting.id)}`), '.run-ctl[role="status"]');
+      const hd = await evaluate(HEAD);
+      cases++;
+      if (!hd?.kids.some(k => k.name === 'run-ctl')) failures.push(`${name}: no Run control in the header`);
+      checkHead(name, hd);
+      if (SHOTS) fs.writeFileSync(path.join(SHOTS, `${name.replaceAll(' ', '-').replaceAll(',', '')}.png`), Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
+    }
+    await api(`/projects/${pid}/run/stop`, { method: 'POST', body: JSON.stringify({ target: 'main' }) });
+  }
 } finally {
   ws.close();
   stopAll();
@@ -353,4 +431,4 @@ if (failures.length) {
   for (const f of failures) console.log('  ' + f);
   process.exit(1);
 }
-console.log(`✓ layout: ${cases} cases (3 widths × 3 views × 2 modes × 2 scrollbar kinds, Define/Design/Plan, their other output views, and the CTO; Build's tickets, diff, agents and panels) — all edges agree; outputs within the 90px chrome budget, one-row bars, one strong action`);
+console.log(`✓ layout: ${cases} cases (3 widths × 3 views × 2 modes × 2 scrollbar kinds, Define/Design/Plan, their other output views, and the CTO; an empty chapter in full view; Build's tickets, diff, agents and panels, and its header with and without a run) — all edges agree; outputs within the 90px chrome budget, one-row bars, one strong action; header parts never overlap`);

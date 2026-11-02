@@ -29,8 +29,8 @@ export const KIND_LABEL: Record<InboxItem['kind'], string> = {
   budget: 'Budget',
 };
 
-/** "Stage › where" for a row; project-wide items say "Project". */
-const whereLabel = (i: InboxItem) => `${i.stage ? STAGE_NAME[i.stage] : 'Project'} › ${i.where}`;
+/** "Stage › document › section" for a row, from the item's explicit segments, one separator; project-wide items say "Project". */
+const whereLabel = (i: InboxItem) => [i.stage ? STAGE_NAME[i.stage] : 'Project', ...i.where].join(' › ');
 
 /** How long it has waited, in whole units (explicit thresholds). */
 export function age(iso: string, now = Date.now()): string {
