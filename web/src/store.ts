@@ -4,6 +4,7 @@
 // group and discussion, the side pane's documents / knowledge / review / sources) belongs to it. Switching projects
 // saves the active project's slice into a per-project snapshot and restores the target's slice at once, then refreshes
 // it in the background. Events carry `projectId`; events for other projects never touch the visible state.
+import type { RoadmapProposal } from './roadmapProposals.ts';
 import { useSyncExternalStore } from 'react';
 import { ApiError, api, token } from './api.ts';
 import type {
@@ -148,6 +149,8 @@ export interface State {
   composerPrefill: { id: number; text: string } | null;
   /** Full roadmap history (newest last), loaded when an item's history or a message's changes are shown. */
   roadmapEvents: RoadmapEvent[] | null;
+  /** Agents' pending roadmap proposals (loaded with the roadmap, refreshed on roadmap.updated). */
+  roadmapProposals: RoadmapProposal[];
   /** When set, the roadmap highlights the changes one run made (opened from a message's roadmap chip). */
   roadmapFocus: { runId: string; count: number } | null;
   /** The roadmap's stage filter (Plan and the pane's Roadmap tab; remembered per project; a Plan URL's ?stage= sets it). */
@@ -171,7 +174,7 @@ export interface State {
 const SLICE_KEYS = ['selectedGroupId', 'selectedDiscussionId', 'groupView', 'discussionView', 'rooms', 'chaptersOpen', 'chapterMessages', 'chapterJump',
   'live', 'activity', 'review',
   'sources', 'repos', 'ghAvailable', 'docs', 'selectedDocId', 'docDetail', 'kb', 'paneGroupId', 'docFocus', 'mockupFocus',
-  'roomDocId', 'specFocus', 'roadmap', 'roadmapEvents', 'roadmapFocus', 'roadmapSelected', 'roadmapStage', 'kbFocus', 'work', 'workSelected', 'workTicket', 'stages',
+  'roomDocId', 'specFocus', 'roadmap', 'roadmapEvents', 'roadmapProposals', 'roadmapFocus', 'roadmapSelected', 'roadmapStage', 'kbFocus', 'work', 'workSelected', 'workTicket', 'stages',
   'inbox', 'stageSummary'] as const;
 type SliceKey = typeof SLICE_KEYS[number];
 type Slice = Pick<State, SliceKey>;
@@ -180,7 +183,7 @@ const blankSlice = (projectId: string | null): Slice => ({
   selectedGroupId: null, selectedDiscussionId: null, groupView: null, discussionView: null, rooms: null, chaptersOpen: [], chapterMessages: {}, chapterJump: null,
   live: {}, activity: {},
   review: null, sources: [], repos: [], ghAvailable: false, docs: [], selectedDocId: null, docDetail: null, kb: [], paneGroupId: null, docFocus: null, mockupFocus: null,
-  roomDocId: null, specFocus: null, roadmap: null, roadmapEvents: null, roadmapFocus: null, roadmapSelected: null,
+  roomDocId: null, specFocus: null, roadmap: null, roadmapEvents: null, roadmapProposals: [], roadmapFocus: null, roadmapSelected: null,
   roadmapStage: projectId ? readPref<PlanFilter>(`roadmap.stage.${projectId}`, 'all') : 'all', kbFocus: null, work: null, workSelected: null,
   workTicket: null, stages: null, inbox: null, stageSummary: null,
 });
@@ -692,10 +695,11 @@ export async function openMessage(messageId: string, discussionHint?: string) {
 export async function loadRoadmap() {
   const pid = state.activeProjectId;
   if (!pid) return;
-  const [roadmap, events] = await Promise.all([api.roadmap(pid), state.roadmapEvents ? api.roadmapEvents(pid) : Promise.resolve(null)]);
+  const [roadmap, events, proposals] = await Promise.all([api.roadmap(pid), state.roadmapEvents ? api.roadmapEvents(pid) : Promise.resolve(null),
+    api.roadmapProposals(pid).catch(() => ({ proposals: [] as RoadmapProposal[] }))]);
   if (state.activeProjectId !== pid) return;
-  setState({ roadmap, ...(events ? { roadmapEvents: events.events } : {}) });
-  void loadPeople(pid, [...roadmap.unseen.map(e => e.actor), ...(events?.events ?? []).map(e => e.actor)]);
+  setState({ roadmap, roadmapProposals: proposals.proposals, ...(events ? { roadmapEvents: events.events } : {}) });
+  void loadPeople(pid, [...roadmap.unseen.map(e => e.actor), ...(events?.events ?? []).map(e => e.actor), ...proposals.proposals.map(p => p.participantId)]);
 }
 export async function loadRoadmapEvents() {
   const pid = state.activeProjectId;

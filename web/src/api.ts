@@ -1,4 +1,5 @@
 // Thin API client. The per-launch token is injected by the server into <meta name="al-token">.
+import type { RoadmapProposal } from './roadmapProposals.ts';
 import type { CodexAgentsView,
   ActivityEntry,
   Discussion, DiscussionView, DocDetail, DocVersion, DocumentSummary, Effort, GroupView, KbHistory, KbItem, KbKind, Message, Mode,
@@ -195,6 +196,11 @@ export const api = {
   setRoadmapStatus: (id: string, status: RoadmapStatus) => call<RoadmapItem>('POST', `/roadmap/items/${id}/status`, { status }),
   addRoadmapLink: (id: string, link: RoadmapLink) => call<RoadmapItem>('POST', `/roadmap/items/${id}/links`, link),
   deleteRoadmapItem: (id: string) => call<{ ok: true }>('DELETE', `/roadmap/items/${id}`),
+  /** Agents' pending roadmap proposals (docs/ARCHITECTURE.md §6.8b); the owner accepts (the call runs as the owner's) or rejects. */
+  roadmapProposals: (projectId: string) =>
+    call<{ proposals: RoadmapProposal[] }>('GET', `/projects/${projectId}/roadmap/proposals?status=pending`),
+  acceptRoadmapProposal: (id: string) => call<{ result: string }>('POST', `/roadmap/proposals/${id}/accept`, {}),
+  rejectRoadmapProposal: (id: string, reason: string) => call<unknown>('POST', `/roadmap/proposals/${id}/reject`, { reason }),
   /** PLAN — Mark Ready for several items, each through the gates; per item ok or the exact refusal. */
   markRoadmapReady: (projectId: string, ids: string[]) =>
     call<{ results: { id: string; title: string; ok: boolean; error?: string }[] }>('POST', `/projects/${projectId}/roadmap/ready`, { ids }),

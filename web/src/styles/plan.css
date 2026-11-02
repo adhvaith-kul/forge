@@ -14,6 +14,9 @@
 .pl-views-select { display: inline-flex; }
 @container cl-out (min-width: 900px) { .pl-views-inline { display: inline-flex; } .pl-views-select { display: none; } }
 @container cl-out (max-width: 679px) { .pl-view-prefix, .pl-changed-word { display: none; } }
+/* "Proposed changes n" keeps only its icon and count below a 900px output (the width where the views fold to a select):
+   at 1440 in split view the word pushed Add out of the bar. */
+@container cl-out (max-width: 899px) { .pl-proposed-word { display: none; } }
 .pl-count { font-size: var(--text-micro); font-variant-numeric: tabular-nums; color: var(--ink-3); }
 .pl-count.is-attention { color: var(--draft); font-weight: var(--w-strong); }
 /* The search field takes up to 180px and is the part that gives way (to 96px) when the bar is full. */
@@ -26,6 +29,20 @@
 .pl-refusals { flex: 1; min-width: 0; }
 .pl-refusals ul { margin: var(--py-1) 0 0; padding-left: 2ch; }
 
+/* Agents' roadmap proposals (Proposals in Plan.tsx): a band above the tree, one row per proposal — the change as a line,
+   who and when, the rationale, then Accept / Reject… (secondary and danger: the page's strong action stays Mark Ready). */
+.pl-proposals { flex: none; max-height: 40%; overflow-y: auto; overscroll-behavior: contain; border-bottom: 1px solid var(--line); background: var(--surface); }
+.pl-proposals-head { display: flex; align-items: center; gap: var(--sx-2); min-height: var(--row-lg); padding: 0 var(--px-2) 0 var(--gutter); }
+.pl-proposals-head .hint { font-size: var(--text-small); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pl-proposal-list { list-style: none; margin: 0; padding: 0; }
+.pl-proposal { display: flex; align-items: flex-start; gap: var(--sx-3); padding: var(--py-6) var(--gutter); border-top: 1px solid var(--line); }
+.pl-proposal-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--py-2); }
+.pl-proposal-line { font-weight: var(--w-medium); overflow-wrap: anywhere; }
+.pl-proposal-meta { font-size: var(--text-small); color: var(--ink-3); }
+.pl-proposal-why { font-size: var(--text-small); color: var(--ink-2); white-space: pre-wrap; overflow-wrap: anywhere; }
+.pl-proposal-actions { display: inline-flex; gap: var(--sx-1); flex: none; }
+.pl-proposal-reject { display: flex; align-items: center; gap: var(--sx-1); }
+.pl-proposal-reject .control { flex: 1; min-width: 0; height: var(--row-sm); }
 .pl-scroll { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; }
 .pl-table { min-width: 0; }
 .pl-row, .pl-addrow { display: grid; align-items: center; column-gap: var(--gx-2); padding: 0 var(--gutter) 0 var(--px-2);
@@ -67,9 +84,9 @@
    coloured most of the tree). A selected row keeps ink (--sel-ink) for its title; its status mark keeps the colour. */
 .pl-row.st-ready:not(.is-parent) .pl-title-text, .pl-row.st-done .pl-title-text { color: var(--approved); }
 .pl-row.st-in_progress:not(.is-parent) .pl-title-text, .pl-row.st-in_review:not(.is-parent) .pl-title-text { color: var(--info); }
-.pl-row.is-blocked .pl-title-text { color: var(--draft); }
+.pl-row:not(.is-parent).is-blocked .pl-title-text { color: var(--draft); }
 .pl-row.st-dropped .pl-title-text { color: var(--ink-3); text-decoration: line-through; }
-.pl-row.is-selected .pl-title-text { color: var(--sel-ink); }
+.pl-table > .pl-row.is-selected .pl-title-text { color: var(--sel-ink); }
 .pl-meta-note { flex: none; font-size: var(--text-micro); color: var(--ink-3); font-weight: var(--w-regular); }
 
 /* unseen = cyan (--info), never the accent (docs/DESIGN.md → Colour roles) */

@@ -9,12 +9,14 @@
 //    A step Build stopped on (its `blocked` marker, docs/ORCHESTRATOR.md §2.2a) shows an amber "Blocked" in its status
 //    cell, a Blocked section at the top of its details (reason, since, ticket, message, and how to resolve it) and is
 //    counted in the header's chip ("Roadmap · 1 blocked ●").
+//    Agents' roadmap proposals (members who are not their room's lead propose one roadmap call; docs/ARCHITECTURE.md
+//    §6.8b) are counted in the bar ("Proposed changes n") and listed above the tree, each with Accept and Reject.
 //  - Technical design: the room's technical design document.
 // Everything shown is server data by explicit fields; nothing is inferred from text.
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { api } from '../api.ts';
 import {
-  attempt, getState, goToStage, loadRoadmap, loadRoadmapEvents, markRoadmapSeen, openInbox, openMessage, openSpecLink, openTicket, prefillComposer, readPref,
+  actorName, attempt, getState, goToStage, loadRoadmap, loadRoadmapEvents, markRoadmapSeen, openInbox, openMessage, openSpecLink, openTicket, prefillComposer, readPref,
   clearRoadmapFocus, selectDoc, selectRoadmapItem, showSpec, setPlanView, setRoadmapChangesOpen, setRoadmapStage, toast, useStore, writePref,
 } from '../store.ts';
 import type {
@@ -23,9 +25,10 @@ import type {
 } from '../types.ts';
 import {
   Button, Checkbox, EmptyState, HelpPanel, HelpToggle, IconButton, LinkButton, Menu, MenuItem, MenuSeparator, OutputBar, OutputChip, Popover, Segmented,
-  Select, ChatLayout, useChatView, Tag, Twisty, FileIcon, confirmAction, cx,
+  Select, ChatLayout, useChatView, Tag, Twisty, FileIcon, Icon, confirmAction, cx,
 } from '../ui/index.ts';
 import { roadmapKind } from '../fileIcons.ts';
+import { proposalLine, type RoadmapProposal } from '../roadmapProposals.ts';
 import { scrollMotion } from '../theme.ts';
 import { CHAT_LAYOUTS, revealConversation } from '../chatLayouts.ts';
 import { is } from '../shortcuts.ts';
@@ -221,6 +224,8 @@ function RoadmapTable({ onAskTechLead, checked, setChecked }: {
   const [searching, setSearching] = useState(false);
   const [help, setHelp] = useState(false);
   const [hoverId, setHoverId] = useState<string | null>(null);
+  const proposals = useStore(s => s.roadmapProposals);
+  const [showProposals, setShowProposals] = useState(false);
 
   // The sidebar's "changes" and a message's roadmap chip open Plan on these; ?stage= (old links) narrows All.
   useEffect(() => { if (changesOpen) { setOnlyChanged(true); setView('all'); setRoadmapChangesOpen(false); } }, [changesOpen]);
@@ -393,6 +398,11 @@ function RoadmapTable({ onAskTechLead, checked, setChecked }: {
               data-tip="Only the items changed since you last looked">
               <span className="pl-dot" aria-hidden="true" /><span className="pl-changed-word">Changed</span><span className="pl-count">{changed.size}</span></Button>
           )}
+          {proposals.length > 0 && (
+            <Button size="sm" pressed={showProposals} aria-pressed={showProposals} onClick={() => setShowProposals(v => !v)}
+              aria-label={`Proposed changes: ${proposals.length}`} data-tip="Roadmap changes agents proposed: the room's lead decides, or you">
+              <Icon name="pr" size={14} /><span className="pl-proposed-word">Proposed changes</span><span className="pl-count">{proposals.length}</span></Button>
+          )}
           <Button size="sm" onClick={() => startAdd(selected)} data-tip={selected ? 'Add next to the selected item (N)' : 'Add a phase (N on a row adds next to it)'}>Add</Button>
         </>}
       </OutputBar>
@@ -414,6 +424,7 @@ function RoadmapTable({ onAskTechLead, checked, setChecked }: {
         </div>
       )}
 
+      {showProposals && proposals.length > 0 && <Proposals proposals={proposals} index={index} onClose={() => setShowProposals(false)} />}
       {empty && !adding ? (
         <EmptyState icon="branch" action={<Button variant="primary" size="sm" onClick={() => startAdd(null)}>Add phase</Button>}>
           No roadmap yet. Ask the Tech Lead in the Engineering chat to draft one, or add a phase.
@@ -540,6 +551,60 @@ function RowFrag({ row, index, readiness, tickets, selected, checked, changed, f
       </div>
       {after}
     </>
+  );
+}
+
+/**
+ * Agents' pending roadmap proposals, above the tree: per proposal one readable line from its tool and arguments
+ * (roadmapProposals.ts proposalLine), who proposed it and when, the rationale, then Accept (the call runs as yours) or
+ * Reject with a reason. The list refreshes with the roadmap (roadmap.updated).
+ */
+function Proposals({ proposals, index, onClose }: { proposals: RoadmapProposal[]; index: Map<string, Place>; onClose: () => void }) {
+  const people = useStore(s => s.people);
+  const docs = useStore(s => s.docs);
+  const names = { item: (id: string) => index.get(id)?.node.title, doc: (id: string) => docs.find(d => d.id === id)?.title };
+  return (
+    <section className="pl-proposals" aria-label="Proposed changes">
+      <div className="pl-proposals-head">
+        <h3 className="pl-h">Proposed changes · {proposals.length}</h3>
+        <span className="hint">From agents who are not their room's lead. The lead decides in its turn, or you here.</span>
+        <span className="spacer" />
+        <IconButton icon="close" size="sm" label="Hide proposed changes" onClick={onClose} />
+      </div>
+      <ul className="pl-proposal-list">
+        {proposals.map(p => <ProposalRow key={p.id} p={p} line={proposalLine(p, names)} who={actorName(p.participantId, people)} />)}
+      </ul>
+    </section>
+  );
+}
+
+function ProposalRow({ p, line, who }: { p: RoadmapProposal; line: string; who: string }) {
+  const [rejecting, setRejecting] = useState(false);
+  const [reason, setReason] = useState('');
+  const accept = () => void attempt(async () => { await api.acceptRoadmapProposal(p.id); toast('Accepted: the change is on the roadmap', 'info'); await loadRoadmap(); });
+  const reject = () => void attempt(async () => { await api.rejectRoadmapProposal(p.id, reason.trim()); toast('Rejected', 'info'); await loadRoadmap(); });
+  return (
+    <li className="pl-proposal">
+      <div className="pl-proposal-main">
+        <span className="pl-proposal-line">{line}</span>
+        <span className="pl-proposal-meta">{who} · {timeLabel(p.createdAt)}</span>
+        {p.rationale && <span className="pl-proposal-why">{p.rationale}</span>}
+        {rejecting && (
+          <form className="pl-proposal-reject" onSubmit={e => { e.preventDefault(); if (reason.trim()) reject(); }}>
+            <input className="control" value={reason} autoFocus maxLength={2000} placeholder="Why not? The agent sees this." aria-label={`Reason for rejecting: ${line}`}
+              onChange={e => setReason(e.target.value)} onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); setRejecting(false); } }} />
+            <Button size="sm" variant="danger" type="submit" disabled={!reason.trim()}>Reject</Button>
+            <Button size="sm" onClick={() => setRejecting(false)}>Cancel</Button>
+          </form>
+        )}
+      </div>
+      {!rejecting && (
+        <span className="pl-proposal-actions">
+          <Button size="sm" onClick={accept}>Accept</Button>
+          <Button size="sm" variant="danger" onClick={() => setRejecting(true)}>Reject…</Button>
+        </span>
+      )}
+    </li>
   );
 }
 

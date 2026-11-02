@@ -15,6 +15,7 @@ import { OpenRouterAdapter } from '../server/providers/openrouter/adapter.ts';
 import { FileStore } from '../server/secrets/store.ts';
 import { claudeLimitsFromEvents, codexLimitsFromResult } from '../server/usage/limits.ts';
 import { Roadmap, type Actor, type Level, type Status } from '../server/core/roadmap.ts';
+import { RoadmapProposals } from '../server/core/roadmapProposals.ts';
 import { designerParticipant, designTools } from '../server/core/design.ts';
 import { buildTools, type ToolCtx } from '../server/core/tools.ts';
 import { roadmapTools } from '../server/core/roadmapTools.ts';
@@ -451,6 +452,19 @@ function seedPlan(projectId: string) {
   }
   const sso = leaf('SSO for teams');
   if (sso) rm.block(sso.id, { kind: 'orchestrator', runId: 'seed-plan' }, { reason: 'cancelled', detail: 'The ticket was cancelled while its output was in review.' });
+  // Roadmap proposals (docs/ARCHITECTURE.md §6.8b): the PM is not the Engineering room's lead, so it proposes; Plan lists
+  // them under "Proposed changes".
+  const pm = app.store.participants(eng.id).find(p => p.id !== tl?.id);
+  const scoring = rm.tree(projectId).flatMap(function all(n): ReturnType<Roadmap['tree']> { return [n, ...n.children.flatMap(all)]; }).find(n => n.title === 'Scoring');
+  if (pm && chapter && scoring) {
+    const proposals = new RoadmapProposals(app.db);
+    proposals.create({ projectId, groupId: eng.id, discussionId: chapter.id, participantId: pm.id, runId: null, tool: 'roadmap_add_item',
+      args: { level: 'step', parent_id: scoring.id, title: 'Show the score breakdown per question', reason: 'Requested in the spec review' },
+      rationale: 'Learners asked to see which questions cost them points; the spec lists it under Results.' });
+    proposals.create({ projectId, groupId: eng.id, discussionId: chapter.id, participantId: pm.id, runId: null, tool: 'roadmap_move_item',
+      args: { item_id: rescore.id, after_id: 'start', reason: 'Re-scoring unblocks the rubric editor' },
+      rationale: 'The rubric editor ships next sprint and depends on re-scoring.' });
+  }
 }
 
 function techDesign() { return `# Assessment engine — technical design
