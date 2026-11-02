@@ -10,6 +10,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { git, gitOk } from '../repos/git.ts';
 import { validBranch } from '../repos/repos.ts';
+import { FILE_DIFF_LIMIT, parseDiffFiles, type DiffFileEntry } from './ticketDiff.ts';
+import { CONTEXT_DIR, isContextPath } from './documents.ts';
 
 const SAFE_ID = /^[A-Za-z0-9_-]{1,80}$/;
 
@@ -89,7 +91,7 @@ export class Worktrees {
     if (!SHA.test(base)) throw new WorktreeError('Invalid commit.');
     const diff = await this.wtGit(wt, ['diff', '--name-only', '-z', base, '--']);
     const untracked = await this.wtGit(wt, ['ls-files', '--others', '--exclude-standard', '-z']);
-    return [...new Set([...diff.split('\0'), ...untracked.split('\0')].filter(Boolean))].sort();
+    return [...new Set([...diff.split('\0'), ...untracked.split('\0')].filter(p => p && !isContextPath(p)))].sort();
   }
 
   /** git in a worker's worktree, with its metadata dir passed explicitly. */
@@ -98,9 +100,12 @@ export class Worktrees {
     return gitOk([`--git-dir=${wt.gitDir}`, `--work-tree=${wt.path}`, ...args], { cwd: wt.path, timeoutMs });
   }
 
-  /** Commits everything in the worktree as one output (the app commits; workers cannot run git). Returns the commit SHA. */
+  /**
+   * Commits everything in the worktree as one output (the app commits; workers cannot run git). Returns the commit SHA.
+   * The app's context files (CONTEXT_DIR, documents.ts) are never part of an output: that path is reserved for the app.
+   */
   async commitOutput(wt: { path: string; gitDir: string }, message: string): Promise<string> {
-    await this.wtGit(wt, ['add', '-A', '--', '.']);
+    await this.wtGit(wt, ['add', '-A', '--', '.', `:(exclude)${CONTEXT_DIR}`]);
     await this.wtGit(wt, [...IDENTITY, 'commit', '--allow-empty', '--no-verify', '-q', '-m', message]);
     return (await this.wtGit(wt, ['rev-parse', 'HEAD'])).trim();
   }
@@ -121,6 +126,16 @@ export class Worktrees {
     return out.split('\0').filter(Boolean).sort();
   }
 
+  /**
+   * Paths an output would change if merged into `base`: the three-dot diff from their merge base (`git diff --name-only
+   * base...sha`). Empty = the output changes nothing, and it is never reviewed or offered for merge (ORCHESTRATOR.md §3.7d).
+   */
+  async changedFromMergeBase(repoPath: string, base: string, sha: string): Promise<string[]> {
+    if (!SHA.test(base) || !SHA.test(sha)) throw new WorktreeError('Invalid commit.');
+    const out = await gitOk(['diff', '--name-only', '-z', `${base}...${sha}`, '--'], { cwd: repoPath });
+    return out.split('\0').filter(Boolean).sort();
+  }
+
   /** The diff a reviewer gets: stat, then the patch, cut at `maxBytes` with an explicit marker. */
   async diffText(repoPath: string, base: string, sha: string, maxBytes = 200_000): Promise<{ text: string; truncated: boolean }> {
     if (base.startsWith('-') || sha.startsWith('-')) throw new WorktreeError('Invalid ref.');
@@ -130,11 +145,38 @@ export class Worktrees {
     return { text: `${stat.trim()}\n\n${r.stdout}${r.truncated ? `\n[diff truncated at ${maxBytes} bytes; read the files for the rest]` : ''}`, truncated: r.truncated };
   }
 
+  /**
+   * The owner's view of a change (ticketDiff.ts): the files `sha` changes against its merge base with `base`
+   * (`git diff base...sha`, three-dot), one entry per file from git's fixed -z formats, and that merge base.
+   */
+  async diffFiles(repoPath: string, base: string, sha: string): Promise<{ mergeBase: string; files: DiffFileEntry[] }> {
+    if (!SHA.test(base) || !SHA.test(sha)) throw new WorktreeError('Invalid commit.');
+    const range = `${base}...${sha}`;
+    const mergeBase = (await gitOk(['merge-base', base, sha], { cwd: repoPath })).trim();
+    const numstat = await gitOk(['diff', '--no-ext-diff', '--no-renames', '--numstat', '-z', range, '--'], { cwd: repoPath });
+    const names = await gitOk(['diff', '--no-ext-diff', '--no-renames', '--name-status', '-z', range, '--'], { cwd: repoPath });
+    return { mergeBase, files: parseDiffFiles(numstat, names) };
+  }
+
+  /** One file's patch of `git diff base...sha`, cut at `maxBytes` (explicitly flagged as truncated). */
+  async diffFile(repoPath: string, base: string, sha: string, file: string, maxBytes = FILE_DIFF_LIMIT): Promise<{ patch: string; truncated: boolean }> {
+    if (!SHA.test(base) || !SHA.test(sha)) throw new WorktreeError('Invalid commit.');
+    const r = await git(['diff', '--no-ext-diff', '--no-textconv', '--no-renames', `${base}...${sha}`, '--', file], { cwd: repoPath, maxStdout: maxBytes });
+    if (r.code !== 0 && !r.truncated) throw new WorktreeError(`git diff failed: ${r.stderr.trim().split('\n')[0] ?? ''}`);
+    return { patch: r.stdout, truncated: r.truncated };
+  }
+
+  /** The full SHA a revision names (e.g. `<merge>^1`, the base just before a merge). */
+  async resolve(repoPath: string, rev: string): Promise<string> {
+    if (rev.startsWith('-')) throw new WorktreeError('Invalid ref.');
+    return (await gitOk(['rev-parse', '--verify', '--end-of-options', `${rev}^{commit}`], { cwd: repoPath })).trim();
+  }
+
   /** Repo-relative paths changed in the worktree since its base (committed, staged, unstaged and untracked). */
   async changedPaths(worktreePath: string, baseSha: string): Promise<string[]> {
     const diff = await gitOk(['diff', '--name-only', '-z', baseSha, '--'], { cwd: worktreePath });
     const untracked = await gitOk(['ls-files', '--others', '--exclude-standard', '-z'], { cwd: worktreePath });
-    return [...new Set([...diff.split('\0'), ...untracked.split('\0')].filter(Boolean))].sort();
+    return [...new Set([...diff.split('\0'), ...untracked.split('\0')].filter(p => p && !isContextPath(p)))].sort();
   }
 
   /** Whether `branch` merges into `target` without conflicts (git merge-tree; nothing is written to any branch). */
@@ -144,6 +186,21 @@ export class Worktrees {
     if (r.code === 0) return true;
     if (r.code === 1) return false;
     throw new WorktreeError(`git merge-tree failed: ${r.stderr.trim().split('\n')[0] || `exit ${r.code}`}`);
+  }
+
+  /**
+   * The paths that conflict when `branch` is merged into `target` (git merge-tree's conflicted-file list; nothing is
+   * written to any branch or worktree). Empty = it merges cleanly.
+   */
+  async conflictsWith(repoPath: string, target: string, branch: string): Promise<string[]> {
+    if (target.startsWith('-') || branch.startsWith('-')) throw new WorktreeError('Invalid ref.');
+    const r = await git(['merge-tree', '--write-tree', '--name-only', '--no-messages', '-z', target, branch], { cwd: repoPath, timeoutMs: 120_000 });
+    if (r.code === 0) return [];
+    if (r.code !== 1) throw new WorktreeError(`git merge-tree failed: ${r.stderr.trim().split('\n')[0] || `exit ${r.code}`}`);
+    // -z output: the tree id, then each conflicted path, NUL-terminated.
+    const paths = r.stdout.split('\0').slice(1).filter(Boolean);
+    if (!paths.length) throw new WorktreeError('git merge-tree reported a conflict without naming a file.');
+    return [...new Set(paths)].sort();
   }
 
   // ------------------------------------------------------------------------------------------- merging (O4)
@@ -195,12 +252,26 @@ export class Worktrees {
     return { ok: false, conflicts, ...(conflicts.length ? {} : { error: r.stderr.trim().split('\n').slice(-2).join(' ') || `exit ${r.code}` }) };
   }
 
-  /** In a scratch worktree at the base tip: reverts a merge commit (mainline 1). Returns the revert commit. */
-  async revertMerge(dir: string, mergeSha: string): Promise<string> {
+  /**
+   * In a scratch worktree at the base tip: reverts a merge commit (mainline 1). Returns the revert commit, or the paths
+   * that conflict (from git's unmerged-path list; the revert is aborted and nothing is committed).
+   */
+  async revertMerge(dir: string, mergeSha: string): Promise<{ ok: true; sha: string } | { ok: false; conflicts: string[] }> {
     if (!SHA.test(mergeSha)) throw new WorktreeError('Invalid commit.');
     const r = await git([...IDENTITY, 'revert', '-m', '1', '--no-edit', mergeSha], { cwd: dir, timeoutMs: 120_000 });
-    if (r.code !== 0) throw new WorktreeError(`git revert failed: ${r.stderr.trim().split('\n').slice(-2).join(' ') || `exit ${r.code}`}`);
-    return (await gitOk(['rev-parse', 'HEAD'], { cwd: dir })).trim();
+    if (r.code === 0) return { ok: true, sha: (await gitOk(['rev-parse', 'HEAD'], { cwd: dir })).trim() };
+    const u = await git(['diff', '--name-only', '-z', '--diff-filter=U'], { cwd: dir });
+    const conflicts = u.stdout.split('\0').filter(Boolean).sort();
+    await git(['revert', '--abort'], { cwd: dir });
+    if (!conflicts.length) throw new WorktreeError(`git revert failed (exit ${r.code}).`);
+    return { ok: false, conflicts };
+  }
+
+  /** Paths a merge commit changed against its first parent (what merging it brought into the base branch). */
+  async mergeChanged(repoPath: string, mergeSha: string): Promise<string[]> {
+    if (!SHA.test(mergeSha)) throw new WorktreeError('Invalid commit.');
+    const out = await gitOk(['diff', '--name-only', '-z', `${mergeSha}^1`, mergeSha, '--'], { cwd: repoPath });
+    return out.split('\0').filter(Boolean).sort();
   }
 
   /** Moves the base branch from `expected` to `next`; fails if it moved meanwhile (compare-and-swap). */
@@ -249,6 +320,21 @@ export class Worktrees {
     await this.remove(repoPath, wt.path);
     if (!/^al\/[A-Za-z0-9_-]+$/.test(wt.branch)) throw new WorktreeError('Not an Assembly Line branch.');
     await gitOk(['branch', '-D', '--', wt.branch], { cwd: repoPath });
+  }
+
+  /**
+   * Brings back an attempt's removed worktree on its kept branch, at exactly `sha` (its recorded output), e.g. when the
+   * owner's Relax sends a failed attempt's finished output back through checks and review (§2.2a).
+   */
+  async restore(repoPath: string, worktreePath: string, branch: string, sha: string): Promise<{ gitDir: string }> {
+    if (!path.resolve(worktreePath).startsWith(this.root + path.sep)) throw new WorktreeError('Not an Assembly Line worktree.');
+    if (!/^al\/[A-Za-z0-9_-]+$/.test(branch) || !/^[0-9a-f]{7,64}$/.test(sha)) throw new WorktreeError('Invalid branch or commit.');
+    await git(['worktree', 'prune'], { cwd: repoPath });
+    fs.mkdirSync(path.dirname(worktreePath), { recursive: true, mode: 0o700 });
+    await gitOk(['worktree', 'add', '--', worktreePath, branch], { cwd: repoPath, timeoutMs: 120_000 });
+    const head = (await gitOk(['rev-parse', 'HEAD'], { cwd: worktreePath })).trim();
+    if (head !== sha) await gitOk(['reset', '--hard', sha], { cwd: worktreePath });
+    return { gitDir: (await gitOk(['rev-parse', '--absolute-git-dir'], { cwd: worktreePath })).trim() };
   }
 
   /** Removes the worktree directory; the branch is kept. */

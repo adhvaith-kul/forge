@@ -2,6 +2,7 @@
 import { HttpError, Router, type Ctx } from './server.ts';
 import type { Engine } from '../core/engine.ts';
 import { MAX_TOOL_ROUNDS_RANGE, type Store, type Mode } from '../core/store.ts';
+import { ROLE_ICONS, isRoleIcon, type RoleIcon } from '../core/role-icons.ts';
 import type { Effort, ModelCatalog, ProviderAdapter, ProviderId } from '../providers/types.ts';
 
 export interface SignInCapable {
@@ -29,6 +30,14 @@ export interface ApiDeps {
 }
 
 const MODES: Mode[] = ['manual', 'auto', 'settle'];
+
+/** A role icon: one of ROLE_ICONS, or null (initials); absent leaves it unchanged. Anything else is refused. */
+const roleIcon = (v: unknown): RoleIcon | null | undefined => {
+  if (v === undefined) return undefined;
+  if (v === null) return null;
+  if (!isRoleIcon(v)) throw new HttpError(400, `icon must be null or one of: ${ROLE_ICONS.join(', ')}`);
+  return v;
+};
 const EFFORTS: Effort[] = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
 
 const str = (v: unknown, name: string, opts: { max?: number; optional?: boolean; allowEmpty?: boolean } = {}): string | undefined => {
@@ -161,7 +170,7 @@ export function buildApi(deps: ApiDeps): Router {
       groupId, name: str(b.name, 'name', { max: 60 })!, handle: str(b.handle, 'handle', { optional: true, max: 40 }), provider,
       model: str(b.model, 'model', { max: 200 })!, effort: effortOrNull(b.effort) ?? null,
       roleTitle: str(b.roleTitle, 'roleTitle', { optional: true, max: 100 }), rolePrompt: str(b.rolePrompt, 'rolePrompt', { optional: true, max: 20_000 }),
-      color: str(b.color, 'color', { optional: true, max: 20 }),
+      color: str(b.color, 'color', { optional: true, max: 20 }), icon: roleIcon(b.icon),
     });
   };
   r.post('/groups/:id/participants', ({ params, body }) => { must(store.group(params.id), 'group'); return addParticipant(params.id, body); });
@@ -172,7 +181,7 @@ export function buildApi(deps: ApiDeps): Router {
       effort: effortOrNull(body.effort), roleTitle: str(body.roleTitle, 'roleTitle', { optional: true, allowEmpty: true, max: 100 }),
       rolePrompt: str(body.rolePrompt, 'rolePrompt', { optional: true, allowEmpty: true, max: 20_000 }),
       color: str(body.color, 'color', { optional: true, max: 20 }), active: typeof body.active === 'boolean' ? body.active : undefined,
-      provider: oneOf(body.provider, providerIds(), 'provider'),
+      provider: oneOf(body.provider, providerIds(), 'provider'), icon: roleIcon(body.icon),
     } as never);
   });
 
@@ -186,10 +195,13 @@ export function buildApi(deps: ApiDeps): Router {
   });
   r.get('/discussions/:id', ({ params }) => {
     const discussion = must(store.discussion(params.id), 'discussion');
+    const runIds = [...new Set(store.messages(discussion.id).map(m => m.runId).filter((x): x is string => !!x))];
     return {
       discussion, messages: store.messages(discussion.id),
-      /** Stored activity entries per run (the "Reasoning and activity (n)" disclosure). */
-      activity: engine.activity.counts([...new Set(store.messages(discussion.id).map(m => m.runId).filter((x): x is string => !!x))]),
+      /** Stored activity entries per run (whether a reply has activity to show). */
+      activity: engine.activity.counts(runIds),
+      /** Per run: tool calls by verb, failures, reasoning (the reply's "Ran 2 commands, read 3 items ▸" line). */
+      activitySummary: engine.activity.summaries(runIds),
       runs: store.runs(discussion.id).filter(x => ['queued', 'awaiting_approval', 'running'].includes(x.status)),
       sessions: store.sessions(discussion.id).map(s => ({ ...s, providerSessionId: s.providerSessionId ? 'set' : null })),
       budgets: store.db.prepare('SELECT root_id rootId, max_auto maxAuto, launches, closed, close_reason closeReason FROM budgets WHERE discussion_id=?').all(discussion.id),

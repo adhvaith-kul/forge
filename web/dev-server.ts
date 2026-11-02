@@ -8,14 +8,20 @@ import { execFileSync } from 'node:child_process';
 import { createApp } from '../server/app.ts';
 import { FakeProvider, type FakeReply } from '../server/providers/fake.ts';
 import { findSection } from '../server/core/artifacts.ts';
-import type { TurnRequest } from '../server/providers/types.ts';
+import type { ToolCall, TurnRequest } from '../server/providers/types.ts';
 import { FakeOpenRouter, DEFAULT_KEY_DATA } from '../test/fixtures/fake-openrouter.ts';
 import { OpenRouterAccount } from '../server/providers/openrouter/account.ts';
 import { OpenRouterAdapter } from '../server/providers/openrouter/adapter.ts';
 import { FileStore } from '../server/secrets/store.ts';
 import { claudeLimitsFromEvents, codexLimitsFromResult } from '../server/usage/limits.ts';
 import { Roadmap, type Actor, type Level, type Status } from '../server/core/roadmap.ts';
-import { designerParticipant } from '../server/core/design.ts';
+import { RoadmapProposals } from '../server/core/roadmapProposals.ts';
+import { designerParticipant, designTools } from '../server/core/design.ts';
+import { buildTools, type ToolCtx } from '../server/core/tools.ts';
+import { roadmapTools } from '../server/core/roadmapTools.ts';
+import { ActivityRecorder } from '../server/core/activity.ts';
+import { fallbackLabel, type ToolLabel, type ToolOutcome } from '../server/core/toolLabel.ts';
+import { describeClaudeTool } from '../server/providers/claude-cli/builtinTools.ts';
 import { newId } from '../server/db/index.ts';
 import type { RootSpec } from '../server/orchestrator/types.ts';
 
@@ -321,8 +327,8 @@ if (!app.store.projects().length) {
   const group = app.store.createGroup({ projectId: project.id, name: 'Architecture', defaultMode: 'manual' });
   // This group chat becomes the Product room (explicit; the others of its stage are archived by Rooms.ensure).
   app.store.markRoom(group.id);
-  app.store.addParticipant({ groupId: group.id, name: 'GPT', provider: 'chatgpt', model: 'fake-large', effort: 'high', roleTitle: 'Product Manager', color: '#2F7478' });
-  app.store.addParticipant({ groupId: group.id, name: 'Claude', provider: 'claude-cli', model: 'fake-large', effort: 'high', roleTitle: 'Technical Lead', color: '#A24D37' });
+  app.store.addParticipant({ groupId: group.id, name: 'GPT', provider: 'chatgpt', model: 'fake-large', effort: 'high', roleTitle: 'Product Manager', icon: 'pm', color: '#2F7478' });
+  app.store.addParticipant({ groupId: group.id, name: 'Claude', provider: 'claude-cli', model: 'fake-large', effort: 'high', roleTitle: 'Technical Lead', icon: 'tech-lead', color: '#A24D37' });
   const firstDisc = app.store.createDiscussion({ groupId: group.id, topic: 'Assessment engine' });
   seedUsageHistory(firstDisc.id, group.id);
   seedWorkUsageHistory(project.id, 1);
@@ -335,8 +341,8 @@ if (!app.store.projects().length) {
     const billing = app.store.createProject({ name: 'Billing Platform', description: 'Usage-based billing for the API.',
       instructions: 'Invoices must be reproducible from raw usage events.' });
     const payments = app.store.createGroup({ projectId: billing.id, name: 'Payments', defaultMode: 'manual' });
-    const pg = app.store.addParticipant({ groupId: payments.id, name: 'GPT', provider: 'chatgpt', model: 'fake-large', effort: 'high', roleTitle: 'Product Manager', color: '#2F7478' });
-    app.store.addParticipant({ groupId: payments.id, name: 'Claude', provider: 'claude-cli', model: 'fake-large', effort: 'high', roleTitle: 'Technical Lead', color: '#A24D37' });
+    const pg = app.store.addParticipant({ groupId: payments.id, name: 'GPT', provider: 'chatgpt', model: 'fake-large', effort: 'high', roleTitle: 'Product Manager', icon: 'pm', color: '#2F7478' });
+    app.store.addParticipant({ groupId: payments.id, name: 'Claude', provider: 'claude-cli', model: 'fake-large', effort: 'high', roleTitle: 'Technical Lead', icon: 'tech-lead', color: '#A24D37' });
     const pd = app.store.createDiscussion({ groupId: payments.id, topic: 'Invoice generation' });
     app.artifacts.create({ projectId: billing.id, groupId: payments.id, discussionId: pd.id, title: 'Invoicing spec', authorKind: 'owner',
       content: '# Invoicing\n\n## Usage events\nEvents are immutable and idempotent by event id.\n' });
@@ -359,15 +365,120 @@ if (!app.store.projects().length) {
   // The rooms (Product from "Architecture", Design from "Screens", Engineering new), each with several past chapters.
   await app.rooms.ensure(project.id);
   seedChapters(project.id);
+  seedDecisions(project.id);
+  seedPlan(project.id);
 }
 // Every project has its rooms (the server also does this at startup, before this seed ran).
 for (const p of app.store.projects()) await app.rooms.ensure(p.id);
+
+/**
+ * Dev-only: open decision requests (core/decisions.ts) for the Inbox — two from the PM in the Product room (one tied to a
+ * spec section, with a recommendation) and one from the Designer — as the request_decision tool would store them.
+ */
+function seedDecisions(projectId: string) {
+  const rooms = app.rooms.view(projectId);
+  const at = (minutesAgo: number) => new Date(Date.now() - minutesAgo * 60_000).toISOString();
+  const add = (stage: 'define' | 'design', handle: string, minutesAgo: number, d: { question: string; options: { label: string; consequence: string }[]; recommended: number | null; section?: string }) => {
+    const room = rooms.find(r => r.stage === stage);
+    const who = room?.participants.find(p => p.handle === handle) ?? room?.participants[0];
+    if (!room || !who) return;
+    const doc = d.section ? app.artifacts.forDiscussion(room.current.id) ?? app.artifacts.list(projectId).find(a => a.groupId === room.group.id) : undefined;
+    const req = app.decisions.create({ projectId, groupId: room.group.id, discussionId: room.current.id, participantId: who.id, runId: null,
+      question: d.question, options: d.options, recommended: d.recommended, documentId: doc?.id ?? null, section: doc ? d.section! : null });
+    app.db.prepare('UPDATE decision_requests SET created_at=? WHERE id=?').run(at(minutesAgo), req.id);
+  };
+  add('define', 'PM', 95, { question: 'Do learners see the correct answer immediately after a wrong attempt?', recommended: 1, section: 'Scoring', options: [
+    { label: 'Immediately', consequence: 'Faster feedback; learners may guess their way through practice sets.' },
+    { label: 'After the set', consequence: 'Keeps practice honest; needs a review screen at the end of each set.' },
+    { label: 'Teacher decides per set', consequence: 'Most flexible; adds a setting to every assignment.' },
+  ] });
+  add('define', 'PM', 40, { question: 'Is partial credit in scope for the first release?', recommended: null, options: [
+    { label: 'Out of scope', consequence: 'Scores stay all-or-nothing; simpler rubric versions.' },
+    { label: 'Multi-select only', consequence: 'Partial credit for multi-select questions; about three extra days.' },
+  ] });
+  add('design', 'Designer', 12, { question: 'Which layout should the week planner use on phones?', recommended: 0, options: [
+    { label: 'One day at a time', consequence: 'Large tap targets; swiping between days.' },
+    { label: 'Compact week list', consequence: 'Whole week visible; smaller rows.' },
+  ] });
+}
 
 /**
  * Dev-only: past chapters in each room (docs/ARCHITECTURE.md §6.7), oldest first, a few days apart — closed ones with a
  * confirmed title and summary, and in the Design room one closed chapter waiting for the owner to confirm the designer's
  * proposal (the amber bar above the composer). Chapters are discussions; their dates are set explicitly.
  */
+/**
+ * Dev-only: Plan's states for the playground — the Engineering room's technical design (approved v1), and Scoring's steps
+ * in each view: one to mark Ready that has a UI (Mark Ready records Designed then Ready), one to mark Ready that waits on a
+ * dependency, one blocked on links (a design and a technical design), next to the seeded Ready step that waits on an
+ * unfinished dependency.
+ */
+function seedPlan(projectId: string) {
+  const rm = new Roadmap(app.db);
+  const eng = app.store.groups(projectId).find(g => g.stage === 'plan');
+  if (!eng) return;
+  const tl = app.store.participants(eng.id).find(p => /tech/i.test(p.roleTitle ?? '')) ?? app.store.participants(eng.id)[0];
+  const chapter = app.store.discussions(eng.id).find(d => d.status !== 'ended') ?? app.store.discussions(eng.id)[0];
+  const byTl: Actor = tl && chapter ? { kind: 'model', participantId: tl.id, discussionId: chapter.id, runId: 'seed-plan' } : { kind: 'owner' };
+  const { artifact: tech, version } = app.artifacts.create({ projectId, groupId: eng.id, discussionId: chapter?.id ?? null, kind: 'tech', authorKind: 'agent',
+    participantId: tl?.id ?? null, title: 'Assessment engine — technical design', content: techDesign() });
+  app.artifacts.approveVersion(version.id);
+  const spec = app.artifacts.list(projectId).find(a => a.title === 'Assessment engine spec')!;
+  const design = app.artifacts.list(projectId).find(a => a.kind === 'design');
+  const leaf = (title: string) => rm.tree(projectId).flatMap(function all(n): ReturnType<Roadmap['tree']> { return [n, ...n.children.flatMap(all)]; }).find(n => n.title === title);
+  const score = leaf('Score at submission');
+  const partial = leaf('Partial credit for multi-select');
+  const rescore = leaf('Re-score job when a rubric changes');
+  if (!score || !partial || !rescore) return;
+  // Score at submission: has a UI, specified, its design approved → Mark Ready (Designed, then Ready).
+  if (design) rm.addLink(score.id, byTl, { type: 'design', ref: design.id, section: 'Results' }, 'The results screen shows the stored score');
+  // Re-score job: no UI, needs the technical design (linked, approved) → Mark Ready; it waits on Score at submission.
+  rm.update(rescore.id, byTl, { hasUi: false, needsTechDesign: true, acceptance: ['Original score rows are never changed', 'A re-score writes new rows with the new rubric version'],
+    dependsOn: [score.id] }, 'Batch job, no screens; storage is in the technical design');
+  rm.addLink(rescore.id, byTl, { type: 'spec', ref: spec.id, section: 'Scoring' }, 'Spec section agreed');
+  rm.addLink(rescore.id, byTl, { type: 'tech', ref: tech.id, section: 'Re-scoring' }, 'Covered in the technical design');
+  // Partial credit: specified with a UI and a technical design still to link → Blocked.
+  rm.update(partial.id, byTl, { needsTechDesign: true, acceptance: ['Each option scores its share of the question'], dependsOn: [score.id] }, 'Needs the score storage first');
+  rm.addLink(partial.id, byTl, { type: 'spec', ref: spec.id, section: 'Scoring' }, 'Spec section agreed');
+  rm.setStatus(partial.id, byTl, 'specified', 'Acceptance criteria and spec section are in place');
+  // Blocked steps (docs/ORCHESTRATOR.md §2.2a): a spec issue the CTO raised on a step in Build (an Inbox question resolves
+  // it), and a step whose ticket was cancelled (no question: the owner resolves it in Plan's details).
+  const log = leaf('Append-only attempt log');
+  if (log) {
+    try {
+      app.feedback.raiseSpecIssue(projectId, { itemId: log.id, target: 'spec', documentId: spec.id, section: 'Data model',
+        text: 'The spec says corrections are new rows, but the admin fix-up script edits scores in place. Should fix-ups append a correction row instead?' });
+    } catch (e) { console.warn('[seed] spec issue:', (e as Error).message); }
+  }
+  const sso = leaf('SSO for teams');
+  if (sso) rm.block(sso.id, { kind: 'orchestrator', runId: 'seed-plan' }, { reason: 'cancelled', detail: 'The ticket was cancelled while its output was in review.' });
+  // Roadmap proposals (docs/ARCHITECTURE.md §6.8b): the PM is not the Engineering room's lead, so it proposes; Plan lists
+  // them under "Proposed changes".
+  const pm = app.store.participants(eng.id).find(p => p.id !== tl?.id);
+  const scoring = rm.tree(projectId).flatMap(function all(n): ReturnType<Roadmap['tree']> { return [n, ...n.children.flatMap(all)]; }).find(n => n.title === 'Scoring');
+  if (pm && chapter && scoring) {
+    const proposals = new RoadmapProposals(app.db);
+    proposals.create({ projectId, groupId: eng.id, discussionId: chapter.id, participantId: pm.id, runId: null, tool: 'roadmap_add_item',
+      args: { level: 'step', parent_id: scoring.id, title: 'Show the score breakdown per question', reason: 'Requested in the spec review' },
+      rationale: 'Learners asked to see which questions cost them points; the spec lists it under Results.' });
+    proposals.create({ projectId, groupId: eng.id, discussionId: chapter.id, participantId: pm.id, runId: null, tool: 'roadmap_move_item',
+      args: { item_id: rescore.id, after_id: 'start', reason: 'Re-scoring unblocks the rubric editor' },
+      rationale: 'The rubric editor ships next sprint and depends on re-scoring.' });
+  }
+}
+
+function techDesign() { return `# Assessment engine — technical design
+
+## Storage
+Attempts and scores are append-only tables. A score row carries \`rubric_version_id\`; corrections are new rows.
+
+## Scoring at submission
+The submit handler scores synchronously inside the attempt's transaction (p95 under 300 ms at 50 questions).
+
+## Re-scoring
+A batch job reads attempts scored with an older rubric version and writes new score rows in batches of 10,000.
+`; }
+
 function seedChapters(projectId: string) {
   type Line = [who: 'owner' | 0 | 1, text: string];
   type Seed = { title: string; summary: string; daysAgo: number; lines: Line[]; decisions?: string[]; proposed?: boolean };
@@ -451,13 +562,44 @@ function seedThread(projectId: string, groupId: string, discussionId: string) {
       '```ts\ntype AttemptEvent =\n  | { kind: "started"; attemptId: string; rubric: number }\n  | { kind: "scored"; attemptId: string; score: number };\n```\n\n' +
       'The replay, step by step:\n\n' + lines.join('\n') + '\n\nRetention is a product call; I have no preference beyond keeping the rubric version with every score.' });
   app.store.patchMessageMeta(failed.id, { supersededBy: 'run:fixture', retriedAs: reply.id });
+  seedSpecEdits(projectId, discussionId, gpt.id, claude.id, ask.id);
+}
+
+/**
+ * Dev-only (with the thread): the room's spec gets section edits after its approved v1 — PM edits Scoring and Open
+ * questions (v2, v3), Tech Lead the Data model (v4) — each recorded with its section, and the replies that made them carry
+ * document chips with those sections (as the server's annotate writes them). Exercises Define's approval bar, outline
+ * marks and chip scrolling.
+ */
+function seedSpecEdits(projectId: string, discussionId: string, pmId: string, tlId: string, askId: string) {
+  const spec = app.artifacts.list(projectId).find(a => a.title === 'Assessment engine spec');
+  if (!spec) return;
+  const edit = (pid: string, path: string, fn: (s: string) => string, summary: string) => {
+    const sec = findSection(app.artifacts.head(spec.id).content, path)!;
+    return app.artifacts.agentEdit({ artifactId: spec.id, sectionPath: sec.path, baseHash: sec.hash, newText: fn(sec.text), participantId: pid, runId: null, summary });
+  };
+  const chip = (v: ReturnType<typeof edit>) => ({ artifactId: spec.id, title: spec.title, versionId: v.id, number: v.number, created: false,
+    sections: app.artifacts.sectionsOf(v).filter(c => c.change !== 'removed').map(c => c.path) });
+  const top = 'Assessment engine — specification > ';
+  const v2 = edit(pmId, `${top}Scoring`, s => `${s.trimEnd()}\n\nMulti-select questions give **partial credit**: one point per correct option, minus one per wrong option, never below zero.\n\n`,
+    'Partial credit for multi-select');
+  const v3 = edit(pmId, `${top}Open questions`, () => '## Open questions\n- How long do we keep raw answers: the certification window, or forever?\n- Do learners see the rubric version that scored them?\n',
+    'Retention and rubric visibility');
+  app.store.appendMessage({ discussionId, authorKind: 'agent', participantId: pmId, replyToId: askId, causeId: askId, rootId: askId,
+    meta: { modelReported: 'fake-large', effort: 'high', documentEdits: [chip(v2), chip(v3)] },
+    text: 'I updated the spec: **Scoring** now defines partial credit for multi-select questions, and **Open questions** lists retention and rubric visibility.' });
+  const v4 = edit(tlId, `${top}Data model`, s => s.replace('| Attempt | A learner\'s answer to a specific QuestionVersion |',
+    '| Attempt | A learner\'s answer to a specific QuestionVersion |\n| Rubric | Versioned scoring rules; every score names the rubric version |'), 'Rubric entity');
+  app.store.appendMessage({ discussionId, authorKind: 'agent', participantId: tlId, replyToId: askId, causeId: askId, rootId: askId,
+    meta: { modelReported: 'fake-large', effort: 'high', documentEdits: [chip(v4)] },
+    text: 'Added **Rubric** to the data model so re-scoring can name the rubric version it used.' });
 }
 
 /** Dev-only: a project with `open` open tickets and `done` cancelled ones (no agents), for the chart checks. */
 function seedChartProject(name: string, open: number, done: number) {
   const p = app.store.createProject({ name, description: 'Chart geometry fixture.' });
   const g = app.store.createGroup({ projectId: p.id, name: 'Product', defaultMode: 'manual' });
-  app.store.addParticipant({ groupId: g.id, name: 'GPT', provider: 'chatgpt', model: 'fake-large', effort: 'high', roleTitle: 'Product Manager', color: '#2F7478' });
+  app.store.addParticipant({ groupId: g.id, name: 'GPT', provider: 'chatgpt', model: 'fake-large', effort: 'high', roleTitle: 'Product Manager', icon: 'pm', color: '#2F7478' });
   app.store.createDiscussion({ groupId: g.id, topic: 'Scope' });
   app.orchSettings.update(p.id, { specialists: { qa: { enabled: false } } }, { openrouterReady: false });
   const rm = new Roadmap(app.db);
@@ -481,14 +623,17 @@ function seedDesign(projectId: string, defineGroupId: string) {
   const g = app.store.createGroup({ projectId, name: 'Screens', stage: 'design', defaultMode: 'manual' });
   const designer = app.store.addParticipant({ groupId: g.id, ...designerParticipant('fake-large', 'high') });
   const pm = app.store.participants(defineGroupId)[0];
-  app.store.addParticipant({ groupId: g.id, name: pm.name, provider: pm.provider, model: pm.model, effort: pm.effort, roleTitle: pm.roleTitle, color: pm.color });
+  app.store.addParticipant({ groupId: g.id, name: pm.name, provider: pm.provider, model: pm.model, effort: pm.effort, roleTitle: pm.roleTitle, icon: pm.icon, color: pm.color });
   const d = app.store.createDiscussion({ groupId: g.id, topic: 'Practice session screens' });
   const { message } = app.store.appendMessage({ discussionId: d.id, authorKind: 'owner', targets: [designer.id],
     text: '@Designer design the practice flow from the approved spec: the question list, a question, and the results.' });
-  app.store.appendMessage({ discussionId: d.id, authorKind: 'agent', participantId: designer.id, replyToId: message.id, causeId: message.id, rootId: message.id,
-    text: 'Drafted **Practice session design** v1 with three screens you can click through: *Question list* → *Question* → *Results*. Every control is keyboard-reachable with a visible focus ring; contrast is 4.5:1 or better. Open question: should results show the correct answer for wrong items, or only the score? (Spec §Scoring is silent.)' });
+  // The designer's reply has a finished run: the document and screens below carry its id, and its Activity is seeded.
+  const run = app.store.createRun({ discussionId: d.id, participantId: designer.id, triggerMessageId: message.id, rootId: message.id, automatic: false,
+    epoch: 0, provider: 'claude-cli', model: 'fake-large', effort: 'high', status: 'done' });
+  const { message: reply } = app.store.appendMessage({ discussionId: d.id, authorKind: 'agent', participantId: designer.id, replyToId: message.id, causeId: message.id, rootId: message.id,
+    runId: run.id, text: 'Drafted **Practice session design** v1 with three screens you can click through: *Question list* → *Question* → *Results*. Every control is keyboard-reachable with a visible focus ring; contrast is 4.5:1 or better. Open question: should results show the correct answer for wrong items, or only the score? (Spec §Scoring is silent.)' });
   const { artifact } = app.artifacts.create({ projectId, groupId: g.id, discussionId: d.id, kind: 'design', title: 'Practice session design', authorKind: 'agent',
-    participantId: designer.id, content: designDoc() });
+    participantId: designer.id, runId: run.id, content: designDoc() });
   const page = (title: string, body: string) => `<!doctype html><html lang="en"><head><title>${title}</title><style>
   *{box-sizing:border-box} body{margin:0;font:16px/1.5 system-ui,sans-serif;color:#1b1f24;background:#f6f7f9}
   header{background:#22324a;color:#fff;padding:14px 20px;font-weight:600} main{padding:20px;max-width:720px;margin:0 auto}
@@ -499,7 +644,7 @@ function seedDesign(projectId: string, defineGroupId: string) {
   .muted{color:#5b6573} .ok{color:#1d7a3a;font-weight:600} .bad{color:#b3261e;font-weight:600}
   label{display:flex;gap:10px;align-items:center;padding:10px;border:1px solid #d5d9e0;border-radius:6px;margin:0 0 8px;background:#fff}
 </style></head><body><header>${title}</header><main>${body}</main></body></html>`;
-  const by = { authorKind: 'agent' as const, participantId: designer.id };
+  const by = { authorKind: 'agent' as const, participantId: designer.id, runId: run.id };
   app.mockups.create({ documentId: artifact.id, screen: 'question-list', title: 'Question list', ...by, html: page('Practice · Data modelling',
     `<p class="muted">12 questions · about 15 minutes</p><div class="card"><ul>
      <li><span>1. Normal forms</span><button class="btn secondary" data-screen="question">Start</button></li>
@@ -514,9 +659,16 @@ function seedDesign(projectId: string, defineGroupId: string) {
     `<div class="card"><p class="ok">10 of 12 correct</p><p class="muted">Scored with rubric v3 at submission.</p></div>
      <div class="card"><ul><li><span>4. Composite keys</span><span class="bad">Incorrect</span></li><li><span>9. Soft deletes</span><span class="bad">Incorrect</span></li></ul></div>
      <button class="btn" data-screen="question-list">Practice again</button>`) });
-  // The owner approved v1 with its mockups; the designer then refined the question screen (changed since approved).
+  const leaf = new Roadmap(app.db).tree(projectId).flatMap(function all(n): ReturnType<Roadmap['tree']> { return [n, ...n.children.flatMap(all)]; })
+    .find(n => !n.children.length && n.status !== 'done' && n.status !== 'dropped');
+  seedDesignActivity({ projectId, groupId: g.id, discussionId: d.id, designerId: designer.id, runId: run.id, documentId: artifact.id, replyAt: reply.createdAt,
+    itemId: leaf?.id, page });
+  app.mockups.create({ documentId: artifact.id, screen: 'settings', title: 'Practice settings', ...by, html: page('Practice settings',
+    `<div class="card"><label><input type="checkbox" checked> Show the correct answer after each question</label>
+     <label><input type="checkbox"> Time limit per question</label></div><button class="btn" data-screen="question-list">Save</button>`) });
+  // The owner approved the design with its mockups; the designer then refined the question screen (changed since approved).
   app.artifacts.approveVersion(app.artifacts.head(artifact.id).id);
-  app.mockups.update({ documentId: artifact.id, screen: 'question', summary: 'Larger answer targets and a progress bar', ...by, html: page('Question 1 of 12',
+  app.mockups.update({ documentId: artifact.id, screen: 'question', summary: 'Larger answer targets and a progress bar', authorKind: 'agent', participantId: designer.id, html: page('Question 1 of 12',
     `<div role="progressbar" aria-valuenow="1" aria-valuemin="0" aria-valuemax="12" style="height:6px;background:#e6e9ee;border-radius:3px;margin:0 0 16px"><div style="width:8%;height:6px;background:#2457c5;border-radius:3px"></div></div>
      <div class="card"><p><strong>Which normal form removes transitive dependencies?</strong></p><fieldset style="border:0;padding:0">
      <legend class="muted">Choose one</legend><label><input type="radio" name="a"> First normal form</label><label><input type="radio" name="a"> Second normal form</label>
@@ -529,6 +681,77 @@ function seedDesign(projectId: string, defineGroupId: string) {
   const walk = (ns: ReturnType<Roadmap['tree']>) => { for (const n of ns) { if (!n.children.length) leaves.push(n); walk(n.children); } };
   walk(rm.tree(projectId));
   for (const l of leaves.filter(x => x.status === 'specified' || x.status === 'planned').slice(0, 3)) rm.update(l.id, owner, { hasUi: true }, 'Has screens');
+  // The Design stage's review state: a screen refined twice since approval, one never approved, the owner's draft notes,
+  // and a specified UI step linked to this design (the Approve design… sheet offers to mark it Designed).
+  for (const [n, summary] of [[2, 'Group the options under "During practice"'], [3, 'Time limit picker with presets']] as const) {
+    app.mockups.update({ documentId: artifact.id, screen: 'settings', summary, authorKind: 'agent', participantId: designer.id, html: page('Practice settings',
+      `<div class="card"><h2 style="font-size:16px;margin:0 0 8px">During practice</h2><label><input type="checkbox" checked> Show the correct answer after each question</label>
+       <label><input type="checkbox"${n === 3 ? ' checked' : ''}> Time limit per question</label>${n === 3 ? '<p class="muted">Presets: 30 s · 60 s · 90 s</p>' : ''}</div>
+       <button class="btn" data-screen="question-list">Save</button> <button class="btn secondary" data-screen="question-list">Cancel</button>`) });
+  }
+  app.mockups.create({ documentId: artifact.id, screen: 'review-answers', title: 'Review answers', ...by, summary: 'Walk through the wrong answers after Results', html: page('Review answers',
+    `<div class="card"><p class="muted">Question 4 of 12 · Incorrect</p><p><strong>Which key uniquely identifies a row across versions?</strong></p>
+     <p class="bad">Your answer: Surrogate key</p><p class="ok">Correct: Composite key (id, version)</p></div>
+     <button class="btn secondary" data-screen="results">Back to results</button> <button class="btn">Next wrong answer</button>`) });
+  app.mockupNotes.add({ documentId: artifact.id, screen: 'question', version: 2, device: 'mobile', text: 'The progress bar is hard to see at 6 px; make it 8 px and label it "1 of 12".' });
+  app.mockupNotes.add({ documentId: artifact.id, screen: 'results', version: 1, device: 'desktop', text: 'On desktop, put the score and the wrong answers side by side.' });
+  const ui = new Roadmap(app.db).items(projectId).filter(i => i.hasUi && i.status === 'specified');
+  for (const i of ui.slice(0, 2)) rm.addLink(i.id, owner, { type: 'design', ref: artifact.id }, 'Covered by the practice screens');
+}
+
+/**
+ * Dev-only: the Activity of the designer's seeded reply, recorded through the real recorder with the real tools'
+ * describe() (and Claude Code's built-in table), so the panel shows exactly what a live run would store: reasoning,
+ * Claude's own Read/Grep, document and mockup tools with their outcome links, a roadmap link, and one failed call.
+ * The tools' side effects that the labels point at (the edit's v2, the link) are made here with the run's id.
+ */
+function seedDesignActivity(o: { projectId: string; groupId: string; discussionId: string; designerId: string; runId: string; documentId: string;
+  replyAt: string; itemId?: string; page: (title: string, body: string) => string }) {
+  const ctx: ToolCtx = { projectId: o.projectId, groupId: o.groupId, discussionId: o.discussionId, participantId: o.designerId, runId: o.runId, runKind: 'reply' };
+  const rm = new Roadmap(app.db);
+  const tools = new Map([...buildTools({ store: app.store, artifacts: app.artifacts, kb: app.kb }), ...roadmapTools({ roadmap: rm, artifacts: app.artifacts, kb: app.kb, store: app.store }),
+    ...designTools({ store: app.store, artifacts: app.artifacts, mockups: app.mockups })].map(t => [t.spec.name, t]));
+  const repoDir = '/Users/owner/code/learning-platform';
+  const describe = (call: ToolCall, outcome?: ToolOutcome): ToolLabel =>
+    tools.get(call.name)?.describe(call.arguments as Record<string, unknown>, ctx, outcome) ?? describeClaudeTool(call, { repoDir }) ?? fallbackLabel(call.name);
+  const rec = new ActivityRecorder({ store: app.engine.activity, runId: o.runId, emit: () => {}, describe });
+  const spec = app.artifacts.list(o.projectId).find(a => a.kind === 'spec');
+  let n = 0;
+  const call = (name: string, args: Record<string, unknown>, output: string, isError = false) => {
+    const id = `seed_${++n}`;
+    rec.toolCall({ id, name, arguments: args });
+    rec.toolResult({ callId: id, output, isError });
+  };
+  rec.reasoning('The owner wants the practice flow: list → question → results. I should start from the approved spec, not the draft, and check what the current web app already has for questions so the screens match the components we have.\n\nThe spec\'s Scoring section is silent on showing correct answers; I\'ll ask rather than guess.');
+  if (spec) call('read_document', { document_id: spec.id, which: 'approved' }, `"${spec.title}" [${spec.id}] v2 (approved, current)\n…`);
+  call('Grep', { pattern: 'QuestionCard', path: `${repoDir}/web/src` }, 'web/src/practice/QuestionCard.tsx:12: export function QuestionCard');
+  call('Read', { file_path: `${repoDir}/web/src/practice/QuestionCard.tsx`, offset: 1, limit: 80 }, '1\timport { useState } from \'react\';\n…');
+  call('create_document', { title: 'Practice session design', kind: 'design', markdown: designDoc() }, `Created design document [${o.documentId}] "Practice session design" v1 (draft).`);
+  for (const [screen, title] of [['question-list', 'Question list'], ['question', 'Question'], ['results', 'Results']]) {
+    call('mockup_create', { screen, title, html: o.page(title, '<div class="card">…</div>'.repeat(40)) }, `Created screen "${screen}" v1 on "Practice session design".`);
+  }
+  call('mockup_create', { screen: 'Review Answers', title: 'Review answers', html: o.page('Review', '') }, 'screen must be a slug: lowercase letters, digits and dashes.', true);
+  rec.reasoning('Three screens exist now. The design document\'s Screens table should name the spec section each screen serves, so reviewers can trace them.');
+  const head = app.artifacts.head(o.documentId);
+  const sec = findSection(head.content, 'Screens');
+  if (sec) {
+    const v = app.artifacts.agentEdit({ artifactId: o.documentId, sectionPath: sec.path, baseHash: sec.hash, participantId: o.designerId, runId: o.runId,
+      summary: 'Each screen names the spec section it serves', newText: `${sec.text.trimEnd()}\n\nEvery screen links back to the spec section it serves.\n` });
+    call('edit_document', { document_id: o.documentId, section: sec.path, base_hash: sec.hash, new_markdown: sec.text, summary: 'Each screen names the spec section it serves' },
+      `Saved "Practice session design" as draft v${v.number}. In the chat, summarise what changed; do not paste the document.`);
+  }
+  if (o.itemId) {
+    const args = { item_id: o.itemId, type: 'design', ref: o.documentId, section: 'Screens', reason: 'The practice screens cover this step' };
+    try { rm.addLink(o.itemId, { kind: 'model', participantId: o.designerId, discussionId: o.discussionId, runId: o.runId }, { type: 'design', ref: o.documentId, section: 'Screens' }, args.reason); } catch { /* seed only */ }
+    call('roadmap_link', args, `Linked design to [${o.itemId}].`);
+  }
+  rec.close();
+  // Spread the entries over the 40 seconds before the reply, so rows show realistic durations.
+  const end = Date.parse(o.replyAt);
+  const rows = app.engine.activity.list(o.runId);
+  const offsets = [0, 4.2, 6.1, 6.4, 7.9, 8.2, 9.1, 9.3, 15.8, 16.1, 21.4, 21.9, 27.0, 27.3, 28.1, 28.4, 30.2, 30.6, 31.0, 34.8, 35.3, 37.9, 38.4];
+  rows.forEach((r, i) => app.db.prepare('UPDATE run_activity SET created_at=? WHERE run_id=? AND seq=?')
+    .run(new Date(end - 40_000 + (offsets[i] ?? 39) * 1000).toISOString(), o.runId, r.seq));
 }
 
 /** Dev-only seed text (a function so the top-level seeding above can use it). */
@@ -568,7 +791,7 @@ function seedUsageHistory(discussionId: string, groupId: string) {
   const people = app.store.participants(groupId);
   const research = app.store.createGroup({ projectId: app.store.group(groupId)!.projectId, name: 'Research', defaultMode: 'manual' });
   const orP = app.store.addParticipant({ groupId: research.id, name: 'Scout', provider: 'openrouter', model: 'openai/gpt-test', effort: 'low',
-    roleTitle: 'Researcher', color: '#7D4F84' });
+    roleTitle: 'Researcher', icon: 'researcher', color: '#7D4F84' });
   const orD = app.store.createDiscussion({ groupId: research.id, topic: 'Market scan' });
   const plan: [string, string, string, string, number, number, number | null][] = [];
   for (let day = 13; day >= 0; day--) {
@@ -827,9 +1050,8 @@ function seedWork(projectId: string, rm: Roadmap, id: (t: string) => string) {
   ], 4, 12);
   seedReview(a.id, ra1, 'gpt', 'gpt-6.1-sol', 1, 'changes', ['scripts/fix-attempt.ts still updates attempt rows in place', 'No test covers the import job']);
 
-  // B — Pin rubric version on each score: ticket cut, waiting for its dependency.
-  const b = t.create(projectId, id('Pin rubric version on each score'));
-  t.setInstructions(b.id, 'Add `rubric_version_id` (non-null) to `score`; backfill in batches of 10,000. Starts after *Append-only attempt log* merges.');
+  // B — Pin rubric version on each score: Ready, but no ticket — it depends on *Append-only attempt log*, which is not
+  // Done yet (tickets honour dependencies; Plan shows it as Ready and blocked).
 
   // C — Show worked solution after submit: approved, waiting to merge.
   const c = t.create(projectId, id('Show worked solution after submit'));
@@ -1047,6 +1269,18 @@ async function seedOutput(projectId: string, ticketId: string, files: Record<str
   return sha;
 }
 
+/** The dev repository's result screen before and after "Show worked solution after submit" (a real modified file in Changes). */
+// (Functions, not consts: seeding runs at startup, before module-level consts further down are initialised.)
+function resultTsx(withSolution: boolean) {
+  return [
+    `import { Score } from './Score';`, ...(withSolution ? [`import { Solution } from './Solution';`] : []), '',
+    'export function Result({ attempt }: { attempt: Attempt }) {', '  return (', '    <section className="result">',
+    '      <Score value={attempt.score} />', '      <p>{attempt.feedback}</p>',
+    ...(withSolution ? ['      {attempt.submitted && <Solution text={attempt.question.solution} />}'] : []),
+    '    </section>', '  );', '}', '',
+  ].join('\n');
+}
+
 /** A dev repository connected to the project; one change merged by the CTO; one that waits for the owner (protected path). */
 async function seedMerging(projectId: string) {
   const gitIn = (cwd: string, ...a: string[]) => execFileSync('git', a, { cwd, stdio: 'pipe' }).toString().trim();
@@ -1055,7 +1289,7 @@ async function seedMerging(projectId: string) {
     const src = fs.mkdtempSync(path.join(os.tmpdir(), 'al-dev-repo-')); // the app refuses repositories inside its data directory
     fs.mkdirSync(path.join(src, 'web/src/result'), { recursive: true });
     fs.writeFileSync(path.join(src, 'README.md'), '# Learning Platform\n');
-    fs.writeFileSync(path.join(src, 'web/src/result/Result.tsx'), 'export function Result() { return null; }\n');
+    fs.writeFileSync(path.join(src, 'web/src/result/Result.tsx'), resultTsx(false));
     gitIn(src, 'init', '-q', '-b', 'main'); gitIn(src, 'config', 'user.email', 'dev@local'); gitIn(src, 'config', 'user.name', 'Dev');
     gitIn(src, 'add', '.'); gitIn(src, 'commit', '-qm', 'Initial commit');
     const { repo, done } = app.repos.connect(projectId, { localPath: src, name: 'learning-platform' });
@@ -1072,6 +1306,21 @@ async function seedMerging(projectId: string) {
     const owner: Actor = { kind: 'owner' };
     const c = app.tickets.list(projectId).find(x => x.title === 'Show worked solution after submit')!;
     const sibling = rm.item(c.roadmapItemId)!;
+    // C — approved, but it touches a migration: waits for the owner. Its attempt starts before E merges, so main moves
+    // ahead of C's base afterwards: Build › Changes (three-dot against the merge base) must not show E's file as deleted.
+    await seedOutput(projectId, c.id, {
+      'web/src/result/Result.tsx': resultTsx(true),
+      'web/src/result/Solution.tsx': 'import { Markdown } from \'../ui/Markdown\';\n\nexport function Solution({ text }: { text: string }) {\n  return <Markdown text={text} />;\n}\n',
+      'web/src/result/result.test.ts': 'test("solution only after submit", () => {});\n',
+      'migrations/0041_solution_visible.sql': 'ALTER TABLE attempt ADD COLUMN solution_shown_at TEXT;\n',
+    }, [
+      { reviewer: 'gpt', model: 'gpt-6.1-sol', findings: [
+        { file: 'web/src/result/Solution.tsx', line: 1, severity: 'minor', summary: 'Lazy-load the solution markdown; it is only needed after submit.' },
+        { file: 'web/src/result/Result.tsx', line: 9, severity: 'major', summary: 'The solution renders before the attempt is stored; gate it on the saved attempt, not on the click.' },
+      ] },
+      { reviewer: 'claude', model: 'claude-opus-5-5' },
+    ]);
+
     // E — merged by the CTO (eligible: every reviewer approved, checks passed, no protected path).
     const item = rm.add(projectId, owner, { parentId: sibling.parentId, level: sibling.level, title: 'Explain wrong answers', acceptance: ['Each wrong option shows why it is wrong'] });
     prepareSeeded(rm, item.id, app.artifacts.list(projectId).find(a => a.title === 'Assessment engine spec')!.id);
@@ -1083,16 +1332,6 @@ async function seedMerging(projectId: string) {
     await app.controller['mergeReadiness'](e.id);
     const merged = await app.merger.ctoMerge(projectId, e.id);
     if (!merged.ok) console.error('seed merge:', merged);
-
-    // C — approved, but it touches a migration: waits for the owner.
-    await seedOutput(projectId, c.id, {
-      'web/src/result/Solution.tsx': 'export function Solution() { return null; }\n',
-      'web/src/result/result.test.ts': 'test("solution only after submit", () => {});\n',
-      'migrations/0041_solution_visible.sql': 'ALTER TABLE attempt ADD COLUMN solution_shown_at TEXT;\n',
-    }, [
-      { reviewer: 'gpt', model: 'gpt-6.1-sol', findings: [{ file: 'web/src/result/Solution.tsx', line: 1, severity: 'minor', summary: 'Lazy-load the solution markdown; it is only needed after submit.' }] },
-      { reviewer: 'claude', model: 'claude-opus-5-5' },
-    ]);
     await app.controller['mergeReadiness'](c.id);
   } finally {
     app.tickets.effectListeners.push(...quietTickets);

@@ -1,13 +1,18 @@
 // Thin API client. The per-launch token is injected by the server into <meta name="al-token">.
-import type {
+import type { RoadmapProposal } from './roadmapProposals.ts';
+import type { CodexAgentsView,
   ActivityEntry,
   Discussion, DiscussionView, DocDetail, DocVersion, DocumentSummary, Effort, GroupView, KbHistory, KbItem, KbKind, Message, Mode,
   ModelCatalog, OpenRouterAccountView, Participant, Project, Proposal, ProviderStatus, Repo, ReviewData, RoadmapEvent, RoadmapItem, RoadmapLevel,
-  RoadmapLink, RoadmapStatus, RoadmapView, RoomView, Run, SearchResult, Source, SourceChunk, SourceHit, SourceOutline, UsageView,
+  BlockResolution, RoadmapLink, RoadmapLinkTarget, RoadmapStatus, RoadmapView, RoomView, Run, SearchResult, Source, SourceChunk, SourceHit, SourceOutline, UsageView,
   AgentEvent, AgentsView, CtoDecision, CtoMessage, CtoNote, CtoNoteLog, CtoQuestion, CtoSettings, CtoView, Ticket, TicketDetail,
-  MergeCard, MergesView, OrchSettings, AppSettingsView, DiscussionDefaults, WorkDefaults, SystemInfo, BackupInfo, StageSummary, Mockup, MockupsView,
+  MergeCard, MergesView, TicketDiff, TicketDiffFile, RequiredReviewer, OrchSettings, AppSettingsView, DiscussionDefaults, WorkDefaults, SystemInfo, BackupInfo, StageSummary, Mockup, MockupsView,
+  InboxView, RunConfig, RunConfigInput, RunConfigLogEntry, RunConfigProposal, RunLogs, ProductRunStatus, RunTarget, RunView,
+  BudgetsView, GlobalBudgetView, ProjectBudgetView, BudgetLogEntry, GlobalBudget, ProjectBudget, BudgetPause, PeriodLimit,
 } from './types.ts';
 import type { Appearance } from './theme.ts';
+import type { RoleIcon } from './roleIcons.ts';
+import type { ChapterTurns } from './conversationMap.ts';
 
 export const token = document.querySelector<HTMLMetaElement>('meta[name="al-token"]')?.content ?? '';
 
@@ -16,7 +21,7 @@ export class ApiError extends Error {
   constructor(status: number, message: string) { super(message); this.status = status; }
 }
 
-async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+export async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
   const res = await fetch(`/api${path}`, {
     method,
     headers: { 'x-al-token': token, ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
@@ -29,7 +34,7 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
 }
 
 export interface NewParticipant {
-  name: string; handle?: string; provider: string; model: string; effort: Effort | null; roleTitle: string; rolePrompt: string; color: string;
+  name: string; handle?: string; provider: string; model: string; effort: Effort | null; roleTitle: string; rolePrompt: string; color: string; icon: RoleIcon | null;
 }
 
 export const api = {
@@ -37,6 +42,10 @@ export const api = {
   models: (id: string, refresh = false) => call<ModelCatalog>('GET', `/providers/${id}/models${refresh ? '?refresh=1' : ''}`),
   signIn: (id: string) => call<{ authorizeUrl: string }>('POST', `/providers/${id}/signin`, {}),
   signOut: (id: string) => call('POST', `/providers/${id}/signout`, {}),
+  codexAgents: () => call<CodexAgentsView>('GET', '/codex-agents'),
+  codexAgentsSignIn: () => call<CodexAgentsView>('POST', '/codex-agents/login', {}),
+  codexAgentsCancelSignIn: () => call<CodexAgentsView>('DELETE', '/codex-agents/login'),
+  codexAgentsSignOut: () => call<CodexAgentsView>('POST', '/codex-agents/logout', {}),
   openrouterAccount: () => call<OpenRouterAccountView>('GET', '/providers/openrouter/account'),
   setOpenRouterKey: (apiKey: string) => call('PUT', '/providers/openrouter/key', { apiKey }),
   removeOpenRouterKey: () => call('DELETE', '/providers/openrouter/key'),
@@ -55,6 +64,14 @@ export const api = {
   backupNow: () => call<{ backup: BackupInfo; backups: BackupInfo[] }>('POST', '/system/backups', {}),
 
   usage: (days = 7) => call<UsageView>('GET', `/usage?days=${days}`),
+  // Owner budgets (server/http/api-budgets.ts). null clears a limit; total.reset restarts the total period now.
+  budgets: () => call<BudgetsView>('GET', '/budgets'),
+  updateGlobalBudget: (patch: { daily?: Partial<PeriodLimit>; workStopAtPercent?: number; discussionStopAtPercent?: number | null }) => call<GlobalBudgetView>('PATCH', '/budgets', patch),
+  globalBudgetLog: () => call<{ log: BudgetLogEntry<GlobalBudget>[] }>('GET', '/budgets/log'),
+  projectBudget: (projectId: string) => call<ProjectBudgetView>('GET', `/projects/${projectId}/budget`),
+  updateProjectBudget: (projectId: string, patch: { daily?: Partial<PeriodLimit>; total?: Partial<PeriodLimit> & { reset?: true } }) =>
+    call<ProjectBudgetView>('PATCH', `/projects/${projectId}/budget`, patch),
+  projectBudgetLog: (projectId: string) => call<{ log: BudgetLogEntry<ProjectBudget>[]; pauses: BudgetPause[] }>('GET', `/projects/${projectId}/budget/log`),
   refreshUsage: (provider?: 'claude' | 'chatgpt' | 'openrouter') => call<UsageView>('POST', '/usage/refresh', provider ? { provider } : {}),
 
   projects: (includeArchived = false) => call<{ projects: Project[] }>('GET', `/projects${includeArchived ? '?include=archived' : ''}`),
@@ -70,6 +87,8 @@ export const api = {
 
   // Rooms with chapters (server/http/api-rooms.ts)
   rooms: (projectId: string) => call<{ rooms: RoomView[] }>('GET', `/projects/${projectId}/rooms`),
+  /** The conversation map: per chapter, the owner's messages (conversationMap.ts). */
+  roomMap: (groupId: string) => call<{ chapters: ChapterTurns[] }>('GET', `/rooms/${groupId}/map`),
   newTopic: (groupId: string) => call<{ closed: Discussion | null; current: Discussion }>('POST', `/rooms/${groupId}/new-topic`),
   closeChapter: (discussionId: string) => call<{ closed: Discussion; current: Discussion }>('POST', `/discussions/${discussionId}/close-chapter`),
   confirmChapter: (discussionId: string, b: { title?: string; summary?: string; skip?: boolean }) =>
@@ -105,7 +124,8 @@ export const api = {
     call<{ text: string }>('GET', `/projects/${projectId}/briefing${groupId ? `?group=${encodeURIComponent(groupId)}` : ''}`),
 
   documents: (projectId: string, groupId?: string) =>
-    call<{ documents: DocumentSummary[] }>('GET', `/projects/${projectId}/documents${groupId ? `?group=${encodeURIComponent(groupId)}` : ''}`),
+    call<{ documents: DocumentSummary[]; roomDocumentId?: string | null }>('GET', `/projects/${projectId}/documents${groupId ? `?group=${encodeURIComponent(groupId)}` : ''}`),
+  setRoomDocument: (groupId: string, documentId: string) => call<{ roomDocumentId: string }>('PUT', `/groups/${groupId}/document`, { documentId }),
   createDocument: (projectId: string, b: { title: string; content?: string; groupId?: string | null; discussionId?: string | null }) =>
     call<{ artifact: DocumentSummary }>('POST', `/projects/${projectId}/documents`, b),
   document: (id: string) => call<DocDetail>('GET', `/documents/${id}`),
@@ -149,6 +169,11 @@ export const api = {
   roadmap: (projectId: string) => call<RoadmapView>('GET', `/projects/${projectId}/roadmap`),
   /** Explicit counts per product stage (server/http/api-stage-summary.ts); web/src/stageStatus.ts formats the lines. */
   stages: (projectId: string) => call<StageSummary>('GET', `/projects/${projectId}/stages`),
+  /** Everything waiting for the owner, as explicit item kinds, with per-stage counts (server/http/api-inbox.ts). */
+  inbox: (projectId: string) => call<InboxView>('GET', `/projects/${projectId}/inbox`),
+  /** Answer an agent's decision request: an option index and an optional note (posted into its room). */
+  answerDecision: (id: string, option: number, note?: string) => call<{ messageId: string }>('POST', `/decisions/${id}/answer`, { option, note }),
+  dismissDecision: (id: string) => call<unknown>('POST', `/decisions/${id}/dismiss`, {}),
   roadmapEvents: (projectId: string, after = 0, limit = 500) =>
     call<{ events: RoadmapEvent[] }>('GET', `/projects/${projectId}/roadmap/events?after=${after}&limit=${limit}`),
   /** The roadmap changes made in one discussion (newest last). */
@@ -164,10 +189,23 @@ export const api = {
   roadmapGate: (id: string, status: RoadmapStatus) => call<{ status: RoadmapStatus; missing: string[] }>('GET', `/roadmap/items/${id}/gate?status=${status}`),
   /** Owner's explicit, audited override: Ready although approvals are missing (reason required). */
   roadmapReadyOverride: (id: string, reason: string) => call<RoadmapItem>('POST', `/roadmap/items/${id}/ready-override`, { reason }),
+  /** Resolve a blocked item (a block with an open question is resolved by answering it, server-side). */
+  resolveRoadmapBlock: (id: string, b: { resolution: BlockResolution; text?: string; acceptance?: string[] }) =>
+    call<{ item: RoadmapItem; result: unknown }>('POST', `/roadmap/items/${id}/resolve-block`, b),
   moveRoadmapItem: (id: string, b: { parentId: string | null; afterId: string | null }) => call<RoadmapItem>('POST', `/roadmap/items/${id}/move`, b),
   setRoadmapStatus: (id: string, status: RoadmapStatus) => call<RoadmapItem>('POST', `/roadmap/items/${id}/status`, { status }),
   addRoadmapLink: (id: string, link: RoadmapLink) => call<RoadmapItem>('POST', `/roadmap/items/${id}/links`, link),
   deleteRoadmapItem: (id: string) => call<{ ok: true }>('DELETE', `/roadmap/items/${id}`),
+  /** Agents' pending roadmap proposals (docs/ARCHITECTURE.md §6.8b); the owner accepts (the call runs as the owner's) or rejects. */
+  roadmapProposals: (projectId: string) =>
+    call<{ proposals: RoadmapProposal[] }>('GET', `/projects/${projectId}/roadmap/proposals?status=pending`),
+  acceptRoadmapProposal: (id: string) => call<{ result: string }>('POST', `/roadmap/proposals/${id}/accept`, {}),
+  rejectRoadmapProposal: (id: string, reason: string) => call<unknown>('POST', `/roadmap/proposals/${id}/reject`, { reason }),
+  /** PLAN — Mark Ready for several items, each through the gates; per item ok or the exact refusal. */
+  markRoadmapReady: (projectId: string, ids: string[]) =>
+    call<{ results: { id: string; title: string; ok: boolean; error?: string }[] }>('POST', `/projects/${projectId}/roadmap/ready`, { ids }),
+  /** PLAN — documents an item can link to (spec, design, technical design) with their section paths. */
+  roadmapLinkTargets: (projectId: string) => call<{ documents: RoadmapLinkTarget[] }>('GET', `/projects/${projectId}/roadmap/link-targets`),
   undoRoadmapEvent: (eventId: string) => call<RoadmapItem>('POST', `/roadmap/events/${eventId}/undo`, {}),
 
   // Orchestrator (server/http/api-orchestrator.ts) and the CTO (server/http/api-cto.ts).
@@ -180,10 +218,31 @@ export const api = {
   setWorkMode: (projectId: string, on: boolean) => call<{ workMode: boolean; stopped: number }>('POST', `/projects/${projectId}/work-mode`, { on }),
   tickets: (projectId: string) => call<{ tickets: Ticket[] }>('GET', `/projects/${projectId}/tickets`),
   ticket: (id: string) => call<TicketDetail>('GET', `/tickets/${id}`),
+  // Run the product (server/http/api-run.ts): the run configuration and app-owned runs of main or a ticket's output.
+  run: (projectId: string) => call<RunView>('GET', `/projects/${projectId}/run`),
+  runConfig: (projectId: string) => call<{ config: RunConfig | null; log: RunConfigLogEntry[] }>('GET', `/projects/${projectId}/run/config`),
+  setRunConfig: (projectId: string, config: RunConfigInput) => call<{ config: RunConfig }>('PUT', `/projects/${projectId}/run/config`, config),
+  clearRunConfig: (projectId: string) => call<{ config: null }>('DELETE', `/projects/${projectId}/run/config`),
+  runProposals: (projectId: string, status?: RunConfigProposal['status']) =>
+    call<{ proposals: RunConfigProposal[] }>('GET', `/projects/${projectId}/run/proposals${status ? `?status=${status}` : ''}`),
+  runStart: (projectId: string, target: RunTarget, o: { commit?: string; forceSetup?: boolean } = {}) =>
+    call<{ run: ProductRunStatus }>('POST', `/projects/${projectId}/run/start`, { target, ...o }),
+  runStop: (projectId: string, target: RunTarget) => call<{ run: ProductRunStatus }>('POST', `/projects/${projectId}/run/stop`, { target }),
+  runRestart: (projectId: string, target: RunTarget, o: { commit?: string; forceSetup?: boolean } = {}) =>
+    call<{ run: ProductRunStatus }>('POST', `/projects/${projectId}/run/restart`, { target, ...o }),
+  runLogs: (projectId: string, target: RunTarget, o: { after?: number; limit?: number } = {}) =>
+    call<RunLogs>('GET', `/projects/${projectId}/run/logs?target=${encodeURIComponent(target)}${o.after !== undefined ? `&after=${o.after}` : ''}${o.limit !== undefined ? `&limit=${o.limit}` : ''}`),
+  runRemoveCheckout: (projectId: string, target: RunTarget) => call<{ removed: boolean }>('POST', `/projects/${projectId}/run/checkout/remove`, { target }),
   // Workers, reviews and merging (server/http/api-workers.ts).
   orchSettings: (projectId: string) => call<OrchSettings>('GET', `/projects/${projectId}/orchestrator/settings`),
   updateOrchSettings: (projectId: string, b: Partial<Omit<OrchSettings, 'notes'>>) => call<OrchSettings>('PATCH', `/projects/${projectId}/orchestrator/settings`, b),
   merges: (projectId: string) => call<MergesView>('GET', `/projects/${projectId}/merges`),
+  /** Build › Tickets › Changes: the change's files (three-dot against the base), then each file's patch on its own. */
+  ticketDiff: (ticketId: string, commit?: string) => call<TicketDiff>('GET', `/tickets/${ticketId}/diff${commit ? `?commit=${commit}` : ''}`),
+  ticketDiffFile: (ticketId: string, path: string, commit?: string) =>
+    call<TicketDiffFile>('GET', `/tickets/${ticketId}/diff/file?path=${encodeURIComponent(path)}${commit ? `&commit=${commit}` : ''}`),
+  ticketReviewers: (ticketId: string) => call<{ reviewers: RequiredReviewer[] }>('GET', `/tickets/${ticketId}/reviewers`),
+  resumeTicket: (ticketId: string) => call<Ticket>('POST', `/tickets/${ticketId}/resume`, {}),
   decideMerge: (ticketId: string, b: { decision: 'approve' | 'reject'; commitSha: string; note?: string }) =>
     call<{ merge: MergeCard; ticket: Ticket }>('POST', `/tickets/${ticketId}/merge`, b),
   revertMerge: (ticketId: string) => call<{ merge: MergeCard; ticket: Ticket }>('POST', `/tickets/${ticketId}/revert`, {}),
@@ -198,7 +257,8 @@ export const api = {
   ctoWriteNote: (projectId: string, key: string, body: string) =>
     call<{ note: CtoNote | null }>('PUT', `/projects/${projectId}/cto/notes/${encodeURIComponent(key)}`, { body }),
   ctoNotesLog: (projectId: string) => call<{ log: CtoNoteLog[] }>('GET', `/projects/${projectId}/cto/notes/log`),
-  answerQuestion: (questionId: string, b: { option?: number; text?: string }) =>
+  /** `acceptance`: the new criteria when the answer to a blocking question is "Relax an acceptance criterion" (server/core/roadmap.ts BLOCK_TRANSITIONS). */
+  answerQuestion: (questionId: string, b: { option?: number; text?: string; acceptance?: string[] }) =>
     call<{ question: CtoQuestion }>('POST', `/cto/questions/${questionId}/answer`, b),
 
   repos: (projectId: string) => call<{ repos: Repo[]; github: { ghAvailable: boolean } }>('GET', `/projects/${projectId}/repos`),

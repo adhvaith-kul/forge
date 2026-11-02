@@ -1,0 +1,74 @@
+/* Define (docs/DESIGN.md → Define): the spec in the output — its parts of the output's one bar (the switcher, the state,
+   "n changed"), the outline beside the spec, changed-section marks, and Define's welcome card. Also the read-only look
+   of an unfolded past chapter (RoomConversation, every room). Tokens only; imported once in main.tsx. */
+
+/* ---------- the main surface ---------- */
+.spec-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; container: spec / inline-size; scroll-padding-top: var(--s-4); }
+.spec-page > .empty { margin-top: var(--s-8); }
+/* The page spans the output; the outline sits on its left edge (at the gutter) and the text is ChatGPT's 768px column
+   (--doc-w) centred in the output — a mirror track on the right keeps it centred, so the full-view message box (shell.css)
+   takes the same column. Below 720px the outline is hidden and the text fills the gutters. */
+.spec-page { width: 100%; padding: 0 var(--gutter) var(--s-8); display: flex; flex-direction: column; gap: var(--s-3); }
+.spec-page > :not(.spec-body) { width: 100%; max-width: var(--doc-w); margin-inline: auto; }
+.spec-create { margin-top: var(--s-3); }
+
+/* The spec's parts of the output's bar (ChatLayout, one row): the document switcher (its title; it gives way first),
+   the state, "Not this chat's" (another document is open), "n changed ▾" (in the changed colour). */
+.spec-other { font-size: var(--text-small); color: var(--ink-3); white-space: nowrap; }
+.spec-changed { gap: .5ch; color: var(--info); }
+.spec-changed-text { font-size: var(--text-small); color: var(--info); }
+@container cl-out (max-width: 619px) { .spec-other { display: none; } }
+.spec-loading { margin: var(--s-4) 0 0; }
+.spec-note { margin: var(--s-2) 0 0; }
+
+/* ---------- outline + text ---------- */
+.spec-body { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; column-gap: var(--outline-gap); }
+.spec-body > .spec-text { width: 100%; max-width: var(--doc-w); justify-self: center; }
+.spec-outline { display: none; }
+@container spec (min-width: 720px) {
+  /* outline | text (centred, ≤ 768) | an empty mirror of the outline's track */
+  .spec-body { grid-template-columns: var(--outline-w) minmax(0, 1fr) var(--outline-w); }
+  .spec-body > .spec-text { grid-column: 2; }
+  .spec-outline:not(.is-empty) { display: block; position: sticky; top: 0; max-height: calc(100vh - 8rem);
+    overflow-y: auto; padding-top: var(--s-4); }
+  .spec-outline.is-empty { display: block; }
+}
+.spec-outline-label { margin: 0 0 var(--s-1); font-size: var(--text-small); color: var(--ink-3); }
+.spec-outline ul { list-style: none; margin: 0; padding: 0; }
+.spec-outline-row { display: flex; align-items: center; gap: 1ch; min-height: var(--row-sm); padding: 0 var(--px-2); color: var(--ink-2); font-size: var(--text-small); }
+.spec-outline-row.depth-0 { color: var(--ink); }
+.spec-outline-row.depth-1 { padding-left: calc(var(--px-2) + 2ch); }
+.spec-outline-row.depth-2 { padding-left: calc(var(--px-2) + 4ch); }
+.spec-outline-row.depth-3 { padding-left: calc(var(--px-2) + 6ch); }
+.spec-outline-row:hover { color: var(--ink); }
+.spec-outline-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.spec-outline-row.is-changed { color: var(--ink); }
+/* The changed mark: the same colour as the rule on the section (info = changed, as in the changes view). */
+.spec-mark { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--info); }
+
+.spec-text { min-width: 0; padding-top: var(--s-2); border-top: 0; }
+.spec-text > .spec-sec:first-child > .md > :first-child { margin-top: var(--s-2); }
+.spec-sec { position: relative; display: flow-root; border-radius: var(--r-control); }
+.spec-sec > .md > :first-child { margin-top: var(--s-4); }
+.spec-sec > .md > :last-child { margin-bottom: 0; }
+/* A changed section: a rule in the gutter, its versions in small type at the heading's right. */
+.spec-sec.is-changed { margin-left: calc(-2ch - 2px); padding: 0 1ch 0 2ch; border-left: 2px solid var(--info); border-radius: 0 var(--r-control) var(--r-control) 0; }
+.spec-sec-tag { position: absolute; right: 1ch; top: var(--s-4); font-family: var(--font-ui); font-size: var(--text-small); color: var(--info); }
+.spec-sec.is-changed > .md > :is(h1, h2, h3, h4, h5, h6):first-child { padding-right: 14ch; }
+/* A chip's sections: marked briefly where the spec scrolled to. */
+.spec-sec.is-flash { animation: spec-flash 1.6s var(--ease); }
+@keyframes spec-flash { 0%, 40% { background: var(--info-tint); } 100% { background: transparent; } }
+@media (prefers-reduced-motion: reduce) { .spec-sec.is-flash { animation: none; background: var(--info-tint); } }
+
+.spec-review.doc-content { padding: var(--s-2) 0 0 var(--outline-w); border-top: 0; }
+
+/* ---------- Define's welcome card ---------- */
+.define-welcome .define-welcome-spec { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--s-1) 1ch; color: var(--ink); }
+.define-welcome-label { flex: none; font-size: var(--text-small); color: var(--ink-3); }
+
+/* ---------- an unfolded past chapter reads as read-only (every room) ---------- */
+.chapter.is-open > .chapter-body { margin-inline: calc(-1 * var(--sx-3) - 1px); padding: var(--s-2) var(--sx-3) var(--s-3); border: 1px solid var(--line); border-radius: var(--r-control);
+  background: var(--surface); }
+.chapter-readonly { display: flex; align-items: baseline; gap: 1ch; margin: 0 0 var(--s-2); font-size: var(--text-small); color: var(--ink-3); }
+.chapter-summary-label { display: block; margin-bottom: var(--s-1); font-size: var(--text-small); color: var(--ink-3); }
+.chapter.is-open .msg:hover { background: transparent; }

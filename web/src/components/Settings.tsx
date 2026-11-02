@@ -1,24 +1,28 @@
-// Settings (/settings/<tab>): Appearance, Accounts, Defaults (for new groups and projects), Shortcuts & data.
+// Settings (/settings/<tab>): Appearance, Themes (colour, file icon and product icon themes, like VS Code's), Accounts, Defaults (for new groups and projects), Budgets (Work limits for all
+// projects, the plan stop-at percentages), Shortcuts & data.
 // Every value is an explicit choice validated by the server; nothing here is inferred.
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { api } from '../api.ts';
 import { attempt, closeSettings, loadSettings, selectSettingsTab, toast, useStore, type SettingsTab } from '../store.ts';
 import type { BackupInfo, DefaultsProvider, DiscussionDefaults, Effort, Mode, SystemInfo, WorkDefaults } from '../types.ts';
 import {
-  DEFAULT_APPEARANCE, DENSITIES, LINE_SPACINGS, MODES, MOTIONS, PALETTES, TEXT_SIZES, installedFontOk, recheckInstalledFont, setAppearance,
+  DEFAULT_APPEARANCE, DENSITIES, FILE_ICON_THEMES, LINE_SPACINGS, MODES, MOTIONS, PRODUCT_ICON_THEMES, TEXT_SIZES, installedFontOk, recheckInstalledFont, setAppearance,
   useAppearance, type Appearance,
 } from '../theme.ts';
-import { DOC_FONTS, INSTALLED_FONT_NAME, UI_FONTS, type DocFontId, type UiFontId } from '../fonts.ts';
+import { INSTALLED_FONT_NAME, UI_FONTS, type UiFontId } from '../fonts.ts';
 import { IS_MAC, SHORTCUTS, is, keysOf, type Shortcut, type ShortcutGroup } from '../shortcuts.ts';
 import { MODE_DESC, MODE_LABEL, providerLabel } from '../lib.ts';
 import { AccountsPanel, ModelPicker, TOOL_ROUNDS_HINT } from './Dialogs.tsx';
 import { OrchSettingsFields, fromOrchForm, toOrchForm, type OrchForm } from './Merge.tsx';
-import { Banner, Button, Checkbox, ClaudeStar, IconButton, RadioGroup, Segmented, StateGlyph, Stepper, Tabs, confirmAction, SectionHeader, OptionCard, Card } from '../ui/index.ts';
+import { Banner, Button, Checkbox, ClaudeStar, RadioGroup, Segmented, SettingRow, StateGlyph, Stepper, confirmAction, OptionCard, Card, PageHeader, FileIcon, Icon } from '../ui/index.ts';
+import type { FileIconKind } from '../fileIcons.ts';
+import type { IconRole } from '../ui/icons.ts';
+import { GlobalBudgets } from './Budgets.tsx';
 import { hasOpenLayer } from '../ui/overlay/layers.ts';
 
 const TABS: { id: SettingsTab; label: string }[] = [
-  { id: 'appearance', label: 'Appearance' }, { id: 'accounts', label: 'Accounts' },
-  { id: 'defaults', label: 'Defaults' }, { id: 'shortcuts', label: 'Shortcuts and data' },
+  { id: 'appearance', label: 'Appearance' }, { id: 'themes', label: 'Themes' }, { id: 'accounts', label: 'Accounts' },
+  { id: 'defaults', label: 'Defaults' }, { id: 'budgets', label: 'Budgets' }, { id: 'shortcuts', label: 'Shortcuts and data' },
 ];
 
 export function SettingsView() {
@@ -35,22 +39,18 @@ export function SettingsView() {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
   return (
-    <main className="chat settings-main" aria-label="Settings">
-      <header className="chat-head">
-        <IconButton label="Back" icon="arrowLeft" onClick={closeSettings} />
-        <div className="chat-title">
-          <span className="group-title">Settings</span>
-          <span className="usage-sub">{keysOf('app.settings')}</span>
-        </div>
-      </header>
-      <div className="settings-tabs">
-        <Tabs label="Settings" items={TABS} value={tab} onChange={selectSettingsTab} />
-      </div>
+    <main className="chat page-main" aria-label="Settings">
+      {/* App-wide: no project segment. The sections are the bar's view tabs, as in the Library and Build (G9). */}
+      <PageHeader title="Settings" titleTip={`Settings · ${keysOf('app.settings')}`} views={{
+        label: 'Settings section', value: tab, onChange: selectSettingsTab, options: TABS.map(t => ({ value: t.id, label: t.label })),
+      }} />
       <div className="page-scroll">
         <div className="page settings-inner">
           {tab === 'appearance' && <AppearanceTab />}
+          {tab === 'themes' && <ThemesTab />}
           {tab === 'accounts' && <Card title="Accounts"><AccountsPanel /></Card>}
           {tab === 'defaults' && <DefaultsTab />}
+          {tab === 'budgets' && <GlobalBudgets />}
           {tab === 'shortcuts' && <><ShortcutsSection /><DataSection /></>}
         </div>
       </div>
@@ -63,72 +63,107 @@ export function SettingsView() {
 function AppearanceTab() {
   const a = useAppearance();
   const reset = async () => {
-    if (!await confirmAction({ title: 'Reset appearance?', body: 'Colour scheme, fonts, text size, spacing, density and motion go back to the defaults.', confirmLabel: 'Reset appearance' })) return;
-    setAppearance(DEFAULT_APPEARANCE);
+    if (!await confirmAction({ title: 'Reset appearance?', body: 'Font, text size, spacing, density and motion go back to the defaults. Themes stay as they are.', confirmLabel: 'Reset appearance' })) return;
+    const { uiFont, textSize, lineSpacing, density, motion } = DEFAULT_APPEARANCE;
+    setAppearance({ uiFont, textSize, lineSpacing, density, motion });
   };
   return (
     <div className="appearance">
-      <div className="appearance-controls">
-        <Card title="Colours">
-          <div className="palette-cards" role="radiogroup" aria-label="Colour scheme">
-            {PALETTES.map(p => (
-              <OptionCard key={p.id} checked={a.palette === p.id} className="palette-card"
-                data-palette-preview={p.id} onClick={() => setAppearance({ palette: p.id })}>
-                <span className="palette-swatches" aria-hidden="true"><i /><i /><i /><i /><i /></span>
-                <strong>{p.label}</strong><span className="hint">{p.dark} · {p.light}</span>
-              </OptionCard>
-            ))}
-          </div>
-          <div className="settings-row">
-            <span className="field-label">Light or dark</span>
-            <Segmented label="Light or dark" value={a.mode} onChange={mode => setAppearance({ mode })} options={MODES.map(m => ({ value: m.id, label: m.label }))} />
-          </div>
-        </Card>
+      <Card title="Fonts">
+        <FontPicker title="Interface, chat and documents" hint="Code always uses Geist Mono." />
+      </Card>
 
-        <Card title="Fonts">
-          <FontPicker kind="ui" title="Interface, chat and code" hint="Monospace fonts keep the terminal grid." />
-          <FontPicker kind="doc" title="Documents" hint="Serif fonts for the living documents." />
-        </Card>
-
-        <Card title="Text and spacing">
-          <div className="settings-row">
-            <span className="field-label">Text size</span>
-            <Segmented label="Text size" value={String(a.textSize)} onChange={v => setAppearance({ textSize: Number(v) as Appearance['textSize'] })}
-              options={TEXT_SIZES.map(t => ({ value: String(t.id), label: `${t.label} ${t.id}%` }))} />
-          </div>
-          <div className="settings-row">
-            <span className="field-label">Line spacing</span>
-            <Segmented label="Line spacing" value={a.lineSpacing} onChange={lineSpacing => setAppearance({ lineSpacing })}
-              options={LINE_SPACINGS.map(l => ({ value: l.id, label: l.label }))} />
-          </div>
-          <div className="settings-row">
-            <span className="field-label">Density</span>
-            <Segmented label="Density" value={a.density} onChange={density => setAppearance({ density })}
-              options={DENSITIES.map(d => ({ value: d.id, label: d.label }))} />
-          </div>
-          <p className="field-hint">Compact fits more on screen, with spacing in whole characters and square corners, like a terminal. Comfortable adds space between elements.</p>
-          <div className="settings-row">
-            <span className="field-label">Motion</span>
-            <Segmented label="Motion" value={a.motion} onChange={motion => setAppearance({ motion })}
-              options={MOTIONS.map(m => ({ value: m.id, label: m.label }))} />
-          </div>
-          <p className="field-hint">“Follow the system” uses macOS → Accessibility → Display → Reduce motion. Reduced motion stops the spinners, Claude's star and smooth scrolling.</p>
-        </Card>
-        <div className="settings-actions"><Button size="sm" onClick={() => void reset()}>Reset appearance to defaults</Button></div>
-      </div>
+      <Card title="Text and spacing">
+        <SettingRow label="Text size">
+          <Segmented label="Text size" value={String(a.textSize)} onChange={v => setAppearance({ textSize: Number(v) as Appearance['textSize'] })}
+            options={TEXT_SIZES.map(t => ({ value: String(t.id), label: `${t.label} ${t.id}%` }))} />
+        </SettingRow>
+        <SettingRow label="Line spacing">
+          <Segmented label="Line spacing" value={a.lineSpacing} onChange={lineSpacing => setAppearance({ lineSpacing })}
+            options={LINE_SPACINGS.map(l => ({ value: l.id, label: l.label }))} />
+        </SettingRow>
+        <SettingRow label="Density" hint="Compact: tighter rows and spacing, square corners.">
+          <Segmented label="Density" value={a.density} onChange={density => setAppearance({ density })}
+            options={DENSITIES.map(d => ({ value: d.id, label: d.label }))} />
+        </SettingRow>
+        <SettingRow label="Motion" hint="Reduce motion stops spinners, Claude's star and smooth scrolling. “Follow the system” uses macOS → Accessibility → Reduce motion.">
+          <Segmented label="Motion" value={a.motion} onChange={motion => setAppearance({ motion })}
+            options={MOTIONS.map(m => ({ value: m.id, label: m.label }))} />
+        </SettingRow>
+      </Card>
       <Preview />
+      <div className="settings-actions"><Button size="sm" onClick={() => void reset()}>Reset appearance to defaults</Button></div>
     </div>
   );
 }
 
-function FontPicker({ kind, title, hint }: { kind: 'ui' | 'doc'; title: string; hint: string }) {
+// ------------------------------------------------------------------------------------------------ themes
+
+/** The file icons the preview shows, as a small Explorer tree (depth, kind, name). */
+const PREVIEW_FILES: [number, FileIconKind, string][] = [
+  [0, 'folderOpen', 'Phase 1 · Assessments'],
+  [1, 'folder', 'Question bank'],
+  [1, 'folderOpen', 'Scoring'],
+  [2, 'stepUi', 'Score summary screen'],
+  [2, 'stepCode', 'Append-only attempt log'],
+  [2, 'stepTask', 'Re-score on rubric change'],
+  [0, 'docSpec', 'Assessment engine spec'],
+  [0, 'docDesign', 'Design document'],
+  [0, 'docTech', 'Technical design'],
+  [0, 'screen', 'Question list'],
+  [0, 'chapter', 'Chapter 3 · Scoring rules'],
+  [0, 'kbDecision', 'Attempts are append-only'],
+  [0, 'srcPdf', 'Rubric guidelines.pdf'],
+  [0, 'ticketStep', 'Score at submission'],
+];
+const PREVIEW_PRODUCT: [IconRole, string][] = [
+  ['inbox', 'Inbox'], ['search', 'Search'], ['library', 'Library'], ['settings', 'Settings'], ['plus', 'Add'], ['edit', 'Edit'],
+  ['copy', 'Copy'], ['branch', 'Branch'], ['merge', 'Merge'], ['play', 'Run'], ['terminal', 'Terminal'], ['more', 'More'],
+  ['expand', 'Full view'], ['close', 'Close'],
+];
+
+/** Settings › Themes (VS Code's Themes): the colour theme, the file icon theme and the product icon theme. */
+function ThemesTab() {
   const a = useAppearance();
-  const choice = kind === 'ui' ? a.uiFont : a.docFont;
-  const defs = kind === 'ui' ? UI_FONTS : DOC_FONTS;
+  return (
+    <div className="appearance">
+      <Card title="Themes">
+        <SettingRow label="Colour theme" hint="The palette in light or dark, or following macOS.">
+          <Segmented label="Colour theme" value={a.mode} onChange={mode => setAppearance({ mode })} options={MODES.map(m => ({ value: m.id, label: m.label }))} />
+        </SettingRow>
+        <SettingRow label="File icon theme" hint={FILE_ICON_THEMES.find(t => t.id === a.fileIcons)!.hint}>
+          <Segmented label="File icon theme" value={a.fileIcons} onChange={fileIcons => setAppearance({ fileIcons })}
+            options={FILE_ICON_THEMES.map(t => ({ value: t.id, label: t.label }))} />
+        </SettingRow>
+        <SettingRow label="Product icon theme" hint={PRODUCT_ICON_THEMES.find(t => t.id === a.productIcons)!.hint}>
+          <Segmented label="Product icon theme" value={a.productIcons} onChange={productIcons => setAppearance({ productIcons })}
+            options={PRODUCT_ICON_THEMES.map(t => ({ value: t.id, label: t.label }))} />
+        </SettingRow>
+      </Card>
+      <Card as="aside" className="preview" label="Theme preview" title="Preview">
+        <span className="field-label">File icons: the roadmap, documents, knowledge, sources and tickets</span>
+        <ul className="theme-files" aria-label="File icons">
+          {PREVIEW_FILES.map(([depth, kind, name], i) => (
+            <li key={i} className={`theme-file depth-${depth}`}><FileIcon kind={kind} /><span>{name}</span></li>
+          ))}
+        </ul>
+        <span className="field-label">Product icons: the interface</span>
+        <ul className="theme-product" aria-label="Product icons">
+          {PREVIEW_PRODUCT.map(([role, name]) => <li key={role} data-tip={name}><Icon name={role} label={name} /></li>)}
+        </ul>
+      </Card>
+    </div>
+  );
+}
+
+function FontPicker({ title, hint }: { title: string; hint: string }) {
+  const a = useAppearance();
+  const choice = a.uiFont;
+  const defs = UI_FONTS;
   const [name, setName] = useState(choice.kind === 'installed' ? choice.name : '');
   const [result, setResult] = useState<{ name: string; ok: boolean } | null>(null);
   const installedOn = choice.kind === 'installed';
-  const set = (c: Appearance['uiFont'] | Appearance['docFont']) => setAppearance(kind === 'ui' ? { uiFont: c as Appearance['uiFont'] } : { docFont: c as Appearance['docFont'] });
+  const set = (c: Appearance['uiFont']) => setAppearance({ uiFont: c });
   const useInstalled = () => {
     const n = name.trim();
     if (!INSTALLED_FONT_NAME.test(n)) { setResult({ name: n, ok: false }); return; }
@@ -146,17 +181,17 @@ function FontPicker({ kind, title, hint }: { kind: 'ui' | 'doc'; title: string; 
           const on = choice.kind === 'bundled' && choice.id === f.id;
           return (
             <OptionCard key={f.id} compact checked={on}
-              onClick={() => set({ kind: 'bundled', id: f.id as UiFontId & DocFontId })}>
-              <span className="font-option-mark" aria-hidden="true">{on ? '●' : '○'}</span>
+              onClick={() => set({ kind: 'bundled', id: f.id as UiFontId })}>
+              <span className="font-option-mark" aria-hidden="true" />
               <span>{f.label}</span>{f.note && <span className="hint">{f.note}</span>}
             </OptionCard>
           );
         })}
         <div className={`font-installed${installedOn ? ' is-on' : ''}`}>
-          <span className="font-option-mark" aria-hidden="true">{installedOn ? '●' : '○'}</span>
+          <span className="font-option-mark" aria-hidden="true" />
           <label className="font-installed-field">
             <span>Installed on this Mac</span>
-            <input className="control" value={name} placeholder={kind === 'ui' ? 'e.g. Berkeley Mono' : 'e.g. Charter'} maxLength={64}
+            <input className="control" value={name} placeholder="e.g. SF Pro Text" maxLength={64}
               aria-label={`${title}: installed font name`} onChange={e => { setName(e.target.value); setResult(null); }}
               onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); useInstalled(); } }} />
           </label>
@@ -179,8 +214,11 @@ function Preview() {
   return (
     <Card as="aside" className="preview" label="Preview" title="Preview">
       <div className="preview-chat">
-        <span className="field-label">Interface and chat · interface font</span>
-        <p className="preview-line"><span className="preview-prompt">❯</span> @TechLead can the scoring job re-run safely?</p>
+        <span className="field-label">Interface and chat</span>
+        <div className="preview-msg is-owner">
+          <span className="preview-head"><span className="preview-name">You</span><span className="hint">to Tech Lead</span></span>
+          <p className="preview-line">Can the scoring job re-run safely?</p>
+        </div>
         <div className="preview-msg">
           <span className="preview-head"><span className="preview-name">Tech Lead</span><span className="hint">Technical Lead</span></span>
           <div className="md">
@@ -191,7 +229,7 @@ function Preview() {
         <p className="preview-line hint"><ClaudeStar /> Tech Lead is replying · <span className="spinner" aria-hidden="true" /> PM is up next</p>
       </div>
       <div className="preview-doc">
-        <span className="field-label">Documents · document font</span>
+        <span className="field-label">Documents</span>
         <div className="doc-prose">
           <div className="md">
             <h2>Scoring</h2>
@@ -253,17 +291,16 @@ function DiscussionDefaultsCard({ value }: { value: DiscussionDefaults }) {
         The PM uses the ChatGPT model below, the Tech Lead the Claude model, and the Designer the designer model set under Build.</p>
       <RadioGroup label="Replies" value={d.mode} onChange={mode => setD({ ...d, mode: mode as Mode })}
         options={(['manual', 'auto', 'settle'] as Mode[]).map(m => ({ value: m, label: MODE_LABEL[m], description: MODE_DESC[m] }))} />
-      <div className="settings-row">
-        <span className="field-label">“{MODE_LABEL.auto}” reply limit</span>
-        <Stepper label="Automatic replies per message" value={d.autoLimit} min={0} max={50} onChange={autoLimit => setD({ ...d, autoLimit })} />
-      </div>
-      <div className="settings-row">
-        <span className="field-label">“{MODE_LABEL.settle}” maximum replies</span>
-        <Stepper label="Maximum automatic replies" value={d.settleCeiling} min={1} max={100} onChange={settleCeiling => setD({ ...d, settleCeiling })} />
-      </div>
-      <div className="settings-row">
-        <span className="field-label" data-tip={TOOL_ROUNDS_HINT}>Tool rounds per reply</span>
-        <Stepper label="Tool rounds per reply" value={d.maxToolRounds} min={1} max={500} onChange={maxToolRounds => setD({ ...d, maxToolRounds })} />
+      <div className="settings-rows">
+        <SettingRow label={<>“{MODE_LABEL.auto}” reply limit</>}>
+          <Stepper label="Automatic replies per message" value={d.autoLimit} min={0} max={50} onChange={autoLimit => setD({ ...d, autoLimit })} />
+        </SettingRow>
+        <SettingRow label={<>“{MODE_LABEL.settle}” maximum replies</>}>
+          <Stepper label="Maximum automatic replies" value={d.settleCeiling} min={1} max={100} onChange={settleCeiling => setD({ ...d, settleCeiling })} />
+        </SettingRow>
+        <SettingRow label="Tool rounds per reply" tip={TOOL_ROUNDS_HINT}>
+          <Stepper label="Tool rounds per reply" value={d.maxToolRounds} min={1} max={500} onChange={maxToolRounds => setD({ ...d, maxToolRounds })} />
+        </SettingRow>
       </div>
       <fieldset className="orch-group">
         <legend className="field-label">Models · preselected for a new agent on each provider</legend>

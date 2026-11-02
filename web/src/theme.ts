@@ -1,22 +1,28 @@
-// Appearance (Settings → Appearance): colour scheme and light/dark mode, interface and document fonts, text size, line
-// spacing, density and motion. Saved on the server (GET/PATCH /settings/appearance) and mirrored to localStorage only
+// Appearance (Settings → Appearance and Themes): the colour theme (light/dark mode), the file and product icon themes, the font (interface, chat and documents), text size, line
+// spacing, density and motion. There is one colour palette (palettes.css). Saved on the server (GET/PATCH /settings/appearance) and mirrored to localStorage only
 // so the first paint uses the last choice. Applied as attributes and variables on <html>:
-//   data-palette / data-mode → a block in palettes.css; data-density, data-motion; --font-ui, --font-serif, --fs, --ls, --dn.
+//   data-mode → a block in palettes.css; data-file-icons, data-product-icons, data-density, data-motion; --font-ui, --fs,
+//   --ls, --dn.
 import { useSyncExternalStore } from 'react';
-import { DEFAULT_DOC_FONT, DEFAULT_UI_FONT, canvasMeasure, fontStack, isFontInstalled, type DocFontId, type FontChoice, type UiFontId } from './fonts.ts';
+import { DEFAULT_UI_FONT, canvasMeasure, fontStack, isFontInstalled, type FontChoice, type UiFontId } from './fonts.ts';
 import { loadBundled } from './fontLoaders.ts';
 
 // The appearance types live in appearance.ts (pure), so the shared web types can name them without loading fonts.
-import type { Appearance, Density, LineSpacing, ModePref, MotionPref, Palette, TextSize } from './appearance.ts';
-export type { Appearance, Density, LineSpacing, ModePref, MotionPref, Palette, TextSize } from './appearance.ts';
+import type { Appearance, Density, FileIconTheme, LineSpacing, ModePref, MotionPref, ProductIconTheme, TextSize } from './appearance.ts';
+export type { Appearance, Density, FileIconTheme, LineSpacing, ModePref, MotionPref, ProductIconTheme, TextSize } from './appearance.ts';
 
-export const PALETTES: { id: Palette; label: string; dark: string; light: string }[] = [
-  { id: 'tokyonight', label: 'Tokyo Night', dark: 'Night', light: 'Day' },
-  { id: 'kanagawa', label: 'Kanagawa', dark: 'Wave', light: 'Lotus' },
-  { id: 'catppuccin', label: 'Catppuccin', dark: 'Mocha', light: 'Latte' },
-];
 export const MODES: { id: ModePref; label: string }[] = [
   { id: 'system', label: 'System' }, { id: 'light', label: 'Light' }, { id: 'dark', label: 'Dark' },
+];
+/** File icon themes (VS Code's "File Icon Theme"; the tables are in fileIcons.ts). */
+export const FILE_ICON_THEMES: { id: FileIconTheme; label: string; hint: string }[] = [
+  { id: 'assembly-line', label: 'Assembly Line', hint: 'A colour per kind, like VS Code’s Seti' },
+  { id: 'minimal', label: 'Minimal', hint: 'The same icons in grey; only status has colour' },
+];
+/** Product icon themes (VS Code's "Product Icon Theme"; the tables are in ui/icons.ts). */
+export const PRODUCT_ICON_THEMES: { id: ProductIconTheme; label: string; hint: string }[] = [
+  { id: 'lucide', label: 'Lucide', hint: 'Line icons' },
+  { id: 'codicons', label: 'Codicons', hint: 'VS Code’s own icons' },
 ];
 export const TEXT_SIZES: { id: TextSize; label: string }[] = [
   { id: 90, label: 'Small' }, { id: 100, label: 'Default' }, { id: 110, label: 'Large' }, { id: 120, label: 'Larger' },
@@ -25,7 +31,7 @@ export const LINE_SPACINGS: { id: LineSpacing; label: string; factor: number }[]
   { id: 'tight', label: 'Tight', factor: 0.9 }, { id: 'normal', label: 'Default', factor: 1 }, { id: 'relaxed', label: 'Relaxed', factor: 1.15 },
 ];
 export const DENSITIES: { id: Density; label: string; factor: number }[] = [
-  // Compact: the terminal look with no zero gaps (tokens.css :root[data-density="compact"]); its spacing is set there, so the factor is 1.
+  // Compact: the densest layout, with no zero gaps (tokens.css :root[data-density="compact"]); its spacing is set there, so the factor is 1.
   { id: 'compact', label: 'Compact', factor: 1 }, { id: 'comfortable', label: 'Comfortable', factor: 1 },
 ];
 export const MOTIONS: { id: MotionPref; label: string }[] = [
@@ -34,7 +40,7 @@ export const MOTIONS: { id: MotionPref; label: string }[] = [
 
 const KEY = 'al.appearance';
 export const DEFAULT_APPEARANCE: Appearance = {
-  palette: 'tokyonight', mode: 'system', uiFont: { kind: 'bundled', id: DEFAULT_UI_FONT }, docFont: { kind: 'bundled', id: DEFAULT_DOC_FONT },
+  mode: 'system', fileIcons: 'assembly-line', productIcons: 'lucide', uiFont: { kind: 'bundled', id: DEFAULT_UI_FONT },
   textSize: 100, lineSpacing: 'normal', density: 'comfortable', motion: 'system',
 };
 const media = typeof matchMedia === 'function' ? matchMedia('(prefers-color-scheme: dark)') : null;
@@ -43,14 +49,15 @@ const motionMedia = typeof matchMedia === 'function' ? matchMedia('(prefers-redu
 const isFont = (v: unknown): v is FontChoice<string> => !!v && typeof v === 'object'
   && (((v as any).kind === 'bundled' && typeof (v as any).id === 'string') || ((v as any).kind === 'installed' && typeof (v as any).name === 'string'));
 
-/** Accepts only known values; anything else keeps the default (the server validates the same lists). */
+/** Accepts only known values; anything else keeps the default (the server validates the same lists). Fields saved by
+ *  earlier versions (palette, docFont) are not copied. */
 function normalize(v: Partial<Appearance> | null | undefined): Appearance {
   const pick = <T>(x: unknown, list: { id: T }[], d: T) => (list.some(o => o.id === x) ? x as T : d);
   return {
-    palette: pick(v?.palette, PALETTES, DEFAULT_APPEARANCE.palette),
     mode: pick(v?.mode, MODES, DEFAULT_APPEARANCE.mode),
+    fileIcons: pick(v?.fileIcons, FILE_ICON_THEMES, DEFAULT_APPEARANCE.fileIcons),
+    productIcons: pick(v?.productIcons, PRODUCT_ICON_THEMES, DEFAULT_APPEARANCE.productIcons),
     uiFont: isFont(v?.uiFont) ? v!.uiFont as FontChoice<UiFontId> : DEFAULT_APPEARANCE.uiFont,
-    docFont: isFont(v?.docFont) ? v!.docFont as FontChoice<DocFontId> : DEFAULT_APPEARANCE.docFont,
     textSize: pick(v?.textSize, TEXT_SIZES, DEFAULT_APPEARANCE.textSize),
     lineSpacing: pick(v?.lineSpacing, LINE_SPACINGS, DEFAULT_APPEARANCE.lineSpacing),
     density: pick((v?.density as string | undefined) === 'grid' ? 'compact' : v?.density, DENSITIES, DEFAULT_APPEARANCE.density),
@@ -89,15 +96,14 @@ export function scrollMotion(): ScrollBehavior { return reducedMotion() ? 'auto'
 
 function apply() {
   const root = document.documentElement;
-  root.dataset.palette = current.palette;
   root.dataset.mode = resolvedMode();
+  root.dataset.fileIcons = current.fileIcons;
+  root.dataset.productIcons = current.productIcons;
   root.dataset.motion = reducedMotion() ? 'reduce' : 'full';
   root.dataset.density = current.density;
-  const ui = current.uiFont, doc = current.docFont;
+  const ui = current.uiFont;
   if (ui.kind === 'bundled') void loadBundled(ui.id).catch(() => {});
-  if (doc.kind === 'bundled') void loadBundled(doc.id).catch(() => {});
-  root.style.setProperty('--font-ui', fontStack('ui', ui, ui.kind === 'installed' ? installedFontOk(ui.name) : true));
-  root.style.setProperty('--font-serif', fontStack('doc', doc, doc.kind === 'installed' ? installedFontOk(doc.name) : true));
+  root.style.setProperty('--font-ui', fontStack(ui, ui.kind === 'installed' ? installedFontOk(ui.name) : true));
   root.style.setProperty('--fs', String(current.textSize / 100));
   root.style.setProperty('--ls', String(LINE_SPACINGS.find(l => l.id === current.lineSpacing)!.factor));
   root.style.setProperty('--dn', String(DENSITIES.find(d => d.id === current.density)!.factor));

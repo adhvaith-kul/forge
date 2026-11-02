@@ -300,7 +300,7 @@ test('through the app: design tools (kind, has_ui, design link, designed) and th
   try {
     await t.say('@GPT design it');
     let st = (await t.api(`/projects/${t.project.id}/stages`)).body;
-    assert.deepEqual(st.design, { needsDesign: 1, designed: 0, documents: { approved: 0, changed: 0, never: 1 } });
+    assert.deepEqual(st.design, { needsDesign: 1, designed: 0, documents: { approved: 0, changed: 0, never: 1 }, screensChanged: 0 });
     assert.equal(st.define.discussions.active, 1);
     assert.equal(st.build.workMode, false);
     // The owner approves the design document (its kind can also be changed explicitly).

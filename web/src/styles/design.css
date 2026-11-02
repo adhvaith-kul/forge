@@ -1,0 +1,156 @@
+/* The Design stage (components/design/*, docs/DESIGN.md → Design), Figma's layout. Screens view: the screens list on the
+   left (240px, Figma's layers panel), the board / one screen / Compare on the desk colour so white mockup pages read as
+   pages, and the Notes panel on the right (320px, Figma's comments; decision 5). The conversation and the output's one
+   bar come from ChatLayout (shell.css). Spacing uses tokens only. */
+
+.design-page .cl-output { background: var(--canvas); }
+.design-loading { padding: var(--py-4) var(--gutter); }
+.design-empty { margin: auto; max-width: 52ch; }
+
+/* ---------- Screens view: screens list + stage + Notes panel ---------- */
+.design-screens { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); }
+.design-screens.has-list { grid-template-columns: 240px minmax(0, 1fr); }
+.design-screens.has-notes { grid-template-columns: minmax(0, 1fr) var(--panel-w, 320px); }
+.design-screens.has-list.has-notes { grid-template-columns: 240px minmax(0, 1fr) var(--panel-w, 320px); }
+/* An output under 720px (split at 1440 and below) leaves the screens list out: the board and the screen's own header
+   carry the names, versions and states, and every screen stays reachable from the board. Open notes then sit under
+   the stage, half the height each (as Plan's details sit under its table). */
+@container output (max-width: 719px) {
+  .design-screens, .design-screens.has-list, .design-screens.has-notes, .design-screens.has-list.has-notes { grid-template-columns: minmax(0, 1fr); }
+  .design-screens > .design-col { display: none; }
+  .design-screens.has-notes { grid-template-rows: minmax(0, 1fr) minmax(0, 1fr); }
+  .design-notes-panel { border-left: 0; border-top: 1px solid var(--line); }
+}
+@container cl-out (max-width: 719px) { .design-list-toggle { display: none; } }
+/* The bar's device switch: icons (Figma's device frames), the name and width in each one's tooltip. */
+.design-devices .segmented button { padding: 0 var(--s-2); }
+.design-device { display: inline-flex; }
+.design-notes-btn { gap: .75ch; }
+/* A narrow output (split at 1280: 615px) folds the Notes button to its icon and count (its name stays its label) and
+   tightens the device icons, so the bar stays one row. */
+@container cl-out (max-width: 679px) { .design-notes-word { display: none; } .design-devices .segmented button { padding: 0 var(--s-1); } }
+.design-stage { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.design-main { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+
+.design-col { min-height: 0; overflow-y: auto; overscroll-behavior: contain; border-right: 1px solid var(--line); padding: var(--py-2) 0 var(--py-4); display: flex; flex-direction: column; gap: var(--s-4); }
+.design-col-section { display: flex; flex-direction: column; }
+.design-col-head { display: flex; gap: 1ch; margin: 0; padding: 0 var(--gutter); height: var(--row-sm); align-items: center;
+  font-size: var(--text-small); font-weight: var(--w-strong); color: var(--ink-2); }
+.design-col-head-count { display: inline-grid; place-items: center; min-width: 2.2ch; height: 1.5em; padding: 0 .6ch; border-radius: 999px; background: color-mix(in srgb, var(--ink) 9%, transparent); color: var(--ink-2); font-size: var(--text-micro); line-height: 1; font-weight: var(--w-medium); font-variant-numeric: tabular-nums; }
+.design-col-list { list-style: none; margin: 0; padding: 0 calc(var(--gutter) / 2); display: flex; flex-direction: column; }
+.design-col-row { display: flex; align-items: center; gap: 1ch; min-height: var(--row-md); padding: 0 calc(var(--gutter) / 2); font-size: var(--text-ui); }
+.design-col-row.is-board { color: var(--ink-2); }
+.design-col-row.is-item { font-size: var(--text-small); color: var(--ink-2); }
+.design-col-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.design-col-meta { flex: none; font-size: var(--text-small); color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.row-btn.is-selected .design-col-meta { color: inherit; }
+.design-col-count { flex: none; min-width: 2.2ch; padding: 0 .6ch; border-radius: 999px; background: var(--surface-hover); color: var(--ink-2);
+  font-size: var(--text-micro); line-height: var(--row-xs); text-align: center; }
+.design-col-empty { margin: 0; padding: 0 var(--gutter); font-size: var(--text-small); color: var(--ink-3); }
+
+/* A screen's approval state, in the status colours: approved (green), changed since approval or never approved (amber). */
+.design-state-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; box-sizing: border-box; }
+.design-state-dot.is-approved { background: var(--approved); }
+/* Both wait for the owner, so both carry the one needs-you mark; the version text beside it tells them apart. */
+.design-state-dot:is(.is-changed, .is-new) { background: var(--draft); }
+/* New since the owner last opened the screen (this browser). */
+.design-unseen { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--info); }
+
+/* ---------- one screen's header (the screen, its versions and state; Compare, Add note) and info line ---------- */
+.design-toolbar { flex: none; display: flex; align-items: center; gap: var(--gx-2); min-height: var(--row-lg);
+  padding: var(--py-2) var(--gutter); border-bottom: 1px solid var(--line); flex-wrap: wrap; row-gap: var(--s-1); }
+.design-toolbar .spacer { flex: 1; }
+.design-toolbar-title { font-weight: var(--w-strong); color: var(--ink); white-space: nowrap; }
+.design-crumb { color: var(--ink-3); }
+.design-version { display: inline-flex; align-items: center; gap: .5ch; }
+.design-prev svg { transform: scaleX(-1); }
+.design-info { flex: none; margin: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s-1) var(--gx-3); padding: var(--py-1) var(--gutter);
+  font-size: var(--text-small); color: var(--ink-2); border-bottom: 1px solid var(--line); }
+.design-info-summary { color: var(--ink); }
+.design-info-links { color: var(--ink-3); }
+
+/* ---------- board: every screen at one shared scale ---------- */
+.design-board { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; background: var(--desk); padding: var(--py-4) var(--gutter); }
+.design-board-grid { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--s-6) 28px; }
+.design-tile { position: relative; display: flex; flex-direction: column; gap: var(--s-1); min-width: 0; }
+.design-tile-head, .design-tile-foot { display: flex; align-items: center; gap: 1ch; min-width: 0; font-size: var(--text-small); }
+.design-tile-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: var(--w-strong); color: var(--ink); }
+.design-tile-meta { flex: none; white-space: nowrap; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.design-tile-head .status { flex: none; }
+.design-tile-links { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-3); }
+/* The whole tile opens the screen: one transparent button over it (the frame inside cannot be clicked). */
+.design-tile-open.row-btn { position: absolute; inset: 0; z-index: 1; background: transparent; }
+.design-tile-open.row-btn:hover:not(:disabled) { background: transparent; }
+.design-tile:hover .design-frame, .design-tile:focus-within .design-frame { border-color: var(--accent); }
+.design-tile-open.row-btn:focus-visible { outline: var(--focus-ring); outline-offset: 3px; }
+
+/* ---------- a frame: the page at its device width, scaled as a whole ---------- */
+.design-frame { flex: none; position: relative; overflow: hidden; border: 1px solid var(--line-strong); border-radius: var(--r-control);
+  background: #fff; box-shadow: 0 1px 2px rgb(0 0 0 / 18%); transition: border-color var(--t-fast) var(--ease); }
+.design-frame-page { display: block; border: 0; background: #fff; transform-origin: 0 0; }
+.design-frame.is-static .design-frame-page { pointer-events: none; }
+.design-frame-note { position: absolute; inset: 0; display: grid; place-items: center; font-size: var(--text-small); color: #5b6573; }
+
+/* ---------- one screen ---------- */
+.design-viewport { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; display: flex; justify-content: center; align-items: flex-start;
+  padding: 15px; background: var(--desk); }
+.design-viewport.is-actual { justify-content: safe center; }
+.design-frame.is-focused { box-shadow: 0 2px 10px rgb(0 0 0 / 25%); }
+
+/* ---------- compare: two versions side by side ---------- */
+.design-compare { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 24px;
+  padding: 15px; background: var(--desk); }
+.design-compare-pane { min-width: 0; display: flex; flex-direction: column; align-items: center; gap: var(--s-2); }
+.design-compare-head { align-self: stretch; display: flex; align-items: center; gap: 1ch; min-height: var(--row-lg); font-size: var(--text-small); }
+.design-compare-summary { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-2); }
+
+/* ---------- the Notes panel (Figma's comments): beside the stage, its own scroll; Send at its foot ---------- */
+.design-notes-panel { min-width: 0; min-height: 0; display: flex; flex-direction: column; border-left: 1px solid var(--line); background: var(--canvas); }
+.design-notes { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.design-notes-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: var(--s-3) var(--gutter); display: flex; flex-direction: column; gap: var(--s-4); }
+.design-notes-hint { margin: 0; }
+.design-notes-section { display: flex; flex-direction: column; gap: var(--s-1); }
+.design-notes-section .design-col-head { padding: 0; }
+.design-note-form { display: flex; flex-direction: column; gap: var(--s-1); }
+.design-note-label { font-size: var(--text-small); color: var(--ink-2); }
+.design-note-input { width: 100%; resize: vertical; min-height: calc(3 * var(--row-line) + 12px); font: inherit; }
+.design-note-actions { display: flex; align-items: center; gap: 1ch; }
+.design-note-actions .hint { flex: 1; }
+.design-note-actions .spacer { flex: 1; }
+.design-note-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.design-note { display: flex; flex-direction: column; gap: 2px; padding: var(--py-2) 0; border-top: 1px solid var(--line); }
+.design-note-ref { align-self: flex-start; font-size: var(--text-small); }
+.design-note-ref-text { font-size: var(--text-small); color: var(--ink-3); }
+.design-note-row { display: flex; align-items: flex-start; gap: .5ch; }
+.design-note-text { flex: 1; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink); }
+.design-note-list.is-sent .design-note-text { color: var(--ink-2); }
+.design-notes-foot { flex: none; display: flex; justify-content: flex-end; padding: var(--s-2) var(--gutter); border-top: 1px solid var(--line); }
+
+/* ---------- Approve design… sheet ---------- */
+.design-approve { display: flex; flex-direction: column; gap: var(--s-6); }
+.design-approve-section { display: flex; flex-direction: column; gap: var(--s-2); }
+.design-approve-head { margin: 0; font-size: var(--text-ui); font-weight: var(--w-strong); color: var(--ink); display: flex; align-items: baseline; gap: 1ch; }
+.design-approve-count { font-size: var(--text-small); font-weight: var(--w-regular); color: var(--ink-3); }
+.design-approve-row { display: flex; align-items: center; gap: 1ch; flex-wrap: wrap; }
+.design-approve-row .spacer { flex: 1; }
+.design-approve-name { font-weight: var(--w-medium); }
+.design-approve-table, .design-doc-table { width: 100%; border-collapse: collapse; font-size: var(--text-small); }
+.design-approve-table :is(th, td), .design-doc-table :is(th, td) { text-align: left; vertical-align: top; padding: var(--py-1) 1ch var(--py-1) 0; border-bottom: 1px solid var(--line); }
+.design-approve-table thead th, .design-doc-table thead th { font-weight: var(--w-regular); color: var(--ink-3); }
+.design-approve-table tbody th, .design-doc-table tbody th { font-weight: var(--w-medium); color: var(--ink); }
+.design-approve-table tr.is-unchanged :is(th, td) { color: var(--ink-3); }
+.design-approve-summary { display: block; font-weight: var(--w-regular); color: var(--ink-2); }
+.design-approve-items { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--s-2); }
+
+/* ---------- Document view: the screens of this design above the document ---------- */
+.design-doc-screens { max-width: calc(var(--doc-w) + 2 * var(--gutter)); margin: var(--py-4) auto 0; padding: 0 var(--gutter);
+  display: flex; flex-direction: column; gap: var(--s-1); }
+.design-doc-screens .design-col-head { padding: 0; }
+.design-doc-links { color: var(--ink-2); }
+
+.design-mono { font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+/* The header's approval meta gives way first (the screens column shows each screen's state anyway). */
+.design-page .page-head-meta { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@container page (max-width: 1000px) { .design-page .page-head-meta { display: none; } }
+

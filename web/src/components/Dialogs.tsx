@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
 import { ApiError, api, type NewParticipant } from '../api.ts';
 import { attempt, loadUsage, createProject, getState, lastModelFor, loadGroups, refreshGroup, refreshProviders, rememberModel, setState, toast, useStore } from '../store.ts';
-import type { DefaultsProvider, Effort, Mode, ModelCatalog, OpenRouterAccountView, Participant } from '../types.ts';
+import type { CodexAgentsView, DefaultsProvider, Effort, Mode, ModelCatalog, OpenRouterAccountView, Participant } from '../types.ts';
 import { EFFORT_LABEL, LIMIT_RESET_LABEL, MODE_DESC, MODE_LABEL, PALETTE, ROLE_PRESETS, planLabel, providerLabel, usd } from '../lib.ts';
-import { Avatar, Button, Checkbox, Dialog, Field, Select, Status, Stepper, Tabs, confirmAction, type ListOption } from '../ui/index.ts';
+import { RoleMark, RoleIconPicker, Button, Checkbox, Dialog, Field, Select, Status, Stepper, Tabs, confirmAction, type ListOption } from '../ui/index.ts';
 
 // ------------------------------------------------------------------ catalogs
 
@@ -103,7 +103,7 @@ export function CreateProjectDialog({ onClose, onCreated }: { onClose: () => voi
       <Button variant="primary" disabled={!name.trim() || busy} onClick={() => void submit()}>Create project</Button>
     </>}>
       <form onSubmit={e => { e.preventDefault(); void submit(); }}>
-        <Field label="Name"><input value={name} onChange={e => setName(e.target.value)} placeholder="Learning Platform" maxLength={200} /></Field>
+        <Field label="Name"><input data-autofocus value={name} onChange={e => setName(e.target.value)} placeholder="e.g. Recipe Planner" maxLength={200} /></Field>
         <Field label="Description" hint="Every agent receives it as part of the project briefing.">
           <textarea rows={4} value={description} onChange={e => setDescription(e.target.value)} placeholder="What is this product or initiative?" />
         </Field>
@@ -125,7 +125,7 @@ function draftFor(provider: string, i: number, preset: string, name?: string): D
     key: crypto.randomUUID(), name: name ?? pr?.name ?? `Agent${i + 1}`, provider,
     // E1: preselect only the default model or the one the owner last chose for this provider; otherwise "Choose a model".
     model: last?.model ?? '', effort: last?.effort ?? null,
-    roleTitle: pr?.title ?? '', rolePrompt: pr?.prompt ?? '', color: PALETTE[i % PALETTE.length], preset: pr ? preset : 'custom', customize: false,
+    roleTitle: pr?.title ?? '', rolePrompt: pr?.prompt ?? '', icon: pr?.icon ?? null, color: PALETTE[i % PALETTE.length], preset: pr ? preset : 'custom', customize: false,
   };
 }
 
@@ -163,19 +163,21 @@ export function GroupSettingsDialog({ onClose, participantId }: { onClose: () =>
 }
 
 function ParticipantEditor({ p }: { p: Participant }) {
-  const [d, setD] = useState({ name: p.name, model: p.model, effort: p.effort, roleTitle: p.roleTitle, rolePrompt: p.rolePrompt, color: p.color, active: p.active });
-  const dirty = JSON.stringify(d) !== JSON.stringify({ name: p.name, model: p.model, effort: p.effort, roleTitle: p.roleTitle, rolePrompt: p.rolePrompt, color: p.color, active: p.active });
+  const saved = { name: p.name, model: p.model, effort: p.effort, roleTitle: p.roleTitle, rolePrompt: p.rolePrompt, color: p.color, icon: p.icon, active: p.active };
+  const [d, setD] = useState(saved);
+  const dirty = JSON.stringify(d) !== JSON.stringify(saved);
   const save = async () => {
     const ok = await attempt(() => api.updateParticipant(p.id, d));
     if (ok) { rememberModel(p.provider, d.model, d.effort); await refreshGroup(); toast('Agent saved', 'info'); }
   };
   return (
     <fieldset className="participant-card" id={`participant-${p.id}`}>
-      <legend><Avatar name={d.name} color={d.color} size={22} /><span>{d.name}</span><span className="meta-line"><span>@{p.handle}</span><span>{providerLabel(p.provider)}</span></span></legend>
+      <legend><RoleMark p={d} /><span>{d.name}</span><span className="meta-line"><span>@{p.handle}</span><span>{providerLabel(p.provider)}</span></span></legend>
       <div className="grid-2">
         <Field label="Name"><input value={d.name} onChange={e => setD({ ...d, name: e.target.value })} /></Field>
         <Field label="Role title"><input data-role-title value={d.roleTitle} onChange={e => setD({ ...d, roleTitle: e.target.value })} /></Field>
       </div>
+      <RoleIconPicker value={d.icon} onChange={icon => setD(x => ({ ...x, icon }))} name={d.name} color={d.color} />
       <ModelPicker provider={p.provider} model={d.model} effort={d.effort} onChange={(model, effort) => setD(x => ({ ...x, model, effort }))} />
       <Field label="Role instructions"><textarea rows={4} value={d.rolePrompt} onChange={e => setD({ ...d, rolePrompt: e.target.value })} /></Field>
       <div className="row">
@@ -205,6 +207,7 @@ function AddParticipant({ groupId }: { groupId: string }) {
       </div>
       <ModelPicker provider={d.provider} model={d.model} effort={d.effort} onChange={(model, effort) => setD(x => x && ({ ...x, model, effort }))} />
       <Field label="Role title"><input value={d.roleTitle} onChange={e => setD({ ...d, roleTitle: e.target.value })} /></Field>
+      <RoleIconPicker value={d.icon} onChange={icon => setD(x => x && ({ ...x, icon }))} name={d.name} color={d.color} />
       <Field label="Role instructions"><textarea rows={4} value={d.rolePrompt} onChange={e => setD({ ...d, rolePrompt: e.target.value })} /></Field>
       <div className="row">
         <Button size="sm" onClick={() => setOpen(false)}>Cancel</Button>
@@ -225,7 +228,7 @@ function OverrideEditor({ p, discussionId, override }: { p: Participant; discuss
   const [effort, setEffort] = useState<Effort | null>(override && 'effort' in override ? override.effort ?? null : p.effort);
   return (
     <fieldset className="participant-card">
-      <legend><Avatar name={p.name} color={p.color} size={20} /><span>{p.name}</span><span className="meta-line"><span>Chat default: {p.model}{p.effort ? ` · ${EFFORT_LABEL[p.effort] ?? p.effort}` : ''}</span></span></legend>
+      <legend><RoleMark p={p} /><span>{p.name}</span><span className="meta-line"><span>Chat default: {p.model}{p.effort ? ` · ${EFFORT_LABEL[p.effort] ?? p.effort}` : ''}</span></span></legend>
       <Checkbox label="Use different settings in this chapter" checked={on} onChange={async e => {
         setOn(e.target.checked);
         if (!e.target.checked && override) await attempt(() => api.clearOverride(discussionId, p.id));
@@ -335,9 +338,59 @@ export function AccountsPanel() {
           </li>
         ))}
         {providers.length === 0 && <li className="hint">No providers are set up.</li>}
+        <CodexAgentsRow />
       </ul>
       <Button size="sm" onClick={() => void refreshProviders()}>Check again</Button>
     </div>
+  );
+}
+
+const CODEX_AGENTS_STATUS: Record<CodexAgentsView['state'], { kind: 'approved' | 'review'; label: string }> = {
+  signed_in: { kind: 'approved', label: 'Signed in' }, not_signed_in: { kind: 'review', label: 'Not signed in' },
+  other_login: { kind: 'review', label: 'Not signed in with ChatGPT' }, cli_missing: { kind: 'review', label: 'Codex not installed' },
+  error: { kind: 'review', label: 'Could not check' },
+};
+
+/**
+ * Codex for agents: the app's own Codex profile (server/orchestrator/codexProfile.ts). Its sign-in is separate from the
+ * owner's personal Codex; "Sign in with ChatGPT" runs `codex login` for that profile, which opens the browser.
+ */
+function CodexAgentsRow() {
+  const [view, setView] = useState<CodexAgentsView | null>(null);
+  const providers = useStore(s => s.providers); // provider.status events refresh this list; follow them
+  const load = async () => { try { setView(await api.codexAgents()); } catch (e) { if (!(e instanceof ApiError && e.status === 404)) toast((e as Error).message); } };
+  useEffect(() => { void load(); }, [providers]);
+  const running = !!view?.login.running;
+  useEffect(() => {
+    if (!running) return;
+    const t = setInterval(() => void load(), 2000);
+    return () => clearInterval(t);
+  }, [running]);
+  if (!view) return null;
+  const st = CODEX_AGENTS_STATUS[view.state];
+  const signedIn = view.state === 'signed_in';
+  const failed = !running && view.login.exitCode !== null && view.login.exitCode !== 0 && !signedIn;
+  return (
+    <li className="provider-row has-settings">
+      <div className="provider-info">
+        <span className="provider-name"><strong>Codex for agents</strong><span className="provider-plan">app profile</span>
+          <Status kind={st.kind} dot>{st.label}</Status></span>
+        {view.detail && view.state !== 'signed_in' && view.state !== 'not_signed_in' && <span className="meta-line"><span>{view.detail}</span></span>}
+        <span className="field-hint">Codex workers and reviewers run on Assembly Line's own Codex profile, never your personal Codex setup, so they get none of your MCP servers, plugins or apps. It needs its own sign-in with your ChatGPT plan.</span>
+      </div>
+      {running
+        ? <span className="codex-actions"><Button size="sm" disabled>Waiting for sign-in…</Button>
+          <Button size="sm" onClick={() => void attempt(async () => { setView(await api.codexAgentsCancelSignIn()); })}>Cancel</Button></span>
+        : signedIn || view.state === 'other_login'
+          ? <Button size="sm" onClick={() => void attempt(async () => { setView(await api.codexAgentsSignOut()); })}>Sign out</Button>
+          : view.state !== 'cli_missing' && <Button variant="primary" size="sm" onClick={() => void attempt(async () => { setView(await api.codexAgentsSignIn()); })}>Sign in with ChatGPT</Button>}
+      {(running || failed) && (
+        <section className="codex-login" aria-label="Codex sign-in">
+          <p className="hint">{running ? 'Finish signing in in the browser window Codex opened. If no window opened, open the link below.' : 'The sign-in did not finish. Codex said:'}</p>
+          <pre className="codex-login-output">{view.login.output.trim() || 'Starting Codex…'}</pre>
+        </section>
+      )}
+    </li>
   );
 }
 

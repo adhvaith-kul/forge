@@ -1,18 +1,19 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
-// Fonts are bundled locally (no network fetch): JetBrains Mono for the interface, chat and code; IBM Plex Serif for documents.
-import '@fontsource-variable/inter/wght.css';
-import '@fontsource/jetbrains-mono/latin-400.css';
-import '@fontsource/jetbrains-mono/latin-400-italic.css';
-import '@fontsource/jetbrains-mono/latin-700.css';
-import '@fontsource/ibm-plex-serif/latin-400.css';
-import '@fontsource/ibm-plex-serif/latin-400-italic.css';
-import '@fontsource/ibm-plex-serif/latin-600.css';
+// Fonts are bundled locally (no network fetch): Geist for the interface, chat and documents; Geist Mono for code.
+import '@fontsource-variable/geist/wght.css';
+import '@fontsource-variable/geist-mono/wght.css';
 import './styles/palettes.css';
 import './styles/tokens.css';
 import './styles/base.css';
 import './ui/ui.css';
 import './styles/app.css';
+import './styles/shell.css';
+import './styles/define.css';
+import './styles/plan.css';
+import './styles/build.css';
+import './styles/design.css';
+import './styles/run.css';
 import { App } from './App.tsx';
 import { initAppearance } from './theme.ts';
 

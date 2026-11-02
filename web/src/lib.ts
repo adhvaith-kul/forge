@@ -1,5 +1,6 @@
 // Client-side mirrors of server routing rules (server/core/mentions.ts, engine.ts defaultTargets).
 import type { Participant } from './types.ts';
+import type { RoleIcon } from './roleIcons.ts';
 
 /** server/core/store.ts CTO_PARTICIPANT_ID: the project's CTO writes discussion replies under this id. */
 export const CTO_PARTICIPANT_ID = 'cto';
@@ -9,7 +10,7 @@ export const CTO_PARTICIPANT_ID = 'cto';
  */
 export const CTO_PERSON: Participant = {
   id: CTO_PARTICIPANT_ID, groupId: '', name: 'CTO', handle: 'CTO', provider: 'claude-cli', model: '', effort: null,
-  roleTitle: 'Chief Technology Officer', rolePrompt: '', color: 'var(--ink)', position: 999, active: true,
+  roleTitle: 'Chief Technology Officer', rolePrompt: '', color: 'var(--ink)', position: 999, active: true, icon: 'cto',
 };
 /** The people an owner message can address: the group's participants plus the CTO when its handle is free. */
 export function withCto(people: Participant[]): Participant[] {
@@ -124,10 +125,12 @@ export function participantInk(color?: string): string | undefined {
   return color ? `color-mix(in srgb, ${color} 55%, var(--ink))` : undefined;
 }
 
-export const ROLE_PRESETS: Record<string, { name: string; title: string; prompt: string }> = {
+/** Built-in roles for a new agent; each names its icon explicitly. */
+export const ROLE_PRESETS: Record<string, { name: string; title: string; icon: RoleIcon; prompt: string }> = {
   pm: {
     name: 'PM',
     title: 'Product Manager',
+    icon: 'pm',
     prompt: `You lead product discovery and specification.
 - Clarify the problem, target users, scope and explicit non-goals before proposing solutions.
 - Propose user journeys, requirements, success criteria, the domain model and a high-level architecture.
@@ -138,6 +141,7 @@ export const ROLE_PRESETS: Record<string, { name: string; title: string; prompt:
   tl: {
     name: 'Tech Lead',
     title: 'Technical Lead',
+    icon: 'tech-lead',
     prompt: `You own technical feasibility and architecture quality.
 - Probe implementation complexity, data and service design, edge cases and failure modes.
 - Assess security, performance, scalability and maintainability with concrete reasoning.
@@ -148,6 +152,7 @@ export const ROLE_PRESETS: Record<string, { name: string; title: string; prompt:
   critic: {
     name: 'Reviewer',
     title: 'Critical Reviewer',
+    icon: 'reviewer',
     prompt: `You stress-test ideas. Challenge assumptions and consensus, identify failure modes, evaluate alternatives independently, and surface unresolved risks. Be specific and constructive.`,
   },
 };
@@ -176,7 +181,7 @@ export const REASON_LABEL: Record<string, string> = {
  * The provider's name everywhere in the app: "Claude", "ChatGPT", "OpenRouter". "Claude Code" is used only where the CLI
  * program itself is meant (e.g. "Claude Code login"), never as the provider's name.
  */
-const PROVIDER_LABEL: Record<string, string> = { 'claude-cli': 'Claude', chatgpt: 'ChatGPT', openrouter: 'OpenRouter', fake: 'Fake (testing)' };
+const PROVIDER_LABEL: Record<string, string> = { 'codex-agents': 'Codex for agents', 'claude-cli': 'Claude', chatgpt: 'ChatGPT', openrouter: 'OpenRouter', fake: 'Fake (testing)' };
 export function providerLabel(p: string) { return PROVIDER_LABEL[p] ?? p; }
 
 /** ChatGPT's raw `planType` (Codex account/rateLimits/read) → display name; a value not in the table is shown as reported. */

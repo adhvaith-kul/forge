@@ -12,7 +12,7 @@ export type WakeRule = 'immediate' | 'batched' | 'queued';
 /** The batching window for `batched` events (fixed; tests override it through CtoServiceOptions.wakeBatchMs). */
 export const WAKE_BATCH_MS = 10_000;
 
-/** One entry per event kind. `merge_readiness` depends on its explicit `eligible` field (see below). */
+/** One entry per event kind. `merge_readiness` and `worker_finished` depend on an explicit payload field (see below). */
 export const WAKE_POLICY: Record<CtoEventKind, WakeRule | ((payload: Record<string, unknown>) => WakeRule)> = {
   owner_message: 'immediate',          // the owner wrote in the CTO chat
   discussion_mention: 'immediate',     // the owner wrote @CTO in a discussion
@@ -30,12 +30,20 @@ export const WAKE_POLICY: Record<CtoEventKind, WakeRule | ((payload: Record<stri
   merge_refused: 'batched',            // the merge re-check refused it
   merge_rejected: 'batched',           // the owner rejected a merge
   merge_reverted: 'batched',           // the owner reverted a merge
-  worker_finished: 'queued',           // the procedure commits the output, runs checks and starts reviews by itself
+  // The procedure commits the output, runs checks and starts reviews by itself — but only for a turn it handles (the
+  // explicit `procedureHandles` field, TicketController.procedureHandlesTurn). Any other finished turn (e.g. a worker
+  // whose ticket awaits merge, or one ending with an error there) is recorded nowhere, so it wakes the CTO (demo
+  // 2026-11-01: two such queued events left the CTO idle for 10 minutes).
+  worker_finished: p => (p.procedureHandles === false ? 'batched' : 'queued'),
   ci_completed: 'queued',              // the procedure acts on the check result by itself (pass → review, fail → back to the worker)
   qa_ready: 'batched',                 // a ticket's acceptance tests are ready (they fail on the base): its worker can start now
   qa_failed: 'batched',                // QA could not produce valid failing tests: retry (qa_request) or start without them, with a reason
   qa_tests_protected: 'queued',        // the app undid a worker's change to the QA tests and told the worker (the procedure handles it)
   writer_done: 'queued',               // the technical writer produced an output (it goes through checks, review and merge by itself)
+  spec_gap_reported: 'batched',        // a worker reported a gap in the spec/design/tech design: the CTO may raise it (spec_issue_raise)
+  block_resolved: 'batched',           // the owner resolved a blocked item directly (not by answering a question): the CTO picks the work up again
+  conflict_rework: 'queued',           // an output went back to its worker only to resolve conflicts with the moved base (the procedure handles it)
+  conflict_rework_limit: 'batched',    // the free conflict reworks in a row are used up: the CTO should serialise the tickets that collide
 };
 
 export function wakeRule(e: Pick<CtoEvent, 'kind' | 'payload'>): WakeRule {

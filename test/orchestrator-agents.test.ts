@@ -15,6 +15,7 @@ import { AgentSupervisor, SpawnRefused, type SpawnRequest } from '../server/orch
 import { Worktrees, WorktreeError } from '../server/orchestrator/worktrees.ts';
 import { Tickets } from '../server/orchestrator/tickets.ts';
 import type { AgentNode } from '../server/orchestrator/types.ts';
+import { CODEX_PROFILE_CONFIG, loginStatusState } from '../server/orchestrator/codexProfile.ts';
 
 const FAKE_CLAUDE = path.resolve(import.meta.dirname, 'fixtures/fake-orch-claude.ts');
 const FAKE_CODEX = path.resolve(import.meta.dirname, 'fixtures/fake-codex.ts');
@@ -184,7 +185,7 @@ test('Claude Code refusals: API-key billing, credit models, overage, missing fla
   await app.supervisor.stop(ok.id);
 
   const mk = (gate = () => ({ allowed: true })) => new AgentSupervisor({ store: app.agents, dataDir, claudeBin: process.execPath, claudeBinArgs: [FAKE_CLAUDE],
-    codexBin: process.execPath, codexBinArgs: [FAKE_CODEX], workModeOn: () => true, gate });
+    codexBin: process.execPath, codexBinArgs: [FAKE_CODEX], codexProfile: { home: path.join(dataDir, 'codex'), refusal: async () => undefined }, workModeOn: () => true, gate });
   await withEnv({ FAKE_HELP_OMIT: '--include-hook-events' }, () =>
     assert.rejects(mk().spawn(req()), (e: SpawnRefused) => e.code === 'cli_unsupported' && /--include-hook-events/.test(e.message)));
   await assert.rejects(mk(() => ({ allowed: false, reason: 'Claude reports This week at 100%.' })).spawn(req()), (e: SpawnRefused) => e.code === 'usage_gate');
@@ -201,6 +202,8 @@ test('Codex worker: ChatGPT login only, approvals declined, subagent threads in 
   assert.equal(sub.tokens.total, 440); assert.equal(sub.lastToolName, 'commandExecution');
   const lines = readLog(log);
   assert.equal(lines[0].env.OPENAI_API_KEY, undefined, 'billing env scrubbed');
+  // The app's own Codex profile, never the owner's ~/.codex.
+  assert.equal(lines[0].env.CODEX_HOME, path.join(dataDir, 'codex'));
   const start = lines.find((l: any) => l.method === 'thread/start');
   assert.equal(start.params.approvalPolicy, 'never'); assert.equal(start.params.sandbox, 'workspace-write');
   assert.equal(lines.find((l: any) => l.method === 'turn/start').params.effort, 'medium');
@@ -226,6 +229,69 @@ test('Codex worker: ChatGPT login only, approvals declined, subagent threads in 
   const l3 = readLog(log3);
   assert.ok(l3.some((l: any) => l.method === 'turn/interrupt'));
   assert.equal(l3.find((l: any) => l.method === 'thread/start').params.sandbox, 'read-only');
+});
+
+test('Codex for agents: the app\'s own CODEX_HOME and config, explicit sign-in states, refusals and the browser sign-in', async () => {
+  const home = path.join(dataDir, 'codex');
+  // The profile folder and its config: app-owned, written on start; no MCP servers, plugins, apps, browser or computer use.
+  assert.equal(fs.statSync(home).mode & 0o777, 0o700);
+  const config = fs.readFileSync(path.join(home, 'config.toml'), 'utf8');
+  assert.equal(config, CODEX_PROFILE_CONFIG);
+  assert.ok(!/mcp_servers/.test(config));
+  for (const f of ['apps', 'plugins', 'computer_use', 'browser_use', 'in_app_browser', 'hooks']) assert.match(config, new RegExp(`^${f} = false$`, 'm'));
+  assert.match(config, /^cli_auth_credentials_store = "file"$/m);
+  assert.ok(!fs.readdirSync(home).includes('auth.json'), 'nothing copied from ~/.codex');
+
+  // Status from `codex login status`, by exit code and exact output.
+  assert.deepEqual(loginStatusState({ code: 0, output: 'Logged in using ChatGPT\n' }).state, 'signed_in');
+  assert.deepEqual(loginStatusState({ code: 1, output: 'Not logged in\n' }).state, 'not_signed_in');
+  assert.deepEqual(loginStatusState({ code: 0, output: 'Logged in using an API key - sk-***' }).state, 'other_login');
+  assert.deepEqual(loginStatusState({ code: 1, output: 'Error: bad config' }).state, 'error');
+  assert.deepEqual(loginStatusState({ code: null, output: '', missing: true }).state, 'cli_missing');
+  assert.equal((await api('/codex-agents')).body.state, 'signed_in');
+  assert.equal((await api('/codex-agents')).body.home, home);
+  assert.equal((await withEnv({ FAKE_CODEX_LOGIN: 'api_key' }, () => api('/codex-agents'))).body.state, 'other_login');
+  assert.equal((await withEnv({ FAKE_CODEX_LOGIN: 'broken' }, () => api('/codex-agents'))).body.state, 'error');
+
+  await withEnv({ FAKE_CODEX_LOGIN: 'signed_out' }, async () => {
+    assert.equal((await api('/codex-agents')).body.state, 'not_signed_in');
+    // Not signed in: a Codex agent does not start (no process, no fallback), and the project's Inbox says why.
+    const log = path.join(tmp('al-log-'), 'codex.jsonl');
+    const before = app.agents.nodes(project.id).length;
+    await withEnv({ FAKE_LOG: log }, () => assert.rejects(app.supervisor.spawn(req({ harness: 'codex' })),
+      (e: SpawnRefused) => e.code === 'codex_signed_out' && /Codex for agents isn't signed in/.test(e.message) && /never your personal one/.test(e.message)));
+    assert.equal(app.agents.nodes(project.id).length, before, 'no agent recorded');
+    const started = fs.existsSync(log) ? readLog(log) : [];
+    assert.ok(started.some((l: any) => l.argv?.join(' ') === 'login status' && l.env.CODEX_HOME === home), 'the status was read from the app\'s profile');
+    assert.ok(!started.some((l: any) => l.argv?.[0] === 'app-server'), 'no app-server started');
+    const inbox = (await api(`/projects/${project.id}/inbox`)).body.items.find((i: any) => i.id === 'account:codex-agents');
+    assert.equal(inbox.kind, 'account'); assert.equal(inbox.title, 'Codex for agents isn\'t ready'); assert.deepEqual(inbox.where, ['Settings', 'Accounts']);
+    assert.match(inbox.detail, /Settings › Accounts › Codex for agents/);
+
+    // Sign in: `codex login` with the app's CODEX_HOME; its output (the sign-in link) is kept for Settings.
+    await withEnv({ FAKE_CODEX_LOGIN_MS: '300' }, async () => {
+      const started = await api('/codex-agents/login', { method: 'POST' });
+      assert.equal(started.body.login.running, true);
+      for (let i = 0; i < 100 && !(await api('/codex-agents')).body.login.output.includes('authorize'); i++) await new Promise(r => setTimeout(r, 20));
+    });
+    let s: any;
+    for (let i = 0; i < 200; i++) { s = (await api('/codex-agents')).body; if (!s.login.running) break; await new Promise(r => setTimeout(r, 20)); }
+    assert.equal(s.login.exitCode, 0);
+    assert.match(s.login.output, /https:\/\/auth\.example\.test\/oauth\/authorize/);
+    assert.equal(s.state, 'signed_in');
+    assert.ok(fs.existsSync(path.join(home, 'auth.json')), 'the sign-in lands in the app\'s profile');
+    assert.equal((await api('/codex-agents/login', { method: 'POST' })).status, 409, 'already signed in');
+    assert.equal((await api(`/projects/${project.id}/inbox`)).body.items.some((i: any) => i.id === 'account:codex-agents'), false);
+    // Sign out: `codex logout` against the app's profile only.
+    assert.equal((await api('/codex-agents/logout', { method: 'POST' })).body.state, 'not_signed_in');
+    assert.ok(!fs.existsSync(path.join(home, 'auth.json')));
+  });
+
+  // The server must report the app's own home; any other profile is refused before a thread starts.
+  const log2 = path.join(tmp('al-log-'), 'codex.jsonl');
+  const n = await withEnv({ FAKE_CODEX_REPORT_HOME: path.join(os.homedir(), '.codex'), FAKE_LOG: log2 }, () => app.supervisor.spawn(req({ harness: 'codex' })));
+  assert.match((await until(n.id, x => x.state === 'failed')).error!, /instead of Assembly Line's own/);
+  assert.ok(!readLog(log2).some((l: any) => l.method === 'thread/start'));
 });
 
 test('startup: roots left active by a crash are marked interrupted, with their children', () => {
@@ -304,7 +370,7 @@ test('tickets: cut from Ready leaves; the procedure drives the roadmap as the or
   assert.match(esc.escalation!.reason, /Attempt 2 failed: crashed twice/);
   assert.throws(() => go({ type: 'output_ready' }), /not allowed/);
   assert.equal(tk.log(t.id).length, 12);
-  const evs = rm.events(pid, { runId });
+  const evs = rm.events(pid, { runId }).filter(e => e.action === 'status');
   assert.deepEqual(evs.map(e => (e.after as any).status), ['in_progress', 'in_review'], 'roadmap moved only by the orchestrator actor, forward only');
 
   // A second item through to Done with merge evidence.

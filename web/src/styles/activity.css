@@ -1,0 +1,65 @@
+/* A reply's activity (components/Activity.tsx): one quiet row per tool call — status mark, "Verb noun Object detail",
+   duration, Details — and one folded Thinking row. Interface type (Inter, --text-small); monospace only for paths, ids
+   and commands inside a row, and for the raw data under Details. Display only; labels come from the server. */
+.act { display: flex; flex-direction: column; align-items: stretch; gap: var(--s-1); margin: var(--s-2) 0 var(--s-1); max-width: min(100%, var(--measure-chat)); }
+.act-live { padding: var(--s-2) var(--s-3); border: 1px solid var(--line); border-radius: var(--r-control); background: var(--canvas); }
+.act-live .section-h { margin: 0 0 var(--s-1); }
+/* Live: the newest rows stay in view in a bounded box; a finished reply's panel is part of the message and never scrolls on its own. */
+.act-live .act-scroll { max-height: 20lh; overflow: auto; overscroll-behavior: contain; }
+.act-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column;
+  font-size: var(--text-small); line-height: var(--lh-small); color: var(--ink-2); }
+
+/* A row: the mark column lines up every verb; the text cuts with … on one line, the trailing facts never hide. */
+.act-row { border-radius: var(--r-control); }
+.act-row.is-open { background: color-mix(in srgb, var(--ink) 3%, transparent); }
+.act-line { display: flex; align-items: center; gap: var(--s-2); min-height: var(--row-sm); padding: 0 var(--s-1); min-width: 0; }
+.act-row:hover > .act-line { background: var(--msg-hover); border-radius: var(--r-control); }
+.act-mark { flex: none; display: inline-flex; align-items: center; justify-content: center; width: var(--s-4); color: var(--ink-3); }
+.act-mark.is-done { color: var(--approved); }
+.act-mark.is-failed { color: var(--danger); }
+.act-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.act-text > * + * { margin-left: .5ch; }
+.act-verb { color: var(--ink); font-weight: var(--w-medium); }
+.act-noun { color: var(--ink-3); }
+.act-object { color: var(--ink); }
+.act-object.is-mono, .act-raw-args { font-family: var(--font-mono); font-size: var(--text-code-sm); font-feature-settings: var(--ff-code); }
+.act-object.is-link { display: inline; color: var(--ink); text-decoration: underline; text-decoration-color: var(--line-strong);
+  text-decoration-thickness: 1px; text-underline-offset: 3px; cursor: pointer; }
+.act-object.is-link:hover { color: var(--ink); text-decoration-color: currentColor; }
+.act-object.is-link:focus-visible { outline: var(--focus-ring); outline-offset: 1px; border-radius: var(--py-2); }
+.act-detail { color: var(--ink-2); }
+.act-summary { color: var(--ink-3); }
+.act-raw-args { color: var(--ink-3); }
+.act-time { flex: none; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.act-failed { flex: none; color: var(--danger); }
+/* Details: present for every row, quiet until the row is hovered, focused or open (always visible to the keyboard). */
+.act-details-toggle { flex: none; color: var(--ink-3); opacity: .55; transition: opacity var(--t-fast) var(--ease); }
+.act-row:is(:hover, :focus-within, .is-open) .act-details-toggle { opacity: 1; }
+@media (hover: none) { .act-details-toggle { opacity: 1; } }
+
+/* Thinking: one row for all of the reply's reasoning; the preview is its first (live: latest) line. */
+.act-thinking-toggle { flex: none; color: var(--ink); font-weight: var(--w-medium); }
+.act-preview { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-3); }
+.act-reasoning { margin: 0 0 var(--s-2) calc(var(--s-4) + var(--s-2) + var(--s-1)); padding-left: var(--s-3); border-left: 1px solid var(--line-strong);
+  color: var(--ink-2); max-width: var(--measure-chat); }
+.act-reasoning p { margin: 0 0 var(--s-2); white-space: pre-wrap; overflow-wrap: anywhere; }
+.act-reasoning p:last-child { margin-bottom: 0; }
+
+/* Notes (e.g. "reasoning summary unavailable") and the cut-off marker. */
+.act-note { padding: var(--py-2) var(--s-1) var(--py-2) calc(var(--s-4) + var(--s-2) + var(--s-1)); color: var(--ink-3); font-style: italic; }
+
+/* Details: the arguments as a key/value list, then the result; raw values in monospace. */
+.act-details { margin: 0 0 var(--s-2) calc(var(--s-4) + var(--s-2) + var(--s-1)); padding: var(--s-2) var(--s-3); border-left: 1px solid var(--line-strong);
+  display: flex; flex-direction: column; gap: var(--s-1); min-width: 0; }
+.act-details-tool, .act-details-head, .act-details-empty { margin: 0; color: var(--ink-3); }
+.act-details-tool code { font-family: var(--font-mono); font-size: var(--text-code-sm); color: var(--ink-2); }
+.act-details-head { margin-top: var(--s-1); font-weight: var(--w-medium); color: var(--ink-2); }
+.act-kv { display: grid; grid-template-columns: minmax(8ch, max-content) minmax(0, 1fr); gap: var(--s-1) var(--s-3); margin: 0; }
+.act-kv-row { display: contents; }
+.act-kv dt { font-family: var(--font-mono); font-size: var(--text-code-sm); color: var(--ink-3); }
+.act-kv dd { margin: 0; min-width: 0; }
+.act-kv pre, .act-pre { margin: 0; max-height: 16lh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere;
+  font-family: var(--font-mono); font-size: var(--text-code-sm); line-height: var(--lh-code-sm); font-feature-settings: var(--ff-code); color: var(--ink-2); }
+.act-pre.is-error { color: var(--danger); }
+.act-cut { margin: var(--py-2) 0 0; color: var(--ink-3); font-style: italic; }
+.act-thinking .act-mark { color: var(--ink-3); }

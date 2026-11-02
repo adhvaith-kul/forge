@@ -16,6 +16,9 @@ node scripts/demo-live.ts product --yes
 node scripts/demo-live.ts design --yes
 node scripts/demo-live.ts engineering --yes
 node scripts/demo-live.ts build --yes
+node scripts/demo-live.ts run config --yes   # the explicit run configuration (build the page, serve web/ on :4380)
+node scripts/demo-live.ts run start --yes    # run main from the app's own checkout; prints the address to open
+node scripts/demo-live.ts run stop --yes     # (run status | run logs are read-only; --ticket <id> runs a ticket's output)
 node scripts/demo-live.ts off --yes          # when you are done
 ```
 
@@ -29,9 +32,9 @@ message twice. `status` and `decisions` are read-only; `decisions` lists everyth
 | Approve a document version | the document pane | `approve-doc <id> [--version N]` |
 | Approve or reject Knowledge | Review | `knowledge approve\|reject <id…\|all>` |
 | Mark steps Ready | Plan | `ready <id…>` or `ready --eligible` |
-| Decide a merge | Build › Merges | `merge <ticketId> approve\|reject` |
+| Decide a merge | Build › Tickets › the ticket's decision bar | `merge <ticketId> approve [--note N]` or `merge <ticketId> reject --note N` (a rejection needs the note: the worker gets it as findings) |
 | Answer the CTO | Build › CTO | `answer <questionId> --option N \| --text "…"` |
-| Revert a merge | Build › Merges | `revert <ticketId>` |
+| Revert a merge | Build › Tickets › the merged ticket's ⋯ | `revert <ticketId>` |
 
 ## The stages
 
@@ -80,7 +83,8 @@ further batches of Ready.
 - [ ] **Reviewers** — the GPT reviewer on every ticket, the Designer on UI tickets, Security on the `package.json` step.
 - [ ] **Merges, both paths** — the CTO merges eligible tickets; the `package.json` ticket waits for your merge.
 - [ ] **Writer** — a docs ticket after merges.
-- [ ] **Revert** — `revert <ticketId>` (or Build › Merges) on any merged ticket; its step goes back to Ready.
+- [ ] **Revert** — `revert <ticketId>` (or the merged ticket's ⋯ in Build › Tickets) on any merged ticket; its step goes back to Ready.
+- [ ] **Run the product** — `run config`, `run start` (setup, health check, running at the printed address), `run logs`, `run stop`; `--ticket <id>` runs a ticket's output next to main.
 - [ ] **Usage** — model usage per project (`/usage`).
 - [ ] **Activity view** — each reply's "Reasoning and activity" in the chats, and each agent's transcript in Team.
 

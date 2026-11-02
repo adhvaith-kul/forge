@@ -29,19 +29,27 @@ const digit = (e: Keys, from: number, to: number) => {
 };
 
 const LIST = [
-  { id: 'app.quickSwitch', group: 'Anywhere', label: 'Switch project', keys: m => (m ? '⌘K' : 'Ctrl+K'),
+  { id: 'app.palette', group: 'Anywhere', label: 'Search and commands: go to a stage, chapter, document, roadmap item, ticket, setting or project', keys: m => (m ? '⌘K' : 'Ctrl+K'),
     match: (e, m) => cmd(e, m) && e.key.toLowerCase() === 'k' },
+  // e.code, not e.key: ⌥0 types "º" on macOS.
+  { id: 'app.inbox', group: 'Anywhere', label: 'Open the Inbox', keys: m => (m ? '⌥0' : 'Alt+Shift+0'),
+    match: (e, m) => (m ? e.altKey && !e.shiftKey : e.altKey && e.shiftKey) && !e.metaKey && !e.ctrlKey && e.code === 'Digit0' },
   { id: 'app.project', group: 'Anywhere', label: 'Open the Nth project (in switcher order)', keys: m => (m ? '⌃1 – ⌃9' : 'Alt+1 – Alt+9'),
     match: (e, m) => (m ? e.ctrlKey && !e.metaKey && !e.altKey : e.altKey && !e.ctrlKey && !e.metaKey) && !e.shiftKey && digit(e, 1, 9) },
-  { id: 'app.pane', group: 'Anywhere', label: 'Focus [1] sidebar, [2] chat, [3] side pane', keys: m => (m ? '⌥⌘1 – ⌥⌘3' : 'Ctrl+Alt+1 – Ctrl+Alt+3'),
+  { id: 'app.pane', group: 'Anywhere', label: 'Focus 1 the sidebar, 2 the page, 3 the right column', keys: m => (m ? '⌥⌘1 – ⌥⌘3' : 'Ctrl+Alt+1 – Ctrl+Alt+3'),
     match: (e, m) => (m ? e.metaKey && e.altKey && !e.ctrlKey : e.ctrlKey && e.altKey && !e.metaKey) && !e.shiftKey && digit(e, 1, 3) },
   { id: 'app.stage', group: 'Anywhere', label: 'Go to stage 1 Define, 2 Design, 3 Plan, 4 Build', keys: m => (m ? '⌥1 – ⌥4' : 'Alt+Shift+1 – Alt+Shift+4'),
     match: (e, m) => (m ? e.altKey && !e.shiftKey : e.altKey && e.shiftKey) && !e.metaKey && !e.ctrlKey && digit(e, 1, 4) },
-  // e.code, not e.key: ⌥R types "®" on macOS.
-  { id: 'app.outline', group: 'Anywhere', label: 'Show or hide the roadmap outline in the sidebar', keys: m => (m ? '⌥R' : 'Alt+R'),
-    match: e => e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey && e.code === 'KeyR' },
+  { id: 'app.output', group: 'Anywhere', label: 'Open or close the stage\'s output beside the chat (spec, screens, roadmap)', keys: m => (m ? '⌘\\' : 'Ctrl+\\'),
+    match: (e, m) => cmd(e, m) && e.key === '\\' },
+  // e.code: ⇧\ types "|".
+  { id: 'app.fullView', group: 'Anywhere', label: 'Show the stage\'s output in full view, or leave full view', keys: m => (m ? '⌘⇧\\' : 'Ctrl+Shift+\\'),
+    match: (e, m) => (m ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey) && e.shiftKey && !e.altKey && e.code === 'Backslash' },
   { id: 'app.settings', group: 'Anywhere', label: 'Open Settings', keys: m => (m ? '⌘,' : 'Ctrl+,'),
     match: (e, m) => cmd(e, m) && e.key === ',' },
+  // VS Code's and Claude Code's sidebar key; nothing else here uses ⌘B (there is no bold in the message box).
+  { id: 'app.sidebar', group: 'Anywhere', label: 'Collapse or show the sidebar', keys: m => (m ? '⌘B' : 'Ctrl+B'),
+    match: (e, m) => cmd(e, m) && e.key.toLowerCase() === 'b' },
 
   { id: 'composer.send', group: 'Message box', label: 'Send', keys: () => 'Enter',
     match: e => e.key === 'Enter' && plain(e) && !e.isComposing },
@@ -50,7 +58,7 @@ const LIST = [
   { id: 'composer.acceptMention', group: 'Message box', label: 'Accept the highlighted @name suggestion', keys: () => 'Tab',
     match: e => e.key === 'Tab' && plain(e) },
   // e.code, not e.key: ⌥N is a dead key on macOS.
-  { id: 'room.newTopic', group: 'Message box', label: 'New topic: close this chapter and start the next; the lead agent proposes a title', keys: m => (m ? '⌥N' : 'Alt+N'),
+  { id: 'room.newTopic', group: 'Message box', label: 'Close chapter: file this chapter and start the next; the lead agent proposes a title', keys: m => (m ? '⌥N' : 'Alt+N'),
     match: e => e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey && e.code === 'KeyN' },
   { id: 'composer.cancel', group: 'Message box', label: 'Close suggestions, or cancel a reply or edit', keys: () => 'Esc',
     match: e => e.key === 'Escape' && plain(e) },
@@ -58,7 +66,7 @@ const LIST = [
   { id: 'docs.save', group: 'Documents', label: 'Save the document you are editing', keys: m => (m ? '⌘S' : 'Ctrl+S'),
     match: (e, m) => cmd(e, m) && e.key.toLowerCase() === 's' },
 
-  { id: 'tree.down', group: 'Lists and trees', label: 'Next row (roadmap, org chart)', keys: () => '↓', match: e => e.key === 'ArrowDown' && plain(e) },
+  { id: 'tree.down', group: 'Lists and trees', label: 'Next row (roadmap, org chart, conversation map)', keys: () => '↓', match: e => e.key === 'ArrowDown' && plain(e) },
   { id: 'tree.up', group: 'Lists and trees', label: 'Previous row', keys: () => '↑', match: e => e.key === 'ArrowUp' && plain(e) },
   { id: 'tree.first', group: 'Lists and trees', label: 'First row', keys: () => 'Home', match: e => e.key === 'Home' && plain(e) },
   { id: 'tree.last', group: 'Lists and trees', label: 'Last row', keys: () => 'End', match: e => e.key === 'End' && plain(e) },
@@ -76,14 +84,52 @@ const LIST = [
   { id: 'roadmap.moveDown', group: 'Roadmap', label: 'Move the item down among its siblings', keys: m => (m ? '⌥↓' : 'Alt+↓'),
     match: e => e.key === 'ArrowDown' && e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey },
 
+  { id: 'plan.check', group: 'Roadmap', label: 'Plan: check or uncheck the row (for Mark Ready on several)', keys: () => 'X',
+    match: e => e.key.toLowerCase() === 'x' && plain(e) },
+  { id: 'plan.ready', group: 'Roadmap', label: 'Plan: Mark Ready (the checked rows, or the focused one)', keys: () => 'R',
+    match: e => e.key.toLowerCase() === 'r' && plain(e) },
+  { id: 'plan.add', group: 'Roadmap', label: 'Plan: add an item next to the focused one', keys: () => 'N',
+    match: e => e.key.toLowerCase() === 'n' && plain(e) },
+  { id: 'plan.search', group: 'Roadmap', label: 'Plan: search the roadmap', keys: () => '/',
+    match: e => e.key === '/' && !e.metaKey && !e.ctrlKey && !e.altKey },
+
+  // Design › Screens (single keys, never while typing in a field).
+  { id: 'design.next', group: 'Views', label: 'Design: next screen', keys: () => 'J', match: e => e.key.toLowerCase() === 'j' && plain(e) },
+  { id: 'design.prev', group: 'Views', label: 'Design: previous screen', keys: () => 'K', match: e => e.key.toLowerCase() === 'k' && plain(e) },
+  { id: 'design.olderVersion', group: 'Views', label: 'Design: previous version of the screen', keys: () => '[', match: e => e.key === '[' && !e.metaKey && !e.ctrlKey && !e.altKey },
+  { id: 'design.newerVersion', group: 'Views', label: 'Design: next version of the screen', keys: () => ']', match: e => e.key === ']' && !e.metaKey && !e.ctrlKey && !e.altKey },
+  { id: 'design.device', group: 'Views', label: 'Design: device width 1 Mobile, 2 Tablet, 3 Desktop', keys: () => '1 – 3', match: e => plain(e) && digit(e, 1, 3) },
+  { id: 'design.zoom', group: 'Views', label: 'Design: Fit or 100%', keys: () => 'F', match: e => e.key.toLowerCase() === 'f' && plain(e) },
+  { id: 'design.compare', group: 'Views', label: 'Design: compare two versions of the screen', keys: () => 'C', match: e => e.key.toLowerCase() === 'c' && plain(e) },
+  { id: 'design.note', group: 'Views', label: 'Design: write a note on the screen', keys: () => 'N', match: e => e.key.toLowerCase() === 'n' && plain(e) },
+  { id: 'design.saveNote', group: 'Views', label: 'Design: add (or save) the note you are writing', keys: m => (m ? '⌘Enter' : 'Ctrl+Enter'),
+    match: e => e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && !e.isComposing },
+  { id: 'design.board', group: 'Views', label: 'Design: back to all screens', keys: () => 'Esc', match: e => e.key === 'Escape' && plain(e) },
   { id: 'chart.enterPane', group: 'Views', label: 'Org chart: move into the selected box\'s side pane', keys: () => 'Enter',
     match: e => e.key === 'Enter' && plain(e) },
+  // The conversation map (RoomConversation). ⌥↑/⌥↓ are also the roadmap's move and the org chart's section keys: those
+  // handle them on their own rows (and prevent the default), so a room handles them only when focus is not in a text
+  // field, a tree, grid or listbox, or a dialog (ConversationMap.tsx mapKeyTarget).
+  { id: 'conv.prevTurn', group: 'Views', label: 'Conversation: go to your previous message (outside text fields, trees and lists)', keys: m => (m ? '⌥↑' : 'Alt+↑'),
+    match: e => e.key === 'ArrowUp' && e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey },
+  { id: 'conv.nextTurn', group: 'Views', label: 'Conversation: go to your next message (outside text fields, trees and lists)', keys: m => (m ? '⌥↓' : 'Alt+↓'),
+    match: e => e.key === 'ArrowDown' && e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey },
   { id: 'pane.full', group: 'Views', label: 'Side pane: full width / back', keys: m => (m ? '⌥Enter' : 'Alt+Enter'),
     match: e => e.key === 'Enter' && e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey },
-  { id: 'view.close', group: 'Views', label: 'Close details or a transcript; leave Settings', keys: () => 'Esc',
+  { id: 'view.close', group: 'Views', label: 'Close details, a transcript or a ticket; leave Settings', keys: () => 'Esc',
     match: e => e.key === 'Escape' && plain(e) },
   { id: 'cto.send', group: 'Views', label: 'Send a message to the CTO (Build)', keys: () => 'Enter',
     match: e => e.key === 'Enter' && plain(e) && !e.isComposing },
+  { id: 'build.next', group: 'Views', label: 'Open the next ticket (Build › Tickets, outside text fields)', keys: () => 'J',
+    match: e => e.key.toLowerCase() === 'j' && plain(e) },
+  { id: 'build.prev', group: 'Views', label: 'Open the previous ticket (Build › Tickets, outside text fields)', keys: () => 'K',
+    match: e => e.key.toLowerCase() === 'k' && plain(e) },
+  // The Inbox page (Linear's Inbox keys; outside text fields, dialogs and menus — inboxKeys.ts).
+  { id: 'inbox.next', group: 'Views', label: 'Inbox: next item', keys: () => 'J', match: e => e.key.toLowerCase() === 'j' && plain(e) },
+  { id: 'inbox.prev', group: 'Views', label: 'Inbox: previous item', keys: () => 'K', match: e => e.key.toLowerCase() === 'k' && plain(e) },
+  { id: 'inbox.open', group: 'Views', label: 'Inbox: open the item', keys: () => 'Enter', match: e => e.key === 'Enter' && plain(e) },
+  { id: 'inbox.act', group: 'Views', label: 'Inbox: the item\'s inline action (Approve, Answer…, Confirm, Review…)', keys: () => 'A',
+    match: e => e.key.toLowerCase() === 'a' && plain(e) },
   { id: 'agent.reply', group: 'Views', label: 'Send a reply to an agent from its transcript (Build)', keys: m => (m ? '⌘Enter' : 'Ctrl+Enter'),
     match: e => e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && !e.isComposing },
 ] as const satisfies ReadonlyArray<Omit<Shortcut, 'id'> & { id: string }>;

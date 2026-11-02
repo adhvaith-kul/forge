@@ -105,7 +105,7 @@ test('eligible change: the CTO merges it into the base branch in the app\'s clon
   assert.equal(app.tickets.get(t.id)!.state.phase, 'merged');
   assert.equal(app.roadmap.item(item.id)!.status, 'done');
   const done = app.roadmap.events(s.p.id).filter(e => e.itemId === item.id && e.action === 'status').at(-1)!;
-  assert.deepEqual(done.evidence, { mergeCommit: sha, checksPassed: true });
+  assert.deepEqual(done.evidence, { mergeCommit: sha, checksPassed: true, ticketId: t.id });
   assert.match(done.actor, /^orchestrator/);
   const row = app.merger.row(m.id)!;
   assert.equal(row.status, 'merged'); assert.equal(row.mergedBy, 'cto'); assert.equal(row.mergeCommit, sha);
@@ -165,7 +165,7 @@ test('the owner decides: the CTO cannot merge what waits for the owner; approval
   // No checks ran, so Done is the owner's (with the merge commit), not the orchestrator's evidence.
   const done = app.roadmap.events(s.p.id).filter(e => e.itemId === A.item.id && e.action === 'status').at(-1)!;
   assert.equal(done.actor, 'owner');
-  assert.deepEqual(done.evidence, { mergeCommit: merged.mergeCommit, checksPassed: false });
+  assert.deepEqual(done.evidence, { mergeCommit: merged.mergeCommit, checksPassed: false, ticketId: A.t.id });
 
   // Reject: the note becomes the worker's findings for output 2; the candidate is closed.
   const B = await s.ticket('Reject me');
@@ -188,7 +188,7 @@ test('an approval covers exactly the reasons shown: a new reason found at merge 
   // Hold the project's merge queue, approve (queued behind it), then change a setting without the API's re-evaluation.
   let release!: () => void;
   const held = app.merger['enqueue'](s.p.id, () => new Promise<void>(r => { release = r; }));
-  const { settled } = app.merger.ownerDecide(t.id, { decision: 'approve', commitSha: m.commitSha });
+  const { settled } = await app.merger.ownerDecide(t.id, { decision: 'approve', commitSha: m.commitSha });
   await new Promise(r => setTimeout(r, 50));
   assert.equal(app.merger.row(m.id)!.status, 'awaiting_owner', 'queued behind the running merge');
   app.orchSettings.update(s.p.id, { protectedGlobs: ['x.txt'] }, { openrouterReady: false });
@@ -236,16 +236,22 @@ test('the base moved and conflicts: refused, the new base is merged into the wor
   const upstream = s.g('rev-parse', 'HEAD');
 
   const out = await s.tool('merge_ticket', { ticket_id: t.id });
-  assert.match(out, /^refused: conflict — Not merged: It no longer merges cleanly into main .*conflicts in app\.txt\. The ticket went back to its worker\./, out);
+  assert.match(out, /^refused: conflict — Not merged: It no longer merges cleanly into main .*conflicts in app\.txt\. The ticket went back to its worker to resolve the conflicts \(this rework does not count toward its outputs\)\./, out);
   assert.equal(app.merger.row(first.id)!.status, 'refused');
   assert.equal(s.clone('rev-parse', 'refs/heads/main'), upstream, 'nothing was merged');
   const tk = app.tickets.get(t.id)!;
   assert.equal(tk.state.output, 2);
+  // §3.7g: a conflict-only rework, recorded as such, does not use up an output.
+  assert.equal(tk.state.conflictReworks, 1);
+  assert.equal(tk.state.outputReason, 'conflict');
+  assert.ok(app.ctoMemory.events(s.p.id, { limit: 500 }).some(e => e.kind === 'conflict_rework' && e.payload.when === 'at_merge' && e.payload.counted === false));
   // The worker's message names the conflicts; its next output is a merge commit with the new base.
   const msg = await until(() => s.log().find(l => l.role === 'worker' && l.turn === 2), 'worker turn 2');
   assert.match(msg.text, /these files have conflict markers you must resolve:\n- app\.txt/);
+  assert.match(msg.text, /does not count toward your 3 outputs/);
   const second = await candidate(t.id);
   assert.equal(second.output, 2);
+  assert.deepEqual(app.controller.outputs(t.id).map(o => o.reason), [null, 'conflict']);
   assert.equal(app.tickets.attempts(t.id)[0].baseSha, upstream, 'the attempt now builds on the new base');
   assert.equal(s.clone('rev-list', '--parents', '-n', '1', second.commitSha).split(' ').length, 3, 'output 2 records the merge of the base');
   assert.deepEqual(second.changedPaths, ['app.txt']);
@@ -293,6 +299,37 @@ test('two merges requested together run one after the other on the moving base',
   await s.done();
 });
 
+test('a revert that conflicts with later merges: a clear error naming them and what to do; nothing changes; reverting newest first works', { skip }, async () => {
+  const s = await project('RevertConflict', { reviewers: REVIEWER, mergePolicy: 'cto_merges_eligible', checkCommands: ['true'] },
+    { worker: [{ write: { 'feature.txt': 'first\n' } }, { write: { 'feature.txt': 'second, rewritten\n', 'other.txt': 'x\n' } }] });
+  const A = await s.ticket('Add the feature file');
+  assert.match(await s.tool('merge_ticket', { ticket_id: A.t.id }), /^Merged ticket/);
+  // B starts from the base with A merged and rewrites the same file.
+  const B = await s.ticket('Rewrite the feature file');
+  const rb = await s.tool('merge_ticket', { ticket_id: B.t.id });
+  assert.match(rb, /^Merged ticket/, rb);
+  const shaB = rb.match(/as ([0-9a-f]{40})/)![1];
+  const tip = s.clone('rev-parse', 'refs/heads/main');
+
+  const rv = await api(`/tickets/${A.t.id}/revert`, { method: 'POST' });
+  assert.equal(rv.status, 409);
+  const msg: string = rv.body.error ?? rv.body.message;
+  assert.match(msg, /^Reverting "Add the feature file" \(merge [0-9a-f]{12}\) conflicts with later changes to the same files, so nothing was reverted; the base branch is unchanged\./);
+  assert.ok(msg.includes(`- "Rewrite the feature file" (ticket ${B.t.id}, merge ${shaB.slice(0, 12)}): feature.txt`), msg);
+  assert.match(msg, /What you can do: revert those later merges first \(newest first\), then revert this one; or keep this merge and ask the CTO for a ticket that removes the change\./);
+  assert.doesNotMatch(msg, /hint:|CONFLICT|error: could not revert/, 'none of git\'s raw output');
+  // Nothing changed: the base branch, the records, the clone's checkout, and no scratch checkout is left behind.
+  assert.equal(s.clone('rev-parse', 'refs/heads/main'), tip);
+  assert.equal(app.merger.list(s.p.id).find(m => m.ticketId === A.t.id && m.mergeCommit)!.status, 'merged');
+  assert.equal(s.clone('status', '--porcelain'), '');
+  assert.ok(!s.clone('worktree', 'list').includes('scratch-revert'), 'scratch checkout removed');
+  // Doing what the error says works: B first, then A.
+  assert.equal((await api(`/tickets/${B.t.id}/revert`, { method: 'POST' })).status, 200);
+  assert.equal((await api(`/tickets/${A.t.id}/revert`, { method: 'POST' })).status, 200);
+  assert.throws(() => s.clone('show', 'refs/heads/main:feature.txt'));
+  await s.done();
+});
+
 test('nothing can push: no tool or code path runs git push or touches a remote', () => {
   const names = app.cto.toolSpecs().map(s => s.name);
   assert.ok(!names.some(n => /push|remote/i.test(n)), names.join(','));
@@ -303,4 +340,156 @@ test('nothing can push: no tool or code path runs git push or touches a remote',
     const src = fs.readFileSync(f, 'utf8');
     assert.ok(!/['"]push['"]/.test(src), `${path.relative(process.cwd(), f)} passes "push" to a command`);
   }
+});
+
+test('a step with an open block is held: no CTO merge, no owner merge decision, dependents wait; resolved, the same output merges (no rework)', { skip }, async () => {
+  const s = await project('Held', { reviewers: REVIEWER, mergePolicy: 'cto_merges_eligible', checkCommands: ['test -f held.txt'] },
+    { worker: [{ write: { 'held.txt': 'held\n' } }] });
+  await app.rooms.ensure(s.p.id);
+  const { item, t } = await s.ticket('Held step');
+  const m = app.merger.pending(t.id)!;
+  assert.equal(m.status, 'ready_to_merge');
+  // A dependent step waits for this one by the dependency rule.
+  const dependent = app.roadmap.add(s.p.id, { kind: 'owner' }, { parentId: item.parentId!, level: 'feature', title: 'After held', acceptance: ['x'] });
+  app.roadmap.update(dependent.id, { kind: 'owner' }, { dependsOn: [item.id] });
+  app.roadmap.markReadyWithoutApproval(dependent.id, 'test setup');
+  // The CTO raises a spec issue on the step (its spec link).
+  const define = app.rooms.roomOf(s.p.id, 'define')!;
+  const spec = app.artifacts.create({ projectId: s.p.id, groupId: define.id, title: 'Held spec', content: '# Spec\n\n## Rules\n\nSome.\n', authorKind: 'owner' });
+  app.roadmap.addLink(item.id, { kind: 'owner' }, { type: 'spec', ref: spec.artifact.id });
+  const r = app.feedback.raiseSpecIssue(s.p.id, { itemId: item.id, target: 'spec', documentId: spec.artifact.id, text: 'Which rule wins?' });
+
+  // Held: merge_ticket refuses, saying which block and how it clears; nothing merged; the candidate stays as it was.
+  const out = await s.tool('merge_ticket', { ticket_id: t.id });
+  assert.match(out, new RegExp(`^refused: blocked — Ticket ${t.id} is held: its roadmap item "Held step" \\[${item.id}\\] is blocked \\(spec issue: Which rule wins\\?\\)\\. It merges only after the owner resolves the block by answering question \\[${r.questionId}\\]`), out);
+  assert.equal(app.merger.row(m.id)!.status, 'ready_to_merge');
+  assert.equal(app.tickets.get(t.id)!.state.phase, 'awaiting_merge');
+  // Not offered to the owner either: not in the Inbox or the Review list; an approval is refused.
+  assert.ok(!(await api(`/projects/${s.p.id}/inbox`)).body.items.some((i: any) => i.kind === 'merge'));
+  assert.equal((await api(`/projects/${s.p.id}/review`)).body.merges.length, 0);
+  const approve = await api(`/tickets/${t.id}/merge`, { method: 'POST', body: { decision: 'approve', commitSha: m.commitSha } });
+  assert.equal(approve.status, 409);
+  assert.match(JSON.stringify(approve.body), /is held/);
+  // Build's merge list shows it, marked held.
+  const card = (await api(`/projects/${s.p.id}/merges`)).body.merges.find((x: any) => x.ticketId === t.id);
+  assert.deepEqual(card.heldBy, { itemId: item.id, reason: 'spec_issue', questionIds: [r.questionId] });
+  // The dependent step cannot get a ticket while this one is not Done.
+  assert.match(await s.tool('ticket_create', { item_id: dependent.id, title: 'After' }), /dependenc/i);
+
+  // The owner resolves the block (Change the approach keeps a running ticket): the same output merges, no rework.
+  const ans = await api(`/cto/questions/${r.questionId}/answer`, { method: 'POST', body: { option: 2, text: 'Keep it as built.' } });
+  assert.equal(ans.status, 200, JSON.stringify(ans.body));
+  assert.equal(app.tickets.get(t.id)!.state.phase, 'awaiting_merge');
+  const merged = await s.tool('merge_ticket', { ticket_id: t.id });
+  assert.match(merged, /^Merged ticket/, merged);
+  assert.equal(app.merger.row(m.id)!.commitSha, m.commitSha);
+  assert.equal(app.tickets.attempts(t.id).length, 1, 'no new attempt');
+  assert.equal(app.roadmap.item(item.id)!.status, 'done');
+  assert.match(await s.tool('ticket_create', { item_id: dependent.id, title: 'After' }), /t_\w+/);
+  await s.done();
+});
+
+// ------------------------------------------------------------------------------------------- §3.7g (demo 2026-11-01)
+
+test('parallel tickets on the same file: the CTO sees exact changed files and shared files; after one merges, the other goes back before anyone decides on it', { skip }, async () => {
+  const s = await project('SharedFiles', { reviewers: REVIEWER },
+    { worker: [{ write: { 'app.txt': 'A\n' } }, { write: { 'app.txt': 'B\n', 'b.txt': 'b\n' } }, { write: { 'app.txt': 'A and B\n', 'b.txt': 'b\n' } }] });
+  const A = await s.ticket('Ticket A');
+  const B = await s.ticket('Ticket B');
+  // Both wait for the owner; each output records the paths it changes (from git, exact).
+  assert.deepEqual(app.controller.outputs(A.t.id)[0].changedPaths, ['app.txt']);
+  assert.deepEqual(app.controller.outputs(B.t.id)[0].changedPaths, ['app.txt', 'b.txt']);
+  const list = await s.tool('tickets_list', {});
+  assert.match(list, new RegExp(`- \\[${A.t.id}\\] "Ticket A" \\(attempt 1, output 1, awaiting merge\\): app\\.txt`));
+  assert.match(list, new RegExp(`- \\[${B.t.id}\\] "Ticket B" \\(attempt 1, output 1, awaiting merge\\): app\\.txt, b\\.txt`));
+  assert.match(list, new RegExp(`Shared files \\(changed by more than one open ticket; merge those tickets one at a time\\):\\n- app\\.txt: \\[${A.t.id}\\], \\[${B.t.id}\\]`));
+  assert.match(await s.tool('ticket_get', { ticket_id: B.t.id }), new RegExp(`Also changed by other open tickets:\\n- app\\.txt: \\[${A.t.id}\\] "Ticket A"`));
+  assert.match(app.cto.brief(s.p.id), /Shared files \(changed by more than one open ticket/);
+  assert.equal(app.merger.ownerCandidates(s.p.id).length, 2);
+
+  // The owner merges A. B no longer applies cleanly, so it goes back to its worker at once (not counted) and is not offered.
+  const mb = app.merger.pending(B.t.id)!;
+  const ok = await api(`/tickets/${A.t.id}/merge`, { method: 'POST', body: { decision: 'approve', commitSha: app.merger.pending(A.t.id)!.commitSha } });
+  assert.equal(ok.status, 200, JSON.stringify(ok.body));
+  await app.merger.idle(s.p.id);
+  await until(() => app.merger.row(mb.id)!.status === 'refused', 'B sent back');
+  assert.match(app.merger.row(mb.id)!.outcome!, /no longer merges cleanly into main .*conflicts in app\.txt/);
+  assert.ok(!app.merger.ownerCandidates(s.p.id).some(m => m.ticketId === B.t.id), 'nothing about B waits for the owner');
+  assert.equal(app.tickets.get(B.t.id)!.state.conflictReworks, 1);
+  assert.ok(app.ctoMemory.events(s.p.id, { limit: 500 }).some(e => e.kind === 'conflict_rework' && e.payload.ticketId === B.t.id && e.payload.when === 'base_moved'));
+  // Its resolved output is offered again, as output 2 of which only 1 counts.
+  const again = await candidate(B.t.id);
+  assert.equal(again.output, 2);
+  assert.equal(again.status, 'awaiting_owner');
+  assert.match(await s.tool('tickets_list', {}), /output 2 \(1 conflict rework, not counted\)/);
+  await s.done();
+});
+
+test('an output that conflicts with the moved base is rebased before its checks and review (not counted)', { skip }, async () => {
+  const s = await project('BeforeChecks', { reviewers: REVIEWER, mergePolicy: 'cto_merges_eligible', checkCommands: ['test -f app.txt'] },
+    { worker: [{ write: { 'app.txt': 'A\n' } }, { write: { 'app.txt': 'B\n' }, sleep: 1500 }, { write: { 'app.txt': 'A then B\n' } }] });
+  const A = await s.ticket('First');
+  const B = await s.ticket('Second', 'started'); // from the base before A merges; its worker takes 1.5 s
+  assert.match(await s.tool('merge_ticket', { ticket_id: A.t.id }), /^Merged ticket/);
+  await until(() => app.tickets.get(B.t.id)!.state.output === 2, 'B sent back');
+  assert.equal(app.tickets.get(B.t.id)!.state.outputReason, 'conflict');
+  assert.equal(app.controller.checks(B.t.id).filter(c => c.output === 1).length, 0, 'output 1 was never checked');
+  assert.equal(app.controller.reviews(B.t.id).filter(r => r.output === 1).length, 0, 'or reviewed');
+  assert.ok(app.ctoMemory.events(s.p.id, { limit: 500 }).some(e => e.kind === 'conflict_rework' && e.payload.when === 'before_checks'));
+  const second = await candidate(B.t.id);
+  assert.equal(second.status, 'ready_to_merge');
+  assert.match(await s.tool('merge_ticket', { ticket_id: B.t.id }), /^Merged ticket/);
+  assert.equal(s.clone('show', 'refs/heads/main:app.txt'), 'A then B');
+  await s.done();
+});
+
+test('the owner is never asked to approve a change that cannot merge: an approval that no longer applies is refused clearly and goes back to the worker', { skip }, async () => {
+  const s = await project('ApproveStale', { reviewers: REVIEWER }, { worker: [{ write: { 'app.txt': 'worker\n' } }, { write: { 'app.txt': 'both\n' } }] });
+  const { t } = await s.ticket('Stale');
+  const m = app.merger.pending(t.id)!;
+  assert.equal(m.status, 'awaiting_owner');
+  // Upstream changes the same file after the card was offered; the app syncs.
+  fs.writeFileSync(path.join(s.src, 'app.txt'), 'upstream\n'); s.g('add', '.'); s.g('commit', '-qm', 'upstream');
+  await app.repos.sync(s.repo.id);
+  const r = await api(`/tickets/${t.id}/merge`, { method: 'POST', body: { decision: 'approve', commitSha: m.commitSha } });
+  assert.equal(r.status, 409);
+  assert.match(r.body.error, /^Not merged: this change no longer applies cleanly to main \(now [0-9a-f]{12}\), which moved after it was reviewed; it conflicts in app\.txt\. Nothing was merged\. The ticket went back to its worker .*does not count toward its outputs.*Nothing is waiting for you on this ticket now\.$/);
+  assert.equal(app.merger.row(m.id)!.status, 'refused');
+  assert.equal(app.merger.row(m.id)!.requestedBy, null, 'the approval was never queued');
+  assert.equal(app.tickets.get(t.id)!.state.phase, 'working');
+  assert.equal(app.tickets.get(t.id)!.state.conflictReworks, 1);
+  assert.equal(app.merger.ownerCandidates(s.p.id).length, 0);
+  assert.ok(!(await api(`/projects/${s.p.id}/inbox`)).body.items.some((i: any) => i.kind === 'merge'));
+  const again = await candidate(t.id);
+  assert.equal(again.output, 2);
+  await s.done();
+});
+
+test('a worker whose ticket awaits merge takes no messages; ticket_rework supersedes the candidate; a turn nobody records wakes the CTO', { skip }, async () => {
+  const s = await project('AwaitingEdits', { reviewers: REVIEWER }, { worker: [{ write: { 'readme.md': 'one\n' } }, { write: { 'readme.md': 'one, fixed\n' } }, { write: { 'stray.md': 'x\n' } }] });
+  const { t } = await s.ticket('Docs');
+  const m = app.merger.pending(t.id)!;
+  const worker = app.tickets.attempts(t.id)[0].workerNodeId!;
+  // The demo's lost edits: the message is refused, with what to do instead.
+  const refused = await s.tool('worker_message', { run_id: worker, text: 'Fix two README lines' });
+  assert.match(refused, /^Refused: ticket t_\w+'s output 1 awaits merge\. .*call ticket_rework/, refused);
+  // ticket_rework: the candidate is withdrawn; the findings are output 2, checked and reviewed again.
+  const rw = await s.tool('ticket_rework', { ticket_id: t.id, findings: 'Fix two README lines' });
+  assert.match(rw, /^Withdrew the merge candidate of ticket t_\w+ \(output 1\); your findings went to its worker as output 2/, rw);
+  assert.equal(app.merger.row(m.id)!.status, 'superseded');
+  const msg = await until(() => s.log().find(l => l.role === 'worker' && l.turn === 2), 'worker turn 2');
+  assert.match(msg.text, /The CTO asked for changes before merging: Fix two README lines/);
+  const second = await candidate(t.id);
+  assert.equal(second.output, 2);
+  assert.equal(app.tickets.get(t.id)!.state.conflictReworks, 0, 'a CTO rework counts like any rework');
+  assert.match(await s.tool('ticket_rework', { ticket_id: t.id, findings: '' }), /findings is required/);
+
+  // A turn the procedure does not handle (here the app itself sends to the idle worker while its ticket awaits merge):
+  // worker_finished carries procedureHandles: false and starts a CTO turn instead of waiting in the queue.
+  const node = app.tickets.attempts(t.id)[0].workerNodeId!;
+  assert.ok(app.supervisor.send(node, 'Anything else?'));
+  const ev = await until(() => app.ctoMemory.events(s.p.id, { limit: 500 }).find(e => e.kind === 'worker_finished' && e.payload.procedureHandles === false), 'unhandled turn event');
+  assert.equal(ev.payload.ticketPhase, 'awaiting_merge');
+  await until(() => app.ctoMemory.events(s.p.id, { limit: 500 }).find(e => e.seq === ev.seq && e.deliveredAt), 'delivered to a CTO turn');
+  await s.done();
 });

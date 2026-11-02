@@ -1,0 +1,206 @@
+/* Plan (components/Plan.tsx; docs/DESIGN.md → Plan): the roadmap as an Explorer tree (VS Code's: indent guides, chevrons,
+   a file icon per row, titles tinted by state like git decorations) with columns, in 32px rows (Claude Code's list row),
+   the item's details in a 320px panel (Claude's side panel), its views and actions in the output's one bar.
+   Colour carries one meaning each: amber = needs you, cyan = changed since you looked, info = in Build, green = done or
+   Ready; the file icons' hues name kinds (fileIcons.ts) and turn grey under the Minimal file icon theme. */
+
+/* ---------------------------------------------------------------- main surface */
+.pl-main { flex: 1; min-height: 0; display: flex; flex-direction: column; container: plan / inline-size; }
+/* The roadmap's parts of the output's bar (ChatLayout): the views as grey pills when the output is at least 900px wide
+   (Linear's view tabs; they need ~330px beside the Roadmap | Technical design tabs, ⌕, Changed and Add), otherwise one
+   "View: … ▾" select; then ⌕ (a 180px field while searching), Changed n, Add. With steps checked: n selected · Mark Ready. */
+.cl-bar .pl-views-inline .segmented button { display: inline-flex; align-items: center; gap: .75ch; }
+.pl-views-inline { display: none; }
+.pl-views-select { display: inline-flex; }
+@container cl-out (min-width: 900px) { .pl-views-inline { display: inline-flex; } .pl-views-select { display: none; } }
+@container cl-out (max-width: 679px) { .pl-view-prefix, .pl-changed-word { display: none; } }
+/* "Proposed changes n" keeps only its icon and count below a 900px output (the width where the views fold to a select):
+   at 1440 in split view the word pushed Add out of the bar. */
+@container cl-out (max-width: 899px) { .pl-proposed-word { display: none; } }
+.pl-count { font-size: var(--text-micro); font-variant-numeric: tabular-nums; color: var(--ink-3); }
+.pl-count.is-attention { color: var(--draft); font-weight: var(--w-strong); }
+/* The search field takes up to 180px and is the part that gives way (to 96px) when the bar is full. */
+.cl-bar-slot > .pl-search { display: flex; flex: 0 1 180px; min-width: 96px; }
+.pl-search .control { width: 100%; height: var(--row); padding: 0 1ch; font-size: var(--text-small); }
+.pl-selcount { font-weight: var(--w-strong); font-size: var(--text-small); color: var(--ink); }
+.pl-banner { display: flex; align-items: flex-start; gap: var(--sx-2); padding: var(--py-2) var(--gutter); border-bottom: 1px solid var(--line);
+  background: var(--info-tint); font-size: var(--text-small); flex: none; }
+.pl-banner.is-refused { background: var(--danger-tint); }
+.pl-refusals { flex: 1; min-width: 0; }
+.pl-refusals ul { margin: var(--py-1) 0 0; padding-left: 2ch; }
+
+/* Agents' roadmap proposals (Proposals in Plan.tsx): a band above the tree, one row per proposal — the change as a line,
+   who and when, the rationale, then Accept / Reject… (secondary and danger: the page's strong action stays Mark Ready). */
+.pl-proposals { flex: none; max-height: 40%; overflow-y: auto; overscroll-behavior: contain; border-bottom: 1px solid var(--line); background: var(--surface); }
+.pl-proposals-head { display: flex; align-items: center; gap: var(--sx-2); min-height: var(--row-lg); padding: 0 var(--px-2) 0 var(--gutter); }
+.pl-proposals-head .hint { font-size: var(--text-small); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pl-proposal-list { list-style: none; margin: 0; padding: 0; }
+.pl-proposal { display: flex; align-items: flex-start; gap: var(--sx-3); padding: var(--py-6) var(--gutter); border-top: 1px solid var(--line); }
+.pl-proposal-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--py-2); }
+.pl-proposal-line { font-weight: var(--w-medium); overflow-wrap: anywhere; }
+.pl-proposal-meta { font-size: var(--text-small); color: var(--ink-3); }
+.pl-proposal-why { font-size: var(--text-small); color: var(--ink-2); white-space: pre-wrap; overflow-wrap: anywhere; }
+.pl-proposal-actions { display: inline-flex; gap: var(--sx-1); flex: none; }
+.pl-proposal-reject { display: flex; align-items: center; gap: var(--sx-1); }
+.pl-proposal-reject .control { flex: 1; min-width: 0; height: var(--row-sm); }
+.pl-scroll { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; }
+.pl-table { min-width: 0; }
+.pl-row, .pl-addrow { display: grid; align-items: center; column-gap: var(--gx-2); padding: 0 var(--gutter) 0 var(--px-2);
+  grid-template-columns: 24px minmax(0, 1fr) 104px 66px minmax(0, 150px) 100px; min-height: var(--row-lg); }
+/* Explorer rows: no hairlines between them (VS Code's list); hover and selection are the row's background. */
+.pl-row { cursor: default; position: relative; }
+.pl-row:hover { background: var(--surface-hover); }
+.pl-row:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--accent); }
+.pl-row.is-selected { background: var(--sel-bg); color: var(--sel-ink); }
+.pl-row.is-checked:not(.is-selected) { background: var(--accent-tint); }
+.pl-row.is-focus { box-shadow: inset 3px 0 0 var(--info); }
+.pl-head { position: sticky; top: 0; z-index: 1; background: var(--canvas); min-height: var(--row-lg); color: var(--ink-3);
+  font-size: var(--text-small); border-bottom: 1px solid var(--line); }
+.pl-head:hover { background: var(--canvas); }
+.pl-c-check { display: flex; align-items: center; justify-content: center; }
+.pl-check { margin: 0; accent-color: var(--accent); }
+/* The title cell, VS Code's Explorer row: indent guides (one 16px slot per ancestor), the chevron's 16px slot, the 16px
+   file icon, 6px, the title (VS Code's icon padding). */
+.pl-c-title { display: flex; align-items: center; min-width: 0; gap: var(--gx-6); align-self: stretch; }
+.pl-c-title > .pl-guides, .pl-c-title > .pl-twisty { margin-inline-end: calc(-1 * var(--gx-6)); }
+.pl-c-status, .pl-c-ticket { font-size: var(--text-small); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pl-c-gates { display: flex; gap: 0; font-variant-numeric: tabular-nums; }
+.pl-c-blocked { min-width: 0; font-size: var(--text-small); overflow: hidden; white-space: nowrap; }
+.pl-gate-h { inline-size: 22px; text-align: center; }
+
+/* Indent guides (VS Code's renderIndentGuides): a 1px line at the centre of each ancestor's chevron slot, through every row
+   of its branch. The branch under the pointer (or the selection) is lit, a step brighter (activeBranch in Plan.tsx). */
+.pl-guides { display: flex; align-self: stretch; flex: none; }
+.pl-guide { inline-size: var(--tree-indent); position: relative; flex: none; }
+.pl-guide::before { content: ""; position: absolute; inset-block: 0; inset-inline-start: calc(var(--tree-indent) / 2); border-inline-start: 1px solid var(--frame); }
+.pl-guide.is-lit::before { border-inline-start-color: var(--ink-3); }
+.pl-twisty { inline-size: var(--tree-indent); align-self: stretch; flex: none; display: flex; align-items: center; justify-content: center; }
+.pl-title-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pl-row.lvl-phase { font-weight: var(--w-strong); }
+.pl-row.lvl-feature .pl-title-text { font-weight: var(--w-medium); }
+/* The title tinted by state, like VS Code's git decorations: green Ready and Done, info In progress and In review, amber
+   Blocked (waits for you), muted and struck through Dropped; not-started items stay ink. A folder is tinted only when
+   its whole branch is Done or Dropped: its children carry the rest (tinting every folder above a step in progress
+   coloured most of the tree). A selected row keeps ink (--sel-ink) for its title; its status mark keeps the colour. */
+.pl-row.st-ready:not(.is-parent) .pl-title-text, .pl-row.st-done .pl-title-text { color: var(--approved); }
+.pl-row.st-in_progress:not(.is-parent) .pl-title-text, .pl-row.st-in_review:not(.is-parent) .pl-title-text { color: var(--info); }
+.pl-row:not(.is-parent).is-blocked .pl-title-text { color: var(--draft); }
+.pl-row.st-dropped .pl-title-text { color: var(--ink-3); text-decoration: line-through; }
+.pl-table > .pl-row.is-selected .pl-title-text { color: var(--sel-ink); }
+.pl-meta-note { flex: none; font-size: var(--text-micro); color: var(--ink-3); font-weight: var(--w-regular); }
+
+/* unseen = cyan (--info), never the accent (docs/DESIGN.md → Colour roles) */
+.pl-dot { display: inline-block; inline-size: 7px; block-size: 7px; border-radius: 50%; background: var(--info); flex: none; }
+.cl-bar .pl-dot { margin-inline-end: .75ch; }
+
+/* status: the decoration — its glyph in the state's colour (the git decoration's letter), the word in ink-2 */
+.pl-status { display: inline-flex; align-items: baseline; gap: .75ch; color: var(--ink-2); }
+.pl-glyph { inline-size: 1.2ch; text-align: center; font-weight: var(--w-strong); color: var(--ink-3); }
+.pl-status.st-ready .pl-glyph, .pl-status.st-done .pl-glyph { color: var(--approved); }
+.pl-status.st-in_progress .pl-glyph, .pl-status.st-in_review .pl-glyph { color: var(--info); }
+.pl-status.st-done, .pl-status.st-dropped { color: var(--ink-3); }
+.pl-row.is-selected .pl-status { color: var(--ink-2); }
+/* A step Build stopped on: the amber word "Blocked" replaces its status (amber = waits for you; the status is in the tooltip
+   and the details). A selected row inherits its ink like every status word. */
+.pl-status.is-blocked { color: var(--draft); font-weight: var(--w-strong); }
+
+.pl-progress { display: inline-flex; align-items: center; gap: 1ch; font-weight: var(--w-regular); }
+.pl-bar { inline-size: 56px; block-size: 4px; border-radius: 2px; background: var(--line-strong); overflow: hidden; flex: none; }
+.pl-bar-fill { display: block; block-size: 100%; background: var(--approved); }
+.pl-frac { font-variant-numeric: tabular-nums; color: var(--ink-2); }
+
+.pl-gates { display: inline-flex; }
+.pl-gate { inline-size: 22px; text-align: center; font-size: var(--text-small); }
+.pl-gate.is-pass { color: var(--approved); }
+.pl-gate.is-fail { color: var(--draft); font-weight: var(--w-strong); }
+.pl-gate.is-na { color: var(--ink-3); }
+
+.pl-blocked { display: inline-flex; align-items: baseline; gap: .5ch; min-width: 0; max-width: 100%; }
+.pl-blocked-link { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pl-warn { color: var(--draft); flex: none; }
+.pl-status-warn { display: none; color: var(--draft); margin-inline-start: .75ch; }
+.pl-more { color: var(--ink-3); flex: none; }
+.pl-ticket { white-space: nowrap; }
+
+.pl-addrow { border-bottom: 1px solid var(--line); background: var(--surface); }
+.pl-addrow-form { grid-column: 2 / -1; padding-block: var(--py-1); }
+.pl-addrow-form .inline-form { margin: 0; }
+
+.pl-empty { padding: var(--py-4) var(--gutter); }
+.pl-foot { display: flex; align-items: center; gap: var(--sx-2); padding: var(--py-2) var(--gutter); }
+.pl-scroll > .help-panel { margin: 0 var(--gutter) var(--s-4); }
+.pl-scroll > .help-panel p { margin: 0; font-size: var(--text-small); color: var(--ink-2); }
+.pl-ask { padding: 0 var(--gutter) var(--py-2); flex: none; }
+
+/* narrower main surface: drop Blocked by (the tooltip and the details keep it), then the ticket */
+@container plan (max-width: 680px) {
+  .pl-row, .pl-addrow { grid-template-columns: 24px minmax(0, 1fr) 104px 66px 0 96px; }
+  .pl-c-blocked { visibility: hidden; }
+  .pl-status-warn { display: inline; }
+}
+@container plan (max-width: 520px) {
+  .pl-row, .pl-addrow { grid-template-columns: 24px minmax(0, 1fr) 100px 66px 0 0; }
+  .pl-c-ticket { visibility: hidden; }
+}
+
+/* ---------------------------------------------------------------- side column */
+.pl-detail { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: var(--py-3) var(--gutter) var(--py-6); display: flex; flex-direction: column; gap: var(--s-3); }
+.pl-detail-head { display: flex; flex-direction: column; gap: var(--s-1); }
+.pl-crumbs { margin: 0; font-size: var(--text-micro); color: var(--ink-3); }
+.pl-detail-titlerow { display: flex; align-items: flex-start; gap: .5ch; }
+.pl-detail-title { flex: 1; min-width: 0; margin: 0; font-size: var(--text-h3); }
+.pl-detail-title.st-dropped { text-decoration: line-through; color: var(--ink-3); }
+.pl-statusline { display: flex; align-items: center; flex-wrap: wrap; gap: 1ch; margin: 0; font-size: var(--text-small); }
+.pl-section { display: flex; flex-direction: column; gap: var(--s-1); border-top: 1px solid var(--line); padding-top: var(--py-3); }
+.pl-h { margin: 0; font-size: var(--text-small); font-weight: var(--w-strong); color: var(--ink); }
+.pl-h-row { display: flex; align-items: baseline; justify-content: space-between; gap: 1ch; }
+.pl-summary { margin: 0; }
+.pl-acceptance { margin: 0; padding-left: 2.5ch; font-size: var(--text-small); }
+.pl-gatesline { display: flex; align-items: center; gap: 1ch; margin: 0; }
+.pl-note { margin: 0; }
+/* The Blocked section (first in the details of a blocked step): reason, detail, links, then the resolution. */
+.pl-block-h { color: var(--draft); }
+.pl-block-reason, .pl-block-detail { margin: 0; font-size: var(--text-small); }
+.pl-block-detail { color: var(--ink-2); white-space: pre-wrap; overflow-wrap: anywhere; }
+.pl-block-links { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; font-size: var(--text-small); }
+.pl-block-links li { display: flex; align-items: center; min-height: var(--row-sm); }
+.pl-block-resolve { display: flex; align-items: center; flex-wrap: wrap; gap: 1ch; }
+/* The linked question's card in the 320px details (the Inbox's card, BlockAnswer.tsx): its question reads at the UI size
+   (14/20, Claude's panel text) — the panel is a list panel, not a conversation. */
+.pl-detail .decision-card .dc-question .md { font-size: var(--text-ui); line-height: var(--lh-ui); }
+
+.pl-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.pl-step { display: flex; align-items: center; gap: 1ch; min-height: var(--row-md); border-bottom: 1px dashed var(--line); }
+.pl-step:last-child { border-bottom: 0; }
+.pl-step-mark { inline-size: 2ch; text-align: center; flex: none; font-weight: var(--w-strong); }
+.pl-step.is-pass .pl-step-mark { color: var(--approved); }
+.pl-step.is-fail .pl-step-mark { color: var(--draft); }
+.pl-step.is-pending { color: var(--ink-3); }
+.pl-step-text { flex: 1; min-width: 0; display: flex; flex-direction: column; font-size: var(--text-small); }
+.pl-requires { display: flex; flex-wrap: wrap; gap: var(--sx-1) var(--sx-3); font-size: var(--text-small); }
+.pl-ready-row { display: flex; align-items: center; gap: 1ch; }
+
+.pl-deps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; font-size: var(--text-small); }
+.pl-deps li { display: flex; align-items: center; gap: 1ch; min-height: var(--row-sm); }
+.pl-deps li.is-open .pl-status { color: var(--draft); }
+
+.pl-pick { display: flex; flex-direction: column; gap: var(--s-1); padding: var(--py-2); }
+.pl-pick-list { list-style: none; margin: 0; padding: 0; max-height: 300px; overflow-y: auto; }
+.pl-pick-opt { display: flex; flex-direction: column; padding: var(--py-1) 1ch; border-radius: var(--r-control); cursor: pointer; font-size: var(--text-small); }
+.pl-pick-opt.is-active { background: var(--sel-bg); color: var(--sel-ink); }
+.pl-pick-sec { font-size: var(--text-micro); color: var(--ink-3); }
+.pl-pick-opt.is-active .pl-pick-sec { color: inherit; }
+.pl-pick-empty { padding: var(--py-2) 1ch; margin: 0; }
+.pl-tech { display: flex; flex-direction: column; }
+
+/* The Roadmap view with a selected item: the item's details in a 320px panel beside the table (Claude's side panel) when
+   the output is at least 900px wide; narrower, they sit under the table. The query is on the output (a container cannot
+   query itself: the earlier rule on .pl-split never matched, so the details always sat under the table). */
+.pl-split { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); }
+.pl-split-main { min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.pl-details { min-width: 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; border-left: 1px solid var(--line); background: var(--canvas); }
+@container output (min-width: 900px) { .pl-split.has-details { grid-template-columns: minmax(0, 1fr) 320px; } }
+@container output (max-width: 899px) {
+  .pl-split.has-details { grid-template-rows: minmax(0, 1fr) minmax(0, 1fr); }
+  .pl-details { border-left: 0; border-top: 1px solid var(--line); }
+}

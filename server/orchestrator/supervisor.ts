@@ -1,6 +1,6 @@
 // Starts, feeds and stops the app-owned agent processes (Claude Code CLI and Codex app-server) and streams
 // every event they emit into the AgentStore. Every start is refused unless: work mode is on for the project,
-// the provider is not reporting a limit (gating), the CLI has every lockdown and event flag, and the login is
+// the owner's Work budget is not reached (usage/budgets.ts), the provider is not reporting a limit (gating), the CLI has every lockdown and event flag, and the login is
 // the owner's subscription (never an API key or credits). There is deliberately no cap on agent count.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -29,8 +29,17 @@ export interface SupervisorOptions {
   claudeBinArgs?: string[];
   codexBin: string;
   codexBinArgs?: string[];
+  /**
+   * The app's own Codex profile (codexProfile.ts): every Codex process runs with CODEX_HOME = `home`, and a Codex agent
+   * starts only when `refusal()` is undefined (the profile is signed in with ChatGPT). Never the owner's ~/.codex.
+   */
+  codexProfile: { home: string; refusal(): Promise<string | undefined> };
+  /** Called when a Codex agent is refused because the app's profile is not signed in (the project's Inbox item). */
+  onCodexSignedOut?: (projectId: string) => void;
   workModeOn: (projectId: string) => boolean;
   gate: (harness: Harness) => GateResult;
+  /** The owner's Work budget for the project (usage/budgets.ts enforce): a refusal is `budget_exhausted`. */
+  budget?: (projectId: string) => GateResult;
   /** Claude `rate_limit_event.rate_limit_info`, so gating sees stream-reported limits immediately. */
   onClaudeRateLimit?: (info: J) => void;
   initTimeoutMs?: number;
@@ -98,6 +107,8 @@ export class AgentSupervisor {
 
   private refuseUnlessAllowed(req: SpawnRequest) {
     if (!this.o.workModeOn(req.projectId)) throw new SpawnRefused('work_mode_off', 'Work mode is off for this project.');
+    const b = this.o.budget?.(req.projectId);
+    if (b && !b.allowed) throw new SpawnRefused('budget_exhausted', b.reason ?? 'The Work budget for this project is reached.');
     const g = this.o.gate(req.harness);
     if (!g.allowed) throw new SpawnRefused('usage_gate', g.reason ?? 'The provider reports a usage limit.');
     if (req.harness === 'claude_code' && req.model && isCreditModel(req.model)) {
@@ -211,6 +222,9 @@ export class AgentSupervisor {
   // ------------------------------------------------------------------------------------------- Codex
 
   private async spawnCodex(req: SpawnRequest): Promise<AgentNode> {
+    // The app's Codex profile must be signed in with ChatGPT; otherwise the agent does not start (no fallback to ~/.codex).
+    const why = await this.o.codexProfile.refusal();
+    if (why) { this.o.onCodexSignedOut?.(req.projectId); throw new SpawnRefused('codex_signed_out', why); }
     const rootId = newId('ag_');
     const store = this.o.store;
     const node = store.begin({
@@ -218,7 +232,7 @@ export class AgentSupervisor {
       modelRequested: req.model ?? null, effortRequested: req.effort ?? null, taskLabel: req.taskLabel, ticketId: req.ticketId ?? null, ticketAttempt: req.ticketAttempt ?? null, ticketOutput: req.ticketOutput ?? null,
       worktreePath: req.worktreePath ?? null, branch: req.branch ?? null, cwd: req.cwd,
     });
-    const proc = new CodexAppServer(this.o.codexBin, this.o.codexBinArgs ?? [], req.cwd);
+    const proc = new CodexAppServer(this.o.codexBin, this.o.codexBinArgs ?? [], req.cwd, this.o.codexProfile.home);
     const l: Live = { harness: 'codex', projectId: req.projectId, proc, effort: req.effort, outputSchema: req.outputSchema };
     this.live.set(rootId, l);
     proc.onNotification = (method, params) => {

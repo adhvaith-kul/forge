@@ -9,6 +9,7 @@ import { type ChapterState, type Discussion, type Group, type GroupStage, type P
 import type { Artifacts } from './artifacts.ts';
 import type { Knowledge } from './knowledge.ts';
 import type { AppTool } from './tools.ts';
+import { label, quoted } from './toolLabel.ts';
 import { CHAPTER_TOOL } from './tools.ts';
 import { DESIGN_DISCUSSION_NOTE, designerParticipant } from './design.ts';
 
@@ -41,7 +42,15 @@ export const ENGINEERING_TL_PROMPT = `You lead technical design and planning: ho
 - Write the technical design into this room's document: architecture, components and their responsibilities, data model and migrations, APIs and contracts, error handling, security, performance and the main risks with mitigations. Record decisions with their alternatives and reasons.
 - Break approved work into small, sequenced roadmap steps (one coherent change each, with acceptance criteria and dependencies), so a worker can finish one in a single attempt.
 - Mark "needs_tech_design" on roadmap items whose architecture must be agreed before building, and link them to the relevant section of the technical design with roadmap_link type "tech".
+- How the owner runs the product (the Run button): when the repository states it (README, package scripts, Makefile), propose it with propose_run_config. Never guess a command or a port.
 - Be specific and decisive; flag what needs the owner.`;
+
+/** How agents ask the owner to decide (core/decisions.ts): an explicit request with options, never a prose list. */
+export const DECISIONS_NOTE = `## Decisions for the owner
+- When you need the owner to choose (scope, a trade-off, a priority, between alternatives), call request_decision: one question, 2–6 options each with its consequence, and the option you recommend. Point it at the document section it affects when there is one.
+- Don't write lists of "decisions needed from the owner" or "open questions for the owner" into messages or documents; each one is a request_decision call. In the document, describe the pending choice neutrally and note that it waits for the owner.
+- Before asking, check the open decision requests in your turn note. If one already asks what you need decided (even in other words), call request_decision with same_as set to its id instead of asking again; the owner answers once and the answer reaches everyone who asked.
+- The owner's answer arrives as an owner message starting "Decision:". Treat it as decided: update the document accordingly.`;
 
 /** Standing notes for each room (added to every participant's instructions there). */
 export function roomNote(stage: RoomStage): string {
@@ -49,10 +58,12 @@ export function roomNote(stage: RoomStage): string {
   const parts = [`## This is the ${info.name} room
 - Purpose: ${info.purpose}
 - The conversation here continues across chapters. The owner starts a new chapter explicitly (New topic or Close chapter); the briefing lists earlier chapters with their titles and summaries. Their full text is not shown to you — use search_history or read_messages if you need it.
-- The room has one living document (a ${info.docKind === 'tech' ? 'technical design' : info.docKind} document): create it with create_document if the turn note says there is none, otherwise read_document and edit_document.`];
+- The room has one living document (a ${info.docKind === 'tech' ? 'technical design' : info.docKind} document). Its writer is the room's lead: the lead creates it with create_document if the turn note says there is none, otherwise edits it with read_document and edit_document. Everyone else proposes changes with propose_edit.
+- The lead is also the room's only roadmap writer. Everyone else proposes roadmap changes with roadmap_propose.
+- When the owner addresses several of you in one message, you reply one after another: the lead first, then the others in order, each seeing the replies before theirs. If you reply after the lead, review what the lead just did rather than redoing it.`, DECISIONS_NOTE];
   if (stage === 'design') parts.push(DESIGN_DISCUSSION_NOTE);
   if (stage === 'plan') parts.push(`## Technical design and planning
-- Create the room's document with create_document kind "tech".
+- The lead creates the room's document with create_document kind "tech".
 - Roadmap items flagged needs_tech_design can only be marked Ready by the owner once a "tech" link points to an approved version of the technical design.`);
   return parts.join('\n\n');
 }
@@ -67,6 +78,20 @@ export interface ChapterView {
   proposalError: string | null;
 }
 export interface RoomView { stage: RoomStage; name: string; purpose: string; group: Group; participants: Participant[]; leadId: string | null; current: Discussion; chapters: ChapterView[] }
+
+/** One message the owner sent, for the conversation map (docs/DESIGN.md → Conversation map): explicit fields only. */
+export interface OwnerTurn { id: string; seq: number; createdAt: string; firstLine: string }
+/** A chapter's owner messages, in the room's chapter order. */
+export interface ChapterTurns { id: string; turns: OwnerTurn[] }
+
+/**
+ * The message's first line: leading whitespace dropped, cut at the first newline, trimmed, at most `max` characters (an
+ * ellipsis marks a cut). The same rule as web/src/conversationMap.ts firstLine (test/conversation-map.test.ts).
+ */
+export function firstLine(text: string, max = 120): string {
+  const line = text.trimStart().split('\n', 1)[0].trim();
+  return line.length > max ? `${line.slice(0, max - 1)}…` : line;
+}
 
 export class RoomError extends Error {
   readonly status: number;
@@ -168,8 +193,8 @@ export class Rooms {
     const def = this.d.groupDefaults?.() ?? {};
     const gpt = await this.d.modelFor('chatgpt');
     const claude = await this.d.modelFor('claude-cli');
-    const pm = gpt ? { name: 'PM', handle: 'PM', provider: 'chatgpt' as ProviderId, model: gpt.model, effort: gpt.effort, roleTitle: 'Product Manager', rolePrompt: PM_PROMPT, color: colors.pm } : null;
-    const tl = (prompt: string) => (claude ? { name: 'Tech Lead', handle: 'TechLead', provider: 'claude-cli' as ProviderId, model: claude.model, effort: claude.effort, roleTitle: 'Technical Lead', rolePrompt: prompt, color: colors.tl } : null);
+    const pm = gpt ? { name: 'PM', handle: 'PM', provider: 'chatgpt' as ProviderId, model: gpt.model, effort: gpt.effort, roleTitle: 'Product Manager', rolePrompt: PM_PROMPT, color: colors.pm, icon: 'pm' as const } : null;
+    const tl = (prompt: string) => (claude ? { name: 'Tech Lead', handle: 'TechLead', provider: 'claude-cli' as ProviderId, model: claude.model, effort: claude.effort, roleTitle: 'Technical Lead', rolePrompt: prompt, color: colors.tl, icon: 'tech-lead' as const } : null);
     const designer = this.d.designer(projectId);
     // Lead first (position 0); members after.
     const people = stage === 'define' ? [pm, tl(TL_PROMPT)]
@@ -186,7 +211,7 @@ export class Rooms {
   }
 
   /** The room's single open chapter: the newest one; any older open chapter is closed (rooms have exactly one). */
-  private ensureCurrentChapter(groupId: string): Discussion {
+  ensureCurrentChapter(groupId: string): Discussion {
     const { store } = this.d;
     const open = store.discussions(groupId).filter(d => d.chapterState === 'open' && d.status !== 'ended');
     for (const extra of open.slice(1)) {
@@ -253,6 +278,19 @@ export class Rooms {
         documents: [...docs.values()], decisions: mine.filter(k => k.kind === 'decision').length, knowledge: mine.length, roadmapChanges,
         proposalError: d.chapterState === 'proposed' && !d.proposedTitle ? d.wrapError : null };
     });
+  }
+
+  /**
+   * The conversation map's data: for every chapter of the room (oldest first, as `chapters`), the messages the owner
+   * sent (authorKind 'owner', notices excluded) with their id, seq, time and first line.
+   */
+  ownerTurns(groupId: string): ChapterTurns[] {
+    const { store } = this.d;
+    return this.chapters(groupId).map(c => ({
+      id: c.id,
+      turns: store.messages(c.id).filter(m => m.authorKind === 'owner' && m.kind !== 'notice')
+        .map(m => ({ id: m.id, seq: m.seq, createdAt: m.createdAt, firstLine: firstLine(m.text) })),
+    }));
   }
 
   // ------------------------------------------------------------------ chapter boundaries (owner actions only)
@@ -380,6 +418,7 @@ export function chapterSummaryTool(store: Store): AppTool {
         store.updateDiscussion(d.id, { proposedTitle: title, proposedSummary: summary });
         return 'Recorded. The owner will confirm or edit it.';
       },
+      describe: a => label('propose', { object: 'chapter title and summary', detail: quoted(a.title) }),
     };
 }
 

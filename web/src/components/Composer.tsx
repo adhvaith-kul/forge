@@ -1,9 +1,9 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import type { Discussion, Message, Participant } from '../types.ts';
-import { CTO_PARTICIPANT_ID, defaultTargets, ownerRecipients, isCommand, withCto } from '../lib.ts';
+import { CTO_PARTICIPANT_ID, CTO_PERSON, defaultTargets, ownerRecipients, isCommand, withCto } from '../lib.ts';
 import { attempt, openSettings, openWork, sendMessage, setState, useStore } from '../store.ts';
 import { api } from '../api.ts';
-import { Avatar, Button, ComboboxPopup, Icon, IconButton, MultiSelect, Popover, listKey, type ListOption, LinkButton, Chip } from '../ui/index.ts';
+import { RoleMark, ParticipantDot, Button, ComboboxPopup, Icon, IconButton, MultiSelect, Popover, listKey, type ListOption, LinkButton, Chip } from '../ui/index.ts';
 import { SHORTCUTS, is, keysOf } from '../shortcuts.ts';
 import { ShortcutRow } from './Settings.tsx';
 import { ModeMenu } from './ModeMenu.tsx';
@@ -82,14 +82,14 @@ export function Composer({ people, guests = [], guestRoom, onNewTopic, top, disc
     const q = suggest.query.toLowerCase();
     const list: ListOption[] = [
       ...people.map(p => ({ value: p.handle, label: `@${p.handle}`, text: p.handle, secondary: p.roleTitle || p.name,
-        leading: <Avatar name={p.name} color={p.color} size={20} /> })),
+        leading: <RoleMark p={p} /> })),
       ...(people.length > 1 ? [{ value: 'all', label: '@all', text: 'all', secondary: 'All agents in this chat',
-        leading: <span className="avatar avatar-all" aria-hidden="true">@</span> }] : []),
+        leading: <span className="role-mark role-mark-all" aria-hidden="true">@</span> }] : []),
       ...guestsFree.map(p => ({ value: p.handle, label: `@${p.handle}`, text: p.handle, secondary: `${p.roleTitle || p.name} · ${guestRoom?.get(p.id) ? `from the ${guestRoom.get(p.id)} chat` : 'from another chat'}`,
-        leading: <Avatar name={p.name} color={p.color} size={20} /> })),
+        leading: <RoleMark p={p} /> })),
       ...(addressable.length > people.length ? [{ value: 'CTO', label: '@CTO', text: 'CTO',
         secondary: workMode ? 'Chief Technology Officer · answers in this chat' : 'Chief Technology Officer · available when Work mode is on',
-        leading: <Avatar name="CTO" color="var(--ink)" size={20} /> }] : []),
+        leading: <RoleMark p={CTO_PERSON} /> }] : []),
     ];
     // Exact prefix match on the handle or the participant's name.
     return list.filter(o => o.value.toLowerCase().startsWith(q)
@@ -147,8 +147,8 @@ export function Composer({ people, guests = [], guestRoom, onNewTopic, top, disc
   };
 
   const recipientOptions: ListOption[] = [
-    ...(people.length > 1 ? [{ value: '__all', label: 'All agents', leading: <span className="avatar avatar-all" aria-hidden="true">@</span> }] : []),
-    ...people.map(p => ({ value: p.id, label: p.name, secondary: `@${p.handle}`, leading: <Avatar name={p.name} color={p.color} size={20} /> })),
+    ...(people.length > 1 ? [{ value: '__all', label: 'All agents', leading: <span className="role-mark role-mark-all" aria-hidden="true">@</span> }] : []),
+    ...people.map(p => ({ value: p.id, label: p.name, secondary: `@${p.handle}`, leading: <RoleMark p={p} /> })),
   ];
   const everyone = people.length > 1 && people.every(p => recipients.includes(p.id));
   const toggleRecipient = (v: string) => {
@@ -173,7 +173,7 @@ export function Composer({ people, guests = [], guestRoom, onNewTopic, top, disc
       )}
       {refused && (
         <div className="composer-bar is-error" role="alert">
-          <Icon name="close" size={14} /><span className="clip">Not sent: {refused}</span>
+          <Icon name="close" size={14} /><span>Not sent: {refused}</span>
           {!workMode && <LinkButton size="sm" onClick={() => openWork()}>Open Build</LinkButton>}
           <IconButton label="Dismiss" icon="close" size="sm" onClick={() => setRefused(null)} />
         </div>
@@ -181,62 +181,15 @@ export function Composer({ people, guests = [], guestRoom, onNewTopic, top, disc
       {replyTo && !editing && (
         <div className="composer-bar">
           <Icon name="reply" size={14} />
-          <span className="clip">Replying to <strong>{replyTo.authorKind === 'owner' ? 'yourself' : byId.get(replyTo.participantId ?? '')?.name ?? 'message'}</strong>: {replyTo.text.slice(0, 120)}</span>
+          <span>Replying to <strong>{replyTo.authorKind === 'owner' ? 'yourself' : byId.get(replyTo.participantId ?? '')?.name ?? 'message'}</strong>: {replyTo.text.slice(0, 120)}</span>
           <IconButton label="Cancel reply" icon="close" size="sm" onClick={onClearReply} />
         </div>
       )}
-      <div className="composer-row">
-        <div className="recipients">
-          {command ? (
-            <span className="to-chip command">Command: {command === 'wrap' ? 'wrap up' : 'stop all replies'}</span>
-          ) : mentioned.length || editing ? (
-            <span className="to-chip fixed" data-tip={mentioned.length ? 'Recipients come from your @mentions' : undefined}>
-              <span className="to-label">To</span>
-              {recipients.map(id => byId.get(id)).filter(Boolean).map(p => (
-                <span key={p!.id} className="to-name"><Avatar name={p!.name} color={p!.color} size={16} />{p!.name}</span>
-              ))}
-            </span>
-          ) : (
-            <MultiSelect label="Recipients" placement="top-start" options={recipientOptions}
-              values={everyone ? ['__all', ...recipients] : recipients} onToggle={toggleRecipient}
-              trigger={({ triggerProps }) => (
-                <Chip className="to-chip" {...triggerProps} aria-label={`To: ${joinNames(recipientNames)}. Change recipients`}>
-                  <span className="to-label">To</span>
-                  {recipients.map(id => byId.get(id)).filter(Boolean).map(p => (
-                    <span key={p!.id} className="to-name"><Avatar name={p!.name} color={p!.color} size={16} />{p!.name}</span>
-                  ))}
-                </Chip>
-              )}
-              footer={close => (
-                <>
-                  <span className="hint">{picked ? 'Chosen for this message' : 'Default recipients'}</span>
-                  <Button size="sm" disabled={!picked} onClick={() => { setPicked(null); close(); }}>Use default</Button>
-                </>
-              )} />
-          )}
-          <span className="to-sep" aria-hidden="true">·</span>
-          <ModeMenu d={discussion} />
-          <span className="spacer" />
-          {onNewTopic && (
-            <Button size="sm" onClick={onNewTopic} data-tip={`Close this chapter and start a new one; the lead agent proposes a title · ${keysOf('room.newTopic')}`}>
-              + New topic</Button>
-          )}
-          <Popover kind="dialog" label="Keyboard shortcuts" placement="top-end" width={400} trigger={({ triggerProps }) => (
-            <IconButton label="Keyboard shortcuts and commands" icon="help" size="sm" {...triggerProps} tip="Shortcuts" />
-          )}>
-            {() => (
-              <dl className="shortcuts">
-                {SHORTCUTS.filter(k => k.group === 'Message box').map(k => <ShortcutRow key={k.id} k={k} />)}
-                <dt><kbd>@</kbd></dt><dd>Mention an agent, including agents in other chats; a message that starts with mentions goes only to them</dd>
-                <dt><code>/wrap</code></dt><dd>Summarise this chapter so far</dd>
-                <dt><code>/stop</code></dt><dd>Stop all replies, including queued ones</dd>
-                <dt className="shortcuts-head">Anywhere</dt><dd hidden />
-                {SHORTCUTS.filter(k => k.group === 'Anywhere').map(k => <ShortcutRow key={k.id} k={k} />)}
-                <dt /><dd><LinkButton size="sm" onClick={() => openSettings('shortcuts')}>All shortcuts</LinkButton></dd>
-              </dl>
-            )}
-          </Popover>
-        </div>
+      {/* The message box (Claude Code's, docs/DESIGN.md → Message box): one line that grows with the text, Send inside on
+          the right. Under it, a row aligned to the box's edges: who it goes to and how replies work on the left, New topic
+          and help on the right. The row folds as the column narrows (help, then the mode's label, then the names become a
+          count) and wraps rather than overflow. */}
+      <div className="composer-box">
         <div className="input-wrap" ref={inputWrap}>
           <ComboboxPopup id={mentionId} label="Mention suggestions" anchor={() => inputWrap.current} open={!!suggest} options={options}
             active={suggest?.index ?? -1} onHover={i => suggest && setSuggest({ ...suggest, index: i })} onPick={i => choose(options[i].value)} />
@@ -249,10 +202,69 @@ export function Composer({ people, guests = [], guestRoom, onNewTopic, top, disc
             onKeyDown={onKey}
             onClick={e => updateSuggest(text, (e.target as HTMLTextAreaElement).selectionStart)}
             onBlur={() => setSuggest(null)} />
-          <IconButton label={editing ? 'Save and resend' : 'Send'} icon="send" className="send-btn" onClick={() => void submit()} disabled={!text.trim()} />
         </div>
+        <IconButton label={editing ? 'Save and resend' : 'Send'} icon="send" className="send-btn" onClick={() => void submit()} disabled={!text.trim()} />
+      </div>
+      <div className="composer-tools recipients">
+        {command ? (
+          <span className="to-chip command">Command: {command === 'wrap' ? 'wrap up' : 'stop all replies'}</span>
+        ) : mentioned.length || editing ? (
+          <span className="to-chip fixed" data-tip={mentioned.length ? 'Recipients come from your @mentions' : undefined}>
+            <ToNames recipients={recipients} byId={byId} />
+          </span>
+        ) : (
+          <MultiSelect label="Recipients" placement="top-start" options={recipientOptions}
+            values={everyone ? ['__all', ...recipients] : recipients} onToggle={toggleRecipient}
+            trigger={({ triggerProps }) => (
+              <Chip className="to-chip" {...triggerProps} aria-label={`To: ${joinNames(recipientNames)}. Change recipients`}>
+                <ToNames recipients={recipients} byId={byId} />
+              </Chip>
+            )}
+            footer={close => (
+              <>
+                <span className="hint">{picked ? 'Chosen for this message' : 'Default recipients'}</span>
+                <Button size="sm" disabled={!picked} onClick={() => { setPicked(null); close(); }}>Use default</Button>
+              </>
+            )} />
+        )}
+        <span className="to-sep" aria-hidden="true">·</span>
+        <ModeMenu d={discussion} />
+        <span className="spacer" />
+        {onNewTopic && (
+          <Button size="sm" className="composer-newtopic" onClick={onNewTopic} data-tip={`Close this chapter and start a new one; the lead agent proposes a title · ${keysOf('room.newTopic')}`}>
+            New topic</Button>
+        )}
+        <Popover kind="dialog" label="Keyboard shortcuts" placement="top-end" width={400} trigger={({ triggerProps }) => (
+          <IconButton label="Keyboard shortcuts and commands" icon="help" className="composer-help" {...triggerProps} tip="Shortcuts" />
+        )}>
+          {() => (
+            <dl className="shortcuts">
+              {SHORTCUTS.filter(k => k.group === 'Message box').map(k => <ShortcutRow key={k.id} k={k} />)}
+              <dt><kbd>@</kbd></dt><dd>Mention an agent, including agents in other chats; a message that starts with mentions goes only to them</dd>
+              <dt><code>/wrap</code></dt><dd>Summarise this chapter so far</dd>
+              <dt><code>/stop</code></dt><dd>Stop all replies, including queued ones</dd>
+              <dt className="shortcuts-head">Anywhere</dt><dd hidden />
+              {SHORTCUTS.filter(k => k.group === 'Anywhere').map(k => <ShortcutRow key={k.id} k={k} />)}
+              <dt /><dd><LinkButton size="sm" onClick={() => openSettings('shortcuts')}>All shortcuts</LinkButton></dd>
+            </dl>
+          )}
+        </Popover>
       </div>
     </div>
+  );
+}
+
+/** "To: Ada, Lin" — or, when the column is narrow (CSS container query), the count: "To: 2". */
+function ToNames({ recipients, byId }: { recipients: string[]; byId: Map<string, Participant> }) {
+  const list = recipients.map(id => byId.get(id)).filter((p): p is Participant => !!p);
+  return (
+    <>
+      <span className="to-label">To</span>
+      <span className="to-names">
+        {list.map(p => <span key={p.id} className="to-name"><ParticipantDot color={p.color} />{p.name}</span>)}
+      </span>
+      <span className="to-count">{list.length}</span>
+    </>
   );
 }
 

@@ -2,12 +2,14 @@
 // Every automatic (agent-to-agent) launch is gated here, in code — never by prompt alone.
 // Budget and stop semantics adapted from Parley (MIT, see NOTICE).
 import { createHash } from 'node:crypto';
-import type { Effort, ProviderAdapter, ProviderId, ToolSpec, ToolExecutor, TurnEvent } from '../providers/types.ts';
+import type { Effort, ProviderAdapter, ProviderId, ToolCall, ToolSpec, ToolExecutor, TurnEvent } from '../providers/types.ts';
 import { nowIso } from '../db/index.ts';
 import { buildTurn, type ContextDeps } from './context.ts';
 import { findMentions, ownerRecipients, parseControlTokens, parseOwnerCommand } from './mentions.ts';
 import type { EventBus } from './events.ts';
 import { ActivityRecorder, RunActivity } from './activity.ts';
+import { ReplySegments } from './replyText.ts';
+import { fallbackLabel, type ToolLabel, type ToolOutcome } from './toolLabel.ts';
 import { CTO_PARTICIPANT_ID, type Discussion, type Message, type MessageMeta, type Mode, type Participant, type Run, type Store } from './store.ts';
 
 export class EngineError extends Error {
@@ -20,7 +22,13 @@ const STATEFUL: ReadonlySet<ProviderId> = new Set(['claude-cli']);
 
 export interface ToolProvider {
   /** Tools available to a participant for this run (retrieval, proposals...). */
-  forRun(ctx: { run: Run; discussion: Discussion; participant: Participant; projectId: string }): { tools: ToolSpec[]; execute: ToolExecutor } | undefined;
+  forRun(ctx: { run: Run; discussion: Discussion; participant: Participant; projectId: string }): RunTools | undefined;
+}
+export interface RunTools {
+  tools: ToolSpec[];
+  execute: ToolExecutor;
+  /** The Activity label of a call to one of these tools (toolLabel.ts); undefined for a name it doesn't serve. */
+  describe?: (call: ToolCall, outcome?: ToolOutcome) => ToolLabel | undefined;
 }
 
 export interface EngineOptions {
@@ -31,8 +39,11 @@ export interface EngineOptions {
   /** Optional deterministic project briefing (KB + artifacts). */
   briefing?: (projectId: string, discussionId: string) => string;
   tools?: ToolProvider;
-  /** One line telling the model about the discussion's document (exists / version / state). */
-  documentLine?: (discussionId: string) => string | undefined;
+  /**
+   * The participant's view of the discussion's document for the turn note: exists / version / state and its writer;
+   * for the writer, the pending proposals to decide; for a proposer, its own proposals' statuses.
+   */
+  documentLine?: (discussionId: string, participantId: string) => string | undefined;
   /** Extra metadata for an agent's message, e.g. the document versions its run wrote. */
   annotate?: (run: Run) => Partial<MessageMeta>;
   /** Owner-explicit skills (`/skill-name` in the triggering owner message) → text added to the turn. */
@@ -53,6 +64,11 @@ export interface EngineOptions {
   repoDir?: (projectId: string, discussionId: string) => string | undefined;
   /** Revision (commit SHA) of that repo dir; a change starts a fresh, caught-up native session so citations stay current. */
   repoRevision?: (projectId: string, discussionId: string) => string | undefined;
+  /**
+   * The plan gate (orchestrator/gating.ts) for a reply on a subscription plan (Claude, ChatGPT), checked before every
+   * launch: refused replies fail with `usage_limit` and nothing is sent. Providers without a plan answer allowed.
+   */
+  planGate?: (provider: ProviderId) => { allowed: boolean; reason?: string };
 }
 
 interface Active { controller: AbortController; run: Run; partial: string; timer?: NodeJS.Timeout }
@@ -102,7 +118,11 @@ export class Engine {
 
   // ------------------------------------------------------------------ owner actions
 
-  postOwnerMessage(input: { discussionId: string; text: string; clientId?: string; replyToId?: string; targets?: string[] }) {
+  /**
+   * `meta` adds structured facts to the stored message (e.g. a decision answer); `ignoreMentions` routes only by `targets`
+   * (or the default route), never by @names in the text — for messages the app writes from structured input.
+   */
+  postOwnerMessage(input: { discussionId: string; text: string; clientId?: string; replyToId?: string; targets?: string[]; meta?: MessageMeta; ignoreMentions?: boolean }) {
     const d = this.mustDiscussion(input.discussionId);
     if (d.status === 'ended') throw new EngineError('This chapter is closed. Continue in the current chapter.', 409);
     const text = input.text.trim();
@@ -113,7 +133,7 @@ export class Engine {
       if (existing) return { message: this.store.message(existing.id)!, duplicate: true, runs: [] as Run[] };
     }
 
-    const command = parseOwnerCommand(text);
+    const command = input.ignoreMentions ? null : parseOwnerCommand(text);
     if (command) {
       const { message, duplicate } = this.store.appendMessage({
         discussionId: d.id, authorKind: 'owner', text, clientId: input.clientId, meta: { command: command.kind },
@@ -131,11 +151,11 @@ export class Engine {
     const guests = (this.opts.guests?.(d) ?? []).filter(g => !memberHandles.has(g.handle.toLowerCase()));
     const ctoHandle = this.opts.cto && !people.some(p => p.handle.toLowerCase() === 'cto') ? [{ id: CTO_PARTICIPANT_ID, handle: 'CTO' }] : [];
     // The CTO is reached only by its reserved handle (@CTO), never by @all (which means the room's members).
-    const withCto = ctoHandle.length ? ownerRecipients(text, people, [...guests, ...ctoHandle]) : [];
+    const withCto = ctoHandle.length && !input.ignoreMentions ? ownerRecipients(text, people, [...guests, ...ctoHandle]) : [];
     const asksCto = withCto.includes(CTO_PARTICIPANT_ID);
     const projectId = asksCto ? this.store.projectOfDiscussion(d.id)! : '';
     if (asksCto && !this.opts.cto!.available(projectId)) throw new EngineError('The CTO is available when Work mode is on for this project.', 409);
-    const targets = asksCto ? withCto.filter(id => id !== CTO_PARTICIPANT_ID) : this.resolveOwnerTargets(d, text, people, input.targets, guests);
+    const targets = asksCto ? withCto.filter(id => id !== CTO_PARTICIPANT_ID) : this.resolveOwnerTargets(d, input.ignoreMentions ? '' : text, people, input.targets, guests);
     if (!targets.length && !asksCto) throw new EngineError('No agent to send this to. Mention an agent with @, or add one in Chat settings.');
 
     // The owner speaking interrupts any automatic chain still in progress.
@@ -144,13 +164,18 @@ export class Engine {
     const { message, duplicate, runs } = this.store.tx(() => {
       const { message, duplicate } = this.store.appendMessage({
         discussionId: d.id, authorKind: 'owner', text, targets, replyToId: input.replyToId ?? null, clientId: input.clientId,
-        meta: asksCto ? { askedCto: true } : undefined,
+        meta: asksCto || input.meta ? { ...input.meta, ...(asksCto ? { askedCto: true } : {}) } : undefined,
       });
       if (duplicate) return { message, duplicate, runs: [] as Run[] };
       const mode = d.mode;
       const maxAuto = mode === 'auto' ? d.autoLimit : mode === 'settle' ? d.settleCeiling : 0;
       this.store.createBudget({ rootId: message.id, discussionId: d.id, mode, maxAuto });
-      const runs = targets.map(pid => this.createRunFor(d, pid, message, message.id, false));
+      // Several agents addressed at once reply one after another, in a fixed order (the room's lead — the writer — first,
+      // then by participant position; guests last), each waiting for the previous run, so a review sees the author's work.
+      const runs: Run[] = [];
+      for (const pid of replyOrder(targets, this.store.group(d.groupId)?.synthesizerId ?? null, people, guests)) {
+        runs.push(this.createRunFor(d, pid, message, message.id, false, 'reply', runs.at(-1)?.id ?? null));
+      }
       this.store.updateDiscussion(d.id, { lastAddressedId: targets.length === 1 ? targets[0] : d.lastAddressedId });
       return { message, duplicate, runs };
     });
@@ -173,6 +198,21 @@ export class Engine {
       discussionId: d.id, authorKind: 'agent', participantId: input.participantId, replyToId: input.replyToId, causeId: input.replyToId,
       rootId: input.replyToId, text: input.text, meta: input.meta,
     });
+    this.emitMessage(message, true);
+    this.store.touchGroup(d.groupId);
+    return message;
+  }
+
+  /**
+   * A message written outside a provider run that starts its own thread (the CTO's spec_issue_raise). It starts no
+   * runs; the room's agents read it in their context like any other message.
+   */
+  postExternalMessage(input: { discussionId: string; participantId: string; text: string; meta?: MessageMeta }): Message {
+    const d = this.mustDiscussion(input.discussionId);
+    if (d.status === 'ended') throw new EngineError('This chapter is closed.', 409);
+    const { message: m } = this.store.appendMessage({ discussionId: d.id, authorKind: 'agent', participantId: input.participantId, text: input.text, meta: input.meta });
+    this.store.db.prepare('UPDATE messages SET root_id=id WHERE id=?').run(m.id); // its own thread, like an owner message
+    const message = this.store.message(m.id)!;
     this.emitMessage(message, true);
     this.store.touchGroup(d.groupId);
     return message;
@@ -354,7 +394,7 @@ export class Engine {
   }
 
   private createRunFor(d: Discussion, participantId: string, trigger: Message, rootId: string, automatic: boolean,
-    kind: Run['kind'] = 'reply'): Run {
+    kind: Run['kind'] = 'reply', afterRunId: string | null = null): Run {
     const p = this.store.participant(participantId);
     if (!p) throw new EngineError('Agent not found.');
     const { model, effort } = effectiveSettings(d, p);
@@ -362,7 +402,7 @@ export class Engine {
     return this.store.createRun({
       discussionId: d.id, participantId, triggerMessageId: trigger.id, rootId, kind, automatic,
       status: automatic && fresh.approveEach ? 'awaiting_approval' : 'queued',
-      epoch: fresh.epoch, provider: p.provider, model, effort,
+      epoch: fresh.epoch, provider: p.provider, model, effort, afterRunId,
     });
   }
 
@@ -379,6 +419,8 @@ export class Engine {
       }
       if (d.status === 'wrapping' && run.kind === 'reply') continue; // owner turns wait until the synthesis (or chapter summary) is done
       if (busy.has(run.participantId)) continue;
+      // Sequential replies: wait while the run it follows is still queued, waiting for approval or running.
+      if (run.afterRunId && ['queued', 'awaiting_approval', 'running'].includes(this.store.run(run.afterRunId)?.status ?? '')) continue;
       busy.add(run.participantId);
       void this.execute(run);
     }
@@ -409,11 +451,15 @@ export class Engine {
     let reported: string | null = null;
     let packetSeq = 0;
     let sess: { key: string; fingerprint: string } | undefined;
+    // Text between tool calls is narration (activity); the message body is the text after the last call (replyText.ts).
+    const segments = new ReplySegments();
     try {
       const d = this.mustDiscussion(run.discussionId);
       const p = this.store.participant(run.participantId)!;
       const adapter = this.providers.get(p.provider);
       if (!adapter) throw Object.assign(new Error(`Provider "${p.provider}" is not available`), { code: 'provider_unavailable' });
+      const plan = this.opts.planGate?.(p.provider);
+      if (plan && !plan.allowed) throw Object.assign(new Error(plan.reason ?? 'The provider reports a usage limit.'), { code: 'usage_limit' });
       const group = this.store.group(d.groupId)!;
       const project = this.store.project(group.projectId)!;
       // Members plus the guests taking part in this discussion (a guest's own run makes it one).
@@ -428,7 +474,7 @@ export class Engine {
       const budgetLeft = budget && !budget.closed && budget.mode !== 'manual' ? Math.max(0, budget.maxAuto - budget.launches) : undefined;
       const repoDir = this.opts.repoDir?.(project.id, d.id);
       const messages = this.store.messages(d.id);
-      const probe = buildTurn(deps, { messages, cursorSeq: 0, stateful, freshSession: true, note: { run, trigger, budgetLeft, documentLine: this.opts.documentLine?.(d.id) } });
+      const probe = buildTurn(deps, { messages, cursorSeq: 0, stateful, freshSession: true, note: { run, trigger, budgetLeft, documentLine: this.opts.documentLine?.(d.id, p.id) } });
       const repoKey = repoDir ? `${repoDir}@${this.opts.repoRevision?.(project.id, d.id) ?? ''}` : undefined;
       const fp = sessionFingerprint(probe.fingerprint, run.modelRequested, run.effort, repoKey);
       const freshSession = !existing || existing.fingerprint !== fp;
@@ -438,7 +484,7 @@ export class Engine {
       }
       const packet = buildTurn(deps, {
         messages, cursorSeq: freshSession ? 0 : existing!.cursorSeq, stateful, freshSession,
-        note: { run, trigger, budgetLeft, documentLine: this.opts.documentLine?.(d.id) }, maxChars: this.opts.transcriptChars,
+        note: { run, trigger, budgetLeft, documentLine: this.opts.documentLine?.(d.id, p.id) }, maxChars: this.opts.transcriptChars,
       });
       if (trigger.authorKind === 'owner' && this.opts.expandSkills) {
         const extra = this.opts.expandSkills(trigger.text);
@@ -457,7 +503,13 @@ export class Engine {
         active.controller.abort();
       }, this.opts.runTimeoutMs);
       let lastCheckpoint = Date.now();
-      recorder = new ActivityRecorder({ store: this.activity, runId: run.id, flushMs: this.opts.checkpointMs,
+      // Each call's Activity label: the app tool's own describe(), else the provider's table for its native tools, else
+      // "Used <name>". A label never breaks a run.
+      const describe = (call: ToolCall, outcome?: ToolOutcome): ToolLabel => {
+        try { return tools?.describe?.(call, outcome) ?? adapter.describeTool?.(call, { repoDir }) ?? fallbackLabel(call.name); }
+        catch { return fallbackLabel(call.name); }
+      };
+      recorder = new ActivityRecorder({ store: this.activity, runId: run.id, flushMs: this.opts.checkpointMs, describe,
         emit: update => { if (this.store.discussion(d.id)!.epoch === run.epoch) this.bus.emit({ type: 'run.activity', discussionId: d.id, runId: run.id, update }); } });
 
       const events: AsyncIterable<TurnEvent> = adapter.runTurn({
@@ -476,6 +528,7 @@ export class Engine {
             break;
           case 'text':
             active.partial += ev.delta;
+            segments.text(ev.delta);
             if (this.store.discussion(d.id)!.epoch === run.epoch) this.bus.emit({ type: 'run.delta', discussionId: d.id, runId: run.id, delta: ev.delta });
             if (Date.now() - lastCheckpoint > this.opts.checkpointMs) {
               this.store.updateRun(run.id, { partialText: active.partial });
@@ -485,9 +538,12 @@ export class Engine {
           case 'reasoning':
             recorder.reasoning(ev.delta);
             break;
-          case 'tool_call':
+          case 'tool_call': {
+            const narration = segments.toolCall();
+            if (narration) recorder.narration(narration);
             recorder.toolCall(ev.call);
             break;
+          }
           case 'tool_result':
             recorder.toolResult(ev.result);
             break;
@@ -502,15 +558,15 @@ export class Engine {
             else if (ev.level === 'warn') this.notice(d.id, `${p.name}: ${ev.message}`);
             break;
           case 'done':
-            finalText = ev.text || active.partial;
+            finalText = segments.body(ev.text || active.partial);
             outcome = 'done';
             break;
           case 'cancelled':
-            finalText = ev.partialText || active.partial;
+            finalText = segments.body(ev.partialText || active.partial);
             outcome = errorInfo ? 'error' : 'cancelled';
             break;
           case 'error':
-            finalText = active.partial;
+            finalText = segments.body(active.partial);
             errorInfo = { code: ev.code, message: ev.message };
             outcome = 'error';
             break;
@@ -522,7 +578,7 @@ export class Engine {
     } catch (e) {
       outcome = 'error';
       errorInfo = { code: (e as { code?: string }).code ?? 'internal', message: (e as Error).message };
-      finalText = active.partial;
+      finalText = segments.body(active.partial);
     } finally {
       if (active.timer) clearTimeout(active.timer);
       recorder?.close();
@@ -633,15 +689,19 @@ export class Engine {
   /** Agent → agent routing. All limits are enforced here. */
   private route(d0: Discussion, msg: Message, run: Run, tokens: { settled: boolean; needsOwner: boolean }) {
     const d = this.mustDiscussion(d0.id);
-    if (!msg.targets.length && !tokens.needsOwner && !tokens.settled) return;
+    // A mentioned agent that already has a reply queued for this owner message (sequential replies, §7) answers in that
+    // turn, which reads this message; no second turn is started or offered for it.
+    const queued = new Set(this.store.runs(d.id, ['queued', 'awaiting_approval']).filter(r => r.rootId === run.rootId).map(r => r.participantId));
+    const targets = msg.targets.filter(t => !queued.has(t));
+    if (!targets.length && !tokens.needsOwner && !tokens.settled) return;
     const budget = this.store.budget(run.rootId);
     const unrouted: { participantId: string; reason: string }[] = [];
-    const block = (reason: string) => { for (const t of msg.targets) unrouted.push({ participantId: t, reason }); };
+    const block = (reason: string) => { for (const t of targets) unrouted.push({ participantId: t, reason }); };
 
     if (d.status !== 'active') block(d.status === 'wrapping' ? 'wrap_up' : 'ended');
     else if (run.epoch !== d.epoch) block('stopped');
     else if (d.mode === 'manual' || !budget || budget.mode === 'manual') {
-      if (msg.targets.length) this.store.patchMessageMeta(msg.id, { pendingTargets: msg.targets });
+      if (targets.length) this.store.patchMessageMeta(msg.id, { pendingTargets: targets });
       return;
     } else {
       if (budget.mode === 'settle') {
@@ -649,7 +709,7 @@ export class Engine {
         else if (this.allSettled(d.id, run.rootId, d.groupId)) this.store.closeBudget(run.rootId, 'settled');
       }
       const created: Run[] = [];
-      for (const t of msg.targets) {
+      for (const t of targets) {
         const b = this.store.budget(run.rootId)!;
         if (b.closed) { unrouted.push({ participantId: t, reason: b.closeReason ?? 'closed' }); continue; }
         if (!this.store.reserveLaunch(run.rootId)) {
@@ -750,6 +810,24 @@ export class Engine {
     for (const a of this.active.values()) a.controller.abort();
     for (const p of this.providers.values()) await p.shutdown().catch(() => {});
   }
+}
+
+/**
+ * The order in which several agents addressed by one owner message reply (fixed rule, docs/ARCHITECTURE.md §7): the
+ * room's lead first (the writer of its document and roadmap), then the other members by participant position, then
+ * guests in the order the room lists them. Only the given targets are returned; nothing else reorders them.
+ */
+export function replyOrder(targets: string[], leadId: string | null, members: Participant[], guests: Participant[] = []): string[] {
+  const wanted = new Set(targets);
+  const ordered = [...members].sort((a, b) => a.position - b.position).map(p => p.id);
+  const out = [
+    ...(leadId && wanted.has(leadId) ? [leadId] : []),
+    ...ordered.filter(id => id !== leadId && wanted.has(id)),
+    ...guests.map(g => g.id).filter(id => id !== leadId && wanted.has(id)),
+  ];
+  // Anything not found in either list keeps its given place at the end (not expected: targets come from those lists).
+  for (const id of targets) if (!out.includes(id)) out.push(id);
+  return [...new Set(out)];
 }
 
 export function defaultTargets(route: string, lastAddressed: string | null, people: Participant[]): string[] {

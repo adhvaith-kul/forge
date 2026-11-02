@@ -32,6 +32,15 @@ export const DEFAULT_PROTECTED_GLOBS = [
   'requirements*.txt', 'pyproject.toml', 'poetry.lock', '**/.env*', '**/*secret*',
 ];
 
+/**
+ * How a reviewer key reads in a reason: rule roles (designer, security) and the selected reviewer kinds (gpt, claude,
+ * openrouter) by their labels; an unknown key as itself.
+ */
+export const REVIEWER_LABEL: Record<string, string> = {
+  designer: 'Designer', security: 'Security', gpt: 'ChatGPT', claude: 'Claude', openrouter: 'OpenRouter',
+};
+const reviewerName = (key: string) => (key in REVIEWER_LABEL ? `The ${REVIEWER_LABEL[key]} reviewer` : `Reviewer ${key}`);
+
 /** Every reason this change may not be merged by the CTO (empty = eligible). Under 'owner_approves_all' nothing is eligible. */
 export function mergeReasons(i: MergeInput): MergeReason[] {
   const out: MergeReason[] = [];
@@ -40,10 +49,10 @@ export function mergeReasons(i: MergeInput): MergeReason[] {
   if (!i.selectedReviewers.length) add('no_reviewers', 'No reviewers are selected for this project.');
   for (const r of i.selectedReviewers) {
     const v = i.reviews.filter(x => x.reviewer === r).at(-1);
-    if (!v) add(`reviewer_missing:${r}`, `Reviewer ${r} has not reviewed this change.`);
-    else if (v.verdict !== 'approve') add(`reviewer_changes:${r}`, `Reviewer ${r} requested changes.`);
+    if (!v) add(`reviewer_missing:${r}`, `${reviewerName(r)} has not reviewed this change.`);
+    else if (v.verdict !== 'approve') add(`reviewer_changes:${r}`, `${reviewerName(r)} requested changes.`);
   }
-  for (const r of i.reviews) if (r.flagForOwner) add(`reviewer_flag:${r.reviewer}`, `Reviewer ${r.reviewer} flagged this change for the owner.`);
+  for (const r of i.reviews) if (r.flagForOwner) add(`reviewer_flag:${r.reviewer}`, `${reviewerName(r.reviewer)} flagged this change for the owner.`);
   if (i.ci === 'failed') add('ci_failed', 'CI failed.');
   else if (i.ci === 'pending') add('ci_pending', 'CI has not finished.');
   else if (i.ci === 'not_configured') add('ci_not_configured', 'No CI/test command is configured for this project.');

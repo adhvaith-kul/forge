@@ -4,7 +4,8 @@ import { api } from '../api.ts';
 import { attempt, clearKbFocus, loadKb, openMessage, setRightTab, toast, useStore } from '../store.ts';
 import { KB_KINDS, type KbHistory, type KbItem, type KbKind } from '../types.ts';
 import { timeLabel } from '../lib.ts';
-import { Prose, Button, Dialog, EmptyState, Icon, Select, Status, confirmAction, type ListOption, SectionHeader, LinkButton, Tag } from '../ui/index.ts';
+import { Prose, Button, Dialog, EmptyState, FileIcon, Icon, Select, Status, confirmAction, type ListOption, SectionHeader, LinkButton, Tag } from '../ui/index.ts';
+import { KB_KIND } from '../fileIcons.ts';
 import { Markdown } from './Markdown.tsx';
 import { scrollMotion } from '../theme.ts';
 
@@ -20,12 +21,15 @@ export const KIND_SINGULAR: Record<KbKind, string> = {
 
 const KIND_OPTIONS: ListOption<KbKind>[] = KB_KINDS.map(k => ({ value: k, label: KIND_SINGULAR[k] }));
 
-/** D5: the nine stored kinds shown under four headings (storage unchanged). */
-const KIND_GROUPS: { title: string; kinds: KbKind[] }[] = [
-  { title: 'Decisions', kinds: ['decision', 'rejected'] },
-  { title: 'Requirements', kinds: ['objective', 'requirement', 'constraint'] },
-  { title: 'Open items', kinds: ['question', 'disagreement'] },
-  { title: 'Notes', kinds: ['discovery', 'status'] },
+/**
+ * D5: the nine stored kinds shown under four headings (storage unchanged). `main` is the kind the heading already names:
+ * its rows carry no kind tag (G23: no "Decision" tag on every row under "Decisions"); the group's other kinds keep theirs.
+ */
+export const KIND_GROUPS: { title: string; kinds: KbKind[]; main: KbKind | null }[] = [
+  { title: 'Decisions', kinds: ['decision', 'rejected'], main: 'decision' },
+  { title: 'Requirements', kinds: ['objective', 'requirement', 'constraint'], main: 'requirement' },
+  { title: 'Open items', kinds: ['question', 'disagreement'], main: null },
+  { title: 'Notes', kinds: ['discovery', 'status'], main: null },
 ];
 
 export function KnowledgeTab() {
@@ -40,7 +44,7 @@ export function KnowledgeTab() {
   const approved = items.filter(i => i.status === 'approved' && match(i));
   const archived = items.filter(i => (i.status === 'rejected' || i.status === 'superseded') && match(i));
   const byGroup = useMemo(() => KIND_GROUPS
-    .map(g => [g.title, approved.filter(i => g.kinds.includes(i.kind)).sort((a, b) => g.kinds.indexOf(a.kind) - g.kinds.indexOf(b.kind))] as const)
+    .map(g => [g, approved.filter(i => g.kinds.includes(i.kind)).sort((a, b) => g.kinds.indexOf(a.kind) - g.kinds.indexOf(b.kind))] as const)
     .filter(([, list]) => list.length > 0), [approved]);
 
   return (
@@ -58,22 +62,22 @@ export function KnowledgeTab() {
       )}
 
       {byGroup.length === 0 && proposed.length === 0 && (
-        <EmptyState icon="brief" title="No project knowledge yet">
-          Approved decisions, requirements and constraints appear here and go into the briefing for every new chapter. Agents propose items, for example in a wrap-up, for you to review.
+        <EmptyState inline title="No project knowledge yet" action={adding ? undefined : <Button size="sm" onClick={() => setAdding(true)}>Add item</Button>}>
+          Approved decisions and requirements go into every new chapter's briefing.
         </EmptyState>
       )}
 
-      {byGroup.map(([title, list]) => (
-        <section key={title} className="kb-section">
-          <SectionHeader title={title} count={list.length} />
-          {list.map(i => <KbCard key={i.id} item={i} showKind />)}
+      {byGroup.map(([g, list]) => (
+        <section key={g.title} className="kb-section">
+          <SectionHeader title={g.title} count={list.length} />
+          {list.map(i => <KbCard key={i.id} item={i} showKind={i.kind !== g.main} />)}
         </section>
       ))}
 
       {archived.length > 0 && (
         <section className="kb-section">
           <Button variant="more" size="sm" aria-expanded={showArchived} onClick={() => setShowArchived(v => !v)}>
-            {showArchived ? 'Hide' : 'Show'} rejected and superseded items ({archived.length})
+            {showArchived ? 'Hide' : 'Show'} rejected and superseded items <span className="count-badge">{archived.length}</span>
           </Button>
           {showArchived && archived.map(i => <KbCard key={i.id} item={i} />)}
         </section>
@@ -170,6 +174,7 @@ export function KbCard({ item, review, showKind }: { item: KbItem; review?: bool
   return (
     <article id={`kb-${item.id}`} className={`kb-item ${item.status}`}>
       <header>
+        <FileIcon kind={KB_KIND[item.kind]} />
         <LinkButton look="title" className="kb-title" onClick={() => setOpen(v => !v)} aria-expanded={open}>{item.title}</LinkButton>
         {(review || showKind || item.status !== 'approved') && <Tag>{KIND_SINGULAR[item.kind]}</Tag>}
         {item.status !== 'approved' && item.status !== 'proposed' && <Status kind="neutral">{item.status === 'rejected' ? 'Rejected' : 'Superseded'}</Status>}

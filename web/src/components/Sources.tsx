@@ -4,7 +4,8 @@ import { api, download, uploadSource, UPLOAD_EXTENSIONS } from '../api.ts';
 import { attempt, loadRepos, loadSources, toast, useStore } from '../store.ts';
 import type { Repo, Source, SourceChunk, SourceHit, SourceOutline } from '../types.ts';
 import { timeLabel } from '../lib.ts';
-import { Button, Icon, IconButton, Segmented, Select, Status, confirmAction, SectionHeader, RowButton, LinkButton } from '../ui/index.ts';
+import { Button, FileIcon, Icon, IconButton, Segmented, Select, Status, confirmAction, SectionHeader, RowButton, LinkButton } from '../ui/index.ts';
+import { FILE_ICONS, sourceKind } from '../fileIcons.ts';
 import { Markdown } from './Markdown.tsx';
 
 const fmtSize = (n: number) => n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${(n / 1024).toFixed(0)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`;
@@ -173,7 +174,7 @@ function SourceRow({ s, onOpen }: { s: Source; onOpen: () => void }) {
   return (
     <li>
       <RowButton className="source-row" onClick={onOpen}>
-        <span className="file-icon" aria-hidden="true">{kind(s)}</span>
+        <span className="file-icon"><FileIcon kind={sourceKind(s)} label={FILE_ICONS[sourceKind(s)].label} /></span>
         <span className="source-main">
           <span className="source-title">{s.title}</span>
           <span className="source-meta">
@@ -277,7 +278,7 @@ function Repositories() {
   return (
     <section className="kb-section repos-section">
       <span className="row">
-        <Button variant="more" aria-expanded={expanded} onClick={() => setOpen(v => !v)}>Repositories ({repos.length})</Button>
+        <Button variant="more" aria-expanded={expanded} onClick={() => setOpen(v => !v)}>Repositories <span className="count-badge">{repos.length}</span></Button>
         {busy && <span className="spinner" aria-label="Working" />}
       </span>
       {expanded && <>
@@ -300,7 +301,7 @@ function RepoRow({ r }: { r: Repo }) {
   const busy = r.status === 'cloning' || r.status === 'syncing';
   return (
     <li className="repo-row">
-      <span className="file-icon" aria-hidden="true"><Icon name="branch" size={16} /></span>
+      <span className="file-icon"><FileIcon kind="repo" label="Repository" /></span>
       <span className="source-main">
         <span className="source-title">{r.name}</span>
         <span className="source-meta">

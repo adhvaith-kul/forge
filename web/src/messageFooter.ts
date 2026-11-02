@@ -2,13 +2,15 @@
 // versions of the same document (by artifactId) — and of the same mockup screen (by document + screen) — merge into one
 // range "v10 → v11" whose diff runs from before the first to the last. Pure — tested in test/message-footer.test.ts.
 
-export interface DocEditRef { artifactId: string; versionId: string; number: number; title: string; created?: boolean }
+export interface DocEditRef { artifactId: string; versionId: string; number: number; title: string; created?: boolean; sections?: string[] }
 export interface DocRange {
   artifactId: string; title: string; from: number; to: number;
   /** The first and last version this reply wrote: the diff runs from the first one's parent to the last one. */
   fromVersionId: string; toVersionId: string;
   /** The reply created the document (its first version). */
   created: boolean;
+  /** The section paths the reply's versions changed, in first-touched order (undefined when none of them recorded any). */
+  sections?: string[];
 }
 
 /** One entry per document, in the order the reply first touched it; versions merged into a from → to range. */
@@ -18,11 +20,13 @@ export function mergeDocEdits(edits: readonly DocEditRef[]): DocRange[] {
   for (const e of edits) {
     const r = byDoc.get(e.artifactId);
     if (!r) {
-      const n: DocRange = { artifactId: e.artifactId, title: e.title, from: e.number, to: e.number, fromVersionId: e.versionId, toVersionId: e.versionId, created: !!e.created };
+      const n: DocRange = { artifactId: e.artifactId, title: e.title, from: e.number, to: e.number, fromVersionId: e.versionId, toVersionId: e.versionId, created: !!e.created,
+        ...(e.sections ? { sections: [...new Set(e.sections)] } : {}) };
       byDoc.set(e.artifactId, n);
       out.push(n);
       continue;
     }
+    if (e.sections) r.sections = [...new Set([...(r.sections ?? []), ...e.sections])];
     if (e.number < r.from) { r.from = e.number; r.fromVersionId = e.versionId; }
     if (e.number > r.to) { r.to = e.number; r.toVersionId = e.versionId; r.title = e.title; }
     r.created ||= !!e.created;

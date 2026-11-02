@@ -19,7 +19,13 @@ export const SECURITY_FLAG_SEVERITIES: SecuritySeverity[] = ['high', 'critical']
 export const DESIGN_AREAS = ['flow', 'layout', 'states', 'interaction', 'accessibility', 'responsive', 'copy', 'visual'] as const;
 export type DesignArea = typeof DESIGN_AREAS[number];
 export interface Verdict { verdict: 'approve' | 'request_changes'; findings: Finding[]; flag_for_owner: boolean; flag_reason?: string }
-export interface WorkerReport { summary: string; tests_run: { command: string; result: string }[]; known_gaps: string[] }
+export interface WorkerReport { summary: string; tests_run: { command: string; result: string }[]; known_gaps: string[];
+  /** Gaps in the spec, design or technical design the worker could not resolve from them (typed; passed to the CTO as data). */
+  spec_gaps: SpecGap[] }
+/** Which document a gap is in: the item's `spec`, `design` or `tech` link (docs/ORCHESTRATOR.md §2.2a). */
+export const SPEC_GAP_TARGETS = ['spec', 'design', 'tech'] as const;
+export type SpecGapTarget = typeof SPEC_GAP_TARGETS[number];
+export interface SpecGap { item_id: string; target: SpecGapTarget; section: string | null; text: string }
 
 const SEVERITIES = ['blocker', 'major', 'minor', 'nit'] as const;
 
@@ -47,9 +53,23 @@ export const REPORT_SCHEMA = {
   properties: {
     summary: { type: 'string', description: 'What changed in this output' },
     tests_run: { type: 'array', items: { type: 'object', properties: { command: { type: 'string' }, result: { type: 'string' } }, required: ['command', 'result'], additionalProperties: false } },
-    known_gaps: { type: 'array', items: { type: 'string' } },
+    known_gaps: { type: 'array', items: { type: 'string' }, description: 'Anything left undone or other notes' },
+    spec_gaps: {
+      type: 'array',
+      description: 'Only when the spec, design or technical design is missing, ambiguous or contradictory for this ticket and you could not resolve it from them. Empty otherwise.',
+      items: {
+        type: 'object',
+        properties: {
+          item_id: { type: 'string', description: 'The ticket\'s roadmap item id' },
+          target: { type: 'string', enum: [...SPEC_GAP_TARGETS], description: 'Which document: the spec, the design or the technical design' },
+          section: { type: ['string', 'null'], description: 'The section path in that document, when you know it' },
+          text: { type: 'string', description: 'What is missing or unclear, and what you needed to know' },
+        },
+        required: ['item_id', 'target', 'section', 'text'], additionalProperties: false,
+      },
+    },
   },
-  required: ['summary', 'tests_run', 'known_gaps'],
+  required: ['summary', 'tests_run', 'known_gaps', 'spec_gaps'],
   additionalProperties: false,
 };
 
@@ -110,7 +130,7 @@ export const SECURITY_REVIEW_SUBMIT: ToolSpec = {
 
 export const WORKER_REPORT: ToolSpec = {
   name: 'worker_report',
-  description: 'Report this output when you finish your turn: what changed, the tests you ran and their results, and anything left undone.',
+  description: 'Report this output when you finish your turn: what changed, the tests you ran and their results, anything left undone (known_gaps), and any gap in the spec, design or technical design you could not resolve (spec_gaps; empty when there is none).',
   parameters: REPORT_SCHEMA as unknown as Record<string, unknown>,
 };
 
@@ -156,7 +176,11 @@ export function validateVerdict(v: unknown, opts: { designAreas?: boolean; secur
   return out;
 }
 
-export function validateReport(v: unknown): WorkerReport {
+/**
+ * Strict validation of a worker report. `spec_gaps` may be absent (reports written before it existed: none); when
+ * `itemId` is given, every gap must name exactly that roadmap item (the ticket's).
+ */
+export function validateReport(v: unknown, opts: { itemId?: string } = {}): WorkerReport {
   if (!v || typeof v !== 'object' || Array.isArray(v)) throw new ContractError('The report must be an object.');
   const o = v as Record<string, unknown>;
   if (!isStr(o.summary, 8000)) throw new ContractError('summary must be text.');
@@ -167,7 +191,17 @@ export function validateReport(v: unknown): WorkerReport {
     return { command: x.command, result: x.result };
   });
   const gaps = o.known_gaps.slice(0, 50).map((g, i) => { if (!isStr(g, 2000)) throw new ContractError(`known_gaps[${i}] must be text.`); return g; });
-  return { summary: o.summary, tests_run: tests, known_gaps: gaps };
+  if (o.spec_gaps !== undefined && !Array.isArray(o.spec_gaps)) throw new ContractError('spec_gaps must be a list.');
+  const specGaps = ((o.spec_gaps ?? []) as unknown[]).slice(0, 20).map((g, i): SpecGap => {
+    const x = (g ?? {}) as Record<string, unknown>;
+    if (!isStr(x.item_id, 100) || !x.item_id.trim()) throw new ContractError(`spec_gaps[${i}].item_id must be the roadmap item id.`);
+    if (opts.itemId && x.item_id !== opts.itemId) throw new ContractError(`spec_gaps[${i}].item_id must be this ticket's roadmap item (${opts.itemId}).`);
+    if (!SPEC_GAP_TARGETS.includes(x.target as SpecGapTarget)) throw new ContractError(`spec_gaps[${i}].target must be one of ${SPEC_GAP_TARGETS.join(', ')}.`);
+    if (x.section !== undefined && x.section !== null && !isStr(x.section, 500)) throw new ContractError(`spec_gaps[${i}].section must be text or null.`);
+    if (!isStr(x.text, 4000) || !x.text.trim()) throw new ContractError(`spec_gaps[${i}].text must say what is missing.`);
+    return { item_id: x.item_id, target: x.target as SpecGapTarget, section: typeof x.section === 'string' && x.section.trim() ? x.section.trim() : null, text: x.text.trim() };
+  });
+  return { summary: o.summary, tests_run: tests, known_gaps: gaps, spec_gaps: specGaps };
 }
 
 /**

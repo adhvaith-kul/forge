@@ -14,6 +14,10 @@ export function registerCtoRoutes(r: Router, deps: { store: Store; bus: EventBus
   const project = (id: string) => { if (!store.project(id)) throw new HttpError(404, 'Project not found.'); return id; };
   const text = (v: unknown, n: string) => { if (typeof v !== 'string') throw new HttpError(400, `${n} must be a string`); return v; };
   const changed = (projectId: string) => bus.emit({ type: 'cto.updated', projectId, what: 'memory' });
+  const acceptanceList = (v: unknown) => {
+    if (!Array.isArray(v) || v.some(x => typeof x !== 'string')) throw new HttpError(400, 'acceptance must be a list of strings');
+    return v as string[];
+  };
 
   r.get('/projects/:id/cto', ({ params }) => cto.view(project(params.id)));
   r.get('/projects/:id/cto/brief', ({ params }) => ({ brief: cto.brief(project(params.id)) }));
@@ -34,7 +38,9 @@ export function registerCtoRoutes(r: Router, deps: { store: Store; bus: EventBus
   // Questions: answered from the Review / Needs you inbox; the answer wakes the CTO.
   r.post('/cto/questions/:id/answer', ({ params, body }) => wrap(() => ({
     question: cto.answerQuestion(params.id, { option: body?.option === undefined || body.option === null ? undefined : Number(body.option),
-      text: body?.text === undefined ? undefined : text(body.text, 'text') }),
+      text: body?.text === undefined ? undefined : text(body.text, 'text'),
+      // Relax an acceptance criterion (a blocking question, docs/ORCHESTRATOR.md §2.2a): the item's new criteria.
+      acceptance: body?.acceptance === undefined ? undefined : acceptanceList(body.acceptance) }),
   })));
 
   // Owner edits to the CTO's memory are recorded like the CTO's own (decided_by / updated_by = owner, notes log).

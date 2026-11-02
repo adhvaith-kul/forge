@@ -3,28 +3,35 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadConfig, type AppConfig } from './config.ts';
 import { openDb } from './db/index.ts';
-import { Store } from './core/store.ts';
+import { CTO_PARTICIPANT_ID, Store } from './core/store.ts';
 import { EventBus } from './core/events.ts';
 import { Engine } from './core/engine.ts';
 import { Artifacts } from './core/artifacts.ts';
 import { Knowledge } from './core/knowledge.ts';
 import { buildBriefing } from './core/briefing.ts';
+import { documentTurnNote } from './core/writer.ts';
+import { RoadmapProposals, roadmapTurnNote } from './core/roadmapProposals.ts';
 import { buildTools, toolProvider, type AppTool } from './core/tools.ts';
 import { buildApi } from './http/api.ts';
 import { registerKnowledgeRoutes, pendingKnowledgeCount } from './http/api-knowledge.ts';
 import { registerReviewRoutes } from './http/api-review.ts';
+import { registerInboxRoutes } from './http/api-inbox.ts';
+import { Decisions, decisionTool, decisionsTurnNote } from './core/decisions.ts';
 import { registerRoadmapRoutes } from './http/api-roadmap.ts';
 import { registerStageSummaryRoutes } from './http/api-stage-summary.ts';
 import { registerDesignRoutes } from './http/api-design.ts';
 import { MOCKUP_FRAME_CSP, MockupFrames, Mockups } from './core/mockups.ts';
+import { MockupNotes } from './core/mockupNotes.ts';
 import { designTools, renderDesignContext } from './core/design.ts';
 import { Rooms, chapterSummaryTool } from './core/rooms.ts';
 import { registerRoomRoutes } from './http/api-rooms.ts';
 import { Specialists, renderSpecContext } from './orchestrator/specialists/index.ts';
+import { BuildDocuments } from './orchestrator/documents.ts';
 import { findSection } from './core/artifacts.ts';
-import { Roadmap, stageOf, summarizeEvents } from './core/roadmap.ts';
-import { roadmapTools } from './core/roadmapTools.ts';
-import { startServer } from './http/server.ts';
+import { BLOCK_OPTION_LABELS, BLOCK_RESOLUTIONS, Roadmap, stageOf, summarizeEvents } from './core/roadmap.ts';
+import { Feedback } from './orchestrator/feedback.ts';
+import { roadmapApplier, roadmapTools } from './core/roadmapTools.ts';
+import { HttpError, startServer } from './http/server.ts';
 import { defaultSecretStore } from './secrets/store.ts';
 import { createMcpRegistry } from './mcp/registry.ts';
 import { SiwcAuth } from './providers/siwc/oauth.ts';
@@ -32,9 +39,11 @@ import { ChatGptAdapter, jsonFileCapabilities } from './providers/siwc/adapter.t
 import { ClaudeCliAdapter } from './providers/claude-cli/index.ts';
 import { OpenRouterAccount } from './providers/openrouter/account.ts';
 import { UsageService, type UsageSources, type OpenRouterUsage } from './usage/service.ts';
+import { CodexProfile, codexRefusalReason } from './orchestrator/codexProfile.ts';
 import { CodexLimits, readClaudeLimits, claudeUsageDir } from './usage/limits.ts';
 import { OpenRouterAdapter } from './providers/openrouter/adapter.ts';
 import { registerOpenRouterRoutes } from './http/api-openrouter.ts';
+import { registerCodexProfileRoutes } from './http/api-codex.ts';
 import type { ProviderAdapter } from './providers/types.ts';
 import { loadSkills, skillTools, explicitSkills, skillContent, type Skill } from './skills/loader.ts';
 import { registerSourceRoutes, discussionRepoHooks } from './http/api-sources.ts';
@@ -47,6 +56,8 @@ import { AgentStore } from './orchestrator/store.ts';
 import { AgentSupervisor } from './orchestrator/supervisor.ts';
 import { Tickets } from './orchestrator/tickets.ts';
 import { gate, type StreamLimitState } from './orchestrator/gating.ts';
+import { Budgets } from './usage/budgets.ts';
+import { registerBudgetRoutes } from './http/api-budgets.ts';
 import { registerOrchestratorRoutes } from './http/api-orchestrator.ts';
 import { decorateNodes, outputsTimeline, ticketContext, ticketLatest } from './orchestrator/nodeView.ts';
 import { ModelEffortCatalog, codexEffortsFromList } from './orchestrator/modelEfforts.ts';
@@ -63,6 +74,11 @@ import { registerWorkerRoutes } from './http/api-workers.ts';
 import type { LimitsSnapshot } from './usage/limits.ts';
 import { AppSettings, DEFAULT_WORK } from './core/appSettings.ts';
 import { registerSettingsRoutes } from './http/api-settings.ts';
+import { RunConfigStore } from './run/config.ts';
+import { ProductRunner } from './run/runner.ts';
+import { proposeRunConfigTool, proposeRunConfigCtoTool, resolveProposal } from './run/tools.ts';
+import { registerRunRoutes } from './http/api-run.ts';
+import { diffTarget } from './orchestrator/ticketDiff.ts';
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 
@@ -83,9 +99,12 @@ export interface AppOptions {
   /** Codex `model/list` source (tests; with real providers it is read from codex app-server). */
   codexModelList?: () => Promise<unknown>;
   orchestrator?: { claudeBin?: string; claudeBinArgs?: string[]; codexBin?: string; codexBinArgs?: string[]; initTimeoutMs?: number; /** CTO wake batching window (tests). */ ctoWakeBatchMs?: number;
-    /** The technical writer's merge batching window (tests). */ writerBatchMs?: number };
+    /** The technical writer's merge batching window (tests). */ writerBatchMs?: number;
+    /** The clock budgets read (local calendar days; tests move it). */ budgetNow?: () => Date };
   /** Shows a folder in Finder (tests replace it). Default: macOS `open <dir>`. */
   revealPath?: (dir: string) => Promise<void>;
+  /** Run the product (server/run): process timings (tests shorten them). */
+  run?: { stopTimeoutMs?: number; healthIntervalMs?: number; logFlushMs?: number; ringLines?: number };
 }
 
 /** macOS: show a folder in Finder. Called only with the app's data folder or its backups folder. */
@@ -107,7 +126,10 @@ export async function createApp(opts: AppOptions = {}) {
   });
   const artifacts = new Artifacts(db);
   const mockups = new Mockups(db, artifacts);
+  // The approved documents Build agents work from (docs/ORCHESTRATOR.md §3.7f).
+  const buildDocuments = new BuildDocuments({ artifacts, mockups });
   const mockupFrames = new MockupFrames(mockups);
+  const mockupNotes = new MockupNotes(db, mockups);
   const kb = new Knowledge(db);
   const roadmap = new Roadmap(db);
   const mcp = createMcpRegistry();
@@ -156,9 +178,22 @@ export async function createApp(opts: AppOptions = {}) {
   let cto: CtoService | undefined;
   // Rooms (one per discussion stage) are created after the settings they read; the engine reaches them late-bound.
   let rooms: Rooms | undefined;
+  // Decision requests (core/decisions.ts): agents ask the owner to choose; the Inbox shows them.
+  const decisions = new Decisions(db);
+  // Roadmap proposals (core/roadmapProposals.ts): in a room only the lead changes the roadmap; the others propose.
+  const roadmapProposals = new RoadmapProposals(db);
+  // Run the product (server/run): the run configuration, agents' proposals of it, and the app-owned runs.
+  const runConfigs = new RunConfigStore(db);
+  const runConfigChanged = (projectId: string) => bus.emit({ type: 'run_config.updated', projectId });
   const tools = buildTools({ store, artifacts, kb,
-    extra: [...roadmapTools({ roadmap, artifacts, kb, store }), ...designTools({ store, artifacts, mockups }), chapterSummaryTool(store), ...skillTools(() => skills), ...sourceTools(sources), ...(opts.extraTools?.({ store, artifacts, kb }) ?? [])] });
+    extra: [...roadmapTools({ roadmap, artifacts, kb, store, proposals: roadmapProposals }), decisionTool({ store, artifacts, decisions, changed: projectId => bus.emit({ type: 'decision.updated', projectId }) }),
+    proposeRunConfigTool({ store, decisions, configs: runConfigs, changed: projectId => { bus.emit({ type: 'decision.updated', projectId }); runConfigChanged(projectId); } }), ...designTools({ store, artifacts, mockups }), chapterSummaryTool(store), ...skillTools(() => skills), ...sourceTools(sources), ...(opts.extraTools?.({ store, artifacts, kb }) ?? [])] });
+  // Owner budgets (usage/budgets.ts): Work limits per project and for all projects, and the plan stop-at percentages.
+  const budgets = new Budgets(db, { bus, now: opts.orchestrator?.budgetNow });
+  // The plan gate for discussion replies, bound once usage limits are known (below).
+  let planGate: ((provider: string) => { allowed: boolean; reason?: string }) | undefined;
   const engine = new Engine(store, bus, providers, {
+    planGate: provider => planGate?.(provider) ?? { allowed: true },
     cto: { available: projectId => cto?.available(projectId) ?? false, mention: (d, projectId, m) => cto?.mention(d, projectId, m) },
     // Guests: the project's other rooms' participants, reachable by @mention in a room (docs/ARCHITECTURE.md §6.7).
     guests: d => { const g = store.group(d.groupId); return g && rooms?.isRoom(g) ? rooms.guests(d) : []; },
@@ -185,14 +220,15 @@ export async function createApp(opts: AppOptions = {}) {
     // Claude CLI runs read the discussion's repo natively (--restricted, Read/Grep/Glob only) inside its checkout.
     repoDir: (_projectId, discussionId) => repos.forDiscussion(discussionId)?.clonePath,
     repoRevision: (_projectId, discussionId) => repos.forDiscussion(discussionId)?.syncedSha ?? undefined,
-    // B3: every turn states whether the discussion's living document exists and its current version.
-    documentLine: discussionId => {
-      const doc = artifacts.forDiscussion(discussionId);
-      if (!doc) return 'Room document: none yet. Create it with create_document when you produce a spec, design or technical design.';
-      const head = artifacts.version(doc.headVersionId!)!;
-      const approved = doc.approvedVersionId ? artifacts.version(doc.approvedVersionId) : undefined;
-      const state = approved ? (approved.id === head.id ? 'approved' : `draft; v${approved.number} approved`) : 'draft, never approved';
-      return `Room document: "${doc.title}" [${doc.id}], v${head.number} (${state}). Edit it with read_document + edit_document.`;
+    // B3: every turn states whether the discussion's living document exists, its version and its writer (§6.8a); the
+    // writer also gets the pending proposals to decide, a proposer its own proposals' statuses.
+    // The same note carries the roadmap's writer and its pending proposals (lead) or the participant's own proposals, and
+    // the room's open decision requests (so an agent links a request to an open one with same_as instead of re-asking).
+    documentLine: (discussionId, participantId) => {
+      const groupId = store.discussion(discussionId)?.groupId;
+      return [documentTurnNote(store, artifacts, discussionId, participantId),
+        groupId ? roadmapTurnNote(store, roadmapProposals, groupId, participantId) : '',
+        groupId ? decisionsTurnNote(store, decisions, groupId) : ''].filter(Boolean).join('\n\n');
     },
     // Tag each agent message with the document versions its run wrote.
     annotate: run => {
@@ -202,7 +238,7 @@ export async function createApp(opts: AppOptions = {}) {
       return {
         ...(shots.length ? { mockupEdits: shots.map(m => ({ documentId: m.documentId, screen: m.screen, title: m.title, version: m.version, created: m.version === 1 })) } : {}),
         ...(versions.length ? { documentEdits: versions.map(v => ({ artifactId: v.artifactId, title: artifacts.get(v.artifactId)?.title ?? 'Document',
-          versionId: v.id, number: v.number, created: v.parentId === null })) } : {}),
+          versionId: v.id, number: v.number, created: v.parentId === null, sections: artifacts.sectionsOf(v).filter(c => c.change !== 'removed').map(c => c.path) })) } : {}),
         ...(rmEvents.length ? { roadmapChanges: { count: rmEvents.length, summary: summarizeEvents(rmEvents) } } : {}),
       };
     },
@@ -210,12 +246,19 @@ export async function createApp(opts: AppOptions = {}) {
   engine.recover();
 
   // Usage dashboard: provider-reported limits (read from the owner's own CLIs / OpenRouter key) + measured consumption.
+  // The app's own Codex profile (orchestrator/codexProfile.ts): CODEX_HOME=<dataDir>/codex for every Codex process, its
+  // config.toml written now; the owner's ~/.codex is never read. Sign-in from Settings › Accounts › Codex for agents.
+  const codexBin = opts.orchestrator?.codexBin ?? config.codexBin;
+  const codexProfile = new CodexProfile({ dataDir: config.dataDir, bin: codexBin, binArgs: opts.orchestrator?.codexBinArgs });
+  /** Projects where a Codex agent was refused because the profile is not signed in (their Inbox `account` item). */
+  const codexRefusedProjects = new Set<string>();
+  codexProfile.onChange = () => bus.emit({ type: 'provider.status', provider: 'codex-agents', detail: 'login-ended' });
   let codexLimits: CodexLimits | undefined;
   const usageSources: UsageSources = {};
   let usage: UsageService;
   if (realProviders) {
     usageSources.claude = () => readClaudeLimits({ bin: config.claudeBin, workDir: claudeUsageDir(config.dataDir) });
-    codexLimits = new CodexLimits({ onUpdate: snap => usage.accept('chatgpt', snap) });
+    codexLimits = new CodexLimits({ bin: codexBin, home: codexProfile.home, onUpdate: snap => usage.accept('chatgpt', snap) });
     usageSources.chatgpt = () => codexLimits!.read();
   }
   if (openrouter) {
@@ -248,6 +291,8 @@ export async function createApp(opts: AppOptions = {}) {
     }
     if (event.type === 'provider.status' && event.provider === 'openrouter') void usage.refresh('openrouter');
     if (event.type === 'provider.status' && event.provider === 'chatgpt') refreshModelEfforts();
+    // The app's Codex profile signed in or out: its limits and model list come from that profile.
+    if (event.type === 'provider.status' && event.provider === 'codex-agents') { codexLimits?.stop(); refreshModelEfforts(); if (usageSources.chatgpt) void usage.refresh('chatgpt'); }
   });
 
   // Orchestrator (docs/ORCHESTRATOR.md §8 O1): app-owned agent processes, their event log and org-chart nodes, tickets.
@@ -262,15 +307,26 @@ export async function createApp(opts: AppOptions = {}) {
   agents.eventListeners.push(ev => workUsage.record(ev));
   agents.markInterruptedOnStartup();
   const streamLimits: StreamLimitState = {};
-  const gateFor = (h: 'claude_code' | 'codex') =>
-    gate(h, { claude: usage.snapshot('claude') as LimitsSnapshot | undefined, chatgpt: usage.snapshot('chatgpt') as LimitsSnapshot | undefined }, streamLimits);
+  const planSnapshots = () => ({ claude: usage.snapshot('claude') as LimitsSnapshot | undefined, chatgpt: usage.snapshot('chatgpt') as LimitsSnapshot | undefined });
+  const gateFor = (h: 'claude_code' | 'codex') => gate(h, planSnapshots(), streamLimits, { stopAtPercent: budgets.global().workStopAtPercent });
+  // Discussions: the plan gate before every reply on a plan, at hard limits only (early warnings do not refuse a reply);
+  // the owner's discussion stop-at percentage only when set.
+  const PLAN_HARNESS: Record<string, 'claude_code' | 'codex'> = { 'claude-cli': 'claude_code', chatgpt: 'codex' };
+  planGate = provider => {
+    const h = PLAN_HARNESS[provider];
+    return h ? gate(h, planSnapshots(), streamLimits, { stopAtPercent: budgets.global().discussionStopAtPercent ?? 100, warnings: false }) : { allowed: true };
+  };
+  // Every Work start (CTO turn, worker, reviewer) asks this; a refusal records the project's budget pause (the Inbox item).
+  const budgetFor = (projectId: string) => { const b = budgets.enforce(projectId); return { allowed: b.allowed, reason: b.reason }; };
+  budgets.start();
   const supervisor = new AgentSupervisor({
     store: agents, dataDir: config.dataDir,
     claudeBin: opts.orchestrator?.claudeBin ?? config.claudeBin, claudeBinArgs: opts.orchestrator?.claudeBinArgs,
-    codexBin: opts.orchestrator?.codexBin ?? config.codexBin, codexBinArgs: opts.orchestrator?.codexBinArgs,
+    codexBin, codexBinArgs: opts.orchestrator?.codexBinArgs, codexProfile,
+    onCodexSignedOut: projectId => codexRefusedProjects.add(projectId),
     initTimeoutMs: opts.orchestrator?.initTimeoutMs,
     workModeOn: id => store.project(id)?.workMode === true,
-    gate: gateFor,
+    gate: gateFor, budget: budgetFor,
     onClaudeRateLimit: info => {
       streamLimits.claude = { status: String(info.status ?? ''), at: new Date().toISOString(), overageInUse: info.isUsingOverage === true || info.overageInUse === true };
       usage.refreshSoon('claude');
@@ -291,10 +347,11 @@ export async function createApp(opts: AppOptions = {}) {
   let controller: TicketController | undefined;
   let merger: MergeExecutor | undefined;
   let specialists: Specialists | undefined;
+  let feedback: Feedback | undefined;
   const orchSettings = new OrchSettingsStore(db);
   const ctoService = cto = new CtoService({
     store, roadmap, tickets, agents, supervisor, memory: ctoMemory, repos, worktrees, bus, engine, mcp,
-    mcpUrl: () => `http://127.0.0.1:${httpPort}/mcp`, dataDir: config.dataDir, gate: gateFor,
+    mcpUrl: () => `http://127.0.0.1:${httpPort}/mcp`, dataDir: config.dataDir, gate: gateFor, budget: budgetFor,
     usage: () => ({ claude: usage.snapshot('claude') ?? null, chatgpt: usage.snapshot('chatgpt') ?? null, openrouter: usage.snapshot('openrouter') ?? null }),
     controller: () => controller,
     merger: () => merger,
@@ -302,24 +359,29 @@ export async function createApp(opts: AppOptions = {}) {
     projectSettings: projectId => orchSettings.get(projectId),
     wakeBatchMs: opts.orchestrator?.ctoWakeBatchMs,
     specialists: () => specialists,
+    documents: buildDocuments,
+    extraTools: [proposeRunConfigCtoTool({ memory: ctoMemory, configs: runConfigs, changed: runConfigChanged, questionsChanged: projectId => bus.emit({ type: 'cto.updated', projectId, what: 'questions' }) })],
+    onQuestionAnswered: q => { if (resolveProposal(runConfigs, runConfigs.byQuestion(q.id), q.answerOption)) runConfigChanged(q.projectId); },
+    feedback: () => feedback,
   });
 
   // Workers and reviewers (docs/ORCHESTRATOR.md §8 O3): the attempt procedure's checks, reviews and merge readiness.
   controller = new TicketController({
     db, roadmap, tickets, agents, supervisor, repos, worktrees, settings: orchSettings, bus, mcp,
-    mcpUrl: () => `http://127.0.0.1:${httpPort}/mcp`, dataDir: config.dataDir, gate: gateFor, providers,
+    mcpUrl: () => `http://127.0.0.1:${httpPort}/mcp`, dataDir: config.dataDir, gate: gateFor, budget: budgetFor, providers,
     repoFor: projectId => { const id = ctoMemory.state(projectId).repoId; const r = id ? repos.get(id) : undefined; return r ? { clonePath: r.clonePath, syncedSha: r.syncedSha, branch: r.branch } : undefined; },
     notify: (projectId, kind, payload, key) => ctoService.notify(projectId, kind, payload, key),
     askOwner: (projectId, q) => { const question = ctoMemory.ask(projectId, q); bus.emit({ type: 'cto.updated', projectId, what: 'questions' }); return question.id; },
     recordReviewUsage: u => workUsage.recordReview(u),
     designContext: item => renderDesignContext(item, { artifacts, mockups }),
+    documents: buildDocuments,
     specialists: () => specialists,
   });
   const ticketController = controller;
   const repoFor = (projectId: string) => { const id = ctoMemory.state(projectId).repoId; const r = id ? repos.get(id) : undefined; return r ? { clonePath: r.clonePath, syncedSha: r.syncedSha, branch: r.branch } : undefined; };
   // The specialists (docs/ORCHESTRATOR.md §3.7b): QA before workers, the security reviewer by rule, the writer after merges.
   specialists = new Specialists({
-    db, tickets, roadmap, agents, supervisor, worktrees, settings: orchSettings, dataDir: config.dataDir, gate: gateFor, repoFor,
+    db, tickets, roadmap, agents, supervisor, worktrees, settings: orchSettings, dataDir: config.dataDir, gate: gateFor, budget: budgetFor, repoFor,
     controller: () => controller,
     notify: (projectId, kind, payload, key) => ctoService.notify(projectId, kind, payload, key),
     specContext: item => renderSpecContext(item, {
@@ -351,6 +413,41 @@ export async function createApp(opts: AppOptions = {}) {
     notify: (projectId, kind, payload, key) => ctoService.notify(projectId, kind, payload, key),
   });
 
+  // Run the product: main (the base branch's tip in the clone) or a ticket's output commit, each in its own checkout.
+  const runner = new ProductRunner({
+    db, dataDir: config.dataDir, bus, configs: runConfigs, ...opts.run,
+    base: async projectId => { const b = await ticketController.base(projectId); return b ? { clonePath: b.clonePath, tip: b.tip } : undefined; },
+    ticketCommit: (ticketId, commit) => {
+      const t = tickets.get(ticketId);
+      if (!t) return { error: 'Ticket not found.', status: 404 };
+      const v = ticketController.view(t.id);
+      const target = diffTarget({ outputs: v.outputs, merges: v.merges, commit });
+      return target.ok ? { projectId: t.projectId, commitSha: target.commitSha } : { error: target.message, status: target.status };
+    },
+  });
+  runner.recover();
+
+  // Build → Define feedback (docs/ORCHESTRATOR.md §2.2a): spec issues to the rooms, answers saved as knowledge, block resolutions.
+  feedback = new Feedback({
+    db, roadmap, tickets, memory: ctoMemory, kb, artifacts,
+    roomChapter: (projectId, stage) => { const room = rooms?.roomOf(projectId, stage); return room ? (rooms!.current(room.id) ?? rooms!.ensureCurrentChapter(room.id)).id : undefined; },
+    postAsCto: (discussionId, text, meta) => engine.postExternalMessage({ discussionId, participantId: CTO_PARTICIPANT_ID, text, meta }),
+    postToRoomLead: (projectId, stage, text, meta) => {
+      const room = rooms?.roomOf(projectId, stage);
+      const lead = room?.synthesizerId ? store.participant(room.synthesizerId) : undefined;
+      if (!room || !lead) return undefined;
+      const discussionId = (rooms!.current(room.id) ?? rooms!.ensureCurrentChapter(room.id)).id;
+      const { message } = engine.postOwnerMessage({ discussionId, text: `@${lead.handle} ${text}`, targets: [lead.id], ignoreMentions: true, meta });
+      return { messageId: message.id, discussionId };
+    },
+    changed: (projectId, what) => {
+      if (what === 'questions') bus.emit({ type: 'cto.updated', projectId, what: 'questions' });
+      else if (what === 'knowledge') bus.emit({ type: 'kb.updated', projectId });
+      else if (what === 'tickets') bus.emit({ type: 'cto.updated', projectId, what: 'tickets' });
+      else bus.emit({ type: 'roadmap.updated', projectId });
+    },
+  });
+  const feedbackService = feedback;
   const kdeps = { store, artifacts, kb, bus };
   const appSettings = new AppSettings(db);
   const roomService = rooms = new Rooms({
@@ -413,13 +510,55 @@ export async function createApp(opts: AppOptions = {}) {
         return usage.view();
       });
       registerKnowledgeRoutes(r, kdeps);
-      registerReviewRoutes(r, { ...kdeps, engine, ctoMemory, merges: projectId => ticketController.merges(projectId, 'awaiting_owner').map(m => mergeExecutor.card(m)) });
-      registerRoadmapRoutes(r, { store, roadmap, bus });
+      registerReviewRoutes(r, { ...kdeps, engine, ctoMemory, merges: projectId => mergeExecutor.ownerCandidates(projectId).map(m => mergeExecutor.card(m)) });
+      registerInboxRoutes(r, {
+        store, artifacts, kb, decisions, providers,
+        designPending: documentId => mockups.pending(documentId),
+        rooms: projectId => roomService.view(projectId),
+        ctoQuestions: projectId => ctoMemory.questions(projectId, 'open'),
+        questionBlock: questionId => feedbackService.questionBlock(questionId),
+        agents: projectId => agents.nodes(projectId),
+        tickets: projectId => tickets.list(projectId),
+        merges: projectId => mergeExecutor.ownerCandidates(projectId).map(m => mergeExecutor.card(m)),
+        budgetPause: projectId => budgets.openPause(projectId),
+        codexAgents: async projectId => {
+          // Fixed rule: the project uses Codex for agents (a GPT reviewer is selected, or a Codex agent was refused).
+          if (!orchSettings.get(projectId).reviewers.some(x => x.kind === 'gpt') && !codexRefusedProjects.has(projectId)) return undefined;
+          const why = codexRefusalReason(await codexProfile.status(), codexBin);
+          return why ? { detail: why } : undefined;
+        },
+        answer: {
+          currentChapter: groupId => roomService.current(groupId)?.id,
+          post: input => engine.postOwnerMessage({ ...input, ignoreMentions: true }),
+          changed: projectId => { bus.emit({ type: 'decision.updated', projectId }); bus.emit({ type: 'kb.updated', projectId }); },
+          onResolved: (d, option) => { if (resolveProposal(runConfigs, runConfigs.byDecision(d.id), option)) runConfigChanged(d.projectId); },
+        },
+        runProposal: runConfigs,
+      });
+      registerRoadmapRoutes(r, { store, roadmap, bus, artifacts, tickets: pid => tickets.list(pid),
+        proposals: { list: roadmapProposals, apply: roadmapApplier({ roadmap, artifacts, kb, store }) },
+        resolveBlock: (itemId, body) => {
+          const blocked = roadmap.item(itemId)?.blocked;
+          const q = blocked ? feedbackService.openQuestionOf(blocked) : undefined;
+          const resolution = BLOCK_RESOLUTIONS.indexOf(body.resolution as never);
+          if (q) {
+            if (resolution < 0) throw new HttpError(400, `resolution must be one of ${BLOCK_RESOLUTIONS.join(', ')}.`);
+            return { question: ctoService.answerQuestion(q.id, { option: resolution, text: body.text ?? undefined, acceptance: body.acceptance }) };
+          }
+          const r2 = feedbackService.resolveDirect(itemId, body);
+          ctoService.blockResolved(r2.item.projectId, { itemId, resolution: String(body.resolution), label: BLOCK_OPTION_LABELS[body.resolution as never],
+            text: body.text ?? null, cancelledTicket: r2.cancelledTicket, recheckedTicket: r2.recheckedTicket, kept: r2.kept, roomMessageId: r2.roomMessageId });
+          return { cancelledTicket: r2.cancelledTicket, recheckedTicket: r2.recheckedTicket, kept: r2.kept, roomMessageId: r2.roomMessageId };
+        } });
       registerRoomRoutes(r, { store, rooms: roomService });
-      registerDesignRoutes(r, { store, artifacts, mockups, frames: mockupFrames, bus, settings: orchSettings,
+      registerDesignRoutes(r, { store, artifacts, mockups, frames: mockupFrames, bus, settings: orchSettings, roadmap, notes: mockupNotes,
+        currentChapter: groupId => roomService.current(groupId)?.id,
+        post: input => engine.postOwnerMessage({ ...input, ignoreMentions: true }),
         groupDefaults: () => { const d = appSettings.discussions(); return { mode: d.mode, autoLimit: d.autoLimit, settleCeiling: d.settleCeiling, maxToolRounds: d.maxToolRounds }; } });
-      registerStageSummaryRoutes(r, { store, roadmap, artifacts, tickets: pid => tickets.list(pid), merges: pid => mergeExecutor.list(pid), agents: pid => agents.roots(pid) });
+      registerStageSummaryRoutes(r, { store, roadmap, artifacts, designPending: documentId => mockups.pending(documentId), tickets: pid => tickets.list(pid), merges: pid => mergeExecutor.list(pid).filter(m => !mergeExecutor.heldBy(m.ticketId)), agents: pid => agents.roots(pid) });
       registerOrchestratorRoutes(r, { store, bus, supervisor, tickets, ctoMessage: (pid, text) => ctoService.postOwnerMessage(pid, text),
+        // The CTO's tool calls in its transcript read like the room tools' activity (toolLabel.ts).
+        describeTool: (n, call) => (n.kind === 'cto' ? ctoService.describeTool(n.projectId, call, n.cwd ?? undefined) : undefined),
         view: {
           nodes: viewNodes,
           ticket: t => ({ ...t, latest: ticketLatest(t, { view: id => ticketController.view(id), qaRuns: id => specialistsService.runs(id) }), ...ticketContext(t, ticketContextDeps) }),
@@ -428,7 +567,9 @@ export async function createApp(opts: AppOptions = {}) {
             return { outputs: outputsTimeline({ outputs: v.outputs, reviews: v.reviews, checks: v.checks, merges: v.merges }), qaRuns: specialistsService.runs(t.id) };
           },
         } });
+      registerRunRoutes(r, { store, bus, configs: runConfigs, runner, clonePath: async projectId => repoFor(projectId)?.clonePath });
       registerCtoRoutes(r, { store, bus, cto: ctoService, memory: ctoMemory });
+      registerBudgetRoutes(r, { store, budgets });
       registerWorkerRoutes(r, { store, bus, tickets, controller: ticketController, settings: orchSettings, merger: mergeExecutor, dataDir: config.dataDir, openrouterReady });
       registerSettingsRoutes(r, {
         settings: appSettings, bus, db, dataDir: config.dataDir, openrouterReady, revealPath: opts.revealPath ?? openInFinder,
@@ -436,6 +577,7 @@ export async function createApp(opts: AppOptions = {}) {
         notice: () => [readText(path.join(ROOT, 'NOTICE')), readText(path.join(ROOT, 'licenses', 'OFL-1.1.txt'))].filter(Boolean).join('\n\n'),
       });
       if (openrouter) registerOpenRouterRoutes(r, { account: openrouter, changed: () => bus.emit({ type: 'provider.status', provider: 'openrouter', detail: 'key-changed' }) });
+      registerCodexProfileRoutes(r, { profile: codexProfile, changed: () => bus.emit({ type: 'provider.status', provider: 'codex-agents', detail: 'changed' }) });
       registerSourceRoutes(r, { store, sources, repos, gh, changed: projectId => bus.emit({ type: 'sources.updated', projectId }) });
       r.get('/skills', () => ({ skills: skills.map(({ body: _b, dir: _d, ...rest }) => rest) }));
       r.post('/skills/reload', () => { const res = reloadSkills(); return { count: res.skills.length, warnings: res.warnings }; });
@@ -455,7 +597,7 @@ export async function createApp(opts: AppOptions = {}) {
 
   return {
     config, db, store, bus, engine, usage, roadmap, artifacts, kb, providers, http, sources, repos, gh, agents, supervisor, tickets, cto: ctoService, ctoMemory,
-    controller: ticketController, orchSettings, worktrees, merger: mergeExecutor, workUsage, appSettings, mockups, specialists: specialistsService, rooms: roomService,
+    controller: ticketController, orchSettings, budgets, worktrees, merger: mergeExecutor, workUsage, appSettings, mockups, mockupNotes, specialists: specialistsService, rooms: roomService, decisions, roadmapProposals, runConfigs, runner, feedback: feedbackService,
     url: `http://127.0.0.1:${http.port}/`,
     /**
      * Deterministic shutdown: stop starting new work (timers, CTO wakes, procedure steps), stop every agent process,
@@ -464,7 +606,11 @@ export async function createApp(opts: AppOptions = {}) {
      */
     async close() {
       usage.stop();
+      budgets.close();
       codexLimits?.stop();
+      codexProfile.stop();
+      // The owner's product runs: stopped (SIGTERM, then SIGKILL after the timeout) and awaited.
+      await runner.stopAll();
       await ctoService.close();
       ticketController.close();
       specialistsService.close();

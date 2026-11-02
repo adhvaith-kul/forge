@@ -43,6 +43,7 @@ A project has exactly one roadmap. It is a tree of **items**:
 | `needsTechDesign` | Explicit flag: its architecture must be agreed first, so Ready needs a `tech` link to an approved technical design (written in the Engineering room). Set by the owner or a discussion model; changeable only while Planned or Specified. |
 | `links` | Typed references: `spec` (document ID + section path + version), `design` (a design document ID + optional section; the approved version is recorded when the item becomes Designed), `tech` (a document of kind `tech` + optional section; its approved version is recorded when the item becomes Ready), `knowledge` (item ID), `message` (message ID), and `ticket`, `pr`, `commit`. |
 | `createdBy` | `owner`, a participant ID, or `orchestrator`. |
+| `blocked` | `null`, or an explicit marker `{reason, since, ticketId, questionId, questionIds, target, documentId, section, messageId, detail}` set when Build cannot go on with the item (§2.2a; migration 24). |
 
 ### 2.2 Statuses and who may set them
 Only **leaf items** (items with no children) store a status. A parent's status is **derived** by fixed rules:
@@ -63,7 +64,7 @@ Only **leaf items** (items with no children) store a status. A parent's status i
 | **Dropped** | No longer planned | **Owner only** |
 
 - **Reopening:** only the owner can move an item out of Done or Dropped.
-- **Moving back a step:** discussion models may move Specified back to Planned and Designed back to Specified. Nothing else moves backwards without the owner.
+- **Moving back a step:** discussion models may move Specified back to Planned and Designed back to Specified. Nothing else moves backwards without the owner, except one orchestrator move: In progress / In review → Ready, only together with a `blocked` marker (§2.2a).
 - **What models may edit:** discussion models may edit, reorder, add children to, or link only items whose own or derived status is still Planned, Specified or Designed. Anything Ready or later belongs to the owner, or the orchestrator.
 - **Approval gates (owner decision 2026-10-31, "per feature, approvals gate"):** every forward move out of Planned, Specified or Designed checks what it needs, for every actor **including the owner**:
   - → Specified: acceptance criteria and a `spec` link.
@@ -76,6 +77,99 @@ Only **leaf items** (items with no children) store a status. A parent's status i
 - **Document kinds:** documents have an explicit kind, `spec` (default), `design`, `tech` (the Engineering room's technical design) or `other`; the owner can change it (`PATCH /documents/:id {kind}`), `create_document` takes an optional kind.
 - **Enforcement:** these rules are enforced by the app for each kind of actor. A prompt cannot widen them.
 
+### 2.2a Blocked: Build → Define feedback (2026-11-01)
+When Build cannot go on with a step, the item gets an explicit **`blocked` marker** next to its status, and the problem goes
+back to where it can be fixed. Code: `server/core/roadmap.ts` (`BLOCK_TRANSITIONS`, `Roadmap.block`, `Roadmap.resolveBlock`),
+`server/orchestrator/feedback.ts` (the tool, the answers, ticket cancellation).
+
+**Why a marker, not a status.** "Blocked" is not a further step on the Planned → Done line: an item is blocked *at* a
+status (Ready waiting for the owner; or In progress while its ticket keeps running, for a spec issue). A `blocked` status would
+lose where it was and would need its own rules for every gate, derivation (§2.2 parent rules), stage (§2.6) and Next up. As a
+field, every existing rule keeps working unchanged; the marker adds three explicit effects: Plan's **Blocked** view includes it,
+`ticket_create` refuses it, and the orchestrator cannot start it (Ready → In progress is refused while blocked).
+
+**The one transition table** (`BLOCK_TRANSITIONS`):
+
+| Trigger | Who | From | Status after | Marker |
+|---|---|---|---|---|
+| Ticket escalated by the CTO (`ticket_update escalate_reason`) | orchestrator | Ready, In progress, In review | **Ready** | `escalated` + ticket + Inbox question |
+| Attempt 2 failed (terminal failure → escalation) | orchestrator | Ready, In progress, In review | **Ready** | `attempts_failed` + ticket + Inbox question |
+| Step ticket cancelled while its item is In progress / In review | orchestrator | In progress, In review | **Ready** | `cancelled` + ticket (no question; the owner resolves it from Plan) |
+| `spec_issue_raise` (the CTO) | orchestrator | Ready, In progress, In review | unchanged (a running ticket goes on; the CTO decides) | `spec_issue` + ticket (if open) + room message + Inbox question |
+
+| Owner's resolution (option of the Inbox question, in this order) | Needs | Status after | Open ticket of the item |
+|---|---|---|---|
+| **Clarify the requirement** | the clarification (text) | **Specified** (back through the gates; the rooms update the documents) | cancelled |
+| **Relax an acceptance criterion** | the new acceptance criteria (`acceptance: [...]`) | **Ready**; when its ticket is kept: **In review** (rework that has not reached review yet: **In progress**) | **kept** (below): a finished output is rechecked; rework in progress goes on; an approved output waiting to merge stays mergeable; otherwise cancelled |
+| **Change the approach** | — | unchanged (Ready) | an escalated ticket is cancelled; a running one goes on |
+| **Drop the item** | — | **Dropped** | cancelled |
+
+- **What Relax keeps (owner decisions, 2026-11-01).** The criteria only get looser, so work already done is not thrown
+  away. Relax looks at the item's open step ticket and keeps it by its phase (`feedback.ts relaxKeep`, the table row's
+  `keep` in `roadmap.ts BLOCK_TRANSITIONS`), using explicit fields only:
+  - **Mergeable** — `awaiting_merge` (every reviewer approved its output): it is **not** reviewed again and stays
+    mergeable as it is; its merge candidate (`ready_to_merge` / `awaiting_owner`) is kept. The item goes to **In review**.
+    The merge was held while the item was blocked; once the block is cleared the CTO (eligible) or the owner merges it.
+  - **Continue** — `working` on a later output: rework after findings (output > 1) or attempt 2's worker, paused or not.
+    It is **not** cancelled: the worker goes on, and its next output is reviewed against the new criteria (reviewers read
+    the item's criteria when their round starts). The item takes the ticket's own status: **In review** once the ticket
+    has reached review, otherwise **In progress**.
+  - **Recheck** — a *finished output* in any other phase past the worker (`checking`, `reviewing`, `escalated` or
+    `cto_revision`, paused or not; its current output, by the ticket's attempt and output counters, is recorded in
+    `ticket_outputs`: `attempts.ts RECHECK_FROM`, `feedback.ts hasFinishedOutput`). The item goes to **In review**, the
+    ticket gets the event **`recheck`** (phase → `checking`, pause cleared, same attempt and output, no rework), and the
+    existing path runs again — the checks, then a review round against the new criteria, then merge readiness. A merge
+    candidate of that output that was waiting is superseded until the new verdict; a worktree the failed attempt removed
+    is restored on its kept branch at the recorded output commit; only the ticket's latest review round decides.
+  - Anything else — not started, or attempt 1's worker still producing its first output — is cancelled as before.
+
+  The CTO's event names the kept ticket and how (`kept: {ticketId, as: 'recheck' | 'continue' | 'mergeable'}`;
+  `recheckedTicket` is still set for a recheck). Clarify and Drop still cancel; Change the approach is unchanged.
+- An item already blocked keeps its first marker; a later escalation still moves it back to Ready (the row's status), and its
+  question is **linked to the same block** (`blocked.questionIds`, the first question first). Every question the app asks with
+  the block options about a blocked item is linked this way. Answering any one of them resolves the block; the other open ones
+  are closed with the explicit status **`superseded`** (`superseded_by` = the answered question, migration 26), leave the
+  Inbox, and an answer to them is refused (409, naming the question that was answered). The CTO's `question_answered` event
+  lists them (`supersededQuestions`).
+- Resolving clears the marker, applies the row, links the saved answer (`knowledge` link, see below) and only then cancels (or,
+  for Relax, keeps — see above) the ticket, so the cancel does not block it again. The CTO is woken (`question_answered` with `resolution`, or `block_resolved`).
+- The owner resolves by answering the question (`POST /cto/questions/:id/answer {option, text?, acceptance?}`) or from the item
+  (`POST /roadmap/items/:id/resolve-block {resolution, text?, acceptance?}`; a block with an open question is routed to that
+  answer, so the question never stays open alone). A blocking question needs one of its options and that row's needs; a refused
+  answer leaves the question open.
+- **Relax prefill.** A blocking question carries its block in the Inbox (`cto_question.block`) and in the CTO view
+  (`questions[].block`): the item, the reason, the target and the item's **current acceptance criteria**, so the answer form
+  prefills an editable list. The server rule is unchanged: the answer's `acceptance` replaces the list.
+- **Clarify posts to the room.** Besides saving the answer as knowledge, "Clarify the requirement" posts the owner's answer as an
+  **owner message** into the open chapter of the room that owns the block's document, addressed to that room's lead (explicit
+  target, a normal model reply) so it updates the document. Which room, by a fixed rule: a spec issue's `target` (spec → Product,
+  design → Design, tech → Engineering); otherwise (escalations) the Product room when the item has a `spec` link, else the
+  Engineering room. The message (`meta.clarification`) is linked on the item (`message` link) and named in the CTO's event
+  (`roomMessageId`). It is posted after the resolution is recorded; a project without that room only skips the post.
+- **Merges are held while blocked.** A ticket whose roadmap item has an open block (any reason, a spec issue included) is not
+  merged until the owner resolves it: `merge_ticket` refuses with `blocked` (naming the block and the question that clears it),
+  an owner approval is refused (409), a queued merge request does not run, and the change is not offered to the owner as a
+  merge decision (Inbox, Review, the stage summary's count); Build's merge list shows it with `heldBy`. The approved output
+  waits as it is: once the block is resolved without cancelling the ticket (Change the approach), it is mergeable again with
+  no rework. Dependent steps already wait: a step's ticket is cut only when its dependencies are Done. No toggle.
+- Events: `block` (orchestrator) and `unblock` (owner, evidence `{resolution, blocked, questionId, knowledgeId, answer}`); neither is undone.
+
+**Raising an issue (`spec_issue_raise`, CTO tool).** Arguments are explicit: `item_id`, `target` (`spec` | `design` | `tech`),
+`document_id`, optional `section`, `text`. The document must be one of the item's own links of that type; the section must
+exist in the document's current version and be the link's section or inside it (path prefix `A > B`); omitted, it is the
+link's section. Effects: a message **attributed to the CTO** (`meta.specIssue`) in the open chapter of the room that owns the
+target (spec → Product, design → Design, tech → Engineering; room agents read it in their context like any message), a
+`message` link on the item, the `spec_issue` block, and an Inbox question with the four options. Refused when the item is not in
+Build or already blocked.
+
+**Workers' gaps.** The worker report has a typed `spec_gaps` list (`item_id`, `target`, `section`, `text`; the item must be
+the ticket's) next to the free-text `known_gaps`. Each output with gaps wakes the CTO with `spec_gap_reported` carrying them as
+data; the CTO may then call `spec_issue_raise`.
+
+**Answers become knowledge.** Every answer to a CTO question (escalations and spec issues included) is saved as approved
+knowledge of kind `decision` (question, chosen option, the owner's note, new criteria, the item), the same way room decision
+answers are (`core/decisions.ts`), so every room's briefing includes it.
+
 ### 2.3 Events: the full history
 Every change is an append-only **roadmap event**:
 
@@ -84,7 +178,7 @@ Every change is an append-only **roadmap event**:
 | `id` | Event ID |
 | `itemId` | The item it changed |
 | `actor` | `owner`, a participant ID, or `orchestrator:<run>` |
-| `action` | `create`, `update`, `move`, `status`, `link`, `delete`, `restore`, `undo` or `ready_override` |
+| `action` | `create`, `update`, `move`, `status`, `link`, `delete`, `restore`, `undo`, `ready_override`, `block` or `unblock` (§2.2a) |
 | `before`, `after` | The item before and after the change |
 | `reason` | Why it changed (one line) |
 | `evidence` | What it came from: message ID, ticket ID, PR URL, commit SHA or check results; for gated moves, the approved spec/design versions relied on (`specApproved`, `designApproved`) |
@@ -101,15 +195,24 @@ Every change is an append-only **roadmap event**:
 - `roadmap_set_status`: only the transitions §2.2 allows models (planned ↔ specified ↔ designed, one step, gated forward).
 - `roadmap_link`: add a link to an item (`spec`, `design`, `tech`, `knowledge`, `message`; a design link must point to a design document, a tech link to a tech document).
 
+- `roadmap_propose`, `roadmap_accept_proposal`, `roadmap_reject_proposal` (2026-11-01): in a room only its lead calls the
+  write tools above; everyone else proposes one of those calls and the lead (or the owner) accepts or rejects it
+  (docs/ARCHITECTURE.md §6.8b).
+
 Each call requires a one-line `reason` and records the message it came from. The wrap-up synthesis ends by bringing the roadmap in line with what was concluded.
 
 ### 2.5 Orchestrator interface (future)
 - **Reads:** Ready items, with their acceptance criteria, dependencies and linked spec sections at the referenced version.
 - **Writes:**
   - status changes (In progress, In review, Done), each with evidence;
-  - `ticket`, `pr` and `commit` links;
+  - `ticket`, `pr` and `commit` links: a `ticket` link when a ticket starts, a `commit` link (the merge commit) when it merges; the evidence stays in the events too;
+  - the `blocked` marker and the backward move to Ready that comes with it (§2.2a);
   - new **steps** under a feature (implementation sub-tasks), marked created by the orchestrator.
 - **Never** edits titles, acceptance criteria or structure above step level; it asks the owner instead.
+- **Dependencies are honoured:** a ticket is cut only from a Ready leaf whose dependencies are all Done (or removed from
+  the roadmap; a Dropped dependency still blocks until the owner removes it). `ticket_create` refuses otherwise, naming
+  each unfinished dependency, and the CTO's brief and `roadmap_get` list the Ready steps that wait
+  (`roadmap.ts unfinishedDependencies`, the same rule as Plan's "Blocked by" and Next up).
 
 ### 2.6 Display rules (fixed, no guessing)
 - **Next up:**
@@ -146,8 +249,9 @@ The closest prior art:
 - **One CTO session per project:** it runs while there's work and resumes by session ID.
 - **When it starts fresh:** only on explicit triggers. The owner presses "Reset CTO", a milestone closes, or the session reaches the number of context compactions the owner set. It never starts fresh because it was judged "stale".
 - **A fresh session's opening brief** is rendered from the database by code, never summarised by a model:
-  - project charter and spec links (plus technical design links, and the steps flagged `needsTechDesign` that are not Ready
-    yet — the Engineering room's work; the roadmap marks them "needs technical design");
+  - project charter and spec links (plus design and technical design links, the project's documents with their approved
+    versions (§3.7f), and the steps flagged `needsTechDesign` that are not Ready yet — the Engineering room's work; the
+    roadmap marks them "needs technical design");
   - the roadmap with ticket states;
   - active agents;
   - open questions to the owner;
@@ -167,13 +271,23 @@ The closest prior art:
   - `roadmap.get`, `tickets.list/get`, `runs.list/get`;
   - `run.transcript_tail`;
   - `git.branch_status`, `ci.status`, `pr.get`;
-  - `usage.get`, which returns the provider-reported limits from the usage dashboard.
+  - `usage.get`, which returns the provider-reported limits from the usage dashboard;
+  - `documents_list` and `document_read({document_id, section?})`: the project's documents at their **approved**
+    versions, never drafts (§3.7f).
 - **Act tools:**
   - `ticket.update`: follows the status rules in §2.2.
   - `worker.spawn({ticket, harness, model, effort, instructions, budget})`: returns a run, or a typed refusal (`concurrency_full`, `budget_exhausted`, `rate_limited`, `ticket_locked`).
-  - `worker.message` and `worker.stop`.
+  - `worker.message` and `worker.stop`. A ticket's worker takes messages only while its ticket is **working** (§3.7g).
+  - `ticket_rework({ticket_id, findings})` (2026-11-01, §3.7g): changes to an output that awaits merge; its candidate is withdrawn and the findings are the worker's next output.
   - `review.request` with a reviewer harness, model and effort.
   - `status.post`, `question.ask`, `decision.record`, `notes.write`.
+  - `design_change_request` (§3.7c): the only way to change an approved design linked to a ticket; it asks the owner.
+  - `propose_run_config` (2026-11-01): proposes how the owner runs the product; it becomes one of its questions to the owner and applies only if the owner chooses "Use this run configuration" (docs/ARCHITECTURE.md §9a).
+  - `spec_issue_raise({item_id, target, document_id, section?, text})`: takes a problem in a linked document back to the room that owns it and to the owner; the item is blocked until the owner answers (§2.2a).
+- **Activity labels:** every CTO tool has a `describe()` (like the room tools, `server/core/toolLabel.ts`): a label built
+  from the call's own arguments and the records they name (ticket → title, run → agent name, item → title). The agent
+  events API (`GET /agents/:id/events`) attaches them to the CTO's `tool_use` blocks (`labels[<tool_use id>]`; Claude
+  Code's Read/Grep/Glob from their fixed table); the transcript shows the label instead of the raw name and JSON.
 - **`merge_ticket`, for eligible changes only** (O4). The app does the merge: it re-checks eligibility against the current base branch, merges in its own clone and refuses otherwise. There is no push and no file-writing tool.
 
 ### 3.4 When it wakes: decisions only, batched
@@ -184,8 +298,19 @@ table classifies every event kind (`server/orchestrator/cto/wake.ts`, `WAKE_POLI
 | Rule | Event kinds | What happens |
 |---|---|---|
 | **immediate** | `owner_message`, `discussion_mention` | The owner is waiting: a turn starts now and takes everything queued with it. |
-| **batched** | `question_answered`, `schedule`, `worker_failed`, `worker_waiting`, `attempt_failed`, `ticket_escalated`, `ticket_paused`, `review_verdict`, `review_failed`, `merged`, `merge_refused`, `merge_rejected`, `merge_reverted`, `merge_readiness` when `eligible: true` (the CTO may merge), `qa_ready`, `qa_failed` (S4) | A turn starts after a fixed **10-second** window (`WAKE_BATCH_MS`); everything that arrives meanwhile goes into the same turn. |
-| **queued** | `worker_finished`, `ci_completed`, `merge_readiness` when not eligible (it waits for the owner), `qa_tests_protected` and `writer_done` (S4) | Never starts a turn: the app's procedure acts on these itself (commit, checks, reviews). They are delivered, in order, with the next wake. |
+| **batched** | `question_answered`, `schedule`, `worker_failed`, `worker_waiting`, `attempt_failed`, `ticket_escalated`, `ticket_paused`, `review_verdict`, `review_failed`, `merged`, `merge_refused`, `merge_rejected`, `merge_reverted`, `merge_readiness` when `eligible: true` (the CTO may merge), `qa_ready`, `qa_failed` (S4), `spec_gap_reported`, `block_resolved` (§2.2a), `worker_finished` when `procedureHandles: false`, `conflict_rework_limit` (§3.7g) | A turn starts after a fixed **10-second** window (`WAKE_BATCH_MS`); everything that arrives meanwhile goes into the same turn. |
+| **queued** | `worker_finished` when `procedureHandles` is true, `ci_completed`, `merge_readiness` when not eligible (it waits for the owner), `qa_tests_protected` and `writer_done` (S4), `conflict_rework` (§3.7g) | Never starts a turn: the app's procedure acts on these itself (commit, checks, reviews, rebase). They are delivered, in order, with the next wake. |
+
+- **`worker_finished` carries `procedureHandles`** (2026-11-01), set by the app when the event is queued
+  (`TicketController.procedureHandlesTurn`): true when the agent is the current attempt's worker and its ticket is
+  working, checking or reviewing (that turn is, or is becoming, the output), or a running QA engineer; false for any
+  other finished turn, which the procedure records nowhere. False wakes the CTO, and the wake message says the turn was
+  not recorded and in which phase the ticket is.
+  - **Why (demo 2026-11-01):** the CTO messaged the writer of a docs ticket that already awaited merge. The writer's two
+    finished turns produced only `worker_finished` events, which were all `queued`, and nothing else followed, so the CTO
+    sat idle with `pendingEvents: 2` for 10 minutes. A storage-notices worker ending with `error_during_execution` while
+    its ticket awaited merge was queued the same way. Such messages are now refused (§3.7g); the field is the safety net
+    for any other turn nobody records.
 
 - **Exactly once:** a turn claims every pending event (all three rules) in one transaction; events arriving mid-turn wait and go out together when the turn ends.
 - **No polling loops.** Nothing "checks in" in the background, which matters for usage limits.
@@ -203,10 +328,65 @@ table classifies every event kind (`server/orchestrator/cto/wake.ts`, `WAKE_POLI
 - **Per worker:**
   - limits on how deep and how many sub-agents it may spawn;
   - `--max-turns`;
-  - a token cap enforced from reported usage, which stops the worker if breached.
+  - a token cap (`worker_spawn` `token_cap`) enforced from reported usage, which stops the worker if breached. It is stored
+    with the attempt (`ticket_attempts.token_cap`, migration 25), so it survives restarts and covers every worker process of
+    that attempt (a restarted worker counts the attempt's earlier processes too).
 - **Plan gating:**
-  - **What stops new work:** Claude reporting a warning or rejected status, or any reported limit at or above a threshold the owner set. Claude's or Codex's own `severity` field is used directly, with no projections.
+  - **What stops new work:** Claude reporting a warning or rejected status, or any reported limit at or above the owner's
+    **stop-at percentage** (below). Claude's or Codex's own `severity` field is used directly, with no projections.
   - **`credits_required`:** pauses work and asks the owner.
+- **Owner budgets (built, `server/usage/budgets.ts`; API `server/http/api-budgets.ts`; migration 25).** All explicit
+  settings, explicit sums of recorded usage, fixed rules:
+
+  | Setting | Scope | Default | Meaning |
+  |---|---|---|---|
+  | `daily.outputTokens` | per project | none | output tokens reported by the providers for this project's Work (CTO, workers, reviewers, specialists) today |
+  | `daily.costUsd` | per project | none | US dollars **reported by OpenRouter** for this project's Work today |
+  | `total.outputTokens`, `total.costUsd` | per project | none | the same, summed since `total.since` |
+  | `daily.outputTokens`, `daily.costUsd` | global (all projects) | none | the same sums over every project today |
+  | `workStopAtPercent` | global | 100 | no new Work starts while any Claude or ChatGPT plan window is at or above this percentage |
+  | `discussionStopAtPercent` | global | off (null) | the same rule for discussion replies |
+
+  - **Units.** *Output tokens* = the sum of `work_usage.output`, exactly as each provider reported it (Claude Code's
+    `modelUsage`/`usage`, Codex's thread totals, OpenRouter's usage). Rows whose provider reported no output count as
+    nothing and are listed as "not reported". *Dollars* = the sum of `work_usage.cost_usd`, which **only OpenRouter
+    reports** (its reviewer turns). Claude and ChatGPT plans report tokens and plan-window percentages, never dollars, so
+    their usage never counts towards a dollar budget, and dollars are **never estimated from tokens**. Discussion usage is
+    not counted (budgets are for Work); discussions use the stop-at percentage instead.
+  - **Periods (fixed).** `daily` = the current calendar day in the computer's local time, 00:00 to the next 00:00.
+    `total` = from the moment a total limit is first set (`since`); changing the limit keeps `since`; only the owner's
+    explicit `total.reset` restarts it; clearing both total limits clears it.
+  - **The rule.** A limit is reached when spent ≥ limit. Checked, in a fixed order (project daily, project total, global
+    daily; tokens before dollars), **before every Work start**: a CTO turn (a new process *or* a message to the live one),
+    `worker_spawn`, a restarted worker or a message that starts a worker's next turn (review findings, resume), every
+    reviewer (Claude, Codex and OpenRouter) and every specialist (QA, technical writer). The supervisor refuses any process
+    start with `budget_exhausted` as well, so nothing slips through.
+  - **What a refusal does.** `worker_spawn` returns `budget_exhausted`; a ticket whose next step was refused is paused with
+    the reason `budget_exhausted` and what to redo (`resume_worker` / `request_reviews`); the CTO's pending events wait and
+    its state shows `blocked.reason = 'budget_exhausted'`. The first refusal records **one** open pause per project
+    (`budget_pauses`), which is the Inbox item "Work paused in <project>: daily budget reached" (kind `budget`) and a
+    `budget.updated` bus event (the hook for notifications).
+  - **Running agents finish their current turn.** Nothing running is stopped by a budget; only new turns are refused. A
+    turn in progress can therefore take the spend past the limit by what that turn uses.
+  - **Resume (fixed rule, explicit events only).** When the owner changes a budget, and at local midnight (one timer for
+    the next midnight; nothing polls), every open pause whose project the budget now allows is cleared
+    (`cleared_by = budget_changed | period_rollover`), tickets paused with `budget_exhausted` resume, and the CTO's waiting
+    events are delivered. The owner can also resume a ticket by hand; it pauses again if the budget still refuses.
+  - **Stop-at percentage.** Replaces the hard-coded 100%: a window reported at or above it refuses new Work starts with
+    the gate code `plan_threshold` (100% stays `rate_limited`); tickets pause with `usage_limit` and resume on the next
+    usage update or budget change that allows starts.
+  - **Discussions.** Every reply on a plan (Claude, ChatGPT) goes through the plan gate before launch, but is refused
+    only at a hard limit: a reported window at 100% or more, Claude's `rejected` status, ChatGPT's `limitReached` or
+    ordinary usage not allowed, extra-usage credits in use — plus `discussionStopAtPercent` when the owner set it.
+    Early warnings (Claude's `allowed_warning` status, a window severity other than normal) do **not** refuse a reply;
+    they still stop new Work starts. A
+    refused reply fails with the existing `usage_limit` error (nothing is sent) and closes the automatic chain like a
+    provider-reported limit. OpenRouter replies are not plan-gated (its key limit is enforced by the adapter).
+  - **API.** `GET /budgets` (global settings, all projects' spend today, each project's view), `PATCH /budgets`
+    (`daily`, `workStopAtPercent`, `discussionStopAtPercent`), `GET /budgets/log`; `GET /projects/:id/budget` (settings,
+    spend for `daily` / `total` / `globalDaily`, the current check, the open pause), `PATCH /projects/:id/budget`
+    (`daily`, `total` with optional `reset: true`; `null` clears a limit), `GET /projects/:id/budget/log` (changes with
+    before/after, and the pause history). Every change is validated and logged with before/after.
 
 ### 3.7 Review and merge gates
 1. The worker finishes with a structured report: changed files, tests run, known gaps.
@@ -227,9 +407,10 @@ explicit condition on the ticket holds; nothing is inferred (`server/orchestrato
 - A rule reviewer runs in every review round of the ticket, next to the owner's reviewers, and must approve like them.
   Its review row records `role = 'designer'` (`ticket_reviews.role`, migration 15); merge readiness counts it under that
   role (`Reviewer designer has not reviewed this change.`), the org chart and merge card label it "Designer".
-- The designer reviews against the **approved design**: each `design` link on the item → the linked document version
-  (recorded on the link, else the approved one; the linked section when given) and the mockup versions bound to that
-  approval, rendered as untrusted data in its prompt (`renderDesignContext`). An item without a design link says so, and
+- The designer reviews against the **approved design**: each `design` link on the item → the document's latest approval
+  set (of the version recorded on the link, when it names one): that document version (the linked section when given)
+  and the screen versions approved with it, including screens approved later without a new document version — rendered
+  as untrusted data in its prompt (`renderDesignContext`). An item without a design link says so, and
   the designer is asked to flag it for the owner.
 - S4 adds the security reviewer through the same mechanism (`ticket_reviews.role = 'security'`, labelled "Security").
   Rule conditions read the item, the ticket's explicit flags and the output's changed paths (`git diff --name-only`
@@ -255,6 +436,13 @@ security on, writer off).
   the QA commit (`git diff --name-only <qa> -- <files>`); changed files are restored, the worker is told, and the turn is
   not an output (`qa_tests_protected`, queued for the CTO). After 3 such turns the attempt fails. The CTO can allow
   specific files with `qa_test_change_approve` (audited in `qa_test_changes` with its reason).
+- **What a docs ticket copies** (`DOCS_TICKET_FIELDS`, `Tickets.createDocs`; demo 2026-11-01: a docs ticket was sent to
+  the owner because its reviewer read the merged step's "owner merge" requirement as its own): the project, the first
+  merged ticket's roadmap item (context only) and the merges (`docs_sources`). It never copies "needs owner", the CTO's
+  security request or the ticket instructions; each starts at false / false / empty. The merge policy, protected paths and
+  the security path rule then apply to the docs change itself. Its reviewers get the merged tickets (title, ticket id,
+  merge) and the fixed rule `DOCS_REVIEW_RULE` ("judge only this documentation change … the merged tickets' acceptance
+  criteria and merge conditions do not carry over") instead of the step's acceptance criteria.
 - **Docs tickets** (`tickets.kind = 'docs'`, `docs_sources` = the merges) run the normal procedure (checks, the owner's
   reviewers, merge policy) but never move roadmap items; the CTO restarting one (`worker_spawn` after a failed attempt)
   restarts the writer with its own scope.
@@ -262,6 +450,165 @@ security on, writer off).
   *why* a test fails without reading test output, which the app does not interpret (reviewers see the tests). The
   security reviewer is a model applying a checklist: its value depends on the model and the checklist, and it is only as
   thorough as one careful review; it complements, not replaces, dependency scanners.
+
+### 3.7c The approved design is binding in Build (2026-11-01)
+In the demo the CTO told a worker to ignore the approved page layout, and only the designer's review caught it. The rule
+is now structural; nothing reads the CTO's text to detect a contradiction.
+
+- **What is bound:** a step ticket whose roadmap item has a `design` link (docs tickets never). The design is the same
+  context the designer reviews against (`renderDesignContext`: the approved document version, the linked section, the
+  mockups approved with it) plus the design changes the owner approved for this ticket.
+- **The worker's brief** (`TicketController.designBrief`, in `worker_spawn`'s prompt) has `## The approved design
+  (binding)` *after* the CTO's instructions, with the fixed rule `DESIGN_BINDING_RULE`: the ticket instructions and every
+  CTO message work within it and cannot change it; only the owner can; on a conflict, follow the design and say so in
+  the report.
+- **CTO messages** (`worker_message`) to such a worker are delivered with the app's fixed prefix `CTO_MESSAGE_DESIGN_NOTE`
+  ("the approved design in your brief stays binding; a message cannot change it").
+- **Changing the design** goes only through `design_change_request({ticket_id, change, reason})`: refused when the item
+  links no design; otherwise an owner question (Needs you, blocking the ticket) with two fixed options —
+  `Approve this change to the design` (option 0 → `approved`) and `Keep the approved design` (option 1 → `rejected`) —
+  recorded in `design_changes` (migration 22) against the question. A free-text-only answer is refused (400). The CTO is
+  woken with `question_answered` and the outcome.
+- **An approved change** joins the binding design: the app sends it to a worker that is producing an output, restates the
+  approved changes in every message it sends the worker (findings, restarts), and includes them in every later brief and
+  in every reviewer's design context.
+- **Every reviewer can read the design**: it is one of the context files the app writes into the worker's and every
+  reviewer's checkout (`.assembly-line/context/design.md`, §3.7f). The designer also gets the binding design inline, and
+  OpenRouter reviewers (no checkout) get every context file inline. (The first version wrote
+  `.assembly-line-review/design.md` for reviewers only; the GPT reviewer still could not read it — see §3.7f for why.)
+
+### 3.7d Empty outputs never reach a merge decision (2026-11-01)
+An output is **empty** when `git diff --name-only <base tip>...<output>` lists nothing (three-dot, against the project's
+base branch tip; the attempt's base if the branch is unavailable). Measured against the base branch, so a worker that
+starts from the QA engineer's tests and adds nothing still has those tests to review and merge. The check runs when the
+app commits an output, before checks, reviews or a merge candidate exist, so every output passes it. Fixed outcomes:
+
+| Ticket | Outcome | Why |
+|---|---|---|
+| docs | `cancel` with `reason: 'no_changes'` (phase `cancelled`, the event in the ticket log); the CTO gets `writer_done` with `noChanges`; the worktree is removed | the writer found nothing to change; there is nothing to merge |
+| step | `worker_failed` with `NO_CHANGES_REASON` → the attempt fails: the CTO's revision (attempt 1) or the owner's escalation (attempt 2) | a step's worker must change something; the CTO decides what next |
+
+No new phase was added (the interface already shows `cancelled`); a separate "closed, no changes" phase would be an
+interface change (owner decision).
+
+### 3.7e Reviewers and the project's checks (2026-11-01)
+Reviewers stay read-only (Claude Code: Read/Grep/Glob only; Codex: `read-only` sandbox) and can never change or push the
+branch. In the demo the GPT reviewer tried to run the build in its checkout and got EPERM. Reviewers no longer need to:
+the app already runs the project's check commands on every output, in the worker's worktree at exactly the output's
+commit, under the OS sandbox (O3), before any review. Every reviewer's prompt now has `## The project's checks on this
+commit (run by the app)` with the overall status and each command's exit code and output tail (untrusted), from the
+recorded `ticket_checks` row for that commit; every reviewer system prompt has the fixed line `REVIEWER_CHECKS_LINE`
+("do not try to build, test or change files … judge from those results"). Nothing extra runs: the results are the same
+ones merge readiness uses. (It first said "you cannot run commands", which kept Codex reviewers off their only
+file-reading tool; §3.7f.)
+
+### 3.7f Build agents read the approved documents (2026-11-01)
+In the second Recipe Planner demo nobody in Build could read the spec or the technical design: workers had the roadmap
+summary, acceptance criteria and the CTO's instructions; reviewers had the design for UI items only; the CTO had no
+document tool. Every code ticket was flagged for the owner and the owner pasted ~27k characters into answers by hand.
+Now the documents reach Build by fixed rules (`server/orchestrator/documents.ts`, `BuildDocuments`); nothing reads model
+text.
+
+- **Which documents.** A step ticket's roadmap item → its `spec`, `design` and `tech` links (docs tickets: none). Each
+  link resolves to an **approved** version by one rule (`resolveLink`): the version the link names, if that version is
+  approved; otherwise the document's approved version (with a note that the named one is not approved); no approved
+  version → nothing (a note says so). **Drafts are never given to Build.** A newer version is named ("a newer draft
+  (version N) exists; it is not approved and does not apply"). The linked section is found by its heading path
+  (`findSection`); a section not in that version is noted and the full document is the reference.
+- **Context files.** The app writes one read-only (0444) file per link type that has an approved document into the
+  **worker's worktree** (at `worker_spawn`, and again when a restarted worker's worktree was restored) and **every
+  reviewer's checkout** (owner-selected, designer, security): `.assembly-line/context/spec.md`, `design.md`, `tech.md`
+  (`CONTEXT_FILES`). Each file: a header naming the ticket, the roadmap item and every linked document (title, document id,
+  approved version, section, newer versions); then each linked section; then each approved document in full, once, for
+  reference. `design.md` adds the mockups approved with that version (`setForVersion`, full HTML) and the design changes
+  the owner approved for the ticket (§3.7c). Nothing is written when the directory already exists (the app wrote it
+  earlier, or the commit tracks that path — then reviewers get the documents inline).
+- **Never committed.** `.assembly-line/context/` is reserved for the app: `Worktrees.commitOutput` adds with
+  `:(exclude).assembly-line/context`, and the changed-path lists (`changedSince`, `changedPaths`) leave it out. Claude
+  workers also have `Edit/Write(./.assembly-line/context/**)` in their denied rules.
+- **Briefs and prompts list them.** The worker's brief has `## The approved documents for this item` right after the
+  roadmap item (before the CTO's instructions): each link with document id, approved version, section and its file path
+  (`CONTEXT_FILES_NOTE`: read them before you start). The worker system prompt says the same. Every reviewer's prompt has
+  the same section with the paths in its checkout; OpenRouter reviewers (no checkout) get the files' contents inline.
+- **Every reviewer harness can read them.** Each reviewer system prompt ends with `## How you work in this session`:
+  the harness's read line and submit line (`REVIEWER_READ_LINE`, `REVIEWER_SUBMIT_LINE`, `reviewerSystemPrompt`).
+  - *Why the GPT reviewer could not read the design (problem 3), found from the demo's Codex transcripts and confirmed
+    with live Codex 0.165 turns:* the file was there and readable (Codex's read-only sandbox reads the checkout, dot
+    directories included). But Codex's only file tool is its shell (`exec_command`), and every reviewer system prompt
+    said "You cannot run commands". Across 58 GPT reviews Codex never ran a command: it read files through the owner's own
+    `node_repl` MCP server (`js`, 56 calls) or gave up after `list_mcp_resources` — as in "Render the 7×3 planner grid"
+    ("design.md … was not accessible through the available file-reading tools"). With the old prompt a live turn read the
+    file through `node_repl`; with the new lines it read all three context files with `cat` in its sandbox.
+  - Codex: "Read files with your shell command tool. It runs in a read-only sandbox …; the context files … are inside a
+    dot-directory: use ls -a or rg --hidden". Claude Code: Read/Grep/Glob, open the files by path. OpenRouter: no file
+    tools; everything is in the message.
+- **Every reviewer role submits the same way (problem 7).** The owner-selected reviewer, the designer and the security
+  reviewer each have their role's `review_submit` (Claude Code: over MCP, `mcp__app__review_submit` in `--allowedTools`;
+  OpenRouter: inline tool); Codex submits the role's schema-constrained final message. The security reviewer in the demo
+  ran on Codex, whose system prompt told it to call a `review_submit` tool it does not have ("The review_submit tool was
+  unavailable"). Role prompts now name no mechanism; the harness's submit line does ("that structured message is your
+  review_submit (there is no separate tool to call)"). The org chart labels it "Security review".
+- **When to flag for the owner (problem 11).** Every reviewer system prompt has `FLAG_FOR_OWNER_RULE`: flag only for a
+  protected path or security-sensitive behaviour, a conflict with an approved document that the acceptance criteria do
+  not settle, a deviation from the approved design, or an approved document that is itself wrong; never for what the app
+  already does (checks, merging against the current base and re-running the checks on the merge result, the documents)
+  — a problem the worker can fix is a `request_changes` finding. The app still records whatever is flagged and never
+  reads the reason.
+- **The CTO.** Two read tools (with `describe()` labels): `documents_list` (every project document: id, kind, approved
+  version, newer draft) and `document_read({document_id, section?})` (the approved version or one section of it, never a
+  draft; says when a newer draft exists; refuses other projects' documents; an unknown section lists the sections).
+  `ticket_get` lists the ticket's linked documents (ids, approved versions, sections); the opening brief adds the design
+  links and the project's documents with their approved versions.
+- **Not covered.** QA engineers keep their inline linked spec section (§3.7b) and get no files; docs tickets get none.
+  (Codex agents no longer load the owner's `~/.codex` MCP servers and plugins, e.g. `node_repl` or computer use: since
+  2026-11-02 every Codex process runs on the app's own profile, `CODEX_HOME=<dataDir>/codex`, with no MCP servers,
+  plugins or apps, and its own sign-in — docs/ARCHITECTURE.md §10. A Codex reviewer's only file tool is now its
+  sandboxed shell, as the read line says.)
+
+### 3.7g Parallel tickets, conflicts and changes after approval (2026-11-01)
+Demo 2026-11-01: 9 merges were refused for conflicts in shared files (`src/lib/index.ts`, `web/app.js`); two attempts were
+used up by conflict-only rework; the owner was twice asked to approve a change that could not merge; README edits asked of
+a writer whose ticket awaited merge were lost and the CTO sat idle. Every rule below reads recorded fields or git; nothing
+parses model text, and the app never guesses which files a ticket will touch.
+
+- **Conflict rework does not count.** Whenever git finds that an output conflicts with the base branch tip
+  (`git merge-tree --write-tree --name-only`, `Worktrees.conflictsWith`, or the merge itself), the ticket gets
+  `base_update` with `reason: 'conflict'`: the new base is merged into the worker's worktree (conflict markers left in the
+  files) and the worker resolves them as the next output. That output is recorded with `ticket_outputs.reason =
+  'conflict'` (migration 28) and is not counted toward the 3 outputs (`TicketState.conflictReworks`; `countedOutputs =
+  output − conflictReworks`). The worker's message says so. **Cap:** `MAX_CONFLICT_REWORKS = 3` in a row
+  (`conflictStreak`, reset by any other rework and by a new attempt) are free; the next conflict counts like any rework
+  and the CTO gets `conflict_rework_limit` (batched) to serialise the colliding tickets. Checks failing on the merge
+  result (`reason: 'checks'`) are real rework and count. The CTO gets `conflict_rework` (queued) for each one.
+- **Where conflicts are found** (`ConflictWhen`): before an output's checks (so it is rebased before it is reviewed;
+  `base_update` is allowed from `checking` for a conflict), before it is offered for a merge decision (merge readiness),
+  after another merge or revert moved the base (every undecided candidate is checked again, `recheckCandidates`; those
+  held by a block wait as they are), at the owner's approval, and when merging.
+- **The owner is only offered changes that apply.** A change that does not apply cleanly to the current tip never becomes
+  an `awaiting_owner` (or `ready_to_merge`) candidate, so it is not in the Inbox or the decision bar. Approving is checked
+  again against the tip first (`MergeExecutor.ownerDecide`, now async): if it conflicts, nothing is queued or merged, the
+  ticket goes back as a conflict rework, and the 409 says so plainly ("Not merged: this change no longer applies cleanly
+  to main (now …), which moved after it was reviewed; it conflicts in … Nothing is waiting for you on this ticket now.").
+  A base that moved by the owner's own sync is caught at approval and at merge, not before (the sync does not re-check
+  candidates).
+- **Changed files, exact.** Each output records the paths it changes (`ticket_outputs.changed_paths`, `git diff
+  --name-only <tip>...<output>` when committed — the same diff that decides an empty output, §3.7d). The CTO's brief,
+  `tickets_list` and `ticket_get` show each open ticket's latest changed files and the **shared files** (changed by more
+  than one open ticket, with the tickets). Two fixed rules in the CTO's prompt: (1) do not start a ticket whose likely
+  files — the CTO's judgement, not the app's — overlap an open ticket's changed files unless it is needed now; (2) when two
+  open tickets change the same file, merge them one at a time and let the other be rebased before it is reviewed or
+  offered (the app enforces the rebase when they conflict, above).
+- **No work for a worker whose output is past it.** Fixed rule (chosen over recording late edits as a new output, which
+  would silently replace an approved candidate): `worker_message` to a ticket attempt's worker is delivered only while
+  that attempt is current and its ticket is **working**. In `checking`/`reviewing` it is refused (the findings come back
+  by themselves); in `awaiting_merge` it is refused with the way forward: `ticket_rework({ticket_id, findings})`, which
+  withdraws the candidate (`superseded`), sends the findings to the same worker as its next output (counted, like a
+  review finding; the attempt fails after output 3) and checks and reviews it again. Other phases: "takes no more work".
+  Agents that are not an attempt's worker (the QA engineer) are unaffected.
+- **Every unrecorded turn wakes the CTO:** `worker_finished` with `procedureHandles: false` (§3.4).
+- **Revert of a docs ticket:** a docs ticket has no step of its own, so a revert changes no roadmap item (it used to set the
+  first merged step back to Ready); the owner's confirmation and the CTO's `merge_reverted` message say which by
+  `tickets.kind`.
 
 ## 4. Org chart
 
@@ -284,8 +631,10 @@ security on, writer off).
 | Transcript | The app's own copy of the event stream (`agent_events`). Claude's `.jsonl` files are only a fallback. |
 
 ### 4.3 UI
-Build › Team has two views of the same explicit fields, toggled **Table | Chart** (remembered per project); the rules
-live in `web/src/teamModel.ts` (pure, tested).
+Build › Agents (formerly Team) has two views of the same explicit fields, toggled **Table | Chart** (remembered per
+project); the rules live in `web/src/teamModel.ts` (pure, tested). One ticket's details live only in Build › Tickets
+(docs/DESIGN.md → Build); the CTO only in Build › CTO. The side pane below is now the Agents workspace's right column and
+holds an agent's transcript; ticket and CTO boxes open those views.
 - **Table:** one line per agent on fixed columns (Agent 22 · Task · Model 18 · Effort 7 · State 15 · Time 8 · Out 6 ·
   Cached 7 ch; Effort then Model move into the row tooltip below ~124/110 ch), grouped:
   - **Waiting for you** — the ticket's latest merge is `awaiting_owner`, it is `escalated`, it is paused
@@ -320,8 +669,9 @@ live in `web/src/teamModel.ts` (pure, tested).
   (pipeline, roadmap item with spec/design links, the main action with the merge's reasons or the blocking question,
   acceptance criteria with the QA test covering each, every attempt › output with commit, checks and each review's
   verdict and findings, the merge card, branches and the CTO's instructions), an **agent** (transcript, reply box) or
-  the **CTO** (chat, questions, decisions, notes; earlier processes in a picker). Deep links: `/build/team/t/<ticket>`,
-  `/a/<agent>`, `/cto`. With the pane open, arrow keys move the selection and the pane follows (URL replaced, not
+  the **CTO** (chat, questions, decisions, notes; earlier processes in a picker). (Redesign: ticket and CTO details moved
+  to Build › Tickets and Build › CTO; deep links are `/build/tickets/t/<ticket>`, `/build/agents/a/<agent>`, `/build/cto`,
+  and the old `/build/team/…` links redirect.) With the pane open, arrow keys move the selection and the pane follows (URL replaced, not
   pushed); Enter moves focus into the pane, Esc returns to the box, Esc again closes; ⌥Enter toggles full width.
 - **Done vs Stopped:** "Done" when the agent completed, or the app stopped its idle process after a successful turn
   (`stoppedBy: 'app'` and `meta.lastResult` a success — recorded from Claude's `result` and from Codex's
@@ -457,7 +807,7 @@ Each milestone ends with automated tests on fake CLIs (no subscription use), plu
 - **Fresh sessions (explicit triggers only):** first use; the owner's Reset (`POST /projects/:id/cto/reset`); a top-level roadmap phase becoming Done; the session reaching the owner's compaction limit (`compact_boundary` events counted). Rotation waits for the current turn to end. A fresh session's first message is the brief (`GET /projects/:id/cto/brief` shows it) followed by the events; its sections are always, in order: Project charter (with spec links from the roadmap), Roadmap and tickets, Active agents, Open questions to the owner, Decisions (pinned plus the latest 20 still in force), Your notes, Your recent status posts (latest 5).
 - **Wake queue (`cto_events`):** owner chat messages, `@CTO` mentions, answers to its questions, the ticket procedure's events, and ticket-bound workers finishing a turn, failing or waiting for input (agents started without a ticket never wake it). Whether an event wakes the CTO is decided by the wake policy (§3.4): immediate, batched over 10 s, or queued for the next wake. Each fact has a dedupe key, so it is queued once. A turn claims every pending event in one transaction; events arriving mid-turn wait and go out together when the turn's `result` arrives. If the process dies mid-turn, the turn is marked failed and the owner is told in the CTO chat; its events are **not** re-delivered, so no action is taken twice. A start that fails (refused billing source, usage gate, CLI problem) puts its events back and is retried only when something new happens (an event, Work mode on, a usage update). The only timer is the fixed 10-second batching window; nothing polls.
 - **Tools** (`mcp__app__<name>`): read: `roadmap_get`, `tickets_list`, `ticket_get`, `runs_list`, `run_get`, `run_transcript_tail`, `git_branch_status`, `usage_get`. Act (refused while Work mode is off): `ticket_create`, `ticket_update` (title, instructions, escalate), `worker_spawn`, `worker_message`, `worker_stop`, `review_request` (recorded in `cto_review_requests`; run in O3; any model, O4), `status_post`, `question_ask`, `decision_record`, `notes_write`, `discussion_reply`, and from O4 `merge_ticket`. No file-writing tool and nothing that pushes. CI results arrive as `ci_completed` events (O3); there is no `pr.get` (nothing is pushed).
-- **`worker_spawn`:** starts attempt 1 of an open ticket (`start`) or the next attempt after a failed one (`cto_revised`); creates `al/<ticket>-<attempt>` from the repository's synced commit, starts the worker in it, then advances the ticket and records the attempt. Refusals: `rate_limited` (usage gate), `ticket_locked` (any other phase, paused, or the roadmap item no longer Ready), `work_mode_off`, `no_repository`, `invalid`. `concurrency_full` is never returned (no cap, §6); `budget_exhausted` is reserved for per-ticket budgets, which are not built yet. A refused or failed start removes the worktree and its branch. `max_turns` becomes `--max-turns`; `token_cap` stops the worker when the summed reported tokens of its tree exceed it, and wakes the CTO.
+- **`worker_spawn`:** starts attempt 1 of an open ticket (`start`) or the next attempt after a failed one (`cto_revised`); creates `al/<ticket>-<attempt>` from the repository's synced commit, starts the worker in it, then advances the ticket and records the attempt. Refusals: `rate_limited` (usage gate), `ticket_locked` (any other phase, paused, or the roadmap item no longer Ready), `work_mode_off`, `no_repository`, `invalid`. `concurrency_full` is never returned (no cap, §6); `budget_exhausted` when the owner's Work budget for the project (or all projects) is reached (§3.6). A refused or failed start removes the worktree and its branch. `max_turns` becomes `--max-turns`; `token_cap` is stored with the attempt and stops the worker when the summed reported tokens of the attempt's worker trees exceed it, and wakes the CTO.
 - **Memory:** `cto_decisions` (decided by owner or CTO; superseding links both ways; the CTO cannot supersede an owner decision), `cto_notes` (≤ 2000 characters each, empty body deletes) with `cto_notes_log` recording every change by either side, `cto_questions` (options, blocked tickets, answer), `cto_status_posts` (linked to the turn and the event sequence numbers that woke it), `cto_messages` (the CTO chat: owner, CTO = each turn's `result` text, app notices), `cto_turns`.
 - **`@CTO` in discussions:** the engine treats `CTO` as an extra handle with the same leading-mention rule as participants (a group participant with the handle `CTO` takes precedence). With Work mode off the message is refused (409). The owner's message is stored with `meta.askedCto` and no participant targets unless others were also addressed. The CTO answers with `discussion_reply`, which posts an agent message with the synthetic participant id `cto` (`meta.cto`), threaded under the owner's message; one reply per mention. Other models see it as "CTO" in their transcript.
 - **Owner API:** `GET /projects/:id/cto` (settings, session, chat, questions, decisions, notes, status posts, review requests, turns), `POST /projects/:id/cto/messages` (409 unless Work mode is on), `PATCH /projects/:id/cto/settings`, `POST /projects/:id/cto/reset`, `GET /projects/:id/cto/brief`, `GET /projects/:id/cto/events`, `POST /projects/:id/cto/decisions`, `POST /cto/decisions/:id/pin`, `PUT /projects/:id/cto/notes/:key`, `GET /projects/:id/cto/notes/log`. Open questions appear in `GET /projects/:id/review` under `questions` (and in its `count`); `POST /cto/questions/:id/answer` takes `option` (index) and/or `text`. Bus event: `cto.updated`.
@@ -486,7 +836,7 @@ Each milestone ends with automated tests on fake CLIs (no subscription use), plu
 - **Check commands** run in the attempt's worktree under macOS `sandbox-exec` (the mechanism Claude Code's sandbox uses there): writes only in the worktree and a private temp dir, never its `.git`; no network, localhost included; credential stores and the app's data unreadable. Not macOS → workers that need checks are refused and checks pause the ticket (`waiting_for_owner`); never run unsandboxed. No commands configured → recorded `not_configured` (the procedure continues; the change is never CTO-mergeable).
 - **Verdicts are typed, never read from prose.** Claude Code reviewers call `review_submit` over the app's MCP endpoint; OpenRouter reviewers get the same function tool; Codex reviewers answer with the turn's `outputSchema` (Codex app-server `TurnStartParams.outputSchema`), accepted only if the whole final message is JSON passing the same strict validation. A reviewer that ends without a valid verdict fails its review. Reviewers read a throwaway detached checkout of exactly the reviewed commit, plus the diff in their prompt; OpenRouter reviewers see only the diff.
 - **A failed review is not the worker's failure:** the ticket pauses (`review_failed`) and the CTO is told; the CTO (`ticket_resume`) or the owner (`POST /tickets/:id/resume`) re-runs the round. Pauses for the owner (`owner_stopped`, `waiting_for_owner`) are resumed only by the owner.
-- **Usage limits:** a reviewer or restarted worker refused by the usage gate, a Claude turn ending with `api_error_status` 429 or after a `rejected` rate-limit event, or a Codex turn failing with `usageLimitExceeded`/`rateLimitExceeded` pauses the ticket (`usage_limit`) with what to redo; it resumes by itself on the next usage update that allows starts. A Claude turn ending with `error_max_turns` is judged as that output (the turn limit is the worker's budget).
+- **Usage limits:** a reviewer or restarted worker refused by the usage gate, a Claude turn ending with `api_error_status` 429 or after a `rejected` rate-limit event, or a Codex turn failing with `usageLimitExceeded`/`rateLimitExceeded` pauses the ticket (`usage_limit`) with what to redo; it resumes by itself on the next usage update that allows starts. A Claude turn ending with `error_max_turns` is judged as that output (the turn limit is the worker's budget). A reached owner budget (§3.6) pauses the ticket with `budget_exhausted` instead; it resumes when the budget allows Work again.
 - **Owner stop:** a worker stopped by the owner, the CTO or Work mode off pauses the ticket (`owner_stopped`); on resume a new process continues the same Claude session in the same worktree (a Codex worker gets a fresh thread with the ticket again).
 - **Merge readiness** after every reviewer approves: `evaluateMerge` on the output's commit (changed paths and clean apply via `git diff --name-only` / `git merge-tree` against the project's base branch in the clone, O4). Eligible under `cto_merges_eligible` → `ready_to_merge`; otherwise `awaiting_owner` with the reasons, listed in `GET /projects/:id/review` under `merges`. Merging itself is O4. "Needs owner" is a ticket flag: the owner sets or clears it (`POST /tickets/:id/needs-owner`); the CTO can only set it (`ticket_update needs_owner: true`).
 - **CTO events:** `ci_completed`, `review_verdict`, `review_failed`, `attempt_failed`, `ticket_escalated`, `ticket_paused`, `merge_readiness`. Reviewer processes no longer wake the CTO by themselves. `review_request` now runs an extra, advisory review on the latest output; the owner's selected reviewers decide.
@@ -509,11 +859,16 @@ Each milestone ends with automated tests on fake CLIs (no subscription use), plu
 - **The base branch** starts at the synced commit and fast-forwards to it whenever the synced commit descends from it (e.g. after the owner pulled merged work and pushed); it never rewinds. New attempts start from it, so later tickets build on earlier merges. Clean-apply checks and `git_branch_status` use it too.
 - **The executor re-checks at merge time, from recorded facts:** every merge-policy reason is evaluated again against the current base. A CTO merge needs none. An owner approval records the reason codes it was shown (`override_codes`) and covers exactly those; any new reason (e.g. a protected path added meanwhile) voids the approval and the candidate goes back to the owner with the reasons. Codes: `policy_owner`, `no_reviewers`, `reviewer_missing:*`, `reviewer_changes:*`, `reviewer_flag:*`, `ci_failed`, `ci_pending`, `ci_not_configured`, `not_clean`, `protected:<path>`, `needs_owner`, `repo_unavailable`, `git_error`.
 - **Merge, then checks on the merge result,** in the scratch worktree under the same OS sandbox. When the merge result has exactly the reviewed output's tree and its checks passed, they are not run twice (`same_tree`). No check commands → `not_configured` (only an owner override can merge then).
-- **Conflicts, or checks failing on the merge result → back to the worker** (`base_update`): the candidate is `refused`, the new base is merged into the worker's worktree with `git merge --no-commit` (conflicts stay marked in the files), the attempt's base moves to it, and the worker gets the conflicting files or the failing check as findings for its next output. That counts as an output under the attempt procedure; at output 3 the attempt fails as usual. An owner override of `ci_failed` also covers checks failing on the merge result.
-- **Owner reject** (`POST /tickets/:id/merge {decision:'reject', commitSha, note}`): the note goes to the worker as the next output's findings (same procedure). **Owner approve** (`{decision:'approve', commitSha, note?}`) returns at once; the merge runs in the project's queue. A commit SHA that is not the current candidate is refused (409).
+- **Conflicts, or checks failing on the merge result → back to the worker** (`base_update`): the candidate is `refused`, the new base is merged into the worker's worktree with `git merge --no-commit` (conflicts stay marked in the files), the attempt's base moves to it, and the worker gets the conflicting files or the failing check as findings for its next output. Failing checks count as an output under the attempt procedure (at output 3 the attempt fails as usual); a conflict is a conflict rework that does not count (up to 3 in a row, §3.7g), and conflicts are now also found before checks, before the owner is offered the change and after each merge. An owner override of `ci_failed` also covers checks failing on the merge result.
+- **Owner reject** (`POST /tickets/:id/merge {decision:'reject', commitSha, note}`): the note goes to the worker as the next output's findings (same procedure). **Owner approve** (`{decision:'approve', commitSha, note?}`) is first checked against the current base tip (a change that no longer applies is refused with a plain 409 and goes back to its worker, §3.7g); otherwise it returns at once and the merge runs in the project's queue. A commit SHA that is not the current candidate is refused (409).
 - **Done:** checks passed (or same tree) → the orchestrator sets Done with evidence `{mergeCommit, checksPassed: true}`. An owner-approved merge without passing checks is the owner's own Done, recorded with `{mergeCommit, checksPassed: false}`.
-- **After a merge:** the attempt's worker stops, its worktree and branch are removed (the merge commit keeps the history), the CTO gets a `merged` event. Earlier failed attempts keep their branches.
-- **Revert** (owner, `POST /tickets/:id/revert`): a `git revert -m 1` commit on the base branch, made the same way; the candidate becomes `reverted`, the roadmap item goes back to Ready, the CTO gets `merge_reverted`.
+- **After a merge:** the attempt's worker stops, its worktree and branch are removed (the merge commit keeps the history), the CTO gets a `merged` event, and every other undecided candidate is checked against the new tip (one that conflicts goes back to its worker, §3.7g). Earlier failed attempts keep their branches.
+- **Revert** (owner, `POST /tickets/:id/revert`): a `git revert -m 1` commit on the base branch, made the same way; the candidate becomes `reverted`, a step ticket's roadmap item goes back to Ready (a docs ticket has none; §3.7g), the base's other candidates are checked for conflicts again, the CTO gets `merge_reverted`.
+  A revert that conflicts with later changes (2026-11-01) is aborted in its scratch checkout (nothing committed, the base
+  branch unchanged) and refused with 409 and a plain message: the conflicting files, the later merges of this project
+  (merged after it) whose merge commits changed them — ticket title, id and merge commit, newest first — any other later
+  changes, and what the owner can do (revert those later merges first, newest first, then this one; or keep it and ask
+  the CTO for a ticket that removes the change). Never git's raw output.
 - **One merge per project at a time,** in request order (a per-project queue; reverts queue too). The CTO's `merge_ticket` waits for its result; the owner's approval does not.
 - **Re-evaluation:** changing the orchestrator settings or a ticket's "needs owner" flag evaluates every undecided candidate again (a new candidate replaces the old one, `superseded`).
 - **CTO events:** `merged`, `merge_refused`, `merge_rejected`, `merge_reverted`.

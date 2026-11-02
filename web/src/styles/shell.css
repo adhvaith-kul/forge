@@ -1,0 +1,355 @@
+/* The shell (docs/DESIGN.md → How to build a stage body): PageHeader, SplitView, ChatLayout, RoomConversation, the sidebar's
+   navigation rows, the Inbox, the Library and the command palette. Tokens only; imported once in main.tsx. */
+
+/* ---------- page frame: every page's <main className="chat page-main"> ---------- */
+.page-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; container: page / inline-size; }
+
+/* ---------- PageHeader: Claude Code's top bar ----------
+   One 45px row with a hairline under it: the breadcrumb, the view tabs (underlined, like Conductor's session tabs), then
+   the page's controls on the right. 8px insets on both ends (Claude's); every control is 28px. */
+.page-head { display: flex; align-items: stretch; gap: var(--sx-3); height: var(--bar-h); flex: none; padding: 0 var(--s-2);
+  border-bottom: 1px solid var(--line-strong); background: var(--surface); min-width: 0; }
+.page-head > * { align-self: center; }
+/* Shown while the sidebar is hidden: collapsed, or a narrow window (its overlay). */
+.page-head-sidebar { display: none; }
+.app.sidebar-collapsed .page-head-sidebar { display: inline-grid; }
+/* The breadcrumb, `◆ Project ▾ / Stage / Chapter n ▾` (Claude.ai's "Projects / Name ▾"). Every segment has 8px of side
+   padding, so the first segment's text sits on the 16px pane gutter (8px inset + 8px) and the "/" gets 8px each side. */
+/* Only the object segment shrinks (it truncates first); the project and page segments keep their size. If the header's
+   other parts still leave too little room, the breadcrumb clips at its own edge (never under the tabs); pages fold their
+   controls by container rules so that it does not come to that (build.css). The clip margin keeps focus rings whole. */
+.crumbs { min-width: 0; flex: 0 1 auto; overflow: clip; overflow-clip-margin: 4px; }
+.crumbs > ol { display: flex; align-items: center; min-width: 0; margin: 0; padding: 0; list-style: none; }
+.crumb { display: flex; align-items: center; min-width: 0; flex: none; }
+.crumb:empty { display: none; }
+.crumb + .crumb::before { content: "/"; flex: none; color: var(--ink-3); font-size: var(--text-crumb); }
+.crumb-object { flex: 0 1 auto; }
+.crumb-title, .crumb-text { margin: 0; padding: 0 var(--s-2); font-size: var(--text-crumb); line-height: var(--lh-ui); white-space: nowrap;
+  overflow: hidden; text-overflow: ellipsis; }
+.crumb-title { font-weight: var(--w-medium); color: var(--ink); }
+.crumb-text { color: var(--ink-2); }
+/* A segment with a menu: Claude's title button (28px, 14px, radius 8), quiet until hovered. */
+.crumb-btn { display: inline-flex; align-items: center; gap: 1ch; min-width: 0; max-width: 100%; height: var(--row); padding: 0 var(--s-2);
+  border-radius: var(--r-control); color: var(--ink-2); font-size: var(--text-crumb); line-height: var(--lh-ui); white-space: nowrap;
+  transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease); }
+.crumb-btn:hover, .crumb-btn[aria-expanded="true"] { background: var(--surface-hover); color: var(--ink); }
+.crumb-btn > svg { flex: none; color: var(--ink-3); }
+/* The project segment: its mark and name in ink (the place you are in). */
+.proj-switch { color: var(--ink); font-weight: var(--w-medium); }
+.proj-switch-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.page-head-meta { flex: none; font-weight: var(--w-regular); font-size: var(--text-small); color: var(--ink-3); }
+/* View tabs: text, the current one in ink with a 2px sand rule on the header's bottom edge. */
+.page-head-views { flex: none; align-self: stretch; display: flex; }
+.page-head .segmented { align-self: stretch; height: auto; gap: var(--sx-4); padding-left: var(--sx-2); }
+.page-head .segmented button { position: relative; height: 100%; padding: 0 .25ch; border-radius: 0; background: none; color: var(--ink-3); font-weight: var(--w-regular); }
+.page-head .segmented button:hover:not(:disabled):not([aria-checked="true"]) { background: none; color: var(--ink); }
+.page-head .segmented button[aria-checked="true"] { background: none; color: var(--ink); }
+.page-head .segmented button[aria-checked="true"]::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; background: var(--accent); }
+.page-head-spacer { flex: 1 1 0; min-width: 0; }
+/* Every control in a bar is one height, 28px (Claude Code's top bar), and bars keep an 8px inset on the right (Claude's). */
+:is(.page-head, .cl-bar, .sv-panel-head) :is(.btn-sm, .chip, .select-trigger.is-sm) { height: var(--row); }
+:is(.page-head, .cl-bar, .sv-panel-head) .icon-btn { width: var(--row); height: var(--row); }
+.page-head-actions { display: flex; align-items: center; gap: var(--gx-4); flex: none; }
+.page-head-activity { display: inline-flex; align-items: center; gap: 1ch; flex: none; font-size: var(--text-small); color: var(--ink-2); }
+.page-head-live { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+/* Counts after a tab or filter: a plain number in ink-3; amber when it waits for you. */
+.seg-count { margin-left: .75ch; color: var(--draft); font-size: var(--text-small); font-weight: var(--w-medium); font-variant-numeric: tabular-nums; }
+/* A page narrower than 900px: the object segment hides and the project shows its mark only (its name stays its
+   accessible name); below 640px the meta goes too. */
+@container page (max-width: 899px) { .crumb-object { display: none; } .proj-switch :is(.proj-switch-name, svg) { display: none; } }
+@container page (max-width: 640px) { .page-head-meta { display: none; } }
+@container page (max-width: 520px) { .page-head-activity > span:not(.page-head-live) { display: none; } }
+
+/* ---------- SplitView (ui/SplitView.tsx): a main area and a side panel on the right (Build) ---------- */
+.sv { --sv-share: 0.382; position: relative; flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); }
+/* A reading panel: its share of the layout, kept within 360–760px and leaving the main area ≥ 480px. A list panel: 320px. */
+.sv-docked.is-open { grid-template-columns: minmax(0, 1fr) 0 clamp(360px, calc(var(--sv-share) * 100%), max(360px, min(760px, calc(100% - 480px)))); }
+.sv-docked.sv-list.is-open { grid-template-columns: minmax(0, 1fr) var(--panel-w); }
+.sv.is-collapsed { grid-template-columns: minmax(0, 1fr) 36px; }
+.sv-main, .sv-panel { min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; background: var(--canvas); }
+.sv-panel { border-left: 1px solid var(--line); }
+/* Claude's panel bar: 45px with its hairline, 28px controls, 8px insets; a plain title's text sits 8px further in (as in a control). */
+.sv-panel-head { display: flex; align-items: center; gap: var(--sx-2); height: var(--bar-h); flex: none; padding: 0 8px; border-bottom: 1px solid var(--line); }
+.sv-panel-title > .pane-title { padding-left: 8px; }
+.sv-panel-title { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--sx-2); font-size: var(--text-ui); white-space: nowrap; overflow: hidden; }
+.sv-panel-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.sv-rail { display: flex; justify-content: center; padding-top: var(--py-6); border-left: 1px solid var(--line); }
+.sv-overlay .sv-panel { position: fixed; top: var(--gap-pane); right: var(--gap-pane); bottom: var(--gap-pane); width: min(480px, calc(100vw - 2 * var(--gap-pane)));
+  z-index: 30; border: 1px solid var(--frame); border-radius: var(--r-card); box-shadow: 0 8px 32px rgb(0 0 0 / .25); }
+.sv-scrim { position: fixed; inset: 0; z-index: 29; background: var(--scrim); }
+/* A pane's title text (panel headers, the output bar). */
+.pane-title { font-weight: var(--w-medium); color: var(--ink); overflow: hidden; text-overflow: ellipsis; }
+
+/* ---------- ChatLayout (ui/ChatLayout.tsx): the conversation with the stage's output — chat, split or full view ----------
+   Both panes stay in the tree in every view; grid areas and visibility place them. */
+.cl { --cl-share: 0.618; container: cl-root / inline-size; position: relative; flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-areas: "chat"; }
+/* Split: the output on the right at its share (≈ 62%), the chat keeps ≥ 360px and the output ≥ 420px. */
+.cl.is-split { grid-template-columns: minmax(360px, 1fr) 0 clamp(420px, calc(var(--cl-share) * 100%), calc(100% - 360px)); grid-template-areas: "chat handle output"; }
+.cl.is-output { grid-template-areas: "output"; }
+.cl-chat, .cl-output { min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; background: var(--canvas); }
+.cl-chat { grid-area: chat; }
+/* Chat view: the output is closed ([hidden]; the display rule above would otherwise keep it on screen). */
+.cl-output[hidden] { display: none; }
+/* The output pane is a container (cl-out) for its bar: the bar's own parts fold by the pane's width (e.g. Plan's views
+   inline from 900px, a select below; Design's screens-list toggle from 720px, where the list can show). */
+.cl-output { grid-area: output; container: cl-out / inline-size; }
+.cl.is-split .cl-output { border-left: 1px solid var(--line); }
+.cl-output-body { flex: 1; min-height: 0; display: flex; flex-direction: column; container: output / inline-size; }
+/* The output's one bar (ChatGPT's document toolbar; decision 2): its views (underlined tabs) or name, its state, the
+   stage's one strong action, then Full view and Close — 45px (Claude's bar), 28px controls, 16px in on the left and 8px
+   on the right (Claude's insets). The output fills the slot (OutputBar, a portal; display: contents keeps its parts in
+   this row); a .spacer pushes what follows to the right. Nothing wraps into a second row: the parts are sized and
+   folded by container queries so the row fits (scripts/check-layout.mjs measures it). */
+.cl-bar { display: flex; align-items: center; gap: var(--sx-2); height: var(--bar-h); flex: none; padding: 0 var(--s-2) 0 var(--gutter); border-bottom: 1px solid var(--line); }
+.cl-bar-main { flex: 1; min-width: 0; align-self: stretch; display: flex; align-items: center; gap: var(--s-2); font-size: var(--text-ui); white-space: nowrap; overflow: hidden; }
+.cl-bar-main > *, .cl-bar-slot > * { flex: none; }
+.cl-bar-main > .spacer, .cl-bar-slot > .spacer { flex: 1 1 0; min-width: 0; }
+.cl-bar-slot { display: contents; }
+.cl-bar-controls { display: inline-flex; align-items: center; gap: var(--gx-2); flex: none; }
+/* View switches in the bar are underlined tabs, like the page bar's (principle 5): the current one in ink with a 2px
+   sand rule on the bar's bottom edge. */
+.cl-tabs { align-self: stretch; display: flex; margin-left: calc(-1 * var(--s-1)); }
+.cl-tabs .segmented { align-self: stretch; height: auto; gap: var(--s-4); padding: 0 var(--s-1); }
+.cl-tabs .segmented button { position: relative; height: 100%; padding: 0 .25ch; border-radius: 0; background: none; color: var(--ink-3); font-weight: var(--w-regular); font-size: var(--text-ui); }
+.cl-tabs .segmented button:hover:not(:disabled):not([aria-checked="true"]) { background: none; color: var(--ink); }
+.cl-tabs .segmented button[aria-checked="true"] { background: none; color: var(--ink); }
+.cl-tabs .segmented button[aria-checked="true"]::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; background: var(--accent); }
+@container cl-out (max-width: 679px) { .cl-tabs .segmented { gap: var(--s-3); } }
+/* Filters and modes in the bar are grey segmented pills at the bar's 28px. */
+.cl-bar .segmented button { height: var(--row); }
+.cl-bar .cl-tabs .segmented button { height: 100%; }
+/* The page header's status chip (OutputChip, chat view): the output's name and state, a dot for what waits (amber) or is
+   approved (green); it opens split. */
+.cl-chip { gap: 1ch; max-width: 40ch; font-weight: var(--w-regular); color: var(--ink-2); }
+.cl-chip:hover { color: var(--ink); }
+.cl-chip-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.cl-chip-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; }
+.cl-chip-dot.is-draft { background: var(--draft); }
+.cl-chip-dot.is-approved { background: var(--approved); }
+@container page (max-width: 760px) { .cl-chip { max-width: 22ch; } }
+/* A document's line in the bar (DocumentsTab): a hairline after the views, then its title (it gives way first). */
+.doc-line-sep { width: 1px; height: 16px; background: var(--line-strong); }
+.cl-bar .doc-select { flex: 0 1 auto; min-width: 8ch; max-width: 32ch; margin-left: 0; }
+.cl-bar .doc-select .select-value { overflow: hidden; text-overflow: ellipsis; }
+.cl-bar .doc-title { flex: 0 1 28ch; min-width: 8ch; margin-left: 0; height: var(--row); }
+@container cl-out (max-width: 679px) { .cl-bar .doc-line-sep ~ .status { display: none; } }
+/* A document in the output (Design's Document, Plan's Technical design) reads at ChatGPT's 16/26 once the output is
+   600px wide; a narrower output keeps the pane size, 15/24. */
+@container output (min-width: 600px) { .cl-output .docs :is(.doc-prose .md, .doc-prose.md) { font-size: var(--text-doc); line-height: var(--lh-doc); } }
+/* Full view: each output's scroll area ends with the floating message box's height (--cl-foot, measured by ChatLayout)
+   plus a 32px gap of space, so its last lines can scroll clear of the box (ChatGPT). */
+.cl.is-output .cl-output-body :is(.spec-page, .doc-scroll, .pl-scroll, .design-board, .design-viewport, .design-compare, .design-notes-body, .pl-details) {
+  padding-bottom: calc(var(--cl-foot, 0px) + var(--s-8)); }
+.cl-handle { grid-area: handle; }
+/* Full view: the chat stays where it is, invisible and click-through, except its message box, which floats over the
+   bottom of the output (ChatGPT's full view) in the document's column: 768px centred (A4), the same box as .spec-page's
+   and .doc-scroll's content, whose scroll areas reserve the same scrollbar gutter. Scroll position and a draft survive. */
+.cl.is-output .cl-chat { grid-area: output; z-index: 5; visibility: hidden; pointer-events: none; background: none; }
+.cl.is-output .cl-chat .conv-col { width: min(var(--doc-w), calc(100% - 2 * var(--gutter))); margin-inline: auto; }
+/* With the spec's outline on the left (and its mirror track on the right), the document column is narrower: match it. */
+@container cl-root (min-width: 736px) {
+  .cl.is-output:has(.spec-outline:not(.is-empty)) .cl-chat .conv-col {
+    width: min(var(--doc-w), calc(100% - 2 * var(--gutter) - 2 * (var(--outline-w) + var(--outline-gap)))); }
+}
+.cl.is-output .cl-chat .composer { visibility: visible; pointer-events: auto; background: var(--canvas); }
+/* An empty chapter's starters sit under the box in chat and split view; full view shows the box alone, so they leave the
+   layout (hidden but still in it, they held the box ~110px above the bottom over the document). */
+.cl.is-output .cl-chat .conv-foot > .starters { display: none; }
+.cl.is-output .cl-chat .composer-box { box-shadow: inset 0 0 0 1px var(--box-line), 0 8px 28px rgb(0 0 0 / .28); }
+
+/* The drag handles: a zero-width grid track with a 9px hit area over the border. */
+:is(.sv-handle, .cl-handle) { position: relative; z-index: 3; width: 0; cursor: col-resize; touch-action: none; }
+:is(.sv-handle, .cl-handle)::before { content: ""; position: absolute; top: 0; bottom: 0; left: -4px; width: 9px; }
+:is(.sv-handle, .cl-handle)::after { content: ""; position: absolute; top: 0; bottom: 0; left: -1px; width: 2px; background: transparent; transition: background var(--t-fast) var(--ease); }
+:is(.sv-handle, .cl-handle):hover::after, :is(.sv, .cl).is-dragging :is(.sv-handle, .cl-handle)::after { background: var(--line-strong); }
+:is(.sv-handle, .cl-handle):focus-visible { outline: none; }
+:is(.sv-handle, .cl-handle):focus-visible::after { background: var(--accent); }
+:is(.sv, .cl).is-dragging { cursor: col-resize; user-select: none; }
+/* A document's reading view (Design's Document, Plan's Technical design). */
+.doc-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; }
+.doc-scroll > .docs-body { max-width: calc(var(--doc-w) + 2 * var(--gutter)); margin-inline: auto; }
+
+/* ---------- RoomConversation (and the CTO's conversation, build/Cto.tsx) ----------
+   One column per conversation (docs/DESIGN.md → Alignment, A1–A6). .conv-col, inside the scroll area, is the only box
+   that sets the column: the messages, cards and notices fill it, and its sticky footer (.conv-foot: the activity line
+   and the composer) sits in it too, so everything shares the scroll area's content box. A classic scrollbar narrows
+   that box for all of them at once and can never shift the message box against the text (A2). Lengths are px (A6).
+   Placement (A5), one explicit container query on the chat area: when the pane has room for the 676px column, a 16px
+   gutter and the map's 28px rail on both sides (plus 16px for a classic scrollbar: 780px), the column is centred and the
+   rail sits in the right margin, a gutter from the text. Narrower, the column starts at the 16px gutter and ends where
+   the rail begins (16px from the edge when there is no map), at most 676px. */
+.room-conv { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.chat-area { --conv-r: var(--gutter); position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; container: conv / inline-size; }
+.chat-area:has(> .conv-map) { --conv-r: var(--cm-w); }
+.conv-col { flex: 1 0 auto; display: flex; flex-direction: column; width: min(var(--measure), calc(100% - var(--gutter) - var(--conv-r)));
+  margin-left: var(--gutter); }
+.conv-foot { position: sticky; bottom: 0; z-index: 3; display: flex; flex-direction: column; background: var(--canvas); }
+
+/* Conversation map (components/ConversationMap.tsx): a 28px rail along the conversation's right side (placement above),
+   just left of the scroll area's scrollbar when narrow. One tick per message you sent: Conductor's 20×2 line, one every
+   8px (an 8px hit row), always the same pitch. G6 — a short stack of equal lines must never read as a ☰ menu icon, so
+   each chapter is a segment of a timeline: a 1px spine down its left edge, a 5px dot at its top (the chapter mark) and
+   its ticks branching off the spine; chapters are 16px apart (two pitches), so the spine breaks between them. Ticks of
+   your messages on screen are ink. Lines are --map-line (3:1 against the canvas, palettes.mjs). Centred vertically; when
+   taller than the pane the rail scrolls by itself. Owner (2026-11-01): the spine-and-dot timeline read as awkward, so a
+   chapter is now marked only by a gap (16px, two pitches) and a longer, brighter first line (28px, ink-3) — Conductor's
+   plain lines. The map is a chat-view tool: it is hidden while the output is open beside the chat (split view). */
+.conv-map { position: absolute; top: 0; bottom: 0; right: var(--cm-scrollbar, 0px); z-index: 2; width: var(--cm-w); display: flex; flex-direction: column; justify-content: center; pointer-events: none; }
+.cm-list { position: relative; max-height: 100%; overflow-y: auto; scrollbar-width: none; display: flex; flex-direction: column; gap: 16px; padding-block: var(--s-4); pointer-events: auto; }
+.cm-chapter { position: relative; display: flex; flex-direction: column; }
+/* The spine: from the dot's centre to the last tick's centre, through the ticks' left ends. */
+
+.cm-tick.row-btn { position: relative; flex: none; display: flex; align-items: center; justify-content: flex-start; height: 8px; padding: 0; border-radius: 0; }
+.cm-tick.row-btn:hover:not(:disabled):not(.is-selected) { background: transparent; }
+.cm-tick:focus-visible { outline-offset: -1px; }
+.cm-line { display: block; width: 20px; height: 2px; border-radius: 1px; background: var(--map-line); transition: background var(--t-fast) var(--ease); }
+/* The chapter mark: a longer, brighter line at the top of the chapter's group. */
+.cm-dot { display: block; width: 28px; height: 2px; border-radius: 1px; background: var(--ink-3); transition: background var(--t-fast) var(--ease); }
+.cm-tick:hover :is(.cm-line, .cm-dot), .cm-tick:focus-visible :is(.cm-line, .cm-dot) { background: var(--ink-2); }
+.cm-tick.is-lit .cm-line { background: var(--ink); }
+/* Split view: the map is hidden (the output beside the chat needs the room) and the column gets its right gutter back. */
+.cl.is-split .conv-map { display: none; }
+.cl.is-split .chat-area { --conv-r: var(--gutter); }
+/* A5 (see RoomConversation above): the wide placement. */
+@container conv (min-width: 780px) {
+  .conv-col { margin-inline: auto; }
+  .conv-map { right: auto; left: calc((100cqw - var(--cm-scrollbar, 0px) - var(--measure)) / 2 + var(--measure) + var(--gutter)); }
+}
+
+/* ---------- sidebar: navigation rows (Claude Code's dimensions, Conductor's order) ----------
+   Icon + label rows at the top (Inbox, Search, Library); then labelled sections (Stages, Chapters) of plain rows with a
+   quiet fact on the right, like Conductor's workspace times. A stage with something waiting for you is bold, with an
+   amber count. The current row sits on the selection grey. Rows: 32px, radius 8, 8px from the sidebar's edges (the
+   scroll area's padding), text 12px into the row; 14px text, 16px icons (Claude Code, measured). */
+.nav-row { display: flex; align-items: center; gap: 1.25ch; height: var(--row-nav); padding: 0 var(--s-3); width: 100%; color: var(--ink-2); font-size: var(--text-ui); min-width: 0; }
+.nav-row:hover { color: var(--ink); }
+.nav-row.is-selected { color: var(--ink); }
+.nav-row > svg { flex: none; color: var(--ink-3); }
+.nav-row:hover > svg, .nav-row.is-selected > svg { color: var(--ink-2); }
+.nav-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nav-row > .nav-count, .nav-row > .nav-status, .nav-row > kbd { margin-left: auto; flex: none; }
+.nav-search { color: var(--ink-2); }
+.nav-section { margin: var(--s-4) 0 var(--py-2); padding: 0 var(--s-3); font-size: var(--text-small); line-height: var(--lh-small); color: var(--ink-3); font-weight: var(--w-regular); }
+.nav-top { display: flex; flex-direction: column; gap: var(--py-1); padding-bottom: var(--s-3); margin: 0 calc(-1 * var(--s-2)); padding-inline: var(--s-2); border-bottom: 1px solid var(--line); }
+/* Counts: a plain amber number (waits for you). */
+.nav-count { color: var(--draft); font-size: var(--text-small); font-weight: var(--w-medium); font-variant-numeric: tabular-nums; }
+.nav-status { font-size: var(--text-small); line-height: var(--lh-small); color: var(--ink-3); white-space: nowrap; }
+.nav-status.tone-warn { color: var(--draft); }
+.nav-status.tone-danger { color: var(--danger); }
+/* A stage: the row (opens the stage) and, when something waits, its count (opens the Inbox for the stage). */
+.stage-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--py-1); }
+.stage-line { position: relative; display: flex; align-items: center; }
+.stage-line > .stage-row { flex: 1; min-width: 0; }
+.stage-row.has-toyou .stage-name { color: var(--ink); font-weight: var(--w-strong); }
+.row-btn.stage-toyou { width: auto; }
+.stage-toyou { position: absolute; right: .5ch; top: 50%; transform: translateY(-50%); display: inline-flex; align-items: center; gap: .5ch;
+  height: var(--row-xs); padding: 0 .75ch; border-radius: var(--r-control); color: var(--draft);
+  font-size: var(--text-small); line-height: 1; font-weight: var(--w-medium); white-space: nowrap; }
+.row-btn.stage-toyou:hover:not(:disabled) { background: var(--draft-tint); }
+.stage-toyou-n { font-variant-numeric: tabular-nums; }
+.chapter-tree { margin: 0; }
+/* The foot: Usage and Settings as one quiet row of icon buttons, like Conductor's help and settings. */
+.sidebar-foot-row { flex-direction: row; align-items: center; gap: var(--gx-2); }
+.sidebar-foot-row > .nav-row { width: auto; flex: 1; min-width: 0; }
+/* The label keeps its width; the live limit after it is what shortens (… with the full figures in its tooltip). */
+.sidebar-foot-row .nav-label { flex: none; }
+.sidebar-foot-row .nav-status { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* Rail (900–1179px): icons and stage numbers only. */
+.app.sidebar-rail .sidebar:not(:hover):not(:focus-within) :is(.nav-label, .nav-status, .nav-search > kbd, .stage-status, .nav-section) { display: none; }
+.app.sidebar-rail .sidebar:not(:hover):not(:focus-within) .stage-toyou { right: 1px; padding: 0 .5ch; font-size: 0; gap: 0; }
+.app.sidebar-rail .sidebar:not(:hover):not(:focus-within) .stage-toyou-n { font-size: var(--text-micro); }
+.app.sidebar-rail .sidebar:not(:hover):not(:focus-within) .nav-row > .nav-count { margin-left: -1ch; }
+
+/* ---------- the Inbox (Linear's Inbox: one list grouped by stage, two-line rows, J / K / Enter / A) ---------- */
+/* Lists cap at --page-w (GitHub's 1280 container). */
+.page.inbox-page { max-width: var(--page-w); }
+.inbox-groups { display: flex; flex-direction: column; gap: var(--s-6) var(--sx-6); }
+.inbox-group-head { display: flex; align-items: center; gap: 8px; margin: 0 0 var(--s-2); font-size: var(--text-ui); font-weight: var(--w-strong); color: var(--ink); }
+.inbox-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: var(--r-card); background: var(--canvas); overflow: hidden; }
+.inbox-row + .inbox-row { border-top: 1px solid var(--line); }
+.inbox-row:hover { background: var(--surface-hover); }
+.inbox-row.is-expanded, .inbox-row.is-expanded:hover { background: var(--surface); }
+/* The row J / K is on: the selection grey (it is also the focused row, so its ring shows when moved to by keyboard). */
+.inbox-row.is-active, .inbox-row.is-active:hover { background: var(--sel-bg); }
+.inbox-row:focus { outline: none; }
+.inbox-row:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
+/* Two lines: a 14/20 title over a 13/18 meta line, 2px apart, 8px above and below = 56px (Linear's two-line row). Columns
+   (px, A6): kind 136 (a 16px icon, 8, the longest label "Chapter title" at 13px) · text · actions (24px buttons). */
+.inbox-line { display: grid; grid-template-columns: 136px minmax(0, 1fr) auto; align-items: center; gap: 12px; min-height: 56px; padding: 8px 8px 8px 12px; }
+.inbox-kind { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: var(--text-small); line-height: var(--lh-small); color: var(--ink-2); }
+.inbox-kind > svg { flex: none; color: var(--ink-3); }
+.inbox-kind-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.inbox-main { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.inbox-title { color: var(--ink); font-size: var(--text-ui); line-height: var(--lh-ui); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.inbox-meta { display: flex; gap: 0 1ch; min-width: 0; font-size: var(--text-small); line-height: var(--lh-small); color: var(--ink-3); white-space: nowrap; overflow: hidden; }
+.inbox-meta > span { flex: none; }
+.inbox-meta > span + span::before { content: "·"; margin-right: 1ch; }
+.inbox-meta > .inbox-detail { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.inbox-actions { display: flex; align-items: center; gap: 8px; flex: none; }
+/* What opens under a row (an answer, a proposed item) lines up with the title column. */
+.inbox-answer { padding: 0 8px 12px calc(12px + 136px + 12px); display: flex; flex-direction: column; gap: var(--s-2); }
+.inbox-answer > .kb-item { padding-top: 0; border-top: 0; }
+.inbox-answer-actions { display: flex; align-items: center; gap: 8px; }
+.inbox-page, .library-page { display: flex; flex-direction: column; gap: var(--s-4); }
+/* Narrow: the kind keeps only its icon; under 560px the actions go under the text. */
+@container page (max-width: 760px) {
+  .inbox-line { grid-template-columns: 16px minmax(0, 1fr) auto; }
+  .inbox-kind-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .inbox-answer { padding-left: calc(12px + 16px + 12px); }
+}
+@container page (max-width: 560px) {
+  .inbox-line { grid-template-columns: 16px minmax(0, 1fr); }
+  .inbox-actions { grid-column: 2; }
+  .inbox-answer { padding-left: 12px; }
+}
+
+/* ---------- the Library (Claude.ai's project page: tabs in the bar, a reading column of --doc-w, h1 24/32) ---------- */
+.page.library-page { max-width: calc(var(--doc-w) + 2 * var(--gutter)); }
+.page-h1 { margin: 0; font-size: var(--text-h1); line-height: var(--lh-h1); letter-spacing: var(--track-h1); font-weight: var(--w-strong); color: var(--ink); }
+/* The tabs' bodies are also panes elsewhere (their own scroll and gutters); on this page the page scrolls and sets the column. */
+.library-page > .docs-body { flex: none; padding: 0; overflow: visible; }
+.library-page > .docs-body > * { max-width: none; }
+/* Knowledge rows are list rows: 32px (Claude's row) between hairlines; an opened item grows. */
+.library-page .kb-section { row-gap: 0; }
+.library-page .kb-section > .section-h { margin-bottom: 8px; }
+.library-page .kb-section > .kb-item { padding: 6px 0; }
+/* An opened item (its body, meta and actions under the title) keeps room below. */
+.library-page .kb-section > .kb-item:has(> :nth-child(2):not(:empty)) { padding-bottom: 12px; }
+.lib-docs { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: var(--r-card); overflow: hidden; }
+.lib-doc + .lib-doc { border-top: 1px solid var(--line); }
+.lib-doc-line { display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; align-items: center; gap: var(--sx-2); padding: var(--py-2) var(--px-4); }
+.lib-doc-toggle { display: flex; align-items: center; gap: 1ch; min-width: 0; height: var(--row); padding: 0 .5ch; }
+.lib-doc-title { color: var(--ink); font-weight: var(--w-medium); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lib-doc-meta { color: var(--ink-3); font-size: var(--text-small); white-space: nowrap; }
+.lib-doc-state { display: inline-flex; align-items: center; gap: 1ch; font-size: var(--text-small); color: var(--ink-2); white-space: nowrap; }
+.lib-doc-age { white-space: nowrap; }
+.lib-versions { list-style: none; margin: 0; padding: 0 var(--px-4) var(--py-6) calc(var(--px-4) + 4ch); display: flex; flex-direction: column; gap: var(--py-2); }
+.lib-version { display: grid; grid-template-columns: 5ch minmax(0, 1fr) auto auto; align-items: baseline; gap: 1ch; font-size: var(--text-small); }
+.lib-version-n { color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.lib-version-note { color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ---------- command palette (Claude.ai's search dialog, Linear's ⌘K) ---------- */
+/* A centred dialog with no title bar: one bare input on top, a hairline, the results in fixed sections of 32px rows, and
+   a one-line key hint. It sits at a fixed height from the top, so it does not jump as results come and go. */
+.dialog-backdrop:has(> .palette) { place-items: start center; padding-top: 12vh; }
+.dialog.palette { width: min(640px, 100%); }
+.palette .dialog-body { padding: 0; gap: 0; overflow: hidden; }
+.palette-search { display: flex; align-items: center; gap: 12px; height: 48px; padding: 0 16px; border-bottom: 1px solid var(--line); color: var(--ink-3); flex: none; }
+.palette-search > svg { flex: none; }
+.palette-input { flex: 1; min-width: 0; height: 100%; border: 0; padding: 0; background: transparent; outline: none;
+  font-size: var(--text-ui); color: var(--ink); caret-color: var(--accent); }
+.palette-input::placeholder { color: var(--ink-3); }
+.palette-list { flex: 1 1 auto; min-height: 0; max-height: min(56vh, 448px); overflow-y: auto; padding: 4px 8px 8px; }
+.palette-list .lb-row { min-height: var(--row-nav); padding: 0 8px; gap: 12px; }
+.palette-list .lb-lead { width: 16px; justify-content: center; color: var(--ink-3); }
+.palette-list .lb-row.is-active .lb-lead { color: inherit; }
+.palette-list .lb-group-label { padding: 8px 8px 4px; }
+.palette-foot { flex: none; margin: 0; padding: 8px 16px; border-top: 1px solid var(--line); font-size: var(--text-small); line-height: var(--lh-small); color: var(--ink-3);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ---------- narrow windows: the page header's sidebar button (the sidebar is an overlay) ---------- */
+@media (max-width: 900px) { .page-head-sidebar { display: inline-grid; } }
+
+
+/* ---------- the not-found page (components/NotFound.tsx): the address that has no page, in mono, wrapping anywhere ---------- */
+.nf-path { font-size: var(--text-code-sm); color: var(--ink-2); overflow-wrap: anywhere; }

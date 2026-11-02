@@ -39,14 +39,20 @@ export type CtoEventKind =
   // O4: merges (by the CTO or the owner), refusals at the re-check, the owner's rejections and reverts.
   | 'merged' | 'merge_refused' | 'merge_rejected' | 'merge_reverted'
   // S4: specialists. QA tests ready (red check passed) or failed; a worker's change to the QA tests undone; the writer's output.
-  | 'qa_ready' | 'qa_failed' | 'qa_tests_protected' | 'writer_done';
+  | 'qa_ready' | 'qa_failed' | 'qa_tests_protected' | 'writer_done'
+  // Build → Define feedback (§2.2a): a worker's typed spec gaps; the owner resolved a blocked item without a question.
+  | 'spec_gap_reported' | 'block_resolved'
+  // §3.7g: an output sent back only to resolve conflicts with the moved base; the free conflict reworks in a row used up.
+  | 'conflict_rework' | 'conflict_rework_limit';
 export interface CtoEvent { seq: number; projectId: string; kind: CtoEventKind; payload: Record<string, any>; createdAt: string; turnId: string | null; deliveredAt: string | null }
 export interface CtoTurn { id: string; projectId: string; rootId: string; sessionId: string; fresh: boolean; startSeq: number; status: 'running' | 'done' | 'failed'; createdAt: string; endedAt: string | null }
 export interface CtoMessage { id: string; projectId: string; role: 'owner' | 'cto' | 'app'; text: string; turnId: string | null; createdAt: string }
 export interface Decision { id: string; projectId: string; text: string; rationale: string; decidedBy: 'owner' | 'cto'; pinned: boolean; supersedes: string | null; supersededBy: string | null; turnId: string | null; createdAt: string }
 export interface Note { key: string; body: string; updatedBy: 'owner' | 'cto'; updatedAt: string }
 export interface NoteLog { seq: number; key: string; before: string | null; after: string | null; actor: string; turnId: string | null; at: string }
-export interface Question { id: string; projectId: string; text: string; options: string[]; blocksTickets: string[]; status: 'open' | 'answered'; answerOption: number | null; answerText: string | null; turnId: string | null; createdAt: string; answeredAt: string | null }
+export interface Question { id: string; projectId: string; text: string; options: string[]; blocksTickets: string[]; /** superseded: closed without an answer because another question about the same blocked item was answered (supersededBy). */
+  status: 'open' | 'answered' | 'superseded'; answerOption: number | null; answerText: string | null; turnId: string | null; createdAt: string; answeredAt: string | null;
+  supersededBy: string | null }
 export interface StatusPost { id: string; projectId: string; text: string; turnId: string | null; eventSeqs: number[]; createdAt: string }
 export interface ReviewRequest { id: string; projectId: string; ticketId: string; harness: string; model: string; effort: string | null; status: string; turnId: string | null; createdAt: string }
 
@@ -59,7 +65,11 @@ const mapMessage = (r: Row): CtoMessage => ({ id: r.id, projectId: r.project_id,
 const mapDecision = (r: Row): Decision => ({ id: r.id, projectId: r.project_id, text: r.text, rationale: r.rationale, decidedBy: r.decided_by, pinned: !!r.pinned,
   supersedes: r.supersedes, supersededBy: r.superseded_by, turnId: r.turn_id, createdAt: r.created_at });
 const mapQuestion = (r: Row): Question => ({ id: r.id, projectId: r.project_id, text: r.text, options: json(r.options, []), blocksTickets: json(r.blocks_tickets, []),
-  status: r.status, answerOption: r.answer_option, answerText: r.answer_text, turnId: r.turn_id, createdAt: r.created_at, answeredAt: r.answered_at });
+  status: r.status, answerOption: r.answer_option, answerText: r.answer_text, turnId: r.turn_id, createdAt: r.created_at, answeredAt: r.answered_at,
+  supersededBy: r.superseded_by ?? null });
+/** Why an answer to a question that is not open is refused. */
+export const closedMessage = (q: Question) => q.status === 'superseded'
+  ? `This question was closed: question ${q.supersededBy} about the same blocked item was answered.` : 'This question was already answered.';
 const mapPost = (r: Row): StatusPost => ({ id: r.id, projectId: r.project_id, text: r.text, turnId: r.turn_id, eventSeqs: json(r.event_seqs, []), createdAt: r.created_at });
 const mapReview = (r: Row): ReviewRequest => ({ id: r.id, projectId: r.project_id, ticketId: r.ticket_id, harness: r.harness, model: r.model, effort: r.effort,
   status: r.status, turnId: r.turn_id, createdAt: r.created_at });
@@ -217,13 +227,17 @@ export class CtoMemory {
   answer(id: string, a: { option?: number; text?: string }): Question {
     const q = this.question(id);
     if (!q) throw new CtoError('Question not found.', 404);
-    if (q.status !== 'open') throw new CtoError('This question was already answered.', 409);
+    if (q.status !== 'open') throw new CtoError(closedMessage(q), 409);
     const option = a.option ?? null;
     if (option !== null && (!Number.isInteger(option) || option < 0 || option >= q.options.length)) throw new CtoError('No such option.');
     const text = a.text?.trim() || null;
     if (option === null && !text) throw new CtoError('Choose an option or write an answer.');
     this.db.prepare("UPDATE cto_questions SET status='answered', answer_option=?, answer_text=?, answered_at=? WHERE id=?").run(option, text, nowIso(), id);
     return this.question(id)!;
+  }
+  /** Closes an open question without an answer: another question about the same blocked item was answered (§2.2a). */
+  supersede(id: string, by: string): boolean {
+    return Number(this.db.prepare("UPDATE cto_questions SET status='superseded', superseded_by=?, answered_at=? WHERE id=? AND status='open'").run(by, nowIso(), id).changes) > 0;
   }
 
   // ------------------------------------------------------------------------------------ status posts

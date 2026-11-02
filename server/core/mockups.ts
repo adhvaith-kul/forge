@@ -132,27 +132,101 @@ export class Mockups {
     return this.get(id)!;
   }
 
-  /** Binds the mockup versions current now to an approved document version (idempotent). */
-  snapshot(versionId: string, documentId: string) {
-    const st = this.db.prepare('INSERT OR IGNORE INTO design_approvals (version_id, mockup_id) VALUES (?,?)');
-    for (const m of this.current(documentId)) st.run(versionId, m.id);
-  }
-  /** The mockup versions an approved document version covers. */
-  approvedWith(versionId: string): MockupInfo[] {
-    return (this.db.prepare(`SELECT m.* FROM design_approvals a JOIN mockups m ON m.id = a.mockup_id WHERE a.version_id=?
-      ORDER BY (SELECT MIN(x.rowid) FROM mockups x WHERE x.document_id = m.document_id AND x.screen = m.screen)`)
-      .all(versionId) as Row[]).map(map).map(info);
-  }
-
-  /** Screens with their versions and whether each changed since the document's approved version. */
-  overview(documentId: string) {
-    const d = this.designDoc(documentId);
-    const approved = d.approvedVersionId ? new Map(this.approvedWith(d.approvedVersionId).map(m => [m.screen, m.version])) : new Map<string, number>();
-    return this.current(documentId).map(m => {
-      const appr = approved.get(m.screen) ?? null;
-      return { ...info(m), approvedVersion: appr, changedSinceApproved: appr !== m.version, versions: this.history(documentId, m.screen).map(h => h.version) };
+  /**
+   * A new approval set: the approved document version + the screen versions current now. Nothing is written when the
+   * latest set already binds exactly that (re-approving changes nothing).
+   */
+  snapshot(versionId: string, documentId: string): ApprovalSet {
+    return tx(this.db, () => {
+      const current = this.current(documentId);
+      const last = this.latestSet(documentId);
+      if (last && last.versionId === versionId && last.screens.length === current.length && current.every(m => last.screens.some(x => x.id === m.id))) return last;
+      const id = newId('das_');
+      this.db.prepare('INSERT INTO design_approval_sets (id, document_id, version_id, created_at) VALUES (?,?,?,?)').run(id, documentId, versionId, nowIso());
+      const st = this.db.prepare('INSERT INTO design_approval_screens (set_id, screen, mockup_id) VALUES (?,?,?)');
+      for (const m of current) st.run(id, m.screen, m.id);
+      return this.set(id)!;
     });
   }
+
+  private set(id: string): ApprovalSet | undefined {
+    const r = this.db.prepare('SELECT s.*, v.number FROM design_approval_sets s JOIN artifact_versions v ON v.id = s.version_id WHERE s.id=?').get(id) as Row | undefined;
+    if (!r) return undefined;
+    const screens = (this.db.prepare(`SELECT m.* FROM design_approval_screens x JOIN mockups m ON m.id = x.mockup_id WHERE x.set_id=?
+      ORDER BY (SELECT MIN(y.rowid) FROM mockups y WHERE y.document_id = m.document_id AND y.screen = m.screen)`).all(id) as Row[]).map(map).map(info);
+    return { id: r.id, documentId: r.document_id, versionId: r.version_id, number: r.number, createdAt: r.created_at, screens };
+  }
+  /** The document's current approval: its latest set (undefined when it was never approved). */
+  latestSet(documentId: string): ApprovalSet | undefined {
+    const r = this.db.prepare('SELECT id FROM design_approval_sets WHERE document_id=? ORDER BY rowid DESC LIMIT 1').get(documentId) as Row | undefined;
+    return r ? this.set(r.id) : undefined;
+  }
+  /** The latest set that approved this document version (undefined when the version was never approved). */
+  setForVersion(versionId: string): ApprovalSet | undefined {
+    const r = this.db.prepare('SELECT id FROM design_approval_sets WHERE version_id=? ORDER BY rowid DESC LIMIT 1').get(versionId) as Row | undefined;
+    return r ? this.set(r.id) : undefined;
+  }
+  /** The screen versions the latest approval of a document version covers. */
+  approvedWith(versionId: string): MockupInfo[] {
+    return this.setForVersion(versionId)?.screens ?? [];
+  }
+
+  /**
+   * Each current screen with its versions and its state against the latest approval set: approved (that version is in
+   * the set), changed (another version of it is), new (never approved). Also the screens its page links to
+   * (data-screen="<slug>", the explicit attribute the preview's click-through uses).
+   */
+  overview(documentId: string) {
+    this.designDoc(documentId);
+    const approved = new Map((this.latestSet(documentId)?.screens ?? []).map(m => [m.screen, m.version]));
+    return this.current(documentId).map(m => {
+      const appr = approved.get(m.screen) ?? null;
+      const state: ScreenState = appr === null ? 'new' : appr === m.version ? 'approved' : 'changed';
+      return { ...info(m), approvedVersion: appr, changedSinceApproved: appr !== m.version, state,
+        versions: this.history(documentId, m.screen).map(h => h.version), links: screenLinks(m.html).filter(x => x !== m.screen) };
+    });
+  }
+
+  /**
+   * What an approval of the design would add now: the document head (when it is not the approved version) and the
+   * screens whose current version is not in the latest set. `any` false = nothing new to approve.
+   */
+  pending(documentId: string) {
+    const d = this.designDoc(documentId);
+    const screens = this.overview(documentId).filter(s => s.state !== 'approved');
+    const head = d.headVersionId ? this.artifacts.version(d.headVersionId) : undefined;
+    const document = !!head && d.headVersionId !== d.approvedVersionId;
+    return { document, head: head ? { id: head.id, number: head.number, createdAt: head.createdAt } : null, screens, any: document || screens.length > 0 };
+  }
+
+  /**
+   * The owner approves the design: the document's head version and the screens current now, as one approval set. The
+   * caller passes what it showed the owner (the head version and each screen's version); anything that changed since is
+   * refused, so the owner never approves something they did not see.
+   */
+  approveDesign(documentId: string, expected: { versionId: string; screens: { screen: string; version: number }[] }): ApprovalSet {
+    return tx(this.db, () => {
+      const d = this.designDoc(documentId);
+      if (!d.headVersionId || expected.versionId !== d.headVersionId) throw new MockupError('The design document changed while you were reviewing. Review the latest version, then approve again.', 409);
+      const current = this.current(documentId);
+      const same = current.length === expected.screens.length && current.every(m => expected.screens.some(x => x.screen === m.screen && x.version === m.version));
+      if (!same) throw new MockupError('The screens changed while you were reviewing. Review the latest versions, then approve again.', 409);
+      if (!this.pending(documentId).any) throw new MockupError('Nothing new to approve: the document and every screen are already approved.', 409);
+      // A new document version goes through the documents' own approval (its hook makes the set); otherwise only the set.
+      if (d.approvedVersionId !== d.headVersionId) { this.artifacts.approveVersion(d.headVersionId); return this.latestSet(documentId)!; }
+      return this.snapshot(d.headVersionId, documentId);
+    });
+  }
+}
+
+export type ScreenState = 'approved' | 'changed' | 'new';
+export interface ApprovalSet { id: string; documentId: string; versionId: string; number: number; createdAt: string; screens: MockupInfo[] }
+
+/** The screens a page links to: its data-screen attribute values that are screen slugs, in order, once each. */
+export function screenLinks(html: string): string[] {
+  const out: string[] = [];
+  for (const m of html.matchAll(/\bdata-screen\s*=\s*["']([^"']*)["']/gi)) if (SCREEN_SLUG.test(m[1]) && !out.includes(m[1])) out.push(m[1]);
+  return out;
 }
 
 // ------------------------------------------------------------------------------------------------ the preview frame

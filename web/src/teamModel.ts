@@ -4,7 +4,7 @@
 import { REVIEW_ROLE_LABEL, TERMINAL_STATES, WORKER_ROLE_LABEL, type AgentBlocked, type AgentNode, type CtoView, type NodeState, type ReviewRole, type Ticket, type WorkerRole } from './types.ts';
 
 export type TeamSection = 'waiting' | 'progress' | 'done' | 'other';
-export const SECTION_TITLE: Record<TeamSection, string> = { waiting: 'Waiting for you', progress: 'In progress', done: 'Done', other: 'Other agents' };
+export const SECTION_TITLE: Record<TeamSection, string> = { waiting: 'Needs you', progress: 'In progress', done: 'Done', other: 'Other agents' };
 
 const finished = (s: NodeState) => TERMINAL_STATES.includes(s);
 
@@ -71,7 +71,7 @@ export function agentTask(n: AgentNode): string {
     return `reviewed output ${out} · ${VERDICT_TEXT[n.review.verdict]}${n.review.verdict === 'request_changes' && k ? ` (${k})` : ''}${n.review.flaggedForOwner ? ' · flagged for you' : ''}`;
   }
   if (!n.ticketId) return n.taskLabel;
-  const tool = n.state === 'running' && n.lastToolName ? ` · ▸ ${n.lastToolName}` : '';
+  const tool = n.state === 'running' && n.lastToolName ? ` · using ${n.lastToolName}` : '';
   // The ticket's title is on its own row; a worker's row says which output (or attempt) it is on.
   return n.ticketOutput ? `output ${n.ticketOutput}${tool}` : n.ticketAttempt ? `attempt ${n.ticketAttempt}${tool}` : `${n.taskLabel}${tool}`;
 }
@@ -101,7 +101,7 @@ export interface Team {
   totals: { agents: number; running: number };
 }
 
-/** Which section a ticket is in. Waiting for you: a merge for the owner, an escalation, a pause for the owner, or an agent waiting for input. */
+/** Which section a ticket is in. Needs you: a merge for the owner, an escalation, a pause for the owner, or an agent waiting for input. */
 export function ticketSection(t: Ticket, agents: AgentNode[]): TeamSection {
   if (t.state.phase === 'merged' || t.state.phase === 'cancelled') return 'done';
   if (t.latest?.mergeStatus === 'awaiting_owner' || t.state.phase === 'escalated' || t.state.paused?.reason === 'waiting_for_owner'
@@ -469,6 +469,7 @@ export function boxName(n: AgentNode): string {
 export const BLOCKED_LABEL: Record<AgentBlocked['reason'], string> = {
   rate_limited: 'Paused by a usage limit', usage_warning: 'Paused: usage warning', extra_usage: 'Paused: extra usage in use',
   sandbox_unavailable: 'Sandbox not running', work_mode_off: 'Off', error: 'Waiting',
+  plan_threshold: 'Paused: plan at your stop-at %', budget_exhausted: 'Paused: budget reached',
 };
 
 export type CtoTone = 'off' | 'busy' | 'blocked' | 'queued' | 'idle' | 'asleep' | 'stopped';
