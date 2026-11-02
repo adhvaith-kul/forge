@@ -2,7 +2,7 @@
 // (fixed formats over the server's explicit counts), and the stage shortcut.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildPath, designPath, roadmapPath, stageOfPath, workFromPath } from '../web/src/routes.ts';
+import { buildPath, designPath, isKnownPath, projectOfPath, roadmapPath, stageOfPath, workFromPath } from '../web/src/routes.ts';
 import { STATUS_MAX, buildLine, defineLine, designLine, planLine, stageLines, type StageSummary } from '../web/src/stageStatus.ts';
 import { digitOf, is, type Keys } from '../web/src/shortcuts.ts';
 import { boot } from './app-helpers.ts';
@@ -57,6 +57,16 @@ const sum = (o: { define?: Partial<StageSummary['define']>; design?: Partial<Sta
 const docs = (approved = 0, changed = 0, never = 0) => ({ approved, changed, never });
 
 const brief = (l: { id: string; status: string; tone: string }) => ({ id: l.id, status: l.status, tone: l.tone });
+
+test('known URLs are a fixed list of patterns; anything else is the not-found page (never another page quietly)', () => {
+  for (const ok of ['/', '/usage', '/settings', '/settings/budgets', '/p/p1', '/p/p1/g/g1', '/p/p1/g/g1/d/d1', '/p/p1/inbox', '/p/p1/library',
+    '/p/p1/library/sources', '/p/p1/define', '/p/p1/design', '/p/p1/plan', '/p/p1/roadmap', '/p/p1/build', '/p/p1/build/tickets',
+    '/p/p1/build/tickets/t/t1', '/p/p1/build/agents/a/n1', '/p/p1/build/cto', '/p/p1/build/merges', '/p/p1/work', '/p/p1/work/a/n1']) assert.ok(isKnownPath(ok), ok);
+  for (const bad of ['/p/p1/build/tickets/t1', '/p/p1/nope', '/p/p1/g', '/p/p1/g/g1/x', '/usage/x', '/foo', '/p', '/p/p1/build/tickets/t/t1/extra'])
+    assert.equal(isKnownPath(bad), false, bad);
+  assert.equal(projectOfPath('/p/p%201/anything'), 'p 1');
+  assert.equal(projectOfPath('/usage'), undefined);
+});
 
 test('Define: the spec\'s approval state from the explicit document counts; an unapproved draft never shows "approved"', () => {
   assert.deepEqual(brief(defineLine(sum())), { id: 'define', status: 'not started', tone: 'idle' });

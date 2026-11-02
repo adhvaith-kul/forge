@@ -23,7 +23,7 @@
 //   merge <ticketId> approve [--note N]             approve a merge that waits for you
 //   merge <ticketId> reject --note N                reject it; the note goes to the worker as findings (required)
 //   answer <questionId> [--option N] [--text T]     answer a question from the CTO
-//   revert <ticketId>                               revert a merged ticket (its step goes back to Ready)
+//   revert <ticketId>                               revert a merged ticket (a step ticket's step goes back to Ready; a docs ticket has no step)
 //
 // Every stage is resumable: finished steps are recorded in <data dir>-demo2/state.json, owner messages carry a fixed
 // client id (the app ignores a repeat), and waiting only reads explicit fields (run, chapter, document, ticket and merge
@@ -417,7 +417,11 @@ async function snapshot() {
   const p = pid();
   const [tickets, agents, merges, cto, review] = await Promise.all([api(`/projects/${p}/tickets`), api(`/projects/${p}/agents`),
     api(`/projects/${p}/merges`), api(`/projects/${p}/cto`), api(`/projects/${p}/review`)]);
-  return { tickets: tickets.tickets as any[], nodes: agents.nodes as any[], running: agents.running as string[], workMode: !!agents.workMode,
+  const nodes = agents.nodes as any[];
+  // The CTO's process stays alive between turns, so it is always in `running`; whether the CTO is working is its own
+  // explicit state (cto.session.busy, cto.pendingEvents). `running` here is every other agent that runs.
+  const isCto = new Set(nodes.filter(n => n.kind === 'cto').map(n => n.id as string));
+  return { tickets: tickets.tickets as any[], nodes, running: (agents.running as string[]).filter(id => !isCto.has(id)), workMode: !!agents.workMode,
     merges: (merges.merges ?? merges) as any[], cto, review };
 }
 
@@ -740,7 +744,15 @@ async function merge() {
     ...(verb === 'approve' ? ['the app re-checks it and merges into the base branch of its own clone of the demo repo (nothing is pushed)'] : []),
     ...(note ? [`with your note: "${note}"${verb === 'reject' ? ' (sent to the worker as findings)' : ''}`] : [])]);
   const r = await api(`/tickets/${ticketId}/merge`, { method: 'POST', body: { decision: verb, commitSha: card.commitSha, ...(note ? { note } : {}) } });
-  console.log(`Merge: ${r.merge?.status ?? 'recorded'}. Continue watching: node scripts/demo-live.ts build`);
+  // An approval is recorded first and merged right after (the app re-checks it): wait for the merge's own result.
+  const PENDING = ['awaiting_owner', 'ready_to_merge', 'merging'];
+  let m = r.merge;
+  for (const end = Date.now() + 120_000; verb === 'approve' && m?.id && PENDING.includes(m.status) && Date.now() < end;) {
+    await sleep(1000);
+    const all = await api(`/projects/${pid()}/merges`);
+    m = ((all.merges ?? all) as any[]).find(x => x.id === m.id) ?? m;
+  }
+  console.log(`Merge: ${m?.status ?? 'recorded'}${m?.status && PENDING.includes(m.status) ? ' (still pending after 2 min; the watcher reports the result)' : ''}${m?.outcome ? ` — ${m.outcome}` : ''}. Continue watching: node scripts/demo-live.ts build`);
 }
 
 async function answer() {
@@ -757,7 +769,7 @@ async function revert() {
   const id = positional[0] ?? die('revert <ticketId>');
   const t = (await api(`/tickets/${id}`)).ticket;
   if (t.state.phase !== 'merged') die(`"${t.title}" is ${t.state.phase}, not merged.`);
-  confirm([`revert the merge of "${t.title}" with a revert commit in the app's clone; its step goes back to Ready`]);
+  confirm([`revert the merge of "${t.title}" with a revert commit in the app's clone; ${t.kind === 'docs' ? 'it is a docs ticket, so no roadmap step changes' : 'its step goes back to Ready'}`]);
   const r = await api(`/tickets/${id}/revert`, { method: 'POST', body: {} });
   console.log(`Revert: ${r.merge?.status ?? 'done'} ${r.merge?.revertCommit ?? ''}`);
 }
@@ -794,7 +806,13 @@ async function run() {
     const v = await api(`/projects/${pid()}/run`);
     if (!v.config) console.log('No run configuration yet (node scripts/demo-live.ts run config --yes).');
     for (const p of v.proposals) console.log(`Proposal waiting for you (${p.proposedBy}): ${p.config.command.join(' ')} — ${p.reason}`);
-    for (const t of v.targets) show(t);
+    // Main, every run in progress, and the last few that ended (the server keeps one status per ticket ever run).
+    const LAST = 3;
+    const active = (t: any) => ['setting_up', 'starting', 'running'].includes(t.state);
+    const tickets = (v.targets as any[]).filter(t => t.kind === 'ticket');
+    const ended = tickets.filter(t => !active(t) && t.endedAt).sort((a, b) => b.endedAt.localeCompare(a.endedAt));
+    for (const t of [...(v.targets as any[]).filter(t => t.kind === 'main'), ...tickets.filter(active), ...ended.slice(0, LAST)]) show(t);
+    if (ended.length > LAST) console.log(`(${ended.length - LAST} older ticket run(s) not shown)`);
   } else if (action === 'logs') {
     const l = await api(`/projects/${pid()}/run/logs?target=${encodeURIComponent(target)}&limit=200`);
     for (const x of l.lines) console.log(`${x.stream === 'stdout' ? ' ' : x.stream === 'stderr' ? '!' : '#'} ${x.text}`);

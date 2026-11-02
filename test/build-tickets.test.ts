@@ -18,7 +18,7 @@ const node = (o: Partial<AgentNode>): AgentNode => ({
   tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 }, toolUses: 0, ticketId: 't1', ticketAttempt: 1, ticketOutput: null,
   worktreePath: null, branch: null, cwd: null, error: null, cliVersion: null, stateEventSeq: null, meta: {}, createdAt: T0, updatedAt: T0, ...o,
 });
-const base = { stage: 'build' as const, where: 'x', createdAt: T0 };
+const base = { stage: 'build' as const, where: ['x'], createdAt: T0 };
 const merge = (ticketId: string): InboxItem => ({ ...base, id: `merge:${ticketId}`, kind: 'merge', title: 'Merge', mergeId: 'm', ticketId, reasons: [] });
 const question = (blocks: string[]): InboxItem => ({ ...base, id: 'cto_question:q', kind: 'cto_question', title: 'Which?', questionId: 'q', options: [], blocksTickets: blocks });
 const waiting = (ticketId: string | null): InboxItem => ({ ...base, id: 'worker_input:w', kind: 'worker_input', title: 'w', nodeId: 'w', ticketId, waitingFor: 'permission' });

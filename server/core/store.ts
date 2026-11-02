@@ -390,12 +390,12 @@ export class Store {
   }
   run(id: string) { const r = this.db.prepare('SELECT * FROM runs WHERE id=?').get(id); return r ? mapRun(r) : undefined; }
   runs(discussionId: string, statuses?: RunStatus[]) {
-    const rows = this.db.prepare('SELECT * FROM runs WHERE discussion_id=? ORDER BY created_at, id').all(discussionId).map(mapRun);
+    const rows = this.db.prepare('SELECT * FROM runs WHERE discussion_id=? ORDER BY created_at, rowid').all(discussionId).map(mapRun);
     return statuses ? rows.filter(r => statuses.includes(r.status)) : rows;
   }
   runsByStatus(statuses: RunStatus[]) {
     const ph = statuses.map(() => '?').join(',');
-    return this.db.prepare(`SELECT * FROM runs WHERE status IN (${ph}) ORDER BY created_at, id`).all(...statuses).map(mapRun);
+    return this.db.prepare(`SELECT * FROM runs WHERE status IN (${ph}) ORDER BY created_at, rowid`).all(...statuses).map(mapRun);
   }
   updateRun(id: string, patch: Partial<Pick<Run, 'status' | 'modelReported' | 'providerSessionId' | 'messageId' | 'partialText' |
     'usage' | 'limits' | 'errorCode' | 'errorMessage' | 'startedAt' | 'endedAt'>>) {

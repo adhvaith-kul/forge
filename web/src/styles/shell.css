@@ -15,7 +15,10 @@
 .app.sidebar-collapsed .page-head-sidebar { display: inline-grid; }
 /* The breadcrumb, `◆ Project ▾ / Stage / Chapter n ▾` (Claude.ai's "Projects / Name ▾"). Every segment has 8px of side
    padding, so the first segment's text sits on the 16px pane gutter (8px inset + 8px) and the "/" gets 8px each side. */
-.crumbs { min-width: 0; flex: 0 1 auto; }
+/* Only the object segment shrinks (it truncates first); the project and page segments keep their size. If the header's
+   other parts still leave too little room, the breadcrumb clips at its own edge (never under the tabs); pages fold their
+   controls by container rules so that it does not come to that (build.css). The clip margin keeps focus rings whole. */
+.crumbs { min-width: 0; flex: 0 1 auto; overflow: clip; overflow-clip-margin: 4px; }
 .crumbs > ol { display: flex; align-items: center; min-width: 0; margin: 0; padding: 0; list-style: none; }
 .crumb { display: flex; align-items: center; min-width: 0; flex: none; }
 .crumb:empty { display: none; }
@@ -149,6 +152,9 @@
     width: min(var(--doc-w), calc(100% - 2 * var(--gutter) - 2 * (var(--outline-w) + var(--outline-gap)))); }
 }
 .cl.is-output .cl-chat .composer { visibility: visible; pointer-events: auto; background: var(--canvas); }
+/* An empty chapter's starters sit under the box in chat and split view; full view shows the box alone, so they leave the
+   layout (hidden but still in it, they held the box ~110px above the bottom over the document). */
+.cl.is-output .cl-chat .conv-foot > .starters { display: none; }
 .cl.is-output .cl-chat .composer-box { box-shadow: inset 0 0 0 1px var(--box-line), 0 8px 28px rgb(0 0 0 / .28); }
 
 /* The drag handles: a zero-width grid track with a 9px hit area over the border. */
@@ -344,3 +350,6 @@
 /* ---------- narrow windows: the page header's sidebar button (the sidebar is an overlay) ---------- */
 @media (max-width: 900px) { .page-head-sidebar { display: inline-grid; } }
 
+
+/* ---------- the not-found page (components/NotFound.tsx): the address that has no page, in mono, wrapping anywhere ---------- */
+.nf-path { font-size: var(--text-code-sm); color: var(--ink-2); overflow-wrap: anywhere; }

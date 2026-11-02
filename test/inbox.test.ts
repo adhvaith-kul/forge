@@ -98,6 +98,19 @@ test('request_decision: validated, de-duplicated by exact question, listed in th
   } finally { await t.close(); }
 });
 
+test('a decision\'s place is explicit segments — the document, then the section\'s own title (not its path) — joined by one separator in the page', async () => {
+  const results: string[] = [];
+  const t = await bootRooms(script(results));
+  try {
+    const { artifact } = t.app.artifacts.create({ projectId: t.project.id, title: 'Assessment spec',
+      content: '# Assessment spec\n\n## Open questions\n\n### Retention\n\nHow long?\n', authorKind: 'owner' });
+    await t.say('define', `@PM ASK ${JSON.stringify({ ...ASK, document_id: artifact.id, section: 'Assessment spec > Open questions > Retention' })}`);
+    assert.match(results.at(-1)!, /^Asked the owner/);
+    const item = (await t.api(`/projects/${t.project.id}/inbox`)).body.items.find((i: any) => i.kind === 'decision');
+    assert.deepEqual(item.where, ['Assessment spec', 'Retention']);
+  } finally { await t.close(); }
+});
+
 test('an answer goes to the room\'s current chapter when the asking chapter has closed', async () => {
   const results: string[] = [];
   const t = await bootRooms(script(results));

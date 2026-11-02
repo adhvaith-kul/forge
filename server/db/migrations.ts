@@ -1053,4 +1053,12 @@ CREATE INDEX roadmap_proposals_group ON roadmap_proposals(group_id, status, crea
 CREATE INDEX roadmap_proposals_by ON roadmap_proposals(participant_id, created_at);
 ALTER TABLE decision_requests ADD COLUMN same_as TEXT;
 `,
+  /* 29 — Outputs record why they exist and what they change (docs/ORCHESTRATOR.md §3.7g). ticket_outputs.reason: NULL, or
+     'conflict' when the output was produced only to resolve conflicts with a moved base branch (it does not count toward
+     the 3-output limit); changed_paths: JSON array of the paths the output changes against the base branch tip when it
+     was recorded (git diff --name-only <tip>...<output>), shown to the CTO to keep parallel tickets apart. NULL for
+     outputs recorded before this migration. */ `
+ALTER TABLE ticket_outputs ADD COLUMN reason TEXT;
+ALTER TABLE ticket_outputs ADD COLUMN changed_paths TEXT;
+`,
 ];

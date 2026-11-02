@@ -107,6 +107,13 @@ export interface ModelInfo {
 }
 export interface ModelCatalog { provider: ProviderId; models: ModelInfo[]; fetchedAt: string; source: 'provider' | 'static-fallback' }
 export interface ProviderStatus { provider: ProviderId; ready: boolean; account?: string; detail?: string }
+/** The app's own Codex profile for agents (server/orchestrator/codexProfile.ts), from `codex login status` against it. */
+export interface CodexAgentsView {
+  state: 'signed_in' | 'not_signed_in' | 'other_login' | 'cli_missing' | 'error';
+  detail: string | null;
+  home: string;
+  login: { running: boolean; startedAt: string | null; output: string; exitCode: number | null };
+}
 
 export interface GroupView { group: Group; participants: Participant[]; discussions: Discussion[] }
 export interface DiscussionView {
@@ -185,8 +192,8 @@ interface InboxBase {
   /** null: project-wide (an account, knowledge added outside a chat). */
   stage: InboxStage | null;
   title: string;
-  /** The object it is about, shown as "Stage › where". */
-  where: string;
+  /** Where it is after its stage, one segment per level (explicit fields; server/http/api-inbox.ts): "Stage › a › b". */
+  where: string[];
   createdAt: string;
 }
 /** One thing waiting for the owner; each kind is created and cleared by an explicit event (see the server file). */
@@ -543,6 +550,8 @@ export interface OutputTimelineEntry {
   attempt: number; output: number; commit: string | null; at: string | null; filesChanged: number | null; diffStat: string | null;
   workerNodeId: string | null; report: { summary?: string; tests_run?: { command: string; result: string }[]; known_gaps?: string[];
     spec_gaps?: { item_id: string; target: 'spec' | 'design' | 'tech'; section: string | null; text: string }[] } | null;
+  /** 'conflict': produced only to resolve conflicts with a moved base branch (not counted toward the 3 outputs). Older servers omit it. */
+  reason?: 'conflict' | null;
   checks: { status: string; commands: { command: string; exitCode: number | null; timedOut: boolean }[]; tail: string | null } | null;
   reviews: { id: string; reviewer: string; role: string | null; model: string; nodeId: string | null; status: string;
     verdict: NodeReview['verdict'] | 'pending' | null; findings: ReviewFinding[]; flaggedForOwner: boolean; flagReason: string | null; error: string | null }[];
@@ -662,7 +671,8 @@ export interface ProductRunStatus {
   url: string | null; pid: number | null; exitCode: number | null; signal: string | null; stopRequested: boolean; setupRan: boolean;
   error: string | null; checkoutPath: string | null; logPath: string | null; startedAt: string | null; runningAt: string | null; endedAt: string | null;
 }
-export interface RunLogLine { seq: number; stream: 'stdout' | 'stderr' | 'system'; text: string; at: string }
+/** `failure`: the app's own line reporting that the run failed (the only lines shown as an error; server/run/runner.ts). */
+export interface RunLogLine { seq: number; stream: 'stdout' | 'stderr' | 'system'; text: string; at: string; failure?: true }
 export interface RunView { config: RunConfig | null; proposals: RunConfigProposal[]; targets: ProductRunStatus[] }
 export interface RunLogs { runId: string | null; lines: RunLogLine[]; firstSeq: number | null; source: 'memory' | 'file' | 'none' }
 // ---------- owner budgets (server/usage/budgets.ts, server/http/api-budgets.ts) ----------
