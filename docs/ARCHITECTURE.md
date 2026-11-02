@@ -552,7 +552,9 @@ or it exited by itself with code 0) | `failed` (setup failed or timed out, the p
 or a signal nobody sent, the health check did not pass, or the app stopped while the run was active — recorded at the
 next start with the pid, which the app never kills because it cannot prove the process is still its own). Stop =
 SIGTERM to the group, SIGKILL after 5 s; when the main process exits, anything left in its group is killed. Every run is
-stopped on app shutdown. Output: each line (stdout, stderr, and the app's own `system` lines) goes to a ring buffer of
+stopped on app shutdown. Output: each line (stdout, stderr, and the app's own `system` lines; a `system` line that
+reports the run failing — "Failed …", a health check that did not pass — carries `failure: true`, written to the file
+with the stream token `system-failure`) goes to a ring buffer of
 the last 5,000 lines and to the run's log file (`<dataDir>/run/<projectId>/logs/`, capped at 20 MB), and is streamed as
 `product_run.log` events (batched); state changes are `product_run.updated`, configuration changes `run_config.updated`.
 

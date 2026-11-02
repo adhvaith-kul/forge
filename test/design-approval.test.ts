@@ -35,7 +35,7 @@ test('approval sets: the design is approved as a set; a changed screen is approv
     // Never approved: one Inbox item for the design (document and both screens), Design's documents count it as never approved.
     let items = await inbox();
     assert.equal(items.length, 1);
-    assert.deepEqual([items[0].stage, items[0].documentChanged, items[0].screens, items[0].where], ['design', true, 2, 'Practice design v1 · 2 screens to approve']);
+    assert.deepEqual([items[0].stage, items[0].documentChanged, items[0].screens, items[0].where], ['design', true, 2, ['Practice design v1 · 2 screens to approve']]);
     let p = await preview();
     assert.deepEqual([p.nothingNew, p.documentChanged, p.screens.map((s: any) => s.state)], [false, true, ['new', 'new']]);
 
@@ -56,7 +56,7 @@ test('approval sets: the design is approved as a set; a changed screen is approv
     // The Designer changes one screen: the design waits for the owner again, by screens only.
     t.app.mockups.update({ documentId: doc.id, screen: 'question', html: PAGE('<button data-screen="list">Back</button><progress></progress>'), summary: 'Progress bar', authorKind: 'agent' });
     items = await inbox();
-    assert.deepEqual([items.length, items[0].documentChanged, items[0].screens, items[0].where], [1, false, 1, 'Practice design · 1 screen to approve']);
+    assert.deepEqual([items.length, items[0].documentChanged, items[0].screens, items[0].where], [1, false, 1, ['Practice design · 1 screen to approve']]);
     mk = (await t.api(`/documents/${doc.id}/mockups`)).body;
     assert.deepEqual(mk.screens.map((s: any) => [s.screen, s.version, s.approvedVersion, s.state]), [['list', 1, 1, 'approved'], ['question', 2, 1, 'changed']]);
     stages = (await t.api(`/projects/${t.project.id}/stages`)).body.design;
@@ -91,7 +91,7 @@ test('approval sets: the design is approved as a set; a changed screen is approv
     const head = t.app.artifacts.head(doc.id);
     t.app.artifacts.ownerEdit(doc.id, `${head.content}\n- Results\n`);
     items = await inbox();
-    assert.deepEqual([items[0].documentChanged, items[0].screens, items[0].where], [true, 0, 'Practice design v2']);
+    assert.deepEqual([items[0].documentChanged, items[0].screens, items[0].where], [true, 0, ['Practice design v2']]);
     const r3 = await approve();
     assert.equal(r3.body.set.number, 2);
     assert.equal(t.app.artifacts.get(doc.id)!.approvedVersionId, t.app.artifacts.head(doc.id).id);

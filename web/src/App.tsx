@@ -11,6 +11,7 @@ import { CommandPalette } from './components/Palette.tsx';
 import { sidebarCollapsed, sidebarMode } from './layout.ts';
 import { BriefingDialog } from './components/Knowledge.tsx';
 import { UsageDashboard } from './components/Usage.tsx';
+import { NotFoundPage } from './components/NotFound.tsx';
 import { BuildView } from './components/Build.tsx';
 import { token } from './api.ts';
 import { RunControl, RunSheet } from './components/Run.tsx';
@@ -61,7 +62,7 @@ export function App() {
   const openAccounts = useCallback(() => openSettings('accounts'), []);
   const mode = sidebarMode(windowW);
   // The breadcrumb's first segment: the project switcher, on every page inside a project (not on Settings or Usage).
-  const projectCrumb = appView === 'settings' || appView === 'usage' ? null
+  const projectCrumb = appView === 'settings' || appView === 'usage' || appView === 'notfound' ? null
     : <ProjectSwitcher onNewProject={() => setDialog({ kind: 'project' })} onSettings={() => setDialog({ kind: 'projectSettings' })} onPalette={openPalette} />;
   // The Run control on every project page's header (not on Settings or Usage).
   const headerEnd = projectCrumb && projectId ? <RunControl /> : null;
@@ -76,6 +77,9 @@ export function App() {
       {appView === 'settings' ? (
         // App-wide settings (/settings/<tab>); the project view underneath keeps its state.
         <SettingsView />
+      ) : appView === 'notfound' ? (
+        // A URL that is none of the app's routes (routes.ts isKnownPath).
+        <NotFoundPage />
       ) : appView === 'usage' ? (
         // App-wide usage dashboard (not project-scoped); the project view underneath keeps its state.
         <UsageDashboard />

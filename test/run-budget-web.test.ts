@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { appendLines, argvOf, argvText, formOf, formProblems, headerRun, toInput } from '../web/src/runModel.ts';
-import { draftOf, limitPatch, pauseText, readLimit, readPercent, spendText } from '../web/src/budgetModel.ts';
+import { draftOf, limitPatch, pauseText, readLimit, readPercent, spendOfLimit, spendText } from '../web/src/budgetModel.ts';
 import type { ProductRunStatus, RunLogLine } from '../web/src/types.ts';
 
 const web = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'web', 'src');
@@ -58,6 +58,17 @@ test('budget limits: "No limit" is null; tokens whole, dollars to the cent; only
   assert.deepEqual(draftOf(null), { on: false, text: '' });
   assert.deepEqual(limitPatch({ outputTokens: 100, costUsd: null }, { outputTokens: draftOf(100), costUsd: { on: true, text: '3' } }), { patch: { costUsd: 3 } });
   assert.deepEqual(limitPatch({ outputTokens: 100, costUsd: null }, { outputTokens: { on: false, text: '' }, costUsd: draftOf(null) }), { patch: { outputTokens: null } });
+  // Thousands separators: shown in the field, accepted as typed in one explicit form (groups of three), plain in the API.
+  assert.deepEqual(draftOf(2000000), { on: true, text: '2,000,000' });
+  assert.deepEqual(draftOf(1250.5, 'cost_usd'), { on: true, text: '1,250.50' });
+  assert.deepEqual(draftOf(5, 'cost_usd'), { on: true, text: '5' });
+  assert.deepEqual(readLimit('output_tokens', { on: true, text: '2,000,000' }), { value: 2000000 });
+  assert.deepEqual(readLimit('cost_usd', { on: true, text: '1,250.50' }), { value: 1250.5 });
+  for (const bad of ['2,00,000', '2000,000', ',200', '2,000,']) assert.ok('error' in readLimit('output_tokens', { on: true, text: bad }), bad);
+  assert.deepEqual(limitPatch({ outputTokens: 2000000, costUsd: null }, { outputTokens: draftOf(2000000), costUsd: draftOf(null) }), { patch: {} });
+  assert.equal(spendOfLimit('output_tokens', 572234, 2000000), '572,234 of 2,000,000 output tokens');
+  assert.equal(spendOfLimit('output_tokens', 12, null), '12 output tokens · no limit');
+  assert.equal(spendOfLimit('cost_usd', 0.4, 1000), '$0.40 of $1,000');
   assert.equal(readPercent('90'), 90);
   assert.equal(readPercent('0'), null);
   assert.equal(readPercent('101'), null);

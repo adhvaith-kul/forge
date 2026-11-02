@@ -64,6 +64,23 @@ export const workFromPath = (path: string): BuildLocation | undefined => {
   const nodeId = w[2] ? decodeURIComponent(w[2]) : null;
   return { projectId: decodeURIComponent(w[1]), tab: nodeId ? 'agents' : 'tickets', nodeId, ticketId: null, legacy: true };
 };
+/** A project place: /p/<project>, its room /p/<project>/g/<group>, a chapter /p/<project>/g/<group>/d/<discussion>. */
+export const PLACE_RE = /^\/p\/([^/]+)(?:\/g\/([^/]+)(?:\/d\/([^/]+))?)?\/?$/;
+/** The app-wide pages: Usage and Settings (/settings/<tab>; an unknown tab opens Appearance, a fixed rule). */
+export const USAGE_RE = /^\/usage\/?$/;
+export const SETTINGS_RE = /^\/settings(?:\/([a-z]+))?\/?$/;
+/**
+ * Whether the app has a page at `path` — a fixed list of route patterns, nothing guessed: the root, Usage, Settings, a
+ * project place, the Inbox, the Library, and the stage URLs (with their documented redirects, e.g. /build/<unknown> →
+ * Tickets). Any other path shows the not-found page instead of quietly opening another page.
+ */
+export function isKnownPath(path: string): boolean {
+  return path === '/' || USAGE_RE.test(path) || SETTINGS_RE.test(path) || PLACE_RE.test(path) || INBOX_RE.test(path) || LIBRARY_RE.test(path)
+    || DEFINE_RE.test(path) || DESIGN_RE.test(path) || ROADMAP_RE.test(path) || BUILD_RE.test(path) || WORK_RE.test(path);
+}
+/** The project a /p/<project>/… URL names (whether or not the rest of it is a known page). */
+export const projectOfPath = (path: string): string | undefined => { const m = /^\/p\/([^/]+)/.exec(path); return m ? decodeURIComponent(m[1]) : undefined; };
+
 /** Which stage a URL names (undefined for app-wide pages and the project root). */
 export function stageOfPath(path: string): StageId | undefined {
   if (roadmapProjectFromPath(path)) return 'plan';
