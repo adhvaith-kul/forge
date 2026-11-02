@@ -789,7 +789,7 @@ export class CtoService {
       cleanup();
       await discard();
       if (e instanceof SpawnRefused) {
-        const code: SpawnRefusalCode = e.code === 'usage_gate' ? 'rate_limited' : e.code === 'budget_exhausted' ? 'budget_exhausted' : e.code === 'work_mode_off' ? 'work_mode_off' : e.code === 'sandbox_unavailable' ? 'sandbox_unavailable' : 'invalid';
+        const code: SpawnRefusalCode = e.code === 'usage_gate' ? 'rate_limited' : e.code === 'budget_exhausted' ? 'budget_exhausted' : e.code === 'work_mode_off' ? 'work_mode_off' : e.code === 'sandbox_unavailable' ? 'sandbox_unavailable' : e.code === 'codex_signed_out' ? 'codex_signed_out' : 'invalid';
         return refuse(code, e.message);
       }
       return refuse('invalid', (e as Error).message);

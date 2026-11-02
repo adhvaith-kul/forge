@@ -29,6 +29,13 @@ export interface SupervisorOptions {
   claudeBinArgs?: string[];
   codexBin: string;
   codexBinArgs?: string[];
+  /**
+   * The app's own Codex profile (codexProfile.ts): every Codex process runs with CODEX_HOME = `home`, and a Codex agent
+   * starts only when `refusal()` is undefined (the profile is signed in with ChatGPT). Never the owner's ~/.codex.
+   */
+  codexProfile: { home: string; refusal(): Promise<string | undefined> };
+  /** Called when a Codex agent is refused because the app's profile is not signed in (the project's Inbox item). */
+  onCodexSignedOut?: (projectId: string) => void;
   workModeOn: (projectId: string) => boolean;
   gate: (harness: Harness) => GateResult;
   /** The owner's Work budget for the project (usage/budgets.ts enforce): a refusal is `budget_exhausted`. */
@@ -215,6 +222,9 @@ export class AgentSupervisor {
   // ------------------------------------------------------------------------------------------- Codex
 
   private async spawnCodex(req: SpawnRequest): Promise<AgentNode> {
+    // The app's Codex profile must be signed in with ChatGPT; otherwise the agent does not start (no fallback to ~/.codex).
+    const why = await this.o.codexProfile.refusal();
+    if (why) { this.o.onCodexSignedOut?.(req.projectId); throw new SpawnRefused('codex_signed_out', why); }
     const rootId = newId('ag_');
     const store = this.o.store;
     const node = store.begin({
@@ -222,7 +232,7 @@ export class AgentSupervisor {
       modelRequested: req.model ?? null, effortRequested: req.effort ?? null, taskLabel: req.taskLabel, ticketId: req.ticketId ?? null, ticketAttempt: req.ticketAttempt ?? null, ticketOutput: req.ticketOutput ?? null,
       worktreePath: req.worktreePath ?? null, branch: req.branch ?? null, cwd: req.cwd,
     });
-    const proc = new CodexAppServer(this.o.codexBin, this.o.codexBinArgs ?? [], req.cwd);
+    const proc = new CodexAppServer(this.o.codexBin, this.o.codexBinArgs ?? [], req.cwd, this.o.codexProfile.home);
     const l: Live = { harness: 'codex', projectId: req.projectId, proc, effort: req.effort, outputSchema: req.outputSchema };
     this.live.set(rootId, l);
     proc.onNotification = (method, params) => {
