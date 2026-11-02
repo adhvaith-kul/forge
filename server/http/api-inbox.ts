@@ -87,6 +87,8 @@ export interface InboxDeps {
   tickets: (projectId: string) => { id: string; title: string; state: { phase: string; paused: { reason: string } | null; attempt?: number }; escalation: { reason?: string } | null; updatedAt: string }[];
   merges: (projectId: string) => { id: string; ticketId: string; ticketTitle: string; reasons: string[]; createdAt: string }[];
   providers: ProviderAdapter[];
+  /** Why the project's Codex agents cannot start on the app's own Codex profile (codexProfile.ts), when the project uses Codex. */
+  codexAgents?: (projectId: string) => Promise<{ detail: string } | undefined>;
   /** The project's open budget pause (usage/budgets.ts), if Work is paused because a budget was reached. */
   budgetPause?: (projectId: string) => { id: string; scope: 'project' | 'global'; period: 'daily' | 'total'; unit: 'output_tokens' | 'cost_usd'; limit: number; spent: number; createdAt: string } | undefined;
   /**
@@ -103,7 +105,7 @@ export interface InboxDeps {
 const withProposal = (p: RunConfigProposal | undefined) => (p ? { runProposal: p } : {});
 
 const DOC_STAGE: Record<string, InboxStage> = { spec: 'define', design: 'design', tech: 'plan' };
-const PROVIDER_LABEL: Record<string, string> = { chatgpt: 'ChatGPT', 'claude-cli': 'Claude', openrouter: 'OpenRouter', fake: 'Fake provider' };
+const PROVIDER_LABEL: Record<string, string> = { 'codex-agents': 'Codex for agents', chatgpt: 'ChatGPT', 'claude-cli': 'Claude', openrouter: 'OpenRouter', fake: 'Fake provider' };
 
 /** Every item waiting for the owner in a project, grouped in stage order (project-wide last), oldest first within a stage. */
 export async function inboxItems(d: InboxDeps, projectId: string): Promise<InboxView> {
@@ -224,6 +226,11 @@ export async function inboxItems(d: InboxDeps, projectId: string): Promise<Inbox
     items.push({ id: `account:${p.id}`, kind: 'account', stage: null, title: `${PROVIDER_LABEL[p.id] ?? p.id} isn't ready`, where: 'Settings › Accounts',
       createdAt: new Date(0).toISOString(), provider: p.id, detail: 'detail' in s && typeof s.detail === 'string' ? s.detail : null });
   }
+
+  // Codex for agents: the app's own Codex profile is not ready and this project uses Codex agents.
+  const cx = await d.codexAgents?.(projectId).catch(e => ({ detail: (e as Error).message }));
+  if (cx) items.push({ id: 'account:codex-agents', kind: 'account', stage: null, title: `${PROVIDER_LABEL['codex-agents']} isn't ready`, where: 'Settings › Accounts',
+    createdAt: new Date(0).toISOString(), provider: 'codex-agents', detail: cx.detail });
 
   const order = (s: InboxStage | null) => (s ? INBOX_STAGES.indexOf(s) : INBOX_STAGES.length);
   items.sort((a, b) => order(a.stage) - order(b.stage) || a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));

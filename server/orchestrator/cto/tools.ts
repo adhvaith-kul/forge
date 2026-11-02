@@ -29,7 +29,9 @@ export type SpawnRefusalCode = 'concurrency_full' | 'budget_exhausted' | 'rate_l
   // O3: no reviewers selected; no OS sandbox for the worker or its checks.
   | 'not_configured' | 'sandbox_unavailable'
   // S4: QA is on and the ticket's acceptance tests are being written, failed, or were never started.
-  | 'qa_pending' | 'qa_failed' | 'qa_missing';
+  | 'qa_pending' | 'qa_failed' | 'qa_missing'
+  // The app's own Codex profile is not signed in (codexProfile.ts): Codex agents do not start until the owner signs in.
+  | 'codex_signed_out';
 
 export interface CtoActions {
   spawnWorker(projectId: string, a: { ticketId: string; harness: Harness; model?: string; effort?: string; instructions: string; budget?: { maxTurns?: number; tokenCap?: number }; withoutQaReason?: string }, ctx: CtoToolCtx):

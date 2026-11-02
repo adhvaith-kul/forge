@@ -1,5 +1,5 @@
 // Thin API client. The per-launch token is injected by the server into <meta name="al-token">.
-import type {
+import type { CodexAgentsView,
   ActivityEntry,
   Discussion, DiscussionView, DocDetail, DocVersion, DocumentSummary, Effort, GroupView, KbHistory, KbItem, KbKind, Message, Mode,
   ModelCatalog, OpenRouterAccountView, Participant, Project, Proposal, ProviderStatus, Repo, ReviewData, RoadmapEvent, RoadmapItem, RoadmapLevel,
@@ -41,6 +41,10 @@ export const api = {
   models: (id: string, refresh = false) => call<ModelCatalog>('GET', `/providers/${id}/models${refresh ? '?refresh=1' : ''}`),
   signIn: (id: string) => call<{ authorizeUrl: string }>('POST', `/providers/${id}/signin`, {}),
   signOut: (id: string) => call('POST', `/providers/${id}/signout`, {}),
+  codexAgents: () => call<CodexAgentsView>('GET', '/codex-agents'),
+  codexAgentsSignIn: () => call<CodexAgentsView>('POST', '/codex-agents/login', {}),
+  codexAgentsCancelSignIn: () => call<CodexAgentsView>('DELETE', '/codex-agents/login'),
+  codexAgentsSignOut: () => call<CodexAgentsView>('POST', '/codex-agents/logout', {}),
   openrouterAccount: () => call<OpenRouterAccountView>('GET', '/providers/openrouter/account'),
   setOpenRouterKey: (apiKey: string) => call('PUT', '/providers/openrouter/key', { apiKey }),
   removeOpenRouterKey: () => call('DELETE', '/providers/openrouter/key'),

@@ -579,6 +579,31 @@ should look at the change before running it.
 - Binds to `127.0.0.1` only. Host and Origin checks guard against DNS rebinding and CSRF. A per-launch random token is required on the API and SSE. Strict CSP.
 - The MCP endpoint uses per-session bearer tokens and only works while that session is alive.
 - Credentials live in the Keychain and never reach the browser or the logs. Child-process environments are scrubbed.
+- **Codex for agents: the app's own Codex profile (2026-11-02).** Every Codex process the app starts (workers, reviewers
+  including the security reviewer, and the usage/limits reader) runs with `CODEX_HOME=<dataDir>/codex`, a folder the app
+  owns (0700) — never the owner's `~/.codex`, which the app does not read or copy (not `config.toml`, not `auth.json`).
+  On every start the app writes that folder's `config.toml` (`server/orchestrator/codexProfile.ts`,
+  `CODEX_PROFILE_CONFIG`): no MCP servers; features `apps`, `plugins`, `remote_plugin`, `plugin_sharing`, the browser and
+  in-app browser, `computer_use`, `hooks`, `skill_mcp_dependency_install`, `tool_suggest` and `memories` off;
+  `approval_policy = "never"`, `sandbox_mode = "read-only"`; the sign-in stored in that folder
+  (`cli_auth_credentials_store = "file"`), not in the keychain. The sandbox, approval policy, model and effort are still
+  passed explicitly with every thread and turn. The app checks the `codexHome` the app-server reports at `initialize`
+  and refuses any other profile before a thread starts. Before that change, Codex agents loaded the owner's own MCP
+  servers (e.g. `node_repl`, unsandboxed JavaScript), plugins, computer use and browser.
+  - **Sign-in.** The profile has its own sign-in. Its state comes from `codex login status` against that `CODEX_HOME`,
+    by exit code and the CLI's exact line: exit 0 + `Logged in using ChatGPT` → signed in; exit 0 + any other line →
+    signed in without a ChatGPT plan (refused); exit 1 + `Not logged in` → not signed in; the binary missing → Codex not
+    installed; anything else → could not check (with the CLI's output). Settings › Accounts › **Codex for agents** shows
+    the state; **Sign in with ChatGPT** runs `codex login` for that profile (the CLI opens the browser; its output with the
+    sign-in link is shown until it ends; stopped after 10 minutes; **Cancel** stops it); **Sign out** runs `codex logout`
+    there. API: `GET /api/codex-agents`, `POST|DELETE /api/codex-agents/login`, `POST /api/codex-agents/logout`.
+  - **Not signed in → Codex agents do not start.** The supervisor checks the state before every Codex agent; anything but
+    signed in is a `SpawnRefused('codex_signed_out')` with the reason (the CTO's `worker_spawn` gets `codex_signed_out`; a
+    worker restart pauses its ticket; a review fails with the reason). There is no fallback to the owner's profile. The
+    project's Inbox gets an `account` item ("Codex for agents isn't ready", Settings › Accounts) while the profile is not
+    signed in and the project uses Codex (a GPT reviewer is selected, or a Codex agent was refused since the app started).
+  - Usage › ChatGPT limits and the Codex model list are read through the same profile, so they need that sign-in too.
+    Each data folder has its own profile (a demo data folder needs its own sign-in).
 - **Run the product** (§9a) runs the owner's own code unsandboxed, by the owner's explicit configuration only: no shell, a scrubbed environment without the app's keys or tokens, loopback-only health checks.
 - No telemetry. Data lives in `~/Library/Application Support/AssemblyLine` (configurable). Backup means exporting the SQLite DB plus the source files.
 

@@ -5,6 +5,11 @@
 //   FAKE_CODEX_ACCOUNT     account type from account/read (default chatgpt)
 //   FAKE_CODEX_PROVIDER    modelProvider from thread/start (default openai)
 //   FAKE_SCENARIO          normal (default) | hang
+//   FAKE_CODEX_LOGIN       `login status`: chatgpt (default; "Logged in using ChatGPT") | signed_out ("Not logged in",
+//                          exit 1, unless `codex login` wrote $CODEX_HOME/auth.json) | api_key | broken (exit 2)
+//   FAKE_CODEX_LOGIN_MS    how long `codex login` waits before it finishes (default 50)
+// Like the real CLI it needs CODEX_HOME: the app always sets it to its own profile (server/orchestrator/codexProfile.ts).
+// Without it the fake exits with an error, so a test can never pass while Codex would load the owner's ~/.codex.
 import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
@@ -15,6 +20,23 @@ const out = (o: unknown) => process.stdout.write(JSON.stringify(o) + '\n');
 const note = (method: string, params: unknown) => out({ method, params });
 const log = (o: unknown) => { if (env.FAKE_LOG) fs.appendFileSync(env.FAKE_LOG, JSON.stringify(o) + '\n'); };
 log({ argv: process.argv.slice(2), cwd: process.cwd(), env: Object.fromEntries(Object.entries(env).filter(([k]) => /OPENAI|CODEX/.test(k))) });
+
+const home = env.CODEX_HOME;
+if (!home) { process.stderr.write('fake codex: CODEX_HOME is not set (the owner\'s ~/.codex would be used)\n'); process.exit(3); }
+const args = process.argv.slice(2);
+if (args[0] === 'login' && args[1] === 'status') {
+  const mode = env.FAKE_CODEX_LOGIN ?? 'chatgpt';
+  if (mode === 'broken') { process.stderr.write('Error loading configuration\n'); process.exit(2); }
+  if (mode === 'api_key') { process.stderr.write('Logged in using an API key - sk-***\n'); process.exit(0); }
+  if (mode === 'signed_out' && !fs.existsSync(path.join(home, 'auth.json'))) { process.stderr.write('Not logged in\n'); process.exit(1); }
+  process.stderr.write('Logged in using ChatGPT\n'); process.exit(0);
+}
+if (args[0] === 'login') {
+  process.stderr.write('Starting local login server on http://localhost:1455.\nIf your browser did not open, navigate to this URL to authenticate:\n\nhttps://auth.example.test/oauth/authorize?fake=1\n');
+  setTimeout(() => { fs.writeFileSync(path.join(home, 'auth.json'), '{"fake":true}'); process.stderr.write('Successfully logged in\n'); process.exit(0); }, Number(env.FAKE_CODEX_LOGIN_MS ?? 50));
+} else if (args[0] === 'logout') {
+  fs.rmSync(path.join(home, 'auth.json'), { force: true }); process.stderr.write('Successfully logged out\n'); process.exit(0);
+}
 
 const thread = (id: string, extra: Record<string, unknown> = {}) => ({ id, parentThreadId: null, model: 'gpt-5.5', reasoningEffort: 'medium', cliVersion: '0.200.0',
   agentNickname: null, agentRole: null, ...extra });
@@ -54,14 +76,14 @@ function scriptedTurn() {
 }
 
 let threadCwd: string | null = null;
-const rl = readline.createInterface({ input: process.stdin });
-rl.on('line', (line) => {
+const rl = readline.createInterface({ input: args[0] === 'app-server' ? process.stdin : fs.createReadStream('/dev/null') });
+if (args[0] === 'app-server') rl.on('line', (line) => {
   let m: any; try { m = JSON.parse(line); } catch { return; }
   log(m);
   if (m.method === undefined) return; // a response to our approval request
   const reply = (result: unknown) => out({ id: m.id, result });
   switch (m.method) {
-    case 'initialize': return reply({ userAgent: 'fake-codex' });
+    case 'initialize': return reply({ userAgent: 'fake-codex', codexHome: env.FAKE_CODEX_REPORT_HOME ?? home });
     case 'initialized': return;
     case 'account/read': return reply({ account: { type: env.FAKE_CODEX_ACCOUNT ?? 'chatgpt', email: null, planType: 'plus' }, requiresOpenaiAuth: false });
     case 'thread/start':
@@ -86,4 +108,4 @@ rl.on('line', (line) => {
     default: return out({ id: m.id, error: { code: -32601, message: `unknown method ${m.method}` } });
   }
 });
-rl.on('close', () => process.exit(0));
+if (args[0] === 'app-server') rl.on('close', () => process.exit(0));

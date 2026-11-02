@@ -107,6 +107,13 @@ export interface ModelInfo {
 }
 export interface ModelCatalog { provider: ProviderId; models: ModelInfo[]; fetchedAt: string; source: 'provider' | 'static-fallback' }
 export interface ProviderStatus { provider: ProviderId; ready: boolean; account?: string; detail?: string }
+/** The app's own Codex profile for agents (server/orchestrator/codexProfile.ts), from `codex login status` against it. */
+export interface CodexAgentsView {
+  state: 'signed_in' | 'not_signed_in' | 'other_login' | 'cli_missing' | 'error';
+  detail: string | null;
+  home: string;
+  login: { running: boolean; startedAt: string | null; output: string; exitCode: number | null };
+}
 
 export interface GroupView { group: Group; participants: Participant[]; discussions: Discussion[] }
 export interface DiscussionView {

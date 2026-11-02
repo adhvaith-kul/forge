@@ -560,9 +560,10 @@ text.
   `ticket_get` lists the ticket's linked documents (ids, approved versions, sections); the opening brief adds the design
   links and the project's documents with their approved versions.
 - **Not covered.** QA engineers keep their inline linked spec section (§3.7b) and get no files; docs tickets get none.
-  Codex app-server processes still load the owner's `~/.codex/config.toml` MCP servers and plugins (e.g. `node_repl`,
-  computer use); the read line steers reviewers to the sandboxed shell, but disabling those for Assembly Line's Codex
-  processes is a separate lockdown decision.
+  (Codex agents no longer load the owner's `~/.codex` MCP servers and plugins, e.g. `node_repl` or computer use: since
+  2026-11-02 every Codex process runs on the app's own profile, `CODEX_HOME=<dataDir>/codex`, with no MCP servers,
+  plugins or apps, and its own sign-in — docs/ARCHITECTURE.md §10. A Codex reviewer's only file tool is now its
+  sandboxed shell, as the read line says.)
 
 ### 3.7g Parallel tickets, conflicts and changes after approval (2026-11-01)
 Demo 2026-11-01: 9 merges were refused for conflicts in shared files (`src/lib/index.ts`, `web/app.js`); two attempts were
