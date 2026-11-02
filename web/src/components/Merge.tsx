@@ -3,13 +3,13 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api.ts';
 import { attempt, loadReview, refreshTickets, toast, useStore } from '../store.ts';
-import { REVIEW_ROLE_LABEL, type MergeBase, type MergeCard, type MergeStatus, type ModelInfo, type OrchSettings, type ReviewerKind } from '../types.ts';
+import { REVIEW_ROLE_LABEL, type MergeCard, type MergeStatus, type ModelInfo, type OrchSettings, type ReviewerKind } from '../types.ts';
 import { EFFORT_LABEL, timeLabel } from '../lib.ts';
-import { Banner, Button, Checkbox, IconButton, MetaLine, RadioGroup, Select, Status, Stepper, confirmAction, cx, type StatusKind, SectionHeader, Tag, Card } from '../ui/index.ts';
+import { Banner, Button, Checkbox, MetaLine, RadioGroup, Select, Status, Stepper, confirmAction, cx, type StatusKind, Tag } from '../ui/index.ts';
 import { CommitHash, SHORT_SHA } from './CommitHash.tsx';
 
 export const MERGE_STATUS: Record<MergeStatus, { label: string; kind: StatusKind }> = {
-  awaiting_owner: { label: 'Waits for you', kind: 'review' },
+  awaiting_owner: { label: 'Needs you', kind: 'review' },
   ready_to_merge: { label: 'Ready · the CTO can merge it', kind: 'approved' },
   merging: { label: 'Merging', kind: 'progress' },
   merged: { label: 'Merged', kind: 'approved' },
@@ -18,7 +18,10 @@ export const MERGE_STATUS: Record<MergeStatus, { label: string; kind: StatusKind
   superseded: { label: 'Replaced by a newer output', kind: 'neutral' },
   reverted: { label: 'Reverted', kind: 'neutral' },
 };
-const REVIEWER_LABEL: Record<ReviewerKind, string> = { gpt: 'ChatGPT', claude: 'Claude', openrouter: 'OpenRouter' };
+export const REVIEWER_LABEL: Record<ReviewerKind, string> = { gpt: 'ChatGPT', claude: 'Claude', openrouter: 'OpenRouter' };
+/** A reviewer's name: a rule reviewer by its role (Designer, Security), a selected reviewer by its kind ("ChatGPT reviewer"). */
+export const reviewerLabel = (r: { reviewer: string; role?: string | null }) =>
+  r.role && r.role in REVIEW_ROLE_LABEL ? REVIEW_ROLE_LABEL[r.role as keyof typeof REVIEW_ROLE_LABEL] : `${REVIEWER_LABEL[r.reviewer as ReviewerKind] ?? r.reviewer} reviewer`;
 const REVIEW_STATUS: Record<string, string> = { approved: 'approved', changes: 'requested changes', failed: 'failed', running: 'reviewing', skipped: 'skipped' };
 const CHECKS_LABEL: Record<string, string> = {
   passed: 'passed', failed: 'failed', not_configured: 'no check commands configured', running: 'running', cancelled: 'not run', same_tree: 'same tree as the reviewed output (already passed)',
@@ -94,7 +97,7 @@ export function MergeCardView({ m, compact }: { m: MergeCard; compact?: boolean 
               {m.reviews.map((r, i) => (
                 <li key={i}>
                   <span className={cx('merge-verdict', `is-${r.status}`)}>{r.status === 'approved' ? '✓' : r.status === 'changes' ? '✗' : '·'}</span>{' '}
-                  <strong>{r.role ? REVIEW_ROLE_LABEL[r.role] : 'Reviewer'}</strong> <span className="hint">{r.model}</span> {REVIEW_STATUS[r.status] ?? r.status}
+                  <strong>{reviewerLabel(r)}</strong> <span className="hint">{r.model}</span> {REVIEW_STATUS[r.status] ?? r.status}
                   {r.flagForOwner && <span className="merge-flag" data-tip={r.flagReason ?? undefined}> · flagged for you{r.flagReason ? `: ${r.flagReason}` : ''}</span>}
                   {r.findings.length > 0 && (
                     <ul className="tk-findings">{r.findings.map((f, j) => (
@@ -135,70 +138,12 @@ export function MergeCardView({ m, compact }: { m: MergeCard; compact?: boolean 
             {m.status === 'ready_to_merge' && <span className="hint">The CTO can merge this under your merge settings, or you can decide now.</span>}
             <span className="spacer" />
             <Button size="sm" disabled={busy} onClick={() => void decide('reject')}>Reject</Button>
-            <Button size="sm" variant="primary" loading={busy} onClick={() => void decide('approve')}>Approve merge</Button>
+            <Button size="sm" variant="positive" loading={busy} onClick={() => void decide('approve')}>Approve merge</Button>
           </div>
         </div>
       )}
       {m.status === 'merging' && <p className="hint"><span className="spinner" aria-hidden="true" /> Re-checking and merging…</p>}
     </article>
-  );
-}
-
-/** Where merged work lives, and the command that brings it into the owner's checkout. */
-export function MergeBaseLine({ base }: { base: MergeBase }) {
-  const copy = () => void navigator.clipboard?.writeText(base.pullCommand).then(() => toast('Copied', 'info'), () => toast('Could not copy', 'error'));
-  return (
-    <div className="merge-base">
-      <p className="hint">
-        Merges land on <code>{base.branch}</code> in Assembly Line's copy of the repository; nothing is pushed.{' '}
-        {base.aheadOfSynced > 0
-          ? <>{base.aheadOfSynced} commit{base.aheadOfSynced === 1 ? ' is' : 's are'} not in your repository yet. To bring {base.aheadOfSynced === 1 ? 'it' : 'them'} into your checkout:</>
-          : <>It matches your repository.</>}
-      </p>
-      {base.aheadOfSynced > 0 && (
-        <div className="merge-cmd"><code>{base.pullCommand}</code><IconButton label="Copy command" icon="copy" size="sm" onClick={copy} /></div>
-      )}
-    </div>
-  );
-}
-
-/** The project's merges, newest first: merged (by the CTO or you) with revert, and everything that did not merge. */
-export function MergeFeed() {
-  const merges = useStore(s => s.work?.merges ?? null);
-  const [all, setAll] = useState(false);
-  if (!merges) return null;
-  const done = merges.merges.filter(m => m.status === 'merged' || m.status === 'reverted');
-  const other = merges.merges.filter(m => !['merged', 'reverted', ...PENDING, 'merging'].includes(m.status));
-  const revert = async (m: MergeCard) => {
-    if (!(await confirmAction({ title: `Revert “${m.ticketTitle}”?`, confirmLabel: 'Revert merge', danger: true,
-      body: <p>A revert commit undoes <code>{short(m.mergeCommit)}</code> on <code>{merges.base?.branch ?? 'the base branch'}</code>. The roadmap item goes back to Ready.</p> }))) return;
-    const r = await attempt(() => api.revertMerge(m.ticketId));
-    if (r) { toast('Reverted', 'info'); void refreshTickets().catch(() => {}); }
-  };
-  return (
-    <Card label="Merges" title="Merges" meta={`${done.filter(m => m.status === 'merged').length} merged · ${done.filter(m => m.mergedBy === 'cto').length} by the CTO`}>
-      {merges.base && <MergeBaseLine base={merges.base} />}
-      {done.length === 0 ? <p className="hint">Nothing merged yet.</p> : (
-        <ul className="merge-feed">
-          {done.map(m => (
-            <li key={m.id} className={cx(m.status === 'reverted' && 'is-reverted')}>
-              <span className={cx('merge-by', m.mergedBy === 'cto' && 'is-cto')}>{m.mergedBy === 'cto' ? 'CTO' : 'You'}</span>
-              <span className="merge-feed-title">{m.ticketTitle}</span>
-              <MetaLine tone="meta"><CommitHash sha={m.mergeCommit} />{m.mergedAt && <span>{timeLabel(m.mergedAt)}</span>}</MetaLine>
-              {m.status === 'reverted'
-                ? <span className="hint">reverted</span>
-                : <Button variant="danger" size="sm" onClick={() => void revert(m)}>Revert</Button>}
-            </li>
-          ))}
-        </ul>
-      )}
-      {other.length > 0 && (
-        <details className="cto-older" open={all} onToggle={e => setAll((e.target as HTMLDetailsElement).open)}>
-          <summary>Not merged ({other.length})</summary>
-          {all && other.map(m => <MergeCardView key={m.id} m={m} />)}
-        </details>
-      )}
-    </Card>
   );
 }
 

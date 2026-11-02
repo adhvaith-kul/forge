@@ -108,7 +108,7 @@ test('a UI ticket: every output needs the designer too; its area-tagged findings
   const { mergeReasons } = await import('../server/orchestrator/mergePolicy.ts');
   const missing = mergeReasons({ policy: 'cto_merges_eligible', selectedReviewers: ['gpt', 'designer'], reviews: [{ reviewer: 'gpt', verdict: 'approve' }],
     ci: 'passed', cleanApply: true, changedPaths: [], protectedGlobs: [], itemNeedsOwner: false }).map(r => r.text);
-  assert.deepEqual(missing, ['Reviewer designer has not reviewed this change.']);
+  assert.deepEqual(missing, ['The Designer reviewer has not reviewed this change.']);
   const node = app.agents.roots(s.project.id).find(n => n.name.startsWith('Designer'));
   assert.equal(node?.kind, 'reviewer');
   await app.supervisor.stopAll();

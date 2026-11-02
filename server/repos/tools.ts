@@ -5,7 +5,14 @@
 // - gh_list_issues / gh_list_prs / gh_get_issue for every provider, when the repo is on github.com and
 //   `gh auth status` succeeded. GET only.
 // Nothing here writes or executes anything in the repository. All output is stamped repo@sha and untrusted.
-import { untrusted, type AppTool, type ToolCtx } from '../core/tools.ts';
+import { appToolName, callArgs, untrusted, type AppTool, type ToolCtx } from '../core/tools.ts';
+import { arg, join, label, quoted } from '../core/toolLabel.ts';
+
+/** "lines 10–40" for a start/end line pair of arguments ('' when neither is given). */
+export const lines = (start: unknown, end: unknown) => {
+  const a = Number(start) || 0, b = Number(end) || 0;
+  return a && b ? `lines ${a}–${b}` : a ? `from line ${a}` : b ? `lines 1–${b}` : '';
+};
 import type { ToolProvider } from '../core/engine.ts';
 import type { Discussion, Participant, Run } from '../core/store.ts';
 import type { ToolCall, ToolResult } from '../providers/types.ts';
@@ -47,6 +54,7 @@ export function repoToolsFor(deps: { repos: Repos; gh?: GitHub }, participant: P
           parameters: obj({ path: S('Directory relative to the repository root (default: root)'), depth: { type: 'integer', minimum: 1, maximum: 6, description: 'Levels to show (default 2)' } }),
         },
         run: (a, ctx) => wrap(r => repoTree(r, a))(ctx),
+        describe: a => label('list', { noun: 'files in', object: arg(a.path) || 'repository root', mono: !!arg(a.path) }),
       },
       {
         spec: {
@@ -59,6 +67,7 @@ export function repoToolsFor(deps: { repos: Repos; gh?: GitHub }, participant: P
           }, ['pattern']),
         },
         run: (a, ctx) => wrap(r => repoGrep(r, a))(ctx),
+        describe: a => label('search', { object: arg(a.path) || 'repository', mono: !!arg(a.path), detail: join('for', quoted(a.pattern)) }),
       },
       {
         spec: {
@@ -67,6 +76,7 @@ export function repoToolsFor(deps: { repos: Repos; gh?: GitHub }, participant: P
           parameters: obj({ path: S('File path relative to the repository root'), start_line: { type: 'integer', minimum: 1 }, end_line: { type: 'integer', minimum: 1 } }, ['path']),
         },
         run: (a, ctx) => wrap(r => repoRead(r, a))(ctx),
+        describe: a => label('read', { object: arg(a.path), mono: true, detail: lines(a.start_line, a.end_line) }),
       },
     );
   }
@@ -83,16 +93,25 @@ export function repoToolsFor(deps: { repos: Repos; gh?: GitHub }, participant: P
         spec: { name: 'gh_list_issues', description: `List GitHub issues of ${repo.githubRepo} (read-only).`,
           parameters: obj({ state, limit: { type: 'integer', minimum: 1, maximum: 50 } }) },
         run: (a, ctx) => ghWrap(slug => gh.listIssues(slug, String(a.state ?? 'open'), Number(a.limit) || 20))(ctx),
+        describe: a => label('list', { object: 'GitHub issues', detail: `· ${arg(a.state) || 'open'}` }),
       },
       {
         spec: { name: 'gh_list_prs', description: `List GitHub pull requests of ${repo.githubRepo} (read-only).`,
           parameters: obj({ state, limit: { type: 'integer', minimum: 1, maximum: 50 } }) },
         run: (a, ctx) => ghWrap(slug => gh.listPulls(slug, String(a.state ?? 'open'), Number(a.limit) || 20))(ctx),
+        describe: a => label('list', { object: 'GitHub pull requests', detail: `· ${arg(a.state) || 'open'}` }),
       },
       {
         spec: { name: 'gh_get_issue', description: `Read one GitHub issue or pull request of ${repo.githubRepo} with its comments (read-only).`,
           parameters: obj({ number: { type: 'integer', minimum: 1 } }, ['number']) },
         run: (a, ctx) => ghWrap(slug => gh.getIssue(slug, Number(a.number)))(ctx),
+        describe(a, ctx) {
+          const n = Number(a.number);
+          const slug = deps.repos.forDiscussion(ctx.discussionId)?.githubRepo;
+          // github.com/<owner>/<repo>/issues/<n> also opens pull requests.
+          return label('read', { noun: 'issue', object: Number.isInteger(n) && n > 0 ? `#${n}` : arg(a.number), mono: true,
+            link: slug && Number.isInteger(n) && n > 0 ? { kind: 'url', href: `https://github.com/${slug}/issues/${n}` } : undefined });
+        },
       },
     );
   }
@@ -112,7 +131,7 @@ export function withRunTools(base: ToolProvider,
       return {
         tools: [...(inner?.tools ?? []), ...added.map(t => t.spec)],
         execute: async (call: ToolCall): Promise<ToolResult> => {
-          const t = byName.get(call.name.replace(/^mcp__app__/, '').replace(/^assembly_line\./, ''));
+          const t = byName.get(appToolName(call.name));
           if (!t) {
             if (inner) return inner.execute(call);
             return { callId: call.id, output: `Unknown tool ${call.name}`, isError: true };
@@ -123,6 +142,10 @@ export function withRunTools(base: ToolProvider,
           } catch (e) {
             return { callId: call.id, output: `Error: ${(e as Error).message}`, isError: true };
           }
+        },
+        describe: (call, outcome) => {
+          const t = byName.get(appToolName(call.name));
+          return t ? t.describe(callArgs(call), ctx, outcome) : inner?.describe?.(call, outcome);
         },
       };
     },

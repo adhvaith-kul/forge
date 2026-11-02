@@ -285,7 +285,8 @@ test('worker_spawn: a worktree and worker per attempt, typed refusals, and the w
   assert.equal((await api(`/projects/${t.project.id}/cto/settings`, { method: 'PATCH', body: { repoId: repo.id } })).status, 200);
   // O3: a worker starts only when the project has reviewers (a different model from the worker's).
   assert.equal((await api(`/projects/${t.project.id}/orchestrator/settings`, { method: 'PATCH', body: { reviewers: [{ kind: 'claude', model: 'claude-opus-5-5' }], specialists: { qa: { enabled: false }, security: { enabled: false } } } })).status, 200);
-  await t.say(`CALL worker_spawn {"ticket_id":"${ticket.id}","harness":"claude_code","model":"claude-sonnet-5-5","effort":"medium","instructions":"Build it","max_turns":5}`);
+  // (The worker's message carries a WRITE line, so its output changes a file: an empty output is never reviewed.)
+  await t.say(`CALL worker_spawn {"ticket_id":"${ticket.id}","harness":"claude_code","model":"claude-sonnet-5-5","effort":"medium","instructions":"Build it\\nWRITE app.txt v1","max_turns":5}`);
   await until(() => t.tools().length === 3, 'spawn'); await t.idle();
   assert.match(t.tools()[2].output!, /^Started worker ag_[0-9a-z]+ \(attempt 1\) on branch al\/t_[0-9a-z]+-1/, t.tools()[2].output!);
   const tk = app.tickets.get(ticket.id)!;
@@ -356,9 +357,15 @@ test('owner chat needs Work mode; settings validate', async () => {
 // ------------------------------------------------------------------------------------------- wake policy (§3.4)
 
 test('wake policy: every event kind is classified explicitly; merge readiness wakes only when the CTO may merge', () => {
-  assert.deepEqual(Object.keys(WAKE_POLICY).sort(), ['attempt_failed', 'ci_completed', 'discussion_mention', 'merge_readiness', 'merge_refused', 'merge_rejected',
-    'merge_reverted', 'merged', 'owner_message', 'qa_failed', 'qa_ready', 'qa_tests_protected', 'question_answered', 'review_failed', 'review_verdict', 'schedule',
-    'ticket_escalated', 'ticket_paused', 'worker_failed', 'worker_finished', 'worker_waiting', 'writer_done']);
+  assert.deepEqual(Object.keys(WAKE_POLICY).sort(), ['attempt_failed', 'block_resolved', 'ci_completed', 'conflict_rework', 'conflict_rework_limit', 'discussion_mention',
+    'merge_readiness', 'merge_refused', 'merge_rejected', 'merge_reverted', 'merged', 'owner_message', 'qa_failed', 'qa_ready', 'qa_tests_protected', 'question_answered',
+    'review_failed', 'review_verdict', 'schedule', 'spec_gap_reported', 'ticket_escalated', 'ticket_paused', 'worker_failed', 'worker_finished', 'worker_waiting', 'writer_done']);
+  // §3.7g: a finished turn the procedure does not handle (explicit field) wakes the CTO; a conflict rework is handled by
+  // the procedure, but running out of free conflict reworks needs the CTO.
+  assert.equal(wakeRule({ kind: 'worker_finished', payload: { procedureHandles: true } }), 'queued');
+  assert.equal(wakeRule({ kind: 'worker_finished', payload: { procedureHandles: false } }), 'batched');
+  assert.equal(wakeRule({ kind: 'conflict_rework', payload: {} }), 'queued');
+  assert.equal(wakeRule({ kind: 'conflict_rework_limit', payload: {} }), 'batched');
   // S4: QA results need the CTO (start the worker, or retry/skip); the rest is information the procedure handles.
   assert.equal(wakeRule({ kind: 'qa_ready', payload: {} }), 'batched');
   assert.equal(wakeRule({ kind: 'qa_failed', payload: {} }), 'batched');

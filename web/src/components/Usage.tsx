@@ -2,10 +2,11 @@
 // Everything shown comes from the server: plan limits are provider-reported (read from the owner's Claude Code and Codex
 // logins, and the OpenRouter key); consumption is measured by the app from recorded runs. Nothing is projected or estimated.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { closeUsage, openSettings, openUsage, refreshUsageNow, setUsageDays, useStore } from '../store.ts';
+import { openSettings, openUsage, refreshUsageNow, setUsageDays, useStore } from '../store.ts';
 import type { LimitWindow, LimitsSnapshot, OpenRouterUsage, ProjectUsage, ProviderId, ProviderProjectUsage, RecentRun, UsageCell, UsageField, UsageSums, UsageView } from '../types.ts';
+import { UsageBudgets } from './Budgets.tsx';
 import { LIMIT_RESET_LABEL, planLabel, providerLabel, usd } from '../lib.ts';
-import { Button, Card, CardRow, Chip, EmptyState, Icon, IconButton, LinkButton, Meter, SectionHeader, Segmented, SeriesSwatch, Status, cx, MenuItem, SERIES as UI_SERIES, type MeterTone } from '../ui/index.ts';
+import { Button, Card, CardRow, Chip, EmptyState, Icon, IconButton, LinkButton, Meter, SectionHeader, Segmented, SeriesSwatch, Status, cx, MenuItem, SERIES as UI_SERIES, type MeterTone, PageHeader } from '../ui/index.ts';
 
 // ---------------------------------------------------------------------------------------------- formatting
 
@@ -78,6 +79,23 @@ function meterEntries(usage: UsageView | null): MeterEntry[] {
 const meterTone = (pct: number): MeterTone => (pct >= METER_DANGER ? 'danger' : pct >= METER_WARN ? 'warn' : 'neutral');
 const PROVIDER_SHORT = { claude: 'Claude', chatgpt: 'ChatGPT' } as const;
 
+/**
+ * The sidebar's Usage status: the single highest used percentage across the Claude and ChatGPT windows (ties: first
+ * listed), e.g. "Claude 5 h 41%", toned by the explicit thresholds; null until limits are reported.
+ */
+export function UsageStatus() {
+  const usage = useStore(s => s.usage);
+  const entries = meterEntries(usage);
+  if (!entries.length) return null;
+  const top = entries.reduce((a, b) => (b.window.usedPercent > a.window.usedPercent ? b : a));
+  const pct = top.window.usedPercent;
+  return (
+    <span className={cx('nav-status', `tone-${meterTone(pct)}`)} data-tip={entries.map(e => `${PROVIDER_SHORT[e.provider]} ${e.short}: ${e.window.usedPercent}%`).join('\n')}>
+      {PROVIDER_SHORT[top.provider]} {top.short} {pct}%
+    </span>
+  );
+}
+
 /** Compact indicator: the single highest used percentage across the Claude and ChatGPT windows (ties: first listed). */
 export function UsageMeter() {
   const usage = useStore(s => s.usage);
@@ -123,15 +141,9 @@ export function UsageDashboard() {
   };
 
   return (
-    <main className="chat usage-main" aria-label="Usage">
-      <header className="chat-head">
-        <IconButton label="Back" icon="arrowLeft" onClick={closeUsage} />
-        <div className="chat-title"><span className="group-title">Usage</span><span className="usage-sub">all projects</span></div>
-        <div className="head-right">
-          <UsageMeter />
-          <Button size="sm" onClick={() => void refresh()} loading={busy === 'all'}><Icon name="retry" size={14} /> Refresh all</Button>
-        </div>
-      </header>
+    <main className="chat page-main" aria-label="Usage">
+      <PageHeader title="Usage" meta="all projects"
+        primary={<Button size="sm" onClick={() => void refresh()} loading={busy === 'all'}><Icon name="retry" size={14} /> Refresh all</Button>} />
       <div className="page-scroll">
         {!usage ? (
           <EmptyState>{loadedAt ? "Couldn't load usage. Choose Refresh all to try again." : 'Loading usage…'}</EmptyState>
@@ -148,6 +160,7 @@ export function UsageDashboard() {
               </CardRow>
               <p className="usage-foot">Plan limits are account-wide, not split by project.</p>
             </section>
+            <UsageBudgets />
             <Consumption usage={usage} days={days} />
           </div>
         )}

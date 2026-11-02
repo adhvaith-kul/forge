@@ -10,15 +10,20 @@
 //   node scripts/demo-live.ts build --yes           Work mode on, the CTO plans and starts; then watches tickets, reviews, merges
 //   node scripts/demo-live.ts status | decisions    read-only: where the demo is / what waits for you (with ids)
 //   node scripts/demo-live.ts off --yes             Work mode off (stops every agent of the project)
+//   node scripts/demo-live.ts run config --yes      set the demo's run configuration (explicit: build the page, serve web/ on
+//                                                    127.0.0.1:<--run-port, default 4380> with a tiny Node static server)
+//   node scripts/demo-live.ts run start|restart --yes   run main (the clone's base branch tip) from the app's own checkout
+//   node scripts/demo-live.ts run stop --yes | run status | run logs   (--ticket <id> runs that ticket's output instead)
 //
 // Your decisions (each needs --yes; `decisions` lists the ids):
 //   approve-doc <documentId> [--version N]          approve the head version (or version N) of a document
 //   confirm-chapter <chapterId> [--title T] [--summary S] [--skip]
 //   knowledge approve|reject <id…|all>
 //   ready <itemId…> | ready --eligible              mark steps Ready (each is checked against its gate first)
-//   merge <ticketId> approve|reject [--note N]      decide a merge that waits for you
+//   merge <ticketId> approve [--note N]             approve a merge that waits for you
+//   merge <ticketId> reject --note N                reject it; the note goes to the worker as findings (required)
 //   answer <questionId> [--option N] [--text T]     answer a question from the CTO
-//   revert <ticketId>                               revert a merged ticket (its step goes back to Ready)
+//   revert <ticketId>                               revert a merged ticket (a step ticket's step goes back to Ready; a docs ticket has no step)
 //
 // Every stage is resumable: finished steps are recorded in <data dir>-demo2/state.json, owner messages carry a fixed
 // client id (the app ignores a repeat), and waiting only reads explicit fields (run, chapter, document, ticket and merge
@@ -30,7 +35,7 @@ import { execFileSync } from 'node:child_process';
 
 // ------------------------------------------------------------------------------------------------ arguments
 
-const VALUE_FLAGS = new Set(['--port', '--version', '--title', '--summary', '--note', '--option', '--text', '--minutes', '--reviewer-model']);
+const VALUE_FLAGS = new Set(['--run-port', '--ticket', '--port', '--version', '--title', '--summary', '--note', '--option', '--text', '--minutes', '--reviewer-model']);
 const argv = process.argv.slice(2);
 const step = argv[0];
 const flags = new Map<string, string | true>();
@@ -412,7 +417,11 @@ async function snapshot() {
   const p = pid();
   const [tickets, agents, merges, cto, review] = await Promise.all([api(`/projects/${p}/tickets`), api(`/projects/${p}/agents`),
     api(`/projects/${p}/merges`), api(`/projects/${p}/cto`), api(`/projects/${p}/review`)]);
-  return { tickets: tickets.tickets as any[], nodes: agents.nodes as any[], running: agents.running as string[], workMode: !!agents.workMode,
+  const nodes = agents.nodes as any[];
+  // The CTO's process stays alive between turns, so it is always in `running`; whether the CTO is working is its own
+  // explicit state (cto.session.busy, cto.pendingEvents). `running` here is every other agent that runs.
+  const isCto = new Set(nodes.filter(n => n.kind === 'cto').map(n => n.id as string));
+  return { tickets: tickets.tickets as any[], nodes, running: (agents.running as string[]).filter(id => !isCto.has(id)), workMode: !!agents.workMode,
     merges: (merges.merges ?? merges) as any[], cto, review };
 }
 
@@ -421,7 +430,7 @@ const WAITING_PAUSES = ['waiting_for_owner', 'review_failed', 'usage_limit'];
 function buildDecisions(s: Awaited<ReturnType<typeof snapshot>>) {
   const title = (id: string) => s.tickets.find(t => t.id === id)?.title ?? id;
   const out: string[] = [];
-  for (const m of s.review.merges as any[]) out.push(`Merge "${title(m.ticketId)}" waits for you (${(m.reasons ?? []).join('; ') || 'policy'}): node scripts/demo-live.ts merge ${m.ticketId} approve --yes  (or reject) · ${url.build('merges')}`);
+  for (const m of s.review.merges as any[]) out.push(`Merge "${title(m.ticketId)}" waits for you (${(m.reasons ?? []).join('; ') || 'policy'}): node scripts/demo-live.ts merge ${m.ticketId} approve --yes  (or reject --note \"…\" --yes) · ${url.build('merges')}`);
   for (const q of s.review.questions as any[]) out.push(`The CTO asks: ${one(q.text, 200)}${q.options?.length ? ` [options: ${q.options.map((o: string, i: number) => `${i}: ${o}`).join(' | ')}]` : ''}\n    node scripts/demo-live.ts answer ${q.id} --text "…" --yes  (or --option N)`);
   for (const t of s.tickets) {
     if (t.state.phase === 'escalated') out.push(`Ticket "${t.title}" is escalated to you: ${url.build('tickets')}`);
@@ -725,13 +734,25 @@ async function ready() {
 
 async function merge() {
   const [ticketId, verb] = positional;
-  if (!ticketId || (verb !== 'approve' && verb !== 'reject')) die('merge <ticketId> approve|reject [--note N]');
+  if (!ticketId || (verb !== 'approve' && verb !== 'reject')) die('merge <ticketId> approve [--note N] | merge <ticketId> reject --note N');
+  const note = flag('--note');
+  // A rejection reaches the worker as its next output's findings, so it needs the reason.
+  if (verb === 'reject' && !note?.trim()) die('merge <ticketId> reject needs --note "what to change" (the worker gets it as findings).');
   const card = ((await api(`/projects/${pid()}/review`)).merges as any[]).find(m => m.ticketId === ticketId) ?? die('That ticket has no merge waiting for you.');
   const t = (await api(`/tickets/${ticketId}`)).ticket;
   confirm([`${verb} the merge of "${t.title}" at ${card.commitSha.slice(0, 12)} (why it waits for you: ${(card.reasons ?? []).join('; ') || '—'})`,
-    ...(verb === 'approve' ? ['the app re-checks it and merges into the base branch of its own clone of the demo repo (nothing is pushed)'] : [])]);
-  const r = await api(`/tickets/${ticketId}/merge`, { method: 'POST', body: { decision: verb, commitSha: card.commitSha, ...(flag('--note') ? { note: flag('--note') } : {}) } });
-  console.log(`Merge: ${r.merge?.status ?? 'recorded'}. Continue watching: node scripts/demo-live.ts build`);
+    ...(verb === 'approve' ? ['the app re-checks it and merges into the base branch of its own clone of the demo repo (nothing is pushed)'] : []),
+    ...(note ? [`with your note: "${note}"${verb === 'reject' ? ' (sent to the worker as findings)' : ''}`] : [])]);
+  const r = await api(`/tickets/${ticketId}/merge`, { method: 'POST', body: { decision: verb, commitSha: card.commitSha, ...(note ? { note } : {}) } });
+  // An approval is recorded first and merged right after (the app re-checks it): wait for the merge's own result.
+  const PENDING = ['awaiting_owner', 'ready_to_merge', 'merging'];
+  let m = r.merge;
+  for (const end = Date.now() + 120_000; verb === 'approve' && m?.id && PENDING.includes(m.status) && Date.now() < end;) {
+    await sleep(1000);
+    const all = await api(`/projects/${pid()}/merges`);
+    m = ((all.merges ?? all) as any[]).find(x => x.id === m.id) ?? m;
+  }
+  console.log(`Merge: ${m?.status ?? 'recorded'}${m?.status && PENDING.includes(m.status) ? ' (still pending after 2 min; the watcher reports the result)' : ''}${m?.outcome ? ` — ${m.outcome}` : ''}. Continue watching: node scripts/demo-live.ts build`);
 }
 
 async function answer() {
@@ -748,7 +769,7 @@ async function revert() {
   const id = positional[0] ?? die('revert <ticketId>');
   const t = (await api(`/tickets/${id}`)).ticket;
   if (t.state.phase !== 'merged') die(`"${t.title}" is ${t.state.phase}, not merged.`);
-  confirm([`revert the merge of "${t.title}" with a revert commit in the app's clone; its step goes back to Ready`]);
+  confirm([`revert the merge of "${t.title}" with a revert commit in the app's clone; ${t.kind === 'docs' ? 'it is a docs ticket, so no roadmap step changes' : 'its step goes back to Ready'}`]);
   const r = await api(`/tickets/${id}/revert`, { method: 'POST', body: {} });
   console.log(`Revert: ${r.merge?.status ?? 'done'} ${r.merge?.revertCommit ?? ''}`);
 }
@@ -759,10 +780,61 @@ async function off() {
   console.log(`Work mode off; ${r.stopped ?? 0} agent(s) stopped.`);
 }
 
+// ------------------------------------------------------------------------------------------------ run the product
+
+/** The demo's product is a static page: `npm run build:web` (setup), then a tiny Node static server for web/ (no shell, no deps). */
+const STATIC_SERVER = `const http=require('node:http'),fs=require('node:fs'),path=require('node:path');`
+  + `const root=path.resolve('web'),port=Number(process.env.PORT);`
+  + `const types={'.html':'text/html','.js':'text/javascript','.mjs':'text/javascript','.css':'text/css','.json':'application/json','.svg':'image/svg+xml'};`
+  + `http.createServer((q,r)=>{let f=path.join(root,decodeURIComponent(new URL(q.url,'http://x').pathname));`
+  + `if(!f.startsWith(root)){r.writeHead(403);return r.end();}if(fs.existsSync(f)&&fs.statSync(f).isDirectory())f=path.join(f,'index.html');`
+  + `fs.readFile(f,(e,b)=>{if(e){r.writeHead(404);return r.end('not found');}r.writeHead(200,{'content-type':types[path.extname(f)]||'application/octet-stream'});r.end(b);});`
+  + `}).listen(port,'127.0.0.1',()=>console.log('serving web/ on http://127.0.0.1:'+port));`;
+
+async function run() {
+  const action = positional[0] ?? die('run config | start | stop | restart | status | logs [--ticket <id>]');
+  const target = flag('--ticket') ? `ticket:${flag('--ticket')}` : 'main';
+  const show = (r: any) => console.log(`${r.target}: ${r.state}${r.commitSha ? ` at ${r.commitSha.slice(0, 12)}` : ''}${r.pid ? ` (pid ${r.pid})` : ''}`
+    + `${r.exitCode !== null && r.exitCode !== undefined ? ` exit ${r.exitCode}` : ''}${r.signal ? ` ${r.signal}` : ''}${r.error ? ` — ${r.error}` : ''}${r.url && r.state === 'running' ? `\n  open ${r.url}` : ''}`);
+  if (action === 'config') {
+    const port = Number(flag('--run-port') ?? 4380);
+    const config = { command: ['node', '-e', STATIC_SERVER], setup: ['npm', 'run', 'build:web'], env: { PORT: String(port) }, url: `http://127.0.0.1:${port}/`, healthUrl: `http://127.0.0.1:${port}/` };
+    confirm([`set the run configuration of "${PROJECT_NAME}": setup \`npm run build:web\`, then serve web/ on ${config.url} (health check on the same address)`]);
+    await api(`/projects/${pid()}/run/config`, { method: 'PUT', body: config });
+    console.log('Run configuration set. Start it: node scripts/demo-live.ts run start --yes');
+  } else if (action === 'status') {
+    const v = await api(`/projects/${pid()}/run`);
+    if (!v.config) console.log('No run configuration yet (node scripts/demo-live.ts run config --yes).');
+    for (const p of v.proposals) console.log(`Proposal waiting for you (${p.proposedBy}): ${p.config.command.join(' ')} — ${p.reason}`);
+    // Main, every run in progress, and the last few that ended (the server keeps one status per ticket ever run).
+    const LAST = 3;
+    const active = (t: any) => ['setting_up', 'starting', 'running'].includes(t.state);
+    const tickets = (v.targets as any[]).filter(t => t.kind === 'ticket');
+    const ended = tickets.filter(t => !active(t) && t.endedAt).sort((a, b) => b.endedAt.localeCompare(a.endedAt));
+    for (const t of [...(v.targets as any[]).filter(t => t.kind === 'main'), ...tickets.filter(active), ...ended.slice(0, LAST)]) show(t);
+    if (ended.length > LAST) console.log(`(${ended.length - LAST} older ticket run(s) not shown)`);
+  } else if (action === 'logs') {
+    const l = await api(`/projects/${pid()}/run/logs?target=${encodeURIComponent(target)}&limit=200`);
+    for (const x of l.lines) console.log(`${x.stream === 'stdout' ? ' ' : x.stream === 'stderr' ? '!' : '#'} ${x.text}`);
+  } else if (action === 'start' || action === 'restart' || action === 'stop') {
+    confirm([`${action} ${target === 'main' ? 'main (the base branch tip in the app\'s clone)' : target} from the app's own checkout`]);
+    const r = (await api(`/projects/${pid()}/run/${action}`, { method: 'POST', body: { target } })).run;
+    if (action === 'stop') return show(r);
+    const end = Date.now() + 10 * 60_000;
+    let last = '';
+    for (;;) {
+      const t = (await api(`/projects/${pid()}/run`)).targets.find((x: any) => x.target === target);
+      if (t.state !== last) { show(t); last = t.state; }
+      if (!['setting_up', 'starting'].includes(t.state) || Date.now() > end) break;
+      await new Promise(res => setTimeout(res, 1000));
+    }
+  } else die(`Unknown run action "${action}".`);
+}
+
 // ------------------------------------------------------------------------------------------------ main
 
 const STEPS: Record<string, () => Promise<void>> = {
-  setup, status, decisions, off,
+  setup, status, decisions, off, run,
   product: async () => runStage(await productStage()),
   design: async () => runStage(await designStage()),
   engineering: async () => runStage(await engineeringStage()),

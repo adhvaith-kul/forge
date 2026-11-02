@@ -17,9 +17,12 @@ export interface DialogProps {
   /** 'sheet' slides in from the right edge (long review content); 'dialog' is centred. */
   variant?: 'dialog' | 'sheet';
   role?: 'dialog' | 'alertdialog';
+  /** No title bar (the command palette: its input is the top of the dialog); `title` still names it for assistive tech. */
+  bare?: boolean;
+  className?: string;
 }
 
-export function Dialog({ title, label, onClose, children, footer, size = 'md', variant = 'dialog', role = 'dialog' }: DialogProps) {
+export function Dialog({ title, label, onClose, children, footer, size = 'md', variant = 'dialog', role = 'dialog', bare, className }: DialogProps) {
   const ref = useRef<HTMLDivElement>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
@@ -48,12 +51,14 @@ export function Dialog({ title, label, onClose, children, footer, size = 'md', v
   return (
     <LayerContext.Provider value={owner}>
       <div className={cx('dialog-backdrop', variant === 'sheet' && 'is-sheet')} onMouseDown={e => { if (e.target === e.currentTarget) onClose(); }}>
-        <div className={cx('dialog', `dialog-${size}`, variant === 'sheet' && 'sheet')} role={role} aria-modal="true"
+        <div className={cx('dialog', `dialog-${size}`, variant === 'sheet' && 'sheet', bare && 'is-bare', className)} role={role} aria-modal="true"
           aria-label={label ?? (typeof title === 'string' ? title : undefined)} ref={ref} tabIndex={-1}>
-          <header className="dialog-head">
-            <h2 className="dialog-title">{title}</h2>
-            <IconButton label="Close" icon="close" onClick={onClose} />
-          </header>
+          {!bare && (
+            <header className="dialog-head">
+              <h2 className="dialog-title">{title}</h2>
+              <IconButton label="Close" icon="close" onClick={onClose} />
+            </header>
+          )}
           <div className="dialog-body">{children}</div>
           {footer && <footer className="dialog-foot">{footer}</footer>}
         </div>

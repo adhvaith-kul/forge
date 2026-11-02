@@ -1,6 +1,7 @@
 // Typed data access for the conversation domain. All writes are synchronous SQLite calls.
 import { type Db, newId, nowIso, json, tx } from '../db/index.ts';
 import type { Effort, LimitsReported, ProviderId, UsageMeasured } from '../providers/types.ts';
+import type { RoleIcon } from './role-icons.ts';
 
 export type Mode = 'manual' | 'auto' | 'settle';
 export type DiscussionStatus = 'active' | 'wrapping' | 'ended';
@@ -39,6 +40,8 @@ export interface Group {
 export interface Participant {
   id: string; groupId: string; name: string; handle: string; provider: ProviderId; model: string;
   effort: Effort | null; roleTitle: string; rolePrompt: string; color: string; position: number; active: boolean; createdAt: string;
+  /** The role icon (one of ROLE_ICONS, role-icons.ts), chosen explicitly; null shows the participant's initials. */
+  icon: RoleIcon | null;
 }
 /**
  * A chapter's lifecycle (a room's discussions are its chapters): open (the room's current chapter) → closing (the owner
@@ -83,16 +86,26 @@ export interface MessageMeta {
   effort?: string;
   /** True when this reply was launched automatically by agent-to-agent routing (recorded, never inferred). */
   automatic?: boolean;
+  /** The owner's answer to an agent's decision request (core/decisions.ts), posted by the app from the Inbox. */
+  decision?: { requestId: string; question: string; option: number; label: string; note: string | null; /** Linked requests (same_as) this answer also resolves. */ linked?: string[] };
   /** The owner addressed @CTO in this message (handed to the CTO's wake queue). */
   askedCto?: boolean;
   /** Written by the project's CTO (participantId is CTO_PARTICIPANT_ID). */
   cto?: boolean;
+  /** The CTO raised an issue with a document section from Build (spec_issue_raise, docs/ORCHESTRATOR.md §2.2a). */
+  specIssue?: { itemId: string; target: 'spec' | 'design' | 'tech'; documentId: string; section: string | null; questionId: string; ticketId: string | null };
+  /** The owner's Clarify answer to a blocked roadmap item, posted to the room that owns the document (orchestrator/feedback.ts). */
+  clarification?: { itemId: string; questionId: string | null; target: 'spec' | 'design' | 'tech' | null; documentId: string | null; section: string | null };
   /** Roadmap changes this message's run made (count + deterministic summary). */
   roadmapChanges?: { count: number; summary: string };
   /** Document versions this message's run wrote (B3). */
-  documentEdits?: { artifactId: string; title: string; versionId: string; number: number; created: boolean }[];
+  documentEdits?: { artifactId: string; title: string; versionId: string; number: number; created: boolean;
+    /** The section paths the version changed (its recorded sections; absent on messages written before they were recorded). */
+    sections?: string[] }[];
   /** Mockup versions this message's run wrote (design discussions): the reply's mockup chips. */
   mockupEdits?: { documentId: string; screen: string; title: string; version: number; created: boolean }[];
+  /** The owner's notes on screens this message sent to the Designer (core/mockupNotes.ts): explicit screen/version/device refs. */
+  mockupNotes?: { noteId: string; documentId: string; screen: string; title: string; version: number; device: 'mobile' | 'tablet' | 'desktop'; text: string }[];
 }
 export interface Message {
   id: string; discussionId: string; seq: number; authorKind: 'owner' | 'agent' | 'system';
@@ -107,6 +120,8 @@ export interface Run {
   modelRequested: string; modelReported: string | null; effort: Effort | null; providerSessionId: string | null;
   messageId: string | null; partialText: string | null; usage: UsageMeasured | null; limits: LimitsReported | null;
   errorCode: string | null; errorMessage: string | null; createdAt: string; startedAt: string | null; endedAt: string | null;
+  /** This reply starts only after that run has ended (one owner message to several agents: the lead first, §7). */
+  afterRunId: string | null;
 }
 export interface ProviderSession {
   discussionId: string; participantId: string; provider: ProviderId; providerSessionId: string | null;
@@ -139,6 +154,7 @@ const mapGroup = (r: Row): Group => ({
 const mapParticipant = (r: Row): Participant => ({
   id: r.id, groupId: r.group_id, name: r.name, handle: r.handle, provider: r.provider, model: r.model, effort: r.effort,
   roleTitle: r.role_title, rolePrompt: r.role_prompt, color: r.color, position: r.position, active: !!r.active, createdAt: r.created_at,
+  icon: r.icon ?? null,
 });
 const mapDiscussion = (r: Row): Discussion => ({
   id: r.id, groupId: r.group_id, topic: r.topic, status: r.status, mode: r.mode, autoLimit: r.auto_limit,
@@ -159,6 +175,7 @@ const mapRun = (r: Row): Run => ({
   modelRequested: r.model_requested, modelReported: r.model_reported, effort: r.effort, providerSessionId: r.provider_session_id,
   messageId: r.message_id, partialText: r.partial_text, usage: json(r.usage, null), limits: json(r.limits, null),
   errorCode: r.error_code, errorMessage: r.error_message, createdAt: r.created_at, startedAt: r.started_at, endedAt: r.ended_at,
+  afterRunId: r.after_run_id ?? null,
 });
 const mapSession = (r: Row): ProviderSession => ({
   discussionId: r.discussion_id, participantId: r.participant_id, provider: r.provider, providerSessionId: r.provider_session_id,
@@ -247,7 +264,7 @@ export class Store {
 
   // ---------- participants ----------
   addParticipant(p: { groupId: string; name: string; handle?: string; provider: ProviderId; model: string; effort?: Effort | null;
-    roleTitle?: string; rolePrompt?: string; color?: string }): Participant {
+    roleTitle?: string; rolePrompt?: string; color?: string; icon?: RoleIcon | null }): Participant {
     const id = newId('a_');
     const handle = (p.handle ?? p.name).replace(/[^A-Za-z0-9_-]/g, '');
     if (!handle) throw new Error('participant needs a handle made of letters, digits, _ or -');
@@ -256,9 +273,11 @@ export class Store {
     const clash = this.db.prepare('SELECT 1 FROM participants WHERE group_id=? AND lower(handle)=lower(?)').get(p.groupId, handle);
     if (clash) throw new Error(`handle @${handle} already used in this group`);
     this.db.prepare(`INSERT INTO participants (id, group_id, name, handle, provider, model, effort, role_title, role_prompt, color,
-      position, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`)
+      position, created_at, icon) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`)
       .run(id, p.groupId, p.name, handle, p.provider, p.model, p.effort ?? null, p.roleTitle ?? '', p.rolePrompt ?? '',
-        p.color ?? '#6b7280', pos, nowIso());
+        p.color ?? '#6b7280', pos, nowIso(), p.icon ?? null);
+    // The first participant added to a group is its lead (synthesizer, and its document's writer) unless one is set.
+    this.db.prepare('UPDATE groups SET synthesizer_id=? WHERE id=? AND synthesizer_id IS NULL').run(id, p.groupId);
     return this.participant(id)!;
   }
   participant(id: string) { const r = this.db.prepare('SELECT * FROM participants WHERE id=?').get(id); return r ? mapParticipant(r) : undefined; }
@@ -278,11 +297,11 @@ export class Store {
       WHERE r.discussion_id = ? AND p.group_id != ? ORDER BY p.position`).all(discussionId, d.groupId).map(mapParticipant);
     return [...members, ...guests];
   }
-  updateParticipant(id: string, patch: Partial<Pick<Participant, 'name' | 'model' | 'effort' | 'roleTitle' | 'rolePrompt' | 'color' | 'active' | 'provider'>>) {
+  updateParticipant(id: string, patch: Partial<Pick<Participant, 'name' | 'model' | 'effort' | 'roleTitle' | 'rolePrompt' | 'color' | 'active' | 'provider' | 'icon'>>) {
     const cur = this.participant(id); if (!cur) throw new Error('participant not found');
     const n = merge(cur, patch);
-    this.db.prepare(`UPDATE participants SET name=?, provider=?, model=?, effort=?, role_title=?, role_prompt=?, color=?, active=? WHERE id=?`)
-      .run(n.name, n.provider, n.model, n.effort, n.roleTitle, n.rolePrompt, n.color, n.active ? 1 : 0, id);
+    this.db.prepare(`UPDATE participants SET name=?, provider=?, model=?, effort=?, role_title=?, role_prompt=?, color=?, active=?, icon=? WHERE id=?`)
+      .run(n.name, n.provider, n.model, n.effort, n.roleTitle, n.rolePrompt, n.color, n.active ? 1 : 0, n.icon, id);
     return this.participant(id)!;
   }
 
@@ -361,22 +380,22 @@ export class Store {
 
   // ---------- runs ----------
   createRun(r: { discussionId: string; participantId: string; triggerMessageId: string; rootId: string; kind?: Run['kind'];
-    automatic: boolean; status?: RunStatus; epoch: number; provider: ProviderId; model: string; effort: Effort | null }): Run {
+    automatic: boolean; status?: RunStatus; epoch: number; provider: ProviderId; model: string; effort: Effort | null; afterRunId?: string | null }): Run {
     const id = newId('r_');
     this.db.prepare(`INSERT INTO runs (id, discussion_id, participant_id, trigger_message_id, root_id, kind, automatic, status, epoch,
-      provider, model_requested, effort, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+      provider, model_requested, effort, created_at, after_run_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
       .run(id, r.discussionId, r.participantId, r.triggerMessageId, r.rootId, r.kind ?? 'reply', r.automatic ? 1 : 0,
-        r.status ?? 'queued', r.epoch, r.provider, r.model, r.effort, nowIso());
+        r.status ?? 'queued', r.epoch, r.provider, r.model, r.effort, nowIso(), r.afterRunId ?? null);
     return this.run(id)!;
   }
   run(id: string) { const r = this.db.prepare('SELECT * FROM runs WHERE id=?').get(id); return r ? mapRun(r) : undefined; }
   runs(discussionId: string, statuses?: RunStatus[]) {
-    const rows = this.db.prepare('SELECT * FROM runs WHERE discussion_id=? ORDER BY created_at, id').all(discussionId).map(mapRun);
+    const rows = this.db.prepare('SELECT * FROM runs WHERE discussion_id=? ORDER BY created_at, rowid').all(discussionId).map(mapRun);
     return statuses ? rows.filter(r => statuses.includes(r.status)) : rows;
   }
   runsByStatus(statuses: RunStatus[]) {
     const ph = statuses.map(() => '?').join(',');
-    return this.db.prepare(`SELECT * FROM runs WHERE status IN (${ph}) ORDER BY created_at, id`).all(...statuses).map(mapRun);
+    return this.db.prepare(`SELECT * FROM runs WHERE status IN (${ph}) ORDER BY created_at, rowid`).all(...statuses).map(mapRun);
   }
   updateRun(id: string, patch: Partial<Pick<Run, 'status' | 'modelReported' | 'providerSessionId' | 'messageId' | 'partialText' |
     'usage' | 'limits' | 'errorCode' | 'errorMessage' | 'startedAt' | 'endedAt'>>) {

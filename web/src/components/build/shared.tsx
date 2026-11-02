@@ -1,11 +1,11 @@
 // Shared pieces of the Build stage (docs/ORCHESTRATOR.md §3–4): fixed label tables mirroring server constants, token and
 // time formats, the ticket progress line, the CTO's state in words, Work mode and the merge dialog. Explicit fields only.
-import { useEffect, useId, useState } from 'react';
-import { attempt, setWorkMode, toast, useStore } from '../../store.ts';
-import { REVIEW_ROLE_LABEL, TERMINAL_STATES, WORKER_ROLE_LABEL, type AgentBlocked, type AgentNode, type CtoView, type MergeCard, type NodeState, type ReviewRole, type Ticket, type TicketPhase, type WorkerRole } from '../../types.ts';
+import { useEffect, useState } from 'react';
+import { attempt, openTicket, setWorkMode, toast, useStore } from '../../store.ts';
+import { REVIEW_ROLE_LABEL, TERMINAL_STATES, WORKER_ROLE_LABEL, type AgentNode, type MergeCard, type NodeState, type PauseReason, type ReviewRole, type Ticket, type TicketPhase, type WorkerRole } from '../../types.ts';
 import { MergeCardView } from '../Merge.tsx';
 import { EFFORT_LABEL } from '../../lib.ts';
-import { Dialog, HelpPanel, HelpToggle, Switch, confirmAction } from '../../ui/index.ts';
+import { Dialog, LinkButton, confirmAction } from '../../ui/index.ts';
 
 // ------------------------------------------------------------------ fixed mappings (mirrors of server constants)
 
@@ -26,7 +26,10 @@ export const PHASE_LABEL: Record<TicketPhase, string> = {
   open: 'Open', working: 'Working', checking: 'Checking', reviewing: 'In review', cto_revision: 'CTO revising',
   awaiting_merge: 'Awaiting merge', merged: 'Merged', escalated: 'Escalated to you', cancelled: 'Cancelled',
 };
-export const PAUSE_LABEL = { usage_limit: 'paused: usage limit', owner_stopped: 'paused: stopped by you', waiting_for_owner: 'paused: waiting for you' } as const;
+export const PAUSE_LABEL: Record<PauseReason, string> = {
+  usage_limit: 'paused: usage limit', budget_exhausted: 'paused: budget reached', owner_stopped: 'paused: stopped by you',
+  waiting_for_owner: 'paused: waiting for you', review_failed: 'paused: review could not finish',
+};
 export const KIND_LABEL = { cto: 'CTO', worker: 'Worker', reviewer: 'Reviewer' } as const;
 
 export const isTerminal = (s: NodeState) => TERMINAL_STATES.includes(s);
@@ -116,6 +119,8 @@ export function MergeDialog({ ticketId, onClose }: { ticketId: string; onClose: 
   return (
     <Dialog title="Merge" onClose={onClose} size="lg">
       {shown ? <MergeCardView m={shown} /> : <p className="hint">This ticket has no merge candidate.</p>}
+      {/* The full review (the diff, every required reviewer, the log) is the ticket in Build › Tickets. */}
+      <div className="row"><span className="spacer" /><LinkButton size="sm" onClick={() => { onClose(); openTicket(ticketId); }}>Open the ticket with its changes</LinkButton></div>
     </Dialog>
   );
 }
@@ -129,22 +134,3 @@ export async function toggleWorkMode(on: boolean, running: number) {
   if (res) toast(on ? 'Work mode on' : `Work mode off${res.stopped ? ` · ${res.stopped} agent${res.stopped === 1 ? '' : 's'} stopped` : ''}`, 'info');
 }
 
-/** One line: the switch and "What this does"; the explanation opens below on request. */
-export function WorkModeSwitch({ on, running }: { on: boolean; running: number }) {
-  const [help, setHelp] = useState(false);
-  const id = useId();
-  return (
-    <div className="work-mode">
-      <div className="work-mode-line">
-        <Switch checked={on} onChange={e => void toggleWorkMode(e.target.checked, running)} label={`Work mode ${on ? 'on' : 'off'}`} />
-        <HelpToggle open={help} onToggle={setHelp} controls={id} label="What this does" />
-      </div>
-      {help && (
-        <HelpPanel id={id}>
-          <p className="hint">On: the CTO answers your messages, creates tickets from Ready roadmap items, and starts workers and reviewers on your Claude and ChatGPT plans.</p>
-          <p className="hint">Off: nothing runs. Your roadmap, tickets and past transcripts stay readable.</p>
-        </HelpPanel>
-      )}
-    </div>
-  );
-}

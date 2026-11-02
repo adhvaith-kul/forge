@@ -165,7 +165,8 @@ export function SidePane({ label, title, full, onToggleFull, onClose, children, 
 }
 
 export type PipelineStep = 'done' | 'current' | 'attention' | 'todo';
-const STEP_GLYPH: Record<PipelineStep, string> = { done: '●', current: '◐', attention: '▲', todo: '○' };
+/** Done ✓ (green), in progress ◐ (accent), waits for the owner ● (the amber needs-you dot), not yet ○. */
+const STEP_GLYPH: Record<PipelineStep, string> = { done: '✓', current: '◐', attention: '●', todo: '○' };
 
 /** A ticket's progress through fixed steps: dots (compact) or the step words with the current one marked. */
 export function PhasePipeline({ steps, labels, words, label }: { steps: PipelineStep[]; labels: readonly string[]; words?: boolean; label?: string }) {

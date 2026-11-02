@@ -7,11 +7,12 @@ import { cx } from './Button.tsx';
 type BtnAttrs = ButtonHTMLAttributes<HTMLButtonElement>;
 
 /**
- * Navigation to another place (a document, message, item or view). `inline` (default) is underlined accent text;
- * `title` is a strong title that turns accent on hover; `block` is a whole block (quote, callout, chip) whose look
- * comes from its own class — still a link in role.
+ * Navigation to another place (a document, message, item or view). `inline` (default) is underlined accent text, for a
+ * link inside prose or an explicit link button; `row` is an item's name in a list, table or tree (ink, no underline, a
+ * hover background — navigation rows are rows, not underlined text); `title` is a strong title that turns accent on
+ * hover; `block` is a whole block (quote, callout, chip) whose look comes from its own class — still a link in role.
  */
-export const LinkButton = forwardRef<HTMLButtonElement, BtnAttrs & { look?: 'inline' | 'title' | 'block'; size?: 'sm' | 'md'; muted?: boolean; wrap?: boolean }>(function LinkButton(
+export const LinkButton = forwardRef<HTMLButtonElement, BtnAttrs & { look?: 'inline' | 'row' | 'title' | 'block'; size?: 'sm' | 'md'; muted?: boolean; wrap?: boolean }>(function LinkButton(
   { look = 'inline', size = 'md', muted, wrap, className, type = 'button', ...rest }, ref,
 ) {
   const cls = cx('link-btn', `link-${look}`, size === 'sm' && 'is-sm', muted && 'is-muted', wrap && 'is-wrap', className);

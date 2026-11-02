@@ -12,7 +12,7 @@ import { boot } from './app-helpers.ts';
 
 const review = (o: Partial<ReviewRow>): ReviewRow => ({ id: 'rv1', ticketId: 't1', attempt: 1, output: 1, commitSha: 'c', round: 'r', reviewer: 'gpt', model: 'm', effort: null,
   nodeId: 'ag_r', status: 'approved', verdict: { verdict: 'approve', findings: [], flag_for_owner: false }, error: null, createdAt: 'a', endedAt: 'b', role: null, ...o } as ReviewRow);
-const outRow = (o: Partial<OutputRow>): OutputRow => ({ id: 'o1', ticketId: 't1', attempt: 1, output: 1, commitSha: 'c', workerNodeId: 'ag_w', report: null, createdAt: 'a', ...o });
+const outRow = (o: Partial<OutputRow>): OutputRow => ({ id: 'o1', ticketId: 't1', attempt: 1, output: 1, commitSha: 'c', workerNodeId: 'ag_w', report: null, createdAt: 'a', reason: null, changedPaths: null, ...o });
 
 test('stoppedBy comes from the app\'s stop_requested event; older nodes read it from the event log', () => {
   const db = openDb(':memory:');

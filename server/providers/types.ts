@@ -1,5 +1,6 @@
 // Provider-neutral contract shared by every model adapter.
 // Adapters must never substitute models or fall back to another billing path.
+import type { ToolLabel } from '../core/toolLabel.ts';
 
 export type ProviderId = 'chatgpt' | 'claude-cli' | 'openrouter' | 'fake';
 
@@ -107,6 +108,11 @@ export interface ProviderAdapter {
   listModels(opts?: { refresh?: boolean }): Promise<ModelCatalog>;
   /** Streams events. Exactly one terminal event: done | error | cancelled. */
   runTurn(req: TurnRequest): AsyncIterable<TurnEvent>;
+  /**
+   * The Activity label of a call to one of the provider's own tools (e.g. Claude Code's Read, Grep, Bash), from a fixed
+   * table keyed by tool name; undefined for names it doesn't know. App tools describe themselves (core/tools.ts).
+   */
+  describeTool?(call: ToolCall, ctx: { repoDir?: string }): ToolLabel | undefined;
   /** Drop any native session state for this key (e.g. model change, new discussion). */
   closeSession(sessionKey: string): Promise<void>;
   shutdown(): Promise<void>;

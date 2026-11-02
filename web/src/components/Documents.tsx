@@ -1,93 +1,30 @@
 import type React from 'react';
-// Right pane: durable documents (versioned, with proposals and diffs) and the project knowledge base.
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+// Documents: a room's durable documents (versioned, with proposals and diffs) — Define's Spec view, Design's Document
+// view and Plan's Technical design tab show them.
+import { useEffect, useMemo, useState } from 'react';
 import { ApiError, api, download } from '../api.ts';
-import { attempt, clearDocFocus, effectiveRightTab, inDesignDiscussion, loadDocs, openMessage, selectDoc, setRightTab, toast, toggleDocs, togglePanePinned, togglePaneWide, useStore } from '../store.ts';
-import { BREAK, canPin, paneLayout } from '../layout.ts';
-import { paneTopTab } from '../routes.ts';
+import { attempt, clearDocFocus, loadDocs, openMessage, selectDoc, toast, useStore } from '../store.ts';
 import type { DocDetail, DocVersion, Participant, Proposal } from '../types.ts';
-import { participantInk, timeLabel } from '../lib.ts';
-import { Banner, Button, EmptyState, Icon, IconButton, Menu, MenuItem, MenuSeparator, Segmented, Select, Status, Tabs, SectionHeader, RowButton, LinkButton, ParticipantName, useSidePane } from '../ui/index.ts';
+import { timeLabel } from '../lib.ts';
+import {
+  Banner, Button, EmptyState, FileIcon, IconButton, Menu, MenuItem, MenuSeparator, OutputBar, Segmented, Select, Status, SectionHeader, RowButton, LinkButton, ParticipantName,
+  useInOutput,
+} from '../ui/index.ts';
+import { docKind } from '../fileIcons.ts';
 import { Markdown } from './Markdown.tsx';
 import { DiffView } from './DiffView.tsx';
 import { ChangesView } from './Changes.tsx';
 import { hunkLabel, undoHunk, type Hunk } from '../docDiff.ts';
-import { KnowledgeTab } from './Knowledge.tsx';
-import { SourcesTab } from './Sources.tsx';
-import { ReviewTab } from './Review.tsx';
-import { RoadmapTab } from './Roadmap.tsx';
-import { MockupsTab } from './Mockups.tsx';
 import { is } from '../shortcuts.ts';
 import { docStatus } from '../docStatus.ts';
 
-export function DocsPane() {
-  const open = useStore(s => s.docsOpen);
-  const tab = useStore(s => effectiveRightTab(s));
-  const design = useStore(s => inDesignDiscussion(s));
-  const wide = useStore(s => s.paneWide);
-  const windowW = useStore(s => s.windowW);
-  const pinned = useStore(s => s.panePinned);
-  const pane = paneLayout(windowW, pinned);
-  const toReview = useStore(s => s.review?.count ?? 0);
-  const roadmapNew = useStore(s => s.roadmap?.unseen.length ?? 0);
-  const project = useStore(s => s.paneProjectId);
-  const processing = useStore(s => s.sources.filter(x => x.status === 'pending').length + s.repos.filter(r => r.status === 'cloning' || r.status === 'syncing').length);
-  const ref = useRef<HTMLElement>(null);
-  const floating = pane.mode !== 'docked';
-  // As a drawer (or overlay) the pane behaves like every side pane: Esc closes it and returns focus to its toggle;
-  // ⌥Enter toggles the wide mode.
-  const close = useCallback(() => { toggleDocs(); requestAnimationFrame(() => document.querySelector<HTMLElement>('.pane-toggle')?.focus()); }, []);
-  useSidePane({ open: open && floating, pane: ref, onClose: close, onReturnFocus: close, full: wide, onToggleFull: togglePaneWide });
-  if (!open) return null;
-  const top = paneTopTab(tab);
-  // The pin exists between the drawer breakpoints (layout.ts); below the chat's minimum width it is refused, with the reason.
-  const pinnable = windowW >= BREAK.drawer && windowW < BREAK.docked;
-  return (
-    <aside className="docs" aria-label="Documents and knowledge" ref={ref}>
-      <header className="docs-head">
-        <Tabs label="Side pane" value={top} onChange={t => setRightTab(t === 'library' ? (tab === 'sources' ? 'sources' : 'knowledge') : t)} items={[
-          // Counts only where something waits for the owner (Review); a dot marks unseen changes.
-          { id: 'review' as const, label: 'Review', count: toReview },
-          // A narrow (pinned) pane shows the short label; the long one stays the tab's accessible name.
-          { id: 'docs' as const, label: <><span className="lbl-long">Documents</span><span className="lbl-short" aria-hidden="true">Docs</span></> },
-          // Design discussions (explicit group.stage) also show the designer's mockups here.
-          ...(design ? [{ id: 'mockups' as const, label: 'Mockups' }] : []),
-          { id: 'roadmap' as const, label: 'Roadmap', dot: roadmapNew > 0, dotLabel: `${roadmapNew} unseen change${roadmapNew === 1 ? '' : 's'}` },
-          { id: 'library' as const, label: <>Library{processing > 0 && <span className="spinner" aria-label={`${processing} processing`} />}</> },
-        ]} />
-        {pinnable && (
-          <IconButton icon="pane" pressed={pinned && !pane.pinRefused} onClick={togglePanePinned}
-            label={pinned ? 'Unpin: open the pane over the chat' : 'Pin the pane beside the chat'}
-            tip={canPin(windowW) ? (pinned ? 'Unpin: the pane opens over the chat' : 'Pin the pane beside the chat') : 'Too narrow to pin: the chat needs 560 px beside the pane'} />
-        )}
-        <IconButton label={wide ? 'Narrow the pane' : 'Widen the pane'} icon="expand" className="pane-wide-btn" pressed={wide} onClick={togglePaneWide} />
-        {/* Only as a drawer or overlay, where the header toggle can be covered. */}
-        <IconButton label="Close pane" icon="close" className="pane-close" onClick={close} />
-      </header>
-      {!project
-        ? <EmptyState>Open a chat to see its documents and the project knowledge.</EmptyState>
-        : tab === 'review' ? <ReviewTab /> : tab === 'docs' ? <DocumentsTab /> : tab === 'mockups' ? <MockupsTab /> : tab === 'roadmap' ? <RoadmapTab />
-          : <LibraryTab tab={tab === 'sources' ? 'sources' : 'knowledge'} />}
-    </aside>
-  );
-}
-
-/** Library: the project's reference material — approved knowledge and uploaded sources — behind one tab with a sub-switch. */
-function LibraryTab({ tab }: { tab: 'knowledge' | 'sources' }) {
-  return (
-    <div className="library">
-      <div className="library-switch">
-        <Segmented label="Library" value={tab} onChange={v => setRightTab(v)}
-          options={[{ value: 'knowledge' as const, label: 'Knowledge' }, { value: 'sources' as const, label: 'Sources' }]} />
-      </div>
-      {tab === 'knowledge' ? <KnowledgeTab /> : <SourcesTab />}
-    </div>
-  );
-}
-
 // ------------------------------------------------------------------ documents
 
-function DocumentsTab() {
+/** The open room's documents: the picker, the selected document and its versions. Define's Spec view shows it as its main surface. */
+export function DocumentsTab({ showApprove = true }: {
+  /** false: the output's bar holds the stage's approve action (Design's "Approve design…"), so the document line has none. */
+  showApprove?: boolean;
+} = {}) {
   const docs = useStore(s => s.docs);
   const selected = useStore(s => s.selectedDocId);
   const detail = useStore(s => s.docDetail);
@@ -109,10 +46,10 @@ function DocumentsTab() {
   };
 
   const picker = (
-    <Select label="Document" className="doc-select" value={selected} placeholder={docs.length ? 'Choose a document…' : 'No documents yet'} disabled={!docs.length}
+    <Select size="sm" label="Document" className="doc-select" value={selected} placeholder={docs.length ? 'Choose a document…' : 'No documents yet'} disabled={!docs.length}
       onChange={id => void attempt(() => selectDoc(id))}
       options={docs.map(d => ({
-        value: d.id, label: d.title, text: d.title, secondary: docState(d.headNumber, d.approvedNumber),
+        value: d.id, label: d.title, text: d.title, secondary: docState(d.headNumber, d.approvedNumber), leading: <FileIcon kind={docKind(d.kind)} />,
         group: d.discussionId && d.discussionId === discussionId ? 'This chat' : 'Other documents in the project',
       }))} />
   );
@@ -133,12 +70,17 @@ function DocumentsTab() {
           Each chat has one document. When an agent drafts it, it appears here, and you approve the versions you want to keep.
         </EmptyState>
       )}
-      {docs.length > 0 && !(detail && detail.document.id === selected) && <div className="doc-line">{picker}</div>}
+      {docs.length > 0 && !(detail && detail.document.id === selected) && <DocLine>{picker}</DocLine>}
       {detail && detail.document.id === selected && (focus && focus.artifactId === selected
         ? <FocusedVersion key={`${focus.fromVersionId ?? ''}:${focus.versionId}`} detail={detail} versionId={focus.versionId} fromVersionId={focus.fromVersionId} />
-        : <DocumentView key={detail.document.id} detail={detail} picker={picker} onNewDocument={newDocument} />)}
+        : <DocumentView key={detail.document.id} detail={detail} picker={picker} onNewDocument={newDocument} showApprove={showApprove} />)}
     </div>
   );
+}
+
+/** The document's line: in the output's bar inside a stage's output (OutputBar), else a row of its own. */
+function DocLine({ children }: { children: React.ReactNode }) {
+  return useInOutput() ? <OutputBar><span className="doc-line-sep" aria-hidden="true" />{children}</OutputBar> : <div className="doc-line">{children}</div>;
 }
 
 type DocMode = 'read' | 'edit' | 'history';
@@ -149,7 +91,7 @@ function docState(headNumber?: number | null, approvedNumber?: number | null) {
   return approvedNumber === headNumber ? 'approved' : 'unapproved changes';
 }
 
-function DocumentView({ detail, picker, onNewDocument }: { detail: DocDetail; picker: React.ReactNode; onNewDocument: () => void }) {
+function DocumentView({ detail, picker, onNewDocument, showApprove = true }: { detail: DocDetail; picker: React.ReactNode; onNewDocument: () => void; showApprove?: boolean }) {
   const groupView = useStore(s => s.groupView);
   const people = useMemo(() => new Map((groupView?.participants ?? []).map(p => [p.id, p])), [groupView]);
   const [mode, setMode] = useState<DocMode>('read');
@@ -183,11 +125,13 @@ function DocumentView({ detail, picker, onNewDocument }: { detail: DocDetail; pi
     }
   };
   const exportAs = (which: 'head' | 'approved') => void attempt(() => download(api.exportUrl(doc.id, which), `${doc.title}.md`));
+  const inOutput = useInOutput();
 
   return (
     <div className="doc">
-      {/* One line: the title (a document picker; Rename in ⋯ edits it in place), the status, Edit, Approve and ⋯. */}
-      <div className="doc-line">
+      {/* One line: the title (a document picker; Rename in ⋯ edits it in place), the status, Edit, Approve and ⋯ — in the
+          output's bar when the document is a stage's output (Design's Document, Plan's Technical design: G7), else its own row. */}
+      <DocLine>
         {renaming ? <DocTitle id={doc.id} title={doc.title} onDone={() => setRenaming(false)} /> : picker}
         {status}
         <span className="spacer" />
@@ -196,11 +140,11 @@ function DocumentView({ detail, picker, onNewDocument }: { detail: DocDetail; pi
             {mode === 'edit' ? 'Done' : 'Edit'}</Button>
         )}
         {mode === 'history' && <LinkButton size="sm" className="back-link" onClick={() => setMode('read')}>Back to document</LinkButton>}
-        {!headApproved && mode !== 'edit' && (
-          <Button variant="primary" size="sm" onClick={approve} data-tip={`Approve version ${head.number}`}>Approve</Button>
+        {showApprove && !headApproved && mode !== 'edit' && (
+          <Button variant="positive" size="sm" onClick={approve} data-tip={`Approve version ${head.number}`}>Approve</Button>
         )}
         <Menu label="Document actions" placement="bottom-end" trigger={({ triggerProps }) => (
-          <IconButton label="Document actions" icon="more" {...triggerProps} />
+          <IconButton label="Document actions" icon="more" size={inOutput ? 'sm' : undefined} {...triggerProps} />
         )}>
           {() => <>
             <MenuItem onSelect={() => setRenaming(true)}>Rename…</MenuItem>
@@ -223,7 +167,7 @@ function DocumentView({ detail, picker, onNewDocument }: { detail: DocDetail; pi
             </>}
           </>}
         </Menu>
-      </div>
+      </DocLine>
       {viewing === 'approved' && mode === 'read' && <p className="hint doc-note">Showing approved version {approved?.number}. <LinkButton size="sm" onClick={() => setViewing('head')}>Show latest draft</LinkButton></p>}
       {mode === 'read' && viewing === 'head' && canCompare && (
         <div className="doc-view-switch">
@@ -289,7 +233,7 @@ function FocusedVersion({ detail, versionId, fromVersionId }: { detail: DocDetai
 }
 
 /** Rename in place: Enter or leaving the field saves, Esc cancels. */
-function DocTitle({ id, title, onDone }: { id: string; title: string; onDone: () => void }) {
+export function DocTitle({ id, title, onDone }: { id: string; title: string; onDone: () => void }) {
   const [t, setT] = useState(title);
   useEffect(() => setT(title), [title]);
   return (
@@ -302,7 +246,7 @@ function DocTitle({ id, title, onDone }: { id: string; title: string; onDone: ()
   );
 }
 
-function DocEditor({ detail, onDone }: { detail: DocDetail; onDone: () => void }) {
+export function DocEditor({ detail, onDone }: { detail: DocDetail; onDone: () => void }) {
   const [text, setText] = useState(detail.head.content ?? '');
   const [note, setNote] = useState('');
   const [base] = useState(detail.head.id);
@@ -336,7 +280,7 @@ function DocEditor({ detail, onDone }: { detail: DocDetail; onDone: () => void }
   );
 }
 
-function ProposalCard({ p, author }: { p: Proposal; author?: Participant }) {
+export function ProposalCard({ p, author }: { p: Proposal; author?: Participant }) {
   const [preview, setPreview] = useState<{ base: string; result: string; stale: boolean } | null>(null);
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -381,7 +325,7 @@ function ProposalCard({ p, author }: { p: Proposal; author?: Participant }) {
   );
 }
 
-function History({ detail, people }: { detail: DocDetail; people: Map<string, Participant> }) {
+export function History({ detail, people }: { detail: DocDetail; people: Map<string, Participant> }) {
   const versions = [...detail.versions].sort((a, b) => b.number - a.number);
   const [sel, setSel] = useState<string>(versions[0]?.id ?? '');
   const [pair, setPair] = useState<{ v: DocVersion; parent: DocVersion | null } | null>(null);

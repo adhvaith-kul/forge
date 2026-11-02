@@ -4,34 +4,40 @@
 // group and discussion, the side pane's documents / knowledge / review / sources) belongs to it. Switching projects
 // saves the active project's slice into a per-project snapshot and restores the target's slice at once, then refreshes
 // it in the background. Events carry `projectId`; events for other projects never touch the visible state.
+import type { RoadmapProposal } from './roadmapProposals.ts';
 import { useSyncExternalStore } from 'react';
 import { ApiError, api, token } from './api.ts';
 import type {
   ActivityEntry, ActivityUpdate, AppEvent, Discussion, DiscussionView, DocDetail, DocumentSummary, Effort, Group, GroupView, KbItem, Message, Participant, Project,
   ProviderStatus, Repo, ReviewData, RoadmapEvent, RoadmapView, RoomView, Run, Source, UsageView, AgentNode, AgentsView, CtoView, Ticket, MergesView, AppSettingsView,
+  InboxView,
 } from './types.ts';
 import { connectAppearanceSaver, receiveAppearance, scrollMotion } from './theme.ts';
-import { stageLines, type StageLine } from './stageStatus.ts';
-import { canPin, paneLayout, paneOpenOnEnter, type PaneLayout } from './layout.ts';
+import { revealOutput } from './chatLayouts.ts';
+import { stageLines, type StageLine, type StageSummary } from './stageStatus.ts';
+import { parseSidebar, sidebarMode, type SidebarPref } from './layout.ts';
+import { readPref, writePref } from './prefs.ts';
+export { readPref, writePref };
 import {
   BUILD_TABS, DEFINE_RE, STAGES, buildPath, designPath, designProjectFromPath, planFilterFromSearch, roadmapPath, roadmapProjectFromPath, stageOfPath, workFromPath,
-  type PlanFilter, type PaneTab, paneTabFor, stageTarget,
-  defaultPaneTab, stageOfDiscussionView, type BuildTab, type StageId,
+  type PlanFilter, type PaneTab, stageTarget,
+  stageOfDiscussionView, type BuildTab, type StageId,
+  INBOX_RE, inboxFilterFromSearch, inboxPath, libraryFromPath, libraryPath, type InboxFilter, type LibraryTab,
+  PLACE_RE, SETTINGS_RE, isKnownPath, projectOfPath,
 } from './routes.ts';
-export { BUILD_TABS, STAGES, buildPath, designPath, roadmapPath, stageOfPath, workFromPath, type BuildTab, type PlanFilter, type StageId };
+export { BUILD_TABS, STAGES, buildPath, designPath, roadmapPath, stageOfPath, workFromPath, type BuildTab, type PlanFilter, type StageId, type InboxFilter, type LibraryTab };
 
 export interface Optimistic { clientId: string; discussionId: string; text: string; targets: string[]; replyToId: string | null; error?: string }
 
-/** The right pane's tabs ('mockups' only in design discussions; routes.ts paneTabFor). */
+/** Where an old pane tab's content lives now (setRightTab). */
 export type RightTab = PaneTab;
 
 /** The app-wide usage dashboard's route. */
 export const USAGE_PATH = '/usage';
 /** Settings (app-wide): /settings/<tab>. */
-export type SettingsTab = 'appearance' | 'accounts' | 'defaults' | 'shortcuts';
-export const SETTINGS_TABS: SettingsTab[] = ['appearance', 'accounts', 'defaults', 'shortcuts'];
+export type SettingsTab = 'appearance' | 'themes' | 'accounts' | 'defaults' | 'budgets' | 'shortcuts';
+export const SETTINGS_TABS: SettingsTab[] = ['appearance', 'themes', 'accounts', 'defaults', 'budgets', 'shortcuts'];
 export const settingsPath = (tab: SettingsTab) => `/settings/${tab}`;
-const SETTINGS_RE = /^\/settings(?:\/([a-z]+))?\/?$/;
 /** The tab a /settings URL names (unknown or missing tab: Appearance), or undefined for other URLs. */
 const settingsTabFromPath = (path: string): SettingsTab | undefined => {
   const m = SETTINGS_RE.exec(path);
@@ -58,11 +64,12 @@ export interface State {
   optimistic: Optimistic[];
   providers: ProviderStatus[];
   connection: 'connecting' | 'open' | 'down';
-  docsOpen: boolean;
   sidebarOpen: boolean;
-  toast: { kind: 'error' | 'info'; text: string } | null;
+  /** The sidebar's width and collapsed state (layout.ts → SIDEBAR; remembered in localStorage `al.sidebar`). */
+  sidebar: SidebarPref;
+  /** Toasts on screen, oldest first (bottom-right, stacked; each leaves after TOAST_MS). */
+  toasts: Toast[];
   loaded: boolean;
-  rightTab: RightTab;
   /** D1: everything awaiting the owner's approval in the open project (server-computed). */
   review: ReviewData | null;
   sources: Source[];
@@ -78,23 +85,40 @@ export interface State {
   /** When set, the documents tab shows this version's changes (opened from a message's document chip). */
   /** fromVersionId: a merged range from one reply ("v10 → v11"): the diff runs from that version's parent to versionId. */
   docFocus: { artifactId: string; versionId: string; fromVersionId?: string } | null;
+  /** The open room's own document (explicit, groups.document_id; GET /projects/:id/documents?group=). */
+  roomDocId: string | null;
+  /**
+   * Define's Spec view: scroll the spec to these sections (exact paths) and mark them briefly (a message's document chip).
+   * `sections` absent: the versions' recorded sections from..to are used. `n` makes each request distinct.
+   */
+  specFocus: { artifactId: string; versionId: string; fromVersionId?: string; sections?: string[]; n: number } | null;
   /** When set, the Mockups tab opens this screen (and version) of this design document (from a message's mockup chip). */
   mockupFocus: { documentId: string; screen: string; version: number } | null;
-  /** The right pane in its wide mode (for mockups and long documents); a per-browser preference. */
-  paneWide: boolean;
-  /** The window's width (CSS px): with panePinned it decides how the pane sits (layout.ts). */
+  /** The window's width (CSS px): it decides how the sidebar sits (layout.ts). */
   windowW: number;
-  /** Between 1180 and 1499px the pane is a drawer unless the owner pins it beside the chat (a per-browser preference). */
-  panePinned: boolean;
-  /** The owner hid the roadmap outline in the sidebar (⌥R toggles it). */
-  outlineHidden: boolean;
   /** Plan shows the "Changes since you last looked" list (the owner's toggle; the sidebar's change badge turns it on). */
   roadmapChangesOpen: boolean;
   /**
    * What fills the window. Project stages: 'main' = a room (Product, Design or Engineering, by its explicit stage),
    * 'roadmap' = Plan's Roadmap view (the full editor), 'work' = Build. App-wide: 'usage' (/usage) and 'settings'.
    */
-  appView: 'main' | 'usage' | 'roadmap' | 'work' | 'settings';
+  appView: 'main' | 'usage' | 'roadmap' | 'work' | 'settings' | 'inbox' | 'library' | 'notfound';
+  /** Everything waiting for the owner in the active project, with per-stage counts (GET /projects/:id/inbox). */
+  inbox: InboxView | null;
+  /** The Inbox page's stage filter (also in its URL). */
+  inboxFilter: InboxFilter;
+  /** The Library page's tab (also in its URL). */
+  libraryTab: LibraryTab;
+  /** The explicit counts per stage (GET /projects/:id/stages); `stages` are its lines with the Inbox counts applied. */
+  stageSummary: StageSummary | null;
+  /** The Wrap up sheet is open for the room's current chapter (opened from the chapter menu or the palette). */
+  wrapUpOpen: boolean;
+  /** Plan's output view: the roadmap or the technical design. */
+  planView: 'roadmap' | 'tech';
+  /** Design's output view: Screens (the board and screens) or Document (the design document). */
+  designView: 'screens' | 'document';
+  /** The Approve design… sheet is open (from the Design header, the Inbox or the palette). */
+  designApproveOpen: boolean;
   /** The active project's rooms (one per discussion stage) with their chapters (GET /projects/:id/rooms). */
   rooms: RoomView[] | null;
   /** Past chapters the owner unfolded in the room's scroll (their dividers are expanded). */
@@ -105,6 +129,8 @@ export interface State {
   chapterJump: { id: string; seq: number } | null;
   /** The open Build sub-tab (also in the URL). */
   buildTab: BuildTab;
+  /** Build settings, open on this section (the ⋯ menu; an Inbox budget item opens Budget); null: closed. */
+  buildSettings: BuildSettingsSection | null;
   /** The ticket whose details are open in Build › Tickets. */
   workTicket: string | null;
   /** The open sub-tab of Build › CTO. */
@@ -123,6 +149,8 @@ export interface State {
   composerPrefill: { id: number; text: string } | null;
   /** Full roadmap history (newest last), loaded when an item's history or a message's changes are shown. */
   roadmapEvents: RoadmapEvent[] | null;
+  /** Agents' pending roadmap proposals (loaded with the roadmap, refreshed on roadmap.updated). */
+  roadmapProposals: RoadmapProposal[];
   /** When set, the roadmap highlights the changes one run made (opened from a message's roadmap chip). */
   roadmapFocus: { runId: string; count: number } | null;
   /** The roadmap's stage filter (Plan and the pane's Roadmap tab; remembered per project; a Plan URL's ?stage= sets it). */
@@ -144,36 +172,42 @@ export interface State {
 
 /** The fields that belong to one project and are swapped on a project switch. */
 const SLICE_KEYS = ['selectedGroupId', 'selectedDiscussionId', 'groupView', 'discussionView', 'rooms', 'chaptersOpen', 'chapterMessages', 'chapterJump',
-  'live', 'activity', 'docsOpen', 'rightTab', 'review',
+  'live', 'activity', 'review',
   'sources', 'repos', 'ghAvailable', 'docs', 'selectedDocId', 'docDetail', 'kb', 'paneGroupId', 'docFocus', 'mockupFocus',
-  'roadmap', 'roadmapEvents', 'roadmapFocus', 'roadmapSelected', 'roadmapStage', 'kbFocus', 'work', 'workSelected', 'workTicket', 'stages'] as const;
+  'roomDocId', 'specFocus', 'roadmap', 'roadmapEvents', 'roadmapProposals', 'roadmapFocus', 'roadmapSelected', 'roadmapStage', 'kbFocus', 'work', 'workSelected', 'workTicket', 'stages',
+  'inbox', 'stageSummary'] as const;
 type SliceKey = typeof SLICE_KEYS[number];
 type Slice = Pick<State, SliceKey>;
 
 const blankSlice = (projectId: string | null): Slice => ({
   selectedGroupId: null, selectedDiscussionId: null, groupView: null, discussionView: null, rooms: null, chaptersOpen: [], chapterMessages: {}, chapterJump: null,
   live: {}, activity: {},
-  // The pane is closed by default; it is opened per discussion (see paneFor / maybeAutoOpen).
-  docsOpen: false, rightTab: projectId ? readPref<RightTab>(`rightTab.${projectId}`, 'docs') : 'docs',
   review: null, sources: [], repos: [], ghAvailable: false, docs: [], selectedDocId: null, docDetail: null, kb: [], paneGroupId: null, docFocus: null, mockupFocus: null,
-  roadmap: null, roadmapEvents: null, roadmapFocus: null, roadmapSelected: null,
+  roomDocId: null, specFocus: null, roadmap: null, roadmapEvents: null, roadmapProposals: [], roadmapFocus: null, roadmapSelected: null,
   roadmapStage: projectId ? readPref<PlanFilter>(`roadmap.stage.${projectId}`, 'all') : 'all', kbFocus: null, work: null, workSelected: null,
-  workTicket: null, stages: null,
+  workTicket: null, stages: null, inbox: null, stageSummary: null,
 });
 
 let state: State = {
   projects: [], archivedProjects: null, activeProjectId: null, groupsByProject: {}, optimistic: [], providers: [], designTick: 0, composerPrefill: null,
-  connection: 'connecting', sidebarOpen: false, toast: null, loaded: false, paneProjectId: null, ...blankSlice(null),
-  paneWide: readPref<boolean>('paneWide', false),
+  connection: 'connecting', sidebarOpen: false, sidebar: parseSidebar(readPref<unknown>('sidebar', null)), toasts: [], loaded: false, paneProjectId: null, ...blankSlice(null),
   windowW: typeof window === 'undefined' ? 1440 : window.innerWidth,
-  panePinned: readPref<boolean>('panePinned', false),
-  outlineHidden: readPref<boolean>('outlineHidden', false),
   roadmapChangesOpen: false,
-  appView: typeof location === 'undefined' ? 'main' : location.pathname === USAGE_PATH ? 'usage'
+  appView: typeof location === 'undefined' ? 'main' : !isKnownPath(location.pathname) ? 'notfound' : location.pathname === USAGE_PATH ? 'usage'
     : settingsTabFromPath(location.pathname) ? 'settings'
+    : INBOX_RE.test(location.pathname) ? 'inbox' : libraryFromPath(location.pathname) ? 'library'
     : roadmapProjectFromPath(location.pathname) ? 'roadmap' : workFromPath(location.pathname) ? 'work' : 'main',
-  buildTab: (typeof location === 'undefined' ? undefined : workFromPath(location.pathname)?.tab) ?? 'overview',
+  buildTab: (typeof location === 'undefined' ? undefined : workFromPath(location.pathname)?.tab) ?? 'tickets',
   ctoTab: 'chat',
+  buildSettings: null,
+  inboxFilter: typeof location === 'undefined' ? 'all' : inboxFilterFromSearch(location.search),
+  libraryTab: (typeof location === 'undefined' ? undefined : libraryFromPath(location.pathname)?.tab) ?? 'knowledge',
+  wrapUpOpen: false,
+  // Output views (the conversation is no longer a view: it is one of the two panes). Values saved by earlier versions
+  // ('chat') open the default output view.
+  planView: readPref<string>('view.plan', 'roadmap') === 'tech' ? 'tech' : 'roadmap',
+  designView: readPref<string>('view.design', 'screens') === 'document' ? 'document' : 'screens',
+  designApproveOpen: false,
   settingsTab: (typeof location === 'undefined' ? undefined : settingsTabFromPath(location.pathname)) ?? 'appearance',
   settings: null,
   usage: null, usageDays: 7, usageLoadedAt: null, people: {},
@@ -185,17 +219,22 @@ const snapshots = new Map<string, Slice>();
 
 // ---------------------------------------------------------------- preferences (localStorage, best effort)
 
-const PREFIX = 'al.';
-/** Prefix used before the rename to Assembly Line; read as a fallback so existing preferences carry over. */
-const LEGACY_PREFIX = 'fo.';
+// readPref / writePref live in prefs.ts (imported above), so the initial state's reads see saved values.
 
-export function readPref<T>(k: string, d: T): T {
-  try {
-    const v = localStorage.getItem(PREFIX + k) ?? localStorage.getItem(LEGACY_PREFIX + k);
-    return v == null ? d : JSON.parse(v) as T;
-  } catch { return d; }
+/** Resize (clamped to 240–400) or collapse the sidebar; remembered. */
+export function setSidebar(p: Partial<SidebarPref>) {
+  const next = parseSidebar({ ...state.sidebar, ...p });
+  writePref('sidebar', next);
+  setState({ sidebar: next });
 }
-export function writePref(k: string, v: unknown) { try { localStorage.setItem(PREFIX + k, JSON.stringify(v)); } catch { /* ignore */ } }
+/**
+ * The sidebar's button and ⌘B: in a narrow window, open or close the overlay; otherwise collapse or show the sidebar
+ * (remembered).
+ */
+export function toggleSidebar() {
+  if (sidebarMode(state.windowW) === 'overlay') { setState({ sidebarOpen: !state.sidebarOpen }); return; }
+  setSidebar({ collapsed: !state.sidebar.collapsed });
+}
 
 /** Where the owner was in a project: restored when switching back. */
 interface Place { groupId?: string | null; discussionId?: string | null }
@@ -220,11 +259,20 @@ export function useStore<T>(sel: (s: State) => T): T {
   return useSyncExternalStore(cb => { listeners.add(cb); return () => listeners.delete(cb); }, () => sel(state));
 }
 
-let toastTimer: ReturnType<typeof setTimeout> | undefined;
+export interface Toast { id: number; kind: 'error' | 'info'; text: string }
+/** How long a toast stays, and how many stack at once (the oldest leaves first; Linear's and Vercel's stacks). */
+const TOAST_MS = 5000;
+const TOASTS_MAX = 3;
+let toastSeq = 0;
 export function toast(text: string, kind: 'error' | 'info' = 'error') {
-  setState({ toast: { kind, text } });
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => setState({ toast: null }), 5000);
+  // The same message again while it is still shown restarts nothing and does not stack a copy.
+  if (state.toasts.some(t => t.text === text && t.kind === kind)) return;
+  const id = ++toastSeq;
+  setState({ toasts: [...state.toasts, { id, kind, text }].slice(-TOASTS_MAX) });
+  setTimeout(() => dismissToast(id), TOAST_MS);
+}
+export function dismissToast(id: number) {
+  if (state.toasts.some(t => t.id === id)) setState({ toasts: state.toasts.filter(t => t.id !== id) });
 }
 /** Run an action, surfacing failures as a toast. */
 export async function attempt<T>(fn: () => Promise<T>): Promise<T | undefined> {
@@ -283,6 +331,7 @@ export async function switchProject(projectId: string, place?: Place, opts: { hi
   if (state.activeProjectId !== projectId) return;
   void loadRoadmap().catch(() => {});
   void loadStages().catch(() => {});
+  void loadInbox().catch(() => {});
   if (state.work || state.appView === 'work') void loadWork().catch(() => {});
   if (restored) {
     // Instant view from the snapshot; bring it up to date quietly.
@@ -297,7 +346,8 @@ export async function switchProject(projectId: string, place?: Place, opts: { hi
   // A project opens in the room the owner was in (or the one a link names); otherwise in the Product room.
   const groupId = [wanted?.groupId, same ? state.selectedGroupId : null, remembered.groupId].find(g => g && groups.some(x => x.id === g))
     ?? state.rooms?.find(r => r.stage === 'define')?.group.id ?? groups[0]?.id;
-  const discussionId = wanted?.discussionId ?? undefined;
+  if (wanted?.groupId && groupId !== wanted.groupId) toast('That conversation is not in this project; showing one of its rooms instead.', 'info');
+  const discussionId = groupId === wanted?.groupId ? wanted?.discussionId ?? undefined : undefined;
   if (groupId) await selectGroup(groupId, discussionId ?? undefined, { history: opts.history });
   else {
     setState({ ...blankSlice(projectId) });
@@ -314,7 +364,7 @@ export function pathFor(projectId: string | null, groupId?: string | null, discu
   return `/p/${encodeURIComponent(projectId)}${groupId ? `/g/${encodeURIComponent(groupId)}` : ''}${discussionId ? `/d/${encodeURIComponent(discussionId)}` : ''}`;
 }
 export function parsePath(path: string): { projectId?: string; groupId?: string; discussionId?: string } {
-  const m = path.match(/^\/p\/([^/]+)(?:\/g\/([^/]+)(?:\/d\/([^/]+))?)?\/?$/);
+  const m = PLACE_RE.exec(path);
   if (!m) return {};
   const dec = (v?: string) => (v ? decodeURIComponent(v) : undefined);
   return { projectId: dec(m[1]), groupId: dec(m[2]), discussionId: dec(m[3]) };
@@ -330,6 +380,7 @@ function syncUrl(mode: HistoryMode = 'push') {
 
 /** Back / Forward: open what the URL names without adding history entries. */
 async function onPopState() {
+  if (!isKnownPath(location.pathname)) { setState({ appView: 'notfound' }); return; }
   if (location.pathname === USAGE_PATH) { setState({ appView: 'usage' }); void loadUsage(); return; }
   const tab = settingsTabFromPath(location.pathname);
   if (tab) { setState({ appView: 'settings', settingsTab: tab }); return; }
@@ -358,10 +409,12 @@ export async function loadInitial() {
   void loadSettings();
   void loadUsage();
   startUsagePolling();
-  if (state.appView === 'usage' || state.appView === 'settings') {
-    // Opened at /usage or /settings: load the remembered project quietly behind it; the URL stays.
+  if (state.appView === 'usage' || state.appView === 'settings' || state.appView === 'notfound') {
+    // Opened at /usage, /settings or an unknown URL: load the remembered project (or the one the URL names) quietly behind
+    // it; the URL stays.
     const ordered = orderProjects(projects);
-    const id = readPref<string | null>('project', null);
+    const named = state.appView === 'notfound' ? projectOfPath(location.pathname) : undefined;
+    const id = named && ordered.some(p => p.id === named) ? named : readPref<string | null>('project', null);
     const projectId = id && ordered.some(p => p.id === id) ? id : ordered[0]?.id;
     if (projectId) await switchProject(projectId, undefined, { history: 'none' });
     return;
@@ -371,6 +424,9 @@ export async function loadInitial() {
   // Opened at a stage's URL (Design, Plan, Build — or the old /roadmap and /work): open the project quietly behind it.
   const stageProject = /^\/p\/([^/]+)\//.exec(location.pathname)?.[1];
   if (stageProject && ordered.some(p => p.id === decodeURIComponent(stageProject)) && await openStageFromUrl(location.pathname)) return;
+  // A known kind of URL whose project is not here (deleted, archived, mistyped): the remembered project, with a toast.
+  const urlProject = projectOfPath(location.pathname);
+  if (urlProject && !ordered.some(p => p.id === urlProject)) toast(`There is no project “${urlProject}” here (it may be archived); showing your last project instead.`, 'info');
   if (state.appView !== 'main') setState({ appView: 'main' });
   const fromUrl = parsePath(location.pathname);
   const known = (id?: string | null) => (id && ordered.some(p => p.id === id) ? id : undefined);
@@ -422,7 +478,7 @@ export async function selectDiscussion(id: string, opts: { history?: HistoryMode
   const room = state.rooms?.find(r => r.chapters.some(c => c.id === id));
   if (room && room.current.id !== id) { jumpToChapter(id); id = room.current.id; }
   if (state.selectedDiscussionId === id && state.discussionView?.discussion.id === id) { syncUrl(opts.history ?? 'push'); return; }
-  setState({ selectedDiscussionId: id, docsOpen: paneOpenOnEnter(paneMode(), paneFor(id).open), docFocus: null });
+  setState({ selectedDiscussionId: id, docFocus: null });
   if (state.activeProjectId) writePlace(state.activeProjectId, { groupId: state.selectedGroupId, discussionId: id });
   syncUrl(opts.history ?? 'push');
   const view = await api.discussion(id);
@@ -432,71 +488,13 @@ export async function selectDiscussion(id: string, opts: { history?: HistoryMode
   setState({ discussionView: view, live, activity: {} });
   // A reply already running when the discussion opens: catch up on its activity so far (live updates follow).
   for (const r of view.runs) if (r.status === 'running') void loadRunActivity(r.id);
-  // The pane opens on the stage's default tab (explicit: Design → Mockups; Define → Review when items wait, else Documents).
-  setState({ rightTab: defaultPaneTab(stageOfDiscussionView(state.groupView?.group.stage), state.review?.count ?? 0) });
-  // Show this discussion's living document in the pane when it has one.
+  // Show this discussion's living document (Define's spec, Design's document) when it has one.
   if (view.document && state.selectedDocId !== view.document.id) void selectDoc(view.document.id).catch(() => {});
-  maybeAutoOpen();
 }
 
-// ---------------------------------------------------------------- pane open/closed (per discussion)
-
-interface PanePref { open: boolean; auto: boolean }
-/** Per-discussion pane state: `open` follows the owner's toggle; `auto` = the one-time auto-open already happened. */
-function paneFor(discussionId: string): PanePref {
-  // Docked (wide windows): open by default; closing it is remembered per room (every chapter of a room shares it).
-  return readPref<PanePref>(`pane.${paneKey(discussionId)}`, { open: true, auto: false });
-}
-function writePane(discussionId: string, p: Partial<PanePref>) {
-  writePref(`pane.${paneKey(discussionId)}`, { ...paneFor(discussionId), ...p });
-}
-const paneKey = (discussionId: string) => state.rooms?.find(r => r.chapters.some(c => c.id === discussionId))?.group.id ?? discussionId;
-const wideScreen = () => paneMode() === 'docked';
-
-/** How the right pane sits now (layout.ts: window width and the pin). */
-export const paneOf = (s: Pick<State, 'windowW' | 'panePinned'> = state): PaneLayout => paneLayout(s.windowW, s.panePinned);
-const paneMode = () => paneOf().mode;
-
-/**
- * The window was resized. Crossing into docked mode restores the discussion's remembered pane state; crossing into the
- * drawer or overlay closes it (closed by default there).
- */
+/** The window was resized (layout.ts: the sidebar's mode follows the width). */
 export function setWindowWidth(w: number) {
-  const before = paneOf().mode;
-  const after = paneLayout(w, state.panePinned).mode;
-  if (before === after) { if (w !== state.windowW) setState({ windowW: w }); return; }
-  const id = state.selectedDiscussionId;
-  setState({ windowW: w, docsOpen: after === 'docked' && !!id && paneFor(id).open });
-}
-
-/** Pin the pane beside the chat (1180–1499px), or unpin it back to a drawer. Refused when the chat would get too narrow. */
-export function togglePanePinned() {
-  const pinned = !state.panePinned;
-  if (pinned && !canPin(state.windowW)) { toast('The window is too narrow to pin the pane. The chat needs 560 px beside it.', 'info'); return; }
-  writePref('panePinned', pinned);
-  setState({ panePinned: pinned, docsOpen: pinned ? true : state.docsOpen });
-}
-
-/**
- * Explicit rule (no guessing): the pane opens by itself once per discussion, the first time that discussion has a
- * document or a review item (a pending knowledge proposal from it). On narrow screens, where the pane would cover the
- * chat, it is not opened; the badge on the pane toggle shows the count instead.
- */
-export function maybeAutoOpen() {
-  const view = state.discussionView;
-  const id = state.selectedDiscussionId;
-  if (!view || !id || view.discussion.id !== id) return;
-  if (paneFor(id).auto) return;
-  const hasDoc = !!view.document || state.docs.some(d => d.discussionId === id);
-  const hasReview = !!state.review && (state.review.knowledge.some(i => i.discussionId === id)
-    || state.review.documents.some(d => d.document.discussionId === id));
-  if (!hasDoc && !hasReview) return;
-  if (!wideScreen()) { writePane(id, { auto: true }); return; }
-  writePane(id, { auto: true, open: true });
-  const tab: RightTab = hasDoc ? 'docs' : 'review';
-  if (state.activeProjectId) writePref(`rightTab.${state.activeProjectId}`, tab);
-  setState({ docsOpen: true, rightTab: tab });
-  if (view.document && state.selectedDocId !== view.document.id) void selectDoc(view.document.id).catch(() => {});
+  if (w !== state.windowW) setState({ windowW: w });
 }
 
 /** Items waiting for the owner, as counted by the server (GET /projects/:id/review). */
@@ -504,15 +502,32 @@ export function reviewCount(s: State): number {
   return s.review?.count ?? 0;
 }
 
-/** Open the pane on a document version's changes (from a message's document chip). */
-export async function openDocVersion(artifactId: string, versionId: string, fromVersionId?: string) {
-  const id = state.selectedDiscussionId;
-  if (id) writePane(id, { open: true });
-  if (state.activeProjectId) writePref(`rightTab.${state.activeProjectId}`, 'docs');
-  setState({ docsOpen: true, rightTab: 'docs', docFocus: { artifactId, versionId, ...(fromVersionId && fromVersionId !== versionId ? { fromVersionId } : {}) } });
+/**
+ * A document version from a message's chip (or the Inbox). Define: the Spec view scrolls the spec to the sections that
+ * version range changed (`sections`, else the versions' records) and marks them. Design: its Document view opens on
+ * that version.
+ */
+export async function openDocVersion(artifactId: string, versionId: string, fromVersionId?: string, sections?: string[]) {
+  if (state.appView === 'main' && currentStage() !== 'design' && currentStage() !== 'plan') {
+    showSpec();
+    setState(s => ({ docFocus: null, specFocus: { artifactId, versionId, ...(fromVersionId && fromVersionId !== versionId ? { fromVersionId } : {}),
+      ...(sections ? { sections } : {}), n: (s.specFocus?.n ?? 0) + 1 } }));
+    if (state.selectedDocId !== artifactId || !state.docDetail) await attempt(() => selectDoc(artifactId));
+    return;
+  }
+  if (state.appView === 'main') showStageDocument();
+  setState({ docFocus: { artifactId, versionId, ...(fromVersionId && fromVersionId !== versionId ? { fromVersionId } : {}) } });
   if (state.selectedDocId !== artifactId || !state.docDetail) await attempt(() => selectDoc(artifactId));
 }
 export function clearDocFocus() { setState({ docFocus: null }); }
+export function clearSpecFocus() { setState({ specFocus: null }); }
+/** Owner: make a document the open room's document (the one its agents edit and Define's Spec view opens on). */
+export async function setRoomDocument(documentId: string) {
+  const gid = state.paneGroupId;
+  if (!gid) return;
+  const res = await api.setRoomDocument(gid, documentId);
+  if (state.paneGroupId === gid) setState({ roomDocId: res.roomDocumentId });
+}
 
 let refetchTimer: ReturnType<typeof setTimeout> | undefined;
 /** Debounced refetch of the open discussion (keeps budgets and runs exact). */
@@ -525,7 +540,6 @@ export function scheduleRefetch(delay = 250) {
       const view = await api.discussion(id);
       if (state.selectedDiscussionId !== id) return;
       setState(s => ({ discussionView: { ...view, messages: mergeMessages(s.discussionView?.discussion.id === id ? s.discussionView.messages : [], view.messages) } }));
-      maybeAutoOpen();
     } catch { /* transient */ }
   }, delay);
 }
@@ -541,7 +555,7 @@ function mergeMessages(a: Message[], b: Message[]) {
 export async function loadPane(projectId: string, groupId: string) {
   if (projectId !== state.activeProjectId) return;
   const changed = state.paneProjectId !== projectId || state.paneGroupId !== groupId;
-  setState(changed ? { paneProjectId: projectId, paneGroupId: groupId, docs: [], kb: [], review: null, selectedDocId: null, docDetail: null, sources: [], repos: [] } : {});
+  setState(changed ? { paneProjectId: projectId, paneGroupId: groupId, docs: [], roomDocId: null, kb: [], review: null, selectedDocId: null, docDetail: null, sources: [], repos: [] } : {});
   await Promise.all([loadDocs(), loadKb(), loadReview(), loadSources(), loadRepos()]).catch(e => toast((e as Error).message));
 }
 
@@ -549,14 +563,15 @@ export async function loadDocs() {
   const pid = state.paneProjectId;
   if (!pid) return;
   const gid = state.paneGroupId;
-  const { documents } = await api.documents(pid, gid ?? undefined);
+  const { documents, roomDocumentId } = await api.documents(pid, gid ?? undefined);
   if (state.paneProjectId !== pid || state.paneGroupId !== gid) return;
   const lastDoc = readPref<string | null>(`doc.${gid}`, null);
+  const roomDoc = roomDocumentId ?? null;
   let sel = state.selectedDocId;
-  if (!sel || !documents.some(d => d.id === sel)) sel = documents.find(d => d.id === lastDoc)?.id ?? documents[0]?.id ?? null;
-  setState({ docs: documents });
+  // Explicit order: the document last chosen in this room, else the room's document, else the newest.
+  if (!sel || !documents.some(d => d.id === sel)) sel = documents.find(d => d.id === lastDoc)?.id ?? documents.find(d => d.id === roomDoc)?.id ?? documents[0]?.id ?? null;
+  setState({ docs: documents, roomDocId: roomDoc });
   if (sel !== state.selectedDocId || (sel && !state.docDetail)) await selectDoc(sel);
-  maybeAutoOpen();
 }
 
 export async function selectDoc(id: string | null) {
@@ -573,7 +588,6 @@ export async function loadKb() {
   if (!pid) return;
   const { items } = await api.knowledge(pid);
   if (state.paneProjectId === pid) setState({ kb: items });
-  maybeAutoOpen();
 }
 
 export async function loadReview() {
@@ -581,36 +595,44 @@ export async function loadReview() {
   if (!pid) return;
   const review = await api.review(pid);
   if (state.paneProjectId === pid) setState({ review });
-  maybeAutoOpen();
 }
 
+/** Bring Define's spec on screen (it is the output pane; shown without swapping). */
+export function showSpec() { revealOutput('define'); }
+/** Plan's output view (remembered in this browser); shows the output pane without swapping. */
+export function setPlanView(v: 'roadmap' | 'tech') { writePref('view.plan', v); setState({ planView: v }); revealOutput('plan'); }
+/** Design's output view (remembered in this browser); shows the output pane without swapping. */
+export function setDesignView(v: 'screens' | 'document') { writePref('view.design', v); setState({ designView: v }); revealOutput('design'); }
+/** The open stage's document: Design's Document view, Plan's Technical design, else Define's spec. */
+function showStageDocument() {
+  const stage = currentStage();
+  if (stage === 'design') setDesignView('document'); else if (stage === 'plan') setPlanView('tech'); else showSpec();
+}
+/** Open the Approve design… sheet in the Design stage (from the Inbox, the palette or a notice). */
+export async function openDesignApproval() {
+  if (currentStage() !== 'design' || state.appView !== 'main') await goToStage('design');
+  setState({ designApproveOpen: true });
+}
+export function closeDesignApproval() { setState({ designApproveOpen: false }); }
+
+/** Open where a former side-pane tab's content lives now (explicit, one place per tab). */
 export function setRightTab(tab: RightTab) {
-  if (state.activeProjectId) writePref(`rightTab.${state.activeProjectId}`, tab);
-  if (state.selectedDiscussionId) writePane(state.selectedDiscussionId, { open: true });
-  setState({ rightTab: tab, docsOpen: true, docFocus: null, mockupFocus: null });
+  if (tab === 'review') openInbox();
+  else if (tab === 'knowledge' || tab === 'sources') openLibrary(tab);
+  else if (tab === 'roadmap') openRoadmapView();
+  else showStageDocument();
 }
 
-/** Whether the open discussion belongs to a design group chat (explicit group.stage): only those have a Mockups tab. */
-export function inDesignDiscussion(s: Pick<State, 'groupView'> = state): boolean {
-  return s.groupView?.group.stage === 'design';
-}
-/** The tab the pane shows: the chosen one, except Mockups outside a design discussion (then Documents). */
-export function effectiveRightTab(s: Pick<State, 'rightTab' | 'groupView'> = state): RightTab {
-  return paneTabFor(s.rightTab, s.groupView?.group.stage);
-}
-/** Open the Mockups tab at one screen and version of a design document (from a message's mockup chip). */
+/**
+ * Open one screen and version of a design document in the Design stage's Screens view (from a message's chip, an
+ * Activity row, the palette or the Inbox); the Design room opens first when another page is showing.
+ */
 export function openMockup(documentId: string, screen: string, version: number) {
-  if (state.selectedDiscussionId) writePane(state.selectedDiscussionId, { open: true });
-  if (state.activeProjectId) writePref(`rightTab.${state.activeProjectId}`, 'mockups');
-  setState({ docsOpen: true, rightTab: 'mockups', docFocus: null, mockupFocus: { documentId, screen, version } });
+  const focus = () => { setDesignView('screens'); setState({ mockupFocus: { documentId, screen, version } }); };
+  if (currentStage() === 'design' && state.appView === 'main') { focus(); return; }
+  void goToStage('design').then(focus);
 }
 export function clearMockupFocus() { setState({ mockupFocus: null }); }
-/** The right pane's wide mode (remembered in this browser). */
-export function togglePaneWide() {
-  const wide = !state.paneWide;
-  writePref('paneWide', wide);
-  setState({ paneWide: wide });
-}
 
 let docTimer: ReturnType<typeof setTimeout> | undefined;
 let kbTimer: ReturnType<typeof setTimeout> | undefined;
@@ -673,10 +695,11 @@ export async function openMessage(messageId: string, discussionHint?: string) {
 export async function loadRoadmap() {
   const pid = state.activeProjectId;
   if (!pid) return;
-  const [roadmap, events] = await Promise.all([api.roadmap(pid), state.roadmapEvents ? api.roadmapEvents(pid) : Promise.resolve(null)]);
+  const [roadmap, events, proposals] = await Promise.all([api.roadmap(pid), state.roadmapEvents ? api.roadmapEvents(pid) : Promise.resolve(null),
+    api.roadmapProposals(pid).catch(() => ({ proposals: [] as RoadmapProposal[] }))]);
   if (state.activeProjectId !== pid) return;
-  setState({ roadmap, ...(events ? { roadmapEvents: events.events } : {}) });
-  void loadPeople(pid, [...roadmap.unseen.map(e => e.actor), ...(events?.events ?? []).map(e => e.actor)]);
+  setState({ roadmap, roadmapProposals: proposals.proposals, ...(events ? { roadmapEvents: events.events } : {}) });
+  void loadPeople(pid, [...roadmap.unseen.map(e => e.actor), ...(events?.events ?? []).map(e => e.actor), ...proposals.proposals.map(p => p.participantId)]);
 }
 export async function loadRoadmapEvents() {
   const pid = state.activeProjectId;
@@ -732,8 +755,6 @@ export function openRoadmapItem(id: string) { openRoadmapView(); setState({ road
 /** Open Plan's Roadmap view with "Changes since you last looked" shown (from the sidebar's change badge). */
 export function openRoadmapChangesInPlan() { openRoadmapView(); setState({ roadmapChangesOpen: true }); }
 export function setRoadmapChangesOpen(open: boolean) { setState({ roadmapChangesOpen: open }); }
-/** ⌥R: show or hide the sidebar's roadmap outline (remembered). */
-export function toggleOutline() { const v = !state.outlineHidden; writePref('outlineHidden', v); setState({ outlineHidden: v }); }
 /** Explicit only (the owner pressed "Mark all seen"): changes up to the latest are no longer highlighted. */
 export async function markRoadmapSeen() {
   const pid = state.activeProjectId;
@@ -782,6 +803,21 @@ export async function loadWork() {
     projects: s.projects.map(p => p.id === pid ? { ...p, workMode: agents.workMode } : p),
   }));
 }
+/**
+ * A Build URL that names a ticket or an agent this project does not have (a known kind of page, a missing object): the
+ * nearest valid page — the view without it — with a toast that says so, the URL replaced. Exact ids only.
+ */
+function checkOpenWorkObject() {
+  const w = state.work;
+  if (!w || state.appView !== 'work') return;
+  if (state.buildTab === 'tickets' && state.workTicket && w.tickets && !w.tickets.some(t => t.id === state.workTicket)) {
+    toast(`There is no ticket “${state.workTicket}” in this project; showing Tickets.`, 'info');
+    openTicket(null, { replace: true });
+  } else if (state.buildTab === 'agents' && state.workSelected && w.agents && !w.agents.nodes.some(n => n.id === state.workSelected)) {
+    toast(`There is no agent “${state.workSelected}” in this project; showing Agents.`, 'info');
+    openBuild('agents', null, { replace: true });
+  }
+}
 async function loadCto() {
   const pid = state.activeProjectId;
   if (!pid || !state.work) return;
@@ -823,31 +859,49 @@ function scheduleAgents() {
   })().catch(() => {}), 300);
 }
 
-/** Build (/p/<project>/build/<tab>): open a sub-tab; Team may open one agent's transcript. Each change is a history entry. */
-export function openBuild(tab: BuildTab = state.buildTab, nodeId: string | null = tab === 'team' ? state.workSelected : null, opts: { replace?: boolean } = {}) {
+/**
+ * Build (/p/<project>/build/<view>): open a view; Tickets keeps its open ticket, Agents its open transcript (both in the
+ * URL). Each change is a history entry.
+ */
+export function openBuild(tab: BuildTab = state.buildTab, id: string | null = tab === 'agents' ? state.workSelected : tab === 'tickets' ? state.workTicket : null, opts: { replace?: boolean } = {}) {
   const pid = state.activeProjectId;
   if (!pid) return;
   const first = state.appView !== 'work';
-  setState({ appView: 'work', sidebarOpen: false, buildTab: tab, ...(tab === 'team' ? { workSelected: nodeId } : {}) });
-  const path = buildPath(pid, tab, tab === 'team' ? nodeId : null);
+  setState({ appView: 'work', sidebarOpen: false, buildTab: tab, ...(tab === 'agents' ? { workSelected: id } : tab === 'tickets' ? { workTicket: id } : {}) });
+  const path = buildPath(pid, tab, id);
   if (location.pathname !== path) { if (opts.replace) history.replaceState(null, '', path); else history.pushState(null, '', path); }
   if (first || !state.work) void loadWork().catch(e => toast((e as Error).message));
 }
-/** For links elsewhere in the app (Review, a CTO reply, the composer): Build › Overview, or Team with one agent open. */
-export function openWork(nodeId: string | null = null) { openBuild(nodeId ? 'team' : 'overview', nodeId); }
-export function selectBuildTab(tab: BuildTab) { openBuild(tab, tab === 'team' ? state.workSelected : null); }
+/** For links elsewhere in the app (Review, a CTO reply, the composer): Build › Tickets, or Agents with one agent open. */
+export function openWork(nodeId: string | null = null) { if (nodeId) selectWorkNode(nodeId); else openBuild('tickets'); }
+export function selectBuildTab(tab: BuildTab) { openBuild(tab); }
+export type BuildSettingsSection = 'reviews' | 'budget' | 'cto';
+/** A project's Build settings › Budget, from anywhere (the Usage page's Edit budget): switches to the project first. */
+export async function openProjectBudget(projectId: string) {
+  if (state.activeProjectId !== projectId) await switchProject(projectId);
+  openBuild('tickets');
+  setState({ buildSettings: 'budget' });
+}
+/** Opens Build with its settings on one section (null closes them). */
+export function openBuildSettings(section: BuildSettingsSection | null) {
+  if (section && state.appView !== 'work') openBuild(state.buildTab);
+  setState({ buildSettings: section });
+}
 /**
- * Open (or close, with null) Build › Team's side pane: an agent's transcript (its node id), a ticket (`ticket:<id>`) or
- * the CTO (`cto`). `replace` updates the URL without a new history entry (the pane following arrow-key moves).
+ * One destination per kind of link: an agent's id opens its transcript in Build › Agents (null closes it); `ticket:<id>`
+ * opens that ticket in Build › Tickets; `cto` opens the CTO view. `replace` updates the URL without a new history entry
+ * (the transcript following arrow-key moves).
  */
 export function selectWorkNode(nodeId: string | null, opts: { replace?: boolean } = {}) {
-  if (state.appView === 'work' && state.buildTab === 'team' && state.workSelected === nodeId) return;
-  openBuild('team', nodeId, opts);
+  if (nodeId === 'cto') { openBuild('cto'); return; }
+  if (nodeId?.startsWith('ticket:')) { openTicket(nodeId.slice('ticket:'.length)); return; }
+  if (state.appView === 'work' && state.buildTab === 'agents' && state.workSelected === nodeId) return;
+  openBuild('agents', nodeId, opts);
 }
-/** Build › Tickets with one ticket's details open. */
-export function openTicket(ticketId: string | null) {
-  setState({ workTicket: ticketId });
-  if (state.appView !== 'work' || state.buildTab !== 'tickets') openBuild('tickets');
+/** Build › Tickets with one ticket open (null: none, the Needs you list shows). */
+export function openTicket(ticketId: string | null, opts: { replace?: boolean } = {}) {
+  if (state.appView === 'work' && state.buildTab === 'tickets' && state.workTicket === ticketId) return;
+  openBuild('tickets', ticketId, opts);
 }
 /** Leaving Build from its header goes to Define (the discussion). */
 export function closeWork() { openStage('define'); }
@@ -865,14 +919,24 @@ export function openStage(stage: StageId, opts: { planFilter?: PlanFilter } = {}
   void attempt(() => openRoom(pid, stage, 'push'));
 }
 
-/** Plan's Roadmap view (the full editor), optionally with a stage filter. */
+/** openStage, awaitable: resolves once the stage's room (or Build) is open — for actions that continue inside it. */
+export async function goToStage(stage: StageId) {
+  const pid = state.activeProjectId;
+  if (!pid) return;
+  if (stage === 'build') { openBuild(); return; }
+  await attempt(() => openRoom(pid, stage, 'push'));
+}
+
+/**
+ * Plan's Roadmap view: the Engineering room's page with the roadmap as its main surface (PLAN — Plan is one page; its URL
+ * is the room's chapter URL, like Define), optionally with a stage filter.
+ */
 export function openRoadmapView(planFilter?: PlanFilter) {
   const pid = state.activeProjectId;
   if (!pid) return;
   if (planFilter) setRoadmapStage(planFilter);
-  setState({ appView: 'roadmap', sidebarOpen: false });
-  const path = roadmapPath(pid, planFilter);
-  if (location.pathname + location.search !== path) history.pushState(null, '', path);
+  setPlanView('roadmap');
+  if (state.appView !== 'main' || currentStage() !== 'plan') void attempt(() => openRoom(pid, 'plan', 'push'));
   void loadRoadmap().catch(() => {});
 }
 
@@ -990,6 +1054,18 @@ export function currentStage(s: Pick<State, 'appView'> & Partial<Pick<State, 'gr
  * Returns false when the URL is not a stage URL.
  */
 async function openStageFromUrl(path: string): Promise<boolean> {
+  const inbox = INBOX_RE.exec(path);
+  const library = libraryFromPath(path);
+  if (inbox || library) {
+    const projectId = inbox ? decodeURIComponent(inbox[1]) : library!.projectId;
+    await attempt(async () => {
+      if (projectId !== state.activeProjectId) await switchProject(projectId, undefined, { history: 'none' });
+      if (inbox) setState({ appView: 'inbox', inboxFilter: inboxFilterFromSearch(location.search) });
+      else setState({ appView: 'library', libraryTab: library!.tab });
+      if (inbox) void loadInbox().catch(() => {});
+    });
+    return true;
+  }
   const define = DEFINE_RE.exec(path);
   const work = workFromPath(path);
   const plan = roadmapProjectFromPath(path);
@@ -1002,16 +1078,17 @@ async function openStageFromUrl(path: string): Promise<boolean> {
     if (define) { await openRoom(projectId, 'define', 'replace'); return; }
     if (design) { await openRoom(projectId, 'design', 'replace'); return; }
     if (work) {
-      setState({ appView: 'work', buildTab: work.tab, workSelected: work.nodeId });
-      if (work.legacy) history.replaceState(null, '', buildPath(projectId, work.tab, work.nodeId));
-      void loadWork().catch(e => toast((e as Error).message));
+      setState({ appView: 'work', buildTab: work.tab, ...(work.tab === 'agents' ? { workSelected: work.nodeId } : work.tab === 'tickets' ? { workTicket: work.ticketId } : {}) });
+      if (work.legacy) history.replaceState(null, '', buildPath(projectId, work.tab, work.tab === 'agents' ? work.nodeId : work.ticketId));
+      void loadWork().then(checkOpenWorkObject).catch(e => toast((e as Error).message));
       return;
     }
     if (plan) {
+      // PLAN: /plan (and the old /roadmap) open the Engineering room's page on the Roadmap view.
       const filter = planFilterFromSearch(location.search);
       if (filter) setRoadmapStage(filter);
-      setState({ appView: 'roadmap' });
-      if (!/\/plan\/?$/.test(path)) history.replaceState(null, '', roadmapPath(projectId, planFilterFromSearch(location.search)));
+      setPlanView('roadmap');
+      await openRoom(projectId, 'plan', 'replace');
       void loadRoadmap().catch(() => {});
     }
   });
@@ -1024,8 +1101,58 @@ export async function loadStages() {
   const pid = state.activeProjectId;
   if (!pid) return;
   const summary = await api.stages(pid);
-  if (state.activeProjectId === pid) setState({ stages: stageLines(summary) });
+  if (state.activeProjectId === pid) setState(s => ({ stageSummary: summary, stages: stageLines(summary, s.inbox?.counts) }));
 }
+
+// ---------------------------------------------------------------- the Inbox (server/http/api-inbox.ts)
+
+/** Everything waiting for the owner in the active project; the stage lines take their "n to you" from its counts. */
+export async function loadInbox() {
+  const pid = state.activeProjectId;
+  if (!pid) return;
+  const inbox = await api.inbox(pid);
+  if (state.activeProjectId !== pid) return;
+  setState(s => ({ inbox, stages: s.stageSummary ? stageLines(s.stageSummary, inbox.counts) : s.stages }));
+}
+let inboxTimer: ReturnType<typeof setTimeout> | undefined;
+/** Events that create or clear an Inbox item refetch it once per burst. */
+function scheduleInbox() { clearTimeout(inboxTimer); inboxTimer = setTimeout(() => void loadInbox().catch(() => {}), 250); }
+/** Items waiting for the owner in the active project (0 until loaded). */
+export const inboxCount = (s: Pick<State, 'inbox'> = state) => s.inbox?.counts.total ?? 0;
+
+/** The Inbox page (⌥0), optionally filtered to one stage (a history entry). */
+export function openInbox(filter: InboxFilter = 'all') {
+  const pid = state.activeProjectId;
+  if (!pid) return;
+  setState({ appView: 'inbox', inboxFilter: filter, sidebarOpen: false });
+  const path = inboxPath(pid, filter);
+  if (location.pathname + location.search !== path) history.pushState(null, '', path);
+  void loadInbox().catch(e => toast((e as Error).message));
+}
+/** The Library page (knowledge, documents, sources); each tab is a history entry. */
+export function openLibrary(tab: LibraryTab = state.appView === 'library' ? state.libraryTab : 'knowledge') {
+  const pid = state.activeProjectId;
+  if (!pid) return;
+  setState({ appView: 'library', libraryTab: tab, sidebarOpen: false });
+  const path = libraryPath(pid, tab);
+  if (location.pathname !== path) history.pushState(null, '', path);
+}
+/**
+ * Open a document where it is worked on: its room's stage, showing the document (Define's Spec view, Design's Document
+ * view); a document outside the rooms opens in the Library.
+ */
+export async function openDocument(id: string, groupId: string | null) {
+  const room = roomOfGroup(groupId);
+  if (!room) { openLibrary('documents'); return; }
+  await attempt(() => openRoom(room.group.projectId, room.stage, 'push'));
+  showStageDocument();
+  setState({ docFocus: null });
+  await attempt(() => selectDoc(id));
+}
+
+/** Wrap up (the room's chapter menu or the palette): the sheet summarises the chapter so far; the chapter stays open. */
+export function openWrapUp() { if (openRoomView() || state.discussionView) setState({ wrapUpOpen: true }); }
+export function closeWrapUp() { setState({ wrapUpOpen: false }); }
 let stagesTimer: ReturnType<typeof setTimeout> | undefined;
 /** Events that can change a stage's line (documents, roadmap, agents, tickets, the CTO, discussions) refetch it once per burst. */
 function scheduleStages() { clearTimeout(stagesTimer); stagesTimer = setTimeout(() => void loadStages().catch(() => {}), 400); }
@@ -1090,12 +1217,6 @@ export function markWrapAccepted(discussionId: string) {
         status: s.discussionView.discussion.status === 'ended' ? 'ended' : 'wrapping' } } } : {});
 }
 
-export function toggleDocs() {
-  const open = !state.docsOpen;
-  // Only the docked pane remembers its state per discussion; the drawer always starts closed.
-  if (state.selectedDiscussionId && paneMode() === 'docked') writePane(state.selectedDiscussionId, { open, auto: true });
-  setState({ docsOpen: open });
-}
 
 // ---------------------------------------------------------------- events
 
@@ -1111,6 +1232,8 @@ function applyToSnapshot(projectId: string, e: AppEvent) {
   if (!snap) return;
   if (e.type === 'run.delta' && snap.selectedDiscussionId === e.discussionId) {
     snap.live = { ...snap.live, [e.runId]: (snap.live[e.runId] ?? '') + e.delta };
+  } else if (e.type === 'run.activity' && e.update.kind === 'narration' && snap.selectedDiscussionId === e.discussionId) {
+    snap.live = { ...snap.live, [e.runId]: '' };
   } else if (e.type === 'run.updated' && !['queued', 'awaiting_approval', 'running'].includes(e.run.status) && snap.live[e.run.id] != null) {
     const live = { ...snap.live };
     delete live[e.run.id];
@@ -1118,7 +1241,21 @@ function applyToSnapshot(projectId: string, e: AppEvent) {
   }
 }
 
+/**
+ * Events that are not about a discussion and that a page keeps in its own state (the Run panel, the budget settings)
+ * reach it through these listeners: product_run.updated / product_run.log / run_config.updated / budget.updated.
+ */
+type SideEvent = Extract<AppEvent, { type: 'product_run.updated' | 'product_run.log' | 'run_config.updated' | 'budget.updated' }>;
+const sideListeners = new Set<(e: SideEvent) => void>();
+export function onSideEvent(fn: (e: SideEvent) => void): () => void { sideListeners.add(fn); return () => { sideListeners.delete(fn); }; }
+
 function applyEvent(e: AppEvent) {
+  if (e.type === 'product_run.updated' || e.type === 'product_run.log' || e.type === 'run_config.updated' || e.type === 'budget.updated') {
+    for (const l of sideListeners) l(e);
+    // A budget pause is an Inbox item (kind budget); a change can create or clear it.
+    if (e.type === 'budget.updated') scheduleInbox();
+    return;
+  }
   if (e.type === 'usage.updated' || e.type === 'consumption.updated') { scheduleUsageRefetch(250); return; }
   if (e.type === 'settings.updated') { void loadSettings(); return; }
   if (e.type === 'run.updated') {
@@ -1138,6 +1275,9 @@ function applyEvent(e: AppEvent) {
   const pid = eventProject(e);
   if (pid && pid !== state.activeProjectId) { applyToSnapshot(pid, e); return; }
   if (['artifact.updated', 'roadmap.updated', 'agent.updated', 'ticket.updated', 'cto.updated', 'discussion.updated'].includes(e.type)) scheduleStages();
+  // Each of these can create or clear an Inbox item (server/http/api-inbox.ts lists which event clears which kind).
+  if (['artifact.updated', 'kb.updated', 'room.updated', 'agent.updated', 'ticket.updated', 'cto.updated', 'decision.updated'].includes(e.type)) scheduleInbox();
+  if (e.type === 'decision.updated') return;
   if (e.type === 'artifact.updated') { onArtifactUpdated(e.artifactId); return; }
   if (e.type === 'kb.updated') { onKbUpdated(); return; }
   if (e.type === 'sources.updated') { onSourcesUpdated(); return; }
@@ -1241,12 +1381,17 @@ function flush() {
   const batch = pendingDeltas;
   pendingDeltas = [];
   if (!batch.length) return;
-  const add: Record<string, string> = {};
-  for (const e of batch) if (e.type === 'run.delta' && e.discussionId === state.selectedDiscussionId) add[e.runId] = (add[e.runId] ?? '') + e.delta;
+  // In stream order: text adds to the reply's live text; a narration entry (text written before a tool call, now kept in
+  // the activity) starts the live text afresh, as the stored message body holds only the text after the last call.
+  const steps: [runId: string, text: string | null][] = [];
+  for (const e of batch) {
+    if (e.type === 'run.delta' && e.discussionId === state.selectedDiscussionId) steps.push([e.runId, e.delta]);
+    else if (e.type === 'run.activity' && e.discussionId === state.selectedDiscussionId && e.update.kind === 'narration') steps.push([e.runId, null]);
+  }
   const updates = batch.filter((e): e is Extract<AppEvent, { type: 'run.activity' }> => e.type === 'run.activity' && e.discussionId === state.selectedDiscussionId);
   setState(s => {
     const live = { ...s.live };
-    for (const [k, v] of Object.entries(add)) live[k] = (live[k] ?? '') + v;
+    for (const [k, v] of steps) live[k] = v === null ? '' : (live[k] ?? '') + v;
     if (!updates.length) return { live };
     const activity = { ...s.activity };
     for (const e of updates) activity[e.runId] = applyActivity(activity[e.runId] ?? [], e.update);
@@ -1267,9 +1412,10 @@ export function connectEvents() {
   });
   source.addEventListener('resync', () => { void resyncAll(); });
   // Provider sign-in/limit changes: refresh the status shown in the banner and the Providers dialog.
-  source.addEventListener('provider.status', () => { void refreshProviders(); });
+  source.addEventListener('provider.status', () => { void refreshProviders(); scheduleInbox(); });
   for (const t of ['message.created', 'message.updated', 'run.updated', 'run.delta', 'run.activity', 'discussion.updated', 'artifact.updated', 'kb.updated', 'sources.updated',
-    'usage.updated', 'consumption.updated', 'roadmap.updated', 'agent.updated', 'ticket.updated', 'work_mode.updated', 'cto.updated', 'settings.updated', 'room.updated']) {
+    'usage.updated', 'consumption.updated', 'roadmap.updated', 'agent.updated', 'ticket.updated', 'work_mode.updated', 'cto.updated', 'settings.updated', 'room.updated',
+    'decision.updated', 'product_run.updated', 'product_run.log', 'run_config.updated', 'budget.updated']) {
     source.addEventListener(t, ev => {
       try { enqueue(JSON.parse((ev as MessageEvent).data) as AppEvent); } catch { /* ignore malformed */ }
     });
@@ -1284,7 +1430,7 @@ async function resyncAll() {
     if (state.activeProjectId) await Promise.all([loadGroups(state.activeProjectId), loadRooms(state.activeProjectId)]);
     if (state.selectedGroupId) await refreshGroup();
     if (state.selectedDiscussionId) await selectDiscussion(state.selectedDiscussionId, { history: 'none' });
-    await Promise.all([loadDocs(), loadKb(), loadReview(), loadSources(), loadRepos(), loadRoadmap(), state.work ? loadWork() : Promise.resolve()]);
+    await Promise.all([loadDocs(), loadKb(), loadReview(), loadSources(), loadRepos(), loadRoadmap(), loadInbox(), loadStages(), state.work ? loadWork() : Promise.resolve()]);
   });
 }
 

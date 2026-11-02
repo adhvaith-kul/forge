@@ -99,6 +99,7 @@ test('models can only propose knowledge; the briefing separates approved from pr
 
 test('tools: a model edits the document directly and proposes a knowledge item', async () => {
   const t = full();
+  t.store.updateGroup(t.group.id, { synthesizerId: t.claude.id });   // Claude leads, so it is the document's writer
   const { artifact } = t.artifacts.create({ projectId: t.project.id, discussionId: t.discussion.id, title: 'Spec', content: SPEC, authorKind: 'owner' });
   const risks = findSection(SPEC, 'Risks')!;
   t.scripts.set(t.claude.id, () => ({

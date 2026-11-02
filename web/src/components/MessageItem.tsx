@@ -1,14 +1,16 @@
-import type React from 'react';
 import { memo, useState, type ReactNode } from 'react';
 import type { Message, Participant, Run } from '../types.ts';
-import { Avatar, Button, ClaudeStar, Collapsible, IconButton, Status, LinkButton, ParticipantName, Prose, Tag, cx } from '../ui/index.ts';
+import { RoleMark, Button, ClaudeStar, Collapsible, FileIcon, Icon, IconButton, Status, LinkButton, ParticipantName, Prose, Tag, cx } from '../ui/index.ts';
+import { docKind } from '../fileIcons.ts';
 import { Markdown } from './Markdown.tsx';
 import { REASON_LABEL, participantInk, startsWithMention, timeLabel } from '../lib.ts';
 import { api } from '../api.ts';
-import { attempt, openDocVersion, openMockup, openRoadmapChanges, openWork, readPref, toast, useStore, writePref } from '../store.ts';
+import { attempt, openDocVersion, openMockup, openRoadmapChanges, openStage, openWork, readPref, selectRoadmapItem, toast, useStore, writePref } from '../store.ts';
 import { setExpandedIn, mergeDocEdits, mergeMockupEdits, versionRange } from '../messageFooter.ts';
-import { ActivityPanel, LiveActivity, stopRun } from './Activity.tsx';
+import { ActivityPanel, LiveActivity } from './Activity.tsx';
+import { summarize, summaryLine } from '../activitySummary.ts';
 import { scrollMotion } from '../theme.ts';
+import { sectionName } from '../specSections.ts';
 
 export function scrollToMessage(id: string) {
   const el = document.getElementById(`m-${id}`);
@@ -26,6 +28,8 @@ interface Props {
   onEdit: (m: Message) => void;
   discussionActive: boolean;
   hideQuote?: boolean;
+  /** A past chapter's message: read-only (no Reply or Edit; Copy stays). */
+  readOnly?: boolean;
 }
 
 /** Replies longer than this many lines are cut, with "Show N more lines" (owner messages never are). */
@@ -41,11 +45,14 @@ const setExpanded = (id: string, on: boolean) => {
  * role, → recipients, time; details on hover), the body, then one footer row with everything the reply changed or asks
  * (documents, mockups, roadmap, Activity, hand-offs, states). Actions float over the row's top right on hover.
  */
-export const MessageItem = memo(function MessageItem({ m, people, byId, onReply, onEdit, discussionActive, hideQuote }: Props) {
+export const MessageItem = memo(function MessageItem({ m, people, byId, onReply, onEdit, discussionActive, hideQuote, readOnly }: Props) {
   const [expanded, setExpandedState] = useState(() => isExpanded(m.id));
   const [actOpen, setActOpen] = useState(false);
-  // Stored activity entries for this reply (from the server's count, or what streamed live).
-  const activityCount = useStore(s => (m.runId ? s.discussionView?.activity?.[m.runId] : undefined)) ?? 0;
+  // The reply's activity in one line: from its entries when they are loaded (streamed live, or opened), else the server's
+  // per-verb counts (activitySummary.ts). Explicit counts only.
+  const entries = useStore(s => (m.runId ? s.activity[m.runId] : undefined));
+  const stored = useStore(s => (m.runId ? s.discussionView?.activitySummary?.[m.runId] : undefined));
+  const actLine = m.authorKind === 'owner' ? '' : summaryLine(entries?.length ? summarize(entries) : stored);
   if (m.kind === 'notice' || m.authorKind === 'system') {
     return <div className="notice" id={`m-${m.id}`} role="status">{m.text}</div>;
   }
@@ -78,7 +85,10 @@ export const MessageItem = memo(function MessageItem({ m, people, byId, onReply,
   // Only what the provider reported for this reply (no fallback to the participant's current settings).
   const model = m.meta.modelReported;
   const docs = mergeDocEdits(m.meta.documentEdits ?? []);
+  const projectDocs = useStore(s => s.docs);
   const shots = mergeMockupEdits(m.meta.mockupEdits ?? []);
+  // The owner's notes on screens this message carried (explicit refs written by the app): one chip per screen version and device.
+  const noted = (m.meta.mockupNotes ?? []).filter((r, i, all) => all.findIndex(x => x.screen === r.screen && x.version === r.version && x.device === r.device) === i);
   const roadmap = m.runId ? m.meta.roadmapChanges : undefined;
   const pending = m.meta.pendingTargets ?? [];
 
@@ -87,6 +97,9 @@ export const MessageItem = memo(function MessageItem({ m, people, byId, onReply,
   const states: ReactNode[] = [
     m.meta.askedCto && <Status key="cto" kind="neutral" tip="The CTO answers in this thread">Sent to the CTO</Status>,
     m.meta.cto && <LinkButton key="work" size="sm" onClick={() => openWork()}>Open Build</LinkButton>,
+    (m.meta.specIssue ?? m.meta.clarification) && (
+      <LinkButton key="item" size="sm" onClick={() => { openStage('plan'); selectRoadmapItem((m.meta.specIssue ?? m.meta.clarification)!.itemId); }}>Open the roadmap item</LinkButton>
+    ),
     m.meta.settled && <Status key="settled" kind="approved" dot>Settled</Status>,
     m.meta.needsOwner && <Status key="owner" kind="review" dot>Needs your input</Status>,
     superseded && <Status key="sup" kind="neutral">{m.meta.supersededBy?.startsWith('run:') ? 'Retried' : 'Edited'}</Status>,
@@ -95,7 +108,7 @@ export const MessageItem = memo(function MessageItem({ m, people, byId, onReply,
       <Status key={`u-${u.participantId}`} kind="neutral">Not sent to {people.get(u.participantId)?.name}: {REASON_LABEL[u.reason] ?? u.reason}</Status>
     )),
   ].filter(Boolean);
-  const hasFooter = docs.length > 0 || shots.length > 0 || !!roadmap || (!owner && !!m.runId && activityCount > 0) || pending.length > 0 || states.length > 0;
+  const hasFooter = docs.length > 0 || shots.length > 0 || noted.length > 0 || !!roadmap || pending.length > 0 || states.length > 0;
   const body = m.meta.command
     ? <span className="command-text">{m.text}</span>
     : m.text ? <Markdown text={m.text} /> : m.status === 'complete' && <span className="muted">(no text)</span>;
@@ -103,10 +116,13 @@ export const MessageItem = memo(function MessageItem({ m, people, byId, onReply,
   return (
     <article id={`m-${m.id}`} className={cx('msg', owner && 'msg-owner', superseded && 'superseded')}
       aria-label={`${name}, message ${m.seq}`}>
-      <span className="msg-avatar"><Avatar name={name} color={p?.color} size={32} owner={owner} /></span>
       <header className="msg-head">
+        {!owner && <RoleMark p={p ?? { name }} />}
         {owner ? <span className="msg-name msg-you">You</span> : <ParticipantName className="msg-name" color={p?.color}>{name}</ParticipantName>}
         {!owner && p?.roleTitle && <span className="msg-role">{p.roleTitle}</span>}
+        {/* Build → Define feedback (docs/ORCHESTRATOR.md §2.2a): the CTO's issue with a document, and the owner's answer to it. */}
+        {m.meta.specIssue && <Tag tone="warn" tip="The CTO raised this from Build: a step cannot go on as the document says. Answer it in the Inbox.">Issue from Build</Tag>}
+        {m.meta.clarification && <Tag tip="Your Clarify answer to a blocked roadmap step, sent to this room's lead">Clarification for Build</Tag>}
         {showTo && <span className="msg-to">→ {toNames.join(', ')}</span>}
         <span className="msg-time" data-tip={new Date(m.createdAt).toLocaleString()}>{timeLabel(m.createdAt)}</span>
         {/* Details on hover / keyboard focus only. */}
@@ -121,9 +137,9 @@ export const MessageItem = memo(function MessageItem({ m, people, byId, onReply,
           )}
         </span>
         <span className="msg-actions" role="toolbar" aria-label="Message actions">
-          <IconButton label="Reply" icon="reply" size="sm" onClick={() => onReply(m)} />
+          {!readOnly && <IconButton label="Reply" icon="reply" size="sm" onClick={() => onReply(m)} />}
           <IconButton label="Copy" icon="copy" size="sm" onClick={copy} />
-          {owner && !m.meta.command && discussionActive && !superseded && (
+          {owner && !m.meta.command && discussionActive && !superseded && !readOnly && (
             <IconButton label="Edit and resend" icon="edit" size="sm" onClick={() => onEdit(m)} />
           )}
           {canRetry && <IconButton label="Retry" icon="retry" size="sm" onClick={() => void attempt(() => api.retry(m.id))} />}
@@ -134,6 +150,14 @@ export const MessageItem = memo(function MessageItem({ m, people, byId, onReply,
           <span className="reply-quote-name">{replyTo.authorKind === 'owner' ? 'You' : people.get(replyTo.participantId ?? '')?.name}</span>
           <span className="reply-quote-text">{replyTo.text.slice(0, 160)}</span>
         </LinkButton>
+      )}
+      {/* Claude Code's "Ran 2 commands, read 2 files ▸": one quiet line before the reply; open, every call. */}
+      {actLine && m.runId && (
+        <div className="msg-act">
+          <Button variant="more" size="sm" className="msg-act-toggle" aria-expanded={actOpen} onClick={() => setActOpen(v => !v)}
+            data-tip="The reply's reasoning and tool calls, as the provider streamed them">{actLine}</Button>
+          {actOpen && <ActivityPanel runId={m.runId} />}
+        </div>
       )}
       <Prose className={cx('msg-body', owner && 'is-owner', m.kind === 'synthesis' && 'synthesis')}>
         {m.kind === 'synthesis' && <div className="synthesis-label"><Tag>Wrap-up</Tag></div>}
@@ -152,26 +176,25 @@ export const MessageItem = memo(function MessageItem({ m, people, byId, onReply,
       {hasFooter && (
         <footer className="msg-foot">
           {docs.map(d => (
-            <EditChip key={d.artifactId} icon="✎" text={`${d.created && d.from === d.to ? 'Created ' : ''}${d.title}`} version={versionRange(d.from, d.to)}
-              tip={d.from === d.to ? 'Show what changed in this version' : 'Show what this reply changed, across its versions'}
-              onClick={() => void openDocVersion(d.artifactId, d.toVersionId, d.fromVersionId)} />
+            <EditChip key={d.artifactId} icon={<FileIcon kind={docKind(projectDocs.find(x => x.id === d.artifactId)?.kind)} size={14} />} text={`${d.created && d.from === d.to ? 'Created ' : ''}${d.title}${chipSections(d.sections)}`} version={versionRange(d.from, d.to)}
+              tip={d.sections?.length ? 'Show the sections this reply changed in the document' : d.from === d.to ? 'Show what changed in this version' : 'Show what this reply changed, across its versions'}
+              onClick={() => void openDocVersion(d.artifactId, d.toVersionId, d.fromVersionId, d.sections)} />
           ))}
           {shots.map(x => (
-            <EditChip key={`${x.documentId}:${x.screen}`} icon="◫" text={`${x.created && x.from === x.to ? 'Mockup ' : ''}${x.title}`} version={versionRange(x.from, x.to)}
-              tip="Open this screen in Mockups" onClick={() => openMockup(x.documentId, x.screen, x.to)} />
+            <EditChip key={`${x.documentId}:${x.screen}`} icon={<FileIcon kind="screen" size={14} />} text={`${x.created && x.from === x.to ? 'Mockup ' : ''}${x.title}`} version={versionRange(x.from, x.to)}
+              tip="Open this screen in Design" onClick={() => openMockup(x.documentId, x.screen, x.to)} />
+          ))}
+          {noted.map(x => (
+            <EditChip key={`n:${x.screen}:${x.version}:${x.device}`} icon={<Icon name="note" size={14} />} text={`Notes · ${x.title} · ${x.device[0].toUpperCase()}${x.device.slice(1)}`} version={`v${x.version}`}
+              tip="Open the screen these notes are about" onClick={() => openMockup(x.documentId, x.screen, x.version)} />
           ))}
           {roadmap && (
-            <EditChip icon="◐" text={`Roadmap: ${roadmap.summary}`} tip="Show these changes on the roadmap" onClick={() => openRoadmapChanges(m.runId!, roadmap.count)} />
-          )}
-          {!owner && m.runId && activityCount > 0 && (
-            <Button variant="more" size="sm" aria-expanded={actOpen} onClick={() => setActOpen(v => !v)}
-              data-tip="The reply's reasoning and tool calls, as the provider streamed them">Activity ({activityCount})</Button>
+            <EditChip icon={<Icon name="branch" size={14} />} text={`Roadmap: ${roadmap.summary}`} tip="Show these changes on the roadmap" onClick={() => openRoadmapChanges(m.runId!, roadmap.count)} />
           )}
           {pending.map(pid => <PendingChip key={pid} m={m} pid={pid} to={people.get(pid)?.name ?? '?'} disabled={!discussionActive} />)}
           {states}
         </footer>
       )}
-      {actOpen && m.runId && <ActivityPanel runId={m.runId} />}
     </article>
   );
 });
@@ -199,7 +222,7 @@ export function LiveRun({ run, text, p }: { run: Run; text: string | undefined; 
   if (run.status === 'awaiting_approval') {
     return (
       <div className="approval-row">
-        <Avatar name={name} color={p?.color} size={24} />
+        <RoleMark p={p ?? { name }} />
         <span>{name} asks to reply automatically.</span>
         <Button variant="primary" size="sm" onClick={() => void attempt(() => api.approveRun(run.id))}>Approve</Button>
         <Button size="sm" onClick={() => void attempt(() => api.rejectRun(run.id))}>Skip</Button>
@@ -217,8 +240,8 @@ export function LiveRun({ run, text, p }: { run: Run; text: string | undefined; 
   }
   return (
     <article className="msg" aria-live="polite" aria-busy="true">
-      <span className="msg-avatar"><Avatar name={name} color={p?.color} size={32} /></span>
       <header className="msg-head">
+        <RoleMark p={p ?? { name }} />
         <ParticipantName className="msg-name" color={p?.color} tip={`${run.modelRequested}${run.effort ? `, ${run.effort} effort` : ''}`}>{name}</ParticipantName>
         {p?.roleTitle && <span className="msg-role">{p.roleTitle}</span>}
         {run.automatic && <span className="msg-meta">Automatic</span>}
@@ -227,7 +250,7 @@ export function LiveRun({ run, text, p }: { run: Run; text: string | undefined; 
           <IconButton label="Stop this reply" icon="stop" size="sm" onClick={() => void attempt(() => api.stopRun(run.id))} />
         </span>
       </header>
-      <LiveActivity runId={run.id} onStop={stopRun(run.id)} />
+      <LiveActivity runId={run.id} />
       <Prose className={cx('msg-body', run.kind === 'synthesis' && 'synthesis')}>
         {text ? <Markdown text={text} />
           : p?.provider === 'claude-cli' ? <ClaudeStar color={participantInk(p.color)} label={`${name} is thinking`} />
@@ -237,12 +260,19 @@ export function LiveRun({ run, text, p }: { run: Run; text: string | undefined; 
   );
 }
 
+/** " › Scoring" for one changed section, " › 3 sections" for several (the server's recorded section paths). */
+function chipSections(sections?: string[]) {
+  if (!sections?.length) return '';
+  if (sections.length > 1) return ` › ${sections.length} sections`;
+  return ` › ${sectionName(sections[0])}`;
+}
+
 /**
  * A change a reply made (a document version range, a mockup screen, roadmap changes), as one item of the footer row.
  * Always one row (Grid rule: heights are whole rows): the text is cut with … and shown in full in the tooltip; the
  * version never hides.
  */
-function EditChip({ icon, text, version, tip, onClick }: { icon: string; text: string; version?: string; tip: string; onClick: () => void }) {
+function EditChip({ icon, text, version, tip, onClick }: { icon: ReactNode; text: string; version?: string; tip: string; onClick: () => void }) {
   return (
     <LinkButton look="block" className="edit-chip" onClick={onClick}
       data-tip={`${text}${version ? ` · ${version}` : ''} — ${tip}`} aria-label={`${text}${version ? `, ${version}` : ''}. ${tip}`}>

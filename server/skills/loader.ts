@@ -3,6 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { AppTool } from '../core/tools.ts';
+import { arg, label } from '../core/toolLabel.ts';
 import { untrusted } from '../core/tools.ts';
 
 export interface Skill {
@@ -117,6 +118,7 @@ export function skillTools(getSkills: () => Skill[]): AppTool[] {
         const s = getSkills().find(x => x.name === a.name);
         return s ? skillContent(s) : `Unknown skill "${a.name}".`;
       },
+      describe: a => label('load', { noun: 'skill', object: arg(a.name), mono: true }),
     },
     {
       spec: {
@@ -133,6 +135,7 @@ export function skillTools(getSkills: () => Skill[]): AppTool[] {
         const text = fs.readFileSync(full, 'utf8');
         return untrusted('skill-resource', text.length > 20_000 ? `${text.slice(0, 20_000)}\n…(truncated)` : text);
       },
+      describe: a => label('read', { object: arg(a.path), mono: true, detail: arg(a.name) && `from skill ${arg(a.name)}` }),
     },
   ];
 }

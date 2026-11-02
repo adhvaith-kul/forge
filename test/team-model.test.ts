@@ -65,7 +65,7 @@ test('nesting: workers first, reviewers newest output first, sub-agents under th
   assert.equal(agentName({ ...w, role: 'worker' }), 'Worker');
   assert.equal(agentName({ ...r1, review: { id: 'x', reviewer: 'openrouter', output: 1, role: null, verdict: 'approve', findings: 0, flaggedForOwner: false } }), 'Reviewer', 'the provider is the owner setting (shown as the model), not part of the name');
   assert.equal(agentTask({ ...r1, review: { id: 'x', reviewer: 'gpt', output: 1, role: null, verdict: 'request_changes', findings: 2, flaggedForOwner: false } }), 'reviewed output 1 · changes requested (2)');
-  assert.equal(agentTask({ ...w, ticketOutput: 2, lastToolName: 'Edit' }), 'output 2 · ▸ Edit');
+  assert.equal(agentTask({ ...w, ticketOutput: 2, lastToolName: 'Edit' }), 'output 2 · using Edit');
   assert.deepEqual(teamSections(team).map(s => s.key), ['progress']);
 });
 

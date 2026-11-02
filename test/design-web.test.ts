@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { MOCKUP_SANDBOX, NAVIGATE_TYPE, parseNavigateMessage } from '../web/src/mockup.ts';
-import { paneTabFor, planFilterFromSearch, roadmapPath } from '../web/src/routes.ts';
+import { planFilterFromSearch, roadmapPath } from '../web/src/routes.ts';
 
 test('the sandbox allows scripts only (opaque origin: no same-origin, forms, popups or top navigation)', () => {
   assert.equal(MOCKUP_SANDBOX, 'allow-scripts');
@@ -23,14 +23,6 @@ test('navigation messages: only from the mockup iframe, only the exact shape, on
   assert.equal(parseNavigateMessage({ source: frame, data: { type: 'other', screen: 'week-plan' } }, frame, screens), null);
   assert.equal(parseNavigateMessage({ source: frame, data: 'week-plan' }, frame, screens), null);
   assert.equal(parseNavigateMessage({ source: null, data: { type: NAVIGATE_TYPE, screen: 'week-plan' } }, null, screens), null, 'no frame yet');
-});
-
-test('the Mockups tab exists only in the Design room; elsewhere the pane falls back to Documents', () => {
-  assert.equal(paneTabFor('mockups', 'design'), 'mockups');
-  assert.equal(paneTabFor('mockups', 'define'), 'docs');
-  assert.equal(paneTabFor('mockups', undefined), 'docs');
-  assert.equal(paneTabFor('mockups', 'plan'), 'docs');
-  assert.equal(paneTabFor('roadmap', 'define'), 'roadmap');
 });
 
 test('Plan links can carry an explicit stage filter (the Design status line opens Plan filtered to Design)', () => {

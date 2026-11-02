@@ -784,4 +784,281 @@ ALTER TABLE discussions ADD COLUMN proposed_summary TEXT;
 ALTER TABLE discussions ADD COLUMN closed_at TEXT;
 ALTER TABLE roadmap_items ADD COLUMN needs_tech_design INTEGER NOT NULL DEFAULT 0;
 `,
+  /* 18 — Decision requests (docs/ARCHITECTURE.md §6.8). An agent asks the owner to choose between explicit options through
+     the request_decision tool; the request waits in the Inbox until the owner answers (one option, an optional note) or
+     dismisses it. The answer is posted into the room as an owner message (answer_message_id) and recorded as approved
+     knowledge (answer_kb_id). */ `
+CREATE TABLE decision_requests (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL,
+  group_id TEXT NOT NULL,
+  discussion_id TEXT NOT NULL,
+  participant_id TEXT NOT NULL,
+  run_id TEXT,
+  question TEXT NOT NULL,
+  options TEXT NOT NULL,                    -- JSON: [{ label, consequence }]
+  recommended INTEGER,                      -- index into options, or NULL
+  document_id TEXT,                         -- the document section the decision belongs to (optional)
+  section TEXT,
+  status TEXT NOT NULL DEFAULT 'open',      -- open | answered | dismissed
+  answer_option INTEGER,
+  answer_note TEXT,
+  answer_message_id TEXT,
+  answer_kb_id TEXT,
+  created_at TEXT NOT NULL,
+  answered_at TEXT
+);
+CREATE INDEX decision_requests_project ON decision_requests(project_id, status, created_at);
+`,
+  /* 19 — The room's document and the sections each document version changed (docs/ARCHITECTURE.md §6.7).
+     groups.document_id: the room's one living document, explicit (the Spec view and the agents' "room document" read it;
+     until now it was looked up as the room's oldest document of its stage's kind). Existing rooms get exactly that
+     lookup's answer once, here; afterwards the first document created in a room becomes its document and the owner can
+     change it. artifact_versions.sections: JSON [{ path, change: edited | added | removed }] written with each version —
+     the section an agent edit targeted, or the sections an owner edit/restore changed (exact per-section comparison).
+     NULL for versions written before this migration. */ `
+ALTER TABLE groups ADD COLUMN document_id TEXT;
+UPDATE groups SET document_id = (SELECT a.id FROM artifacts a WHERE a.group_id = groups.id
+  ORDER BY CASE WHEN a.kind = (CASE groups.stage WHEN 'design' THEN 'design' WHEN 'plan' THEN 'tech' ELSE 'spec' END) THEN 0 ELSE 1 END, a.created_at
+  LIMIT 1);
+ALTER TABLE artifact_versions ADD COLUMN sections TEXT;
+`,
+  /* 20 — Approval sets and screen notes (docs/ARCHITECTURE.md §6.5). An approval of the design is its own record: a set
+     binds one approved document version to the screen versions approved with it, so screens can be approved without a new
+     document version, and each screen appears once per set (the old design_approvals table could bind two versions of a
+     screen to one document version). "Approved" = the document's latest set (highest rowid). Existing approvals move into
+     one set per approved design version (the document's current approved version last; per screen the highest version
+     bound). Notes: the owner's notes on one screen version at one device width, drafts until sent to the Designer as an
+     owner message (message_id). */ `
+CREATE TABLE design_approval_sets (
+  id TEXT PRIMARY KEY,
+  document_id TEXT NOT NULL REFERENCES artifacts(id) ON DELETE CASCADE,
+  version_id TEXT NOT NULL REFERENCES artifact_versions(id) ON DELETE CASCADE,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX design_approval_sets_doc ON design_approval_sets(document_id);
+CREATE TABLE design_approval_screens (
+  set_id TEXT NOT NULL REFERENCES design_approval_sets(id) ON DELETE CASCADE,
+  screen TEXT NOT NULL,
+  mockup_id TEXT NOT NULL REFERENCES mockups(id) ON DELETE CASCADE,
+  PRIMARY KEY (set_id, screen)
+);
+INSERT INTO design_approval_sets (id, document_id, version_id, created_at)
+  SELECT 'das_' || v.id, v.artifact_id, v.id, v.created_at FROM artifact_versions v JOIN artifacts a ON a.id = v.artifact_id
+  WHERE a.kind = 'design' AND v.status = 'approved'
+  ORDER BY v.artifact_id, (v.id = a.approved_version_id), v.number;
+INSERT OR IGNORE INTO design_approval_screens (set_id, screen, mockup_id)
+  SELECT 'das_' || da.version_id, m.screen, m.id FROM design_approvals da JOIN mockups m ON m.id = da.mockup_id
+  WHERE EXISTS (SELECT 1 FROM design_approval_sets s WHERE s.id = 'das_' || da.version_id)
+  ORDER BY m.version DESC;
+DROP TABLE design_approvals;
+CREATE TABLE mockup_notes (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL,
+  document_id TEXT NOT NULL REFERENCES artifacts(id) ON DELETE CASCADE,
+  screen TEXT NOT NULL,
+  version INTEGER NOT NULL,
+  device TEXT NOT NULL,                     -- mobile | tablet | desktop
+  text TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'draft',     -- draft | sent
+  message_id TEXT,                          -- the owner message that carried it to the Designer
+  created_at TEXT NOT NULL,
+  sent_at TEXT
+);
+CREATE INDEX mockup_notes_doc ON mockup_notes(document_id, status, created_at);
+`,
+  /* 21 — Role icons (docs/DESIGN.md → Participants). A participant's icon is an explicit field: one of the fixed ids in
+     server/core/role-icons.ts, or NULL (the UI shows its initials). Existing rows are backfilled by an exact, listed
+     mapping of the built-in role titles only (rooms.ts ROLE_NAMES, the Designer, the web's role presets); every other
+     participant keeps NULL until the owner picks an icon. */ `
+ALTER TABLE participants ADD COLUMN icon TEXT;
+UPDATE participants SET icon = CASE role_title
+  WHEN 'Product Manager' THEN 'pm'
+  WHEN 'Technical Lead' THEN 'tech-lead'
+  WHEN 'UI/UX Designer' THEN 'designer'
+  WHEN 'Critical Reviewer' THEN 'reviewer'
+END
+WHERE role_title IN ('Product Manager', 'Technical Lead', 'UI/UX Designer', 'Critical Reviewer');
+`,
+  /* 22 — Design changes in Build (docs/ORCHESTRATOR.md §3.7c). A ticket whose roadmap item links an approved design gives
+     its worker that design as binding; the CTO cannot change it by instruction. It asks the owner with
+     design_change_request: one row per request, bound to the owner question that decides it (option 0 approves, option 1
+     keeps the approved design). Approved changes are part of the binding design in the worker's brief and the reviewers'
+     design context. */ `
+CREATE TABLE design_changes (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL,
+  ticket_id TEXT NOT NULL,
+  item_id TEXT NOT NULL,
+  change TEXT NOT NULL,
+  reason TEXT NOT NULL,
+  question_id TEXT NOT NULL UNIQUE,
+  status TEXT NOT NULL DEFAULT 'pending',   -- pending | approved | rejected
+  owner_note TEXT,
+  created_at TEXT NOT NULL,
+  decided_at TEXT
+);
+CREATE INDEX design_changes_ticket ON design_changes(ticket_id, status);
+`,
+  /* 23 — Run the product (docs/ARCHITECTURE.md §9a). run_configs: the owner's run configuration per project (command
+     argv, cwd, env, url, setup argv, health check), validated by server/run/config.ts; run_config_log: every change with
+     its before/after (env values masked) and its source (the owner, or an accepted proposal). run_config_proposals: a
+     configuration an agent proposed with propose_run_config, linked to the owner decision that carries it (a room
+     agent's decision request or the CTO's question); it is applied only when the owner chooses "Use this run
+     configuration". product_runs: every start of a target (main, or one ticket's output commit) with its explicit state,
+     exit code and log file. run_checkouts: the app-owned detached worktree per target and the commit its setup last
+     passed on (setup runs again only when the commit changed). */ `
+CREATE TABLE run_configs (
+  project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+  config TEXT NOT NULL,                     -- JSON RunConfig
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE run_config_log (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  before TEXT,                              -- JSON RunConfig with env values masked, or NULL (none)
+  after TEXT,                               -- same; NULL = cleared
+  source TEXT NOT NULL,                     -- owner | proposal
+  proposal_id TEXT,
+  at TEXT NOT NULL
+);
+CREATE INDEX run_config_log_project ON run_config_log(project_id, seq);
+CREATE TABLE run_config_proposals (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  config TEXT NOT NULL,                     -- JSON RunConfig (validated when proposed and again when accepted)
+  reason TEXT NOT NULL,
+  proposed_by TEXT NOT NULL,                -- cto | agent
+  participant_id TEXT,                      -- the room agent (proposed_by = agent)
+  decision_id TEXT,                         -- decision_requests.id (room agent)
+  question_id TEXT,                         -- cto_questions.id (CTO)
+  status TEXT NOT NULL DEFAULT 'open',      -- open | accepted | rejected
+  error TEXT,                               -- why an accepted proposal could not be applied
+  created_at TEXT NOT NULL,
+  decided_at TEXT
+);
+CREATE INDEX run_config_proposals_project ON run_config_proposals(project_id, status, created_at);
+CREATE TABLE product_runs (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  target TEXT NOT NULL,                     -- main | ticket:<ticketId>
+  ticket_id TEXT,
+  commit_sha TEXT NOT NULL,
+  checkout_path TEXT NOT NULL,
+  config TEXT NOT NULL,                     -- JSON RunConfig used, env values masked
+  state TEXT NOT NULL,                      -- setting_up | starting | running | stopped | failed
+  setup_ran INTEGER NOT NULL DEFAULT 0,
+  pid INTEGER,
+  exit_code INTEGER,
+  signal TEXT,
+  stop_requested INTEGER NOT NULL DEFAULT 0,
+  error TEXT,
+  log_path TEXT NOT NULL,
+  started_at TEXT NOT NULL,
+  running_at TEXT,
+  ended_at TEXT
+);
+CREATE INDEX product_runs_target ON product_runs(project_id, target, started_at);
+CREATE TABLE run_checkouts (
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  target TEXT NOT NULL,
+  path TEXT NOT NULL,
+  git_dir TEXT NOT NULL,
+  commit_sha TEXT,
+  setup_sha TEXT,                           -- the commit the setup command last succeeded on
+  setup_key TEXT,                           -- the setup argv + cwd it succeeded with (JSON); a change runs setup again
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (project_id, target)
+);
+`,
+  /* 24 — Build → Define feedback (docs/ORCHESTRATOR.md §2.2a). roadmap_items.blocked: NULL, or JSON
+     { reason: escalated | attempts_failed | cancelled | spec_issue, since, ticketId, questionId, messageId, detail } — an
+     explicit marker set by the orchestrator when Build cannot go on with the item, cleared only by the owner's resolution.
+     (Numbered 22 on branch feedback-loop; renumbered 24 when merged after design_changes 22 and run 23.) */ `
+ALTER TABLE roadmap_items ADD COLUMN blocked TEXT;
+`,
+  /* 25 — Owner budgets (docs/ORCHESTRATOR.md §3.6). budget_settings: one row per scope ('global', or a project id) holding
+     the owner's validated settings as JSON; budget_settings_log: every change with its before/after. budget_pauses: Work
+     paused because a budget was reached — at most one open row per project (the Inbox item), cleared by an explicit
+     event (the owner raised the budget, the period rolled over). ticket_attempts.token_cap: the CTO's per-worker
+     token_cap (worker_spawn), kept with the attempt so it survives restarts and applies to a restarted worker.
+     (Numbered 22 on branch budgets; renumbered 25 when merged after design_changes 22, run 23 and feedback 24.) */ `
+CREATE TABLE budget_settings (
+  scope TEXT PRIMARY KEY,                   -- 'global' | <project id>
+  settings TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE budget_settings_log (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT,
+  scope TEXT NOT NULL,
+  before TEXT NOT NULL,
+  after TEXT NOT NULL,
+  at TEXT NOT NULL
+);
+CREATE TABLE budget_pauses (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL,
+  scope TEXT NOT NULL,                      -- project | global
+  period TEXT NOT NULL,                     -- daily | total
+  unit TEXT NOT NULL,                       -- output_tokens | cost_usd
+  limit_value REAL NOT NULL,
+  spent REAL NOT NULL,
+  period_start TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  cleared_at TEXT,
+  cleared_by TEXT                           -- budget_changed | period_rollover
+);
+CREATE UNIQUE INDEX budget_pauses_open ON budget_pauses(project_id) WHERE cleared_at IS NULL;
+CREATE INDEX work_usage_project_time ON work_usage(project_id, created_at);
+ALTER TABLE ticket_attempts ADD COLUMN token_cap INTEGER;
+`,
+  /* 26 — Questions linked to a block (docs/ORCHESTRATOR.md §2.2a). Every open question about a blocked roadmap item is
+     linked to the block (roadmap_items.blocked.questionIds); answering one resolves the block and closes the others with
+     status 'superseded' and superseded_by = the answered question. */ `
+ALTER TABLE cto_questions ADD COLUMN superseded_by TEXT;
+`,
+  /* 27 — Single writer per document (docs/ARCHITECTURE.md §6.8a). Only the room's lead edits its document; everyone else
+     proposes section edits (artifact_proposals) that the writer or the owner accepts or rejects. Who resolved a proposal
+     and why are explicit, so the proposer reads the outcome in its turn note. */ `
+ALTER TABLE artifact_proposals ADD COLUMN resolved_by TEXT;                       -- participant id of the writer; NULL = owner
+ALTER TABLE artifact_proposals ADD COLUMN resolution_note TEXT NOT NULL DEFAULT '';  -- the reject reason, or why it went stale
+CREATE INDEX artifact_proposals_by ON artifact_proposals(participant_id, created_at);
+CREATE INDEX artifact_proposals_doc ON artifact_proposals(artifact_id, status);
+`,
+  /* 28 — Room fixes (docs/ARCHITECTURE.md §6.8–§7). runs.after_run_id: a reply that waits for another run of the same
+     owner message to finish before it starts (several agents addressed at once reply one after another, the room's lead
+     first). roadmap_proposals: a single writer for the roadmap — in a room only the lead changes the roadmap with the
+     roadmap tools; everyone else proposes one roadmap tool call (tool + its arguments) that the lead or the owner accepts
+     (the call is then run as theirs) or rejects. decision_requests.same_as: a request linked to an open request asking the
+     same thing (status 'linked'); answering or dismissing that request resolves the linked ones with it. */ `
+ALTER TABLE runs ADD COLUMN after_run_id TEXT;
+CREATE TABLE roadmap_proposals (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL,
+  group_id TEXT NOT NULL,
+  discussion_id TEXT NOT NULL,
+  participant_id TEXT NOT NULL,
+  run_id TEXT,
+  tool TEXT NOT NULL,                       -- roadmap_add_item | roadmap_update_item | roadmap_move_item | roadmap_set_status | roadmap_link | roadmap_delete_item
+  args TEXT NOT NULL,                       -- JSON: that tool's arguments
+  rationale TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'pending',   -- pending | accepted | rejected
+  resolved_by TEXT,                         -- participant id of the lead; NULL = owner
+  resolution_note TEXT NOT NULL DEFAULT '', -- the reject reason
+  result TEXT,                              -- the applied call's result text
+  created_at TEXT NOT NULL,
+  resolved_at TEXT
+);
+CREATE INDEX roadmap_proposals_group ON roadmap_proposals(group_id, status, created_at);
+CREATE INDEX roadmap_proposals_by ON roadmap_proposals(participant_id, created_at);
+ALTER TABLE decision_requests ADD COLUMN same_as TEXT;
+`,
+  /* 29 — Outputs record why they exist and what they change (docs/ORCHESTRATOR.md §3.7g). ticket_outputs.reason: NULL, or
+     'conflict' when the output was produced only to resolve conflicts with a moved base branch (it does not count toward
+     the 3-output limit); changed_paths: JSON array of the paths the output changes against the base branch tip when it
+     was recorded (git diff --name-only <tip>...<output>), shown to the CTO to keep parallel tickets apart. NULL for
+     outputs recorded before this migration. */ `
+ALTER TABLE ticket_outputs ADD COLUMN reason TEXT;
+ALTER TABLE ticket_outputs ADD COLUMN changed_paths TEXT;
+`,
 ];

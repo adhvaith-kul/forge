@@ -1,70 +1,74 @@
-// Build: the implementation stage of the assembly line (docs/ORCHESTRATOR.md §3–4). The CTO and its team, split into
-// sub-tabs so each has room: Overview (Work mode, Needs you, tickets in progress), Team (org chart + transcripts),
-// Tickets, Merges and the CTO. Settings (reviews and merging, the CTO) sit behind the gear.
-import { useState } from 'react';
-import { selectBuildTab, useStore, type BuildTab } from '../store.ts';
-import { Card, EmptyState, IconButton, Tabs, cx } from '../ui/index.ts';
-import { MergeCardView, MergeFeed } from './Merge.tsx';
-import { OverviewTab } from './build/Overview.tsx';
-import { TeamTab } from './build/Team.tsx';
-import { TicketsTab } from './build/Tickets.tsx';
-import { CtoTabView } from './build/Cto.tsx';
+// Build: the implementation stage (docs/ORCHESTRATOR.md §3–4; docs/DESIGN.md → Build). One header for the stage — the view
+// switch Tickets · Agents · CTO, the agents working, where merged work is ("main is n commits ahead · Copy pull command"),
+// the Work mode switch, and ⋯ with Build settings — and one body per view:
+//   Tickets  the ticket list (Needs you / Running / Queued / Done) and one ticket, modelled on a pull request
+//   Agents   the team table (or chart) full width, a transcript in the right column
+//   CTO      the CTO's conversation, Decisions and Notes in the right column
+import { openBuildSettings, selectBuildTab, toast, useStore, type BuildTab } from '../store.ts';
+import { Button, HeaderActivity, MenuItem, PageHeader, Switch } from '../ui/index.ts';
+import { STAGE_NAME, STAGE_NUMBER } from '../routes.ts';
+import { TicketsView } from './build/Tickets.tsx';
+import { AgentsView } from './build/Team.tsx';
+import { CtoView } from './build/Cto.tsx';
 import { BuildSettingsDialog } from './build/Settings.tsx';
-import { NO_MERGES } from './build/shared.tsx';
+import { toggleWorkMode } from './build/shared.tsx';
 
 export function BuildView() {
-  const project = useStore(s => s.projects.find(p => p.id === s.activeProjectId));
   const work = useStore(s => s.work);
   const tab = useStore(s => s.buildTab);
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  const openTicket = useStore(s => (s.buildTab === 'tickets' && s.workTicket ? s.work?.tickets?.find(t => t.id === s.workTicket) : undefined));
+  const needs = useStore(s => s.inbox?.counts.build ?? 0);
+  const settings = useStore(s => s.buildSettings);
   const ready = !!work?.agents && !!work.cto;
+  const running = work?.agents?.running.length ?? 0;
+  const workMode = work?.agents?.workMode ?? false;
   const openQuestions = work?.cto?.questions.filter(q => q.status === 'open').length ?? 0;
-  const waitingMerges = (work?.merges?.merges ?? NO_MERGES).filter(m => m.status === 'awaiting_owner').length;
+  const count = (n: number, tip: string) => (n ? <span className="seg-count" data-tip={tip}>{n}</span> : null);
   return (
-    <main className="chat work-main build-main" aria-label="Build">
-      <header className="chat-head">
-        <div className="chat-title">
-          <span className="group-title">Build</span>
-          {project && <span className="usage-sub">{project.name}</span>}
-        </div>
-        <span className="spacer" />
-        <IconButton label="Build settings: reviews and merging, the CTO" icon="settings" onClick={() => setSettingsOpen(true)} />
-      </header>
-      {/* Counts only where something waits for you: merges to approve, questions to answer. */}
-      <Tabs className="build-tabs" label="Build" value={tab} onChange={(t: BuildTab) => selectBuildTab(t)} items={[
-        { id: 'overview', label: 'Overview' },
-        { id: 'team', label: 'Team' },
-        { id: 'tickets', label: 'Tickets' },
-        { id: 'merges', label: 'Merges', count: waitingMerges },
-        { id: 'cto', label: 'CTO', count: openQuestions },
-      ]} />
-      {settingsOpen && <BuildSettingsDialog onClose={() => setSettingsOpen(false)} />}
-      <div className={cx('page-scroll', tab === 'cto' && 'is-fill')}>
-        <div className={`page build-${tab}-wrap`}>
-          {!ready ? <p className="hint work-loading">Loading…</p>
-            : tab === 'overview' ? <OverviewTab />
-              : tab === 'team' ? <TeamTab />
-                : tab === 'tickets' ? <TicketsTab />
-                  : tab === 'merges' ? <MergesTab />
-                    : <CtoTabView />}
-        </div>
+    <main className="chat page-main" aria-label="Build">
+      <PageHeader n={STAGE_NUMBER.build} title={STAGE_NAME.build} className="build-head"
+        object={openTicket?.title} objectTip={openTicket?.title}
+        views={{ label: 'Build view', value: tab, onChange: (v: BuildTab) => selectBuildTab(v), options: [
+          { value: 'tickets', label: <>Tickets{count(needs, `${needs} waiting for you in Build`)}</> },
+          { value: 'agents', label: 'Agents' },
+          { value: 'cto', label: <>CTO{count(openQuestions, `${openQuestions} open question${openQuestions === 1 ? '' : 's'}`)}</> },
+        ] }}
+        activity={<HeaderActivity count={running} label={running === 1 ? 'agent working' : 'agents working'} />}
+        actions={ready ? <><PullStatus /><WorkModeControl on={workMode} running={running} /></> : undefined}
+        menuLabel="Build actions" menu={() => <>
+          <MenuItem onSelect={() => openBuildSettings('reviews')}>Build settings…</MenuItem>
+          <MenuItem onSelect={() => openBuildSettings('budget')}>Budget…</MenuItem>
+        </>} />
+      {settings && <BuildSettingsDialog key={settings} initial={settings} onClose={() => openBuildSettings(null)} />}
+      <div className={`build-body build-${tab}`}>
+        {!ready ? <p className="hint work-loading">Loading…</p>
+          : tab === 'tickets' ? <TicketsView />
+            : tab === 'agents' ? <AgentsView />
+              : <CtoView />}
       </div>
     </main>
   );
 }
 
-/** Build › Merges: what waits for a merge decision, then the merge feed (merged, reverted, not merged). */
-function MergesTab() {
-  const all = useStore(s => s.work?.merges?.merges) ?? NO_MERGES;
-  const pending = all.filter(m => ['awaiting_owner', 'ready_to_merge', 'merging'].includes(m.status));
+/** "main is n commits ahead of your checkout · Copy pull command" — only when merged work is not in the owner's repository yet. */
+function PullStatus() {
+  const base = useStore(s => s.work?.merges?.base ?? null);
+  if (!base || base.aheadOfSynced <= 0) return null;
+  const copy = () => void navigator.clipboard?.writeText(base.pullCommand).then(() => toast('Pull command copied', 'info'), () => toast('Could not copy', 'error'));
   return (
-    <div className="build-merges">
-      <Card title="Waiting to merge" count={pending.length} label="Waiting to merge">
-        {pending.length === 0
-          ? <EmptyState inline title="Nothing waiting">Approved changes that need your merge decision appear here and in Review.</EmptyState>
-          : pending.map(m => <MergeCardView key={m.id} m={m} />)}
-      </Card>
-      <MergeFeed />
-    </div>
+    <span className="bh-pull" data-tip={`Merges land on ${base.branch} in Assembly Line's copy of the repository; nothing is pushed. ${base.pullCommand}`}>
+      <span className="bh-pull-text"><code>{base.branch}</code> is {base.aheadOfSynced} commit{base.aheadOfSynced === 1 ? '' : 's'} ahead</span>
+      <Button size="sm" onClick={copy}>Copy pull command</Button>
+    </span>
+  );
+}
+
+/** Work mode, the stage's run switch, on every Build view: on = the CTO and its agents run; off = nothing runs. */
+function WorkModeControl({ on, running }: { on: boolean; running: number }) {
+  return (
+    <span className="bh-work" data-tip={on ? 'Work mode on: the CTO creates tickets from Ready items and starts workers and reviewers. Turn off to stop everything.'
+      : 'Work mode off: nothing runs. Roadmap, tickets and transcripts stay readable.'}>
+      <Switch checked={on} onChange={e => void toggleWorkMode(e.target.checked, running)} label="Work mode" />
+    </span>
   );
 }

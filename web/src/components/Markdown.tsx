@@ -65,6 +65,22 @@ const components: Components = {
   table: ({ children }) => <div className="table-wrap"><table>{children}</table></div>,
 };
 
+/** Inline elements only: a one-line title keeps emphasis, code and links; block structure is unwrapped to its text. */
+const INLINE_ELEMENTS = ['strong', 'em', 'del', 'code', 'a'];
+const inlineComponents: Components = { ...components, code: ({ children }) => <code>{children}</code> };
+
+/**
+ * One line of Markdown written by an agent (a question used as a title): rendered with the same parser as messages,
+ * keeping inline formatting only, so `*Item response model v1*` shows as emphasis, never as asterisks.
+ */
+export const InlineMarkdown = memo(function InlineMarkdown({ text }: { text: string }): ReactNode {
+  return (
+    <span className="md-inline">
+      <ReactMarkdown remarkPlugins={[remarkGfm]} components={inlineComponents} allowedElements={INLINE_ELEMENTS} unwrapDisallowed skipHtml>{text}</ReactMarkdown>
+    </span>
+  );
+});
+
 export const Markdown = memo(function Markdown({ text }: { text: string }): ReactNode {
   return (
     <div className="md">

@@ -1,7 +1,8 @@
-// Display components: Tabs, Status, Avatar, Banner, Toast, EmptyState.
+// Display components: Tabs, Status, RoleMark, Banner, Toast, EmptyState.
 import { forwardRef, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
 import { Button, cx } from './Button.tsx';
-import { Icon } from './Icon.tsx';
+import { Icon, RoleGlyph } from './Icon.tsx';
+import type { RoleIcon } from '../roleIcons.ts';
 import { initials, participantFill, participantInk } from '../lib.ts';
 
 /** Tabs with roving tabindex: one tab stop, arrow keys move between tabs. */
@@ -51,13 +52,25 @@ export function ParticipantName({ color, children, className, tip }: { color?: s
   return <span className={cx('pname', className)} style={ink ? ({ '--pc': ink } as CSSProperties) : undefined} data-tip={tip}>{children}</span>;
 }
 
-export function Avatar({ name, color, size = 28, owner }: { name: string; color?: string; size?: number; owner?: boolean }) {
+/**
+ * A participant's role mark (docs/DESIGN.md → Participants): a small rounded square tinted with the participant's colour,
+ * holding the Lucide icon of its role (`icon`, an explicit field) in the participant's name colour; initials when it has
+ * no icon. Sizes: 18–24px (never smaller, so initials stay readable). Decorative: the name is always next to it.
+ */
+export function RoleMark({ p, size = 20 }: { p: { name: string; color?: string; icon?: RoleIcon | null }; size?: 18 | 20 | 24 }) {
+  const fill = participantFill(p.color);
+  const style = { width: size, height: size, '--pf': fill ?? 'var(--ink-3)', '--pc': participantInk(p.color) ?? 'var(--ink-2)' } as CSSProperties;
+  if (p.icon) return <span className="role-mark" aria-hidden="true" style={style}><RoleGlyph icon={p.icon} size={Math.round(size * 0.7)} /></span>;
   return (
-    <span className={cx('avatar', owner && 'avatar-owner')} aria-hidden="true"
-      style={{ width: size, height: size, fontSize: Math.round(size * (owner ? 0.34 : 0.4)), background: owner ? undefined : participantFill(color) }}>
-      {owner ? 'You' : initials(name)}
+    <span className="role-mark role-mark-initials" aria-hidden="true" style={{ ...style, fontSize: Math.max(10, Math.round(size * 0.55)) }}>
+      {initials(p.name)}
     </span>
   );
+}
+
+/** An 8px dot in the participant's colour, where the name is right beside it (the message box's To: chip). */
+export function ParticipantDot({ color }: { color?: string }) {
+  return <span className="participant-dot" aria-hidden="true" style={{ background: participantFill(color) }} />;
 }
 
 /**
@@ -69,7 +82,7 @@ export function SectionHeader({ title, count, meta, actions, as: Tag = 'h3', id,
 }) {
   return (
     <div className={cx('section-h', className)}>
-      <Tag className="section-h-title" id={id}>{title}{count != null && <span className="section-h-count">({count})</span>}</Tag>
+      <Tag className="section-h-title" id={id}>{title}{count != null && <span className="section-h-count">{count}</span>}</Tag>
       {meta && <span className="section-h-meta">{meta}</span>}
       {actions && <span className="section-h-actions">{actions}</span>}
     </div>
@@ -124,14 +137,25 @@ export function Toast({ kind, text }: { kind: 'error' | 'info'; text: string }) 
 }
 
 /**
- * An empty area is an invitation to act: say what goes here and offer the action. `inline` sits at the start of a
- * card or list (no centring); `error` colours the text as an error.
+ * An empty area is an invitation to act: say what goes here and offer the action. `inline` is a list's or card's empty
+ * state (Linear's): one ink-2 line (the title, then the text) and its one action, at the start, no centring; `error`
+ * colours the text as an error.
  */
 export function EmptyState({ icon, title, children, action, className, inline, error }: {
   icon?: string; title?: ReactNode; children?: ReactNode; action?: ReactNode; className?: string; inline?: boolean; error?: boolean;
 }) {
+  if (inline) return (
+    <div className={cx('empty', 'empty-inline', error && 'empty-error', className)} role={error ? 'status' : undefined}>
+      <p className="empty-line">
+        {icon && <Icon name={icon} size={16} />}
+        {title && <span className="empty-title">{title}{children ? '.' : ''}</span>}{title && children ? ' ' : ''}
+        {children && <span className="empty-text">{children}</span>}
+      </p>
+      {action && <div className="empty-action">{action}</div>}
+    </div>
+  );
   return (
-    <div className={cx('empty', inline && 'empty-inline', error && 'empty-error', className)} role={error ? 'status' : undefined}>
+    <div className={cx('empty', error && 'empty-error', className)} role={error ? 'status' : undefined}>
       {icon && <span className="empty-icon" aria-hidden="true"><Icon name={icon} size={20} /></span>}
       {title && <p className="empty-title">{title}</p>}
       {children && <div className="empty-text">{children}</div>}
@@ -226,4 +250,20 @@ export function HelpDisclosure({ label, children }: { label?: string; children: 
   const [open, setOpen] = useState(false);
   const id = useId();
   return <>{<HelpToggle open={open} onToggle={setOpen} controls={id} label={label} />}{open && <HelpPanel id={id}>{children}</HelpPanel>}</>;
+}
+
+/**
+ * One setting (ChatGPT's and Claude's settings): the label (and its hint) on the left, the control on the right, in a
+ * 48px row; rows are divided by hairlines. Narrow: the control goes under the label.
+ */
+export function SettingRow({ label, hint, tip, children }: { label: ReactNode; hint?: ReactNode; tip?: string; children: ReactNode }) {
+  return (
+    <div className="settings-row">
+      <div className="settings-row-label">
+        <span className="field-label" data-tip={tip}>{label}</span>
+        {hint && <span className="field-hint">{hint}</span>}
+      </div>
+      <div className="settings-row-control">{children}</div>
+    </div>
+  );
 }

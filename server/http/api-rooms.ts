@@ -22,6 +22,8 @@ export function registerRoomRoutes(r: Router, deps: { store: Store; rooms: Rooms
     return { rooms: rooms.view(params.id) };
   }));
   r.get('/rooms/:id/chapters', ({ params }) => wrap(() => ({ chapters: rooms.chapters(room(params.id).id) })));
+  /** The conversation map: per chapter, the owner's messages (id, seq, createdAt, first line ≤ 120 characters). */
+  r.get('/rooms/:id/map', ({ params }) => wrap(() => ({ chapters: rooms.ownerTurns(room(params.id).id) })));
   /** New topic: closes the current chapter if it has messages (its lead proposes a title) and opens the next one. */
   r.post('/rooms/:id/new-topic', ({ params }) => wrap(() => rooms.newTopic(room(params.id).id)));
   /** Close chapter: files the open chapter (its lead proposes a title and summary) and opens the next one. */

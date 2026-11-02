@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { scrubbedEnv } from '../providers/types.ts';
+import { codexEnv } from '../orchestrator/codexProfile.ts';
 
 export interface LimitWindow {
   /** Stable key, e.g. 'session', 'weekly_all', 'weekly_scoped:Fable', 'primary', 'secondary'. */
@@ -144,12 +145,12 @@ export function codexLimitsFromResult(r: any, fetchedAt = new Date().toISOString
   } : null;
   const windows = [win('primary', s.primary), win('secondary', s.secondary)].filter((w): w is LimitWindow => !!w);
   return {
-    provider: 'chatgpt', source: 'Codex (your ChatGPT plan)', fetchedAt, plan: s.planType ?? null, windows,
+    provider: 'chatgpt', source: 'Codex for agents (your ChatGPT plan)', fetchedAt, plan: s.planType ?? null, windows,
     extra: { credits: s.credits ?? null, ordinaryUsageAllowed: r?.ordinaryUsageAllowed ?? null, limitReached: s.rateLimitReachedType ?? null },
   };
 }
 
-/** Keeps one `codex app-server` running to read limits and receive live updates. */
+/** Keeps one `codex app-server` running to read limits and receive live updates, on the app's own Codex profile (codexProfile.ts). */
 export class CodexLimits {
   private child?: ChildProcessWithoutNullStreams;
   private nextId = 1;
@@ -157,11 +158,13 @@ export class CodexLimits {
   private ready?: Promise<void>;
   private onUpdate: (s: LimitsSnapshot) => void;
   private readonly bin: string;
-  constructor(opts: { bin?: string; onUpdate: (s: LimitsSnapshot) => void }) { this.bin = opts.bin ?? 'codex'; this.onUpdate = opts.onUpdate; }
+  private readonly home: string;
+  /** `home`: the app's CODEX_HOME; the owner's ~/.codex is never used. */
+  constructor(opts: { bin: string; home: string; onUpdate: (s: LimitsSnapshot) => void }) { this.bin = opts.bin; this.home = opts.home; this.onUpdate = opts.onUpdate; }
 
   private start(): Promise<void> {
     if (this.ready) return this.ready;
-    const child = spawn(this.bin, ['app-server'], { env: scrubbedEnv(), stdio: ['pipe', 'pipe', 'pipe'] }) as ChildProcessWithoutNullStreams;
+    const child = spawn(this.bin, ['app-server'], { env: codexEnv(this.home), stdio: ['pipe', 'pipe', 'pipe'] }) as ChildProcessWithoutNullStreams;
     this.child = child;
     let buf = '';
     child.stdout.on('data', d => {
@@ -174,7 +177,7 @@ export class CodexLimits {
         else if (m.method === 'account/rateLimits/updated') this.onUpdate(codexLimitsFromResult(m.params));
       }
     });
-    const reset = () => { this.child = undefined; this.ready = undefined; for (const r of this.pending.values()) r({ error: 'codex exited' }); this.pending.clear(); };
+    const reset = () => { if (this.child !== child) return; this.child = undefined; this.ready = undefined; for (const r of this.pending.values()) r({ error: 'codex exited' }); this.pending.clear(); };
     child.on('close', reset);
     child.on('error', reset);
     this.ready = this.request('initialize', { clientInfo: { name: 'assembly-line', version: '0.1.0' } }).then(() => {
@@ -197,7 +200,7 @@ export class CodexLimits {
       await this.start();
       return codexLimitsFromResult(await this.request('account/rateLimits/read', null));
     } catch (e) {
-      return { provider: 'chatgpt', source: 'Codex (your ChatGPT plan)', fetchedAt: new Date().toISOString(), windows: [], error: (e as Error).message };
+      return { provider: 'chatgpt', source: 'Codex for agents (your ChatGPT plan)', fetchedAt: new Date().toISOString(), windows: [], error: (e as Error).message };
     }
   }
 
@@ -207,7 +210,14 @@ export class CodexLimits {
     return this.request('model/list', {});
   }
 
-  stop() { this.child?.kill(); }
+  /** Stops the process now; the next read starts a fresh one (e.g. after the profile signed in or out). */
+  stop() {
+    const c = this.child;
+    this.child = undefined; this.ready = undefined;
+    for (const r of this.pending.values()) r({ error: 'codex stopped' });
+    this.pending.clear();
+    c?.kill();
+  }
 }
 
 export const claudeUsageDir = (dataDir: string) => path.join(dataDir, 'claude-cli', 'usage-probe');

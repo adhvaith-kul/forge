@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { globToRegExp, matchesAny } from '../server/orchestrator/glob.ts';
 import { DEFAULT_PROTECTED_GLOBS, evaluateMerge, type MergeInput } from '../server/orchestrator/mergePolicy.ts';
-import { initialTicketState, transition, TicketTransitionError, type TicketEvent, type TicketState, type Effect } from '../server/orchestrator/attempts.ts';
+import { countedOutputs, initialTicketState, transition, TicketTransitionError, type TicketEvent, type TicketState, type Effect } from '../server/orchestrator/attempts.ts';
 import { gate } from '../server/orchestrator/gating.ts';
 import { apply, emptyState, replay } from '../server/orchestrator/reducer.ts';
 import type { StoredEvent } from '../server/orchestrator/types.ts';
@@ -36,8 +36,8 @@ test('merge policy: eligible only when every explicit check passes; each failure
   assert.deepEqual(evaluateMerge(eligible), { eligible: true });
   const reasons = (i: Partial<MergeInput>) => { const d = evaluateMerge({ ...eligible, ...i }); return d.eligible ? [] : d.reasons; };
   assert.match(reasons({ policy: 'owner_approves_all' })[0], /owner approves every merge/);
-  assert.match(reasons({ reviews: [{ reviewer: 'gpt', verdict: 'approve' }] })[0], /openrouter has not reviewed/);
-  assert.match(reasons({ reviews: [...eligible.reviews, { reviewer: 'gpt', verdict: 'request_changes' }] })[0], /gpt requested changes/, 'latest verdict counts');
+  assert.match(reasons({ reviews: [{ reviewer: 'gpt', verdict: 'approve' }] })[0], /OpenRouter reviewer has not reviewed/);
+  assert.match(reasons({ reviews: [...eligible.reviews, { reviewer: 'gpt', verdict: 'request_changes' }] })[0], /ChatGPT reviewer requested changes/, 'latest verdict counts');
   assert.deepEqual(reasons({ reviews: [{ reviewer: 'gpt', verdict: 'request_changes' }, ...eligible.reviews] }), [], 'a later approval supersedes');
   assert.match(reasons({ reviews: [...eligible.reviews.slice(0, 1), { reviewer: 'openrouter', verdict: 'approve', flagForOwner: true }] })[0], /flagged/);
   assert.match(reasons({ ci: 'failed' })[0], /CI failed/);
@@ -107,6 +107,60 @@ test('attempt procedure: pauses never count; invalid events are refused; merge n
   assert.equal(transition(approved, { type: 'merged', mergeCommit: 'x', checksPassed: false, by: 'owner' }).effects[0].type, 'roadmap', 'the owner may merge without passing checks');
   const esc = transition(approved, { type: 'escalate', reason: 'CTO unsure' });
   assert.equal(esc.state.phase, 'escalated');
+});
+
+test('attempt procedure: recheck (the owner relaxed the criteria) judges the current output again from every phase past the worker', () => {
+  const approved = run([{ type: 'start' }, ...toReview, { type: 'review_approved' }]).s;
+  const escalated = run([{ type: 'escalate', reason: 'unsure' }], approved).s;
+  const revising = run([{ type: 'start' }, { type: 'output_ready' }, { type: 'checks_failed', detail: 'a' }, { type: 'output_ready' }, { type: 'checks_failed', detail: 'b' },
+    { type: 'output_ready' }, { type: 'checks_failed', detail: 'c' }]).s;
+  assert.equal(revising.phase, 'cto_revision');
+  const pausedReview = run([{ type: 'start' }, ...toReview, { type: 'pause', reason: 'review_failed' }]).s;
+  for (const from of [approved, escalated, revising, pausedReview, run([{ type: 'start' }, { type: 'output_ready' }]).s]) {
+    const r = transition(from, { type: 'recheck' });
+    assert.deepEqual([r.state.phase, r.state.attempt, r.state.output, r.state.paused, r.state.reachedReview], ['checking', from.attempt, from.output, null, true], from.phase);
+    assert.deepEqual(r.effects, [{ type: 'run_checks', attempt: from.attempt, output: from.output }], 'no rework: the same output, and no roadmap move (the owner set In review)');
+  }
+  assert.throws(() => transition(initialTicketState(), { type: 'recheck' }), TicketTransitionError, 'nothing to judge before the worker');
+  assert.throws(() => transition(run([{ type: 'start' }]).s, { type: 'recheck' }), TicketTransitionError, 'a worker is producing the output');
+});
+
+test('attempt procedure: conflict-only rework does not use up outputs; 3 in a row are free, the 4th counts and tells the CTO', () => {
+  const conflict = (sha: string): TicketEvent => ({ type: 'base_update', baseSha: sha, findings: ['conflicts in a.txt'], reason: 'conflict' });
+  const approve: TicketEvent[] = [...toReview, { type: 'review_approved' }];
+  // Output 1 needs changes (counted: 1 → 2); output 2 is approved, then conflicts three times at merge time.
+  let { s, effects } = run([{ type: 'start' }, ...toReview, changes, ...approve, conflict('b1'), ...approve, conflict('b2'), ...approve, conflict('b3')]);
+  assert.equal(s.phase, 'working');
+  assert.deepEqual([s.output, s.conflictReworks, s.conflictStreak, s.outputReason, countedOutputs(s)], [5, 3, 3, 'conflict', 2]);
+  assert.deepEqual(effects.filter(e => e.type === 'send_to_worker').map(e => [(e as any).nextOutput, (e as any).conflict ?? false, (e as any).updateBase ?? null]),
+    [[2, false, null], [3, true, 'b1'], [4, true, 'b2'], [5, true, 'b3']]);
+  // A conflict found before the checks (the output is rebased before it is reviewed) is the same rework.
+  assert.throws(() => transition(run([{ type: 'start' }]).s, conflict('x')), TicketTransitionError, 'not while the worker produces it');
+  assert.equal(transition(run([{ type: 'start' }, { type: 'output_ready' }]).s, conflict('x')).state.outputReason, 'conflict');
+  assert.throws(() => transition(run([{ type: 'start' }, { type: 'output_ready' }]).s, { ...conflict('x'), reason: 'checks' } as TicketEvent), TicketTransitionError);
+  // The 4th conflict in a row counts (output 6, counted 3) and tells the CTO; the next counted rework fails the attempt.
+  ({ s, effects } = run([...approve, conflict('b4')], s));
+  effects = effects.slice(-2);
+  assert.deepEqual(effects.map(e => e.type), ['conflict_limit', 'send_to_worker']);
+  assert.deepEqual(effects[0], { type: 'conflict_limit', attempt: 1, reworks: 3 });
+  assert.deepEqual([s.output, s.conflictReworks, s.conflictStreak, s.outputReason, countedOutputs(s)], [6, 3, 0, null, 3]);
+  ({ s, effects } = run([...toReview, changes], s));
+  assert.equal(s.phase, 'cto_revision');
+  assert.match((effects.find(e => e.type === 'attempt_failed') as any).reason, /Output 3 still required changes/);
+  // A new attempt starts with no conflict reworks.
+  ({ s } = run([{ type: 'cto_revised' }], s));
+  assert.deepEqual([s.output, s.conflictReworks, s.conflictStreak], [1, 0, 0]);
+  // Failing checks on the merge result are real rework: counted, and they end a conflict streak.
+  const c = run([{ type: 'start' }, ...approve, conflict('b'), ...approve, { type: 'base_update', baseSha: 'c', findings: ['checks'], reason: 'checks' }]).s;
+  assert.deepEqual([c.output, c.conflictReworks, c.conflictStreak, countedOutputs(c)], [3, 1, 0, 2]);
+  // The CTO's rework of an output awaiting merge counts like a review finding.
+  const r = transition(run([{ type: 'start' }, ...approve]).s, { type: 'cto_rework', findings: ['Fix the README'] });
+  assert.deepEqual([r.state.phase, r.state.output, countedOutputs(r.state)], ['working', 2, 2]);
+  assert.deepEqual((r.effects[0] as any).findings, ['The CTO asked for changes before merging: Fix the README']);
+  assert.throws(() => transition(run([{ type: 'start' }, { type: 'output_ready' }]).s, { type: 'cto_rework', findings: ['x'] }), TicketTransitionError, 'only while awaiting merge');
+  // States stored before these fields existed read as zero.
+  const old = { phase: 'awaiting_merge', attempt: 1, output: 3, paused: null, reachedReview: true } as unknown as TicketState;
+  assert.equal(transition(old, conflict('z')).state.conflictReworks, 1);
 });
 
 // ------------------------------------------------------------------------------------------- gating

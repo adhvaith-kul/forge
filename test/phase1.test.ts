@@ -5,21 +5,31 @@ import { boot } from './app-helpers.ts';
 
 const SPEC = '# Assessment engine\n\n## Data model\nQuestions are versioned.\n\n## Risks\nNone yet.\n';
 
-test('B3: one living document per discussion, edited directly; messages record the versions they wrote', async () => {
+test('B3: one living document per discussion, written by its lead; messages record the versions they wrote', async () => {
   let docId = '';
+  let gptTurn = 0;
   const t = await boot(async (who, req) => {
     if (who === 'gpt') {
-      const out = await req.executeTool!({ id: 'c1', name: 'create_document', arguments: { title: 'Assessment spec', markdown: SPEC } });
-      docId = out.output.match(/\[(art_[0-9a-z]+)\]/)![1];
-      const again = await req.executeTool!({ id: 'c2', name: 'create_document', arguments: { title: 'Second', markdown: '# x' } });
-      assert.match(again.output, /already has its document/);
-      return { text: 'Drafted the assessment spec: versioned questions, open risks.' };
+      if (gptTurn++ === 0) {
+        const out = await req.executeTool!({ id: 'c1', name: 'create_document', arguments: { title: 'Assessment spec', markdown: SPEC } });
+        docId = out.output.match(/\[(art_[0-9a-z]+)\]/)![1];
+        const again = await req.executeTool!({ id: 'c2', name: 'create_document', arguments: { title: 'Second', markdown: '# x' } });
+        assert.match(again.output, /already has its document/);
+        return { text: 'Drafted the assessment spec: versioned questions, open risks.' };
+      }
+      // The writer decides on the proposal listed in its turn note.
+      const id = req.input.at(-1)!.text.match(/### Proposal (prop_[0-9a-z]+)/)![1];
+      const res = await req.executeTool!({ id: 'a1', name: 'accept_proposal', arguments: { proposal_id: id } });
+      assert.match(res.output, /now draft v2/);
+      return { text: 'Accepted Claude\'s risk.' };
     }
     const read = await req.executeTool!({ id: 'r1', name: 'read_document', arguments: { document_id: docId, section: 'Risks' } });
     const hash = read.output.match(/hash ([0-9a-f]{12})/)![1];
-    await req.executeTool!({ id: 'e1', name: 'edit_document', arguments: { document_id: docId, section: 'Assessment engine > Risks',
-      base_hash: hash, new_markdown: '## Risks\n- Re-scoring after rubric changes\n', summary: 'Added re-scoring risk' } });
-    return { text: 'Added a re-scoring risk to the spec.' };
+    const args = { document_id: docId, section: 'Assessment engine > Risks', base_hash: hash, new_markdown: '## Risks\n- Re-scoring after rubric changes\n' };
+    const refused = await req.executeTool!({ id: 'e1', name: 'edit_document', arguments: { ...args, summary: 'Added re-scoring risk' } });
+    assert.match(refused.output, /only the writer/);
+    await req.executeTool!({ id: 'p1', name: 'propose_edit', arguments: { ...args, rationale: 'Rubric changes force re-scoring.' } });
+    return { text: 'Proposed a re-scoring risk.' };
   });
   try {
     await t.say('@GPT design the assessment engine');
@@ -30,17 +40,19 @@ test('B3: one living document per discussion, edited directly; messages record t
     assert.deepEqual(gptMsg.meta.documentEdits.map((e: any) => [e.title, e.number, e.created]), [['Assessment spec', 1, true]]);
 
     await t.say('@Claude review the risks');
+    assert.equal((await t.api(`/discussions/${t.discussion.id}`)).body.document.headNumber, 1, 'a proposal changes nothing');
+    await t.say('@GPT decide on the proposal');
     const view2 = (await t.api(`/discussions/${t.discussion.id}`)).body;
     assert.equal(view2.document.headNumber, 2);
     assert.equal(view2.document.approvedNumber, null);
-    const claudeMsg = view2.messages.filter((m: any) => m.authorKind === 'agent').at(-1);
-    assert.deepEqual(claudeMsg.meta.documentEdits.map((e: any) => [e.number, e.created]), [[2, false]]);
+    const gptMsg2 = view2.messages.filter((m: any) => m.authorKind === 'agent').at(-1);
+    assert.deepEqual(gptMsg2.meta.documentEdits.map((e: any) => [e.number, e.created]), [[2, false]]);
 
-    // Every turn tells the model about the document; instructions say how to use it.
+    // Every turn tells the model about the document and its writer; instructions say how to use it.
     const claudeReq = t.claude.calls[0].req;
-    assert.match(claudeReq.input.at(-1)!.text, new RegExp(`Room document: "Assessment spec" \\[${docId}\\], v1 \\(draft, never approved\\)`));
+    assert.match(claudeReq.input.at(-1)!.text, new RegExp(`Room document: "Assessment spec" \\[${docId}\\], v1 \\(draft, never approved\\)\\. Its writer is GPT \\(@GPT\\)`));
     assert.match(claudeReq.instructions, /Do not paste the document's content into the chat/);
-    assert.match(t.gpt.calls[0].req.input.at(-1)!.text, /Room document: none yet/);
+    assert.match(t.gpt.calls[0].req.input.at(-1)!.text, /Room document: none yet. You are its writer/);
 
     // Owner approves the version.
     const ver = (await t.api(`/documents/${docId}`)).body.head;

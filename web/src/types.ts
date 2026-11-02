@@ -1,4 +1,5 @@
 // Mirrors of the server's JSON shapes (server/core/store.ts, server/providers/types.ts).
+import type { RoleIcon } from './roleIcons.ts';
 export type Mode = 'manual' | 'auto' | 'settle';
 export type Effort = 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 export type ProviderId = 'chatgpt' | 'claude-cli' | 'openrouter' | 'fake';
@@ -28,6 +29,8 @@ export interface Group {
 export interface Participant {
   id: string; groupId: string; name: string; handle: string; provider: ProviderId; model: string; effort: Effort | null;
   roleTitle: string; rolePrompt: string; color: string; position: number; active: boolean;
+  /** The role icon (web/src/roleIcons.ts), chosen explicitly; null shows initials. */
+  icon: RoleIcon | null;
 }
 export interface Discussion {
   id: string; groupId: string; topic: string; status: 'active' | 'wrapping' | 'ended'; mode: Mode; autoLimit: number;
@@ -67,10 +70,20 @@ export interface MessageMeta {
   roadmapChanges?: { count: number; summary: string };
   /** The owner addressed @CTO in this message (server engine). */
   askedCto?: boolean;
+  /** The owner's answer to an agent's decision request, posted from the Inbox (server/core/decisions.ts). */
+  decision?: { requestId: string; question: string; option: number; label: string; note: string | null; /** Linked requests (same_as) this answer also resolves. */ linked?: string[] };
+  /** The owner's notes on screens this message sent to the Designer (server/core/mockupNotes.ts). */
+  mockupNotes?: { noteId: string; documentId: string; screen: string; title: string; version: number; device: 'mobile' | 'tablet' | 'desktop'; text: string }[];
   /** Written by the project's CTO (participantId is CTO_PARTICIPANT_ID). */
   cto?: boolean;
+  /** The CTO raised an issue with a document section from Build (spec_issue_raise; server/core/store.ts MessageMeta). */
+  specIssue?: { itemId: string; target: 'spec' | 'design' | 'tech'; documentId: string; section: string | null; questionId: string; ticketId: string | null };
+  /** The owner's Clarify answer to a blocked roadmap item, posted to the room that owns the document (orchestrator/feedback.ts). */
+  clarification?: { itemId: string; questionId: string | null; target: 'spec' | 'design' | 'tech' | null; documentId: string | null; section: string | null };
 }
-export interface DocumentEdit { artifactId: string; title: string; versionId: string; number: number; created: boolean }
+export interface DocumentEdit { artifactId: string; title: string; versionId: string; number: number; created: boolean;
+  /** The section paths the version changed (recorded by the server; absent on older messages). */
+  sections?: string[] }
 /** The discussion's one living document. */
 export interface DiscussionDocument { id: string; title: string; kind?: 'spec' | 'design' | 'tech' | 'other'; headNumber: number; approvedNumber: number | null; headVersionId: string }
 export interface Message {
@@ -94,6 +107,13 @@ export interface ModelInfo {
 }
 export interface ModelCatalog { provider: ProviderId; models: ModelInfo[]; fetchedAt: string; source: 'provider' | 'static-fallback' }
 export interface ProviderStatus { provider: ProviderId; ready: boolean; account?: string; detail?: string }
+/** The app's own Codex profile for agents (server/orchestrator/codexProfile.ts), from `codex login status` against it. */
+export interface CodexAgentsView {
+  state: 'signed_in' | 'not_signed_in' | 'other_login' | 'cli_missing' | 'error';
+  detail: string | null;
+  home: string;
+  login: { running: boolean; startedAt: string | null; output: string; exitCode: number | null };
+}
 
 export interface GroupView { group: Group; participants: Participant[]; discussions: Discussion[] }
 export interface DiscussionView {
@@ -101,14 +121,38 @@ export interface DiscussionView {
   document?: DiscussionDocument | null;
   /** runId → number of stored activity entries (reasoning, tool calls/results). */
   activity?: Record<string, number>;
+  /** runId → its tool calls by verb, failures and reasoning (server/core/activity.ts summaries; web/src/activitySummary.ts). */
+  activitySummary?: Record<string, import('./activitySummary.ts').ActivitySummary>;
 }
 
 /** One entry of a reply's activity, exactly as the provider streamed it (server/core/activity.ts). */
-export type ActivityKind = 'reasoning' | 'tool_call' | 'tool_result' | 'notice' | 'truncated';
+/** narration: reply text written before a tool call (the message body is the text after the last call). */
+export type ActivityKind = 'reasoning' | 'narration' | 'tool_call' | 'tool_result' | 'notice' | 'truncated';
 export interface ActivityEntry {
   seq: number; kind: ActivityKind; createdAt?: string;
-  text?: string; callId?: string; name?: string; args?: string; ok?: boolean;
+  text?: string; callId?: string; name?: string; ok?: boolean;
+  /** tool_call / tool_result: how the call reads (server/core/toolLabel.ts); the result's carries its outcome. */
+  label?: ToolLabel;
+  /** tool_call: the arguments, each string value cut at the server's ARG_FIELD_CHARS; `cut` = field path → full length. */
+  input?: unknown; cut?: Record<string, number>;
+  /** tool_result: the result text's full length when `text` was cut. */
+  textLength?: number;
+  /** Rows recorded before labels: the arguments as compact JSON, first 500 characters (shown raw). */
+  args?: string;
 }
+/** Mirrors server/core/toolLabel.ts. `forms` = [base (failed), doing (running), done]. */
+export interface ToolLabel {
+  verb: string; forms: [string, string, string];
+  noun?: string; object?: string; mono?: boolean; detail?: string; note?: string; link?: ToolLink;
+}
+export type ToolLink =
+  | { kind: 'document'; documentId: string; versionId?: string; section?: string }
+  | { kind: 'mockup'; documentId: string; screen: string; version: number }
+  | { kind: 'roadmap'; itemId: string }
+  | { kind: 'knowledge'; id: string }
+  | { kind: 'message'; id: string }
+  | { kind: 'ticket'; id: string }
+  | { kind: 'url'; href: string };
 export interface ActivityUpdate extends ActivityEntry { append?: boolean }
 
 /** Every event carries the project it belongs to (provider.status, handled separately, has none). */
@@ -129,7 +173,49 @@ export type AppEvent =
   | { type: 'work_mode.updated'; projectId: string; on: boolean }
   | { type: 'cto.updated'; projectId: string; what: string }
   | { type: 'settings.updated'; what: string }
-  | { type: 'room.updated'; projectId: string; groupId: string };
+  | { type: 'room.updated'; projectId: string; groupId: string }
+  | { type: 'decision.updated'; projectId: string }
+  // Run the product (not tied to a discussion; the chat store ignores them).
+  | { type: 'product_run.updated'; projectId: string; discussionId?: undefined; target: RunTarget; run: ProductRunStatus }
+  | { type: 'product_run.log'; projectId: string; discussionId?: undefined; target: RunTarget; runId: string; lines: RunLogLine[] }
+  | { type: 'run_config.updated'; projectId: string; discussionId?: undefined }
+  // A budget or a budget pause changed (projectId absent: the global settings).
+  | { type: 'budget.updated'; projectId?: string; discussionId?: undefined };
+
+// ---------- the Inbox (server/http/api-inbox.ts) ----------
+export type InboxStage = 'define' | 'design' | 'plan' | 'build';
+export type InboxKind = InboxItem['kind'];
+export interface DecisionOption { label: string; consequence: string }
+interface InboxBase {
+  /** Stable key `<kind>:<record id>`. */
+  id: string;
+  /** null: project-wide (an account, knowledge added outside a chat). */
+  stage: InboxStage | null;
+  title: string;
+  /** Where it is after its stage, one segment per level (explicit fields; server/http/api-inbox.ts): "Stage › a › b". */
+  where: string[];
+  createdAt: string;
+}
+/** One thing waiting for the owner; each kind is created and cleared by an explicit event (see the server file). */
+export type InboxItem = InboxBase & (
+  | { kind: 'chapter_title'; groupId: string; discussionId: string; n: number; state: 'closing' | 'proposed'; proposedTitle: string | null }
+  | { kind: 'document_version'; documentId: string; versionId: string; number: number; approvedNumber: number | null; note: string }
+  /** A design waits for approval: its head (documentChanged) and/or `screens` screens not in its latest approval set. */
+  | { kind: 'design_version'; documentId: string; versionId: string; number: number; approvedNumber: number | null; note: string; documentChanged: boolean; screens: number }
+  | { kind: 'knowledge'; itemId: string; kbKind: string; body: string }
+  /** runProposal: the run configuration this decision would apply (option 0 = "Use this run configuration"). */
+  | { kind: 'decision'; requestId: string; participantId: string; options: DecisionOption[]; recommended: number | null; documentId: string | null; section: string | null; discussionId: string; runProposal?: RunConfigProposal }
+  | { kind: 'cto_question'; questionId: string; options: string[]; blocksTickets: string[]; runProposal?: RunConfigProposal; block?: QuestionBlock }
+  | { kind: 'worker_input'; nodeId: string; ticketId: string | null; waitingFor: string | null }
+  | { kind: 'merge'; mergeId: string; ticketId: string; reasons: string[] }
+  | { kind: 'ticket_escalated'; ticketId: string; reason: string | null }
+  | { kind: 'agent_failed'; nodeId: string; ticketId: string | null; error: string | null }
+  | { kind: 'account'; provider: string; detail: string | null }
+  /** Work is paused because a budget was reached (one open pause per project; server/usage/budgets.ts). */
+  | { kind: 'budget'; pauseId: string; scope: 'project' | 'global'; period: BudgetPeriod; unit: BudgetUnit; limit: number; spent: number }
+);
+export interface InboxCounts { define: number; design: number; plan: number; build: number; project: number; total: number }
+export interface InboxView { items: InboxItem[]; counts: InboxCounts }
 
 // ---------- usage (server/usage) ----------
 /** One plan-limit window, exactly as the provider reported it. */
@@ -192,13 +278,27 @@ export interface DocumentSummary {
 export interface DocVersion {
   id: string; artifactId: string; number: number; parentId: string | null; content?: string; authorKind: 'owner' | 'agent';
   participantId: string | null; messageId: string | null; status: 'draft' | 'approved'; note: string; createdAt: string;
+  /** The sections this version changed (the server's record; in GET /documents/:id's version list). */
+  sections?: SectionChange[] | null;
+}
+/** One section a version changed, by its exact heading path ("" = the text before the first heading). */
+export interface SectionChange { path: string; change: 'edited' | 'added' | 'removed' }
+/** The sections changed since a version (by default the approved one), from the versions' records. */
+export interface SectionChanges {
+  fromNumber: number; toNumber: number;
+  sections: { path: string; change: SectionChange['change']; versions: number[]; inHead: boolean }[];
+  unrecorded: number[];
 }
 export interface Proposal {
   id: string; artifactId: string; baseVersionId: string; sectionPath: string; baseHash: string; newText: string; rationale: string;
   participantId: string | null; messageId: string | null; runId: string | null; status: 'pending' | 'accepted' | 'rejected' | 'stale';
   resultVersionId: string | null; createdAt: string; resolvedAt: string | null;
+  /** The writer's participant id, or null for the owner. */
+  resolvedBy: string | null; resolutionNote: string;
 }
-export interface DocDetail { document: DocumentSummary; head: DocVersion; approved: DocVersion | null; versions: DocVersion[]; proposals: Proposal[] }
+export interface DocDetail { document: DocumentSummary; head: DocVersion; approved: DocVersion | null; versions: DocVersion[]; proposals: Proposal[];
+  /** Sections changed since the approved version (null: nothing approved yet). */
+  changes?: SectionChanges | null }
 
 // ---------- knowledge ----------
 export const KB_KINDS = ['objective', 'requirement', 'constraint', 'decision', 'rejected', 'question', 'disagreement', 'discovery', 'status'] as const;
@@ -262,7 +362,19 @@ export interface RoadmapItem {
   hasUi: boolean;
   /** Explicit: its architecture must be agreed first — Ready needs a "tech" link to an approved technical design. */
   needsTechDesign: boolean;
+  /** Build stopped and waits for the owner (server/core/roadmap.ts Blocked, docs/ORCHESTRATOR.md §2.2a); null when not blocked. */
+  blocked: RoadmapBlocked | null;
 }
+export type BlockReason = 'escalated' | 'attempts_failed' | 'cancelled' | 'spec_issue';
+export interface RoadmapBlocked {
+  reason: BlockReason; since: string; ticketId: string | null; questionId: string | null; messageId: string | null; detail: string;
+  /** Every Inbox question linked to the block (answering any one resolves it). */
+  questionIds?: string[];
+  target?: 'spec' | 'design' | 'tech' | null; documentId?: string | null; section?: string | null;
+}
+/** The owner's resolutions, in the order of a blocking question's options (server/core/roadmap.ts BLOCK_RESOLUTIONS). */
+export const BLOCK_RESOLUTIONS = ['clarify', 'relax', 'change_approach', 'drop'] as const;
+export type BlockResolution = typeof BLOCK_RESOLUTIONS[number];
 export interface RoadmapNode extends RoadmapItem {
   /** Own status for leaves; derived from sub-items for parents (server rule). */
   effectiveStatus: RoadmapStatus; stage: RoadmapStage; derived: boolean; progress: { done: number; total: number }; children: RoadmapNode[];
@@ -273,8 +385,29 @@ export interface RoadmapEvent {
   /** 'owner', a participant id, or 'orchestrator:<run>'. */
   actor: string; action: RoadmapAction; before: RoadmapItem | null; after: RoadmapItem | null; reason: string;
   evidence: Record<string, unknown>; runId: string | null; discussionId: string | null; undoOf: string | null; undoneBy: string | null; at: string;
+  /** The owner's Undo would be accepted now (server Roadmap.undoable). */
+  undoable?: boolean;
 }
-export interface RoadmapView { tree: RoadmapNode[]; nextUp: RoadmapNode[]; lastSeq: number; seenSeq: number; unseen: RoadmapEvent[] }
+export interface RoadmapView {
+  tree: RoadmapNode[]; nextUp: RoadmapNode[]; lastSeq: number; seenSeq: number; unseen: RoadmapEvent[];
+  /** PLAN — every item's readiness (server Roadmap.readiness), the view counts and each item's latest ticket. */
+  readiness: Record<string, Readiness>; views: Record<PlanView, number>; tickets: Record<string, ItemTicket>;
+}
+/** PLAN (server/core/roadmap.ts Readiness): fixed rules over explicit fields. */
+export type GateKey = 'spec' | 'design' | 'tech';
+export type GateState = 'pass' | 'fail' | 'na';
+export type ReadyStepKey = 'acceptance' | 'spec_link' | 'spec_approved' | 'design_link' | 'design_approved' | 'tech_link' | 'tech_approved';
+export type ReadyStepFix = 'edit_acceptance' | 'link_spec' | 'approve_spec' | 'link_design' | 'approve_design' | 'link_tech' | 'approve_tech';
+export interface ReadyStep {
+  key: ReadyStepKey; gate: GateKey; label: string; passed: boolean; pending: boolean; missing?: string; fix: ReadyStepFix;
+  ownerOnly: boolean; documentId?: string;
+}
+export type PlanView = 'needs_you' | 'blocked' | 'building';
+export interface Readiness {
+  itemId: string; gates: Record<GateKey, GateState>; steps: ReadyStep[]; canMarkReady: boolean; blockedBy: string[]; blocks: string[]; views: PlanView[];
+}
+export interface ItemTicket { id: string; title: string; phase: TicketPhase }
+export interface RoadmapLinkTarget { id: string; title: string; kind: 'spec' | 'design' | 'tech'; headNumber: number | null; approvedNumber: number | null; sections: string[] }
 
 export type { StageSummary } from './stageStatus.ts';
 
@@ -308,13 +441,17 @@ export interface AgentNode {
   createdAt: string; updatedAt: string;
 }
 /** One stored agent event: raw provider messages verbatim, plus the app's own lifecycle events (type 'al'). */
-export interface AgentEvent { seq: number; rootId: string; projectId: string; type: string; subtype: string | null; payload: Record<string, any>; receivedAt: string }
+export interface AgentEvent { seq: number; rootId: string; projectId: string; type: string; subtype: string | null; payload: Record<string, any>; receivedAt: string;
+  /** Activity labels of the event's tool calls, by tool_use id (the server's describe(); the CTO's tools). */
+  labels?: Record<string, ToolLabel> }
 export interface AgentsView { workMode: boolean; nodes: AgentNode[]; running: string[] }
 
+/** Why a ticket is paused (server/orchestrator/attempts.ts PauseReason); none counts as a failure. */
+export type PauseReason = 'usage_limit' | 'budget_exhausted' | 'owner_stopped' | 'waiting_for_owner' | 'review_failed';
 export type TicketPhase = 'open' | 'working' | 'checking' | 'reviewing' | 'cto_revision' | 'awaiting_merge' | 'merged' | 'escalated' | 'cancelled';
 export interface TicketState {
   phase: TicketPhase; attempt: number; output: number;
-  paused: null | { reason: 'usage_limit' | 'owner_stopped' | 'waiting_for_owner'; resumePhase: TicketPhase };
+  paused: null | { reason: PauseReason; resumePhase: TicketPhase };
   reachedReview: boolean;
 }
 export interface EscalationPackage { reason: string; at: string; attempts: { number: number; outcome: string | null; failureReason: string | null; findings: string[]; branch: string | null }[] }
@@ -356,6 +493,8 @@ export interface MergeCard {
   id: string; ticketId: string; projectId: string; attempt: number; output: number; commitSha: string; eligible: boolean;
   reasons: string[]; reasonCodes: string[]; status: MergeStatus; createdAt: string; baseSha: string | null; changedPaths: string[]; diffStat: string | null;
   requestedBy: 'cto' | 'owner' | null; requestedAt: string | null; overrideCodes: string[] | null; note: string | null;
+  /** Held while the ticket's roadmap item is blocked (§2.2a): not mergeable, not offered as an owner decision, until resolved. */
+  heldBy?: { itemId: string; reason: BlockReason; questionIds: string[] } | null;
   mergeChecks: { status: 'passed' | 'failed' | 'not_configured' | 'same_tree'; results: MergeCheckRun[] } | null;
   mergeCommit: string | null; mergedBy: 'cto' | 'owner' | null; mergedAt: string | null; outcome: string | null; revertCommit: string | null; revertedAt: string | null;
   ticketTitle: string; roadmapItemId: string | null; mergePolicy: MergePolicy;
@@ -365,6 +504,18 @@ export interface MergeCard {
 }
 export interface MergeBase { branch: string; clonePath: string; tip: string; syncedSha: string; aheadOfSynced: number; behindSynced: number; pullCommand: string }
 export interface MergesView { merges: MergeCard[]; base: MergeBase | null }
+/** GET /tickets/:id/diff (server/orchestrator/ticketDiff.ts): `git diff <base.sha>...<commit>` file by file. */
+export interface TicketDiff {
+  commit: string; attempt: number; output: number; mergedAs: string | null;
+  /** 'current' = the base branch tip now; 'before_merge' = the base just before this change merged. */
+  base: { branch: string; sha: string; kind: 'current' | 'before_merge' }; mergeBase: string;
+  files: { path: string; status: 'added' | 'modified' | 'deleted' | 'type_changed' | 'other'; additions: number | null; deletions: number | null; binary: boolean; protected: boolean }[];
+  /** Each file's patch is cut at this many bytes (`truncated`). */
+  limit: number;
+}
+export interface TicketDiffFile { path: string; patch: string; truncated: boolean; limit: number }
+/** GET /tickets/:id/reviewers: the reviewers the current output needs (`key` = the rule role, else the reviewer kind). */
+export interface RequiredReviewer { key: string; kind: ReviewerKind; role: ReviewRole | null; model: string }
 
 // ---------- orchestrator settings (server/orchestrator/settings.ts) ----------
 export type ReviewerKind = 'gpt' | 'claude' | 'openrouter';
@@ -397,7 +548,10 @@ export interface TicketDetail { ticket: Ticket; attempts: Attempt[]; log: Ticket
 /** One output of one attempt with its commit, checks and every review's findings (GET /tickets/:id). */
 export interface OutputTimelineEntry {
   attempt: number; output: number; commit: string | null; at: string | null; filesChanged: number | null; diffStat: string | null;
-  workerNodeId: string | null; report: { summary?: string; tests_run?: { command: string; result: string }[]; known_gaps?: string[] } | null;
+  workerNodeId: string | null; report: { summary?: string; tests_run?: { command: string; result: string }[]; known_gaps?: string[];
+    spec_gaps?: { item_id: string; target: 'spec' | 'design' | 'tech'; section: string | null; text: string }[] } | null;
+  /** 'conflict': produced only to resolve conflicts with a moved base branch (not counted toward the 3 outputs). Older servers omit it. */
+  reason?: 'conflict' | null;
   checks: { status: string; commands: { command: string; exitCode: number | null; timedOut: boolean }[]; tail: string | null } | null;
   reviews: { id: string; reviewer: string; role: string | null; model: string; nodeId: string | null; status: string;
     verdict: NodeReview['verdict'] | 'pending' | null; findings: ReviewFinding[]; flaggedForOwner: boolean; flagReason: string | null; error: string | null }[];
@@ -418,15 +572,20 @@ export interface CtoDecision {
 export interface CtoNote { key: string; body: string; updatedBy: 'owner' | 'cto'; updatedAt: string }
 export interface CtoNoteLog { seq: number; key: string; before: string | null; after: string | null; actor: string; turnId: string | null; at: string }
 export interface CtoQuestion {
-  id: string; projectId: string; text: string; options: string[]; blocksTickets: string[]; status: 'open' | 'answered';
+  /** superseded: closed without an answer because another question about the same blocked item was answered (supersededBy). */
+  id: string; projectId: string; text: string; options: string[]; blocksTickets: string[]; status: 'open' | 'answered' | 'superseded';
   answerOption: number | null; answerText: string | null; turnId: string | null; createdAt: string; answeredAt: string | null;
+  supersededBy?: string | null;
+  /** Open questions that resolve a blocked roadmap item (§2.2a): the item, and its current acceptance criteria to prefill Relax. */
+  block?: QuestionBlock;
 }
+export interface QuestionBlock { itemId: string; itemTitle: string; reason: BlockReason; target: 'spec' | 'design' | 'tech' | null; acceptance: string[]; questionIds: string[] }
 export interface CtoStatusPost { id: string; projectId: string; text: string; turnId: string | null; eventSeqs: number[]; createdAt: string }
 export interface CtoReviewRequest { id: string; projectId: string; ticketId: string; harness: string; model: string; effort: string | null; status: string; turnId: string | null; createdAt: string }
 export interface CtoTurn { id: string; projectId: string; rootId: string; sessionId: string; fresh: boolean; startSeq: number; status: 'running' | 'done' | 'failed'; createdAt: string; endedAt: string | null }
 export interface CtoSettings { model: string; effort: string; maxCompactions: number | null; repoId: string | null }
 /** A typed reason an agent or the CTO cannot run (server/orchestrator/cto/service.ts AgentBlocked). */
-export interface AgentBlocked { reason: 'rate_limited' | 'usage_warning' | 'extra_usage' | 'sandbox_unavailable' | 'work_mode_off' | 'error'; detail: string }
+export interface AgentBlocked { reason: 'rate_limited' | 'usage_warning' | 'extra_usage' | 'sandbox_unavailable' | 'work_mode_off' | 'error' | BudgetBlockedReason; detail: string }
 
 export interface CtoView {
   blocked?: AgentBlocked | null;
@@ -463,8 +622,89 @@ export interface MockupInfo {
   authorKind: 'agent' | 'owner'; participantId: string | null; runId: string | null; createdAt: string; bytes: number;
 }
 export interface Mockup extends Omit<MockupInfo, 'bytes'> { html: string }
-export interface MockupScreen extends MockupInfo { approvedVersion: number | null; changedSinceApproved: boolean; versions: number[] }
+/** A screen's state against the design's latest approval set (server/core/mockups.ts overview). */
+export type ScreenState = 'approved' | 'changed' | 'new';
+export interface MockupScreen extends MockupInfo {
+  approvedVersion: number | null; changedSinceApproved: boolean; versions: number[];
+  state: ScreenState;
+  /** The screens this page links to (its data-screen attributes). */
+  links: string[];
+  /** The owner's notes on this screen not sent yet. */
+  draftNotes: number;
+}
 export interface MockupsView {
   documentId: string; screens: MockupScreen[];
-  approved: { versionId: string; number: number; mockups: MockupInfo[] } | null;
+  /** The latest approval set: the approved document version and the screen versions approved with it. */
+  approved: { setId: string; versionId: string; number: number; approvedAt: string; mockups: MockupInfo[] } | null;
 }
+
+// ---------- Run the product (server/run, server/http/api-run.ts) ----------
+/** How the product runs; set by the owner (or an accepted agent proposal). Commands are argv lists; no shell runs. */
+export interface RunConfig {
+  command: string[];
+  /** Folder inside the repository; null = its root. */
+  cwd: string | null;
+  env: Record<string, string>;
+  /** The address to open. */
+  url: string | null;
+  /** Runs before start when the checkout's commit (or the setup) changed. */
+  setup: string[] | null;
+  /** Optional explicit health check (loopback): running once it answers 2xx. */
+  healthUrl: string | null;
+  healthTimeoutSec: number;
+  setupTimeoutSec: number;
+}
+/** What PUT accepts: command/setup may also be one string split on spaces (no quotes, $, pipes…). */
+export type RunConfigInput = Omit<RunConfig, 'command' | 'setup' | 'healthTimeoutSec' | 'setupTimeoutSec'> & {
+  command: string[] | string; setup?: string[] | string | null; healthTimeoutSec?: number; setupTimeoutSec?: number;
+};
+export interface RunConfigLogEntry { seq: number; before: RunConfig | null; after: RunConfig | null; source: 'owner' | 'proposal'; proposalId: string | null; at: string }
+export interface RunConfigProposal {
+  id: string; projectId: string; config: RunConfig; reason: string; proposedBy: 'cto' | 'agent'; participantId: string | null;
+  decisionId: string | null; questionId: string | null; status: 'open' | 'accepted' | 'rejected'; error: string | null; createdAt: string; decidedAt: string | null;
+}
+/** `main`, or `ticket:<ticketId>`. */
+export type RunTarget = 'main' | `ticket:${string}`;
+export type RunState = 'idle' | 'setting_up' | 'starting' | 'running' | 'stopped' | 'failed';
+export interface ProductRunStatus {
+  target: RunTarget; kind: 'main' | 'ticket'; ticketId: string | null; state: RunState; runId: string | null; commitSha: string | null;
+  url: string | null; pid: number | null; exitCode: number | null; signal: string | null; stopRequested: boolean; setupRan: boolean;
+  error: string | null; checkoutPath: string | null; logPath: string | null; startedAt: string | null; runningAt: string | null; endedAt: string | null;
+}
+/** `failure`: the app's own line reporting that the run failed (the only lines shown as an error; server/run/runner.ts). */
+export interface RunLogLine { seq: number; stream: 'stdout' | 'stderr' | 'system'; text: string; at: string; failure?: true }
+export interface RunView { config: RunConfig | null; proposals: RunConfigProposal[]; targets: ProductRunStatus[] }
+export interface RunLogs { runId: string | null; lines: RunLogLine[]; firstSeq: number | null; source: 'memory' | 'file' | 'none' }
+// ---------- owner budgets (server/usage/budgets.ts, server/http/api-budgets.ts) ----------
+export type BudgetPeriod = 'daily' | 'total';
+/** output_tokens: provider-reported output tokens; cost_usd: dollars OpenRouter reported (plans report no dollars). */
+export type BudgetUnit = 'output_tokens' | 'cost_usd';
+/** null = no limit. */
+export interface PeriodLimit { outputTokens: number | null; costUsd: number | null }
+export interface ProjectBudget { daily: PeriodLimit; total: PeriodLimit & { since: string | null } }
+export interface GlobalBudget { daily: PeriodLimit; workStopAtPercent: number; discussionStopAtPercent: number | null }
+/** Explicit sums of recorded Work usage in [from, to). */
+export interface BudgetSpend {
+  from: string; to: string | null;
+  outputTokens: number; outputNotReported: number;
+  costUsd: number; costReports: number;
+  rows: number;
+}
+export interface BudgetCheck {
+  allowed: boolean; code?: 'budget_exhausted'; reason?: string;
+  reached?: { scope: 'project' | 'global'; period: BudgetPeriod; unit: BudgetUnit; limit: number; spent: number; periodStart: string };
+}
+export interface BudgetPause {
+  id: string; projectId: string; scope: 'project' | 'global'; period: BudgetPeriod; unit: BudgetUnit; limit: number; spent: number;
+  periodStart: string; createdAt: string; clearedAt: string | null; clearedBy: 'budget_changed' | 'period_rollover' | null;
+}
+export interface ProjectBudgetView {
+  settings: ProjectBudget; global: GlobalBudget;
+  spend: { daily: BudgetSpend; total: BudgetSpend | null; globalDaily: BudgetSpend };
+  check: BudgetCheck; pause: BudgetPause | null;
+}
+export interface GlobalBudgetView { settings: GlobalBudget; spend: { globalDaily: BudgetSpend } }
+export interface BudgetsView extends GlobalBudgetView { projects: (ProjectBudgetView & { projectId: string; name: string })[] }
+/** The CTO's / an agent's blocked reasons from budgets (§3.6): a plan window at the stop-at percentage; a budget reached. */
+export type BudgetBlockedReason = 'plan_threshold' | 'budget_exhausted';
+export interface BudgetLogEntry<T> { seq: number; scope: string; before: T; after: T; at: string }
