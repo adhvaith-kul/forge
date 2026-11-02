@@ -237,7 +237,7 @@ export async function inboxItems(d: InboxDeps, projectId: string): Promise<Inbox
 
   // Codex for agents: the app's own Codex profile is not ready and this project uses Codex agents.
   const cx = await d.codexAgents?.(projectId).catch(e => ({ detail: (e as Error).message }));
-  if (cx) items.push({ id: 'account:codex-agents', kind: 'account', stage: null, title: `${PROVIDER_LABEL['codex-agents']} isn't ready`, where: 'Settings › Accounts',
+  if (cx) items.push({ id: 'account:codex-agents', kind: 'account', stage: null, title: `${PROVIDER_LABEL['codex-agents']} isn't ready`, where: ['Settings', 'Accounts'],
     createdAt: new Date(0).toISOString(), provider: 'codex-agents', detail: cx.detail });
 
   const order = (s: InboxStage | null) => (s ? INBOX_STAGES.indexOf(s) : INBOX_STAGES.length);

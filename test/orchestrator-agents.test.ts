@@ -265,7 +265,7 @@ test('Codex for agents: the app\'s own CODEX_HOME and config, explicit sign-in s
     assert.ok(started.some((l: any) => l.argv?.join(' ') === 'login status' && l.env.CODEX_HOME === home), 'the status was read from the app\'s profile');
     assert.ok(!started.some((l: any) => l.argv?.[0] === 'app-server'), 'no app-server started');
     const inbox = (await api(`/projects/${project.id}/inbox`)).body.items.find((i: any) => i.id === 'account:codex-agents');
-    assert.equal(inbox.kind, 'account'); assert.equal(inbox.title, 'Codex for agents isn\'t ready'); assert.equal(inbox.where, 'Settings › Accounts');
+    assert.equal(inbox.kind, 'account'); assert.equal(inbox.title, 'Codex for agents isn\'t ready'); assert.deepEqual(inbox.where, ['Settings', 'Accounts']);
     assert.match(inbox.detail, /Settings › Accounts › Codex for agents/);
 
     // Sign in: `codex login` with the app's CODEX_HOME; its output (the sign-in link) is kept for Settings.
