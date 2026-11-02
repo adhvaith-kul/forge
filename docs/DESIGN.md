@@ -67,6 +67,7 @@ superseded, and `docs/DESIGN-TERMINAL.md` records the 2026-10-30 terminal direct
 | Dialogs | **Claude.ai** | Radius 12, title 16/600, body 14/20, actions right; widths 420/500/760. |
 | Colour, map | **Conductor** | The warm-neutral palette, colour = state only; the map's 20px lines every 8px, raised to 3:1 (Conductor's own are ≈ 1.7:1). |
 | Badges | **VS Code** | 11/16 micro text. |
+| Themes, icons, the roadmap tree | **VS Code** (Settings › Themes, the Explorer) | Colour / file icon / product icon themes; a file icon per thing; indent guides, chevrons, 16px icons with 6px before the name, titles tinted by state like git decorations. |
 
 **Conflicts, resolved:** top bar Claude 45 over Conductor 38; chat type Claude's 15/21 (documents keep ChatGPT's 16/26);
 rows Claude's 32 over Conductor's 34; box width = the column (our rule) over Claude's wider box; Claude's nav weight 435
@@ -148,12 +149,52 @@ reason (`test/tokens.test.ts` fails otherwise).
 - **Density** (Settings › Appearance): Comfortable (default) or Compact — every line height one row (`--row-line`),
   whole-`ch` horizontal spacing, square corners (`--r-control`, `--r-card` 0), no spacing step ever zero; text keeps its
   sizes (`test/ui-consistency.test.ts`).
-- **Icons:** Lucide (`lucide-react` 1.59.0, ISC) at a 1.75 stroke: 16 in rows and bars, 14 in 24px buttons and chips, 12
-  in micro. `ui/Icon.tsx` maps role names ("inbox", "send", "expand") to one Lucide icon each, so call sites name roles;
-  icons are decorative unless given a `label`; an unknown name draws an empty square of the same size.
+- **Icons:** 16 in rows and bars, 14 in 24px buttons and chips, 12 in micro. Two kinds, like VS Code's (see Themes):
+  - **Product icons** — the interface (`Icon`, `ui/Icon.tsx`; tables in `ui/icons.ts`): call sites name a role ("inbox",
+    "send", "expand") and the product icon theme draws it — **Lucide** (`lucide-react` 1.59.0, ISC, 1.75 stroke; the
+    default) or **Codicons** (VS Code's own, `@vscode/codicons` 0.0.46-24: icons CC BY 4.0, code MIT; filled 16px
+    glyphs). `CODICON` maps every role to a Codicon by hand; the roles Codicons has no icon for (tablet, cto, subagent,
+    heading, writer) are listed in `CODICON_FALLBACK` and keep Lucide — never a near match. `web/tools/codicons.mjs`
+    copies exactly the mapped Codicons' paths into `ui/codiconPaths.ts` (≈ 50 KB; the package's sprite misses icons).
+    Every chevron drawn from the `--chevron` mask (twisties, selects, "more") follows the theme too (`tokens.css`).
+    Decorative unless given a `label`; an unknown name draws an empty square of the same size.
+  - **File icons** — the project's things (`FileIcon`, `ui/FileIcon.tsx`; the one table is `fileIcons.ts`): one Lucide
+    glyph and one hue per kind, chosen by a fixed rule from an explicit field (below). Role marks stay the agents' own
+    marks (Lucide) under every theme.
+  Where icons were added: Plan's tree (every row), Build's ticket list (the ticket's kind), the Library (documents by
+  kind, knowledge by kind, sources by type, repositories), the sidebar's past chapters, a message's change chips (the
+  document's kind; screens), the document switcher in an output's bar, the palette's rows (chapters, documents, screens,
+  roadmap items, tickets), the Inbox's kinds (as before). Not on buttons with words, headings or meta lines (noise).
+
+### Themes (Settings › Themes, VS Code's)
+Three choices, saved with the appearance (`PATCH /settings/appearance`, validated against explicit lists in
+`server/core/appSettings.ts`, audited; settings saved before the themes existed load with the defaults), applied at once
+as attributes on `<html>` (`theme.ts`):
+| Theme | Choices | How |
+|---|---|---|
+| Colour theme (`mode`) | System (default), Light, Dark | `data-mode` → a block of `palettes.css` |
+| File icon theme (`fileIcons`) | **Assembly Line** (default): each kind in its hue, in the spirit of VS Code's Seti · **Minimal**: the same glyphs in ink-2, so only status carries colour | `data-file-icons`; CSS only |
+| Product icon theme (`productIcons`) | **Lucide** (default) · **Codicons** | `data-product-icons`; `Icon` reads the theme |
+
+**File icons by kind** (`FILE_ICONS`; `test/icons.test.ts` checks every value of every field is covered):
+| Thing | Field → kind | Glyph · hue |
+|---|---|---|
+| Roadmap phase, feature, subfeature | `level` ≠ step → folder; open while its children show | Folder / FolderOpen · slate |
+| Roadmap step | `hasUi` → UI; else `needsTechDesign` → code; else task | AppWindow · purple / FileCode · orange / File · blue |
+| Document | `kind`: spec / design / tech / other (anything else = other) | FileText · blue / FilePen · purple / FileCode · orange / File · slate |
+| Mockup screen | — | AppWindow · purple |
+| Chapter | — | BookMarked · teal |
+| Ticket | `kind` docs → docs; a step ticket takes its roadmap step's kind (by `roadmapItemId`), else the ticket icon | BookText · blue / GitPullRequestArrow · teal |
+| Knowledge | `kind`: objective, requirement, constraint, decision, rejected, question, disagreement, discovery, status | Target, ListChecks, Lock, Signpost, Ban, MessageCircleQuestion, Swords, Lightbulb, Activity |
+| Source | `mime` (the server's exact types): PDF, Word, Markdown, text; any other = file; repositories | FileScan · pink, FileType · blue, FileDown · teal, FileText · slate, File · slate; FolderGit2 · orange |
+
+**File icon hues** (`--fi-slate`, `--fi-blue`, `--fi-teal`, `--fi-purple`, `--fi-pink`, `--fi-orange`): generated in
+`palettes.mjs` for dark and light and checked ≥ 3:1 (graphics, WCAG 1.4.11) against the canvas, sidebar, surface, hover
+and the selection grey (lowest 5.7:1 dark, 3.8:1 light; none needed shading). They colour icons only, never text, and stay
+clear of the state colours — no green, amber or red — so "colour is state" still holds for every word, dot and fill.
 
 ### Colour
-One warm-neutral palette (Conductor's) in a dark and a light mode (Settings › Appearance: System, Light or Dark).
+One warm-neutral palette (Conductor's) in a dark and a light mode (Settings › Themes › Colour theme: System, Light or Dark).
 Dark is a warm near-black canvas (`#13110F`) with the sidebar a step lighter and raised boxes lighter again; light is a
 white canvas with an off-white sidebar (`#FBFBFA`) and surfaces a step darker (saturated fills, so tints read as amber,
 green and red on white). `web/tools/palettes.mjs` generates `palettes.css` and verifies: AA (4.5:1) for every text role
@@ -216,7 +257,7 @@ the participant's name colour, or its **initials** (semibold, ≥ 10px, the name
 |---|---|---|
 | amber `--draft` | **needs you**: something waits for the owner | "to you" counts, a merge to approve, a question, an unapproved draft or screen, a chapter to confirm, a limit warning |
 | cyan `--info` | **unseen or changed** since you looked | Plan's changed-row dot, changed sections in the spec outline, `~` changed blocks in a diff |
-| sand `--accent` | focus, the caret, the current tab; **work in progress** | spinners, typing dots, running agents, In progress / In review |
+| sand `--accent` | focus, the caret, the current tab; **work in progress** | spinners, typing dots, running agents (Plan's roadmap marks In progress / In review in `--info`, VS Code's decoration colour for a changed file) |
 | green `--approved` | done, approved, merged; the one "this is ready" button | Approve v4, Approve and merge |
 | red `--danger` | failed, refused, destructive | |
 
@@ -298,6 +339,9 @@ wider in split, and Claude Code itself has three different right edges (text, yo
 - `test/spacing.test.ts`: no raw pixel margins, paddings or gaps outside the token file.
 - `test/palettes.test.ts`: `palettes.css` is exactly what `palettes.mjs` generates; every block has the mark tint, the
   3:1 control border and the map line; controls draw their boundary in `--control-border`.
+- `test/icons.test.ts`: every product icon role has a Codicon or an explicit fallback, every Codicon exists and
+  `codiconPaths.ts` is what the generator writes; every file icon kind has a glyph and a generated hue; every value of
+  each explicit field maps to a kind; the theme lists agree between the server and the web; Settings has the Themes tab.
 
 ## Layout and responsive rules
 ```
@@ -454,7 +498,7 @@ OS): the ring stands still, the dots hold at full strength, the star is still, `
   confirmed when they close). A chapter that can no longer be closed shows as plain text.
 - **Activity:** `HeaderActivity` — "● n replies" (rooms) or "● n agents working" (Build). In a room the activity line
   above the message box is the one Stop; the header adds Stop only when the conversation is not on screen.
-- **Settings** puts its sections (Appearance, Accounts, Defaults, Budgets, Shortcuts and data) in the bar's view tabs,
+- **Settings** puts its sections (Appearance, Themes, Accounts, Defaults, Budgets, Shortcuts and data) in the bar's view tabs,
   like the Library and Build.
 - Props: `n`, `title`, `titleTip`, `object`, `objectTip`, `meta`, `views`, `activity`, `actions`, `primary`, `menu`,
   `menuLabel`, `className`. Container queries: < 640px the object and meta hide; < 520px the activity keeps only its
@@ -759,10 +803,26 @@ Roadmap  Technical design  [Needs you 2|Held up 5|Building 5|All]        ⌕  �
   unfinished dependency or a missing link; so it has its own name, and "blocked" (the chip, the sidebar) means only steps
   with a block marker. Search is a case-insensitive substring of titles. **Changed n** filters to
   items changed since you last looked; the table's foot then offers Mark all seen.
-- **Rows** are 32px (Claude's list row; the sidebar's). **Columns:** Status (glyph + word; parents a bar and done/total) ·
+- **The tree is VS Code's Explorer** in 32px rows (Claude's list row; the Explorer's 22px would break the one-row-height
+  rule and gained only density): no hairlines between rows, hover and selection as row backgrounds, then in the title
+  cell **indent guides** (a 1px `--frame` line at the centre of each ancestor's 16px chevron slot, `--tree-indent`; the
+  branch under the pointer — or the selection's — is lit in ink-3: an open parent lights its children's guide, any other
+  row its parent's), the **chevron** slot (kept empty on steps so icons of a level align), the **file icon** (folders
+  open/closed, steps by kind; see Themes), 6px, the **title tinted by state** like a git decoration — green Ready and
+  Done, info In progress and In review, amber Blocked, ink-3 struck through Dropped, ink otherwise; a folder only when
+  its whole branch is Done or Dropped (tinting every folder above a step in progress coloured most of the tree); a
+  selected row's title is `--sel-ink`. Phases are 600, features 500. Keyboard behaviour is unchanged.
+- **Columns:** Status (the decoration: its glyph in the state's colour, the word in ink-2; parents a bar and done/total) ·
   Gates **S D T** (✓ passed, ✗ missing in amber, – not needed; the missing pieces in the tooltip) · Blocked by (the first
   unfinished dependency +n, a `row` link; ⚠ amber when Ready but waiting) · Ticket (its phase; opens it in Build).
-  Hierarchy is indentation with CSS-border connectors. Below 680px of table width Blocked by drops, below 520px Ticket.
+  Below 680px of table width Blocked by drops, below 520px Ticket.
+- **Proposed changes** (agents' roadmap proposals, docs/ARCHITECTURE.md §6.8b): a member who is not its room's lead
+  proposes one roadmap call. While any is pending the bar shows **Proposed changes n** (the word drops in an output under 900px, the width where the views fold to a select: at 1440 in split the word pushed Add out of the bar); it
+  opens a band above the tree, one row per proposal — the change as one line written from the tool and its arguments by a
+  fixed rule per tool (`roadmapProposals.ts proposalLine`: "Add step ‘X’ under ‘Y’", "Move ‘X’ to the top", "Set ‘X’ to
+  Specified", "Link ‘X’ to the spec ‘Y’ › section", "Edit ‘X’: rename to ‘Z’", "Delete ‘X’"), who proposed it and when,
+  the rationale, then **Accept** (the call runs as yours) and **Reject…** (a reason is required; the agent sees it). The
+  list reloads with the roadmap (`roadmap.updated`).
 - **Blocked steps** (Build stopped and waits for the owner: the item's `blocked` marker, docs/ORCHESTRATOR.md §2.2a;
   `planBlocked.ts`): the status cell shows an amber **! Blocked** in place of the status word (colour = state; amber =
   waits for you), its tooltip the reason, what clears it and the step's status. The Held up view includes them.
@@ -884,7 +944,10 @@ lists between hairlines. Knowledge titles are 14/500; a row has a kind tag only 
 names (`KIND_GROUPS[].main`: no "Decision" tag under Decisions).
 
 ### Settings (`/settings/<tab>`, `components/Settings.tsx`)
-Appearance, Accounts, Defaults, Budgets, Shortcuts and data — the page bar's view tabs. ChatGPT's and Claude's settings:
+Appearance, Themes, Accounts, Defaults, Budgets, Shortcuts and data — the page bar's view tabs. **Themes** (VS Code's):
+Colour theme, File icon theme and Product icon theme as `SettingRow`s with segmented choices (the hint says what the
+chosen one does), then a preview — a small Explorer tree of file icons and a row of product icons. Appearance keeps the
+font, text size, spacing, density and motion; its Reset leaves the themes alone. ChatGPT's and Claude's settings:
 one form column of `--doc-w` (768); sections are cards; each setting is a `SettingRow` — the label (and a one-line hint)
 on the left, the control on the right, 48px, rows divided by hairlines; under a 560px page the control goes under its
 label. Appearance's live preview sits under the controls; its code block scrolls inside it. Settings is app-wide, so its
