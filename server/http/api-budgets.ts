@@ -21,7 +21,7 @@ export function registerBudgetRoutes(r: Router, deps: { store: Store; budgets: B
 
   r.get('/budgets', () => ({
     ...globalView(),
-    projects: store.projects().map(p => ({ projectId: p.id, name: p.name, ...budgets.view(p.id) })),
+    projects: store.projects().map(p => ({ projectId: p.id, name: p.name, icon: p.icon, color: p.color, ...budgets.view(p.id) })),
   }));
   r.patch('/budgets', ({ body }) => wrap(() => { budgets.updateGlobal(body); return globalView(); }));
   r.get('/budgets/log', () => ({ log: budgets.log('global') }));

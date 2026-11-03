@@ -39,6 +39,9 @@ const V = {
     // thing, on icons only — never on text, dots or fills. Kept clear of the state colours' meanings: no green (done),
     // no amber (needs you), no red (failed). Graphics need 3:1 (WCAG 1.4.11) on every row background they sit on.
     fileHues: { slate: '#93A6BA', blue: '#6FA8E6', teal: '#4FC1B0', purple: '#B591F0', pink: '#E683B9', orange: '#E8955F' },
+    // Project icon colours (the owner's choice per project; neutral is ink-2): icons only, never text, dots or fills, and
+    // like the file hues clear of the state colours (no green, amber or red). 3:1 on every row background.
+    projHues: { blue: '#6FA8E6', indigo: '#929BF2', teal: '#4FC1B0', purple: '#B591F0', pink: '#E683B9', orange: '#E8955F', brown: '#C79C78' },
   },
   light: {
     label: 'Light',
@@ -53,6 +56,7 @@ const V = {
     avatars: ['#2563C9', '#127A6E', '#8B3FB0', '#A45309', '#3B7A24', '#C23B33'],
     series: ['#D9622B', '#3FA346', '#3B82F6', '#9B5DE5'],
     fileHues: { slate: '#5E7387', blue: '#2F74C0', teal: '#13867A', purple: '#7E4FC4', pink: '#B83C82', orange: '#BD5A1E' },
+    projHues: { blue: '#2F74C0', indigo: '#4F5AD0', teal: '#13867A', purple: '#7E4FC4', pink: '#B83C82', orange: '#BD5A1E', brown: '#8A5E3B' },
   },
 };
 
@@ -85,7 +89,10 @@ for (const [mode, v] of Object.entries(V)) {
   // File icons sit on rows: the canvas, the sidebar, a raised surface, hover and the selection grey.
   t.fileHues = Object.fromEntries(Object.entries(v.fileHues).map(([k, c]) => [k, ensure(mode, `file icon ${k}`, c, [...bgs, v.sel], toward, 3)]));
   const fileMin = Math.min(...Object.values(t.fileHues).flatMap(c => [...bgs, v.sel].map(bg => cr(c, bg))));
-  report.push(`${mode}: ink ${cr(t.ink, v.canvas).toFixed(1)} · ink-2 ${cr(t.ink2, v.canvas).toFixed(1)} · ink-3 ${cr(t.ink3, v.canvas).toFixed(1)} · approved ${cr(t.approved, v.canvas).toFixed(1)} · draft ${cr(t.draft, v.canvas).toFixed(1)} · danger ${cr(t.danger, v.canvas).toFixed(1)} · accent ${cr(t.accent, v.canvas).toFixed(1)} · map line ${cr(t.mapLine, v.canvas).toFixed(1)} · control border ${Math.min(cr(t.controlBorder, v.canvas), cr(t.controlBorder, v.surface)).toFixed(1)} · role-mark tint ${v.mark}% · file icons ≥ ${fileMin.toFixed(1)}`);
+  // Project icons sit on the same rows (the switcher, the palette, lists) and in the breadcrumb: the same check.
+  t.projHues = Object.fromEntries(Object.entries(v.projHues).map(([k, c]) => [k, ensure(mode, `project icon ${k}`, c, [...bgs, v.sel], toward, 3)]));
+  const projMin = Math.min(...Object.values(t.projHues).flatMap(c => [...bgs, v.sel].map(bg => cr(c, bg))));
+  report.push(`${mode}: ink ${cr(t.ink, v.canvas).toFixed(1)} · ink-2 ${cr(t.ink2, v.canvas).toFixed(1)} · ink-3 ${cr(t.ink3, v.canvas).toFixed(1)} · approved ${cr(t.approved, v.canvas).toFixed(1)} · draft ${cr(t.draft, v.canvas).toFixed(1)} · danger ${cr(t.danger, v.canvas).toFixed(1)} · accent ${cr(t.accent, v.canvas).toFixed(1)} · map line ${cr(t.mapLine, v.canvas).toFixed(1)} · control border ${Math.min(cr(t.controlBorder, v.canvas), cr(t.controlBorder, v.surface)).toFixed(1)} · role-mark tint ${v.mark}% · file icons ≥ ${fileMin.toFixed(1)} · project icons ≥ ${projMin.toFixed(1)}`);
   const body = `
   --canvas: ${v.canvas}; --sidebar: ${v.sidebar}; --surface: ${v.surface}; --surface-hover: ${v.hover}; --sel-bg: ${v.sel}; --sel-ink: ${t.ink};
   --line: ${v.line}; --line-strong: ${v.lineStrong}; --frame: ${v.frame}; --desk: ${v.canvas}; --map-line: ${t.mapLine}; --control-border: ${t.controlBorder};
@@ -98,6 +105,7 @@ for (const [mode, v] of Object.entries(V)) {
 ${v.avatars.map((c, i) => `  --avatar-${i + 1}: ${c}; --avatar-${i + 1}-name: ${t.avatarNames[i]};`).join('\n')}
 ${v.series.map((c, i) => `  --series-${i + 1}: ${c};`).join(' ')}
   ${Object.entries(t.fileHues).map(([k, c]) => `--fi-${k}: ${c};`).join(' ')}
+  ${Object.entries(t.projHues).map(([k, c]) => `--proj-${k}: ${c};`).join(' ')}
   color-scheme: ${mode};`;
   css += `\n/* ${v.label} */\n:root[data-mode="${mode}"] {${body}\n}\n`;
   if (mode === 'dark') css += `/* Before the app script runs: follow the system scheme. */\n:root:not([data-mode]) {${body}\n}\n`;

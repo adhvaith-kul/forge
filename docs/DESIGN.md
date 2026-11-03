@@ -30,7 +30,8 @@ superseded, and `docs/DESIGN-TERMINAL.md` records the 2026-10-30 terminal direct
    control in a bar is 28px; every list row is 32px. *Check:* `test/ui-consistency.test.ts`.
 6. **Colour is state only.** The interface is neutral; green, amber, red, cyan and sand only say what state something is
    in (Colour roles). One needs-you colour, amber: a plain number, a dot, or a 2px inner edge — never an amber-filled
-   box. `◐` means only "in progress".
+   box. `◐` means only "in progress". Two exceptions colour icons only, never text: the file icon hues (a fixed hue per
+   kind) and the owner's chosen project icon colour (Project icons) — both name a thing, never its state.
 7. **Explicit, never guessed** (the owner's hard rule). Counts, statuses and groupings come from explicit server fields
    and fixed rules; the UI never parses free-form model text into structure. Layout changes only at explicit width
    breakpoints and container queries, never by measuring content or guessing intent. Nothing moves on its own: the
@@ -45,7 +46,7 @@ superseded, and `docs/DESIGN-TERMINAL.md` records the 2026-10-30 terminal direct
 | Part | Reference | Exactly what we took |
 |---|---|---|
 | Shell, sidebar | **Claude Code** (claude.ai/code, measured Nov 2026) | Sidebar 288px (drag 240–400, collapsible), rows 32px, radius 8, inset 8, 14px text, 16px icons; app row at the top; "Usage · Claude 5 h 41%" + ⚙ at the foot. Section order and right-aligned facts: Conductor. |
-| Top bar, breadcrumb | **Claude Code / Claude.ai project page** | 45px bar (44 + hairline), 28px controls, 8px insets both ends; `◆ Project ▾ / Stage / Object ▾`, crumb buttons 28px, 14px, padding 0 12, radius 8. |
+| Top bar, breadcrumb | **Claude Code / Claude.ai project page** | 45px bar (44 + hairline), 28px controls, 8px insets both ends; `▢ Project ▾ / Stage / Object ▾` (▢ the project's icon), crumb buttons 28px, 14px, padding 0 12, radius 8. |
 | Chat | **Claude Code** | Text 15/21; measure 676px; paragraph gap 0.75em; bold 600; inline code a 13px mono chip on 7.5% ink, radius 4 (owner's decision 4). |
 | Your messages | **Claude Code**, aligned by **our rule** | At most 85% of the column, padding 12/16, radius 12, on `--surface-hover`; its right edge is the column's edge. |
 | Agent messages | **Conductor** | Plain text under a name line: 20px role mark, name 14/500, role and time in ink-3. |
@@ -161,6 +162,9 @@ reason (`test/tokens.test.ts` fails otherwise).
   - **File icons** — the project's things (`FileIcon`, `ui/FileIcon.tsx`; the one table is `fileIcons.ts`): one Lucide
     glyph and one hue per kind, chosen by a fixed rule from an explicit field (below). Role marks stay the agents' own
     marks (Lucide) under every theme.
+  - **Project icons** — each project's own icon (`ProjectMark`, `ui/ProjectMark.tsx`; the lists are
+    `web/src/projectIcons.ts`), chosen by the owner (see Project icons). Like role marks, they stay Lucide under every
+    product icon theme and every file icon theme: they are the owner's choice, not interface chrome.
   Where icons were added: Plan's tree (every row), Build's ticket list (the ticket's kind), the Library (documents by
   kind, knowledge by kind, sources by type, repositories), the sidebar's past chapters, a message's change chips (the
   document's kind; screens), the document switcher in an output's bar, the palette's rows (chapters, documents, screens,
@@ -193,6 +197,40 @@ as attributes on `<html>` (`theme.ts`):
 and the selection grey (lowest 5.7:1 dark, 3.8:1 light; none needed shading). They colour icons only, never text, and stay
 clear of the state colours — no green, amber or red — so "colour is state" still holds for every word, dot and fill.
 
+### Project icons (ChatGPT's project icon)
+Each project has an **icon** and a **colour** the owner picks, the way ChatGPT projects do. Both are explicit fields
+(`projects.icon`, `projects.color`, migration 30), validated by the server against fixed lists
+(`server/core/project-icons.ts`, mirrored in `web/src/projectIcons.ts`; `test/project-icons.test.ts` keeps them equal):
+anything else is a 400. **The default is always a folder in neutral** — new projects and every project that existed
+before migration 30 — and nothing is ever chosen from the project's name or contents.
+- **Icons** (40 Lucide glyphs, in this order, the picker's 8 × 5 grid): folder, briefcase, rocket, code, terminal,
+  database, globe, smartphone · book, graduation-cap, lightbulb, flask, chart, target, flag, calendar · message, users,
+  heart, star, sparkles, zap, shield, lock · home, building, shopping-cart, wallet, utensils, coffee, leaf, sun · music,
+  camera, film, palette, pen, gamepad, dumbbell, plane. Drawn at a 1.75 stroke like the other icons, **always Lucide**
+  (the Codicons product icon theme does not redraw them, as with role marks): the glyph is the owner's choice, not chrome.
+- **Colours** (8, one row of the grid): **neutral** (`--ink-2`, the default), blue, indigo, teal, purple, pink, orange,
+  brown (`--proj-<colour>`). The hues are generated in `palettes.mjs` for dark and light and checked ≥ 3:1 (graphics,
+  WCAG 1.4.11) against the canvas, sidebar, surface, hover and the selection grey (lowest 5.6:1 dark, 3.8:1 light; none
+  needed shading); `test/project-icons.test.ts` recomputes the contrast from `palettes.css`. Like the file hues they
+  stay clear of the state colours (no green, amber or red), so a project never looks approved, waiting or failed.
+- **Colour fills the icon only, never text** (the name stays ink). This is a user-chosen exception to "colour is state
+  only" (Principle 6), like the coloured file icons: it says which project, never what state it is in. The file icon
+  theme's Minimal setting does not grey it out — the owner chose it.
+- **Where it shows** (`ProjectMark`, 16px; 14px beside a 13px setting label): the breadcrumb's project segment (it
+  replaces the `◆` that was there; below a 900px page width the icon stays and the name and chevron hide), the project
+  switcher's rows and its Archived projects rows (the leading slot), the command palette's project rows (its 16px
+  leading slot; the working spinner moves after the name), Settings › Budgets and Usage › Work budgets (each project's
+  row label), and Usage's per-project table rows. The sidebar's `◆ Assembly Line` is the app's mark and stays.
+- **Picker** (`ProjectIconPicker`): a 28px button framed like an input (`--control-border`, radius 8, the current icon
+  centred) at the left edge of the Name field — in New project and in Project settings (`Field leading`; the label names
+  the input by id, so it never activates the button). It opens a popover (`Popover kind="dialog"`, 8px padding) with
+  the colour row (16px swatches) above a hairline and the icon grid, every cell 32px with 4px gaps; the icons preview the
+  chosen colour. The chosen colour and icon sit on the selection grey with a 3:1 inner ring. Keyboard: each group is a
+  radiogroup with one tab stop (its chosen item); ← → move along the row (wrapping), ↑ ↓ by a row, Home End to the ends,
+  Enter or Space chooses (the popover stays open so both can be set), Tab moves between the two groups, Esc closes and
+  returns focus to the button. Every cell has its name as its label and tooltip; the 2px focus ring; no motion beyond
+  `--t-fast` (0 with reduced motion). The choice is saved with the dialog's Create project or Save.
+
 ### Colour
 One warm-neutral palette (Conductor's) in a dark and a light mode (Settings › Themes › Colour theme: System, Light or Dark).
 Dark is a warm near-black canvas (`#13110F`) with the sidebar a step lighter and raised boxes lighter again; light is a
@@ -221,6 +259,8 @@ ink-2 8.2 / 6.6, ink-3 5.6 / 5.2 (dark / light). Regenerate with `node web/tools
 | `--approved-fill`, `--draft-fill`, `--danger-fill`, `--info-fill`, `--tint-pct` | the hues tints are mixed from, and how much (14% dark, 12% light) |
 | `--syn-*` | code highlighting |
 | `--avatar-1…6`, `--avatar-N-name` | participant colours and their AA text variant |
+| `--fi-<hue>` | file icon hues (Themes) |
+| `--proj-<colour>` | project icon colours (Project icons): icons only, ≥ 3:1 on every row background |
 | `--mark-pct` | how much of a participant's colour tints its role mark (17% dark, 14% light) |
 | `--series-1…4` | usage charts: Claude, ChatGPT, OpenRouter, fake |
 
@@ -339,6 +379,9 @@ wider in split, and Claude Code itself has three different right edges (text, yo
 - `test/spacing.test.ts`: no raw pixel margins, paddings or gaps outside the token file.
 - `test/palettes.test.ts`: `palettes.css` is exactly what `palettes.mjs` generates; every block has the mark tint, the
   3:1 control border and the map line; controls draw their boundary in `--control-border`.
+- `test/project-icons.test.ts`: the server and web lists agree, migration 30 makes every existing project a folder in
+  neutral, the API refuses any other icon or colour (POST and PATCH), every `--proj-*` colour is ≥ 3:1 on every row
+  background in every palette block, and every place that lists a project draws its icon.
 - `test/icons.test.ts`: every product icon role has a Codicon or an explicit fallback, every Codicon exists and
   `codiconPaths.ts` is what the generator writes; every file icon kind has a glyph and a generated hue; every value of
   each explicit field maps to a kind; the theme lists agree between the server and the web; Settings has the Themes tab.
@@ -346,7 +389,7 @@ wider in split, and Claude Code itself has three different right edges (text, yo
 ## Layout and responsive rules
 ```
 ┌ sidebar ─────────┬ page ─────────────────────────────────────────────────────────────────┐
-│ ◆ Assembly Line ⌕◧│ ◆ Project ▾ / Stage / Chapter n ▾  meta   activity controls ▶ Run ⋯ │
+│ ◆ Assembly Line ⌕◧│ ▢ Project ▾ / Stage / Chapter n ▾  meta   activity controls ▶ Run ⋯ │
 │ Inbox · Search   ├────────────────────────────┬──────────────────────────────────────────┤
 │ Library          │ the conversation           │ output bar: Screens  Document  … [Approve] ⤢ ✕ │
 │ Stages  1–4      │                            │ the output (≈ 62%, resizable)            │
@@ -466,7 +509,7 @@ OS): the ring stands still, the dots hold at full strength, the star is still, `
 ## Shell
 ### PageHeader (`ui/PageHeader.tsx`, `shell.css`)
 ```
-◆ Learning Platform ▾ / Build / Score at submission   Tickets 2  Agents  CTO 1     ● 3 agents working   Work mode ●   ⋯
+▢ Learning Platform ▾ / Build / Score at submission   Tickets 2  Agents  CTO 1     ● 3 agents working   Work mode ●   ⋯
                                                       ‾‾‾‾‾‾‾ 2px sand rule
 ```
 - One top bar on every page (Claude Code's: 45px with its hairline, 8px insets at both ends, every control 28px): the
@@ -474,13 +517,13 @@ OS): the ring stands still, the dots hold at full strength, the star is still, `
   control (see Run) and ⋯.
   Pages are siblings: no back arrows (Inbox, Library, Usage and Settings use the same header). When the sidebar is
   hidden (collapsed, or a window < 900px) a sidebar button comes first.
-- **Breadcrumb** (Claude.ai's "Projects / Name ▾"): `◆ Project ▾ / Stage / Object`. The project segment is the project
-  switcher (projects ⌃1–⌃9, Find a project…, New project…, Project settings…, Archived projects); the app provides it
+- **Breadcrumb** (Claude.ai's "Projects / Name ▾"): `▢ Project ▾ / Stage / Object`, led by the project's icon (Project
+  icons). The project segment is the project switcher (each project row and archived row led by its icon too) (projects ⌃1–⌃9, Find a project…, New project…, Project settings…, Archived projects); the app provides it
   through `ProjectCrumbSlot`, and app-wide pages (Settings, Usage) have none. The page segment is plain (the page's
   `h1`). The object is what the page shows inside it — in a room, `Chapter n ▾` with the chapter's actions. Segments
   with a menu are `CrumbButton`s (28px, 14px, radius 8, quiet until hovered); every segment has 8px of side padding,
   so the first segment's text sits on the 16px gutter. Below a 900px **page** width (container query) the object hides
-  and the project shows its mark only.
+  and the project shows its icon only.
 - **Folding, never overlap:** only the object segment shrinks (it truncates first); the project and page segments keep
   their size, and every other part of the header is `flex: none`. A page with many controls folds them by fixed page
   widths (Build, below); as a last resort the breadcrumb clips at its own edge (`overflow: clip`, a 4px margin for focus
@@ -781,7 +824,7 @@ Figma's layout: layers on the left, the canvas, comments on the right.
 
 ### Plan: Roadmap · Technical design (`components/Plan.tsx`, `styles/plan.css`)
 ```
-◆ Learning Platform ▾ / Plan / Chapter 3 ▾  6/15 done                                     (TL PM ▾)  ⋯
+▢ Learning Platform ▾ / Plan / Chapter 3 ▾  6/15 done                                     (TL PM ▾)  ⋯
 Roadmap  Technical design  [Needs you 2|Held up 5|Building 5|All]        ⌕  ● Changed 5  Add   ⤢  ✕
 ☐ Item                              Status        S D T   Blocked by   Ticket   │ Details (320px)
 ☐     ├ ● Score at submission       ○ Specified   ✓ ✓ –                         │ Path to Ready …

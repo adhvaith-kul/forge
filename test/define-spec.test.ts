@@ -111,7 +111,9 @@ test('migration: existing rooms get the document the old lookup chose (their sta
   const db = new DatabaseSync(':memory:');
   for (const m of MIGRATIONS.slice(0, at)) db.exec(m);
   const store = new Store(db);
-  const p = store.createProject({ name: 'P' });
+  // The project row as the schema of that time holds it (today's Store also writes later columns, e.g. icon).
+  db.exec(`INSERT INTO projects (id, name, created_at) VALUES ('p_old', 'P', '2026-01-01T00:00:00Z')`);
+  const p = { id: 'p_old' };
   const define = store.createGroup({ projectId: p.id, name: 'Product' });
   const empty = store.createGroup({ projectId: p.id, name: 'Empty' });
   const insert = (id: string, groupId: string, kind: string, at: string) => db.prepare(`INSERT INTO artifacts (id, project_id, group_id, title, kind, created_at, updated_at)

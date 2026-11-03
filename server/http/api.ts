@@ -3,6 +3,7 @@ import { HttpError, Router, type Ctx } from './server.ts';
 import type { Engine } from '../core/engine.ts';
 import { MAX_TOOL_ROUNDS_RANGE, type Store, type Mode } from '../core/store.ts';
 import { ROLE_ICONS, isRoleIcon, type RoleIcon } from '../core/role-icons.ts';
+import { PROJECT_COLORS, PROJECT_ICONS, isProjectColor, isProjectIcon, type ProjectColor, type ProjectIcon } from '../core/project-icons.ts';
 import type { Effort, ModelCatalog, ProviderAdapter, ProviderId } from '../providers/types.ts';
 
 export interface SignInCapable {
@@ -36,6 +37,17 @@ const roleIcon = (v: unknown): RoleIcon | null | undefined => {
   if (v === undefined) return undefined;
   if (v === null) return null;
   if (!isRoleIcon(v)) throw new HttpError(400, `icon must be null or one of: ${ROLE_ICONS.join(', ')}`);
+  return v;
+};
+/** A project's icon and colour: absent leaves it unchanged (the default on create); anything not in the list, null included, is refused. */
+const projectIcon = (v: unknown): ProjectIcon | undefined => {
+  if (v === undefined) return undefined;
+  if (!isProjectIcon(v)) throw new HttpError(400, `icon must be one of: ${PROJECT_ICONS.join(', ')}`);
+  return v;
+};
+const projectColor = (v: unknown): ProjectColor | undefined => {
+  if (v === undefined) return undefined;
+  if (!isProjectColor(v)) throw new HttpError(400, `color must be one of: ${PROJECT_COLORS.join(', ')}`);
   return v;
 };
 const EFFORTS: Effort[] = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
@@ -102,6 +114,7 @@ export function buildApi(deps: ApiDeps): Router {
     const project = store.createProject({
       name: str(body.name, 'name', { max: 200 })!, description: str(body.description, 'description', { optional: true }),
       instructions: str(body.instructions, 'instructions', { optional: true }),
+      icon: projectIcon(body.icon), color: projectColor(body.color),
     });
     // Settings → Defaults → Work: copied into the new project now; later changes to the defaults never reach it.
     const defaultsNotes = deps.onProjectCreated ? await deps.onProjectCreated(project.id) : [];
@@ -118,6 +131,7 @@ export function buildApi(deps: ApiDeps): Router {
       store.updateProject(id, {
         name: str(body.name, 'name', { optional: true, max: 200 }), description: str(body.description, 'description', { optional: true, allowEmpty: true }),
         instructions: str(body.instructions, 'instructions', { optional: true, allowEmpty: true }),
+        icon: projectIcon(body.icon), color: projectColor(body.color),
       });
       if (typeof body.archived === 'boolean') store.setProjectArchived(id, body.archived);
       return store.project(id);
