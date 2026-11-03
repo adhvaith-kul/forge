@@ -1,4 +1,4 @@
-// Projects as separate workspaces: the switcher (the breadcrumb's first segment, `◆ Project ▾`), the ⌃1–⌃9 shortcuts, the global shortcuts
+// Projects as separate workspaces: the switcher (the breadcrumb's first segment, `Project ▾`, led by the project's icon), the ⌃1–⌃9 shortcuts, the global shortcuts
 // (the command palette ⌘K, the Inbox ⌥0, stages ⌥1–⌥4, Settings ⌘,), the ⌥⌘1–3 focus shortcuts and project settings.
 import { useEffect, useMemo, useState } from 'react';
 import {
@@ -7,9 +7,11 @@ import {
 } from '../store.ts';
 import type { Project } from '../types.ts';
 import {
-  Button, CrumbButton, Dialog, Field, Menu, MenuGroup, MenuItem, MenuItemRadio, MenuSeparator, Submenu, confirmAction,
+  Button, CrumbButton, Dialog, Field, Menu, MenuGroup, MenuItem, MenuItemRadio, MenuSeparator, ProjectIconPicker, ProjectMark, Submenu,
+  confirmAction, type ProjectLook,
 } from '../ui/index.ts';
 import { digitKeys, digitOf, is, keysOf } from '../shortcuts.ts';
+import { DEFAULT_PROJECT_COLOR, DEFAULT_PROJECT_ICON } from '../projectIcons.ts';
 
 /** Menu and help hints for the project shortcuts, from the shortcut registry (web/src/shortcuts.ts). */
 export const SHORTCUT = {
@@ -24,10 +26,15 @@ export function WorkingDot({ count }: { count: number }) {
   return <span className="proj-dot" role="img" aria-label="Working" data-tip={`Agents working · ${count} ${count === 1 ? 'reply' : 'replies'} in progress`} />;
 }
 
+/** A project's name in a list row, with the working marker after it while any of its agents replies. */
+export function ProjectName({ p }: { p: Project }) {
+  return <span className="proj-name-line"><span className="proj-name">{p.name}</span>{(p.activeRuns ?? 0) > 0 && <WorkingDot count={p.activeRuns ?? 0} />}</span>;
+}
+
 /**
- * The breadcrumb's project segment, `◆ Project ▾` (Claude.ai's "Projects / Name ▾"): a menu with the projects (⌃1–⌃9),
+ * The breadcrumb's project segment, `Project ▾` led by the project's icon (Claude.ai's "Projects / Name ▾"): a menu with the projects (⌃1–⌃9),
  * Find a project…, New project…, Project settings… and Archived projects. App settings live in Settings. Below a 900px
- * page width it shows the mark only (its name stays its accessible name).
+ * page width it shows the icon only (its name stays its accessible name).
  */
 export function ProjectSwitcher({ onNewProject, onSettings, onPalette }: {
   onNewProject: () => void; onSettings: () => void; onPalette: () => void;
@@ -41,7 +48,7 @@ export function ProjectSwitcher({ onNewProject, onSettings, onPalette }: {
     <Menu label="Projects" placement="bottom-start" width={280} trigger={({ triggerProps, open }) => (
       <CrumbButton className="proj-switch" {...triggerProps} aria-label={`Project: ${name}`} data-tip="Switch project"
         onClick={() => { triggerProps.onClick(); if (!open && archived === null) void loadArchivedProjects().catch(() => {}); }}>
-        <span className="brand-mark" aria-hidden="true" />
+        <ProjectMark p={current ?? { icon: DEFAULT_PROJECT_ICON, color: DEFAULT_PROJECT_COLOR }} />
         <span className="proj-switch-name">{name}</span>
         {current && (current.activeRuns ?? 0) > 0 && <span className="proj-dot" aria-hidden="true" />}
       </CrumbButton>
@@ -50,9 +57,9 @@ export function ProjectSwitcher({ onNewProject, onSettings, onPalette }: {
         {ordered.length > 0 && <>
           <MenuGroup label="Projects">
             {ordered.map((p, i) => (
-              <MenuItemRadio key={p.id} checked={p.id === current?.id} leading={<WorkingDot count={p.activeRuns ?? 0} />}
+              <MenuItemRadio key={p.id} checked={p.id === current?.id} leading={<ProjectMark p={p} />}
                 secondary={i < 9 ? <kbd className="kbd-quiet">{SHORTCUT.nth(i + 1)}</kbd> : undefined}
-                onSelect={() => void attempt(() => switchProject(p.id))}>{p.name}</MenuItemRadio>
+                onSelect={() => void attempt(() => switchProject(p.id))}><ProjectName p={p} /></MenuItemRadio>
             ))}
           </MenuGroup>
           <MenuSeparator />
@@ -64,7 +71,7 @@ export function ProjectSwitcher({ onNewProject, onSettings, onPalette }: {
           <Submenu label="Archived projects" value={String(archived.length)}>
             <MenuGroup label="Restore to the project list">
               {archived.map(p => (
-                <MenuItem key={p.id} onSelect={() => void attempt(() => unarchiveProject(p.id))}>{p.name}</MenuItem>
+                <MenuItem key={p.id} leading={<ProjectMark p={p} />} onSelect={() => void attempt(() => unarchiveProject(p.id))}>{p.name}</MenuItem>
               ))}
             </MenuGroup>
           </Submenu>
@@ -131,12 +138,14 @@ export function ProjectSettingsDialog({ project, onClose }: { project: Project; 
   const [name, setName] = useState(project.name);
   const [description, setDescription] = useState(project.description);
   const [instructions, setInstructions] = useState(project.instructions);
+  const [look, setLook] = useState<ProjectLook>({ icon: project.icon, color: project.color });
   const [busy, setBusy] = useState(false);
-  const dirty = name.trim() !== project.name || description !== project.description || instructions !== project.instructions;
+  const dirty = name.trim() !== project.name || description !== project.description || instructions !== project.instructions
+    || look.icon !== project.icon || look.color !== project.color;
   const save = async () => {
     if (!name.trim() || !dirty) return;
     setBusy(true);
-    const ok = await attempt(() => updateProject(project.id, { name: name.trim(), description, instructions }).then(() => true));
+    const ok = await attempt(() => updateProject(project.id, { name: name.trim(), description, instructions, ...look }).then(() => true));
     setBusy(false);
     if (ok) onClose();
   };
@@ -157,7 +166,7 @@ export function ProjectSettingsDialog({ project, onClose }: { project: Project; 
       <Button variant="primary" disabled={!name.trim() || !dirty || busy} onClick={() => void save()}>Save</Button>
     </>}>
       <form onSubmit={e => { e.preventDefault(); void save(); }}>
-        <Field label="Name"><input data-autofocus value={name} onChange={e => setName(e.target.value)} maxLength={200} /></Field>
+        <Field label="Name" leading={<ProjectIconPicker value={look} onChange={setLook} />}><input data-autofocus value={name} onChange={e => setName(e.target.value)} maxLength={200} /></Field>
         <Field label="Description" hint="Included in the project briefing.">
           <textarea rows={3} value={description} onChange={e => setDescription(e.target.value)} placeholder="What is this product or initiative?" />
         </Field>

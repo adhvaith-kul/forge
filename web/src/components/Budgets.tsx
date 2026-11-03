@@ -10,7 +10,7 @@ import { api } from '../api.ts';
 import { attempt, onSideEvent, openProjectBudget, openSettings, toast, useStore } from '../store.ts';
 import type { BudgetsView, BudgetSpend, PeriodLimit, ProjectBudgetView } from '../types.ts';
 import { draftOf, fmtAmount, limitPatch, limitText, pauseText, reachedText, readLimit, readPercent, spendOfLimit, spendText, type LimitDraft } from '../budgetModel.ts';
-import { Banner, Button, Card, SectionHeader, Segmented, SettingRow, Status, confirmAction } from '../ui/index.ts';
+import { Banner, Button, Card, ProjectMark, SectionHeader, Segmented, SettingRow, Status, confirmAction } from '../ui/index.ts';
 import { timeLabel } from '../lib.ts';
 
 const DOLLARS_NOTE = 'Dollars count only the cost OpenRouter reports (its reviewers). Claude and ChatGPT plans report tokens, never dollars, so their use never counts toward a dollar limit.';
@@ -196,7 +196,7 @@ function GlobalBudgetsForm({ v }: { v: BudgetsView }) {
         {stopped.length === 0 && <p className="hint"><Status kind="approved" dot>No project's Work is stopped by a budget</Status></p>}
         <div className="settings-rows">
           {v.projects.map(p => (
-            <SettingRow key={p.projectId} label={p.name}
+            <SettingRow key={p.projectId} label={<span className="proj-label"><ProjectMark p={p} size={14} />{p.name}</span>}
               hint={p.pause ? pauseText(p.pause) : !p.check.allowed ? reachedText(p.check) : `Today: ${spendText(p.spend.daily).tokens}`}>
               {p.pause ? <Status kind="review" dot>Paused</Status> : !p.check.allowed ? <Status kind="review" dot>Limit reached</Status> : <Status kind="neutral">Within budget</Status>}
             </SettingRow>
@@ -229,7 +229,7 @@ export function UsageBudgets() {
       <SectionHeader as="h2" id="budgets-h" title="Work budgets" />
       <div className="settings-rows">
         {v.projects.map(p => (
-          <SettingRow key={p.projectId} label={p.name}
+          <SettingRow key={p.projectId} label={<span className="proj-label"><ProjectMark p={p} size={14} />{p.name}</span>}
             hint={p.pause ? pauseText(p.pause) : !p.check.allowed ? reachedText(p.check)
               : <>Today: {spendOfLimit('output_tokens', p.spend.daily.outputTokens, p.settings.daily.outputTokens)}
                 {p.settings.daily.costUsd !== null && <> · {spendOfLimit('cost_usd', p.spend.daily.costUsd, p.settings.daily.costUsd)}</>}

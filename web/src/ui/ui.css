@@ -52,6 +52,9 @@
    palettes.mjs): the boundary is what identifies them. Text buttons keep the quiet --line-strong. */
 .field { display: flex; flex-direction: column; gap: var(--py-4) var(--gx-4); min-width: 0; }
 .field-label { font-size: var(--text-small); line-height: var(--lh-small); color: var(--ink-2); }
+/* A leading control beside the input (Field `leading`): one 28px row, the input takes the rest. */
+.field-row { display: flex; align-items: center; gap: var(--s-2); min-width: 0; }
+.field-row > :is(input, select, textarea) { flex: 1 1 auto; min-width: 0; }
 .field-hint { font-size: var(--text-small); line-height: var(--lh-small); color: var(--ink-2); }
 .field-error { font-size: var(--text-small); line-height: var(--lh-small); color: var(--danger); }
 .control, .field :is(input:not([type="checkbox"]):not([type="radio"]):not(.stepper-input), select, textarea),
@@ -514,3 +517,33 @@ select.control, .field select, .kb-form select { padding-right: 3ch; }
 .fi-pink { color: var(--fi-pink); }
 .fi-orange { color: var(--fi-orange); }
 :root[data-file-icons="minimal"] .fi { color: var(--ink-2); }
+
+/* ---------- Project icons (ProjectMark.tsx; docs/DESIGN.md → Project icons) ----------
+   The owner's chosen colour, on the icon only (never on the name): neutral is ink-2, the hues are generated in
+   palettes.mjs at 3:1 on every row background. Not affected by the file icon theme: it is the owner's choice. */
+.pm { flex: none; }
+.pm-neutral { color: var(--ink-2); }
+.pm-blue { color: var(--proj-blue); }
+.pm-indigo { color: var(--proj-indigo); }
+.pm-teal { color: var(--proj-teal); }
+.pm-purple { color: var(--proj-purple); }
+.pm-pink { color: var(--proj-pink); }
+.pm-orange { color: var(--proj-orange); }
+.pm-brown { color: var(--proj-brown); }
+/* ProjectIconPicker: ChatGPT's project icon button — 28px, framed like an input (3:1 boundary), the current icon centred. */
+.pip-trigger { flex: none; display: inline-grid; place-items: center; width: var(--row); height: var(--row); border-radius: var(--r-control);
+  border: 1px solid var(--control-border); background: var(--canvas); transition: background var(--t-fast) var(--ease); }
+.pip-trigger:hover, .pip-trigger[aria-expanded="true"] { background: var(--surface-hover); }
+.pip-trigger:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
+/* The popover: the swatch row above the icon grid, one 32px cell per choice in PICKER_COLUMNS (8) columns. */
+.pip-panel { padding: var(--s-2); }
+.pip-body { display: flex; flex-direction: column; gap: var(--s-2); }
+.pip-grid { display: grid; grid-template-columns: repeat(8, var(--row-lg)); gap: var(--s-1); }
+.pip-colors { padding-bottom: var(--s-2); border-bottom: 1px solid var(--line); }
+.pip-option { display: inline-grid; place-items: center; width: var(--row-lg); height: var(--row-lg); border-radius: var(--r-control);
+  box-shadow: inset 0 0 0 1px transparent; transition: background var(--t-fast) var(--ease); }
+.pip-option:hover { background: var(--surface-hover); }
+/* The chosen colour and icon: the selection grey with a 3:1 inner ring, so the choice reads without colour. */
+.pip-option[aria-checked="true"] { background: var(--sel-bg); box-shadow: inset 0 0 0 1px var(--control-border); }
+.pip-option:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
+.pip-swatch { width: 16px; height: 16px; border-radius: 50%; background: currentColor; }

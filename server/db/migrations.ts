@@ -1061,4 +1061,10 @@ ALTER TABLE decision_requests ADD COLUMN same_as TEXT;
 ALTER TABLE ticket_outputs ADD COLUMN reason TEXT;
 ALTER TABLE ticket_outputs ADD COLUMN changed_paths TEXT;
 `,
+  /* 30 — Project icons (docs/DESIGN.md → Project icons): the owner's chosen icon and colour for a project, from the fixed
+     lists in server/core/project-icons.ts. Every existing project becomes a folder in the neutral colour (the defaults); the
+     icon is never derived from the project's name or contents. */ `
+ALTER TABLE projects ADD COLUMN icon TEXT NOT NULL DEFAULT 'folder';
+ALTER TABLE projects ADD COLUMN color TEXT NOT NULL DEFAULT 'neutral';
+`,
 ];

@@ -41,6 +41,11 @@
 /* The small ring spinner (base.css .spinner), as the project's "working" marker. */
 .proj-dot { height: .85em; color: var(--accent); border: 1.5px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: spin .8s linear infinite; }
 :root[data-motion="reduce"] .proj-dot { animation: none; }
+/* A project's name in a list row (switcher, palette), the working marker after it. */
+.proj-name-line { display: flex; align-items: center; gap: 1ch; min-width: 0; }
+.proj-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A project's name as a setting row's label (Budgets): its icon, then the name. */
+.proj-label { display: inline-flex; align-items: center; gap: 1ch; }
 /* Shortcut hints inside menu rows: muted, no key-cap chrome next to a name. */
 kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); font-size: var(--text-small); }
 .lb-row:is(:focus, :focus-visible, .is-active) kbd { color: inherit; border-color: currentColor; }
@@ -544,6 +549,8 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .proj-block > .usage-foot { margin: 0; }
 .proj-block-title { margin: 0; font-size: var(--text-small); line-height: var(--lh-small); font-weight: var(--w-strong); }
 .proj-toggle { margin-right: 1ch; }
+/* The project's icon before its name in the usage table: on the text's baseline box, one ch before the name. */
+.utable .proj-row .pm { margin-right: 1ch; vertical-align: text-bottom; }
 .proj-toggle::before { margin-right: 0; }
 .utable .proj-sub td:first-child { padding-left: 3ch; color: var(--ink-2); }
 .utable .proj-model td:first-child { padding-left: 5ch; font-family: var(--font-mono, inherit); color: var(--ink-2); }

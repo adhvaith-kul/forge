@@ -1,14 +1,29 @@
 // Form controls: Field (label + control + hint/error), Checkbox, Switch, RadioGroup, Stepper, Segmented, RoleIconPicker.
-import { useEffect, useId, useState, type InputHTMLAttributes, type ReactNode } from 'react';
+import { cloneElement, isValidElement, useEffect, useId, useState, type InputHTMLAttributes, type ReactElement, type ReactNode } from 'react';
 import { cx } from './Button.tsx';
 import { Icon } from './Icon.tsx';
 import { RoleMark } from './Display.tsx';
 import { ROLE_ICONS, ROLE_ICON_LABEL, type RoleIcon } from '../roleIcons.ts';
 
 /** Wraps one input/select/textarea with its label, a hint and an error. */
-export function Field({ label, hint, error, children, className }: {
+export function Field({ label, hint, error, children, className, leading }: {
   label: ReactNode; hint?: ReactNode; error?: ReactNode; children: ReactNode; className?: string;
+  /** A control at the input's left edge (the project icon button). The label then names the input by id, so it never
+   *  wraps (and so never activates) the leading control. */
+  leading?: ReactNode;
 }) {
+  const id = useId();
+  if (leading && isValidElement(children)) {
+    const input = children as ReactElement<{ id?: string }>;
+    const inputId = input.props.id ?? id;
+    return (
+      <div className={cx('field', !!error && 'has-error', className)}>
+        <label className="field-label" htmlFor={inputId}>{label}</label>
+        <div className="field-row">{leading}{cloneElement(input, { id: inputId })}</div>
+        {error ? <span className="field-error" role="alert">{error}</span> : hint ? <span className="field-hint">{hint}</span> : null}
+      </div>
+    );
+  }
   return (
     <label className={cx('field', !!error && 'has-error', className)}>
       <span className="field-label">{label}</span>

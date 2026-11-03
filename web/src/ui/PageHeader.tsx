@@ -1,6 +1,6 @@
 // PageHeader: the one header every page uses (docs/DESIGN.md → How to build a stage body). One 45px row, in a fixed order:
 //
-//   [sidebar button*] [◆ Project ▾ / Page / Object ▾]  [view tabs]  ········  [activity] [actions] [primary] [run] [⋯]
+//   [sidebar button*] [▢ Project ▾ / Page / Object ▾]  [view tabs]  ········  [activity] [actions] [primary] [run] [⋯]
 //
 // - The breadcrumb (Claude.ai's "Projects / Name ▾"): the project segment is the project switcher (the app provides it
 //   through ProjectCrumbSlot; app-wide pages such as Settings and Usage have none); the page segment is the stage's or
@@ -27,7 +27,7 @@ export const ProjectCrumbSlot = createContext<ReactNode>(null);
 export const HeaderEndSlot = createContext<ReactNode>(null);
 
 /**
- * A breadcrumb segment that opens a menu (`◆ Project ▾`, `Chapter 4 ▾`): Claude's 28px title button — 14px text,
+ * A breadcrumb segment that opens a menu (`▢ Project ▾`, `Chapter 4 ▾`): Claude's 28px title button — 14px text,
  * radius 8, no border until hovered. Pass the Menu's triggerProps.
  */
 export const CrumbButton = forwardRef<HTMLButtonElement, ButtonHTMLAttributes<HTMLButtonElement>>(function CrumbButton(

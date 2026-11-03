@@ -17,6 +17,7 @@ import { revealOutput } from './chatLayouts.ts';
 import { stageLines, type StageLine, type StageSummary } from './stageStatus.ts';
 import { parseSidebar, sidebarMode, type SidebarPref } from './layout.ts';
 import { readPref, writePref } from './prefs.ts';
+import type { ProjectColor, ProjectIcon } from './projectIcons.ts';
 export { readPref, writePref };
 import {
   BUILD_TABS, DEFINE_RE, STAGES, buildPath, designPath, designProjectFromPath, planFilterFromSearch, roadmapPath, roadmapProjectFromPath, stageOfPath, workFromPath,
@@ -1551,7 +1552,7 @@ export function dismissOptimistic(clientId: string) {
 }
 
 /** Create a project and make it the active one. */
-export async function createProject(b: { name: string; description?: string }) {
+export async function createProject(b: { name: string; description?: string; icon?: ProjectIcon; color?: ProjectColor }) {
   const p = await api.createProject(b);
   await refreshProjects();
   await switchProject(p.id);
@@ -1559,8 +1560,8 @@ export async function createProject(b: { name: string; description?: string }) {
   return p;
 }
 
-/** Save project settings (name, description, instructions). */
-export async function updateProject(id: string, b: { name?: string; description?: string; instructions?: string }) {
+/** Save project settings (name, description, instructions, icon and its colour). */
+export async function updateProject(id: string, b: { name?: string; description?: string; instructions?: string; icon?: ProjectIcon; color?: ProjectColor }) {
   await api.updateProject(id, b);
   await refreshProjects();
 }
