@@ -86,13 +86,12 @@ export function ModelPicker({ provider, model, effort, onChange, compact, layout
 
 export function CreateProjectDialog({ onClose, onCreated }: { onClose: () => void; onCreated?: (projectId: string) => void }) {
   const [name, setName] = useState('');
-  const [description, setDescription] = useState('');
   const [busy, setBusy] = useState(false);
   const submit = async () => {
     if (!name.trim()) return;
     setBusy(true);
     // The new project becomes the active one at once.
-    const p = await attempt(() => createProject({ name: name.trim(), description }));
+    const p = await attempt(() => createProject({ name: name.trim() }));
     setBusy(false);
     if (!p) return;
     if (onCreated) onCreated(p.id); else onClose();
@@ -103,10 +102,8 @@ export function CreateProjectDialog({ onClose, onCreated }: { onClose: () => voi
       <Button variant="primary" disabled={!name.trim() || busy} onClick={() => void submit()}>Create project</Button>
     </>}>
       <form onSubmit={e => { e.preventDefault(); void submit(); }}>
-        <Field label="Name"><input data-autofocus value={name} onChange={e => setName(e.target.value)} placeholder="e.g. Recipe Planner" maxLength={200} /></Field>
-        <Field label="Description" hint="Every agent receives it as part of the project briefing.">
-          <textarea rows={4} value={description} onChange={e => setDescription(e.target.value)} placeholder="What is this product or initiative?" />
-        </Field>
+        {/* Only the name: the idea itself is discussed and written up in Define. */}
+        <Field label="Name" hint="You'll describe and shape the idea in Define."><input data-autofocus value={name} onChange={e => setName(e.target.value)} placeholder="e.g. Recipe Planner" maxLength={200} /></Field>
       </form>
     </Dialog>
   );
