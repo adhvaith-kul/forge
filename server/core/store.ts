@@ -2,6 +2,7 @@
 import { type Db, newId, nowIso, json, tx } from '../db/index.ts';
 import type { Effort, LimitsReported, ProviderId, UsageMeasured } from '../providers/types.ts';
 import type { RoleIcon } from './role-icons.ts';
+import { DEFAULT_PROJECT_COLOR, DEFAULT_PROJECT_ICON, type ProjectColor, type ProjectIcon } from './project-icons.ts';
 
 export type Mode = 'manual' | 'auto' | 'settle';
 export type DiscussionStatus = 'active' | 'wrapping' | 'ended';
@@ -12,6 +13,8 @@ export interface Project {
   id: string; name: string; description: string; instructions: string; createdAt: string; archivedAt: string | null;
   /** Orchestrator work mode (docs/ORCHESTRATOR.md §6): off = no implementation agent may start for this project. */
   workMode: boolean;
+  /** The owner's chosen icon and its colour (fixed lists in project-icons.ts; a folder in neutral until chosen). */
+  icon: ProjectIcon; color: ProjectColor;
 }
 /** Tool-call rounds one reply may make, unless the group says otherwise (owner setting, 1–500). */
 export const DEFAULT_MAX_TOOL_ROUNDS = 40;
@@ -142,7 +145,7 @@ function merge<T extends object>(cur: T, patch: Partial<T>): T {
 
 const mapProject = (r: Row): Project => ({
   id: r.id, name: r.name, description: r.description, instructions: r.instructions, createdAt: r.created_at, archivedAt: r.archived_at,
-  workMode: !!r.work_mode,
+  workMode: !!r.work_mode, icon: r.icon ?? DEFAULT_PROJECT_ICON, color: r.color ?? DEFAULT_PROJECT_COLOR,
 });
 const mapGroup = (r: Row): Group => ({
   id: r.id, projectId: r.project_id, name: r.name, instructions: r.instructions, stage: (GROUP_STAGES as readonly string[]).includes(r.stage) ? r.stage : 'define',
@@ -193,10 +196,10 @@ export class Store {
   tx<T>(fn: () => T): T { return tx(this.db, fn); }
 
   // ---------- projects ----------
-  createProject(p: { name: string; description?: string; instructions?: string }): Project {
+  createProject(p: { name: string; description?: string; instructions?: string; icon?: ProjectIcon; color?: ProjectColor }): Project {
     const id = newId('p_');
-    this.db.prepare('INSERT INTO projects (id, name, description, instructions, created_at) VALUES (?,?,?,?,?)')
-      .run(id, p.name, p.description ?? '', p.instructions ?? '', nowIso());
+    this.db.prepare('INSERT INTO projects (id, name, description, instructions, icon, color, created_at) VALUES (?,?,?,?,?,?,?)')
+      .run(id, p.name, p.description ?? '', p.instructions ?? '', p.icon ?? DEFAULT_PROJECT_ICON, p.color ?? DEFAULT_PROJECT_COLOR, nowIso());
     return this.project(id)!;
   }
   project(id: string) { const r = this.db.prepare('SELECT * FROM projects WHERE id=?').get(id); return r ? mapProject(r) : undefined; }
@@ -226,10 +229,11 @@ export class Store {
     const r = this.db.prepare('SELECT g.project_id AS p FROM discussions d JOIN groups g ON g.id = d.group_id WHERE d.id=?').get(discussionId) as Row | undefined;
     return r?.p as string | undefined;
   }
-  updateProject(id: string, patch: Partial<Pick<Project, 'name' | 'description' | 'instructions'>>) {
+  updateProject(id: string, patch: Partial<Pick<Project, 'name' | 'description' | 'instructions' | 'icon' | 'color'>>) {
     const cur = this.project(id); if (!cur) throw new Error('project not found');
     const n = merge(cur, patch);
-    this.db.prepare('UPDATE projects SET name=?, description=?, instructions=? WHERE id=?').run(n.name, n.description, n.instructions, id);
+    this.db.prepare('UPDATE projects SET name=?, description=?, instructions=?, icon=?, color=? WHERE id=?')
+      .run(n.name, n.description, n.instructions, n.icon, n.color, id);
     return this.project(id)!;
   }
 

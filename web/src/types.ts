@@ -1,5 +1,6 @@
 // Mirrors of the server's JSON shapes (server/core/store.ts, server/providers/types.ts).
 import type { RoleIcon } from './roleIcons.ts';
+import type { ProjectColor, ProjectIcon } from './projectIcons.ts';
 export type Mode = 'manual' | 'auto' | 'settle';
 export type Effort = 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 export type ProviderId = 'chatgpt' | 'claude-cli' | 'openrouter' | 'fake';
@@ -13,6 +14,8 @@ export interface Project {
   activeRuns?: number;
   /** Work mode (docs/ORCHESTRATOR.md §6): when on, the CTO takes messages and may start agents. Off by default. */
   workMode?: boolean;
+  /** The owner's chosen icon and colour (web/src/projectIcons.ts): a folder in neutral until chosen. */
+  icon: ProjectIcon; color: ProjectColor;
 }
 /** The assembly-line stage a room belongs to (server/core/store.ts GROUP_STAGES): Product, Design, Engineering. */
 export type GroupStage = 'define' | 'design' | 'plan';
@@ -242,7 +245,7 @@ export interface UsageSums {
 export type UsageShares = Record<UsageField, number | null>;
 export interface UsageCell extends UsageSums { share: UsageShares }
 export interface ProjectUsage {
-  projectId: string; project: string; all: UsageCell; discussion: UsageCell | null; work: UsageCell | null;
+  projectId: string; project: string; icon: ProjectIcon; color: ProjectColor; all: UsageCell; discussion: UsageCell | null; work: UsageCell | null;
   models: { model: string; totals: UsageSums; all: UsageCell; discussion: UsageCell | null; work: UsageCell | null }[];
 }
 export interface ProviderProjectUsage { provider: ProviderId; totals: UsageSums; projects: ProjectUsage[] }
@@ -704,7 +707,7 @@ export interface ProjectBudgetView {
   check: BudgetCheck; pause: BudgetPause | null;
 }
 export interface GlobalBudgetView { settings: GlobalBudget; spend: { globalDaily: BudgetSpend } }
-export interface BudgetsView extends GlobalBudgetView { projects: (ProjectBudgetView & { projectId: string; name: string })[] }
+export interface BudgetsView extends GlobalBudgetView { projects: (ProjectBudgetView & { projectId: string; name: string } & Pick<Project, 'icon' | 'color'>)[] }
 /** The CTO's / an agent's blocked reasons from budgets (§3.6): a plan window at the stop-at percentage; a budget reached. */
 export type BudgetBlockedReason = 'plan_threshold' | 'budget_exhausted';
 export interface BudgetLogEntry<T> { seq: number; scope: string; before: T; after: T; at: string }

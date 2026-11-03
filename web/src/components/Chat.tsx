@@ -36,7 +36,7 @@ export function Chat(actions: ChatActions) {
 }
 
 /**
- * The room's header: the breadcrumb `◆ Project ▾ / Stage / Chapter n ▾` (the room's own name in the stage's tooltip; the
+ * The room's header: the breadcrumb `▢ Project ▾ / Stage / Chapter n ▾` (the room's own name in the stage's tooltip; the
  * chapter segment holds Wrap up and Close chapter), an optional view switch, the replies in progress (Stop only when the
  * conversation is not on screen; otherwise its activity line has it), the participants, and ⋯ with the room's own actions.
  */

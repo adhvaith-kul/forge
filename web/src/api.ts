@@ -12,6 +12,7 @@ import type { CodexAgentsView,
 } from './types.ts';
 import type { Appearance } from './theme.ts';
 import type { RoleIcon } from './roleIcons.ts';
+import type { ProjectColor, ProjectIcon } from './projectIcons.ts';
 import type { ChapterTurns } from './conversationMap.ts';
 
 export const token = document.querySelector<HTMLMetaElement>('meta[name="al-token"]')?.content ?? '';
@@ -76,8 +77,8 @@ export const api = {
 
   projects: (includeArchived = false) => call<{ projects: Project[] }>('GET', `/projects${includeArchived ? '?include=archived' : ''}`),
   project: (id: string) => call<{ project: Project; groups: GroupView['group'][] }>('GET', `/projects/${id}`),
-  createProject: (b: { name: string; description?: string }) => call<Project & { defaultsNotes?: string[] }>('POST', '/projects', b),
-  updateProject: (id: string, b: { name?: string; description?: string; instructions?: string; archived?: boolean }) =>
+  createProject: (b: { name: string; description?: string; icon?: ProjectIcon; color?: ProjectColor }) => call<Project & { defaultsNotes?: string[] }>('POST', '/projects', b),
+  updateProject: (id: string, b: { name?: string; description?: string; instructions?: string; icon?: ProjectIcon; color?: ProjectColor; archived?: boolean }) =>
     call<Project>('PATCH', `/projects/${id}`, b),
 
   group: (id: string) => call<GroupView>('GET', `/groups/${id}`),

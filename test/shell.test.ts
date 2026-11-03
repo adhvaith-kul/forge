@@ -1,5 +1,5 @@
 // The shell (docs/DESIGN.md → Shell): the sidebar's width and collapse (pure rules in web/src/layout.ts, remembered by
-// the store), the top bar's breadcrumb `◆ Project ▾ / Stage / Chapter n ▾`, toasts and the focus ring. The components
+// the store), the top bar's breadcrumb `▢ Project ▾ / Stage / Chapter n ▾`, toasts and the focus ring. The components
 // are .tsx (not loadable by node --test), so their structure is checked in the source, as in ui-consistency.test.ts.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -63,7 +63,7 @@ test('the sidebar\'s top is a quiet app row (◆ Assembly Line, ⌘K search, col
   assert.match(read('styles/shell.css'), /\.page-head \{[^}]*height: var\(--bar-h\);[^}]*border-bottom: 1px solid var\(--line-strong\);/);
 });
 
-test('breadcrumb: `◆ Project ▾ / Page / Object` in one ordered list; the project segment is the switcher, absent outside a project', () => {
+test('breadcrumb: `▢ Project ▾ / Page / Object` in one ordered list; the project segment is the switcher, absent outside a project', () => {
   const header = read('ui/PageHeader.tsx');
   const crumbs = /<nav className="crumbs" aria-label="Breadcrumb">\s*<ol>([\s\S]*?)<\/ol>/.exec(header)?.[1] ?? '';
   const order = [...crumbs.matchAll(/\{(project|title|object) && <li/g)].map(m => m[1]);
@@ -79,8 +79,9 @@ test('breadcrumb: `◆ Project ▾ / Page / Object` in one ordered list; the pro
   const menu = projects.slice(projects.indexOf('export function ProjectSwitcher'), projects.indexOf('export function useProjectShortcuts'));
   assert.match(menu, /<CrumbButton className="proj-switch"/);
   for (const item of ['MenuGroup label="Projects"', 'Find a project…', 'New project…', 'Project settings…', 'Archived projects']) assert.ok(menu.includes(item), item);
-  // Below a 900px page width the object hides and the project shows its mark only (a container query, no measuring).
-  assert.match(read('styles/shell.css'), /@container page \(max-width: 899px\) \{ \.crumb-object \{ display: none; \} \.proj-switch :is\(\.proj-switch-name, svg\) \{ display: none; \} \}/);
+  // Below a 900px page width the object hides and the project shows its icon only (a container query, no measuring).
+  // The project's icon (.pm) stays; the name and the chevron hide.
+  assert.match(read('styles/shell.css'), /@container page \(max-width: 899px\) \{ \.crumb-object \{ display: none; \} \.proj-switch :is\(\.proj-switch-name, svg:not\(\.pm\)\) \{ display: none; \} \}/);
 });
 
 test('chapter actions live in the breadcrumb\'s `Chapter n ▾` (decision 3); the header\'s "Close chapter…" button is gone', () => {

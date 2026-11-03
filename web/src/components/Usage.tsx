@@ -6,7 +6,7 @@ import { openSettings, openUsage, refreshUsageNow, setUsageDays, useStore } from
 import type { LimitWindow, LimitsSnapshot, OpenRouterUsage, ProjectUsage, ProviderId, ProviderProjectUsage, RecentRun, UsageCell, UsageField, UsageSums, UsageView } from '../types.ts';
 import { UsageBudgets } from './Budgets.tsx';
 import { LIMIT_RESET_LABEL, planLabel, providerLabel, usd } from '../lib.ts';
-import { Button, Card, CardRow, Chip, EmptyState, Icon, IconButton, LinkButton, Meter, SectionHeader, Segmented, SeriesSwatch, Status, cx, MenuItem, SERIES as UI_SERIES, type MeterTone, PageHeader } from '../ui/index.ts';
+import { Button, Card, CardRow, Chip, EmptyState, Icon, IconButton, LinkButton, Meter, SectionHeader, Segmented, SeriesSwatch, Status, cx, MenuItem, ProjectMark, SERIES as UI_SERIES, type MeterTone, PageHeader } from '../ui/index.ts';
 
 // ---------------------------------------------------------------------------------------------- formatting
 
@@ -433,7 +433,7 @@ function ProviderProjects({ block }: { block: ProviderProjectUsage }) {
                 <td>
                   <Button variant="more" size="sm" className="proj-toggle" aria-expanded={isOpen} onClick={() => toggle(p.projectId)}
                     aria-label={`${isOpen ? 'Hide' : 'Show'} models for ${p.project}`} />
-                  <strong>{p.project}</strong>
+                  <ProjectMark p={p} /><strong>{p.project}</strong>
                 </td>
                 <td className="num">{nf.format(p.all.runs)}</td>
                 {fields.map(f => <ShareCell key={f} cell={p.all} field={f} whole={t} of={`${label}`} />)}
