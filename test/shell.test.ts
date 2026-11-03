@@ -78,7 +78,8 @@ test('breadcrumb: `▢ Project ▾ / Page / Object` in one ordered list; the pro
   const projects = read('components/Projects.tsx');
   const menu = projects.slice(projects.indexOf('export function ProjectSwitcher'), projects.indexOf('export function useProjectShortcuts'));
   assert.match(menu, /<CrumbButton className="proj-switch"/);
-  for (const item of ['MenuGroup label="Projects"', 'Find a project…', 'New project…', 'Project settings…', 'Archived projects']) assert.ok(menu.includes(item), item);
+  assert.ok(!menu.includes('Find a project…'), 'finding a project is Search, not a switcher item');
+  for (const item of ['MenuGroup label="Projects"', 'New project…', 'Project settings…', 'Archived projects']) assert.ok(menu.includes(item), item);
   // Below a 900px page width the object hides and the project shows its icon only (a container query, no measuring).
   // The project's icon (.pm) stays; the name and the chevron hide.
   assert.match(read('styles/shell.css'), /@container page \(max-width: 899px\) \{ \.crumb-object \{ display: none; \} \.proj-switch :is\(\.proj-switch-name, svg:not\(\.pm\)\) \{ display: none; \} \}/);
