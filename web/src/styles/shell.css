@@ -51,6 +51,8 @@
 :is(.page-head, .cl-bar, .sv-panel-head) :is(.btn-sm, .chip, .select-trigger.is-sm) { height: var(--row); }
 :is(.page-head, .cl-bar, .sv-panel-head) .icon-btn { width: var(--row); height: var(--row); }
 .page-head-actions { display: flex; align-items: center; gap: var(--gx-4); flex: none; }
+/* A room's chapter actions (Wrap up, Close chapter): two quiet icon buttons side by side. */
+.chapter-actions { display: inline-flex; align-items: center; gap: var(--gx-2); }
 .page-head-activity { display: inline-flex; align-items: center; gap: 1ch; flex: none; font-size: var(--text-small); color: var(--ink-2); }
 .page-head-live { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
 /* Counts after a tab or filter: a plain number in ink-3; amber when it waits for you. */

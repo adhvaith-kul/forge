@@ -7,8 +7,9 @@
 import { activeProject, openRoomView, useStore, type StageId } from '../store.ts';
 import { PlanRoom } from './Plan.tsx';
 import { STAGE_NAME, STAGE_NUMBER } from '../routes.ts';
-import { Button, EmptyState, HeaderActivity, OutputChip, PageHeader, ChatLayout, useChatView, type PageHeaderViews } from '../ui/index.ts';
-import { ChapterCrumb, RoomConversation, RoomParticipants, roomMenuItems, useRoomActivity, useRoomShortcuts } from './RoomConversation.tsx';
+import { Button, EmptyState, HeaderActivity, OutputChip, PageHeader, ChatLayout, useChatView, useWidth, type PageHeaderViews } from '../ui/index.ts';
+import { ChapterActions, ChapterCrumb, RoomConversation, RoomParticipants, roomMenuItems, useRoomActivity, useRoomShortcuts } from './RoomConversation.tsx';
+import { chapterActionsFolded } from '../layout.ts';
 import { DefineWelcome, SpecWorkspace } from './Spec.tsx';
 import { CHAT_LAYOUTS } from '../chatLayouts.ts';
 import { specChip } from '../outputChips.ts';
@@ -37,8 +38,9 @@ export function Chat(actions: ChatActions) {
 
 /**
  * The room's header: the breadcrumb `▢ Project ▾ / Stage / Chapter n ▾` (the room's own name in the stage's tooltip; the
- * chapter segment holds Wrap up and Close chapter), an optional view switch, the replies in progress (Stop only when the
- * conversation is not on screen; otherwise its activity line has it), the participants, and ⋯ with the room's own actions.
+ * chapter segment switches chapters), an optional view switch, the replies in progress (Stop only when the conversation
+ * is not on screen; otherwise its activity line has it), the agents' avatar stack, the chapter actions (Wrap up, Close
+ * chapter: icon buttons, in ⋯ below the fold width), and ⋯ with the room's own actions.
  */
 export function RoomHeader({ stage, actions, views, conversationVisible, extra, meta }: {
   stage: StageId; actions: ChatActions; views?: PageHeaderViews<string>; conversationVisible: boolean; extra?: ReactNode; meta?: string;
@@ -46,15 +48,17 @@ export function RoomHeader({ stage, actions, views, conversationVisible, extra, 
   const room = useStore(s => openRoomView(s));
   const groupView = useStore(s => s.groupView);
   const activity = useRoomActivity();
+  const [headRef, headW] = useWidth();
+  const folded = chapterActionsFolded(headW);
   return (
-    <PageHeader n={STAGE_NUMBER[stage]} title={STAGE_NAME[stage]} titleTip={`${room?.name ?? groupView?.group.name ?? ''} chat`}
+    <PageHeader headRef={headRef} n={STAGE_NUMBER[stage]} title={STAGE_NAME[stage]} titleTip={`${room?.name ?? groupView?.group.name ?? ''} chat`}
       object={<ChapterCrumb />}
       views={views} meta={meta}
       activity={<HeaderActivity count={activity.count} label={activity.count === 1 ? 'reply' : 'replies'}
         onStop={conversationVisible ? undefined : activity.stop} />}
-      actions={<>{extra}<RoomParticipants onSettings={actions.onSettings} /></>}
+      actions={<>{extra}<RoomParticipants onSettings={actions.onSettings} />{!folded && <ChapterActions />}</>}
       menuLabel="Chat actions"
-      menu={() => roomMenuItems({ onBriefing: actions.onBriefing, onSettings: () => actions.onSettings() })} />
+      menu={() => roomMenuItems({ onBriefing: actions.onBriefing, onSettings: () => actions.onSettings(), chapterActions: folded })} />
   );
 }
 

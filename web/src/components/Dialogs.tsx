@@ -106,7 +106,7 @@ export function CreateProjectDialog({ onClose, onCreated }: { onClose: () => voi
     </>}>
       <form onSubmit={e => { e.preventDefault(); void submit(); }}>
         {/* Only the name: the idea itself is discussed and written up in Define. */}
-        <Field label="Name" hint="You'll describe and shape the idea in Define." leading={<ProjectIconPicker value={look} onChange={setLook} />}><input data-autofocus value={name} onChange={e => setName(e.target.value)} placeholder="e.g. Recipe Planner" maxLength={200} /></Field>
+        <Field label="Name" leading={<ProjectIconPicker value={look} onChange={setLook} />}><input data-autofocus value={name} onChange={e => setName(e.target.value)} placeholder="e.g. Recipe Planner" maxLength={200} /></Field>
       </form>
     </Dialog>
   );

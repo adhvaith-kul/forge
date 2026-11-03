@@ -146,7 +146,7 @@ test('Inbox lifecycle: chapter titles, document versions and knowledge appear on
 
     // A design document draft is a design_version in Design; approving the head clears it.
     const design = await t.room('design');
-    const doc = (await t.api(`/projects/${t.project.id}/documents`, { method: 'POST', body: { title: 'Design', content: '# Design\n', groupId: design.group.id } })).body;
+    const doc = t.app.artifacts.create({ projectId: t.project.id, groupId: design.group.id, title: 'Design', content: '# Design\n', authorKind: 'agent' });
     t.app.db.prepare("UPDATE artifacts SET kind='design' WHERE id=?").run(doc.artifact.id);
     items = (await inbox()).items;
     assert.deepEqual(items.map((i: any) => [i.kind, i.stage, i.number, i.approvedNumber]), [['design_version', 'design', 1, null]]);

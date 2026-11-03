@@ -35,3 +35,11 @@ export function parseSidebar(raw: unknown): SidebarPref {
 
 /** Whether the sidebar is collapsed in this mode: only the full and rail modes collapse (the overlay is closed by default). */
 export const sidebarCollapsed = (mode: SidebarMode, pref: SidebarPref) => mode !== 'overlay' && pref.collapsed;
+
+/**
+ * A room's page header folds its chapter actions (Wrap up, Close chapter) into ⋯ below this **page** width: the same
+ * width where the breadcrumb's object (`Chapter n ▾`) and the project's name hide (shell.css, `@container page`).
+ */
+export const HEADER_FOLD = 900;
+/** Whether the chapter actions sit in ⋯ rather than in the header, for a measured page width (0 = not measured yet). */
+export const chapterActionsFolded = (pageW: number) => pageW > 0 && pageW < HEADER_FOLD;

@@ -42,13 +42,11 @@ export function registerKnowledgeRoutes(r: Router, deps: KnowledgeDeps) {
       })),
     };
   });
-  r.post('/projects/:id/documents', ({ params, body }) => {
+  // Documents come only from the stage's lead agent (single writer: its create_document tool). The owner edits, renames
+  // and approves them but never creates one, so the owner's create path refuses.
+  r.post('/projects/:id/documents', ({ params }) => {
     must(store.project(params.id), 'project');
-    const res = wrap(() => artifacts.create({ projectId: params.id, groupId: body.groupId ?? null, discussionId: body.discussionId ?? null,
-      title: text(body.title ?? 'Untitled', 'title', 200), content: text(body.content ?? '', 'content'), authorKind: 'owner',
-      kind: body.kind === undefined ? undefined : String(body.kind) }));
-    changed(res.artifact.id);
-    return res;
+    throw new HttpError(403, "Documents are written by the stage's lead agent. You can edit and approve them.");
   });
   r.get('/documents/:id', ({ params }) => {
     const a = must(artifacts.get(params.id), 'document');
