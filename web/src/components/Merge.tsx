@@ -1,5 +1,6 @@
 // Merging (docs/ORCHESTRATOR.md §8 O4): the owner's merge card (Review inbox, Work "Needs you", ticket details),
 // the project's merge feed with revert, and the settings for reviews and merging. Every value is a server field.
+import { ModelName } from './ModelName.tsx';
 import { useEffect, useState } from 'react';
 import { api } from '../api.ts';
 import { attempt, loadReview, refreshTickets, toast, useStore } from '../store.ts';
@@ -19,6 +20,8 @@ export const MERGE_STATUS: Record<MergeStatus, { label: string; kind: StatusKind
   reverted: { label: 'Reverted', kind: 'neutral' },
 };
 export const REVIEWER_LABEL: Record<ReviewerKind, string> = { gpt: 'ChatGPT', claude: 'Claude', openrouter: 'OpenRouter' };
+/** Whose model catalog names a reviewer's model. */
+const REVIEWER_PROVIDER: Record<ReviewerKind, string> = { gpt: 'chatgpt', claude: 'claude-cli', openrouter: 'openrouter' };
 /** A reviewer's name: a rule reviewer by its role (Designer, Security), a selected reviewer by its kind ("ChatGPT reviewer"). */
 export const reviewerLabel = (r: { reviewer: string; role?: string | null }) =>
   r.role && r.role in REVIEW_ROLE_LABEL ? REVIEW_ROLE_LABEL[r.role as keyof typeof REVIEW_ROLE_LABEL] : `${REVIEWER_LABEL[r.reviewer as ReviewerKind] ?? r.reviewer} reviewer`;
@@ -97,7 +100,7 @@ export function MergeCardView({ m, compact }: { m: MergeCard; compact?: boolean 
               {m.reviews.map((r, i) => (
                 <li key={i}>
                   <span className={cx('merge-verdict', `is-${r.status}`)}>{r.status === 'approved' ? '✓' : r.status === 'changes' ? '✗' : '·'}</span>{' '}
-                  <strong>{reviewerLabel(r)}</strong> <span className="hint">{r.model}</span> {REVIEW_STATUS[r.status] ?? r.status}
+                  <strong>{reviewerLabel(r)}</strong> <span className="hint"><ModelName provider={REVIEWER_PROVIDER[r.reviewer as ReviewerKind] ?? ''} id={r.model} /></span> {REVIEW_STATUS[r.status] ?? r.status}
                   {r.flagForOwner && <span className="merge-flag" data-tip={r.flagReason ?? undefined}> · flagged for you{r.flagReason ? `: ${r.flagReason}` : ''}</span>}
                   {r.findings.length > 0 && (
                     <ul className="tk-findings">{r.findings.map((f, j) => (

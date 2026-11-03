@@ -18,7 +18,7 @@
 // - Reasoning effort is sent only when the model's supported_parameters includes 'reasoning' and the
 //   value is one OpenRouter accepts; anything else fails with 'effort_unsupported' (never dropped).
 import type {
-  Effort, LimitsReported, ModelCatalog, ModelInfo, ProviderAdapter, ProviderStatus, ToolCall,
+  Effort, ImageSupport, LimitsReported, ModelCatalog, ModelInfo, ProviderAdapter, ProviderStatus, ToolCall,
   ToolResult, TurnEvent, TurnRequest, UsageMeasured,
 } from '../types.ts';
 import { ModelMismatchError } from '../types.ts';
@@ -277,12 +277,24 @@ export class OpenRouterAdapter implements ProviderAdapter {
       notes.push(sp === undefined ? 'Tool support not reported' : sp.includes('tools') ? 'Tools: supported' : 'Tools: not supported');
       notes.push('Billed to your OpenRouter credits');
       const info: ModelInfo = { id: item.id, displayName: typeof item.name === 'string' && item.name ? item.name : item.id, notes };
+      // architecture.input_modalities, as OpenRouter lists it; absent = not reported.
+      const modalities = (item.architecture as Record<string, unknown> | undefined)?.input_modalities;
+      if (Array.isArray(modalities)) info.imageInput = modalities.includes('image');
       if (sp !== undefined) info.efforts = sp.includes('reasoning') ? [...OPENROUTER_EFFORTS] : [];
       models.push(info);
     }
     const catalog: ModelCatalog = { provider: 'openrouter', models, fetchedAt: new Date(this.now()).toISOString(), source: 'provider' };
     this.catalog = { at: this.now(), catalog, raw };
     return catalog;
+  }
+
+  /**
+   * Images in the input when the catalog lists image input for the model. Never in tool results: chat-completions tool
+   * messages carry text only.
+   */
+  async imageSupport(model: string): Promise<ImageSupport> {
+    const m = (await this.listModels().catch(() => undefined))?.models.find((x) => x.id === model);
+    return { input: m?.imageInput === true, toolResults: false };
   }
 
   private async rawModel(id: string): Promise<RawModel | undefined> {
@@ -365,7 +377,10 @@ export class OpenRouterAdapter implements ProviderAdapter {
 
     const messages: Msg[] = [
       { role: 'system', content: req.instructions },
-      ...req.input.map((m) => ({ role: m.role, content: m.text })),
+      // A user item with images: OpenAI-style content parts, the text then one image_url (a data URL) per image.
+      ...req.input.map((m) => ({ role: m.role, content: m.role === 'user' && m.images?.length
+        ? [{ type: 'text', text: m.text }, ...m.images.map((im) => ({ type: 'image_url', image_url: { url: `data:${im.mime};base64,${im.base64}` } }))]
+        : m.text })),
     ];
     const accepted = new Set([req.model, ...(model.canonicalSlug ? [model.canonicalSlug] : [])]);
     const maxRounds = req.maxToolRounds ?? this.defaultMaxToolRounds;

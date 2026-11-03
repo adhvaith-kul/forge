@@ -2,7 +2,7 @@
 // Read tools are side-effect free. A room's document has one writer, its lead (writer.ts): only the writer edits it
 // (edit_document, create_document) and decides on proposals; everyone else proposes (propose_edit). Knowledge is
 // only ever proposed; the owner approves it and document versions.
-import type { ToolCall, ToolResult, ToolSpec } from '../providers/types.ts';
+import type { ImageData, ToolCall, ToolResult, ToolSpec } from '../providers/types.ts';
 import type { Store, Run, Discussion, Participant } from './store.ts';
 import type { Artifacts } from './artifacts.ts';
 import { KB_KINDS, type Knowledge, type KbKind } from './knowledge.ts';
@@ -11,7 +11,18 @@ import { frameMessage } from './context.ts';
 import { arg, clip, count, join, label, quoted, sectionDetail, type ToolLabel, type ToolOutcome } from './toolLabel.ts';
 import { documentWriter, isWriter, notWriterMessage, roomWriter } from './writer.ts';
 
-export interface ToolCtx { projectId: string; groupId: string; discussionId: string; participantId: string; runId: string; runKind: 'reply' | 'synthesis' | 'chapter' }
+export interface ToolCtx {
+  projectId: string; groupId: string; discussionId: string; participantId: string; runId: string; runKind: 'reply' | 'synthesis' | 'chapter';
+  /** The run's adapter hands images in tool results to its model (ImageSupport.toolResults). Absent = no. */
+  imageResults?: boolean;
+}
+/** A tool's output with images (read_source on an image); only returned when `ToolCtx.imageResults` is set. */
+export interface ToolOutput { text: string; images: ImageData[] }
+/** A tool's text (without its images). */
+export const outputText = (out: string | ToolOutput) => typeof out === 'string' ? out : out.text;
+/** A tool's return value as the provider-neutral result. */
+export const toolResult = (callId: string, out: string | ToolOutput): ToolResult =>
+  typeof out === 'string' ? { callId, output: out } : { callId, output: out.text, images: out.images };
 /** The only tool a chapter run (the lead's title and summary) has; it is not offered on any other run. */
 export const CHAPTER_TOOL = 'chapter_summary';
 
@@ -20,7 +31,7 @@ export const SYNTHESIS_KINDS = ['decision', 'question', 'disagreement'];
 
 export interface AppTool {
   spec: ToolSpec;
-  run(args: any, ctx: ToolCtx): string | Promise<string>;
+  run(args: any, ctx: ToolCtx): string | ToolOutput | Promise<string | ToolOutput>;
   /**
    * How a call reads in the reply's Activity panel (toolLabel.ts), built from the call's own arguments and the objects
    * they name, at record time. Called when the call starts (no outcome) and again with its outcome when it finishes.
@@ -362,11 +373,11 @@ const artifactsHelpers = { findSection, hashText };
 /** Adapts the tool list to the engine's ToolProvider interface, with per-run context. */
 export function toolProvider(store: Store, tools: () => AppTool[], onChange?: (ctx: ToolCtx, toolName: string) => void): ToolProvider {
   return {
-    forRun({ run, discussion, participant, projectId }: { run: Run; discussion: Discussion; participant: Participant; projectId: string }) {
+    forRun({ run, discussion, participant, projectId, imageResults }: { run: Run; discussion: Discussion; participant: Participant; projectId: string; imageResults?: boolean }) {
       // A chapter run gets exactly the chapter_summary tool; every other run gets everything else.
       const list = tools().filter(t => (run.kind === 'chapter') === (t.spec.name === CHAPTER_TOOL));
       const ctx: ToolCtx = { projectId, groupId: discussion.groupId, discussionId: discussion.id, participantId: participant.id, runId: run.id,
-        runKind: run.kind };
+        runKind: run.kind, imageResults };
       const byName = new Map(list.map(t => [t.spec.name, t]));
       return {
         tools: list.map(t => t.spec),
@@ -377,7 +388,7 @@ export function toolProvider(store: Store, tools: () => AppTool[], onChange?: (c
             const args = typeof call.arguments === 'string' ? JSON.parse(call.arguments || '{}') : call.arguments ?? {};
             const output = await t.run(args, ctx);
             if (/^(propose_|create_|edit_|(accept|reject)_proposal|roadmap_(?!read)|mockup_(create|update))/.test(t.spec.name)) onChange?.(ctx, t.spec.name);
-            return { callId: call.id, output };
+            return toolResult(call.id, output);
           } catch (e) {
             return { callId: call.id, output: `Error: ${(e as Error).message}`, isError: true };
           }

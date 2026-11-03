@@ -558,6 +558,12 @@ OS): the ring stands still, the dots hold at full strength, the star is still, `
   one row per agent (the intro card's `AgentRow`: mark, name, a **Lead** tag, role; then provider · model · effort and
   how it replies), the lead first. A row opens that agent's model settings (and Edit role…); **Manage agents…** opens
   Chat settings › Agents (add, edit, remove).
+- **Model names** (owner, Nov 2026: friendly names, raw ID in the tooltip): wherever a model is shown to the owner — the
+  agent rows (intro card, agents popover), Chat default in chat settings, a reply's model on hover, a running reply's
+  name tooltip, the reviewers on Merge, the Usage tables — it is the provider catalog's display name for the exact model
+  id (`modelNames.ts` `modelName`, `<ModelName>`; catalogs fetched once per provider, `catalogs.ts`), e.g. "Claude
+  Opus 4.5", with the raw id in the tooltip. Until the catalog has loaded, or when it has no name for that id, the raw
+  id itself: an explicit fallback, never a reworded id.
 - **Activity:** `HeaderActivity` — "● n replies" (rooms) or "● n agents working" (Build). In a room the activity line
   above the message box is the one Stop; the header adds Stop only when the conversation is not on screen.
 - **Settings** puts its sections (Appearance, Themes, Accounts, Defaults, Budgets, Shortcuts and data) in the bar's view tabs,
@@ -698,7 +704,7 @@ bar, all in one column (Alignment, A1–A6); the CTO's conversation (`build/Cto.
   prefill it.
 - **Attachments** (Claude.ai's file chips): **+ › Upload files**, dropping files on the box (a dashed accent frame says
   what dropping does) or pasting a file attaches it. Each file is checked before any byte is sent (`uploads.ts`: the
-  types sources support — PDF, Word .docx, Markdown, plain text — and 50 MB; anything else is named in a "Not attached"
+  types sources support — PDF, Word .docx, Markdown, plain text, PNG, JPEG, GIF and WebP images — and 50 MB (images 3.75 MB); anything else is named in a "Not attached"
   bar), then uploaded through the sources endpoint with the chat's group id, so it lands in the project's Sources
   (Library) like any upload. In the box a chip shows the type's file icon, the name, the size — or, while uploading, the
   share sent (a 2px accent bar, `role="progressbar"`) — and × (removing a file this upload added deletes it from Sources
@@ -712,6 +718,32 @@ bar, all in one column (Alignment, A1–A6); the CTO's conversation (`build/Cto.
   sources — read them with read_source {source_id} or search_sources: "title" [src_…] (file name); …" — written from the
   recorded link, never parsed from the text; their existing source tools (`list_sources`, `search_sources`,
   `read_source`, scoped to the project and the chat's group) read them. Links are pasted as text (no URL fetching).
+- **Images** (owner, Nov 2026: accept images, not CSV): PNG, JPEG, GIF and WebP — the exact MIME list and the matching
+  extension in the browser (`uploads.ts` `IMAGE_TYPES`), the extension confirmed by the format's signature on the server
+  (`extract.ts` `detectKind`) — through the same + › Upload files, drop and paste; a pasted image (a screenshot) is named
+  "Pasted image n.png" (its type's extension). Images are at most **3.75 MB** (`MAX_IMAGE_BYTES`, smaller than
+  documents' 50 MB): Claude's API refuses an image over 5 MB once base64-encoded, the tightest provider limit. **A large
+  image is shrunk in the browser before upload** (owner, Nov 2026, like ChatGPT and Claude.ai; every attach route, the
+  Library's too): one fixed rule, `uploads.ts` `shrinkPlan` — a long side over 2000px is scaled to 2000px (same ratio)
+  on a canvas and re-encoded in its own format (PNG stays PNG; JPEG and WebP at 0.9); still over 3.75 MB (or within
+  2000px but over 3.75 MB) → JPEG 0.85, then 0.7; still over → refused ("larger than 3.75 MB"). An image within 2000px
+  and 3.75 MB uploads unchanged. A GIF is never resized (a canvas would drop its frames): over 3.75 MB it is refused,
+  saying so. The file keeps its name, its extension changed if the format did; the chip shows the size sent. An image
+  is a source like any other (Library › Sources, with a 40px thumbnail and "Image" in place of passages; its page shows
+  the image) but has no text: nothing is chunked, and `search_sources` skips image MIME types. In the box its chip shows
+  a thumbnail; in the sent message a 120×90 thumbnail; both open the **image viewer** (a large dialog with the whole
+  image, its file name and size, and Open in Sources). Whether a source is an image is decided by its MIME type only.
+  **The agents see it** when their provider and model take images (`ProviderAdapter.imageSupport`, explicit per
+  provider): Claude CLI — every model; the image goes as an Anthropic base64 `image` content block in the stream-json
+  user message, and read_source's result as MCP `image` content. ChatGPT — when the `/models` row's `input_modalities`
+  includes "image"; the image goes as an `input_image` (data URL) in the user message, and read_source's result as an
+  `input_image` in `function_call_output`. OpenRouter — when the model's `architecture.input_modalities` includes
+  "image"; `image_url` parts in the user message; never in tool results (chat-completions tool messages are text).
+  Not reported = no. The attachments line says per image "image, attached to this message", "this model can't view
+  images", or "not attached to this turn (over 20 MB of images)" (newest messages' images first, `MAX_TURN_IMAGE_BYTES`);
+  read_source on an image returns the image, or says the model can't view images. In the box, an image chip names the
+  recipients whose model's catalog entry doesn't report image input ("· GPT can't see images", the model in the
+  tooltip).
 - **Confirm bar:** while a closed chapter waits, a bar above the message box (amber border) says "Chapter n closed.
   <Lead> proposes “title”." with **Confirm**, **Edit…** and **Skip** — all secondary: the page's one strong button is
   the stage's own action (G8).

@@ -288,6 +288,17 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .file-chip .icon-btn { flex: none; }
 .file-chip .icon-btn:hover:not(:disabled) { background: var(--surface-hover); }
 .file-chip-bar { position: absolute; left: 0; bottom: 0; height: 2px; width: calc(var(--share, 0) * 100%); background: var(--accent); transition: width var(--t-fast) linear; }
+/* Images (Message box → Attachments): a thumbnail in place of the type's icon, cover-cropped; it opens the image viewer.
+   The note says which recipients' models can't take images. */
+.image-thumb { display: block; overflow: hidden; background: var(--surface-hover); }
+.image-thumb > img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.file-chip.is-image { padding-left: var(--s-1); }
+.file-chip-thumb { flex: none; display: block; width: 28px; height: 28px; border-radius: calc(var(--r-control) - 2px); overflow: hidden; }
+.file-chip-thumb .image-thumb { width: 100%; height: 100%; }
+.file-chip-note { color: var(--ink-2); }
+.msg-image { display: block; width: 120px; height: 90px; border-radius: var(--r-control); overflow: hidden; box-shadow: inset 0 0 0 1px var(--line-strong); }
+.msg-image .image-thumb { width: 100%; height: 100%; }
+.msg-image:hover .image-thumb > img { opacity: .92; }
 /* Files dragged over the box: a dashed frame over it (the accent) with what dropping does. */
 .composer-drop { position: absolute; inset: 0; z-index: 2; display: flex; align-items: center; justify-content: center; gap: 1ch; pointer-events: none;
   border: 2px dashed var(--accent); border-radius: inherit; background: color-mix(in srgb, var(--surface-hover) 92%, transparent); color: var(--ink); font-size: var(--text-ui); }
@@ -460,6 +471,14 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .source-list > li { border-top: 1px solid var(--line); }
 .source-list > li:last-child { border-bottom: 1px solid var(--line); }
 .source-row, .repo-row { width: 100%; display: flex; align-items: flex-start; gap: 2ch; padding: var(--py-6) 1ch; }
+.source-thumb { flex: none; width: 40px; height: 40px; border-radius: var(--r-control); box-shadow: inset 0 0 0 1px var(--line); }
+.source-image { display: block; align-self: flex-start; max-width: 100%; border-radius: var(--r-card); overflow: hidden; box-shadow: inset 0 0 0 1px var(--line); }
+.source-image .image-thumb { width: min(480px, 100%); aspect-ratio: 4 / 3; }
+.source-image .image-thumb > img { object-fit: contain; }
+/* The image viewer: the whole image, fitted to the dialog (never cropped or upscaled past its size). */
+.image-viewer .dialog-body { padding: 0; }
+.image-viewer-frame { display: grid; place-items: center; min-height: 200px; background: var(--canvas); }
+.image-viewer-frame > img { display: block; max-width: 100%; max-height: 70vh; object-fit: contain; }
 .file-icon { flex: none; display: grid; place-items: center; width: 16px; height: 20px;
   font-size: var(--text-micro); color: var(--ink-2); text-transform: lowercase; }
 .source-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--py-2) var(--gx-2); }

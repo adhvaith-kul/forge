@@ -2,7 +2,7 @@
 // Every automatic (agent-to-agent) launch is gated here, in code — never by prompt alone.
 // Budget and stop semantics adapted from Parley (MIT, see NOTICE).
 import { createHash } from 'node:crypto';
-import type { Effort, ProviderAdapter, ProviderId, ToolCall, ToolSpec, ToolExecutor, TurnEvent } from '../providers/types.ts';
+import { NO_IMAGES, type Effort, type ImageData, type ProviderAdapter, type ProviderId, type ToolCall, type ToolSpec, type ToolExecutor, type TurnEvent } from '../providers/types.ts';
 import { nowIso } from '../db/index.ts';
 import { buildTurn, type ContextDeps } from './context.ts';
 import { findMentions, ownerRecipients, parseControlTokens, parseOwnerCommand } from './mentions.ts';
@@ -22,7 +22,8 @@ const STATEFUL: ReadonlySet<ProviderId> = new Set(['claude-cli']);
 
 export interface ToolProvider {
   /** Tools available to a participant for this run (retrieval, proposals...). */
-  forRun(ctx: { run: Run; discussion: Discussion; participant: Participant; projectId: string }): RunTools | undefined;
+  /** `imageResults`: the run's adapter hands images in tool results to its model. */
+  forRun(ctx: { run: Run; discussion: Discussion; participant: Participant; projectId: string; imageResults?: boolean }): RunTools | undefined;
 }
 export interface RunTools {
   tools: ToolSpec[];
@@ -44,6 +45,8 @@ export interface EngineOptions {
    * for the writer, the pending proposals to decide; for a proposer, its own proposals' statuses.
    */
   documentLine?: (discussionId: string, participantId: string) => string | undefined;
+  /** An image source's bytes, for images attached to the owner's messages (Sources.image). Absent = images aren't sent. */
+  image?: (sourceId: string) => ImageData | undefined;
   /** Extra metadata for an agent's message, e.g. the document versions its run wrote. */
   annotate?: (run: Run) => Partial<MessageMeta>;
   /** Owner-explicit skills (`/skill-name` in the triggering owner message) → text added to the turn. */
@@ -490,9 +493,13 @@ export class Engine {
         await adapter.closeSession(sessionKey(d.id, p.id, existing.fingerprint)).catch(() => {});
         if (stateful) this.notice(d.id, `${p.name}'s settings changed, so ${p.name} started afresh with a summary of this chapter so far.`);
       }
+      // Images: what the adapter says this model takes (never assumed); the owner's attached images go with the turn.
+      const imageSupport = await adapter.imageSupport?.(run.modelRequested).catch(() => NO_IMAGES) ?? NO_IMAGES;
+      const image = this.opts.image;
       const packet = buildTurn(deps, {
         messages, cursorSeq: freshSession ? 0 : existing!.cursorSeq, stateful, freshSession,
         note: { run, trigger, budgetLeft, documentLine: this.opts.documentLine?.(d.id, p.id) }, maxChars: this.opts.transcriptChars,
+        images: image ? { supported: imageSupport.input, load: image } : undefined,
       });
       if (trigger.authorKind === 'owner' && this.opts.expandSkills) {
         const extra = this.opts.expandSkills(trigger.text);
@@ -505,7 +512,7 @@ export class Engine {
         this.store.upsertSession({ discussionId: d.id, participantId: p.id, provider: p.provider, providerSessionId: null,
           model: run.modelRequested, effort: run.effort, cursorSeq: 0, fingerprint: fp });
       }
-      const tools = this.opts.tools?.forRun({ run, discussion: d, participant: p, projectId: project.id });
+      const tools = this.opts.tools?.forRun({ run, discussion: d, participant: p, projectId: project.id, imageResults: imageSupport.toolResults });
       active.timer = setTimeout(() => {
         errorInfo = { code: 'timeout', message: `No result after ${Math.round(this.opts.runTimeoutMs / 60000)} min` };
         active.controller.abort();

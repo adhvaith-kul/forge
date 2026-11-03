@@ -17,6 +17,11 @@ export interface ModelInfo {
   codexEfforts?: Effort[];
   /** Free-form notes, e.g. "may bill usage credits". */
   notes?: string[];
+  /**
+   * Whether the model takes image input, as the provider's catalog reports it (ChatGPT `input_modalities`, OpenRouter
+   * `architecture.input_modalities`; Claude Code: every model). `undefined` = not reported, treated as no.
+   */
+  imageInput?: boolean;
 }
 
 export interface ModelCatalog {
@@ -34,14 +39,31 @@ export interface ToolSpec {
 }
 
 export interface ToolCall { id: string; name: string; arguments: unknown }
-export interface ToolResult { callId: string; output: string; isError?: boolean }
+/** An image handed to a model: an image source's bytes (base64) and exact MIME type. */
+export interface ImageData { mime: string; base64: string }
+export interface ToolResult {
+  callId: string; output: string; isError?: boolean;
+  /** Images returned with the text (read_source on an image), only when the adapter said it takes them (ImageSupport). */
+  images?: ImageData[];
+}
 export type ToolExecutor = (call: ToolCall) => Promise<ToolResult>;
 
 /** One conversational input item, already speaker-framed by the context builder. */
 export interface InputItem {
   role: 'user' | 'assistant';
   text: string;
+  /** Images attached to the owner's messages in this item (user items only; only for adapters that take them). */
+  images?: ImageData[];
 }
+
+/** What an adapter can hand a model as images, for one model. Explicit per provider; never guessed. */
+export interface ImageSupport {
+  /** Images in the turn's input (the owner's attached images). */
+  input: boolean;
+  /** Images in a tool result (read_source on an image). */
+  toolResults: boolean;
+}
+export const NO_IMAGES: ImageSupport = { input: false, toolResults: false };
 
 export interface TurnRequest {
   /** Stable key of the provider session (discussion + participant). */
@@ -113,6 +135,8 @@ export interface ProviderAdapter {
    * table keyed by tool name; undefined for names it doesn't know. App tools describe themselves (core/tools.ts).
    */
   describeTool?(call: ToolCall, ctx: { repoDir?: string }): ToolLabel | undefined;
+  /** Whether this model can be given images (in the input, in tool results). Absent = no images at all. */
+  imageSupport?(model: string): Promise<ImageSupport>;
   /** Drop any native session state for this key (e.g. model change, new discussion). */
   closeSession(sessionKey: string): Promise<void>;
   shutdown(): Promise<void>;

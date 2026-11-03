@@ -4,6 +4,7 @@
 // in the page header: ChapterCrumb (the breadcrumb's `Chapter n ▾`, the chapter switcher), ChapterActions (Wrap up and
 // Close chapter as icon buttons), RoomParticipants (the agents' avatar stack), roomMenuItems (⋯) and useRoomShortcuts.
 // It shows the store's open room and chapter (selectGroup / openStage); nothing here picks a room by itself.
+import { ModelName } from './ModelName.tsx';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api } from '../api.ts';
 import {
@@ -367,7 +368,7 @@ function AgentRow({ p, lead, d, state }: { p: Participant; lead: boolean; d?: Di
         {state && <span className={`agent-state-text is-${state}`}>{STATE_LABEL[state]}</span>}
       </span>
       <span className="agent-row-facts">
-        <span>{providerLabel(p.provider)} · {model}{effort ? ` · ${EFFORT_LABEL[effort] ?? effort}` : ''}{o ? ' (this chapter)' : ''}</span>
+        <span>{providerLabel(p.provider)} · <ModelName provider={p.provider} id={model} />{effort ? ` · ${EFFORT_LABEL[effort] ?? effort}` : ''}{o ? ' (this chapter)' : ''}</span>
         {d && <span>{replyBehaviour(d.mode, d.mode === 'settle' ? d.settleCeiling : d.autoLimit)}</span>}
       </span>
     </>

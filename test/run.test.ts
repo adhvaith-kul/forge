@@ -14,6 +14,7 @@ import { parseRunConfig, splitCommand, maskEnv, RunConfigError } from '../server
 import { parseTarget, runEnv } from '../server/run/runner.ts';
 import { proposeRunConfigTool } from '../server/run/tools.ts';
 import type { StampedEvent } from '../server/core/events.ts';
+import { outputText } from '../server/core/tools.ts';
 
 const FIXTURE = path.resolve(import.meta.dirname, 'fixtures/run-app');
 const NODE = process.execPath;
@@ -449,13 +450,13 @@ test('a proposal from the Engineering room is an owner decision; applied only wh
   const ctx = (room: typeof plan) => ({ projectId: s.p.id, groupId: room.group.id, discussionId: room.current.id, participantId: room.participants[0].id, runId: 'run_x', runKind: 'reply' as const });
   const args = { command: ['npm', 'run', 'dev'], cwd: 'web', env: { PORT: '5173' }, url: 'http://127.0.0.1:5173', setup: ['npm', 'ci'], reason: 'README › Development' };
 
-  assert.match(await tool.run(args, ctx(define)), /Engineering room/);
-  assert.match(await tool.run({ ...args, command: ['npm', 'run', 'dev', '&&', 'x'], url: 'ftp://x' }, ctx(plan)), /^Error: url must start with http/);
-  assert.match(await tool.run({ ...args, reason: '' }, ctx(plan)), /reason is required/);
-  const out = await tool.run(args, ctx(plan));
+  assert.match(outputText(await tool.run(args, ctx(define))), /Engineering room/);
+  assert.match(outputText(await tool.run({ ...args, command: ['npm', 'run', 'dev', '&&', 'x'], url: 'ftp://x' }, ctx(plan))), /^Error: url must start with http/);
+  assert.match(outputText(await tool.run({ ...args, reason: '' }, ctx(plan))), /reason is required/);
+  const out = outputText(await tool.run(args, ctx(plan)));
   assert.match(out, /^Proposed \(proposal rcp_\w+, decision dec_\w+\)/);
   assert.equal(app.runConfigs.get(s.p.id), null, 'nothing is applied by proposing');
-  assert.match(await tool.run(args, ctx(plan)), /already waiting for the owner/);
+  assert.match(outputText(await tool.run(args, ctx(plan))), /already waiting for the owner/);
 
   const inbox = (await api(`/projects/${s.p.id}/inbox`)).body;
   const item = inbox.items.find((i: any) => i.kind === 'decision');
@@ -478,7 +479,7 @@ test('a proposal from the Engineering room is an owner decision; applied only wh
 
   // A second proposal, dismissed: rejected, nothing changes. A third, answered "Don't use it": rejected too.
   for (const resolve of ['dismiss', 'reject'] as const) {
-    assert.match(await tool.run({ ...args, command: ['pnpm', 'dev'] }, ctx(plan)), /^Proposed/);
+    assert.match(outputText(await tool.run({ ...args, command: ['pnpm', 'dev'] }, ctx(plan))), /^Proposed/);
     const p = app.runConfigs.proposals(s.p.id, 'open')[0];
     const r = resolve === 'dismiss' ? await api(`/decisions/${p.decisionId}/dismiss`, { method: 'POST', body: {} })
       : await api(`/decisions/${p.decisionId}/answer`, { method: 'POST', body: { option: 1 } });

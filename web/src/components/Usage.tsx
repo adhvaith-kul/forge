@@ -1,6 +1,7 @@
 // Usage dashboard (app-wide) and the header usage meter.
 // Everything shown comes from the server: plan limits are provider-reported (read from the owner's Claude Code and Codex
 // logins, and the OpenRouter key); consumption is measured by the app from recorded runs. Nothing is projected or estimated.
+import { ModelName } from './ModelName.tsx';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { openSettings, openUsage, refreshUsageNow, setUsageDays, useStore } from '../store.ts';
 import type { LimitWindow, LimitsSnapshot, OpenRouterUsage, ProjectUsage, ProviderId, ProviderProjectUsage, RecentRun, UsageCell, UsageField, UsageSums, UsageView } from '../types.ts';
@@ -298,7 +299,7 @@ function Consumption({ usage, days }: { usage: UsageView; days: 7 | 30 }) {
           <DayCharts rows={c.byDay} since={c.since} days={days} providers={providers} />
           <UsageTable title="By provider and model" rows={c.byModel}
             first={[{ head: 'Provider', cell: r => <span className="series-name"><SeriesSwatch provider={r.provider} />{providerLabel(r.provider)}</span> },
-              { head: 'Model', cell: r => <code>{r.model}</code> }]} />
+              { head: 'Model', cell: r => <ModelName provider={r.provider} id={r.model} /> }]} />
           <ProjectUsageSection blocks={c.projects} />
           <RecentTable rows={c.recent} />
         </>
@@ -471,7 +472,7 @@ function RecentTable({ rows }: { rows: RecentRun[] }) {
               <td title={new Date(r.createdAt).toLocaleString()}>{when(r.createdAt)}</td>
               <td>{r.project}</td>
               <td>{r.source === 'work' ? <>{ROLE_LABEL[r.participant ?? ''] ?? 'Build'}<span className="hint"> · Build</span></> : r.participant ?? '—'}{r.automatic ? <span className="hint"> · automatic</span> : null}</td>
-              <td><span className="series-name"><SeriesSwatch provider={r.provider} /><code>{r.model}</code></span></td>
+              <td><span className="series-name"><SeriesSwatch provider={r.provider} /><ModelName provider={r.provider} id={r.model} /></span></td>
               <td>{r.effort ?? '—'}</td>
               {shown.map(f => <td key={f} className="num"><Value v={r[f]} cost={f === 'costUsd'} /></td>)}
               <td>{r.status === 'done' ? 'done' : <Status kind={r.status === 'failed' ? 'error' : 'neutral'}>{r.status}</Status>}</td>

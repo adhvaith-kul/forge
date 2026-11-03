@@ -7,6 +7,9 @@ import { fileSize, timeLabel } from '../lib.ts';
 import { Button, FileIcon, Icon, IconButton, Segmented, Select, Status, confirmAction, SectionHeader, RowButton, LinkButton } from '../ui/index.ts';
 import { FILE_ICONS, sourceKind } from '../fileIcons.ts';
 import { Markdown } from './Markdown.tsx';
+import { ImageThumb, ImageViewer } from './ImageViewer.tsx';
+import { prepareUpload } from '../imageShrink.ts';
+import { isImageMime } from '../uploads.ts';
 
 const kind = (s: Source) => {
   const ext = s.filename.slice(s.filename.lastIndexOf('.') + 1).toLowerCase();
@@ -109,7 +112,10 @@ function useUploader() {
     setBusy(b => [...b, ...files.map(f => f.name)]);
     for (const f of files) {
       try {
-        const r = await uploadSource(projectId, f, scope === 'group' ? groupId : null);
+        // A large image is shrunk first, as in the message box (prepareUpload).
+        const prepared = await prepareUpload(f);
+        if ('error' in prepared) { toast(prepared.error); continue; }
+        const r = await uploadSource(projectId, prepared.file, scope === 'group' ? groupId : null);
         if (r.duplicate) toast(`${f.name} was already uploaded.`, 'info');
       } catch (e) {
         toast((e as Error).message);
@@ -138,12 +144,12 @@ function Uploader({ u }: { u: UploaderState }) {
   return (
     <div className="dropzone">
       <Icon name="upload" size={20} />
-      <p>Drop PDF, Word, Markdown or text files here, or{' '}
+      <p>Drop PDF, Word, Markdown or text files, or PNG, JPEG, GIF or WebP images here, or{' '}
         <LinkButton onClick={() => input.current?.click()}>choose files</LinkButton>.
       </p>
       <input ref={input} type="file" multiple hidden accept={UPLOAD_EXTENSIONS.join(',')} onChange={e => { void u.upload([...(e.target.files ?? [])]); e.target.value = ''; }} />
       <label className="scope-pick"><span>Available to</span><ScopeSelect u={u} /></label>
-      <p className="hint">Up to 50 MB each. Processed locally; scanned PDFs without a text layer can't be read (no OCR).</p>
+      <p className="hint">Documents up to 50 MB; large images are shrunk to 2000px and 3.75 MB (GIFs up to 3.75 MB). Processed locally; scanned PDFs without a text layer can't be read (no OCR).</p>
     </div>
   );
 }
@@ -175,12 +181,14 @@ function SourceRow({ s, onOpen }: { s: Source; onOpen: () => void }) {
   return (
     <li>
       <RowButton className="source-row" onClick={onOpen}>
-        <span className="file-icon"><FileIcon kind={sourceKind(s)} label={FILE_ICONS[sourceKind(s)].label} /></span>
+        {isImageMime(s.mime)
+          ? <ImageThumb className="source-thumb" sourceId={s.status === 'ready' ? s.id : null} />
+          : <span className="file-icon"><FileIcon kind={sourceKind(s)} label={FILE_ICONS[sourceKind(s)].label} /></span>}
         <span className="source-main">
           <span className="source-title">{s.title}</span>
           <span className="source-meta">
             <span>{fileSize(s.size)}</span>{s.pages ? <span>{s.pages} pages</span> : null}
-            {s.status === 'ready' ? <span>{s.chunkCount} passages</span> : null}<span>{timeLabel(s.createdAt)}</span>
+            {s.status === 'ready' ? <span>{isImageMime(s.mime) ? 'Image' : `${s.chunkCount} passages`}</span> : null}<span>{timeLabel(s.createdAt)}</span>
           </span>
           {(s.error || s.note) && <span className={`source-note${s.status === 'failed' ? ' error-text' : ''}`}>{s.error ?? s.note}</span>}
         </span>
@@ -196,8 +204,11 @@ function SourceDetail({ source, initialChunk, onBack }: { source: Source; initia
   const [outline, setOutline] = useState<SourceOutline[] | null>(null);
   const [chunk, setChunk] = useState<SourceChunk | null>(null);
   const [title, setTitle] = useState(source.title);
+  const [viewing, setViewing] = useState(false);
+  const image = isImageMime(source.mime);
   useEffect(() => setTitle(source.title), [source.title]);
   useEffect(() => {
+    if (image) return;   // an image has no passages
     let live = true;
     void attempt(async () => {
       const r = await api.source(source.id);
@@ -242,6 +253,13 @@ function SourceDetail({ source, initialChunk, onBack }: { source: Source; initia
         <Button size="sm" onClick={() => void attempt(() => download(api.sourceOriginalUrl(source.id), source.filename))}>Download</Button>
         <Button variant="danger" size="sm" onClick={() => void remove()}>Delete source</Button>
       </div>
+      {image && source.status === 'ready' && <>
+        <LinkButton look="block" className="source-image" onClick={() => setViewing(true)} aria-label={`View ${source.title} at full size`} data-tip="View at full size">
+          <ImageThumb sourceId={source.id} />
+        </LinkButton>
+        <p className="hint">An image has no text to search. Agents whose model takes images see it when it is attached to a message, or with read_source.</p>
+        {viewing && <ImageViewer image={{ sourceId: source.id, title: source.title, filename: source.filename, size: source.size }} onClose={() => setViewing(false)} />}
+      </>}
       {outline && outline.length > 0 && (
         <div className="source-split">
           <ol className="outline" aria-label="Passages">

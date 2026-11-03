@@ -109,6 +109,8 @@ export interface Run {
 export interface Budget { rootId: string; maxAuto: number; launches: number; closed: number | boolean; closeReason: string | null }
 export interface ModelInfo {
   id: string; displayName: string; efforts?: Effort[]; defaultEffort?: Effort; notes?: string[];
+  /** The model takes image input, as the provider's catalog reports it (server ModelInfo.imageInput); absent = not reported. */
+  imageInput?: boolean;
   /** ChatGPT models: what Codex `model/list` reports (Codex runs GPT reviewers and workers). null = no default reported. */
   codexDefaultEffort?: Effort | null; codexEfforts?: Effort[];
 }

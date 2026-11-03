@@ -112,15 +112,19 @@ test('attachments are checked: the source must exist in this project, be readabl
 
 test('uploads outside what sources support are refused with a clear error, on the server and before upload in the UI', async () => {
   const { srv, upload } = await boot();
+  // CSV is not a source type (owner, Nov 2026: images yes, CSV no); a .png without PNG bytes is mislabelled.
+  const csv = await upload('a,b\n1,2', 'data.csv');
+  assert.equal(csv.status, 415);
+  assert.match(csv.body.error, /Unsupported or mislabelled file\. Supported: \.pdf, \.docx, \.md, \.markdown, \.txt, \.text, \.png, \.jpg, \.jpeg, \.gif, \.webp/);
   const png = await upload('\x89PNG\r\n', 'screenshot.png');
-  assert.equal(png.status, 415);
-  assert.match(png.body.error, /Unsupported or mislabelled file\. Supported: \.pdf, \.docx, \.md, \.markdown, \.txt, \.text/);
+  assert.equal(png.status, 415, 'text bytes named .png are refused (the PNG signature is checked)');
   const fakePdf = await upload('not a pdf', 'mockup.pdf');
   assert.equal(fakePdf.status, 415, 'a .pdf without PDF bytes is refused');
   // The UI's early check matches the server's list and limit, and names the file.
   assert.deepEqual(UPLOAD_EXTENSIONS, SUPPORTED_EXTENSIONS);
   assert.equal(MAX_UPLOAD_BYTES, MAX_SOURCE_BYTES);
-  assert.match(uploadProblem({ name: 'screen.png', size: 10 })!, /^screen\.png: unsupported file type\. Use PDF, Word \(\.docx\), Markdown or plain text\.$/);
+  assert.match(uploadProblem({ name: 'screen.bmp', size: 10 })!, /^screen\.bmp: unsupported file type\. Use PDF, Word \(\.docx\), Markdown, plain text, or a PNG, JPEG, GIF or WebP image\.$/);
+  assert.equal(uploadProblem({ name: 'screen.png', size: 10, type: 'image/png' }), null, 'images are accepted (test/images.test.ts)');
   assert.match(uploadProblem({ name: 'data.csv', size: 10 })!, /unsupported file type/);
   assert.match(uploadProblem({ name: 'big.pdf', size: MAX_SOURCE_BYTES + 1 })!, /^big\.pdf is larger than 50 MB\.$/);
   assert.match(uploadProblem({ name: 'empty.md', size: 0 })!, /is empty/);
