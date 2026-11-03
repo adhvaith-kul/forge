@@ -8,7 +8,7 @@ import type { RoadmapProposal } from './roadmapProposals.ts';
 import { useSyncExternalStore } from 'react';
 import { ApiError, api, token } from './api.ts';
 import type {
-  ActivityEntry, ActivityUpdate, AppEvent, Discussion, DiscussionView, DocDetail, DocumentSummary, Effort, Group, GroupView, KbItem, Message, Participant, Project,
+  ActivityEntry, Attachment, ActivityUpdate, AppEvent, Discussion, DiscussionView, DocDetail, DocumentSummary, Effort, Group, GroupView, KbItem, Message, Participant, Project,
   ProviderStatus, Repo, ReviewData, RoadmapEvent, RoadmapView, RoomView, Run, Source, UsageView, AgentNode, AgentsView, CtoView, Ticket, MergesView, AppSettingsView,
   InboxView,
 } from './types.ts';
@@ -28,7 +28,9 @@ import {
 } from './routes.ts';
 export { BUILD_TABS, STAGES, buildPath, designPath, roadmapPath, stageOfPath, workFromPath, type BuildTab, type PlanFilter, type StageId, type InboxFilter, type LibraryTab };
 
-export interface Optimistic { clientId: string; discussionId: string; text: string; targets: string[]; replyToId: string | null; error?: string }
+export interface Optimistic { clientId: string; discussionId: string; text: string; targets: string[]; replyToId: string | null; error?: string;
+  /** The attached sources (already uploaded), shown as chips while sending. */
+  attachments?: Attachment[] }
 
 /** Where an old pane tab's content lives now (setRightTab). */
 export type RightTab = PaneTab;
@@ -110,6 +112,8 @@ export interface State {
   inboxFilter: InboxFilter;
   /** The Library page's tab (also in its URL). */
   libraryTab: LibraryTab;
+  /** The source open in the Library's Sources tab (openSource), or null for the list. */
+  openSourceId: string | null;
   /** The explicit counts per stage (GET /projects/:id/stages); `stages` are its lines with the Inbox counts applied. */
   stageSummary: StageSummary | null;
   /** The Wrap up sheet is open for the room's current chapter (opened from the chapter menu or the palette). */
@@ -203,6 +207,7 @@ let state: State = {
   buildSettings: null,
   inboxFilter: typeof location === 'undefined' ? 'all' : inboxFilterFromSearch(location.search),
   libraryTab: (typeof location === 'undefined' ? undefined : libraryFromPath(location.pathname)?.tab) ?? 'knowledge',
+  openSourceId: null,
   wrapUpOpen: false,
   // Output views (the conversation is no longer a view: it is one of the two panes). Values saved by earlier versions
   // ('chat') open the default output view.
@@ -1134,9 +1139,14 @@ export function openInbox(filter: InboxFilter = 'all') {
 export function openLibrary(tab: LibraryTab = state.appView === 'library' ? state.libraryTab : 'knowledge') {
   const pid = state.activeProjectId;
   if (!pid) return;
-  setState({ appView: 'library', libraryTab: tab, sidebarOpen: false });
+  setState({ appView: 'library', libraryTab: tab, sidebarOpen: false, openSourceId: null });
   const path = libraryPath(pid, tab);
   if (location.pathname !== path) history.pushState(null, '', path);
+}
+/** Open one source in the Library's Sources tab (a message's attachment chip). */
+export function openSource(id: string) {
+  openLibrary('sources');
+  setState({ openSourceId: id });
 }
 /**
  * Open a document where it is worked on: its room's stage, showing the document (Define's Spec view, Design's Document
@@ -1514,14 +1524,15 @@ export function setUsageDays(days: 7 | 30) { setState({ usageDays: days }); void
 
 // ---------------------------------------------------------------- actions
 
-export async function sendMessage(text: string, opts: { targets?: string[]; replyToId?: string | null; inlineErrors?: boolean }): Promise<{ error: string } | undefined> {
+export async function sendMessage(text: string, opts: { targets?: string[]; replyToId?: string | null; inlineErrors?: boolean; attachments?: Attachment[] }): Promise<{ error: string } | undefined> {
   const id = state.selectedDiscussionId;
   if (!id) return undefined;
   const clientId = crypto.randomUUID();
-  const o: Optimistic = { clientId, discussionId: id, text, targets: opts.targets ?? [], replyToId: opts.replyToId ?? null };
+  const attachments = opts.attachments?.length ? opts.attachments : undefined;
+  const o: Optimistic = { clientId, discussionId: id, text, targets: opts.targets ?? [], replyToId: opts.replyToId ?? null, attachments };
   setState(s => ({ optimistic: [...s.optimistic, o] }));
   try {
-    const res = await api.send(id, { text, clientId, replyToId: opts.replyToId ?? undefined, targets: opts.targets });
+    const res = await api.send(id, { text, clientId, replyToId: opts.replyToId ?? undefined, targets: opts.targets, sourceIds: attachments?.map(a => a.sourceId) });
     setState(s => ({
       optimistic: s.optimistic.filter(x => x.clientId !== clientId),
       discussionView: s.discussionView && s.discussionView.discussion.id === id
@@ -1544,7 +1555,7 @@ export async function retryOptimistic(clientId: string) {
   const o = state.optimistic.find(x => x.clientId === clientId);
   if (!o) return;
   setState(s => ({ optimistic: s.optimistic.filter(x => x.clientId !== clientId) }));
-  await sendMessage(o.text, { targets: o.targets.length ? o.targets : undefined, replyToId: o.replyToId });
+  await sendMessage(o.text, { targets: o.targets.length ? o.targets : undefined, replyToId: o.replyToId, attachments: o.attachments });
 }
 
 export function dismissOptimistic(clientId: string) {

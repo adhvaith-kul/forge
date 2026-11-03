@@ -1,14 +1,13 @@
 // Sources library (uploaded documents, extracted locally) and connected read-only repositories.
 import { useEffect, useRef, useState } from 'react';
 import { api, download, uploadSource, UPLOAD_EXTENSIONS } from '../api.ts';
-import { attempt, loadRepos, loadSources, toast, useStore } from '../store.ts';
+import { attempt, loadRepos, loadSources, setState, toast, useStore } from '../store.ts';
 import type { Repo, Source, SourceChunk, SourceHit, SourceOutline } from '../types.ts';
-import { timeLabel } from '../lib.ts';
+import { fileSize, timeLabel } from '../lib.ts';
 import { Button, FileIcon, Icon, IconButton, Segmented, Select, Status, confirmAction, SectionHeader, RowButton, LinkButton } from '../ui/index.ts';
 import { FILE_ICONS, sourceKind } from '../fileIcons.ts';
 import { Markdown } from './Markdown.tsx';
 
-const fmtSize = (n: number) => n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${(n / 1024).toFixed(0)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`;
 const kind = (s: Source) => {
   const ext = s.filename.slice(s.filename.lastIndexOf('.') + 1).toLowerCase();
   return ext === 'markdown' ? 'md' : ext;
@@ -17,7 +16,9 @@ const isMarkdown = (s: Source) => kind(s) === 'md';
 
 export function SourcesTab() {
   const sources = useStore(s => s.sources);
-  const [openId, setOpenId] = useState<string | null>(null);
+  // The open source lives in the store, so a message's attachment chip can open it (openSource).
+  const openId = useStore(s => s.openSourceId);
+  const setOpenId = (id: string | null) => setState({ openSourceId: id });
   const [focusChunk, setFocusChunk] = useState<string | null>(null);
   const [q, setQ] = useState('');
   const open = sources.find(s => s.id === openId);
@@ -178,7 +179,7 @@ function SourceRow({ s, onOpen }: { s: Source; onOpen: () => void }) {
         <span className="source-main">
           <span className="source-title">{s.title}</span>
           <span className="source-meta">
-            <span>{fmtSize(s.size)}</span>{s.pages ? <span>{s.pages} pages</span> : null}
+            <span>{fileSize(s.size)}</span>{s.pages ? <span>{s.pages} pages</span> : null}
             {s.status === 'ready' ? <span>{s.chunkCount} passages</span> : null}<span>{timeLabel(s.createdAt)}</span>
           </span>
           {(s.error || s.note) && <span className={`source-note${s.status === 'failed' ? ' error-text' : ''}`}>{s.error ?? s.note}</span>}
@@ -224,7 +225,7 @@ function SourceDetail({ source, initialChunk, onBack }: { source: Source; initia
         onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }} />
       <div className="doc-status">
         <StatusBadge s={source} />
-        <span className="meta-line"><span>{source.filename}</span><span>{fmtSize(source.size)}</span>{source.pages ? <span>{source.pages} pages</span> : null}</span>
+        <span className="meta-line"><span>{source.filename}</span><span>{fileSize(source.size)}</span>{source.pages ? <span>{source.pages} pages</span> : null}</span>
       </div>
       {(source.error || source.note) && <p className={source.status === 'failed' ? 'error-text' : 'hint'}>{source.error ?? source.note}</p>}
       <div className="doc-actions">

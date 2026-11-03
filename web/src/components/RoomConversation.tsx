@@ -16,7 +16,7 @@ import {
   RoleMark, Banner, Button, ClaudeStar, EmptyState, Icon, IconButton, Menu, MenuGroup, MenuItem, MenuItemRadio, MenuSeparator, Popover,
   RadioGroup, Submenu, Chip, Card, Prose, LinkButton, RowButton, Twisty, Status, Dialog, Field, CrumbButton, Tag, cx,
 } from '../ui/index.ts';
-import { LiveRun, MessageItem } from './MessageItem.tsx';
+import { AttachmentChips, LiveRun, MessageItem } from './MessageItem.tsx';
 import { Composer } from './Composer.tsx';
 import { chapterActionReason, chapterDate, chapterTitle, dividerParts, pastChapters, pendingChapter, switcherRows } from '../chapters.ts';
 import { is, keysOf } from '../shortcuts.ts';
@@ -150,14 +150,15 @@ export function RoomConversation({ onProviders, welcome }: RoomConversationProps
           {optimistic.map(o => (
             <article key={o.clientId} className={`msg msg-owner optimistic${o.error ? ' failed' : ''}`}>
               <header className="msg-head"><span className="msg-name msg-you">You</span><span className="msg-time">{o.error ? 'not sent' : 'sending…'}</span></header>
-              <Prose className="msg-body is-owner"><span className="pre-wrap">{o.text}</span>
+              {(o.text || o.error) && <Prose className="msg-body is-owner"><span className="pre-wrap">{o.text}</span>
                 {o.error && (
                   <div className="status-line failed">{o.error}
                     <Button size="sm" onClick={() => void retryOptimistic(o.clientId)}>Retry</Button>
                     <Button size="sm" onClick={() => dismissOptimistic(o.clientId)}>Discard</Button>
                   </div>
                 )}
-              </Prose>
+              </Prose>}
+              {o.attachments?.length ? <AttachmentChips list={o.attachments} /> : null}
             </article>
           ))}
           {/* B4: only replies that are streaming text appear in the transcript; who is running or next shows in the activity line. */}
@@ -169,14 +170,14 @@ export function RoomConversation({ onProviders, welcome }: RoomConversationProps
             <Chip tone="inverse" className="new-pill" onClick={() => { toBottom(true); setUnseen(false); }}>New messages</Chip>
           )}
           {active && <ActivityLine view={view} people={people} />}
+          {/* An empty chapter (ChatGPT's new chat): the starters as chips just above the box, inside the column. */}
+          {active && empty && room && <StarterChips stage={room.stage} onPick={prefillComposer} />}
           {active && (
             <Composer people={activePeople} guests={guests} guestRoom={guestRoom} discussion={d} defaultRoute={groupView.group.defaultRoute}
               replyTo={replyTo} onClearReply={() => setReplyTo(null)} editing={editing} onClearEdit={() => setEditing(null)}
               top={pending && room ? <ChapterBar c={pending} lead={lead} /> : null}
               onSent={() => { atBottom.current = true; toBottom(true); }} />
           )}
-          {/* An empty chapter (ChatGPT's new chat): the starters as chips under the box, inside the column. */}
-          {active && empty && room && <StarterChips stage={room.stage} onPick={prefillComposer} />}
           {!active && <div className="composer-ended">This chapter is closed. Its transcript is kept.</div>}
         </div>
         </div>

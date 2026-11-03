@@ -95,12 +95,25 @@ export function frameMessage(m: Message, byId: Map<string, Participant>): string
   if (m.kind === 'synthesis') attrs.push('kind="wrap-up synthesis"');
   if (m.status === 'stopped') attrs.push('status="stopped before finishing"');
   const body = m.text.replace(/<\/?message\b/gi, s => s.replace('<', '&lt;'));
-  return `<message ${attrs.join(' ')}>\n${body}\n</message>`;
+  const files = attachmentsLine(m);
+  return `<message ${attrs.join(' ')}>\n${[body, files].filter(Boolean).join('\n')}\n</message>`;
+}
+
+/**
+ * The app's line naming a message's attachments (message_sources): each source's title, id and file name, and how to read
+ * it. Written by the app from the recorded link, never from the message's text.
+ */
+export function attachmentsLine(m: Message): string {
+  const list = m.attachments ?? [];
+  if (!list.length) return '';
+  const item = (a: NonNullable<Message['attachments']>[number]) =>
+    `"${a.title.replace(/["\n]/g, ' ')}" [${a.sourceId}] (${a.filename.replace(/[\n]/g, ' ')})${a.deleted ? ' — since deleted' : ''}`;
+  return `[Attached sources — read them with read_source {source_id} or search_sources: ${list.map(item).join('; ')}]`;
 }
 
 /** Messages relevant to deliver: finished chat/synthesis text, excluding failed and superseded ones. */
 function deliverable(m: Message) {
-  return (m.status === 'complete' || m.status === 'stopped') && m.kind !== 'notice' && m.text.trim() !== '' && !m.meta.passed;
+  return (m.status === 'complete' || m.status === 'stopped') && m.kind !== 'notice' && (m.text.trim() !== '' || !!m.attachments?.length) && !m.meta.passed;
 }
 
 export interface TurnNote {

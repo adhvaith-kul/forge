@@ -1,9 +1,10 @@
-import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
-import type { Discussion, Message, Participant } from '../types.ts';
-import { CTO_PARTICIPANT_ID, CTO_PERSON, defaultTargets, ownerRecipients, isCommand, withCto } from '../lib.ts';
-import { attempt, openSettings, openWork, sendMessage, setState, useStore } from '../store.ts';
-import { api } from '../api.ts';
-import { RoleMark, ParticipantDot, Button, ComboboxPopup, Icon, IconButton, MultiSelect, Popover, listKey, type ListOption, LinkButton, Chip } from '../ui/index.ts';
+import { useEffect, useId, useMemo, useRef, useState, type ClipboardEvent, type CSSProperties, type DragEvent, type KeyboardEvent, type ReactNode } from 'react';
+import type { Attachment, Discussion, Message, Participant } from '../types.ts';
+import { CTO_PARTICIPANT_ID, CTO_PERSON, defaultTargets, fileSize, ownerRecipients, isCommand, withCto } from '../lib.ts';
+import { attempt, loadSources, openSettings, openWork, sendMessage, setState, useStore } from '../store.ts';
+import { api, uploadProblem, uploadSource, UPLOAD_EXTENSIONS } from '../api.ts';
+import { RoleMark, ParticipantDot, Button, ComboboxPopup, FileIcon, Icon, IconButton, Menu, MenuItem, MultiSelect, Popover, listKey, type ListOption, LinkButton, Chip, cx } from '../ui/index.ts';
+import { sourceKind } from '../fileIcons.ts';
 import { SHORTCUTS, is, keysOf } from '../shortcuts.ts';
 import { ShortcutRow } from './Settings.tsx';
 import { ModeMenu } from './ModeMenu.tsx';
@@ -29,12 +30,31 @@ interface Props {
 
 interface Suggest { start: number; query: string; index: number }
 
+/** At most this many files on one message (server: MAX_ATTACHMENTS). */
+const MAX_FILES = 10;
+
+/**
+ * A file attached in the box: uploading (its share sent), then ready with its source, which is sent with the message.
+ * `created`: this upload added the source (not a re-upload of a file already in Sources), so removing the chip before
+ * sending deletes it again.
+ */
+interface Draft {
+  key: string; name: string; size: number; share: number; abort: AbortController;
+  source?: Attachment; created?: boolean;
+}
+
 export function Composer({ people, guests = [], guestRoom, onNewTopic, top, discussion, defaultRoute, replyTo, onClearReply, editing, onClearEdit, onSent }: Props) {
   const [text, setText] = useState('');
   const [picked, setPicked] = useState<string[] | null>(null);  // manual recipient override
   const [suggest, setSuggest] = useState<Suggest | null>(null);
   /** A message the server refused before storing it (e.g. @CTO while Work mode is off), shown here with the text restored. */
   const [refused, setRefused] = useState<string | null>(null);
+  const [files, setFiles] = useState<Draft[]>([]);
+  /** Files that could not be attached (type, size, upload failure), named in one bar above the box. */
+  const [fileErrors, setFileErrors] = useState<string[]>([]);
+  const [dragging, setDragging] = useState(false);
+  const picker = useRef<HTMLInputElement>(null);
+  const projectId = useStore(s => s.activeProjectId);
   const workMode = useStore(s => s.projects.find(p => p.id === s.activeProjectId)?.workMode === true);
   const addressable = useMemo(() => withCto(people), [people]);
   // Guests are reachable by @mention only; members (and @all) stay within the room.
@@ -48,6 +68,8 @@ export function Composer({ people, guests = [], guestRoom, onNewTopic, top, disc
   useEffect(() => {
     try { setText(localStorage.getItem(draftKey) ?? ''); } catch { setText(''); }
     setPicked(null);
+    setFiles(fs => { for (const f of fs) f.abort.abort(); return []; });
+    setFileErrors([]);
   }, [draftKey]);
   useEffect(() => { try { if (!editing) localStorage.setItem(draftKey, text); } catch { /* ignore */ } }, [text, draftKey, editing]);
   useEffect(() => { if (editing) { setText(editing.text); ta.current?.focus(); } }, [editing]);
@@ -113,16 +135,76 @@ export function Composer({ people, guests = [], guestRoom, onNewTopic, top, disc
     requestAnimationFrame(() => { ta.current?.focus(); ta.current?.setSelectionRange(pos, pos); });
   };
 
+  // Attachments (docs/DESIGN.md → Message box → Attachments): each file is uploaded as a source of this chat (its group),
+  // so it lands in the project's Sources; the message carries the source ids. Type and size are checked before upload.
+  const attach = (list: File[]) => {
+    if (!projectId || !list.length || editing) return;
+    const errors: string[] = [];
+    const room = MAX_FILES - files.length;
+    if (list.length > room) errors.push(`Attach at most ${MAX_FILES} files to one message.`);
+    const accepted: { file: File; draft: Draft }[] = [];
+    for (const file of list.slice(0, Math.max(0, room))) {
+      const problem = uploadProblem(file);
+      if (problem) { errors.push(problem); continue; }
+      accepted.push({ file, draft: { key: crypto.randomUUID(), name: file.name, size: file.size, share: 0, abort: new AbortController() } });
+    }
+    setFileErrors(errors);
+    if (!accepted.length) return;
+    setFiles(fs => [...fs, ...accepted.map(a => a.draft)]);
+    const patch = (key: string, p: Partial<Draft>) => setFiles(fs => fs.map(f => f.key === key ? { ...f, ...p } : f));
+    const drop = (key: string) => setFiles(fs => fs.filter(f => f.key !== key));
+    for (const { file, draft } of accepted) {
+      uploadSource(projectId, file, discussion.groupId, { onProgress: share => patch(draft.key, { share }), signal: draft.abort.signal })
+        .then(({ source, duplicate }) => {
+          if (draft.abort.signal.aborted) return;
+          // A file already in Sources is attached as that source, which this chat's agents must be able to read.
+          const problem = source.status !== 'ready' ? `${file.name}: ${source.error ?? 'no text could be read from it'}.`
+            : source.groupId && source.groupId !== discussion.groupId ? `${file.name} is already in another chat's sources. Make it available to the whole project in the Library to attach it here.`
+              : null;
+          if (problem) { drop(draft.key); setFileErrors(e => [...e, problem]); return; }
+          patch(draft.key, { share: 1, created: !duplicate,
+            source: { sourceId: source.id, title: source.title, filename: source.filename, mime: source.mime, size: source.size, deleted: false } });
+          void loadSources().catch(() => {});
+        })
+        .catch((e: Error) => { drop(draft.key); if (!draft.abort.signal.aborted) setFileErrors(x => [...x, e.message]); });
+    }
+  };
+  const removeFile = (f: Draft) => {
+    f.abort.abort();
+    setFiles(fs => fs.filter(x => x.key !== f.key));
+    if (f.source && f.created) void api.deleteSource(f.source.sourceId).then(() => loadSources()).catch(() => {});
+    requestAnimationFrame(() => ta.current?.focus());
+  };
+  const uploading = files.some(f => !f.source);
+  const ready = files.flatMap(f => f.source ? [f.source] : []);
+  const onPaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
+    const pasted = [...e.clipboardData.files];
+    if (!pasted.length) return;           // text pastes as text (a link stays a link)
+    e.preventDefault();
+    attach(pasted);
+  };
+  const hasFiles = (e: DragEvent) => e.dataTransfer.types.includes('Files');
+  const dropProps = editing ? {} : {
+    onDragEnter: (e: DragEvent<HTMLDivElement>) => { if (hasFiles(e)) { e.preventDefault(); setDragging(true); } },
+    onDragOver: (e: DragEvent<HTMLDivElement>) => { if (hasFiles(e)) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; } },
+    onDragLeave: (e: DragEvent<HTMLDivElement>) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setDragging(false); },
+    onDrop: (e: DragEvent<HTMLDivElement>) => { if (!hasFiles(e)) return; e.preventDefault(); setDragging(false); attach([...e.dataTransfer.files]); },
+  };
+
+  const canSend = !uploading && (!!text.trim() || (!editing && ready.length > 0));
   const submit = async () => {
     const value = text.trim();
-    if (!value) return;
+    if (!canSend) return;
     if (editing) {
       const ok = await attempt(() => api.edit(editing.id, value, crypto.randomUUID()));
       if (ok !== undefined) { setText(''); onClearEdit(); onSent(); }
       return;
     }
     const targets = !mentioned.length && !command && picked ? picked : undefined;
+    const attachments = ready;
     setText('');
+    setFiles([]);
+    setFileErrors([]);
     setPicked(null);
     setSuggest(null);
     try { localStorage.removeItem(draftKey); } catch { /* ignore */ }
@@ -131,8 +213,12 @@ export function Composer({ people, guests = [], guestRoom, onNewTopic, top, disc
     onSent();
     setRefused(null);
     const asksCto = mentioned.includes(CTO_PARTICIPANT_ID);
-    const res = await sendMessage(value, { targets, replyToId: reply, inlineErrors: asksCto });
-    if (res?.error) { setText(value); setRefused(res.error); requestAnimationFrame(() => ta.current?.focus()); }
+    const res = await sendMessage(value, { targets, replyToId: reply, inlineErrors: asksCto, attachments });
+    if (res?.error) {
+      setText(value); setRefused(res.error);
+      setFiles(attachments.map(a => ({ key: a.sourceId, name: a.filename, size: a.size, share: 1, abort: new AbortController(), source: a })));
+      requestAnimationFrame(() => ta.current?.focus());
+    }
   };
 
   const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -167,7 +253,7 @@ export function Composer({ people, guests = [], guestRoom, onNewTopic, top, disc
       {top}
       {editing && (
         <div className="composer-bar">
-          <Icon name="edit" size={14} /><span>Editing your message. Sending replaces it and stops its replies.</span>
+          <Icon name="edit" size={14} /><span>Editing your message. Sending replaces it and stops its replies.{editing.attachments?.length ? ` Its ${editing.attachments.length === 1 ? 'attachment is' : `${editing.attachments.length} attachments are`} kept.` : ''}</span>
           <IconButton label="Cancel edit" icon="close" size="sm" onClick={() => { onClearEdit(); setText(''); }} />
         </div>
       )}
@@ -178,6 +264,13 @@ export function Composer({ people, guests = [], guestRoom, onNewTopic, top, disc
           <IconButton label="Dismiss" icon="close" size="sm" onClick={() => setRefused(null)} />
         </div>
       )}
+      {fileErrors.length > 0 && (
+        <div className="composer-bar is-error" role="alert">
+          <Icon name="close" size={14} />
+          <span>Not attached: {fileErrors.join(' ')}</span>
+          <IconButton label="Dismiss" icon="close" size="sm" onClick={() => setFileErrors([])} />
+        </div>
+      )}
       {replyTo && !editing && (
         <div className="composer-bar">
           <Icon name="reply" size={14} />
@@ -185,72 +278,111 @@ export function Composer({ people, guests = [], guestRoom, onNewTopic, top, disc
           <IconButton label="Cancel reply" icon="close" size="sm" onClick={onClearReply} />
         </div>
       )}
-      {/* The message box (Claude Code's, docs/DESIGN.md → Message box): one line that grows with the text, Send inside on
-          the right. Under it, a row aligned to the box's edges: who it goes to and how replies work on the left, New topic
-          and help on the right. The row folds as the column narrows (help, then the mode's label, then the names become a
-          count) and wraps rather than overflow. */}
-      <div className="composer-box">
+      {/* The message box (Claude.ai's composer, docs/DESIGN.md → Message box): attached files as chips at the top, a
+          two-line text area that grows to twelve lines, and the controls in a row inside the box at its bottom: + (attach),
+          who it goes to and how replies work on the left; New topic, help and Send on the right. The row folds as the
+          column narrows (help, then the mode's label, then the names become a count). Files can also be dropped on the
+          box or pasted into it. */}
+      <div className={cx('composer-box', dragging && 'is-dragging')} {...dropProps}>
+        {files.length > 0 && (
+          <ul className="composer-files" aria-label="Attached files">
+            {files.map(f => <FileChip key={f.key} f={f} onRemove={() => removeFile(f)} />)}
+          </ul>
+        )}
         <div className="input-wrap" ref={inputWrap}>
           <ComboboxPopup id={mentionId} label="Mention suggestions" anchor={() => inputWrap.current} open={!!suggest} options={options}
             active={suggest?.index ?? -1} onHover={i => suggest && setSuggest({ ...suggest, index: i })} onPick={i => choose(options[i].value)} />
-          <textarea ref={ta} value={text} rows={1} aria-label="Message"
+          <textarea ref={ta} value={text} rows={2} aria-label="Message"
             placeholder={placeholder}
             aria-autocomplete="list" aria-expanded={!!suggest && options.length > 0}
             aria-controls={suggest && options.length ? mentionId : undefined}
             aria-activedescendant={suggest && options.length && suggest.index >= 0 ? `${mentionId}-o${suggest.index}` : undefined}
             onChange={e => { setText(e.target.value); updateSuggest(e.target.value, e.target.selectionStart); }}
-            onKeyDown={onKey}
+            onKeyDown={onKey} onPaste={onPaste}
             onClick={e => updateSuggest(text, (e.target as HTMLTextAreaElement).selectionStart)}
             onBlur={() => setSuggest(null)} />
         </div>
-        <IconButton label={editing ? 'Save and resend' : 'Send'} icon="send" className="send-btn" onClick={() => void submit()} disabled={!text.trim()} />
-      </div>
-      <div className="composer-tools recipients">
-        {command ? (
-          <span className="to-chip command">Command: {command === 'wrap' ? 'wrap up' : 'stop all replies'}</span>
-        ) : mentioned.length || editing ? (
-          <span className="to-chip fixed" data-tip={mentioned.length ? 'Recipients come from your @mentions' : undefined}>
-            <ToNames recipients={recipients} byId={byId} />
-          </span>
-        ) : (
-          <MultiSelect label="Recipients" placement="top-start" options={recipientOptions}
-            values={everyone ? ['__all', ...recipients] : recipients} onToggle={toggleRecipient}
-            trigger={({ triggerProps }) => (
-              <Chip className="to-chip" {...triggerProps} aria-label={`To: ${joinNames(recipientNames)}. Change recipients`}>
-                <ToNames recipients={recipients} byId={byId} />
-              </Chip>
+        <div className="composer-tools recipients">
+          <Menu label="Add to the message" placement="top-start" width={260} trigger={({ triggerProps }) => (
+            <IconButton label="Add files" icon="plus" {...triggerProps} disabled={!!editing}
+              tip={editing ? 'An edit keeps the message’s attachments' : 'Add files'} />
+          )}>
+            {() => (
+              <MenuItem leading={<Icon name="upload" size={16} />} onSelect={() => picker.current?.click()}
+                description="PDF, Word, Markdown or text, up to 50 MB">Upload files</MenuItem>
             )}
-            footer={close => (
-              <>
-                <span className="hint">{picked ? 'Chosen for this message' : 'Default recipients'}</span>
-                <Button size="sm" disabled={!picked} onClick={() => { setPicked(null); close(); }}>Use default</Button>
-              </>
-            )} />
-        )}
-        <span className="to-sep" aria-hidden="true">·</span>
-        <ModeMenu d={discussion} />
-        <span className="spacer" />
-        {onNewTopic && (
-          <Button size="sm" className="composer-newtopic" onClick={onNewTopic} data-tip={`Close this chapter and start a new one; the lead agent proposes a title · ${keysOf('room.newTopic')}`}>
-            New topic</Button>
-        )}
-        <Popover kind="dialog" label="Keyboard shortcuts" placement="top-end" width={400} trigger={({ triggerProps }) => (
-          <IconButton label="Keyboard shortcuts and commands" icon="help" className="composer-help" {...triggerProps} tip="Shortcuts" />
-        )}>
-          {() => (
-            <dl className="shortcuts">
-              {SHORTCUTS.filter(k => k.group === 'Message box').map(k => <ShortcutRow key={k.id} k={k} />)}
-              <dt><kbd>@</kbd></dt><dd>Mention an agent, including agents in other chats; a message that starts with mentions goes only to them</dd>
-              <dt><code>/wrap</code></dt><dd>Summarise this chapter so far</dd>
-              <dt><code>/stop</code></dt><dd>Stop all replies, including queued ones</dd>
-              <dt className="shortcuts-head">Anywhere</dt><dd hidden />
-              {SHORTCUTS.filter(k => k.group === 'Anywhere').map(k => <ShortcutRow key={k.id} k={k} />)}
-              <dt /><dd><LinkButton size="sm" onClick={() => openSettings('shortcuts')}>All shortcuts</LinkButton></dd>
-            </dl>
+          </Menu>
+          <input ref={picker} type="file" multiple hidden accept={UPLOAD_EXTENSIONS.join(',')} tabIndex={-1}
+            onChange={e => { attach([...(e.target.files ?? [])]); e.target.value = ''; }} />
+          {command ? (
+            <span className="to-chip command">Command: {command === 'wrap' ? 'wrap up' : 'stop all replies'}</span>
+          ) : mentioned.length || editing ? (
+            <span className="to-chip fixed" data-tip={mentioned.length ? 'Recipients come from your @mentions' : undefined}>
+              <ToNames recipients={recipients} byId={byId} />
+            </span>
+          ) : (
+            <MultiSelect label="Recipients" placement="top-start" options={recipientOptions}
+              values={everyone ? ['__all', ...recipients] : recipients} onToggle={toggleRecipient}
+              trigger={({ triggerProps }) => (
+                <Chip className="to-chip" {...triggerProps} aria-label={`To: ${joinNames(recipientNames)}. Change recipients`}>
+                  <ToNames recipients={recipients} byId={byId} />
+                </Chip>
+              )}
+              footer={close => (
+                <>
+                  <span className="hint">{picked ? 'Chosen for this message' : 'Default recipients'}</span>
+                  <Button size="sm" disabled={!picked} onClick={() => { setPicked(null); close(); }}>Use default</Button>
+                </>
+              )} />
           )}
-        </Popover>
+          <span className="to-sep" aria-hidden="true">·</span>
+          <ModeMenu d={discussion} />
+          <span className="spacer" />
+          {onNewTopic && (
+            <Button size="sm" className="composer-newtopic" onClick={onNewTopic} data-tip={`Close this chapter and start a new one; the lead agent proposes a title · ${keysOf('room.newTopic')}`}>
+              New topic</Button>
+          )}
+          <Popover kind="dialog" label="Keyboard shortcuts" placement="top-end" width={400} trigger={({ triggerProps }) => (
+            <IconButton label="Keyboard shortcuts and commands" icon="help" className="composer-help" {...triggerProps} tip="Shortcuts" />
+          )}>
+            {() => (
+              <dl className="shortcuts">
+                {SHORTCUTS.filter(k => k.group === 'Message box').map(k => <ShortcutRow key={k.id} k={k} />)}
+                <dt><kbd>@</kbd></dt><dd>Mention an agent, including agents in other chats; a message that starts with mentions goes only to them</dd>
+                <dt><code>/wrap</code></dt><dd>Summarise this chapter so far</dd>
+                <dt><code>/stop</code></dt><dd>Stop all replies, including queued ones</dd>
+                <dt><kbd>+</kbd></dt><dd>Attach files (or drop or paste them on the box); they are added to the project's Sources</dd>
+                <dt className="shortcuts-head">Anywhere</dt><dd hidden />
+                {SHORTCUTS.filter(k => k.group === 'Anywhere').map(k => <ShortcutRow key={k.id} k={k} />)}
+                <dt /><dd><LinkButton size="sm" onClick={() => openSettings('shortcuts')}>All shortcuts</LinkButton></dd>
+              </dl>
+            )}
+          </Popover>
+          <IconButton label={editing ? 'Save and resend' : 'Send'} icon="send" className="send-btn" onClick={() => void submit()} disabled={!canSend}
+            tip={uploading ? 'Waiting for the files to upload' : undefined} />
+        </div>
+        {dragging && <div className="composer-drop" aria-hidden="true"><Icon name="upload" size={16} />Drop to attach. Files are added to this project's Sources.</div>}
       </div>
     </div>
+  );
+}
+
+/** A file in the box: its type's icon, name and size; while uploading, the share sent; × removes it. */
+function FileChip({ f, onRemove }: { f: Draft; onRemove: () => void }) {
+  const pct = Math.round(f.share * 100);
+  const state = f.source ? fileSize(f.size) : f.share < 1 ? `Uploading · ${pct}%` : 'Reading the file…';
+  return (
+    <li className={cx('file-chip', !f.source && 'is-busy')}>
+      <FileIcon kind={f.source ? sourceKind(f.source) : 'srcFile'} size={16} />
+      <span className="file-chip-text">
+        <span className="file-chip-name" data-tip={f.name}>{f.name}</span>
+        <span className="file-chip-meta">{state}</span>
+      </span>
+      <IconButton label={`Remove ${f.name}`} icon="close" size="sm" onClick={onRemove} />
+      {/* ui-allow: dynamic geometry — the bar's width is the share uploaded (--share, 0–1). */}
+      {!f.source && <span className="file-chip-bar" role="progressbar" aria-label={`Uploading ${f.name}`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}
+        style={{ '--share': f.share } as CSSProperties} />}
+    </li>
   );
 }
 
