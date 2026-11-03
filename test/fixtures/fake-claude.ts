@@ -10,6 +10,7 @@
 //   FAKE_MISSING_SESSIONS  comma list of session ids (or *) that --resume cannot find
 //   FAKE_ACCOUNT_KEY       apiKeySource reported in the initialize account
 //   FAKE_DELAY_MS          per-delta delay (default 2)
+//   FAKE_CLAUDE_INPUTS     file to append each stream-json user message's content to (one JSON line each)
 //
 // Scenarios: mismatch_init, mismatch_assistant, refusal_fallback, rate_limit, crash, api_key,
 //   mcp_tool, mcp_modern, slow, ignore_interrupt, compact, noise
@@ -138,6 +139,7 @@ rl.on('line', (line) => {
   }
   if (m.type === 'control_response') return;
   if (m.type === 'user') {
+    if (env.FAKE_CLAUDE_INPUTS) fs.appendFileSync(env.FAKE_CLAUDE_INPUTS, JSON.stringify(m.message?.content) + '\n');
     queue.push(typeof m.message?.content === 'string' ? m.message.content : JSON.stringify(m.message?.content));
     void pump();
   }

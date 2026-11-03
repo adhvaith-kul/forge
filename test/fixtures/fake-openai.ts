@@ -40,7 +40,7 @@ export interface FakeOptions {
   accessTtlSeconds?: number;
   refreshDelayMs?: number;
   /** Delay (ms) before the token endpoint answers a code exchange. */
-  models?: { slug: string; display_name?: string; visibility: string }[];
+  models?: { slug: string; display_name?: string; visibility: string; input_modalities?: string[] }[];
 }
 
 const b64u = (b: Buffer | string) => Buffer.from(b).toString('base64url');
@@ -56,7 +56,7 @@ export class FakeOpenAI {
   grantedScope: string;
   accessTtlSeconds: number;
   refreshDelayMs: number;
-  models: { slug: string; display_name?: string; visibility: string }[];
+  models: { slug: string; display_name?: string; visibility: string; input_modalities?: string[] }[];
   /** Authorize callback behaviour. */
   authorizeError?: string;
   omitClientIdInCallback = false;

@@ -8,6 +8,7 @@ import { loadSkills, parseFrontmatter, skillTools, explicitSkills } from '../ser
 import { setup, lastUserText } from './helpers.ts';
 import { Engine } from '../server/core/engine.ts';
 import { skillContent } from '../server/skills/loader.ts';
+import { outputText } from '../server/core/tools.ts';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -43,7 +44,7 @@ test('progressive disclosure: catalog in the tool description, body only on acti
   const [activate] = skillTools(() => skills);
   assert.match(activate.spec.description, /architecture-review: Review a proposed design/);
   assert.doesNotMatch(activate.spec.description, /Review checklist/);
-  const out = await activate.run({ name: 'architecture-review' }, {} as never);
+  const out = outputText(await activate.run({ name: 'architecture-review' }, {} as never));
   assert.match(out, /^<skill_content name="architecture-review">[\s\S]*Review checklist/);
   assert.deepEqual((activate.spec.parameters as any).properties.name.enum, skills.map(s => s.name));
 });

@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import { HttpError, type Router } from './server.ts';
 import type { Store } from '../core/store.ts';
 import { MAX_SOURCE_BYTES, Sources, type Source } from '../sources/sources.ts';
+import { IMAGE_MIMES, isImageMime } from '../sources/extract.ts';
 import type { Repos, Repo } from '../repos/repos.ts';
 import type { GitHub } from '../repos/gh.ts';
 
@@ -11,7 +12,7 @@ export interface SourcesDeps { store: Store; sources: Sources; repos: Repos; gh?
 /** Repo as shown to the UI (never includes credentials; the clone path is informational). */
 export const repoView = (r: Repo) => ({ ...r, shortSha: r.syncedSha?.slice(0, 7) ?? null });
 
-const DOWNLOAD_TYPES = new Set(['application/pdf', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document']);
+const DOWNLOAD_TYPES = new Set(['application/pdf', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', ...IMAGE_MIMES]);
 
 export function registerSourceRoutes(r: Router, deps: SourcesDeps) {
   const { store, sources, repos } = deps;
@@ -79,6 +80,22 @@ export function registerSourceRoutes(r: Router, deps: SourcesDeps) {
       'X-Content-Type-Options': 'nosniff',
       'Content-Security-Policy': "sandbox; default-src 'none'",
       'Cache-Control': 'no-store',
+    });
+    fs.createReadStream(s.storedPath).pipe(res);
+  });
+  // An image source shown in the app (thumbnails, the image viewer): inline, as its exact stored type; any other source 404s.
+  r.get('/sources/:id/image', ({ params, res }) => {
+    const s = must(sources.get(params.id), 'source');
+    if (!isImageMime(s.mime)) throw new HttpError(404, 'This source is not an image.');
+    if (!fs.existsSync(s.storedPath)) throw new HttpError(410, 'The image file is missing.');
+    res.writeHead(200, {
+      'Content-Type': s.mime,
+      'Content-Length': String(fs.statSync(s.storedPath).size),
+      'Content-Disposition': 'inline',
+      'X-Content-Type-Options': 'nosniff',
+      'Content-Security-Policy': "sandbox; default-src 'none'",
+      // The file is content-addressed (named by its SHA-256), so it never changes under this id.
+      'Cache-Control': 'private, max-age=86400',
     });
     fs.createReadStream(s.storedPath).pipe(res);
   });

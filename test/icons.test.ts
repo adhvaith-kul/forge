@@ -76,7 +76,8 @@ test('file icons: fixed rules from explicit fields, with every value of each fie
   assert.deepEqual(Object.keys(KB_KIND).sort(), [...KB_KINDS].sort());
   assert.deepEqual(Object.keys(SOURCE_MIME).sort(), Object.values(KIND_MIME).sort(), 'one icon per MIME type the server stores');
   assert.equal(sourceKind({ mime: 'application/pdf' }), 'srcPdf');
-  assert.equal(sourceKind({ mime: 'image/png' }), 'srcFile');
+  assert.equal(sourceKind({ mime: 'image/png' }), 'srcImage', 'images are sources now (owner, Nov 2026)');
+  assert.equal(sourceKind({ mime: 'text/csv' }), 'srcFile');
   assert.deepEqual(Object.keys(TICKET_KIND).sort(), ['docs', 'step']);
   assert.equal(ticketKind(undefined), 'ticketStep');
   for (const k of [...Object.values(DOC_KIND), ...Object.values(KB_KIND), ...Object.values(SOURCE_MIME), ...Object.values(TICKET_KIND)]) {
