@@ -63,7 +63,7 @@ export function App() {
   const mode = sidebarMode(windowW);
   // The breadcrumb's first segment: the project switcher, on every page inside a project (not on Settings or Usage).
   const projectCrumb = appView === 'settings' || appView === 'usage' || appView === 'notfound' ? null
-    : <ProjectSwitcher onNewProject={() => setDialog({ kind: 'project' })} onSettings={() => setDialog({ kind: 'projectSettings' })} onPalette={openPalette} />;
+    : <ProjectSwitcher onNewProject={() => setDialog({ kind: 'project' })} onSettings={() => setDialog({ kind: 'projectSettings' })} />;
   // The Run control on every project page's header (not on Settings or Usage).
   const headerEnd = projectCrumb && projectId ? <RunControl /> : null;
   return (

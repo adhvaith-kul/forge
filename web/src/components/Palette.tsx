@@ -175,7 +175,7 @@ export function CommandPalette({ onClose, onNewProject, onProjectSettings }: { o
       <div className="palette-search">
         <Icon name="search" />
         <input data-autofocus className="palette-input" value={q} onChange={e => setQ(e.target.value)}
-          placeholder="Go to a stage, chapter, document, roadmap item, ticket or setting…" aria-label="Search and commands"
+          placeholder="Go to a project, stage, chapter, document, roadmap item, ticket or setting…" aria-label="Search and commands"
           role="combobox" aria-expanded aria-controls={`${id}-list`} aria-activedescendant={active >= 0 ? `${id}-o${active}` : undefined}
           onKeyDown={e => {
             if (is('tree.down', e)) { e.preventDefault(); move(1); }

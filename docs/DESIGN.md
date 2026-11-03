@@ -518,7 +518,7 @@ OS): the ring stands still, the dots hold at full strength, the star is still, `
   Pages are siblings: no back arrows (Inbox, Library, Usage and Settings use the same header). When the sidebar is
   hidden (collapsed, or a window < 900px) a sidebar button comes first.
 - **Breadcrumb** (Claude.ai's "Projects / Name ▾"): `▢ Project ▾ / Stage / Object`, led by the project's icon (Project
-  icons). The project segment is the project switcher (each project row and archived row led by its icon too) (projects ⌃1–⌃9, Find a project…, New project…, Project settings…, Archived projects); the app provides it
+  icons). The project segment is the project switcher (each project row and archived row led by its icon too) (projects ⌃1–⌃9, New project…, Project settings…, Archived projects); the app provides it
   through `ProjectCrumbSlot`, and app-wide pages (Settings, Usage) have none. The page segment is plain (the page's
   `h1`). The object is what the page shows inside it — in a room, `Chapter n ▾` with the chapter's actions. Segments
   with a menu are `CrumbButton`s (28px, 14px, radius 8, quiet until hovered); every segment has 8px of side padding,

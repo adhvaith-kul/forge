@@ -33,11 +33,11 @@ export function ProjectName({ p }: { p: Project }) {
 
 /**
  * The breadcrumb's project segment, `Project ▾` led by the project's icon (Claude.ai's "Projects / Name ▾"): a menu with the projects (⌃1–⌃9),
- * Find a project…, New project…, Project settings… and Archived projects. App settings live in Settings. Below a 900px
+ * New project…, Project settings… and Archived projects. Finding anything, projects included, is Search (⌘K). App settings live in Settings. Below a 900px
  * page width it shows the icon only (its name stays its accessible name).
  */
-export function ProjectSwitcher({ onNewProject, onSettings, onPalette }: {
-  onNewProject: () => void; onSettings: () => void; onPalette: () => void;
+export function ProjectSwitcher({ onNewProject, onSettings }: {
+  onNewProject: () => void; onSettings: () => void;
 }) {
   const projects = useStore(s => s.projects);
   const current = useStore(activeProject);
@@ -63,7 +63,6 @@ export function ProjectSwitcher({ onNewProject, onSettings, onPalette }: {
             ))}
           </MenuGroup>
           <MenuSeparator />
-          <MenuItem onSelect={onPalette} trailing={<kbd className="kbd-quiet">{SHORTCUT.palette}</kbd>}>Find a project…</MenuItem>
         </>}
         <MenuItem onSelect={onNewProject}>New project…</MenuItem>
         {current && <MenuItem onSelect={onSettings}>Project settings…</MenuItem>}
