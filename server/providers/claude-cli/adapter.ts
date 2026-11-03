@@ -7,7 +7,7 @@ import path from 'node:path';
 import {
   ModelMismatchError,
   type LimitsReported, type ModelCatalog, type ModelInfo, type ProviderAdapter, type ProviderStatus,
-  type ToolCall, type ToolExecutor, type TurnEvent, type TurnRequest, type UsageMeasured,
+  type ImageSupport, type ToolCall, type ToolExecutor, type TurnEvent, type TurnRequest, type UsageMeasured,
 } from '../types.ts';
 import type { McpRegistry } from '../../mcp/registry.ts';
 import type { ToolLabel } from '../../core/toolLabel.ts';
@@ -16,7 +16,7 @@ import {
   CLI_EFFORTS, MCP_SERVER_NAME, buildArgs, buildEnv, checkCli, mcpToolName, runCli, type CliCheck, type SpawnConfig,
 } from './flags.ts';
 import {
-  isCreditModel, isIgnorableReportedModel, mapCliModels, modelMatches, staticModels,
+  CLAUDE_IMAGE_INPUT, isCreditModel, isIgnorableReportedModel, mapCliModels, modelMatches, staticModels,
 } from './models.ts';
 import { ClaudeProcess, type Json } from './process.ts';
 import { describeClaudeTool } from './builtinTools.ts';
@@ -173,6 +173,14 @@ export class ClaudeCliAdapter implements ProviderAdapter {
     const { models, aliases } = mapCliModels(init.models, this.o.allowCreditModels);
     this.aliases = aliases;
     this.catalog = { provider: this.id, models, fetchedAt: new Date().toISOString(), source: 'provider' };
+  }
+
+  /**
+   * Claude Code passes image content blocks in a stream-json user message to the model, and an MCP tool result's image
+   * content to the model too; every Claude model takes image input (CLAUDE_IMAGE_INPUT).
+   */
+  async imageSupport(): Promise<ImageSupport> {
+    return { input: CLAUDE_IMAGE_INPUT, toolResults: CLAUDE_IMAGE_INPUT };
   }
 
   async closeSession(sessionKey: string): Promise<void> {
@@ -603,7 +611,13 @@ export class ClaudeCliAdapter implements ProviderAdapter {
         },
       };
 
-      if (!l.proc.write({ type: 'user', message: { role: 'user', content: input }, parent_tool_use_id: null })) {
+      // With images: the Anthropic content blocks stream-json passes to the model — the text, then each image as a
+      // base64 image block (https://docs.anthropic.com/en/docs/build-with-claude/vision).
+      const images = req.input.flatMap((i) => i.images ?? []);
+      const content = images.length
+        ? [{ type: 'text', text: input }, ...images.map((im) => ({ type: 'image', source: { type: 'base64', media_type: im.mime, data: im.base64 } }))]
+        : input;
+      if (!l.proc.write({ type: 'user', message: { role: 'user', content }, parent_tool_use_id: null })) {
         end({ type: 'error', code: 'process_exit', message: 'could not write to the claude process', retryable: true });
         l.poisoned = true;
         return;

@@ -5,10 +5,12 @@ import type { CodexAgentsView, DefaultsProvider, Effort, Mode, ModelCatalog, Ope
 import { EFFORT_LABEL, LIMIT_RESET_LABEL, MODE_DESC, MODE_LABEL, PALETTE, ROLE_PRESETS, planLabel, providerLabel, usd } from '../lib.ts';
 import { RoleMark, RoleIconPicker, ProjectIconPicker, Button, Checkbox, Dialog, Field, Select, Status, Stepper, Tabs, confirmAction, type ListOption, type ProjectLook } from '../ui/index.ts';
 import { DEFAULT_PROJECT_COLOR, DEFAULT_PROJECT_ICON } from '../projectIcons.ts';
+import { fetchCatalog } from '../catalogs.ts';
+import { ModelName } from './ModelName.tsx';
 
 // ------------------------------------------------------------------ catalogs
 
-const catalogCache = new Map<string, Promise<ModelCatalog>>();
+// Shared with the friendly model names (catalogs.ts): one fetch per provider.
 function useCatalog(provider: string | undefined, refreshKey = 0) {
   const [cat, setCat] = useState<ModelCatalog | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -16,9 +18,7 @@ function useCatalog(provider: string | undefined, refreshKey = 0) {
     if (!provider) return;
     let live = true;
     setErr(null);
-    const key = provider;
-    if (refreshKey || !catalogCache.has(key)) catalogCache.set(key, api.models(provider, refreshKey > 0));
-    catalogCache.get(key)!.then(c => { if (live) setCat(c); }).catch(e => { catalogCache.delete(key); if (live) { setCat(null); setErr((e as Error).message); } });
+    fetchCatalog(provider, refreshKey > 0).then(c => { if (live) setCat(c); }).catch(e => { if (live) { setCat(null); setErr((e as Error).message); } });
     return () => { live = false; };
   }, [provider, refreshKey]);
   return { cat, err };
@@ -228,7 +228,7 @@ function OverrideEditor({ p, discussionId, override }: { p: Participant; discuss
   const [effort, setEffort] = useState<Effort | null>(override && 'effort' in override ? override.effort ?? null : p.effort);
   return (
     <fieldset className="participant-card">
-      <legend><RoleMark p={p} /><span>{p.name}</span><span className="meta-line"><span>Chat default: {p.model}{p.effort ? ` · ${EFFORT_LABEL[p.effort] ?? p.effort}` : ''}</span></span></legend>
+      <legend><RoleMark p={p} /><span>{p.name}</span><span className="meta-line"><span>Chat default: <ModelName provider={p.provider} id={p.model} />{p.effort ? ` · ${EFFORT_LABEL[p.effort] ?? p.effort}` : ''}</span></span></legend>
       <Checkbox label="Use different settings in this chapter" checked={on} onChange={async e => {
         setOn(e.target.checked);
         if (!e.target.checked && override) await attempt(() => api.clearOverride(discussionId, p.id));

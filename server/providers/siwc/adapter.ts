@@ -18,7 +18,7 @@ import type {
   Effort, LimitsReported, ModelCatalog, ModelInfo, ProviderAdapter, ProviderStatus, ToolCall,
   ToolResult, TurnEvent, TurnRequest, UsageMeasured,
 } from '../types.ts';
-import { ModelMismatchError } from '../types.ts';
+import { ModelMismatchError, NO_IMAGES, type ImageData, type ImageSupport } from '../types.ts';
 import { DEFAULT_RESOURCE, SiwcError, USAGE_SETTINGS_HINT } from './oauth.ts';
 import type { SiwcStatus } from './oauth.ts';
 import { sseEvents } from '../sse.ts';
@@ -174,6 +174,14 @@ function limitsFromHeaders(h: Headers): LimitsReported | undefined {
 
 type Item = Record<string, unknown>;
 
+/** An image as a Responses API input_image item. */
+const imageItem = (im: ImageData): Item => ({ type: 'input_image', image_url: `data:${im.mime};base64,${im.base64}` });
+
+/** The /models row's `input_modalities` (Codex's ModelInfo.input_modalities): true/false when it is an array, else unreported. */
+export function imageInputOf(modalities: unknown): boolean | undefined {
+  return Array.isArray(modalities) ? modalities.includes('image') : undefined;
+}
+
 /** Turns a returned output item into an input item for the next stateless round. */
 function replayItem(item: Item): Item | undefined {
   switch (item.type) {
@@ -267,13 +275,24 @@ export class ChatGptAdapter implements ProviderAdapter {
       const m = mapApiError(await readErrorBody(res));
       throw new SiwcError(m.code, this.redact(m.message), { retryable: m.retryable, status: res.status });
     }
-    const json = await res.json() as { models?: { slug?: unknown; display_name?: unknown; visibility?: unknown }[] };
+    const json = await res.json() as { models?: { slug?: unknown; display_name?: unknown; visibility?: unknown; input_modalities?: unknown }[] };
     if (!Array.isArray(json.models)) throw new SiwcError('bad_response', 'ChatGPT /models response had no models array');
     const models: ModelInfo[] = json.models
       .filter((m) => typeof m.slug === 'string' && m.visibility === 'list')
-      .map((m) => ({ id: m.slug as string, displayName: typeof m.display_name === 'string' && m.display_name ? m.display_name : m.slug as string }));
+      .map((m) => {
+        const info: ModelInfo = { id: m.slug as string, displayName: typeof m.display_name === 'string' && m.display_name ? m.display_name : m.slug as string };
+        const image = imageInputOf(m.input_modalities);
+        if (image !== undefined) info.imageInput = image;
+        return info;
+      });
     this.catalog = { provider: 'chatgpt', models, fetchedAt: new Date(this.now()).toISOString(), source: 'provider' };
     return { ...this.catalog, models: models.map((m) => this.decorate(m)) };
+  }
+
+  /** Images go in the input and in tool results when the catalog reports image input for the model (else none). */
+  async imageSupport(model: string): Promise<ImageSupport> {
+    const m = (await this.listModels().catch(() => undefined))?.models.find((x) => x.id === model);
+    return m?.imageInput === true ? { input: true, toolResults: true } : NO_IMAGES;
   }
 
   /** Adds effort info from the capability cache. Unknown → efforts undefined. */
@@ -413,7 +432,9 @@ export class ChatGptAdapter implements ProviderAdapter {
 
     const tools = this.buildTools(req);
     const maxRounds = req.maxToolRounds ?? this.defaultMaxToolRounds;
-    const baseInput: Item[] = req.input.map((m) => ({ type: 'message', role: m.role, content: m.text }));
+    // A user item with images: input_text then one input_image (a data URL) per image (Codex's ContentItem).
+    const baseInput: Item[] = req.input.map((m) => ({ type: 'message', role: m.role,
+      content: m.role === 'user' && m.images?.length ? [{ type: 'input_text', text: m.text }, ...m.images.map(imageItem)] : m.text }));
     const carried: Item[] = [];
     let modelAnnounced = false;
     let toolRounds = 0;
@@ -517,7 +538,11 @@ export class ChatGptAdapter implements ProviderAdapter {
           result = { ...result, callId };
         }
         yield { type: 'tool_result', result };
-        carried.push({ type: 'function_call_output', call_id: callId, output: result.isError ? `ERROR: ${result.output}` : result.output });
+        const outText = result.isError ? `ERROR: ${result.output}` : result.output;
+        // An image result: the Responses API's function_call_output takes an array of input_text / input_image items
+        // (Codex's FunctionCallOutputBody: string | FunctionCallOutputContentItem[]).
+        carried.push({ type: 'function_call_output', call_id: callId, output: result.images?.length
+          ? [{ type: 'input_text', text: outText }, ...result.images.map(imageItem)] : outText });
       }
       if (ctl.signal.aborted) { yield* usageEvent(); yield { type: 'cancelled', partialText: text }; return; }
     }

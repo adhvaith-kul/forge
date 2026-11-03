@@ -14,7 +14,7 @@ import type { Appearance } from './theme.ts';
 import type { RoleIcon } from './roleIcons.ts';
 import type { ProjectColor, ProjectIcon } from './projectIcons.ts';
 import type { ChapterTurns } from './conversationMap.ts';
-import { MAX_UPLOAD_BYTES, TOO_LARGE, UNSUPPORTED, uploadProblem } from './uploads.ts';
+import { IMAGE_TOO_LARGE, IMAGE_TYPES, TOO_LARGE, UNSUPPORTED, uploadProblem } from './uploads.ts';
 
 export const token = document.querySelector<HTMLMetaElement>('meta[name="al-token"]')?.content ?? '';
 
@@ -277,7 +277,8 @@ export { MAX_UPLOAD_BYTES, UPLOAD_EXTENSIONS, uploadProblem } from './uploads.ts
 export function uploadSource(projectId: string, file: File, groupId?: string | null,
   opts: { onProgress?: (share: number) => void; signal?: AbortSignal } = {}): Promise<{ source: Source; duplicate: boolean }> {
   const problem = uploadProblem(file);
-  if (problem) return Promise.reject(new ApiError(file.size > MAX_UPLOAD_BYTES ? 413 : 415, problem));
+  if (problem) return Promise.reject(new ApiError(415, problem));
+  const image = !!IMAGE_TYPES[file.name.slice(file.name.lastIndexOf('.')).toLowerCase()];
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open('POST', `/api/projects/${projectId}/sources`);
@@ -290,7 +291,7 @@ export function uploadSource(projectId: string, file: File, groupId?: string | n
       let data: { error?: string } = {};
       try { data = JSON.parse(xhr.responseText); } catch { /* not JSON */ }
       if (xhr.status >= 200 && xhr.status < 300) { resolve(data as { source: Source; duplicate: boolean }); return; }
-      reject(new ApiError(xhr.status, xhr.status === 413 ? TOO_LARGE(file.name) : xhr.status === 415 ? UNSUPPORTED(file.name)
+      reject(new ApiError(xhr.status, xhr.status === 413 ? (image ? IMAGE_TOO_LARGE : TOO_LARGE)(file.name) : xhr.status === 415 ? UNSUPPORTED(file.name)
         : data.error ?? `Upload failed (${xhr.status})`));
     };
     xhr.onerror = () => reject(new ApiError(0, `${file.name}: the upload failed. Check that Assembly Line is running and try again.`));

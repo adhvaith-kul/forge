@@ -96,7 +96,9 @@ export function createMcpRegistry(opts: McpRegistryOptions = {}): McpRegistry {
         s.execute({ id: callId, name, arguments: params.arguments ?? {} }),
         new Promise<never>((_, rej) => { timer = setTimeout(() => rej(new Error('tool timed out')), toolTimeoutMs); }),
       ]);
-      return { content: [{ type: 'text', text: String(result.output ?? '') }], isError: !!result.isError };
+      // MCP image content (base64 + mimeType): Claude Code hands it to the model as an image.
+      const images = (result.images ?? []).map((im) => ({ type: 'image', data: im.base64, mimeType: im.mime }));
+      return { content: [{ type: 'text', text: String(result.output ?? '') }, ...images], isError: !!result.isError };
     } catch (err) {
       return { content: [{ type: 'text', text: `Tool "${name}" failed: ${(err as Error)?.message ?? 'error'}` }], isError: true };
     } finally {
