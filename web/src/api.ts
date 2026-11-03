@@ -14,6 +14,7 @@ import type { Appearance } from './theme.ts';
 import type { RoleIcon } from './roleIcons.ts';
 import type { ProjectColor, ProjectIcon } from './projectIcons.ts';
 import type { ChapterTurns } from './conversationMap.ts';
+import { MAX_UPLOAD_BYTES, TOO_LARGE, UNSUPPORTED, uploadProblem } from './uploads.ts';
 
 export const token = document.querySelector<HTMLMetaElement>('meta[name="al-token"]')?.content ?? '';
 
@@ -99,7 +100,7 @@ export const api = {
     call<Discussion & { repoId?: string | null; repo?: Repo | null }>('PATCH', `/discussions/${id}`, b),
   setOverride: (id: string, pid: string, b: { model?: string; effort?: Effort | null }) => call<Discussion>('PUT', `/discussions/${id}/overrides/${pid}`, b),
   clearOverride: (id: string, pid: string) => call<Discussion>('DELETE', `/discussions/${id}/overrides/${pid}`),
-  send: (id: string, b: { text: string; clientId: string; replyToId?: string; targets?: string[] }) =>
+  send: (id: string, b: { text: string; clientId: string; replyToId?: string; targets?: string[]; sourceIds?: string[] }) =>
     call<{ message: Message; duplicate: boolean; runs: Run[] }>('POST', `/discussions/${id}/messages`, b),
   stop: (id: string) => call('POST', `/discussions/${id}/stop`, {}),
   wrap: (id: string, synthesizerId?: string) => call('POST', `/discussions/${id}/wrap`, synthesizerId ? { synthesizerId } : {}),
@@ -267,27 +268,36 @@ export const api = {
   deleteRepo: (id: string) => call('DELETE', `/repos/${id}`),
 };
 
-export const MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
-export const UPLOAD_EXTENSIONS = ['.pdf', '.docx', '.md', '.markdown', '.txt', '.text'];
+export { MAX_UPLOAD_BYTES, UPLOAD_EXTENSIONS, uploadProblem } from './uploads.ts';
 
-/** Uploads raw file bytes. Size and type are checked here too so the owner gets a clear message early. */
-export async function uploadSource(projectId: string, file: File, groupId?: string | null): Promise<{ source: Source; duplicate: boolean }> {
-  const ext = file.name.slice(file.name.lastIndexOf('.')).toLowerCase();
-  if (!UPLOAD_EXTENSIONS.includes(ext)) throw new ApiError(415, `${file.name}: unsupported file type. Use PDF, Word (.docx), Markdown or plain text.`);
-  if (file.size > MAX_UPLOAD_BYTES) throw new ApiError(413, `${file.name} is larger than 50 MB.`);
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/octet-stream', 'X-Filename': encodeURIComponent(file.name), 'x-al-token': token,
-  };
-  if (groupId) headers['X-Group-Id'] = groupId;
-  const res = await fetch(`/api/projects/${projectId}/sources`, { method: 'POST', headers, body: file });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    const msg = res.status === 413 ? `${file.name} is larger than 50 MB.`
-      : res.status === 415 ? `${file.name}: unsupported file type. Use PDF, Word (.docx), Markdown or plain text.`
-        : (data as { error?: string }).error ?? `Upload failed (${res.status})`;
-    throw new ApiError(res.status, msg);
-  }
-  return data as { source: Source; duplicate: boolean };
+/**
+ * Uploads raw file bytes as a source. Size and type are checked here too so the owner gets a clear message early.
+ * `onProgress` receives the share of the bytes sent (0–1); extraction runs on the server after the last byte.
+ */
+export function uploadSource(projectId: string, file: File, groupId?: string | null,
+  opts: { onProgress?: (share: number) => void; signal?: AbortSignal } = {}): Promise<{ source: Source; duplicate: boolean }> {
+  const problem = uploadProblem(file);
+  if (problem) return Promise.reject(new ApiError(file.size > MAX_UPLOAD_BYTES ? 413 : 415, problem));
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', `/api/projects/${projectId}/sources`);
+    xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+    xhr.setRequestHeader('X-Filename', encodeURIComponent(file.name));
+    xhr.setRequestHeader('x-al-token', token);
+    if (groupId) xhr.setRequestHeader('X-Group-Id', groupId);
+    xhr.upload.onprogress = e => { if (e.lengthComputable) opts.onProgress?.(e.loaded / e.total); };
+    xhr.onload = () => {
+      let data: { error?: string } = {};
+      try { data = JSON.parse(xhr.responseText); } catch { /* not JSON */ }
+      if (xhr.status >= 200 && xhr.status < 300) { resolve(data as { source: Source; duplicate: boolean }); return; }
+      reject(new ApiError(xhr.status, xhr.status === 413 ? TOO_LARGE(file.name) : xhr.status === 415 ? UNSUPPORTED(file.name)
+        : data.error ?? `Upload failed (${xhr.status})`));
+    };
+    xhr.onerror = () => reject(new ApiError(0, `${file.name}: the upload failed. Check that Assembly Line is running and try again.`));
+    xhr.onabort = () => reject(new ApiError(0, 'Upload cancelled.'));
+    opts.signal?.addEventListener('abort', () => xhr.abort());
+    xhr.send(file);
+  });
 }
 
 /** Downloads need the token header, so fetch the file and save it via a blob URL. */

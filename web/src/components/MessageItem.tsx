@@ -1,11 +1,11 @@
 import { memo, useState, type ReactNode } from 'react';
-import type { Message, Participant, Run } from '../types.ts';
+import type { Attachment, Message, Participant, Run } from '../types.ts';
 import { RoleMark, Button, ClaudeStar, Collapsible, FileIcon, Icon, IconButton, Status, LinkButton, ParticipantName, Prose, Tag, cx } from '../ui/index.ts';
-import { docKind } from '../fileIcons.ts';
+import { docKind, sourceKind } from '../fileIcons.ts';
 import { Markdown } from './Markdown.tsx';
-import { REASON_LABEL, participantInk, startsWithMention, timeLabel } from '../lib.ts';
+import { REASON_LABEL, fileSize, participantInk, startsWithMention, timeLabel } from '../lib.ts';
 import { api } from '../api.ts';
-import { attempt, openDocVersion, openMockup, openRoadmapChanges, openStage, openWork, readPref, selectRoadmapItem, toast, useStore, writePref } from '../store.ts';
+import { attempt, openDocVersion, openMockup, openSource, openRoadmapChanges, openStage, openWork, readPref, selectRoadmapItem, toast, useStore, writePref } from '../store.ts';
 import { setExpandedIn, mergeDocEdits, mergeMockupEdits, versionRange } from '../messageFooter.ts';
 import { ActivityPanel, LiveActivity } from './Activity.tsx';
 import { summarize, summaryLine } from '../activitySummary.ts';
@@ -159,7 +159,8 @@ export const MessageItem = memo(function MessageItem({ m, people, byId, onReply,
           {actOpen && <ActivityPanel runId={m.runId} />}
         </div>
       )}
-      <Prose className={cx('msg-body', owner && 'is-owner', m.kind === 'synthesis' && 'synthesis')}>
+      {/* A message of attachments only has no text box: its files are the message. */}
+      {!(owner && !m.text && m.attachments?.length) && <Prose className={cx('msg-body', owner && 'is-owner', m.kind === 'synthesis' && 'synthesis')}>
         {m.kind === 'synthesis' && <div className="synthesis-label"><Tag>Wrap-up</Tag></div>}
         {owner ? body : (
           <Collapsible rows={REPLY_ROWS} expanded={expanded} onToggle={on => { setExpandedState(on); setExpanded(m.id, on); }}>{body}</Collapsible>
@@ -172,7 +173,8 @@ export const MessageItem = memo(function MessageItem({ m, people, byId, onReply,
             {canRetry && <Button size="sm" onClick={() => void attempt(() => api.retry(m.id))}>Retry</Button>}
           </div>
         )}
-      </Prose>
+      </Prose>}
+      {m.attachments?.length ? <AttachmentChips list={m.attachments} /> : null}
       {hasFooter && (
         <footer className="msg-foot">
           {docs.map(d => (
@@ -268,13 +270,29 @@ function chipSections(sections?: string[]) {
 }
 
 /**
+ * The files attached to one of your messages (message_sources): one chip each, its type's icon, title and size; a chip
+ * opens the source in the Library's Sources. A source deleted since is named but no longer opens.
+ */
+export function AttachmentChips({ list }: { list: Attachment[] }) {
+  return (
+    <div className="msg-files" role="group" aria-label="Attached files">
+      {list.map(a => (
+        <EditChip key={a.sourceId} icon={<FileIcon kind={sourceKind(a)} size={14} />} text={a.title} version={fileSize(a.size)}
+          tip={a.deleted ? 'Deleted from the project’s Sources' : 'Open in the project’s Sources'} disabled={a.deleted}
+          onClick={() => openSource(a.sourceId)} />
+      ))}
+    </div>
+  );
+}
+
+/**
  * A change a reply made (a document version range, a mockup screen, roadmap changes), as one item of the footer row.
  * Always one row (Grid rule: heights are whole rows): the text is cut with … and shown in full in the tooltip; the
  * version never hides.
  */
-function EditChip({ icon, text, version, tip, onClick }: { icon: ReactNode; text: string; version?: string; tip: string; onClick: () => void }) {
+function EditChip({ icon, text, version, tip, onClick, disabled }: { icon: ReactNode; text: string; version?: string; tip: string; onClick: () => void; disabled?: boolean }) {
   return (
-    <LinkButton look="block" className="edit-chip" onClick={onClick}
+    <LinkButton look="block" className="edit-chip" onClick={onClick} disabled={disabled}
       data-tip={`${text}${version ? ` · ${version}` : ''} — ${tip}`} aria-label={`${text}${version ? `, ${version}` : ''}. ${tip}`}>
       <span className="edit-chip-icon" aria-hidden="true">{icon}</span>
       <span className="edit-chip-text">{text}</span>

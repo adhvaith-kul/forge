@@ -94,7 +94,11 @@ export interface Message {
   kind: 'chat' | 'synthesis' | 'notice'; targets: string[]; replyToId: string | null; causeId: string | null;
   rootId: string | null; runId: string | null; status: 'complete' | 'stopped' | 'failed' | 'unknown'; text: string;
   meta: MessageMeta; clientId: string | null; createdAt: string;
+  /** The sources the owner attached (server: message_sources), in order; absent when there are none. */
+  attachments?: Attachment[];
 }
+/** A source attached to a message: the snapshot taken when it was sent; `deleted` once removed from the project's sources. */
+export interface Attachment { sourceId: string; title: string; filename: string; mime: string; size: number; deleted: boolean }
 export type RunStatus = 'queued' | 'awaiting_approval' | 'running' | 'done' | 'failed' | 'cancelled' | 'unknown';
 export interface Run {
   id: string; discussionId: string; participantId: string; triggerMessageId: string; rootId: string; kind: 'reply' | 'synthesis';

@@ -154,10 +154,15 @@ const MEASURE = `(() => {
   const visible = e => e && e.getClientRects().length > 0 && getComputedStyle(e).visibility !== 'hidden';
   const sc = q('.chat-scroll');
   if (sc) sc.scrollTop = sc.scrollHeight;
-  const tools = [...document.querySelectorAll('.composer-tools > *')].filter(visible).map(r);
+  const tools = [...document.querySelectorAll('.composer-box .composer-tools > *')].filter(visible).map(r);
   return {
     col: r(q('.conv-col')), inner: r(q('.chat-inner')), box: r(q('.composer-box')), send: r(q('.composer-box .send-btn')),
-    tools: r(q('.composer-tools')), toolKids: tools,
+    tools: r(q('.composer-box .composer-tools')), toolKids: tools,
+    // The box's distance from the bottom of the conversation's scroll area must be the composer's bottom padding (pinned).
+    boxGap: q('.composer-box') && sc ? sc.getBoundingClientRect().bottom - q('.composer-box').getBoundingClientRect().bottom : null,
+    footPad: q('.composer') ? parseFloat(getComputedStyle(q('.composer')).paddingBottom) : null,
+    starters: visible(q('.conv-foot > .starters')) ? r(q('.conv-foot > .starters')) : null,
+    files: [...document.querySelectorAll('.composer-files .file-chip')].filter(visible).map(r),
     activity: visible(q('.conv-foot > .activity')) ? r(q('.conv-foot > .activity')) : null,
     scroll: r(sc), scrollbar: sc ? sc.offsetWidth - sc.clientWidth : null,
     replies: [...document.querySelectorAll('.chat-inner .msg:not(.msg-owner) > .msg-body')].filter(visible).map(r),
@@ -210,8 +215,16 @@ function check(name, m, view, full) {
   if (!m.box) return fail('no message box');
   if (!m.send || m.send.l < m.box.l - TOL || m.send.r > m.box.r + TOL || m.send.t < m.box.t - TOL || m.send.b > m.box.b + TOL)
     fail(`Send ${f(m.send?.l)}–${f(m.send?.r)} is outside the box ${f(m.box.l)}–${f(m.box.r)}`);
-  if (m.tools && (m.tools.l < m.box.l - TOL || m.tools.r > m.box.r + TOL)) fail(`the row under the box ${f(m.tools.l)}–${f(m.tools.r)} is wider than the box ${f(m.box.l)}–${f(m.box.r)}`);
-  for (const k of m.toolKids) if (k.l < m.box.l - TOL || k.r > m.box.r + TOL) fail(`a control under the box ${f(k.l)}–${f(k.r)} overflows the box ${f(m.box.l)}–${f(m.box.r)}`);
+  // The controls row is inside the box (Claude.ai's composer): within its edges and above its bottom, under the text.
+  if (!m.tools) fail('no controls row inside the box');
+  else if (m.tools.l < m.box.l - TOL || m.tools.r > m.box.r + TOL || m.tools.t < m.box.t - TOL || m.tools.b > m.box.b + TOL)
+    fail(`the controls row ${f(m.tools.l)}–${f(m.tools.r)}, ${f(m.tools.t)}–${f(m.tools.b)} is not inside the box ${f(m.box.l)}–${f(m.box.r)}, ${f(m.box.t)}–${f(m.box.b)}`);
+  for (const k of m.toolKids) if (k.l < m.box.l - TOL || k.r > m.box.r + TOL || k.b > m.box.b + TOL) fail(`a control ${f(k.l)}–${f(k.r)} overflows the box ${f(m.box.l)}–${f(m.box.r)}`);
+  for (const k of m.files) if (k.l < m.box.l - TOL || k.r > m.box.r + TOL || k.t < m.box.t - TOL || k.b > (m.tools?.t ?? m.box.b) + TOL) { fail(`an attachment chip ${f(k.l)}–${f(k.r)}, ${f(k.t)}–${f(k.b)} is not inside the box above its controls`); break; }
+  // Pinned: the box sits at the bottom of the conversation pane (only the composer's bottom padding below it), in every view.
+  if (m.boxGap === null || m.footPad === null || !near(m.boxGap, m.footPad)) fail(`the box ends ${f(m.boxGap)}px above the pane's bottom (expected the composer's ${f(m.footPad)}px padding): it is not pinned`);
+  // Starters (an empty chapter) sit just above the box, never under it.
+  if (m.starters && m.starters.b > m.box.t + TOL) fail(`the starters ${f(m.starters.t)}–${f(m.starters.b)} are not above the box (top ${f(m.box.t)})`);
   if (!m.col) return fail('no column (.conv-col)');
   if (!near(m.box.l, m.col.l) || !near(m.box.r, m.col.r)) fail(`box ${f(m.box.l)}–${f(m.box.r)} ≠ column ${f(m.col.l)}–${f(m.col.r)}`);
   if (full) {
@@ -294,22 +307,48 @@ try {
     const rooms = await api(`/projects/${encodeURIComponent(projectId)}/rooms`);
     const define = (rooms.rooms ?? rooms).find(r => r.stage === 'define');
     await api(`/discussions/${encodeURIComponent(define.current.id)}/close-chapter`, { method: 'POST' });
-    for (const w of WIDTHS) for (const mode of MODES) {
+    for (const w of WIDTHS) for (const mode of MODES) for (const view of VIEWS) {
       await send('Emulation.setDeviceMetricsOverride', { width: w, height: HEIGHT, deviceScaleFactor: 1, mobile: false });
       await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: mode }] });
-      await evaluate(`localStorage.setItem('al.chat.define', JSON.stringify({ view: 'output', share: 0.618 })); true`);
-      const name = `define empty chapter output ${w} ${mode}`;
+      await evaluate(`localStorage.setItem('al.chat.define', JSON.stringify({ view: '${view}', share: 0.618 })); true`);
+      const name = `define empty chapter ${view} ${w} ${mode}`;
       await load(`${base}/p/${encodeURIComponent(projectId)}/define`, '.composer-box');
       const e = await evaluate(`(() => {
         const r = s => { const x = document.querySelector(s); if (!x) return null; const b = x.getBoundingClientRect(); return { t: b.top, b: b.bottom }; };
-        return { empty: !document.querySelector('.cl-chat .chat-inner .msg'), full: document.querySelector('.cl')?.classList.contains('is-output'),
+        return { empty: !document.querySelector('.cl-chat .chat-inner .msg'), shown: document.querySelector('.cl')?.classList.contains('is-${view}'),
           composer: r('.cl-chat .composer'), pane: r('.cl-chat'), head: ${HEAD} };
       })()`);
       cases++;
       if (!e.empty) failures.push(`${name}: the new chapter is not empty`);
-      if (!e.full) failures.push(`${name}: the page did not open in full view`);
+      if (!e.shown) failures.push(`${name}: the page did not open in ${view} view`);
+      // The box sits at the bottom of the pane exactly as with messages (ChatGPT's new chat keeps its box at the bottom).
       else if (!e.composer || !e.pane || !near(e.composer.b, e.pane.b)) failures.push(`${name}: the message box ends at ${e.composer?.b.toFixed(1)}px, the pane at ${e.pane?.b.toFixed(1)}px (it floats)`);
+      const m = await evaluate(MEASURE);
+      check(name, m, view, view === 'output');
+      if (view !== 'output' && !m.starters) failures.push(`${name}: no starters above the box`);
       checkHead(name, e.head);
+      if (SHOTS) fs.writeFileSync(path.join(SHOTS, `${name.replaceAll(' ', '-')}.png`), Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
+    }
+    // Two attached files in the box (dropped on it, uploaded to the playground's Sources): the chips stay inside the box,
+    // above its controls, and the box stays pinned and on the column's edges.
+    for (const w of WIDTHS) for (const view of ['chat', 'split', 'output']) {
+      await send('Emulation.setDeviceMetricsOverride', { width: w, height: HEIGHT, deviceScaleFactor: 1, mobile: false });
+      await evaluate(`localStorage.setItem('al.chat.define', JSON.stringify({ view: '${view}', share: 0.618 })); true`);
+      const name = `define attachments ${view} ${w}`;
+      await load(`${base}/p/${encodeURIComponent(projectId)}/define`, '.composer-box');
+      await evaluate(`(() => {
+        const dt = new DataTransfer();
+        dt.items.add(new File(['# Interviews\\n\\nTeachers want partial credit.'], 'teacher-interviews-${w}-${view}.md', { type: 'text/markdown' }));
+        dt.items.add(new File(['Competitor pricing ${w} ${view}'], 'a-much-longer-file-name-for-competitor-pricing-${w}-${view}.txt', { type: 'text/plain' }));
+        const box = document.querySelector('.composer-box');
+        for (const t of ['dragenter', 'dragover', 'drop']) box.dispatchEvent(new DragEvent(t, { bubbles: true, cancelable: true, dataTransfer: dt }));
+        return true;
+      })()`);
+      for (let i = 0; i < 40 && (await evaluate(`document.querySelectorAll('.composer-files .file-chip:not(.is-busy)').length`)) < 2; i++) await sleep(100);
+      const m = await evaluate(MEASURE);
+      cases++;
+      if (m.files.length !== 2) failures.push(`${name}: ${m.files.length} attachment chips (expected 2)`);
+      check(name, m, view, view === 'output');
       if (SHOTS) fs.writeFileSync(path.join(SHOTS, `${name.replaceAll(' ', '-')}.png`), Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
     }
   }
@@ -431,4 +470,4 @@ if (failures.length) {
   for (const f of failures) console.log('  ' + f);
   process.exit(1);
 }
-console.log(`✓ layout: ${cases} cases (3 widths × 3 views × 2 modes × 2 scrollbar kinds, Define/Design/Plan, their other output views, and the CTO; an empty chapter in full view; Build's tickets, diff, agents and panels, and its header with and without a run) — all edges agree; outputs within the 90px chrome budget, one-row bars, one strong action; header parts never overlap`);
+console.log(`✓ layout: ${cases} cases (3 widths × 3 views × 2 modes × 2 scrollbar kinds, Define/Design/Plan, their other output views, and the CTO; an empty chapter in every view; two attached files; Build's tickets, diff, agents and panels, and its header with and without a run) — all edges agree; outputs within the 90px chrome budget, one-row bars, one strong action; header parts never overlap`);
