@@ -4,6 +4,9 @@
 // waits for the owner in Define is answered where it was asked (decision cards in the chat) and counted in the sidebar
 // and the Inbox, not repeated over the spec. The conversation sits beside it (ChatLayout).
 //
+// Documents come only from the stage's lead agent (single writer): the owner edits and approves them but never creates
+// one, so the empty state only says who writes the spec.
+//
 // Explicit sources only:
 // - Which document: the room's document (groups.document_id, the server's record), listed first in the switcher; the
 //   owner can open the room's other documents or make another one the room's document (⋯).
@@ -15,11 +18,11 @@ import type React from 'react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError, api, download } from '../api.ts';
 import {
-  attempt, clearSpecFocus, loadDocs, openRoomView, selectDoc, setRoomDocument, toast, useStore, showSpec,
+  attempt, clearSpecFocus, openRoomView, selectDoc, setRoomDocument, toast, useStore, showSpec,
 } from '../store.ts';
 import { reviewOutput } from '../chatLayouts.ts';
 import type { DocDetail, Participant, SectionChanges } from '../types.ts';
-import { modeLabel } from '../lib.ts';
+import { AgentList } from './RoomConversation.tsx';
 import {
   Button, Card, EmptyState, IconButton, LinkButton, RowButton, Menu, MenuGroup, MenuItem, MenuSeparator, OutputBar, Select, Status, cx,
 } from '../ui/index.ts';
@@ -37,21 +40,8 @@ export function SpecWorkspace() {
   const docs = useStore(s => s.docs);
   const selected = useStore(s => s.selectedDocId);
   const detail = useStore(s => s.docDetail);
-  const projectId = useStore(s => s.paneProjectId);
-  const groupId = useStore(s => s.paneGroupId);
   const roomDocId = useStore(s => s.roomDocId);
-  const [creating, setCreating] = useState(false);
-  const [title, setTitle] = useState('');
-
-  const create = async () => {
-    if (!projectId || !title.trim()) return;
-    const res = await attempt(() => api.createDocument(projectId, { title: title.trim(), content: `# ${title.trim()}\n\n`, groupId }));
-    if (!res) return;
-    setCreating(false);
-    setTitle('');
-    await loadDocs();
-    await selectDoc(res.artifact.id);
-  };
+  const lead = useStore(s => { const r = openRoomView(s); return r?.participants.find(p => p.id === r.leadId) ?? null; });
 
   // The switcher: the room's document first, then the room's other documents and the project-wide ones (explicit order).
   const ordered = useMemo(() => [...docs].sort((a, b) => Number(b.id === roomDocId) - Number(a.id === roomDocId)), [docs, roomDocId]);
@@ -69,22 +59,10 @@ export function SpecWorkspace() {
     <div className="spec-scroll">
       {!shown && <OutputBar>{docs.length ? picker : <span className="pane-title">Spec</span>}</OutputBar>}
       <div className="spec-page">
-        {creating && (
-          <form className="inline-form spec-create" onSubmit={e => { e.preventDefault(); void create(); }}>
-            <input className="control" autoFocus value={title} onChange={e => setTitle(e.target.value)} placeholder="Document title, e.g. Recipe planner spec" aria-label="New document title"
-              onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); setCreating(false); } }} />
-            <Button variant="primary" size="sm" type="submit" disabled={!title.trim()}>Create</Button>
-            <Button size="sm" onClick={() => setCreating(false)}>Cancel</Button>
-          </form>
-        )}
-        {!docs.length && !creating && (
-          <EmptyState icon="doc" title="No spec yet" action={<Button size="sm" onClick={() => setCreating(true)}>New document</Button>}>
-            Describe the product in the chat; the PM drafts the spec here. You approve the versions you want to keep.
-          </EmptyState>
-        )}
+        {/* Documents come only from the stage's lead agent (single writer); the owner edits and approves them. */}
+        {!docs.length && <EmptyState icon="doc" title="No spec yet">{lead ? `${lead.name}, the lead agent, writes it here.` : 'The lead agent writes it here.'}</EmptyState>}
         {docs.length > 0 && !shown && <p className="hint spec-loading">Loading…</p>}
-        {shown && <SpecDocument key={shown.document.id} detail={shown} picker={picker} isRoomDoc={shown.document.id === roomDocId}
-          onNewDocument={() => setCreating(true)} />}
+        {shown && <SpecDocument key={shown.document.id} detail={shown} picker={picker} isRoomDoc={shown.document.id === roomDocId} />}
       </div>
     </div>
   );
@@ -92,7 +70,7 @@ export function SpecWorkspace() {
 
 type Mode = 'read' | 'review' | 'edit' | 'history';
 
-function SpecDocument({ detail, picker, isRoomDoc, onNewDocument }: { detail: DocDetail; picker: React.ReactNode; isRoomDoc: boolean; onNewDocument: () => void }) {
+function SpecDocument({ detail, picker, isRoomDoc }: { detail: DocDetail; picker: React.ReactNode; isRoomDoc: boolean }) {
   const groupView = useStore(s => s.groupView);
   const focus = useStore(s => s.specFocus);
   const people = useMemo(() => new Map<string, Participant>((groupView?.participants ?? []).map(p => [p.id, p])), [groupView]);
@@ -181,7 +159,6 @@ function SpecDocument({ detail, picker, isRoomDoc, onNewDocument }: { detail: Do
           {() => <>
             {mode !== 'edit' && <MenuItem onSelect={() => setMode('edit')} description="Write a new draft version yourself">Edit</MenuItem>}
             <MenuItem onSelect={() => setRenaming(true)}>Rename…</MenuItem>
-            <MenuItem onSelect={onNewDocument}>New document…</MenuItem>
             {!isRoomDoc && <MenuItem onSelect={() => void attempt(async () => { await setRoomDocument(doc.id); toast('This is now the chat\'s document', 'info'); })}
               description="Its agents edit it, and Define opens on it">Use as this chat's document</MenuItem>}
             <MenuSeparator />
@@ -306,8 +283,9 @@ function SpecText({ content, changes }: { content: string; changes: SectionChang
 }
 
 /**
- * An empty chapter in Define: the stage's purpose, the spec's state (from the room's document record) and starters.
- * Who is in the room and how replies work are in the participants menu and the To: bar.
+ * An empty chapter in Define (Slack's and Teams' channel intro): the stage's purpose, the spec's state when there is a
+ * spec (from the room's document record), and the agents in this chat as rows (AgentList: mark, name, Lead tag, role,
+ * model, how it replies).
  */
 export function DefineWelcome() {
   const room = useStore(s => openRoomView(s));
@@ -317,21 +295,18 @@ export function DefineWelcome() {
   const detail = useStore(s => s.docDetail);
   if (!room || !d) return null;
   const doc = docs.find(x => x.id === roomDocId);
-  const lead = room.participants.find(p => p.id === room.leadId);
-  const active = d.status !== 'ended';
   const head = doc?.headNumber ?? 0;
   const changed = detail?.document.id === doc?.id ? detail?.changes?.sections.length : undefined;
-  const state = !doc ? `None yet. ${lead?.name ?? 'The lead agent'} drafts it once you describe the product.`
+  const state = !doc ? null
     : doc.approvedNumber === head ? `${doc.title} · approved v${head}.`
     : !doc.approvedNumber ? `${doc.title} · draft v${head}, never approved.`
     : `${doc.title} · draft v${head}${changed ? `, ${changed} section${changed === 1 ? '' : 's'} changed` : ''} since approved v${doc.approvedNumber}.`;
-  const names = room.participants.filter(p => p.active).map(p => `${p.name}${p.id === room.leadId ? ' (lead)' : ''}`).join(', ');
   return (
     <Card as="div" className="welcome define-welcome" title="Define" headingAs="h3">
       <p>{room.purpose}</p>
-      <p className="define-welcome-spec"><span className="define-welcome-label">Spec</span><span>{state}</span>
-        {doc && <LinkButton size="sm" onClick={() => showSpec()}>Show spec</LinkButton>}</p>
-      <p className="hint">{names} · replies {modeLabel(d.mode, d.mode === 'settle' ? d.settleCeiling : d.autoLimit).toLowerCase()}</p>
+      {state && <p className="define-welcome-spec"><span className="define-welcome-label">Spec</span><span>{state}</span>
+        <LinkButton size="sm" onClick={() => showSpec()}>Show spec</LinkButton></p>}
+      <AgentList people={room.participants.filter(p => p.active)} leadId={room.leadId} d={d} />
     </Card>
   );
 }

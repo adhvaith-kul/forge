@@ -39,8 +39,9 @@
 /* A view header's controls are one height (docs/DESIGN.md → Alignment rule 2): text buttons are btn-sm, so icon buttons in a
    header take the small size too, and a segmented switch fits the same row. */
 .icon-btn-sm { width: var(--row-sm); height: var(--row-sm); }
-.icon-btn:hover:not(:disabled) { background: var(--surface-hover); color: var(--ink); }
-.icon-btn:disabled { opacity: .4; }
+.icon-btn:hover:not(:disabled, [aria-disabled="true"]) { background: var(--surface-hover); color: var(--ink); }
+.icon-btn:disabled, .icon-btn[aria-disabled="true"] { opacity: .4; }
+.icon-btn[aria-disabled="true"] { cursor: default; }
 .icon-btn.is-pressed { color: var(--accent); background: var(--accent-tint); }
 .icon-btn-count {
   position: absolute; top: -3px; right: -3px; min-width: 2ch; height: 14px; padding: 0 var(--px-2);

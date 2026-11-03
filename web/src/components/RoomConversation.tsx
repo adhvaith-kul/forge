@@ -1,24 +1,24 @@
 // RoomConversation: a room's conversation as a building block (docs/DESIGN.md → How to build a stage body): earlier
 // chapters (folded), the current chapter's messages, the activity line, the composer and the chapter confirm bar. It
 // renders full width or as ChatLayout's conversation pane; the room's header controls live outside it,
-// in the page header: RoomParticipants, ChapterCrumb (the breadcrumb's `Chapter n ▾`: Wrap up / Close chapter), roomMenuItems (⋯)
-// and useRoomShortcuts.
+// in the page header: ChapterCrumb (the breadcrumb's `Chapter n ▾`, the chapter switcher), ChapterActions (Wrap up and
+// Close chapter as icon buttons), RoomParticipants (the agents' avatar stack), roomMenuItems (⋯) and useRoomShortcuts.
 // It shows the store's open room and chapter (selectGroup / openStage); nothing here picks a room by itself.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api } from '../api.ts';
 import {
-  attempt, closeChapter, closeWrapUp, confirmChapter, dismissOptimistic, newTopic, openRoomView, openWrapUp, prefillComposer, refreshGroup, refreshProviders,
+  attempt, closeChapter, closeWrapUp, confirmChapter, dismissOptimistic, newTopic, openChapter, openRoomView, openWrapUp, prefillComposer, refreshGroup, refreshProviders,
   rememberModel, retryOptimistic, roomPeople, setDiscussionRepo, toast, toggleChapter, useStore,
 } from '../store.ts';
-import type { ChapterView, Discussion, DiscussionView, Effort, Message, Mode, Participant, RoomView, Run } from '../types.ts';
-import { CTO_PERSON, EFFORT_LABEL, modeLabel, REASON_LABEL, participantInk, providerLabel, relativeDay } from '../lib.ts';
+import type { ChapterView, Discussion, DiscussionView, Effort, Message, Participant, RoomView, Run } from '../types.ts';
+import { CTO_PERSON, EFFORT_LABEL, REASON_LABEL, participantInk, providerLabel, relativeDay, replyBehaviour } from '../lib.ts';
 import {
-  RoleMark, Banner, Button, ClaudeStar, EmptyState, Icon, IconButton, Menu, MenuGroup, MenuItem, MenuItemRadio, Popover,
-  RadioGroup, Submenu, Chip, Card, Prose, LinkButton, RowButton, Twisty, Status, Dialog, Field, CrumbButton, cx,
+  RoleMark, Banner, Button, ClaudeStar, EmptyState, Icon, IconButton, Menu, MenuGroup, MenuItem, MenuItemRadio, MenuSeparator, Popover,
+  RadioGroup, Submenu, Chip, Card, Prose, LinkButton, RowButton, Twisty, Status, Dialog, Field, CrumbButton, Tag, cx,
 } from '../ui/index.ts';
 import { LiveRun, MessageItem } from './MessageItem.tsx';
 import { Composer } from './Composer.tsx';
-import { chapterDate, chapterTitle, dividerParts, pastChapters, pendingChapter } from '../chapters.ts';
+import { chapterActionReason, chapterDate, chapterTitle, dividerParts, pastChapters, pendingChapter, switcherRows } from '../chapters.ts';
 import { is, keysOf } from '../shortcuts.ts';
 import { ModelPicker } from './Dialogs.tsx';
 import { FinishSheet } from './Finish.tsx';
@@ -145,8 +145,7 @@ export function RoomConversation({ onProviders, welcome }: RoomConversationProps
             <ChapterDivider key={c.id} c={c} open={chaptersOpen.includes(c.id)} messages={chapterMessages[c.id]} people={people} />
           ))}
           {chapterDivider && <div className="day-divider" id={`chapter-${d.id}`}><span>Chapter {currentN} · {firstDay ?? 'now'}</span></div>}
-          {empty && (welcome ?? <Welcome people={activePeople} guests={guests} room={room}
-            mode={d.mode} autoLimit={d.mode === 'settle' ? d.settleCeiling : d.autoLimit} active={active} />)}
+          {empty && (welcome ?? <Welcome people={activePeople} room={room} d={d} />)}
           {items}
           {optimistic.map(o => (
             <article key={o.clientId} className={`msg msg-owner optimistic${o.error ? ' failed' : ''}`}>
@@ -218,39 +217,89 @@ export function useRoomActivity(): { count: number; stop: () => void } {
   return { count, stop };
 }
 
-const WRAP_DESC = 'Summarise the chapter so far and review the knowledge it proposes; the chapter stays open';
-const CLOSE_DESC = 'File this chapter and start the next; the lead agent proposes a title and summary';
+/** A chapter action in the page header: its name, a short description, its shortcut, and why it is unavailable (or null). */
+export interface ChapterAction { label: string; desc: string; keys?: string; reason: string | null; run: () => void }
 
 /**
- * The breadcrumb's chapter segment (decision 3, rooms.md P4): `Chapter n ▾` opens this chapter's actions — Wrap up (the
- * chapter stays open) and Close chapter (⌥N). There is no rename for chapters (their title is proposed and confirmed when
- * they close). A chapter that can no longer be closed shows as plain text; no open chapter, nothing.
+ * The open chapter's actions — Wrap up (summarise; the chapter stays open) and Close chapter (file it and start the
+ * next; ⌥N), each with why it is unavailable (chapters.ts chapterActionReason). Null when no chapter is shown.
  */
-export function ChapterCrumb() {
+export function useChapterActions(): { wrap: ChapterAction; close: ChapterAction } | null {
   const room = useStore(s => openRoomView(s));
   const view = useStore(s => s.discussionView);
   const d = view?.discussion;
   const chapter = room?.chapters.find(c => c.id === d?.id);
   if (!d || !chapter) return null;
-  const label = `Chapter ${chapter.n}`;
-  const open = d.status !== 'ended' && chapter.state === 'open';
-  if (!open) return <span className="crumb-text">{label}</span>;
-  // Close chapter needs something to file: a message from the owner or a participant (the server checks the same).
-  const hasMessages = !!view?.messages.some(m => m.authorKind !== 'system');
+  const reason = chapterActionReason({ ended: d.status === 'ended', state: chapter.state, messages: view?.messages ?? [] });
+  return {
+    wrap: { label: 'Wrap up', desc: 'Summarise the chapter and review its proposals', reason, run: openWrapUp },
+    close: { label: 'Close chapter', desc: 'File this chapter and start the next', keys: keysOf('room.newTopic'), reason, run: () => void closeChapter() },
+  };
+}
+
+/** The tooltip of a chapter action: "Name · shortcut", then the description, or why it is unavailable. */
+const actionTip = (a: ChapterAction) => `${a.label}${a.keys ? ` · ${a.keys}` : ''}\n${a.reason ?? a.desc}`;
+
+/**
+ * The chapter actions as the header's quiet 28px icon buttons (in its right group). An unavailable one stays focusable
+ * with its reason in the tooltip. Below the header's fold width (layout.ts HEADER_FOLD) they move into ⋯
+ * (roomMenuItems with chapterActions).
+ */
+export function ChapterActions() {
+  const actions = useChapterActions();
+  if (!actions) return null;
   return (
-    <Menu label={`${label} actions`} placement="bottom-start" width={320} trigger={({ triggerProps }) => (
-      <CrumbButton {...triggerProps} data-tip={`The current chapter of the ${room?.name ?? ''} chat · its actions`}>{label}</CrumbButton>
+    <span className="chapter-actions">
+      <IconButton icon="wrapUp" label={actions.wrap.label} tip={actionTip(actions.wrap)} unavailable={!!actions.wrap.reason} onClick={actions.wrap.run} />
+      <IconButton icon="closeChapter" label={actions.close.label} tip={actionTip(actions.close)} unavailable={!!actions.close.reason}
+        aria-keyshortcuts="Alt+N" onClick={actions.close.run} />
+    </span>
+  );
+}
+
+/** The chapter actions as ⋯ items, when the header is too narrow for their buttons. */
+function ChapterActionItems() {
+  const actions = useChapterActions();
+  if (!actions) return null;
+  return <>
+    {[actions.wrap, actions.close].map(a => (
+      <MenuItem key={a.label} onSelect={a.run} disabled={!!a.reason} secondary={a.keys} description={a.reason ?? a.desc}>{a.label}</MenuItem>
+    ))}
+    <MenuSeparator />
+  </>;
+}
+
+/**
+ * The breadcrumb's chapter segment: `Chapter n ▾` switches chapters (Slack's and Linear's switchers). The open chapter is
+ * checked; the filed ones follow newest first with their titles and closed date, or "to confirm" while one waits for the
+ * owner (the sidebar's list, chapters.ts). Choosing a past chapter opens it as the sidebar does (unfolded in the room's
+ * scroll). There is no rename: a chapter's title is proposed and confirmed when it closes.
+ */
+export function ChapterCrumb() {
+  const room = useStore(s => openRoomView(s));
+  const d = useStore(s => s.discussionView?.discussion);
+  const chapter = room?.chapters.find(c => c.id === d?.id);
+  if (!room || !d || !chapter) return null;
+  const label = `Chapter ${chapter.n}`;
+  const rows = switcherRows(room.chapters, chapter.id);
+  const groups = (['Current', 'Past chapters'] as const).map(g => ({ g, rows: rows.filter(r => r.group === g) })).filter(x => x.rows.length);
+  return (
+    <Menu label="Chapters" placement="bottom-start" width={320} trigger={({ triggerProps }) => (
+      <CrumbButton {...triggerProps} data-tip={`${chapterTitle(chapter)} · switch chapter`}>{label}</CrumbButton>
     )}>
-      {() => <>
-        <MenuItem onSelect={openWrapUp} description={WRAP_DESC}>Wrap up</MenuItem>
-        <MenuItem onSelect={() => void closeChapter()} disabled={!hasMessages} secondary={keysOf('room.newTopic')}
-          description={hasMessages ? CLOSE_DESC : 'This chapter has no messages yet'}>Close chapter…</MenuItem>
-      </>}
+      {() => groups.map(({ g, rows }) => (
+        <MenuGroup key={g} label={g}>
+          {rows.map(r => (
+            <MenuItemRadio key={r.id} checked={r.checked} secondary={r.detail}
+              onSelect={() => { if (!r.checked) void openChapter(room.group.id, r.id); }}>{r.title}</MenuItemRadio>
+          ))}
+        </MenuGroup>
+      ))}
     </Menu>
   );
 }
 
-/** The room's participants in the page header: their avatars ▾, opening a list; a row opens that person's settings. */
+/** The room's agents in the page header: an overlapping avatar stack and their count (Slack's channel members button). */
 export function RoomParticipants({ onSettings }: { onSettings: (participantId?: string) => void }) {
   const groupView = useStore(s => s.groupView);
   const d = useStore(s => s.discussionView?.discussion);
@@ -259,13 +308,14 @@ export function RoomParticipants({ onSettings }: { onSettings: (participantId?: 
   return <ParticipantsMenu people={people} d={d} onSettings={onSettings} />;
 }
 
-/** ⋯ items for a room: only room actions — Briefing, Repository ▸ (read-only, with its commit), Chat settings. */
-export function roomMenuItems(o: { onBriefing: () => void; onSettings: () => void }) {
+/** ⋯ items for a room: the chapter actions while folded, then the room's own — Briefing, Repository ▸, Chat settings. */
+export function roomMenuItems(o: { onBriefing: () => void; onSettings: () => void; chapterActions?: boolean }) {
   return <RoomMenuItems {...o} />;
 }
-function RoomMenuItems({ onBriefing, onSettings }: { onBriefing: () => void; onSettings: () => void }) {
+function RoomMenuItems({ onBriefing, onSettings, chapterActions }: { onBriefing: () => void; onSettings: () => void; chapterActions?: boolean }) {
   const d = useStore(s => s.discussionView?.discussion);
   return <>
+    {chapterActions && <ChapterActionItems />}
     {d && <MenuItem onSelect={onBriefing}>Briefing</MenuItem>}
     {d && <RepoSubmenu d={d} />}
     <MenuItem onSelect={onSettings}>Chat settings</MenuItem>
@@ -295,65 +345,104 @@ function StateDot({ state }: { state?: AgentState }) {
   return state ? <span className={`agent-state is-${state}`} aria-hidden="true" /> : null;
 }
 
-/** How many role marks the header shows before "+n". */
-const PEOPLE_SHOWN = 4;
+/** How many role marks the header's stack shows (the count beside it says how many there are). */
+const PEOPLE_SHOWN = 3;
 
-/** The participants: their role marks ▾ (or "n ▾" in a narrow header), opening a list; a row opens that person's settings. */
+/**
+ * One agent as a row (the intro card and the agents popover): its mark, name, a Lead tag for the stage's lead and its
+ * role; then the model it uses in this chapter (with its effort) and how it replies. Explicit fields only.
+ */
+function AgentRow({ p, lead, d, state }: { p: Participant; lead: boolean; d?: Discussion; state?: AgentState }) {
+  const o = d?.overrides[p.id];
+  const model = o?.model ?? p.model;
+  const effort = o && 'effort' in o ? o.effort : p.effort;
+  return (
+    <>
+      <span className="people-avatar agent-row-mark"><RoleMark p={p} size={24} /><StateDot state={state} /></span>
+      <span className="agent-row-line">
+        <span className="agent-row-name">{p.name}</span>
+        {lead && <Tag tip="The stage's lead agent: it writes the stage's document">Lead</Tag>}
+        {p.roleTitle && <span className="agent-row-role">{p.roleTitle}</span>}
+        {state && <span className={`agent-state-text is-${state}`}>{STATE_LABEL[state]}</span>}
+      </span>
+      <span className="agent-row-facts">
+        <span>{providerLabel(p.provider)} · {model}{effort ? ` · ${EFFORT_LABEL[effort] ?? effort}` : ''}{o ? ' (this chapter)' : ''}</span>
+        {d && <span>{replyBehaviour(d.mode, d.mode === 'settle' ? d.settleCeiling : d.autoLimit)}</span>}
+      </span>
+    </>
+  );
+}
+
+const leadFirst = (people: Participant[], leadId: string | null) => [...people].sort((a, b) => Number(b.id === leadId) - Number(a.id === leadId));
+
+/** The chat's agents as rows, the lead first: the intro card's list. */
+export function AgentList({ people, leadId, d }: { people: Participant[]; leadId: string | null; d?: Discussion }) {
+  return (
+    <ul className="agent-list" aria-label="Agents in this chat">
+      {leadFirst(people, leadId).map(p => <li key={p.id} className="agent-row"><AgentRow p={p} lead={p.id === leadId} d={d} /></li>)}
+    </ul>
+  );
+}
+
+/**
+ * The header's agents button: their role marks overlapping (at most three) and how many there are. It opens a popover
+ * listing them as rows (AgentRow); a row opens that agent's model settings, and Manage agents… opens Chat settings ›
+ * Agents (add, edit, remove).
+ */
 function ParticipantsMenu({ people, d, onSettings }: { people: Participant[]; d?: Discussion; onSettings: (participantId?: string) => void }) {
   const states = useAgentStates();
-  const names = joinList(people.map(p => (states[p.id] ? `${p.name} (${STATE_LABEL[states[p.id]]})` : p.name)));
+  const leadId = useStore(s => openRoomView(s)?.leadId ?? null);
+  const ordered = leadFirst(people, leadId);
+  const names = joinList(ordered.map(p => `${p.name}${p.id === leadId ? ' (lead)' : ''}${states[p.id] ? ` (${STATE_LABEL[states[p.id]]})` : ''}`));
   return (
-    <Popover kind="dialog" label="Agents" placement="bottom-end" width={340} panelClassName="pp-panel" trigger={({ triggerProps }) => (
-      <Button size="sm" {...triggerProps} aria-label={`Agents: ${names}`} data-tip={`Agents: ${names}`}>
-        <span className="people-avatars" aria-hidden="true">
-          {people.slice(0, PEOPLE_SHOWN).map(p => (
+    <Popover kind="dialog" label="Agents in this chat" placement="bottom-end" width={360} panelClassName="pp-panel" trigger={({ triggerProps }) => (
+      <Button size="sm" className="people-btn" {...triggerProps} aria-label={`Agents: ${names}`} data-tip={`Agents: ${names}`}>
+        <span className="people-stack" aria-hidden="true">
+          {ordered.slice(0, PEOPLE_SHOWN).map(p => (
             <span key={p.id} className="people-avatar">
-              <RoleMark p={p} />
+              <RoleMark p={p} size={18} />
               <StateDot state={states[p.id]} />
               {d?.overrides[p.id] && <span className="pbadge-dot" />}
             </span>
           ))}
-          {people.length > PEOPLE_SHOWN && <span className="people-more">+{people.length - PEOPLE_SHOWN}</span>}
         </span>
         <span className="people-count" aria-hidden="true">{people.length}</span>
-        <Twisty open />
       </Button>
     )}>
-      {close => <ParticipantsPanel people={people} d={d} close={close} onEditRole={id => { close(); onSettings(id); }} />}
+      {close => <ParticipantsPanel people={ordered} leadId={leadId} d={d} close={close}
+        onEditRole={id => { close(); onSettings(id); }} onManage={() => { close(); onSettings(); }} />}
     </Popover>
   );
 }
 
-function ParticipantsPanel({ people, d, close, onEditRole }: {
-  people: Participant[]; d?: Discussion; close: () => void; onEditRole: (participantId: string) => void;
+function ParticipantsPanel({ people, leadId, d, close, onEditRole, onManage }: {
+  people: Participant[]; leadId: string | null; d?: Discussion; close: () => void; onEditRole: (participantId: string) => void; onManage: () => void;
 }) {
-  const [selected, setSelected] = useState<string | null>(people.length === 1 ? people[0].id : null);
+  const [selected, setSelected] = useState<string | null>(null);
   const states = useAgentStates();
   const p = people.find(x => x.id === selected);
   if (p) {
     return (
       <div className="pp-wrap">
-        {people.length > 1 && <LinkButton size="sm" className="pp-back" onClick={() => setSelected(null)}>← All agents</LinkButton>}
+        <LinkButton size="sm" className="pp-back" onClick={() => setSelected(null)}>← All agents</LinkButton>
         <ParticipantPopover p={p} d={d} override={d?.overrides[p.id]} close={close} onEditRole={() => onEditRole(p.id)} />
       </div>
     );
   }
   return (
-    <ul className="pp-list" aria-label="Agents">
-      {people.map(x => {
-        const o = d?.overrides[x.id];
-        const model = o?.model ?? x.model;
-        const effort = o && 'effort' in o ? o.effort : x.effort;
-        return (
-          <li key={x.id}><RowButton className="pp-row" onClick={() => setSelected(x.id)} aria-label={`${x.name} settings`}>
-            <span className="people-avatar"><RoleMark p={x} /><StateDot state={states[x.id]} /></span>
-            <span className="pp-row-name">{x.name}</span>
-            <span className="pp-row-role">{states[x.id] ? <span className={`agent-state-text is-${states[x.id]}`}>{STATE_LABEL[states[x.id]]}</span> : x.roleTitle}</span>
-            <span className="pp-row-model">{model}{effort ? ` · ${EFFORT_LABEL[effort] ?? effort}` : ''}{o ? ' · this chapter' : ''}</span>
+    <div className="pp-wrap">
+      <p className="pp-title">Agents in this chat</p>
+      <ul className="pp-list" aria-label="Agents">
+        {people.map(x => (
+          <li key={x.id}><RowButton className="agent-row pp-row" onClick={() => setSelected(x.id)} aria-label={`${x.name}: model and settings`}>
+            <AgentRow p={x} lead={x.id === leadId} d={d} state={states[x.id]} />
           </RowButton></li>
-        );
-      })}
-    </ul>
+        ))}
+      </ul>
+      <footer className="pp-foot">
+        <Button size="sm" onClick={onManage} data-tip="Add, edit or remove agents in Chat settings">Manage agents…</Button>
+      </footer>
+    </div>
   );
 }
 
@@ -541,34 +630,17 @@ function readDismissed(): string[] {
 function writeDismissed(ids: string[]) { try { localStorage.setItem('fo.dismissedBanners', JSON.stringify(ids)); } catch { /* ignore */ } }
 
 /**
- * An empty chapter: the stage's purpose, the agents in this chat (and the other agents that can be @mentioned), how
- * replies work, starter prompts and how chapters work.
+ * An empty chapter (Slack's and Teams' channel intro): the stage's purpose and the agents in this chat as rows — mark,
+ * name, Lead tag, role, model and how it replies (AgentList). Define has its own card (Spec.tsx DefineWelcome).
  */
-function Welcome({ people, guests, room, mode, autoLimit, active }: {
-  people: Participant[]; guests: Participant[]; room?: RoomView; mode: Mode; autoLimit: number; active: boolean;
-}) {
-  const handles = guests.map(g => `@${g.handle}`);
+function Welcome({ people, room, d }: { people: Participant[]; room?: RoomView; d: Discussion }) {
   return (
     <Card as="div" className="welcome" title={room ? room.name : 'Welcome'} headingAs="h3">
       {room && <p>{room.purpose}</p>}
-      {/* One line per agent (G22): mark, name, role; the model is in its tip (the role cuts with … rather than wrap). */}
-      <ul>
-        {people.map(p => (
-          <li key={p.id} data-tip={`${p.model}${p.effort ? ` · ${EFFORT_LABEL[p.effort] ?? p.effort}` : ''}`}>
-            <RoleMark p={p} />
-            <span className="welcome-name">{p.name}{room?.leadId === p.id ? ' · lead' : ''}</span>
-            <span className="welcome-role">{p.roleTitle}</span>
-          </li>
-        ))}
-      </ul>
-      <p className="hint">Replies: {modeLabel(mode, autoLimit).toLowerCase()} (change it under the box).
-        {handles.length > 0 && <> Mention {joinOr(handles)} to bring in another agent.</>}
-        {room && <> {keysOf('room.newTopic')} starts a new chapter.</>}</p>
+      <AgentList people={people} leadId={room?.leadId ?? null} d={d} />
     </Card>
   );
 }
-
-const joinOr = (items: string[]) => (items.length <= 1 ? items.join('') : `${items.slice(0, -1).join(', ')} or ${items[items.length - 1]}`);
 
 /**
  * A past chapter in the room's scroll: a folded divider "── title · date · n decisions · Spec v11 ──" (explicit records

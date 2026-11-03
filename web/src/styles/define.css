@@ -10,7 +10,6 @@
    takes the same column. Below 720px the outline is hidden and the text fills the gutters. */
 .spec-page { width: 100%; padding: 0 var(--gutter) var(--s-8); display: flex; flex-direction: column; gap: var(--s-3); }
 .spec-page > :not(.spec-body) { width: 100%; max-width: var(--doc-w); margin-inline: auto; }
-.spec-create { margin-top: var(--s-3); }
 
 /* The spec's parts of the output's bar (ChatLayout, one row): the document switcher (its title; it gives way first),
    the state, "Not this chat's" (another document is open), "n changed ▾" (in the changed colour). */

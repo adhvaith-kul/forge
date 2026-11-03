@@ -31,3 +31,28 @@ export function dividerParts(c: ChapterView): string[] {
 export const pastChapters = (chapters: readonly ChapterView[]) => chapters.filter(c => c.state !== 'open');
 /** The oldest chapter waiting for the owner (its lead is proposing, or has proposed, a title): the confirm sheet's. */
 export const pendingChapter = (chapters: readonly ChapterView[]) => chapters.find(c => c.state === 'closing' || c.state === 'proposed') ?? null;
+
+/**
+ * Why the open chapter's actions (Wrap up, Close chapter) are unavailable, or null when they are available — from
+ * explicit records: the chapter must be open (its discussion not ended, its state `open`) and hold a message from the
+ * owner or an agent (the server refuses to close an empty chapter; an empty one has nothing to wrap up).
+ */
+export function chapterActionReason(o: { ended: boolean; state: ChapterView['state']; messages: readonly { authorKind: string }[] }): string | null {
+  if (o.ended || o.state !== 'open') return 'This chapter is closed';
+  if (!o.messages.some(m => m.authorKind !== 'system')) return 'This chapter has no messages yet';
+  return null;
+}
+
+/** One row of the breadcrumb's chapter switcher. */
+export interface SwitcherRow { id: string; group: 'Current' | 'Past chapters'; title: string; detail: string; checked: boolean }
+/**
+ * The chapter switcher's rows (`Chapter n ▾`): the open chapter ("open"), then the filed ones newest first — each with
+ * its title and its closed date, or "to confirm" while it waits for the owner (the sidebar's list). The shown chapter is
+ * checked.
+ */
+export function switcherRows(chapters: readonly ChapterView[], shownId: string): SwitcherRow[] {
+  const open = chapters.filter(c => c.state === 'open').map(c => ({ c, group: 'Current' as const, detail: 'open' }));
+  const past = pastChapters(chapters).slice().reverse()
+    .map(c => ({ c, group: 'Past chapters' as const, detail: c.state === 'closed' ? chapterDate(c.closedAt ?? c.createdAt) : 'to confirm' }));
+  return [...open, ...past].map(({ c, group, detail }) => ({ id: c.id, group, title: chapterTitle(c), detail, checked: c.id === shownId }));
+}

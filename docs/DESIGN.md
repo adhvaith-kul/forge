@@ -536,9 +536,24 @@ OS): the ring stands still, the dots hold at full strength, the star is still, `
 - **⋯ holds only this page's actions and settings.** A room's ⋯: Briefing, Repository ▸ (read-only, with its commit),
   Chat settings. Build's ⋯: Build settings. App settings live in Settings and the palette; the project menu holds
   projects, New project, Project settings and Archived projects.
-- **One chapter control:** the breadcrumb's `Chapter n ▾` (`ChapterCrumb`) holds Wrap up (summarise; the chapter stays
-  open) and Close chapter… (files it and starts the next; ⌥N). Chapters have no rename (their title is proposed and
-  confirmed when they close). A chapter that can no longer be closed shows as plain text.
+- **Chapter switcher (owner, 2026-11-03; replaces "one chapter control"):** the breadcrumb's `Chapter n ▾`
+  (`ChapterCrumb`) lists the chapters, as Slack's and Linear's switchers do: **Current** — the open chapter, checked —
+  then **Past chapters** newest first, each with its title and closed date, or "to confirm" while it waits for the owner
+  (`chapters.ts switcherRows`, the sidebar's data). Choosing one opens it as the sidebar's list does (`openChapter`:
+  unfolded in the room's scroll). ↑ ↓ Home End and Enter work as in every menu. Chapters have no rename (their title is
+  proposed and confirmed when they close). The sidebar's past-chapter list stays.
+- **Chapter actions** are quiet 28px ghost icon buttons in the header's right group, after the agents' avatar stack:
+  **Wrap up** (Lucide `list-checks` / Codicon `checklist`: summarise and review the proposals; the chapter stays open)
+  and **Close chapter** (Lucide `archive` / Codicon `archive`: file it and start the next; ⌥N). Each has an `aria-label`
+  and a two-line tip: "Name · shortcut", then a short description. When unavailable (`chapterActionReason`: "This
+  chapter is closed", "This chapter has no messages yet") the button is `aria-disabled` — still focusable, so the tip
+  with the reason is reachable — and does nothing. Below a 900px **page** width (`layout.ts HEADER_FOLD`, the width
+  where the breadcrumb's object hides) they fold into ⋯ as its first items, disabled with the reason as description.
+- **Agents (Slack's channel members button):** `RoomParticipants` — up to three role marks overlapping (each ringed in
+  the canvas) and the agent count; only the count in a narrow conversation. It opens a popover: "Agents in this chat",
+  one row per agent (the intro card's `AgentRow`: mark, name, a **Lead** tag, role; then provider · model · effort and
+  how it replies), the lead first. A row opens that agent's model settings (and Edit role…); **Manage agents…** opens
+  Chat settings › Agents (add, edit, remove).
 - **Activity:** `HeaderActivity` — "● n replies" (rooms) or "● n agents working" (Build). In a room the activity line
   above the message box is the one Stop; the header adds Stop only when the conversation is not on screen.
 - **Settings** puts its sections (Appearance, Themes, Accounts, Defaults, Budgets, Shortcuts and data) in the bar's view tabs,
@@ -637,8 +652,8 @@ A main area and a side panel on the right; only Build uses it (Agents, CTO). No 
 ### RoomConversation (`components/RoomConversation.tsx`)
 `onProviders`, `welcome?`. Renders the open room's chapters, messages, activity line, message box and chapter confirm
 bar, all in one column (Alignment, A1–A6); the CTO's conversation (`build/Cto.tsx`) uses the same
-`.chat-area › .chat-scroll › .conv-col › .chat-inner + .conv-foot` structure. Header pieces are separate exports: `RoomParticipants { onSettings }`, `ChapterMenu`,
-`roomMenuItems({ onBriefing, onSettings })`, `useRoomActivity()` (→ `{ count, stop }`), `useRoomShortcuts()` (⌥N).
+`.chat-area › .chat-scroll › .conv-col › .chat-inner + .conv-foot` structure. Header pieces are separate exports: `RoomParticipants { onSettings }`, `ChapterCrumb`, `ChapterActions`,
+`roomMenuItems({ onBriefing, onSettings, chapterActions })`, `useRoomActivity()` (→ `{ count, stop }`), `useRoomShortcuts()` (⌥N).
 - **One continuous scroll per room.** Past chapters come first as folded dividers:
   `⌄ <title> · <date> · <n> decisions · <Document> v<n> · <n> roadmap changes` (`chapters.ts dividerParts`; each part
   only when the records have it). Unfolded: the confirmed summary, then the messages, read-only. The current chapter's
@@ -775,7 +790,7 @@ Outline                 Assessment engine — specification
   Goals                 Goals …
   Data model        ●  ┃ Data model                                   Changed in v4
 ```
-- The document is the room's document (`groups.document_id`), first in the switcher; ⋯ has Edit, Rename, New document,
+- The document is the room's document (`groups.document_id`), first in the switcher; ⋯ has Edit, Rename,
   "Use as this chat's document" for another one, history, export, restore. **Approve vN** is the green `positive`
   button and the page's one strong action; in chat view the header's chip says `Spec v4 · Draft ●`.
 - Changed sections come only from the server's per-version records (`detail.changes`), matched to headings by exact
@@ -787,8 +802,15 @@ Outline                 Assessment engine — specification
 - What else waits for the owner in Define is answered where it was asked (decision cards in the chat, the chapter's
   confirm bar) and counted in the sidebar and the Inbox — not repeated over the spec.
 - Documents (`components/Documents.tsx`) show one line: the title is the document picker, the status one fact from
-  `docStatus`, Edit, Approve, ⋯ (Rename, New document, Version history, the approved version, export, restore). Inside a
+  `docStatus`, Edit, Approve, ⋯ (Rename, Version history, the approved version, export, restore). Inside a
   stage's output that line is part of the output's bar (Design's Document, Plan's Technical design).
+- **No documents by hand (owner, 2026-11-03):** documents come only from the stage's lead agent (single writer); the
+  owner edits, renames and approves them. There is no New document anywhere; the empty spec says only "No spec yet ·
+  <Lead>, the lead agent, writes it here." (`POST /projects/:id/documents` refuses with 403.) Sources and references
+  are uploaded in the Library's Sources.
+- **The intro card** (an empty chapter, Slack's and Teams' channel intro): the stage's purpose, the spec line only when
+  a spec exists, then the agents as rows (`AgentList`: mark, name, Lead tag, role; provider · model · effort and how
+  it replies, `lib.ts replyBehaviour`). Nothing else: the reply mode sits under the message box.
 - **Document type (ChatGPT's writing blocks):** text 16/26, h1 24/32, h2 20/28, h3 16/24, a 768px column; an output
   narrower than 600px reads at 15/24.
 

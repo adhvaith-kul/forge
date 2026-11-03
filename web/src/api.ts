@@ -127,8 +127,6 @@ export const api = {
   documents: (projectId: string, groupId?: string) =>
     call<{ documents: DocumentSummary[]; roomDocumentId?: string | null }>('GET', `/projects/${projectId}/documents${groupId ? `?group=${encodeURIComponent(groupId)}` : ''}`),
   setRoomDocument: (groupId: string, documentId: string) => call<{ roomDocumentId: string }>('PUT', `/groups/${groupId}/document`, { documentId }),
-  createDocument: (projectId: string, b: { title: string; content?: string; groupId?: string | null; discussionId?: string | null }) =>
-    call<{ artifact: DocumentSummary }>('POST', `/projects/${projectId}/documents`, b),
   document: (id: string) => call<DocDetail>('GET', `/documents/${id}`),
   renameDocument: (id: string, title: string) => call<DocumentSummary>('PATCH', `/documents/${id}`, { title }),
   version: (id: string, vid: string) => call<DocVersion>('GET', `/documents/${id}/versions/${vid}`),
