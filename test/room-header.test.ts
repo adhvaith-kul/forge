@@ -137,5 +137,5 @@ test('documents are not created by hand: no New document in Spec or Documents, n
   }
   assert.doesNotMatch(read('api.ts'), /createDocument|'POST', `\/projects\/\$\{projectId\}\/documents`/);
   // The Library's Sources upload is a separate path and stays.
-  assert.match(read('api.ts'), /export async function uploadSource\(projectId: string, file: File/);
+  assert.match(read('api.ts'), /export (async )?function uploadSource\(projectId: string, file: File/);
 });
