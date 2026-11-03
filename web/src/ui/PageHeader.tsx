@@ -4,14 +4,14 @@
 //
 // - The breadcrumb (Claude.ai's "Projects / Name ▾"): the project segment is the project switcher (the app provides it
 //   through ProjectCrumbSlot; app-wide pages such as Settings and Usage have none); the page segment is the stage's or
-//   page's name, plain; the object is what the page shows inside it ("Chapter 4 ▾" with the chapter's actions, a ticket).
+//   page's name, plain; the object is what the page shows inside it ("Chapter 4 ▾", the chapter switcher; a ticket).
 //   No back arrows: pages are siblings. Below a 900px page width the object hides and the project shows its mark only.
 // - The view switch sits in the same place on every page (underlined tabs).
 // - `activity` is the stage's live state ("● 2 working" + Stop; HeaderActivity below); `primary` is the stage's one
 //   primary action; `menu` holds only this page's actions and settings (never app settings).
 // - `run` is the project's Run control (components/Run.tsx), the same on every project page (HeaderEndSlot).
 // - *The sidebar button shows when the sidebar is hidden: collapsed, or a narrow window (configurePageHeader wires it).
-import { createContext, forwardRef, useContext, type ButtonHTMLAttributes, type ReactNode } from 'react';
+import { createContext, forwardRef, useCallback, useContext, useEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
 import { Button, IconButton, cx } from './Button.tsx';
 import { Segmented } from './Field.tsx';
 import { Icon } from './Icon.tsx';
@@ -73,14 +73,36 @@ export interface PageHeaderProps<V extends string = string> {
   menu?: (close: () => void) => ReactNode;
   menuLabel?: string;
   className?: string;
+  /** The header element, for a page that folds parts by its width (useWidth). */
+  headRef?: (el: HTMLElement | null) => void;
 }
 
-export function PageHeader<V extends string = string>({ n, title, titleTip, object, objectTip, meta, views, activity, actions, primary, menu, menuLabel, className }: PageHeaderProps<V>) {
+/**
+ * An element's width in px, kept current by a ResizeObserver (0 until measured); pass the ref to the element. A page
+ * compares it with fixed breakpoints (layout.ts) where a container query cannot reach (a menu's items).
+ */
+export function useWidth(): [(el: HTMLElement | null) => void, number] {
+  const [w, setW] = useState(0);
+  const ro = useRef<ResizeObserver | null>(null);
+  const ref = useCallback((el: HTMLElement | null) => {
+    ro.current?.disconnect();
+    ro.current = null;
+    if (!el) return;
+    setW(Math.round(el.getBoundingClientRect().width));
+    if (typeof ResizeObserver === 'undefined') return;
+    ro.current = new ResizeObserver(() => setW(Math.round(el.getBoundingClientRect().width)));
+    ro.current.observe(el);
+  }, []);
+  useEffect(() => () => ro.current?.disconnect(), []);
+  return [ref, w];
+}
+
+export function PageHeader<V extends string = string>({ n, title, titleTip, object, objectTip, meta, views, activity, actions, primary, menu, menuLabel, className, headRef }: PageHeaderProps<V>) {
   const project = useContext(ProjectCrumbSlot);
   const end = useContext(HeaderEndSlot);
   const tip = titleTip ?? (n !== undefined && title ? `Stage ${n} · ${title}` : undefined);
   return (
-    <header className={cx('page-head', className)}>
+    <header ref={headRef} className={cx('page-head', className)}>
       <IconButton label="Show sidebar" icon="sidebar" className="page-head-sidebar" onClick={() => openSidebar()} />
       <nav className="crumbs" aria-label="Breadcrumb">
         <ol>

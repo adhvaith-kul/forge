@@ -85,22 +85,22 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 /* ---------- the conversation (RoomConversation) ---------- */
 /* Every page's frame is <main className="chat page-main">; narrow conversations collapse the participants to "n ▾". */
 .chat { container: chat / inline-size; }
-/* Participants: their role marks (at most four, then "+n") ▾; "n ▾" in a narrow header. */
+/* The agents button (Slack's channel members button): up to three role marks overlapping, each ringed in the canvas,
+   then how many agents there are; only the count in a narrow conversation. */
 .mode-chip::after { content: ""; display: inline-block; width: 1ch; height: 1em; vertical-align: -0.15em; margin-left: .5ch; background: var(--ink-3); -webkit-mask: var(--chevron) center / .9em no-repeat; mask: var(--chevron) center / .9em no-repeat; transform: rotate(90deg); }
-.people-avatars { display: inline-flex; align-items: center; gap: var(--gx-4); }
-.people-more { color: var(--ink-2); font-size: var(--text-small); font-variant-numeric: tabular-nums; }
+.people-btn { gap: var(--sx-2); }
+.people-stack { display: inline-flex; align-items: center; }
+.people-stack > .people-avatar + .people-avatar { margin-left: -4px; }
+.people-stack .role-mark { box-shadow: 0 0 0 2px var(--canvas); }
 .people-avatar { position: relative; display: inline-grid; }
-.people-count { display: none; font-variant-numeric: tabular-nums; }
+.people-count { font-variant-numeric: tabular-nums; }
 .pbadge-dot { position: absolute; right: -3px; top: -3px; width: 7px; height: 7px; background: var(--info); box-shadow: 0 0 0 2px var(--canvas); }
 /* After the base rules above, so the narrow header wins. */
-@container chat (max-width: 640px) { .people-avatars { display: none; } .people-count { display: inline; } }
-.pp-list { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
-.pp-list .pp-row { width: 100%; }
-.pp-row { display: grid; grid-template-columns: auto auto 1fr; grid-template-areas: "av name role" "av model model"; align-items: baseline; gap: 0 1ch; text-align: left; }
-.pp-row .people-avatar { grid-area: av; align-self: start; }
-.pp-row-name { grid-area: name; font-weight: var(--w-strong); }
-.pp-row-role { grid-area: role; color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pp-row-model { grid-area: model; font-size: var(--text-small); color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@container chat (max-width: 640px) { .people-stack { display: none; } }
+.pp-title { margin: 0; font-size: var(--text-small); line-height: var(--lh-small); color: var(--ink-3); }
+.pp-list { display: flex; flex-direction: column; margin: 0 calc(-1 * var(--sx-2)); padding: 0; list-style: none; }
+.pp-list .pp-row { width: 100%; padding: var(--py-4) var(--sx-2); border-radius: var(--r-control); }
+.pp-foot { display: flex; justify-content: flex-end; padding-top: var(--s-2); border-top: 1px solid var(--line); }
 .pp-wrap { display: flex; flex-direction: column; gap: var(--s-2); }
 .pp-back { align-self: flex-start; }
 
@@ -197,17 +197,18 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 
 .welcome { align-self: center; width: min(560px, 100%); margin: var(--s-8) 0; container: welcome / inline-size; }
 .welcome p { color: var(--ink-2); font-size: var(--text-ui); }
-.welcome ul { list-style: none; padding: 0; display: flex; flex-direction: column; gap: var(--s-2) var(--sx-2); }
-/* G22: an agent is one line in fixed columns — mark · name · role (shortened with …) — never wrapping into a ragged
-   second line; the model is in the row's tip. A narrow card drops the role first (container query). */
-.welcome li { display: grid; grid-template-columns: 20px auto minmax(0, 1fr); align-items: center; gap: var(--s-2); min-height: var(--row); }
-.welcome-name { font-weight: var(--w-strong); white-space: nowrap; }
-.welcome-role { min-width: 0; color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-@container welcome (max-width: 420px) {
-  .welcome li { grid-template-columns: 20px minmax(0, 1fr); }
-  .welcome-role { display: none; }
-  .welcome-name { overflow: hidden; text-overflow: ellipsis; }
-}
+/* The agents as rows (AgentList, and the agents popover): Slack's and Teams' member rows — a 24px mark, then two lines:
+   name · Lead · role (cut with …), and the model · how it replies (ink-2, small). Nothing wraps raggedly: each line
+   cuts at the row's edge; a narrow card drops the role first (container query). */
+.agent-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--s-3); }
+.agent-row { display: grid; grid-template-columns: 24px minmax(0, 1fr); grid-template-areas: "mark line" "mark facts"; column-gap: var(--sx-3); align-items: center; text-align: left; }
+.agent-row-mark { grid-area: mark; align-self: start; margin-top: var(--py-2); }
+.agent-row-line { grid-area: line; display: flex; align-items: center; gap: 1ch; min-width: 0; font-size: var(--text-ui); line-height: var(--lh-ui); }
+.agent-row-name { flex: none; font-weight: var(--w-strong); color: var(--ink); }
+.agent-row-role { min-width: 0; color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent-row-facts { grid-area: facts; display: flex; flex-wrap: wrap; gap: 0 2ch; min-width: 0; font-size: var(--text-small); line-height: var(--lh-small); color: var(--ink-2); }
+.agent-row-facts > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@container welcome (max-width: 420px) { .welcome .agent-row-role { display: none; } }
 
 /* activity line + composer: the replies in progress (a spinner, parts divided by thin rules), then the message box */
 .activity { display: flex; align-items: center; gap: 2ch; flex: none; min-height: var(--row-lg); padding: var(--py-4) 0;
