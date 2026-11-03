@@ -85,13 +85,17 @@ test('breadcrumb: `▢ Project ▾ / Page / Object` in one ordered list; the pro
   assert.match(read('styles/shell.css'), /@container page \(max-width: 899px\) \{ \.crumb-object \{ display: none; \} \.proj-switch :is\(\.proj-switch-name, svg:not\(\.pm\)\) \{ display: none; \} \}/);
 });
 
-test('chapter actions live in the breadcrumb\'s `Chapter n ▾` (decision 3); the header\'s "Close chapter…" button is gone', () => {
+test('the breadcrumb\'s `Chapter n ▾` switches chapters (its rows from chapters.ts); the chapter actions are header icon buttons, not in it', () => {
   const room = read('components/RoomConversation.tsx');
-  const crumb = room.slice(room.indexOf('export function ChapterCrumb'), room.indexOf('/** The room\'s participants'));
+  const crumb = room.slice(room.indexOf('export function ChapterCrumb'), room.indexOf('/** The room\'s agents in the page header'));
   assert.match(crumb, /<CrumbButton \{\.\.\.triggerProps\}[^>]*>\{label\}<\/CrumbButton>/);
   assert.match(crumb, /const label = `Chapter \$\{chapter\.n\}`/);
-  assert.match(crumb, />Wrap up</);
-  assert.match(crumb, /secondary=\{keysOf\('room\.newTopic'\)\}[\s\S]*>Close chapter…</);
+  assert.match(crumb, /<Menu label="Chapters"/);
+  assert.match(crumb, /const rows = switcherRows\(room\.chapters, chapter\.id\)/);
+  assert.match(crumb, /<MenuItemRadio key=\{r\.id\} checked=\{r\.checked\} secondary=\{r\.detail\}/);
+  // Choosing a chapter opens it the way the sidebar's past-chapter list does.
+  assert.match(crumb, /openChapter\(room\.group\.id, r\.id\)/);
+  assert.doesNotMatch(crumb, /Wrap up|Close chapter|openWrapUp|closeChapter/, 'the switcher holds no chapter actions');
   assert.doesNotMatch(room, /chapter-menu-btn|export function ChapterMenu/);
   for (const f of ['components/Chat.tsx', 'components/design/DesignRoom.tsx']) {
     const src = read(f);

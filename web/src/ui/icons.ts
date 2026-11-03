@@ -11,7 +11,7 @@ import {
   Network, NotebookText, PanelLeft, PanelRight, PenLine, PenTool, Pencil, Play, Plug, Plus, Reply, RotateCw, Search,
   Settings, ShieldCheck, Square, SquareTerminal, Ticket, Upload, Wrench, WrapText, X, CornerDownRight,
   GitPullRequestArrow, MessagesSquare, GitMerge, TriangleAlert, CircleX, KeyRound,
-  Signpost, Heading, Smartphone, Tablet, Monitor, MessageSquare, Wallet, FolderTree, type LucideIcon,
+  Signpost, Heading, Smartphone, Tablet, Monitor, MessageSquare, Wallet, FolderTree, ListChecks, Archive, type LucideIcon,
 } from 'lucide-react';
 
 export const LUCIDE = {
@@ -81,6 +81,9 @@ export const LUCIDE = {
   account: KeyRound,
   budget: Wallet,
   files: FolderTree,
+  // A room's chapter actions in the page header: Wrap up (review what the chapter produced) and Close chapter (file it).
+  wrapUp: ListChecks,
+  closeChapter: Archive,
 } satisfies Record<string, LucideIcon>;
 
 export type IconRole = keyof typeof LUCIDE;
@@ -146,6 +149,8 @@ export const CODICON: Partial<Record<IconRole, string>> = {
   account: 'key',
   budget: 'credit-card',
   files: 'list-tree',
+  wrapUp: 'checklist',
+  closeChapter: 'archive',
 };
 
 /**

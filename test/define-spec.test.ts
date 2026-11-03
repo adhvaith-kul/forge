@@ -164,7 +164,11 @@ test('HTTP: the room document, the changed-sections list, and edit chips carry t
     const edit = msgs.find((m: any) => m.meta.documentEdits?.some((e: any) => e.number === 2));
     assert.deepEqual(edit.meta.documentEdits[0].sections, ['Spec > Scoring']);
     // The owner makes another document the room's document.
-    const other = (await t.api(`/projects/${t.project.id}/documents`, { method: 'POST', body: { title: 'Attempt log', content: '# Log\n', groupId: room.group.id } })).body;
+    // The owner cannot create a document (the lead is its only writer); another one in the room comes from an agent.
+    const refused = await t.api(`/projects/${t.project.id}/documents`, { method: 'POST', body: { title: 'Attempt log', content: '# Log\n', groupId: room.group.id } });
+    assert.equal(refused.status, 403);
+    assert.match(refused.body.error, /written by the stage's lead agent/);
+    const other = t.app.artifacts.create({ projectId: t.project.id, groupId: room.group.id, title: 'Attempt log', content: '# Log\n', authorKind: 'agent' });
     assert.equal((await t.api(`/projects/${t.project.id}/documents?group=${room.group.id}`)).body.roomDocumentId, docId, 'a second document does not replace it');
     assert.equal((await t.api(`/groups/${room.group.id}/document`, { method: 'PUT', body: { documentId: other.artifact.id } })).status, 200);
     assert.equal((await t.api(`/discussions/${room.current.id}`)).body.document.id, other.artifact.id);

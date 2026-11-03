@@ -50,7 +50,7 @@ superseded, and `docs/DESIGN-TERMINAL.md` records the 2026-10-30 terminal direct
 | Chat | **Claude Code** | Text 15/21; measure 676px; paragraph gap 0.75em; bold 600; inline code a 13px mono chip on 7.5% ink, radius 4 (owner's decision 4). |
 | Your messages | **Claude Code**, aligned by **our rule** | At most 85% of the column, padding 12/16, radius 12, on `--surface-hover`; its right edge is the column's edge. |
 | Agent messages | **Conductor** | Plain text under a name line: 20px role mark, name 14/500, role and time in ink-3. |
-| Message box | **Claude Code** for size, **our rule** for width | Radius 14, padding 8, starts 44px, grows to 12 lines, `+`/Send inside; the controls row under the box (owner's decision 1); width = the column (Claude's is 32px wider; rejected). |
+| Message box | **Claude.ai** composer for size and controls, **our rule** for width | Radius 20, padding 12, 32px controls; the text area starts at two lines and grows to twelve; the controls (`+`, To ▾, reply mode ▾ … New topic, `?`, Send) in a row **inside** the box at its bottom (owner, Nov 2026: replaces decision 1's row under the box); attached files as chips at the top of the box; always pinned to the bottom of the column; width = the column (Claude's is 32px wider; rejected). |
 | Tool activity | **Claude Code** "Ran 2 commands, read 2 files ▸" | One folded ink-2 line built from explicit tool-label counts. |
 | Outputs, documents | **ChatGPT** writing blocks | Chat / split / full view; text 16/26, h1 24/32, h2 20/28, h3 16/24; a 768px column; the full-view box floats at 768. |
 | Split share | **Owner's 62%** (ChatGPT measured 68%) | 62% default, 45–75% by drag, chat ≥ 360, output ≥ 420. 68% would leave a 325px text column at 1440. |
@@ -137,10 +137,10 @@ reason (`test/tokens.test.ts` fails otherwise).
 ### Sizes, radii, icons
 - **Rows:** 32 for nav, lists, tables, menus and the palette (`--row-lg`, `--row-nav`); 24 for diffs (`--diff-row`); 56
   for the Inbox's two-line rows.
-- **Controls:** 28 in bars and the message box (`--row`); 24 inside rows, cards and chips (`--row-sm`); the send button is
-  a 28 square.
+- **Controls:** 28 in bars (`--row`); 32 inside the message box (`--box-ctl`, Claude.ai's composer: `+`, To, the reply
+  mode, help and the Send square); 24 inside rows, cards and chips (`--row-sm`).
 - **Radii:** 8 controls and rows (`--r-control`, Claude Code) · 12 cards, framed lists, side panes, sheets, dialogs and
-  your messages (`--r-card`, `--r-msg`, Claude.ai) · 14 the message box (`--r-box`, Claude Code) · 4 code chips
+  your messages (`--r-card`, `--r-msg`, Claude.ai) · 20 the message box (`--r-box`, Claude.ai's composer) · 4 code chips
   (`--r-code`) · 5 role marks (`--r-mark`) · badges are pills.
 - **Space:** a 4px base (`--s-1 … --s-8`); small fixed spacings are named (`--py-N`, `--px-N`, `--gx-N`, `--sx-N`) so
   Compact density can snap them. Between sections one row (`--s-4`); at the end of a scroll area two (`--s-8`).
@@ -331,9 +331,9 @@ wider in split, and Claude Code itself has three different right edges (text, yo
 - **A2 — the message box lives in the scroll area.** The activity line and the composer are the column's sticky footer
   (`.conv-foot`, `position: sticky; bottom: 0`), so they share the scroller's content box: a classic scrollbar narrows
   everything at once and can never shift the box against the text.
-- **A3 — nothing overflows the column.** The composer is a container; the row under the box folds at fixed widths in a
-  fixed order — < 360px help hides; < 300px the reply mode keeps only its icon; < 240px the names become a count
-  ("To: 2 ▾") — and wraps rather than overflow. Notice bars wrap their text and move their buttons under it.
+- **A3 — nothing overflows the column.** The composer is a container; the controls row inside the box folds at fixed
+  widths in a fixed order — < 420px help hides; < 360px the reply mode keeps only its icon; < 280px the names become a
+  count ("To: 2 ▾") — and wraps rather than overflow. Notice bars wrap their text and move their buttons under it.
 - **A4 — the full-view box matches what is under it.** In full view the floating box takes the document's column:
   `min(768, pane − 32)`, centred (`--doc-w`); the chat and the document scroll areas reserve the same stable scrollbar
   gutter, and each output's scroll area ends with the box's height plus 32px (`--cl-foot`) so its last lines scroll clear.
@@ -349,7 +349,11 @@ wider in split, and Claude Code itself has three different right edges (text, yo
   × dark/light, with overlay (0px) and forced classic (15px) scrollbars, in Define, Design (both views), Plan (both views)
   and the CTO, plus Build. It asserts, to ≤ 0.5px:
   - the messages, the activity line and the box share the column's edges; replies' left = box left; your messages'
-    right = box right = column right; Send is inside the box and the row under it within the box's edges;
+    right = box right = column right; the controls row (and Send at its end) is inside the box, under the text;
+  - the box is pinned: its bottom is the composer's bottom padding above the conversation pane's bottom, in chat, split
+    and full view, with messages and in an empty chapter (where the starters sit above the box);
+  - two attached files (dropped on the box, uploaded to the playground's Sources) in chat, split and full view: both
+    chips inside the box above its controls, the box still pinned and on the column's edges;
   - the conversation's content starts ≤ 90px from the top; the map's rail never overlaps the column (and sits 16px from
     a centred one); full view's box = the document's column;
   - outputs (split and full view): content starts ≤ 90px from the top (the chrome budget) and the output's bar is one
@@ -358,8 +362,8 @@ wider in split, and Claude Code itself has three different right edges (text, yo
     shows its status chip; toasts sit 16px above the message box;
   - the page header (every page measured): no two of its parts overlap, and the breadcrumb's project and page segments
     are whole (only the object truncates);
-  - an empty chapter (Define's chapter closed through the API) in full view: the message box ends at the pane's bottom,
-    as with messages — nothing hidden under it;
+  - an empty chapter (Define's chapter closed through the API) in chat, split and full view: the message box ends at the
+    pane's bottom, as with messages — nothing hidden under it;
   - Build: the ticket list 320px, its filter bar 45px, the ticket's tabs 40px, the decision bar's merge line one 44px
     line inside the ticket's edge; diff rows 24px of 12px mono, file headers 44px and sticky, the file tree only where the
     ticket is ≥ 960px wide; Agents rows and the sticky header 32px, the table ≤ 1280px, the transcript a 50% reading
@@ -367,7 +371,7 @@ wider in split, and Claude Code itself has three different right edges (text, yo
     header with a ticket open, without and with a run of the product in progress (a real process started in the
     playground), at each width.
 
-  `SHOTS=<dir>` saves a screenshot per case; `SKIP_BUILD=1` measures the existing build. It currently passes 198 cases.
+  `SHOTS=<dir>` saves a screenshot per case; `SKIP_BUILD=1` measures the existing build. It currently passes 219 cases.
 
 ## Other checks
 - `test/tokens.test.ts`: every size token names its source; the §3.7 names are in use and the old ones gone.
@@ -536,9 +540,24 @@ OS): the ring stands still, the dots hold at full strength, the star is still, `
 - **⋯ holds only this page's actions and settings.** A room's ⋯: Briefing, Repository ▸ (read-only, with its commit),
   Chat settings. Build's ⋯: Build settings. App settings live in Settings and the palette; the project menu holds
   projects, New project, Project settings and Archived projects.
-- **One chapter control:** the breadcrumb's `Chapter n ▾` (`ChapterCrumb`) holds Wrap up (summarise; the chapter stays
-  open) and Close chapter… (files it and starts the next; ⌥N). Chapters have no rename (their title is proposed and
-  confirmed when they close). A chapter that can no longer be closed shows as plain text.
+- **Chapter switcher (owner, 2026-11-03; replaces "one chapter control"):** the breadcrumb's `Chapter n ▾`
+  (`ChapterCrumb`) lists the chapters, as Slack's and Linear's switchers do: **Current** — the open chapter, checked —
+  then **Past chapters** newest first, each with its title and closed date, or "to confirm" while it waits for the owner
+  (`chapters.ts switcherRows`, the sidebar's data). Choosing one opens it as the sidebar's list does (`openChapter`:
+  unfolded in the room's scroll). ↑ ↓ Home End and Enter work as in every menu. Chapters have no rename (their title is
+  proposed and confirmed when they close). The sidebar's past-chapter list stays.
+- **Chapter actions** are quiet 28px ghost icon buttons in the header's right group, after the agents' avatar stack:
+  **Wrap up** (Lucide `list-checks` / Codicon `checklist`: summarise and review the proposals; the chapter stays open)
+  and **Close chapter** (Lucide `archive` / Codicon `archive`: file it and start the next; ⌥N). Each has an `aria-label`
+  and a two-line tip: "Name · shortcut", then a short description. When unavailable (`chapterActionReason`: "This
+  chapter is closed", "This chapter has no messages yet") the button is `aria-disabled` — still focusable, so the tip
+  with the reason is reachable — and does nothing. Below a 900px **page** width (`layout.ts HEADER_FOLD`, the width
+  where the breadcrumb's object hides) they fold into ⋯ as its first items, disabled with the reason as description.
+- **Agents (Slack's channel members button):** `RoomParticipants` — up to three role marks overlapping (each ringed in
+  the canvas) and the agent count; only the count in a narrow conversation. It opens a popover: "Agents in this chat",
+  one row per agent (the intro card's `AgentRow`: mark, name, a **Lead** tag, role; then provider · model · effort and
+  how it replies), the lead first. A row opens that agent's model settings (and Edit role…); **Manage agents…** opens
+  Chat settings › Agents (add, edit, remove).
 - **Activity:** `HeaderActivity` — "● n replies" (rooms) or "● n agents working" (Build). In a room the activity line
   above the message box is the one Stop; the header adds Stop only when the conversation is not on screen.
 - **Settings** puts its sections (Appearance, Themes, Accounts, Defaults, Budgets, Shortcuts and data) in the bar's view tabs,
@@ -585,7 +604,7 @@ views (`ChatView`):
   ≥ 420px.
 - **output** (full view): the output alone. The conversation stays in the tree, invisible and click-through, except its
   message box, which floats at the bottom in the document's column (A4: 768px, centred; on the canvas, so the document
-  doesn't show through the row under it).
+  doesn't show through the box).
 - **Controls, explicit only:** in chat view the page header's **status chip** (`OutputChip { id, text, tone, tip }`,
   decision 2): the output's name and state from explicit fields (`web/src/outputChips.ts`: `Spec v4 · Draft ●`,
   `Design v2 · 3 screens to approve ●`, `Roadmap · 2 to mark Ready`), amber dot = waits for you, green = approved, none
@@ -602,9 +621,9 @@ views (`ChatView`):
   that is a stage's output (DocumentsTab) puts its title line in the bar too (`useInOutput()`). The conversation has no bar.
 - **Chrome budget:** an output's content starts ≤ 90px from the window's top (page bar 45 + output bar 45), in split and
   full view (`npm run check:layout` measures it, the bar's fit and the strong-button count).
-- **An empty chapter in full view:** its starter chips (under the box in chat and split view) leave the layout, so the
-  box sits at the bottom of the pane as in a chapter with messages (hidden but still in the layout, they held it about
-  110px up over the document). `check:layout` measures it.
+- **An empty chapter:** the box is pinned to the bottom of the pane as in a chapter with messages, with its starter chips
+  just above it in chat and split view (ChatGPT's suggestions); in full view the starters leave the layout, so the box
+  floats alone over the document. `check:layout` measures every view.
 - **Toasts and full view:** ChatLayout measures the message box; the toast stack sits 16px above its top
   (`--toast-bottom` on the root), and in full view each output's scroll area ends with the box's height plus 32px
   (`--cl-foot`), so the last lines scroll clear of the floating box.
@@ -637,8 +656,8 @@ A main area and a side panel on the right; only Build uses it (Agents, CTO). No 
 ### RoomConversation (`components/RoomConversation.tsx`)
 `onProviders`, `welcome?`. Renders the open room's chapters, messages, activity line, message box and chapter confirm
 bar, all in one column (Alignment, A1–A6); the CTO's conversation (`build/Cto.tsx`) uses the same
-`.chat-area › .chat-scroll › .conv-col › .chat-inner + .conv-foot` structure. Header pieces are separate exports: `RoomParticipants { onSettings }`, `ChapterMenu`,
-`roomMenuItems({ onBriefing, onSettings })`, `useRoomActivity()` (→ `{ count, stop }`), `useRoomShortcuts()` (⌥N).
+`.chat-area › .chat-scroll › .conv-col › .chat-inner + .conv-foot` structure. Header pieces are separate exports: `RoomParticipants { onSettings }`, `ChapterCrumb`, `ChapterActions`,
+`roomMenuItems({ onBriefing, onSettings, chapterActions })`, `useRoomActivity()` (→ `{ count, stop }`), `useRoomShortcuts()` (⌥N).
 - **One continuous scroll per room.** Past chapters come first as folded dividers:
   `⌄ <title> · <date> · <n> decisions · <Document> v<n> · <n> roadmap changes` (`chapters.ts dividerParts`; each part
   only when the records have it). Unfolded: the confirmed summary, then the messages, read-only. The current chapter's
@@ -663,16 +682,36 @@ bar, all in one column (Alignment, A1–A6); the CTO's conversation (`build/Cto.
   range "v10 → v11"), then pending hand-offs and states. A retried failure is one muted line linking to
   its retry through `meta.retriedAs`.
 - **Activity line:** who is replying, waiting or next (spinner; parts divided by thin rules) with Stop.
-- **Message box** (`components/Composer.tsx`, `app.css` composer block; Claude Code's): a one-line box (`--r-box`,
-  14px, padding 8, 44px tall, on `--surface-hover`: `--surface` was only 1.13:1 against the canvas) with the text and a 28px square **Send** inside on the right (ink fill
-  when there is text); it grows to twelve lines with Send at the bottom right. **Under the box**, a 28px row aligned to
-  its edges: on the left **To:** (recipients, a chip that opens the picker) · the reply mode ("Only when addressed",
-  automatic up to n, "Until they settle"; `MODE_LABEL` / `modeLabel` in `lib.ts`); on the right **New topic** (when
-  given) and a help button (shortcuts and commands). The row never overflows: the composer is a container and the row
-  folds at fixed widths, in this order — < 360px help hides; < 300px the mode keeps only its icon; < 240px the names
-  become a count ("To: 2 ▾") — and it wraps rather than overflow. Reply, edit, refused and confirm notices sit as bars
-  above the box, at the column's width; a bar's text wraps (never cut with …) and its buttons move under the text as
-  one group when the column is narrow (G19). Starters (`starters.ts`) only prefill it.
+- **Message box** (`components/Composer.tsx`, `app.css` composer block; Claude.ai's composer, tokens `--r-box` 20,
+  `--box-pad` 12, `--box-ctl` 32): always pinned to the bottom of the column (the sticky footer, A2), in a new, empty
+  chapter too. One box (on `--surface-hover`: `--surface` was only 1.13:1 against the canvas; its hairline turns to the
+  3:1 `--control-border` while focused) holding, top to bottom: the **attached files** as chips (when there are any);
+  the **text area**, two lines tall and growing to twelve; and the **controls row** inside the box at its bottom — on the
+  left **+** (a menu: Upload files), **To:** (recipients, a chip that opens the picker) · the reply mode ("Only when
+  addressed", automatic up to n, "Until they settle"; `MODE_LABEL` / `modeLabel` in `lib.ts`); on the right **New topic**
+  (when given), help (shortcuts and commands) and the 32px **Send** square (ink when there is something to send). Enter
+  sends, Shift+Enter is a new line. The row never overflows: the composer is a container and the row folds at fixed
+  widths, in this order — < 420px help hides; < 360px the mode keeps only its icon; < 280px the names become a count
+  ("To: 2 ▾") — and it wraps rather than overflow. Reply, edit, refused, not-attached and confirm notices sit as bars
+  above the box, at the column's width; a bar's text wraps (never cut with …) and its buttons move under the text as one
+  group when the column is narrow (G19). Starters (`starters.ts`) sit just above the box in an empty chapter and only
+  prefill it.
+- **Attachments** (Claude.ai's file chips): **+ › Upload files**, dropping files on the box (a dashed accent frame says
+  what dropping does) or pasting a file attaches it. Each file is checked before any byte is sent (`uploads.ts`: the
+  types sources support — PDF, Word .docx, Markdown, plain text — and 50 MB; anything else is named in a "Not attached"
+  bar), then uploaded through the sources endpoint with the chat's group id, so it lands in the project's Sources
+  (Library) like any upload. In the box a chip shows the type's file icon, the name, the size — or, while uploading, the
+  share sent (a 2px accent bar, `role="progressbar"`) — and × (removing a file this upload added deletes it from Sources
+  again; a re-upload of a file already there only detaches it). Send waits for uploads. A file already in another chat's
+  sources is refused with what to do (make it project-wide in the Library). The message records its attachments
+  explicitly (`message_sources`, migration 31: message, source, order and a snapshot of title, file name, type and size)
+  and the server checks each one (in this project, readable by this chat, at most 10, no repeats; a command takes none).
+  After sending, your message shows them as chips under its text that open the source in the Library's Sources tab (a
+  source deleted since is named but disabled). An edit keeps them. A message may be attachments only. **The agents are
+  told**: the app adds one line to the owner's message as they receive it (`context.ts` `attachmentsLine`) — "Attached
+  sources — read them with read_source {source_id} or search_sources: "title" [src_…] (file name); …" — written from the
+  recorded link, never parsed from the text; their existing source tools (`list_sources`, `search_sources`,
+  `read_source`, scoped to the project and the chat's group) read them. Links are pasted as text (no URL fetching).
 - **Confirm bar:** while a closed chapter waits, a bar above the message box (amber border) says "Chapter n closed.
   <Lead> proposes “title”." with **Confirm**, **Edit…** and **Skip** — all secondary: the page's one strong button is
   the stage's own action (G8).
@@ -740,7 +779,7 @@ column) under fixed section labels, and a one-line key hint. The active row is t
 Lists (Linear): `EmptyState inline` is one ink-2 line — the title, then the text — and at most one action beside it.
 Rooms (ChatGPT's new chat): the welcome card in the column; agents are one line each in fixed columns (mark · name · role
 cut with … · model), the role dropping first in a narrow card (G22); starters are one-line pill chips (`.starters`, the
-same class wherever a room places them, e.g. under the message box).
+same class wherever a room places them: just above the message box).
 
 ### Dialogs and toasts
 - **Dialog / sheet:** a raised window (radius 12, Claude.ai's); a plain title with a close button, the body, then the
@@ -775,7 +814,7 @@ Outline                 Assessment engine — specification
   Goals                 Goals …
   Data model        ●  ┃ Data model                                   Changed in v4
 ```
-- The document is the room's document (`groups.document_id`), first in the switcher; ⋯ has Edit, Rename, New document,
+- The document is the room's document (`groups.document_id`), first in the switcher; ⋯ has Edit, Rename,
   "Use as this chat's document" for another one, history, export, restore. **Approve vN** is the green `positive`
   button and the page's one strong action; in chat view the header's chip says `Spec v4 · Draft ●`.
 - Changed sections come only from the server's per-version records (`detail.changes`), matched to headings by exact
@@ -787,8 +826,15 @@ Outline                 Assessment engine — specification
 - What else waits for the owner in Define is answered where it was asked (decision cards in the chat, the chapter's
   confirm bar) and counted in the sidebar and the Inbox — not repeated over the spec.
 - Documents (`components/Documents.tsx`) show one line: the title is the document picker, the status one fact from
-  `docStatus`, Edit, Approve, ⋯ (Rename, New document, Version history, the approved version, export, restore). Inside a
+  `docStatus`, Edit, Approve, ⋯ (Rename, Version history, the approved version, export, restore). Inside a
   stage's output that line is part of the output's bar (Design's Document, Plan's Technical design).
+- **No documents by hand (owner, 2026-11-03):** documents come only from the stage's lead agent (single writer); the
+  owner edits, renames and approves them. There is no New document anywhere; the empty spec says only "No spec yet ·
+  <Lead>, the lead agent, writes it here." (`POST /projects/:id/documents` refuses with 403.) Sources and references
+  are uploaded in the Library's Sources.
+- **The intro card** (an empty chapter, Slack's and Teams' channel intro): the stage's purpose, the spec line only when
+  a spec exists, then the agents as rows (`AgentList`: mark, name, Lead tag, role; provider · model · effort and how
+  it replies, `lib.ts replyBehaviour`). Nothing else: the reply mode sits under the message box.
 - **Document type (ChatGPT's writing blocks):** text 16/26, h1 24/32, h2 20/28, h3 16/24, a 768px column; an output
   narrower than 600px reads at 15/24.
 

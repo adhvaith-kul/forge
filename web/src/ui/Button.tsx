@@ -45,16 +45,22 @@ export interface IconButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonEle
   count?: number;
   /** Tooltip text (defaults to `label`). */
   tip?: string;
+  /**
+   * Set when the action is unavailable: the button is aria-disabled and does nothing, but stays focusable so its tooltip
+   * (pass the reason in `tip`) is reachable by keyboard and pointer.
+   */
+  unavailable?: boolean;
   children?: ReactNode;
 }
 
 export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(function IconButton(
-  { label, icon, size = 'md', pressed, count, className, type = 'button', tip, children, ...rest }, ref,
+  { label, icon, size = 'md', pressed, count, className, type = 'button', tip, unavailable, onClick, children, ...rest }, ref,
 ) {
   return (
     <button ref={ref} type={type} aria-label={label} data-tip={tip ?? label}
-      aria-pressed={pressed === undefined ? undefined : pressed}
-      className={cx('icon-btn', size === 'sm' && 'icon-btn-sm', pressed && 'is-pressed', className)} {...rest}>
+      aria-pressed={pressed === undefined ? undefined : pressed} aria-disabled={unavailable || undefined}
+      className={cx('icon-btn', size === 'sm' && 'icon-btn-sm', pressed && 'is-pressed', className)}
+      onClick={unavailable ? undefined : onClick} {...rest}>
       <Icon name={icon} size={size === 'sm' ? 14 : 16} />
       {!!count && <span className="icon-btn-count" aria-hidden="true">{count}</span>}
       {children}

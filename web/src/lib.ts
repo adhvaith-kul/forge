@@ -89,6 +89,9 @@ export function initials(name: string) {
   return (parts.length > 1 ? parts[0][0] + parts[1][0] : name.slice(0, 2)).toUpperCase();
 }
 
+/** A file's size for people: B, KB (whole) or MB (one decimal). */
+export const fileSize = (n: number) => n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${(n / 1024).toFixed(0)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`;
+
 export function timeLabel(iso: string) {
   const d = new Date(iso);
   const now = new Date();
@@ -166,6 +169,15 @@ export const EFFORT_LABEL: Record<string, string> = {
 export const MODE_LABEL = { manual: 'Only when addressed', auto: 'Automatic', settle: 'Until agreement' } as const;
 export const modeLabel = (mode: keyof typeof MODE_LABEL, limit: number) =>
   mode === 'auto' ? `Automatic, up to ${limit} ${limit === 1 ? 'reply' : 'replies'}` : MODE_LABEL[mode];
+/**
+ * How an agent replies in a chapter, in plain words, from the chapter's reply mode (an explicit field that every member
+ * of the chat follows): the rows of the intro card and of the agents popover.
+ */
+export function replyBehaviour(mode: keyof typeof MODE_LABEL, limit: number): string {
+  if (mode === 'manual') return 'Replies when addressed';
+  if (mode === 'auto') return `Replies when addressed and to other agents, up to ${limit} automatic ${limit === 1 ? 'reply' : 'replies'}`;
+  return 'Replies when addressed and to other agents until they agree';
+}
 export const MODE_DESC = {
   manual: 'Agents answer you directly; questions they raise for each other wait for your approval.',
   auto: 'Agents also answer each other, up to a set number of automatic replies per message.',

@@ -3,7 +3,7 @@ import type React from 'react';
 // view and Plan's Technical design tab show them.
 import { useEffect, useMemo, useState } from 'react';
 import { ApiError, api, download } from '../api.ts';
-import { attempt, clearDocFocus, loadDocs, openMessage, selectDoc, toast, useStore } from '../store.ts';
+import { attempt, clearDocFocus, openMessage, openRoomView, selectDoc, toast, useStore } from '../store.ts';
 import type { DocDetail, DocVersion, Participant, Proposal } from '../types.ts';
 import { timeLabel } from '../lib.ts';
 import {
@@ -28,22 +28,9 @@ export function DocumentsTab({ showApprove = true }: {
   const docs = useStore(s => s.docs);
   const selected = useStore(s => s.selectedDocId);
   const detail = useStore(s => s.docDetail);
-  const projectId = useStore(s => s.paneProjectId);
-  const groupId = useStore(s => s.paneGroupId);
   const discussionId = useStore(s => s.selectedDiscussionId);
   const focus = useStore(s => s.docFocus);
-  const [creating, setCreating] = useState(false);
-  const [title, setTitle] = useState('');
-
-  const create = async () => {
-    if (!projectId || !title.trim()) return;
-    const res = await attempt(() => api.createDocument(projectId, { title: title.trim(), content: `# ${title.trim()}\n\n`, groupId }));
-    if (!res) return;
-    setCreating(false);
-    setTitle('');
-    await loadDocs();
-    await selectDoc(res.artifact.id);
-  };
+  const lead = useStore(s => { const r = openRoomView(s); return r?.participants.find(p => p.id === r.leadId) ?? null; });
 
   const picker = (
     <Select size="sm" label="Document" className="doc-select" value={selected} placeholder={docs.length ? 'Choose a document…' : 'No documents yet'} disabled={!docs.length}
@@ -53,27 +40,17 @@ export function DocumentsTab({ showApprove = true }: {
         group: d.discussionId && d.discussionId === discussionId ? 'This chat' : 'Other documents in the project',
       }))} />
   );
-  const newDocument = () => setCreating(true);
 
   return (
     <div className="docs-body">
-      {creating && (
-        <form className="inline-form" onSubmit={e => { e.preventDefault(); void create(); }}>
-          <input className="control" autoFocus value={title} onChange={e => setTitle(e.target.value)} placeholder="Document title, e.g. Assessment engine spec" aria-label="New document title"
-            onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); setCreating(false); } }} />
-          <Button variant="primary" size="sm" type="submit" disabled={!title.trim()}>Create</Button>
-          <Button size="sm" onClick={() => setCreating(false)}>Cancel</Button>
-        </form>
-      )}
-      {!docs.length && !creating && (
-        <EmptyState icon="doc" title="No documents yet" action={<Button size="sm" onClick={newDocument}>New document</Button>}>
-          Each chat has one document. When an agent drafts it, it appears here, and you approve the versions you want to keep.
-        </EmptyState>
+      {/* Documents come only from the stage's lead agent (single writer); the owner edits and approves them. */}
+      {!docs.length && (
+        <EmptyState icon="doc" title="No document yet">{lead ? `${lead.name}, the lead agent, writes this chat's document here.` : 'The lead agent writes this chat\'s document here.'}</EmptyState>
       )}
       {docs.length > 0 && !(detail && detail.document.id === selected) && <DocLine>{picker}</DocLine>}
       {detail && detail.document.id === selected && (focus && focus.artifactId === selected
         ? <FocusedVersion key={`${focus.fromVersionId ?? ''}:${focus.versionId}`} detail={detail} versionId={focus.versionId} fromVersionId={focus.fromVersionId} />
-        : <DocumentView key={detail.document.id} detail={detail} picker={picker} onNewDocument={newDocument} showApprove={showApprove} />)}
+        : <DocumentView key={detail.document.id} detail={detail} picker={picker} showApprove={showApprove} />)}
     </div>
   );
 }
@@ -91,7 +68,7 @@ function docState(headNumber?: number | null, approvedNumber?: number | null) {
   return approvedNumber === headNumber ? 'approved' : 'unapproved changes';
 }
 
-function DocumentView({ detail, picker, onNewDocument, showApprove = true }: { detail: DocDetail; picker: React.ReactNode; onNewDocument: () => void; showApprove?: boolean }) {
+function DocumentView({ detail, picker, showApprove = true }: { detail: DocDetail; picker: React.ReactNode; showApprove?: boolean }) {
   const groupView = useStore(s => s.groupView);
   const people = useMemo(() => new Map((groupView?.participants ?? []).map(p => [p.id, p])), [groupView]);
   const [mode, setMode] = useState<DocMode>('read');
@@ -148,7 +125,6 @@ function DocumentView({ detail, picker, onNewDocument, showApprove = true }: { d
         )}>
           {() => <>
             <MenuItem onSelect={() => setRenaming(true)}>Rename…</MenuItem>
-            <MenuItem onSelect={onNewDocument}>New document…</MenuItem>
             <MenuSeparator />
             <MenuItem onSelect={() => setMode('history')}>Version history</MenuItem>
             {approved && !headApproved && (

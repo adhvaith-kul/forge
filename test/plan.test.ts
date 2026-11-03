@@ -236,7 +236,7 @@ test('through the app: GET roadmap carries readiness, view counts, tickets and u
     const add = async (b: Record<string, unknown>) => (await t.api(`/projects/${pid}/roadmap/items`, { method: 'POST', body: b })).body;
     const ph = await add({ level: 'phase', title: 'MVP' });
     const ft = await add({ level: 'feature', parentId: ph.id, title: 'Scoring' });
-    const doc = (await t.api(`/projects/${pid}/documents`, { method: 'POST', body: { title: 'Spec', content: '# Spec\n\n## Scoring\n\nx\n' } })).body;
+    const doc = t.app.artifacts.create({ projectId: pid, title: 'Spec', content: '# Spec\n\n## Scoring\n\nx\n', authorKind: 'agent' });
     const full = (await t.api(`/documents/${doc.artifact.id}`)).body;
     await t.api(`/documents/${doc.artifact.id}/versions/${full.head.id}/approve`, { method: 'POST', body: {} });
     await t.api(`/roadmap/items/${ft.id}`, { method: 'PATCH', body: { acceptance: ['Scores stored'] } });

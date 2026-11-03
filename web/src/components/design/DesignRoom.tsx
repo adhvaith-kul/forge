@@ -11,8 +11,9 @@ import { CHAT_LAYOUTS, revealConversation } from '../../chatLayouts.ts';
 import type { MockupsView } from '../../types.ts';
 import type { Device } from '../../mockup.ts';
 import { is } from '../../shortcuts.ts';
-import { Button, ChatLayout, EmptyState, HeaderActivity, Icon, IconButton, LinkButton, OutputChip, PageHeader, Segmented, Select, Status, useChatView } from '../../ui/index.ts';
-import { ChapterCrumb, RoomConversation, RoomParticipants, roomMenuItems, useRoomActivity } from '../RoomConversation.tsx';
+import { Button, ChatLayout, EmptyState, HeaderActivity, Icon, IconButton, LinkButton, OutputChip, PageHeader, Segmented, Select, Status, useChatView, useWidth } from '../../ui/index.ts';
+import { ChapterActions, ChapterCrumb, RoomConversation, RoomParticipants, roomMenuItems, useRoomActivity } from '../RoomConversation.tsx';
+import { chapterActionsFolded } from '../../layout.ts';
 import { DocumentsTab } from '../Documents.tsx';
 import type { ChatActions } from '../Chat.tsx';
 import {
@@ -40,6 +41,7 @@ export function DesignRoom(actions: ChatActions) {
   const { seen, markSeen } = useSeen(doc?.id ?? null, data.view);
   const activity = useRoomActivity();
   const layout = useChatView(WS.id);
+  const [headRef, headW] = useWidth();
   const notesRef = useRef<NotesHandle>(null);
   // The Notes panel and the screens list are open or closed by the owner's choice (remembered in this browser).
   const [notesOpen, setNotesOpenState] = useState(() => readPref<boolean>('design.notes', false));
@@ -80,14 +82,15 @@ export function DesignRoom(actions: ChatActions) {
 
   const conversationVisible = layout.shown !== 'output';
   const chip = designChip(doc, screens);
+  const folded = chapterActionsFolded(headW);
   const header = (
-    <PageHeader n={STAGE_NUMBER.design} title={STAGE_NAME.design} titleTip={`${room?.name ?? 'Design'} chat`}
+    <PageHeader headRef={headRef} n={STAGE_NUMBER.design} title={STAGE_NAME.design} titleTip={`${room?.name ?? 'Design'} chat`}
       object={<ChapterCrumb />}
       meta={layout.view !== 'chat' && doc && data.view ? approvalMeta({ approvedNumber: doc.approvedNumber, headNumber: doc.headNumber, screens }) : undefined}
       activity={<HeaderActivity count={activity.count} label={activity.count === 1 ? 'reply' : 'replies'} onStop={conversationVisible ? undefined : activity.stop} />}
-      actions={<><OutputChip id={WS.id} {...chip} /><RoomParticipants onSettings={actions.onSettings} /></>}
+      actions={<><OutputChip id={WS.id} {...chip} /><RoomParticipants onSettings={actions.onSettings} />{!folded && <ChapterActions />}</>}
       menuLabel="Chat actions"
-      menu={() => roomMenuItems({ onBriefing: actions.onBriefing, onSettings: () => actions.onSettings() })} />
+      menu={() => roomMenuItems({ onBriefing: actions.onBriefing, onSettings: () => actions.onSettings(), chapterActions: folded })} />
   );
 
   const drafts = data.notes.filter(n => n.status === 'draft').length;

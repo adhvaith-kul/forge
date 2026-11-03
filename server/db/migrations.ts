@@ -1067,4 +1067,20 @@ ALTER TABLE ticket_outputs ADD COLUMN changed_paths TEXT;
 ALTER TABLE projects ADD COLUMN icon TEXT NOT NULL DEFAULT 'folder';
 ALTER TABLE projects ADD COLUMN color TEXT NOT NULL DEFAULT 'neutral';
 `,
+  /* 31 — Attachments (docs/DESIGN.md → Message box → Attachments): the sources the owner attached to a message, in the
+     order attached. The file itself is an ordinary source (uploaded with the chat's group id); this row is the explicit
+     link. title/filename/mime/size are a snapshot taken when the message was sent, so the chip still names a source that
+     was later deleted from the Library (no foreign key to sources: deleting a source keeps the message's record). */ `
+CREATE TABLE message_sources (
+  message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+  source_id TEXT NOT NULL,
+  ord INTEGER NOT NULL,
+  title TEXT NOT NULL,
+  filename TEXT NOT NULL,
+  mime TEXT NOT NULL,
+  size INTEGER NOT NULL,
+  PRIMARY KEY (message_id, source_id)
+);
+CREATE INDEX message_sources_source ON message_sources(source_id);
+`,
 ];
