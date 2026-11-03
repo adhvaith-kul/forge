@@ -2,7 +2,8 @@ import { useEffect, useId, useMemo, useRef, useState, type ClipboardEvent, type 
 import type { Attachment, Discussion, Message, Participant } from '../types.ts';
 import { CTO_PARTICIPANT_ID, CTO_PERSON, defaultTargets, fileSize, ownerRecipients, isCommand, withCto } from '../lib.ts';
 import { attempt, loadSources, openSettings, openWork, sendMessage, setState, useStore } from '../store.ts';
-import { api, uploadProblem, uploadSource, UPLOAD_EXTENSIONS } from '../api.ts';
+import { api, uploadSource, UPLOAD_EXTENSIONS } from '../api.ts';
+import { prepareUpload } from '../imageShrink.ts';
 import { RoleMark, ParticipantDot, Button, ComboboxPopup, FileIcon, Icon, IconButton, Menu, MenuItem, MultiSelect, Popover, listKey, type ListOption, LinkButton, Chip, cx } from '../ui/index.ts';
 import { sourceKind } from '../fileIcons.ts';
 import { SHORTCUTS, is, keysOf } from '../shortcuts.ts';
@@ -149,16 +150,18 @@ export function Composer({ people, guests = [], guestRoom, onNewTopic, top, disc
   };
 
   // Attachments (docs/DESIGN.md → Message box → Attachments): each file is uploaded as a source of this chat (its group),
-  // so it lands in the project's Sources; the message carries the source ids. Type and size are checked before upload.
-  const attach = (list: File[]) => {
+  // so it lands in the project's Sources; the message carries the source ids. Type and size are checked before upload, and
+  // a large image is shrunk first (prepareUpload: uploads.ts shrinkPlan), so its chip shows the size that is sent.
+  const attach = async (list: File[]) => {
     if (!projectId || !list.length || editing) return;
     const errors: string[] = [];
     const room = MAX_FILES - files.length;
     if (list.length > room) errors.push(`Attach at most ${MAX_FILES} files to one message.`);
     const accepted: { file: File; draft: Draft }[] = [];
-    for (const file of list.slice(0, Math.max(0, room))) {
-      const problem = uploadProblem(file);
-      if (problem) { errors.push(problem); continue; }
+    for (const original of list.slice(0, Math.max(0, room))) {
+      const prepared = await prepareUpload(original);
+      if ('error' in prepared) { errors.push(prepared.error); continue; }
+      const file = prepared.file;
       const image = isImageMime(file.type);
       accepted.push({ file, draft: { key: crypto.randomUUID(), name: file.name, size: file.size, share: 0, abort: new AbortController(),
         image, preview: image ? URL.createObjectURL(file) : undefined } });
@@ -198,7 +201,7 @@ export function Composer({ people, guests = [], guestRoom, onNewTopic, top, disc
     if (!list.length) return;           // text pastes as text (a link stays a link)
     e.preventDefault();
     // A pasted image (a screenshot) has no name of its own: it becomes "Pasted image n" with its type's extension.
-    attach(list.map(f => {
+    void attach(list.map(f => {
       const name = isImageMime(f.type) ? pastedName(f.type, pasted.current + 1) : undefined;
       if (!name) return f;
       pasted.current++;
@@ -210,7 +213,7 @@ export function Composer({ people, guests = [], guestRoom, onNewTopic, top, disc
     onDragEnter: (e: DragEvent<HTMLDivElement>) => { if (hasFiles(e)) { e.preventDefault(); setDragging(true); } },
     onDragOver: (e: DragEvent<HTMLDivElement>) => { if (hasFiles(e)) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; } },
     onDragLeave: (e: DragEvent<HTMLDivElement>) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setDragging(false); },
-    onDrop: (e: DragEvent<HTMLDivElement>) => { if (!hasFiles(e)) return; e.preventDefault(); setDragging(false); attach([...e.dataTransfer.files]); },
+    onDrop: (e: DragEvent<HTMLDivElement>) => { if (!hasFiles(e)) return; e.preventDefault(); setDragging(false); void attach([...e.dataTransfer.files]); },
   };
 
   const canSend = !uploading && (!!text.trim() || (!editing && ready.length > 0));
@@ -343,11 +346,11 @@ export function Composer({ people, guests = [], guestRoom, onNewTopic, top, disc
           )}>
             {() => (
               <MenuItem leading={<Icon name="upload" size={16} />} onSelect={() => picker.current?.click()}
-                description="PDF, Word, Markdown or text up to 50 MB; PNG, JPEG, GIF or WebP images up to 3.75 MB">Upload files</MenuItem>
+                description="PDF, Word, Markdown or text up to 50 MB; PNG, JPEG, GIF or WebP images (large ones are shrunk)">Upload files</MenuItem>
             )}
           </Menu>
           <input ref={picker} type="file" multiple hidden accept={UPLOAD_EXTENSIONS.join(',')} tabIndex={-1}
-            onChange={e => { attach([...(e.target.files ?? [])]); e.target.value = ''; }} />
+            onChange={e => { void attach([...(e.target.files ?? [])]); e.target.value = ''; }} />
           {command ? (
             <span className="to-chip command">Command: {command === 'wrap' ? 'wrap up' : 'stop all replies'}</span>
           ) : mentioned.length || editing ? (
