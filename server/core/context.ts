@@ -3,7 +3,8 @@
 // (ChatGPT over SIWC) get a bounded transcript each turn. Nothing here calls a model.
 import { roomNote } from './rooms.ts';
 import { createHash } from 'node:crypto';
-import type { InputItem } from '../providers/types.ts';
+import type { ImageData, InputItem } from '../providers/types.ts';
+import { isImageMime } from '../sources/extract.ts';
 import { CTO_PARTICIPANT_ID, type Discussion, type Group, type Message, type Participant, type Project, type Run } from './store.ts';
 
 export interface ContextDeps {
@@ -25,6 +26,20 @@ export interface TurnPacket {
 }
 
 export const DEFAULT_TRANSCRIPT_CHARS = 48_000;
+/**
+ * At most this many bytes of images go with one turn (Claude's API takes 32 MB per request, base64 adds a third). The
+ * newest messages' images come first; older ones over the limit are named as not attached, readable with read_source.
+ */
+export const MAX_TURN_IMAGE_BYTES = 20 * 1024 * 1024;
+
+/** The images a turn can carry: whether the participant's model takes them, and how to read an image source. */
+export interface TurnImages {
+  supported: boolean;
+  load(sourceId: string): ImageData | undefined;
+}
+/** What happened to one attached image on this turn (the attachments line says it). */
+export type ImageDelivery = 'attached' | 'unsupported' | 'over-limit' | 'missing';
+type Delivery = { status: Map<string, ImageDelivery>; data: Map<string, ImageData> };
 
 export function standingInstructions(d: ContextDeps): string {
   const others = d.participants.filter(p => p.id !== d.self.id);
@@ -87,7 +102,7 @@ function speaker(m: Message, byId: Map<string, Participant>): string {
 const attr = (s: string) => s.replace(/[&"<>]/g, c => ({ '&': '&amp;', '"': '&quot;', '<': '&lt;', '>': '&gt;' }[c]!));
 
 /** Wrap one message so its body can't forge the app-controlled header. */
-export function frameMessage(m: Message, byId: Map<string, Participant>): string {
+export function frameMessage(m: Message, byId: Map<string, Participant>, images?: Map<string, ImageDelivery>): string {
   const to = m.targets.map(t => byId.get(t)?.name).filter(Boolean).join(', ');
   const attrs = [`seq="${m.seq}"`, `from="${attr(speaker(m, byId))}"`];
   if (to) attrs.push(`to="${attr(to)}"`);
@@ -95,7 +110,7 @@ export function frameMessage(m: Message, byId: Map<string, Participant>): string
   if (m.kind === 'synthesis') attrs.push('kind="wrap-up synthesis"');
   if (m.status === 'stopped') attrs.push('status="stopped before finishing"');
   const body = m.text.replace(/<\/?message\b/gi, s => s.replace('<', '&lt;'));
-  const files = attachmentsLine(m);
+  const files = attachmentsLine(m, images);
   return `<message ${attrs.join(' ')}>\n${[body, files].filter(Boolean).join('\n')}\n</message>`;
 }
 
@@ -103,13 +118,49 @@ export function frameMessage(m: Message, byId: Map<string, Participant>): string
  * The app's line naming a message's attachments (message_sources): each source's title, id and file name, and how to read
  * it. Written by the app from the recorded link, never from the message's text.
  */
-export function attachmentsLine(m: Message): string {
+export function attachmentsLine(m: Message, images?: Map<string, ImageDelivery>): string {
   const list = m.attachments ?? [];
   if (!list.length) return '';
   const item = (a: NonNullable<Message['attachments']>[number]) =>
-    `"${a.title.replace(/["\n]/g, ' ')}" [${a.sourceId}] (${a.filename.replace(/[\n]/g, ' ')})${a.deleted ? ' — since deleted' : ''}`;
+    `"${a.title.replace(/["\n]/g, ' ')}" [${a.sourceId}] (${a.filename.replace(/[\n]/g, ' ')})${a.deleted ? ' — since deleted' : isImageMime(a.mime) ? imageNote(images?.get(a.sourceId)) : ''}`;
   return `[Attached sources — read them with read_source {source_id} or search_sources: ${list.map(item).join('; ')}]`;
 }
+
+/** How the attachments line describes an image: delivered with this turn, or why not (no turn: just "image"). */
+export function imageNote(d: ImageDelivery | undefined): string {
+  switch (d) {
+    case 'attached': return ' — image, attached to this message';
+    case 'unsupported': return " — image; this model can't view images";
+    case 'over-limit': return ` — image, not attached to this turn (over ${MAX_TURN_IMAGE_BYTES / 1024 / 1024} MB of images); view it with read_source`;
+    case 'missing': return ' — image; its file is missing';
+    default: return ' — image';
+  }
+}
+
+/** Decide each delivered message's images, newest first within the turn's byte limit. Pure apart from `load`. */
+function deliverImages(messages: Message[], images: TurnImages | undefined): Delivery | undefined {
+  if (!images) return undefined;
+  const out: Delivery = { status: new Map(), data: new Map() };
+  let used = 0;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    for (const a of messages[i].attachments ?? []) {
+      if (a.deleted || !isImageMime(a.mime) || out.status.has(a.sourceId)) continue;
+      if (!images.supported) { out.status.set(a.sourceId, 'unsupported'); continue; }
+      const img = images.load(a.sourceId);
+      if (!img) { out.status.set(a.sourceId, 'missing'); continue; }
+      const bytes = Math.ceil(img.base64.length * 3 / 4);
+      if (used + bytes > MAX_TURN_IMAGE_BYTES) { out.status.set(a.sourceId, 'over-limit'); continue; }
+      used += bytes;
+      out.status.set(a.sourceId, 'attached');
+      out.data.set(a.sourceId, img);
+    }
+  }
+  return out;
+}
+
+/** The images delivered with one message, in its attachment order. */
+const imagesOf = (m: Message, d: Delivery | undefined): ImageData[] =>
+  d ? (m.attachments ?? []).flatMap(a => { const img = d.data.get(a.sourceId); return img ? [img] : []; }) : [];
 
 /** Messages relevant to deliver: finished chat/synthesis text, excluding failed and superseded ones. */
 function deliverable(m: Message) {
@@ -164,6 +215,8 @@ Then call propose_knowledge once for each proposed decision (kind "decision"), e
  */
 export function buildTurn(d: ContextDeps, opts: {
   messages: Message[]; cursorSeq: number; stateful: boolean; freshSession: boolean; note: TurnNote; maxChars?: number;
+  /** Images attached to delivered messages go with the turn when the model takes them; absent = no image handling. */
+  images?: TurnImages;
 }): TurnPacket {
   const instructions = standingInstructions(d);
   const byId = new Map(d.participants.map(p => [p.id, p]));
@@ -174,10 +227,11 @@ export function buildTurn(d: ContextDeps, opts: {
 
   if (opts.stateful && !opts.freshSession) {
     const fresh = all.filter(m => m.seq > opts.cursorSeq && m.participantId !== d.self.id);
+    const dl = deliverImages(fresh, opts.images);
     const body = fresh.length
-      ? `[New messages since your last turn]\n${fresh.map(m => frameMessage(m, byId)).join('\n')}\n\n${note}`
+      ? `[New messages since your last turn]\n${fresh.map(m => frameMessage(m, byId, dl?.status)).join('\n')}\n\n${note}`
       : note;
-    return { instructions, fingerprint: fingerprint(instructions), input: [{ role: 'user', text: body }], deliveredSeq };
+    return { instructions, fingerprint: fingerprint(instructions), input: [withImages({ role: 'user', text: body }, fresh.flatMap(m => imagesOf(m, dl)))], deliveredSeq };
   }
 
   // Bounded transcript, newest first until the budget is used.
@@ -192,12 +246,13 @@ export function buildTurn(d: ContextDeps, opts: {
   }
   const truncatedBeforeSeq = kept.length < all.length ? kept[0]?.seq : undefined;
   const omitted = truncatedBeforeSeq != null ? omittedNote(all, truncatedBeforeSeq, byId) : '';
+  const dl = deliverImages(kept, opts.images);
 
   if (opts.stateful) {
     // Fresh native session: one catch-up message.
-    const text = [header, omitted, kept.length ? `[Discussion so far]\n${kept.map(m => frameMessage(m, byId)).join('\n')}` : '', note]
+    const text = [header, omitted, kept.length ? `[Discussion so far]\n${kept.map(m => frameMessage(m, byId, dl?.status)).join('\n')}` : '', note]
       .filter(Boolean).join('\n\n');
-    return { instructions, fingerprint: fingerprint(instructions), input: [{ role: 'user', text }], deliveredSeq, truncatedBeforeSeq };
+    return { instructions, fingerprint: fingerprint(instructions), input: [withImages({ role: 'user', text }, kept.flatMap(m => imagesOf(m, dl)))], deliveredSeq, truncatedBeforeSeq };
   }
 
   // Stateless: own messages become assistant turns so the model keeps its own voice.
@@ -208,12 +263,16 @@ export function buildTurn(d: ContextDeps, opts: {
   };
   pushUser([header, omitted].filter(Boolean).join('\n\n'));
   for (const m of kept) {
-    if (m.participantId === d.self.id && m.authorKind === 'agent') input.push({ role: 'assistant', text: m.text });
-    else pushUser(frameMessage(m, byId));
+    if (m.participantId === d.self.id && m.authorKind === 'agent') { input.push({ role: 'assistant', text: m.text }); continue; }
+    pushUser(frameMessage(m, byId, dl?.status));
+    const imgs = imagesOf(m, dl);
+    if (imgs.length) { const last = input[input.length - 1]; last.images = [...(last.images ?? []), ...imgs]; }
   }
   pushUser(`\n${note}`);
   return { instructions, fingerprint: fingerprint(instructions), input, deliveredSeq, truncatedBeforeSeq };
 }
+
+const withImages = (item: InputItem, images: ImageData[]): InputItem => images.length ? { ...item, images } : item;
 
 function briefingBlock(d: ContextDeps): string {
   const lines = [`[Project briefing]`, `Project: ${d.project.name}`];

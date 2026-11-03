@@ -5,7 +5,7 @@
 // - gh_list_issues / gh_list_prs / gh_get_issue for every provider, when the repo is on github.com and
 //   `gh auth status` succeeded. GET only.
 // Nothing here writes or executes anything in the repository. All output is stamped repo@sha and untrusted.
-import { appToolName, callArgs, untrusted, type AppTool, type ToolCtx } from '../core/tools.ts';
+import { appToolName, callArgs, toolResult, untrusted, type AppTool, type ToolCtx } from '../core/tools.ts';
 import { arg, join, label, quoted } from '../core/toolLabel.ts';
 
 /** "lines 10–40" for a start/end line pair of arguments ('' when neither is given). */
@@ -120,13 +120,13 @@ export function repoToolsFor(deps: { repos: Repos; gh?: GitHub }, participant: P
 
 /** Wrap a ToolProvider so each run also gets tools computed for that run (e.g. repository tools). */
 export function withRunTools(base: ToolProvider,
-  extra: (c: { run: Run; discussion: Discussion; participant: Participant; projectId: string }) => AppTool[]): ToolProvider {
+  extra: (c: { run: Run; discussion: Discussion; participant: Participant; projectId: string; imageResults?: boolean }) => AppTool[]): ToolProvider {
   return {
     forRun(c) {
       const inner = base.forRun(c);
       const added = extra(c);
       if (!added.length) return inner;
-      const ctx: ToolCtx = { projectId: c.projectId, groupId: c.discussion.groupId, discussionId: c.discussion.id, participantId: c.participant.id, runId: c.run.id, runKind: c.run.kind };
+      const ctx: ToolCtx = { projectId: c.projectId, groupId: c.discussion.groupId, discussionId: c.discussion.id, participantId: c.participant.id, runId: c.run.id, runKind: c.run.kind, imageResults: c.imageResults };
       const byName = new Map(added.map(t => [t.spec.name, t]));
       return {
         tools: [...(inner?.tools ?? []), ...added.map(t => t.spec)],
@@ -138,7 +138,7 @@ export function withRunTools(base: ToolProvider,
           }
           try {
             const args = typeof call.arguments === 'string' ? JSON.parse(call.arguments || '{}') : call.arguments ?? {};
-            return { callId: call.id, output: await t.run(args, ctx) };
+            return toolResult(call.id, await t.run(args, ctx));
           } catch (e) {
             return { callId: call.id, output: `Error: ${(e as Error).message}`, isError: true };
           }

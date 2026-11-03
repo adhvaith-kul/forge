@@ -1,6 +1,6 @@
 // Deterministic, scriptable provider for tests and offline development. Never calls a network.
 import type {
-  ModelCatalog, ProviderAdapter, ProviderId, ProviderStatus, TurnEvent, TurnRequest, ToolCall,
+  ImageSupport, ModelCatalog, ProviderAdapter, ProviderId, ProviderStatus, TurnEvent, TurnRequest, ToolCall,
 } from './types.ts';
 
 export interface FakeReply {
@@ -31,6 +31,11 @@ export class FakeProvider implements ProviderAdapter {
   calls: FakeCall[] = [];
   closed: string[] = [];
   responder: FakeResponder;
+  /** Image support per model: fake-large takes images (input and tool results), fake-small none. Tests may replace it. */
+  images: (model: string) => ImageSupport = model => {
+    const on = model === 'fake-large';
+    return { input: on, toolResults: on };
+  };
 
   /** `id` lets tests stand in for a real provider (e.g. 'claude-cli' to exercise stateful sessions). */
   constructor(responder: FakeResponder = () => ({ text: 'ok' }), id: ProviderId = 'fake') {
@@ -46,8 +51,8 @@ export class FakeProvider implements ProviderAdapter {
       source: 'provider',
       fetchedAt: new Date().toISOString(),
       models: [
-        { id: 'fake-large', displayName: 'Fake Large', efforts: ['low', 'medium', 'high'], defaultEffort: 'medium' },
-        { id: 'fake-small', displayName: 'Fake Small', efforts: ['low', 'medium'] },
+        { id: 'fake-large', displayName: 'Fake Large', efforts: ['low', 'medium', 'high'], defaultEffort: 'medium', imageInput: true },
+        { id: 'fake-small', displayName: 'Fake Small', efforts: ['low', 'medium'], imageInput: false },
       ],
     };
   }
@@ -103,6 +108,8 @@ export class FakeProvider implements ProviderAdapter {
     yield { type: 'usage', usage: { inputTokens: approxTokens(req), outputTokens: Math.ceil(text.length / 4) } };
     yield { type: 'done', text };
   }
+
+  async imageSupport(model: string): Promise<ImageSupport> { return this.images(model); }
 
   async closeSession(sessionKey: string) { this.closed.push(sessionKey); }
   async shutdown() {}

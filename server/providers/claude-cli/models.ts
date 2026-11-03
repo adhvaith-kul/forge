@@ -3,6 +3,8 @@ import { CLI_EFFORTS } from './flags.ts';
 
 export const FAMILY_ALIASES = ['opus', 'sonnet', 'haiku', 'fable'] as const;
 export const CREDIT_NOTE = 'may bill usage credits';
+/** Every Claude model takes image input (Anthropic's vision docs); the CLI's initialize rows don't say, so it is fixed here. */
+export const CLAUDE_IMAGE_INPUT = true;
 
 const ONE_M = /\[1m\]$/i;
 const DATE_SUFFIX = /[-@]\d{8}$/;
@@ -77,6 +79,7 @@ export function mapCliModels(rows: unknown, includeCredit: boolean): { models: M
       displayName: typeof r.displayName === 'string' && r.displayName ? r.displayName : id,
       ...(efforts ? { efforts } : {}),
       ...(notes.length ? { notes } : {}),
+      imageInput: CLAUDE_IMAGE_INPUT,
     });
   }
   return { models: out, aliases };
@@ -90,5 +93,5 @@ export function staticModels(includeCredit: boolean): ModelInfo[] {
     { id: 'haiku', displayName: 'Haiku (latest, CLI alias)' },
   ];
   if (includeCredit) base.push({ id: 'fable', displayName: 'Fable (CLI alias)', notes: [CREDIT_NOTE] });
-  return base;
+  return base.map((m) => ({ ...m, imageInput: CLAUDE_IMAGE_INPUT }));
 }

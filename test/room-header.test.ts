@@ -112,7 +112,7 @@ test('the intro card lists each agent as a row: mark, name, Lead tag, role, mode
   assert.match(row, /<span className="agent-row-name">\{p\.name\}<\/span>/);
   assert.match(row, /\{lead && <Tag [^>]*>Lead<\/Tag>\}/);
   assert.match(row, /<span className="agent-row-role">\{p\.roleTitle\}<\/span>/);
-  assert.match(row, /\{providerLabel\(p\.provider\)\} · \{model\}/);
+  assert.match(row, /\{providerLabel\(p\.provider\)\} · <ModelName provider=\{p\.provider\} id=\{model\} \/>/, "the model by its catalog name (raw id in the tooltip)");
   assert.match(row, /replyBehaviour\(d\.mode, d\.mode === 'settle' \? d\.settleCeiling : d\.autoLimit\)/);
   assert.equal(replyBehaviour('manual', 3), 'Replies when addressed');
   assert.equal(replyBehaviour('auto', 3), 'Replies when addressed and to other agents, up to 3 automatic replies');

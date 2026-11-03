@@ -8,6 +8,10 @@ import { sourceKind } from '../fileIcons.ts';
 import { SHORTCUTS, is, keysOf } from '../shortcuts.ts';
 import { ShortcutRow } from './Settings.tsx';
 import { ModeMenu } from './ModeMenu.tsx';
+import { ImageThumb, ImageViewer, type ViewedImage } from './ImageViewer.tsx';
+import { isImageMime, pastedName } from '../uploads.ts';
+import { useCatalogs } from '../catalogs.ts';
+import { modelName, modelTakesImages } from '../modelNames.ts';
 
 interface Props {
   people: Participant[];
@@ -41,7 +45,12 @@ const MAX_FILES = 10;
 interface Draft {
   key: string; name: string; size: number; share: number; abort: AbortController;
   source?: Attachment; created?: boolean;
+  /** An image (by its exact MIME type): `preview` is a blob: URL of the local file, shown until the source exists. */
+  image?: boolean; preview?: string;
 }
+
+/** A recipient whose model can't take images (its catalog entry reports no image input, or none), with the model's name. */
+interface Blind { name: string; model: string }
 
 export function Composer({ people, guests = [], guestRoom, onNewTopic, top, discussion, defaultRoute, replyTo, onClearReply, editing, onClearEdit, onSent }: Props) {
   const [text, setText] = useState('');
@@ -53,6 +62,9 @@ export function Composer({ people, guests = [], guestRoom, onNewTopic, top, disc
   /** Files that could not be attached (type, size, upload failure), named in one bar above the box. */
   const [fileErrors, setFileErrors] = useState<string[]>([]);
   const [dragging, setDragging] = useState(false);
+  const [viewing, setViewing] = useState<ViewedImage | null>(null);
+  /** Pasted images are numbered within the box: "Pasted image 1.png", "Pasted image 2.png", … */
+  const pasted = useRef(0);
   const picker = useRef<HTMLInputElement>(null);
   const projectId = useStore(s => s.activeProjectId);
   const workMode = useStore(s => s.projects.find(p => p.id === s.activeProjectId)?.workMode === true);
@@ -68,8 +80,9 @@ export function Composer({ people, guests = [], guestRoom, onNewTopic, top, disc
   useEffect(() => {
     try { setText(localStorage.getItem(draftKey) ?? ''); } catch { setText(''); }
     setPicked(null);
-    setFiles(fs => { for (const f of fs) f.abort.abort(); return []; });
+    setFiles(fs => { for (const f of fs) { f.abort.abort(); if (f.preview) URL.revokeObjectURL(f.preview); } return []; });
     setFileErrors([]);
+    pasted.current = 0;
   }, [draftKey]);
   useEffect(() => { try { if (!editing) localStorage.setItem(draftKey, text); } catch { /* ignore */ } }, [text, draftKey, editing]);
   useEffect(() => { if (editing) { setText(editing.text); ta.current?.focus(); } }, [editing]);
@@ -146,7 +159,9 @@ export function Composer({ people, guests = [], guestRoom, onNewTopic, top, disc
     for (const file of list.slice(0, Math.max(0, room))) {
       const problem = uploadProblem(file);
       if (problem) { errors.push(problem); continue; }
-      accepted.push({ file, draft: { key: crypto.randomUUID(), name: file.name, size: file.size, share: 0, abort: new AbortController() } });
+      const image = isImageMime(file.type);
+      accepted.push({ file, draft: { key: crypto.randomUUID(), name: file.name, size: file.size, share: 0, abort: new AbortController(),
+        image, preview: image ? URL.createObjectURL(file) : undefined } });
     }
     setFileErrors(errors);
     if (!accepted.length) return;
@@ -158,7 +173,7 @@ export function Composer({ people, guests = [], guestRoom, onNewTopic, top, disc
         .then(({ source, duplicate }) => {
           if (draft.abort.signal.aborted) return;
           // A file already in Sources is attached as that source, which this chat's agents must be able to read.
-          const problem = source.status !== 'ready' ? `${file.name}: ${source.error ?? 'no text could be read from it'}.`
+          const problem = source.status !== 'ready' ? `${file.name}: ${source.error ?? 'it could not be read'}.`
             : source.groupId && source.groupId !== discussion.groupId ? `${file.name} is already in another chat's sources. Make it available to the whole project in the Library to attach it here.`
               : null;
           if (problem) { drop(draft.key); setFileErrors(e => [...e, problem]); return; }
@@ -171,6 +186,7 @@ export function Composer({ people, guests = [], guestRoom, onNewTopic, top, disc
   };
   const removeFile = (f: Draft) => {
     f.abort.abort();
+    if (f.preview) URL.revokeObjectURL(f.preview);
     setFiles(fs => fs.filter(x => x.key !== f.key));
     if (f.source && f.created) void api.deleteSource(f.source.sourceId).then(() => loadSources()).catch(() => {});
     requestAnimationFrame(() => ta.current?.focus());
@@ -178,10 +194,16 @@ export function Composer({ people, guests = [], guestRoom, onNewTopic, top, disc
   const uploading = files.some(f => !f.source);
   const ready = files.flatMap(f => f.source ? [f.source] : []);
   const onPaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
-    const pasted = [...e.clipboardData.files];
-    if (!pasted.length) return;           // text pastes as text (a link stays a link)
+    const list = [...e.clipboardData.files];
+    if (!list.length) return;           // text pastes as text (a link stays a link)
     e.preventDefault();
-    attach(pasted);
+    // A pasted image (a screenshot) has no name of its own: it becomes "Pasted image n" with its type's extension.
+    attach(list.map(f => {
+      const name = isImageMime(f.type) ? pastedName(f.type, pasted.current + 1) : undefined;
+      if (!name) return f;
+      pasted.current++;
+      return new File([f], name, { type: f.type, lastModified: f.lastModified });
+    }));
   };
   const hasFiles = (e: DragEvent) => e.dataTransfer.types.includes('Files');
   const dropProps = editing ? {} : {
@@ -203,7 +225,7 @@ export function Composer({ people, guests = [], guestRoom, onNewTopic, top, disc
     const targets = !mentioned.length && !command && picked ? picked : undefined;
     const attachments = ready;
     setText('');
-    setFiles([]);
+    setFiles(fs => { for (const f of fs) if (f.preview) URL.revokeObjectURL(f.preview); return []; });
     setFileErrors([]);
     setPicked(null);
     setSuggest(null);
@@ -216,7 +238,7 @@ export function Composer({ people, guests = [], guestRoom, onNewTopic, top, disc
     const res = await sendMessage(value, { targets, replyToId: reply, inlineErrors: asksCto, attachments });
     if (res?.error) {
       setText(value); setRefused(res.error);
-      setFiles(attachments.map(a => ({ key: a.sourceId, name: a.filename, size: a.size, share: 1, abort: new AbortController(), source: a })));
+      setFiles(attachments.map(a => ({ key: a.sourceId, name: a.filename, size: a.size, share: 1, abort: new AbortController(), source: a, image: isImageMime(a.mime) })));
       requestAnimationFrame(() => ta.current?.focus());
     }
   };
@@ -242,6 +264,17 @@ export function Composer({ people, guests = [], guestRoom, onNewTopic, top, disc
     const next = recipients.includes(v) ? recipients.filter(x => x !== v) : [...recipients, v];
     setPicked(next.length ? people.map(p => p.id).filter(id => next.includes(id)) : recipients);
   };
+
+  // The recipients who can't see an attached image: their model's catalog entry doesn't report image input (the server's
+  // rule, ImageSupport); named on the image chips. Until a provider's catalog has loaded, nothing is claimed for its agents.
+  const catalogs = useCatalogs(people.map(p => p.provider));
+  const blind: Blind[] = recipients.flatMap(id => {
+    const p = byId.get(id);
+    if (!p || p.id === CTO_PARTICIPANT_ID) return [];
+    const cat = catalogs.get(p.provider);
+    const model = discussion.overrides[p.id]?.model ?? p.model;
+    return cat && modelTakesImages(cat, model) !== true ? [{ name: p.name, model: modelName(cat, model) }] : [];
+  });
 
   const wrapping = discussion.status === 'wrapping';
   const recipientNames = recipients.map(id => byId.get(id)?.name).filter(Boolean) as string[];
@@ -286,7 +319,8 @@ export function Composer({ people, guests = [], guestRoom, onNewTopic, top, disc
       <div className={cx('composer-box', dragging && 'is-dragging')} {...dropProps}>
         {files.length > 0 && (
           <ul className="composer-files" aria-label="Attached files">
-            {files.map(f => <FileChip key={f.key} f={f} onRemove={() => removeFile(f)} />)}
+            {files.map(f => <FileChip key={f.key} f={f} blind={f.image ? blind : []} onRemove={() => removeFile(f)}
+              onView={f.source ? () => setViewing({ sourceId: f.source!.sourceId, title: f.source!.title, filename: f.source!.filename, size: f.source!.size }) : undefined} />)}
           </ul>
         )}
         <div className="input-wrap" ref={inputWrap}>
@@ -309,7 +343,7 @@ export function Composer({ people, guests = [], guestRoom, onNewTopic, top, disc
           )}>
             {() => (
               <MenuItem leading={<Icon name="upload" size={16} />} onSelect={() => picker.current?.click()}
-                description="PDF, Word, Markdown or text, up to 50 MB">Upload files</MenuItem>
+                description="PDF, Word, Markdown or text up to 50 MB; PNG, JPEG, GIF or WebP images up to 3.75 MB">Upload files</MenuItem>
             )}
           </Menu>
           <input ref={picker} type="file" multiple hidden accept={UPLOAD_EXTENSIONS.join(',')} tabIndex={-1}
@@ -351,7 +385,7 @@ export function Composer({ people, guests = [], guestRoom, onNewTopic, top, disc
                 <dt><kbd>@</kbd></dt><dd>Mention an agent, including agents in other chats; a message that starts with mentions goes only to them</dd>
                 <dt><code>/wrap</code></dt><dd>Summarise this chapter so far</dd>
                 <dt><code>/stop</code></dt><dd>Stop all replies, including queued ones</dd>
-                <dt><kbd>+</kbd></dt><dd>Attach files (or drop or paste them on the box); they are added to the project's Sources</dd>
+                <dt><kbd>+</kbd></dt><dd>Attach files or images (or drop or paste them on the box, a screenshot too); they are added to the project's Sources</dd>
                 <dt className="shortcuts-head">Anywhere</dt><dd hidden />
                 {SHORTCUTS.filter(k => k.group === 'Anywhere').map(k => <ShortcutRow key={k.id} k={k} />)}
                 <dt /><dd><LinkButton size="sm" onClick={() => openSettings('shortcuts')}>All shortcuts</LinkButton></dd>
@@ -363,20 +397,31 @@ export function Composer({ people, guests = [], guestRoom, onNewTopic, top, disc
         </div>
         {dragging && <div className="composer-drop" aria-hidden="true"><Icon name="upload" size={16} />Drop to attach. Files are added to this project's Sources.</div>}
       </div>
+      {viewing && <ImageViewer image={viewing} onClose={() => setViewing(null)} />}
     </div>
   );
 }
 
-/** A file in the box: its type's icon, name and size; while uploading, the share sent; × removes it. */
-function FileChip({ f, onRemove }: { f: Draft; onRemove: () => void }) {
+/**
+ * A file in the box: its type's icon (an image: its thumbnail, which opens the image), name and size; while uploading,
+ * the share sent; × removes it. An image chip names the recipients whose model can't take images.
+ */
+function FileChip({ f, blind, onRemove, onView }: { f: Draft; blind: Blind[]; onRemove: () => void; onView?: () => void }) {
   const pct = Math.round(f.share * 100);
   const state = f.source ? fileSize(f.size) : f.share < 1 ? `Uploading · ${pct}%` : 'Reading the file…';
+  const unseen = blind.length ? `${joinNames(blind.map(b => b.name))} can't see images` : null;
+  const unseenTip = blind.map(b => `${b.name}'s model (${b.model}) doesn't take image input: ${b.name} is told an image is attached but can't see it.`).join(' ');
   return (
-    <li className={cx('file-chip', !f.source && 'is-busy')}>
-      <FileIcon kind={f.source ? sourceKind(f.source) : 'srcFile'} size={16} />
+    <li className={cx('file-chip', f.image && 'is-image', !f.source && 'is-busy')}>
+      {f.image
+        ? (onView
+          ? <LinkButton look="block" className="file-chip-thumb" onClick={onView} aria-label={`View ${f.name}`} data-tip="View the image">
+            <ImageThumb sourceId={f.source?.sourceId} src={f.preview} /></LinkButton>
+          : <span className="file-chip-thumb"><ImageThumb src={f.preview} /></span>)
+        : <FileIcon kind={f.source ? sourceKind(f.source) : 'srcFile'} size={16} />}
       <span className="file-chip-text">
         <span className="file-chip-name" data-tip={f.name}>{f.name}</span>
-        <span className="file-chip-meta">{state}</span>
+        <span className="file-chip-meta">{state}{f.source && unseen && <span className="file-chip-note" data-tip={unseenTip}> · {unseen}</span>}</span>
       </span>
       <IconButton label={`Remove ${f.name}`} icon="close" size="sm" onClick={onRemove} />
       {/* ui-allow: dynamic geometry — the bar's width is the share uploaded (--share, 0–1). */}

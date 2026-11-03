@@ -7,7 +7,7 @@
 //   "Minimal" — the same glyphs in ink-2, so only status carries colour.
 // The hues stay clear of the state colours (no green, amber or red) and colour icons only, never text.
 import {
-  AppWindow, Activity, Ban, BookMarked, BookText, File, FileCode, FileDown, FilePen, FileScan, FileText, FileType, Folder,
+  AppWindow, Activity, Ban, BookMarked, BookText, File, FileCode, FileDown, FileImage, FilePen, FileScan, FileText, FileType, Folder,
   FolderGit2, FolderOpen, GitPullRequestArrow, Lightbulb, ListChecks, Lock, MessageCircleQuestion, Signpost, Swords, Target,
   type LucideIcon,
 } from 'lucide-react';
@@ -54,6 +54,7 @@ export const FILE_ICONS = {
   srcDocx: { glyph: FileType, hue: 'blue', label: 'Word document' },
   srcMd: { glyph: FileDown, hue: 'teal', label: 'Markdown' },
   srcTxt: { glyph: FileText, hue: 'slate', label: 'Text' },
+  srcImage: { glyph: FileImage, hue: 'purple', label: 'Image' },
   srcFile: { glyph: File, hue: 'slate', label: 'File' },
   repo: { glyph: FolderGit2, hue: 'orange', label: 'Repository' },
 } satisfies Record<string, FileIconDef>;
@@ -88,6 +89,10 @@ export const SOURCE_MIME: Record<string, FileIconKind> = {
   'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'srcDocx',
   'text/markdown': 'srcMd',
   'text/plain': 'srcTxt',
+  'image/png': 'srcImage',
+  'image/jpeg': 'srcImage',
+  'image/gif': 'srcImage',
+  'image/webp': 'srcImage',
 };
 export const sourceKind = (s: Pick<Source, 'mime'>): FileIconKind => SOURCE_MIME[s.mime] ?? 'srcFile';
 

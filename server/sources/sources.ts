@@ -5,7 +5,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { newId, nowIso, tx, type Db } from '../db/index.ts';
 import { ftsQuery } from '../core/store.ts';
-import { chunkSections, detectKind, extract, KIND_MIME, SUPPORTED_EXTENSIONS, type SourceKind } from './extract.ts';
+import { chunkSections, detectKind, extract, IMAGE_MIMES, isImageKind, isImageMime, KIND_MIME, MAX_IMAGE_BYTES, SUPPORTED_EXTENSIONS, type SourceKind } from './extract.ts';
 
 export const MAX_SOURCE_BYTES = 50 * 1024 * 1024;
 
@@ -63,6 +63,7 @@ export class Sources {
     }
     const kind = detectKind(filename, data);
     if (!kind) throw new SourceError(415, `Unsupported or mislabelled file. Supported: ${SUPPORTED_EXTENSIONS.join(', ')}`);
+    if (isImageKind(kind) && data.length > MAX_IMAGE_BYTES) throw new SourceError(413, `Image is larger than ${MAX_IMAGE_BYTES / 1024 / 1024} MB`);
 
     const sha = createHash('sha256').update(data).digest('hex');
     const dup = this.db.prepare(`${SELECT} WHERE s.project_id=? AND s.sha256=? ORDER BY s.created_at LIMIT 1`).get(projectId, sha);
@@ -90,8 +91,12 @@ export class Sources {
     return { source: this.get(id)!, duplicate: false };
   }
 
-  /** (Re)extract a source from bytes and replace its chunks. */
+  /** (Re)extract a source from bytes and replace its chunks. An image has nothing to extract: it is ready at once. */
   private async process(id: string, kind: SourceKind, data: Uint8Array) {
+    if (isImageKind(kind)) {
+      this.db.prepare(`UPDATE sources SET status='ready', error=NULL, note=NULL, pages=NULL WHERE id=?`).run(id);
+      return;
+    }
     try {
       const ex = await extract(kind, data);
       const chunks = chunkSections(ex.sections, kind);
@@ -162,6 +167,13 @@ export class Sources {
     return true;
   }
 
+  /** An image source's bytes and MIME type (read from the stored original), or undefined for any other source. */
+  image(id: string): { mime: string; data: Buffer } | undefined {
+    const s = this.get(id);
+    if (!s || !isImageMime(s.mime) || s.status !== 'ready') return undefined;
+    try { return { mime: s.mime, data: fs.readFileSync(s.storedPath) }; } catch { return undefined; }
+  }
+
   chunks(sourceId: string): SourceChunk[] {
     return (this.db.prepare('SELECT * FROM source_chunks WHERE source_id=? ORDER BY ord').all(sourceId) as Row[]).map(mapChunk);
   }
@@ -180,13 +192,14 @@ export class Sources {
   search(projectId: string, query: string, opts: Scope & { limit?: number } = {}): SourceHit[] {
     const limit = Math.max(1, Math.min(50, opts.limit ?? 10));
     const groupFilter = opts.groupId === undefined ? '' : 'AND (s.group_id IS NULL OR s.group_id = ?)';
-    const args: (string | number)[] = [ftsQuery(query), projectId];
+    // Images have no text: they are never search results (by MIME type).
+    const args: (string | number)[] = [ftsQuery(query), projectId, ...IMAGE_MIMES];
     if (opts.groupId !== undefined) args.push(opts.groupId ?? '');
     args.push(limit);
     const rows = this.db.prepare(`SELECT c.id AS c_id, c.ord AS c_ord, c.locator AS c_locator, c.source_id AS c_source,
         snippet(source_fts, 0, '[', ']', '…', 24) AS snip, s.*, 0 AS chunk_count
       FROM source_fts JOIN source_chunks c ON c.rowid = source_fts.rowid JOIN sources s ON s.id = c.source_id
-      WHERE source_fts MATCH ? AND s.project_id = ? AND s.status = 'ready' ${groupFilter}
+      WHERE source_fts MATCH ? AND s.project_id = ? AND s.status = 'ready' AND s.mime NOT IN (${IMAGE_MIMES.map(() => '?').join(', ')}) ${groupFilter}
       ORDER BY rank LIMIT ?`).all(...args) as Row[];
     return rows.map(r => ({
       source: mapSource(r), chunk: { id: r.c_id, sourceId: r.c_source, ord: r.c_ord, locator: r.c_locator }, snippet: r.snip,

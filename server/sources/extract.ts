@@ -2,7 +2,9 @@
 // PDF → one section per page ("p. N"); DOCX → Markdown (headings kept) → heading sections;
 // Markdown → heading sections ("Design > Data model"); plain text → line windows ("lines a–b").
 
-export type SourceKind = 'pdf' | 'docx' | 'md' | 'txt';
+export type SourceKind = 'pdf' | 'docx' | 'md' | 'txt' | ImageKind;
+/** Images: stored and shown, never extracted (no text, no chunks); agents whose model takes images see them. */
+export type ImageKind = 'png' | 'jpeg' | 'gif' | 'webp';
 
 export interface Section { locator: string; text: string }
 export interface Chunk { locator: string; text: string }
@@ -14,14 +16,28 @@ export const NO_TEXT_NOTE = 'no extractable text (OCR not available)';
 
 const EXT_KIND: Record<string, SourceKind> = {
   '.pdf': 'pdf', '.docx': 'docx', '.md': 'md', '.markdown': 'md', '.txt': 'txt', '.text': 'txt',
+  '.png': 'png', '.jpg': 'jpeg', '.jpeg': 'jpeg', '.gif': 'gif', '.webp': 'webp',
 };
 export const KIND_MIME: Record<SourceKind, string> = {
   pdf: 'application/pdf',
   docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
   md: 'text/markdown',
   txt: 'text/plain',
+  png: 'image/png',
+  jpeg: 'image/jpeg',
+  gif: 'image/gif',
+  webp: 'image/webp',
 };
 export const SUPPORTED_EXTENSIONS = Object.keys(EXT_KIND);
+/** The image MIME types sources store (exact list). Whether a source is an image is decided by its MIME type only. */
+export const IMAGE_MIMES: readonly string[] = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
+export const isImageMime = (mime: string) => IMAGE_MIMES.includes(mime);
+export const isImageKind = (k: SourceKind): k is ImageKind => isImageMime(KIND_MIME[k]);
+/**
+ * Images are smaller than documents: Claude's API refuses an image over 5 MB once base64-encoded (5 MB × 3/4 of raw
+ * bytes), the tightest limit of the providers that take images, so a larger image could never be shown to Claude.
+ */
+export const MAX_IMAGE_BYTES = 5 * 1024 * 1024 * 3 / 4;
 
 /** Decide the kind from the extension, confirmed by magic bytes for binary formats. */
 export function detectKind(filename: string, data: Uint8Array): SourceKind | undefined {
@@ -31,6 +47,14 @@ export function detectKind(filename: string, data: Uint8Array): SourceKind | und
   if (kind === 'pdf') return head.startsWith('%PDF-') ? 'pdf' : undefined;
   if (kind === 'docx') return head.startsWith('PK\u0003\u0004') ? 'docx' : undefined;
   if (kind === 'md' || kind === 'txt') return data.subarray(0, 8192).includes(0) ? undefined : kind;
+  // Images: the format's fixed signature must match the extension (a mislabelled file is refused, never re-typed).
+  if (kind === 'png') return head === '\x89PNG\r\n\x1a\n' ? 'png' : undefined;
+  if (kind === 'jpeg') return head.startsWith('\xff\xd8\xff') ? 'jpeg' : undefined;
+  if (kind === 'gif') return head.startsWith('GIF87a') || head.startsWith('GIF89a') ? 'gif' : undefined;
+  if (kind === 'webp') {
+    const riff = Buffer.from(data.subarray(0, 12)).toString('latin1');
+    return riff.startsWith('RIFF') && riff.slice(8, 12) === 'WEBP' ? 'webp' : undefined;
+  }
   return undefined;
 }
 
@@ -40,6 +64,7 @@ export async function extract(kind: SourceKind, data: Uint8Array): Promise<Extra
     case 'docx': return { sections: markdownSections(await docxToMarkdown(data)) };
     case 'md': return { sections: markdownSections(decodeText(data)) };
     case 'txt': return { sections: textSections(decodeText(data)) };
+    default: return { sections: [] };   // images have no text
   }
 }
 

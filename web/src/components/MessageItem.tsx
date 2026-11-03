@@ -1,4 +1,8 @@
 import { memo, useState, type ReactNode } from 'react';
+import { ImageThumb, ImageViewer, type ViewedImage } from './ImageViewer.tsx';
+import { isImageMime } from '../uploads.ts';
+import { ModelName } from './ModelName.tsx';
+import { useModelName } from '../catalogs.ts';
 import type { Attachment, Message, Participant, Run } from '../types.ts';
 import { RoleMark, Button, ClaudeStar, Collapsible, FileIcon, Icon, IconButton, Status, LinkButton, ParticipantName, Prose, Tag, cx } from '../ui/index.ts';
 import { docKind, sourceKind } from '../fileIcons.ts';
@@ -127,7 +131,7 @@ export const MessageItem = memo(function MessageItem({ m, people, byId, onReply,
         <span className="msg-time" data-tip={new Date(m.createdAt).toLocaleString()}>{timeLabel(m.createdAt)}</span>
         {/* Details on hover / keyboard focus only. */}
         <span className="msg-hover">
-          {!owner && model && <span className="msg-meta" data-tip="Model that produced this reply">{model}</span>}
+          {!owner && model && <span className="msg-meta">{p ? <ModelName provider={p.provider} id={model} tip="Model that produced this reply" /> : model}</span>}
           {!owner && model && m.meta.effort && <span className="msg-meta" data-tip="Reasoning effort">{m.meta.effort} effort</span>}
           <span className="msg-meta msg-seq">#{m.seq}</span>
           {auto && cause && (
@@ -221,6 +225,8 @@ function PendingChip({ m, pid, to, disabled }: { m: Message; pid: string; to: st
 
 export function LiveRun({ run, text, p }: { run: Run; text: string | undefined; p?: Participant }) {
   const name = p?.name ?? 'Agent';
+  const friendly = useModelName(p?.provider ?? '', run.modelRequested);
+  const modelLabel = friendly === run.modelRequested ? friendly : `${friendly} (${run.modelRequested})`;
   if (run.status === 'awaiting_approval') {
     return (
       <div className="approval-row">
@@ -244,7 +250,7 @@ export function LiveRun({ run, text, p }: { run: Run; text: string | undefined; 
     <article className="msg" aria-live="polite" aria-busy="true">
       <header className="msg-head">
         <RoleMark p={p ?? { name }} />
-        <ParticipantName className="msg-name" color={p?.color} tip={`${run.modelRequested}${run.effort ? `, ${run.effort} effort` : ''}`}>{name}</ParticipantName>
+        <ParticipantName className="msg-name" color={p?.color} tip={`${modelLabel}${run.effort ? `, ${run.effort} effort` : ''}`}>{name}</ParticipantName>
         {p?.roleTitle && <span className="msg-role">{p.roleTitle}</span>}
         {run.automatic && <span className="msg-meta">Automatic</span>}
         {run.kind === 'synthesis' && <span className="msg-meta">Writing the wrap-up</span>}
@@ -271,16 +277,27 @@ function chipSections(sections?: string[]) {
 
 /**
  * The files attached to one of your messages (message_sources): one chip each, its type's icon, title and size; a chip
- * opens the source in the Library's Sources. A source deleted since is named but no longer opens.
+ * opens the source in the Library's Sources. An image is its thumbnail instead, which opens the image viewer. A source
+ * deleted since is named but no longer opens.
  */
 export function AttachmentChips({ list }: { list: Attachment[] }) {
+  const [viewing, setViewing] = useState<ViewedImage | null>(null);
+  const images = list.filter(a => isImageMime(a.mime) && !a.deleted);
+  const files = list.filter(a => !images.includes(a));
   return (
     <div className="msg-files" role="group" aria-label="Attached files">
-      {list.map(a => (
+      {images.map(a => (
+        <LinkButton look="block" key={a.sourceId} className="msg-image" onClick={() => setViewing(a)}
+          aria-label={`${a.title}, ${fileSize(a.size)}. View the image`} data-tip={`${a.title} · ${fileSize(a.size)} — View the image`}>
+          <ImageThumb sourceId={a.sourceId} />
+        </LinkButton>
+      ))}
+      {files.map(a => (
         <EditChip key={a.sourceId} icon={<FileIcon kind={sourceKind(a)} size={14} />} text={a.title} version={fileSize(a.size)}
           tip={a.deleted ? 'Deleted from the project’s Sources' : 'Open in the project’s Sources'} disabled={a.deleted}
           onClick={() => openSource(a.sourceId)} />
       ))}
+      {viewing && <ImageViewer image={viewing} onClose={() => setViewing(null)} />}
     </div>
   );
 }

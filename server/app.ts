@@ -198,6 +198,8 @@ export async function createApp(opts: AppOptions = {}) {
     // Guests: the project's other rooms' participants, reachable by @mention in a room (docs/ARCHITECTURE.md §6.7).
     guests: d => { const g = store.group(d.groupId); return g && rooms?.isRoom(g) ? rooms.guests(d) : []; },
     onChapterRun: (run, outcome, err) => rooms?.onChapterRun(run.discussionId, outcome, err),
+    // The owner's attached images, read from Sources for agents whose model takes images.
+    image: id => { const im = sources.image(id); return im && { mime: im.mime, base64: im.data.toString('base64') }; },
     expandSkills: text => {
       const picked = explicitSkills(text, skills);
       return picked.length ? picked.map(skillContent).join('\n') : undefined;
