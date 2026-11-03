@@ -2,6 +2,7 @@
 import type { Db } from '../db/index.ts';
 import type { EventBus } from '../core/events.ts';
 import type { LimitsSnapshot } from './limits.ts';
+import { DEFAULT_PROJECT_COLOR, DEFAULT_PROJECT_ICON, type ProjectColor, type ProjectIcon } from '../core/project-icons.ts';
 import { projectShares, sumsFromRow, type Source, type Sums, type SumsRow } from './shares.ts';
 
 export interface OpenRouterUsage {
@@ -98,7 +99,8 @@ export class UsageService {
       byProject: withSums(q(`SELECT projectId, project, provider, ${sums} FROM u GROUP BY projectId, provider ORDER BY project, provider`), ['projectId', 'project', 'provider']),
       byDay: withSums(q(`SELECT substr(at, 1, 10) AS day, provider, ${sums} FROM u GROUP BY day, provider ORDER BY day`), ['day', 'provider']),
       byProjectModel: byProjectModel.map(r => ({ projectId: r.projectId, project: r.project, provider: r.provider, model: r.model, source: r.source, ...r.sums })),
-      projects: projectShares(byProjectModel),
+      // Each project's icon and colour, so the usage table shows the owner's choice beside the name.
+      projects: projectShares(byProjectModel).map(b => ({ ...b, projects: b.projects.map(p => ({ ...p, ...projectLook(this.db, p.projectId) })) })),
       recent: this.db.prepare(`SELECT * FROM (
           SELECT r.id, r.provider, COALESCE(r.model_reported, r.model_requested) AS model, r.effort, r.status, r.kind, r.automatic,
             r.created_at AS createdAt, r.ended_at AS endedAt, p.name AS project, pa.name AS participant, 'discussion' AS source,
@@ -117,4 +119,10 @@ export class UsageService {
   }
 
   stop() { for (const t of Object.values(this.timers)) if (t) clearTimeout(t); }
+}
+
+/** A project's icon and colour as stored (the migration's defaults for rows without a choice). */
+function projectLook(db: Db, projectId: string): { icon: ProjectIcon; color: ProjectColor } {
+  const r = db.prepare('SELECT icon, color FROM projects WHERE id=?').get(projectId) as { icon: ProjectIcon; color: ProjectColor } | undefined;
+  return { icon: r?.icon ?? DEFAULT_PROJECT_ICON, color: r?.color ?? DEFAULT_PROJECT_COLOR };
 }

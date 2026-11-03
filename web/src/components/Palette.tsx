@@ -10,13 +10,13 @@ import {
   useStore, type BuildTab,
 } from '../store.ts';
 import type { DocumentSummary, MockupScreen, RoadmapNode, SearchResult, Ticket } from '../types.ts';
-import { Dialog, FileIcon, Icon, ListboxView, type ListOption } from '../ui/index.ts';
+import { Dialog, FileIcon, Icon, ListboxView, ProjectMark, type ListOption } from '../ui/index.ts';
 import { docKind, roadmapKind, ticketKind, type FileIconKind } from '../fileIcons.ts';
 import { STAGE_NAME, STAGE_NUMBER, type LibraryTab } from '../routes.ts';
 import { chapterTitle, pastChapters } from '../chapters.ts';
 import { setAppearance } from '../theme.ts';
 import { digitKeys, is, keysOf } from '../shortcuts.ts';
-import { WorkingDot } from './Projects.tsx';
+import { ProjectName } from './Projects.tsx';
 
 /** One palette entry: an explicit name (what is matched), its section, and what choosing it does. */
 /** `icon` is a product icon role; `file` a file icon kind (the project's things: chapters, documents, screens, roadmap items, tickets). */
@@ -148,12 +148,16 @@ export function CommandPalette({ onClose, onNewProject, onProjectSettings }: { o
   const id = useId();
   const listRef = useRef<HTMLDivElement>(null);
   useEffect(() => { document.getElementById(`${id}-o${active}`)?.scrollIntoView({ block: 'nearest' }); }, [active, id]);
-  const options: ListOption[] = shown.map(r => ({
-    value: r.id, label: r.name, text: r.name, group: r.section, disabled: !!r.more,
-    secondary: r.hint, leading: r.section === 'Projects' ? <WorkingDot count={projects.find(p => p.id === r.id.slice(9))?.activeRuns ?? 0} />
-      // Every row has the 16px leading slot (an empty one where the entry has no icon), so the names form one column.
-      : r.file ? <FileIcon kind={r.file} /> : <Icon name={r.icon ?? ''} />,
-  }));
+  const options: ListOption[] = shown.map(r => {
+    // A project row: its icon in the leading slot, the working marker after its name.
+    const project = r.section === 'Projects' && !r.more ? projects.find(p => p.id === r.id.slice(9)) : undefined;
+    return {
+      value: r.id, label: project ? <ProjectName p={project} /> : r.name, text: r.name, group: r.section, disabled: !!r.more,
+      secondary: r.hint, leading: project ? <ProjectMark p={project} />
+        // Every row has the 16px leading slot (an empty one where the entry has no icon), so the names form one column.
+        : r.file ? <FileIcon kind={r.file} /> : <Icon name={r.icon ?? ''} />,
+    };
+  });
   const pick = (i: number) => {
     const r = shown[i];
     if (!r || r.more) return;

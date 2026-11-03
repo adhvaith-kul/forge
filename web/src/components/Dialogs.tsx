@@ -3,7 +3,8 @@ import { ApiError, api, type NewParticipant } from '../api.ts';
 import { attempt, loadUsage, createProject, getState, lastModelFor, loadGroups, refreshGroup, refreshProviders, rememberModel, setState, toast, useStore } from '../store.ts';
 import type { CodexAgentsView, DefaultsProvider, Effort, Mode, ModelCatalog, OpenRouterAccountView, Participant } from '../types.ts';
 import { EFFORT_LABEL, LIMIT_RESET_LABEL, MODE_DESC, MODE_LABEL, PALETTE, ROLE_PRESETS, planLabel, providerLabel, usd } from '../lib.ts';
-import { RoleMark, RoleIconPicker, Button, Checkbox, Dialog, Field, Select, Status, Stepper, Tabs, confirmAction, type ListOption } from '../ui/index.ts';
+import { RoleMark, RoleIconPicker, ProjectIconPicker, Button, Checkbox, Dialog, Field, Select, Status, Stepper, Tabs, confirmAction, type ListOption, type ProjectLook } from '../ui/index.ts';
+import { DEFAULT_PROJECT_COLOR, DEFAULT_PROJECT_ICON } from '../projectIcons.ts';
 
 // ------------------------------------------------------------------ catalogs
 
@@ -86,12 +87,14 @@ export function ModelPicker({ provider, model, effort, onChange, compact, layout
 
 export function CreateProjectDialog({ onClose, onCreated }: { onClose: () => void; onCreated?: (projectId: string) => void }) {
   const [name, setName] = useState('');
+  // A folder in neutral until the owner picks another icon (never chosen from the name).
+  const [look, setLook] = useState<ProjectLook>({ icon: DEFAULT_PROJECT_ICON, color: DEFAULT_PROJECT_COLOR });
   const [busy, setBusy] = useState(false);
   const submit = async () => {
     if (!name.trim()) return;
     setBusy(true);
     // The new project becomes the active one at once.
-    const p = await attempt(() => createProject({ name: name.trim() }));
+    const p = await attempt(() => createProject({ name: name.trim(), ...look }));
     setBusy(false);
     if (!p) return;
     if (onCreated) onCreated(p.id); else onClose();
@@ -103,7 +106,7 @@ export function CreateProjectDialog({ onClose, onCreated }: { onClose: () => voi
     </>}>
       <form onSubmit={e => { e.preventDefault(); void submit(); }}>
         {/* Only the name: the idea itself is discussed and written up in Define. */}
-        <Field label="Name" hint="You'll describe and shape the idea in Define."><input data-autofocus value={name} onChange={e => setName(e.target.value)} placeholder="e.g. Recipe Planner" maxLength={200} /></Field>
+        <Field label="Name" hint="You'll describe and shape the idea in Define." leading={<ProjectIconPicker value={look} onChange={setLook} />}><input data-autofocus value={name} onChange={e => setName(e.target.value)} placeholder="e.g. Recipe Planner" maxLength={200} /></Field>
       </form>
     </Dialog>
   );

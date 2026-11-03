@@ -111,7 +111,8 @@ test('the response has no totals across providers, models or token types', async
   assert.deepEqual(Object.keys(c).sort(), ['byDay', 'byModel', 'byProject', 'byProjectModel', 'byProvider', 'projects', 'recent', 'since']);
   for (const b of c.projects) {
     assert.deepEqual(Object.keys(b).sort(), ['projects', 'provider', 'totals']);
-    for (const p of b.projects) assert.deepEqual(Object.keys(p).sort(), ['all', 'discussion', 'models', 'project', 'projectId', 'work']);
+    // Each project also carries its icon and colour (the usage table shows them beside the name); no totals.
+    for (const p of b.projects) assert.deepEqual(Object.keys(p).sort(), ['all', 'color', 'discussion', 'icon', 'models', 'project', 'projectId', 'work']);
   }
   const fields = ['runs', 'input', 'cached', 'output', 'reasoning', 'costUsd', 'missing'];
   assert.deepEqual(Object.keys(block(c, 'chatgpt').totals).sort(), [...fields].sort(), 'no combined token count');
