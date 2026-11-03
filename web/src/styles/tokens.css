@@ -67,8 +67,11 @@
   /* The .page frame's outer cap (stated: a 1440px window's width); each page caps its own content further at --page-w
      (lists) or --doc-w (reading and forms). */
   --page-max: 1440px;
-  /* The message box's text area (Claude Code's): one 28px line beside the Send square, growing to twelve lines. */
-  --composer-min: var(--row); --composer-max: calc(12 * var(--lh-chat) + var(--row) - var(--lh-chat));
+  /* The message box (Claude.ai's composer, claude.ai/new, Nov 2026): 12px padding, 32px controls in a row inside the box
+     at its bottom (+, To, the reply mode, Send), the text inset 4px further than the controls; the text area starts at two
+     lines and grows to twelve. */
+  --box-pad: 12px; --box-ctl: 32px; --box-text-x: 4px; --box-text-y: 4px;
+  --composer-min: calc(2 * var(--lh-chat) + 2 * var(--box-text-y)); --composer-max: calc(12 * var(--lh-chat) + 2 * var(--box-text-y));
   /* The document column (ChatGPT's 768px): documents in the output, and the message box floating over them in full view. */
   --doc-w: 768px;
   /* List panels and list columns (Claude Code's right panel, 320px; GitHub's file tree): Build's ticket list and file tree,
@@ -103,7 +106,7 @@
      separates regions; shadows only on floating layers. */
   --r-control: 8px;   /* controls and rows: Claude Code's 8 (buttons, sidebar rows, the breadcrumb's title button) */
   --r-card: 12px;     /* cards, framed lists, side panes, sheets and dialogs: Claude.ai's dialogs and cards (12) */
-  --r-box: 14px;   /* the message box (Claude's 14px) */
+  --r-box: 20px;   /* the message box (Claude.ai's composer: 20) */
   --r-mark: 5px;   /* a participant's role mark (RoleMark; stated: 5 on a 20px mark keeps Claude's 8-on-32 row ratio) */
   /* Focus: a 2px sand ring, 1px off the control, on :focus-visible only (stated: WCAG 2.2 focus appearance, at least 2px). */
   --focus-ring: 2px solid var(--accent);

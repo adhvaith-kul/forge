@@ -89,6 +89,9 @@ export function initials(name: string) {
   return (parts.length > 1 ? parts[0][0] + parts[1][0] : name.slice(0, 2)).toUpperCase();
 }
 
+/** A file's size for people: B, KB (whole) or MB (one decimal). */
+export const fileSize = (n: number) => n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${(n / 1024).toFixed(0)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`;
+
 export function timeLabel(iso: string) {
   const d = new Date(iso);
   const now = new Date();

@@ -115,7 +115,16 @@ export interface Message {
   participantId: string | null; kind: 'chat' | 'synthesis' | 'notice'; targets: string[];
   replyToId: string | null; causeId: string | null; rootId: string | null; runId: string | null;
   status: MessageStatus; text: string; meta: MessageMeta; clientId: string | null; createdAt: string;
+  /** The sources the owner attached (message_sources, migration 31), in order; absent when there are none. */
+  attachments?: Attachment[];
 }
+/**
+ * A source attached to a message. title/filename/mime/size are the snapshot taken when it was sent; `deleted` when the
+ * source has since been removed from the project's sources.
+ */
+export interface Attachment { sourceId: string; title: string; filename: string; mime: string; size: number; deleted: boolean }
+/** At most this many files on one message. */
+export const MAX_ATTACHMENTS = 10;
 export interface Run {
   id: string; discussionId: string; participantId: string; triggerMessageId: string; rootId: string;
   /** reply; synthesis (Wrap up); chapter (the lead's title and summary when the owner closes a chapter). */
@@ -167,11 +176,21 @@ const mapDiscussion = (r: Row): Discussion => ({
   chapterState: r.chapter_state ?? 'open', chapterSummary: r.chapter_summary ?? '', proposedTitle: r.proposed_title ?? null,
   proposedSummary: r.proposed_summary ?? null, closedAt: r.closed_at ?? null,
 });
-const mapMessage = (r: Row): Message => ({
-  id: r.id, discussionId: r.discussion_id, seq: r.seq, authorKind: r.author_kind, participantId: r.participant_id,
-  kind: r.kind, targets: json(r.targets, []), replyToId: r.reply_to_id, causeId: r.cause_id, rootId: r.root_id,
-  runId: r.run_id, status: r.status, text: r.text, meta: json(r.meta, {}), clientId: r.client_id, createdAt: r.created_at,
-});
+const mapMessage = (r: Row): Message => {
+  const m: Message = {
+    id: r.id, discussionId: r.discussion_id, seq: r.seq, authorKind: r.author_kind, participantId: r.participant_id,
+    kind: r.kind, targets: json(r.targets, []), replyToId: r.reply_to_id, causeId: r.cause_id, rootId: r.root_id,
+    runId: r.run_id, status: r.status, text: r.text, meta: json(r.meta, {}), clientId: r.client_id, createdAt: r.created_at,
+  };
+  const att = r.attachments ? json<Row[]>(r.attachments, []) : [];
+  if (att.length) m.attachments = att.map(a => ({ sourceId: a.sourceId, title: a.title, filename: a.filename, mime: a.mime, size: a.size, deleted: !!a.deleted }));
+  return m;
+};
+/** Messages with their attachments (message_sources, in order; the source's current title while it exists). */
+const MESSAGE_SELECT = `SELECT m.*, (SELECT json_group_array(json_object('sourceId', a.source_id, 'title', COALESCE(s.title, a.title),
+    'filename', a.filename, 'mime', a.mime, 'size', a.size, 'deleted', s.id IS NULL))
+  FROM (SELECT * FROM message_sources WHERE message_id = m.id ORDER BY ord) a LEFT JOIN sources s ON s.id = a.source_id
+) AS attachments FROM messages m`;
 const mapRun = (r: Row): Run => ({
   id: r.id, discussionId: r.discussion_id, participantId: r.participant_id, triggerMessageId: r.trigger_message_id,
   rootId: r.root_id, kind: r.kind, automatic: !!r.automatic, status: r.status, epoch: r.epoch, provider: r.provider,
@@ -372,10 +391,32 @@ export class Store {
       return { message: this.message(id)!, duplicate: false };
     });
   }
-  message(id: string) { const r = this.db.prepare('SELECT * FROM messages WHERE id=?').get(id); return r ? mapMessage(r) : undefined; }
+  message(id: string) { const r = this.db.prepare(`${MESSAGE_SELECT} WHERE m.id=?`).get(id); return r ? mapMessage(r) : undefined; }
   messages(discussionId: string, opts: { afterSeq?: number; limit?: number } = {}) {
-    return this.db.prepare('SELECT * FROM messages WHERE discussion_id=? AND seq > ? ORDER BY seq LIMIT ?')
+    return this.db.prepare(`${MESSAGE_SELECT} WHERE m.discussion_id=? AND m.seq > ? ORDER BY m.seq LIMIT ?`)
       .all(discussionId, opts.afterSeq ?? 0, opts.limit ?? 1_000_000).map(mapMessage);
+  }
+  /**
+   * The sources the owner attaches to a message, checked one by one: each must exist, belong to the discussion's project
+   * and be visible to its chat (project-wide or this chat's group), with no repeats. Returns their snapshots in order.
+   */
+  attachable(discussionId: string, sourceIds: string[]): Omit<Attachment, 'deleted'>[] {
+    if (sourceIds.length > MAX_ATTACHMENTS) throw Object.assign(new Error(`Attach at most ${MAX_ATTACHMENTS} files to one message.`), { status: 400 });
+    if (new Set(sourceIds).size !== sourceIds.length) throw Object.assign(new Error('A file is attached twice.'), { status: 400 });
+    const d = this.discussion(discussionId);
+    const projectId = d ? this.group(d.groupId)?.projectId : undefined;
+    return sourceIds.map(id => {
+      const s = this.db.prepare('SELECT id, project_id, group_id, title, filename, mime, size, status FROM sources WHERE id=?').get(id) as Row | undefined;
+      if (!s || !d || s.project_id !== projectId) throw Object.assign(new Error(`Source ${id} is not in this project.`), { status: 400 });
+      if (s.group_id && s.group_id !== d.groupId) throw Object.assign(new Error(`“${s.title}” belongs to another chat's sources. Make it project-wide in the Library to attach it here.`), { status: 400 });
+      if (s.status !== 'ready') throw Object.assign(new Error(`“${s.title}” is ${s.status === 'failed' ? 'unreadable' : 'still being processed'}.`), { status: 400 });
+      return { sourceId: s.id, title: s.title, filename: s.filename, mime: s.mime, size: s.size };
+    });
+  }
+  /** Record a message's attachments (from attachable), in order. */
+  attach(messageId: string, list: Omit<Attachment, 'deleted'>[]) {
+    const ins = this.db.prepare('INSERT INTO message_sources (message_id, source_id, ord, title, filename, mime, size) VALUES (?,?,?,?,?,?,?)');
+    list.forEach((a, i) => ins.run(messageId, a.sourceId, i, a.title, a.filename, a.mime, a.size));
   }
   patchMessageMeta(id: string, patch: Partial<MessageMeta>) {
     const m = this.message(id); if (!m) return;
