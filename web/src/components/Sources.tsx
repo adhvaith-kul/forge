@@ -8,6 +8,7 @@ import { Button, FileIcon, Icon, IconButton, Segmented, Select, Status, confirmA
 import { FILE_ICONS, sourceKind } from '../fileIcons.ts';
 import { Markdown } from './Markdown.tsx';
 import { ImageThumb, ImageViewer } from './ImageViewer.tsx';
+import { prepareUpload } from '../imageShrink.ts';
 import { isImageMime } from '../uploads.ts';
 
 const kind = (s: Source) => {
@@ -111,7 +112,10 @@ function useUploader() {
     setBusy(b => [...b, ...files.map(f => f.name)]);
     for (const f of files) {
       try {
-        const r = await uploadSource(projectId, f, scope === 'group' ? groupId : null);
+        // A large image is shrunk first, as in the message box (prepareUpload).
+        const prepared = await prepareUpload(f);
+        if ('error' in prepared) { toast(prepared.error); continue; }
+        const r = await uploadSource(projectId, prepared.file, scope === 'group' ? groupId : null);
         if (r.duplicate) toast(`${f.name} was already uploaded.`, 'info');
       } catch (e) {
         toast((e as Error).message);
@@ -145,7 +149,7 @@ function Uploader({ u }: { u: UploaderState }) {
       </p>
       <input ref={input} type="file" multiple hidden accept={UPLOAD_EXTENSIONS.join(',')} onChange={e => { void u.upload([...(e.target.files ?? [])]); e.target.value = ''; }} />
       <label className="scope-pick"><span>Available to</span><ScopeSelect u={u} /></label>
-      <p className="hint">Documents up to 50 MB, images up to 3.75 MB. Processed locally; scanned PDFs without a text layer can't be read (no OCR).</p>
+      <p className="hint">Documents up to 50 MB; large images are shrunk to 2000px and 3.75 MB (GIFs up to 3.75 MB). Processed locally; scanned PDFs without a text layer can't be read (no OCR).</p>
     </div>
   );
 }

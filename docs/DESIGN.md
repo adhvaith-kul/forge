@@ -722,7 +722,13 @@ bar, all in one column (Alignment, A1–A6); the CTO's conversation (`build/Cto.
   extension in the browser (`uploads.ts` `IMAGE_TYPES`), the extension confirmed by the format's signature on the server
   (`extract.ts` `detectKind`) — through the same + › Upload files, drop and paste; a pasted image (a screenshot) is named
   "Pasted image n.png" (its type's extension). Images are at most **3.75 MB** (`MAX_IMAGE_BYTES`, smaller than
-  documents' 50 MB): Claude's API refuses an image over 5 MB once base64-encoded, the tightest provider limit. An image
+  documents' 50 MB): Claude's API refuses an image over 5 MB once base64-encoded, the tightest provider limit. **A large
+  image is shrunk in the browser before upload** (owner, Nov 2026, like ChatGPT and Claude.ai; every attach route, the
+  Library's too): one fixed rule, `uploads.ts` `shrinkPlan` — a long side over 2000px is scaled to 2000px (same ratio)
+  on a canvas and re-encoded in its own format (PNG stays PNG; JPEG and WebP at 0.9); still over 3.75 MB (or within
+  2000px but over 3.75 MB) → JPEG 0.85, then 0.7; still over → refused ("larger than 3.75 MB"). An image within 2000px
+  and 3.75 MB uploads unchanged. A GIF is never resized (a canvas would drop its frames): over 3.75 MB it is refused,
+  saying so. The file keeps its name, its extension changed if the format did; the chip shows the size sent. An image
   is a source like any other (Library › Sources, with a 40px thumbnail and "Image" in place of passages; its page shows
   the image) but has no text: nothing is chunked, and `search_sources` skips image MIME types. In the box its chip shows
   a thumbnail; in the sent message a 120×90 thumbnail; both open the **image viewer** (a large dialog with the whole
