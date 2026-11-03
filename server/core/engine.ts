@@ -122,11 +122,13 @@ export class Engine {
    * `meta` adds structured facts to the stored message (e.g. a decision answer); `ignoreMentions` routes only by `targets`
    * (or the default route), never by @names in the text — for messages the app writes from structured input.
    */
-  postOwnerMessage(input: { discussionId: string; text: string; clientId?: string; replyToId?: string; targets?: string[]; meta?: MessageMeta; ignoreMentions?: boolean }) {
+  /** `sourceIds`: the sources attached to the message (uploaded first, through the sources endpoint), in order. */
+  postOwnerMessage(input: { discussionId: string; text: string; clientId?: string; replyToId?: string; targets?: string[]; meta?: MessageMeta; ignoreMentions?: boolean; sourceIds?: string[] }) {
     const d = this.mustDiscussion(input.discussionId);
     if (d.status === 'ended') throw new EngineError('This chapter is closed. Continue in the current chapter.', 409);
     const text = input.text.trim();
-    if (!text) throw new EngineError('Write a message before sending.');
+    const sourceIds = input.sourceIds ?? [];
+    if (!text && !sourceIds.length) throw new EngineError('Write a message before sending.');
 
     if (input.clientId) {
       const existing = this.store.db.prepare('SELECT id FROM messages WHERE client_id=?').get(input.clientId) as { id: string } | undefined;
@@ -134,6 +136,8 @@ export class Engine {
     }
 
     const command = input.ignoreMentions ? null : parseOwnerCommand(text);
+    if (command && sourceIds.length) throw new EngineError('Send the command without attachments.');
+    const attachments = this.store.attachable(d.id, sourceIds);
     if (command) {
       const { message, duplicate } = this.store.appendMessage({
         discussionId: d.id, authorKind: 'owner', text, clientId: input.clientId, meta: { command: command.kind },
@@ -161,12 +165,13 @@ export class Engine {
     // The owner speaking interrupts any automatic chain still in progress.
     this.interruptAutomaticChains(d.id, 'owner_intervened');
 
-    const { message, duplicate, runs } = this.store.tx(() => {
+    const { message: posted, duplicate, runs } = this.store.tx(() => {
       const { message, duplicate } = this.store.appendMessage({
         discussionId: d.id, authorKind: 'owner', text, targets, replyToId: input.replyToId ?? null, clientId: input.clientId,
         meta: asksCto || input.meta ? { ...input.meta, ...(asksCto ? { askedCto: true } : {}) } : undefined,
       });
       if (duplicate) return { message, duplicate, runs: [] as Run[] };
+      if (attachments.length) this.store.attach(message.id, attachments);
       const mode = d.mode;
       const maxAuto = mode === 'auto' ? d.autoLimit : mode === 'settle' ? d.settleCeiling : 0;
       this.store.createBudget({ rootId: message.id, discussionId: d.id, mode, maxAuto });
@@ -179,6 +184,7 @@ export class Engine {
       this.store.updateDiscussion(d.id, { lastAddressedId: targets.length === 1 ? targets[0] : d.lastAddressedId });
       return { message, duplicate, runs };
     });
+    const message = attachments.length && !duplicate ? this.store.message(posted.id)! : posted;
     if (!duplicate) {
       this.emitMessage(message, true);
       for (const r of runs) this.emitRun(r);
@@ -223,7 +229,9 @@ export class Engine {
     const old = this.store.message(messageId);
     if (!old || old.authorKind !== 'owner') throw new EngineError('You can edit only your own messages.', 400);
     this.cancelRoot(old.discussionId, old.rootId ?? old.id, 'edited');
-    const res = this.postOwnerMessage({ discussionId: old.discussionId, text, clientId, replyToId: old.replyToId ?? undefined, targets: undefined });
+    // The edit keeps the message's attachments (those still in the project's sources).
+    const sourceIds = (old.attachments ?? []).filter(a => !a.deleted).map(a => a.sourceId);
+    const res = this.postOwnerMessage({ discussionId: old.discussionId, text, clientId, replyToId: old.replyToId ?? undefined, targets: undefined, sourceIds });
     this.store.patchMessageMeta(res.message.id, { editOf: old.id });
     this.store.patchMessageMeta(old.id, { supersededBy: res.message.id });
     this.emitMessage(this.store.message(old.id)!, false);

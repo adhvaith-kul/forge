@@ -139,18 +139,20 @@ function CtoConversation({ cto, workMode, jumpToQuestions }: { cto: CtoView; wor
         {error && <div className="composer-bar is-error" role="alert"><span>Not sent: {error}</span>
           <IconButton label="Dismiss" icon="close" size="sm" onClick={() => setError(null)} /></div>}
         {workMode ? (<>
+          {/* An empty conversation: the starters as chips just above the box (as in the rooms). */}
+          {items.length === 0 && <StarterChips stage="build" onPick={t => { setText(t); requestAnimationFrame(() => input.current?.focus()); }} />}
+          {/* The rooms' message box (Composer.tsx): the text area, then the controls row inside the box with Send. */}
           <div className="composer-box">
             <div className="input-wrap">
-              <textarea ref={input} value={text} rows={1} aria-label="Message the CTO" placeholder="Message the CTO…" onChange={e => setText(e.target.value)}
+              <textarea ref={input} value={text} rows={2} aria-label="Message the CTO" placeholder="Message the CTO…" onChange={e => setText(e.target.value)}
                 onKeyDown={e => { if (is('cto.send', { ...e, isComposing: e.nativeEvent.isComposing })) { e.preventDefault(); void send(); } }} />
             </div>
-            <IconButton label="Send" icon="send" className="send-btn" disabled={!text.trim() || busy} onClick={() => void send()} />
+            <div className="composer-tools">
+              <span className="to-chip fixed"><span className="to-label">To</span><span className="to-name"><RoleMark p={CTO_PERSON} size={18} />CTO</span></span>
+              <span className="spacer" />
+              <IconButton label="Send" icon="send" className="send-btn" disabled={!text.trim() || busy} onClick={() => void send()} />
+            </div>
           </div>
-          <div className="composer-tools">
-            <span className="to-chip fixed"><span className="to-label">To</span><span className="to-name"><RoleMark p={CTO_PERSON} size={18} />CTO</span></span>
-          </div>
-          {/* An empty conversation: the starters as chips under the box (as in the rooms). */}
-          {items.length === 0 && <StarterChips stage="build" onPick={t => { setText(t); requestAnimationFrame(() => input.current?.focus()); }} />}
         </>) : (
           <p className="hint bc-off">The CTO answers messages when Work mode is on (the switch in Build's header).</p>
         )}

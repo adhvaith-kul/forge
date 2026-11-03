@@ -73,7 +73,7 @@ test('L1/L3: inline code in chat prose is Claude Code\'s grey chip (13px mono on
   assert.doesNotMatch(/\.msg \{([^}]*)\}/.exec(app)?.[1] ?? '', /background/, 'an agent\'s reply has no box');
 });
 
-test('chat boxes take Claude Code\'s numbers and the column\'s edges: your message (85%, 12/16, r12), the message box (r14, hover fill), bars that wrap', () => {
+test('chat boxes take their references\' numbers and the column\'s edges: your message (Claude Code: 85%, 12/16, r12), the message box (Claude.ai: r20, padding 12, 32px controls inside), bars that wrap', () => {
   const app = fs.readFileSync(path.join(web, 'styles', 'app.css'), 'utf8');
   const tokens = fs.readFileSync(path.join(web, 'styles', 'tokens.css'), 'utf8');
   const rule = (sel: string) => new RegExp(`(?:^|\\n)${sel.replace(/[.*+?^${}()|[\]\\>]/g, '\\$&')} \\{([^}]*)\\}`).exec(app)?.[1] ?? '';
@@ -83,11 +83,21 @@ test('chat boxes take Claude Code\'s numbers and the column\'s edges: your messa
   const owner = rule('.msg-owner > .msg-body');
   assert.match(owner, /max-width: var\(--msg-max\)/); assert.match(owner, /padding: var\(--msg-pad\)/); assert.match(owner, /border-radius: var\(--r-msg\)/);
   assert.doesNotMatch(owner, /margin/, 'no margin of its own: the column sets both edges (A1)');
-  // The message box: radius 14, filled with the hover surface (PLAN 3.4 adj. 3), the column's width (no margin or width of its own).
+  // The message box (Claude.ai's composer): radius 20, padding 12, filled with the hover surface (PLAN 3.4 adj. 3), the
+  // column's width (no margin or width of its own); its controls are a 32px row inside it, under the text, Send last.
   const box = rule('.composer-box');
   assert.match(box, /border-radius: var\(--r-box\)/); assert.match(box, /background: var\(--surface-hover\)/);
+  assert.match(box, /flex-direction: column/); assert.match(box, /padding: var\(--box-pad\)/);
   assert.doesNotMatch(box, /margin|width/);
-  assert.match(tokens, /--r-box: 14px;/);
+  assert.match(tokens, /--r-box: 20px;/);
+  assert.match(tokens, /--box-pad: 12px; --box-ctl: 32px;/);
+  assert.match(tokens, /--composer-min: calc\(2 \* var\(--lh-chat\) \+ 2 \* var\(--box-text-y\)\); --composer-max: calc\(12 \* var\(--lh-chat\)/);
+  assert.match(rule('.send-btn'), /width: var\(--box-ctl\); height: var\(--box-ctl\)/);
+  const composer = fs.readFileSync(path.join(web, 'components', 'Composer.tsx'), 'utf8');
+  const inBox = composer.slice(composer.indexOf("<div className={cx('composer-box'"));
+  assert.ok(inBox.indexOf('<div className="composer-tools recipients">') > inBox.indexOf('<textarea'), 'the controls row is inside the box, under the text');
+  assert.ok(inBox.indexOf('className="send-btn"') > inBox.indexOf('<div className="composer-tools recipients">'), 'Send ends the controls row');
+  assert.match(composer, /<textarea ref=\{ta\} value=\{text\} rows=\{2\}/);
   // Bars above the box (reply, edit, refused, the chapter confirm bar) wrap rather than cut their text (G19).
   const bar = rule('.composer-bar');
   assert.match(bar, /flex-wrap: wrap/); assert.doesNotMatch(bar, /margin-inline|width/);

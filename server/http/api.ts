@@ -52,6 +52,12 @@ const projectColor = (v: unknown): ProjectColor | undefined => {
 };
 const EFFORTS: Effort[] = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
 
+/** A message's attachments: an array of source ids (each checked by the engine), or nothing. */
+const sourceIds = (v: unknown): string[] | undefined => {
+  if (v == null) return undefined;
+  if (!Array.isArray(v) || v.some(x => typeof x !== 'string' || !x || x.length > 100)) throw new HttpError(400, 'sourceIds must be an array of source ids');
+  return v as string[];
+};
 const str = (v: unknown, name: string, opts: { max?: number; optional?: boolean; allowEmpty?: boolean } = {}): string | undefined => {
   if (v == null) { if (opts.optional) return undefined; throw new HttpError(400, `${name} is required`); }
   if (typeof v !== 'string') throw new HttpError(400, `${name} must be a string`);
@@ -240,9 +246,10 @@ export function buildApi(deps: ApiDeps): Router {
   });
   r.delete('/discussions/:id/overrides/:pid', ({ params }) => { engine.setOverride(params.id, params.pid, null); return store.discussion(params.id); });
   r.post('/discussions/:id/messages', ({ params, body }) => engine.postOwnerMessage({
-    discussionId: params.id, text: str(body.text, 'text', { max: 100_000 })!, clientId: str(body.clientId, 'clientId', { optional: true, max: 100 }),
+    discussionId: params.id, text: str(body.text, 'text', { max: 100_000, allowEmpty: true })!, clientId: str(body.clientId, 'clientId', { optional: true, max: 100 }),
     replyToId: str(body.replyToId, 'replyToId', { optional: true, max: 100 }),
     targets: Array.isArray(body.targets) ? body.targets.map((t: unknown) => str(t, 'target', { max: 100 })!) : undefined,
+    sourceIds: sourceIds(body.sourceIds),
   }));
   r.post('/discussions/:id/stop', ({ params }) => { engine.stop(params.id); return { ok: true }; });
   r.post('/discussions/:id/wrap', ({ params, body }) => {
@@ -262,7 +269,7 @@ export function buildApi(deps: ApiDeps): Router {
     return { message, discussion, groupId: discussion.groupId, projectId: store.group(discussion.groupId)?.projectId };
   });
   r.post('/messages/:id/retry', ({ params }) => engine.retry(params.id));
-  r.post('/messages/:id/edit', ({ params, body }) => engine.editAndResend(params.id, str(body.text, 'text', { max: 100_000 })!,
+  r.post('/messages/:id/edit', ({ params, body }) => engine.editAndResend(params.id, str(body.text, 'text', { max: 100_000, allowEmpty: true })!,
     str(body.clientId, 'clientId', { optional: true, max: 100 })));
   r.post('/messages/:id/send-pending', ({ params, body }) => engine.sendPending(params.id, str(body.participantId, 'participantId', { max: 100 })!));
   r.get('/runs/:id/activity', ({ params, query }) => {
