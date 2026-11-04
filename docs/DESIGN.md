@@ -890,7 +890,9 @@ Figma's layout: layers on the left, the canvas, comments on the right.
   Define's and Plan's: no Chat | Notes tabs (G10).
 - **Screens:** the screens list (240px, Figma's layers; each screen's state from the latest approval set: green dot
   approved, amber dot changed or never approved; a sand dot = a version newer than you last opened; note-count badges),
-  then the roadmap steps that **Need design** and are **Designed**. The main area is the **board** (every screen as a
+  then one group, **Roadmap items with a UI** (roadmap steps, so it never reads as a screen state): the Specified ones
+  first, each marked **Linked** or **Not linked yet** (a design link to this document, an explicit field), then the
+  **Designed** ones. (Links are to the design document, not to one screen, so no row claims a screen.) The main area is the **board** (every screen as a
   live frame at one shared scale per device, remembered; frames load only while on screen), one **screen** (a one-row
   header: the screen, versions ‹ v2 ›, its state, Compare, Add note; click-through between screens) or **Compare** (two
   versions side by side). ▣ in the bar hides the screens list; in an output under 720px wide the list is left out

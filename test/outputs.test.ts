@@ -167,6 +167,14 @@ test('toasts never cover the message box: the stack sits 16px above its measured
   assert.match(layout, /docEl\.style\.removeProperty\('--toast-bottom'\);\s*\};/, 'removed when the conversation leaves');
 });
 
+test('Design\'s screens list names the roadmap group as roadmap items, with each one\'s state from explicit fields (A15)', () => {
+  const s = read('components/design/Screens.tsx');
+  assert.match(s, /<ColumnSection title="Roadmap items with a UI" count=\{needs\.length \+ designed\.length\}/);
+  assert.doesNotMatch(s, /title="Needs design"|title="Designed"/);
+  assert.match(s, /const linked = i\.designDocuments\.includes\(documentId\);[^]*?\{linked \? 'Linked' : 'Not linked yet'\}/);
+  assert.match(s, /<span className="design-col-meta">Designed<\/span>/);
+});
+
 test('no hint restates the control beside it: Mark Ready, the passed gates, the Add form (A7)', () => {
   const plan = read('components/Plan.tsx');
   assert.doesNotMatch(plan, /Ready is set with Mark Ready below/);
