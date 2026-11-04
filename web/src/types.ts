@@ -184,6 +184,7 @@ export type AppEvent =
   | { type: 'settings.updated'; what: string }
   | { type: 'room.updated'; projectId: string; groupId: string }
   | { type: 'decision.updated'; projectId: string }
+  | { type: 'inbox.updated'; projectId: string }
   // Run the product (not tied to a discussion; the chat store ignores them).
   | { type: 'product_run.updated'; projectId: string; discussionId?: undefined; target: RunTarget; run: ProductRunStatus }
   | { type: 'product_run.log'; projectId: string; discussionId?: undefined; target: RunTarget; runId: string; lines: RunLogLine[] }
