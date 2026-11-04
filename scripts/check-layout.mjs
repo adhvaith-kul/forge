@@ -265,7 +265,7 @@ try {
       for (const mode of MODES) {
         await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: mode }] });
         for (const room of ROOMS) for (const view of VIEWS) {
-          await evaluate(`localStorage.setItem('al.chat.${room}', JSON.stringify({ view: '${view}', share: 0.618 })); true`);
+          await evaluate(`localStorage.setItem('al.chat.${projectId}.${room}', JSON.stringify({ view: '${view}', share: 0.618 })); true`);
           const name = `${room} ${view} ${w} ${mode} ${barName}`;
           await load(roomUrl[room], '.composer-box');
           if (!(await evaluate(`document.querySelector('.cl')?.classList.contains('is-${view}')`))) failures.push(`${name}: the page did not open in ${view} view`);
@@ -279,7 +279,7 @@ try {
         // The outputs' other views (a saved view choice the store reads at start): Design's Document and Plan's
         // Technical design, whose document line joins the output's bar.
         for (const [room, key, value] of OTHER_VIEWS) for (const view of ['split', 'output']) {
-          await evaluate(`localStorage.setItem('al.chat.${room}', JSON.stringify({ view: '${view}', share: 0.618 })); localStorage.setItem('al.${key}', '"${value}"'); true`);
+          await evaluate(`localStorage.setItem('al.chat.${projectId}.${room}', JSON.stringify({ view: '${view}', share: 0.618 })); localStorage.setItem('al.${key}', '"${value}"'); true`);
           const name = `${room} ${value} ${view} ${w} ${mode} ${barName}`;
           await load(roomUrl[room], '.composer-box');
           await sleep(300);
@@ -310,7 +310,7 @@ try {
     for (const w of WIDTHS) for (const mode of MODES) for (const view of VIEWS) {
       await send('Emulation.setDeviceMetricsOverride', { width: w, height: HEIGHT, deviceScaleFactor: 1, mobile: false });
       await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: mode }] });
-      await evaluate(`localStorage.setItem('al.chat.define', JSON.stringify({ view: '${view}', share: 0.618 })); true`);
+      await evaluate(`localStorage.setItem('al.chat.${projectId}.define', JSON.stringify({ view: '${view}', share: 0.618 })); true`);
       const name = `define empty chapter ${view} ${w} ${mode}`;
       await load(`${base}/p/${encodeURIComponent(projectId)}/define`, '.composer-box');
       const e = await evaluate(`(() => {
@@ -333,7 +333,7 @@ try {
     // above its controls, and the box stays pinned and on the column's edges.
     for (const w of WIDTHS) for (const view of ['chat', 'split', 'output']) {
       await send('Emulation.setDeviceMetricsOverride', { width: w, height: HEIGHT, deviceScaleFactor: 1, mobile: false });
-      await evaluate(`localStorage.setItem('al.chat.define', JSON.stringify({ view: '${view}', share: 0.618 })); true`);
+      await evaluate(`localStorage.setItem('al.chat.${projectId}.define', JSON.stringify({ view: '${view}', share: 0.618 })); true`);
       const name = `define attachments ${view} ${w}`;
       await load(`${base}/p/${encodeURIComponent(projectId)}/define`, '.composer-box');
       await evaluate(`(() => {

@@ -9,6 +9,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readPref, writePref } from '../web/src/prefs.ts';
 import { designChip, planChip, specChip } from '../web/src/outputChips.ts';
+import { CHAT_SPLIT, parseChatPref, shownView } from '../web/src/chatView.ts';
 
 const web = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'web', 'src');
 const read = (f: string) => fs.readFileSync(path.join(web, f), 'utf8');
@@ -61,13 +62,34 @@ test('status chips: the output\'s name and state from explicit fields; amber wai
   assert.deepEqual(planChip('tech', 0, { headNumber: 2, approvedNumber: 1 }), { text: 'Technical design v2 · Draft', tone: 'draft' });
 });
 
+test('chat views are kept per project and stage; the old stage-wide key carries only its width; no output yet shows chat view', () => {
+  const store = new Map<string, string>();
+  const get = (k: string) => store.get(k) ?? null;
+  assert.deepEqual(parseChatPref('p_a.define', get), { view: 'chat', share: CHAT_SPLIT.defaultShare }, 'nothing saved: chat view');
+  store.set('al.chat.define', JSON.stringify({ view: 'output', share: 0.5 }));
+  assert.deepEqual(parseChatPref('p_a.define', get), { view: 'chat', share: 0.5 }, 'the old key\'s view never carries into a project');
+  store.set('al.chat.p_a.define', JSON.stringify({ view: 'split', share: 0.7 }));
+  assert.deepEqual(parseChatPref('p_a.define', get), { view: 'split', share: 0.7 });
+  assert.equal(parseChatPref('p_b.define', get).view, 'chat', 'another project keeps its own view');
+  store.set('al.chat.p_c.plan', '{oops');
+  assert.equal(parseChatPref('p_c.plan', get).view, 'chat', 'malformed: the default');
+  assert.equal(shownView('split', true, true), 'split');
+  assert.equal(shownView('split', false, true), 'output', 'under 1180px split shows as full view');
+  assert.equal(shownView('output', true, false), 'chat', 'no output yet: chat view');
+  // The stage bodies key their layouts by project and stage, and pass whether the output exists.
+  assert.match(read('components/Chat.tsx'), /chatLayoutId\(pid, 'define'\)[^]*?hasOutput = useStore\(s => s\.docs\.length > 0\)/);
+  assert.match(read('components/design/DesignRoom.tsx'), /chatLayoutId\(pid, 'design'\)[^]*?useChatView\(layoutId, !!doc\)/);
+  assert.match(read('components/Plan.tsx'), /chatLayoutId\(pid, 'plan'\)/);
+  assert.match(read('store.ts'), /revealOutput\(state\.activeProjectId, 'define'\)/);
+});
+
 test('the chip replaces the bare open icon in every room\'s header, only in chat view, and opens split', () => {
   const layout = read('ui/ChatLayout.tsx');
   assert.doesNotMatch(layout, /OpenOutputButton/);
-  assert.match(layout, /export function OutputChip[^]*?if \(v\.view !== 'chat'\) return null;[^]*?onClick=\{\(\) => v\.set\('split'\)\}/);
-  assert.match(read('components/Chat.tsx'), /extra=\{<OutputChip id=\{ws\.id\} \{\.\.\.chip\} \/>\}/);
-  assert.match(read('components/Plan.tsx'), /extra=\{<OutputChip id=\{WS\.id\} \{\.\.\.chip\} \/>\}/);
-  assert.match(read('components/design/DesignRoom.tsx'), /actions=\{<><OutputChip id=\{WS\.id\} \{\.\.\.chip\} \/>/);
+  assert.match(layout, /export function OutputChip[^]*?if \(v\.shown !== 'chat'\) return null;[^]*?onClick=\{\(\) => v\.set\('split'\)\}/);
+  assert.match(read('components/Chat.tsx'), /extra=\{<OutputChip id=\{id\} hasOutput=\{hasOutput\} \{\.\.\.chip\} \/>\}/);
+  assert.match(read('components/Plan.tsx'), /extra=\{<OutputChip id=\{layoutId\} \{\.\.\.chip\} \/>\}/);
+  assert.match(read('components/design/DesignRoom.tsx'), /actions=\{<><OutputChip id=\{layoutId\} hasOutput=\{!!doc\} \{\.\.\.chip\} \/>/);
   for (const f of ['components/Chat.tsx', 'components/Plan.tsx', 'components/design/DesignRoom.tsx']) assert.doesNotMatch(read(f), /OpenOutputButton/, f);
 });
 

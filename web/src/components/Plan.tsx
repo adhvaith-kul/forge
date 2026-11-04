@@ -30,7 +30,7 @@ import {
 import { roadmapKind } from '../fileIcons.ts';
 import { proposalLine, type RoadmapProposal } from '../roadmapProposals.ts';
 import { scrollMotion } from '../theme.ts';
-import { CHAT_LAYOUTS, revealConversation } from '../chatLayouts.ts';
+import { chatLayoutId, revealConversation } from '../chatLayouts.ts';
 import { is } from '../shortcuts.ts';
 import { RoomHeader, type ChatActions } from './Chat.tsx';
 import { RoomConversation } from './RoomConversation.tsx';
@@ -65,7 +65,6 @@ const GATE_LABEL: Record<GateKey, string> = { spec: 'Spec', design: 'Design', te
 const GATE_MARK: Record<GateState, string> = { pass: '✓', fail: '✗', na: '–' };
 /** Where a link in the details goes: the Technical design view, or the Engineering chat. */
 type ColumnTab = 'chat' | 'tech';
-const WS = CHAT_LAYOUTS.plan;
 /** The product stages an item can be in (server stageOf); the All view can be narrowed to one (old ?stage= links). */
 const STAGE_FILTERS = ['all', 'define', 'design', 'plan', 'build', 'done'] as const;
 type StageFilter = typeof STAGE_FILTERS[number];
@@ -82,14 +81,15 @@ export function PlanRoom(actions: ChatActions) {
   const pid = useStore(s => s.activeProjectId);
   const selected = useStore(s => s.roadmapSelected);
   const docFocus = useStore(s => s.docFocus);
-  const layout = useChatView(WS.id);
+  const layoutId = chatLayoutId(pid, 'plan');
+  const layout = useChatView(layoutId);
   useEffect(() => { if (!data) void loadRoadmap().catch(e => toast((e as Error).message)); }, [data, pid]);
   // Selecting an item (a row, the palette, a message link) shows the roadmap with its details; a document chip shows
   // the technical design. Both bring the output on screen (chat view becomes split).
   useEffect(() => { if (selected) setPlanView('roadmap'); }, [selected]);
   useEffect(() => { if (docFocus) setPlanView('tech'); }, [docFocus]);
-  const onTab = (t: ColumnTab) => { if (t === 'tech') setPlanView('tech'); else revealConversation('plan'); };
-  const ask = (text: string) => { prefillComposer(text); revealConversation('plan'); };
+  const onTab = (t: ColumnTab) => { if (t === 'tech') setPlanView('tech'); else revealConversation(pid, 'plan'); };
+  const ask = (text: string) => { prefillComposer(text); revealConversation(pid, 'plan'); };
 
   const leaves = useMemo(() => (data ? leavesOf(data.tree) : []), [data]);
   const done = leaves.filter(l => l.status === 'done').length;
@@ -113,8 +113,8 @@ export function PlanRoom(actions: ChatActions) {
   return (
     <main className="chat page-main" aria-label="Plan">
       <RoomHeader stage="plan" actions={actions} conversationVisible={layout.shown !== 'output'}
-        meta={total ? `${done}/${total} done` : undefined} extra={<OutputChip id={WS.id} {...chip} />} />
-      <ChatLayout id={WS.id} outputLabel={view === 'tech' ? 'Technical design' : 'Roadmap'} outputBar={tabs}
+        meta={total ? `${done}/${total} done` : undefined} extra={<OutputChip id={layoutId} {...chip} />} />
+      <ChatLayout id={layoutId} outputLabel={view === 'tech' ? 'Technical design' : 'Roadmap'} outputBar={tabs}
         output={view === 'tech' ? <TechDesignTab onAsk={ask} />
           : <div className={cx('pl-split', selected && 'has-details')}>
               <div className="pl-split-main"><RoadmapTable onAskTechLead={ask} checked={checked} setChecked={setChecked} /></div>

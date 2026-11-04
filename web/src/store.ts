@@ -604,11 +604,11 @@ export async function loadReview() {
 }
 
 /** Bring Define's spec on screen (it is the output pane; shown without swapping). */
-export function showSpec() { revealOutput('define'); }
+export function showSpec() { revealOutput(state.activeProjectId, 'define'); }
 /** Plan's output view (remembered in this browser); shows the output pane without swapping. */
-export function setPlanView(v: 'roadmap' | 'tech') { writePref('view.plan', v); setState({ planView: v }); revealOutput('plan'); }
+export function setPlanView(v: 'roadmap' | 'tech') { writePref('view.plan', v); setState({ planView: v }); revealOutput(state.activeProjectId, 'plan'); }
 /** Design's output view (remembered in this browser); shows the output pane without swapping. */
-export function setDesignView(v: 'screens' | 'document') { writePref('view.design', v); setState({ designView: v }); revealOutput('design'); }
+export function setDesignView(v: 'screens' | 'document') { writePref('view.design', v); setState({ designView: v }); revealOutput(state.activeProjectId, 'design'); }
 /** The open stage's document: Design's Document view, Plan's Technical design, else Define's spec. */
 function showStageDocument() {
   const stage = currentStage();
