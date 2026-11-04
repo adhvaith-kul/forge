@@ -8,7 +8,7 @@ import { ModelName } from './ModelName.tsx';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api } from '../api.ts';
 import {
-  attempt, closeChapter, closeWrapUp, confirmChapter, dismissOptimistic, newTopic, openChapter, openRoomView, openWrapUp, prefillComposer, sendStarter, refreshGroup, refreshProviders,
+  attempt, closeChapter, closeWrapUp, confirmChapterWithUndo, dismissOptimistic, newTopic, openChapter, openRoomView, openWrapUp, prefillComposer, sendStarter, refreshGroup, refreshProviders,
   openSettings, rememberModel, retryOptimistic, roomPeople, setDiscussionRepo, toast, toggleChapter, useStore,
 } from '../store.ts';
 import type { ChapterView, Discussion, DiscussionView, Effort, Message, Participant, ProviderStatus, RoomView, Run } from '../types.ts';
@@ -723,9 +723,9 @@ function ChapterBar({ c, lead }: { c: ChapterView; lead?: Participant }) {
       )}
       {/* The buttons wrap as one group, under the text when the column is narrow. Secondary: the page's one strong action is the stage's approval in the output's bar (docs/DESIGN.md → Outputs). */}
       <div className="composer-bar-actions">
-        {c.state === 'proposed' && c.proposedTitle && <Button size="sm" onClick={() => void confirmChapter(c.id, {})}>Confirm</Button>}
+        {c.state === 'proposed' && c.proposedTitle && <Button size="sm" onClick={() => void confirmChapterWithUndo(c.id)}>Confirm</Button>}
         {c.state === 'proposed' && <Button size="sm" onClick={() => setEditing(true)}>{c.proposedTitle ? 'Edit…' : 'Name it…'}</Button>}
-        <Button size="sm" onClick={() => void confirmChapter(c.id, { skip: true })} data-tip={`Title it “${fallback}”, with no summary`}>Skip</Button>
+        <Button size="sm" onClick={() => void confirmChapterWithUndo(c.id, { skip: true })} data-tip={`Title it “${fallback}”, with no summary`}>Skip</Button>
       </div>
       {editing && <ChapterSheet c={c} fallback={fallback} onClose={() => setEditing(false)} />}
     </div>
@@ -738,7 +738,7 @@ function ChapterSheet({ c, fallback, onClose }: { c: ChapterView; fallback: stri
   const [busy, setBusy] = useState(false);
   const save = async () => {
     setBusy(true);
-    const ok = await confirmChapter(c.id, { title: title.trim(), summary: summary.trim() });
+    const ok = await confirmChapterWithUndo(c.id, { title: title.trim(), summary: summary.trim() });
     setBusy(false);
     if (ok) onClose();
   };

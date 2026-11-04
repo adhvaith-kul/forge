@@ -105,7 +105,7 @@ test('chat boxes take their references\' numbers and the column\'s edges: your m
   assert.doesNotMatch(app, /\.composer-bar \.clip/, 'no single-line clipping inside the bars');
   // The chapter confirm bar's Confirm is secondary: the page's one strong button is the stage's own action (G8).
   const room = fs.readFileSync(path.join(web, 'components', 'RoomConversation.tsx'), 'utf8');
-  assert.match(room, /<Button size="sm" onClick=\{\(\) => void confirmChapter\(c\.id, \{\}\)\}>Confirm<\/Button>/);
+  assert.match(room, /<Button size="sm" onClick=\{\(\) => void confirmChapterWithUndo\(c\.id\)\}>Confirm<\/Button>/);
   assert.match(app, /\.composer-bar-actions \{[^}]*margin-left: auto;/);
   // Chat type: 15/21, blocks 0.75em apart, bold 600.
   const base = fs.readFileSync(path.join(web, 'styles', 'base.css'), 'utf8');

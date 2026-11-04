@@ -68,7 +68,7 @@ function WorkModeControl({ on, running }: { on: boolean; running: number }) {
   return (
     <span className="bh-work" data-tip={on ? 'Work mode on: the CTO creates tickets from Ready items and starts workers and reviewers. Turn off to stop everything.'
       : 'Work mode off: nothing runs. Roadmap, tickets and transcripts stay readable.'}>
-      <Switch checked={on} onChange={e => void toggleWorkMode(e.target.checked, running)} label="Work mode" />
+      <Switch checked={on} onChange={e => void toggleWorkMode(e.target.checked)} label="Work mode" />
     </span>
   );
 }

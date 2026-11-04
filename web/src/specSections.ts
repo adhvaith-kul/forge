@@ -53,3 +53,19 @@ export const plainTitle = (t: string) => t.replace(/[*_`]+/g, '').replace(/\[([^
 
 /** The last part of a section path ("Spec > Data model" → "Data model"); "" stands for the top of the document. */
 export const sectionName = (path: string) => (path === '' ? 'Top of the document' : plainTitle(path.split(' > ').at(-1) ?? path));
+
+/**
+ * Each section's link anchor (GitHub's heading anchors; an explicit rule, no guessing): the heading's text without its
+ * emphasis and code marks (`*`, backticks; a link keeps its text; underscores stay, as in identifiers),
+ * lowercased; every character that is not a letter, digit, space, hyphen or underscore removed; each space a hyphen; a
+ * repeat of an earlier anchor gets "-1", "-2", … in document order; an empty result is "section". One per section, in order.
+ */
+export function sectionSlugs(secs: readonly Pick<SpecSection, 'title'>[]): string[] {
+  const seen = new Map<string, number>();
+  return secs.map(s => {
+    const base = s.title.replace(/[*`]+/g, '').replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').trim().toLowerCase().replace(/[^\p{L}\p{N} _-]/gu, '').replace(/ /g, '-') || 'section';
+    const n = seen.get(base);
+    seen.set(base, (n ?? 0) + 1);
+    return n === undefined ? base : `${base}-${n}`;
+  });
+}

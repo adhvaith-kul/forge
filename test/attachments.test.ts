@@ -42,7 +42,7 @@ test('migration 31 adds message_sources (the explicit message ↔ source link); 
   const t = setup();
   const cols = (t.db.prepare('PRAGMA table_info(message_sources)').all() as { name: string }[]).map(c => c.name);
   assert.deepEqual(cols, ['message_id', 'source_id', 'ord', 'title', 'filename', 'mime', 'size']);
-  assert.match(MIGRATIONS.at(-1)!, /CREATE TABLE message_sources/);
+  assert.match(MIGRATIONS[30], /CREATE TABLE message_sources/);
   // A message without attachments has no attachments field (existing data reads as before).
   const { message } = t.engine.postOwnerMessage({ discussionId: t.discussion.id, text: '@GPT hello' });
   assert.equal(t.store.message(message.id)!.attachments, undefined);

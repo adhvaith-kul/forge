@@ -52,8 +52,37 @@
 .spec-sec > .md > :last-child { margin-bottom: 0; }
 /* A changed section: a rule in the gutter, its versions in small type at the heading's right. */
 .spec-sec.is-changed { margin-left: calc(-2ch - 2px); padding: 0 1ch 0 2ch; border-left: 2px solid var(--info); border-radius: 0 var(--r-control) var(--r-control) 0; }
-.spec-sec-tag { position: absolute; right: 1ch; top: var(--s-4); font-family: var(--font-ui); font-size: var(--text-small); color: var(--info); }
-.spec-sec.is-changed > .md > :is(h1, h2, h3, h4, h5, h6):first-child { padding-right: 14ch; }
+/* The heading's right end (DocSections.tsx DocText): the section's tools — its open-note count (always), Copy link and
+   Add note (on hover or keyboard focus; GitHub's heading anchor) — then a changed section's versions. The heading keeps
+   clear of them. */
+.spec-sec-meta { position: absolute; right: 1ch; top: calc(var(--s-4) - 4px); display: flex; align-items: center; gap: var(--s-2);
+  font-family: var(--font-ui); }
+.spec-sec:not(.is-changed) > .spec-sec-meta { right: 0; }
+.spec-sec-tag { font-size: var(--text-small); color: var(--info); }
+.spec-sec-tools { display: inline-flex; align-items: center; gap: 2px; }
+.spec-sec-tools > .icon-btn { opacity: 0; }
+.spec-sec:hover .spec-sec-tools > .icon-btn, .spec-sec-tools:focus-within > .icon-btn { opacity: 1; }
+@media (hover: none) { .spec-sec-tools > .icon-btn { opacity: 1; } }
+.spec-sec-notes { gap: .5ch; height: var(--row); color: var(--ink-2); font-size: var(--text-small); }
+.spec-sec.is-changed > .md > :is(h1, h2, h3, h4, h5, h6):first-child { padding-right: calc(14ch + 64px); }
+.spec-sec.has-tools:not(.is-changed) > .md > :is(h1, h2, h3, h4, h5, h6):first-child { padding-right: 64px; }
+.spec-sec.has-tools:has(.spec-sec-notes) > .md > :is(h1, h2, h3, h4, h5, h6):first-child { padding-right: calc(14ch + 64px); }
+/* The outline's Copy link: on the row's hover or focus, at its right end. */
+.spec-outline-item { position: relative; }
+.spec-outline-link { position: absolute; right: 0; top: 50%; translate: 0 -50%; opacity: 0; }
+.spec-outline-item:hover .spec-outline-link, .spec-outline-link:focus-visible { opacity: 1; }
+.spec-outline-item:hover .spec-outline-row { padding-right: 32px; }
+/* A document with the Notes panel beside it (DocSections.tsx WithSectionNotes): Design's Notes panel, 320px; below
+   the document when the output is narrow. */
+.doc-notes-layout { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
+.doc-notes-layout > :first-child { min-height: 0; }
+.doc-notes-layout.has-notes { grid-template-columns: minmax(0, 1fr) var(--panel-w, 320px); }
+@container output (max-width: 719px) {
+  .doc-notes-layout.has-notes { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) minmax(0, 1fr); }
+  .doc-notes-layout .doc-notes-panel { border-left: 0; border-top: 1px solid var(--line); }
+}
+/* A stage's document read by sections (Design's Document, Plan's Technical design): the same blocks as the spec. */
+.doc-sections.spec-text { padding-top: 0; }
 /* A chip's sections: marked briefly where the spec scrolled to. */
 .spec-sec.is-flash { animation: spec-flash 1.6s var(--ease); }
 @keyframes spec-flash { 0%, 40% { background: var(--info-tint); } 100% { background: transparent; } }
