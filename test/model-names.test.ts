@@ -43,3 +43,16 @@ test('agent rows, chat settings and message name lines show models through Model
   assert.match(src('components/MessageItem.tsx'), /<ModelName provider=\{p\.provider\} id=\{model\} tip="Model that produced this reply" \/>/);
   assert.match(src('components/ModelName.tsx'), /data-tip=\{text\}/);
 });
+
+test('Reviews, the Agents table and chart, and every model select show the friendly name with the id beside it (ink-3)', () => {
+  const src = (f: string) => fs.readFileSync(path.join(web, f), 'utf8');
+  const ticket = src('components/build/TicketView.tsx');
+  assert.doesNotMatch(ticket, /<span className="hint">\{r\.model\}<\/span>/, 'no raw reviewer model in the Reviews tab');
+  assert.equal((ticket.match(/<ModelName provider=/g) ?? []).length, 2, 'the Reviews tab and the timeline name reviewer models');
+  assert.match(src('components/build/Team.tsx'), /model: <ModelName provider="claude-cli" id=\{cto\.settings\.model\} \/>/);
+  assert.match(src('components/build/Team.tsx'), /model: model \? <ModelName provider=\{providerOf\(n\)\} id=\{model\} \/> : '—'/);
+  assert.match(src('components/build/TeamChart.tsx'), /<ModelName provider="claude-cli" id=\{cto\.settings\.model\} \/>/);
+  // The model picker (Settings › Defaults, chat settings) shows "Name · id" in every layout, as Build settings' selects do.
+  assert.match(src('components/Dialogs.tsx'), /<Select label="Model" [^>]*\n\s*showSecondary mono\n/);
+  assert.match(src('ui/ui.css'), /\.select-trigger\.mono-secondary \.select-secondary \{[^}]*color: var\(--ink-3\)/);
+});

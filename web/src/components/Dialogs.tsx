@@ -68,7 +68,7 @@ export function ModelPicker({ provider, model, effort, onChange, compact, layout
     <div className={`model-picker is-${mode}`}>
       <Field label="Model" hint={modelHint}>
         <Select label="Model" value={model || null} options={modelOptions} placeholder={cat ? 'Choose a model…' : 'Loading models…'}
-          showSecondary={mode !== 'compact'} mono
+          showSecondary mono
           onChange={id => {
             const m = cat?.models.find(x => x.id === id);
             onChange(id, m?.efforts ? (m.efforts.includes(effort as Effort) ? effort : m.defaultEffort ?? null) : null);
@@ -347,7 +347,7 @@ export function AccountsPanel() {
 
 const CODEX_AGENTS_STATUS: Record<CodexAgentsView['state'], { kind: 'approved' | 'review'; label: string }> = {
   signed_in: { kind: 'approved', label: 'Signed in' }, not_signed_in: { kind: 'review', label: 'Not signed in' },
-  other_login: { kind: 'review', label: 'Not signed in with ChatGPT' }, cli_missing: { kind: 'review', label: 'Codex not installed' },
+  other_login: { kind: 'review', label: 'Signed in without a ChatGPT plan' }, cli_missing: { kind: 'review', label: 'Codex not installed' },
   error: { kind: 'review', label: 'Could not check' },
 };
 

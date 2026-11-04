@@ -40,6 +40,8 @@ export const nodeLabel = (n: AgentNode) => (n.kind === 'subagent' ? n.name
   : n.kind === 'reviewer' && n.role && n.role in REVIEW_ROLE_LABEL ? REVIEW_ROLE_LABEL[n.role as ReviewRole]
     : n.kind === 'worker' && n.role && n.role in WORKER_ROLE_LABEL ? WORKER_ROLE_LABEL[n.role as WorkerRole] : KIND_LABEL[n.kind]);
 export const modelOf = (n: AgentNode) => n.modelObserved ?? n.modelRequested;
+/** The provider whose catalog names an agent's model (ModelName): Claude Code agents use Claude's, Codex agents ChatGPT's. */
+export const providerOf = (n: Pick<AgentNode, 'harness'>) => (n.harness === 'claude_code' ? 'claude-cli' : 'chatgpt');
 export const effortOf = (n: AgentNode) => n.effortObserved ?? n.effortRequested;
 /**
  * The effort to show for an agent: the set or observed one; else the model's default exactly as its harness reported it
