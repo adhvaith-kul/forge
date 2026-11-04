@@ -409,7 +409,7 @@ Explicit window-width breakpoints; nothing is measured to decide a layout. The s
 | Window | Sidebar | A room's output (ChatLayout) | Build's side panel (SplitView) |
 |---|---|---|---|
 | ≥ 1180px | 288px (drag 240–400); collapsible | chat, split or full view; split 45–75% (chat ≥ 360px, output ≥ 420px) | docked right: a reading panel 50% within 360–760px (the main area keeps ≥ 480px), or a 320px list panel; can be hidden |
-| 900–1179px | 44px rail with stage numbers and counts (expands on hover or focus); collapsible | split shows as full view | overlay from the right (up to 480px) with a scrim, closed by default |
+| 900–1179px | 44px rail with stage numbers and needs-you dots (expands on hover or focus); collapsible | split shows as full view | overlay from the right (up to 480px) with a scrim, closed by default |
 | < 900px | overlay (the page header shows a sidebar button) | as above | overlay |
 
 The sidebar's width and collapsed state are one remembered preference (`al.sidebar`, `layout.ts parseSidebar`: whole px
@@ -599,7 +599,7 @@ Past chapters          3  ⌄  ← the current stage's past chapters
 - The project switcher is not here: it is the top bar's first breadcrumb segment.
 - **Past chapters:** only the current stage's (newest first, 8 before "Show all n"), behind a fold row; the toggle is
   remembered per project and stage; a chapter waiting for its title says "to confirm" with the amber dot.
-- The current row sits on the selection grey. Rail (900–1179px): icons, stage numbers and counts. ⌥1–⌥4 switch stages.
+- The current row sits on the selection grey. Rail (900–1179px): icons and stage numbers; a waiting count is an 8px amber dot on the icon's (or number's) top-right corner (VS Code's activity-bar badge), the number in the row's tooltip and back in full when the rail expands on hover or focus. ⌥1–⌥4 switch stages.
 
 ### ChatLayout (`ui/ChatLayout.tsx`, `shell.css`, `web/src/chatLayouts.ts`)
 A room stage's conversation with its output attached (Define, Design, Plan), modelled on ChatGPT's documents. Three
