@@ -151,7 +151,8 @@ export interface State {
   /** Bumped on every artifact.updated event (documents and mockups); the Design stage refetches on it. */
   designTick: number;
   /** Text a starter chip put into the discussion composer (consumed once; `id` makes each pick distinct). */
-  composerPrefill: { id: number; text: string } | null;
+  /** A starter chip's request to the room's message box: fill it with the text, or send the text (`send`). */
+  composerPrefill: { id: number; text: string; send?: boolean } | null;
   /** Full roadmap history (newest last), loaded when an item's history or a message's changes are shown. */
   roadmapEvents: RoadmapEvent[] | null;
   /** Agents' pending roadmap proposals (loaded with the roadmap, refreshed on roadmap.updated). */
@@ -1604,6 +1605,8 @@ export function participantsById(): Map<string, Participant> {
 
 export type { Run };
 
-/** A starter chip: put a fixed prompt into the discussion composer (the owner edits and sends it). */
+/** Put a fixed prompt into the discussion composer (a starter template, "Ask the Tech Lead"): the owner edits and sends it. */
 let prefillSeq = 0;
 export function prefillComposer(text: string) { setState({ composerPrefill: { id: ++prefillSeq, text } }); }
+/** A starter chip's complete prompt: the room's message box sends it as it is, to its To: line's recipients. */
+export function sendStarter(text: string) { setState({ composerPrefill: { id: ++prefillSeq, text, send: true } }); }
