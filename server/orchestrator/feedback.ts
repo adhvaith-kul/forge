@@ -104,12 +104,12 @@ export class Feedback {
     const where = `${section ? `section "${section}" of ` : ''}the ${TARGET_NOUN[a.target]} "${doc.title}"`;
     const out = tx(this.o.db, () => {
       const q = memory.ask(projectId, {
-        text: `The CTO raised an issue with ${where} while building "${item.title}" [${item.id}]${ticket ? ` (ticket ${ticket.id})` : ''}:\n\n${text}\n\n` +
+        text: `The CTO raised an issue with ${where} while building "${item.title}":\n\n${text}\n\n` +
           `It is posted in the ${ROOM_NAME(stage)} room. Until you answer, no new ticket is cut for this step.`,
         options: BLOCK_RESOLUTIONS.map(r => BLOCK_OPTION_LABELS[r]), blocksTickets: ticket ? [ticket.id] : [],
       });
       const msg = this.o.postAsCto(discussionId,
-        `**Issue from Build** — roadmap step "${item.title}" [${item.id}], ${where}:\n\n${text}\n\n_The step is blocked until the owner answers (Inbox)._`,
+        `**Issue from Build** — roadmap step "${item.title}", ${where}:\n\n${text}\n\n_The step is blocked until the owner answers (Inbox)._`,
         { cto: true, specIssue: { itemId: item.id, target: a.target, documentId: doc.id, section, questionId: q.id, ticketId: ticket?.id ?? null } });
       const actor = { kind: 'orchestrator' as const, runId: 'cto' };
       roadmap.addLink(item.id, actor, { type: 'message', ref: msg.id, note: `Issue raised by the CTO in the ${ROOM_NAME(stage)} room` }, 'Spec issue raised from Build');
@@ -177,8 +177,8 @@ export class Feedback {
         optionText && `Answer: ${optionText}`,
         q.answerText && `Owner's note: ${q.answerText}`,
         resolution === 'relax' && extra.acceptance?.length && `New acceptance criteria:\n${extra.acceptance.map(c => `- ${c}`).join('\n')}`,
-        item && `Roadmap item: "${item.title}" [${item.id}]`,
-        `Asked by the CTO (question ${q.id})${q.options.length ? `; options: ${q.options.join(' · ')}` : ''}.`,
+        item && `Roadmap item: "${item.title}"`,
+        `Asked by the CTO${q.options.length ? `; options: ${q.options.join(' · ')}` : ''}.`,
         `Question:\n${q.text}`,
       ].filter(Boolean).join('\n\n'),
       evidence: item?.blocked?.messageId ? [{ type: 'message', ref: item.blocked.messageId }] : [],
@@ -241,7 +241,7 @@ export class Feedback {
     const section = b.reason === 'spec_issue' ? b.section ?? null : target ? item.links.find(l => l.type === target)?.section ?? null : null;
     const doc = docId ? this.o.artifacts.get(docId) : undefined;
     const why = b.reason === 'spec_issue' ? `the issue raised from Build: ${b.detail}` : `Build stopped (${b.reason.replace('_', ' ')}): ${b.detail}`;
-    const text = `The owner clarified the requirement for roadmap step "${item.title}" [${item.id}], after ${why}\n\n` +
+    const text = `The owner clarified the requirement for roadmap step "${item.title}", after ${why}\n\n` +
       `**Clarification:** ${c.text}\n\n` +
       (doc ? `Please update the ${TARGET_NOUN[target!]} "${doc.title}"${section ? ` › ${section}` : ''} to reflect it.` : 'Please update the step\'s documents to reflect it.') +
       ' The step is back in Specified and goes through the gates again.';
