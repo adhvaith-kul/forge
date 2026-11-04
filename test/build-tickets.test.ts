@@ -148,3 +148,9 @@ test('Work mode off: Build\'s and the CTO\'s empty states say so, with Turn on (
   assert.match(read('components/build/Team.tsx'), /\(workMode[\s\S]*?<WorkModeOff/);
   assert.match(read('components/build/Cto.tsx'), /\) : \(\s*<WorkModeOff className="bc-off"/);
 });
+
+test('merge box folds passed lines into one expandable "n passed" row (GitHub); waiting and failed lines always show', () => {
+  const src = fs.readFileSync(path.join(web, 'components/build/TicketView.tsx'), 'utf8');
+  assert.match(src, /className="tv-checks-toggle" aria-expanded=\{showPassed\}/);
+  assert.match(src, /box\.lines\.filter\(l => showPassed \|\| l\.state !== 'passed'\)/);
+});

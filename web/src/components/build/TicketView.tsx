@@ -303,6 +303,8 @@ function MergeDecision({ m }: { m: MergeCard }) {
   const ready = box.state === 'ready';
   const done = () => { void refreshTickets().catch(() => {}); void loadReview().catch(() => {}); void loadInbox().catch(() => {}); };
   const open = box.lines.filter(l => l.state !== 'passed');
+  const passed = box.lines.filter(l => l.state === 'passed');
+  const [showPassed, setShowPassed] = useState(false);
   const approve = async () => {
     const ok = await confirmAction({
       title: ready ? `Merge “${m.ticketTitle}”?` : box.state === 'waiting' ? `Merge without ${box.waitingFor.length ? box.waitingFor.join(' and ') : 'the checks'}?` : `Merge “${m.ticketTitle}” anyway?`,
@@ -346,7 +348,16 @@ function MergeDecision({ m }: { m: MergeCard }) {
       </div>
       {box.lines.length > 0 && (
         <ul className="tv-checks" aria-label="Checks, reviews and reasons">
-          {box.lines.map(l => (
+          {/* GitHub's merge box: passed lines fold into one "✓ n passed" row; waiting and failed lines always show. */}
+          {passed.length > 0 && (
+            <li className="is-passed">
+              <StateGlyph state="done" label="Passed" />
+              <LinkButton look="inline" muted className="tv-checks-toggle" aria-expanded={showPassed} onClick={() => setShowPassed(v => !v)}>
+                {passed.length} passed<Icon name={showPassed ? 'chevronDown' : 'chevron'} size={12} />
+              </LinkButton>
+            </li>
+          )}
+          {box.lines.filter(l => showPassed || l.state !== 'passed').map(l => (
             <li key={l.text} className={`is-${l.state}`}>
               <StateGlyph state={l.state === 'passed' ? 'done' : l.state === 'failed' ? 'failed' : 'attention'}
                 label={l.state === 'passed' ? 'Passed' : l.state === 'failed' ? 'Failed' : l.state === 'waiting' ? 'Waiting' : 'Needs your approval'} />
