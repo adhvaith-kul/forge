@@ -623,7 +623,8 @@ views (`ChatView`):
   then `outputActions`, then Full view and Close. The stage's **one strong action** lives here (Approve v4, Approve
   design…, Mark Ready with steps checked), never in the page header; at most one primary/positive button is visible per
   page state. Parts fold by **container queries on the output pane** (`cl-out`), never wrap into a second row (e.g. Plan's
-  views inline from 900px, else a `View: … ▾` select; under 680px Notes and Changed keep only icon and count). A document
+  views as pills down to a 700px output, else a `View: … ▾` select; under 900px its Changed, Proposed changes and Add fold
+  into one ⋯ menu; under 680px Notes keeps only icon and count). A document
   that is a stage's output (DocumentsTab) puts its title line in the bar too (`useInOutput()`). The conversation has no bar.
 - **Chrome budget:** an output's content starts ≤ 90px from the window's top (page bar 45 + output bar 45), in split and
   full view (`npm run check:layout` measures it, the bar's fit and the strong-button count).
@@ -921,9 +922,12 @@ Roadmap  Technical design  [Needs you 2|Held up 5|Building 5|All]        ⌕  �
   technical design and none exists), as underlined tabs in the output's one bar; the conversation is the **Engineering
   chat**. `/p/<id>/plan` (and the old `/roadmap`) open it. In chat view the header's chip says `Roadmap · 2 to mark Ready`
   (neutral), or `Roadmap · 1 blocked ●` (amber, first) while Build has stopped on any step (`outputChips.planChip`).
-- **The bar (G7: no filter row):** the views inline when the output is ≥ 900px wide (Linear's view tabs), else one
-  `View: Needs you ▾` select (the "View:" prefix and the word "Changed" drop under 680px); ⌕ opens a search field (also
-  /); **Changed n**; Add. With steps checked the bar is "n selected · **Mark Ready (k eligible)** · Clear" instead.
+- **The bar (G7: no filter row):** the views as pills (Linear's view tabs) in split and full view alike, from a 700px
+  output (A14: one fixed container breakpoint); under it one `View: Needs you ▾` select (the "View:" prefix drops under
+  680px); ⌕ opens a search field (also /; under 900px the pills show as the select while it is open); **Changed n**,
+  **Proposed changes n**, Add — under a 900px output (split view at 1440) these three fold into one **⋯ n** menu
+  (checkable Changed and Proposed changes, then Add; its trigger is pressed while a filter is on, a cyan dot while
+  something changed). With steps checked the bar is "n selected · **Mark Ready (k eligible)** · Clear" instead.
 - **Details** of a selected item open in a 320px panel beside the table inside the output (Claude's side panel) when the
   output is ≥ 900px wide, below the table otherwise — only while an item is selected. Selecting an item shows the
   Roadmap view; a document chip shows Technical design; both open the output (`revealOutput`). "Ask in the

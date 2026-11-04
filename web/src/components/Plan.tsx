@@ -24,7 +24,7 @@ import type {
   RoadmapNode, RoadmapStatus,
 } from '../types.ts';
 import {
-  Button, Checkbox, EmptyState, HelpPanel, HelpToggle, IconButton, LinkButton, Menu, MenuItem, MenuSeparator, OutputBar, OutputChip, Popover, Segmented,
+  Button, Checkbox, EmptyState, HelpPanel, HelpToggle, IconButton, LinkButton, Menu, MenuItem, MenuItemCheckbox, MenuSeparator, OutputBar, OutputChip, Popover, Segmented,
   Select, ChatLayout, useChatView, Tag, Twisty, FileIcon, Icon, confirmAction, cx,
 } from '../ui/index.ts';
 import { roadmapKind } from '../fileIcons.ts';
@@ -393,17 +393,39 @@ function RoadmapTable({ onAskTechLead, checked, setChecked }: {
                 onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); setQuery(''); setSearching(false); (e.target as HTMLInputElement).blur(); } }} />
             </label>
           ) : <IconButton size="sm" icon="search" label="Search the roadmap (/)" onClick={openSearch} />}
+          {/* Under a 900px output (split view) Changed, Proposed changes and Add fold into one menu so the views keep
+              their pills (plan.css); the menu's trigger is pressed while a filter is on. */}
+          <span className="pl-more">
+            <Menu label="Roadmap actions" placement="bottom-end" trigger={({ triggerProps }) => (
+              <Button size="sm" pressed={onlyChanged || showProposals} {...triggerProps}
+                aria-label={`Roadmap actions${changed.size ? `, ${changed.size} changed` : ''}${proposals.length ? `, ${proposals.length} proposed` : ''}`}
+                data-tip="Changed, proposed changes and Add">
+                {changed.size > 0 && <span className="pl-dot" aria-hidden="true" />}
+                <Icon name="more" size={14} />
+                {changed.size + proposals.length > 0 && <span className="pl-count">{changed.size + proposals.length}</span>}
+              </Button>
+            )}>
+              {() => <>
+                {changed.size > 0 && <MenuItemCheckbox checked={onlyChanged} onSelect={() => setOnlyChanged(v => !v)} secondary={String(changed.size)}
+                  description="Only the items changed since you last looked">Changed</MenuItemCheckbox>}
+                {proposals.length > 0 && <MenuItemCheckbox checked={showProposals} onSelect={() => setShowProposals(v => !v)} secondary={String(proposals.length)}
+                  description="Roadmap changes agents proposed">Proposed changes</MenuItemCheckbox>}
+                {(changed.size > 0 || proposals.length > 0) && <MenuSeparator />}
+                <MenuItem onSelect={() => startAdd(selected)} secondary="N">{selected ? 'Add next to the selected item' : 'Add a phase'}</MenuItem>
+              </>}
+            </Menu>
+          </span>
           {changed.size > 0 && (
-            <Button size="sm" pressed={onlyChanged} aria-pressed={onlyChanged} onClick={() => setOnlyChanged(v => !v)} aria-label={`Changed since you last looked: ${changed.size}`}
+            <Button size="sm" className="pl-wide" pressed={onlyChanged} aria-pressed={onlyChanged} onClick={() => setOnlyChanged(v => !v)} aria-label={`Changed since you last looked: ${changed.size}`}
               data-tip="Only the items changed since you last looked">
-              <span className="pl-dot" aria-hidden="true" /><span className="pl-changed-word">Changed</span><span className="pl-count">{changed.size}</span></Button>
+              <span className="pl-dot" aria-hidden="true" />Changed<span className="pl-count">{changed.size}</span></Button>
           )}
           {proposals.length > 0 && (
-            <Button size="sm" pressed={showProposals} aria-pressed={showProposals} onClick={() => setShowProposals(v => !v)}
+            <Button size="sm" className="pl-wide" pressed={showProposals} aria-pressed={showProposals} onClick={() => setShowProposals(v => !v)}
               aria-label={`Proposed changes: ${proposals.length}`} data-tip="Roadmap changes agents proposed: the room's lead decides, or you">
-              <Icon name="pr" size={14} /><span className="pl-proposed-word">Proposed changes</span><span className="pl-count">{proposals.length}</span></Button>
+              <Icon name="pr" size={14} />Proposed changes<span className="pl-count">{proposals.length}</span></Button>
           )}
-          <Button size="sm" onClick={() => startAdd(selected)} data-tip={selected ? 'Add next to the selected item (N)' : 'Add a phase (N on a row adds next to it)'}>Add</Button>
+          <Button size="sm" className="pl-wide" onClick={() => startAdd(selected)} data-tip={selected ? 'Add next to the selected item (N)' : 'Add a phase (N on a row adds next to it)'}>Add</Button>
         </>}
       </OutputBar>
       {focus && (

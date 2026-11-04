@@ -127,7 +127,14 @@ test('one-row output bars: the output fills the bar through OutputBar (a portal)
   assert.doesNotMatch(plan, /className="pl-toolbar|pl-keys/, 'no filter row under the bar; the key legend is in How to read this');
   assert.match(plan, /<OutputBar>[^]*?pl-views-inline[^]*?pl-views-select[^]*?<\/OutputBar>/);
   const css = read('styles/plan.css');
-  assert.match(css, /@container cl-out \(min-width: 900px\) \{ \.pl-views-inline \{ display: inline-flex; \} \.pl-views-select \{ display: none; \} \}/);
+  // A14: the views are pills in split and full view alike, a select only under a 700px output (a fixed breakpoint);
+  // under 900px Changed, Proposed changes and Add fold into one ⋯ menu so the pills keep their row.
+  assert.match(css, /\.pl-views-inline \{ display: inline-flex; \}\n\.pl-views-select \{ display: none; \}/);
+  assert.match(css, /@container cl-out \(max-width: 699px\) \{ \.pl-views-inline \{ display: none; \} \.pl-views-select \{ display: inline-flex; \} \}/);
+  assert.match(css, /@container cl-out \(min-width: 900px\) \{ \.pl-more \{ display: none; \} \}/);
+  assert.match(css, /@container cl-out \(max-width: 899px\) \{\n  \.cl-bar-slot > \.pl-wide \{ display: none; \}/);
+  assert.match(plan, /<span className="pl-more">\s*<Menu label="Roadmap actions"[^]*?<MenuItemCheckbox checked=\{onlyChanged\}[^]*?<MenuItemCheckbox checked=\{showProposals\}[^]*?onSelect=\{\(\) => startAdd\(selected\)\}/);
+  assert.equal((plan.match(/className="pl-wide"/g) ?? []).length, 3, 'Changed, Proposed changes and Add are the wide bar\'s buttons');
   assert.match(css, /min-height: var\(--row-lg\); \}/, 'table rows are 32px');
   assert.match(css, /@container output \(min-width: 900px\) \{ \.pl-split\.has-details \{ grid-template-columns: minmax\(0, 1fr\) 320px; \} \}/);
   // The chrome budget is measured in the browser.
