@@ -219,3 +219,9 @@ test('shortcuts: one registry, matched per platform; components read keys only t
   const groups = /const GROUPS: ShortcutGroup\[\] = \[([^\]]*)\]/.exec(settings)![1];
   for (const g of new Set(SHORTCUTS.map(s => s.group))) assert.ok(groups.includes(`'${g}'`), `group ${g} is listed`);
 });
+
+test('Accounts: Codex for agents signed in some other way says so beside Sign out (not "Not signed in")', () => {
+  const dialogs = fs.readFileSync(path.join(import.meta.dirname, '..', 'web', 'src', 'components', 'Dialogs.tsx'), 'utf8');
+  assert.match(dialogs, /other_login: \{ kind: 'review', label: 'Signed in without a ChatGPT plan' \}/);
+  assert.doesNotMatch(dialogs, /Not signed in with ChatGPT/);
+});

@@ -29,6 +29,8 @@ export type AppEvent =
   | { type: 'settings.updated'; discussionId?: undefined; what: string }
   /** A decision request was made, answered or dismissed (core/decisions.ts); the Inbox refetches. */
   | { type: 'decision.updated'; discussionId?: undefined; projectId: string }
+  /** The owner snoozed, unsnoozed or dismissed an Inbox item (core/inboxMarks.ts); the Inbox refetches. */
+  | { type: 'inbox.updated'; discussionId?: undefined; projectId: string }
   /** Run the product (server/run): a target's run changed state. */
   | { type: 'product_run.updated'; discussionId?: undefined; projectId: string; target: string; run: RunStatus }
   /** New output lines of a target's run (batched). */

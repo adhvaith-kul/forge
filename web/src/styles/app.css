@@ -46,6 +46,8 @@
 .proj-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* A project's name as a setting row's label (Budgets): its icon, then the name. */
 .proj-label { display: inline-flex; align-items: center; gap: 1ch; }
+/* The switcher: a project's "n to you" (its own Inbox count, amber like every needs-you count), before its shortcut. */
+.proj-toyou + kbd { margin-left: 1ch; }
 /* Shortcut hints inside menu rows: muted, no key-cap chrome next to a name. */
 kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); font-size: var(--text-small); }
 .lb-row:is(:focus, :focus-visible, .is-active) kbd { color: inherit; border-color: currentColor; }

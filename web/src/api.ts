@@ -7,7 +7,7 @@ import type { CodexAgentsView,
   BlockResolution, RoadmapLink, RoadmapLinkTarget, RoadmapStatus, RoadmapView, RoomView, Run, SearchResult, Source, SourceChunk, SourceHit, SourceOutline, UsageView,
   AgentEvent, AgentsView, CtoDecision, CtoMessage, CtoNote, CtoNoteLog, CtoQuestion, CtoSettings, CtoView, Ticket, TicketDetail,
   MergeCard, MergesView, TicketDiff, TicketDiffFile, RequiredReviewer, OrchSettings, AppSettingsView, DiscussionDefaults, WorkDefaults, SystemInfo, BackupInfo, StageSummary, Mockup, MockupsView,
-  InboxView, RunConfig, RunConfigInput, RunConfigLogEntry, RunConfigProposal, RunLogs, ProductRunStatus, RunTarget, RunView,
+  AllInboxView, InboxView, RunConfig, RunConfigInput, RunConfigLogEntry, RunConfigProposal, RunLogs, ProductRunStatus, RunTarget, RunView,
   BudgetsView, GlobalBudgetView, ProjectBudgetView, BudgetLogEntry, GlobalBudget, ProjectBudget, BudgetPause, PeriodLimit,
 } from './types.ts';
 import type { Appearance } from './theme.ts';
@@ -169,8 +169,16 @@ export const api = {
   roadmap: (projectId: string) => call<RoadmapView>('GET', `/projects/${projectId}/roadmap`),
   /** Explicit counts per product stage (server/http/api-stage-summary.ts); web/src/stageStatus.ts formats the lines. */
   stages: (projectId: string) => call<StageSummary>('GET', `/projects/${projectId}/stages`),
+  /** Dismiss the setup checklist for good (×). */
+  dismissSetup: (projectId: string) => call<StageSummary>('POST', `/projects/${projectId}/setup/dismiss`, {}),
   /** Everything waiting for the owner, as explicit item kinds, with per-stage counts (server/http/api-inbox.ts). */
   inbox: (projectId: string) => call<InboxView>('GET', `/projects/${projectId}/inbox`),
+  /** Every project's Inbox and each project's "n to you" (the Inbox's All projects scope, the project switcher). */
+  inboxAll: () => call<AllInboxView>('GET', '/inbox'),
+  /** Snooze an Inbox item until a time; unsnooze; dismiss (only kinds the server's table allows). Each returns the project's Inbox. */
+  snoozeInbox: (projectId: string, itemId: string, until: string) => call<InboxView>('POST', `/projects/${projectId}/inbox/snooze`, { itemId, until }),
+  unsnoozeInbox: (projectId: string, itemId: string) => call<InboxView>('POST', `/projects/${projectId}/inbox/unsnooze`, { itemId }),
+  dismissInbox: (projectId: string, itemId: string) => call<InboxView>('POST', `/projects/${projectId}/inbox/dismiss`, { itemId }),
   /** Answer an agent's decision request: an option index and an optional note (posted into its room). */
   answerDecision: (id: string, option: number, note?: string) => call<{ messageId: string }>('POST', `/decisions/${id}/answer`, { option, note }),
   dismissDecision: (id: string) => call<unknown>('POST', `/decisions/${id}/dismiss`, {}),

@@ -22,6 +22,7 @@ import { registerStageSummaryRoutes } from './http/api-stage-summary.ts';
 import { registerDesignRoutes } from './http/api-design.ts';
 import { MOCKUP_FRAME_CSP, MockupFrames, Mockups } from './core/mockups.ts';
 import { MockupNotes } from './core/mockupNotes.ts';
+import { InboxMarks } from './core/inboxMarks.ts';
 import { designTools, renderDesignContext } from './core/design.ts';
 import { Rooms, chapterSummaryTool } from './core/rooms.ts';
 import { registerRoomRoutes } from './http/api-rooms.ts';
@@ -130,6 +131,7 @@ export async function createApp(opts: AppOptions = {}) {
   const buildDocuments = new BuildDocuments({ artifacts, mockups });
   const mockupFrames = new MockupFrames(mockups);
   const mockupNotes = new MockupNotes(db, mockups);
+  const inboxMarks = new InboxMarks(db);
   const kb = new Knowledge(db);
   const roadmap = new Roadmap(db);
   const mcp = createMcpRegistry();
@@ -536,6 +538,8 @@ export async function createApp(opts: AppOptions = {}) {
           onResolved: (d, option) => { if (resolveProposal(runConfigs, runConfigs.byDecision(d.id), option)) runConfigChanged(d.projectId); },
         },
         runProposal: runConfigs,
+        marks: inboxMarks,
+        marked: projectId => bus.emit({ type: 'inbox.updated', projectId }),
       });
       registerRoadmapRoutes(r, { store, roadmap, bus, artifacts, tickets: pid => tickets.list(pid),
         proposals: { list: roadmapProposals, apply: roadmapApplier({ roadmap, artifacts, kb, store }) },

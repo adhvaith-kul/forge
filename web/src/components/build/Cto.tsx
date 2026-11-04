@@ -11,7 +11,7 @@ import {
   type CtoDecision, type InboxItem, type CtoNote, type CtoNoteLog, type CtoQuestion, type CtoView, type RunConfigProposal, type Ticket,
 } from '../../types.ts';
 import { RunConfigSummary } from '../Run.tsx';
-import { CTO_PERSON, timeLabel } from '../../lib.ts';
+import { CTO_PERSON, dateTime, timeLabel } from '../../lib.ts';
 import { StarterChips } from '../Starters.tsx';
 import { Markdown } from '../Markdown.tsx';
 import {
@@ -207,7 +207,7 @@ function CtoMessage({ item }: { item: Extract<Item, { kind: 'msg' | 'post' }> })
         {!owner && <RoleMark p={CTO_PERSON} />}
         {owner ? <span className="msg-name msg-you">You</span> : <ParticipantName className="msg-name" color={CTO_PERSON.color}>CTO</ParticipantName>}
         {!owner && <span className="msg-role">{item.kind === 'post' ? 'status update' : CTO_PERSON.roleTitle}</span>}
-        <span className="msg-time" data-tip={new Date(item.at).toLocaleString()}>{timeLabel(item.at)}</span>
+        <span className="msg-time" data-tip={dateTime(item.at)}>{timeLabel(item.at)}</span>
       </header>
       <Prose className={cx('msg-body', owner && 'is-owner')}>{owner ? <span className="pre-wrap">{item.text}</span> : <Markdown text={item.text} />}</Prose>
     </article>

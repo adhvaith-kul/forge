@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { ApiError, api, type NewParticipant } from '../api.ts';
 import { attempt, loadUsage, createProject, getState, lastModelFor, loadGroups, refreshGroup, refreshProviders, rememberModel, setState, toast, useStore } from '../store.ts';
 import type { CodexAgentsView, DefaultsProvider, Effort, Mode, ModelCatalog, OpenRouterAccountView, Participant } from '../types.ts';
-import { EFFORT_LABEL, LIMIT_RESET_LABEL, MODE_DESC, MODE_LABEL, PALETTE, ROLE_PRESETS, planLabel, providerLabel, usd } from '../lib.ts';
+import { EFFORT_LABEL, LIMIT_RESET_LABEL, MODE_DESC, MODE_LABEL, PALETTE, ROLE_PRESETS, dateTime, planLabel, providerLabel, usd } from '../lib.ts';
 import { RoleMark, RoleIconPicker, ProjectIconPicker, Button, Checkbox, Dialog, Field, Select, Status, Stepper, Tabs, confirmAction, type ListOption, type ProjectLook } from '../ui/index.ts';
 import { DEFAULT_PROJECT_COLOR, DEFAULT_PROJECT_ICON } from '../projectIcons.ts';
 import { fetchCatalog } from '../catalogs.ts';
@@ -62,13 +62,13 @@ export function ModelPicker({ provider, model, effort, onChange, compact, layout
   ];
   const modelHint = err ? <span className="error-text">Couldn't load models: {err}</span>
     : mode !== 'full' ? undefined
-      : cat ? <>{cat.source === 'static-fallback' ? 'From a built-in list (the provider did not report its models). ' : `Fetched from the provider ${new Date(cat.fetchedAt).toLocaleString()}. `}
+      : cat ? <>{cat.source === 'static-fallback' ? 'From a built-in list (the provider did not report its models). ' : `Fetched from the provider ${dateTime(cat.fetchedAt)}. `}
         <Button size="sm" onClick={() => setRefresh(r => r + 1)}>Refresh</Button></> : 'Loading models…';
   return (
     <div className={`model-picker is-${mode}`}>
       <Field label="Model" hint={modelHint}>
         <Select label="Model" value={model || null} options={modelOptions} placeholder={cat ? 'Choose a model…' : 'Loading models…'}
-          showSecondary={mode !== 'compact'} mono
+          showSecondary mono
           onChange={id => {
             const m = cat?.models.find(x => x.id === id);
             onChange(id, m?.efforts ? (m.efforts.includes(effort as Effort) ? effort : m.defaultEffort ?? null) : null);
@@ -347,7 +347,7 @@ export function AccountsPanel() {
 
 const CODEX_AGENTS_STATUS: Record<CodexAgentsView['state'], { kind: 'approved' | 'review'; label: string }> = {
   signed_in: { kind: 'approved', label: 'Signed in' }, not_signed_in: { kind: 'review', label: 'Not signed in' },
-  other_login: { kind: 'review', label: 'Not signed in with ChatGPT' }, cli_missing: { kind: 'review', label: 'Codex not installed' },
+  other_login: { kind: 'review', label: 'Signed in without a ChatGPT plan' }, cli_missing: { kind: 'review', label: 'Codex not installed' },
   error: { kind: 'review', label: 'Could not check' },
 };
 

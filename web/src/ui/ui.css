@@ -143,6 +143,9 @@ select.control, .field select, .kb-form select { padding-right: 3ch; }
 .select-chevron svg { display: none; }
 .select-chevron::before { content: ""; display: inline-block; width: 1ch; height: 1em; vertical-align: -0.15em; background: var(--ink-3); -webkit-mask: var(--chevron) center / .9em no-repeat; mask: var(--chevron) center / .9em no-repeat; transform: rotate(90deg); }
 .mono-secondary :is(.select-secondary, .lb-secondary) { font-size: var(--text-micro); }
+/* A model select's trigger reads "Name · id": the exact id after a dot, in ink-3 (docs/DESIGN.md → Agents). */
+.select-trigger.mono-secondary .select-secondary { color: var(--ink-3); }
+.select-trigger.mono-secondary .select-secondary::before { content: "· "; }
 
 /* ---------- Overlays: one framed panel + one row model (docs/DESIGN.md → Overlays) ---------- */
 .overlay-panel {

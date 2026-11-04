@@ -1,11 +1,12 @@
 // Chapters of a room (docs/ARCHITECTURE.md §6.7): the folded divider's label and the sidebar's list, from the explicit
 // records the server reports (server/core/rooms.ts ChapterView). Pure — tested in test/rooms-web.test.ts.
 import type { ChapterView } from './types.ts';
+import { dayLabel } from './lib.ts';
 
 /** "31 Oct" (local time, like the server's fallback title). */
 export function chapterDate(iso: string): string {
   const at = new Date(iso);
-  return `${at.getDate()} ${at.toLocaleString('en-GB', { month: 'short' })}`;
+  return dayLabel(at, at);  // the chapter's own year as "now": the day and month only, like the server's title
 }
 
 /** The chapter's title as shown: the confirmed one; while it waits for the owner, the proposal or "Chapter n". */

@@ -7,10 +7,11 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { api } from '../../api.ts';
 import { attempt, loadInbox, loadReview, openSpecLink, openStage, openTicket, refreshTickets, selectRoadmapItem, selectWorkNode, toast, useStore } from '../../store.ts';
-import type { AgentNode, Attempt, CtoQuestion, InboxItem, MergeCard, OutputTimelineEntry, QaRunView, RequiredReviewer, Ticket, TicketDetail, TicketLogEntry } from '../../types.ts';
+import type { AgentNode, Attempt, CtoQuestion, InboxItem, MergeCard, OutputTimelineEntry, QaRunView, RequiredReviewer, ReviewerKind, Ticket, TicketDetail, TicketLogEntry } from '../../types.ts';
 import { timeLabel } from '../../lib.ts';
 import { Markdown } from '../Markdown.tsx';
-import { reviewerLabel } from '../Merge.tsx';
+import { REVIEWER_PROVIDER, reviewerLabel } from '../Merge.tsx';
+import { ModelName } from '../ModelName.tsx';
 import { QuestionCard } from './Cto.tsx';
 import { AgentReply } from './AgentReply.tsx';
 import { CodeDiff } from './CodeDiff.tsx';
@@ -476,8 +477,8 @@ function ReviewsTab({ t, detail, stamp }: { t: Ticket; detail: TicketDetail | nu
   const keyOf = (r: { reviewer: string; role: string | null }) => r.role ?? r.reviewer;
   const reviews = out?.reviews ?? [];
   const rows = [
-    ...required.map(q => ({ key: q.key, label: reviewerLabel({ reviewer: q.kind, role: q.role }), model: q.model, review: reviews.filter(r => keyOf(r) === q.key).at(-1) })),
-    ...reviews.filter(r => !required.some(q => q.key === keyOf(r))).map(r => ({ key: `x:${r.id}`, label: reviewerLabel(r), model: r.model, review: r })),
+    ...required.map(q => ({ key: q.key, label: reviewerLabel({ reviewer: q.kind, role: q.role }), provider: REVIEWER_PROVIDER[q.kind], model: q.model, review: reviews.filter(r => keyOf(r) === q.key).at(-1) })),
+    ...reviews.filter(r => !required.some(q => q.key === keyOf(r))).map(r => ({ key: `x:${r.id}`, label: reviewerLabel(r), provider: REVIEWER_PROVIDER[r.reviewer as ReviewerKind] ?? '', model: r.model, review: r })),
   ];
   return (
     <div className="tv-reviews">
@@ -494,7 +495,7 @@ function ReviewsTab({ t, detail, stamp }: { t: Ticket; detail: TicketDetail | nu
                   <div className="tv-review-line">
                     <StateGlyph state={glyph} />
                     <strong className="tv-review-who">{r.label}</strong>
-                    <span className="hint">{r.model}</span>
+                    <span className="hint"><ModelName provider={r.provider} id={r.model} /></span>
                     <span className={cx('tv-review-word', !v && 'is-attention')}>{word}</span>
                     {v?.flaggedForOwner && <Tag tone="warn" tip={v.flagReason ?? undefined}>flagged for you</Tag>}
                     {v && v.findings.length > 0 && <span className="hint">{v.findings.length} finding{v.findings.length === 1 ? '' : 's'}</span>}
@@ -667,7 +668,7 @@ function OutputEntry({ o }: { o: OutputTimelineEntry }) {
       {o.reviews.map(r => (
         <p key={r.id} className="tp-review">
           <StateGlyph state={r.verdict === 'approve' ? 'done' : r.verdict === 'request_changes' || r.verdict === 'failed' ? 'failed' : 'running'} />
-          <span className="tp-review-who">{reviewerLabel(r)}</span> <span className="hint">{r.model}</span> · {VERDICT_WORD[r.verdict ?? 'pending']}
+          <span className="tp-review-who">{reviewerLabel(r)}</span> <span className="hint"><ModelName provider={REVIEWER_PROVIDER[r.reviewer as ReviewerKind] ?? ''} id={r.model} /></span> · {VERDICT_WORD[r.verdict ?? 'pending']}
           {r.findings.length > 0 && <span className="hint"> · {r.findings.length} finding{r.findings.length === 1 ? '' : 's'}</span>}
         </p>
       ))}

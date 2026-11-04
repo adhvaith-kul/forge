@@ -5,7 +5,7 @@
 // Nothing here infers a topic change or reads a model's prose.
 import { nowIso } from '../db/index.ts';
 import type { Effort, ProviderId } from '../providers/types.ts';
-import { type ChapterState, type Discussion, type Group, type GroupStage, type Participant, type Store, GROUP_STAGES } from './store.ts';
+import { type ChapterState, type Discussion, type Group, type GroupStage, type Participant, type Store, GROUP_STAGES, MONTHS } from './store.ts';
 import type { Artifacts } from './artifacts.ts';
 import type { Knowledge } from './knowledge.ts';
 import type { AppTool } from './tools.ts';
@@ -426,5 +426,5 @@ const clean = (v: unknown, max: number) => (typeof v === 'string' ? v.replace(/\
 /** "31 Oct" (deterministic, local time). */
 export function dateLabel(iso: string): string {
   const at = new Date(iso);
-  return `${at.getDate()} ${at.toLocaleString('en-GB', { month: 'short' })}`;
+  return `${at.getDate()} ${MONTHS[at.getMonth()]}`;
 }
