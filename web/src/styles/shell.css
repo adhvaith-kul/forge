@@ -292,6 +292,9 @@
 .inbox-meta > span { flex: none; }
 .inbox-meta > span + span::before { content: "·"; margin-right: 1ch; }
 .inbox-meta > .inbox-detail { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* All projects: the where starts with the item's project, its 14px icon then its name (the switcher's look, smaller). */
+.inbox-project { display: inline-flex; align-items: center; gap: .5ch; }
+.inbox-project > .pm { width: 14px; height: 14px; flex: none; }
 .inbox-actions { display: flex; align-items: center; gap: 8px; flex: none; }
 /* What opens under a row (an answer, a proposed item) lines up with the title column. */
 .inbox-answer { padding: 0 8px 12px calc(12px + 136px + 12px); display: flex; flex-direction: column; gap: var(--s-2); }

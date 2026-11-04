@@ -91,14 +91,20 @@ export function stageOfPath(path: string): StageId | undefined {
 }
 
 
-/** The Inbox (/p/<project>/inbox, optionally ?stage=<stage>): everything waiting for the owner (server/http/api-inbox.ts). */
-export type InboxFilter = 'all' | StageId;
-export const INBOX_FILTERS: InboxFilter[] = ['all', ...STAGES];
-export const inboxPath = (projectId: string, filter: InboxFilter = 'all') => `/p/${enc(projectId)}/inbox${filter !== 'all' ? `?stage=${filter}` : ''}`;
+/**
+ * The Inbox (/p/<project>/inbox, optionally ?stage=<stage>, or ?view=snoozed for the items the owner snoozed): everything
+ * waiting for the owner (server/http/api-inbox.ts).
+ */
+export type InboxFilter = 'all' | StageId | 'snoozed';
+export const INBOX_FILTERS: InboxFilter[] = ['all', ...STAGES, 'snoozed'];
+export const inboxPath = (projectId: string, filter: InboxFilter = 'all') =>
+  `/p/${enc(projectId)}/inbox${filter === 'snoozed' ? '?view=snoozed' : filter !== 'all' ? `?stage=${filter}` : ''}`;
 export const INBOX_RE = /^\/p\/([^/]+)\/inbox\/?$/;
 export const inboxFilterFromSearch = (search: string): InboxFilter => {
-  const v = new URLSearchParams(search).get('stage');
-  return v && (INBOX_FILTERS as string[]).includes(v) ? v as InboxFilter : 'all';
+  const q = new URLSearchParams(search);
+  if (q.get('view') === 'snoozed') return 'snoozed';
+  const v = q.get('stage');
+  return v && (STAGES as string[]).includes(v) ? v as InboxFilter : 'all';
 };
 /** The Library (/p/<project>/library/<tab>): knowledge, every document with its versions, and sources. */
 export type LibraryTab = 'knowledge' | 'documents' | 'sources';
