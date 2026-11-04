@@ -41,11 +41,11 @@
 .page-head-meta { flex: none; font-weight: var(--w-regular); font-size: var(--text-small); color: var(--ink-3); }
 /* View tabs: text, the current one in ink with a 2px sand rule on the header's bottom edge. */
 .page-head-views { flex: none; align-self: stretch; display: flex; }
-.page-head .segmented { align-self: stretch; height: auto; gap: var(--sx-4); padding-left: var(--sx-2); }
-.page-head .segmented button { position: relative; height: 100%; padding: 0 .25ch; border-radius: 0; background: none; color: var(--ink-3); font-weight: var(--w-regular); }
-.page-head .segmented button:hover:not(:disabled):not([aria-checked="true"]) { background: none; color: var(--ink); }
-.page-head .segmented button[aria-checked="true"] { background: none; color: var(--ink); }
-.page-head .segmented button[aria-checked="true"]::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; background: var(--accent); }
+.page-head-views .segmented { align-self: stretch; height: auto; gap: var(--sx-4); padding-left: var(--sx-2); }
+.page-head-views .segmented button { position: relative; height: 100%; padding: 0 .25ch; border-radius: 0; background: none; color: var(--ink-3); font-weight: var(--w-regular); }
+.page-head-views .segmented button:hover:not(:disabled):not([aria-checked="true"]) { background: none; color: var(--ink); }
+.page-head-views .segmented button[aria-checked="true"] { background: none; color: var(--ink); }
+.page-head-views .segmented button[aria-checked="true"]::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; background: var(--accent); }
 .page-head-spacer { flex: 1 1 0; min-width: 0; }
 /* Every control in a bar is one height, 28px (Claude Code's top bar), and bars keep an 8px inset on the right (Claude's). */
 :is(.page-head, .cl-bar, .sv-panel-head) :is(.btn-sm, .chip, .select-trigger.is-sm) { height: var(--row); }
@@ -305,8 +305,8 @@
 .inbox-meta > span + span::before { content: "·"; margin-right: 1ch; }
 .inbox-meta > .inbox-detail { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 /* All projects: the where starts with the item's project, its 14px icon then its name (the switcher's look, smaller). */
-.inbox-project { display: inline-flex; align-items: center; gap: .5ch; }
-.inbox-project > .pm { width: 14px; height: 14px; flex: none; }
+.inbox-meta > .inbox-where { display: inline-flex; align-items: center; gap: .5ch; }
+.inbox-where > .pm { width: 14px; height: 14px; flex: none; }
 .inbox-actions { display: flex; align-items: center; gap: 8px; flex: none; }
 /* What opens under a row (an answer, a proposed item) lines up with the title column. */
 .inbox-answer { padding: 0 8px 12px calc(12px + 136px + 12px); display: flex; flex-direction: column; gap: var(--s-2); }
@@ -381,9 +381,9 @@
   background: var(--canvas); color: var(--ink); font-size: var(--text-ui); }
 .find-input:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
 .find-count { min-width: 10ch; padding: 0 4px; font-size: var(--text-small); color: var(--ink-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
-/* Matches in the info colour (a search state, cyan; amber stays needs-you): every match a light tint, the current one stronger. */
+/* Matches in the info colour (a search state, cyan; amber stays needs-you): every match a light tint, the current one stronger and underlined in the info colour. */
 ::highlight(find-match) { background-color: var(--find-match); color: inherit; }
-::highlight(find-current) { background-color: var(--find-current); color: var(--ink); }
+::highlight(find-current) { background-color: var(--find-current); color: var(--ink); text-decoration: underline 2px var(--info); text-underline-offset: 3px; }
 
 /* ---------- narrow windows: the page header's sidebar button (the sidebar is an overlay) ---------- */
 @media (max-width: 900px) { .page-head-sidebar { display: inline-grid; } }

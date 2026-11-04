@@ -52,7 +52,7 @@ test('Inbox page: the scope switch (This project · All projects), the Snoozed t
   assert.match(inbox, /Pick a date…/);
   assert.match(inbox, /\{item\.dismissable && item\.kind !== 'agent_failed' &&/, 'Dismiss follows the server\'s per-kind table');
   // All projects: the project leads the where; another project's item acts in place only for the explicit kinds.
-  assert.match(inbox, /<span className="inbox-project"><ProjectMark p=\{project\} \/>\{project\.name\} › <\/span>/);
+  assert.match(inbox, /<span className="inbox-where"><ProjectMark p=\{project\} \/><span>\{project\.name\} › \{whereLabel\(item\)\}<\/span><\/span>/);
   assert.match(inbox, /const ACTS_IN_PLACE = new Set<InboxKind>\(\['chapter_title', 'document_version', 'knowledge', 'decision', 'cto_question', 'agent_failed'\]\)/);
   const store = read('store.ts');
   assert.match(store, /readPref<string>\('inbox\.scope', 'project'\) === 'all' \? 'all' : 'project'/, 'the scope is remembered');

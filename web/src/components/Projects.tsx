@@ -49,7 +49,7 @@ export function ProjectSwitcher({ onNewProject, onSettings }: {
   const here = useStore(s => inboxCount(s));
   const toYou = (id: string) => (id === current?.id ? here : byProject?.[id] ?? 0);
   return (
-    <Menu label="Projects" placement="bottom-start" width={280} trigger={({ triggerProps, open }) => (
+    <Menu label="Projects" placement="bottom-start" width={320} trigger={({ triggerProps, open }) => (
       <CrumbButton className="proj-switch" {...triggerProps} aria-label={`Project: ${name}`} data-tip="Switch project"
         onClick={() => {
           triggerProps.onClick();
