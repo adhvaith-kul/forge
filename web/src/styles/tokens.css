@@ -11,8 +11,8 @@
   --info-tint: color-mix(in srgb, var(--info-fill) var(--tint-pct), var(--canvas));
   --danger-tint: color-mix(in srgb, var(--danger-fill) var(--tint-pct), var(--canvas));
   /* Find (⌘F): every match, and the current one, as tints of the info colour (VS Code's find widget: a light tint for every
-     match, a stronger one for the current; stated: 24% and 42% keep ink at AA on both in both modes). */
-  --find-match: color-mix(in srgb, var(--info-fill) 24%, var(--canvas));
+     match, a stronger one for the current; stated: 20% and 42% keep ink at AA on both in both modes). */
+  --find-match: color-mix(in srgb, var(--info-fill) 20%, var(--canvas));
   --find-current: color-mix(in srgb, var(--info-fill) 42%, var(--canvas));
   /* messages: the owner's own messages are raised boxes on the right; replies are plain text under a name line (Conductor) */
   --msg-hover: color-mix(in srgb, var(--ink) 3%, transparent);

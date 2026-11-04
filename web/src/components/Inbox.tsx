@@ -200,7 +200,7 @@ function InboxRow({ item, active, onActive }: { item: InboxItem; active: boolean
         <div className="inbox-main">
           <span className="inbox-title"><InboxTitle item={item} /></span>
           <span className="inbox-meta">
-            <span>{project && <span className="inbox-project"><ProjectMark p={project} />{project.name} › </span>}{whereLabel(item)}</span>
+            {project ? <span className="inbox-where"><ProjectMark p={project} /><span>{project.name} › {whereLabel(item)}</span></span> : <span>{whereLabel(item)}</span>}
             {item.snoozedUntil ? <span>until {timeLabel(item.snoozedUntil)}</span> : when && <span>{when}</span>}
             {detail && <span className="inbox-detail">{PROSE_DETAIL.has(item.kind) ? <InlineMarkdown text={detail} /> : detail}</span>}</span>
         </div>
