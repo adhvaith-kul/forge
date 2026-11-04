@@ -210,7 +210,7 @@ function DesignDocument({ documentId, view, onOpenScreen }: { documentId: string
           </table>
         </section>
       )}
-      <DocumentsTab showApprove={false} />
+      <DocumentsTab showApprove={false} stage="design" />
     </div>
   );
 }

@@ -6,7 +6,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api.ts';
 import {
-  attempt, confirmChapter, goToStage, loadInbox, loadWork, openDocVersion, openInbox, openKnowledgeItem, openSettings, openStage, openTicket, selectBuildTab,
+  approveVersion, attempt, confirmChapterWithUndo, goToStage, loadInbox, loadWork, openDocVersion, openInbox, openKnowledgeItem, openSettings, openStage, openTicket, selectBuildTab,
   openBuildSettings, openDesignApproval, selectWorkNode, setDesignView, setState, toast, useStore, type InboxFilter,
 } from '../store.ts';
 import type { CtoQuestion, InboxItem, InboxStage, RunConfigProposal } from '../types.ts';
@@ -147,10 +147,10 @@ function InboxRow({ item, active, onActive }: { item: InboxItem; active: boolean
   let action: { label: string; act: () => void; opens?: boolean } | null = null;
   switch (item.kind) {
     case 'chapter_title':
-      if (item.state === 'proposed' && item.proposedTitle) action = { label: 'Confirm', act: () => void run(async () => (await confirmChapter(item.discussionId, {})) || undefined) };
+      if (item.state === 'proposed' && item.proposedTitle) action = { label: 'Confirm', act: () => void run(async () => (await confirmChapterWithUndo(item.discussionId)) || undefined) };
       break;
     case 'document_version':
-      action = { label: `Approve v${item.number}`, act: () => void run(() => api.approveVersion(item.documentId, item.versionId), `Approved v${item.number}`) };
+      action = { label: `Approve v${item.number}`, act: () => void run(() => approveVersion(item.documentId, item.versionId, item.number)) };
       break;
     // A design is approved as a set (document version + screens) from its sheet, which lists what the approval covers.
     case 'design_version': action = { label: 'Review…', act: () => void openDesignApproval() }; break;

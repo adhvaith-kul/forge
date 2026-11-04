@@ -100,7 +100,7 @@ export function App() {
       {headerEnd && <RunSheet />}
       {connection === 'down' && <div className="conn-banner" role="status"><span className="spinner" aria-hidden="true" />Reconnecting to the local server…</div>}
       {/* Toasts: bottom-right, stacked, newest at the bottom (Linear, Vercel); clear of the message box. */}
-      {toasts.length > 0 && <div className="toasts">{toasts.map(t => <Toast key={t.id} kind={t.kind} text={t.text} />)}</div>}
+      {toasts.length > 0 && <div className="toasts">{toasts.map(t => <Toast key={t.id} kind={t.kind} text={t.text} onUndo={t.undo} />)}</div>}
       {/* A new project opens in its Product room (its rooms are created with it). */}
       {dialog?.kind === 'project' && <CreateProjectDialog onClose={close} />}
       {dialog?.kind === 'settings' && <GroupSettingsDialog onClose={close} participantId={dialog.participantId} />}

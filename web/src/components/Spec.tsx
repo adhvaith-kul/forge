@@ -18,7 +18,7 @@ import type React from 'react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError, api, download } from '../api.ts';
 import {
-  attempt, clearSpecFocus, openRoomView, selectDoc, setRoomDocument, toast, useStore, showSpec,
+  approveVersion, attempt, clearSpecFocus, openRoomView, selectDoc, setRoomDocument, setSectionNotesOpen, toast, useStore, showSpec,
 } from '../store.ts';
 import { reviewOutput } from '../chatLayouts.ts';
 import type { DocDetail, Participant, SectionChanges } from '../types.ts';
@@ -31,7 +31,8 @@ import { ChangesView } from './Changes.tsx';
 import { DocEditor, DocTitle, History, ProposalCard } from './Documents.tsx';
 import { hunkLabel, undoHunk, type Hunk } from '../docDiff.ts';
 import { docStatus } from '../docStatus.ts';
-import { plainTitle, sectionName, specBlocks, specSections } from '../specSections.ts';
+import { sectionName } from '../specSections.ts';
+import { ChangedSections, DocOutline, DocText, NotesButton, WithSectionNotes, copySectionLink, noteOn, scrollToSection, useOpenNoteCounts, useSectionFocus } from './DocSections.tsx';
 import { scrollMotion } from '../theme.ts';
 
 
@@ -42,6 +43,8 @@ export function SpecWorkspace() {
   const detail = useStore(s => s.docDetail);
   const roomDocId = useStore(s => s.roomDocId);
   const lead = useStore(s => { const r = openRoomView(s); return r?.participants.find(p => p.id === r.leadId) ?? null; });
+  const groupView = useStore(s => s.groupView);
+  const people = useMemo(() => new Map<string, Participant>((groupView?.participants ?? []).map(p => [p.id, p])), [groupView]);
 
   // The switcher: the room's document first, then the room's other documents and the project-wide ones (explicit order).
   const ordered = useMemo(() => [...docs].sort((a, b) => Number(b.id === roomDocId) - Number(a.id === roomDocId)), [docs, roomDocId]);
@@ -56,6 +59,7 @@ export function SpecWorkspace() {
   const shown = detail && detail.document.id === selected ? detail : null;
 
   return (
+    <WithSectionNotes people={people}>
     <div className="spec-scroll">
       {!shown && <OutputBar>{docs.length ? picker : <span className="pane-title">Spec</span>}</OutputBar>}
       <div className="spec-page">
@@ -65,6 +69,7 @@ export function SpecWorkspace() {
         {shown && <SpecDocument key={shown.document.id} detail={shown} picker={picker} isRoomDoc={shown.document.id === roomDocId} />}
       </div>
     </div>
+    </WithSectionNotes>
   );
 }
 
@@ -89,11 +94,12 @@ function SpecDocument({ detail, picker, isRoomDoc }: { detail: DocDetail; picker
   const pending = detail.proposals.filter(p => p.status === 'pending');
   const canReview = !!approved && !headApproved && approved.content != null && head.content != null;
 
+  // Approve, then a toast with Undo for that one approval (A5).
   const approve = async () => {
     setApproving(true);
-    const ok = await attempt(async () => { await api.approveVersion(doc.id, head.id); return true; });
+    const ok = await attempt(async () => { await approveVersion(doc.id, head.id, head.number); return true; });
     setApproving(false);
-    if (ok) { toast(`Approved v${head.number}`, 'info'); setMode('read'); }
+    if (ok) setMode('read');
   };
   const undo = async (h: Hunk) => {
     if (!approved?.content || head.content == null) return;
@@ -111,15 +117,12 @@ function SpecDocument({ detail, picker, isRoomDoc }: { detail: DocDetail; picker
   const exportAs = (which: 'head' | 'approved') => void attempt(() => download(api.exportUrl(doc.id, which), `${doc.title}.md`));
 
   /** Scroll the spec to a section (exact path) and mark it briefly; false when the head has no such section. */
-  const scrollTo = (paths: string[], flash = true) => {
-    const root = bodyRef.current;
-    if (!root) return false;
-    const els = paths.map(p => root.querySelector<HTMLElement>(`[data-path="${CSS.escape(p)}"]`)).filter((e): e is HTMLElement => !!e);
-    if (!els.length) return false;
-    els[0].scrollIntoView({ behavior: scrollMotion(), block: 'start' });
-    if (flash) for (const el of els) { el.classList.remove('is-flash'); void el.offsetWidth; el.classList.add('is-flash'); }
-    return true;
-  };
+  const scrollTo = (paths: string[], flash = true) => scrollToSection(bodyRef.current, { paths }, flash);
+  // A section link (…?doc=<id>#<anchor>): the latest version, scrolled to that section.
+  useSectionFocus(doc.id, bodyRef, mode === 'read' && viewing === 'head');
+  const noteCounts = useOpenNoteCounts(doc.id);
+  const tools = { onLink: (slug: string) => copySectionLink('define', doc.id, slug), onNote: noteOn(doc.id), notes: noteCounts,
+    onShowNotes: () => setSectionNotesOpen(true) };
 
   // A message's chip: the sections that reply changed (its record, else the versions' records), in the latest draft.
   useEffect(() => {
@@ -142,23 +145,25 @@ function SpecDocument({ detail, picker, isRoomDoc }: { detail: DocDetail; picker
   const deciding = !headApproved && mode !== 'edit' && mode !== 'history';
   return (
     <>
-      {/* The output's one bar (G7): the document (switcher), its state, the changed sections, Review changes and the
-          stage's one strong action, Approve vN; then ⋯ (ChatLayout adds Full view and Close). */}
+      {/* The output's one bar (G7), in every document's order (A4): the document (switcher), its state, the changed
+          sections … Notes n, Review changes, Edit and the stage's one strong action, Approve vN; then ⋯ (ChatLayout adds
+          Full view and Close). */}
       <OutputBar>
         {renaming ? <DocTitle id={doc.id} title={doc.title} onDone={() => setRenaming(false)} /> : picker}
         <Status kind={st.kind} dot={st.kind === 'draft'} tip={isRoomDoc ? st.tip : `${st.tip} · not this chat's document: its agents work on their own`}>{st.text}</Status>
         {!isRoomDoc && <span className="spec-other" data-tip="The agents in this chat work on its own document; this is another document of the project">Not this chat's</span>}
         {deciding && approved && <ChangedSections changes={changes} approvedNumber={approved.number} onPick={p => { setMode('read'); setViewing('head'); requestAnimationFrame(() => scrollTo([p])); }} />}
         <span className="spacer" />
-        {mode === 'edit' && <Button size="sm" pressed onClick={() => setMode('read')} data-tip="Close the editor (unsaved text is kept until you leave)">Done editing</Button>}
         {mode === 'history' && <Button size="sm" onClick={() => setMode('read')}>Back to document</Button>}
+        {mode !== 'history' && <NotesButton documentId={doc.id} />}
         {deciding && canReview && <Button size="sm" pressed={mode === 'review'} onClick={() => { setViewing('head'); if (mode !== 'review') reviewOutput(pid, 'define'); setMode(mode === 'review' ? 'read' : 'review'); }}
           data-tip={`Every change since version ${approved!.number}, with Undo per change`}>Review changes</Button>}
+        {mode !== 'history' && <Button size="sm" pressed={mode === 'edit'} onClick={() => setMode(mode === 'edit' ? 'read' : 'edit')}
+          data-tip={mode === 'edit' ? 'Close the editor (unsaved text is kept until you leave)' : 'Write a new draft version yourself'}>{mode === 'edit' ? 'Done editing' : 'Edit'}</Button>}
         {deciding && <Button size="sm" variant="positive" loading={approving} onClick={() => void approve()}
           data-tip={approved ? `Approve version ${head.number}; changes are then tracked from it` : `Version ${head.number} has never been approved`}>Approve v{head.number}</Button>}
         <Menu label="Document actions" placement="bottom-end" trigger={({ triggerProps }) => <IconButton label="Document actions" icon="more" size="sm" {...triggerProps} />}>
           {() => <>
-            {mode !== 'edit' && <MenuItem onSelect={() => setMode('edit')} description="Write a new draft version yourself">Edit</MenuItem>}
             <MenuItem onSelect={() => setRenaming(true)}>Rename…</MenuItem>
             {!isRoomDoc && <MenuItem onSelect={() => void attempt(async () => { await setRoomDocument(doc.id); toast('This is now the chat\'s document', 'info'); })}
               description="Its agents edit it, and Define opens on it">Use as this chat's document</MenuItem>}
@@ -192,8 +197,9 @@ function SpecDocument({ detail, picker, isRoomDoc }: { detail: DocDetail; picker
 
       {mode === 'read' && (
         <div className="spec-body" ref={bodyRef}>
-          <SpecOutline content={shown.content ?? ''} changes={viewing === 'head' ? changes : null} onPick={p => scrollTo([p], false)} />
-          <SpecText content={shown.content ?? ''} changes={viewing === 'head' ? changes : null} />
+          <DocOutline content={shown.content ?? ''} changes={viewing === 'head' ? changes : null} onPick={p => scrollTo([p], false)}
+            link={viewing === 'head' ? tools.onLink : undefined} />
+          <DocText content={shown.content ?? ''} changes={viewing === 'head' ? changes : null} tools={viewing === 'head' ? tools : undefined} />
         </div>
       )}
       {mode === 'review' && canReview && (
@@ -204,82 +210,6 @@ function SpecDocument({ detail, picker, isRoomDoc }: { detail: DocDetail; picker
       {mode === 'edit' && <DocEditor detail={detail} onDone={() => setMode('read')} />}
       {mode === 'history' && <History detail={detail} people={people} />}
     </>
-  );
-}
-
-/** "3 sections changed since v2 ▾": the recorded sections, each one scrolls the spec to it. */
-function ChangedSections({ changes, approvedNumber, onPick }: { changes: SectionChanges | null; approvedNumber: number; onPick: (path: string) => void }) {
-  const list = changes?.sections ?? [];
-  if (!list.length) return <span className="spec-changed-text" data-tip={`Changed since version ${approvedNumber}`}>Changed</span>;
-  const label = `${list.length} changed`;
-  const gone = list.filter(s => !s.inHead);
-  return (
-    <Menu label="Changed sections" placement="bottom-start" width={320} trigger={({ triggerProps }) => (
-      <Button size="sm" variant="more" {...triggerProps} className="spec-changed" aria-label={`${list.length} section${list.length === 1 ? '' : 's'} changed since version ${approvedNumber}`}
-        data-tip={`Sections changed since version ${approvedNumber}`}>{label}</Button>
-    )}>
-      {() => <>
-        <MenuGroup label={`Since version ${approvedNumber}`}>
-          {list.filter(s => s.inHead).map(s => (
-            <MenuItem key={s.path} onSelect={() => onPick(s.path)} secondary={versionsLabel(s.versions)}
-              description={s.change === 'added' ? 'New section' : undefined}>{sectionName(s.path)}</MenuItem>
-          ))}
-        </MenuGroup>
-        {gone.length > 0 && <MenuGroup label="No longer in the document">
-          {gone.map(s => <MenuItem key={s.path} onSelect={() => {}} disabled secondary={versionsLabel(s.versions)}>{sectionName(s.path)}</MenuItem>)}
-        </MenuGroup>}
-      </>}
-    </Menu>
-  );
-}
-
-const versionsLabel = (v: number[]) => `v${v.join(', v')}`;
-
-/** The headings of the shown version; a changed one is marked (exact path in the server's records). */
-function SpecOutline({ content, changes, onPick }: { content: string; changes: SectionChanges | null; onPick: (path: string) => void }) {
-  const secs = useMemo(() => specSections(content), [content]);
-  const changed = useMemo(() => new Map((changes?.sections ?? []).map(s => [s.path, s])), [changes]);
-  if (secs.length < 2) return <nav className="spec-outline is-empty" aria-label="Outline" />;
-  const min = Math.min(...secs.map(s => s.level));
-  return (
-    <nav className="spec-outline" aria-label="Outline">
-      <p className="spec-outline-label">Outline</p>
-      <ul>
-        {secs.map(s => {
-          const c = changed.get(s.path);
-          return (
-            <li key={`${s.start}`}>
-              <RowButton className={cx('spec-outline-row', `depth-${Math.min(3, s.level - min)}`, c && 'is-changed')} onClick={() => onPick(s.path)}
-                aria-label={`${plainTitle(s.title)}${c ? `, ${c.change === 'added' ? 'added' : 'changed'} in ${versionsLabel(c.versions)}` : ''}`}
-                data-tip={c ? `${c.change === 'added' ? 'Added' : 'Changed'} in ${versionsLabel(c.versions)}` : undefined}>
-                <span className="spec-outline-text">{plainTitle(s.title)}</span>
-                {c && <span className="spec-mark" aria-hidden="true" />}
-              </RowButton>
-            </li>
-          );
-        })}
-      </ul>
-    </nav>
-  );
-}
-
-/** The document, one block per section (cut exactly at its headings); changed sections carry a rule and their versions. */
-function SpecText({ content, changes }: { content: string; changes: SectionChanges | null }) {
-  const blocks = useMemo(() => specBlocks(content), [content]);
-  const changed = useMemo(() => new Map((changes?.sections ?? []).map(s => [s.path, s])), [changes]);
-  if (!content.trim()) return <article className="spec-text doc-content doc-prose"><p className="muted">This document is empty. Choose Edit to start writing.</p></article>;
-  return (
-    <article className="spec-text doc-content doc-prose">
-      {blocks.map((b, i) => {
-        const c = changed.get(b.path);
-        return (
-          <section key={`${i}:${b.path}`} className={cx('spec-sec', c && 'is-changed')} data-path={b.path}>
-            {c && <span className="spec-sec-tag">{c.change === 'added' ? 'Added' : 'Changed'} in {versionsLabel(c.versions)}</span>}
-            <Markdown text={b.text} />
-          </section>
-        );
-      })}
-    </article>
   );
 }
 

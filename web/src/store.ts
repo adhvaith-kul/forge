@@ -9,7 +9,7 @@ import { useSyncExternalStore } from 'react';
 import { ApiError, api, token } from './api.ts';
 import type {
   ActivityEntry, Attachment, ActivityUpdate, AppEvent, Discussion, DiscussionView, DocDetail, DocumentSummary, Effort, Group, GroupView, KbItem, Message, Participant, Project,
-  ProviderStatus, Repo, ReviewData, RoadmapEvent, RoadmapView, RoomView, Run, Source, UsageView, AgentNode, AgentsView, CtoView, Ticket, MergesView, AppSettingsView,
+  ProviderStatus, SectionNote, Repo, ReviewData, RoadmapEvent, RoadmapView, RoomView, Run, Source, UsageView, AgentNode, AgentsView, CtoView, Ticket, MergesView, AppSettingsView,
   InboxView,
 } from './types.ts';
 import { connectAppearanceSaver, receiveAppearance, scrollMotion } from './theme.ts';
@@ -95,6 +95,14 @@ export interface State {
    * `sections` absent: the versions' recorded sections from..to are used. `n` makes each request distinct.
    */
   specFocus: { artifactId: string; versionId: string; fromVersionId?: string; sections?: string[]; n: number } | null;
+  /** A section link was opened (?doc=<id>#<anchor>): the document scrolls to that section once shown, then clears it. */
+  sectionFocus: { documentId: string; slug: string } | null;
+  /** The selected document's notes on sections (spec and technical design; B4), loaded with it. */
+  sectionNotes: { documentId: string; notes: SectionNote[] } | null;
+  /** The Notes panel beside a document is open (the owner's choice, remembered in this browser). */
+  sectionNotesOpen: boolean;
+  /** The section the Notes panel writes on (a section's Add note), or null. */
+  noteTarget: { documentId: string; section: string } | null;
   /** When set, the Mockups tab opens this screen (and version) of this design document (from a message's mockup chip). */
   mockupFocus: { documentId: string; screen: string; version: number } | null;
   /** The window's width (CSS px): it decides how the sidebar sits (layout.ts). */
@@ -180,7 +188,7 @@ export interface State {
 const SLICE_KEYS = ['selectedGroupId', 'selectedDiscussionId', 'groupView', 'discussionView', 'rooms', 'chaptersOpen', 'chapterMessages', 'chapterJump',
   'live', 'activity', 'review',
   'sources', 'repos', 'ghAvailable', 'docs', 'selectedDocId', 'docDetail', 'kb', 'paneGroupId', 'docFocus', 'mockupFocus',
-  'roomDocId', 'specFocus', 'roadmap', 'roadmapEvents', 'roadmapProposals', 'roadmapFocus', 'roadmapSelected', 'roadmapStage', 'kbFocus', 'work', 'workSelected', 'workTicket', 'stages',
+  'roomDocId', 'specFocus', 'sectionFocus', 'sectionNotes', 'noteTarget', 'roadmap', 'roadmapEvents', 'roadmapProposals', 'roadmapFocus', 'roadmapSelected', 'roadmapStage', 'kbFocus', 'work', 'workSelected', 'workTicket', 'stages',
   'inbox', 'stageSummary'] as const;
 type SliceKey = typeof SLICE_KEYS[number];
 type Slice = Pick<State, SliceKey>;
@@ -189,14 +197,14 @@ const blankSlice = (projectId: string | null): Slice => ({
   selectedGroupId: null, selectedDiscussionId: null, groupView: null, discussionView: null, rooms: null, chaptersOpen: [], chapterMessages: {}, chapterJump: null,
   live: {}, activity: {},
   review: null, sources: [], repos: [], ghAvailable: false, docs: [], selectedDocId: null, docDetail: null, kb: [], paneGroupId: null, docFocus: null, mockupFocus: null,
-  roomDocId: null, specFocus: null, roadmap: null, roadmapEvents: null, roadmapProposals: [], roadmapFocus: null, roadmapSelected: null,
+  roomDocId: null, specFocus: null, sectionFocus: null, sectionNotes: null, noteTarget: null, roadmap: null, roadmapEvents: null, roadmapProposals: [], roadmapFocus: null, roadmapSelected: null,
   roadmapStage: projectId ? readPref<PlanFilter>(`roadmap.stage.${projectId}`, 'all') : 'all', kbFocus: null, work: null, workSelected: null,
   workTicket: null, stages: null, inbox: null, stageSummary: null,
 });
 
 let state: State = {
   projects: [], archivedProjects: null, activeProjectId: null, groupsByProject: {}, optimistic: [], providers: [], designTick: 0, composerPrefill: null,
-  connection: 'connecting', sidebarOpen: false, sidebar: parseSidebar(readPref<unknown>('sidebar', null)), toasts: [], loaded: false, paneProjectId: null, ...blankSlice(null),
+  connection: 'connecting', sidebarOpen: false, sidebar: parseSidebar(readPref<unknown>('sidebar', null)), toasts: [], sectionNotesOpen: readPref<boolean>('doc.notes', false), loaded: false, paneProjectId: null, ...blankSlice(null),
   windowW: typeof window === 'undefined' ? 1440 : window.innerWidth,
   roadmapChangesOpen: false,
   appView: typeof location === 'undefined' ? 'main' : !isKnownPath(location.pathname) ? 'notfound' : location.pathname === USAGE_PATH ? 'usage'
@@ -266,7 +274,7 @@ export function useStore<T>(sel: (s: State) => T): T {
   return useSyncExternalStore(cb => { listeners.add(cb); return () => listeners.delete(cb); }, () => sel(state));
 }
 
-export interface Toast { id: number; kind: 'error' | 'info'; text: string }
+export interface Toast { id: number; kind: 'error' | 'info'; text: string; /** An Undo button (toastUndo). */ undo?: () => void }
 /** How long a toast stays, and how many stack at once (the oldest leaves first; Linear's and Vercel's stacks). */
 const TOAST_MS = 5000;
 const TOASTS_MAX = 3;
@@ -277,6 +285,32 @@ export function toast(text: string, kind: 'error' | 'info' = 'error') {
   const id = ++toastSeq;
   setState({ toasts: [...state.toasts, { id, kind, text }].slice(-TOASTS_MAX) });
   setTimeout(() => dismissToast(id), TOAST_MS);
+}
+/** How long a one-click action's toast offers Undo (Linear, Gmail); the server allows the same window (core/approvals.ts). */
+export const UNDO_WINDOW_MS = 10_000;
+/**
+ * A done action's toast with Undo for UNDO_WINDOW_MS (docs/DESIGN.md → Undo): Undo dismisses the toast and runs `undo`
+ * (its failure, e.g. the server's refusal with the reason, shows as an error toast).
+ */
+export function toastUndo(text: string, undo: () => Promise<unknown>) {
+  const id = ++toastSeq;
+  const run = () => { dismissToast(id); void attempt(undo); };
+  setState({ toasts: [...state.toasts, { id, kind: 'info' as const, text, undo: run }].slice(-TOASTS_MAX) });
+  setTimeout(() => dismissToast(id), UNDO_WINDOW_MS);
+}
+/** Approve a document version, then a toast with Undo for that one approval (a design document's has none: the server refuses it). */
+export async function approveVersion(docId: string, versionId: string, number: number, opts: { undo?: boolean } = {}) {
+  const v = await api.approveVersion(docId, versionId);
+  const text = `Approved v${number}`;
+  if (v.approvalId && opts.undo !== false) toastUndo(text, async () => { await api.undoApproval(docId, v.approvalId!); toast(`Approval of v${number} undone`, 'info'); });
+  else toast(text, 'info');
+  return v;
+}
+/** Confirm a chapter's proposed title, then a toast with Undo (it waits for confirmation again). */
+export async function confirmChapterWithUndo(id: string, body: { title?: string; summary?: string; skip?: boolean } = {}) {
+  const ok = await confirmChapter(id, body);
+  if (ok) toastUndo('Chapter confirmed', async () => { await api.undoConfirmChapter(id); await loadRooms(); });
+  return ok;
 }
 export function dismissToast(id: number) {
   if (state.toasts.some(t => t.id === id)) setState({ toasts: state.toasts.filter(t => t.id !== id) });
@@ -588,6 +622,28 @@ export async function selectDoc(id: string | null) {
   if (!id) return;
   const detail = await api.document(id);
   if (state.selectedDocId === id && state.paneProjectId === pid) setState({ docDetail: detail });
+  if (NOTE_KINDS.includes(detail.document.kind)) void loadSectionNotes(id).catch(() => {});
+  else if (state.selectedDocId === id) setState({ sectionNotes: null });
+}
+
+/** The document kinds with notes on sections (server/core/sectionNotes.ts NOTE_DOC_KINDS). */
+export const NOTE_KINDS: readonly string[] = ['spec', 'tech'];
+export async function loadSectionNotes(documentId: string) {
+  const { notes } = await api.sectionNotes(documentId);
+  if (state.selectedDocId === documentId) setState({ sectionNotes: { documentId, notes } });
+}
+/** Show or hide the Notes panel beside the document. */
+export function setSectionNotesOpen(open: boolean) { writePref('doc.notes', open); setState({ sectionNotesOpen: open }); }
+/** A section's Add note: the panel opens with its box on that section. */
+export function addNoteOn(documentId: string, section: string) { setSectionNotesOpen(true); setState({ noteTarget: { documentId, section } }); }
+export function clearSectionFocus() { setState({ sectionFocus: null }); }
+/**
+ * A section's link (B4): the stage's page with the document and the section's anchor —
+ * /p/<project>/<stage>?doc=<document>#<anchor>. Opening it opens the document scrolled to that section.
+ */
+export function sectionLink(stage: 'define' | 'design' | 'plan', documentId: string, slug: string) {
+  const pid = state.activeProjectId ?? '';
+  return `${location.origin}/p/${encodeURIComponent(pid)}/${stage}?doc=${encodeURIComponent(documentId)}#${encodeURIComponent(slug)}`;
 }
 
 export async function loadKb() {
@@ -1060,6 +1116,12 @@ export function currentStage(s: Pick<State, 'appView'> & Partial<Pick<State, 'gr
  * and the URLs from before the stages (/roadmap → /plan, /work → /build, /define → the discussion), which are replaced.
  * Returns false when the URL is not a stage URL.
  */
+/** The open stage shows the linked document, and its view scrolls to the section with that anchor (sectionFocus). */
+async function openSectionLink(documentId: string, slug: string) {
+  showStageDocument();
+  setState({ docFocus: null, sectionFocus: slug ? { documentId, slug } : null });
+  await selectDoc(documentId);
+}
 async function openStageFromUrl(path: string): Promise<boolean> {
   const inbox = INBOX_RE.exec(path);
   const library = libraryFromPath(path);
@@ -1079,11 +1141,14 @@ async function openStageFromUrl(path: string): Promise<boolean> {
   const design = designProjectFromPath(path);
   const projectId = define ? decodeURIComponent(define[1]) : work?.projectId ?? plan ?? design;
   if (!projectId) return false;
+  // A section link (sectionLink): ?doc=<document>#<anchor> on a room stage's URL — read before the URL is replaced.
+  const linkDoc = (define || design || plan) ? new URLSearchParams(location.search).get('doc') : null;
+  const linkSlug = linkDoc ? decodeURIComponent(location.hash.slice(1)) : '';
   await attempt(async () => {
     if (projectId !== state.activeProjectId) await switchProject(projectId, undefined, { history: 'none' });
     // /define and /design open that stage's room (the URL becomes the room's current chapter).
-    if (define) { await openRoom(projectId, 'define', 'replace'); return; }
-    if (design) { await openRoom(projectId, 'design', 'replace'); return; }
+    if (define) { await openRoom(projectId, 'define', 'replace'); if (linkDoc) await openSectionLink(linkDoc, linkSlug); return; }
+    if (design) { await openRoom(projectId, 'design', 'replace'); if (linkDoc) await openSectionLink(linkDoc, linkSlug); return; }
     if (work) {
       setState({ appView: 'work', buildTab: work.tab, ...(work.tab === 'agents' ? { workSelected: work.nodeId } : work.tab === 'tickets' ? { workTicket: work.ticketId } : {}) });
       if (work.legacy) history.replaceState(null, '', buildPath(projectId, work.tab, work.tab === 'agents' ? work.nodeId : work.ticketId));
@@ -1094,8 +1159,9 @@ async function openStageFromUrl(path: string): Promise<boolean> {
       // PLAN: /plan (and the old /roadmap) open the Engineering room's page on the Roadmap view.
       const filter = planFilterFromSearch(location.search);
       if (filter) setRoadmapStage(filter);
-      setPlanView('roadmap');
+      setPlanView(linkDoc ? 'tech' : 'roadmap');
       await openRoom(projectId, 'plan', 'replace');
+      if (linkDoc) await openSectionLink(linkDoc, linkSlug);
       void loadRoadmap().catch(() => {});
     }
   });

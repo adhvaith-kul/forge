@@ -1,9 +1,10 @@
 import type React from 'react';
 // Documents: a room's durable documents (versioned, with proposals and diffs) — Define's Spec view, Design's Document
 // view and Plan's Technical design tab show them.
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError, api, download } from '../api.ts';
-import { attempt, clearDocFocus, openMessage, openRoomView, selectDoc, toast, useStore } from '../store.ts';
+import { NOTE_KINDS, approveVersion, attempt, clearDocFocus, openMessage, openRoomView, selectDoc, setSectionNotesOpen, toast, useStore } from '../store.ts';
+import { ChangedSections, DocText, NotesButton, copySectionLink, noteOn, scrollToSection, useOpenNoteCounts, useSectionFocus, type DocStage } from './DocSections.tsx';
 import type { DocDetail, DocVersion, Participant, Proposal } from '../types.ts';
 import { timeLabel } from '../lib.ts';
 import {
@@ -21,9 +22,11 @@ import { docStatus } from '../docStatus.ts';
 // ------------------------------------------------------------------ documents
 
 /** The open room's documents: the picker, the selected document and its versions. Define's Spec view shows it as its main surface. */
-export function DocumentsTab({ showApprove = true }: {
+export function DocumentsTab({ showApprove = true, stage }: {
   /** false: the output's bar holds the stage's approve action (Design's "Approve design…"), so the document line has none. */
   showApprove?: boolean;
+  /** The stage whose output this is: its sections get links (…/<stage>?doc=<id>#<anchor>) and, for a spec or technical design, notes. */
+  stage?: DocStage;
 } = {}) {
   const docs = useStore(s => s.docs);
   const selected = useStore(s => s.selectedDocId);
@@ -50,7 +53,7 @@ export function DocumentsTab({ showApprove = true }: {
       {docs.length > 0 && !(detail && detail.document.id === selected) && <DocLine>{picker}</DocLine>}
       {detail && detail.document.id === selected && (focus && focus.artifactId === selected
         ? <FocusedVersion key={`${focus.fromVersionId ?? ''}:${focus.versionId}`} detail={detail} versionId={focus.versionId} fromVersionId={focus.fromVersionId} />
-        : <DocumentView key={detail.document.id} detail={detail} picker={picker} showApprove={showApprove} />)}
+        : <DocumentView key={detail.document.id} detail={detail} picker={picker} showApprove={showApprove} stage={stage} />)}
     </div>
   );
 }
@@ -68,7 +71,7 @@ function docState(headNumber?: number | null, approvedNumber?: number | null) {
   return approvedNumber === headNumber ? 'approved' : 'unapproved changes';
 }
 
-function DocumentView({ detail, picker, showApprove = true }: { detail: DocDetail; picker: React.ReactNode; showApprove?: boolean }) {
+function DocumentView({ detail, picker, showApprove = true, stage }: { detail: DocDetail; picker: React.ReactNode; showApprove?: boolean; stage?: DocStage }) {
   const groupView = useStore(s => s.groupView);
   const people = useMemo(() => new Map((groupView?.participants ?? []).map(p => [p.id, p])), [groupView]);
   const [mode, setMode] = useState<DocMode>('read');
@@ -81,7 +84,8 @@ function DocumentView({ detail, picker, showApprove = true }: { detail: DocDetai
   const status = <Status kind={st.kind} dot={st.kind === 'draft'} tip={st.tip}>{st.text}</Status>;
   const [renaming, setRenaming] = useState(false);
 
-  const approve = () => void attempt(async () => { await api.approveVersion(doc.id, head.id); toast('Approved', 'info'); });
+  // Approve, then a toast with Undo for that one approval (A5).
+  const approve = () => void attempt(() => approveVersion(doc.id, head.id, head.number));
   // D4: show changes since the last approved version (default on whenever the draft is newer than the approval).
   const canCompare = !!approved && !headApproved && approved.content != null && head.content != null;
   const [showChanges, setShowChanges] = useState(true);
@@ -103,22 +107,40 @@ function DocumentView({ detail, picker, showApprove = true }: { detail: DocDetai
   };
   const exportAs = (which: 'head' | 'approved') => void attempt(() => download(api.exportUrl(doc.id, which), `${doc.title}.md`));
   const inOutput = useInOutput();
+  // Sections: links in a stage's output; notes on the spec and the technical design (B4).
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const takesNotes = !!stage && NOTE_KINDS.includes(doc.kind);
+  const reviewing = canCompare && showChanges && viewing === 'head';
+  useSectionFocus(doc.id, bodyRef, mode === 'read' && !reviewing);
+  const noteCounts = useOpenNoteCounts(doc.id);
+  const tools = stage && viewing === 'head' ? { onLink: (slug: string) => copySectionLink(stage, doc.id, slug),
+    ...(takesNotes ? { onNote: noteOn(doc.id), notes: noteCounts, onShowNotes: () => setSectionNotesOpen(true) } : {}) } : undefined;
+  const changes = !headApproved ? detail.changes ?? null : null;
 
   return (
     <div className="doc">
-      {/* One line: the title (a document picker; Rename in ⋯ edits it in place), the status, Edit, Approve and ⋯ — in the
-          output's bar when the document is a stage's output (Design's Document, Plan's Technical design: G7), else its own row. */}
+      {/* One line in every document's order (A4): the title (a document picker; Rename in ⋯ edits it in place), the
+          status, n changed … Notes n, Review changes, Edit, Approve vN and ⋯ — in the output's bar when the document is a
+          stage's output (Design's Document, Plan's Technical design: G7), else its own row. */}
       <DocLine>
         {renaming ? <DocTitle id={doc.id} title={doc.title} onDone={() => setRenaming(false)} /> : picker}
         {status}
+        {mode === 'read' && viewing === 'head' && approved && !headApproved && <ChangedSections changes={changes} approvedNumber={approved.number}
+          onPick={p => { setShowChanges(false); requestAnimationFrame(() => scrollToSection(bodyRef.current, { paths: [p] })); }} />}
         <span className="spacer" />
-        {mode !== 'history' && (
-          <Button size="sm" pressed={mode === 'edit'} onClick={() => setMode(m => m === 'edit' ? 'read' : 'edit')}>
-            {mode === 'edit' ? 'Done' : 'Edit'}</Button>
-        )}
         {mode === 'history' && <LinkButton size="sm" className="back-link" onClick={() => setMode('read')}>Back to document</LinkButton>}
+        {takesNotes && mode !== 'history' && <NotesButton documentId={doc.id} />}
+        {mode === 'read' && viewing === 'head' && canCompare && (
+          <Button size="sm" pressed={showChanges} onClick={() => setShowChanges(v => !v)}
+            data-tip={`Every change since version ${approved!.number}, with Undo per change`}>Review changes</Button>
+        )}
+        {mode !== 'history' && (
+          <Button size="sm" pressed={mode === 'edit'} onClick={() => setMode(m => m === 'edit' ? 'read' : 'edit')}
+            data-tip={mode === 'edit' ? 'Close the editor (unsaved text is kept until you leave)' : 'Write a new draft version yourself'}>
+            {mode === 'edit' ? 'Done editing' : 'Edit'}</Button>
+        )}
         {showApprove && !headApproved && mode !== 'edit' && (
-          <Button variant="positive" size="sm" onClick={approve} data-tip={`Approve version ${head.number}`}>Approve</Button>
+          <Button variant="positive" size="sm" onClick={approve} data-tip={approved ? `Approve version ${head.number}; changes are then tracked from it` : `Version ${head.number} has never been approved`}>Approve v{head.number}</Button>
         )}
         <Menu label="Document actions" placement="bottom-end" trigger={({ triggerProps }) => (
           <IconButton label="Document actions" icon="more" size={inOutput ? 'sm' : undefined} {...triggerProps} />
@@ -145,13 +167,6 @@ function DocumentView({ detail, picker, showApprove = true }: { detail: DocDetai
         </Menu>
       </DocLine>
       {viewing === 'approved' && mode === 'read' && <p className="hint doc-note">Showing approved version {approved?.number}. <LinkButton size="sm" onClick={() => setViewing('head')}>Show latest draft</LinkButton></p>}
-      {mode === 'read' && viewing === 'head' && canCompare && (
-        <div className="doc-view-switch">
-          <Segmented label="Document view" value={showChanges ? 'changes' : 'full'} onChange={v => setShowChanges(v === 'changes')} options={[
-            { value: 'changes', label: `Changes since v${approved!.number}` }, { value: 'full', label: 'Full' },
-          ]} />
-        </div>
-      )}
 
       {pending.length > 0 && mode === 'read' && (
         <section className="proposals" aria-label="Proposed changes">
@@ -160,13 +175,9 @@ function DocumentView({ detail, picker, showApprove = true }: { detail: DocDetai
         </section>
       )}
 
-      {mode === 'read' && (
-        <div className="doc-content doc-prose">
-          {canCompare && showChanges && viewing === 'head'
-            ? <ChangesView approved={approved!.content!} head={head.content!} onUndo={h => void undo(h)} busyHunk={undoing} />
-            : shown.content?.trim() ? <Markdown text={shown.content} /> : <p className="muted">This document is empty. Choose Edit to start writing.</p>}
-        </div>
-      )}
+      {mode === 'read' && (reviewing
+        ? <div className="doc-content doc-prose"><ChangesView approved={approved!.content!} head={head.content!} onUndo={h => void undo(h)} busyHunk={undoing} /></div>
+        : <div ref={bodyRef}><DocText className="doc-sections" content={shown.content ?? ''} changes={viewing === 'head' ? changes : null} tools={tools} /></div>)}
       {mode === 'edit' && <DocEditor detail={detail} onDone={() => setMode('read')} />}
       {mode === 'history' && <History detail={detail} people={people} />}
     </div>
@@ -345,7 +356,7 @@ export function History({ detail, people }: { detail: DocDetail; people: Map<str
             ]} />
             <span className="spacer" />
             {pair.v.status !== 'approved' && (
-              <Button size="sm" onClick={() => void attempt(async () => { await api.approveVersion(detail.document.id, pair.v.id); toast('Approved', 'info'); })}>Approve version</Button>
+              <Button size="sm" onClick={() => void attempt(() => approveVersion(detail.document.id, pair.v.id, pair.v.number))}>Approve version</Button>
             )}
             {pair.v.id !== detail.head.id && (
               <Button size="sm" data-tip="Create a new latest version with this content"

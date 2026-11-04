@@ -35,6 +35,7 @@ import { is } from '../shortcuts.ts';
 import { RoomHeader, type ChatActions } from './Chat.tsx';
 import { RoomConversation } from './RoomConversation.tsx';
 import { DocumentsTab } from './Documents.tsx';
+import { WithSectionNotes } from './DocSections.tsx';
 import { PHASE_LABEL } from './build/shared.tsx';
 import { QuestionCard, asQuestion } from './build/Cto.tsx';
 import { useBlockAnswer } from './BlockAnswer.tsx';
@@ -1123,5 +1124,5 @@ function TechDesignTab({ onAsk }: { onAsk: (text: string) => void }) {
       </EmptyState>
     );
   }
-  return <div className="doc-scroll pl-tech"><DocumentsTab /></div>;
+  return <WithSectionNotes><div className="doc-scroll pl-tech"><DocumentsTab stage="plan" /></div></WithSectionNotes>;
 }

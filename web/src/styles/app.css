@@ -354,7 +354,6 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .doc-select { flex: 0 1 auto; width: auto; min-width: 12ch; margin-left: -1ch; border-color: transparent; font-weight: var(--w-strong); }
 .doc-select:hover:not(:disabled) { border-color: var(--line-strong); }
 .doc-line .status { white-space: nowrap; }
-.doc-view-switch { display: flex; }
 .doc-note { margin: 0; }
 .doc-head { display: flex; flex-direction: column; gap: var(--s-2) var(--sx-2); }
 .doc-title { flex: 1 1 16ch; min-width: 12ch; padding: 0 1ch; margin-left: -1ch; height: var(--row-xs); border: 1px solid transparent; border-radius: var(--r-control); background: transparent;
