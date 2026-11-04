@@ -46,6 +46,8 @@
 .proj-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* A project's name as a setting row's label (Budgets): its icon, then the name. */
 .proj-label { display: inline-flex; align-items: center; gap: 1ch; }
+/* The switcher: a project's "n to you" (its own Inbox count, amber like every needs-you count), before its shortcut. */
+.proj-toyou + kbd { margin-left: 1ch; }
 /* Shortcut hints inside menu rows: muted, no key-cap chrome next to a name. */
 kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); font-size: var(--text-small); }
 .lb-row:is(:focus, :focus-visible, .is-active) kbd { color: inherit; border-color: currentColor; }
@@ -212,6 +214,13 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .agent-row-facts { grid-area: facts; display: flex; flex-wrap: wrap; gap: 0 2ch; min-width: 0; font-size: var(--text-small); line-height: var(--lh-small); color: var(--ink-2); }
 .agent-row-facts > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @container welcome (max-width: 420px) { .welcome .agent-row-role { display: none; } }
+/* The accounts line (C3; only while an account this chat uses isn't ready): "Accounts  Claude · Ready   ChatGPT · Sign in"
+   under the agents, a hairline above it, in the card's small type. */
+.welcome .welcome-accounts { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--s-1) 3ch; margin: var(--s-3) 0 0; padding-top: var(--s-3);
+  border-top: 1px solid var(--line); font-size: var(--text-small); color: var(--ink); }
+.welcome-accounts-label { color: var(--ink-3); }
+.welcome-account { display: inline-flex; align-items: baseline; gap: 1ch; }
+.welcome-account-ready { color: var(--approved); }
 
 /* activity line + composer: the replies in progress (a spinner, parts divided by thin rules), then the message box */
 .activity { display: flex; align-items: center; gap: 2ch; flex: none; min-height: var(--row-lg); padding: var(--py-4) 0;
@@ -347,7 +356,6 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .doc-select { flex: 0 1 auto; width: auto; min-width: 12ch; margin-left: -1ch; border-color: transparent; font-weight: var(--w-strong); }
 .doc-select:hover:not(:disabled) { border-color: var(--line-strong); }
 .doc-line .status { white-space: nowrap; }
-.doc-view-switch { display: flex; }
 .doc-note { margin: 0; }
 .doc-head { display: flex; flex-direction: column; gap: var(--s-2) var(--sx-2); }
 .doc-title { flex: 1 1 16ch; min-width: 12ch; padding: 0 1ch; margin-left: -1ch; height: var(--row-xs); border: 1px solid transparent; border-radius: var(--r-control); background: transparent;

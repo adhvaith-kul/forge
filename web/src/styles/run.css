@@ -4,8 +4,7 @@
 /* ---------- the header's Run control: 28px buttons like every header control (shell.css), 8px apart ---------- */
 .run-ctl { display: inline-flex; align-items: center; gap: var(--gx-4); flex: none; }
 .run-ctl .btn { gap: .5ch; }
-/* The Build header's fold (build.css): ≤ 1199px each Run button shows its icon only (its aria-label keeps the name). */
-@container page (max-width: 1199px) { .build-head .run-ctl-label { display: none; } }
+/* One Run control everywhere: its buttons keep their words on every page (Build's header no longer folds them). */
 /* "● Running": the accent dot of the header's activity (HeaderActivity), hollow while it is still starting. */
 .run-ctl-live { width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--approved); }
 .run-ctl-live.is-starting { background: none; box-shadow: inset 0 0 0 1.5px var(--ink-3); }
@@ -79,3 +78,7 @@
 .control.mono { font-family: var(--font-mono); font-feature-settings: var(--ff-code); font-size: var(--text-code); }
 /* Usage › Work budgets: a project's state and its Edit budget button, 12px apart (the header's control gap), at the row's right. */
 .usage-budget-end { display: inline-flex; align-items: center; gap: var(--sx-3); flex: none; }
+
+/* The setup form's live preview under Command: "Runs: npm run dev in web" (read-only; the fields are the input). */
+.run-preview { display: block; margin-top: calc(-1 * var(--s-1)); font-size: var(--text-small); line-height: var(--lh-small); color: var(--ink-2); overflow-wrap: anywhere; }
+.run-preview code { font-size: var(--text-code-sm); color: var(--ink); }

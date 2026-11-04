@@ -369,7 +369,8 @@ test('a step with an open block is held: no CTO merge, no owner merge decision, 
   assert.equal((await api(`/projects/${s.p.id}/review`)).body.merges.length, 0);
   const approve = await api(`/tickets/${t.id}/merge`, { method: 'POST', body: { decision: 'approve', commitSha: m.commitSha } });
   assert.equal(approve.status, 409);
-  assert.match(JSON.stringify(approve.body), /is held/);
+  assert.match(JSON.stringify(approve.body), /Not merged: its roadmap step \\"Held step\\" is blocked \(spec issue: Which rule wins\?\)\. It merges once you resolve the block by answering its question in the Inbox/);
+  assert.ok(!JSON.stringify(approve.body).includes(item.id) && !JSON.stringify(approve.body).includes(t.id), 'the owner\'s copy names no ids');
   // Build's merge list shows it, marked held.
   const card = (await api(`/projects/${s.p.id}/merges`)).body.merges.find((x: any) => x.ticketId === t.id);
   assert.deepEqual(card.heldBy, { itemId: item.id, reason: 'spec_issue', questionIds: [r.questionId] });

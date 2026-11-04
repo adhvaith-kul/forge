@@ -243,6 +243,14 @@ export class Store {
     this.db.prepare('UPDATE projects SET work_mode=? WHERE id=?').run(on ? 1 : 0, id);
     return this.project(id)!;
   }
+  /** The setup checklist (migration 33): whether it is gone for good — the owner dismissed it, or its four steps were done. */
+  setupDismissed(id: string): boolean {
+    const r = this.db.prepare('SELECT setup_dismissed_at AS at FROM projects WHERE id=?').get(id) as Row | undefined;
+    return !!r?.at;
+  }
+  dismissSetup(id: string) {
+    this.db.prepare('UPDATE projects SET setup_dismissed_at=COALESCE(setup_dismissed_at, ?) WHERE id=?').run(nowIso(), id);
+  }
   /** Project that owns a discussion (used to tag live events). */
   projectOfDiscussion(discussionId: string): string | undefined {
     const r = this.db.prepare('SELECT g.project_id AS p FROM discussions d JOIN groups g ON g.id = d.group_id WHERE d.id=?').get(discussionId) as Row | undefined;
@@ -503,10 +511,13 @@ export class Store {
   }
 }
 
+/** Month names as docs/COPY.md writes dates ("3 Sep", never the en-GB locale's "Sept"). */
+export const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
 /** Deterministic default name when the owner gives no topic: "Discussion · 29 Oct, 14:05" (local time). */
 export function defaultDiscussionName(at: Date): string {
   const day = at.getDate();
-  const month = at.toLocaleString('en-GB', { month: 'short' });
+  const month = MONTHS[at.getMonth()];
   const hh = String(at.getHours()).padStart(2, '0');
   const mm = String(at.getMinutes()).padStart(2, '0');
   return `Discussion · ${day} ${month}, ${hh}:${mm}`;

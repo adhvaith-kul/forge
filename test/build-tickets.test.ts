@@ -2,10 +2,15 @@
 // parser behind Changes (web/src/unifiedDiff.ts). Pure functions over explicit fields.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { STALE_AFTER_MS, activeAgent, isStale, lastEventAt, needWord, replyBoxShown, ticketBucket, ticketGroups, ticketNeeds } from '../web/src/buildModel.ts';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { STALE_AFTER_MS, activeAgent, isStale, lastEventAt, mergeBox, mergeBoxTitle, needWord, replyBoxShown, ticketBucket, ticketGroups, ticketNeeds } from '../web/src/buildModel.ts';
+import type { MergeCard } from '../web/src/types.ts';
 import { parsePatch, shownNewLines } from '../web/src/unifiedDiff.ts';
 import type { AgentNode, InboxItem, Ticket } from '../web/src/types.ts';
 
+const web = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'web', 'src');
 const T0 = '2026-01-01T00:00:00.000Z';
 const ticket = (id: string, o: Partial<Ticket['state']> = {}, extra: Partial<Ticket> = {}): Ticket => ({
   id, projectId: 'p', roadmapItemId: `i_${id}`, title: `Ticket ${id}`, instructions: '', escalation: null, createdAt: T0, updatedAt: T0,
@@ -31,8 +36,8 @@ test('ticket groups: Needs you is exactly the Inbox items about the ticket; then
   for (const phase of ['working', 'checking', 'reviewing', 'cto_revision', 'awaiting_merge'] as const) assert.equal(ticketBucket(ticket('t', { phase }), []), 'running', phase);
   assert.equal(ticketBucket(ticket('t', { phase: 'open', attempt: 0, output: 0 }), []), 'queued', 'not started yet');
   assert.equal(ticketBucket(ticket('t', { paused: { reason: 'usage_limit', resumePhase: 'working' } }), []), 'queued', 'paused');
-  assert.equal(needWord([waiting('t'), merge('t')]), 'merge', 'a fixed priority, not the order of arrival');
-  assert.equal(needWord([waiting('t')]), 'reply');
+  assert.equal(needWord([waiting('t'), merge('t')]), 'Awaiting merge', 'a fixed priority, not the order of arrival');
+  assert.equal(needWord([waiting('t')]), 'Input needed');
   assert.equal(needWord([]), null);
 
   const groups = ticketGroups(
@@ -41,7 +46,7 @@ test('ticket groups: Needs you is exactly the Inbox items about the ticket; then
   );
   assert.deepEqual(groups.map(g => [g.bucket, g.rows.map(r => r.ticket.id)]), [['needs', ['d']], ['running', ['b']], ['queued', ['c']], ['done', ['a', 'e']]]);
   assert.equal(groups[1].rows[0].agent?.id, 'w1', 'the row names the live agent');
-  assert.equal(groups[0].rows[0].word, 'merge');
+  assert.equal(groups[0].rows[0].word, 'Awaiting merge');
 });
 
 test('a row: the active agent (waiting first, else the newest live), the last event, and a fixed stale threshold', () => {
@@ -87,4 +92,59 @@ test('parsePatch numbers git\'s unified diff lines; a cut patch drops its partia
   const cut = parsePatch('@@ -1 +1,2 @@\n+one\n+tw', true);
   assert.deepEqual(cut.hunks[0].lines.map(l => l.text), ['one'], 'the partial line is not shown as if whole');
   assert.equal(parsePatch('diff --git a/x.png b/x.png\nBinary files a/x.png and b/x.png differ\n').binary, true);
+});
+
+// The merge box (A8, GitHub's): every check, review and reason on its own line; a required reviewer that has not run
+// makes the state "Waiting for <Reviewer>" (merging is then the secondary override), never "Ready to merge".
+type Box = Pick<MergeCard, 'reasons' | 'reasonCodes' | 'reviews' | 'checks'>;
+const review = (reviewer: 'gpt' | 'claude', status: string, role: 'designer' | 'security' | null = null): MergeCard['reviews'][number] =>
+  ({ reviewer, role, model: 'm', status, findings: [], flagForOwner: false, flagReason: null });
+
+test('the merge box: a required reviewer not run is "Waiting for", passes are lines, reasons keep the server\'s text', () => {
+  const m: Box = {
+    reasons: ['The Security reviewer has not reviewed this change.', 'Touches protected path migrations/1.sql (rule "migrations/").'],
+    reasonCodes: ['reviewer_missing:security', 'protected:migrations/1.sql'],
+    reviews: [review('gpt', 'changes'), review('claude', 'approved'), review('claude', 'approved', 'designer'), review('gpt', 'approved')],
+    checks: { status: 'passed', results: [] },
+  };
+  const b = mergeBox(m);
+  assert.equal(b.state, 'waiting');
+  assert.deepEqual(b.waitingFor, ['Security']);
+  assert.equal(mergeBoxTitle(b), 'Waiting for Security');
+  assert.deepEqual(b.lines, [
+    { state: 'passed', text: 'Checks passed' },
+    { state: 'passed', text: 'ChatGPT reviewer approved' },
+    { state: 'passed', text: 'Claude reviewer approved' },
+    { state: 'passed', text: 'Designer approved' },
+    { state: 'waiting', text: 'The Security reviewer has not reviewed this change.' },
+    { state: 'approval', text: 'Touches protected path migrations/1.sql (rule "migrations/").' },
+  ]);
+  // Only approvals left: ready. A failure (and no waiting): blocked. Two missing reviewers are both named.
+  assert.equal(mergeBoxTitle(mergeBox({ ...m, reasons: [m.reasons[1]], reasonCodes: [m.reasonCodes[1]] })), 'Ready to merge');
+  const changes = mergeBox({ ...m, reasons: ['The Claude reviewer requested changes.'], reasonCodes: ['reviewer_changes:claude'], reviews: [review('claude', 'changes')] });
+  assert.deepEqual([changes.state, mergeBoxTitle(changes), changes.lines.map(l => l.state)], ['blocked', 'Merging is blocked', ['passed', 'failed']]);
+  const two = mergeBox({ ...m, reasons: ['a', 'b'], reasonCodes: ['reviewer_missing:security', 'reviewer_missing:gpt'], reviews: [] });
+  assert.equal(mergeBoxTitle(two), 'Waiting for Security and ChatGPT reviewer');
+  assert.equal(mergeBoxTitle(mergeBox({ ...m, reasons: ['CI has not finished.'], reasonCodes: ['ci_pending'], checks: null })), 'Waiting for checks');
+  // A reviewer with a reason of its own (it flagged the change) is not also listed as a pass.
+  const flagged = mergeBox({ ...m, reasons: ['The ChatGPT reviewer flagged this change for the owner.'], reasonCodes: ['reviewer_flag:gpt'] });
+  assert.ok(!flagged.lines.some(l => l.text === 'ChatGPT reviewer approved'));
+});
+
+test('the ticket header is the title, status and roadmap breadcrumb; the facts (branch, id) are labelled in Summary (A2, A9)', () => {
+  const src = fs.readFileSync(path.join(web, 'components/build/TicketView.tsx'), 'utf8');
+  const head = src.slice(src.indexOf('<header className="tv-head">'), src.indexOf('</header>'));
+  assert.doesNotMatch(head, /\{branch\}|attempt \{|specLink|designLink|<CommitHash|<Tag/, 'no repeated facts in the header');
+  assert.match(head, /Roadmap › \{item\.title\}/);
+  assert.match(src, /<dt>Branch<\/dt><dd><CopyText value=\{branch\} what="Branch name" \/><\/dd>/);
+  assert.match(src, /<dt>Ticket ID<\/dt><dd><CopyText value=\{t\.id\} what="Ticket ID" \/><\/dd>/);
+});
+
+test('Work mode off: Build\'s and the CTO\'s empty states say so, with Turn on (C4)', () => {
+  const read = (f: string) => fs.readFileSync(path.join(web, f), 'utf8');
+  assert.match(read('components/build/shared.tsx'), /title="Work mode is off"[\s\S]*?>Turn on<\/Button>/);
+  assert.match(read('components/build/shared.tsx'), /toggleWorkMode\(true\)/);
+  assert.match(read('components/build/Tickets.tsx'), /tickets\.length === 0 && \(workMode[\s\S]*?<WorkModeOff/);
+  assert.match(read('components/build/Team.tsx'), /\(workMode[\s\S]*?<WorkModeOff/);
+  assert.match(read('components/build/Cto.tsx'), /\) : \(\s*<WorkModeOff className="bc-off"/);
 });

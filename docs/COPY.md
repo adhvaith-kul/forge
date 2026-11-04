@@ -20,13 +20,13 @@ descriptions are written for models and are not covered (unless their text is sh
 
 - **Sentence case** for every label, button, heading, tab and menu item: "Close chapter", "Plan limits", "Reviews and
   merging". Proper nouns and product names keep their case (Claude, ChatGPT, OpenRouter, GitHub).
-- **Fixed verbs** for the same action everywhere: Approve, Reject, Close, Start, Stop, Retry, Edit, Undo, Save, Cancel,
+- **Fixed verbs** for the same action everywhere: Approve, Reject, Close, Start, Stop, Retry, Edit, Undo, Save, Cancel, Snooze, Unsnooze, Dismiss,
   Delete, Archive, Open, Show/Hide, Add, Remove, Confirm, Skip. Buttons start with the verb; never "OK" or "Yes".
 - **No trailing period** on labels, buttons, headings, tooltips that are a phrase, or single-line empty-state titles.
   Full sentences in body text end with a period.
 - **Numbers:** digits for counts ("3 chapters", "1 merge waiting"); singular/plural correct; no "(s)". A bare count next to
   a label is a badge, never "(3)".
-- **Times:** relative when recent ("2 min ago", "Yesterday"), then "31 Oct" / "31 Oct 2026"; clock times as "9:41 PM".
+- **Times:** relative when recent ("2 min ago", "Yesterday"), then "31 Oct" / "31 Oct 2026" (the year only outside the current one); clock times as "9:41 PM"; a full timestamp "31 Oct, 9:41 PM". Never the browser locale's format (`lib.ts` `dayLabel`, `clockTime`, `dateTime`, `timeLabel`).
 - **Model names** exactly as the provider reports them, in code style where shown as data (`claude-opus-5-5`); efforts
   capitalised as labels: Low, Medium, High.
 - **Keys** written as symbols: ⌘K, ⌥N, ⌥⌘3, Enter, Esc.
@@ -37,14 +37,26 @@ descriptions are written for models and are not covered (unless their text is sh
 
 - **Empty state:** what this area is · what fills it · the action. "No design document yet. The Designer creates it here
   when work begins, with an interactive mockup for each screen."
+  When the area is empty because something is switched off, say that first, with the switch: "Work mode is off. Once it
+  is on, the CTO creates a ticket for each Ready roadmap step. [Turn on]".
+- **Status words on a list row** (Build's tickets): the state as a status, not a bare verb — "Awaiting merge", "Needs
+  answer", "Input needed" (Linear's statuses), never "merge" or "answer" alone.
+- **Merge box states** (GitHub's): "Waiting for Security" (a required reviewer has not run) · "Merging is blocked" ·
+  "Ready to merge"; buttons "Merge without waiting…" / "Merge anyway…" (secondary, confirm) or "Approve and merge".
 - **Error:** what happened · what to do. "Couldn't load the roadmap. Check that the app is running, then retry." No raw
   stack traces, no internal codes in the sentence (machine `code` fields stay in the API).
 - **Refusal (a rule stopped an action):** the rule in plain words · how to proceed. "This step needs an approved spec
   before it can be Ready. Approve the spec, or mark it Ready without approval and give a reason."
 - **Tooltip:** a short phrase naming what the control does or what the value means; sentence case; no period.
-- **Confirm prompt:** title states the action as a question ("Turn off Work mode?"); body states the consequence; the
-  confirm button repeats the verb ("Turn off"), never "Yes".
-- **Toast:** past tense, short: "Settings saved", "Merge approved".
+- **Hints add information or say nothing.** No hint restates the control or the list beside it ("Ready is set with Mark
+  Ready below", "every gate passes" over a list of ✓, "Items you add are approved"). A clause that quotes a value
+  appears only when the value is there: never `("")`.
+- **Confirm prompt:** title states the action as a question ("Delete this note?"); body states the consequence; the
+  confirm button repeats the verb ("Delete"), never "Yes". Prefer Undo to a confirm when the action can be taken
+  back: Work mode off, Approve vN and Confirm act at once with Undo in their toast ("Turn off Work mode?" is gone).
+- **Toast:** past tense, short: "Settings saved", "Merge approved". With Undo: the done fact, then the one button
+  "Undo" ("Approved v4  Undo", "Work mode off · 2 agents stopped  Undo", "Chapter confirmed  Undo"); after Undo, the
+  reverted fact ("Approval of v4 undone", "Work mode on").
 
 ## Glossary (user-facing terms)
 
@@ -73,5 +85,5 @@ descriptions are written for models and are not covered (unless their text is sh
 ## Banned in UI text
 
 room · channel · conversation · group · discussion (say chat or chapter) · participant (say agent) · run · turn · epoch · node · root · payload · session id · seq · synthesis · synthesizer · participant id ·
-ticket id (except as data) · worktree (except in Build details) · endpoint · token (except usage tokens) · "the model"
+ticket id and branch names (except as labelled data: Summary › Details in a ticket) · bracketed ids in generated sentences (name the record by its title; agents get ids from structured fields) · worktree (except in Build details) · endpoint · token (except usage tokens) · "the model"
 (say the agent's role) · "LLM" · "AI" as a noun for an agent.

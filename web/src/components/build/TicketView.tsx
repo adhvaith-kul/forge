@@ -1,25 +1,27 @@
 // Build › Tickets › one ticket, modelled on a pull request: a header (title 20/28, state, 1 / n ↑↓ — Linear's — ⋯, ✕),
-// the decision bar (Conductor's one-line status bar, details folded) while the ticket needs the owner, then the pull
+// and the roadmap breadcrumb (GitHub's PR header; the facts are in Summary › Details), the decision bar (Conductor's
+// status bar; the merge is GitHub's merge box, one line per check) while the ticket needs the owner, then the pull
 // request's tabs with counts (GitHub's): Summary · Changes n · Reviews n · Agents n · Log.
 // Everything is an explicit record: the ticket, GET /tickets/:id (outputs, checks, reviews, QA runs, log), the merge
 // candidates, the agents, the Inbox items about this ticket (buildModel.ticketNeeds) and GET /tickets/:id/reviewers.
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { api } from '../../api.ts';
 import { attempt, loadInbox, loadReview, openSpecLink, openStage, openTicket, refreshTickets, selectRoadmapItem, selectWorkNode, toast, useStore } from '../../store.ts';
-import type { AgentNode, Attempt, CtoQuestion, InboxItem, MergeCard, OutputTimelineEntry, QaRunView, RequiredReviewer, Ticket, TicketDetail, TicketLogEntry } from '../../types.ts';
+import type { AgentNode, Attempt, CtoQuestion, InboxItem, MergeCard, OutputTimelineEntry, QaRunView, RequiredReviewer, ReviewerKind, Ticket, TicketDetail, TicketLogEntry } from '../../types.ts';
 import { timeLabel } from '../../lib.ts';
 import { Markdown } from '../Markdown.tsx';
-import { reviewerLabel } from '../Merge.tsx';
+import { REVIEWER_PROVIDER, reviewerLabel } from '../Merge.tsx';
+import { ModelName } from '../ModelName.tsx';
 import { QuestionCard } from './Cto.tsx';
 import { AgentReply } from './AgentReply.tsx';
 import { CodeDiff } from './CodeDiff.tsx';
-import { CommitHash, SHORT_SHA } from '../CommitHash.tsx';
+import { CommitHash, CopyText, SHORT_SHA } from '../CommitHash.tsx';
 import {
   Button, EmptyState, Icon, IconButton, LinkButton, Menu, MenuItem, MetaLine, SectionHeader, StateGlyph, Status, Tabs, Tag, confirmAction, cx, type StatusKind,
 } from '../../ui/index.ts';
 import { MAX_ATTEMPTS, MAX_OUTPUTS, PAUSE_LABEL, PHASE_LABEL, elapsed, fmtDuration, fmtTokens, isTerminal, useNow } from './shared.tsx';
 import { agentName, agentTask, shownState } from '../../teamModel.ts';
-import { ticketAgents, ticketNeeds } from '../../buildModel.ts';
+import { mergeBox, mergeBoxTitle, ticketAgents, ticketNeeds } from '../../buildModel.ts';
 import { openRunPanel, putStatus, useRun } from '../../runStore.ts';
 import { RUN_STATE_LABEL, isActive, ticketTarget } from '../../runModel.ts';
 
@@ -99,7 +101,6 @@ export function TicketView({ t, nav }: { t: Ticket; nav?: TicketNav | null }) {
   const agents = useMemo(() => ticketAgents(t.id, nodes), [t.id, nodes]);
   const st = phaseStatus(t, needs.length > 0);
   const item = t.item;
-  const branch = detail?.attempts.find(a => a.number === t.state.attempt)?.branch;
   // Tab counts (GitHub's): the current output's changed files and reviews (explicit fields), the ticket's agents.
   const current = detail?.outputs?.filter(o => o.attempt === t.state.attempt && o.output === t.state.output).at(-1) ?? detail?.outputs?.at(-1);
   const files = current?.filesChanged ?? null;
@@ -144,19 +145,13 @@ export function TicketView({ t, nav }: { t: Ticket; nav?: TicketNav | null }) {
           )}
           <IconButton icon="close" label="Close the ticket (Esc)" onClick={() => openTicket(null)} />
         </div>
-        <MetaLine tone="meta" className="tv-meta">
-          <Tag>{t.kind === 'docs' ? 'docs' : 'step'}</Tag>
-          {t.state.attempt > 0 && <span className="num">attempt {t.state.attempt}/{MAX_ATTEMPTS} · output {Math.max(1, t.state.output)}/{MAX_OUTPUTS}</span>}
-          {item && <LinkButton size="sm" onClick={() => { openStage('plan'); selectRoadmapItem(item.id); }}>Roadmap › {item.title}</LinkButton>}
-          {item && <Tag tip="The roadmap item's stage">{STAGE_LABEL[item.stage] ?? item.stage}</Tag>}
-          {item?.specLink && <LinkButton size="sm" onClick={() => void openSpecLink(item.specLink!.ref, item.specLink!.section ?? undefined)}>
-            Spec{item.specLink.section ? ` § ${item.specLink.section}` : ''}{item.specLink.version ? ` v${item.specLink.version}` : ''}</LinkButton>}
-          {item?.designLink && <LinkButton size="sm" onClick={() => void openSpecLink(item.designLink!.ref, item.designLink!.section ?? undefined)}>
-            Design{item.designLink.version ? ` v${item.designLink.version}` : ''}</LinkButton>}
-          {branch && <code className="tv-branch" data-tip="The attempt's branch in Assembly Line's copy of the repository">{branch}</code>}
-          {merged?.mergeCommit && <span>merged by {merged.mergedBy === 'cto' ? 'the CTO' : 'you'} as <CommitHash sha={merged.mergeCommit} /></span>}
-          {t.latest?.mergeStatus === 'ready_to_merge' && <span>ready · the CTO can merge it</span>}
-        </MetaLine>
+        {/* GitHub's pull request header: the title and state, then where it comes from (the roadmap step). The ticket's
+            facts (attempt, branch, documents, merge) are in Summary › Details. */}
+        {item && (
+          <nav className="tv-crumbs" aria-label="Roadmap step">
+            <LinkButton size="sm" onClick={() => { openStage('plan'); selectRoadmapItem(item.id); }}>Roadmap › {item.title}</LinkButton>
+          </nav>
+        )}
       </header>
       <DecisionBar t={t} needs={needs} pending={pending} nodes={nodes} running={running} />
       <Tabs className="tv-tabs" label="Ticket" value={tab} onChange={setTab} items={[
@@ -167,7 +162,7 @@ export function TicketView({ t, nav }: { t: Ticket; nav?: TicketNav | null }) {
         { id: 'log', label: 'Log' },
       ]} />
       <div className={cx('tv-body', tab === 'changes' && 'is-flush')}>
-        {tab === 'summary' && <SummaryTab t={t} detail={detail} />}
+        {tab === 'summary' && <SummaryTab t={t} detail={detail} merged={merged} />}
         {tab === 'changes' && <CodeDiff ticketId={t.id} outputs={detail?.outputs ?? []} stamp={stamp} />}
         {tab === 'reviews' && <ReviewsTab t={t} detail={detail} stamp={stamp} />}
         {tab === 'agents' && <AgentsTab agents={agents} running={running} />}
@@ -293,23 +288,29 @@ function ReplyNeed({ who, waitingFor, node, running }: { who: string; waitingFor
 }
 
 /**
- * The merge decision, Conductor's bar: ● Ready to merge · attempt · commit · n reasons ▸ · Send back · Approve and merge.
- * The reasons it waits for the owner stay folded; Send back opens the note it needs (the worker gets it as findings).
+ * The merge decision, GitHub's merge box in Conductor's bar: one 44px line — ● the state · attempt · commit · size ·
+ * Send back · the merge button — then one line per check, review and reason (mergeBox: ✓ passed, ● waiting or for your
+ * approval, ✗ failed). While a required reviewer or the checks have not run, the state says what it waits for and merging
+ * is the secondary "Merge without waiting…" ("Merge anyway…" when something failed) (your approval still overrides every reason shown, the same policy); when only
+ * your approval is needed it is the green "Approve and merge". Send back opens the note it needs.
  */
 function MergeDecision({ m }: { m: MergeCard }) {
   const base = useStore(s => s.work?.merges?.base ?? null);
-  const [reasons, setReasons] = useState(false);
   const [sending, setSending] = useState(false);
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
+  const box = mergeBox(m);
+  const ready = box.state === 'ready';
   const done = () => { void refreshTickets().catch(() => {}); void loadReview().catch(() => {}); void loadInbox().catch(() => {}); };
+  const open = box.lines.filter(l => l.state !== 'passed');
   const approve = async () => {
     const ok = await confirmAction({
-      title: `Merge “${m.ticketTitle}”?`, confirmLabel: 'Approve and merge',
+      title: ready ? `Merge “${m.ticketTitle}”?` : box.state === 'waiting' ? `Merge without ${box.waitingFor.length ? box.waitingFor.join(' and ') : 'the checks'}?` : `Merge “${m.ticketTitle}” anyway?`,
+      confirmLabel: ready ? 'Approve and merge' : 'Merge anyway', danger: !ready,
       body: <>
         <p>Commit <code>{short(m.commitSha)}</code> is merged into <code>{base?.branch ?? 'the base branch'}</code> in Assembly Line's copy of the repository (not pushed).
           Assembly Line checks it again first; if anything changed, it comes back to you.</p>
-        {m.reasons.length > 0 && <><p>Your approval covers:</p><ul>{m.reasons.map(r => <li key={r}>{r}</li>)}</ul></>}
+        {open.length > 0 && <><p>Your approval covers:</p><ul>{open.map(l => <li key={l.text}>{l.text}</li>)}</ul></>}
       </>,
     });
     if (!ok) return;
@@ -326,27 +327,33 @@ function MergeDecision({ m }: { m: MergeCard }) {
     setBusy(false);
     if (r) { toast('Sent back to the worker', 'info'); setNote(''); setSending(false); done(); }
   };
-  const n = m.reasons.length;
   return (
-    <div className="tv-need is-merge">
+    <div className={cx('tv-need', 'is-merge', box.state === 'blocked' && 'is-error')}>
       <div className="tv-need-line">
         <span className="tv-need-dot" aria-hidden="true" />
-        <strong className="tv-need-kind">Ready to merge</strong>
+        <strong className="tv-need-kind">{mergeBoxTitle(box)}</strong>
         <MetaLine tone="meta" className="tv-need-text">
           <span className="num">attempt {m.attempt} · output {m.output}</span><CommitHash sha={m.commitSha} />{m.diffStat && <span className="num">{m.diffStat}</span>}
         </MetaLine>
-        {n > 0 && <Button variant="more" size="sm" aria-expanded={reasons} onClick={() => setReasons(v => !v)}>{n} reason{n === 1 ? '' : 's'}</Button>}
         <span className="spacer" />
         <span className="tv-need-actions">
           <Button size="sm" pressed={sending} aria-expanded={sending} disabled={busy} onClick={() => setSending(v => !v)}>Send back</Button>
-          <Button size="sm" variant="positive" loading={busy && !sending} disabled={busy} onClick={() => void approve()}>Approve and merge</Button>
+          {ready
+            ? <Button size="sm" variant="positive" loading={busy && !sending} disabled={busy} onClick={() => void approve()}>Approve and merge</Button>
+            : <Button size="sm" loading={busy && !sending} disabled={busy} onClick={() => void approve()}
+              data-tip="Your approval overrides what is not done; you are asked to confirm">{box.state === 'waiting' ? 'Merge without waiting…' : 'Merge anyway…'}</Button>}
         </span>
       </div>
-      {reasons && n > 0 && (
-        <div className="tv-need-more">
-          <p className="tv-need-why">It waits for your decision because:</p>
-          <ul className="tv-reasons">{m.reasons.map(r => <li key={r}>{r}</li>)}</ul>
-        </div>
+      {box.lines.length > 0 && (
+        <ul className="tv-checks" aria-label="Checks, reviews and reasons">
+          {box.lines.map(l => (
+            <li key={l.text} className={`is-${l.state}`}>
+              <StateGlyph state={l.state === 'passed' ? 'done' : l.state === 'failed' ? 'failed' : 'attention'}
+                label={l.state === 'passed' ? 'Passed' : l.state === 'failed' ? 'Failed' : l.state === 'waiting' ? 'Waiting' : 'Needs your approval'} />
+              <span>{l.text}</span>
+            </li>
+          ))}
+        </ul>
       )}
       {sending && (
         <form className="tv-need-more tv-sendback" onSubmit={e => { e.preventDefault(); void sendBack(); }}>
@@ -367,12 +374,13 @@ function MergeDecision({ m }: { m: MergeCard }) {
 
 // ------------------------------------------------------------------ Summary
 
-function SummaryTab({ t, detail }: { t: Ticket; detail: TicketDetail | null }) {
+function SummaryTab({ t, detail, merged }: { t: Ticket; detail: TicketDetail | null; merged: MergeCard | undefined }) {
   const item = t.item;
   const qa = detail?.qaRuns?.at(-1);
   const report = detail?.outputs?.filter(o => o.report).at(-1);
   return (
     <div className="tv-summary">
+      <TicketDetails t={t} detail={detail} merged={merged} />
       {item && item.acceptance.length > 0 ? <Acceptance criteria={item.acceptance} qa={qa} />
         : <section aria-label="Acceptance criteria"><SectionHeader title="Acceptance" /><p className="hint">The roadmap item has no acceptance criteria.</p></section>}
       <section aria-label="Instructions from the CTO">
@@ -395,6 +403,35 @@ function SummaryTab({ t, detail }: { t: Ticket; detail: TicketDetail | null }) {
         )}
       </section>
     </div>
+  );
+}
+
+/**
+ * The ticket's facts, labelled (GitHub's pull request sidebar): what kind it is, its documents, attempt and output, the
+ * attempt's branch and the ticket id (click to copy, like a commit hash), and the merge. Each row shows only when its
+ * explicit field is set.
+ */
+function TicketDetails({ t, detail, merged }: { t: Ticket; detail: TicketDetail | null; merged: MergeCard | undefined }) {
+  const item = t.item;
+  const branch = detail?.attempts.find(a => a.number === t.state.attempt)?.branch;
+  const open = (link: { ref: string; section?: string | null }) => void openSpecLink(link.ref, link.section ?? undefined);
+  return (
+    <section aria-label="Details">
+      <SectionHeader title="Details" />
+      <dl className="kv tv-facts">
+        <dt>Kind</dt><dd>{t.kind === 'docs' ? 'Documentation' : 'Roadmap step'}{item ? ` · ${STAGE_LABEL[item.stage] ?? item.stage}` : ''}</dd>
+        {(item?.specLink || item?.designLink) && <><dt>Documents</dt><dd className="tv-facts-links">
+          {item.specLink && <LinkButton size="sm" onClick={() => open(item.specLink!)}>
+            Spec{item.specLink.section ? ` § ${item.specLink.section}` : ''}{item.specLink.version ? ` v${item.specLink.version}` : ''}</LinkButton>}
+          {item.designLink && <LinkButton size="sm" onClick={() => open(item.designLink!)}>Design{item.designLink.version ? ` v${item.designLink.version}` : ''}</LinkButton>}
+        </dd></>}
+        {t.state.attempt > 0 && <><dt>Attempt</dt><dd className="num">{t.state.attempt} of {MAX_ATTEMPTS} · output {Math.max(1, t.state.output)} of {MAX_OUTPUTS}</dd></>}
+        {branch && <><dt>Branch</dt><dd><CopyText value={branch} what="Branch name" /></dd></>}
+        <dt>Ticket ID</dt><dd><CopyText value={t.id} what="Ticket ID" /></dd>
+        {merged?.mergeCommit && <><dt>Merged</dt><dd>by {merged.mergedBy === 'cto' ? 'the CTO' : 'you'} as <CommitHash sha={merged.mergeCommit} /></dd></>}
+        {!merged && t.latest?.mergeStatus === 'ready_to_merge' && <><dt>Merge</dt><dd>Ready; the CTO can merge it</dd></>}
+      </dl>
+    </section>
   );
 }
 
@@ -440,8 +477,8 @@ function ReviewsTab({ t, detail, stamp }: { t: Ticket; detail: TicketDetail | nu
   const keyOf = (r: { reviewer: string; role: string | null }) => r.role ?? r.reviewer;
   const reviews = out?.reviews ?? [];
   const rows = [
-    ...required.map(q => ({ key: q.key, label: reviewerLabel({ reviewer: q.kind, role: q.role }), model: q.model, review: reviews.filter(r => keyOf(r) === q.key).at(-1) })),
-    ...reviews.filter(r => !required.some(q => q.key === keyOf(r))).map(r => ({ key: `x:${r.id}`, label: reviewerLabel(r), model: r.model, review: r })),
+    ...required.map(q => ({ key: q.key, label: reviewerLabel({ reviewer: q.kind, role: q.role }), provider: REVIEWER_PROVIDER[q.kind], model: q.model, review: reviews.filter(r => keyOf(r) === q.key).at(-1) })),
+    ...reviews.filter(r => !required.some(q => q.key === keyOf(r))).map(r => ({ key: `x:${r.id}`, label: reviewerLabel(r), provider: REVIEWER_PROVIDER[r.reviewer as ReviewerKind] ?? '', model: r.model, review: r })),
   ];
   return (
     <div className="tv-reviews">
@@ -458,7 +495,7 @@ function ReviewsTab({ t, detail, stamp }: { t: Ticket; detail: TicketDetail | nu
                   <div className="tv-review-line">
                     <StateGlyph state={glyph} />
                     <strong className="tv-review-who">{r.label}</strong>
-                    <span className="hint">{r.model}</span>
+                    <span className="hint"><ModelName provider={r.provider} id={r.model} /></span>
                     <span className={cx('tv-review-word', !v && 'is-attention')}>{word}</span>
                     {v?.flaggedForOwner && <Tag tone="warn" tip={v.flagReason ?? undefined}>flagged for you</Tag>}
                     {v && v.findings.length > 0 && <span className="hint">{v.findings.length} finding{v.findings.length === 1 ? '' : 's'}</span>}
@@ -631,7 +668,7 @@ function OutputEntry({ o }: { o: OutputTimelineEntry }) {
       {o.reviews.map(r => (
         <p key={r.id} className="tp-review">
           <StateGlyph state={r.verdict === 'approve' ? 'done' : r.verdict === 'request_changes' || r.verdict === 'failed' ? 'failed' : 'running'} />
-          <span className="tp-review-who">{reviewerLabel(r)}</span> <span className="hint">{r.model}</span> · {VERDICT_WORD[r.verdict ?? 'pending']}
+          <span className="tp-review-who">{reviewerLabel(r)}</span> <span className="hint"><ModelName provider={REVIEWER_PROVIDER[r.reviewer as ReviewerKind] ?? ''} id={r.model} /></span> · {VERDICT_WORD[r.verdict ?? 'pending']}
           {r.findings.length > 0 && <span className="hint"> · {r.findings.length} finding{r.findings.length === 1 ? '' : 's'}</span>}
         </p>
       ))}

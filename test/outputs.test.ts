@@ -9,6 +9,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readPref, writePref } from '../web/src/prefs.ts';
 import { designChip, planChip, specChip } from '../web/src/outputChips.ts';
+import { CHAT_SPLIT, parseChatPref, shownView } from '../web/src/chatView.ts';
 
 const web = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'web', 'src');
 const read = (f: string) => fs.readFileSync(path.join(web, f), 'utf8');
@@ -61,13 +62,34 @@ test('status chips: the output\'s name and state from explicit fields; amber wai
   assert.deepEqual(planChip('tech', 0, { headNumber: 2, approvedNumber: 1 }), { text: 'Technical design v2 · Draft', tone: 'draft' });
 });
 
+test('chat views are kept per project and stage; the old stage-wide key carries only its width; no output yet shows chat view', () => {
+  const store = new Map<string, string>();
+  const get = (k: string) => store.get(k) ?? null;
+  assert.deepEqual(parseChatPref('p_a.define', get), { view: 'chat', share: CHAT_SPLIT.defaultShare }, 'nothing saved: chat view');
+  store.set('al.chat.define', JSON.stringify({ view: 'output', share: 0.5 }));
+  assert.deepEqual(parseChatPref('p_a.define', get), { view: 'chat', share: 0.5 }, 'the old key\'s view never carries into a project');
+  store.set('al.chat.p_a.define', JSON.stringify({ view: 'split', share: 0.7 }));
+  assert.deepEqual(parseChatPref('p_a.define', get), { view: 'split', share: 0.7 });
+  assert.equal(parseChatPref('p_b.define', get).view, 'chat', 'another project keeps its own view');
+  store.set('al.chat.p_c.plan', '{oops');
+  assert.equal(parseChatPref('p_c.plan', get).view, 'chat', 'malformed: the default');
+  assert.equal(shownView('split', true, true), 'split');
+  assert.equal(shownView('split', false, true), 'output', 'under 1180px split shows as full view');
+  assert.equal(shownView('output', true, false), 'chat', 'no output yet: chat view');
+  // The stage bodies key their layouts by project and stage, and pass whether the output exists.
+  assert.match(read('components/Chat.tsx'), /chatLayoutId\(pid, 'define'\)[^]*?hasOutput = useStore\(s => s\.docs\.length > 0\)/);
+  assert.match(read('components/design/DesignRoom.tsx'), /chatLayoutId\(pid, 'design'\)[^]*?useChatView\(layoutId, !!doc\)/);
+  assert.match(read('components/Plan.tsx'), /chatLayoutId\(pid, 'plan'\)/);
+  assert.match(read('store.ts'), /revealOutput\(state\.activeProjectId, 'define'\)/);
+});
+
 test('the chip replaces the bare open icon in every room\'s header, only in chat view, and opens split', () => {
   const layout = read('ui/ChatLayout.tsx');
   assert.doesNotMatch(layout, /OpenOutputButton/);
-  assert.match(layout, /export function OutputChip[^]*?if \(v\.view !== 'chat'\) return null;[^]*?onClick=\{\(\) => v\.set\('split'\)\}/);
-  assert.match(read('components/Chat.tsx'), /extra=\{<OutputChip id=\{ws\.id\} \{\.\.\.chip\} \/>\}/);
-  assert.match(read('components/Plan.tsx'), /extra=\{<OutputChip id=\{WS\.id\} \{\.\.\.chip\} \/>\}/);
-  assert.match(read('components/design/DesignRoom.tsx'), /actions=\{<><OutputChip id=\{WS\.id\} \{\.\.\.chip\} \/>/);
+  assert.match(layout, /export function OutputChip[^]*?if \(v\.shown !== 'chat'\) return null;[^]*?onClick=\{\(\) => v\.set\('split'\)\}/);
+  assert.match(read('components/Chat.tsx'), /extra=\{<OutputChip id=\{id\} hasOutput=\{hasOutput\} \{\.\.\.chip\} \/>\}/);
+  assert.match(read('components/Plan.tsx'), /extra=\{<OutputChip id=\{layoutId\} \{\.\.\.chip\} \/>\}/);
+  assert.match(read('components/design/DesignRoom.tsx'), /actions=\{<><OutputChip id=\{layoutId\} hasOutput=\{!!doc\} \{\.\.\.chip\} \/>/);
   for (const f of ['components/Chat.tsx', 'components/Plan.tsx', 'components/design/DesignRoom.tsx']) assert.doesNotMatch(read(f), /OpenOutputButton/, f);
 });
 
@@ -105,7 +127,14 @@ test('one-row output bars: the output fills the bar through OutputBar (a portal)
   assert.doesNotMatch(plan, /className="pl-toolbar|pl-keys/, 'no filter row under the bar; the key legend is in How to read this');
   assert.match(plan, /<OutputBar>[^]*?pl-views-inline[^]*?pl-views-select[^]*?<\/OutputBar>/);
   const css = read('styles/plan.css');
-  assert.match(css, /@container cl-out \(min-width: 900px\) \{ \.pl-views-inline \{ display: inline-flex; \} \.pl-views-select \{ display: none; \} \}/);
+  // A14: the views are pills in split and full view alike, a select only under a 700px output (a fixed breakpoint);
+  // under 900px Changed, Proposed changes and Add fold into one ⋯ menu so the pills keep their row.
+  assert.match(css, /\.pl-views-inline \{ display: inline-flex; \}\n\.pl-views-select \{ display: none; \}/);
+  assert.match(css, /@container cl-out \(max-width: 699px\) \{ \.pl-views-inline \{ display: none; \} \.pl-views-select \{ display: inline-flex; \} \}/);
+  assert.match(css, /@container cl-out \(min-width: 900px\) \{ \.pl-more \{ display: none; \} \}/);
+  assert.match(css, /@container cl-out \(max-width: 899px\) \{\n  \.cl-bar-slot > \.pl-wide \{ display: none; \}/);
+  assert.match(plan, /<span className="pl-more">\s*<Menu label="Roadmap actions"[^]*?<MenuItemCheckbox checked=\{onlyChanged\}[^]*?<MenuItemCheckbox checked=\{showProposals\}[^]*?onSelect=\{\(\) => startAdd\(selected\)\}/);
+  assert.equal((plan.match(/className="pl-wide"/g) ?? []).length, 3, 'Changed, Proposed changes and Add are the wide bar\'s buttons');
   assert.match(css, /min-height: var\(--row-lg\); \}/, 'table rows are 32px');
   assert.match(css, /@container output \(min-width: 900px\) \{ \.pl-split\.has-details \{ grid-template-columns: minmax\(0, 1fr\) 320px; \} \}/);
   // The chrome budget is measured in the browser.
@@ -135,7 +164,7 @@ test('documents at ChatGPT\'s scale (16/26, h1 24/32, h2 20/28, h3 16/24, a 768p
   assert.match(tokens, /--text-h2: calc\(20px \* var\(--fs\)\);\s+--lh-h2: calc\(28px/);
   assert.match(tokens, /--text-h3: calc\(16px \* var\(--fs\)\);\s+--lh-h3: calc\(24px/);
   assert.match(tokens, /--doc-w: 768px;/);
-  assert.match(read('styles/shell.css'), /\.cl\.is-output \.cl-output-body :is\(\.spec-page, \.doc-scroll,[^)]*\) \{\s*padding-bottom: calc\(var\(--cl-foot, 0px\) \+ var\(--s-8\)\); \}/);
+  assert.match(read('styles/shell.css'), /\.cl\.is-output\.is-prose \.cl-output-body :is\(\.spec-page, \.doc-scroll,[^)]*\) \{\s*padding-bottom: calc\(var\(--cl-foot, 0px\) \+ var\(--s-8\)\); \}/);
 });
 
 test('toasts never cover the message box: the stack sits 16px above its measured top (--toast-bottom)', () => {
@@ -143,4 +172,33 @@ test('toasts never cover the message box: the stack sits 16px above its measured
   const layout = read('ui/ChatLayout.tsx');
   assert.match(layout, /docEl\.style\.setProperty\('--toast-bottom', `\$\{Math\.round\(window\.innerHeight - r\.top \+ 16\)\}px`\)/);
   assert.match(layout, /docEl\.style\.removeProperty\('--toast-bottom'\);\s*\};/, 'removed when the conversation leaves');
+});
+
+test('Design\'s screens list names the roadmap group as roadmap items, with each one\'s state from explicit fields (A15)', () => {
+  const s = read('components/design/Screens.tsx');
+  assert.match(s, /<ColumnSection title="Roadmap items with a UI" count=\{needs\.length \+ designed\.length\}/);
+  assert.doesNotMatch(s, /title="Needs design"|title="Designed"/);
+  assert.match(s, /const linked = i\.designDocuments\.includes\(documentId\);[^]*?\{linked \? 'Linked' : 'Not linked yet'\}/);
+  assert.match(s, /<span className="design-col-meta">Designed<\/span>/);
+});
+
+test('A1: in full view prose floats the box over it; tables, boards and panels dock above the box (measured by check:layout)', () => {
+  const shell = read('styles/shell.css');
+  assert.match(shell, /\.cl\.is-output\.is-prose \.cl-output-body :is\(\.spec-page, \.doc-scroll, \.design-notes-body\) \{\n  padding-bottom: calc\(var\(--cl-foot, 0px\) \+ var\(--s-8\)\); \}/);
+  assert.match(shell, /\.cl\.is-output:not\(\.is-prose\) \.cl-output-body \{ padding-bottom: var\(--cl-foot, 0px\); \}/);
+  assert.match(read('ui/ChatLayout.tsx'), /cx\('cl', `is-\$\{shown\}`, prose && 'is-prose'/);
+  assert.match(read('components/Chat.tsx'), /prose=\{!notesOpen\}/, 'the spec is prose unless its Notes panel is open');
+  assert.match(read('components/Plan.tsx'), /prose=\{view === 'tech' && !notesOpen\}/, 'the roadmap docks');
+  assert.match(read('components/design/DesignRoom.tsx'), /prose=\{view === 'document'\}/, 'the screens dock');
+  const check = fs.readFileSync(path.join(web, '..', '..', 'scripts', 'check-layout.mjs'), 'utf8');
+  assert.match(check, /function checkClear\(name, c\)/);
+  assert.match(check, /split-as-full 1100/);
+});
+
+test('no hint restates the control beside it: Mark Ready, the passed gates, the Add form (A7)', () => {
+  const plan = read('components/Plan.tsx');
+  assert.doesNotMatch(plan, /Ready is set with Mark Ready below/);
+  assert.doesNotMatch(plan, /'every gate passes'/);
+  assert.match(plan, /\{open > 0 && <span className="hint">\{open\} to go<\/span>\}/, 'what is left to do stays');
+  assert.doesNotMatch(read('components/Knowledge.tsx'), /Items you add are approved/);
 });

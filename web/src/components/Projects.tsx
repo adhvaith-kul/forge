@@ -2,7 +2,7 @@
 // (the command palette ⌘K, the Inbox ⌥0, stages ⌥1–⌥4, Settings ⌘,), the ⌥⌘1–3 focus shortcuts and project settings.
 import { useEffect, useMemo, useState } from 'react';
 import {
-  activeProject, archiveProject, attempt, loadArchivedProjects, openInbox, openSettings, orderProjects, setState, switchProject, unarchiveProject,
+  activeProject, archiveProject, attempt, inboxCount, loadArchivedProjects, loadInboxAll, openInbox, openSettings, orderProjects, setState, switchProject, unarchiveProject,
   updateProject, useStore, openStage, STAGES, toggleSidebar,
 } from '../store.ts';
 import type { Project } from '../types.ts';
@@ -44,10 +44,19 @@ export function ProjectSwitcher({ onNewProject, onSettings }: {
   const archived = useStore(s => s.archivedProjects);
   const ordered = useMemo(() => orderProjects(projects), [projects]);
   const name = current?.name ?? 'No project';
+  // Each project's "n to you": its own Inbox count (GET /inbox, fetched when the menu opens); the open project's live count.
+  const byProject = useStore(s => s.inboxAll?.byProject);
+  const here = useStore(s => inboxCount(s));
+  const toYou = (id: string) => (id === current?.id ? here : byProject?.[id] ?? 0);
   return (
-    <Menu label="Projects" placement="bottom-start" width={280} trigger={({ triggerProps, open }) => (
+    <Menu label="Projects" placement="bottom-start" width={320} trigger={({ triggerProps, open }) => (
       <CrumbButton className="proj-switch" {...triggerProps} aria-label={`Project: ${name}`} data-tip="Switch project"
-        onClick={() => { triggerProps.onClick(); if (!open && archived === null) void loadArchivedProjects().catch(() => {}); }}>
+        onClick={() => {
+          triggerProps.onClick();
+          if (open) return;
+          if (archived === null) void loadArchivedProjects().catch(() => {});
+          void loadInboxAll().catch(() => {});
+        }}>
         <ProjectMark p={current ?? { icon: DEFAULT_PROJECT_ICON, color: DEFAULT_PROJECT_COLOR }} />
         <span className="proj-switch-name">{name}</span>
         {current && (current.activeRuns ?? 0) > 0 && <span className="proj-dot" aria-hidden="true" />}
@@ -58,7 +67,8 @@ export function ProjectSwitcher({ onNewProject, onSettings }: {
           <MenuGroup label="Projects">
             {ordered.map((p, i) => (
               <MenuItemRadio key={p.id} checked={p.id === current?.id} leading={<ProjectMark p={p} />}
-                secondary={i < 9 ? <kbd className="kbd-quiet">{SHORTCUT.nth(i + 1)}</kbd> : undefined}
+                secondary={<>{toYou(p.id) > 0 && <span className="nav-count proj-toyou">{toYou(p.id)} to you</span>}
+                  {i < 9 && <kbd className="kbd-quiet">{SHORTCUT.nth(i + 1)}</kbd>}</>}
                 onSelect={() => void attempt(() => switchProject(p.id))}><ProjectName p={p} /></MenuItemRadio>
             ))}
           </MenuGroup>

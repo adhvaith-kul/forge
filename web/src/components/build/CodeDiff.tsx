@@ -16,8 +16,7 @@ import type { OutputTimelineEntry, ReviewFinding, TicketDiff, TicketDiffFile } f
 import { parsePatch, shownNewLines, type ParsedPatch } from '../../unifiedDiff.ts';
 import { Banner, EmptyState, IconButton, MetaLine, RowButton, Select, Tag, Twisty, cx } from '../../ui/index.ts';
 import { CommitHash } from '../CommitHash.tsx';
-import { REVIEWER_LABEL } from '../Merge.tsx';
-import { REVIEW_ROLE_LABEL, type ReviewRole, type ReviewerKind } from '../../types.ts';
+import { REVIEWER_LABEL, REVIEW_ROLE_LABEL, type ReviewRole, type ReviewerKind } from '../../types.ts';
 
 export const AUTO_OPEN_LINES = 400;
 export const AUTO_OPEN_FILES = 12;

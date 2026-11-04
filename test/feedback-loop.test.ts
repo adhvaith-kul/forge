@@ -14,6 +14,8 @@ import { ctoTools, type CtoActions } from '../server/orchestrator/cto/tools.ts';
 import { wakeRule } from '../server/orchestrator/cto/wake.ts';
 import { renderEvents } from '../server/orchestrator/cto/brief.ts';
 import { bootRooms } from './app-helpers.ts';
+import { refsLine } from '../server/core/context.ts';
+import type { Message } from '../server/core/store.ts';
 
 const owner: Actor = { kind: 'owner' };
 const orch: Actor = { kind: 'orchestrator', runId: 'r1' };
@@ -209,7 +211,7 @@ test('spec_issue_raise: validated against the item\'s links; posts to the owning
   const msg = a.store.message(r.messageId)!;
   assert.equal(msg.participantId, CTO_PARTICIPANT_ID);
   assert.equal(msg.rootId, msg.id, 'its own thread');
-  assert.match(msg.text, /\*\*Issue from Build\*\* — roadmap step "Score answers" \[rm_\w+\], section "Spec > Scoring > Partial credit" of the spec "Spec for Score answers"/);
+  assert.match(msg.text, /\*\*Issue from Build\*\* — roadmap step "Score answers", section "Spec > Scoring > Partial credit" of the spec "Spec for Score answers"/);
   assert.deepEqual(msg.meta.specIssue, { itemId: item.id, target: 'spec', documentId: spec.id, section: 'Spec > Scoring > Partial credit', questionId: r.questionId, ticketId: null });
   // The item: a message link and the block.
   const now = a.roadmap.item(item.id)!;
@@ -227,6 +229,10 @@ test('spec_issue_raise: validated against the item\'s links; posts to the owning
   seen.length = 0;
   await app.say('define', 'Any thoughts on the open issue?');
   assert.ok(seen.some(s => s.includes('Partial credit rounding is unspecified.')), 'the CTO\'s message is in the room agents\' input');
+  // Ids are not in the owner-facing text (the Inbox, the room), only in the app's records line the agents read (A2).
+  assert.doesNotMatch(msg.text, /rm_|t_\w|q_\w/);
+  assert.doesNotMatch(a.ctoMemory.question(r.questionId)!.text, new RegExp(`${item.id}|\\[`));
+  assert.ok(seen.some(s => s.includes(`[Records — roadmap item ${item.id}, document ${spec.id}, owner question ${r.questionId}]`)), 'agents get the ids from the meta');
 
   // Clarify: the question must name an option and the clarification; then the item goes back to Specified with the answer linked.
   let res = await app.api(`/cto/questions/${r.questionId}/answer`, { method: 'POST', body: { text: 'Round half up' } });
@@ -246,6 +252,8 @@ test('spec_issue_raise: validated against the item\'s links; posts to the owning
   assert.deepEqual([kb.kind, kb.status, kb.proposedBy], ['decision', 'approved', 'owner']);
   assert.match(kb.title, /The CTO raised an issue with section "Spec > Scoring > Partial credit" .* — Clarify the requirement/);
   assert.match(kb.body, /Owner's note: Round half up to one decimal\./);
+  assert.match(kb.body, /Roadmap item: "Score answers"\n/);
+  assert.ok(!kb.body.includes(item.id) && !kb.body.includes(r.questionId), 'no ids in the decision the owner reads');
   assert.deepEqual(kb.evidence, [{ type: 'message', ref: r.messageId }]);
   const ev = ctoEvents('question_answered').find(e => e.payload.questionId === r.questionId)!;
   assert.deepEqual([ev.payload.resolution, ev.payload.itemId, ev.payload.knowledgeId], ['clarify', item.id, kb.id]);
@@ -258,7 +266,8 @@ test('spec_issue_raise: validated against the item\'s links; posts to the owning
   assert.equal(post.authorKind, 'owner');
   assert.equal(post.discussionId, a.rooms.current(define.id)!.id);
   assert.deepEqual(post.targets, [lead.id]);
-  assert.ok(post.text.startsWith(`@${lead.handle} The owner clarified the requirement for roadmap step "Score answers"`), post.text);
+  assert.ok(post.text.startsWith(`@${lead.handle} The owner clarified the requirement for roadmap step "Score answers", after`), post.text);
+  assert.ok(!post.text.includes(item.id));
   assert.match(post.text, /\*\*Clarification:\*\* Round half up to one decimal\.[\s\S]*Please update the spec "Spec for Score answers" › Spec > Scoring > Partial credit to reflect it\./);
   assert.deepEqual(post.meta.clarification, { itemId: item.id, questionId: r.questionId, target: 'spec', documentId: spec.id, section: 'Spec > Scoring > Partial credit' });
   assert.ok(a.roadmap.item(item.id)!.links.some(l => l.type === 'message' && l.ref === post.id));
@@ -317,6 +326,7 @@ test('escalation: the item is blocked with the question; Relax needs new criteri
   assert.equal(blocked.blocked?.ticketId, t.id);
   const qid = blocked.blocked!.questionId!;
   assert.deepEqual(a.ctoMemory.question(qid)!.blocksTickets, [t.id]);
+  assert.ok(!a.ctoMemory.question(qid)!.text.includes(t.id), 'the ticket is named by title; its id is in blocksTickets (A2)');
   assert.ok(a.roadmap.readiness(project.id)[item.id].views.includes('blocked'));
   assert.throws(() => a.tickets.create(project.id, item.id), /already has an open ticket|is blocked/);
 
@@ -563,4 +573,13 @@ test('Clarify on an escalation: posted to the Product room when the item links a
   assert.match(msg.text, /\*\*Clarification:\*\* Only CSV\.[\s\S]*Please update the step's documents/);
   assert.equal(ctoEvents('block_resolved').find(e => e.payload.itemId === bare.id)!.payload.roomMessageId, msg.id);
   await a.engine.waitIdle(msg.discussionId);
+});
+
+test('agents get the ids of a Build feedback message from its meta; the owner-facing text names records by title (A2)', () => {
+  const msg = (meta: Message['meta']) => ({ meta }) as Message;
+  assert.equal(refsLine(msg({})), '', 'an ordinary message has no records line');
+  assert.equal(refsLine(msg({ clarification: { itemId: 'rm_1', questionId: null, target: 'spec', documentId: 'art_1', section: null } })),
+    '[Records — roadmap item rm_1, document art_1]');
+  assert.equal(refsLine(msg({ specIssue: { itemId: 'rm_1', target: 'tech', documentId: 'art_2', section: 'A', questionId: 'q_1', ticketId: 't_1' } })),
+    '[Records — roadmap item rm_1, ticket t_1, document art_2, owner question q_1]');
 });

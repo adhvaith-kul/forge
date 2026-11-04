@@ -87,10 +87,18 @@ export class MergeExecutor {
     const item = t ? this.o.roadmap.item(t.roadmapItemId) : undefined;
     return item && !item.deletedAt && item.blocked ? { itemId: item.id, itemTitle: item.title, blocked: item.blocked } : null;
   }
-  /** Why a held change is not merged, and how the hold clears. */
-  private holdMessage(ticketId: string, h: NonNullable<ReturnType<MergeExecutor['heldBy']>>): string {
+  /**
+   * Why a held change is not merged, and how the hold clears. The CTO's copy names the ticket, item and question ids (it
+   * acts on them with its tools); the owner's copy names the step by title only (the Inbox and the ticket link the rest).
+   */
+  private holdMessage(ticketId: string, h: NonNullable<ReturnType<MergeExecutor['heldBy']>>, to: 'cto' | 'owner' = 'cto'): string {
+    const why = `${h.blocked.reason.replace('_', ' ')}: ${h.blocked.detail.slice(0, 300)}`;
+    if (to === 'owner') {
+      return `Not merged: its roadmap step "${h.itemTitle}" is blocked (${why}). It merges once you resolve the block` +
+        `${blockQuestionIds(h.blocked).length ? ' by answering its question in the Inbox' : ' from Plan'}; the approved output waits as it is, no rework needed.`;
+    }
     const qs = blockQuestionIds(h.blocked);
-    return `Ticket ${ticketId} is held: its roadmap item "${h.itemTitle}" [${h.itemId}] is blocked (${h.blocked.reason.replace('_', ' ')}: ${h.blocked.detail.slice(0, 300)}). ` +
+    return `Ticket ${ticketId} is held: its roadmap item "${h.itemTitle}" [${h.itemId}] is blocked (${why}). ` +
       `It merges only after the owner resolves the block${qs.length ? ` by answering question ${qs.map(q => `[${q}]`).join(' or ')}` : ' from Plan'}; the approved output waits as it is, no rework needed.`;
   }
   /** Merge candidates the owner decides now: awaiting_owner and not held by a block. */
@@ -146,7 +154,7 @@ export class MergeExecutor {
       if (m.status === 'merging') throw new MergeError('This change is being merged already.');
       if (m.commitSha !== d.commitSha) throw new MergeError(`The change to merge is now ${m.commitSha.slice(0, 12)}, not ${String(d.commitSha).slice(0, 12)}; review it again.`);
       const held = d.decision === 'approve' ? this.heldBy(t.id) : null;
-      if (held) throw new MergeError(this.holdMessage(t.id, held));
+      if (held) throw new MergeError(this.holdMessage(t.id, held, 'owner'));
       return { t, m };
     };
     let { t, m } = check();
@@ -257,12 +265,12 @@ export class MergeExecutor {
     if (!m || !t) return { ok: false, code: 'stale', message: 'The merge request no longer exists.' };
     const out = this.o.controller.currentOutput(t);
     if (!PENDING.includes(m.status) || t.state.phase !== 'awaiting_merge' || !out || out.commitSha !== m.commitSha) {
-      return { ok: false, code: 'stale', message: `Ticket ${t.id} changed since this merge was requested.` };
+      return { ok: false, code: 'stale', message: by === 'cto' ? `Ticket ${t.id} changed since this merge was requested.` : 'Not merged: the ticket changed since this merge was requested.' };
     }
     const prevStatus = m.status;
     // A block raised after the request was queued holds it too: the candidate stays as it was.
     const held = this.heldBy(t.id);
-    if (held) return { ok: false, code: 'blocked', message: this.holdMessage(t.id, held) };
+    if (held) return { ok: false, code: 'blocked', message: this.holdMessage(t.id, held, by) };
     this.o.db.prepare("UPDATE ticket_merges SET status='merging' WHERE id=?").run(m.id);
     this.changed(t);
     const backTo = (status: string, why: string) => { this.o.db.prepare('UPDATE ticket_merges SET status=?, outcome=? WHERE id=?').run(status, why, m.id); this.changed(t); };

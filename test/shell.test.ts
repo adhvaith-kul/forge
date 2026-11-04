@@ -123,3 +123,12 @@ test('toasts stack bottom-right, 16px from the edges, at most 360px wide; dialog
   const store = read('store.ts');
   assert.match(store, /const TOASTS_MAX = 3;/);
 });
+
+test("rail (900–1179px): a waiting count is an amber dot on the icon's top-right, never a clipped number; the number is in the tooltip", () => {
+  const shell = read('styles/shell.css');
+  const rule = /\.app\.sidebar-rail \.sidebar:not\(:hover\):not\(:focus-within\) :is\(\.nav-row > \.nav-count, \.stage-toyou\) \{([^}]*)\}/.exec(shell)?.[1] ?? '';
+  for (const decl of ['position: absolute', 'left: var(--rail-dot-x)', 'top: var(--rail-dot-y)', 'width: var(--rail-dot)', 'height: var(--rail-dot)', 'border-radius: 50%', 'background: var(--draft)', 'font-size: 0']) assert.ok(rule.includes(decl), decl);
+  assert.match(shell, /sidebar-rail \.sidebar:not\(:hover\):not\(:focus-within\) \.stage-toyou-n \{ display: none; \}/);
+  assert.match(read('styles/tokens.css'), /--rail-dot: 8px; --rail-dot-x: 24px; --rail-dot-y: 4px;/);
+  assert.match(read('components/Sidebar.tsx'), /Everything that waits for you\$\{waiting \? ` · \$\{waiting\} to you` : ''\}/);
+});

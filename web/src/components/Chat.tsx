@@ -11,7 +11,7 @@ import { Button, EmptyState, HeaderActivity, OutputChip, PageHeader, ChatLayout,
 import { ChapterActions, ChapterCrumb, RoomConversation, RoomParticipants, roomMenuItems, useRoomActivity, useRoomShortcuts } from './RoomConversation.tsx';
 import { chapterActionsFolded } from '../layout.ts';
 import { DefineWelcome, SpecWorkspace } from './Spec.tsx';
-import { CHAT_LAYOUTS } from '../chatLayouts.ts';
+import { chatLayoutId } from '../chatLayouts.ts';
 import { specChip } from '../outputChips.ts';
 import { UsageMeter } from './Usage.tsx';
 import { DesignRoom } from './design/DesignRoom.tsx';
@@ -67,14 +67,19 @@ export function RoomHeader({ stage, actions, views, conversationVisible, extra, 
  * changes and Approve vN) comes from the spec itself (OutputBar); in chat view the header's chip shows its state.
  */
 function DefineRoom(actions: ChatActions) {
-  const ws = CHAT_LAYOUTS.define;
-  const layout = useChatView(ws.id);
+  const pid = useStore(s => s.activeProjectId);
+  const id = chatLayoutId(pid, 'define');
+  // Define's output is the spec: until any document exists, chat view (the explicit rule; nothing to open).
+  const hasOutput = useStore(s => s.docs.length > 0);
+  const layout = useChatView(id, hasOutput);
   const roomDoc = useStore(s => s.docs.find(d => d.id === s.roomDocId) ?? null);
+  // The spec is prose (the box floats over it in full view); with the Notes panel beside it, it docks (A1).
+  const notesOpen = useStore(s => s.sectionNotesOpen);
   const chip = specChip(roomDoc);
   return (
     <main className="chat page-main" aria-label="Define">
-      <RoomHeader stage="define" actions={actions} conversationVisible={layout.shown !== 'output'} extra={<OutputChip id={ws.id} {...chip} />} />
-      <ChatLayout id={ws.id} outputLabel="Spec"
+      <RoomHeader stage="define" actions={actions} conversationVisible={layout.shown !== 'output'} extra={<OutputChip id={id} hasOutput={hasOutput} {...chip} />} />
+      <ChatLayout id={id} hasOutput={hasOutput} prose={!notesOpen} outputLabel="Spec"
         output={<SpecWorkspace />}
         conversation={<RoomConversation onProviders={actions.onProviders} welcome={<DefineWelcome />} />} />
     </main>

@@ -10,6 +10,10 @@
   --draft-tint: color-mix(in srgb, var(--draft-fill) var(--tint-pct), var(--canvas));
   --info-tint: color-mix(in srgb, var(--info-fill) var(--tint-pct), var(--canvas));
   --danger-tint: color-mix(in srgb, var(--danger-fill) var(--tint-pct), var(--canvas));
+  /* Find (⌘F): every match, and the current one, as tints of the info colour (VS Code's find widget: a light tint for every
+     match, a stronger one for the current; stated: 20% and 42% keep ink at AA on both in both modes). */
+  --find-match: color-mix(in srgb, var(--info-fill) 20%, var(--canvas));
+  --find-current: color-mix(in srgb, var(--info-fill) 42%, var(--canvas));
   /* messages: the owner's own messages are raised boxes on the right; replies are plain text under a name line (Conductor) */
   --msg-hover: color-mix(in srgb, var(--ink) 3%, transparent);
   --msg-owner: var(--surface-hover);
@@ -94,6 +98,9 @@
   --row-xs: 22px; --row-sm: 24px; --row: 28px; --row-md: 28px; --row-lg: 32px; --row-xl: 36px;
   /* Sidebar and side-panel rows: Claude's 32px (measured). */
   --row-nav: 32px;
+  /* The rail's needs-you dot (VS Code's activity-bar badge as a dot): 8px, centred on the top-right corner of the row's 16px
+     icon, which sits 12px into the 32px row (left 12 + 16 − 4, top 8 − 4). */
+  --rail-dot: 8px; --rail-dot-x: 24px; --rail-dot-y: 4px;
   /* Trees (the roadmap, the Themes preview): one level of indent = one 16px icon slot, with its indent guide at the slot's
      centre (VS Code's Explorer with workbench.tree.indent 16 and renderIndentGuides). */
   --tree-indent: 16px;

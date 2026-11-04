@@ -11,7 +11,7 @@ import {
   type CtoDecision, type InboxItem, type CtoNote, type CtoNoteLog, type CtoQuestion, type CtoView, type RunConfigProposal, type Ticket,
 } from '../../types.ts';
 import { RunConfigSummary } from '../Run.tsx';
-import { CTO_PERSON, timeLabel } from '../../lib.ts';
+import { CTO_PERSON, dateTime, timeLabel } from '../../lib.ts';
 import { StarterChips } from '../Starters.tsx';
 import { Markdown } from '../Markdown.tsx';
 import {
@@ -24,7 +24,7 @@ import { firstLine } from '../../conversationMap.ts';
 import { chapterDate } from '../../chapters.ts';
 import { scrollMotion } from '../../theme.ts';
 import { is } from '../../shortcuts.ts';
-import { NOTE_KEY, NOTE_MAX, clip, ctoState } from './shared.tsx';
+import { NOTE_KEY, NOTE_MAX, WorkModeOff, clip, ctoState } from './shared.tsx';
 import { toast } from '../../store.ts';
 
 export const CTO_WS = 'build-cto';
@@ -93,11 +93,12 @@ function CtoConversation({ cto, workMode, jumpToQuestions }: { cto: CtoView; wor
   };
   // Opened from the Inbox's "CTO question" (ctoTab 'questions'): go to the first open question once.
   useEffect(() => { if (jumpToQuestions) { requestAnimationFrame(() => jump()); setState({ ctoTab: 'decisions' }); } }, [jumpToQuestions]); // eslint-disable-line react-hooks/exhaustive-deps
-  const send = async () => {
-    const t = text.trim();
+  /** Send the box's text, or a starter's prompt (`starter`: the box's draft stays). */
+  const send = async (starter?: string) => {
+    const t = (starter ?? text).trim();
     if (!t || busy) return;
     setBusy(true); setError(null);
-    try { await api.ctoSend(pid, t); setText(''); void refreshCto(); }
+    try { await api.ctoSend(pid, t); if (starter === undefined) setText(''); void refreshCto(); }
     catch (e) { setError((e as Error).message); }
     finally { setBusy(false); }
   };
@@ -140,7 +141,7 @@ function CtoConversation({ cto, workMode, jumpToQuestions }: { cto: CtoView; wor
           <IconButton label="Dismiss" icon="close" size="sm" onClick={() => setError(null)} /></div>}
         {workMode ? (<>
           {/* An empty conversation: the starters as chips just above the box (as in the rooms). */}
-          {items.length === 0 && <StarterChips stage="build" onPick={t => { setText(t); requestAnimationFrame(() => input.current?.focus()); }} />}
+          {items.length === 0 && <StarterChips stage="build" onSend={t => void send(t)} onFill={t => { setText(t); requestAnimationFrame(() => input.current?.focus()); }} />}
           {/* The rooms' message box (Composer.tsx): the text area, then the controls row inside the box with Send. */}
           <div className="composer-box">
             <div className="input-wrap">
@@ -154,7 +155,7 @@ function CtoConversation({ cto, workMode, jumpToQuestions }: { cto: CtoView; wor
             </div>
           </div>
         </>) : (
-          <p className="hint bc-off">The CTO answers messages when Work mode is on (the switch in Build's header).</p>
+          <WorkModeOff className="bc-off" then="Once it is on, the CTO answers your messages and runs the tickets." />
         )}
       </div>
         </div>
@@ -207,7 +208,7 @@ function CtoMessage({ item }: { item: Extract<Item, { kind: 'msg' | 'post' }> })
         {!owner && <RoleMark p={CTO_PERSON} />}
         {owner ? <span className="msg-name msg-you">You</span> : <ParticipantName className="msg-name" color={CTO_PERSON.color}>CTO</ParticipantName>}
         {!owner && <span className="msg-role">{item.kind === 'post' ? 'status update' : CTO_PERSON.roleTitle}</span>}
-        <span className="msg-time" data-tip={new Date(item.at).toLocaleString()}>{timeLabel(item.at)}</span>
+        <span className="msg-time" data-tip={dateTime(item.at)}>{timeLabel(item.at)}</span>
       </header>
       <Prose className={cx('msg-body', owner && 'is-owner')}>{owner ? <span className="pre-wrap">{item.text}</span> : <Markdown text={item.text} />}</Prose>
     </article>

@@ -133,7 +133,6 @@ function AddItem({ projectId, onDone }: { projectId: string; onDone: () => void 
       <input className="control" autoFocus value={title} onChange={e => setTitle(e.target.value)} placeholder="Title" aria-label="Title" />
       <textarea className="control" rows={3} value={body} onChange={e => setBody(e.target.value)} placeholder="Details and rationale (Markdown)" aria-label="Details" />
       <div className="row">
-        <span className="hint">Items you add are approved.</span>
         <span className="spacer" />
         <Button size="sm" onClick={onDone}>Cancel</Button>
         <Button variant="primary" size="sm" type="submit" disabled={!title.trim()}>Add</Button>

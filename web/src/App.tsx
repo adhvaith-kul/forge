@@ -8,6 +8,7 @@ import { activeProject, connectEvents, inboxCount, loadInitial, openSettings, se
 import { InboxPage } from './components/Inbox.tsx';
 import { LibraryPage } from './components/Library.tsx';
 import { CommandPalette } from './components/Palette.tsx';
+import { FindBar } from './components/FindBar.tsx';
 import { sidebarCollapsed, sidebarMode } from './layout.ts';
 import { BriefingDialog } from './components/Knowledge.tsx';
 import { UsageDashboard } from './components/Usage.tsx';
@@ -100,7 +101,7 @@ export function App() {
       {headerEnd && <RunSheet />}
       {connection === 'down' && <div className="conn-banner" role="status"><span className="spinner" aria-hidden="true" />Reconnecting to the local server…</div>}
       {/* Toasts: bottom-right, stacked, newest at the bottom (Linear, Vercel); clear of the message box. */}
-      {toasts.length > 0 && <div className="toasts">{toasts.map(t => <Toast key={t.id} kind={t.kind} text={t.text} />)}</div>}
+      {toasts.length > 0 && <div className="toasts">{toasts.map(t => <Toast key={t.id} kind={t.kind} text={t.text} onUndo={t.undo} />)}</div>}
       {/* A new project opens in its Product room (its rooms are created with it). */}
       {dialog?.kind === 'project' && <CreateProjectDialog onClose={close} />}
       {dialog?.kind === 'settings' && <GroupSettingsDialog onClose={close} participantId={dialog.participantId} />}
@@ -108,6 +109,7 @@ export function App() {
       {dialog?.kind === 'projectSettings' && project && <ProjectSettingsDialog project={project} onClose={close} />}
       {dialog?.kind === 'palette' && <CommandPalette onClose={close} onNewProject={() => setDialog({ kind: 'project' })}
         onProjectSettings={() => setDialog({ kind: 'projectSettings' })} />}
+      <FindBar />
       <ConfirmHost />
       <TooltipLayer />
     </div>

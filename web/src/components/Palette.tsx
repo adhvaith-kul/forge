@@ -10,31 +10,19 @@ import {
   useStore, type BuildTab,
 } from '../store.ts';
 import type { DocumentSummary, MockupScreen, RoadmapNode, SearchResult, Ticket } from '../types.ts';
-import { Dialog, FileIcon, Icon, ListboxView, ProjectMark, type ListOption } from '../ui/index.ts';
+import { Dialog, EmptyState, FileIcon, Icon, ListboxView, ProjectMark, Segmented, type ListOption } from '../ui/index.ts';
 import { docKind, roadmapKind, ticketKind, type FileIconKind } from '../fileIcons.ts';
 import { STAGE_NAME, STAGE_NUMBER, type LibraryTab } from '../routes.ts';
 import { chapterTitle, pastChapters } from '../chapters.ts';
 import { setAppearance } from '../theme.ts';
 import { digitKeys, is, keysOf } from '../shortcuts.ts';
 import { ProjectName } from './Projects.tsx';
+import { KINDS, MESSAGE_MIN_CHARS, PER_SECTION, filterEntries, paletteRows, plainSnippet, stepKind, type PaletteKind } from '../paletteModel.ts';
 
 /** One palette entry: an explicit name (what is matched), its section, and what choosing it does. */
 /** `icon` is a product icon role; `file` a file icon kind (the project's things: chapters, documents, screens, roadmap items, tickets). */
 export interface PaletteEntry { id: string; section: string; name: string; hint?: string; icon?: string; file?: FileIconKind; run: () => void }
-
-/** Case-insensitive substring over the entry's name; the empty query keeps every entry. Order is preserved. */
-export function filterEntries<T extends { name: string }>(entries: T[], query: string): T[] {
-  const q = query.trim().toLowerCase();
-  return q ? entries.filter(e => e.name.toLowerCase().includes(q)) : entries;
-}
-
-/** Sections in their fixed order; the ones marked `typed` appear only once something is typed (they are long). */
-const SECTIONS: { name: string; typed?: boolean }[] = [
-  { name: 'Go to' }, { name: 'Commands' }, { name: 'Chapters', typed: true }, { name: 'Documents', typed: true }, { name: 'Screens', typed: true },
-  { name: 'Roadmap', typed: true }, { name: 'Tickets', typed: true }, { name: 'Settings', typed: true }, { name: 'Projects' },
-];
-/** At most this many entries per section (a section says how many more match). */
-const PER_SECTION = 8;
+export { filterEntries };
 
 const BUILD_TAB_NAME: Record<BuildTab, string> = { tickets: 'Tickets', agents: 'Agents', cto: 'CTO' };
 const LIBRARY_TAB_NAME: Record<LibraryTab, string> = { knowledge: 'Knowledge', documents: 'Documents', sources: 'Sources' };
@@ -71,9 +59,9 @@ export function CommandPalette({ onClose, onNewProject, onProjectSettings }: { o
   // Messages: the server's full-text search, from three characters (debounced).
   useEffect(() => {
     const query = q.trim();
-    if (!projectId || query.length < 3) { setMessages([]); return; }
+    if (!projectId || query.length < MESSAGE_MIN_CHARS) { setMessages([]); return; }
     let live = true;
-    const t = setTimeout(() => void api.search(projectId, query).then(r => { if (live) setMessages(r.results.slice(0, PER_SECTION)); }).catch(() => {}), 200);
+    const t = setTimeout(() => void api.search(projectId, query).then(r => { if (live) setMessages(r.results); }).catch(() => {}), 200);
     return () => { live = false; clearTimeout(t); };
   }, [q, projectId]);
 
@@ -126,33 +114,30 @@ export function CommandPalette({ onClose, onNewProject, onProjectSettings }: { o
     return out;
   }, [projectId, rooms, room, chapterOpen, workMode, docs, screens, roadmap, tickets, projects, onNewProject, onProjectSettings]);
 
-  const typed = q.trim().length > 0;
-  const shown = useMemo(() => {
-    const matched = filterEntries(entries, q);
-    const rows: (PaletteEntry & { more?: number })[] = [];
-    for (const sec of SECTIONS) {
-      if (sec.typed && !typed) continue;
-      const inSec = matched.filter(e => e.section === sec.name);
-      rows.push(...inSec.slice(0, PER_SECTION));
-      if (inSec.length > PER_SECTION) rows.push({ id: `${sec.name}:more`, section: sec.name, name: `${inSec.length - PER_SECTION} more — keep typing to narrow`, run: () => {}, more: 1 });
-    }
-    for (const m of messages) {
-      rows.push({ id: `msg:${m.message.id}`, section: 'Messages', name: `${m.groupName} · ${m.discussionTopic || 'Current chapter'}: ${plainSnippet(m.snippet)}`,
-        icon: 'replies', run: () => void openMessage(m.message.id, m.message.discussionId) });
-    }
-    return rows;
-  }, [entries, q, typed, messages]);
+
+  // The kind pills (Linear's search filters): All, or one kind's section only (Tab / ⇧Tab in the input step through them).
+  const [kind, setKind] = useState<PaletteKind>('All');
+  // Sections the owner expanded with "Show all n" (under All).
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
+  const messageRows = useMemo<PaletteEntry[]>(() => (kind === 'All' ? messages.slice(0, PER_SECTION) : messages).map(m => ({
+    id: `msg:${m.message.id}`, section: 'Messages', name: `${m.groupName} · ${m.discussionTopic || 'Current chapter'}: ${plainSnippet(m.snippet)}`,
+    icon: 'replies', run: () => void openMessage(m.message.id, m.message.discussionId),
+  })), [messages, kind]);
+  const shown = useMemo(() => paletteRows(entries, messageRows, q, kind, expanded), [entries, messageRows, q, kind, expanded]);
+  const isMore = (r: (typeof shown)[number]): r is Extract<(typeof shown)[number], { more: number }> => 'more' in r;
 
   const [active, setActive] = useState(0);
-  useEffect(() => { setActive(shown.findIndex(r => !r.more)); }, [q, shown.length]);
+  useEffect(() => { setActive(shown.length ? 0 : -1); }, [q, kind]);
+  useEffect(() => { if (active >= shown.length) setActive(shown.length - 1); }, [shown.length, active]);
   const id = useId();
   const listRef = useRef<HTMLDivElement>(null);
   useEffect(() => { document.getElementById(`${id}-o${active}`)?.scrollIntoView({ block: 'nearest' }); }, [active, id]);
   const options: ListOption[] = shown.map(r => {
+    if (isMore(r)) return { value: r.id, label: r.name, text: r.name, group: r.section, leading: <Icon name="" /> };
     // A project row: its icon in the leading slot, the working marker after its name.
-    const project = r.section === 'Projects' && !r.more ? projects.find(p => p.id === r.id.slice(9)) : undefined;
+    const project = r.section === 'Projects' ? projects.find(p => p.id === r.id.slice(9)) : undefined;
     return {
-      value: r.id, label: project ? <ProjectName p={project} /> : r.name, text: r.name, group: r.section, disabled: !!r.more,
+      value: r.id, label: project ? <ProjectName p={project} /> : r.name, text: r.name, group: kind === 'All' ? r.section : undefined,
       secondary: r.hint, leading: project ? <ProjectMark p={project} />
         // Every row has the 16px leading slot (an empty one where the entry has no icon), so the names form one column.
         : r.file ? <FileIcon kind={r.file} /> : <Icon name={r.icon ?? ''} />,
@@ -160,36 +145,44 @@ export function CommandPalette({ onClose, onNewProject, onProjectSettings }: { o
   });
   const pick = (i: number) => {
     const r = shown[i];
-    if (!r || r.more) return;
+    if (!r) return;
+    // "Show all n" expands its section in place; the active row stays on the first newly shown entry.
+    if (isMore(r)) { setExpanded(s => new Set(s).add(r.section)); return; }
     onClose();
     r.run();
   };
   const move = (dir: 1 | -1) => {
     if (!shown.length) return;
-    let i = active;
-    for (let k = 0; k < shown.length; k++) { i = (i + dir + shown.length) % shown.length; if (!shown[i].more) break; }
-    setActive(i);
+    setActive(i => (i + dir + shown.length) % shown.length);
   };
+  const typedChars = q.trim().length;
+  const empty = shown.length ? null
+    : kind === 'Messages' && typedChars < MESSAGE_MIN_CHARS ? 'Type three or more characters to search chat messages.'
+    : typedChars ? `Nothing ${kind === 'All' ? '' : `in ${kind} `}matches “${q.trim()}”.` : `No ${kind.toLowerCase()} yet.`;
   return (
     <Dialog size="md" bare className="palette" title="Search and commands" onClose={onClose}>
       <div className="palette-search">
         <Icon name="search" />
         <input data-autofocus className="palette-input" value={q} onChange={e => setQ(e.target.value)}
           placeholder="Go to a project, stage, chapter, document, roadmap item, ticket or setting…" aria-label="Search and commands"
+          aria-description="Tab and Shift+Tab change the kind filter"
           role="combobox" aria-expanded aria-controls={`${id}-list`} aria-activedescendant={active >= 0 ? `${id}-o${active}` : undefined}
           onKeyDown={e => {
             if (is('tree.down', e)) { e.preventDefault(); move(1); }
             else if (is('tree.up', e)) { e.preventDefault(); move(-1); }
             else if (is('composer.send', e)) { e.preventDefault(); pick(active); }
+            else if (is('palette.kind', e)) { e.preventDefault(); setKind(k => stepKind(k, e.shiftKey ? -1 : 1)); }
           }} />
       </div>
-      <div id={`${id}-list`} role="listbox" aria-label="Results" className="palette-list" ref={listRef}>
-        <ListboxView id={id} options={options} active={active} isSelected={() => false} checks={false} onHover={setActive} onPick={pick} label="Matches" />
+      <div className="palette-kinds">
+        <Segmented label="Search in" value={kind} onChange={setKind} options={KINDS.map(k => ({ value: k, label: k }))} />
       </div>
-      <p className="palette-foot">↑ ↓ to move · Enter to open · Esc to close{getState().activeProjectId ? ' · chat messages match from three characters' : ''}</p>
+      <div id={`${id}-list`} role="listbox" aria-label="Results" className="palette-list" ref={listRef}>
+        {empty ? <EmptyState inline title={empty} /> : (
+          <ListboxView id={id} options={options} active={active} isSelected={() => false} checks={false} onHover={setActive} onPick={pick} label="Matches" />
+        )}
+      </div>
+      <p className="palette-foot">↑ ↓ to move · Enter to open · Tab to change the filter · Esc to close{getState().activeProjectId ? ' · chat messages match from three characters' : ''}</p>
     </Dialog>
   );
 }
-
-/** The server marks hits with [ ]; the palette shows plain text. */
-const plainSnippet = (s: string) => s.replace(/[[\]]/g, '').replace(/\s+/g, ' ').trim();

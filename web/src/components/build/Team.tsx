@@ -10,13 +10,14 @@ import { attempt, openBuild, openTicket, readPref, selectWorkNode, toast, useSto
 import type { AgentEvent, AgentNode, CtoView, Ticket } from '../../types.ts';
 import { EFFORT_LABEL, timeLabel } from '../../lib.ts';
 import { Markdown } from '../Markdown.tsx';
+import { ModelName } from '../ModelName.tsx';
 import {
   Button, Card, Checkbox, EmptyState, HelpPanel, HelpToggle, LinkButton, Segmented, Select, SplitView, StateGlyph, Tag, TreeTable, confirmAction, cx,
   useSplitView, type TreeColumn, type TreeRowSpec, type TreeSection,
 } from '../../ui/index.ts';
 import {
-  MAX_ATTEMPTS, MAX_OUTPUTS, PAUSE_LABEL, PHASE_LABEL, ctoState, effortOf, effortShown, elapsed, fmtDuration, fmtTokens, isTerminal, modelOf, nodeLabel,
-  sumTokens, tokensDetail, useNow, clip,
+  MAX_ATTEMPTS, MAX_OUTPUTS, PAUSE_LABEL, PHASE_LABEL, ctoState, effortOf, effortShown, elapsed, fmtDuration, fmtTokens, isTerminal, modelOf, nodeLabel, providerOf,
+  sumTokens, tokensDetail, useNow, clip, WorkModeOff,
 } from './shared.tsx';
 import {
   CTO_KEY, SECTION_TITLE, agentName, reviewerTitle, agentPeek, agentTask, buildTeam, isCollapsed, shownState, teamSections, type AgentLine, type Team, type TicketGroup,
@@ -166,7 +167,7 @@ function TeamTable({ team, cto, workMode, selected, compact }: {
       peek: peek?.text, peekError: peek?.error,
       cells: {
         agent: <span className="tt-name">{agentName(n)}{n.location === 'cloud' && <> <Tag tip="Runs in the cloud">cloud</Tag></>}</span>,
-        task: agentTask(n), model: model ?? '—', effort: eff.text ?? '—',
+        task: agentTask(n), model: model ? <ModelName provider={providerOf(n)} id={model} /> : '—', effort: eff.text ?? '—',
         state: <span className={`tt-state st-${st.key}`}>{st.label}</span>,
         time: <span className="num">{age === null ? '—' : fmtDuration(age)}</span>,
         out: <span className="num">{fmtTokens(n.tokens.output)}</span>, cached: <span className="num">{fmtTokens(n.tokens.cacheRead)}</span>,
@@ -216,7 +217,7 @@ function TeamTable({ team, cto, workMode, selected, compact }: {
     onOpen: () => selectWorkNode(CTO_KEY),
     tip: ctoRoot ? tokensDetail(ctoRoot.tokens) : 'The CTO hasn\'t started yet · open the CTO tab',
     cells: {
-      agent: <span className="tt-name">CTO</span>, task: 'Coordinates tickets, workers and merges', model: cto.settings.model,
+      agent: <span className="tt-name">CTO</span>, task: 'Coordinates tickets, workers and merges', model: <ModelName provider="claude-cli" id={cto.settings.model} />,
       effort: EFFORT_LABEL[cto.settings.effort] ?? cto.settings.effort, state: <span className={`tt-state st-cto-${cs.tone}`}>{cs.label}</span>, time: '—',
       out: <span className="num">{ctoTokens ? fmtTokens(ctoTokens.output) : '—'}</span>, cached: <span className="num">{ctoTokens ? fmtTokens(ctoTokens.cacheRead) : '—'}</span>,
     },
@@ -225,9 +226,9 @@ function TeamTable({ team, cto, workMode, selected, compact }: {
   return (
     <>
       <TreeTable label="Agents" columns={COLUMNS} sections={sections} lead={lead} compact={compact} followFocus={compact} />
-      {!team.groups.length && !team.others.length && (
-        <EmptyState inline icon="org">No workers yet. The CTO creates tickets from <strong>Ready</strong> roadmap items and starts workers on them.</EmptyState>
-      )}
+      {!team.groups.length && !team.others.length && (workMode
+        ? <EmptyState inline icon="org">No workers yet. The CTO creates tickets from <strong>Ready</strong> roadmap items and starts workers on them.</EmptyState>
+        : <WorkModeOff then="Once it is on, the CTO creates tickets from Ready roadmap items and starts workers on them." />)}
     </>
   );
 }
