@@ -806,6 +806,23 @@ characters it also lists chat messages containing the words (the server's full-t
 dialog, Linear's ⌘K): a 640px `Dialog` with no title bar (`bare`) at 12vh from the top, so it does not jump; one bare 48px
 input with a search icon, a hairline, 32px rows with a 16px icon slot (empty where an entry has none, so names form one
 column) under fixed section labels, and a one-line key hint. The active row is the selection background.
+- **Kind pills** (Linear's search filters; `web/src/paletteModel.ts`): a row of grey segmented pills under the input —
+  All · Chapters · Documents · Screens · Roadmap · Tickets · Messages · Settings. Tab / ⇧Tab in the input step through them
+  (wrapping); a click picks one. All shows every section, the long ones only once something is typed, each cut at 8 with
+  a **Show all n** row that expands that section in place; a kind shows only its section, uncut, also with nothing typed
+  (Messages still needs three characters, and says so).
+- **Message snippets are plain text** by fixed rules: the server's hit marks, every `*` and backtick, an `_` not between
+  two letters or digits (snake_case stays) and a heading's leading `#`s are dropped.
+
+### Find in the pane (⌘F, `components/FindBar.tsx`, `web/src/find.ts`)
+VS Code's and Chrome's find bar: a raised 36px bar at the searched pane's top-right (8px down, 16px in, clear of a
+scrollbar) — a 220px field, "3 of 12" / "No results", ↑ ↓ and ✕. The pane is a fixed rule (`FIND_PANES`): the one holding
+the focus; else an open document (the stage's output), then the chat's transcript, then the page. Matching is a plain,
+case-insensitive substring of the pane's visible text; matches never overlap, cross inline marks (bold, code, links) but
+never two blocks (paragraphs, list items, headings, cells, code blocks, quotes). Enter / ⌘G next, ⇧Enter / ⇧⌘G previous
+(wrapping), Esc closes and returns focus; the count follows the pane as text streams in. Matches are painted with the CSS
+Custom Highlight API (`--find-match`, the current one `--find-current`: info tints), so the documents' and transcripts'
+DOM is never changed. Where no pane is on screen, or a dialog is open, ⌘F is the browser's.
 
 ### Empty states
 Lists (Linear): `EmptyState inline` is one ink-2 line — the title, then the text — and at most one action beside it.
