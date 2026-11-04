@@ -52,6 +52,7 @@ test('B4: links open the document at its section; notes live in a panel beside t
   assert.match(store, /setPlanView\(linkDoc \? 'tech' : 'roadmap'\);/);
   assert.match(store, /export const NOTE_KINDS: readonly string\[\] = \['spec', 'tech'\];/);
   const sections = read('components/DocSections.tsx');
+  assert.doesNotMatch(sections, /useStore\([^)]*: \[\]\)/, 'no store selector returns a fresh [] (that re-renders forever)');
   assert.match(sections, /data-path=\{b\.path\} data-slug=\{slug\}/);
   assert.match(sections, /label=\{`Copy link to “\$\{name\}”`\}/);
   assert.match(sections, /label=\{`Add a note on “\$\{name\}”`\}/);

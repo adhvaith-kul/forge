@@ -18,6 +18,8 @@ import { is, keysOf } from '../shortcuts.ts';
 
 export type DocStage = 'define' | 'design' | 'plan';
 const versionsLabel = (v: number[]) => `v${v.join(', v')}`;
+/** A stable empty list: a store selector must return the same value while nothing changed (a new [] re-renders forever). */
+const NO_NOTES: SectionNote[] = [];
 
 /** Copy a section's link (…?doc=<id>#<anchor>) to the clipboard. */
 export function copySectionLink(stage: DocStage, documentId: string, slug: string) {
@@ -191,7 +193,7 @@ export function WithSectionNotes({ children, people }: { children: ReactNode; pe
 /** The Notes panel: a box on the chosen section, then the open notes (each opens its section), then the resolved ones. */
 function SectionNotesPanel({ detail, people }: { detail: DocDetail; people?: Map<string, Participant> }) {
   const docId = detail.document.id;
-  const notes = useStore(s => (s.sectionNotes?.documentId === docId ? s.sectionNotes.notes : []));
+  const notes = useStore(s => (s.sectionNotes?.documentId === docId ? s.sectionNotes.notes : NO_NOTES));
   const target = useStore(s => (s.noteTarget?.documentId === docId ? s.noteTarget.section : null));
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
@@ -286,7 +288,6 @@ function SectionNotesPanel({ detail, people }: { detail: DocDetail; people?: Map
             </ul>}
           </section>
         )}
-        {!notes.length && target === null && <EmptyState inline icon="note" title="No notes yet" />}
       </div>
     </div>
   );
