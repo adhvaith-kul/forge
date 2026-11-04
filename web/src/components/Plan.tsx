@@ -84,6 +84,7 @@ export function PlanRoom(actions: ChatActions) {
   const docFocus = useStore(s => s.docFocus);
   const layoutId = chatLayoutId(pid, 'plan');
   const layout = useChatView(layoutId);
+  const notesOpen = useStore(s => s.sectionNotesOpen);
   useEffect(() => { if (!data) void loadRoadmap().catch(e => toast((e as Error).message)); }, [data, pid]);
   // Selecting an item (a row, the palette, a message link) shows the roadmap with its details; a document chip shows
   // the technical design. Both bring the output on screen (chat view becomes split).
@@ -115,7 +116,8 @@ export function PlanRoom(actions: ChatActions) {
     <main className="chat page-main" aria-label="Plan">
       <RoomHeader stage="plan" actions={actions} conversationVisible={layout.shown !== 'output'}
         meta={total ? `${done}/${total} done` : undefined} extra={<OutputChip id={layoutId} {...chip} />} />
-      <ChatLayout id={layoutId} outputLabel={view === 'tech' ? 'Technical design' : 'Roadmap'} outputBar={tabs}
+      {/* The technical design is prose (without the Notes panel); the roadmap is a table and docks (A1). */}
+      <ChatLayout id={layoutId} prose={view === 'tech' && !notesOpen} outputLabel={view === 'tech' ? 'Technical design' : 'Roadmap'} outputBar={tabs}
         output={view === 'tech' ? <TechDesignTab onAsk={ask} />
           : <div className={cx('pl-split', selected && 'has-details')}>
               <div className="pl-split-main"><RoadmapTable onAskTechLead={ask} checked={checked} setChecked={setChecked} /></div>

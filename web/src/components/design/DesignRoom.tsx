@@ -144,7 +144,7 @@ export function DesignRoom(actions: ChatActions) {
   return (
     <main className="chat page-main design-page" aria-label="Design">
       {header}
-      <ChatLayout id={layoutId} hasOutput={!!doc} outputLabel={view === 'screens' ? 'Screens' : 'Design document'} outputBar={bar} outputActions={barEnd}
+      <ChatLayout id={layoutId} hasOutput={!!doc} prose={view === 'document'} outputLabel={view === 'screens' ? 'Screens' : 'Design document'} outputBar={bar} outputActions={barEnd}
             conversation={<RoomConversation onProviders={actions.onProviders} />}
             output={!doc ? <NoDesign /> : !data.view ? <p className="hint design-loading">{data.error ?? 'Loading…'}</p>
               : view === 'screens'

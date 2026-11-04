@@ -164,7 +164,7 @@ test('documents at ChatGPT\'s scale (16/26, h1 24/32, h2 20/28, h3 16/24, a 768p
   assert.match(tokens, /--text-h2: calc\(20px \* var\(--fs\)\);\s+--lh-h2: calc\(28px/);
   assert.match(tokens, /--text-h3: calc\(16px \* var\(--fs\)\);\s+--lh-h3: calc\(24px/);
   assert.match(tokens, /--doc-w: 768px;/);
-  assert.match(read('styles/shell.css'), /\.cl\.is-output \.cl-output-body :is\(\.spec-page, \.doc-scroll,[^)]*\) \{\s*padding-bottom: calc\(var\(--cl-foot, 0px\) \+ var\(--s-8\)\); \}/);
+  assert.match(read('styles/shell.css'), /\.cl\.is-output\.is-prose \.cl-output-body :is\(\.spec-page, \.doc-scroll,[^)]*\) \{\s*padding-bottom: calc\(var\(--cl-foot, 0px\) \+ var\(--s-8\)\); \}/);
 });
 
 test('toasts never cover the message box: the stack sits 16px above its measured top (--toast-bottom)', () => {
@@ -180,6 +180,19 @@ test('Design\'s screens list names the roadmap group as roadmap items, with each
   assert.doesNotMatch(s, /title="Needs design"|title="Designed"/);
   assert.match(s, /const linked = i\.designDocuments\.includes\(documentId\);[^]*?\{linked \? 'Linked' : 'Not linked yet'\}/);
   assert.match(s, /<span className="design-col-meta">Designed<\/span>/);
+});
+
+test('A1: in full view prose floats the box over it; tables, boards and panels dock above the box (measured by check:layout)', () => {
+  const shell = read('styles/shell.css');
+  assert.match(shell, /\.cl\.is-output\.is-prose \.cl-output-body :is\(\.spec-page, \.doc-scroll, \.design-notes-body\) \{\n  padding-bottom: calc\(var\(--cl-foot, 0px\) \+ var\(--s-8\)\); \}/);
+  assert.match(shell, /\.cl\.is-output:not\(\.is-prose\) \.cl-output-body \{ padding-bottom: var\(--cl-foot, 0px\); \}/);
+  assert.match(read('ui/ChatLayout.tsx'), /cx\('cl', `is-\$\{shown\}`, prose && 'is-prose'/);
+  assert.match(read('components/Chat.tsx'), /prose=\{!notesOpen\}/, 'the spec is prose unless its Notes panel is open');
+  assert.match(read('components/Plan.tsx'), /prose=\{view === 'tech' && !notesOpen\}/, 'the roadmap docks');
+  assert.match(read('components/design/DesignRoom.tsx'), /prose=\{view === 'document'\}/, 'the screens dock');
+  const check = fs.readFileSync(path.join(web, '..', '..', 'scripts', 'check-layout.mjs'), 'utf8');
+  assert.match(check, /function checkClear\(name, c\)/);
+  assert.match(check, /split-as-full 1100/);
 });
 
 test('no hint restates the control beside it: Mark Ready, the passed gates, the Add form (A7)', () => {
