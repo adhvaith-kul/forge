@@ -819,7 +819,10 @@ column) under fixed section labels, and a one-line key hint. The active row is t
 Lists (Linear): `EmptyState inline` is one ink-2 line — the title, then the text — and at most one action beside it.
 Rooms (ChatGPT's new chat): the welcome card in the column; agents are one line each in fixed columns (mark · name · role
 cut with … · model), the role dropping first in a narrow card (G22); starters are one-line pill chips (`.starters`, the
-same class wherever a room places them: just above the message box).
+same class wherever a room places them: just above the message box). **Accounts line** (C3, `AccountsLine`): only while
+an account this chat's agents use isn't ready (the server's provider status, explicit), the card ends with
+`Accounts  Claude · Ready   ChatGPT · Sign in` under a hairline; Sign in opens Settings › Accounts. While the card shows
+it, the "isn't ready" banner above the chat leaves those accounts out (one place to say it).
 
 ### Dialogs and toasts
 - **Dialog / sheet:** a raised window (radius 12, Claude.ai's); a plain title with a close button, the body, then the

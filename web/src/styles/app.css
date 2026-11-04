@@ -212,6 +212,13 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .agent-row-facts { grid-area: facts; display: flex; flex-wrap: wrap; gap: 0 2ch; min-width: 0; font-size: var(--text-small); line-height: var(--lh-small); color: var(--ink-2); }
 .agent-row-facts > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @container welcome (max-width: 420px) { .welcome .agent-row-role { display: none; } }
+/* The accounts line (C3; only while an account this chat uses isn't ready): "Accounts  Claude · Ready   ChatGPT · Sign in"
+   under the agents, a hairline above it, in the card's small type. */
+.welcome .welcome-accounts { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--s-1) 3ch; margin: var(--s-3) 0 0; padding-top: var(--s-3);
+  border-top: 1px solid var(--line); font-size: var(--text-small); color: var(--ink); }
+.welcome-accounts-label { color: var(--ink-3); }
+.welcome-account { display: inline-flex; align-items: baseline; gap: 1ch; }
+.welcome-account-ready { color: var(--approved); }
 
 /* activity line + composer: the replies in progress (a spinner, parts divided by thin rules), then the message box */
 .activity { display: flex; align-items: center; gap: 2ch; flex: none; min-height: var(--row-lg); padding: var(--py-4) 0;

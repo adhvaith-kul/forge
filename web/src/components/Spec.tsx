@@ -22,7 +22,7 @@ import {
 } from '../store.ts';
 import { reviewOutput } from '../chatLayouts.ts';
 import type { DocDetail, Participant, SectionChanges } from '../types.ts';
-import { AgentList } from './RoomConversation.tsx';
+import { AccountsLine, AgentList } from './RoomConversation.tsx';
 import {
   Button, Card, EmptyState, IconButton, LinkButton, RowButton, Menu, MenuGroup, MenuItem, MenuSeparator, OutputBar, Select, Status, cx,
 } from '../ui/index.ts';
@@ -308,6 +308,7 @@ export function DefineWelcome() {
       {state && <p className="define-welcome-spec"><span className="define-welcome-label">Spec</span><span>{state}</span>
         <LinkButton size="sm" onClick={() => showSpec()}>Show spec</LinkButton></p>}
       <AgentList people={room.participants.filter(p => p.active)} leadId={room.leadId} d={d} />
+      <AccountsLine people={room.participants.filter(p => p.active)} />
     </Card>
   );
 }
