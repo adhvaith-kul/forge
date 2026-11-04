@@ -40,7 +40,7 @@ export function Sidebar({ onPalette }: { onPalette: () => void }) {
         {projectId && <>
           <div className="nav-top">
             <RowButton className="nav-row" current={appView === 'inbox'} aria-current={appView === 'inbox' ? 'page' : undefined} onClick={() => openInbox()}
-              data-tip={`Everything that waits for you · ${keysOf('app.inbox')}`}>
+              data-tip={`Everything that waits for you${waiting ? ` · ${waiting} to you` : ''} · ${keysOf('app.inbox')}`}>
               <Icon name="inbox" size={16} />
               <span className="nav-label">Inbox</span>
               {waiting > 0 && <span className="nav-count" aria-label={`${waiting} to you`}>{waiting}</span>}

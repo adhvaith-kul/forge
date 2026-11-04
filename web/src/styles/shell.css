@@ -259,9 +259,13 @@
 .sidebar-foot-row .nav-status { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 /* Rail (900–1179px): icons and stage numbers only. */
 .app.sidebar-rail .sidebar:not(:hover):not(:focus-within) :is(.nav-label, .nav-status, .nav-search > kbd, .stage-status, .nav-section) { display: none; }
-.app.sidebar-rail .sidebar:not(:hover):not(:focus-within) .stage-toyou { right: 1px; padding: 0 .5ch; font-size: 0; gap: 0; }
-.app.sidebar-rail .sidebar:not(:hover):not(:focus-within) .stage-toyou-n { font-size: var(--text-micro); }
-.app.sidebar-rail .sidebar:not(:hover):not(:focus-within) .nav-row > .nav-count { margin-left: -1ch; }
+/* A waiting count becomes VS Code's activity-bar badge: an 8px amber dot on the icon's (or stage number's) top-right corner,
+   ringed in the sidebar's colour. The number is in the row's tooltip and returns when the rail expands (hover or focus). */
+.app.sidebar-rail .sidebar :is(.nav-row, .stage-row) { position: relative; }
+.app.sidebar-rail .sidebar:not(:hover):not(:focus-within) :is(.nav-row > .nav-count, .stage-toyou) {
+  position: absolute; left: var(--rail-dot-x); top: var(--rail-dot-y); right: auto; transform: none; width: var(--rail-dot); height: var(--rail-dot);
+  min-width: 0; padding: 0; margin: 0; border-radius: 50%; background: var(--draft); box-shadow: 0 0 0 2px var(--sidebar); font-size: 0; pointer-events: none; }
+.app.sidebar-rail .sidebar:not(:hover):not(:focus-within) .stage-toyou-n { display: none; }
 
 /* ---------- the Inbox (Linear's Inbox: one list grouped by stage, two-line rows, J / K / Enter / A) ---------- */
 /* Lists cap at --page-w (GitHub's 1280 container). */

@@ -94,6 +94,9 @@
   --row-xs: 22px; --row-sm: 24px; --row: 28px; --row-md: 28px; --row-lg: 32px; --row-xl: 36px;
   /* Sidebar and side-panel rows: Claude's 32px (measured). */
   --row-nav: 32px;
+  /* The rail's needs-you dot (VS Code's activity-bar badge as a dot): 8px, centred on the top-right corner of the row's 16px
+     icon, which sits 12px into the 32px row (left 12 + 16 − 4, top 8 − 4). */
+  --rail-dot: 8px; --rail-dot-x: 24px; --rail-dot-y: 4px;
   /* Trees (the roadmap, the Themes preview): one level of indent = one 16px icon slot, with its indent guide at the slot's
      centre (VS Code's Explorer with workbench.tree.indent 16 and renderIndentGuides). */
   --tree-indent: 16px;
