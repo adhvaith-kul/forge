@@ -1117,6 +1117,13 @@ export async function loadStages() {
   const summary = await api.stages(pid);
   if (state.activeProjectId === pid) setState(s => ({ stageSummary: summary, stages: stageLines(summary, s.inbox?.counts) }));
 }
+/** The setup checklist's ×: gone for good in this project (server-side). */
+export async function dismissSetup() {
+  const pid = state.activeProjectId;
+  if (!pid) return;
+  const summary = await api.dismissSetup(pid);
+  if (state.activeProjectId === pid) setState({ stageSummary: summary });
+}
 
 // ---------------------------------------------------------------- the Inbox (server/http/api-inbox.ts)
 

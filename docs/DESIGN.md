@@ -596,6 +596,14 @@ Past chapters          3  ⌄  ← the current stage's past chapters
   opens the Inbox filtered to the stage; otherwise one neutral fact in `--ink-3` (ink-2 on the selected row), never
   coloured — Plan's "2 to mark Ready" included (marking Ready is not an Inbox item). Plan's "n blocked" counts the steps
   with a block marker, the same count as Plan's header chip. An unapproved draft never reads "approved".
+- **Setup** (a one-time section first in the scroll area, `SetupCard`): "Set up this project · n of 4" with ×, then four
+  rows — Approve the spec → Approve the design → Mark steps Ready → Turn on Work mode — each opening its page (Define,
+  Design, Plan's roadmap, Build). Each row's mark is an explicit server field (`GET /projects/:id/stages` `setup`): a spec
+  / design document has an approved version; a roadmap step is Ready or past it; Work mode is on. Done: a green ring with
+  a check and the label in ink-3; not yet: a 3:1 ring. On the sidebar's grid (label 12px into the row, × on the counts'
+  edge, 32px rows, a hairline below). × dismisses it for the project (`POST /projects/:id/setup/dismiss`, migration 33);
+  once all four are done the server records it and it never returns. The rail leaves it out. (New project has no
+  description field: the owner declined it.)
 - The project switcher is not here: it is the top bar's first breadcrumb segment.
 - **Past chapters:** only the current stage's (newest first, 8 before "Show all n"), behind a fold row; the toggle is
   remembered per project and stage; a chapter waiting for its title says "to confirm" with the amber dot.

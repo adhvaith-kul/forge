@@ -169,6 +169,8 @@ export const api = {
   roadmap: (projectId: string) => call<RoadmapView>('GET', `/projects/${projectId}/roadmap`),
   /** Explicit counts per product stage (server/http/api-stage-summary.ts); web/src/stageStatus.ts formats the lines. */
   stages: (projectId: string) => call<StageSummary>('GET', `/projects/${projectId}/stages`),
+  /** Dismiss the setup checklist for good (×). */
+  dismissSetup: (projectId: string) => call<StageSummary>('POST', `/projects/${projectId}/setup/dismiss`, {}),
   /** Everything waiting for the owner, as explicit item kinds, with per-stage counts (server/http/api-inbox.ts). */
   inbox: (projectId: string) => call<InboxView>('GET', `/projects/${projectId}/inbox`),
   /** Every project's Inbox and each project's "n to you" (the Inbox's All projects scope, the project switcher). */
