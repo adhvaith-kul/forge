@@ -489,6 +489,8 @@ select.control, .field select, .kb-form select { padding-right: 3ch; }
 .commit-hash { font-size: var(--text-code-sm); color: var(--ink-3); }
 .commit-hash:hover:not(:disabled) { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
 .commit-hash code { color: inherit; }
+/* A whole machine value (a branch, a ticket id): ink-2, and it may break anywhere in a narrow column. */
+.copy-text { color: var(--ink-2); text-align: left; overflow-wrap: anywhere; }
 /* The chevron (VS Code-style): one shape for everything that folds — points right when closed, down when open. */
 .twisty { flex: none; display: inline-block; width: 1ch; height: 1em; align-self: center; background: var(--ink-3);
   -webkit-mask: var(--chevron) center / .9em no-repeat; mask: var(--chevron) center / .9em no-repeat; transition: transform var(--t-fast) var(--ease); }

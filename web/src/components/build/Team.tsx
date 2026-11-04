@@ -16,7 +16,7 @@ import {
 } from '../../ui/index.ts';
 import {
   MAX_ATTEMPTS, MAX_OUTPUTS, PAUSE_LABEL, PHASE_LABEL, ctoState, effortOf, effortShown, elapsed, fmtDuration, fmtTokens, isTerminal, modelOf, nodeLabel,
-  sumTokens, tokensDetail, useNow, clip,
+  sumTokens, tokensDetail, useNow, clip, WorkModeOff,
 } from './shared.tsx';
 import {
   CTO_KEY, SECTION_TITLE, agentName, reviewerTitle, agentPeek, agentTask, buildTeam, isCollapsed, shownState, teamSections, type AgentLine, type Team, type TicketGroup,
@@ -225,9 +225,9 @@ function TeamTable({ team, cto, workMode, selected, compact }: {
   return (
     <>
       <TreeTable label="Agents" columns={COLUMNS} sections={sections} lead={lead} compact={compact} followFocus={compact} />
-      {!team.groups.length && !team.others.length && (
-        <EmptyState inline icon="org">No workers yet. The CTO creates tickets from <strong>Ready</strong> roadmap items and starts workers on them.</EmptyState>
-      )}
+      {!team.groups.length && !team.others.length && (workMode
+        ? <EmptyState inline icon="org">No workers yet. The CTO creates tickets from <strong>Ready</strong> roadmap items and starts workers on them.</EmptyState>
+        : <WorkModeOff then="Once it is on, the CTO creates tickets from Ready roadmap items and starts workers on them." />)}
     </>
   );
 }

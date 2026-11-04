@@ -531,6 +531,10 @@ export type ReviewerKind = 'gpt' | 'claude' | 'openrouter';
 /** Reviewers added by an explicit review rule (server/orchestrator/reviewRules.ts). */
 export type ReviewRole = 'designer' | 'security';
 export const REVIEW_ROLE_LABEL: Record<ReviewRole, string> = { designer: 'Designer', security: 'Security' };
+export const REVIEWER_LABEL: Record<ReviewerKind, string> = { gpt: 'ChatGPT', claude: 'Claude', openrouter: 'OpenRouter' };
+/** A reviewer's name: a rule reviewer by its role (Designer, Security), a selected reviewer by its kind ("ChatGPT reviewer"). */
+export const reviewerLabel = (r: { reviewer: string; role?: string | null }) =>
+  r.role && r.role in REVIEW_ROLE_LABEL ? REVIEW_ROLE_LABEL[r.role as ReviewRole] : `${REVIEWER_LABEL[r.reviewer as ReviewerKind] ?? r.reviewer} reviewer`;
 /** Worker-kind agents with a specialist role (S4): the QA engineer and the technical writer. */
 export type WorkerRole = 'qa' | 'writer';
 export const WORKER_ROLE_LABEL: Record<WorkerRole, string> = { qa: 'QA', writer: 'Writer' };

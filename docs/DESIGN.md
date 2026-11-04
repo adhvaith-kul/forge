@@ -781,7 +781,8 @@ or an agent's proposal the owner accepted.
   `● Running` (opens the panel) · `Open ↗` (the address, a new tab) · ■ Stop. Failed: `Failed` in the danger colour, the
   error as its tooltip; it opens the panel. Which run the header shows (fixed): Main, unless Main is not in progress
   and not failed while a ticket's run is in progress. Each button's words are a `.run-ctl-label` span with the name also
-  in `aria-label`, so a crowded header can show the icon only (Build, ≤ 1199px).
+  in `aria-label`. One Run control everywhere: no page folds it to icons (Build's header makes room by moving Copy pull
+  command into ⋯ instead).
 - **Run panel**: a right-side sheet with the reading panel's look and bounds (45px header with 8px insets; 50% of the
   window within 360–760px; Esc or the scrim closes it): the target (Main or a ticket), its state and commit, Start /
   Stop / Restart with "Run setup first", the address with Open, the error of a failed run, then the **live log** (Geist
@@ -791,7 +792,9 @@ or an agent's proposal the owner accepted.
   line's explicit `failure` field: "Failed (exit code 1): …", a health check that did not pass — never the text); it follows new
   lines while its bottom is within 24px of view and stays put when you scroll up; the page keeps the newest 2,000 lines,
   `LOG_LINES_MAX`), then the **run configuration** (label/value rows, Edit). The form has one field per configuration
-  field: Command and Setup as **one argument per line** (a line is an argument; nothing is split or unquoted), Folder,
+  field: Command and Setup as **one argument per line** (a line is an argument; nothing is split or unquoted), each with
+  a live read-only preview under it — "Runs: `npm run dev` in `web`", "Runs first: `npm install` in the repository
+  root" (`runModel.runsPreview`: the lines joined for display, the folder) — Folder,
   Address, Environment as NAME / value rows, Health check address, and the two time limits; the server's refusal shows
   inline above Save ("Not saved: …").
 - **No configuration**: an empty state that explains it and offers Set up…; an agent's open proposal shows under it
@@ -969,36 +972,49 @@ Roadmap  Technical design  [Needs you 2|Held up 5|Building 5|All]        ⌕  �
 
 ### Build: Tickets · Agents · CTO (`components/Build.tsx`, `components/build/*`, `styles/build.css`)
 The header: `Build › <open ticket>`, the view tabs **Tickets · Agents · CTO** (plain amber counts: Build's "n to you",
-open CTO questions), "● n agents working", "`main` is n commits ahead · Copy pull command" (only while merged work is
-not in the owner's checkout), the **Work mode** switch, the Run control, ⋯ Build settings. Agents and CTO use a
-`SplitView`. It is the most crowded header, so it folds by fixed **page** widths (`.build-head`, container queries), in
-this order: the ticket's title truncates first; ≤ 1199px the Run control's buttons show their icons only (`● `, `↗`,
-■; their `aria-label`s keep the names); ≤ 1099px the tabs' counts go (the sidebar's Build row and the Inbox keep them);
-≤ 1023px the pull sentence and the words "agents working" go (their tooltips keep them; "● n" and Copy pull command
-stay). Measured at 1280/1440/1920 with and without a run (`check:layout`).
+open CTO questions), "● n agents working", the **Work mode** switch, the Run control (the same as on every page, words
+kept), ⋯ — **Copy pull command** with "`main` is n commits ahead of your checkout" as its description (only while merged
+work is not in the owner's checkout; a rare action, so it is in the menu), Build settings…, Budget…. Agents and CTO use
+a `SplitView`. It is the most crowded header, so it folds by fixed **page** widths (`.build-head`, container queries), in
+this order: the ticket's title truncates first; ≤ 1099px the tabs' counts go (the sidebar's Build row and the Inbox keep
+them); ≤ 1023px the words "agents working" go (the tooltip keeps them; "● n" stays). Measured at 1100/1280/1440/1920
+with and without a run (`check:layout`).
+While Work mode is off, Build's empty states (no tickets; no workers) and the CTO's message area say **Work mode is
+off**, what starts once it is on, and **Turn on** (`WorkModeOff` in `build/shared.tsx`).
 - **Tickets** (default): the list on the left, 320px (`--panel-w`; Claude's panel, GitHub's tree), its filter in a 45px
   bar, grouped by fixed rules in `buildModel.ts` — **Tickets that need you**, **Running**, **Queued**, **Done** (13px labels on 32px
-  rows, with counts). A row: state mark, title, the one word that waits on you, then one line of facts (the active agent,
-  output n/3, running time, time since the last event — amber after 10 minutes, `STALE_AFTER_MS`), cut with an ellipsis.
+  rows, with counts). A row: state mark, title, then one line of facts — a Needs you row starts it with its status in
+  amber beside the row's amber dot (Linear's status: **Awaiting merge**, **Needs answer**, **Input needed**, **Escalated
+  to you**, **Agent failed** — the Inbox's kinds said as a status, `buildModel.NEED_WORD`), any other row with the active
+  agent — then output n/3, running time, time since the last event (amber after 10 minutes, `STALE_AFTER_MS`), cut with
+  an ellipsis.
   The "Tickets that need you" group is the list's one ticket count (G15: no separate needs row). With no ticket open
   the detail shows **Waiting for you · n** — the Inbox's Build items (`<InboxList stage="build" />`), which count Inbox
   items, not tickets, so the two numbers have different names; ✕ in a ticket's header or Esc returns to it. Filter by title
   substring; J / K next / previous ticket.
-- **One ticket** (modelled on a pull request): Linear's header — the title (20/28, `--text-object`), status,
+- **One ticket** (modelled on a pull request): GitHub's PR header in Linear's layout — the title (20/28, `--text-object`), status,
   **Run this ticket** (once it has an output: the product from this ticket's change, `ticket:<id>`, so you can try it
   before approving the merge; while it runs it shows the run's state and opens the Run panel), `2 / 7 ↑ ↓` (its place in
   the list's order, the same as J / K), ⋯ (Open in Plan, Resume, Revert merge… on a merged
-  ticket), ✕ — then the meta line (attempt/output, roadmap item, spec and design links, branch, merged by). While
-  anything waits, the **decision bar** (Conductor's status bar, `.tv-decide`) sits above the tabs: one 44px line per
-  thing — `● Ready to merge · attempt · commit · size · n reasons ▸ · Send back · Approve and merge` (the reasons
-  unfold under the line; **Send back** opens the note it needs, with "Send back to the worker"; the green **Approve and
-  merge** asks to confirm), `● The CTO asks … · Answer…`, `● Input needed … · Transcript · Reply…`, `● Escalated to you
+  ticket), ✕ — then only the roadmap breadcrumb (`Roadmap › <step>`, opens it in Plan). The ticket's facts are
+  labelled in **Summary › Details** (GitHub's PR sidebar, `.kv`): Kind, Documents (spec and design links), Attempt
+  (`1 of 2 · output 1 of 3`), Branch and Ticket ID (whole, mono, click to copy like a commit hash — `CopyText`), Merged
+  (by whom, as the commit). Ids and branch names appear nowhere else in owner-facing text. While anything waits, the
+  **decision bar** (Conductor's status bar, `.tv-decide`) sits above the tabs: one 44px line per thing — the merge is
+  GitHub's merge box: `● <state> · attempt · commit · size · Send back · <merge>`, then one 24px line per check,
+  review and reason (`buildModel.mergeBox`: ✓ passed in ink-2; ● amber for waiting or for your approval; ✗ failed, by
+  the server's reason code, with its own text). The state: **Waiting for Security** (a required reviewer or the checks
+  have not run) with the secondary **Merge without waiting…**; **Merging is blocked** (something failed, red dot) with
+  **Merge anyway…**; **Ready to merge** (only your approval is needed) with the green **Approve and merge**. Each asks to
+  confirm and lists what your approval covers (the policy is unchanged: the owner's approval overrides the reasons
+  shown). **Send back** opens the note it needs, with "Send back to the worker". Then `● The CTO asks … · Answer…`, `● Input needed … · Transcript · Reply…`, `● Escalated to you
   … · n attempts ▸ · Resume ticket`, `● Failed … · Transcript · Dismiss` (the Inbox's verbs). Details stay folded; the
   bar never takes more than half the ticket. Tabs (GitHub's PR tabs: 40px, 14px, the current one underlined, counts as
   grey pills; they scroll sideways inside their bar when narrow): **Summary** · **Changes n** (the current output's
   files) · **Reviews n** (one row per required reviewer, "not run" included, named by label: "ChatGPT reviewer",
   "Designer", "Security") · **Agents n** · **Log**. A ticket waiting for a merge decision opens on Changes. A merge card
-  elsewhere offers **Reject** and the green **Approve merge**.
+  elsewhere offers **Reject** and the green **Approve merge** — or, while it waits for a reviewer or something failed,
+  the merge box's state as its status and the secondary **Merge without waiting…** / **Merge anyway…**.
 - **Changes** (`CodeDiff.tsx`, GitHub's "Files changed"): `git diff <base>...<commit>` — three-dot, against the merge
   base with the current base branch, so later merges never show as deletions. A 44px bar (output, commit, base, totals);
   the file tree (320px, 32px rows, files under their directory; choosing one opens it and scrolls to it) beside the

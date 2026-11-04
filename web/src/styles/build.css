@@ -1,5 +1,5 @@
 /* Build (components/Build.tsx, components/build/*; docs/DESIGN.md → Build). Tokens only; imported once in main.tsx.
-   bh-  the Build header's controls (pull status, Work mode)
+   bh-  the Build header's controls (Work mode)
    bt-  Tickets: the list (left, 320px) and the detail (right)
    tv-  one ticket (the pull-request view): header, decision bar, tabs
    cd-  the code diff (Changes; GitHub's "Files changed" dimensions)
@@ -9,17 +9,15 @@
 .build-body > .work-loading { padding: var(--s-4) var(--gutter); }
 
 /* ---------- header controls ---------- */
-.bh-pull { display: inline-flex; align-items: center; gap: 1ch; font-size: var(--text-small); color: var(--ink-2); white-space: nowrap; }
-.bh-pull code { font-size: var(--text-code-sm); }
 .bh-work { display: inline-flex; align-items: center; font-size: var(--text-small); white-space: nowrap; }
-/* The Build header holds the most controls of any page (tabs with counts, agents working, the pull status, Work mode,
-   Run), so it folds by fixed page widths, in this order, and never overlaps (scripts/check-layout.mjs measures it at
-   1280/1440/1920 with and without a run): the ticket's title (the object segment) truncates first (shell.css); then
-   ≤ 1199px the Run control's labels collapse to their icons (run.css), ≤ 1099px the tabs' counts go (the sidebar's
-   Build row and the Inbox keep them), ≤ 1023px the pull sentence and "agents working" go (their tips keep them, the
-   number stays). The breadcrumb clips as a last resort (shell.css) rather than run under the tabs. */
+/* The Build header holds the most controls of any page (tabs with counts, agents working, Work mode, Run), so it folds by
+   fixed page widths, in this order, and never overlaps (scripts/check-layout.mjs measures it at 1100/1280/1440/1920
+   with and without a run): the ticket's title (the object segment) truncates first (shell.css); then ≤ 1099px the tabs'
+   counts go (the sidebar's Build row and the Inbox keep them), ≤ 1023px "agents working" goes (its tip keeps it, the
+   number stays). The Run control is the same as on every page (its words stay); Copy pull command is in ⋯. The
+   breadcrumb clips as a last resort (shell.css) rather than run under the tabs. */
 @container page (max-width: 1099px) { .build-head .seg-count { display: none; } }
-@container page (max-width: 1023px) { .build-head :is(.bh-pull-text, .page-head-activity-label) { display: none; } }
+@container page (max-width: 1023px) { .build-head .page-head-activity-label { display: none; } }
 
 /* ---------- Tickets: list (320, Claude's panel / GitHub's tree) | detail ---------- */
 .bt { flex: 1; min-height: 0; display: grid; grid-template-columns: var(--panel-w) minmax(0, 1fr); }
@@ -45,8 +43,8 @@
 .bt-row-line { display: flex; align-items: baseline; gap: 1ch; min-width: 0; }
 .bt-row-line > .fi { align-self: center; }
 .bt-title { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.bt-word { flex: none; font-size: var(--text-small); color: var(--draft); font-weight: var(--w-medium); }
-.bt-row.is-selected .bt-word { color: inherit; }
+.bt-status { color: var(--draft); font-weight: var(--w-medium); }
+.bt-row.is-selected .bt-status { color: inherit; }
 /* The facts: one line in the 320px column, cut with an ellipsis (never a wrapped line starting with a dot). */
 .bt-row-meta { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-small); line-height: var(--lh-small); color: var(--ink-3); min-width: 0; }
 .bt-row-meta > span + span::before { content: "·"; margin: 0 1ch; }
@@ -70,8 +68,11 @@
 .tv-step-pos { margin-right: 6px; font-size: var(--text-small); color: var(--ink-3); white-space: nowrap; }
 .tv-step-up svg { transform: rotate(-90deg); }
 .tv-step-down svg { transform: rotate(90deg); }
-.tv-meta { flex-wrap: wrap; row-gap: var(--py-1); padding-right: 8px; }
-.tv-branch { font-size: var(--text-code-sm); color: var(--ink-2); }
+.tv-crumbs { display: flex; min-width: 0; padding-right: 8px; font-size: var(--text-small); }
+.tv-crumbs > .link-btn { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Summary › Details: labelled facts (GitHub's PR sidebar). */
+.tv-facts { font-size: var(--text-ui); line-height: var(--lh-ui); }
+.tv-facts-links { display: flex; flex-wrap: wrap; gap: var(--py-1) 2ch; }
 
 /* The decision bar (Conductor's status bar): one 44px line per thing that waits for the owner — ● kind · what ·
    details ▸ · actions. Details unfold under their line; the bar never takes more than half the ticket's height. */
@@ -93,8 +94,11 @@
 .tv-need-more { display: flex; flex-direction: column; gap: var(--s-2); padding: 0 8px var(--s-3) calc(var(--gutter) + 16px); }
 .tv-need-more .kb-item { padding: 0; border: 0; }
 .tv-need-more .tr-reply { border-top: 0; padding-top: 0; }
-.tv-need-why { margin: 0; font-size: var(--text-small); color: var(--ink-2); }
-.tv-reasons { margin: 0; padding-left: 2.5ch; font-size: var(--text-small); line-height: var(--lh-small); color: var(--ink); }
+/* The merge box's lines (GitHub's): one 24px row each — ✓ passed, ● waiting or for your approval (amber), ✗ failed —
+   indented to the line's text (gutter + dot + gap). */
+.tv-checks { list-style: none; margin: 0; padding: 0 8px var(--s-2) calc(var(--gutter) + 16px); display: flex; flex-direction: column; }
+.tv-checks > li { display: flex; align-items: baseline; gap: 1ch; min-height: 24px; padding-block: 2px; font-size: var(--text-small); line-height: var(--lh-small); color: var(--ink); }
+.tv-checks > li.is-passed { color: var(--ink-2); }
 .tv-sendback textarea { width: 100%; resize: vertical; }
 .tv-sendback .row .hint { flex: 1 1 24ch; }
 .tv-attempt-list { margin: 0; padding-left: 2.5ch; font-size: var(--text-small); }

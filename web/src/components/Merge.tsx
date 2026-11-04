@@ -4,10 +4,11 @@ import { ModelName } from './ModelName.tsx';
 import { useEffect, useState } from 'react';
 import { api } from '../api.ts';
 import { attempt, loadReview, refreshTickets, toast, useStore } from '../store.ts';
-import { REVIEW_ROLE_LABEL, type MergeCard, type MergeStatus, type ModelInfo, type OrchSettings, type ReviewerKind } from '../types.ts';
+import { REVIEWER_LABEL, reviewerLabel, type MergeCard, type MergeStatus, type ModelInfo, type OrchSettings, type ReviewerKind } from '../types.ts';
 import { EFFORT_LABEL, timeLabel } from '../lib.ts';
 import { Banner, Button, Checkbox, MetaLine, RadioGroup, Select, Status, Stepper, confirmAction, cx, type StatusKind, Tag } from '../ui/index.ts';
 import { CommitHash, SHORT_SHA } from './CommitHash.tsx';
+import { mergeBox, mergeBoxTitle } from '../buildModel.ts';
 
 export const MERGE_STATUS: Record<MergeStatus, { label: string; kind: StatusKind }> = {
   awaiting_owner: { label: 'Needs you', kind: 'review' },
@@ -19,12 +20,9 @@ export const MERGE_STATUS: Record<MergeStatus, { label: string; kind: StatusKind
   superseded: { label: 'Replaced by a newer output', kind: 'neutral' },
   reverted: { label: 'Reverted', kind: 'neutral' },
 };
-export const REVIEWER_LABEL: Record<ReviewerKind, string> = { gpt: 'ChatGPT', claude: 'Claude', openrouter: 'OpenRouter' };
+export { REVIEWER_LABEL, reviewerLabel } from '../types.ts';
 /** Whose model catalog names a reviewer's model. */
 const REVIEWER_PROVIDER: Record<ReviewerKind, string> = { gpt: 'chatgpt', claude: 'claude-cli', openrouter: 'openrouter' };
-/** A reviewer's name: a rule reviewer by its role (Designer, Security), a selected reviewer by its kind ("ChatGPT reviewer"). */
-export const reviewerLabel = (r: { reviewer: string; role?: string | null }) =>
-  r.role && r.role in REVIEW_ROLE_LABEL ? REVIEW_ROLE_LABEL[r.role as keyof typeof REVIEW_ROLE_LABEL] : `${REVIEWER_LABEL[r.reviewer as ReviewerKind] ?? r.reviewer} reviewer`;
 const REVIEW_STATUS: Record<string, string> = { approved: 'approved', changes: 'requested changes', failed: 'failed', running: 'reviewing', skipped: 'skipped' };
 const CHECKS_LABEL: Record<string, string> = {
   passed: 'passed', failed: 'failed', not_configured: 'no check commands configured', running: 'running', cancelled: 'not run', same_tree: 'same tree as the reviewed output (already passed)',
@@ -38,11 +36,14 @@ export function MergeCardView({ m, compact }: { m: MergeCard; compact?: boolean 
   const [busy, setBusy] = useState(false);
   const base = useStore(s => s.work?.merges?.base ?? null);
   const pending = PENDING.includes(m.status);
-  const st = MERGE_STATUS[m.status];
+  // The merge box's state (buildModel.mergeBox): while a required reviewer or the checks have not run, the card says what
+  // it waits for and merging is the secondary "Merge without waiting…" (your approval overrides it, as before).
+  const box = m.status === 'awaiting_owner' ? mergeBox(m) : null;
+  const st = box && box.state !== 'ready' ? { label: mergeBoxTitle(box), kind: box.state === 'blocked' ? 'error' as const : 'review' as const } : MERGE_STATUS[m.status];
   const decide = async (decision: 'approve' | 'reject') => {
     const reasons = m.reasons;
     const ok = await confirmAction(decision === 'approve' ? {
-      title: `Merge “${m.ticketTitle}”?`, confirmLabel: 'Approve and merge',
+      title: `Merge “${m.ticketTitle}”${box && box.state !== 'ready' ? ' anyway' : ''}?`, confirmLabel: box && box.state !== 'ready' ? 'Merge anyway' : 'Approve and merge', danger: !!box && box.state !== 'ready',
       body: <>
         <p>Commit <code>{short(m.commitSha)}</code> is merged into <code>{base?.branch ?? 'the base branch'}</code> in Assembly Line's copy of the repository (not pushed).
           Assembly Line checks it again first; if anything changed, it comes back to you.</p>
@@ -141,7 +142,9 @@ export function MergeCardView({ m, compact }: { m: MergeCard; compact?: boolean 
             {m.status === 'ready_to_merge' && <span className="hint">The CTO can merge this under your merge settings, or you can decide now.</span>}
             <span className="spacer" />
             <Button size="sm" disabled={busy} onClick={() => void decide('reject')}>Reject</Button>
-            <Button size="sm" variant="positive" loading={busy} onClick={() => void decide('approve')}>Approve merge</Button>
+            {box && box.state !== 'ready'
+              ? <Button size="sm" loading={busy} onClick={() => void decide('approve')}>{box.state === 'waiting' ? 'Merge without waiting…' : 'Merge anyway…'}</Button>
+              : <Button size="sm" variant="positive" loading={busy} onClick={() => void decide('approve')}>Approve merge</Button>}
           </div>
         </div>
       )}
