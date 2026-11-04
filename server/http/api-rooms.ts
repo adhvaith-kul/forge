@@ -42,4 +42,11 @@ export function registerRoomRoutes(r: Router, deps: { store: Store; rooms: Rooms
     const summary = body.summary === undefined ? undefined : String(body.summary);
     return { chapter: await rooms.confirm(d.id, { title, summary, skip: body.skip === true }) };
   }));
+  /** Undo a confirmation within its window: the chapter waits for confirmation again, as before. */
+  r.post('/discussions/:id/chapter/undo', ({ params }) => wrap(() => {
+    const d = store.discussion(params.id);
+    if (!d) throw new HttpError(404, 'Chapter not found.');
+    room(d.groupId);
+    return { chapter: rooms.unconfirm(d.id) };
+  }));
 }
