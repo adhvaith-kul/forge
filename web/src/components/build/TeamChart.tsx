@@ -8,7 +8,8 @@ import { readPref, selectWorkNode, useStore, writePref } from '../../store.ts';
 import type { AgentNode, CtoView, Ticket } from '../../types.ts';
 import { ChartBox, LaneGrid, LinkButton, PhasePipeline, Segmented, StateGlyph, cx, type ChartTone } from '../../ui/index.ts';
 import { is } from '../../shortcuts.ts';
-import { PAUSE_LABEL, PHASE_LABEL, ctoState, effortShown, elapsed, fmtDuration, modelOf, tokensDetail, useNow } from './shared.tsx';
+import { PAUSE_LABEL, PHASE_LABEL, ctoState, effortShown, elapsed, fmtDuration, modelOf, providerOf, tokensDetail, useNow } from './shared.tsx';
+import { ModelName } from '../ModelName.tsx';
 import {
   CTO_KEY, EFFORT_SHORT, laneLabels, PIPELINE_STEPS, agentTone, boxName, chartLanes, kindIcon, laneMove, laneOf, pipelineOf, qaLine, reviewLine,
   shownState, ticketActionOf, ticketBadges, ticketTone, type Badge, type LaneColumn, type Team,
@@ -49,7 +50,7 @@ export function TeamChart({ team, cto, workMode, selected, onMerge, onAnswer, on
     <ChartBox id={CTO_KEY} icon="cto" level={1} expanded name="CTO" label={`CTO, ${cs.label}`} tabStop={tabStop === CTO_KEY} selected={selected === CTO_KEY}
       tone={cs.tone === 'busy' ? 'live' : cs.tone === 'blocked' ? 'attention' : cs.tone === 'asleep' || cs.tone === 'off' ? 'quiet' : 'normal'}
       state={<><StateGlyph state={`cto-${cs.tone}`} claude /> {cs.label}</>}
-      line2={`${cto.settings.model} · ${EFFORT_SHORT[cto.settings.effort] ?? cto.settings.effort}`} line3={<span className="hint">{cs.detail}</span>}
+      line2={<><ModelName provider="claude-cli" id={cto.settings.model} /> · {EFFORT_SHORT[cto.settings.effort] ?? cto.settings.effort}</>} line3={<span className="hint">{cs.detail}</span>}
       tip={team.cto ? tokensDetail(team.cto.tokens) : 'The CTO hasn\'t started yet'} onSelect={() => open(CTO_KEY)} />
   );
 
@@ -96,7 +97,7 @@ export function TeamChart({ team, cto, workMode, selected, onMerge, onAnswer, on
       <ChartBox id={n.id} icon={kindIcon(n)} level={3} name={boxName(n)}
         label={`${boxName(n)}${c.group ? ` for ${c.group.ticket.title}` : ''}, ${st.label}`} tabStop={tabStop === n.id} selected={selected === n.id}
         tone={agentTone(n) as ChartTone} state={<><StateGlyph state={st.key} claude={n.harness === 'claude_code'} /> {st.label}</>}
-        line2={`${model ?? '—'}${eff.text ? ` · ${eff.text}` : ''}`} line3={line3}
+        line2={<>{model ? <ModelName provider={providerOf(n)} id={model} /> : '—'}{eff.text ? ` · ${eff.text}` : ''}</>} line3={line3}
         tip={`${model ?? 'model not reported'} · ${eff.long} · ${tokensDetail(n.tokens)}${n.subagentCount ? ` · ${n.subagentCount} sub-agent${n.subagentCount === 1 ? '' : 's'}` : ''}`}
         onSelect={() => open(n.id)} />
     );
