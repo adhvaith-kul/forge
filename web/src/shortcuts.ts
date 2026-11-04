@@ -31,6 +31,20 @@ const digit = (e: Keys, from: number, to: number) => {
 const LIST = [
   { id: 'app.palette', group: 'Anywhere', label: 'Search and commands: go to a stage, chapter, document, roadmap item, ticket, setting or project', keys: m => (m ? '⌘K' : 'Ctrl+K'),
     match: (e, m) => cmd(e, m) && e.key.toLowerCase() === 'k' },
+  // Find in the pane (VS Code's and Chrome's find bar, components/FindBar.tsx).
+  { id: 'app.find', group: 'Anywhere', label: 'Find in the document or chat you are reading', keys: m => (m ? '⌘F' : 'Ctrl+F'),
+    match: (e, m) => cmd(e, m) && e.key.toLowerCase() === 'f' },
+  { id: 'find.next', group: 'Anywhere', label: 'Find: next match (also Enter in the find field)', keys: m => (m ? '⌘G' : 'Ctrl+G'),
+    match: (e, m) => cmd(e, m) && e.key.toLowerCase() === 'g' },
+  { id: 'find.prev', group: 'Anywhere', label: 'Find: previous match (also ⇧Enter in the find field)', keys: m => (m ? '⇧⌘G' : 'Ctrl+Shift+G'),
+    match: (e, m) => (m ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'g' },
+  { id: 'find.fieldNext', group: 'Anywhere', label: 'Find: next match, in the find field', keys: () => 'Enter',
+    match: e => e.key === 'Enter' && plain(e) && !e.isComposing },
+  { id: 'find.fieldPrev', group: 'Anywhere', label: 'Find: previous match, in the find field', keys: m => (m ? '⇧Enter' : 'Shift+Enter'),
+    match: e => e.key === 'Enter' && e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey },
+  { id: 'find.close', group: 'Anywhere', label: 'Find: close the find bar', keys: () => 'Esc', match: e => e.key === 'Escape' && plain(e) },
+  { id: 'palette.kind', group: 'Anywhere', label: 'Search: next (or with ⇧, previous) kind filter — All, Chapters, Documents…', keys: m => (m ? 'Tab / ⇧Tab' : 'Tab / Shift+Tab'),
+    match: e => e.key === 'Tab' && !e.metaKey && !e.ctrlKey && !e.altKey },
   // e.code, not e.key: ⌥0 types "º" on macOS.
   { id: 'app.inbox', group: 'Anywhere', label: 'Open the Inbox', keys: m => (m ? '⌥0' : 'Alt+Shift+0'),
     match: (e, m) => (m ? e.altKey && !e.shiftKey : e.altKey && e.shiftKey) && !e.metaKey && !e.ctrlKey && e.code === 'Digit0' },
