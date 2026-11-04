@@ -705,8 +705,10 @@ bar, all in one column (Alignment, A1–A6); the CTO's conversation (`build/Cto.
   widths, in this order — < 420px help hides; < 360px the mode keeps only its icon; < 280px the names become a count
   ("To: 2 ▾") — and it wraps rather than overflow. Reply, edit, refused, not-attached and confirm notices sit as bars
   above the box, at the column's width; a bar's text wraps (never cut with …) and its buttons move under the text as one
-  group when the column is narrow (G19). Starters (`starters.ts`) sit just above the box in an empty chapter and only
-  prefill it.
+  group when the column is narrow (G19). Starters (`starters.ts`) sit just above the box in an empty chapter. Like
+  ChatGPT's suggestions, a complete prompt is **sent on click** to the To: line's recipients (a draft in the box stays);
+  a template with a blank (`on: 'fill'`, shown ending in "…", e.g. "Draft a one-page spec for …") fills the box instead.
+  Each starter's `on` field decides; nothing is guessed from its text.
 - **Attachments** (Claude.ai's file chips): **+ › Upload files**, dropping files on the box (a dashed accent frame says
   what dropping does) or pasting a file attaches it. Each file is checked before any byte is sent (`uploads.ts`: the
   types sources support — PDF, Word .docx, Markdown, plain text, PNG, JPEG, GIF and WebP images — and 50 MB (images 3.75 MB); anything else is named in a "Not attached"

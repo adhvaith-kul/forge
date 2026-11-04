@@ -88,12 +88,18 @@ export function Composer({ people, guests = [], guestRoom, onNewTopic, top, disc
   useEffect(() => { try { if (!editing) localStorage.setItem(draftKey, text); } catch { /* ignore */ } }, [text, draftKey, editing]);
   useEffect(() => { if (editing) { setText(editing.text); ta.current?.focus(); } }, [editing]);
   useEffect(() => { if (replyTo) ta.current?.focus(); }, [replyTo]);
-  // A starter chip filled the composer: take the text once, then put the caret at its end.
+  // A starter chip: a complete prompt is sent as it is, to the To: line's recipients (a draft in the box stays); a
+  // template fills the box once, with the caret at its end.
   const prefill = useStore(s => s.composerPrefill);
   useEffect(() => {
     if (!prefill) return;
-    setText(prefill.text);
     setState({ composerPrefill: null });
+    if (prefill.send) {
+      onSent();
+      void sendMessage(prefill.text, { targets: picked ?? undefined }).then(res => { if (res?.error) { setText(prefill.text); setRefused(res.error); } });
+      return;
+    }
+    setText(prefill.text);
     requestAnimationFrame(() => { const el = ta.current; if (el) { el.focus(); el.setSelectionRange(prefill.text.length, prefill.text.length); } });
   }, [prefill]);
 

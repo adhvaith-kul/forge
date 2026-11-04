@@ -8,7 +8,7 @@ import { ModelName } from './ModelName.tsx';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api } from '../api.ts';
 import {
-  attempt, closeChapter, closeWrapUp, confirmChapter, dismissOptimistic, newTopic, openChapter, openRoomView, openWrapUp, prefillComposer, refreshGroup, refreshProviders,
+  attempt, closeChapter, closeWrapUp, confirmChapter, dismissOptimistic, newTopic, openChapter, openRoomView, openWrapUp, prefillComposer, sendStarter, refreshGroup, refreshProviders,
   rememberModel, retryOptimistic, roomPeople, setDiscussionRepo, toast, toggleChapter, useStore,
 } from '../store.ts';
 import type { ChapterView, Discussion, DiscussionView, Effort, Message, Participant, RoomView, Run } from '../types.ts';
@@ -172,7 +172,7 @@ export function RoomConversation({ onProviders, welcome }: RoomConversationProps
           )}
           {active && <ActivityLine view={view} people={people} />}
           {/* An empty chapter (ChatGPT's new chat): the starters as chips just above the box, inside the column. */}
-          {active && empty && room && <StarterChips stage={room.stage} onPick={prefillComposer} />}
+          {active && empty && room && <StarterChips stage={room.stage} onSend={sendStarter} onFill={prefillComposer} />}
           {active && (
             <Composer people={activePeople} guests={guests} guestRoom={guestRoom} discussion={d} defaultRoute={groupView.group.defaultRoute}
               replyTo={replyTo} onClearReply={() => setReplyTo(null)} editing={editing} onClearEdit={() => setEditing(null)}

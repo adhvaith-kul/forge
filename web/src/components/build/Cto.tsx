@@ -93,11 +93,12 @@ function CtoConversation({ cto, workMode, jumpToQuestions }: { cto: CtoView; wor
   };
   // Opened from the Inbox's "CTO question" (ctoTab 'questions'): go to the first open question once.
   useEffect(() => { if (jumpToQuestions) { requestAnimationFrame(() => jump()); setState({ ctoTab: 'decisions' }); } }, [jumpToQuestions]); // eslint-disable-line react-hooks/exhaustive-deps
-  const send = async () => {
-    const t = text.trim();
+  /** Send the box's text, or a starter's prompt (`starter`: the box's draft stays). */
+  const send = async (starter?: string) => {
+    const t = (starter ?? text).trim();
     if (!t || busy) return;
     setBusy(true); setError(null);
-    try { await api.ctoSend(pid, t); setText(''); void refreshCto(); }
+    try { await api.ctoSend(pid, t); if (starter === undefined) setText(''); void refreshCto(); }
     catch (e) { setError((e as Error).message); }
     finally { setBusy(false); }
   };
@@ -140,7 +141,7 @@ function CtoConversation({ cto, workMode, jumpToQuestions }: { cto: CtoView; wor
           <IconButton label="Dismiss" icon="close" size="sm" onClick={() => setError(null)} /></div>}
         {workMode ? (<>
           {/* An empty conversation: the starters as chips just above the box (as in the rooms). */}
-          {items.length === 0 && <StarterChips stage="build" onPick={t => { setText(t); requestAnimationFrame(() => input.current?.focus()); }} />}
+          {items.length === 0 && <StarterChips stage="build" onSend={t => void send(t)} onFill={t => { setText(t); requestAnimationFrame(() => input.current?.focus()); }} />}
           {/* The rooms' message box (Composer.tsx): the text area, then the controls row inside the box with Send. */}
           <div className="composer-box">
             <div className="input-wrap">
