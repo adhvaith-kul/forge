@@ -7,7 +7,7 @@ import type { Attachment, Message, Participant, Run } from '../types.ts';
 import { RoleMark, Button, ClaudeStar, Collapsible, FileIcon, Icon, IconButton, Status, LinkButton, ParticipantName, Prose, Tag, cx } from '../ui/index.ts';
 import { docKind, sourceKind } from '../fileIcons.ts';
 import { Markdown } from './Markdown.tsx';
-import { REASON_LABEL, fileSize, participantInk, startsWithMention, timeLabel } from '../lib.ts';
+import { REASON_LABEL, dateTime, fileSize, participantInk, startsWithMention, timeLabel } from '../lib.ts';
 import { api } from '../api.ts';
 import { attempt, openDocVersion, openMockup, openSource, openRoadmapChanges, openStage, openWork, readPref, selectRoadmapItem, toast, useStore, writePref } from '../store.ts';
 import { setExpandedIn, mergeDocEdits, mergeMockupEdits, versionRange } from '../messageFooter.ts';
@@ -128,7 +128,7 @@ export const MessageItem = memo(function MessageItem({ m, people, byId, onReply,
         {m.meta.specIssue && <Tag tone="warn" tip="The CTO raised this from Build: a step cannot go on as the document says. Answer it in the Inbox.">Issue from Build</Tag>}
         {m.meta.clarification && <Tag tip="Your Clarify answer to a blocked roadmap step, sent to this room's lead">Clarification for Build</Tag>}
         {showTo && <span className="msg-to">→ {toNames.join(', ')}</span>}
-        <span className="msg-time" data-tip={new Date(m.createdAt).toLocaleString()}>{timeLabel(m.createdAt)}</span>
+        <span className="msg-time" data-tip={dateTime(m.createdAt)}>{timeLabel(m.createdAt)}</span>
         {/* Details on hover / keyboard focus only. */}
         <span className="msg-hover">
           {!owner && model && <span className="msg-meta">{p ? <ModelName provider={p.provider} id={model} tip="Model that produced this reply" /> : model}</span>}

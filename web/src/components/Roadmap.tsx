@@ -8,7 +8,7 @@ import {
   toast, useStore,
 } from '../store.ts';
 import type { RoadmapEvent, RoadmapItem, RoadmapLevel, RoadmapLink, RoadmapNode, RoadmapStage, RoadmapStatus } from '../types.ts';
-import { timeLabel } from '../lib.ts';
+import { dateTime, timeLabel } from '../lib.ts';
 import { Button, SectionHeader, LinkButton, ParticipantName, cx } from '../ui/index.ts';
 
 // ------------------------------------------------------------------ fixed mappings
@@ -154,7 +154,7 @@ export function EventRow({ e, people, titleOf, exists, onReveal, highlighted }: 
         {!build && e.reason && e.action !== 'undo' && e.action !== 'restore' && <span className="rm-reason"> — {e.reason}</span>}
       </span>
       <span className="rm-event-side">
-        <span className="rm-time" data-tip={new Date(e.at).toLocaleString()}>{timeLabel(e.at)}</span>
+        <span className="rm-time" data-tip={dateTime(e.at)}>{timeLabel(e.at)}</span>
         {/* Undo only where the server accepts it now (Roadmap.undoable): the item's latest change, never Build's. */}
         {e.undoable && <Button size="sm" disabled={busy} onClick={() => void undo()}>Undo</Button>}
       </span>

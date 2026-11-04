@@ -43,7 +43,7 @@ import { planChip } from '../outputChips.ts';
 import {
   BLOCK_OPTION_LABELS, blockInboxItem, blockQuestionIds, blockReasonText, blockedSteps, blockedTip,
 } from '../planBlocked.ts';
-import { timeLabel } from '../lib.ts';
+import { dateTime, timeLabel } from '../lib.ts';
 import {
   AddForm, CHILD_LEVEL, EditForm, EventRow, LEVEL_LABEL, LinkRow, PRE_READY, STAGE_LABEL, STATUS_LABEL, ancestors, countDescendants, glyph,
   indexTree, move, type Place,
@@ -788,7 +788,7 @@ function BlockedSection({ node: n, b, ticket, onTab }: { node: RoadmapNode; b: R
   return (
     <section className="pl-section" aria-label="Blocked">
       <div className="pl-h-row"><h4 className="pl-h pl-block-h">Blocked</h4>
-        <span className="hint" data-tip={new Date(b.since).toLocaleString()}>since {timeLabel(b.since)}</span></div>
+        <span className="hint" data-tip={dateTime(b.since)}>since {timeLabel(b.since)}</span></div>
       <p className="pl-block-reason">{blockReasonText(b)}.</p>
       {b.detail && <p className="pl-block-detail">{b.detail}</p>}
       {(b.ticketId || b.messageId || b.documentId) && (
