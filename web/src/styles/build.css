@@ -99,6 +99,7 @@
 .tv-checks { list-style: none; margin: 0; padding: 0 8px var(--s-2) calc(var(--gutter) + 16px); display: flex; flex-direction: column; }
 .tv-checks > li { display: flex; align-items: baseline; gap: 1ch; min-height: 24px; padding-block: 2px; font-size: var(--text-small); line-height: var(--lh-small); color: var(--ink); }
 .tv-checks > li.is-passed { color: var(--ink-2); }
+.tv-checks-toggle { display: inline-flex; align-items: center; gap: 4px; }
 .tv-sendback textarea { width: 100%; resize: vertical; }
 .tv-sendback .row .hint { flex: 1 1 24ch; }
 .tv-attempt-list { margin: 0; padding-left: 2.5ch; font-size: var(--text-small); }
