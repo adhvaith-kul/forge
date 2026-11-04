@@ -409,7 +409,7 @@ Explicit window-width breakpoints; nothing is measured to decide a layout. The s
 | Window | Sidebar | A room's output (ChatLayout) | Build's side panel (SplitView) |
 |---|---|---|---|
 | ≥ 1180px | 288px (drag 240–400); collapsible | chat, split or full view; split 45–75% (chat ≥ 360px, output ≥ 420px) | docked right: a reading panel 50% within 360–760px (the main area keeps ≥ 480px), or a 320px list panel; can be hidden |
-| 900–1179px | 44px rail with stage numbers and counts (expands on hover or focus); collapsible | split shows as full view | overlay from the right (up to 480px) with a scrim, closed by default |
+| 900–1179px | 44px rail with stage numbers and needs-you dots (expands on hover or focus); collapsible | split shows as full view | overlay from the right (up to 480px) with a scrim, closed by default |
 | < 900px | overlay (the page header shows a sidebar button) | as above | overlay |
 
 The sidebar's width and collapsed state are one remembered preference (`al.sidebar`, `layout.ts parseSidebar`: whole px
@@ -596,10 +596,18 @@ Past chapters          3  ⌄  ← the current stage's past chapters
   opens the Inbox filtered to the stage; otherwise one neutral fact in `--ink-3` (ink-2 on the selected row), never
   coloured — Plan's "2 to mark Ready" included (marking Ready is not an Inbox item). Plan's "n blocked" counts the steps
   with a block marker, the same count as Plan's header chip. An unapproved draft never reads "approved".
+- **Setup** (a one-time section first in the scroll area, `SetupCard`): "Set up this project · n of 4" with ×, then four
+  rows — Approve the spec → Approve the design → Mark steps Ready → Turn on Work mode — each opening its page (Define,
+  Design, Plan's roadmap, Build). Each row's mark is an explicit server field (`GET /projects/:id/stages` `setup`): a spec
+  / design document has an approved version; a roadmap step is Ready or past it; Work mode is on. Done: a green ring with
+  a check and the label in ink-3; not yet: a 3:1 ring. On the sidebar's grid (label 12px into the row, × on the counts'
+  edge, 32px rows, a hairline below). × dismisses it for the project (`POST /projects/:id/setup/dismiss`, migration 33);
+  once all four are done the server records it and it never returns. The rail leaves it out. (New project has no
+  description field: the owner declined it.)
 - The project switcher is not here: it is the top bar's first breadcrumb segment.
 - **Past chapters:** only the current stage's (newest first, 8 before "Show all n"), behind a fold row; the toggle is
   remembered per project and stage; a chapter waiting for its title says "to confirm" with the amber dot.
-- The current row sits on the selection grey. Rail (900–1179px): icons, stage numbers and counts. ⌥1–⌥4 switch stages.
+- The current row sits on the selection grey. Rail (900–1179px): icons and stage numbers; a waiting count is an 8px amber dot on the icon's (or number's) top-right corner (VS Code's activity-bar badge), the number in the row's tooltip and back in full when the rail expands on hover or focus. ⌥1–⌥4 switch stages.
 
 ### ChatLayout (`ui/ChatLayout.tsx`, `shell.css`, `web/src/chatLayouts.ts`)
 A room stage's conversation with its output attached (Define, Design, Plan), modelled on ChatGPT's documents. Three
@@ -809,6 +817,23 @@ characters it also lists chat messages containing the words (the server's full-t
 dialog, Linear's ⌘K): a 640px `Dialog` with no title bar (`bare`) at 12vh from the top, so it does not jump; one bare 48px
 input with a search icon, a hairline, 32px rows with a 16px icon slot (empty where an entry has none, so names form one
 column) under fixed section labels, and a one-line key hint. The active row is the selection background.
+- **Kind pills** (Linear's search filters; `web/src/paletteModel.ts`): a row of grey segmented pills under the input —
+  All · Chapters · Documents · Screens · Roadmap · Tickets · Messages · Settings. Tab / ⇧Tab in the input step through them
+  (wrapping); a click picks one. All shows every section, the long ones only once something is typed, each cut at 8 with
+  a **Show all n** row that expands that section in place; a kind shows only its section, uncut, also with nothing typed
+  (Messages still needs three characters, and says so).
+- **Message snippets are plain text** by fixed rules: the server's hit marks, every `*` and backtick, an `_` not between
+  two letters or digits (snake_case stays) and a heading's leading `#`s are dropped.
+
+### Find in the pane (⌘F, `components/FindBar.tsx`, `web/src/find.ts`)
+VS Code's and Chrome's find bar: a raised 36px bar at the searched pane's top-right (8px down, 16px in, clear of a
+scrollbar) — a 220px field, "3 of 12" / "No results", ↑ ↓ and ✕. The pane is a fixed rule (`FIND_PANES`): the one holding
+the focus; else an open document (the stage's output), then the chat's transcript, then the page. Matching is a plain,
+case-insensitive substring of the pane's visible text; matches never overlap, cross inline marks (bold, code, links) but
+never two blocks (paragraphs, list items, headings, cells, code blocks, quotes). Enter / ⌘G next, ⇧Enter / ⇧⌘G previous
+(wrapping), Esc closes and returns focus; the count follows the pane as text streams in. Matches are painted with the CSS
+Custom Highlight API (`--find-match`, the current one `--find-current`: info tints), so the documents' and transcripts'
+DOM is never changed. Where no pane is on screen, or a dialog is open, ⌘F is the browser's.
 
 ### Empty states
 Lists (Linear): `EmptyState inline` is one ink-2 line — the title, then the text — and at most one action beside it.
@@ -1068,6 +1093,21 @@ and the CTO's conversation.
 A room message the CTO posted from Build (`meta.specIssue`) carries the tag **Issue from Build** and "Open the roadmap
 item"; the owner's Clarify answer in a room carries **Clarification for Build**.
 The browser tab says `(n) Project · Assembly Line`.
+**Scope** (the bar's segmented switch, remembered as `inbox.scope`): **This project** · **All projects** (`GET /inbox`, every
+active project's Inbox computed by the same rules). In All projects a row's where starts with the project — its icon and
+name, then `›` — and the counts are every project's. The inline action works in place where it acts by the item's own ids
+(`ACTS_IN_PLACE`: confirm a title, approve a version or knowledge, answer a question, dismiss a failure); the others (a
+design's approval sheet, a merge, a ticket, a setting) and Open switch to the item's project first. The sidebar's Inbox
+count stays this project's; the project switcher shows each project's "n to you" (its own Inbox count, fetched when the
+menu opens).
+**Snooze and dismiss** (Linear's Inbox; `server/core/inboxMarks.ts`, migration 32): each row's ⋯ has **Snooze until** —
+Later today (3 hours from now, offered only while that is still today), Tomorrow (9:00 AM), Next week (the next Monday,
+9:00 AM), Pick a date… (that day, 9:00 AM) — each with when it returns (`snooze.ts`); a snoozed item leaves the list and
+the counts and waits under the **Snoozed** tab (`?view=snoozed`, "until 9:41 PM") with **Unsnooze**, and returns at its
+time. **Dismiss** is offered only where the fixed per-kind table allows it (`DISMISSABLE`): a failed agent (its own
+Dismiss), an account and a budget notice; approvals (chapter titles, document and design versions, knowledge), merges,
+escalations and questions an agent waits on (decisions, CTO questions, input needed) never. A mark lasts while its item
+waits: once the item clears its mark is deleted, so the same item coming back is shown again.
 **Where** is built from explicit fields, one separator (`›`): the item's stage, then its `where` segments from the server
 — a chapter, a document version, a ticket, `Settings › Budgets`; a decision about a document section is
 `Stage › document › section`, the section by its own heading title (looked up in the document's current text with

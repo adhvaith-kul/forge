@@ -10,7 +10,7 @@ import { ApiError, api, token } from './api.ts';
 import type {
   ActivityEntry, Attachment, ActivityUpdate, AppEvent, Discussion, DiscussionView, DocDetail, DocumentSummary, Effort, Group, GroupView, KbItem, Message, Participant, Project,
   ProviderStatus, Repo, ReviewData, RoadmapEvent, RoadmapView, RoomView, Run, Source, UsageView, AgentNode, AgentsView, CtoView, Ticket, MergesView, AppSettingsView,
-  InboxView,
+  AllInboxView, InboxView,
 } from './types.ts';
 import { connectAppearanceSaver, receiveAppearance, scrollMotion } from './theme.ts';
 import { revealOutput } from './chatLayouts.ts';
@@ -27,6 +27,8 @@ import {
   PLACE_RE, SETTINGS_RE, isKnownPath, projectOfPath,
 } from './routes.ts';
 export { BUILD_TABS, STAGES, buildPath, designPath, roadmapPath, stageOfPath, workFromPath, type BuildTab, type PlanFilter, type StageId, type InboxFilter, type LibraryTab };
+/** The Inbox's scope (Usage's all-projects view, as a switch): the active project, or every project. */
+export type InboxScope = 'project' | 'all';
 
 export interface Optimistic { clientId: string; discussionId: string; text: string; targets: string[]; replyToId: string | null; error?: string;
   /** The attached sources (already uploaded), shown as chips while sending. */
@@ -108,8 +110,12 @@ export interface State {
   appView: 'main' | 'usage' | 'roadmap' | 'work' | 'settings' | 'inbox' | 'library' | 'notfound';
   /** Everything waiting for the owner in the active project, with per-stage counts (GET /projects/:id/inbox). */
   inbox: InboxView | null;
-  /** The Inbox page's stage filter (also in its URL). */
+  /** The Inbox page's filter: a stage, or Snoozed (also in its URL). */
   inboxFilter: InboxFilter;
+  /** The Inbox page's scope: this project, or every project (a remembered preference). */
+  inboxScope: InboxScope;
+  /** Every project's Inbox (GET /inbox), loaded while the Inbox shows All projects. */
+  inboxAll: AllInboxView | null;
   /** The Library page's tab (also in its URL). */
   libraryTab: LibraryTab;
   /** The source open in the Library's Sources tab (openSource), or null for the list. */
@@ -206,6 +212,8 @@ let state: State = {
   ctoTab: 'chat',
   buildSettings: null,
   inboxFilter: typeof location === 'undefined' ? 'all' : inboxFilterFromSearch(location.search),
+  inboxScope: readPref<string>('inbox.scope', 'project') === 'all' ? 'all' : 'project',
+  inboxAll: null,
   libraryTab: (typeof location === 'undefined' ? undefined : libraryFromPath(location.pathname)?.tab) ?? 'knowledge',
   openSourceId: null,
   wrapUpOpen: false,
@@ -1109,6 +1117,13 @@ export async function loadStages() {
   const summary = await api.stages(pid);
   if (state.activeProjectId === pid) setState(s => ({ stageSummary: summary, stages: stageLines(summary, s.inbox?.counts) }));
 }
+/** The setup checklist's ×: gone for good in this project (server-side). */
+export async function dismissSetup() {
+  const pid = state.activeProjectId;
+  if (!pid) return;
+  const summary = await api.dismissSetup(pid);
+  if (state.activeProjectId === pid) setState({ stageSummary: summary });
+}
 
 // ---------------------------------------------------------------- the Inbox (server/http/api-inbox.ts)
 
@@ -1116,17 +1131,36 @@ export async function loadStages() {
 export async function loadInbox() {
   const pid = state.activeProjectId;
   if (!pid) return;
-  const inbox = await api.inbox(pid);
+  const [inbox] = await Promise.all([api.inbox(pid), state.appView === 'inbox' && state.inboxScope === 'all' ? loadInboxAll() : null]);
   if (state.activeProjectId !== pid) return;
+  setInbox(inbox);
+}
+/** The active project's Inbox as returned by a load or a snooze / dismiss. */
+export function setInbox(inbox: InboxView) {
   setState(s => ({ inbox, stages: s.stageSummary ? stageLines(s.stageSummary, inbox.counts) : s.stages }));
+  wakeAtSnooze();
+}
+/** Every project's Inbox (the All projects scope). */
+export async function loadInboxAll() {
+  const inboxAll = await api.inboxAll();
+  setState({ inboxAll });
+  wakeAtSnooze();
 }
 let inboxTimer: ReturnType<typeof setTimeout> | undefined;
 /** Events that create or clear an Inbox item refetch it once per burst. */
 function scheduleInbox() { clearTimeout(inboxTimer); inboxTimer = setTimeout(() => void loadInbox().catch(() => {}), 250); }
+let snoozeTimer: ReturnType<typeof setTimeout> | undefined;
+/** A snoozed item returns at its time: refetch then (the earliest one shown; setTimeout's longest wait is ~24.8 days). */
+function wakeAtSnooze() {
+  clearTimeout(snoozeTimer);
+  const times = [...(state.inbox?.snoozed ?? []), ...(state.inboxAll?.snoozed ?? [])].map(i => Date.parse(i.snoozedUntil ?? '')).filter(Number.isFinite);
+  if (!times.length) return;
+  snoozeTimer = setTimeout(() => void loadInbox().catch(() => {}), Math.min(2 ** 31 - 1, Math.max(0, Math.min(...times) - Date.now()) + 1000));
+}
 /** Items waiting for the owner in the active project (0 until loaded). */
 export const inboxCount = (s: Pick<State, 'inbox'> = state) => s.inbox?.counts.total ?? 0;
 
-/** The Inbox page (⌥0), optionally filtered to one stage (a history entry). */
+/** The Inbox page (⌥0), optionally filtered to one stage or to Snoozed (a history entry). */
 export function openInbox(filter: InboxFilter = 'all') {
   const pid = state.activeProjectId;
   if (!pid) return;
@@ -1134,6 +1168,19 @@ export function openInbox(filter: InboxFilter = 'all') {
   const path = inboxPath(pid, filter);
   if (location.pathname + location.search !== path) history.pushState(null, '', path);
   void loadInbox().catch(e => toast((e as Error).message));
+}
+/** The Inbox's scope: this project or all projects (remembered). */
+export function setInboxScope(scope: InboxScope) {
+  writePref('inbox.scope', scope);
+  setState({ inboxScope: scope });
+  if (scope === 'all') void loadInboxAll().catch(e => toast((e as Error).message));
+}
+/** Snooze, unsnooze or dismiss an item of any project; the Inbox shown refetches (the event does the same for other windows). */
+export async function markInbox(projectId: string, itemId: string, mark: { snooze: string } | 'unsnooze' | 'dismiss') {
+  const view = mark === 'dismiss' ? await api.dismissInbox(projectId, itemId)
+    : mark === 'unsnooze' ? await api.unsnoozeInbox(projectId, itemId) : await api.snoozeInbox(projectId, itemId, mark.snooze);
+  if (projectId === state.activeProjectId) setInbox(view);
+  if (state.inboxScope === 'all') await loadInboxAll();
 }
 /** The Library page (knowledge, documents, sources); each tab is a history entry. */
 export function openLibrary(tab: LibraryTab = state.appView === 'library' ? state.libraryTab : 'knowledge') {
@@ -1284,11 +1331,14 @@ function applyEvent(e: AppEvent) {
     return;
   }
   const pid = eventProject(e);
-  if (pid && pid !== state.activeProjectId) { applyToSnapshot(pid, e); return; }
+  // Each of these can create or clear an Inbox item (server/http/api-inbox.ts lists which event clears which kind); the
+  // All projects Inbox refetches for any project's.
+  const inboxEvent = ['artifact.updated', 'kb.updated', 'room.updated', 'agent.updated', 'ticket.updated', 'cto.updated', 'decision.updated', 'inbox.updated'].includes(e.type);
+  if (inboxEvent && pid && pid !== state.activeProjectId && state.appView === 'inbox' && state.inboxScope === 'all') scheduleInbox();
+  if (pid && pid !== state.activeProjectId) { if (e.type !== 'inbox.updated') applyToSnapshot(pid, e); return; }
   if (['artifact.updated', 'roadmap.updated', 'agent.updated', 'ticket.updated', 'cto.updated', 'discussion.updated'].includes(e.type)) scheduleStages();
-  // Each of these can create or clear an Inbox item (server/http/api-inbox.ts lists which event clears which kind).
-  if (['artifact.updated', 'kb.updated', 'room.updated', 'agent.updated', 'ticket.updated', 'cto.updated', 'decision.updated'].includes(e.type)) scheduleInbox();
-  if (e.type === 'decision.updated') return;
+  if (inboxEvent) scheduleInbox();
+  if (e.type === 'decision.updated' || e.type === 'inbox.updated') return;
   if (e.type === 'artifact.updated') { onArtifactUpdated(e.artifactId); return; }
   if (e.type === 'kb.updated') { onKbUpdated(); return; }
   if (e.type === 'sources.updated') { onSourcesUpdated(); return; }
@@ -1426,7 +1476,7 @@ export function connectEvents() {
   source.addEventListener('provider.status', () => { void refreshProviders(); scheduleInbox(); });
   for (const t of ['message.created', 'message.updated', 'run.updated', 'run.delta', 'run.activity', 'discussion.updated', 'artifact.updated', 'kb.updated', 'sources.updated',
     'usage.updated', 'consumption.updated', 'roadmap.updated', 'agent.updated', 'ticket.updated', 'work_mode.updated', 'cto.updated', 'settings.updated', 'room.updated',
-    'decision.updated', 'product_run.updated', 'product_run.log', 'run_config.updated', 'budget.updated']) {
+    'decision.updated', 'inbox.updated', 'product_run.updated', 'product_run.log', 'run_config.updated', 'budget.updated']) {
     source.addEventListener(t, ev => {
       try { enqueue(JSON.parse((ev as MessageEvent).data) as AppEvent); } catch { /* ignore malformed */ }
     });

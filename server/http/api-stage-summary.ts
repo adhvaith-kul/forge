@@ -20,7 +20,18 @@ export interface StageSummary {
   plan: { byStatus: Record<Status, number>; ready: number; readyWaitingOnDependencies: number; needsTechDesign: number; documents: DocCounts;
     toMarkReady: number; blocked: number };
   build: { tickets: Record<string, number>; mergesAwaitingOwner: number; runningAgents: number; workMode: boolean };
+  /** The setup checklist (docs/DESIGN.md → Sidebar → Setup): each step's done state from explicit records. */
+  setup: SetupState;
 }
+
+/**
+ * spec / design: a spec / design document has an approved version (approved at least once); ready: a roadmap step is
+ * Ready or past it (in progress, in review, done); work: Work mode is on. dismissed: the checklist is gone for good —
+ * the owner dismissed it, or all four were done once (recorded then, so it never comes back).
+ */
+export interface SetupState { spec: boolean; design: boolean; ready: boolean; work: boolean; dismissed: boolean }
+/** Step statuses that count as "a step was marked Ready" (Ready and every status after it, except dropped). */
+export const READY_OR_PAST: Status[] = ['ready', 'in_progress', 'in_review', 'done'];
 
 export interface StageSummaryDeps {
   store: Store;
@@ -82,12 +93,31 @@ export function stageSummary(d: StageSummaryDeps, projectId: string): StageSumma
       runningAgents: d.agents(projectId).filter(n => !TERMINAL_STATES.includes(n.state)).length,
       workMode: d.store.project(projectId)?.workMode === true,
     },
+    setup: setupState(d, projectId, docs, leaves),
   };
+}
+
+function setupState(d: StageSummaryDeps, projectId: string, docs: { kind: string; approvedVersionId: string | null }[], leaves: TreeNode[]): SetupState {
+  const steps = {
+    spec: docs.some(a => a.kind === 'spec' && !!a.approvedVersionId),
+    design: docs.some(a => a.kind === 'design' && !!a.approvedVersionId),
+    ready: leaves.some(l => READY_OR_PAST.includes(l.status)),
+    work: d.store.project(projectId)?.workMode === true,
+  };
+  // All four done once: gone for good (recorded, so undoing a step later does not bring it back).
+  if (steps.spec && steps.design && steps.ready && steps.work) d.store.dismissSetup(projectId);
+  return { ...steps, dismissed: d.store.setupDismissed(projectId) };
 }
 
 export function registerStageSummaryRoutes(r: Router, deps: StageSummaryDeps) {
   r.get('/projects/:id/stages', ({ params }) => {
     if (!deps.store.project(params.id)) throw new HttpError(404, 'Project not found.');
+    return stageSummary(deps, params.id);
+  });
+  // The owner dismissed the setup checklist (×): remembered per project, server-side.
+  r.post('/projects/:id/setup/dismiss', ({ params }) => {
+    if (!deps.store.project(params.id)) throw new HttpError(404, 'Project not found.');
+    deps.store.dismissSetup(params.id);
     return stageSummary(deps, params.id);
   });
 }

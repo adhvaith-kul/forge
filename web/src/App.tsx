@@ -8,6 +8,7 @@ import { activeProject, connectEvents, inboxCount, loadInitial, openSettings, se
 import { InboxPage } from './components/Inbox.tsx';
 import { LibraryPage } from './components/Library.tsx';
 import { CommandPalette } from './components/Palette.tsx';
+import { FindBar } from './components/FindBar.tsx';
 import { sidebarCollapsed, sidebarMode } from './layout.ts';
 import { BriefingDialog } from './components/Knowledge.tsx';
 import { UsageDashboard } from './components/Usage.tsx';
@@ -108,6 +109,7 @@ export function App() {
       {dialog?.kind === 'projectSettings' && project && <ProjectSettingsDialog project={project} onClose={close} />}
       {dialog?.kind === 'palette' && <CommandPalette onClose={close} onNewProject={() => setDialog({ kind: 'project' })}
         onProjectSettings={() => setDialog({ kind: 'projectSettings' })} />}
+      <FindBar />
       <ConfirmHost />
       <TooltipLayer />
     </div>

@@ -20,13 +20,13 @@ descriptions are written for models and are not covered (unless their text is sh
 
 - **Sentence case** for every label, button, heading, tab and menu item: "Close chapter", "Plan limits", "Reviews and
   merging". Proper nouns and product names keep their case (Claude, ChatGPT, OpenRouter, GitHub).
-- **Fixed verbs** for the same action everywhere: Approve, Reject, Close, Start, Stop, Retry, Edit, Undo, Save, Cancel,
+- **Fixed verbs** for the same action everywhere: Approve, Reject, Close, Start, Stop, Retry, Edit, Undo, Save, Cancel, Snooze, Unsnooze, Dismiss,
   Delete, Archive, Open, Show/Hide, Add, Remove, Confirm, Skip. Buttons start with the verb; never "OK" or "Yes".
 - **No trailing period** on labels, buttons, headings, tooltips that are a phrase, or single-line empty-state titles.
   Full sentences in body text end with a period.
 - **Numbers:** digits for counts ("3 chapters", "1 merge waiting"); singular/plural correct; no "(s)". A bare count next to
   a label is a badge, never "(3)".
-- **Times:** relative when recent ("2 min ago", "Yesterday"), then "31 Oct" / "31 Oct 2026"; clock times as "9:41 PM".
+- **Times:** relative when recent ("2 min ago", "Yesterday"), then "31 Oct" / "31 Oct 2026" (the year only outside the current one); clock times as "9:41 PM"; a full timestamp "31 Oct, 9:41 PM". Never the browser locale's format (`lib.ts` `dayLabel`, `clockTime`, `dateTime`, `timeLabel`).
 - **Model names** exactly as the provider reports them, in code style where shown as data (`claude-opus-5-5`); efforts
   capitalised as labels: Low, Medium, High.
 - **Keys** written as symbols: ⌘K, ⌥N, ⌥⌘3, Enter, Esc.

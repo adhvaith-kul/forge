@@ -22,7 +22,7 @@ export const MERGE_STATUS: Record<MergeStatus, { label: string; kind: StatusKind
 };
 export { REVIEWER_LABEL, reviewerLabel } from '../types.ts';
 /** Whose model catalog names a reviewer's model. */
-const REVIEWER_PROVIDER: Record<ReviewerKind, string> = { gpt: 'chatgpt', claude: 'claude-cli', openrouter: 'openrouter' };
+export const REVIEWER_PROVIDER: Record<ReviewerKind, string> = { gpt: 'chatgpt', claude: 'claude-cli', openrouter: 'openrouter' };
 const REVIEW_STATUS: Record<string, string> = { approved: 'approved', changes: 'requested changes', failed: 'failed', running: 'reviewing', skipped: 'skipped' };
 const CHECKS_LABEL: Record<string, string> = {
   passed: 'passed', failed: 'failed', not_configured: 'no check commands configured', running: 'running', cancelled: 'not run', same_tree: 'same tree as the reviewed output (already passed)',
