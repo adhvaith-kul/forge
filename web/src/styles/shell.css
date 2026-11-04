@@ -125,6 +125,8 @@
    approved (green); it opens split. */
 .cl-chip { gap: 1ch; max-width: 40ch; font-weight: var(--w-regular); color: var(--ink-2); }
 .cl-chip:hover { color: var(--ink); }
+/* No output yet (nothing to open): the chip is plain text at the button's height. */
+.cl-chip.is-static, .cl-chip.is-static:hover { display: inline-flex; align-items: center; height: var(--row); min-width: 0; padding: 0 var(--s-2); font-size: var(--text-ui); color: var(--ink-3); }
 .cl-chip-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .cl-chip-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; }
 .cl-chip-dot.is-draft { background: var(--draft); }
@@ -140,9 +142,13 @@
    600px wide; a narrower output keeps the pane size, 15/24. */
 @container output (min-width: 600px) { .cl-output .docs :is(.doc-prose .md, .doc-prose.md) { font-size: var(--text-doc); line-height: var(--lh-doc); } }
 /* Full view: each output's scroll area ends with the floating message box's height (--cl-foot, measured by ChatLayout)
-   plus a 32px gap of space, so its last lines can scroll clear of the box (ChatGPT). */
-.cl.is-output .cl-output-body :is(.spec-page, .doc-scroll, .pl-scroll, .design-board, .design-viewport, .design-compare, .design-notes-body, .pl-details) {
+   plus a 32px gap of space, so its last lines can scroll clear of the box (ChatGPT).
+   That is for prose only (`prose`: the spec, Design's Document, Plan's Technical design — ChatGPT's canvas). Tables,
+   boards and panels (Plan's roadmap and an item's details, Design's screens and notes) dock instead (A1): the output
+   ends at the box's top edge, so no row, frame or panel bottom sits under it (`npm run check:layout` measures both). */
+.cl.is-output.is-prose .cl-output-body :is(.spec-page, .doc-scroll, .design-notes-body) {
   padding-bottom: calc(var(--cl-foot, 0px) + var(--s-8)); }
+.cl.is-output:not(.is-prose) .cl-output-body { padding-bottom: var(--cl-foot, 0px); }
 .cl-handle { grid-area: handle; }
 /* Full view: the chat stays where it is, invisible and click-through, except its message box, which floats over the
    bottom of the output (ChatGPT's full view) in the document's column: 768px centred (A4), the same box as .spec-page's

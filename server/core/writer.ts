@@ -53,9 +53,12 @@ const untrusted = (kind: string, body: string) =>
  * - the room's document line (exists / version / state) and who its writer is;
  * - for the writer: the pending proposals on it, in full (oldest first), to decide with accept_proposal / reject_proposal;
  * - for anyone who has proposed: the statuses of their own most recent proposals (the explicit record of rejections,
- *   stale proposals and acceptances).
+ *   stale proposals and acceptances);
+ * - for the writer: the owner's open notes on the document's sections (`notesLine`, sectionNotes.ts notesContext), to
+ *   resolve with resolve_note.
  */
-export function documentTurnNote(store: Store, artifacts: Artifacts, discussionId: string, participantId: string): string {
+export function documentTurnNote(store: Store, artifacts: Artifacts, discussionId: string, participantId: string,
+  notesLine?: (doc: Artifact) => string): string {
   const out: string[] = [];
   const doc = artifacts.forDiscussion(discussionId);
   const discussion = store.discussion(discussionId);
@@ -76,6 +79,8 @@ export function documentTurnNote(store: Store, artifacts: Artifacts, discussionI
       out.push(`${line} You are its writer: edit it with read_document + edit_document, and decide on the others' proposals.`);
       const pending = [...artifacts.proposals(doc.id, 'pending')].reverse();
       if (pending.length) out.push(pendingBlock(store, artifacts, doc, pending));
+      const notes = notesLine?.(doc);
+      if (notes) out.push(notes);
     } else {
       out.push(`${line} ${w.writer ? `Its writer is ${who(w.writer)}; you do not edit it.` : w.reason} To change it, read_document and propose_edit.`);
     }

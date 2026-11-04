@@ -408,6 +408,10 @@ export class Artifacts {
     return tx(this.db, () => {
       const v = this.version(versionId);
       if (!v) throw new ArtifactError('Version not found', 404);
+      // The approval's record (approvals.ts): what it replaced, so Undo can revert exactly this approval.
+      const a = this.mustGet(v.artifactId);
+      this.db.prepare(`INSERT INTO document_approvals (id, project_id, artifact_id, version_id, previous_version_id, previous_status, at)
+        VALUES (?,?,?,?,?,?,?)`).run(newId('apr_'), a.projectId, a.id, v.id, a.approvedVersionId, v.status, nowIso());
       this.db.prepare(`UPDATE artifact_versions SET status='approved' WHERE id=?`).run(v.id);
       this.db.prepare('UPDATE artifacts SET approved_version_id=?, updated_at=? WHERE id=?').run(v.id, nowIso(), v.artifactId);
       const approved = this.version(v.id)!;

@@ -1100,4 +1100,43 @@ CREATE TABLE inbox_marks (
      until its four steps are done. */ `
 ALTER TABLE projects ADD COLUMN setup_dismissed_at TEXT;
 `,
+  /* 34 — Undo and section notes (docs/DESIGN.md → Undo; → Documents › Notes on sections). document_approvals: one row per
+     approval of a document version, with exactly what it replaced (the previously approved version and the version's own
+     status before), so Undo reverts that approval and nothing else; undone_at marks an undone one. Approvals before this
+     migration have no row and cannot be undone. chapter_confirmations: a chapter's title and summary before the owner
+     confirmed it, so Undo returns it to "to confirm" exactly. section_notes: the owner's notes on a document's sections
+     (Spec, Technical design), by exact heading path ("" = the top of the document) and the version they were written on;
+     open until the owner or the stage's lead agent resolves one (resolved_by: owner | participant id). */ `
+CREATE TABLE document_approvals (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  artifact_id TEXT NOT NULL REFERENCES artifacts(id) ON DELETE CASCADE,
+  version_id TEXT NOT NULL,
+  previous_version_id TEXT,
+  previous_status TEXT NOT NULL,
+  at TEXT NOT NULL,
+  undone_at TEXT
+);
+CREATE INDEX document_approvals_project ON document_approvals(project_id, at);
+CREATE TABLE chapter_confirmations (
+  discussion_id TEXT PRIMARY KEY REFERENCES discussions(id) ON DELETE CASCADE,
+  topic_before TEXT NOT NULL,
+  summary_before TEXT NOT NULL,
+  at TEXT NOT NULL
+);
+CREATE TABLE section_notes (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  document_id TEXT NOT NULL REFERENCES artifacts(id) ON DELETE CASCADE,
+  section TEXT NOT NULL,
+  version_number INTEGER NOT NULL,
+  text TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'open',
+  resolved_by TEXT,
+  resolution TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  resolved_at TEXT
+);
+CREATE INDEX section_notes_doc ON section_notes(document_id, status, created_at);
+`,
 ];

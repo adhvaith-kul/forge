@@ -7,7 +7,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { clearMockupFocus, closeDesignApproval, openDesignApproval, readPref, selectDoc, setDesignView, useStore, writePref } from '../../store.ts';
 import { STAGE_NAME, STAGE_NUMBER } from '../../routes.ts';
-import { CHAT_LAYOUTS, revealConversation } from '../../chatLayouts.ts';
+import { chatLayoutId, revealConversation } from '../../chatLayouts.ts';
 import type { MockupsView } from '../../types.ts';
 import type { Device } from '../../mockup.ts';
 import { is } from '../../shortcuts.ts';
@@ -27,7 +27,6 @@ import { ApproveDesignSheet } from './ApproveDesign.tsx';
 import { useDesignData, useDesignDocument, useSeen } from './designData.ts';
 
 type DesignView = 'screens' | 'document';
-const WS = CHAT_LAYOUTS.design;
 
 export function DesignRoom(actions: ChatActions) {
   const view = useStore(s => s.designView);
@@ -40,7 +39,9 @@ export function DesignRoom(actions: ChatActions) {
   const data = useDesignData(doc?.id ?? null);
   const { seen, markSeen } = useSeen(doc?.id ?? null, data.view);
   const activity = useRoomActivity();
-  const layout = useChatView(WS.id);
+  const pid = useStore(s => s.activeProjectId);
+  const layoutId = chatLayoutId(pid, 'design');
+  const layout = useChatView(layoutId, !!doc);
   const [headRef, headW] = useWidth();
   const notesRef = useRef<NotesHandle>(null);
   // The Notes panel and the screens list are open or closed by the owner's choice (remembered in this browser).
@@ -88,7 +89,7 @@ export function DesignRoom(actions: ChatActions) {
       object={<ChapterCrumb />}
       meta={layout.view !== 'chat' && doc && data.view ? approvalMeta({ approvedNumber: doc.approvedNumber, headNumber: doc.headNumber, screens }) : undefined}
       activity={<HeaderActivity count={activity.count} label={activity.count === 1 ? 'reply' : 'replies'} onStop={conversationVisible ? undefined : activity.stop} />}
-      actions={<><OutputChip id={WS.id} {...chip} /><RoomParticipants onSettings={actions.onSettings} />{!folded && <ChapterActions />}</>}
+      actions={<><OutputChip id={layoutId} hasOutput={!!doc} {...chip} /><RoomParticipants onSettings={actions.onSettings} />{!folded && <ChapterActions />}</>}
       menuLabel="Chat actions"
       menu={() => roomMenuItems({ onBriefing: actions.onBriefing, onSettings: () => actions.onSettings(), chapterActions: folded })} />
   );
@@ -137,13 +138,13 @@ export function DesignRoom(actions: ChatActions) {
   const notes = notesShown && doc && data.view ? (
     <NotesPanel ref={notesRef} documentId={doc.id} screens={screens} notes={data.notes}
       target={focused ? { screen: focused, version: focus?.version ?? focused.version, device } : null}
-      onChanged={() => void data.reload()} onSent={() => revealConversation('design')} onOpenScreen={setScreen} />
+      onChanged={() => void data.reload()} onSent={() => revealConversation(pid, 'design')} onOpenScreen={setScreen} />
   ) : null;
 
   return (
     <main className="chat page-main design-page" aria-label="Design">
       {header}
-      <ChatLayout id={WS.id} outputLabel={view === 'screens' ? 'Screens' : 'Design document'} outputBar={bar} outputActions={barEnd}
+      <ChatLayout id={layoutId} hasOutput={!!doc} prose={view === 'document'} outputLabel={view === 'screens' ? 'Screens' : 'Design document'} outputBar={bar} outputActions={barEnd}
             conversation={<RoomConversation onProviders={actions.onProviders} />}
             output={!doc ? <NoDesign /> : !data.view ? <p className="hint design-loading">{data.error ?? 'Loading…'}</p>
               : view === 'screens'
@@ -209,7 +210,7 @@ function DesignDocument({ documentId, view, onOpenScreen }: { documentId: string
           </table>
         </section>
       )}
-      <DocumentsTab showApprove={false} />
+      <DocumentsTab showApprove={false} stage="design" />
     </div>
   );
 }

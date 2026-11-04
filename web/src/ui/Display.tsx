@@ -132,8 +132,14 @@ export function Banner({ tone = 'warn', children, actions }: { tone?: 'warn' | '
   );
 }
 
-export function Toast({ kind, text }: { kind: 'error' | 'info'; text: string }) {
-  return <div className={cx('toast', kind === 'error' && 'toast-error')} role={kind === 'error' ? 'alert' : 'status'}>{text}</div>;
+/** A toast; with `onUndo`, an Undo button at its end (Linear's and Gmail's undo toast). */
+export function Toast({ kind, text, onUndo }: { kind: 'error' | 'info'; text: string; onUndo?: () => void }) {
+  return (
+    <div className={cx('toast', kind === 'error' && 'toast-error', onUndo && 'has-undo')} role={kind === 'error' ? 'alert' : 'status'}>
+      <span className="toast-text">{text}</span>
+      {onUndo && <Button size="sm" className="toast-undo" onClick={onUndo}>Undo</Button>}
+    </div>
+  );
 }
 
 /**

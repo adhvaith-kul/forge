@@ -24,17 +24,18 @@ import type {
   RoadmapNode, RoadmapStatus,
 } from '../types.ts';
 import {
-  Button, Checkbox, EmptyState, HelpPanel, HelpToggle, IconButton, LinkButton, Menu, MenuItem, MenuSeparator, OutputBar, OutputChip, Popover, Segmented,
+  Button, Checkbox, EmptyState, HelpPanel, HelpToggle, IconButton, LinkButton, Menu, MenuItem, MenuItemCheckbox, MenuSeparator, OutputBar, OutputChip, Popover, Segmented,
   Select, ChatLayout, useChatView, Tag, Twisty, FileIcon, Icon, confirmAction, cx,
 } from '../ui/index.ts';
 import { roadmapKind } from '../fileIcons.ts';
 import { proposalLine, type RoadmapProposal } from '../roadmapProposals.ts';
 import { scrollMotion } from '../theme.ts';
-import { CHAT_LAYOUTS, revealConversation } from '../chatLayouts.ts';
+import { chatLayoutId, revealConversation } from '../chatLayouts.ts';
 import { is } from '../shortcuts.ts';
 import { RoomHeader, type ChatActions } from './Chat.tsx';
 import { RoomConversation } from './RoomConversation.tsx';
 import { DocumentsTab } from './Documents.tsx';
+import { WithSectionNotes } from './DocSections.tsx';
 import { PHASE_LABEL } from './build/shared.tsx';
 import { QuestionCard, asQuestion } from './build/Cto.tsx';
 import { useBlockAnswer } from './BlockAnswer.tsx';
@@ -65,7 +66,6 @@ const GATE_LABEL: Record<GateKey, string> = { spec: 'Spec', design: 'Design', te
 const GATE_MARK: Record<GateState, string> = { pass: '✓', fail: '✗', na: '–' };
 /** Where a link in the details goes: the Technical design view, or the Engineering chat. */
 type ColumnTab = 'chat' | 'tech';
-const WS = CHAT_LAYOUTS.plan;
 /** The product stages an item can be in (server stageOf); the All view can be narrowed to one (old ?stage= links). */
 const STAGE_FILTERS = ['all', 'define', 'design', 'plan', 'build', 'done'] as const;
 type StageFilter = typeof STAGE_FILTERS[number];
@@ -82,14 +82,16 @@ export function PlanRoom(actions: ChatActions) {
   const pid = useStore(s => s.activeProjectId);
   const selected = useStore(s => s.roadmapSelected);
   const docFocus = useStore(s => s.docFocus);
-  const layout = useChatView(WS.id);
+  const layoutId = chatLayoutId(pid, 'plan');
+  const layout = useChatView(layoutId);
+  const notesOpen = useStore(s => s.sectionNotesOpen);
   useEffect(() => { if (!data) void loadRoadmap().catch(e => toast((e as Error).message)); }, [data, pid]);
   // Selecting an item (a row, the palette, a message link) shows the roadmap with its details; a document chip shows
   // the technical design. Both bring the output on screen (chat view becomes split).
   useEffect(() => { if (selected) setPlanView('roadmap'); }, [selected]);
   useEffect(() => { if (docFocus) setPlanView('tech'); }, [docFocus]);
-  const onTab = (t: ColumnTab) => { if (t === 'tech') setPlanView('tech'); else revealConversation('plan'); };
-  const ask = (text: string) => { prefillComposer(text); revealConversation('plan'); };
+  const onTab = (t: ColumnTab) => { if (t === 'tech') setPlanView('tech'); else revealConversation(pid, 'plan'); };
+  const ask = (text: string) => { prefillComposer(text); revealConversation(pid, 'plan'); };
 
   const leaves = useMemo(() => (data ? leavesOf(data.tree) : []), [data]);
   const done = leaves.filter(l => l.status === 'done').length;
@@ -113,8 +115,9 @@ export function PlanRoom(actions: ChatActions) {
   return (
     <main className="chat page-main" aria-label="Plan">
       <RoomHeader stage="plan" actions={actions} conversationVisible={layout.shown !== 'output'}
-        meta={total ? `${done}/${total} done` : undefined} extra={<OutputChip id={WS.id} {...chip} />} />
-      <ChatLayout id={WS.id} outputLabel={view === 'tech' ? 'Technical design' : 'Roadmap'} outputBar={tabs}
+        meta={total ? `${done}/${total} done` : undefined} extra={<OutputChip id={layoutId} {...chip} />} />
+      {/* The technical design is prose (without the Notes panel); the roadmap is a table and docks (A1). */}
+      <ChatLayout id={layoutId} prose={view === 'tech' && !notesOpen} outputLabel={view === 'tech' ? 'Technical design' : 'Roadmap'} outputBar={tabs}
         output={view === 'tech' ? <TechDesignTab onAsk={ask} />
           : <div className={cx('pl-split', selected && 'has-details')}>
               <div className="pl-split-main"><RoadmapTable onAskTechLead={ask} checked={checked} setChecked={setChecked} /></div>
@@ -393,17 +396,39 @@ function RoadmapTable({ onAskTechLead, checked, setChecked }: {
                 onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); setQuery(''); setSearching(false); (e.target as HTMLInputElement).blur(); } }} />
             </label>
           ) : <IconButton size="sm" icon="search" label="Search the roadmap (/)" onClick={openSearch} />}
+          {/* Under a 900px output (split view) Changed, Proposed changes and Add fold into one menu so the views keep
+              their pills (plan.css); the menu's trigger is pressed while a filter is on. */}
+          <span className="pl-more">
+            <Menu label="Roadmap actions" placement="bottom-end" trigger={({ triggerProps }) => (
+              <Button size="sm" pressed={onlyChanged || showProposals} {...triggerProps}
+                aria-label={`Roadmap actions${changed.size ? `, ${changed.size} changed` : ''}${proposals.length ? `, ${proposals.length} proposed` : ''}`}
+                data-tip="Changed, proposed changes and Add">
+                {changed.size > 0 && <span className="pl-dot" aria-hidden="true" />}
+                <Icon name="more" size={14} />
+                {changed.size + proposals.length > 0 && <span className="pl-count">{changed.size + proposals.length}</span>}
+              </Button>
+            )}>
+              {() => <>
+                {changed.size > 0 && <MenuItemCheckbox checked={onlyChanged} onSelect={() => setOnlyChanged(v => !v)} secondary={String(changed.size)}
+                  description="Only the items changed since you last looked">Changed</MenuItemCheckbox>}
+                {proposals.length > 0 && <MenuItemCheckbox checked={showProposals} onSelect={() => setShowProposals(v => !v)} secondary={String(proposals.length)}
+                  description="Roadmap changes agents proposed">Proposed changes</MenuItemCheckbox>}
+                {(changed.size > 0 || proposals.length > 0) && <MenuSeparator />}
+                <MenuItem onSelect={() => startAdd(selected)} secondary="N">{selected ? 'Add next to the selected item' : 'Add a phase'}</MenuItem>
+              </>}
+            </Menu>
+          </span>
           {changed.size > 0 && (
-            <Button size="sm" pressed={onlyChanged} aria-pressed={onlyChanged} onClick={() => setOnlyChanged(v => !v)} aria-label={`Changed since you last looked: ${changed.size}`}
+            <Button size="sm" className="pl-wide" pressed={onlyChanged} aria-pressed={onlyChanged} onClick={() => setOnlyChanged(v => !v)} aria-label={`Changed since you last looked: ${changed.size}`}
               data-tip="Only the items changed since you last looked">
-              <span className="pl-dot" aria-hidden="true" /><span className="pl-changed-word">Changed</span><span className="pl-count">{changed.size}</span></Button>
+              <span className="pl-dot" aria-hidden="true" />Changed<span className="pl-count">{changed.size}</span></Button>
           )}
           {proposals.length > 0 && (
-            <Button size="sm" pressed={showProposals} aria-pressed={showProposals} onClick={() => setShowProposals(v => !v)}
+            <Button size="sm" className="pl-wide" pressed={showProposals} aria-pressed={showProposals} onClick={() => setShowProposals(v => !v)}
               aria-label={`Proposed changes: ${proposals.length}`} data-tip="Roadmap changes agents proposed: the room's lead decides, or you">
-              <Icon name="pr" size={14} /><span className="pl-proposed-word">Proposed changes</span><span className="pl-count">{proposals.length}</span></Button>
+              <Icon name="pr" size={14} />Proposed changes<span className="pl-count">{proposals.length}</span></Button>
           )}
-          <Button size="sm" onClick={() => startAdd(selected)} data-tip={selected ? 'Add next to the selected item (N)' : 'Add a phase (N on a row adds next to it)'}>Add</Button>
+          <Button size="sm" className="pl-wide" onClick={() => startAdd(selected)} data-tip={selected ? 'Add next to the selected item (N)' : 'Add a phase (N on a row adds next to it)'}>Add</Button>
         </>}
       </OutputBar>
       {focus && (
@@ -863,7 +888,7 @@ function StatusControl({ node: n, ticket, blocked }: { node: RoadmapNode; ticket
     body = <>
       <Select label="Status" size="sm" value={n.status} onChange={v => void set(v)}
         options={opts.map(s => ({ value: s, label: `${glyph(n.level, s)} ${STATUS_LABEL[s]}`, text: STATUS_LABEL[s] }))} />
-      <span className="hint">{n.status === 'dropped' ? 'Not built.' : 'Ready is set with Mark Ready below.'}</span>
+      {n.status === 'dropped' && <span className="hint">Not built.</span>}
     </>;
   } else if (n.status === 'ready') {
     const back: RoadmapStatus = n.hasUi ? 'designed' : 'specified';
@@ -902,7 +927,7 @@ function PathToReady({ node: n, r, onEditAcceptance, onTab, strong }: { node: Ro
   const open = r.steps.filter(s => !s.passed).length;
   return (
     <section className="pl-section" aria-label="Path to Ready">
-      <div className="pl-h-row"><h4 className="pl-h">Path to Ready</h4><span className="hint">{open ? `${open} to go` : 'every gate passes'}</span></div>
+      <div className="pl-h-row"><h4 className="pl-h">Path to Ready</h4>{open > 0 && <span className="hint">{open} to go</span>}</div>
       <ul className="pl-steps">
         {r.steps.map(s => <StepRow key={s.key} step={s} node={n} onEditAcceptance={onEditAcceptance} onTab={onTab} />)}
       </ul>
@@ -1101,5 +1126,5 @@ function TechDesignTab({ onAsk }: { onAsk: (text: string) => void }) {
       </EmptyState>
     );
   }
-  return <div className="doc-scroll pl-tech"><DocumentsTab /></div>;
+  return <WithSectionNotes><div className="doc-scroll pl-tech"><DocumentsTab stage="plan" /></div></WithSectionNotes>;
 }
