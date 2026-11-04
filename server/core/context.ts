@@ -111,7 +111,20 @@ export function frameMessage(m: Message, byId: Map<string, Participant>, images?
   if (m.status === 'stopped') attrs.push('status="stopped before finishing"');
   const body = m.text.replace(/<\/?message\b/gi, s => s.replace('<', '&lt;'));
   const files = attachmentsLine(m, images);
-  return `<message ${attrs.join(' ')}>\n${[body, files].filter(Boolean).join('\n')}\n</message>`;
+  return `<message ${attrs.join(' ')}>\n${[body, files, refsLine(m)].filter(Boolean).join('\n')}\n</message>`;
+}
+
+/**
+ * The app's line naming the records a Build feedback message is about (a spec issue raised by the CTO, or the owner's
+ * clarification), from its structured meta. The message text names them by title only, as the owner reads it; agents get
+ * the ids here to act on them with their tools (roadmap_read, roadmap_update_item...).
+ */
+export function refsLine(m: Message): string {
+  const r = m.meta.specIssue ?? m.meta.clarification;
+  if (!r) return '';
+  const refs = [`roadmap item ${r.itemId}`, 'ticketId' in r && r.ticketId && `ticket ${r.ticketId}`,
+    r.documentId && `document ${r.documentId}`, r.questionId && `owner question ${r.questionId}`].filter(Boolean);
+  return `[Records — ${refs.join(', ')}]`;
 }
 
 /**

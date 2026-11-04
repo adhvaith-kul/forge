@@ -676,7 +676,7 @@ export class CtoService {
         if (['merged', 'cancelled'].includes(t.state.phase)) throw new Error(`Ticket ${t.id} is ${t.state.phase}.`);
         if (!c.hasBindingDesign(t)) throw new Error(`Ticket ${t.id}'s roadmap item links no approved design, so there is no design to change; give the worker instructions directly.`);
         const q = this.o.memory.ask(projectId, {
-          text: `The CTO asks to change the approved design for ticket "${t.title}" (${t.id}). Until you approve it, the worker follows the approved design.\n\nChange: ${change}\n\nWhy: ${reason}`,
+          text: `The CTO asks to change the approved design for ticket "${t.title}". Until you approve it, the worker follows the approved design.\n\nChange: ${change}\n\nWhy: ${reason}`,
           options: [...DESIGN_CHANGE_OPTIONS], blocksTickets: [t.id], turnId: ctx.turnId,
         });
         const dc = c.designChanges.record({ projectId, ticketId: t.id, itemId: t.roadmapItemId, change, reason, questionId: q.id });

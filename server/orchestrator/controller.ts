@@ -1071,9 +1071,9 @@ export class TicketController {
   private escalate(ticketId: string, reason: string, why: 'escalated' | 'attempts_failed') {
     const t = this.o.tickets.get(ticketId)!;
     const attempts = this.o.tickets.attempts(t.id);
-    const text = [`Ticket "${t.title}" (${t.id}) needs your decision: ${reason}`,
+    const text = [`Ticket "${t.title}" needs your decision: ${reason}`,
       ...attempts.map(a => `Attempt ${a.number}${a.model ? ` (${a.harness} ${a.model}${a.effort ? `, ${a.effort}` : ''})` : ''}: ${a.outcome ?? 'active'}` +
-        `${a.failureReason ? ` — ${a.failureReason}` : ''}${a.branch ? ` · branch ${a.branch}` : ''}${a.findings.length ? `\n  Unresolved: ${a.findings.join(' | ')}` : ''}`),
+        `${a.failureReason ? ` — ${a.failureReason}` : ''}${a.findings.length ? `\n  Unresolved: ${a.findings.join(' | ')}` : ''}`),
       'Transcripts are in each attempt\'s worker run.'].join('\n');
     const questionId = this.o.askOwner(t.projectId, { text: text.slice(0, 3900), options: BLOCK_RESOLUTIONS.map(r => BLOCK_OPTION_LABELS[r]), blocksTickets: [t.id] });
     const item = this.o.roadmap.item(t.roadmapItemId);
