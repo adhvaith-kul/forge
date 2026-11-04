@@ -83,32 +83,34 @@ function ScreenColumn({ view, items, seen, focus, setFocus, documentId }: Screen
           ))}
         </ul>
       </ColumnSection>
-      <ColumnSection title="Needs design" count={needs.length} tip="Roadmap steps with a UI that are specified and not designed yet">
-        {needs.length ? (
+      {/* The roadmap's steps with a UI, one group (explicit fields: status and design links): the Specified ones first,
+          each saying whether it links to this design yet, then the Designed ones. */}
+      <ColumnSection title="Roadmap items with a UI" count={needs.length + designed.length}
+        tip="Roadmap steps with a user interface: Specified ones wait for design; Designed ones are done">
+        {needs.length + designed.length ? (
           <ul className="design-col-list">
-            {needs.map(i => (
-              <li key={i.id}>
-                <RowButton className="design-col-row is-item" onClick={() => openRoadmapItem(i.id)} data-tip="Open on the roadmap">
-                  <span className="design-col-title">{i.title}</span>
-                  <span className="design-col-meta">{i.designDocuments.includes(documentId) ? 'linked' : 'no design link'}</span>
-                </RowButton>
-              </li>
-            ))}
-          </ul>
-        ) : <p className="design-col-empty">Nothing waiting for design.</p>}
-      </ColumnSection>
-      <ColumnSection title="Designed" count={designed.length}>
-        {designed.length ? (
-          <ul className="design-col-list">
+            {needs.map(i => {
+              const linked = i.designDocuments.includes(documentId);
+              return (
+                <li key={i.id}>
+                  <RowButton className="design-col-row is-item" onClick={() => openRoadmapItem(i.id)} data-tip="Open on the roadmap"
+                    aria-label={`${i.title}, ${linked ? 'linked to this design' : 'not linked to this design yet'}`}>
+                    <span className="design-col-title">{i.title}</span>
+                    <span className="design-col-meta">{linked ? 'Linked' : 'Not linked yet'}</span>
+                  </RowButton>
+                </li>
+              );
+            })}
             {designed.map(i => (
               <li key={i.id}>
-                <RowButton className="design-col-row is-item" onClick={() => openRoadmapItem(i.id)} data-tip="Open on the roadmap">
+                <RowButton className="design-col-row is-item" onClick={() => openRoadmapItem(i.id)} data-tip="Open on the roadmap" aria-label={`${i.title}, designed`}>
                   <span className="design-col-title">{i.title}</span>
+                  <span className="design-col-meta">Designed</span>
                 </RowButton>
               </li>
             ))}
           </ul>
-        ) : <p className="design-col-empty">No designed items yet.</p>}
+        ) : <p className="design-col-empty">No roadmap step with a UI yet.</p>}
       </ColumnSection>
     </nav>
   );
