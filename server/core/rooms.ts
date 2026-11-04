@@ -4,6 +4,7 @@
 // the room's lead then proposes a title and summary through the chapter_summary tool, which the owner confirms or edits.
 // Nothing here infers a topic change or reads a model's prose.
 import { nowIso } from '../db/index.ts';
+import { UNDO_GRACE_MS, UNDO_WINDOW_MS } from './approvals.ts';
 import type { Effort, ProviderId } from '../providers/types.ts';
 import { type ChapterState, type Discussion, type Group, type GroupStage, type Participant, type Store, GROUP_STAGES } from './store.ts';
 import type { Artifacts } from './artifacts.ts';
@@ -353,7 +354,30 @@ export class Rooms {
     const title = input.skip ? fallback : clean(input.title, 80) || d.proposedTitle || fallback;
     const summary = input.skip ? '' : input.summary !== undefined ? clean(input.summary, 1200) : d.proposedSummary ?? '';
     await this.d.endDiscussion(d.id);
+    // What Undo restores (chapter_confirmations, migration 32): the title and summary before this confirmation.
+    store.db.prepare(`INSERT INTO chapter_confirmations (discussion_id, topic_before, summary_before, at) VALUES (?,?,?,?)
+      ON CONFLICT(discussion_id) DO UPDATE SET topic_before=excluded.topic_before, summary_before=excluded.summary_before, at=excluded.at`)
+      .run(d.id, d.topic, d.chapterSummary ?? '', nowIso());
     store.updateDiscussion(d.id, { topic: title, chapterSummary: summary, chapterState: 'closed', wrapError: null });
+    const g = store.group(d.groupId)!;
+    this.d.changed(g.projectId, g.id);
+    return store.discussion(d.id)!;
+  }
+
+  /**
+   * Undo a confirmation (the toast's Undo, within UNDO_WINDOW_MS plus its grace): the chapter is "to confirm" again with
+   * its title and summary from before, the agent's proposal unchanged. Its sessions stay closed (confirming ended them);
+   * confirming again ends nothing new.
+   */
+  unconfirm(discussionId: string, now = Date.now()): Discussion {
+    const { store } = this.d;
+    const d = store.discussion(discussionId);
+    if (!d) throw new RoomError('Chapter not found.', 404);
+    const row = store.db.prepare('SELECT * FROM chapter_confirmations WHERE discussion_id=?').get(d.id) as { topic_before: string; summary_before: string; at: string } | undefined;
+    if (d.chapterState !== 'closed' || !row) throw new RoomError('This chapter is not confirmed.', 409);
+    if (now - Date.parse(row.at) > UNDO_WINDOW_MS + UNDO_GRACE_MS) throw new RoomError(`Undo is only possible for ${UNDO_WINDOW_MS / 1000} seconds after confirming.`, 409);
+    store.updateDiscussion(d.id, { topic: row.topic_before, chapterSummary: row.summary_before, chapterState: 'proposed' });
+    store.db.prepare('DELETE FROM chapter_confirmations WHERE discussion_id=?').run(d.id);
     const g = store.group(d.groupId)!;
     this.d.changed(g.projectId, g.id);
     return store.discussion(d.id)!;

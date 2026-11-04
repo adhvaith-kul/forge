@@ -5,8 +5,16 @@ import type { Artifacts } from '../core/artifacts.ts';
 import { KB_KINDS, type Knowledge, type KbKind } from '../core/knowledge.ts';
 import { buildBriefing } from '../core/briefing.ts';
 import type { EventBus } from '../core/events.ts';
+import type { Approvals } from '../core/approvals.ts';
+import type { SectionNotes } from '../core/sectionNotes.ts';
 
-export interface KnowledgeDeps { store: Store; artifacts: Artifacts; kb: Knowledge; bus: EventBus }
+export interface KnowledgeDeps {
+  store: Store; artifacts: Artifacts; kb: Knowledge; bus: EventBus;
+  /** Undo of approvals (approvals.ts). */
+  approvals?: Approvals;
+  /** The owner's notes on sections of the spec and the technical design (sectionNotes.ts). */
+  notes?: SectionNotes;
+}
 
 /** Knowledge items still awaiting the owner's review that came from this discussion. */
 export function pendingKnowledgeCount(deps: KnowledgeDeps, discussionId: string): number {
@@ -81,7 +89,43 @@ export function registerKnowledgeRoutes(r: Router, deps: KnowledgeDeps) {
     changed(params.id);
     return v;
   }));
-  r.post('/documents/:id/versions/:vid/approve', ({ params }) => wrap(() => { const v = artifacts.approveVersion(params.vid); changed(params.id); return v; }));
+  // The approval's id comes back with the version, for the toast's Undo (approvals.ts).
+  r.post('/documents/:id/versions/:vid/approve', ({ params }) => wrap(() => {
+    const v = artifacts.approveVersion(params.vid);
+    changed(params.id);
+    return { ...v, approvalId: deps.approvals?.latest(v.artifactId)?.id ?? null };
+  }));
+  /** Undo one approval within its window: the approved version goes back to the one it replaced (or none); refused with the reason when something newer depends on it. */
+  r.post('/documents/:id/approvals/:aid/undo', ({ params }) => wrap(() => {
+    if (!deps.approvals) throw new HttpError(501, 'Undo is not available.');
+    const approved = deps.approvals.undo(params.aid, params.id);
+    changed(params.id);
+    return { approved: approved ?? null };
+  }));
+
+  // ---------- notes on sections (the spec and the technical design) ----------
+  const notes = () => { if (!deps.notes) throw new HttpError(501, 'Notes are not available.'); return deps.notes; };
+  // A note changed: the document's own event (its views reload their notes with it).
+  const noteChanged = changed;
+  r.get('/documents/:id/notes/sections', ({ params }) => { must(artifacts.get(params.id), 'document'); return { notes: notes().list(params.id) }; });
+  r.post('/documents/:id/notes/sections', ({ params, body }) => wrap(() => {
+    const n = notes().add(params.id, body?.section, body?.text);
+    noteChanged(n.documentId);
+    return n;
+  }));
+  r.patch('/section-notes/:id', ({ params, body }) => wrap(() => {
+    const cur = must(notes().get(params.id), 'note');
+    const n = body?.status === 'resolved' ? notes().resolve(cur.id, 'owner') : body?.status === 'open' ? notes().reopen(cur.id)
+      : typeof body?.text === 'string' ? notes().edit(cur.id, body.text) : (() => { throw new HttpError(400, 'Give text, or status "open" or "resolved".'); })();
+    noteChanged(n.documentId);
+    return n;
+  }));
+  r.delete('/section-notes/:id', ({ params }) => wrap(() => {
+    const cur = must(notes().get(params.id), 'note');
+    notes().remove(cur.id);
+    noteChanged(cur.documentId);
+    return { ok: true };
+  }));
   r.post('/documents/:id/versions/:vid/restore', ({ params }) => wrap(() => { const v = artifacts.restore(params.vid); changed(params.id); return v; }));
   r.get('/documents/:id/export', ({ params, query, res }) => {
     const a = must(artifacts.get(params.id), 'document');
