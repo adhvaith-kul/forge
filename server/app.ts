@@ -22,6 +22,9 @@ import { registerStageSummaryRoutes } from './http/api-stage-summary.ts';
 import { registerDesignRoutes } from './http/api-design.ts';
 import { MOCKUP_FRAME_CSP, MockupFrames, Mockups } from './core/mockups.ts';
 import { MockupNotes } from './core/mockupNotes.ts';
+import { InboxMarks } from './core/inboxMarks.ts';
+import { Approvals } from './core/approvals.ts';
+import { SectionNotes, notesContext, resolveNoteTool } from './core/sectionNotes.ts';
 import { designTools, renderDesignContext } from './core/design.ts';
 import { Rooms, chapterSummaryTool } from './core/rooms.ts';
 import { registerRoomRoutes } from './http/api-rooms.ts';
@@ -130,6 +133,10 @@ export async function createApp(opts: AppOptions = {}) {
   const buildDocuments = new BuildDocuments({ artifacts, mockups });
   const mockupFrames = new MockupFrames(mockups);
   const mockupNotes = new MockupNotes(db, mockups);
+  const inboxMarks = new InboxMarks(db);
+  // Undo of approvals and the owner's notes on document sections (docs/DESIGN.md → Undo; → Notes on sections).
+  const approvals = new Approvals(db, artifacts);
+  const sectionNotes = new SectionNotes(db, artifacts);
   const kb = new Knowledge(db);
   const roadmap = new Roadmap(db);
   const mcp = createMcpRegistry();
@@ -187,7 +194,8 @@ export async function createApp(opts: AppOptions = {}) {
   const runConfigChanged = (projectId: string) => bus.emit({ type: 'run_config.updated', projectId });
   const tools = buildTools({ store, artifacts, kb,
     extra: [...roadmapTools({ roadmap, artifacts, kb, store, proposals: roadmapProposals }), decisionTool({ store, artifacts, decisions, changed: projectId => bus.emit({ type: 'decision.updated', projectId }) }),
-    proposeRunConfigTool({ store, decisions, configs: runConfigs, changed: projectId => { bus.emit({ type: 'decision.updated', projectId }); runConfigChanged(projectId); } }), ...designTools({ store, artifacts, mockups }), chapterSummaryTool(store), ...skillTools(() => skills), ...sourceTools(sources), ...(opts.extraTools?.({ store, artifacts, kb }) ?? [])] });
+    proposeRunConfigTool({ store, decisions, configs: runConfigs, changed: projectId => { bus.emit({ type: 'decision.updated', projectId }); runConfigChanged(projectId); } }), ...designTools({ store, artifacts, mockups }), chapterSummaryTool(store),
+    resolveNoteTool({ store, artifacts, notes: sectionNotes, changed: id => { const a = artifacts.get(id); if (a) bus.emit({ type: 'artifact.updated', projectId: a.projectId, artifactId: a.id, discussionId: a.discussionId ?? undefined }); } }), ...skillTools(() => skills), ...sourceTools(sources), ...(opts.extraTools?.({ store, artifacts, kb }) ?? [])] });
   // Owner budgets (usage/budgets.ts): Work limits per project and for all projects, and the plan stop-at percentages.
   const budgets = new Budgets(db, { bus, now: opts.orchestrator?.budgetNow });
   // The plan gate for discussion replies, bound once usage limits are known (below).
@@ -228,7 +236,7 @@ export async function createApp(opts: AppOptions = {}) {
     // the room's open decision requests (so an agent links a request to an open one with same_as instead of re-asking).
     documentLine: (discussionId, participantId) => {
       const groupId = store.discussion(discussionId)?.groupId;
-      return [documentTurnNote(store, artifacts, discussionId, participantId),
+      return [documentTurnNote(store, artifacts, discussionId, participantId, doc => notesContext(doc.title, sectionNotes.list(doc.id, 'open'))),
         groupId ? roadmapTurnNote(store, roadmapProposals, groupId, participantId) : '',
         groupId ? decisionsTurnNote(store, decisions, groupId) : ''].filter(Boolean).join('\n\n');
     },
@@ -450,7 +458,7 @@ export async function createApp(opts: AppOptions = {}) {
     },
   });
   const feedbackService = feedback;
-  const kdeps = { store, artifacts, kb, bus };
+  const kdeps = { store, artifacts, kb, bus, approvals, notes: sectionNotes };
   const appSettings = new AppSettings(db);
   const roomService = rooms = new Rooms({
     store, artifacts, kb,
@@ -536,6 +544,8 @@ export async function createApp(opts: AppOptions = {}) {
           onResolved: (d, option) => { if (resolveProposal(runConfigs, runConfigs.byDecision(d.id), option)) runConfigChanged(d.projectId); },
         },
         runProposal: runConfigs,
+        marks: inboxMarks,
+        marked: projectId => bus.emit({ type: 'inbox.updated', projectId }),
       });
       registerRoadmapRoutes(r, { store, roadmap, bus, artifacts, tickets: pid => tickets.list(pid),
         proposals: { list: roadmapProposals, apply: roadmapApplier({ roadmap, artifacts, kb, store }) },
@@ -599,7 +609,7 @@ export async function createApp(opts: AppOptions = {}) {
 
   return {
     config, db, store, bus, engine, usage, roadmap, artifacts, kb, providers, http, sources, repos, gh, agents, supervisor, tickets, cto: ctoService, ctoMemory,
-    controller: ticketController, orchSettings, budgets, worktrees, merger: mergeExecutor, workUsage, appSettings, mockups, mockupNotes, specialists: specialistsService, rooms: roomService, decisions, roadmapProposals, runConfigs, runner, feedback: feedbackService,
+    controller: ticketController, orchSettings, budgets, worktrees, merger: mergeExecutor, workUsage, appSettings, mockups, mockupNotes, approvals, sectionNotes, specialists: specialistsService, rooms: roomService, decisions, roadmapProposals, runConfigs, runner, feedback: feedbackService,
     url: `http://127.0.0.1:${http.port}/`,
     /**
      * Deterministic shutdown: stop starting new work (timers, CTO wakes, procedure steps), stop every agent process,

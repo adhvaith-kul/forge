@@ -1,11 +1,12 @@
 // Build: the implementation stage (docs/ORCHESTRATOR.md §3–4; docs/DESIGN.md → Build). One header for the stage — the view
-// switch Tickets · Agents · CTO, the agents working, where merged work is ("main is n commits ahead · Copy pull command"),
-// the Work mode switch, and ⋯ with Build settings — and one body per view:
+// switch Tickets · Agents · CTO, the agents working, the Work mode switch, the Run control (the same as on every page), and
+// ⋯ with Copy pull command (while merged work is not in your checkout: "main is n commits ahead") and Build settings —
+// and one body per view:
 //   Tickets  the ticket list (Needs you / Running / Queued / Done) and one ticket, modelled on a pull request
 //   Agents   the team table (or chart) full width, a transcript in the right column
 //   CTO      the CTO's conversation, Decisions and Notes in the right column
 import { openBuildSettings, selectBuildTab, toast, useStore, type BuildTab } from '../store.ts';
-import { Button, HeaderActivity, MenuItem, PageHeader, Switch } from '../ui/index.ts';
+import { HeaderActivity, MenuItem, PageHeader, Switch } from '../ui/index.ts';
 import { STAGE_NAME, STAGE_NUMBER } from '../routes.ts';
 import { TicketsView } from './build/Tickets.tsx';
 import { AgentsView } from './build/Team.tsx';
@@ -34,8 +35,9 @@ export function BuildView() {
           { value: 'cto', label: <>CTO{count(openQuestions, `${openQuestions} open question${openQuestions === 1 ? '' : 's'}`)}</> },
         ] }}
         activity={<HeaderActivity count={running} label={running === 1 ? 'agent working' : 'agents working'} />}
-        actions={ready ? <><PullStatus /><WorkModeControl on={workMode} running={running} /></> : undefined}
+        actions={ready ? <WorkModeControl on={workMode} running={running} /> : undefined}
         menuLabel="Build actions" menu={() => <>
+          <PullMenuItem />
           <MenuItem onSelect={() => openBuildSettings('reviews')}>Build settings…</MenuItem>
           <MenuItem onSelect={() => openBuildSettings('budget')}>Budget…</MenuItem>
         </>} />
@@ -50,16 +52,18 @@ export function BuildView() {
   );
 }
 
-/** "main is n commits ahead of your checkout · Copy pull command" — only when merged work is not in the owner's repository yet. */
-function PullStatus() {
+/**
+ * ⋯ › Copy pull command, with "main is n commits ahead of your checkout" under it — only while merged work is not in the
+ * owner's repository yet (an explicit count from the server). A rare action, so it lives in the menu (A11).
+ */
+function PullMenuItem() {
   const base = useStore(s => s.work?.merges?.base ?? null);
   if (!base || base.aheadOfSynced <= 0) return null;
   const copy = () => void navigator.clipboard?.writeText(base.pullCommand).then(() => toast('Pull command copied', 'info'), () => toast('Could not copy', 'error'));
   return (
-    <span className="bh-pull" data-tip={`Merges land on ${base.branch} in Assembly Line's copy of the repository; nothing is pushed. ${base.pullCommand}`}>
-      <span className="bh-pull-text"><code>{base.branch}</code> is {base.aheadOfSynced} commit{base.aheadOfSynced === 1 ? '' : 's'} ahead</span>
-      <Button size="sm" onClick={copy}>Copy pull command</Button>
-    </span>
+    <MenuItem onSelect={copy} description={`${base.branch} is ${base.aheadOfSynced} commit${base.aheadOfSynced === 1 ? '' : 's'} ahead of your checkout`}>
+      Copy pull command
+    </MenuItem>
   );
 }
 
@@ -68,7 +72,7 @@ function WorkModeControl({ on, running }: { on: boolean; running: number }) {
   return (
     <span className="bh-work" data-tip={on ? 'Work mode on: the CTO creates tickets from Ready items and starts workers and reviewers. Turn off to stop everything.'
       : 'Work mode off: nothing runs. Roadmap, tickets and transcripts stay readable.'}>
-      <Switch checked={on} onChange={e => void toggleWorkMode(e.target.checked, running)} label="Work mode" />
+      <Switch checked={on} onChange={e => void toggleWorkMode(e.target.checked)} label="Work mode" />
     </span>
   );
 }

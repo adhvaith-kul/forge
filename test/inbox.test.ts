@@ -275,7 +275,7 @@ test('Inbox keys do not conflict: no app-wide shortcut takes J, K, A or Enter, a
   }
   assert.equal(is('inbox.act', key({ key: 'A' })), true);
   const src = fs.readFileSync(new URL('../web/src/components/Inbox.tsx', import.meta.url), 'utf8');
-  assert.match(src, /<InboxList keys \/>/, 'the Inbox page turns the keys on');
+  assert.match(src, /<InboxList keys scope=\{scope\} \/>/, 'the Inbox page turns the keys on');
   assert.doesNotMatch(src, /e\.key\b/, 'no key is read directly');
   // Each row has one inline action (data-inbox-act, what A presses) and Open (data-inbox-open, what Enter presses).
   assert.equal(src.match(/data-inbox-act=""/g)?.length, 1);

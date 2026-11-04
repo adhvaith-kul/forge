@@ -6,7 +6,8 @@
 // first breadcrumb segment (PageHeader). Nothing else lives here.
 import { useState } from 'react';
 import {
-  STAGES, currentStage, inboxCount, openChapter, openInbox, openLibrary, openSettings, openStage, openUsage, readPref, setSidebar, toggleSidebar,
+  STAGES, attempt, currentStage, dismissSetup, inboxCount, openBuild, openChapter, openInbox, openLibrary, openRoadmapView, openSettings, openStage, openUsage, readPref,
+  setSidebar, toggleSidebar,
   useStore, writePref, type StageId,
 } from '../store.ts';
 import type { RoomView } from '../types.ts';
@@ -38,9 +39,10 @@ export function Sidebar({ onPalette }: { onPalette: () => void }) {
       <div className="sidebar-scroll">
         {!projectId && <p className="sidebar-empty">No projects yet.</p>}
         {projectId && <>
+          <SetupCard />
           <div className="nav-top">
             <RowButton className="nav-row" current={appView === 'inbox'} aria-current={appView === 'inbox' ? 'page' : undefined} onClick={() => openInbox()}
-              data-tip={`Everything that waits for you · ${keysOf('app.inbox')}`}>
+              data-tip={`Everything that waits for you${waiting ? ` · ${waiting} to you` : ''} · ${keysOf('app.inbox')}`}>
               <Icon name="inbox" size={16} />
               <span className="nav-label">Inbox</span>
               {waiting > 0 && <span className="nav-count" aria-label={`${waiting} to you`}>{waiting}</span>}
@@ -78,6 +80,44 @@ export function Sidebar({ onPalette }: { onPalette: () => void }) {
       </div>
       <SidebarHandle />
     </nav>
+  );
+}
+
+/** The setup checklist's steps, in order: each one's done state is an explicit server field (SetupState), each row opens its page. */
+const SETUP_STEPS: { key: 'spec' | 'design' | 'ready' | 'work'; label: string; open: () => void }[] = [
+  { key: 'spec', label: 'Approve the spec', open: () => openStage('define') },
+  { key: 'design', label: 'Approve the design', open: () => openStage('design') },
+  { key: 'ready', label: 'Mark steps Ready', open: () => openRoadmapView() },
+  { key: 'work', label: 'Turn on Work mode', open: () => openBuild('tickets') },
+];
+
+/**
+ * The setup checklist (docs/DESIGN.md → Sidebar → Setup): a one-time section at the top of the sidebar, four rows on the
+ * sidebar's own grid (32px rows, 8px from its edges, a 16px mark 12px into the row) — a check when the step is done (from
+ * GET /projects/:id/stages `setup`), a ring when not. × dismisses it for this project (server-side); once all four are done
+ * the server records that and it never returns. The rail (900–1179px) leaves it out.
+ */
+function SetupCard() {
+  const setup = useStore(s => s.stageSummary?.setup);
+  if (!setup || setup.dismissed) return null;
+  const done = SETUP_STEPS.filter(s => setup[s.key]).length;
+  return (
+    <section className="setup" aria-labelledby="nav-setup">
+      <div className="setup-head">
+        <h2 className="nav-section" id="nav-setup">Set up this project<span className="setup-progress">{done} of 4</span></h2>
+        <IconButton icon="close" size="sm" label="Dismiss the setup checklist" onClick={() => void attempt(dismissSetup)} />
+      </div>
+      <ol className="setup-list">
+        {SETUP_STEPS.map(s => (
+          <li key={s.key}>
+            <RowButton className={cx('nav-row', 'setup-row', setup[s.key] && 'is-done')} onClick={s.open} aria-label={`${s.label}${setup[s.key] ? ', done' : ''}`}>
+              <span className="setup-mark" aria-hidden="true">{setup[s.key] && <Icon name="check" size={12} />}</span>
+              <span className="nav-label">{s.label}</span>
+            </RowButton>
+          </li>
+        ))}
+      </ol>
+    </section>
   );
 }
 

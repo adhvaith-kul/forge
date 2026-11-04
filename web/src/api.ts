@@ -7,11 +7,12 @@ import type { CodexAgentsView,
   BlockResolution, RoadmapLink, RoadmapLinkTarget, RoadmapStatus, RoadmapView, RoomView, Run, SearchResult, Source, SourceChunk, SourceHit, SourceOutline, UsageView,
   AgentEvent, AgentsView, CtoDecision, CtoMessage, CtoNote, CtoNoteLog, CtoQuestion, CtoSettings, CtoView, Ticket, TicketDetail,
   MergeCard, MergesView, TicketDiff, TicketDiffFile, RequiredReviewer, OrchSettings, AppSettingsView, DiscussionDefaults, WorkDefaults, SystemInfo, BackupInfo, StageSummary, Mockup, MockupsView,
-  InboxView, RunConfig, RunConfigInput, RunConfigLogEntry, RunConfigProposal, RunLogs, ProductRunStatus, RunTarget, RunView,
+  AllInboxView, InboxView, RunConfig, RunConfigInput, RunConfigLogEntry, RunConfigProposal, RunLogs, ProductRunStatus, RunTarget, RunView,
   BudgetsView, GlobalBudgetView, ProjectBudgetView, BudgetLogEntry, GlobalBudget, ProjectBudget, BudgetPause, PeriodLimit,
 } from './types.ts';
 import type { Appearance } from './theme.ts';
 import type { RoleIcon } from './roleIcons.ts';
+import type { SectionNote } from './types.ts';
 import type { ProjectColor, ProjectIcon } from './projectIcons.ts';
 import type { ChapterTurns } from './conversationMap.ts';
 import { IMAGE_TOO_LARGE, IMAGE_TYPES, TOO_LARGE, UNSUPPORTED, uploadProblem } from './uploads.ts';
@@ -95,6 +96,8 @@ export const api = {
   closeChapter: (discussionId: string) => call<{ closed: Discussion; current: Discussion }>('POST', `/discussions/${discussionId}/close-chapter`),
   confirmChapter: (discussionId: string, b: { title?: string; summary?: string; skip?: boolean }) =>
     call<{ chapter: Discussion }>('POST', `/discussions/${discussionId}/chapter`, b),
+  /** Undo a confirmation (within the toast's window): the chapter waits for confirmation again. */
+  undoConfirmChapter: (discussionId: string) => call<{ chapter: Discussion }>('POST', `/discussions/${discussionId}/chapter/undo`, {}),
   discussion: (id: string) => call<DiscussionView>('GET', `/discussions/${id}`),
   updateDiscussion: (id: string, b: { topic?: string; mode?: Mode; autoLimit?: number; settleCeiling?: number; approveEach?: boolean; repoId?: string | null }) =>
     call<Discussion & { repoId?: string | null; repo?: Repo | null }>('PATCH', `/discussions/${id}`, b),
@@ -133,7 +136,13 @@ export const api = {
   version: (id: string, vid: string) => call<DocVersion>('GET', `/documents/${id}/versions/${vid}`),
   editDocument: (id: string, content: string, baseVersionId: string, note?: string) =>
     call<DocVersion>('POST', `/documents/${id}/edit`, { content, baseVersionId, note }),
-  approveVersion: (id: string, vid: string) => call<DocVersion>('POST', `/documents/${id}/versions/${vid}/approve`, {}),
+  /** Approve a version; `approvalId` (null for none recorded) is what the toast's Undo reverts. */
+  approveVersion: (id: string, vid: string) => call<DocVersion & { approvalId: string | null }>('POST', `/documents/${id}/versions/${vid}/approve`, {}),
+  undoApproval: (id: string, approvalId: string) => call<{ approved: DocVersion | null }>('POST', `/documents/${id}/approvals/${approvalId}/undo`, {}),
+  sectionNotes: (id: string) => call<{ notes: SectionNote[] }>('GET', `/documents/${id}/notes/sections`),
+  addSectionNote: (id: string, section: string, text: string) => call<SectionNote>('POST', `/documents/${id}/notes/sections`, { section, text }),
+  updateSectionNote: (noteId: string, b: { text: string } | { status: 'open' | 'resolved' }) => call<SectionNote>('PATCH', `/section-notes/${noteId}`, b),
+  deleteSectionNote: (noteId: string) => call<{ ok: true }>('DELETE', `/section-notes/${noteId}`),
   // The Design stage
   mockups: (documentId: string) => call<MockupsView>('GET', `/documents/${documentId}/mockups`),
   mockup: (documentId: string, screen: string, version: number) =>
@@ -169,8 +178,16 @@ export const api = {
   roadmap: (projectId: string) => call<RoadmapView>('GET', `/projects/${projectId}/roadmap`),
   /** Explicit counts per product stage (server/http/api-stage-summary.ts); web/src/stageStatus.ts formats the lines. */
   stages: (projectId: string) => call<StageSummary>('GET', `/projects/${projectId}/stages`),
+  /** Dismiss the setup checklist for good (×). */
+  dismissSetup: (projectId: string) => call<StageSummary>('POST', `/projects/${projectId}/setup/dismiss`, {}),
   /** Everything waiting for the owner, as explicit item kinds, with per-stage counts (server/http/api-inbox.ts). */
   inbox: (projectId: string) => call<InboxView>('GET', `/projects/${projectId}/inbox`),
+  /** Every project's Inbox and each project's "n to you" (the Inbox's All projects scope, the project switcher). */
+  inboxAll: () => call<AllInboxView>('GET', '/inbox'),
+  /** Snooze an Inbox item until a time; unsnooze; dismiss (only kinds the server's table allows). Each returns the project's Inbox. */
+  snoozeInbox: (projectId: string, itemId: string, until: string) => call<InboxView>('POST', `/projects/${projectId}/inbox/snooze`, { itemId, until }),
+  unsnoozeInbox: (projectId: string, itemId: string) => call<InboxView>('POST', `/projects/${projectId}/inbox/unsnooze`, { itemId }),
+  dismissInbox: (projectId: string, itemId: string) => call<InboxView>('POST', `/projects/${projectId}/inbox/dismiss`, { itemId }),
   /** Answer an agent's decision request: an option index and an optional note (posted into its room). */
   answerDecision: (id: string, option: number, note?: string) => call<{ messageId: string }>('POST', `/decisions/${id}/answer`, { option, note }),
   dismissDecision: (id: string) => call<unknown>('POST', `/decisions/${id}/dismiss`, {}),

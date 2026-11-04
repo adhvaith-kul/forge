@@ -143,6 +143,9 @@ select.control, .field select, .kb-form select { padding-right: 3ch; }
 .select-chevron svg { display: none; }
 .select-chevron::before { content: ""; display: inline-block; width: 1ch; height: 1em; vertical-align: -0.15em; background: var(--ink-3); -webkit-mask: var(--chevron) center / .9em no-repeat; mask: var(--chevron) center / .9em no-repeat; transform: rotate(90deg); }
 .mono-secondary :is(.select-secondary, .lb-secondary) { font-size: var(--text-micro); }
+/* A model select's trigger reads "Name · id": the exact id after a dot, in ink-3 (docs/DESIGN.md → Agents). */
+.select-trigger.mono-secondary .select-secondary { color: var(--ink-3); }
+.select-trigger.mono-secondary .select-secondary::before { content: "· "; }
 
 /* ---------- Overlays: one framed panel + one row model (docs/DESIGN.md → Overlays) ---------- */
 .overlay-panel {
@@ -298,6 +301,13 @@ select.control, .field select, .kb-form select { padding-right: 3ch; }
   font-size: var(--text-ui); line-height: var(--lh-ui); overflow-wrap: anywhere; pointer-events: auto;
 }
 .toast-error { background: var(--danger); color: var(--canvas); }
+/* A toast with Undo (Linear, Gmail): the text, then an outlined Undo in the toast's own colours (3:1 border on the ink
+   chip, the 2px focus ring in canvas so it shows on the dark chip). */
+.toast.has-undo { display: flex; align-items: center; gap: 2ch; padding-block: var(--py-2); }
+.toast-text { flex: 1; min-width: 0; }
+.toast .toast-undo { flex: none; background: transparent; color: var(--canvas); border-color: color-mix(in srgb, var(--canvas) 60%, var(--ink)); }
+.toast .toast-undo:hover { background: color-mix(in srgb, var(--canvas) 14%, var(--ink)); }
+.toast .toast-undo:focus-visible { outline: 2px solid var(--canvas); outline-offset: 2px; }
 
 /* ---------- EmptyState ---------- */
 .empty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; gap: var(--s-2) var(--sx-2); padding: var(--s-8) 3ch; color: var(--ink-2); }
@@ -489,6 +499,8 @@ select.control, .field select, .kb-form select { padding-right: 3ch; }
 .commit-hash { font-size: var(--text-code-sm); color: var(--ink-3); }
 .commit-hash:hover:not(:disabled) { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
 .commit-hash code { color: inherit; }
+/* A whole machine value (a branch, a ticket id): ink-2, and it may break anywhere in a narrow column. */
+.copy-text { color: var(--ink-2); text-align: left; overflow-wrap: anywhere; }
 /* The chevron (VS Code-style): one shape for everything that folds — points right when closed, down when open. */
 .twisty { flex: none; display: inline-block; width: 1ch; height: 1em; align-self: center; background: var(--ink-3);
   -webkit-mask: var(--chevron) center / .9em no-repeat; mask: var(--chevron) center / .9em no-repeat; transition: transform var(--t-fast) var(--ease); }

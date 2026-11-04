@@ -13,6 +13,7 @@ const walk = (d: string): string[] => fs.readdirSync(d, { withFileTypes: true })
 /** Classes used only as JavaScript hooks, never styled, each with why it exists. */
 export const CLASS_HOOKS: Record<string, string> = {
   'lane-head': 'querySelector hook: LaneGrid counts the column heads out of view',
+  'run-ctl-label': 'querySelector hook: check-layout asserts the Run control keeps its words in the Build header (one Run control everywhere)',
 };
 
 /** State modifiers on a styled base class (styled as `.base.is-x` or not at all). */

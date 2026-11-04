@@ -409,7 +409,7 @@ Explicit window-width breakpoints; nothing is measured to decide a layout. The s
 | Window | Sidebar | A room's output (ChatLayout) | Build's side panel (SplitView) |
 |---|---|---|---|
 | ≥ 1180px | 288px (drag 240–400); collapsible | chat, split or full view; split 45–75% (chat ≥ 360px, output ≥ 420px) | docked right: a reading panel 50% within 360–760px (the main area keeps ≥ 480px), or a 320px list panel; can be hidden |
-| 900–1179px | 44px rail with stage numbers and counts (expands on hover or focus); collapsible | split shows as full view | overlay from the right (up to 480px) with a scrim, closed by default |
+| 900–1179px | 44px rail with stage numbers and needs-you dots (expands on hover or focus); collapsible | split shows as full view | overlay from the right (up to 480px) with a scrim, closed by default |
 | < 900px | overlay (the page header shows a sidebar button) | as above | overlay |
 
 The sidebar's width and collapsed state are one remembered preference (`al.sidebar`, `layout.ts parseSidebar`: whole px
@@ -596,10 +596,18 @@ Past chapters          3  ⌄  ← the current stage's past chapters
   opens the Inbox filtered to the stage; otherwise one neutral fact in `--ink-3` (ink-2 on the selected row), never
   coloured — Plan's "2 to mark Ready" included (marking Ready is not an Inbox item). Plan's "n blocked" counts the steps
   with a block marker, the same count as Plan's header chip. An unapproved draft never reads "approved".
+- **Setup** (a one-time section first in the scroll area, `SetupCard`): "Set up this project · n of 4" with ×, then four
+  rows — Approve the spec → Approve the design → Mark steps Ready → Turn on Work mode — each opening its page (Define,
+  Design, Plan's roadmap, Build). Each row's mark is an explicit server field (`GET /projects/:id/stages` `setup`): a spec
+  / design document has an approved version; a roadmap step is Ready or past it; Work mode is on. Done: a green ring with
+  a check and the label in ink-3; not yet: a 3:1 ring. On the sidebar's grid (label 12px into the row, × on the counts'
+  edge, 32px rows, a hairline below). × dismisses it for the project (`POST /projects/:id/setup/dismiss`, migration 33);
+  once all four are done the server records it and it never returns. The rail leaves it out. (New project has no
+  description field: the owner declined it.)
 - The project switcher is not here: it is the top bar's first breadcrumb segment.
 - **Past chapters:** only the current stage's (newest first, 8 before "Show all n"), behind a fold row; the toggle is
   remembered per project and stage; a chapter waiting for its title says "to confirm" with the amber dot.
-- The current row sits on the selection grey. Rail (900–1179px): icons, stage numbers and counts. ⌥1–⌥4 switch stages.
+- The current row sits on the selection grey. Rail (900–1179px): icons and stage numbers; a waiting count is an 8px amber dot on the icon's (or number's) top-right corner (VS Code's activity-bar badge), the number in the row's tooltip and back in full when the rail expands on hover or focus. ⌥1–⌥4 switch stages.
 
 ### ChatLayout (`ui/ChatLayout.tsx`, `shell.css`, `web/src/chatLayouts.ts`)
 A room stage's conversation with its output attached (Define, Design, Plan), modelled on ChatGPT's documents. Three
@@ -623,7 +631,8 @@ views (`ChatView`):
   then `outputActions`, then Full view and Close. The stage's **one strong action** lives here (Approve v4, Approve
   design…, Mark Ready with steps checked), never in the page header; at most one primary/positive button is visible per
   page state. Parts fold by **container queries on the output pane** (`cl-out`), never wrap into a second row (e.g. Plan's
-  views inline from 900px, else a `View: … ▾` select; under 680px Notes and Changed keep only icon and count). A document
+  views as pills down to a 700px output, else a `View: … ▾` select; under 900px its Changed, Proposed changes and Add fold
+  into one ⋯ menu; under 680px Notes keeps only icon and count). A document
   that is a stage's output (DocumentsTab) puts its title line in the bar too (`useInOutput()`). The conversation has no bar.
 - **Chrome budget:** an output's content starts ≤ 90px from the window's top (page bar 45 + output bar 45), in split and
   full view (`npm run check:layout` measures it, the bar's fit and the strong-button count).
@@ -631,15 +640,24 @@ views (`ChatView`):
   just above it in chat and split view (ChatGPT's suggestions); in full view the starters leave the layout, so the box
   floats alone over the document. `check:layout` measures every view.
 - **Toasts and full view:** ChatLayout measures the message box; the toast stack sits 16px above its top
-  (`--toast-bottom` on the root), and in full view each output's scroll area ends with the box's height plus 32px
-  (`--cl-foot`), so the last lines scroll clear of the floating box.
+  (`--toast-bottom` on the root). **Full view and the box (A1):** a prose output (`prose`: the spec, Design's Document,
+  the Technical design — each without its Notes panel) lets the box float, and its scroll area ends with the box's
+  height plus 32px (`--cl-foot`), so the last lines scroll clear of it (ChatGPT's canvas). Tables, boards and panels
+  (Plan's roadmap and an item's details, Design's screens and notes, a document with its Notes panel) **dock**: the
+  output ends at the box's top, so no row, frame or panel bottom is ever under it. `check:layout` asserts both in full
+  view, at 1100px (split shows as full view) and with Plan's rows and details open.
 - **No remount:** both panes keep their place in the React tree and CSS grid areas place them, so scroll positions and a
-  half-written message survive a change of view. The view and the split are remembered per id (localStorage
-  `al.chat.<id>`); every stage starts in chat view (the owner's choice).
-- **Room stages** (`chatLayouts.ts` `CHAT_LAYOUTS`): `revealOutput(stage)` (a document chip, the Inbox, a link: chat →
-  split), `revealConversation(stage)` (full view → split), `reviewOutput(stage)` (a deliberate review — "Review changes"
-  in Define — opens full view). `useChatView(id)` shares the state.
-- Props: `id`, `conversation`, `output`, `outputLabel` (names the pane and its buttons), `outputBar?`, `outputActions?`,
+  half-written message survive a change of view. The view and the split are remembered per **project and stage** (id
+  `<project>.<stage>`, localStorage `al.chat.<id>`; `chatView.ts parseChatPref`), so one project's view never opens in
+  another; every stage starts in chat view (the owner's choice). The key from before (`al.chat.<stage>`) carries only its
+  width over. **No output yet → chat view** (explicit rule, `hasOutput`): Define until any document exists, Design until
+  its design document exists; the header's chip is then plain text (nothing to open) and ⌘\ does nothing. Plan's roadmap
+  always counts as an output (its empty state has Add phase).
+- **Room stages** (`chatLayouts.ts` `chatLayoutId(project, stage)`): `revealOutput(project, stage)` (a document chip,
+  the Inbox, a link: chat → split), `revealConversation(project, stage)` (full view → split), `reviewOutput(project,
+  stage)` (a deliberate review — "Review changes" in Define — opens full view). `useChatView(id, hasOutput)` shares the
+  state.
+- Props: `id`, `hasOutput?`, `conversation`, `output`, `outputLabel` (names the pane and its buttons), `outputBar?`, `outputActions?`,
   `className?`.
   CSS: `.cl` with `.is-chat | .is-split | .is-output`, `.cl-chat`, `.cl-output`, `.cl-bar`; `.pane-title` for a plain
   name in a bar; `.doc-scroll` for a document filling a pane.
@@ -700,8 +718,10 @@ bar, all in one column (Alignment, A1–A6); the CTO's conversation (`build/Cto.
   widths, in this order — < 420px help hides; < 360px the mode keeps only its icon; < 280px the names become a count
   ("To: 2 ▾") — and it wraps rather than overflow. Reply, edit, refused, not-attached and confirm notices sit as bars
   above the box, at the column's width; a bar's text wraps (never cut with …) and its buttons move under the text as one
-  group when the column is narrow (G19). Starters (`starters.ts`) sit just above the box in an empty chapter and only
-  prefill it.
+  group when the column is narrow (G19). Starters (`starters.ts`) sit just above the box in an empty chapter. Like
+  ChatGPT's suggestions, a complete prompt is **sent on click** to the To: line's recipients (a draft in the box stays);
+  a template with a blank (`on: 'fill'`, shown ending in "…", e.g. "Draft a one-page spec for …") fills the box instead.
+  Each starter's `on` field decides; nothing is guessed from its text.
 - **Attachments** (Claude.ai's file chips): **+ › Upload files**, dropping files on the box (a dashed accent frame says
   what dropping does) or pasting a file attaches it. Each file is checked before any byte is sent (`uploads.ts`: the
   types sources support — PDF, Word .docx, Markdown, plain text, PNG, JPEG, GIF and WebP images — and 50 MB (images 3.75 MB); anything else is named in a "Not attached"
@@ -781,7 +801,8 @@ or an agent's proposal the owner accepted.
   `● Running` (opens the panel) · `Open ↗` (the address, a new tab) · ■ Stop. Failed: `Failed` in the danger colour, the
   error as its tooltip; it opens the panel. Which run the header shows (fixed): Main, unless Main is not in progress
   and not failed while a ticket's run is in progress. Each button's words are a `.run-ctl-label` span with the name also
-  in `aria-label`, so a crowded header can show the icon only (Build, ≤ 1199px).
+  in `aria-label`. One Run control everywhere: no page folds it to icons (Build's header makes room by moving Copy pull
+  command into ⋯ instead).
 - **Run panel**: a right-side sheet with the reading panel's look and bounds (45px header with 8px insets; 50% of the
   window within 360–760px; Esc or the scrim closes it): the target (Main or a ticket), its state and commit, Start /
   Stop / Restart with "Run setup first", the address with Open, the error of a failed run, then the **live log** (Geist
@@ -791,7 +812,9 @@ or an agent's proposal the owner accepted.
   line's explicit `failure` field: "Failed (exit code 1): …", a health check that did not pass — never the text); it follows new
   lines while its bottom is within 24px of view and stays put when you scroll up; the page keeps the newest 2,000 lines,
   `LOG_LINES_MAX`), then the **run configuration** (label/value rows, Edit). The form has one field per configuration
-  field: Command and Setup as **one argument per line** (a line is an argument; nothing is split or unquoted), Folder,
+  field: Command and Setup as **one argument per line** (a line is an argument; nothing is split or unquoted), each with
+  a live read-only preview under it — "Runs: `npm run dev` in `web`", "Runs first: `npm install` in the repository
+  root" (`runModel.runsPreview`: the lines joined for display, the folder) — Folder,
   Address, Environment as NAME / value rows, Health check address, and the two time limits; the server's refusal shows
   inline above Save ("Not saved: …").
 - **No configuration**: an empty state that explains it and offers Set up…; an agent's open proposal shows under it
@@ -806,12 +829,32 @@ characters it also lists chat messages containing the words (the server's full-t
 dialog, Linear's ⌘K): a 640px `Dialog` with no title bar (`bare`) at 12vh from the top, so it does not jump; one bare 48px
 input with a search icon, a hairline, 32px rows with a 16px icon slot (empty where an entry has none, so names form one
 column) under fixed section labels, and a one-line key hint. The active row is the selection background.
+- **Kind pills** (Linear's search filters; `web/src/paletteModel.ts`): a row of grey segmented pills under the input —
+  All · Chapters · Documents · Screens · Roadmap · Tickets · Messages · Settings. Tab / ⇧Tab in the input step through them
+  (wrapping); a click picks one. All shows every section, the long ones only once something is typed, each cut at 8 with
+  a **Show all n** row that expands that section in place; a kind shows only its section, uncut, also with nothing typed
+  (Messages still needs three characters, and says so).
+- **Message snippets are plain text** by fixed rules: the server's hit marks, every `*` and backtick, an `_` not between
+  two letters or digits (snake_case stays) and a heading's leading `#`s are dropped.
+
+### Find in the pane (⌘F, `components/FindBar.tsx`, `web/src/find.ts`)
+VS Code's and Chrome's find bar: a raised 36px bar at the searched pane's top-right (8px down, 16px in, clear of a
+scrollbar) — a 220px field, "3 of 12" / "No results", ↑ ↓ and ✕. The pane is a fixed rule (`FIND_PANES`): the one holding
+the focus; else an open document (the stage's output), then the chat's transcript, then the page. Matching is a plain,
+case-insensitive substring of the pane's visible text; matches never overlap, cross inline marks (bold, code, links) but
+never two blocks (paragraphs, list items, headings, cells, code blocks, quotes). Enter / ⌘G next, ⇧Enter / ⇧⌘G previous
+(wrapping), Esc closes and returns focus; the count follows the pane as text streams in. Matches are painted with the CSS
+Custom Highlight API (`--find-match`, the current one `--find-current`: info tints), so the documents' and transcripts'
+DOM is never changed. Where no pane is on screen, or a dialog is open, ⌘F is the browser's.
 
 ### Empty states
 Lists (Linear): `EmptyState inline` is one ink-2 line — the title, then the text — and at most one action beside it.
 Rooms (ChatGPT's new chat): the welcome card in the column; agents are one line each in fixed columns (mark · name · role
 cut with … · model), the role dropping first in a narrow card (G22); starters are one-line pill chips (`.starters`, the
-same class wherever a room places them: just above the message box).
+same class wherever a room places them: just above the message box). **Accounts line** (C3, `AccountsLine`): only while
+an account this chat's agents use isn't ready (the server's provider status, explicit), the card ends with
+`Accounts  Claude · Ready   ChatGPT · Sign in` under a hairline; Sign in opens Settings › Accounts. While the card shows
+it, the "isn't ready" banner above the chat leaves those accounts out (one place to say it).
 
 ### Dialogs and toasts
 - **Dialog / sheet:** a raised window (radius 12, Claude.ai's); a plain title with a close button, the body, then the
@@ -819,6 +862,19 @@ same class wherever a room places them: just above the message box).
 - **Toasts** (`toast()`): dark chips stacked at the bottom-right, 16px from the edges, at most 360px wide, newest at the
   bottom, at most three; each leaves after 5s; the same message is not stacked twice. On a page with a conversation the
   stack sits 16px above the message box's measured top (`--toast-bottom`, set by ChatLayout).
+- **Undo (A5; Linear's and Gmail's undo toast):** a one-click action that is hard to take back acts at once and shows a
+  toast with an outlined **Undo** for `UNDO_WINDOW_MS` (10s, `store.ts`; the server allows the same window plus 5s for the
+  request, `server/core/approvals.ts`). `toastUndo(text, undo)`; a refusal comes back as an error toast with its reason.
+  - **Approve vN** (the spec, a stage document, Version history, the Inbox: `store.approveVersion`): every approval is
+    recorded (`document_approvals`, migration 32) with what it replaced; Undo restores exactly that — the earlier
+    approved version (or none) and the version's own status. Refused, with the reason, when something newer depends on
+    it: a later approval in the project, a roadmap step moved into Specified, Designed or Ready, a new ticket, or a
+    design document (its approval also approves screens; Approve design… has no Undo). Approvals before migration 32
+    have no record and no Undo.
+  - **Confirm a chapter's title** (the Inbox, the room's confirm bar; `confirmChapterWithUndo`): Undo returns the
+    chapter to "to confirm" with its title and summary from before (`chapter_confirmations`).
+  - **Work mode off** (Build's switch): acts at once — Undo turns it back on. Undo replaced the "Turn off Work mode?"
+    confirm.
 
 ## Pages: the stages
 Every stage puts its CSS in `web/src/styles/<stage>.css` (imported once in `main.tsx`). Rules: the output is the
@@ -841,12 +897,16 @@ const ws = CHAT_LAYOUTS.define;
 ### Define: spec and chat (`components/Spec.tsx`, `styles/define.css`)
 No views: the output is the spec. Its one bar (G7 — the old Needs-you strip, document line and changes bar are gone):
 ```
-Assessment engine spec ▾  ● Draft v4  3 changed ▾                 Review changes  [Approve v4]  ⋯  ⤢  ✕
+Assessment engine spec ▾  ● Draft v4  3 changed ▾     Notes 2  Review changes  Edit  [Approve v4]  ⋯  ⤢  ✕
 Outline                 Assessment engine — specification
   Goals                 Goals …
   Data model        ●  ┃ Data model                                   Changed in v4
 ```
-- The document is the room's document (`groups.document_id`), first in the switcher; ⋯ has Edit, Rename,
+- **One bar order for every document (A4):** `[Name ▾] [● Draft vN] [n changed] … [Notes n] [Review changes] [Edit]
+  [Approve vN] [⋯]` — the spec, Design's Document and Plan's Technical design alike (`DocSections.tsx` holds the shared
+  parts). Edit is a button (it toggles to "Done editing"), never only in ⋯; a stage document's "Changes since vN | Full"
+  switch is the Review changes toggle (on by default there, D4).
+- The document is the room's document (`groups.document_id`), first in the switcher; ⋯ has Rename,
   "Use as this chat's document" for another one, history, export, restore. **Approve vN** is the green `positive`
   button and the page's one strong action; in chat view the header's chip says `Spec v4 · Draft ●`.
 - Changed sections come only from the server's per-version records (`detail.changes`), matched to headings by exact
@@ -857,9 +917,22 @@ Outline                 Assessment engine — specification
   and marks them briefly; it never replaces the spec with a diff.
 - What else waits for the owner in Define is answered where it was asked (decision cards in the chat, the chapter's
   confirm bar) and counted in the sidebar and the Inbox — not repeated over the spec.
-- Documents (`components/Documents.tsx`) show one line: the title is the document picker, the status one fact from
-  `docStatus`, Edit, Approve, ⋯ (Rename, Version history, the approved version, export, restore). Inside a
-  stage's output that line is part of the output's bar (Design's Document, Plan's Technical design).
+- Documents (`components/Documents.tsx`) show one line in the same order: the title is the document picker, the status
+  one fact from `docStatus`, n changed, Notes n, Review changes, Edit, Approve vN, ⋯ (Rename, Version history, the
+  approved version, export, restore). Inside a stage's output that line is part of the output's bar (Design's Document,
+  Plan's Technical design), and the text is read by sections like the spec's.
+- **Section links (B4a; GitHub's heading anchors):** each section has an anchor (`specSections.ts sectionSlugs`: the
+  heading's text without emphasis and code marks, lowercased, every character but letters, digits, spaces, hyphens
+  and underscores removed, spaces → hyphens, repeats "-1", "-2"…). Hovering (or focusing) a heading or an outline row
+  shows **Copy link** → `/p/<project>/<stage>?doc=<document>#<anchor>`; opening it opens the stage on that document,
+  scrolled to the section (a toast says so when the section is gone).
+- **Notes on sections (B4b; Figma's comments, Design's Notes panel):** on the spec and the technical design
+  (`NOTE_KINDS`), a heading's **Add note** opens the Notes panel (320px beside the document; below it in an output
+  under 720px) with a box on that section; a section with open notes shows their count at its heading. **Notes n** in
+  the bar toggles the panel (remembered). Notes are open until resolved: by you (✓, Reopen on a resolved one), or by
+  the stage's lead agent, who sees the open notes in its turn note and resolves one with `resolve_note` and a
+  one-line resolution (shown under the note). Server: `section_notes` (migration 32), by exact heading path and the
+  version written on; `/documents/:id/notes/sections`, `/section-notes/:id`.
 - **No documents by hand (owner, 2026-11-03):** documents come only from the stage's lead agent (single writer); the
   owner edits, renames and approves them. There is no New document anywhere; the empty spec says only "No spec yet ·
   <Lead>, the lead agent, writes it here." (`POST /projects/:id/documents` refuses with 403.) Sources and references
@@ -883,7 +956,9 @@ Figma's layout: layers on the left, the canvas, comments on the right.
   Define's and Plan's: no Chat | Notes tabs (G10).
 - **Screens:** the screens list (240px, Figma's layers; each screen's state from the latest approval set: green dot
   approved, amber dot changed or never approved; a sand dot = a version newer than you last opened; note-count badges),
-  then the roadmap steps that **Need design** and are **Designed**. The main area is the **board** (every screen as a
+  then one group, **Roadmap items with a UI** (roadmap steps, so it never reads as a screen state): the Specified ones
+  first, each marked **Linked** or **Not linked yet** (a design link to this document, an explicit field), then the
+  **Designed** ones. (Links are to the design document, not to one screen, so no row claims a screen.) The main area is the **board** (every screen as a
   live frame at one shared scale per device, remembered; frames load only while on screen), one **screen** (a one-row
   header: the screen, versions ‹ v2 ›, its state, Compare, Add note; click-through between screens) or **Compare** (two
   versions side by side). ▣ in the bar hides the screens list; in an output under 720px wide the list is left out
@@ -912,9 +987,12 @@ Roadmap  Technical design  [Needs you 2|Held up 5|Building 5|All]        ⌕  �
   technical design and none exists), as underlined tabs in the output's one bar; the conversation is the **Engineering
   chat**. `/p/<id>/plan` (and the old `/roadmap`) open it. In chat view the header's chip says `Roadmap · 2 to mark Ready`
   (neutral), or `Roadmap · 1 blocked ●` (amber, first) while Build has stopped on any step (`outputChips.planChip`).
-- **The bar (G7: no filter row):** the views inline when the output is ≥ 900px wide (Linear's view tabs), else one
-  `View: Needs you ▾` select (the "View:" prefix and the word "Changed" drop under 680px); ⌕ opens a search field (also
-  /); **Changed n**; Add. With steps checked the bar is "n selected · **Mark Ready (k eligible)** · Clear" instead.
+- **The bar (G7: no filter row):** the views as pills (Linear's view tabs) in split and full view alike, from a 700px
+  output (A14: one fixed container breakpoint); under it one `View: Needs you ▾` select (the "View:" prefix drops under
+  680px); ⌕ opens a search field (also /; under 900px the pills show as the select while it is open); **Changed n**,
+  **Proposed changes n**, Add — under a 900px output (split view at 1440) these three fold into one **⋯ n** menu
+  (checkable Changed and Proposed changes, then Add; its trigger is pressed while a filter is on, a cyan dot while
+  something changed). With steps checked the bar is "n selected · **Mark Ready (k eligible)** · Clear" instead.
 - **Details** of a selected item open in a 320px panel beside the table inside the output (Claude's side panel) when the
   output is ≥ 900px wide, below the table otherwise — only while an item is selected. Selecting an item shows the
   Roadmap view; a document chip shows Technical design; both open the output (`revealOutput`). "Ask in the
@@ -969,36 +1047,49 @@ Roadmap  Technical design  [Needs you 2|Held up 5|Building 5|All]        ⌕  �
 
 ### Build: Tickets · Agents · CTO (`components/Build.tsx`, `components/build/*`, `styles/build.css`)
 The header: `Build › <open ticket>`, the view tabs **Tickets · Agents · CTO** (plain amber counts: Build's "n to you",
-open CTO questions), "● n agents working", "`main` is n commits ahead · Copy pull command" (only while merged work is
-not in the owner's checkout), the **Work mode** switch, the Run control, ⋯ Build settings. Agents and CTO use a
-`SplitView`. It is the most crowded header, so it folds by fixed **page** widths (`.build-head`, container queries), in
-this order: the ticket's title truncates first; ≤ 1199px the Run control's buttons show their icons only (`● `, `↗`,
-■; their `aria-label`s keep the names); ≤ 1099px the tabs' counts go (the sidebar's Build row and the Inbox keep them);
-≤ 1023px the pull sentence and the words "agents working" go (their tooltips keep them; "● n" and Copy pull command
-stay). Measured at 1280/1440/1920 with and without a run (`check:layout`).
+open CTO questions), "● n agents working", the **Work mode** switch, the Run control (the same as on every page, words
+kept), ⋯ — **Copy pull command** with "`main` is n commits ahead of your checkout" as its description (only while merged
+work is not in the owner's checkout; a rare action, so it is in the menu), Build settings…, Budget…. Agents and CTO use
+a `SplitView`. It is the most crowded header, so it folds by fixed **page** widths (`.build-head`, container queries), in
+this order: the ticket's title truncates first; ≤ 1099px the tabs' counts go (the sidebar's Build row and the Inbox keep
+them); ≤ 1023px the words "agents working" go (the tooltip keeps them; "● n" stays). Measured at 1100/1280/1440/1920
+with and without a run (`check:layout`).
+While Work mode is off, Build's empty states (no tickets; no workers) and the CTO's message area say **Work mode is
+off**, what starts once it is on, and **Turn on** (`WorkModeOff` in `build/shared.tsx`).
 - **Tickets** (default): the list on the left, 320px (`--panel-w`; Claude's panel, GitHub's tree), its filter in a 45px
   bar, grouped by fixed rules in `buildModel.ts` — **Tickets that need you**, **Running**, **Queued**, **Done** (13px labels on 32px
-  rows, with counts). A row: state mark, title, the one word that waits on you, then one line of facts (the active agent,
-  output n/3, running time, time since the last event — amber after 10 minutes, `STALE_AFTER_MS`), cut with an ellipsis.
+  rows, with counts). A row: state mark, title, then one line of facts — a Needs you row starts it with its status in
+  amber beside the row's amber dot (Linear's status: **Awaiting merge**, **Needs answer**, **Input needed**, **Escalated
+  to you**, **Agent failed** — the Inbox's kinds said as a status, `buildModel.NEED_WORD`), any other row with the active
+  agent — then output n/3, running time, time since the last event (amber after 10 minutes, `STALE_AFTER_MS`), cut with
+  an ellipsis.
   The "Tickets that need you" group is the list's one ticket count (G15: no separate needs row). With no ticket open
   the detail shows **Waiting for you · n** — the Inbox's Build items (`<InboxList stage="build" />`), which count Inbox
   items, not tickets, so the two numbers have different names; ✕ in a ticket's header or Esc returns to it. Filter by title
   substring; J / K next / previous ticket.
-- **One ticket** (modelled on a pull request): Linear's header — the title (20/28, `--text-object`), status,
+- **One ticket** (modelled on a pull request): GitHub's PR header in Linear's layout — the title (20/28, `--text-object`), status,
   **Run this ticket** (once it has an output: the product from this ticket's change, `ticket:<id>`, so you can try it
   before approving the merge; while it runs it shows the run's state and opens the Run panel), `2 / 7 ↑ ↓` (its place in
   the list's order, the same as J / K), ⋯ (Open in Plan, Resume, Revert merge… on a merged
-  ticket), ✕ — then the meta line (attempt/output, roadmap item, spec and design links, branch, merged by). While
-  anything waits, the **decision bar** (Conductor's status bar, `.tv-decide`) sits above the tabs: one 44px line per
-  thing — `● Ready to merge · attempt · commit · size · n reasons ▸ · Send back · Approve and merge` (the reasons
-  unfold under the line; **Send back** opens the note it needs, with "Send back to the worker"; the green **Approve and
-  merge** asks to confirm), `● The CTO asks … · Answer…`, `● Input needed … · Transcript · Reply…`, `● Escalated to you
+  ticket), ✕ — then only the roadmap breadcrumb (`Roadmap › <step>`, opens it in Plan). The ticket's facts are
+  labelled in **Summary › Details** (GitHub's PR sidebar, `.kv`): Kind, Documents (spec and design links), Attempt
+  (`1 of 2 · output 1 of 3`), Branch and Ticket ID (whole, mono, click to copy like a commit hash — `CopyText`), Merged
+  (by whom, as the commit). Ids and branch names appear nowhere else in owner-facing text. While anything waits, the
+  **decision bar** (Conductor's status bar, `.tv-decide`) sits above the tabs: one 44px line per thing — the merge is
+  GitHub's merge box: `● <state> · attempt · commit · size · Send back · <merge>`, then one 24px line per check,
+  review and reason (`buildModel.mergeBox`: ✓ passed in ink-2; ● amber for waiting or for your approval; ✗ failed, by
+  the server's reason code, with its own text). The state: **Waiting for Security** (a required reviewer or the checks
+  have not run) with the secondary **Merge without waiting…**; **Merging is blocked** (something failed, red dot) with
+  **Merge anyway…**; **Ready to merge** (only your approval is needed) with the green **Approve and merge**. Each asks to
+  confirm and lists what your approval covers (the policy is unchanged: the owner's approval overrides the reasons
+  shown). **Send back** opens the note it needs, with "Send back to the worker". Then `● The CTO asks … · Answer…`, `● Input needed … · Transcript · Reply…`, `● Escalated to you
   … · n attempts ▸ · Resume ticket`, `● Failed … · Transcript · Dismiss` (the Inbox's verbs). Details stay folded; the
   bar never takes more than half the ticket. Tabs (GitHub's PR tabs: 40px, 14px, the current one underlined, counts as
   grey pills; they scroll sideways inside their bar when narrow): **Summary** · **Changes n** (the current output's
   files) · **Reviews n** (one row per required reviewer, "not run" included, named by label: "ChatGPT reviewer",
   "Designer", "Security") · **Agents n** · **Log**. A ticket waiting for a merge decision opens on Changes. A merge card
-  elsewhere offers **Reject** and the green **Approve merge**.
+  elsewhere offers **Reject** and the green **Approve merge** — or, while it waits for a reviewer or something failed,
+  the merge box's state as its status and the secondary **Merge without waiting…** / **Merge anyway…**.
 - **Changes** (`CodeDiff.tsx`, GitHub's "Files changed"): `git diff <base>...<commit>` — three-dot, against the merge
   base with the current base branch, so later merges never show as deletions. A 44px bar (output, commit, base, totals);
   the file tree (320px, 32px rows, files under their directory; choosing one opens it and scrolls to it) beside the
@@ -1052,6 +1143,21 @@ and the CTO's conversation.
 A room message the CTO posted from Build (`meta.specIssue`) carries the tag **Issue from Build** and "Open the roadmap
 item"; the owner's Clarify answer in a room carries **Clarification for Build**.
 The browser tab says `(n) Project · Assembly Line`.
+**Scope** (the bar's segmented switch, remembered as `inbox.scope`): **This project** · **All projects** (`GET /inbox`, every
+active project's Inbox computed by the same rules). In All projects a row's where starts with the project — its icon and
+name, then `›` — and the counts are every project's. The inline action works in place where it acts by the item's own ids
+(`ACTS_IN_PLACE`: confirm a title, approve a version or knowledge, answer a question, dismiss a failure); the others (a
+design's approval sheet, a merge, a ticket, a setting) and Open switch to the item's project first. The sidebar's Inbox
+count stays this project's; the project switcher shows each project's "n to you" (its own Inbox count, fetched when the
+menu opens).
+**Snooze and dismiss** (Linear's Inbox; `server/core/inboxMarks.ts`, migration 32): each row's ⋯ has **Snooze until** —
+Later today (3 hours from now, offered only while that is still today), Tomorrow (9:00 AM), Next week (the next Monday,
+9:00 AM), Pick a date… (that day, 9:00 AM) — each with when it returns (`snooze.ts`); a snoozed item leaves the list and
+the counts and waits under the **Snoozed** tab (`?view=snoozed`, "until 9:41 PM") with **Unsnooze**, and returns at its
+time. **Dismiss** is offered only where the fixed per-kind table allows it (`DISMISSABLE`): a failed agent (its own
+Dismiss), an account and a budget notice; approvals (chapter titles, document and design versions, knowledge), merges,
+escalations and questions an agent waits on (decisions, CTO questions, input needed) never. A mark lasts while its item
+waits: once the item clears its mark is deleted, so the same item coming back is shown again.
 **Where** is built from explicit fields, one separator (`›`): the item's stage, then its `where` segments from the server
 — a chapter, a document version, a ticket, `Settings › Budgets`; a decision about a document section is
 `Stage › document › section`, the section by its own heading title (looked up in the document's current text with

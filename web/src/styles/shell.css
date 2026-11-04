@@ -41,11 +41,11 @@
 .page-head-meta { flex: none; font-weight: var(--w-regular); font-size: var(--text-small); color: var(--ink-3); }
 /* View tabs: text, the current one in ink with a 2px sand rule on the header's bottom edge. */
 .page-head-views { flex: none; align-self: stretch; display: flex; }
-.page-head .segmented { align-self: stretch; height: auto; gap: var(--sx-4); padding-left: var(--sx-2); }
-.page-head .segmented button { position: relative; height: 100%; padding: 0 .25ch; border-radius: 0; background: none; color: var(--ink-3); font-weight: var(--w-regular); }
-.page-head .segmented button:hover:not(:disabled):not([aria-checked="true"]) { background: none; color: var(--ink); }
-.page-head .segmented button[aria-checked="true"] { background: none; color: var(--ink); }
-.page-head .segmented button[aria-checked="true"]::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; background: var(--accent); }
+.page-head-views .segmented { align-self: stretch; height: auto; gap: var(--sx-4); padding-left: var(--sx-2); }
+.page-head-views .segmented button { position: relative; height: 100%; padding: 0 .25ch; border-radius: 0; background: none; color: var(--ink-3); font-weight: var(--w-regular); }
+.page-head-views .segmented button:hover:not(:disabled):not([aria-checked="true"]) { background: none; color: var(--ink); }
+.page-head-views .segmented button[aria-checked="true"] { background: none; color: var(--ink); }
+.page-head-views .segmented button[aria-checked="true"]::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; background: var(--accent); }
 .page-head-spacer { flex: 1 1 0; min-width: 0; }
 /* Every control in a bar is one height, 28px (Claude Code's top bar), and bars keep an 8px inset on the right (Claude's). */
 :is(.page-head, .cl-bar, .sv-panel-head) :is(.btn-sm, .chip, .select-trigger.is-sm) { height: var(--row); }
@@ -125,6 +125,8 @@
    approved (green); it opens split. */
 .cl-chip { gap: 1ch; max-width: 40ch; font-weight: var(--w-regular); color: var(--ink-2); }
 .cl-chip:hover { color: var(--ink); }
+/* No output yet (nothing to open): the chip is plain text at the button's height. */
+.cl-chip.is-static, .cl-chip.is-static:hover { display: inline-flex; align-items: center; height: var(--row); min-width: 0; padding: 0 var(--s-2); font-size: var(--text-ui); color: var(--ink-3); }
 .cl-chip-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .cl-chip-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; }
 .cl-chip-dot.is-draft { background: var(--draft); }
@@ -140,9 +142,13 @@
    600px wide; a narrower output keeps the pane size, 15/24. */
 @container output (min-width: 600px) { .cl-output .docs :is(.doc-prose .md, .doc-prose.md) { font-size: var(--text-doc); line-height: var(--lh-doc); } }
 /* Full view: each output's scroll area ends with the floating message box's height (--cl-foot, measured by ChatLayout)
-   plus a 32px gap of space, so its last lines can scroll clear of the box (ChatGPT). */
-.cl.is-output .cl-output-body :is(.spec-page, .doc-scroll, .pl-scroll, .design-board, .design-viewport, .design-compare, .design-notes-body, .pl-details) {
+   plus a 32px gap of space, so its last lines can scroll clear of the box (ChatGPT).
+   That is for prose only (`prose`: the spec, Design's Document, Plan's Technical design — ChatGPT's canvas). Tables,
+   boards and panels (Plan's roadmap and an item's details, Design's screens and notes) dock instead (A1): the output
+   ends at the box's top edge, so no row, frame or panel bottom sits under it (`npm run check:layout` measures both). */
+.cl.is-output.is-prose .cl-output-body :is(.spec-page, .doc-scroll, .design-notes-body) {
   padding-bottom: calc(var(--cl-foot, 0px) + var(--s-8)); }
+.cl.is-output:not(.is-prose) .cl-output-body { padding-bottom: var(--cl-foot, 0px); }
 .cl-handle { grid-area: handle; }
 /* Full view: the chat stays where it is, invisible and click-through, except its message box, which floats over the
    bottom of the output (ChatGPT's full view) in the document's column: 768px centred (A4), the same box as .spec-page's
@@ -234,6 +240,18 @@
 .nav-search { color: var(--ink-2); }
 .nav-section { margin: var(--s-4) 0 var(--py-2); padding: 0 var(--s-3); font-size: var(--text-small); line-height: var(--lh-small); color: var(--ink-3); font-weight: var(--w-regular); }
 .nav-top { display: flex; flex-direction: column; gap: var(--py-1); padding-bottom: var(--s-3); margin: 0 calc(-1 * var(--s-2)); padding-inline: var(--s-2); border-bottom: 1px solid var(--line); }
+/* The setup checklist (Sidebar.tsx SetupCard): a one-time section above the top rows, on the same grid — its label 12px
+   into the row like every row's text, × with its glyph on the counts' right edge, four 32px rows whose 16px mark (a ring;
+   a green ring with a check when done) sits in the icon slot. Hairline below, like the top rows'. */
+.setup { margin: 0 calc(-1 * var(--s-2)) var(--s-2); padding: 0 var(--s-2) var(--s-3); border-bottom: 1px solid var(--line); }
+.setup-head { display: flex; align-items: center; justify-content: space-between; height: var(--row-nav); padding-right: var(--s-2); }
+.setup-head > .nav-section { margin: 0; }
+.setup-progress { margin-left: 1ch; }
+.setup-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--py-1); }
+.setup-mark { display: inline-grid; place-items: center; flex: none; width: 16px; height: 16px; border: 1.5px solid var(--control-border); border-radius: 50%; }
+.setup-row.is-done .setup-mark { border-color: var(--approved); color: var(--approved); }
+.setup-row.is-done .nav-label { color: var(--ink-3); }
+.app.sidebar-rail .sidebar:not(:hover):not(:focus-within) .setup { display: none; }
 /* Counts: a plain amber number (waits for you). */
 .nav-count { color: var(--draft); font-size: var(--text-small); font-weight: var(--w-medium); font-variant-numeric: tabular-nums; }
 .nav-status { font-size: var(--text-small); line-height: var(--lh-small); color: var(--ink-3); white-space: nowrap; }
@@ -259,9 +277,13 @@
 .sidebar-foot-row .nav-status { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 /* Rail (900–1179px): icons and stage numbers only. */
 .app.sidebar-rail .sidebar:not(:hover):not(:focus-within) :is(.nav-label, .nav-status, .nav-search > kbd, .stage-status, .nav-section) { display: none; }
-.app.sidebar-rail .sidebar:not(:hover):not(:focus-within) .stage-toyou { right: 1px; padding: 0 .5ch; font-size: 0; gap: 0; }
-.app.sidebar-rail .sidebar:not(:hover):not(:focus-within) .stage-toyou-n { font-size: var(--text-micro); }
-.app.sidebar-rail .sidebar:not(:hover):not(:focus-within) .nav-row > .nav-count { margin-left: -1ch; }
+/* A waiting count becomes VS Code's activity-bar badge: an 8px amber dot on the icon's (or stage number's) top-right corner,
+   ringed in the sidebar's colour. The number is in the row's tooltip and returns when the rail expands (hover or focus). */
+.app.sidebar-rail .sidebar :is(.nav-row, .stage-row) { position: relative; }
+.app.sidebar-rail .sidebar:not(:hover):not(:focus-within) :is(.nav-row > .nav-count, .stage-toyou) {
+  position: absolute; left: var(--rail-dot-x); top: var(--rail-dot-y); right: auto; transform: none; width: var(--rail-dot); height: var(--rail-dot);
+  min-width: 0; padding: 0; margin: 0; border-radius: 50%; background: var(--draft); box-shadow: 0 0 0 2px var(--sidebar); font-size: 0; pointer-events: none; }
+.app.sidebar-rail .sidebar:not(:hover):not(:focus-within) .stage-toyou-n { display: none; }
 
 /* ---------- the Inbox (Linear's Inbox: one list grouped by stage, two-line rows, J / K / Enter / A) ---------- */
 /* Lists cap at --page-w (GitHub's 1280 container). */
@@ -288,6 +310,9 @@
 .inbox-meta > span { flex: none; }
 .inbox-meta > span + span::before { content: "·"; margin-right: 1ch; }
 .inbox-meta > .inbox-detail { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* All projects: the where starts with the item's project, its 14px icon then its name (the switcher's look, smaller). */
+.inbox-meta > .inbox-where { display: inline-flex; align-items: center; gap: .5ch; }
+.inbox-where > .pm { width: 14px; height: 14px; flex: none; }
 .inbox-actions { display: flex; align-items: center; gap: 8px; flex: none; }
 /* What opens under a row (an answer, a proposed item) lines up with the title column. */
 .inbox-answer { padding: 0 8px 12px calc(12px + 136px + 12px); display: flex; flex-direction: column; gap: var(--s-2); }
@@ -342,6 +367,9 @@
 .palette-input { flex: 1; min-width: 0; height: 100%; border: 0; padding: 0; background: transparent; outline: none;
   font-size: var(--text-ui); color: var(--ink); caret-color: var(--accent); }
 .palette-input::placeholder { color: var(--ink-3); }
+/* The kind pills (Linear's search filters): one row of grey segmented pills under the input, 16px in like the input. */
+.palette-kinds { display: flex; align-items: center; padding: 8px 16px; border-bottom: 1px solid var(--line); flex: none; overflow-x: auto; }
+.palette-list > .empty-inline { padding: 8px; }
 .palette-list { flex: 1 1 auto; min-height: 0; max-height: min(56vh, 448px); overflow-y: auto; padding: 4px 8px 8px; }
 .palette-list .lb-row { min-height: var(--row-nav); padding: 0 8px; gap: 12px; }
 .palette-list .lb-lead { width: 16px; justify-content: center; color: var(--ink-3); }
@@ -349,6 +377,19 @@
 .palette-list .lb-group-label { padding: 8px 8px 4px; }
 .palette-foot { flex: none; margin: 0; padding: 8px 16px; border-top: 1px solid var(--line); font-size: var(--text-small); line-height: var(--lh-small); color: var(--ink-3);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ---------- find in the pane (⌘F, components/FindBar.tsx): VS Code's find widget ---------- */
+/* A raised 36px bar 8px below the searched pane's top and 16px in from its right (clear of a scrollbar): a 220px field,
+   "n of m", then ↑ ↓ ✕ as 24px icon buttons. Matches are painted with the Custom Highlight API, not by changing the DOM. */
+.find-bar { position: fixed; z-index: 50; display: flex; align-items: center; gap: 4px; height: 36px; padding: 0 4px;
+  background: var(--canvas); border: 1px solid var(--frame); border-radius: var(--r-control); box-shadow: 0 4px 16px rgb(0 0 0 / .18); }
+.find-input { width: 220px; height: var(--row-sm); padding: 0 8px; border: 1px solid var(--control-border); border-radius: var(--r-control);
+  background: var(--canvas); color: var(--ink); font-size: var(--text-ui); }
+.find-input:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
+.find-count { min-width: 10ch; padding: 0 4px; font-size: var(--text-small); color: var(--ink-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* Matches in the info colour (a search state, cyan; amber stays needs-you): every match a light tint, the current one stronger and underlined in the info colour. */
+::highlight(find-match) { background-color: var(--find-match); color: inherit; }
+::highlight(find-current) { background-color: var(--find-current); color: var(--ink); text-decoration: underline 2px var(--info); text-underline-offset: 3px; }
 
 /* ---------- narrow windows: the page header's sidebar button (the sidebar is an overlay) ---------- */
 @media (max-width: 900px) { .page-head-sidebar { display: inline-grid; } }

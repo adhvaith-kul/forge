@@ -184,6 +184,7 @@ export type AppEvent =
   | { type: 'settings.updated'; what: string }
   | { type: 'room.updated'; projectId: string; groupId: string }
   | { type: 'decision.updated'; projectId: string }
+  | { type: 'inbox.updated'; projectId: string }
   // Run the product (not tied to a discussion; the chat store ignores them).
   | { type: 'product_run.updated'; projectId: string; discussionId?: undefined; target: RunTarget; run: ProductRunStatus }
   | { type: 'product_run.log'; projectId: string; discussionId?: undefined; target: RunTarget; runId: string; lines: RunLogLine[] }
@@ -204,6 +205,12 @@ interface InboxBase {
   /** Where it is after its stage, one segment per level (explicit fields; server/http/api-inbox.ts): "Stage › a › b". */
   where: string[];
   createdAt: string;
+  /** Whether the owner may dismiss it (the server's fixed per-kind table, core/inboxMarks.ts). */
+  dismissable?: boolean;
+  /** In the snoozed list: when it returns. */
+  snoozedUntil?: string;
+  /** In the all-projects Inbox: the project it belongs to. */
+  projectId?: string;
 }
 /** One thing waiting for the owner; each kind is created and cleared by an explicit event (see the server file). */
 export type InboxItem = InboxBase & (
@@ -224,7 +231,10 @@ export type InboxItem = InboxBase & (
   | { kind: 'budget'; pauseId: string; scope: 'project' | 'global'; period: BudgetPeriod; unit: BudgetUnit; limit: number; spent: number }
 );
 export interface InboxCounts { define: number; design: number; plan: number; build: number; project: number; total: number }
-export interface InboxView { items: InboxItem[]; counts: InboxCounts }
+/** items: what waits now (the counts are theirs); snoozed: snoozed items, soonest return first. */
+export interface InboxView { items: InboxItem[]; snoozed: InboxItem[]; counts: InboxCounts }
+/** Every project's Inbox (GET /inbox): items carry projectId; byProject is each project's "n to you". */
+export interface AllInboxView extends InboxView { byProject: Record<string, number> }
 
 // ---------- usage (server/usage) ----------
 /** One plan-limit window, exactly as the provider reported it. */
@@ -304,6 +314,12 @@ export interface Proposal {
   resultVersionId: string | null; createdAt: string; resolvedAt: string | null;
   /** The writer's participant id, or null for the owner. */
   resolvedBy: string | null; resolutionNote: string;
+}
+/** The owner's note on one section of the spec or the technical design (server/core/sectionNotes.ts). */
+export interface SectionNote {
+  id: string; projectId: string; documentId: string; section: string; versionNumber: number; text: string; status: 'open' | 'resolved';
+  /** 'owner', or the lead agent's participant id; null while open. */
+  resolvedBy: string | null; resolution: string; createdAt: string; resolvedAt: string | null;
 }
 export interface DocDetail { document: DocumentSummary; head: DocVersion; approved: DocVersion | null; versions: DocVersion[]; proposals: Proposal[];
   /** Sections changed since the approved version (null: nothing approved yet). */
@@ -531,6 +547,10 @@ export type ReviewerKind = 'gpt' | 'claude' | 'openrouter';
 /** Reviewers added by an explicit review rule (server/orchestrator/reviewRules.ts). */
 export type ReviewRole = 'designer' | 'security';
 export const REVIEW_ROLE_LABEL: Record<ReviewRole, string> = { designer: 'Designer', security: 'Security' };
+export const REVIEWER_LABEL: Record<ReviewerKind, string> = { gpt: 'ChatGPT', claude: 'Claude', openrouter: 'OpenRouter' };
+/** A reviewer's name: a rule reviewer by its role (Designer, Security), a selected reviewer by its kind ("ChatGPT reviewer"). */
+export const reviewerLabel = (r: { reviewer: string; role?: string | null }) =>
+  r.role && r.role in REVIEW_ROLE_LABEL ? REVIEW_ROLE_LABEL[r.role as ReviewRole] : `${REVIEWER_LABEL[r.reviewer as ReviewerKind] ?? r.reviewer} reviewer`;
 /** Worker-kind agents with a specialist role (S4): the QA engineer and the technical writer. */
 export type WorkerRole = 'qa' | 'writer';
 export const WORKER_ROLE_LABEL: Record<WorkerRole, string> = { qa: 'QA', writer: 'Writer' };

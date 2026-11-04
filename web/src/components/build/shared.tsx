@@ -1,11 +1,11 @@
 // Shared pieces of the Build stage (docs/ORCHESTRATOR.md §3–4): fixed label tables mirroring server constants, token and
 // time formats, the ticket progress line, the CTO's state in words, Work mode and the merge dialog. Explicit fields only.
 import { useEffect, useState } from 'react';
-import { attempt, openTicket, setWorkMode, toast, useStore } from '../../store.ts';
+import { attempt, openTicket, setWorkMode, toast, toastUndo, useStore } from '../../store.ts';
 import { REVIEW_ROLE_LABEL, TERMINAL_STATES, WORKER_ROLE_LABEL, type AgentNode, type MergeCard, type NodeState, type PauseReason, type ReviewRole, type Ticket, type TicketPhase, type WorkerRole } from '../../types.ts';
 import { MergeCardView } from '../Merge.tsx';
 import { EFFORT_LABEL } from '../../lib.ts';
-import { Dialog, LinkButton, confirmAction } from '../../ui/index.ts';
+import { Button, Dialog, EmptyState, LinkButton } from '../../ui/index.ts';
 
 // ------------------------------------------------------------------ fixed mappings (mirrors of server constants)
 
@@ -40,6 +40,8 @@ export const nodeLabel = (n: AgentNode) => (n.kind === 'subagent' ? n.name
   : n.kind === 'reviewer' && n.role && n.role in REVIEW_ROLE_LABEL ? REVIEW_ROLE_LABEL[n.role as ReviewRole]
     : n.kind === 'worker' && n.role && n.role in WORKER_ROLE_LABEL ? WORKER_ROLE_LABEL[n.role as WorkerRole] : KIND_LABEL[n.kind]);
 export const modelOf = (n: AgentNode) => n.modelObserved ?? n.modelRequested;
+/** The provider whose catalog names an agent's model (ModelName): Claude Code agents use Claude's, Codex agents ChatGPT's. */
+export const providerOf = (n: Pick<AgentNode, 'harness'>) => (n.harness === 'claude_code' ? 'claude-cli' : 'chatgpt');
 export const effortOf = (n: AgentNode) => n.effortObserved ?? n.effortRequested;
 /**
  * The effort to show for an agent: the set or observed one; else the model's default exactly as its harness reported it
@@ -125,12 +127,30 @@ export function MergeDialog({ ticketId, onClose }: { ticketId: string; onClose: 
   );
 }
 
-export async function toggleWorkMode(on: boolean, running: number) {
-  if (!on && running > 0 && !(await confirmAction({
-    title: 'Turn off Work mode?', confirmLabel: 'Turn off and stop agents', danger: true,
-    body: `${running} running agent${running === 1 ? '' : 's'} will be stopped. Stopped agents are recorded as stopped, not failed; tickets keep their place.`,
-  }))) return;
+/**
+ * Build's and the CTO's empty state while Work mode is off (explicit: the project's workMode): it says so first, then
+ * what starts once it is on, with Turn on (the header's switch, here where the owner is looking).
+ */
+export function WorkModeOff({ then, className }: { then: string; className?: string }) {
+  const [busy, setBusy] = useState(false);
+  const on = async () => { setBusy(true); await toggleWorkMode(true); setBusy(false); };
+  return (
+    <EmptyState inline className={className} title="Work mode is off"
+      action={<Button size="sm" variant="primary" loading={busy} onClick={() => void on()}>Turn on</Button>}>{then}</EmptyState>
+  );
+}
+
+/**
+ * The Work mode switch. Turning it off acts at once, with Undo in its toast for UNDO_WINDOW_MS (Linear's and Gmail's
+ * pattern; Undo replaced the confirm): Undo turns it back on, and the CTO resumes from the tickets' recorded state.
+ */
+export async function toggleWorkMode(on: boolean) {
   const res = await attempt(() => setWorkMode(on));
-  if (res) toast(on ? 'Work mode on' : `Work mode off${res.stopped ? ` · ${res.stopped} agent${res.stopped === 1 ? '' : 's'} stopped` : ''}`, 'info');
+  if (!res) return;
+  if (on) { toast('Work mode on', 'info'); return; }
+  toastUndo(`Work mode off${res.stopped ? ` · ${res.stopped} agent${res.stopped === 1 ? '' : 's'} stopped` : ''}`, async () => {
+    await setWorkMode(true);
+    toast('Work mode on', 'info');
+  });
 }
 

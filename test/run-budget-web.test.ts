@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { appendLines, argvOf, argvText, formOf, formProblems, headerRun, toInput } from '../web/src/runModel.ts';
+import { appendLines, argvOf, argvText, formOf, formProblems, headerRun, runsPreview, toInput } from '../web/src/runModel.ts';
 import { draftOf, limitPatch, pauseText, readLimit, readPercent, spendOfLimit, spendText } from '../web/src/budgetModel.ts';
 import type { ProductRunStatus, RunLogLine } from '../web/src/types.ts';
 
@@ -47,6 +47,23 @@ test('the configuration form: one argument per line (nothing split or unquoted),
   assert.ok(formProblems({ ...empty, command: 'x', healthTimeoutSec: '1.5' }).healthTimeoutSec);
   assert.deepEqual(formProblems({ ...empty, command: 'x' }), {});
   assert.equal(argvText(['echo', 'hello world']), 'echo "hello world"');
+});
+
+test('the setup form previews what runs, live: the lines as one command (nothing parsed) and the folder (A19)', () => {
+  assert.deepEqual(runsPreview('npm\nrun\ndev', 'web'), { command: 'npm run dev', folder: 'web' });
+  assert.deepEqual(runsPreview('  node \n\nserver/main.ts\n', '  '), { command: 'node server/main.ts', folder: null }, 'empty folder = the repository root');
+  assert.deepEqual(runsPreview('echo\nhello world', ''), { command: 'echo "hello world"', folder: null }, 'one line is one argument, quoted only for display');
+  assert.equal(runsPreview(' \n ', 'web'), null, 'no program yet: no preview');
+  assert.match(read('components/Run.tsx'), /<RunsPreview command=\{f\.command\} cwd=\{f\.cwd\} \/>/);
+  assert.match(read('components/Run.tsx'), /<RunsPreview command=\{f\.setup\} cwd=\{f\.cwd\} label="Runs first" \/>/);
+});
+
+test('one Run control everywhere: Build does not fold it to icons; Copy pull command is in Build\'s ⋯ (A11)', () => {
+  assert.doesNotMatch(read('styles/run.css'), /\.build-head \.run-ctl-label \{ display: none/);
+  const build = read('components/Build.tsx');
+  assert.match(build, /menu=\{\(\) => <>\s*<PullMenuItem \/>/);
+  assert.match(build, /<MenuItem onSelect=\{copy\} description=\{`\$\{base\.branch\} is \$\{base\.aheadOfSynced\} commit/);
+  assert.doesNotMatch(build, /PullStatus/);
 });
 
 test('budget limits: "No limit" is null; tokens whole, dollars to the cent; only changed fields are sent', () => {

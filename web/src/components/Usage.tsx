@@ -6,7 +6,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode }
 import { openSettings, openUsage, refreshUsageNow, setUsageDays, useStore } from '../store.ts';
 import type { LimitWindow, LimitsSnapshot, OpenRouterUsage, ProjectUsage, ProviderId, ProviderProjectUsage, RecentRun, UsageCell, UsageField, UsageSums, UsageView } from '../types.ts';
 import { UsageBudgets } from './Budgets.tsx';
-import { LIMIT_RESET_LABEL, planLabel, providerLabel, usd } from '../lib.ts';
+import { LIMIT_RESET_LABEL, clockTime, dateTime, dayLabel, planLabel, providerLabel, usd, weekday } from '../lib.ts';
 import { Button, Card, CardRow, Chip, EmptyState, Icon, IconButton, LinkButton, Meter, SectionHeader, Segmented, SeriesSwatch, Status, cx, MenuItem, ProjectMark, SERIES as UI_SERIES, type MeterTone, PageHeader } from '../ui/index.ts';
 
 // ---------------------------------------------------------------------------------------------- formatting
@@ -25,18 +25,12 @@ function span(ms: number): string {
   if (h < 48) return `${h} h ${m % 60} m`;
   return `${Math.floor(h / 24)} d ${h % 24} h`;
 }
-function clock(iso: string): string {
-  const d = new Date(iso);
-  const day = d.toLocaleDateString('en-US', { weekday: 'short' });
-  const time = d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }).replace(':00', '').replace(' AM', ' am').replace(' PM', ' pm');
-  return `${day} ${time}`;
-}
-/** Request time: "Today 3:06 pm" for today, otherwise "Oct 27, 1:36 pm" (unambiguous across weeks). */
+/** A reset time: "Mon 9:41 PM". */
+const clock = (iso: string) => `${weekday(iso)} ${clockTime(iso)}`;
+/** Request time: "Today 3:06 PM" for today, otherwise "27 Oct, 1:36 PM" (unambiguous across weeks). */
 function when(iso: string): string {
   const d = new Date(iso);
-  const time = d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }).replace(' AM', ' am').replace(' PM', ' pm');
-  if (d.toDateString() === new Date().toDateString()) return `Today ${time}`;
-  return `${d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}, ${time}`;
+  return d.toDateString() === new Date().toDateString() ? `Today ${clockTime(d)}` : dateTime(d);
 }
 function resetText(resetsAt: string | null, now: number): string {
   if (!resetsAt) return 'reset time not reported';
@@ -177,7 +171,7 @@ function PlanCard({ title, plan, fetchedAt, now, busy, onRefresh, foot, children
   return (
     <Card as="article" label={`${title} usage`} title={title} headingAs="h3" meta={plan ? `${plan} plan` : undefined} footer={foot}
       sub={<>
-        <span title={fetchedAt ? new Date(fetchedAt).toLocaleString() : undefined}>{fetchedAt ? `updated ${span(now - Date.parse(fetchedAt))} ago` : 'not read yet'}</span>
+        <span title={fetchedAt ? dateTime(fetchedAt) : undefined}>{fetchedAt ? `updated ${span(now - Date.parse(fetchedAt))} ago` : 'not read yet'}</span>
         <IconButton label={`Refresh ${title}`} icon="retry" size="sm" onClick={onRefresh} disabled={busy} />
       </>}>
       {children}
@@ -469,7 +463,7 @@ function RecentTable({ rows }: { rows: RecentRun[] }) {
         <tbody>
           {rows.map(r => (
             <tr key={r.id}>
-              <td title={new Date(r.createdAt).toLocaleString()}>{when(r.createdAt)}</td>
+              <td title={dateTime(r.createdAt)}>{when(r.createdAt)}</td>
               <td>{r.project}</td>
               <td>{r.source === 'work' ? <>{ROLE_LABEL[r.participant ?? ''] ?? 'Build'}<span className="hint"> · Build</span></> : r.participant ?? '—'}{r.automatic ? <span className="hint"> · automatic</span> : null}</td>
               <td><span className="series-name"><SeriesSwatch provider={r.provider} /><ModelName provider={r.provider} id={r.model} /></span></td>
@@ -620,8 +614,9 @@ function niceMax(v: number) {
   const p = 10 ** Math.floor(Math.log10(v));
   return [1, 2, 5, 10].map(m => m * p).find(m => m >= v) ?? v;
 }
+// Chart days are UTC calendar days ("2026-10-31"): "Sat" within a week, "31 Oct" beyond; the tooltip "Sat 31 Oct".
 const shortDay = (d: string, days: number) => {
   const dt = new Date(d + 'T00:00:00Z');
-  return days <= 7 ? dt.toLocaleDateString('en-US', { weekday: 'short', timeZone: 'UTC' }) : dt.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+  return days <= 7 ? weekday(dt, true) : dayLabel(dt, new Date(), true);
 };
-const longDay = (d: string) => new Date(d + 'T00:00:00Z').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' });
+const longDay = (d: string) => { const dt = new Date(d + 'T00:00:00Z'); return `${weekday(dt, true)} ${dayLabel(dt, new Date(), true)}`; };

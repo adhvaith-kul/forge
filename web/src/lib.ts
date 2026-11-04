@@ -77,13 +77,6 @@ export function startsWithMention(text: string): boolean {
   return /^\s*@[A-Za-z0-9_-]+/.test(maskNonProse(text));
 }
 
-/** The server's default name for a discussion started without a topic (shown as a placeholder). */
-export function defaultDiscussionName(d = new Date()) {
-  const day = d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
-  const time = d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false });
-  return `Discussion · ${day}, ${time}`;
-}
-
 export function initials(name: string) {
   const parts = name.trim().split(/\s+/);
   return (parts.length > 1 ? parts[0][0] + parts[1][0] : name.slice(0, 2)).toUpperCase();
@@ -92,21 +85,48 @@ export function initials(name: string) {
 /** A file's size for people: B, KB (whole) or MB (one decimal). */
 export const fileSize = (n: number) => n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${(n / 1024).toFixed(0)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`;
 
-export function timeLabel(iso: string) {
-  const d = new Date(iso);
-  const now = new Date();
-  const sameDay = d.toDateString() === now.toDateString();
-  return sameDay
-    ? d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
-    : d.toLocaleDateString([], { month: 'short', day: 'numeric' }) + ' ' + d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+// Dates and times as docs/COPY.md writes them: "31 Oct" (with the year outside the current one: "31 Oct 2025") and
+// clock times as "9:41 PM". Fixed formats, the same in every browser locale.
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+type When = string | number | Date;
+const toDate = (at: When) => at instanceof Date ? at : new Date(at);
+
+/** "9:41 PM" (local time). */
+export function clockTime(at: When): string {
+  const d = toDate(at);
+  return `${d.getHours() % 12 || 12}:${String(d.getMinutes()).padStart(2, '0')} ${d.getHours() < 12 ? 'AM' : 'PM'}`;
+}
+/** "31 Oct", or "31 Oct 2025" outside the current year. Local time; `utc` reads a UTC calendar day ("2026-10-31"). */
+export function dayLabel(at: When, now = new Date(), utc = false): string {
+  const d = toDate(at);
+  const [y, m, day] = utc ? [d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()] : [d.getFullYear(), d.getMonth(), d.getDate()];
+  return `${day} ${MONTHS[m]}${y === now.getFullYear() ? '' : ` ${y}`}`;
+}
+/** "Mon" (local time; `utc` as in dayLabel). */
+export function weekday(at: When, utc = false): string {
+  const d = toDate(at);
+  return WEEKDAYS[utc ? d.getUTCDay() : d.getDay()];
+}
+/** A full timestamp for tooltips and facts: "31 Oct, 9:41 PM" ("31 Oct 2025, 9:41 PM" in another year). */
+export function dateTime(at: When, now = new Date()): string {
+  return `${dayLabel(at, now)}, ${clockTime(at)}`;
 }
 
-export function relativeDay(iso: string) {
+/** A message's time: "9:41 PM" today, otherwise "31 Oct, 9:41 PM". */
+export function timeLabel(iso: string, now = new Date()) {
   const d = new Date(iso);
-  const diff = (Date.now() - d.getTime()) / 86_400_000;
-  if (diff < 1 && d.getDate() === new Date().getDate()) return 'Today';
-  if (diff < 2) return 'Yesterday';
-  return d.toLocaleDateString([], { month: 'short', day: 'numeric', year: d.getFullYear() === new Date().getFullYear() ? undefined : 'numeric' });
+  return d.toDateString() === now.toDateString() ? clockTime(d) : dateTime(d, now);
+}
+
+/** A day divider: Today, Yesterday, then "31 Oct" / "31 Oct 2025". */
+export function relativeDay(iso: string, now = new Date()) {
+  const d = new Date(iso);
+  if (d.toDateString() === now.toDateString()) return 'Today';
+  const yesterday = new Date(now);
+  yesterday.setDate(yesterday.getDate() - 1);
+  if (d.toDateString() === yesterday.toDateString()) return 'Yesterday';
+  return dayLabel(d, now);
 }
 
 /**

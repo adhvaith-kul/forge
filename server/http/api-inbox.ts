@@ -31,6 +31,7 @@ import type { Question } from '../orchestrator/cto/memory.ts';
 import type { QuestionBlock } from '../orchestrator/feedback.ts';
 import type { ProviderAdapter } from '../providers/types.ts';
 import type { RunConfigProposal } from '../run/config.ts';
+import { DISMISSABLE, InboxMarkError, type InboxMarks } from '../core/inboxMarks.ts';
 
 export type InboxStage = 'define' | 'design' | 'plan' | 'build';
 export const INBOX_STAGES: InboxStage[] = ['define', 'design', 'plan', 'build'];
@@ -52,6 +53,10 @@ interface Base {
   where: string[];
   /** When it started waiting. */
   createdAt: string;
+  /** Whether the owner may dismiss it (the fixed per-kind table, core/inboxMarks.ts DISMISSABLE); set on every listed item. */
+  dismissable?: boolean;
+  /** In the snoozed list: when it returns. */
+  snoozedUntil?: string;
 }
 export type InboxItem = Base & (
   | { kind: 'chapter_title'; groupId: string; discussionId: string; n: number; state: 'closing' | 'proposed'; proposedTitle: string | null }
@@ -74,7 +79,16 @@ export type InboxItem = Base & (
 );
 
 export interface InboxCounts { define: number; design: number; plan: number; build: number; project: number; total: number }
-export interface InboxView { items: InboxItem[]; counts: InboxCounts }
+/** items: what waits now (the counts are theirs); snoozed: items the owner snoozed, soonest return first. Dismissed items are in neither. */
+export interface InboxView { items: InboxItem[]; snoozed: InboxItem[]; counts: InboxCounts }
+/** Every project's Inbox in one list (B1, "All projects"): each item names its project; the same counting per project. */
+export interface AllInboxView {
+  items: (InboxItem & { projectId: string })[];
+  snoozed: (InboxItem & { projectId: string })[];
+  counts: InboxCounts;
+  /** Each active project's "n to you" (its own Inbox total), by project id. */
+  byProject: Record<string, number>;
+}
 
 export interface InboxDeps {
   store: Store;
@@ -103,6 +117,10 @@ export interface InboxDeps {
   answer?: Omit<AnswerDeps, 'decisions' | 'store' | 'kb'>;
   /** The run configuration proposal a decision request or CTO question carries (server/run/tools.ts), shown with it. */
   runProposal?: { byDecision(id: string): RunConfigProposal | undefined; byQuestion(id: string): RunConfigProposal | undefined };
+  /** The owner's snoozes and dismissals (core/inboxMarks.ts); without it nothing is snoozed or dismissed. */
+  marks?: InboxMarks;
+  /** A mark changed in a project (the app emits inbox.updated so open Inboxes refetch). */
+  marked?: (projectId: string) => void;
 }
 
 const withProposal = (p: RunConfigProposal | undefined) => (p ? { runProposal: p } : {});
@@ -111,7 +129,7 @@ const DOC_STAGE: Record<string, InboxStage> = { spec: 'define', design: 'design'
 const PROVIDER_LABEL: Record<string, string> = { 'codex-agents': 'Codex for agents', chatgpt: 'ChatGPT', 'claude-cli': 'Claude', openrouter: 'OpenRouter', fake: 'Fake provider' };
 
 /** Every item waiting for the owner in a project, grouped in stage order (project-wide last), oldest first within a stage. */
-export async function inboxItems(d: InboxDeps, projectId: string): Promise<InboxView> {
+export async function inboxItems(d: InboxDeps, projectId: string, now = new Date()): Promise<InboxView> {
   const items: InboxItem[] = [];
   const groups = new Map(d.store.groups(projectId, true).map(g => [g.id, g]));
   const stageOfGroup = (groupId: string | null | undefined): InboxStage | null => {
@@ -242,7 +260,41 @@ export async function inboxItems(d: InboxDeps, projectId: string): Promise<Inbox
 
   const order = (s: InboxStage | null) => (s ? INBOX_STAGES.indexOf(s) : INBOX_STAGES.length);
   items.sort((a, b) => order(a.stage) - order(b.stage) || a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
-  return { items, counts: inboxCounts(items) };
+  for (const i of items) i.dismissable = DISMISSABLE[i.kind];
+  return applyMarks(d, projectId, items, now);
+}
+
+/**
+ * The owner's marks applied (fixed rules): a mark whose item no longer waits, or a snooze whose time has come, is deleted
+ * first; then a dismissed item is left out, a snoozed one goes to `snoozed` (soonest return first) and the rest are the
+ * list — and the counts are the list's only.
+ */
+function applyMarks(d: InboxDeps, projectId: string, all: InboxItem[], now: Date): InboxView {
+  if (!d.marks) return { items: all, snoozed: [], counts: inboxCounts(all) };
+  d.marks.prune(projectId, new Set(all.map(i => i.id)), now);
+  const marks = d.marks.list(projectId);
+  const items: InboxItem[] = [];
+  const snoozed: InboxItem[] = [];
+  for (const i of all) {
+    const m = marks.get(i.id);
+    if (m?.dismissedAt) continue;
+    if (m?.snoozedUntil) snoozed.push({ ...i, snoozedUntil: m.snoozedUntil });
+    else items.push(i);
+  }
+  snoozed.sort((a, b) => a.snoozedUntil!.localeCompare(b.snoozedUntil!) || a.id.localeCompare(b.id));
+  return { items, snoozed, counts: inboxCounts(items) };
+}
+
+/** Every active project's Inbox (the switcher's "n to you" and the Inbox's All projects scope), in project order. */
+export async function allInboxItems(d: InboxDeps, now = new Date()): Promise<AllInboxView> {
+  const views = await Promise.all(d.store.projects().map(async p => ({ projectId: p.id, view: await inboxItems(d, p.id, now) })));
+  const order = (s: InboxStage | null) => (s ? INBOX_STAGES.indexOf(s) : INBOX_STAGES.length);
+  const items = views.flatMap(v => v.view.items.map(i => ({ ...i, projectId: v.projectId })));
+  // One list grouped by stage like a project's, oldest first within a stage (project order breaks ties).
+  items.sort((a, b) => order(a.stage) - order(b.stage) || a.createdAt.localeCompare(b.createdAt));
+  const snoozed = views.flatMap(v => v.view.snoozed.map(i => ({ ...i, projectId: v.projectId })))
+    .sort((a, b) => a.snoozedUntil!.localeCompare(b.snoozedUntil!));
+  return { items, snoozed, counts: inboxCounts(items), byProject: Object.fromEntries(views.map(v => [v.projectId, v.view.counts.total])) };
 }
 
 export function inboxCounts(items: Pick<InboxItem, 'stage'>[]): InboxCounts {
@@ -254,6 +306,40 @@ export function inboxCounts(items: Pick<InboxItem, 'stage'>[]): InboxCounts {
 export function registerInboxRoutes(r: Router, d: InboxDeps) {
   r.get('/projects/:id/inbox', async ({ params }) => {
     if (!d.store.project(params.id)) throw new HttpError(404, 'Project not found.');
+    return inboxItems(d, params.id);
+  });
+  r.get('/inbox', () => allInboxItems(d));
+
+  // Snooze and dismiss (core/inboxMarks.ts): only an item that waits now; dismiss only a kind the fixed table allows.
+  const waiting = async (projectId: string, itemId: unknown) => {
+    if (!d.store.project(projectId)) throw new HttpError(404, 'Project not found.');
+    if (!d.marks) throw new HttpError(501, 'Snooze and dismiss are not available.');
+    if (typeof itemId !== 'string' || !itemId) throw new HttpError(400, 'itemId is required.');
+    const view = await inboxItems(d, projectId);
+    const item = [...view.items, ...view.snoozed].find(i => i.id === itemId);
+    if (!item) throw new HttpError(404, 'This item no longer waits for you. Refresh the Inbox.');
+    return item;
+  };
+  const mark = <T>(fn: () => T): T => {
+    try { return fn(); } catch (e) { if (e instanceof InboxMarkError) throw new HttpError(e.status, e.message); throw e; }
+  };
+  r.post('/projects/:id/inbox/snooze', async ({ params, body }) => {
+    const item = await waiting(params.id, body?.itemId);
+    mark(() => d.marks!.snooze(params.id, item.id, String(body?.until ?? '')));
+    d.marked?.(params.id);
+    return inboxItems(d, params.id);
+  });
+  r.post('/projects/:id/inbox/unsnooze', async ({ params, body }) => {
+    const item = await waiting(params.id, body?.itemId);
+    d.marks!.unsnooze(params.id, item.id);
+    d.marked?.(params.id);
+    return inboxItems(d, params.id);
+  });
+  r.post('/projects/:id/inbox/dismiss', async ({ params, body }) => {
+    const item = await waiting(params.id, body?.itemId);
+    if (!DISMISSABLE[item.kind]) throw new HttpError(409, 'Approvals, merges and questions an agent waits on can\'t be dismissed. Act on it, or snooze it.');
+    d.marks!.dismiss(params.id, item.id);
+    d.marked?.(params.id);
     return inboxItems(d, params.id);
   });
   r.get('/projects/:id/decisions', ({ params, query }) => {

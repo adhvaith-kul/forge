@@ -18,8 +18,10 @@
 // Nothing changes the view because an agent replied.
 // Both panes keep their place in the React tree in every view (CSS places them), so changing the view never
 // remounts them: scroll positions and a half-written message survive.
-// Each id remembers its view and the output's share of the width (this browser). Every stage starts in chat
-// view (the owner's choice). Windows under 1180px have no room for split: split shows as full view.
+// Each id (a project's stage: chatLayouts.ts) remembers its view and the output's share of the width (this browser), so
+// one project's view never carries into another. Every stage starts in chat view (the owner's choice), and a stage with
+// no output yet (`hasOutput` false: e.g. no spec written) always shows chat view. Windows under 1180px have no room for
+// split: split shows as full view.
 import {
   createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent, type PointerEvent,
   type ReactNode,
@@ -28,15 +30,12 @@ import { createPortal } from 'react-dom';
 import { Button, IconButton, cx } from './Button.tsx';
 import { is, keysOf } from '../shortcuts.ts';
 import type { ChipTone } from '../outputChips.ts';
+import { CHAT_SPLIT, DEFAULT_CHAT_PREF, chatPrefKey, clampShare, parseChatPref, shownView, type ChatPref, type ChatView } from '../chatView.ts';
 export type { ChipTone };
 
-export type ChatView = 'chat' | 'split' | 'output';
-/** The output's share of the workspace in split view: the golden-ratio split by default (62:38), within 45–75%. */
-export const CHAT_SPLIT = { defaultShare: 0.618, minShare: 0.45, maxShare: 0.75, splitAt: 1180 } as const;
-interface Pref { view: ChatView; share: number }
-const KEY = (id: string) => `al.chat.${id}`;
-const clamp = (f: number) => Math.round(Math.min(CHAT_SPLIT.maxShare, Math.max(CHAT_SPLIT.minShare, f)) * 1000) / 1000;
-const DEFAULT: Pref = { view: 'chat', share: CHAT_SPLIT.defaultShare };
+export { CHAT_SPLIT, type ChatView };
+type Pref = ChatPref;
+const clamp = clampShare;
 
 const prefs = new Map<string, Pref>();
 const listeners = new Set<() => void>();
@@ -45,17 +44,14 @@ const subscribe = (l: () => void) => { listeners.add(l); return () => listeners.
 function readPref(id: string): Pref {
   const have = prefs.get(id);
   if (have) return have;
-  let p = DEFAULT;
-  try {
-    const v = JSON.parse(localStorage.getItem(KEY(id)) ?? 'null') as Partial<Pref> | null;
-    if (v) p = { view: v.view === 'split' || v.view === 'output' ? v.view : 'chat', share: typeof v.share === 'number' ? clamp(v.share) : DEFAULT.share };
-  } catch { /* storage unavailable: defaults */ }
+  let p = DEFAULT_CHAT_PREF;
+  try { p = parseChatPref(id, k => localStorage.getItem(k)); } catch { /* storage unavailable: defaults */ }
   prefs.set(id, p);
   return p;
 }
 function writePref(id: string, p: Pref) {
   prefs.set(id, p);
-  try { localStorage.setItem(KEY(id), JSON.stringify(p)); } catch { /* ignore */ }
+  try { localStorage.setItem(chatPrefKey(id), JSON.stringify(p)); } catch { /* ignore */ }
   emit();
 }
 
@@ -72,11 +68,14 @@ function useWide() {
     () => windowWidth() >= CHAT_SPLIT.splitAt);
 }
 
-/** A layout's view (as shown: split on a narrow window shows as full view) and its actions. */
-export function useChatView(id: string) {
+/**
+ * A layout's view (as shown: split on a narrow window shows as full view; a stage with no output yet shows chat view)
+ * and its actions.
+ */
+export function useChatView(id: string, hasOutput = true) {
   const pref = useSyncExternalStore(subscribe, () => readPref(id));
   const wide = useWide();
-  const shown: ChatView = pref.view === 'split' && !wide ? 'output' : pref.view;
+  const shown = shownView(pref.view, wide, hasOutput);
   return {
     view: pref.view, shown, share: pref.share,
     set: (v: ChatView) => setChatView(id, v),
@@ -90,9 +89,11 @@ export function useChatView(id: string) {
  * "Spec v4 · Draft ●"; it opens the output beside the chat (⌘\). Renders nothing in split and full view, where the
  * output's own bar shows the state and the stage's action.
  */
-export function OutputChip({ id, text, tone = null, tip }: { id: string; text: string; tone?: ChipTone; tip?: string }) {
-  const v = useChatView(id);
-  if (v.view !== 'chat') return null;
+export function OutputChip({ id, text, tone = null, tip, hasOutput = true }: { id: string; text: string; tone?: ChipTone; tip?: string; hasOutput?: boolean }) {
+  const v = useChatView(id, hasOutput);
+  if (v.shown !== 'chat') return null;
+  // Nothing to open yet: the chip is the output's state only.
+  if (!hasOutput) return <span className="cl-chip is-static" data-tip={tip}><span className="cl-chip-text">{text}</span></span>;
   return (
     <Button size="sm" className="cl-chip" onClick={() => v.set('split')} aria-label={`${text}. Open beside the chat (${keysOf('app.output')})`}
       data-tip={tip ? `${tip} · open beside the chat (${keysOf('app.output')})` : `Open beside the chat · ${keysOf('app.output')}`}>
@@ -153,8 +154,15 @@ function useComposerClearance(root: HTMLElement | null, shown: ChatView) {
 }
 
 export interface ChatLayoutProps {
-  /** Remembers the view and split (one per stage, e.g. "define"). */
+  /** Remembers the view and split (one per project's stage: chatLayouts.ts chatLayoutId). */
   id: string;
+  /** false: the stage has no output yet (e.g. no spec written): chat view, whatever view is saved. */
+  hasOutput?: boolean;
+  /**
+   * The output is prose (a document alone): in full view the message box floats over it and its scroll area ends with
+   * the box's height (ChatGPT's canvas). Otherwise (tables, boards, panels) the output docks: it ends at the box's top.
+   */
+  prose?: boolean;
   conversation: ReactNode;
   output: ReactNode;
   /** What the output is ("Spec", "Screens", "Roadmap"): names the pane and its buttons. */
@@ -166,8 +174,8 @@ export interface ChatLayoutProps {
   className?: string;
 }
 
-export function ChatLayout({ id, conversation, output, outputLabel, outputBar, outputActions, className }: ChatLayoutProps) {
-  const v = useChatView(id);
+export function ChatLayout({ id, hasOutput = true, prose = false, conversation, output, outputLabel, outputBar, outputActions, className }: ChatLayoutProps) {
+  const v = useChatView(id, hasOutput);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const [root, setRoot] = useState<HTMLDivElement | null>(null);
   const [slot, setSlot] = useState<HTMLSpanElement | null>(null);
@@ -179,13 +187,13 @@ export function ChatLayout({ id, conversation, output, outputLabel, outputBar, o
   const set = v.set, view = v.view;
   useEffect(() => {
     const onKey = (e: globalThis.KeyboardEvent) => {
-      if (document.querySelector('[role="dialog"][aria-modal="true"]')) return;
+      if (!hasOutput || document.querySelector('[role="dialog"][aria-modal="true"]')) return;
       if (is('app.output', e)) { e.preventDefault(); set(view === 'chat' ? 'split' : 'chat'); }
       else if (is('app.fullView', e)) { e.preventDefault(); set(view === 'output' ? 'split' : 'output'); }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [set, view]);
+  }, [set, view, hasOutput]);
 
   // The divider: dragging moves the output's share (the output is on the right: dragging left widens it).
   const start = useRef<{ x: number; f: number } | null>(null);
@@ -219,7 +227,7 @@ export function ChatLayout({ id, conversation, output, outputLabel, outputBar, o
   const barSlot = useMemo(() => ({ slot }), [slot]);
   return (
     // ui-allow: the output's share is the owner's dragged value (dynamic geometry)
-    <div ref={el => { rootRef.current = el; setRoot(el); }} className={cx('cl', `is-${shown}`, drag !== null && 'is-dragging', className)} style={{ '--cl-share': String(share) } as CSSProperties}>
+    <div ref={el => { rootRef.current = el; setRoot(el); }} className={cx('cl', `is-${shown}`, prose && 'is-prose', drag !== null && 'is-dragging', className)} style={{ '--cl-share': String(share) } as CSSProperties}>
       <section className="cl-chat" aria-label="Conversation">{conversation}</section>
       {shown === 'split' && (
         <div className="cl-handle" role="separator" aria-orientation="vertical" aria-label={`Resize the ${label}`}

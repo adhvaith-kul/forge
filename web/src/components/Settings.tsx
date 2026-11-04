@@ -11,7 +11,7 @@ import {
 } from '../theme.ts';
 import { INSTALLED_FONT_NAME, UI_FONTS, type UiFontId } from '../fonts.ts';
 import { IS_MAC, SHORTCUTS, is, keysOf, type Shortcut, type ShortcutGroup } from '../shortcuts.ts';
-import { MODE_DESC, MODE_LABEL, providerLabel } from '../lib.ts';
+import { MODE_DESC, MODE_LABEL, dateTime, providerLabel } from '../lib.ts';
 import { AccountsPanel, ModelPicker, TOOL_ROUNDS_HINT } from './Dialogs.tsx';
 import { OrchSettingsFields, fromOrchForm, toOrchForm, type OrchForm } from './Merge.tsx';
 import { Banner, Button, Checkbox, ClaudeStar, RadioGroup, Segmented, SettingRow, StateGlyph, Stepper, confirmAction, OptionCard, Card, PageHeader, FileIcon, Icon } from '../ui/index.ts';
@@ -423,7 +423,7 @@ function DataSection() {
           ? <table className="table">
             <thead><tr><th scope="col">File</th><th scope="col" className="num">Size</th><th scope="col">Created</th></tr></thead>
             <tbody>{backups.map(b => (
-              <tr key={b.file}><td><code className="selectable">{b.file}</code></td><td className="num">{mb(b.bytes)}</td><td>{new Date(b.createdAt).toLocaleString()}</td></tr>
+              <tr key={b.file}><td><code className="selectable">{b.file}</code></td><td className="num">{mb(b.bytes)}</td><td>{dateTime(b.createdAt)}</td></tr>
             ))}</tbody>
           </table>
           : <p className="hint">No backups yet.</p>)}
