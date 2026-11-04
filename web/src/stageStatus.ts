@@ -1,6 +1,8 @@
 // The one-line status of each stage in the sidebar, as fixed formats over the explicit counts the server reports
 // (GET /projects/:id/stages, server/http/api-stage-summary.ts). Pure — tested in test/stages.test.ts. Nothing inferred.
 
+/** The four setup steps (docs/DESIGN.md → Sidebar → Setup): spec approved, design approved, a roadmap step Ready (or past it), Work mode on. */
+export interface SetupState { spec: boolean; design: boolean; ready: boolean; work: boolean; dismissed: boolean }
 /** Explicit counts per product stage (GET /projects/:id/stages, server/http/api-stage-summary.ts). */
 export interface StageSummary {
   define: { documents: { approved: number; changed: number; never: number }; discussions: { active: number; ended: number }; items: number };
@@ -10,6 +12,8 @@ export interface StageSummary {
   plan: { byStatus: Record<string, number>; ready: number; readyWaitingOnDependencies: number; needsTechDesign: number; documents: { approved: number; changed: number; never: number };
     toMarkReady?: number; blocked?: number };
   build: { tickets: Record<string, number>; mergesAwaitingOwner: number; runningAgents: number; workMode: boolean };
+  /** The setup checklist (Sidebar): each step's done state from explicit records, and whether it is gone for good. */
+  setup?: SetupState;
 }
 
 export type StageId = 'define' | 'design' | 'plan' | 'build';

@@ -234,6 +234,18 @@
 .nav-search { color: var(--ink-2); }
 .nav-section { margin: var(--s-4) 0 var(--py-2); padding: 0 var(--s-3); font-size: var(--text-small); line-height: var(--lh-small); color: var(--ink-3); font-weight: var(--w-regular); }
 .nav-top { display: flex; flex-direction: column; gap: var(--py-1); padding-bottom: var(--s-3); margin: 0 calc(-1 * var(--s-2)); padding-inline: var(--s-2); border-bottom: 1px solid var(--line); }
+/* The setup checklist (Sidebar.tsx SetupCard): a one-time section above the top rows, on the same grid — its label 12px
+   into the row like every row's text, × with its glyph on the counts' right edge, four 32px rows whose 16px mark (a ring;
+   a green ring with a check when done) sits in the icon slot. Hairline below, like the top rows'. */
+.setup { margin: 0 calc(-1 * var(--s-2)) var(--s-2); padding: 0 var(--s-2) var(--s-3); border-bottom: 1px solid var(--line); }
+.setup-head { display: flex; align-items: center; justify-content: space-between; height: var(--row-nav); padding-right: var(--s-2); }
+.setup-head > .nav-section { margin: 0; }
+.setup-progress { margin-left: 1ch; }
+.setup-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--py-1); }
+.setup-mark { display: inline-grid; place-items: center; flex: none; width: 16px; height: 16px; border: 1.5px solid var(--control-border); border-radius: 50%; }
+.setup-row.is-done .setup-mark { border-color: var(--approved); color: var(--approved); }
+.setup-row.is-done .nav-label { color: var(--ink-3); }
+.app.sidebar-rail .sidebar:not(:hover):not(:focus-within) .setup { display: none; }
 /* Counts: a plain amber number (waits for you). */
 .nav-count { color: var(--draft); font-size: var(--text-small); font-weight: var(--w-medium); font-variant-numeric: tabular-nums; }
 .nav-status { font-size: var(--text-small); line-height: var(--lh-small); color: var(--ink-3); white-space: nowrap; }
