@@ -205,6 +205,12 @@ interface InboxBase {
   /** Where it is after its stage, one segment per level (explicit fields; server/http/api-inbox.ts): "Stage › a › b". */
   where: string[];
   createdAt: string;
+  /** Whether the owner may dismiss it (the server's fixed per-kind table, core/inboxMarks.ts). */
+  dismissable?: boolean;
+  /** In the snoozed list: when it returns. */
+  snoozedUntil?: string;
+  /** In the all-projects Inbox: the project it belongs to. */
+  projectId?: string;
 }
 /** One thing waiting for the owner; each kind is created and cleared by an explicit event (see the server file). */
 export type InboxItem = InboxBase & (
@@ -225,7 +231,10 @@ export type InboxItem = InboxBase & (
   | { kind: 'budget'; pauseId: string; scope: 'project' | 'global'; period: BudgetPeriod; unit: BudgetUnit; limit: number; spent: number }
 );
 export interface InboxCounts { define: number; design: number; plan: number; build: number; project: number; total: number }
-export interface InboxView { items: InboxItem[]; counts: InboxCounts }
+/** items: what waits now (the counts are theirs); snoozed: snoozed items, soonest return first. */
+export interface InboxView { items: InboxItem[]; snoozed: InboxItem[]; counts: InboxCounts }
+/** Every project's Inbox (GET /inbox): items carry projectId; byProject is each project's "n to you". */
+export interface AllInboxView extends InboxView { byProject: Record<string, number> }
 
 // ---------- usage (server/usage) ----------
 /** One plan-limit window, exactly as the provider reported it. */

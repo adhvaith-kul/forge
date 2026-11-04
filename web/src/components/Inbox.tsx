@@ -6,15 +6,17 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api.ts';
 import {
-  attempt, confirmChapter, goToStage, loadInbox, loadWork, openDocVersion, openInbox, openKnowledgeItem, openSettings, openStage, openTicket, selectBuildTab,
-  openBuildSettings, openDesignApproval, selectWorkNode, setDesignView, setState, toast, useStore, type InboxFilter,
+  attempt, confirmChapter, goToStage, loadInbox, loadWork, markInbox, openDocVersion, openInbox, openKnowledgeItem, openSettings, openStage, openTicket, selectBuildTab,
+  openBuildSettings, openDesignApproval, selectWorkNode, setDesignView, setInboxScope, setState, switchProject, toast, useStore, type InboxFilter, type InboxScope,
 } from '../store.ts';
-import type { CtoQuestion, InboxItem, InboxStage, RunConfigProposal } from '../types.ts';
+import type { CtoQuestion, InboxItem, InboxKind, InboxStage, RunConfigProposal } from '../types.ts';
 import { fmtAmount } from '../budgetModel.ts';
 import { DecisionCard } from './DecisionCard.tsx';
 import { RunConfigSummary } from './Run.tsx';
 import { STAGE_NAME, STAGES } from '../routes.ts';
-import { Button, EmptyState, Icon, PageHeader, cx } from '../ui/index.ts';
+import { Button, Dialog, EmptyState, Field, Icon, IconButton, Menu, MenuGroup, MenuItem, MenuSeparator, PageHeader, ProjectMark, Segmented, cx } from '../ui/index.ts';
+import { timeLabel } from '../lib.ts';
+import { pickedUntil, snoozeOptions } from '../snooze.ts';
 import { hasOpenLayer } from '../ui/overlay/layers.ts';
 import { inboxCommand, inboxStep } from '../inboxKeys.ts';
 import { KbCard } from './Knowledge.tsx';
@@ -54,15 +56,26 @@ export interface InboxListProps {
   exclude?: (item: InboxItem) => boolean;
   /** The Inbox page's keys: J / K move, Enter opens, A runs the inline action (inboxKeys.ts). Off where a stage embeds it. */
   keys?: boolean;
+  /** Every project's items (the Inbox page's All projects scope); default the active project's. */
+  scope?: InboxScope;
+  /** The snoozed items (one list, soonest return first) instead of what waits now. */
+  snoozed?: boolean;
 }
 
+/** A row's key: its project and its item id (the same item id can exist in two projects, e.g. account:chatgpt). */
+const rowKey = (i: InboxItem) => `${i.projectId ?? ''}/${i.id}`;
+
 /** The Inbox's rows (from the store, loaded with the project and refetched on the events that change them). */
-export function InboxList({ stage, emptyText, className, exclude, keys }: InboxListProps) {
-  const inbox = useStore(s => s.inbox);
+export function InboxList({ stage, emptyText, className, exclude, keys, scope = 'project', snoozed }: InboxListProps) {
+  const inbox = useStore(s => (scope === 'all' ? s.inboxAll : s.inbox));
   const [active, setActive] = useState<string | null>(null);
   const root = useRef<HTMLElement | null>(null);
   const setRoot = (el: HTMLElement | null) => { root.current = el; };
-  const items = useMemo(() => (inbox ? (stage ? inbox.items.filter(i => i.stage === stage) : inbox.items).filter(i => !exclude?.(i)) : []), [inbox, stage, exclude]);
+  const flat = !!stage || !!snoozed;
+  const items = useMemo(() => {
+    const all = inbox ? (snoozed ? inbox.snoozed : inbox.items) : [];
+    return (stage ? all.filter(i => i.stage === stage) : all).filter(i => !exclude?.(i));
+  }, [inbox, stage, exclude, snoozed]);
   const groups = useMemo(() => {
     const out: { key: string; label: string; items: InboxItem[] }[] = [];
     for (const i of items) {
@@ -74,7 +87,7 @@ export function InboxList({ stage, emptyText, className, exclude, keys }: InboxL
     return out;
   }, [items]);
   // List order as shown (grouped), for J / K.
-  const order = useMemo(() => (stage ? items : groups.flatMap(g => g.items)).map(i => i.id), [stage, items, groups]);
+  const order = useMemo(() => (flat ? items : groups.flatMap(g => g.items)).map(rowKey), [flat, items, groups]);
 
   useEffect(() => {
     if (!keys) return;
@@ -102,15 +115,18 @@ export function InboxList({ stage, emptyText, className, exclude, keys }: InboxL
   }, [keys, order, active]);
 
   if (!inbox) return <p className="hint">Loading…</p>;
-  if (!items.length) return <EmptyState inline title="Nothing waits for you">{emptyText ?? 'Approvals, questions and decisions the agents need from you appear here.'}</EmptyState>;
-  const rowProps = (i: InboxItem) => ({ item: i, active: !!keys && active === i.id, onActive: keys ? () => setActive(i.id) : undefined });
-  if (stage) return <ul className={cx('inbox-list', className)} ref={setRoot}>{items.map(i => <InboxRow key={i.id} {...rowProps(i)} />)}</ul>;
+  if (!items.length) {
+    return snoozed ? <EmptyState inline title="Nothing snoozed">{emptyText ?? 'Items you snooze wait here until their time, then return to the Inbox.'}</EmptyState>
+      : <EmptyState inline title="Nothing waits for you">{emptyText ?? 'Approvals, questions and decisions the agents need from you appear here.'}</EmptyState>;
+  }
+  const rowProps = (i: InboxItem) => ({ item: i, active: !!keys && active === rowKey(i), onActive: keys ? () => setActive(rowKey(i)) : undefined });
+  if (flat) return <ul className={cx('inbox-list', className)} ref={setRoot}>{items.map(i => <InboxRow key={rowKey(i)} {...rowProps(i)} />)}</ul>;
   return (
     <div className={cx('inbox-groups', className)} ref={setRoot}>
       {groups.map(g => (
         <section key={g.key} aria-label={`${g.label}: ${g.items.length} to you`}>
           <h2 className="inbox-group-head">{g.label}<span className="nav-count">{g.items.length}</span></h2>
-          <ul className="inbox-list">{g.items.map(i => <InboxRow key={i.id} {...rowProps(i)} />)}</ul>
+          <ul className="inbox-list">{g.items.map(i => <InboxRow key={rowKey(i)} {...rowProps(i)} />)}</ul>
         </section>
       ))}
     </div>
@@ -133,6 +149,9 @@ function InboxRow({ item, active, onActive }: { item: InboxItem; active: boolean
   const [busy, setBusy] = useState(false);
   const [merge, setMerge] = useState<string | null>(null);
   const kb = useStore(s => (item.kind === 'knowledge' ? s.kb.find(k => k.id === item.itemId) : undefined));
+  // All projects: the item's project, and whether it is another project than the open one.
+  const project = useStore(s => (item.projectId ? s.projects.find(p => p.id === item.projectId) : undefined));
+  const other = useStore(s => !!item.projectId && item.projectId !== s.activeProjectId);
   const run = async (fn: () => Promise<unknown>, done?: string) => {
     setBusy(true);
     const ok = await attempt(fn);
@@ -140,9 +159,10 @@ function InboxRow({ item, active, onActive }: { item: InboxItem; active: boolean
     if (ok !== undefined) { if (done) toast(done, 'info'); void loadInbox(); }
   };
   const toggle = () => setExpanded(v => !v);
-  // Open goes where the item lives (openItem); proposed knowledge lives only here, so it opens in place.
+  // Open goes where the item lives (openItem); proposed knowledge lives only here, so it opens in place. An item of another
+  // project opens in its project.
   const inPlace = item.kind === 'knowledge';
-  const open = inPlace ? toggle : () => openItem(item);
+  const open = inPlace ? toggle : other ? () => void openInProject(item) : () => openItem(item);
   /** The one inline action. Where the action is going there (Reply…, Show ticket, Open Accounts), it is also Open. */
   let action: { label: string; act: () => void; opens?: boolean } | null = null;
   switch (item.kind) {
@@ -167,23 +187,28 @@ function InboxRow({ item, active, onActive }: { item: InboxItem; active: boolean
     case 'account': action = { label: 'Open Accounts', act: open, opens: true }; break;
     case 'budget': action = { label: 'Open budget', act: open, opens: true }; break;
   }
+  // Another project's item: the actions that act by the item's own ids work here; the others open it in its project.
+  if (other && action && !ACTS_IN_PLACE.has(item.kind)) action = { ...action, act: () => void openInProject(item) };
   const answers = item.kind === 'decision' || item.kind === 'cto_question';
   const detail = rowDetail(item);
   const when = age(item.createdAt);
   return (
-    <li className={cx('inbox-row', expanded && 'is-expanded', active && 'is-active')} data-inbox-row={item.id}
+    <li className={cx('inbox-row', expanded && 'is-expanded', active && 'is-active')} data-inbox-row={rowKey(item)}
       tabIndex={onActive ? (active ? 0 : -1) : undefined} aria-current={active || undefined} onFocus={onActive}>
       <div className="inbox-line">
         <span className="inbox-kind"><Icon name={KIND_ICON[item.kind]} /><span className="inbox-kind-label">{KIND_LABEL[item.kind]}</span></span>
         <div className="inbox-main">
           <span className="inbox-title"><InboxTitle item={item} /></span>
-          <span className="inbox-meta"><span>{whereLabel(item)}</span>{when && <span>{when}</span>}
+          <span className="inbox-meta">
+            <span>{project && <span className="inbox-project"><ProjectMark p={project} />{project.name} › </span>}{whereLabel(item)}</span>
+            {item.snoozedUntil ? <span>until {timeLabel(item.snoozedUntil)}</span> : when && <span>{when}</span>}
             {detail && <span className="inbox-detail">{PROSE_DETAIL.has(item.kind) ? <InlineMarkdown text={detail} /> : detail}</span>}</span>
         </div>
         <div className="inbox-actions">
           {action && <Button size="sm" loading={busy} data-inbox-act="" data-inbox-open={action.opens ? '' : undefined}
             aria-expanded={answers ? expanded : undefined} onClick={action.act}>{action.label}</Button>}
           {!action?.opens && <Button size="sm" data-inbox-open="" aria-expanded={inPlace ? expanded : undefined} onClick={open}>{inPlace && expanded ? 'Hide' : 'Open'}</Button>}
+          <RowMenu item={item} />
         </div>
       </div>
       {expanded && item.kind === 'decision' && <DecisionAnswer item={item} onDone={() => setExpanded(false)} />}
@@ -254,6 +279,68 @@ export function openItem(i: InboxItem) {
 }
 
 /**
+ * All projects: the kinds whose inline action works on another project's row without opening it, because it acts by the
+ * item's own ids (approve a version or knowledge, confirm a title, answer a question, dismiss a failure). The others
+ * (a design's approval sheet, a merge, a ticket, a setting) open the item in its project.
+ */
+const ACTS_IN_PLACE = new Set<InboxKind>(['chapter_title', 'document_version', 'knowledge', 'decision', 'cto_question', 'agent_failed']);
+
+/** Open another project's item: switch to its project, then go where the item lives (a design's approval sheet). */
+async function openInProject(i: InboxItem) {
+  if (i.projectId) await attempt(() => switchProject(i.projectId!));
+  if (i.kind === 'design_version') void openDesignApproval(); else openItem(i);
+}
+
+/**
+ * A row's ⋯ (Linear's Inbox): Snooze until a fixed time (Later today, Tomorrow, Next week) or a picked day; Unsnooze a
+ * snoozed item; Dismiss where the server's per-kind table allows it (never approvals, merges or questions an agent
+ * waits on). A failed agent keeps its own Dismiss as the row's action.
+ */
+function RowMenu({ item }: { item: InboxItem }) {
+  const pid = useStore(s => item.projectId ?? s.activeProjectId);
+  const [picking, setPicking] = useState(false);
+  if (!pid) return null;
+  const mark = (m: Parameters<typeof markInbox>[2], done: string) => void attempt(async () => { await markInbox(pid, item.id, m); toast(done, 'info'); return true; });
+  const snooze = (until: Date) => mark({ snooze: until.toISOString() }, `Snoozed until ${timeLabel(until.toISOString())}`);
+  return (
+    <>
+      <Menu label="Item actions" placement="bottom-end" trigger={({ triggerProps }) => <IconButton {...triggerProps} icon="more" size="sm" label="Item actions" />}>
+        {() => <>
+          <MenuGroup label="Snooze until">
+            {snoozeOptions().map(o => <MenuItem key={o.choice} secondary={o.hint} onSelect={() => snooze(o.until)}>{o.label}</MenuItem>)}
+            <MenuItem onSelect={() => setPicking(true)}>Pick a date…</MenuItem>
+          </MenuGroup>
+          {item.snoozedUntil && <MenuItem onSelect={() => mark('unsnooze', 'Back in the Inbox')}>Unsnooze</MenuItem>}
+          {item.dismissable && item.kind !== 'agent_failed' && <>
+            <MenuSeparator />
+            <MenuItem onSelect={() => mark('dismiss', 'Dismissed')}>Dismiss</MenuItem>
+          </>}
+        </>}
+      </Menu>
+      {picking && <SnoozeDateDialog onClose={() => setPicking(false)} onSnooze={until => { setPicking(false); snooze(until); }} />}
+    </>
+  );
+}
+
+/** Snooze until a picked day, at 9:00 AM (snooze.ts MORNING_HOUR). */
+function SnoozeDateDialog({ onClose, onSnooze }: { onClose: () => void; onSnooze: (until: Date) => void }) {
+  const [day, setDay] = useState('');
+  const until = pickedUntil(day);
+  const tomorrow = new Date(); tomorrow.setDate(tomorrow.getDate() + 1);
+  const min = `${tomorrow.getFullYear()}-${String(tomorrow.getMonth() + 1).padStart(2, '0')}-${String(tomorrow.getDate()).padStart(2, '0')}`;
+  return (
+    <Dialog size="sm" title="Snooze until" onClose={onClose}
+      footer={<><Button size="sm" onClick={onClose}>Cancel</Button>
+        <Button size="sm" variant="primary" disabled={!until} onClick={() => until && onSnooze(until)}>Snooze</Button></>}>
+      <Field label="Day" hint={until ? `Returns ${timeLabel(until.toISOString())}` : 'It returns to the Inbox at 9:00 AM on that day.'}>
+        <input data-autofocus type="date" min={min} value={day} onChange={e => setDay(e.target.value)}
+          onKeyDown={e => { if (e.key === 'Enter' && until) { e.preventDefault(); onSnooze(until); } }} />
+      </Field>
+    </Dialog>
+  );
+}
+
+/**
  * Answer an agent's decision request on the shared decision card: pick one option (the recommended one is marked and
  * chosen to start with), add a note, send; or Dismiss. A run-configuration proposal is shown readably above the options.
  */
@@ -288,22 +375,34 @@ function DecisionAnswer({ item, onDone }: { item: Extract<InboxItem, { kind: 'de
   );
 }
 
-const FILTERS: InboxFilter[] = ['all', ...STAGES];
+const FILTERS: InboxFilter[] = ['all', ...STAGES, 'snoozed'];
+const SCOPES: { value: InboxScope; label: string }[] = [{ value: 'project', label: 'This project' }, { value: 'all', label: 'All projects' }];
 
-/** The Inbox page (/p/<id>/inbox, ⌥0): all items grouped by stage, or one stage's. */
+/**
+ * The Inbox page (/p/<id>/inbox, ⌥0): all items grouped by stage, one stage's, or the snoozed ones; for this project or
+ * every project (the scope switch, remembered). All projects' rows start their "where" with the project.
+ */
 export function InboxPage() {
   const filter = useStore(s => s.inboxFilter);
-  const counts = useStore(s => s.inbox?.counts);
+  const scope = useStore(s => s.inboxScope);
+  const view = useStore(s => (scope === 'all' ? s.inboxAll : s.inbox));
+  const counts = view?.counts;
+  // The All projects list loads when the page opens in that scope (the switch loads it when changed).
+  useEffect(() => { if (scope === 'all') void loadInbox().catch(() => {}); }, [scope]);
   return (
     <main className="chat page-main" aria-label="Inbox">
       <PageHeader title="Inbox" meta={counts ? `${counts.total} to you` : undefined}
         views={{
           label: 'Inbox filter', value: filter, onChange: v => openInbox(v),
-          options: FILTERS.map(f => ({ value: f, label: f === 'all' ? 'All' : <>{STAGE_NAME[f]}{counts?.[f] ? <span className="seg-count">{counts[f]}</span> : null}</> })),
-        }} />
+          options: FILTERS.map(f => ({ value: f, label: f === 'all' ? 'All' : f === 'snoozed' ? 'Snoozed'
+            : <>{STAGE_NAME[f]}{counts?.[f] ? <span className="seg-count">{counts[f]}</span> : null}</> })),
+        }}
+        actions={<Segmented label="Inbox scope" value={scope} onChange={setInboxScope} options={SCOPES} />} />
       <div className="page-scroll">
         <div className="page inbox-page">
-          {filter === 'all' ? <InboxList keys /> : <InboxList keys stage={filter} emptyText={`Nothing in ${STAGE_NAME[filter]} waits for you.`} />}
+          {filter === 'all' ? <InboxList keys scope={scope} />
+            : filter === 'snoozed' ? <InboxList keys scope={scope} snoozed />
+            : <InboxList keys scope={scope} stage={filter} emptyText={`Nothing in ${STAGE_NAME[filter]} waits for you.`} />}
         </div>
       </div>
     </main>

@@ -1052,6 +1052,21 @@ and the CTO's conversation.
 A room message the CTO posted from Build (`meta.specIssue`) carries the tag **Issue from Build** and "Open the roadmap
 item"; the owner's Clarify answer in a room carries **Clarification for Build**.
 The browser tab says `(n) Project · Assembly Line`.
+**Scope** (the bar's segmented switch, remembered as `inbox.scope`): **This project** · **All projects** (`GET /inbox`, every
+active project's Inbox computed by the same rules). In All projects a row's where starts with the project — its icon and
+name, then `›` — and the counts are every project's. The inline action works in place where it acts by the item's own ids
+(`ACTS_IN_PLACE`: confirm a title, approve a version or knowledge, answer a question, dismiss a failure); the others (a
+design's approval sheet, a merge, a ticket, a setting) and Open switch to the item's project first. The sidebar's Inbox
+count stays this project's; the project switcher shows each project's "n to you" (its own Inbox count, fetched when the
+menu opens).
+**Snooze and dismiss** (Linear's Inbox; `server/core/inboxMarks.ts`, migration 32): each row's ⋯ has **Snooze until** —
+Later today (3 hours from now, offered only while that is still today), Tomorrow (9:00 AM), Next week (the next Monday,
+9:00 AM), Pick a date… (that day, 9:00 AM) — each with when it returns (`snooze.ts`); a snoozed item leaves the list and
+the counts and waits under the **Snoozed** tab (`?view=snoozed`, "until 9:41 PM") with **Unsnooze**, and returns at its
+time. **Dismiss** is offered only where the fixed per-kind table allows it (`DISMISSABLE`): a failed agent (its own
+Dismiss), an account and a budget notice; approvals (chapter titles, document and design versions, knowledge), merges,
+escalations and questions an agent waits on (decisions, CTO questions, input needed) never. A mark lasts while its item
+waits: once the item clears its mark is deleted, so the same item coming back is shown again.
 **Where** is built from explicit fields, one separator (`›`): the item's stage, then its `where` segments from the server
 — a chapter, a document version, a ticket, `Settings › Budgets`; a decision about a document section is
 `Stage › document › section`, the section by its own heading title (looked up in the document's current text with
