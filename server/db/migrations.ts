@@ -1083,4 +1083,21 @@ CREATE TABLE message_sources (
 );
 CREATE INDEX message_sources_source ON message_sources(source_id);
 `,
+  /* 32 — Inbox snooze and dismiss (docs/DESIGN.md → Inbox; server/core/inboxMarks.ts): the owner's mark on one Inbox item,
+     by the item's stable id (`<kind>:<record id>`). snoozed_until: the item is hidden until then (it returns at that time);
+     dismissed_at: hidden while it keeps waiting (only kinds the fixed DISMISSABLE table allows). A mark is deleted once
+     its item no longer waits, so an item that clears and comes back is shown again. */ `
+CREATE TABLE inbox_marks (
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  item_id TEXT NOT NULL,
+  snoozed_until TEXT,
+  dismissed_at TEXT,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (project_id, item_id)
+);
+`,
+  /* 33 — The setup checklist (docs/DESIGN.md → Sidebar → Setup): when the owner dismissed it for a project (×). NULL: shown
+     until its four steps are done. */ `
+ALTER TABLE projects ADD COLUMN setup_dismissed_at TEXT;
+`,
 ];
