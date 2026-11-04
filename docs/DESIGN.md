@@ -634,12 +634,17 @@ views (`ChatView`):
   (`--toast-bottom` on the root), and in full view each output's scroll area ends with the box's height plus 32px
   (`--cl-foot`), so the last lines scroll clear of the floating box.
 - **No remount:** both panes keep their place in the React tree and CSS grid areas place them, so scroll positions and a
-  half-written message survive a change of view. The view and the split are remembered per id (localStorage
-  `al.chat.<id>`); every stage starts in chat view (the owner's choice).
-- **Room stages** (`chatLayouts.ts` `CHAT_LAYOUTS`): `revealOutput(stage)` (a document chip, the Inbox, a link: chat →
-  split), `revealConversation(stage)` (full view → split), `reviewOutput(stage)` (a deliberate review — "Review changes"
-  in Define — opens full view). `useChatView(id)` shares the state.
-- Props: `id`, `conversation`, `output`, `outputLabel` (names the pane and its buttons), `outputBar?`, `outputActions?`,
+  half-written message survive a change of view. The view and the split are remembered per **project and stage** (id
+  `<project>.<stage>`, localStorage `al.chat.<id>`; `chatView.ts parseChatPref`), so one project's view never opens in
+  another; every stage starts in chat view (the owner's choice). The key from before (`al.chat.<stage>`) carries only its
+  width over. **No output yet → chat view** (explicit rule, `hasOutput`): Define until any document exists, Design until
+  its design document exists; the header's chip is then plain text (nothing to open) and ⌘\ does nothing. Plan's roadmap
+  always counts as an output (its empty state has Add phase).
+- **Room stages** (`chatLayouts.ts` `chatLayoutId(project, stage)`): `revealOutput(project, stage)` (a document chip,
+  the Inbox, a link: chat → split), `revealConversation(project, stage)` (full view → split), `reviewOutput(project,
+  stage)` (a deliberate review — "Review changes" in Define — opens full view). `useChatView(id, hasOutput)` shares the
+  state.
+- Props: `id`, `hasOutput?`, `conversation`, `output`, `outputLabel` (names the pane and its buttons), `outputBar?`, `outputActions?`,
   `className?`.
   CSS: `.cl` with `.is-chat | .is-split | .is-output`, `.cl-chat`, `.cl-output`, `.cl-bar`; `.pane-title` for a plain
   name in a bar; `.doc-scroll` for a document filling a pane.

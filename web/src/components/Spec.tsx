@@ -72,6 +72,7 @@ type Mode = 'read' | 'review' | 'edit' | 'history';
 
 function SpecDocument({ detail, picker, isRoomDoc }: { detail: DocDetail; picker: React.ReactNode; isRoomDoc: boolean }) {
   const groupView = useStore(s => s.groupView);
+  const pid = useStore(s => s.activeProjectId);
   const focus = useStore(s => s.specFocus);
   const people = useMemo(() => new Map<string, Participant>((groupView?.participants ?? []).map(p => [p.id, p])), [groupView]);
   const [mode, setMode] = useState<Mode>('read');
@@ -151,7 +152,7 @@ function SpecDocument({ detail, picker, isRoomDoc }: { detail: DocDetail; picker
         <span className="spacer" />
         {mode === 'edit' && <Button size="sm" pressed onClick={() => setMode('read')} data-tip="Close the editor (unsaved text is kept until you leave)">Done editing</Button>}
         {mode === 'history' && <Button size="sm" onClick={() => setMode('read')}>Back to document</Button>}
-        {deciding && canReview && <Button size="sm" pressed={mode === 'review'} onClick={() => { setViewing('head'); if (mode !== 'review') reviewOutput('define'); setMode(mode === 'review' ? 'read' : 'review'); }}
+        {deciding && canReview && <Button size="sm" pressed={mode === 'review'} onClick={() => { setViewing('head'); if (mode !== 'review') reviewOutput(pid, 'define'); setMode(mode === 'review' ? 'read' : 'review'); }}
           data-tip={`Every change since version ${approved!.number}, with Undo per change`}>Review changes</Button>}
         {deciding && <Button size="sm" variant="positive" loading={approving} onClick={() => void approve()}
           data-tip={approved ? `Approve version ${head.number}; changes are then tracked from it` : `Version ${head.number} has never been approved`}>Approve v{head.number}</Button>}

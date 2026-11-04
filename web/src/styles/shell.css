@@ -125,6 +125,8 @@
    approved (green); it opens split. */
 .cl-chip { gap: 1ch; max-width: 40ch; font-weight: var(--w-regular); color: var(--ink-2); }
 .cl-chip:hover { color: var(--ink); }
+/* No output yet (nothing to open): the chip is plain text at the button's height. */
+.cl-chip.is-static, .cl-chip.is-static:hover { display: inline-flex; align-items: center; height: var(--row); min-width: 0; padding: 0 var(--s-2); font-size: var(--text-ui); color: var(--ink-3); }
 .cl-chip-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .cl-chip-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; }
 .cl-chip-dot.is-draft { background: var(--draft); }
