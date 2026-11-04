@@ -332,10 +332,12 @@ function SnoozeDateDialog({ onClose, onSnooze }: { onClose: () => void; onSnooze
     <Dialog size="sm" title="Snooze until" onClose={onClose}
       footer={<><Button size="sm" onClick={onClose}>Cancel</Button>
         <Button size="sm" variant="primary" disabled={!until} onClick={() => until && onSnooze(until)}>Snooze</Button></>}>
-      <Field label="Day" hint={until ? `Returns ${timeLabel(until.toISOString())}` : 'It returns to the Inbox at 9:00 AM on that day.'}>
-        <input data-autofocus type="date" min={min} value={day} onChange={e => setDay(e.target.value)}
-          onKeyDown={e => { if (e.key === 'Enter' && until) { e.preventDefault(); onSnooze(until); } }} />
-      </Field>
+      {/* A form, so Enter in the field snoozes (the browser's submit). */}
+      <form onSubmit={e => { e.preventDefault(); if (until) onSnooze(until); }}>
+        <Field label="Day" hint={until ? `Returns ${timeLabel(until.toISOString())}` : 'It returns to the Inbox at 9:00 AM on that day.'}>
+          <input data-autofocus type="date" min={min} value={day} onChange={e => setDay(e.target.value)} />
+        </Field>
+      </form>
     </Dialog>
   );
 }
