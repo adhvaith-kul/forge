@@ -37,6 +37,12 @@ descriptions are written for models and are not covered (unless their text is sh
 
 - **Empty state:** what this area is · what fills it · the action. "No design document yet. The Designer creates it here
   when work begins, with an interactive mockup for each screen."
+  When the area is empty because something is switched off, say that first, with the switch: "Work mode is off. Once it
+  is on, the CTO creates a ticket for each Ready roadmap step. [Turn on]".
+- **Status words on a list row** (Build's tickets): the state as a status, not a bare verb — "Awaiting merge", "Needs
+  answer", "Input needed" (Linear's statuses), never "merge" or "answer" alone.
+- **Merge box states** (GitHub's): "Waiting for Security" (a required reviewer has not run) · "Merging is blocked" ·
+  "Ready to merge"; buttons "Merge without waiting…" / "Merge anyway…" (secondary, confirm) or "Approve and merge".
 - **Error:** what happened · what to do. "Couldn't load the roadmap. Check that the app is running, then retry." No raw
   stack traces, no internal codes in the sentence (machine `code` fields stay in the API).
 - **Refusal (a rule stopped an action):** the rule in plain words · how to proceed. "This step needs an approved spec
@@ -73,5 +79,5 @@ descriptions are written for models and are not covered (unless their text is sh
 ## Banned in UI text
 
 room · channel · conversation · group · discussion (say chat or chapter) · participant (say agent) · run · turn · epoch · node · root · payload · session id · seq · synthesis · synthesizer · participant id ·
-ticket id (except as data) · worktree (except in Build details) · endpoint · token (except usage tokens) · "the model"
+ticket id and branch names (except as labelled data: Summary › Details in a ticket) · bracketed ids in generated sentences (name the record by its title; agents get ids from structured fields) · worktree (except in Build details) · endpoint · token (except usage tokens) · "the model"
 (say the agent's role) · "LLM" · "AI" as a noun for an agent.

@@ -24,7 +24,7 @@ import { firstLine } from '../../conversationMap.ts';
 import { chapterDate } from '../../chapters.ts';
 import { scrollMotion } from '../../theme.ts';
 import { is } from '../../shortcuts.ts';
-import { NOTE_KEY, NOTE_MAX, clip, ctoState } from './shared.tsx';
+import { NOTE_KEY, NOTE_MAX, WorkModeOff, clip, ctoState } from './shared.tsx';
 import { toast } from '../../store.ts';
 
 export const CTO_WS = 'build-cto';
@@ -154,7 +154,7 @@ function CtoConversation({ cto, workMode, jumpToQuestions }: { cto: CtoView; wor
             </div>
           </div>
         </>) : (
-          <p className="hint bc-off">The CTO answers messages when Work mode is on (the switch in Build's header).</p>
+          <WorkModeOff className="bc-off" then="Once it is on, the CTO answers your messages and runs the tickets." />
         )}
       </div>
         </div>

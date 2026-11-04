@@ -13,7 +13,7 @@ import { indexTree } from '../Roadmap.tsx';
 import { is } from '../../shortcuts.ts';
 import { hasOpenLayer } from '../../ui/overlay/layers.ts';
 import { BUCKET_TITLE, STALE_AFTER_MS, isStale, ticketGroups, type TicketRow } from '../../buildModel.ts';
-import { PAUSE_LABEL, PHASE_LABEL, elapsed, useNow } from './shared.tsx';
+import { PAUSE_LABEL, PHASE_LABEL, WorkModeOff, elapsed, useNow } from './shared.tsx';
 import { agentName } from '../../teamModel.ts';
 import { TicketView, type TicketNav } from './TicketView.tsx';
 
@@ -48,6 +48,7 @@ export function TicketsView() {
   const nodes = useStore(s => s.work?.agents?.nodes) ?? NO_NODES;
   const items = useStore(s => s.inbox?.items) ?? NO_ITEMS;
   const open = useStore(s => s.workTicket);
+  const workMode = useStore(s => s.work?.agents?.workMode ?? false);
   const [filter, setFilter] = useState('');
   const groups = useMemo(() => ticketGroups(tickets, nodes, items), [tickets, nodes, items]);
   // A case-insensitive substring of the title (explicit; no ranking).
@@ -84,7 +85,9 @@ export function TicketsView() {
           <input className="control" type="search" value={filter} onChange={e => setFilter(e.target.value)} placeholder="Filter tickets" aria-label="Filter tickets by title" />
         </div>
         <div className="bt-scroll">
-          {tickets.length === 0 && <p className="hint bt-empty">No tickets yet. The CTO creates one for each <strong>Ready</strong> roadmap step.</p>}
+          {tickets.length === 0 && (workMode
+            ? <p className="hint bt-empty">No tickets yet. The CTO creates one for each <strong>Ready</strong> roadmap step.</p>
+            : <WorkModeOff className="bt-empty" then="Once it is on, the CTO creates a ticket for each Ready roadmap step." />)}
           {tickets.length > 0 && shown.length === 0 && <p className="hint bt-empty">No ticket title contains “{filter.trim()}”.</p>}
           {shown.map(g => (
             <section key={g.bucket} className="bt-group" aria-label={`${BUCKET_TITLE[g.bucket]}: ${g.rows.length}`}>
@@ -120,7 +123,7 @@ function useTicketKind(t: Ticket): FileIconKind {
   return node ? stepKind(node) : ticketKind(t.kind);
 }
 
-/** One ticket: state glyph, title, the action word; below, the active agent, how long it has run and the last event. */
+/** One ticket: state glyph, title; below, its Needs you status (else the active agent), how long it has run and the last event. */
 function Row({ r, selected, now }: { r: TicketRow; selected: boolean; now: number }) {
   const t = r.ticket;
   const kind = useTicketKind(t);
@@ -128,9 +131,11 @@ function Row({ r, selected, now }: { r: TicketRow; selected: boolean; now: numbe
   const sinceLast = now - Date.parse(r.last);
   const stale = isStale(r.bucket, r.last, now);
   const glyph = r.bucket === 'done' ? (t.state.phase === 'cancelled' ? 'stopped' : 'done') : r.bucket === 'needs' ? 'attention' : r.bucket === 'running' ? 'running' : 'idle';
+  // A Needs you row's status (amber, beside the row's amber dot) takes the first place on the second line: it says what
+  // the ticket waits for, as its status (Linear's), instead of a word beside the title.
   const second = r.bucket === 'done'
     ? [t.state.phase === 'merged' ? 'merged' : 'cancelled', sinceLast < 60_000 ? 'just now' : `${ago(sinceLast)} ago`]
-    : [r.agent ? agentName(r.agent) : t.state.paused ? PAUSE_LABEL[t.state.paused.reason] : PHASE_LABEL[t.state.phase],
+    : [r.word ? <strong className="bt-status">{r.word}</strong> : r.agent ? agentName(r.agent) : t.state.paused ? PAUSE_LABEL[t.state.paused.reason] : PHASE_LABEL[t.state.phase],
       t.state.output > 0 ? `output ${t.state.output}/3` : null,
       age !== null ? span(age) : null];
   return (
@@ -140,7 +145,6 @@ function Row({ r, selected, now }: { r: TicketRow; selected: boolean; now: numbe
         <span className="bt-row-line">
           <FileIcon kind={kind} />
           <span className="bt-title">{t.title}</span>
-          {r.word && <span className="bt-word">{r.word}</span>}
         </span>
         <span className="bt-row-meta">
           {second.filter(Boolean).map((s, i) => <span key={i}>{s}</span>)}

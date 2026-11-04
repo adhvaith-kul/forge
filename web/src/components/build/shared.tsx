@@ -5,7 +5,7 @@ import { attempt, openTicket, setWorkMode, toast, useStore } from '../../store.t
 import { REVIEW_ROLE_LABEL, TERMINAL_STATES, WORKER_ROLE_LABEL, type AgentNode, type MergeCard, type NodeState, type PauseReason, type ReviewRole, type Ticket, type TicketPhase, type WorkerRole } from '../../types.ts';
 import { MergeCardView } from '../Merge.tsx';
 import { EFFORT_LABEL } from '../../lib.ts';
-import { Dialog, LinkButton, confirmAction } from '../../ui/index.ts';
+import { Button, Dialog, EmptyState, LinkButton, confirmAction } from '../../ui/index.ts';
 
 // ------------------------------------------------------------------ fixed mappings (mirrors of server constants)
 
@@ -122,6 +122,19 @@ export function MergeDialog({ ticketId, onClose }: { ticketId: string; onClose: 
       {/* The full review (the diff, every required reviewer, the log) is the ticket in Build › Tickets. */}
       <div className="row"><span className="spacer" /><LinkButton size="sm" onClick={() => { onClose(); openTicket(ticketId); }}>Open the ticket with its changes</LinkButton></div>
     </Dialog>
+  );
+}
+
+/**
+ * Build's and the CTO's empty state while Work mode is off (explicit: the project's workMode): it says so first, then
+ * what starts once it is on, with Turn on (the header's switch, here where the owner is looking).
+ */
+export function WorkModeOff({ then, className }: { then: string; className?: string }) {
+  const [busy, setBusy] = useState(false);
+  const on = async () => { setBusy(true); await toggleWorkMode(true, 0); setBusy(false); };
+  return (
+    <EmptyState inline className={className} title="Work mode is off"
+      action={<Button size="sm" variant="primary" loading={busy} onClick={() => void on()}>Turn on</Button>}>{then}</EmptyState>
   );
 }
 

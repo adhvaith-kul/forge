@@ -34,13 +34,14 @@ test('Tickets: a 320px list with no "Needs you in Build" row (G15: the list\'s g
   assert.match(src, /is\('view\.close', e\) && open/);
 });
 
-test('a ticket: Linear\'s header stepper, Conductor\'s one-line merge bar (reasons folded, the note only after Send back), GitHub\'s 40px tabs with counts', () => {
+test('a ticket: Linear\'s header stepper, GitHub\'s merge box in a one-line bar (each check on its own line, the green button only when ready, the note only after Send back), GitHub\'s 40px tabs with counts', () => {
   const src = read('components/build/TicketView.tsx');
   assert.match(src, /\{nav\.index \+ 1\} \/ \{nav\.total\}/);
-  assert.match(src, /<strong className="tv-need-kind">Ready to merge<\/strong>/);
-  assert.match(src, /aria-expanded=\{reasons\} onClick=\{\(\) => setReasons\(v => !v\)\}>\{n\} reason/);
+  assert.match(src, /<strong className="tv-need-kind">\{mergeBoxTitle\(box\)\}<\/strong>/);
+  assert.match(src, /<ul className="tv-checks" aria-label="Checks, reviews and reasons">/);
   assert.match(src, /\{sending && \(\s*<form className="tv-need-more tv-sendback"/);
-  assert.match(src, /variant="positive" loading=\{busy && !sending\} disabled=\{busy\} onClick=\{\(\) => void approve\(\)\}>Approve and merge<\/Button>/);
+  assert.match(src, /\{ready\s*\? <Button size="sm" variant="positive" loading=\{busy && !sending\} disabled=\{busy\} onClick=\{\(\) => void approve\(\)\}>Approve and merge<\/Button>/);
+  assert.match(src, /'Merge without waiting…' : 'Merge anyway…'/);
   assert.match(src, /label: <>Changes\{count\(files\)\}<\/>/);
   const css = read('styles/build.css');
   assert.match(rule(css, '.tv-need-line'), /min-height: 44px/);

@@ -24,13 +24,14 @@
 //     chapter with messages.
 // Build (Phase 4), at each width × mode with overlay scrollbars, against the seeded ticket that waits for a merge:
 //   - the ticket list is 320px; its filter bar 45px; the ticket's tabs 40px (GitHub's); the decision bar's merge line is
-//     one 44px line with Send back and Approve and merge inside the ticket's right edge (Conductor's bar);
+//     one 44px line with Send back and the merge button inside the ticket's right edge (Conductor's bar);
 //   - Changes: diff rows 24px of 12px mono, file headers 44px and sticky; the file tree (320px, 32px rows) only where
 //     the ticket is ≥ 960px wide;
 //   - Agents: table rows and the sticky header row 32px, the table ≤ 1280px; the transcript a 50% reading panel
 //     (360–760px); the CTO's Decisions · Notes a 320px panel with 32px rows; panel headers 45px with 28px controls.
 //   - the Build header with a ticket open (the most crowded header) folds without overlap, without and with a run of
-//     the product in progress (a real run started in the playground).
+//     the product in progress (a real run started in the playground), also at 1100px, where the Run control still
+//     shows its words (one Run control everywhere).
 // Options (env): CHROME=<path to Chrome>, SKIP_BUILD=1 measures the existing web/dist, SHOTS=<dir> saves a screenshot
 // per case. Exits 1 and lists every failure when a rule breaks.
 import { spawn, spawnSync } from 'node:child_process';
@@ -391,7 +392,7 @@ try {
         h(m.filter?.h, 45, 'the list\'s filter bar');
         h(m.tabs?.h, 40, 'the ticket tabs');
         h(m.line?.h, 44, 'the merge decision line');
-        if (m.acts.length !== 2) fail(`the merge line has ${m.acts.length} actions (expected Send back and Approve and merge)`);
+        if (m.acts.length !== 2) fail(`the merge line has ${m.acts.length} actions (expected Send back and the merge button)`);
         for (const a of m.acts) if (a.r > m.tv.r + TOL || a.t < m.line.t - TOL || a.t + a.h > m.line.t + m.line.h + TOL) fail(`a merge action ${a.l.toFixed(1)}–${a.r.toFixed(1)} leaves the line`);
         if (!m.rows.length) fail('no diff rows'); else for (const x of m.rows) if (!near(x, 24)) { fail(`a diff row is ${x.toFixed(1)}px (expected 24)`); break; }
         h(m.code, 12, 'diff code');
@@ -435,6 +436,18 @@ try {
       if (SHOTS) fs.writeFileSync(path.join(SHOTS, `${name.replaceAll(' ', '-')}.png`), Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
     }
   }
+  // The Build header at 1100 (below the other widths' folds), without a run: no overlap, the Run control keeps its word.
+  if (awaiting) for (const mode of MODES) {
+    await send('Emulation.setDeviceMetricsOverride', { width: 1100, height: HEIGHT, deviceScaleFactor: 1, mobile: false });
+    await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: mode }] });
+    const name = `build 1100 ${mode} ticket, no run`;
+    await load(buildUrl(`tickets/t/${encodeURIComponent(awaiting.id)}`), '.cd-line');
+    const hd = await evaluate(HEAD);
+    cases++;
+    checkHead(name, hd);
+    if (!(await evaluate(`(() => { const l = document.querySelector('.page-head .run-ctl .run-ctl-label'); return !!l && l.getClientRects().length > 0; })()`))) failures.push(`${name}: the Run control lost its word (one Run control everywhere)`);
+    if (SHOTS) fs.writeFileSync(path.join(SHOTS, `${name.replaceAll(' ', '-').replaceAll(',', '')}.png`), Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
+  }
   // The Build header with a run of the product in progress (a real process: the playground runs it like the app does).
   if (awaiting) {
     const pid = encodeURIComponent(projectId);
@@ -443,7 +456,7 @@ try {
     let state = null;
     for (let i = 0; i < 100 && state !== 'running'; i++) { await sleep(150); state = (await api(`/projects/${pid}/run`)).targets?.find(t => t.target === 'main')?.state ?? null; }
     if (state !== 'running') failures.push(`build header with a run: the run did not start (${state})`);
-    for (const w of WIDTHS) for (const mode of MODES) {
+    for (const w of [1100, ...WIDTHS]) for (const mode of MODES) {
       await send('Emulation.setDeviceMetricsOverride', { width: w, height: HEIGHT, deviceScaleFactor: 1, mobile: false });
       await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: mode }] });
       const name = `build ${w} ${mode} ticket, run in progress`;

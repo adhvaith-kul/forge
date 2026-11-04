@@ -98,3 +98,12 @@ export function toInput(f: RunForm): RunConfigInput {
 
 /** An argv list as one readable line: arguments with spaces are shown in quotes (display only; never parsed back). */
 export const argvText = (argv: string[]) => argv.map(a => (/\s/.test(a) || a === '' ? JSON.stringify(a) : a)).join(' ');
+
+/**
+ * The setup form's live preview of what runs (read-only, A19): the command's lines joined as argvText shows them, and the
+ * folder (empty = the repository root). Null while there is no program yet. Nothing is parsed: each line stays one argument.
+ */
+export function runsPreview(command: string, cwd: string): { command: string; folder: string | null } | null {
+  const argv = argvOf(command);
+  return argv.length ? { command: argvText(argv), folder: cwd.trim() || null } : null;
+}

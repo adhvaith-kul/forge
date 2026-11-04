@@ -13,7 +13,7 @@ import { api } from '../api.ts';
 import { attempt, loadInbox, toast, useStore } from '../store.ts';
 import { closeRunPanel, loadLog, loadRun, openRunPanel, putStatus, setRunTarget, useRun } from '../runStore.ts';
 import {
-  LOG_STICK_PX, RUN_STATE_LABEL, argvText, formOf, formProblems, headerRun, isActive, targetLabel, toInput, type RunForm,
+  LOG_STICK_PX, RUN_STATE_LABEL, argvText, formOf, formProblems, headerRun, isActive, runsPreview, targetLabel, toInput, type RunForm,
 } from '../runModel.ts';
 import type { ProductRunStatus, RunConfig, RunConfigProposal, RunTarget } from '../types.ts';
 import { Banner, Button, Checkbox, EmptyState, Field, Icon, IconButton, Select, Status, confirmAction, cx, type StatusKind } from '../ui/index.ts';
@@ -270,6 +270,20 @@ export function ProposalCard({ p }: { p: RunConfigProposal }) {
   );
 }
 
+/**
+ * "Runs: npm run dev in web" — what a command field and the folder make, live and read-only (runModel.runsPreview); the
+ * setup command's says "Runs first:".
+ */
+function RunsPreview({ command, cwd, label = 'Runs' }: { command: string; cwd: string; label?: string }) {
+  const p = runsPreview(command, cwd);
+  if (!p) return null;
+  return (
+    <output className="run-preview" aria-label={`What ${label === 'Runs' ? 'runs' : 'runs first'}`}>
+      {label}: <code>{p.command}</code> in {p.folder ? <code>{p.folder}</code> : 'the repository root'}
+    </output>
+  );
+}
+
 /** The configuration form: one field per configuration field; the server's validation message is shown above Save. */
 function RunConfigForm({ pid, config, onDone }: { pid: string; config: RunConfig | null; onDone: () => void }) {
   const [f, setF] = useState<RunForm>(() => formOf(config));
@@ -303,6 +317,7 @@ function RunConfigForm({ pid, config, onDone }: { pid: string; config: RunConfig
       <Field label="Command" error={err('command')} hint="One argument per line, the program first (looked up on PATH). No shell runs: no quotes, pipes or $VARIABLES.">
         <textarea className="control mono" rows={3} value={f.command} onChange={e => set({ command: e.target.value })} placeholder={'npm\nrun\ndev'} spellCheck={false} />
       </Field>
+      <RunsPreview command={f.command} cwd={f.cwd} />
       <Field label="Folder" hint="Inside the repository, e.g. web; empty = the repository root.">
         <input className="control mono" value={f.cwd} onChange={e => set({ cwd: e.target.value })} spellCheck={false} />
       </Field>
@@ -327,6 +342,7 @@ function RunConfigForm({ pid, config, onDone }: { pid: string; config: RunConfig
       <Field label="Setup command (optional)" hint="One argument per line; runs before start when the commit or the setup changed (e.g. npm, install).">
         <textarea className="control mono" rows={2} value={f.setup} onChange={e => set({ setup: e.target.value })} spellCheck={false} />
       </Field>
+      <RunsPreview command={f.setup} cwd={f.cwd} label="Runs first" />
       <Field label="Setup time limit (seconds)" error={err('setupTimeoutSec')}>
         <input className="control num" inputMode="numeric" value={f.setupTimeoutSec} onChange={e => set({ setupTimeoutSec: e.target.value })} />
       </Field>
