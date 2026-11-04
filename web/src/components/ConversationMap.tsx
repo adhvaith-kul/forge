@@ -15,7 +15,7 @@ import { chapterDate, chapterTitle, dividerParts } from '../chapters.ts';
 import { buildMap, stepTurn, turnCount, type ChapterTurns, type MapTurn, type TurnPosition } from '../conversationMap.ts';
 import { is } from '../shortcuts.ts';
 import { scrollMotion } from '../theme.ts';
-import { timeLabel } from '../lib.ts';
+import { clockTime, timeLabel } from '../lib.ts';
 import { scrollToMessage } from './MessageItem.tsx';
 
 interface Props {
@@ -200,7 +200,7 @@ export function MapRail({ scroller, groups, onJump }: { scroller: RefObject<HTML
               // The time as the message header says it (with the day when it is not today).
               const time = timeLabel(t.createdAt);
               // The tip: "<group title> · <group date> · <time>" (the message's own day too when it differs), then its first line.
-              const clock = new Date(t.createdAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+              const clock = clockTime(t.createdAt);
               const at = chapterDate(t.createdAt) === g.day ? clock : `${chapterDate(t.createdAt)}, ${clock}`;
               return (
                 <RowButton key={t.id} className={cx('cm-tick', litSet.has(t.id) && 'is-lit')} tabIndex={t.id === tabStop ? 0 : -1}

@@ -503,10 +503,13 @@ export class Store {
   }
 }
 
+/** Month names as docs/COPY.md writes dates ("3 Sep", never the en-GB locale's "Sept"). */
+export const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
 /** Deterministic default name when the owner gives no topic: "Discussion · 29 Oct, 14:05" (local time). */
 export function defaultDiscussionName(at: Date): string {
   const day = at.getDate();
-  const month = at.toLocaleString('en-GB', { month: 'short' });
+  const month = MONTHS[at.getMonth()];
   const hh = String(at.getHours()).padStart(2, '0');
   const mm = String(at.getMinutes()).padStart(2, '0');
   return `Discussion · ${day} ${month}, ${hh}:${mm}`;
