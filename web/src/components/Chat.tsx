@@ -73,11 +73,13 @@ function DefineRoom(actions: ChatActions) {
   const hasOutput = useStore(s => s.docs.length > 0);
   const layout = useChatView(id, hasOutput);
   const roomDoc = useStore(s => s.docs.find(d => d.id === s.roomDocId) ?? null);
+  // The spec is prose (the box floats over it in full view); with the Notes panel beside it, it docks (A1).
+  const notesOpen = useStore(s => s.sectionNotesOpen);
   const chip = specChip(roomDoc);
   return (
     <main className="chat page-main" aria-label="Define">
       <RoomHeader stage="define" actions={actions} conversationVisible={layout.shown !== 'output'} extra={<OutputChip id={id} hasOutput={hasOutput} {...chip} />} />
-      <ChatLayout id={id} hasOutput={hasOutput} outputLabel="Spec"
+      <ChatLayout id={id} hasOutput={hasOutput} prose={!notesOpen} outputLabel="Spec"
         output={<SpecWorkspace />}
         conversation={<RoomConversation onProviders={actions.onProviders} welcome={<DefineWelcome />} />} />
     </main>

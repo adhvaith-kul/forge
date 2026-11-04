@@ -45,9 +45,12 @@ descriptions are written for models and are not covered (unless their text is sh
 - **Hints add information or say nothing.** No hint restates the control or the list beside it ("Ready is set with Mark
   Ready below", "every gate passes" over a list of ✓, "Items you add are approved"). A clause that quotes a value
   appears only when the value is there: never `("")`.
-- **Confirm prompt:** title states the action as a question ("Turn off Work mode?"); body states the consequence; the
-  confirm button repeats the verb ("Turn off"), never "Yes".
-- **Toast:** past tense, short: "Settings saved", "Merge approved".
+- **Confirm prompt:** title states the action as a question ("Delete this note?"); body states the consequence; the
+  confirm button repeats the verb ("Delete"), never "Yes". Prefer Undo to a confirm when the action can be taken
+  back: Work mode off, Approve vN and Confirm act at once with Undo in their toast ("Turn off Work mode?" is gone).
+- **Toast:** past tense, short: "Settings saved", "Merge approved". With Undo: the done fact, then the one button
+  "Undo" ("Approved v4  Undo", "Work mode off · 2 agents stopped  Undo", "Chapter confirmed  Undo"); after Undo, the
+  reverted fact ("Approval of v4 undone", "Work mode on").
 
 ## Glossary (user-facing terms)
 

@@ -158,6 +158,11 @@ export interface ChatLayoutProps {
   id: string;
   /** false: the stage has no output yet (e.g. no spec written): chat view, whatever view is saved. */
   hasOutput?: boolean;
+  /**
+   * The output is prose (a document alone): in full view the message box floats over it and its scroll area ends with
+   * the box's height (ChatGPT's canvas). Otherwise (tables, boards, panels) the output docks: it ends at the box's top.
+   */
+  prose?: boolean;
   conversation: ReactNode;
   output: ReactNode;
   /** What the output is ("Spec", "Screens", "Roadmap"): names the pane and its buttons. */
@@ -169,7 +174,7 @@ export interface ChatLayoutProps {
   className?: string;
 }
 
-export function ChatLayout({ id, hasOutput = true, conversation, output, outputLabel, outputBar, outputActions, className }: ChatLayoutProps) {
+export function ChatLayout({ id, hasOutput = true, prose = false, conversation, output, outputLabel, outputBar, outputActions, className }: ChatLayoutProps) {
   const v = useChatView(id, hasOutput);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const [root, setRoot] = useState<HTMLDivElement | null>(null);
@@ -222,7 +227,7 @@ export function ChatLayout({ id, hasOutput = true, conversation, output, outputL
   const barSlot = useMemo(() => ({ slot }), [slot]);
   return (
     // ui-allow: the output's share is the owner's dragged value (dynamic geometry)
-    <div ref={el => { rootRef.current = el; setRoot(el); }} className={cx('cl', `is-${shown}`, drag !== null && 'is-dragging', className)} style={{ '--cl-share': String(share) } as CSSProperties}>
+    <div ref={el => { rootRef.current = el; setRoot(el); }} className={cx('cl', `is-${shown}`, prose && 'is-prose', drag !== null && 'is-dragging', className)} style={{ '--cl-share': String(share) } as CSSProperties}>
       <section className="cl-chat" aria-label="Conversation">{conversation}</section>
       {shown === 'split' && (
         <div className="cl-handle" role="separator" aria-orientation="vertical" aria-label={`Resize the ${label}`}

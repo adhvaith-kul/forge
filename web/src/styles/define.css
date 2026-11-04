@@ -81,6 +81,10 @@
   .doc-notes-layout.has-notes { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) minmax(0, 1fr); }
   .doc-notes-layout .doc-notes-panel { border-left: 0; border-top: 1px solid var(--line); }
 }
+/* The document bar's folds (one row at every width; check:layout measures it): under a 900px output Notes keeps its
+   icon and count; under 680px the state chip leaves too (Approve vN still names the version). */
+@container cl-out (max-width: 899px) { .doc-notes-btn .design-notes-word { display: none; } }
+@container cl-out (max-width: 679px) { .cl-bar-slot > .status { display: none; } .cl-bar-slot > .doc-select { min-width: 6ch; } .cl-bar-main:has(> .cl-bar-slot > .doc-select) { gap: 6px; } }
 /* A stage's document read by sections (Design's Document, Plan's Technical design): the same blocks as the spec. */
 .doc-sections.spec-text { padding-top: 0; }
 /* A chip's sections: marked briefly where the spec scrolled to. */

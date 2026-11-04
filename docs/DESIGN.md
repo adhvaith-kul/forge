@@ -632,8 +632,12 @@ views (`ChatView`):
   just above it in chat and split view (ChatGPT's suggestions); in full view the starters leave the layout, so the box
   floats alone over the document. `check:layout` measures every view.
 - **Toasts and full view:** ChatLayout measures the message box; the toast stack sits 16px above its top
-  (`--toast-bottom` on the root), and in full view each output's scroll area ends with the box's height plus 32px
-  (`--cl-foot`), so the last lines scroll clear of the floating box.
+  (`--toast-bottom` on the root). **Full view and the box (A1):** a prose output (`prose`: the spec, Design's Document,
+  the Technical design — each without its Notes panel) lets the box float, and its scroll area ends with the box's
+  height plus 32px (`--cl-foot`), so the last lines scroll clear of it (ChatGPT's canvas). Tables, boards and panels
+  (Plan's roadmap and an item's details, Design's screens and notes, a document with its Notes panel) **dock**: the
+  output ends at the box's top, so no row, frame or panel bottom is ever under it. `check:layout` asserts both in full
+  view, at 1100px (split shows as full view) and with Plan's rows and details open.
 - **No remount:** both panes keep their place in the React tree and CSS grid areas place them, so scroll positions and a
   half-written message survive a change of view. The view and the split are remembered per **project and stage** (id
   `<project>.<stage>`, localStorage `al.chat.<id>`; `chatView.ts parseChatPref`), so one project's view never opens in
@@ -830,6 +834,19 @@ it, the "isn't ready" banner above the chat leaves those accounts out (one place
 - **Toasts** (`toast()`): dark chips stacked at the bottom-right, 16px from the edges, at most 360px wide, newest at the
   bottom, at most three; each leaves after 5s; the same message is not stacked twice. On a page with a conversation the
   stack sits 16px above the message box's measured top (`--toast-bottom`, set by ChatLayout).
+- **Undo (A5; Linear's and Gmail's undo toast):** a one-click action that is hard to take back acts at once and shows a
+  toast with an outlined **Undo** for `UNDO_WINDOW_MS` (10s, `store.ts`; the server allows the same window plus 5s for the
+  request, `server/core/approvals.ts`). `toastUndo(text, undo)`; a refusal comes back as an error toast with its reason.
+  - **Approve vN** (the spec, a stage document, Version history, the Inbox: `store.approveVersion`): every approval is
+    recorded (`document_approvals`, migration 32) with what it replaced; Undo restores exactly that — the earlier
+    approved version (or none) and the version's own status. Refused, with the reason, when something newer depends on
+    it: a later approval in the project, a roadmap step moved into Specified, Designed or Ready, a new ticket, or a
+    design document (its approval also approves screens; Approve design… has no Undo). Approvals before migration 32
+    have no record and no Undo.
+  - **Confirm a chapter's title** (the Inbox, the room's confirm bar; `confirmChapterWithUndo`): Undo returns the
+    chapter to "to confirm" with its title and summary from before (`chapter_confirmations`).
+  - **Work mode off** (Build's switch): acts at once — Undo turns it back on. Undo replaced the "Turn off Work mode?"
+    confirm.
 
 ## Pages: the stages
 Every stage puts its CSS in `web/src/styles/<stage>.css` (imported once in `main.tsx`). Rules: the output is the
@@ -852,12 +869,16 @@ const ws = CHAT_LAYOUTS.define;
 ### Define: spec and chat (`components/Spec.tsx`, `styles/define.css`)
 No views: the output is the spec. Its one bar (G7 — the old Needs-you strip, document line and changes bar are gone):
 ```
-Assessment engine spec ▾  ● Draft v4  3 changed ▾                 Review changes  [Approve v4]  ⋯  ⤢  ✕
+Assessment engine spec ▾  ● Draft v4  3 changed ▾     Notes 2  Review changes  Edit  [Approve v4]  ⋯  ⤢  ✕
 Outline                 Assessment engine — specification
   Goals                 Goals …
   Data model        ●  ┃ Data model                                   Changed in v4
 ```
-- The document is the room's document (`groups.document_id`), first in the switcher; ⋯ has Edit, Rename,
+- **One bar order for every document (A4):** `[Name ▾] [● Draft vN] [n changed] … [Notes n] [Review changes] [Edit]
+  [Approve vN] [⋯]` — the spec, Design's Document and Plan's Technical design alike (`DocSections.tsx` holds the shared
+  parts). Edit is a button (it toggles to "Done editing"), never only in ⋯; a stage document's "Changes since vN | Full"
+  switch is the Review changes toggle (on by default there, D4).
+- The document is the room's document (`groups.document_id`), first in the switcher; ⋯ has Rename,
   "Use as this chat's document" for another one, history, export, restore. **Approve vN** is the green `positive`
   button and the page's one strong action; in chat view the header's chip says `Spec v4 · Draft ●`.
 - Changed sections come only from the server's per-version records (`detail.changes`), matched to headings by exact
@@ -868,9 +889,22 @@ Outline                 Assessment engine — specification
   and marks them briefly; it never replaces the spec with a diff.
 - What else waits for the owner in Define is answered where it was asked (decision cards in the chat, the chapter's
   confirm bar) and counted in the sidebar and the Inbox — not repeated over the spec.
-- Documents (`components/Documents.tsx`) show one line: the title is the document picker, the status one fact from
-  `docStatus`, Edit, Approve, ⋯ (Rename, Version history, the approved version, export, restore). Inside a
-  stage's output that line is part of the output's bar (Design's Document, Plan's Technical design).
+- Documents (`components/Documents.tsx`) show one line in the same order: the title is the document picker, the status
+  one fact from `docStatus`, n changed, Notes n, Review changes, Edit, Approve vN, ⋯ (Rename, Version history, the
+  approved version, export, restore). Inside a stage's output that line is part of the output's bar (Design's Document,
+  Plan's Technical design), and the text is read by sections like the spec's.
+- **Section links (B4a; GitHub's heading anchors):** each section has an anchor (`specSections.ts sectionSlugs`: the
+  heading's text without emphasis and code marks, lowercased, every character but letters, digits, spaces, hyphens
+  and underscores removed, spaces → hyphens, repeats "-1", "-2"…). Hovering (or focusing) a heading or an outline row
+  shows **Copy link** → `/p/<project>/<stage>?doc=<document>#<anchor>`; opening it opens the stage on that document,
+  scrolled to the section (a toast says so when the section is gone).
+- **Notes on sections (B4b; Figma's comments, Design's Notes panel):** on the spec and the technical design
+  (`NOTE_KINDS`), a heading's **Add note** opens the Notes panel (320px beside the document; below it in an output
+  under 720px) with a box on that section; a section with open notes shows their count at its heading. **Notes n** in
+  the bar toggles the panel (remembered). Notes are open until resolved: by you (✓, Reopen on a resolved one), or by
+  the stage's lead agent, who sees the open notes in its turn note and resolves one with `resolve_note` and a
+  one-line resolution (shown under the note). Server: `section_notes` (migration 32), by exact heading path and the
+  version written on; `/documents/:id/notes/sections`, `/section-notes/:id`.
 - **No documents by hand (owner, 2026-11-03):** documents come only from the stage's lead agent (single writer); the
   owner edits, renames and approves them. There is no New document anywhere; the empty spec says only "No spec yet ·
   <Lead>, the lead agent, writes it here." (`POST /projects/:id/documents` refuses with 403.) Sources and references

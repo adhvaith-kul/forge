@@ -22,6 +22,10 @@
 //     are never clipped (only the object segment truncates; the other parts fold by container rules);
 //   - an empty chapter in full view: the message box sits at the bottom of the pane (nothing hidden under it), as in a
 //     chapter with messages.
+//   - A1, full view (also at 1100px, where split shows as full view, and Plan with every row and an item's details
+//     open): nothing scrollable ends under the floating message box. Tables, boards and panels dock — every scroll area
+//     of the output ends at or above the box's top; prose (.cl.is-prose: the spec, Design's Document, the Technical
+//     design) floats — scrolled to its end, each scroll area's last content ends above the box's top.
 // Build (Phase 4), at each width × mode with overlay scrollbars, against the seeded ticket that waits for a merge:
 //   - the ticket list is 320px; its filter bar 45px; the ticket's tabs 40px (GitHub's); the decision bar's merge line is
 //     one 44px line with Send back and Approve and merge inside the ticket's right edge (Conductor's bar);
@@ -187,6 +191,44 @@ const MEASURE = `(() => {
   };
 })()`;
 
+// Runs in the page (A1): each scroll area of the open output, scrolled to its end — its bottom edge and its content's
+// last edge (the lowest box among its own descendants, not those of a nested scroll area) — and the message box's top.
+const CLEAR = `(async () => {
+  const q = s => document.querySelector(s);
+  const box = q('.cl.is-output .cl-chat .composer-box');
+  if (!box) return null;
+  const top = box.getBoundingClientRect().top, bl = box.getBoundingClientRect().left, br = box.getBoundingClientRect().right;
+  const scrolls = [...document.querySelectorAll('.cl-output-body *')].filter(e => {
+    const st = getComputedStyle(e);
+    return /auto|scroll/.test(st.overflowY) && e.getClientRects().length > 0 && e.clientHeight > 0;
+  });
+  for (const e of scrolls) e.scrollTop = e.scrollHeight;
+  await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+  const owner = el => { let p = el.parentElement; while (p && !scrolls.includes(p)) p = p.parentElement; return p; };
+  const out = scrolls.map(e => {
+    const r = e.getBoundingClientRect();
+    let end = r.top;
+    for (const d of e.querySelectorAll('*')) {
+      // A nested scroll area is measured on its own (its box is a viewport, not content).
+      if (owner(d) !== e || scrolls.includes(d) || d.getClientRects().length === 0) continue;
+      // Where its content ends: its box less its bottom padding (the space a prose page reserves for the box is no content).
+      const b = d.getBoundingClientRect();
+      if (b.height > 0 && b.width > 0) end = Math.max(end, b.bottom - parseFloat(getComputedStyle(d).paddingBottom) - parseFloat(getComputedStyle(d).borderBottomWidth));
+    }
+    return { name: (e.className || e.tagName).toString().split(' ')[0], bottom: r.bottom, end, overlaps: r.right > bl && r.left < br };
+  });
+  return { top, prose: !!q('.cl.is-prose'), scrolls: out };
+})()`;
+/** A1: nothing scrollable ends under the floating box (docked outputs end above it; prose content scrolls clear of it). */
+function checkClear(name, c) {
+  if (!c) return failures.push(`${name}: no floating message box in full view`);
+  const f = x => x.toFixed(1);
+  for (const s of c.scrolls) {
+    if (!c.prose && s.bottom > c.top + TOL) { failures.push(`${name}: the scroll area ${s.name} ends at ${f(s.bottom)}px, under the message box (top ${f(c.top)}px)`); break; }
+    if (s.overlaps && s.end > c.top + TOL) { failures.push(`${name}: ${s.name}'s last content ends at ${f(s.end)}px, under the message box (top ${f(c.top)}px), scrolled to its end`); break; }
+  }
+}
+
 const failures = [];
 let cases = 0;
 const near = (a, b) => Math.abs(a - b) <= TOL;
@@ -274,6 +316,7 @@ try {
           check(name, m, view, view === 'output');
           checkOutput(name, m, view);
           checkHead(name, m.head);
+          if (view === 'output') checkClear(name, await evaluate(CLEAR));
           if (SHOTS) { fs.mkdirSync(SHOTS, { recursive: true }); fs.writeFileSync(path.join(SHOTS, `${name.replaceAll(' ', '-')}.png`), Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64')); }
         }
         // The outputs' other views (a saved view choice the store reads at start): Design's Document and Plan's
@@ -286,6 +329,7 @@ try {
           const m = await evaluate(MEASURE);
           cases++;
           checkOutput(name, m, view);
+          if (view === 'output') checkClear(name, await evaluate(CLEAR));
           if (m.tab !== { document: 'Document', tech: 'Technical design' }[value]) failures.push(`${name}: the saved view did not open (tab: ${m.tab})`);
           await evaluate(`localStorage.removeItem('al.${key}'); true`);
           if (SHOTS) fs.writeFileSync(path.join(SHOTS, `${name.replaceAll(' ', '-')}.png`), Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
@@ -297,6 +341,35 @@ try {
         else if (!m.col) failures.push(`${name}: no column (.conv-col)`);
         if (SHOTS) fs.writeFileSync(path.join(SHOTS, `${name.replaceAll(' ', '-')}.png`), Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
       }
+    }
+  }
+  // A1 at 1100px (split shows as full view) and Plan with every row and an item's details open, in full view.
+  await setBars(0);
+  for (const mode of MODES) {
+    await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: mode }] });
+    await send('Emulation.setDeviceMetricsOverride', { width: 1100, height: HEIGHT, deviceScaleFactor: 1, mobile: false });
+    for (const room of ROOMS) {
+      await evaluate(`localStorage.setItem('al.chat.${projectId}.${room}', JSON.stringify({ view: 'split', share: 0.618 })); true`);
+      const name = `${room} split-as-full 1100 ${mode}`;
+      await load(roomUrl[room], '.composer-box');
+      cases++;
+      if (!(await evaluate(`document.querySelector('.cl')?.classList.contains('is-output')`))) failures.push(`${name}: split did not show as full view`);
+      checkClear(name, await evaluate(CLEAR));
+      if (SHOTS) fs.writeFileSync(path.join(SHOTS, `${name.replaceAll(' ', '-')}.png`), Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
+    }
+    for (const w of [1100, 1440]) {
+      await send('Emulation.setDeviceMetricsOverride', { width: w, height: HEIGHT, deviceScaleFactor: 1, mobile: false });
+      await evaluate(`localStorage.setItem('al.chat.${projectId}.plan', JSON.stringify({ view: 'output', share: 0.618 })); true`);
+      const name = `plan all rows with details ${w} ${mode}`;
+      await load(roomUrl.plan, '.composer-box');
+      await evaluate(`[...document.querySelectorAll('.cl-bar [role="radio"]')].find(b => b.textContent.trim() === 'All')?.click(); true`);
+      await sleep(300);
+      await evaluate(`document.querySelector('.cl-output .pl-row[aria-level]:not(.is-parent)')?.click(); true`);
+      for (let i = 0; i < 20 && !(await evaluate(`!!document.querySelector('.pl-details')`)); i++) await sleep(100);
+      cases++;
+      if (!(await evaluate(`!!document.querySelector('.pl-details')`))) failures.push(`${name}: no item details open`);
+      checkClear(name, await evaluate(CLEAR));
+      if (SHOTS) fs.writeFileSync(path.join(SHOTS, `${name.replaceAll(' ', '-')}.png`), Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
     }
   }
   const api = (p, init) => fetch(base + '/api' + p, { ...init, headers: { 'x-al-token': token, 'content-type': 'application/json', ...init?.headers } }).then(r => r.json());
@@ -470,4 +543,4 @@ if (failures.length) {
   for (const f of failures) console.log('  ' + f);
   process.exit(1);
 }
-console.log(`✓ layout: ${cases} cases (3 widths × 3 views × 2 modes × 2 scrollbar kinds, Define/Design/Plan, their other output views, and the CTO; an empty chapter in every view; two attached files; Build's tickets, diff, agents and panels, and its header with and without a run) — all edges agree; outputs within the 90px chrome budget, one-row bars, one strong action; header parts never overlap`);
+console.log(`✓ layout: ${cases} cases (3 widths × 3 views × 2 modes × 2 scrollbar kinds, Define/Design/Plan, their other output views, and the CTO; an empty chapter in every view; two attached files; Build's tickets, diff, agents and panels, and its header with and without a run; A1: nothing scrollable ends under the floating box, also at 1100px and with Plan's details) — all edges agree; outputs within the 90px chrome budget, one-row bars, one strong action; header parts never overlap`);

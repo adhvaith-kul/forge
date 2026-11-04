@@ -163,7 +163,7 @@ export function NotesButton({ documentId }: { documentId: string }) {
   const open = useStore(s => s.sectionNotesOpen);
   const count = useStore(s => (s.sectionNotes?.documentId === documentId ? s.sectionNotes.notes.filter(n => n.status === 'open').length : 0));
   return (
-    <Button size="sm" pressed={open} className="design-notes-btn" onClick={() => setSectionNotesOpen(!open)}
+    <Button size="sm" pressed={open} className="design-notes-btn doc-notes-btn" onClick={() => setSectionNotesOpen(!open)}
       aria-label={`Notes${count ? `, ${count} open` : ''}`} data-tip={open ? 'Hide the notes' : 'Your notes on sections; the lead agent sees the open ones'}>
       <Icon name="note" size={14} /><span className="design-notes-word">Notes</span>{count > 0 && <span className="seg-count">{count}</span>}
     </Button>
