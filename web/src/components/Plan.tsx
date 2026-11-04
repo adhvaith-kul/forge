@@ -863,7 +863,7 @@ function StatusControl({ node: n, ticket, blocked }: { node: RoadmapNode; ticket
     body = <>
       <Select label="Status" size="sm" value={n.status} onChange={v => void set(v)}
         options={opts.map(s => ({ value: s, label: `${glyph(n.level, s)} ${STATUS_LABEL[s]}`, text: STATUS_LABEL[s] }))} />
-      <span className="hint">{n.status === 'dropped' ? 'Not built.' : 'Ready is set with Mark Ready below.'}</span>
+      {n.status === 'dropped' && <span className="hint">Not built.</span>}
     </>;
   } else if (n.status === 'ready') {
     const back: RoadmapStatus = n.hasUi ? 'designed' : 'specified';
@@ -902,7 +902,7 @@ function PathToReady({ node: n, r, onEditAcceptance, onTab, strong }: { node: Ro
   const open = r.steps.filter(s => !s.passed).length;
   return (
     <section className="pl-section" aria-label="Path to Ready">
-      <div className="pl-h-row"><h4 className="pl-h">Path to Ready</h4><span className="hint">{open ? `${open} to go` : 'every gate passes'}</span></div>
+      <div className="pl-h-row"><h4 className="pl-h">Path to Ready</h4>{open > 0 && <span className="hint">{open} to go</span>}</div>
       <ul className="pl-steps">
         {r.steps.map(s => <StepRow key={s.key} step={s} node={n} onEditAcceptance={onEditAcceptance} onTab={onTab} />)}
       </ul>

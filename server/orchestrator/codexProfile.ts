@@ -95,7 +95,7 @@ export function codexRefusalReason(s: Pick<CodexProfileStatus, 'state' | 'detail
   switch (s.state) {
     case 'signed_in': return undefined;
     case 'not_signed_in': return `Codex for agents isn't signed in. Assembly Line runs Codex agents on its own Codex profile, never your personal one. ${where}`;
-    case 'other_login': return `Codex for agents is signed in without a ChatGPT plan ("${s.detail ?? ''}"); Codex agents run only on a ChatGPT plan. Sign out and sign in again at Settings › Accounts › Codex for agents.`;
+    case 'other_login': return `Codex for agents is signed in without a ChatGPT plan${s.detail ? ` ("${s.detail}")` : ''}; Codex agents run only on a ChatGPT plan. Sign out and sign in again at Settings › Accounts › Codex for agents.`;
     case 'cli_missing': return `The Codex CLI was not found ("${bin}"). Install Codex to run Codex agents.`;
     case 'error': return `Could not check the Codex for agents sign-in: ${s.detail ?? 'unknown error'}`;
   }
