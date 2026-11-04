@@ -42,6 +42,9 @@ descriptions are written for models and are not covered (unless their text is sh
 - **Refusal (a rule stopped an action):** the rule in plain words · how to proceed. "This step needs an approved spec
   before it can be Ready. Approve the spec, or mark it Ready without approval and give a reason."
 - **Tooltip:** a short phrase naming what the control does or what the value means; sentence case; no period.
+- **Hints add information or say nothing.** No hint restates the control or the list beside it ("Ready is set with Mark
+  Ready below", "every gate passes" over a list of ✓, "Items you add are approved"). A clause that quotes a value
+  appears only when the value is there: never `("")`.
 - **Confirm prompt:** title states the action as a question ("Turn off Work mode?"); body states the consequence; the
   confirm button repeats the verb ("Turn off"), never "Yes".
 - **Toast:** past tense, short: "Settings saved", "Merge approved".

@@ -166,3 +166,11 @@ test('toasts never cover the message box: the stack sits 16px above its measured
   assert.match(layout, /docEl\.style\.setProperty\('--toast-bottom', `\$\{Math\.round\(window\.innerHeight - r\.top \+ 16\)\}px`\)/);
   assert.match(layout, /docEl\.style\.removeProperty\('--toast-bottom'\);\s*\};/, 'removed when the conversation leaves');
 });
+
+test('no hint restates the control beside it: Mark Ready, the passed gates, the Add form (A7)', () => {
+  const plan = read('components/Plan.tsx');
+  assert.doesNotMatch(plan, /Ready is set with Mark Ready below/);
+  assert.doesNotMatch(plan, /'every gate passes'/);
+  assert.match(plan, /\{open > 0 && <span className="hint">\{open\} to go<\/span>\}/, 'what is left to do stays');
+  assert.doesNotMatch(read('components/Knowledge.tsx'), /Items you add are approved/);
+});
