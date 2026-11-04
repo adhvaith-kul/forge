@@ -15,7 +15,7 @@ import { AgentSupervisor, SpawnRefused, type SpawnRequest } from '../server/orch
 import { Worktrees, WorktreeError } from '../server/orchestrator/worktrees.ts';
 import { Tickets } from '../server/orchestrator/tickets.ts';
 import type { AgentNode } from '../server/orchestrator/types.ts';
-import { CODEX_PROFILE_CONFIG, loginStatusState } from '../server/orchestrator/codexProfile.ts';
+import { CODEX_PROFILE_CONFIG, codexRefusalReason, loginStatusState } from '../server/orchestrator/codexProfile.ts';
 
 const FAKE_CLAUDE = path.resolve(import.meta.dirname, 'fixtures/fake-orch-claude.ts');
 const FAKE_CODEX = path.resolve(import.meta.dirname, 'fixtures/fake-codex.ts');
@@ -248,6 +248,10 @@ test('Codex for agents: the app\'s own CODEX_HOME and config, explicit sign-in s
   assert.deepEqual(loginStatusState({ code: 0, output: 'Logged in using an API key - sk-***' }).state, 'other_login');
   assert.deepEqual(loginStatusState({ code: 1, output: 'Error: bad config' }).state, 'error');
   assert.deepEqual(loginStatusState({ code: null, output: '', missing: true }).state, 'cli_missing');
+  // The refusal quotes the CLI's own words only when it printed some (never an empty ("")).
+  assert.match(codexRefusalReason({ state: 'other_login', detail: 'Logged in using an API key' }, 'codex')!, /without a ChatGPT plan \("Logged in using an API key"\); Codex/);
+  assert.match(codexRefusalReason({ state: 'other_login', detail: null }, 'codex')!, /without a ChatGPT plan; Codex/);
+  assert.doesNotMatch(codexRefusalReason({ state: 'other_login', detail: null }, 'codex')!, /\(""\)/);
   assert.equal((await api('/codex-agents')).body.state, 'signed_in');
   assert.equal((await api('/codex-agents')).body.home, home);
   assert.equal((await withEnv({ FAKE_CODEX_LOGIN: 'api_key' }, () => api('/codex-agents'))).body.state, 'other_login');

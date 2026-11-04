@@ -631,7 +631,8 @@ views (`ChatView`):
   then `outputActions`, then Full view and Close. The stage's **one strong action** lives here (Approve v4, Approve
   design…, Mark Ready with steps checked), never in the page header; at most one primary/positive button is visible per
   page state. Parts fold by **container queries on the output pane** (`cl-out`), never wrap into a second row (e.g. Plan's
-  views inline from 900px, else a `View: … ▾` select; under 680px Notes and Changed keep only icon and count). A document
+  views as pills down to a 700px output, else a `View: … ▾` select; under 900px its Changed, Proposed changes and Add fold
+  into one ⋯ menu; under 680px Notes keeps only icon and count). A document
   that is a stage's output (DocumentsTab) puts its title line in the bar too (`useInOutput()`). The conversation has no bar.
 - **Chrome budget:** an output's content starts ≤ 90px from the window's top (page bar 45 + output bar 45), in split and
   full view (`npm run check:layout` measures it, the bar's fit and the strong-button count).
@@ -639,15 +640,24 @@ views (`ChatView`):
   just above it in chat and split view (ChatGPT's suggestions); in full view the starters leave the layout, so the box
   floats alone over the document. `check:layout` measures every view.
 - **Toasts and full view:** ChatLayout measures the message box; the toast stack sits 16px above its top
-  (`--toast-bottom` on the root), and in full view each output's scroll area ends with the box's height plus 32px
-  (`--cl-foot`), so the last lines scroll clear of the floating box.
+  (`--toast-bottom` on the root). **Full view and the box (A1):** a prose output (`prose`: the spec, Design's Document,
+  the Technical design — each without its Notes panel) lets the box float, and its scroll area ends with the box's
+  height plus 32px (`--cl-foot`), so the last lines scroll clear of it (ChatGPT's canvas). Tables, boards and panels
+  (Plan's roadmap and an item's details, Design's screens and notes, a document with its Notes panel) **dock**: the
+  output ends at the box's top, so no row, frame or panel bottom is ever under it. `check:layout` asserts both in full
+  view, at 1100px (split shows as full view) and with Plan's rows and details open.
 - **No remount:** both panes keep their place in the React tree and CSS grid areas place them, so scroll positions and a
-  half-written message survive a change of view. The view and the split are remembered per id (localStorage
-  `al.chat.<id>`); every stage starts in chat view (the owner's choice).
-- **Room stages** (`chatLayouts.ts` `CHAT_LAYOUTS`): `revealOutput(stage)` (a document chip, the Inbox, a link: chat →
-  split), `revealConversation(stage)` (full view → split), `reviewOutput(stage)` (a deliberate review — "Review changes"
-  in Define — opens full view). `useChatView(id)` shares the state.
-- Props: `id`, `conversation`, `output`, `outputLabel` (names the pane and its buttons), `outputBar?`, `outputActions?`,
+  half-written message survive a change of view. The view and the split are remembered per **project and stage** (id
+  `<project>.<stage>`, localStorage `al.chat.<id>`; `chatView.ts parseChatPref`), so one project's view never opens in
+  another; every stage starts in chat view (the owner's choice). The key from before (`al.chat.<stage>`) carries only its
+  width over. **No output yet → chat view** (explicit rule, `hasOutput`): Define until any document exists, Design until
+  its design document exists; the header's chip is then plain text (nothing to open) and ⌘\ does nothing. Plan's roadmap
+  always counts as an output (its empty state has Add phase).
+- **Room stages** (`chatLayouts.ts` `chatLayoutId(project, stage)`): `revealOutput(project, stage)` (a document chip,
+  the Inbox, a link: chat → split), `revealConversation(project, stage)` (full view → split), `reviewOutput(project,
+  stage)` (a deliberate review — "Review changes" in Define — opens full view). `useChatView(id, hasOutput)` shares the
+  state.
+- Props: `id`, `hasOutput?`, `conversation`, `output`, `outputLabel` (names the pane and its buttons), `outputBar?`, `outputActions?`,
   `className?`.
   CSS: `.cl` with `.is-chat | .is-split | .is-output`, `.cl-chat`, `.cl-output`, `.cl-bar`; `.pane-title` for a plain
   name in a bar; `.doc-scroll` for a document filling a pane.
@@ -708,8 +718,10 @@ bar, all in one column (Alignment, A1–A6); the CTO's conversation (`build/Cto.
   widths, in this order — < 420px help hides; < 360px the mode keeps only its icon; < 280px the names become a count
   ("To: 2 ▾") — and it wraps rather than overflow. Reply, edit, refused, not-attached and confirm notices sit as bars
   above the box, at the column's width; a bar's text wraps (never cut with …) and its buttons move under the text as one
-  group when the column is narrow (G19). Starters (`starters.ts`) sit just above the box in an empty chapter and only
-  prefill it.
+  group when the column is narrow (G19). Starters (`starters.ts`) sit just above the box in an empty chapter. Like
+  ChatGPT's suggestions, a complete prompt is **sent on click** to the To: line's recipients (a draft in the box stays);
+  a template with a blank (`on: 'fill'`, shown ending in "…", e.g. "Draft a one-page spec for …") fills the box instead.
+  Each starter's `on` field decides; nothing is guessed from its text.
 - **Attachments** (Claude.ai's file chips): **+ › Upload files**, dropping files on the box (a dashed accent frame says
   what dropping does) or pasting a file attaches it. Each file is checked before any byte is sent (`uploads.ts`: the
   types sources support — PDF, Word .docx, Markdown, plain text, PNG, JPEG, GIF and WebP images — and 50 MB (images 3.75 MB); anything else is named in a "Not attached"
@@ -839,7 +851,10 @@ DOM is never changed. Where no pane is on screen, or a dialog is open, ⌘F is t
 Lists (Linear): `EmptyState inline` is one ink-2 line — the title, then the text — and at most one action beside it.
 Rooms (ChatGPT's new chat): the welcome card in the column; agents are one line each in fixed columns (mark · name · role
 cut with … · model), the role dropping first in a narrow card (G22); starters are one-line pill chips (`.starters`, the
-same class wherever a room places them: just above the message box).
+same class wherever a room places them: just above the message box). **Accounts line** (C3, `AccountsLine`): only while
+an account this chat's agents use isn't ready (the server's provider status, explicit), the card ends with
+`Accounts  Claude · Ready   ChatGPT · Sign in` under a hairline; Sign in opens Settings › Accounts. While the card shows
+it, the "isn't ready" banner above the chat leaves those accounts out (one place to say it).
 
 ### Dialogs and toasts
 - **Dialog / sheet:** a raised window (radius 12, Claude.ai's); a plain title with a close button, the body, then the
@@ -847,6 +862,19 @@ same class wherever a room places them: just above the message box).
 - **Toasts** (`toast()`): dark chips stacked at the bottom-right, 16px from the edges, at most 360px wide, newest at the
   bottom, at most three; each leaves after 5s; the same message is not stacked twice. On a page with a conversation the
   stack sits 16px above the message box's measured top (`--toast-bottom`, set by ChatLayout).
+- **Undo (A5; Linear's and Gmail's undo toast):** a one-click action that is hard to take back acts at once and shows a
+  toast with an outlined **Undo** for `UNDO_WINDOW_MS` (10s, `store.ts`; the server allows the same window plus 5s for the
+  request, `server/core/approvals.ts`). `toastUndo(text, undo)`; a refusal comes back as an error toast with its reason.
+  - **Approve vN** (the spec, a stage document, Version history, the Inbox: `store.approveVersion`): every approval is
+    recorded (`document_approvals`, migration 32) with what it replaced; Undo restores exactly that — the earlier
+    approved version (or none) and the version's own status. Refused, with the reason, when something newer depends on
+    it: a later approval in the project, a roadmap step moved into Specified, Designed or Ready, a new ticket, or a
+    design document (its approval also approves screens; Approve design… has no Undo). Approvals before migration 32
+    have no record and no Undo.
+  - **Confirm a chapter's title** (the Inbox, the room's confirm bar; `confirmChapterWithUndo`): Undo returns the
+    chapter to "to confirm" with its title and summary from before (`chapter_confirmations`).
+  - **Work mode off** (Build's switch): acts at once — Undo turns it back on. Undo replaced the "Turn off Work mode?"
+    confirm.
 
 ## Pages: the stages
 Every stage puts its CSS in `web/src/styles/<stage>.css` (imported once in `main.tsx`). Rules: the output is the
@@ -869,12 +897,16 @@ const ws = CHAT_LAYOUTS.define;
 ### Define: spec and chat (`components/Spec.tsx`, `styles/define.css`)
 No views: the output is the spec. Its one bar (G7 — the old Needs-you strip, document line and changes bar are gone):
 ```
-Assessment engine spec ▾  ● Draft v4  3 changed ▾                 Review changes  [Approve v4]  ⋯  ⤢  ✕
+Assessment engine spec ▾  ● Draft v4  3 changed ▾     Notes 2  Review changes  Edit  [Approve v4]  ⋯  ⤢  ✕
 Outline                 Assessment engine — specification
   Goals                 Goals …
   Data model        ●  ┃ Data model                                   Changed in v4
 ```
-- The document is the room's document (`groups.document_id`), first in the switcher; ⋯ has Edit, Rename,
+- **One bar order for every document (A4):** `[Name ▾] [● Draft vN] [n changed] … [Notes n] [Review changes] [Edit]
+  [Approve vN] [⋯]` — the spec, Design's Document and Plan's Technical design alike (`DocSections.tsx` holds the shared
+  parts). Edit is a button (it toggles to "Done editing"), never only in ⋯; a stage document's "Changes since vN | Full"
+  switch is the Review changes toggle (on by default there, D4).
+- The document is the room's document (`groups.document_id`), first in the switcher; ⋯ has Rename,
   "Use as this chat's document" for another one, history, export, restore. **Approve vN** is the green `positive`
   button and the page's one strong action; in chat view the header's chip says `Spec v4 · Draft ●`.
 - Changed sections come only from the server's per-version records (`detail.changes`), matched to headings by exact
@@ -885,9 +917,22 @@ Outline                 Assessment engine — specification
   and marks them briefly; it never replaces the spec with a diff.
 - What else waits for the owner in Define is answered where it was asked (decision cards in the chat, the chapter's
   confirm bar) and counted in the sidebar and the Inbox — not repeated over the spec.
-- Documents (`components/Documents.tsx`) show one line: the title is the document picker, the status one fact from
-  `docStatus`, Edit, Approve, ⋯ (Rename, Version history, the approved version, export, restore). Inside a
-  stage's output that line is part of the output's bar (Design's Document, Plan's Technical design).
+- Documents (`components/Documents.tsx`) show one line in the same order: the title is the document picker, the status
+  one fact from `docStatus`, n changed, Notes n, Review changes, Edit, Approve vN, ⋯ (Rename, Version history, the
+  approved version, export, restore). Inside a stage's output that line is part of the output's bar (Design's Document,
+  Plan's Technical design), and the text is read by sections like the spec's.
+- **Section links (B4a; GitHub's heading anchors):** each section has an anchor (`specSections.ts sectionSlugs`: the
+  heading's text without emphasis and code marks, lowercased, every character but letters, digits, spaces, hyphens
+  and underscores removed, spaces → hyphens, repeats "-1", "-2"…). Hovering (or focusing) a heading or an outline row
+  shows **Copy link** → `/p/<project>/<stage>?doc=<document>#<anchor>`; opening it opens the stage on that document,
+  scrolled to the section (a toast says so when the section is gone).
+- **Notes on sections (B4b; Figma's comments, Design's Notes panel):** on the spec and the technical design
+  (`NOTE_KINDS`), a heading's **Add note** opens the Notes panel (320px beside the document; below it in an output
+  under 720px) with a box on that section; a section with open notes shows their count at its heading. **Notes n** in
+  the bar toggles the panel (remembered). Notes are open until resolved: by you (✓, Reopen on a resolved one), or by
+  the stage's lead agent, who sees the open notes in its turn note and resolves one with `resolve_note` and a
+  one-line resolution (shown under the note). Server: `section_notes` (migration 32), by exact heading path and the
+  version written on; `/documents/:id/notes/sections`, `/section-notes/:id`.
 - **No documents by hand (owner, 2026-11-03):** documents come only from the stage's lead agent (single writer); the
   owner edits, renames and approves them. There is no New document anywhere; the empty spec says only "No spec yet ·
   <Lead>, the lead agent, writes it here." (`POST /projects/:id/documents` refuses with 403.) Sources and references
@@ -911,7 +956,9 @@ Figma's layout: layers on the left, the canvas, comments on the right.
   Define's and Plan's: no Chat | Notes tabs (G10).
 - **Screens:** the screens list (240px, Figma's layers; each screen's state from the latest approval set: green dot
   approved, amber dot changed or never approved; a sand dot = a version newer than you last opened; note-count badges),
-  then the roadmap steps that **Need design** and are **Designed**. The main area is the **board** (every screen as a
+  then one group, **Roadmap items with a UI** (roadmap steps, so it never reads as a screen state): the Specified ones
+  first, each marked **Linked** or **Not linked yet** (a design link to this document, an explicit field), then the
+  **Designed** ones. (Links are to the design document, not to one screen, so no row claims a screen.) The main area is the **board** (every screen as a
   live frame at one shared scale per device, remembered; frames load only while on screen), one **screen** (a one-row
   header: the screen, versions ‹ v2 ›, its state, Compare, Add note; click-through between screens) or **Compare** (two
   versions side by side). ▣ in the bar hides the screens list; in an output under 720px wide the list is left out
@@ -940,9 +987,12 @@ Roadmap  Technical design  [Needs you 2|Held up 5|Building 5|All]        ⌕  �
   technical design and none exists), as underlined tabs in the output's one bar; the conversation is the **Engineering
   chat**. `/p/<id>/plan` (and the old `/roadmap`) open it. In chat view the header's chip says `Roadmap · 2 to mark Ready`
   (neutral), or `Roadmap · 1 blocked ●` (amber, first) while Build has stopped on any step (`outputChips.planChip`).
-- **The bar (G7: no filter row):** the views inline when the output is ≥ 900px wide (Linear's view tabs), else one
-  `View: Needs you ▾` select (the "View:" prefix and the word "Changed" drop under 680px); ⌕ opens a search field (also
-  /); **Changed n**; Add. With steps checked the bar is "n selected · **Mark Ready (k eligible)** · Clear" instead.
+- **The bar (G7: no filter row):** the views as pills (Linear's view tabs) in split and full view alike, from a 700px
+  output (A14: one fixed container breakpoint); under it one `View: Needs you ▾` select (the "View:" prefix drops under
+  680px); ⌕ opens a search field (also /; under 900px the pills show as the select while it is open); **Changed n**,
+  **Proposed changes n**, Add — under a 900px output (split view at 1440) these three fold into one **⋯ n** menu
+  (checkable Changed and Proposed changes, then Add; its trigger is pressed while a filter is on, a cyan dot while
+  something changed). With steps checked the bar is "n selected · **Mark Ready (k eligible)** · Clear" instead.
 - **Details** of a selected item open in a 320px panel beside the table inside the output (Claude's side panel) when the
   output is ≥ 900px wide, below the table otherwise — only while an item is selected. Selecting an item shows the
   Roadmap view; a document chip shows Technical design; both open the output (`revealOutput`). "Ask in the

@@ -8,10 +8,10 @@ import { ModelName } from './ModelName.tsx';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api } from '../api.ts';
 import {
-  attempt, closeChapter, closeWrapUp, confirmChapter, dismissOptimistic, newTopic, openChapter, openRoomView, openWrapUp, prefillComposer, refreshGroup, refreshProviders,
-  rememberModel, retryOptimistic, roomPeople, setDiscussionRepo, toast, toggleChapter, useStore,
+  attempt, closeChapter, closeWrapUp, confirmChapterWithUndo, dismissOptimistic, newTopic, openChapter, openRoomView, openWrapUp, prefillComposer, sendStarter, refreshGroup, refreshProviders,
+  openSettings, rememberModel, retryOptimistic, roomPeople, setDiscussionRepo, toast, toggleChapter, useStore,
 } from '../store.ts';
-import type { ChapterView, Discussion, DiscussionView, Effort, Message, Participant, RoomView, Run } from '../types.ts';
+import type { ChapterView, Discussion, DiscussionView, Effort, Message, Participant, ProviderStatus, RoomView, Run } from '../types.ts';
 import { CTO_PERSON, EFFORT_LABEL, REASON_LABEL, participantInk, providerLabel, relativeDay, replyBehaviour } from '../lib.ts';
 import {
   RoleMark, Banner, Button, ClaudeStar, EmptyState, Icon, IconButton, Menu, MenuGroup, MenuItem, MenuItemRadio, MenuSeparator, Popover,
@@ -134,7 +134,8 @@ export function RoomConversation({ onProviders, welcome }: RoomConversationProps
 
   return (
     <div className="room-conv">
-      <ProviderBanner view={view} people={activePeople} onProviders={onProviders} />
+      {/* In an empty chapter the welcome card says which account isn't ready (AccountsLine); the banner then only carries errors. */}
+      <ProviderBanner view={view} people={activePeople} onProviders={onProviders} accountsInCard={empty} />
       <div className="chat-area">
       <div className="chat-scroll" ref={scroller} onScroll={onScroll}>
         {/* The column (docs/DESIGN.md → Alignment, A1/A2): one box holds the messages and, as a sticky footer, the
@@ -172,7 +173,7 @@ export function RoomConversation({ onProviders, welcome }: RoomConversationProps
           )}
           {active && <ActivityLine view={view} people={people} />}
           {/* An empty chapter (ChatGPT's new chat): the starters as chips just above the box, inside the column. */}
-          {active && empty && room && <StarterChips stage={room.stage} onPick={prefillComposer} />}
+          {active && empty && room && <StarterChips stage={room.stage} onSend={sendStarter} onFill={prefillComposer} />}
           {active && (
             <Composer people={activePeople} guests={guests} guestRoom={guestRoom} discussion={d} defaultRoute={groupView.group.defaultRoute}
               replyTo={replyTo} onClearReply={() => setReplyTo(null)} editing={editing} onClearEdit={() => setEditing(null)}
@@ -583,7 +584,7 @@ function ActivityLine({ view, people }: { view: DiscussionView; people: Map<stri
  * A4: a banner only on explicit conditions — a provider used by this group reports not ready, or a participant's latest
  * message failed with a usage-limit or authentication error.
  */
-function ProviderBanner({ view, people, onProviders }: { view: DiscussionView; people: Participant[]; onProviders: () => void }) {
+function ProviderBanner({ view, people, onProviders, accountsInCard }: { view: DiscussionView; people: Participant[]; onProviders: () => void; accountsInCard: boolean }) {
   const providers = useStore(s => s.providers);
   const [dismissed, setDismissed] = useState<string[]>(() => readDismissed());
   const [signingIn, setSigningIn] = useState(false);
@@ -594,7 +595,7 @@ function ProviderBanner({ view, people, onProviders }: { view: DiscussionView; p
     return () => { clearInterval(t); clearTimeout(stop); };
   }, [signingIn]);
   const used = [...new Set(people.map(p => p.provider))];
-  const down = providers.filter(p => used.includes(p.provider) && !p.ready);
+  const down = accountsInCard ? [] : providers.filter(p => used.includes(p.provider) && !p.ready);
   useEffect(() => { if (signingIn && !down.some(p => p.provider === 'chatgpt')) setSigningIn(false); }, [signingIn, down]);
   const errors: Message[] = [];
   for (const p of people) {
@@ -640,7 +641,33 @@ function Welcome({ people, room, d }: { people: Participant[]; room?: RoomView; 
     <Card as="div" className="welcome" title={room ? room.name : 'Welcome'} headingAs="h3">
       {room && <p>{room.purpose}</p>}
       <AgentList people={people} leadId={room?.leadId ?? null} d={d} />
+      <AccountsLine people={people} />
     </Card>
+  );
+}
+
+/**
+ * The welcome card's accounts line (C3): each account this chat's agents use and its state, from the server's provider
+ * status — "Claude · Ready   ChatGPT · Sign in" — rendered only while one of them isn't ready; Sign in opens
+ * Settings › Accounts. While it shows, the banner above the chat leaves those accounts out (one place to say it).
+ */
+export function AccountsLine({ people }: { people: Participant[] }) {
+  const providers = useStore(s => s.providers);
+  const used = [...new Set(people.map(p => p.provider))];
+  const rows = used.map(id => providers.find(p => p.provider === id)).filter((p): p is ProviderStatus => !!p);
+  if (!rows.some(p => !p.ready)) return null;
+  return (
+    <p className="welcome-accounts" aria-label="Accounts this chat's agents use">
+      <span className="welcome-accounts-label">Accounts</span>
+      {rows.map(p => (
+        <span key={p.provider} className="welcome-account">
+          <span>{providerLabel(p.provider)}</span><span aria-hidden="true">·</span>
+          {p.ready ? <span className="welcome-account-ready">Ready</span>
+            : <LinkButton size="sm" onClick={() => openSettings('accounts')} data-tip={p.detail ? `Not ready: ${p.detail}` : 'Not ready · Settings › Accounts'}
+                aria-label={`Sign in to ${providerLabel(p.provider)} in Settings › Accounts`}>Sign in</LinkButton>}
+        </span>
+      ))}
+    </p>
   );
 }
 
@@ -696,9 +723,9 @@ function ChapterBar({ c, lead }: { c: ChapterView; lead?: Participant }) {
       )}
       {/* The buttons wrap as one group, under the text when the column is narrow. Secondary: the page's one strong action is the stage's approval in the output's bar (docs/DESIGN.md → Outputs). */}
       <div className="composer-bar-actions">
-        {c.state === 'proposed' && c.proposedTitle && <Button size="sm" onClick={() => void confirmChapter(c.id, {})}>Confirm</Button>}
+        {c.state === 'proposed' && c.proposedTitle && <Button size="sm" onClick={() => void confirmChapterWithUndo(c.id)}>Confirm</Button>}
         {c.state === 'proposed' && <Button size="sm" onClick={() => setEditing(true)}>{c.proposedTitle ? 'Edit…' : 'Name it…'}</Button>}
-        <Button size="sm" onClick={() => void confirmChapter(c.id, { skip: true })} data-tip={`Title it “${fallback}”, with no summary`}>Skip</Button>
+        <Button size="sm" onClick={() => void confirmChapterWithUndo(c.id, { skip: true })} data-tip={`Title it “${fallback}”, with no summary`}>Skip</Button>
       </div>
       {editing && <ChapterSheet c={c} fallback={fallback} onClose={() => setEditing(false)} />}
     </div>
@@ -711,7 +738,7 @@ function ChapterSheet({ c, fallback, onClose }: { c: ChapterView; fallback: stri
   const [busy, setBusy] = useState(false);
   const save = async () => {
     setBusy(true);
-    const ok = await confirmChapter(c.id, { title: title.trim(), summary: summary.trim() });
+    const ok = await confirmChapterWithUndo(c.id, { title: title.trim(), summary: summary.trim() });
     setBusy(false);
     if (ok) onClose();
   };

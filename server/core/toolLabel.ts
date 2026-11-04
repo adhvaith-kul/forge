@@ -39,6 +39,7 @@ export const VERBS = {
   check: ['Check', 'Checking', 'Checked'],
   reply: ['Reply', 'Replying', 'Replied'],
   use: ['Use', 'Using', 'Used'],
+  resolve: ['Resolve', 'Resolving', 'Resolved'],
 } as const satisfies Record<string, readonly [string, string, string]>;
 export type Verb = keyof typeof VERBS;
 

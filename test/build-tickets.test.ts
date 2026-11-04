@@ -143,7 +143,7 @@ test('the ticket header is the title, status and roadmap breadcrumb; the facts (
 test('Work mode off: Build\'s and the CTO\'s empty states say so, with Turn on (C4)', () => {
   const read = (f: string) => fs.readFileSync(path.join(web, f), 'utf8');
   assert.match(read('components/build/shared.tsx'), /title="Work mode is off"[\s\S]*?>Turn on<\/Button>/);
-  assert.match(read('components/build/shared.tsx'), /toggleWorkMode\(true, 0\)/);
+  assert.match(read('components/build/shared.tsx'), /toggleWorkMode\(true\)/);
   assert.match(read('components/build/Tickets.tsx'), /tickets\.length === 0 && \(workMode[\s\S]*?<WorkModeOff/);
   assert.match(read('components/build/Team.tsx'), /\(workMode[\s\S]*?<WorkModeOff/);
   assert.match(read('components/build/Cto.tsx'), /\) : \(\s*<WorkModeOff className="bc-off"/);

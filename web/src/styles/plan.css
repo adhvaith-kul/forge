@@ -6,17 +6,25 @@
 
 /* ---------------------------------------------------------------- main surface */
 .pl-main { flex: 1; min-height: 0; display: flex; flex-direction: column; container: plan / inline-size; }
-/* The roadmap's parts of the output's bar (ChatLayout): the views as grey pills when the output is at least 900px wide
-   (Linear's view tabs; they need ~330px beside the Roadmap | Technical design tabs, ⌕, Changed and Add), otherwise one
-   "View: … ▾" select; then ⌕ (a 180px field while searching), Changed n, Add. With steps checked: n selected · Mark Ready. */
+/* The roadmap's parts of the output's bar (ChatLayout): the views as grey pills (Linear's view tabs) in split and full
+   view alike, folding to one "View: … ▾" select only in an output under 700px (fixed container breakpoint); then ⌕ (a
+   180px field while searching), Changed n, Proposed changes n, Add. Under a 900px output (split view at 1440) those three
+   fold into one ⋯ n menu so the pills keep their row; the pills tighten there. With steps checked: n selected · Mark Ready. */
 .cl-bar .pl-views-inline .segmented button { display: inline-flex; align-items: center; gap: .75ch; }
-.pl-views-inline { display: none; }
-.pl-views-select { display: inline-flex; }
-@container cl-out (min-width: 900px) { .pl-views-inline { display: inline-flex; } .pl-views-select { display: none; } }
-@container cl-out (max-width: 679px) { .pl-view-prefix, .pl-changed-word { display: none; } }
-/* "Proposed changes n" keeps only its icon and count below a 900px output (the width where the views fold to a select):
-   at 1440 in split view the word pushed Add out of the bar. */
-@container cl-out (max-width: 899px) { .pl-proposed-word { display: none; } }
+.pl-views-inline { display: inline-flex; }
+.pl-views-select { display: none; }
+.pl-more { display: inline-flex; }
+.pl-more .btn { gap: .75ch; }
+@container cl-out (min-width: 900px) { .pl-more { display: none; } }
+@container cl-out (max-width: 899px) {
+  .cl-bar-slot > .pl-wide { display: none; }
+  .cl-bar .pl-views-inline .segmented button { padding-inline: 6px; }
+  /* While the search field is open it takes the pills' room: the views show as the select until it closes. */
+  .cl-bar-slot:has(> .pl-search) > .pl-views-inline { display: none; }
+  .cl-bar-slot:has(> .pl-search) > .pl-views-select { display: inline-flex; }
+}
+@container cl-out (max-width: 699px) { .pl-views-inline { display: none; } .pl-views-select { display: inline-flex; } }
+@container cl-out (max-width: 679px) { .pl-view-prefix { display: none; } }
 .pl-count { font-size: var(--text-micro); font-variant-numeric: tabular-nums; color: var(--ink-3); }
 .pl-count.is-attention { color: var(--draft); font-weight: var(--w-strong); }
 /* The search field takes up to 180px and is the part that gives way (to 96px) when the bar is full. */

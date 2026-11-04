@@ -315,6 +315,12 @@ export interface Proposal {
   /** The writer's participant id, or null for the owner. */
   resolvedBy: string | null; resolutionNote: string;
 }
+/** The owner's note on one section of the spec or the technical design (server/core/sectionNotes.ts). */
+export interface SectionNote {
+  id: string; projectId: string; documentId: string; section: string; versionNumber: number; text: string; status: 'open' | 'resolved';
+  /** 'owner', or the lead agent's participant id; null while open. */
+  resolvedBy: string | null; resolution: string; createdAt: string; resolvedAt: string | null;
+}
 export interface DocDetail { document: DocumentSummary; head: DocVersion; approved: DocVersion | null; versions: DocVersion[]; proposals: Proposal[];
   /** Sections changed since the approved version (null: nothing approved yet). */
   changes?: SectionChanges | null }
