@@ -642,7 +642,9 @@ views (`ChatView`):
   Technical design) folds under a 760px **bar** (`layout.ts DOC_BAR_FOLD`, measured: split view at 1440): Edit moves
   into ⋯ (its first item) and "n changed" becomes Review's count ("Review 3 changes"); a document under the output's
   tabs also drops its state chip there, and under a 680px output the tabs tighten (8px apart, no side padding) and the
-  hairline after them goes — so the name keeps at least 20ch, or its whole title when shorter (`check:layout`). A document
+  hairline after them goes, and **Approve design…** reads **Approve…** (its full label in the tooltip and accessible
+  name) — so the name keeps at least 20ch, or its whole title when shorter (`check:layout`, also with a 40-character
+  title). A document
   that is a stage's output (DocumentsTab) puts its title line in the bar too (`useInOutput()`). The conversation has no bar.
 - **Chrome budget:** an output's content starts ≤ 90px from the window's top (page bar 45 + output bar 45), in split and
   full view (`npm run check:layout` measures it, the bar's fit and the strong-button count).
@@ -928,8 +930,11 @@ Outline                 Assessment engine — specification
   "Use as this chat's document" for another one, history, export, restore. **Approve vN** is the green `positive`
   button and the page's one strong action; in chat view the header's chip says `Spec v4 · Draft ●`.
 - Changed sections come only from the server's per-version records (`detail.changes`), matched to headings by exact
-  path; `specSections.ts` cuts the text at its headings exactly as the server's `parseSections`. The outline shows when
-  the spec's pane is ≥ 720px wide; "n changed ▾" lists the same sections at any width. **Review changes** is the exact
+  path; `specSections.ts` cuts the text at its headings exactly as the server's `parseSections`. The outline shows only
+  where the text keeps 480px beside it: a spec area (the scroll area's content box) of at least **1000px** = 480 + 2 × 16
+  (gutters) + 2 × (220 + 24) (`--outline-w` + `--outline-gap`, the outline's track and its mirror), with or without
+  the Notes panel (`check:layout` asserts the 480px column in every view and width; the full-view box follows the same
+  rule on the chat's scroll area, `doc-col`); "n changed ▾" lists the same sections at any width. **Review changes** is the exact
   block diff (`docDiff.ts`) with Undo per change, and opens the spec in full view (`reviewOutput`).
 - A message's document chip opens the spec beside the chat (`revealOutput`: chat → split), scrolls it to those sections
   and marks them briefly; it never replaces the spec with a diff.
@@ -947,7 +952,7 @@ Outline                 Assessment engine — specification
 - **Notes on sections (B4b; Figma's comments, Design's Notes panel):** on the spec and the technical design
   (`NOTE_KINDS`), a heading's **Add note** opens the Notes panel (320px beside the document; below it in an output
   under 848px) with a box on that section. The text never gets narrower than 480px for it (E1, `check:layout`): beside
-  the panel the outline shows only in an output of at least 1336px, else the text takes the outline's room; a section with open notes shows their count at its heading. **Notes n** in
+  the panel the outline follows the spec area's 1000px rule (an output of 1320px plus its scrollbar); a section with open notes shows their count at its heading. **Notes n** in
   the bar toggles the panel (remembered). Notes are open until resolved: by you (✓, Reopen on a resolved one), or by
   the stage's lead agent, who sees the open notes in its turn note and resolves one with `resolve_note` and a
   one-line resolution (shown under the note). Server: `section_notes` (migration 32), by exact heading path and the
