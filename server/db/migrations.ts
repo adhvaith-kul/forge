@@ -1139,4 +1139,9 @@ CREATE TABLE section_notes (
 );
 CREATE INDEX section_notes_doc ON section_notes(document_id, status, created_at);
 `,
+  /* 35 — Run checkouts remember their repository (docs/ARCHITECTURE.md §9a). run_checkouts.repo_id: the repository the
+     checkout was made from. A checkout whose repo_id is not the project's current repository (NULL: made before this
+     migration) is removed and made again from the current clone at the next start. */ `
+ALTER TABLE run_checkouts ADD COLUMN repo_id TEXT;
+`,
 ];

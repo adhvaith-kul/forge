@@ -341,6 +341,62 @@ test('setup runs when the commit changed, is skipped otherwise; a failing setup 
   assert.equal(await get(`http://127.0.0.1:${port}/`), null);
 });
 
+test('switching the project\'s repository makes the checkout again from the new clone; Remove this checkout; a checkout without a recorded repository is made again', async () => {
+  const s = await project('RunSwitch');
+  const port = await freePort();
+  await s.config({ command: [NODE, 'server.mjs'], setup: [NODE, 'setup.mjs'], env: { PORT: String(port) } });
+  await s.run('start');
+  const a = await s.waitState('running');
+  assert.equal(a.hasCheckout, true);
+  assert.equal((await until(() => get(`http://127.0.0.1:${port}/`), 'repo A'))?.text, 'version main-1');
+  await s.run('stop');
+
+  // Repository B: unrelated history (none of A's commits), connected and chosen in Build settings › CTO › Repository.
+  const srcB = tmp('al-runsrcb-');
+  const gb = (...x: string[]) => execFileSync('git', x, { cwd: srcB, stdio: 'pipe' }).toString().trim();
+  gb('init', '-q', '-b', 'main'); gb('config', 'user.email', 't@t'); gb('config', 'user.name', 't');
+  for (const f of fs.readdirSync(FIXTURE)) fs.copyFileSync(path.join(FIXTURE, f), path.join(srcB, f));
+  fs.writeFileSync(path.join(srcB, 'version.txt'), 'repo-b\n');
+  gb('add', '.'); gb('commit', '-qm', 'B');
+  const b = app.repos.connect(s.p.id, { localPath: srcB });
+  await b.done;
+  await app.cto.updateSettings(s.p.id, { repoId: b.repo.id });
+
+  // Before the fix this failed with "git checkout failed: fatal: unable to read tree": the checkout still used A's git dir.
+  await s.run('start');
+  const r = await s.waitState('running');
+  assert.equal(r.commitSha, gb('rev-parse', 'HEAD'));
+  assert.equal(r.checkoutPath, a.checkoutPath, 'the same folder, made again');
+  assert.equal(r.setupRan, true, 'a new checkout runs setup');
+  assert.equal((await until(() => get(`http://127.0.0.1:${port}/`), 'repo B'))?.text, 'version repo-b');
+  assert.ok(!s.clone('worktree', 'list').includes(a.checkoutPath), 'repository A no longer lists the checkout');
+  const bList = execFileSync('git', ['worktree', 'list'], { cwd: b.repo.clonePath }).toString();
+  assert.ok(bList.includes(fs.realpathSync(r.checkoutPath)) || bList.includes(r.checkoutPath), bList);
+
+  // Remove this checkout: refused while it runs; afterwards the folder and the row are gone and the next start makes it again.
+  const busy = await api(`/projects/${s.p.id}/run/checkout/remove`, { method: 'POST', body: { target: 'main' } });
+  assert.equal(busy.status, 409);
+  await s.run('stop');
+  const rm = await api(`/projects/${s.p.id}/run/checkout/remove`, { method: 'POST', body: { target: 'main' } });
+  assert.deepEqual(rm.body, { removed: true });
+  assert.equal(fs.existsSync(r.checkoutPath), false);
+  assert.equal((await s.status()).hasCheckout, false);
+  assert.ok(!execFileSync('git', ['worktree', 'list'], { cwd: b.repo.clonePath }).toString().includes(r.checkoutPath));
+  assert.deepEqual((await api(`/projects/${s.p.id}/run/checkout/remove`, { method: 'POST', body: { target: 'main' } })).body, { removed: false });
+  await s.run('start');
+  assert.equal((await s.waitState('running')).setupRan, true);
+  await s.run('stop');
+
+  // A checkout recorded before repositories were (repo_id NULL) is made again once, then reused.
+  app.db.prepare('UPDATE run_checkouts SET repo_id=NULL WHERE project_id=?').run(s.p.id);
+  await s.run('start');
+  assert.equal((await s.waitState('running')).setupRan, true);
+  await s.run('stop');
+  await s.run('start');
+  assert.equal((await s.waitState('running')).setupRan, false);
+  await s.run('stop');
+});
+
 test('exits and failures: a non-zero exit fails, exit 0 by itself is stopped, a missing program fails, a missing cwd fails', async () => {
   const s = await project('RunExits');
   await s.config({ command: [NODE, 'server.mjs'], env: { EXIT_CODE: '3' } });

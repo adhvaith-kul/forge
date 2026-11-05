@@ -27,7 +27,7 @@ export const BLOCK_OPTION_LABELS: Record<BlockResolution, string> = {
   clarify: 'Clarify the requirement', relax: 'Relax an acceptance criterion', change_approach: 'Change the approach', drop: 'Drop the item',
 };
 /** The room that owns each kind of document (a Clarify answer is posted there; server feedback.ts). */
-export const TARGET_ROOM: Record<'spec' | 'design' | 'tech', string> = { spec: 'the Product room', design: 'the Design room', tech: 'the Engineering room' };
+export const TARGET_ROOM: Record<'spec' | 'design' | 'tech', string> = { spec: 'the Product chat', design: 'the Design chat', tech: 'the Engineering chat' };
 
 /** What each resolution needs and does (server/core/roadmap.ts BLOCK_TRANSITIONS.resolve), in words. */
 export const BLOCK_NEEDS: Record<BlockResolution, (room: string) => string> = {

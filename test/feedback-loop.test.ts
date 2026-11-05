@@ -222,6 +222,10 @@ test('spec_issue_raise: validated against the item\'s links; posts to the owning
   const q = JSON.stringify(inbox).includes(r.questionId);
   assert.ok(q, 'the question is in the Inbox');
   assert.deepEqual(a.ctoMemory.question(r.questionId)!.options, BLOCK_RESOLUTIONS.map(x => BLOCK_OPTION_LABELS[x]));
+  // Owner-facing words (docs/COPY.md): "the Product chat", never "room".
+  assert.match(a.ctoMemory.question(r.questionId)!.text, /It is posted in the Product chat\./);
+  assert.ok(!/\broom\b/.test(a.ctoMemory.question(r.questionId)!.text));
+  assert.ok(now.links.some(l => l.type === 'message' && l.note === 'Issue raised by the CTO in the Product chat'));
   // Raising again on a blocked item is refused.
   assert.throws(() => raise({}), /already blocked \(spec issue, question/);
 

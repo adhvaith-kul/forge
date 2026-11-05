@@ -18,7 +18,7 @@ import type { EventBus } from '../core/events.ts';
 import { RunConfigError, type RunConfigStore } from '../run/config.ts';
 import { parseTarget, RunError, type ProductRunner } from '../run/runner.ts';
 
-export function registerRunRoutes(r: Router, deps: { store: Store; bus: EventBus; configs: RunConfigStore; runner: ProductRunner; clonePath: (projectId: string) => Promise<string | undefined> }) {
+export function registerRunRoutes(r: Router, deps: { store: Store; bus: EventBus; configs: RunConfigStore; runner: ProductRunner }) {
   const { store, bus, configs, runner } = deps;
   const project = (id: string) => { if (!store.project(id)) throw new HttpError(404, 'Project not found.'); return id; };
   const wrap = async <T>(fn: () => T | Promise<T>): Promise<T> => {
@@ -64,6 +64,6 @@ export function registerRunRoutes(r: Router, deps: { store: Store; bus: EventBus
   }));
   r.post('/projects/:id/run/checkout/remove', ({ params, body }) => wrap(async () => {
     const pid = project(params.id);
-    return { removed: await runner.removeCheckout(pid, parseTarget(body?.target), await deps.clonePath(pid)) };
+    return { removed: await runner.removeCheckout(pid, parseTarget(body?.target)) };
   }));
 }
