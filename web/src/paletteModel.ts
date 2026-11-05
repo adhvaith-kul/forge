@@ -23,6 +23,16 @@ export type PaletteKind = typeof KINDS[number];
 export const PER_SECTION = 8;
 /** Messages come from the server's full-text search from this many typed characters. */
 export const MESSAGE_MIN_CHARS = 3;
+/** The Messages section's one line while the query is shorter than that (the palette has no footer hint). */
+export const MESSAGES_SHORT = `Messages match from ${MESSAGE_MIN_CHARS} characters`;
+/**
+ * Whether the Messages section shows MESSAGES_SHORT: under All once 1–2 characters are typed (nothing typed shows no
+ * Messages section), under Messages whenever fewer than three are.
+ */
+export function messagesTooShort(query: string, kind: PaletteKind): boolean {
+  const n = query.trim().length;
+  return n < MESSAGE_MIN_CHARS && (kind === 'Messages' || (kind === 'All' && n > 0));
+}
 
 /** The next or previous kind pill (Tab / ⇧Tab in the input), wrapping. */
 export function stepKind(kind: PaletteKind, dir: 1 | -1): PaletteKind {

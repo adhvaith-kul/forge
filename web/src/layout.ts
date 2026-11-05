@@ -43,3 +43,13 @@ export const sidebarCollapsed = (mode: SidebarMode, pref: SidebarPref) => mode !
 export const HEADER_FOLD = 900;
 /** Whether the chapter actions sit in ⋯ rather than in the header, for a measured page width (0 = not measured yet). */
 export const chapterActionsFolded = (pageW: number) => pageW > 0 && pageW < HEADER_FOLD;
+
+/**
+ * A document's output bar (the spec, Design's Document, Plan's Technical design) folds below this **bar** width — split
+ * view at 1440: Edit moves into ⋯ and "n changed" becomes the count on Review ("Review 3 changes"), so the document's
+ * name keeps at least 20ch (check:layout measures it). A menu's items are out of a container query's reach, hence a
+ * measured width (ChatLayout useOutputBarWidth; 0 = not measured yet).
+ */
+export const DOC_BAR_FOLD = 760;
+/** Whether a document's bar is folded, for a measured bar width. */
+export const docBarFolded = (barW: number) => barW > 0 && barW < DOC_BAR_FOLD;
