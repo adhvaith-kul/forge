@@ -9,7 +9,7 @@
 //    A step Build stopped on (its `blocked` marker, docs/ORCHESTRATOR.md §2.2a) shows an amber "Blocked" in its status
 //    cell, a Blocked section at the top of its details (reason, since, ticket, message, and how to resolve it) and is
 //    counted in the header's chip ("Roadmap · 1 blocked ●").
-//    Agents' roadmap proposals (members who are not their room's lead propose one roadmap call; docs/ARCHITECTURE.md
+//    Agents' roadmap proposals (members who are not their chat's lead propose one roadmap call; docs/ARCHITECTURE.md
 //    §6.8b) are counted in the bar ("Proposed changes n") and listed above the tree, each with Accept and Reject.
 //  - Technical design: the room's technical design document.
 // Everything shown is server data by explicit fields; nothing is inferred from text.
@@ -425,7 +425,7 @@ function RoadmapTable({ onAskTechLead, checked, setChecked }: {
           )}
           {proposals.length > 0 && (
             <Button size="sm" className="pl-wide" pressed={showProposals} aria-pressed={showProposals} onClick={() => setShowProposals(v => !v)}
-              aria-label={`Proposed changes: ${proposals.length}`} data-tip="Roadmap changes agents proposed: the room's lead decides, or you">
+              aria-label={`Proposed changes: ${proposals.length}`} data-tip="Roadmap changes agents proposed: the chat's lead decides, or you">
               <Icon name="pr" size={14} />Proposed changes<span className="pl-count">{proposals.length}</span></Button>
           )}
           <Button size="sm" className="pl-wide" onClick={() => startAdd(selected)} data-tip={selected ? 'Add next to the selected item (N)' : 'Add a phase (N on a row adds next to it)'}>Add</Button>
@@ -592,7 +592,7 @@ function Proposals({ proposals, index, onClose }: { proposals: RoadmapProposal[]
     <section className="pl-proposals" aria-label="Proposed changes">
       <div className="pl-proposals-head">
         <h3 className="pl-h">Proposed changes · {proposals.length}</h3>
-        <span className="hint">From agents who are not their room's lead. The lead decides in its turn, or you here.</span>
+        <span className="hint">From agents who are not their chat's lead. The lead decides in its turn, or you here.</span>
         <span className="spacer" />
         <IconButton icon="close" size="sm" label="Hide proposed changes" onClick={onClose} />
       </div>
@@ -820,7 +820,7 @@ function BlockedSection({ node: n, b, ticket, onTab }: { node: RoadmapNode; b: R
         <ul className="pl-block-links">
           {b.ticketId && <li><LinkButton onClick={() => openTicket(b.ticketId)}>{ticketTitle ? <>Ticket “{ticketTitle}”</> : 'Its ticket'}</LinkButton>
             {ticket && ticket.id === b.ticketId && <span className="hint"> · {PHASE_LABEL[ticket.phase]}</span>}</li>}
-          {b.messageId && <li><LinkButton onClick={() => void attempt(() => openMessage(b.messageId!))}>The CTO's message in the room</LinkButton></li>}
+          {b.messageId && <li><LinkButton onClick={() => void attempt(() => openMessage(b.messageId!))}>The CTO's message in the chat</LinkButton></li>}
           {b.documentId && b.target && <DocLink type={b.target} docId={b.documentId} section={b.section ?? undefined} onTab={onTab} />}
         </ul>
       )}

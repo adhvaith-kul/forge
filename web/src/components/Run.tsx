@@ -254,7 +254,7 @@ function NoConfig({ proposals, onSetUp }: { proposals: RunConfigProposal[]; onSe
   );
 }
 
-const proposer = (p: RunConfigProposal) => (p.proposedBy === 'cto' ? 'The CTO' : 'An agent in the Engineering room');
+const proposer = (p: RunConfigProposal) => (p.proposedBy === 'cto' ? 'The CTO' : 'An agent in the Engineering chat');
 
 /** An agent's proposal: who, why, the configuration, and "Use this run configuration" / "Don't use it". */
 export function ProposalCard({ p }: { p: RunConfigProposal }) {
