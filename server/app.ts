@@ -426,7 +426,11 @@ export async function createApp(opts: AppOptions = {}) {
   // Run the product: main (the base branch's tip in the clone) or a ticket's output commit, each in its own checkout.
   const runner = new ProductRunner({
     db, dataDir: config.dataDir, bus, configs: runConfigs, ...opts.run,
-    base: async projectId => { const b = await ticketController.base(projectId); return b ? { clonePath: b.clonePath, tip: b.tip } : undefined; },
+    base: async projectId => {
+      const repoId = ctoMemory.state(projectId).repoId;
+      const b = repoId ? await ticketController.base(projectId) : undefined;
+      return b ? { repoId: repoId!, clonePath: b.clonePath, tip: b.tip } : undefined;
+    },
     ticketCommit: (ticketId, commit) => {
       const t = tickets.get(ticketId);
       if (!t) return { error: 'Ticket not found.', status: 404 };
@@ -579,7 +583,7 @@ export async function createApp(opts: AppOptions = {}) {
             return { outputs: outputsTimeline({ outputs: v.outputs, reviews: v.reviews, checks: v.checks, merges: v.merges }), qaRuns: specialistsService.runs(t.id) };
           },
         } });
-      registerRunRoutes(r, { store, bus, configs: runConfigs, runner, clonePath: async projectId => repoFor(projectId)?.clonePath });
+      registerRunRoutes(r, { store, bus, configs: runConfigs, runner });
       registerCtoRoutes(r, { store, bus, cto: ctoService, memory: ctoMemory });
       registerBudgetRoutes(r, { store, budgets });
       registerWorkerRoutes(r, { store, bus, tickets, controller: ticketController, settings: orchSettings, merger: mergeExecutor, dataDir: config.dataDir, openrouterReady });

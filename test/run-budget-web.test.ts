@@ -14,7 +14,7 @@ const read = (f: string) => fs.readFileSync(path.join(web, f), 'utf8');
 
 const st = (target: ProductRunStatus['target'], state: ProductRunStatus['state']): ProductRunStatus => ({
   target, kind: target === 'main' ? 'main' : 'ticket', ticketId: target === 'main' ? null : target.slice(7), state, runId: 'r', commitSha: null, url: null,
-  pid: null, exitCode: null, signal: null, stopRequested: false, setupRan: false, error: null, checkoutPath: null, logPath: null, startedAt: null, runningAt: null, endedAt: null,
+  pid: null, exitCode: null, signal: null, stopRequested: false, setupRan: false, error: null, checkoutPath: null, hasCheckout: false, logPath: null, startedAt: null, runningAt: null, endedAt: null,
 });
 
 test('the header shows Main, unless Main is idle while a ticket runs', () => {
@@ -111,4 +111,12 @@ test('wiring: the Run control is in every project page header; budget labels exi
   assert.match(read('components/Inbox.tsx'), /<DecisionCard asker=/);
   assert.match(read('components/BlockAnswer.tsx'), /useState<string\[\]>\(\(\) => \(block\.acceptance\.length \? block\.acceptance : \[''\]\)\)/);
   assert.match(read('components/build/Cto.tsx'), /\{\.\.\.\(block \? blockAnswer\.form : /);
+});
+
+test('the Run panel\'s ⋯ offers Remove this checkout (B3): confirmed, disabled while the target runs or has no checkout', () => {
+  const src = read('components/Run.tsx');
+  assert.match(src, /<Menu label="Run actions"/);
+  assert.match(src, /<MenuItem danger disabled=\{active \|\| !status\?\.hasCheckout\}[\s\S]*?>Remove this checkout…<\/MenuItem>/s);
+  assert.match(src, /confirmAction\(\{ title: 'Remove this checkout\?', confirmLabel: 'Remove'/);
+  assert.match(src, /api\.runRemoveCheckout\(pid, target\)/);
 });

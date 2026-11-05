@@ -542,7 +542,10 @@ source; env values are masked as `•••` in the log and in each run's record
 `ticket:<id>` runs that ticket's output commit (the current one by the Changes view's rule, or an explicit `commit` that
 must be one of its outputs). Each target has its own detached worktree of the clone under
 `<dataDir>/run/<projectId>/<main | ticket-<id>>`, moved to the commit with `checkout --force --detach` + `clean -fd`
-(installed, ignored dependencies are kept). Never a worker's worktree, never the clone's own working tree. Main and a
+(installed, ignored dependencies are kept). The checkout records the repository it was made from (`run_checkouts.repo_id`):
+when the project's repository is switched (or the field is empty, from before it was recorded) the next start removes
+it through its own repository and makes it again from the current clone, so setup runs again. "Remove this checkout"
+(`POST …/run/checkout/remove`) removes it the same way. Never a worker's worktree, never the clone's own working tree. Main and a
 ticket may run at the same time; they share the configuration, so a product that needs a fixed port cannot run twice.
 
 **Process and states.** The app spawns the command without a shell, in its own process group; at most one run per

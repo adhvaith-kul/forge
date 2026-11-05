@@ -805,7 +805,9 @@ or an agent's proposal the owner accepted.
   command into ⋯ instead).
 - **Run panel**: a right-side sheet with the reading panel's look and bounds (45px header with 8px insets; 50% of the
   window within 360–760px; Esc or the scrim closes it): the target (Main or a ticket), its state and commit, Start /
-  Stop / Restart with "Run setup first", the address with Open, the error of a failed run, then the **live log** (Geist
+  Stop / Restart with "Run setup first", the address with Open, ⋯ **Run actions** with "Remove this checkout…" (the
+  recovery for a broken checkout: a confirm, then the folder is deleted and the next Start makes it again and runs
+  setup; disabled with its reason while the target runs or has no checkout), the error of a failed run, then the **live log** (Geist
   Mono 12/18 on the surface; stdout in ink; stderr in ink-2 after a small `stderr` tag (10px, a hairline box —
   GitHub Actions' annotations; Node writes warnings such as ExperimentalWarning there, so stderr is not an error by
   itself); the app's own lines in ink-3, and **red only for the app's own lines that report the failure** (the log

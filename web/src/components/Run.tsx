@@ -16,7 +16,7 @@ import {
   LOG_STICK_PX, RUN_STATE_LABEL, argvText, formOf, formProblems, headerRun, isActive, runsPreview, targetLabel, toInput, type RunForm,
 } from '../runModel.ts';
 import type { ProductRunStatus, RunConfig, RunConfigProposal, RunTarget } from '../types.ts';
-import { Banner, Button, Checkbox, EmptyState, Field, Icon, IconButton, Select, Status, confirmAction, cx, type StatusKind } from '../ui/index.ts';
+import { Banner, Button, Checkbox, EmptyState, Field, Icon, IconButton, Menu, MenuItem, Select, Status, confirmAction, cx, type StatusKind } from '../ui/index.ts';
 import { useSidePane } from '../ui/useSidePane.ts';
 import { CommitHash } from './CommitHash.tsx';
 import { timeLabel } from '../lib.ts';
@@ -38,6 +38,13 @@ async function stop(pid: string, target: RunTarget) {
 async function restart(pid: string, target: RunTarget, forceSetup = false) {
   const r = await attempt(() => api.runRestart(pid, target, { forceSetup }));
   if (r) putStatus(r.run);
+}
+/** Removes the target's checkout (the recovery when it is broken); the next Start makes it again and runs setup. */
+async function removeCheckout(pid: string, target: RunTarget) {
+  if (!(await confirmAction({ title: 'Remove this checkout?', confirmLabel: 'Remove', danger: true,
+    body: 'Its folder and installed dependencies are deleted. The next Start makes it again from the repository and runs setup.' }))) return;
+  const r = await attempt(() => api.runRemoveCheckout(pid, target));
+  if (r) { toast(r.removed ? 'Checkout removed' : 'No checkout to remove', 'info'); await loadRun(pid); }
 }
 
 /** The header's control (one per project page). Loads the project's run view; the SSE events keep it current. */
@@ -178,6 +185,12 @@ function RunActions({ pid, target, status, url }: { pid: string; target: RunTarg
             data-tip={status?.state === 'running' ? 'Open in a new tab' : 'Available while the product runs'}>Open <Icon name="external" size={12} /></Button>
         </span>
       )}
+      <Menu label="Run actions" placement="bottom-end" trigger={({ triggerProps }) => <IconButton {...triggerProps} icon="more" size="sm" label="Run actions" />}>
+        {() => (
+          <MenuItem danger disabled={active || !status?.hasCheckout} onSelect={() => void removeCheckout(pid, target)}
+            description={active ? 'Stop the run first' : !status?.hasCheckout ? 'There is no checkout yet' : undefined}>Remove this checkout…</MenuItem>
+        )}
+      </Menu>
     </div>
   );
 }
