@@ -170,6 +170,7 @@ select.control, .field select, .kb-form select { padding-right: 3ch; }
 .lb-row:disabled, .lb-row.is-disabled { color: var(--ink-3); }
 .lb-row.is-danger { color: var(--danger); }
 .lb-row.is-danger:is(:focus, :focus-visible, .is-active) { background: var(--danger-tint); color: var(--danger); }
+.lb-row.is-danger:is(:disabled, .is-disabled) { color: var(--ink-3); background: none; }
 .lb-lead { display: inline-flex; flex: none; align-self: center; }
 .lb-text { flex: 1 1 auto; display: flex; flex-direction: column; gap: var(--py-1) var(--gx-1); min-width: 0; }
 .lb-line { display: flex; align-items: baseline; gap: 1ch; min-width: 0; }
