@@ -24,6 +24,10 @@
 //     chapter with messages.
 //   - the message box's controls row is one line (no control sits below another) in every case measured, Plan included;
 //   - a document's name in its output bar is never cut below 20ch (its own width when shorter: nothing cut);
+//   - the spec's text column is at least 480px in every view and width (or fills the output's gutters when the output
+//     is narrower than that): the outline shows only where it leaves the text 480px;
+//   - a tabbed document (Design's Document, the Technical design) with a 40-character title keeps 20ch of it in its bar,
+//     at every width, split and full view;
 //   - E1, with a document's Notes panel open (the spec and the Technical design, split and full view, 1100 and every
 //     width): the text column is at least 480px, or fills the output's gutters when the output is narrower than that;
 //     in full view the floating box takes that column.
@@ -181,6 +185,12 @@ const MEASURE = `(() => {
     pane: r(q('.cl-chat') ?? q('.room-conv')),
     output: r(q('.cl-output')),
     spec: (() => { const e = q('.spec-body > .spec-text') ?? q('.doc-notes-layout.has-notes .spec-text'); if (!e) return null; const b = e.getBoundingClientRect(); return { l: b.left, r: b.right }; })(),
+    // The spec's text column and the room its scroll area has for it (its content box less the two gutters).
+    specText: (() => {
+      const t = q('.spec-body > .spec-text');
+      if (!t || !visible(t)) return null;
+      return { w: t.getBoundingClientRect().width, fill: t.closest('.spec-scroll').clientWidth - 2 * parseFloat(getComputedStyle(document.body).getPropertyValue('--gutter')) };
+    })(),
     // The document's name in the output bar: its shown and its whole width, and 20ch in its own font.
     docName: (() => {
       const v = q('.cl-output:not([hidden]) .cl-bar .doc-select .select-value');
@@ -272,6 +282,11 @@ function checkOutput(name, m, view) {
     fail(`the document's name “${m.docName.text}” is cut to ${f(m.docName.w)}px (20ch = ${f(m.docName.ch20)}px)`);
 }
 
+/** The spec's text column: at least 480px, or all the room its scroll area has when that is less. */
+function checkText(name, x) {
+  if (x && x.w < 480 - TOL && Math.abs(x.w - x.fill) > TOL) failures.push(`${name}: the spec's text column is ${x.w.toFixed(1)}px (under 480, and the output has ${x.fill.toFixed(1)}px for it)`);
+}
+
 function check(name, m, view, full) {
   const fail = msg => failures.push(`${name}: ${msg}`);
   const f = x => x?.toFixed(1);
@@ -340,6 +355,7 @@ try {
           cases++;
           check(name, m, view, view === 'output');
           checkOutput(name, m, view);
+          checkText(name, m.specText);
           checkHead(name, m.head);
           if (view === 'output') checkClear(name, await evaluate(CLEAR));
           if (SHOTS) { fs.mkdirSync(SHOTS, { recursive: true }); fs.writeFileSync(path.join(SHOTS, `${name.replaceAll(' ', '-')}.png`), Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64')); }
@@ -379,6 +395,7 @@ try {
       await load(roomUrl[room], '.composer-box');
       cases++;
       if (!(await evaluate(`document.querySelector('.cl')?.classList.contains('is-output')`))) failures.push(`${name}: split did not show as full view`);
+      checkText(name, (await evaluate(MEASURE)).specText);
       checkClear(name, await evaluate(CLEAR));
       if (SHOTS) fs.writeFileSync(path.join(SHOTS, `${name.replaceAll(' ', '-')}.png`), Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
     }
@@ -397,6 +414,7 @@ try {
       if (SHOTS) fs.writeFileSync(path.join(SHOTS, `${name.replaceAll(' ', '-')}.png`), Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
     }
   }
+  const api = (p, init) => fetch(base + '/api' + p, { ...init, headers: { 'x-al-token': token, 'content-type': 'application/json', ...init?.headers } }).then(r => r.json());
   // E1: a document with its Notes panel open — the spec (Define) and the Technical design (Plan), split and full view,
   // at 1100 (split shows as full view) and every width. The text column keeps 480px (or fills the gutters of a narrower
   // output); in full view the box takes that column (check()), and the bar and the box keep their rules.
@@ -421,11 +439,38 @@ try {
       const full = await evaluate(`document.querySelector('.cl')?.classList.contains('is-output')`);
       check(name, m, full ? 'output' : view, full);
       checkOutput(name, m, view);
+      checkText(name, m.specText);
       if (SHOTS) fs.writeFileSync(path.join(SHOTS, `${name.replaceAll(' ', '-')}.png`), Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
     }
   }
   await evaluate(`localStorage.removeItem('al.doc.notes'); localStorage.removeItem('al.view.plan'); true`);
-  const api = (p, init) => fetch(base + '/api' + p, { ...init, headers: { 'x-al-token': token, 'content-type': 'application/json', ...init?.headers } }).then(r => r.json());
+  // Tabbed documents with a 40-character title (renamed through the API, then restored): the name keeps 20ch of the bar
+  // at every width — at 1280 split "Approve design…" reads "Approve…" for it.
+  {
+    const docs = (await api(`/projects/${encodeURIComponent(projectId)}/documents`)).documents;
+    const long = 'Practice session and results flow design';
+    if (long.length !== 40) throw new Error('the long title must be 40 characters');
+    const renamed = docs.filter(d => d.kind === 'design' || d.kind === 'tech');
+    if (renamed.length !== 2) failures.push(`long titles: expected a design and a technical design document, found ${renamed.length}`);
+    for (const d of renamed) await api(`/documents/${encodeURIComponent(d.id)}`, { method: 'PATCH', body: JSON.stringify({ title: long }) });
+    for (const w of WIDTHS) for (const mode of MODES) {
+      await send('Emulation.setDeviceMetricsOverride', { width: w, height: HEIGHT, deviceScaleFactor: 1, mobile: false });
+      await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: mode }] });
+      for (const [room, key, value] of OTHER_VIEWS) for (const view of ['split', 'output']) {
+        await evaluate(`localStorage.setItem('al.chat.${projectId}.${room}', JSON.stringify({ view: '${view}', share: 0.618 })); localStorage.setItem('al.${key}', '"${value}"'); true`);
+        const name = `${room} ${value} long title ${view} ${w} ${mode}`;
+        await load(roomUrl[room], '.composer-box');
+        for (let i = 0; i < 30 && !(await evaluate(`document.querySelector('.cl-output:not([hidden]) .cl-bar .doc-select')?.textContent.includes(${JSON.stringify(long)})`)); i++) await sleep(100);
+        const m = await evaluate(MEASURE);
+        cases++;
+        if (!m.docName || m.docName.whole <= m.docName.ch20) failures.push(`${name}: the long title is not in the bar`);
+        checkOutput(name, m, view);
+        await evaluate(`localStorage.removeItem('al.${key}'); true`);
+        if (SHOTS) fs.writeFileSync(path.join(SHOTS, `${name.replaceAll(' ', '-')}.png`), Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
+      }
+    }
+    for (const d of renamed) await api(`/documents/${encodeURIComponent(d.id)}`, { method: 'PATCH', body: JSON.stringify({ title: d.title }) });
+  }
   // An empty chapter in full view: close Define's chapter (a new, empty one opens), then the message box must sit at the
   // bottom of the pane exactly as with messages — the composer's bottom is the chat pane's bottom, nothing hidden below.
   await setBars(0);
@@ -608,4 +653,4 @@ if (failures.length) {
   for (const f of failures) console.log('  ' + f);
   process.exit(1);
 }
-console.log(`✓ layout: ${cases} cases (3 widths × 3 views × 2 modes × 2 scrollbar kinds, Define/Design/Plan, their other output views, and the CTO; an empty chapter in every view; two attached files; the spec and the Technical design with their Notes panel (text ≥ 480px); Build's tickets, diff, agents and panels, and its header with and without a run; A1: nothing scrollable ends under the floating box, also at 1100px and with Plan's details) — all edges agree; outputs within the 90px chrome budget, one-row bars, one strong action; header parts never overlap; the message box's controls on one line; document names ≥ 20ch`);
+console.log(`✓ layout: ${cases} cases (3 widths × 3 views × 2 modes × 2 scrollbar kinds, Define/Design/Plan, their other output views, and the CTO; an empty chapter in every view; two attached files; the spec and the Technical design with their Notes panel and the spec without it (text ≥ 480px); tabbed documents with a 40-character title; Build's tickets, diff, agents and panels, and its header with and without a run; A1: nothing scrollable ends under the floating box, also at 1100px and with Plan's details) — all edges agree; outputs within the 90px chrome budget, one-row bars, one strong action; header parts never overlap; the message box's controls on one line; document names ≥ 20ch`);
