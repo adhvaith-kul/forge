@@ -117,6 +117,24 @@ export function OutputBar({ children }: { children: ReactNode }) {
 }
 /** Inside a ChatLayout's output (its bar takes <OutputBar>); a component used elsewhere too keeps its own row there. */
 export function useInOutput() { return useContext(BarSlot) !== undefined; }
+/**
+ * The output bar's width in px (0 outside an output, or until measured), kept current by a ResizeObserver: an output
+ * compares it with a fixed breakpoint where a container query cannot reach (a menu's items: layout.ts DOC_BAR_FOLD).
+ */
+export function useOutputBarWidth(): number {
+  const bar = useContext(BarSlot)?.slot?.closest<HTMLElement>('.cl-bar') ?? null;
+  const [w, setW] = useState(0);
+  useLayoutEffect(() => {
+    if (!bar) { setW(0); return; }
+    const measure = () => setW(Math.round(bar.getBoundingClientRect().width));
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(bar);
+    return () => ro.disconnect();
+  }, [bar]);
+  return w;
+}
 
 /**
  * Keep toasts off the message box: while a conversation is on screen, the toast stack's bottom edge sits 16px above the

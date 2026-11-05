@@ -11,3 +11,10 @@ test('approved head, never approved, and changes since an approval', () => {
   assert.equal(changed.text, 'Draft v12');
   assert.match(changed.tip, /Version 11 is approved/);
 });
+
+test('Review in a folded bar carries the changed sections\' count', async () => {
+  const { reviewLabel } = await import('../web/src/docStatus.ts');
+  assert.equal(reviewLabel(3), 'Review 3 changes');
+  assert.equal(reviewLabel(1), 'Review 1 change');
+  assert.equal(reviewLabel(0), 'Review changes');
+});

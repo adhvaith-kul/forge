@@ -19,3 +19,13 @@ test('reply mode labels: fixed names, the automatic mode names its reply limit',
   assert.equal(modeLabel('manual', 3), 'Only when addressed');
   assert.equal(modeLabel('settle', 12), 'Until agreement');
 });
+
+test('a document\'s output bar folds under a 760px bar (split view at 1440); 0 is not measured yet', async () => {
+  const { DOC_BAR_FOLD, docBarFolded } = await import('../web/src/layout.ts');
+  assert.equal(DOC_BAR_FOLD, 760);
+  assert.equal(docBarFolded(0), false);
+  assert.equal(docBarFolded(612), true);
+  assert.equal(docBarFolded(759), true);
+  assert.equal(docBarFolded(760), false);
+  assert.equal(docBarFolded(1152), false);
+});

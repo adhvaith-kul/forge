@@ -142,7 +142,7 @@ export function FinishSheet({ onClose }: { onClose: () => void }) {
                   onReject={() => setRejected(s => { const n = new Set(s); if (n.has(i.id)) n.delete(i.id); else n.add(i.id); return n; })} />
               ))}
             </ul>
-            <p className="hint">Unticked items stay in the Review tab. Approved items join the briefing for future chapters.</p>
+            <p className="hint">Unticked items stay proposed in your Inbox. Approved items join the briefing for future chapters.</p>
           </section>
         </div>
       )}

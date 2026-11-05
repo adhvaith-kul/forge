@@ -141,14 +141,14 @@ reason (`test/tokens.test.ts` fails otherwise).
   mode, help and the Send square); 24 inside rows, cards and chips (`--row-sm`).
 - **Radii:** 8 controls and rows (`--r-control`, Claude Code) · 12 cards, framed lists, side panes, sheets, dialogs and
   your messages (`--r-card`, `--r-msg`, Claude.ai) · 20 the message box (`--r-box`, Claude.ai's composer) · 4 code chips
-  (`--r-code`) · 5 role marks (`--r-mark`) · badges are pills.
+  (`--r-code`) · 4 checkboxes (`--r-check`; 8 on a 15px square read as a radio) · 5 role marks (`--r-mark`) · badges are pills.
 - **Space:** a 4px base (`--s-1 … --s-8`); small fixed spacings are named (`--py-N`, `--px-N`, `--gx-N`, `--sx-N`) so
   Compact density can snap them. Between sections one row (`--s-4`); at the end of a scroll area two (`--s-8`).
 - **Depth:** one hairline separates regions; shadows only on floating layers (dialogs, sheets, the overlay side panel,
   the message box floating in full view, the message toolbar); menus carry a thin desk-coloured ring. No desk gaps: the
   sidebar and the page meet at one hairline; overlays keep `--gap-pane` (6px) from the window edge.
 - **Density** (Settings › Appearance): Comfortable (default) or Compact — every line height one row (`--row-line`),
-  whole-`ch` horizontal spacing, square corners (`--r-control`, `--r-card` 0), no spacing step ever zero; text keeps its
+  whole-`ch` horizontal spacing, square corners (`--r-control`, `--r-card`, `--r-check` 0), no spacing step ever zero; text keeps its
   sizes (`test/ui-consistency.test.ts`).
 - **Icons:** 16 in rows and bars, 14 in 24px buttons and chips, 12 in micro. Two kinds, like VS Code's (see Themes):
   - **Product icons** — the interface (`Icon`, `ui/Icon.tsx`; tables in `ui/icons.ts`): call sites name a role ("inbox",
@@ -331,12 +331,16 @@ wider in split, and Claude Code itself has three different right edges (text, yo
 - **A2 — the message box lives in the scroll area.** The activity line and the composer are the column's sticky footer
   (`.conv-foot`, `position: sticky; bottom: 0`), so they share the scroller's content box: a classic scrollbar narrows
   everything at once and can never shift the box against the text.
-- **A3 — nothing overflows the column.** The composer is a container; the controls row inside the box folds at fixed
-  widths in a fixed order — < 420px help hides; < 360px the reply mode keeps only its icon; < 280px the names become a
-  count ("To: 2 ▾") — and wraps rather than overflow. Notice bars wrap their text and move their buttons under it.
+- **A3 — nothing overflows the column.** The composer is a container; the controls row inside the box stays one line
+  at every width (`check:layout` measures it in every view): the names take at most 12ch (then …; the picker lists them
+  all), and the row folds at fixed widths in a fixed order — < 460px the reply mode keeps only its icon; < 420px help
+  hides; < 280px the names become a count ("To: 2 ▾"). Notice bars wrap their text and move their buttons under it.
 - **A4 — the full-view box matches what is under it.** In full view the floating box takes the document's column:
   `min(768, pane − 32)`, centred (`--doc-w`); the chat and the document scroll areas reserve the same stable scrollbar
   gutter, and each output's scroll area ends with the box's height plus 32px (`--cl-foot`) so its last lines scroll clear.
+  With a document's Notes panel beside it, the column is centred in what the 320px panel leaves. In a short window
+  (≤ 520px tall, e.g. 200% zoom) the idle box — nothing typed or attached, not focused — folds to one line (a one-line
+  text area, no controls row) and opens on focus.
 - **A5 — the map's rail never pushes the column off-centre when there is room.** One container query on `.chat-area`:
   when the pane is ≥ 780px (676 + 2 × 16 + 2 × 28, plus 16 for a classic scrollbar), the column is centred and the rail
   sits a 16px gutter to its right; narrower, the column starts at the 16px gutter and ends where the rail begins (16px
@@ -415,7 +419,8 @@ Explicit window-width breakpoints; nothing is measured to decide a layout. The s
 The sidebar's width and collapsed state are one remembered preference (`al.sidebar`, `layout.ts parseSidebar`: whole px
 clamped to 240–400, anything malformed → 288 and shown). Collapse (the app row's button or ⌘B) removes the sidebar column
 in the full and rail modes; the page header then shows a sidebar button first. The overlay (< 900px) is closed until
-opened. Esc closes an overlay. ⌥⌘1/2/3 focus the sidebar, the page and the right pane.
+opened; while open it is modal like a dialog (`Sidebar.tsx useOverlayFocus`): focus moves to its first row (Inbox), Tab
+stays inside it, and Esc closes it and returns focus to the header's Show sidebar button. Esc closes an overlay. ⌥⌘1/2/3 focus the sidebar, the page and the right pane.
 
 ## Components (`web/src/ui/`)
 One look per role, everywhere, enforced in code: screens reuse `web/src/ui` and never hand-write a `<button>`, a card,
@@ -476,9 +481,10 @@ the Inbox's row actions are all secondary. Dialog footers: secondary actions, th
   selected) item; opening with the mouse focuses the panel, so no item looks chosen.
 - **Rows** (`.lb-row`): the active row (hover or keyboard) sits on `--sel-bg`; the chosen value has a trailing `✓`;
   danger items are last, after a separator; either every item in a menu has a description or none does.
-- **Tooltip:** after 500ms of hover, immediately on keyboard focus; one line of small text on a dark chip; replaces
-  `title` on interactive controls. Options on the element: `data-tip-placement`, `data-tip-delay` (ms), and lines
-  separated by "\n" (each one row cut with …, the first a step dimmer — the conversation map's ticks).
+- **Tooltip:** after 500ms of hover, immediately on keyboard focus; small text on a dark chip at most 320px wide that
+  wraps, up to three lines (never cut with …); replaces `title` on interactive controls. Options on the element:
+  `data-tip-placement`, `data-tip-delay` (ms), and lines separated by "\n" (each starts a new line, the first a step
+  dimmer — the conversation map's ticks).
 - Dialogs and toasts: see Shell › Dialogs and toasts.
 
 ## Status, marks and the needs-you vocabulary
@@ -632,7 +638,11 @@ views (`ChatView`):
   design…, Mark Ready with steps checked), never in the page header; at most one primary/positive button is visible per
   page state. Parts fold by **container queries on the output pane** (`cl-out`), never wrap into a second row (e.g. Plan's
   views as pills down to a 700px output, else a `View: … ▾` select; under 900px its Changed, Proposed changes and Add fold
-  into one ⋯ menu; under 680px Notes keeps only icon and count). A document
+  into one ⋯ menu; under 680px Notes keeps only icon and count). A document's bar (the spec, Design's Document, the
+  Technical design) folds under a 760px **bar** (`layout.ts DOC_BAR_FOLD`, measured: split view at 1440): Edit moves
+  into ⋯ (its first item) and "n changed" becomes Review's count ("Review 3 changes"); a document under the output's
+  tabs also drops its state chip there, and under a 680px output the tabs tighten (8px apart, no side padding) and the
+  hairline after them goes — so the name keeps at least 20ch, or its whole title when shorter (`check:layout`). A document
   that is a stage's output (DocumentsTab) puts its title line in the bar too (`useInOutput()`). The conversation has no bar.
 - **Chrome budget:** an output's content starts ≤ 90px from the window's top (page bar 45 + output bar 45), in split and
   full view (`npm run check:layout` measures it, the bar's fit and the strong-button count).
@@ -715,8 +725,8 @@ bar, all in one column (Alignment, A1–A6); the CTO's conversation (`build/Cto.
   addressed", automatic up to n, "Until they settle"; `MODE_LABEL` / `modeLabel` in `lib.ts`); on the right **New topic**
   (when given), help (shortcuts and commands) and the 32px **Send** square (ink when there is something to send). Enter
   sends, Shift+Enter is a new line. The row never overflows: the composer is a container and the row folds at fixed
-  widths, in this order — < 420px help hides; < 360px the mode keeps only its icon; < 280px the names become a count
-  ("To: 2 ▾") — and it wraps rather than overflow. Reply, edit, refused, not-attached and confirm notices sit as bars
+  widths, in this order — < 460px the mode keeps only its icon; < 420px help hides; < 280px the names become a count
+  ("To: 2 ▾"; the names take at most 12ch before that) — so it stays one line. Reply, edit, refused, not-attached and confirm notices sit as bars
   above the box, at the column's width; a bar's text wraps (never cut with …) and its buttons move under the text as one
   group when the column is narrow (G19). Starters (`starters.ts`) sit just above the box in an empty chapter. Like
   ChatGPT's suggestions, a complete prompt is **sent on click** to the To: line's recipients (a draft in the box stays);
@@ -828,12 +838,15 @@ Matching is a case-insensitive substring of each entry's name; sections keep a f
 characters it also lists chat messages containing the words (the server's full-text search). Look (Claude.ai's search
 dialog, Linear's ⌘K): a 640px `Dialog` with no title bar (`bare`) at 12vh from the top, so it does not jump; one bare 48px
 input with a search icon, a hairline, 32px rows with a 16px icon slot (empty where an entry has none, so names form one
-column) under fixed section labels, and a one-line key hint. The active row is the selection background.
+column) under fixed section labels; no footer hint (the keys are the standard ones). The active row is the selection
+background.
 - **Kind pills** (Linear's search filters; `web/src/paletteModel.ts`): a row of grey segmented pills under the input —
   All · Chapters · Documents · Screens · Roadmap · Tickets · Messages · Settings. Tab / ⇧Tab in the input step through them
   (wrapping); a click picks one. All shows every section, the long ones only once something is typed, each cut at 8 with
   a **Show all n** row that expands that section in place; a kind shows only its section, uncut, also with nothing typed
-  (Messages still needs three characters, and says so).
+  (Messages still needs three characters: while the query is shorter, the Messages section's one line — under All once
+  something is typed, a disabled row after the other sections; under Messages its empty state — says **Messages match
+  from 3 characters**, `paletteModel.messagesTooShort`).
 - **Message snippets are plain text** by fixed rules: the server's hit marks, every `*` and backtick, an `_` not between
   two letters or digits (snake_case stays) and a heading's leading `#`s are dropped.
 
@@ -928,7 +941,8 @@ Outline                 Assessment engine — specification
   scrolled to the section (a toast says so when the section is gone).
 - **Notes on sections (B4b; Figma's comments, Design's Notes panel):** on the spec and the technical design
   (`NOTE_KINDS`), a heading's **Add note** opens the Notes panel (320px beside the document; below it in an output
-  under 720px) with a box on that section; a section with open notes shows their count at its heading. **Notes n** in
+  under 848px) with a box on that section. The text never gets narrower than 480px for it (E1, `check:layout`): beside
+  the panel the outline shows only in an output of at least 1336px, else the text takes the outline's room; a section with open notes shows their count at its heading. **Notes n** in
   the bar toggles the panel (remembered). Notes are open until resolved: by you (✓, Reopen on a resolved one), or by
   the stage's lead agent, who sees the open notes in its turn note and resolves one with `resolve_note` and a
   one-line resolution (shown under the note). Server: `section_notes` (migration 32), by exact heading path and the
@@ -1061,8 +1075,9 @@ off**, what starts once it is on, and **Turn on** (`WorkModeOff` in `build/share
   rows, with counts). A row: state mark, title, then one line of facts — a Needs you row starts it with its status in
   amber beside the row's amber dot (Linear's status: **Awaiting merge**, **Needs answer**, **Input needed**, **Escalated
   to you**, **Agent failed** — the Inbox's kinds said as a status, `buildModel.NEED_WORD`), any other row with the active
-  agent — then output n/3, running time, time since the last event (amber after 10 minutes, `STALE_AFTER_MS`), cut with
-  an ellipsis.
+  agent — then output n/3 and one time: since the last event ("event 6m ago", amber after 10 minutes, `STALE_AFTER_MS`;
+  the agent's running time is in its tooltip). Whole items only: the time never shrinks, a middle item gives way first
+  with its own ellipsis (never a cut word).
   The "Tickets that need you" group is the list's one ticket count (G15: no separate needs row). With no ticket open
   the detail shows **Waiting for you · n** — the Inbox's Build items (`<InboxList stage="build" />`), which count Inbox
   items, not tickets, so the two numbers have different names; ✕ in a ticket's header or Esc returns to it. Filter by title

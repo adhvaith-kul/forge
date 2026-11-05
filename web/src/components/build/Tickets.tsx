@@ -123,7 +123,10 @@ function useTicketKind(t: Ticket): FileIconKind {
   return node ? stepKind(node) : ticketKind(t.kind);
 }
 
-/** One ticket: state glyph, title; below, its Needs you status (else the active agent), how long it has run and the last event. */
+/**
+ * One ticket: state glyph, title; below, its Needs you status (else the active agent), its output and one time — the
+ * last event's (amber when stale); how long the agent has run is in that time's tooltip.
+ */
 function Row({ r, selected, now }: { r: TicketRow; selected: boolean; now: number }) {
   const t = r.ticket;
   const kind = useTicketKind(t);
@@ -136,8 +139,9 @@ function Row({ r, selected, now }: { r: TicketRow; selected: boolean; now: numbe
   const second = r.bucket === 'done'
     ? [t.state.phase === 'merged' ? 'merged' : 'cancelled', sinceLast < 60_000 ? 'just now' : `${ago(sinceLast)} ago`]
     : [r.word ? <strong className="bt-status">{r.word}</strong> : r.agent ? agentName(r.agent) : t.state.paused ? PAUSE_LABEL[t.state.paused.reason] : PHASE_LABEL[t.state.phase],
-      t.state.output > 0 ? `output ${t.state.output}/3` : null,
-      age !== null ? span(age) : null];
+      t.state.output > 0 ? `output ${t.state.output}/3` : null];
+  const eventTip = (stale ? `No recorded event for ${Math.round(STALE_AFTER_MS / 60_000)} minutes or more` : 'Time since the last recorded event on this ticket or its agents')
+    + (r.agent && age !== null ? ` · ${agentName(r.agent)} has run for ${span(age)}` : '');
   return (
     <RowButton className={cx('bt-row', r.bucket === 'done' && 'is-muted')} data-ticket={t.id} current={selected} onClick={() => openTicket(t.id)}>
       <StateGlyph state={glyph} />
@@ -149,7 +153,7 @@ function Row({ r, selected, now }: { r: TicketRow; selected: boolean; now: numbe
         <span className="bt-row-meta">
           {second.filter(Boolean).map((s, i) => <span key={i}>{s}</span>)}
           {r.bucket !== 'done' && (
-            <span className={cx(stale && 'is-stale')} data-tip={stale ? `No recorded event for ${Math.round(STALE_AFTER_MS / 60_000)} minutes or more` : 'Time since the last recorded event on this ticket or its agents'}>
+            <span className={cx(stale && 'is-stale')} data-tip={eventTip}>
               {sinceLast < 60_000 ? 'event now' : `event ${ago(sinceLast)} ago`}
             </span>
           )}
