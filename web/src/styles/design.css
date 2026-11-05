@@ -28,6 +28,9 @@
 .design-notes-btn { gap: .75ch; }
 /* A narrow output (split at 1280: 615px) folds the Notes button to its icon and count (its name stays its label) and
    tightens the device icons, so the bar stays one row. */
+/* "Approve design…" folds to "Approve…" under a 680px output (its full label in the tooltip and accessible name). */
+.design-approve-short { display: none; }
+@container cl-out (max-width: 679px) { .design-approve-full { display: none; } .design-approve-short { display: inline; } }
 @container cl-out (max-width: 679px) { .design-notes-word { display: none; } .design-devices .segmented button { padding: 0 var(--s-1); } }
 .design-stage { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .design-main { flex: 1; min-height: 0; display: flex; flex-direction: column; }

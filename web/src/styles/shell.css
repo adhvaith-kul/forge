@@ -159,20 +159,23 @@
    and .doc-scroll's content, whose scroll areas reserve the same scrollbar gutter. Scroll position and a draft survive. */
 .cl.is-output .cl-chat { grid-area: output; z-index: 5; visibility: hidden; pointer-events: none; background: none; }
 .cl.is-output .cl-chat .conv-col { width: min(var(--doc-w), calc(100% - 2 * var(--gutter))); margin-inline: auto; }
-/* With the spec's outline on the left (and its mirror track on the right), the document column is narrower: match it
-   (with the Notes panel open the outline follows its own rule, below). */
-@container cl-root (min-width: 736px) {
+/* The chat's scroll area in full view is a container (doc-col): its content box is the spec area's (both reserve the
+   same scrollbar gutter), so the box follows the spec's outline rule exactly (define.css: the outline from a 1000px
+   spec area). With the outline on the left (and its mirror track on the right), the document column is narrower. */
+.cl.is-output .cl-chat .chat-scroll { container: doc-col / inline-size; }
+@container doc-col (min-width: 1000px) {
   .cl.is-output:has(.spec-outline:not(.is-empty)):not(:has(.doc-notes-layout.has-notes)) .cl-chat .conv-col {
     width: min(var(--doc-w), calc(100% - 2 * var(--gutter) - 2 * (var(--outline-w) + var(--outline-gap)))); }
 }
 /* With the Notes panel beside the document (from an 848px output, define.css), the box takes the document's column in
-   what the 320px panel leaves; with the outline beside the text too (from 1336px), that narrower column. */
+   what the 320px panel leaves; with the outline beside the text too (a 1000px spec area beside the panel: 1320px of
+   the chat's content box), that narrower column. */
 @container cl-root (min-width: 848px) {
   .cl.is-output:has(.doc-notes-layout.has-notes) .cl-chat .conv-col {
     --doc-col: min(var(--doc-w), calc(100% - var(--panel-w) - 2 * var(--gutter)));
     width: var(--doc-col); margin-left: calc((100% - var(--panel-w) - var(--doc-col)) / 2); }
 }
-@container cl-root (min-width: 1336px) {
+@container doc-col (min-width: 1320px) {
   .cl.is-output:has(.doc-notes-layout.has-notes .spec-outline:not(.is-empty)) .cl-chat .conv-col {
     --doc-col: min(var(--doc-w), calc(100% - var(--panel-w) - 2 * var(--gutter) - 2 * (var(--outline-w) + var(--outline-gap)))); }
 }

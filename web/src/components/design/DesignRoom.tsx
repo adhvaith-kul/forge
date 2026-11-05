@@ -131,8 +131,11 @@ export function DesignRoom(actions: ChatActions) {
       {doc && view === 'screens' && <Button size="sm" pressed={notesShown} className="design-notes-btn" onClick={() => (notesShown ? setNotesOpen(false) : openNotes())}
         aria-label={`Notes${drafts ? `, ${drafts} not sent` : ''}`} data-tip={notesShown ? 'Hide the notes' : 'Notes on screens, sent to the Designer when you choose · N'}>
         <Icon name="note" size={14} /><span className="design-notes-word">Notes</span>{drafts > 0 && <span className="seg-count">{drafts}</span>}</Button>}
-      {doc && <Button variant="positive" size="sm" disabled={!pending} onClick={() => void openDesignApproval()}
-        data-tip={pending ? 'Review what the approval covers, then approve' : 'Nothing new to approve'}>Approve design…</Button>}
+      {/* Under a 680px output the label folds to "Approve…" (design.css) so a document's name keeps its 20ch; the full
+          label stays in its accessible name and tooltip. */}
+      {doc && <Button variant="positive" size="sm" disabled={!pending} onClick={() => void openDesignApproval()} aria-label="Approve design…"
+        data-tip={`Approve design… · ${pending ? 'Review what the approval covers, then approve' : 'Nothing new to approve'}`}>
+        <span className="design-approve-full">Approve design…</span><span className="design-approve-short" aria-hidden="true">Approve…</span></Button>}
     </>
   );
   const notes = notesShown && doc && data.view ? (

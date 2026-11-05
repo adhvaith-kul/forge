@@ -104,7 +104,7 @@ test('one strong action per page, in the output\'s bar: Approve vN, Approve desi
   const design = read('components/design/DesignRoom.tsx');
   assert.doesNotMatch(design, /primary=\{/);
   assert.equal((design.match(strong) ?? []).length, 1);
-  assert.match(design.slice(design.indexOf('const bar = ('), design.indexOf('const notes =')), /variant="positive"[^]*?>Approve design…<\/Button>/);
+  assert.match(design.slice(design.indexOf('const bar = ('), design.indexOf('const notes =')), /variant="positive"[^]*?aria-label="Approve design…"[^]*?<span className="design-approve-full">Approve design…<\/span><span className="design-approve-short" aria-hidden="true">Approve…<\/span><\/Button>/);
   assert.equal((read('components/design/Notes.tsx').match(strong) ?? []).length, 0, 'Send to Designer is a secondary button');
   // Plan: Mark Ready in the selection bar, else in the item's details — never both strong at once.
   const plan = read('components/Plan.tsx');

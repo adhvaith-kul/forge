@@ -7,7 +7,9 @@
 .spec-page > .empty { margin-top: var(--s-8); }
 /* The page spans the output; the outline sits on its left edge (at the gutter) and the text is ChatGPT's 768px column
    (--doc-w) centred in the output — a mirror track on the right keeps it centred, so the full-view message box (shell.css)
-   takes the same column. Below 720px the outline is hidden and the text fills the gutters. */
+   takes the same column. The outline shows only where the text keeps 480px beside it: a spec area (the scroll area's
+   content box, notes panel or not) of at least 1000px = 480 + 2 × 16 (gutters) + 2 × (220 + 24) (--outline-w and
+   --outline-gap, the outline's track and its mirror). Narrower, the outline is hidden and the text fills the gutters. */
 .spec-page { width: 100%; padding: 0 var(--gutter) var(--s-8); display: flex; flex-direction: column; gap: var(--s-3); }
 .spec-page > :not(.spec-body) { width: 100%; max-width: var(--doc-w); margin-inline: auto; }
 
@@ -24,7 +26,7 @@
 .spec-body { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; column-gap: var(--outline-gap); }
 .spec-body > .spec-text { width: 100%; max-width: var(--doc-w); justify-self: center; }
 .spec-outline { display: none; }
-@container spec (min-width: 720px) {
+@container spec (min-width: 1000px) {
   /* outline | text (centred, ≤ 768) | an empty mirror of the outline's track */
   .spec-body { grid-template-columns: var(--outline-w) minmax(0, 1fr) var(--outline-w); }
   .spec-body > .spec-text { grid-column: 2; }
@@ -74,16 +76,11 @@
 .spec-outline-item:hover .spec-outline-row { padding-right: 32px; }
 /* A document with the Notes panel beside it (DocSections.tsx WithSectionNotes): Design's Notes panel, 320px; below
    the document when the output is narrow. The text keeps at least 480px (E1; check:layout measures it): the panel sits
-   beside the document from an 848px output (480 + the 320px panel + two 16px gutters + up to a 16px scrollbar), and
-   the outline with its mirror track only from a 1336px output (another 2 × (220 + 24) for the two tracks). */
+   beside the document from an 848px output (480 + the 320px panel + two 16px gutters + up to a 16px scrollbar); the
+   outline follows the spec area's own 1000px rule above (with the panel open: a 1320px output plus its scrollbar). */
 .doc-notes-layout { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
 .doc-notes-layout > :first-child { min-height: 0; }
 .doc-notes-layout.has-notes { grid-template-columns: minmax(0, 1fr) var(--panel-w, 320px); }
-@container output (max-width: 1335px) {
-  .doc-notes-layout.has-notes .spec-body { grid-template-columns: minmax(0, 1fr); }
-  .doc-notes-layout.has-notes .spec-body > .spec-text { grid-column: auto; }
-  .doc-notes-layout.has-notes .spec-outline { display: none; }
-}
 @container output (max-width: 847px) {
   .doc-notes-layout.has-notes { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) minmax(0, 1fr); }
   .doc-notes-layout .doc-notes-panel { border-left: 0; border-top: 1px solid var(--line); }
