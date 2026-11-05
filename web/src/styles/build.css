@@ -45,13 +45,12 @@
 .bt-title { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bt-status { color: var(--draft); font-weight: var(--w-medium); }
 .bt-row.is-selected .bt-status { color: inherit; }
-/* The facts: one line in the 320px column, cut with an ellipsis (never a wrapped line starting with a dot). */
-/* The second line: whole items, never a cut word. The last (the one time) never shrinks; a middle item gives way first
-   (shrink 100 against the first item's 1), each with its own … */
+/* The facts: one line in the 320px column (never a wrapped line starting with a dot), whole items, never a cut word:
+   the first (the status or agent, a fixed short label) and the last (the one time) never shrink; a middle item gives
+   way, with its own … */
 .bt-row-meta { display: flex; overflow: hidden; white-space: nowrap; font-size: var(--text-small); line-height: var(--lh-small); color: var(--ink-3); min-width: 0; }
-.bt-row-meta > span { flex: 0 100 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.bt-row-meta > span:first-child { flex-shrink: 1; }
-.bt-row-meta > span:last-child { flex: none; }
+.bt-row-meta > span { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.bt-row-meta > span:is(:first-child, :last-child) { flex: none; }
 .bt-row-meta > span + span::before { content: "·"; margin: 0 1ch; }
 .bt-row-meta .is-stale { color: var(--draft); }
 .bt-row.is-selected .bt-row-meta { color: inherit; opacity: .8; }

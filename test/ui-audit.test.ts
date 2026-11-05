@@ -79,9 +79,8 @@ test('A4: a ticket row shows one time (the last event, amber when stale) with th
   assert.match(src, /<span className=\{cx\(stale && 'is-stale'\)\} data-tip=\{eventTip\}>/);
   const css = read('styles/build.css');
   assert.match(rule(css, '.bt-row-meta'), /display: flex; overflow: hidden; white-space: nowrap;/);
-  assert.match(rule(css, '.bt-row-meta > span'), /flex: 0 100 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis;/);
-  assert.match(rule(css, '.bt-row-meta > span:first-child'), /flex-shrink: 1;/);
-  assert.match(rule(css, '.bt-row-meta > span:last-child'), /flex: none;/);
+  assert.match(rule(css, '.bt-row-meta > span'), /flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis;/);
+  assert.match(rule(css, '.bt-row-meta > span:is(:first-child, :last-child)'), /flex: none;/);
 });
 
 test('E2: the Log tab heads an attempt "Attempt 1 · 12:13 AM"; the branch is only in Summary › Details', () => {
