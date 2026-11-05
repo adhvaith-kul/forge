@@ -50,7 +50,8 @@ descriptions are written for models and are not covered (unless their text is sh
 - **Tooltip:** a short phrase naming what the control does or what the value means; sentence case; no period.
 - **Hints add information or say nothing.** No hint restates the control or the list beside it ("Ready is set with Mark
   Ready below", "every gate passes" over a list of ✓, "Items you add are approved"). A clause that quotes a value
-  appears only when the value is there: never `("")`.
+  appears only when the value is there: never `("")`. A placeholder names what goes in the field ("Step name"); it
+  does not repeat keys that visible buttons beside it already offer ("Enter adds, Esc closes" next to Add / Cancel).
 - **Confirm prompt:** title states the action as a question ("Delete this note?"); body states the consequence; the
   confirm button repeats the verb ("Delete"), never "Yes". Prefer Undo to a confirm when the action can be taken
   back: Work mode off, Approve vN and Confirm act at once with Undo in their toast ("Turn off Work mode?" is gone).

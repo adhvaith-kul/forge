@@ -815,7 +815,9 @@ or an agent's proposal the owner accepted.
   command into ⋯ instead).
 - **Run panel**: a right-side sheet with the reading panel's look and bounds (45px header with 8px insets; 50% of the
   window within 360–760px; Esc or the scrim closes it): the target (Main or a ticket), its state and commit, Start /
-  Stop / Restart with "Run setup first", the address with Open, the error of a failed run, then the **live log** (Geist
+  Stop / Restart with "Run setup first", the address with Open, ⋯ **Run actions** with "Remove this checkout…" (the
+  recovery for a broken checkout: a confirm, then the folder is deleted and the next Start makes it again and runs
+  setup; disabled with its reason while the target runs or has no checkout), the error of a failed run, then the **live log** (Geist
   Mono 12/18 on the surface; stdout in ink; stderr in ink-2 after a small `stderr` tag (10px, a hairline box —
   GitHub Actions' annotations; Node writes warnings such as ExperimentalWarning there, so stderr is not an error by
   itself); the app's own lines in ink-3, and **red only for the app's own lines that report the failure** (the log
@@ -888,6 +890,9 @@ it, the "isn't ready" banner above the chat leaves those accounts out (one place
     chapter to "to confirm" with its title and summary from before (`chapter_confirmations`).
   - **Work mode off** (Build's switch): acts at once — Undo turns it back on. Undo replaced the "Turn off Work mode?"
     confirm.
+  - **Delete a roadmap item** (Plan's details ⋯): acts at once, toast "Deleted “x”" with Undo, which reverts the
+    delete's own history event (`DELETE /roadmap/items/:id` returns its `eventId`; the sub-items removed with it come
+    back too) and says "Restored “x”". It asks first only when sub-items would go with it.
 
 ## Pages: the stages
 Every stage puts its CSS in `web/src/styles/<stage>.css` (imported once in `main.tsx`). Rules: the output is the
@@ -1041,7 +1046,11 @@ Roadmap  Technical design  [Needs you 2|Held up 5|Building 5|All]        ⌕  �
   waits for you), its tooltip the reason, what clears it and the step's status. The Held up view includes them.
 - Unseen = a cyan `--info` dot before the title. A checkbox per step (X); Mark Ready on several lists every refusal in
   the server's own words.
-- **Details:** breadcrumb, title, ⋯ (Edit, Add child, Move, Mark Ready without approval…, Delete); a status control
+- **Details:** breadcrumb, title, ⋯ (Edit, Add child, Move up / down, **Move to…**, Mark Ready without approval…,
+  Delete); Move to… opens a find-and-pick list (the Depends on picker) of the items at the current parent's level —
+  the server's rule for owner and agents alike: an item moves only under a parent of the same level — and appends the
+  item after the chosen parent's last child (not offered for phases; disabled with its reason when there is no other
+  parent); a status control
   offering only owner-settable statuses; **Path to Ready** (one line per gate, each failing line with its fix) and
   **Mark Ready** (the page's strong action; secondary while steps are checked, since the bar's is then); Depends on
   (editable) and Blocks; History folded, Undo only where the server accepts it.

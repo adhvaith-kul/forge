@@ -10,7 +10,7 @@ import { BLOCK_OPTION_LABELS as SERVER_LABELS, BLOCK_REASONS, BLOCK_RESOLUTIONS 
 import { BLOCK_RESOLUTIONS } from '../web/src/types.ts';
 import type { InboxItem, RoadmapBlocked, RoadmapNode } from '../web/src/types.ts';
 import {
-  BLOCK_NEEDS, BLOCK_OPTION_LABELS, BLOCK_REASON_LABEL, blockInboxItem, cleanCriteria, blockQuestionIds, blockReasonText, blockedSteps, blockedTip,
+  BLOCK_NEEDS, BLOCK_OPTION_LABELS, BLOCK_REASON_LABEL, TARGET_ROOM, blockInboxItem, cleanCriteria, blockQuestionIds, blockReasonText, blockedSteps, blockedTip,
 } from '../web/src/planBlocked.ts';
 import { planChip } from '../web/src/outputChips.ts';
 
@@ -96,4 +96,9 @@ test('the header chip counts the blocked steps (leaves with a marker), amber: "R
   // The sidebar's Plan fact counts the same thing (server: leaves with a block marker); the wider view has its own name.
   assert.match(fs.readFileSync(path.join(web, '..', '..', 'server', 'http', 'api-stage-summary.ts'), 'utf8'), /blocked: leaves\.filter\(l => l\.blocked\)\.length,/);
   assert.match(read('components/Plan.tsx'), /blocked: 'Held up'/);
+});
+
+test('the Clarify hint names the chat that owns the document, never a "room" (docs/COPY.md)', () => {
+  assert.deepEqual(TARGET_ROOM, { spec: 'the Product chat', design: 'the Design chat', tech: 'the Engineering chat' });
+  assert.match(BLOCK_NEEDS.clarify(TARGET_ROOM.spec), /It goes to the Product chat to update the document/);
 });

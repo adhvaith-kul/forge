@@ -698,7 +698,7 @@ export type RunState = 'idle' | 'setting_up' | 'starting' | 'running' | 'stopped
 export interface ProductRunStatus {
   target: RunTarget; kind: 'main' | 'ticket'; ticketId: string | null; state: RunState; runId: string | null; commitSha: string | null;
   url: string | null; pid: number | null; exitCode: number | null; signal: string | null; stopRequested: boolean; setupRan: boolean;
-  error: string | null; checkoutPath: string | null; logPath: string | null; startedAt: string | null; runningAt: string | null; endedAt: string | null;
+  error: string | null; checkoutPath: string | null; hasCheckout: boolean; logPath: string | null; startedAt: string | null; runningAt: string | null; endedAt: string | null;
 }
 /** `failure`: the app's own line reporting that the run failed (the only lines shown as an error; server/run/runner.ts). */
 export interface RunLogLine { seq: number; stream: 'stdout' | 'stderr' | 'system'; text: string; at: string; failure?: true }

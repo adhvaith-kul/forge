@@ -9,7 +9,7 @@
 //    A step Build stopped on (its `blocked` marker, docs/ORCHESTRATOR.md §2.2a) shows an amber "Blocked" in its status
 //    cell, a Blocked section at the top of its details (reason, since, ticket, message, and how to resolve it) and is
 //    counted in the header's chip ("Roadmap · 1 blocked ●").
-//    Agents' roadmap proposals (members who are not their room's lead propose one roadmap call; docs/ARCHITECTURE.md
+//    Agents' roadmap proposals (members who are not their chat's lead propose one roadmap call; docs/ARCHITECTURE.md
 //    §6.8b) are counted in the bar ("Proposed changes n") and listed above the tree, each with Accept and Reject.
 //  - Technical design: the room's technical design document.
 // Everything shown is server data by explicit fields; nothing is inferred from text.
@@ -17,7 +17,7 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNod
 import { api } from '../api.ts';
 import {
   actorName, attempt, getState, goToStage, loadRoadmap, loadRoadmapEvents, markRoadmapSeen, openInbox, openMessage, openSpecLink, openTicket, prefillComposer, readPref,
-  clearRoadmapFocus, selectDoc, selectRoadmapItem, showSpec, setPlanView, setRoadmapChangesOpen, setRoadmapStage, toast, useStore, writePref,
+  clearRoadmapFocus, selectDoc, selectRoadmapItem, showSpec, setPlanView, setRoadmapChangesOpen, setRoadmapStage, toast, toastUndo, useStore, writePref,
 } from '../store.ts';
 import type {
   GateKey, GateState, InboxItem, ItemTicket, PlanView, Readiness, ReadyStep, RoadmapBlocked, RoadmapLevel, RoadmapLinkTarget,
@@ -425,7 +425,7 @@ function RoadmapTable({ onAskTechLead, checked, setChecked }: {
           )}
           {proposals.length > 0 && (
             <Button size="sm" className="pl-wide" pressed={showProposals} aria-pressed={showProposals} onClick={() => setShowProposals(v => !v)}
-              aria-label={`Proposed changes: ${proposals.length}`} data-tip="Roadmap changes agents proposed: the room's lead decides, or you">
+              aria-label={`Proposed changes: ${proposals.length}`} data-tip="Roadmap changes agents proposed: the chat's lead decides, or you">
               <Icon name="pr" size={14} />Proposed changes<span className="pl-count">{proposals.length}</span></Button>
           )}
           <Button size="sm" className="pl-wide" onClick={() => startAdd(selected)} data-tip={selected ? 'Add next to the selected item (N)' : 'Add a phase (N on a row adds next to it)'}>Add</Button>
@@ -592,7 +592,7 @@ function Proposals({ proposals, index, onClose }: { proposals: RoadmapProposal[]
     <section className="pl-proposals" aria-label="Proposed changes">
       <div className="pl-proposals-head">
         <h3 className="pl-h">Proposed changes · {proposals.length}</h3>
-        <span className="hint">From agents who are not their room's lead. The lead decides in its turn, or you here.</span>
+        <span className="hint">From agents who are not their chat's lead. The lead decides in its turn, or you here.</span>
         <span className="spacer" />
         <IconButton icon="close" size="sm" label="Hide proposed changes" onClick={onClose} />
       </div>
@@ -664,7 +664,7 @@ function AddRow({ depth, adding, pid, onDone, onAdded }: {
       <span className="pl-c-check" />
       {/* ui-allow: the add row's indent follows the tree depth (data) */}
       <span className="pl-addrow-form" style={{ paddingInlineStart: `calc(${depth} * var(--tree-indent))` }}>
-        <AddForm label={`New ${LEVEL_LABEL[adding.level].toLowerCase()}`} placeholder={`${LEVEL_LABEL[adding.level]} name · Enter adds, Esc closes`} onCancel={onDone}
+        <AddForm label={`New ${LEVEL_LABEL[adding.level].toLowerCase()}`} placeholder={`${LEVEL_LABEL[adding.level]} name`} onCancel={onDone}
           onAdd={async title => {
             if (!pid) return;
             const item = await attempt(() => api.addRoadmapItem(pid, { level: adding.level, parentId: adding.parentId, title, afterId: adding.afterId }));
@@ -689,7 +689,9 @@ function ItemDetails({ id, onTab, strong }: { id: string; onTab: (t: ColumnTab) 
   const [overriding, setOverriding] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [adding, setAdding] = useState(false);
+  const [moving, setMoving] = useState(false);
   useEffect(() => { if (historyOpen && !events) void loadRoadmapEvents().catch(() => {}); }, [historyOpen, events]);
+  useEffect(() => setMoving(false), [id]);
   if (!data) return null;
   if (!place) return <EmptyState inline title="This item is no longer on the roadmap" action={<Button size="sm" onClick={() => selectRoadmapItem(null)}>Close</Button>}>It was removed.</EmptyState>;
   const n = place.node;
@@ -703,15 +705,38 @@ function ItemDetails({ id, onTab, strong }: { id: string; onTab: (t: ColumnTab) 
   const i = place.siblings.findIndex(x => x.id === n.id);
   const pre = leaf && PRE_READY.includes(n.status);
 
+  // Delete acts at once with Undo in its toast (docs/DESIGN.md → Undo); it asks first only when sub-items go with it.
   const remove = async () => {
     const kids = countDescendants(n);
-    const ok = await confirmAction({
+    if (kids && !(await confirmAction({
       title: `Delete ${LEVEL_LABEL[n.level].toLowerCase()} “${n.title}”?`,
-      body: `${kids ? `Its ${kids} sub-item${kids === 1 ? ' is' : 's are'} removed too. ` : ''}You can undo this from its history while it is the latest change.`,
+      body: `Its ${kids} sub-item${kids === 1 ? ' is' : 's are'} removed too; Undo in the toast restores them all.`,
       confirmLabel: 'Delete', danger: true,
+    }))) return;
+    const r = await attempt(() => api.deleteRoadmapItem(n.id));
+    if (!r) return;
+    selectRoadmapItem(null);
+    void loadRoadmap();
+    toastUndo(`Deleted “${n.title}”`, async () => {
+      await api.undoRoadmapEvent(r.eventId);
+      await loadRoadmap();
+      selectRoadmapItem(n.id);
+      toast(`Restored “${n.title}”`, 'info');
     });
-    if (!ok) return;
-    if (await attempt(() => api.deleteRoadmapItem(n.id))) { selectRoadmapItem(null); toast('Deleted', 'info'); void loadRoadmap(); }
+  };
+  // Move to: another parent of the same level as its current one (the rule the server and the agents' roadmap_move_item
+  // follow), appended after that parent's last child.
+  const parentLevel = place.parent?.level ?? null;
+  const targets: PickOption[] = parentLevel ? [...index.values()]
+    .filter(p => p.node.level === parentLevel && p.node.id !== place.parent!.id)
+    .map(p => ({ id: p.node.id, label: p.node.title, secondary: ancestors(p.node.id, index).reverse().map(a => index.get(a)!.node.title).join(' › ') || undefined })) : [];
+  const moveTo = async (o: PickOption) => {
+    const to = index.get(o.id)!.node;
+    const r = await attempt(() => api.moveRoadmapItem(n.id, { parentId: to.id, afterId: to.children.at(-1)?.id ?? null }));
+    if (!r) return;
+    setMoving(false);
+    await loadRoadmap();
+    toast(`Moved to “${to.title}”`, 'info');
   };
 
   return (
@@ -726,6 +751,8 @@ function ItemDetails({ id, onTab, strong }: { id: string; onTab: (t: ColumnTab) 
               {child && <MenuItem onSelect={() => setAdding(true)}>Add {LEVEL_LABEL[child].toLowerCase()}</MenuItem>}
               <MenuItem disabled={i <= 0} onSelect={() => void move(place, -1)} secondary="⌥↑">Move up</MenuItem>
               <MenuItem disabled={i >= place.siblings.length - 1} onSelect={() => void move(place, 1)} secondary="⌥↓">Move down</MenuItem>
+              {parentLevel && <MenuItem disabled={!targets.length} onSelect={() => setMoving(true)}
+                description={targets.length ? undefined : `There is no other ${LEVEL_LABEL[parentLevel].toLowerCase()} to move it to`}>Move to…</MenuItem>}
               {pre && r && !r.canMarkReady && <><MenuSeparator /><MenuItem onSelect={() => setOverriding(true)}
                 description="Recorded in the history as Ready without approval, with your reason">Mark Ready without approval…</MenuItem></>}
               <MenuSeparator />
@@ -744,6 +771,18 @@ function ItemDetails({ id, onTab, strong }: { id: string; onTab: (t: ColumnTab) 
           <AddForm label="Reason for marking it Ready without approval" placeholder="Why the missing approvals are not needed"
             onCancel={() => setOverriding(false)}
             onAdd={async reason => { if (await attempt(() => api.roadmapReadyOverride(n.id, reason))) { setOverriding(false); await loadRoadmap(); } }} />
+        </section>
+      )}
+
+      {moving && parentLevel && (
+        <section className="pl-section" aria-label="Move to"
+          onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); setMoving(false); } }}>
+          <div className="pl-h-row">
+            <h4 className="pl-h">Move to another {LEVEL_LABEL[parentLevel].toLowerCase()}</h4>
+            <LinkButton onClick={() => setMoving(false)}>Cancel</LinkButton>
+          </div>
+          <PickList placeholder={`Find a ${LEVEL_LABEL[parentLevel].toLowerCase()}…`} empty={`No ${LEVEL_LABEL[parentLevel].toLowerCase()} matches.`}
+            options={targets} onPick={o => void moveTo(o)} />
         </section>
       )}
 
@@ -820,7 +859,7 @@ function BlockedSection({ node: n, b, ticket, onTab }: { node: RoadmapNode; b: R
         <ul className="pl-block-links">
           {b.ticketId && <li><LinkButton onClick={() => openTicket(b.ticketId)}>{ticketTitle ? <>Ticket “{ticketTitle}”</> : 'Its ticket'}</LinkButton>
             {ticket && ticket.id === b.ticketId && <span className="hint"> · {PHASE_LABEL[ticket.phase]}</span>}</li>}
-          {b.messageId && <li><LinkButton onClick={() => void attempt(() => openMessage(b.messageId!))}>The CTO's message in the room</LinkButton></li>}
+          {b.messageId && <li><LinkButton onClick={() => void attempt(() => openMessage(b.messageId!))}>The CTO's message in the chat</LinkButton></li>}
           {b.documentId && b.target && <DocLink type={b.target} docId={b.documentId} section={b.section ?? undefined} onTab={onTab} />}
         </ul>
       )}

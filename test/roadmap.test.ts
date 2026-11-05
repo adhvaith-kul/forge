@@ -195,6 +195,33 @@ test('through the app: model tool calls update the roadmap live, messages carry 
   } finally { await t.close(); }
 });
 
+test('owner over HTTP: Delete returns its event and Undo restores the item with its sub-items (B2); Move to another parent of the same level (B1)', async () => {
+  const t = await boot(() => ({ text: 'ok' }));
+  try {
+    const add = async (b: Record<string, unknown>) => (await t.api(`/projects/${t.project.id}/roadmap/items`, { method: 'POST', body: b })).body;
+    const p1 = await add({ level: 'phase', title: 'One' });
+    const p2 = await add({ level: 'phase', title: 'Two' });
+    const f = await add({ level: 'feature', title: 'Feature', parentId: p1.id });
+    const step = await add({ level: 'subfeature', title: 'Sub', parentId: f.id });
+    const tree = async () => (await t.api(`/projects/${t.project.id}/roadmap`)).body.tree;
+
+    const del = await t.api(`/roadmap/items/${f.id}`, { method: 'DELETE' });
+    assert.equal(del.status, 200);
+    assert.match(del.body.eventId, /^rme_/);
+    assert.equal((await tree())[0].children.length, 0);
+    const undo = await t.api(`/roadmap/events/${del.body.eventId}/undo`, { method: 'POST', body: {} });
+    assert.equal(undo.status, 200);
+    assert.deepEqual((await tree())[0].children.map((c: any) => [c.title, c.children.map((x: any) => x.title)]), [['Feature', ['Sub']]]);
+
+    // Move to: under another parent of the same level as its current one, appended after that parent's last child.
+    assert.equal((await t.api(`/roadmap/items/${f.id}/move`, { method: 'POST', body: { parentId: p2.id, afterId: null } })).status, 200);
+    assert.deepEqual((await tree()).map((p: any) => p.children.map((c: any) => c.title)), [[], ['Feature']]);
+    const wrong = await t.api(`/roadmap/items/${step.id}/move`, { method: 'POST', body: { parentId: p1.id, afterId: null } });
+    assert.equal(wrong.status, 400);
+    assert.match(wrong.body.error, /only move under a parent of the same level/);
+  } finally { await t.close(); }
+});
+
 test('gates: specified needs acceptance + spec link; Ready needs the spec approved; refusals list what is missing', () => {
   const t = seed();
   const draft = t.artifacts.create({ projectId: t.pid, title: 'Draft spec', content: '# Draft\n', authorKind: 'owner' });

@@ -126,7 +126,7 @@ export const MessageItem = memo(function MessageItem({ m, people, byId, onReply,
         {!owner && p?.roleTitle && <span className="msg-role">{p.roleTitle}</span>}
         {/* Build → Define feedback (docs/ORCHESTRATOR.md §2.2a): the CTO's issue with a document, and the owner's answer to it. */}
         {m.meta.specIssue && <Tag tone="warn" tip="The CTO raised this from Build: a step cannot go on as the document says. Answer it in the Inbox.">Issue from Build</Tag>}
-        {m.meta.clarification && <Tag tip="Your Clarify answer to a blocked roadmap step, sent to this room's lead">Clarification for Build</Tag>}
+        {m.meta.clarification && <Tag tip="Your Clarify answer to a blocked roadmap step, sent to this chat's lead">Clarification for Build</Tag>}
         {showTo && <span className="msg-to">→ {toNames.join(', ')}</span>}
         <span className="msg-time" data-tip={dateTime(m.createdAt)}>{timeLabel(m.createdAt)}</span>
         {/* Details on hover / keyboard focus only. */}
