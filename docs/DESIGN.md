@@ -1076,8 +1076,8 @@ off**, what starts once it is on, and **Turn on** (`WorkModeOff` in `build/share
   amber beside the row's amber dot (Linear's status: **Awaiting merge**, **Needs answer**, **Input needed**, **Escalated
   to you**, **Agent failed** — the Inbox's kinds said as a status, `buildModel.NEED_WORD`), any other row with the active
   agent — then output n/3 and one time: since the last event ("event 6m ago", amber after 10 minutes, `STALE_AFTER_MS`;
-  the agent's running time is in its tooltip). Whole items only: the time never shrinks, a middle item gives way first
-  with its own ellipsis (never a cut word).
+  the agent's running time is in its tooltip). Whole items only: the first (status or agent) and the time never
+  shrink, a middle item gives way with its own ellipsis (never a cut word).
   The "Tickets that need you" group is the list's one ticket count (G15: no separate needs row). With no ticket open
   the detail shows **Waiting for you · n** — the Inbox's Build items (`<InboxList stage="build" />`), which count Inbox
   items, not tickets, so the two numbers have different names; ✕ in a ticket's header or Esc returns to it. Filter by title
