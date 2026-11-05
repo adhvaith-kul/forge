@@ -112,6 +112,7 @@
   /* shape: gently rounded controls; larger radii for boxes (the message box, your messages, cards). One hairline
      separates regions; shadows only on floating layers. */
   --r-control: 8px;   /* controls and rows: Claude Code's 8 (buttons, sidebar rows, the breadcrumb's title button) */
+  --r-check: 4px;     /* a checkbox: a 15px square with 4px corners (GitHub's, Linear's); 8 read as a radio */
   --r-card: 12px;     /* cards, framed lists, side panes, sheets and dialogs: Claude.ai's dialogs and cards (12) */
   --r-box: 20px;   /* the message box (Claude.ai's composer: 20) */
   --r-mark: 5px;   /* a participant's role mark (RoleMark; stated: 5 on a 20px mark keeps Claude's 8-on-32 row ratio) */
@@ -160,7 +161,7 @@
   --gx-1: 1ch; --gx-2: 1ch; --gx-3: 1ch; --gx-4: 1ch; --gx-6: 1ch;
   --s-1: calc(0.25 * var(--row-line)); --s-2: calc(0.5 * var(--row-line)); --s-3: calc(0.5 * var(--row-line)); --s-4: var(--row-line); --s-6: var(--row-line); --s-8: calc(2 * var(--row-line));
   --sx-1: 1ch; --sx-2: 1ch; --sx-3: 1ch; --sx-4: 2ch; --sx-6: 2ch; --sx-8: 3ch;
-  --r-control: 0px; --r-card: 0px;
+  --r-control: 0px; --r-card: 0px; --r-check: 0px;
   --bar-h: calc(2 * var(--lh-ui));
   --gap-pane: 1ch;
 }

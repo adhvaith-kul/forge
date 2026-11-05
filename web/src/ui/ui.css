@@ -73,10 +73,10 @@ textarea.control, .field textarea, .kb-form textarea { resize: vertical; }
 select.control, .field select, .kb-form select { padding-right: 3ch; }
 .has-error :is(input, select, textarea) { border-color: var(--danger); }
 
-/* Checkbox: a small rounded square with a check */
+/* Checkbox: a small square with 4px corners (--r-check; square in Compact) and a check: never round like a radio */
 .checkbox, .switch { display: inline-flex; align-items: flex-start; gap: 1ch; cursor: pointer; font-size: var(--text-ui); color: var(--ink); }
 .checkbox input { appearance: none; display: inline-grid; place-items: center; flex: none; width: var(--check-w); height: var(--check-w); margin: var(--py-2) 0 0;
-  border: 1px solid var(--control-border); border-radius: var(--r-control); background: var(--canvas); color: var(--primary-ink); font-size: 11px; line-height: 1; }
+  border: 1px solid var(--control-border); border-radius: var(--r-check); background: var(--canvas); color: var(--primary-ink); font-size: 11px; line-height: 1; }
 .checkbox input:checked { background: var(--primary); border-color: var(--primary); }
 .checkbox input:checked::before { content: "✓"; font-weight: var(--w-strong); }
 .checkbox:has(input:disabled) { cursor: default; opacity: .6; }
@@ -170,6 +170,7 @@ select.control, .field select, .kb-form select { padding-right: 3ch; }
 .lb-row:disabled, .lb-row.is-disabled { color: var(--ink-3); }
 .lb-row.is-danger { color: var(--danger); }
 .lb-row.is-danger:is(:focus, :focus-visible, .is-active) { background: var(--danger-tint); color: var(--danger); }
+.lb-row.is-danger:is(:disabled, .is-disabled) { color: var(--ink-3); background: none; }
 .lb-lead { display: inline-flex; flex: none; align-self: center; }
 .lb-text { flex: 1 1 auto; display: flex; flex-direction: column; gap: var(--py-1) var(--gx-1); min-width: 0; }
 .lb-line { display: flex; align-items: baseline; gap: 1ch; min-width: 0; }
@@ -196,14 +197,14 @@ select.control, .field select, .kb-form select { padding-right: 3ch; }
   border-top: 1px solid var(--line); }
 .pop-field-row { display: flex; align-items: center; justify-content: space-between; gap: 2ch; font-size: var(--text-ui); color: var(--ink); }
 
-/* Tooltip: a small dark chip */
+/* Tooltip: a small dark chip, at most 320px wide; its text wraps, up to three lines (never cut mid-line with …). */
 .tooltip {
   position: fixed; z-index: 95; max-width: 320px; padding: var(--py-1) 1ch; border-radius: calc(var(--r-control) - 2px); pointer-events: none;
   background: var(--ink); color: var(--canvas); font-size: var(--text-small); line-height: var(--lh-small);
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  white-space: normal; overflow-wrap: break-word; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden;
 }
-/* A tip of several lines ("\n" in data-tip): one row each, cut with …; the first is the context, a step dimmer. */
-.tooltip-line { display: block; overflow: hidden; text-overflow: ellipsis; }
+/* A tip of several lines ("\n" in data-tip): each starts a new line (and wraps); the first is the context, a step dimmer. */
+.tooltip-line { display: block; }
 .tooltip-line:first-child:not(:last-child) { opacity: .72; }
 
 /* ---------- Dialog & Sheet: a raised window; a plain title and a close button, then the body and the actions ---------- */

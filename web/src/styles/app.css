@@ -265,12 +265,15 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .to-chip, .mode-chip { height: var(--box-ctl); max-width: 100%; }
 /* Recipients that can't be changed here (from @mentions, a command, the CTO): the chip's shape without the button. */
 .to-chip:is(.fixed, .command) { display: inline-flex; align-items: center; gap: 1ch; padding: 0 1ch; font-size: var(--text-ui); }
-.to-names { display: inline-flex; align-items: center; gap: 1ch; min-width: 0; overflow: hidden; white-space: nowrap; }
+/* The names take at most 12ch and end with … beyond it (the picker lists every recipient), so the row's widths are
+   bounded and its folds below hold for any names. */
+.to-names { display: block; max-width: 12ch; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .to-count, .mode-icon { display: none; }
 .mode-icon { place-items: center; color: var(--ink-2); }
-/* Folding, in this order as the column narrows: help, then the mode's label (its icon stays), then the names (a count). */
+/* Folding, in this order as the column narrows: the mode's label (its icon stays), then help, then the names (a count).
+   One line at every width: + To (≤ 12ch names) · the mode's label, help and Send need 455px. */
+@container composer (max-width: 459px) { .mode-label { display: none; } .mode-icon { display: inline-grid; } }
 @container composer (max-width: 419px) { .composer-help { display: none; } }
-@container composer (max-width: 359px) { .mode-label { display: none; } .mode-icon { display: inline-grid; } }
 @container composer (max-width: 279px) { .to-names { display: none; } .to-count { display: inline; font-variant-numeric: tabular-nums; } }
 .to-sep { color: var(--ink-3); padding: 0 .25ch; }
 .to-chip:disabled, .to-chip.fixed { cursor: default; }
@@ -278,7 +281,9 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .to-chip:not(:disabled):not(.fixed)::after { content: ""; display: inline-block; width: 1ch; height: 1em; vertical-align: -0.15em; margin-left: .5ch; background: var(--ink-3); -webkit-mask: var(--chevron) center / .9em no-repeat; mask: var(--chevron) center / .9em no-repeat; transform: rotate(90deg); }
 .to-label { color: var(--ink-3); }
 .to-label::after { content: ":"; }
-.to-name { display: inline-flex; align-items: center; gap: .5ch; color: var(--ink); }
+.to-name { color: var(--ink); }
+.to-name + .to-name { margin-left: 1ch; }
+.to-name > .participant-dot { display: inline-block; margin-right: .5ch; vertical-align: .05em; }
 .composer-newtopic.btn { height: var(--box-ctl); border-color: transparent; background: none; color: var(--ink-2); }
 .composer-newtopic.btn:hover:not(:disabled) { color: var(--ink); }
 /* Send: Claude.ai's square at the row's right end — ink when there is something to send, quiet when not. */
@@ -880,6 +885,8 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .stage-name { font-weight: var(--w-regular); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .stage-status { justify-self: end; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   font-size: var(--text-small); line-height: var(--lh-small); color: var(--ink-3); }
+/* On the selection secondary text reads at ink-2 (ink-3 on --sel-bg is 4.3–4.4:1, under AA). */
+.stage-row.is-selected .stage-status { color: var(--ink-2); }
 /* A room's past chapters: a labelled section of plain rows (Sidebar.tsx). */
 .chapter-fold { display: flex; align-items: center; gap: 1ch; height: var(--row); margin-top: var(--s-4); padding: 0 var(--s-3); font-size: var(--text-small); color: var(--ink-3); }
 .chapter-fold:hover { color: var(--ink); }

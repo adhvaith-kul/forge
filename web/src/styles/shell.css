@@ -117,7 +117,9 @@
 .cl-tabs .segmented button:hover:not(:disabled):not([aria-checked="true"]) { background: none; color: var(--ink); }
 .cl-tabs .segmented button[aria-checked="true"] { background: none; color: var(--ink); }
 .cl-tabs .segmented button[aria-checked="true"]::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; background: var(--accent); }
-@container cl-out (max-width: 679px) { .cl-tabs .segmented { gap: var(--s-3); } }
+/* Under a 680px output (split view at 1280) the tabs sit 8px apart without side padding and a document's hairline after them goes, so a
+   document's name under them keeps its 20ch (check:layout). */
+@container cl-out (max-width: 679px) { .cl-tabs .segmented { gap: var(--s-2); } .cl-tabs .segmented button { padding: 0; } .cl-bar .doc-line-sep { display: none; } }
 /* Filters and modes in the bar are grey segmented pills at the bar's 28px. */
 .cl-bar .segmented button { height: var(--row); }
 .cl-bar .cl-tabs .segmented button { height: 100%; }
@@ -137,7 +139,9 @@
 .cl-bar .doc-select { flex: 0 1 auto; min-width: 8ch; max-width: 32ch; margin-left: 0; }
 .cl-bar .doc-select .select-value { overflow: hidden; text-overflow: ellipsis; }
 .cl-bar .doc-title { flex: 0 1 28ch; min-width: 8ch; margin-left: 0; height: var(--row); }
-@container cl-out (max-width: 679px) { .cl-bar .doc-line-sep ~ .status { display: none; } }
+/* A document under the output's tabs (Design's Document, Plan's Technical design) drops its state chip under a 760px
+   output, where its bar folds (layout.ts DOC_BAR_FOLD): the tabs take the room the name's 20ch needs. */
+@container cl-out (max-width: 759px) { .cl-bar .doc-line-sep ~ .status { display: none; } }
 /* A document in the output (Design's Document, Plan's Technical design) reads at ChatGPT's 16/26 once the output is
    600px wide; a narrower output keeps the pane size, 15/24. */
 @container output (min-width: 600px) { .cl-output .docs :is(.doc-prose .md, .doc-prose.md) { font-size: var(--text-doc); line-height: var(--lh-doc); } }
@@ -155,16 +159,36 @@
    and .doc-scroll's content, whose scroll areas reserve the same scrollbar gutter. Scroll position and a draft survive. */
 .cl.is-output .cl-chat { grid-area: output; z-index: 5; visibility: hidden; pointer-events: none; background: none; }
 .cl.is-output .cl-chat .conv-col { width: min(var(--doc-w), calc(100% - 2 * var(--gutter))); margin-inline: auto; }
-/* With the spec's outline on the left (and its mirror track on the right), the document column is narrower: match it. */
+/* With the spec's outline on the left (and its mirror track on the right), the document column is narrower: match it
+   (with the Notes panel open the outline follows its own rule, below). */
 @container cl-root (min-width: 736px) {
-  .cl.is-output:has(.spec-outline:not(.is-empty)) .cl-chat .conv-col {
+  .cl.is-output:has(.spec-outline:not(.is-empty)):not(:has(.doc-notes-layout.has-notes)) .cl-chat .conv-col {
     width: min(var(--doc-w), calc(100% - 2 * var(--gutter) - 2 * (var(--outline-w) + var(--outline-gap)))); }
+}
+/* With the Notes panel beside the document (from an 848px output, define.css), the box takes the document's column in
+   what the 320px panel leaves; with the outline beside the text too (from 1336px), that narrower column. */
+@container cl-root (min-width: 848px) {
+  .cl.is-output:has(.doc-notes-layout.has-notes) .cl-chat .conv-col {
+    --doc-col: min(var(--doc-w), calc(100% - var(--panel-w) - 2 * var(--gutter)));
+    width: var(--doc-col); margin-left: calc((100% - var(--panel-w) - var(--doc-col)) / 2); }
+}
+@container cl-root (min-width: 1336px) {
+  .cl.is-output:has(.doc-notes-layout.has-notes .spec-outline:not(.is-empty)) .cl-chat .conv-col {
+    --doc-col: min(var(--doc-w), calc(100% - var(--panel-w) - 2 * var(--gutter) - 2 * (var(--outline-w) + var(--outline-gap)))); }
 }
 .cl.is-output .cl-chat .composer { visibility: visible; pointer-events: auto; background: var(--canvas); }
 /* An empty chapter's starters sit under the box in chat and split view; full view shows the box alone, so they leave the
    layout (hidden but still in it, they held the box ~110px above the bottom over the document). */
 .cl.is-output .cl-chat .conv-foot > .starters { display: none; }
 .cl.is-output .cl-chat .composer-box { box-shadow: inset 0 0 0 1px var(--box-line), 0 8px 28px rgb(0 0 0 / .28); }
+/* A short window (≤ 520px tall, e.g. 200% zoom on a laptop) in full view: the idle box (nothing typed or attached, not
+   focused) folds to one line — a one-line text area, its controls hidden — so the document keeps the window; it opens
+   on focus (C2). */
+@media (max-height: 520px) {
+  .cl.is-output .cl-chat .composer-box.is-idle:not(:focus-within) .composer-tools { display: none; }
+  .cl.is-output .cl-chat .composer-box.is-idle:not(:focus-within) .input-wrap textarea {
+    min-height: calc(var(--lh-chat) + 2 * var(--box-text-y)); max-height: calc(var(--lh-chat) + 2 * var(--box-text-y)); }
+}
 
 /* The drag handles: a zero-width grid track with a 9px hit area over the border. */
 :is(.sv-handle, .cl-handle) { position: relative; z-index: 3; width: 0; cursor: col-resize; touch-action: none; }
@@ -375,8 +399,6 @@
 .palette-list .lb-lead { width: 16px; justify-content: center; color: var(--ink-3); }
 .palette-list .lb-row.is-active .lb-lead { color: inherit; }
 .palette-list .lb-group-label { padding: 8px 8px 4px; }
-.palette-foot { flex: none; margin: 0; padding: 8px 16px; border-top: 1px solid var(--line); font-size: var(--text-small); line-height: var(--lh-small); color: var(--ink-3);
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* ---------- find in the pane (⌘F, components/FindBar.tsx): VS Code's find widget ---------- */
 /* A raised 36px bar 8px below the searched pane's top and 16px in from its right (clear of a scrollbar): a 220px field,

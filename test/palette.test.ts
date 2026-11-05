@@ -54,3 +54,19 @@ test('Tab and ⇧Tab step through the kind pills, wrapping; the palette wires th
   assert.match(src, /is\('palette\.kind', e\)\) \{ e\.preventDefault\(\); setKind\(k => stepKind\(k, e\.shiftKey \? -1 : 1\)\); \}/);
   assert.match(src, /<Segmented label="Search in" value=\{kind\} onChange=\{setKind\}/);
 });
+
+test('D3: no footer hint; the Messages section says "Messages match from 3 characters" while the query is shorter', async () => {
+  const { MESSAGES_SHORT, messagesTooShort } = await import('../web/src/paletteModel.ts');
+  assert.equal(MESSAGES_SHORT, 'Messages match from 3 characters');
+  assert.equal(messagesTooShort('', 'All'), false, 'nothing typed: no Messages section under All');
+  assert.equal(messagesTooShort('ab', 'All'), true);
+  assert.equal(messagesTooShort(' ab ', 'All'), true);
+  assert.equal(messagesTooShort('abc', 'All'), false);
+  assert.equal(messagesTooShort('', 'Messages'), true);
+  assert.equal(messagesTooShort('abc', 'Messages'), false);
+  assert.equal(messagesTooShort('ab', 'Documents'), false);
+  const src = fs.readFileSync(path.join(web, 'components', 'Palette.tsx'), 'utf8');
+  assert.doesNotMatch(src, /palette-foot/);
+  assert.match(src, /if \(short && kind === 'All'\) options\.push\(\{ value: 'Messages:short', label: MESSAGES_SHORT, text: MESSAGES_SHORT, group: 'Messages', disabled: true/);
+  assert.match(src, /: kind === 'Messages' && short \? `\$\{MESSAGES_SHORT\}\.`/);
+});

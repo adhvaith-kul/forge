@@ -325,7 +325,8 @@ export function Composer({ people, guests = [], guestRoom, onNewTopic, top, disc
           who it goes to and how replies work on the left; New topic, help and Send on the right. The row folds as the
           column narrows (help, then the mode's label, then the names become a count). Files can also be dropped on the
           box or pasted into it. */}
-      <div className={cx('composer-box', dragging && 'is-dragging')} {...dropProps}>
+      {/* Idle (nothing typed or attached, not an edit): in a short window's full view it folds to one line (shell.css). */}
+      <div className={cx('composer-box', dragging && 'is-dragging', !text && !files.length && !editing && 'is-idle')} {...dropProps}>
         {files.length > 0 && (
           <ul className="composer-files" aria-label="Attached files">
             {files.map(f => <FileChip key={f.key} f={f} blind={f.image ? blind : []} onRemove={() => removeFile(f)}

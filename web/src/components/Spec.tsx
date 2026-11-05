@@ -24,13 +24,14 @@ import { reviewOutput } from '../chatLayouts.ts';
 import type { DocDetail, Participant, SectionChanges } from '../types.ts';
 import { AccountsLine, AgentList } from './RoomConversation.tsx';
 import {
-  Button, Card, EmptyState, IconButton, LinkButton, RowButton, Menu, MenuGroup, MenuItem, MenuSeparator, OutputBar, Select, Status, cx,
+  Button, Card, EmptyState, IconButton, LinkButton, RowButton, Menu, MenuGroup, MenuItem, MenuSeparator, OutputBar, Select, Status, cx, useOutputBarWidth,
 } from '../ui/index.ts';
 import { Markdown } from './Markdown.tsx';
 import { ChangesView } from './Changes.tsx';
 import { DocEditor, DocTitle, History, ProposalCard } from './Documents.tsx';
 import { hunkLabel, undoHunk, type Hunk } from '../docDiff.ts';
-import { docStatus } from '../docStatus.ts';
+import { docStatus, reviewLabel } from '../docStatus.ts';
+import { docBarFolded } from '../layout.ts';
 import { sectionName } from '../specSections.ts';
 import { ChangedSections, DocOutline, DocText, NotesButton, WithSectionNotes, copySectionLink, noteOn, scrollToSection, useOpenNoteCounts, useSectionFocus } from './DocSections.tsx';
 import { scrollMotion } from '../theme.ts';
@@ -143,6 +144,9 @@ function SpecDocument({ detail, picker, isRoomDoc }: { detail: DocDetail; picker
   }, [focus, doc.id, detail.versions, head.number]);
 
   const deciding = !headApproved && mode !== 'edit' && mode !== 'history';
+  // Under a 760px bar (layout.ts DOC_BAR_FOLD) Edit moves into ⋯ and "n changed" becomes Review's count.
+  const folded = docBarFolded(useOutputBarWidth());
+  const toggleEdit = () => setMode(mode === 'edit' ? 'read' : 'edit');
   return (
     <>
       {/* The output's one bar (G7), in every document's order (A4): the document (switcher), its state, the changed
@@ -152,18 +156,19 @@ function SpecDocument({ detail, picker, isRoomDoc }: { detail: DocDetail; picker
         {renaming ? <DocTitle id={doc.id} title={doc.title} onDone={() => setRenaming(false)} /> : picker}
         <Status kind={st.kind} dot={st.kind === 'draft'} tip={isRoomDoc ? st.tip : `${st.tip} · not this chat's document: its agents work on their own`}>{st.text}</Status>
         {!isRoomDoc && <span className="spec-other" data-tip="The agents in this chat work on its own document; this is another document of the project">Not this chat's</span>}
-        {deciding && approved && <ChangedSections changes={changes} approvedNumber={approved.number} onPick={p => { setMode('read'); setViewing('head'); requestAnimationFrame(() => scrollTo([p])); }} />}
+        {deciding && approved && !(folded && canReview) && <ChangedSections changes={changes} approvedNumber={approved.number} onPick={p => { setMode('read'); setViewing('head'); requestAnimationFrame(() => scrollTo([p])); }} />}
         <span className="spacer" />
         {mode === 'history' && <Button size="sm" onClick={() => setMode('read')}>Back to document</Button>}
         {mode !== 'history' && <NotesButton documentId={doc.id} />}
         {deciding && canReview && <Button size="sm" pressed={mode === 'review'} onClick={() => { setViewing('head'); if (mode !== 'review') reviewOutput(pid, 'define'); setMode(mode === 'review' ? 'read' : 'review'); }}
-          data-tip={`Every change since version ${approved!.number}, with Undo per change`}>Review changes</Button>}
-        {mode !== 'history' && <Button size="sm" pressed={mode === 'edit'} onClick={() => setMode(mode === 'edit' ? 'read' : 'edit')}
+          data-tip={`Every change since version ${approved!.number}, with Undo per change`}>{folded ? reviewLabel(changes?.sections.length ?? 0) : 'Review changes'}</Button>}
+        {mode !== 'history' && !folded && <Button size="sm" pressed={mode === 'edit'} onClick={toggleEdit}
           data-tip={mode === 'edit' ? 'Close the editor (unsaved text is kept until you leave)' : 'Write a new draft version yourself'}>{mode === 'edit' ? 'Done editing' : 'Edit'}</Button>}
         {deciding && <Button size="sm" variant="positive" loading={approving} onClick={() => void approve()}
           data-tip={approved ? `Approve version ${head.number}; changes are then tracked from it` : `Version ${head.number} has never been approved`}>Approve v{head.number}</Button>}
         <Menu label="Document actions" placement="bottom-end" trigger={({ triggerProps }) => <IconButton label="Document actions" icon="more" size="sm" {...triggerProps} />}>
           {() => <>
+            {folded && mode !== 'history' && <><MenuItem onSelect={toggleEdit}>{mode === 'edit' ? 'Done editing' : 'Edit'}</MenuItem><MenuSeparator /></>}
             <MenuItem onSelect={() => setRenaming(true)}>Rename…</MenuItem>
             {!isRoomDoc && <MenuItem onSelect={() => void attempt(async () => { await setRoomDocument(doc.id); toast('This is now the chat\'s document', 'info'); })}
               description="Its agents edit it, and Define opens on it">Use as this chat's document</MenuItem>}

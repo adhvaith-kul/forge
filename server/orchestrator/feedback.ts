@@ -105,14 +105,14 @@ export class Feedback {
     const out = tx(this.o.db, () => {
       const q = memory.ask(projectId, {
         text: `The CTO raised an issue with ${where} while building "${item.title}":\n\n${text}\n\n` +
-          `It is posted in the ${ROOM_NAME(stage)} room. Until you answer, no new ticket is cut for this step.`,
+          `It is posted in the ${ROOM_NAME(stage)} chat. Until you answer, no new ticket is cut for this step.`,
         options: BLOCK_RESOLUTIONS.map(r => BLOCK_OPTION_LABELS[r]), blocksTickets: ticket ? [ticket.id] : [],
       });
       const msg = this.o.postAsCto(discussionId,
         `**Issue from Build** — roadmap step "${item.title}", ${where}:\n\n${text}\n\n_The step is blocked until the owner answers (Inbox)._`,
         { cto: true, specIssue: { itemId: item.id, target: a.target, documentId: doc.id, section, questionId: q.id, ticketId: ticket?.id ?? null } });
       const actor = { kind: 'orchestrator' as const, runId: 'cto' };
-      roadmap.addLink(item.id, actor, { type: 'message', ref: msg.id, note: `Issue raised by the CTO in the ${ROOM_NAME(stage)} room` }, 'Spec issue raised from Build');
+      roadmap.addLink(item.id, actor, { type: 'message', ref: msg.id, note: `Issue raised by the CTO in the ${ROOM_NAME(stage)} chat` }, 'Spec issue raised from Build');
       const blocked = roadmap.block(item.id, actor, { reason: 'spec_issue', ticketId: ticket?.id ?? null, questionId: q.id, messageId: msg.id,
         target: a.target, documentId: doc.id, section, detail: text });
       return { item: blocked, questionId: q.id, messageId: msg.id };
@@ -248,7 +248,7 @@ export class Feedback {
     const posted = this.o.postToRoomLead(c.projectId, stage, text,
       { clarification: { itemId: item.id, questionId: c.questionId, target, documentId: doc?.id ?? null, section } });
     if (!posted) return null;
-    this.o.roadmap.addLink(item.id, { kind: 'owner' }, { type: 'message', ref: posted.messageId, note: `The owner's clarification in the ${ROOM_NAME(stage)} room` }, 'Clarification posted to the room');
+    this.o.roadmap.addLink(item.id, { kind: 'owner' }, { type: 'message', ref: posted.messageId, note: `The owner's clarification in the ${ROOM_NAME(stage)} chat` }, 'Clarification posted to the chat');
     this.o.changed(c.projectId, 'roadmap');
     return { messageId: posted.messageId, room: ROOM_NAME(stage) };
   }

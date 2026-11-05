@@ -5,7 +5,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { api } from '../api.ts';
 import {
-  BUILD_TABS, STAGES, attempt, closeChapter, getState, newTopic, openBuild, openChapter, openDocument, openInbox, openLibrary, openDesignApproval, openMessage, openMockup,
+  BUILD_TABS, STAGES, attempt, closeChapter, newTopic, openBuild, openChapter, openDocument, openInbox, openLibrary, openDesignApproval, openMessage, openMockup,
   openRoadmapItem, openRoadmapView, openRoomView, openSettings, openStage, openTicket, openUsage, openWrapUp, orderProjects, setWorkMode, switchProject,
   useStore, type BuildTab,
 } from '../store.ts';
@@ -17,7 +17,7 @@ import { chapterTitle, pastChapters } from '../chapters.ts';
 import { setAppearance } from '../theme.ts';
 import { digitKeys, is, keysOf } from '../shortcuts.ts';
 import { ProjectName } from './Projects.tsx';
-import { KINDS, MESSAGE_MIN_CHARS, PER_SECTION, filterEntries, paletteRows, plainSnippet, stepKind, type PaletteKind } from '../paletteModel.ts';
+import { KINDS, MESSAGE_MIN_CHARS, MESSAGES_SHORT, PER_SECTION, filterEntries, messagesTooShort, paletteRows, plainSnippet, stepKind, type PaletteKind } from '../paletteModel.ts';
 
 /** One palette entry: an explicit name (what is matched), its section, and what choosing it does. */
 /** `icon` is a product icon role; `file` a file icon kind (the project's things: chapters, documents, screens, roadmap items, tickets). */
@@ -156,8 +156,11 @@ export function CommandPalette({ onClose, onNewProject, onProjectSettings }: { o
     setActive(i => (i + dir + shown.length) % shown.length);
   };
   const typedChars = q.trim().length;
-  const empty = shown.length ? null
-    : kind === 'Messages' && typedChars < MESSAGE_MIN_CHARS ? 'Type three or more characters to search chat messages.'
+  // Too short a query for messages: the Messages section's one line (under All, after the other sections), else its empty state.
+  const short = !!projectId && messagesTooShort(q, kind);
+  if (short && kind === 'All') options.push({ value: 'Messages:short', label: MESSAGES_SHORT, text: MESSAGES_SHORT, group: 'Messages', disabled: true, leading: <Icon name="replies" /> });
+  const empty = options.length ? null
+    : kind === 'Messages' && short ? `${MESSAGES_SHORT}.`
     : typedChars ? `Nothing ${kind === 'All' ? '' : `in ${kind} `}matches “${q.trim()}”.` : `No ${kind.toLowerCase()} yet.`;
   return (
     <Dialog size="md" bare className="palette" title="Search and commands" onClose={onClose}>
@@ -182,7 +185,6 @@ export function CommandPalette({ onClose, onNewProject, onProjectSettings }: { o
           <ListboxView id={id} options={options} active={active} isSelected={() => false} checks={false} onHover={setActive} onPick={pick} label="Matches" />
         )}
       </div>
-      <p className="palette-foot">↑ ↓ to move · Enter to open · Tab to change the filter · Esc to close{getState().activeProjectId ? ' · chat messages match from three characters' : ''}</p>
     </Dialog>
   );
 }

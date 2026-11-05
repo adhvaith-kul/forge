@@ -73,11 +73,18 @@
 .spec-outline-item:hover .spec-outline-link, .spec-outline-link:focus-visible { opacity: 1; }
 .spec-outline-item:hover .spec-outline-row { padding-right: 32px; }
 /* A document with the Notes panel beside it (DocSections.tsx WithSectionNotes): Design's Notes panel, 320px; below
-   the document when the output is narrow. */
+   the document when the output is narrow. The text keeps at least 480px (E1; check:layout measures it): the panel sits
+   beside the document from an 848px output (480 + the 320px panel + two 16px gutters + up to a 16px scrollbar), and
+   the outline with its mirror track only from a 1336px output (another 2 × (220 + 24) for the two tracks). */
 .doc-notes-layout { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
 .doc-notes-layout > :first-child { min-height: 0; }
 .doc-notes-layout.has-notes { grid-template-columns: minmax(0, 1fr) var(--panel-w, 320px); }
-@container output (max-width: 719px) {
+@container output (max-width: 1335px) {
+  .doc-notes-layout.has-notes .spec-body { grid-template-columns: minmax(0, 1fr); }
+  .doc-notes-layout.has-notes .spec-body > .spec-text { grid-column: auto; }
+  .doc-notes-layout.has-notes .spec-outline { display: none; }
+}
+@container output (max-width: 847px) {
   .doc-notes-layout.has-notes { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) minmax(0, 1fr); }
   .doc-notes-layout .doc-notes-panel { border-left: 0; border-top: 1px solid var(--line); }
 }
