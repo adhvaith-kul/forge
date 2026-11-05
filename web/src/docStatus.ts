@@ -14,3 +14,8 @@ export function docStatus(head: number, approved: number | null | undefined): Do
   if (!approved) return { kind: 'draft', text: `Draft v${head}`, tip: 'Not approved yet. Approve a version to track changes from it.' };
   return { kind: 'draft', text: `Draft v${head}`, tip: `Version ${approved} is approved; the latest draft has changes since then` };
 }
+
+/** Review's label in a folded document bar, where it carries the changed sections' count: "Review 3 changes". */
+export function reviewLabel(changed: number): string {
+  return changed > 0 ? `Review ${changed} change${changed === 1 ? '' : 's'}` : 'Review changes';
+}

@@ -50,6 +50,8 @@ export interface RunStatus {
   setupRan: boolean;
   error: string | null;
   checkoutPath: string | null;
+  /** Whether the target's checkout exists (its run_checkouts row): what "Remove this checkout" removes. */
+  hasCheckout: boolean;
   logPath: string | null;
   startedAt: string | null;
   runningAt: string | null;
@@ -83,8 +85,8 @@ export interface RunnerDeps {
   dataDir: string;
   bus: EventBus;
   configs: RunConfigStore;
-  /** The project's clone and the tip of its base branch (where merges land); undefined without a repository. */
-  base: (projectId: string) => Promise<{ clonePath: string; tip: string } | undefined>;
+  /** The project's repository (its id and clone) and the tip of its base branch (where merges land); undefined without one. */
+  base: (projectId: string) => Promise<{ repoId: string; clonePath: string; tip: string } | undefined>;
   /** A ticket's commit to run: `commit` if it is one of its outputs, else its current output (the Changes view's rule). */
   ticketCommit: (ticketId: string, commit: string | null) => { projectId: string; commitSha: string } | { error: string; status: number };
   /** SIGTERM → SIGKILL grace period (default 5 s; tests shorten it). */
@@ -138,16 +140,17 @@ export class ProductRunner {
     const target = targetKey(t);
     const a = this.active.get(this.key(projectId, t));
     const preparing = this.preparing.has(this.key(projectId, t));
+    const hasCheckout = !!this.d.db.prepare('SELECT 1 FROM run_checkouts WHERE project_id=? AND target=?').get(projectId, target);
     if (!r) {
       return { target, kind: t.kind, ticketId: t.kind === 'ticket' ? t.ticketId : null, state: preparing ? 'setting_up' : 'idle', runId: null, commitSha: null,
         url: this.d.configs.get(projectId)?.url ?? null, pid: null, exitCode: null, signal: null, stopRequested: false, setupRan: false, error: null,
-        checkoutPath: null, logPath: null, startedAt: null, runningAt: null, endedAt: null };
+        checkoutPath: null, hasCheckout, logPath: null, startedAt: null, runningAt: null, endedAt: null };
     }
     const cfg = json<RunConfig | null>(r.config, null);
     return {
       target, kind: t.kind, ticketId: r.ticket_id ?? null, state: r.state, runId: r.id, commitSha: r.commit_sha, url: cfg?.url ?? null,
       pid: r.pid ?? null, exitCode: r.exit_code ?? null, signal: r.signal ?? null, stopRequested: a ? a.stopRequested : r.stop_requested === 1,
-      setupRan: r.setup_ran === 1, error: r.error ?? null, checkoutPath: r.checkout_path, logPath: r.log_path,
+      setupRan: r.setup_ran === 1, error: r.error ?? null, checkoutPath: r.checkout_path, hasCheckout, logPath: r.log_path,
       startedAt: r.started_at, runningAt: r.running_at ?? null, endedAt: r.ended_at ?? null,
     };
   }
@@ -215,7 +218,7 @@ export class ProductRunner {
       this.active.set(key, a);
       this.rings.set(key, { runId, lines: [], nextSeq: 1 });
       this.emit(projectId, t);
-      void this.drive(a, base.clonePath, checkoutPath, sha, o.forceSetup === true).catch(e => this.end(a, 'failed', { error: (e as Error).message }));
+      void this.drive(a, base.repoId, base.clonePath, checkoutPath, sha, o.forceSetup === true).catch(e => this.end(a, 'failed', { error: (e as Error).message }));
       return this.statusOf(projectId, t);
     } finally {
       this.preparing.delete(key);
@@ -268,10 +271,10 @@ export class ProductRunner {
 
   // ------------------------------------------------------------------------------------------- the run
 
-  private async drive(a: Active, clonePath: string, dir: string, sha: string, forceSetup: boolean) {
+  private async drive(a: Active, repoId: string, clonePath: string, dir: string, sha: string, forceSetup: boolean) {
     const cfg = a.config;
     this.system(a, `Preparing ${a.target.kind === 'main' ? 'main' : `ticket ${a.target.ticketId}`} at ${sha.slice(0, 12)} in ${dir}`);
-    const co = await this.checkout(a.projectId, targetKey(a.target), clonePath, dir, sha);
+    const co = await this.checkout(a.projectId, targetKey(a.target), repoId, clonePath, dir, sha);
     if (a.stopRequested) return this.end(a, 'stopped', {});
     const cwd = resolveCwd(dir, cfg.cwd);
     if ('error' in cwd) return this.end(a, 'failed', { error: cwd.error });
@@ -385,10 +388,16 @@ export class ProductRunner {
   /**
    * The target's own checkout at `sha`: created as a detached worktree of the clone the first time; afterwards moved to
    * `sha` with `checkout --force --detach` and `clean -fd` (untracked files removed; ignored ones such as installed
-   * dependencies are kept). Git runs with the metadata dir recorded at creation, passed explicitly.
+   * dependencies are kept). Git runs with the metadata dir recorded at creation, passed explicitly. A checkout made from
+   * another repository than the project's current one (`repo_id` differs; NULL = made before it was recorded) is removed
+   * and made again from the current clone, so its setup runs again.
    */
-  private async checkout(projectId: string, target: string, clonePath: string, dir: string, sha: string): Promise<{ setupSha: string | null; setupKey: string | null }> {
+  private async checkout(projectId: string, target: string, repoId: string, clonePath: string, dir: string, sha: string): Promise<{ setupSha: string | null; setupKey: string | null }> {
     let row = this.d.db.prepare('SELECT * FROM run_checkouts WHERE project_id=? AND target=?').get(projectId, target) as Row | undefined;
+    if (row && row.repo_id !== repoId) {
+      await this.discard(row);
+      row = undefined;
+    }
     if (row && (!fs.existsSync(dir) || !fs.existsSync(row.git_dir))) {
       this.d.db.prepare('DELETE FROM run_checkouts WHERE project_id=? AND target=?').run(projectId, target);
       row = undefined;
@@ -402,7 +411,7 @@ export class ProductRunner {
       fs.mkdirSync(path.dirname(dir), { recursive: true, mode: 0o700 });
       await gitOk(['worktree', 'add', '--detach', '--', dir, sha], { cwd: clonePath, timeoutMs: 300_000 });
       const gitDir = (await gitOk(['rev-parse', '--absolute-git-dir'], { cwd: dir })).trim();
-      this.d.db.prepare('INSERT INTO run_checkouts (project_id, target, path, git_dir, commit_sha, updated_at) VALUES (?,?,?,?,?,?)').run(projectId, target, dir, gitDir, sha, nowIso());
+      this.d.db.prepare('INSERT INTO run_checkouts (project_id, target, path, git_dir, commit_sha, repo_id, updated_at) VALUES (?,?,?,?,?,?,?)').run(projectId, target, dir, gitDir, sha, repoId, nowIso());
       return { setupSha: null, setupKey: null };
     }
     const g = (args: string[]) => gitOk([`--git-dir=${row!.git_dir}`, `--work-tree=${dir}`, ...args], { cwd: dir, timeoutMs: 300_000 });
@@ -412,17 +421,33 @@ export class ProductRunner {
     return { setupSha: row.setup_sha ?? null, setupKey: row.setup_key ?? null };
   }
 
-  /** Removes a target's checkout (not while it runs). A ticket's checkout is no longer needed once it is merged or dropped. */
-  async removeCheckout(projectId: string, t: Target, clonePath: string | undefined) {
+  /**
+   * Removes a checkout through the repository it was made from (the common git dir of its recorded metadata dir, which
+   * may be another repository than the project's current one), deletes its folder (only under the app's run folder) and
+   * its row.
+   */
+  private async discard(row: Row) {
+    const common = fs.existsSync(row.git_dir)
+      ? (await git([`--git-dir=${row.git_dir}`, 'rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd: this.d.dataDir })).stdout.trim()
+      : '';
+    if (common) await git([`--git-dir=${common}`, 'worktree', 'remove', '--force', '--', row.path], { cwd: this.d.dataDir, timeoutMs: 120_000 });
+    const root = path.join(this.d.dataDir, 'run') + path.sep;
+    if (path.resolve(row.path).startsWith(root)) fs.rmSync(row.path, { recursive: true, force: true });
+    if (common) await git([`--git-dir=${common}`, 'worktree', 'prune'], { cwd: this.d.dataDir });
+    this.d.db.prepare('DELETE FROM run_checkouts WHERE project_id=? AND target=?').run(row.project_id, row.target);
+  }
+
+  /**
+   * Removes a target's checkout (not while it runs): the owner's recovery, and a ticket's checkout is no longer needed
+   * once it is merged or dropped. The next start makes it again (and runs setup).
+   */
+  async removeCheckout(projectId: string, t: Target) {
     const key = this.key(projectId, t);
     if (this.active.has(key) || this.preparing.has(key)) throw new RunError('Stop the run before removing its checkout.', 409);
     const row = this.d.db.prepare('SELECT * FROM run_checkouts WHERE project_id=? AND target=?').get(projectId, targetKey(t)) as Row | undefined;
     if (!row) return false;
-    if (clonePath) await git(['worktree', 'remove', '--force', '--', row.path], { cwd: clonePath, timeoutMs: 120_000 });
-    const root = path.join(this.d.dataDir, 'run') + path.sep;
-    if (path.resolve(row.path).startsWith(root)) fs.rmSync(row.path, { recursive: true, force: true });
-    if (clonePath) await git(['worktree', 'prune'], { cwd: clonePath });
-    this.d.db.prepare('DELETE FROM run_checkouts WHERE project_id=? AND target=?').run(projectId, targetKey(t));
+    await this.discard(row);
+    this.emit(projectId, t);
     return true;
   }
 

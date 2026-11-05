@@ -652,8 +652,7 @@ function Timeline({ attempts, outputs, current }: { attempts: Attempt[]; outputs
               </details>
             ) : (
               <>
-                <p className="tp-attempt-head"><StateGlyph state={failed ? 'failed' : a?.outcome === 'approved' ? 'done' : 'running'} /> Attempt {n}
-                  {a?.branch && <> <code className="hint">{a.branch}</code></>}{a?.createdAt ? <> <MetaLine tone="meta"><span>{timeLabel(a.createdAt)}</span></MetaLine></> : null}</p>
+                <p className="tp-attempt-head"><StateGlyph state={failed ? 'failed' : a?.outcome === 'approved' ? 'done' : 'running'} /> Attempt {n}{a?.createdAt ? ` · ${timeLabel(a.createdAt)}` : ''}</p>
                 <ol className="tp-outputs">{body}</ol>
               </>
             )}

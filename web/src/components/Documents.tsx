@@ -9,7 +9,7 @@ import type { DocDetail, DocVersion, Participant, Proposal } from '../types.ts';
 import { timeLabel } from '../lib.ts';
 import {
   Banner, Button, EmptyState, FileIcon, IconButton, Menu, MenuItem, MenuSeparator, OutputBar, Segmented, Select, Status, SectionHeader, RowButton, LinkButton, ParticipantName,
-  useInOutput,
+  useInOutput, useOutputBarWidth,
 } from '../ui/index.ts';
 import { docKind } from '../fileIcons.ts';
 import { Markdown } from './Markdown.tsx';
@@ -17,7 +17,8 @@ import { DiffView } from './DiffView.tsx';
 import { ChangesView } from './Changes.tsx';
 import { hunkLabel, undoHunk, type Hunk } from '../docDiff.ts';
 import { is } from '../shortcuts.ts';
-import { docStatus } from '../docStatus.ts';
+import { docStatus, reviewLabel } from '../docStatus.ts';
+import { docBarFolded } from '../layout.ts';
 
 // ------------------------------------------------------------------ documents
 
@@ -116,6 +117,10 @@ function DocumentView({ detail, picker, showApprove = true, stage }: { detail: D
   const tools = stage && viewing === 'head' ? { onLink: (slug: string) => copySectionLink(stage, doc.id, slug),
     ...(takesNotes ? { onNote: noteOn(doc.id), notes: noteCounts, onShowNotes: () => setSectionNotesOpen(true) } : {}) } : undefined;
   const changes = !headApproved ? detail.changes ?? null : null;
+  // Under a 760px output bar (layout.ts DOC_BAR_FOLD) Edit moves into ⋯ and "n changed" becomes Review's count.
+  const folded = docBarFolded(useOutputBarWidth());
+  const reviewShown = mode === 'read' && viewing === 'head' && canCompare;
+  const toggleEdit = () => setMode(m => m === 'edit' ? 'read' : 'edit');
 
   return (
     <div className="doc">
@@ -125,17 +130,17 @@ function DocumentView({ detail, picker, showApprove = true, stage }: { detail: D
       <DocLine>
         {renaming ? <DocTitle id={doc.id} title={doc.title} onDone={() => setRenaming(false)} /> : picker}
         {status}
-        {mode === 'read' && viewing === 'head' && approved && !headApproved && <ChangedSections changes={changes} approvedNumber={approved.number}
+        {mode === 'read' && viewing === 'head' && approved && !headApproved && !(folded && reviewShown) && <ChangedSections changes={changes} approvedNumber={approved.number}
           onPick={p => { setShowChanges(false); requestAnimationFrame(() => scrollToSection(bodyRef.current, { paths: [p] })); }} />}
         <span className="spacer" />
         {mode === 'history' && <LinkButton size="sm" className="back-link" onClick={() => setMode('read')}>Back to document</LinkButton>}
         {takesNotes && mode !== 'history' && <NotesButton documentId={doc.id} />}
-        {mode === 'read' && viewing === 'head' && canCompare && (
+        {reviewShown && (
           <Button size="sm" pressed={showChanges} onClick={() => setShowChanges(v => !v)}
-            data-tip={`Every change since version ${approved!.number}, with Undo per change`}>Review changes</Button>
+            data-tip={`Every change since version ${approved!.number}, with Undo per change`}>{folded ? reviewLabel(changes?.sections.length ?? 0) : 'Review changes'}</Button>
         )}
-        {mode !== 'history' && (
-          <Button size="sm" pressed={mode === 'edit'} onClick={() => setMode(m => m === 'edit' ? 'read' : 'edit')}
+        {mode !== 'history' && !folded && (
+          <Button size="sm" pressed={mode === 'edit'} onClick={toggleEdit}
             data-tip={mode === 'edit' ? 'Close the editor (unsaved text is kept until you leave)' : 'Write a new draft version yourself'}>
             {mode === 'edit' ? 'Done editing' : 'Edit'}</Button>
         )}
@@ -146,6 +151,7 @@ function DocumentView({ detail, picker, showApprove = true, stage }: { detail: D
           <IconButton label="Document actions" icon="more" size={inOutput ? 'sm' : undefined} {...triggerProps} />
         )}>
           {() => <>
+            {folded && mode !== 'history' && <><MenuItem onSelect={toggleEdit}>{mode === 'edit' ? 'Done editing' : 'Edit'}</MenuItem><MenuSeparator /></>}
             <MenuItem onSelect={() => setRenaming(true)}>Rename…</MenuItem>
             <MenuSeparator />
             <MenuItem onSelect={() => setMode('history')}>Version history</MenuItem>

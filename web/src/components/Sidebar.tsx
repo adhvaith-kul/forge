@@ -4,10 +4,10 @@
 // and Library as icon rows; a "Stages" section with the four stages and one fact each; the current stage's past
 // chapters; and a foot with Usage (the live limit as its status) and Settings. The project switcher is the top bar's
 // first breadcrumb segment (PageHeader). Nothing else lives here.
-import { useState } from 'react';
+import { useEffect, useRef, useState, type RefObject } from 'react';
 import {
   STAGES, attempt, currentStage, dismissSetup, inboxCount, openBuild, openChapter, openInbox, openLibrary, openRoadmapView, openSettings, openStage, openUsage, readPref,
-  setSidebar, toggleSidebar,
+  setSidebar, setState, toggleSidebar,
   useStore, writePref, type StageId,
 } from '../store.ts';
 import type { RoomView } from '../types.ts';
@@ -17,6 +17,7 @@ import type { StageLine } from '../stageStatus.ts';
 import { chapterTitle, dividerParts, pastChapters } from '../chapters.ts';
 import { STAGE_NAME } from '../routes.ts';
 import { SIDEBAR } from '../layout.ts';
+import { FOCUSABLE, isTopLayer, pushLayer } from '../ui/overlay/layers.ts';
 import { UsageStatus } from './Usage.tsx';
 
 export function Sidebar({ onPalette }: { onPalette: () => void }) {
@@ -28,9 +29,11 @@ export function Sidebar({ onPalette }: { onPalette: () => void }) {
   const stages = useStore(s => s.stages);
   const waiting = useStore(s => inboxCount(s));
   const room = stage && stage !== 'build' ? rooms?.find(r => r.stage === stage) : undefined;
+  const nav = useRef<HTMLElement>(null);
+  useOverlayFocus(open, nav);
 
   return (
-    <nav className={`sidebar${open ? ' open' : ''}`} aria-label="Project">
+    <nav ref={nav} className={`sidebar${open ? ' open' : ''}`} aria-label="Project">
       <div className="sidebar-head">
         <span className="app-name"><span className="brand-mark" aria-hidden="true" /><span className="app-name-text">Assembly Line</span></span>
         <IconButton icon="search" className="sidebar-head-btn" label={`Search and commands (${keysOf('app.palette')})`} onClick={onPalette} />
@@ -81,6 +84,39 @@ export function Sidebar({ onPalette }: { onPalette: () => void }) {
       <SidebarHandle />
     </nav>
   );
+}
+
+/**
+ * The overlay sidebar (narrow windows) is modal while open, like a dialog: focus moves to its first nav row, Tab stays
+ * inside it, and Escape closes it (only when no menu of its own is on top) and returns focus to the header's Show
+ * sidebar button.
+ */
+function useOverlayFocus(open: boolean, nav: RefObject<HTMLElement | null>) {
+  useEffect(() => {
+    const box = nav.current;
+    if (!open || !box) return;
+    const layer = Symbol('sidebar');
+    const leave = pushLayer(layer);
+    box.querySelector<HTMLElement>('.nav-row')?.focus({ preventScroll: true });
+    const onKey = (e: KeyboardEvent) => {
+      if (!isTopLayer(layer)) return;
+      if (e.key === 'Escape') {
+        e.stopImmediatePropagation();
+        setState({ sidebarOpen: false });
+        document.querySelector<HTMLElement>('.page-head-sidebar')?.focus({ preventScroll: true });
+        return;
+      }
+      if (e.key !== 'Tab') return;
+      const items = [...box.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(el => el.offsetParent !== null);
+      if (!items.length) return;
+      const first = items[0], last = items[items.length - 1];
+      const inside = box.contains(document.activeElement);
+      if (e.shiftKey && (!inside || document.activeElement === first)) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && (!inside || document.activeElement === last)) { e.preventDefault(); first.focus(); }
+    };
+    document.addEventListener('keydown', onKey);
+    return () => { leave(); document.removeEventListener('keydown', onKey); };
+  }, [open, nav]);
 }
 
 /** The setup checklist's steps, in order: each one's done state is an explicit server field (SetupState), each row opens its page. */

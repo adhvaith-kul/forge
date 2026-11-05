@@ -17,7 +17,7 @@ type Target = 'spec' | 'design' | 'tech';
  */
 export function useBlockAnswer(block: { acceptance: string[]; target?: Target | null }, labels?: readonly string[]) {
   const [criteria, setCriteria] = useState<string[]>(() => (block.acceptance.length ? block.acceptance : ['']));
-  const room = block.target ? TARGET_ROOM[block.target] : 'the room that owns its document';
+  const room = block.target ? TARGET_ROOM[block.target] : 'the chat that owns its document';
   const resolution = (option: number | undefined): BlockResolution | undefined => (option !== undefined ? BLOCK_RESOLUTIONS[option] : undefined);
   const options: DecisionChoice[] = BLOCK_RESOLUTIONS.map((r, i) => ({ label: labels?.[i] ?? BLOCK_OPTION_LABELS[r], description: BLOCK_NEEDS[r](room) }));
   const form: Pick<DecisionFormProps, 'options' | 'requireOption' | 'needs' | 'notePlaceholder' | 'extra'> = {

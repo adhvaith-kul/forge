@@ -14,11 +14,12 @@ const ascending = (xs: number[]) => xs.every((x, i) => i === 0 || xs[i - 1] < x)
 test('A4: the spec and the stage documents put their bar in one order — name, state, n changed … Notes, Review changes, Edit, Approve vN, ⋯', () => {
   const spec = read('components/Spec.tsx');
   const specBar = spec.slice(spec.indexOf('<OutputBar>\n        {renaming'), spec.indexOf('</OutputBar>', spec.indexOf('<OutputBar>\n        {renaming')));
-  assert.ok(ascending(order(specBar, ['picker}', '<Status', '<ChangedSections', '"spacer"', '<NotesButton', '>Review changes<', "'Done editing' : 'Edit'", '>Approve v{head.number}<', 'label="Document actions"'])));
+  assert.ok(ascending(order(specBar, ['picker}', '<Status', '<ChangedSections', '"spacer"', '<NotesButton', ": 'Review changes'}", "'Done editing' : 'Edit'}</Button>", '>Approve v{head.number}<', 'label="Document actions"'])));
   assert.doesNotMatch(specBar, /description="Write a new draft version yourself">Edit<\/MenuItem>/, 'Edit is a button, not hidden in ⋯');
+  assert.match(specBar, /\{mode !== 'history' && !folded && <Button/, 'Edit is in ⋯ only in a folded bar (A2 below)');
   const docs = read('components/Documents.tsx');
   const line = docs.slice(docs.indexOf('<DocLine>\n        {renaming'), docs.indexOf('</DocLine>', docs.indexOf('<DocLine>\n        {renaming')));
-  assert.ok(ascending(order(line, ['picker}', '{status}', '<ChangedSections', '"spacer"', '<NotesButton', '>Review changes<', "'Done editing' : 'Edit'", '>Approve v{head.number}<', 'label="Document actions"'])));
+  assert.ok(ascending(order(line, ['picker}', '{status}', '<ChangedSections', '"spacer"', '<NotesButton', ": 'Review changes'}", "'Done editing' : 'Edit'}</Button>", '>Approve v{head.number}<', 'label="Document actions"'])));
   assert.doesNotMatch(docs, /Changes since v\$\{approved!\.number\}`/, 'no segmented switch under the bar');
 });
 

@@ -22,6 +22,11 @@
 //     are never clipped (only the object segment truncates; the other parts fold by container rules);
 //   - an empty chapter in full view: the message box sits at the bottom of the pane (nothing hidden under it), as in a
 //     chapter with messages.
+//   - the message box's controls row is one line (no control sits below another) in every case measured, Plan included;
+//   - a document's name in its output bar is never cut below 20ch (its own width when shorter: nothing cut);
+//   - E1, with a document's Notes panel open (the spec and the Technical design, split and full view, 1100 and every
+//     width): the text column is at least 480px, or fills the output's gutters when the output is narrower than that;
+//     in full view the floating box takes that column.
 //   - A1, full view (also at 1100px, where split shows as full view, and Plan with every row and an item's details
 //     open): nothing scrollable ends under the floating message box. Tables, boards and panels dock — every scroll area
 //     of the output ends at or above the box's top; prose (.cl.is-prose: the spec, Design's Document, the Technical
@@ -175,7 +180,19 @@ const MEASURE = `(() => {
     map: visible(q('.conv-map .cm-list')) ? r(q('.conv-map')) : null,
     pane: r(q('.cl-chat') ?? q('.room-conv')),
     output: r(q('.cl-output')),
-    spec: q('.spec-body > .spec-text') ? (() => { const b = q('.spec-body > .spec-text').getBoundingClientRect(); return { l: b.left, r: b.right }; })() : null,
+    spec: (() => { const e = q('.spec-body > .spec-text') ?? q('.doc-notes-layout.has-notes .spec-text'); if (!e) return null; const b = e.getBoundingClientRect(); return { l: b.left, r: b.right }; })(),
+    // The document's name in the output bar: its shown and its whole width, and 20ch in its own font.
+    docName: (() => {
+      const v = q('.cl-output:not([hidden]) .cl-bar .doc-select .select-value');
+      if (!v || !visible(v)) return null;
+      const probe = document.createElement('span');
+      probe.textContent = '0'.repeat(20);
+      probe.style.cssText = 'position: absolute; visibility: hidden; white-space: nowrap; font: ' + getComputedStyle(v).font;
+      document.body.append(probe);
+      const ch20 = probe.getBoundingClientRect().width;
+      probe.remove();
+      return { w: v.clientWidth, whole: v.scrollWidth, ch20, text: v.textContent.trim().slice(0, 30) };
+    })(),
     view: q('.cl')?.className ?? '',
     outBody: visible(q('.cl-output')) ? r(q('.cl-output-body')) : null,
     bar: visible(q('.cl-output')) ? r(q('.cl-bar')) : null,
@@ -250,6 +267,9 @@ function checkOutput(name, m, view) {
   if (Math.abs(m.bar.b - m.bar.t - 45) > TOL) fail(`the output bar is ${f(m.bar.b - m.bar.t)}px tall (one 45px row)`);
   if (m.barMain && m.barMain.sw > m.barMain.cw + TOL) fail(`the output bar's parts overflow it by ${m.barMain.sw - m.barMain.cw}px`);
   for (const k of m.barKids) if (k.t < m.bar.t - TOL || k.b > m.bar.b + TOL || k.l < m.bar.l - TOL || k.r > m.bar.r + TOL) { fail(`“${k.name}” (${f(k.l)}–${f(k.r)}, ${f(k.t)}–${f(k.b)}) is outside the output bar`); break; }
+  // The document's name: whole, or cut no shorter than 20ch.
+  if (m.docName && m.docName.w < Math.min(m.docName.whole, m.docName.ch20) - TOL)
+    fail(`the document's name “${m.docName.text}” is cut to ${f(m.docName.w)}px (20ch = ${f(m.docName.ch20)}px)`);
 }
 
 function check(name, m, view, full) {
@@ -263,6 +283,10 @@ function check(name, m, view, full) {
   else if (m.tools.l < m.box.l - TOL || m.tools.r > m.box.r + TOL || m.tools.t < m.box.t - TOL || m.tools.b > m.box.b + TOL)
     fail(`the controls row ${f(m.tools.l)}–${f(m.tools.r)}, ${f(m.tools.t)}–${f(m.tools.b)} is not inside the box ${f(m.box.l)}–${f(m.box.r)}, ${f(m.box.t)}–${f(m.box.b)}`);
   for (const k of m.toolKids) if (k.l < m.box.l - TOL || k.r > m.box.r + TOL || k.b > m.box.b + TOL) fail(`a control ${f(k.l)}–${f(k.r)} overflows the box ${f(m.box.l)}–${f(m.box.r)}`);
+  // One line: every control overlaps every other vertically (none sits below another; the empty spacer is no control).
+  const ctl = m.toolKids.filter(k => k.b - k.t > 0);
+  if (ctl.length > 1 && Math.max(...ctl.map(k => k.t)) >= Math.min(...ctl.map(k => k.b)) - TOL)
+    fail(`the controls row wraps (its controls span ${f(Math.min(...ctl.map(k => k.t)))}–${f(Math.max(...ctl.map(k => k.b)))}px)`);
   for (const k of m.files) if (k.l < m.box.l - TOL || k.r > m.box.r + TOL || k.t < m.box.t - TOL || k.b > (m.tools?.t ?? m.box.b) + TOL) { fail(`an attachment chip ${f(k.l)}–${f(k.r)}, ${f(k.t)}–${f(k.b)} is not inside the box above its controls`); break; }
   // Pinned: the box sits at the bottom of the conversation pane (only the composer's bottom padding below it), in every view.
   if (m.boxGap === null || m.footPad === null || !near(m.boxGap, m.footPad)) fail(`the box ends ${f(m.boxGap)}px above the pane's bottom (expected the composer's ${f(m.footPad)}px padding): it is not pinned`);
@@ -373,6 +397,34 @@ try {
       if (SHOTS) fs.writeFileSync(path.join(SHOTS, `${name.replaceAll(' ', '-')}.png`), Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
     }
   }
+  // E1: a document with its Notes panel open — the spec (Define) and the Technical design (Plan), split and full view,
+  // at 1100 (split shows as full view) and every width. The text column keeps 480px (or fills the gutters of a narrower
+  // output); in full view the box takes that column (check()), and the bar and the box keep their rules.
+  await setBars(0);
+  for (const w of [1100, ...WIDTHS]) for (const mode of MODES) {
+    await send('Emulation.setDeviceMetricsOverride', { width: w, height: HEIGHT, deviceScaleFactor: 1, mobile: false });
+    await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: mode }] });
+    for (const [room, other] of [['define', null], ['plan', 'tech']]) for (const view of ['split', 'output']) {
+      await evaluate(`localStorage.setItem('al.chat.${projectId}.${room}', JSON.stringify({ view: '${view}', share: 0.618 })); localStorage.setItem('al.doc.notes', 'true');${other ? ` localStorage.setItem('al.view.plan', '"${other}"');` : ''} true`);
+      const name = `${room} notes open ${view} ${w} ${mode}`;
+      await load(roomUrl[room], '.composer-box');
+      for (let i = 0; i < 30 && !(await evaluate(`!!document.querySelector('.doc-notes-layout.has-notes .spec-text')`)); i++) await sleep(100);
+      const n = await evaluate(`(() => {
+        const t = document.querySelector('.doc-notes-layout.has-notes .spec-text');
+        const sc = t?.closest('.spec-scroll, .doc-scroll');
+        return t ? { w: t.getBoundingClientRect().width, fill: sc.clientWidth - 2 * parseFloat(getComputedStyle(document.body).getPropertyValue('--gutter')) } : null;
+      })()`);
+      const m = await evaluate(MEASURE);
+      cases++;
+      if (!n) failures.push(`${name}: no document with its Notes panel open`);
+      else if (n.w < 480 - TOL && Math.abs(n.w - n.fill) > TOL) failures.push(`${name}: the text column is ${n.w.toFixed(1)}px (under 480, and the output has ${n.fill.toFixed(1)}px for it)`);
+      const full = await evaluate(`document.querySelector('.cl')?.classList.contains('is-output')`);
+      check(name, m, full ? 'output' : view, full);
+      checkOutput(name, m, view);
+      if (SHOTS) fs.writeFileSync(path.join(SHOTS, `${name.replaceAll(' ', '-')}.png`), Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
+    }
+  }
+  await evaluate(`localStorage.removeItem('al.doc.notes'); localStorage.removeItem('al.view.plan'); true`);
   const api = (p, init) => fetch(base + '/api' + p, { ...init, headers: { 'x-al-token': token, 'content-type': 'application/json', ...init?.headers } }).then(r => r.json());
   // An empty chapter in full view: close Define's chapter (a new, empty one opens), then the message box must sit at the
   // bottom of the pane exactly as with messages — the composer's bottom is the chat pane's bottom, nothing hidden below.
@@ -556,4 +608,4 @@ if (failures.length) {
   for (const f of failures) console.log('  ' + f);
   process.exit(1);
 }
-console.log(`✓ layout: ${cases} cases (3 widths × 3 views × 2 modes × 2 scrollbar kinds, Define/Design/Plan, their other output views, and the CTO; an empty chapter in every view; two attached files; Build's tickets, diff, agents and panels, and its header with and without a run; A1: nothing scrollable ends under the floating box, also at 1100px and with Plan's details) — all edges agree; outputs within the 90px chrome budget, one-row bars, one strong action; header parts never overlap`);
+console.log(`✓ layout: ${cases} cases (3 widths × 3 views × 2 modes × 2 scrollbar kinds, Define/Design/Plan, their other output views, and the CTO; an empty chapter in every view; two attached files; the spec and the Technical design with their Notes panel (text ≥ 480px); Build's tickets, diff, agents and panels, and its header with and without a run; A1: nothing scrollable ends under the floating box, also at 1100px and with Plan's details) — all edges agree; outputs within the 90px chrome budget, one-row bars, one strong action; header parts never overlap; the message box's controls on one line; document names ≥ 20ch`);
