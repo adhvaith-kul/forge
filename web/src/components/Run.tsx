@@ -186,10 +186,11 @@ function RunActions({ pid, target, status, url }: { pid: string; target: RunTarg
         </span>
       )}
       <Menu label="Run actions" placement="bottom-end" trigger={({ triggerProps }) => <IconButton {...triggerProps} icon="more" size="sm" label="Run actions" />}>
-        {() => (
-          <MenuItem danger disabled={active || !status?.hasCheckout} onSelect={() => void removeCheckout(pid, target)}
-            description={active ? 'Stop the run first' : !status?.hasCheckout ? 'There is no checkout yet' : undefined}>Remove this checkout…</MenuItem>
-        )}
+        {() => {
+          // Why it is unavailable, if it is; a disabled item is not shown in the danger colour.
+          const why = active ? 'Stop the run first' : !status?.hasCheckout ? 'There is no checkout yet' : undefined;
+          return <MenuItem danger={!why} disabled={!!why} description={why} onSelect={() => void removeCheckout(pid, target)}>Remove this checkout…</MenuItem>;
+        }}
       </Menu>
     </div>
   );

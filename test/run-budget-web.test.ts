@@ -116,7 +116,8 @@ test('wiring: the Run control is in every project page header; budget labels exi
 test('the Run panel\'s ⋯ offers Remove this checkout (B3): confirmed, disabled while the target runs or has no checkout', () => {
   const src = read('components/Run.tsx');
   assert.match(src, /<Menu label="Run actions"/);
-  assert.match(src, /<MenuItem danger disabled=\{active \|\| !status\?\.hasCheckout\}[\s\S]*?>Remove this checkout…<\/MenuItem>/s);
+  assert.match(src, /const why = active \? 'Stop the run first' : !status\?\.hasCheckout \? 'There is no checkout yet' : undefined;/);
+  assert.match(src, /<MenuItem danger=\{!why\} disabled=\{!!why\} description=\{why\}[^\n]*>Remove this checkout…<\/MenuItem>/);
   assert.match(src, /confirmAction\(\{ title: 'Remove this checkout\?', confirmLabel: 'Remove'/);
   assert.match(src, /api\.runRemoveCheckout\(pid, target\)/);
 });
