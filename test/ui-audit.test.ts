@@ -27,20 +27,35 @@ const block = (css: string, prelude: string) => {
   throw new Error(`unclosed ${prelude}`);
 };
 
-test('E1: with the Notes panel open the spec keeps a 480px text column — the outline leaves under a 1336px output, the panel goes under the document below 848px', () => {
+test('E1 and its follow-up: the spec\'s outline shows only where the text keeps 480px (a 1000px spec area, notes or not); the Notes panel goes under the document below 848px', () => {
   const css = read('styles/define.css');
-  const narrow = block(css, '@container output (max-width: 1335px)');
-  assert.match(narrow, /\.doc-notes-layout\.has-notes \.spec-body \{ grid-template-columns: minmax\(0, 1fr\); \}/);
-  assert.match(narrow, /\.doc-notes-layout\.has-notes \.spec-outline \{ display: none; \}/);
+  // 1000 = 480 (text) + 2 × 16 (gutters) + 2 × (220 + 24) (--outline-w + --outline-gap: the outline's track and its mirror).
+  const tokens = read('styles/tokens.css');
+  assert.match(tokens, /--outline-w: 220px; --outline-gap: var\(--s-6\);/);
+  assert.match(tokens, /--s-6: calc\(24px \* var\(--dn\)\)/);
+  assert.match(tokens, /body \{ --gutter: 16px;/);
+  assert.equal(480 + 2 * 16 + 2 * (220 + 24), 1000);
+  assert.match(block(css, '@container spec (min-width: 1000px)'), /\.spec-body \{ grid-template-columns: var\(--outline-w\) minmax\(0, 1fr\) var\(--outline-w\); \}/);
+  assert.doesNotMatch(css, /@container spec \(min-width: 720px\)|@container output \(max-width: 1335px\)/, 'one outline rule, for every case');
   const stacked = block(css, '@container output (max-width: 847px)');
   assert.match(stacked, /\.doc-notes-layout\.has-notes \{ grid-template-columns: minmax\(0, 1fr\); grid-template-rows: minmax\(0, 1fr\) minmax\(0, 1fr\); \}/);
   assert.doesNotMatch(css, /@container output \(max-width: 719px\)/, 'the old 720px stacking point (text under 480 beside the panel) is gone');
-  // The floating box takes the document's column in what the panel leaves.
+  // The floating box follows the same rule on the chat's scroll area (the same content box as the spec's).
   const shell = read('styles/shell.css');
+  assert.match(shell, /\.cl\.is-output \.cl-chat \.chat-scroll \{ container: doc-col \/ inline-size; \}/);
+  assert.match(block(shell, '@container doc-col (min-width: 1000px)'), /:has\(\.spec-outline:not\(\.is-empty\)\):not\(:has\(\.doc-notes-layout\.has-notes\)\)/);
   const beside = block(shell, '@container cl-root (min-width: 848px)');
   assert.match(beside, /\.cl\.is-output:has\(\.doc-notes-layout\.has-notes\) \.cl-chat \.conv-col \{[^}]*width: var\(--doc-col\); margin-left: calc\(\(100% - var\(--panel-w\) - var\(--doc-col\)\) \/ 2\);/);
-  assert.match(block(shell, '@container cl-root (min-width: 1336px)'), /--doc-col: min\(var\(--doc-w\), calc\(100% - var\(--panel-w\) - 2 \* var\(--gutter\) - 2 \* \(var\(--outline-w\) \+ var\(--outline-gap\)\)\)\);/);
-  assert.match(block(shell, '@container cl-root (min-width: 736px)'), /:not\(:has\(\.doc-notes-layout\.has-notes\)\)/);
+  assert.match(block(shell, '@container doc-col (min-width: 1320px)'), /--doc-col: min\(var\(--doc-w\), calc\(100% - var\(--panel-w\) - 2 \* var\(--gutter\) - 2 \* \(var\(--outline-w\) \+ var\(--outline-gap\)\)\)\);/);
+});
+
+test('A2 follow-up: under a 680px output "Approve design…" reads "Approve…", its full label in the tooltip and accessible name', () => {
+  const src = read('components/design/DesignRoom.tsx');
+  assert.match(src, /aria-label="Approve design…"\n\s*data-tip=\{`Approve design… · \$\{pending/);
+  assert.match(src, /<span className="design-approve-full">Approve design…<\/span><span className="design-approve-short" aria-hidden="true">Approve…<\/span>/);
+  const css = read('styles/design.css');
+  assert.match(css, /\.design-approve-short \{ display: none; \}/);
+  assert.match(css, /@container cl-out \(max-width: 679px\) \{ \.design-approve-full \{ display: none; \} \.design-approve-short \{ display: inline; \} \}/);
 });
 
 test('A1: the message box\'s controls row stays one line — names at most 12ch with …, the mode folds to its icon under 460px, help under 420px', () => {
