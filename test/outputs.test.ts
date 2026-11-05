@@ -202,3 +202,18 @@ test('no hint restates the control beside it: Mark Ready, the passed gates, the 
   assert.match(plan, /\{open > 0 && <span className="hint">\{open\} to go<\/span>\}/, 'what is left to do stays');
   assert.doesNotMatch(read('components/Knowledge.tsx'), /Items you add are approved/);
 });
+
+test('roadmap item details: Move to… another parent of the same level (B1); Delete acts at once with Undo, confirming only with sub-items (B2); plain add-row placeholder (D5)', () => {
+  const plan = read('components/Plan.tsx');
+  // B1: the targets are the items of the current parent's level, minus the current parent; the move appends after the last child.
+  assert.match(plan, /\.filter\(p => p\.node\.level === parentLevel && p\.node\.id !== place\.parent!\.id\)/);
+  assert.match(plan, /api\.moveRoadmapItem\(n\.id, \{ parentId: to\.id, afterId: to\.children\.at\(-1\)\?\.id \?\? null \}\)/);
+  assert.match(plan, /\{parentLevel && <MenuItem disabled=\{!targets\.length\}[\s\S]*?>Move to…<\/MenuItem>\}/);
+  // B2: the confirm only when sub-items go too; the toast carries Undo, which reverts the delete's own event.
+  assert.match(plan, /if \(kids && !\(await confirmAction\(/);
+  assert.match(plan, /toastUndo\(`Deleted “\$\{n\.title\}”`, async \(\) => \{\n\s+await api\.undoRoadmapEvent\(r\.eventId\);/);
+  assert.doesNotMatch(plan, /undo this from its history/);
+  // D5: the visible Add and Cancel say how; the placeholder names the field only.
+  assert.match(plan, /placeholder=\{`\$\{LEVEL_LABEL\[adding\.level\]\} name`\}/);
+  assert.doesNotMatch(plan, /Enter adds, Esc closes/);
+});
