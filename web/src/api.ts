@@ -212,7 +212,8 @@ export const api = {
   moveRoadmapItem: (id: string, b: { parentId: string | null; afterId: string | null }) => call<RoadmapItem>('POST', `/roadmap/items/${id}/move`, b),
   setRoadmapStatus: (id: string, status: RoadmapStatus) => call<RoadmapItem>('POST', `/roadmap/items/${id}/status`, { status }),
   addRoadmapLink: (id: string, link: RoadmapLink) => call<RoadmapItem>('POST', `/roadmap/items/${id}/links`, link),
-  deleteRoadmapItem: (id: string) => call<{ ok: true }>('DELETE', `/roadmap/items/${id}`),
+  /** `eventId`: the item's own delete event; undoing it (undoRoadmapEvent) restores the item and the sub-items removed with it. */
+  deleteRoadmapItem: (id: string) => call<{ ok: true; eventId: string }>('DELETE', `/roadmap/items/${id}`),
   /** Agents' pending roadmap proposals (docs/ARCHITECTURE.md §6.8b); the owner accepts (the call runs as the owner's) or rejects. */
   roadmapProposals: (projectId: string) =>
     call<{ proposals: RoadmapProposal[] }>('GET', `/projects/${projectId}/roadmap/proposals?status=pending`),

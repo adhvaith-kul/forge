@@ -176,9 +176,9 @@ export function registerRoadmapRoutes(r: Router, deps: RoadmapRouteDeps) {
   }));
   r.delete('/roadmap/items/:id', ({ params }) => wrap(() => {
     const pid = itemProject(params.id);
-    roadmap.delete(params.id, owner, 'Removed by owner');
+    const { eventId } = roadmap.delete(params.id, owner, 'Removed by owner');
     changed(pid);
-    return { ok: true };
+    return { ok: true, eventId };
   }));
   r.post('/roadmap/events/:id/undo', ({ params }) => wrap(() => {
     const item = roadmap.undo(params.id);

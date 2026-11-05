@@ -611,8 +611,11 @@ export class Roadmap {
     });
   }
 
-  /** Owner: any item (and its sub-items). Models: only planned items they created in this discussion, without sub-items. */
-  delete(id: string, actor: Actor, reason?: string) {
+  /**
+   * Owner: any item (and its sub-items). Models: only planned items they created in this discussion, without sub-items.
+   * Returns the item's own delete event (its undo restores the sub-items removed with it).
+   */
+  delete(id: string, actor: Actor, reason?: string): { eventId: string } {
     return tx(this.db, () => {
       const before = this.mustLive(id);
       const kids = this.liveChildren(id);
@@ -625,13 +628,13 @@ export class Roadmap {
       const now = nowIso();
       // Every event of one delete carries the same batch id, so undo restores exactly the sub-items it removed.
       const deleteBatch = newId('rmb_');
-      const stamp = (itemId: string) => {
+      const stamp = (itemId: string): string => {
         for (const c of this.liveChildren(itemId)) stamp(c.id);
         const b = this.item(itemId)!;
         this.db.prepare('UPDATE roadmap_items SET deleted_at=?, updated_at=? WHERE id=?').run(now, now, itemId);
-        this.record(b.projectId, itemId, actor, 'delete', b, this.item(itemId), reason, { deleteBatch });
+        return this.record(b.projectId, itemId, actor, 'delete', b, this.item(itemId), reason, { deleteBatch });
       };
-      stamp(id);
+      return { eventId: stamp(id) };
     });
   }
 
