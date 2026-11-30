@@ -2,6 +2,7 @@ import {
   ArchitectureDraftSchema,
   InboxPayloadSchema,
   InitiativePhaseSchema,
+  OwedFeedbackSchema,
   ScopeBriefSchema,
   ProjectSettingsSchema,
   assert,
@@ -27,6 +28,7 @@ import {
   type InitiativeStatus,
   type MockupScreen,
   type ObsEvent,
+  type OwedFeedback,
   type Project,
   type ProjectObservabilitySummary,
   type ProjectSettings,
@@ -925,6 +927,17 @@ export class Store {
         id,
       );
     return this.getTask(id);
+  }
+
+  /** Feedback the task's worker has not finished a turn with yet. */
+  getOwedFeedback(taskId: string): OwedFeedback | null {
+    const row = this.db.prepare('SELECT owed_feedback_json AS json FROM tasks WHERE id = ?').get(taskId) as Row | undefined;
+    const parsed = OwedFeedbackSchema.safeParse(parseJson<unknown>(row?.json ?? 'null', null));
+    return parsed.success ? parsed.data : null;
+  }
+
+  setOwedFeedback(taskId: string, owed: OwedFeedback | null): void {
+    this.db.prepare('UPDATE tasks SET owed_feedback_json = ? WHERE id = ?').run(owed === null ? null : JSON.stringify(owed), taskId);
   }
 
   deleteTask(id: string): boolean {

@@ -339,6 +339,7 @@ function ensureColumn(db: Db, table: string, column: string, ddl: string): void 
 /** Additive, idempotent migrations for databases created by earlier builds. */
 function migrate(db: Db, opts: { backfillApprovedFts: boolean }): void {
   ensureColumn(db, 'tasks', 'head_sha', 'head_sha TEXT');
+  ensureColumn(db, 'tasks', 'owed_feedback_json', 'owed_feedback_json TEXT');
   ensureColumn(db, 'inbox_items', 'payload_json', 'payload_json TEXT');
   // Studio pipeline (scope → architecture → design → build).
   ensureColumn(db, 'initiatives', 'phase', "phase TEXT NOT NULL DEFAULT 'scope'");

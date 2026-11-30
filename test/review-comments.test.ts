@@ -539,6 +539,74 @@ test('a run that fails before the worker starts leaves its comments open, and th
   }
 });
 
+test('feedback is owed until a worker finishes a turn with it: a plain run sends it again, exactly once more', async () => {
+  const f = await fixture();
+  try {
+    f.signoff();
+    const c = await f.comment({ body: 'rename this' });
+
+    // The worker starts, then loses its connection. Nothing but a plain run is offered now.
+    f.state.worker = (req) => {
+      req.onTextDelta!('Looking');
+      throw new Error('lost connection');
+    };
+    assert.equal((await f.requestChanges({ note: 'and add a test' })).status, 202);
+    await f.idle();
+    assert.equal(f.task().status, 'blocked');
+    const first = f.feedbackOf(0)!;
+    assert.ok(first.includes('and add a test') && first.includes('rename this'));
+    assert.equal(await codeOf(await f.requestChanges({ note: 'x' })), 'CHANGES_NOT_ALLOWED');
+
+    // A comment written since goes along; a resolved one would not.
+    await f.comment({ lineStart: 21, lineEnd: 21, body: 'written later' });
+    f.state.worker = () => {
+      throw new Error('CLI not found');
+    };
+    assert.equal((await f.send('POST', `/api/tasks/${f.taskId}/run`)).status, 202);
+    await f.idle();
+    assert.ok(f.feedbackOf(1)!.startsWith(first) && f.feedbackOf(1)!.includes('written later'));
+    assert.deepEqual(f.store.comments.list(f.taskId).map((x) => x.status), ['open', 'open'], 'that worker never started');
+
+    f.state.worker = undefined;
+    assert.equal((await f.send('POST', `/api/tasks/${f.taskId}/run`)).status, 202);
+    await f.idle();
+    assert.equal(f.feedbackOf(2), f.feedbackOf(1));
+    assert.deepEqual(f.store.comments.list(f.taskId).map((x) => [x.status, x.sentRun]), [['sent', 3], ['sent', 3]]);
+    assert.equal(f.store.getOwedFeedback(f.taskId), null);
+
+    // Delivered: the next plain run has nothing to send.
+    f.store.updateTask(f.taskId, { status: 'blocked' });
+    assert.equal((await f.send('POST', `/api/tasks/${f.taskId}/run`)).status, 202);
+    await f.idle();
+    assert.equal(f.feedbackOf(3), undefined);
+    assert.equal(f.store.comments.get(c.id)!.sentRun, 3);
+  } finally {
+    await f.close();
+  }
+});
+
+test('an owed comment that was resolved meanwhile is not sent again', async () => {
+  const f = await fixture();
+  try {
+    f.signoff();
+    const c = await f.comment({ body: 'never mind' });
+    f.state.worker = (req) => {
+      req.onTextDelta!('Looking');
+      throw new Error('lost connection');
+    };
+    await f.requestChanges({ note: 'the note stays' });
+    await f.idle();
+    await f.send('PATCH', `/api/comments/${c.id}`, { status: 'resolved' });
+    f.state.worker = undefined;
+    await f.send('POST', `/api/tasks/${f.taskId}/run`);
+    await f.idle();
+    assert.ok(f.feedbackOf(1)!.includes('the note stays') && !f.feedbackOf(1)!.includes('never mind'));
+    assert.equal(f.store.comments.get(c.id)!.status, 'resolved');
+  } finally {
+    await f.close();
+  }
+});
+
 test('a run that cannot be accepted leaves the sign-off open', async () => {
   const f = await fixture();
   try {
