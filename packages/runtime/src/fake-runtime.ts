@@ -3,13 +3,27 @@ import type { AgentRuntime, RuntimeTurnRequest, RuntimeTurnResult } from './type
 
 export type FakeResponder = (req: RuntimeTurnRequest) => Promise<string> | string;
 
+/** `AL_FAKE_LIVE=1` paces each turn over about 3 seconds, with tool calls, so live turns are visible in the demo. */
+const LIVE_STEPS = 20;
+const LIVE_STEP_MS = 110;
+const LIVE_TOOL_MS = 400;
+/** The calls a paced chat turn makes, when the caller offers that tool. Both only read. */
+const LIVE_CALLS: Array<{ name: string; args: Record<string, unknown> }> = [
+  { name: 'context_query', args: { query: 'decision' } },
+  { name: 'context_query', args: { query: 'verification' } },
+];
+
+const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
 /** Deterministic offline runtime for zero-cost testing and demo mode. */
 export class FakeRuntime implements AgentRuntime {
   readonly id = 'fake';
   private responder?: FakeResponder;
+  private readonly live: boolean;
 
-  constructor(responder?: FakeResponder) {
+  constructor(responder?: FakeResponder, live = process.env.AL_FAKE_LIVE === '1') {
     this.responder = responder;
+    this.live = live;
   }
 
   supports(provider: ProviderKind): boolean {
@@ -96,7 +110,8 @@ export class FakeRuntime implements AgentRuntime {
       text = fakeChatReply();
     }
 
-    req.onTextDelta?.(text);
+    const toolCalls = this.live ? await playLive(req, text) : [];
+    if (!this.live) req.onTextDelta?.(text);
     const inputTokens = Math.max(50, Math.ceil(prompt.length / 4));
     const outputTokens = Math.max(20, Math.ceil(text.length / 4));
 
@@ -107,10 +122,30 @@ export class FakeRuntime implements AgentRuntime {
       tier: 'owned',
       family: 'fake',
       usage: { inputTokens, outputTokens, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: 0 },
-      toolCalls: [],
+      toolCalls,
       durationMs: Date.now() - start,
     };
   }
+}
+
+/** Plays the turn as a live one: tool calls first, then the text in LIVE_STEPS chunks. */
+async function playLive(req: RuntimeTurnRequest, text: string): Promise<RuntimeTurnResult['toolCalls']> {
+  const toolCalls: RuntimeTurnResult['toolCalls'] = [];
+  for (const { name, args } of LIVE_CALLS) {
+    const tool = req.tools?.find((t) => t.name === name);
+    if (!tool) continue;
+    req.onToolEvent?.({ phase: 'start', name, args });
+    await pause(LIVE_TOOL_MS);
+    const result = await tool.execute(args);
+    req.onToolEvent?.({ phase: 'end', name, args, result });
+    toolCalls.push({ name, args, result });
+  }
+  const size = Math.ceil(text.length / LIVE_STEPS);
+  for (let at = 0; at < text.length; at += size) {
+    await pause(LIVE_STEP_MS);
+    req.onTextDelta?.(text.slice(at, at + size));
+  }
+  return toolCalls;
 }
 
 function firstLine(text: string): string {

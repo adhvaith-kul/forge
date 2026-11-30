@@ -500,6 +500,8 @@ function seed(store: Store, context: ContextEngine, repoPath: string): void {
     vaultHandle: vaulted.handle,
   });
 
+  seedOtherInitiatives(store, project.id);
+
   // Local zero-telemetry observability seed
   store.recordObs({
     projectId: project.id,
@@ -529,6 +531,47 @@ function seed(store: Store, context: ContextEngine, repoPath: string): void {
     durationMs: 3_200,
     meta: { family: 'openai', findingsCount: 1 },
   });
+}
+
+/** One initiative in each of the Studio list's other states: Planning, In Build and Done. */
+function seedOtherInitiatives(store: Store, projectId: string): void {
+  const add = (title: string, intent: string) => {
+    const ini = store.createInitiative({ projectId, title, intent });
+    store.appendStudioMessage({
+      projectId,
+      initiativeId: ini.id,
+      authorId: 'human:local',
+      authorKind: 'human',
+      authorName: 'Founder',
+      text: intent,
+      meta: { phase: 'scope' },
+    });
+    return ini.id;
+  };
+
+  const collector = add('Cookie-free Event Collector', 'Collect page views and custom events without cookies, and keep them in one SQLite table.');
+  store.createTask({
+    projectId,
+    initiativeId: collector,
+    title: 'Events table and collector endpoint',
+    track: 'feature',
+    status: 'merged',
+    acceptanceCriteria: ['Stores an event in one insert', 'Sets no cookie'],
+  });
+  store.updateInitiative(collector, { phase: 'build', status: 'shipped' });
+
+  const limits = add('API Rate Limits', 'Stop one noisy site from slowing ingestion for everyone else.');
+  store.createTask({
+    projectId,
+    initiativeId: limits,
+    title: 'Per-site token bucket on the collector',
+    track: 'feature',
+    status: 'backlog',
+    acceptanceCriteria: ['Rejects over-limit requests with 429 and Retry-After'],
+  });
+  store.updateInitiative(limits, { phase: 'build', status: 'approved' });
+
+  add('Weekly Email Digest', 'Send founders one email a week with the numbers that changed, so they do not have to open the dashboard.');
 }
 
 function demoReceipt(input: Partial<TurnReceipt> & { sessionId: string; model: string }): TurnReceipt {
@@ -750,6 +793,7 @@ function seedPipeline(
         cacheReadTokens: 1_200,
         durationMs: 14_200,
         toolsUsed: ['read_file', 'grep'],
+        toolCounts: { read_file: 6, grep: 3 },
         note: 'Carried forward locked Scope Brief (~0.6k tokens) · dropped 2 discovery messages (~4.2k tokens)',
       }),
     },

@@ -1,10 +1,11 @@
-import type { ReactNode } from 'react';
-import { FileText, Monitor, Play, Plus } from 'lucide-react';
-import type { BlueprintDoc, ContextSnapshot, InboxItem, Initiative, MockupScreen, Project, Task } from '#shared';
-import { groupDocs, groupInbox, groupTasks } from '../../shell/lists.ts';
+import { useState, type ReactNode } from 'react';
+import { ChevronDown, ChevronRight, FileText, Monitor, Play, Plus } from 'lucide-react';
+import type { BlueprintDoc, ContextSnapshot, InboxItem, Initiative, MockupScreen, Project, Task, Turn } from '#shared';
+import { groupDocs, groupInbox, groupTasks, type groupInitiatives } from '../../shell/lists.ts';
 import { fillColor } from '../../shell/contextFill.ts';
 import { docKey, mockupKey } from '../../shell/selection.ts';
 import { FamilyIcon, PROVIDER_FAMILY } from '../BrandIcons.tsx';
+import { Working } from '../chat/Working.tsx';
 import { fmtTokens } from '../ContextGrid.tsx';
 import { Button, Menu, MenuItem, MenuPopup, MenuTrigger, Tooltip, cn, focusRing } from '../ui/index.ts';
 import { sessionTitle } from '../views/ContextView.tsx';
@@ -79,17 +80,46 @@ const headerIconButton = 'h-6 w-6 [&_svg]:size-4';
 
 // ---------------------------------------------------------------------------
 
+const DONE_KEY = 'al.studio.done';
+
+function initialDoneOpen(): boolean {
+  try {
+    return localStorage.getItem(DONE_KEY) === 'open';
+  } catch {
+    return false;
+  }
+}
+
+/** When the initiative's earliest turn in flight started; null when only its tasks are running. */
+function workingSince(initiativeId: string, turns: readonly Turn[]): string | null {
+  return turns.filter((t) => t.initiativeId === initiativeId).map((t) => t.startedAt).sort()[0] ?? null;
+}
+
 export function StudioList({
-  initiatives,
+  groups,
+  turns,
   selectedId,
   onSelect,
   onNew,
 }: {
-  initiatives: Initiative[];
+  groups: ReturnType<typeof groupInitiatives>;
+  /** Studio turns in flight. */
+  turns: readonly Turn[];
   selectedId: string | null;
   onSelect: (id: string) => void;
   onNew: () => void;
 }) {
+  const [doneOpen, setDoneOpen] = useState(initialDoneOpen);
+
+  function keepDone(open: boolean) {
+    setDoneOpen(open);
+    try {
+      localStorage.setItem(DONE_KEY, open ? 'open' : 'closed');
+    } catch {
+      // storage unavailable: the group simply isn't remembered
+    }
+  }
+
   return (
     <>
       <ListHeader
@@ -102,24 +132,56 @@ export function StudioList({
           </Tooltip>
         }
       />
-      {initiatives.length === 0 && <EmptyLine>No initiatives yet.</EmptyLine>}
-      <div className="space-y-px">
-        {initiatives.map((ini) => (
-          <TwoLineRow
-            key={ini.id}
-            active={selectedId === ini.id}
-            onClick={() => onSelect(ini.id)}
-            title={ini.title}
-            meta={
-              <>
-                <span className={ini.phase === 'build' ? 'text-[var(--approved)]' : undefined}>{PHASE_LABEL[ini.phase]}</span>
-                {' · '}
-                {relativeTime(ini.updatedAt)}
-              </>
-            }
-          />
-        ))}
-      </div>
+      {groups.length === 0 && <EmptyLine>No initiatives yet.</EmptyLine>}
+      {groups.map((group) => {
+        // The selected initiative's group is always open.
+        const open = group.id !== 'done' || doneOpen || group.initiatives.some((ini) => ini.id === selectedId);
+        const Chevron = open ? ChevronDown : ChevronRight;
+        return (
+          <div key={group.id} className="mb-1">
+            {group.id === 'done' ? (
+              <button
+                type="button"
+                aria-expanded={open}
+                onClick={() => keepDone(!open)}
+                className={cn(
+                  'flex h-7 w-full items-center gap-1 rounded-md px-2.5 text-[11px] font-medium text-[var(--ink-3)] transition-colors hover:text-[var(--ink-2)]',
+                  focusRing,
+                )}
+              >
+                <span className="truncate">{group.label}</span>
+                <Chevron aria-hidden className="size-3" />
+                <span className="ml-auto font-mono tabular-nums">{group.initiatives.length}</span>
+              </button>
+            ) : (
+              <GroupLabel label={group.label} count={group.initiatives.length} />
+            )}
+            {open && (
+              <div className="space-y-px">
+                {group.initiatives.map((ini) => (
+                  <TwoLineRow
+                    key={ini.id}
+                    active={selectedId === ini.id}
+                    onClick={() => onSelect(ini.id)}
+                    title={ini.title}
+                    meta={
+                      group.id === 'working' ? (
+                        <Working since={workingSince(ini.id, turns)} className="text-[var(--info)]" />
+                      ) : (
+                        <>
+                          <span className={ini.phase === 'build' ? 'text-[var(--approved)]' : undefined}>{PHASE_LABEL[ini.phase]}</span>
+                          {' · '}
+                          {relativeTime(ini.updatedAt)}
+                        </>
+                      )
+                    }
+                  />
+                ))}
+              </div>
+            )}
+          </div>
+        );
+      })}
     </>
   );
 }

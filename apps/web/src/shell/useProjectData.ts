@@ -9,8 +9,11 @@ import type {
   ProjectObservabilitySummary,
   ProviderStatus,
   Task,
+  Turn,
 } from '#shared';
 import { api, connectEvents, type LiveStatus } from '../api.ts';
+import { liveStore } from '../live.ts';
+import { reloadsProject } from './liveTurns.ts';
 import { LoadGuard } from './loadGuard.ts';
 
 /** Everything loaded for one project. */
@@ -26,7 +29,7 @@ export interface ProjectData {
 
 const NO_DATA: ProjectData = { initiatives: [], tasks: [], inbox: [], docs: [], mockups: [], sessions: [], observability: null };
 
-async function fetchProjectData(projectId: string): Promise<ProjectData> {
+async function fetchProjectData(projectId: string): Promise<{ data: ProjectData; turns: Turn[] }> {
   const [ini, task, ibx, bp, ses, obs] = await Promise.all([
     api.listInitiatives(projectId),
     api.listTasks(projectId),
@@ -36,13 +39,16 @@ async function fetchProjectData(projectId: string): Promise<ProjectData> {
     api.observability(projectId),
   ]);
   return {
-    initiatives: ini.initiatives,
-    tasks: task.tasks,
-    inbox: ibx.items,
-    docs: bp.docs,
-    mockups: bp.mockups,
-    sessions: ses.sessions,
-    observability: obs.summary,
+    data: {
+      initiatives: ini.initiatives,
+      tasks: task.tasks,
+      inbox: ibx.items,
+      docs: bp.docs,
+      mockups: bp.mockups,
+      sessions: ses.sessions,
+      observability: obs.summary,
+    },
+    turns: ini.turns,
   };
 }
 
@@ -75,9 +81,11 @@ export function useProjectData(onError: (message: string) => void) {
     (id: string, failed?: (message: string) => void) => {
       const ticket = guard.begin(id);
       if (!ticket) return;
+      const since = liveStore.get().seq;
       fetchProjectData(id)
-        .then((data) => {
+        .then(({ data, turns }) => {
           if (!guard.accept(ticket)) return;
+          liveStore.dispatch({ type: 'loaded', projectId: id, turns, since });
           setLoaded({ projectId: id, data });
           setLoadError(null);
         })
@@ -105,12 +113,26 @@ export function useProjectData(onError: (message: string) => void) {
     retry();
   }, [projectId, guard, retry]);
 
+  // One event stream for the whole visit: turns of other projects stay current too.
+  const activeId = useRef(projectId);
+  useEffect(() => {
+    activeId.current = projectId;
+  }, [projectId]);
   useEffect(
     () =>
-      connectEvents((ev) => {
-        if (projectId !== null && ev.projectId === projectId) load(projectId);
-      }, setLive),
-    [projectId, load],
+      connectEvents(
+        (event) => {
+          liveStore.dispatch({ type: 'event', event });
+          if (event.projectId === activeId.current && reloadsProject(event)) load(event.projectId);
+        },
+        (status) => {
+          setLive(status);
+          if (status === 'offline') liveStore.dispatch({ type: 'gap' });
+          // Whatever changed before the stream (re)opened was not announced here.
+          else if (status === 'live' && activeId.current !== null) load(activeId.current);
+        },
+      ),
+    [load],
   );
 
   /** Reloads everything. `load` ignores a project that is no longer active. */
