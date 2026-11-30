@@ -28,6 +28,10 @@ import {
   type RailUpdateMeta,
   type ScopeBrief,
   type SecondOpinion,
+  type SideChat,
+  type SideChatMessage,
+  type SideMessageResult,
+  type SideTurn,
   type SimplicityCut,
   type StudioMessage,
   type StudioMessageResult,
@@ -38,7 +42,7 @@ import {
 } from '#shared';
 import { estimateTokens, type ContextEngine } from '#context';
 import { readRepoBlueprintFiles, writeBlueprintFile } from '#git';
-import type { RuntimeRegistry, RuntimeTurnRequest, RuntimeTurnResult } from '#runtime';
+import type { RuntimeRegistry, RuntimeToolSpec, RuntimeTurnRequest, RuntimeTurnResult } from '#runtime';
 import type { Store } from '#store';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
@@ -50,6 +54,8 @@ import {
   SCOPE_BRIEF_PROMPT,
   SECOND_OPINION_PROMPT,
 } from './prompts.ts';
+import { SideChats, type SideChatHooks, type SideReply } from './side-chat.ts';
+import { TurnsInFlight } from './turns.ts';
 
 type StudioRole = 'pm' | 'architect' | 'designer';
 
@@ -60,6 +66,17 @@ const PHASE_LEAD: Record<InitiativePhase, StudioRole> = {
   design: 'designer',
   build: 'architect',
 };
+
+/** Author names on a role's messages. */
+const ROLE_NAMES: Record<StudioRole, string> = { pm: 'Product Lead', architect: 'Architect', designer: 'Designer' };
+
+/** A thread message as the model sees it: who wrote it, then the text. */
+function runtimeMessage(m: StudioMessage): RuntimeTurnRequest['messages'][number] {
+  return {
+    role: m.authorKind === 'human' ? 'user' : 'assistant',
+    content: `[${m.authorName}${m.role ? ` (${m.role})` : ''}]: ${m.text}`,
+  };
+}
 
 /** Statuses an initiative only has once it was approved (older databases may lack the `build` phase). */
 const APPROVED_STATUSES: ReadonlySet<InitiativeStatus> = new Set<InitiativeStatus>(['approved', 'in_build', 'shipped']);
@@ -244,7 +261,7 @@ const SecondOpinionOutputSchema = z.object({
     .default([]),
 });
 
-export interface StudioHooks {
+export interface StudioHooks extends SideChatHooks {
   /** Text of a `chat` turn as it is written; structured turns stream JSON and never call this. */
   onDelta?: (projectId: string, turn: Turn, delta: string) => void;
   onTurn?: (projectId: string, turn: Turn, state: 'start' | 'end') => void;
@@ -279,8 +296,8 @@ export class StudioService {
   private readonly answering = new Set<string>();
   /** What the running unit of work did outside SQLite (see `atomically`). */
   private unit: { undo: Array<() => void>; events: Array<() => void> } | null = null;
-  /** Turns in flight by initiative, then author: at most one entry per (initiative, author). */
-  private readonly turns = new Map<string, Map<string, { projectId: string; turn: Turn }>>();
+  private readonly turns: TurnsInFlight<Turn>;
+  private readonly sideChats: SideChats;
 
   constructor(deps: {
     store: Store;
@@ -297,40 +314,46 @@ export class StudioService {
     this.hooks = deps.hooks ?? {};
     this.getApiKeys = deps.getApiKeys ?? (() => ({}));
     this.createMcpSession = deps.createMcpSession;
+    this.turns = new TurnsInFlight((projectId, turn, state) => this.hooks.onTurn?.(projectId, turn, state));
+    this.sideChats = new SideChats({
+      store: this.store,
+      hooks: this.hooks,
+      answer: (initiative, chat, messages, turn) => this.answerSideChat(initiative, chat, messages, turn),
+    });
   }
 
-  /** The project's turns in flight. */
+  /** The project's turns in flight (not its side chats': see `listSideTurns`). */
   listTurns(projectId: string): Turn[] {
-    return [...this.turns.values()]
-      .flatMap((byAuthor) => [...byAuthor.values()])
-      .filter((entry) => entry.projectId === projectId)
-      .map((entry) => entry.turn);
+    return this.turns.list(projectId);
   }
 
-  /**
-   * Runs one model call as a turn: announced before it starts, ended once its message is stored or it failed.
-   * A second turn of the same author on the same initiative takes the entry over, so the first one's end is
-   * announced then, not later.
-   */
-  private async inTurn<T>(initiative: Initiative, authorId: string, kind: Turn['kind'], run: (turn: Turn) => Promise<T>): Promise<T> {
-    const { projectId } = initiative;
+  listSideTurns(projectId: string): SideTurn[] {
+    return this.sideChats.listTurns(projectId);
+  }
+
+  /** A new side chat; without a role, the lead of the initiative's phase answers until the first question says otherwise. */
+  createSideChat(initiativeId: string, role?: StudioRole): SideChat {
+    const initiative = this.store.getInitiative(initiativeId);
+    assert(initiative, 'INITIATIVE_NOT_FOUND', `Initiative ${initiativeId} not found`);
+    return this.sideChats.create(initiative, role ?? PHASE_LEAD[initiative.phase]);
+  }
+
+  renameSideChat(sideChatId: string, title: string): SideChat {
+    return this.sideChats.rename(sideChatId, title);
+  }
+
+  deleteSideChat(sideChatId: string): void {
+    this.sideChats.delete(sideChatId);
+  }
+
+  sendSideMessage(input: { sideChatId: string; text: string; role?: StudioRole; clientId?: string }): Promise<SideMessageResult> {
+    return this.sideChats.send(input);
+  }
+
+  /** Runs one model call for an initiative as a turn (see `TurnsInFlight.run`). */
+  private inTurn<T>(initiative: Initiative, authorId: string, kind: Turn['kind'], run: (turn: Turn) => Promise<T>): Promise<T> {
     const turn: Turn = { turnId: `turn_${randomUUID()}`, initiativeId: initiative.id, authorId, kind, startedAt: new Date().toISOString() };
-    const byAuthor = this.turns.get(initiative.id) ?? new Map<string, { projectId: string; turn: Turn }>();
-    this.turns.set(initiative.id, byAuthor);
-    const replaced = byAuthor.get(authorId);
-    byAuthor.set(authorId, { projectId, turn });
-    if (replaced) this.hooks.onTurn?.(projectId, replaced.turn, 'end');
-    this.hooks.onTurn?.(projectId, turn, 'start');
-    try {
-      return await run(turn);
-    } finally {
-      const current = this.turns.get(initiative.id);
-      if (current?.get(authorId)?.turn.turnId === turn.turnId) {
-        current.delete(authorId);
-        if (current.size === 0) this.turns.delete(initiative.id);
-        this.hooks.onTurn?.(projectId, turn, 'end');
-      }
-    }
+    return this.turns.run(initiative.projectId, initiative.id, turn, run);
   }
 
   /** Reports a turn's tool calls by name. */
@@ -457,22 +480,34 @@ export class StudioService {
     return found.length > 0 ? found : [fallback];
   }
 
-  private async runSpecialistTurn(
-    projectId: string,
-    initiative: Initiative,
-    role: 'pm' | 'architect' | 'designer',
-    turn: Turn,
-    replyTo: string,
-  ): Promise<StudioMessage> {
-    const project = this.store.getProject(projectId)!;
+  /**
+   * One conversational call of a role: its prompt over the initiative and the Blueprint, with its own session,
+   * context accounting and observability. The messages and what it may do are the caller's.
+   */
+  private async runRoleTurn(input: {
+    project: Project;
+    initiative: Initiative;
+    role: StudioRole;
+    session: { agentRole: string; scopeType: string; scopeId: string };
+    /** Continue the CLI's own session (Tier 2), which then only gets the newest message. */
+    resume: boolean;
+    messages: RuntimeTurnRequest['messages'];
+    /** Besides `context_query`. */
+    moreTools?: RuntimeToolSpec[];
+    /** Opened for Tier 2 only, closed after the call. */
+    openMcp?: () => ReturnType<StudioMcpSessionFactory> | undefined;
+    onTextDelta: (delta: string) => void;
+    onToolEvent: RuntimeTurnRequest['onToolEvent'];
+    obsMeta: Record<string, unknown>;
+  }): Promise<{ result: RuntimeTurnResult; sessionId: string }> {
+    const { project, initiative, role } = input;
+    const projectId = project.id;
     const { provider, model } = this.resolveRole(projectId, role);
     const tier = this.runtime.tierOf(provider);
 
     let session = this.context.ensureSession({
       projectId,
-      agentRole: `studio:${role}`,
-      scopeType: 'initiative',
-      scopeId: initiative.id,
+      ...input.session,
       provider,
       model,
       tier,
@@ -486,7 +521,7 @@ export class StudioService {
       this.hooks.onContextUpdated?.(projectId, session.id);
     }
     // Tier 2: resume the CLI's own session if we have one (cleared by every handoff rotation).
-    const resumeExternal = tier === 'managed_cli' && session.externalSessionId ? session.externalSessionId : undefined;
+    const resumeExternal = input.resume && tier === 'managed_cli' && session.externalSessionId ? session.externalSessionId : undefined;
     // Otherwise feed the epoch's compiled handoff brief + working/pruned items (conversation comes from history).
     const epochContext = resumeExternal
       ? null
@@ -500,7 +535,6 @@ export class StudioService {
     const ownIds = new Set(ownDocs.map((d) => d.id));
     const visibleDocs = [...ownDocs, ...approvedDocs.filter((d) => d.kind !== 'memory' && !ownIds.has(d.id))];
 
-    const carried = this.carryForward(initiative, this.store.listStudioMessages(initiative.id));
     const systemPrompt = [
       ROLE_PROMPTS[role],
       `## Initiative: ${initiative.title} (phase: ${initiative.phase})\nIntent: ${initiative.intent}`,
@@ -517,23 +551,35 @@ export class StudioService {
       .filter(Boolean)
       .join('\n\n');
 
-    const runtimeMessages = carried.messages.slice(-MAX_HISTORY_MESSAGES).map((m) => ({
-      role: (m.authorKind === 'human' ? 'user' : 'assistant') as 'user' | 'assistant',
-      content: `[${m.authorName}${m.role ? ` (${m.role})` : ''}]: ${m.text}`,
-    }));
+    const contextQuery: RuntimeToolSpec = {
+      name: 'context_query',
+      description: 'Query vaulted outputs or search stored context without bloating the window.',
+      parameters: {
+        type: 'object',
+        properties: {
+          handle: { type: 'string' },
+          query: { type: 'string' },
+          startLine: { type: 'number' },
+          endLine: { type: 'number' },
+        },
+      },
+      execute: (args) =>
+        this.context.vault.query(projectId, {
+          handle: typeof args.handle === 'string' ? args.handle : undefined,
+          query: typeof args.query === 'string' ? args.query : undefined,
+          startLine: typeof args.startLine === 'number' ? args.startLine : undefined,
+          endLine: typeof args.endLine === 'number' ? args.endLine : undefined,
+        }),
+    };
 
-    const { authorId } = turn;
-    const mcp =
-      this.createMcpSession && tier === 'managed_cli'
-        ? this.createMcpSession({ projectId, initiativeId: initiative.id, actor: authorId })
-        : undefined;
-    let result: Awaited<ReturnType<RuntimeRegistry['runTurn']>>;
+    const mcp = tier === 'managed_cli' ? input.openMcp?.() : undefined;
+    let result: RuntimeTurnResult;
     try {
       result = await this.runtime.runTurn({
         provider,
         model,
         systemPrompt,
-        messages: runtimeMessages,
+        messages: input.messages,
         cwd: project.repoPath,
         // Studio specialists discuss; they never mutate the founder's checkout.
         permissionPolicy: 'read_only',
@@ -541,76 +587,14 @@ export class StudioService {
         mcpServerUrl: mcp?.url,
         mcpBearerToken: mcp?.token,
         apiKeys: this.getApiKeys(),
-        tools: [
-          {
-            name: 'context_query',
-            description: 'Query vaulted outputs or search stored context without bloating the window.',
-            parameters: {
-              type: 'object',
-              properties: {
-                handle: { type: 'string' },
-                query: { type: 'string' },
-                startLine: { type: 'number' },
-                endLine: { type: 'number' },
-              },
-            },
-            execute: (args) =>
-              this.context.vault.query(projectId, {
-                handle: typeof args.handle === 'string' ? args.handle : undefined,
-                query: typeof args.query === 'string' ? args.query : undefined,
-                startLine: typeof args.startLine === 'number' ? args.startLine : undefined,
-                endLine: typeof args.endLine === 'number' ? args.endLine : undefined,
-              }),
-          },
-          {
-            name: 'request_decision',
-            description: 'Surface a genuine product/architecture fork to the Sacred Inbox instead of guessing silently.',
-            parameters: {
-              type: 'object',
-              properties: {
-                title: { type: 'string' },
-                body: { type: 'string' },
-                options: {
-                  type: 'array',
-                  items: {
-                    type: 'object',
-                    properties: {
-                      id: { type: 'string' },
-                      label: { type: 'string' },
-                      consequence: { type: 'string' },
-                      recommended: { type: 'boolean' },
-                    },
-                    required: ['id', 'label', 'consequence'],
-                  },
-                },
-              },
-              required: ['title', 'body', 'options'],
-            },
-            execute: (args) => {
-              const options = InboxOptionSchema.array().max(6).safeParse(args.options ?? []);
-              assert(options.success, 'DECISION_BAD_OPTIONS', 'options must be [{ id, label, consequence, recommended? }] (max 6)');
-              const item = this.store.createInboxItem({
-                projectId,
-                kind: 'decision',
-                title: String(args.title ?? 'Decision needed').slice(0, 200),
-                body: String(args.body ?? '').slice(0, 8_000),
-                entityType: 'initiative',
-                entityId: initiative.id,
-                options: options.data,
-                requestedBy: authorId,
-              });
-              this.hooks.onInboxUpdated?.(projectId);
-              return `Created Inbox decision ${item.id}: ${item.title}`;
-            },
-          },
-        ],
-        onTextDelta: (delta) => this.hooks.onDelta?.(projectId, turn, delta),
-        onToolEvent: this.toolEvents(projectId, turn),
+        tools: [contextQuery, ...(input.moreTools ?? [])],
+        onTextDelta: input.onTextDelta,
+        onToolEvent: input.onToolEvent,
       });
     } finally {
       mcp?.close();
     }
-    if (result.externalSessionId) {
+    if (input.resume && result.externalSessionId) {
       this.store.updateSession(session.id, { externalSessionId: result.externalSessionId });
     }
 
@@ -654,21 +638,83 @@ export class StudioService {
       cacheWriteTokens: result.usage.cacheWriteTokens,
       costUsd: result.usage.costUsd,
       durationMs: result.durationMs,
-      meta: { scope: 'studio', role, initiativeId: initiative.id },
+      meta: input.obsMeta,
     });
+    return { result, sessionId: session.id };
+  }
 
-    const names: Record<StudioRole, string> = {
-      pm: 'Product Lead',
-      architect: 'Architect',
-      designer: 'Designer',
-    };
+  private async runSpecialistTurn(
+    projectId: string,
+    initiative: Initiative,
+    role: StudioRole,
+    turn: Turn,
+    replyTo: string,
+  ): Promise<StudioMessage> {
+    const project = this.store.getProject(projectId)!;
+    const { authorId } = turn;
+    const carried = this.carryForward(initiative, this.store.listStudioMessages(initiative.id));
+    const { result, sessionId } = await this.runRoleTurn({
+      project,
+      initiative,
+      role,
+      session: { agentRole: `studio:${role}`, scopeType: 'initiative', scopeId: initiative.id },
+      resume: true,
+      messages: carried.messages.slice(-MAX_HISTORY_MESSAGES).map(runtimeMessage),
+      openMcp: () => this.createMcpSession?.({ projectId, initiativeId: initiative.id, actor: authorId }),
+      moreTools: [
+        {
+          name: 'request_decision',
+          description: 'Surface a genuine product/architecture fork to the Sacred Inbox instead of guessing silently.',
+          parameters: {
+            type: 'object',
+            properties: {
+              title: { type: 'string' },
+              body: { type: 'string' },
+              options: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    id: { type: 'string' },
+                    label: { type: 'string' },
+                    consequence: { type: 'string' },
+                    recommended: { type: 'boolean' },
+                  },
+                  required: ['id', 'label', 'consequence'],
+                },
+              },
+            },
+            required: ['title', 'body', 'options'],
+          },
+          execute: (args) => {
+            const options = InboxOptionSchema.array().max(6).safeParse(args.options ?? []);
+            assert(options.success, 'DECISION_BAD_OPTIONS', 'options must be [{ id, label, consequence, recommended? }] (max 6)');
+            const item = this.store.createInboxItem({
+              projectId,
+              kind: 'decision',
+              title: String(args.title ?? 'Decision needed').slice(0, 200),
+              body: String(args.body ?? '').slice(0, 8_000),
+              entityType: 'initiative',
+              entityId: initiative.id,
+              options: options.data,
+              requestedBy: authorId,
+            });
+            this.hooks.onInboxUpdated?.(projectId);
+            return `Created Inbox decision ${item.id}: ${item.title}`;
+          },
+        },
+      ],
+      onTextDelta: (delta) => this.hooks.onDelta?.(projectId, turn, delta),
+      onToolEvent: this.toolEvents(projectId, turn),
+      obsMeta: { scope: 'studio', role, initiativeId: initiative.id },
+    });
 
     const msg = this.store.appendStudioMessage({
       projectId,
       initiativeId: initiative.id,
       authorId,
       authorKind: 'agent',
-      authorName: names[role],
+      authorName: ROLE_NAMES[role],
       role,
       provider: result.provider,
       model: result.model,
@@ -676,13 +722,43 @@ export class StudioService {
       meta: {
         phase: initiative.phase,
         replyTo,
-        sessionId: session.id,
+        sessionId,
         usage: result.usage,
-        receipt: buildTurnReceipt(result, session.id, carried.note),
+        receipt: buildTurnReceipt(result, sessionId, carried.note),
       },
     });
     this.hooks.onMessage?.(projectId, initiative.id, msg);
     return msg;
+  }
+
+  /**
+   * A side chat's reply: the role over the main thread as it is now, then the side chat. Every call is given all
+   * of that afresh (no resumed CLI session, which would miss what the main thread said since), and it can only look
+   * things up.
+   */
+  private async answerSideChat(initiative: Initiative, chat: SideChat, messages: SideChatMessage[], turn: SideTurn): Promise<SideReply> {
+    const { role } = chat;
+    const project = this.store.getProject(chat.projectId);
+    assert(project, 'PROJECT_NOT_FOUND', `Project ${chat.projectId} not found`);
+    const carried = this.carryForward(initiative, this.store.listStudioMessages(initiative.id));
+    const { result, sessionId } = await this.runRoleTurn({
+      project,
+      initiative,
+      role,
+      session: { agentRole: `side:${role}`, scopeType: 'side_chat', scopeId: chat.id },
+      resume: false,
+      messages: [...carried.messages.slice(-MAX_HISTORY_MESSAGES), ...messages].map(runtimeMessage),
+      onTextDelta: (delta) => this.hooks.onSideDelta?.(project.id, turn, delta),
+      onToolEvent: (ev) => this.hooks.onSideTool?.(project.id, turn, ev.phase, ev.name.slice(0, MAX_TOOL_NAME)),
+      obsMeta: { scope: 'side_chat', role, initiativeId: initiative.id, sideChatId: chat.id },
+    });
+    return {
+      authorName: ROLE_NAMES[role],
+      provider: result.provider,
+      model: result.model,
+      text: result.text,
+      meta: { sessionId, usage: result.usage, receipt: buildTurnReceipt(result, sessionId, carried.note) },
+    };
   }
 
   // -------------------------------------------------------------------------

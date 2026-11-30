@@ -93,7 +93,7 @@ export function BuildView({
   }
 
   return (
-    <PanelLayout panel={selectedTask && panel && <SidePanel key={panel.handle.subject.key} host={panel} project={project} onRefresh={onRefresh} />}>
+    <PanelLayout host={selectedTask ? panel : null} panel={selectedTask && panel && <SidePanel key={panel.handle.subject.key} host={panel} project={project} onRefresh={onRefresh} />}>
       <ViewHeader
         breadcrumb={[project.name, selectedTask?.title ?? 'Build']}
         actions={

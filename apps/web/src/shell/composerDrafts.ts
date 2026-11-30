@@ -2,7 +2,7 @@ import { createEmitter } from './emitter.ts';
 
 export type ComposerTarget = 'pm' | 'architect' | 'designer';
 
-/** An unsent Studio message and who it is for. */
+/** An unsent message and who it is for. */
 export interface ComposerDraft {
   readonly text: string;
   readonly targets: readonly ComposerTarget[];
@@ -21,26 +21,35 @@ const MAX_DRAFTS = 50;
 const VERSION = 1;
 const TARGETS: ReadonlySet<unknown> = new Set<ComposerTarget>(['pm', 'architect', 'designer']);
 
-// Unsent messages by initiative id, oldest edit first. Pure (no React/DOM).
+// Unsent messages by thread id (an initiative or a side chat), oldest edit first. Pure (no React/DOM).
 const drafts = new Map<string, ComposerDraft>();
 const { subscribe, emit } = createEmitter();
 let storage: DraftStorage | null = null;
 
 export const subscribeComposerDrafts = subscribe;
 
-export function getComposerDraft(initiativeId: string): ComposerDraft {
-  return drafts.get(initiativeId) ?? EMPTY_COMPOSER;
+/** The unsent message of a thread (an initiative or a side chat); `empty` while nothing was written there. */
+export function getComposerDraft(threadId: string, empty: ComposerDraft = EMPTY_COMPOSER): ComposerDraft {
+  return drafts.get(threadId) ?? empty;
 }
 
-export function setComposerDraft(initiativeId: string, draft: ComposerDraft): void {
-  put(drafts, initiativeId, draft);
-  save(initiativeId, draft);
+/** Forgets a thread's unsent message (its side chat was deleted). */
+export function dropComposerDraft(threadId: string): void {
+  if (!drafts.delete(threadId)) return;
+  store((saved) => saved.delete(threadId));
   emit();
 }
 
-function put(map: Map<string, ComposerDraft>, initiativeId: string, draft: ComposerDraft): void {
-  map.delete(initiativeId);
-  map.set(initiativeId, draft);
+export function setComposerDraft(threadId: string, draft: ComposerDraft): void {
+  put(drafts, threadId, draft);
+  // Into the saved ones, so drafts another window saved stay.
+  store((saved) => put(saved, threadId, { text: draft.text, targets: draft.targets }));
+  emit();
+}
+
+function put(map: Map<string, ComposerDraft>, threadId: string, draft: ComposerDraft): void {
+  map.delete(threadId);
+  map.set(threadId, draft);
   if (map.size > MAX_DRAFTS) map.delete(map.keys().next().value!);
 }
 
@@ -93,12 +102,12 @@ export function persistComposerDrafts(to: DraftStorage): void {
   emit();
 }
 
-/** Writes one draft into the saved ones, so drafts another window saved stay. */
-function save(initiativeId: string, draft: ComposerDraft): void {
+/** Applies one change to the saved drafts. */
+function store(change: (saved: Map<string, ComposerDraft>) => void): void {
   if (storage === null) return;
   try {
     const saved = parseComposerDrafts(storage.getItem(COMPOSER_STORAGE_KEY));
-    put(saved, initiativeId, { text: draft.text, targets: draft.targets });
+    change(saved);
     storage.setItem(COMPOSER_STORAGE_KEY, serializeComposerDrafts(saved));
   } catch {
     // storage unavailable or full: the draft stays in memory

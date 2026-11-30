@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { PreviewSettingsSchema, type PreviewInfo } from './preview.ts';
+import type { SideChatMessage, SideTurn } from './sideChats.ts';
 import type { TaskEvent } from './taskEvents.ts';
 
 // ---------------------------------------------------------------------------
@@ -677,6 +678,11 @@ export type ServerEvent =
   | { type: 'studio.delta'; projectId: string; initiativeId: string; authorId: string; turnId: string; kind: Turn['kind']; delta: string }
   | { type: 'studio.turn'; projectId: string; initiativeId: string; turn: Turn; state: 'start' | 'end' }
   | { type: 'studio.tool'; projectId: string; initiativeId: string; turnId: string; phase: 'start' | 'end'; name: string }
+  | { type: 'sidechat.updated'; projectId: string; initiativeId: string; sideChatId: string }
+  | { type: 'sidechat.message'; projectId: string; initiativeId: string; sideChatId: string; message: SideChatMessage }
+  | { type: 'sidechat.turn'; projectId: string; initiativeId: string; sideChatId: string; turn: SideTurn; state: 'start' | 'end' }
+  | { type: 'sidechat.delta'; projectId: string; initiativeId: string; sideChatId: string; authorId: string; turnId: string; delta: string }
+  | { type: 'sidechat.tool'; projectId: string; initiativeId: string; sideChatId: string; turnId: string; phase: 'start' | 'end'; name: string }
   | { type: 'blueprint.updated'; projectId: string; docId: string }
   | { type: 'task.updated'; projectId: string; taskId: string }
   | { type: 'inbox.updated'; projectId: string }
