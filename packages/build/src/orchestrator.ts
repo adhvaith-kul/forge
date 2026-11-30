@@ -6,15 +6,21 @@ import {
   LIMITS,
   ReviewVerdictSchema,
   assert,
+  TASK_EVENT_LIMITS,
   assertMemoryWithinCap,
+  clipText,
+  reviewCommentLine,
   type ContextSnapshot,
   type Diffmap,
   type InboxItem,
   type InboxPayload,
   type Project,
+  type ReviewComment,
   type ProviderKind,
   type ReviewVerdict,
   type Task,
+  type TaskEvent,
+  type TaskEventInput,
   type TaskStatus,
   type VerificationResult,
 } from '#shared';
@@ -37,7 +43,9 @@ import {
 } from '#git';
 import type { RuntimeRegistry, RuntimeToolSpec, RuntimeTurnResult } from '#runtime';
 import { newId, type Store } from '#store';
+import type { PreviewManager } from './preview.ts';
 import { DIFFMAP_SYSTEM_PROMPT, REVIEWER_SYSTEM_PROMPT, WORKER_SYSTEM_PROMPT } from './prompts.ts';
+import { RunLog } from './run-log.ts';
 import { runVerificationSuite, verifyHttpEndpoint, type BrowserCheck } from './verifier.ts';
 import { createWorkspaceTools } from './workspace-tools.ts';
 
@@ -64,7 +72,32 @@ export interface BuildHooks {
   onTaskUpdated?: (projectId: string, taskId: string) => void;
   onInboxUpdated?: (projectId: string) => void;
   onContextUpdated?: (projectId: string, sessionId: string) => void;
-  onLog?: (projectId: string, taskId: string, line: string, level?: 'info' | 'warn' | 'error') => void;
+  /** An event was added to the task's persistent log. */
+  onTaskEvent?: (projectId: string, taskId: string, event: TaskEvent) => void;
+}
+
+/** What asked for a run. Only `changes` (Request Changes, rework) sends the open review comments along. */
+export type RunRequest =
+  | { reason: 'run' }
+  | {
+      reason: 'retry' | 'changes';
+      /** The Inbox item it came from; null when the sign-off had been dismissed. */
+      item: InboxItem | null;
+      note: string | null;
+    };
+
+/** An accepted run. `done` ends with the task's final state; its rejection is always handled, so it may be ignored. */
+export interface StartedRun {
+  task: Task;
+  run: number;
+  done: Promise<Task>;
+}
+
+interface ActiveRun {
+  run: number;
+  request: RunRequest;
+  /** The open comments were read and handed to the worker. */
+  commentsTaken: boolean;
 }
 
 /**
@@ -93,6 +126,13 @@ export interface OrchestratorOverview {
   activeTasks: Task[];
   fileOverlaps: Array<{ file: string; taskIds: string[]; taskTitles: string[] }>;
   recommendation: string;
+}
+
+export interface InboxResolution {
+  chosenOption?: string | null;
+  note?: string | null;
+  dismiss?: boolean;
+  resolvedBy?: string;
 }
 
 /** The state transition an Inbox resolution triggers. Derived by explicit rules in {@link inboxAction}. */
@@ -127,8 +167,9 @@ export class BuildOrchestrator {
   private readonly getApiKeys: () => Partial<Record<string, string>>;
   private readonly createMcpSession?: (req: McpSessionRequest) => McpSessionHandle;
   private readonly browserCheck?: BrowserCheck;
+  private readonly previews?: PreviewManager;
   /** In-process locks (TigerStyle: one build, one merge, one resolution per entity at a time). */
-  private readonly runningTasks = new Set<string>();
+  private readonly activeRuns = new Map<string, ActiveRun>();
   private readonly mergingTasks = new Set<string>();
   private readonly resolvingInbox = new Set<string>();
 
@@ -143,6 +184,8 @@ export class BuildOrchestrator {
     createMcpSession?: (req: McpSessionRequest) => McpSessionHandle;
     /** Optional browser check run against `project.settings.verifyUrl` when `playwrightEnabled`. */
     browserCheck?: BrowserCheck;
+    /** A run or merge ends the task's app preview before it touches the worktree. */
+    previews?: PreviewManager;
   }) {
     this.store = deps.store;
     this.runtime = deps.runtime;
@@ -152,6 +195,7 @@ export class BuildOrchestrator {
     this.getApiKeys = deps.getApiKeys ?? (() => ({}));
     this.createMcpSession = deps.createMcpSession;
     this.browserCheck = deps.browserCheck;
+    this.previews = deps.previews;
   }
 
   private resolveRole(
@@ -188,11 +232,10 @@ export class BuildOrchestrator {
     const recovered: string[] = [];
     for (const project of this.store.listProjects()) {
       for (const task of this.store.listTasks(project.id)) {
-        if (!IN_FLIGHT_STATUSES.has(task.status) || this.runningTasks.has(task.id)) continue;
-        this.store.updateTask(task.id, {
-          status: 'blocked',
-          blockedReason: `Interrupted while ${task.status} (server restarted). Run the task again.`,
-        });
+        if (!IN_FLIGHT_STATUSES.has(task.status) || this.activeRuns.has(task.id)) continue;
+        const reason = `Interrupted while ${task.status} (server restarted). Run the task again.`;
+        this.store.updateTask(task.id, { status: 'blocked', blockedReason: reason });
+        this.recordEvent(task.id, { kind: 'failed', level: 'error', text: reason, data: { phase: task.status } });
         recovered.push(task.id);
         this.hooks.onTaskUpdated?.(project.id, task.id);
       }
@@ -201,7 +244,22 @@ export class BuildOrchestrator {
   }
 
   isTaskRunning(taskId: string): boolean {
-    return this.runningTasks.has(taskId);
+    return this.activeRuns.has(taskId);
+  }
+
+  /** A run or a merge owns the task's worktree. */
+  isTaskBusy(taskId: string): boolean {
+    return this.activeRuns.has(taskId) || this.mergingTasks.has(taskId);
+  }
+
+  private emitEvent(event: TaskEvent): void {
+    this.hooks.onTaskEvent?.(event.projectId, event.taskId, event);
+  }
+
+  /** Adds an event that no active run writes (recovery, merge) to the task's latest run. */
+  private recordEvent(taskId: string, input: TaskEventInput): void {
+    const event = this.store.taskEvents.append(taskId, this.store.taskEvents.latestRun(taskId), input);
+    if (event) this.emitEvent(event);
   }
 
   /**
@@ -258,24 +316,36 @@ export class BuildOrchestrator {
    * Execute a single Task end-to-end through the adaptive-rigor pipeline:
    *   Worktree → Worker → Verification Oracle (Vaulted) → Visual Diffmap → Cross-Model Review → GitHub PR → Inbox Sign-off
    *
-   * Guarded by an in-memory lock + status guard (only `ready`/`blocked` tasks start). Any unexpected
-   * error moves the task to `blocked` with the reason recorded, then rethrows; the lock always releases.
+   * Resolves when the run ends. {@link startTask} returns as soon as it is accepted.
    */
-  async runTask(taskId: string, opts: { feedback?: string } = {}): Promise<Task> {
+  async runTask(taskId: string): Promise<Task> {
+    return this.startTask(taskId).done;
+  }
+
+  /**
+   * Accepts a run or throws, synchronously. Guarded by an in-memory lock + status guard (only `ready`/`blocked`
+   * tasks start). Any later error moves the task to `blocked` with the reason recorded; the lock always releases.
+   */
+  startTask(taskId: string): StartedRun {
+    const { task, project } = this.assertCanRun(taskId, RUNNABLE_STATUSES);
+    return this.beginRun(task, project, { reason: 'run' });
+  }
+
+  /** Everything that must hold before a run is accepted. */
+  private assertCanRun(taskId: string, statuses: ReadonlySet<TaskStatus>): { task: Task; project: Project } {
     const task = this.store.getTask(taskId);
     assert(task, 'TASK_NOT_FOUND', `Task ${taskId} not found`);
     const project = this.store.getProject(task.projectId);
     assert(project, 'PROJECT_NOT_FOUND', `Project ${task.projectId} not found`);
-    assert(!this.runningTasks.has(taskId), 'TASK_ALREADY_RUNNING', `Task "${task.title}" is already building`);
+    assert(!this.activeRuns.has(taskId), 'TASK_ALREADY_RUNNING', `Task "${task.title}" is already building`);
     assert(!IN_FLIGHT_STATUSES.has(task.status), 'TASK_ALREADY_RUNNING', `Task "${task.title}" is already ${task.status}`);
     assert(
-      RUNNABLE_STATUSES.has(task.status),
+      statuses.has(task.status),
       'TASK_NOT_RUNNABLE',
-      `Task "${task.title}" is ${task.status}; only ready or blocked tasks can be built`,
+      `Task "${task.title}" is ${task.status}; only ${[...statuses].join(' or ')} tasks can be built`,
     );
     assert(!this.mergingTasks.has(taskId), 'TASK_MERGE_IN_PROGRESS', `Task "${task.title}" is being merged`);
 
-    // Guard dependencies
     const allTasks = this.store.listTasks(project.id);
     const unfinishedDeps = task.dependsOn.filter((depId) => {
       const dep = allTasks.find((t) => t.id === depId);
@@ -286,30 +356,80 @@ export class BuildOrchestrator {
       'TASK_DEPS_UNMET',
       `Task "${task.title}" is waiting on unfinished dependencies: ${unfinishedDeps.join(', ')}`,
     );
+    return { task, project };
+  }
 
-    this.runningTasks.add(taskId);
+  /**
+   * Records an accepted run in one transaction (together with `inTx`, e.g. resolving the Inbox item that asked
+   * for it) and starts it. Synchronous: two requests can never both get past {@link assertCanRun}.
+   */
+  private beginRun(task: Task, project: Project, request: RunRequest, inTx?: () => void): StartedRun {
+    const worker = this.resolveRole(project.id, 'worker');
+    const inboxId = request.reason === 'run' ? null : (request.item?.id ?? null);
+    const { run, events, started } = this.store.transaction(() => {
+      inTx?.();
+      const run = this.store.taskEvents.latestRun(task.id) + 1;
+      const events: Array<TaskEvent | null> = [];
+      if (request.reason === 'changes') {
+        const note = request.note?.trim() || null;
+        events.push(
+          this.store.taskEvents.append(task.id, run, {
+            kind: 'changes_requested',
+            text: 'Changes requested',
+            data: { inboxId, note: note === null ? null : clipText(note, TASK_EVENT_LIMITS.maxText) },
+          }),
+        );
+      }
+      events.push(
+        this.store.taskEvents.append(task.id, run, {
+          kind: 'run_started',
+          text: `Run ${run} started (${worker.provider} · ${worker.model})`,
+          data: { reason: request.reason, inboxId, provider: worker.provider, model: worker.model },
+        }),
+      );
+      return { run, events, started: this.store.updateTask(task.id, { status: 'building', blockedReason: null })! };
+    });
+    const active: ActiveRun = { run, request, commentsTaken: false };
+    this.activeRuns.set(task.id, active);
+    const log = new RunLog({ store: this.store, taskId: task.id, run, emit: (event) => this.emitEvent(event) });
+    const done = this.executeRun(started, project, active, log, () => {
+      for (const event of events) if (event) this.emitEvent(event);
+      this.hooks.onTaskUpdated?.(project.id, task.id);
+    });
+    done.catch(() => {}); // recorded on the task by executeRun; callers that await `done` still see it
+    return { task: started, run, done };
+  }
+
+  private async executeRun(task: Task, project: Project, active: ActiveRun, log: RunLog, announce: () => void): Promise<Task> {
     const phase = { current: 'starting' };
     try {
-      return await this.executeTask(task, project, opts, phase);
+      announce();
+      return await this.executeTask(task, project, active, log, phase);
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      this.hooks.onLog?.(project.id, taskId, `Build failed during ${phase.current}: ${message}`, 'error');
-      this.store.updateTask(taskId, {
-        status: 'blocked',
-        blockedReason: `Build failed during ${phase.current}: ${message}`.slice(0, 2_000),
-      });
-      this.hooks.onTaskUpdated?.(project.id, taskId);
+      const reason = `Build failed during ${phase.current}: ${err instanceof Error ? err.message : String(err)}`;
+      // The task first: it must end up blocked even if its log cannot be written.
+      this.store.updateTask(task.id, { status: 'blocked', blockedReason: reason.slice(0, 2_000) });
+      log.log(reason, 'error');
+      log.write({ kind: 'failed', level: 'error', text: reason, data: { phase: phase.current } });
+      this.hooks.onTaskUpdated?.(project.id, task.id);
       throw err;
     } finally {
-      this.runningTasks.delete(taskId);
+      this.activeRuns.delete(task.id);
+      try {
+        log.endAgent();
+      } catch {
+        // the run's own outcome, above, is what counts
+      }
     }
   }
 
-  private async executeTask(initial: Task, project: Project, opts: { feedback?: string }, phase: { current: string }): Promise<Task> {
+  private async executeTask(initial: Task, project: Project, active: ActiveRun, runLog: RunLog, phase: { current: string }): Promise<Task> {
     let task = initial;
-    const log = (line: string, level: 'info' | 'warn' | 'error' = 'info') => {
-      this.hooks.onLog?.(project.id, task.id, line, level);
-    };
+    const log = runLog.log.bind(runLog);
+
+    // The app preview runs from this worktree; it ends before anything here touches it.
+    phase.current = 'worktree setup';
+    await this.previews?.stop(task.id);
 
     const workerCfg = this.resolveRole(project.id, 'worker');
     const workerTier = this.runtime.tierOf(workerCfg.provider);
@@ -336,7 +456,6 @@ export class BuildOrchestrator {
       : this.context.buildEpochContext(session.id, { excludeCategories: ['system', 'task'] });
 
     // 1. Prepare isolated git worktree when repoPath is a real git repository (reused on retry/rework)
-    phase.current = 'worktree setup';
     const repoInfo = await inspectRepo(project.repoPath);
     let workCwd = project.repoPath;
     let branch = task.branch;
@@ -376,6 +495,12 @@ export class BuildOrchestrator {
     const mapDoc = docs.find((d) => d.kind === 'map');
     const approvedDocs = docs.filter((d) => d.kind !== 'memory' && d.kind !== 'map');
 
+    // From here to the worker's turn nothing is awaited: the comments read here are exactly the ones that are
+    // marked sent, with exactly the text the worker gets.
+    const comments = active.request.reason === 'changes' ? this.store.comments.list(task.id, 'open') : [];
+    const feedback =
+      active.request.reason === 'run' ? '' : this.buildFeedback(initial, active.request.reason, active.request.item, active.request.note, comments);
+
     const brief = [
       `# Task: ${task.title} (${task.track} track)`,
       task.description,
@@ -388,7 +513,7 @@ export class BuildOrchestrator {
       approvedDocs.length
         ? `## Approved Blueprint\n${approvedDocs.map((d) => `### [${d.kind}] ${d.title} (approved v${d.approvedVersion})\n${d.content.slice(0, 2000)}`).join('\n\n')}`
         : '',
-      opts.feedback ? `## Feedback From The Previous Attempt (address every point)\n${opts.feedback}` : '',
+      feedback ? `## Feedback From The Previous Attempt (address every point)\n${feedback}` : '',
     ]
       .filter(Boolean)
       .join('\n\n');
@@ -406,7 +531,7 @@ export class BuildOrchestrator {
     this.context.recordItem({
       sessionId: session.id,
       category: 'task',
-      label: `Task Brief: ${task.title}${opts.feedback ? ' (rework)' : ''}`,
+      label: `Task Brief: ${task.title}${feedback ? ' (rework)' : ''}`,
       content: brief,
       pinned: true,
     });
@@ -421,8 +546,16 @@ export class BuildOrchestrator {
       this.createMcpSession && workerTier === 'managed_cli'
         ? this.createMcpSession({ projectId: project.id, taskId: task.id, actor: `agent:worker:${task.id}` })
         : undefined;
+    const commentIds = comments.map((c) => c.id);
+    let workerActive = false;
     let workerRes: RuntimeTurnResult;
     try {
+      this.store.comments.markSent(commentIds, active.run);
+      active.commentsTaken = true;
+      if (commentIds.length > 0) {
+        log(`Sent ${commentIds.length} review comment(s) to the worker.`);
+        this.hooks.onTaskUpdated?.(project.id, task.id);
+      }
       workerRes = await this.runtime.runTurn({
         mcpServerUrl: mcp?.url,
         mcpBearerToken: mcp?.token,
@@ -440,9 +573,25 @@ export class BuildOrchestrator {
           // Tier 1 owned loops get jailed file tools so they can actually implement code.
           ...(workerTier === 'owned' ? createWorkspaceTools(workCwd) : []),
         ],
+        onTextDelta: (delta) => {
+          workerActive = true;
+          runLog.text(delta);
+        },
+        onToolEvent: (ev) => {
+          workerActive = true;
+          runLog.tool(ev);
+        },
       });
+    } catch (err) {
+      // A turn that ended before the worker wrote or called anything never started: nothing was sent.
+      if (!workerActive && commentIds.length > 0) {
+        this.store.comments.unmarkSent(commentIds, active.run);
+        active.commentsTaken = false;
+      }
+      throw err;
     } finally {
       mcp?.close();
+      runLog.endAgent();
     }
     if (workerRes.externalSessionId) {
       this.store.updateSession(session.id, { externalSessionId: workerRes.externalSessionId });
@@ -481,6 +630,11 @@ export class BuildOrchestrator {
       changedFiles = await getChangedFiles(worktreePath, baseSha);
       unifiedDiff = await getUnifiedDiff(worktreePath, baseSha);
       headSha = commitRes.sha;
+      runLog.write({
+        kind: 'commit',
+        text: commitRes.committed ? `Commit ${commitRes.sha?.slice(0, 7) ?? ''} · ${changedFiles.length} file(s)` : 'No new commit',
+        data: { sha: commitRes.sha, committed: commitRes.committed, files: changedFiles.length },
+      });
       log(commitRes.committed ? `Committed ${changedFiles.length} file(s) at ${commitRes.sha?.slice(0, 7)}` : 'No new file changes committed.');
     }
 
@@ -511,6 +665,23 @@ export class BuildOrchestrator {
       );
     }
 
+    for (const v of verifications) {
+      runLog.write({
+        kind: 'verification',
+        level: v.passed ? (v.skipped ? 'warn' : 'info') : 'error',
+        text: `${v.command}: ${v.summary}`,
+        data: {
+          command: v.command,
+          checkKind: v.kind,
+          passed: v.passed,
+          skipped: v.skipped === true,
+          exitCode: v.exitCode,
+          vaultHandle: v.vaultHandle ?? null,
+          durationMs: v.durationMs,
+        },
+      });
+    }
+
     const checksPassed = verifications.every((v) => v.passed);
     if (!checksPassed) {
       const retries = task.retryCount + 1;
@@ -520,8 +691,9 @@ export class BuildOrchestrator {
         retryCount: retries,
         blockedReason: `Verification failed (${verifications.filter((v) => !v.passed).map((v) => v.command).join(', ')})`,
       })!;
+      runLog.write({ kind: 'failed', level: 'error', text: task.blockedReason ?? 'Verification failed', data: { phase: phase.current } });
       if (retries >= LIMITS.MAX_TASK_RETRIES || task.track === 'quick') {
-        this.store.createInboxItem({
+        const blocker = this.store.createInboxItem({
           projectId: project.id,
           kind: 'blocker',
           title: `Verification failed on "${task.title}"`,
@@ -537,6 +709,7 @@ export class BuildOrchestrator {
           ],
           requestedBy: 'system',
         });
+        runLog.write({ kind: 'signoff', level: 'warn', text: blocker.title, data: { inboxId: blocker.id, itemKind: 'blocker' } });
         this.hooks.onInboxUpdated?.(project.id);
       }
       this.hooks.onTaskUpdated?.(project.id, task.id);
@@ -551,6 +724,7 @@ export class BuildOrchestrator {
     const reviewCwd = worktreePath ?? project.repoPath;
     log('Generating Visual Diffmap walkthrough...');
     const diffmap = await this.generateDiffmap(project.id, task, changedFiles, unifiedDiff, workerRes.text, reviewCwd);
+    runLog.write({ kind: 'diffmap', text: diffmap.summary, data: { nodes: diffmap.nodes.length } });
 
     // 6. Cross-Family Simplicity & TigerStyle Safety Review — read-only, in the worktree
     phase.current = 'cross-model review';
@@ -566,6 +740,20 @@ export class BuildOrchestrator {
       verifications.map((v) => `${v.command}: ${v.summary}`).join('\n'),
       reviewCwd,
     );
+
+    runLog.write({
+      kind: 'review',
+      level: review.verdict === 'approve' ? 'info' : 'warn',
+      text: review.summary,
+      data: {
+        reviewId: review.id,
+        verdict: review.verdict,
+        provider: review.reviewerProvider,
+        model: review.reviewerModel,
+        family: review.reviewerFamily,
+        findings: review.findings.length,
+      },
+    });
 
     const reviews = [...task.reviews, review];
 
@@ -584,6 +772,7 @@ export class BuildOrchestrator {
           log(`git push failed: ${pushed.error}`, 'warn');
         } else if (prNumber) {
           ciStatus = 'pending';
+          runLog.write({ kind: 'pr', text: `Pushed to PR #${prNumber}`, data: { action: 'pushed', number: prNumber, url: prUrl } });
           log(`Pushed ${headSha?.slice(0, 7) ?? 'HEAD'} to existing PR #${prNumber}.`);
         } else {
           const prBody = [
@@ -610,6 +799,7 @@ export class BuildOrchestrator {
             prNumber = pr.number;
             prUrl = pr.url ?? null;
             ciStatus = 'pending';
+            runLog.write({ kind: 'pr', text: `Opened PR #${pr.number}`, data: { action: 'opened', number: pr.number, url: prUrl } });
             log(`Opened GitHub PR #${pr.number}: ${pr.url}`);
           } else {
             log(`gh pr create failed: ${pr.error ?? 'unknown error'}`, 'warn');
@@ -631,7 +821,7 @@ export class BuildOrchestrator {
     })!;
 
     // 8. Surface Sacred Inbox Sign-off (or Blocker if reviewer requested changes)
-    this.store.createInboxItem({
+    const inboxItem = this.store.createInboxItem({
       projectId: project.id,
       kind: review.verdict === 'request_changes' ? 'blocker' : 'signoff',
       title:
@@ -660,6 +850,12 @@ export class BuildOrchestrator {
               { id: 'request_changes', label: 'Request changes', consequence: 'Re-runs the worker on the same branch with your note as feedback' },
             ],
       requestedBy: `agent:reviewer:${review.reviewerFamily}`,
+    });
+    runLog.write({
+      kind: 'signoff',
+      level: inboxItem.kind === 'blocker' ? 'warn' : 'info',
+      text: inboxItem.title,
+      data: { inboxId: inboxItem.id, itemKind: inboxItem.kind === 'blocker' ? 'blocker' : 'signoff' },
     });
 
     this.hooks.onInboxUpdated?.(project.id);
@@ -880,7 +1076,7 @@ export class BuildOrchestrator {
     const project = this.store.getProject(task.projectId);
     assert(project, 'PROJECT_NOT_FOUND', `Project ${task.projectId} not found`);
     assert(!this.mergingTasks.has(taskId), 'TASK_MERGE_IN_PROGRESS', `Task "${task.title}" is already being merged`);
-    assert(!this.runningTasks.has(taskId), 'TASK_ALREADY_RUNNING', `Task "${task.title}" is still building`);
+    assert(!this.activeRuns.has(taskId), 'TASK_ALREADY_RUNNING', `Task "${task.title}" is still building`);
     assert(
       task.status === 'pr_open' || (task.status === 'blocked' && opts.override === true),
       'TASK_NOT_MERGEABLE',
@@ -910,12 +1106,14 @@ export class BuildOrchestrator {
         }
       }
 
-      // Only after a successful merge: clean up the worktree (a cleanup failure never un-merges).
+      // Only after a successful merge: end the app preview (it runs from the worktree) and clean up the worktree
+      // (a cleanup failure never un-merges).
+      await this.previews?.stop(task.id);
       if (task.worktreePath) {
         try {
           await removeTaskWorktree(project.repoPath, task.worktreePath);
         } catch (err) {
-          this.hooks.onLog?.(project.id, task.id, `Merged, but worktree cleanup failed: ${(err as Error).message}`, 'warn');
+          this.recordEvent(task.id, { kind: 'log', level: 'warn', text: `Merged, but worktree cleanup failed: ${(err as Error).message}`, data: {} });
         }
       }
 
@@ -943,6 +1141,11 @@ export class BuildOrchestrator {
         blockedReason: null,
       })!;
       this.supersedeOpenTaskItems(project.id, task.id, 'Task merged', opts.resolvingInboxId);
+      this.recordEvent(task.id, {
+        kind: 'merged',
+        text: task.prNumber !== null ? `Merged PR #${task.prNumber}` : 'Merged',
+        data: { mode: mergeMode, headSha: task.headSha, override: opts.override === true },
+      });
 
       this.store.recordObs({
         projectId: project.id,
@@ -1019,15 +1222,25 @@ export class BuildOrchestrator {
     this.syncDocToRepo(project, doc);
   }
 
-  private buildFeedback(task: Task, action: 'retry' | 'rework', item: InboxItem, note: string | null): string {
+  /**
+   * The one place feedback is assembled, for the Inbox and for `request-changes` alike. A dismissed sign-off
+   * (`item` null) reads like the sign-off it was.
+   */
+  private buildFeedback(
+    task: Task,
+    reason: 'retry' | 'changes',
+    item: InboxItem | null,
+    note: string | null,
+    comments: readonly ReviewComment[],
+  ): string {
     const lines: string[] = [];
-    if (action === 'retry') {
+    if (reason === 'retry') {
       const failed = task.verifications.filter((v) => !v.passed);
       lines.push('The previous attempt failed verification:');
       for (const v of failed) {
         lines.push(`- \`${v.command}\`: ${v.summary}${v.vaultHandle ? ` (full log: context_query(handle="${v.vaultHandle}"))` : ''}`);
       }
-    } else if (item.kind === 'signoff') {
+    } else if (item === null || item.kind === 'signoff') {
       lines.push('The founder requested changes before merging.');
     } else {
       const review = task.reviews.at(-1);
@@ -1040,6 +1253,7 @@ export class BuildOrchestrator {
       }
     }
     if (note?.trim()) lines.push(`Founder note: ${note.trim()}`);
+    for (const comment of comments) lines.push(reviewCommentLine(comment));
     return lines.join('\n');
   }
 
@@ -1050,12 +1264,17 @@ export class BuildOrchestrator {
    *  - merges only from server-created `signoff` (`merge`) or `blocker` (`override_merge`) items;
    *  - `retry` / `rework` / `request_changes` re-run the worker with the findings as feedback;
    *  - `add_memory` on a memory proposal appends its stored convention to memory.md.
-   * Fallible actions (merge, memory apply) run BEFORE the item is resolved, so a failure leaves it open.
+   * Fallible actions (merge, memory apply) run BEFORE the item is resolved, so a failure leaves it open. A run
+   * that cannot be accepted leaves it open too; a run that fails later has recorded that on its task.
+   * Resolves when the run it started ends. {@link startInboxResolution} returns as soon as it is accepted.
    */
-  async resolveInbox(
-    inboxId: string,
-    input: { chosenOption?: string | null; note?: string | null; dismiss?: boolean; resolvedBy?: string },
-  ): Promise<InboxItem> {
+  async resolveInbox(inboxId: string, input: InboxResolution): Promise<InboxItem> {
+    const { item, started } = await this.startInboxResolution(inboxId, input);
+    await started?.done.catch(() => undefined);
+    return item;
+  }
+
+  async startInboxResolution(inboxId: string, input: InboxResolution): Promise<{ item: InboxItem; started: StartedRun | null }> {
     const item = this.store.getInboxItem(inboxId);
     assert(item, 'INBOX_NOT_FOUND', `Inbox item ${inboxId} not found`);
     assert(item.status === 'open', 'INBOX_NOT_OPEN', `Inbox item ${inboxId} is already ${item.status}`);
@@ -1078,8 +1297,16 @@ export class BuildOrchestrator {
     const resolvedBy = input.resolvedBy ?? 'human:local';
     const note = input.note ?? null;
 
-    let rerun: { taskId: string; feedback: string } | null = null;
-    let resolved: InboxItem;
+    let resolved!: InboxItem;
+    let started: StartedRun | null = null;
+    const resolve = () => {
+      resolved = this.store.resolveInboxItem(inboxId, {
+        status: dismiss ? 'dismissed' : 'resolved',
+        chosenOption: chosen,
+        note,
+        resolvedBy,
+      })!;
+    };
     this.resolvingInbox.add(inboxId);
     try {
       if (action === 'merge' || action === 'override_merge') {
@@ -1092,19 +1319,15 @@ export class BuildOrchestrator {
         assert(task, 'TASK_NOT_FOUND', `Task ${item.entityId} not found`);
         const expected: TaskStatus = item.kind === 'signoff' ? 'pr_open' : 'blocked';
         assert(
-          task.status === expected && !this.runningTasks.has(task.id),
+          task.status === expected && !this.activeRuns.has(task.id),
           'INBOX_TASK_STATE',
           `Task "${task.title}" is ${task.status}; this ${chosen} expects it to be ${expected}`,
         );
-        rerun = { taskId: task.id, feedback: this.buildFeedback(task, action, item, note) };
+        // Accepted before the item is resolved, and recorded together with it.
+        const ready = this.assertCanRun(task.id, new Set([expected]));
+        started = this.beginRun(ready.task, ready.project, { reason: action === 'retry' ? 'retry' : 'changes', item, note }, resolve);
       }
-
-      resolved = this.store.resolveInboxItem(inboxId, {
-        status: dismiss ? 'dismissed' : 'resolved',
-        chosenOption: chosen,
-        note,
-        resolvedBy,
-      })!;
+      if (started === null) resolve();
 
       // Record decisions permanently into .assembly-line/decisions.md
       if (item.kind === 'decision' && !dismiss) {
@@ -1142,17 +1365,49 @@ export class BuildOrchestrator {
       this.resolvingInbox.delete(inboxId);
     }
     this.hooks.onInboxUpdated?.(project.id);
+    return { item: resolved, started };
+  }
 
-    if (rerun) {
-      // Clean transition: the task goes back to `ready` (findings carried as feedback) and re-runs.
-      this.store.updateTask(rerun.taskId, { status: 'ready', blockedReason: null });
-      this.hooks.onTaskUpdated?.(project.id, rerun.taskId);
-      try {
-        await this.runTask(rerun.taskId, { feedback: rerun.feedback });
-      } catch {
-        // runTask already moved the task to `blocked` with the reason and logged it; the item stays resolved.
-      }
+  /**
+   * Send a task back to its worker with a note and/or its open review comments. Resolves the open sign-off or
+   * rework blocker through {@link startInboxResolution}; when the sign-off was dismissed, starts the same run
+   * directly. Repeating a call whose run is still in flight starts nothing and answers with that run.
+   */
+  async requestChanges(taskId: string, input: { note?: string | null } = {}): Promise<{ task: Task; run: number; started: boolean }> {
+    const task = this.store.getTask(taskId);
+    assert(task, 'TASK_NOT_FOUND', `Task ${taskId} not found`);
+    const note = input.note?.trim() || null;
+    const openComments = this.store.comments.list(taskId, 'open').length;
+
+    const active = this.activeRuns.get(taskId);
+    const request = active?.request;
+    if (active && request?.reason === 'changes' && (request.note?.trim() || null) === note && (!active.commentsTaken || openComments === 0)) {
+      return { task, run: active.run, started: false };
     }
-    return resolved;
+    assert(!this.isTaskBusy(taskId), 'TASK_BUSY', `Task "${task.title}" is ${active ? 'already building' : 'being merged'}`);
+    assert(
+      task.status === 'pr_open' || task.status === 'blocked',
+      'CHANGES_NOT_ALLOWED',
+      `Task "${task.title}" is ${task.status}; changes can be requested while it is pr_open or blocked by its review`,
+    );
+    assert(note !== null || openComments > 0, 'CHANGES_EMPTY', 'Write a note or leave a comment on the code first');
+
+    const option = task.status === 'pr_open' ? 'request_changes' : 'rework';
+    const kind = task.status === 'pr_open' ? 'signoff' : 'blocker';
+    const item = this.store
+      .listInbox(task.projectId)
+      .find(
+        (i) =>
+          i.entityId === taskId && (i.entityType === 'task' || i.entityType === 'pr') && i.kind === kind && i.options.some((o) => o.id === option),
+      );
+    if (item) {
+      const { started } = await this.startInboxResolution(item.id, { chosenOption: option, note });
+      assert(started, 'CHANGES_NOT_ALLOWED', `Inbox item ${item.id} did not start a run`);
+      return { task: started.task, run: started.run, started: true };
+    }
+    assert(task.status === 'pr_open', 'CHANGES_NOT_ALLOWED', `Task "${task.title}" is blocked, but not by a review that can be sent back to the worker`);
+    const ready = this.assertCanRun(taskId, new Set<TaskStatus>(['pr_open']));
+    const started = this.beginRun(ready.task, ready.project, { reason: 'changes', item: null, note });
+    return { task: started.task, run: started.run, started: true };
   }
 }

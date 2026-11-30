@@ -41,6 +41,8 @@ import {
   type VerificationResult,
 } from '#shared';
 import { newId, nowIso, tx, type Db } from './db.ts';
+import { ReviewCommentStore } from './review-comments.ts';
+import { TaskEventLog } from './task-events.ts';
 
 type Row = Record<string, any>;
 
@@ -99,9 +101,13 @@ export interface VaultEntry {
 
 export class Store {
   readonly db: Db;
+  readonly taskEvents: TaskEventLog;
+  readonly comments: ReviewCommentStore;
 
   constructor(db: Db) {
     this.db = db;
+    this.taskEvents = new TaskEventLog(db);
+    this.comments = new ReviewCommentStore(db);
   }
 
   /** Runs several writes atomically: all of them are kept, or (when `fn` throws) none. */

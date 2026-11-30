@@ -6,20 +6,26 @@ import type {
   ChallengeReport,
   ContextSnapshot,
   DeepenAnalysis,
+  EditorInfo,
   HandoffPreview,
   InboxItem,
   Initiative,
   InitiativePlanPatch,
   MockupScreen,
+  PreviewInfo,
   Project,
   ProjectObservabilitySummary,
   ProjectSettings,
   ProviderStatus,
+  ReviewComment,
+  ReviewCommentInput,
+  ReviewCommentPatch,
   ScopeBrief,
   SecondOpinion,
   ServerEvent,
   StudioMessage,
   Task,
+  TaskEventPage,
   TaskTrack,
 } from '#shared';
 
@@ -185,9 +191,40 @@ export const api = {
     input: { title: string; description?: string; track: TaskTrack; verificationOracle?: string },
   ) =>
     request<{ task: Task }>(`/api/projects/${projectId}/tasks`, { method: 'POST', body: JSON.stringify(input) }),
-  runTask: (taskId: string) => request<{ task: Task }>(`/api/tasks/${taskId}/run`, { method: 'POST' }),
+  /** Returns once the run is accepted; what happens next arrives as task events. */
+  runTask: (taskId: string) => request<{ task: Task; run: number }>(`/api/tasks/${taskId}/run`, { method: 'POST' }),
   mergeTask: (taskId: string) => request<{ task: Task }>(`/api/tasks/${taskId}/merge`, { method: 'POST' }),
   getTaskDiff: (taskId: string) => request<TaskDiff>(`/api/tasks/${taskId}/diff`),
+
+  /** The task's event log after `after` (a `seq`), oldest first, at most 1,000 per page. */
+  listTaskEvents: (taskId: string, opts: { after?: number; limit?: number } = {}) => {
+    const query = new URLSearchParams();
+    if (opts.after !== undefined) query.set('after', String(opts.after));
+    if (opts.limit !== undefined) query.set('limit', String(opts.limit));
+    return request<TaskEventPage>(`/api/tasks/${taskId}/events${query.size > 0 ? `?${query}` : ''}`);
+  },
+  /**
+   * Sends the task back to its worker with the note and every open comment. Returns once the run is accepted;
+   * `started` is false when this call repeats one whose run is still in flight.
+   */
+  requestChanges: (taskId: string, input: { note?: string | null } = {}) =>
+    request<{ task: Task; run: number; started: boolean }>(`/api/tasks/${taskId}/request-changes`, {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
+  listComments: (taskId: string) => request<{ comments: ReviewComment[] }>(`/api/tasks/${taskId}/comments`),
+  createComment: (taskId: string, input: ReviewCommentInput) =>
+    request<{ comment: ReviewComment }>(`/api/tasks/${taskId}/comments`, { method: 'POST', body: JSON.stringify(input) }),
+  updateComment: (commentId: string, patch: ReviewCommentPatch) =>
+    request<{ comment: ReviewComment }>(`/api/comments/${commentId}`, { method: 'PATCH', body: JSON.stringify(patch) }),
+  deleteComment: (commentId: string) => request<{ ok: true }>(`/api/comments/${commentId}`, { method: 'DELETE' }),
+  listEditors: () => request<{ editors: EditorInfo[] }>('/api/editors'),
+  openInEditor: (taskId: string, editor: string) =>
+    request<{ ok: true }>(`/api/tasks/${taskId}/open-editor`, { method: 'POST', body: JSON.stringify({ editor }) }),
+  getPreview: (taskId: string) => request<{ preview: PreviewInfo }>(`/api/tasks/${taskId}/preview`),
+  startPreview: (taskId: string) => request<{ preview: PreviewInfo }>(`/api/tasks/${taskId}/preview/start`, { method: 'POST' }),
+  stopPreview: (taskId: string) => request<{ preview: PreviewInfo }>(`/api/tasks/${taskId}/preview/stop`, { method: 'POST' }),
+
   getOrchestrator: (projectId: string) =>
     request<{
       orchestratorContext: ContextSnapshot;
