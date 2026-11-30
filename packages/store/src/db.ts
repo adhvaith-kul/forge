@@ -328,6 +328,31 @@ CREATE TABLE IF NOT EXISTS review_comments (
   updated_at TEXT NOT NULL
 );
 
+-- The diff of a commit pair, rendered once. Nothing ever changes a row.
+CREATE TABLE IF NOT EXISTS diff_pairs (
+  id INTEGER PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  base_sha TEXT NOT NULL,
+  head_sha TEXT NOT NULL,
+  truncated INTEGER NOT NULL,
+  created_at TEXT NOT NULL,
+  UNIQUE(project_id, base_sha, head_sha)
+);
+
+CREATE TABLE IF NOT EXISTS diff_files (
+  pair_id INTEGER NOT NULL REFERENCES diff_pairs(id) ON DELETE CASCADE,
+  position INTEGER NOT NULL,
+  path TEXT NOT NULL,
+  old_path TEXT,
+  status TEXT NOT NULL,
+  additions INTEGER NOT NULL,
+  deletions INTEGER NOT NULL,
+  is_binary INTEGER NOT NULL,
+  too_large INTEGER NOT NULL,
+  patch BLOB NOT NULL,
+  PRIMARY KEY (pair_id, position)
+);
+
 CREATE INDEX IF NOT EXISTS idx_review_comments_task ON review_comments(task_id, status);
 CREATE INDEX IF NOT EXISTS idx_blueprint_project ON blueprint_docs(project_id, kind);
 CREATE INDEX IF NOT EXISTS idx_initiatives_project ON initiatives(project_id, updated_at);

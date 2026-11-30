@@ -9,12 +9,12 @@ import {
   createTaskWorktree,
   detectFileOverlaps,
   execBin,
-  getChangedFiles,
   initRepo,
   inspectRepo,
   parseGitHubSlug,
   readRepoBlueprintFiles,
   removeTaskWorktree,
+  renderCommitDiff,
   writeBlueprintToRepo,
 } from '#git';
 
@@ -74,8 +74,9 @@ test('git worktree lifecycle, changed files, overlap detection, and Blueprint re
     fs.writeFileSync(path.join(wt.worktreePath, 'feature.ts'), 'export const x = 42;\n');
     const commit = await commitWorktreeChanges(wt.worktreePath, 'feat: add feature');
     assert.equal(commit.committed, true);
-    const changed = await getChangedFiles(wt.worktreePath, wt.baseSha);
-    assert.deepEqual(changed, ['feature.ts']);
+    const changed = await renderCommitDiff(tmp, { baseSha: wt.baseSha, headSha: commit.sha });
+    assert.deepEqual(changed.files.map((f) => f.path), ['feature.ts']);
+    assert.deepEqual(await commitWorktreeChanges(wt.worktreePath, 'again'), { committed: false, sha: commit.sha });
 
     // Overlap detection
     const overlaps = detectFileOverlaps([

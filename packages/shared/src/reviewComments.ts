@@ -37,7 +37,10 @@ export interface ReviewComment {
   status: ReviewCommentStatus;
   /** The run it was sent to the worker with. Null while open, and for a comment resolved without being sent. */
   sentRun: number | null;
-  /** The first run whose worker got it. From then on it can no longer be edited or deleted, even when reopened. */
+  /**
+   * The first run whose worker got it, set once that worker's turn showed activity or completed. From then on it can
+   * no longer be edited or deleted, even when reopened (nor can it while a send is still waiting for that).
+   */
   firstSentRun: number | null;
   createdAt: string;
   updatedAt: string;
