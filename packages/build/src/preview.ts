@@ -1,18 +1,16 @@
-import { spawn, type ChildProcess } from 'node:child_process';
-import net from 'node:net';
 import { StringDecoder } from 'node:string_decoder';
 import { stripVTControlCharacters } from 'node:util';
 import { existingTaskWorktree, scrubbedEnv } from '#git';
 import { InvariantError, PREVIEW_LIMITS, PREVIEW_PORT_TOKEN, assert, clipText, type PreviewInfo, type PreviewStatus } from '#shared';
 import type { Store } from '#store';
-import { terminateGroup, trackGroup } from './process-group.ts';
+import { acceptingHost, reserveLoopbackPort } from './loopback-port.ts';
+import { SupervisedApp } from './supervised-app.ts';
 import { splitCommandSafe } from './verifier.ts';
 
 /** Finished previews whose state and output are still shown; older ones are forgotten. */
 const MAX_FINISHED = 20;
 /** While starting, output is announced at most this often. */
 const OUTPUT_EVENT_MS = 1_000;
-const CONNECT_TIMEOUT_MS = 1_000;
 /** After the group is gone, how long to wait for its last output to be read. */
 const DRAIN_MS = 500;
 const MAX_START_ATTEMPTS = 3;
@@ -47,16 +45,13 @@ interface Entry {
   lines: string[];
   /** A stop was asked for (or it failed): nothing may start it any more. */
   ending: boolean;
-  /** Its process group may still exist (or is about to be created). */
+  /** Its processes may still exist (or are about to be created). */
   alive: boolean;
-  pgid: number | null;
+  app: SupervisedApp | null;
   /** Resolves when `alive` becomes false. */
   readonly gone: Promise<void>;
   readonly markGone: () => void;
   windDown: Promise<void> | null;
-  child: ChildProcess | null;
-  /** Resolves when the child has exited and its output was read to the end. */
-  drained: Promise<void>;
   outputTimer: NodeJS.Timeout | null;
 }
 
@@ -78,7 +73,8 @@ export interface PreviewManagerDeps {
 /**
  * Runs a project's app from a task's worktree: at most one per task and three in total, each in its own process
  * group, without a shell and without git credentials. A preview ends when it is stopped, when its process exits,
- * when a run or merge takes the worktree, and when the server stops; in every case the whole group is ended.
+ * when a run or merge takes the worktree, and when the server ends, however it ends; in every case the whole group
+ * is ended (see {@link SupervisedApp}).
  */
 export class PreviewManager {
   private readonly store: Store;
@@ -131,7 +127,7 @@ export class PreviewManager {
     const entry = this.entries.get(taskId);
     if (!entry?.alive) return;
     entry.ending = true;
-    if (entry.pgid !== null) await this.end(entry);
+    if (entry.app !== null) await this.end(entry);
     else await entry.gone; // not spawned yet: `launch` sees `ending` and gives up
   }
 
@@ -142,7 +138,7 @@ export class PreviewManager {
     if (entry && this.entries.get(taskId) === entry) this.entries.delete(taskId);
   }
 
-  /** Ends every preview; none can start afterwards. SIGTERM is sent before this returns. */
+  /** Ends every preview; none can start afterwards. All are asked to end before this returns. */
   dispose(): Promise<void> {
     this.disposing ??= Promise.all([...this.entries.keys()].map((id) => this.stop(id))).then(() => undefined);
     return this.disposing;
@@ -182,12 +178,10 @@ export class PreviewManager {
       lines: [],
       ending: false,
       alive: true,
-      pgid: null,
+      app: null,
       gone,
       markGone,
       windDown: null,
-      child: null,
-      drained: Promise.resolve(),
       outputTimer: null,
     };
     this.entries.delete(taskId); // re-inserted last, so the map stays in start order
@@ -199,11 +193,12 @@ export class PreviewManager {
   }
 
   private async launch(entry: Entry): Promise<void> {
-    let child: ChildProcess;
+    let app: SupervisedApp;
     let port: number;
     try {
-      port = await freeLoopbackPort();
+      port = await reserveLoopbackPort({ isUsed: (p) => [...this.entries.values()].some((e) => e.alive && e.port === p) });
       if (entry.ending) return this.settle(entry, 'stopped');
+      entry.port = port;
       // Read and proved again: the wait above gave everything a chance to change.
       const task = this.store.getTask(entry.taskId);
       const project = this.store.getProject(entry.projectId);
@@ -212,53 +207,42 @@ export class PreviewManager {
       const cwd = existingTaskWorktree(project.repoPath, task.worktreePath);
       assert(cwd, 'WORKTREE_MISSING', 'The worktree is gone');
       const { bin, args } = parsePreviewCommand(settings.command);
-      child = spawn(
+      app = new SupervisedApp({
         bin,
-        args.map((a) => a.replaceAll(PREVIEW_PORT_TOKEN, String(port))),
-        {
-          cwd,
-          env: scrubbedEnv({ PORT: String(port) }, { allowGitCredentials: false }),
-          detached: true, // own process group, so everything it starts can be ended with it
-          shell: false,
-          stdio: ['ignore', 'pipe', 'pipe'],
+        args: args.map((a) => a.replaceAll(PREVIEW_PORT_TOKEN, String(port))),
+        cwd,
+        env: scrubbedEnv({ PORT: String(port) }, { allowGitCredentials: false }),
+        graceMs: this.limits.killGraceMs,
+        onExit: (code, signal) => {
+          if (!entry.ending) {
+            entry.exitCode = code;
+            entry.signal = signal;
+            this.fail(entry, signal ? `The app was ended by ${signal}` : `The app exited with code ${code}`);
+          }
+          void this.end(entry);
         },
-      );
+      });
     } catch (err) {
       this.fail(entry, (err as Error).message);
       return this.settle(entry, 'failed');
     }
-    entry.port = port;
-    if (child.pid === undefined) {
-      const reason = await new Promise<string>((resolve) => child.once('error', (err) => resolve(err.message)));
-      this.fail(entry, `Could not start: ${reason}`);
-      return this.settle(entry, 'failed');
-    }
-    entry.pgid = child.pid;
-    entry.child = child;
-    entry.drained = new Promise((resolve) => child.once('close', () => resolve()));
-    trackGroup(child.pid);
-    child.on('error', () => {}); // e.g. a failed kill; the exit below is what counts
-    this.capture(entry, child.stdout);
-    this.capture(entry, child.stderr);
-    child.once('exit', (code, signal) => {
-      if (!entry.ending) {
-        entry.exitCode = code;
-        entry.signal = signal;
-        this.fail(entry, signal ? `The app was ended by ${signal}` : `The app exited with code ${code}`);
-      }
-      // Whatever the app left running in its group ends with it.
-      void this.end(entry);
-    });
-    if (entry.ending) void this.end(entry);
-    else void this.waitUntilReady(entry, port);
+    entry.app = app;
+    this.capture(entry, app.stdout);
+    this.capture(entry, app.stderr);
+    void app.ended.then(() => this.end(entry)); // also when its supervisor is gone without being asked
+    const failure = await app.started;
+    if (entry.ending) return void this.end(entry);
+    if (failure === null) return void this.waitUntilReady(entry, app, port);
+    this.fail(entry, `Could not start: ${failure}`);
+    await this.end(entry);
   }
 
-  private async waitUntilReady(entry: Entry, port: number): Promise<void> {
+  private async waitUntilReady(entry: Entry, app: SupervisedApp, port: number): Promise<void> {
     const deadline = Date.now() + this.limits.readyTimeoutMs;
     while (!entry.ending) {
       const host = await acceptingHost(port);
       if (entry.ending) return;
-      if (host) {
+      if (host && app.alive) {
         entry.status = 'running';
         entry.url = `http://${host}:${port}${entry.path}`;
         this.changed(entry);
@@ -281,15 +265,17 @@ export class PreviewManager {
     this.changed(entry);
   }
 
-  /** Ends the process group (once), then records the final state. */
+  /** Ends the app and everything it started (once), then records the final state. */
   private end(entry: Entry): Promise<void> {
     entry.ending = true;
     entry.windDown ??= (async () => {
-      const gone = entry.pgid === null || (await terminateGroup(entry.pgid, this.limits.killGraceMs));
-      await Promise.race([entry.drained, new Promise((resolve) => setTimeout(resolve, DRAIN_MS))]);
-      entry.child?.stdout?.destroy();
-      entry.child?.stderr?.destroy();
-      if (!gone) this.fail(entry, 'Some of the app\'s processes could not be ended');
+      if (entry.app) {
+        entry.app.stop();
+        const trouble = await entry.app.ended;
+        await Promise.race([entry.app.drained, new Promise((resolve) => setTimeout(resolve, DRAIN_MS))]);
+        entry.app.closeOutput();
+        if (trouble !== null) this.fail(entry, trouble);
+      }
       this.settle(entry, entry.status === 'failed' ? 'failed' : 'stopped');
     })();
     return entry.windDown;
@@ -364,37 +350,4 @@ export class PreviewManager {
       lines: [...e.lines],
     };
   }
-}
-
-/** A free loopback port, chosen by the OS. */
-function freeLoopbackPort(): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const server = net.createServer();
-    server.once('error', reject);
-    server.listen(0, '127.0.0.1', () => {
-      const addr = server.address();
-      const port = addr !== null && typeof addr === 'object' ? addr.port : 0;
-      server.close(() => (port > 0 ? resolve(port) : reject(new Error('No free port'))));
-    });
-  });
-}
-
-function accepts(host: string, port: number): Promise<boolean> {
-  return new Promise((resolve) => {
-    const socket = net.connect({ host, port });
-    const done = (ok: boolean) => {
-      socket.destroy();
-      resolve(ok);
-    };
-    socket.setTimeout(CONNECT_TIMEOUT_MS, () => done(false));
-    socket.once('connect', () => done(true));
-    socket.on('error', () => done(false));
-  });
-}
-
-/** The loopback address (as written in a URL) that accepts connections on `port`, if any. */
-async function acceptingHost(port: number): Promise<string | null> {
-  if (await accepts('127.0.0.1', port)) return '127.0.0.1';
-  if (await accepts('::1', port)) return '[::1]';
-  return null;
 }

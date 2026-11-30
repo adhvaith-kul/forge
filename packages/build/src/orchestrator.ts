@@ -391,7 +391,7 @@ export class BuildOrchestrator {
         }),
       );
       if (request.reason !== 'run') {
-        this.store.setOwedFeedback(task.id, { run, reason: request.reason, inboxId, note: request.note?.trim() || null });
+        this.store.setOwedFeedback(task.id, { run, requestRun: run, reason: request.reason, inboxId, note: request.note?.trim() || null });
       }
       return { run, events, started: this.store.updateTask(task.id, { status: 'building', blockedReason: null })! };
     });
@@ -555,14 +555,23 @@ export class BuildOrchestrator {
         ? this.createMcpSession({ projectId: project.id, taskId: task.id, actor: `agent:worker:${task.id}` })
         : undefined;
     const commentIds = comments.map((c) => c.id);
+    let sent = false;
     let workerActive = false;
     let workerRes: RuntimeTurnResult;
     try {
-      this.store.transaction(() => {
+      const sentEvent = this.store.transaction(() => {
         this.store.comments.markSent(commentIds, active.run, againFrom);
-        if (owed) this.store.setOwedFeedback(task.id, { ...owed, run: active.run });
+        if (!owed) return null;
+        this.store.setOwedFeedback(task.id, { ...owed, run: active.run });
+        return this.store.taskEvents.append(task.id, active.run, {
+          kind: 'feedback_sent',
+          text: 'Feedback sent to the worker',
+          data: { requestRun: owed.requestRun, inboxId: owed.inboxId, hasNote: owed.note !== null, commentIds },
+        });
       });
+      sent = true;
       active.commentsTaken = true;
+      if (sentEvent) this.emitEvent(sentEvent);
       if (commentIds.length > 0) {
         log(`Sent ${commentIds.length} review comment(s) to the worker.`);
         this.hooks.onTaskUpdated?.(project.id, task.id);
@@ -595,9 +604,18 @@ export class BuildOrchestrator {
       });
     } catch (err) {
       // A turn that ended before the worker wrote or called anything never started: nothing was sent.
-      if (!workerActive && commentIds.length > 0) {
-        this.store.comments.unmarkSent(commentIds, active.run);
+      if (owed && sent && !workerActive) {
+        const returned = this.store.transaction(() => {
+          this.store.comments.unmarkSent(commentIds, active.run);
+          return this.store.taskEvents.append(task.id, active.run, {
+            kind: 'feedback_returned',
+            level: 'warn',
+            text: 'The worker did not start; the feedback was not delivered',
+            data: { requestRun: owed.requestRun },
+          });
+        });
         active.commentsTaken = false;
+        if (returned) this.emitEvent(returned);
       }
       throw err;
     } finally {
@@ -637,11 +655,13 @@ export class BuildOrchestrator {
     let changedFiles: string[] = [];
     let unifiedDiff = '';
     let headSha: string | null = null;
+    let reviewedBase: string | null = null;
     if (repoInfo.isGitRepo && worktreePath) {
       const commitRes = await commitWorktreeChanges(worktreePath, `feat(${task.track}): ${task.title}`);
       changedFiles = await getChangedFiles(worktreePath, baseSha);
       unifiedDiff = await getUnifiedDiff(worktreePath, baseSha);
       headSha = commitRes.sha;
+      reviewedBase = headSha === null ? null : baseSha;
       runLog.write({
         kind: 'commit',
         text: commitRes.committed ? `Commit ${commitRes.sha?.slice(0, 7) ?? ''} · ${changedFiles.length} file(s)` : 'No new commit',
@@ -652,7 +672,7 @@ export class BuildOrchestrator {
 
     // 4. Verification Runner (commands vaulted in ContextVault)
     phase.current = 'verification';
-    task = this.store.updateTask(task.id, { status: 'verifying', changedFiles, headSha })!;
+    task = this.store.updateTask(task.id, { status: 'verifying', changedFiles, headSha, baseSha: reviewedBase })!;
     this.hooks.onTaskUpdated?.(project.id, task.id);
 
     const verifications: VerificationResult[] = project.settings.checkCommands.length > 0 && repoInfo.exists

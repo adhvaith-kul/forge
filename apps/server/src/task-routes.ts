@@ -1,7 +1,7 @@
 import type { Context, Hono } from 'hono';
 import { z } from 'zod';
 import { parsePreviewCommand, type BuildOrchestrator, type PreviewManager } from '#build';
-import { excerptOf, existingTaskWorktree, getCommitDiffFiles } from '#git';
+import { excerptOf, existingTaskWorktree } from '#git';
 import {
   InvariantError,
   REVIEW_COMMENT_LIMITS,
@@ -15,12 +15,15 @@ import {
 } from '#shared';
 import type { Store } from '#store';
 import { availableEditors, openInEditor, type EditorLaunch } from './editors.ts';
+import { pairDiffFiles, taskDiffPair } from './task-diff.ts';
 
 /** Invariants that mean "not in the current state" rather than "bad request". */
 const CONFLICT_CODES: ReadonlySet<string> = new Set([
   'CHANGES_NOT_ALLOWED',
   'COMMENT_LIMIT',
   'COMMENT_NOT_OPEN',
+  'COMMITS_MISSING',
+  'DIFF_CHANGED',
   'MESSAGE_IN_PROGRESS',
   'PLAN_BUSY',
   'PREVIEW_LIMIT',
@@ -129,26 +132,32 @@ export function mountTaskRoutes(app: Hono, deps: TaskRoutesDeps): void {
     const { task, project } = found;
     const input = ReviewCommentInputSchema.parse(await optionalJson(c));
     if (!task.headSha) throw new InvariantError('TASK_NO_HEAD', `Task "${task.title}" has no commit to comment on yet`);
-    const headSha = task.headSha;
-    // The same diff the Code tab shows for this commit, without its fallback to uncommitted changes.
-    const files = await getCommitDiffFiles(project.repoPath, project.settings.defaultBranch, headSha);
+    // The comment names the diff its author saw. It is refused, not moved, when that is no longer the task's.
+    const assertShown = (pair: { baseSha: string | null; headSha: string | null } | null) => {
+      if (pair?.baseSha === input.baseSha && pair.headSha === input.headSha) return;
+      throw new InvariantError('DIFF_CHANGED', `The diff of "${task.title}" has changed. Reload it before commenting.`);
+    };
+    assertShown(await taskDiffPair(store, project, task));
+    const files = await pairDiffFiles(project, input);
     const file = files.find((f) => f.path === input.file);
     const excerpt = file ? excerptOf(file.patch, input.side, input.lineStart, input.lineEnd) : null;
     if (excerpt === null) {
       throw new InvariantError(
         'COMMENT_LINES',
-        `${input.file}:${input.lineStart}-${input.lineEnd} (${input.side}) is not in the diff of ${headSha.slice(0, 7)}`,
+        `${input.file}:${input.lineStart}-${input.lineEnd} (${input.side}) is not in the diff of ${input.headSha.slice(0, 7)}`,
       );
     }
     if (excerpt.length > REVIEW_COMMENT_LIMITS.maxExcerpt) {
       throw new InvariantError('COMMENT_LINES', `The selected lines are longer than ${REVIEW_COMMENT_LIMITS.maxExcerpt} characters; select fewer`);
     }
-    if (!find(task.id)) return c.json({ error: 'Task not found' }, 404); // deleted while the diff was read
+    // The task may have been deleted, or a run may have recorded a new pair, while the diff was read.
+    const now = store.getTask(task.id);
+    if (!now) return c.json({ error: 'Task not found' }, 404);
+    assertShown(now);
     const { comment, created } = store.comments.create({
       ...input,
       projectId: project.id,
       taskId: task.id,
-      headSha,
       excerpt,
       authorId: 'human:local',
     });

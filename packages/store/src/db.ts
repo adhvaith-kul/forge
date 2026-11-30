@@ -331,14 +331,24 @@ function tableExists(db: Db, name: string): boolean {
   return db.prepare("SELECT 1 FROM sqlite_master WHERE name = ?").get(name) !== undefined;
 }
 
-function ensureColumn(db: Db, table: string, column: string, ddl: string): void {
+/** True when the column was added just now. */
+function ensureColumn(db: Db, table: string, column: string, ddl: string): boolean {
   const cols = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
-  if (!cols.some((c) => c.name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${ddl}`);
+  if (cols.some((c) => c.name === column)) return false;
+  db.exec(`ALTER TABLE ${table} ADD COLUMN ${ddl}`);
+  return true;
 }
 
 /** Additive, idempotent migrations for databases created by earlier builds. */
 function migrate(db: Db, opts: { backfillApprovedFts: boolean }): void {
   ensureColumn(db, 'tasks', 'head_sha', 'head_sha TEXT');
+  ensureColumn(db, 'tasks', 'base_sha', 'base_sha TEXT');
+  ensureColumn(db, 'review_comments', 'base_sha', "base_sha TEXT NOT NULL DEFAULT ''");
+  tx(db, () => {
+    if (!ensureColumn(db, 'review_comments', 'first_sent_run', 'first_sent_run INTEGER')) return;
+    // What an earlier build recorded as sent was sent.
+    db.exec('UPDATE review_comments SET first_sent_run = sent_run WHERE sent_run IS NOT NULL');
+  });
   ensureColumn(db, 'tasks', 'owed_feedback_json', 'owed_feedback_json TEXT');
   ensureColumn(db, 'inbox_items', 'payload_json', 'payload_json TEXT');
   // Studio pipeline (scope → architecture → design → build).

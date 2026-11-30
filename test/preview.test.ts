@@ -7,6 +7,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { parsePreviewCommand, splitCommandSafe, type PreviewTimeLimits } from '#build';
+import { reserveLoopbackPort } from '#build/loopback-port';
 import { createTaskWorktree, execBin, existingTaskWorktree, initRepo } from '#git';
 import { PREVIEW_LIMITS, PreviewSettingsSchema, type PreviewInfo, type ServerEvent } from '#shared';
 import { createApp } from '../apps/server/src/app.ts';
@@ -22,10 +23,10 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
 const has = (name) => process.argv.includes(name);
-const ignoreTerm = has('--ignore-term') ? "process.on('SIGTERM', () => {});" : '';
+const ignoreTerm = has('--ignore-term') || has('--helper-ignores-term') ? "process.on('SIGTERM', () => {});" : '';
 if (has('--ignore-term')) process.on('SIGTERM', () => {});
 const helper = spawn(process.execPath, ['-e', ignoreTerm + 'setInterval(() => {}, 1000)'], { stdio: 'inherit' });
-fs.writeFileSync('info.json.tmp', JSON.stringify({ pid: process.pid, helper: helper.pid, cwd: process.cwd(), argv: process.argv.slice(2), env: process.env }));
+fs.writeFileSync('info.json.tmp', JSON.stringify({ pid: process.pid, supervisor: process.ppid, helper: helper.pid, cwd: process.cwd(), argv: process.argv.slice(2), env: process.env }));
 fs.renameSync('info.json.tmp', 'info.json');
 if (has('--noise')) for (let i = 0; i < 2000; i++) console.log('noise ' + i);
 if (has('--long')) process.stdout.write('L'.repeat(5000) + '\\n');
@@ -46,6 +47,8 @@ if (!has('--silent')) {
 
 interface AppInfo {
   pid: number;
+  /** Its parent, which leads the group: also the group's id. */
+  supervisor: number;
   helper: number;
   cwd: string;
   argv: string[];
@@ -70,7 +73,18 @@ async function until(what: string, check: () => boolean | Promise<boolean>, ms =
 }
 
 async function assertGroupGone(info: AppInfo): Promise<void> {
-  await until(`process group ${info.pid} to be gone`, () => !exists(-info.pid) && !exists(info.pid) && !exists(info.helper));
+  const pids = [-info.supervisor, info.supervisor, info.pid, info.helper];
+  await until(`process group ${info.supervisor} to be gone`, () => pids.every((pid) => !exists(pid)));
+}
+
+const pgidOf = async (pid: number) => Number((await execBin('ps', ['-o', 'pgid=', '-p', String(pid)])).stdout.trim());
+
+/** Loopback listeners that hold a port for the length of a test. */
+async function occupy(host: string, port = 0): Promise<{ port: number; close: () => Promise<void> } | null> {
+  const server = net.createServer((socket) => socket.destroy());
+  const ok = await new Promise<boolean>((resolve) => server.once('error', () => resolve(false)).listen(port, host, () => resolve(true)));
+  if (!ok) return null;
+  return { port: (server.address() as net.AddressInfo).port, close: () => new Promise((resolve) => server.close(() => resolve())) };
 }
 
 async function fixture(command = 'node app.mjs', limits: Partial<PreviewTimeLimits> = { killGraceMs: 400, readyPollMs: 25, readyTimeoutMs: 8_000 }) {
@@ -197,9 +211,11 @@ test('start → running → stop: own group, proved cwd, no git credentials, out
     assert.equal(info.env.PORT, String(preview.port));
     assert.equal(info.cwd, f.task.worktreePath);
     for (const key of ['GH_TOKEN', 'GITHUB_TOKEN', 'SSH_AUTH_SOCK', 'AL_DATA_DIR']) assert.equal(info.env[key], undefined, key);
-    const pgid = (await execBin('ps', ['-o', 'pgid=', '-p', String(info.helper)])).stdout.trim();
-    assert.equal(pgid, String(info.pid), 'its children are in its own group');
-    assert.notEqual(info.pid, process.pid);
+    for (const key of Object.keys(info.env)) assert.ok(!key.startsWith('NODE_'), `${key}: nothing of the supervisor's channel`);
+    assert.notEqual(info.supervisor, process.pid);
+    for (const pid of [info.supervisor, info.pid, info.helper]) {
+      assert.equal(await pgidOf(pid), info.supervisor, 'the supervisor leads the group of the app and its children');
+    }
 
     await until('all output', () => f.state().lines.includes('listening'));
     const { lines } = f.state();
@@ -212,7 +228,7 @@ test('start → running → stop: own group, proved cwd, no git credentials, out
     const stopped = await f.call('POST', '/stop');
     assert.equal(stopped.body.preview.status, 'stopped');
     assert.deepEqual([stopped.body.preview.url, stopped.body.preview.error], [null, null]);
-    assert.equal(exists(-info.pid), false, 'gone by the time stop answers');
+    assert.equal(exists(-info.supervisor), false, 'gone by the time stop answers');
     await assertGroupGone(info);
     assert.equal((await f.call('POST', '/stop')).body.preview.status, 'stopped');
 
@@ -254,10 +270,118 @@ test('stop: a group that ignores SIGTERM is killed after the grace period', asyn
     await f.call('POST', '/start');
     await f.reach('running');
     const info = await f.info();
+    assert.equal(f.state().signal, null);
     const began = Date.now();
     const [first, second] = await Promise.all([f.call('POST', '/stop'), f.call('POST', '/stop')]);
     assert.ok(Date.now() - began >= 390, 'it got its grace period');
     assert.deepEqual([first.body.preview.status, second.body.preview.status], ['stopped', 'stopped']);
+    await assertGroupGone(info);
+  } finally {
+    await f.close();
+  }
+});
+
+test('stop: a grandchild that ignores SIGTERM is killed after the grace period', async () => {
+  const f = await fixture('node app.mjs --helper-ignores-term');
+  try {
+    await f.call('POST', '/start');
+    await f.reach('running');
+    const info = await f.info();
+    await f.call('POST', '/stop');
+    assert.equal(f.state().status, 'stopped');
+    await assertGroupGone(info);
+  } finally {
+    await f.close();
+  }
+});
+
+test('crash: a grandchild that ignores SIGTERM does not outlive the app either', async () => {
+  const f = await fixture('node app.mjs --helper-ignores-term');
+  try {
+    await f.call('POST', '/start');
+    await f.reach('running');
+    const info = await f.info();
+    await fetch(`http://127.0.0.1:${f.state().port}/crash`).catch(() => undefined);
+    await f.reach('failed');
+    await assertGroupGone(info);
+    await until('the group to be forgotten', () => f.previews.activeCount === 0);
+    assert.deepEqual([f.state().exitCode, f.state().error], [7, 'The app exited with code 7']);
+  } finally {
+    await f.close();
+  }
+});
+
+test('stop without pgrep: the whole grace period passes, then the group is killed', async () => {
+  const f = await fixture(`${process.execPath} app.mjs`);
+  const PATH = process.env.PATH;
+  try {
+    process.env.PATH = path.join(f.repo, 'no-programs-here');
+    await f.call('POST', '/start');
+    process.env.PATH = PATH;
+    await f.reach('running');
+    const info = await f.info();
+    const began = Date.now();
+    await f.call('POST', '/stop');
+    assert.ok(Date.now() - began >= 390);
+    assert.deepEqual([f.state().status, f.state().error], ['stopped', null]);
+    await assertGroupGone(info);
+  } finally {
+    process.env.PATH = PATH;
+    await f.close();
+  }
+});
+
+test('supervisor killed: the preview fails with a clear reason, and no group is signalled by its id', async () => {
+  const f = await fixture();
+  let info: AppInfo | undefined;
+  try {
+    await f.call('POST', '/start');
+    await f.reach('running');
+    info = await f.info();
+    process.kill(info.supervisor, 'SIGKILL');
+    await f.reach('failed');
+    await until('the preview to be forgotten', () => f.previews.activeCount === 0);
+    assert.match(f.state().error!, new RegExp(`supervisor ended unexpectedly \\(SIGKILL\\).*process group ${info.supervisor}`));
+    assert.equal(f.state().url, null);
+    await f.call('POST', '/stop');
+    assert.ok(exists(info.pid) && exists(info.helper), 'its members were left alone: the id may be another group\'s by now');
+  } finally {
+    // This test's own processes, which nothing else ends.
+    for (const pid of info ? [info.pid, info.helper] : []) if (exists(pid)) process.kill(pid, 'SIGKILL');
+    await f.close();
+  }
+});
+
+test('supervisor asked to end by someone else (SIGTERM, SIGHUP, SIGINT): it ends its group first', async () => {
+  const f = await fixture('node app.mjs --helper-ignores-term');
+  try {
+    for (const signal of ['SIGTERM', 'SIGHUP', 'SIGINT'] as const) {
+      fs.rmSync(path.join(f.task.worktreePath!, 'info.json'), { force: true });
+      await f.call('POST', '/start');
+      await f.reach('running');
+      const info = await f.info();
+      process.kill(info.supervisor, signal);
+      await f.reach('failed');
+      assert.match(f.state().error!, /^The app was ended by SIGTERM$/);
+      await assertGroupGone(info);
+      await until('the group to be forgotten', () => f.previews.activeCount === 0);
+    }
+  } finally {
+    await f.close();
+  }
+});
+
+test('a supervisor that does not finish in time is killed with its group', async () => {
+  const f = await fixture('node app.mjs', { killGraceMs: 100, readyPollMs: 25, readyTimeoutMs: 8_000 });
+  try {
+    await f.call('POST', '/start');
+    await f.reach('running');
+    const info = await f.info();
+    process.kill(info.supervisor, 'SIGSTOP');
+    const began = Date.now();
+    await f.call('POST', '/stop');
+    assert.ok(Date.now() - began >= 3_000, 'grace + 3 s');
+    assert.deepEqual([f.state().status, f.state().error], ['stopped', null]);
     await assertGroupGone(info);
   } finally {
     await f.close();
@@ -346,11 +470,57 @@ test('stop while starting, at any moment, leaves nothing behind', async () => {
     const old = await f.info();
     const stopping = f.previews.stop(f.task.id);
     await f.previews.start(f.task.id);
-    assert.equal(exists(-old.pid), false);
+    assert.equal(exists(-old.supervisor), false);
     await stopping;
     assert.equal(f.state().status, 'starting');
     assert.equal(f.previews.activeCount, 1);
   } finally {
+    await f.close();
+  }
+});
+
+test('port: free on 127.0.0.1 and on ::1 together, or another one is taken; attempts are bounded', async (t) => {
+  const v4 = (await occupy('127.0.0.1'))!;
+  const v6 = await occupy('::1');
+  const wild = (await occupy('0.0.0.0'))!;
+  try {
+    const taken = [v4, v6, wild].flatMap((o) => (o ? [o.port] : []));
+    // Each taken number is tried first; the one handed out is none of them.
+    const tried: number[] = [];
+    const port = await reserveLoopbackPort({ candidate: (attempt) => (tried.push(attempt), taken[attempt] ?? 0) });
+    assert.deepEqual(tried.slice(0, taken.length), taken.map((_, i) => i));
+    assert.ok(tried.length > taken.length && !taken.includes(port));
+    for (const host of v6 ? ['127.0.0.1', '::1'] : ['127.0.0.1']) {
+      const again = await occupy(host, port);
+      assert.ok(again, `it was released on ${host}`);
+      await again.close();
+    }
+    // Handed out before, or taken on every attempt.
+    assert.notEqual(await reserveLoopbackPort({ candidate: (attempt) => (attempt === 0 ? port : 0), isUsed: (p) => p === port }), port);
+    let attempts = 0;
+    await assert.rejects(reserveLoopbackPort({ candidate: () => (attempts++, v4.port) }), /PREVIEW_PORT/);
+    assert.equal(attempts, 20);
+    if (!v6) t.diagnostic('no IPv6 loopback');
+  } finally {
+    for (const o of [v4, v6, wild]) await o?.close();
+  }
+});
+
+test('an app that binds no port is not taken for running because something else answers on its port', async () => {
+  // Another program starts to listen on the preview's port while the app, which never does, exits.
+  const f = await fixture('node app.mjs --silent', { killGraceMs: 300, readyPollMs: 200, readyTimeoutMs: 8_000 });
+  let other: Awaited<ReturnType<typeof occupy>> = null;
+  try {
+    await f.call('POST', '/start');
+    const info = await f.info();
+    process.kill(info.pid, 'SIGKILL');
+    other = await occupy('127.0.0.1', f.state().port!);
+    await f.reach('failed');
+    await assertGroupGone(info);
+    assert.match(f.state().error!, /ended by SIGKILL/);
+    assert.equal(f.state().url, null);
+  } finally {
+    await other?.close();
     await f.close();
   }
 });
@@ -441,7 +611,7 @@ test('dispose ends every preview, including one that is being started, and allow
     assert.equal(f.instance.dispose() instanceof Promise, true, 'safe to call twice');
     await disposed;
     await starting;
-    for (const info of infos) assert.equal(exists(-info.pid), false);
+    for (const info of infos) await assertGroupGone(info);
     assert.equal(f.previews.activeCount, 0);
     const late = await f.call('POST', '/start');
     assert.deepEqual([late.status, late.body.code], [409, 'PREVIEW_UNAVAILABLE']);
@@ -491,33 +661,62 @@ test('preview.updated follows the states, and a page the preview serves cannot c
   }
 });
 
-for (const [how, code, exitCode] of [['process.exit', 'process.exit(5)', 5], ['an uncaught error', "throw new Error('boom')", 1]] as const) {
-  test(`a server that ends abruptly (${how}) takes its previews with it`, async () => {
-    const f = await fixture('node app.mjs --ignore-term');
-    try {
-      // The same database and worktree in a process of their own, which then ends without dispose().
-      const script = `
-        import { PreviewManager } from '#build';
-        import { openDatabase, Store } from '#store';
-        const store = new Store(openDatabase(':memory:'));
-        const project = store.createProject({ name: 'P', repoPath: process.argv[1], settings: { preview: { command: 'node app.mjs --ignore-term', path: '/' } } });
-        const task = store.createTask({ projectId: project.id, title: 'T' });
-        store.updateTask(task.id, { worktreePath: process.argv[2] });
-        const previews = new PreviewManager({ store });
-        await previews.start(task.id);
-        while (previews.get(project.id, task.id).status !== 'running') await new Promise((r) => setTimeout(r, 20));
-        setTimeout(() => { ${code}; }, 0);
-      `;
-      const child = spawn(process.execPath, ['--input-type=module', '-e', script, f.repo, f.task.worktreePath!], { cwd: ROOT, stdio: ['ignore', 'ignore', 'ignore'] });
-      const exited = new Promise<number | null>((resolve) => child.once('exit', (c) => resolve(c)));
-      const info = await f.info();
-      assert.equal(await exited, exitCode);
-      await assertGroupGone(info);
-    } finally {
-      await f.close();
-    }
-  });
+for (const [how, code, expected] of [
+  ['process.exit', 'process.exit(5)', [5, null]],
+  ['an uncaught error', "throw new Error('boom')", [1, null]],
+  ['SIGKILL', "process.kill(process.pid, 'SIGKILL')", [null, 'SIGKILL']],
+  ['SIGHUP', "process.kill(process.pid, 'SIGHUP')", [null, 'SIGHUP']],
+] as const) {
+  for (const command of ['node app.mjs', 'node app.mjs --ignore-term']) {
+    test(`a server that ends abruptly (${how}) takes its previews with it: ${command}`, async () => {
+      const f = await fixture(command);
+      try {
+        // The same worktree in a server process of its own, which then ends without dispose().
+        const script = `
+          import { PreviewManager } from '#build';
+          import { openDatabase, Store } from '#store';
+          const store = new Store(openDatabase(':memory:'));
+          const project = store.createProject({ name: 'P', repoPath: process.argv[1], settings: { preview: { command: process.argv[3], path: '/' } } });
+          const task = store.createTask({ projectId: project.id, title: 'T' });
+          store.updateTask(task.id, { worktreePath: process.argv[2] });
+          const previews = new PreviewManager({ store, limits: { killGraceMs: 500 } });
+          await previews.start(task.id);
+          while (previews.get(project.id, task.id).status !== 'running') await new Promise((r) => setTimeout(r, 20));
+          setTimeout(() => { ${code}; }, 0);
+        `;
+        const child = spawn(process.execPath, ['--input-type=module', '-e', script, f.repo, f.task.worktreePath!, command], { cwd: ROOT, stdio: ['ignore', 'ignore', 'ignore'] });
+        const exited = new Promise((resolve) => child.once('exit', (c, s) => resolve([c, s])));
+        const info = await f.info();
+        assert.deepEqual(await exited, expected);
+        await assertGroupGone(info);
+      } finally {
+        await f.close();
+      }
+    });
+  }
 }
+
+test('a server killed while a preview starts leaves nothing behind', async () => {
+  const f = await fixture('node app.mjs --silent');
+  try {
+    const script = `
+      import { SupervisedApp } from '#build/supervised-app';
+      const app = new SupervisedApp({ bin: 'node', args: ['app.mjs', '--silent'], cwd: process.argv[1], env: { PATH: process.env.PATH, PORT: '1' }, graceMs: 300, onExit: () => {} });
+      process.stdout.write(String(app.child.pid), () => setTimeout(() => process.kill(process.pid, 'SIGKILL'), Number(process.argv[2])));
+    `;
+    for (const wait of [0, 20, 60, 150]) {
+      const child = spawn(process.execPath, ['--input-type=module', '-e', script, f.task.worktreePath!, String(wait)], { cwd: ROOT, stdio: ['ignore', 'pipe', 'inherit'] });
+      let out = '';
+      child.stdout.on('data', (chunk) => (out += chunk));
+      await new Promise((resolve) => child.once('close', resolve));
+      const supervisor = Number(out);
+      assert.ok(supervisor > 1, out);
+      await until(`group ${supervisor} to be gone (killed after ${wait} ms)`, () => !exists(-supervisor) && !exists(supervisor));
+    }
+  } finally {
+    await f.close();
+  }
+});
 
 for (const signal of ['SIGTERM', 'SIGINT'] as const) {
   test(`CLI: ${signal} ends the previews before the server exits (demo, offline)`, async () => {
