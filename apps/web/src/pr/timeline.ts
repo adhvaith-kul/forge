@@ -2,7 +2,7 @@ import type { InboxItem, ReviewComment, ReviewVerdict, Task, TaskEvent, Verifica
 import { verificationState, type CheckState } from './checks.ts';
 import { linesLabel } from './comments.ts';
 
-export type TimelineKind = 'run' | 'commit' | 'checks' | 'diffmap' | 'review' | 'pr' | 'signoff' | 'blocker' | 'changes' | 'comment' | 'failed' | 'merged';
+export type TimelineKind = 'run' | 'commit' | 'checks' | 'diffmap' | 'review' | 'pr' | 'signoff' | 'blocker' | 'changes' | 'comment' | 'failed' | 'worktree' | 'merged';
 
 /** How a sign-off or blocker was resolved. */
 export interface Outcome {
@@ -171,6 +171,23 @@ function eventRow(
         tone: 'warn',
         body: event.data.note !== null || comments.length > 0 || undelivered ? { type: 'changes', note: event.data.note, comments, undelivered } : null,
       });
+    }
+    case 'merge_dropped':
+      return row({
+        ...base,
+        kind: 'failed',
+        actor: 'system',
+        sentence: 'did not merge the change',
+        detail: event.data.headSha.slice(0, 7),
+        tone: 'warn',
+        body: event.text ? { type: 'text', text: event.text } : null,
+      });
+    case 'worktree_kept':
+      return row({ ...base, kind: 'worktree', actor: 'system', sentence: 'kept the worktree', tone: 'warn', body: { type: 'text', text: event.text } });
+    case 'worktree_removed': {
+      const { files, commits } = event.data;
+      const lost = [...(files > 0 ? [plural(files, 'uncommitted file')] : []), ...(commits > 0 ? [plural(commits, 'commit')] : [])];
+      return row({ ...base, kind: 'worktree', actor: 'human:local', sentence: `removed the worktree${lost.length > 0 ? ` with ${lost.join(' and ')}` : ''}` });
     }
     case 'failed':
       return row({

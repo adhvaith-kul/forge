@@ -1,3 +1,4 @@
+export { TaskMerger, type MergeOptions, type MergePoint } from './merger.ts';
 export { commitDiff, commitDiffFiles, readPair, withoutPatches } from './commit-diffs.ts';
 export {
   BuildOrchestrator,

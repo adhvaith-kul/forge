@@ -7,7 +7,7 @@ import { checksStatus } from '../apps/web/src/pr/checks.ts';
 import { byStatus, commentPlace, commentRules, includesOpen, placeDrafts } from '../apps/web/src/pr/comments.ts';
 import { canComment, diffStep, fileNote, filesLabel, isTaskDiff, mergeTarget, patchBytes, pathLabel, shortSha, startsCollapsed } from '../apps/web/src/pr/diff.ts';
 import { directoriesOf, treePaths } from '../apps/web/src/pr/fileTree.ts';
-import { canRequestChanges, eventLine, overlapsOf, primaryAction, resolutionAction, tabStates, workerOf, workingOn } from '../apps/web/src/pr/page.ts';
+import { canRequestChanges, eventLine, mergeState, overlapsOf, primaryAction, resolutionAction, tabStates, workerOf, workingOn } from '../apps/web/src/pr/page.ts';
 import { commentLines, excerptOf, hasLine, hunksIn, nearestRow, parseFilePatch } from '../apps/web/src/pr/patch.ts';
 import { logAsText, logRows } from '../apps/web/src/pr/runLog.ts';
 import { buildTimeline } from '../apps/web/src/pr/timeline.ts';
@@ -69,6 +69,8 @@ const task = (over: Partial<Task> = {}): Task => ({
   dependsOn: [],
   branch: 'al/x',
   worktreePath: '/w',
+  mergeIntent: null,
+  mergeSteps: [],
   prNumber: null,
   prUrl: null,
   ciStatus: 'none',
@@ -348,6 +350,35 @@ test('merging names the commit that is shown, and waits for it to be reviewed wh
   // The branch as it is now is no commit's diff: what the header shows counts.
   assert.deepEqual(mergeTarget(task({ headSha: 'h2' }), diff({ commentable: false, headSha: null })), { headSha: 'h2', blocked: null });
   assert.deepEqual(mergeTarget(task({ headSha: null }), null), { headSha: null, blocked: null });
+});
+
+test('a merge that was begun is in flight, or nobody knows what came of it', () => {
+  const intent = { mode: 'github', headSha: 'h1', baseBranch: 'main', baseHead: null, override: false, resolution: null, startedAt: '', problem: null } as const;
+  assert.equal(mergeState(task()), null);
+  assert.equal(mergeState(task({ mergeIntent: intent })), 'merging');
+  assert.equal(mergeState(task({ mergeIntent: { ...intent, problem: 'GitHub could not be read' } })), 'unknown');
+});
+
+test('timeline: what became of a merge and of its worktree', () => {
+  const rows = buildTimeline(
+    [
+      event('merge_dropped', { mode: 'local', headSha: 'abcdef1234' }, { seq: 1, text: 'The merge of abcdef1 did not happen: main does not contain it', level: 'warn' }),
+      event('merged', { mode: 'local', headSha: 'abcdef1234', override: false }, { seq: 2 }),
+      event('worktree_kept', { files: 2, commits: 0 }, { seq: 3, text: 'Worktree kept: 2 uncommitted files' }),
+      event('worktree_removed', { files: 2, commits: 1 }, { seq: 4 }),
+      event('worktree_removed', { files: 0, commits: 0 }, { seq: 5 }),
+    ],
+    [],
+    [],
+    task({ status: 'merged' }),
+  );
+  assert.deepEqual(rows.map((r) => [r.kind, r.sentence, r.body?.type === 'text' ? r.body.text : null]), [
+    ['failed', 'did not merge the change', 'The merge of abcdef1 did not happen: main does not contain it'],
+    ['merged', 'merged the change', null],
+    ['worktree', 'kept the worktree', 'Worktree kept: 2 uncommitted files'],
+    ['worktree', 'removed the worktree with 2 uncommitted files and 1 commit', null],
+    ['worktree', 'removed the worktree', null],
+  ]);
 });
 
 test('settling an Inbox item asks for the same thing as its button on the task’s page', () => {

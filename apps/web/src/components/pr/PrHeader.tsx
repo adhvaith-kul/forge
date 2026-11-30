@@ -5,7 +5,7 @@ import type { ContextSnapshot, InboxItem, Project, ReviewComment, Task } from '#
 import { api, type TaskDiff } from '../../api.ts';
 import { taskAction, taskLogs, useTaskAction } from '../../pr/data.ts';
 import { filesLabel, mergeTarget, shortSha } from '../../pr/diff.ts';
-import { canRequestChanges, isWorking, primaryAction, workerOf, workingOn } from '../../pr/page.ts';
+import { canRequestChanges, isWorking, mergeState, primaryAction, workerOf, workingOn } from '../../pr/page.ts';
 import type { TaskLog } from '../../shell/taskEvents.ts';
 import { ActorLabel, familyOfProvider } from '../BrandIcons.tsx';
 import { Working } from '../chat/Working.tsx';
@@ -153,11 +153,12 @@ function Actions({ task, inbox, diff, comments, onRefresh, onRun, changesOpen, o
   const { pending } = useTaskAction(task.id);
   const action = primaryAction(task.status);
   const primary = action && PRIMARY[action];
-  const doing = pending !== null && pending === (action === 'merge' ? 'merge' : 'run');
+  const merge = mergeState(task);
+  const doing = action === 'merge' ? pending === 'merge' || merge === 'merging' : pending === 'run';
   const { headSha, blocked } = mergeTarget(task, diff);
-  const reason = action === 'merge' ? blocked : null;
+  const reason = merge === 'unknown' ? 'Find out first whether it was merged' : action === 'merge' ? blocked : null;
 
-  async function merge() {
+  async function mergeShown() {
     await taskAction(task.id, 'merge', () => api.mergeTask(task.id, headSha));
     // Refused because of a new commit, too: it is on its way here.
     onRefresh();
@@ -166,18 +167,18 @@ function Actions({ task, inbox, diff, comments, onRefresh, onRun, changesOpen, o
   return (
     <>
       {canRequestChanges(task, inbox) && (
-        <RequestChanges task={task} comments={comments} open={changesOpen} onOpenChange={onChangesOpenChange} onSent={onRefresh} />
+        <RequestChanges task={task} comments={comments} blocked={merge !== null} open={changesOpen} onOpenChange={onChangesOpenChange} onSent={onRefresh} />
       )}
       {primary && (
         <Tooltip label={reason} disabled={reason === null}>
           <Button
             variant={primary.variant}
-            disabled={pending !== null}
+            disabled={pending !== null || merge === 'merging'}
             aria-disabled={reason !== null || undefined}
             className={cn(reason !== null && 'cursor-default opacity-45')}
             onClick={() => {
               if (reason !== null) return;
-              if (action === 'merge') void merge();
+              if (action === 'merge') void mergeShown();
               else onRun();
             }}
           >

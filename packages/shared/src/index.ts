@@ -6,3 +6,4 @@ export * from './reviewComments.ts';
 export * from './preview.ts';
 export * from './sideChats.ts';
 export * from './diffs.ts';
+export * from './merge.ts';

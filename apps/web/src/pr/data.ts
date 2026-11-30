@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useSyncExternalStore } from 'react';
-import type { EditorInfo, InboxItem, PreviewInfo, ReviewComment, ServerEvent, Task } from '#shared';
+import type { EditorInfo, InboxItem, MergeStepKind, PreviewInfo, ReviewComment, ServerEvent, Task, WorktreeContents } from '#shared';
 import { ApiError, api, type TaskDiff } from '../api.ts';
 import { liveStore } from '../live.ts';
 import { createCommentDrafts, hasText, isOn, type CommentDraft } from '../shell/commentDrafts.ts';
@@ -59,6 +59,8 @@ export const diffs = createKeyedLoads<TaskDiff>((taskId) => api.getTaskDiff(task
 const diffFiles = createKeyedLoads<TaskDiff>((taskId) => api.getTaskDiff(taskId, { patches: false }), { max: MAX_RECORDS });
 export const comments = createKeyedLoads<ReviewComment[]>(async (taskId) => (await api.listComments(taskId)).comments, { max: MAX_RECORDS });
 export const previews = createKeyedLoads<PreviewInfo>(async (taskId) => (await api.getPreview(taskId)).preview, { max: MAX_RECORDS });
+/** What removing a merged task's worktree would lose. */
+export const worktrees = createKeyedLoads<WorktreeContents | 'gone'>(async (taskId) => (await api.getWorktree(taskId)).worktree ?? 'gone', { max: MAX_RECORDS });
 /** By project id. */
 export const inboxHistory = createKeyedLoads<InboxItem[]>(async (projectId) => (await api.listInbox(projectId, true)).items, { max: MAX_RECORDS });
 export const overlaps = createKeyedLoads(async (projectId) => (await api.getOrchestrator(projectId)).fileOverlaps, { max: MAX_RECORDS });
@@ -233,7 +235,7 @@ export function useTextDraft(key: string): string | undefined {
 
 // ---- Requests ----------------------------------------------------------------
 
-export const actionKey = (action: 'editor' | 'preview', taskId: string) => `${action}:${taskId}`;
+export const actionKey = (action: 'editor' | 'preview' | 'worktree' | `step ${MergeStepKind}`, taskId: string) => `${action}:${taskId}`;
 export const noteKey = (taskId: string) => `note:${taskId}`;
 export { commentKey };
 
@@ -244,7 +246,9 @@ export function useTaskAction(subject: string): TaskActionState {
 
 const HEAD_CHANGED = 'This change has a new commit. Review it before merging.';
 
-export const isHeadChanged = (e: unknown): boolean => e instanceof ApiError && e.code === 'HEAD_CHANGED';
+const hasCode = (e: unknown, code: string): boolean => e instanceof ApiError && e.code === code;
+
+export const isHeadChanged = (e: unknown): boolean => hasCode(e, 'HEAD_CHANGED');
 
 /** Does one thing with a task, unless another one is in flight. False when it was not done. */
 export function taskAction(subject: string, action: TaskAction, call: () => Promise<unknown>): Promise<boolean> {
@@ -252,7 +256,26 @@ export function taskAction(subject: string, action: TaskAction, call: () => Prom
     try {
       await call();
     } catch (e) {
+      // Whether it was merged is not known: the task says so, and why.
+      if (hasCode(e, 'MERGE_UNKNOWN')) return;
       throw isHeadChanged(e) ? new Error(HEAD_CHANGED) : e;
+    }
+  });
+}
+
+/** Does a step after a merge again; whether it worked is on the task. */
+export function retryMergeStep(taskId: string, kind: MergeStepKind): Promise<boolean> {
+  return requests.run(actionKey(`step ${kind}`, taskId), () => api.retryMergeStep(taskId, kind));
+}
+
+/** Removes a merged task's worktree with what it was shown to hold. When that changed, what it holds now is loaded. */
+export function removeWorktree(taskId: string, fingerprint: string): Promise<boolean> {
+  return requests.run(actionKey('worktree', taskId), async () => {
+    try {
+      await api.removeWorktree(taskId, fingerprint);
+    } catch (e) {
+      if (hasCode(e, 'WORKTREE_CHANGED')) await worktrees.load(taskId);
+      throw e;
     }
   });
 }

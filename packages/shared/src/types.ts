@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { MergeIntent, MergeStep } from './merge.ts';
 import { PreviewSettingsSchema, type PreviewInfo } from './preview.ts';
 import type { SideChatMessage, SideTurn } from './sideChats.ts';
 import type { TaskEvent } from './taskEvents.ts';
@@ -357,6 +358,10 @@ export interface Task {
   headSha: string | null;
   /** The commit `headSha` was measured against. The pair is what the task's diff shows and what comments belong to. */
   baseSha: string | null;
+  /** A merge that was begun and whose outcome is not recorded yet; the task is busy until it is. */
+  mergeIntent: MergeIntent | null;
+  /** What is still to do after its merge. */
+  mergeSteps: MergeStep[];
   blockedReason: string | null;
   retryCount: number;
   createdBy: string;

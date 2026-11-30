@@ -77,7 +77,7 @@ export class GitHubClient {
 
   /** The PR's current head commit (`headRefOid`) and state, straight from GitHub. */
   async getPullRequestHead(cwd: string, prNumber: number): Promise<{ ok: boolean; headSha?: string; state?: string; error?: string }> {
-    const res = await gh(['pr', 'view', String(prNumber), '--json', 'headRefOid,state'], { cwd });
+    const res = await gh(['pr', 'view', String(prNumber), '--json', 'state,headRefOid,mergedAt'], { cwd });
     if (res.code !== 0) return { ok: false, error: res.stderr.trim() || res.stdout.trim() || 'gh pr view failed' };
     try {
       const data = JSON.parse(res.stdout) as { headRefOid?: unknown; state?: unknown };
@@ -92,7 +92,8 @@ export class GitHubClient {
 
   /**
    * Merge a PR. `matchHeadCommit` is REQUIRED: GitHub refuses the merge if the PR head moved past the
-   * reviewed commit, so an unreviewed push can never ride along.
+   * reviewed commit, so an unreviewed push can never ride along. No branch is deleted: gh would delete the local one
+   * too, whatever it holds, and switch the checkout it runs in.
    */
   async mergePullRequest(
     cwd: string,
@@ -104,7 +105,7 @@ export class GitHubClient {
       return { ok: false, error: `Invalid head commit "${opts.matchHeadCommit}"` };
     }
     const res = await gh(
-      ['pr', 'merge', String(prNumber), `--${method}`, '--delete-branch', '--match-head-commit', opts.matchHeadCommit],
+      ['pr', 'merge', String(prNumber), `--${method}`, '--match-head-commit', opts.matchHeadCommit],
       { cwd, timeoutMs: 60_000 },
     );
     return res.code === 0 ? { ok: true } : { ok: false, error: res.stderr.trim() || res.stdout.trim() };

@@ -12,6 +12,7 @@ import type { PrTab, PrTarget } from '../../shell/taskPages.ts';
 import { Button, Notice } from '../ui/index.ts';
 import { ActionError } from './ActionError.tsx';
 import { DetailsCard } from './DetailsCard.tsx';
+import { MergeUnknown } from './MergeNotices.tsx';
 import { PrHeader } from './PrHeader.tsx';
 import { PrTabBar, tabId, tabPanelId } from './PrTabBar.tsx';
 import { SummaryTab } from './SummaryTab.tsx';
@@ -141,6 +142,7 @@ export function PrPage({
         }
       />
       {variant === 'page' && <ActionError subject={task.id} except={changesOpen ? 'changes' : null} className="mx-6 mb-3" />}
+      {variant === 'page' && <MergeUnknown task={task} onChecked={onRefresh} className="mx-6 mb-3" />}
       {/* Code says so itself. */}
       {outdated && active !== 'code' && (
         <Notice

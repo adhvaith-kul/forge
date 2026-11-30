@@ -1,6 +1,6 @@
 // Adapted from T3 Code (MIT, Copyright (c) 2026 T3 Tools Inc.): apps/web/src/components/pullRequest/PullRequestTimelineTab.tsx
 import { useEffect, useMemo, useRef, type ReactNode } from 'react';
-import { ChevronRight, CirclePlay, CircleX, GitCommitHorizontal, GitMerge, GitPullRequest, ListChecks, MessageSquare, OctagonAlert, Reply, ScanSearch, Scale, Workflow, type LucideIcon } from 'lucide-react';
+import { ChevronRight, CirclePlay, CircleX, FolderGit2, GitCommitHorizontal, GitMerge, GitPullRequest, ListChecks, type LucideIcon, MessageSquare, OctagonAlert, Reply, Scale, ScanSearch, Workflow } from 'lucide-react';
 import type { InboxItem, ProjectSettings, ReviewComment, Task } from '#shared';
 import { commentPlace, linesLabel, type ShownPair } from '../../pr/comments.ts';
 import { inboxHistory, taskLogs, taskPages, useFold, useLoad } from '../../pr/data.ts';
@@ -30,6 +30,7 @@ const ICON: Record<TimelineKind, LucideIcon> = {
   changes: Reply,
   comment: MessageSquare,
   failed: CircleX,
+  worktree: FolderGit2,
   merged: GitMerge,
 };
 

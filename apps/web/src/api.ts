@@ -13,6 +13,7 @@ import type {
   InboxItem,
   Initiative,
   InitiativePlanPatch,
+  MergeStepKind,
   MockupScreen,
   PreviewInfo,
   Project,
@@ -37,6 +38,7 @@ import type {
   TaskEventPage,
   TaskTrack,
   Turn,
+  WorktreeContents,
 } from '#shared';
 
 /** Mirrors `RepoInspection` from the git layer (the web app only imports `#shared`). */
@@ -231,6 +233,13 @@ export const api = {
   /** Merges exactly the reviewed commit (null: the task has none); refused with `HEAD_CHANGED` when another one is recorded. */
   mergeTask: (taskId: string, headSha: string | null) =>
     request<{ task: Task }>(`/api/tasks/${taskId}/merge`, { method: 'POST', body: JSON.stringify({ headSha }) }),
+  /** Finds out what came of a merge whose outcome is not known; refused with `MERGE_UNKNOWN` while it cannot. */
+  checkMerge: (taskId: string) => request<{ task: Task }>(`/api/tasks/${taskId}/merge/check`, { method: 'POST' }),
+  retryMergeStep: (taskId: string, kind: MergeStepKind) => request<{ task: Task }>(`/api/tasks/${taskId}/merge-steps/${kind}/retry`, { method: 'POST' }),
+  getWorktree: (taskId: string) => request<{ worktree: WorktreeContents | null }>(`/api/tasks/${taskId}/worktree`),
+  /** Removes a merged task's worktree with what `fingerprint` stands for. */
+  removeWorktree: (taskId: string, fingerprint: string) =>
+    request<{ task: Task }>(`/api/tasks/${taskId}/worktree/remove`, { method: 'POST', body: JSON.stringify({ force: true, fingerprint }) }),
   getTaskDiff: (taskId: string, { patches = true }: { patches?: boolean } = {}) => request<TaskDiff>(`/api/tasks/${taskId}/diff${patches ? '' : '?patches=0'}`),
 
   /** The task's event log after `after` (a `seq`), oldest first, at most 1,000 per page. */

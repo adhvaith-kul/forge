@@ -436,6 +436,8 @@ function migrate(db: Db, opts: { backfillApprovedFts: boolean }): void {
     db.exec('UPDATE review_comments SET first_sent_run = sent_run WHERE sent_run IS NOT NULL');
   });
   ensureColumn(db, 'tasks', 'owed_feedback_json', 'owed_feedback_json TEXT');
+  ensureColumn(db, 'tasks', 'merge_intent_json', 'merge_intent_json TEXT');
+  ensureColumn(db, 'tasks', 'merge_steps_json', 'merge_steps_json TEXT');
   ensureColumn(db, 'inbox_items', 'payload_json', 'payload_json TEXT');
   // Studio pipeline (scope → architecture → design → build).
   ensureColumn(db, 'initiatives', 'phase', "phase TEXT NOT NULL DEFAULT 'scope'");

@@ -72,15 +72,17 @@ function recordingRuntime(opts: {
 class FakeGitHub extends GitHubClient {
   authenticated = true;
   prHead = 'a'.repeat(40);
+  state = 'OPEN';
   mergeCalls: Array<{ prNumber: number; matchHeadCommit: string }> = [];
   override async isAuthenticated() {
     return this.authenticated ? { available: true } : { available: false, reason: 'not logged in' };
   }
   override async getPullRequestHead() {
-    return { ok: true, headSha: this.prHead, state: 'OPEN' };
+    return { ok: true, headSha: this.prHead, state: this.state };
   }
   override async mergePullRequest(_cwd: string, prNumber: number, _m: 'squash' | 'merge' | 'rebase', opts: { matchHeadCommit: string }) {
     this.mergeCalls.push({ prNumber, matchHeadCommit: opts.matchHeadCommit });
+    this.state = 'MERGED';
     return { ok: true };
   }
 }
@@ -190,13 +192,13 @@ test('Worktrees: a symlinked .assembly-line-worktrees or an outside worktreePath
   const outside = tmpDir('al-wt-outside-');
   try {
     fs.writeFileSync(path.join(outside, 'precious.txt'), 'keep me');
-    await assert.rejects(removeTaskWorktree(repo, outside), /WORKTREE_SAFETY/);
-    await assert.rejects(removeTaskWorktree(repo, path.join(repo, '.assembly-line-worktrees', '..', '..')), /WORKTREE_SAFETY/);
+    await assert.rejects(removeTaskWorktree(repo, outside, null), /WORKTREE_SAFETY/);
+    await assert.rejects(removeTaskWorktree(repo, path.join(repo, '.assembly-line-worktrees', '..', '..'), null), /WORKTREE_SAFETY/);
     assert.ok(fs.existsSync(path.join(outside, 'precious.txt')));
 
     fs.symlinkSync(outside, path.join(repo, '.assembly-line-worktrees'));
     await assert.rejects(createTaskWorktree(repo, 'tsk_1', 'main'), /WORKTREE_SAFETY/);
-    await assert.rejects(removeTaskWorktree(repo, path.join(repo, '.assembly-line-worktrees', 'tsk_1')), /WORKTREE_SAFETY/);
+    await assert.rejects(removeTaskWorktree(repo, path.join(repo, '.assembly-line-worktrees', 'tsk_1'), null), /WORKTREE_SAFETY/);
     assert.ok(fs.existsSync(path.join(outside, 'precious.txt')));
     fs.unlinkSync(path.join(repo, '.assembly-line-worktrees'));
 
@@ -204,7 +206,7 @@ test('Worktrees: a symlinked .assembly-line-worktrees or an outside worktreePath
     const wt = await createTaskWorktree(repo, 'tsk_1', 'main');
     assert.ok(wt.worktreePath.startsWith(path.join(repo, '.assembly-line-worktrees') + path.sep));
     assert.equal((await execBin('git', ['status', '--porcelain'], { cwd: repo })).stdout.trim(), '');
-    await removeTaskWorktree(repo, wt.worktreePath);
+    await removeTaskWorktree(repo, wt.worktreePath, wt.headSha);
     assert.equal(fs.existsSync(wt.worktreePath), false);
   } finally {
     fs.rmSync(repo, { recursive: true, force: true });
@@ -303,7 +305,7 @@ test('mergeTask: status guard, gh auth/head-commit enforcement, never deletes th
     await assert.rejects(build.mergeTask(blocked.id, { headSha: null }), /TASK_NOT_MERGEABLE/);
 
     const wt = await createTaskWorktree(repo, 'tsk_gh', 'main');
-    const reviewed = 'a'.repeat(40);
+    const reviewed = wt.headSha;
     const task = store.createTask({ projectId: project.id, title: 'PR task' });
     store.updateTask(task.id, { status: 'pr_open', branch: wt.branch, worktreePath: wt.worktreePath, prNumber: 7, headSha: reviewed });
 
@@ -338,8 +340,10 @@ test('mergeTask: status guard, gh auth/head-commit enforcement, never deletes th
 
 test('resolveInbox: open-only, option allowlist, dismiss never merges, only signoff/blocker kinds merge', async () => {
   const { store, context } = setup();
-  const build = new BuildOrchestrator({ store, runtime: new DefaultRuntimeRegistry(), context, github: new FakeGitHub() });
-  const project = store.createProject({ name: 'I', repoPath: '/tmp/al-inbox-nonexistent' });
+  const github = new FakeGitHub();
+  const build = new BuildOrchestrator({ store, runtime: new DefaultRuntimeRegistry(), context, github });
+  const repo = await gitRepo('al-inbox-');
+  const project = store.createProject({ name: 'I', repoPath: repo });
   const task = store.createTask({ projectId: project.id, title: 'T' });
   store.updateTask(task.id, { status: 'pr_open' });
   const signoff = () =>
@@ -391,10 +395,11 @@ test('resolveInbox: open-only, option allowlist, dismiss never merges, only sign
   assert.equal(store.getTask(task.id)!.status, 'pr_open');
 
   // With the reviewed head recorded (and matching the PR), the sign-off merges and resolves.
-  store.updateTask(task.id, { headSha: 'a'.repeat(40) });
-  const resolved = await build.resolveInbox(s2.id, { chosenOption: 'merge', headSha: 'a'.repeat(40) });
-  assert.equal(resolved.status, 'resolved');
+  store.updateTask(task.id, { headSha: github.prHead });
+  const resolved = await build.resolveInbox(s2.id, { chosenOption: 'merge', headSha: github.prHead, note: 'ok' });
+  assert.deepEqual([resolved.status, resolved.chosenOption, resolved.resolutionNote, resolved.resolvedBy], ['resolved', 'merge', 'ok', 'human:local']);
   assert.equal(store.getTask(task.id)!.status, 'merged');
+  fs.rmSync(repo, { recursive: true, force: true });
 });
 
 // ---------------------------------------------------------------------------
