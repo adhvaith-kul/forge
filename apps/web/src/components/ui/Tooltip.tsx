@@ -33,15 +33,17 @@ export function Tooltip({
   label,
   shortcut,
   side = 'bottom',
+  disabled = false,
   children,
 }: {
   label: ReactNode;
   shortcut?: string;
   side?: 'top' | 'bottom' | 'left' | 'right';
+  disabled?: boolean;
   children: ReactElement;
 }) {
   return (
-    <BaseTooltip.Root>
+    <BaseTooltip.Root disabled={disabled}>
       <BaseTooltip.Trigger render={children} />
       <BaseTooltip.Portal>
         <BaseTooltip.Positioner side={side} sideOffset={6} className="z-[70]">

@@ -525,9 +525,11 @@ function VerificationField({ value, locked, onSave }: { value: string; locked: b
   const ref = useRef<HTMLTextAreaElement>(null);
   const dirty = text.trim() !== value.trim();
 
-  // Follow server changes (a redraft) unless the user is mid-edit.
+  // Follow server changes (a redraft) unless the user is mid-edit or has text that was never saved.
+  const shown = useRef(value);
   useEffect(() => {
-    if (!focused) setText(value);
+    if (!focused && text.trim() === shown.current.trim()) setText(value);
+    shown.current = value;
   }, [value]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useLayoutEffect(() => {

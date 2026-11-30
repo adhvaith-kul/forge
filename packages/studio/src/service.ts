@@ -30,14 +30,17 @@ import {
   type SecondOpinion,
   type SimplicityCut,
   type StudioMessage,
+  type StudioMessageResult,
   type Task,
   type TaskTrack,
+  type Turn,
   type TurnReceipt,
 } from '#shared';
 import { estimateTokens, type ContextEngine } from '#context';
 import { readRepoBlueprintFiles, writeBlueprintFile } from '#git';
-import type { RuntimeRegistry, RuntimeTurnResult } from '#runtime';
+import type { RuntimeRegistry, RuntimeTurnRequest, RuntimeTurnResult } from '#runtime';
 import type { Store } from '#store';
+import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import {
   ARCHITECTURE_DRAFT_PROMPT,
@@ -72,6 +75,9 @@ const MAX_SCOPE_DECISIONS = 4;
 const MAX_SECOND_OPINION_DECISIONS = 3;
 /** Most recent chat messages a specialist sees. */
 const MAX_HISTORY_MESSAGES = 16;
+/** Distinct tool names one receipt lists, and the length of a tool name sent to clients. */
+const MAX_RECEIPT_TOOLS = 100;
+const MAX_TOOL_NAME = 200;
 
 function extractJsonObject(raw: string): unknown {
   const trimmed = raw.trim();
@@ -141,6 +147,10 @@ function chatReplyOf(raw: Record<string, unknown>, fallback: string): string {
 
 /** Builds the per-turn usage & activity receipt stored on every agent StudioMessage. */
 export function buildTurnReceipt(result: RuntimeTurnResult, sessionId: string, note?: string): TurnReceipt {
+  const counts = new Map<string, number>();
+  for (const { name } of result.toolCalls) {
+    if (counts.has(name) || counts.size < MAX_RECEIPT_TOOLS) counts.set(name, (counts.get(name) ?? 0) + 1);
+  }
   return {
     provider: result.provider,
     model: result.model,
@@ -151,7 +161,8 @@ export function buildTurnReceipt(result: RuntimeTurnResult, sessionId: string, n
     cacheReadTokens: Math.max(0, Math.round(result.usage.cacheReadTokens)),
     costUsd: Math.max(0, result.usage.costUsd),
     durationMs: Math.max(0, Math.round(result.durationMs)),
-    toolsUsed: [...new Set(result.toolCalls.map((t) => t.name))],
+    toolsUsed: [...counts.keys()],
+    toolCounts: Object.fromEntries(counts),
     ...(note ? { note } : {}),
   };
 }
@@ -234,7 +245,10 @@ const SecondOpinionOutputSchema = z.object({
 });
 
 export interface StudioHooks {
-  onDelta?: (projectId: string, initiativeId: string, authorId: string, delta: string) => void;
+  /** Text of a `chat` turn as it is written; structured turns stream JSON and never call this. */
+  onDelta?: (projectId: string, turn: Turn, delta: string) => void;
+  onTurn?: (projectId: string, turn: Turn, state: 'start' | 'end') => void;
+  onTool?: (projectId: string, turn: Turn, phase: 'start' | 'end', name: string) => void;
   onMessage?: (projectId: string, initiativeId: string, msg: StudioMessage) => void;
   onInitiativeUpdated?: (projectId: string, initiativeId: string) => void;
   onBlueprintUpdated?: (projectId: string, docId: string) => void;
@@ -261,8 +275,12 @@ export class StudioService {
   private readonly createMcpSession?: StudioMcpSessionFactory;
   /** Initiatives whose plan a model call is writing; until it answers nothing else may change or approve that plan. */
   private readonly planWriters = new Set<string>();
+  /** Human messages whose replies are on their way. */
+  private readonly answering = new Set<string>();
   /** What the running unit of work did outside SQLite (see `atomically`). */
   private unit: { undo: Array<() => void>; events: Array<() => void> } | null = null;
+  /** Turns in flight by initiative, then author: at most one entry per (initiative, author). */
+  private readonly turns = new Map<string, Map<string, { projectId: string; turn: Turn }>>();
 
   constructor(deps: {
     store: Store;
@@ -279,6 +297,45 @@ export class StudioService {
     this.hooks = deps.hooks ?? {};
     this.getApiKeys = deps.getApiKeys ?? (() => ({}));
     this.createMcpSession = deps.createMcpSession;
+  }
+
+  /** The project's turns in flight. */
+  listTurns(projectId: string): Turn[] {
+    return [...this.turns.values()]
+      .flatMap((byAuthor) => [...byAuthor.values()])
+      .filter((entry) => entry.projectId === projectId)
+      .map((entry) => entry.turn);
+  }
+
+  /**
+   * Runs one model call as a turn: announced before it starts, ended once its message is stored or it failed.
+   * A second turn of the same author on the same initiative takes the entry over, so the first one's end is
+   * announced then, not later.
+   */
+  private async inTurn<T>(initiative: Initiative, authorId: string, kind: Turn['kind'], run: (turn: Turn) => Promise<T>): Promise<T> {
+    const { projectId } = initiative;
+    const turn: Turn = { turnId: `turn_${randomUUID()}`, initiativeId: initiative.id, authorId, kind, startedAt: new Date().toISOString() };
+    const byAuthor = this.turns.get(initiative.id) ?? new Map<string, { projectId: string; turn: Turn }>();
+    this.turns.set(initiative.id, byAuthor);
+    const replaced = byAuthor.get(authorId);
+    byAuthor.set(authorId, { projectId, turn });
+    if (replaced) this.hooks.onTurn?.(projectId, replaced.turn, 'end');
+    this.hooks.onTurn?.(projectId, turn, 'start');
+    try {
+      return await run(turn);
+    } finally {
+      const current = this.turns.get(initiative.id);
+      if (current?.get(authorId)?.turn.turnId === turn.turnId) {
+        current.delete(authorId);
+        if (current.size === 0) this.turns.delete(initiative.id);
+        this.hooks.onTurn?.(projectId, turn, 'end');
+      }
+    }
+  }
+
+  /** Reports a turn's tool calls by name. */
+  private toolEvents(projectId: string, turn: Turn): RuntimeTurnRequest['onToolEvent'] {
+    return (ev) => this.hooks.onTool?.(projectId, turn, ev.phase, ev.name.slice(0, MAX_TOOL_NAME));
   }
 
   private resolveRole(
@@ -327,37 +384,68 @@ export class StudioService {
     initiativeId: string;
     text: string;
     targets?: Array<'pm' | 'architect' | 'designer'>;
+    /** Identifies the message across retries. */
+    clientId?: string;
     authorId?: string;
     authorName?: string;
-  }): Promise<{ userMessage: StudioMessage; replies: StudioMessage[] }> {
+  }): Promise<StudioMessageResult> {
     const initiative = this.store.getInitiative(input.initiativeId);
     assert(initiative, 'INITIATIVE_NOT_FOUND', `Initiative ${input.initiativeId} not found`);
     const project = this.store.getProject(initiative.projectId);
     assert(project, 'PROJECT_NOT_FOUND', `Project ${initiative.projectId} not found`);
 
-    const userMessage = this.store.appendStudioMessage({
-      projectId: project.id,
+    const userMessage = this.storeHumanMessage(initiative, input);
+    assert(!this.answering.has(userMessage.id), 'MESSAGE_IN_PROGRESS', 'This message is being answered');
+
+    // Explicit targets, else @mentions, else the current phase's lead.
+    const targets = new Set(input.targets?.length ? input.targets : this.parseMentions(input.text, PHASE_LEAD[initiative.phase]));
+    const answered = new Map(
+      this.store
+        .listStudioMessages(initiative.id)
+        .filter((m) => m.meta.replyTo === userMessage.id)
+        .map((m) => [m.authorId, m]),
+    );
+    const replies: StudioMessage[] = [];
+    this.answering.add(userMessage.id);
+    try {
+      for (const role of targets) {
+        const authorId = `agent:${role}`;
+        try {
+          replies.push(
+            answered.get(authorId) ??
+              (await this.inTurn(initiative, authorId, 'chat', (turn) => this.runSpecialistTurn(project.id, initiative, role, turn, userMessage.id))),
+          );
+        } catch (err) {
+          return { userMessage, replies, failed: { authorId, error: err instanceof Error ? err.message : String(err) } };
+        }
+      }
+    } finally {
+      this.answering.delete(userMessage.id);
+    }
+    return { userMessage, replies, failed: null };
+  }
+
+  /** Stores the founder's message, or finds the one an earlier attempt with the same `clientId` stored. */
+  private storeHumanMessage(
+    initiative: Initiative,
+    input: { text: string; clientId?: string; authorId?: string; authorName?: string },
+  ): StudioMessage {
+    const earlier =
+      input.clientId === undefined
+        ? undefined
+        : this.store.listStudioMessages(initiative.id).find((m) => m.authorKind === 'human' && m.meta.clientId === input.clientId);
+    if (earlier) return earlier;
+    const message = this.store.appendStudioMessage({
+      projectId: initiative.projectId,
       initiativeId: initiative.id,
       authorId: input.authorId ?? 'human:local',
       authorKind: 'human',
       authorName: input.authorName ?? 'Founder',
       text: input.text.trim(),
-      meta: { phase: initiative.phase },
+      meta: { phase: initiative.phase, ...(input.clientId === undefined ? {} : { clientId: input.clientId }) },
     });
-    this.hooks.onMessage?.(project.id, initiative.id, userMessage);
-
-    // Explicit targets, else @mentions, else the current phase's lead.
-    const resolvedTargets = input.targets?.length
-      ? input.targets
-      : this.parseMentions(input.text, PHASE_LEAD[initiative.phase]);
-
-    const replies: StudioMessage[] = [];
-    for (const role of resolvedTargets) {
-      const reply = await this.runSpecialistTurn(project.id, initiative, role);
-      replies.push(reply);
-    }
-
-    return { userMessage, replies };
+    this.hooks.onMessage?.(initiative.projectId, initiative.id, message);
+    return message;
   }
 
   private parseMentions(text: string, fallback: StudioRole): StudioRole[] {
@@ -373,6 +461,8 @@ export class StudioService {
     projectId: string,
     initiative: Initiative,
     role: 'pm' | 'architect' | 'designer',
+    turn: Turn,
+    replyTo: string,
   ): Promise<StudioMessage> {
     const project = this.store.getProject(projectId)!;
     const { provider, model } = this.resolveRole(projectId, role);
@@ -432,7 +522,7 @@ export class StudioService {
       content: `[${m.authorName}${m.role ? ` (${m.role})` : ''}]: ${m.text}`,
     }));
 
-    const authorId = `agent:${role}`;
+    const { authorId } = turn;
     const mcp =
       this.createMcpSession && tier === 'managed_cli'
         ? this.createMcpSession({ projectId, initiativeId: initiative.id, actor: authorId })
@@ -514,7 +604,8 @@ export class StudioService {
             },
           },
         ],
-        onTextDelta: (delta) => this.hooks.onDelta?.(projectId, initiative.id, authorId, delta),
+        onTextDelta: (delta) => this.hooks.onDelta?.(projectId, turn, delta),
+        onToolEvent: this.toolEvents(projectId, turn),
       });
     } finally {
       mcp?.close();
@@ -584,6 +675,7 @@ export class StudioService {
       text: result.text,
       meta: {
         phase: initiative.phase,
+        replyTo,
         sessionId: session.id,
         usage: result.usage,
         receipt: buildTurnReceipt(result, session.id, carried.note),
@@ -633,8 +725,7 @@ export class StudioService {
     project: Project;
     initiative: Initiative;
     agentRole: string;
-    /** Author id the streamed deltas (and the resulting message) belong to, e.g. `agent:architect`. */
-    authorId: string;
+    turn: Turn;
     provider: ProviderKind;
     model: string;
     systemPrompt: string;
@@ -668,7 +759,7 @@ export class StudioService {
       cwd: project.repoPath,
       permissionPolicy: 'read_only',
       apiKeys: this.getApiKeys(),
-      onTextDelta: (delta) => this.hooks.onDelta?.(project.id, initiative.id, input.authorId, delta),
+      onToolEvent: this.toolEvents(project.id, input.turn),
     });
 
     if (this.store.listContextItems(session.id, session.epoch).length === 0) {
@@ -712,11 +803,12 @@ export class StudioService {
    * One model call at a time writes a plan, from reading it to applying the answer. Edits, approval and other
    * calls are refused meanwhile, so a late answer can never undo an approval or overwrite an edit.
    */
-  private async writingPlan<T>(initiativeId: string, call: () => Promise<T>): Promise<T> {
+  private async writingPlan<T>(initiativeId: string, call: (open: { initiative: Initiative; project: Project }) => Promise<T>): Promise<T> {
     this.assertPlanFree(initiativeId);
+    const open = this.requireOpenInitiative(initiativeId);
     this.planWriters.add(initiativeId);
     try {
-      return await call();
+      return await call(open);
     } finally {
       this.planWriters.delete(initiativeId);
     }
@@ -820,11 +912,16 @@ export class StudioService {
 
   /** Phase 1: one call producing a Scope Brief that covers all six ideation bases. */
   async draftScope(initiativeId: string): Promise<{ initiative: Initiative; brief: ScopeBrief; message: StudioMessage }> {
-    return this.writingPlan(initiativeId, () => this.draftScopeNow(initiativeId));
+    return this.writingPlan(initiativeId, ({ initiative, project }) =>
+      this.inTurn(initiative, 'agent:pm', 'structured', (turn) => this.runScopeTurn(initiative, project, turn)),
+    );
   }
 
-  private async draftScopeNow(initiativeId: string): Promise<{ initiative: Initiative; brief: ScopeBrief; message: StudioMessage }> {
-    const { initiative, project } = this.requireOpenInitiative(initiativeId);
+  private async runScopeTurn(
+    initiative: Initiative,
+    project: Project,
+    turn: Turn,
+  ): Promise<{ initiative: Initiative; brief: ScopeBrief; message: StudioMessage }> {
     const { provider, model } = this.resolveRole(project.id, 'pm');
 
     const transcript = this.discoveryMessages(initiative.id)
@@ -846,7 +943,7 @@ export class StudioService {
       project,
       initiative,
       agentRole: 'studio:scope',
-      authorId: 'agent:pm',
+      turn,
       provider,
       model,
       systemPrompt: SCOPE_BRIEF_PROMPT,
@@ -921,14 +1018,24 @@ export class StudioService {
     initiativeId: string,
     opts: { secondOpinion?: boolean } = {},
   ): Promise<{ initiative: Initiative; draft: ArchitectureDraft; messages: StudioMessage[]; secondOpinion: SecondOpinion | null }> {
-    return this.writingPlan(initiativeId, () => this.draftArchitectureNow(initiativeId, opts));
+    return this.writingPlan(initiativeId, async ({ initiative, project }) => {
+      const drafted = await this.inTurn(initiative, 'agent:architect', 'structured', (turn) => this.runArchitectureTurn(initiative, project, turn));
+      if (opts.secondOpinion !== true) return { ...drafted, messages: [drafted.message], secondOpinion: null };
+      const second = await this.secondOpinionNow(drafted.initiative, project);
+      return {
+        initiative: second.initiative,
+        draft: second.initiative.architectureDraft!,
+        messages: [drafted.message, second.message],
+        secondOpinion: second.secondOpinion,
+      };
+    });
   }
 
-  private async draftArchitectureNow(
-    initiativeId: string,
-    opts: { secondOpinion?: boolean },
-  ): Promise<{ initiative: Initiative; draft: ArchitectureDraft; messages: StudioMessage[]; secondOpinion: SecondOpinion | null }> {
-    const { initiative, project } = this.requireOpenInitiative(initiativeId);
+  private async runArchitectureTurn(
+    initiative: Initiative,
+    project: Project,
+    turn: Turn,
+  ): Promise<{ initiative: Initiative; draft: ArchitectureDraft; message: StudioMessage }> {
     const { provider, model } = this.resolveRole(project.id, 'architect');
 
     // Slim carry-forward: the brief replaces the discovery transcript.
@@ -971,7 +1078,7 @@ export class StudioService {
       project,
       initiative,
       agentRole: 'studio:architecture',
-      authorId: 'agent:architect',
+      turn,
       provider,
       model,
       systemPrompt: ARCHITECTURE_DRAFT_PROMPT,
@@ -1045,15 +1152,7 @@ export class StudioService {
     });
     this.hooks.onMessage?.(project.id, initiative.id, message);
     this.hooks.onInitiativeUpdated?.(project.id, initiative.id);
-
-    if (opts.secondOpinion !== true) return { initiative: updated, draft, messages: [message], secondOpinion: null };
-    const second = await this.runSecondOpinionNow(initiative.id);
-    return {
-      initiative: second.initiative,
-      draft: second.initiative.architectureDraft!,
-      messages: [message, second.message],
-      secondOpinion: second.secondOpinion,
-    };
+    return { initiative: updated, draft, message };
   }
 
   private secondOpinionDecisionIds(initiativeId: string): string[] {
@@ -1069,13 +1168,24 @@ export class StudioService {
    * decisions for real forks and for coupling.
    */
   async runSecondOpinion(initiativeId: string): Promise<{ initiative: Initiative; secondOpinion: SecondOpinion; message: StudioMessage }> {
-    return this.writingPlan(initiativeId, () => this.runSecondOpinionNow(initiativeId));
+    return this.writingPlan(initiativeId, ({ initiative, project }) => this.secondOpinionNow(initiative, project));
   }
 
-  private async runSecondOpinionNow(initiativeId: string): Promise<{ initiative: Initiative; secondOpinion: SecondOpinion; message: StudioMessage }> {
-    const { initiative, project } = this.requireOpenInitiative(initiativeId);
+  private async secondOpinionNow(
+    initiative: Initiative,
+    project: Project,
+  ): Promise<{ initiative: Initiative; secondOpinion: SecondOpinion; message: StudioMessage }> {
     const draft = initiative.architectureDraft;
     assert(draft, 'NO_ARCHITECTURE_DRAFT', 'Draft the Architecture before asking for a Second Opinion');
+    return this.inTurn(initiative, 'agent:second_opinion', 'structured', (turn) => this.runSecondOpinionTurn(initiative, project, draft, turn));
+  }
+
+  private async runSecondOpinionTurn(
+    initiative: Initiative,
+    project: Project,
+    draft: ArchitectureDraft,
+    turn: Turn,
+  ): Promise<{ initiative: Initiative; secondOpinion: SecondOpinion; message: StudioMessage }> {
     const lead = this.resolveRole(project.id, 'architect');
     const auditor = this.pickCrossFamilyChallenger(project.id, lead.provider);
 
@@ -1093,7 +1203,7 @@ export class StudioService {
       project,
       initiative,
       agentRole: 'studio:second-opinion',
-      authorId: 'agent:second_opinion',
+      turn,
       provider: auditor.provider,
       model: auditor.model,
       systemPrompt: SECOND_OPINION_PROMPT,
@@ -1318,18 +1428,19 @@ export class StudioService {
 
   /** Run Felix Rieseberg's 4-step "Deeper, Not Bigger" framing pass + Verification Oracle extraction. */
   async runDeepenPass(initiativeId: string): Promise<{ initiative: Initiative; analysis: DeepenAnalysis }> {
-    return this.writingPlan(initiativeId, () => this.runDeepenPassNow(initiativeId));
+    return this.writingPlan(initiativeId, ({ initiative, project }) =>
+      this.inTurn(initiative, 'agent:pm', 'structured', (turn) => this.runDeepenTurn(initiative, project, turn)),
+    );
   }
 
-  private async runDeepenPassNow(initiativeId: string): Promise<{ initiative: Initiative; analysis: DeepenAnalysis }> {
-    const { initiative, project } = this.requireOpenInitiative(initiativeId);
+  private async runDeepenTurn(initiative: Initiative, project: Project, turn: Turn): Promise<{ initiative: Initiative; analysis: DeepenAnalysis }> {
     const { provider, model } = this.resolveRole(project.id, 'pm');
 
     const { result, sessionId } = await this.runStructuredTurn({
       project,
       initiative,
       agentRole: 'studio:deepen',
-      authorId: 'agent:pm',
+      turn,
       provider,
       model,
       systemPrompt: DEEPEN_PROMPT,
@@ -1377,11 +1488,12 @@ export class StudioService {
 
   /** Run Cross-Family MIT Axiomatic Design Matrix + Simplicity Challenge Pass. */
   async runChallengePass(initiativeId: string): Promise<{ initiative: Initiative; report: ChallengeReport }> {
-    return this.writingPlan(initiativeId, () => this.runChallengePassNow(initiativeId));
+    return this.writingPlan(initiativeId, ({ initiative, project }) =>
+      this.inTurn(initiative, 'agent:architect', 'structured', (turn) => this.runChallengeTurn(initiative, project, turn)),
+    );
   }
 
-  private async runChallengePassNow(initiativeId: string): Promise<{ initiative: Initiative; report: ChallengeReport }> {
-    const { initiative, project } = this.requireOpenInitiative(initiativeId);
+  private async runChallengeTurn(initiative: Initiative, project: Project, turn: Turn): Promise<{ initiative: Initiative; report: ChallengeReport }> {
     const lead = this.resolveRole(project.id, 'pm');
     const challenger = this.pickCrossFamilyChallenger(project.id, lead.provider);
 
@@ -1403,6 +1515,7 @@ export class StudioService {
       cwd: project.repoPath,
       permissionPolicy: 'read_only',
       apiKeys: this.getApiKeys(),
+      onToolEvent: this.toolEvents(project.id, turn),
     });
 
     // Never let a same-family or simulated challenge pass itself off as a cross-family gate.

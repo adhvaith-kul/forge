@@ -20,12 +20,13 @@ import type { PanelHost } from './panel/types.ts';
 import { usePanels } from './panel/usePanels.ts';
 import { isWide } from './panel/useWide.ts';
 import { fullestSession } from './shell/contextFill.ts';
-import { openInbox } from './shell/lists.ts';
+import { groupInitiatives, openInbox } from './shell/lists.ts';
 import { paletteCommands } from './shell/paletteCommands.tsx';
 import { docKey, resolveSelection, type Selection } from './shell/selection.ts';
 import type { NavSpace } from './shell/spaces.ts';
 import { useFormDialog } from './shell/useFormDialog.ts';
 import { useProjectData } from './shell/useProjectData.ts';
+import { useLive } from './live.ts';
 import { SPACES, isTypingTarget } from './workbench.ts';
 
 const THEME_KEY = 'al.theme';
@@ -95,6 +96,7 @@ export function App() {
   } = useProjectData(setToast);
   const { initiatives, tasks, inbox, docs, mockups, sessions, observability } = data;
   const projectId = project?.id ?? null;
+  const turns = useLive((s) => s.turns);
   const { show: showProjectForm } = projectForm;
   const desktopSidebarRef = useRef<HTMLDivElement>(null);
   const collapseButtonRef = useRef<HTMLButtonElement>(null);
@@ -130,7 +132,14 @@ export function App() {
     return () => mq.removeEventListener('change', onChange);
   }, []);
 
-  const resolved = (target: NavSpace) => resolveSelection(target, selection[target], data);
+  const resolved = (target: NavSpace) => resolveSelection(target, selection[target], { ...data, turns });
+
+  // Studio's default stays chosen once shown: its list is ordered by state, and a state change must not move
+  // the view to another initiative.
+  const studioShown = space === 'studio' && scoped ? resolved('studio') : null;
+  useEffect(() => {
+    if (studioShown !== null) setSelection((cur) => (cur.studio === studioShown ? cur : { ...cur, studio: studioShown }));
+  }, [studioShown]);
 
   // ---- Workbench navigation -------------------------------------------------
 
@@ -293,7 +302,8 @@ export function App() {
       case 'studio':
         list = (
           <StudioList
-            initiatives={initiatives}
+            groups={groupInitiatives(initiatives, tasks, inbox, turns, docs)}
+            turns={turns}
             selectedId={resolved('studio')}
             onSelect={choose}
             onNew={() => {

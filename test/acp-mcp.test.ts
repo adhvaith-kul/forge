@@ -111,6 +111,27 @@ test('ACP: permission negotiation, streamed updates, and MCP server hand-off ove
   assert.ok(prompt.includes('SYS') && prompt.includes('first') && prompt.includes('second'));
 });
 
+test('ACP: a tool call keeps its name when later updates leave out the title, and a failed one ends too', async () => {
+  const app = agent({ name: 'untitled-updates' })
+    .onRequest('initialize', () => ({ protocolVersion: PROTOCOL_VERSION, agentCapabilities: {} }))
+    .onRequest('session/new', () => ({ sessionId: 'sess-1' }))
+    .onRequest('session/prompt', async (ctx) => {
+      const { sessionId } = ctx.params;
+      const update = (u: Record<string, unknown>) => ctx.client.notify('session/update', { sessionId, update: u } as never);
+      await update({ sessionUpdate: 'tool_call', toolCallId: 'tc-1', title: 'Read file', status: 'pending' });
+      await update({ sessionUpdate: 'tool_call', toolCallId: 'tc-2', title: 'Search', status: 'pending' });
+      await update({ sessionUpdate: 'tool_call_update', toolCallId: 'tc-1', status: 'in_progress' });
+      await update({ sessionUpdate: 'tool_call_update', toolCallId: 'tc-1', status: 'completed' });
+      await update({ sessionUpdate: 'tool_call_update', toolCallId: 'tc-2', status: 'failed' });
+      await update({ sessionUpdate: 'tool_call', toolCallId: 'tc-3', title: 'List', status: 'completed' });
+      return { stopReason: 'end_turn' };
+    });
+  const tools: string[] = [];
+  const out = await runAcpClientTurn(app, turnRequest({ onToolEvent: (e) => tools.push(`${e.phase}:${e.name}`) }), '/tmp');
+  assert.deepEqual(tools, ['start:Read file', 'start:Search', 'end:Read file', 'end:Search', 'start:List', 'end:List']);
+  assert.deepEqual(out.toolCalls.map((t) => [t.name, t.result]), [['Read file', 'completed'], ['Search', 'failed'], ['List', 'completed']]);
+});
+
 test('ACP: externalSessionId resumes the session and sends only the newest message', async () => {
   const fake = makeFakeAcpAgent({ resume: true });
   const out = await runAcpClientTurn(fake.app, turnRequest({ externalSessionId: 'sess-prev' }), '/tmp');
