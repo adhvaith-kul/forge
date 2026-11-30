@@ -1,0 +1,112 @@
+import { z } from 'zod';
+
+/** Bounds for the persistent task event log (TigerStyle: nothing is unbounded). */
+export const TASK_EVENT_LIMITS = {
+  maxText: 4_000,
+  /** Newest events kept per task; older ones are dropped. */
+  maxPerTask: 5_000,
+  maxPage: 1_000,
+  /** The worker's text is written as one `agent_text` event per this many ms or chars, whichever comes first. */
+  agentTextMs: 1_000,
+  agentTextChars: 2_000,
+  maxToolName: 200,
+} as const;
+
+/** `text` cut to `max` characters, ending in `…` when cut, and never through a surrogate pair. */
+export function clipText(text: string, max: number): string {
+  if (text.length <= max) return text;
+  return `${text.slice(0, safeCut(text, max - 1))}…`;
+}
+
+/** The largest index ≤ `at` that does not leave half of a surrogate pair at the end. */
+export function safeCut(text: string, at: number): number {
+  const code = text.charCodeAt(at - 1);
+  return code >= 0xd800 && code <= 0xdbff ? at - 1 : at;
+}
+
+export const TaskEventLevelSchema = z.enum(['info', 'warn', 'error']);
+export type TaskEventLevel = z.infer<typeof TaskEventLevelSchema>;
+
+const base = {
+  id: z.string().min(1),
+  projectId: z.string().min(1),
+  taskId: z.string().min(1),
+  /** Position in the task's log: 1, 2, 3… without gaps. */
+  seq: z.number().int().positive(),
+  /** Which run of the task wrote it: 1 for the first recorded run. 0 = outside any recorded run. */
+  run: z.number().int().nonnegative(),
+  at: z.string().min(1),
+  level: TaskEventLevelSchema,
+  text: z.string().max(TASK_EVENT_LIMITS.maxText),
+};
+
+function eventOf<K extends string, D extends z.ZodType>(kind: K, data: D) {
+  return z.object({ ...base, kind: z.literal(kind), data });
+}
+
+const NoData = z.object({}).strict();
+
+export const TaskEventSchema = z.discriminatedUnion('kind', [
+  /** The run was accepted. `reason` is what asked for it; `inboxId` the Inbox item that did, if any. */
+  eventOf(
+    'run_started',
+    z.object({
+      reason: z.enum(['run', 'retry', 'changes']),
+      inboxId: z.string().nullable(),
+      provider: z.string(),
+      model: z.string(),
+    }),
+  ),
+  eventOf('log', NoData),
+  eventOf('tool', z.object({ name: z.string(), phase: z.enum(['start', 'end']) })),
+  /** A piece of the worker's own text, in order. */
+  eventOf('agent_text', NoData),
+  eventOf('commit', z.object({ sha: z.string().nullable(), committed: z.boolean(), files: z.number().int().nonnegative() })),
+  /** One per check. */
+  eventOf(
+    'verification',
+    z.object({
+      command: z.string(),
+      checkKind: z.enum(['shell', 'http', 'playwright', 'devtools']),
+      passed: z.boolean(),
+      skipped: z.boolean(),
+      exitCode: z.number().int(),
+      vaultHandle: z.string().nullable(),
+      durationMs: z.number(),
+    }),
+  ),
+  eventOf('diffmap', z.object({ nodes: z.number().int().nonnegative() })),
+  eventOf(
+    'review',
+    z.object({
+      reviewId: z.string(),
+      verdict: z.enum(['approve', 'request_changes', 'flag_human']),
+      provider: z.string(),
+      model: z.string(),
+      family: z.string(),
+      findings: z.number().int().nonnegative(),
+    }),
+  ),
+  eventOf('pr', z.object({ action: z.enum(['opened', 'pushed']), number: z.number().int().positive(), url: z.string().nullable() })),
+  /** A sign-off or blocker was raised in the Inbox. How it was resolved is on the Inbox item itself. */
+  eventOf('signoff', z.object({ inboxId: z.string(), itemKind: z.enum(['signoff', 'blocker']) })),
+  /** Written with the `run_started` of the run it asked for. The comments it sent carry that run in `sentRun`. */
+  eventOf('changes_requested', z.object({ inboxId: z.string().nullable(), note: z.string().max(TASK_EVENT_LIMITS.maxText).nullable() })),
+  eventOf('merged', z.object({ mode: z.enum(['github', 'local', 'none']), headSha: z.string().nullable(), override: z.boolean() })),
+  /** The run ended without a reviewed result; the task is blocked. `phase` is where it ended. */
+  eventOf('failed', z.object({ phase: z.string() })),
+]);
+export type TaskEvent = z.infer<typeof TaskEventSchema>;
+export type TaskEventKind = TaskEvent['kind'];
+
+/** What a writer provides; the log assigns id, seq and time. */
+type InputOf<E> = E extends TaskEvent ? { kind: E['kind']; text: string; data: E['data']; level?: TaskEventLevel } : never;
+export type TaskEventInput = InputOf<TaskEvent>;
+
+/** `GET /api/tasks/:id/events`: oldest first. `firstSeq`/`lastSeq` bound the whole log (0 when empty). */
+export interface TaskEventPage {
+  events: TaskEvent[];
+  hasMore: boolean;
+  firstSeq: number;
+  lastSeq: number;
+}

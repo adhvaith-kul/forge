@@ -2,18 +2,21 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { WORKTREES_DIRNAME } from '#git';
 
 /**
  * A real, runnable PulseMetrics git repository for `npm run dev:demo`.
  *
  * `main` holds the first drafts (linkable session hash, unordered funnel counts) plus the synced
- * `.assembly-line/` Blueprint. The feature branch {@link DEMO_BRANCH} carries one real commit that
- * hardens all three files; its SHA is what the seeded `pr_open` task records, so approving the merge
- * in the UI performs a genuine local `git merge` into `main`.
+ * `.assembly-line/` Blueprint. The feature branch {@link DEMO_BRANCH} carries two real commits (one per
+ * run of the seeded task) that harden all three files; its head SHA is what the seeded `pr_open` task
+ * records, so approving the merge in the UI performs a genuine local `git merge` into `main`. The branch
+ * is checked out in a task worktree, as it would be after a real run.
  */
 export const DEMO_BRANCH = 'al/funnel-query-engine';
 export const DEMO_REPO_DIRNAME = 'pulsemetrics';
 const DEMO_REPOS_DIRNAME = 'demo-repos';
+const DEMO_WORKTREE = 'funnel-query-engine';
 
 // ---------------------------------------------------------------------------
 // File contents
@@ -27,7 +30,7 @@ const PACKAGE_JSON = `${JSON.stringify(
     description: 'Privacy-first product analytics for solo founders: no cookies, no third-party scripts.',
     type: 'module',
     engines: { node: '>=22.13' },
-    scripts: { test: 'node --test' },
+    scripts: { test: 'node --test', preview: 'node scripts/serve.js --port 3000' },
     license: 'MIT',
   },
   null,
@@ -299,6 +302,65 @@ test('queryFunnel over 20k events stays well under the latency budget', () => {
 /** Number of `test(...)` cases in the branch's suite, used for the seeded verification summary. */
 export const DEMO_BRANCH_TEST_COUNT = (FUNNEL_TEST_V2.match(/^test\(/gm) ?? []).length;
 
+const SERVE_JS = `import { readFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+
+/** Every file this preview serves. Anything else is a 404. */
+const PAGES = {
+  '/': ['public/index.html', 'text/html; charset=utf-8'],
+  '/style.css': ['public/style.css', 'text/css; charset=utf-8'],
+};
+
+const flag = process.argv.indexOf('--port');
+const port = Number(flag >= 0 ? process.argv[flag + 1] : process.env.PORT);
+
+createServer(async (req, res) => {
+  const page = PAGES[new URL(req.url ?? '/', 'http://localhost').pathname];
+  console.log(\`\${req.method} \${req.url} \${page ? 200 : 404}\`);
+  if (!page) {
+    res.writeHead(404, { 'content-type': 'text/plain' }).end('Not found');
+    return;
+  }
+  const [file, type] = page;
+  res.writeHead(200, { 'content-type': type }).end(await readFile(new URL(\`../\${file}\`, import.meta.url)));
+}).listen(port, '127.0.0.1', () => console.log(\`PulseMetrics preview on http://127.0.0.1:\${port}\`));
+`;
+
+const INDEX_HTML = `<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>PulseMetrics</title>
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body>
+    <main>
+      <h1>Checkout funnel</h1>
+      <p>Last 7 days</p>
+      <ol>
+        <li><span>Landing visit</span><b>4,210</b><meter max="100" value="100"></meter></li>
+        <li><span>Started signup</span><b>1,180</b><meter max="100" value="28"></meter></li>
+        <li><span>Activated project</span><b>542</b><meter max="100" value="12.9"></meter></li>
+        <li><span>Paid upgrade</span><b>118</b><meter max="100" value="2.8"></meter></li>
+      </ol>
+    </main>
+  </body>
+</html>
+`;
+
+const STYLE_CSS = `body { margin: 0; font: 15px/1.5 system-ui, sans-serif; color: #1b1918; background: #faf9f7; }
+main { max-width: 560px; margin: 48px auto; padding: 0 24px; }
+h1 { margin: 0; font-size: 20px; }
+p { margin: 4px 0 24px; color: #6b6762; }
+ol { margin: 0; padding: 0; list-style: none; display: grid; gap: 16px; }
+li { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; }
+meter { grid-column: 1 / -1; width: 100%; }
+`;
+
+/** The preview settings of the demo project: runs offline, from any worktree of the repo. */
+export const DEMO_PREVIEW = { command: 'node scripts/serve.js --port {port}', path: '/' };
+
 /** Source files, by repo-relative path, on `main` and on the feature branch. */
 export const MAIN_FILES: Record<string, string> = {
   'package.json': PACKAGE_JSON,
@@ -307,7 +369,13 @@ export const MAIN_FILES: Record<string, string> = {
   'src/ingest/session-hash.js': SESSION_HASH_V1,
   'src/db/funnel-query.js': FUNNEL_QUERY_V1,
   'test/funnel.test.js': FUNNEL_TEST_V1,
+  'scripts/serve.js': SERVE_JS,
+  'public/index.html': INDEX_HTML,
+  'public/style.css': STYLE_CSS,
 };
+
+/** What the branch's first commit changed. */
+const FIRST_RUN_FILES: Record<string, string> = { 'src/db/funnel-query.js': FUNNEL_QUERY_V2 };
 
 export const BRANCH_FILES: Record<string, string> = {
   'src/ingest/session-hash.js': SESSION_HASH_V2,
@@ -394,6 +462,9 @@ function isReusable(repoPath: string): boolean {
   if (tryGit(repoPath, ['rev-parse', '--abbrev-ref', 'HEAD']) !== 'main') return false;
   if (tryGit(repoPath, ['rev-parse', '--verify', `${DEMO_BRANCH}^{commit}`]) === null) return false;
   if (tryGit(repoPath, ['status', '--porcelain']) !== '') return false;
+  // Built by an earlier version: one commit on the branch, and no preview to run.
+  if (tryGit(repoPath, ['cat-file', '-e', `${DEMO_BRANCH}:scripts/serve.js`]) === null) return false;
+  if (tryGit(repoPath, ['rev-list', '--count', `main..${DEMO_BRANCH}`]) !== '2') return false;
   // `merge-base --is-ancestor` exits 0 when the branch is already in main.
   return tryGit(repoPath, ['merge-base', '--is-ancestor', DEMO_BRANCH, 'main']) === null;
 }
@@ -402,7 +473,11 @@ export interface DemoRepo {
   repoPath: string;
   branch: string;
   baseSha: string;
+  /** The branch's first commit (run 1). */
+  firstSha: string;
+  /** The branch's head (run 2). */
   headSha: string;
+  worktreePath: string;
 }
 
 /**
@@ -427,6 +502,14 @@ export function ensureDemoRepo(repoPath: string, writeBlueprint: (repoPath: stri
     git(repoPath, ['commit', '-q', '-m', 'PulseMetrics: collector drafts, funnel counts, Assembly Line Blueprint']);
 
     git(repoPath, ['switch', '-q', '-c', DEMO_BRANCH]);
+    writeFiles(repoPath, FIRST_RUN_FILES);
+    git(repoPath, ['add', '-A']);
+    git(
+      repoPath,
+      ['commit', '-q', '-m', 'Ordered 2-5 step funnel query\n\n- funnel-query: strict step order, 2..5 distinct steps asserted, conversion and drop-off'],
+      WORKER,
+      '2026-11-21T14:05:00Z',
+    );
     writeFiles(repoPath, BRANCH_FILES);
     git(repoPath, ['add', '-A']);
     git(
@@ -435,9 +518,8 @@ export function ensureDemoRepo(repoPath: string, writeBlueprint: (repoPath: stri
         'commit',
         '-q',
         '-m',
-        'Daily-salted session hash and ordered 2-5 step funnel query\n\n' +
+        'Daily-salted session hash and ground-truth tests\n\n' +
           '- session-hash: HMAC keyed by a per-UTC-day salt; unlinkable across days\n' +
-          '- funnel-query: strict step order, 2..5 distinct steps asserted, conversion and drop-off\n' +
           '- tests: rotation, bounds, deep-link ordering, empty window, 20k-event latency',
       ],
       WORKER,
@@ -445,10 +527,22 @@ export function ensureDemoRepo(repoPath: string, writeBlueprint: (repoPath: stri
     );
     git(repoPath, ['switch', '-q', 'main']);
   }
+  // Where the worker left its branch: "Open in editor" and the app preview work from it, Merge removes it.
+  const worktreePath = path.join(repoPath, WORKTREES_DIRNAME, DEMO_WORKTREE);
+  if (!fs.existsSync(worktreePath)) {
+    const exclude = path.join(repoPath, '.git', 'info', 'exclude');
+    fs.mkdirSync(path.dirname(exclude), { recursive: true });
+    const line = `/${WORKTREES_DIRNAME}/`;
+    if (!fs.existsSync(exclude) || !fs.readFileSync(exclude, 'utf8').split('\n').includes(line)) fs.appendFileSync(exclude, `\n${line}\n`);
+    git(repoPath, ['worktree', 'prune']);
+    git(repoPath, ['worktree', 'add', '-q', worktreePath, DEMO_BRANCH]);
+  }
   return {
     repoPath,
     branch: DEMO_BRANCH,
     baseSha: git(repoPath, ['rev-parse', 'main']),
+    firstSha: git(repoPath, ['rev-parse', `${DEMO_BRANCH}~1`]),
     headSha: git(repoPath, ['rev-parse', DEMO_BRANCH]),
+    worktreePath,
   };
 }
