@@ -76,7 +76,10 @@ export interface BuildHooks {
   onTaskEvent?: (projectId: string, taskId: string, event: TaskEvent) => void;
 }
 
-/** What asked for a run. Only `changes` (Request Changes, rework) sends the open review comments along. */
+/**
+ * What asked for a run. Only `changes` (Request Changes, rework) sends the open review comments along. A plain run
+ * of a task that still owes its worker feedback (see `OwedFeedback`) sends that again.
+ */
 export type RunRequest =
   | { reason: 'run' }
   | {
@@ -387,6 +390,9 @@ export class BuildOrchestrator {
           data: { reason: request.reason, inboxId, provider: worker.provider, model: worker.model },
         }),
       );
+      if (request.reason !== 'run') {
+        this.store.setOwedFeedback(task.id, { run, reason: request.reason, inboxId, note: request.note?.trim() || null });
+      }
       return { run, events, started: this.store.updateTask(task.id, { status: 'building', blockedReason: null })! };
     });
     const active: ActiveRun = { run, request, commentsTaken: false };
@@ -497,9 +503,11 @@ export class BuildOrchestrator {
 
     // From here to the worker's turn nothing is awaited: the comments read here are exactly the ones that are
     // marked sent, with exactly the text the worker gets.
-    const comments = active.request.reason === 'changes' ? this.store.comments.list(task.id, 'open') : [];
-    const feedback =
-      active.request.reason === 'run' ? '' : this.buildFeedback(initial, active.request.reason, active.request.item, active.request.note, comments);
+    const owed = this.store.getOwedFeedback(task.id);
+    const againFrom = owed !== null && owed.run !== active.run ? owed.run : null;
+    const comments = owed?.reason === 'changes' ? this.store.comments.toSend(task.id, againFrom) : [];
+    const feedback = owed ? this.buildFeedback(initial, owed.reason, owed.inboxId ? (this.store.getInboxItem(owed.inboxId) ?? null) : null, owed.note, comments) : '';
+    if (owed && againFrom !== null) log(`Sending the feedback of run ${againFrom} again: its worker did not finish.`);
 
     const brief = [
       `# Task: ${task.title} (${task.track} track)`,
@@ -550,7 +558,10 @@ export class BuildOrchestrator {
     let workerActive = false;
     let workerRes: RuntimeTurnResult;
     try {
-      this.store.comments.markSent(commentIds, active.run);
+      this.store.transaction(() => {
+        this.store.comments.markSent(commentIds, active.run, againFrom);
+        if (owed) this.store.setOwedFeedback(task.id, { ...owed, run: active.run });
+      });
       active.commentsTaken = true;
       if (commentIds.length > 0) {
         log(`Sent ${commentIds.length} review comment(s) to the worker.`);
@@ -593,6 +604,7 @@ export class BuildOrchestrator {
       mcp?.close();
       runLog.endAgent();
     }
+    this.store.setOwedFeedback(task.id, null);
     if (workerRes.externalSessionId) {
       this.store.updateSession(session.id, { externalSessionId: workerRes.externalSessionId });
     }

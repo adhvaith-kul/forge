@@ -110,3 +110,17 @@ export interface TaskEventPage {
   firstSeq: number;
   lastSeq: number;
 }
+
+/**
+ * Feedback a run was accepted with and whose worker has not finished its turn with it yet. The task's next run
+ * sends it again, whatever starts that run, so an early failure or a restart never loses a request.
+ */
+export const OwedFeedbackSchema = z.object({
+  /** The run that took the open comments last (they carry it in `sentRun`). */
+  run: z.number().int().positive(),
+  reason: z.enum(['retry', 'changes']),
+  /** The Inbox item it came from; null when the sign-off had been dismissed. */
+  inboxId: z.string().nullable(),
+  note: z.string().nullable(),
+});
+export type OwedFeedback = z.infer<typeof OwedFeedbackSchema>;

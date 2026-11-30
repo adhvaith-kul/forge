@@ -134,14 +134,22 @@ export class ReviewCommentStore {
     });
   }
 
-  /** Marks exactly these open comments as sent with `run`. */
-  markSent(ids: readonly string[], run: number): void {
+  /** What a run sends: the open comments, and (`againFrom`) the ones an earlier run took whose worker did not finish. */
+  toSend(taskId: string, againFrom: number | null): ReviewComment[] {
+    return this.list(taskId).filter((c) => c.status === 'open' || (c.status === 'sent' && againFrom !== null && c.sentRun === againFrom));
+  }
+
+  /** Marks exactly these comments (see {@link toSend}) as sent with `run`. */
+  markSent(ids: readonly string[], run: number, againFrom: number | null = null): void {
     tx(this.db, () => {
       const now = nowIso();
       for (const id of ids) {
         const res = this.db
-          .prepare("UPDATE review_comments SET status = 'sent', sent_run = ?, updated_at = ? WHERE id = ? AND status = 'open'")
-          .run(run, now, id);
+          .prepare(
+            `UPDATE review_comments SET status = 'sent', sent_run = ?, updated_at = ?
+             WHERE id = ? AND (status = 'open' OR (status = 'sent' AND sent_run = ?))`,
+          )
+          .run(run, now, id, againFrom);
         assert(Number(res.changes) === 1, 'COMMENT_NOT_OPEN', `Comment ${id} is not open`);
       }
     });
