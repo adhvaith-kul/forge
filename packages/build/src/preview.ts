@@ -3,7 +3,8 @@ import { stripVTControlCharacters } from 'node:util';
 import { existingTaskWorktree, scrubbedEnv } from '#git';
 import { InvariantError, PREVIEW_LIMITS, PREVIEW_PORT_TOKEN, assert, clipText, type PreviewInfo, type PreviewStatus } from '#shared';
 import type { Store } from '#store';
-import { acceptingHost, reserveLoopbackPort } from './loopback-port.ts';
+import { portOwner, type PortOwner } from './listener-owner.ts';
+import { LOOPBACK_HOSTS, accepts, reserveLoopbackPort, type LoopbackHost } from './loopback-port.ts';
 import { SupervisedApp } from './supervised-app.ts';
 import { splitCommandSafe } from './verifier.ts';
 
@@ -53,10 +54,15 @@ interface Entry {
   readonly markGone: () => void;
   windDown: Promise<void> | null;
   outputTimer: NodeJS.Timeout | null;
+  /** Runs out when it is still starting at its deadline. */
+  startTimer: NodeJS.Timeout | null;
+  /** What it was waiting for when last looked at. */
+  notReady: string;
 }
 
 export interface PreviewTimeLimits {
   readyTimeoutMs: number;
+  answerTimeoutMs: number;
   readyPollMs: number;
   killGraceMs: number;
 }
@@ -68,6 +74,8 @@ export interface PreviewManagerDeps {
   onUpdated?: (preview: PreviewInfo) => void;
   /** Shorter limits for tests. */
   limits?: Partial<PreviewTimeLimits>;
+  /** Injectable for tests. */
+  portOwner?: (port: number, host: LoopbackHost, group: number) => Promise<PortOwner>;
 }
 
 /**
@@ -81,6 +89,7 @@ export class PreviewManager {
   private readonly isTaskBusy: (taskId: string) => boolean;
   private readonly onUpdated: (preview: PreviewInfo) => void;
   private readonly limits: PreviewTimeLimits;
+  private readonly portOwner: NonNullable<PreviewManagerDeps['portOwner']>;
   private readonly entries = new Map<string, Entry>();
   private disposing: Promise<void> | null = null;
 
@@ -89,6 +98,7 @@ export class PreviewManager {
     this.isTaskBusy = deps.isTaskBusy ?? (() => false);
     this.onUpdated = deps.onUpdated ?? (() => {});
     this.limits = { ...PREVIEW_LIMITS, ...deps.limits };
+    this.portOwner = deps.portOwner ?? portOwner;
   }
 
   get(projectId: string, taskId: string): PreviewInfo {
@@ -183,6 +193,8 @@ export class PreviewManager {
       markGone,
       windDown: null,
       outputTimer: null,
+      startTimer: null,
+      notReady: 'The preview did not start',
     };
     this.entries.delete(taskId); // re-inserted last, so the map stays in start order
     this.entries.set(taskId, entry);
@@ -207,12 +219,15 @@ export class PreviewManager {
       const cwd = existingTaskWorktree(project.repoPath, task.worktreePath);
       assert(cwd, 'WORKTREE_MISSING', 'The worktree is gone');
       const { bin, args } = parsePreviewCommand(settings.command);
+      // One deadline for everything from here until the app itself answers.
+      entry.startTimer = setTimeout(() => this.startupLate(entry), this.limits.readyTimeoutMs);
       app = new SupervisedApp({
         bin,
         args: args.map((a) => a.replaceAll(PREVIEW_PORT_TOKEN, String(port))),
         cwd,
         env: scrubbedEnv({ PORT: String(port) }, { allowGitCredentials: false }),
         graceMs: this.limits.killGraceMs,
+        answerMs: this.limits.answerTimeoutMs,
         onExit: (code, signal) => {
           if (!entry.ending) {
             entry.exitCode = code;
@@ -232,29 +247,49 @@ export class PreviewManager {
     void app.ended.then(() => this.end(entry)); // also when its supervisor is gone without being asked
     const failure = await app.started;
     if (entry.ending) return void this.end(entry);
-    if (failure === null) return void this.waitUntilReady(entry, app, port);
-    this.fail(entry, `Could not start: ${failure}`);
-    await this.end(entry);
+    if (failure !== null) {
+      this.fail(entry, `Could not start: ${failure}`);
+      return this.end(entry);
+    }
+    void this.waitUntilReady(entry, app, port).catch((err: Error) => {
+      if (!entry.ending) this.fail(entry, err.message);
+      void this.end(entry);
+    });
   }
 
+  private startupLate(entry: Entry): void {
+    if (entry.ending || entry.status !== 'starting') return;
+    this.fail(entry, `${entry.notReady} within ${Math.round(this.limits.readyTimeoutMs / 1_000)} s`);
+    void this.end(entry);
+  }
+
+  /** Running means: the app itself (a process of its group) answers on the port. Ends when that is so, or at the deadline. */
   private async waitUntilReady(entry: Entry, app: SupervisedApp, port: number): Promise<void> {
-    const deadline = Date.now() + this.limits.readyTimeoutMs;
+    const nobody = `Nothing accepted connections on port ${port}`;
+    entry.notReady = nobody;
     while (!entry.ending) {
-      const host = await acceptingHost(port);
-      if (entry.ending) return;
-      if (host && app.alive) {
-        entry.status = 'running';
-        entry.url = `http://${host}:${port}${entry.path}`;
-        this.changed(entry);
-        return;
+      let notReady = nobody;
+      for (const host of LOOPBACK_HOSTS) {
+        if (!(await accepts(host, port))) continue;
+        const owner = await this.portOwner(port, host, app.groupId!);
+        if (entry.ending) return;
+        if (owner === 'other') notReady = `Another program answers on port ${port}; the app itself did not listen there`;
+        else if (owner === 'unknown') notReady = `Could not find out who answers on port ${port}`;
+        else if (app.alive) {
+          if (owner === 'unavailable') this.line(entry, `Could not check that the app itself answers on port ${port}: neither lsof nor /proc is available.`);
+          return this.running(entry, host === '::1' ? '[::1]' : host);
+        }
       }
-      if (Date.now() >= deadline) {
-        this.fail(entry, `Nothing accepted connections on port ${port} within ${Math.round(this.limits.readyTimeoutMs / 1_000)} s`);
-        await this.end(entry);
-        return;
-      }
+      entry.notReady = notReady;
       await new Promise((resolve) => setTimeout(resolve, this.limits.readyPollMs));
     }
+  }
+
+  private running(entry: Entry, host: string): void {
+    if (entry.startTimer !== null) clearTimeout(entry.startTimer);
+    entry.status = 'running';
+    entry.url = `http://${host}:${entry.port}${entry.path}`;
+    this.changed(entry);
   }
 
   private fail(entry: Entry, error: string): void {
@@ -282,6 +317,7 @@ export class PreviewManager {
   }
 
   private settle(entry: Entry, status: 'stopped' | 'failed'): void {
+    if (entry.startTimer !== null) clearTimeout(entry.startTimer);
     entry.ending = true;
     entry.alive = false;
     entry.status = status;
@@ -295,10 +331,7 @@ export class PreviewManager {
     if (!stream) return;
     const decoder = new StringDecoder('utf8');
     let partial = '';
-    const push = (raw: string) => {
-      entry.lines.push(clipText(stripVTControlCharacters(raw), PREVIEW_LIMITS.maxLineChars));
-      if (entry.lines.length > PREVIEW_LIMITS.maxLines) entry.lines.splice(0, entry.lines.length - PREVIEW_LIMITS.maxLines);
-    };
+    const push = (raw: string) => this.line(entry, stripVTControlCharacters(raw));
     stream.on('data', (chunk: Buffer) => {
       const parts = (partial + decoder.write(chunk)).split(/\r\n|\n/);
       partial = parts.pop() ?? '';
@@ -315,6 +348,11 @@ export class PreviewManager {
       partial = '';
     });
     stream.on('error', () => {});
+  }
+
+  private line(entry: Entry, text: string): void {
+    entry.lines.push(clipText(text, PREVIEW_LIMITS.maxLineChars));
+    if (entry.lines.length > PREVIEW_LIMITS.maxLines) entry.lines.splice(0, entry.lines.length - PREVIEW_LIMITS.maxLines);
   }
 
   /** Output is only followed live while the app is starting. */

@@ -4,7 +4,10 @@ export const PREVIEW_LIMITS = {
   maxRunning: 3,
   maxLines: 500,
   maxLineChars: 1_000,
+  /** From before anything is started until the app itself answers on its port. */
   readyTimeoutMs: 60_000,
+  /** Within that: how long the process that supervises the app may take to say that it started it. */
+  answerTimeoutMs: 5_000,
   readyPollMs: 200,
   killGraceMs: 5_000,
 } as const;

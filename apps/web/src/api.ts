@@ -4,8 +4,10 @@ import type {
   BlueprintKind,
   BlueprintVersion,
   ChallengeReport,
+  CommitDiff,
   ContextSnapshot,
   DeepenAnalysis,
+  DiffFile,
   EditorInfo,
   HandoffPreview,
   InboxItem,
@@ -48,21 +50,14 @@ export interface RepoInspection {
   dirty: boolean;
 }
 
-/** One file of {@link TaskDiff}. */
-export interface TaskDiffFile {
-  path: string;
-  additions: number;
-  deletions: number;
-  /** Unified diff text for this file (hunks only or with headers). */
-  patch: string;
-}
+/** One file of {@link TaskDiff}. Lines of a `binary` or `tooLarge` file are not shown and cannot be commented on. */
+export type TaskDiffFile = DiffFile;
 
 /**
  * Mirrors `GET /api/tasks/:id/diff`. When `commentable`, `files` are exactly the diff of the recorded pair
  * `baseSha..headSha`, which a new comment has to name; otherwise it is the branch or working tree as it is now.
  */
-export interface TaskDiff {
-  files: TaskDiffFile[];
+export interface TaskDiff extends CommitDiff {
   totalAdditions: number;
   totalDeletions: number;
   baseRef: string;

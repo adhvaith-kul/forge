@@ -1,9 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { assert, assertNonEmpty } from '#shared';
-import { execBin } from './exec.ts';
+import { execBin, type ExecResult } from './exec.ts';
 import { assertRealPathInside, isWithin } from './paths.ts';
-import { readDiffGitPath, readDiffPath } from './quoted-path.ts';
 
 /** Trusted git invocations (worktree, commit, push) keep git credentials; untrusted commands never do. */
 function git(args: string[], opts: { cwd: string; timeoutMs?: number }) {
@@ -140,17 +139,40 @@ export async function createTaskWorktree(
   const headShaRes = await git(['rev-parse', baseRef], { cwd: realRepo });
   assert(headShaRes.code === 0, 'GIT_NO_BASE', `Cannot resolve base ref "${baseRef}": ${headShaRes.stderr}`);
 
-  if (fs.lstatSync(worktreePath, { throwIfNoEntry: false })) {
-    await removeTaskWorktree(realRepo, worktreePath);
+  // Left over from an earlier attempt: replaced only when that loses nothing. Both are checked before either goes.
+  const hasBranch = (await revParse(realRepo, branch)) !== null;
+  if (hasBranch) {
+    const contained = await git(['merge-base', '--is-ancestor', branch, headShaRes.stdout.trim()], { cwd: realRepo });
+    assert(contained.code === 0, 'WORKTREE_HAS_WORK', `Branch ${branch} has commits that are not in ${baseRef}; merge or rename it, then run again`);
   }
-  // Delete stale branch if reusing task id
-  await git(['branch', '-D', branch], { cwd: realRepo });
+  const leftover = fs.lstatSync(worktreePath, { throwIfNoEntry: false });
+  if (leftover?.isDirectory()) {
+    const status = await git(['status', '--porcelain'], { cwd: worktreePath });
+    assert(status.code !== 0 || status.stdout.trim() === '', 'WORKTREE_HAS_WORK', `${worktreePath} has uncommitted changes; save or remove them, then run again`);
+  }
+  if (leftover) await removeTaskWorktree(realRepo, worktreePath);
+  if (hasBranch) await git(['branch', '-D', branch], { cwd: realRepo });
 
   // From exactly the commit that is returned as the base, wherever the base branch has moved meanwhile.
   const baseSha = headShaRes.stdout.trim();
   const add = await git(['worktree', 'add', '-b', branch, worktreePath, baseSha], { cwd: realRepo });
   assert(add.code === 0, 'GIT_WORKTREE_ADD', `git worktree add failed: ${add.stderr}`);
   return { branch, worktreePath, baseSha };
+}
+
+/** Checks a task's existing branch out again, when its worktree directory is gone. */
+export async function attachTaskWorktree(repoPath: string, taskId: string, branch: string): Promise<string> {
+  assertNonEmpty(taskId, 'WORKTREE_TASK_ID', 'taskId');
+  assert(branch.startsWith('al/'), 'WORKTREE_BRANCH', `${branch} is not a task branch`);
+  const { realRepo, root } = resolveWorktreesRoot(repoPath, { create: true });
+  await excludeWorktreesDir(realRepo);
+  const worktreePath = path.join(root, taskId.replace(/[^a-zA-Z0-9_-]/g, '-'));
+  assert(isWithin(root, worktreePath), 'WORKTREE_SAFETY', `Worktree path escapes ${root}: ${worktreePath}`);
+  assert(!fs.lstatSync(worktreePath, { throwIfNoEntry: false }), 'WORKTREE_HAS_WORK', `${worktreePath} is in the way; move it, then run again`);
+  await git(['worktree', 'prune'], { cwd: realRepo });
+  const add = await git(['worktree', 'add', worktreePath, branch], { cwd: realRepo });
+  assert(add.code === 0, 'GIT_WORKTREE_ADD', `git worktree add failed: ${add.stderr}`);
+  return worktreePath;
 }
 
 export async function removeTaskWorktree(repoPath: string, worktreePath: string): Promise<void> {
@@ -216,135 +238,32 @@ export async function mergeBranchLocally(input: {
   return { ok: true, sha: (await revParse(realRepo, 'HEAD')) ?? undefined };
 }
 
-/** Names exactly as the diff shows them (`parseUnifiedDiff`): never quoted, a renamed file by its new name. */
-export async function getChangedFiles(worktreePath: string, baseRef = 'HEAD~1'): Promise<string[]> {
-  const [tracked, untracked] = await Promise.all([
-    git(['diff', '--name-only', '-z', ...DIFF_SCOPE_ARGS, baseRef, '--'], { cwd: worktreePath }),
-    git(['ls-files', '-z', '--others', '--exclude-standard'], { cwd: worktreePath }),
-  ]);
-  return [...new Set(`${tracked.stdout}\0${untracked.stdout}`.split('\0').filter(Boolean))].sort();
-}
-
-export async function getUnifiedDiff(worktreePath: string, baseRef = 'main'): Promise<string> {
-  const res = await git(['diff', `${baseRef}...HEAD`], { cwd: worktreePath });
-  if (res.code === 0 && res.stdout.trim()) return res.stdout;
-  const working = await git(['diff', 'HEAD'], { cwd: worktreePath });
-  return working.stdout;
-}
-
-export interface DiffFileEntry {
-  path: string;
-  additions: number;
-  deletions: number;
-  patch: string;
-}
-
-/** Total patch text returned across all files (TigerStyle bound: a diff endpoint never streams unbounded output). */
-const MAX_DIFF_FILES_BYTES = 500 * 1024;
-
-/** The file one `diff --git` chunk is about, by its real name: the new one, or the old one of a deleted file. */
-function diffFilePath(lines: readonly string[]): string {
-  const hunkAt = lines.findIndex((l) => l.startsWith('@@'));
-  const header = hunkAt < 0 ? lines : lines.slice(0, hunkAt);
-  const after = (prefix: string): string | null => {
-    const line = header.find((l) => l.startsWith(prefix));
-    return line === undefined ? null : readDiffPath(line.slice(prefix.length));
-  };
-  for (const [marker, side] of [['+++ ', 'b/'], ['--- ', 'a/']] as const) {
-    const path = after(marker);
-    if (path?.startsWith(side)) return path.slice(side.length); // else /dev/null
-  }
-  return after('rename to ') ?? after('copy to ') ?? readDiffGitPath(lines[0]!);
-}
-
-/** Pure parser: split `git diff` output into one entry per file with +/- counts and the file's own patch. */
-export function parseUnifiedDiff(diff: string, maxBytes = MAX_DIFF_FILES_BYTES): DiffFileEntry[] {
-  const entries: DiffFileEntry[] = [];
-  let used = 0;
-  // Lines end with "\n" only: content may hold any other line break.
-  const chunks = diff.split(/(?<=^|\n)(?=diff --git )/).filter((c) => c.startsWith('diff --git '));
-  for (const chunk of chunks) {
-    const lines = chunk.split('\n');
-    const filePath = diffFilePath(lines);
-    let additions = 0;
-    let deletions = 0;
-    let inHunk = false;
-    for (const line of lines) {
-      if (line.startsWith('@@')) inHunk = true;
-      else if (!inHunk) continue;
-      else if (line.startsWith('+')) additions += 1;
-      else if (line.startsWith('-')) deletions += 1;
-    }
-    const patch = chunk.endsWith('\n') ? chunk : `${chunk}\n`;
-    const size = Buffer.byteLength(patch);
-    if (used + size > maxBytes) break;
-    used += size;
-    entries.push({ path: filePath, additions, deletions, patch });
-  }
-  return entries;
-}
-
-/** What counts as one changed file, whatever the user's git config says. */
-const DIFF_SCOPE_ARGS = ['--find-renames', '--no-relative'] as const;
-
-/** Fixed options, so a user's git config (colours, prefixes, external diff tools) cannot change the output. */
-const DIFF_ARGS = [
-  '-c',
-  'core.quotePath=false',
-  'diff',
-  '--no-color',
-  '--no-ext-diff',
-  '--no-textconv',
-  '--src-prefix=a/',
-  '--dst-prefix=b/',
-  '--unified=3',
-  '--inter-hunk-context=0',
-  '--submodule=short',
-  ...DIFF_SCOPE_ARGS,
-] as const;
-
-/** Per-file diff of exactly the commit pair `base..head`. Never the working tree, and no merge base is looked up. */
-export async function getCommitDiffFiles(repoPath: string, base: string, head: string): Promise<DiffFileEntry[]> {
-  const found = await Promise.all([revParse(repoPath, base), revParse(repoPath, head)]);
-  assert(
-    found[0] === base && found[1] === head,
-    'COMMITS_MISSING',
-    `The commits ${base.slice(0, 7)}..${head.slice(0, 7)} are no longer in ${repoPath}`,
-  );
-  const res = await execBin('git', [...DIFF_ARGS, `${base}..${head}`, '--'], { cwd: repoPath });
-  assert(res.code === 0, 'GIT_DIFF_FAILED', `Cannot read the diff ${base.slice(0, 7)}..${head.slice(0, 7)}: ${res.stderr.trim() || 'it is too large'}`);
-  return parseUnifiedDiff(res.stdout);
-}
+const failureOf = (res: ExecResult): string => res.stderr.trim() || res.stdout.trim() || 'it could not be run, or not to its end';
 
 /**
- * Structured per-file diff of `headRef` against `baseBranch` (three-dot: changes on head since the merge base).
- * Falls back to the working tree's uncommitted changes when the committed range is empty.
+ * Commits everything in the worktree, if there is anything to commit. `sha` is its head right after that; whatever
+ * git cannot do is an error, never "nothing changed".
  */
-export async function getBranchDiffFiles(repoPath: string, baseBranch: string, headRef: string): Promise<DiffFileEntry[]> {
-  assertNonEmpty(baseBranch, 'GIT_DIFF_REF', 'baseBranch is required');
-  assertNonEmpty(headRef, 'GIT_DIFF_REF', 'headRef is required');
-  assert(!baseBranch.startsWith('-') && !headRef.startsWith('-'), 'GIT_DIFF_REF', 'Refs may not start with "-"');
-  const committed = await execBin('git', [...DIFF_ARGS, `${baseBranch}...${headRef}`, '--'], { cwd: repoPath });
-  if (committed.code === 0 && committed.stdout.trim()) return parseUnifiedDiff(committed.stdout);
-  const working = await execBin('git', [...DIFF_ARGS, 'HEAD', '--'], { cwd: repoPath });
-  return working.code === 0 ? parseUnifiedDiff(working.stdout) : [];
-}
-
-export async function commitWorktreeChanges(worktreePath: string, message: string): Promise<{ committed: boolean; sha: string | null }> {
-  await git(['add', '-A'], { cwd: worktreePath });
-  const status = await git(['status', '--porcelain'], { cwd: worktreePath });
-  if (!status.stdout.trim()) {
-    const head = await git(['rev-parse', 'HEAD'], { cwd: worktreePath });
-    return { committed: false, sha: head.code === 0 ? head.stdout.trim() : null };
+export async function commitWorktreeChanges(worktreePath: string, message: string): Promise<{ committed: boolean; sha: string }> {
+  const add = await git(['add', '-A'], { cwd: worktreePath });
+  assert(add.code === 0, 'GIT_COMMIT_FAILED', `git add failed: ${failureOf(add)}`);
+  const quiet = ['diff', '--cached', '--quiet', '--no-ext-diff', '--no-textconv', '--ignore-submodules=none'];
+  const staged = await git(quiet, { cwd: worktreePath }); // 1 = there are changes
+  assert(staged.code === 0 || staged.code === 1, 'GIT_COMMIT_FAILED', `git diff --cached failed: ${failureOf(staged)}`);
+  const committed = staged.code === 1;
+  if (committed) {
+    const commit = await git(['commit', '-m', message], { cwd: worktreePath });
+    assert(commit.code === 0, 'GIT_COMMIT_FAILED', `git commit failed: ${failureOf(commit)}`);
   }
-  const commit = await git(['commit', '-m', message], { cwd: worktreePath });
-  assert(commit.code === 0, 'GIT_COMMIT_FAILED', `git commit failed: ${commit.stderr}`);
-  const head = await git(['rev-parse', 'HEAD'], { cwd: worktreePath });
-  return { committed: true, sha: head.stdout.trim() };
+  const head = await git(['rev-parse', '--verify', 'HEAD^{commit}'], { cwd: worktreePath });
+  assert(head.code === 0, 'GIT_COMMIT_FAILED', `git rev-parse failed: ${failureOf(head)}`);
+  return { committed, sha: head.stdout.trim() };
 }
 
-export async function pushBranch(worktreePath: string, branch: string): Promise<{ ok: boolean; error?: string }> {
-  const res = await git(['push', '-u', 'origin', branch], { cwd: worktreePath, timeoutMs: 120_000 });
+/** Pushes exactly `sha` to the remote branch: commits made after it was verified and reviewed stay local. */
+export async function pushBranch(worktreePath: string, branch: string, sha: string): Promise<{ ok: boolean; error?: string }> {
+  assert(/^[0-9a-f]{40,64}$/.test(sha), 'GIT_PUSH_SHA', `Not a full commit id: ${sha}`);
+  const res = await git(['push', 'origin', `${sha}:refs/heads/${branch}`], { cwd: worktreePath, timeoutMs: 120_000 });
   return res.code === 0 ? { ok: true } : { ok: false, error: res.stderr.trim() || res.stdout.trim() };
 }
 
