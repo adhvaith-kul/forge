@@ -4,7 +4,7 @@ export { Card, CardHeader, PageHeader, SectionLabel } from './Card.tsx';
 export { cn, fieldBase, focusRing } from './cn.ts';
 export { Field } from './Field.tsx';
 export { Input } from './Input.tsx';
-export { Breadcrumb, Dot, EmptyState, PaneSection, SettingsSection, Tabs, type TabItem } from './Layout.tsx';
+export { Breadcrumb, Dot, EmptyState, PaneSection, SettingsSection } from './Layout.tsx';
 export { Select, type SelectOption } from './Select.tsx';
 export { Switch } from './Switch.tsx';
 export { Textarea } from './Textarea.tsx';

@@ -3,6 +3,7 @@ import { Check, CircleAlert, GitBranch } from 'lucide-react';
 import type { Project, ProjectObservabilitySummary, ProviderStatus } from '#shared';
 import { api } from '../../api.ts';
 import { FamilyIcon, familyOfProvider } from '../BrandIcons.tsx';
+import { PreviewSettings } from '../PreviewSettings.tsx';
 import { RoleSettings } from '../RoleSettings.tsx';
 import { ViewHeader } from '../shell/ViewHeader.tsx';
 import { Badge, Button, Input, SettingsSection, cn } from '../ui/index.ts';
@@ -92,6 +93,8 @@ export function SettingsView({
               <p className="text-xs text-[var(--ink-3)]">Create a project to assign providers and models to its roles.</p>
             </SettingsSection>
           )}
+
+          {project && <PreviewSettings key={project.id} project={project} onRefresh={onRefresh} />}
 
           <SettingsSection
             title="Agent runtimes"

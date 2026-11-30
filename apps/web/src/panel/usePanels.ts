@@ -97,7 +97,7 @@ export function usePanels({
   }, []);
 
   // On load and on every data refresh: drop tabs whose record is gone.
-  const { initiatives, docs, mockups, sessions } = data;
+  const { initiatives, docs, mockups, sessions, tasks } = data;
   useEffect(() => {
     if (projectId === null || !scoped) return;
     const records = {
@@ -105,9 +105,10 @@ export function usePanels({
       docIds: new Set(docs.map((d) => d.id)),
       mockupIds: new Set(mockups.map((m) => m.id)),
       sessionIds: new Set(sessions.map((s) => s.sessionId)),
+      taskIds: new Set(tasks.map((t) => t.id)),
     };
     update(projectId, (s) => pruneMissing(s, (surface) => surfaceExists(surface, records)));
-  }, [projectId, scoped, initiatives, docs, mockups, sessions, update]);
+  }, [projectId, scoped, initiatives, docs, mockups, sessions, tasks, update]);
 
   const current = scoped ? subjectFor(space, selectedId, data, wide) : null;
   const saved = (projectId !== null && store[projectId]) || {};
@@ -120,7 +121,7 @@ export function usePanels({
     update(projectId, (s) => ensureSubject(s, subject.key, fallback));
   }, [studioDefaultMissing, current?.subject.key]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  if (projectId === null || !current) return null;
+  if (project === null || projectId === null || !current) return null;
   const { subject, fallback } = current;
   const { key } = subject;
   const apply = (fn: (s: PanelState) => PanelState) => update(projectId, (s) => fn(ensureSubject(s, key, fallback)));
@@ -136,7 +137,7 @@ export function usePanels({
   };
   return {
     handle,
-    data,
+    data: { ...data, project },
     openInBlueprint: (selection) => {
       // Below xl the panel is a sheet over the view being left; close it so it does not reopen on return.
       if (!isWide()) handle.setOpen(false);

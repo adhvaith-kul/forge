@@ -6,7 +6,10 @@ export type Surface =
   | { id: `spec:${string}`; kind: 'spec'; initiativeId: string }
   | { id: `doc:${string}`; kind: 'doc'; docId: string }
   | { id: `mockup:${string}`; kind: 'mockup'; mockupId: string }
-  | { id: `session:${string}`; kind: 'session'; sessionId: string };
+  | { id: `session:${string}`; kind: 'session'; sessionId: string }
+  | { id: `log:${string}`; kind: 'log'; taskId: string }
+  | { id: `preview:${string}`; kind: 'preview'; taskId: string }
+  | { id: `pr:${string}`; kind: 'pr'; taskId: string };
 
 export type SurfaceKind = Surface['kind'];
 
@@ -39,6 +42,9 @@ export const specSurface = (initiativeId: string): Surface => ({ id: `spec:${ini
 export const docSurface = (docId: string): Surface => ({ id: `doc:${docId}`, kind: 'doc', docId });
 export const mockupSurface = (mockupId: string): Surface => ({ id: `mockup:${mockupId}`, kind: 'mockup', mockupId });
 export const sessionSurface = (sessionId: string): Surface => ({ id: `session:${sessionId}`, kind: 'session', sessionId });
+export const logSurface = (taskId: string): Surface => ({ id: `log:${taskId}`, kind: 'log', taskId });
+export const previewSurface = (taskId: string): Surface => ({ id: `preview:${taskId}`, kind: 'preview', taskId });
+export const prSurface = (taskId: string): Surface => ({ id: `pr:${taskId}`, kind: 'pr', taskId });
 
 /** Studio's plan surface for an initiative phase: Scope while scoping, Spec from Architecture on. */
 export function planSurface(initiativeId: string, phase: string): Surface {
@@ -135,6 +141,7 @@ export interface SurfaceRecords {
   docIds: ReadonlySet<string>;
   mockupIds: ReadonlySet<string>;
   sessionIds: ReadonlySet<string>;
+  taskIds: ReadonlySet<string>;
 }
 
 /** Whether the record behind a surface is in the loaded data. */
@@ -149,6 +156,10 @@ export function surfaceExists(surface: Surface, records: SurfaceRecords): boolea
       return records.mockupIds.has(surface.mockupId);
     case 'session':
       return records.sessionIds.has(surface.sessionId);
+    case 'log':
+    case 'preview':
+    case 'pr':
+      return records.taskIds.has(surface.taskId);
   }
 }
 
@@ -180,6 +191,15 @@ function parseSurface(v: unknown): Surface | null {
       break;
     case 'session':
       surface = build('sessionId', sessionSurface);
+      break;
+    case 'log':
+      surface = build('taskId', logSurface);
+      break;
+    case 'preview':
+      surface = build('taskId', previewSurface);
+      break;
+    case 'pr':
+      surface = build('taskId', prSurface);
       break;
   }
   // The id is derived from the record; a stored id that disagrees is an unknown shape.

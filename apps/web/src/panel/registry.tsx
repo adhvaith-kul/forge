@@ -1,16 +1,30 @@
 // Adapted from T3 Code (MIT, Copyright (c) 2026 T3 Tools Inc.): apps/web/src/components/chat/RightPanelSurfaceContent.tsx
 import { lazy, type ReactNode } from 'react';
-import { ClipboardList, FileText, Frame, Grid3x3, Target, type LucideIcon } from 'lucide-react';
-import type { ContextSnapshot, InboxItem } from '#shared';
+import { AppWindow, ClipboardList, FileText, Frame, GitPullRequest, Grid3x3, ScrollText, Target, type LucideIcon } from 'lucide-react';
+import type { ContextSnapshot, InboxItem, Task } from '#shared';
 import { formatSessionRole } from '../components/BrandIcons.tsx';
 import { sessionTitle } from '../components/views/ContextView.tsx';
-import { docSurface, planSurface, scopeSurface, sessionSurface, specSurface, type Surface, type SurfaceKind } from './panelState.ts';
+import {
+  docSurface,
+  logSurface,
+  planSurface,
+  prSurface,
+  previewSurface,
+  scopeSurface,
+  sessionSurface,
+  specSurface,
+  type Surface,
+  type SurfaceKind,
+} from './panelState.ts';
 import type { Availability, PanelContext, PanelData, PanelSpace, PanelSubject } from './types.ts';
 
 const PlanSurface = lazy(() => import('./surfaces/PlanSurface.tsx'));
 const DocSurface = lazy(() => import('./surfaces/DocSurface.tsx'));
 const MockupSurface = lazy(() => import('./surfaces/MockupSurface.tsx'));
 const SessionSurface = lazy(() => import('./surfaces/SessionSurface.tsx'));
+const LogSurface = lazy(() => import('./surfaces/LogSurface.tsx'));
+const PreviewSurface = lazy(() => import('./surfaces/PreviewSurface.tsx'));
+const PrSurface = lazy(() => import('./surfaces/PrSurface.tsx'));
 
 type SurfaceOf<K extends SurfaceKind> = Extract<Surface, { kind: K }>;
 
@@ -65,8 +79,8 @@ function inboxInitiativeId(item: InboxItem, data: PanelData): string | null {
 }
 
 /**
- * The surface an Inbox item's own entity opens: a Blueprint doc, an agent session, or an initiative's plan
- * (Scope while it is scoping, else Spec). Null for tasks / PRs and for records that are not loaded.
+ * The surface an Inbox item's own entity opens: a Blueprint doc, an agent session, a task's pull request, or an
+ * initiative's plan (Scope while it is scoping, else Spec). Null for records that are not loaded.
  */
 export function inboxEntitySurface(item: InboxItem, data: PanelData): Surface | null {
   switch (item.entityType) {
@@ -80,8 +94,19 @@ export function inboxEntitySurface(item: InboxItem, data: PanelData): Surface | 
     }
     case 'task':
     case 'pr':
-      return null;
+      return data.tasks.some((t) => t.id === item.entityId) ? prSurface(item.entityId) : null;
   }
+}
+
+/** The task a Build panel belongs to. */
+function buildTask(subject: PanelSubject, data: PanelData): Task | null {
+  return (subject.space === 'build' && data.tasks.find((t) => t.id === subject.entityId)) || null;
+}
+
+/** The task an Inbox panel's item is about. */
+function inboxTaskSurface(subject: PanelSubject, data: PanelData): Surface | null {
+  const item = subject.space === 'inbox' ? data.inbox.find((i) => i.id === subject.entityId) : undefined;
+  return item && (item.entityType === 'task' || item.entityType === 'pr') ? inboxEntitySurface(item, data) : null;
 }
 
 /** The initiative whose plan a subject shows. */
@@ -178,11 +203,52 @@ const session: PanelKind<'session'> = {
   render: (surface, ctx) => <SessionSurface sessionId={surface.sessionId} ctx={ctx} />,
 };
 
+const log: PanelKind<'log'> = {
+  kind: 'log',
+  label: 'Run log',
+  icon: ScrollText,
+  shortcutKey: 'L',
+  title: () => 'Run log',
+  availability: (_space, subject, data) => {
+    const task = buildTask(subject, data);
+    if (!task) return 'hidden';
+    const hasRun = task.branch !== null || (task.status !== 'backlog' && task.status !== 'ready');
+    return hasRun ? 'available' : { disabledReason: 'Starts when the task runs' };
+  },
+  create: (subject) => (subject.space === 'build' ? logSurface(subject.entityId) : null),
+  render: (surface) => <LogSurface taskId={surface.taskId} />,
+};
+
+const preview: PanelKind<'preview'> = {
+  kind: 'preview',
+  label: 'App preview',
+  icon: AppWindow,
+  shortcutKey: 'A',
+  title: () => 'App preview',
+  availability: (_space, subject, data) => {
+    if (buildTask(subject, data)?.worktreePath == null) return 'hidden';
+    return data.project.settings.preview ? 'available' : { disabledReason: 'Set a preview command in Settings' };
+  },
+  create: (subject) => (subject.space === 'build' ? previewSurface(subject.entityId) : null),
+  render: (surface, ctx) => <PreviewSurface taskId={surface.taskId} ctx={ctx} />,
+};
+
+const pr: PanelKind<'pr'> = {
+  kind: 'pr',
+  label: 'Pull request',
+  icon: GitPullRequest,
+  shortcutKey: 'R',
+  title: () => 'Pull request',
+  availability: (_space, subject, data) => (inboxTaskSurface(subject, data) ? 'available' : 'hidden'),
+  create: inboxTaskSurface,
+  render: (surface, ctx) => <PrSurface taskId={surface.taskId} ctx={ctx} />,
+};
+
 /**
  * Every kind, in launcher order. Widened to `PanelKind` for the generic panel code: an entry is only ever
  * handed surfaces of its own kind (see `kindOf`).
  */
-export const PANEL_KINDS = [scope, spec, session, doc, mockup] as unknown as PanelKind[];
+export const PANEL_KINDS = [scope, spec, pr, log, preview, session, doc, mockup] as unknown as PanelKind[];
 
 const BY_KIND = Object.fromEntries(PANEL_KINDS.map((k) => [k.kind, k])) as Record<SurfaceKind, PanelKind>;
 

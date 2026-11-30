@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { cn, focusRing } from './cn.ts';
+import { cn } from './cn.ts';
 
 /** `Project / Space / Item` trail used in top bars. The last segment is the current page. */
 export function Breadcrumb({ items }: { items: ReactNode[] }) {
@@ -20,72 +20,6 @@ export function Breadcrumb({ items }: { items: ReactNode[] }) {
         );
       })}
     </nav>
-  );
-}
-
-export interface TabItem<V extends string> {
-  value: V;
-  label: ReactNode;
-  count?: number;
-  icon?: ReactNode;
-}
-
-/** GitHub-style underline tabs on a hairline. */
-export function Tabs<V extends string>({
-  items,
-  value,
-  onChange,
-  className,
-  dense = false,
-  'aria-label': ariaLabel,
-}: {
-  items: Array<TabItem<V>>;
-  value: V;
-  onChange: (value: V) => void;
-  className?: string;
-  /** Tighter padding and plain-text counts, for narrow side bars. */
-  dense?: boolean;
-  'aria-label': string;
-}) {
-  return (
-    <div role="tablist" aria-label={ariaLabel} className={cn('flex items-stretch overflow-x-auto', dense ? 'gap-0.5' : 'gap-1', className)}>
-      {items.map((t) => {
-        const active = t.value === value;
-        return (
-          <button
-            key={t.value}
-            type="button"
-            role="tab"
-            aria-selected={active}
-            onClick={() => onChange(t.value)}
-            className={cn(
-              'relative -mb-px inline-flex shrink-0 items-center border-b-2 text-[13px] transition-colors duration-150 [&_svg]:size-3.5',
-              dense ? 'gap-1 px-1.5' : 'gap-1.5 px-2',
-              focusRing,
-              active
-                ? 'border-[var(--ink)] font-medium text-[var(--ink)]'
-                : 'border-transparent text-[var(--ink-3)] hover:text-[var(--ink)]',
-            )}
-          >
-            {t.icon}
-            {t.label}
-            {t.count !== undefined && dense && (
-              <span className={cn('font-mono text-[11px] tabular-nums', active ? 'text-[var(--ink-2)]' : 'text-[var(--ink-3)]')}>{t.count}</span>
-            )}
-            {t.count !== undefined && !dense && (
-              <span
-                className={cn(
-                  'min-w-[18px] rounded-full px-1.5 text-center font-mono text-[10.5px] leading-[17px]',
-                  active ? 'bg-[var(--sel-bg)] text-[var(--ink)]' : 'bg-[var(--surface-hover)] text-[var(--ink-3)]',
-                )}
-              >
-                {t.count}
-              </span>
-            )}
-          </button>
-        );
-      })}
-    </div>
   );
 }
 

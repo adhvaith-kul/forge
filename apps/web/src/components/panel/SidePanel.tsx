@@ -390,12 +390,12 @@ function Tab({
 // ---------------------------------------------------------------------------
 
 /** A text-entry target: letter shortcuts never fire while typing. */
-function isTextEntry(el: Element | null): boolean {
+export function isTextEntry(el: Element | null): boolean {
   return el?.closest('input, textarea, [contenteditable]:not([contenteditable="false"])') != null;
 }
 
-/** A menu, dialog or popover is open (other than the sheet holding the launcher itself). */
-function overlayOpen(launcher: HTMLElement): boolean {
+/** A menu, dialog or popover is open (other than the sheet holding `launcher` itself). */
+export function overlayOpen(launcher: HTMLElement): boolean {
   return [...document.querySelectorAll('[role="menu"], [role="dialog"], [role="alertdialog"], [role="listbox"]')].some(
     (el) => !el.contains(launcher),
   );
