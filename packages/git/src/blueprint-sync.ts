@@ -28,26 +28,21 @@ export function blueprintFilePath(repoPath: string, blueprintDir: string, kind: 
 
 type RepoDoc = Pick<BlueprintDoc, 'kind' | 'slug' | 'title' | 'content' | 'version' | 'approvedVersion'>;
 
-/** A Blueprint file as written, and how to put back exactly what was there before. */
-export interface BlueprintFileWrite {
+/** A Blueprint file ready to be put in place. */
+export interface StagedBlueprintFile {
   /** Relative to the repo. */
   path: string;
-  undo: () => void;
+  /** Replaces the file in one step: it has either its old or its new content, never half of one. */
+  put: () => void;
+  discard: () => void;
 }
 
-/** Replaces a file in one step: a failed write never leaves half of it behind. */
-function replaceFile(target: string, content: string | Buffer): void {
-  const tmp = `${target}.tmp-${process.pid}`;
-  try {
-    fs.writeFileSync(tmp, content);
-    fs.renameSync(tmp, target);
-  } catch (err) {
-    fs.rmSync(tmp, { force: true });
-    throw err;
-  }
-}
+/** `<file>.md.tmp-<pid>-<n>`; builds before the outbox wrote `<file>.md.tmp-<pid>`. */
+const TEMP_FILE_RE = /\.md\.tmp-\d+(-\d+)?$/;
+let staged = 0;
 
-export function writeBlueprintFile(repoPath: string, blueprintDir: string, doc: RepoDoc): BlueprintFileWrite {
+/** Makes every check that can fail and writes the content next to the file, which stays as it is until `put`. */
+export function stageBlueprintFile(repoPath: string, blueprintDir: string, doc: RepoDoc): StagedBlueprintFile {
   if (doc.kind === 'memory') assertMemoryWithinCap(doc.content);
 
   const { realRepo, root } = resolveBlueprintRoot(repoPath, blueprintDir);
@@ -59,7 +54,6 @@ export function writeBlueprintFile(repoPath: string, blueprintDir: string, doc: 
   const existing = fs.lstatSync(target, { throwIfNoEntry: false });
   assert(!existing?.isSymbolicLink(), 'BLUEPRINT_PATH_ESCAPE', `Refusing to write through symlink ${target}`);
   assert(!existing || existing.isFile(), 'BLUEPRINT_NOT_FILE', `${path.relative(realRepo, target)} exists and is not a regular file`);
-  const before = existing ? fs.readFileSync(target) : null;
   const header = [
     '<!--',
     `  Assembly Line Blueprint · ${doc.kind} · v${doc.version}${doc.approvedVersion ? ` (approved v${doc.approvedVersion})` : ''}`,
@@ -67,19 +61,48 @@ export function writeBlueprintFile(repoPath: string, blueprintDir: string, doc: 
     '-->',
     '',
   ].join('\n');
-  replaceFile(target, `${header}${doc.content.trim()}\n`);
-  return {
-    path: path.relative(realRepo, target),
-    undo: () => {
-      if (before === null) fs.rmSync(target, { force: true });
-      else replaceFile(target, before);
-    },
-  };
+  staged += 1;
+  const temp = `${target}.tmp-${process.pid}-${staged}`;
+  const discard = () => fs.rmSync(temp, { force: true });
+  try {
+    fs.writeFileSync(temp, `${header}${doc.content.trim()}\n`);
+  } catch (err) {
+    discard();
+    throw err;
+  }
+  return { path: path.relative(realRepo, target), put: () => fs.renameSync(temp, target), discard };
 }
 
 export function writeBlueprintToRepo(repoPath: string, blueprintDir: string, doc: RepoDoc): string {
-  return writeBlueprintFile(repoPath, blueprintDir, doc).path;
+  const file = stageBlueprintFile(repoPath, blueprintDir, doc);
+  try {
+    file.put();
+  } catch (err) {
+    file.discard();
+    throw err;
+  }
+  return file.path;
 }
+
+/** Removes what a killed process had staged. Nothing is needed from it: the outbox has what must still be written. */
+export function removeStaleBlueprintTemps(repoPath: string, blueprintDir: string): void {
+  if (!fs.existsSync(repoPath)) return;
+  const { root } = resolveBlueprintRoot(repoPath, blueprintDir);
+  for (const dir of [root, ...BLUEPRINT_DOC_DIRS.map((d) => path.join(root, d.dir))]) {
+    if (!fs.existsSync(dir)) continue;
+    assertRealPathInside(root, dir, 'BLUEPRINT_PATH_ESCAPE', { allowEqual: true });
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (entry.isFile() && TEMP_FILE_RE.test(entry.name)) fs.rmSync(path.join(dir, entry.name), { force: true });
+    }
+  }
+}
+
+/** The kinds kept as one file per doc, by directory. */
+const BLUEPRINT_DOC_DIRS: ReadonlyArray<{ dir: string; kind: BlueprintKind }> = [
+  { dir: 'spec', kind: 'spec' },
+  { dir: 'design', kind: 'design' },
+  { dir: 'tech', kind: 'tech' },
+];
 
 export function readRepoBlueprintFiles(
   repoPath: string,
@@ -122,12 +145,7 @@ export function readRepoBlueprintFiles(
     }
   }
 
-  const dirs: Array<{ dir: string; kind: BlueprintKind }> = [
-    { dir: 'spec', kind: 'spec' },
-    { dir: 'design', kind: 'design' },
-    { dir: 'tech', kind: 'tech' },
-  ];
-  for (const d of dirs) {
+  for (const d of BLUEPRINT_DOC_DIRS) {
     const fullDir = path.join(root, d.dir);
     if (!fs.existsSync(fullDir)) continue;
     assertRealPathInside(root, fullDir, 'BLUEPRINT_PATH_ESCAPE');

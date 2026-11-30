@@ -134,11 +134,14 @@ test('an edit made in the same moment the queue empties is still saved, and init
   assert.deepEqual(edits.get('i1').unsaved, [{ hasUi: false }]);
 });
 
+/** A draft without the id it was given. */
+const content = ({ text, targets }: ComposerDraft) => ({ text, targets });
+
 test('unsent messages belong to their initiative', () => {
   setComposerDraft('a', { text: 'for A', targets: ['pm'] });
   assert.equal(getComposerDraft('b'), EMPTY_COMPOSER);
   setComposerDraft('b', { text: 'for B', targets: ['architect'] });
-  assert.deepEqual(getComposerDraft('a'), { text: 'for A', targets: ['pm'] });
+  assert.deepEqual(content(getComposerDraft('a')), { text: 'for A', targets: ['pm'] });
   for (let i = 0; i < 49; i++) setComposerDraft(`n${i}`, { text: 'x', targets: ['pm'] });
   assert.equal(getComposerDraft('a'), EMPTY_COMPOSER, 'the oldest of more than 50 is dropped');
   assert.equal(getComposerDraft('b').text, 'for B');
@@ -149,14 +152,14 @@ test('unsent messages are saved and come back, next to what another window saved
   const storage = { getItem: (k: string) => items.get(k) ?? null, setItem: (k: string, v: string) => void items.set(k, v) };
   items.set(COMPOSER_STORAGE_KEY, serializeComposerDrafts(new Map([['saved', { text: 'from before', targets: ['designer'] }]])));
   persistComposerDrafts(storage);
-  assert.deepEqual(getComposerDraft('saved'), { text: 'from before', targets: ['designer'] });
+  assert.deepEqual(content(getComposerDraft('saved')), { text: 'from before', targets: ['designer'] });
 
   const elsewhere = parseComposerDrafts(storage.getItem(COMPOSER_STORAGE_KEY));
   elsewhere.set('other window', { text: 'theirs', targets: ['pm'] });
   items.set(COMPOSER_STORAGE_KEY, serializeComposerDrafts(elsewhere));
   setComposerDraft('here', { text: 'mine', targets: ['architect', 'pm'] });
   const saved = parseComposerDrafts(storage.getItem(COMPOSER_STORAGE_KEY));
-  assert.deepEqual([...saved], [
+  assert.deepEqual([...saved].map(([id, draft]) => [id, content(draft)]), [
     ['saved', { text: 'from before', targets: ['designer'] }],
     ['other window', { text: 'theirs', targets: ['pm'] }],
     ['here', { text: 'mine', targets: ['architect', 'pm'] }],

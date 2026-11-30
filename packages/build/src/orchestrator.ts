@@ -2,12 +2,10 @@ import fs from 'node:fs';
 import {
   DiffmapSchema,
   InboxOptionSchema,
-  InvariantError,
   LIMITS,
   ReviewVerdictSchema,
   assert,
   TASK_EVENT_LIMITS,
-  assertMemoryWithinCap,
   clipText,
   reviewCommentLine,
   type ContextSnapshot,
@@ -24,6 +22,7 @@ import {
   type TaskStatus,
   type VerificationResult,
 } from '#shared';
+import { BlueprintWriter } from '#blueprint';
 import type { ContextEngine } from '#context';
 import {
   GitHubClient,
@@ -39,7 +38,6 @@ import {
   removeTaskWorktree,
   resolveTaskWorktreePath,
   revParse,
-  writeBlueprintToRepo,
 } from '#git';
 import type { RuntimeRegistry, RuntimeToolSpec, RuntimeTurnResult } from '#runtime';
 import { newId, type Store } from '#store';
@@ -166,6 +164,7 @@ export class BuildOrchestrator {
   private readonly runtime: RuntimeRegistry;
   private readonly context: ContextEngine;
   private readonly github: GitHubClient;
+  private readonly blueprint: BlueprintWriter;
   private readonly hooks: BuildHooks;
   private readonly getApiKeys: () => Partial<Record<string, string>>;
   private readonly createMcpSession?: (req: McpSessionRequest) => McpSessionHandle;
@@ -181,6 +180,8 @@ export class BuildOrchestrator {
     runtime: RuntimeRegistry;
     context: ContextEngine;
     github?: GitHubClient;
+    /** The server's one Blueprint writer; by default the orchestrator has its own. */
+    blueprint?: BlueprintWriter;
     hooks?: BuildHooks;
     getApiKeys?: () => Partial<Record<string, string>>;
     /** Provided by the server so Tier 2 CLIs can reach Assembly Line tools; packages/build never imports the server. */
@@ -194,6 +195,7 @@ export class BuildOrchestrator {
     this.runtime = deps.runtime;
     this.context = deps.context;
     this.github = deps.github ?? new GitHubClient();
+    this.blueprint = deps.blueprint ?? new BlueprintWriter({ store: deps.store });
     this.hooks = deps.hooks ?? {};
     this.getApiKeys = deps.getApiKeys ?? (() => ({}));
     this.createMcpSession = deps.createMcpSession;
@@ -1154,7 +1156,7 @@ export class BuildOrchestrator {
         const existingMap = this.store.getBlueprintDocBySlug(project.id, 'map', 'map');
         const addition = `\n### ${task.title}${task.prNumber ? ` (PR #${task.prNumber})` : ''}\n${task.diffmap.summary}\n${task.diffmap.nodes.map((n) => `- **${n.title}** (${n.kind}): ${n.summary}`).join('\n')}\n`;
         const nextContent = `${existingMap?.content ?? '# Codebase Architecture Map\n'}\n${addition}`.trim();
-        const updatedMap = this.store.upsertBlueprintDoc({
+        this.blueprint.save({
           projectId: project.id,
           kind: 'map',
           slug: 'map',
@@ -1162,9 +1164,7 @@ export class BuildOrchestrator {
           content: nextContent,
           summary: `Updated after merging ${task.title}`,
           authorId: 'system',
-          approve: true,
         });
-        this.syncDocToRepo(project, updatedMap);
       }
 
       const updated = this.store.updateTask(task.id, {
@@ -1222,17 +1222,6 @@ export class BuildOrchestrator {
     assert(res.ok, 'PR_MERGE_FAILED', `Failed to merge PR #${task.prNumber}: ${res.error}`);
   }
 
-  /** Write a Blueprint doc to `<repo>/<blueprintDir>`. Invariant violations surface; a missing repo dir is tolerated. */
-  private syncDocToRepo(project: Project, doc: Parameters<typeof writeBlueprintToRepo>[2]): void {
-    try {
-      writeBlueprintToRepo(project.repoPath, project.settings.blueprintDir, doc);
-    } catch (err) {
-      if (err instanceof InvariantError) throw err;
-      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return; // repo path not created (demo mode)
-      throw err;
-    }
-  }
-
   /** Append an accepted memory proposal to `.assembly-line/memory.md`, enforcing the size cap first. */
   private applyMemoryProposal(project: Project, payload: Extract<InboxPayload, { type: 'memory_proposal' }>, resolvedBy: string): void {
     const approved = this.store.getApprovedBlueprintDocBySlug(project.id, 'memory', 'memory');
@@ -1240,8 +1229,7 @@ export class BuildOrchestrator {
     const line = `- ${payload.convention.trim().replace(/\s+/g, ' ')}`;
     if (current.split('\n').some((l) => l.trim() === line)) return; // already recorded
     const next = `${current.trimEnd()}\n${line}\n`;
-    assertMemoryWithinCap(next);
-    const doc = this.store.upsertBlueprintDoc({
+    this.blueprint.save({
       projectId: project.id,
       kind: 'memory',
       slug: 'memory',
@@ -1249,9 +1237,23 @@ export class BuildOrchestrator {
       content: next,
       summary: `Accepted memory proposal: ${payload.convention.slice(0, 80)}`,
       authorId: resolvedBy,
-      approve: true,
     });
-    this.syncDocToRepo(project, doc);
+  }
+
+  /** Append a resolved decision to `.assembly-line/decisions.md`. */
+  private logDecision(project: Project, item: InboxItem, chosen: string | null, note: string | null, resolvedBy: string): void {
+    const existing = this.store.getBlueprintDocBySlug(project.id, 'decisions', 'decisions');
+    const choiceLabel = item.options.find((o) => o.id === chosen)?.label ?? 'No option (note only)';
+    const entry = `\n## ${item.title} (${new Date().toISOString().slice(0, 10)})\n- **Choice:** ${choiceLabel}\n${note ? `- **Note:** ${note}\n` : ''}- **Context:** ${item.entityType}:${item.entityId}\n`;
+    this.blueprint.save({
+      projectId: project.id,
+      kind: 'decisions',
+      slug: 'decisions',
+      title: 'Decision Log',
+      content: `${existing?.content ?? '# Decision Log\n'}${entry}`.trim(),
+      summary: `Decision: ${item.title}`,
+      authorId: resolvedBy,
+    });
   }
 
   /**
@@ -1296,8 +1298,9 @@ export class BuildOrchestrator {
    *  - merges only from server-created `signoff` (`merge`) or `blocker` (`override_merge`) items;
    *  - `retry` / `rework` / `request_changes` re-run the worker with the findings as feedback;
    *  - `add_memory` on a memory proposal appends its stored convention to memory.md.
-   * Fallible actions (merge, memory apply) run BEFORE the item is resolved, so a failure leaves it open. A run
-   * that cannot be accepted leaves it open too; a run that fails later has recorded that on its task.
+   * A merge runs BEFORE the item is resolved, and memory and the Decision Log are written together with it, so a
+   * failure leaves it open. A run that cannot be accepted leaves it open too; a run that fails later has recorded
+   * that on its task.
    * Resolves when the run it started ends. {@link startInboxResolution} returns as soon as it is accepted.
    */
   async resolveInbox(inboxId: string, input: InboxResolution): Promise<InboxItem> {
@@ -1343,9 +1346,6 @@ export class BuildOrchestrator {
     try {
       if (action === 'merge' || action === 'override_merge') {
         await this.mergeTask(item.entityId, { override: action === 'override_merge', resolvingInboxId: item.id });
-      } else if (action === 'add_memory') {
-        assert(item.payload?.type === 'memory_proposal', 'INBOX_BAD_PAYLOAD', 'Memory proposal payload missing');
-        this.applyMemoryProposal(project, item.payload, resolvedBy);
       } else if (action === 'retry' || action === 'rework') {
         const task = this.store.getTask(item.entityId);
         assert(task, 'TASK_NOT_FOUND', `Task ${item.entityId} not found`);
@@ -1359,24 +1359,16 @@ export class BuildOrchestrator {
         const ready = this.assertCanRun(task.id, new Set([expected]));
         started = this.beginRun(ready.task, ready.project, { reason: action === 'retry' ? 'retry' : 'changes', item, note }, resolve);
       }
-      if (started === null) resolve();
-
-      // Record decisions permanently into .assembly-line/decisions.md
-      if (item.kind === 'decision' && !dismiss) {
-        const existing = this.store.getBlueprintDocBySlug(project.id, 'decisions', 'decisions');
-        const choiceLabel = item.options.find((o) => o.id === chosen)?.label ?? 'No option (note only)';
-        const entry = `\n## ${item.title} (${new Date().toISOString().slice(0, 10)})\n- **Choice:** ${choiceLabel}\n${note ? `- **Note:** ${note}\n` : ''}- **Context:** ${item.entityType}:${item.entityId}\n`;
-        const doc = this.store.upsertBlueprintDoc({
-          projectId: project.id,
-          kind: 'decisions',
-          slug: 'decisions',
-          title: 'Decision Log',
-          content: `${existing?.content ?? '# Decision Log\n'}${entry}`.trim(),
-          summary: `Decision: ${item.title}`,
-          authorId: resolvedBy,
-          approve: true,
+      if (started === null) {
+        // What a decision changes in the Blueprint is kept together with its resolution, or not at all.
+        this.blueprint.unit(() => {
+          if (action === 'add_memory') {
+            assert(item.payload?.type === 'memory_proposal', 'INBOX_BAD_PAYLOAD', 'Memory proposal payload missing');
+            this.applyMemoryProposal(project, item.payload, resolvedBy);
+          }
+          resolve();
+          if (item.kind === 'decision' && !dismiss) this.logDecision(project, item, chosen, note, resolvedBy);
         });
-        this.syncDocToRepo(project, doc);
       }
 
       this.store.recordObs({

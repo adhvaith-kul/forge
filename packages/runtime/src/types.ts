@@ -40,6 +40,8 @@ export interface RuntimeTurnRequest {
   permissionPolicy?: PermissionPolicy;
   /** Tier 2: resume this ACP session (when the CLI advertises resume/load) instead of starting a new one. */
   externalSessionId?: string;
+  /** What a resumed session is sent instead of `messages`: everything it has not seen. Default: all of `messages`. */
+  resumeMessages?: RuntimeMessage[];
   /** Hard upper bound for the whole turn. Tier 2 defaults to 30 minutes. */
   timeoutMs?: number;
   apiKeys?: Partial<Record<string, string>>;

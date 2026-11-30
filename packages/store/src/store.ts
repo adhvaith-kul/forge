@@ -469,6 +469,32 @@ export class Store {
     return this.getBlueprintDoc(docId);
   }
 
+  /** Records that the repo file of an approved doc is to be written. */
+  queueBlueprintFile(docId: string, version: number): void {
+    this.db
+      .prepare(
+        `INSERT INTO blueprint_file_outbox (doc_id, version, created_at) VALUES (?, ?, ?)
+         ON CONFLICT (doc_id) DO UPDATE SET version = excluded.version, created_at = excluded.created_at`,
+      )
+      .run(docId, version, nowIso());
+  }
+
+  /** The repo file has this version (a newer one that is still to be written stays). */
+  unqueueBlueprintFile(docId: string, version: number): void {
+    this.db.prepare('DELETE FROM blueprint_file_outbox WHERE doc_id = ? AND version = ?').run(docId, version);
+  }
+
+  /** Docs of a project whose repo file is still to be written, with the approved version it was recorded for. */
+  listQueuedBlueprintFiles(projectId: string): Array<{ docId: string; version: number }> {
+    const rows = this.db
+      .prepare(
+        `SELECT o.doc_id, o.version FROM blueprint_file_outbox o
+         JOIN blueprint_docs d ON d.id = o.doc_id WHERE d.project_id = ? ORDER BY o.created_at, o.doc_id`,
+      )
+      .all(projectId) as Row[];
+    return rows.map((r) => ({ docId: r.doc_id, version: r.version }));
+  }
+
   listBlueprintVersions(docId: string): BlueprintVersion[] {
     const rows = this.db
       .prepare('SELECT * FROM blueprint_versions WHERE doc_id = ? ORDER BY version DESC')

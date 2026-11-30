@@ -48,6 +48,7 @@ const rowBase = (active: boolean) =>
 function TwoLineRow({
   active,
   onClick,
+  onFocusChange,
   icon,
   title,
   meta,
@@ -55,6 +56,7 @@ function TwoLineRow({
 }: {
   active: boolean;
   onClick: () => void;
+  onFocusChange?: (focused: boolean) => void;
   icon?: ReactNode;
   title: ReactNode;
   meta: ReactNode;
@@ -64,6 +66,8 @@ function TwoLineRow({
     <button
       type="button"
       onClick={onClick}
+      onFocus={onFocusChange && (() => onFocusChange(true))}
+      onBlur={onFocusChange && (() => onFocusChange(false))}
       aria-current={active ? 'true' : undefined}
       className={cn(rowBase(active), 'grid min-h-12 items-center gap-x-2 py-1.5', icon ? 'grid-cols-[16px_minmax(0,1fr)]' : 'grid-cols-1', className)}
     >
@@ -110,6 +114,7 @@ export function StudioList({
   onNew: () => void;
 }) {
   const [doneOpen, setDoneOpen] = useState(initialDoneOpen);
+  const [focusedId, setFocusedId] = useState<string | null>(null);
 
   function keepDone(open: boolean) {
     setDoneOpen(open);
@@ -133,13 +138,14 @@ export function StudioList({
         }
       />
       {groups.length === 0 && <EmptyLine>No initiatives yet.</EmptyLine>}
-      {groups.map((group) => {
-        // The selected initiative's group is always open.
-        const open = group.id !== 'done' || doneOpen || group.initiatives.some((ini) => ini.id === selectedId);
-        const Chevron = open ? ChevronDown : ChevronRight;
-        return (
-          <div key={group.id} className="mb-1">
-            {group.id === 'done' ? (
+      {/* One flat list: a row that moves to another group stays the same element, and so keeps keyboard focus. */}
+      <div className="space-y-px">
+        {groups.flatMap((group) => {
+          // The group of the selected initiative, and of the focused row, is always open.
+          const open = group.id !== 'done' || doneOpen || group.initiatives.some((ini) => ini.id === selectedId || ini.id === focusedId);
+          const Chevron = open ? ChevronDown : ChevronRight;
+          const label =
+            group.id === 'done' ? (
               <button
                 type="button"
                 aria-expanded={open}
@@ -155,33 +161,37 @@ export function StudioList({
               </button>
             ) : (
               <GroupLabel label={group.label} count={group.initiatives.length} />
-            )}
-            {open && (
-              <div className="space-y-px">
-                {group.initiatives.map((ini) => (
-                  <TwoLineRow
-                    key={ini.id}
-                    active={selectedId === ini.id}
-                    onClick={() => onSelect(ini.id)}
-                    title={ini.title}
-                    meta={
-                      group.id === 'working' ? (
-                        <Working since={workingSince(ini.id, turns)} className="text-[var(--info)]" />
-                      ) : (
-                        <>
-                          <span className={ini.phase === 'build' ? 'text-[var(--approved)]' : undefined}>{PHASE_LABEL[ini.phase]}</span>
-                          {' · '}
-                          {relativeTime(ini.updatedAt)}
-                        </>
-                      )
-                    }
-                  />
-                ))}
-              </div>
-            )}
-          </div>
-        );
-      })}
+            );
+          const rows = open
+            ? group.initiatives.map((ini) => (
+                <TwoLineRow
+                  key={ini.id}
+                  active={selectedId === ini.id}
+                  onClick={() => onSelect(ini.id)}
+                  onFocusChange={(focused) => setFocusedId((cur) => (focused ? ini.id : cur === ini.id ? null : cur))}
+                  title={ini.title}
+                  meta={
+                    group.id === 'working' ? (
+                      <Working since={workingSince(ini.id, turns)} className="text-[var(--info)]" />
+                    ) : (
+                      <>
+                        <span className={ini.phase === 'build' ? 'text-[var(--approved)]' : undefined}>{PHASE_LABEL[ini.phase]}</span>
+                        {' · '}
+                        {relativeTime(ini.updatedAt)}
+                      </>
+                    )
+                  }
+                />
+              ))
+            : [];
+          return [
+            <div key={`group:${group.id}`} className="pt-1 first:pt-0">
+              {label}
+            </div>,
+            ...rows,
+          ];
+        })}
+      </div>
     </>
   );
 }

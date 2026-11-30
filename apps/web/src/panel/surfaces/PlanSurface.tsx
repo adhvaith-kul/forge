@@ -31,6 +31,7 @@ export default function PlanSurface({ view, initiativeId, ctx }: { view: 'scope'
       ctx.data.inbox.filter((i) => i.entityType === 'initiative' && i.entityId === initiative.id),
     mockups: ctx.data.mockups.filter((m) => docIds.has(m.docId)),
     onPatchDraft: studio?.onPatchDraft,
+    editsHere: studio !== null,
     onResolveDecision: studio?.onResolveDecision ?? resolveDecision,
     onAskWhy: studio?.onAskWhy,
     onOpenMockup: (m) => ctx.open(mockupSurface(m.id)),

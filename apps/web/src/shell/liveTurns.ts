@@ -95,9 +95,8 @@ function reduceEvent(state: LiveState, event: ServerEvent): LiveState {
         return at < 0 ? a : { ...a, tools: a.tools.filter((_, i) => i !== at) };
       });
     case 'studio.message': {
-      const { message } = event;
-      const turn = state.turns.find((t) => t.initiativeId === event.initiativeId && t.authorId === message.authorId);
-      return turn ? withActivity(state, turn.turnId, (a) => ({ ...a, text: '', tools: [], replied: true })) : state;
+      const { turnId } = event.message.meta;
+      return typeof turnId === 'string' ? withActivity(state, turnId, (a) => ({ ...a, text: '', tools: [], replied: true })) : state;
     }
     default:
       return state;

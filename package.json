@@ -21,6 +21,8 @@
     "#runtime/*": "./packages/runtime/src/*.ts",
     "#context": "./packages/context/src/index.ts",
     "#context/*": "./packages/context/src/*.ts",
+    "#blueprint": "./packages/blueprint/src/index.ts",
+    "#blueprint/*": "./packages/blueprint/src/*.ts",
     "#studio": "./packages/studio/src/index.ts",
     "#studio/*": "./packages/studio/src/*.ts",
     "#build": "./packages/build/src/index.ts",

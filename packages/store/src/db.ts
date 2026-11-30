@@ -95,6 +95,13 @@ CREATE VIRTUAL TABLE IF NOT EXISTS blueprint_approved_fts USING fts5(
   content
 );
 
+-- Approved docs whose repo file may not have that version yet; a row is written with the approval it belongs to.
+CREATE TABLE IF NOT EXISTS blueprint_file_outbox (
+  doc_id TEXT PRIMARY KEY REFERENCES blueprint_docs(id) ON DELETE CASCADE,
+  version INTEGER NOT NULL,
+  created_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS mockups (
   id TEXT PRIMARY KEY,
   project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,

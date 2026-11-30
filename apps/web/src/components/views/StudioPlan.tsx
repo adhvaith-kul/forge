@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from 'react';
 import {
   ChevronDown,
   ChevronRight,
@@ -22,6 +22,7 @@ import type {
   SimplicityCut,
   TaskTrack,
 } from '#shared';
+import { verificationDrafts } from '../../shell/verificationDrafts.ts';
 import { Badge, Button, EmptyState, Input, Select, cn, focusRing, type Tone } from '../ui/index.ts';
 import { relativeTime } from './common.tsx';
 
@@ -42,6 +43,8 @@ export interface PlanContentProps {
    * Absent = read-only: proposed tasks, cuts and Verification cannot be edited.
    */
   onPatchDraft?: (patch: Partial<Pick<ArchitectureDraft, 'verification' | 'proposedTasks' | 'simplicityCuts'>>) => void;
+  /** Where the plan is edited (Studio): text that is not saved yet shows here, also while the plan is read-only. */
+  editsHere?: boolean;
   onResolveDecision: (id: string, optionId: string) => Promise<boolean>;
   /** Prefills the Studio composer with a pushback question for one specialist (Studio only). */
   onAskWhy?: (text: string, target: AskTarget) => void;
@@ -366,6 +369,7 @@ export function SpecContent({
   decisions,
   mockups,
   onPatchDraft,
+  editsHere = false,
   onResolveDecision,
   onAskWhy,
   onOpenMockup,
@@ -392,7 +396,19 @@ export function SpecContent({
             </div>
           )}
           <ArchitectureCheck draft={draft} />
-          <VerificationField value={draft.verification} locked={locked} onSave={(verification) => patch({ verification })} />
+          {editsHere && !inBuild ? (
+            <VerificationField
+              key={initiative.id}
+              initiativeId={initiative.id}
+              value={draft.verification}
+              locked={locked}
+              onSave={(verification) => patch({ verification })}
+            />
+          ) : (
+            <VerificationSection>
+              <VerificationText value={draft.verification} />
+            </VerificationSection>
+          )}
           <ProposedTasks tasks={draft.proposedTasks} locked={locked} onChange={(proposedTasks) => patch({ proposedTasks })} />
           <SimplicityCuts
             cuts={draft.simplicityCuts}
@@ -519,50 +535,68 @@ function ArchitectureCheck({ draft }: { draft: ArchitectureDraft }) {
   );
 }
 
-function VerificationField({ value, locked, onSave }: { value: string; locked: boolean; onSave: (v: string) => void }) {
-  const [text, setText] = useState(value);
-  const [focused, setFocused] = useState(false);
+function VerificationSection({ aside, children }: { aside?: ReactNode; children: ReactNode }) {
+  return (
+    <Section title="Verification" icon={<FlaskConical />} aside={aside}>
+      {children}
+    </Section>
+  );
+}
+
+const verificationText = '-mx-2 block w-[calc(100%+1rem)] resize-none rounded-md border border-transparent bg-transparent px-2 py-1.5 font-mono text-[12px] leading-relaxed text-[var(--ink)] transition-colors';
+
+/** As tall as its text, up to 200px. */
+function useGrowing(text: string) {
   const ref = useRef<HTMLTextAreaElement>(null);
-  const dirty = text.trim() !== value.trim();
-
-  // Follow server changes (a redraft) unless the user is mid-edit or has text that was never saved.
-  const shown = useRef(value);
-  useEffect(() => {
-    if (!focused && text.trim() === shown.current.trim()) setText(value);
-    shown.current = value;
-  }, [value]); // eslint-disable-line react-hooks/exhaustive-deps
-
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
     el.style.height = 'auto';
     el.style.height = `${Math.min(el.scrollHeight, 200)}px`;
   }, [text]);
+  return ref;
+}
+
+function VerificationText({ value }: { value: string }) {
+  return <textarea ref={useGrowing(value)} rows={1} value={value} readOnly aria-label="Verification" className={verificationText} />;
+}
+
+/** Text that is not saved waits in `verificationDrafts`: hiding the panel, switching, or a plan that is being written never loses it. */
+function VerificationField({
+  initiativeId,
+  value,
+  locked,
+  onSave,
+}: {
+  initiativeId: string;
+  value: string;
+  /** An agent writes the plan: nothing can be saved until it is done. */
+  locked: boolean;
+  onSave: (v: string) => void;
+}) {
+  const text = useSyncExternalStore(verificationDrafts.subscribe, () => verificationDrafts.shown(initiativeId, value));
+  const [focused, setFocused] = useState(false);
+  const ref = useGrowing(text);
+  const unsaved = verificationDrafts.unsaved(initiativeId, value);
 
   function save() {
-    const next = text.trim();
-    if (!next) {
-      setText(value);
-      return;
-    }
-    if (next !== value.trim()) onSave(next);
+    if (locked) return;
+    if (unsaved !== null) onSave(unsaved);
+    verificationDrafts.drop(initiativeId);
   }
 
-  // Hiding the panel (⌘J) or leaving unmounts the field without a blur: save then too.
+  // Hiding the panel (⌘J) or leaving unmounts the field without a blur: save then too. Text left from while the plan
+  // was being written waits for its Save.
   const flush = useRef(() => {});
   useLayoutEffect(() => {
-    flush.current = () => {
-      if (!locked && text.trim() && dirty) onSave(text.trim());
-    };
+    flush.current = focused ? save : () => {};
   });
   useEffect(() => () => flush.current(), []);
 
   return (
-    <Section
-      title="Verification"
-      icon={<FlaskConical />}
+    <VerificationSection
       aside={
-        dirty && !locked ? (
+        unsaved !== null && !locked ? (
           <Button
             size="sm"
             variant="primary"
@@ -585,28 +619,28 @@ function VerificationField({ value, locked, onSave }: { value: string; locked: b
         value={text}
         readOnly={locked}
         aria-label="Verification"
-        onChange={(e) => setText(e.target.value)}
+        onChange={(e) => verificationDrafts.keep(initiativeId, e.target.value, value)}
         onFocus={() => setFocused(true)}
         onBlur={() => {
           setFocused(false);
-          if (!locked) save();
+          save();
         }}
         onKeyDown={(e) => {
           if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
             e.preventDefault();
             e.currentTarget.blur();
-          } else if (e.key === 'Escape') {
-            setText(value);
+          } else if (e.key === 'Escape' && !locked) {
+            verificationDrafts.drop(initiativeId);
             requestAnimationFrame(() => ref.current?.blur());
           }
         }}
         className={cn(
-          '-mx-2 block w-[calc(100%+1rem)] resize-none rounded-md border border-transparent bg-transparent px-2 py-1.5 font-mono text-[12px] leading-relaxed text-[var(--ink)] transition-colors',
+          verificationText,
           !locked && 'hover:border-[var(--line)] focus:border-[var(--line-strong)] focus:bg-[var(--surface)] focus:outline-none',
         )}
       />
       {!locked && focused && <div className="mt-1 text-[10.5px] text-[var(--ink-3)]">Enter to save · Shift+Enter for a new line · Esc to cancel</div>}
-    </Section>
+    </VerificationSection>
   );
 }
 

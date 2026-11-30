@@ -30,7 +30,9 @@ export {
   resolveBlueprintRoot,
   writeBlueprintToRepo,
   readRepoBlueprintFiles,
-  writeBlueprintFile,
+  removeStaleBlueprintTemps,
+  stageBlueprintFile,
+  type StagedBlueprintFile,
 } from './blueprint-sync.ts';
 export { assertRealPathInside, assertSafeRelativeDir, isWithin, realpathOfPossiblyMissing } from './paths.ts';
 export { excerptOf, patchLines, type PatchLines } from './diff-lines.ts';

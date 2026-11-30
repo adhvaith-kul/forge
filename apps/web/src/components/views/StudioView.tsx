@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type FormEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type FormEvent } from 'react';
 import { ArrowDown, ArrowRight, Check, ChevronRight, CircleAlert, Lock, Plus, Sparkles } from 'lucide-react';
 import type {
   InboxItem,
@@ -13,19 +13,24 @@ import type {
 } from '#shared';
 import { api } from '../../api.ts';
 import { liveStore, useLive, useServerEvents } from '../../live.ts';
-import { PROVIDER_FAMILY } from '../BrandIcons.tsx';
+import { PROVIDER_FAMILY, formatActor } from '../BrandIcons.tsx';
 import { MessageBox } from '../chat/MessageBox.tsx';
-import { AgentMessage, LiveTurnRow, UserMessage } from '../chat/Timeline.tsx';
+import { AgentMessage, LiveTurnRow, UnsentMessage, UserMessage } from '../chat/Timeline.tsx';
 import { useFollow } from '../chat/useFollow.ts';
 import { Modal, ModalFooter } from '../Modal.tsx';
 import { PanelLayout, PanelToggle, SidePanel } from '../panel/SidePanel.tsx';
 import { planSurface, scopeSurface, sessionSurface, specSurface } from '../../panel/panelState.ts';
 import type { ArchitecturePatch, PanelHandle, PanelHost } from '../../panel/types.ts';
 import { isWide } from '../../panel/useWide.ts';
-import { setComposerDraft, type ComposerTarget } from '../../shell/composerDrafts.ts';
+import { announceReply, type Announcements } from '../../shell/announcements.ts';
+import { putBounded } from '../../shell/bounded.ts';
+import { callSeqs } from '../../shell/callSeqs.ts';
+import { getComposerDraft, setComposerDraft, subscribeComposerDrafts, type ComposerTarget } from '../../shell/composerDrafts.ts';
+import { outgoing } from '../../shell/outgoing.ts';
 import { createPlanEdits, withPlanEdits } from '../../shell/planEdits.ts';
 import { ReplyFailed, createStudioRequests, type OutgoingMessage } from '../../shell/studioRequests.ts';
 import { mergeMessages } from '../../shell/thread.ts';
+import { verificationDrafts } from '../../shell/verificationDrafts.ts';
 import { ViewHeader } from '../shell/ViewHeader.tsx';
 import {
   Badge,
@@ -48,6 +53,15 @@ import type { AskTarget } from './StudioPlan.tsx';
 const planEdits = createPlanEdits(async (id, patch) => (await api.patchInitiative(id, patch)).initiative);
 const requests = createStudioRequests();
 liveStore.onEvent(requests.onEvent);
+liveStore.onEvent((event) => {
+  if (event.type === 'studio.message') outgoing.noteStored(event.message);
+  else if (event.type === 'studio.turn' && event.state === 'start' && event.turn.kind === 'structured') callSeqs.watch(event.initiativeId);
+});
+
+/** By initiative: the phase Studio showed last, and the one a change made here has already opened the panel for. */
+const MAX_PHASES = 200;
+const shownPhase = new Map<string, InitiativePhase>();
+const ownPhase = new Map<string, InitiativePhase>();
 
 export const INITIATIVE_STATUS: Record<InitiativeStatus, { label: string; tone: Tone }> = {
   framing: { label: 'Framing', tone: 'neutral' },
@@ -151,6 +165,9 @@ export function StudioView({
   /** This client's call for this initiative, and why its last one failed. */
   const { request, error: failure, unanswered } = useSyncExternalStore(requests.subscribe, () => requests.get(base?.id ?? ''));
   const turns = useLive((s) => s.turns).filter((t) => t.initiativeId === base?.id);
+  const unsent = useSyncExternalStore(outgoing.subscribe, outgoing.get).filter((e) => e.initiativeId === base?.id);
+  const boxEmpty = useSyncExternalStore(subscribeComposerDrafts, () => getComposerDraft(base?.id ?? '').text === '');
+  const [said, setSaid] = useState<Announcements | null>(null);
   /** The plan is read-only while an agent writes it or its approval is on the way (the server refuses edits too). */
   const planBusy = request?.kind === 'approve' || request?.kind === 'structured' || turns.some((t) => t.kind === 'structured');
   const busy = request !== null || turns.length > 0;
@@ -165,11 +182,31 @@ export function StudioView({
   });
 
   function appendMessages(initiativeId: string, added: StudioMessage[]) {
+    for (const m of added) outgoing.noteStored(m);
     setThread((t) =>
       t?.initiativeId === initiativeId
         ? { ...t, messages: mergeMessages(t.messages, added) }
         : t,
     );
+  }
+
+  /** The thread on screen, for answers that arrive later. */
+  const threadNow = useRef(thread);
+  useLayoutEffect(() => {
+    threadNow.current = thread;
+  });
+  const announce = useCallback((message: StudioMessage) => {
+    if (message.initiativeId !== currentId.current) return;
+    const actor = formatActor(message.authorId);
+    setSaid((s) => announceReply(s, message, actor.kind === 'other' ? message.authorName : actor.label));
+  }, []);
+  useEffect(() => setSaid(null), [base?.id]);
+
+  /** A call's messages. The ones the thread has already are not new (a retry also answers with earlier replies). */
+  function receiveMessages(initiativeId: string, added: StudioMessage[]) {
+    const known = threadNow.current?.initiativeId === initiativeId ? new Set(threadNow.current.messages.map((m) => m.id)) : null;
+    if (known) for (const m of added) if (!known.has(m.id)) announce(m);
+    appendMessages(initiativeId, added);
   }
 
   useEffect(() => {
@@ -189,8 +226,15 @@ export function StudioView({
   }, [base?.id, base?.updatedAt]);
 
   useServerEvents((event) => {
-    if (event.type === 'studio.message') appendMessages(event.initiativeId, [event.message]);
+    if (event.type !== 'studio.message') return;
+    announce(event.message);
+    appendMessages(event.initiativeId, [event.message]);
   });
+
+  // What the thread has is not outgoing any more.
+  useEffect(() => {
+    for (const m of messages) outgoing.noteStored(m);
+  }, [thread, unsent.length]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!base) return;
@@ -213,23 +257,22 @@ export function StudioView({
   // panel since. Phase changes made here open it themselves (with the seq from before the change); this follows
   // the ones made elsewhere (another window, an agent).
   const handle = panel?.handle ?? null;
-  const ownPhase = useRef(new Map<string, InitiativePhase>()).current;
-  /** The panel's seq when this client's running pipeline call started: its result may be seen here before it answers. */
-  const callSeq = useRef(new Map<string, number>()).current;
   const seen = useRef<{ key: string; phase: InitiativePhase; seq: number } | null>(null);
   useEffect(() => {
     if (!selected || !handle) return;
     const prev = seen.current;
     if (prev && prev.key === handle.subject.key && prev.phase !== selected.phase && ownPhase.get(selected.id) !== selected.phase) {
-      handle.openProactive(planSurface(selected.id, selected.phase), callSeq.get(selected.id) ?? prev.seq);
+      // The result of a call made here may be seen before the call answers: what the user did since it started counts.
+      handle.openProactive(planSurface(selected.id, selected.phase), callSeqs.get(selected.id) ?? prev.seq);
     }
+    putBounded(shownPhase, selected.id, selected.phase, MAX_PHASES);
     if (ownPhase.get(selected.id) === selected.phase) ownPhase.delete(selected.id);
     seen.current = { key: handle.subject.key, phase: selected.phase, seq: handle.panel.userActionSeq };
   }, [handle?.subject.key, selected?.phase, handle?.panel.userActionSeq]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /** A phase change made here: opens its plan tab in that initiative's panel, wherever the user is by now. */
   function followPhase(initiativeId: string, phase: InitiativePhase, panelThen: { handle: PanelHandle; seq: number } | null) {
-    ownPhase.set(initiativeId, phase);
+    if (shownPhase.get(initiativeId) !== phase) putBounded(ownPhase, initiativeId, phase, MAX_PHASES);
     panelThen?.handle.openProactive(planSurface(initiativeId, phase), panelThen.seq);
   }
 
@@ -237,11 +280,12 @@ export function StudioView({
     setSecondOpinion(false);
   }, [base?.id]);
 
-  /** Resolves to whether the message is stored. */
-  function send(id: string, message: OutgoingMessage): Promise<boolean> {
-    return requests.run(id, { kind: 'chat', message, authorId: `agent:${message.targets[0]}` }, async () => {
-      const res = await api.sendStudioMessage(id, { ...message, targets: [...message.targets] });
-      appendMessages(id, [res.userMessage, ...res.replies]);
+  /** Sends an outgoing message, or a stored one whose replies failed. Under its own id it is never stored twice. */
+  function send(id: string, message: OutgoingMessage, stored = false) {
+    const { text, targets, clientId } = message;
+    void requests.run(id, { kind: 'chat', message, authorId: `agent:${targets[0]}`, stored }, async () => {
+      const res = await api.sendStudioMessage(id, { text, targets: [...targets], clientId });
+      receiveMessages(id, [res.userMessage, ...res.replies]);
       onRefresh();
       if (res.failed) throw new ReplyFailed(res.failed.error);
     });
@@ -252,18 +296,22 @@ export function StudioView({
     if (!selected || request !== null) return;
     const { id, phase } = selected;
     const panelThen = handle && { handle, seq: handle.panel.userActionSeq };
-    if (panelThen) callSeq.set(id, panelThen.seq);
+    if (panelThen) callSeqs.start(id, panelThen.seq);
     void requests
       .run(id, { kind: 'structured', message: null, authorId }, async () => {
         // The model reads the saved plan, so edits still on their way come first. A failed one is explained above the composer.
-        if (!(await planEdits.flush(id))) return;
+        if (!(await planEdits.flush(id))) return callSeqs.over(id);
         const res = await call(id);
-        appendMessages(id, res.messages);
+        receiveMessages(id, res.messages);
         planEdits.noteLatest(res.initiative);
         if (res.initiative.phase !== phase) followPhase(id, res.initiative.phase, panelThen);
+        callSeqs.over(id);
         onRefresh();
       })
-      .finally(() => callSeq.delete(id));
+      .then((ok) => {
+        // Without an answer the server may still be at it.
+        if (!ok) callSeqs.watch(id);
+      });
   }
 
   function editPlan(patch: InitiativePlanPatch) {
@@ -311,6 +359,12 @@ export function StudioView({
   function approve() {
     if (!selected) return;
     const id = selected.id;
+    // Text left unsaved while an agent wrote the plan: only its author can say whether it belongs in it.
+    if (selected.architectureDraft && verificationDrafts.unsaved(id, selected.architectureDraft.verification) !== null) {
+      handle?.open(specSurface(id));
+      requests.fail(id, 'Verification has an unsaved edit. Save it, or press Esc in it to drop it, then approve.');
+      return;
+    }
     void requests.run(id, { kind: 'approve', message: null, authorId: null }, async () => {
       // Approval turns the saved plan into tasks: every edit must be saved first, or it stops here.
       if (!(await planEdits.flush(id))) return;
@@ -321,6 +375,9 @@ export function StudioView({
     });
   }
 
+  const threadLoaded = thread !== null && thread.initiativeId === base?.id;
+  const storedIds = new Set(messages.map((m) => m.meta.clientId));
+  const repliedTurns = new Set(messages.map((m) => m.meta.turnId));
   const sessionIds = new Set(panel?.data.sessions.map((s) => s.sessionId));
   const draft = selected?.architectureDraft ?? null;
   const enabledTasks = draft ? draft.proposedTasks.filter((t) => t.enabled).length : 0;
@@ -396,8 +453,40 @@ export function StudioView({
                       />
                     ),
                   )}
-                  {request?.message && !request.stored && <UserMessage text={request.message.text} />}
-                  {turns.map((t) => (
+                  {unsent.map((e) =>
+                    storedIds.has(e.clientId) ? null : request?.message?.clientId === e.clientId ? (
+                      <UserMessage key={e.clientId} text={e.text} />
+                    ) : (
+                      // Whether it is stored shows once the thread is loaded.
+                      threadLoaded && (
+                        <UnsentMessage
+                          key={e.clientId}
+                          text={e.text}
+                          retry={{
+                            off: busy ? 'Wait for the current reply' : null,
+                            run: () => {
+                              send(selected.id, e);
+                              setFocusComposer((n) => n + 1);
+                            },
+                          }}
+                          edit={{
+                            off: boxEmpty ? null : 'The message box has text',
+                            run: () => {
+                              if (!outgoing.edit(e.clientId)) return;
+                              requests.dismissMessage(selected.id, e.clientId);
+                              setFocusComposer((n) => n + 1);
+                            },
+                          }}
+                          onDiscard={() => {
+                            outgoing.discard(e.clientId);
+                            requests.dismissMessage(selected.id, e.clientId);
+                            setFocusComposer((n) => n + 1);
+                          }}
+                        />
+                      )
+                    ),
+                  )}
+                  {turns.filter((t) => !repliedTurns.has(t.turnId)).map((t) => (
                     <LiveTurnRow key={t.turnId} {...t} project={project} model={authorModel(project, t.authorId)} />
                   ))}
                   {/* Sent, but no turn announced yet (or the event stream is down). */}
@@ -429,6 +518,10 @@ export function StudioView({
               )}
             </div>
 
+            <div aria-live="polite" className="sr-only">
+              {said !== null && said.initiativeId === selected.id && said.items.map((item) => <p key={item.id}>{item.text}</p>)}
+            </div>
+
             <div className="shrink-0 px-5 pb-4">
               <div className="mx-auto w-full max-w-[46rem]">
                 {edits?.error != null && (
@@ -458,7 +551,7 @@ export function StudioView({
                     className="mb-2"
                     action={
                       <span className="flex gap-1">
-                        <Button variant="ghost" size="sm" className="-my-1 h-6" disabled={busy} onClick={() => void send(selected.id, unanswered)}>
+                        <Button variant="ghost" size="sm" className="-my-1 h-6" disabled={busy} onClick={() => send(selected.id, unanswered, true)}>
                           Retry
                         </Button>
                         <Button variant="ghost" size="sm" className="-my-1 h-6" onClick={() => requests.dismiss(selected.id)}>

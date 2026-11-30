@@ -110,8 +110,8 @@ export function chooseResumeMode(externalSessionId: string | undefined, init: In
 }
 
 function buildPrompt(req: RuntimeTurnRequest, resumed: boolean): string {
-  // A resumed session already holds the instructions and prior turns; only send the newest user message.
-  const messages = resumed ? req.messages.slice(-1) : req.messages;
+  // A resumed session already holds the instructions and prior turns: it gets only what it has not seen.
+  const messages = resumed ? (req.resumeMessages ?? req.messages) : req.messages;
   return [
     !resumed && req.systemPrompt ? `<instructions>\n${req.systemPrompt}\n</instructions>` : '',
     ...messages.map((m) => `[${m.role.toUpperCase()}]:\n${m.content}`),
