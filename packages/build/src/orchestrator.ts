@@ -30,8 +30,9 @@ import {
 import type { ContextEngine } from '#context';
 import {
   GitHubClient,
-  commitWorktreeChanges,
+  assertOnBranch,
   attachTaskWorktree,
+  commitWorktreeChanges,
   createTaskWorktree,
   detectFileOverlaps,
   getMergeBase,
@@ -39,13 +40,13 @@ import {
   mergeBranchLocally,
   pushBranch,
   removeTaskWorktree,
-  renderCommitDiff,
   resolveTaskWorktreePath,
   revParse,
   writeBlueprintToRepo,
 } from '#git';
 import type { RuntimeRegistry, RuntimeToolSpec, RuntimeTurnResult } from '#runtime';
 import { newId, type Store } from '#store';
+import { readPair } from './commit-diffs.ts';
 import type { PreviewManager } from './preview.ts';
 import { DIFFMAP_SYSTEM_PROMPT, REVIEWER_SYSTEM_PROMPT, WORKER_SYSTEM_PROMPT } from './prompts.ts';
 import { RunLog } from './run-log.ts';
@@ -523,7 +524,7 @@ export class BuildOrchestrator {
         branch = wt.branch;
         worktreePath = wt.worktreePath;
         baseSha = wt.baseSha;
-        startSha = wt.baseSha;
+        startSha = wt.headSha;
       }
     }
 
@@ -693,13 +694,17 @@ export class BuildOrchestrator {
     phase.current = 'commit';
     const worktree = repoInfo.isGitRepo ? worktreePath : null;
     const pair: DiffPair | null =
-      worktree === null ? null : { baseSha, headSha: (await commitWorktreeChanges(worktree, `feat(${task.track}): ${task.title}`)).sha };
+      worktree === null
+        ? null
+        : { baseSha, headSha: (await commitWorktreeChanges(worktree, `feat(${task.track}): ${task.title}`, branch ?? undefined)).sha };
     let diff: CommitDiff = { files: [], truncated: false };
-    if (pair) diff = this.store.diffs.get(project.id, pair) ?? (await renderCommitDiff(project.repoPath, pair));
+    if (pair) diff = await readPair(this.store, project, pair);
     const headSha = pair?.headSha ?? null;
-    const changedFiles = diff.files.map((f) => f.path);
+    let changedFiles: string[] = [];
     task = this.store.transaction(() => {
       if (pair) diff = this.store.diffs.save(project.id, pair, diff);
+      // From what is stored: another reader may have stored this pair first.
+      changedFiles = diff.files.map((f) => f.path);
       const updated = this.store.updateTask(task.id, { status: 'verifying', changedFiles, headSha, baseSha: pair?.baseSha ?? null })!;
       this.store.diffs.prune(project.id);
       return updated;
@@ -1010,9 +1015,10 @@ export class BuildOrchestrator {
     if (task.worktreePath && fs.existsSync(task.worktreePath)) real = resolveTaskWorktreePath(repoPath, task.worktreePath);
     else if (await revParse(repoPath, task.branch)) real = await attachTaskWorktree(repoPath, task.id, task.branch);
     else return null;
-    const [head, branchHead] = await Promise.all([revParse(real, 'HEAD'), revParse(real, task.branch)]);
     // Never replaced from here: the branch may hold the only copy of the previous attempts.
-    assert(head && head === branchHead, 'WORKTREE_OFF_BRANCH', `The worktree is not on ${task.branch} (${real}); check that branch out there, then run again`);
+    await assertOnBranch(real, task.branch);
+    const head = await revParse(real, 'HEAD');
+    assert(head, 'WORKTREE_OFF_BRANCH', `${task.branch} has no commit (${real})`);
     const baseSha = await getMergeBase(real, defaultBranch);
     assert(baseSha, 'WORKTREE_NO_BASE', `${task.branch} has no commit in common with ${defaultBranch}; fix the branch, then run again`);
     return { worktreePath: real, baseSha, headSha: head };

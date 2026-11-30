@@ -42,6 +42,19 @@ export class DiffStore {
     });
   }
 
+  /** Like {@link save}, but only while a task or comment refers to the pair (they may have been deleted meanwhile). */
+  saveReferenced(projectId: string, pair: DiffPair, diff: CommitDiff): CommitDiff {
+    return tx(this.db, () => {
+      const referenced = this.db
+        .prepare(
+          `SELECT 1 FROM tasks WHERE project_id = ? AND base_sha = ? AND head_sha = ?
+           UNION SELECT 1 FROM review_comments WHERE project_id = ? AND base_sha = ? AND head_sha = ? LIMIT 1`,
+        )
+        .get(projectId, pair.baseSha, pair.headSha, projectId, pair.baseSha, pair.headSha);
+      return referenced ? this.save(projectId, pair, diff) : (this.get(projectId, pair) ?? diff);
+    });
+  }
+
   /** Deletes the project's diffs that no task has and no comment or commit event refers to any more. */
   prune(projectId: string): void {
     this.db

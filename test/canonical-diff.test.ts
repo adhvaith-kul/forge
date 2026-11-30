@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { commitDiff, readPair } from '#build';
 import { DiffReader, createTaskWorktree, excerptOf, execBin, initRepo, parseUnifiedDiff } from '#git';
 import { DefaultRuntimeRegistry, type RuntimeRegistry, type RuntimeTurnRequest } from '#runtime';
 import { DIFF_LIMITS, type CommitDiff, type DiffFile, type ReviewComment, type TaskEvent } from '#shared';
@@ -522,6 +523,28 @@ test('a run whose worker changed nothing still has a pair, and says that nothing
       [{ sha: headSha, committed: false, files: 1 }, `No changes · still ${headSha!.slice(0, 7)}`],
       [{ sha: f.task().headSha, committed: true, files: 1 }, `Commit ${f.task().headSha!.slice(0, 7)} · 1 file(s)`],
     ]);
+  } finally {
+    await f.close();
+  }
+});
+
+test('concurrent first reads render once, and a pair nobody refers to is not stored', async () => {
+  const f = await fixture((dir) => fs.writeFileSync(path.join(dir, 'a.txt'), 'one\n'));
+  try {
+    fs.writeFileSync(path.join(f.dir, 'a.txt'), 'two\n');
+    const pair = { baseSha: f.wt.baseSha, headSha: await f.record() };
+    const [a, b] = [readPair(f.store, f.project, pair), readPair(f.store, f.project, pair)];
+    assert.equal(a, b, 'one git process');
+    assert.deepEqual((await a).files.map((x) => x.path), ['a.txt']);
+    assert.equal(f.store.diffs.get(f.project.id, pair), null, 'rendered, not stored yet');
+
+    // Its task was deleted while git was running: nothing refers to the pair any more.
+    f.store.updateTask(f.taskId, { headSha: null });
+    assert.equal((await commitDiff(f.store, f.project, pair)).files.length, 1);
+    assert.equal(f.store.diffs.get(f.project.id, pair), null);
+    f.store.updateTask(f.taskId, { headSha: pair.headSha, baseSha: pair.baseSha });
+    await commitDiff(f.store, f.project, pair);
+    assert.ok(f.store.diffs.get(f.project.id, pair));
   } finally {
     await f.close();
   }

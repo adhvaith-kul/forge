@@ -119,6 +119,8 @@ export interface WorktreeInfo {
   branch: string;
   worktreePath: string;
   baseSha: string;
+  /** The worktree's commit now: `baseSha`, or what an earlier attempt left on the branch. */
+  headSha: string;
 }
 
 export async function createTaskWorktree(
@@ -139,25 +141,45 @@ export async function createTaskWorktree(
   const headShaRes = await git(['rev-parse', baseRef], { cwd: realRepo });
   assert(headShaRes.code === 0, 'GIT_NO_BASE', `Cannot resolve base ref "${baseRef}": ${headShaRes.stderr}`);
 
-  // Left over from an earlier attempt: replaced only when that loses nothing. Both are checked before either goes.
-  const hasBranch = (await revParse(realRepo, branch)) !== null;
-  if (hasBranch) {
-    const contained = await git(['merge-base', '--is-ancestor', branch, headShaRes.stdout.trim()], { cwd: realRepo });
-    assert(contained.code === 0, 'WORKTREE_HAS_WORK', `Branch ${branch} has commits that are not in ${baseRef}; merge or rename it, then run again`);
+  // Left over from an earlier attempt: continued when it is this task's worktree on its branch, never replaced.
+  const there = fs.lstatSync(worktreePath, { throwIfNoEntry: false }) !== undefined;
+  if (there || (await revParse(realRepo, `refs/heads/${branch}`))) {
+    if (there) await assertTaskWorktree(realRepo, worktreePath);
+    else await attachTaskWorktree(realRepo, taskId, branch);
+    await assertOnBranch(worktreePath, branch);
+    const [baseSha, headSha] = await Promise.all([getMergeBase(worktreePath, headShaRes.stdout.trim()), revParse(worktreePath, 'HEAD')]);
+    assert(baseSha && headSha, 'WORKTREE_NO_BASE', `${branch} has no commit in common with its base; fix the branch, then run again`);
+    return { branch, worktreePath, baseSha, headSha };
   }
-  const leftover = fs.lstatSync(worktreePath, { throwIfNoEntry: false });
-  if (leftover?.isDirectory()) {
-    const status = await git(['status', '--porcelain'], { cwd: worktreePath });
-    assert(status.code !== 0 || status.stdout.trim() === '', 'WORKTREE_HAS_WORK', `${worktreePath} has uncommitted changes; save or remove them, then run again`);
-  }
-  if (leftover) await removeTaskWorktree(realRepo, worktreePath);
-  if (hasBranch) await git(['branch', '-D', branch], { cwd: realRepo });
 
   // From exactly the commit that is returned as the base, wherever the base branch has moved meanwhile.
   const baseSha = headShaRes.stdout.trim();
   const add = await git(['worktree', 'add', '-b', branch, worktreePath, baseSha], { cwd: realRepo });
   assert(add.code === 0, 'GIT_WORKTREE_ADD', `git worktree add failed: ${add.stderr}`);
-  return { branch, worktreePath, baseSha };
+  return { branch, worktreePath, baseSha, headSha: baseSha };
+}
+
+/** The directory is a registered worktree of this repo itself (not, say, a plain folder inside the main checkout). */
+async function assertTaskWorktree(realRepo: string, worktreePath: string): Promise<void> {
+  assert(fs.lstatSync(worktreePath).isDirectory(), 'WORKTREE_IN_THE_WAY', `${worktreePath} is not this task's worktree; move it, then run again`);
+  const top = await git(['rev-parse', '--path-format=absolute', '--show-toplevel', '--git-common-dir'], { cwd: worktreePath });
+  const own = await git(['rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd: realRepo });
+  const [root, common] = top.stdout.trim().split('\n');
+  assert(
+    top.code === 0 && own.code === 0 && root === fs.realpathSync(worktreePath) && common === own.stdout.trim(),
+    'WORKTREE_IN_THE_WAY',
+    `${worktreePath} is not this task's worktree; move it, then run again`,
+  );
+}
+
+/** A branch is checked out, by name: at the same commit but detached, new commits would not be on the branch. */
+export async function assertOnBranch(worktreePath: string, branch: string): Promise<void> {
+  const ref = await git(['symbolic-ref', '-q', 'HEAD'], { cwd: worktreePath });
+  assert(
+    ref.code === 0 && ref.stdout.trim() === `refs/heads/${branch}`,
+    'WORKTREE_OFF_BRANCH',
+    `The worktree is not on ${branch} (${worktreePath}); check that branch out there, then run again`,
+  );
 }
 
 /** Checks a task's existing branch out again, when its worktree directory is gone. */
@@ -168,7 +190,7 @@ export async function attachTaskWorktree(repoPath: string, taskId: string, branc
   await excludeWorktreesDir(realRepo);
   const worktreePath = path.join(root, taskId.replace(/[^a-zA-Z0-9_-]/g, '-'));
   assert(isWithin(root, worktreePath), 'WORKTREE_SAFETY', `Worktree path escapes ${root}: ${worktreePath}`);
-  assert(!fs.lstatSync(worktreePath, { throwIfNoEntry: false }), 'WORKTREE_HAS_WORK', `${worktreePath} is in the way; move it, then run again`);
+  assert(!fs.lstatSync(worktreePath, { throwIfNoEntry: false }), 'WORKTREE_IN_THE_WAY', `${worktreePath} is in the way; move it, then run again`);
   await git(['worktree', 'prune'], { cwd: realRepo });
   const add = await git(['worktree', 'add', worktreePath, branch], { cwd: realRepo });
   assert(add.code === 0, 'GIT_WORKTREE_ADD', `git worktree add failed: ${add.stderr}`);
@@ -244,7 +266,9 @@ const failureOf = (res: ExecResult): string => res.stderr.trim() || res.stdout.t
  * Commits everything in the worktree, if there is anything to commit. `sha` is its head right after that; whatever
  * git cannot do is an error, never "nothing changed".
  */
-export async function commitWorktreeChanges(worktreePath: string, message: string): Promise<{ committed: boolean; sha: string }> {
+/** Commits everything in the worktree. With `branch`, only while that branch is checked out, before and after. */
+export async function commitWorktreeChanges(worktreePath: string, message: string, branch?: string): Promise<{ committed: boolean; sha: string }> {
+  if (branch !== undefined) await assertOnBranch(worktreePath, branch);
   const add = await git(['add', '-A'], { cwd: worktreePath });
   assert(add.code === 0, 'GIT_COMMIT_FAILED', `git add failed: ${failureOf(add)}`);
   const quiet = ['diff', '--cached', '--quiet', '--no-ext-diff', '--no-textconv', '--ignore-submodules=none'];
@@ -257,13 +281,15 @@ export async function commitWorktreeChanges(worktreePath: string, message: strin
   }
   const head = await git(['rev-parse', '--verify', 'HEAD^{commit}'], { cwd: worktreePath });
   assert(head.code === 0, 'GIT_COMMIT_FAILED', `git rev-parse failed: ${failureOf(head)}`);
+  if (branch !== undefined) await assertOnBranch(worktreePath, branch);
   return { committed, sha: head.stdout.trim() };
 }
 
 /** Pushes exactly `sha` to the remote branch: commits made after it was verified and reviewed stay local. */
 export async function pushBranch(worktreePath: string, branch: string, sha: string): Promise<{ ok: boolean; error?: string }> {
   assert(/^[0-9a-f]{40,64}$/.test(sha), 'GIT_PUSH_SHA', `Not a full commit id: ${sha}`);
-  const res = await git(['push', 'origin', `${sha}:refs/heads/${branch}`], { cwd: worktreePath, timeoutMs: 120_000 });
+  // `^{commit}`: a plain id would be taken for a branch of that name, if there is one.
+  const res = await git(['push', 'origin', `${sha}^{commit}:refs/heads/${branch}`], { cwd: worktreePath, timeoutMs: 120_000 });
   return res.code === 0 ? { ok: true } : { ok: false, error: res.stderr.trim() || res.stdout.trim() };
 }
 
