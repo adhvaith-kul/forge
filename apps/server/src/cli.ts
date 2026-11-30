@@ -34,7 +34,9 @@ let stopping = false;
 const shutdown = async () => {
   if (stopping) return;
   stopping = true;
-  // App previews first: they are separate processes, and closing connections may take a while.
+  // App previews first: ending one takes up to its grace period, and what closing the connections takes must not add to
+  // that. A server that ends without getting here (SIGKILL, a crash, SIGHUP when its terminal closes: it is not detached
+  // from it) does not end them itself; each preview's supervisor does when it loses the server.
   await instance.dispose();
   await running.close();
   process.exit(0);

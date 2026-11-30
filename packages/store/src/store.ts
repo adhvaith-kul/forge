@@ -2,7 +2,6 @@ import {
   ArchitectureDraftSchema,
   InboxPayloadSchema,
   InitiativePhaseSchema,
-  OwedFeedbackSchema,
   ScopeBriefSchema,
   ProjectSettingsSchema,
   assert,
@@ -43,7 +42,8 @@ import {
   type VerificationResult,
 } from '#shared';
 import { newId, nowIso, tx, type Db } from './db.ts';
-import { ReviewCommentStore } from './review-comments.ts';
+import { DiffStore } from './diffs.ts';
+import { ReviewCommentStore, readOwedFeedback } from './review-comments.ts';
 import { TaskEventLog } from './task-events.ts';
 
 type Row = Record<string, any>;
@@ -105,11 +105,13 @@ export class Store {
   readonly db: Db;
   readonly taskEvents: TaskEventLog;
   readonly comments: ReviewCommentStore;
+  readonly diffs: DiffStore;
 
   constructor(db: Db) {
     this.db = db;
     this.taskEvents = new TaskEventLog(db);
     this.comments = new ReviewCommentStore(db);
+    this.diffs = new DiffStore(db);
   }
 
   /** Runs several writes atomically: all of them are kept, or (when `fn` throws) none. */
@@ -940,9 +942,7 @@ export class Store {
 
   /** Feedback the task's worker has not finished a turn with yet. */
   getOwedFeedback(taskId: string): OwedFeedback | null {
-    const row = this.db.prepare('SELECT owed_feedback_json AS json FROM tasks WHERE id = ?').get(taskId) as Row | undefined;
-    const parsed = OwedFeedbackSchema.safeParse(parseJson<unknown>(row?.json ?? 'null', null));
-    return parsed.success ? parsed.data : null;
+    return readOwedFeedback(this.db, taskId);
   }
 
   setOwedFeedback(taskId: string, owed: OwedFeedback | null): void {
@@ -950,8 +950,13 @@ export class Store {
   }
 
   deleteTask(id: string): boolean {
-    const res = this.db.prepare('DELETE FROM tasks WHERE id = ?').run(id);
-    return Number(res.changes) > 0;
+    return this.transaction(() => {
+      const task = this.getTask(id);
+      if (!task) return false;
+      this.db.prepare('DELETE FROM tasks WHERE id = ?').run(id);
+      this.diffs.prune(task.projectId);
+      return true;
+    });
   }
 
   // -------------------------------------------------------------------------

@@ -38,3 +38,9 @@ Every module owns **one** Functional Requirement (FR) and depends **only** on la
 - **Compile, Don't Compact:** Never let an orchestrator hit 95% and run lossy prose auto-compaction. Keep raw tool bloat out via `ContextVault` and rotate proactively at ~65% using a deterministic DB-compiled State Brief.
 - **TigerStyle Invariants:** Explicit bounds on queues, retries, and context; fail-fast assertions on positive & negative space; small, explicit functions; scrubbed child environments.
 - **Zero Telemetry, Local Observability:** Every token, rework cycle, reviewer catch, and handoff is recorded locally in SQLite (`obs_events`) for your own tuning—never sent anywhere.
+
+---
+
+## 4. App preview
+
+A preview runs a project's app from a task's worktree: the configured command is started without a shell, as a child of a small supervisor process that leads a process group of its own. The preview is running once a process of that group itself listens on the preview's port. When a preview ends (it is stopped, its command exits, a run or merge takes the worktree, the task or project is deleted, or the server ends in any way, SIGKILL included), the supervisor ends **every process of that group**: SIGTERM, up to 5 s of grace, then SIGKILL. The command and all its helpers must therefore stay in that process group; a process that moves to a group or session of its own (a daemon) is not ended with the preview, and a listener it opens does not count as the app's. The server itself is not detached from its terminal: closing the terminal ends it (SIGHUP, unless it was started with `nohup` or the like), and its previews with it.
