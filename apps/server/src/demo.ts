@@ -298,6 +298,7 @@ function seed(store: Store, context: ContextEngine, repoPath: string): void {
     branch: repo.branch,
     worktreePath: repo.worktreePath,
     headSha: repo.headSha,
+    baseSha: repo.baseSha,
     ciStatus: 'passed',
     changedFiles,
     verifications: [

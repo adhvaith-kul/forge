@@ -89,13 +89,26 @@ test('a database from before this version gains the tables and keeps its data', 
     old.db.exec('DROP TABLE task_events; DROP TABLE review_comments;');
     const { preview: _none, ...settings } = project.settings;
     old.db.prepare('UPDATE projects SET settings_json = ? WHERE id = ?').run(JSON.stringify(settings), project.id);
+    old.db.exec(`
+      ALTER TABLE tasks DROP COLUMN base_sha;
+      CREATE TABLE review_comments (
+        id TEXT PRIMARY KEY, project_id TEXT NOT NULL, task_id TEXT NOT NULL, head_sha TEXT NOT NULL, file TEXT NOT NULL, side TEXT NOT NULL,
+        line_start INTEGER NOT NULL, line_end INTEGER NOT NULL, excerpt TEXT NOT NULL, body TEXT NOT NULL, author_id TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'open', sent_run INTEGER, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+      );`);
+    for (const [id, status, sentRun] of [['cmt_1', 'open', null], ['cmt_2', 'sent', 2]] as const) {
+      old.db
+        .prepare("INSERT INTO review_comments VALUES (?, ?, ?, 'h', 'f', 'additions', 1, 1, 'x', 'b', 'human:local', ?, ?, ?, 'now')")
+        .run(id, project.id, task.id, status, sentRun, id);
+    }
     old.db.close();
 
     for (let i = 0; i < 2; i++) {
       const again = new Store(openDatabase(file));
       assert.equal(again.getProject(project.id)!.settings.preview, null);
       assert.equal(again.getTask(task.id)!.title, 'Kept');
-      assert.deepEqual(again.comments.list(task.id), []);
+      assert.equal(again.getTask(task.id)!.baseSha, null);
+      assert.deepEqual(again.comments.list(task.id).map((c) => [c.id, c.baseSha, c.sentRun, c.firstSentRun]), [['cmt_1', '', null, null], ['cmt_2', '', 2, 2]]);
       assert.equal(again.taskEvents.page(task.id).lastSeq, i);
       if (i === 0) {
         const build = new BuildOrchestrator({ store: again, runtime: runtimeWith(), context: new ContextEngine(again) });
@@ -296,11 +309,16 @@ test('HTTP: run and Inbox rework return when accepted; a later failure lands on 
     assert.equal(page.events.at(-1)!.kind, 'failed');
     assert.equal(page.hasMore, false);
 
-    // A run whose task is deleted under it ends quietly.
+    // While it builds, neither the task nor its project can be deleted. One that is gone all the same ends quietly.
     fail = false;
     gate = new Promise((r) => (release = r));
     assert.equal((await post(`/api/tasks/${task.id}/run`)).status, 202);
-    assert.equal((await app.request(`/api/tasks/${task.id}`, { method: 'DELETE' })).status, 200);
+    for (const url of [`/api/tasks/${task.id}`, `/api/projects/${project.id}`]) {
+      const refused = await app.request(url, { method: 'DELETE' });
+      assert.deepEqual([refused.status, ((await refused.json()) as { code: string }).code], [409, 'TASK_BUSY'], url);
+    }
+    assert.ok(store.getProject(project.id) && store.getTask(task.id));
+    store.deleteTask(task.id);
     release();
     while (instance.build.isTaskRunning(task.id)) await new Promise((r) => setTimeout(r, 5));
     await new Promise((r) => setTimeout(r, 20));
@@ -334,17 +352,24 @@ test('demo: the seeded history is consistent with its task, comments and Inbox',
   assert.ok(events.every((e, i) => i === 0 || e.at >= events[i - 1]!.at), 'in time order');
   const commits = events.filter((e) => e.kind === 'commit').map((e) => e.data.sha);
   assert.equal(commits[1], task.headSha);
+  assert.match(task.baseSha!, /^[0-9a-f]{40}$/);
   for (const e of events) {
     if (e.kind === 'signoff') assert.ok(store.getInboxItem(e.data.inboxId), 'a real Inbox item');
     if (e.kind === 'review') assert.ok(task.reviews.some((r) => r.id === e.data.reviewId), 'a real review');
   }
   const comments = store.comments.list(task.id);
-  assert.deepEqual(comments.map((c) => [c.status, c.sentRun, c.headSha === task.headSha]), [['sent', 2, false], ['open', null, true]]);
+  assert.deepEqual(
+    comments.map((c) => [c.status, c.sentRun, c.firstSentRun, c.baseSha === task.baseSha, c.headSha === task.headSha]),
+    [['sent', 2, 2, true, false], ['open', null, null, true, true]],
+  );
+  const feedback = events.flatMap((e) => (e.kind === 'feedback_sent' ? [[e.run, e.data]] : []));
+  const asked = events.find((e) => e.kind === 'changes_requested')!;
+  assert.deepEqual(feedback, [[2, { requestRun: asked.run, inboxId: asked.data.inboxId, hasNote: true, commentIds: [comments[0]!.id] }]]);
   assert.equal(comments[0]!.headSha, commits[0]);
   // Both comments are on lines that really are in their commit's diff.
   const { getCommitDiffFiles, excerptOf } = await import('#git');
   for (const c of comments) {
-    const file = (await getCommitDiffFiles(project.repoPath, 'main', c.headSha)).find((f) => f.path === c.file)!;
+    const file = (await getCommitDiffFiles(project.repoPath, c.baseSha, c.headSha)).find((f) => f.path === c.file)!;
     assert.equal(excerptOf(file.patch, c.side, c.lineStart, c.lineEnd), c.excerpt);
   }
 });

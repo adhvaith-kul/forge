@@ -3,9 +3,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { createTaskWorktree, excerptOf, execBin, getCommitDiffFiles, initRepo, patchLines } from '#git';
+import { createTaskWorktree, excerptOf, execBin, getChangedFiles, getCommitDiffFiles, initRepo, parseUnifiedDiff, patchLines } from '#git';
 import { DefaultRuntimeRegistry, type RuntimeRegistry, type RuntimeTurnRequest } from '#runtime';
-import { REVIEW_COMMENT_LIMITS, reviewCommentLine, type ReviewComment, type Task, type TaskEvent } from '#shared';
+import { REVIEW_COMMENT_LIMITS, TaskEventSchema, reviewCommentLine, type ReviewComment, type Task, type TaskEvent } from '#shared';
 import { createApp } from '../apps/server/src/app.ts';
 
 // ---------------------------------------------------------------------------
@@ -61,13 +61,18 @@ async function fixture(worker?: (req: RuntimeTurnRequest) => Promise<void> | voi
   const { store, app, build } = instance;
   const project = store.createProject({ name: 'P', repoPath: repo });
   const created = store.createTask({ projectId: project.id, title: 'T' });
-  store.updateTask(created.id, { status: 'pr_open', branch: wt.branch, worktreePath: wt.worktreePath, headSha });
+  store.updateTask(created.id, { status: 'pr_open', branch: wt.branch, worktreePath: wt.worktreePath, headSha, baseSha: wt.baseSha });
   const taskId = created.id;
 
   const send = (method: string, url: string, body?: unknown) =>
     app.request(url, { method, headers: { 'Content-Type': 'application/json' }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+  /** The pair a client on screen would name. */
+  const shown = () => {
+    const { baseSha, headSha: head } = store.getTask(taskId)!;
+    return { baseSha, headSha: head };
+  };
   const comment = async (over: Record<string, unknown> = {}, expected = 201): Promise<ReviewComment> => {
-    const res = await send('POST', `/api/tasks/${taskId}/comments`, { file: 'a.txt', side: 'additions', lineStart: 20, lineEnd: 20, body: 'fix', ...over });
+    const res = await send('POST', `/api/tasks/${taskId}/comments`, { ...shown(), file: 'a.txt', side: 'additions', lineStart: 20, lineEnd: 20, body: 'fix', ...over });
     assert.equal(res.status, expected, await res.clone().text());
     return ((await res.json()) as { comment: ReviewComment }).comment;
   };
@@ -89,7 +94,7 @@ async function fixture(worker?: (req: RuntimeTurnRequest) => Promise<void> | voi
   const feedbackOf = (i: number) => workerCalls[i]!.messages.at(-1)!.content.split('## Feedback From The Previous Attempt (address every point)\n')[1];
   const events = (kind: TaskEvent['kind']) => store.taskEvents.page(taskId).events.filter((e) => e.kind === kind);
   return {
-    repo, wt, headSha, instance, store, app, build, project, taskId, send, comment, signoff, idle, workerCalls, feedbackOf, events, state,
+    repo, wt, headSha, instance, store, app, build, project, taskId, send, shown, comment, signoff, idle, workerCalls, feedbackOf, events, state,
     task: () => store.getTask(taskId) as Task,
     requestChanges: (body?: unknown) => send('POST', `/api/tasks/${taskId}/request-changes`, body),
     close: async () => {
@@ -145,12 +150,12 @@ test('patch lines: a hunk ends where its header says', () => {
 test('comments: lines are proved against the task commit\'s diff and their exact text is kept', async () => {
   const f = await fixture();
   try {
-    const files = await getCommitDiffFiles(f.repo, 'main', f.headSha);
+    const files = await getCommitDiffFiles(f.repo, f.wt.baseSha, f.headSha);
     assert.deepEqual(files.map((x) => x.path), ['a.txt', 'my file.txt']);
 
     const c = await f.comment({ lineStart: 19, lineEnd: 21 });
     assert.equal(c.excerpt, 'line 19\n    indented: new 20\nline 21');
-    assert.deepEqual([c.headSha, c.status, c.sentRun, c.authorId], [f.headSha, 'open', null, 'human:local']);
+    assert.deepEqual([c.baseSha, c.headSha, c.status, c.sentRun, c.firstSentRun, c.authorId], [f.wt.baseSha, f.headSha, 'open', null, null, 'human:local']);
     assert.equal((await f.comment({ side: 'deletions', lineStart: 30, lineEnd: 30 })).excerpt, 'line 30');
     assert.equal((await f.comment({ side: 'deletions' })).excerpt, 'line 20', 'same number, other side');
     assert.equal((await f.comment({ lineStart: 30, lineEnd: 30 })).excerpt, 'line 31', 'numbers are per side');
@@ -171,9 +176,11 @@ test('comments: lines are proved against the task commit\'s diff and their exact
       ['long body', { body: 'x'.repeat(REVIEW_COMMENT_LIMITS.maxBody + 1) }],
       ['bad side', { side: 'both' }],
       ['forged field', { status: 'sent' }],
-      ['forged head', { headSha: 'a'.repeat(40) }],
+      ['short head', { headSha: f.headSha.slice(0, 12) }],
+      ['branch as base', { baseSha: 'main' }],
+      ['no base', { baseSha: undefined }],
     ] as const) {
-      const res = await f.send('POST', `/api/tasks/${f.taskId}/comments`, { file: 'a.txt', side: 'additions', body: 'x', ...{ lineStart: 20, lineEnd: 20 }, ...over });
+      const res = await f.send('POST', `/api/tasks/${f.taskId}/comments`, { ...f.shown(), file: 'a.txt', side: 'additions', body: 'x', ...{ lineStart: 20, lineEnd: 20 }, ...over });
       assert.equal(res.status, 400, label);
     }
 
@@ -182,20 +189,22 @@ test('comments: lines are proved against the task commit\'s diff and their exact
     assert.equal((await f.comment({ lineStart: 21, lineEnd: 21 })).excerpt, 'line 21');
     await git(f.wt.worktreePath, 'checkout', '--', 'a.txt');
 
-    // No commit yet → 409; unknown task → 404; a commit whose diff cannot be read → 400.
+    // No commit yet, and commits that are gone → 409; unknown task → 404.
     const fresh = f.store.createTask({ projectId: f.project.id, title: 'New' });
-    const none = await f.send('POST', `/api/tasks/${fresh.id}/comments`, { file: 'a.txt', side: 'additions', lineStart: 1, lineEnd: 1, body: 'x' });
+    const on = (id: string, pair: object) => f.send('POST', `/api/tasks/${id}/comments`, { ...pair, file: 'a.txt', side: 'additions', lineStart: 20, lineEnd: 20, body: 'x' });
+    const none = await on(fresh.id, f.shown());
     assert.deepEqual([none.status, await codeOf(none)], [409, 'TASK_NO_HEAD']);
-    f.store.updateTask(fresh.id, { headSha: 'b'.repeat(40) });
-    const gone = await f.send('POST', `/api/tasks/${fresh.id}/comments`, { file: 'a.txt', side: 'additions', lineStart: 1, lineEnd: 1, body: 'x' });
-    assert.deepEqual([gone.status, await codeOf(gone)], [400, 'GIT_DIFF_FAILED']);
+    const lost = { baseSha: f.wt.baseSha, headSha: 'b'.repeat(40) };
+    f.store.updateTask(fresh.id, lost);
+    const gone = await on(fresh.id, lost);
+    assert.deepEqual([gone.status, await codeOf(gone)], [409, 'COMMITS_MISSING']);
     assert.equal((await f.send('GET', '/api/tasks/nope/comments')).status, 404);
 
     // A new commit leaves existing comments where they were; new ones belong to the new commit.
     fs.writeFileSync(path.join(f.wt.worktreePath, 'a.txt'), `${['inserted above', ...BASE_LINES].join('\n')}\n`);
     await git(f.wt.worktreePath, 'commit', '-am', 'more');
     const next = await git(f.wt.worktreePath, 'rev-parse', 'HEAD');
-    f.store.updateTask(f.taskId, { headSha: next });
+    f.store.updateTask(f.taskId, { headSha: next, baseSha: f.wt.baseSha });
     const kept = f.store.comments.get(c.id)!;
     assert.deepEqual([kept.headSha, kept.lineStart, kept.lineEnd, kept.excerpt], [f.headSha, 19, 21, c.excerpt]);
     const placed = await f.comment({ lineStart: 1, lineEnd: 1 });
@@ -205,11 +214,221 @@ test('comments: lines are proved against the task commit\'s diff and their exact
   }
 });
 
+test('a comment names the diff it was made on: any other pair is refused and nothing is written', async () => {
+  const f = await fixture();
+  try {
+    const at = (over: object) => f.send('POST', `/api/tasks/${f.taskId}/comments`, { ...f.shown(), file: 'a.txt', side: 'additions', lineStart: 20, lineEnd: 20, body: 'x', ...over });
+    const seen = f.shown();
+    for (const over of [{ headSha: 'a'.repeat(40) }, { baseSha: 'a'.repeat(40) }, { baseSha: f.headSha, headSha: f.wt.baseSha }]) {
+      const res = await at(over);
+      assert.deepEqual([res.status, await codeOf(res)], [409, 'DIFF_CHANGED'], JSON.stringify(over));
+    }
+
+    // A run commits while the reviewer looks at the old diff: the same line number means another line now.
+    fs.writeFileSync(path.join(f.wt.worktreePath, 'a.txt'), `${['inserted above', ...BASE_LINES].join('\n')}\n`);
+    await git(f.wt.worktreePath, 'commit', '-am', 'run 2');
+    const next = await git(f.wt.worktreePath, 'rev-parse', 'HEAD');
+    f.store.updateTask(f.taskId, { headSha: next, baseSha: f.wt.baseSha });
+    const stale = await at(seen);
+    assert.deepEqual([stale.status, await codeOf(stale)], [409, 'DIFF_CHANGED']);
+    // Only the base differs (the next run measured against a newer one).
+    f.store.updateTask(f.taskId, { baseSha: f.headSha });
+    assert.equal((await at({ baseSha: f.wt.baseSha, headSha: next })).status, 409);
+    assert.deepEqual(f.store.comments.list(f.taskId), []);
+
+    // The pair changes while the server is reading the diff.
+    const pair = f.shown();
+    const pending = f.instance.app.request(`/api/tasks/${f.taskId}/comments`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...pair, file: 'a.txt', side: 'additions', lineStart: 1, lineEnd: 1, body: 'x' }),
+    });
+    await new Promise((r) => setImmediate(r));
+    f.store.updateTask(f.taskId, { headSha: f.headSha, baseSha: f.wt.baseSha });
+    const raced = await pending;
+    assert.deepEqual([raced.status, await codeOf(raced)], [409, 'DIFF_CHANGED']);
+    assert.deepEqual(f.store.comments.list(f.taskId), []);
+  } finally {
+    await f.close();
+  }
+});
+
+interface Diff {
+  files: Array<{ path: string; additions: number; deletions: number; patch: string }>;
+  baseSha: string | null;
+  headSha: string | null;
+  commentable: boolean;
+}
+
+test('a task\'s diff is its recorded pair of commits: whatever the base, the branch and the worktree do afterwards', async () => {
+  const f = await fixture();
+  try {
+    const diff = async (id = f.taskId) => {
+      const res = await f.app.request(`/api/tasks/${id}/diff`);
+      assert.equal(res.status, 200, await res.clone().text());
+      return (await res.json()) as Diff;
+    };
+    const first = await diff();
+    assert.deepEqual([first.baseSha, first.headSha, first.commentable], [f.wt.baseSha, f.headSha, true]);
+    assert.deepEqual(first.files.map((x) => x.path), ['a.txt', 'my file.txt']);
+
+    // main gets the task's own change, so a merge base looked up now would be another one.
+    const other = path.join(f.repo, 'other.txt');
+    fs.writeFileSync(other, 'other\n');
+    await git(f.repo, 'add', '-A');
+    await git(f.repo, 'commit', '-m', 'main moves');
+    assert.deepEqual(await diff(), first);
+    // Uncommitted changes, a moved branch.
+    fs.writeFileSync(path.join(f.wt.worktreePath, 'a.txt'), 'rewritten\n');
+    await git(f.wt.worktreePath, 'commit', '-am', 'not reviewed');
+    fs.writeFileSync(path.join(f.wt.worktreePath, 'a.txt'), 'and dirty\n');
+    assert.deepEqual(await diff(), first);
+    await git(f.wt.worktreePath, 'reset', '--hard', f.headSha);
+
+    // Every displayed line can be commented on with exactly the displayed text.
+    const c = await f.comment({ lineStart: 19, lineEnd: 21 });
+    assert.equal(c.excerpt, excerptOf(first.files[0]!.patch, 'additions', 19, 21));
+
+    // Merged, worktree gone: still the same, still commentable.
+    const merged = await f.send('POST', `/api/tasks/${f.taskId}/merge`);
+    assert.equal(merged.status, 200, await merged.clone().text());
+    assert.equal(fs.existsSync(f.wt.worktreePath), false);
+    assert.deepEqual(await diff(), first);
+    await f.comment({ body: 'after the merge' });
+
+    // A commit that is gone is an error, not another diff.
+    f.store.updateTask(f.taskId, { headSha: 'b'.repeat(40), baseSha: f.wt.baseSha });
+    const gone = await f.app.request(`/api/tasks/${f.taskId}/diff`);
+    assert.deepEqual([gone.status, await codeOf(gone)], [409, 'COMMITS_MISSING']);
+  } finally {
+    await f.close();
+  }
+});
+
+test('heads from before bases were recorded: the base is computed once, unless the default branch contains the head', async () => {
+  const f = await fixture();
+  try {
+    const diff = async () => (await (await f.app.request(`/api/tasks/${f.taskId}/diff`)).json()) as Diff;
+    const forget = () => f.store.db.prepare('UPDATE tasks SET base_sha = NULL WHERE id = ?').run(f.taskId);
+    forget();
+    assert.equal(f.task().baseSha, null);
+    const first = await diff();
+    assert.deepEqual([first.baseSha, first.headSha, first.commentable], [f.wt.baseSha, f.headSha, true]);
+    assert.equal(f.task().baseSha, f.wt.baseSha, 'and saved');
+    await f.comment();
+
+    // Already merged: what it was measured against cannot be told any more.
+    await git(f.repo, 'merge', '--no-ff', '-m', 'merge', f.headSha);
+    assert.deepEqual(await diff(), first, 'a saved base stays');
+    forget();
+    const unknown = await diff();
+    assert.deepEqual([unknown.baseSha, unknown.headSha, unknown.commentable], [null, f.headSha, false]);
+    assert.equal(f.task().baseSha, null);
+    const refused = await f.send('POST', `/api/tasks/${f.taskId}/comments`, { baseSha: f.wt.baseSha, headSha: f.headSha, file: 'a.txt', side: 'additions', lineStart: 20, lineEnd: 20, body: 'x' });
+    assert.deepEqual([refused.status, await codeOf(refused)], [409, 'DIFF_CHANGED']);
+
+    f.store.updateTask(f.taskId, { headSha: 'b'.repeat(40) });
+    assert.equal(f.task().baseSha, null, 'a base never outlives its head');
+    assert.equal((await f.app.request(`/api/tasks/${f.taskId}/diff`)).status, 409);
+    // No head at all: the branch as it is, not commentable.
+    f.store.updateTask(f.taskId, { headSha: null });
+    const branch = await diff();
+    assert.deepEqual([branch.baseSha, branch.headSha, branch.commentable], [null, null, false]);
+  } finally {
+    await f.close();
+  }
+});
+
+test('a run records the pair it verified and reviewed; a rerun after main moved records the new one', async () => {
+  let n = 0;
+  const f = await fixture((req) => fs.writeFileSync(path.join(req.cwd!, `run${++n}.txt`), 'x\n'));
+  try {
+    f.store.updateTask(f.taskId, { status: 'ready' });
+    await f.build.runTask(f.taskId);
+    const one = f.task();
+    assert.deepEqual([one.baseSha, one.headSha === f.headSha], [f.wt.baseSha, false]);
+    fs.writeFileSync(path.join(f.repo, 'main.txt'), 'x\n');
+    await git(f.repo, 'add', '-A');
+    await git(f.repo, 'commit', '-m', 'main moves');
+    const main = await git(f.repo, 'rev-parse', 'main');
+    await git(f.wt.worktreePath, 'merge', '--no-edit', 'main');
+    f.store.updateTask(f.taskId, { status: 'ready' });
+    await f.build.runTask(f.taskId);
+    const two = f.task();
+    assert.equal(two.baseSha, main);
+    const { files } = (await (await f.app.request(`/api/tasks/${f.taskId}/diff`)).json()) as Diff;
+    assert.deepEqual(files.map((x) => x.path).sort(), [...two.changedFiles].sort());
+    assert.ok(!two.changedFiles.includes('main.txt'));
+    // A run that fails before its commit keeps the pair that was reviewed last.
+    f.state.worker = () => {
+      throw new Error('offline');
+    };
+    f.store.updateTask(f.taskId, { status: 'ready' });
+    await assert.rejects(f.build.runTask(f.taskId));
+    assert.deepEqual([f.task().baseSha, f.task().headSha], [two.baseSha, two.headSha]);
+  } finally {
+    await f.close();
+  }
+});
+
+test('file names appear as they are, in the diff, in the changed files, and in comments', async () => {
+  const f = await fixture();
+  try {
+    const { worktreePath } = f.wt;
+    // Real names that git quotes, plus content that looks like a header after another kind of line break.
+    const names = ['tab\there', 'quote"d', 'back\\slash', 'new\nline', 'bell\u0007', 'ünï cødé 😀.txt', ' padded ', 'x b/x', 'trailing\\'];
+    fs.mkdirSync(path.join(worktreePath, 'x b'));
+    for (const name of names) fs.writeFileSync(path.join(worktreePath, name), `in ${JSON.stringify(name)}\rdiff --git a/fake b/fake\n`);
+    fs.writeFileSync(path.join(worktreePath, 'em"pty\n'), '');
+    fs.writeFileSync(path.join(worktreePath, 'bin\té'), Buffer.from([0, 1, 2, 0]));
+    await git(worktreePath, 'mv', 'my file.txt', 'mo\tved é.txt');
+    await git(worktreePath, 'rm', '-q', 'a.txt');
+    fs.writeFileSync(path.join(worktreePath, '+++ b'), '++ b/other\n');
+    await git(worktreePath, 'add', '-A');
+    await git(worktreePath, 'commit', '-m', 'names');
+    const headSha = await git(worktreePath, 'rev-parse', 'HEAD');
+    const baseSha = f.headSha; // so that the move is a rename
+    f.store.updateTask(f.taskId, { headSha, baseSha });
+    const expected = [...names, 'em"pty\n', 'bin\té', 'mo\tved é.txt', 'a.txt', '+++ b'].sort();
+    const { files } = (await (await f.app.request(`/api/tasks/${f.taskId}/diff`)).json()) as Diff;
+    assert.deepEqual(files.map((x) => x.path).sort(), expected);
+    assert.deepEqual(await getChangedFiles(worktreePath, baseSha), expected);
+    // The user's own quoting preference changes nothing.
+    for (const quote of ['true', 'false']) {
+      await git(f.repo, 'config', 'core.quotePath', quote);
+      assert.deepEqual((await getCommitDiffFiles(f.repo, baseSha, headSha)).map((x) => x.path).sort(), expected, `core.quotePath=${quote}`);
+      assert.deepEqual(await getChangedFiles(worktreePath, baseSha), expected);
+    }
+    for (const name of names) {
+      const c = await f.comment({ file: name, lineStart: 1, lineEnd: 1, body: name });
+      assert.deepEqual([c.file, c.excerpt], [name, `in ${JSON.stringify(name)}\rdiff --git a/fake b/fake`]);
+    }
+    assert.equal((await f.comment({ file: 'a.txt', side: 'deletions', lineStart: 1, lineEnd: 1 })).excerpt, 'line 1');
+    // Untracked files have their real names too.
+    fs.writeFileSync(path.join(worktreePath, 'un\ttracked é'), '');
+    assert.ok((await getChangedFiles(worktreePath, baseSha)).includes('un\ttracked é'));
+  } finally {
+    await f.close();
+  }
+});
+
+test('git\'s quoting is decoded byte by byte', () => {
+  const pathOf = (header: string) => parseUnifiedDiff(`${header}\n`).map((x) => x.path);
+  assert.deepEqual(pathOf('diff --git "a/\\303\\274\\t\\"\\\\.txt" "b/\\303\\274\\t\\"\\\\.txt"\nnew file mode 100644'), ['ü\t"\\.txt']);
+  assert.deepEqual(pathOf('diff --git a/a b/b "b/z\\n"\nsimilarity index 100%\nrename from a b/b\nrename to "z\\n\\360\\237\\230\\200"'), ['z\n😀']);
+  assert.deepEqual(pathOf('diff --git "a/q\\a\\b\\f\\v\\r\\177" "b/q\\a\\b\\f\\v\\r\\177"\n--- "a/q\\a\\b\\f\\v\\r\\177"\n+++ /dev/null\n@@ -1 +0,0 @@\n-x'), ['q\u0007\b\f\v\r\u007f']);
+  assert.deepEqual(pathOf('diff --git a/x b/x b/x b/x\nold mode 100644\nnew mode 100755'), ['x b/x']);
+  assert.deepEqual(pathOf('diff --git a/sp ace b/sp ace\n--- a/sp ace\t\n+++ b/sp ace\t\n@@ -1 +1 @@\n-a\n+++ b/other'), ['sp ace']);
+  for (const bad of ['diff --git "a/\\q" "b/\\q"', 'diff --git "a/open', 'diff --git a/x b/y', 'diff --git "a/\\777" "b/\\777"']) {
+    assert.throws(() => pathOf(bad), /GIT_DIFF_PARSE/, bad);
+  }
+});
+
 test('comments: a retried create writes nothing twice; at most 200 per task', async () => {
   const f = await fixture();
   try {
     const [a, b] = await Promise.all([1, 2].map(() =>
-      f.send('POST', `/api/tasks/${f.taskId}/comments`, { file: 'a.txt', side: 'additions', lineStart: 20, lineEnd: 20, body: 'same' }),
+      f.send('POST', `/api/tasks/${f.taskId}/comments`, { ...f.shown(), file: 'a.txt', side: 'additions', lineStart: 20, lineEnd: 20, body: 'same' }),
     ));
     assert.deepEqual([a!.status, b!.status].sort(), [200, 201]);
     assert.equal(f.store.comments.list(f.taskId).length, 1);
@@ -218,7 +437,7 @@ test('comments: a retried create writes nothing twice; at most 200 per task', as
     assert.equal(f.store.comments.list(f.taskId).length, 3);
     const [first] = f.store.comments.list(f.taskId);
     for (let i = 3; i < REVIEW_COMMENT_LIMITS.maxPerTask; i++) f.store.comments.create({ ...first!, body: `n${i}` });
-    const res = await f.send('POST', `/api/tasks/${f.taskId}/comments`, { file: 'a.txt', side: 'additions', lineStart: 20, lineEnd: 20, body: 'one too many' });
+    const res = await f.send('POST', `/api/tasks/${f.taskId}/comments`, { ...f.shown(), file: 'a.txt', side: 'additions', lineStart: 20, lineEnd: 20, body: 'one too many' });
     assert.deepEqual([res.status, await codeOf(res)], [409, 'COMMENT_LIMIT']);
     assert.equal(f.store.comments.list(f.taskId).length, REVIEW_COMMENT_LIMITS.maxPerTask);
   } finally {
@@ -253,11 +472,25 @@ test('comments: edit, resolve, reopen and delete follow the status rules', async
     assert.equal((await patch({ status: 'resolved' })).status, 200);
     assert.deepEqual([status().status, status().sentRun], ['resolved', 3]);
     assert.equal((await patch({ status: 'open' })).status, 200);
-    assert.deepEqual([status().status, status().sentRun], ['open', null]);
+    assert.deepEqual([status().status, status().sentRun, status().firstSentRun], ['open', null, 3]);
 
-    assert.equal((await f.send('DELETE', `/api/comments/${c.id}`)).status, 200);
-    assert.equal((await f.send('DELETE', `/api/comments/${c.id}`)).status, 404);
-    assert.equal((await patch({ body: 'x' })).status, 404);
+    // It was sent once: reopened, it can be resolved and reopened, but what the worker read stays.
+    for (const res of [await patch({ body: 'rewritten' }), await f.send('DELETE', `/api/comments/${c.id}`)]) {
+      assert.deepEqual([res.status, await codeOf(res)], [409, 'COMMENT_NOT_OPEN']);
+    }
+    assert.equal((await patch({ status: 'resolved' })).status, 200);
+    assert.equal((await patch({ status: 'open' })).status, 200);
+    f.store.comments.markSent([c.id], 7);
+    assert.deepEqual([status().status, status().body, status().sentRun, status().firstSentRun], ['sent', 'edited', 7, 3]);
+    f.store.comments.unmarkSent([c.id], 7);
+    assert.deepEqual([status().status, status().firstSentRun], ['open', 3], 'a later un-send does not undo the first send');
+    f.store.comments.update(c.id, { status: 'resolved' });
+
+    // One that was never sent can be deleted.
+    const unsent = await f.comment({ body: 'unsent' });
+    assert.equal((await f.send('DELETE', `/api/comments/${unsent.id}`)).status, 200);
+    assert.equal((await f.send('DELETE', `/api/comments/${unsent.id}`)).status, 404);
+    assert.equal((await patch({ body: 'x' }, unsent.id)).status, 404);
 
     // Rolling back a send touches only what that run sent and is still sent.
     const [x, y, z] = [await f.comment({ body: 'x' }), await f.comment({ body: 'y' }), await f.comment({ body: 'z' })];
@@ -265,7 +498,12 @@ test('comments: edit, resolve, reopen and delete follow the status rules', async
     f.store.comments.markSent([z.id], 6);
     f.store.comments.update(y.id, { status: 'resolved' });
     f.store.comments.unmarkSent([x.id, y.id, z.id], 5);
-    assert.deepEqual(f.store.comments.list(f.taskId).map((k) => [k.body, k.status, k.sentRun]), [['x', 'open', null], ['y', 'resolved', 5], ['z', 'sent', 6]]);
+    assert.deepEqual(f.store.comments.list(f.taskId).slice(1).map((k) => [k.body, k.status, k.sentRun, k.firstSentRun]), [
+      ['x', 'open', null, null],
+      ['y', 'resolved', 5, null],
+      ['z', 'sent', 6, 6],
+    ]);
+    assert.equal((await patch({ body: 'x, edited' }, x.id)).status, 200, 'what never reached a worker can be edited');
   } finally {
     await f.close();
   }
@@ -580,6 +818,100 @@ test('feedback is owed until a worker finishes a turn with it: a plain run sends
     await f.idle();
     assert.equal(f.feedbackOf(3), undefined);
     assert.equal(f.store.comments.get(c.id)!.sentRun, 3);
+  } finally {
+    await f.close();
+  }
+});
+
+test('feedback history: what was sent, for which request, and what came back is on the log and stays', async () => {
+  const f = await fixture();
+  try {
+    const item = f.signoff();
+    const a = await f.comment({ body: 'one' });
+    const history = () =>
+      f.store.taskEvents.page(f.taskId).events
+        .filter((e) => e.kind === 'changes_requested' || e.kind === 'feedback_sent' || e.kind === 'feedback_returned')
+        .map((e) => [e.run, e.kind, e.data]);
+    const asked = { inboxId: item.id, note: 'and a note' };
+    const sent = (commentIds: string[]) => ({ requestRun: 1, inboxId: item.id, hasNote: true, commentIds });
+
+    // Run 1: the worker never starts.
+    f.state.worker = () => {
+      throw new Error('CLI not found');
+    };
+    await f.requestChanges({ note: 'and a note' });
+    await f.idle();
+    const runOne = [[1, 'changes_requested', asked], [1, 'feedback_sent', sent([a.id])], [1, 'feedback_returned', { requestRun: 1 }]];
+    assert.deepEqual(history(), runOne);
+    assert.equal(f.store.comments.get(a.id)!.firstSentRun, null);
+    assert.equal((await f.send('PATCH', `/api/comments/${a.id}`, { body: 'one, edited' })).status, 200, 'nobody has read it');
+
+    // Run 2, a plain run: it starts, then breaks. The feedback still belongs to the request of run 1.
+    const b = await f.comment({ body: 'two', lineStart: 21, lineEnd: 21 });
+    f.state.worker = (req) => {
+      req.onTextDelta!('Looking');
+      throw new Error('lost connection');
+    };
+    await f.send('POST', `/api/tasks/${f.taskId}/run`);
+    await f.idle();
+    const runTwo = [...runOne, [2, 'feedback_sent', sent([a.id, b.id])]];
+    assert.deepEqual(history(), runTwo);
+
+    // Run 3 never starts: what run 2 sent stays sent for good.
+    f.state.worker = () => {
+      throw new Error('CLI not found');
+    };
+    await f.send('POST', `/api/tasks/${f.taskId}/run`);
+    await f.idle();
+    const runThree = [...runTwo, [3, 'feedback_sent', sent([a.id, b.id])], [3, 'feedback_returned', { requestRun: 1 }]];
+    assert.deepEqual(history(), runThree);
+    for (const id of [a.id, b.id]) {
+      assert.deepEqual([f.store.comments.get(id)!.status, f.store.comments.get(id)!.firstSentRun], ['open', 2]);
+      assert.equal((await f.send('PATCH', `/api/comments/${id}`, { body: 'rewritten' })).status, 409);
+      assert.equal((await f.send('DELETE', `/api/comments/${id}`)).status, 409);
+    }
+
+    // Run 4 delivers it, run 5 has nothing to send.
+    f.state.worker = undefined;
+    await f.send('POST', `/api/tasks/${f.taskId}/run`);
+    await f.idle();
+    const runFour = [...runThree, [4, 'feedback_sent', sent([a.id, b.id])]];
+    assert.deepEqual(history(), runFour);
+    f.store.updateTask(f.taskId, { status: 'blocked' });
+    await f.send('POST', `/api/tasks/${f.taskId}/run`);
+    await f.idle();
+    assert.deepEqual(history(), runFour);
+
+    // A second request is its own, without comments. A retry is recorded as well, under its own run.
+    f.store.updateTask(f.taskId, { status: 'pr_open' });
+    const again = f.store.listInbox(f.project.id).find((i) => i.kind === 'signoff') ?? f.signoff();
+    await f.requestChanges({ note: 'second' });
+    await f.idle();
+    assert.deepEqual(history().at(-1), [6, 'feedback_sent', { requestRun: 6, inboxId: again.id, hasNote: true, commentIds: [] }]);
+    f.store.updateTask(f.taskId, { status: 'blocked' });
+    const blocker = f.store.createInboxItem({
+      projectId: f.project.id, kind: 'blocker', title: 'Checks failed', body: '', entityType: 'task', entityId: f.taskId,
+      options: [{ id: 'retry', label: 'Retry', consequence: '' }], requestedBy: 'system',
+    });
+    await f.send('POST', `/api/inbox/${blocker.id}/resolve`, { chosenOption: 'retry' });
+    await f.idle();
+    assert.deepEqual(history().at(-1), [7, 'feedback_sent', { requestRun: 7, inboxId: blocker.id, hasNote: false, commentIds: [] }]);
+    for (const e of f.store.taskEvents.page(f.taskId).events) TaskEventSchema.parse(e);
+  } finally {
+    await f.close();
+  }
+});
+
+test('feedback owed by an older build (without its request) is still sent', async () => {
+  const f = await fixture();
+  try {
+    f.store.updateTask(f.taskId, { status: 'blocked' });
+    f.store.taskEvents.append(f.taskId, 4, { kind: 'log', text: 'earlier', data: {} });
+    f.store.db.prepare('UPDATE tasks SET owed_feedback_json = ? WHERE id = ?').run(JSON.stringify({ run: 4, reason: 'changes', inboxId: null, note: 'old note' }), f.taskId);
+    await f.send('POST', `/api/tasks/${f.taskId}/run`);
+    await f.idle();
+    assert.ok(f.feedbackOf(0)!.includes('old note'));
+    assert.deepEqual(f.events('feedback_sent').map((e) => e.data), [{ requestRun: 4, inboxId: null, hasNote: true, commentIds: [] }]);
   } finally {
     await f.close();
   }

@@ -43,7 +43,7 @@ export interface RepoInspection {
   dirty: boolean;
 }
 
-/** Mirrors `GET /api/tasks/:id/diff` (the task branch compared with its base ref). */
+/** One file of {@link TaskDiff}. */
 export interface TaskDiffFile {
   path: string;
   additions: number;
@@ -52,12 +52,19 @@ export interface TaskDiffFile {
   patch: string;
 }
 
+/**
+ * Mirrors `GET /api/tasks/:id/diff`. When `commentable`, `files` are exactly the diff of the recorded pair
+ * `baseSha..headSha`, which a new comment has to name; otherwise it is the branch or working tree as it is now.
+ */
 export interface TaskDiff {
   files: TaskDiffFile[];
   totalAdditions: number;
   totalDeletions: number;
   baseRef: string;
   headRef: string | null;
+  baseSha: string | null;
+  headSha: string | null;
+  commentable: boolean;
 }
 
 export type ProjectPatch = Partial<{

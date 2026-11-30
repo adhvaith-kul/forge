@@ -17,13 +17,15 @@ export const ReviewCommentStatusSchema = z.enum(['open', 'sent', 'resolved']);
 export type ReviewCommentStatus = z.infer<typeof ReviewCommentStatusSchema>;
 
 /**
- * A human's comment on lines of a task's diff. It belongs to the commit it was written on (`headSha`) and
- * never moves to another line; `excerpt` is the exact text of those lines in that commit's diff.
+ * A human's comment on lines of a task's diff. It belongs to the diff it was written on (`baseSha..headSha`) and
+ * never moves to another line; `excerpt` is the exact text of those lines in that diff.
  */
 export interface ReviewComment {
   id: string;
   projectId: string;
   taskId: string;
+  /** Empty for a comment from before bases were recorded. */
+  baseSha: string;
   headSha: string;
   file: string;
   side: ReviewCommentSide;
@@ -35,15 +37,21 @@ export interface ReviewComment {
   status: ReviewCommentStatus;
   /** The run it was sent to the worker with. Null while open, and for a comment resolved without being sent. */
   sentRun: number | null;
+  /** The first run whose worker got it. From then on it can no longer be edited or deleted, even when reopened. */
+  firstSentRun: number | null;
   createdAt: string;
   updatedAt: string;
 }
 
 const Body = z.string().trim().min(1).max(REVIEW_COMMENT_LIMITS.maxBody);
+/** The full id, as the diff response states it. */
+const CommitSha = z.string().regex(/^[0-9a-f]{40}$/, 'Must be a full commit id');
 const Line = z.number().int().positive();
 
 export const ReviewCommentInputSchema = z
   .object({
+    baseSha: CommitSha,
+    headSha: CommitSha,
     file: z.string().min(1).max(REVIEW_COMMENT_LIMITS.maxPath),
     side: ReviewCommentSideSchema,
     lineStart: Line,
