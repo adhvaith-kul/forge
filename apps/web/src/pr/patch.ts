@@ -127,24 +127,3 @@ export function hunksIn(patch: ParsedPatch, start: number, end: number): string 
   const hunks = patch.hunks.filter((h) => h.newCount > 0 && h.newStart <= end && h.newStart + h.newCount - 1 >= start);
   return hunks.length === 0 ? null : `${[patch.header, ...hunks.map((h) => h.source)].join('\n')}\n`;
 }
-
-/** The old path of a renamed file. */
-export function renamedFrom(patch: ParsedPatch): string | null {
-  const line = patch.header.split('\n').find((l) => l.startsWith('rename from '));
-  return line === undefined ? null : line.slice('rename from '.length);
-}
-
-type FileChange = 'added' | 'deleted' | 'renamed' | 'modified';
-
-/** What happened to the file, from the patch's own header. */
-export function fileChange(patch: ParsedPatch): FileChange {
-  const header = patch.header.split('\n');
-  if (header.some((l) => l.startsWith('new file mode '))) return 'added';
-  if (header.some((l) => l.startsWith('deleted file mode '))) return 'deleted';
-  if (header.some((l) => l.startsWith('rename from '))) return 'renamed';
-  return 'modified';
-}
-
-export function isBinary(patch: ParsedPatch): boolean {
-  return patch.header.split('\n').some((l) => l.startsWith('Binary files ') || l === 'GIT binary patch');
-}

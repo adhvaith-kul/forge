@@ -1,44 +1,22 @@
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { FileDiff, MessageSquare, RotateCw } from 'lucide-react';
 import type { ReviewComment, Task } from '#shared';
 import type { TaskDiff } from '../../api.ts';
 import { commentPlace, placeDrafts } from '../../pr/comments.ts';
 import { diffs, reloadDiff, taskPages, useCommentDrafts, useFolds } from '../../pr/data.ts';
 import { SPLIT_MIN_WIDTH, canComment, startsCollapsed } from '../../pr/diff.ts';
-import { hasLine, parseFilePatch, type LinePoint } from '../../pr/patch.ts';
+import { hasLine, type LinePoint } from '../../pr/patch.ts';
 import { diffStyle, diffWrap, usePref } from '../../pr/prefs.ts';
 import type { Loaded } from '../../shell/keyedLoads.ts';
 import type { PrTarget, TaskPage } from '../../shell/taskPages.ts';
+import { useElementWidth } from '../pr/useElementWidth.ts';
 import { Button, EmptyState, Sheet, cn, focusRing } from '../ui/index.ts';
 import { plural } from '../views/common.tsx';
-import { DiffFiles, type DiffFile, type DiffFilesHandle } from './DiffFiles.tsx';
+import { DiffFiles, type DiffFilesHandle } from './DiffFiles.tsx';
 import { DiffWorkers } from './DiffWorkers.tsx';
 import { FileTreePane } from './FileTreePane.tsx';
-import { readPatch } from './diffOptions.ts';
+import { diffId, readDiff } from './readDiff.ts';
 import { UnplacedDrafts } from './UnplacedDrafts.tsx';
-
-/** Names a diff by its commits; a working tree's by this reading of it. Another one starts the viewer over. */
-const diffIds = new WeakMap<TaskDiff, string>();
-let named = 0;
-function diffId(diff: TaskDiff): string {
-  if (diff.commentable) return `${diff.baseSha}..${diff.headSha}`;
-  let id = diffIds.get(diff);
-  if (id === undefined) {
-    named += 1;
-    id = `working tree ${named}`;
-    diffIds.set(diff, id);
-  }
-  return id;
-}
-
-/** Reads every file of a diff once. */
-function readDiff(diff: TaskDiff): DiffFile[] {
-  const id = diffId(diff);
-  return diff.files.flatMap((file) => {
-    const meta = readPatch(file.path, file.patch, `${id} ${file.path}`);
-    return meta ? [{ file, patch: parseFilePatch(file.patch), meta }] : [];
-  });
-}
 
 const NO_COMMENTS: readonly ReviewComment[] = [];
 const fileFold = (path: string) => `file:${path}`;
@@ -127,8 +105,7 @@ function CodeDiff({
   const drafts = useCommentDrafts(task.id);
   const files = useMemo(() => readDiff(diff), [diff]);
   const byPath = useMemo(() => new Map(files.map((f) => [f.file.path, f])), [files]);
-  const patches = useMemo(() => new Map(files.map((f) => [f.file.path, f.patch])), [files]);
-  const { placed, unplaced } = useMemo(() => placeDrafts(drafts, patches), [drafts, patches]);
+  const { placed, unplaced } = useMemo(() => placeDrafts(drafts, (path) => byPath.get(path)?.patch ?? null), [drafts, byPath]);
   const current = useMemo(() => comments.filter((c) => commentPlace(c, diff) === 'current'), [comments, diff]);
   const outdated = comments.length - current.length;
   /** Nothing typed into these, and their lines are gone. */
@@ -140,32 +117,21 @@ function CodeDiff({
   const viewer = useRef<DiffFilesHandle>(null);
   const collapsed = (path: string) => {
     const file = byPath.get(path);
-    if (file === undefined || file.patch.hunks.length === 0) return true;
+    if (file === undefined) return true;
     const open = folds.get(fileFold(path));
     return open === undefined ? startsCollapsed(file.file) : !open;
   };
 
   const frameRef = useRef<HTMLDivElement>(null);
-  const [width, setWidth] = useState<number | null>(null);
-  useLayoutEffect(() => {
-    const el = frameRef.current;
-    if (!el) return;
-    const measure = () => {
-      if (el.clientWidth > 0) setWidth(el.clientWidth); // a hidden tab has none
-    };
-    measure();
-    const sizes = new ResizeObserver(measure);
-    sizes.observe(el);
-    return () => sizes.disconnect();
-  }, []);
+  const width = useElementWidth(frameRef);
   useEffect(() => {
     if (width !== null) onWidth(width);
   }, [width, onWidth]);
 
   function showFile(path: string, line: LinePoint | null) {
     taskPages.setFold(pageKey, fileFold(path), true);
-    const patch = patches.get(path);
-    const known = line !== null && patch !== undefined && hasLine(patch, line.side, line.line);
+    const file = byPath.get(path);
+    const known = line !== null && file !== undefined && hasLine(file.patch, line.side, line.line);
     // The file is expanded first; the viewer then knows where its lines are.
     requestAnimationFrame(() => {
       if (known) viewer.current?.scrollTo({ type: 'line', id: path, lineNumber: line.line, side: line.side, align: 'center', behavior: 'instant' });
@@ -178,7 +144,7 @@ function CodeDiff({
   useEffect(() => {
     if (!active || !target || target.to.tab !== 'code') return;
     const { file, line, side } = target.to;
-    if (patches.has(file)) {
+    if (byPath.has(file)) {
       setMissing(null);
       showFile(file, line === null ? null : { line, side });
     } else setMissing(file);
@@ -199,7 +165,7 @@ function CodeDiff({
   return (
     <div className="flex h-full min-h-0">
       {tree === 'inline' && files.length > 0 && <div className="w-60 shrink-0 border-r border-[var(--line)]">{treePane}</div>}
-      <Sheet open={tree === 'sheet' && active} onOpenChange={(open) => !open && onCloseTree()} side="left" label="Changed files" className="max-w-72">
+      <Sheet open={tree === 'sheet' && active} onOpenChange={(open) => !open && onCloseTree()} side="left" label="Changed files" className="w-72 max-w-[calc(100%-3rem)]">
         {treePane}
       </Sheet>
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -217,9 +183,10 @@ function CodeDiff({
         )}
         {missing !== null && (
           <Bar action={<Button variant="ghost" size="sm" onClick={() => setMissing(null)}>Dismiss</Button>}>
-            <span className="font-mono">{missing}</span> is not changed in this branch
+            <span className="font-mono">{missing}</span> {diff.truncated ? 'is not among the listed files' : 'is not changed in this branch'}
           </Bar>
         )}
+        {diff.truncated && <Bar>More files changed than can be listed: these are the first {diff.files.length}</Bar>}
         {outdated > 0 && (
           <button
             type="button"
@@ -266,7 +233,7 @@ function CodeDiff({
   );
 }
 
-function Bar({ action, children }: { action: ReactNode; children: ReactNode }) {
+function Bar({ action, children }: { action?: ReactNode; children: ReactNode }) {
   return (
     <div role="status" className="flex min-h-9 shrink-0 items-center gap-3 border-b border-[var(--line)] bg-[var(--draft-bg)] px-4 py-1 text-xs text-[var(--draft)]">
       <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{children}</span>

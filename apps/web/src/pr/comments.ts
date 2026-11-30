@@ -57,12 +57,12 @@ export function withComment(comments: readonly ReviewComment[], comment: ReviewC
  */
 export function placeDrafts(
   drafts: readonly CommentDraft[],
-  patches: ReadonlyMap<string, ParsedPatch>,
+  patchOf: (file: string) => ParsedPatch | null,
 ): { placed: CommentDraft[]; unplaced: CommentDraft[] } {
   const placed: CommentDraft[] = [];
   const unplaced: CommentDraft[] = [];
   for (const draft of drafts) {
-    const patch = patches.get(draft.file);
+    const patch = patchOf(draft.file);
     const text = patch ? excerptOf(patch, draft.side, draft.lineStart, draft.lineEnd) : null;
     (text !== null && text === draft.excerpt ? placed : unplaced).push(draft);
   }

@@ -2,13 +2,13 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { excerptOf as serverExcerptOf } from '#git';
 import type { InboxItem, ReviewComment, ReviewVerdict, Task, TaskEvent, VerificationResult } from '#shared';
-import type { TaskDiff } from '../apps/web/src/api.ts';
+import type { TaskDiff, TaskDiffFile } from '../apps/web/src/api.ts';
 import { checksStatus } from '../apps/web/src/pr/checks.ts';
 import { byStatus, commentPlace, commentRules, includesOpen, placeDrafts, withComment } from '../apps/web/src/pr/comments.ts';
-import { canComment, diffStep, isTaskDiff, shortSha, startsCollapsed } from '../apps/web/src/pr/diff.ts';
+import { canComment, diffStep, fileNote, filesLabel, isTaskDiff, pathLabel, shortSha, startsCollapsed } from '../apps/web/src/pr/diff.ts';
 import { directoriesOf, treePaths } from '../apps/web/src/pr/fileTree.ts';
 import { canRequestChanges, eventLine, overlapsOf, primaryAction, tabStates, workerOf, workingOn } from '../apps/web/src/pr/page.ts';
-import { commentLines, excerptOf, fileChange, hasLine, hunksIn, isBinary, parseFilePatch, renamedFrom } from '../apps/web/src/pr/patch.ts';
+import { commentLines, excerptOf, hasLine, hunksIn, parseFilePatch } from '../apps/web/src/pr/patch.ts';
 import { logAsText, logRows } from '../apps/web/src/pr/runLog.ts';
 import { buildTimeline } from '../apps/web/src/pr/timeline.ts';
 import type { CommentDraft } from '../apps/web/src/shell/commentDrafts.ts';
@@ -208,18 +208,21 @@ test('hunks by range: only those showing one of the lines, as they are in the pa
   assert.equal(excerptOf(parseFilePatch(hunksIn(patch, 42, 42)!), 'additions', 42, 42), 'new forty-two');
 });
 
-test('a patch’s header says what happened to the file', () => {
-  assert.equal(fileChange(patch), 'modified');
-  assert.equal(fileChange(parseFilePatch('diff --git a/x b/x\nnew file mode 100644\n--- /dev/null\n+++ b/x\n@@ -0,0 +1 @@\n+a\n')), 'added');
-  assert.equal(fileChange(parseFilePatch('diff --git a/x b/x\ndeleted file mode 100644\n')), 'deleted');
-  const renamed = parseFilePatch('diff --git a/x b/y\nsimilarity index 100%\nrename from x\nrename to y\n');
-  assert.deepEqual([fileChange(renamed), renamedFrom(renamed), renamed.hunks.length], ['renamed', 'x', 0]);
-  assert.equal(isBinary(parseFilePatch('diff --git a/x b/x\nBinary files a/x and b/x differ\n')), true);
-});
-
 // ---------------------------------------------------------------------------
 // Diffs and comments
 // ---------------------------------------------------------------------------
+
+const diffFile = (over: Partial<TaskDiffFile> = {}): TaskDiffFile => ({
+  path: 'src/a.ts',
+  oldPath: null,
+  status: 'modified',
+  additions: 3,
+  deletions: 2,
+  binary: false,
+  tooLarge: false,
+  patch: PATCH,
+  ...over,
+});
 
 const diff = (over: Partial<TaskDiff> = {}): TaskDiff => ({
   files: [],
@@ -255,10 +258,26 @@ test('comments can be written on a recorded pair while the task awaits merge or 
 });
 
 test('large files start collapsed; only full commit ids are shortened', () => {
-  assert.equal(startsCollapsed({ additions: 250, deletions: 250 }), false);
-  assert.equal(startsCollapsed({ additions: 251, deletions: 250 }), true);
+  assert.equal(startsCollapsed(diffFile({ additions: 250, deletions: 250 })), false);
+  assert.equal(startsCollapsed(diffFile({ additions: 251, deletions: 250 })), true);
   assert.equal(shortSha('a'.repeat(40)), 'aaaaaaa');
   assert.equal(shortSha('main'), 'main');
+});
+
+test('a file without lines says why, and is not folded away for its size', () => {
+  assert.equal(fileNote(diffFile()), null);
+  assert.equal(fileNote(diffFile({ binary: true, additions: 0, deletions: 0 })), 'Binary file');
+  assert.equal(fileNote(diffFile({ tooLarge: true, additions: 90_000 })), 'Too large to show');
+  assert.equal(fileNote(diffFile({ status: 'renamed', oldPath: 'src/old.ts', additions: 0, deletions: 0 })), 'No lines changed');
+  assert.equal(startsCollapsed(diffFile({ tooLarge: true, additions: 90_000 })), false);
+});
+
+test('a renamed file is named by both paths; a cut list of files says there are more', () => {
+  assert.equal(pathLabel(diffFile()), 'src/a.ts');
+  assert.equal(pathLabel(diffFile({ status: 'renamed', oldPath: 'src/old.ts' })), 'src/old.ts → src/a.ts');
+  assert.equal(filesLabel(diff({ files: [diffFile()] })), '1 file');
+  assert.equal(filesLabel(diff({ files: [diffFile(), diffFile()] })), '2 files');
+  assert.equal(filesLabel(diff({ files: [diffFile()], truncated: true })), '1+ files');
 });
 
 test('a comment is current only on exactly its own pair', () => {
@@ -273,6 +292,8 @@ test('what may be done with a comment follows its status and whether a worker ev
   assert.deepEqual(commentRules(comment()), { canEdit: true, canDelete: true, canResolve: true, canReopen: false });
   assert.deepEqual(commentRules(comment({ firstSentRun: 2 })), { canEdit: false, canDelete: false, canResolve: true, canReopen: false });
   assert.deepEqual(commentRules(comment({ status: 'sent', sentRun: 2, firstSentRun: 2 })), { canEdit: false, canDelete: false, canResolve: true, canReopen: false });
+  // Sent, and not known yet whether the worker got it.
+  assert.deepEqual(commentRules(comment({ status: 'sent', sentRun: 2, firstSentRun: null })), { canEdit: false, canDelete: false, canResolve: true, canReopen: false });
   assert.deepEqual(commentRules(comment({ status: 'resolved' })), { canEdit: false, canDelete: false, canResolve: false, canReopen: true });
 });
 
@@ -288,10 +309,9 @@ test('comment lists: by status, replaced in place, and counted', () => {
 });
 
 test('a draft is placed only on exactly the text it was written on', () => {
-  const patches = new Map([['src/a.ts', patch]]);
   const result = placeDrafts(
     [draft(), draft({ excerpt: 'something else' }), draft({ file: 'src/gone.ts' }), draft({ lineStart: 11, lineEnd: 12, excerpt: 'new eleven\nnew twelve' }), draft({ lineStart: 200, lineEnd: 200 })],
-    patches,
+    (file) => (file === 'src/a.ts' ? patch : null),
   );
   assert.deepEqual([result.placed.length, result.unplaced.length], [2, 3]);
 });
@@ -493,7 +513,21 @@ test('timeline: a request shows its note and the comments it sent, also when a l
   const row = buildTimeline(events, sent, [item({ status: 'resolved', resolvedBy: 'human:ana' })], task()).find((r) => r.kind === 'changes')!;
   assert.equal(row.actor, 'human:ana');
   assert.equal(row.sentence, 'requested changes · 2 comments');
-  assert.deepEqual(row.body, { type: 'changes', note: 'do it', comments: sent });
+  assert.deepEqual(row.body, { type: 'changes', note: 'do it', comments: sent, undelivered: false });
+});
+
+test('timeline: what a run took back was not delivered, until a later run sent it', () => {
+  const c1 = comment({ id: 'c1' });
+  const asked = event('changes_requested', { inboxId: 'i1', note: null }, { run: 2 });
+  const sent = event('feedback_sent', { requestRun: 2, inboxId: 'i1', hasNote: false, commentIds: ['c1'] }, { run: 2 });
+  const returned = event('feedback_returned', { requestRun: 2 }, { run: 2 });
+  const body = (events: TaskEvent[]) => buildTimeline(events, [c1], [item()], task()).find((r) => r.kind === 'changes')!.body;
+  assert.equal(body([asked]), null);
+  assert.deepEqual(body([asked, sent]), { type: 'changes', note: null, comments: [c1], undelivered: false });
+  assert.deepEqual(body([asked, sent, returned]), { type: 'changes', note: null, comments: [c1], undelivered: true });
+  // The comment was withdrawn before the run that delivered the request.
+  const again = event('feedback_sent', { requestRun: 2, inboxId: 'i1', hasNote: true, commentIds: [] }, { run: 3 });
+  assert.equal(body([asked, sent, returned, again]), null);
 });
 
 test('timeline: before events existed, the task’s own records are shown, once', () => {

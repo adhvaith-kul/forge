@@ -1,6 +1,5 @@
 // Adapted from T3 Code (MIT, Copyright (c) 2026 T3 Tools Inc.): apps/web/src/components/diffs/StyledDiffCodeView.tsx
-import type { FileDiffMetadata, VirtualFileMetrics } from '@pierre/diffs';
-import { processFile } from '@pierre/diffs';
+import type { VirtualFileMetrics } from '@pierre/diffs';
 
 /** What every diff is highlighted with; both themes are always there, so a mode switch needs no new highlighting. */
 export const DIFF_THEMES = { dark: 'pierre-dark', light: 'pierre-light' } as const;
@@ -69,13 +68,4 @@ export function baseDiffOptions(mode: 'dark' | 'light', style: 'unified' | 'spli
     hunkSeparators: 'line-info-basic',
     unsafeCSS: DIFF_CSS,
   } as const;
-}
-
-/** One file's patch as the viewer reads it: the patch's own lines, in its own order. `cacheKey` names its content. */
-export function readPatch(path: string, patch: string, cacheKey: string): FileDiffMetadata | null {
-  const file = processFile(patch, { isGitDiff: true, disableLineMatching: true, cacheKey });
-  if (!file) return null;
-  // The server's own reading of the path; the patch may spell it quoted.
-  file.name = path;
-  return file;
 }

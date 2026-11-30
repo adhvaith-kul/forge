@@ -4,7 +4,6 @@ import { checksStatus } from '../../pr/checks.ts';
 import { diffStyle, diffWrap, timelineOrder, usePref } from '../../pr/prefs.ts';
 import { SPLIT_MIN_WIDTH } from '../../pr/diff.ts';
 import { Button, Tooltip, cn } from '../ui/index.ts';
-import { plural } from '../views/common.tsx';
 import { CHECK_STATE } from './checkIcons.tsx';
 
 // What each tab offers at the right of the tab bar.
@@ -32,14 +31,14 @@ export function TimelineOrderToggle() {
 }
 
 /** `width` is the diff's; null until it is on screen. `tree` is absent where the diff has no files. */
-export function CodeTools({ files, width, treeOpen, onToggleTree }: { files: number | null; width: number | null; treeOpen: boolean; onToggleTree: () => void }) {
+export function CodeTools({ files, width, treeOpen, onToggleTree }: { files: string | null; width: number | null; treeOpen: boolean; onToggleTree: () => void }) {
   const style = usePref(diffStyle);
   const wrap = usePref(diffWrap) === 'on';
   const tooNarrow = width !== null && width < SPLIT_MIN_WIDTH;
   const split = style === 'split' && !tooNarrow;
   return (
     <>
-      {files !== null && <span className="mr-1 whitespace-nowrap">{plural(files, 'file')}</span>}
+      {files !== null && <span className="mr-1 whitespace-nowrap">{files}</span>}
       <Tooltip label={treeOpen ? 'Hide files' : 'Show files'}>
         <Button
           variant="ghost"

@@ -4,6 +4,7 @@ import { ArrowLeft, ExternalLink, FileDiff, GitMerge, Hammer, Play, ScrollText }
 import type { ContextSnapshot, InboxItem, Project, ReviewComment, Task } from '#shared';
 import { api, type TaskDiff } from '../../api.ts';
 import { TASK_ACTIONS, actionKey, requests, taskAction, taskLogs, useAnyRun, useRequest, useTaskAction, type TaskAction } from '../../pr/data.ts';
+import { filesLabel } from '../../pr/diff.ts';
 import { canRequestChanges, isWorking, primaryAction, workerOf, workingOn } from '../../pr/page.ts';
 import type { TaskLog } from '../../shell/taskEvents.ts';
 import { ActorLabel, familyOfProvider } from '../BrandIcons.tsx';
@@ -95,7 +96,7 @@ export function PrHeader(props: PrHeaderProps) {
             <span className="flex shrink-0 items-center gap-2.5">
               <span className="inline-flex items-center gap-1.5 tabular-nums">
                 <FileDiff aria-hidden className="size-3.5" />
-                {plural(files, 'file')}
+                {diff ? filesLabel(diff) : plural(files, 'file')}
               </span>
               {diff && <DiffCounts additions={diff.totalAdditions} deletions={diff.totalDeletions} />}
             </span>
