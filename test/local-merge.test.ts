@@ -33,7 +33,7 @@ test('what Assembly Line writes to its Blueprint directory does not block the ne
       return { branch: wt.branch, expectedHead: await git(wt.worktreePath, 'rev-parse', 'HEAD') };
     };
     const merge = async (b: { branch: string; expectedHead: string }): Promise<{ ok: boolean; error?: string }> => {
-      const input = { repoPath: repo, baseBranch: 'main', blueprintDir: '.assembly-line', message: 'm', ...b };
+      const input = { repoPath: repo, baseBranch: 'main', blueprintDir: '.assembly-line', message: 'm', baseSha: null, ...b };
       const problem = await localMergeProblem(input);
       if (problem !== null) return { ok: false, error: problem };
       const of = (c: GitCommand) => ({ ...c, env: { PATH: process.env.PATH, HOME: process.env.HOME } });
