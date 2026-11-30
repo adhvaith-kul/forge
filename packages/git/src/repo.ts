@@ -228,11 +228,20 @@ export async function revParse(cwd: string, ref: string): Promise<string | null>
   return res.code === 0 ? res.stdout.trim() : null;
 }
 
+/** What of `sha`'s history is not in `branch`, as output: an exit code cannot tell "no" from "could not be run". */
+const notInBranch = (branch: string, sha: string): string[] => ['rev-list', '--max-count=1', sha, '--not', `refs/heads/${branch}`, '--'];
+
 /** Whether `branch` has `sha` in its history; null when that cannot be told. */
 export async function branchContains(repoPath: string, branch: string, sha: string): Promise<boolean | null> {
-  // What is not in it, as output: an exit code cannot tell "no" from "could not be run".
-  const res = await git(['rev-list', '--max-count=1', sha, '--not', `refs/heads/${branch}`, '--'], { cwd: repoPath });
+  const res = await git(notInBranch(branch, sha), { cwd: repoPath });
   return res.code === 0 ? res.stdout.trim() === '' : null;
+}
+
+/** The branch that is checked out ("HEAD" when none is), where its last commit is a merge of `sha`; null where it is not. */
+export async function mergedAtHead(repoPath: string, sha: string): Promise<string | null> {
+  if ((await revParse(repoPath, 'HEAD^2')) !== sha) return null;
+  const head = await git(['symbolic-ref', '--quiet', 'HEAD'], { cwd: repoPath });
+  return nameBelow('refs/heads/', head.stdout.trim()) ?? 'HEAD';
 }
 
 export interface LocalMerge {
@@ -275,14 +284,24 @@ export interface GitCommand {
   cwd: string;
 }
 
+/** A command, and what it prints where what it asks is so. */
+export interface GitCheck {
+  command: GitCommand;
+  equals: string;
+}
+
 /**
  * The command that merges a reviewed commit into the base branch, when {@link localMergeProblem} has nothing against
- * it. When it fails, `abort` takes back what it began: `check` then prints `expectedHead`, as no merge was in progress.
+ * it, and what has to be so right before it: the base branch is checked out, and has the commit it was reviewed
+ * against. When it fails, `abort` takes back what it began: `check` then prints `expectedHead`, as no merge was in
+ * progress.
  */
-export function localMergeCommands(input: LocalMerge & { message: string }): { merge: GitCommand; check: GitCommand; abort: GitCommand } {
+export function localMergeCommands(input: LocalMerge & { message: string; baseSha: string | null }): { onBase: GitCheck; hasBase: GitCheck | null; merge: GitCommand; check: GitCommand; abort: GitCommand } {
   const cwd = fs.realpathSync(input.repoPath);
   const of = (...args: string[]): GitCommand => ({ bin: 'git', args, cwd });
   return {
+    onBase: { command: of('symbolic-ref', 'HEAD'), equals: `refs/heads/${input.baseBranch}` },
+    hasBase: input.baseSha === null ? null : { command: of(...notInBranch(input.baseBranch, input.baseSha)), equals: '' },
     merge: of('merge', '--no-ff', '-m', input.message, input.expectedHead),
     check: of('rev-parse', '--verify', 'MERGE_HEAD^{commit}'),
     abort: of('merge', '--abort'),

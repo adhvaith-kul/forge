@@ -16,12 +16,15 @@ import {
   deleteRemoteBranch,
   describeTaskWorktree,
   forceRemoveTaskWorktree,
+  githubRefusal,
   inspectRepo,
   localMergeCommands,
   localMergeProblem,
+  mergedAtHead,
   removeTaskWorktree,
   requireBaseBranch,
   scrubbedEnv,
+  type GitCheck,
   type GitCommand,
   type GitHubClient,
   type TaskWorktree,
@@ -121,8 +124,8 @@ export class TaskMerger {
    *  - `headSha` is the head recorded now (null: none is): what is merged is what the caller reviewed;
    *  - status is `pr_open`, or `blocked` with an explicit `override`;
    *  - a task that has a branch or a head is merged by git alone, exactly at that head: on GitHub (a PR exists, `gh` is
-   *    authenticated, the PR's head is the reviewed one, `gh pr merge --match-head-commit`), or locally, into the
-   *    default branch of a clean checkout.
+   *    authenticated, the PR's head is the reviewed one, its base has what that was reviewed against, GitHub is told to
+   *    merge no other head), or locally, into the default branch of a clean checkout.
    * What follows the merge never fails it.
    */
   async merge(taskId: string, opts: MergeOptions): Promise<Task> {
@@ -242,12 +245,6 @@ export class TaskMerger {
     assert(headSha, 'TASK_HEAD_UNKNOWN', `Task "${task.title}" has no reviewed commit recorded; run it again before merging`);
     const baseBranch = project.settings.defaultBranch;
     const baseHead = await requireBaseBranch(project.repoPath, baseBranch);
-    // Only what was reviewed goes in: what comes before it has to be in the base branch already.
-    if (task.baseSha !== null) {
-      const contained = await branchContains(project.repoPath, baseBranch, task.baseSha);
-      const why = contained === null ? 'it could not be read whether' : 'it is not true that';
-      assert(contained === true, 'BASE_CHANGED', `Nothing was merged: ${why} ${baseBranch} contains ${short(task.baseSha)}, which this change was reviewed against. Run the task again.`);
-    }
     const { override = false, resolution = null } = opts;
     const intent = { headSha, baseBranch, override, resolution, startedAt: new Date().toISOString(), runner: null, accepted: false, problem: null };
     if (githubBacked) await this.mergeOnGitHub(project, task, { ...intent, mode: 'github', baseHead: null });
@@ -256,15 +253,38 @@ export class TaskMerger {
 
   private async mergeLocally(project: Project, task: Task, begun: MergeIntent): Promise<void> {
     const input = { repoPath: project.repoPath, baseBranch: begun.baseBranch, branch: task.branch, expectedHead: begun.headSha, blueprintDir: project.settings.blueprintDir };
+    const { baseBranch, headSha } = begun;
+    const { baseSha } = task;
+    // Only what was reviewed goes in: what comes before it has to be in the base branch already.
+    const baseChanged = (read: boolean) =>
+      `Nothing was merged: ${read ? 'it is not true that' : 'it could not be read whether'} ${baseBranch} contains ${short(baseSha!)}, which this change was reviewed against. Run the task again.`;
+    if (baseSha !== null) {
+      const contained = await branchContains(project.repoPath, baseBranch, baseSha);
+      assert(contained === true, 'BASE_CHANGED', baseChanged(contained !== null));
+    }
     const problem = await localMergeProblem(input);
-    const what = task.branch ?? short(begun.headSha);
-    const failed = (why: string) => `Failed to merge ${what} into ${begun.baseBranch}: ${why}`;
+    const what = task.branch ?? short(headSha);
+    const failed = (why: string) => `Failed to merge ${what} into ${baseBranch}: ${why}`;
     assert(problem === null, 'LOCAL_MERGE_FAILED', failed(problem ?? ''));
     this.point('checked');
-    const { merge, check, abort } = localMergeCommands({ ...input, message: `Merge ${what}: ${task.title}` });
-    const { intent, result } = await this.run(task, begun, merge, { check, equals: begun.headSha, command: abort }, this.limits.localMs);
-    if (result.code === 0) this.settleMerged(task.id, intent);
-    else await this.settleFailed(task.id, 'LOCAL_MERGE_FAILED', failed(result.said || 'git merge failed'), result);
+    const { onBase, hasBase, merge, check, abort } = localMergeCommands({ ...input, baseSha, message: `Merge ${what}: ${task.title}` });
+    const { intent, result } = await this.run(task, begun, merge, { check, equals: headSha, command: abort }, this.limits.localMs, hasBase === null ? [onBase] : [onBase, hasBase]);
+    const { unmet } = result;
+    if (unmet?.index === 0) return this.settleFailed(task.id, 'LOCAL_MERGE_FAILED', failed(`Primary checkout must be on "${baseBranch}" to merge (git says: ${unmet.said}).`));
+    if (unmet) return this.settleFailed(task.id, 'BASE_CHANGED', baseChanged(unmet.code === 0));
+    if (result.code !== 0) return this.settleFailed(task.id, 'LOCAL_MERGE_FAILED', failed(result.said || 'git merge failed'));
+    // Merged, but into what was checked out right then.
+    const now = await this.outcomeOf(project, task, intent);
+    if (now.state === 'merged') return this.settleMerged(task.id, intent);
+    if (now.state === 'unknown') this.unknown(task, intent, now.why);
+    this.assertKnown(now);
+    const elsewhere = await mergedAtHead(project.repoPath, headSha);
+    const message =
+      elsewhere === null
+        ? `git said that it merged, but ${baseBranch} does not contain ${short(headSha)}.`
+        : `git merged into ${elsewhere}, not into ${baseBranch}, because the checkout was switched meanwhile. Undo it there.`;
+    this.drop(task, intent, message, 'error');
+    assert(false, 'LOCAL_MERGE_FAILED', message);
   }
 
   private async mergeOnGitHub(project: Project, task: Task, begun: MergeIntent): Promise<void> {
@@ -273,8 +293,9 @@ export class TaskMerger {
     const cwd = project.repoPath;
     const ghAuth = await github.isAuthenticated();
     assert(ghAuth.available, 'GH_NOT_AUTHENTICATED', `GitHub CLI is not authenticated; cannot merge PR #${prNumber}: ${ghAuth.reason ?? ''}`.trim());
-    const pr = await github.getPullRequestHead(cwd, prNumber);
-    assert(pr.ok && pr.headSha, 'PR_VIEW_FAILED', `Cannot read PR #${prNumber}: ${pr.error ?? 'unknown error'}`);
+    const seen = await github.getPullRequest(cwd, prNumber);
+    assert(seen.ok, 'PR_VIEW_FAILED', seen.ok ? '' : `Cannot read PR #${prNumber}: ${seen.error}`);
+    const { pr } = seen;
     assert(
       pr.headSha.toLowerCase() === begun.headSha.toLowerCase(),
       'PR_HEAD_MISMATCH',
@@ -283,16 +304,28 @@ export class TaskMerger {
     assert(
       pr.baseBranch === begun.baseBranch,
       'PR_BASE_MISMATCH',
-      `PR #${prNumber} merges into ${pr.baseBranch ?? 'a branch that GitHub did not tell'}, but the project's base branch is ${begun.baseBranch}. Change the PR's base; nothing was merged.`,
+      `PR #${prNumber} merges into ${pr.baseBranch}, but the project's base branch is ${begun.baseBranch}. Change the PR's base; nothing was merged.`,
     );
-    this.point('checked');
     if (pr.state === 'MERGED') {
       // Merged on GitHub already, at exactly this head: what is left is to record it.
+      this.point('checked');
       this.intend(task, begun);
       return this.settleMerged(task.id, begun);
     }
-    const { intent, result } = await this.run(task, begun, github.mergeCommand(cwd, prNumber, 'squash', { matchHeadCommit: begun.headSha }), null, this.limits.githubMs);
-    if (result.code !== 0) return this.settleFailed(task.id, 'PR_MERGE_FAILED', `Failed to merge PR #${prNumber}: ${result.said}`, result);
+    assert(!pr.autoMerge, 'PR_AUTO_MERGE', `Auto-merge is on for PR #${prNumber}: GitHub would merge whatever is pushed to it. Turn it off on GitHub first.`);
+    // Only what was reviewed goes in: what comes before it has to be in GitHub's base already, wherever the local one is.
+    if (task.baseSha !== null) {
+      const base = pr.baseSha === null ? ({ ok: true, contained: false } as const) : await github.containsCommit(cwd, pr.baseSha, task.baseSha);
+      assert(base.ok, 'PR_VIEW_FAILED', base.ok ? '' : `Cannot read the base of PR #${prNumber}: ${base.error}`);
+      assert(base.contained, 'BASE_CHANGED', `Nothing was merged: GitHub's ${begun.baseBranch} does not contain ${short(task.baseSha)}, which this change was reviewed against. Push ${begun.baseBranch}, or run the task again.`);
+    }
+    this.point('checked');
+    const command = pr.hasQueue ? github.enqueueCommand(cwd, pr.id, begun.headSha) : github.mergeCommand(cwd, prNumber, begun.headSha);
+    const { intent, result } = await this.run(task, begun, command, null, this.limits.githubMs);
+    if (result.code !== 0) {
+      const refusal = githubRefusal(result.stdout);
+      return this.settleFailed(task.id, 'PR_MERGE_FAILED', `Failed to merge PR #${prNumber}: ${refusal ?? result.said}`, { answered: refusal !== null });
+    }
     // "Success" can also mean that GitHub will merge it later.
     const now = await this.outcomeOf(project, task, { ...intent, accepted: true });
     if (now.state === 'merged') return this.settleMerged(task.id, intent);
@@ -308,6 +341,7 @@ export class TaskMerger {
     command: GitCommand,
     cleanup: { check: GitCommand; equals: string; command: GitCommand } | null,
     timeoutMs: number,
+    checks: GitCheck[] = [],
   ): Promise<{ intent: MergeIntent; result: MergeRunResult }> {
     const of = ({ bin, args, cwd }: GitCommand): MergeCommand => ({ bin, args, cwd, env: scrubbedEnv({}, { allowGitCredentials: true }) });
     const runner = await MergeProcess.start();
@@ -319,7 +353,8 @@ export class TaskMerger {
       throw err;
     }
     const after = cleanup && { check: of(cleanup.check), equals: cleanup.equals, command: of(cleanup.command) };
-    return { intent, result: await runner.run(of(command), after, { timeoutMs, graceMs: this.limits.graceMs }) };
+    const before = checks.map(({ command: check, equals }) => ({ command: of(check), equals }));
+    return { intent, result: await runner.run(of(command), after, { timeoutMs, graceMs: this.limits.graceMs }, before) };
   }
 
   private intend(task: Task, intent: MergeIntent): void {
@@ -338,35 +373,38 @@ export class TaskMerger {
     this.record(this.requireTask(taskId), intent.mode, intent);
   }
 
+  private drop(task: Task, { mode, headSha }: MergeIntent, text: string, level: 'warn' | 'error'): void {
+    this.store.setMergeIntent(task.id, null);
+    this.deps.recordEvent(task.id, { kind: 'merge_dropped', level, text, data: { mode, headSha } });
+    this.deps.onTaskUpdated(task.projectId, task.id);
+  }
+
   /** The merge command failed. It may have merged all the same; only when it did not is that what failed. */
-  private async settleFailed(taskId: string, code: string, message: string, result: MergeRunResult): Promise<void> {
-    const outcome = await this.settle(taskId, null, { steps: false, failure: message, refused: result.code !== null });
+  private async settleFailed(taskId: string, code: string, message: string, { answered = true } = {}): Promise<void> {
+    const outcome = await this.settle(taskId, null, { steps: false, failure: message, answered });
     if (outcome.state === 'merged') return;
     this.assertKnown(outcome);
     assert(false, code, message);
   }
 
   /** Asks git what came of the task's intent and records it. `resolution`: of the item that asks now. */
-  private async settle(taskId: string, resolution: MergeResolution | null, { steps = true, failure = null as string | null, refused = false } = {}): Promise<Outcome> {
+  private async settle(taskId: string, resolution: MergeResolution | null, { steps = true, failure = null as string | null, answered = true } = {}): Promise<Outcome> {
     const task = this.requireTask(taskId);
     const intent = task.mergeIntent!;
-    const outcome = await this.outcomeOf(this.requireProject(task.projectId), task, intent, { refused });
+    const outcome = await this.outcomeOf(this.requireProject(task.projectId), task, intent, { answered });
     if (outcome.state === 'merged') {
       this.record(this.requireTask(taskId), intent.mode, { override: intent.override, resolution: resolution ?? intent.resolution });
       if (steps) await this.runSteps(taskId);
     } else if (outcome.state === 'unknown') {
       this.unknown(task, intent, outcome.why);
     } else {
-      const { mode, headSha } = intent;
-      this.store.setMergeIntent(taskId, null);
-      this.deps.recordEvent(taskId, { kind: 'merge_dropped', level: 'warn', text: failure ?? `The merge of ${short(headSha)} did not happen: ${outcome.why}`, data: { mode, headSha } });
-      this.deps.onTaskUpdated(task.projectId, taskId);
+      this.drop(task, intent, failure ?? `The merge of ${short(intent.headSha)} did not happen: ${outcome.why}`, 'warn');
     }
     return outcome;
   }
 
-  /** `refused`: the command ran to its end and failed. */
-  private async outcomeOf(project: Project, task: Task, intent: MergeIntent, { refused = false } = {}): Promise<Outcome> {
+  /** `answered`: false right after a command that GitHub did not answer: what it has not done by now it can still do. */
+  private async outcomeOf(project: Project, task: Task, intent: MergeIntent, { answered = true } = {}): Promise<Outcome> {
     if (intent.runner !== null) {
       const { pid } = intent.runner;
       const state = await runnerState(intent.runner);
@@ -383,25 +421,23 @@ export class TaskMerger {
     }
     const prNumber = task.prNumber;
     if (prNumber === null) return { state: 'not_merged', why: 'the task has no PR' };
-    const { github } = this.deps;
-    const pr = await github.getPullRequestHead(project.repoPath, prNumber);
-    if (!pr.ok || !pr.headSha) return { state: 'unknown', why: `PR #${prNumber} could not be read: ${pr.error ?? 'unknown error'}` };
+    const seen = await this.deps.github.getPullRequest(project.repoPath, prNumber);
+    if (!seen.ok) return { state: 'unknown', why: `PR #${prNumber} could not be read: ${seen.error}` };
+    const { pr } = seen;
     if (pr.state === 'MERGED') {
       return pr.headSha.toLowerCase() === intent.headSha.toLowerCase()
         ? { state: 'merged' }
         : { state: 'not_merged', why: `PR #${prNumber} was merged at ${short(pr.headSha)}, not at the reviewed commit` };
     }
-    if (pr.state === 'CLOSED') return { state: 'not_merged', why: `PR #${prNumber} was closed without merging` };
-    if (pr.state !== 'OPEN') return { state: 'unknown', why: `PR #${prNumber} is ${pr.state ?? 'in a state that was not told'}` };
-    // GitHub may have taken it on, whether the command got to say so or not.
-    if (intent.accepted || intent.runner !== null) {
-      const pending = await github.getPendingMerge(project.repoPath, prNumber);
-      if (pending === 'queued') return { state: 'unknown', why: `In GitHub's merge queue` };
-      if (pending === 'auto') return { state: 'unknown', why: 'Auto-merge is on' };
-      if (pending === null && (intent.accepted || !refused)) return { state: 'unknown', why: `GitHub did not tell whether it will still merge PR #${prNumber}` };
-      if (pending !== null) return { state: 'not_merged', why: `PR #${prNumber} is still open, and GitHub will not merge it any more` };
+    // GitHub may have taken it on, whether the command got to say so or not. An older build's intent has neither, and keeps its rule.
+    const taken = intent.accepted || intent.runner !== null;
+    if (pr.state === 'OPEN' && taken) {
+      if (pr.queued) return { state: 'unknown', why: `In GitHub's merge queue` };
+      if (pr.autoMerge) return { state: 'unknown', why: 'Auto-merge is on' };
     }
-    return { state: 'not_merged', why: `PR #${prNumber} is still open` };
+    if (!answered) return { state: 'unknown', why: 'GitHub did not answer whether it was merged' };
+    if (pr.state === 'CLOSED') return { state: 'not_merged', why: `PR #${prNumber} was closed without merging` };
+    return { state: 'not_merged', why: `PR #${prNumber} is still open${taken ? ', and GitHub will not merge it any more' : ''}` };
   }
 
   /** Settles the task's merge by itself once the process it runs in has ended. */

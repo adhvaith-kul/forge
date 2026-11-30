@@ -45,6 +45,28 @@ test('what a failed command began is taken back, only where the check says it is
   fs.rmSync(dir, { recursive: true });
 });
 
+test('the command runs only when every check prints what it has to, and the first that does not is told', async () => {
+  const dir = temp();
+  const ran = () => fs.existsSync(path.join(dir, 'ran'));
+  const run = async (...checks: Array<[script: string, equals: string]>) =>
+    (await MergeProcess.start()).run(sh('touch ran', dir), { check: sh('echo mine'), equals: 'mine', command: sh('touch cleaned', dir) }, LIMITS, checks.map(([script, equals]) => ({ command: sh(script, dir), equals })));
+  assert.deepEqual(await run(['echo yes', 'yes'], ['echo other', 'this'], ['touch third', '']), { code: null, said: '', stdout: '', unmet: { index: 1, code: 0, said: 'other' } });
+  assert.deepEqual((await run(['echo yes; echo why >&2; exit 2', 'yes'])).unmet, { index: 0, code: 2, said: 'why' });
+  assert.equal((await run(['printf x', ''])).unmet?.index, 0);
+  assert.deepEqual([ran(), fs.existsSync(path.join(dir, 'third')), fs.existsSync(path.join(dir, 'cleaned'))], [false, false, false]);
+  const met = await run(['echo yes', 'yes'], ['true', '']);
+  assert.deepEqual([met.code, met.unmet, ran()], [0, null, true]);
+  fs.rmSync(dir, { recursive: true });
+});
+
+test('past its time nothing more is run, also when only the checks were', async () => {
+  const dir = temp();
+  const { code, unmet, said } = await (await MergeProcess.start()).run(sh('touch ran', dir), null, { timeoutMs: 300, graceMs: 2_000 }, [{ command: sh("trap 'echo yes; exit 0' TERM; while true; do sleep 0.05; done"), equals: 'yes' }]);
+  assert.deepEqual([code, unmet, said], [null, null, 'It was ended before it finished']);
+  assert.equal(fs.existsSync(path.join(dir, 'ran')), false);
+  fs.rmSync(dir, { recursive: true });
+});
+
 test('past its time the group is ended: asked first, then killed', async () => {
   const dir = temp();
   const asked = await (await MergeProcess.start()).run(sh("trap 'echo bye > bye; exit 0' TERM; while true; do sleep 0.05; done", dir), null, { timeoutMs: 300, graceMs: 3_000 });
