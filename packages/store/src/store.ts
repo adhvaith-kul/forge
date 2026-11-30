@@ -546,6 +546,13 @@ export class Store {
     return rows.map((r) => ({ docId: r.doc_id, version: r.version }));
   }
 
+  /** Whether any version of a doc, newest first, has a text like that. */
+  hasBlueprintText(docId: string, matches: (content: string) => boolean): boolean {
+    const rows = this.db.prepare('SELECT content FROM blueprint_versions WHERE doc_id = ? ORDER BY version DESC').iterate(docId) as Iterable<Row>;
+    for (const r of rows) if (matches(r.content)) return true;
+    return false;
+  }
+
   listBlueprintVersions(docId: string): BlueprintVersion[] {
     const rows = this.db
       .prepare('SELECT * FROM blueprint_versions WHERE doc_id = ? ORDER BY version DESC')
