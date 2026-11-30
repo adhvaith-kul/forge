@@ -84,8 +84,8 @@ export function identityToken(repo: string, dir: string, branch: string): string
   const [back, head, common] = ['gitdir', 'HEAD', 'commondir'].map((name) => readLine(path.join(admin, name)));
   if (back == null || common == null || path.resolve(admin, back) !== path.join(dir, '.git')) return null;
   if (head !== `ref: refs/heads/${branch}`) return null;
-  const { dev, ino } = fs.lstatSync(dir);
-  return JSON.stringify([dir, branch, admin, fs.realpathSync(path.resolve(admin, common)), dev, ino]);
+  const { dev, ino } = fs.lstatSync(dir, { bigint: true });
+  return JSON.stringify([dir, branch, admin, fs.realpathSync(path.resolve(admin, common)), String(dev), String(ino)]);
 }
 
 export async function worktreeIdentity(worktree: TaskWorktree): Promise<WorktreeIdentity> {

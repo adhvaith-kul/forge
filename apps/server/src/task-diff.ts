@@ -26,7 +26,7 @@ export async function taskDiffPair(store: Store, project: Project, task: Task): 
   if (baseSha !== null) return { baseSha, headSha };
   const found = await revParse(project.repoPath, headSha);
   assert(found === headSha, 'COMMITS_MISSING', `The commit ${headSha.slice(0, 7)} is no longer in ${project.repoPath}`);
-  const mergeBase = await getMergeBase(project.repoPath, project.settings.defaultBranch, headSha);
+  const mergeBase = await getMergeBase(project.repoPath, `refs/heads/${project.settings.defaultBranch}`, headSha);
   if (mergeBase === null || mergeBase === headSha) return null;
   store.saveTaskBase(task.id, headSha, mergeBase);
   const now = store.getTask(task.id); // another request or a run may have recorded a pair meanwhile
@@ -44,7 +44,7 @@ async function branchDiff(project: Project, task: Task, headRef: string): Promis
       // A stored worktree path that fails the safety proof is never used; the main repo holds the same branch.
     }
   }
-  return readBranchDiff(cwd, project.settings.defaultBranch, headRef);
+  return readBranchDiff(cwd, `refs/heads/${project.settings.defaultBranch}`, headRef);
 }
 
 async function readFiles(store: Store, project: Project, task: Task, pair: DiffPair | null, headRef: string, patches: boolean): Promise<CommitDiff> {

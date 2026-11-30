@@ -258,7 +258,7 @@ export class TaskMerger {
     const { merge, check, abort } = localMergeCommands({ ...input, message: `Merge ${what}: ${task.title}` });
     const { intent, result } = await this.run(task, begun, merge, { check, equals: begun.headSha, command: abort }, this.limits.localMs);
     if (result.code === 0) this.settleMerged(task.id, intent);
-    else await this.settleFailed(task.id, 'LOCAL_MERGE_FAILED', failed(result.said || 'git merge failed'));
+    else await this.settleFailed(task.id, 'LOCAL_MERGE_FAILED', failed(result.said || 'git merge failed'), result);
   }
 
   private async mergeOnGitHub(project: Project, task: Task, begun: MergeIntent): Promise<void> {
@@ -286,7 +286,7 @@ export class TaskMerger {
       return this.settleMerged(task.id, begun);
     }
     const { intent, result } = await this.run(task, begun, github.mergeCommand(cwd, prNumber, 'squash', { matchHeadCommit: begun.headSha }), null, this.limits.githubMs);
-    if (result.code !== 0) return this.settleFailed(task.id, 'PR_MERGE_FAILED', `Failed to merge PR #${prNumber}: ${result.said}`);
+    if (result.code !== 0) return this.settleFailed(task.id, 'PR_MERGE_FAILED', `Failed to merge PR #${prNumber}: ${result.said}`, result);
     // "Success" can also mean that GitHub will merge it later.
     const now = await this.outcomeOf(project, task, { ...intent, accepted: true });
     if (now.state === 'merged') return this.settleMerged(task.id, intent);
@@ -333,18 +333,18 @@ export class TaskMerger {
   }
 
   /** The merge command failed. It may have merged all the same; only when it did not is that what failed. */
-  private async settleFailed(taskId: string, code: string, message: string): Promise<void> {
-    const outcome = await this.settle(taskId, null, { steps: false, failure: message });
+  private async settleFailed(taskId: string, code: string, message: string, result: MergeRunResult): Promise<void> {
+    const outcome = await this.settle(taskId, null, { steps: false, failure: message, refused: result.code !== null });
     if (outcome.state === 'merged') return;
     this.assertKnown(outcome);
     assert(false, code, message);
   }
 
   /** Asks git what came of the task's intent and records it. `resolution`: of the item that asks now. */
-  private async settle(taskId: string, resolution: MergeResolution | null, { steps = true, failure = null as string | null } = {}): Promise<Outcome> {
+  private async settle(taskId: string, resolution: MergeResolution | null, { steps = true, failure = null as string | null, refused = false } = {}): Promise<Outcome> {
     const task = this.requireTask(taskId);
     const intent = task.mergeIntent!;
-    const outcome = await this.outcomeOf(this.requireProject(task.projectId), task, intent, { finished: failure !== null });
+    const outcome = await this.outcomeOf(this.requireProject(task.projectId), task, intent, { refused });
     if (outcome.state === 'merged') {
       this.record(this.requireTask(taskId), intent.mode, { override: intent.override, resolution: resolution ?? intent.resolution });
       if (steps) await this.runSteps(taskId);
@@ -359,8 +359,8 @@ export class TaskMerger {
     return outcome;
   }
 
-  /** `finished`: the command's own result is known, so GitHub is not about to merge it on its account. */
-  private async outcomeOf(project: Project, task: Task, intent: MergeIntent, { finished = false } = {}): Promise<Outcome> {
+  /** `refused`: the command ran to its end and failed. */
+  private async outcomeOf(project: Project, task: Task, intent: MergeIntent, { refused = false } = {}): Promise<Outcome> {
     if (intent.runner !== null) {
       const { pid } = intent.runner;
       const state = await runnerState(intent.runner);
@@ -387,13 +387,13 @@ export class TaskMerger {
     }
     if (pr.state === 'CLOSED') return { state: 'not_merged', why: `PR #${prNumber} was closed without merging` };
     if (pr.state !== 'OPEN') return { state: 'unknown', why: `PR #${prNumber} is ${pr.state ?? 'in a state that was not told'}` };
-    // Accepted, or begun by a server that ended before it knew: GitHub may still merge it.
-    if (intent.accepted || (intent.runner !== null && !finished)) {
+    // GitHub may have taken it on, whether the command got to say so or not.
+    if (intent.accepted || intent.runner !== null) {
       const pending = await github.getPendingMerge(project.repoPath, prNumber);
       if (pending === 'queued') return { state: 'unknown', why: `In GitHub's merge queue` };
       if (pending === 'auto') return { state: 'unknown', why: 'Auto-merge is on' };
-      if (pending === null) return { state: 'unknown', why: `GitHub did not tell whether it will still merge PR #${prNumber}` };
-      return { state: 'not_merged', why: `PR #${prNumber} is still open, and GitHub will not merge it any more` };
+      if (pending === null && (intent.accepted || !refused)) return { state: 'unknown', why: `GitHub did not tell whether it will still merge PR #${prNumber}` };
+      if (pending !== null) return { state: 'not_merged', why: `PR #${prNumber} is still open, and GitHub will not merge it any more` };
     }
     return { state: 'not_merged', why: `PR #${prNumber} is still open` };
   }
