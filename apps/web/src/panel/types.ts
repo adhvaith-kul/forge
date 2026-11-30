@@ -15,6 +15,7 @@ export interface PanelSubject {
 
 /** The loaded project data panel surfaces read. */
 export interface PanelData {
+  project: Project;
   initiatives: Initiative[];
   tasks: Task[];
   docs: BlueprintDoc[];

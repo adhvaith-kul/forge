@@ -337,6 +337,31 @@ CREATE TABLE IF NOT EXISTS review_comments (
   updated_at TEXT NOT NULL
 );
 
+-- The diff of a commit pair, rendered once. Nothing ever changes a row.
+CREATE TABLE IF NOT EXISTS diff_pairs (
+  id INTEGER PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  base_sha TEXT NOT NULL,
+  head_sha TEXT NOT NULL,
+  truncated INTEGER NOT NULL,
+  created_at TEXT NOT NULL,
+  UNIQUE(project_id, base_sha, head_sha)
+);
+
+CREATE TABLE IF NOT EXISTS diff_files (
+  pair_id INTEGER NOT NULL REFERENCES diff_pairs(id) ON DELETE CASCADE,
+  position INTEGER NOT NULL,
+  path TEXT NOT NULL,
+  old_path TEXT,
+  status TEXT NOT NULL,
+  additions INTEGER NOT NULL,
+  deletions INTEGER NOT NULL,
+  is_binary INTEGER NOT NULL,
+  too_large INTEGER NOT NULL,
+  patch BLOB NOT NULL,
+  PRIMARY KEY (pair_id, position)
+);
+
 -- What belongs to a deleted record goes with it, also when the record goes with its initiative or project. Index tables
 -- cannot have foreign keys. A project's index rows go first, so what cascades from it finds nothing left to look for.
 CREATE TRIGGER IF NOT EXISTS projects_deleted BEFORE DELETE ON projects BEGIN

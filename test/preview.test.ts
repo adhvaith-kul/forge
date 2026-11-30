@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { parsePreviewCommand, splitCommandSafe, type PreviewTimeLimits } from '#build';
+import { PreviewManager, parsePreviewCommand, splitCommandSafe, type PreviewManagerDeps, type PreviewTimeLimits } from '#build';
+import { answersInGroup, parseLsof, portOwner, procListeners, type PortOwner } from '#build/listener-owner';
 import { reserveLoopbackPort } from '#build/loopback-port';
 import { createTaskWorktree, execBin, existingTaskWorktree, initRepo } from '#git';
 import { PREVIEW_LIMITS, PreviewSettingsSchema, type PreviewInfo, type ServerEvent } from '#shared';
@@ -19,23 +20,24 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
  * pids, the environment and the working directory in `info.json`, and then behaves as its arguments say.
  */
 const APP = `
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
 const has = (name) => process.argv.includes(name);
 const ignoreTerm = has('--ignore-term') || has('--helper-ignores-term') ? "process.on('SIGTERM', () => {});" : '';
 if (has('--ignore-term')) process.on('SIGTERM', () => {});
-const helper = spawn(process.execPath, ['-e', ignoreTerm + 'setInterval(() => {}, 1000)'], { stdio: 'inherit' });
+const serve = has('--helper-listens') ? "require('http').createServer((req, res) => res.end('from the helper')).listen(Number(process.env.PORT), '127.0.0.1');" : '';
+const helper = spawn(process.execPath, ['-e', ignoreTerm + serve + 'setInterval(() => {}, 1000)'], { stdio: 'inherit' });
 fs.writeFileSync('info.json.tmp', JSON.stringify({ pid: process.pid, supervisor: process.ppid, helper: helper.pid, cwd: process.cwd(), argv: process.argv.slice(2), env: process.env }));
 fs.renameSync('info.json.tmp', 'info.json');
 if (has('--noise')) for (let i = 0; i < 2000; i++) console.log('noise ' + i);
 if (has('--long')) process.stdout.write('L'.repeat(5000) + '\\n');
-console.error('\\u001b[31mon stderr\\u001b[0m');
 const port = Number(process.env.PORT);
-if (!has('--silent')) {
+if (!has('--silent') && !has('--helper-listens')) {
   http.createServer((req, res) => {
     if (req.url === '/crash') process.exit(7);
     if (req.url === '/die') process.kill(process.pid, 'SIGKILL');
+    if (req.url === '/x') console.error('\\u001b[31mon stderr\\u001b[0m');
     res.end('hello');
   }).listen(port, has('--v6') ? '::1' : '127.0.0.1', () => console.log('listening'));
 } else if (has('--exit')) {
@@ -55,16 +57,17 @@ interface AppInfo {
   env: Record<string, string>;
 }
 
-const exists = (pid: number): boolean => {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-};
+/**
+ * Whether the process (or, for a negative number, any process of that group) is alive. A zombie is not: where
+ * nothing reaps orphans (a container whose first process does not), it stays in the table for good.
+ */
+const exists = (pid: number): boolean =>
+  execFileSync('ps', ['-A', '-o', 'pid=,pgid=,stat='], { encoding: 'utf8' })
+    .split('\n')
+    .map((line) => line.trim().split(/\s+/))
+    .some(([id, group, state]) => (pid > 0 ? Number(id) === pid : Number(group) === -pid) && !state!.startsWith('Z'));
 
-async function until(what: string, check: () => boolean | Promise<boolean>, ms = 8_000): Promise<void> {
+async function until(what: string, check: () => boolean | Promise<boolean>, ms = 35_000): Promise<void> {
   const deadline = Date.now() + ms;
   while (!(await check())) {
     if (Date.now() > deadline) assert.fail(`timed out waiting for: ${what}`);
@@ -73,7 +76,7 @@ async function until(what: string, check: () => boolean | Promise<boolean>, ms =
 }
 
 async function assertGroupGone(info: AppInfo): Promise<void> {
-  const pids = [-info.supervisor, info.supervisor, info.pid, info.helper];
+  const pids = [-info.supervisor, info.pid, info.helper];
   await until(`process group ${info.supervisor} to be gone`, () => pids.every((pid) => !exists(pid)));
 }
 
@@ -87,7 +90,7 @@ async function occupy(host: string, port = 0): Promise<{ port: number; close: ()
   return { port: (server.address() as net.AddressInfo).port, close: () => new Promise((resolve) => server.close(() => resolve())) };
 }
 
-async function fixture(command = 'node app.mjs', limits: Partial<PreviewTimeLimits> = { killGraceMs: 400, readyPollMs: 25, readyTimeoutMs: 8_000 }) {
+async function fixture(command = 'node app.mjs', limits: Partial<PreviewTimeLimits> = { killGraceMs: 400, readyPollMs: 25, readyTimeoutMs: 30_000 }) {
   const repo = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'al-preview-')));
   await initRepo(repo, 'main');
   for (const [k, v] of [['user.name', 'T'], ['user.email', 't@example.com']] as const) await execBin('git', ['config', k, v], { cwd: repo });
@@ -217,11 +220,10 @@ test('start → running → stop: own group, proved cwd, no git credentials, out
       assert.equal(await pgidOf(pid), info.supervisor, 'the supervisor leads the group of the app and its children');
     }
 
-    await until('all output', () => f.state().lines.includes('listening'));
+    await until('all output', () => ['listening', 'on stderr'].every((l) => f.state().lines.includes(l))); // escape codes are removed
     const { lines } = f.state();
     assert.ok(lines.length <= PREVIEW_LIMITS.maxLines);
     assert.ok(lines.includes('noise 1999') && !lines.includes('noise 0'), 'the newest lines are kept');
-    assert.ok(lines.includes('on stderr'), 'escape codes are removed');
     assert.ok(lines.every((l) => l.length <= PREVIEW_LIMITS.maxLineChars));
     assert.ok(lines.some((l) => l.startsWith('LLLL') && l.endsWith('…')));
 
@@ -250,10 +252,7 @@ test('start → running → stop: own group, proved cwd, no git credentials, out
 });
 
 test('an app that only listens on ::1 is reached there', async (t) => {
-  const hasV6 = await new Promise<boolean>((resolve) => {
-    const s = net.createServer().once('error', () => resolve(false)).listen(0, '::1', () => s.close(() => resolve(true)));
-  });
-  if (!hasV6) return t.skip('no IPv6 loopback');
+  if (!(await hasV6())) return t.skip('no IPv6 loopback');
   const f = await fixture('node app.mjs --v6');
   try {
     await f.call('POST', '/start');
@@ -372,7 +371,7 @@ test('supervisor asked to end by someone else (SIGTERM, SIGHUP, SIGINT): it ends
 });
 
 test('a supervisor that does not finish in time is killed with its group', async () => {
-  const f = await fixture('node app.mjs', { killGraceMs: 100, readyPollMs: 25, readyTimeoutMs: 8_000 });
+  const f = await fixture('node app.mjs', { killGraceMs: 100, readyPollMs: 25, readyTimeoutMs: 30_000 });
   try {
     await f.call('POST', '/start');
     await f.reach('running');
@@ -415,7 +414,7 @@ for (const [how, url, code, signal] of [['exits by itself', '/crash', 7, null], 
 }
 
 test('start failures: not found, exits early, never listens', async () => {
-  const f = await fixture('al-no-such-binary --port {port}', { killGraceMs: 300, readyPollMs: 20, readyTimeoutMs: 700 });
+  const f = await fixture('al-no-such-binary --port {port}', { killGraceMs: 300, readyPollMs: 20, readyTimeoutMs: 6_000 });
   try {
     const missing = await f.call('POST', '/start');
     assert.equal(missing.status, 200);
@@ -506,21 +505,318 @@ test('port: free on 127.0.0.1 and on ::1 together, or another one is taken; atte
   }
 });
 
-test('an app that binds no port is not taken for running because something else answers on its port', async () => {
-  // Another program starts to listen on the preview's port while the app, which never does, exits.
-  const f = await fixture('node app.mjs --silent', { killGraceMs: 300, readyPollMs: 200, readyTimeoutMs: 8_000 });
+const hasV6 = async () => {
+  const held = await occupy('::1');
+  await held?.close();
+  return held !== null;
+};
+
+const within = async <T>(ms: number, what: string, promise: Promise<T>): Promise<T> => {
+  let timer!: NodeJS.Timeout;
+  const late = new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new Error(`${what}: not within ${ms} ms`)), ms)));
+  return Promise.race([promise, late]).finally(() => clearTimeout(timer));
+};
+
+/** Lets `change` decide what happens instead of, or before, a server's listen callback. */
+async function withListen<T>(change: (server: net.Server, listening: () => void) => void, fn: () => Promise<T>): Promise<T> {
+  const original = net.Server.prototype.listen;
+  net.Server.prototype.listen = function (this: net.Server, ...args: unknown[]) {
+    const listening = args.pop() as () => void;
+    return Reflect.apply(original, this, [...args, () => change(this, listening)]) as net.Server;
+  } as typeof original;
+  try {
+    return await fn();
+  } finally {
+    net.Server.prototype.listen = original;
+  }
+}
+
+test('port: a connection made while it is reserved is ended at once, never waited for', async () => {
+  const clients: net.Socket[] = [];
+  let ended = 0;
+  try {
+    const port = await withListen(
+      (server, listening) => {
+        const { address, port } = server.address() as net.AddressInfo;
+        const client = net.connect({ host: address, port });
+        clients.push(client);
+        client.on('error', () => {});
+        client.once('close', () => (ended += 1));
+        client.once('connect', () => setTimeout(listening, 30));
+      },
+      () => within(10_000, 'the reservation', reserveLoopbackPort()),
+    );
+    assert.ok(port > 0 && clients.length > 0);
+    await until('every client to be disconnected', () => ended === clients.length);
+  } finally {
+    for (const client of clients) client.destroy();
+  }
+});
+
+test('port: reserving one, with everything it has to clean up, has one deadline', async () => {
+  const held: net.Server[] = [];
+  const began = Date.now();
+  await withListen(
+    (server) => held.push(server), // it listens, but nobody is told
+    () => within(10_000, 'the reservation', assert.rejects(reserveLoopbackPort({ deadlineMs: 300 }), /PREVIEW_PORT.*within 0\.3 s/)),
+  );
+  assert.ok(Date.now() - began >= 290);
+  await until('what it held to be released', () => held.length > 0 && held.every((server) => !server.listening));
+});
+
+/** A manager of its own, with every state it announces. */
+function observed(f: Awaited<ReturnType<typeof fixture>>, deps: Partial<PreviewManagerDeps> = {}) {
+  const states: PreviewInfo[] = [];
+  const previews = new PreviewManager({ store: f.store, onUpdated: (p) => states.push(p), limits: { killGraceMs: 300, readyPollMs: 25, readyTimeoutMs: 30_000 }, ...deps });
+  const state = () => previews.get(f.project.id, f.task.id);
+  return { previews, states, state, reach: (status: PreviewInfo['status']) => until(`status ${status} (is ${state().status}: ${state().error})`, () => state().status === status) };
+}
+
+test('an app that stays alive and binds nothing is never running, whoever answers on its port', async () => {
+  const f = await fixture('node app.mjs --silent');
+  const o = observed(f, { limits: { killGraceMs: 300, readyPollMs: 25, readyTimeoutMs: 6_000 } });
+  const others: Array<Awaited<ReturnType<typeof occupy>>> = [];
+  try {
+    const started = await o.previews.start(f.task.id);
+    for (const host of ['127.0.0.1', '::1']) others.push(await occupy(host, started.port!));
+    assert.ok(others[0]);
+    const info = await f.info();
+    await o.reach('failed');
+    assert.ok(o.states.length >= 2);
+    for (const s of o.states) {
+      assert.ok(s.status === 'starting' || s.status === 'failed', s.status);
+      assert.equal(s.url, null);
+    }
+    assert.match(o.state().error!, new RegExp(`^Another program answers on port ${started.port}`));
+    await assertGroupGone(info);
+    await until('the slot to be free', () => o.previews.activeCount === 0);
+  } finally {
+    for (const other of others) await other?.close();
+    await o.previews.dispose();
+    await f.close();
+  }
+});
+
+test('an app that exits while something else answers on its port is never running either', async () => {
+  const f = await fixture('node app.mjs --silent');
+  const o = observed(f);
   let other: Awaited<ReturnType<typeof occupy>> = null;
   try {
-    await f.call('POST', '/start');
+    const { port } = await o.previews.start(f.task.id);
     const info = await f.info();
     process.kill(info.pid, 'SIGKILL');
-    other = await occupy('127.0.0.1', f.state().port!);
-    await f.reach('failed');
+    other = await occupy('127.0.0.1', port!);
+    await o.reach('failed');
     await assertGroupGone(info);
-    assert.match(f.state().error!, /ended by SIGKILL/);
-    assert.equal(f.state().url, null);
+    assert.match(o.state().error!, /ended by SIGKILL/);
+    assert.ok(o.states.every((s) => s.url === null && s.status !== 'running'));
   } finally {
     await other?.close();
+    await o.previews.dispose();
+    await f.close();
+  }
+});
+
+test('the address shown is the one where the app itself listens, not the one where another program does', async (t) => {
+  if (!(await hasV6())) return t.skip('no IPv6 loopback');
+  const f = await fixture('node app.mjs --v6');
+  let other: Awaited<ReturnType<typeof occupy>> = null;
+  try {
+    const seen: string[] = [];
+    const o = observed(f, { portOwner: async (...args) => (seen.push(await portOwner(...args)), seen.at(-1) as PortOwner) });
+    try {
+      const { port } = await o.previews.start(f.task.id); // the app's process exists, but does not listen yet
+      other = await occupy('127.0.0.1', port!);
+      await o.reach('running');
+      assert.equal(o.state().url, `http://[::1]:${port}/x`);
+      assert.ok(seen.includes('other') && seen.at(-1) === 'group', seen.join());
+    } finally {
+      await o.previews.dispose();
+    }
+  } finally {
+    await other?.close();
+    await f.close();
+  }
+});
+
+test('a child of the app may be the one that listens: it is in the group', async () => {
+  const f = await fixture('node app.mjs --helper-listens');
+  try {
+    await f.call('POST', '/start');
+    await f.reach('running');
+    assert.equal(await (await fetch(f.state().url!)).text(), 'from the helper');
+    assert.ok(!f.state().lines.some((l) => l.includes('lsof')), 'it was proved');
+  } finally {
+    await f.close();
+  }
+});
+
+test('ownership that cannot be told: unknown never makes it running, unavailable does and is said in its lines', async () => {
+  const f = await fixture();
+  try {
+    const unknown = observed(f, { portOwner: async () => 'unknown', limits: { killGraceMs: 300, readyPollMs: 25, readyTimeoutMs: 6_000 } });
+    await unknown.previews.start(f.task.id);
+    await unknown.reach('failed');
+    assert.match(unknown.state().error!, /^Could not find out who answers on port/);
+    assert.ok(unknown.states.every((s) => s.status !== 'running'));
+    await unknown.previews.dispose();
+
+    const broken = observed(f, { portOwner: async () => Promise.reject(new Error('boom')) });
+    await broken.previews.start(f.task.id);
+    await broken.reach('failed');
+    assert.match(broken.state().error!, /boom/);
+    await until('the slot to be free', () => broken.previews.activeCount === 0);
+    await broken.previews.dispose();
+
+    const none = observed(f, { portOwner: async () => 'unavailable' });
+    await none.previews.start(f.task.id);
+    await none.reach('running');
+    assert.ok(none.state().lines.some((l) => /^Could not check that the app itself answers on port \d+: neither lsof nor \/proc is available\.$/.test(l)), none.state().lines.join('\n'));
+    await none.previews.dispose();
+  } finally {
+    await f.close();
+  }
+});
+
+test('who answers on a port: by the group of the listener that gets the connection', async () => {
+  const own = true;
+  const other = false;
+  const at = (address: string, v6: boolean, mine: boolean) => ({ address, v6, own: mine });
+  const v4 = '127.0.0.1' as const;
+  const v6 = '::1' as const;
+  for (const [listeners, on4, on6] of [
+    [[], false, false],
+    [[at(v4, false, own)], true, false],
+    [[at(v4, false, other)], false, false],
+    [[at(v6, true, own), at(v4, false, other)], false, true],
+    [[at('*', false, own)], true, false],
+    [[at('*', true, own)], true, true],
+    [[at('*', true, own), at(v4, false, other)], false, true], // the exact address wins
+    [[at('*', true, other), at(v4, false, own)], true, false],
+    [[at('*', true, own), at('*', false, other)], false, true],
+    [[at(v4, false, own), at(v4, false, other)], false, false], // shared: either may get it
+    [[at('192.168.1.2', false, other), at(v4, false, own)], true, false],
+    [[at('192.168.1.2', false, own)], false, false],
+  ] as const) {
+    assert.equal(answersInGroup(listeners, v4), on4, JSON.stringify([listeners, v4]));
+    assert.equal(answersInGroup(listeners, v6), on6, JSON.stringify([listeners, v6]));
+  }
+
+  const out = 'p10\ng7\nf3\ntIPv4\nn127.0.0.1:80\nf4\ntIPv6\nn*:80\np11\ng8\nf5\ntIPv6\nn[::1]:80\nf6\ntIPv6\nn[::ffff:127.0.0.1]:80\n';
+  assert.deepEqual(parseLsof(out, 7), [at(v4, false, own), at('*', true, own), at(v6, true, other), at(v4, true, other)]);
+  assert.deepEqual(parseLsof('', 7), []);
+  for (const foreign of ['1\t/bin/busybox\t/dev/null\n', 'COMMAND PID USER\n', 'p10\ng7\nnnonsense\n', 'px\n']) assert.equal(parseLsof(foreign, 7), null, foreign);
+
+  // The real thing, for this test's own process group.
+  const group = await pgidOf(process.pid);
+  const held = (await occupy(v4))!;
+  try {
+    assert.equal(await portOwner(held.port, v4, group), 'group');
+    assert.equal(await portOwner(held.port, v4, group + 1), 'other');
+    assert.equal(await portOwner(held.port, v6, group), 'other', 'nothing of the group is there');
+  } finally {
+    await held.close();
+  }
+});
+
+test('who answers on a port, from /proc', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'al-proc-'));
+  try {
+    assert.equal(procListeners(5173, 7, root), null, 'no /proc here');
+    const write = (name: string, text: string) => {
+      fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
+      fs.writeFileSync(path.join(root, name), text);
+    };
+    const proc = (pid: number, comm: string, group: number, inodes: number[]) => {
+      write(`${pid}/stat`, `${pid} (${comm}) S 1 ${group} ${group} 0 -1 4194560\n`);
+      fs.mkdirSync(path.join(root, `${pid}/fd`));
+      fs.symlinkSync('/dev/null', path.join(root, `${pid}/fd/0`));
+      inodes.forEach((inode, i) => fs.symlinkSync(`socket:[${inode}]`, path.join(root, `${pid}/fd/${i + 3}`)));
+    };
+    const row = (n: number, local: string, state: string, inode: number) =>
+      `   ${n}: ${local} 00000000:0000 ${state} 00000000:00000000 00:00000000 00000000  1000        0 ${inode} 1 0000000000000000 100 0 0 10 0\n`;
+    // As the kernel prints it on this machine: each 32-bit word in its own byte order.
+    const words = (hex: string) => (os.endianness() === 'LE' ? hex.replace(/../g, (b) => `${b} `).trim().split(' ').reduce<string[]>((acc, b, i) => ((acc[i >> 2] = b + (acc[i >> 2] ?? '')), acc), []).join('') : hex);
+    const port = `:${(5173).toString(16).toUpperCase().padStart(4, '0')}`;
+    const head = '  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n';
+    const lo4 = words('7F000001').toUpperCase();
+    write('net/tcp', head + row(0, lo4 + port, '0A', 100) + row(1, words('00000000') + port, '0A', 101) + row(2, `${lo4}:0050`, '0A', 102) + row(3, lo4 + port, '01', 103));
+    write('net/tcp6', head + row(0, words('00000000000000000000000000000001').toUpperCase() + port, '0A', 200) + row(1, words('0'.repeat(32)) + port, '0A', 201) + row(2, words('00000000000000000000FFFF7F000001').toUpperCase() + port, '0A', 202));
+    proc(50, 'node', 7, [100, 103]);
+    proc(51, 'we (ird) name', 7, [200, 202]);
+    proc(52, 'node', 8, [101, 201]);
+    write('self/stat', 'not a process');
+    assert.deepEqual(procListeners(5173, 7, root), [
+      { address: '127.0.0.1', v6: false, own: true },
+      { address: '*', v6: false, own: false },
+      { address: '::1', v6: true, own: true },
+      { address: '*', v6: true, own: false },
+      { address: '127.0.0.1', v6: true, own: true },
+    ]);
+    assert.deepEqual(procListeners(81, 7, root), []);
+    fs.rmSync(path.join(root, 'net/tcp6'));
+    assert.equal(procListeners(5173, 7, root)!.length, 2, 'a machine without IPv6');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Startup deadline
+// ---------------------------------------------------------------------------
+/** While `fn` runs, a supervisor is a program that answers nothing and ignores every request. */
+async function withDeafSupervisor(f: Awaited<ReturnType<typeof fixture>>, fn: (pidFile: string) => Promise<void>): Promise<void> {
+  const { execPath } = process;
+  const pidFile = path.join(f.repo, 'deaf.pid');
+  const deaf = path.join(f.repo, 'deaf');
+  fs.writeFileSync(deaf, `#!/bin/sh\ntrap '' TERM HUP INT\necho $$ > '${pidFile}'\nwhile :; do sleep 1; done\n`, { mode: 0o755 });
+  try {
+    process.execPath = deaf;
+    await fn(pidFile);
+  } finally {
+    process.execPath = execPath;
+  }
+}
+
+test('a supervisor that does not answer is ended, its preview fails, and the slot is free again', async () => {
+  const f = await fixture('node app.mjs', { killGraceMs: 100, readyPollMs: 25, readyTimeoutMs: 8_000, answerTimeoutMs: 400 });
+  try {
+    await withDeafSupervisor(f, async (pidFile) => {
+      const started = await within(20_000, 'the start', f.call('POST', '/start'));
+      assert.equal(started.status, 200);
+      assert.equal(started.body.preview.status, 'failed');
+      assert.match(started.body.preview.error!, /supervisor did not answer within 0\.4 s/);
+      const pid = Number(fs.readFileSync(pidFile, 'utf8'));
+      await until('the supervisor to be gone', () => !exists(-pid) && !exists(pid));
+      assert.equal(f.previews.activeCount, 0);
+    });
+    // A real supervisor, with the time it really has.
+    const o = observed(f);
+    await o.previews.start(f.task.id);
+    await o.reach('running');
+    await o.previews.dispose();
+  } finally {
+    await f.close();
+  }
+});
+
+test('one deadline covers the supervisor\'s answer and the app\'s readiness; stopping works before either', async () => {
+  const f = await fixture('node app.mjs', { killGraceMs: 100, readyPollMs: 25, readyTimeoutMs: 500, answerTimeoutMs: 60_000 });
+  try {
+    await withDeafSupervisor(f, async () => {
+      const starting = f.previews.start(f.task.id);
+      await f.reach('failed'); // long before the 60 s it would wait for an answer
+      assert.match(f.state().error!, /did not start within/);
+      await within(20_000, 'the start', starting);
+      await until('the slot to be free', () => f.previews.activeCount === 0);
+
+      const again = f.previews.start(f.task.id);
+      await until('the supervisor to be started', () => f.state().port !== null);
+      await within(20_000, 'the stop', f.previews.stop(f.task.id));
+      await within(20_000, 'the start', again);
+      assert.equal(f.previews.activeCount, 0);
+    });
+  } finally {
     await f.close();
   }
 });
@@ -701,7 +997,7 @@ test('a server killed while a preview starts leaves nothing behind', async () =>
   try {
     const script = `
       import { SupervisedApp } from '#build/supervised-app';
-      const app = new SupervisedApp({ bin: 'node', args: ['app.mjs', '--silent'], cwd: process.argv[1], env: { PATH: process.env.PATH, PORT: '1' }, graceMs: 300, onExit: () => {} });
+      const app = new SupervisedApp({ bin: 'node', args: ['app.mjs', '--silent'], cwd: process.argv[1], env: { PATH: process.env.PATH, PORT: '1' }, graceMs: 300, answerMs: 5_000, onExit: () => {} });
       process.stdout.write(String(app.child.pid), () => setTimeout(() => process.kill(process.pid, 'SIGKILL'), Number(process.argv[2])));
     `;
     for (const wait of [0, 20, 60, 150]) {

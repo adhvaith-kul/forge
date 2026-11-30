@@ -1,12 +1,13 @@
 // Adapted from T3 Code (MIT, Copyright (c) 2026 T3 Tools Inc.): apps/web/src/components/chat/MessagesTimeline.tsx
-import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { ArrowRight, ArrowUpRight, Check, ChevronDown, ChevronRight, Copy, TriangleAlert } from 'lucide-react';
+import { useState, type ReactNode } from 'react';
+import { ArrowRight, ArrowUpRight, ChevronDown, ChevronRight } from 'lucide-react';
 import type { ModelFamily, Project, RailUpdateMeta, StudioMessage, TurnReceipt } from '#shared';
 import { useLive, type LiveStore } from '../../live.ts';
 import { formatDuration, formatMessageTime } from '../../shell/duration.ts';
 import type { TurnActivity } from '../../shell/liveTurns.ts';
 import { formatCost, formatTokens, readRailUpdate, readReceipt, receiptTokens, receiptTools } from '../../shell/receipt.ts';
 import { ActorIcon, actorFamily, familyOfProvider, formatActor } from '../BrandIcons.tsx';
+import { CopyButton } from '../CopyButton.tsx';
 import { Button, Tooltip, cn, focusRing } from '../ui/index.ts';
 import { Md } from '../views/common.tsx';
 import { Working } from './Working.tsx';
@@ -18,33 +19,6 @@ const onDemand =
 /** A full-width row ruled off from the reply below it ("Worked for 32s", "Working 12s"). */
 const foldRow = 'flex w-full items-center gap-1 border-b border-[var(--line)] pb-2 pt-1 text-left text-[12px] text-[var(--ink-3)] tabular-nums';
 
-function CopyButton({ text }: { text: string }) {
-  const [result, setResult] = useState<'copied' | 'failed' | null>(null);
-  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  useEffect(() => () => clearTimeout(timer.current), []);
-
-  async function copy() {
-    let done: 'copied' | 'failed' = 'copied';
-    try {
-      await navigator.clipboard.writeText(text);
-    } catch {
-      done = 'failed';
-    }
-    clearTimeout(timer.current);
-    setResult(done);
-    timer.current = setTimeout(() => setResult(null), 1500);
-  }
-
-  const label = result === 'copied' ? 'Copied' : result === 'failed' ? 'Couldn’t copy' : 'Copy';
-  return (
-    <Tooltip label={label}>
-      <Button variant="ghost" size="icon-sm" className="h-6 w-6" aria-label="Copy message" onClick={() => void copy()}>
-        {result === 'copied' ? <Check /> : result === 'failed' ? <TriangleAlert /> : <Copy />}
-      </Button>
-    </Tooltip>
-  );
-}
-
 /** When the message was written, and a copy button. */
 function MessageMeta({ message, className }: { message: StudioMessage; className?: string }) {
   const at = new Date(message.createdAt);
@@ -53,7 +27,7 @@ function MessageMeta({ message, className }: { message: StudioMessage; className
       <time dateTime={message.createdAt} title={at.toLocaleString()}>
         {formatMessageTime(message.createdAt, new Date())}
       </time>
-      <CopyButton text={message.text} />
+      <CopyButton text={message.text} label="Copy message" />
     </div>
   );
 }

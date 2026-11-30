@@ -13,6 +13,28 @@ export function minutesAgo(minutes: number): string {
 
 export const DEMO_REVIEW_TIMES = { run1: minutesAgo(RUN_1_AGO_MIN - 8), run2: minutesAgo(RUN_2_AGO_MIN - 9) };
 
+/** What `npm test` on the demo branch printed, as the Verification Runner would have kept it. */
+export function demoTestOutput(store: Store, projectId: string): string {
+  const names = [...BRANCH_FILES['test/funnel.test.js']!.matchAll(/^test\('([^']+)'/gm)].map((m) => m[1]!);
+  const lines = [
+    '> pulsemetrics@0.3.0 test',
+    '> node --test',
+    '',
+    ...names.map((name, i) => `✔ ${name} (${(0.4 + i * 0.9).toFixed(1)}ms)`),
+    `ℹ tests ${names.length}`,
+    `ℹ pass ${names.length}`,
+    'ℹ fail 0',
+    'ℹ duration_ms 180',
+  ];
+  return store.putVaultEntry({
+    projectId,
+    sourceTool: 'shell',
+    label: 'npm test',
+    summary: `npm test (${lines.length} lines)`,
+    rawContent: lines.join('\n'),
+  }).handle;
+}
+
 /** A comment on the one line of `file` (as it is on the branch) that contains `needle`. */
 function seedComment(
   store: Store,
@@ -40,7 +62,10 @@ function seedComment(
  * The seeded task's history: run 1 was sent back with a note and a comment on its commit, run 2 answered both and
  * waits for sign-off with one open comment on its own commit. Events, comments and Inbox items agree.
  */
-export function seedBuildHistory(store: Store, input: { task: Task; repo: DemoRepo; signoffId: string; firstSignoffId: string; note: string }): void {
+export function seedBuildHistory(
+  store: Store,
+  input: { task: Task; repo: DemoRepo; signoffId: string; firstSignoffId: string; note: string; vaultHandle: string },
+): void {
   const { task, repo } = input;
   const outdated = seedComment(store, task, {
     baseSha: repo.baseSha,
@@ -51,6 +76,7 @@ export function seedBuildHistory(store: Store, input: { task: Task; repo: DemoRe
     at: minutesAgo(RUN_2_AGO_MIN + 12),
   });
   store.comments.markSent([outdated.id], 2);
+  store.comments.confirmSent([outdated.id], 2);
   seedComment(store, task, {
     baseSha: repo.baseSha,
     headSha: repo.headSha,
@@ -68,11 +94,11 @@ export function seedBuildHistory(store: Store, input: { task: Task; repo: DemoRe
   };
   const said = (ago: number, run: number, text: string) => at(ago, run, { kind: 'agent_text', text, data: {} });
   const worker = { provider: 'fake', model: 'fake-studio-v2' };
-  const check = (ago: number, run: number, text: string) =>
+  const check = (ago: number, run: number, text: string, vaultHandle: string | null = null) =>
     at(ago, run, {
       kind: 'verification',
       text,
-      data: { command: 'npm test', checkKind: 'shell', passed: true, skipped: false, exitCode: 0, vaultHandle: null, durationMs: 180 },
+      data: { command: 'npm test', checkKind: 'shell', passed: true, skipped: false, exitCode: 0, vaultHandle, durationMs: 180 },
     });
   const review = (ago: number, run: number, reviewId: string, text: string, findings: number) =>
     at(ago, run, {
@@ -111,7 +137,7 @@ export function seedBuildHistory(store: Store, input: { task: Task; repo: DemoRe
   tool(r2 - 4, 2, 'write_file');
   said(r2 - 5, 2, 'Added tests for rotation, the step bounds, the deep link, an empty window, and the 20k-event budget.');
   at(r2 - 6, 2, { kind: 'commit', text: `Commit ${repo.headSha.slice(0, 7)} · 3 file(s)`, data: { sha: repo.headSha, committed: true, files: 3 } });
-  check(r2 - 6, 2, `npm test: Passed · ${DEMO_BRANCH_TEST_COUNT}/${DEMO_BRANCH_TEST_COUNT} node:test cases green`);
+  check(r2 - 6, 2, `npm test: Passed · ${DEMO_BRANCH_TEST_COUNT}/${DEMO_BRANCH_TEST_COUNT} node:test cases green`, input.vaultHandle);
   at(r2 - 7, 2, { kind: 'diffmap', text: 'Rotates session hashes daily and keeps the ordered, bounded funnel query.', data: { nodes: 3 } });
   review(r2 - 9, 2, 'rev_demo_1', 'Tightly scoped. The DP1/DP2 boundary matches the Axiomatic Design Matrix.', 1);
   at(r2 - 9, 2, { kind: 'signoff', text: 'Ready to merge (run 2)', data: { inboxId: input.signoffId, itemKind: 'signoff' } });
