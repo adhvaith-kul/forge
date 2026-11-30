@@ -1,6 +1,6 @@
 // Adapted from T3 Code (MIT, Copyright (c) 2026 T3 Tools Inc.): apps/web/src/components/chat/ThreadDetailsPanel.tsx
 import { useEffect, useState, type ReactNode } from 'react';
-import { AppWindow, ChevronDown, ChevronRight, Code2, ExternalLink, FileDiff, Folder, GitBranch, GitCommitHorizontal, GitPullRequest, Grid3x3, PanelTop } from 'lucide-react';
+import { AppWindow, ChevronDown, ChevronRight, Code2, ExternalLink, FileDiff, Folder, GitBranch, GitCommitHorizontal, GitPullRequest, Grid3x3, PanelTop, Trash2 } from 'lucide-react';
 import type { ContextSnapshot, EditorInfo, Project, ReviewVerdict, Task } from '#shared';
 import { api, type TaskDiff } from '../../api.ts';
 import { REVIEW_WORD } from '../../pr/checks.ts';
@@ -14,6 +14,8 @@ import { Button, Menu, MenuItem, MenuPopup, MenuTrigger, Popover, PopoverPopup, 
 import { ErrorNotice } from '../views/common.tsx';
 import { DiffCounts } from './DiffCounts.tsx';
 import { LoadFailed } from './LoadFailed.tsx';
+import { MergeStepsFailed } from './MergeNotices.tsx';
+import { RemoveWorktree } from './RemoveWorktree.tsx';
 
 const rowClass = 'flex h-8 w-full min-w-0 items-center gap-2.5 rounded-md px-2 text-left text-[13px] text-[var(--ink)] [&>svg]:size-4 [&>svg]:shrink-0 [&>svg]:text-[var(--ink-3)]';
 const rowButton = cn(rowClass, 'hover:bg-[var(--surface-hover)]', focusRing);
@@ -50,13 +52,15 @@ export function DetailsCard({
   onOpenReview: (reviewId: string) => void;
 }) {
   const [open, setOpen] = useState(false);
+  const [removing, setRemoving] = useState(false);
+  const keptWorktree = task.status === 'merged' && task.worktreePath !== null;
   /** Goes somewhere else: the card closes. */
   const leave = (go: () => void) => () => {
     setOpen(false);
     go();
   };
   const hasRows =
-    task.worktreePath !== null || task.branch !== null || task.prNumber !== null || task.headSha !== null || sessions.length + task.reviews.length > 0;
+    task.mergeSteps.length > 0 || task.worktreePath !== null || task.branch !== null || task.prNumber !== null || task.headSha !== null || sessions.length + task.reviews.length > 0;
   if (!hasRows) {
     return (
       <Tooltip label="Details start with the task’s first run">
@@ -67,76 +71,86 @@ export function DetailsCard({
     );
   }
   return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <Tooltip label="Details">
-        <PopoverTrigger
-          aria-label="Details"
-          render={
-            <Button variant="ghost" size="icon-sm">
-              <PanelTop />
-            </Button>
-          }
-        />
-      </Tooltip>
-      <PopoverPopup align="end" className="w-[320px] !p-0">
-        <Rows label="Workspace">
-          {[
-            task.worktreePath !== null && <OpenInEditor key="editor" taskId={task.id} />,
-            task.worktreePath !== null && <PathRow key="path" path={task.worktreePath} />,
-            task.worktreePath !== null &&
-              (project.settings.preview ? (
-                <button key="app" type="button" className={rowButton} onClick={leave(onOpenApp)}>
-                  <AppWindow aria-hidden />
-                  <span className="flex-1">Run app</span>
-                  <ChevronRight aria-hidden />
-                </button>
-              ) : (
-                <Tooltip key="app" label="Set a preview command in Settings">
-                  <div tabIndex={0} aria-disabled="true" className={cn(rowClass, 'cursor-default opacity-45', focusRing)}>
+    <>
+      <Popover open={open} onOpenChange={setOpen}>
+        <Tooltip label="Details">
+          <PopoverTrigger
+            aria-label="Details"
+            render={
+              <Button variant="ghost" size="icon-sm">
+                <PanelTop />
+              </Button>
+            }
+          />
+        </Tooltip>
+        <PopoverPopup align="end" className="w-[320px] !p-0">
+          <Rows label="Workspace">
+            {[
+              task.worktreePath !== null && <OpenInEditor key="editor" taskId={task.id} />,
+              task.worktreePath !== null && <PathRow key="path" path={task.worktreePath} />,
+              task.worktreePath !== null &&
+                (project.settings.preview ? (
+                  <button key="app" type="button" className={rowButton} onClick={leave(onOpenApp)}>
                     <AppWindow aria-hidden />
                     <span className="flex-1">Run app</span>
-                  </div>
-                </Tooltip>
-              )),
-          ]}
-        </Rows>
-        <Rows label="Branch">
-          {[
-            task.branch !== null && (
-              <div key="branch" className={cn(rowClass, 'pr-0.5')}>
-                <GitBranch aria-hidden />
-                <span className="min-w-0 flex-1 truncate font-mono text-[12px]" title={`${task.branch} → ${project.settings.defaultBranch}`}>
-                  {task.branch} → {project.settings.defaultBranch}
-                </span>
-                <CopyButton text={task.branch} label="Copy branch" />
-              </div>
-            ),
-            task.prNumber !== null && <PrRow key="pr" task={task} number={task.prNumber} />,
-            diff !== null && diff.files.length > 0 && (
-              <button key="changes" type="button" className={rowButton} onClick={leave(onOpenCode)}>
-                <FileDiff aria-hidden />
-                <span className="flex-1">Changes</span>
-                <DiffCounts additions={diff.totalAdditions} deletions={diff.totalDeletions} />
-              </button>
-            ),
-            task.headSha !== null && (
-              <div key="commit" className={cn(rowClass, 'pr-0.5')}>
-                <GitCommitHorizontal aria-hidden />
-                <span className="flex-1">Commit</span>
-                <span className="font-mono text-[12px] text-[var(--ink-2)]">{shortSha(task.headSha)}</span>
-                <CopyButton text={task.headSha} label="Copy commit" />
-              </div>
-            ),
-          ]}
-        </Rows>
-        <Rows label="Agents">
-          {[
-            ...sessions.map((s) => <SessionRow key={s.sessionId} session={s} onOpen={leave(() => onOpenSession(s.sessionId))} />),
-            ...task.reviews.map((r) => <ReviewRow key={r.id} review={r} onOpen={leave(() => onOpenReview(r.id))} />),
-          ]}
-        </Rows>
-      </PopoverPopup>
-    </Popover>
+                    <ChevronRight aria-hidden />
+                  </button>
+                ) : (
+                  <Tooltip key="app" label="Set a preview command in Settings">
+                    <div tabIndex={0} aria-disabled="true" className={cn(rowClass, 'cursor-default opacity-45', focusRing)}>
+                      <AppWindow aria-hidden />
+                      <span className="flex-1">Run app</span>
+                    </div>
+                  </Tooltip>
+                )),
+              keptWorktree && (
+                <button key="remove" type="button" className={cn(rowButton, '!text-[var(--danger)] [&>svg]:!text-[var(--danger)]')} onClick={leave(() => setRemoving(true))}>
+                  <Trash2 aria-hidden />
+                  <span className="flex-1">Remove worktree</span>
+                </button>
+              ),
+            ]}
+          </Rows>
+          <Rows label="After the merge">{[task.mergeSteps.some((s) => s.error !== null) && <MergeStepsFailed key="steps" task={task} className="m-1" />]}</Rows>
+          <Rows label="Branch">
+            {[
+              task.branch !== null && (
+                <div key="branch" className={cn(rowClass, 'pr-0.5')}>
+                  <GitBranch aria-hidden />
+                  <span className="min-w-0 flex-1 truncate font-mono text-[12px]" title={`${task.branch} → ${project.settings.defaultBranch}`}>
+                    {task.branch} → {project.settings.defaultBranch}
+                  </span>
+                  <CopyButton text={task.branch} label="Copy branch" />
+                </div>
+              ),
+              task.prNumber !== null && <PrRow key="pr" task={task} number={task.prNumber} />,
+              diff !== null && diff.files.length > 0 && (
+                <button key="changes" type="button" className={rowButton} onClick={leave(onOpenCode)}>
+                  <FileDiff aria-hidden />
+                  <span className="flex-1">Changes</span>
+                  <DiffCounts additions={diff.totalAdditions} deletions={diff.totalDeletions} />
+                </button>
+              ),
+              task.headSha !== null && (
+                <div key="commit" className={cn(rowClass, 'pr-0.5')}>
+                  <GitCommitHorizontal aria-hidden />
+                  <span className="flex-1">Commit</span>
+                  <span className="font-mono text-[12px] text-[var(--ink-2)]">{shortSha(task.headSha)}</span>
+                  <CopyButton text={task.headSha} label="Copy commit" />
+                </div>
+              ),
+            ]}
+          </Rows>
+          <Rows label="Agents">
+            {[
+              ...sessions.map((s) => <SessionRow key={s.sessionId} session={s} onOpen={leave(() => onOpenSession(s.sessionId))} />),
+              ...task.reviews.map((r) => <ReviewRow key={r.id} review={r} onOpen={leave(() => onOpenReview(r.id))} />),
+            ]}
+          </Rows>
+        </PopoverPopup>
+      </Popover>
+      {removing && <RemoveWorktree taskId={task.id} onClose={() => setRemoving(false)} />}
+    </>
   );
 }
 

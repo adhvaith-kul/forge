@@ -2,6 +2,8 @@ import {
   ArchitectureDraftSchema,
   InboxPayloadSchema,
   InitiativePhaseSchema,
+  MergeIntentSchema,
+  MergeStepSchema,
   ScopeBriefSchema,
   ProjectSettingsSchema,
   assert,
@@ -25,6 +27,8 @@ import {
   type Initiative,
   type InitiativePhase,
   type InitiativeStatus,
+  type MergeIntent,
+  type MergeStep,
   type MockupScreen,
   type ObsEvent,
   type OwedFeedback,
@@ -859,6 +863,8 @@ export class Store {
       reviews: parseJson<ReviewVerdict[]>(r.reviews_json, []),
       headSha: r.head_sha ?? null,
       baseSha: r.base_sha ?? null,
+      mergeIntent: parseValidated(MergeIntentSchema, r.merge_intent_json),
+      mergeSteps: parseValidated(MergeStepSchema.array(), r.merge_steps_json) ?? [],
       blockedReason: r.blocked_reason ?? null,
       retryCount: r.retry_count ?? 0,
       createdBy: r.created_by,
@@ -925,7 +931,7 @@ export class Store {
   updateTask(
     id: string,
     patch: Partial<
-      Omit<Task, 'id' | 'projectId' | 'createdAt' | 'updatedAt' | 'createdBy'>
+      Omit<Task, 'id' | 'projectId' | 'createdAt' | 'updatedAt' | 'createdBy' | 'mergeIntent' | 'mergeSteps'>
     >,
   ): Task | undefined {
     const cur = this.getTask(id);
@@ -982,6 +988,22 @@ export class Store {
 
   setOwedFeedback(taskId: string, owed: OwedFeedback | null): void {
     this.db.prepare('UPDATE tasks SET owed_feedback_json = ? WHERE id = ?').run(owed === null ? null : JSON.stringify(owed), taskId);
+  }
+
+  /** The merge that was begun for a task; null once its outcome is recorded. */
+  setMergeIntent(taskId: string, intent: MergeIntent | null): void {
+    this.db.prepare('UPDATE tasks SET merge_intent_json = ?, updated_at = ? WHERE id = ?').run(intent === null ? null : JSON.stringify(intent), nowIso(), taskId);
+  }
+
+  /** What is still to do after a task's merge, in order. */
+  setMergeSteps(taskId: string, steps: readonly MergeStep[]): void {
+    this.db.prepare('UPDATE tasks SET merge_steps_json = ?, updated_at = ? WHERE id = ?').run(steps.length === 0 ? null : JSON.stringify(steps), nowIso(), taskId);
+  }
+
+  /** Every task with a merge whose outcome is not recorded, or with steps left to do after one. */
+  listUnsettledMerges(): Task[] {
+    const rows = this.db.prepare('SELECT * FROM tasks WHERE merge_intent_json IS NOT NULL OR merge_steps_json IS NOT NULL ORDER BY created_at ASC').all() as Row[];
+    return rows.map((r) => this.mapTask(r));
   }
 
   deleteTask(id: string): boolean {

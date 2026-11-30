@@ -5,9 +5,10 @@ import { api } from '../../api.ts';
 import { includesOpen } from '../../pr/comments.ts';
 import { isHeadChanged, noteKey, taskAction, textDrafts, useComments, useTaskAction, useTextDraft } from '../../pr/data.ts';
 import { shortSha } from '../../pr/diff.ts';
-import { resolutionAction } from '../../pr/page.ts';
+import { mergeState, resolutionAction } from '../../pr/page.ts';
 import { ActorLabel } from '../BrandIcons.tsx';
 import { ActionError } from '../pr/ActionError.tsx';
+import { MergeUnknown } from '../pr/MergeNotices.tsx';
 import { PanelLayout, PanelToggle, SidePanel } from '../panel/SidePanel.tsx';
 import { inboxEntitySurface, kindOf, surfaceTitle } from '../../panel/registry.tsx';
 import type { PanelHost } from '../../panel/types.ts';
@@ -112,7 +113,8 @@ function InboxDetail({
   // One action at a time per task, whichever of its views began it.
   const subject = task?.id ?? item.id;
   const { pending } = useTaskAction(subject);
-  const busy = pending !== null;
+  const merge = task === null ? null : mergeState(task);
+  const busy = pending !== null || merge !== null;
 
   async function resolve(input: { chosenOption?: string; note?: string; dismiss?: boolean }): Promise<boolean> {
     const action = resolutionAction(input.dismiss ? null : (input.chosenOption ?? null));
@@ -187,6 +189,7 @@ function InboxDetail({
           <Md className="mt-5 text-[14px] text-[var(--ink-2)]">{item.body}</Md>
 
           <ActionError subject={subject} className="mt-5" />
+          {task && <MergeUnknown task={task} onChecked={onResolved} className="mt-5" />}
 
           <div className="mt-6">
             {mergeOption && changesOption ? (
@@ -196,7 +199,7 @@ function InboxDetail({
                 baseBranch={project.settings.defaultBranch}
                 mergeOption={mergeOption}
                 busy={busy}
-                merging={pending === 'merge'}
+                merging={pending === 'merge' || merge === 'merging'}
                 onMerge={() => void resolve({ chosenOption: mergeOption.id })}
                 onRequestChanges={(note) => void requestChanges(changesOption.id, note)}
               />

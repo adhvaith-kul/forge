@@ -1,4 +1,4 @@
-import type { InboxItem, ReviewComment, Task, TaskEvent, TaskStatus } from '#shared';
+import type { InboxItem, MergeStepKind, ReviewComment, Task, TaskEvent, TaskStatus } from '#shared';
 import type { TaskAction } from '../shell/taskActions.ts';
 import type { TaskLog } from '../shell/taskEvents.ts';
 import type { PrTab } from '../shell/taskPages.ts';
@@ -37,6 +37,20 @@ export function canRequestChanges(task: Pick<Task, 'id' | 'status'>, inbox: read
       i.options.some((o) => o.id === 'rework'),
   );
 }
+
+/** Whether the task is being merged, or was begun to be and nobody knows what came of it. */
+export function mergeState(task: Pick<Task, 'mergeIntent'>): 'merging' | 'unknown' | null {
+  if (task.mergeIntent === null) return null;
+  return task.mergeIntent.problem === null ? 'merging' : 'unknown';
+}
+
+/** A step after the merge that failed, in words. */
+export const STEP_FAILED: Record<MergeStepKind, string> = {
+  inbox: 'Its Inbox items could not be closed',
+  worktree: 'The worktree could not be cleaned up',
+  branch: 'The remote branch could not be deleted',
+  map: 'The codebase map could not be updated',
+};
 
 /** What settling an Inbox item asks of its task. The option ids are the server's. */
 export function resolutionAction(option: string | null): TaskAction {

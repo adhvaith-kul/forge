@@ -6,12 +6,15 @@ export {
   assertOnBranch,
   attachTaskWorktree,
   createTaskWorktree,
-  removeTaskWorktree,
   resolveTaskWorktreePath,
   existingTaskWorktree,
   getMergeBase,
   revParse,
+  branchContains,
+  deleteRemoteBranch,
+  localMergeProblem,
   mergeBranchLocally,
+  type LocalMerge,
   WORKTREES_DIRNAME,
   commitWorktreeChanges,
   pushBranch,
@@ -19,6 +22,7 @@ export {
   type RepoInspection,
   type WorktreeInfo,
 } from './repo.ts';
+export { describeTaskWorktree, forceRemoveTaskWorktree, removeTaskWorktree, type WorktreeRemoval } from './worktree-removal.ts';
 export { GitHubClient, type PullRequestResult, type PullRequestStatus } from './github.ts';
 export {
   MAX_MEMORY_MD_BYTES,

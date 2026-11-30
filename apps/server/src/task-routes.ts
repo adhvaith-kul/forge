@@ -4,6 +4,7 @@ import { commitDiff, parsePreviewCommand, type BuildOrchestrator, type PreviewMa
 import { excerptOf, existingTaskWorktree } from '#git';
 import {
   InvariantError,
+  MergeStepKindSchema,
   REVIEW_COMMENT_LIMITS,
   RequestChangesSchema,
   ReviewCommentInputSchema,
@@ -29,6 +30,7 @@ const CONFLICT_CODES: ReadonlySet<string> = new Set([
   'DOC_CHANGED',
   'DOC_EXISTS',
   'HEAD_CHANGED',
+  'MERGE_UNKNOWN',
   'MESSAGE_IN_PROGRESS',
   'MESSAGE_MISMATCH',
   'PLAN_BUSY',
@@ -37,12 +39,15 @@ const CONFLICT_CODES: ReadonlySet<string> = new Set([
   'PREVIEW_STOPPING',
   'PREVIEW_TASK_BUSY',
   'PREVIEW_UNAVAILABLE',
+  'REPO_UNAVAILABLE',
   'SIDE_CHAT_BUSY',
   'SIDE_CHAT_FULL',
   'SIDE_CHAT_LIMIT',
   'SIDE_CHAT_ROLE',
   'TASK_BUSY',
+  'TASK_NOT_MERGED',
   'TASK_NO_HEAD',
+  'WORKTREE_CHANGED',
   'WORKTREE_MISSING',
 ]);
 
@@ -71,6 +76,14 @@ export function assertProjectSettings(settings: unknown): void {
 const ReviewedHead = z.string().min(1).max(64).nullable();
 
 const MergeSchema = z.object({ headSha: ReviewedHead }).strict();
+
+const RemoveWorktreeSchema = z
+  .object({
+    force: z.literal(true),
+    /** Of what the person was shown would be lost. */
+    fingerprint: z.string().max(100).optional(),
+  })
+  .strict();
 
 const InboxResolveSchema = z.object({
   chosenOption: z.string().nullish(),
@@ -126,6 +139,29 @@ export function mountTaskRoutes(app: Hono, deps: TaskRoutesDeps): void {
     if (!find(c.req.param('id'))) return c.json({ error: 'Task not found' }, 404);
     const task = await build.mergeTask(c.req.param('id'), MergeSchema.parse(await optionalJson(c)));
     return c.json({ task });
+  });
+
+  /** Finds out what came of a merge whose outcome is not known. */
+  app.post('/api/tasks/:id/merge/check', async (c) => {
+    if (!find(c.req.param('id'))) return c.json({ error: 'Task not found' }, 404);
+    return c.json({ task: await build.merger.check(c.req.param('id')) });
+  });
+
+  /** Does what follows a merge again; whether it worked is on the task. */
+  app.post('/api/tasks/:id/merge-steps/:kind/retry', async (c) => {
+    if (!find(c.req.param('id'))) return c.json({ error: 'Task not found' }, 404);
+    return c.json({ task: await build.merger.retryStep(c.req.param('id'), MergeStepKindSchema.parse(c.req.param('kind'))) });
+  });
+
+  app.get('/api/tasks/:id/worktree', async (c) => {
+    if (!find(c.req.param('id'))) return c.json({ error: 'Task not found' }, 404);
+    return c.json({ worktree: await build.merger.describeWorktree(c.req.param('id')) });
+  });
+
+  app.post('/api/tasks/:id/worktree/remove', async (c) => {
+    if (!find(c.req.param('id'))) return c.json({ error: 'Task not found' }, 404);
+    const { fingerprint } = RemoveWorktreeSchema.parse(await optionalJson(c));
+    return c.json({ task: await build.merger.removeWorktree(c.req.param('id'), fingerprint ?? null) });
   });
 
   app.post('/api/inbox/:id/resolve', async (c) => {

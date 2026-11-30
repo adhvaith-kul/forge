@@ -36,15 +36,14 @@ import {
   detectFileOverlaps,
   getMergeBase,
   inspectRepo,
-  mergeBranchLocally,
   pushBranch,
-  removeTaskWorktree,
   resolveTaskWorktreePath,
   revParse,
 } from '#git';
 import type { RuntimeRegistry, RuntimeToolSpec, RuntimeTurnResult } from '#runtime';
 import { newId, type Store } from '#store';
 import { readPair } from './commit-diffs.ts';
+import { TaskMerger, type MergeOptions, type MergePoint } from './merger.ts';
 import type { PreviewManager } from './preview.ts';
 import { DIFFMAP_SYSTEM_PROMPT, REVIEWER_SYSTEM_PROMPT, WORKER_SYSTEM_PROMPT } from './prompts.ts';
 import { RunLog } from './run-log.ts';
@@ -181,9 +180,10 @@ export class BuildOrchestrator {
   private readonly createMcpSession?: (req: McpSessionRequest) => McpSessionHandle;
   private readonly browserCheck?: BrowserCheck;
   private readonly previews?: PreviewManager;
-  /** In-process locks (TigerStyle: one build, one merge, one resolution per entity at a time). */
+  /** Merges, and what follows them. */
+  readonly merger: TaskMerger;
+  /** In-process locks (TigerStyle: one build, one resolution per entity at a time). */
   private readonly activeRuns = new Map<string, ActiveRun>();
-  private readonly mergingTasks = new Set<string>();
   private readonly resolvingInbox = new Set<string>();
 
   constructor(deps: {
@@ -201,6 +201,8 @@ export class BuildOrchestrator {
     browserCheck?: BrowserCheck;
     /** A run or merge ends the task's app preview before it touches the worktree. */
     previews?: PreviewManager;
+    /** Called between the steps of a merge, for tests. */
+    onMergePoint?: (point: MergePoint) => void;
   }) {
     this.store = deps.store;
     this.runtime = deps.runtime;
@@ -212,6 +214,18 @@ export class BuildOrchestrator {
     this.createMcpSession = deps.createMcpSession;
     this.browserCheck = deps.browserCheck;
     this.previews = deps.previews;
+    this.merger = new TaskMerger({
+      store: this.store,
+      github: this.github,
+      blueprint: this.blueprint,
+      previews: this.previews,
+      isRunning: (taskId) => this.activeRuns.has(taskId),
+      recordEvent: (taskId, input) => this.recordEvent(taskId, input),
+      emitEvent: (event) => this.emitEvent(event),
+      onTaskUpdated: (projectId, taskId) => this.hooks.onTaskUpdated?.(projectId, taskId),
+      onInboxUpdated: (projectId) => this.hooks.onInboxUpdated?.(projectId),
+      onPoint: deps.onMergePoint,
+    });
   }
 
   private resolveRole(
@@ -295,9 +309,9 @@ export class BuildOrchestrator {
     return this.activeRuns.has(taskId);
   }
 
-  /** A run or a merge owns the task's worktree. */
+  /** A run or a merge (also one whose outcome is not known) owns the task's worktree. */
   isTaskBusy(taskId: string): boolean {
-    return this.activeRuns.has(taskId) || this.mergingTasks.has(taskId);
+    return this.activeRuns.has(taskId) || this.merger.isBusy(taskId);
   }
 
   private emitEvent(event: TaskEvent): void {
@@ -392,7 +406,7 @@ export class BuildOrchestrator {
       'TASK_NOT_RUNNABLE',
       `Task "${task.title}" is ${task.status}; only ${[...statuses].join(' or ')} tasks can be built`,
     );
-    assert(!this.mergingTasks.has(taskId), 'TASK_MERGE_IN_PROGRESS', `Task "${task.title}" is being merged`);
+    assert(!this.merger.isBusy(taskId), 'TASK_MERGE_IN_PROGRESS', `Task "${task.title}" is being merged`);
 
     const allTasks = this.store.listTasks(project.id);
     const unfinishedDeps = task.dependsOn.filter((depId) => {
@@ -1164,132 +1178,9 @@ export class BuildOrchestrator {
     return verdict;
   }
 
-  /**
-   * Merge a reviewed task. Preconditions (fail fast, nothing is deleted or marked merged on failure):
-   *  - `headSha` is the head recorded now (null: none is): what is merged is what the caller reviewed;
-   *  - status is `pr_open`, or `blocked` with an explicit `override`;
-   *  - GitHub-backed projects: a PR exists, `gh` is authenticated, the PR head equals the reviewed
-   *    `headSha`, and `gh pr merge --match-head-commit <headSha>` succeeds;
-   *  - local git projects: the reviewed branch head is merged into the default branch of a clean checkout.
-   */
-  async mergeTask(taskId: string, opts: { headSha: string | null; override?: boolean; resolvingInboxId?: string }): Promise<Task> {
-    const task = this.store.getTask(taskId);
-    assert(task, 'TASK_NOT_FOUND', `Task ${taskId} not found`);
-    const project = this.store.getProject(task.projectId);
-    assert(project, 'PROJECT_NOT_FOUND', `Project ${task.projectId} not found`);
-    assert(!this.mergingTasks.has(taskId), 'TASK_MERGE_IN_PROGRESS', `Task "${task.title}" is already being merged`);
-    assert(!this.activeRuns.has(taskId), 'TASK_ALREADY_RUNNING', `Task "${task.title}" is still building`);
-    assert(
-      task.status === 'pr_open' || (task.status === 'blocked' && opts.override === true),
-      'TASK_NOT_MERGEABLE',
-      `Task "${task.title}" is ${task.status}; only a pr_open task (or a blocked one with an explicit override) can be merged`,
-    );
-    // In the same step as the lock: no run can record another head in between.
-    assert(opts.headSha === task.headSha, 'HEAD_CHANGED', 'This change has a new commit. Review it before merging.');
-
-    this.mergingTasks.add(taskId);
-    try {
-      const githubBacked = Boolean(project.githubRepo) || task.prNumber !== null;
-      let mergeMode: 'github' | 'local' | 'none' = 'none';
-      if (githubBacked) {
-        await this.mergeOnGitHub(project, task);
-        mergeMode = 'github';
-      } else if (task.branch) {
-        const repoInfo = await inspectRepo(project.repoPath);
-        if (repoInfo.isGitRepo) {
-          assert(task.headSha, 'TASK_HEAD_UNKNOWN', `Task "${task.title}" has no reviewed commit recorded; run it again before merging`);
-          const res = await mergeBranchLocally({
-            repoPath: project.repoPath,
-            baseBranch: repoInfo.defaultBranch,
-            branch: task.branch,
-            expectedHead: task.headSha,
-            message: `Merge ${task.branch}: ${task.title}`,
-          });
-          assert(res.ok, 'LOCAL_MERGE_FAILED', `Failed to merge ${task.branch} into ${repoInfo.defaultBranch}: ${res.error}`);
-          mergeMode = 'local';
-        }
-      }
-
-      // Only after a successful merge: end the app preview (it runs from the worktree) and clean up the worktree
-      // (a cleanup failure never un-merges).
-      await this.previews?.stop(task.id);
-      if (task.worktreePath) {
-        try {
-          await removeTaskWorktree(project.repoPath, task.worktreePath);
-        } catch (err) {
-          this.recordEvent(task.id, { kind: 'log', level: 'warn', text: `Merged, but worktree cleanup failed: ${(err as Error).message}`, data: {} });
-        }
-      }
-
-      // Update compiled Codebase Map (.assembly-line/map.md) from the task's Diffmap
-      if (task.diffmap) {
-        const existingMap = this.store.getBlueprintDocBySlug(project.id, 'map', 'map');
-        const addition = `\n### ${task.title}${task.prNumber ? ` (PR #${task.prNumber})` : ''}\n${task.diffmap.summary}\n${task.diffmap.nodes.map((n) => `- **${n.title}** (${n.kind}): ${n.summary}`).join('\n')}\n`;
-        const nextContent = `${existingMap?.content ?? '# Codebase Architecture Map\n'}\n${addition}`.trim();
-        this.blueprint.save({
-          projectId: project.id,
-          kind: 'map',
-          slug: 'map',
-          title: 'Codebase Architecture Map',
-          content: nextContent,
-          summary: `Updated after merging ${task.title}`,
-          authorId: 'system',
-        });
-      }
-
-      const updated = this.store.updateTask(task.id, {
-        status: 'merged',
-        worktreePath: null,
-        blockedReason: null,
-      })!;
-      this.supersedeOpenTaskItems(project.id, task.id, 'Task merged', opts.resolvingInboxId);
-      this.recordEvent(task.id, {
-        kind: 'merged',
-        text: task.prNumber !== null ? `Merged PR #${task.prNumber}` : 'Merged',
-        data: { mode: mergeMode, headSha: task.headSha, override: opts.override === true },
-      });
-
-      this.store.recordObs({
-        projectId: project.id,
-        sessionId: null,
-        kind: 'pr_merge',
-        provider: null,
-        model: null,
-        inputTokens: 0,
-        outputTokens: 0,
-        cacheReadTokens: 0,
-        cacheWriteTokens: 0,
-        costUsd: 0,
-        durationMs: 0,
-        meta: { taskId: task.id, prNumber: task.prNumber, headSha: task.headSha, mergeMode, override: opts.override === true },
-      });
-
-      this.hooks.onTaskUpdated?.(project.id, task.id);
-      return updated;
-    } finally {
-      this.mergingTasks.delete(taskId);
-    }
-  }
-
-  private async mergeOnGitHub(project: Project, task: Task): Promise<void> {
-    assert(
-      task.prNumber !== null,
-      'PR_MISSING',
-      `Project is GitHub-backed (${project.githubRepo ?? 'origin'}) but no PR was opened for "${task.title}". Fix gh auth/push and run the task again.`,
-    );
-    assert(task.headSha, 'TASK_HEAD_UNKNOWN', `Task "${task.title}" has no reviewed commit recorded; run it again before merging`);
-    const ghAuth = await this.github.isAuthenticated();
-    assert(ghAuth.available, 'GH_NOT_AUTHENTICATED', `GitHub CLI is not authenticated; cannot merge PR #${task.prNumber}: ${ghAuth.reason ?? ''}`.trim());
-    const cwd = task.worktreePath && fs.existsSync(task.worktreePath) ? task.worktreePath : project.repoPath;
-    const head = await this.github.getPullRequestHead(cwd, task.prNumber);
-    assert(head.ok && head.headSha, 'PR_VIEW_FAILED', `Cannot read PR #${task.prNumber}: ${head.error ?? 'unknown error'}`);
-    assert(
-      head.headSha.toLowerCase() === task.headSha.toLowerCase(),
-      'PR_HEAD_MISMATCH',
-      `PR #${task.prNumber} head is ${head.headSha.slice(0, 7)} but the verified & reviewed commit is ${task.headSha.slice(0, 7)}. Run the task again so new commits are verified and reviewed.`,
-    );
-    const res = await this.github.mergePullRequest(cwd, task.prNumber, 'squash', { matchHeadCommit: task.headSha });
-    assert(res.ok, 'PR_MERGE_FAILED', `Failed to merge PR #${task.prNumber}: ${res.error}`);
+  /** Merges a reviewed task (see {@link TaskMerger.merge}). */
+  mergeTask(taskId: string, opts: MergeOptions): Promise<Task> {
+    return this.merger.merge(taskId, opts);
   }
 
   /** Append an accepted memory proposal to `.assembly-line/memory.md`, enforcing the size cap first. */
@@ -1403,7 +1294,7 @@ export class BuildOrchestrator {
     const resolvedBy = input.resolvedBy ?? 'human:local';
     const note = input.note ?? null;
 
-    let resolved!: InboxItem;
+    let resolved: InboxItem | undefined;
     let started: StartedRun | null = null;
     const resolve = () => {
       resolved = this.store.resolveInboxItem(inboxId, {
@@ -1418,7 +1309,13 @@ export class BuildOrchestrator {
       if (action === 'merge' || action === 'override_merge') {
         const { headSha } = input;
         assert(headSha !== undefined, 'HEAD_REQUIRED', 'Merging needs the commit that was reviewed (headSha)');
-        await this.mergeTask(item.entityId, { headSha, override: action === 'override_merge', resolvingInboxId: item.id });
+        // Resolved in the transaction that records the merge.
+        await this.mergeTask(item.entityId, {
+          headSha,
+          override: action === 'override_merge',
+          resolution: { inboxId: item.id, chosenOption: chosen, note, resolvedBy },
+        });
+        resolved = this.store.getInboxItem(inboxId)!;
       } else if (action === 'retry' || action === 'rework') {
         const task = this.store.getTask(item.entityId);
         assert(task, 'TASK_NOT_FOUND', `Task ${item.entityId} not found`);
@@ -1432,7 +1329,7 @@ export class BuildOrchestrator {
         const ready = this.assertCanRun(task.id, new Set([expected]));
         started = this.beginRun(ready.task, ready.project, { reason: action === 'retry' ? 'retry' : 'changes', item, note }, resolve);
       }
-      if (started === null) {
+      if (started === null && resolved === undefined) {
         // What a decision changes in the Blueprint is kept together with its resolution, or not at all.
         this.blueprint.unit(() => {
           if (action === 'add_memory') {
@@ -1462,7 +1359,7 @@ export class BuildOrchestrator {
       this.resolvingInbox.delete(inboxId);
     }
     this.hooks.onInboxUpdated?.(project.id);
-    return { item: resolved, started };
+    return { item: resolved!, started };
   }
 
   /**

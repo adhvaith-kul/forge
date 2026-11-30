@@ -9,12 +9,15 @@ import { ErrorNotice } from '../views/common.tsx';
 export function RequestChanges({
   task,
   comments,
+  blocked,
   open,
   onOpenChange,
   onSent,
 }: {
   task: Task;
   comments: readonly ReviewComment[] | null;
+  /** Something else holds the task. */
+  blocked: boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onSent: () => void;
@@ -25,7 +28,7 @@ export function RequestChanges({
   const empty = note.trim() === '' && included === null;
 
   async function send() {
-    if (empty || pending !== null) return;
+    if (empty || blocked || pending !== null) return;
     if (await requestChanges(task)) {
       onOpenChange(false);
       onSent();
@@ -41,7 +44,7 @@ export function RequestChanges({
 
   return (
     <Popover open={open} onOpenChange={onOpenChange}>
-      <PopoverTrigger render={<Button disabled={pending !== null}>Request Changes</Button>} />
+      <PopoverTrigger render={<Button disabled={blocked || pending !== null}>Request Changes</Button>} />
       <PopoverPopup align="end" className="w-[360px]">
         <div className="space-y-3">
           <Textarea
@@ -61,7 +64,7 @@ export function RequestChanges({
             <Button variant="ghost" size="sm" disabled={pending === 'changes'} onClick={() => onOpenChange(false)}>
               Cancel
             </Button>
-            <Button size="sm" disabled={empty || pending !== null} onClick={() => void send()}>
+            <Button size="sm" disabled={empty || blocked || pending !== null} onClick={() => void send()}>
               {pending === 'changes' ? 'Sending…' : 'Send Request'}
             </Button>
           </div>

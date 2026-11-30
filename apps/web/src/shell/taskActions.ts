@@ -1,7 +1,7 @@
 import { createEmitter } from './emitter.ts';
 
-/** What a person can ask of a task: start it, send it back, merge it, or settle an Inbox item of it otherwise. */
-export type TaskAction = 'run' | 'changes' | 'merge' | 'resolve';
+/** What a person can ask of a task: start it, send it back, merge it, find out whether it was, or settle an Inbox item of it otherwise. */
+export type TaskAction = 'run' | 'changes' | 'merge' | 'check' | 'resolve';
 
 export interface TaskActionState {
   /** The one in flight. */

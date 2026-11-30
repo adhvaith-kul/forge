@@ -11,6 +11,7 @@ import { Md } from '../views/common.tsx';
 import { ChecksSection, checkFold } from './ChecksSection.tsx';
 import { CommentCard } from './CommentCard.tsx';
 import { LoadFailed } from './LoadFailed.tsx';
+import { MergeStepsFailed } from './MergeNotices.tsx';
 import { Section, sectionFold } from './Section.tsx';
 import { useKeptScroll } from './useKeptScroll.ts';
 
@@ -69,6 +70,7 @@ export const SummaryTab = memo(function SummaryTab({
             <span className="whitespace-pre-wrap [overflow-wrap:anywhere]">{task.blockedReason}</span>
           </Notice>
         )}
+        <MergeStepsFailed task={task} className="mt-3" />
         {overlaps.length > 0 && (
           <Notice tone="draft" className="mt-3">
             <TriangleAlert className="mt-px" />

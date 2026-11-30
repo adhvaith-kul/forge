@@ -15,7 +15,7 @@ export const WORKTREES_DIRNAME = '.assembly-line-worktrees';
  * Real, symlink-free location of `<repo>/.assembly-line-worktrees`, proven strictly inside
  * `fs.realpathSync(repoPath)`. Optionally creates it.
  */
-function resolveWorktreesRoot(repoPath: string, opts: { create: boolean }): { realRepo: string; root: string } {
+export function resolveWorktreesRoot(repoPath: string, opts: { create: boolean }): { realRepo: string; root: string } {
   const realRepo = fs.realpathSync(repoPath);
   const candidate = path.join(realRepo, WORKTREES_DIRNAME);
   if (fs.existsSync(candidate)) {
@@ -160,7 +160,7 @@ export async function createTaskWorktree(
 }
 
 /** The directory is a registered worktree of this repo itself (not, say, a plain folder inside the main checkout). */
-async function assertTaskWorktree(realRepo: string, worktreePath: string): Promise<void> {
+export async function assertTaskWorktree(realRepo: string, worktreePath: string): Promise<void> {
   assert(fs.lstatSync(worktreePath).isDirectory(), 'WORKTREE_IN_THE_WAY', `${worktreePath} is not this task's worktree; move it, then run again`);
   const top = await git(['rev-parse', '--path-format=absolute', '--show-toplevel', '--git-common-dir'], { cwd: worktreePath });
   const own = await git(['rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd: realRepo });
@@ -191,28 +191,11 @@ export async function attachTaskWorktree(repoPath: string, taskId: string, branc
   const worktreePath = path.join(root, taskId.replace(/[^a-zA-Z0-9_-]/g, '-'));
   assert(isWithin(root, worktreePath), 'WORKTREE_SAFETY', `Worktree path escapes ${root}: ${worktreePath}`);
   assert(!fs.lstatSync(worktreePath, { throwIfNoEntry: false }), 'WORKTREE_IN_THE_WAY', `${worktreePath} is in the way; move it, then run again`);
-  await git(['worktree', 'prune'], { cwd: realRepo });
+  // Clears the registration of the folder that is gone; only this one's (another worktree may just not be there now).
+  await git(['worktree', 'remove', worktreePath], { cwd: realRepo });
   const add = await git(['worktree', 'add', worktreePath, branch], { cwd: realRepo });
   assert(add.code === 0, 'GIT_WORKTREE_ADD', `git worktree add failed: ${add.stderr}`);
   return worktreePath;
-}
-
-export async function removeTaskWorktree(repoPath: string, worktreePath: string): Promise<void> {
-  const { realRepo, root } = resolveWorktreesRoot(repoPath, { create: false });
-  const lexical = path.resolve(worktreePath);
-  // A symlink planted at the worktree path is removed as a link, never followed.
-  const stat = fs.lstatSync(lexical, { throwIfNoEntry: false });
-  if (stat?.isSymbolicLink()) {
-    assertRealPathInside(root, path.dirname(lexical), 'WORKTREE_SAFETY', { allowEqual: true });
-    fs.unlinkSync(lexical);
-    return;
-  }
-  const resolved = resolveTaskWorktreePath(realRepo, worktreePath);
-  await git(['worktree', 'remove', '--force', resolved], { cwd: realRepo });
-  if (fs.existsSync(resolved)) {
-    fs.rmSync(resolved, { recursive: true, force: true });
-  }
-  await git(['worktree', 'prune'], { cwd: realRepo });
 }
 
 /** `git merge-base <ref> <head>` (the base a task's diff is measured against); null when there is none. */
@@ -227,37 +210,70 @@ export async function revParse(cwd: string, ref: string): Promise<string | null>
   return res.code === 0 ? res.stdout.trim() : null;
 }
 
-/**
- * Merge a reviewed task branch into the default branch of a local (non-GitHub) primary checkout.
- * Explicit preconditions: the checkout is on `baseBranch`, has no tracked modifications, and the
- * branch head is exactly `expectedHead` (the reviewed commit). Aborts cleanly on conflict.
- */
-export async function mergeBranchLocally(input: {
+/** Whether `branch` has `sha` in its history; null when that cannot be told. */
+export async function branchContains(repoPath: string, branch: string, sha: string): Promise<boolean | null> {
+  // What is not in it, as output: an exit code cannot tell "no" from "could not be run".
+  const res = await git(['rev-list', '--max-count=1', sha, '--not', `refs/heads/${branch}`, '--'], { cwd: repoPath });
+  return res.code === 0 ? res.stdout.trim() === '' : null;
+}
+
+export interface LocalMerge {
   repoPath: string;
   baseBranch: string;
-  branch: string;
+  /** The task's branch, which has to be exactly at `expectedHead`; null when it has none. */
+  branch: string | null;
   expectedHead: string;
-  message: string;
-}): Promise<{ ok: boolean; sha?: string; error?: string }> {
-  const realRepo = fs.realpathSync(input.repoPath);
+}
+
+/** Why a local merge cannot be made now; null when it can. */
+export async function localMergeProblem({ repoPath, baseBranch, branch, expectedHead }: LocalMerge): Promise<string | null> {
+  const realRepo = fs.realpathSync(repoPath);
   const current = await git(['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: realRepo });
-  if (current.code !== 0 || current.stdout.trim() !== input.baseBranch) {
-    return { ok: false, error: `Primary checkout must be on "${input.baseBranch}" to merge (currently "${current.stdout.trim()}").` };
+  if (current.stdout.trim() === 'HEAD') return 'Primary checkout is on no branch; check out the one to merge into.';
+  if (current.code !== 0 || current.stdout.trim() !== baseBranch) {
+    return `Primary checkout must be on "${baseBranch}" to merge (currently "${current.stdout.trim()}").`;
   }
+  if (await revParse(realRepo, 'MERGE_HEAD')) return 'A merge is in progress in the primary checkout; finish or abort it first.';
   const dirty = await git(['status', '--porcelain', '--untracked-files=no'], { cwd: realRepo });
   if (dirty.code !== 0 || dirty.stdout.trim()) {
-    return { ok: false, error: 'Primary checkout has uncommitted changes to tracked files; commit or stash them first.' };
+    return 'Primary checkout has uncommitted changes to tracked files; commit or stash them first.';
   }
-  const head = await revParse(realRepo, input.branch);
-  if (head !== input.expectedHead) {
-    return { ok: false, error: `Branch ${input.branch} is at ${head ?? 'nothing'}, not the reviewed commit ${input.expectedHead}.` };
+  const head = await revParse(realRepo, branch === null ? expectedHead : `refs/heads/${branch}`);
+  if (head !== expectedHead) {
+    return `${branch === null ? 'The repo' : `Branch ${branch}`} is at ${head ?? 'nothing'}, not the reviewed commit ${expectedHead}.`;
   }
+  return null;
+}
+
+/**
+ * Merge a reviewed commit into the default branch of a local (non-GitHub) primary checkout, when
+ * {@link localMergeProblem} has nothing against it. Aborts cleanly on conflict.
+ */
+export async function mergeBranchLocally(input: LocalMerge & { message: string }): Promise<{ ok: boolean; sha?: string; error?: string }> {
+  const problem = await localMergeProblem(input);
+  if (problem !== null) return { ok: false, error: problem };
+  const realRepo = fs.realpathSync(input.repoPath);
   const merge = await git(['merge', '--no-ff', '-m', input.message, input.expectedHead], { cwd: realRepo, timeoutMs: 120_000 });
   if (merge.code !== 0) {
-    await git(['merge', '--abort'], { cwd: realRepo });
+    // Only the merge that was begun here.
+    if ((await revParse(realRepo, 'MERGE_HEAD')) === input.expectedHead) await git(['merge', '--abort'], { cwd: realRepo });
     return { ok: false, error: merge.stderr.trim() || merge.stdout.trim() || 'git merge failed' };
   }
   return { ok: true, sha: (await revParse(realRepo, 'HEAD')) ?? undefined };
+}
+
+/** Deletes a branch on the remote, only while it is exactly at `sha`: what was pushed to it since stays. */
+export async function deleteRemoteBranch(repoPath: string, branch: string, sha: string): Promise<'deleted' | 'gone' | 'kept'> {
+  const ref = `refs/heads/${branch}`;
+  if ((await git(['remote', 'get-url', 'origin'], { cwd: repoPath })).code !== 0) return 'gone';
+  const there = await git(['ls-remote', 'origin', ref], { cwd: repoPath });
+  assert(there.code === 0, 'REMOTE_UNAVAILABLE', `The remote could not be read: ${failureOf(there)}`);
+  const at = there.stdout.split('\t')[0]?.trim() ?? '';
+  if (at === '') return 'gone';
+  if (at !== sha) return 'kept';
+  const res = await git(['push', `--force-with-lease=${ref}:${sha}`, 'origin', `:${ref}`], { cwd: repoPath, timeoutMs: 120_000 });
+  assert(res.code === 0, 'REMOTE_BRANCH_DELETE', `${branch} could not be deleted on the remote: ${failureOf(res)}`);
+  return 'deleted';
 }
 
 const failureOf = (res: ExecResult): string => res.stderr.trim() || res.stdout.trim() || 'it could not be run, or not to its end';

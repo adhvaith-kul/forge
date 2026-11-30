@@ -220,6 +220,8 @@ export function createApp(opts: CreateAppOptions = {}) {
 
   // Builds interrupted by a previous process exit are moved to `blocked` (in-memory locks don't survive restarts).
   build.recoverInterruptedTasks();
+  // Merges an earlier process began are settled, and what they left to do is done, while the server already answers.
+  const mergesRecovered = build.merger.recover();
 
   // Demo mode seeds once into an empty database, backed by a real local git repo.
   const demoSeed = opts.demo && store.listProjects().length === 0 ? seedDemoData(store, context, { dbPath: opts.dbPath ?? ':memory:' }) : null;
@@ -713,6 +715,8 @@ export function createApp(opts: CreateAppOptions = {}) {
     studio,
     build,
     previews,
+    /** Every merge an earlier process left has been looked at. */
+    mergesRecovered,
     mcpRegistry,
     createMcpSession,
     /** Path of the seeded demo git repo (demo mode only). */

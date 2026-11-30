@@ -109,6 +109,12 @@ export const TaskEventSchema = z.discriminatedUnion('kind', [
   /** The worker showed no activity before its turn failed or the server ended: what this run sent did not reach it. */
   eventOf('feedback_returned', z.object({ requestRun: z.number().int().positive() })),
   eventOf('merged', z.object({ mode: z.enum(['github', 'local', 'none']), headSha: z.string().nullable(), override: z.boolean() })),
+  /** A merge that was begun did not happen: nothing holds the task any more. */
+  eventOf('merge_dropped', z.object({ mode: z.enum(['github', 'local']), headSha: z.string() })),
+  /** The worktree was not removed after the merge: what is counted would have been lost. */
+  eventOf('worktree_kept', z.object({ files: z.number().int().nonnegative(), commits: z.number().int().nonnegative() })),
+  /** Someone had the worktree removed with what it held. */
+  eventOf('worktree_removed', z.object({ files: z.number().int().nonnegative(), commits: z.number().int().nonnegative() })),
   /** The run ended without a reviewed result; the task is blocked. `phase` is where it ended. */
   eventOf('failed', z.object({ phase: z.string() })),
 ]);

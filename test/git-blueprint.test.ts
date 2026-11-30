@@ -86,7 +86,7 @@ test('git worktree lifecycle, changed files, overlap detection, and Blueprint re
     assert.equal(overlaps.length, 1);
     assert.equal(overlaps[0]!.file, 'src/shared.ts');
 
-    await removeTaskWorktree(tmp, wt.worktreePath);
+    assert.deepEqual(await removeTaskWorktree(tmp, wt.worktreePath, commit.sha), { removed: true });
     assert.equal(fs.existsSync(wt.worktreePath), false);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
