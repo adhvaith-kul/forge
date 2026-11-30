@@ -26,11 +26,28 @@ export function blueprintFilePath(repoPath: string, blueprintDir: string, kind: 
   return path.join(root, kind, `${safeSlug}.md`);
 }
 
-export function writeBlueprintToRepo(
-  repoPath: string,
-  blueprintDir: string,
-  doc: Pick<BlueprintDoc, 'kind' | 'slug' | 'title' | 'content' | 'version' | 'approvedVersion'>,
-): string {
+type RepoDoc = Pick<BlueprintDoc, 'kind' | 'slug' | 'title' | 'content' | 'version' | 'approvedVersion'>;
+
+/** A Blueprint file as written, and how to put back exactly what was there before. */
+export interface BlueprintFileWrite {
+  /** Relative to the repo. */
+  path: string;
+  undo: () => void;
+}
+
+/** Replaces a file in one step: a failed write never leaves half of it behind. */
+function replaceFile(target: string, content: string | Buffer): void {
+  const tmp = `${target}.tmp-${process.pid}`;
+  try {
+    fs.writeFileSync(tmp, content);
+    fs.renameSync(tmp, target);
+  } catch (err) {
+    fs.rmSync(tmp, { force: true });
+    throw err;
+  }
+}
+
+export function writeBlueprintFile(repoPath: string, blueprintDir: string, doc: RepoDoc): BlueprintFileWrite {
   if (doc.kind === 'memory') assertMemoryWithinCap(doc.content);
 
   const { realRepo, root } = resolveBlueprintRoot(repoPath, blueprintDir);
@@ -39,9 +56,10 @@ export function writeBlueprintToRepo(
   fs.mkdirSync(path.dirname(target), { recursive: true });
   // Re-prove after mkdir (closes a swap-in-a-symlink race on the parent) and refuse to write through a link.
   assertRealPathInside(root, path.dirname(target), 'BLUEPRINT_PATH_ESCAPE', { allowEqual: true });
-  if (fs.existsSync(target)) {
-    assert(!fs.lstatSync(target).isSymbolicLink(), 'BLUEPRINT_PATH_ESCAPE', `Refusing to write through symlink ${target}`);
-  }
+  const existing = fs.lstatSync(target, { throwIfNoEntry: false });
+  assert(!existing?.isSymbolicLink(), 'BLUEPRINT_PATH_ESCAPE', `Refusing to write through symlink ${target}`);
+  assert(!existing || existing.isFile(), 'BLUEPRINT_NOT_FILE', `${path.relative(realRepo, target)} exists and is not a regular file`);
+  const before = existing ? fs.readFileSync(target) : null;
   const header = [
     '<!--',
     `  Assembly Line Blueprint · ${doc.kind} · v${doc.version}${doc.approvedVersion ? ` (approved v${doc.approvedVersion})` : ''}`,
@@ -49,8 +67,18 @@ export function writeBlueprintToRepo(
     '-->',
     '',
   ].join('\n');
-  fs.writeFileSync(target, `${header}${doc.content.trim()}\n`, 'utf8');
-  return path.relative(realRepo, target);
+  replaceFile(target, `${header}${doc.content.trim()}\n`);
+  return {
+    path: path.relative(realRepo, target),
+    undo: () => {
+      if (before === null) fs.rmSync(target, { force: true });
+      else replaceFile(target, before);
+    },
+  };
+}
+
+export function writeBlueprintToRepo(repoPath: string, blueprintDir: string, doc: RepoDoc): string {
+  return writeBlueprintFile(repoPath, blueprintDir, doc).path;
 }
 
 export function readRepoBlueprintFiles(

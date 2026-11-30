@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { Initiative, InitiativePlanPatch } from '#shared';
 import { EMPTY_COMPOSER, getComposerDraft, setComposerDraft } from '../apps/web/src/shell/composerDrafts.ts';
-import { LoadGuard } from '../apps/web/src/shell/loadGuard.ts';
+import { LoadGuard, LoadOrder } from '../apps/web/src/shell/loadGuard.ts';
 import { applyPlanPatch, createPlanEdits, withPlanEdits } from '../apps/web/src/shell/planEdits.ts';
 
 const tick = () => new Promise((r) => setImmediate(r));
@@ -152,4 +152,13 @@ test('a load started in an earlier visit to the same project is dropped', () => 
   assert.equal(guard.accept(newer), true);
   assert.equal(guard.accept(older), false, 'an older response never replaces a newer one');
   assert.equal(guard.accept(guard.begin('A')!), true);
+});
+
+test('an older list never replaces a newer one', () => {
+  const order = new LoadOrder();
+  const before = order.begin();
+  const after = order.begin();
+  assert.equal(order.accept(after), true);
+  assert.equal(order.accept(before), false);
+  assert.equal(order.accept(order.begin()), true);
 });

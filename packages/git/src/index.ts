@@ -28,5 +28,6 @@ export {
   resolveBlueprintRoot,
   writeBlueprintToRepo,
   readRepoBlueprintFiles,
+  writeBlueprintFile,
 } from './blueprint-sync.ts';
 export { assertRealPathInside, assertSafeRelativeDir, isWithin, realpathOfPossiblyMissing } from './paths.ts';

@@ -32,8 +32,13 @@ class RecordingRuntime implements RuntimeRegistry {
   familyOf(provider: ProviderKind) {
     return this.families.familyOf(provider);
   }
+  /** When set, the next model call waits for it (or fails with it). */
+  gate: Promise<void> | null = null;
   async runTurn(req: RuntimeTurnRequest): Promise<RuntimeTurnResult> {
     this.calls.push(req);
+    const gate = this.gate;
+    this.gate = null;
+    if (gate) await gate;
     const result = await this.fake.runTurn(req);
     return { ...result, provider: req.provider, family: this.familyOf(req.provider) };
   }
@@ -537,6 +542,109 @@ test('chatReply: a missing or blank chatReply falls back to the structured summa
       assert.equal(railUpdateOf(arch.messages[1]!).tab, 'spec');
     }
     assert.ok(store.getInitiative(initiative.id)!.architectureDraft!.proposedTasks.length > 0);
+  } finally {
+    cleanup();
+  }
+});
+
+function deferred() {
+  let resolve!: () => void;
+  let reject!: (e: Error) => void;
+  const promise = new Promise<void>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+test('While a model call writes the plan, edits, approval and other calls are refused; its late answer undoes nothing', async () => {
+  const { store, studio, runtime, initiative, cleanup } = setup();
+  try {
+    await studio.draftScope(initiative.id);
+    await studio.draftArchitecture(initiative.id);
+    const calls = runtime.calls.length;
+    const gate = deferred();
+    runtime.gate = gate.promise;
+    const redraft = studio.draftArchitecture(initiative.id);
+
+    assert.throws(() => studio.approveInitiative(initiative.id), /PLAN_BUSY/);
+    assert.throws(() => studio.updateInitiativePlan(initiative.id, { verificationOracle: 'npm test' }), /PLAN_BUSY/);
+    await assert.rejects(studio.draftScope(initiative.id), /PLAN_BUSY/);
+    await assert.rejects(studio.runSecondOpinion(initiative.id), /PLAN_BUSY/);
+    assert.equal(runtime.calls.length, calls + 1, 'a refused call costs nothing');
+    assert.equal(studio.updateInitiativePlan(initiative.id, { title: 'Renamed' }).title, 'Renamed', 'the title is not the plan');
+
+    gate.resolve();
+    await redraft;
+    assert.equal(studio.approveInitiative(initiative.id).initiative.phase, 'build');
+    await assert.rejects(studio.draftArchitecture(initiative.id), /INITIATIVE_LOCKED/);
+    await assert.rejects(studio.runDeepenPass(initiative.id), /INITIATIVE_LOCKED/);
+    await assert.rejects(studio.runChallengePass(initiative.id), /INITIATIVE_LOCKED/);
+    assert.equal(store.getInitiative(initiative.id)!.status, 'approved');
+  } finally {
+    cleanup();
+  }
+});
+
+test('A failed model call frees the plan, and the Second Opinion inside a draft does not block itself', async () => {
+  const { studio, runtime, initiative, cleanup } = setup({ crossFamily: true });
+  try {
+    await studio.draftScope(initiative.id);
+    const gate = deferred();
+    runtime.gate = gate.promise;
+    const failing = studio.draftArchitecture(initiative.id);
+    gate.reject(new Error('provider down'));
+    await assert.rejects(failing, /provider down/);
+    const { secondOpinion } = await studio.draftArchitecture(initiative.id, { secondOpinion: true });
+    assert.ok(secondOpinion);
+    assert.ok(studio.updateInitiativePlan(initiative.id, { hasUi: true }).hasUi);
+  } finally {
+    cleanup();
+  }
+});
+
+test('A failed approval leaves nothing behind: no tasks, no approved docs, no changed files, no events', async () => {
+  const { store, runtime, repo, project, initiative, cleanup } = setup();
+  try {
+    const events: string[] = [];
+    const studio = new StudioService({
+      store,
+      runtime,
+      context: new ContextEngine(store),
+      hooks: { onBlueprintUpdated: (_p, id) => events.push(id), onInitiativeUpdated: (_p, id) => events.push(id) },
+    });
+    await studio.draftScope(initiative.id);
+    await studio.draftArchitecture(initiative.id);
+    const spec = store.listBlueprintDocs(project.id, 'spec').find((d) => d.initiativeId === initiative.id)!;
+    studio.saveBlueprintDoc({ projectId: project.id, initiativeId: initiative.id, kind: 'design', slug: 'flows', title: 'Flows', content: '# Flows v1', approve: true });
+    const design = studio.saveBlueprintDoc({ projectId: project.id, initiativeId: initiative.id, kind: 'design', slug: 'flows', title: 'Flows', content: '# Flows v2' });
+    const designFile = path.join(repo, '.assembly-line', 'design', 'flows.md');
+    const specFile = path.join(repo, '.assembly-line', 'spec', `${spec.slug}.md`);
+    const before = fs.readFileSync(designFile, 'utf8');
+    assert.match(before, /Flows v1/);
+
+    // The spec's path is taken by a directory, so one of the two files cannot be written.
+    fs.mkdirSync(specFile, { recursive: true });
+    events.length = 0;
+    assert.throws(() => studio.approveInitiative(initiative.id), /BLUEPRINT_NOT_FILE|not a regular file/);
+    assert.equal(store.getInitiative(initiative.id)!.phase, 'architecture');
+    assert.equal(store.listTasks(project.id).length, 0);
+    assert.equal(store.getBlueprintDoc(design.id)!.approvedVersion, 1);
+    assert.equal(store.getBlueprintDoc(spec.id)!.approvedVersion, null);
+    assert.equal(fs.readFileSync(designFile, 'utf8'), before, 'an already written file is put back');
+    assert.equal(events.length, 0, 'nothing happened, so nothing is announced');
+    assert.deepEqual(fs.readdirSync(path.dirname(designFile)), ['flows.md'], 'no temporary files stay behind');
+
+    // Approving one doc whose file cannot be written rolls back the same way.
+    assert.throws(() => studio.approveBlueprintDoc(spec.id), /not a regular file/);
+    assert.equal(store.getBlueprintDoc(spec.id)!.approvedVersion, null);
+
+    fs.rmdirSync(specFile);
+    const { tasks } = studio.approveInitiative(initiative.id);
+    assert.ok(tasks.length > 0);
+    assert.match(fs.readFileSync(designFile, 'utf8'), /Flows v2/);
+    assert.ok(fs.statSync(specFile).isFile());
+    assert.ok(events.includes(design.id) && events.includes(spec.id) && events.includes(initiative.id));
   } finally {
     cleanup();
   }
