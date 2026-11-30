@@ -10,31 +10,56 @@ export interface Loaded<T> {
 
 interface Entry<T> {
   state: Loaded<T>;
+  /** Of its value. */
+  bytes: number;
   readonly order: LoadOrder;
   /** The newest load started; only its failure is shown. */
   newest: number;
   inFlight: number;
 }
 
+interface Bounds<T> {
+  /** At most this many records. */
+  readonly max: number;
+  /** And this many bytes of them, counted by `bytesOf`. */
+  readonly maxBytes?: number;
+  readonly bytesOf?: (value: T) => number;
+  /** A record that is needed is never forgotten. */
+  readonly isNeeded?: (key: string) => boolean;
+}
+
 /**
  * Records loaded by key, kept outside the views: an answer always lands on the key it was asked for, and one that is
- * older than what is already there is dropped. At most `max` records are kept, least recently loaded first out; one
- * that is being loaded is never forgotten. Pure (no React/DOM).
+ * older than what is already there is dropped. Over a bound, the least recently loaded ones are forgotten, but none
+ * that is being loaded, or needed. Pure (no React/DOM).
  */
-export function createKeyedLoads<T>(fetch: (key: string) => Promise<T>, max: number) {
+export function createKeyedLoads<T>(fetch: (key: string) => Promise<T>, { max, maxBytes = Infinity, bytesOf = () => 0, isNeeded = () => false }: Bounds<T>) {
   const entries = new Map<string, Entry<T>>();
   const { subscribe, emit } = createEmitter();
   const EMPTY: Loaded<T> = { value: null, loading: false, error: null };
 
   function touch(key: string): Entry<T> {
-    const entry = entries.get(key) ?? { state: EMPTY, order: new LoadOrder(), newest: 0, inFlight: 0 };
+    const entry = entries.get(key) ?? { state: EMPTY, bytes: 0, order: new LoadOrder(), newest: 0, inFlight: 0 };
     entries.delete(key);
     entries.set(key, entry);
-    if (entries.size > max) {
-      const oldest = [...entries].find(([k, e]) => k !== key && e.inFlight === 0)?.[0];
-      if (oldest !== undefined) entries.delete(oldest);
-    }
+    forgetOldest(key);
     return entry;
+  }
+
+  function forgetOldest(except: string): void {
+    let bytes = 0;
+    for (const e of entries.values()) bytes += e.bytes;
+    for (const [key, e] of [...entries]) {
+      if (entries.size <= max && bytes <= maxBytes) return;
+      if (key === except || e.inFlight > 0 || isNeeded(key)) continue;
+      entries.delete(key);
+      bytes -= e.bytes;
+    }
+  }
+
+  function setValue(entry: Entry<T>, value: T): void {
+    entry.state = { ...entry.state, value };
+    entry.bytes = bytesOf(value);
   }
 
   return {
@@ -56,7 +81,8 @@ export function createKeyedLoads<T>(fetch: (key: string) => Promise<T>, max: num
       try {
         const value = await fetch(key);
         if (entry.order.accept(seq) && wanted(value, entry.state.value)) {
-          entry.state = { ...entry.state, value, error: seq === entry.newest ? null : entry.state.error };
+          setValue(entry, value);
+          if (seq === entry.newest) entry.state = { ...entry.state, error: null };
           applied = true;
         }
       } catch (e) {
@@ -64,6 +90,7 @@ export function createKeyedLoads<T>(fetch: (key: string) => Promise<T>, max: num
       }
       entry.inFlight -= 1;
       entry.state = { ...entry.state, loading: entry.inFlight > 0 };
+      forgetOldest(key);
       emit();
       return applied;
     },
@@ -77,7 +104,9 @@ export function createKeyedLoads<T>(fetch: (key: string) => Promise<T>, max: num
       const entry = touch(key);
       entry.newest = entry.order.begin();
       entry.order.accept(entry.newest);
-      entry.state = { ...entry.state, value: next, error: null };
+      setValue(entry, next);
+      entry.state = { ...entry.state, error: null };
+      forgetOldest(key);
       emit();
     },
   };
