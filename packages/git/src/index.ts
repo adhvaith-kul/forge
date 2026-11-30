@@ -3,6 +3,7 @@ export {
   inspectRepo,
   initRepo,
   parseGitHubSlug,
+  assertOnBranch,
   attachTaskWorktree,
   createTaskWorktree,
   removeTaskWorktree,
