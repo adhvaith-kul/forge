@@ -3,11 +3,14 @@ import {
   composerDrafts,
   isClientId,
   newClientId,
+  readHome,
   readTargets,
   sameTargets,
+  type ComposerDraft,
   type ComposerDrafts,
   type ComposerTarget,
   type DraftStorage,
+  type ThreadHome,
 } from './composerDrafts.ts';
 import { createEmitter } from './emitter.ts';
 import type { OutgoingMessage } from './studioRequests.ts';
@@ -18,6 +21,10 @@ export interface OutgoingEntry extends OutgoingMessage {
   readonly threadId: string;
   /** When it was sent (the first time). */
   readonly at: string;
+  /** Where its thread belongs. */
+  readonly home?: ThreadHome;
+  /** Typed in a side chat that was deleted: it is kept in the main thread, and cannot be sent as it is. */
+  readonly gone?: true;
 }
 
 export const OUTGOING_STORAGE_KEY = 'al.outgoing.v1';
@@ -26,11 +33,12 @@ const VERSION = 1;
 
 function parseEntry(value: unknown): OutgoingEntry | null {
   if (typeof value !== 'object' || value === null) return null;
-  const { threadId, clientId, text, targets, at } = value as Record<string, unknown>;
+  const { threadId, clientId, text, targets, at, home, gone } = value as Record<string, unknown>;
   const recipients = readTargets(targets);
+  const belongs = readHome(home);
   if (typeof threadId !== 'string' || threadId === '' || !isClientId(clientId) || typeof at !== 'string') return null;
-  if (typeof text !== 'string' || text === '' || recipients === null) return null;
-  return { threadId, clientId, text, targets: recipients, at };
+  if (typeof text !== 'string' || text === '' || recipients === null || belongs === null || (gone !== undefined && gone !== true)) return null;
+  return { threadId, clientId, text, targets: recipients, at, ...(belongs ? { home: belongs } : {}), ...(gone ? { gone } : {}) };
 }
 
 /** Saved outgoing messages; anything that is not exactly this version and shape is dropped. */
@@ -116,7 +124,9 @@ export function createOutgoing(drafts: ComposerDrafts) {
       const draft = drafts.get(threadId);
       // Another window may be sending something else it made from the same draft.
       const taken = [...entries, ...elsewhere].some((e) => e.clientId === draft.clientId && !sameMessage(e, text, targets));
-      const entry = { threadId, clientId: draft.clientId === undefined || taken ? newClientId() : draft.clientId, text, targets, at };
+      const { home } = drafts.details(threadId);
+      const clientId = draft.clientId === undefined || taken ? newClientId() : draft.clientId;
+      const entry: OutgoingEntry = { threadId, clientId, text, targets, at, ...(home ? { home } : {}) };
       // Saved here before it is gone there.
       change((list) => withEntry(list, entry));
       drafts.set(threadId, { text: '', targets });
@@ -130,7 +140,14 @@ export function createOutgoing(drafts: ComposerDrafts) {
       remove(clientId);
       return true;
     },
-    /** Drops every message of a thread (its side chat was deleted). */
+    /** Keeps the text of a side chat that is gone in its main thread, as a message of its own; false when there is no room. */
+    keepOrphan(home: ThreadHome, { text, targets }: ComposerDraft, at: string): boolean {
+      if (Math.max(entries.length, readSaved().length) >= MAX_OUTGOING) return false;
+      const entry: OutgoingEntry = { threadId: home.initiativeId, clientId: newClientId(), text: text.trim(), targets, at, home, gone: true };
+      change((list) => withEntry(list, entry));
+      return true;
+    },
+    /** Drops every message of a thread that is gone. */
     dropThread(threadId: string): void {
       if (entries.some((e) => e.threadId === threadId)) change((list) => list.filter((e) => e.threadId !== threadId));
     },
@@ -168,6 +185,8 @@ export function createOutgoing(drafts: ComposerDrafts) {
     },
   };
 }
+
+export type Outgoing = ReturnType<typeof createOutgoing>;
 
 /** The app's outgoing messages. */
 export const outgoing = createOutgoing(composerDrafts);

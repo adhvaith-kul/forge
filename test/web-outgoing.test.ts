@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import type { Initiative, StudioMessage, Turn } from '#shared';
+import type { Initiative, SideChat, StudioMessage, Turn } from '#shared';
 import { SILENT, announceReply, createAnnouncer } from '../apps/web/src/shell/announcements.ts';
 import { createCallSeqs } from '../apps/web/src/shell/callSeqs.ts';
 import { COMPOSER_STORAGE_KEY, createComposerDrafts, parseComposerDrafts } from '../apps/web/src/shell/composerDrafts.ts';
 import { OUTGOING_STORAGE_KEY, createOutgoing, parseOutgoing } from '../apps/web/src/shell/outgoing.ts';
 import { createStudioRequests } from '../apps/web/src/shell/studioRequests.ts';
+import { createUnsentThreads } from '../apps/web/src/shell/unsentThreads.ts';
 import { createVerificationDrafts } from '../apps/web/src/shell/verificationDrafts.ts';
 
 // ---------------------------------------------------------------------------
@@ -15,6 +16,7 @@ import { createVerificationDrafts } from '../apps/web/src/shell/verificationDraf
 interface Win {
   drafts: ReturnType<typeof createComposerDrafts>;
   outgoing: ReturnType<typeof createOutgoing>;
+  threads: ReturnType<typeof createUnsentThreads>;
 }
 
 function browser() {
@@ -25,7 +27,8 @@ function browser() {
 
   function open(): Win {
     const drafts = createComposerDrafts();
-    const self: Win = { drafts, outgoing: createOutgoing(drafts) };
+    const outgoing = createOutgoing(drafts);
+    const self: Win = { drafts, outgoing, threads: createUnsentThreads(drafts, outgoing, () => 'now') };
     const storage = {
       getItem: (k: string) => items.get(k) ?? null,
       setItem: (k: string, v: string) => {
@@ -419,6 +422,193 @@ test('deleting a side chat drops its draft and its messages, in every window, bu
   for (const w of [x, y, z]) assert.equal(w.drafts.get('i1').text, 'main');
   x.drafts.drop('sdc_1');
   x.outgoing.dropThread('none');
+});
+
+/** Writes in a thread of a project: `i1`'s main thread, or a side chat beside it. */
+const write = (w: Win, threadId: string, text: string, projectId = 'p1', initiativeId = 'i1') => w.drafts.set(threadId, { text, targets: ['designer'] }, { projectId, initiativeId });
+/** A project load, asked for now and applied now (or after `meanwhile`). */
+function load(w: Win, projectId: string, initiatives: string[], sideChats: Array<[string, string]> = [], meanwhile = () => {}) {
+  const known = w.threads.known();
+  meanwhile();
+  w.threads.loaded(
+    projectId,
+    initiatives.map((id) => ({ id })) as Initiative[],
+    sideChats.map(([id, initiativeId]) => ({ id, initiativeId })) as SideChat[],
+    known,
+  );
+}
+
+test('drafts and outgoing messages carry where their thread belongs, also when saved', () => {
+  const b = browser();
+  const w = b.open();
+  write(w, 'sdc_1', 'hello');
+  assert.deepEqual(b.savedDraft('sdc_1')!.home, { projectId: 'p1', initiativeId: 'i1' });
+  type(w, 'hello again', 'sdc_1');
+  const entry = w.outgoing.send('sdc_1', 't')!;
+  assert.deepEqual(entry.home, { projectId: 'p1', initiativeId: 'i1' });
+  assert.deepEqual(b.savedOutgoing()[0]!.home, { projectId: 'p1', initiativeId: 'i1' });
+  assert.deepEqual(b.savedDraft('sdc_1')!.home, { projectId: 'p1', initiativeId: 'i1' }, 'also the emptied one');
+  const again = b.open();
+  again.outgoing.edit(entry.clientId);
+  assert.deepEqual(b.savedDraft('sdc_1')!.home, { projectId: 'p1', initiativeId: 'i1' });
+  // A home that is not one drops the entry, like any other unknown shape.
+  const parse = (home: unknown) => parseOutgoing(JSON.stringify({ version: 1, messages: [{ ...entry, home }] })).length;
+  assert.deepEqual([parse(entry.home), parse(undefined), parse('p1'), parse({ projectId: 'p1' })], [1, 1, 0, 0]);
+});
+
+test('what is unsent in a thread that is gone goes when its project was loaded, in every window, and nothing else', () => {
+  const b = browser();
+  const writer = b.open();
+  for (const [id, project, ini] of [['i1', 'p1', 'i1'], ['i_gone', 'p1', 'i_gone'], ['sdc_1', 'p1', 'i1'], ['sdc_gone', 'p1', 'i1'], ['j1', 'p2', 'j1']] as const) {
+    write(writer, id, `sent ${id}`, project, ini);
+    writer.outgoing.send(id, 't');
+    write(writer, id, `draft ${id}`, project, ini);
+  }
+  type(writer, 'of an earlier build', 'x_gone');
+  // Two other windows, which have all of it from storage.
+  const [w, other] = [b.open(), b.open()];
+  load(w, 'p1', ['i1'], [['sdc_1', 'i1']]);
+  b.settle();
+  const left = ['i1', 'j1', 'sdc_1'];
+  for (const win of [w, other]) {
+    assert.deepEqual(win.outgoing.get().map((e) => e.threadId).sort(), left);
+    for (const id of left) assert.equal(win.drafts.get(id).text, `draft ${id}`);
+    for (const id of ['i_gone', 'sdc_gone']) assert.equal(win.drafts.get(id).text, '');
+    assert.equal(win.drafts.get('x_gone').text, 'of an earlier build', 'whose project nobody knows');
+  }
+  assert.deepEqual(b.savedOutgoing().map((e) => e.threadId).sort(), left);
+  assert.deepEqual([b.savedDraft('i_gone'), b.savedDraft('sdc_gone')], [undefined, undefined]);
+  // Another project's load says nothing about this one's threads.
+  load(w, 'p2', ['j1']);
+  load(w, 'p3', []);
+  assert.deepEqual(w.outgoing.get().map((e) => e.threadId).sort(), left);
+});
+
+test('a load says nothing about a thread this window did not know when it was asked for', () => {
+  const b = browser();
+  const [w, other] = [b.open(), b.open()];
+  load(w, 'p1', ['i1'], [], () => {
+    write(other, 'i_new', 'typed in a thread made meanwhile', 'p1', 'i_new');
+    write(other, 'sdc_new', 'sent there', 'p1', 'i1');
+    other.outgoing.send('sdc_new', 't');
+    b.settle();
+  });
+  b.settle();
+  for (const win of [w, other]) {
+    assert.equal(win.drafts.get('i_new').text, 'typed in a thread made meanwhile');
+    assert.equal(win.outgoing.get().length, 1);
+  }
+  load(w, 'p1', ['i1', 'i_new'], [['sdc_new', 'i1']]);
+  b.settle();
+  assert.equal(other.outgoing.get().length, 1);
+  load(w, 'p1', ['i1']);
+  b.settle();
+  assert.equal(b.savedDraft('i_new'), undefined);
+});
+
+test('a draft of an earlier build learns where it belongs from the first load that has its thread', () => {
+  const b = browser();
+  b.items.set(COMPOSER_STORAGE_KEY, JSON.stringify({ version: 1, drafts: [['i1', { text: 'old', targets: ['pm'] }], ['sdc_1', { text: 'side', targets: ['pm'] }]] }));
+  const w = b.open();
+  load(w, 'p1', ['i1'], [['sdc_1', 'i1']]);
+  assert.deepEqual(b.savedDraft('sdc_1')!.home, { projectId: 'p1', initiativeId: 'i1' });
+  assert.deepEqual(b.savedDraft('i1')!.home, { projectId: 'p1', initiativeId: 'i1' });
+  assert.equal(w.drafts.get('i1').text, 'old');
+  load(b.open(), 'p1', ['i1']);
+  assert.equal(b.savedDraft('sdc_1'), undefined);
+  assert.equal(b.savedDraft('i1')!.text, 'old');
+});
+
+test('text edited here in a side chat deleted elsewhere moves to the main thread as not sent', () => {
+  const b = browser();
+  const w = b.open();
+  const other = b.open();
+  write(w, 'sdc_1', '  what about this?  ');
+  const { clientId } = w.drafts.get('sdc_1');
+  b.settle();
+  load(w, 'p1', ['i1']);
+  b.settle();
+  for (const win of [w, other]) {
+    assert.deepEqual(
+      win.outgoing.get().map(({ clientId: _id, ...e }) => e),
+      [{ threadId: 'i1', text: 'what about this?', targets: ['designer'], at: 'now', home: { projectId: 'p1', initiativeId: 'i1' }, gone: true }],
+    );
+  }
+  const entry = w.outgoing.get()[0]!;
+  assert.notEqual(entry.clientId, clientId, 'it was never sent here');
+  assert.equal(w.drafts.get('sdc_1').text, '');
+  assert.equal(b.savedDraft('sdc_1'), undefined);
+  // Once; also across a reload; and loads leave it alone.
+  load(w, 'p1', ['i1']);
+  const again = b.open();
+  load(again, 'p1', ['i1']);
+  assert.deepEqual(again.outgoing.get(), [entry]);
+  // Edit puts it into the main thread's box, as a message of its own.
+  type(again, 'mine', 'i1');
+  assert.equal(again.outgoing.edit(entry.clientId), false);
+  type(again, '', 'i1');
+  assert.equal(again.outgoing.edit(entry.clientId), true);
+  assert.equal(again.drafts.get('i1').text, 'what about this?');
+  assert.deepEqual(again.drafts.get('i1').targets, ['designer']);
+  const sent = again.outgoing.send('i1', 't')!;
+  assert.deepEqual([sent.threadId, sent.gone], ['i1', undefined], 'and can be sent from there');
+});
+
+test('only text typed in this window moves, and only to a thread that is there', () => {
+  const b = browser();
+  const typed = b.open();
+  write(typed, 'sdc_1', 'typed there');
+  const w = b.open();
+  load(w, 'p1', ['i1']);
+  assert.deepEqual([w.outgoing.get().length, w.drafts.get('sdc_1').text], [0, ''], 'from another window: gone with its chat');
+  write(w, 'sdc_2', '   ');
+  load(w, 'p1', ['i1']);
+  write(w, 'sdc_3', 'x', 'p1', 'i_gone');
+  load(w, 'p1', ['i1']);
+  write(w, 'i2', 'x', 'p1', 'i2');
+  load(w, 'p1', ['i1']);
+  assert.equal(w.outgoing.get().length, 0, 'nothing written, or no main thread left');
+  for (const id of ['sdc_2', 'sdc_3', 'i2']) assert.equal(w.drafts.get(id).text, '');
+});
+
+test('with no room in the list the text stays where it is until there is', () => {
+  const b = browser();
+  const w = b.open();
+  for (let i = 0; i < 50; i++) {
+    write(w, `i${i}`, 'x', 'p2', `i${i}`);
+    w.outgoing.send(`i${i}`, 't');
+  }
+  write(w, 'sdc_1', 'kept');
+  load(w, 'p1', ['i1']);
+  assert.equal(w.drafts.get('sdc_1').text, 'kept');
+  w.outgoing.discard(w.outgoing.get()[0]!.clientId);
+  load(w, 'p1', ['i1']);
+  assert.equal(w.drafts.get('sdc_1').text, '');
+  assert.equal(w.outgoing.get().at(-1)!.text, 'kept');
+});
+
+test('a side chat deleted here takes its text along, whatever is loaded meanwhile; a deletion that fails takes nothing', async () => {
+  const b = browser();
+  const w = b.open();
+  write(w, 'sdc_1', 'sent');
+  w.outgoing.send('sdc_1', 't');
+  write(w, 'sdc_1', 'typed');
+  let fail!: (e: Error) => void;
+  const failing = w.threads.discard('sdc_1', () => new Promise((_, reject) => (fail = reject)));
+  fail(new Error('offline'));
+  await assert.rejects(failing, /offline/);
+  assert.deepEqual([w.drafts.get('sdc_1').text, w.outgoing.get().length], ['typed', 1]);
+
+  let done!: () => void;
+  const deleting = w.threads.discard('sdc_1', () => new Promise<void>((resolve) => (done = resolve)));
+  load(w, 'p1', ['i1']); // the list without it comes before the answer
+  assert.equal(w.outgoing.get().filter((e) => e.gone).length, 0);
+  done();
+  await deleting;
+  assert.deepEqual([w.drafts.get('sdc_1').text, w.outgoing.get().length], ['', 0]);
+  assert.deepEqual([b.savedDraft('sdc_1'), b.savedOutgoing()], [undefined, []]);
+  load(w, 'p1', ['i1']);
+  assert.equal(w.outgoing.get().length, 0);
 });
 
 test('emptied drafts of many side chats never push out one with text', () => {

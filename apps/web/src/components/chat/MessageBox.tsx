@@ -39,6 +39,7 @@ function nameList(names: string[]): string {
 /** The message box: text, recipients, send. The unsent message belongs to its thread (an initiative or a side chat). */
 export function MessageBox({
   threadId,
+  initiativeId,
   project,
   running,
   onSend,
@@ -46,6 +47,8 @@ export function MessageBox({
   single,
 }: {
   threadId: string;
+  /** Whose main thread it is, or stands beside. */
+  initiativeId: string;
   project: Project;
   /** A reply is on its way: nothing can be sent until it is there. */
   running: boolean;
@@ -60,6 +63,7 @@ export function MessageBox({
   const draft = useSyncExternalStore(subscribeComposerDrafts, () => getComposerDraft(threadId, empty));
   const { text } = draft;
   const targets = single?.fixed ? empty.targets : draft.targets;
+  const home = { projectId: project.id, initiativeId };
   const full = useSyncExternalStore(outgoing.subscribe, outgoing.full);
   /** Why nothing can be sent now, whatever the box says. */
   const wait = running ? 'Wait for the current reply' : full ? 'Too many unsent messages: send or discard one first' : null;
@@ -96,7 +100,7 @@ export function MessageBox({
 
   function toggle(role: ComposerTarget) {
     const next = single ? [role] : targets.includes(role) ? targets.filter((x) => x !== role) : [...targets, role];
-    if (next.length > 0) setComposerDraft(threadId, { text, targets: next });
+    if (next.length > 0) setComposerDraft(threadId, { text, targets: next }, home);
   }
 
   function submit(e?: FormEvent) {
@@ -116,7 +120,7 @@ export function MessageBox({
         ref={ref}
         rows={2}
         value={text}
-        onChange={(e) => setComposerDraft(threadId, { text: e.target.value, targets })}
+        onChange={(e) => setComposerDraft(threadId, { text: e.target.value, targets }, home)}
         onKeyDown={(e) => {
           if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
             e.preventDefault();

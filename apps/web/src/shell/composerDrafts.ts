@@ -41,6 +41,21 @@ export function sameTargets(a: readonly ComposerTarget[], b: readonly ComposerTa
   return a.length === b.length && a.every((t) => b.includes(t));
 }
 
+/** Where a thread belongs: its project, and the initiative whose main thread it is or stands beside. */
+export interface ThreadHome {
+  readonly projectId: string;
+  readonly initiativeId: string;
+}
+
+/** A saved home; null when it is not one, undefined when there is none. */
+export function readHome(value: unknown): ThreadHome | null | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'object' || value === null) return null;
+  const { projectId, initiativeId } = value as Record<string, unknown>;
+  if (typeof projectId !== 'string' || projectId === '' || typeof initiativeId !== 'string' || initiativeId === '') return null;
+  return { projectId, initiativeId };
+}
+
 // ---- What is saved ------------------------------------------------------------
 
 export interface SavedDraft extends ComposerDraft {
@@ -49,15 +64,18 @@ export interface SavedDraft extends ComposerDraft {
   readonly base?: string;
   /** Its id is that of a message which may have reached the server. */
   readonly tried?: true;
+  /** Absent on drafts of earlier builds, until a project load has their thread. */
+  readonly home?: ThreadHome;
 }
 
 const isOptionalId = (value: unknown) => value === undefined || isClientId(value);
 
 function parseDraft(value: unknown): SavedDraft | null {
   if (typeof value !== 'object' || value === null) return null;
-  const { text, targets, clientId, rev, base, tried } = value as Record<string, unknown>;
+  const { text, targets, clientId, rev, base, tried, home } = value as Record<string, unknown>;
   const recipients = readTargets(targets);
-  if (typeof text !== 'string' || recipients === null) return null;
+  const belongs = readHome(home);
+  if (typeof text !== 'string' || recipients === null || belongs === null) return null;
   if (!isOptionalId(clientId) || !isOptionalId(rev) || !isOptionalId(base) || (tried !== undefined && tried !== true)) return null;
   return {
     text,
@@ -66,6 +84,7 @@ function parseDraft(value: unknown): SavedDraft | null {
     ...(isClientId(rev) ? { rev } : {}),
     ...(isClientId(base) ? { base } : {}),
     ...(tried === true ? { tried } : {}),
+    ...(belongs ? { home: belongs } : {}),
   };
 }
 
@@ -107,11 +126,16 @@ interface Copy {
   readonly rev: string | undefined;
   readonly base: string | undefined;
   readonly tried: boolean;
+  readonly home: ThreadHome | undefined;
   /** Edited here since this window last took over what another one saved. */
   readonly edited: boolean;
 }
 
 const contentOf = ({ text, targets, clientId }: ComposerDraft): ComposerDraft => ({ text, targets, ...(clientId === undefined ? {} : { clientId }) });
+
+function savedOf({ draft, rev, base, tried, home }: Copy): SavedDraft {
+  return { ...draft, rev, base, ...(tried ? { tried } : {}), ...(home ? { home } : {}) };
+}
 
 /**
  * Unsent messages by thread id (an initiative or a side chat), oldest edit first, saved as they are written and shared
@@ -139,17 +163,18 @@ export function createComposerDrafts() {
   }
 
   /** The next content of a draft, made from this window's copy. */
-  function change(threadId: string, draft: ComposerDraft, over: { edited: boolean; tried: boolean }): void {
-    const copy: Copy = { draft, rev: newClientId(), base: copies.get(threadId)?.rev, ...over };
+  function change(threadId: string, draft: ComposerDraft, over: { edited: boolean; tried: boolean; home?: ThreadHome }): void {
+    const before = copies.get(threadId);
+    const copy: Copy = { draft, rev: newClientId(), base: before?.rev, ...over, home: over.home ?? before?.home };
     put(threadId, copy);
-    const { rev, base, tried } = copy;
-    store((saved) => putSaved(saved, threadId, { ...draft, rev, base, ...(tried ? { tried } : {}) }));
+    store((saved) => putSaved(saved, threadId, savedOf(copy)));
     emit();
   }
 
   /** Takes over a saved draft as it is. */
   function adopt(threadId: string, saved: SavedDraft): void {
-    put(threadId, { draft: contentOf(saved), rev: saved.rev, base: saved.base, tried: saved.tried === true, edited: false });
+    const home = saved.home ?? copies.get(threadId)?.home;
+    put(threadId, { draft: contentOf(saved), rev: saved.rev, base: saved.base, tried: saved.tried === true, home, edited: false });
   }
 
   /** The thread's unsent message; `empty` while nothing was written there. */
@@ -158,19 +183,38 @@ export function createComposerDrafts() {
   return {
     subscribe,
     get,
+    /** Threads with a draft (an emptied one too). */
+    threads: (): string[] => [...copies.keys()],
+    /** A draft, where its thread belongs, and whether this window's user edited it since it took over another window's. */
+    details(threadId: string): { draft: ComposerDraft; home: ThreadHome | undefined; edited: boolean } {
+      const copy = copies.get(threadId);
+      return { draft: copy?.draft ?? EMPTY_COMPOSER, home: copy?.home, edited: copy?.edited === true };
+    },
+    /** Where threads belong, for drafts that do not say. The same draft otherwise, so other windows leave theirs alone. */
+    learnHomes(homes: ReadonlyMap<string, ThreadHome>): void {
+      for (const [threadId, copy] of [...copies]) {
+        const home = homes.get(threadId);
+        if (home === undefined || copy.home !== undefined) continue;
+        const known: Copy = { ...copy, home };
+        copies.set(threadId, known);
+        store((saved) => {
+          if (saved.get(threadId)?.rev === copy.rev) saved.set(threadId, savedOf(known));
+        });
+      }
+    },
     /** What the user wrote. The id follows from it (see `ComposerDraft`). */
-    set(threadId: string, { text, targets }: Pick<ComposerDraft, 'text' | 'targets'>): void {
+    set(threadId: string, { text, targets }: Pick<ComposerDraft, 'text' | 'targets'>, home?: ThreadHome): void {
       const before = get(threadId);
       if (text === before.text && targets.length === before.targets.length && targets.every((t, i) => t === before.targets[i])) return;
       // A message that may have reached the server is never changed: what it becomes is another message.
       const keep = before.text !== '' && before.clientId !== undefined && copies.get(threadId)?.tried !== true;
       const clientId = text === '' ? undefined : keep ? before.clientId : newClientId();
-      change(threadId, contentOf({ text, targets, clientId }), { edited: true, tried: false });
+      change(threadId, contentOf({ text, targets, clientId }), { edited: true, tried: false, home });
     },
     /** Puts a message that was not sent back into an empty box; as it is, it is still that message. */
-    restore(threadId: string, { text, targets, clientId }: Required<ComposerDraft>): boolean {
+    restore(threadId: string, { text, targets, clientId, home }: Required<ComposerDraft> & { home?: ThreadHome }): boolean {
       if (get(threadId).text !== '') return false;
-      change(threadId, { text, targets, clientId }, { edited: true, tried: true });
+      change(threadId, { text, targets, clientId }, { edited: true, tried: true, home });
       return true;
     },
     /** Forgets a thread's unsent message (its side chat was deleted). */
@@ -226,5 +270,4 @@ export const composerDrafts = createComposerDrafts();
 export const subscribeComposerDrafts = composerDrafts.subscribe;
 export const getComposerDraft = composerDrafts.get;
 export const setComposerDraft = composerDrafts.set;
-export const dropComposerDraft = composerDrafts.drop;
 export const persistComposerDrafts = composerDrafts.persist;
