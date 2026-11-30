@@ -4,7 +4,7 @@ import { writeBlueprintToRepo } from '#git';
 import type { ArchitectureDraft, BlueprintDoc, RailUpdateMeta, ScopeBrief, TurnReceipt } from '#shared';
 import { composeSpecMarkdown, renderScopeBrief } from '#studio';
 import type { Store } from '#store';
-import { DEMO_REVIEW_TIMES, seedBuildHistory } from './demo-build.ts';
+import { DEMO_REVIEW_TIMES, demoTestOutput, seedBuildHistory } from './demo-build.ts';
 import {
   BRANCH_FILES,
   DEMO_BRANCH,
@@ -293,6 +293,7 @@ function seed(store: Store, context: ContextEngine, repoPath: string): void {
     verificationOracle: 'npm test (node --test) passes, including the 20k-event latency assertion',
   });
 
+  const vaultHandle = demoTestOutput(store, project.id);
   const assertLine = lineSpan('src/db/funnel-query.js', 'function assertSteps').startLine + 1;
   store.updateTask(prTask.id, {
     branch: repo.branch,
@@ -308,6 +309,7 @@ function seed(store: Store, context: ContextEngine, repoPath: string): void {
         passed: true,
         exitCode: 0,
         summary: `Passed · ${DEMO_BRANCH_TEST_COUNT}/${DEMO_BRANCH_TEST_COUNT} node:test cases green at ${shortSha}`,
+        vaultHandle,
         durationMs: 180,
         ranAt: new Date().toISOString(),
       },
@@ -449,7 +451,7 @@ function seed(store: Store, context: ContextEngine, repoPath: string): void {
     ],
     requestedBy: 'Reviewer (OpenAI · gpt-5.3-codex)',
   });
-  seedBuildHistory(store, { task: prTask, repo, signoffId: signoff.id, firstSignoffId: firstSignoff.id, note: changesNote });
+  seedBuildHistory(store, { task: prTask, repo, signoffId: signoff.id, firstSignoffId: firstSignoff.id, note: changesNote, vaultHandle });
 
   const orderDecision = store.createInboxItem({
     projectId: project.id,

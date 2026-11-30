@@ -1,19 +1,12 @@
 import type { ReactNode } from 'react';
-import { CheckCircle2, CircleDashed, GitBranch, GitMerge, MinusCircle, XCircle, type LucideIcon } from 'lucide-react';
+import { GitBranch, GitMerge } from 'lucide-react';
 import type { Task } from '#shared';
+import { REVIEW_STATE, REVIEW_WORD, verificationState, type CheckState } from '../../pr/checks.ts';
 import { FAMILY_LABEL } from '../BrandIcons.tsx';
+import { CHECK_STATE } from '../pr/checkIcons.tsx';
 import { cn } from '../ui/index.ts';
 
-export type CheckState = 'pass' | 'fail' | 'skip' | 'pending';
-
-export const CHECK_STATE: Record<CheckState, { Icon: LucideIcon; color: string; label: string }> = {
-  pass: { Icon: CheckCircle2, color: 'var(--approved)', label: 'Passed' },
-  fail: { Icon: XCircle, color: 'var(--danger)', label: 'Failed' },
-  skip: { Icon: MinusCircle, color: 'var(--ink-3)', label: 'Skipped' },
-  pending: { Icon: CircleDashed, color: 'var(--draft)', label: 'Pending' },
-};
-
-export interface CheckRow {
+interface CheckRow {
   state: CheckState;
   title: string;
   detail: string;
@@ -22,16 +15,16 @@ export interface CheckRow {
 /** Merge-readiness checklist for a task: each verification, the latest cross-family review, the pinned commit. */
 export function taskChecks(task: Task): CheckRow[] {
   const rows: CheckRow[] = task.verifications.map((v) => ({
-    state: v.skipped ? 'skip' : v.passed ? 'pass' : 'fail',
+    state: verificationState(v),
     title: v.command,
     detail: v.summary,
   }));
   const review = task.reviews.at(-1);
   if (review) {
     rows.push({
-      state: review.verdict === 'approve' ? 'pass' : review.verdict === 'request_changes' ? 'fail' : 'pending',
+      state: REVIEW_STATE[review.verdict],
       title: `${FAMILY_LABEL[review.reviewerFamily]} review`,
-      detail: `${review.reviewerModel} ${review.verdict === 'approve' ? 'approved' : review.verdict === 'request_changes' ? 'requested changes' : 'flagged for you'} · Intent ${review.intentScore}/5 · Simplicity ${review.simplicityScore}/5`,
+      detail: `${review.reviewerModel} ${REVIEW_WORD[review.verdict]} · Intent ${review.intentScore}/5 · Simplicity ${review.simplicityScore}/5`,
     });
   }
   rows.push({
@@ -42,14 +35,13 @@ export function taskChecks(task: Task): CheckRow[] {
   return rows;
 }
 
-export function allChecksGreen(rows: CheckRow[]): boolean {
+function allChecksGreen(rows: CheckRow[]): boolean {
   return rows.length > 0 && rows.every((c) => c.state === 'pass' || c.state === 'skip');
 }
 
-/** GitHub-style merge box: readiness headline, optional checklist, then the merge actions. */
+/** GitHub-style merge box: readiness headline, checklist, then the merge actions. */
 export function MergeBox({
   checks,
-  showChecks,
   branch,
   baseBranch,
   consequence,
@@ -57,7 +49,6 @@ export function MergeBox({
   actions,
 }: {
   checks: CheckRow[];
-  showChecks: boolean;
   branch: string | null;
   baseBranch: string;
   consequence?: string;
@@ -65,7 +56,6 @@ export function MergeBox({
   actions: ReactNode;
 }) {
   const green = allChecksGreen(checks);
-  const inline = !showChecks && !footer;
   const failing = checks.filter((c) => c.state === 'fail').length;
   const headline = green ? 'Ready to merge' : failing > 0 ? `${failing} check${failing === 1 ? '' : 's'} failing` : 'Some checks are pending';
   const sub = green
@@ -99,10 +89,9 @@ export function MergeBox({
             </div>
           )}
         </div>
-        {inline && <div className="flex shrink-0 flex-wrap items-center gap-2 self-center">{actions}</div>}
       </div>
 
-      {showChecks && checks.length > 0 && (
+      {checks.length > 0 && (
         <ul className="divide-y divide-[var(--line)] border-t border-[var(--line)]">
           {checks.map((c, i) => {
             const meta = CHECK_STATE[c.state];
@@ -117,12 +106,10 @@ export function MergeBox({
         </ul>
       )}
 
-      {!inline && (
-        <div className="space-y-3 border-t border-[var(--line)] bg-[var(--canvas)] px-4 py-3">
-          {footer}
-          <div className="flex flex-wrap items-center justify-end gap-2">{actions}</div>
-        </div>
-      )}
+      <div className="space-y-3 border-t border-[var(--line)] bg-[var(--canvas)] px-4 py-3">
+        {footer}
+        <div className="flex flex-wrap items-center justify-end gap-2">{actions}</div>
+      </div>
     </div>
   );
 }

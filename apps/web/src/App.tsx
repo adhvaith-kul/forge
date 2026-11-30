@@ -19,6 +19,7 @@ import { Button, EmptyState, Sheet, TooltipProvider } from './components/ui/inde
 import type { PanelHost } from './panel/types.ts';
 import { usePanels } from './panel/usePanels.ts';
 import { isWide } from './panel/useWide.ts';
+import { actionKey, requests, streamOpened, taskAction, useAnyRun } from './pr/data.ts';
 import { fullestSession } from './shell/contextFill.ts';
 import { groupInitiatives, openInbox } from './shell/lists.ts';
 import { paletteCommands } from './shell/paletteCommands.tsx';
@@ -79,7 +80,7 @@ export function App() {
   const initiativeForm = useFormDialog();
   const docForm = useFormDialog();
   const mockupForm = useFormDialog();
-  const [running, setRunning] = useState(false);
+  const running = useAnyRun();
   const [toast, setToast] = useState<string | null>(null);
   const {
     projects,
@@ -132,6 +133,10 @@ export function App() {
     return () => mq.removeEventListener('change', onChange);
   }, []);
 
+  useEffect(() => {
+    if (live === 'live') streamOpened();
+  }, [live]);
+
   const resolved = (target: NavSpace) => resolveSelection(target, selection[target], { ...data, turns });
 
   // Studio's default stays chosen once shown: its list is ordered by state, and a state change must not move
@@ -170,9 +175,19 @@ export function App() {
     goToBlueprint: (key) => select('blueprint', key),
   });
   /** What the keyboard handler and late completions need to know about the screen right now. */
-  const screen = useRef<{ panel: PanelHost | null; space: NavSpace; projectId: string | null }>({ panel: null, space, projectId: null });
+  const screen = useRef<{ panel: PanelHost | null; space: NavSpace; projectId: string | null; buildTaskId: string | null }>({
+    panel: null,
+    space,
+    projectId: null,
+    buildTaskId: null,
+  });
   useEffect(() => {
-    screen.current = { panel: panelHost !== null && panelHasContent(panelHost) ? panelHost : null, space, projectId };
+    screen.current = {
+      panel: panelHost !== null && panelHasContent(panelHost) ? panelHost : null,
+      space,
+      projectId,
+      buildTaskId: space === 'build' ? resolved('build') : null,
+    };
   });
 
   /** Hides the docked sidebar; focus moves to the header's Show sidebar button if it was inside the sidebar. */
@@ -264,15 +279,13 @@ export function App() {
     return session !== undefined && form.isOpen(session) && screen.current.projectId === session.projectId;
   }
 
+  /** Starts a task's build. A failure stays with the task; its page says so, and a toast where that is not on screen. */
   async function runTask(taskId: string) {
-    setRunning(true);
-    try {
-      await api.runTask(taskId);
-      refreshAll();
-    } catch (e) {
-      setToast((e as Error).message);
-    } finally {
-      setRunning(false);
+    const title = tasks.find((t) => t.id === taskId)?.title ?? 'Task';
+    if (await taskAction('run', taskId, () => api.runTask(taskId))) refreshAll();
+    else {
+      const { error } = requests.get(actionKey('run', taskId));
+      if (error !== null && screen.current.buildTaskId !== taskId) setToast(`${title}: ${error}`);
     }
   }
 
@@ -369,6 +382,11 @@ export function App() {
   };
 
   const chrome: ShellChrome = {
+    onOpenTask: (taskId) => {
+      // Below xl the panel is a sheet over the view being left; close it so it does not reopen on return.
+      if (!isWide()) screen.current.panel?.handle.setOpen(false);
+      select('build', taskId);
+    },
     sidebarOpen,
     onShowSidebar: showSidebar,
     onOpenSidebarSheet: () => setSheetOpen(true),
@@ -458,12 +476,11 @@ export function App() {
               <BuildView
                 project={project}
                 tasks={tasks}
+                inbox={inbox}
                 selectedId={resolved('build')}
                 panel={panelHost}
-                running={running}
                 onRunTask={(id) => void runTask(id)}
                 onRefresh={refreshAll}
-                onOpenContext={() => goSpace('context')}
               />
             ) : space === 'context' ? (
               <ContextView project={project} sessions={sessions} selectedId={resolved('context')} onRefresh={refreshAll} />

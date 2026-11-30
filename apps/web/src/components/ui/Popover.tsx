@@ -42,6 +42,8 @@ export function PopoverPopup({
     <BasePopover.Portal>
       <BasePopover.Positioner side={side} align={align} sideOffset={sideOffset} className="z-[80] outline-none">
         <BasePopover.Popup
+          // A layer of its own: global shortcuts wait until it is closed.
+          data-modal
           className={cn(
             'max-h-[var(--available-height)] max-w-[calc(100vw-2rem)] origin-[var(--transform-origin)] overflow-y-auto rounded-lg border border-[var(--line-strong)] bg-[var(--surface-elevated)] p-3 text-[13px] text-[var(--ink)] shadow-[var(--shadow-pop)] outline-none',
             'transition-[opacity,scale] duration-100 ease-out data-[starting-style]:scale-[0.97] data-[starting-style]:opacity-0 data-[ending-style]:scale-[0.97] data-[ending-style]:opacity-0',

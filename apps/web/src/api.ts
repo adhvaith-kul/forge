@@ -74,6 +74,18 @@ export type ProjectPatch = Partial<{
   settings: Partial<ProjectSettings>;
 }>;
 
+/** A request the server refused. `code` is the server's reason, when it gave one. */
+export class ApiError extends Error {
+  readonly status: number;
+  readonly code: string | null;
+
+  constructor(message: string, status: number, code: string | null) {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
+}
+
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, {
     ...init,
@@ -84,7 +96,8 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new Error((data as { error?: string }).error || `Request failed (${res.status})`);
+    const { error, code } = data as { error?: string; code?: string };
+    throw new ApiError(error || `Request failed (${res.status})`, res.status, code ?? null);
   }
   return data as T;
 }
@@ -279,11 +292,6 @@ export const api = {
   observability: (projectId: string) =>
     request<{ summary: ProjectObservabilitySummary }>(`/api/projects/${projectId}/observability`),
 };
-
-/** Standalone form of `api.getTaskDiff`. */
-export function getTaskDiff(taskId: string): Promise<TaskDiff> {
-  return api.getTaskDiff(taskId);
-}
 
 /** State of the live WebSocket event stream, shown in the status bar. */
 export type LiveStatus = 'connecting' | 'live' | 'offline';

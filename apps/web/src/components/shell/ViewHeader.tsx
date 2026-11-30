@@ -3,8 +3,10 @@ import { Menu, PanelLeft } from 'lucide-react';
 import { shortcut } from '../../workbench.ts';
 import { Breadcrumb, Button, Tooltip } from '../ui/index.ts';
 
-/** What every ViewHeader needs from the shell to offer the sidebar when it is not visible. */
+/** What views need from the shell: the way to a task in Build, and what offers the sidebar when it is not visible. */
 export interface ShellChrome {
+  /** Goes to Build with this task selected. */
+  onOpenTask: (taskId: string) => void;
   /** Desktop sidebar visible (⌘B). */
   sidebarOpen: boolean;
   /** Shows the desktop sidebar. */

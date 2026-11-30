@@ -2,6 +2,8 @@ import { useState } from 'react';
 import { Check, GitMerge, MessageSquarePlus } from 'lucide-react';
 import type { InboxItem, InboxOption, Initiative, Project, Task } from '#shared';
 import { api } from '../../api.ts';
+import { includesOpen } from '../../pr/comments.ts';
+import { noteKey, textDrafts, useComments, useTextDraft } from '../../pr/data.ts';
 import { ActorLabel } from '../BrandIcons.tsx';
 import { PanelLayout, PanelToggle, SidePanel } from '../panel/SidePanel.tsx';
 import { inboxEntitySurface, kindOf, surfaceTitle } from '../../panel/registry.tsx';
@@ -108,7 +110,17 @@ function InboxDetail({
   async function resolve(input: { chosenOption?: string; note?: string; dismiss?: boolean }) {
     const ok = await run(() => api.resolveInbox(item.id, input));
     if (ok) onResolved();
+    return ok;
   }
+
+  /** The note goes once it was sent; anything typed since stays. */
+  async function requestChanges(optionId: string, note: string) {
+    const sent = await resolve({ chosenOption: optionId, note: note.trim() || undefined });
+    if (sent) textDrafts.drop(changesKey, note);
+  }
+
+  // The same note as on the task's own page: both send it back to the same worker.
+  const changesKey = noteKey(task?.id ?? item.id);
 
   const mergeOption = item.kind === 'signoff' ? item.options.find((o) => o.id === 'merge') : undefined;
   const changesOption = item.kind === 'signoff' ? item.options.find((o) => o.id === 'request_changes') : undefined;
@@ -163,11 +175,12 @@ function InboxDetail({
             {mergeOption && changesOption ? (
               <SignoffBox
                 task={task}
+                changesKey={changesKey}
                 baseBranch={project.settings.defaultBranch}
                 mergeOption={mergeOption}
                 busy={busy}
                 onMerge={() => void resolve({ chosenOption: mergeOption.id })}
-                onRequestChanges={(note) => void resolve({ chosenOption: changesOption.id, note })}
+                onRequestChanges={(note) => void requestChanges(changesOption.id, note)}
               />
             ) : (
               <OptionPicker
@@ -284,6 +297,7 @@ function OptionPicker({
 /** Sign-off with explicit `merge` + `request_changes` options: merge box with the linked task's checklist. */
 function SignoffBox({
   task,
+  changesKey,
   baseBranch,
   mergeOption,
   busy,
@@ -291,48 +305,47 @@ function SignoffBox({
   onRequestChanges,
 }: {
   task: Task | null;
+  /** Which note Request Changes writes. */
+  changesKey: string;
   baseBranch: string;
   mergeOption: InboxOption;
   busy: boolean;
   onMerge: () => void;
-  onRequestChanges: (note: string | undefined) => void;
+  onRequestChanges: (note: string) => void;
 }) {
   const [changesOpen, setChangesOpen] = useState(false);
-  const [note, setNote] = useState('');
+  const note = useTextDraft(changesKey) ?? '';
+  const included = includesOpen(useComments(task?.id ?? null).value);
 
   return (
     <MergeBox
       checks={task ? taskChecks(task) : []}
-      showChecks
       branch={task?.branch ?? null}
       baseBranch={baseBranch}
       consequence={mergeOption.consequence}
       footer={
         changesOpen && (
-          <Textarea
-            autoFocus
-            rows={3}
-            value={note}
-            onChange={(e) => setNote(e.target.value)}
-            placeholder="What should change? Sent to the worker as feedback."
-            aria-label="Requested changes"
-          />
+          <div className="space-y-2">
+            <Textarea
+              autoFocus
+              rows={3}
+              value={note}
+              readOnly={busy}
+              onChange={(e) => textDrafts.set(changesKey, e.target.value)}
+              placeholder="What should change? Sent to the worker as feedback."
+              aria-label="Requested changes"
+            />
+            {included !== null && <p className="text-xs text-[var(--ink-3)]">{included}</p>}
+          </div>
         )
       }
       actions={
         changesOpen ? (
           <>
-            <Button
-              variant="ghost"
-              disabled={busy}
-              onClick={() => {
-                setChangesOpen(false);
-                setNote('');
-              }}
-            >
+            <Button variant="ghost" disabled={busy} onClick={() => setChangesOpen(false)}>
               Cancel
             </Button>
-            <Button disabled={busy} onClick={() => onRequestChanges(note.trim() || undefined)}>
+            <Button disabled={busy} onClick={() => onRequestChanges(note)}>
               Send Request
             </Button>
           </>
