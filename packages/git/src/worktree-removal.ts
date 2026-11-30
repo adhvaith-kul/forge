@@ -4,8 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { assert, WORKTREE_LIST_LIMITS, type WorktreeContents } from '#shared';
 import { execBin, type ExecResult } from './exec.ts';
-import { assertRealPathInside } from './paths.ts';
-import { assertTaskWorktree, resolveTaskWorktreePath, resolveWorktreesRoot } from './repo.ts';
+import { identityToken, worktreeIdentity, type TaskWorktree, type WorktreeIdentity } from './worktree-identity.ts';
 
 // Taking a task's worktree away. Only git removes it. Unforced, it goes only when nothing in it would be lost: what is
 // checked here is stricter than git's own check, which settings of the user can weaken.
@@ -61,30 +60,31 @@ async function fullStatus(dir: string): Promise<string> {
   }
 }
 
-/** What is in a task's worktree that merging `mergedHead` did not keep. The lists are bounded, the counts are not. */
-export async function describeTaskWorktree(repoPath: string, worktreePath: string, mergedHead: string | null): Promise<WorktreeContents> {
+interface Inspection {
+  contents: WorktreeContents;
+  identity: WorktreeIdentity;
+}
+
+const fingerprintOf = (parts: readonly string[]) => crypto.createHash('sha256').update(JSON.stringify(parts)).digest('hex');
+
+async function inspect(worktree: TaskWorktree, mergedHead: string | null): Promise<Inspection> {
   const nothing = { files: [], fileCount: 0, commits: [], commitCount: 0, missing: false, problem: null, fingerprint: '' };
-  const { realRepo, root } = resolveWorktreesRoot(repoPath, { create: false });
-  const lexical = path.resolve(worktreePath);
-  if (fs.lstatSync(lexical, { throwIfNoEntry: false })?.isSymbolicLink()) {
-    assertRealPathInside(root, path.dirname(lexical), 'WORKTREE_SAFETY', { allowEqual: true });
-    return { ...nothing, problem: 'a link is in its place' };
+  const identity = await worktreeIdentity(worktree);
+  const problem = (why: string): Inspection => ({ identity, contents: { ...nothing, problem: why } });
+  if (identity.state === 'other') return problem(identity.why);
+  if (identity.state === 'missing') {
+    const fingerprint = fingerprintOf(['missing', identity.dir, worktree.branch ?? '', String(identity.registered)]);
+    return { identity, contents: { ...nothing, missing: true, fingerprint } };
   }
-  const dir = resolveTaskWorktreePath(realRepo, worktreePath);
-  if (!fs.existsSync(dir)) return { ...nothing, missing: true };
-  try {
-    await assertTaskWorktree(realRepo, dir);
-  } catch {
-    return { ...nothing, problem: 'this folder is not this task’s worktree' };
-  }
-  if (mergedHead === null || !SHA.test(mergedHead)) return { ...nothing, problem: 'no merged commit to compare it with' };
+  if (mergedHead === null || !SHA.test(mergedHead)) return problem('no merged commit to compare it with');
+  const { dir, token } = identity;
   try {
     const head = (await run(['rev-parse', '--verify', 'HEAD^{commit}'], dir)).trim();
     const status = await fullStatus(dir);
     const commitCount = Number((await run(['rev-list', '--count', 'HEAD', '--not', mergedHead], dir)).trim());
     const log = await run(['log', `--max-count=${WORKTREE_LIST_LIMITS.maxCommits}`, '--format=%H %s', 'HEAD', '--not', mergedHead], dir);
     const entries = status.split('\0').filter((e) => e.length > 3);
-    return {
+    const contents: WorktreeContents = {
       ...nothing,
       files: entries
         .map((e) => ({ path: e.slice(3), state: e.startsWith('??') ? ('untracked' as const) : ('changed' as const) }))
@@ -93,12 +93,18 @@ export async function describeTaskWorktree(repoPath: string, worktreePath: strin
       fileCount: entries.length,
       commits: log.split('\n').filter(Boolean).map((l) => ({ sha: l.slice(0, l.indexOf(' ')), subject: l.slice(l.indexOf(' ') + 1) })),
       commitCount,
-      fingerprint: crypto.createHash('sha256').update(`${head}\0${mergedHead}\0${status}`).digest('hex'),
+      fingerprint: fingerprintOf([token, head, mergedHead, status]),
     };
+    return { identity, contents };
   } catch (err) {
-    if (err instanceof Unchecked) return { ...nothing, problem: `it could not be checked: ${err.message}` };
+    if (err instanceof Unchecked) return problem(`it could not be checked: ${err.message}`);
     throw err;
   }
+}
+
+/** What is in a task's worktree that merging `mergedHead` did not keep. The lists are bounded, the counts are not. */
+export async function describeTaskWorktree(worktree: TaskWorktree, mergedHead: string | null): Promise<WorktreeContents> {
+  return (await inspect(worktree, mergedHead)).contents;
 }
 
 /** Why a worktree with these contents stays; null when nothing in it would be lost. */
@@ -111,27 +117,50 @@ function reasonToKeep({ fileCount, commitCount, problem }: WorktreeContents): st
   return parts.length > 0 ? parts.join(', ') : null;
 }
 
+/** Has git remove exactly what was inspected, if that is still what is there. Null when it is gone, or why it is not. */
+async function take(worktree: TaskWorktree, { identity, contents }: Inspection, args: readonly string[]): Promise<string | null> {
+  assert(contents.problem === null && identity.state !== 'other', 'WORKTREE_NOT_VERIFIED', contents.problem ?? '');
+  const { repo, dir } = identity;
+  if (identity.state === 'missing') {
+    if (fs.lstatSync(dir, { throwIfNoEntry: false })) return 'something is in its place now';
+    if (!identity.registered) return null;
+  } else if (worktree.branch === null || identityToken(repo, dir, worktree.branch) !== identity.token) {
+    return 'this folder is not this task’s worktree any more';
+  }
+  // Only this one's registration: another worktree may just not be there right now.
+  const res = await git(['-c', 'status.showUntrackedFiles=all', 'worktree', 'remove', ...(identity.state === 'missing' ? [] : args), dir], repo);
+  if (res.code !== 0) return said(res);
+  return fs.existsSync(dir) ? 'git left files in it' : null;
+}
+
 /**
  * Removes a merged task's worktree, unless something would be lost with it: a change, an untracked file, or a commit
  * that `mergedHead` does not contain. Files the repo ignores go with it. What git refuses to remove stays too.
  */
-export async function removeTaskWorktree(repoPath: string, worktreePath: string, mergedHead: string | null): Promise<WorktreeRemoval> {
-  const contents = await describeTaskWorktree(repoPath, worktreePath, mergedHead);
-  const why = contents.missing ? null : reasonToKeep(contents);
+export async function removeTaskWorktree(worktree: TaskWorktree, mergedHead: string | null): Promise<WorktreeRemoval> {
+  const { contents } = await inspect(worktree, mergedHead);
+  const why = reasonToKeep(contents);
   if (why !== null) return { removed: false, files: contents.fileCount, commits: contents.commitCount, why };
-  const { realRepo } = resolveWorktreesRoot(repoPath, { create: false });
-  const dir = resolveTaskWorktreePath(realRepo, worktreePath);
-  // Only this one's registration: another worktree may just not be there right now.
-  const res = await git(['-c', 'status.showUntrackedFiles=all', 'worktree', 'remove', dir], realRepo);
-  if (contents.missing || (res.code === 0 && !fs.existsSync(dir))) return { removed: true };
-  return { removed: false, files: 0, commits: 0, why: res.code === 0 ? 'git left files in it' : said(res) };
+  // Once more, right before git is called.
+  const now = await inspect(worktree, mergedHead);
+  const kept = now.contents.fingerprint === contents.fingerprint ? await take(worktree, now, []) : 'it changed while it was looked at';
+  return kept === null ? { removed: true } : { removed: false, files: 0, commits: 0, why: kept };
 }
 
-/** Removes a worktree with everything in it. For a person who was shown what that is. */
-export async function forceRemoveTaskWorktree(repoPath: string, worktreePath: string): Promise<void> {
-  const { realRepo } = resolveWorktreesRoot(repoPath, { create: false });
-  const dir = resolveTaskWorktreePath(realRepo, worktreePath);
-  if (fs.existsSync(dir)) await assertTaskWorktree(realRepo, dir);
-  const res = await git(['worktree', 'remove', '--force', dir], realRepo);
-  assert(!fs.existsSync(dir), 'WORKTREE_REMOVE_FAILED', `The worktree could not be removed: ${said(res)}`);
+/**
+ * Removes a worktree with everything in it, for a person who was shown what that is (`fingerprint`, of
+ * {@link describeTaskWorktree}). What cannot be proved to be the task's own, or could not be inspected, stays.
+ */
+export async function forceRemoveTaskWorktree(worktree: TaskWorktree, mergedHead: string | null, fingerprint: string): Promise<WorktreeContents> {
+  const found = await inspect(worktree, mergedHead);
+  const { contents } = found;
+  assert(contents.problem === null, 'WORKTREE_NOT_VERIFIED', `The worktree is not removed: ${contents.problem}`);
+  assert(
+    fingerprint !== '' && contents.fingerprint === fingerprint,
+    'WORKTREE_CHANGED',
+    'The worktree changed since it was listed. Look at what would be lost again.',
+  );
+  const kept = await take(worktree, found, ['--force']);
+  assert(kept === null, 'WORKTREE_NOT_VERIFIED', `The worktree is not removed: ${kept}`);
+  return contents;
 }

@@ -35,9 +35,11 @@ export function RemoveWorktree({ taskId, onClose }: { taskId: string; onClose: (
         <ErrorNotice message={error} />
         <ModalFooter>
           <Button onClick={onClose}>Cancel</Button>
-          <Button variant="danger" disabled={pending || loading || contents === null} onClick={() => contents && void remove(contents.fingerprint)}>
-            {pending ? 'Removing…' : 'Remove worktree'}
-          </Button>
+          {contents?.problem == null && (
+            <Button variant="danger" disabled={pending || loading || contents === null} onClick={() => contents && void remove(contents.fingerprint)}>
+              {pending ? 'Removing…' : 'Remove worktree'}
+            </Button>
+          )}
         </ModalFooter>
       </div>
     </Modal>
@@ -46,7 +48,7 @@ export function RemoveWorktree({ taskId, onClose }: { taskId: string; onClose: (
 
 function Contents({ contents: { files, fileCount, commits, commitCount, missing, problem } }: { contents: WorktreeContents }) {
   if (missing) return <p className="text-xs text-[var(--ink-3)]">Its folder is gone already; only its record is left.</p>;
-  if (problem !== null) return <p className="text-xs text-[var(--draft)]">What it holds cannot be told: {problem}</p>;
+  if (problem !== null) return <p className="text-xs text-[var(--draft)] [overflow-wrap:anywhere]">It can’t be removed from here: {problem}</p>;
   if (fileCount + commitCount === 0) return <p className="text-xs text-[var(--ink-3)]">Nothing in it would be lost.</p>;
   return (
     <>

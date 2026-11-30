@@ -22,6 +22,7 @@ import {
   removeTaskWorktree,
   revParse,
   type GitHubClient,
+  type TaskWorktree,
 } from '#git';
 import type { Store } from '#store';
 import type { PreviewManager } from './preview.ts';
@@ -159,28 +160,21 @@ export class TaskMerger {
     const task = this.requireTask(taskId);
     if (task.worktreePath === null) return null;
     try {
-      return await describeTaskWorktree(this.requireProject(task.projectId).repoPath, task.worktreePath, task.headSha);
+      return await describeTaskWorktree(this.worktreeOf(task, task.worktreePath), task.headSha);
     } catch (err) {
       return { files: [], fileCount: 0, commits: [], commitCount: 0, missing: false, problem: reason(err), fingerprint: '' };
     }
   }
 
-  /** Removes a merged task's worktree with everything in it. `fingerprint`: what the person was shown it holds. */
-  async removeWorktree(taskId: string, fingerprint: string | null): Promise<Task> {
+  /** Removes a merged task's worktree with everything in it. `fingerprint`: of what the person was shown it holds. */
+  async removeWorktree(taskId: string, fingerprint: string): Promise<Task> {
     const { status } = this.requireTask(taskId);
     assert(status === 'merged', 'TASK_NOT_MERGED', `The worktree of a task that is ${status} holds its work; only a merged task's can be removed`);
     return this.lock(taskId, async () => {
       const task = this.requireTask(taskId);
       if (task.worktreePath === null) return task;
-      const { repoPath } = this.requireProject(task.projectId);
       await this.deps.previews?.stop(taskId);
-      const contents = await describeTaskWorktree(repoPath, task.worktreePath, task.headSha);
-      assert(
-        fingerprint === null || contents.missing || contents.fingerprint === fingerprint,
-        'WORKTREE_CHANGED',
-        'The worktree changed since it was listed. Look at what would be lost again.',
-      );
-      await forceRemoveTaskWorktree(repoPath, task.worktreePath);
+      const contents = await forceRemoveTaskWorktree(this.worktreeOf(task, task.worktreePath), task.headSha, fingerprint);
       this.store.transaction(() => {
         this.store.updateTask(taskId, { worktreePath: null });
         this.dropStep(taskId, 'worktree');
@@ -405,7 +399,7 @@ export class TaskMerger {
       if (task.worktreePath === null) return this.dropStep(task.id, 'worktree');
       // The app preview runs from it.
       await this.deps.previews?.stop(task.id);
-      const result = await removeTaskWorktree(project.repoPath, task.worktreePath, task.headSha);
+      const result = await removeTaskWorktree({ repoPath: project.repoPath, worktreePath: task.worktreePath, branch: task.branch }, task.headSha);
       this.point('worktree:acted');
       this.store.transaction(() => {
         if (result.removed) this.store.updateTask(task.id, { worktreePath: null });
@@ -462,6 +456,10 @@ export class TaskMerger {
       const task = this.store.getTask(taskId);
       if (task) this.deps.onTaskUpdated(task.projectId, taskId);
     }
+  }
+
+  private worktreeOf(task: Task, worktreePath: string): TaskWorktree {
+    return { repoPath: this.requireProject(task.projectId).repoPath, worktreePath, branch: task.branch };
   }
 
   private point(point: MergePoint): void {

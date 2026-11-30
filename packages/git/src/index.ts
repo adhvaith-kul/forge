@@ -23,6 +23,7 @@ export {
   type WorktreeInfo,
 } from './repo.ts';
 export { describeTaskWorktree, forceRemoveTaskWorktree, removeTaskWorktree, type WorktreeRemoval } from './worktree-removal.ts';
+export { worktreeIdentity, type TaskWorktree } from './worktree-identity.ts';
 export { GitHubClient, type PullRequestResult, type PullRequestStatus } from './github.ts';
 export {
   MAX_MEMORY_MD_BYTES,

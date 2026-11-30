@@ -484,12 +484,12 @@ on('local', 'a worktree that holds something stays after the merge, says why, an
   assert.equal((await f.send(`/api/tasks/${f.taskId}/worktree/remove`, { force: true })).status, 200, 'gone already');
 });
 
-on('local', 'a commit made after the review keeps the worktree', async (f) => {
+on('local', 'a worktree that is not on its branch any more stays', async (f) => {
   await git(f.wt.worktreePath, 'checkout', '-q', '--detach');
   fs.writeFileSync(path.join(f.wt.worktreePath, 'a.txt'), 'later\n');
   await git(f.wt.worktreePath, 'commit', '-q', '-am', 'later');
   assert.equal((await f.merge()).status, 200);
-  assert.equal(f.events('worktree_kept')[0]!.text, 'Worktree kept: 1 commit that is not merged');
+  assert.equal(f.events('worktree_kept')[0]!.text, `Worktree kept: the worktree there is not on ${f.wt.branch}`);
   assert.equal(await git(f.wt.worktreePath, 'log', '-1', '--format=%s'), 'later');
 });
 
