@@ -2,7 +2,16 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type FormEvent } from 'react';
 import { ArrowUp } from 'lucide-react';
 import type { Project } from '#shared';
-import { getComposerDraft, newClientId, setComposerDraft, subscribeComposerDrafts, type ComposerTarget } from '../../shell/composerDrafts.ts';
+import {
+  EMPTY_COMPOSER,
+  dropComposerDraft,
+  getComposerDraft,
+  newClientId,
+  setComposerDraft,
+  subscribeComposerDrafts,
+  type ComposerDraft,
+  type ComposerTarget,
+} from '../../shell/composerDrafts.ts';
 import type { OutgoingMessage } from '../../shell/studioRequests.ts';
 import { FamilyIcon, PROVIDER_FAMILY } from '../BrandIcons.tsx';
 import { Tooltip, cn, focusRing } from '../ui/index.ts';
@@ -13,6 +22,12 @@ const RECIPIENTS: Array<{ role: ComposerTarget; label: string }> = [
   { role: 'architect', label: 'Architect' },
   { role: 'designer', label: 'Designer' },
 ];
+/** A side chat's message box before anything was written in it. */
+const EMPTY_FOR: Record<ComposerTarget, ComposerDraft> = {
+  pm: { text: '', targets: ['pm'] },
+  architect: { text: '', targets: ['architect'] },
+  designer: { text: '', targets: ['designer'] },
+};
 /** Below this width the chips' models move to their tooltips (the `@max-[560px]` container rule). */
 const NARROW_PX = 560;
 const MAX_HEIGHT_PX = 220;
@@ -22,25 +37,30 @@ function nameList(names: string[]): string {
   return names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
 }
 
-/** The message box: text, recipients, send. The unsent message belongs to its initiative. */
+/** The message box: text, recipients, send. The unsent message belongs to its thread (an initiative or a side chat). */
 export function MessageBox({
-  initiativeId,
+  threadId,
   project,
   running,
   onSend,
   focusSeq,
+  single,
 }: {
-  initiativeId: string;
+  threadId: string;
   project: Project;
   /** A reply is on its way: nothing can be sent until it is there. */
   running: boolean;
   /** Resolves to whether the message is stored (its replies may still have failed). */
-  onSend: (initiativeId: string, message: OutgoingMessage) => Promise<boolean>;
+  onSend: (threadId: string, message: OutgoingMessage) => Promise<boolean>;
   /** Each new value focuses the message box. */
   focusSeq: number;
+  /** Exactly one recipient: `role`, or another one picked here while it is not `fixed`. */
+  single?: { role: ComposerTarget; fixed: boolean };
 }) {
-  const draft = useSyncExternalStore(subscribeComposerDrafts, () => getComposerDraft(initiativeId));
-  const { text, targets } = draft;
+  const empty = single ? EMPTY_FOR[single.role] : EMPTY_COMPOSER;
+  const draft = useSyncExternalStore(subscribeComposerDrafts, () => getComposerDraft(threadId, empty));
+  const { text } = draft;
+  const targets = single?.fixed ? empty.targets : draft.targets;
   const formRef = useRef<HTMLFormElement>(null);
   const ref = useRef<HTMLTextAreaElement>(null);
   const seenFocus = useRef(focusSeq);
@@ -72,20 +92,26 @@ export function MessageBox({
     });
   }, [focusSeq]);
 
+  function keep(next: ComposerDraft) {
+    // A side chat with nothing written keeps nothing: there may be many, and drafts are bounded.
+    if (single && next.text === '' && next.targets[0] === single.role) dropComposerDraft(threadId);
+    else setComposerDraft(threadId, next);
+  }
+
   function toggle(role: ComposerTarget) {
-    const next = targets.includes(role) ? targets.filter((x) => x !== role) : [...targets, role];
-    if (next.length > 0) setComposerDraft(initiativeId, { text, targets: next });
+    const next = single ? [role] : targets.includes(role) ? targets.filter((x) => x !== role) : [...targets, role];
+    if (next.length > 0) keep({ text, targets: next });
   }
 
   function submit(e?: FormEvent) {
     e?.preventDefault();
     if (running || !text.trim()) return;
     const clientId = draft.clientId ?? newClientId();
-    setComposerDraft(initiativeId, { text: '', targets });
-    void onSend(initiativeId, { text: text.trim(), targets, clientId }).then((stored) => {
+    keep({ text: '', targets });
+    void onSend(threadId, { text: text.trim(), targets, clientId }).then((stored) => {
       // Not sent as far as we know: give the text back, unless something new was typed meanwhile. Sent again
       // unchanged it is the same message, so it is never stored twice.
-      if (!stored && getComposerDraft(initiativeId).text === '') setComposerDraft(initiativeId, { text, targets, clientId });
+      if (!stored && getComposerDraft(threadId).text === '') setComposerDraft(threadId, { text, targets, clientId });
     });
   }
 
@@ -99,7 +125,7 @@ export function MessageBox({
         ref={ref}
         rows={2}
         value={text}
-        onChange={(e) => setComposerDraft(initiativeId, { text: e.target.value, targets })}
+        onChange={(e) => keep({ text: e.target.value, targets })}
         onKeyDown={(e) => {
           if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
             e.preventDefault();
@@ -111,8 +137,8 @@ export function MessageBox({
         className="block max-h-[220px] w-full resize-none bg-transparent px-4 pb-1 pt-3 text-[14px] leading-[22px] text-[var(--ink)] placeholder:text-[var(--ink-3)] focus:outline-none"
       />
       <div className="flex h-10 items-center justify-between gap-2 px-2 pb-1.5">
-        <div role="group" aria-label="Recipients" className="flex min-w-0 items-center gap-1">
-          {RECIPIENTS.map(({ role, label }) => {
+        <div role="group" aria-label={single ? 'Recipient' : 'Recipients'} className="flex min-w-0 items-center gap-1">
+          {RECIPIENTS.filter(({ role }) => !single?.fixed || role === single.role).map(({ role, label }) => {
             const on = targets.includes(role);
             const cfg = project.settings.roles?.[role];
             const model = cfg?.model ?? 'Model not set';
@@ -122,9 +148,11 @@ export function MessageBox({
                   type="button"
                   aria-pressed={on}
                   aria-label={`${label}, ${model}`}
-                  onClick={() => toggle(role)}
+                  // Fixed: says who answers, and (narrow) which model; there is nothing to switch.
+                  aria-disabled={single?.fixed || undefined}
+                  onClick={() => !single?.fixed && toggle(role)}
                   className={cn(
-                    'inline-flex h-7 min-w-0 items-center gap-1.5 rounded-full px-2 text-[12px] transition-colors',
+                    'inline-flex h-7 min-w-0 items-center gap-1.5 rounded-full px-2 text-[12px] transition-colors aria-disabled:cursor-default',
                     focusRing,
                     on ? 'bg-[var(--sel-bg)] text-[var(--ink)]' : 'text-[var(--ink-3)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink-2)]',
                   )}

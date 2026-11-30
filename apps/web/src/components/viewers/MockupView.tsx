@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Maximize2 } from 'lucide-react';
+import { BookOpen } from 'lucide-react';
 import type { MockupScreen } from '#shared';
 import { api } from '../../api.ts';
 import { Badge, Button, Tooltip, cn } from '../ui/index.ts';
@@ -12,11 +12,14 @@ export function MockupView({
   mockup,
   variant,
   onRefresh,
+  readOnly = false,
   onOpenFull,
 }: {
   mockup: MockupScreen;
   variant: 'page' | 'panel';
   onRefresh: () => void;
+  /** Shown elsewhere on screen with its actions. */
+  readOnly?: boolean;
   onOpenFull?: () => void;
 }) {
   const page = variant === 'page';
@@ -44,7 +47,7 @@ export function MockupView({
         <Badge tone={mockup.approved ? 'approved' : 'draft'} mono>
           v{mockup.version} {mockup.approved ? 'approved' : 'draft'}
         </Badge>
-        {!mockup.approved && (
+        {!mockup.approved && !readOnly && (
           <Button
             size="sm"
             variant="primary"
@@ -62,7 +65,7 @@ export function MockupView({
         {!page && onOpenFull && (
           <Tooltip label="Open in Blueprint">
             <Button variant="ghost" size="icon-sm" aria-label="Open in Blueprint" onClick={onOpenFull}>
-              <Maximize2 />
+              <BookOpen />
             </Button>
           </Tooltip>
         )}

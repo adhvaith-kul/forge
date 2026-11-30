@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type FormEvent } from 'react';
-import { ArrowDown, ArrowRight, Check, ChevronRight, CircleAlert, Lock, Plus, Sparkles } from 'lucide-react';
+import { ArrowRight, Check, ChevronRight, CircleAlert, Lock, Plus, Sparkles } from 'lucide-react';
 import type {
   InboxItem,
   Initiative,
@@ -14,9 +14,8 @@ import type {
 import { api } from '../../api.ts';
 import { liveStore, useLive, useServerEvents } from '../../live.ts';
 import { PROVIDER_FAMILY } from '../BrandIcons.tsx';
+import { ChatThread, ThreadFailure } from '../chat/ChatThread.tsx';
 import { MessageBox } from '../chat/MessageBox.tsx';
-import { AgentMessage, LiveTurnRow, UserMessage } from '../chat/Timeline.tsx';
-import { useFollow } from '../chat/useFollow.ts';
 import { Modal, ModalFooter } from '../Modal.tsx';
 import { PanelLayout, PanelToggle, SidePanel } from '../panel/SidePanel.tsx';
 import { planSurface, scopeSurface, sessionSurface, specSurface } from '../../panel/panelState.ts';
@@ -154,7 +153,6 @@ export function StudioView({
   /** The plan is read-only while an agent writes it or its approval is on the way (the server refuses edits too). */
   const planBusy = request?.kind === 'approve' || request?.kind === 'structured' || turns.some((t) => t.kind === 'structured');
   const busy = request !== null || turns.length > 0;
-  const { scrollRef, contentRef, following, scrollToBottom, hold } = useFollow(base?.id ?? null);
   /** The initiative on screen; null once this view is gone. */
   const currentId = useRef<string | null>(null);
   useLayoutEffect(() => {
@@ -304,8 +302,9 @@ export function StudioView({
     if (!selected) return;
     setComposerDraft(selected.id, { text, targets: [target] });
     setFocusComposer((n) => n + 1);
-    // Below xl the panel is a sheet over the composer.
+    // Below xl the panel is a sheet over the composer; maximized, it hides it.
     if (!isWide()) handle?.setOpen(false);
+    panel?.setMaximized(false);
   }
 
   function approve() {
@@ -328,6 +327,7 @@ export function StudioView({
 
   return (
     <PanelLayout
+      host={selected ? panel : null}
       panel={
         selected &&
         panel && (
@@ -377,57 +377,19 @@ export function StudioView({
 
             <PhaseBar initiative={selected} busy={busy} onPhase={setPhase} onHasUi={setHasUi} />
 
-            <div className="relative min-h-0 flex-1">
-              <div ref={scrollRef} className="h-full overflow-y-auto px-5">
-                <div ref={contentRef} className="mx-auto w-full max-w-[46rem] space-y-7 pb-8 pt-8">
-                  <IntentHeader initiative={selected} />
-                  {messages.map((m) =>
-                    m.authorKind === 'human' ? (
-                      <UserMessage key={m.id} text={m.text} message={m} />
-                    ) : (
-                      <AgentMessage
-                        key={m.id}
-                        message={m}
-                        project={project}
-                        canInspect={(sessionId) => handle !== null && sessionIds.has(sessionId)}
-                        onInspect={(sessionId) => handle?.open(sessionSurface(sessionId))}
-                        onOpenPlan={(tab) => handle?.open(tab === 'scope' ? scopeSurface(selected.id) : specSurface(selected.id))}
-                        onFold={hold}
-                      />
-                    ),
-                  )}
-                  {request?.message && !request.stored && <UserMessage text={request.message.text} />}
-                  {turns.map((t) => (
-                    <LiveTurnRow key={t.turnId} {...t} project={project} model={authorModel(project, t.authorId)} />
-                  ))}
-                  {/* Sent, but no turn announced yet (or the event stream is down). */}
-                  {request !== null && request.kind !== 'approve' && request.authorId !== null && !request.turnSeen && turns.length === 0 && (
-                    <LiveTurnRow
-                      turnId={null}
-                      authorId={request.authorId}
-                      kind={request.kind}
-                      startedAt={request.startedAt}
-                      project={project}
-                      model={authorModel(project, request.authorId)}
-                    />
-                  )}
-                </div>
-              </div>
-              {!following && (
-                <div className="pointer-events-none absolute inset-x-0 bottom-2 flex justify-center">
-                  <Tooltip label="Scroll to bottom" side="top">
-                    <Button
-                      size="icon"
-                      className="pointer-events-auto !rounded-full shadow-[var(--shadow-pop)] [&_svg]:size-4"
-                      aria-label="Scroll to bottom"
-                      onClick={scrollToBottom}
-                    >
-                      <ArrowDown />
-                    </Button>
-                  </Tooltip>
-                </div>
-              )}
-            </div>
+            <ChatThread
+              threadId={selected.id}
+              header={<IntentHeader initiative={selected} />}
+              messages={messages}
+              turns={turns}
+              request={request}
+              project={project}
+              store={liveStore}
+              modelOf={(authorId) => authorModel(project, authorId)}
+              canInspect={(sessionId) => handle !== null && sessionIds.has(sessionId)}
+              onInspect={(sessionId) => handle?.open(sessionSurface(sessionId))}
+              onOpenPlan={(tab) => handle?.open(tab === 'scope' ? scopeSurface(selected.id) : specSurface(selected.id))}
+            />
 
             <div className="shrink-0 px-5 pb-4">
               <div className="mx-auto w-full max-w-[46rem]">
@@ -451,28 +413,13 @@ export function StudioView({
                     <span>Plan edits not saved: {edits.error}</span>
                   </Notice>
                 )}
-                {failure !== null && unanswered !== null ? (
-                  <Notice
-                    tone="danger"
-                    role="alert"
-                    className="mb-2"
-                    action={
-                      <span className="flex gap-1">
-                        <Button variant="ghost" size="sm" className="-my-1 h-6" disabled={busy} onClick={() => void send(selected.id, unanswered)}>
-                          Retry
-                        </Button>
-                        <Button variant="ghost" size="sm" className="-my-1 h-6" onClick={() => requests.dismiss(selected.id)}>
-                          Dismiss
-                        </Button>
-                      </span>
-                    }
-                  >
-                    <CircleAlert className="mt-px" />
-                    <span>No reply: {failure}</span>
-                  </Notice>
-                ) : (
-                  <ErrorNotice className="mb-2" message={failure} onDismiss={() => requests.dismiss(selected.id)} />
-                )}
+                <ThreadFailure
+                  failure={failure}
+                  unanswered={unanswered}
+                  busy={busy}
+                  onRetry={(message) => void send(selected.id, message)}
+                  onDismiss={() => requests.dismiss(selected.id)}
+                />
                 {!inBuild && (
                   <PhaseActions
                     initiative={selected}
@@ -498,7 +445,7 @@ export function StudioView({
                     }
                   />
                 )}
-                <MessageBox key={selected.id} initiativeId={selected.id} project={project} running={busy} onSend={send} focusSeq={focusComposer} />
+                <MessageBox key={selected.id} threadId={selected.id} project={project} running={busy} onSend={send} focusSeq={focusComposer} />
               </div>
             </div>
           </>
