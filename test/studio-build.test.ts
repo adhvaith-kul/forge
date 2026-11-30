@@ -49,7 +49,7 @@ test('Full lifecycle: Studio Deepen → Axiomatic Challenge → Plan → Build �
     assert.equal(challenged.report.matrixType, 'lower_triangular');
     assert.ok(challenged.report.axiomaticMatrix.length >= 2);
 
-    const approved = studio.approveInitiative(ini.id);
+    const approved = studio.approveInitiative(ini.id, store.getInitiative(ini.id)!.planRevision);
     assert.equal(approved.initiative.status, 'approved');
     assert.equal(approved.tasks.length, 1);
 

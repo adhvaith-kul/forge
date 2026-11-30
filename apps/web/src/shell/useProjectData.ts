@@ -28,13 +28,15 @@ export interface ProjectData {
   inbox: InboxItem[];
   docs: BlueprintDoc[];
   mockups: MockupScreen[];
+  /** Approved Blueprint files that are not in the repo yet. */
+  pendingFiles: number;
   sessions: ContextSnapshot[];
   /** Every initiative's side chats, last used first. */
   sideChats: SideChat[];
   observability: ProjectObservabilitySummary | null;
 }
 
-const NO_DATA: ProjectData = { initiatives: [], tasks: [], inbox: [], docs: [], mockups: [], sessions: [], sideChats: [], observability: null };
+const NO_DATA: ProjectData = { initiatives: [], tasks: [], inbox: [], docs: [], mockups: [], pendingFiles: 0, sessions: [], sideChats: [], observability: null };
 
 async function fetchProjectData(projectId: string): Promise<{ data: ProjectData; turns: Turn[]; sideTurns: SideTurn[] }> {
   const [ini, task, ibx, bp, ses, obs] = await Promise.all([
@@ -52,6 +54,7 @@ async function fetchProjectData(projectId: string): Promise<{ data: ProjectData;
       inbox: ibx.items,
       docs: bp.docs,
       mockups: bp.mockups,
+      pendingFiles: bp.pendingFiles,
       sessions: ses.sessions,
       sideChats: ini.sideChats,
       observability: obs.summary,

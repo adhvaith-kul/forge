@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { assert, assertMemoryWithinCap, type BlueprintDoc, type BlueprintKind } from '#shared';
+import { assert, assertMemoryWithinCap, blueprintFile, blueprintFileOf, type BlueprintDoc, type BlueprintKind } from '#shared';
 import { assertRealPathInside, assertSafeRelativeDir, isWithin } from './paths.ts';
 
 export { MAX_MEMORY_MD_BYTES } from '#shared';
@@ -18,15 +18,10 @@ export function resolveBlueprintRoot(repoPath: string, blueprintDir: string): { 
 
 export function blueprintFilePath(repoPath: string, blueprintDir: string, kind: BlueprintKind, slug: string): string {
   assertSafeRelativeDir(blueprintDir, 'BLUEPRINT_PATH_ESCAPE', 'blueprintDir');
-  const safeSlug = slug.replace(/[^a-z0-9-_]/gi, '-').toLowerCase();
-  const root = path.resolve(repoPath, blueprintDir);
-  if (kind === 'memory') return path.join(root, 'memory.md');
-  if (kind === 'map') return path.join(root, 'map.md');
-  if (kind === 'decisions') return path.join(root, 'decisions.md');
-  return path.join(root, kind, `${safeSlug}.md`);
+  return path.join(path.resolve(repoPath, blueprintDir), blueprintFile(kind, slug));
 }
 
-type RepoDoc = Pick<BlueprintDoc, 'kind' | 'slug' | 'title' | 'content' | 'version' | 'approvedVersion'>;
+type RepoDoc = Pick<BlueprintDoc, 'kind' | 'slug' | 'title' | 'content' | 'version' | 'approvedVersion'> & Partial<Pick<BlueprintDoc, 'repoFilePath'>>;
 
 /** A Blueprint file ready to be put in place. */
 export interface StagedBlueprintFile {
@@ -46,7 +41,7 @@ export function stageBlueprintFile(repoPath: string, blueprintDir: string, doc: 
   if (doc.kind === 'memory') assertMemoryWithinCap(doc.content);
 
   const { realRepo, root } = resolveBlueprintRoot(repoPath, blueprintDir);
-  const target = assertRealPathInside(root, blueprintFilePath(realRepo, blueprintDir, doc.kind, doc.slug), 'BLUEPRINT_PATH_ESCAPE');
+  const target = assertRealPathInside(root, path.join(root, blueprintFileOf({ ...doc, repoFilePath: doc.repoFilePath ?? null })), 'BLUEPRINT_PATH_ESCAPE');
 
   fs.mkdirSync(path.dirname(target), { recursive: true });
   // Re-prove after mkdir (closes a swap-in-a-symlink race on the parent) and refuse to write through a link.

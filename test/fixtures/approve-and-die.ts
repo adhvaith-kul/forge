@@ -29,5 +29,5 @@ fs.renameSync = (from, to) => {
   if (step === 'after-rename') die();
 };
 
-studio.approveInitiative(initiativeId);
+studio.approveInitiative(initiativeId, store.getInitiative(initiativeId)!.planRevision);
 process.exit(3); // it should have died

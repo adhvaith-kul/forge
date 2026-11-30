@@ -502,6 +502,7 @@ export function App() {
                 project={project}
                 docs={docs}
                 mockups={mockups}
+                pendingFiles={data.pendingFiles}
                 selectedId={blueprintSelected}
                 panel={panelHost}
                 onNewDoc={() => docForm.show(project.id)}
@@ -555,7 +556,9 @@ export function App() {
             key={docForm.state.session.seq}
             open={docForm.state.open}
             projectId={docForm.state.session.projectId}
+            docs={docForm.state.session.projectId === projectId ? docs : []}
             onClose={() => docForm.close(docForm.state!.session)}
+            onOpenDoc={(docId) => select('blueprint', docKey(docId))}
             onCreated={(doc) => {
               if (stillOpen(docForm)) select('blueprint', docKey(doc.id));
               refreshAll();

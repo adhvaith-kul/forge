@@ -33,9 +33,17 @@ export function createVerificationDrafts() {
       const text = shown(initiativeId, value).trim();
       return text !== '' && text !== value.trim() ? text : null;
     },
-    keep(initiativeId: string, text: string, base: string): void {
-      putBounded(drafts, initiativeId, { text, base }, MAX_DRAFTS);
+    /** What was typed while `value` was the saved one. An edit stays one of the value it was begun on. */
+    keep(initiativeId: string, text: string, value: string): void {
+      const draft = drafts.get(initiativeId);
+      const begun = draft !== undefined && draft.text.trim() !== draft.base.trim();
+      putBounded(drafts, initiativeId, { text, base: begun ? draft.base : value }, MAX_DRAFTS);
       emit();
+    },
+    /** There is an edit, and another value was saved since it was begun. */
+    overtaken(initiativeId: string, value: string): boolean {
+      const draft = drafts.get(initiativeId);
+      return draft !== undefined && this.unsaved(initiativeId, value) !== null && draft.base.trim() !== value.trim();
     },
     drop(initiativeId: string): void {
       if (drafts.delete(initiativeId)) emit();

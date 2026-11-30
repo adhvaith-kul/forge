@@ -4,14 +4,13 @@ import type {
   InboxItem,
   Initiative,
   InitiativePhase,
-  InitiativePlanPatch,
   InitiativeStatus,
   ModelFamily,
   Project,
   ProviderKind,
   StudioMessage,
 } from '#shared';
-import { api } from '../../api.ts';
+import { ApiError, api } from '../../api.ts';
 import { liveStore, useLive, useServerEvents } from '../../live.ts';
 import { PROVIDER_FAMILY } from '../BrandIcons.tsx';
 import { announceNew } from '../chat/announce.ts';
@@ -20,13 +19,13 @@ import { MessageBox } from '../chat/MessageBox.tsx';
 import { Modal, ModalFooter } from '../Modal.tsx';
 import { PanelLayout, PanelToggle, SidePanel } from '../panel/SidePanel.tsx';
 import { planSurface, scopeSurface, sessionSurface, specSurface } from '../../panel/panelState.ts';
-import type { ArchitecturePatch, PanelHandle, PanelHost } from '../../panel/types.ts';
+import type { PanelHandle, PanelHost } from '../../panel/types.ts';
 import { isWide } from '../../panel/useWide.ts';
 import { putBounded } from '../../shell/bounded.ts';
 import { callSeqs } from '../../shell/callSeqs.ts';
 import { setComposerDraft } from '../../shell/composerDrafts.ts';
 import { outgoing } from '../../shell/outgoing.ts';
-import { createPlanEdits, withPlanEdits } from '../../shell/planEdits.ts';
+import { canApplyEdits, createPlanEdits, draftEdit, lostEdits, serverPlan, withPlanEdits, type DraftEdit, type PlanEdit } from '../../shell/planEdits.ts';
 import { ReplyFailed, createStudioRequests, type OutgoingMessage } from '../../shell/studioRequests.ts';
 import { mergeMessages } from '../../shell/thread.ts';
 import { verificationDrafts } from '../../shell/verificationDrafts.ts';
@@ -49,7 +48,12 @@ import { ErrorNotice, useGuarded } from './common.tsx';
 import type { AskTarget } from './StudioPlan.tsx';
 
 /** One of each for the whole app, so plan edits and calls in flight outlive this view. */
-const planEdits = createPlanEdits(async (id, patch) => (await api.patchInitiative(id, patch)).initiative);
+const isPlanChanged = (e: unknown) => e instanceof ApiError && e.code === 'PLAN_CHANGED';
+const planEdits = createPlanEdits({
+  save: async (id, patch, planRevision) => (await api.patchInitiative(id, { ...patch, planRevision })).initiative,
+  load: async (id) => (await api.getInitiative(id)).initiative,
+  isChanged: isPlanChanged,
+});
 const requests = createStudioRequests();
 liveStore.onEvent(requests.onEvent);
 liveStore.onEvent((event) => {
@@ -158,6 +162,11 @@ export function StudioView({
   const base = initiatives.find((i) => i.id === selectedId) ?? null;
   const edits = useSyncExternalStore(planEdits.subscribe, () => (base ? planEdits.get(base.id) : null));
   const selected = base && edits ? withPlanEdits(base, edits) : base;
+  /** The saved plan on screen: what an edit or an approval made now is made on. */
+  const shown = base && edits ? serverPlan(base, edits) : base;
+  /** The plan changed elsewhere: the user's unsaved edits wait for what they say. */
+  const changed = edits?.changedFrom != null;
+  const lost = base && edits && changed ? lostEdits(base, edits) : 0;
   const inboxSignal = inbox.map((i) => i.id).join(',');
   const messages = thread !== null && thread.initiativeId === base?.id ? thread.messages : null;
   const decisions = decided !== null && decided.initiativeId === base?.id ? decided.items : [];
@@ -280,7 +289,7 @@ export function StudioView({
     void requests
       .run(id, { kind: 'structured', message: null, authorId }, async () => {
         // The model reads the saved plan, so edits still on their way come first. A failed one is explained above the composer.
-        if (!(await planEdits.flush(id))) return callSeqs.over(id);
+        if (!(await planEdits.flush(id)).saved) return callSeqs.over(id);
         const res = await call(id);
         receiveMessages(id, res.messages);
         planEdits.noteLatest(res.initiative);
@@ -294,25 +303,25 @@ export function StudioView({
       });
   }
 
-  function editPlan(patch: InitiativePlanPatch) {
-    if (selected) planEdits.add(selected.id, patch, onRefresh);
+  function editPlan(edit: PlanEdit) {
+    if (shown) planEdits.add(shown.id, edit, shown, onRefresh);
   }
 
-  function patchDraft(patch: ArchitecturePatch) {
-    if (selected?.architectureDraft) editPlan({ architectureDraft: patch });
+  function editDraft(edit: DraftEdit) {
+    editPlan(draftEdit(edit));
   }
 
   function setPhase(phase: Exclude<InitiativePhase, 'build'>) {
     if (!selected || selected.phase === phase) return;
     followPhase(selected.id, phase, handle && { handle, seq: handle.panel.userActionSeq });
-    editPlan({ phase });
+    editPlan(() => ({ phase }));
   }
 
   function setHasUi(hasUi: boolean) {
     if (!selected) return;
     // Leaving UI/UX on: step back to Architecture so the phase stays valid.
     const phase = !hasUi && selected.phase === 'design' ? ('architecture' as const) : undefined;
-    editPlan({ hasUi, ...(phase ? { phase } : {}) });
+    editPlan(() => ({ hasUi, ...(phase ? { phase } : {}) }));
   }
 
   async function resolveDecision(id: string, optionId: string): Promise<boolean> {
@@ -338,8 +347,8 @@ export function StudioView({
   }
 
   function approve() {
-    if (!selected) return;
-    const id = selected.id;
+    if (!selected || !shown) return;
+    const { id, planRevision } = shown;
     // Text left unsaved while an agent wrote the plan: only its author can say whether it belongs in it.
     if (selected.architectureDraft && verificationDrafts.unsaved(id, selected.architectureDraft.verification) !== null) {
       handle?.open(specSurface(id));
@@ -348,9 +357,17 @@ export function StudioView({
     }
     void requests.run(id, { kind: 'approve', message: null, authorId: null }, async () => {
       // Approval turns the saved plan into tasks: every edit must be saved first, or it stops here.
-      if (!(await planEdits.flush(id))) return;
-      await api.approveInitiative(id);
-      onRefresh();
+      const { saved, revision } = await planEdits.flush(id);
+      if (!saved) return;
+      try {
+        // What was on screen: the plan that was shown, with its edits saved.
+        await api.approveInitiative(id, revision ?? planRevision);
+      } catch (e) {
+        if (!isPlanChanged(e)) throw e;
+        throw new Error('This plan changed in another window. Review it, then approve again.');
+      } finally {
+        onRefresh();
+      }
       // Only for someone still looking at this initiative.
       if (currentId.current === id) onGoToPlan();
     });
@@ -372,7 +389,7 @@ export function StudioView({
             host={panel}
             project={project}
             onRefresh={onRefresh}
-            plan={{ initiative: selected, decisions, onPatchDraft: planBusy ? undefined : patchDraft, onResolveDecision: resolveDecision, onAskWhy: askWhy }}
+            plan={{ initiative: selected, decisions, onEditDraft: planBusy ? undefined : editDraft, onResolveDecision: resolveDecision, onAskWhy: askWhy }}
           />
         )
       }
@@ -397,8 +414,8 @@ export function StudioView({
                       {enabledTasks === 0 && (
                         <span className="hidden text-[11.5px] text-[var(--ink-3)] md:inline">Enable a task to approve</span>
                       )}
-                      <span title={enabledTasks === 0 ? 'Enable at least one proposed task in Spec' : undefined}>
-                        <Button variant="primary" size="sm" disabled={busy || enabledTasks === 0} onClick={approve}>
+                      <span title={changed ? 'Apply or discard your edits first' : enabledTasks === 0 ? 'Enable at least one proposed task in Spec' : undefined}>
+                        <Button variant="primary" size="sm" disabled={busy || changed || enabledTasks === 0} onClick={approve}>
                           <Check />
                           <span className="hidden sm:inline">Approve</span> {enabledTasks} {enabledTasks === 1 ? 'task' : 'tasks'}
                           <ArrowRight className="-mx-0.5" />
@@ -434,6 +451,36 @@ export function StudioView({
 
             <div className="shrink-0 px-5 pb-4">
               <div className="mx-auto w-full max-w-[46rem]">
+                {changed && edits && (
+                  <Notice
+                    tone="draft"
+                    role="alert"
+                    className="mb-2"
+                    action={
+                      <span className="flex gap-1">
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          className="-my-1 h-6"
+                          // The new plan is still loading: nothing is applied to a plan that is not on screen.
+                          disabled={!canApplyEdits(base!, edits)}
+                          onClick={() => planEdits.apply(selected.id, shown!)}
+                        >
+                          Apply my edits
+                        </Button>
+                        <Button variant="ghost" size="sm" className="-my-1 h-6" onClick={() => planEdits.discard(selected.id)}>
+                          Discard
+                        </Button>
+                      </span>
+                    }
+                  >
+                    <CircleAlert className="mt-px" />
+                    <span>
+                      This plan changed in another window
+                      {lost > 0 && ` · ${lost} of your edits ${lost === 1 ? 'changes something that is' : 'change things that are'} no longer in it`}
+                    </span>
+                  </Notice>
+                )}
                 {edits?.error != null && (
                   <Notice
                     tone="danger"

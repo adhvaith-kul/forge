@@ -3,7 +3,7 @@ import { ArrowDown, CircleAlert } from 'lucide-react';
 import type { ModelFamily, Project, RailUpdateMeta, StudioMessage, Turn } from '#shared';
 import type { LiveStore } from '../../live.ts';
 import { announcer } from '../../shell/announcements.ts';
-import { getComposerDraft, subscribeComposerDrafts } from '../../shell/composerDrafts.ts';
+import { composerDrafts, getComposerDraft, subscribeComposerDrafts } from '../../shell/composerDrafts.ts';
 import { outgoing } from '../../shell/outgoing.ts';
 import type { OutgoingMessage, StudioRequest } from '../../shell/studioRequests.ts';
 import { Button, Notice, Tooltip } from '../ui/index.ts';
@@ -63,6 +63,8 @@ export function ChatThread({
 }) {
   const { scrollRef, contentRef, following, scrollToBottom, hold } = useFollow(threadId);
   const unsent = useSyncExternalStore(outgoing.subscribe, outgoing.get).filter((e) => e.threadId === threadId);
+  /** Copies of the draft other windows had when this one was opened. */
+  const copies = useSyncExternalStore(subscribeComposerDrafts, composerDrafts.left).filter((d) => d.threadId === threadId);
   const boxEmpty = useSyncExternalStore(subscribeComposerDrafts, () => getComposerDraft(threadId).text === '');
   const said = useSyncExternalStore(announcer.subscribe, () => announcer.get(threadId));
   const thread = messages ?? NONE;
@@ -129,6 +131,23 @@ export function ChatThread({
               )
             ),
           )}
+          {messages !== null &&
+            copies.map((d) => (
+              <UnsentMessage
+                key={d.rev}
+                text={d.text}
+                edit={{
+                  off: boxEmpty ? null : 'The message box has text',
+                  run: () => {
+                    if (composerDrafts.editLeft(d.rev)) actions.focusBox();
+                  },
+                }}
+                onDiscard={() => {
+                  composerDrafts.discardLeft(d.rev);
+                  actions.focusBox();
+                }}
+              />
+            ))}
           {turns
             .filter((t) => !repliedTurns.has(t.turnId))
             .map((t) => (

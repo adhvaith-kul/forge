@@ -68,7 +68,9 @@ function setup(opts: { crossFamily?: boolean } = {}) {
     title: 'Usage export',
     intent: 'Let users export their usage data as CSV.',
   });
-  return { repo, store, context, runtime, studio, project, initiative, cleanup: () => fs.rmSync(repo, { recursive: true, force: true }) };
+  /** The plan as it is now. */
+  const revision = () => store.getInitiative(initiative.id)!.planRevision;
+  return { repo, store, context, runtime, studio, project, initiative, revision, cleanup: () => fs.rmSync(repo, { recursive: true, force: true }) };
 }
 
 function receiptOf(msg: StudioMessage): TurnReceipt {
@@ -281,7 +283,7 @@ test('Second Opinion on the same family or the simulator is flagged, never prese
 });
 
 test('Plan edits: Apply/Restore cuts, disable tasks, edit Verification; Approve builds only enabled tasks and locks the spec', async () => {
-  const { repo, store, studio, project, initiative, cleanup } = setup();
+  const { repo, store, studio, project, initiative, revision, cleanup } = setup();
   try {
     await studio.draftScope(initiative.id);
     await studio.draftArchitecture(initiative.id);
@@ -303,7 +305,7 @@ test('Plan edits: Apply/Restore cuts, disable tasks, edit Verification; Approve 
         secondOpinion: null,
         model: 'spoofed',
       },
-    });
+    }, revision());
     const nextDraft = edited.architectureDraft!;
     assert.equal(edited.verificationOracle, 'npm test && npx playwright test export.spec.ts', 'Verification has one value');
     assert.ok(nextDraft.secondOpinion, 'Second Opinion cannot be cleared by the client');
@@ -318,7 +320,7 @@ test('Plan edits: Apply/Restore cuts, disable tasks, edit Verification; Approve 
     assert.ok(!spec.content.includes(view.title), 'disabled modules leave the spec');
 
     // Editing verificationOracle directly keeps the draft in sync too.
-    const viaOracle = studio.updateInitiativePlan(initiative.id, { verificationOracle: 'npm test' });
+    const viaOracle = studio.updateInitiativePlan(initiative.id, { verificationOracle: 'npm test' }, revision());
     assert.equal(viaOracle.architectureDraft!.verification, 'npm test');
 
     // Invariants: lower-triangular task order, design phase needs UI, build only via Approve.
@@ -332,12 +334,12 @@ test('Plan edits: Apply/Restore cuts, disable tasks, edit Verification; Approve 
       () =>
         studio.updateInitiativePlan(initiative.id, {
           architectureDraft: { proposedTasks: nextDraft.proposedTasks.map((t) => ({ ...t, enabled: false })) },
-        }) && studio.approveInitiative(initiative.id),
+        }, revision()) && studio.approveInitiative(initiative.id, revision()),
       /NO_ENABLED_TASKS|Enable at least one/,
     );
-    studio.updateInitiativePlan(initiative.id, { architectureDraft: { proposedTasks: nextDraft.proposedTasks } });
+    studio.updateInitiativePlan(initiative.id, { architectureDraft: { proposedTasks: nextDraft.proposedTasks } }, revision());
 
-    const { tasks, initiative: approved } = studio.approveInitiative(initiative.id);
+    const { tasks, initiative: approved } = studio.approveInitiative(initiative.id, revision());
     assert.equal(approved.phase, 'build');
     assert.equal(approved.status, 'approved');
     assert.deepEqual(tasks.map((t) => t.title), [guard.title, core.title], 'only enabled proposed tasks are promoted');
@@ -476,7 +478,7 @@ test('HTTP: pipeline routes, strict PATCH validation, legacy routes, and the see
   const cut = draft.simplicityCuts.find((c) => !c.applied)!;
   const patched = await app.request(
     `/api/initiatives/${funnel.id}`,
-    json('PATCH', { architectureDraft: { simplicityCuts: draft.simplicityCuts.map((c) => (c.id === cut.id ? { ...c, applied: true } : c)) } }),
+    json('PATCH', { architectureDraft: { simplicityCuts: draft.simplicityCuts.map((c) => (c.id === cut.id ? { ...c, applied: true } : c)) }, planRevision: funnel.planRevision }),
   );
   assert.equal(patched.status, 200);
   const { initiative: afterPatch } = (await patched.json()) as { initiative: Initiative };
@@ -511,7 +513,8 @@ test('HTTP: pipeline routes, strict PATCH validation, legacy routes, and the see
   assert.equal((await app.request(`/api/initiatives/${initiative.id}/deepen`, json('POST'))).status, 200);
   assert.equal((await app.request(`/api/initiatives/${initiative.id}/challenge`, json('POST'))).status, 200);
 
-  const approveRes = await app.request(`/api/initiatives/${initiative.id}/approve`, json('POST', {}));
+  const { planRevision } = instance.store.getInitiative(initiative.id)!;
+  const approveRes = await app.request(`/api/initiatives/${initiative.id}/approve`, json('POST', { planRevision }));
   assert.equal(approveRes.status, 200);
   const approved = (await approveRes.json()) as { initiative: Initiative; tasks: unknown[] };
   assert.equal(approved.initiative.phase, 'build');
@@ -558,7 +561,7 @@ function deferred() {
 }
 
 test('While a model call writes the plan, edits, approval and other calls are refused; its late answer undoes nothing', async () => {
-  const { store, studio, runtime, initiative, cleanup } = setup();
+  const { store, studio, runtime, initiative, revision, cleanup } = setup();
   try {
     await studio.draftScope(initiative.id);
     await studio.draftArchitecture(initiative.id);
@@ -567,7 +570,7 @@ test('While a model call writes the plan, edits, approval and other calls are re
     runtime.gate = gate.promise;
     const redraft = studio.draftArchitecture(initiative.id);
 
-    assert.throws(() => studio.approveInitiative(initiative.id), /PLAN_BUSY/);
+    assert.throws(() => studio.approveInitiative(initiative.id, revision()), /PLAN_BUSY/);
     assert.throws(() => studio.updateInitiativePlan(initiative.id, { verificationOracle: 'npm test' }), /PLAN_BUSY/);
     await assert.rejects(studio.draftScope(initiative.id), /PLAN_BUSY/);
     await assert.rejects(studio.runSecondOpinion(initiative.id), /PLAN_BUSY/);
@@ -576,7 +579,7 @@ test('While a model call writes the plan, edits, approval and other calls are re
 
     gate.resolve();
     await redraft;
-    assert.equal(studio.approveInitiative(initiative.id).initiative.phase, 'build');
+    assert.equal(studio.approveInitiative(initiative.id, revision()).initiative.phase, 'build');
     await assert.rejects(studio.draftArchitecture(initiative.id), /INITIATIVE_LOCKED/);
     await assert.rejects(studio.runDeepenPass(initiative.id), /INITIATIVE_LOCKED/);
     await assert.rejects(studio.runChallengePass(initiative.id), /INITIATIVE_LOCKED/);
@@ -604,7 +607,7 @@ test('A failed model call frees the plan, and the Second Opinion inside a draft 
 });
 
 test('A failed approval leaves nothing behind: no tasks, no approved docs, no changed files, no events', async () => {
-  const { store, runtime, repo, project, initiative, cleanup } = setup();
+  const { store, runtime, repo, project, initiative, revision, cleanup } = setup();
   try {
     const events: string[] = [];
     const studio = new StudioService({
@@ -626,7 +629,7 @@ test('A failed approval leaves nothing behind: no tasks, no approved docs, no ch
     // The spec's path is taken by a directory, so one of the two files cannot be written.
     fs.mkdirSync(specFile, { recursive: true });
     events.length = 0;
-    assert.throws(() => studio.approveInitiative(initiative.id), /BLUEPRINT_NOT_FILE|not a regular file/);
+    assert.throws(() => studio.approveInitiative(initiative.id, revision()), /BLUEPRINT_NOT_FILE|not a regular file/);
     assert.equal(store.getInitiative(initiative.id)!.phase, 'architecture');
     assert.equal(store.listTasks(project.id).length, 0);
     assert.equal(store.getBlueprintDoc(design.id)!.approvedVersion, 1);
@@ -640,7 +643,7 @@ test('A failed approval leaves nothing behind: no tasks, no approved docs, no ch
     assert.equal(store.getBlueprintDoc(spec.id)!.approvedVersion, null);
 
     fs.rmdirSync(specFile);
-    const { tasks } = studio.approveInitiative(initiative.id);
+    const { tasks } = studio.approveInitiative(initiative.id, revision());
     assert.ok(tasks.length > 0);
     assert.match(fs.readFileSync(designFile, 'utf8'), /Flows v2/);
     assert.ok(fs.statSync(specFile).isFile());

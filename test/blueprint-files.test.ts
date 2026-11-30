@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test, { mock } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { BlueprintWriter } from '#blueprint';
 import { BuildOrchestrator } from '#build';
 import { ContextEngine } from '#context';
 import { DefaultRuntimeRegistry, FakeRuntime, type RuntimeRegistry, type RuntimeTurnRequest } from '#runtime';
@@ -405,5 +406,100 @@ test('While a model call writes a plan, its spec doc cannot be saved, approved o
   } finally {
     await dispose();
     fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('Blueprint files: with the repo directory missing, approvals are kept and their files wait for it', async () => {
+  const root = tmp('al-bpoffline-');
+  const instance = createApp({ dbPath: ':memory:' });
+  const { app, store, db } = instance;
+  try {
+    const repo = path.join(root, 'repo');
+    fs.mkdirSync(repo);
+    const project = store.createProject({ name: 'Offline', repoPath: repo });
+    const post = async (url: string, body?: object) => {
+      const res = await app.request(`/api/projects/${project.id}/blueprint${url}`, json('POST', body));
+      return { status: res.status, ...((await res.json()) as { code?: string; error?: string; doc: BlueprintDoc; pendingFiles?: number }) };
+    };
+    const pending = async () => ((await (await app.request(`/api/projects/${project.id}/blueprint`)).json()) as { pendingFiles: number }).pendingFiles;
+    const doc = { kind: 'spec', slug: 'pay', title: 'Pay' };
+    const { doc: first } = await post('', { ...doc, content: '# v1', approve: true });
+    assert.equal(await pending(), 0);
+
+    // The disk is not there: a save that approves, an approval, and a kind that is approved by saving.
+    fs.renameSync(repo, `${repo}-away`);
+    const { doc: saved } = await post('', { ...doc, content: '# v2', approve: true, baseVersion: 1 });
+    assert.deepEqual([saved.version, saved.approvedVersion], [2, 2]);
+    await post('', { kind: 'design', slug: 'flows', title: 'Flows', content: '# F' });
+    const flows = store.getBlueprintDocBySlug(project.id, 'design', 'flows')!;
+    const approved = await app.request(`/api/blueprint/${flows.id}/approve`, json('POST', { version: 1 }));
+    assert.equal(approved.status, 200);
+    await post('', { kind: 'memory', slug: 'memory', title: 'Memory', content: '# M' });
+    assert.deepEqual(waitingRows(db).sort(), [first.id, flows.id, store.getBlueprintDocBySlug(project.id, 'memory', 'memory')!.id].sort());
+    assert.equal(await pending(), 3);
+    assert.ok(!fs.existsSync(repo), 'nothing makes the directory');
+
+    for (const url of ['/import', '/write-files']) {
+      const refused = await post(url);
+      assert.deepEqual([refused.status, refused.code], [409, 'BLUEPRINT_FILES_PENDING'], url);
+      assert.match(refused.error!, /does not exist/);
+    }
+    assert.equal(await pending(), 3);
+
+    // It is back, with the old text: that must not come back as approved.
+    fs.renameSync(`${repo}-away`, repo);
+    const written = await post('/write-files');
+    assert.deepEqual([written.status, written.pendingFiles], [200, 0]);
+    assert.match(fs.readFileSync(path.join(repo, '.assembly-line/spec/pay.md'), 'utf8'), /# v2/);
+    assert.match(fs.readFileSync(path.join(repo, '.assembly-line/design/flows.md'), 'utf8'), /# F/);
+    assert.deepEqual(waitingRows(db), []);
+    assert.equal((await post('/import')).status, 200);
+    assert.equal(store.getBlueprintDoc(first.id)!.content, '# v2');
+    assert.equal((await post('/write-files')).pendingFiles, 0, 'there may be nothing to write');
+  } finally {
+    await instance.dispose();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('Blueprint files: approving a plan works with the repo directory missing; any other staging failure still refuses', async () => {
+  const s = await readyToApprove();
+  const repo = path.dirname(s.blueprintDir);
+  fs.renameSync(repo, `${repo}-away`);
+  const instance = createApp({ dbPath: s.dbPath });
+  try {
+    const { app, store, db } = instance;
+    const approve = () => app.request(`/api/initiatives/${s.initiativeId}/approve`, json('POST', { planRevision: store.getInitiative(s.initiativeId)!.planRevision }));
+    // Something that is there but cannot be written into is not a missing repo.
+    fs.writeFileSync(repo, 'a file');
+    assert.notEqual((await approve()).status, 200);
+    assert.equal(store.getInitiative(s.initiativeId)!.phase, 'architecture');
+    assert.deepEqual(waitingRows(db), []);
+    fs.unlinkSync(repo);
+
+    assert.equal((await approve()).status, 200);
+    const rows = waitingRows(db);
+    assert.equal(rows.length, 2);
+    for (const id of rows) assert.equal(store.getBlueprintDoc(id)!.approvedVersion, store.getBlueprintDoc(id)!.version);
+    assert.ok(store.listTasks(s.projectId).length > 0);
+  } finally {
+    await instance.dispose();
+  }
+  // Each written file is announced, so a window that says it is pending hears of it.
+  const db = openDatabase(s.dbPath);
+  try {
+    const events: string[] = [];
+    const writer = new BlueprintWriter({ store: new Store(db), onUpdated: (_p, id) => events.push(id), log: () => {} });
+    writer.recover();
+    assert.equal(waitingRows(db).length, 2, 'still missing at the next start');
+    assert.deepEqual(events, []);
+    fs.renameSync(`${repo}-away`, repo);
+    writer.recover();
+    assert.deepEqual(waitingRows(db), []);
+    assert.equal(events.length, 2);
+    assert.match(fs.readFileSync(path.join(s.blueprintDir, 'design/flows.md'), 'utf8'), /Flows v2/);
+  } finally {
+    db.close();
+    s.cleanup();
   }
 });

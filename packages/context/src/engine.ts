@@ -361,8 +361,8 @@ export class ContextEngine {
 
     // Approved snapshots only: a handoff must never carry unapproved draft edits forward.
     const docs = this.store.listApprovedBlueprintDocs(project.id);
-    const memoryDoc = docs.find((d) => d.kind === 'memory');
-    const mapDoc = docs.find((d) => d.kind === 'map');
+    const memoryDoc = docs.find((d) => d.kind === 'memory' && d.slug === 'memory');
+    const mapDoc = docs.find((d) => d.kind === 'map' && d.slug === 'map');
     const approvedDocs = docs.filter((d) => d.kind !== 'memory' && d.kind !== 'map');
     const tasks = this.store.listTasks(project.id);
     const openInbox = this.store.listInbox(project.id, false);

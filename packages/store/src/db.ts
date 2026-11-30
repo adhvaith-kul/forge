@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { blueprintFileKey, blueprintFileOf, isSingleDocKind, type BlueprintKind } from '#shared';
 
 export type Db = DatabaseSync;
 
@@ -11,6 +12,13 @@ export function newId(prefix: string): string {
 
 export function nowIso(): string {
   return new Date().toISOString();
+}
+
+/** Now, or just after `previous` where the clock has not moved on: so two states of a record always have an order. */
+export function laterThan(previous: string): string {
+  const now = Date.now();
+  const before = Date.parse(previous);
+  return new Date(before >= now ? before + 1 : now).toISOString();
 }
 
 /** Runs `fn` atomically. Inside another `tx` it becomes a savepoint, so it still rolls back on its own. */
@@ -65,6 +73,8 @@ CREATE TABLE IF NOT EXISTS blueprint_docs (
   updated_by TEXT NOT NULL,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
+  -- The file it is written to (see "blueprintFileKey"), unique in its project; null where another document owns it.
+  file_key TEXT,
   UNIQUE(project_id, kind, slug)
 );
 
@@ -425,6 +435,34 @@ function ensureColumn(db: Db, table: string, column: string, ddl: string): boole
   return true;
 }
 
+/**
+ * Gives each Blueprint file to one document. Of several an earlier build let share it: the one Import has been
+ * writing into (named exactly like the file), else the one that was written to the repo, else the oldest.
+ */
+function claimBlueprintFiles(db: Db): void {
+  const docs = db.prepare('SELECT id, project_id, kind, slug, repo_file_path FROM blueprint_docs ORDER BY created_at, id').all() as Array<{
+    id: string;
+    project_id: string;
+    kind: BlueprintKind;
+    slug: string;
+    repo_file_path: string | null;
+  }>;
+  const claims = new Map<string, typeof docs>();
+  const keyOf = (d: (typeof docs)[number]) => blueprintFileKey(blueprintFileOf({ kind: d.kind, slug: d.slug, repoFilePath: d.repo_file_path }));
+  for (const d of docs) {
+    const file = `${d.project_id} ${keyOf(d)}`;
+    claims.set(file, [...(claims.get(file) ?? []), d]);
+  }
+  for (const sharing of claims.values()) {
+    const { kind } = sharing[0]!;
+    const file = keyOf(sharing[0]!);
+    const named = (slug: string) => (isSingleDocKind(kind) ? slug === kind : `${kind}/${slug}.md` === file);
+    const owner = sharing.find((d) => named(d.slug)) ?? sharing.find((d) => d.repo_file_path !== null) ?? sharing[0]!;
+    db.prepare('UPDATE blueprint_docs SET file_key = ?, slug = ? WHERE id = ?').run(file, isSingleDocKind(kind) ? kind : owner.slug, owner.id);
+  }
+  db.exec('DELETE FROM blueprint_file_outbox WHERE doc_id IN (SELECT id FROM blueprint_docs WHERE file_key IS NULL)');
+}
+
 /** Additive, idempotent migrations for databases created by earlier builds. */
 function migrate(db: Db, opts: { backfillApprovedFts: boolean }): void {
   ensureColumn(db, 'tasks', 'head_sha', 'head_sha TEXT');
@@ -456,6 +494,10 @@ function migrate(db: Db, opts: { backfillApprovedFts: boolean }): void {
       DELETE FROM blueprint_approved_fts WHERE doc_id NOT IN (SELECT id FROM blueprint_docs);
       DELETE FROM studio_messages_fts WHERE message_id NOT IN (SELECT id FROM studio_messages);
     `);
+  });
+  tx(db, () => {
+    if (ensureColumn(db, 'blueprint_docs', 'file_key', 'file_key TEXT')) claimBlueprintFiles(db);
+    db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_blueprint_file ON blueprint_docs(project_id, file_key)');
   });
   if (opts.backfillApprovedFts) {
     db.exec(`
