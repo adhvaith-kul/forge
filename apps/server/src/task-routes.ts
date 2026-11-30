@@ -20,10 +20,11 @@ import { taskDiffPair } from './task-diff.ts';
 
 /** Invariants that mean "not in the current state" rather than "bad request". */
 const CONFLICT_CODES: ReadonlySet<string> = new Set([
-  'BASE_BRANCH_MISSING',
   'AUTHOR_BUSY',
-  'BLUEPRINT_FILES_PENDING',
+  'BASE_BRANCH_MISSING',
   'BASE_CHANGED',
+  'BLUEPRINT_FILES_PENDING',
+  'BLUEPRINT_FILE_CHANGED',
   'CHANGES_NOT_ALLOWED',
   'COMMENT_LIMIT',
   'COMMENT_NOT_OPEN',
@@ -39,11 +40,11 @@ const CONFLICT_CODES: ReadonlySet<string> = new Set([
   'PLAN_BUSY',
   'PLAN_CHANGED',
   'PREVIEW_LIMIT',
-  'PR_BASE_MISMATCH',
   'PREVIEW_NOT_CONFIGURED',
   'PREVIEW_STOPPING',
   'PREVIEW_TASK_BUSY',
   'PREVIEW_UNAVAILABLE',
+  'PR_BASE_MISMATCH',
   'REPO_UNAVAILABLE',
   'SIDE_CHAT_BUSY',
   'SIDE_CHAT_FULL',
@@ -53,8 +54,8 @@ const CONFLICT_CODES: ReadonlySet<string> = new Set([
   'TASK_NOT_MERGED',
   'TASK_NO_HEAD',
   'WORKTREE_CHANGED',
-  'WORKTREE_NOT_VERIFIED',
   'WORKTREE_MISSING',
+  'WORKTREE_NOT_VERIFIED',
 ]);
 
 export function statusOfInvariant(code: string): 400 | 409 {

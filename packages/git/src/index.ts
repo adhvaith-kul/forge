@@ -33,6 +33,8 @@ export {
   resolveBlueprintRoot,
   writeBlueprintToRepo,
   readRepoBlueprintFiles,
+  readBlueprintFile,
+  plainText,
   removeStaleBlueprintTemps,
   stageBlueprintFile,
   type StagedBlueprintFile,
