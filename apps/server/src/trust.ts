@@ -5,9 +5,11 @@
  *  - Host: its hostname MUST be a loopback name (`127.0.0.1`, `localhost`, `[::1]`) or one of the
  *    configured `allowedHosts`. This defeats DNS-rebinding: a rebound attacker domain arrives with
  *    its own name in Host.
- *  - Origin: when present it MUST be http(s) and name exactly the host and port the request was sent to (its
- *    Host header), or be one of the configured `allowedOrigins`. Another loopback port is another origin: it may
- *    be serving third-party code (an app preview). `Origin: null` (sandboxed frames, file://) is rejected.
+ *  - Origin: when present it MUST be the origin the request was sent to, or one of the configured `allowedOrigins`.
+ *    This server only speaks plain HTTP, so its own origin is `http://` + the Host header. Another port is another
+ *    origin: it may be serving third-party code (an app preview). Behind a TLS proxy the browser's origin is the
+ *    proxy's (`https://name`), which has to be listed in `allowedOrigins` (env `AL_ALLOWED_ORIGINS`).
+ *    `Origin: null` (sandboxed frames, file://) is rejected.
  */
 export const LOOPBACK_HOSTNAMES: ReadonlySet<string> = new Set(['127.0.0.1', 'localhost', '[::1]']);
 
@@ -62,18 +64,24 @@ export function isAllowedHostHeader(host: string | undefined | null, policy: Tru
  */
 export function isAllowedOrigin(origin: string | undefined | null, host: string | undefined | null, policy: TrustPolicy): boolean {
   if (origin === undefined || origin === null) return true;
-  if (origin === 'null') return false;
   let url: URL;
   try {
     url = new URL(origin);
   } catch {
-    return false;
+    return false; // includes `null`
   }
   if (url.protocol !== 'http:' && url.protocol !== 'https:') return false;
   if (policy.allowedOrigins.has(url.origin)) return true;
-  if (!isAllowedHostHeader(host, policy)) return false;
-  // Parsed with the Origin's scheme, so an omitted default port is the same on both sides.
-  return new URL(`${url.protocol}//${host}`).host === url.host;
+  return isAllowedHostHeader(host, policy) && url.origin === new URL(`http://${host}`).origin;
+}
+
+/** The one check for HTTP requests and WebSocket upgrades alike: why the request is refused, or null. */
+export function refuseRequest(
+  headers: { host?: string; origin?: string },
+  policy: TrustPolicy,
+): 'FORBIDDEN_HOST' | 'FORBIDDEN_ORIGIN' | null {
+  if (!isAllowedHostHeader(headers.host, policy)) return 'FORBIDDEN_HOST';
+  return isAllowedOrigin(headers.origin, headers.host, policy) ? null : 'FORBIDDEN_ORIGIN';
 }
 
 /** JSON is the only accepted body type for state-changing `/api/*` requests. */

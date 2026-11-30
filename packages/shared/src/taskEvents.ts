@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { REVIEW_COMMENT_LIMITS } from './reviewComments.ts';
 
 /** Bounds for the persistent task event log (TigerStyle: nothing is unbounded). */
 export const TASK_EVENT_LIMITS = {
@@ -92,6 +93,21 @@ export const TaskEventSchema = z.discriminatedUnion('kind', [
   eventOf('signoff', z.object({ inboxId: z.string(), itemKind: z.enum(['signoff', 'blocker']) })),
   /** Written with the `run_started` of the run it asked for. The comments it sent carry that run in `sentRun`. */
   eventOf('changes_requested', z.object({ inboxId: z.string().nullable(), note: z.string().max(TASK_EVENT_LIMITS.maxText).nullable() })),
+  /**
+   * The run handed feedback to its worker. `requestRun` is the run it was asked for with (of its `changes_requested`
+   * event; of its `run_started` event for a retry), also when a later run sends it again.
+   */
+  eventOf(
+    'feedback_sent',
+    z.object({
+      requestRun: z.number().int().positive(),
+      inboxId: z.string().nullable(),
+      hasNote: z.boolean(),
+      commentIds: z.array(z.string()).max(REVIEW_COMMENT_LIMITS.maxPerTask),
+    }),
+  ),
+  /** The worker never started, so the feedback this run had just sent did not reach it. */
+  eventOf('feedback_returned', z.object({ requestRun: z.number().int().positive() })),
   eventOf('merged', z.object({ mode: z.enum(['github', 'local', 'none']), headSha: z.string().nullable(), override: z.boolean() })),
   /** The run ended without a reviewed result; the task is blocked. `phase` is where it ended. */
   eventOf('failed', z.object({ phase: z.string() })),
@@ -115,12 +131,16 @@ export interface TaskEventPage {
  * Feedback a run was accepted with and whose worker has not finished its turn with it yet. The task's next run
  * sends it again, whatever starts that run, so an early failure or a restart never loses a request.
  */
-export const OwedFeedbackSchema = z.object({
-  /** The run that took the open comments last (they carry it in `sentRun`). */
-  run: z.number().int().positive(),
-  reason: z.enum(['retry', 'changes']),
-  /** The Inbox item it came from; null when the sign-off had been dismissed. */
-  inboxId: z.string().nullable(),
-  note: z.string().nullable(),
-});
+export const OwedFeedbackSchema = z
+  .object({
+    /** The run that took the open comments last (they carry it in `sentRun`). */
+    run: z.number().int().positive(),
+    /** The run it was asked for with; stays when another run sends it again. Not recorded by older builds. */
+    requestRun: z.number().int().positive().optional(),
+    reason: z.enum(['retry', 'changes']),
+    /** The Inbox item it came from; null when the sign-off had been dismissed. */
+    inboxId: z.string().nullable(),
+    note: z.string().nullable(),
+  })
+  .transform((owed) => ({ ...owed, requestRun: owed.requestRun ?? owed.run }));
 export type OwedFeedback = z.infer<typeof OwedFeedbackSchema>;

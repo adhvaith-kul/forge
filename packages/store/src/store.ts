@@ -821,6 +821,7 @@ export class Store {
       diffmap: parseJson<Diffmap | null>(r.diffmap_json, null),
       reviews: parseJson<ReviewVerdict[]>(r.reviews_json, []),
       headSha: r.head_sha ?? null,
+      baseSha: r.base_sha ?? null,
       blockedReason: r.blocked_reason ?? null,
       retryCount: r.retry_count ?? 0,
       createdBy: r.created_by,
@@ -892,6 +893,8 @@ export class Store {
   ): Task | undefined {
     const cur = this.getTask(id);
     if (!cur) return undefined;
+    // A base belongs to its head: a new head without one has none.
+    const newHead = patch.headSha !== undefined && patch.headSha !== cur.headSha;
     this.db
       .prepare(
         `UPDATE tasks SET
@@ -899,7 +902,7 @@ export class Store {
          acceptance_json = ?, verification_oracle = ?, depends_on_json = ?,
          branch = ?, worktree_path = ?, pr_number = ?, pr_url = ?, ci_status = ?,
          changed_files_json = ?, verifications_json = ?, diffmap_json = ?, reviews_json = ?,
-         head_sha = ?, blocked_reason = ?, retry_count = ?, updated_at = ?
+         head_sha = ?, base_sha = ?, blocked_reason = ?, retry_count = ?, updated_at = ?
          WHERE id = ?`,
       )
       .run(
@@ -921,12 +924,18 @@ export class Store {
         JSON.stringify(patch.diffmap !== undefined ? patch.diffmap : cur.diffmap),
         JSON.stringify(patch.reviews ?? cur.reviews),
         patch.headSha !== undefined ? patch.headSha : cur.headSha,
+        patch.baseSha !== undefined ? patch.baseSha : newHead ? null : cur.baseSha,
         patch.blockedReason !== undefined ? patch.blockedReason : cur.blockedReason,
         patch.retryCount ?? cur.retryCount,
         nowIso(),
         id,
       );
     return this.getTask(id);
+  }
+
+  /** Records the base of a head from before bases were recorded. Changes nothing when either has changed since. */
+  saveTaskBase(taskId: string, headSha: string, baseSha: string): void {
+    this.db.prepare('UPDATE tasks SET base_sha = ? WHERE id = ? AND head_sha = ? AND base_sha IS NULL').run(baseSha, taskId, headSha);
   }
 
   /** Feedback the task's worker has not finished a turn with yet. */

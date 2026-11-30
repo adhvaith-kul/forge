@@ -23,6 +23,7 @@ export class ReviewCommentStore {
       id: r.id,
       projectId: r.project_id,
       taskId: r.task_id,
+      baseSha: r.base_sha,
       headSha: r.head_sha,
       file: r.file,
       side: r.side,
@@ -33,6 +34,7 @@ export class ReviewCommentStore {
       authorId: r.author_id,
       status: r.status,
       sentRun: r.sent_run ?? null,
+      firstSentRun: r.first_sent_run ?? null,
       createdAt: r.created_at,
       updatedAt: r.updated_at,
     };
@@ -52,15 +54,16 @@ export class ReviewCommentStore {
   }
 
   /**
-   * Adds a comment whose lines the caller has proved to be in `headSha`'s diff. An identical comment that is
+   * Adds a comment whose lines the caller has proved to be in the diff `baseSha..headSha`. An identical comment that is
    * still open is returned instead of written twice, so a retried request changes nothing.
    */
   create(
-    input: ReviewCommentInput & { projectId: string; taskId: string; headSha: string; excerpt: string; authorId: string; at?: string },
+    input: ReviewCommentInput & { projectId: string; taskId: string; excerpt: string; authorId: string; at?: string },
   ): { comment: ReviewComment; created: boolean } {
     return tx(this.db, () => {
       const same = this.list(input.taskId, 'open').find(
         (c) =>
+          c.baseSha === input.baseSha &&
           c.headSha === input.headSha &&
           c.file === input.file &&
           c.side === input.side &&
@@ -81,13 +84,14 @@ export class ReviewCommentStore {
       this.db
         .prepare(
           `INSERT INTO review_comments
-           (id, project_id, task_id, head_sha, file, side, line_start, line_end, excerpt, body, author_id, status, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?)`,
+           (id, project_id, task_id, base_sha, head_sha, file, side, line_start, line_end, excerpt, body, author_id, status, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?)`,
         )
         .run(
           id,
           input.projectId,
           input.taskId,
+          input.baseSha,
           input.headSha,
           input.file,
           input.side,
@@ -103,18 +107,24 @@ export class ReviewCommentStore {
     });
   }
 
-  /** Body: only while open. Status: open ↔ resolved, sent → resolved. Setting the current status changes nothing. */
+  /** What a worker has read stays as it was: only an open comment that was never sent can be edited or deleted. */
+  private assertChangeable(c: ReviewComment, verb: 'edited' | 'deleted'): void {
+    assert(c.status === 'open', 'COMMENT_NOT_OPEN', `This comment is ${c.status}; only an open comment can be ${verb}`);
+    assert(c.firstSentRun === null, 'COMMENT_NOT_OPEN', `This comment was sent to the worker with run ${c.firstSentRun}; it can no longer be ${verb}`);
+  }
+
+  /** Body: only while open and never sent. Status: open ↔ resolved, sent → resolved. Setting the current status changes nothing. */
   update(id: string, patch: ReviewCommentPatch): ReviewComment | undefined {
     return tx(this.db, () => {
       const cur = this.get(id);
       if (!cur) return undefined;
       if (patch.body !== undefined && patch.body !== cur.body) {
-        assert(cur.status === 'open', 'COMMENT_NOT_OPEN', `This comment is ${cur.status}; only an open comment can be edited`);
+        this.assertChangeable(cur, 'edited');
         this.db.prepare('UPDATE review_comments SET body = ?, updated_at = ? WHERE id = ?').run(patch.body, nowIso(), id);
       }
       if (patch.status !== undefined && patch.status !== cur.status) {
         assert(cur.status !== 'sent' || patch.status === 'resolved', 'COMMENT_NOT_OPEN', 'A sent comment can only be resolved');
-        // A reopened comment has not been sent again yet.
+        // A reopened comment has not been sent again yet (`first_sent_run` stays).
         const sentRun = patch.status === 'open' ? null : cur.sentRun;
         this.db
           .prepare('UPDATE review_comments SET status = ?, sent_run = ?, updated_at = ? WHERE id = ?')
@@ -128,7 +138,7 @@ export class ReviewCommentStore {
     return tx(this.db, () => {
       const cur = this.get(id);
       if (!cur) return undefined;
-      assert(cur.status === 'open', 'COMMENT_NOT_OPEN', `This comment is ${cur.status}; only an open comment can be deleted`);
+      this.assertChangeable(cur, 'deleted');
       this.db.prepare('DELETE FROM review_comments WHERE id = ?').run(id);
       return cur;
     });
@@ -146,20 +156,24 @@ export class ReviewCommentStore {
       for (const id of ids) {
         const res = this.db
           .prepare(
-            `UPDATE review_comments SET status = 'sent', sent_run = ?, updated_at = ?
+            `UPDATE review_comments SET status = 'sent', sent_run = ?, first_sent_run = COALESCE(first_sent_run, ?), updated_at = ?
              WHERE id = ? AND (status = 'open' OR (status = 'sent' AND sent_run = ?))`,
           )
-          .run(run, now, id, againFrom);
+          .run(run, run, now, id, againFrom);
         assert(Number(res.changes) === 1, 'COMMENT_NOT_OPEN', `Comment ${id} is not open`);
       }
     });
   }
 
-  /** Undoes {@link markSent} for a run whose worker never started. Comments resolved meanwhile stay resolved. */
+  /**
+   * Undoes {@link markSent} for a run whose worker never started. Comments resolved meanwhile stay resolved, and one
+   * that an earlier run really sent stays sent as far as `first_sent_run` goes.
+   */
   unmarkSent(ids: readonly string[], run: number): void {
     tx(this.db, () => {
       const now = nowIso();
       for (const id of ids) {
+        this.db.prepare('UPDATE review_comments SET first_sent_run = NULL WHERE id = ? AND first_sent_run = ?').run(id, run);
         this.db
           .prepare("UPDATE review_comments SET status = 'open', sent_run = NULL, updated_at = ? WHERE id = ? AND status = 'sent' AND sent_run = ?")
           .run(now, id, run);
