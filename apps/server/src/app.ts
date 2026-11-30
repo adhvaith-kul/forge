@@ -97,6 +97,9 @@ const ApprovePlanSchema = z
   })
   .strict();
 
+/** `patches=0`: only what changed and how much. */
+const DiffQuerySchema = z.object({ patches: z.enum(['0', '1']).default('1') });
+
 const ArchitectureRunSchema = z.object({ secondOpinion: z.boolean().optional() }).strict();
 
 export interface CreateAppOptions {
@@ -600,16 +603,12 @@ export function createApp(opts: CreateAppOptions = {}) {
     if (!task) return c.json({ error: 'Task not found' }, 404);
     const project = store.getProject(task.projectId);
     if (!project) return c.json({ error: 'Project not found' }, 404);
-    return c.json(await readTaskDiff(store, project, task));
+    const { patches } = DiffQuerySchema.parse({ patches: c.req.query('patches') });
+    return c.json(await readTaskDiff(store, project, task, patches === '1'));
   });
 
   app.get('/api/projects/:id/orchestrator', (c) => {
     return c.json(build.getOverview(c.req.param('id')));
-  });
-
-  app.post('/api/tasks/:id/merge', async (c) => {
-    const task = await build.mergeTask(c.req.param('id'));
-    return c.json({ task });
   });
 
   // -------------------------------------------------------------------------

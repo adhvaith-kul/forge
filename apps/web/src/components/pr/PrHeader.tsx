@@ -1,16 +1,16 @@
 // Adapted from T3 Code (MIT, Copyright (c) 2026 T3 Tools Inc.): apps/web/src/components/pullRequest/PullRequestDetailLayout.tsx
 import { useEffect, type ReactNode } from 'react';
-import { ArrowLeft, ExternalLink, FileDiff, GitMerge, Hammer, Play, ScrollText } from 'lucide-react';
+import { ArrowLeft, ExternalLink, FileDiff, GitCommitHorizontal, GitMerge, Hammer, Play, ScrollText } from 'lucide-react';
 import type { ContextSnapshot, InboxItem, Project, ReviewComment, Task } from '#shared';
 import { api, type TaskDiff } from '../../api.ts';
-import { TASK_ACTIONS, actionKey, requests, taskAction, taskLogs, useAnyRun, useRequest, useTaskAction, type TaskAction } from '../../pr/data.ts';
-import { filesLabel } from '../../pr/diff.ts';
+import { taskAction, taskLogs, useTaskAction } from '../../pr/data.ts';
+import { filesLabel, mergeTarget, shortSha } from '../../pr/diff.ts';
 import { canRequestChanges, isWorking, primaryAction, workerOf, workingOn } from '../../pr/page.ts';
 import type { TaskLog } from '../../shell/taskEvents.ts';
 import { ActorLabel, familyOfProvider } from '../BrandIcons.tsx';
 import { Working } from '../chat/Working.tsx';
-import { Badge, Button, Tooltip, buttonClass } from '../ui/index.ts';
-import { ErrorNotice, TaskStatusBadge, plural, relativeTime } from '../views/common.tsx';
+import { Badge, Button, Tooltip, buttonClass, cn } from '../ui/index.ts';
+import { TaskStatusBadge, plural, relativeTime } from '../views/common.tsx';
 import { DiffCounts } from './DiffCounts.tsx';
 import { RequestChanges } from './RequestChanges.tsx';
 
@@ -21,6 +21,7 @@ interface PrHeaderProps {
   /** This task's sessions. */
   sessions: ContextSnapshot[];
   log: TaskLog;
+  /** What is shown of the change. */
   diff: TaskDiff | null;
   comments: readonly ReviewComment[] | null;
   onRefresh: () => void;
@@ -40,6 +41,7 @@ export function PrHeader(props: PrHeaderProps) {
   const worker = workerOf(log.events, sessions[0], project.settings.roles.worker);
   const family = familyOfProvider(worker?.provider);
   const files = diff?.files.length ?? task.changedFiles.length;
+  const commit = mergeTarget(task, diff).headSha;
   return (
     <header className="shrink-0 space-y-2 px-6 pb-3 pt-5">
       <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
@@ -47,7 +49,7 @@ export function PrHeader(props: PrHeaderProps) {
           {task.title}
           {task.prNumber !== null && <span className="ml-1.5 font-normal text-[var(--ink-3)]">#{task.prNumber}</span>}
         </h1>
-        <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+        <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5">
           {onOpenInBuild ? (
             <Button size="sm" onClick={onOpenInBuild}>
               <Hammer />
@@ -92,6 +94,12 @@ export function PrHeader(props: PrHeaderProps) {
               {task.branch}
             </span>
           </span>
+          {commit !== null && (
+            <span className="inline-flex shrink-0 items-center gap-1.5 font-mono text-[11.5px]" title={commit}>
+              <GitCommitHorizontal aria-label="Commit" className="size-3.5 opacity-60" />
+              {shortSha(commit)}
+            </span>
+          )}
           {files > 0 && (
             <span className="flex shrink-0 items-center gap-2.5">
               <span className="inline-flex items-center gap-1.5 tabular-nums">
@@ -141,45 +149,44 @@ const PRIMARY = {
 } as const;
 
 /** The task's one primary action, and Request Changes. */
-function Actions({ task, inbox, comments, onRefresh, onRun, changesOpen, onChangesOpenChange }: PrHeaderProps) {
-  const inFlight = useTaskAction(task.id);
-  const anyRun = useAnyRun();
+function Actions({ task, inbox, diff, comments, onRefresh, onRun, changesOpen, onChangesOpenChange }: PrHeaderProps) {
+  const { pending } = useTaskAction(task.id);
   const action = primaryAction(task.status);
   const primary = action && PRIMARY[action];
-  const busy = inFlight !== null || (action !== 'merge' && anyRun);
-  const doing = inFlight === (action === 'merge' ? 'merge' : 'run');
+  const doing = pending !== null && pending === (action === 'merge' ? 'merge' : 'run');
+  const { headSha, blocked } = mergeTarget(task, diff);
+  const reason = action === 'merge' ? blocked : null;
 
   async function merge() {
-    if (await taskAction('merge', task.id, () => api.mergeTask(task.id))) onRefresh();
+    await taskAction(task.id, 'merge', () => api.mergeTask(task.id, headSha));
+    // Refused because of a new commit, too: it is on its way here.
+    onRefresh();
   }
 
   return (
     <>
       {canRequestChanges(task, inbox) && (
-        <RequestChanges task={task} comments={comments} disabled={inFlight !== null} open={changesOpen} onOpenChange={onChangesOpenChange} onSent={onRefresh} />
+        <RequestChanges task={task} comments={comments} open={changesOpen} onOpenChange={onChangesOpenChange} onSent={onRefresh} />
       )}
       {primary && (
-        <Button variant={primary.variant} disabled={busy} onClick={() => (action === 'merge' ? void merge() : onRun())}>
-          <primary.Icon />
-          {doing ? primary.busy : primary.label}
-        </Button>
+        <Tooltip label={reason} disabled={reason === null}>
+          <Button
+            variant={primary.variant}
+            disabled={pending !== null}
+            aria-disabled={reason !== null || undefined}
+            className={cn(reason !== null && 'cursor-default opacity-45')}
+            onClick={() => {
+              if (reason !== null) return;
+              if (action === 'merge') void merge();
+              else onRun();
+            }}
+          >
+            <primary.Icon />
+            {doing ? primary.busy : primary.label}
+            {reason !== null && <span className="sr-only">: {reason}</span>}
+          </Button>
+        </Tooltip>
       )}
     </>
   );
-}
-
-/** Why the task's last action failed, except one that says so itself. */
-export function ActionErrors({ taskId, except, className }: { taskId: string; except: TaskAction | null; className?: string }) {
-  return (
-    <>
-      {TASK_ACTIONS.filter((a) => a !== except).map((a) => (
-        <ActionError key={a} requestKey={actionKey(a, taskId)} className={className} />
-      ))}
-    </>
-  );
-}
-
-function ActionError({ requestKey, className }: { requestKey: string; className?: string }) {
-  const { error } = useRequest(requestKey);
-  return <ErrorNotice className={className} message={error} onDismiss={() => requests.dismiss(requestKey)} />;
 }

@@ -171,6 +171,45 @@ test('a diff lists at most 2,000 files and says when there are more', async () =
   }
 });
 
+test('a diff can be asked for without its patches: everything else is the same', async () => {
+  const f = await fixture((dir) => {
+    fs.writeFileSync(path.join(dir, 'bin'), Buffer.from([0, 1]));
+    fs.writeFileSync(path.join(dir, 'old.txt'), lines(30, 20, 'l'));
+  });
+  try {
+    const get = async (query: string) => {
+      const res = await f.app.request(`/api/tasks/${f.taskId}/diff${query}`);
+      assert.equal(res.status, 200, await res.clone().text());
+      return (await res.json()) as Diff & { patchesOmitted: boolean };
+    };
+    const without = (d: Diff) => ({ ...d, patchesOmitted: true, files: d.files.map((x) => ({ ...x, patch: '' })) });
+
+    // The branch as it is now: nothing is recorded yet.
+    fs.writeFileSync(path.join(f.dir, 'a.txt'), 'first\n');
+    await git(f.dir, 'add', '-A');
+    await git(f.dir, 'commit', '-q', '-m', 'unrecorded');
+    const branch = await get('');
+    assert.deepEqual([branch.commentable, branch.patchesOmitted, branch.files[0]!.patch.length > 0], [false, false, true]);
+    assert.deepEqual(await get('?patches=0'), without(branch));
+
+    // A recorded pair, first read without patches: that it is stored then, and whole, is what later reads show.
+    fs.writeFileSync(path.join(f.dir, 'bin'), Buffer.from([0, 3]));
+    fs.writeFileSync(path.join(f.dir, 'huge.txt'), 'x'.repeat(DIFF_LIMITS.maxPatchBytes + 1));
+    await git(f.dir, 'mv', 'old.txt', 'new.txt');
+    await f.record();
+    const counts = await get('?patches=0');
+    const full = await get('?patches=1');
+    assert.deepEqual([full.commentable, full.patchesOmitted, full.files.length], [true, false, 4]);
+    assert.ok(full.files.some((x) => x.patch.includes('+first')));
+    assert.deepEqual(counts, without(full));
+    assert.deepEqual(await get(''), full);
+
+    for (const bad of ['?patches=2', '?patches=', '?patches=no']) assert.equal((await f.app.request(`/api/tasks/${f.taskId}/diff${bad}`)).status, 400, bad);
+  } finally {
+    await f.close();
+  }
+});
+
 test('a file says how it changed: added, deleted, renamed (from where), another type, another mode', async () => {
   const f = await fixture((dir) => {
     fs.writeFileSync(path.join(dir, 'old name.txt'), lines(30, 20, 'l'));

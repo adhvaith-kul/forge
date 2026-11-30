@@ -1,5 +1,5 @@
 import type { ReviewCommentSide } from '#shared';
-import type { LinePoint } from '../../pr/patch.ts';
+import { nearestRow, type LinePoint } from '../../pr/patch.ts';
 
 // Line numbers of the viewer (in its shadow root) as keyboard targets.
 
@@ -30,7 +30,7 @@ export function prepareCells(host: HTMLElement, commentable: boolean): void {
     stop = true;
     cell.tabIndex = first ? 0 : -1;
     cell.setAttribute('role', 'button');
-    cell.setAttribute('aria-label', `Comment on ${point.side === 'deletions' ? 'removed ' : ''}line ${point.line}`);
+    cell.setAttribute('aria-label', `Comment on ${point.side === 'deletions' ? 'old' : 'new'} line ${point.line}`);
   }
 }
 
@@ -65,4 +65,17 @@ export function nextCell(cell: HTMLElement, step: 1 | -1): HTMLElement | null {
   const column = cell.closest('[data-code]') ?? cell.parentElement;
   const cells = [...(column?.querySelectorAll<HTMLElement>(CELL) ?? [])].filter((c) => c.hasAttribute('tabindex'));
   return cells[cells.indexOf(cell) + step] ?? null;
+}
+
+/** The row of a split view a number is on: the viewer names it after the row of a unified one. */
+const splitRow = (cell: Element): number => Number(cell.getAttribute('data-line-index')?.split(',')[1] ?? NaN);
+
+/** The number cell beside this one in a split view's other column: on its row, or on the nearest row with a line. */
+export function cellBeside(cell: HTMLElement, column: 'deletions' | 'additions'): HTMLElement | null {
+  const own = cell.closest('[data-code]');
+  const other = own?.parentElement?.querySelector(`[data-code][data-${column}]`);
+  if (!other || other === own) return null;
+  const cells = [...other.querySelectorAll<HTMLElement>(CELL)].filter((c) => c.hasAttribute('tabindex'));
+  const at = nearestRow(cells.map(splitRow), splitRow(cell));
+  return at === null ? null : cells[at]!;
 }

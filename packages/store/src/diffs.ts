@@ -11,12 +11,14 @@ export class DiffStore {
     this.db = db;
   }
 
-  get(projectId: string, pair: DiffPair): CommitDiff | null {
+  /** `patches` false: every file's `patch` is empty, and none is read. */
+  get(projectId: string, pair: DiffPair, { patches = true }: { patches?: boolean } = {}): CommitDiff | null {
     const row = this.db
       .prepare('SELECT id, truncated FROM diff_pairs WHERE project_id = ? AND base_sha = ? AND head_sha = ?')
       .get(projectId, pair.baseSha, pair.headSha) as Row | undefined;
     if (!row) return null;
-    const files = this.db.prepare('SELECT * FROM diff_files WHERE pair_id = ? ORDER BY position ASC').all(row.id) as Row[];
+    const columns = `path, old_path, status, additions, deletions, is_binary, too_large${patches ? ', patch' : ''}`;
+    const files = this.db.prepare(`SELECT ${columns} FROM diff_files WHERE pair_id = ? ORDER BY position ASC`).all(row.id) as Row[];
     return { files: files.map((f) => this.map(f)), truncated: row.truncated === 1 };
   }
 
@@ -81,7 +83,7 @@ export class DiffStore {
       deletions: r.deletions,
       binary: r.is_binary === 1,
       tooLarge: r.too_large === 1,
-      patch: Buffer.from(r.patch as Uint8Array).toString('utf8'),
+      patch: r.patch === undefined ? '' : Buffer.from(r.patch as Uint8Array).toString('utf8'),
     };
   }
 }

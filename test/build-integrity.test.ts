@@ -276,7 +276,7 @@ test('Tier 1 (owned) build workers receive the jailed file tools and can actuall
 
     // Local (non-GitHub) merge really merges the reviewed commit into main.
     const signoff = store.listInbox(project.id).find((i) => i.kind === 'signoff')!;
-    await build.resolveInbox(signoff.id, { chosenOption: 'merge' });
+    await build.resolveInbox(signoff.id, { chosenOption: 'merge', headSha: built.headSha });
     assert.equal(store.getTask(task.id)!.status, 'merged');
     assert.equal(fs.readFileSync(path.join(repo, 'feature.js'), 'utf8'), 'export const feature = true;\n');
   } finally {
@@ -297,10 +297,10 @@ test('mergeTask: status guard, gh auth/head-commit enforcement, never deletes th
 
     for (const status of ['backlog', 'ready', 'building', 'merged'] as const) {
       const t = store.createTask({ projectId: project.id, title: `S ${status}`, status });
-      await assert.rejects(build.mergeTask(t.id), /TASK_NOT_MERGEABLE|TASK_ALREADY_RUNNING/, status);
+      await assert.rejects(build.mergeTask(t.id, { headSha: null }), /TASK_NOT_MERGEABLE|TASK_ALREADY_RUNNING/, status);
     }
     const blocked = store.createTask({ projectId: project.id, title: 'Blocked', status: 'blocked' });
-    await assert.rejects(build.mergeTask(blocked.id), /TASK_NOT_MERGEABLE/);
+    await assert.rejects(build.mergeTask(blocked.id, { headSha: null }), /TASK_NOT_MERGEABLE/);
 
     const wt = await createTaskWorktree(repo, 'tsk_gh', 'main');
     const reviewed = 'a'.repeat(40);
@@ -309,25 +309,25 @@ test('mergeTask: status guard, gh auth/head-commit enforcement, never deletes th
 
     // GitHub-backed but gh is not authenticated → hard failure, nothing faked.
     github.authenticated = false;
-    await assert.rejects(build.mergeTask(task.id), /GH_NOT_AUTHENTICATED/);
+    await assert.rejects(build.mergeTask(task.id, { headSha: reviewed }), /GH_NOT_AUTHENTICATED/);
     assert.equal(store.getTask(task.id)!.status, 'pr_open');
     assert.ok(fs.existsSync(wt.worktreePath));
     github.authenticated = true;
 
     // An unreviewed commit was pushed to the PR → refuse.
     github.prHead = 'b'.repeat(40);
-    await assert.rejects(build.mergeTask(task.id), /PR_HEAD_MISMATCH/);
+    await assert.rejects(build.mergeTask(task.id, { headSha: reviewed }), /PR_HEAD_MISMATCH/);
     assert.equal(github.mergeCalls.length, 0);
     assert.ok(fs.existsSync(wt.worktreePath));
 
     // GitHub-backed with no PR at all → refuse instead of a fake local "merge".
     const noPr = store.createTask({ projectId: project.id, title: 'No PR' });
     store.updateTask(noPr.id, { status: 'pr_open', headSha: reviewed });
-    await assert.rejects(build.mergeTask(noPr.id), /PR_MISSING/);
+    await assert.rejects(build.mergeTask(noPr.id, { headSha: reviewed }), /PR_MISSING/);
 
     // Happy path pins --match-head-commit to the reviewed sha.
     github.prHead = reviewed;
-    const merged = await build.mergeTask(task.id);
+    const merged = await build.mergeTask(task.id, { headSha: reviewed });
     assert.equal(merged.status, 'merged');
     assert.deepEqual(github.mergeCalls, [{ prNumber: 7, matchHeadCommit: reviewed }]);
     assert.equal(fs.existsSync(wt.worktreePath), false);
@@ -386,13 +386,13 @@ test('resolveInbox: open-only, option allowlist, dismiss never merges, only sign
 
   // A failing merge leaves the sign-off open (here: a PR exists but no reviewed head was recorded).
   store.updateTask(task.id, { prNumber: 5 });
-  await assert.rejects(build.resolveInbox(s2.id, { chosenOption: 'merge' }), /TASK_HEAD_UNKNOWN/);
+  await assert.rejects(build.resolveInbox(s2.id, { chosenOption: 'merge', headSha: null }), /TASK_HEAD_UNKNOWN/);
   assert.equal(store.getInboxItem(s2.id)!.status, 'open');
   assert.equal(store.getTask(task.id)!.status, 'pr_open');
 
   // With the reviewed head recorded (and matching the PR), the sign-off merges and resolves.
   store.updateTask(task.id, { headSha: 'a'.repeat(40) });
-  const resolved = await build.resolveInbox(s2.id, { chosenOption: 'merge' });
+  const resolved = await build.resolveInbox(s2.id, { chosenOption: 'merge', headSha: 'a'.repeat(40) });
   assert.equal(resolved.status, 'resolved');
   assert.equal(store.getTask(task.id)!.status, 'merged');
 });

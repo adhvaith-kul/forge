@@ -32,8 +32,6 @@ export function createRequests() {
     subscribe,
     /** Stable until it changes. */
     get: (key: string): RequestState => entries.get(key) ?? IDLE,
-    /** A call whose key starts with `prefix` is running. */
-    anyPending: (prefix: string): boolean => [...entries].some(([key, s]) => s.pending && key.startsWith(prefix)),
     /** Runs one call. False when it failed (the reason stays here) or when the same one is still running. */
     async run(key: string, call: () => Promise<unknown>): Promise<boolean> {
       if (entries.get(key)?.pending) return false;

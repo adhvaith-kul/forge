@@ -1,8 +1,8 @@
 import { useRef, type KeyboardEvent, type MouseEvent } from 'react';
-import { Check, Pencil, RotateCcw, Trash2 } from 'lucide-react';
+import { Check, LoaderCircle, Pencil, RotateCcw, Trash2 } from 'lucide-react';
 import { REVIEW_COMMENT_LIMITS, type ReviewComment } from '#shared';
 import { commentRules, linesLabel, type CommentPlace } from '../../pr/comments.ts';
-import { commentKey, deleteComment, requests, saveCommentEdit, setCommentStatus, textDrafts, useRequest, useTextDraft } from '../../pr/data.ts';
+import { commentKey, commentMutations, requests, textDrafts, useRequest, useTextDraft } from '../../pr/data.ts';
 import { ActorLabel } from '../BrandIcons.tsx';
 import { Badge, Button, Textarea, Tooltip, cn, focusRing, type Tone } from '../ui/index.ts';
 import { ErrorNotice, relativeTime } from '../views/common.tsx';
@@ -42,7 +42,7 @@ export function CommentCard({
   const draft = useTextDraft(key);
   const rules = commentRules(comment);
   const status = STATUS[comment.status];
-  const where = `${comment.file}:${linesLabel(comment)}${comment.side === 'deletions' ? ' (removed)' : ''}`;
+  const where = `${comment.file}:${linesLabel(comment)}${comment.side === 'deletions' ? ' (old)' : ''}`;
 
   function startEdit() {
     openEditor(key);
@@ -58,6 +58,7 @@ export function CommentCard({
     <article
       data-comment-id={comment.id}
       aria-label={`Comment on ${where}`}
+      aria-busy={pending}
       onClick={onGoTo ? onCardClick : undefined}
       className={cn('space-y-2 rounded-lg border border-[var(--line)] bg-[var(--surface)] px-3 py-2.5 text-xs', onGoTo && 'cursor-pointer hover:border-[var(--line-strong)]', className)}
     >
@@ -80,6 +81,7 @@ export function CommentCard({
           </time>
           {comment.sentRun !== null && <span>· run {comment.sentRun}</span>}
         </span>
+        {pending && <LoaderCircle aria-label="Saving" className="size-3.5 animate-spin text-[var(--ink-3)] motion-reduce:animate-none" />}
         <span className="ml-auto flex items-center">
           {rules.canEdit && draft === undefined && (
             <Tooltip label="Edit">
@@ -90,21 +92,21 @@ export function CommentCard({
           )}
           {rules.canDelete && (
             <Tooltip label="Delete">
-              <Button variant="ghost" size="icon-sm" aria-label="Delete comment" disabled={pending} onClick={() => void deleteComment(comment)}>
+              <Button variant="ghost" size="icon-sm" aria-label="Delete comment" disabled={pending} onClick={() => void commentMutations.remove(comment)}>
                 <Trash2 />
               </Button>
             </Tooltip>
           )}
           {rules.canResolve && (
             <Tooltip label="Resolve">
-              <Button variant="ghost" size="icon-sm" aria-label="Resolve comment" disabled={pending} onClick={() => void setCommentStatus(comment, 'resolved')}>
+              <Button variant="ghost" size="icon-sm" aria-label="Resolve comment" disabled={pending} onClick={() => void commentMutations.setStatus(comment, 'resolved')}>
                 <Check />
               </Button>
             </Tooltip>
           )}
           {rules.canReopen && (
             <Tooltip label="Reopen">
-              <Button variant="ghost" size="icon-sm" aria-label="Reopen comment" disabled={pending} onClick={() => void setCommentStatus(comment, 'open')}>
+              <Button variant="ghost" size="icon-sm" aria-label="Reopen comment" disabled={pending} onClick={() => void commentMutations.setStatus(comment, 'open')}>
                 <RotateCcw />
               </Button>
             </Tooltip>
@@ -138,7 +140,7 @@ function CommentEdit({ comment, draft, pending }: { comment: ReviewComment; draf
     if (e.nativeEvent.isComposing) return;
     if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
       e.preventDefault();
-      if (!unchanged && !pending) void saveCommentEdit(comment);
+      if (!unchanged && !pending) void commentMutations.saveEdit(comment);
     } else if (e.key === 'Escape') {
       e.preventDefault();
       // Changed text is only dropped by the button that says so.
@@ -163,7 +165,7 @@ function CommentEdit({ comment, draft, pending }: { comment: ReviewComment; draf
         <Button variant="ghost" size="sm" disabled={pending} onClick={cancel}>
           Cancel
         </Button>
-        <Button size="sm" disabled={pending || unchanged} onClick={() => void saveCommentEdit(comment)}>
+        <Button size="sm" disabled={pending || unchanged} onClick={() => void commentMutations.saveEdit(comment)}>
           {pending ? 'Saving…' : 'Save'}
         </Button>
       </div>

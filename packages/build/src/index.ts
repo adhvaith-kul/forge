@@ -1,4 +1,4 @@
-export { commitDiff, readPair } from './commit-diffs.ts';
+export { commitDiff, commitDiffFiles, readPair, withoutPatches } from './commit-diffs.ts';
 export {
   BuildOrchestrator,
   type BuildHooks,

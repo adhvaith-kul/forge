@@ -875,7 +875,11 @@ test('merging, deleting the task and deleting the project end their previews', a
       await f.reach('running', t.id);
       infos.push(await f.info(t.id));
     }
-    const merged = await f.app.request(`/api/tasks/${f.task.id}/merge`, { method: 'POST' });
+    const merged = await f.app.request(`/api/tasks/${f.task.id}/merge`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ headSha }),
+    });
     assert.equal(merged.status, 200, await merged.clone().text());
     await assertGroupGone(infos[0]!);
     assert.equal(f.state().status, 'stopped');

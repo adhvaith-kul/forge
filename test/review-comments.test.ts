@@ -292,7 +292,7 @@ test('a task\'s diff is its recorded pair of commits: whatever the base, the bra
     assert.equal(c.excerpt, excerptOf(first.files[0]!.patch, 'additions', 19, 21));
 
     // Merged, worktree gone: still the same, still commentable.
-    const merged = await f.send('POST', `/api/tasks/${f.taskId}/merge`);
+    const merged = await f.send('POST', `/api/tasks/${f.taskId}/merge`, { headSha: f.headSha });
     assert.equal(merged.status, 200, await merged.clone().text());
     assert.equal(fs.existsSync(f.wt.worktreePath), false);
     assert.deepEqual(await diff(), first);

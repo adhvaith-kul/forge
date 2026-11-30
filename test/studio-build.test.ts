@@ -68,7 +68,7 @@ test('Full lifecycle: Studio Deepen → Axiomatic Challenge → Plan → Build �
     const signoff = openInbox.find((i) => i.kind === 'signoff' && i.entityId === taskId);
     assert.ok(signoff, 'Expected signoff item in Sacred Inbox');
 
-    await build.resolveInbox(signoff.id, { chosenOption: 'merge' });
+    await build.resolveInbox(signoff.id, { chosenOption: 'merge', headSha: built.headSha });
     const mergedTask = store.getTask(taskId)!;
     assert.equal(mergedTask.status, 'merged');
     assert.equal(mergedTask.worktreePath, null);

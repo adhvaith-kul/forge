@@ -3,7 +3,7 @@ import { FileDiff, MessageSquare, RotateCw } from 'lucide-react';
 import type { ReviewComment, Task } from '#shared';
 import type { TaskDiff } from '../../api.ts';
 import { commentPlace, placeDrafts } from '../../pr/comments.ts';
-import { diffs, reloadDiff, taskPages, useCommentDrafts, useFolds } from '../../pr/data.ts';
+import { reloadDiff, taskPages, useCommentDrafts, useFolds } from '../../pr/data.ts';
 import { SPLIT_MIN_WIDTH, canComment, startsCollapsed } from '../../pr/diff.ts';
 import { hasLine, type LinePoint } from '../../pr/patch.ts';
 import { diffStyle, diffWrap, usePref } from '../../pr/prefs.ts';
@@ -51,7 +51,7 @@ function CodeTab({
     return diff.error === null ? (
       <p className="px-6 py-5 text-xs text-[var(--ink-3)]">Loading the diff…</p>
     ) : (
-      <EmptyState icon={<FileDiff />} title="Diff unavailable" action={<Button onClick={() => void diffs.load(task.id)}>Retry</Button>}>
+      <EmptyState icon={<FileDiff />} title="Diff unavailable" action={<Button onClick={() => void reloadDiff(task.id)}>Retry</Button>}>
         {diff.error}
       </EmptyState>
     );
@@ -105,11 +105,11 @@ function CodeDiff({
   const drafts = useCommentDrafts(task.id);
   const files = useMemo(() => readDiff(diff), [diff]);
   const byPath = useMemo(() => new Map(files.map((f) => [f.file.path, f])), [files]);
-  const { placed, unplaced } = useMemo(() => placeDrafts(drafts, (path) => byPath.get(path)?.patch ?? null), [drafts, byPath]);
+  const { placed, unplaced } = useMemo(() => placeDrafts(drafts, diff, (path) => byPath.get(path)?.patch ?? null), [drafts, diff, byPath]);
   const current = useMemo(() => comments.filter((c) => commentPlace(c, diff) === 'current'), [comments, diff]);
   const outdated = comments.length - current.length;
-  /** Nothing typed into these, and their lines are gone. */
-  const lost = unplaced.filter((d) => d.saving || d.body.trim() !== '');
+  const { baseSha, headSha } = diff;
+  const pair = useMemo(() => (baseSha !== null && headSha !== null ? { baseSha, headSha } : null), [baseSha, headSha]);
 
   const folds = useFolds(pageKey);
   const [mark, setMark] = useState<{ file: string; point: LinePoint } | null>(null);
@@ -197,7 +197,7 @@ function CodeDiff({
             {plural(outdated, 'outdated comment')}
           </button>
         )}
-        {lost.length > 0 && <UnplacedDrafts taskId={task.id} drafts={lost} />}
+        {unplaced.length > 0 && <UnplacedDrafts drafts={unplaced} shown={pair} onPlaced={(file) => taskPages.setFold(pageKey, fileFold(file), true)} />}
         <div ref={frameRef} className="min-h-0 flex-1">
           {files.length === 0 ? (
             <EmptyState icon={<FileDiff />} title="No changes">

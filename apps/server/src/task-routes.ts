@@ -28,6 +28,7 @@ const CONFLICT_CODES: ReadonlySet<string> = new Set([
   'DIFF_CHANGED',
   'DOC_CHANGED',
   'DOC_EXISTS',
+  'HEAD_CHANGED',
   'MESSAGE_IN_PROGRESS',
   'MESSAGE_MISMATCH',
   'PLAN_BUSY',
@@ -66,10 +67,16 @@ export function assertProjectSettings(settings: unknown): void {
   if (typeof preview?.command === 'string' && preview.command.trim().length > 0) parsePreviewCommand(preview.command.trim());
 }
 
+/** The recorded head the caller reviewed; null where the task has no recorded commit. */
+const ReviewedHead = z.string().min(1).max(64).nullable();
+
+const MergeSchema = z.object({ headSha: ReviewedHead }).strict();
+
 const InboxResolveSchema = z.object({
   chosenOption: z.string().nullish(),
   note: z.string().max(20_000).nullish(),
   dismiss: z.boolean().optional(),
+  headSha: ReviewedHead.optional(),
 });
 
 const EventsQuerySchema = z.object({
@@ -101,7 +108,7 @@ export function mountTaskRoutes(app: Hono, deps: TaskRoutesDeps): void {
   const taskUpdated = (task: { projectId: string; id: string }) => broadcast({ type: 'task.updated', projectId: task.projectId, taskId: task.id });
 
   // -------------------------------------------------------------------------
-  // Runs: accepted or refused here; what happens afterwards is on the task and its events
+  // Runs and merges. A run is accepted or refused here; what happens afterwards is on the task and its events
   // -------------------------------------------------------------------------
   app.post('/api/tasks/:id/run', (c) => {
     const { task, run } = build.startTask(c.req.param('id'));
@@ -113,6 +120,12 @@ export function mountTaskRoutes(app: Hono, deps: TaskRoutesDeps): void {
     const body = RequestChangesSchema.parse(await optionalJson(c));
     const { task, run, started } = await build.requestChanges(c.req.param('id'), body);
     return c.json({ task, run, started }, 202);
+  });
+
+  app.post('/api/tasks/:id/merge', async (c) => {
+    if (!find(c.req.param('id'))) return c.json({ error: 'Task not found' }, 404);
+    const task = await build.mergeTask(c.req.param('id'), MergeSchema.parse(await optionalJson(c)));
+    return c.json({ task });
   });
 
   app.post('/api/inbox/:id/resolve', async (c) => {
