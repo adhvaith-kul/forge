@@ -1,16 +1,18 @@
 // Adapted from T3 Code (MIT, Copyright (c) 2026 T3 Tools Inc.): apps/web/src/components/pullRequest/PullRequestDetailPanel.tsx
 import { Suspense, lazy, useCallback, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import type { InboxItem, Project, Task } from '#shared';
-import { overlaps as overlapLoads, taskPages, useComments, useLoad, useTaskDiff, useTaskLog } from '../../pr/data.ts';
-import { filesLabel } from '../../pr/diff.ts';
+import { overlaps as overlapLoads, reloadDiff, taskPages, useComments, useLoad, useTaskDiff, useTaskLog } from '../../pr/data.ts';
+import { filesLabel, mergeTarget } from '../../pr/diff.ts';
 import { overlapsOf, tabStates } from '../../pr/page.ts';
 import { fileTree, usePref } from '../../pr/prefs.ts';
 import { logSurface, previewSurface, sessionSurface } from '../../panel/panelState.ts';
 import { taskSessions } from '../../panel/registry.tsx';
 import type { PanelData, PanelHandle } from '../../panel/types.ts';
 import type { PrTab, PrTarget } from '../../shell/taskPages.ts';
+import { Button, Notice } from '../ui/index.ts';
+import { ActionError } from './ActionError.tsx';
 import { DetailsCard } from './DetailsCard.tsx';
-import { ActionErrors, PrHeader } from './PrHeader.tsx';
+import { PrHeader } from './PrHeader.tsx';
 import { PrTabBar, tabId, tabPanelId } from './PrTabBar.tsx';
 import { SummaryTab } from './SummaryTab.tsx';
 import { TabBoundary } from './TabBoundary.tsx';
@@ -53,7 +55,6 @@ export function PrPage({
   const page = useSyncExternalStore(taskPages.subscribe, () => taskPages.get(pageKey));
   const log = useTaskLog(task.id);
   const comments = useComments(task.id);
-  const diff = useTaskDiff(task);
   const shared = useLoad(overlapLoads, project.id, data.tasks);
   const treeOpen = usePref(fileTree) === 'open';
   const [changesOpen, setChangesOpen] = useState(false);
@@ -62,6 +63,8 @@ export function PrPage({
 
   const states = tabStates(task, log, comments.value);
   const active = states[page.tab] === 'available' ? page.tab : 'summary';
+  const { full, shown, error: diffError } = useTaskDiff(task, active === 'code' || active === 'diffmap');
+  const outdated = mergeTarget(task, shown).blocked !== null && (full.stale || diffError !== null);
   const sessions = taskSessions(task.id, data.sessions);
   const overlaps = useMemo(() => overlapsOf(task.id, shared.value ?? []), [task.id, shared.value]);
   const closeTree = useCallback(() => setTreeSheet(false), []);
@@ -72,8 +75,8 @@ export function PrPage({
   const treeInline = useLarge() && (variant === 'page' || (width !== null && width >= PANEL_TREE_MIN_WIDTH));
 
   const tabs: Record<PrTab, () => ReactNode> = {
-    summary: () => <SummaryTab task={task} pageKey={pageKey} active={active === 'summary'} page={page} comments={comments} shown={diff.value} overlaps={overlaps} onGoTo={goTo} />,
-    diffmap: () => <DiffmapTab task={task} pageKey={pageKey} page={page} active={active === 'diffmap'} diff={diff} onGoTo={goTo} />,
+    summary: () => <SummaryTab task={task} pageKey={pageKey} active={active === 'summary'} page={page} comments={comments} shown={shown} overlaps={overlaps} onGoTo={goTo} />,
+    diffmap: () => <DiffmapTab task={task} pageKey={pageKey} page={page} active={active === 'diffmap'} diff={full} onGoTo={goTo} />,
     timeline: () => (
       <TimelineTab
         task={task}
@@ -82,7 +85,7 @@ export function PrPage({
         log={log}
         comments={comments.value}
         inbox={data.inbox}
-        shown={diff.value}
+        shown={shown}
         roles={project.settings.roles}
         onGoTo={goTo}
       />
@@ -93,7 +96,7 @@ export function PrPage({
         pageKey={pageKey}
         page={page}
         active={active === 'code'}
-        diff={diff}
+        diff={full}
         comments={comments.value}
         tree={treeInline ? (treeOpen ? 'inline' : 'none') : treeSheet ? 'sheet' : 'none'}
         onCloseTree={closeTree}
@@ -111,7 +114,7 @@ export function PrPage({
         inbox={data.inbox}
         sessions={sessions}
         log={log}
-        diff={diff.value}
+        diff={shown}
         comments={comments.value}
         onRefresh={onRefresh}
         onRun={onRun}
@@ -126,7 +129,7 @@ export function PrPage({
                 task={task}
                 project={project}
                 sessions={sessions}
-                diff={diff.value}
+                diff={shown}
                 onOpenApp={() => panel.open(previewSurface(task.id))}
                 onOpenCode={() => taskPages.showTab(pageKey, 'code')}
                 onOpenSession={(id) => panel.open(sessionSurface(id))}
@@ -137,13 +140,27 @@ export function PrPage({
           )
         }
       />
-      {variant === 'page' && <ActionErrors taskId={task.id} except={changesOpen ? 'changes' : null} className="mx-6 mb-3" />}
+      {variant === 'page' && <ActionError subject={task.id} except={changesOpen ? 'changes' : null} className="mx-6 mb-3" />}
+      {/* Code says so itself. */}
+      {outdated && active !== 'code' && (
+        <Notice
+          tone="draft"
+          className="mx-6 mb-3"
+          action={
+            <Button size="sm" className="-my-1 h-6" disabled={full.loading} onClick={() => void reloadDiff(task.id)}>
+              Reload
+            </Button>
+          }
+        >
+          {diffError !== null ? `Couldn’t load the changes: ${diffError}` : 'These changes have a new commit'}
+        </Notice>
+      )}
       <PrTabBar pageKey={pageKey} active={active} states={states} onShow={(tab) => taskPages.showTab(pageKey, tab)}>
         {active === 'summary' && <ChecksStatus task={task} />}
         {active === 'timeline' && <TimelineOrderToggle />}
         {active === 'code' && (
           <CodeTools
-            files={diff.value && filesLabel(diff.value)}
+            files={shown && filesLabel(shown)}
             width={codeWidth}
             treeOpen={treeInline ? treeOpen : treeSheet}
             onToggleTree={() => (treeInline ? fileTree.set(treeOpen ? 'closed' : 'open') : setTreeSheet((o) => !o))}
@@ -162,7 +179,7 @@ export function PrPage({
             hidden={tab !== active}
             className="h-full"
           >
-            <TabBoundary resetKey={`${task.id}:${task.headSha}:${diff.value?.headSha}`}>
+            <TabBoundary resetKey={`${task.id}:${task.headSha}:${full.value?.headSha}`}>
               <Suspense fallback={<p className="px-6 py-5 text-xs text-[var(--ink-3)]">Loading…</p>}>{tabs[tab]()}</Suspense>
             </TabBoundary>
           </div>

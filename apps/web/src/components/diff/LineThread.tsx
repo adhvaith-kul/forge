@@ -1,22 +1,17 @@
 import type { ReviewComment } from '#shared';
-import type { TaskDiff } from '../../api.ts';
-import { draftKey, type CommentDraft } from '../../shell/commentDrafts.ts';
+import type { CommentDraft } from '../../shell/commentDrafts.ts';
 import { CommentCard } from '../pr/CommentCard.tsx';
 import { CommentEditor } from './CommentEditor.tsx';
 
 /** What is under one line of the diff: its saved comments, and the one being written. */
 export function LineThread({
-  taskId,
   comments,
   drafts,
-  shown,
   reloading,
   commentable,
 }: {
-  taskId: string;
   comments: readonly ReviewComment[];
   drafts: readonly CommentDraft[];
-  shown: TaskDiff;
   reloading: boolean;
   commentable: boolean;
 }) {
@@ -32,7 +27,7 @@ export function LineThread({
         <CommentCard key={c.id} comment={c} place="current" />
       ))}
       {drafts.map((d) => (
-        <CommentEditor key={draftKey(d)} taskId={taskId} draft={d} shown={shown} reloading={reloading} commentable={commentable} />
+        <CommentEditor key={d.id} draft={d} reloading={reloading} commentable={commentable} />
       ))}
     </div>
   );

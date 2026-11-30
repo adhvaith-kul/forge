@@ -4,11 +4,11 @@ import { excerptOf as serverExcerptOf } from '#git';
 import type { InboxItem, ReviewComment, ReviewVerdict, Task, TaskEvent, VerificationResult } from '#shared';
 import type { TaskDiff, TaskDiffFile } from '../apps/web/src/api.ts';
 import { checksStatus } from '../apps/web/src/pr/checks.ts';
-import { byStatus, commentPlace, commentRules, includesOpen, placeDrafts, withComment } from '../apps/web/src/pr/comments.ts';
-import { canComment, diffStep, fileNote, filesLabel, isTaskDiff, pathLabel, shortSha, startsCollapsed } from '../apps/web/src/pr/diff.ts';
+import { byStatus, commentPlace, commentRules, includesOpen, placeDrafts } from '../apps/web/src/pr/comments.ts';
+import { canComment, diffStep, fileNote, filesLabel, isTaskDiff, mergeTarget, patchBytes, pathLabel, shortSha, startsCollapsed } from '../apps/web/src/pr/diff.ts';
 import { directoriesOf, treePaths } from '../apps/web/src/pr/fileTree.ts';
-import { canRequestChanges, eventLine, overlapsOf, primaryAction, tabStates, workerOf, workingOn } from '../apps/web/src/pr/page.ts';
-import { commentLines, excerptOf, hasLine, hunksIn, parseFilePatch } from '../apps/web/src/pr/patch.ts';
+import { canRequestChanges, eventLine, overlapsOf, primaryAction, resolutionAction, tabStates, workerOf, workingOn } from '../apps/web/src/pr/page.ts';
+import { commentLines, excerptOf, hasLine, hunksIn, nearestRow, parseFilePatch } from '../apps/web/src/pr/patch.ts';
 import { logAsText, logRows } from '../apps/web/src/pr/runLog.ts';
 import { buildTimeline } from '../apps/web/src/pr/timeline.ts';
 import type { CommentDraft } from '../apps/web/src/shell/commentDrafts.ts';
@@ -38,6 +38,12 @@ const PATCH = [
 const patch = parseFilePatch(PATCH);
 
 const draft = (over: Partial<CommentDraft> = {}): CommentDraft => ({
+  id: 'd1',
+  taskId: 't1',
+  baseSha: 'b1',
+  headSha: 'h1',
+  rev: 1,
+  begunAt: 1,
   file: 'src/a.ts',
   side: 'additions',
   lineStart: 11,
@@ -234,6 +240,7 @@ const diff = (over: Partial<TaskDiff> = {}): TaskDiff => ({
   baseSha: 'b1',
   headSha: 'h1',
   commentable: true,
+  patchesOmitted: false,
   ...over,
 });
 
@@ -297,23 +304,67 @@ test('what may be done with a comment follows its status and whether a worker ev
   assert.deepEqual(commentRules(comment({ status: 'resolved' })), { canEdit: false, canDelete: false, canResolve: false, canReopen: true });
 });
 
-test('comment lists: by status, replaced in place, and counted', () => {
+test('comment lists: by status, and counted', () => {
   const list = [comment({ id: 'a', status: 'resolved' }), comment({ id: 'b' }), comment({ id: 'c', status: 'sent' }), comment({ id: 'd' })];
   assert.deepEqual(byStatus(list).map((c) => c.id), ['b', 'd', 'c', 'a']);
-  assert.deepEqual(withComment(list, comment({ id: 'b', body: 'new' })).map((c) => c.body), ['why', 'new', 'why', 'why']);
-  assert.equal(withComment(list, comment({ id: 'e' })).length, 5);
   assert.equal(includesOpen(list), 'Includes 2 open comments');
   assert.equal(includesOpen([comment()]), 'Includes 1 open comment');
   assert.equal(includesOpen([]), null);
   assert.equal(includesOpen(null), null);
 });
 
-test('a draft is placed only on exactly the text it was written on', () => {
-  const result = placeDrafts(
-    [draft(), draft({ excerpt: 'something else' }), draft({ file: 'src/gone.ts' }), draft({ lineStart: 11, lineEnd: 12, excerpt: 'new eleven\nnew twelve' }), draft({ lineStart: 200, lineEnd: 200 })],
-    (file) => (file === 'src/a.ts' ? patch : null),
-  );
-  assert.deepEqual([result.placed.length, result.unplaced.length], [2, 3]);
+test('drafts are on the shown diff only when they were begun on it; others can be placed where their exact text is', () => {
+  const shown = diff();
+  const on = draft({ id: 'on' });
+  const empty = draft({ id: 'empty', headSha: 'h0', body: ' ' });
+  const others = [
+    draft({ id: 'same', headSha: 'h0', lineStart: 12, lineEnd: 12, excerpt: 'new twelve' }),
+    draft({ id: 'range', headSha: 'h0', lineStart: 11, lineEnd: 12, excerpt: 'new eleven\nnew twelve' }),
+    draft({ id: 'changed', headSha: 'h0', lineStart: 13, lineEnd: 13, excerpt: 'something else' }),
+    draft({ id: 'gone', baseSha: 'b0', file: 'src/gone.ts' }),
+    draft({ id: 'taken', headSha: 'h0' }), // on the lines `on` is written on
+    draft({ id: 'saving', headSha: 'h0', lineStart: 12, lineEnd: 12, excerpt: 'new twelve', saving: true }),
+  ];
+  const patchOf = (file: string) => (file === 'src/a.ts' ? patch : null);
+  const result = placeDrafts([on, empty, ...others], shown, patchOf);
+  assert.deepEqual(result.placed.map((d) => d.id), ['on']);
+  assert.deepEqual(result.unplaced.map((u) => [u.draft.id, u.placeable]), [
+    ['same', true],
+    ['range', true],
+    ['changed', false],
+    ['gone', false],
+    ['taken', false],
+    ['saving', false],
+  ]);
+  // Not a recorded pair: nothing can be placed on it, and nothing is on it.
+  const branch = placeDrafts([on, others[0]!], diff({ commentable: false }), patchOf);
+  assert.deepEqual([branch.placed, branch.unplaced.map((u) => u.placeable)], [[], [false, false]]);
+});
+
+test('merging names the commit that is shown, and waits for it to be reviewed when another one is recorded', () => {
+  assert.deepEqual(mergeTarget(task(), null), { headSha: 'h1', blocked: null });
+  assert.deepEqual(mergeTarget(task(), diff()), { headSha: 'h1', blocked: null });
+  assert.deepEqual(mergeTarget(task({ headSha: 'h2' }), diff()), { headSha: 'h1', blocked: 'Reload the changes to review the new commit' });
+  // The branch as it is now is no commit's diff: what the header shows counts.
+  assert.deepEqual(mergeTarget(task({ headSha: 'h2' }), diff({ commentable: false, headSha: null })), { headSha: 'h2', blocked: null });
+  assert.deepEqual(mergeTarget(task({ headSha: null }), null), { headSha: null, blocked: null });
+});
+
+test('settling an Inbox item asks for the same thing as its button on the task’s page', () => {
+  const of = (ids: Array<string | null>) => ids.map((id) => resolutionAction(id));
+  assert.deepEqual(of(['merge', 'override_merge', 'request_changes', 'rework', 'retry', 'add_memory', null]), ['merge', 'merge', 'changes', 'changes', 'run', 'resolve', 'resolve']);
+});
+
+test('a diff’s text is counted as UTF-8', () => {
+  assert.equal(patchBytes(diff({ files: [diffFile({ patch: 'aé' }), diffFile({ patch: '' }), diffFile({ patch: '😀' })] })), 7);
+});
+
+test('the row beside: the same one, else the nearest with a line, the upper of two', () => {
+  assert.equal(nearestRow([0, 1, 2, 24, 25], 2), 2);
+  assert.equal(nearestRow([0, 1, 2, 24, 25], 12), 2);
+  assert.equal(nearestRow([0, 1, 2, 24, 25], 14), 3);
+  assert.equal(nearestRow([0, 4], 2), 0);
+  assert.equal(nearestRow([], 2), null);
 });
 
 test('checks as one line: the latest review counts, earlier ones are superseded', () => {

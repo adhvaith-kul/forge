@@ -7,14 +7,14 @@ import type { TaskDiff } from '../../api.ts';
 import { commentDrafts } from '../../pr/data.ts';
 import { fileNote } from '../../pr/diff.ts';
 import { commentLines, excerptOf, type LinePoint } from '../../pr/patch.ts';
-import { draftKey, type CommentDraft } from '../../shell/commentDrafts.ts';
+import type { CommentDraft } from '../../shell/commentDrafts.ts';
 import { openEditor } from '../pr/editorFocus.ts';
 import { useKeptScroll } from '../pr/useKeptScroll.ts';
 import { useColorMode } from '../useColorMode.ts';
 import { draftEditorKey } from './CommentEditor.tsx';
 import { DIFF_METRICS, baseDiffOptions } from './diffOptions.ts';
 import { FileHeader } from './FileHeader.tsx';
-import { cellOf, findCell, leavePlusToPointer, nextCell, pointOf, prepareCells } from './lineCells.ts';
+import { cellBeside, cellOf, findCell, leavePlusToPointer, nextCell, pointOf, prepareCells } from './lineCells.ts';
 import { LineThread } from './LineThread.tsx';
 import type { ShownFile } from './readDiff.ts';
 
@@ -139,15 +139,16 @@ export function DiffFiles({
   /** Opens an editor under the last line of a selection (from its anchor to where it ended). */
   function begin(path: string, from: LinePoint, to: LinePoint) {
     const file = byPath.get(path);
+    const { baseSha, headSha } = diff;
     const lines = file && commentable ? commentLines(path, file.patch, from, to) : null;
     const excerpt = lines && excerptOf(file!.patch, lines.side, lines.lineStart, lines.lineEnd);
-    if (!lines || excerpt === null) return;
+    if (!lines || excerpt === null || baseSha === null || headSha === null) return;
     setSelection(null);
     // The viewer reports a dragged range once more when the pointer is up; a kept one would hold the "+" there.
     queueMicrotask(() => setSelection(null));
     anchor.current = null;
     focused.current = null;
-    if (commentDrafts.begin(taskId, lines, excerpt)) openEditor(draftEditorKey(taskId, draftKey(lines)));
+    openEditor(draftEditorKey(commentDrafts.begin({ taskId, baseSha, headSha, ...lines, excerpt })));
   }
 
   const pointsOf = (range: SelectedLineRange): [LinePoint, LinePoint] => [
@@ -231,13 +232,23 @@ export function DiffFiles({
       const to = next && pointOf(next);
       if (!next || !to) return;
       e.preventDefault();
-      cell.tabIndex = -1;
-      next.tabIndex = 0;
-      // Focus that moves within the viewer's shadow root is not announced outside it. Shift keeps the range's start.
-      const from = e.shiftKey && anchor.current?.file === path ? anchor.current.point : to;
-      onCellFocus(path, next, to, from);
-      next.focus();
+      // Shift keeps the range's start.
+      moveTo(path, cell, next, to, e.shiftKey && anchor.current?.file === path ? anchor.current.point : to);
+    } else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+      const next = cellBeside(cell, e.key === 'ArrowLeft' ? 'deletions' : 'additions');
+      const to = next && pointOf(next);
+      if (!next || !to) return;
+      e.preventDefault();
+      moveTo(path, cell, next, to, to);
     }
+  }
+
+  function moveTo(path: string, cell: HTMLElement, next: HTMLElement, to: LinePoint, from: LinePoint) {
+    cell.tabIndex = -1;
+    next.tabIndex = 0;
+    // Focus that moves within the viewer's shadow root is not announced outside it.
+    onCellFocus(path, next, to, from);
+    next.focus();
   }
 
   /** A line number got the keyboard: its "+" is shown, at the end of the range from `from`. */
@@ -292,7 +303,7 @@ export function DiffFiles({
         renderAnnotation={(...[annotation, , item]) => {
           if (annotation.metadata.key === NOTE) return <FileNote file={byPath.get(item.id)} />;
           const thread = threads.get(item.id)?.get(annotation.metadata.key);
-          return thread && <LineThread taskId={taskId} comments={thread.comments} drafts={thread.drafts} shown={diff} reloading={reloading} commentable={commentable} />;
+          return thread && <LineThread comments={thread.comments} drafts={thread.drafts} reloading={reloading} commentable={commentable} />;
         }}
       />
     </div>

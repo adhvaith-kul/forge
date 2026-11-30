@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { ChevronDown, ChevronRight, FileText, Monitor, Play, Plus } from 'lucide-react';
 import type { BlueprintDoc, ContextSnapshot, InboxItem, Initiative, MockupScreen, Project, Task, Turn } from '#shared';
+import { useTaskAction } from '../../pr/data.ts';
 import { groupDocs, groupInbox, groupTasks, type groupInitiatives } from '../../shell/lists.ts';
 import { fillColor } from '../../shell/contextFill.ts';
 import { docKey, mockupKey } from '../../shell/selection.ts';
@@ -191,14 +192,11 @@ export function BuildList({
   selectedId,
   onSelect,
   onRun,
-  running,
 }: {
   tasks: Task[];
   selectedId: string | null;
   onSelect: (id: string) => void;
   onRun: (taskId: string) => void;
-  /** A Run request is in flight. */
-  running: boolean;
 }) {
   const groups = groupTasks(tasks);
   return (
@@ -223,24 +221,29 @@ export function BuildList({
                 }
                 className={t.status === 'ready' ? 'pr-14' : undefined}
               />
-              {t.status === 'ready' && (
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  className="absolute right-1.5 top-1/2 h-6 -translate-y-1/2 px-2 opacity-0 transition-opacity focus-visible:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100"
-                  disabled={running}
-                  onClick={() => onRun(t.id)}
-                  aria-label={`Run ${t.title}`}
-                >
-                  <Play />
-                  Run
-                </Button>
-              )}
+              {t.status === 'ready' && <RunButton task={t} onRun={() => onRun(t.id)} />}
             </div>
           ))}
         </div>
       ))}
     </>
+  );
+}
+
+function RunButton({ task, onRun }: { task: Task; onRun: () => void }) {
+  const { pending } = useTaskAction(task.id);
+  return (
+    <Button
+      size="sm"
+      variant="secondary"
+      className="absolute right-1.5 top-1/2 h-6 -translate-y-1/2 px-2 opacity-0 transition-opacity focus-visible:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100"
+      disabled={pending !== null}
+      onClick={onRun}
+      aria-label={`Run ${task.title}`}
+    >
+      <Play />
+      Run
+    </Button>
   );
 }
 

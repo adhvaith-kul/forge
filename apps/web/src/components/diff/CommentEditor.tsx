@@ -2,40 +2,36 @@
 import { useRef, type KeyboardEvent } from 'react';
 import { RotateCw } from 'lucide-react';
 import { REVIEW_COMMENT_LIMITS } from '#shared';
-import type { TaskDiff } from '../../api.ts';
 import { linesLabel } from '../../pr/comments.ts';
-import { commentDrafts, reloadDiff, sendDraft } from '../../pr/data.ts';
-import { draftKey, type CommentDraft } from '../../shell/commentDrafts.ts';
+import { commentDrafts, commentMutations, reloadDiff, useDraftRoom } from '../../pr/data.ts';
+import { hasText, type CommentDraft } from '../../shell/commentDrafts.ts';
 import { IS_APPLE } from '../../workbench.ts';
 import { Button, Notice, Textarea } from '../ui/index.ts';
 import { ErrorNotice } from '../views/common.tsx';
 import { closeEditor, useEditorFocus } from '../pr/editorFocus.ts';
 import { focusLineOf } from './lineCells.ts';
 
-export const draftEditorKey = (taskId: string, key: string) => `draft:${taskId}:${key}`;
+export const draftEditorKey = (id: string) => `draft:${id}`;
 
 /** A comment being written, under its last line. */
 export function CommentEditor({
-  taskId,
   draft,
-  shown,
   reloading,
   commentable,
 }: {
-  taskId: string;
   draft: CommentDraft;
-  shown: TaskDiff;
   reloading: boolean;
   /** Comments can be written now. The text stays while they cannot. */
   commentable: boolean;
 }) {
-  const key = draftKey(draft);
-  const editorKey = draftEditorKey(taskId, key);
+  const { id, taskId } = draft;
+  const editorKey = draftEditorKey(id);
+  const { hasRoom, isStored } = useDraftRoom(id);
   const ref = useRef<HTMLTextAreaElement>(null);
   const boxRef = useRef<HTMLDivElement>(null);
   const line = { line: draft.lineEnd, side: draft.side };
-  const empty = draft.body.trim() === '';
-  const lines = `line${draft.lineStart === draft.lineEnd ? '' : 's'} ${linesLabel(draft)}${draft.side === 'deletions' ? ' (removed)' : ''}`;
+  const empty = !hasText(draft);
+  const lines = `line${draft.lineStart === draft.lineEnd ? '' : 's'} ${linesLabel(draft)}${draft.side === 'deletions' ? ' (old)' : ''}`;
 
   const focus = useEditorFocus(editorKey, ref, (el) => el.closest('[data-line-thread]')?.scrollIntoView({ block: 'nearest' }));
 
@@ -43,14 +39,14 @@ export function CommentEditor({
     if (draft.saving) return;
     focusLineOf(boxRef.current, line);
     closeEditor(editorKey);
-    commentDrafts.drop(taskId, key);
+    commentDrafts.discard(id);
   }
 
   function send() {
     if (empty || draft.saving || !commentable) return;
     const box = boxRef.current;
     // Saved, the editor is gone; a keyboard still in it goes back to its line.
-    void sendDraft(taskId, key, shown, () => focusLineOf(box, line));
+    void commentMutations.send(id, () => focusLineOf(box, line));
   }
 
   function onKeyDown(e: KeyboardEvent) {
@@ -76,11 +72,17 @@ export function CommentEditor({
         maxLength={REVIEW_COMMENT_LIMITS.maxBody}
         aria-label={`Comment on ${draft.file} ${lines}`}
         value={draft.body}
-        readOnly={draft.saving}
+        readOnly={draft.saving || !hasRoom}
         {...focus}
-        onChange={(e) => commentDrafts.edit(taskId, key, e.target.value)}
+        onChange={(e) => commentDrafts.edit(id, e.target.value)}
         onKeyDown={onKeyDown}
       />
+      {!hasRoom && (
+        <Notice tone="draft" role="alert">
+          There are too many unsaved comments. Save or discard some of them first.
+        </Notice>
+      )}
+      {!empty && !isStored && <p className="text-[11px] text-[var(--ink-3)]">Only in this window: not kept when you close it</p>}
       {draft.diffChanged && (
         <Notice
           tone="draft"

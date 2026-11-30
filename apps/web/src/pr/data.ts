@@ -2,41 +2,77 @@ import { useEffect, useMemo, useSyncExternalStore } from 'react';
 import type { EditorInfo, InboxItem, PreviewInfo, ReviewComment, ServerEvent, Task } from '#shared';
 import { ApiError, api, type TaskDiff } from '../api.ts';
 import { liveStore } from '../live.ts';
-import { createCommentDrafts, hasDraftText, type CommentDraft } from '../shell/commentDrafts.ts';
+import { createCommentDrafts, hasText, isOn, type CommentDraft } from '../shell/commentDrafts.ts';
+import { DRAFTS_KEY } from '../shell/draftStorage.ts';
 import { createEmitter } from '../shell/emitter.ts';
 import { createKeyedLoads, type KeyedLoads, type Loaded } from '../shell/keyedLoads.ts';
 import { createRequests, type RequestState } from '../shell/requests.ts';
+import { createTaskActions, type TaskAction, type TaskActionState } from '../shell/taskActions.ts';
 import { createTaskEvents, type TaskLog } from '../shell/taskEvents.ts';
 import { createTaskPages } from '../shell/taskPages.ts';
 import { createTextDrafts } from '../shell/textDrafts.ts';
-import { commentPlace, withComment } from './comments.ts';
-import { diffStep } from './diff.ts';
+import { commentKey, createCommentMutations } from './commentMutations.ts';
+import { commentPlace } from './comments.ts';
+import { diffStep, isTaskDiff, patchBytes } from './diff.ts';
 
 // One of each for the whole app, so what is loaded, typed and asked for outlives every view.
 
 const MAX_RECORDS = 40;
+const MAX_DIFF_BYTES = 64 * 1024 * 1024;
 
 export const taskLogs = createTaskEvents((taskId, page) => api.listTaskEvents(taskId, page), { page: 500, maxTasks: 20 });
 export const taskPages = createTaskPages();
-export const commentDrafts = createCommentDrafts();
+export const commentDrafts = createCommentDrafts({ storage: () => localStorage, newId: randomId, now: Date.now });
 export const textDrafts = createTextDrafts();
 export const requests = createRequests();
+export const taskActions = createTaskActions();
 
-/** By task id. */
-export const diffs = createKeyedLoads<TaskDiff>((taskId) => api.getTaskDiff(taskId), MAX_RECORDS);
-export const comments = createKeyedLoads<ReviewComment[]>(async (taskId) => (await api.listComments(taskId)).comments, MAX_RECORDS);
-export const previews = createKeyedLoads<PreviewInfo>(async (taskId) => (await api.getPreview(taskId)).preview, MAX_RECORDS);
+/** Not `randomUUID`: it is missing where the app is not served as a secure context. */
+function randomId(): string {
+  return [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+window.addEventListener('storage', (e) => {
+  if (e.key === DRAFTS_KEY || e.key === null) commentDrafts.storageChanged(e.key === null ? null : e.newValue);
+});
+
+/** Tasks whose page is on screen, and how often. */
+const shownTasks = new Map<string, number>();
+
+function keepShown(taskId: string): () => void {
+  shownTasks.set(taskId, (shownTasks.get(taskId) ?? 0) + 1);
+  return () => {
+    const left = (shownTasks.get(taskId) ?? 1) - 1;
+    if (left === 0) shownTasks.delete(taskId);
+    else shownTasks.set(taskId, left);
+  };
+}
+
+/** By task id, as everything here up to the next note. */
+export const diffs = createKeyedLoads<TaskDiff>((taskId) => api.getTaskDiff(taskId), {
+  max: MAX_RECORDS,
+  maxBytes: MAX_DIFF_BYTES,
+  bytesOf: patchBytes,
+  isNeeded: (taskId) => shownTasks.has(taskId) || isWriting(taskId),
+});
+/** Which files changed, and how much; no patches. */
+export const diffFiles = createKeyedLoads<TaskDiff>((taskId) => api.getTaskDiff(taskId, { patches: false }), { max: MAX_RECORDS });
+export const comments = createKeyedLoads<ReviewComment[]>(async (taskId) => (await api.listComments(taskId)).comments, { max: MAX_RECORDS });
+export const previews = createKeyedLoads<PreviewInfo>(async (taskId) => (await api.getPreview(taskId)).preview, { max: MAX_RECORDS });
 /** By project id. */
-export const inboxHistory = createKeyedLoads<InboxItem[]>(async (projectId) => (await api.listInbox(projectId, true)).items, MAX_RECORDS);
-export const overlaps = createKeyedLoads(async (projectId) => (await api.getOrchestrator(projectId)).fileOverlaps, MAX_RECORDS);
+export const inboxHistory = createKeyedLoads<InboxItem[]>(async (projectId) => (await api.listInbox(projectId, true)).items, { max: MAX_RECORDS });
+export const overlaps = createKeyedLoads(async (projectId) => (await api.getOrchestrator(projectId)).fileOverlaps, { max: MAX_RECORDS });
 /** The one key is `EDITORS`. */
-export const editors = createKeyedLoads<EditorInfo[]>(async () => (await api.listEditors()).editors, 1);
+export const editors = createKeyedLoads<EditorInfo[]>(async () => (await api.listEditors()).editors, { max: 1 });
 export const EDITORS = 'editors';
 /** Captured check output, by `vaultKey`. */
-export const vaultOutput = createKeyedLoads<string>(async (key) => {
-  const [projectId, handle] = JSON.parse(key) as [string, string];
-  return (await api.queryVault(projectId, { handle, startLine: 1, endLine: MAX_OUTPUT_LINES })).result;
-}, MAX_RECORDS);
+export const vaultOutput = createKeyedLoads<string>(
+  async (key) => {
+    const [projectId, handle] = JSON.parse(key) as [string, string];
+    return (await api.queryVault(projectId, { handle, startLine: 1, endLine: MAX_OUTPUT_LINES })).result;
+  },
+  { max: MAX_RECORDS },
+);
 const MAX_OUTPUT_LINES = 2_000;
 export const vaultKey = (projectId: string, handle: string) => JSON.stringify([projectId, handle]);
 
@@ -102,13 +138,19 @@ export function useCommentDrafts(taskId: string): readonly CommentDraft[] {
   return useSyncExternalStore(commentDrafts.subscribe, () => commentDrafts.list(taskId));
 }
 
-/** Text is being written on the task's shown diff: a new comment, or an edit of one that is on it. */
+/** Whether a draft can take text, and whether what it has is kept when the window closes. */
+export function useDraftRoom(id: string): { hasRoom: boolean; isStored: boolean } {
+  const hasRoom = useSyncExternalStore(commentDrafts.subscribe, () => commentDrafts.hasRoom(id));
+  const isStored = useSyncExternalStore(commentDrafts.subscribe, () => commentDrafts.isStored(id));
+  return { hasRoom, isStored };
+}
+
+/** Text is being written on the task's loaded diff: a new comment, or an edit of one that is on it. */
 function isWriting(taskId: string): boolean {
-  if (hasDraftText(commentDrafts.list(taskId))) return true;
   const shown = diffs.get(taskId).value;
-  return (
-    comments.get(taskId).value?.some((c) => textDrafts.get(commentKey(c.id)) !== undefined && commentPlace(c, shown) === 'current') === true
-  );
+  if (shown === null) return false;
+  if (commentDrafts.list(taskId).some((d) => (d.saving || hasText(d)) && isOn(d, shown))) return true;
+  return comments.get(taskId).value?.some((c) => textDrafts.get(commentKey(c.id)) !== undefined && commentPlace(c, shown) === 'current') === true;
 }
 
 function subscribeWriting(onChange: () => void): () => void {
@@ -116,19 +158,54 @@ function subscribeWriting(onChange: () => void): () => void {
   return () => stops.forEach((stop) => stop());
 }
 
-/** The task's diff: loaded when it is not the task's (any more), but kept, as `stale`, while text is written on it. */
-export function useTaskDiff(task: Task): Loaded<TaskDiff> & { stale: boolean } {
+/** Loads the diff with its patches. Drafts on another one stay as they are; untouched editors there go. */
+async function loadDiff(taskId: string, wanted?: (next: TaskDiff, shown: TaskDiff | null) => boolean): Promise<boolean> {
+  const applied = await diffs.load(taskId, wanted);
+  const { baseSha = null, headSha = null } = diffs.get(taskId).value ?? {};
+  if (applied && baseSha !== null && headSha !== null) commentDrafts.diffReloaded(taskId, { baseSha, headSha });
+  return applied;
+}
+
+/** Loads the task's diff again, also while text is written on the shown one. */
+export async function reloadDiff(taskId: string): Promise<void> {
+  await Promise.all([loadDiff(taskId), diffFiles.load(taskId)]);
+}
+
+export interface TaskDiffs {
+  /** With patches: loaded where they are shown. `stale`: not the task's any more, but text is being written on it. */
+  readonly full: Loaded<TaskDiff> & { readonly stale: boolean };
+  /** What is on screen: the full diff where there is one, else only which files changed. */
+  readonly shown: TaskDiff | null;
+  /** Why what is shown may not be the task's. */
+  readonly error: string | null;
+}
+
+/** The task's diff. `patches`: something that shows them is on screen. */
+export function useTaskDiff(task: Task, patches: boolean): TaskDiffs {
   const key = task.branch === null ? null : task.id;
-  const loaded = useLoaded(diffs, key);
+  const full = useLoaded(diffs, key);
+  const files = useLoaded(diffFiles, key);
   const writing = useSyncExternalStore(subscribeWriting, () => isWriting(task.id));
-  const step = key === null ? 'keep' : diffStep(loaded.value, task, writing);
-  const load = step === 'load';
+  useEffect(() => keepShown(task.id), [task.id]);
+
+  const step = key === null ? 'keep' : diffStep(full.value, task, writing);
+  const load = patches && step === 'load';
+  const loadFiles = key !== null && diffStep(files.value, task, false) === 'load';
   useEffect(() => {
     // Text may have been begun on the shown diff by the time the other one is here.
-    if (load) void diffs.load(task.id, (_next, shown) => shown === null || !isWriting(task.id));
+    if (load) void loadDiff(task.id, (_next, shown) => shown === null || !isWriting(task.id));
   }, [load, task.id, task.branch, task.status, task.headSha, task.baseSha]);
+  useEffect(() => {
+    if (loadFiles) void diffFiles.load(task.id);
+  }, [loadFiles, task.id, task.branch, task.status, task.headSha, task.baseSha]);
+
   const stale = step === 'stale';
-  return useMemo(() => ({ ...loaded, stale }), [loaded, stale]);
+  const usesFull = full.value !== null && (patches || stale || isTaskDiff(full.value, task));
+  return {
+    full: useMemo(() => ({ ...full, stale }), [full, stale]),
+    shown: usesFull ? full.value : files.value,
+    error: usesFull ? full.error : files.error,
+  };
 }
 
 export function useTaskLog(taskId: string): TaskLog {
@@ -156,96 +233,39 @@ export function useTextDraft(key: string): string | undefined {
 
 // ---- Requests ----------------------------------------------------------------
 
-export type TaskAction = 'run' | 'merge' | 'changes';
-export const TASK_ACTIONS: readonly TaskAction[] = ['run', 'merge', 'changes'];
-export const actionKey = (action: TaskAction | 'editor' | 'preview', taskId: string) => `${action}:${taskId}`;
+export const actionKey = (action: 'editor' | 'preview', taskId: string) => `${action}:${taskId}`;
 export const noteKey = (taskId: string) => `note:${taskId}`;
-export const commentKey = (commentId: string) => `comment:${commentId}`;
+export { commentKey };
 
-/** Which of the task's actions is in flight; only one is at a time. */
-export function useTaskAction(taskId: string): TaskAction | null {
-  return useSyncExternalStore(requests.subscribe, () => TASK_ACTIONS.find((a) => requests.get(actionKey(a, taskId)).pending) ?? null);
+/** What is being done with a task (or with an Inbox item that is about none), whichever view began it. */
+export function useTaskAction(subject: string): TaskActionState {
+  return useSyncExternalStore(taskActions.subscribe, () => taskActions.get(subject));
 }
 
-/** A Run request of any task is in flight. */
-export function useAnyRun(): boolean {
-  return useSyncExternalStore(requests.subscribe, () => requests.anyPending('run:'));
-}
+const HEAD_CHANGED = 'This change has a new commit. Review it before merging.';
 
-/** Runs one of a task's actions, unless another one of it is in flight. */
-export function taskAction(action: TaskAction, taskId: string, call: () => Promise<unknown>): Promise<boolean> {
-  if (TASK_ACTIONS.some((a) => requests.get(actionKey(a, taskId)).pending)) return Promise.resolve(false);
-  for (const a of TASK_ACTIONS) requests.dismiss(actionKey(a, taskId));
-  return requests.run(actionKey(action, taskId), call);
+export const isHeadChanged = (e: unknown): boolean => e instanceof ApiError && e.code === 'HEAD_CHANGED';
+
+/** Does one thing with a task, unless another one is in flight. False when it was not done. */
+export function taskAction(subject: string, action: TaskAction, call: () => Promise<unknown>): Promise<boolean> {
+  return taskActions.run(subject, action, async () => {
+    try {
+      await call();
+    } catch (e) {
+      throw isHeadChanged(e) ? new Error(HEAD_CHANGED) : e;
+    }
+  });
 }
 
 /** Sends the task back with the note that is written for it. The note goes once it was sent. */
 export async function requestChanges(task: Pick<Task, 'id'>): Promise<boolean> {
   const note = textDrafts.get(noteKey(task.id)) ?? '';
-  const sent = await taskAction('changes', task.id, () => api.requestChanges(task.id, { note: note.trim() || null }));
+  const sent = await taskAction(task.id, 'changes', () => api.requestChanges(task.id, { note: note.trim() || null }));
   if (sent) textDrafts.drop(noteKey(task.id), note);
   return sent;
 }
 
-// ---- Comments ----------------------------------------------------------------
-
-/** Shows a write's answer at once, then reads the list again: a load that was dropped for it may have had more. */
-function changeComments(taskId: string, change: (list: ReviewComment[]) => ReviewComment[]): void {
-  comments.set(taskId, (list) => (list === null ? null : change(list)));
-  void comments.load(taskId);
-}
-
-function showComment(comment: ReviewComment): void {
-  changeComments(comment.taskId, (list) => withComment(list, comment));
-}
-
-/** Sends a draft as a comment on the shown diff (`onSaved`: just before its editor goes). A failure keeps its text. */
-export async function sendDraft(taskId: string, key: string, shown: Pick<TaskDiff, 'baseSha' | 'headSha'>, onSaved: () => void): Promise<void> {
-  if (shown.baseSha === null || shown.headSha === null) return;
-  const draft = commentDrafts.send(taskId, key);
-  if (!draft) return;
-  try {
-    const { comment } = await api.createComment(taskId, {
-      baseSha: shown.baseSha,
-      headSha: shown.headSha,
-      file: draft.file,
-      side: draft.side,
-      lineStart: draft.lineStart,
-      lineEnd: draft.lineEnd,
-      body: draft.body.trim(),
-    });
-    onSaved();
-    commentDrafts.drop(taskId, key);
-    showComment(comment);
-  } catch (e) {
-    commentDrafts.failed(taskId, key, { message: (e as Error).message, diffChanged: e instanceof ApiError && e.code === 'DIFF_CHANGED' });
-  }
-}
-
-/** Loads the task's diff again; drafts whose lines are unchanged go on from there. */
-export async function reloadDiff(taskId: string): Promise<void> {
-  if (await diffs.load(taskId)) commentDrafts.diffReloaded(taskId);
-}
-
-export async function saveCommentEdit(comment: ReviewComment): Promise<void> {
-  const key = commentKey(comment.id);
-  const text = textDrafts.get(key);
-  if (text === undefined || text.trim() === '') return;
-  const saved = await requests.run(key, async () => showComment((await api.updateComment(comment.id, { body: text.trim() })).comment));
-  if (saved) textDrafts.drop(key, text);
-}
-
-export function setCommentStatus(comment: ReviewComment, status: 'open' | 'resolved'): Promise<boolean> {
-  return requests.run(commentKey(comment.id), async () => showComment((await api.updateComment(comment.id, { status })).comment));
-}
-
-export function deleteComment(comment: ReviewComment): Promise<boolean> {
-  return requests.run(commentKey(comment.id), async () => {
-    await api.deleteComment(comment.id);
-    changeComments(comment.taskId, (list) => list.filter((c) => c.id !== comment.id));
-    textDrafts.drop(commentKey(comment.id));
-  });
-}
+export const commentMutations = createCommentMutations({ api, comments, drafts: commentDrafts, texts: textDrafts, requests });
 
 // ---- App preview -------------------------------------------------------------
 
