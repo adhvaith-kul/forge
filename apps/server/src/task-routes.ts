@@ -1,0 +1,209 @@
+import type { Context, Hono } from 'hono';
+import { z } from 'zod';
+import { parsePreviewCommand, type BuildOrchestrator, type PreviewManager } from '#build';
+import { excerptOf, existingTaskWorktree, getCommitDiffFiles } from '#git';
+import {
+  InvariantError,
+  REVIEW_COMMENT_LIMITS,
+  RequestChangesSchema,
+  ReviewCommentInputSchema,
+  ReviewCommentPatchSchema,
+  TASK_EVENT_LIMITS,
+  type Project,
+  type ServerEvent,
+  type Task,
+} from '#shared';
+import type { Store } from '#store';
+import { availableEditors, openInEditor, type EditorLaunch } from './editors.ts';
+
+/** Invariants that mean "not in the current state" rather than "bad request". */
+const CONFLICT_CODES: ReadonlySet<string> = new Set([
+  'CHANGES_NOT_ALLOWED',
+  'COMMENT_LIMIT',
+  'COMMENT_NOT_OPEN',
+  'PREVIEW_LIMIT',
+  'PREVIEW_NOT_CONFIGURED',
+  'PREVIEW_STOPPING',
+  'PREVIEW_TASK_BUSY',
+  'PREVIEW_UNAVAILABLE',
+  'TASK_BUSY',
+  'TASK_NO_HEAD',
+  'WORKTREE_MISSING',
+]);
+
+export function statusOfInvariant(code: string): 400 | 409 {
+  return CONFLICT_CODES.has(code) ? 409 : 400;
+}
+
+/** A request body that may be absent (`{}`); a body that is not JSON is the client's error, never "absent". */
+export async function optionalJson(c: Context): Promise<unknown> {
+  const raw = (await c.req.text()).trim();
+  if (!raw) return {};
+  try {
+    return JSON.parse(raw);
+  } catch {
+    throw new InvariantError('INVALID_INPUT', 'Body must be valid JSON');
+  }
+}
+
+/** Settings are checked by their schema in the store; what only the server can check is checked here, before saving. */
+export function assertProjectSettings(settings: unknown): void {
+  const preview = (settings as { preview?: { command?: unknown } | null } | null | undefined)?.preview;
+  if (typeof preview?.command === 'string' && preview.command.trim().length > 0) parsePreviewCommand(preview.command.trim());
+}
+
+const InboxResolveSchema = z.object({
+  chosenOption: z.string().nullish(),
+  note: z.string().max(20_000).nullish(),
+  dismiss: z.boolean().optional(),
+});
+
+const EventsQuerySchema = z.object({
+  after: z.coerce.number().int().nonnegative().default(0),
+  limit: z.coerce.number().int().min(1).max(TASK_EVENT_LIMITS.maxPage).default(TASK_EVENT_LIMITS.maxPage),
+});
+
+const OpenEditorSchema = z.object({ editor: z.string().min(1).max(40) }).strict();
+
+export interface TaskRoutesDeps {
+  store: Store;
+  build: BuildOrchestrator;
+  previews: PreviewManager;
+  broadcast: (event: ServerEvent) => void;
+  /** Injectable for tests. */
+  editors?: { list: () => EditorLaunch[]; open: (editor: EditorLaunch, dir: string) => Promise<string | null> };
+}
+
+/** Task runs, events, review comments, editors and app previews. */
+export function mountTaskRoutes(app: Hono, deps: TaskRoutesDeps): void {
+  const { store, build, previews, broadcast } = deps;
+  const editors = deps.editors ?? { list: availableEditors, open: openInEditor };
+
+  const find = (id: string): { task: Task; project: Project } | null => {
+    const task = store.getTask(id);
+    const project = task && store.getProject(task.projectId);
+    return task && project ? { task, project } : null;
+  };
+  const taskUpdated = (task: { projectId: string; id: string }) => broadcast({ type: 'task.updated', projectId: task.projectId, taskId: task.id });
+
+  // -------------------------------------------------------------------------
+  // Runs: accepted or refused here; what happens afterwards is on the task and its events
+  // -------------------------------------------------------------------------
+  app.post('/api/tasks/:id/run', (c) => {
+    const { task, run } = build.startTask(c.req.param('id'));
+    return c.json({ task, run }, 202);
+  });
+
+  app.post('/api/tasks/:id/request-changes', async (c) => {
+    if (!find(c.req.param('id'))) return c.json({ error: 'Task not found' }, 404);
+    const body = RequestChangesSchema.parse(await optionalJson(c));
+    const { task, run, started } = await build.requestChanges(c.req.param('id'), body);
+    return c.json({ task, run, started }, 202);
+  });
+
+  app.post('/api/inbox/:id/resolve', async (c) => {
+    const body = InboxResolveSchema.parse(await optionalJson(c));
+    const { item } = await build.startInboxResolution(c.req.param('id'), body);
+    return c.json({ item });
+  });
+
+  app.get('/api/tasks/:id/events', (c) => {
+    if (!find(c.req.param('id'))) return c.json({ error: 'Task not found' }, 404);
+    const query = EventsQuerySchema.parse({ after: c.req.query('after'), limit: c.req.query('limit') });
+    return c.json(store.taskEvents.page(c.req.param('id'), query));
+  });
+
+  // -------------------------------------------------------------------------
+  // Review comments
+  // -------------------------------------------------------------------------
+  app.get('/api/tasks/:id/comments', (c) => {
+    if (!find(c.req.param('id'))) return c.json({ error: 'Task not found' }, 404);
+    return c.json({ comments: store.comments.list(c.req.param('id')) });
+  });
+
+  app.post('/api/tasks/:id/comments', async (c) => {
+    const found = find(c.req.param('id'));
+    if (!found) return c.json({ error: 'Task not found' }, 404);
+    const { task, project } = found;
+    const input = ReviewCommentInputSchema.parse(await optionalJson(c));
+    if (!task.headSha) throw new InvariantError('TASK_NO_HEAD', `Task "${task.title}" has no commit to comment on yet`);
+    const headSha = task.headSha;
+    // The same diff the Code tab shows for this commit, without its fallback to uncommitted changes.
+    const files = await getCommitDiffFiles(project.repoPath, project.settings.defaultBranch, headSha);
+    const file = files.find((f) => f.path === input.file);
+    const excerpt = file ? excerptOf(file.patch, input.side, input.lineStart, input.lineEnd) : null;
+    if (excerpt === null) {
+      throw new InvariantError(
+        'COMMENT_LINES',
+        `${input.file}:${input.lineStart}-${input.lineEnd} (${input.side}) is not in the diff of ${headSha.slice(0, 7)}`,
+      );
+    }
+    if (excerpt.length > REVIEW_COMMENT_LIMITS.maxExcerpt) {
+      throw new InvariantError('COMMENT_LINES', `The selected lines are longer than ${REVIEW_COMMENT_LIMITS.maxExcerpt} characters; select fewer`);
+    }
+    if (!find(task.id)) return c.json({ error: 'Task not found' }, 404); // deleted while the diff was read
+    const { comment, created } = store.comments.create({
+      ...input,
+      projectId: project.id,
+      taskId: task.id,
+      headSha,
+      excerpt,
+      authorId: 'human:local',
+    });
+    if (created) taskUpdated(task);
+    return c.json({ comment }, created ? 201 : 200);
+  });
+
+  app.patch('/api/comments/:id', async (c) => {
+    const patch = ReviewCommentPatchSchema.parse(await optionalJson(c));
+    const comment = store.comments.update(c.req.param('id'), patch);
+    if (!comment) return c.json({ error: 'Comment not found' }, 404);
+    taskUpdated({ projectId: comment.projectId, id: comment.taskId });
+    return c.json({ comment });
+  });
+
+  app.delete('/api/comments/:id', (c) => {
+    const comment = store.comments.delete(c.req.param('id'));
+    if (!comment) return c.json({ error: 'Comment not found' }, 404);
+    taskUpdated({ projectId: comment.projectId, id: comment.taskId });
+    return c.json({ ok: true });
+  });
+
+  // -------------------------------------------------------------------------
+  // Open in editor
+  // -------------------------------------------------------------------------
+  app.get('/api/editors', (c) => c.json({ editors: editors.list().map(({ id, label }) => ({ id, label })) }));
+
+  app.post('/api/tasks/:id/open-editor', async (c) => {
+    const found = find(c.req.param('id'));
+    if (!found) return c.json({ error: 'Task not found' }, 404);
+    const body = OpenEditorSchema.parse(await optionalJson(c));
+    const editor = editors.list().find((e) => e.id === body.editor);
+    if (!editor) return c.json({ error: 'This editor is not available', code: 'EDITOR_UNAVAILABLE' }, 400);
+    const dir = existingTaskWorktree(found.project.repoPath, found.task.worktreePath);
+    if (!dir) throw new InvariantError('WORKTREE_MISSING', `"${found.task.title}" has no worktree on disk`);
+    const error = await editors.open(editor, dir);
+    return error ? c.json({ error, code: 'EDITOR_FAILED' }, 502) : c.json({ ok: true });
+  });
+
+  // -------------------------------------------------------------------------
+  // App preview
+  // -------------------------------------------------------------------------
+  app.get('/api/tasks/:id/preview', (c) => {
+    const found = find(c.req.param('id'));
+    if (!found) return c.json({ error: 'Task not found' }, 404);
+    return c.json({ preview: previews.get(found.project.id, found.task.id) });
+  });
+
+  app.post('/api/tasks/:id/preview/start', async (c) => {
+    if (!find(c.req.param('id'))) return c.json({ error: 'Task not found' }, 404);
+    return c.json({ preview: await previews.start(c.req.param('id')) });
+  });
+
+  app.post('/api/tasks/:id/preview/stop', async (c) => {
+    const found = find(c.req.param('id'));
+    if (!found) return c.json({ error: 'Task not found' }, 404);
+    await previews.stop(found.task.id);
+    return c.json({ preview: previews.get(found.project.id, found.task.id) });
+  });
+}

@@ -4,10 +4,12 @@ import { writeBlueprintToRepo } from '#git';
 import type { ArchitectureDraft, BlueprintDoc, RailUpdateMeta, ScopeBrief, TurnReceipt } from '#shared';
 import { composeSpecMarkdown, renderScopeBrief } from '#studio';
 import type { Store } from '#store';
+import { DEMO_REVIEW_TIMES, seedBuildHistory } from './demo-build.ts';
 import {
   BRANCH_FILES,
   DEMO_BRANCH,
   DEMO_BRANCH_TEST_COUNT,
+  DEMO_PREVIEW,
   MAIN_FILES,
   ensureDemoRepo,
   lineCount,
@@ -75,6 +77,7 @@ function seed(store: Store, context: ContextEngine, repoPath: string): void {
       tigerStyleReview: true,
       autoMergePolicy: 'human_always',
       handoffThreshold: 0.65,
+      preview: DEMO_PREVIEW,
       roles: {
         pm: { provider: 'fake', model: 'fake-studio-v2' },
         architect: { provider: 'fake', model: 'fake-studio-v2' },
@@ -293,6 +296,7 @@ function seed(store: Store, context: ContextEngine, repoPath: string): void {
   const assertLine = lineSpan('src/db/funnel-query.js', 'function assertSteps').startLine + 1;
   store.updateTask(prTask.id, {
     branch: repo.branch,
+    worktreePath: repo.worktreePath,
     headSha: repo.headSha,
     ciStatus: 'passed',
     changedFiles,
@@ -349,6 +353,26 @@ function seed(store: Store, context: ContextEngine, repoPath: string): void {
     },
     reviews: [
       {
+        id: 'rev_demo_0',
+        taskId: prTask.id,
+        reviewerProvider: 'codex-acp',
+        reviewerModel: 'gpt-5.3-codex',
+        reviewerFamily: 'openai',
+        verdict: 'approve',
+        intentScore: 3,
+        simplicityScore: 5,
+        summary: 'The ordered query is right, but the branch covers DP2 only.',
+        findings: [
+          {
+            severity: 'warning',
+            category: 'intent',
+            file: 'src/ingest/session-hash.js',
+            message: 'The daily rotating hash (DP1) is in the task but not in this commit.',
+          },
+        ],
+        createdAt: DEMO_REVIEW_TIMES.run1,
+      },
+      {
         id: 'rev_demo_1',
         taskId: prTask.id,
         reviewerProvider: 'codex-acp',
@@ -367,7 +391,7 @@ function seed(store: Store, context: ContextEngine, repoPath: string): void {
             message: 'Good fail-fast assertion rejecting funnels with <2 or >5 (or duplicate) steps before building SQL.',
           },
         ],
-        createdAt: new Date().toISOString(),
+        createdAt: DEMO_REVIEW_TIMES.run2,
       },
     ],
   });
@@ -393,8 +417,25 @@ function seed(store: Store, context: ContextEngine, repoPath: string): void {
     acceptanceCriteria: ['Header date selector stays vertically centered at 390px and 1280px'],
   });
 
+  // Run 1's sign-off, sent back to the worker (run 2 below is what came of it).
+  const changesNote = 'Good query, but the daily-salted hash has to be part of this branch.';
+  const firstSignoff = store.createInboxItem({
+    projectId: project.id,
+    kind: 'signoff',
+    title: `Ready to merge: "Daily-salted cookie-free session hash & funnel query engine" (${DEMO_BRANCH})`,
+    body: `Cross-family review (OpenAI · gpt-5.3-codex) approved (Intent 3/5 · Simplicity 5/5) commit \`${repo.firstSha.slice(0, 7)}\`.`,
+    entityType: 'pr',
+    entityId: prTask.id,
+    options: [
+      { id: 'merge', label: 'Approve & Merge into main', consequence: 'Merges the reviewed commit', recommended: true },
+      { id: 'request_changes', label: 'Request changes', consequence: 'Re-runs the worker on the same branch with your note and open comments' },
+    ],
+    requestedBy: 'Reviewer (OpenAI · gpt-5.3-codex)',
+  });
+  store.resolveInboxItem(firstSignoff.id, { status: 'resolved', chosenOption: 'request_changes', note: changesNote });
+
   // Sacred Inbox: 1 Sign-off + 1 Decision (zero housekeeping clutter!)
-  store.createInboxItem({
+  const signoff = store.createInboxItem({
     projectId: project.id,
     kind: 'signoff',
     title: `Ready to merge: "Daily-salted cookie-free session hash & funnel query engine" (${DEMO_BRANCH})`,
@@ -403,10 +444,11 @@ function seed(store: Store, context: ContextEngine, repoPath: string): void {
     entityId: prTask.id,
     options: [
       { id: 'merge', label: 'Approve & Merge into main', consequence: `Merges reviewed commit ${shortSha} into main locally and updates .assembly-line/map.md`, recommended: true },
-      { id: 'request_changes', label: 'Keep open & request changes', consequence: 'Leaves the branch open for follow-up edits' },
+      { id: 'request_changes', label: 'Request changes', consequence: 'Re-runs the worker on the same branch with your note and open comments' },
     ],
     requestedBy: 'Reviewer (OpenAI · gpt-5.3-codex)',
   });
+  seedBuildHistory(store, { task: prTask, repo, signoffId: signoff.id, firstSignoffId: firstSignoff.id, note: changesNote });
 
   const orderDecision = store.createInboxItem({
     projectId: project.id,

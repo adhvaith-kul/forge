@@ -268,6 +268,41 @@ CREATE TABLE IF NOT EXISTS obs_events (
   created_at TEXT NOT NULL
 );
 
+-- What happened in a task's runs. "seq" counts 1, 2, 3… per task; the newest 5,000 are kept.
+CREATE TABLE IF NOT EXISTS task_events (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+  seq INTEGER NOT NULL,
+  run INTEGER NOT NULL,
+  at TEXT NOT NULL,
+  level TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  text TEXT NOT NULL,
+  data_json TEXT NOT NULL DEFAULT '{}',
+  UNIQUE(task_id, seq)
+);
+
+-- Human comments on lines of a task's diff, bound to the commit they were written on.
+CREATE TABLE IF NOT EXISTS review_comments (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+  head_sha TEXT NOT NULL,
+  file TEXT NOT NULL,
+  side TEXT NOT NULL,
+  line_start INTEGER NOT NULL,
+  line_end INTEGER NOT NULL,
+  excerpt TEXT NOT NULL,
+  body TEXT NOT NULL,
+  author_id TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'open',
+  sent_run INTEGER,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_review_comments_task ON review_comments(task_id, status);
 CREATE INDEX IF NOT EXISTS idx_blueprint_project ON blueprint_docs(project_id, kind);
 CREATE INDEX IF NOT EXISTS idx_initiatives_project ON initiatives(project_id, updated_at);
 CREATE INDEX IF NOT EXISTS idx_studio_messages_init ON studio_messages(initiative_id, seq);

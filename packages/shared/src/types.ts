@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import { PreviewSettingsSchema, type PreviewInfo } from './preview.ts';
+import type { TaskEvent } from './taskEvents.ts';
 
 // ---------------------------------------------------------------------------
 // Actors (collaboration-ready: never hardcoded to a single 'owner')
@@ -78,6 +80,8 @@ export const ProjectSettingsSchema = z.object({
     provider: ProviderKindSchema,
     model: z.string().min(1),
   })).default({}),
+  /** How to run the app from a task's worktree; null = app preview is off. */
+  preview: PreviewSettingsSchema.nullable().default(null),
 });
 export type ProjectSettings = z.infer<typeof ProjectSettingsSchema>;
 
@@ -646,4 +650,5 @@ export type ServerEvent =
   | { type: 'task.updated'; projectId: string; taskId: string }
   | { type: 'inbox.updated'; projectId: string }
   | { type: 'context.updated'; projectId: string; sessionId: string; snapshot: ContextSnapshot }
-  | { type: 'build.log'; projectId: string; taskId: string; line: string; level: 'info' | 'warn' | 'error' };
+  | { type: 'task.event'; projectId: string; taskId: string; event: TaskEvent }
+  | { type: 'preview.updated'; projectId: string; taskId: string; preview: PreviewInfo };

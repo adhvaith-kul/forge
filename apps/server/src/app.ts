@@ -3,10 +3,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { serve } from '@hono/node-server';
-import { Hono, type Context } from 'hono';
+import { Hono } from 'hono';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { z } from 'zod';
-import { BuildOrchestrator, playwrightBrowserCheck } from '#build';
+import { BuildOrchestrator, playwrightBrowserCheck, PreviewManager, type PreviewTimeLimits } from '#build';
 import { ContextEngine } from '#context';
 import { GitHubClient, getBranchDiffFiles, inspectRepo, resolveTaskWorktreePath, type DiffFileEntry } from '#git';
 import { DefaultRuntimeRegistry, type RuntimeRegistry } from '#runtime';
@@ -26,6 +26,7 @@ import { openDatabase, Store } from '#store';
 import { StudioService } from '#studio';
 import { seedDemoData } from './demo.ts';
 import { createMcpSessionFactory, McpSessionRegistry, mountMcp } from './mcp.ts';
+import { assertProjectSettings, mountTaskRoutes, optionalJson, statusOfInvariant, type TaskRoutesDeps } from './task-routes.ts';
 import { createTrustPolicy, isAllowedHostHeader, isAllowedOrigin, isJsonContentType } from './trust.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -71,17 +72,6 @@ const ApprovePlanSchema = z
   })
   .strict();
 
-/** A request body that may be absent (`{}`); a body that is not JSON is the client's error, never "absent". */
-async function optionalJson(c: Context): Promise<unknown> {
-  const raw = (await c.req.text()).trim();
-  if (!raw) return {};
-  try {
-    return JSON.parse(raw);
-  } catch {
-    throw new InvariantError('INVALID_INPUT', 'Body must be valid JSON');
-  }
-}
-
 const ArchitectureRunSchema = z.object({ secondOpinion: z.boolean().optional() }).strict();
 
 export interface CreateAppOptions {
@@ -92,8 +82,14 @@ export interface CreateAppOptions {
   webDistDir?: string;
   /** Base URL Tier 2 agents use to reach /mcp/:token. Defaults to the address `listen()` binds. */
   mcpBaseUrl?: string;
-  /** Extra hostnames (besides loopback) accepted in Host/Origin headers. */
+  /** Extra hostnames (besides loopback) accepted in the Host header. */
   allowedHosts?: string[];
+  /** Extra origins (`http://name:port`) whose pages may call this server; by default only its own. */
+  allowedOrigins?: string[];
+  /** Editor lookup and launch, replaceable in tests. */
+  editors?: TaskRoutesDeps['editors'];
+  /** App preview time limits, shorter in tests. */
+  previewLimits?: Partial<PreviewTimeLimits>;
 }
 
 export function createApp(opts: CreateAppOptions = {}) {
@@ -143,7 +139,14 @@ export function createApp(opts: CreateAppOptions = {}) {
     },
   });
 
-  const build = new BuildOrchestrator({
+  const previews = new PreviewManager({
+    store,
+    isTaskBusy: (taskId) => build.isTaskBusy(taskId),
+    onUpdated: (preview) => broadcast({ type: 'preview.updated', projectId: preview.projectId, taskId: preview.taskId, preview }),
+    limits: opts.previewLimits,
+  });
+
+  const build: BuildOrchestrator = new BuildOrchestrator({
     store,
     runtime,
     context,
@@ -151,6 +154,7 @@ export function createApp(opts: CreateAppOptions = {}) {
     getApiKeys,
     createMcpSession,
     browserCheck: playwrightBrowserCheck,
+    previews,
     hooks: {
       onTaskUpdated: (projectId, taskId) =>
         broadcast({ type: 'task.updated', projectId, taskId }),
@@ -158,8 +162,8 @@ export function createApp(opts: CreateAppOptions = {}) {
         broadcast({ type: 'inbox.updated', projectId }),
       onContextUpdated: (projectId, sessionId) =>
         broadcast({ type: 'context.updated', projectId, sessionId, snapshot: context.snapshot(sessionId) }),
-      onLog: (projectId, taskId, line, level = 'info') =>
-        broadcast({ type: 'build.log', projectId, taskId, line, level }),
+      onTaskEvent: (projectId, taskId, event) =>
+        broadcast({ type: 'task.event', projectId, taskId, event }),
     },
   });
 
@@ -184,13 +188,13 @@ export function createApp(opts: CreateAppOptions = {}) {
     return ticket;
   };
 
-  const trust = createTrustPolicy(opts.allowedHosts);
+  const trust = createTrustPolicy(opts.allowedHosts, opts.allowedOrigins);
   const app = new Hono();
 
   // Error boundary
   app.onError((err, c) => {
     if (err instanceof InvariantError) {
-      return c.json({ error: err.message, code: err.code }, 400);
+      return c.json({ error: err.message, code: err.code }, statusOfInvariant(err.code));
     }
     if (err instanceof z.ZodError) {
       return c.json({ error: z.prettifyError(err), code: 'INVALID_INPUT' }, 400);
@@ -209,7 +213,7 @@ export function createApp(opts: CreateAppOptions = {}) {
     if (!isAllowedHostHeader(host, trust)) {
       return c.json({ error: 'Forbidden host', code: 'FORBIDDEN_HOST' }, 403);
     }
-    if (!isAllowedOrigin(c.req.header('origin'), trust)) {
+    if (!isAllowedOrigin(c.req.header('origin'), host, trust)) {
       return c.json({ error: 'Cross-origin request rejected', code: 'FORBIDDEN_ORIGIN' }, 403);
     }
     const method = c.req.method;
@@ -229,6 +233,7 @@ export function createApp(opts: CreateAppOptions = {}) {
     registry: mcpRegistry,
     onInboxUpdated: (projectId) => broadcast({ type: 'inbox.updated', projectId }),
   });
+  mountTaskRoutes(app, { store, build, previews, broadcast, editors: opts.editors });
 
   // -------------------------------------------------------------------------
   // Health, Providers & Settings
@@ -283,6 +288,7 @@ export function createApp(opts: CreateAppOptions = {}) {
       color?: string;
       settings?: Record<string, unknown>;
     };
+    assertProjectSettings(body.settings);
     const inspection = await inspectRepo(body.repoPath);
     const project = store.createProject({
       ...body,
@@ -306,14 +312,17 @@ export function createApp(opts: CreateAppOptions = {}) {
 
   app.patch('/api/projects/:id', async (c) => {
     const patch = await c.req.json();
+    assertProjectSettings(patch?.settings);
     const project = store.updateProject(c.req.param('id'), patch);
     if (!project) return c.json({ error: 'Project not found' }, 404);
     broadcast({ type: 'project.updated', projectId: project.id });
     return c.json({ project });
   });
 
-  app.delete('/api/projects/:id', (c) => {
+  app.delete('/api/projects/:id', async (c) => {
+    const taskIds = store.listTasks(c.req.param('id')).map((t) => t.id);
     const deleted = store.deleteProject(c.req.param('id'));
+    if (deleted) await Promise.all(taskIds.map((id) => previews.forget(id)));
     return deleted ? c.json({ ok: true }) : c.json({ error: 'Project not found' }, 404);
   });
 
@@ -542,8 +551,9 @@ export function createApp(opts: CreateAppOptions = {}) {
     return c.json({ task });
   });
 
-  app.delete('/api/tasks/:id', (c) => {
+  app.delete('/api/tasks/:id', async (c) => {
     const deleted = store.deleteTask(c.req.param('id'));
+    if (deleted) await previews.forget(c.req.param('id'));
     return deleted ? c.json({ ok: true }) : c.json({ error: 'Task not found' }, 404);
   });
 
@@ -579,11 +589,6 @@ export function createApp(opts: CreateAppOptions = {}) {
     return c.json(build.getOverview(c.req.param('id')));
   });
 
-  app.post('/api/tasks/:id/run', async (c) => {
-    const task = await build.runTask(c.req.param('id'));
-    return c.json({ task });
-  });
-
   app.post('/api/tasks/:id/merge', async (c) => {
     const task = await build.mergeTask(c.req.param('id'));
     return c.json({ task });
@@ -595,12 +600,6 @@ export function createApp(opts: CreateAppOptions = {}) {
   app.get('/api/projects/:id/inbox', (c) => {
     const includeResolved = c.req.query('all') === '1';
     return c.json({ items: store.listInbox(c.req.param('id'), includeResolved) });
-  });
-
-  app.post('/api/inbox/:id/resolve', async (c) => {
-    const body = (await c.req.json()) as { chosenOption?: string; note?: string; dismiss?: boolean };
-    const item = await build.resolveInbox(c.req.param('id'), body);
-    return c.json({ item });
   });
 
   // -------------------------------------------------------------------------
@@ -694,13 +693,20 @@ export function createApp(opts: CreateAppOptions = {}) {
     runtime,
     studio,
     build,
+    previews,
     mcpRegistry,
     createMcpSession,
     /** Path of the seeded demo git repo (demo mode only). */
     demoRepoPath: demoSeed?.repoPath ?? null,
-    /** Release resources owned by this instance that outlive the process otherwise (temp demo repo). */
-    dispose() {
+    /**
+     * Release what outlives this instance otherwise: app previews (asked to end before this returns; the promise
+     * resolves once their processes are gone), then the temp demo repo they may be running in.
+     */
+    dispose(): Promise<void> {
+      const stopped = previews.dispose();
+      if (previews.activeCount > 0) return stopped.then(() => demoSeed?.dispose());
       demoSeed?.dispose();
+      return stopped;
     },
     listen(port = 4317, hostname = '127.0.0.1') {
       const server = serve({ fetch: app.fetch, port, hostname });
@@ -727,7 +733,7 @@ export function createApp(opts: CreateAppOptions = {}) {
         const allowed =
           pathname === '/ws' &&
           isAllowedHostHeader(req.headers.host, trust) &&
-          isAllowedOrigin(Array.isArray(origin) ? origin[0] : origin, trust);
+          isAllowedOrigin(Array.isArray(origin) ? origin[0] : origin, req.headers.host, trust);
         if (!allowed) {
           socket.on('error', () => {}); // the peer may already be gone
           socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');

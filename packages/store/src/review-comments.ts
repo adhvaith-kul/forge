@@ -1,0 +1,161 @@
+import {
+  REVIEW_COMMENT_LIMITS,
+  assert,
+  type ReviewComment,
+  type ReviewCommentInput,
+  type ReviewCommentPatch,
+  type ReviewCommentStatus,
+} from '#shared';
+import { newId, nowIso, tx, type Db } from './db.ts';
+
+type Row = Record<string, any>;
+
+/** Review comments (`review_comments`). Every status change is checked against the current row, in one transaction. */
+export class ReviewCommentStore {
+  private readonly db: Db;
+
+  constructor(db: Db) {
+    this.db = db;
+  }
+
+  private map(r: Row): ReviewComment {
+    return {
+      id: r.id,
+      projectId: r.project_id,
+      taskId: r.task_id,
+      headSha: r.head_sha,
+      file: r.file,
+      side: r.side,
+      lineStart: r.line_start,
+      lineEnd: r.line_end,
+      excerpt: r.excerpt,
+      body: r.body,
+      authorId: r.author_id,
+      status: r.status,
+      sentRun: r.sent_run ?? null,
+      createdAt: r.created_at,
+      updatedAt: r.updated_at,
+    };
+  }
+
+  get(id: string): ReviewComment | undefined {
+    const row = this.db.prepare('SELECT * FROM review_comments WHERE id = ?').get(id) as Row | undefined;
+    return row ? this.map(row) : undefined;
+  }
+
+  /** The task's comments in the order they were written. */
+  list(taskId: string, status?: ReviewCommentStatus): ReviewComment[] {
+    const rows = status
+      ? this.db.prepare('SELECT * FROM review_comments WHERE task_id = ? AND status = ? ORDER BY created_at ASC, rowid ASC').all(taskId, status)
+      : this.db.prepare('SELECT * FROM review_comments WHERE task_id = ? ORDER BY created_at ASC, rowid ASC').all(taskId);
+    return (rows as Row[]).map((r) => this.map(r));
+  }
+
+  /**
+   * Adds a comment whose lines the caller has proved to be in `headSha`'s diff. An identical comment that is
+   * still open is returned instead of written twice, so a retried request changes nothing.
+   */
+  create(
+    input: ReviewCommentInput & { projectId: string; taskId: string; headSha: string; excerpt: string; authorId: string; at?: string },
+  ): { comment: ReviewComment; created: boolean } {
+    return tx(this.db, () => {
+      const same = this.list(input.taskId, 'open').find(
+        (c) =>
+          c.headSha === input.headSha &&
+          c.file === input.file &&
+          c.side === input.side &&
+          c.lineStart === input.lineStart &&
+          c.lineEnd === input.lineEnd &&
+          c.body === input.body &&
+          c.authorId === input.authorId,
+      );
+      if (same) return { comment: same, created: false };
+      const count = this.db.prepare('SELECT COUNT(*) AS n FROM review_comments WHERE task_id = ?').get(input.taskId) as Row;
+      assert(
+        Number(count.n) < REVIEW_COMMENT_LIMITS.maxPerTask,
+        'COMMENT_LIMIT',
+        `A task can have at most ${REVIEW_COMMENT_LIMITS.maxPerTask} comments`,
+      );
+      const id = newId('cmt_');
+      const now = input.at ?? nowIso();
+      this.db
+        .prepare(
+          `INSERT INTO review_comments
+           (id, project_id, task_id, head_sha, file, side, line_start, line_end, excerpt, body, author_id, status, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?)`,
+        )
+        .run(
+          id,
+          input.projectId,
+          input.taskId,
+          input.headSha,
+          input.file,
+          input.side,
+          input.lineStart,
+          input.lineEnd,
+          input.excerpt,
+          input.body,
+          input.authorId,
+          now,
+          now,
+        );
+      return { comment: this.get(id)!, created: true };
+    });
+  }
+
+  /** Body: only while open. Status: open ↔ resolved, sent → resolved. Setting the current status changes nothing. */
+  update(id: string, patch: ReviewCommentPatch): ReviewComment | undefined {
+    return tx(this.db, () => {
+      const cur = this.get(id);
+      if (!cur) return undefined;
+      if (patch.body !== undefined && patch.body !== cur.body) {
+        assert(cur.status === 'open', 'COMMENT_NOT_OPEN', `This comment is ${cur.status}; only an open comment can be edited`);
+        this.db.prepare('UPDATE review_comments SET body = ?, updated_at = ? WHERE id = ?').run(patch.body, nowIso(), id);
+      }
+      if (patch.status !== undefined && patch.status !== cur.status) {
+        assert(cur.status !== 'sent' || patch.status === 'resolved', 'COMMENT_NOT_OPEN', 'A sent comment can only be resolved');
+        // A reopened comment has not been sent again yet.
+        const sentRun = patch.status === 'open' ? null : cur.sentRun;
+        this.db
+          .prepare('UPDATE review_comments SET status = ?, sent_run = ?, updated_at = ? WHERE id = ?')
+          .run(patch.status, sentRun, nowIso(), id);
+      }
+      return this.get(id);
+    });
+  }
+
+  delete(id: string): ReviewComment | undefined {
+    return tx(this.db, () => {
+      const cur = this.get(id);
+      if (!cur) return undefined;
+      assert(cur.status === 'open', 'COMMENT_NOT_OPEN', `This comment is ${cur.status}; only an open comment can be deleted`);
+      this.db.prepare('DELETE FROM review_comments WHERE id = ?').run(id);
+      return cur;
+    });
+  }
+
+  /** Marks exactly these open comments as sent with `run`. */
+  markSent(ids: readonly string[], run: number): void {
+    tx(this.db, () => {
+      const now = nowIso();
+      for (const id of ids) {
+        const res = this.db
+          .prepare("UPDATE review_comments SET status = 'sent', sent_run = ?, updated_at = ? WHERE id = ? AND status = 'open'")
+          .run(run, now, id);
+        assert(Number(res.changes) === 1, 'COMMENT_NOT_OPEN', `Comment ${id} is not open`);
+      }
+    });
+  }
+
+  /** Undoes {@link markSent} for a run whose worker never started. Comments resolved meanwhile stay resolved. */
+  unmarkSent(ids: readonly string[], run: number): void {
+    tx(this.db, () => {
+      const now = nowIso();
+      for (const id of ids) {
+        this.db
+          .prepare("UPDATE review_comments SET status = 'open', sent_run = NULL, updated_at = ? WHERE id = ? AND status = 'sent' AND sent_run = ?")
+          .run(now, id, run);
+      }
+    });
+  }
+}

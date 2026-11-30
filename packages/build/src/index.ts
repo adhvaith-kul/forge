@@ -1,4 +1,14 @@
-export { BuildOrchestrator, type BuildHooks, type McpSessionHandle, type McpSessionRequest, type OrchestratorOverview } from './orchestrator.ts';
+export {
+  BuildOrchestrator,
+  type BuildHooks,
+  type InboxResolution,
+  type McpSessionHandle,
+  type McpSessionRequest,
+  type OrchestratorOverview,
+  type RunRequest,
+  type StartedRun,
+} from './orchestrator.ts';
+export { PreviewManager, parsePreviewCommand, type PreviewManagerDeps, type PreviewTimeLimits } from './preview.ts';
 export {
   assertResolvesToLoopback,
   isLoopbackAddress,
