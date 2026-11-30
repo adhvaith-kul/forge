@@ -1,17 +1,16 @@
 import { BookOpen, Grid3x3, Hammer, Inbox, ListTodo, Settings, Sparkles, type LucideIcon } from 'lucide-react';
+import type { NavSpace } from './shell/spaces.ts';
 
-/** The seven top-level spaces of the Workbench. */
-export type NavSpace = 'inbox' | 'studio' | 'plan' | 'build' | 'blueprint' | 'context' | 'settings';
 
 export interface SpaceDef {
   id: NavSpace;
   label: string;
   Icon: LucideIcon;
-  /** Digit bound to ⌘/Ctrl + digit, for the six Activity Bar spaces. */
+  /** Digit bound to ⌘/Ctrl + digit, for the six sidebar spaces. */
   digit?: number;
 }
 
-/** Activity Bar order; index + 1 is the ⌘ digit. */
+/** Sidebar order; index + 1 is the ⌘ digit. */
 export const SPACES: SpaceDef[] = [
   { id: 'inbox', label: 'Inbox', Icon: Inbox, digit: 1 },
   { id: 'studio', label: 'Studio', Icon: Sparkles, digit: 2 },
@@ -22,9 +21,6 @@ export const SPACES: SpaceDef[] = [
 ];
 
 export const SETTINGS_SPACE: SpaceDef = { id: 'settings', label: 'Settings & Observability', Icon: Settings };
-
-/** Spaces that have a collapsible secondary list pane (toggled with ⌘B). */
-export const RAIL_SPACES: ReadonlySet<NavSpace> = new Set(['inbox', 'studio', 'build', 'blueprint', 'context']);
 
 /** Apple platforms label the modifier ⌘; everything else labels it Ctrl. */
 export const IS_APPLE = typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/.test(navigator.platform);

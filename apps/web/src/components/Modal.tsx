@@ -29,6 +29,7 @@ export function Modal({
         <Dialog.Backdrop className="fixed inset-0 z-50 bg-black/55 backdrop-blur-[1px] transition-opacity duration-150 data-[starting-style]:opacity-0 data-[ending-style]:opacity-0" />
         <Dialog.Viewport className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto px-4 py-[12vh]">
           <Dialog.Popup
+            data-modal
             className={cn(
               'w-full max-h-[76vh] overflow-y-auto rounded-xl border border-[var(--line-strong)] bg-[var(--surface)] p-5 text-[var(--ink)] shadow-[0_24px_64px_-12px_rgba(0,0,0,0.5)] outline-none',
               'transition-[opacity,scale] duration-150 ease-out data-[starting-style]:scale-[0.98] data-[starting-style]:opacity-0 data-[ending-style]:scale-[0.98] data-[ending-style]:opacity-0',

@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import Markdown from 'react-markdown';
+import { useCallback, useMemo, useState, type ReactNode } from 'react';
+import Markdown, { type Components, type ExtraProps } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import {
   Circle,
@@ -13,7 +13,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import type { InboxKind, TaskStatus } from '#shared';
-import { Badge, Button, Notice, cn, focusRing, type Tone } from '../ui/index.ts';
+import { Badge, Button, Notice, cn, type Tone } from '../ui/index.ts';
 
 // ---------------------------------------------------------------------------
 // Explicit presentation maps (no inference)
@@ -30,19 +30,9 @@ export const TASK_STATUS: Record<TaskStatus, { label: string; tone: Tone; Icon: 
   blocked: { label: 'Blocked', tone: 'danger', Icon: OctagonAlert, color: 'var(--danger)' },
 };
 
-/** Build rail groups, in display order. */
-export const TASK_GROUPS: Array<{ label: string; statuses: TaskStatus[] }> = [
-  { label: 'Awaiting Merge', statuses: ['pr_open'] },
-  { label: 'In Progress', statuses: ['building', 'verifying', 'reviewing'] },
-  { label: 'Ready', statuses: ['ready'] },
-  { label: 'Blocked', statuses: ['blocked'] },
-  { label: 'Backlog', statuses: ['backlog'] },
-  { label: 'Merged', statuses: ['merged'] },
-];
-
 export const INBOX_KIND: Record<InboxKind, { label: string; tone: Tone; Icon: LucideIcon; color: string }> = {
-  signoff: { label: 'Sign-off', tone: 'approved', Icon: GitPullRequest, color: 'var(--approved)' },
   decision: { label: 'Decision', tone: 'draft', Icon: Scale, color: 'var(--draft)' },
+  signoff: { label: 'Sign-off', tone: 'approved', Icon: GitPullRequest, color: 'var(--approved)' },
   blocker: { label: 'Blocker', tone: 'danger', Icon: OctagonAlert, color: 'var(--danger)' },
 };
 
@@ -61,52 +51,30 @@ export function TaskStatusIcon({ status, className }: { status: TaskStatus; clas
   return <meta.Icon aria-label={meta.label} className={cn('size-3.5 shrink-0', className)} style={{ color: meta.color }} />;
 }
 
-// ---------------------------------------------------------------------------
-// Flat list row: full-bleed, hairline-free, highlighted by background only
-// ---------------------------------------------------------------------------
-
-export function ListRow({
-  active,
-  onClick,
+export function Md({
   children,
   className,
+  headingIds,
 }: {
-  active: boolean;
-  onClick: () => void;
-  children: ReactNode;
+  children: string;
   className?: string;
+  /** Source line → anchor id for `##`/`###` headings (see `headingIdsByLine`); headings not in the map get no id. */
+  headingIds?: ReadonlyMap<number, string>;
 }) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      aria-current={active ? 'true' : undefined}
-      className={cn(
-        'w-full rounded-md px-2.5 py-2 text-left text-xs transition-colors duration-100',
-        focusRing,
-        active ? 'bg-[var(--sel-bg)] text-[var(--ink)]' : 'text-[var(--ink-2)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]',
-        className,
-      )}
-    >
-      {children}
-    </button>
-  );
-}
-
-/** Small uppercase group heading for rails. */
-export function RailLabel({ children, aside }: { children: ReactNode; aside?: ReactNode }) {
-  return (
-    <div className="flex h-7 items-center justify-between px-2.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--ink-3)]">
-      <span>{children}</span>
-      {aside}
-    </div>
-  );
-}
-
-export function Md({ children, className }: { children: string; className?: string }) {
+  const components = useMemo<Components | undefined>(() => {
+    if (!headingIds) return undefined;
+    const heading = (Tag: 'h2' | 'h3') =>
+      function Heading({ node, children }: ExtraProps & { children?: ReactNode }) {
+        const line = node?.position?.start.line;
+        return <Tag id={line === undefined ? undefined : headingIds.get(line)}>{children}</Tag>;
+      };
+    return { h2: heading('h2'), h3: heading('h3') };
+  }, [headingIds]);
   return (
     <div className={cn('prose-al', className)}>
-      <Markdown remarkPlugins={[remarkGfm]}>{children}</Markdown>
+      <Markdown remarkPlugins={[remarkGfm]} components={components}>
+        {children}
+      </Markdown>
     </div>
   );
 }
@@ -150,39 +118,6 @@ export function useGuarded() {
     }
   }, []);
   return { busy, error, setError, run };
-}
-
-/**
- * Master–detail layout state.
- * Below `lg` the list shows until an item is opened, then the detail with a Back link.
- * At `lg`+ both show side by side, unless the shell collapsed the list (`listOpen` false, ⌘B).
- */
-export function useNarrowDetail(listOpen = true) {
-  const [showDetail, setShowDetail] = useState(false);
-  return {
-    showDetail,
-    open: () => setShowDetail(true),
-    back: () => setShowDetail(false),
-    /** Classes for the master pane. */
-    masterClass: listOpen ? (showDetail ? 'hidden lg:flex' : 'flex') : showDetail ? 'hidden' : 'flex lg:hidden',
-    /** Classes for the detail pane. */
-    detailClass: showDetail ? 'flex' : 'hidden lg:flex',
-  };
-}
-
-/** A request from the shell (Command Palette) to select one item in a view. `seq` makes repeats distinct. */
-export interface Reveal {
-  id: string;
-  seq: number;
-}
-
-/** Calls `select(id)` when the view mounts with, or later receives, a new reveal request. */
-export function useReveal(reveal: Reveal | null | undefined, select: (id: string) => void) {
-  const selectRef = useRef(select);
-  selectRef.current = select;
-  useEffect(() => {
-    if (reveal) selectRef.current(reveal.id);
-  }, [reveal?.seq]); // eslint-disable-line react-hooks/exhaustive-deps
 }
 
 export function plural(n: number, one: string, many = `${one}s`): string {

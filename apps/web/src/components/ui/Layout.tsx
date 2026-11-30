@@ -1,32 +1,5 @@
 import type { ReactNode } from 'react';
-import { ArrowLeft } from 'lucide-react';
 import { cn, focusRing } from './cn.ts';
-
-/**
- * The 44px bar on top of every pane, separated from the content by one hairline.
- * Left: title or breadcrumb. Right: compact actions.
- */
-export function TopBar({
-  children,
-  actions,
-  className,
-}: {
-  children: ReactNode;
-  actions?: ReactNode;
-  className?: string;
-}) {
-  return (
-    <div
-      className={cn(
-        'flex h-11 shrink-0 items-center justify-between gap-3 border-b border-[var(--line)] px-4',
-        className,
-      )}
-    >
-      <div className="flex min-w-0 items-center gap-2 text-[13px]">{children}</div>
-      {actions !== undefined && <div className="flex shrink-0 items-center gap-1.5">{actions}</div>}
-    </div>
-  );
-}
 
 /** `Project / Space / Item` trail used in top bars. The last segment is the current page. */
 export function Breadcrumb({ items }: { items: ReactNode[] }) {
@@ -35,7 +8,7 @@ export function Breadcrumb({ items }: { items: ReactNode[] }) {
       {items.map((item, i) => {
         const last = i === items.length - 1;
         return (
-          <span key={i} className={cn('min-w-0 items-center gap-1.5', last ? 'flex' : 'hidden shrink-0 sm:flex')}>
+          <span key={i} className={cn('min-w-0 items-center gap-1.5', last ? 'flex' : 'hidden max-w-[16rem] sm:flex')}>
             {i > 0 && <span className="hidden text-[var(--ink-3)] sm:inline">/</span>}
             <span
               aria-current={last ? 'page' : undefined}
@@ -172,23 +145,6 @@ export function EmptyState({
       {children && <div className="mt-1 max-w-sm text-xs leading-relaxed text-[var(--ink-3)]">{children}</div>}
       {action && <div className="mt-4">{action}</div>}
     </div>
-  );
-}
-
-/** "Back" link shown above a detail pane when the master list is hidden on narrow screens. */
-export function BackButton({ onClick, label }: { onClick: () => void; label: string }) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className={cn(
-        'inline-flex h-7 items-center gap-1 rounded-md px-1.5 text-xs text-[var(--ink-2)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink)] lg:hidden [&_svg]:size-3.5',
-        focusRing,
-      )}
-    >
-      <ArrowLeft />
-      {label}
-    </button>
   );
 }
 

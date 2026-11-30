@@ -1,15 +1,12 @@
-import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
-import { ArrowRight, ArrowUp, ArrowUpRight, AtSign, Check, ChevronDown, ChevronRight, Lock, PanelRight, Plus, Sparkles } from 'lucide-react';
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type FormEvent } from 'react';
+import { ArrowRight, ArrowUp, ArrowUpRight, AtSign, Check, ChevronDown, ChevronRight, CircleAlert, Lock, Plus, Sparkles } from 'lucide-react';
 import {
   RailUpdateMetaSchema,
-  type ArchitectureDraft,
-  type BlueprintDoc,
   type InboxItem,
   type Initiative,
   type InitiativePhase,
   type InitiativePlanPatch,
   type InitiativeStatus,
-  type MockupScreen,
   type Project,
   type ProviderKind,
   type StudioMessage,
@@ -19,14 +16,20 @@ import {
 import { api } from '../../api.ts';
 import { ActorIcon, FamilyIcon, PROVIDER_FAMILY, actorFamily, familyOfProvider, formatActor } from '../BrandIcons.tsx';
 import { Modal, ModalFooter } from '../Modal.tsx';
+import { PanelLayout, PanelToggle, SidePanel } from '../panel/SidePanel.tsx';
+import { planSurface, scopeSurface, sessionSurface, specSurface } from '../../panel/panelState.ts';
+import type { ArchitecturePatch, PanelHandle, PanelHost } from '../../panel/types.ts';
+import { isWide } from '../../panel/useWide.ts';
+import { getComposerDraft, setComposerDraft, subscribeComposerDrafts, type ComposerTarget } from '../../shell/composerDrafts.ts';
+import { createPlanEdits, withPlanEdits } from '../../shell/planEdits.ts';
+import { ViewHeader } from '../shell/ViewHeader.tsx';
 import {
-  BackButton,
   Badge,
-  Breadcrumb,
   Button,
   EmptyState,
   Field,
   Input,
+  Notice,
   Switch,
   Textarea,
   Tooltip,
@@ -34,11 +37,14 @@ import {
   focusRing,
   type Tone,
 } from '../ui/index.ts';
-import { ErrorNotice, ListRow, Md, relativeTime, useGuarded, useNarrowDetail, useReveal, type Reveal } from './common.tsx';
-import { StudioPlanRail, railTabFor, type AskTarget, type RailTab } from './StudioPlanRail.tsx';
+import { ErrorNotice, Md, useGuarded } from './common.tsx';
+import type { AskTarget } from './StudioPlan.tsx';
 
-type Target = 'pm' | 'architect' | 'designer';
+type Target = ComposerTarget;
 const TARGETS: Target[] = ['pm', 'architect', 'designer'];
+
+/** One queue for the whole app, so plan edits outlive this view. */
+const planEdits = createPlanEdits(async (id, patch) => (await api.patchInitiative(id, patch)).initiative);
 
 export const INITIATIVE_STATUS: Record<InitiativeStatus, { label: string; tone: Tone }> = {
   framing: { label: 'Framing', tone: 'neutral' },
@@ -50,11 +56,7 @@ export const INITIATIVE_STATUS: Record<InitiativeStatus, { label: string; tone: 
 
 const PHASES: InitiativePhase[] = ['scope', 'architecture', 'design', 'build'];
 
-const PHASE_LABEL: Record<InitiativePhase, string> = { scope: 'Scope', architecture: 'Architecture', design: 'UI/UX', build: 'Build' };
-
-function wideScreen(): boolean {
-  return typeof window !== 'undefined' && window.matchMedia('(min-width: 1280px)').matches;
-}
+export const PHASE_LABEL: Record<InitiativePhase, string> = { scope: 'Scope', architecture: 'Architecture', design: 'UI/UX', build: 'Build' };
 
 /** Explicit reachability: each phase opens once the previous one produced its artifact; Build only via Approve. */
 function phaseBlocker(ini: Initiative, phase: InitiativePhase): string | null {
@@ -140,76 +142,102 @@ export function StudioView({
   project,
   initiatives,
   inbox,
-  docs,
-  mockups,
   onRefresh,
   onGoToPlan,
-  onOpenContextSession,
-  onOpenBlueprint,
-  listOpen = true,
-  reveal,
+  selectedId,
+  panel,
+  onNewInitiative,
 }: {
   project: Project;
   initiatives: Initiative[];
   /** Open Inbox items (a change signal for this initiative's decisions). */
   inbox: InboxItem[];
-  docs: BlueprintDoc[];
-  mockups: MockupScreen[];
   onRefresh: () => void;
   onGoToPlan: () => void;
-  /** Switches to the Context space with this agent session selected. */
-  onOpenContextSession: (sessionId: string) => void;
-  /** Switches to Blueprint with this doc selected. */
-  onOpenBlueprint: (docId: string) => void;
-  /** Whether the initiatives rail shows beside the thread at `lg`+ (⌘B). */
-  listOpen?: boolean;
-  /** Initiative to select (Command Palette). */
-  reveal?: Reveal | null;
+  /** Resolved selection (see `resolveSelection`). */
+  selectedId: string | null;
+  /** The selected initiative's side panel. */
+  panel: PanelHost | null;
+  onNewInitiative: () => void;
 }) {
-  const [selectedId, setSelectedId] = useState<string | null>(initiatives[0]?.id ?? null);
-  const [messages, setMessages] = useState<StudioMessage[]>([]);
-  const [decisions, setDecisions] = useState<InboxItem[]>([]);
-  const [railOpen, setRailOpen] = useState(wideScreen);
-  const [railTab, setRailTab] = useState<RailTab>('scope');
-  const [newOpen, setNewOpen] = useState(false);
-  const [pending, setPending] = useState<{ text?: string; targets: Target[]; label: string } | null>(null);
+  // Each carries the initiative it belongs to; anything for another initiative is never shown or written to.
+  const [thread, setThread] = useState<{ initiativeId: string; messages: StudioMessage[] } | null>(null);
+  const [decided, setDecided] = useState<{ initiativeId: string; items: InboxItem[] } | null>(null);
+  const [pending, setPending] = useState<{ initiativeId: string; text?: string; targets: Target[]; label: string } | null>(null);
   const [secondOpinion, setSecondOpinion] = useState(false);
-  const [prefill, setPrefill] = useState<{ text: string; target: Target; seq: number } | null>(null);
-  const [preview, setPreview] = useState<{ mockup: MockupScreen; url: string } | null>(null);
-  /** Latest initiative from our own writes (optimistic or server echo), until the shell's list catches up. */
-  const [fresh, setFresh] = useState<Initiative | null>(null);
-  const { busy, error, setError, run } = useGuarded();
-  const narrow = useNarrowDetail(listOpen);
-  useReveal(reveal, (id) => {
-    setSelectedId(id);
-    narrow.open();
-  });
+  /** Bumped to move focus into the message box ("Ask why"). */
+  const [focusComposer, setFocusComposer] = useState(0);
+  /** Approval in flight: the plan it approves is read-only until it answers. */
+  const [approving, setApproving] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  /** A failed call, shown only in the initiative it belongs to. */
+  const [failure, setFailure] = useState<{ initiativeId: string; message: string } | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
-  const writeQueue = useRef<Promise<unknown>>(Promise.resolve());
-  const editSeq = useRef(0);
 
-  const base = initiatives.find((i) => i.id === selectedId) ?? initiatives[0] ?? null;
-  const selected = base && fresh && fresh.id === base.id && fresh.updatedAt >= base.updatedAt ? fresh : base;
+  const base = initiatives.find((i) => i.id === selectedId) ?? null;
+  const edits = useSyncExternalStore(planEdits.subscribe, () => (base ? planEdits.get(base.id) : null));
+  const selected = base && edits ? withPlanEdits(base, edits) : base;
   const inboxSignal = inbox.map((i) => i.id).join(',');
+  const messages = thread !== null && thread.initiativeId === base?.id ? thread.messages : [];
+  const decisions = decided !== null && decided.initiativeId === base?.id ? decided.items : [];
+  const pendingHere = pending !== null && pending.initiativeId === base?.id ? pending : null;
+  /** The initiative on screen; null once this view is gone. */
+  const currentId = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    currentId.current = base?.id ?? null;
+    return () => {
+      currentId.current = null;
+    };
+  });
+
+  /** One call for one initiative: busy while it runs, and its failure stays with that initiative. */
+  async function run(initiativeId: string, action: () => Promise<void>): Promise<boolean> {
+    setBusy(true);
+    setFailure(null);
+    try {
+      await action();
+      return true;
+    } catch (e) {
+      setFailure({ initiativeId, message: (e as Error).message });
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function appendMessages(initiativeId: string, added: StudioMessage[]) {
+    setThread((t) =>
+      t?.initiativeId === initiativeId
+        ? { ...t, messages: [...t.messages, ...added.filter((x) => !t.messages.some((y) => y.id === x.id))] }
+        : t,
+    );
+  }
 
   useEffect(() => {
-    if (!base) {
-      setMessages([]);
-      return;
-    }
-    api.getInitiative(base.id).then((r) => setMessages(r.messages)).catch(() => {});
+    if (!base) return;
+    const initiativeId = base.id;
+    let live = true;
+    api
+      .getInitiative(initiativeId)
+      .then((r) => {
+        if (live) setThread({ initiativeId, messages: r.messages });
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
   }, [base?.id, base?.updatedAt]);
 
   useEffect(() => {
-    if (!base) {
-      setDecisions([]);
-      return;
-    }
+    if (!base) return;
+    const initiativeId = base.id;
     let live = true;
     api
       .listInbox(project.id, true)
       .then((r) => {
-        if (live) setDecisions(r.items.filter((i) => i.entityType === 'initiative' && i.entityId === base.id));
+        if (live) {
+          setDecided({ initiativeId, items: r.items.filter((i) => i.entityType === 'initiative' && i.entityId === initiativeId) });
+        }
       })
       .catch(() => {});
     return () => {
@@ -217,28 +245,44 @@ export function StudioView({
     };
   }, [project.id, base?.id, base?.updatedAt, inboxSignal]);
 
-  // The rail follows the phase: Scope while scoping, Spec from Architecture on.
+  // The panel follows the phase (Scope while scoping, Spec from Architecture on), unless the user acted on the
+  // panel since. Phase changes made here open it themselves (with the seq from before the change); this follows
+  // the ones made elsewhere (another window, an agent).
+  const handle = panel?.handle ?? null;
+  const ownPhase = useRef(new Map<string, InitiativePhase>()).current;
+  const seen = useRef<{ key: string; phase: InitiativePhase; seq: number } | null>(null);
   useEffect(() => {
-    if (selected) setRailTab(railTabFor(selected.phase));
-  }, [selected?.id, selected?.phase]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (!selected || !handle) return;
+    const prev = seen.current;
+    if (prev && prev.key === handle.subject.key && prev.phase !== selected.phase && ownPhase.get(selected.id) !== selected.phase) {
+      handle.openProactive(planSurface(selected.id, selected.phase), prev.seq);
+    }
+    if (ownPhase.get(selected.id) === selected.phase) ownPhase.delete(selected.id);
+    seen.current = { key: handle.subject.key, phase: selected.phase, seq: handle.panel.userActionSeq };
+  }, [handle?.subject.key, selected?.phase, handle?.panel.userActionSeq]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  /** A phase change made here: opens its plan tab in that initiative's panel, wherever the user is by now. */
+  function followPhase(initiativeId: string, phase: InitiativePhase, panelThen: { handle: PanelHandle; seq: number } | null) {
+    ownPhase.set(initiativeId, phase);
+    panelThen?.handle.openProactive(planSurface(initiativeId, phase), panelThen.seq);
+  }
 
   useEffect(() => {
-    setFresh(null);
     setSecondOpinion(false);
   }, [base?.id]);
 
   useLayoutEffect(() => {
     const el = scrollRef.current;
     if (el) el.scrollTop = el.scrollHeight;
-  }, [messages.length, pending, selected?.id]);
+  }, [messages.length, pendingHere, selected?.id]);
 
-  function send(text: string, targets: Target[]) {
-    if (!selected) return;
-    setPending({ text, targets, label: `${targets.map((t) => formatActor(`agent:${t}`).label).join(', ')} thinking…` });
-    void run(async () => {
+  /** Resolves to whether the message was sent. */
+  function send(id: string, text: string, targets: Target[]): Promise<boolean> {
+    setPending({ initiativeId: id, text, targets, label: `${targets.map((t) => formatActor(`agent:${t}`).label).join(', ')} thinking…` });
+    return run(id, async () => {
       try {
-        const res = await api.sendStudioMessage(selected.id, text, targets);
-        setMessages((m) => [...m, res.userMessage, ...res.replies]);
+        const res = await api.sendStudioMessage(id, text, targets);
+        appendMessages(id, [res.userMessage, ...res.replies]);
         onRefresh();
       } finally {
         setPending(null);
@@ -253,13 +297,17 @@ export function StudioView({
     call: (id: string) => Promise<{ initiative: Initiative; messages: StudioMessage[] }>,
   ) {
     if (!selected) return;
-    const id = selected.id;
-    setPending({ targets: [target], label });
-    void run(async () => {
+    const { id, phase } = selected;
+    const panelThen = handle && { handle, seq: handle.panel.userActionSeq };
+    setPending({ initiativeId: id, targets: [target], label });
+    void run(id, async () => {
       try {
+        // The model reads the saved plan, so edits still on their way come first. A failed one is explained above the composer.
+        if (!(await planEdits.flush(id))) return;
         const res = await call(id);
-        setMessages((m) => [...m, ...res.messages.filter((x) => !m.some((y) => y.id === x.id))]);
-        setFresh(res.initiative);
+        appendMessages(id, res.messages);
+        planEdits.noteLatest(res.initiative);
+        if (res.initiative.phase !== phase) followPhase(id, res.initiative.phase, panelThen);
         onRefresh();
       } finally {
         setPending(null);
@@ -267,183 +315,119 @@ export function StudioView({
     });
   }
 
-  /** Serialized plan write: applies `optimistic` now, PATCHes in order, keeps only the newest echo. */
-  function writePlan(patch: InitiativePlanPatch, optimistic: Initiative) {
-    const id = optimistic.id;
-    const seq = ++editSeq.current;
-    setFresh(optimistic);
-    writeQueue.current = writeQueue.current.then(async () => {
-      try {
-        const res = await api.patchInitiative(id, patch);
-        if (seq === editSeq.current) setFresh(res.initiative);
-      } catch (e) {
-        setError((e as Error).message);
-        if (seq === editSeq.current) setFresh(null);
-      } finally {
-        onRefresh();
-      }
-    });
+  function editPlan(patch: InitiativePlanPatch) {
+    if (selected) planEdits.add(selected.id, patch, onRefresh);
   }
 
-  function patchDraft(patch: Partial<Pick<ArchitectureDraft, 'verification' | 'proposedTasks' | 'simplicityCuts'>>) {
-    if (!selected?.architectureDraft) return;
-    writePlan(
-      { architectureDraft: patch },
-      {
-        ...selected,
-        architectureDraft: { ...selected.architectureDraft, ...patch },
-        ...(patch.verification ? { verificationOracle: patch.verification } : {}),
-      },
-    );
+  function patchDraft(patch: ArchitecturePatch) {
+    if (selected?.architectureDraft) editPlan({ architectureDraft: patch });
   }
 
   function setPhase(phase: Exclude<InitiativePhase, 'build'>) {
     if (!selected || selected.phase === phase) return;
-    writePlan({ phase }, { ...selected, phase });
+    followPhase(selected.id, phase, handle && { handle, seq: handle.panel.userActionSeq });
+    editPlan({ phase });
   }
 
   function setHasUi(hasUi: boolean) {
     if (!selected) return;
     // Leaving UI/UX on: step back to Architecture so the phase stays valid.
-    const phase = !hasUi && selected.phase === 'design' ? 'architecture' : undefined;
-    writePlan({ hasUi, ...(phase ? { phase } : {}) }, { ...selected, hasUi, ...(phase ? { phase } : {}) });
+    const phase = !hasUi && selected.phase === 'design' ? ('architecture' as const) : undefined;
+    editPlan({ hasUi, ...(phase ? { phase } : {}) });
   }
 
   async function resolveDecision(id: string, optionId: string): Promise<boolean> {
+    const initiativeId = selected?.id;
     try {
       const res = await api.resolveInbox(id, { chosenOption: optionId });
-      setDecisions((ds) => ds.map((d) => (d.id === id ? res.item : d)));
+      setDecided((s) => s && { ...s, items: s.items.map((d) => (d.id === id ? res.item : d)) });
       onRefresh();
       return true;
     } catch (e) {
-      setError((e as Error).message);
+      if (initiativeId) setFailure({ initiativeId, message: (e as Error).message });
       return false;
     }
   }
 
   function askWhy(text: string, target: AskTarget) {
-    setPrefill((p) => ({ text, target, seq: (p?.seq ?? 0) + 1 }));
-    if (!wideScreen()) setRailOpen(false);
+    if (!selected) return;
+    setComposerDraft(selected.id, { text, targets: [target] });
+    setFocusComposer((n) => n + 1);
+    // Below xl the panel is a sheet over the composer.
+    if (!isWide()) handle?.setOpen(false);
   }
 
   function approve() {
     if (!selected) return;
     const id = selected.id;
-    void run(async () => {
-      await api.approveInitiative(id);
-      onRefresh();
-      onGoToPlan();
+    setApproving(id);
+    void run(id, async () => {
+      try {
+        // Approval turns the saved plan into tasks: every edit must be saved first, or it stops here.
+        if (!(await planEdits.flush(id))) return;
+        await api.approveInitiative(id);
+        onRefresh();
+        // Only for someone still looking at this initiative.
+        if (currentId.current === id) onGoToPlan();
+      } finally {
+        setApproving(null);
+      }
     });
   }
 
-  function previewMockup(m: MockupScreen) {
-    void run(async () => {
-      const res = await api.getMockupFrame(m.id);
-      setPreview({ mockup: m, url: res.url });
-    });
-  }
-
-  const initiativeDocIds = new Set(docs.filter((d) => d.initiativeId === selected?.id).map((d) => d.id));
-  const initiativeMockups = mockups.filter((m) => initiativeDocIds.has(m.docId));
+  const sessionIds = new Set(panel?.data.sessions.map((s) => s.sessionId));
   const draft = selected?.architectureDraft ?? null;
   const enabledTasks = draft ? draft.proposedTasks.filter((t) => t.enabled).length : 0;
   const inBuild = selected?.phase === 'build';
 
   return (
-    <div
-      className={cn(
-        'relative flex h-full min-h-0 flex-col lg:grid',
-        listOpen
-          ? railOpen
-            ? 'lg:grid-cols-[220px_minmax(0,1fr)] xl:grid-cols-[220px_minmax(0,1fr)_380px]'
-            : 'lg:grid-cols-[220px_minmax(0,1fr)]'
-          : railOpen
-            ? 'lg:grid-cols-[minmax(0,1fr)] xl:grid-cols-[minmax(0,1fr)_380px]'
-            : 'lg:grid-cols-[minmax(0,1fr)]',
-      )}
+    <PanelLayout
+      panel={
+        selected &&
+        panel && (
+          <SidePanel
+            key={panel.handle.subject.key}
+            host={panel}
+            project={project}
+            onRefresh={onRefresh}
+            plan={{ initiative: selected, decisions, onPatchDraft: approving === selected.id ? undefined : patchDraft, onResolveDecision: resolveDecision, onAskWhy: askWhy }}
+          />
+        )
+      }
     >
-      {/* Initiatives rail */}
-      <aside
-        aria-label="Initiatives"
-        className={cn('min-h-0 flex-1 flex-col border-[var(--line)] bg-[var(--sidebar)] lg:border-r', narrow.masterClass)}
-      >
-        <div className="flex h-11 shrink-0 items-center justify-between border-b border-[var(--line)] pl-4 pr-2">
-          <span className="text-[13px] font-medium">Initiatives</span>
-          <Button variant="ghost" size="icon-sm" onClick={() => setNewOpen(true)} aria-label="New initiative" title="New initiative">
-            <Plus />
-          </Button>
-        </div>
-        <div className="min-h-0 flex-1 space-y-px overflow-y-auto p-2">
-          {initiatives.length === 0 && (
-            <div className="px-2.5 py-6 text-center text-xs text-[var(--ink-3)]">No initiatives yet.</div>
-          )}
-          {initiatives.map((ini) => {
-            return (
-              <ListRow
-                key={ini.id}
-                active={selected?.id === ini.id}
-                onClick={() => {
-                  setSelectedId(ini.id);
-                  narrow.open();
-                }}
-              >
-                <div className="truncate text-[13px] font-medium">{ini.title}</div>
-                <div className="mt-1 flex items-center justify-between gap-2 text-[11px] text-[var(--ink-3)]">
-                  <span className={ini.phase === 'build' ? 'text-[var(--approved)]' : undefined}>{PHASE_LABEL[ini.phase]}</span>
-                  <span>{relativeTime(ini.updatedAt)}</span>
-                </div>
-              </ListRow>
-            );
-          })}
-        </div>
-      </aside>
-
       {/* Chat workspace */}
-      <section aria-label="Studio thread" className={cn('min-h-0 min-w-0 flex-1 flex-col', narrow.detailClass)}>
+      <section aria-label="Studio thread" className="flex min-h-0 min-w-0 flex-1 flex-col">
         {selected ? (
           <>
-            <div className="flex h-11 shrink-0 items-center justify-between gap-3 border-b border-[var(--line)] px-4">
-              <div className="flex min-w-0 items-center gap-2 text-[13px]">
-                <BackButton onClick={narrow.back} label="Initiatives" />
-                <Breadcrumb items={[project.name, selected.title]} />
-                <span className="hidden shrink-0 sm:inline-flex">
-                  <Badge tone={INITIATIVE_STATUS[selected.status].tone}>{INITIATIVE_STATUS[selected.status].label}</Badge>
-                </span>
-              </div>
-              <div className="flex shrink-0 items-center gap-1.5">
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-pressed={railOpen}
-                  aria-label={railOpen ? 'Hide plan rail' : 'Show plan rail'}
-                  title={railOpen ? 'Hide plan rail' : 'Show plan rail'}
-                  onClick={() => setRailOpen((v) => !v)}
-                  className={cn(railOpen && 'bg-[var(--sel-bg)] text-[var(--ink)]')}
-                >
-                  <PanelRight />
-                </Button>
-                {inBuild ? (
-                  <Button size="sm" onClick={onGoToPlan}>
-                    Open Plan
-                    <ArrowRight />
-                  </Button>
-                ) : draft ? (
-                  <>
-                    {enabledTasks === 0 && (
-                      <span className="hidden text-[11.5px] text-[var(--ink-3)] md:inline">Enable a task to approve</span>
-                    )}
-                    <span title={enabledTasks === 0 ? 'Enable at least one proposed task in Spec' : undefined}>
-                      <Button variant="primary" size="sm" disabled={busy || enabledTasks === 0} onClick={approve}>
-                        <Check />
-                        <span className="hidden sm:inline">Approve</span> {enabledTasks} {enabledTasks === 1 ? 'task' : 'tasks'}
-                        <ArrowRight className="-mx-0.5" />
-                        Build
-                      </Button>
-                    </span>
-                  </>
-                ) : null}
-              </div>
-            </div>
+            <ViewHeader
+              breadcrumb={[project.name, selected.title]}
+              status={<Badge tone={INITIATIVE_STATUS[selected.status].tone}>{INITIATIVE_STATUS[selected.status].label}</Badge>}
+              actions={
+                <>
+                  {panel && <PanelToggle host={panel} />}
+                  {inBuild ? (
+                    <Button size="sm" onClick={onGoToPlan}>
+                      Open Plan
+                      <ArrowRight />
+                    </Button>
+                  ) : draft ? (
+                    <>
+                      {enabledTasks === 0 && (
+                        <span className="hidden text-[11.5px] text-[var(--ink-3)] md:inline">Enable a task to approve</span>
+                      )}
+                      <span title={enabledTasks === 0 ? 'Enable at least one proposed task in Spec' : undefined}>
+                        <Button variant="primary" size="sm" disabled={busy || enabledTasks === 0} onClick={approve}>
+                          <Check />
+                          <span className="hidden sm:inline">Approve</span> {enabledTasks} {enabledTasks === 1 ? 'task' : 'tasks'}
+                          <ArrowRight className="-mx-0.5" />
+                          Build
+                        </Button>
+                      </span>
+                    </>
+                  ) : null}
+                </>
+              }
+            />
 
             <PhaseBar initiative={selected} busy={busy} onPhase={setPhase} onHasUi={setHasUi} />
 
@@ -455,24 +439,46 @@ export function StudioView({
                     key={m.id}
                     message={m}
                     project={project}
-                    onInspect={onOpenContextSession}
-                    onOpenRail={(tab) => {
-                      setRailTab(tab);
-                      setRailOpen(true);
-                    }}
+                    canInspect={(sessionId) => handle !== null && sessionIds.has(sessionId)}
+                    onInspect={(sessionId) => handle?.open(sessionSurface(sessionId))}
+                    onOpenPlan={(tab) => handle?.open(tab === 'scope' ? scopeSurface(selected.id) : specSurface(selected.id))}
                   />
                 ))}
-                {pending && (
+                {pendingHere && (
                   <>
-                    {pending.text && <UserBubble text={pending.text} />}
-                    <ThinkingRow targets={pending.targets} label={pending.label} project={project} />
+                    {pendingHere.text && <UserBubble text={pendingHere.text} />}
+                    <ThinkingRow targets={pendingHere.targets} label={pendingHere.label} project={project} />
                   </>
                 )}
               </div>
             </div>
 
             <div className="shrink-0 px-4 pb-4">
-              <ErrorNotice className="mx-auto mb-2 w-full max-w-[740px]" message={error} onDismiss={() => setError(null)} />
+              {edits?.error != null && (
+                <Notice
+                  tone="danger"
+                  role="alert"
+                  className="mx-auto mb-2 w-full max-w-[740px]"
+                  action={
+                    <span className="flex gap-1">
+                      <Button variant="ghost" size="sm" className="-my-1 h-6" onClick={() => planEdits.retry(selected.id)}>
+                        Retry
+                      </Button>
+                      <Button variant="ghost" size="sm" className="-my-1 h-6" onClick={() => planEdits.discard(selected.id)}>
+                        Discard
+                      </Button>
+                    </span>
+                  }
+                >
+                  <CircleAlert className="mt-px" />
+                  <span>Plan edits not saved: {edits.error}</span>
+                </Notice>
+              )}
+              <ErrorNotice
+                className="mx-auto mb-2 w-full max-w-[740px]"
+                message={failure?.initiativeId === selected.id ? failure.message : null}
+                onDismiss={() => setFailure(null)}
+              />
               {!inBuild && (
                 <PhaseActions
                   initiative={selected}
@@ -500,83 +506,28 @@ export function StudioView({
                   }
                 />
               )}
-              <Composer busy={busy} onSend={send} prefill={prefill} />
+              <Composer key={selected.id} initiativeId={selected.id} busy={busy} onSend={send} focusSeq={focusComposer} />
             </div>
           </>
         ) : (
-          <EmptyState
-            className="flex-1"
-            icon={<Sparkles />}
-            title="Start an initiative"
-            action={
-              <Button variant="primary" onClick={() => setNewOpen(true)}>
-                <Plus /> New Initiative
-              </Button>
-            }
-          >
-            Describe an outcome. Scope it with your PM, draft the Architecture, then approve the tasks you want built.
-          </EmptyState>
-        )}
-      </section>
-
-      {/* Plan rail */}
-      {selected && railOpen && (
-        <aside
-          aria-label="Plan"
-          className="absolute inset-y-0 right-0 z-20 flex w-[380px] max-w-full min-h-0 flex-col border-l border-[var(--line)] bg-[var(--sidebar)] shadow-[var(--shadow-pop)] xl:static xl:z-auto xl:w-auto xl:shadow-none"
-        >
-          <StudioPlanRail
-            initiative={selected}
-            decisions={decisions}
-            mockups={initiativeMockups}
-            tab={railTab}
-            onTabChange={setRailTab}
-            onPatchDraft={patchDraft}
-            onResolveDecision={resolveDecision}
-            onAskWhy={askWhy}
-            onPreviewMockup={previewMockup}
-            onOpenBlueprint={onOpenBlueprint}
-            onClose={() => setRailOpen(false)}
-          />
-        </aside>
-      )}
-
-      <NewInitiativeModal
-        open={newOpen}
-        projectId={project.id}
-        onClose={() => setNewOpen(false)}
-        onCreated={(id) => {
-          setSelectedId(id);
-          narrow.open();
-          onRefresh();
-        }}
-      />
-
-      <Modal open={preview !== null} onClose={() => setPreview(null)} title={preview?.mockup.title ?? 'Mockup'} description="Sandboxed preview" wide>
-        {preview && (
           <>
-            <iframe
-              title="Mockup preview"
-              src={preview.url}
-              sandbox="allow-scripts"
-              className="h-[52vh] w-full rounded-lg border border-[var(--line)] bg-[var(--canvas)]"
-            />
-            <ModalFooter start={`v${preview.mockup.version}${preview.mockup.approved ? ' · approved' : ''}`}>
-              <Button
-                onClick={() => {
-                  const docId = preview.mockup.docId;
-                  setPreview(null);
-                  onOpenBlueprint(docId);
-                }}
-              >
-                Open in Blueprint
-                <ArrowRight />
-              </Button>
-            </ModalFooter>
+            <ViewHeader breadcrumb={[project.name, 'Studio']} />
+            <EmptyState
+              className="flex-1"
+              icon={<Sparkles />}
+              title="Start an initiative"
+              action={
+                <Button variant="primary" onClick={onNewInitiative}>
+                  <Plus /> New Initiative
+                </Button>
+              }
+            >
+              Describe an outcome. Scope it with your PM, draft the Architecture, then approve the tasks you want built.
+            </EmptyState>
           </>
         )}
-      </Modal>
-    </div>
+      </section>
+    </PanelLayout>
   );
 }
 
@@ -788,13 +739,16 @@ function UserBubble({ text }: { text: string }) {
 function MessageTurn({
   message: m,
   project,
+  canInspect,
   onInspect,
-  onOpenRail,
+  onOpenPlan,
 }: {
   message: StudioMessage;
   project: Project;
+  /** The receipt's session exists and can open in the panel. */
+  canInspect: (sessionId: string) => boolean;
   onInspect: (sessionId: string) => void;
-  onOpenRail: (tab: RailTab) => void;
+  onOpenPlan: (tab: RailUpdateMeta['tab']) => void;
 }) {
   if (m.authorKind === 'human') return <UserBubble text={m.text} />;
   const actor = formatActor(m.authorId);
@@ -812,8 +766,8 @@ function MessageTurn({
         {m.model && !receipt && <span className="truncate font-mono text-[11px] text-[var(--ink-3)]">{m.model}</span>}
       </div>
       <Md className="pl-8 text-[14.5px] leading-[1.65] text-[var(--ink)]">{m.text}</Md>
-      {railUpdate && <RailUpdateChip update={railUpdate} onOpen={() => onOpenRail(railUpdate.tab)} />}
-      {receipt && <ReceiptRow receipt={receipt} onInspect={onInspect} />}
+      {railUpdate && <RailUpdateChip update={railUpdate} onOpen={() => onOpenPlan(railUpdate.tab)} />}
+      {receipt && <ReceiptRow receipt={receipt} onInspect={canInspect(receipt.sessionId) ? () => onInspect(receipt.sessionId) : null} />}
     </div>
   );
 }
@@ -824,7 +778,7 @@ function readRailUpdate(meta: Record<string, unknown>): RailUpdateMeta | null {
   return parsed.success ? parsed.data : null;
 }
 
-/** A structured phase call filled the plan rail; this chip jumps there (opening the rail if it is closed). */
+/** A structured phase call filled Scope or Spec; this chip opens that tab in the side panel. */
 function RailUpdateChip({ update, onOpen }: { update: RailUpdateMeta; onOpen: () => void }) {
   const where = update.tab === 'scope' ? 'Scope' : 'Spec';
   return (
@@ -832,7 +786,7 @@ function RailUpdateChip({ update, onOpen }: { update: RailUpdateMeta; onOpen: ()
       <button
         type="button"
         onClick={onOpen}
-        title={`Open ${where} in the plan rail`}
+        title={`Open ${where} in the panel`}
         className={cn(
           '-ml-1 inline-flex max-w-full items-center gap-1.5 rounded-md border border-[var(--line)] bg-[var(--surface)] px-2 py-1 text-[12px] text-[var(--ink-2)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]',
           focusRing,
@@ -849,7 +803,7 @@ function RailUpdateChip({ update, onOpen }: { update: RailUpdateMeta; onOpen: ()
 }
 
 /** One quiet line of usage under an agent turn; expands to tools, cost, context note and the session. */
-function ReceiptRow({ receipt: r, onInspect }: { receipt: TurnReceipt; onInspect: (sessionId: string) => void }) {
+function ReceiptRow({ receipt: r, onInspect }: { receipt: TurnReceipt; onInspect: (() => void) | null }) {
   const [open, setOpen] = useState(false);
   const family = familyOfProvider(r.provider) ?? 'fake';
   const totalIn = r.inputTokens + r.cacheReadTokens;
@@ -909,14 +863,16 @@ function ReceiptRow({ receipt: r, onInspect }: { receipt: TurnReceipt; onInspect
           <dt className="text-[var(--ink-3)]">Session</dt>
           <dd className="flex min-w-0 items-center gap-2">
             <span className="truncate font-mono text-[var(--ink-3)]">{r.sessionId}</span>
-            <button
-              type="button"
-              onClick={() => onInspect(r.sessionId)}
-              className={cn('inline-flex shrink-0 items-center gap-1 rounded font-medium text-[var(--ink)] hover:underline', focusRing)}
-            >
-              Inspect in Context
-              <ArrowRight className="size-3" />
-            </button>
+            {onInspect && (
+              <button
+                type="button"
+                onClick={onInspect}
+                className={cn('inline-flex shrink-0 items-center gap-1 rounded font-medium text-[var(--ink)] hover:underline', focusRing)}
+              >
+                Inspect
+                <ArrowRight className="size-3" />
+              </button>
+            )}
           </dd>
         </dl>
       )}
@@ -942,49 +898,56 @@ function ThinkingRow({ targets, label, project }: { targets: Target[]; label: st
   );
 }
 
-/** Floating multi-line composer: textarea, @mention chips, send. */
+/** Floating multi-line composer: textarea, @mention chips, send. The unsent message belongs to its initiative. */
 function Composer({
+  initiativeId,
   busy,
   onSend,
-  prefill,
+  focusSeq,
 }: {
+  initiativeId: string;
   busy: boolean;
-  onSend: (text: string, targets: Target[]) => void;
-  /** Pushback question from the plan rail ("Ask why"). */
-  prefill: { text: string; target: Target; seq: number } | null;
+  onSend: (initiativeId: string, text: string, targets: Target[]) => Promise<boolean>;
+  /** Each new value focuses the message box. */
+  focusSeq: number;
 }) {
-  const [draft, setDraft] = useState('');
-  const [targets, setTargets] = useState<Target[]>(['pm', 'architect']);
+  const draft = useSyncExternalStore(subscribeComposerDrafts, () => getComposerDraft(initiativeId));
+  const { text, targets } = draft;
   const ref = useRef<HTMLTextAreaElement>(null);
+  const seenFocus = useRef(focusSeq);
 
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
     el.style.height = 'auto';
     el.style.height = `${Math.min(el.scrollHeight, 220)}px`;
-  }, [draft]);
+  }, [text]);
 
   useEffect(() => {
-    if (!prefill) return;
-    setDraft(prefill.text);
-    setTargets([prefill.target]);
+    if (focusSeq === seenFocus.current) return;
+    seenFocus.current = focusSeq;
     requestAnimationFrame(() => {
       const el = ref.current;
       if (!el) return;
       el.focus();
       el.setSelectionRange(el.value.length, el.value.length);
     });
-  }, [prefill?.seq]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [focusSeq]);
 
   function toggle(role: Target) {
-    setTargets((cur) => (cur.includes(role) ? (cur.length > 1 ? cur.filter((x) => x !== role) : cur) : [...cur, role]));
+    const next = targets.includes(role) ? targets.filter((x) => x !== role) : [...targets, role];
+    if (next.length > 0) setComposerDraft(initiativeId, { text, targets: next });
   }
 
   function submit(e?: FormEvent) {
     e?.preventDefault();
-    if (busy || !draft.trim()) return;
-    onSend(draft.trim(), targets);
-    setDraft('');
+    if (busy || !text.trim()) return;
+    const sent = draft;
+    setComposerDraft(initiativeId, { text: '', targets });
+    void onSend(initiativeId, text.trim(), [...targets]).then((ok) => {
+      // Not sent: give the text back, unless something new was typed meanwhile.
+      if (!ok && getComposerDraft(initiativeId).text === '') setComposerDraft(initiativeId, sent);
+    });
   }
 
   return (
@@ -995,8 +958,8 @@ function Composer({
       <textarea
         ref={ref}
         rows={1}
-        value={draft}
-        onChange={(e) => setDraft(e.target.value)}
+        value={text}
+        onChange={(e) => setComposerDraft(initiativeId, { text: e.target.value, targets })}
         onKeyDown={(e) => {
           if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
             e.preventDefault();
@@ -1034,7 +997,7 @@ function Composer({
         </div>
         <button
           type="submit"
-          disabled={busy || !draft.trim()}
+          disabled={busy || !text.trim()}
           aria-label="Send"
           className={cn(
             'flex size-8 shrink-0 items-center justify-center rounded-lg bg-[var(--ink)] text-[var(--canvas)] transition-opacity disabled:opacity-30',
@@ -1048,7 +1011,7 @@ function Composer({
   );
 }
 
-function NewInitiativeModal({
+export function NewInitiativeModal({
   open,
   projectId,
   onClose,

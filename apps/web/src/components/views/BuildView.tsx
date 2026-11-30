@@ -17,20 +17,13 @@ import { api, type TaskDiff } from '../../api.ts';
 import { FamilyIcon, FAMILY_LABEL } from '../BrandIcons.tsx';
 import { DiffmapCanvas } from '../DiffmapView.tsx';
 import { DiffCounts, FilesChanged } from '../FilesChanged.tsx';
-import { BackButton, Badge, Breadcrumb, Button, Dot, EmptyState, Tabs, cn, focusRing } from '../ui/index.ts';
-import {
-  ErrorNotice,
-  Md,
-  RailLabel,
-  TASK_GROUPS,
-  TaskStatusBadge,
-  TaskStatusIcon,
-  plural,
-  useGuarded,
-  useNarrowDetail,
-  useReveal,
-  type Reveal,
-} from './common.tsx';
+import { PanelLayout, PanelToggle, SidePanel } from '../panel/SidePanel.tsx';
+import { sessionSurface } from '../../panel/panelState.ts';
+import { taskSessions } from '../../panel/registry.tsx';
+import type { PanelHost } from '../../panel/types.ts';
+import { ViewHeader } from '../shell/ViewHeader.tsx';
+import { Badge, Button, Dot, EmptyState, Tabs, cn, focusRing } from '../ui/index.ts';
+import { ErrorNotice, Md, TaskStatusBadge, plural, useGuarded } from './common.tsx';
 import { CHECK_STATE, MergeBox, taskChecks, type CheckState } from './MergeBox.tsx';
 
 type BuildTab = 'overview' | 'diffmap' | 'files';
@@ -43,31 +36,29 @@ interface Overlap {
 export function BuildView({
   project,
   tasks,
+  selectedId,
+  panel,
+  running,
+  onRunTask,
   onRefresh,
   onOpenContext,
-  listOpen = true,
-  reveal,
 }: {
   project: Project;
   tasks: Task[];
+  /** Resolved selection (see `resolveSelection`). */
+  selectedId: string | null;
+  /** The selected task's side panel. */
+  panel: PanelHost | null;
+  /** A Run request is in flight (shared with the sidebar's Run, so one task is never started twice). */
+  running: boolean;
+  onRunTask: (taskId: string) => void;
   onRefresh: () => void;
+  /** Switches to the Context space (the task has no session to open in the panel). */
   onOpenContext: () => void;
-  /** Whether the task rail shows beside the PR canvas at `lg`+ (⌘B). */
-  listOpen?: boolean;
-  /** Task to select (Command Palette). */
-  reveal?: Reveal | null;
 }) {
-  const [selectedTaskId, setSelectedTaskId] = useState<string | null>(
-    tasks.find((t) => t.status === 'pr_open')?.id ?? tasks[0]?.id ?? null,
-  );
   const [overlaps, setOverlaps] = useState<Overlap[]>([]);
   const [recommendation, setRecommendation] = useState('');
   const { busy, error, setError, run } = useGuarded();
-  const narrow = useNarrowDetail(listOpen);
-  useReveal(reveal, (id) => {
-    setSelectedTaskId(id);
-    narrow.open();
-  });
 
   useEffect(() => {
     api
@@ -79,9 +70,20 @@ export function BuildView({
       .catch(() => {});
   }, [project.id, tasks]);
 
-  const selectedTask = tasks.find((t) => t.id === selectedTaskId) ?? tasks[0] ?? null;
+  const selectedTask = tasks.find((t) => t.id === selectedId) ?? null;
   const awaiting = tasks.filter((t) => t.status === 'pr_open').length;
   const ready = tasks.filter((t) => t.status === 'ready').length;
+
+  /** Context: the task's one session in the panel, the launcher when it has several, else the Context space. */
+  function openContext() {
+    const handle = panel?.handle;
+    const found = handle && selectedTask ? taskSessions(selectedTask.id, panel.data.sessions) : [];
+    if (handle && found.length === 1) handle.open(sessionSurface(found[0]!.sessionId));
+    else if (handle && found.length > 1) {
+      handle.activate(null);
+      handle.setOpen(true);
+    } else onOpenContext();
+  }
 
   function act(call: () => Promise<unknown>) {
     void run(async () => {
@@ -91,129 +93,62 @@ export function BuildView({
   }
 
   return (
-    <div className="flex h-full min-h-0 flex-col">
-      {/* Top bar */}
-      <div className="flex h-11 shrink-0 items-center justify-between gap-3 border-b border-[var(--line)] px-4">
-        <div className="flex min-w-0 items-center gap-4 text-[13px]">
-          <Breadcrumb items={[project.name, 'Build']} />
-          <div className="hidden min-w-0 items-center gap-3 text-xs text-[var(--ink-3)] md:flex" title={recommendation || undefined}>
-            <span className="inline-flex items-center gap-1.5">
-              <Dot color="var(--approved)" />
-              {awaiting} awaiting merge
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <Dot color="var(--info)" />
-              {ready} ready
-            </span>
-            <span
-              className="inline-flex items-center gap-1.5"
-              title={overlaps.length > 0 ? overlaps.map((o) => `${o.file}: ${o.taskTitles.join(', ')}`).join('\n') : undefined}
+    <PanelLayout panel={selectedTask && panel && <SidePanel key={panel.handle.subject.key} host={panel} project={project} onRefresh={onRefresh} />}>
+      <ViewHeader
+        breadcrumb={[project.name, selectedTask?.title ?? 'Build']}
+        actions={
+          <>
+            <div className="mr-2 hidden min-w-0 items-center gap-3 text-xs text-[var(--ink-3)] md:flex" title={recommendation || undefined}>
+              <span className="inline-flex items-center gap-1.5">
+                <Dot color="var(--approved)" />
+                {awaiting} awaiting merge
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <Dot color="var(--info)" />
+                {ready} ready
+              </span>
+              <span
+                className="inline-flex items-center gap-1.5"
+                title={overlaps.length > 0 ? overlaps.map((o) => `${o.file}: ${o.taskTitles.join(', ')}`).join('\n') : undefined}
+              >
+                <Dot color={overlaps.length > 0 ? 'var(--draft)' : 'var(--ink-3)'} />
+                {plural(overlaps.length, 'overlap')}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={openContext}
+              className={cn(
+                'inline-flex h-7 items-center gap-1.5 rounded-full border border-[var(--line-strong)] px-2.5 text-xs text-[var(--ink-2)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--ink)] [&_svg]:size-3.5',
+                focusRing,
+              )}
             >
-              <Dot color={overlaps.length > 0 ? 'var(--draft)' : 'var(--ink-3)'} />
-              {plural(overlaps.length, 'overlap')}
-            </span>
-          </div>
-        </div>
-        <button
-          type="button"
-          onClick={onOpenContext}
-          className={cn(
-            'inline-flex h-7 items-center gap-1.5 rounded-full border border-[var(--line-strong)] px-2.5 text-xs text-[var(--ink-2)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--ink)] [&_svg]:size-3.5',
-            focusRing,
-          )}
-        >
-          <Grid3x3 />
-          Context
-        </button>
-      </div>
+              <Grid3x3 />
+              Context
+            </button>
+            {selectedTask && panel && <PanelToggle host={panel} />}
+          </>
+        }
+      />
 
-      <div
-        className={cn(
-          'flex min-h-0 flex-1 flex-col lg:grid',
-          listOpen ? 'lg:grid-cols-[240px_minmax(0,1fr)]' : 'lg:grid-cols-[minmax(0,1fr)]',
+      <section aria-label="Task detail" className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <ErrorNotice className="m-4 mb-0" message={error} onDismiss={() => setError(null)} />
+        {selectedTask ? (
+          <PrCanvas
+            key={selectedTask.id}
+            task={selectedTask}
+            project={project}
+            busy={busy || running}
+            onMerge={() => act(() => api.mergeTask(selectedTask.id))}
+            onRun={() => onRunTask(selectedTask.id)}
+          />
+        ) : (
+          <EmptyState className="flex-1" icon={<Cpu />} title="Nothing to build yet">
+            Approve an initiative in Studio or add a task in Plan.
+          </EmptyState>
         )}
-      >
-        {/* Task rail */}
-        <aside
-          aria-label="Tasks"
-          className={cn('min-h-0 flex-1 flex-col overflow-y-auto border-[var(--line)] bg-[var(--sidebar)] p-2 lg:border-r', narrow.masterClass)}
-        >
-          {tasks.length === 0 && <div className="px-2.5 py-6 text-center text-xs text-[var(--ink-3)]">No tasks yet. Add some in Plan.</div>}
-          {TASK_GROUPS.map((group) => {
-            const groupTasks = tasks.filter((t) => group.statuses.includes(t.status));
-            if (groupTasks.length === 0) return null;
-            return (
-              <div key={group.label} className="mb-2">
-                <RailLabel aside={<span className="font-mono font-normal">{groupTasks.length}</span>}>{group.label}</RailLabel>
-                {groupTasks.map((t) => {
-                  const active = selectedTask?.id === t.id;
-                  return (
-                    <div key={t.id} className="group relative">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSelectedTaskId(t.id);
-                          narrow.open();
-                        }}
-                        aria-current={active ? 'true' : undefined}
-                        className={cn(
-                          'grid w-full grid-cols-[14px_minmax(0,1fr)] gap-x-2 rounded-md px-2.5 py-2 text-left text-xs transition-colors duration-100',
-                          focusRing,
-                          active ? 'bg-[var(--sel-bg)]' : 'hover:bg-[var(--surface-hover)]',
-                          t.status === 'ready' && 'pr-14',
-                        )}
-                      >
-                        <TaskStatusIcon status={t.status} className="mt-px" />
-                        <span className="min-w-0">
-                          <span className="block truncate text-[13px] font-medium text-[var(--ink)]">{t.title}</span>
-                          <span className="mt-0.5 block truncate font-mono text-[10.5px] text-[var(--ink-3)]">
-                            {t.prNumber ? `#${t.prNumber} · ` : ''}
-                            {t.branch ?? t.track}
-                          </span>
-                        </span>
-                      </button>
-                      {t.status === 'ready' && (
-                        <Button
-                          size="sm"
-                          variant="secondary"
-                          className="absolute right-1.5 top-1/2 h-6 -translate-y-1/2 px-2 opacity-0 transition-opacity focus-visible:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100"
-                          disabled={busy}
-                          onClick={() => act(() => api.runTask(t.id))}
-                          aria-label={`Run ${t.title}`}
-                        >
-                          <Play />
-                          Run
-                        </Button>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            );
-          })}
-        </aside>
-
-        {/* PR canvas */}
-        <section aria-label="Task detail" className={cn('min-h-0 min-w-0 flex-1 flex-col', narrow.detailClass)}>
-          <ErrorNotice className="m-4 mb-0" message={error} onDismiss={() => setError(null)} />
-          {selectedTask ? (
-            <PrCanvas
-              key={selectedTask.id}
-              task={selectedTask}
-              project={project}
-              busy={busy}
-              onBack={narrow.back}
-              onMerge={() => act(() => api.mergeTask(selectedTask.id))}
-              onRun={() => act(() => api.runTask(selectedTask.id))}
-            />
-          ) : (
-            <EmptyState className="flex-1" icon={<Cpu />} title="Nothing to build yet">
-              Approve an initiative in Studio or add a task in Plan.
-            </EmptyState>
-          )}
-        </section>
-      </div>
-    </div>
+      </section>
+    </PanelLayout>
   );
 }
 
@@ -221,14 +156,12 @@ function PrCanvas({
   task,
   project,
   busy,
-  onBack,
   onMerge,
   onRun,
 }: {
   task: Task;
   project: Project;
   busy: boolean;
-  onBack: () => void;
   onMerge: () => void;
   onRun: () => void;
 }) {
@@ -271,7 +204,6 @@ function PrCanvas({
     <div className="min-h-0 flex-1 overflow-y-auto">
       {/* Flat header */}
       <header className="px-6 pt-5">
-        <BackButton onClick={onBack} label="Tasks" />
         <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-3">
           <div className="min-w-0 flex-1">
             <h1 className="text-[19px] font-semibold leading-snug tracking-tight">

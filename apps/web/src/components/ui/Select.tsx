@@ -32,7 +32,7 @@ export function Select<V extends string>({
   placeholder?: string;
   mono?: boolean;
   disabled?: boolean;
-  /** `sm` is the 28px trigger used in dense chrome such as the title bar. */
+  /** `sm` is the 28px trigger used in dense rows. */
   size?: 'sm' | 'md';
   className?: string;
   id?: string;

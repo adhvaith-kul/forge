@@ -20,6 +20,7 @@ import {
   type Initiative,
   type InitiativePhase,
   type InitiativePlanPatch,
+  type InitiativeStatus,
   type MockupScreen,
   type Project,
   type ProposedTask,
@@ -56,6 +57,9 @@ const PHASE_LEAD: Record<InitiativePhase, StudioRole> = {
   design: 'designer',
   build: 'architect',
 };
+
+/** Statuses an initiative only has once it was approved (older databases may lack the `build` phase). */
+const APPROVED_STATUSES: ReadonlySet<InitiativeStatus> = new Set<InitiativeStatus>(['approved', 'in_build', 'shipped']);
 
 /** Hard caps on what one structured call may raise into the Inbox (TigerStyle: nothing unbounded). */
 /** The Scope Brief always covers these six bases (directions, flaws, OSS, priorities, assumptions, open questions). */
@@ -1381,14 +1385,28 @@ export class StudioService {
    * Phase 4: approve the plan. With an Architecture draft, ONLY its enabled proposed tasks become Ready
    * Build tasks (dependencies mapped, disabled ones dropped), the composed spec is locked and synced to
    * `.assembly-line/`, and the Verification is linked to every task. Explicit `tasksInput` still wins.
+   *
+   * One initiative gets one task set: approving again (a retry, a second tab) returns the initiative's tasks
+   * and creates none. The whole transition is one transaction, so a failed approval leaves nothing behind.
    */
   approveInitiative(
+    initiativeId: string,
+    tasksInput?: Array<{ title: string; description?: string; track?: TaskTrack; acceptanceCriteria?: string[] }>,
+  ): { initiative: Initiative; tasks: Task[] } {
+    return this.store.transaction(() => this.approveInitiativeOnce(initiativeId, tasksInput));
+  }
+
+  private approveInitiativeOnce(
     initiativeId: string,
     tasksInput?: Array<{ title: string; description?: string; track?: TaskTrack; acceptanceCriteria?: string[] }>,
   ): { initiative: Initiative; tasks: Task[] } {
     const initiative = this.store.getInitiative(initiativeId);
     assert(initiative, 'INITIATIVE_NOT_FOUND', `Initiative ${initiativeId} not found`);
     const project = this.store.getProject(initiative.projectId)!;
+    if (initiative.phase === 'build' || APPROVED_STATUSES.has(initiative.status)) {
+      assert(!tasksInput?.length, 'INITIATIVE_LOCKED', 'Initiative is already approved; add tasks in Plan instead');
+      return { initiative, tasks: this.store.listTasks(project.id).filter((t) => t.initiativeId === initiative.id) };
+    }
     const draft = initiative.architectureDraft;
     const useDraft = !tasksInput?.length && draft !== null;
     const enabled = useDraft ? draft.proposedTasks.filter((t) => t.enabled) : [];
@@ -1498,8 +1516,9 @@ export class StudioService {
     return doc;
   }
 
-  approveBlueprintDoc(docId: string): BlueprintDoc {
-    const doc = this.store.approveBlueprintDoc(docId);
+  /** Approves `version` when given (the version the approver saw), otherwise the current head. */
+  approveBlueprintDoc(docId: string, version?: number): BlueprintDoc {
+    const doc = this.store.approveBlueprintDoc(docId, version);
     assert(doc, 'DOC_NOT_FOUND', `Blueprint doc ${docId} not found`);
     const project = this.store.getProject(doc.projectId);
     if (project) {
