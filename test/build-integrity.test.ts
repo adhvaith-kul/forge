@@ -15,6 +15,7 @@ import {
   removeTaskWorktree,
   scrubbedEnv,
   writeBlueprintToRepo,
+  type GitCommand,
 } from '#git';
 import { DefaultRuntimeRegistry, runAcpClientTurn, type RuntimeRegistry, type RuntimeTurnRequest } from '#runtime';
 import { MAX_MEMORY_MD_BYTES, type ProviderKind } from '#shared';
@@ -78,12 +79,12 @@ class FakeGitHub extends GitHubClient {
     return this.authenticated ? { available: true } : { available: false, reason: 'not logged in' };
   }
   override async getPullRequestHead() {
-    return { ok: true, headSha: this.prHead, state: this.state };
+    return { ok: true, headSha: this.prHead, baseBranch: 'main', state: this.state };
   }
-  override async mergePullRequest(_cwd: string, prNumber: number, _m: 'squash' | 'merge' | 'rebase', opts: { matchHeadCommit: string }) {
+  override mergeCommand(cwd: string, prNumber: number, _m: 'squash' | 'merge' | 'rebase', opts: { matchHeadCommit: string }): GitCommand {
     this.mergeCalls.push({ prNumber, matchHeadCommit: opts.matchHeadCommit });
     this.state = 'MERGED';
-    return { ok: true };
+    return { bin: 'git', args: ['--version'], cwd };
   }
 }
 

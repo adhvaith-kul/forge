@@ -3,7 +3,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { createTaskWorktree, execBin, initRepo, mergeBranchLocally } from '#git';
+import { MergeProcess } from '#build';
+import { createTaskWorktree, execBin, initRepo, localMergeCommands, localMergeProblem, type GitCommand } from '#git';
 
 async function git(cwd: string, ...args: string[]): Promise<string> {
   const res = await execBin('git', args, { cwd });
@@ -31,8 +32,15 @@ test('what Assembly Line writes to its Blueprint directory does not block the ne
       await git(wt.worktreePath, 'commit', '-m', id);
       return { branch: wt.branch, expectedHead: await git(wt.worktreePath, 'rev-parse', 'HEAD') };
     };
-    const merge = (b: { branch: string; expectedHead: string }) =>
-      mergeBranchLocally({ repoPath: repo, baseBranch: 'main', blueprintDir: '.assembly-line', message: 'm', ...b });
+    const merge = async (b: { branch: string; expectedHead: string }): Promise<{ ok: boolean; error?: string }> => {
+      const input = { repoPath: repo, baseBranch: 'main', blueprintDir: '.assembly-line', message: 'm', ...b };
+      const problem = await localMergeProblem(input);
+      if (problem !== null) return { ok: false, error: problem };
+      const of = (c: GitCommand) => ({ ...c, env: { PATH: process.env.PATH, HOME: process.env.HOME } });
+      const { merge: command, check, abort } = localMergeCommands(input);
+      const res = await (await MergeProcess.start()).run(of(command), { check: of(check), equals: b.expectedHead, command: of(abort) }, { timeoutMs: 30_000, graceMs: 1_000 });
+      return { ok: res.code === 0, error: res.said };
+    };
 
     const first = await branch('tsk_1', 'one.txt', '1\n');
     const second = await branch('tsk_2', 'two.txt', '2\n');

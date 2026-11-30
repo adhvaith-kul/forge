@@ -1,3 +1,4 @@
+import { useEffect, useEffectEvent } from 'react';
 import type { MergeStep, Task } from '#shared';
 import { api } from '../../api.ts';
 import { actionKey, requests, retryMergeStep, taskAction, useRequest, useTaskAction } from '../../pr/data.ts';
@@ -5,9 +6,13 @@ import { STEP_FAILED, mergeState } from '../../pr/page.ts';
 import { Button, Notice } from '../ui/index.ts';
 import { ErrorNotice } from '../views/common.tsx';
 
-/** It is not known whether the task was merged, and a way to find out. */
-export function MergeUnknown({ task, onChecked, className }: { task: Task; onChecked: () => void; className?: string }) {
+/** It is not known whether the task was merged, and a way to find out. `asksAtOnce`: also when it is opened. */
+export function MergeUnknown({ task, onChecked, asksAtOnce = false, className }: { task: Task; onChecked: () => void; asksAtOnce?: boolean; className?: string }) {
   const { pending } = useTaskAction(task.id);
+  const opened = useEffectEvent(() => {
+    if (asksAtOnce && mergeState(task) === 'unknown') void check();
+  });
+  useEffect(() => opened(), [task.id]);
   if (mergeState(task) !== 'unknown') return null;
 
   async function check() {

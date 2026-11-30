@@ -116,6 +116,13 @@ export async function initRepo(repoPath: string, defaultBranch = 'main'): Promis
   assert(init.code === 0, 'GIT_INIT_FAILED', `git init failed: ${init.stderr}`);
 }
 
+/** The commit the project's base branch is at. Only a branch of exactly that name will do. */
+export async function requireBaseBranch(repoPath: string, baseBranch: string): Promise<string> {
+  const sha = await revParse(repoPath, `refs/heads/${baseBranch}`);
+  assert(sha, 'BASE_BRANCH_MISSING', `The project's base branch "${baseBranch}" is not in ${repoPath}`);
+  return sha;
+}
+
 export interface WorktreeInfo {
   branch: string;
   worktreePath: string;
@@ -137,10 +144,7 @@ export async function createTaskWorktree(
   const worktreePath = path.join(worktreesRoot, safeId);
   assert(isWithin(worktreesRoot, worktreePath), 'WORKTREE_SAFETY', `Worktree path escapes ${worktreesRoot}: ${worktreePath}`);
 
-  const shaRes = await git(['rev-parse', '--verify', `${baseBranch}^{commit}`], { cwd: realRepo });
-  const baseRef = shaRes.code === 0 ? baseBranch : 'HEAD';
-  const headShaRes = await git(['rev-parse', baseRef], { cwd: realRepo });
-  assert(headShaRes.code === 0, 'GIT_NO_BASE', `Cannot resolve base ref "${baseRef}": ${headShaRes.stderr}`);
+  const baseSha = await requireBaseBranch(realRepo, baseBranch);
 
   // Left over from an earlier attempt: continued when it is this task's worktree on its branch, never replaced.
   const there = fs.lstatSync(worktreePath, { throwIfNoEntry: false }) !== undefined;
@@ -148,13 +152,12 @@ export async function createTaskWorktree(
     if (there) await assertTaskWorktree(realRepo, worktreePath);
     else await attachTaskWorktree(realRepo, taskId, branch);
     await assertOnBranch(worktreePath, branch);
-    const [baseSha, headSha] = await Promise.all([getMergeBase(worktreePath, headShaRes.stdout.trim()), revParse(worktreePath, 'HEAD')]);
-    assert(baseSha && headSha, 'WORKTREE_NO_BASE', `${branch} has no commit in common with its base; fix the branch, then run again`);
-    return { branch, worktreePath, baseSha, headSha };
+    const [mergeBase, headSha] = await Promise.all([getMergeBase(worktreePath, baseSha), revParse(worktreePath, 'HEAD')]);
+    assert(mergeBase && headSha, 'WORKTREE_NO_BASE', `${branch} has no commit in common with its base; fix the branch, then run again`);
+    return { branch, worktreePath, baseSha: mergeBase, headSha };
   }
 
   // From exactly the commit that is returned as the base, wherever the base branch has moved meanwhile.
-  const baseSha = headShaRes.stdout.trim();
   const add = await git(['worktree', 'add', '-b', branch, worktreePath, baseSha], { cwd: realRepo });
   assert(add.code === 0, 'GIT_WORKTREE_ADD', `git worktree add failed: ${add.stderr}`);
   return { branch, worktreePath, baseSha, headSha: baseSha };
@@ -253,21 +256,24 @@ export async function localMergeProblem({ repoPath, baseBranch, branch, expected
   return null;
 }
 
+export interface GitCommand {
+  bin: 'git' | 'gh';
+  args: string[];
+  cwd: string;
+}
+
 /**
- * Merge a reviewed commit into the default branch of a local (non-GitHub) primary checkout, when
- * {@link localMergeProblem} has nothing against it. Aborts cleanly on conflict.
+ * The command that merges a reviewed commit into the base branch, when {@link localMergeProblem} has nothing against
+ * it. When it fails, `abort` takes back what it began: `check` then prints `expectedHead`, as no merge was in progress.
  */
-export async function mergeBranchLocally(input: LocalMerge & { message: string }): Promise<{ ok: boolean; sha?: string; error?: string }> {
-  const problem = await localMergeProblem(input);
-  if (problem !== null) return { ok: false, error: problem };
-  const realRepo = fs.realpathSync(input.repoPath);
-  const merge = await git(['merge', '--no-ff', '-m', input.message, input.expectedHead], { cwd: realRepo, timeoutMs: 120_000 });
-  if (merge.code !== 0) {
-    // Only the merge that was begun here.
-    if ((await revParse(realRepo, 'MERGE_HEAD')) === input.expectedHead) await git(['merge', '--abort'], { cwd: realRepo });
-    return { ok: false, error: merge.stderr.trim() || merge.stdout.trim() || 'git merge failed' };
-  }
-  return { ok: true, sha: (await revParse(realRepo, 'HEAD')) ?? undefined };
+export function localMergeCommands(input: LocalMerge & { message: string }): { merge: GitCommand; check: GitCommand; abort: GitCommand } {
+  const cwd = fs.realpathSync(input.repoPath);
+  const of = (...args: string[]): GitCommand => ({ bin: 'git', args, cwd });
+  return {
+    merge: of('merge', '--no-ff', '-m', input.message, input.expectedHead),
+    check: of('rev-parse', '--verify', 'MERGE_HEAD^{commit}'),
+    abort: of('merge', '--abort'),
+  };
 }
 
 /** Deletes a branch on the remote, only while it is exactly at `sha`: what was pushed to it since stays. */

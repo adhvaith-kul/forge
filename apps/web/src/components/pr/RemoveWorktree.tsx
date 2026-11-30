@@ -24,7 +24,13 @@ export function RemoveWorktree({ taskId, onClose }: { taskId: string; onClose: (
   }
 
   return (
-    <Modal open onClose={onClose} wide title="Remove worktree?" description="Everything in it is deleted, also files the repo ignores. This can’t be undone.">
+    <Modal
+      open
+      onClose={onClose}
+      wide
+      title="Remove worktree?"
+      description={contents?.problem == null ? 'Everything in it is deleted, also files the repo ignores. This can’t be undone.' : undefined}
+    >
       <div className="space-y-4">
         {loadError !== null && <LoadFailed message={loadError} onRetry={() => void worktrees.load(taskId)} />}
         {contents === null ? (

@@ -142,7 +142,7 @@ export function PrPage({
         }
       />
       {variant === 'page' && <ActionError subject={task.id} except={changesOpen ? 'changes' : null} className="mx-6 mb-3" />}
-      {variant === 'page' && <MergeUnknown task={task} onChecked={onRefresh} className="mx-6 mb-3" />}
+      {variant === 'page' && <MergeUnknown task={task} onChecked={onRefresh} asksAtOnce className="mx-6 mb-3" />}
       {/* Code says so itself. */}
       {outdated && active !== 'code' && (
         <Notice

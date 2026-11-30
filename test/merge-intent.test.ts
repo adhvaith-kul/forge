@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import type { MergeLimits } from '#build';
 import { createTaskWorktree, execBin, initRepo } from '#git';
 import type { Task, TaskEvent } from '#shared';
 import { createApp } from '../apps/server/src/app.ts';
@@ -11,6 +12,23 @@ import { createApp } from '../apps/server/src/app.ts';
 // Merged means git merged it, and every step of a merge survives the process ending right after it.
 
 const ROOT = path.resolve(import.meta.dirname, '..');
+
+async function until(what: string, met: () => boolean): Promise<void> {
+  for (let i = 0; i < 600; i++) {
+    if (met()) return;
+    await new Promise((r) => setTimeout(r, 25));
+  }
+  assert.fail(`${what} did not happen`);
+}
+
+const alive = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
 
 async function git(cwd: string, ...args: string[]): Promise<string> {
   const res = await execBin('git', args, { cwd });
@@ -29,10 +47,17 @@ const save = () => fs.writeFileSync(file, JSON.stringify(s));
 const fail = (why) => { save(); process.stderr.write(why + '\\n'); process.exit(1); };
 if (!s.reachable) fail('error connecting to api.github.com');
 if (args[0] === 'auth') { save(); process.exit(0); }
-if (args[1] === 'view') { save(); process.stdout.write(JSON.stringify({ state: s.state, headRefOid: s.head, mergedAt: s.state === 'MERGED' ? '2026-11-30T00:00:00Z' : null })); process.exit(0); }
+if (args[0] === 'api') {
+  if (s.pending === 'broken') fail('GraphQL: Something went wrong');
+  save();
+  const pullRequest = { isInMergeQueue: s.pending === 'queued', autoMergeRequest: s.pending === 'auto' ? { enabledAt: '2026-11-30T00:00:00Z' } : null };
+  process.stdout.write(JSON.stringify({ data: { repository: { pullRequest } } }));
+  process.exit(0);
+}
+if (args[1] === 'view') { save(); process.stdout.write(JSON.stringify({ state: s.state, headRefOid: s.head, baseRefName: s.base, mergedAt: s.state === 'MERGED' ? '2026-11-30T00:00:00Z' : null })); process.exit(0); }
 if (args[1] === 'merge') {
   if (s.onMerge === 'refuse') fail('Pull request is not mergeable');
-  if (s.onMerge === 'queue') { save(); process.exit(0); }
+  if (s.onMerge === 'queue') { s.pending = 'queued'; save(); process.exit(0); }
   s.state = 'MERGED';
   if (s.onMerge === 'merge_then_unreachable') s.reachable = false;
   if (s.onMerge !== 'ok') fail('failed to run git: fatal: main is already checked out');
@@ -44,6 +69,9 @@ interface GitHubState {
   reachable: boolean;
   state: string;
   head: string;
+  base: string;
+  /** What GitHub is going to do with the open PR by itself. */
+  pending: 'none' | 'queued' | 'auto' | 'broken';
   onMerge: 'ok' | 'refuse' | 'queue' | 'merge_then_fail' | 'merge_then_unreachable';
   calls: string[];
 }
@@ -93,7 +121,7 @@ async function fixture(mode: 'local' | 'github') {
     fs.writeFileSync(ghFile, JSON.stringify(next));
     return next;
   };
-  fs.writeFileSync(ghFile, JSON.stringify({ reachable: true, state: 'OPEN', head: headSha, onMerge: 'ok', calls: [] } satisfies GitHubState));
+  fs.writeFileSync(ghFile, JSON.stringify({ reachable: true, state: 'OPEN', head: headSha, base: 'main', pending: 'none', onMerge: 'ok', calls: [] } satisfies GitHubState));
 
   const f = {
     dir, repo, wt, taskId, headSha, signoff, other, gh, dbPath, projectId: project.id,
@@ -122,7 +150,7 @@ async function fixture(mode: 'local' | 'github') {
       await instance.mergesRecovered;
     },
     /** Stops the server and has another process merge (through the sign-off) until `point`, where it is killed. */
-    killAt: async (point: string) => {
+    killAt: async (point: string, when?: (kill: () => void) => Promise<void>) => {
       await instance.dispose();
       instance.db.close();
       const script = `
@@ -138,15 +166,25 @@ async function fixture(mode: 'local' | 'github') {
         console.log('END');
       `;
       const child = spawn(process.execPath, ['--input-type=module', '-e', script, dbPath, signoff.id, headSha, point], { cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'] });
+      await when?.(() => child.kill('SIGKILL'));
       let out = '';
       child.stdout.on('data', (d: Buffer) => (out += d.toString()));
       child.stderr.on('data', (d: Buffer) => (out += d.toString()));
       const signal = await new Promise<NodeJS.Signals | null>((resolve) => child.on('exit', (_code, s) => resolve(s)));
       assert.equal(signal, 'SIGKILL', `${point} was not reached: ${out}`);
     },
-    startAgain: async () => {
-      instance = createApp({ dbPath });
+    /** The same server with other time limits. */
+    limit: async (mergeLimits: Partial<MergeLimits>) => {
+      await instance.dispose();
+      instance.db.close();
+      instance = createApp({ dbPath, mergeLimits });
       await instance.mergesRecovered;
+    },
+    startAgain: async ({ settled = true } = {}) => {
+      instance = createApp({ dbPath, mergeLimits: { pollMs: 50 } });
+      await instance.mergesRecovered;
+      // The process that was told nothing, or is done, may take a moment to be gone.
+      if (settled) await until('the merge to be settled', () => !/still running/.test(f.task().mergeIntent?.problem ?? ''));
     },
     /** Everything a merge does was done, once. */
     assertMerged: async (label: string) => {
@@ -233,7 +271,7 @@ for (const mode of ['local', 'github'] as const) {
   }
 
   on(mode, 'a task whose merge is not settled is busy, for everything that would touch it', async (f) => {
-    f.store.setMergeIntent(f.taskId, { mode, headSha: f.headSha, baseBranch: 'main', baseHead: null, override: false, resolution: null, startedAt: new Date().toISOString(), problem: null });
+    f.store.setMergeIntent(f.taskId, { mode, headSha: f.headSha, baseBranch: 'main', baseHead: null, override: false, resolution: null, startedAt: new Date().toISOString(), runner: null, accepted: false, problem: null });
     assert.equal(f.build.isTaskBusy(f.taskId), true);
     assert.deepEqual((await f.send(`/api/tasks/${f.taskId}/request-changes`, { note: 'n' })).code, 'TASK_BUSY');
     assert.equal((await f.send(`/api/inbox/${f.signoff.id}/resolve`, { chosenOption: 'request_changes', note: 'n' })).code, 'TASK_MERGE_IN_PROGRESS');
@@ -380,14 +418,243 @@ on('github', 'a refused merge is none', async (f) => {
   assert.match(f.events('merge_dropped')[0]!.text, /not mergeable/);
 });
 
-on('github', 'accepted but not merged (a merge queue) is not merged', async (f) => {
+on('github', 'in the merge queue: it stays a begun merge until GitHub has made it', async (f) => {
   f.gh({ onMerge: 'queue' });
   const res = await f.merge();
   assert.deepEqual([res.status, res.code], [409, 'MERGE_UNKNOWN'], res.error);
-  assert.match(f.task().mergeIntent!.problem!, /not merged yet/);
-  assert.equal(f.task().status, 'pr_open');
-  f.gh({ state: 'MERGED' });
+  assert.deepEqual([f.task().status, f.task().mergeIntent!.accepted, f.task().mergeIntent!.problem], ['pr_open', true, "In GitHub's merge queue"]);
+  for (const [pending, problem] of [['queued', "In GitHub's merge queue"], ['auto', 'Auto-merge is on'], ['broken', 'GitHub did not tell whether it will still merge PR #7']] as const) {
+    f.gh({ pending });
+    assert.equal((await f.send(`/api/tasks/${f.taskId}/merge/check`)).code, 'MERGE_UNKNOWN', pending);
+    assert.equal(f.task().mergeIntent!.problem, problem);
+    assert.equal((await f.merge()).code, 'MERGE_UNKNOWN', 'and is not merged a second time');
+    assert.equal(f.build.isTaskBusy(f.taskId), true);
+  }
+  await f.restart();
+  assert.equal(f.task().mergeIntent!.accepted, true, 'GitHub is asked at start, and has not merged it');
+  f.gh({ state: 'MERGED', pending: 'none' });
+  await f.restart();
+  await f.assertMerged('merged by the queue');
+});
+
+on('github', 'taken out of the queue: dropped, with the event, and it can be merged again', async (f) => {
+  f.gh({ onMerge: 'queue' });
+  await f.merge();
+  f.gh({ pending: 'none', onMerge: 'ok' });
+  const checked = await f.send(`/api/tasks/${f.taskId}/merge/check`);
+  assert.deepEqual([checked.status, checked.task?.status], [200, 'pr_open'], checked.error);
+  await f.assertUntouched('dequeued');
+  assert.match(f.events('merge_dropped')[0]!.text, /still open, and GitHub will not merge it any more/);
+  f.gh({ calls: [] });
+  assert.equal((await f.merge()).status, 200);
+  await f.assertMerged('merged then');
+});
+
+on('github', 'closed while it was queued, or merged at another head, is dropped', async (f) => {
+  f.gh({ onMerge: 'queue' });
+  await f.merge();
+  f.gh({ state: 'CLOSED', pending: 'queued' });
+  assert.equal((await f.send(`/api/tasks/${f.taskId}/merge/check`)).status, 200);
+  assert.match(f.events('merge_dropped')[0]!.text, /closed without merging/);
+  f.gh({ state: 'OPEN', pending: 'none' });
+  await f.merge();
+  f.gh({ state: 'MERGED', head: 'e'.repeat(40) });
+  assert.equal((await f.send(`/api/tasks/${f.taskId}/merge/check`)).status, 200);
+  assert.match(f.events('merge_dropped')[1]!.text, /not at the reviewed commit/);
+  await f.assertUntouched('neither');
+});
+
+on('github', 'the server was killed right after GitHub put it in its queue', async (f) => {
+  f.gh({ onMerge: 'queue' });
+  const gh = (): GitHubState => f.gh();
+  await f.killAt('-', async (kill) => {
+    await until('the merge command', () => gh().calls.some((c) => c.startsWith('pr merge')));
+    kill();
+  });
+  await f.startAgain();
+  assert.match(f.task().mergeIntent?.problem ?? 'dropped', /merge queue/);
+  f.gh({ state: 'MERGED', pending: 'none' });
   assert.equal((await f.send(`/api/tasks/${f.taskId}/merge/check`)).task?.status, 'merged');
+  await f.assertMerged('in the end');
+});
+
+on('github', 'an intent of an older build keeps its rule: an open PR was not merged', async (f) => {
+  f.store.db.prepare('UPDATE tasks SET merge_intent_json = ? WHERE id = ?').run(
+    JSON.stringify({ mode: 'github', headSha: f.headSha, baseBranch: 'main', baseHead: null, override: false, resolution: null, startedAt: new Date().toISOString(), problem: null }),
+    f.taskId,
+  );
+  f.gh({ pending: 'queued' });
+  assert.equal((await f.send(`/api/tasks/${f.taskId}/merge/check`)).status, 200);
+  await f.assertUntouched('older build');
+  assert.ok(!f.gh().calls.some((c) => c.startsWith('api graphql')));
+});
+
+// ---------------------------------------------------------------------------
+// The process a merge runs in
+// ---------------------------------------------------------------------------
+
+/** A merge that stops in a hook until the test lets it go on. */
+async function pausedMerge(f: Fixture, hook = 'while [ ! -f "$1/release" ]; do sleep 0.05; done') {
+  const at = path.join(f.dir, 'hook');
+  fs.mkdirSync(at);
+  fs.writeFileSync(path.join(f.repo, '.git/hooks/pre-merge-commit'), `#!/bin/sh\nset -- ${at}\necho $$ > "$1/started"\n${hook}\n`, { mode: 0o755 });
+  const started = path.join(at, 'started');
+  return {
+    release: () => fs.writeFileSync(path.join(at, 'release'), ''),
+    reached: () => until('the hook to start', () => fs.existsSync(started) && fs.readFileSync(started, 'utf8').trim() !== ''),
+    hookPid: () => Number(fs.readFileSync(started, 'utf8')),
+    /** Has another process merge, and kills it while the hook waits. */
+    killServer: () =>
+      f.killAt('-', async (kill) => {
+        await until('the hook to start', () => fs.existsSync(started));
+        kill();
+      }),
+  };
+}
+
+const pidIn = (problem: string | null | undefined) => Number(/\(process (\d+)\)/.exec(problem ?? '')?.[1]);
+
+on('local', 'a merge goes on when the server is killed, and the task is busy until it is over', async (f) => {
+  const hook = await pausedMerge(f);
+  await hook.killServer();
+  await f.startAgain({ settled: false });
+  const { problem, runner } = f.task().mergeIntent!;
+  assert.match(problem!, /^The merge is still running \(process \d+\)$/);
+  assert.equal(pidIn(problem), runner!.pid);
+  assert.ok(alive(runner!.pid) && alive(hook.hookPid()));
+  for (const url of ['merge', 'merge/check']) {
+    const res = await f.send(`/api/tasks/${f.taskId}/${url}`, url === 'merge' ? { headSha: f.headSha } : undefined);
+    assert.deepEqual([res.status, res.code], [409, 'MERGE_UNKNOWN'], url);
+  }
+  assert.equal(f.build.isTaskBusy(f.taskId), true);
+  assert.deepEqual([f.task().status, (await f.main()).length], ['pr_open', 1]);
+  hook.release();
+  // Nobody asks: it is settled by itself.
+  await until('the task to be merged', () => f.task().status === 'merged' && f.task().mergeSteps.length === 0);
+  const item = await f.assertMerged('released');
+  assert.deepEqual([item.status, item.chosenOption], ['resolved', 'merge']);
+  assert.equal(alive(runner!.pid), false);
+});
+
+on('local', 'a merge that fails after the server was killed is dropped, and what it began is taken back', async (f) => {
+  const hook = await pausedMerge(f, 'while [ ! -f "$1/release" ]; do sleep 0.05; done; exit 1');
+  await hook.killServer();
+  await f.startAgain({ settled: false });
+  hook.release();
+  await until('the merge to be dropped', () => f.task().mergeIntent === null);
+  await f.assertUntouched('failed');
+  assert.equal(f.events('merge_dropped').length, 1);
+  assert.equal(await git(f.repo, 'status', '--porcelain'), '');
+});
+
+on('local', 'a group whose leader is gone is still running', async (f) => {
+  const hook = await pausedMerge(f);
+  await hook.killServer();
+  await f.startAgain({ settled: false });
+  process.kill(f.task().mergeIntent!.runner!.pid, 'SIGKILL');
+  await new Promise((r) => setTimeout(r, 400));
+  assert.ok(alive(hook.hookPid()));
+  assert.equal((await f.send(`/api/tasks/${f.taskId}/merge/check`)).code, 'MERGE_UNKNOWN');
+  assert.match(f.task().mergeIntent!.problem!, /still running/);
+  hook.release();
+  await until('the task to be merged', () => f.task().status === 'merged' && f.task().mergeSteps.length === 0);
+  await f.assertMerged('leaderless');
+});
+
+on('local', 'ending the process ends all of it, and nothing was merged', async (f) => {
+  const hook = await pausedMerge(f);
+  await hook.killServer();
+  await f.startAgain({ settled: false });
+  process.kill(pidIn(f.task().mergeIntent!.problem), 'SIGTERM');
+  await until('the merge to be dropped', () => f.task().mergeIntent === null);
+  await f.assertUntouched('ended by its owner');
+  assert.equal(alive(hook.hookPid()), false);
+  assert.equal((await f.main()).length, 1);
+});
+
+on('local', 'a closed server looks at nothing any more', async (f) => {
+  const hook = await pausedMerge(f);
+  await hook.killServer();
+  await f.startAgain({ settled: false });
+  f.build.merger.close();
+  hook.release();
+  await until('the merge to be over', () => !alive(f.task().mergeIntent!.runner!.pid));
+  await new Promise((r) => setTimeout(r, 300));
+  assert.notEqual(f.task().mergeIntent, null);
+  await f.restart();
+  await f.assertMerged('at the next start');
+});
+
+for (const [name, hook] of [
+  ['one that ends when it is asked to', 'sleep 60'],
+  ['one that does not', "trap '' TERM; while true; do sleep 0.05; done"],
+] as const) {
+  on('local', `a command past its time is ended with everything it started: ${name}`, async (f) => {
+    const paused = await pausedMerge(f, hook);
+    await f.limit({ localMs: 600, graceMs: 400 });
+    const res = await f.merge();
+    assert.equal(res.code, 'LOCAL_MERGE_FAILED', res.error);
+    assert.equal(alive(paused.hookPid()), false);
+    await f.assertUntouched('past its time');
+    assert.equal((await f.main()).length, 1);
+    // What git had staged by then is the owner's to look at: nothing here throws it away.
+    assert.match((await f.merge()).error!, /uncommitted changes/);
+  });
+}
+
+on('local', 'what a hook leaves running holds the merge until it is over', async (f) => {
+  fs.writeFileSync(path.join(f.repo, '.git/hooks/post-merge'), `#!/bin/sh\n(while [ ! -f ${f.dir}/release ]; do sleep 0.05; done) >/dev/null 2>&1 &\necho $! > ${f.dir}/left\n`, { mode: 0o755 });
+  const merging = f.merge();
+  await until('the hook', () => fs.existsSync(path.join(f.dir, 'left')));
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(f.task().status, 'pr_open');
+  fs.writeFileSync(path.join(f.dir, 'release'), '');
+  assert.equal((await merging).status, 200);
+  await f.assertMerged('it is over');
+});
+
+// ---------------------------------------------------------------------------
+// The base branch
+// ---------------------------------------------------------------------------
+
+on('local', 'only the project’s base branch is merged into, whatever is checked out or is called the default', async (f) => {
+  await git(f.repo, 'checkout', '-q', '-b', 'develop');
+  const res = await f.merge();
+  assert.equal(res.code, 'LOCAL_MERGE_FAILED');
+  assert.match(res.error!, /must be on "main"/);
+  await f.assertUntouched('on develop');
+  await git(f.repo, 'remote', 'add', 'origin', f.repo);
+  await git(f.repo, 'update-ref', 'refs/remotes/origin/develop', 'develop');
+  await git(f.repo, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/develop');
+  assert.match((await f.merge()).error!, /must be on "main"/);
+  await git(f.repo, 'remote', 'remove', 'origin');
+  await git(f.repo, 'checkout', '-q', 'main');
+  assert.equal((await f.merge()).status, 200);
+  await f.assertMerged('on main');
+});
+
+for (const mode of ['local', 'github'] as const) {
+  on(mode, 'a base branch that is not in the repo is refused by name, before anything is done', async (f) => {
+    f.store.updateProject(f.projectId, { settings: { defaultBranch: 'trunk' } });
+    await git(f.repo, 'tag', 'trunk'); // a tag is no branch
+    const res = await f.merge();
+    assert.deepEqual([res.status, res.code], [409, 'BASE_BRANCH_MISSING'], res.error);
+    assert.match(res.error!, /"trunk"/);
+    await f.assertUntouched('no trunk');
+    assert.equal(f.events('merge_dropped').length, 0);
+  });
+}
+
+on('github', 'a PR into another branch is refused before it is merged', async (f) => {
+  f.gh({ base: 'develop' });
+  for (const state of ['OPEN', 'MERGED']) {
+    f.gh({ state });
+    const res = await f.merge();
+    assert.deepEqual([res.status, res.code], [409, 'PR_BASE_MISMATCH'], res.error);
+    assert.match(res.error!, /develop/);
+  }
+  await f.assertUntouched('another base');
+  assert.ok(!f.gh().calls.some((c) => c.startsWith('pr merge')));
 });
 
 on('github', 'merged on GitHub already, at exactly this head: recorded, not merged again', async (f) => {

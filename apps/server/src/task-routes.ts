@@ -20,6 +20,7 @@ import { taskDiffPair } from './task-diff.ts';
 
 /** Invariants that mean "not in the current state" rather than "bad request". */
 const CONFLICT_CODES: ReadonlySet<string> = new Set([
+  'BASE_BRANCH_MISSING',
   'AUTHOR_BUSY',
   'BLUEPRINT_FILES_PENDING',
   'CHANGES_NOT_ALLOWED',
@@ -37,6 +38,7 @@ const CONFLICT_CODES: ReadonlySet<string> = new Set([
   'PLAN_BUSY',
   'PLAN_CHANGED',
   'PREVIEW_LIMIT',
+  'PR_BASE_MISMATCH',
   'PREVIEW_NOT_CONFIGURED',
   'PREVIEW_STOPPING',
   'PREVIEW_TASK_BUSY',
