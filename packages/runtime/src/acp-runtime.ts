@@ -21,6 +21,8 @@ export const ACP_DEFAULT_TURN_TIMEOUT_MS = 30 * 60_000;
 const ACP_MAX_TURN_TIMEOUT_MS = 2 * 60 * 60_000;
 const KILL_GRACE_MS = 2_000;
 const STDERR_TAIL_CHARS = 8_000;
+/** Concurrent tool calls whose names are remembered; beyond it an update is named by its own title or id. */
+const MAX_RUNNING_TOOLS = 200;
 
 function safeChildEnv(): NodeJS.ProcessEnv {
   // Scrub API keys so subscription CLIs never silently bill API credits unless explicitly desired
@@ -131,18 +133,27 @@ export async function runAcpClientTurn(
   let activeSessionId: string | null = null;
   let replaying = false;
   const toolCalls: RuntimeTurnResult['toolCalls'] = [];
+  /** Tool calls running now, by id: updates after the first may leave out the title. */
+  const running = new Map<string, string>();
 
   const onUpdate = ({ sessionId, update }: SessionNotification) => {
     if (replaying || sessionId !== activeSessionId) return; // history replay from session/load is not new output
     if (update.sessionUpdate === 'agent_message_chunk' && update.content.type === 'text') {
       fullText += update.content.text;
       req.onTextDelta?.(update.content.text);
-    } else if (update.sessionUpdate === 'tool_call') {
-      req.onToolEvent?.({ phase: 'start', name: update.title || update.toolCallId });
-    } else if (update.sessionUpdate === 'tool_call_update' && update.status === 'completed') {
-      const name = update.title || update.toolCallId;
-      req.onToolEvent?.({ phase: 'end', name });
-      toolCalls.push({ name, args: {}, result: 'completed' });
+    } else if (update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'tool_call_update') {
+      const known = running.get(update.toolCallId);
+      const name = known ?? (update.title || update.toolCallId);
+      if (update.sessionUpdate === 'tool_call' && known === undefined) {
+        if (running.size < MAX_RUNNING_TOOLS) running.set(update.toolCallId, name);
+        req.onToolEvent?.({ phase: 'start', name });
+      }
+      // A call may also be reported already finished.
+      if (update.status === 'completed' || update.status === 'failed') {
+        running.delete(update.toolCallId);
+        req.onToolEvent?.({ phase: 'end', name });
+        toolCalls.push({ name, args: {}, result: update.status });
+      }
     }
   };
 

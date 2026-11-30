@@ -29,7 +29,7 @@
   "scripts": {
     "start": "node apps/server/src/cli.ts",
     "dev": "node --watch apps/server/src/cli.ts",
-    "dev:demo": "AL_DEMO=1 node apps/server/src/cli.ts",
+    "dev:demo": "AL_DEMO=1 AL_FAKE_LIVE=1 node apps/server/src/cli.ts",
     "dev:web": "vite apps/web",
     "build:web": "vite build apps/web",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p apps/web/tsconfig.json --noEmit",

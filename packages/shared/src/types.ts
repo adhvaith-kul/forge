@@ -221,6 +221,23 @@ export const RailUpdateMetaSchema = z.object({
 });
 export type RailUpdateMeta = z.infer<typeof RailUpdateMetaSchema>;
 
+/** `POST /api/initiatives/:id/messages`. Sending the same `clientId` again never stores the message twice. */
+export const StudioMessageInputSchema = z
+  .object({
+    text: z.string().trim().min(1).max(20_000),
+    targets: z.array(z.enum(['pm', 'architect', 'designer'])).max(3).optional(),
+    clientId: z.string().regex(/^[A-Za-z0-9-]{8,64}$/).optional(),
+  })
+  .strict();
+export type StudioMessageInput = z.infer<typeof StudioMessageInputSchema>;
+
+/** The message is stored; `failed` says which reply could not be given. Repeating the request gives the missing ones. */
+export interface StudioMessageResult {
+  userMessage: StudioMessage;
+  replies: StudioMessage[];
+  failed: { authorId: string; error: string } | null;
+}
+
 export interface StudioMessage {
   id: string;
   projectId: string;
@@ -488,10 +505,22 @@ export const TurnReceiptSchema = z.object({
   costUsd: z.number().nonnegative(),
   durationMs: z.number().int().nonnegative(),
   toolsUsed: z.array(z.string()),
+  /** Calls per tool name; absent on receipts written before calls were counted. */
+  toolCounts: z.record(z.string(), z.number().int().positive()).optional(),
   /** e.g. "Carried forward locked Scope Brief · dropped 4.2k discovery tokens". */
   note: z.string().optional(),
 });
 export type TurnReceipt = z.infer<typeof TurnReceiptSchema>;
+
+/** One Studio model call in flight. `chat` streams its reply text; `structured` streams JSON, which is never shown. */
+export interface Turn {
+  turnId: string;
+  initiativeId: string;
+  /** The author its message will have, e.g. `agent:pm`. */
+  authorId: string;
+  kind: 'chat' | 'structured';
+  startedAt: string;
+}
 
 /**
  * What a human may PATCH on an Initiative. `scopeBrief` / `architectureDraft` are shallow-merged over the
@@ -645,7 +674,9 @@ export type ServerEvent =
   | { type: 'project.updated'; projectId: string }
   | { type: 'initiative.updated'; projectId: string; initiativeId: string }
   | { type: 'studio.message'; projectId: string; initiativeId: string; message: StudioMessage }
-  | { type: 'studio.delta'; projectId: string; initiativeId: string; authorId: string; delta: string }
+  | { type: 'studio.delta'; projectId: string; initiativeId: string; authorId: string; turnId: string; kind: Turn['kind']; delta: string }
+  | { type: 'studio.turn'; projectId: string; initiativeId: string; turn: Turn; state: 'start' | 'end' }
+  | { type: 'studio.tool'; projectId: string; initiativeId: string; turnId: string; phase: 'start' | 'end'; name: string }
   | { type: 'blueprint.updated'; projectId: string; docId: string }
   | { type: 'task.updated'; projectId: string; taskId: string }
   | { type: 'inbox.updated'; projectId: string }

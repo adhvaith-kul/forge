@@ -24,9 +24,12 @@ import type {
   SecondOpinion,
   ServerEvent,
   StudioMessage,
+  StudioMessageInput,
+  StudioMessageResult,
   Task,
   TaskEventPage,
   TaskTrack,
+  Turn,
 } from '#shared';
 
 /** Mirrors `RepoInspection` from the git layer (the web app only imports `#shared`). */
@@ -102,7 +105,7 @@ export const api = {
     request<{ project: Project }>(`/api/projects/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }),
 
   listInitiatives: (projectId: string) =>
-    request<{ initiatives: Initiative[] }>(`/api/projects/${projectId}/initiatives`),
+    request<{ initiatives: Initiative[]; turns: Turn[] }>(`/api/projects/${projectId}/initiatives`),
   createInitiative: (projectId: string, input: { title: string; intent: string }) =>
     request<{ initiative: Initiative }>(`/api/projects/${projectId}/initiatives`, {
       method: 'POST',
@@ -110,11 +113,8 @@ export const api = {
     }),
   getInitiative: (id: string) =>
     request<{ initiative: Initiative; messages: StudioMessage[] }>(`/api/initiatives/${id}`),
-  sendStudioMessage: (id: string, text: string, targets?: Array<'pm' | 'architect' | 'designer'>) =>
-    request<{ userMessage: StudioMessage; replies: StudioMessage[] }>(`/api/initiatives/${id}/messages`, {
-      method: 'POST',
-      body: JSON.stringify({ text, targets }),
-    }),
+  sendStudioMessage: (id: string, message: StudioMessageInput) =>
+    request<StudioMessageResult>(`/api/initiatives/${id}/messages`, { method: 'POST', body: JSON.stringify(message) }),
   /** Direct plan edits (phase, UI flag, Verification, brief / draft fields). Brief and draft patches are shallow-merged. */
   patchInitiative: (id: string, patch: InitiativePlanPatch) =>
     request<{ initiative: Initiative }>(`/api/initiatives/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }),
