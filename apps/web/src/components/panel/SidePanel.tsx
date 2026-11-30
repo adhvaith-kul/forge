@@ -1,6 +1,8 @@
 // Adapted from T3 Code (MIT, Copyright (c) 2026 T3 Tools Inc.): apps/web/src/components/RightPanelTabs.tsx
 import {
+  Fragment,
   Suspense,
+  useContext,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -9,14 +11,18 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react';
-import { PanelRight, Plus, X } from 'lucide-react';
+import { Maximize2, Minimize2, MoreHorizontal, PanelLeft, PanelRight, Plus, X } from 'lucide-react';
 import type { Project } from '#shared';
-import { choiceDetail, kindOf, PANEL_KINDS, renderSurface, surfaceTitle, type PanelKind } from '../../panel/registry.tsx';
+import { choiceDetail, choiceGroup, kindOf, PANEL_KINDS, renderSurface, surfaceTitle, type PanelKind, type TabAction } from '../../panel/registry.tsx';
 import type { Surface } from '../../panel/panelState.ts';
 import type { PanelContext, PanelHandle, PanelHost, StudioPlanHost } from '../../panel/types.ts';
 import { useWide } from '../../panel/useWide.ts';
+import { isNearBottom } from '../../shell/follow.ts';
 import { shortcut } from '../../workbench.ts';
+import { ShellChromeContext } from '../shell/ViewHeader.tsx';
 import { Button, Kbd, Menu, MenuGroupLabel, MenuItem, MenuPopup, MenuSeparator, MenuTrigger, Sheet, Tooltip, cn, focusRing } from '../ui/index.ts';
+import { ErrorNotice } from '../views/common.tsx';
+import { PanelFrame } from './PanelFrame.tsx';
 
 /** Hides the panel. Focus inside the inline panel moves to the header's toggle instead of getting lost. */
 export function hidePanel(handle: PanelHandle): void {
@@ -47,11 +53,17 @@ export function PanelToggle({ host }: { host: PanelHost }) {
   );
 }
 
-/** A view's main column with the side panel to its right (inline at xl and up, a right sheet below). */
-export function PanelLayout({ panel, children }: { panel: ReactNode; children: ReactNode }) {
+/**
+ * A view's main column with the side panel to its right (inline at xl and up, a right sheet below). A maximized
+ * panel lies over the main column, which keeps its size, scroll and drafts underneath.
+ */
+export function PanelLayout({ host, panel, children }: { host: PanelHost | null; panel: ReactNode; children: ReactNode }) {
+  const covered = host !== null && isMaximized(host);
   return (
-    <div className="flex h-full min-h-0">
-      <div className="flex min-w-0 flex-1 flex-col">{children}</div>
+    <div className="relative flex h-full min-h-0">
+      <div inert={covered} className={cn('flex min-w-0 flex-1 flex-col', covered && 'invisible')}>
+        {children}
+      </div>
       {panel}
     </div>
   );
@@ -65,6 +77,7 @@ interface Offer {
   /** Several surfaces to choose from (a menu); otherwise the single surface opened. */
   choices: Surface[];
   surface: Surface | null;
+  make: PanelKind['make'] | null;
 }
 
 function offersFor(handle: PanelHandle, data: PanelContext['data']): Offer[] {
@@ -78,8 +91,10 @@ function offersFor(handle: PanelHandle, data: PanelContext['data']): Offer[] {
     out.push({
       kind,
       disabledReason,
-      choices: choices.length > 1 ? choices : [],
+      // Beside "New …" even a single one is a choice.
+      choices: choices.length > 1 || kind.make ? choices : [],
       surface: disabledReason === null ? kind.create(subject, data) : null,
+      make: disabledReason === null ? (kind.make ?? null) : null,
     });
   }
   return out;
@@ -88,6 +103,10 @@ function offersFor(handle: PanelHandle, data: PanelContext['data']): Offer[] {
 /** A subject with no tabs and nothing to open has no panel: no toggle, no ⌘J, nothing rendered. */
 export function panelHasContent(host: PanelHost): boolean {
   return host.handle.panel.surfaces.length > 0 || offersFor(host.handle, host.data).length > 0;
+}
+
+function isMaximized(host: PanelHost): boolean {
+  return host.maximized && panelHasContent(host);
 }
 
 /** The side panel of one subject (key it by subject): tab strip, launcher, and the active surface. */
@@ -107,30 +126,70 @@ export function SidePanel({
   const { handle } = host;
   /** Scroll offsets by surface id, kept while this panel is mounted. */
   const scrollPositions = useRef(new Map<string, number>()).current;
-  const ctx: PanelContext = { project, data: host.data, onRefresh, open: handle.open, openInBlueprint: host.openInBlueprint, plan };
-  const body = <PanelBody handle={handle} ctx={ctx} scrollPositions={scrollPositions} />;
+  const ctx: PanelContext = {
+    project,
+    data: host.data,
+    onRefresh,
+    open: handle.open,
+    openInBlueprint: (selection) => {
+      host.openInBlueprint(selection);
+      // Blueprint's own panel swaps the tab's content, and the button that was clicked goes with it.
+      if (host.mainSelection === null) return;
+      requestAnimationFrame(() => {
+        if (document.activeElement !== document.body) return;
+        document.querySelector<HTMLElement>('[data-side-panel] [data-tab-button][aria-pressed="true"]')?.focus();
+      });
+    },
+    mainSelection: host.mainSelection,
+    updateSideChats: host.updateSideChats,
+    plan,
+  };
+  const maximized = isMaximized(host);
+  const body = <PanelBody host={host} ctx={ctx} scrollPositions={scrollPositions} maximized={maximized} />;
 
   if (!panelHasContent(host)) return null;
   if (wide) {
     if (!handle.panel.open) return null;
-    return (
-      <aside data-side-panel aria-label="Side panel" className="flex min-h-0 w-[400px] shrink-0 flex-col border-l border-[var(--line)] bg-[var(--sidebar)]">
-        {body}
-      </aside>
-    );
+    return <PanelFrame maximized={maximized}>{body}</PanelFrame>;
   }
   return (
-    <Sheet open={handle.panel.open} onOpenChange={handle.setOpen} side="right" label="Side panel" className="max-w-[400px]">
+    <Sheet open={handle.panel.open} onOpenChange={handle.setOpen} side="right" label="Side panel" className="w-full min-[480px]:w-[400px]">
       {body}
     </Sheet>
   );
 }
 
-function PanelBody({ handle, ctx, scrollPositions }: { handle: PanelHandle; ctx: PanelContext; scrollPositions: Map<string, number> }) {
+function PanelBody({
+  host,
+  ctx,
+  scrollPositions,
+  maximized,
+}: {
+  host: PanelHost;
+  ctx: PanelContext;
+  scrollPositions: Map<string, number>;
+  maximized: boolean;
+}) {
+  const { handle } = host;
   const { panel } = handle;
   const active = panel.surfaces.find((s) => s.id === panel.activeId) ?? null;
   const offers = offersFor(handle, ctx.data);
   const stripRef = useRef<HTMLDivElement>(null);
+  const [making, setMaking] = useState(false);
+  const [makeError, setMakeError] = useState<string | null>(null);
+
+  /** A new record of a kind, opened when it is there, unless the user did something else in this panel meanwhile. */
+  function make(offer: Offer) {
+    if (!offer.make || making) return;
+    const seq = panel.userActionSeq;
+    setMaking(true);
+    setMakeError(null);
+    offer.make
+      .run(handle.subject, ctx.updateSideChats)
+      .then((surface) => handle.openProactive(surface, seq))
+      .catch((e) => setMakeError((e as Error).message))
+      .finally(() => setMaking(false));
+  }
 
   /** Opening from the launcher removes the launcher: focus moves to the new active tab. */
   function openFromLauncher(surface: Surface) {
@@ -139,8 +198,18 @@ function PanelBody({ handle, ctx, scrollPositions }: { handle: PanelHandle; ctx:
   }
 
   return (
-    <>
-      <TabStrip handle={handle} ctx={ctx} offers={offers} stripRef={stripRef} />
+    <div data-panel-body className="flex min-h-0 flex-1 flex-col">
+      <TabStrip
+        handle={handle}
+        ctx={ctx}
+        offers={offers}
+        stripRef={stripRef}
+        onMake={make}
+        making={making}
+        maximized={maximized}
+        onMaximize={host.setMaximized}
+      />
+      <ErrorNotice className="m-3 mb-0" message={makeError} onDismiss={() => setMakeError(null)} />
       <div className="flex min-h-0 flex-1 flex-col">
         {active ? (
           <Suspense key={active.id} fallback={<SurfaceSkeleton />}>
@@ -149,21 +218,29 @@ function PanelBody({ handle, ctx, scrollPositions }: { handle: PanelHandle; ctx:
             </ScrollMemory>
           </Suspense>
         ) : (
-          <Launcher onOpen={openFromLauncher} offers={offers} data={ctx.data} />
+          <Launcher onOpen={openFromLauncher} onMake={make} making={making} offers={offers} data={ctx.data} />
         )}
       </div>
-    </>
+    </div>
   );
 }
 
-/** Restores and records the scroll offset of the surface's `[data-panel-scroll]` element. */
+/**
+ * Restores and records the scroll offset of the surface's `[data-panel-scroll]` element; an `end` one stays at its
+ * end unless it was scrolled away.
+ */
 function ScrollMemory({ id, positions, children }: { id: string; positions: Map<string, number>; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const el = ref.current?.querySelector<HTMLElement>('[data-panel-scroll]');
     if (!el) return;
-    el.scrollTop = positions.get(id) ?? 0;
-    const save = () => positions.set(id, el.scrollTop);
+    const atEnd = el.dataset.panelScroll === 'end';
+    const saved = positions.get(id);
+    if (saved !== undefined || !atEnd) el.scrollTop = saved ?? 0;
+    const save = () => {
+      if (atEnd && isNearBottom(el)) positions.delete(id);
+      else positions.set(id, el.scrollTop);
+    };
     el.addEventListener('scroll', save, { passive: true });
     return () => el.removeEventListener('scroll', save);
   }, [id, positions]);
@@ -193,17 +270,34 @@ function TabStrip({
   ctx,
   offers,
   stripRef,
+  onMake,
+  making,
+  maximized,
+  onMaximize,
 }: {
   handle: PanelHandle;
   ctx: PanelContext;
   offers: Offer[];
   stripRef: RefObject<HTMLDivElement | null>;
+  onMake: (offer: Offer) => void;
+  making: boolean;
+  maximized: boolean;
+  onMaximize: (maximized: boolean) => void;
 }) {
   const { panel } = handle;
+  const wide = useWide();
+  const chrome = useContext(ShellChromeContext);
   const [menu, setMenu] = useState<{ id: string; anchor: HTMLElement } | null>(null);
   /** The tab whose menu was last opened; read when the menu has closed and `menu` is already null. */
   const menuTab = useRef<string | null>(null);
+  /** A dialog of a tab's menu; picked there, opened once the menu has closed. */
+  const [dialog, setDialog] = useState<{ id: string; action: TabAction } | null>(null);
+  const pickedDialog = useRef<{ id: string; action: TabAction } | null>(null);
   const addRef = useRef<HTMLButtonElement>(null);
+  const pickedMake = useRef<Offer | null>(null);
+  const pickMake = (offer: Offer) => {
+    pickedMake.current = offer;
+  };
 
   // Keep the active tab in view when it changes.
   useEffect(() => {
@@ -220,6 +314,16 @@ function TabStrip({
   }
 
   const menuSurface = menu ? panel.surfaces.find((s) => s.id === menu.id) : undefined;
+  const menuActions = menuSurface ? (kindOf(menuSurface).tabActions ?? []) : [];
+  const dialogSurface = dialog ? panel.surfaces.find((s) => s.id === dialog.id) : undefined;
+
+  function closeDialog() {
+    setDialog(null);
+    // Its tab may have closed with it.
+    requestAnimationFrame(() => {
+      if (document.activeElement === document.body) focusAfterMenu()?.focus();
+    });
+  }
 
   /** Closing from the tab's own x button removes the focused control: focus moves to the new active tab. */
   function closeFromButton(id: string) {
@@ -232,6 +336,16 @@ function TabStrip({
 
   return (
     <div className="flex h-11 shrink-0 items-stretch border-b border-[var(--line)]">
+      {/* The main column's header, which offers this, is covered. */}
+      {maximized && chrome && !chrome.sidebarOpen && (
+        <div className="flex shrink-0 items-center pl-2.5">
+          <Tooltip label="Show sidebar" shortcut={shortcut('B')}>
+            <Button data-panel-show-sidebar variant="ghost" size="icon-sm" aria-label="Show sidebar" onClick={chrome.onShowSidebar}>
+              <PanelLeft />
+            </Button>
+          </Tooltip>
+        </div>
+      )}
       <div ref={stripRef} className="flex min-w-0 flex-1 items-stretch overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         {panel.surfaces.map((s) => (
           <Tab
@@ -249,8 +363,32 @@ function TabStrip({
         ))}
       </div>
       <div className="flex shrink-0 items-center gap-0.5 px-1.5">
+        {panel.activeId !== null && (
+          // Touch has neither right-click nor a context-menu key.
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label="Tab actions"
+            aria-haspopup="menu"
+            className="[@media(hover:hover)]:hidden"
+            onClick={(e) => {
+              if (panel.activeId === null) return;
+              menuTab.current = panel.activeId;
+              setMenu({ id: panel.activeId, anchor: e.currentTarget });
+            }}
+          >
+            <MoreHorizontal />
+          </Button>
+        )}
         {offers.length > 0 && (
-          <Menu>
+          <Menu
+            // Making waits for the menu's focus return, so the new tab can take focus.
+            onClosed={() => {
+              const offer = pickedMake.current;
+              pickedMake.current = null;
+              if (offer) onMake(offer);
+            }}
+          >
             <Tooltip label="Open in panel">
               <MenuTrigger
                 aria-label="Open in panel"
@@ -261,22 +399,39 @@ function TabStrip({
                 }
               />
             </Tooltip>
-            <MenuPopup align="end">
-              {offers.map((o) =>
+            <MenuPopup align="end" className={choiceMenuClass}>
+              {offers.map((o, i) =>
                 o.choices.length > 0 ? (
-                  <ChoiceGroup key={o.kind.kind} offer={o} ctx={ctx} onOpen={handle.open} />
+                  <Fragment key={o.kind.kind}>
+                    {i > 0 && <MenuSeparator />}
+                    <ChoiceItems offer={o} data={ctx.data} named making={making} onPick={handle.open} onMake={() => pickMake(o)} />
+                  </Fragment>
                 ) : (
-                  <MenuItem
-                    key={o.kind.kind}
-                    icon={<o.kind.icon />}
-                    label={o.kind.label}
-                    disabled={o.surface === null}
-                    onClick={() => o.surface && handle.open(o.surface)}
-                  />
+                  <Fragment key={o.kind.kind}>
+                    {i > 0 && offers[i - 1]!.choices.length > 0 && <MenuSeparator />}
+                    <MenuItem
+                      icon={<o.kind.icon />}
+                      label={o.kind.label}
+                      disabled={o.surface === null && (o.make === null || making)}
+                      onClick={() => (o.surface ? handle.open(o.surface) : pickMake(o))}
+                    />
+                  </Fragment>
                 ),
               )}
             </MenuPopup>
           </Menu>
+        )}
+        {wide && (
+          <Tooltip label={maximized ? 'Restore panel' : 'Maximize panel'}>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label={maximized ? 'Restore panel' : 'Maximize panel'}
+              onClick={() => onMaximize(!maximized)}
+            >
+              {maximized ? <Minimize2 /> : <Maximize2 />}
+            </Button>
+          </Tooltip>
         )}
         <Tooltip label="Hide panel" shortcut={shortcut('J')}>
           <Button variant="ghost" size="icon-sm" aria-label="Hide panel" onClick={() => hidePanel(handle)}>
@@ -285,7 +440,14 @@ function TabStrip({
         </Tooltip>
       </div>
 
-      <Menu open={menu !== null} onOpenChange={(open) => !open && setMenu(null)}>
+      <Menu
+        open={menu !== null}
+        onOpenChange={(open) => !open && setMenu(null)}
+        onClosed={() => {
+          if (pickedDialog.current) setDialog(pickedDialog.current);
+          pickedDialog.current = null;
+        }}
+      >
         <MenuPopup anchor={menu?.anchor ?? null} finalFocus={focusAfterMenu}>
           <MenuItem label="Close" onClick={() => menuSurface && handle.close(menuSurface.id)} />
           <MenuItem
@@ -293,26 +455,68 @@ function TabStrip({
             disabled={panel.surfaces.length < 2}
             onClick={() => menuSurface && handle.closeOthers(menuSurface.id)}
           />
+          {menuActions.length > 0 && <MenuSeparator />}
+          {menuActions.map((action) => (
+            <MenuItem
+              key={action.id}
+              icon={<action.icon />}
+              label={action.label}
+              variant={action.danger ? 'danger' : 'default'}
+              onClick={() => {
+                if (menuSurface) pickedDialog.current = { id: menuSurface.id, action };
+              }}
+            />
+          ))}
         </MenuPopup>
       </Menu>
+      {dialog && dialogSurface && dialog.action.dialog(dialogSurface, ctx, closeDialog)}
     </div>
   );
 }
 
-function ChoiceGroup({ offer, ctx, onOpen }: { offer: Offer; ctx: PanelContext; onOpen: (s: Surface) => void }) {
+/** A menu of records: bounded in height (it scrolls) and width. */
+const choiceMenuClass = 'max-w-[min(24rem,calc(100vw-2rem))] [&>div]:max-h-[min(24rem,var(--available-height))]';
+
+/** A kind's records to choose from, under their group headings; "New …" first where the kind makes them. */
+function ChoiceItems({
+  offer,
+  data,
+  named = false,
+  making,
+  onPick,
+  onMake,
+}: {
+  offer: Offer;
+  data: PanelContext['data'];
+  /** Among other kinds: the headings name this one. */
+  named?: boolean;
+  making: boolean;
+  onPick: (s: Surface) => void;
+  onMake: () => void;
+}) {
+  const { kind, choices } = offer;
+  const heading = (s: Surface) => {
+    const group = choiceGroup(s, data);
+    return named && group !== undefined ? `${kind.label} · ${group}` : (group ?? (named ? kind.label : null));
+  };
   return (
     <>
-      <MenuSeparator />
-      <MenuGroupLabel>{offer.kind.label}</MenuGroupLabel>
-      {offer.choices.map((s) => (
-        <MenuItem
-          key={s.id}
-          icon={<offer.kind.icon />}
-          label={surfaceTitle(s, ctx.data)}
-          detail={choiceDetail(s, ctx.data)}
-          onClick={() => onOpen(s)}
-        />
-      ))}
+      {offer.make && (
+        <>
+          {named && <MenuGroupLabel>{kind.label}</MenuGroupLabel>}
+          <MenuItem icon={<Plus />} label={offer.make.label} disabled={making} onClick={onMake} />
+          {!named && <MenuSeparator />}
+        </>
+      )}
+      {choices.map((s, i) => {
+        const label = offer.make ? null : heading(s);
+        return (
+          <Fragment key={s.id}>
+            {label !== null && (i === 0 || heading(choices[i - 1]!) !== label) && <MenuGroupLabel>{label}</MenuGroupLabel>}
+            <MenuItem icon={<kind.icon />} label={surfaceTitle(s, data)} detail={choiceDetail(s, data)} onClick={() => onPick(s)} />
+          </Fragment>
+        );
+      })}
     </>
   );
 }
@@ -401,21 +605,34 @@ function overlayOpen(launcher: HTMLElement): boolean {
   );
 }
 
-function Launcher({ onOpen, offers, data }: { onOpen: (surface: Surface) => void; offers: Offer[]; data: PanelContext['data'] }) {
+function Launcher({
+  onOpen,
+  onMake,
+  making,
+  offers,
+  data,
+}: {
+  onOpen: (surface: Surface) => void;
+  onMake: (offer: Offer) => void;
+  making: boolean;
+  offers: Offer[];
+  data: PanelContext['data'];
+}) {
   const ref = useRef<HTMLDivElement>(null);
   const [menuFor, setMenuFor] = useState<string | null>(null);
   /** Picked in a menu, opened once that menu has closed: opening unmounts the launcher and the menu with it. */
-  const picked = useRef<Surface | null>(null);
+  const picked = useRef<(() => void) | null>(null);
 
   function openPicked() {
-    const surface = picked.current;
+    const open = picked.current;
     picked.current = null;
-    if (surface) onOpen(surface);
+    open?.();
   }
 
   function run(o: Offer) {
     if (o.choices.length > 0) setMenuFor(o.kind.kind);
     else if (o.surface) onOpen(o.surface);
+    else onMake(o);
   }
 
   useEffect(() => {
@@ -472,24 +689,24 @@ function Launcher({ onOpen, offers, data }: { onOpen: (surface: Surface) => void
                       </button>
                     }
                   />
-                  <MenuPopup align="start">
-                    {o.choices.map((s) => (
-                      <MenuItem
-                        key={s.id}
-                        icon={<o.kind.icon />}
-                        label={surfaceTitle(s, data)}
-                        detail={choiceDetail(s, data)}
-                        onClick={() => {
-                          picked.current = s;
-                        }}
-                      />
-                    ))}
+                  <MenuPopup align="start" className={choiceMenuClass}>
+                    <ChoiceItems
+                      offer={o}
+                      data={data}
+                      making={making}
+                      onPick={(surface) => {
+                        picked.current = () => onOpen(surface);
+                      }}
+                      onMake={() => {
+                        picked.current = () => onMake(o);
+                      }}
+                    />
                   </MenuPopup>
                 </Menu>
               );
             }
             return (
-              <button key={o.kind.kind} type="button" className={buttonClass} onClick={() => run(o)}>
+              <button key={o.kind.kind} type="button" disabled={making && o.surface === null} className={cn(buttonClass, 'disabled:opacity-45')} onClick={() => run(o)}>
                 {row}
               </button>
             );

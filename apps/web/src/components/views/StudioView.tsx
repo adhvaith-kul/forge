@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type FormEvent } from 'react';
-import { ArrowDown, ArrowRight, Check, ChevronRight, CircleAlert, Lock, Plus, Sparkles } from 'lucide-react';
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type FormEvent } from 'react';
+import { ArrowRight, Check, ChevronRight, CircleAlert, Lock, Plus, Sparkles } from 'lucide-react';
 import type {
   InboxItem,
   Initiative,
@@ -13,19 +13,18 @@ import type {
 } from '#shared';
 import { api } from '../../api.ts';
 import { liveStore, useLive, useServerEvents } from '../../live.ts';
-import { PROVIDER_FAMILY, formatActor } from '../BrandIcons.tsx';
+import { PROVIDER_FAMILY } from '../BrandIcons.tsx';
+import { announceNew } from '../chat/announce.ts';
+import { ChatThread, ThreadFailure } from '../chat/ChatThread.tsx';
 import { MessageBox } from '../chat/MessageBox.tsx';
-import { AgentMessage, LiveTurnRow, UnsentMessage, UserMessage } from '../chat/Timeline.tsx';
-import { useFollow } from '../chat/useFollow.ts';
 import { Modal, ModalFooter } from '../Modal.tsx';
 import { PanelLayout, PanelToggle, SidePanel } from '../panel/SidePanel.tsx';
 import { planSurface, scopeSurface, sessionSurface, specSurface } from '../../panel/panelState.ts';
 import type { ArchitecturePatch, PanelHandle, PanelHost } from '../../panel/types.ts';
 import { isWide } from '../../panel/useWide.ts';
-import { announceReply, type Announcements } from '../../shell/announcements.ts';
 import { putBounded } from '../../shell/bounded.ts';
 import { callSeqs } from '../../shell/callSeqs.ts';
-import { getComposerDraft, setComposerDraft, subscribeComposerDrafts, type ComposerTarget } from '../../shell/composerDrafts.ts';
+import { setComposerDraft } from '../../shell/composerDrafts.ts';
 import { outgoing } from '../../shell/outgoing.ts';
 import { createPlanEdits, withPlanEdits } from '../../shell/planEdits.ts';
 import { ReplyFailed, createStudioRequests, type OutgoingMessage } from '../../shell/studioRequests.ts';
@@ -46,7 +45,7 @@ import {
   focusRing,
   type Tone,
 } from '../ui/index.ts';
-import { ErrorNotice, Md, useGuarded } from './common.tsx';
+import { ErrorNotice, useGuarded } from './common.tsx';
 import type { AskTarget } from './StudioPlan.tsx';
 
 /** One of each for the whole app, so plan edits and calls in flight outlive this view. */
@@ -160,18 +159,14 @@ export function StudioView({
   const edits = useSyncExternalStore(planEdits.subscribe, () => (base ? planEdits.get(base.id) : null));
   const selected = base && edits ? withPlanEdits(base, edits) : base;
   const inboxSignal = inbox.map((i) => i.id).join(',');
-  const messages = thread !== null && thread.initiativeId === base?.id ? thread.messages : [];
+  const messages = thread !== null && thread.initiativeId === base?.id ? thread.messages : null;
   const decisions = decided !== null && decided.initiativeId === base?.id ? decided.items : [];
   /** This client's call for this initiative, and why its last one failed. */
   const { request, error: failure, unanswered } = useSyncExternalStore(requests.subscribe, () => requests.get(base?.id ?? ''));
   const turns = useLive((s) => s.turns).filter((t) => t.initiativeId === base?.id);
-  const unsent = useSyncExternalStore(outgoing.subscribe, outgoing.get).filter((e) => e.initiativeId === base?.id);
-  const boxEmpty = useSyncExternalStore(subscribeComposerDrafts, () => getComposerDraft(base?.id ?? '').text === '');
-  const [said, setSaid] = useState<Announcements | null>(null);
   /** The plan is read-only while an agent writes it or its approval is on the way (the server refuses edits too). */
   const planBusy = request?.kind === 'approve' || request?.kind === 'structured' || turns.some((t) => t.kind === 'structured');
   const busy = request !== null || turns.length > 0;
-  const { scrollRef, contentRef, following, scrollToBottom, hold } = useFollow(base?.id ?? null);
   /** The initiative on screen; null once this view is gone. */
   const currentId = useRef<string | null>(null);
   useLayoutEffect(() => {
@@ -195,17 +190,9 @@ export function StudioView({
   useLayoutEffect(() => {
     threadNow.current = thread;
   });
-  const announce = useCallback((message: StudioMessage) => {
-    if (message.initiativeId !== currentId.current) return;
-    const actor = formatActor(message.authorId);
-    setSaid((s) => announceReply(s, message, actor.kind === 'other' ? message.authorName : actor.label));
-  }, []);
-  useEffect(() => setSaid(null), [base?.id]);
-
-  /** A call's messages. The ones the thread has already are not new (a retry also answers with earlier replies). */
+  /** A call's messages. */
   function receiveMessages(initiativeId: string, added: StudioMessage[]) {
-    const known = threadNow.current?.initiativeId === initiativeId ? new Set(threadNow.current.messages.map((m) => m.id)) : null;
-    if (known) for (const m of added) if (!known.has(m.id)) announce(m);
+    announceNew(initiativeId, threadNow.current?.initiativeId === initiativeId ? threadNow.current.messages : null, added);
     appendMessages(initiativeId, added);
   }
 
@@ -226,15 +213,8 @@ export function StudioView({
   }, [base?.id, base?.updatedAt]);
 
   useServerEvents((event) => {
-    if (event.type !== 'studio.message') return;
-    announce(event.message);
-    appendMessages(event.initiativeId, [event.message]);
+    if (event.type === 'studio.message') appendMessages(event.initiativeId, [event.message]);
   });
-
-  // What the thread has is not outgoing any more.
-  useEffect(() => {
-    for (const m of messages) outgoing.noteStored(m);
-  }, [thread, unsent.length]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!base) return;
@@ -352,8 +332,9 @@ export function StudioView({
     if (!selected) return;
     setComposerDraft(selected.id, { text, targets: [target] });
     setFocusComposer((n) => n + 1);
-    // Below xl the panel is a sheet over the composer.
+    // Below xl the panel is a sheet over the composer; maximized, it hides it.
     if (!isWide()) handle?.setOpen(false);
+    panel?.setMaximized(false);
   }
 
   function approve() {
@@ -375,9 +356,6 @@ export function StudioView({
     });
   }
 
-  const threadLoaded = thread !== null && thread.initiativeId === base?.id;
-  const storedIds = new Set(messages.map((m) => m.meta.clientId));
-  const repliedTurns = new Set(messages.map((m) => m.meta.turnId));
   const sessionIds = new Set(panel?.data.sessions.map((s) => s.sessionId));
   const draft = selected?.architectureDraft ?? null;
   const enabledTasks = draft ? draft.proposedTasks.filter((t) => t.enabled).length : 0;
@@ -385,6 +363,7 @@ export function StudioView({
 
   return (
     <PanelLayout
+      host={selected ? panel : null}
       panel={
         selected &&
         panel && (
@@ -434,93 +413,24 @@ export function StudioView({
 
             <PhaseBar initiative={selected} busy={busy} onPhase={setPhase} onHasUi={setHasUi} />
 
-            <div className="relative min-h-0 flex-1">
-              <div ref={scrollRef} className="h-full overflow-y-auto px-5">
-                <div ref={contentRef} className="mx-auto w-full max-w-[46rem] space-y-7 pb-8 pt-8">
-                  <IntentHeader initiative={selected} />
-                  {messages.map((m) =>
-                    m.authorKind === 'human' ? (
-                      <UserMessage key={m.id} text={m.text} message={m} />
-                    ) : (
-                      <AgentMessage
-                        key={m.id}
-                        message={m}
-                        project={project}
-                        canInspect={(sessionId) => handle !== null && sessionIds.has(sessionId)}
-                        onInspect={(sessionId) => handle?.open(sessionSurface(sessionId))}
-                        onOpenPlan={(tab) => handle?.open(tab === 'scope' ? scopeSurface(selected.id) : specSurface(selected.id))}
-                        onFold={hold}
-                      />
-                    ),
-                  )}
-                  {unsent.map((e) =>
-                    storedIds.has(e.clientId) ? null : request?.message?.clientId === e.clientId ? (
-                      <UserMessage key={e.clientId} text={e.text} />
-                    ) : (
-                      // Whether it is stored shows once the thread is loaded.
-                      threadLoaded && (
-                        <UnsentMessage
-                          key={e.clientId}
-                          text={e.text}
-                          retry={{
-                            off: busy ? 'Wait for the current reply' : null,
-                            run: () => {
-                              send(selected.id, e);
-                              setFocusComposer((n) => n + 1);
-                            },
-                          }}
-                          edit={{
-                            off: boxEmpty ? null : 'The message box has text',
-                            run: () => {
-                              if (!outgoing.edit(e.clientId)) return;
-                              requests.dismissMessage(selected.id, e.clientId);
-                              setFocusComposer((n) => n + 1);
-                            },
-                          }}
-                          onDiscard={() => {
-                            outgoing.discard(e.clientId);
-                            requests.dismissMessage(selected.id, e.clientId);
-                            setFocusComposer((n) => n + 1);
-                          }}
-                        />
-                      )
-                    ),
-                  )}
-                  {turns.filter((t) => !repliedTurns.has(t.turnId)).map((t) => (
-                    <LiveTurnRow key={t.turnId} {...t} project={project} model={authorModel(project, t.authorId)} />
-                  ))}
-                  {/* Sent, but no turn announced yet (or the event stream is down). */}
-                  {request !== null && request.kind !== 'approve' && request.authorId !== null && !request.turnSeen && turns.length === 0 && (
-                    <LiveTurnRow
-                      turnId={null}
-                      authorId={request.authorId}
-                      kind={request.kind}
-                      startedAt={request.startedAt}
-                      project={project}
-                      model={authorModel(project, request.authorId)}
-                    />
-                  )}
-                </div>
-              </div>
-              {!following && (
-                <div className="pointer-events-none absolute inset-x-0 bottom-2 flex justify-center">
-                  <Tooltip label="Scroll to bottom" side="top">
-                    <Button
-                      size="icon"
-                      className="pointer-events-auto !rounded-full shadow-[var(--shadow-pop)] [&_svg]:size-4"
-                      aria-label="Scroll to bottom"
-                      onClick={scrollToBottom}
-                    >
-                      <ArrowDown />
-                    </Button>
-                  </Tooltip>
-                </div>
-              )}
-            </div>
-
-            <div aria-live="polite" className="sr-only">
-              {said !== null && said.initiativeId === selected.id && said.items.map((item) => <p key={item.id}>{item.text}</p>)}
-            </div>
+            <ChatThread
+              threadId={selected.id}
+              header={<IntentHeader initiative={selected} />}
+              messages={messages}
+              turns={turns}
+              request={request}
+              unsent={{
+                send,
+                settled: (clientId) => requests.dismissMessage(selected.id, clientId),
+                focusBox: () => setFocusComposer((n) => n + 1),
+              }}
+              project={project}
+              store={liveStore}
+              modelOf={(authorId) => authorModel(project, authorId)}
+              canInspect={(sessionId) => handle !== null && sessionIds.has(sessionId)}
+              onInspect={(sessionId) => handle?.open(sessionSurface(sessionId))}
+              onOpenPlan={(tab) => handle?.open(tab === 'scope' ? scopeSurface(selected.id) : specSurface(selected.id))}
+            />
 
             <div className="shrink-0 px-5 pb-4">
               <div className="mx-auto w-full max-w-[46rem]">
@@ -544,28 +454,13 @@ export function StudioView({
                     <span>Plan edits not saved: {edits.error}</span>
                   </Notice>
                 )}
-                {failure !== null && unanswered !== null ? (
-                  <Notice
-                    tone="danger"
-                    role="alert"
-                    className="mb-2"
-                    action={
-                      <span className="flex gap-1">
-                        <Button variant="ghost" size="sm" className="-my-1 h-6" disabled={busy} onClick={() => send(selected.id, unanswered, true)}>
-                          Retry
-                        </Button>
-                        <Button variant="ghost" size="sm" className="-my-1 h-6" onClick={() => requests.dismiss(selected.id)}>
-                          Dismiss
-                        </Button>
-                      </span>
-                    }
-                  >
-                    <CircleAlert className="mt-px" />
-                    <span>No reply: {failure}</span>
-                  </Notice>
-                ) : (
-                  <ErrorNotice className="mb-2" message={failure} onDismiss={() => requests.dismiss(selected.id)} />
-                )}
+                <ThreadFailure
+                  failure={failure}
+                  unanswered={unanswered}
+                  busy={busy}
+                  onRetry={(message) => send(selected.id, message, true)}
+                  onDismiss={() => requests.dismiss(selected.id)}
+                />
                 {!inBuild && (
                   <PhaseActions
                     initiative={selected}
@@ -591,7 +486,7 @@ export function StudioView({
                     }
                   />
                 )}
-                <MessageBox key={selected.id} initiativeId={selected.id} project={project} running={busy} onSend={send} focusSeq={focusComposer} />
+                <MessageBox key={selected.id} threadId={selected.id} project={project} running={busy} onSend={send} focusSeq={focusComposer} />
               </div>
             </div>
           </>

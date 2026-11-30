@@ -8,14 +8,17 @@ import type {
   Project,
   ProjectObservabilitySummary,
   ProviderStatus,
+  SideChat,
+  SideTurn,
   Task,
   Turn,
 } from '#shared';
 import { api, connectEvents, type LiveStatus } from '../api.ts';
-import { liveStore } from '../live.ts';
+import { liveStore, sideLiveStore } from '../live.ts';
 import { callSeqs } from './callSeqs.ts';
 import { reloadsProject } from './liveTurns.ts';
 import { LoadGuard, LoadOrder } from './loadGuard.ts';
+import { sideThreadTurn } from './sideLive.ts';
 
 /** Everything loaded for one project. */
 export interface ProjectData {
@@ -25,12 +28,14 @@ export interface ProjectData {
   docs: BlueprintDoc[];
   mockups: MockupScreen[];
   sessions: ContextSnapshot[];
+  /** Every initiative's side chats, last used first. */
+  sideChats: SideChat[];
   observability: ProjectObservabilitySummary | null;
 }
 
-const NO_DATA: ProjectData = { initiatives: [], tasks: [], inbox: [], docs: [], mockups: [], sessions: [], observability: null };
+const NO_DATA: ProjectData = { initiatives: [], tasks: [], inbox: [], docs: [], mockups: [], sessions: [], sideChats: [], observability: null };
 
-async function fetchProjectData(projectId: string): Promise<{ data: ProjectData; turns: Turn[] }> {
+async function fetchProjectData(projectId: string): Promise<{ data: ProjectData; turns: Turn[]; sideTurns: SideTurn[] }> {
   const [ini, task, ibx, bp, ses, obs] = await Promise.all([
     api.listInitiatives(projectId),
     api.listTasks(projectId),
@@ -47,9 +52,11 @@ async function fetchProjectData(projectId: string): Promise<{ data: ProjectData;
       docs: bp.docs,
       mockups: bp.mockups,
       sessions: ses.sessions,
+      sideChats: ini.sideChats,
       observability: obs.summary,
     },
     turns: ini.turns,
+    sideTurns: ini.sideTurns,
   };
 }
 
@@ -88,10 +95,12 @@ export function useProjectData(onError: (message: string) => void) {
       if (!ticket) return;
       const since = liveStore.get().seq;
       const callLoad = callSeqs.asking();
+      const sideSince = sideLiveStore.get().seq;
       fetchProjectData(id)
-        .then(({ data, turns }) => {
+        .then(({ data, turns, sideTurns }) => {
           if (!guard.accept(ticket)) return;
           liveStore.dispatch({ type: 'loaded', projectId: id, turns, since });
+          sideLiveStore.dispatch({ type: 'loaded', projectId: id, turns: sideTurns.map(sideThreadTurn), since: sideSince });
           setLoaded({ projectId: id, data, turns, load: callLoad });
           setLoadError(null);
         })
@@ -138,7 +147,7 @@ export function useProjectData(onError: (message: string) => void) {
         },
         (status) => {
           setLive(status);
-          if (status === 'offline') liveStore.dispatch({ type: 'gap' });
+          if (status === 'offline') for (const store of [liveStore, sideLiveStore]) store.dispatch({ type: 'gap' });
           // Whatever changed before the stream (re)opened was not announced here.
           else if (status === 'live' && activeId.current !== null) load(activeId.current);
         },
@@ -151,6 +160,17 @@ export function useProjectData(onError: (message: string) => void) {
     loadGlobal().catch(() => {});
     if (projectId !== null) load(projectId);
   }, [loadGlobal, load, projectId]);
+
+  /** A change made here to the project's side chats shows at once; loads asked for before it are dropped. */
+  const updateSideChats = useCallback(
+    (id: string, change: (chats: SideChat[]) => SideChat[]) => {
+      const ticket = guard.begin(id);
+      if (!ticket || !guard.accept(ticket)) return;
+      setLoaded((cur) => (cur?.projectId === id ? { ...cur, data: { ...cur.data, sideChats: change(cur.data.sideChats) } } : cur));
+      load(id);
+    },
+    [guard, load],
+  );
 
   /** The active project's data has loaded; until then nothing from another project may render. */
   const scoped = loaded !== null && loaded.projectId === projectId;
@@ -167,5 +187,6 @@ export function useProjectData(onError: (message: string) => void) {
     loadError,
     retry,
     refresh,
+    updateSideChats,
   };
 }

@@ -322,7 +322,7 @@ export function FileIcon({ path, className }: { path: string; className?: string
 }
 
 // ---------------------------------------------------------------------------
-// Context sessions: `build:orchestrator`, `studio:pm`, `worker:<taskId>`
+// Context sessions: `build:orchestrator`, `studio:pm`, `side:pm`, `worker:<taskId>`
 // ---------------------------------------------------------------------------
 
 const SESSION_SCOPE: Record<string, string> = {
@@ -340,15 +340,16 @@ export interface FormattedSession {
 }
 
 /**
- * Explicit rules: `worker:<taskId>` → Worker (task id kept for lookup);
+ * Explicit rules: `worker:<taskId>` → Worker (task id kept for lookup); `side:<role>` → Side chat · role label;
  * `<scope>:<role>` → role label with its scope; anything else is shown as given.
  */
 export function formatSessionRole(agentRole: string): FormattedSession {
   const [head, ...rest] = agentRole.split(':');
   const tail = rest.join(':');
   if (head === 'worker' && tail) return { label: 'Worker', scope: 'Build', role: 'worker', taskId: tail };
+  const role = ROLES.has(tail) ? (tail as ActorRole) : null;
+  if (head === 'side' && tail) return { label: `Side chat · ${role ? ROLE_LABEL[role] : tail}`, scope: 'Studio', role, taskId: null };
   if (head && tail && SESSION_SCOPE[head]) {
-    const role = ROLES.has(tail) ? (tail as ActorRole) : null;
     return { label: role ? ROLE_LABEL[role] : tail, scope: SESSION_SCOPE[head] ?? null, role, taskId: null };
   }
   return { label: agentRole, scope: null, role: null, taskId: null };

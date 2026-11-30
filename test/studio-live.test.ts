@@ -477,10 +477,10 @@ test('live turns: every list and buffer is bounded', () => {
 
 test('only stored changes reload a project', () => {
   const reloads = (type: string) => reloadsProject({ type, projectId: 'p1' } as ServerEvent);
-  for (const type of ['project.updated', 'initiative.updated', 'blueprint.updated', 'task.updated', 'inbox.updated', 'context.updated', 'studio.message']) {
+  for (const type of ['project.updated', 'initiative.updated', 'blueprint.updated', 'task.updated', 'inbox.updated', 'context.updated', 'studio.message', 'sidechat.updated', 'sidechat.message']) {
     assert.equal(reloads(type), true, type);
   }
-  for (const type of ['studio.delta', 'studio.tool', 'studio.turn', 'build.log']) assert.equal(reloads(type), false, type);
+  for (const type of ['studio.delta', 'studio.tool', 'studio.turn', 'sidechat.delta', 'sidechat.tool', 'sidechat.turn', 'build.log']) assert.equal(reloads(type), false, type);
 });
 
 test('the live store draws streamed text once per frame and everything else at once', () => {

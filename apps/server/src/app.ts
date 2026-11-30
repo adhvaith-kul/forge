@@ -28,6 +28,7 @@ import { openDatabase, Store } from '#store';
 import { StudioService } from '#studio';
 import { seedDemoData } from './demo.ts';
 import { createMcpSessionFactory, McpSessionRegistry, mountMcp } from './mcp.ts';
+import { mountSideChatRoutes } from './side-chat-routes.ts';
 import { readTaskDiff } from './task-diff.ts';
 import { assertProjectSettings, mountTaskRoutes, optionalJson, statusOfInvariant, type TaskRoutesDeps } from './task-routes.ts';
 import { createTrustPolicy, isJsonContentType, refuseRequest } from './trust.ts';
@@ -143,6 +144,16 @@ export function createApp(opts: CreateAppOptions = {}) {
         broadcast({ type: 'studio.tool', projectId, initiativeId: turn.initiativeId, turnId: turn.turnId, phase, name }),
       onMessage: (projectId, initiativeId, message) =>
         broadcast({ type: 'studio.message', projectId, initiativeId, message }),
+      onSideChatUpdated: (projectId, { id, initiativeId }) =>
+        broadcast({ type: 'sidechat.updated', projectId, initiativeId, sideChatId: id }),
+      onSideMessage: (projectId, message) =>
+        broadcast({ type: 'sidechat.message', projectId, initiativeId: message.initiativeId, sideChatId: message.sideChatId, message }),
+      onSideTurn: (projectId, turn, state) =>
+        broadcast({ type: 'sidechat.turn', projectId, initiativeId: turn.initiativeId, sideChatId: turn.sideChatId, turn, state }),
+      onSideDelta: (projectId, { initiativeId, sideChatId, authorId, turnId }, delta) =>
+        broadcast({ type: 'sidechat.delta', projectId, initiativeId, sideChatId, authorId, turnId, delta }),
+      onSideTool: (projectId, { initiativeId, sideChatId, turnId }, phase, name) =>
+        broadcast({ type: 'sidechat.tool', projectId, initiativeId, sideChatId, turnId, phase, name }),
       onInitiativeUpdated: (projectId, initiativeId) =>
         broadcast({ type: 'initiative.updated', projectId, initiativeId }),
       onBlueprintUpdated: (projectId, docId) =>
@@ -251,6 +262,7 @@ export function createApp(opts: CreateAppOptions = {}) {
   const assertNotBusy = (task: Task) =>
     assert(!build.isTaskBusy(task.id), 'TASK_BUSY', `Task "${task.title}" is building or merging; delete it when that ends`);
   mountTaskRoutes(app, { store, build, previews, broadcast, editors: opts.editors });
+  mountSideChatRoutes(app, { store, studio });
 
   // -------------------------------------------------------------------------
   // Health, Providers & Settings
@@ -350,7 +362,12 @@ export function createApp(opts: CreateAppOptions = {}) {
   // -------------------------------------------------------------------------
   app.get('/api/projects/:id/initiatives', (c) => {
     const projectId = c.req.param('id');
-    return c.json({ initiatives: store.listInitiatives(projectId), turns: studio.listTurns(projectId) });
+    return c.json({
+      initiatives: store.listInitiatives(projectId),
+      turns: studio.listTurns(projectId),
+      sideChats: store.sideChats.listForProject(projectId),
+      sideTurns: studio.listSideTurns(projectId),
+    });
   });
 
   app.post('/api/projects/:id/initiatives', async (c) => {
