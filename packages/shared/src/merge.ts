@@ -30,6 +30,10 @@ export const MergeResolutionSchema = z.object({
 });
 export type MergeResolution = z.infer<typeof MergeResolutionSchema>;
 
+/** The process a merge runs in, and when it started: together they name it, whatever else gets its id later. */
+export const MergeRunnerSchema = z.object({ pid: z.number().int().positive(), startedAt: z.string().min(1) });
+export type MergeRunner = z.infer<typeof MergeRunnerSchema>;
+
 /**
  * A merge that was begun and whose outcome is not recorded yet. Stored before git is asked to merge, and cleared in the
  * transaction that records what came of it.
@@ -44,6 +48,10 @@ export const MergeIntentSchema = z.object({
   override: z.boolean(),
   resolution: MergeResolutionSchema.nullable(),
   startedAt: z.string(),
+  /** Stored before it was told to go; null where no command was needed, and in intents of older builds. */
+  runner: MergeRunnerSchema.nullable().default(null),
+  /** GitHub took the merge on without having made it yet (a merge queue, auto-merge). */
+  accepted: z.boolean().default(false),
   /** Why it is not known whether it was merged, when that was asked last. */
   problem: z.string().nullable(),
 });

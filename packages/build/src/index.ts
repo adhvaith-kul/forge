@@ -1,4 +1,5 @@
-export { TaskMerger, type MergeOptions, type MergePoint } from './merger.ts';
+export { MergeProcess, runnerState, type MergeCommand, type MergeCleanup } from './merge-process.ts';
+export { TaskMerger, type MergeLimits, type MergeOptions, type MergePoint } from './merger.ts';
 export { commitDiff, commitDiffFiles, readPair, withoutPatches } from './commit-diffs.ts';
 export {
   BuildOrchestrator,

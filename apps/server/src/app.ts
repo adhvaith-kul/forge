@@ -7,7 +7,7 @@ import { Hono } from 'hono';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { z } from 'zod';
 import { BlueprintWriter } from '#blueprint';
-import { BuildOrchestrator, playwrightBrowserCheck, PreviewManager, type PreviewTimeLimits } from '#build';
+import { BuildOrchestrator, playwrightBrowserCheck, PreviewManager, type MergeLimits, type PreviewTimeLimits } from '#build';
 import { ContextEngine } from '#context';
 import { GitHubClient, inspectRepo } from '#git';
 import { DefaultRuntimeRegistry, type RuntimeRegistry } from '#runtime';
@@ -121,6 +121,8 @@ export interface CreateAppOptions {
   editors?: TaskRoutesDeps['editors'];
   /** App preview time limits, shorter in tests. */
   previewLimits?: Partial<PreviewTimeLimits>;
+  /** Merge time limits, shorter in tests. */
+  mergeLimits?: Partial<MergeLimits>;
 }
 
 export function createApp(opts: CreateAppOptions = {}) {
@@ -208,6 +210,7 @@ export function createApp(opts: CreateAppOptions = {}) {
     getApiKeys,
     createMcpSession,
     browserCheck: playwrightBrowserCheck,
+    mergeLimits: opts.mergeLimits,
     previews,
     hooks: {
       onTaskUpdated: (projectId, taskId) =>
@@ -745,6 +748,7 @@ export function createApp(opts: CreateAppOptions = {}) {
      * resolves once their processes are gone), then the temp demo repo they may be running in.
      */
     dispose(): Promise<void> {
+      build.merger.close();
       const stopped = previews.dispose();
       if (previews.activeCount > 0) return stopped.then(() => demoSeed?.dispose());
       demoSeed?.dispose();

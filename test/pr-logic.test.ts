@@ -353,7 +353,7 @@ test('merging names the commit that is shown, and waits for it to be reviewed wh
 });
 
 test('a merge that was begun is in flight, or nobody knows what came of it', () => {
-  const intent = { mode: 'github', headSha: 'h1', baseBranch: 'main', baseHead: null, override: false, resolution: null, startedAt: '', problem: null } as const;
+  const intent = { mode: 'github', headSha: 'h1', baseBranch: 'main', baseHead: null, override: false, resolution: null, startedAt: '', runner: null, accepted: false, problem: null } as const;
   assert.equal(mergeState(task()), null);
   assert.equal(mergeState(task({ mergeIntent: intent })), 'merging');
   assert.equal(mergeState(task({ mergeIntent: { ...intent, problem: 'GitHub could not be read' } })), 'unknown');

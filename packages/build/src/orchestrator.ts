@@ -37,13 +37,14 @@ import {
   getMergeBase,
   inspectRepo,
   pushBranch,
+  requireBaseBranch,
   resolveTaskWorktreePath,
   revParse,
 } from '#git';
 import type { RuntimeRegistry, RuntimeToolSpec, RuntimeTurnResult } from '#runtime';
 import { newId, type Store } from '#store';
 import { readPair } from './commit-diffs.ts';
-import { TaskMerger, type MergeOptions, type MergePoint } from './merger.ts';
+import { TaskMerger, type MergeLimits, type MergeOptions, type MergePoint } from './merger.ts';
 import type { PreviewManager } from './preview.ts';
 import { DIFFMAP_SYSTEM_PROMPT, REVIEWER_SYSTEM_PROMPT, WORKER_SYSTEM_PROMPT } from './prompts.ts';
 import { RunLog } from './run-log.ts';
@@ -203,6 +204,8 @@ export class BuildOrchestrator {
     previews?: PreviewManager;
     /** Called between the steps of a merge, for tests. */
     onMergePoint?: (point: MergePoint) => void;
+    /** Merge time limits, shorter in tests. */
+    mergeLimits?: Partial<MergeLimits>;
   }) {
     this.store = deps.store;
     this.runtime = deps.runtime;
@@ -225,6 +228,7 @@ export class BuildOrchestrator {
       onTaskUpdated: (projectId, taskId) => this.hooks.onTaskUpdated?.(projectId, taskId),
       onInboxUpdated: (projectId) => this.hooks.onInboxUpdated?.(projectId),
       onPoint: deps.onMergePoint,
+      limits: deps.mergeLimits,
     });
   }
 
@@ -532,7 +536,8 @@ export class BuildOrchestrator {
     let startSha = '';
 
     if (repoInfo.isGitRepo) {
-      const reused = await this.reusableWorktree(project.repoPath, task, repoInfo.defaultBranch);
+      const { defaultBranch } = project.settings;
+      const reused = await this.reusableWorktree(project.repoPath, task, defaultBranch);
       if (reused) {
         log(`Reusing worktree ${reused.worktreePath} on ${task.branch} (continuing the previous attempt).`);
         workCwd = reused.worktreePath;
@@ -540,8 +545,8 @@ export class BuildOrchestrator {
         baseSha = reused.baseSha;
         startSha = reused.headSha;
       } else {
-        log(`Creating isolated git worktree from ${repoInfo.defaultBranch}...`);
-        const wt = await createTaskWorktree(project.repoPath, task.id, repoInfo.defaultBranch);
+        log(`Creating isolated git worktree from ${defaultBranch}...`);
+        const wt = await createTaskWorktree(project.repoPath, task.id, defaultBranch);
         workCwd = wt.worktreePath;
         branch = wt.branch;
         worktreePath = wt.worktreePath;
@@ -896,7 +901,7 @@ export class BuildOrchestrator {
             cwd: worktreePath,
             title: `${task.title}`,
             body: prBody,
-            base: repoInfo.defaultBranch,
+            base: project.settings.defaultBranch,
             head: branch,
           });
           if (pr.ok && pr.number) {
@@ -1033,6 +1038,7 @@ export class BuildOrchestrator {
     defaultBranch: string,
   ): Promise<{ worktreePath: string; baseSha: string; headSha: string } | null> {
     if (!task.branch) return null;
+    const base = await requireBaseBranch(repoPath, defaultBranch);
     let real: string;
     if (task.worktreePath && fs.existsSync(task.worktreePath)) real = resolveTaskWorktreePath(repoPath, task.worktreePath);
     else if (await revParse(repoPath, task.branch)) real = await attachTaskWorktree(repoPath, task.id, task.branch);
@@ -1041,7 +1047,7 @@ export class BuildOrchestrator {
     await assertOnBranch(real, task.branch);
     const head = await revParse(real, 'HEAD');
     assert(head, 'WORKTREE_OFF_BRANCH', `${task.branch} has no commit (${real})`);
-    const baseSha = await getMergeBase(real, defaultBranch);
+    const baseSha = await getMergeBase(real, base);
     assert(baseSha, 'WORKTREE_NO_BASE', `${task.branch} has no commit in common with ${defaultBranch}; fix the branch, then run again`);
     return { worktreePath: real, baseSha, headSha: head };
   }
