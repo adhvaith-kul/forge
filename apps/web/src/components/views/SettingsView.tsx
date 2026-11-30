@@ -1,0 +1,168 @@
+import { useState } from 'react';
+import { Check, CircleAlert, GitBranch } from 'lucide-react';
+import type { Project, ProjectObservabilitySummary, ProviderStatus } from '#shared';
+import { api } from '../../api.ts';
+import { FamilyIcon, familyOfProvider } from '../BrandIcons.tsx';
+import { RoleSettings } from '../RoleSettings.tsx';
+import { Badge, Breadcrumb, Button, Input, SettingsSection, cn } from '../ui/index.ts';
+
+const API_KEY_FIELDS: Array<{ id: string; label: string }> = [
+  { id: 'pi-anthropic', label: 'ANTHROPIC_API_KEY' },
+  { id: 'pi-openai', label: 'OPENAI_API_KEY' },
+  { id: 'pi-google', label: 'GEMINI_API_KEY' },
+  { id: 'pi-openrouter', label: 'OPENROUTER_API_KEY' },
+];
+
+export function SettingsView({
+  project,
+  providers,
+  github,
+  observability,
+  onRefresh,
+}: {
+  project: Project | null;
+  providers: ProviderStatus[];
+  github: { available: boolean; reason?: string };
+  observability: ProjectObservabilitySummary | null;
+  onRefresh: () => void;
+}) {
+  const [keys, setKeys] = useState<Record<string, string>>({});
+  const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
+  const [saving, setSaving] = useState(false);
+  const hasKeys = Object.values(keys).some((v) => v.trim() !== '');
+
+  async function handleSaveKeys() {
+    setSaving(true);
+    setNotice(null);
+    try {
+      await api.saveApiKeys(keys);
+      setKeys({});
+      setNotice({ ok: true, text: 'Saved locally in SQLite. Keys never leave this machine.' });
+      onRefresh();
+    } catch (e) {
+      setNotice({ ok: false, text: (e as Error).message });
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const stats = observability
+    ? [
+        { label: 'Turns', value: observability.totalTurns.toLocaleString() },
+        { label: 'Cache hit ratio', value: `${(observability.cacheHitRatio * 100).toFixed(0)}%`, color: 'var(--approved)' },
+        { label: 'Compiled handoffs', value: String(observability.handoffCount) },
+        { label: 'Tokens pruned', value: observability.prunedTokensTotal.toLocaleString() },
+      ]
+    : [];
+  const readyCount = providers.filter((p) => p.available).length;
+
+  return (
+    <div className="flex h-full min-h-0 flex-col">
+      <div className="flex h-11 shrink-0 items-center justify-between border-b border-[var(--line)] px-4 text-[13px]">
+        <Breadcrumb items={project ? [project.name, 'Settings & Observability'] : ['Settings & Observability']} />
+      </div>
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        <div className="mx-auto w-full max-w-[880px] px-6">
+          {project && observability && (
+            <SettingsSection title="Local observability" description="Recorded in SQLite on this machine. Zero telemetry.">
+              <dl className="grid grid-cols-2 overflow-hidden rounded-lg border border-[var(--line)] sm:grid-cols-4">
+                {stats.map((s, i) => (
+                  <div
+                    key={s.label}
+                    className={cn(
+                      'px-4 py-3',
+                      i % 2 === 1 && 'border-l border-[var(--line)]',
+                      i >= 2 && 'border-t border-[var(--line)] sm:border-t-0',
+                      i === 2 && 'sm:border-l',
+                    )}
+                  >
+                    <dt className="text-[11px] text-[var(--ink-3)]">{s.label}</dt>
+                    <dd className="mt-1 font-mono text-lg font-semibold tabular-nums" style={s.color ? { color: s.color } : undefined}>
+                      {s.value}
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+            </SettingsSection>
+          )}
+
+          {project ? (
+            <RoleSettings project={project} providers={providers} onRefresh={onRefresh} />
+          ) : (
+            <SettingsSection title="Roles & models">
+              <p className="text-xs text-[var(--ink-3)]">Create a project to assign providers and models to its roles.</p>
+            </SettingsSection>
+          )}
+
+          <SettingsSection
+            title="Agent runtimes"
+            description={`Detected on this machine at startup · ${readyCount} of ${providers.length} ready.`}
+            aside={
+              <Badge tone={github.available ? 'approved' : 'draft'} title={github.reason}>
+                <GitBranch />
+                gh {github.available ? 'authenticated' : 'not signed in'}
+              </Badge>
+            }
+          >
+            <ul className="divide-y divide-[var(--line)] overflow-hidden rounded-lg border border-[var(--line)]">
+              {providers.map((p) => (
+                <li key={p.id} className="flex items-center justify-between gap-3 px-4 py-2.5 text-xs">
+                  <div className="flex min-w-0 items-center gap-3">
+                    <FamilyIcon family={familyOfProvider(p.id) ?? p.family} />
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 font-medium text-[var(--ink)]">
+                        {p.label}
+                        <span className="font-mono text-[10.5px] font-normal text-[var(--ink-3)]">
+                          {p.tier === 'owned' ? 'API · Full Control' : 'CLI · Handoff Control'}
+                        </span>
+                      </div>
+                      <div className="mt-0.5 truncate font-mono text-[11px] text-[var(--ink-3)]">{p.binaryPath || p.reason || p.defaultModel}</div>
+                    </div>
+                  </div>
+                  <span className="inline-flex shrink-0 items-center gap-1.5 text-[11.5px]" style={{ color: p.available ? 'var(--approved)' : 'var(--ink-3)' }}>
+                    <span aria-hidden className="size-1.5 rounded-full" style={{ background: p.available ? 'var(--approved)' : 'var(--line-strong)' }} />
+                    {p.available ? 'Ready' : 'Unavailable'}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </SettingsSection>
+
+          <SettingsSection title="API keys" description="Optional. Enables surgical context pruning through API · Full Control loops.">
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              {API_KEY_FIELDS.map(({ id, label }) => (
+                <Input
+                  key={id}
+                  type="password"
+                  mono
+                  autoComplete="off"
+                  value={keys[id] ?? ''}
+                  onChange={(e) => setKeys({ ...keys, [id]: e.target.value })}
+                  placeholder={label}
+                  aria-label={label}
+                />
+              ))}
+            </div>
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
+              {notice ? (
+                <span
+                  role={notice.ok ? 'status' : 'alert'}
+                  className="inline-flex items-center gap-1.5 text-xs"
+                  style={{ color: notice.ok ? 'var(--approved)' : 'var(--danger)' }}
+                >
+                  {notice.ok ? <Check className="size-3.5" /> : <CircleAlert className="size-3.5" />}
+                  {notice.text}
+                </span>
+              ) : (
+                <span />
+              )}
+              <Button variant="primary" disabled={saving || !hasKeys} onClick={handleSaveKeys}>
+                {saving ? 'Saving…' : 'Save API Keys'}
+              </Button>
+            </div>
+          </SettingsSection>
+        </div>
+      </div>
+    </div>
+  );
+}

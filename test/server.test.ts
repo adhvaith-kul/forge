@@ -1,0 +1,145 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { createApp } from '../apps/server/src/app.ts';
+
+test('HTTP API: demo seed, /context prune & handoff, mockup CSP isolation, and API-key masking', async (t) => {
+  const instance = createApp({ dbPath: ':memory:', demo: true });
+  t.after(() => instance.dispose());
+  const { app } = instance;
+
+  // Health
+  const health = await app.request('/api/health');
+  assert.equal(health.status, 200);
+
+  // Demo project seeded
+  const projRes = await app.request('/api/projects');
+  const { projects } = (await projRes.json()) as { projects: Array<{ id: string; name: string }> };
+  assert.equal(projects.length, 1);
+  const projectId = projects[0]!.id;
+
+  // Sessions & /context grid
+  const sesRes = await app.request(`/api/projects/${projectId}/sessions`);
+  const { sessions } = (await sesRes.json()) as { sessions: Array<{ sessionId: string; agentRole: string; usedTokens: number; epoch: number }> };
+  assert.ok(sessions.length >= 1);
+  // The orchestrator session holds the superseded file read; Studio sessions sit alongside it.
+  const sessionId = sessions.find((s) => s.agentRole === 'build:orchestrator')!.sessionId;
+
+  // Epoch prune frees tokens from the superseded file read
+  const pruneRes = await app.request(`/api/sessions/${sessionId}/context/epoch-prune`, { method: 'POST' });
+  assert.equal(pruneRes.status, 200);
+  const pruneData = (await pruneRes.json()) as { tokensSaved: number; prunedItemIds: string[] };
+  assert.ok(pruneData.prunedItemIds.length >= 1);
+  assert.ok(pruneData.tokensSaved > 0);
+
+  // Compiled Handoff rotation
+  const handoffRes = await app.request(`/api/sessions/${sessionId}/context/handoff`, { method: 'POST' });
+  assert.equal(handoffRes.status, 200);
+  const handoffData = (await handoffRes.json()) as { snapshot: { epoch: number; handoffCount: number } };
+  assert.equal(handoffData.snapshot.epoch, 2);
+  assert.equal(handoffData.snapshot.handoffCount, 1);
+
+  // Sandboxed Mockup iframe carries strict zero-network CSP
+  const bpRes = await app.request(`/api/projects/${projectId}/blueprint`);
+  const { mockups } = (await bpRes.json()) as { mockups: Array<{ id: string }> };
+  assert.ok(mockups.length >= 1);
+  const frameRes = await app.request(`/api/mockups/${mockups[0]!.id}/frame`, { method: 'POST' });
+  const { url } = (await frameRes.json()) as { url: string };
+  const htmlRes = await app.request(url);
+  assert.equal(htmlRes.status, 200);
+  assert.ok(htmlRes.headers.get('content-security-policy')?.includes("default-src 'none'"));
+
+  // API keys never leak back to the browser
+  const saveKeyRes = await app.request('/api/settings/api-keys', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ 'pi-anthropic': 'sk-ant-secret-12345' }),
+  });
+  const keyText = await saveKeyRes.text();
+  assert.ok(!keyText.includes('sk-ant-secret-12345'));
+  assert.ok(keyText.includes('"pi-anthropic":true'));
+
+  // Local observability summary
+  const obsRes = await app.request(`/api/projects/${projectId}/observability`);
+  assert.equal(obsRes.status, 200);
+  const { summary } = (await obsRes.json()) as { summary: { handoffCount: number; prunedTokensTotal: number } };
+  assert.equal(summary.handoffCount, 1);
+  assert.ok(summary.prunedTokensTotal > 0);
+});
+
+test('Demo: seeds a real git repo whose reviewed branch merges into main for real, and cleans up', async () => {
+  const instance = createApp({ dbPath: ':memory:', demo: true });
+  const repoPath = instance.demoRepoPath;
+  try {
+    assert.ok(repoPath && fs.existsSync(path.join(repoPath, '.git')), 'demo repo is a real git repository');
+    const gitOut = (...args: string[]) => execFileSync('git', args, { cwd: repoPath, encoding: 'utf8' }).trim();
+    assert.equal(gitOut('rev-parse', '--abbrev-ref', 'HEAD'), 'main');
+    for (const f of ['package.json', 'README.md', 'src/ingest/session-hash.js', 'src/db/funnel-query.js', 'test/funnel.test.js']) {
+      assert.ok(fs.existsSync(path.join(repoPath, f)), `${f} is on main`);
+    }
+    for (const f of ['memory.md', 'map.md', 'spec/funnel-conversion.md', 'design/funnel-ui.md']) {
+      assert.ok(gitOut('ls-files', `.assembly-line/${f}`), `.assembly-line/${f} is committed on main`);
+    }
+
+    const projectId = instance.store.listProjects()[0]!.id;
+    const task = instance.store.listTasks(projectId).find((x) => x.status === 'pr_open')!;
+    assert.equal(task.prNumber, null);
+    assert.equal(task.headSha, gitOut('rev-parse', 'al/funnel-query-engine'));
+    assert.deepEqual(gitOut('diff', '--name-only', 'main', task.headSha!).split('\n').sort(), [...task.changedFiles].sort());
+
+    // Approve & Merge from the Sacred Inbox performs a local git merge of the reviewed commit.
+    const signoff = instance.store.listInbox(projectId).find((i) => i.kind === 'signoff' && i.entityId === task.id)!;
+    const res = await instance.app.request(`/api/inbox/${signoff.id}/resolve`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ chosenOption: 'merge' }),
+    });
+    assert.equal(res.status, 200, await res.clone().text());
+    assert.equal(instance.store.getTask(task.id)!.status, 'merged');
+    execFileSync('git', ['merge-base', '--is-ancestor', task.headSha!, 'main'], { cwd: repoPath });
+    assert.match(fs.readFileSync(path.join(repoPath, 'src/db/funnel-query.js'), 'utf8'), /MAX_STEPS = 5/);
+  } finally {
+    instance.dispose();
+  }
+  assert.ok(!fs.existsSync(path.dirname(repoPath!)), 'temp demo repo removed on dispose');
+});
+
+test('GET /api/tasks/:id/diff returns the real per-file unified diff of the demo branch', async () => {
+  const instance = createApp({ dbPath: ':memory:', demo: true });
+  try {
+    const projectId = instance.store.listProjects()[0]!.id;
+    const task = instance.store.listTasks(projectId).find((x) => x.status === 'pr_open')!;
+
+    const res = await instance.app.request(`/api/tasks/${task.id}/diff`);
+    assert.equal(res.status, 200);
+    const diff = (await res.json()) as {
+      files: Array<{ path: string; additions: number; deletions: number; patch: string }>;
+      totalAdditions: number;
+      totalDeletions: number;
+      baseRef: string;
+      headRef: string;
+    };
+    assert.equal(diff.baseRef, 'main');
+    assert.equal(diff.headRef, task.headSha);
+    assert.deepEqual(diff.files.map((f) => f.path).sort(), ['src/db/funnel-query.js', 'src/ingest/session-hash.js', 'test/funnel.test.js']);
+    for (const f of diff.files) {
+      assert.ok(f.additions > 0, `${f.path} has additions`);
+      assert.ok(f.patch.startsWith(`diff --git a/${f.path} b/${f.path}`), `${f.path} patch is its own unified diff`);
+      assert.ok(f.patch.includes('\n@@ '), `${f.path} patch has hunks`);
+    }
+    assert.equal(diff.totalAdditions, diff.files.reduce((n, f) => n + f.additions, 0));
+    assert.equal(diff.totalDeletions, diff.files.reduce((n, f) => n + f.deletions, 0));
+    assert.ok(diff.files.find((f) => f.path === 'src/db/funnel-query.js')!.patch.includes('MAX_STEPS = 5'));
+
+    // A task with no branch yet yields an empty diff, and an unknown task is a 404.
+    const ready = instance.store.listTasks(projectId).find((x) => x.status === 'ready')!;
+    const empty = (await (await instance.app.request(`/api/tasks/${ready.id}/diff`)).json()) as { files: unknown[]; totalAdditions: number };
+    assert.deepEqual(empty.files, []);
+    assert.equal(empty.totalAdditions, 0);
+    assert.equal((await instance.app.request('/api/tasks/nope/diff')).status, 404);
+  } finally {
+    instance.dispose();
+  }
+});

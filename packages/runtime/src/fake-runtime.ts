@@ -1,0 +1,251 @@
+import type { ProviderKind } from '#shared';
+import type { AgentRuntime, RuntimeTurnRequest, RuntimeTurnResult } from './types.ts';
+
+export type FakeResponder = (req: RuntimeTurnRequest) => Promise<string> | string;
+
+/** Deterministic offline runtime for zero-cost testing and demo mode. */
+export class FakeRuntime implements AgentRuntime {
+  readonly id = 'fake';
+  private responder?: FakeResponder;
+
+  constructor(responder?: FakeResponder) {
+    this.responder = responder;
+  }
+
+  supports(provider: ProviderKind): boolean {
+    return provider === 'fake';
+  }
+
+  tierOf() {
+    return 'owned' as const;
+  }
+
+  async runTurn(req: RuntimeTurnRequest): Promise<RuntimeTurnResult> {
+    const start = Date.now();
+    const lastUser = [...req.messages].reverse().find((m) => m.role === 'user')?.content ?? '';
+    const prompt = `${req.systemPrompt}\n${lastUser}`;
+
+    let text: string;
+    if (this.responder) {
+      text = await this.responder(req);
+    } else if (prompt.includes('SCOPE_BRIEF_SCHEMA')) {
+      text = JSON.stringify(fakeScopeBrief(firstLine(lastUser)));
+    } else if (prompt.includes('ARCHITECTURE_DRAFT_SCHEMA')) {
+      text = JSON.stringify(fakeArchitectureDraft(firstLine(lastUser)));
+    } else if (prompt.includes('SECOND_OPINION_SCHEMA')) {
+      text = JSON.stringify(fakeSecondOpinion());
+    } else if (prompt.includes('DEEPEN_JSON_SCHEMA')) {
+      text = JSON.stringify({
+        proInsight: 'Top engineers would validate the end-to-end invariant and failure recovery path first rather than adding extra abstraction layers.',
+        rawestMaterial: 'The actual repository source files, SQLite schema, git diff, and failing test output rather than prose summaries.',
+        methodsAndTools: ['Playwright E2E verification', 'SQLite EXPLAIN QUERY PLAN', 'strict TypeScript typecheck', 'isolated git worktree checks'],
+        externalOracle: 'Automated test suite + headless Playwright flow asserting zero console/network errors and clean round-trip state persistence.',
+        rewrittenBrief: `Deliver the smallest decoupled vertical slice for: "${lastUser.slice(0, 120)}". Verify against an objective test + live browser oracle.`,
+      });
+    } else if (prompt.includes('AXIOMATIC_CHALLENGE_SCHEMA')) {
+      text = JSON.stringify({
+        matrixType: 'lower_triangular',
+        axiomaticMatrix: [
+          { fr: 'FR1: Persist domain state safely', dp: 'DP1: Local SQLite Store', affects: ['FR1'] },
+          { fr: 'FR2: Execute isolated task changes', dp: 'DP2: Git Worktree + ACP Worker', affects: ['FR1', 'FR2'] },
+          { fr: 'FR3: Surface high-leverage decisions', dp: 'DP3: Sacred Inbox Router', affects: ['FR1', 'FR3'] },
+        ],
+        couplingRisks: ['Keep UI rendering decoupled from runtime provider internals via typed snapshots.'],
+        hiddenAssumptions: [
+          'Assumes local git repository already has an origin remote if PR push is enabled.',
+          'Assumes check commands exit non-zero on failure.',
+        ],
+        simplicityCuts: [
+          'Drop speculative plugin hooks until two concrete consumers require them.',
+          'Start with 2-level Initiatives → Tasks rather than deep nested hierarchies.',
+        ],
+        verdict: 'simplify',
+        summary: 'Core architecture is cleanly lower-triangular; cut speculative abstractions and lock the verification oracle before building.',
+      });
+    } else if (prompt.includes('DIFFMAP_JSON_SCHEMA')) {
+      text = JSON.stringify({
+        summary: 'Implemented the scoped task cleanly within its module boundary with passing verification checks.',
+        goals: ['Deliver the requested behavior with minimal surface area', 'Keep module dependencies strictly downward'],
+        nonGoals: ['No unrelated refactors or premature abstractions'],
+        mermaidDiagram: 'flowchart LR\n  User["User / Trigger"] --> Core["Scoped Module"]\n  Core --> Store["SQLite Store"]\n  Core --> Verify["Verification Oracle"]',
+        nodes: [
+          {
+            id: 'core',
+            title: 'Core Implementation',
+            kind: 'module',
+            summary: 'Primary scoped changes implementing the task acceptance criteria.',
+            files: [{ path: 'src/index.ts', startLine: 1, endLine: 40, reason: 'Implements the core task behavior' }],
+          },
+        ],
+      });
+    } else if (prompt.includes('REVIEW_VERDICT_SCHEMA')) {
+      text = JSON.stringify({
+        verdict: 'approve',
+        intentScore: 5,
+        simplicityScore: 5,
+        summary: 'Matches user intent cleanly, stays minimal, and follows TigerStyle explicit bounds.',
+        findings: [
+          {
+            severity: 'info',
+            category: 'simplicity',
+            message: 'Clean, focused diff with zero speculative abstractions.',
+          },
+        ],
+      });
+    } else {
+      text = fakeChatReply();
+    }
+
+    req.onTextDelta?.(text);
+    const inputTokens = Math.max(50, Math.ceil(prompt.length / 4));
+    const outputTokens = Math.max(20, Math.ceil(text.length / 4));
+
+    return {
+      text,
+      provider: 'fake',
+      model: req.model || 'fake-studio-v2',
+      tier: 'owned',
+      family: 'fake',
+      usage: { inputTokens, outputTokens, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: 0 },
+      toolCalls: [],
+      durationMs: Date.now() - start,
+    };
+  }
+}
+
+function firstLine(text: string): string {
+  return (text.split('\n')[0] ?? '').replace(/^#\s*Initiative:\s*/, '').slice(0, 90);
+}
+
+/** Realistic Scope Brief covering all six ideation bases (SCOPE_BRIEF_SCHEMA). */
+function fakeScopeBrief(title: string): Record<string, unknown> {
+  return {
+    chatReply: `The weakest part of "${title || 'this idea'}" is that it names a screen but not the decision that screen supports, so I'd fix the success measure before anything else. Build the smallest slice a user can verify in one session, behind a single default with hard input bounds, and push configuration, export and sharing out of v1. The full brief is in the Scope tab. Two calls are yours: should invalid input fail loudly or get skipped, and which number tells you v1 worked?`,
+    summary: `Ship the smallest end-to-end slice of "${title}" that a user can verify in one session, with explicit bounds and no new dependencies.`,
+    directions: [
+      'Build the core flow first, behind a single sensible default instead of configuration knobs.',
+      'Higher leverage: expose the result as a reusable data module so later views reuse it instead of re-querying.',
+    ],
+    flaws: [
+      'The request names a UI but not the user decision it supports; without that, success is unmeasurable.',
+      'Unbounded inputs (list sizes, time ranges) would make worst-case latency unknowable.',
+    ],
+    ossTools: [{ name: 'node:test', why: 'Built-in runner covers the verification needs without a new dependency.' }],
+    priorities: {
+      v1: ['Core data path with hard input bounds', 'One view showing the result', 'Automated verification check'],
+      defer: ['Custom configuration', 'Export and sharing'],
+    },
+    assumptions: [
+      'Single-user, local data; no multi-tenant isolation in v1.',
+      'Existing check commands exit non-zero on failure.',
+    ],
+    openQuestions: [
+      {
+        id: 'q-failure-mode',
+        question: 'On invalid input, should the operation fail loudly or skip the bad record?',
+        why: 'Changes the error contract and the verification check.',
+        options: [
+          { id: 'fail', label: 'Fail fast with a clear error', consequence: 'Simpler invariants; caller must fix input', recommended: true },
+          { id: 'skip', label: 'Skip and report skipped count', consequence: 'More forgiving; adds a reporting path' },
+        ],
+      },
+      { id: 'q-success-metric', question: 'Which number tells you v1 worked?', why: 'Defines the Verification.', options: [] },
+    ],
+  };
+}
+
+/** Realistic single-pass Architecture draft (ARCHITECTURE_DRAFT_SCHEMA). */
+function fakeArchitectureDraft(title: string): Record<string, unknown> {
+  return {
+    chatReply: `The shape holds up${title ? ` for "${title}"` : ''}: guard and bound the inputs, compute the result, then render it, with nothing pointing back up the chain, so each piece can be built and checked on its own. I cut configuration and export from v1 because nobody has asked for either yet. The spec and the three build tasks are in the Spec tab. The one thing I'd look at before approving is the verification check: is a passing bound-violation test and empty-input test the proof you would accept?`,
+    specMarkdown: [
+      `# ${title || 'Initiative'}`,
+      '',
+      '## Intent',
+      'Deliver the v1 slice from the locked Scope Brief with bounded inputs and an objective check.',
+      '',
+      '## FR → DP',
+      '| FR | DP |',
+      '| --- | --- |',
+      '| FR1: Validate and bound inputs | DP1: input guard module |',
+      '| FR2: Compute the result | DP2: core query module (depends on DP1) |',
+      '| FR3: Present the result | DP3: view (depends on DP2) |',
+      '',
+      '## Edge cases & bounds',
+      '- Empty input returns an empty result, not an error.',
+      '- Inputs above the hard cap are rejected before any work starts.',
+    ].join('\n'),
+    verification: 'npm test passes, including a bound-violation test and an empty-input test.',
+    couplingStatus: 'decoupled',
+    couplingSummary: 'Lower-triangular: DP1 → DP2 → DP3, no back-edges.',
+    proposedTasks: [
+      {
+        id: 't-input-guard',
+        title: 'Input guard with hard bounds',
+        description: 'DP1: validate and bound all inputs; fail fast with typed errors.',
+        track: 'quick',
+        acceptanceCriteria: ['Rejects inputs above the cap', 'Accepts empty input'],
+        verification: 'Unit tests for each bound',
+        moduleTag: 'DP1',
+        dependsOn: [],
+      },
+      {
+        id: 't-core',
+        title: 'Core computation module',
+        description: 'DP2: compute the result over validated input.',
+        track: 'feature',
+        acceptanceCriteria: ['Matches ground truth on fixtures'],
+        verification: 'Fixture-based ground-truth test',
+        moduleTag: 'DP2',
+        dependsOn: ['t-input-guard'],
+      },
+      {
+        id: 't-view',
+        title: 'Result view',
+        description: 'DP3: render the result with empty, loading, and error states.',
+        track: 'feature',
+        acceptanceCriteria: ['Shows empty and error states'],
+        verification: 'Browser check with zero console errors',
+        moduleTag: 'DP3',
+        dependsOn: ['t-core'],
+      },
+    ],
+    simplicityCuts: [
+      { id: 'cut-config', text: 'No user configuration in v1; one default.', rationale: 'No user has asked for a second setting yet.' },
+      { id: 'cut-export', text: 'No export.', rationale: 'Deferred in the Scope Brief.' },
+    ],
+  };
+}
+
+/** Realistic cross-family audit (SECOND_OPINION_SCHEMA). */
+function fakeSecondOpinion(): Record<string, unknown> {
+  return {
+    chatReply: `This holds up as decoupled. My one real push is that the draft silently assumes inputs arrive sorted by time; if they don't, the results are wrong and nothing errors. I'd also swap the loading skeleton for a plain loading line, since queries finish well under a second. The risk and the suggested cut are in the Spec tab. Your call is where sorting lives: I'd sort in the input guard, which costs a little time and spares every caller a contract.`,
+    summary: 'Decoupled as drafted. One silent assumption about input ordering and one further cut.',
+    couplingStatus: 'decoupled',
+    couplingRisks: ['If the view formats numbers itself, DP3 duplicates DP2 rules; keep formatting in DP2.'],
+    hiddenAssumptions: ['Assumes inputs arrive already sorted by time.'],
+    simplicityCuts: [{ id: 'cut-loading-skeleton', text: 'Use a plain loading line instead of a skeleton.', rationale: 'Queries finish well under a second.' }],
+    decisions: [
+      {
+        id: 'd-sort',
+        question: 'Sort inputs in DP1, or require sorted input?',
+        options: [
+          { id: 'sort', label: 'Sort in DP1', consequence: 'O(n log n) cost, no caller contract', recommended: true },
+          { id: 'require', label: 'Require sorted input', consequence: 'Faster; callers must guarantee order' },
+        ],
+      },
+    ],
+  };
+}
+
+/** Deterministic, concise colleague-style reply for an ordinary Studio chat turn. */
+function fakeChatReply(): string {
+  return [
+    "Before we build anything, I'd question whether it needs configuration at all. One sensible default is easier to verify and easy to change once someone actually asks for a second setting.",
+    '',
+    "The bigger fork is failure: should a failure block and notify your Inbox right away, or retry once in a clean worktree first? Whichever you choose, I'd prove it with an automated test plus a live check, not by eyeballing.",
+    '',
+    'Settle those two and draft the Scope to lock v1.',
+  ].join('\n');
+}

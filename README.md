@@ -1,49 +1,35 @@
 # Assembly Line
 
-A local-first workspace where you, GPT and Claude work through product ideas, requirements and architecture in persistent group chats. It runs on your existing **ChatGPT** and **Claude** subscriptions and needs no API keys.
+An open-source, local-first, zero-telemetry AI software studio for solo founders and developers: go from a raw idea to verified, reviewed, and merged GitHub PRs in one place.
 
-- Architecture and decisions: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
-- Milestones and acceptance criteria: [docs/PLAN.md](docs/PLAN.md)
-- Live provider verification: [docs/LIVE-VERIFICATION.md](docs/LIVE-VERIFICATION.md)
+- **Multi-provider, cross-family collaboration** without copy-pasting specs: mix Claude, GPT/Codex, Gemini/Antigravity, OpenCode, and OpenRouter across Studio, Build, and Review.
+- **Anti-sycophancy & simplicity built into the harness:** built-in *"Deeper, not bigger"* framing, external verification oracles, cross-family Axiomatic Design Matrix challenge passes, and TigerStyle safety/simplicity PR audits.
+- **First-class Context Engine:** interactive `/context` grid inspector, `context-mode` output isolation, cache-aware epoch pruning, and deterministic DB-compiled handoffs (*"Compile, Don't Compact"*).
+- **Visual Intent-First Review:** Diffmap-style PR walkthroughs (interactive architecture diagrams linked directly to code hunks) alongside cross-model verdicts and Playwright/DevTools runtime checks.
+- **GitHub-native & collaboration-ready:** real local git repos, isolated worktrees, real GitHub PRs & CI, and approved Blueprint docs synced cleanly into `.assembly-line/`.
 
 ## Requirements
-- macOS with Node 26 or newer
-- Claude Code CLI, signed in with your Claude subscription (`claude auth status` should show `claude.ai`)
-- A ChatGPT Plus or Pro account. You sign in from inside the app.
+- Node.js 22.18+ (tested on Node 26 with built-in `node:sqlite`)
+- Git + GitHub CLI (`gh`) for PR/CI automation
+- Any supported agent CLI (**Claude Code**, **Codex CLI**, **Antigravity / Gemini CLI**, **OpenCode**) and/or API keys via `pi-ai` (Anthropic, OpenAI, Google, OpenRouter, Ollama)
 
-## Run it
+## Quick Start
 ```sh
 npm install
 npm run build:web
-npm start            # → http://127.0.0.1:4317/
+npm start              # → http://127.0.0.1:4317/
 ```
-The app is reachable only from this Mac (127.0.0.1). Data lives in `~/Library/Application Support/AssemblyLine`, and ChatGPT tokens are stored in the macOS Keychain under "AssemblyLine".
 
-Open **Providers** in the sidebar and choose **Sign in with ChatGPT**. Claude works through your existing Claude Code login.
-
-> In ChatGPT → Settings → Usage, keep "let apps use credits after the limit" **off** so this app can never spend money. You can also cap the share of your weekly usage it may use.
-
-## Everyday use
-- **Structure.** Projects contain **groups**: persistent chats with chosen participants. Groups contain **discussions**: bounded sessions that start with fresh model sessions and the project briefing. A new discussion asks for a topic; left empty, it is named with the date and time.
-- **Addressing.** Use `@GPT`, `@Claude` or `@all`. A message that starts with @mentions goes only to those participants. With no mention, the "To" chip shows who will get it.
-- **Modes** (the menu in the header):
-  - **Reply only when asked:** agents' questions to each other wait for your click.
-  - **Automatic, up to N turns:** agents can ask each other, up to N automatic turns.
-  - **Until they settle:** continues until every agent marks [settled], one needs you, or the ceiling is reached.
-
-  All limits are enforced by the app.
-- **While models work**, one line above the composer shows who is replying, who is next, the automatic-turn count, and Stop.
-- **Documents.** Each discussion has one living document for its spec or plan. The models write and edit it directly and summarise their changes in the chat. Each change becomes a draft version (the chips under messages open the diff). You approve versions, and the document highlights everything changed since the last approved version, with undo per change.
-- **Finish.** The Finish button writes the wrap-up, then shows a review sheet: the document version and the proposed decisions, open questions and disagreements, all pre-ticked. "Approve selected & end" closes the discussion. `/wrap` writes a wrap-up mid-discussion without ending it.
-- **Review tab.** Everything waiting for your approval across the project.
-- **Participants.** Click an avatar to change its model, effort or role, for this discussion or always.
-- **Skills.** Type `/product-discovery`, `/architecture-review`, `/critical-review` or `/spec-finalization` in a message; models can also activate a skill themselves. Your own skills go in `~/Library/Application Support/AssemblyLine/skills/<name>/SKILL.md`.
-- **No guessing.** The app uses explicit rules only. It never infers intent from your wording, never matches text by similarity, and never parses free-form model output into decisions.
+Try it immediately with deterministic fake providers (zero API/subscription usage):
+```sh
+npm run dev:demo       # → http://127.0.0.1:4317/ with pre-seeded demo project
+```
 
 ## Development
 ```sh
-npm test             # all tests, fake providers only (no subscription usage)
-npm run typecheck && npm run typecheck:web
-npm run dev:fake     # UI against scripted fake providers on :4318
-node scripts/live-check.ts --yes   # small, capped live check against your real subscriptions
+npm test               # full unit + integration + axiomatic-design test suite
+npm run typecheck      # server, packages, and web TypeScript checks
+npm run build:web      # production Vite bundle
 ```
+
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the Axiomatic Design Matrix, Dual-Tier Runtime, and Context Engine details.

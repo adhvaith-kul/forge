@@ -1,0 +1,1549 @@
+import {
+  ArchitectureDraftSchema,
+  ChallengeReportSchema,
+  CouplingStatusSchema,
+  DeepenAnalysisSchema,
+  InboxOptionSchema,
+  InvariantError,
+  OpenQuestionSchema,
+  PIPELINE_LIMITS,
+  ScopeBriefSchema,
+  SecondOpinionSchema,
+  TaskTrackSchema,
+  assert,
+  assertMemoryWithinCap,
+  type ArchitectureDraft,
+  type BlueprintDoc,
+  type BlueprintKind,
+  type ChallengeReport,
+  type DeepenAnalysis,
+  type Initiative,
+  type InitiativePhase,
+  type InitiativePlanPatch,
+  type MockupScreen,
+  type Project,
+  type ProposedTask,
+  type ProviderKind,
+  type RailUpdateMeta,
+  type ScopeBrief,
+  type SecondOpinion,
+  type SimplicityCut,
+  type StudioMessage,
+  type Task,
+  type TaskTrack,
+  type TurnReceipt,
+} from '#shared';
+import { estimateTokens, type ContextEngine } from '#context';
+import { readRepoBlueprintFiles, writeBlueprintToRepo } from '#git';
+import type { RuntimeRegistry, RuntimeTurnResult } from '#runtime';
+import type { Store } from '#store';
+import { z } from 'zod';
+import {
+  ARCHITECTURE_DRAFT_PROMPT,
+  AXIOMATIC_CHALLENGE_PROMPT,
+  DEEPEN_PROMPT,
+  ROLE_PROMPTS,
+  SCOPE_BRIEF_PROMPT,
+  SECOND_OPINION_PROMPT,
+} from './prompts.ts';
+
+type StudioRole = 'pm' | 'architect' | 'designer';
+
+/** Who answers an un-mentioned chat message in each phase. */
+const PHASE_LEAD: Record<InitiativePhase, StudioRole> = {
+  scope: 'pm',
+  architecture: 'architect',
+  design: 'designer',
+  build: 'architect',
+};
+
+/** Hard caps on what one structured call may raise into the Inbox (TigerStyle: nothing unbounded). */
+/** The Scope Brief always covers these six bases (directions, flaws, OSS, priorities, assumptions, open questions). */
+const SCOPE_BASES_COUNT = 6;
+const MAX_SCOPE_DECISIONS = 4;
+const MAX_SECOND_OPINION_DECISIONS = 3;
+/** Most recent chat messages a specialist sees. */
+const MAX_HISTORY_MESSAGES = 16;
+
+function extractJsonObject(raw: string): unknown {
+  const trimmed = raw.trim();
+  const fenced = /```(?:json)?\s*([\s\S]*?)```/i.exec(trimmed);
+  const candidate = fenced?.[1]?.trim() ?? trimmed;
+  const start = candidate.indexOf('{');
+  const end = candidate.lastIndexOf('}');
+  if (start >= 0 && end > start) {
+    return JSON.parse(candidate.slice(start, end + 1));
+  }
+  return JSON.parse(candidate);
+}
+
+function asRecord(value: unknown): Record<string, unknown> {
+  assert(typeof value === 'object' && value !== null && !Array.isArray(value), 'MODEL_OUTPUT_INVALID', 'Model output must be a JSON object');
+  return value as Record<string, unknown>;
+}
+
+function asArray(value: unknown): unknown[] {
+  return Array.isArray(value) ? value : [];
+}
+
+/** Lowercase kebab id; falls back to `${prefix}-${n}` when nothing usable remains. Deduped within `taken`. */
+function normalizeId(raw: unknown, prefix: string, index: number, taken: Set<string>): string {
+  const base =
+    String(typeof raw === 'string' ? raw : '')
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]+/g, '-')
+      .replace(/^[-_]+|[-_]+$/g, '')
+      .slice(0, 40) || `${prefix}-${index + 1}`;
+  let id = base;
+  for (let n = 2; taken.has(id); n++) id = `${base}-${n}`;
+  taken.add(id);
+  return id;
+}
+
+function formatTokens(n: number): string {
+  return n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n);
+}
+
+function slugify(text: string): string {
+  return (
+    text
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 60) || 'initiative'
+  );
+}
+
+function bullets(items: readonly string[]): string {
+  return items.map((i) => `- ${i}`).join('\n');
+}
+
+function plural(n: number, noun: string): string {
+  return `${n} ${noun}${n === 1 ? '' : 's'}`;
+}
+
+/**
+ * The conversational reply a structured phase call returns in `chatReply`. It is what the Studio chat shows;
+ * the structured fields fill the right rail. Empty, missing, or non-string falls back to the call's own summary.
+ */
+function chatReplyOf(raw: Record<string, unknown>, fallback: string): string {
+  const reply = typeof raw.chatReply === 'string' ? raw.chatReply.trim() : '';
+  return (reply || fallback).slice(0, PIPELINE_LIMITS.maxLongText);
+}
+
+/** Builds the per-turn usage & activity receipt stored on every agent StudioMessage. */
+export function buildTurnReceipt(result: RuntimeTurnResult, sessionId: string, note?: string): TurnReceipt {
+  return {
+    provider: result.provider,
+    model: result.model,
+    tier: result.tier,
+    sessionId,
+    inputTokens: Math.max(0, Math.round(result.usage.inputTokens)),
+    outputTokens: Math.max(0, Math.round(result.usage.outputTokens)),
+    cacheReadTokens: Math.max(0, Math.round(result.usage.cacheReadTokens)),
+    costUsd: Math.max(0, result.usage.costUsd),
+    durationMs: Math.max(0, Math.round(result.durationMs)),
+    toolsUsed: [...new Set(result.toolCalls.map((t) => t.name))],
+    ...(note ? { note } : {}),
+  };
+}
+
+/** Markdown rendering of a Scope Brief, carried forward as context to later phases (the chat shows `chatReply`, not this). */
+export function renderScopeBrief(brief: ScopeBrief): string {
+  const sections: string[] = [`### Scope\n${brief.summary}`];
+  if (brief.directions.length) sections.push(`**Directions**\n${bullets(brief.directions)}`);
+  if (brief.flaws.length) sections.push(`**Flaws & blind spots**\n${bullets(brief.flaws)}`);
+  sections.push(
+    `**Open-source check**\n${brief.ossTools.length ? bullets(brief.ossTools.map((t) => `${t.name}: ${t.why}`)) : '- None worth adding.'}`,
+  );
+  sections.push(`**v1**\n${bullets(brief.priorities.v1)}`);
+  if (brief.priorities.defer.length) sections.push(`**Deferred**\n${bullets(brief.priorities.defer)}`);
+  if (brief.assumptions.length) sections.push(`**Assumptions**\n${bullets(brief.assumptions)}`);
+  if (brief.openQuestions.length) {
+    sections.push(
+      `**Open questions**\n${bullets(brief.openQuestions.map((q) => `${q.question}${q.decisionId ? ' (Decision in Inbox)' : ''}`))}`,
+    );
+  }
+  return sections.join('\n\n');
+}
+
+/**
+ * The locked spec written to `.assembly-line/`: the architect's markdown plus the user's current
+ * Verification, enabled build modules, and simplicity-cut toggles. Deterministic in the draft.
+ */
+export function composeSpecMarkdown(draft: ArchitectureDraft): string {
+  const parts = [draft.specMarkdown.trim(), `## Verification\n${draft.verification}`];
+  const enabled = draft.proposedTasks.filter((t) => t.enabled);
+  if (enabled.length) {
+    parts.push(
+      `## Build Modules\n${bullets(enabled.map((t) => `${t.moduleTag ? `[${t.moduleTag}] ` : ''}${t.title}${t.verification ? ` (verify: ${t.verification})` : ''}`))}`,
+    );
+  }
+  const applied = draft.simplicityCuts.filter((c) => c.applied);
+  if (applied.length) parts.push(`## Simplicity Cuts (out of scope)\n${bullets(applied.map((c) => (c.rationale ? `${c.text} (${c.rationale})` : c.text)))}`);
+  // An architect cut the user restored is back in scope; an un-applied Second Opinion cut is only a suggestion.
+  const restored = draft.simplicityCuts.filter((c) => !c.applied && c.source === 'architect');
+  if (restored.length) parts.push(`## Restored (back in scope)\n${bullets(restored.map((c) => c.text))}`);
+  return parts.join('\n\n');
+}
+
+/** Proposed tasks must have unique ids and depend only on EARLIER tasks (lower-triangular build order). */
+export function assertProposedTaskOrder(tasks: readonly ProposedTask[]): void {
+  const seen = new Set<string>();
+  for (const t of tasks) {
+    assert(!seen.has(t.id), 'ARCH_TASK_DUPLICATE', `Duplicate proposed task id "${t.id}"`);
+    for (const dep of t.dependsOn) {
+      assert(seen.has(dep), 'ARCH_TASK_ORDER', `Task "${t.id}" depends on "${dep}", which is not an earlier task`);
+    }
+    seen.add(t.id);
+  }
+}
+
+function assertUniqueCutIds(cuts: readonly SimplicityCut[]): void {
+  const ids = new Set(cuts.map((c) => c.id));
+  assert(ids.size === cuts.length, 'ARCH_CUT_DUPLICATE', 'Simplicity cut ids must be unique');
+}
+
+const SecondOpinionOutputSchema = z.object({
+  summary: z.string().trim().min(1).max(PIPELINE_LIMITS.maxText),
+  couplingStatus: CouplingStatusSchema,
+  couplingRisks: z.array(z.string()).max(PIPELINE_LIMITS.maxItems).default([]),
+  hiddenAssumptions: z.array(z.string()).max(PIPELINE_LIMITS.maxItems).default([]),
+  simplicityCuts: z
+    .array(z.object({ id: z.unknown().optional(), text: z.string().trim().min(1), rationale: z.string().default('') }))
+    .max(PIPELINE_LIMITS.maxItems)
+    .default([]),
+  decisions: z
+    .array(
+      z.object({
+        id: z.unknown().optional(),
+        question: z.string().trim().min(1).max(PIPELINE_LIMITS.maxText),
+        options: z.array(InboxOptionSchema).max(PIPELINE_LIMITS.maxOptions).default([]),
+      }),
+    )
+    .max(PIPELINE_LIMITS.maxItems)
+    .default([]),
+});
+
+export interface StudioHooks {
+  onDelta?: (projectId: string, initiativeId: string, authorId: string, delta: string) => void;
+  onMessage?: (projectId: string, initiativeId: string, msg: StudioMessage) => void;
+  onInitiativeUpdated?: (projectId: string, initiativeId: string) => void;
+  onBlueprintUpdated?: (projectId: string, docId: string) => void;
+  onInboxUpdated?: (projectId: string) => void;
+  onContextUpdated?: (projectId: string, sessionId: string) => void;
+}
+
+/** Per-turn MCP endpoint for Tier 2 Studio agents (structurally the server's factory; studio never imports it). */
+export type StudioMcpSessionFactory = (req: { projectId: string; initiativeId: string; actor: string }) => {
+  url: string;
+  token: string;
+  close: () => void;
+};
+
+/** Blueprint kinds that are written straight to git on save, so saving them IS the human's approval. */
+const SYNC_ON_SAVE_KINDS: ReadonlySet<BlueprintKind> = new Set<BlueprintKind>(['memory', 'map', 'decisions']);
+
+/** Repo sync must never hide an invariant violation; only a not-yet-created repo dir (demo mode) is tolerated. */
+function tolerateMissingRepo(fn: () => void): void {
+  try {
+    fn();
+  } catch (err) {
+    if (err instanceof InvariantError) throw err;
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return;
+    throw err;
+  }
+}
+
+export class StudioService {
+  private readonly store: Store;
+  private readonly runtime: RuntimeRegistry;
+  private readonly context: ContextEngine;
+  private readonly hooks: StudioHooks;
+  private readonly getApiKeys: () => Partial<Record<string, string>>;
+  private readonly createMcpSession?: StudioMcpSessionFactory;
+
+  constructor(deps: {
+    store: Store;
+    runtime: RuntimeRegistry;
+    context: ContextEngine;
+    hooks?: StudioHooks;
+    getApiKeys?: () => Partial<Record<string, string>>;
+    /** Provided by the server so Tier 2 ACP Studio agents get the Assembly Line MCP tools. */
+    createMcpSession?: StudioMcpSessionFactory;
+  }) {
+    this.store = deps.store;
+    this.runtime = deps.runtime;
+    this.context = deps.context;
+    this.hooks = deps.hooks ?? {};
+    this.getApiKeys = deps.getApiKeys ?? (() => ({}));
+    this.createMcpSession = deps.createMcpSession;
+  }
+
+  private resolveRole(
+    projectId: string,
+    role: 'pm' | 'architect' | 'designer',
+  ): { provider: ProviderKind; model: string } {
+    const project = this.store.getProject(projectId);
+    const configured = project?.settings.roles?.[role];
+    if (configured) return configured;
+    return { provider: 'fake', model: 'fake-studio-v2' };
+  }
+
+  private pickCrossFamilyChallenger(
+    projectId: string,
+    leadProvider: ProviderKind,
+  ): { provider: ProviderKind; model: string } {
+    const leadFamily = this.runtime.familyOf(leadProvider);
+    const project = this.store.getProject(projectId);
+    const roles = project?.settings.roles ?? {};
+    for (const key of ['architect', 'reviewer', 'pm', 'designer']) {
+      const cfg = roles[key];
+      if (cfg && this.runtime.familyOf(cfg.provider) !== leadFamily) {
+        return cfg;
+      }
+    }
+    return this.resolveRole(projectId, 'architect');
+  }
+
+  createInitiative(input: { projectId: string; title: string; intent: string; hasUi?: boolean; createdBy?: string }): Initiative {
+    const initiative = this.store.createInitiative(input);
+    this.store.appendStudioMessage({
+      projectId: input.projectId,
+      initiativeId: initiative.id,
+      authorId: input.createdBy ?? 'human:local',
+      authorKind: 'human',
+      authorName: 'Founder',
+      text: input.intent,
+      meta: { phase: initiative.phase },
+    });
+    this.hooks.onInitiativeUpdated?.(input.projectId, initiative.id);
+    return initiative;
+  }
+
+  /** Post a message to an Initiative and run the targeted Studio specialist(s). */
+  async sendMessage(input: {
+    initiativeId: string;
+    text: string;
+    targets?: Array<'pm' | 'architect' | 'designer'>;
+    authorId?: string;
+    authorName?: string;
+  }): Promise<{ userMessage: StudioMessage; replies: StudioMessage[] }> {
+    const initiative = this.store.getInitiative(input.initiativeId);
+    assert(initiative, 'INITIATIVE_NOT_FOUND', `Initiative ${input.initiativeId} not found`);
+    const project = this.store.getProject(initiative.projectId);
+    assert(project, 'PROJECT_NOT_FOUND', `Project ${initiative.projectId} not found`);
+
+    const userMessage = this.store.appendStudioMessage({
+      projectId: project.id,
+      initiativeId: initiative.id,
+      authorId: input.authorId ?? 'human:local',
+      authorKind: 'human',
+      authorName: input.authorName ?? 'Founder',
+      text: input.text.trim(),
+      meta: { phase: initiative.phase },
+    });
+    this.hooks.onMessage?.(project.id, initiative.id, userMessage);
+
+    // Explicit targets, else @mentions, else the current phase's lead.
+    const resolvedTargets = input.targets?.length
+      ? input.targets
+      : this.parseMentions(input.text, PHASE_LEAD[initiative.phase]);
+
+    const replies: StudioMessage[] = [];
+    for (const role of resolvedTargets) {
+      const reply = await this.runSpecialistTurn(project.id, initiative, role);
+      replies.push(reply);
+    }
+
+    return { userMessage, replies };
+  }
+
+  private parseMentions(text: string, fallback: StudioRole): StudioRole[] {
+    const found: Array<'pm' | 'architect' | 'designer'> = [];
+    if (/@all\b/i.test(text)) return ['pm', 'architect', 'designer'];
+    if (/@pm\b/i.test(text)) found.push('pm');
+    if (/@(architect|arch|tl)\b/i.test(text)) found.push('architect');
+    if (/@(designer|design)\b/i.test(text)) found.push('designer');
+    return found.length > 0 ? found : [fallback];
+  }
+
+  private async runSpecialistTurn(
+    projectId: string,
+    initiative: Initiative,
+    role: 'pm' | 'architect' | 'designer',
+  ): Promise<StudioMessage> {
+    const project = this.store.getProject(projectId)!;
+    const { provider, model } = this.resolveRole(projectId, role);
+    const tier = this.runtime.tierOf(provider);
+
+    let session = this.context.ensureSession({
+      projectId,
+      agentRole: `studio:${role}`,
+      scopeType: 'initiative',
+      scopeId: initiative.id,
+      provider,
+      model,
+      tier,
+      handoffThreshold: project.settings.handoffThreshold,
+    });
+
+    // Proactive "Compile, Don't Compact" rotation before window gets bloated
+    if (this.context.shouldAutoRotate(session.id)) {
+      this.context.rotateHandoff(session.id);
+      session = this.store.getSession(session.id)!;
+      this.hooks.onContextUpdated?.(projectId, session.id);
+    }
+    // Tier 2: resume the CLI's own session if we have one (cleared by every handoff rotation).
+    const resumeExternal = tier === 'managed_cli' && session.externalSessionId ? session.externalSessionId : undefined;
+    // Otherwise feed the epoch's compiled handoff brief + working/pruned items (conversation comes from history).
+    const epochContext = resumeExternal
+      ? null
+      : this.context.buildEpochContext(session.id, { excludeCategories: ['system', 'conversation'] });
+
+    // The initiative's own docs are being co-authored here (drafts visible); every other doc is
+    // read from its APPROVED snapshot only.
+    const ownDocs = this.store.listBlueprintDocs(projectId).filter((d) => d.initiativeId === initiative.id && d.kind !== 'memory');
+    const approvedDocs = this.store.listApprovedBlueprintDocs(projectId);
+    const memoryDoc = approvedDocs.find((d) => d.kind === 'memory');
+    const ownIds = new Set(ownDocs.map((d) => d.id));
+    const visibleDocs = [...ownDocs, ...approvedDocs.filter((d) => d.kind !== 'memory' && !ownIds.has(d.id))];
+
+    const carried = this.carryForward(initiative, this.store.listStudioMessages(initiative.id));
+    const systemPrompt = [
+      ROLE_PROMPTS[role],
+      `## Initiative: ${initiative.title} (phase: ${initiative.phase})\nIntent: ${initiative.intent}`,
+      initiative.scopeBrief
+        ? `## ${initiative.phase === 'scope' ? 'Current' : 'Locked'} Scope Brief\n${renderScopeBrief(initiative.scopeBrief)}`
+        : '',
+      initiative.verificationOracle ? `## Verification\n${initiative.verificationOracle}` : '',
+      memoryDoc?.content ? `## Project Memory (.assembly-line/memory.md)\n${memoryDoc.content}` : '',
+      visibleDocs.length
+        ? `## Blueprint Documents\n${visibleDocs.map((d) => `### [${d.kind}] ${d.title} (v${d.version}${ownIds.has(d.id) ? ', this initiative' : ', approved'})\n${d.content.slice(0, 2000)}`).join('\n\n')}`
+        : '',
+      epochContext?.text ? `## Carried-Over Working Context\n${epochContext.text}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+
+    const runtimeMessages = carried.messages.slice(-MAX_HISTORY_MESSAGES).map((m) => ({
+      role: (m.authorKind === 'human' ? 'user' : 'assistant') as 'user' | 'assistant',
+      content: `[${m.authorName}${m.role ? ` (${m.role})` : ''}]: ${m.text}`,
+    }));
+
+    const authorId = `agent:${role}`;
+    const mcp =
+      this.createMcpSession && tier === 'managed_cli'
+        ? this.createMcpSession({ projectId, initiativeId: initiative.id, actor: authorId })
+        : undefined;
+    let result: Awaited<ReturnType<RuntimeRegistry['runTurn']>>;
+    try {
+      result = await this.runtime.runTurn({
+        provider,
+        model,
+        systemPrompt,
+        messages: runtimeMessages,
+        cwd: project.repoPath,
+        // Studio specialists discuss; they never mutate the founder's checkout.
+        permissionPolicy: 'read_only',
+        externalSessionId: resumeExternal,
+        mcpServerUrl: mcp?.url,
+        mcpBearerToken: mcp?.token,
+        apiKeys: this.getApiKeys(),
+        tools: [
+          {
+            name: 'context_query',
+            description: 'Query vaulted outputs or search stored context without bloating the window.',
+            parameters: {
+              type: 'object',
+              properties: {
+                handle: { type: 'string' },
+                query: { type: 'string' },
+                startLine: { type: 'number' },
+                endLine: { type: 'number' },
+              },
+            },
+            execute: (args) =>
+              this.context.vault.query(projectId, {
+                handle: typeof args.handle === 'string' ? args.handle : undefined,
+                query: typeof args.query === 'string' ? args.query : undefined,
+                startLine: typeof args.startLine === 'number' ? args.startLine : undefined,
+                endLine: typeof args.endLine === 'number' ? args.endLine : undefined,
+              }),
+          },
+          {
+            name: 'request_decision',
+            description: 'Surface a genuine product/architecture fork to the Sacred Inbox instead of guessing silently.',
+            parameters: {
+              type: 'object',
+              properties: {
+                title: { type: 'string' },
+                body: { type: 'string' },
+                options: {
+                  type: 'array',
+                  items: {
+                    type: 'object',
+                    properties: {
+                      id: { type: 'string' },
+                      label: { type: 'string' },
+                      consequence: { type: 'string' },
+                      recommended: { type: 'boolean' },
+                    },
+                    required: ['id', 'label', 'consequence'],
+                  },
+                },
+              },
+              required: ['title', 'body', 'options'],
+            },
+            execute: (args) => {
+              const options = InboxOptionSchema.array().max(6).safeParse(args.options ?? []);
+              assert(options.success, 'DECISION_BAD_OPTIONS', 'options must be [{ id, label, consequence, recommended? }] (max 6)');
+              const item = this.store.createInboxItem({
+                projectId,
+                kind: 'decision',
+                title: String(args.title ?? 'Decision needed').slice(0, 200),
+                body: String(args.body ?? '').slice(0, 8_000),
+                entityType: 'initiative',
+                entityId: initiative.id,
+                options: options.data,
+                requestedBy: authorId,
+              });
+              this.hooks.onInboxUpdated?.(projectId);
+              return `Created Inbox decision ${item.id}: ${item.title}`;
+            },
+          },
+        ],
+        onTextDelta: (delta) => this.hooks.onDelta?.(projectId, initiative.id, authorId, delta),
+      });
+    } finally {
+      mcp?.close();
+    }
+    if (result.externalSessionId) {
+      this.store.updateSession(session.id, { externalSessionId: result.externalSessionId });
+    }
+
+    // Record exact context accounting for the /context visual grid
+    const existingItems = this.store.listContextItems(session.id, session.epoch);
+    if (existingItems.length === 0) {
+      this.context.recordItem({
+        sessionId: session.id,
+        category: 'system',
+        label: `Role Prompt (${role.toUpperCase()})`,
+        content: ROLE_PROMPTS[role],
+        pinned: true,
+      });
+      if (memoryDoc?.content) {
+        this.context.recordItem({
+          sessionId: session.id,
+          category: 'blueprint',
+          label: 'Project Memory (.assembly-line/memory.md)',
+          content: memoryDoc.content,
+          pinned: true,
+        });
+      }
+    }
+    this.context.recordItem({
+      sessionId: session.id,
+      category: 'conversation',
+      label: `${role.toUpperCase()} reply`,
+      content: result.text,
+    });
+    this.hooks.onContextUpdated?.(projectId, session.id);
+
+    this.store.recordObs({
+      projectId,
+      sessionId: session.id,
+      kind: 'turn',
+      provider: result.provider,
+      model: result.model,
+      inputTokens: result.usage.inputTokens,
+      outputTokens: result.usage.outputTokens,
+      cacheReadTokens: result.usage.cacheReadTokens,
+      cacheWriteTokens: result.usage.cacheWriteTokens,
+      costUsd: result.usage.costUsd,
+      durationMs: result.durationMs,
+      meta: { scope: 'studio', role, initiativeId: initiative.id },
+    });
+
+    const names: Record<StudioRole, string> = {
+      pm: 'Product Lead',
+      architect: 'Architect',
+      designer: 'Designer',
+    };
+
+    const msg = this.store.appendStudioMessage({
+      projectId,
+      initiativeId: initiative.id,
+      authorId,
+      authorKind: 'agent',
+      authorName: names[role],
+      role,
+      provider: result.provider,
+      model: result.model,
+      text: result.text,
+      meta: {
+        phase: initiative.phase,
+        sessionId: session.id,
+        usage: result.usage,
+        receipt: buildTurnReceipt(result, session.id, carried.note),
+      },
+    });
+    this.hooks.onMessage?.(projectId, initiative.id, msg);
+    return msg;
+  }
+
+  // -------------------------------------------------------------------------
+  // Pipeline: Scope → Architecture (+ optional Second Opinion) → UI/UX → Build
+  // -------------------------------------------------------------------------
+
+  /**
+   * Phase context slimming. In Scope the whole transcript is live. Once a Scope Brief exists and the
+   * initiative has moved on, the brief replaces discovery: only this phase's messages are carried.
+   */
+  private carryForward(
+    initiative: Initiative,
+    history: StudioMessage[],
+  ): { messages: StudioMessage[]; note?: string } {
+    if (initiative.phase === 'scope' || !initiative.scopeBrief) return { messages: history };
+    const kept = history.filter((m) => m.meta.phase === initiative.phase);
+    const dropped = history.length - kept.length;
+    if (dropped === 0) return { messages: kept };
+    const droppedTokens = history
+      .filter((m) => m.meta.phase !== initiative.phase)
+      .reduce((sum, m) => sum + estimateTokens(m.text), 0);
+    return {
+      messages: kept,
+      note: `Carried forward locked Scope Brief · dropped ${dropped} earlier messages (~${formatTokens(droppedTokens)} tokens)`,
+    };
+  }
+
+  /** Messages from the Scope phase (or with no phase: pre-pipeline data), i.e. the discovery transcript. */
+  private discoveryMessages(initiativeId: string): StudioMessage[] {
+    return this.store
+      .listStudioMessages(initiativeId)
+      .filter((m) => m.meta.phase === undefined || m.meta.phase === 'scope');
+  }
+
+  /**
+   * One structured, fresh-context call (no resumed CLI session, no tools): records /context accounting
+   * and observability, and returns the result plus the session id for the receipt.
+   */
+  private async runStructuredTurn(input: {
+    project: Project;
+    initiative: Initiative;
+    agentRole: string;
+    /** Author id the streamed deltas (and the resulting message) belong to, e.g. `agent:architect`. */
+    authorId: string;
+    provider: ProviderKind;
+    model: string;
+    systemPrompt: string;
+    userContent: string;
+    inputLabel: string;
+    obsKind: 'turn' | 'review';
+    obsMeta: Record<string, unknown>;
+  }): Promise<{ result: RuntimeTurnResult; sessionId: string }> {
+    const { project, initiative } = input;
+    const tier = this.runtime.tierOf(input.provider);
+    let session = this.context.ensureSession({
+      projectId: project.id,
+      agentRole: input.agentRole,
+      scopeType: 'initiative',
+      scopeId: initiative.id,
+      provider: input.provider,
+      model: input.model,
+      tier,
+      handoffThreshold: project.settings.handoffThreshold,
+    });
+    if (this.context.shouldAutoRotate(session.id)) {
+      this.context.rotateHandoff(session.id);
+      session = this.store.getSession(session.id)!;
+    }
+
+    const result = await this.runtime.runTurn({
+      provider: input.provider,
+      model: input.model,
+      systemPrompt: input.systemPrompt,
+      messages: [{ role: 'user', content: input.userContent }],
+      cwd: project.repoPath,
+      permissionPolicy: 'read_only',
+      apiKeys: this.getApiKeys(),
+      onTextDelta: (delta) => this.hooks.onDelta?.(project.id, initiative.id, input.authorId, delta),
+    });
+
+    if (this.store.listContextItems(session.id, session.epoch).length === 0) {
+      this.context.recordItem({ sessionId: session.id, category: 'system', label: 'Phase prompt', content: input.systemPrompt, pinned: true });
+    }
+    this.context.recordItem({ sessionId: session.id, category: 'blueprint', label: input.inputLabel, content: input.userContent });
+    this.context.recordItem({ sessionId: session.id, category: 'conversation', label: `${input.agentRole} output`, content: result.text });
+    this.hooks.onContextUpdated?.(project.id, session.id);
+
+    this.store.recordObs({
+      projectId: project.id,
+      sessionId: session.id,
+      kind: input.obsKind,
+      provider: result.provider,
+      model: result.model,
+      inputTokens: result.usage.inputTokens,
+      outputTokens: result.usage.outputTokens,
+      cacheReadTokens: result.usage.cacheReadTokens,
+      cacheWriteTokens: result.usage.cacheWriteTokens,
+      costUsd: result.usage.costUsd,
+      durationMs: result.durationMs,
+      meta: { scope: 'studio', initiativeId: initiative.id, ...input.obsMeta },
+    });
+    return { result, sessionId: session.id };
+  }
+
+  private requireOpenInitiative(initiativeId: string): { initiative: Initiative; project: Project } {
+    const initiative = this.store.getInitiative(initiativeId);
+    assert(initiative, 'INITIATIVE_NOT_FOUND', `Initiative ${initiativeId} not found`);
+    const project = this.store.getProject(initiative.projectId);
+    assert(project, 'PROJECT_NOT_FOUND', `Project ${initiative.projectId} not found`);
+    assert(initiative.phase !== 'build', 'INITIATIVE_LOCKED', 'Initiative is approved and in Build; its plan is locked');
+    return { initiative, project };
+  }
+
+  /** Approved memory + codebase map: the raw project ground truth every structured phase starts from. */
+  private projectGroundTruth(projectId: string): string {
+    return this.store
+      .listApprovedBlueprintDocs(projectId)
+      .filter((d) => d.kind === 'memory' || d.kind === 'map')
+      .map((d) => `## ${d.title} (.assembly-line/${d.kind}.md)\n${d.content.slice(0, 4_000)}`)
+      .join('\n\n');
+  }
+
+  private raiseDecision(input: {
+    projectId: string;
+    initiativeId: string;
+    title: string;
+    body: string;
+    options: Array<z.infer<typeof InboxOptionSchema>>;
+    requestedBy: string;
+  }): string {
+    const item = this.store.createInboxItem({
+      projectId: input.projectId,
+      kind: 'decision',
+      title: input.title.slice(0, 200),
+      body: input.body.slice(0, 8_000),
+      entityType: 'initiative',
+      entityId: input.initiativeId,
+      options: input.options,
+      requestedBy: input.requestedBy,
+    });
+    return item.id;
+  }
+
+  /** Dismisses still-open Inbox decisions this initiative raised earlier (they are superseded by a redraft). */
+  private dismissSuperseded(decisionIds: ReadonlyArray<string | null>): void {
+    for (const id of decisionIds) {
+      if (!id) continue;
+      if (this.store.getInboxItem(id)?.status === 'open') {
+        this.store.resolveInboxItem(id, { status: 'dismissed', note: 'Superseded by a newer draft', resolvedBy: 'system' });
+      }
+    }
+  }
+
+  /** Phase 1: one call producing a Scope Brief that covers all six ideation bases. */
+  async draftScope(initiativeId: string): Promise<{ initiative: Initiative; brief: ScopeBrief; message: StudioMessage }> {
+    const { initiative, project } = this.requireOpenInitiative(initiativeId);
+    const { provider, model } = this.resolveRole(project.id, 'pm');
+
+    const transcript = this.discoveryMessages(initiative.id)
+      .slice(-MAX_HISTORY_MESSAGES)
+      .map((m) => `[${m.authorName}]: ${m.text}`)
+      .join('\n\n');
+    const userContent = [
+      `# Initiative: ${initiative.title}`,
+      `Intent: ${initiative.intent}`,
+      initiative.verificationOracle ? `Verification so far: ${initiative.verificationOracle}` : '',
+      initiative.scopeBrief ? `## Previous Scope Brief (refine it)\n${renderScopeBrief(initiative.scopeBrief)}` : '',
+      transcript ? `## Discovery transcript\n${transcript}` : '',
+      this.projectGroundTruth(project.id),
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+
+    const { result, sessionId } = await this.runStructuredTurn({
+      project,
+      initiative,
+      agentRole: 'studio:scope',
+      authorId: 'agent:pm',
+      provider,
+      model,
+      systemPrompt: SCOPE_BRIEF_PROMPT,
+      userContent,
+      inputLabel: 'Scope input: intent + discovery',
+      obsKind: 'turn',
+      obsMeta: { phase: 'scope', call: 'draft_scope' },
+    });
+
+    const raw = asRecord(extractJsonObject(result.text));
+    const questionIds = new Set<string>();
+    const parsed = ScopeBriefSchema.parse({
+      ...raw,
+      openQuestions: asArray(raw.openQuestions).map((q, i) => {
+        const rec = asRecord(q);
+        return OpenQuestionSchema.parse({ ...rec, id: normalizeId(rec.id, 'q', i, questionIds), decisionId: null });
+      }),
+      createdAt: new Date().toISOString(),
+      model: result.model,
+    });
+
+    // Questions that are real choices become clickable Inbox decisions (bounded); a redraft supersedes old ones.
+    this.dismissSuperseded(initiative.scopeBrief?.openQuestions.map((q) => q.decisionId) ?? []);
+    let raised = 0;
+    const brief: ScopeBrief = {
+      ...parsed,
+      openQuestions: parsed.openQuestions.map((q) => {
+        if (q.options.length < 2 || raised >= MAX_SCOPE_DECISIONS) return q;
+        raised++;
+        const decisionId = this.raiseDecision({
+          projectId: project.id,
+          initiativeId: initiative.id,
+          title: q.question,
+          body: q.why || `Raised by the Scope Brief for "${initiative.title}".`,
+          options: q.options,
+          requestedBy: 'agent:pm',
+        });
+        return { ...q, decisionId };
+      }),
+    };
+    if (raised > 0) this.hooks.onInboxUpdated?.(project.id);
+
+    const updated = this.store.updateInitiative(initiative.id, { scopeBrief: brief, phase: 'scope' })!;
+    const railUpdate: RailUpdateMeta = {
+      tab: 'scope',
+      label: 'Updated Scope',
+      detail: [`${SCOPE_BASES_COUNT} bases checked`, raised > 0 ? plural(raised, 'decision') : ''].filter(Boolean).join(' · '),
+    };
+    const message = this.store.appendStudioMessage({
+      projectId: project.id,
+      initiativeId: initiative.id,
+      authorId: 'agent:pm',
+      authorKind: 'agent',
+      authorName: 'Product Lead',
+      role: 'scope',
+      provider: result.provider,
+      model: result.model,
+      text: chatReplyOf(raw, brief.summary),
+      meta: { phase: 'scope', scopeBrief: brief, railUpdate, receipt: buildTurnReceipt(result, sessionId) },
+    });
+    this.hooks.onMessage?.(project.id, initiative.id, message);
+    this.hooks.onInitiativeUpdated?.(project.id, initiative.id);
+    return { initiative: updated, brief, message };
+  }
+
+  /**
+   * Phase 2: one call drafting the Architecture (depth, decoupling, applied simplicity cuts,
+   * Verification, proposed build tasks) from the locked Scope Brief only. With `secondOpinion: true`,
+   * exactly one more call runs a cross-family audit. Never any other hidden call.
+   */
+  async draftArchitecture(
+    initiativeId: string,
+    opts: { secondOpinion?: boolean } = {},
+  ): Promise<{ initiative: Initiative; draft: ArchitectureDraft; messages: StudioMessage[]; secondOpinion: SecondOpinion | null }> {
+    const { initiative, project } = this.requireOpenInitiative(initiativeId);
+    const { provider, model } = this.resolveRole(project.id, 'architect');
+
+    // Slim carry-forward: the brief replaces the discovery transcript.
+    const discovery = this.discoveryMessages(initiative.id);
+    const droppedTokens = discovery.reduce((sum, m) => sum + estimateTokens(m.text), 0);
+    const briefText = initiative.scopeBrief ? renderScopeBrief(initiative.scopeBrief) : '';
+    const decided = (initiative.scopeBrief?.openQuestions ?? []).flatMap((q) => {
+      const item = q.decisionId ? this.store.getInboxItem(q.decisionId) : undefined;
+      const choice = item?.chosenOption ? q.options.find((o) => o.id === item.chosenOption) : undefined;
+      return choice ? [`- ${q.question} → ${choice.label}`] : [];
+    });
+    const previous = initiative.architectureDraft;
+    const keepFromPrevious = previous
+      ? [
+          ...previous.simplicityCuts.filter((c) => !c.applied && c.source === 'architect').map((c) => `- Keep in scope (user restored): ${c.text}`),
+          ...previous.proposedTasks.filter((t) => !t.enabled).map((t) => `- Drop (user disabled): ${t.title}`),
+        ]
+      : [];
+    const userContent = [
+      `# Initiative: ${initiative.title}`,
+      `Intent: ${initiative.intent}`,
+      briefText
+        ? `## Locked Scope Brief\n${briefText}`
+        : initiative.deepen
+          ? `## Brief\n${initiative.deepen.rewrittenBrief}`
+          : '',
+      decided.length ? `## Decided\n${decided.join('\n')}` : '',
+      initiative.verificationOracle ? `## Verification so far\n${initiative.verificationOracle}` : '',
+      keepFromPrevious.length ? `## User edits to honor from the previous draft\n${keepFromPrevious.join('\n')}` : '',
+      `UI in scope: ${initiative.hasUi ? 'yes' : 'no'}`,
+      this.projectGroundTruth(project.id),
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+    const note = initiative.scopeBrief
+      ? `Carried forward locked Scope Brief (~${formatTokens(estimateTokens(briefText))} tokens) · dropped ${discovery.length} discovery messages (~${formatTokens(droppedTokens)} tokens)`
+      : `No Scope Brief · carried title + intent only · dropped ${discovery.length} discovery messages (~${formatTokens(droppedTokens)} tokens)`;
+
+    const { result, sessionId } = await this.runStructuredTurn({
+      project,
+      initiative,
+      agentRole: 'studio:architecture',
+      authorId: 'agent:architect',
+      provider,
+      model,
+      systemPrompt: ARCHITECTURE_DRAFT_PROMPT,
+      userContent,
+      inputLabel: initiative.scopeBrief ? 'Carried forward: locked Scope Brief' : 'Carried forward: intent',
+      obsKind: 'turn',
+      obsMeta: { phase: 'architecture', call: 'draft_architecture' },
+    });
+
+    const raw = asRecord(extractJsonObject(result.text));
+    const taskIds = new Set<string>();
+    const rawTasks = asArray(raw.proposedTasks).map((t) => asRecord(t));
+    // Map the model's ids to normalized ids first so dependsOn can be rewritten consistently.
+    const idMap = new Map<string, string>();
+    const normalizedTaskIds = rawTasks.map((t, i) => {
+      const id = normalizeId(t.id, 't', i, taskIds);
+      if (typeof t.id === 'string') idMap.set(t.id, id);
+      return id;
+    });
+    const cutIds = new Set<string>();
+    const draft = ArchitectureDraftSchema.parse({
+      ...raw,
+      proposedTasks: rawTasks.map((t, i) => ({
+        ...t,
+        id: normalizedTaskIds[i],
+        track: TaskTrackSchema.safeParse(t.track).success ? t.track : 'feature',
+        verification: typeof t.verification === 'string' ? t.verification : '',
+        dependsOn: asArray(t.dependsOn).map((d) => idMap.get(String(d)) ?? String(d)),
+        enabled: true,
+      })),
+      simplicityCuts: asArray(raw.simplicityCuts).map((c, i) => {
+        const rec = asRecord(c);
+        return { ...rec, id: normalizeId(rec.id, 'cut', i, cutIds), rationale: typeof rec.rationale === 'string' ? rec.rationale : '', applied: true, source: 'architect' };
+      }),
+      secondOpinion: null,
+      createdAt: new Date().toISOString(),
+      model: result.model,
+    });
+    assertProposedTaskOrder(draft.proposedTasks);
+
+    // A redraft supersedes the previous Second Opinion and its decisions.
+    if (previous?.secondOpinion) this.dismissSuperseded(this.secondOpinionDecisionIds(initiative.id));
+
+    const updated = this.store.updateInitiative(initiative.id, {
+      architectureDraft: draft,
+      verificationOracle: draft.verification,
+      phase: 'architecture',
+    })!;
+    this.syncLivingSpec(project, updated, draft);
+
+    const railUpdate: RailUpdateMeta = {
+      tab: 'spec',
+      label: 'Drafted Architecture',
+      detail: [
+        plural(draft.proposedTasks.length, 'task'),
+        `${plural(draft.simplicityCuts.length, 'cut')} applied`,
+        draft.couplingStatus === 'decoupled' ? 'Decoupled' : 'Coupled',
+      ].join(' · '),
+    };
+    const message = this.store.appendStudioMessage({
+      projectId: project.id,
+      initiativeId: initiative.id,
+      authorId: 'agent:architect',
+      authorKind: 'agent',
+      authorName: 'Architect',
+      role: 'architecture',
+      provider: result.provider,
+      model: result.model,
+      text: chatReplyOf(raw, draft.couplingSummary),
+      meta: { phase: 'architecture', architectureDraft: draft, railUpdate, receipt: buildTurnReceipt(result, sessionId, note) },
+    });
+    this.hooks.onMessage?.(project.id, initiative.id, message);
+    this.hooks.onInitiativeUpdated?.(project.id, initiative.id);
+
+    if (opts.secondOpinion !== true) return { initiative: updated, draft, messages: [message], secondOpinion: null };
+    const second = await this.runSecondOpinion(initiative.id);
+    return {
+      initiative: second.initiative,
+      draft: second.initiative.architectureDraft!,
+      messages: [message, second.message],
+      secondOpinion: second.secondOpinion,
+    };
+  }
+
+  private secondOpinionDecisionIds(initiativeId: string): string[] {
+    return this.store
+      .listStudioMessages(initiativeId)
+      .filter((m) => m.role === 'second_opinion')
+      .flatMap((m) => (Array.isArray(m.meta.decisionIds) ? (m.meta.decisionIds as unknown[]).filter((d): d is string => typeof d === 'string') : []));
+  }
+
+  /**
+   * One cross-family adversarial audit of the current Architecture draft. Appends new coupling risks,
+   * hidden assumptions, and simplicity cuts (`applied: false`, one click to Apply), and raises Inbox
+   * decisions for real forks and for coupling.
+   */
+  async runSecondOpinion(initiativeId: string): Promise<{ initiative: Initiative; secondOpinion: SecondOpinion; message: StudioMessage }> {
+    const { initiative, project } = this.requireOpenInitiative(initiativeId);
+    const draft = initiative.architectureDraft;
+    assert(draft, 'NO_ARCHITECTURE_DRAFT', 'Draft the Architecture before asking for a Second Opinion');
+    const lead = this.resolveRole(project.id, 'architect');
+    const auditor = this.pickCrossFamilyChallenger(project.id, lead.provider);
+
+    const userContent = [
+      `# Initiative: ${initiative.title}`,
+      initiative.scopeBrief ? `## Scope summary\n${initiative.scopeBrief.summary}` : `Intent: ${initiative.intent}`,
+      `## Architecture draft (${draft.couplingStatus}: ${draft.couplingSummary})\n${composeSpecMarkdown(draft)}`,
+      `## Proposed Tasks\n${draft.proposedTasks.map((t) => `- ${t.id}: ${t.title}${t.dependsOn.length ? ` (after ${t.dependsOn.join(', ')})` : ''}${t.enabled ? '' : ' [disabled]'}`).join('\n')}`,
+      draft.simplicityCuts.length ? `## Cuts already listed\n${bullets(draft.simplicityCuts.map((c) => c.text))}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+
+    const { result, sessionId } = await this.runStructuredTurn({
+      project,
+      initiative,
+      agentRole: 'studio:second-opinion',
+      authorId: 'agent:second_opinion',
+      provider: auditor.provider,
+      model: auditor.model,
+      systemPrompt: SECOND_OPINION_PROMPT,
+      userContent,
+      inputLabel: 'Architecture draft under audit',
+      obsKind: 'review',
+      obsMeta: { phase: 'architecture', call: 'second_opinion' },
+    });
+
+    // Never let a same-family or simulated audit pass itself off as cross-family.
+    const leadFamily = this.runtime.familyOf(lead.provider);
+    const crossFamily = result.family !== leadFamily && result.family !== 'fake';
+    const warnings = crossFamily
+      ? []
+      : [
+          result.family === 'fake'
+            ? 'Ran on the offline simulator, not a real model: NOT a cross-family check.'
+            : `Ran on the Architect's own model family (${result.family}): NOT a cross-family check. Assign a role from another family.`,
+        ];
+    const rawOpinion = asRecord(extractJsonObject(result.text));
+    const out = SecondOpinionOutputSchema.parse(rawOpinion);
+    const secondOpinion = SecondOpinionSchema.parse({
+      provider: result.provider,
+      model: result.model,
+      family: result.family,
+      crossFamily,
+      summary: out.summary,
+      couplingStatus: out.couplingStatus,
+      couplingRisks: out.couplingRisks,
+      hiddenAssumptions: out.hiddenAssumptions,
+      warnings,
+      createdAt: new Date().toISOString(),
+    });
+
+    // Re-running replaces earlier un-applied Second Opinion cuts; anything the user applied stays.
+    const keptCuts = draft.simplicityCuts.filter((c) => c.source === 'architect' || c.applied);
+    const taken = new Set(keptCuts.map((c) => c.id));
+    const known = new Set(keptCuts.map((c) => c.text.trim().toLowerCase()));
+    const newCuts: SimplicityCut[] = out.simplicityCuts
+      .filter((c) => !known.has(c.text.trim().toLowerCase()))
+      .map((c, i) => ({ id: normalizeId(c.id, 'so-cut', i, taken), text: c.text, rationale: c.rationale, applied: false, source: 'second_opinion' }));
+    const nextDraft = ArchitectureDraftSchema.parse({ ...draft, simplicityCuts: [...keptCuts, ...newCuts], secondOpinion });
+
+    this.dismissSuperseded(this.secondOpinionDecisionIds(initiative.id));
+    const decisionIds: string[] = [];
+    if (secondOpinion.couplingStatus === 'coupled') {
+      decisionIds.push(
+        this.raiseDecision({
+          projectId: project.id,
+          initiativeId: initiative.id,
+          title: `Second Opinion: coupling in "${initiative.title}"`,
+          body: `${secondOpinion.summary}\n\nCoupling risks:\n${bullets(secondOpinion.couplingRisks)}`,
+          options: [
+            { id: 'redraft', label: 'Redraft the Architecture to decouple', consequence: 'One more Architecture call before Build', recommended: true },
+            { id: 'proceed', label: 'Accept the coupling and proceed', consequence: 'Recorded as an explicit exception' },
+          ],
+          requestedBy: 'agent:second_opinion',
+        }),
+      );
+    }
+    for (const d of out.decisions) {
+      if (d.options.length < 2 || decisionIds.length >= MAX_SECOND_OPINION_DECISIONS) continue;
+      decisionIds.push(
+        this.raiseDecision({
+          projectId: project.id,
+          initiativeId: initiative.id,
+          title: d.question,
+          body: `Raised by the Second Opinion on "${initiative.title}".`,
+          options: d.options,
+          requestedBy: 'agent:second_opinion',
+        }),
+      );
+    }
+    if (decisionIds.length) this.hooks.onInboxUpdated?.(project.id);
+
+    const updated = this.store.updateInitiative(initiative.id, {
+      architectureDraft: nextDraft,
+      ...(initiative.status === 'framing' ? { status: 'challenged' as const } : {}),
+    })!;
+    const railUpdate: RailUpdateMeta = {
+      tab: 'spec',
+      label: 'Second Opinion',
+      detail: [
+        plural(secondOpinion.couplingRisks.length, 'risk'),
+        `${plural(newCuts.length, 'suggested cut')}`,
+        decisionIds.length ? plural(decisionIds.length, 'decision') : '',
+      ]
+        .filter(Boolean)
+        .join(' · '),
+    };
+    const message = this.store.appendStudioMessage({
+      projectId: project.id,
+      initiativeId: initiative.id,
+      authorId: 'agent:second_opinion',
+      authorKind: 'agent',
+      authorName: 'Second Opinion',
+      role: 'second_opinion',
+      provider: result.provider,
+      model: result.model,
+      // The audit's honesty warnings (same-family / simulated) stay visible in chat; everything else is in the rail.
+      text: [chatReplyOf(rawOpinion, secondOpinion.summary), ...warnings.map((w) => `> ${w}`)].join('\n\n'),
+      meta: {
+        phase: initiative.phase,
+        secondOpinion,
+        decisionIds,
+        railUpdate,
+        receipt: buildTurnReceipt(result, sessionId, `Audited the Architecture draft only (~${formatTokens(estimateTokens(userContent))} tokens)`),
+      },
+    });
+    this.hooks.onMessage?.(project.id, initiative.id, message);
+    this.hooks.onInitiativeUpdated?.(project.id, initiative.id);
+    return { initiative: updated, secondOpinion, message };
+  }
+
+  /**
+   * Direct human edits to the plan: phase, UI flag, Verification, Scope Brief, Architecture draft
+   * (edit tasks, toggle `enabled`, Apply/Restore cuts). Brief/draft patches are shallow-merged and the
+   * merged result validated whole; server-written fields (timestamps, model, Second Opinion,
+   * decision links) are never taken from the client.
+   */
+  updateInitiativePlan(initiativeId: string, patch: InitiativePlanPatch): Initiative {
+    const initiative = this.store.getInitiative(initiativeId);
+    assert(initiative, 'INITIATIVE_NOT_FOUND', `Initiative ${initiativeId} not found`);
+    const project = this.store.getProject(initiative.projectId);
+    assert(project, 'PROJECT_NOT_FOUND', `Project ${initiative.projectId} not found`);
+    const planKeys = Object.keys(patch).filter((k) => k !== 'title');
+    assert(
+      initiative.phase !== 'build' || planKeys.length === 0,
+      'INITIATIVE_LOCKED',
+      'Initiative is approved and in Build; only its title can change',
+    );
+
+    const hasUi = patch.hasUi ?? initiative.hasUi;
+    const phase = patch.phase ?? initiative.phase;
+    assert(phase !== 'design' || hasUi, 'PHASE_DESIGN_REQUIRES_UI', 'The UI/UX phase is only available when the initiative has UI');
+
+    let scopeBrief: ScopeBrief | null | undefined;
+    if (patch.scopeBrief === null) scopeBrief = null;
+    else if (patch.scopeBrief !== undefined) {
+      assert(initiative.scopeBrief, 'NO_SCOPE_BRIEF', 'Draft the Scope Brief before editing it');
+      const priorDecision = new Map(initiative.scopeBrief.openQuestions.map((q) => [q.id, q.decisionId]));
+      const merged = ScopeBriefSchema.parse({ ...initiative.scopeBrief, ...patch.scopeBrief, createdAt: initiative.scopeBrief.createdAt, model: initiative.scopeBrief.model });
+      scopeBrief = { ...merged, openQuestions: merged.openQuestions.map((q) => ({ ...q, decisionId: priorDecision.get(q.id) ?? null })) };
+    }
+
+    let draft: ArchitectureDraft | null | undefined;
+    if (patch.architectureDraft === null) draft = null;
+    else if (patch.architectureDraft !== undefined) {
+      const current = initiative.architectureDraft;
+      assert(current, 'NO_ARCHITECTURE_DRAFT', 'Draft the Architecture before editing it');
+      draft = ArchitectureDraftSchema.parse({
+        ...current,
+        ...patch.architectureDraft,
+        secondOpinion: current.secondOpinion,
+        createdAt: current.createdAt,
+        model: current.model,
+      });
+      assertProposedTaskOrder(draft.proposedTasks);
+      assertUniqueCutIds(draft.simplicityCuts);
+    }
+
+    // Verification has one value: the draft's field and the initiative's oracle stay in sync.
+    let verificationOracle = patch.verificationOracle;
+    if (draft && draft.verification !== initiative.architectureDraft?.verification) {
+      assert(
+        verificationOracle === undefined || verificationOracle === draft.verification,
+        'VERIFICATION_CONFLICT',
+        'verificationOracle and architectureDraft.verification disagree',
+      );
+      verificationOracle = draft.verification;
+    } else if (verificationOracle === null) {
+      assert(
+        (draft === undefined ? initiative.architectureDraft : draft) === null,
+        'VERIFICATION_REQUIRED',
+        'An Architecture draft always has a Verification; edit it instead of clearing it',
+      );
+    } else if (typeof verificationOracle === 'string') {
+      const base = draft ?? initiative.architectureDraft;
+      if (base) draft = ArchitectureDraftSchema.parse({ ...base, verification: verificationOracle });
+    }
+
+    const updated = this.store.updateInitiative(initiative.id, {
+      ...(patch.title !== undefined ? { title: patch.title } : {}),
+      ...(patch.intent !== undefined ? { intent: patch.intent } : {}),
+      ...(patch.phase !== undefined ? { phase: patch.phase } : {}),
+      ...(patch.hasUi !== undefined ? { hasUi: patch.hasUi } : {}),
+      ...(verificationOracle !== undefined ? { verificationOracle } : {}),
+      ...(scopeBrief !== undefined ? { scopeBrief } : {}),
+      ...(draft !== undefined ? { architectureDraft: draft } : {}),
+    })!;
+    if (draft) this.syncLivingSpec(project, updated, draft);
+    this.hooks.onInitiativeUpdated?.(project.id, initiative.id);
+    return updated;
+  }
+
+  /** The initiative's own spec doc, or the slug a new one gets (never colliding with another initiative's). */
+  private specDocTarget(projectId: string, initiative: Initiative): { slug: string; existing: BlueprintDoc | undefined } {
+    const existing = this.store.listBlueprintDocs(projectId, 'spec').find((d) => d.initiativeId === initiative.id);
+    if (existing) return { slug: existing.slug, existing };
+    const base = slugify(initiative.title);
+    const clash = this.store.getBlueprintDocBySlug(projectId, 'spec', base);
+    return { slug: clash ? `${base}-${initiative.id.replace(/^ini_/, '').slice(0, 6)}` : base, existing: undefined };
+  }
+
+  /** Keeps the living spec doc equal to the composed draft (a new version only when the text changes). */
+  private syncLivingSpec(project: Project, initiative: Initiative, draft: ArchitectureDraft): BlueprintDoc {
+    const content = composeSpecMarkdown(draft);
+    const { slug, existing } = this.specDocTarget(project.id, initiative);
+    if (existing && existing.content === content) return existing;
+    return this.saveBlueprintDoc({
+      projectId: project.id,
+      initiativeId: initiative.id,
+      kind: 'spec',
+      slug,
+      title: existing?.title ?? `${initiative.title} Spec`,
+      content,
+      summary: 'Architecture draft',
+      authorId: 'agent:architect',
+    });
+  }
+
+  /** Run Felix Rieseberg's 4-step "Deeper, Not Bigger" framing pass + Verification Oracle extraction. */
+  async runDeepenPass(initiativeId: string): Promise<{ initiative: Initiative; analysis: DeepenAnalysis }> {
+    const initiative = this.store.getInitiative(initiativeId);
+    assert(initiative, 'INITIATIVE_NOT_FOUND', `Initiative ${initiativeId} not found`);
+    const project = this.store.getProject(initiative.projectId)!;
+    const { provider, model } = this.resolveRole(project.id, 'pm');
+
+    const { result, sessionId } = await this.runStructuredTurn({
+      project,
+      initiative,
+      agentRole: 'studio:deepen',
+      authorId: 'agent:pm',
+      provider,
+      model,
+      systemPrompt: DEEPEN_PROMPT,
+      userContent: `Initiative: ${initiative.title}\nCurrent Intent:\n${initiative.intent}`,
+      inputLabel: 'Deepen input: intent',
+      obsKind: 'turn',
+      obsMeta: { call: 'deepen' },
+    });
+
+    const parsed = DeepenAnalysisSchema.parse({
+      ...(extractJsonObject(result.text) as Record<string, unknown>),
+      createdAt: new Date().toISOString(),
+      model: result.model,
+    });
+
+    const updated = this.store.updateInitiative(initiative.id, {
+      deepen: parsed,
+      verificationOracle: parsed.externalOracle,
+    })!;
+
+    const msg = this.store.appendStudioMessage({
+      projectId: project.id,
+      initiativeId: initiative.id,
+      authorId: 'agent:pm',
+      authorKind: 'agent',
+      authorName: 'Deepen Pass',
+      role: 'deepen',
+      provider: result.provider,
+      model: result.model,
+      text: [
+        `### Deeper, Not Bigger`,
+        `- **What a top practitioner adds:** ${parsed.proInsight}`,
+        `- **Raw material:** ${parsed.rawestMaterial}`,
+        `- **Methods & tools:** ${parsed.methodsAndTools.join(', ')}`,
+        `- **Verification:** ${parsed.externalOracle}`,
+        '',
+        `**Sharpened Brief:** ${parsed.rewrittenBrief}`,
+      ].join('\n'),
+      meta: { phase: initiative.phase, deepen: parsed, receipt: buildTurnReceipt(result, sessionId) },
+    });
+    this.hooks.onMessage?.(project.id, initiative.id, msg);
+    this.hooks.onInitiativeUpdated?.(project.id, initiative.id);
+    return { initiative: updated, analysis: parsed };
+  }
+
+  /** Run Cross-Family MIT Axiomatic Design Matrix + Simplicity Challenge Pass. */
+  async runChallengePass(initiativeId: string): Promise<{ initiative: Initiative; report: ChallengeReport }> {
+    const initiative = this.store.getInitiative(initiativeId);
+    assert(initiative, 'INITIATIVE_NOT_FOUND', `Initiative ${initiativeId} not found`);
+    const project = this.store.getProject(initiative.projectId)!;
+    const lead = this.resolveRole(project.id, 'pm');
+    const challenger = this.pickCrossFamilyChallenger(project.id, lead.provider);
+
+    const docs = this.store.listBlueprintDocs(project.id).filter((d) => d.initiativeId === initiative.id);
+    const contextText = [
+      `Initiative: ${initiative.title}`,
+      `Intent: ${initiative.intent}`,
+      initiative.deepen ? `Sharpened Brief: ${initiative.deepen.rewrittenBrief}\nOracle: ${initiative.deepen.externalOracle}` : '',
+      ...docs.map((d) => `## Blueprint (${d.kind}): ${d.title}\n${d.content}`),
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+
+    const result = await this.runtime.runTurn({
+      provider: challenger.provider,
+      model: challenger.model,
+      systemPrompt: AXIOMATIC_CHALLENGE_PROMPT,
+      messages: [{ role: 'user', content: contextText }],
+      cwd: project.repoPath,
+      permissionPolicy: 'read_only',
+      apiKeys: this.getApiKeys(),
+    });
+
+    // Never let a same-family or simulated challenge pass itself off as a cross-family gate.
+    const leadFamily = this.runtime.familyOf(lead.provider);
+    const crossFamily = result.family !== leadFamily && result.family !== 'fake';
+    const warnings = crossFamily
+      ? []
+      : [
+          result.family === 'fake'
+            ? 'This challenge ran on the offline simulator, not a real model: it is NOT a cross-family gate.'
+            : `Challenger fell back to the lead's own model family (${result.family}): this is NOT a cross-family gate. Configure a role from a different family.`,
+        ];
+    const raw = extractJsonObject(result.text) as Record<string, unknown>;
+    const report = ChallengeReportSchema.parse({
+      ...raw,
+      warnings: [...warnings, ...(Array.isArray(raw.warnings) ? raw.warnings.filter((w): w is string => typeof w === 'string') : [])],
+      challengerProvider: result.provider,
+      challengerModel: result.model,
+      createdAt: new Date().toISOString(),
+    });
+
+    const updated = this.store.updateInitiative(initiative.id, {
+      status: 'challenged',
+      challenge: report,
+    })!;
+
+    // Surface serious coupling or assumptions straight to the Sacred Inbox
+    if (report.matrixType === 'coupled' || report.verdict === 'rethink') {
+      this.store.createInboxItem({
+        projectId: project.id,
+        kind: 'decision',
+        title: `Architecture Challenge: "${initiative.title}" (${report.matrixType})`,
+        body: `${report.summary}\n\nCoupling risks:\n${report.couplingRisks.map((c) => `- ${c}`).join('\n')}`,
+        entityType: 'initiative',
+        entityId: initiative.id,
+        options: [
+          { id: 'simplify', label: 'Apply recommended simplicity cuts', consequence: 'Revises spec to remove coupled modules before Build', recommended: true },
+          { id: 'proceed', label: 'Accept tradeoff & proceed anyway', consequence: 'Records explicit exception in Decision Log' },
+        ],
+        requestedBy: 'agent:architect',
+      });
+      this.hooks.onInboxUpdated?.(project.id);
+    }
+
+    this.store.recordObs({
+      projectId: project.id,
+      sessionId: null,
+      kind: 'review',
+      provider: result.provider,
+      model: result.model,
+      inputTokens: result.usage.inputTokens,
+      outputTokens: result.usage.outputTokens,
+      cacheReadTokens: result.usage.cacheReadTokens,
+      cacheWriteTokens: result.usage.cacheWriteTokens,
+      costUsd: result.usage.costUsd,
+      durationMs: result.durationMs,
+      meta: {
+        kind: 'axiomatic_challenge',
+        family: result.family,
+        crossFamily,
+        matrixType: report.matrixType,
+        findingsCount: report.couplingRisks.length + report.hiddenAssumptions.length + report.simplicityCuts.length,
+      },
+    });
+
+    this.hooks.onInitiativeUpdated?.(project.id, initiative.id);
+    return { initiative: updated, report };
+  }
+
+  /**
+   * Phase 4: approve the plan. With an Architecture draft, ONLY its enabled proposed tasks become Ready
+   * Build tasks (dependencies mapped, disabled ones dropped), the composed spec is locked and synced to
+   * `.assembly-line/`, and the Verification is linked to every task. Explicit `tasksInput` still wins.
+   */
+  approveInitiative(
+    initiativeId: string,
+    tasksInput?: Array<{ title: string; description?: string; track?: TaskTrack; acceptanceCriteria?: string[] }>,
+  ): { initiative: Initiative; tasks: Task[] } {
+    const initiative = this.store.getInitiative(initiativeId);
+    assert(initiative, 'INITIATIVE_NOT_FOUND', `Initiative ${initiativeId} not found`);
+    const project = this.store.getProject(initiative.projectId)!;
+    const draft = initiative.architectureDraft;
+    const useDraft = !tasksInput?.length && draft !== null;
+    const enabled = useDraft ? draft.proposedTasks.filter((t) => t.enabled) : [];
+    assert(!useDraft || enabled.length > 0, 'NO_ENABLED_TASKS', 'Enable at least one proposed task before approving');
+
+    // Lock the composed spec (current Verification, enabled modules, cut toggles) before syncing docs.
+    if (useDraft) this.syncLivingSpec(project, initiative, draft);
+    const updated = this.store.updateInitiative(initiative.id, {
+      status: 'approved',
+      phase: 'build',
+      ...(useDraft ? { verificationOracle: draft.verification } : {}),
+    })!;
+
+    // Approve & sync any Blueprint docs tied to this initiative
+    const docs = this.store.listBlueprintDocs(project.id).filter((d) => d.initiativeId === initiative.id);
+    for (const doc of docs) {
+      this.approveBlueprintDoc(doc.id);
+    }
+
+    if (useDraft) {
+      const created = new Map<string, Task>();
+      for (const t of enabled) {
+        created.set(
+          t.id,
+          this.store.createTask({
+            projectId: project.id,
+            initiativeId: initiative.id,
+            title: t.title,
+            description: t.description,
+            track: t.track,
+            status: 'ready',
+            acceptanceCriteria: t.acceptanceCriteria,
+            verificationOracle: t.verification || draft.verification,
+            dependsOn: t.dependsOn.flatMap((dep) => (created.has(dep) ? [created.get(dep)!.id] : [])),
+          }),
+        );
+      }
+      this.hooks.onInitiativeUpdated?.(project.id, initiative.id);
+      return { initiative: updated, tasks: [...created.values()] };
+    }
+
+    const planned = tasksInput?.length
+      ? tasksInput
+      : [
+          {
+            title: initiative.title,
+            description: initiative.scopeBrief?.summary || initiative.deepen?.rewrittenBrief || initiative.intent,
+            track: 'full' as TaskTrack,
+            acceptanceCriteria: [
+              'Matches approved Blueprint intent with zero unrequested scope',
+              initiative.verificationOracle || 'All project checks and tests pass',
+            ],
+          },
+        ];
+
+    const createdTasks = planned.map((t) =>
+      this.store.createTask({
+        projectId: project.id,
+        initiativeId: initiative.id,
+        title: t.title,
+        description: t.description ?? '',
+        track: t.track ?? 'feature',
+        status: 'ready',
+        acceptanceCriteria: t.acceptanceCriteria ?? [],
+        verificationOracle: initiative.verificationOracle,
+      }),
+    );
+
+    this.hooks.onInitiativeUpdated?.(project.id, initiative.id);
+    return { initiative: updated, tasks: createdTasks };
+  }
+
+  saveBlueprintDoc(input: {
+    projectId: string;
+    initiativeId?: string | null;
+    kind: BlueprintKind;
+    slug: string;
+    title: string;
+    content: string;
+    summary?: string;
+    authorId?: string;
+    approve?: boolean;
+  }): BlueprintDoc {
+    const project = this.store.getProject(input.projectId);
+    assert(project, 'PROJECT_NOT_FOUND', `Project ${input.projectId} not found`);
+    // Fail fast BEFORE anything is written to SQLite or git.
+    if (input.kind === 'memory') assertMemoryWithinCap(input.content);
+
+    // memory/map/decisions go straight to git on save, so saving them is the approval.
+    const approve = input.approve === true || SYNC_ON_SAVE_KINDS.has(input.kind);
+    let doc = this.store.upsertBlueprintDoc({
+      ...input,
+      approve,
+      authorId: input.authorId ?? 'human:local',
+    });
+
+    if (approve) {
+      tolerateMissingRepo(() => {
+        const relPath = writeBlueprintToRepo(project.repoPath, project.settings.blueprintDir, doc);
+        if (doc.repoFilePath !== relPath) {
+          doc = this.store.setBlueprintRepoFilePath(doc.id, relPath) ?? doc;
+        }
+      });
+    }
+
+    this.hooks.onBlueprintUpdated?.(project.id, doc.id);
+    return doc;
+  }
+
+  approveBlueprintDoc(docId: string): BlueprintDoc {
+    const doc = this.store.approveBlueprintDoc(docId);
+    assert(doc, 'DOC_NOT_FOUND', `Blueprint doc ${docId} not found`);
+    const project = this.store.getProject(doc.projectId);
+    if (project) {
+      // Write exactly the approved snapshot (identical to the head right after approval).
+      const approved = this.store.getApprovedBlueprintContent(doc.id);
+      tolerateMissingRepo(() => {
+        writeBlueprintToRepo(project.repoPath, project.settings.blueprintDir, { ...doc, content: approved?.content ?? doc.content });
+      });
+      this.hooks.onBlueprintUpdated?.(project.id, doc.id);
+    }
+    return doc;
+  }
+
+  saveMockup(input: {
+    projectId: string;
+    docId: string;
+    slug: string;
+    title: string;
+    html: string;
+    summary?: string;
+    authorId?: string;
+    approved?: boolean;
+  }): MockupScreen {
+    const screen = this.store.saveMockup({ ...input, authorId: input.authorId ?? 'human:local' });
+    this.hooks.onBlueprintUpdated?.(input.projectId, input.docId);
+    return screen;
+  }
+
+  importRepoBlueprints(projectId: string): BlueprintDoc[] {
+    const project = this.store.getProject(projectId);
+    assert(project, 'PROJECT_NOT_FOUND', `Project ${projectId} not found`);
+    const files = readRepoBlueprintFiles(project.repoPath, project.settings.blueprintDir);
+    return files.map((f) =>
+      this.store.upsertBlueprintDoc({
+        projectId,
+        kind: f.kind,
+        slug: f.slug,
+        title: f.title,
+        content: f.content,
+        summary: 'Imported from repository',
+        authorId: 'system',
+        approve: true,
+        repoFilePath: f.repoFilePath,
+      }),
+    );
+  }
+}

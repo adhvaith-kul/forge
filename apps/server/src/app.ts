@@ -1,0 +1,723 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { serve } from '@hono/node-server';
+import { Hono } from 'hono';
+import { WebSocketServer, type WebSocket } from 'ws';
+import { z } from 'zod';
+import { BuildOrchestrator, playwrightBrowserCheck } from '#build';
+import { ContextEngine } from '#context';
+import { GitHubClient, getBranchDiffFiles, inspectRepo, resolveTaskWorktreePath, type DiffFileEntry } from '#git';
+import { DefaultRuntimeRegistry, type RuntimeRegistry } from '#runtime';
+import {
+  BlueprintKindSchema,
+  InitiativePlanPatchSchema,
+  InvariantError,
+  assert,
+  MOCKUP_FRAME_CSP,
+  MockupValidationError,
+  TaskTrackSchema,
+  type ServerEvent,
+  type Task,
+} from '#shared';
+import { openDatabase, Store } from '#store';
+import { StudioService } from '#studio';
+import { seedDemoData } from './demo.ts';
+import { createMcpSessionFactory, McpSessionRegistry, mountMcp } from './mcp.ts';
+import { createTrustPolicy, isAllowedHostHeader, isAllowedOrigin, isJsonContentType } from './trust.ts';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const WEB_DIST_DIR = path.resolve(__dirname, '../../web/dist');
+
+/** Bounded, short-lived mockup preview tickets (TigerStyle: nothing unbounded). */
+export const MOCKUP_TICKET_TTL_MS = 10 * 60_000;
+export const MAX_MOCKUP_TICKETS = 64;
+
+/**
+ * The ONLY task fields a human may PATCH. Build-owned fields (prNumber, prUrl, worktreePath, branch,
+ * ciStatus, reviews, diffmap, verifications, headSha, …) are rejected, and status may only move
+ * between backlog ↔ ready.
+ */
+const TaskPatchSchema = z
+  .object({
+    title: z.string().trim().min(1).max(300),
+    description: z.string().max(20_000),
+    track: TaskTrackSchema,
+    acceptanceCriteria: z.array(z.string().max(2_000)).max(50),
+    verificationOracle: z.string().max(4_000).nullable(),
+    dependsOn: z.array(z.string().min(1)).max(50),
+    status: z.enum(['backlog', 'ready']),
+  })
+  .partial()
+  .strict();
+
+const ArchitectureRunSchema = z.object({ secondOpinion: z.boolean().optional() }).strict();
+
+export interface CreateAppOptions {
+  dbPath?: string;
+  runtime?: RuntimeRegistry;
+  github?: GitHubClient;
+  demo?: boolean;
+  webDistDir?: string;
+  /** Base URL Tier 2 agents use to reach /mcp/:token. Defaults to the address `listen()` binds. */
+  mcpBaseUrl?: string;
+  /** Extra hostnames (besides loopback) accepted in Host/Origin headers. */
+  allowedHosts?: string[];
+}
+
+export function createApp(opts: CreateAppOptions = {}) {
+  const db = openDatabase(opts.dbPath ?? ':memory:');
+  const store = new Store(db);
+  const context = new ContextEngine(store);
+  const runtime = opts.runtime ?? new DefaultRuntimeRegistry();
+  const github = opts.github ?? new GitHubClient();
+
+  const sockets = new Set<WebSocket>();
+  const broadcast = (event: ServerEvent) => {
+    const payload = JSON.stringify(event);
+    for (const ws of sockets) {
+      if (ws.readyState === ws.OPEN) {
+        ws.send(payload);
+      }
+    }
+  };
+
+  const getApiKeys = (): Partial<Record<string, string>> =>
+    store.getSetting<Partial<Record<string, string>>>('api_keys', {});
+
+  // Per-turn MCP tokens for Tier 2 ACP CLIs; the URL is finalized once `listen()` knows the real port.
+  const mcpRegistry = new McpSessionRegistry();
+  let mcpBaseUrl = opts.mcpBaseUrl ?? 'http://127.0.0.1:4317';
+  const createMcpSession = createMcpSessionFactory(mcpRegistry, () => mcpBaseUrl);
+
+  const studio = new StudioService({
+    store,
+    runtime,
+    context,
+    getApiKeys,
+    createMcpSession,
+    hooks: {
+      onDelta: (projectId, initiativeId, authorId, delta) =>
+        broadcast({ type: 'studio.delta', projectId, initiativeId, authorId, delta }),
+      onMessage: (projectId, initiativeId, message) =>
+        broadcast({ type: 'studio.message', projectId, initiativeId, message }),
+      onInitiativeUpdated: (projectId, initiativeId) =>
+        broadcast({ type: 'initiative.updated', projectId, initiativeId }),
+      onBlueprintUpdated: (projectId, docId) =>
+        broadcast({ type: 'blueprint.updated', projectId, docId }),
+      onInboxUpdated: (projectId) =>
+        broadcast({ type: 'inbox.updated', projectId }),
+      onContextUpdated: (projectId, sessionId) =>
+        broadcast({ type: 'context.updated', projectId, sessionId, snapshot: context.snapshot(sessionId) }),
+    },
+  });
+
+  const build = new BuildOrchestrator({
+    store,
+    runtime,
+    context,
+    github,
+    getApiKeys,
+    createMcpSession,
+    browserCheck: playwrightBrowserCheck,
+    hooks: {
+      onTaskUpdated: (projectId, taskId) =>
+        broadcast({ type: 'task.updated', projectId, taskId }),
+      onInboxUpdated: (projectId) =>
+        broadcast({ type: 'inbox.updated', projectId }),
+      onContextUpdated: (projectId, sessionId) =>
+        broadcast({ type: 'context.updated', projectId, sessionId, snapshot: context.snapshot(sessionId) }),
+      onLog: (projectId, taskId, line, level = 'info') =>
+        broadcast({ type: 'build.log', projectId, taskId, line, level }),
+    },
+  });
+
+  // Builds interrupted by a previous process exit are moved to `blocked` (in-memory locks don't survive restarts).
+  build.recoverInterruptedTasks();
+
+  // Demo mode seeds once into an empty database, backed by a real local git repo.
+  const demoSeed = opts.demo && store.listProjects().length === 0 ? seedDemoData(store, context, { dbPath: opts.dbPath ?? ':memory:' }) : null;
+
+  // Short-lived opaque tickets for sandboxed HTML mockup iframes (swept on every creation, capped).
+  const mockupTickets = new Map<string, { html: string; expiresAt: number }>();
+  const issueMockupTicket = (html: string): string => {
+    const now = Date.now();
+    for (const [t, entry] of mockupTickets) if (entry.expiresAt <= now) mockupTickets.delete(t);
+    while (mockupTickets.size >= MAX_MOCKUP_TICKETS) {
+      const oldest = mockupTickets.keys().next().value; // Map iterates in insertion order
+      if (oldest === undefined) break;
+      mockupTickets.delete(oldest);
+    }
+    const ticket = crypto.randomBytes(16).toString('hex');
+    mockupTickets.set(ticket, { html, expiresAt: now + MOCKUP_TICKET_TTL_MS });
+    return ticket;
+  };
+
+  const trust = createTrustPolicy(opts.allowedHosts);
+  const app = new Hono();
+
+  // Error boundary
+  app.onError((err, c) => {
+    if (err instanceof InvariantError) {
+      return c.json({ error: err.message, code: err.code }, 400);
+    }
+    if (err instanceof z.ZodError) {
+      return c.json({ error: z.prettifyError(err), code: 'INVALID_INPUT' }, 400);
+    }
+    if (err instanceof MockupValidationError) {
+      return c.json({ error: err.message, code: 'MOCKUP_INVALID' }, 400);
+    }
+    return c.json({ error: err.message || 'Internal server error' }, 500);
+  });
+
+  // -------------------------------------------------------------------------
+  // Trust boundary: loopback/allowed Host, same-trust Origin, JSON-only API bodies
+  // -------------------------------------------------------------------------
+  app.use('*', async (c, next) => {
+    const host = c.req.header('host') ?? new URL(c.req.url).host;
+    if (!isAllowedHostHeader(host, trust)) {
+      return c.json({ error: 'Forbidden host', code: 'FORBIDDEN_HOST' }, 403);
+    }
+    if (!isAllowedOrigin(c.req.header('origin'), trust)) {
+      return c.json({ error: 'Cross-origin request rejected', code: 'FORBIDDEN_ORIGIN' }, 403);
+    }
+    const method = c.req.method;
+    if (c.req.path.startsWith('/api/') && (method === 'POST' || method === 'PUT' || method === 'PATCH') && c.req.raw.body !== null) {
+      // Cached by Hono, so handlers can still call c.req.json().
+      const body = await c.req.text();
+      if (body.length > 0 && !isJsonContentType(c.req.header('content-type'))) {
+        return c.json({ error: 'Content-Type must be application/json', code: 'UNSUPPORTED_MEDIA_TYPE' }, 415);
+      }
+    }
+    await next();
+  });
+
+  mountMcp(app, {
+    store,
+    context,
+    registry: mcpRegistry,
+    onInboxUpdated: (projectId) => broadcast({ type: 'inbox.updated', projectId }),
+  });
+
+  // -------------------------------------------------------------------------
+  // Health, Providers & Settings
+  // -------------------------------------------------------------------------
+  app.get('/api/health', (c) => c.json({ ok: true, version: '2.0.0-alpha.1' }));
+
+  app.get('/api/providers', async (c) => {
+    const providers = await runtime.detectProviders(getApiKeys());
+    const gh = await github.isAuthenticated();
+    return c.json({ providers, github: gh });
+  });
+
+  app.get('/api/settings/api-keys', (c) => {
+    const keys = getApiKeys();
+    const configured: Record<string, boolean> = {};
+    for (const [k, v] of Object.entries(keys)) {
+      configured[k] = Boolean(v && v.trim().length > 0);
+    }
+    return c.json({ configured });
+  });
+
+  app.put('/api/settings/api-keys', async (c) => {
+    const body = (await c.req.json()) as Record<string, string | null>;
+    const current = { ...getApiKeys() };
+    for (const [k, v] of Object.entries(body)) {
+      if (v === null || v === '') delete current[k];
+      else if (typeof v === 'string') current[k] = v.trim();
+    }
+    store.setSetting('api_keys', current);
+    const configured: Record<string, boolean> = {};
+    for (const [k, v] of Object.entries(current)) configured[k] = Boolean(v);
+    return c.json({ configured });
+  });
+
+  // -------------------------------------------------------------------------
+  // Projects & Repo Inspection
+  // -------------------------------------------------------------------------
+  app.post('/api/projects/inspect-repo', async (c) => {
+    const { repoPath } = (await c.req.json()) as { repoPath: string };
+    return c.json(await inspectRepo(repoPath));
+  });
+
+  app.get('/api/projects', (c) => c.json({ projects: store.listProjects() }));
+
+  app.post('/api/projects', async (c) => {
+    const body = (await c.req.json()) as {
+      name: string;
+      description?: string;
+      repoPath: string;
+      githubRepo?: string | null;
+      icon?: string;
+      color?: string;
+      settings?: Record<string, unknown>;
+    };
+    const inspection = await inspectRepo(body.repoPath);
+    const project = store.createProject({
+      ...body,
+      githubRepo: body.githubRepo ?? inspection.githubRepo,
+      settings: {
+        defaultBranch: inspection.defaultBranch,
+        ...(body.settings ?? {}),
+      },
+    });
+    // Auto-import existing .assembly-line/ Blueprint docs if present
+    studio.importRepoBlueprints(project.id);
+    broadcast({ type: 'project.updated', projectId: project.id });
+    return c.json({ project, inspection }, 201);
+  });
+
+  app.get('/api/projects/:id', (c) => {
+    const project = store.getProject(c.req.param('id'));
+    if (!project) return c.json({ error: 'Project not found' }, 404);
+    return c.json({ project });
+  });
+
+  app.patch('/api/projects/:id', async (c) => {
+    const patch = await c.req.json();
+    const project = store.updateProject(c.req.param('id'), patch);
+    if (!project) return c.json({ error: 'Project not found' }, 404);
+    broadcast({ type: 'project.updated', projectId: project.id });
+    return c.json({ project });
+  });
+
+  app.delete('/api/projects/:id', (c) => {
+    const deleted = store.deleteProject(c.req.param('id'));
+    return deleted ? c.json({ ok: true }) : c.json({ error: 'Project not found' }, 404);
+  });
+
+  // -------------------------------------------------------------------------
+  // Studio: Initiatives, Messages, Scope → Architecture (+ Second Opinion) → Approve
+  // -------------------------------------------------------------------------
+  app.get('/api/projects/:id/initiatives', (c) => {
+    return c.json({ initiatives: store.listInitiatives(c.req.param('id')) });
+  });
+
+  app.post('/api/projects/:id/initiatives', async (c) => {
+    const body = (await c.req.json()) as { title: string; intent: string };
+    const initiative = studio.createInitiative({
+      projectId: c.req.param('id'),
+      title: body.title,
+      intent: body.intent,
+    });
+    return c.json({ initiative }, 201);
+  });
+
+  app.get('/api/initiatives/:id', (c) => {
+    const initiative = store.getInitiative(c.req.param('id'));
+    if (!initiative) return c.json({ error: 'Initiative not found' }, 404);
+    const messages = store.listStudioMessages(initiative.id);
+    return c.json({ initiative, messages });
+  });
+
+  app.post('/api/initiatives/:id/messages', async (c) => {
+    const body = (await c.req.json()) as { text: string; targets?: Array<'pm' | 'architect' | 'designer'> };
+    const result = await studio.sendMessage({
+      initiativeId: c.req.param('id'),
+      text: body.text,
+      targets: body.targets,
+    });
+    return c.json(result);
+  });
+
+  app.patch('/api/initiatives/:id', async (c) => {
+    if (!store.getInitiative(c.req.param('id'))) return c.json({ error: 'Initiative not found' }, 404);
+    const patch = InitiativePlanPatchSchema.parse(await c.req.json());
+    return c.json({ initiative: studio.updateInitiativePlan(c.req.param('id'), patch) });
+  });
+
+  // Pipeline: each route is exactly one model call (Architecture: two only with secondOpinion: true).
+  app.post('/api/initiatives/:id/scope', async (c) => {
+    if (!store.getInitiative(c.req.param('id'))) return c.json({ error: 'Initiative not found' }, 404);
+    return c.json(await studio.draftScope(c.req.param('id')));
+  });
+
+  app.post('/api/initiatives/:id/architecture', async (c) => {
+    if (!store.getInitiative(c.req.param('id'))) return c.json({ error: 'Initiative not found' }, 404);
+    const raw = (await c.req.text()).trim();
+    let json: unknown = {};
+    try {
+      if (raw) json = JSON.parse(raw);
+    } catch {
+      return c.json({ error: 'Body must be valid JSON', code: 'INVALID_INPUT' }, 400);
+    }
+    const body = ArchitectureRunSchema.parse(json);
+    return c.json(await studio.draftArchitecture(c.req.param('id'), body));
+  });
+
+  app.post('/api/initiatives/:id/second-opinion', async (c) => {
+    if (!store.getInitiative(c.req.param('id'))) return c.json({ error: 'Initiative not found' }, 404);
+    return c.json(await studio.runSecondOpinion(c.req.param('id')));
+  });
+
+  // Legacy single passes (pre-pipeline clients).
+  app.post('/api/initiatives/:id/deepen', async (c) => {
+    return c.json(await studio.runDeepenPass(c.req.param('id')));
+  });
+
+  app.post('/api/initiatives/:id/challenge', async (c) => {
+    return c.json(await studio.runChallengePass(c.req.param('id')));
+  });
+
+  app.post('/api/initiatives/:id/approve', async (c) => {
+    const body = (await c.req.json().catch(() => ({}))) as {
+      tasks?: Array<{ title: string; description?: string; track?: 'quick' | 'feature' | 'full'; acceptanceCriteria?: string[] }>;
+    };
+    return c.json(studio.approveInitiative(c.req.param('id'), body.tasks));
+  });
+
+  // -------------------------------------------------------------------------
+  // Blueprint Docs & Sandboxed Mockups
+  // -------------------------------------------------------------------------
+  app.get('/api/projects/:id/blueprint', (c) => {
+    const kindParam = c.req.query('kind');
+    const kind = kindParam ? BlueprintKindSchema.parse(kindParam) : undefined;
+    return c.json({
+      docs: store.listBlueprintDocs(c.req.param('id'), kind),
+      mockups: store.listMockups(c.req.param('id')),
+    });
+  });
+
+  app.post('/api/projects/:id/blueprint', async (c) => {
+    const body = (await c.req.json()) as {
+      initiativeId?: string | null;
+      kind: string;
+      slug: string;
+      title: string;
+      content: string;
+      summary?: string;
+      approve?: boolean;
+    };
+    const doc = studio.saveBlueprintDoc({
+      projectId: c.req.param('id'),
+      initiativeId: body.initiativeId,
+      kind: BlueprintKindSchema.parse(body.kind),
+      slug: body.slug,
+      title: body.title,
+      content: body.content,
+      summary: body.summary,
+      approve: body.approve,
+    });
+    return c.json({ doc }, 201);
+  });
+
+  app.get('/api/blueprint/:docId/versions', (c) => {
+    return c.json({ versions: store.listBlueprintVersions(c.req.param('docId')) });
+  });
+
+  app.post('/api/blueprint/:docId/approve', (c) => {
+    return c.json({ doc: studio.approveBlueprintDoc(c.req.param('docId')) });
+  });
+
+  app.post('/api/projects/:id/blueprint/import', (c) => {
+    return c.json({ docs: studio.importRepoBlueprints(c.req.param('id')) });
+  });
+
+  app.get('/api/projects/:id/blueprint/search', (c) => {
+    const q = c.req.query('q') ?? '';
+    return c.json({ hits: store.searchBlueprint(c.req.param('id'), q) });
+  });
+
+  app.post('/api/projects/:id/mockups', async (c) => {
+    const body = (await c.req.json()) as {
+      docId: string;
+      slug: string;
+      title: string;
+      html: string;
+      summary?: string;
+      approved?: boolean;
+    };
+    const mockup = studio.saveMockup({ ...body, projectId: c.req.param('id') });
+    return c.json({ mockup }, 201);
+  });
+
+  app.post('/api/mockups/:id/approve', (c) => {
+    const mockup = store.approveMockup(c.req.param('id'));
+    if (!mockup) return c.json({ error: 'Mockup not found' }, 404);
+    return c.json({ mockup });
+  });
+
+  app.post('/api/mockups/:id/frame', (c) => {
+    const mockup = store.getMockup(c.req.param('id'));
+    if (!mockup) return c.json({ error: 'Mockup not found' }, 404);
+    const ticket = issueMockupTicket(mockup.html);
+    return c.json({ url: `/mockup-frame/${ticket}` });
+  });
+
+  app.get('/mockup-frame/:ticket', (c) => {
+    const entry = mockupTickets.get(c.req.param('ticket'));
+    if (!entry || entry.expiresAt < Date.now()) {
+      mockupTickets.delete(c.req.param('ticket'));
+      return c.text('Mockup preview expired.', 404);
+    }
+    c.header('Content-Security-Policy', MOCKUP_FRAME_CSP);
+    c.header('X-Content-Type-Options', 'nosniff');
+    return c.html(entry.html);
+  });
+
+  // -------------------------------------------------------------------------
+  // Plan & Build: Tasks, Orchestrator, Diffmap, PR Merge
+  // -------------------------------------------------------------------------
+  app.get('/api/projects/:id/tasks', (c) => {
+    return c.json({ tasks: store.listTasks(c.req.param('id')) });
+  });
+
+  app.post('/api/projects/:id/tasks', async (c) => {
+    const body = (await c.req.json()) as {
+      initiativeId?: string | null;
+      title: string;
+      description?: string;
+      track?: string;
+      acceptanceCriteria?: string[];
+      verificationOracle?: string | null;
+      dependsOn?: string[];
+    };
+    const task = store.createTask({
+      projectId: c.req.param('id'),
+      initiativeId: body.initiativeId,
+      title: body.title,
+      description: body.description,
+      track: body.track ? TaskTrackSchema.parse(body.track) : 'feature',
+      acceptanceCriteria: body.acceptanceCriteria,
+      verificationOracle: body.verificationOracle,
+      dependsOn: body.dependsOn,
+    });
+    broadcast({ type: 'task.updated', projectId: task.projectId, taskId: task.id });
+    return c.json({ task }, 201);
+  });
+
+  app.patch('/api/tasks/:id', async (c) => {
+    const current = store.getTask(c.req.param('id'));
+    if (!current) return c.json({ error: 'Task not found' }, 404);
+    const patch = TaskPatchSchema.parse(await c.req.json());
+    if (patch.status !== undefined) {
+      assert(
+        current.status === 'backlog' || current.status === 'ready',
+        'TASK_STATUS_LOCKED',
+        `Task is ${current.status}; only backlog ↔ ready can be changed by hand`,
+      );
+    }
+    if (patch.dependsOn !== undefined) {
+      const projectTaskIds = new Set(store.listTasks(current.projectId).map((t) => t.id));
+      for (const dep of patch.dependsOn) {
+        assert(dep !== current.id, 'TASK_DEP_SELF', 'A task cannot depend on itself');
+        assert(projectTaskIds.has(dep), 'TASK_DEP_UNKNOWN', `Unknown dependency ${dep}`);
+      }
+    }
+    const allowed: Partial<Task> = patch;
+    const task = store.updateTask(current.id, allowed)!;
+    broadcast({ type: 'task.updated', projectId: task.projectId, taskId: task.id });
+    return c.json({ task });
+  });
+
+  app.delete('/api/tasks/:id', (c) => {
+    const deleted = store.deleteTask(c.req.param('id'));
+    return deleted ? c.json({ ok: true }) : c.json({ error: 'Task not found' }, 404);
+  });
+
+  app.get('/api/tasks/:id/diff', async (c) => {
+    const task = store.getTask(c.req.param('id'));
+    if (!task) return c.json({ error: 'Task not found' }, 404);
+    const project = store.getProject(task.projectId);
+    if (!project) return c.json({ error: 'Project not found' }, 404);
+    const baseRef = project.settings.defaultBranch;
+    const headRef = task.headSha || task.branch || '';
+    let files: DiffFileEntry[] = [];
+    if (headRef && (await inspectRepo(project.repoPath)).isGitRepo) {
+      let cwd = project.repoPath;
+      if (task.worktreePath) {
+        try {
+          cwd = resolveTaskWorktreePath(project.repoPath, task.worktreePath);
+        } catch {
+          // A stored worktree path that fails the safety proof is never used; the main repo holds the same branch.
+        }
+      }
+      files = await getBranchDiffFiles(cwd, baseRef, headRef);
+    }
+    return c.json({
+      files,
+      totalAdditions: files.reduce((n, f) => n + f.additions, 0),
+      totalDeletions: files.reduce((n, f) => n + f.deletions, 0),
+      baseRef,
+      headRef,
+    });
+  });
+
+  app.get('/api/projects/:id/orchestrator', (c) => {
+    return c.json(build.getOverview(c.req.param('id')));
+  });
+
+  app.post('/api/tasks/:id/run', async (c) => {
+    const task = await build.runTask(c.req.param('id'));
+    return c.json({ task });
+  });
+
+  app.post('/api/tasks/:id/merge', async (c) => {
+    const task = await build.mergeTask(c.req.param('id'));
+    return c.json({ task });
+  });
+
+  // -------------------------------------------------------------------------
+  // Sacred Inbox
+  // -------------------------------------------------------------------------
+  app.get('/api/projects/:id/inbox', (c) => {
+    const includeResolved = c.req.query('all') === '1';
+    return c.json({ items: store.listInbox(c.req.param('id'), includeResolved) });
+  });
+
+  app.post('/api/inbox/:id/resolve', async (c) => {
+    const body = (await c.req.json()) as { chosenOption?: string; note?: string; dismiss?: boolean };
+    const item = await build.resolveInbox(c.req.param('id'), body);
+    return c.json({ item });
+  });
+
+  // -------------------------------------------------------------------------
+  // Context Engine & /context Visual Grid API
+  // -------------------------------------------------------------------------
+  app.get('/api/projects/:id/sessions', (c) => {
+    const sessions = store.listSessions(c.req.param('id')).map((s) => context.snapshot(s.id));
+    return c.json({ sessions });
+  });
+
+  app.get('/api/sessions/:id/context', (c) => {
+    return c.json({ snapshot: context.snapshot(c.req.param('id')) });
+  });
+
+  app.post('/api/sessions/:id/context/pin', async (c) => {
+    const { itemId, pinned } = (await c.req.json()) as { itemId: string; pinned: boolean };
+    const snapshot = context.pinItem(c.req.param('id'), itemId, pinned);
+    broadcast({ type: 'context.updated', projectId: snapshot.projectId, sessionId: snapshot.sessionId, snapshot });
+    return c.json({ snapshot });
+  });
+
+  app.post('/api/sessions/:id/context/prune-item', async (c) => {
+    const { itemId } = (await c.req.json()) as { itemId: string };
+    const result = context.pruneItem(c.req.param('id'), itemId);
+    broadcast({ type: 'context.updated', projectId: result.snapshot.projectId, sessionId: result.sessionId, snapshot: result.snapshot });
+    return c.json(result);
+  });
+
+  app.post('/api/sessions/:id/context/epoch-prune', (c) => {
+    const result = context.runEpochPrune(c.req.param('id'));
+    broadcast({ type: 'context.updated', projectId: result.snapshot.projectId, sessionId: result.sessionId, snapshot: result.snapshot });
+    return c.json(result);
+  });
+
+  app.get('/api/sessions/:id/context/handoff-preview', (c) => {
+    return c.json({ preview: context.previewHandoff(c.req.param('id')) });
+  });
+
+  app.post('/api/sessions/:id/context/handoff', (c) => {
+    const result = context.rotateHandoff(c.req.param('id'));
+    broadcast({ type: 'context.updated', projectId: result.snapshot.projectId, sessionId: result.snapshot.sessionId, snapshot: result.snapshot });
+    return c.json(result);
+  });
+
+  app.post('/api/projects/:id/vault/query', async (c) => {
+    const body = (await c.req.json()) as { handle?: string; query?: string; startLine?: number; endLine?: number };
+    return c.json({ result: context.vault.query(c.req.param('id'), body) });
+  });
+
+  // -------------------------------------------------------------------------
+  // Local Zero-Telemetry Observability
+  // -------------------------------------------------------------------------
+  app.get('/api/projects/:id/observability', (c) => {
+    return c.json({ summary: store.getObservabilitySummary(c.req.param('id')) });
+  });
+
+  // -------------------------------------------------------------------------
+  // Static Web App Serving (production build)
+  // -------------------------------------------------------------------------
+  const distDir = opts.webDistDir ?? WEB_DIST_DIR;
+  app.get('*', (c) => {
+    if (c.req.path.startsWith('/api/')) return c.json({ error: 'Not found' }, 404);
+    const rel = c.req.path === '/' ? 'index.html' : c.req.path.replace(/^\/+/, '');
+    const resolved = path.resolve(distDir, rel);
+    if (resolved.startsWith(distDir) && fs.existsSync(resolved) && fs.statSync(resolved).isFile()) {
+      const ext = path.extname(resolved);
+      const mime: Record<string, string> = {
+        '.html': 'text/html; charset=utf-8',
+        '.js': 'application/javascript; charset=utf-8',
+        '.css': 'text/css; charset=utf-8',
+        '.svg': 'image/svg+xml',
+        '.png': 'image/png',
+        '.woff2': 'font/woff2',
+        '.json': 'application/json',
+      };
+      c.header('Content-Type', mime[ext] ?? 'application/octet-stream');
+      return c.body(fs.readFileSync(resolved));
+    }
+    const indexHtml = path.join(distDir, 'index.html');
+    if (fs.existsSync(indexHtml)) {
+      return c.html(fs.readFileSync(indexHtml, 'utf8'));
+    }
+    return c.text('Assembly Line web UI not built yet. Run: npm run build:web', 503);
+  });
+
+  return {
+    app,
+    db,
+    store,
+    context,
+    runtime,
+    studio,
+    build,
+    mcpRegistry,
+    createMcpSession,
+    /** Path of the seeded demo git repo (demo mode only). */
+    demoRepoPath: demoSeed?.repoPath ?? null,
+    /** Release resources owned by this instance that outlive the process otherwise (temp demo repo). */
+    dispose() {
+      demoSeed?.dispose();
+    },
+    listen(port = 4317, hostname = '127.0.0.1') {
+      const server = serve({ fetch: app.fetch, port, hostname });
+      const wss = new WebSocketServer({ noServer: true });
+
+      // Advertise the address actually bound (works for port 0); wildcard binds are reached via loopback.
+      if (!opts.mcpBaseUrl) {
+        server.once('listening', () => {
+          const addr = server.address();
+          if (addr === null || typeof addr === 'string') return;
+          const host = addr.address === '0.0.0.0' || addr.address === '::' ? '127.0.0.1' : addr.address;
+          mcpBaseUrl = `http://${host.includes(':') ? `[${host}]` : host}:${addr.port}`;
+        });
+      }
+
+      server.on('upgrade', (req, socket, head) => {
+        let pathname = '';
+        try {
+          pathname = new URL(req.url ?? '', 'http://placeholder').pathname;
+        } catch {
+          // malformed URL → rejected below
+        }
+        const origin = req.headers.origin;
+        const allowed =
+          pathname === '/ws' &&
+          isAllowedHostHeader(req.headers.host, trust) &&
+          isAllowedOrigin(Array.isArray(origin) ? origin[0] : origin, trust);
+        if (!allowed) {
+          socket.on('error', () => {}); // the peer may already be gone
+          socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+          socket.destroy();
+          return;
+        }
+        wss.handleUpgrade(req, socket, head, (ws) => {
+          sockets.add(ws);
+          ws.on('close', () => sockets.delete(ws));
+        });
+      });
+
+      return {
+        server,
+        wss,
+        close: () =>
+          new Promise<void>((resolve) => {
+            for (const ws of sockets) ws.close();
+            wss.close(() => server.close(() => resolve()));
+          }),
+      };
+    },
+  };
+}
