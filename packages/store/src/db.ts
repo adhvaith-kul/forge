@@ -1,0 +1,320 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+
+export type Db = DatabaseSync;
+
+export function newId(prefix: string): string {
+  return `${prefix}${crypto.randomBytes(6).toString('hex')}`;
+}
+
+export function nowIso(): string {
+  return new Date().toISOString();
+}
+
+export function tx<T>(db: Db, fn: () => T): T {
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const result = fn();
+    db.exec('COMMIT');
+    return result;
+  } catch (err) {
+    try {
+      db.exec('ROLLBACK');
+    } catch {
+      // ignore rollback failure when already rolled back
+    }
+    throw err;
+  }
+}
+
+const SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS settings (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS projects (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  repo_path TEXT NOT NULL,
+  github_repo TEXT,
+  icon TEXT NOT NULL DEFAULT 'layers',
+  color TEXT NOT NULL DEFAULT 'neutral',
+  settings_json TEXT NOT NULL DEFAULT '{}',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS blueprint_docs (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  initiative_id TEXT,
+  kind TEXT NOT NULL,
+  slug TEXT NOT NULL,
+  title TEXT NOT NULL,
+  content TEXT NOT NULL DEFAULT '',
+  version INTEGER NOT NULL DEFAULT 1,
+  approved_version INTEGER,
+  repo_file_path TEXT,
+  updated_by TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE(project_id, kind, slug)
+);
+
+CREATE TABLE IF NOT EXISTS blueprint_versions (
+  id TEXT PRIMARY KEY,
+  doc_id TEXT NOT NULL REFERENCES blueprint_docs(id) ON DELETE CASCADE,
+  version INTEGER NOT NULL,
+  content TEXT NOT NULL,
+  summary TEXT NOT NULL DEFAULT '',
+  author_id TEXT NOT NULL,
+  approved INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  UNIQUE(doc_id, version)
+);
+
+CREATE VIRTUAL TABLE IF NOT EXISTS blueprint_fts USING fts5(
+  doc_id UNINDEXED,
+  project_id UNINDEXED,
+  title,
+  content
+);
+
+-- Search index over the APPROVED snapshot of each doc only; agents never see draft heads.
+CREATE VIRTUAL TABLE IF NOT EXISTS blueprint_approved_fts USING fts5(
+  doc_id UNINDEXED,
+  project_id UNINDEXED,
+  title,
+  content
+);
+
+CREATE TABLE IF NOT EXISTS mockups (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  doc_id TEXT NOT NULL REFERENCES blueprint_docs(id) ON DELETE CASCADE,
+  slug TEXT NOT NULL,
+  title TEXT NOT NULL,
+  html TEXT NOT NULL,
+  version INTEGER NOT NULL DEFAULT 1,
+  approved INTEGER NOT NULL DEFAULT 0,
+  summary TEXT NOT NULL DEFAULT '',
+  author_id TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  UNIQUE(doc_id, slug, version)
+);
+
+CREATE TABLE IF NOT EXISTS initiatives (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  title TEXT NOT NULL,
+  intent TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'framing',
+  phase TEXT NOT NULL DEFAULT 'scope',
+  has_ui INTEGER NOT NULL DEFAULT 0,
+  verification_oracle TEXT,
+  scope_brief_json TEXT,
+  architecture_draft_json TEXT,
+  deepen_json TEXT,
+  challenge_json TEXT,
+  created_by TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS studio_messages (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  initiative_id TEXT NOT NULL REFERENCES initiatives(id) ON DELETE CASCADE,
+  seq INTEGER NOT NULL,
+  author_id TEXT NOT NULL,
+  author_kind TEXT NOT NULL,
+  author_name TEXT NOT NULL,
+  role TEXT,
+  provider TEXT,
+  model TEXT,
+  text TEXT NOT NULL,
+  meta_json TEXT NOT NULL DEFAULT '{}',
+  created_at TEXT NOT NULL,
+  UNIQUE(initiative_id, seq)
+);
+
+CREATE VIRTUAL TABLE IF NOT EXISTS studio_messages_fts USING fts5(
+  message_id UNINDEXED,
+  project_id UNINDEXED,
+  initiative_id UNINDEXED,
+  text
+);
+
+CREATE TABLE IF NOT EXISTS tasks (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  initiative_id TEXT REFERENCES initiatives(id) ON DELETE SET NULL,
+  title TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  track TEXT NOT NULL DEFAULT 'feature',
+  status TEXT NOT NULL DEFAULT 'backlog',
+  acceptance_json TEXT NOT NULL DEFAULT '[]',
+  verification_oracle TEXT,
+  depends_on_json TEXT NOT NULL DEFAULT '[]',
+  branch TEXT,
+  worktree_path TEXT,
+  pr_number INTEGER,
+  pr_url TEXT,
+  ci_status TEXT NOT NULL DEFAULT 'none',
+  changed_files_json TEXT NOT NULL DEFAULT '[]',
+  verifications_json TEXT NOT NULL DEFAULT '[]',
+  diffmap_json TEXT,
+  reviews_json TEXT NOT NULL DEFAULT '[]',
+  blocked_reason TEXT,
+  retry_count INTEGER NOT NULL DEFAULT 0,
+  created_by TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS inbox_items (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL,
+  title TEXT NOT NULL,
+  body TEXT NOT NULL,
+  entity_type TEXT NOT NULL,
+  entity_id TEXT NOT NULL,
+  options_json TEXT NOT NULL DEFAULT '[]',
+  status TEXT NOT NULL DEFAULT 'open',
+  chosen_option TEXT,
+  resolution_note TEXT,
+  requested_by TEXT NOT NULL,
+  resolved_by TEXT,
+  created_at TEXT NOT NULL,
+  resolved_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS agent_sessions (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  agent_role TEXT NOT NULL,
+  scope_type TEXT NOT NULL,
+  scope_id TEXT NOT NULL,
+  provider TEXT NOT NULL,
+  model TEXT NOT NULL,
+  tier TEXT NOT NULL,
+  model_window INTEGER NOT NULL DEFAULT 200000,
+  handoff_threshold REAL NOT NULL DEFAULT 0.65,
+  epoch INTEGER NOT NULL DEFAULT 1,
+  handoff_count INTEGER NOT NULL DEFAULT 0,
+  external_session_id TEXT,
+  status TEXT NOT NULL DEFAULT 'idle',
+  updated_at TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS context_items (
+  id TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL REFERENCES agent_sessions(id) ON DELETE CASCADE,
+  category TEXT NOT NULL,
+  label TEXT NOT NULL,
+  preview TEXT NOT NULL DEFAULT '',
+  content TEXT NOT NULL DEFAULT '',
+  tokens INTEGER NOT NULL DEFAULT 0,
+  pinned INTEGER NOT NULL DEFAULT 0,
+  pruned INTEGER NOT NULL DEFAULT 0,
+  vault_handle TEXT,
+  file_path TEXT,
+  epoch INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS context_vault (
+  handle TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  session_id TEXT,
+  source_tool TEXT NOT NULL,
+  label TEXT NOT NULL,
+  summary TEXT NOT NULL,
+  raw_content TEXT NOT NULL,
+  byte_length INTEGER NOT NULL,
+  created_at TEXT NOT NULL
+);
+
+CREATE VIRTUAL TABLE IF NOT EXISTS context_vault_fts USING fts5(
+  handle UNINDEXED,
+  project_id UNINDEXED,
+  label,
+  raw_content
+);
+
+CREATE TABLE IF NOT EXISTS obs_events (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  session_id TEXT,
+  kind TEXT NOT NULL,
+  provider TEXT,
+  model TEXT,
+  input_tokens INTEGER NOT NULL DEFAULT 0,
+  output_tokens INTEGER NOT NULL DEFAULT 0,
+  cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+  cache_write_tokens INTEGER NOT NULL DEFAULT 0,
+  cost_usd REAL NOT NULL DEFAULT 0,
+  duration_ms INTEGER NOT NULL DEFAULT 0,
+  meta_json TEXT NOT NULL DEFAULT '{}',
+  created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_blueprint_project ON blueprint_docs(project_id, kind);
+CREATE INDEX IF NOT EXISTS idx_initiatives_project ON initiatives(project_id, updated_at);
+CREATE INDEX IF NOT EXISTS idx_studio_messages_init ON studio_messages(initiative_id, seq);
+CREATE INDEX IF NOT EXISTS idx_tasks_project ON tasks(project_id, status);
+CREATE INDEX IF NOT EXISTS idx_inbox_project ON inbox_items(project_id, status);
+CREATE INDEX IF NOT EXISTS idx_context_items_session ON context_items(session_id, epoch, pruned);
+CREATE INDEX IF NOT EXISTS idx_obs_project ON obs_events(project_id, created_at);
+`;
+
+export function openDatabase(dbPath: string): Db {
+  if (dbPath !== ':memory:') {
+    fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+  }
+  const db = new DatabaseSync(dbPath);
+  db.exec('PRAGMA journal_mode = WAL;');
+  db.exec('PRAGMA foreign_keys = ON;');
+  db.exec('PRAGMA busy_timeout = 5000;');
+  db.exec('PRAGMA synchronous = NORMAL;');
+  const hadApprovedFts = tableExists(db, 'blueprint_approved_fts');
+  db.exec(SCHEMA_SQL);
+  migrate(db, { backfillApprovedFts: !hadApprovedFts });
+  return db;
+}
+
+function tableExists(db: Db, name: string): boolean {
+  return db.prepare("SELECT 1 FROM sqlite_master WHERE name = ?").get(name) !== undefined;
+}
+
+function ensureColumn(db: Db, table: string, column: string, ddl: string): void {
+  const cols = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
+  if (!cols.some((c) => c.name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${ddl}`);
+}
+
+/** Additive, idempotent migrations for databases created by earlier builds. */
+function migrate(db: Db, opts: { backfillApprovedFts: boolean }): void {
+  ensureColumn(db, 'tasks', 'head_sha', 'head_sha TEXT');
+  ensureColumn(db, 'inbox_items', 'payload_json', 'payload_json TEXT');
+  // Studio pipeline (scope → architecture → design → build).
+  ensureColumn(db, 'initiatives', 'phase', "phase TEXT NOT NULL DEFAULT 'scope'");
+  ensureColumn(db, 'initiatives', 'has_ui', 'has_ui INTEGER NOT NULL DEFAULT 0');
+  ensureColumn(db, 'initiatives', 'scope_brief_json', 'scope_brief_json TEXT');
+  ensureColumn(db, 'initiatives', 'architecture_draft_json', 'architecture_draft_json TEXT');
+  if (opts.backfillApprovedFts) {
+    db.exec(`
+      INSERT INTO blueprint_approved_fts (doc_id, project_id, title, content)
+      SELECT d.id, d.project_id, d.title, v.content
+      FROM blueprint_docs d
+      JOIN blueprint_versions v ON v.doc_id = d.id AND v.version = d.approved_version
+      WHERE d.approved_version IS NOT NULL
+    `);
+  }
+}

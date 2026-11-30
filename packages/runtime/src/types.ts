@@ -1,0 +1,76 @@
+import type { ModelFamily, ProviderKind, ProviderStatus, RuntimeTier } from '#shared';
+
+export interface RuntimeToolSpec {
+  name: string;
+  description: string;
+  /** JSON Schema object for tool parameters. */
+  parameters: Record<string, unknown>;
+  execute: (args: Record<string, unknown>) => Promise<string> | string;
+}
+
+export type PermissionPolicy = 'read_only' | 'workspace_write';
+
+export interface RuntimeMessage {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
+export interface TurnUsage {
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  costUsd: number;
+}
+
+export interface RuntimeTurnRequest {
+  provider: ProviderKind;
+  model: string;
+  systemPrompt: string;
+  messages: RuntimeMessage[];
+  cwd?: string;
+  tools?: RuntimeToolSpec[];
+  mcpServerUrl?: string;
+  mcpBearerToken?: string;
+  /**
+   * What a Tier 2 agent may do in `cwd`. Defaults to `'read_only'` (safe): file mutations and command
+   * execution permission requests are rejected. Only Build workers in an isolated worktree get
+   * `'workspace_write'`.
+   */
+  permissionPolicy?: PermissionPolicy;
+  /** Tier 2: resume this ACP session (when the CLI advertises resume/load) instead of starting a new one. */
+  externalSessionId?: string;
+  /** Hard upper bound for the whole turn. Tier 2 defaults to 30 minutes. */
+  timeoutMs?: number;
+  apiKeys?: Partial<Record<string, string>>;
+  maxToolRounds?: number;
+  signal?: AbortSignal;
+  onTextDelta?: (delta: string) => void;
+  onToolEvent?: (ev: { phase: 'start' | 'end'; name: string; args?: Record<string, unknown>; result?: string }) => void;
+}
+
+export interface RuntimeTurnResult {
+  text: string;
+  provider: ProviderKind;
+  model: string;
+  tier: RuntimeTier;
+  family: ModelFamily;
+  usage: TurnUsage;
+  externalSessionId?: string;
+  toolCalls: Array<{ name: string; args: Record<string, unknown>; result: string }>;
+  durationMs: number;
+}
+
+export interface AgentRuntime {
+  readonly id: string;
+  supports(provider: ProviderKind): boolean;
+  tierOf(provider: ProviderKind): RuntimeTier;
+  runTurn(req: RuntimeTurnRequest): Promise<RuntimeTurnResult>;
+}
+
+export interface RuntimeRegistry {
+  detectProviders(apiKeys?: Partial<Record<string, string>>): Promise<ProviderStatus[]>;
+  tierOf(provider: ProviderKind): RuntimeTier;
+  familyOf(provider: ProviderKind): ModelFamily;
+  runTurn(req: RuntimeTurnRequest): Promise<RuntimeTurnResult>;
+}

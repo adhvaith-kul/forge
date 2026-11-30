@@ -1,0 +1,281 @@
+import type {
+  ArchitectureDraft,
+  BlueprintDoc,
+  BlueprintKind,
+  BlueprintVersion,
+  ChallengeReport,
+  ContextSnapshot,
+  DeepenAnalysis,
+  HandoffPreview,
+  InboxItem,
+  Initiative,
+  InitiativePlanPatch,
+  MockupScreen,
+  Project,
+  ProjectObservabilitySummary,
+  ProjectSettings,
+  ProviderStatus,
+  ScopeBrief,
+  SecondOpinion,
+  ServerEvent,
+  StudioMessage,
+  Task,
+  TaskTrack,
+} from '#shared';
+
+/** Mirrors `RepoInspection` from the git layer (the web app only imports `#shared`). */
+export interface RepoInspection {
+  exists: boolean;
+  isGitRepo: boolean;
+  currentBranch: string | null;
+  defaultBranch: string;
+  remoteUrl: string | null;
+  githubRepo: string | null;
+  dirty: boolean;
+}
+
+/** Mirrors `GET /api/tasks/:id/diff` (the task branch compared with its base ref). */
+export interface TaskDiffFile {
+  path: string;
+  additions: number;
+  deletions: number;
+  /** Unified diff text for this file (hunks only or with headers). */
+  patch: string;
+}
+
+export interface TaskDiff {
+  files: TaskDiffFile[];
+  totalAdditions: number;
+  totalDeletions: number;
+  baseRef: string;
+  headRef: string | null;
+}
+
+export type ProjectPatch = Partial<{
+  name: string;
+  description: string;
+  githubRepo: string | null;
+  settings: Partial<ProjectSettings>;
+}>;
+
+async function request<T>(url: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(url, {
+    ...init,
+    headers: {
+      'Content-Type': 'application/json',
+      ...(init?.headers ?? {}),
+    },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error((data as { error?: string }).error || `Request failed (${res.status})`);
+  }
+  return data as T;
+}
+
+export const api = {
+  providers: () =>
+    request<{ providers: ProviderStatus[]; github: { available: boolean; reason?: string } }>('/api/providers'),
+
+  getApiKeys: () => request<{ configured: Record<string, boolean> }>('/api/settings/api-keys'),
+  saveApiKeys: (keys: Record<string, string | null>) =>
+    request<{ configured: Record<string, boolean> }>('/api/settings/api-keys', {
+      method: 'PUT',
+      body: JSON.stringify(keys),
+    }),
+
+  listProjects: () => request<{ projects: Project[] }>('/api/projects'),
+  inspectRepo: (repoPath: string) =>
+    request<RepoInspection>('/api/projects/inspect-repo', {
+      method: 'POST',
+      body: JSON.stringify({ repoPath }),
+    }),
+  createProject: (input: { name: string; description?: string; repoPath: string; githubRepo?: string | null }) =>
+    request<{ project: Project }>('/api/projects', { method: 'POST', body: JSON.stringify(input) }),
+  updateProject: (id: string, patch: ProjectPatch) =>
+    request<{ project: Project }>(`/api/projects/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }),
+
+  listInitiatives: (projectId: string) =>
+    request<{ initiatives: Initiative[] }>(`/api/projects/${projectId}/initiatives`),
+  createInitiative: (projectId: string, input: { title: string; intent: string }) =>
+    request<{ initiative: Initiative }>(`/api/projects/${projectId}/initiatives`, {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
+  getInitiative: (id: string) =>
+    request<{ initiative: Initiative; messages: StudioMessage[] }>(`/api/initiatives/${id}`),
+  sendStudioMessage: (id: string, text: string, targets?: Array<'pm' | 'architect' | 'designer'>) =>
+    request<{ userMessage: StudioMessage; replies: StudioMessage[] }>(`/api/initiatives/${id}/messages`, {
+      method: 'POST',
+      body: JSON.stringify({ text, targets }),
+    }),
+  /** Direct plan edits (phase, UI flag, Verification, brief / draft fields). Brief and draft patches are shallow-merged. */
+  patchInitiative: (id: string, patch: InitiativePlanPatch) =>
+    request<{ initiative: Initiative }>(`/api/initiatives/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }),
+  /** Phase 1: exactly one PM call. */
+  draftScope: (id: string) =>
+    request<{ initiative: Initiative; brief: ScopeBrief; message: StudioMessage }>(`/api/initiatives/${id}/scope`, {
+      method: 'POST',
+    }),
+  /** Phase 2: one Architect call, plus exactly one more with `secondOpinion: true`. */
+  draftArchitecture: (id: string, opts?: { secondOpinion?: boolean }) =>
+    request<{
+      initiative: Initiative;
+      draft: ArchitectureDraft;
+      messages: StudioMessage[];
+      secondOpinion: SecondOpinion | null;
+    }>(`/api/initiatives/${id}/architecture`, { method: 'POST', body: JSON.stringify(opts ?? {}) }),
+  /** One cross-family audit call over the current Architecture draft. */
+  runSecondOpinion: (id: string) =>
+    request<{ initiative: Initiative; secondOpinion: SecondOpinion; message: StudioMessage }>(
+      `/api/initiatives/${id}/second-opinion`,
+      { method: 'POST' },
+    ),
+  deepenInitiative: (id: string) =>
+    request<{ initiative: Initiative; analysis: DeepenAnalysis }>(`/api/initiatives/${id}/deepen`, { method: 'POST' }),
+  challengeInitiative: (id: string) =>
+    request<{ initiative: Initiative; report: ChallengeReport }>(`/api/initiatives/${id}/challenge`, { method: 'POST' }),
+  approveInitiative: (id: string) =>
+    request<{ initiative: Initiative; tasks: Task[] }>(`/api/initiatives/${id}/approve`, { method: 'POST', body: '{}' }),
+
+  listBlueprint: (projectId: string) =>
+    request<{ docs: BlueprintDoc[]; mockups: MockupScreen[] }>(`/api/projects/${projectId}/blueprint`),
+  saveBlueprintDoc: (
+    projectId: string,
+    input: {
+      kind: BlueprintKind;
+      slug: string;
+      title: string;
+      content: string;
+      summary?: string;
+      approve?: boolean;
+      initiativeId?: string | null;
+    },
+  ) =>
+    request<{ doc: BlueprintDoc }>(`/api/projects/${projectId}/blueprint`, {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
+  approveBlueprintDoc: (docId: string) =>
+    request<{ doc: BlueprintDoc }>(`/api/blueprint/${docId}/approve`, { method: 'POST' }),
+  listBlueprintVersions: (docId: string) =>
+    request<{ versions: BlueprintVersion[] }>(`/api/blueprint/${docId}/versions`),
+  saveMockup: (
+    projectId: string,
+    input: { docId: string; slug: string; title: string; html: string; summary?: string; approved?: boolean },
+  ) =>
+    request<{ mockup: MockupScreen }>(`/api/projects/${projectId}/mockups`, {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
+  approveMockup: (mockupId: string) =>
+    request<{ mockup: MockupScreen }>(`/api/mockups/${mockupId}/approve`, { method: 'POST' }),
+  importRepoBlueprints: (projectId: string) =>
+    request<{ docs: BlueprintDoc[] }>(`/api/projects/${projectId}/blueprint/import`, { method: 'POST' }),
+  getMockupFrame: (mockupId: string) =>
+    request<{ url: string }>(`/api/mockups/${mockupId}/frame`, { method: 'POST' }),
+
+  listTasks: (projectId: string) => request<{ tasks: Task[] }>(`/api/projects/${projectId}/tasks`),
+  createTask: (
+    projectId: string,
+    input: { title: string; description?: string; track: TaskTrack; verificationOracle?: string },
+  ) =>
+    request<{ task: Task }>(`/api/projects/${projectId}/tasks`, { method: 'POST', body: JSON.stringify(input) }),
+  runTask: (taskId: string) => request<{ task: Task }>(`/api/tasks/${taskId}/run`, { method: 'POST' }),
+  mergeTask: (taskId: string) => request<{ task: Task }>(`/api/tasks/${taskId}/merge`, { method: 'POST' }),
+  getTaskDiff: (taskId: string) => request<TaskDiff>(`/api/tasks/${taskId}/diff`),
+  getOrchestrator: (projectId: string) =>
+    request<{
+      orchestratorContext: ContextSnapshot;
+      readyTasks: Task[];
+      activeTasks: Task[];
+      fileOverlaps: Array<{ file: string; taskIds: string[]; taskTitles: string[] }>;
+      recommendation: string;
+    }>(`/api/projects/${projectId}/orchestrator`),
+
+  listInbox: (projectId: string, all = false) =>
+    request<{ items: InboxItem[] }>(`/api/projects/${projectId}/inbox${all ? '?all=1' : ''}`),
+  resolveInbox: (id: string, input: { chosenOption?: string; note?: string; dismiss?: boolean }) =>
+    request<{ item: InboxItem }>(`/api/inbox/${id}/resolve`, { method: 'POST', body: JSON.stringify(input) }),
+
+  listSessions: (projectId: string) =>
+    request<{ sessions: ContextSnapshot[] }>(`/api/projects/${projectId}/sessions`),
+  pinContextItem: (sessionId: string, itemId: string, pinned: boolean) =>
+    request<{ snapshot: ContextSnapshot }>(`/api/sessions/${sessionId}/context/pin`, {
+      method: 'POST',
+      body: JSON.stringify({ itemId, pinned }),
+    }),
+  pruneContextItem: (sessionId: string, itemId: string) =>
+    request<{ snapshot: ContextSnapshot; tokensSaved: number }>(`/api/sessions/${sessionId}/context/prune-item`, {
+      method: 'POST',
+      body: JSON.stringify({ itemId }),
+    }),
+  runEpochPrune: (sessionId: string) =>
+    request<{ snapshot: ContextSnapshot; tokensSaved: number; prunedItemIds: string[] }>(
+      `/api/sessions/${sessionId}/context/epoch-prune`,
+      { method: 'POST' },
+    ),
+  previewHandoff: (sessionId: string) =>
+    request<{ preview: HandoffPreview }>(`/api/sessions/${sessionId}/context/handoff-preview`),
+  rotateHandoff: (sessionId: string) =>
+    request<{ preview: HandoffPreview; snapshot: ContextSnapshot }>(`/api/sessions/${sessionId}/context/handoff`, {
+      method: 'POST',
+    }),
+
+  queryVault: (projectId: string, input: { handle?: string; query?: string; startLine?: number; endLine?: number }) =>
+    request<{ result: string }>(`/api/projects/${projectId}/vault/query`, {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
+
+  observability: (projectId: string) =>
+    request<{ summary: ProjectObservabilitySummary }>(`/api/projects/${projectId}/observability`),
+};
+
+/** Standalone form of `api.getTaskDiff`. */
+export function getTaskDiff(taskId: string): Promise<TaskDiff> {
+  return api.getTaskDiff(taskId);
+}
+
+/** State of the live WebSocket event stream, shown in the status bar. */
+export type LiveStatus = 'connecting' | 'live' | 'offline';
+
+/**
+ * Subscribes to server events. Reconnects with capped exponential backoff (0.5s → 10s) after the
+ * socket drops, reporting each state change through `onStatus`. Returns an unsubscribe function.
+ */
+export function connectEvents(onEvent: (ev: ServerEvent) => void, onStatus?: (status: LiveStatus) => void): () => void {
+  const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+  let ws: WebSocket | null = null;
+  let stopped = false;
+  let attempt = 0;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  const open = () => {
+    onStatus?.('connecting');
+    ws = new WebSocket(`${proto}//${window.location.host}/ws`);
+    ws.onopen = () => {
+      attempt = 0;
+      onStatus?.('live');
+    };
+    ws.onmessage = (msg) => {
+      try {
+        onEvent(JSON.parse(msg.data) as ServerEvent);
+      } catch {
+        // ignore malformed messages
+      }
+    };
+    ws.onclose = () => {
+      if (stopped) return;
+      onStatus?.('offline');
+      timer = setTimeout(open, Math.min(10_000, 500 * 2 ** attempt++));
+    };
+  };
+
+  open();
+  return () => {
+    stopped = true;
+    clearTimeout(timer);
+    ws?.close();
+  };
+}

@@ -1,59 +1,69 @@
 {
   "name": "assembly-line",
-  "version": "0.1.0",
-  "private": true,
+  "version": "2.0.0-alpha.1",
+  "description": "Open-source multi-provider AI software studio: idea to verified GitHub PRs with cross-family collaboration and first-class context control.",
+  "license": "MIT",
   "type": "module",
-  "license": "UNLICENSED",
   "engines": {
-    "node": ">=26"
+    "node": ">=22.18"
+  },
+  "bin": {
+    "assembly-line": "./apps/server/src/cli.ts"
+  },
+  "imports": {
+    "#shared": "./packages/shared/src/index.ts",
+    "#shared/*": "./packages/shared/src/*.ts",
+    "#store": "./packages/store/src/index.ts",
+    "#store/*": "./packages/store/src/*.ts",
+    "#git": "./packages/git/src/index.ts",
+    "#git/*": "./packages/git/src/*.ts",
+    "#runtime": "./packages/runtime/src/index.ts",
+    "#runtime/*": "./packages/runtime/src/*.ts",
+    "#context": "./packages/context/src/index.ts",
+    "#context/*": "./packages/context/src/*.ts",
+    "#studio": "./packages/studio/src/index.ts",
+    "#studio/*": "./packages/studio/src/*.ts",
+    "#build": "./packages/build/src/index.ts",
+    "#build/*": "./packages/build/src/*.ts"
   },
   "scripts": {
-    "start": "node server/main.ts",
-    "dev": "node --watch server/main.ts",
-    "typecheck": "tsc -p tsconfig.json",
+    "start": "node apps/server/src/cli.ts",
+    "dev": "node --watch apps/server/src/cli.ts",
+    "dev:demo": "AL_DEMO=1 node apps/server/src/cli.ts",
+    "dev:web": "vite apps/web",
+    "build:web": "vite build apps/web",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p apps/web/tsconfig.json --noEmit",
     "test": "node --test --test-concurrency=1 'test/**/*.test.ts'",
-    "test:live": "AL_LIVE=1 node --test --test-concurrency=1 'test/live/*.live.ts'",
-    "build:web": "vite build web",
-    "dev:web": "vite build web --watch",
-    "dev:fake": "node web/dev-server.ts",
-    "typecheck:web": "tsc -p web/tsconfig.json",
-    "check:layout": "node scripts/check-layout.mjs"
+    "palettes": "node apps/web/tools/palettes.mjs"
   },
-  "devDependencies": {
-    "@fontsource-variable/inter": "^5.3.0",
-    "@fontsource/ibm-plex-serif": "5.3.0",
-    "@fontsource/jetbrains-mono": "5.3.0",
-    "@types/node": "^26.6.6",
-    "@types/react": "^19.3.0",
-    "@types/react-dom": "^19.3.0",
-    "@types/turndown": "5.0.6",
-    "@vitejs/plugin-react": "^6.1.2",
-    "diff": "^9.0.0",
-    "highlight.js": "^11.12.0",
+  "dependencies": {
+    "@agentclientprotocol/sdk": "^2.12.0",
+    "@base-ui/react": "^1.9.0",
+    "@fontsource-variable/geist": "^5.3.0",
+    "@fontsource-variable/geist-mono": "^5.3.0",
+    "@hono/node-server": "^1.19.11",
+    "@mariozechner/pi-ai": "^0.73.1",
+    "diff": "^8.0.2",
+    "hono": "^4.13.23",
+    "lucide-react": "^1.82.0",
+    "mermaid": "^12.3.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-markdown": "^10.1.0",
     "remark-gfm": "^4.0.1",
-    "remark-parse": "11.0.0",
-    "typescript": "^7.0.2",
-    "unified": "11.0.5",
-    "vite": "^8.3.5"
+    "ws": "^8.23.0",
+    "zod": "^4.6.7"
   },
-  "dependencies": {
-    "@fontsource-variable/geist": "5.3.0",
-    "@fontsource-variable/geist-mono": "5.3.0",
-    "@fontsource/commit-mono": "5.3.0",
-    "@fontsource/fira-code": "5.3.0",
-    "@fontsource/geist-mono": "5.3.0",
-    "@fontsource/ibm-plex-mono": "5.3.0",
-    "@fontsource/iosevka": "5.3.0",
-    "@fontsource/literata": "5.3.0",
-    "@fontsource/newsreader": "5.3.0",
-    "@fontsource/source-serif-4": "5.3.0",
-    "@vscode/codicons": "0.0.46-24",
-    "lucide-react": "1.59.0",
-    "mammoth": "1.13.0",
-    "turndown": "7.2.4",
-    "unpdf": "1.9.0"
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/diff": "^8.0.0",
+    "@types/node": "^22.15.0",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "@types/ws": "^8.18.0",
+    "@vitejs/plugin-react": "^5.0.0",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^5.9.3",
+    "vite": "^6.3.5"
   }
 }
