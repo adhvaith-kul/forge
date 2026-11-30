@@ -412,7 +412,7 @@ export function StudioView({
                   <Tooltip label="Scroll to bottom" side="top">
                     <Button
                       size="icon"
-                      className="pointer-events-auto rounded-full shadow-[var(--shadow-pop)] [&_svg]:size-4"
+                      className="pointer-events-auto !rounded-full shadow-[var(--shadow-pop)] [&_svg]:size-4"
                       aria-label="Scroll to bottom"
                       onClick={scrollToBottom}
                     >
