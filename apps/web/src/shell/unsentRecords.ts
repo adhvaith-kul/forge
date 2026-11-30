@@ -5,8 +5,8 @@ export type RecordStorage = Pick<Storage, 'length' | 'key' | 'getItem' | 'setIte
 export type Kept = 'stored' | 'full' | 'unavailable';
 
 /**
- * Records in `localStorage`, each its own entry under `prefix`. An id names one content and is never written with
- * another, so windows that write before hearing of each other both keep theirs. At most `limit.max` of the records
+ * Records in `localStorage`, each its own entry under `prefix`. An id is only ever written by the window that made it
+ * (or by others with the same content), so windows that write before hearing of each other both keep theirs. At most `limit.max` of the records
  * that `limit.counts` are stored; none is ever removed for another. Pure (no React/DOM).
  */
 export function createRecords<T>(prefix: string, parse: (value: unknown) => T | null, limit: { max: number; counts: (record: T) => boolean }) {

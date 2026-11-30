@@ -317,9 +317,9 @@ export function createComposerDrafts(now: () => number = Date.now) {
         const home = homes.get(threadId);
         if (home === undefined || copy.home !== undefined) continue;
         copy.home = home;
-        const id = recordId(threadId, copy.rev);
-        // Not one that was replaced meanwhile: that must not come back.
-        if (copy.stored === copy.rev && records.has(id)) store(threadId, copy, []);
+        // Each window writes its own copies only; and not one that was replaced meanwhile: that must not come back.
+        const own = copy.rev.startsWith(`${windowId}-`);
+        if (own && copy.stored === copy.rev && records.has(recordId(threadId, copy.rev))) store(threadId, copy, []);
       }
     },
     /** What the user wrote. The id follows from it (see `ComposerDraft`). */

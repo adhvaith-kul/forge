@@ -237,6 +237,13 @@ export interface Initiative {
   updatedAt: string;
 }
 
+/** Statuses an initiative only has once it was approved (older databases may lack the `build` phase). */
+const APPROVED_STATUSES: ReadonlySet<InitiativeStatus> = new Set<InitiativeStatus>(['approved', 'in_build', 'shipped']);
+
+export function isApproved(initiative: Pick<Initiative, 'phase' | 'status'>): boolean {
+  return initiative.phase === 'build' || APPROVED_STATUSES.has(initiative.status);
+}
+
 /**
  * `StudioMessage.meta.railUpdate`: tells the chat that a structured phase call just updated the right rail
  * (Scope or Spec), so the message can show a one-click chip instead of reciting the structured fields.

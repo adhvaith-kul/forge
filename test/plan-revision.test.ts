@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test, { mock } from 'node:test';
+import { DefaultRuntimeRegistry } from '#runtime';
 import type { ArchitectureDraft, Initiative, Task } from '#shared';
 import { createApp } from '../apps/server/src/app.ts';
 
@@ -211,4 +212,71 @@ test('an initiative’s updatedAt orders its plans: every change of it or of its
   studio.saveBlueprintDoc({ ...doc, initiativeId: null, slug: 'other', content: '# O' });
   assert.equal(now().updatedAt, last);
   assert.equal(store.listInitiatives(project.id)[0]!.updatedAt, last);
+});
+
+test('a rename that changes the plan names the plan it was made on, like any other edit; one that does not needs nothing', async (t) => {
+  const { studio, store, project, id, now, patch, call } = await setup(t);
+  // Without a draft an approval makes one task of the title.
+  const plain = studio.createInitiative({ projectId: project.id, title: 'Plain', intent: 'One thing' });
+  const get = () => store.getInitiative(plain.id)!;
+  const rename = (title: string, planRevision?: string) => call('PATCH', `/api/initiatives/${plain.id}`, { title, ...(planRevision === undefined ? {} : { planRevision }) });
+  const seen = get().planRevision;
+  const missing = await rename('No base');
+  assert.deepEqual([missing.status, missing.code, get().title], [400, 'PLAN_REVISION_REQUIRED', 'Plain']);
+  // Two windows rename it.
+  const first = await rename('From one window', seen);
+  assert.deepEqual([first.status, get().title], [200, 'From one window']);
+  const second = await rename('From the other', seen);
+  assert.deepEqual([second.status, second.code, get().title], [409, 'PLAN_CHANGED', 'From one window']);
+  assert.equal((await rename('From the other', first.initiative.planRevision)).status, 200);
+  // Nor is it approved under a name nobody saw.
+  const approve = (planRevision: string) => call('POST', `/api/initiatives/${plain.id}/approve`, { planRevision });
+  assert.equal((await approve(first.initiative.planRevision)).code, 'PLAN_CHANGED');
+  assert.equal((await rename('From the other', seen)).status, 200, 'the title it has: nothing changes');
+  const approved = await approve(get().planRevision);
+  assert.equal(approved.tasks[0]!.title, 'From the other');
+  // Approved, there is nothing an approval would act on any more: the title is only a title.
+  assert.equal((await rename('In Build')).status, 200);
+  assert.equal((await rename('In Build, again', seen)).status, 200);
+  assert.equal(get().title, 'In Build, again');
+
+  // With a draft its tasks and documents have their titles.
+  const stale = now().planRevision;
+  await patch({ verificationOracle: 'other', planRevision: stale });
+  const renamed = await patch({ title: 'Renamed', planRevision: stale });
+  assert.deepEqual([renamed.status, now().title], [200, 'Renamed']);
+  // Next to something that is of the plan, it is an edit of the plan.
+  assert.equal((await patch({ title: 'Both', verificationOracle: 'x', planRevision: stale })).code, 'PLAN_CHANGED');
+  assert.equal(store.getInitiative(id)!.title, 'Renamed');
+});
+
+test('while an agent writes the plan, a rename is refused where the title is the plan, and nowhere else', async (t) => {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  const fake = new DefaultRuntimeRegistry();
+  const instance = createApp({
+    dbPath: ':memory:',
+    runtime: {
+      detectProviders: () => fake.detectProviders(),
+      tierOf: (p) => fake.tierOf(p),
+      familyOf: (p) => fake.familyOf(p),
+      runTurn: async (req) => {
+        await gate;
+        return fake.runTurn(req);
+      },
+    },
+  });
+  t.after(() => void instance.dispose());
+  const { studio, store } = instance;
+  const project = store.createProject({ name: 'P', repoPath: '/tmp/al-planrev-nonexistent' });
+  const { id } = studio.createInitiative({ projectId: project.id, title: 'Plain', intent: 'x' });
+  const drafting = studio.draftArchitecture(id);
+  assert.throws(() => studio.updateInitiativePlan(id, { title: 'Renamed' }, store.getInitiative(id)!.planRevision), /PLAN_BUSY/);
+  assert.equal(store.getInitiative(id)!.title, 'Plain');
+  release();
+  await drafting;
+  assert.equal(studio.updateInitiativePlan(id, { title: 'Renamed' }).title, 'Renamed', 'now it has a draft');
+  const redrafting = studio.draftArchitecture(id);
+  assert.equal(studio.updateInitiativePlan(id, { title: 'Again' }, 'whatever').title, 'Again');
+  await redrafting;
 });

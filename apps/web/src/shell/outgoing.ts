@@ -25,9 +25,11 @@ export interface OutgoingEntry extends OutgoingMessage {
   readonly home?: ThreadHome;
   /** Typed in a side chat that was deleted: it is kept in the main thread, and cannot be sent as it is. */
   readonly gone?: true;
+  /** The id it had, and may have been sent under, until that turned out to be another message's. */
+  readonly was?: string;
 }
 
-/** Each message is kept under this and its id. */
+/** Each message is kept under this and a name of its own (an earlier build: its id), which never changes. */
 export const OUTGOING_PREFIX = 'al.outgoing.v2:';
 /** The one entry earlier builds kept every message in. */
 export const OLD_OUTGOING_KEY = 'al.outgoing.v1';
@@ -37,12 +39,13 @@ const OLD_VERSION = 1;
 /** A stored message; null when it is not exactly that shape. */
 export function parseEntry(value: unknown): OutgoingEntry | null {
   if (typeof value !== 'object' || value === null) return null;
-  const { threadId, clientId, text, targets, at, home, gone } = value as Record<string, unknown>;
+  const { threadId, clientId, text, targets, at, home, gone, was } = value as Record<string, unknown>;
   const recipients = readTargets(targets);
   const belongs = readHome(home);
   if (typeof threadId !== 'string' || threadId === '' || !isClientId(clientId) || typeof at !== 'string') return null;
   if (typeof text !== 'string' || text === '' || recipients === null || belongs === null || (gone !== undefined && gone !== true)) return null;
-  return { threadId, clientId, text, targets: recipients, at, ...(belongs ? { home: belongs } : {}), ...(gone ? { gone } : {}) };
+  if (was !== undefined && !isClientId(was)) return null;
+  return { threadId, clientId, text, targets: recipients, at, ...(belongs ? { home: belongs } : {}), ...(gone ? { gone } : {}), ...(was ? { was } : {}) };
 }
 
 /** The messages of an earlier build; anything that is not exactly its version and shape is dropped. */
@@ -65,11 +68,16 @@ export function parseOldOutgoing(raw: string | null): OutgoingEntry[] {
   return [...byId.values()];
 }
 
-const without = (entries: readonly OutgoingEntry[], clientId: string) => entries.filter((e) => e.clientId !== clientId);
 const byTime = (a: OutgoingEntry, b: OutgoingEntry) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0);
+const compare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
 function sameMessage(entry: OutgoingMessage, text: string, targets: readonly ComposerTarget[] | null): boolean {
   return entry.text === text && (targets === null || sameTargets(entry.targets, targets));
+}
+
+/** Whether `message`, as it was sent, is this entry (which may have another id by now). */
+export function isEntry(entry: OutgoingEntry, message: OutgoingMessage): boolean {
+  return (entry.clientId === message.clientId || entry.was === message.clientId) && sameMessage(entry, message.text, message.targets);
 }
 
 /**
@@ -77,33 +85,71 @@ function sameMessage(entry: OutgoingMessage, text: string, targets: readonly Com
  * by itself: a message leaves by being stored, or by what the user does with it. Pure (no React/DOM).
  */
 export function createOutgoing(drafts: ComposerDrafts) {
+  /** By the name of its record, in the order they came. */
+  const keyed = new Map<string, OutgoingEntry>();
   let entries: readonly OutgoingEntry[] = [];
   const records = createRecords(OUTGOING_PREFIX, parseEntry, { max: MAX_OUTGOING, counts: () => true });
   const { subscribe, emit } = createEmitter();
 
-  const find = (clientId: string) => entries.find((e) => e.clientId === clientId);
-  const full = () => Math.max(entries.length, records.all().size) >= MAX_OUTGOING;
+  const keyOf = (clientId: string) => [...keyed].find(([, e]) => e.clientId === clientId)?.[0];
+  const full = () => Math.max(keyed.size, records.all().size) >= MAX_OUTGOING;
 
-  /** Here and in storage; where it cannot be stored, it stays in memory. */
-  function add(entry: OutgoingEntry): void {
-    entries = [...without(entries, entry.clientId), entry];
-    records.put(entry.clientId, entry);
+  function changed(): void {
+    entries = [...keyed.values()].sort(byTime);
     emit();
+  }
+
+  /** Here and in storage, in a record no other send has; where it cannot be stored, it stays in memory. */
+  function add(entry: OutgoingEntry): void {
+    const key = newClientId();
+    keyed.set(key, entry);
+    records.put(key, entry);
+    changed();
+  }
+
+  function drop(key: string): void {
+    keyed.delete(key);
+    records.remove(key);
   }
 
   function remove(clientId: string): void {
-    if (!find(clientId)) return;
-    entries = without(entries, clientId);
-    records.remove(clientId);
-    emit();
+    const key = keyOf(clientId);
+    if (key === undefined) return;
+    drop(key);
+    changed();
   }
 
-  /** Its id is another message's (two windows sent two texts of one draft): it needs its own to be sent. */
-  function rename(entry: OutgoingEntry): void {
-    const renamed = { ...entry, clientId: newClientId() };
-    entries = [...without(entries, entry.clientId), renamed];
-    records.put(renamed.clientId, renamed, [entry.clientId]);
-    emit();
+  /** Its id is another message's: it needs its own to be sent. Every window gives it the same one, its record's name. */
+  function rename(key: string, entry: OutgoingEntry): void {
+    const clientId = key === entry.clientId ? `${key.slice(0, 62)}-2` : key;
+    const renamed = { ...entry, clientId, was: entry.clientId };
+    keyed.set(key, renamed);
+    if (records.has(key)) records.put(key, renamed);
+  }
+
+  /**
+   * Windows that send one draft at once send under one id: the same message is there once, and of two messages the
+   * later one gets an id of its own.
+   */
+  function settleIds(): void {
+    const byId = new Map<string, Array<[string, OutgoingEntry]>>();
+    for (const [key, e] of keyed) byId.set(e.clientId, [...(byId.get(e.clientId) ?? []), [key, e]]);
+    for (const sharing of byId.values()) {
+      if (sharing.length === 1) continue;
+      const kept: OutgoingEntry[] = [];
+      for (const [key, e] of sharing.sort(([k, a], [l, b]) => compare(a.at, b.at) || compare(k, l))) {
+        if (kept.some((o) => o.threadId === e.threadId && sameMessage(o, e.text, e.targets))) drop(key);
+        else {
+          if (kept.length > 0) rename(key, e);
+          kept.push(e);
+        }
+      }
+    }
+  }
+
+  /** What is on its way is no draft any more, under whichever id it was begun. */
+  function clearDrafts(entry: OutgoingEntry): void {
+    for (const id of [entry.clientId, entry.was]) if (id !== undefined) drafts.sent(id, entry.text, entry.targets);
   }
 
   return {
@@ -131,7 +177,7 @@ export function createOutgoing(drafts: ComposerDrafts) {
     discard: remove,
     /** Moves a message back into the message box; false when that has text. */
     edit(clientId: string): boolean {
-      const entry = find(clientId);
+      const entry = entries.find((e) => e.clientId === clientId);
       if (!entry || !drafts.restore(entry.threadId, entry)) return false;
       remove(clientId);
       return true;
@@ -144,18 +190,21 @@ export function createOutgoing(drafts: ComposerDrafts) {
     },
     /** Drops every message of a thread that is gone. */
     dropThread(threadId: string): void {
-      for (const e of entries) if (e.threadId === threadId) remove(e.clientId);
+      const gone = [...keyed].filter(([, e]) => e.threadId === threadId);
+      for (const [key] of gone) drop(key);
+      if (gone.length > 0) changed();
     },
-    /** A stored message, however it was learned: it is not outgoing any more. */
+    /** A stored message, however it was learned: it is not outgoing any more. Another one under its id needs its own. */
     noteStored(message: StudioMessage): void {
       const { clientId } = message.meta;
       if (message.authorKind !== 'human' || !isClientId(clientId)) return;
       const targets = readTargets(message.meta.targets);
-      const entry = find(clientId);
-      if (entry) {
-        if (sameMessage(entry, message.text, targets)) remove(clientId);
-        else rename(entry);
+      const concerned = [...keyed].filter(([, e]) => e.clientId === clientId || e.was === clientId);
+      for (const [key, e] of concerned) {
+        if (sameMessage(e, message.text, targets)) drop(key);
+        else if (e.clientId === clientId) rename(key, e);
       }
+      if (concerned.length > 0) changed();
       drafts.sent(clientId, message.text, targets);
     },
     /** Loads saved messages and saves every later change. Called once, after the drafts, before the first render. */
@@ -163,35 +212,32 @@ export function createOutgoing(drafts: ComposerDrafts) {
       records.attach(to);
       try {
         const old = parseOldOutgoing(to.getItem(OLD_OUTGOING_KEY));
-        const unplaced = old.filter((e) => !records.has(e.clientId) && records.put(e.clientId, e) !== 'stored');
+        const unplaced = old.filter((e) => records.put(newClientId(), e) !== 'stored');
         // Tried again at the next load.
         if (unplaced.length > 0) to.setItem(OLD_OUTGOING_KEY, JSON.stringify({ version: OLD_VERSION, messages: unplaced }));
         else if (old.length > 0) to.removeItem(OLD_OUTGOING_KEY);
-        const stored = [...records.all().values()];
-        entries = [...stored, ...unplaced, ...entries.filter((e) => !stored.some((s) => s.clientId === e.clientId))].sort(byTime);
+        for (const [key, e] of records.all()) keyed.set(key, e);
+        for (const e of unplaced) keyed.set(newClientId(), e);
+        settleIds();
       } catch {
         // storage unavailable: they stay in memory
       }
-      for (const e of entries) drafts.sent(e.clientId, e.text, e.targets);
-      emit();
+      changed();
+      for (const e of entries) clearDrafts(e);
     },
     /** Another window changed what is stored under `key`: `raw` is there now, or nothing. */
     follow(key: string, raw: string | null): void {
-      const clientId = records.idOf(key);
-      if (clientId === null) return;
-      const here = find(clientId);
+      const name = records.idOf(key);
+      if (name === null) return;
       const entry = records.read(raw);
-      if (raw === null) {
-        // Dealt with there.
-        entries = without(entries, clientId);
-      } else if (entry !== null && entry.clientId === clientId) {
-        if (here && sameMessage(here, entry.text, entry.targets)) return;
-        entries = [...without(entries, clientId), entry].sort(byTime);
-        // Both windows sent a text of one draft at once: this window's is another message.
-        if (here) add({ ...here, clientId: newClientId() });
-        drafts.sent(clientId, entry.text, entry.targets);
+      // Nothing there: it was dealt with in that window.
+      if (raw === null) keyed.delete(name);
+      else if (entry !== null) {
+        keyed.set(name, entry);
+        settleIds();
       }
-      emit();
+      changed();
+      if (entry !== null) clearDrafts(entry);
     },
   };
 }

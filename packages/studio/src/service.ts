@@ -11,6 +11,7 @@ import {
   TaskTrackSchema,
   assert,
   blueprintFile,
+  isApproved,
   type ArchitectureDraft,
   type BlueprintDoc,
   type ChallengeReport,
@@ -18,7 +19,6 @@ import {
   type Initiative,
   type InitiativePhase,
   type InitiativePlanPatch,
-  type InitiativeStatus,
   type MockupScreen,
   type Project,
   type ProposedTask,
@@ -63,13 +63,6 @@ const PHASE_LEAD: Record<InitiativePhase, StudioRole> = {
   design: 'designer',
   build: 'architect',
 };
-
-/** Statuses an initiative only has once it was approved (older databases may lack the `build` phase). */
-const APPROVED_STATUSES: ReadonlySet<InitiativeStatus> = new Set<InitiativeStatus>(['approved', 'in_build', 'shipped']);
-
-function isApproved(initiative: Initiative): boolean {
-  return initiative.phase === 'build' || APPROVED_STATUSES.has(initiative.status);
-}
 
 /** Hard caps on what one structured call may raise into the Inbox (TigerStyle: nothing unbounded). */
 /** The Scope Brief always covers these six bases (directions, flaws, OSS, priorities, assumptions, open questions). */
@@ -1416,27 +1409,29 @@ export class StudioService {
    * Direct human edits to the plan: phase, UI flag, Verification, Scope Brief, Architecture draft
    * (edit tasks, toggle `enabled`, Apply/Restore cuts). Brief/draft patches are shallow-merged and the
    * merged result validated whole; server-written fields (timestamps, model, Second Opinion,
-   * decision links) are never taken from the client. `revision` is the plan the edit was made on: with another one it
-   * is refused, and without one it may not change the plan.
+   * decision links) are never taken from the client. `revision` is the plan the edit was made on: what changes the
+   * plan is refused with another one, or without one. A title that is not part of the plan is free.
    */
   updateInitiativePlan(initiativeId: string, patch: InitiativePlanPatch, revision?: string): Initiative {
     return this.blueprint.unit(() => {
       const before = this.store.getInitiative(initiativeId);
       assert(before, 'INITIATIVE_NOT_FOUND', `Initiative ${initiativeId} not found`);
-      // The title is not part of the plan.
-      const ofPlan = Object.keys(patch).some((key) => key !== 'title');
-      if (ofPlan) {
+      const assertOpen = () => {
         assert(!isApproved(before), 'INITIATIVE_LOCKED', 'Initiative is approved and in Build; only its title can change');
         this.assertPlanFree(initiativeId);
+      };
+      // Everything but the title is an edit of the plan; the title is one where the plan has it.
+      if (Object.keys(patch).some((key) => key !== 'title')) {
+        assertOpen();
         if (revision !== undefined) this.assertPlanSeen(before, revision);
       }
       this.applyPlanPatch(before, patch);
       const after = this.store.getInitiative(initiativeId)!;
-      assert(
-        !ofPlan || revision !== undefined || after.planRevision === before.planRevision,
-        'PLAN_REVISION_REQUIRED',
-        'A plan edit names the plan revision it was made on',
-      );
+      if (after.planRevision !== before.planRevision) {
+        assertOpen();
+        assert(revision !== undefined, 'PLAN_REVISION_REQUIRED', 'A plan edit names the plan revision it was made on');
+        this.assertPlanSeen(before, revision);
+      }
       return after;
     });
   }
