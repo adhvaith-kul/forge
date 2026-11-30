@@ -573,7 +573,7 @@ on('github', 'the reviewed head is named to GitHub, which merges that one or ref
   f.gh({ next: [{ head: 'e'.repeat(40) }] }); // pushed to right after it was looked at
   const res = await f.merge();
   assert.deepEqual([res.code, res.error], ['PR_MERGE_FAILED', '[Invariant:PR_MERGE_FAILED] Failed to merge PR #7: Head branch was modified. Review and try the merge again.']);
-  assert.deepEqual(merges(f.gh().calls), [`api --include --method PUT repos/{owner}/{repo}/pulls/7/merge -f sha=${f.headSha} -f merge_method=squash`]);
+  assert.deepEqual(merges(f.gh().calls), [`api --hostname github.com --include --method PUT repos/{owner}/{repo}/pulls/7/merge -f sha=${f.headSha} -f merge_method=squash`]);
   await f.assertUntouched('another head');
 });
 
@@ -584,7 +584,7 @@ on('github', 'where the base has a merge queue it is put in there, at exactly th
   assert.equal(pending, 'queued');
   const [call, ...more] = merges(calls);
   assert.deepEqual(more, []);
-  assert.match(call!, new RegExp(`^api --include graphql -f id=PR_7 -f head=${f.headSha} -f query=mutation.*enqueuePullRequest\\(input:\\{pullRequestId:\\$id,expectedHeadOid:\\$head\\}\\)`));
+  assert.match(call!, new RegExp(`^api --hostname github.com --include graphql -f id=PR_7 -f head=${f.headSha} -f query=mutation.*enqueuePullRequest\\(input:\\{pullRequestId:\\$id,expectedHeadOid:\\$head\\}\\)`));
   assert.ok(!calls.some((c) => /auto/i.test(c) && c.includes('mutation')));
 });
 
@@ -1014,6 +1014,24 @@ on('github', 'merged at another head, or closed, is not this merge', async (f) =
   await f.assertUntouched('another head');
   assert.match(f.events('merge_dropped')[0]!.text, /eeeeeee, not at the reviewed commit/);
   assert.equal((await f.merge()).code, 'PR_HEAD_MISMATCH');
+});
+
+on('github', 'merged into another branch, because the PR was given another base meanwhile, is not this merge', async (f) => {
+  await git(f.repo, 'push', '-q', 'origin', 'main:refs/heads/other');
+  f.gh({ next: [{ base: 'other' }] });
+  const res = await f.merge();
+  assert.deepEqual([res.status, res.code], [400, 'PR_MERGE_FAILED'], res.error);
+  assert.match(res.error!, /PR #7 was merged into other, not into main\. Undo it there\./);
+  await f.assertUntouched('another base');
+  assert.deepEqual(f.events('merge_dropped').map((e) => e.level), ['error']);
+  assert.notEqual(await f.remoteBranches(), '', 'its branch is kept');
+  // Found later, too.
+  f.gh({ state: 'OPEN', base: 'main' });
+  await f.killAt('intended');
+  f.gh({ state: 'MERGED', base: 'other' });
+  await f.startAgain();
+  await f.assertUntouched('another base, found later');
+  assert.match(f.events('merge_dropped')[1]!.text, /merged into other, not into main/);
 });
 
 on('github', 'the remote branch is deleted only at the merged head, and no local branch ever is', async (f) => {
