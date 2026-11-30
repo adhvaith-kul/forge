@@ -185,7 +185,7 @@ test('HTTP API: approving a Blueprint doc is bound to the version the approver s
   assert.equal(bad.status, 400);
 
   // Anything that is not `{ version? }` is refused and approves nothing.
-  for (const body of ['{"version":', '[]', 'null', '"2"', '{"version":0}', '{"version":1.5}', '{"v":1}']) {
+  for (const body of ['{"version":', '[]', 'null', '"2"', '{"version":0}', '{"version":1.5}', '{"v":1}', ' \n ']) {
     const res = await app.request(`/api/blueprint/${doc.id}/approve`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -221,7 +221,7 @@ test('HTTP API: approving a plan twice creates one task set, and a bad body appr
       ...(body === undefined ? {} : { body }),
     });
 
-  for (const body of ['{', '[]', 'null', '{"tasks":[{}]}', '{"task":[]}']) assert.equal((await approve(body)).status, 400, body);
+  for (const body of ['{', '[]', 'null', '{"tasks":[{}]}', '{"task":[]}', '  ']) assert.equal((await approve(body)).status, 400, body);
   assert.equal(store.getInitiative(initiative.id)!.phase, initiative.phase);
   assert.equal(store.listTasks(project.id).length, before);
 

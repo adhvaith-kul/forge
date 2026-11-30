@@ -11,7 +11,7 @@ import type {
   Task,
 } from '#shared';
 import { api, connectEvents, type LiveStatus } from '../api.ts';
-import { LoadGuard } from './loadGuard.ts';
+import { LoadGuard, LoadOrder } from './loadGuard.ts';
 
 /** Everything loaded for one project. */
 export interface ProjectData {
@@ -58,17 +58,21 @@ export function useProjectData(onError: (message: string) => void) {
   /** Why the active project's first load failed; offers a retry instead of a blank page. */
   const [loadError, setLoadError] = useState<string | null>(null);
   const guard = useRef(new LoadGuard()).current;
+  const globalOrder = useRef(new LoadOrder()).current;
 
   const project = projects.find((p) => p.id === activeProjectId) ?? projects[0] ?? null;
   const projectId = project?.id ?? null;
 
   const loadGlobal = useCallback(async () => {
+    const seq = globalOrder.begin();
     const [projRes, provRes] = await Promise.all([api.listProjects(), api.providers()]);
+    // An older list must not hide a project created since.
+    if (!globalOrder.accept(seq)) return;
     setProjects(projRes.projects);
     setProviders(provRes.providers);
     setGithub(provRes.github);
     setActiveProjectId((cur) => cur ?? projRes.projects[0]?.id ?? null);
-  }, []);
+  }, [globalOrder]);
 
   /** Loads a project's data; a failure is passed to `failed` while that project visit is still current. */
   const load = useCallback(

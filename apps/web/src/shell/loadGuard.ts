@@ -1,3 +1,20 @@
+/** Orders overlapping loads of the same thing: a response older than one already applied is dropped. Pure. */
+export class LoadOrder {
+  private issued = 0;
+  private applied = 0;
+
+  begin(): number {
+    this.issued += 1;
+    return this.issued;
+  }
+
+  accept(seq: number): boolean {
+    if (seq < this.applied) return false;
+    this.applied = seq;
+    return true;
+  }
+}
+
 /** One load of a project's data. */
 export interface LoadTicket {
   readonly activation: number;
@@ -11,8 +28,7 @@ export interface LoadTicket {
 export class LoadGuard {
   private projectId: string | null = null;
   private activation = 0;
-  private issued = 0;
-  private applied = 0;
+  private readonly order = new LoadOrder();
 
   activate(projectId: string | null): void {
     this.projectId = projectId;
@@ -22,8 +38,7 @@ export class LoadGuard {
   /** Starts a load, or null when `projectId` is not the active project. */
   begin(projectId: string): LoadTicket | null {
     if (projectId !== this.projectId) return null;
-    this.issued += 1;
-    return { activation: this.activation, seq: this.issued };
+    return { activation: this.activation, seq: this.order.begin() };
   }
 
   /** The load's project visit is still the current one (its error may be shown). */
@@ -33,8 +48,6 @@ export class LoadGuard {
 
   /** The load's response may be applied: same visit, and no newer response was applied already. */
   accept(ticket: LoadTicket): boolean {
-    if (!this.isCurrent(ticket) || ticket.seq < this.applied) return false;
-    this.applied = ticket.seq;
-    return true;
+    return this.isCurrent(ticket) && this.order.accept(ticket.seq);
   }
 }

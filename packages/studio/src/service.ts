@@ -35,7 +35,7 @@ import {
   type TurnReceipt,
 } from '#shared';
 import { estimateTokens, type ContextEngine } from '#context';
-import { readRepoBlueprintFiles, writeBlueprintToRepo } from '#git';
+import { readRepoBlueprintFiles, writeBlueprintFile } from '#git';
 import type { RuntimeRegistry, RuntimeTurnResult } from '#runtime';
 import type { Store } from '#store';
 import { z } from 'zod';
@@ -60,6 +60,10 @@ const PHASE_LEAD: Record<InitiativePhase, StudioRole> = {
 
 /** Statuses an initiative only has once it was approved (older databases may lack the `build` phase). */
 const APPROVED_STATUSES: ReadonlySet<InitiativeStatus> = new Set<InitiativeStatus>(['approved', 'in_build', 'shipped']);
+
+function isApproved(initiative: Initiative): boolean {
+  return initiative.phase === 'build' || APPROVED_STATUSES.has(initiative.status);
+}
 
 /** Hard caps on what one structured call may raise into the Inbox (TigerStyle: nothing unbounded). */
 /** The Scope Brief always covers these six bases (directions, flaws, OSS, priorities, assumptions, open questions). */
@@ -248,17 +252,6 @@ export type StudioMcpSessionFactory = (req: { projectId: string; initiativeId: s
 /** Blueprint kinds that are written straight to git on save, so saving them IS the human's approval. */
 const SYNC_ON_SAVE_KINDS: ReadonlySet<BlueprintKind> = new Set<BlueprintKind>(['memory', 'map', 'decisions']);
 
-/** Repo sync must never hide an invariant violation; only a not-yet-created repo dir (demo mode) is tolerated. */
-function tolerateMissingRepo(fn: () => void): void {
-  try {
-    fn();
-  } catch (err) {
-    if (err instanceof InvariantError) throw err;
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return;
-    throw err;
-  }
-}
-
 export class StudioService {
   private readonly store: Store;
   private readonly runtime: RuntimeRegistry;
@@ -266,6 +259,10 @@ export class StudioService {
   private readonly hooks: StudioHooks;
   private readonly getApiKeys: () => Partial<Record<string, string>>;
   private readonly createMcpSession?: StudioMcpSessionFactory;
+  /** Initiatives whose plan a model call is writing; until it answers nothing else may change or approve that plan. */
+  private readonly planWriters = new Set<string>();
+  /** What the running unit of work did outside SQLite (see `atomically`). */
+  private unit: { undo: Array<() => void>; events: Array<() => void> } | null = null;
 
   constructor(deps: {
     store: Store;
@@ -703,8 +700,82 @@ export class StudioService {
     assert(initiative, 'INITIATIVE_NOT_FOUND', `Initiative ${initiativeId} not found`);
     const project = this.store.getProject(initiative.projectId);
     assert(project, 'PROJECT_NOT_FOUND', `Project ${initiative.projectId} not found`);
-    assert(initiative.phase !== 'build', 'INITIATIVE_LOCKED', 'Initiative is approved and in Build; its plan is locked');
+    assert(!isApproved(initiative), 'INITIATIVE_LOCKED', 'Initiative is approved and in Build; its plan is locked');
     return { initiative, project };
+  }
+
+  private assertPlanFree(initiativeId: string): void {
+    assert(!this.planWriters.has(initiativeId), 'PLAN_BUSY', 'An agent is writing this plan; wait for it to finish');
+  }
+
+  /**
+   * One model call at a time writes a plan, from reading it to applying the answer. Edits, approval and other
+   * calls are refused meanwhile, so a late answer can never undo an approval or overwrite an edit.
+   */
+  private async writingPlan<T>(initiativeId: string, call: () => Promise<T>): Promise<T> {
+    this.assertPlanFree(initiativeId);
+    this.planWriters.add(initiativeId);
+    try {
+      return await call();
+    } finally {
+      this.planWriters.delete(initiativeId);
+    }
+  }
+
+  /**
+   * Runs a (synchronous) change as one unit: SQLite writes and Blueprint files are all kept or all taken back,
+   * and events go out only once they are kept.
+   */
+  private atomically<T>(work: () => T): T {
+    const outer = this.unit;
+    const unit: { undo: Array<() => void>; events: Array<() => void> } = { undo: [], events: [] };
+    this.unit = unit;
+    let result: T;
+    try {
+      result = this.store.transaction(work);
+    } catch (err) {
+      const unrestored: unknown[] = [];
+      for (const undo of unit.undo.reverse()) {
+        try {
+          undo();
+        } catch (e) {
+          unrestored.push(e);
+        }
+      }
+      if (unrestored.length === 0) throw err;
+      const reason = err instanceof Error ? err.message : String(err);
+      throw new AggregateError([err, ...unrestored], `${reason} (and ${plural(unrestored.length, 'Blueprint file')} could not be restored)`);
+    } finally {
+      this.unit = outer;
+    }
+    if (outer) {
+      outer.undo.push(...unit.undo);
+      outer.events.push(...unit.events);
+    } else {
+      for (const publish of unit.events) publish();
+    }
+    return result;
+  }
+
+  /** Publishes an event now, or once the running unit of work is kept. */
+  private afterCommit(publish: () => void): void {
+    if (this.unit) this.unit.events.push(publish);
+    else publish();
+  }
+
+  /**
+   * Writes an approved doc to the repo and returns its path (null when the repo dir does not exist yet, as in demo
+   * mode). Never hides an invariant violation.
+   */
+  private writeRepoDoc(project: Project, doc: BlueprintDoc): string | null {
+    try {
+      const file = writeBlueprintFile(project.repoPath, project.settings.blueprintDir, doc);
+      this.unit?.undo.push(file.undo);
+      return file.path;
+    } catch (err) {
+      if (!(err instanceof InvariantError) && (err as NodeJS.ErrnoException).code === 'ENOENT') return null;
+      throw err;
+    }
   }
 
   /** Approved memory + codebase map: the raw project ground truth every structured phase starts from. */
@@ -749,6 +820,10 @@ export class StudioService {
 
   /** Phase 1: one call producing a Scope Brief that covers all six ideation bases. */
   async draftScope(initiativeId: string): Promise<{ initiative: Initiative; brief: ScopeBrief; message: StudioMessage }> {
+    return this.writingPlan(initiativeId, () => this.draftScopeNow(initiativeId));
+  }
+
+  private async draftScopeNow(initiativeId: string): Promise<{ initiative: Initiative; brief: ScopeBrief; message: StudioMessage }> {
     const { initiative, project } = this.requireOpenInitiative(initiativeId);
     const { provider, model } = this.resolveRole(project.id, 'pm');
 
@@ -845,6 +920,13 @@ export class StudioService {
   async draftArchitecture(
     initiativeId: string,
     opts: { secondOpinion?: boolean } = {},
+  ): Promise<{ initiative: Initiative; draft: ArchitectureDraft; messages: StudioMessage[]; secondOpinion: SecondOpinion | null }> {
+    return this.writingPlan(initiativeId, () => this.draftArchitectureNow(initiativeId, opts));
+  }
+
+  private async draftArchitectureNow(
+    initiativeId: string,
+    opts: { secondOpinion?: boolean },
   ): Promise<{ initiative: Initiative; draft: ArchitectureDraft; messages: StudioMessage[]; secondOpinion: SecondOpinion | null }> {
     const { initiative, project } = this.requireOpenInitiative(initiativeId);
     const { provider, model } = this.resolveRole(project.id, 'architect');
@@ -965,7 +1047,7 @@ export class StudioService {
     this.hooks.onInitiativeUpdated?.(project.id, initiative.id);
 
     if (opts.secondOpinion !== true) return { initiative: updated, draft, messages: [message], secondOpinion: null };
-    const second = await this.runSecondOpinion(initiative.id);
+    const second = await this.runSecondOpinionNow(initiative.id);
     return {
       initiative: second.initiative,
       draft: second.initiative.architectureDraft!,
@@ -987,6 +1069,10 @@ export class StudioService {
    * decisions for real forks and for coupling.
    */
   async runSecondOpinion(initiativeId: string): Promise<{ initiative: Initiative; secondOpinion: SecondOpinion; message: StudioMessage }> {
+    return this.writingPlan(initiativeId, () => this.runSecondOpinionNow(initiativeId));
+  }
+
+  private async runSecondOpinionNow(initiativeId: string): Promise<{ initiative: Initiative; secondOpinion: SecondOpinion; message: StudioMessage }> {
     const { initiative, project } = this.requireOpenInitiative(initiativeId);
     const draft = initiative.architectureDraft;
     assert(draft, 'NO_ARCHITECTURE_DRAFT', 'Draft the Architecture before asking for a Second Opinion');
@@ -1129,16 +1215,17 @@ export class StudioService {
    * decision links) are never taken from the client.
    */
   updateInitiativePlan(initiativeId: string, patch: InitiativePlanPatch): Initiative {
+    return this.atomically(() => this.updateInitiativePlanNow(initiativeId, patch));
+  }
+
+  private updateInitiativePlanNow(initiativeId: string, patch: InitiativePlanPatch): Initiative {
     const initiative = this.store.getInitiative(initiativeId);
     assert(initiative, 'INITIATIVE_NOT_FOUND', `Initiative ${initiativeId} not found`);
     const project = this.store.getProject(initiative.projectId);
     assert(project, 'PROJECT_NOT_FOUND', `Project ${initiative.projectId} not found`);
     const planKeys = Object.keys(patch).filter((k) => k !== 'title');
-    assert(
-      initiative.phase !== 'build' || planKeys.length === 0,
-      'INITIATIVE_LOCKED',
-      'Initiative is approved and in Build; only its title can change',
-    );
+    assert(!isApproved(initiative) || planKeys.length === 0, 'INITIATIVE_LOCKED', 'Initiative is approved and in Build; only its title can change');
+    if (planKeys.length > 0) this.assertPlanFree(initiativeId);
 
     const hasUi = patch.hasUi ?? initiative.hasUi;
     const phase = patch.phase ?? initiative.phase;
@@ -1199,7 +1286,7 @@ export class StudioService {
       ...(draft !== undefined ? { architectureDraft: draft } : {}),
     })!;
     if (draft) this.syncLivingSpec(project, updated, draft);
-    this.hooks.onInitiativeUpdated?.(project.id, initiative.id);
+    this.afterCommit(() => this.hooks.onInitiativeUpdated?.(project.id, initiative.id));
     return updated;
   }
 
@@ -1231,9 +1318,11 @@ export class StudioService {
 
   /** Run Felix Rieseberg's 4-step "Deeper, Not Bigger" framing pass + Verification Oracle extraction. */
   async runDeepenPass(initiativeId: string): Promise<{ initiative: Initiative; analysis: DeepenAnalysis }> {
-    const initiative = this.store.getInitiative(initiativeId);
-    assert(initiative, 'INITIATIVE_NOT_FOUND', `Initiative ${initiativeId} not found`);
-    const project = this.store.getProject(initiative.projectId)!;
+    return this.writingPlan(initiativeId, () => this.runDeepenPassNow(initiativeId));
+  }
+
+  private async runDeepenPassNow(initiativeId: string): Promise<{ initiative: Initiative; analysis: DeepenAnalysis }> {
+    const { initiative, project } = this.requireOpenInitiative(initiativeId);
     const { provider, model } = this.resolveRole(project.id, 'pm');
 
     const { result, sessionId } = await this.runStructuredTurn({
@@ -1288,9 +1377,11 @@ export class StudioService {
 
   /** Run Cross-Family MIT Axiomatic Design Matrix + Simplicity Challenge Pass. */
   async runChallengePass(initiativeId: string): Promise<{ initiative: Initiative; report: ChallengeReport }> {
-    const initiative = this.store.getInitiative(initiativeId);
-    assert(initiative, 'INITIATIVE_NOT_FOUND', `Initiative ${initiativeId} not found`);
-    const project = this.store.getProject(initiative.projectId)!;
+    return this.writingPlan(initiativeId, () => this.runChallengePassNow(initiativeId));
+  }
+
+  private async runChallengePassNow(initiativeId: string): Promise<{ initiative: Initiative; report: ChallengeReport }> {
+    const { initiative, project } = this.requireOpenInitiative(initiativeId);
     const lead = this.resolveRole(project.id, 'pm');
     const challenger = this.pickCrossFamilyChallenger(project.id, lead.provider);
 
@@ -1387,13 +1478,14 @@ export class StudioService {
    * `.assembly-line/`, and the Verification is linked to every task. Explicit `tasksInput` still wins.
    *
    * One initiative gets one task set: approving again (a retry, a second tab) returns the initiative's tasks
-   * and creates none. The whole transition is one transaction, so a failed approval leaves nothing behind.
+   * and creates none. The whole transition is one unit of work, so a failed approval leaves nothing behind, in
+   * SQLite or in the repo.
    */
   approveInitiative(
     initiativeId: string,
     tasksInput?: Array<{ title: string; description?: string; track?: TaskTrack; acceptanceCriteria?: string[] }>,
   ): { initiative: Initiative; tasks: Task[] } {
-    return this.store.transaction(() => this.approveInitiativeOnce(initiativeId, tasksInput));
+    return this.atomically(() => this.approveInitiativeOnce(initiativeId, tasksInput));
   }
 
   private approveInitiativeOnce(
@@ -1403,10 +1495,11 @@ export class StudioService {
     const initiative = this.store.getInitiative(initiativeId);
     assert(initiative, 'INITIATIVE_NOT_FOUND', `Initiative ${initiativeId} not found`);
     const project = this.store.getProject(initiative.projectId)!;
-    if (initiative.phase === 'build' || APPROVED_STATUSES.has(initiative.status)) {
+    if (isApproved(initiative)) {
       assert(!tasksInput?.length, 'INITIATIVE_LOCKED', 'Initiative is already approved; add tasks in Plan instead');
       return { initiative, tasks: this.store.listTasks(project.id).filter((t) => t.initiativeId === initiative.id) };
     }
+    this.assertPlanFree(initiativeId);
     const draft = initiative.architectureDraft;
     const useDraft = !tasksInput?.length && draft !== null;
     const enabled = useDraft ? draft.proposedTasks.filter((t) => t.enabled) : [];
@@ -1444,7 +1537,7 @@ export class StudioService {
           }),
         );
       }
-      this.hooks.onInitiativeUpdated?.(project.id, initiative.id);
+      this.afterCommit(() => this.hooks.onInitiativeUpdated?.(project.id, initiative.id));
       return { initiative: updated, tasks: [...created.values()] };
     }
 
@@ -1475,7 +1568,7 @@ export class StudioService {
       }),
     );
 
-    this.hooks.onInitiativeUpdated?.(project.id, initiative.id);
+    this.afterCommit(() => this.hooks.onInitiativeUpdated?.(project.id, initiative.id));
     return { initiative: updated, tasks: createdTasks };
   }
 
@@ -1497,39 +1590,34 @@ export class StudioService {
 
     // memory/map/decisions go straight to git on save, so saving them is the approval.
     const approve = input.approve === true || SYNC_ON_SAVE_KINDS.has(input.kind);
-    let doc = this.store.upsertBlueprintDoc({
-      ...input,
-      approve,
-      authorId: input.authorId ?? 'human:local',
-    });
-
-    if (approve) {
-      tolerateMissingRepo(() => {
-        const relPath = writeBlueprintToRepo(project.repoPath, project.settings.blueprintDir, doc);
-        if (doc.repoFilePath !== relPath) {
-          doc = this.store.setBlueprintRepoFilePath(doc.id, relPath) ?? doc;
-        }
+    return this.atomically(() => {
+      const doc = this.store.upsertBlueprintDoc({
+        ...input,
+        approve,
+        authorId: input.authorId ?? 'human:local',
       });
-    }
-
-    this.hooks.onBlueprintUpdated?.(project.id, doc.id);
-    return doc;
+      this.afterCommit(() => this.hooks.onBlueprintUpdated?.(project.id, doc.id));
+      if (!approve) return doc;
+      const relPath = this.writeRepoDoc(project, doc);
+      if (relPath === null || doc.repoFilePath === relPath) return doc;
+      return this.store.setBlueprintRepoFilePath(doc.id, relPath) ?? doc;
+    });
   }
 
   /** Approves `version` when given (the version the approver saw), otherwise the current head. */
   approveBlueprintDoc(docId: string, version?: number): BlueprintDoc {
-    const doc = this.store.approveBlueprintDoc(docId, version);
-    assert(doc, 'DOC_NOT_FOUND', `Blueprint doc ${docId} not found`);
-    const project = this.store.getProject(doc.projectId);
-    if (project) {
-      // Write exactly the approved snapshot (identical to the head right after approval).
-      const approved = this.store.getApprovedBlueprintContent(doc.id);
-      tolerateMissingRepo(() => {
-        writeBlueprintToRepo(project.repoPath, project.settings.blueprintDir, { ...doc, content: approved?.content ?? doc.content });
-      });
-      this.hooks.onBlueprintUpdated?.(project.id, doc.id);
-    }
-    return doc;
+    return this.atomically(() => {
+      const doc = this.store.approveBlueprintDoc(docId, version);
+      assert(doc, 'DOC_NOT_FOUND', `Blueprint doc ${docId} not found`);
+      const project = this.store.getProject(doc.projectId);
+      if (project) {
+        // Write exactly the approved snapshot (identical to the head right after approval).
+        const approved = this.store.getApprovedBlueprintContent(doc.id);
+        this.writeRepoDoc(project, { ...doc, content: approved?.content ?? doc.content });
+        this.afterCommit(() => this.hooks.onBlueprintUpdated?.(project.id, doc.id));
+      }
+      return doc;
+    });
   }
 
   saveMockup(input: {
@@ -1551,18 +1639,20 @@ export class StudioService {
     const project = this.store.getProject(projectId);
     assert(project, 'PROJECT_NOT_FOUND', `Project ${projectId} not found`);
     const files = readRepoBlueprintFiles(project.repoPath, project.settings.blueprintDir);
-    return files.map((f) =>
-      this.store.upsertBlueprintDoc({
-        projectId,
-        kind: f.kind,
-        slug: f.slug,
-        title: f.title,
-        content: f.content,
-        summary: 'Imported from repository',
-        authorId: 'system',
-        approve: true,
-        repoFilePath: f.repoFilePath,
-      }),
+    return this.atomically(() =>
+      files.map((f) =>
+        this.store.upsertBlueprintDoc({
+          projectId,
+          kind: f.kind,
+          slug: f.slug,
+          title: f.title,
+          content: f.content,
+          summary: 'Imported from repository',
+          authorId: 'system',
+          approve: true,
+          repoFilePath: f.repoFilePath,
+        }),
+      ),
     );
   }
 }

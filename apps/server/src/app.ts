@@ -73,8 +73,8 @@ const ApprovePlanSchema = z
 
 /** A request body that may be absent (`{}`); a body that is not JSON is the client's error, never "absent". */
 async function optionalJson(c: Context): Promise<unknown> {
-  const raw = (await c.req.text()).trim();
-  if (!raw) return {};
+  const raw = await c.req.text();
+  if (raw.length === 0) return {};
   try {
     return JSON.parse(raw);
   } catch {

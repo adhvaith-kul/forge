@@ -201,8 +201,11 @@ export function App() {
     setSheetOpen(false);
   }, [setActiveProjectId]);
 
+  /** The palette replaces an open sheet (sidebar, or the panel below xl): one layer at a time. */
   const openPalette = useCallback(() => {
     setSheetOpen(false);
+    const panel = screen.current.panel?.handle;
+    if (panel?.panel.open && !isWide()) panel.setOpen(false);
     setPaletteOpen(true);
   }, []);
 
