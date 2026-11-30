@@ -337,6 +337,8 @@ export interface Task {
   reviews: ReviewVerdict[];
   /** Commit SHA the verification + cross-model review ran against; merges must match it exactly. */
   headSha: string | null;
+  /** The commit `headSha` was measured against. The pair is what the task's diff shows and what comments belong to. */
+  baseSha: string | null;
   blockedReason: string | null;
   retryCount: number;
   createdBy: string;

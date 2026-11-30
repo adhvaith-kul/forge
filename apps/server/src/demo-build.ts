@@ -17,12 +17,13 @@ export const DEMO_REVIEW_TIMES = { run1: minutesAgo(RUN_1_AGO_MIN - 8), run2: mi
 function seedComment(
   store: Store,
   task: Task,
-  input: { headSha: string; file: keyof typeof BRANCH_FILES; needle: string; body: string; at: string },
+  input: { baseSha: string; headSha: string; file: keyof typeof BRANCH_FILES; needle: string; body: string; at: string },
 ): ReviewComment {
   const line = lineSpan(input.file, input.needle).startLine;
   return store.comments.create({
     projectId: task.projectId,
     taskId: task.id,
+    baseSha: input.baseSha,
     headSha: input.headSha,
     file: input.file,
     side: 'additions',
@@ -42,6 +43,7 @@ function seedComment(
 export function seedBuildHistory(store: Store, input: { task: Task; repo: DemoRepo; signoffId: string; firstSignoffId: string; note: string }): void {
   const { task, repo } = input;
   const outdated = seedComment(store, task, {
+    baseSha: repo.baseSha,
     headSha: repo.firstSha,
     file: 'src/db/funnel-query.js',
     needle: 'SELECT session, name FROM events',
@@ -50,6 +52,7 @@ export function seedBuildHistory(store: Store, input: { task: Task; repo: DemoRe
   });
   store.comments.markSent([outdated.id], 2);
   seedComment(store, task, {
+    baseSha: repo.baseSha,
     headSha: repo.headSha,
     file: 'src/ingest/session-hash.js',
     needle: "digest('hex').slice(0, 16)",
@@ -97,6 +100,11 @@ export function seedBuildHistory(store: Store, input: { task: Task; repo: DemoRe
   at(r2, 2, { kind: 'run_started', text: 'Run 2 started (fake · fake-studio-v2)', data: { reason: 'changes', inboxId: input.firstSignoffId, ...worker } });
   log(r2, 2, 'Reusing worktree (continuing the previous attempt).');
   log(r2, 2, 'Running worker (fake · fake-studio-v2)...');
+  at(r2, 2, {
+    kind: 'feedback_sent',
+    text: 'Feedback sent to the worker',
+    data: { requestRun: 2, inboxId: input.firstSignoffId, hasNote: true, commentIds: [outdated.id] },
+  });
   log(r2, 2, 'Sent 1 review comment(s) to the worker.');
   said(r2 - 1, 2, 'The salt belongs in the hasher, so the query never sees a raw IP. Keying the HMAC with the UTC day makes sessions unlinkable across days.');
   tool(r2 - 2, 2, 'write_file');

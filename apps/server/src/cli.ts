@@ -41,5 +41,3 @@ const shutdown = async () => {
 };
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);
-// Attached to a terminal, closing it ends the server (as it does by default), but not its previews without this.
-if (process.stdout.isTTY) process.on('SIGHUP', shutdown);

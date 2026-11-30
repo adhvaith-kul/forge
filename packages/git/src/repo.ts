@@ -3,6 +3,7 @@ import path from 'node:path';
 import { assert, assertNonEmpty } from '#shared';
 import { execBin } from './exec.ts';
 import { assertRealPathInside, isWithin } from './paths.ts';
+import { readDiffGitPath, readDiffPath } from './quoted-path.ts';
 
 /** Trusted git invocations (worktree, commit, push) keep git credentials; untrusted commands never do. */
 function git(args: string[], opts: { cwd: string; timeoutMs?: number }) {
@@ -145,9 +146,11 @@ export async function createTaskWorktree(
   // Delete stale branch if reusing task id
   await git(['branch', '-D', branch], { cwd: realRepo });
 
-  const add = await git(['worktree', 'add', '-b', branch, worktreePath, baseRef], { cwd: realRepo });
+  // From exactly the commit that is returned as the base, wherever the base branch has moved meanwhile.
+  const baseSha = headShaRes.stdout.trim();
+  const add = await git(['worktree', 'add', '-b', branch, worktreePath, baseSha], { cwd: realRepo });
   assert(add.code === 0, 'GIT_WORKTREE_ADD', `git worktree add failed: ${add.stderr}`);
-  return { branch, worktreePath, baseSha: headShaRes.stdout.trim() };
+  return { branch, worktreePath, baseSha };
 }
 
 export async function removeTaskWorktree(repoPath: string, worktreePath: string): Promise<void> {
@@ -168,9 +171,10 @@ export async function removeTaskWorktree(repoPath: string, worktreePath: string)
   await git(['worktree', 'prune'], { cwd: realRepo });
 }
 
-/** `git merge-base <ref> HEAD` inside a worktree (the base the task's diff is measured against). */
-export async function getMergeBase(worktreePath: string, ref: string): Promise<string | null> {
-  const res = await git(['merge-base', ref, 'HEAD'], { cwd: worktreePath });
+/** `git merge-base <ref> <head>` (the base a task's diff is measured against); null when there is none. */
+export async function getMergeBase(cwd: string, ref: string, head = 'HEAD'): Promise<string | null> {
+  assert(!ref.startsWith('-') && !head.startsWith('-'), 'GIT_DIFF_REF', 'Refs may not start with "-"');
+  const res = await git(['merge-base', ref, head], { cwd });
   return res.code === 0 ? res.stdout.trim() : null;
 }
 
@@ -212,17 +216,13 @@ export async function mergeBranchLocally(input: {
   return { ok: true, sha: (await revParse(realRepo, 'HEAD')) ?? undefined };
 }
 
+/** Names exactly as the diff shows them (`parseUnifiedDiff`): never quoted, a renamed file by its new name. */
 export async function getChangedFiles(worktreePath: string, baseRef = 'HEAD~1'): Promise<string[]> {
   const [tracked, untracked] = await Promise.all([
-    git(['diff', '--name-only', baseRef], { cwd: worktreePath }),
-    git(['ls-files', '--others', '--exclude-standard'], { cwd: worktreePath }),
+    git(['diff', '--name-only', '-z', ...DIFF_SCOPE_ARGS, baseRef, '--'], { cwd: worktreePath }),
+    git(['ls-files', '-z', '--others', '--exclude-standard'], { cwd: worktreePath }),
   ]);
-  const files = new Set<string>();
-  for (const line of `${tracked.stdout}\n${untracked.stdout}`.split('\n')) {
-    const f = line.trim();
-    if (f) files.add(f);
-  }
-  return [...files].sort();
+  return [...new Set(`${tracked.stdout}\0${untracked.stdout}`.split('\0').filter(Boolean))].sort();
 }
 
 export async function getUnifiedDiff(worktreePath: string, baseRef = 'main'): Promise<string> {
@@ -242,19 +242,30 @@ export interface DiffFileEntry {
 /** Total patch text returned across all files (TigerStyle bound: a diff endpoint never streams unbounded output). */
 const MAX_DIFF_FILES_BYTES = 500 * 1024;
 
+/** The file one `diff --git` chunk is about, by its real name: the new one, or the old one of a deleted file. */
+function diffFilePath(lines: readonly string[]): string {
+  const hunkAt = lines.findIndex((l) => l.startsWith('@@'));
+  const header = hunkAt < 0 ? lines : lines.slice(0, hunkAt);
+  const after = (prefix: string): string | null => {
+    const line = header.find((l) => l.startsWith(prefix));
+    return line === undefined ? null : readDiffPath(line.slice(prefix.length));
+  };
+  for (const [marker, side] of [['+++ ', 'b/'], ['--- ', 'a/']] as const) {
+    const path = after(marker);
+    if (path?.startsWith(side)) return path.slice(side.length); // else /dev/null
+  }
+  return after('rename to ') ?? after('copy to ') ?? readDiffGitPath(lines[0]!);
+}
+
 /** Pure parser: split `git diff` output into one entry per file with +/- counts and the file's own patch. */
 export function parseUnifiedDiff(diff: string, maxBytes = MAX_DIFF_FILES_BYTES): DiffFileEntry[] {
   const entries: DiffFileEntry[] = [];
   let used = 0;
-  const chunks = diff.split(/^(?=diff --git )/m).filter((c) => c.startsWith('diff --git '));
+  // Lines end with "\n" only: content may hold any other line break.
+  const chunks = diff.split(/(?<=^|\n)(?=diff --git )/).filter((c) => c.startsWith('diff --git '));
   for (const chunk of chunks) {
     const lines = chunk.split('\n');
-    const header = /^diff --git a\/(.+?) b\/(.+)$/.exec(lines[0] ?? '');
-    if (!header) continue;
-    // git ends these lines with a tab when the path contains a space.
-    const newPath = lines.find((l) => l.startsWith('+++ b/'))?.slice('+++ b/'.length).replace(/\t$/, '');
-    const oldPath = lines.find((l) => l.startsWith('--- a/'))?.slice('--- a/'.length).replace(/\t$/, '');
-    const filePath = newPath ?? oldPath ?? header[2]!;
+    const filePath = diffFilePath(lines);
     let additions = 0;
     let deletions = 0;
     let inHunk = false;
@@ -273,6 +284,9 @@ export function parseUnifiedDiff(diff: string, maxBytes = MAX_DIFF_FILES_BYTES):
   return entries;
 }
 
+/** What counts as one changed file, whatever the user's git config says. */
+const DIFF_SCOPE_ARGS = ['--find-renames', '--no-relative'] as const;
+
 /** Fixed options, so a user's git config (colours, prefixes, external diff tools) cannot change the output. */
 const DIFF_ARGS = [
   '-c',
@@ -284,15 +298,21 @@ const DIFF_ARGS = [
   '--src-prefix=a/',
   '--dst-prefix=b/',
   '--unified=3',
+  '--inter-hunk-context=0',
+  '--submodule=short',
+  ...DIFF_SCOPE_ARGS,
 ] as const;
 
-/** Per-file diff of exactly `base...head` (what `head` adds since the merge base). Never the working tree. */
+/** Per-file diff of exactly the commit pair `base..head`. Never the working tree, and no merge base is looked up. */
 export async function getCommitDiffFiles(repoPath: string, base: string, head: string): Promise<DiffFileEntry[]> {
-  assertNonEmpty(base, 'GIT_DIFF_REF', 'base is required');
-  assertNonEmpty(head, 'GIT_DIFF_REF', 'head is required');
-  assert(!base.startsWith('-') && !head.startsWith('-'), 'GIT_DIFF_REF', 'Refs may not start with "-"');
-  const res = await execBin('git', [...DIFF_ARGS, `${base}...${head}`, '--'], { cwd: repoPath });
-  assert(res.code === 0, 'GIT_DIFF_FAILED', `Cannot read the diff ${base}...${head.slice(0, 7)}: ${res.stderr.trim() || 'it is too large'}`);
+  const found = await Promise.all([revParse(repoPath, base), revParse(repoPath, head)]);
+  assert(
+    found[0] === base && found[1] === head,
+    'COMMITS_MISSING',
+    `The commits ${base.slice(0, 7)}..${head.slice(0, 7)} are no longer in ${repoPath}`,
+  );
+  const res = await execBin('git', [...DIFF_ARGS, `${base}..${head}`, '--'], { cwd: repoPath });
+  assert(res.code === 0, 'GIT_DIFF_FAILED', `Cannot read the diff ${base.slice(0, 7)}..${head.slice(0, 7)}: ${res.stderr.trim() || 'it is too large'}`);
   return parseUnifiedDiff(res.stdout);
 }
 

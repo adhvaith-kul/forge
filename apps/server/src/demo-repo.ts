@@ -472,6 +472,7 @@ function isReusable(repoPath: string): boolean {
 export interface DemoRepo {
   repoPath: string;
   branch: string;
+  /** Where the branch left `main`. */
   baseSha: string;
   /** The branch's first commit (run 1). */
   firstSha: string;
@@ -540,7 +541,7 @@ export function ensureDemoRepo(repoPath: string, writeBlueprint: (repoPath: stri
   return {
     repoPath,
     branch: DEMO_BRANCH,
-    baseSha: git(repoPath, ['rev-parse', 'main']),
+    baseSha: git(repoPath, ['merge-base', 'main', DEMO_BRANCH]),
     firstSha: git(repoPath, ['rev-parse', `${DEMO_BRANCH}~1`]),
     headSha: git(repoPath, ['rev-parse', DEMO_BRANCH]),
     worktreePath,

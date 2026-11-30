@@ -8,7 +8,7 @@ import { WebSocketServer, type WebSocket } from 'ws';
 import { z } from 'zod';
 import { BuildOrchestrator, playwrightBrowserCheck, PreviewManager, type PreviewTimeLimits } from '#build';
 import { ContextEngine } from '#context';
-import { GitHubClient, getBranchDiffFiles, inspectRepo, resolveTaskWorktreePath, type DiffFileEntry } from '#git';
+import { GitHubClient, inspectRepo } from '#git';
 import { DefaultRuntimeRegistry, type RuntimeRegistry } from '#runtime';
 import {
   BlueprintKindSchema,
@@ -26,8 +26,9 @@ import { openDatabase, Store } from '#store';
 import { StudioService } from '#studio';
 import { seedDemoData } from './demo.ts';
 import { createMcpSessionFactory, McpSessionRegistry, mountMcp } from './mcp.ts';
+import { readTaskDiff } from './task-diff.ts';
 import { assertProjectSettings, mountTaskRoutes, optionalJson, statusOfInvariant, type TaskRoutesDeps } from './task-routes.ts';
-import { createTrustPolicy, isAllowedHostHeader, isAllowedOrigin, isJsonContentType } from './trust.ts';
+import { createTrustPolicy, isJsonContentType, refuseRequest } from './trust.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const WEB_DIST_DIR = path.resolve(__dirname, '../../web/dist');
@@ -210,11 +211,9 @@ export function createApp(opts: CreateAppOptions = {}) {
   // -------------------------------------------------------------------------
   app.use('*', async (c, next) => {
     const host = c.req.header('host') ?? new URL(c.req.url).host;
-    if (!isAllowedHostHeader(host, trust)) {
-      return c.json({ error: 'Forbidden host', code: 'FORBIDDEN_HOST' }, 403);
-    }
-    if (!isAllowedOrigin(c.req.header('origin'), host, trust)) {
-      return c.json({ error: 'Cross-origin request rejected', code: 'FORBIDDEN_ORIGIN' }, 403);
+    const refused = refuseRequest({ host, origin: c.req.header('origin') }, trust);
+    if (refused) {
+      return c.json({ error: refused === 'FORBIDDEN_HOST' ? 'Forbidden host' : 'Cross-origin request rejected', code: refused }, 403);
     }
     const method = c.req.method;
     if (c.req.path.startsWith('/api/') && (method === 'POST' || method === 'PUT' || method === 'PATCH') && c.req.raw.body !== null) {
@@ -233,6 +232,9 @@ export function createApp(opts: CreateAppOptions = {}) {
     registry: mcpRegistry,
     onInboxUpdated: (projectId) => broadcast({ type: 'inbox.updated', projectId }),
   });
+  /** A run or merge is using the task's records and worktree: nothing that holds them can be deleted. */
+  const assertNotBusy = (task: Task) =>
+    assert(!build.isTaskBusy(task.id), 'TASK_BUSY', `Task "${task.title}" is building or merging; delete it when that ends`);
   mountTaskRoutes(app, { store, build, previews, broadcast, editors: opts.editors });
 
   // -------------------------------------------------------------------------
@@ -320,7 +322,9 @@ export function createApp(opts: CreateAppOptions = {}) {
   });
 
   app.delete('/api/projects/:id', async (c) => {
-    const taskIds = store.listTasks(c.req.param('id')).map((t) => t.id);
+    const tasks = store.listTasks(c.req.param('id'));
+    tasks.forEach(assertNotBusy);
+    const taskIds = tasks.map((t) => t.id);
     const deleted = store.deleteProject(c.req.param('id'));
     if (deleted) await Promise.all(taskIds.map((id) => previews.forget(id)));
     return deleted ? c.json({ ok: true }) : c.json({ error: 'Project not found' }, 404);
@@ -552,6 +556,8 @@ export function createApp(opts: CreateAppOptions = {}) {
   });
 
   app.delete('/api/tasks/:id', async (c) => {
+    const task = store.getTask(c.req.param('id'));
+    if (task) assertNotBusy(task);
     const deleted = store.deleteTask(c.req.param('id'));
     if (deleted) await previews.forget(c.req.param('id'));
     return deleted ? c.json({ ok: true }) : c.json({ error: 'Task not found' }, 404);
@@ -562,27 +568,7 @@ export function createApp(opts: CreateAppOptions = {}) {
     if (!task) return c.json({ error: 'Task not found' }, 404);
     const project = store.getProject(task.projectId);
     if (!project) return c.json({ error: 'Project not found' }, 404);
-    const baseRef = project.settings.defaultBranch;
-    const headRef = task.headSha || task.branch || '';
-    let files: DiffFileEntry[] = [];
-    if (headRef && (await inspectRepo(project.repoPath)).isGitRepo) {
-      let cwd = project.repoPath;
-      if (task.worktreePath) {
-        try {
-          cwd = resolveTaskWorktreePath(project.repoPath, task.worktreePath);
-        } catch {
-          // A stored worktree path that fails the safety proof is never used; the main repo holds the same branch.
-        }
-      }
-      files = await getBranchDiffFiles(cwd, baseRef, headRef);
-    }
-    return c.json({
-      files,
-      totalAdditions: files.reduce((n, f) => n + f.additions, 0),
-      totalDeletions: files.reduce((n, f) => n + f.deletions, 0),
-      baseRef,
-      headRef,
-    });
+    return c.json(await readTaskDiff(store, project, task));
   });
 
   app.get('/api/projects/:id/orchestrator', (c) => {
@@ -729,12 +715,7 @@ export function createApp(opts: CreateAppOptions = {}) {
         } catch {
           // malformed URL → rejected below
         }
-        const origin = req.headers.origin;
-        const allowed =
-          pathname === '/ws' &&
-          isAllowedHostHeader(req.headers.host, trust) &&
-          isAllowedOrigin(Array.isArray(origin) ? origin[0] : origin, req.headers.host, trust);
-        if (!allowed) {
+        if (pathname !== '/ws' || refuseRequest(req.headers, trust)) {
           socket.on('error', () => {}); // the peer may already be gone
           socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
           socket.destroy();

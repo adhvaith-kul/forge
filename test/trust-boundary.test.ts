@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import WebSocket from 'ws';
 import { createApp, MAX_MOCKUP_TICKETS } from '../apps/server/src/app.ts';
-import { createTrustPolicy, isAllowedHostHeader, isAllowedOrigin } from '../apps/server/src/trust.ts';
+import { createTrustPolicy, isAllowedHostHeader, isAllowedOrigin, refuseRequest } from '../apps/server/src/trust.ts';
 
 // ---------------------------------------------------------------------------
 // Host / Origin / Content-Type trust boundary
@@ -25,7 +25,6 @@ test('Trust boundary: pure Host/Origin rules', () => {
     ['http://studio.lan:4317', 'STUDIO.lan:4317'],
     ['http://localhost', 'localhost:80'],
     ['http://localhost:80', 'localhost'],
-    ['https://studio.lan', 'studio.lan:443'],
   ] as const) {
     assert.equal(isAllowedOrigin(origin, host, policy), true, `${origin} → ${host}`);
   }
@@ -34,6 +33,11 @@ test('Trust boundary: pure Host/Origin rules', () => {
     ['http://127.0.0.1:4318', '127.0.0.1:4317'],
     ['http://localhost', 'localhost:4317'],
     ['http://localhost:4317', 'localhost'],
+    // This server only speaks plain HTTP: https pages are another origin, also on the port it was asked on.
+    ['https://localhost:4317', 'localhost:4317'],
+    ['https://studio.lan', 'studio.lan:443'],
+    ['https://studio.lan', 'studio.lan'],
+    ['https://localhost:443', 'localhost'],
     // Same machine under another name is another origin.
     ['http://localhost:4317', '127.0.0.1:4317'],
     ['http://[::1]:4317', '127.0.0.1:4317'],
@@ -56,6 +60,13 @@ test('Trust boundary: pure Host/Origin rules', () => {
   assert.equal(isAllowedOrigin('https://tools.example', '127.0.0.1:4317', extra), true);
   assert.equal(isAllowedOrigin('http://tools.example', '127.0.0.1:4317', extra), false);
   assert.equal(isAllowedOrigin('http://localhost:5174', '127.0.0.1:4317', extra), false);
+  // HTTP requests and WebSocket upgrades go through one check (here with a TLS proxy's origin listed).
+  const proxied = createTrustPolicy(['studio.lan'], ['https://studio.lan']);
+  assert.equal(refuseRequest({ host: 'studio.lan', origin: 'https://studio.lan' }, proxied), null);
+  assert.equal(refuseRequest({ host: 'studio.lan', origin: 'https://studio.lan:8443' }, proxied), 'FORBIDDEN_ORIGIN');
+  assert.equal(refuseRequest({ host: 'studio.lan' }, proxied), null);
+  assert.equal(refuseRequest({ host: 'evil.example', origin: 'https://studio.lan' }, proxied), 'FORBIDDEN_HOST');
+  assert.equal(refuseRequest({ origin: 'https://studio.lan' }, proxied), 'FORBIDDEN_HOST');
   for (const bad of ['localhost:5173', '*', 'http://x/path', 'ftp://x', 'null']) {
     assert.throws(() => createTrustPolicy([], [bad]), /Allowed origin/, bad);
   }
@@ -88,6 +99,7 @@ test('Trust boundary: HTTP rejects foreign Host and cross-origin requests, and n
     ['localhost:4317', 'http://localhost:49152'],
     ['127.0.0.1:4317', 'http://127.0.0.1:49152'],
     ['127.0.0.1:4317', 'http://localhost:4317'],
+    ['127.0.0.1:4317', 'https://127.0.0.1:4317'],
   ] as const) {
     for (const method of ['GET', 'POST']) {
       const res = await app.request(`/api/projects/${project.id}/tasks`, {
@@ -150,6 +162,7 @@ test('Trust boundary: WebSocket upgrades require /ws, an allowed Host and a same
     assert.equal(await connect('/ws', { Origin: `http://127.0.0.1:${port === 65535 ? port - 1 : port + 1}` }), 403);
     assert.equal(await connect('/ws', { Origin: 'http://127.0.0.1' }), 403);
     assert.equal(await connect('/ws', { Origin: `http://localhost:${port}` }), 403);
+    assert.equal(await connect('/ws', { Origin: `https://127.0.0.1:${port}` }), 403);
     assert.equal(await connect('/ws', {}), 'open'); // non-browser client, no Origin
     assert.equal(await connect('/ws', { Origin: 'https://evil.example' }), 403);
     assert.equal(await connect('/ws', { Origin: 'null' }), 403);
@@ -189,6 +202,7 @@ test('PATCH /api/tasks/:id allowlists user-editable fields and only backlog ↔ 
     { diffmap: null },
     { verifications: [] },
     { headSha: 'a'.repeat(40) },
+    { baseSha: 'a'.repeat(40) },
     { status: 'merged' },
     { status: 'pr_open' },
   ]) {
