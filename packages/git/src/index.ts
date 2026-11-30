@@ -12,9 +12,11 @@ export {
   revParse,
   branchContains,
   deleteRemoteBranch,
+  mergedAtHead,
   localMergeProblem,
   localMergeCommands,
   requireBaseBranch,
+  type GitCheck,
   type GitCommand,
   type LocalMerge,
   WORKTREES_DIRNAME,
@@ -26,7 +28,7 @@ export {
 } from './repo.ts';
 export { describeTaskWorktree, forceRemoveTaskWorktree, removeTaskWorktree, type WorktreeRemoval } from './worktree-removal.ts';
 export { worktreeIdentity, type TaskWorktree } from './worktree-identity.ts';
-export { GitHubClient, type PullRequestResult, type PullRequestStatus } from './github.ts';
+export { GitHubClient, githubRefusal, type PullRequestResult, type PullRequestSnapshot, type PullRequestStatus } from './github.ts';
 export {
   MAX_MEMORY_MD_BYTES,
   blueprintFilePath,

@@ -379,6 +379,9 @@ test('timeline: what became of a merge and of its worktree', () => {
     ['worktree', 'removed the worktree with 2 uncommitted files and 1 commit', null],
     ['worktree', 'removed the worktree', null],
   ]);
+  // Merged into the wrong branch: the owner has something to undo.
+  const dropped = (level: 'warn' | 'error') => buildTimeline([event('merge_dropped', { mode: 'local', headSha: 'abcdef1234' }, { level })], [], [], task())[0]?.tone;
+  assert.deepEqual([dropped('warn'), dropped('error')], ['warn', 'bad']);
 });
 
 test('settling an Inbox item asks for the same thing as its button on the task’s page', () => {

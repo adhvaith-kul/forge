@@ -1,5 +1,6 @@
+import { z } from 'zod';
 import { assert } from '#shared';
-import { execBin } from './exec.ts';
+import { execBin, type ExecResult } from './exec.ts';
 import type { GitCommand } from './repo.ts';
 
 export interface PullRequestResult {
@@ -13,6 +14,75 @@ export interface PullRequestStatus {
   state: 'OPEN' | 'MERGED' | 'CLOSED' | 'UNKNOWN';
   ciStatus: 'none' | 'pending' | 'passed' | 'failed';
   mergeable: string;
+}
+
+/** Everything a merge asks about a PR, from one answer: nothing can happen between two parts of it. */
+export interface PullRequestSnapshot {
+  /** Its id in GitHub's GraphQL API. */
+  id: string;
+  state: 'OPEN' | 'MERGED' | 'CLOSED';
+  headSha: string;
+  baseBranch: string;
+  /** The commit its base branch is at now; null when that branch is gone. Not `baseRefOid`: that stays what it was when the PR was opened. */
+  baseSha: string | null;
+  /** In the merge queue of its base branch, which has one when `hasQueue`. */
+  queued: boolean;
+  hasQueue: boolean;
+  autoMerge: boolean;
+}
+
+const SHA = /^[0-9a-f]{40}$/i;
+const PR_QUERY =
+  'query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){id state merged headRefOid baseRefName baseRef{target{oid}} isInMergeQueue isMergeQueueEnabled autoMergeRequest{enabledAt}}}}';
+const ENQUEUE = 'mutation($id:ID!,$head:GitObjectID!){enqueuePullRequest(input:{pullRequestId:$id,expectedHeadOid:$head}){mergeQueueEntry{id}}}';
+
+const OidSchema = z.string().regex(SHA);
+const PrAnswerSchema = z.object({
+  data: z.object({
+    repository: z.object({
+      pullRequest: z.object({
+        id: z.string().min(1),
+        state: z.enum(['OPEN', 'MERGED', 'CLOSED']),
+        merged: z.boolean(),
+        headRefOid: OidSchema,
+        baseRefName: z.string().min(1),
+        baseRef: z.object({ target: z.object({ oid: OidSchema }).nullable() }).nullable(),
+        isInMergeQueue: z.boolean(),
+        isMergeQueueEnabled: z.boolean(),
+        autoMergeRequest: z.object({}).nullable(),
+      }),
+    }),
+  }),
+});
+const RefusalSchema = z.object({ message: z.string().optional(), errors: z.array(z.object({ message: z.string() })).optional().catch(undefined) });
+
+function parseJson(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+}
+
+const failureOf = (res: ExecResult): string => res.stderr.trim() || res.stdout.trim() || 'gh could not be run, or not to its end';
+
+/** What GitHub answered, as `gh api --include` prints it: status line, headers, an empty line, body. Null when it did not. */
+function answerIn(stdout: string): { status: number; body: string } | null {
+  const match = /^HTTP\/[\d.]+ (\d{3})\b[^\n]*\n(?:[^\r\n][^\n]*\n)*\r?\n([\s\S]*)$/.exec(stdout);
+  return match && { status: Number(match[1]), body: match[2]! };
+}
+
+/**
+ * Why GitHub refused what a failed `gh api --include` asked it to do, in its own words. Null when it did not answer
+ * that it refuses (it was not reached, it answered with an error of its own, the command was ended): then it may have
+ * been done.
+ */
+export function githubRefusal(stdout: string): string | null {
+  const answer = answerIn(stdout);
+  if (answer === null || answer.status >= 500) return null;
+  const { message, errors } = RefusalSchema.safeParse(parseJson(answer.body)).data ?? {};
+  if (answer.status >= 400) return message ?? `HTTP ${answer.status}`;
+  return errors && errors.length > 0 ? errors.map((e) => e.message).join('; ') : null;
 }
 
 /** gh is a trusted binary that needs GH_TOKEN / SSH credentials. */
@@ -77,44 +147,50 @@ export class GitHubClient {
     }
   }
 
-  /** The PR's current head commit (`headRefOid`), base branch and state, straight from GitHub. */
-  async getPullRequestHead(cwd: string, prNumber: number): Promise<{ ok: boolean; headSha?: string; baseBranch?: string; state?: string; error?: string }> {
-    const res = await gh(['pr', 'view', String(prNumber), '--json', 'state,headRefOid,baseRefName,mergedAt'], { cwd });
-    if (res.code !== 0) return { ok: false, error: res.stderr.trim() || res.stdout.trim() || 'gh pr view failed' };
-    try {
-      const data = JSON.parse(res.stdout) as { headRefOid?: unknown; baseRefName?: unknown; state?: unknown };
-      if (typeof data.headRefOid !== 'string' || !/^[0-9a-f]{40}$/i.test(data.headRefOid)) {
-        return { ok: false, error: 'gh pr view returned no headRefOid' };
-      }
-      const text = (v: unknown) => (typeof v === 'string' ? v : undefined);
-      return { ok: true, headSha: data.headRefOid, baseBranch: text(data.baseRefName), state: text(data.state) };
-    } catch {
-      return { ok: false, error: 'gh pr view returned invalid JSON' };
-    }
+  /** The PR as it is now. */
+  async getPullRequest(cwd: string, prNumber: number): Promise<{ ok: true; pr: PullRequestSnapshot } | { ok: false; error: string }> {
+    const res = await gh(['api', 'graphql', '-F', 'owner={owner}', '-F', 'name={repo}', '-F', `number=${prNumber}`, '-f', `query=${PR_QUERY}`], { cwd });
+    if (res.code !== 0) return { ok: false, error: failureOf(res) };
+    const answer = PrAnswerSchema.safeParse(parseJson(res.stdout));
+    const pr = answer.success ? answer.data.data.repository.pullRequest : null;
+    if (pr === null || pr.merged !== (pr.state === 'MERGED')) return { ok: false, error: 'GitHub answered something else than was asked' };
+    return {
+      ok: true,
+      pr: {
+        id: pr.id,
+        state: pr.state,
+        headSha: pr.headRefOid,
+        baseBranch: pr.baseRefName,
+        baseSha: pr.baseRef?.target?.oid ?? null,
+        queued: pr.isInMergeQueue,
+        hasQueue: pr.isMergeQueueEnabled,
+        autoMerge: pr.autoMergeRequest !== null,
+      },
+    };
   }
 
-  /** Whether GitHub is going to merge an open PR by itself; null when it does not tell. */
-  async getPendingMerge(cwd: string, prNumber: number): Promise<'queued' | 'auto' | 'none' | null> {
-    const query =
-      'query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){isInMergeQueue autoMergeRequest{enabledAt}}}}';
-    const res = await gh(['api', 'graphql', '-F', 'owner={owner}', '-F', 'name={repo}', '-F', `number=${prNumber}`, '-f', `query=${query}`], { cwd });
-    if (res.code !== 0) return null;
-    try {
-      const pr = (JSON.parse(res.stdout) as { data?: { repository?: { pullRequest?: { isInMergeQueue?: unknown; autoMergeRequest?: unknown } | null } | null } }).data?.repository?.pullRequest;
-      if (!pr || typeof pr.isInMergeQueue !== 'boolean' || typeof pr.autoMergeRequest !== 'object') return null;
-      return pr.isInMergeQueue ? 'queued' : pr.autoMergeRequest !== null ? 'auto' : 'none';
-    } catch {
-      return null;
-    }
+  /** Whether `commit` has `sha` in its history, on GitHub. */
+  async containsCommit(cwd: string, commit: string, sha: string): Promise<{ ok: true; contained: boolean } | { ok: false; error: string }> {
+    const res = await gh(['api', '--include', `repos/{owner}/{repo}/compare/${commit}...${sha}`, '--jq', '.status'], { cwd });
+    const answer = answerIn(res.stdout);
+    if (answer?.status === 404) return { ok: true, contained: false }; // it does not have one of the two
+    if (answer?.status !== 200 || res.code !== 0) return { ok: false, error: failureOf(res) };
+    return { ok: true, contained: ['behind', 'identical'].includes(answer.body.trim()) };
   }
 
   /**
-   * The command that merges a PR. `matchHeadCommit` is REQUIRED: GitHub refuses the merge if the PR head moved past the
-   * reviewed commit, so an unreviewed push can never ride along. No branch is deleted: gh would delete the local one
-   * too, whatever it holds, and switch the checkout it runs in.
+   * The command that merges a PR now, exactly at `headSha`: GitHub refuses when its head is another one. Never
+   * `gh pr merge`, which can turn on auto-merge: that merges whatever is pushed later. No branch is deleted: gh would
+   * delete the local one too, whatever it holds, and switch the checkout it runs in.
    */
-  mergeCommand(cwd: string, prNumber: number, method: 'squash' | 'merge' | 'rebase', opts: { matchHeadCommit: string }): GitCommand {
-    assert(/^[0-9a-f]{40}$/i.test(opts.matchHeadCommit), 'GIT_HEAD', `Invalid head commit "${opts.matchHeadCommit}"`);
-    return { bin: 'gh', args: ['pr', 'merge', String(prNumber), `--${method}`, '--match-head-commit', opts.matchHeadCommit], cwd };
+  mergeCommand(cwd: string, prNumber: number, headSha: string): GitCommand {
+    assert(SHA.test(headSha), 'GIT_HEAD', `Invalid head commit "${headSha}"`);
+    return { bin: 'gh', args: ['api', '--include', '--method', 'PUT', `repos/{owner}/{repo}/pulls/${prNumber}/merge`, '-f', `sha=${headSha}`, '-f', 'merge_method=squash'], cwd };
+  }
+
+  /** The command that puts a PR into the merge queue of its base branch, exactly at `headSha`. */
+  enqueueCommand(cwd: string, id: string, headSha: string): GitCommand {
+    assert(SHA.test(headSha), 'GIT_HEAD', `Invalid head commit "${headSha}"`);
+    return { bin: 'gh', args: ['api', '--include', 'graphql', '-f', `id=${id}`, '-f', `head=${headSha}`, '-f', `query=${ENQUEUE}`], cwd };
   }
 }

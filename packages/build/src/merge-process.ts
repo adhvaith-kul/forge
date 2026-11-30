@@ -8,8 +8,8 @@ import { assert, type MergeRunner } from '#shared';
 const RUNNER = fileURLToPath(new URL('./merge-runner.ts', import.meta.url));
 const PS_TIMEOUT_MS = 5_000;
 const PS_MAX_OUTPUT = 8 * 1024 * 1024;
-/** How long after the grace period the runner may take to finish before the server kills its group. */
-const LATE_MS = 3_000;
+/** How long after its time and the grace period the runner may take to finish before the server kills its group. */
+const LATE_MS = 8_000;
 /** After the runner has exited, how long its last report may take to be read. */
 const LAST_REPORT_MS = 500;
 
@@ -27,17 +27,43 @@ export interface MergeCleanup {
   command: MergeCommand;
 }
 
-/** Server → runner. */
-export type RunnerCommand = { type: 'go'; command: MergeCommand; cleanup: MergeCleanup | null } | { type: 'end'; graceMs: number };
+/** Asked right before the command, which does not run unless this succeeds and prints `equals`. */
+export interface MergeCheck {
+  command: MergeCommand;
+  equals: string;
+}
 
-/** Runner → server: the command, and everything it started, is over. `ended`: because it was told to end it. */
-export type RunnerReport = { type: 'done'; code: number | null; stdout: string; stderr: string; ended: boolean };
+/** Past `timeoutMs` the command and everything it started is ended: asked to first, killed after `graceMs`. */
+export interface MergeTime {
+  timeoutMs: number;
+  graceMs: number;
+}
+
+/** Server → runner. */
+export interface RunnerCommand extends MergeTime {
+  type: 'go';
+  checks: MergeCheck[];
+  command: MergeCommand;
+  cleanup: MergeCleanup | null;
+}
+
+/** Why the command did not run: which check, how it ended, and what it said. */
+export interface MergeUnmet {
+  index: number;
+  code: number | null;
+  said: string;
+}
+
+/** Runner → server: the command, and everything it started, is over. `ended`: because it was ended. */
+export type RunnerReport = { type: 'done'; code: number | null; stdout: string; stderr: string; ended: boolean; unmet: MergeUnmet | null };
 
 export interface MergeRunResult {
-  /** The command's exit code; null when it did not exit by itself, or that was not told. */
+  /** The command's exit code; null when it did not exit by itself, or that was not told, or it did not run. */
   code: number | null;
   /** What it said, or what became of it. */
   said: string;
+  stdout: string;
+  unmet: MergeUnmet | null;
 }
 
 interface Running {
@@ -140,38 +166,32 @@ export class MergeProcess {
     return this.child.exitCode !== null || this.child.signalCode !== null;
   }
 
-  /** Tells it to go. Resolves when the runner is gone; past `timeoutMs` the command and everything it started is ended. */
-  run(command: MergeCommand, cleanup: MergeCleanup | null, { timeoutMs, graceMs }: { timeoutMs: number; graceMs: number }): Promise<MergeRunResult> {
+  /** Tells it to go. Resolves when the runner is gone. */
+  run(command: MergeCommand, cleanup: MergeCleanup | null, { timeoutMs, graceMs }: MergeTime, checks: MergeCheck[] = []): Promise<MergeRunResult> {
     const { child } = this;
     return new Promise((resolve) => {
       let done: RunnerReport | null = null;
-      let late: NodeJS.Timeout | null = null;
       child.on('message', (message) => {
         done = message as RunnerReport;
       });
-      const tell = (message: RunnerCommand) => {
-        if (child.connected) child.send(message, () => {});
-      };
-      const timeout = setTimeout(() => {
-        tell({ type: 'end', graceMs });
-        late = setTimeout(() => {
-          if (this.reaped) return;
-          try {
-            process.kill(-child.pid!, 'SIGKILL');
-          } catch {
-            // gone meanwhile
-          }
-        }, graceMs + LATE_MS);
-      }, timeoutMs);
+      // The runner keeps the time itself; this is for one that cannot.
+      const late = setTimeout(() => {
+        if (this.reaped) return;
+        try {
+          process.kill(-child.pid!, 'SIGKILL');
+        } catch {
+          // gone meanwhile
+        }
+      }, timeoutMs + graceMs + LATE_MS);
       const exited = (code: number | null, signal: NodeJS.Signals | null) => {
-        clearTimeout(timeout);
-        if (late !== null) clearTimeout(late);
+        clearTimeout(late);
         const settle = () => {
           clearTimeout(timer);
-          if (done === null) return resolve({ code: null, said: `The merge process ended unexpectedly (${signal ?? `exit code ${code}`})` });
-          const said = done.stderr.trim() || done.stdout.trim();
-          if (done.ended) return resolve({ code: null, said: `It was ended before it finished${said ? `: ${said}` : ''}` });
-          resolve({ code: done.code, said });
+          if (done === null) return resolve({ code: null, said: `The merge process ended unexpectedly (${signal ?? `exit code ${code}`})`, stdout: '', unmet: null });
+          const { stdout, unmet } = done;
+          const said = done.stderr.trim() || stdout.trim();
+          if (done.ended) return resolve({ code: null, said: `It was ended before it finished${said ? `: ${said}` : ''}`, stdout, unmet: null });
+          resolve({ code: done.code, said, stdout, unmet });
         };
         const timer = setTimeout(settle, LAST_REPORT_MS);
         // A report it sent before it exited is still read from the channel until that closes.
@@ -180,7 +200,7 @@ export class MergeProcess {
       };
       if (this.reaped) return exited(child.exitCode, child.signalCode);
       child.once('exit', exited);
-      tell({ type: 'go', command, cleanup });
+      if (child.connected) child.send({ type: 'go', checks, command, cleanup, timeoutMs, graceMs } satisfies RunnerCommand, () => {});
     });
   }
 }
