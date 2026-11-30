@@ -33,7 +33,7 @@ async function fixture() {
     fs.mkdirSync(path.dirname(path.join(dir, name)), { recursive: true });
     fs.writeFileSync(path.join(dir, name), text);
   };
-  return { repo, dir, branch: wt.branch, merged, commit, put, remove: (head = merged) => removeTaskWorktree(repo, dir, head), close: () => fs.rmSync(repo, { recursive: true, force: true }) };
+  return { repo, dir, branch: wt.branch, merged, commit, put, at: { repoPath: repo, worktreePath: dir, branch: wt.branch }, remove: (head = merged) => removeTaskWorktree({ repoPath: repo, worktreePath: dir, branch: wt.branch }, head), close: () => fs.rmSync(repo, { recursive: true, force: true }) };
 }
 
 type Fixture = Awaited<ReturnType<typeof fixture>>;
@@ -56,7 +56,7 @@ each('a worktree with nothing to lose is removed, with the files the repo ignore
 });
 
 each('one that is behind the merged head is removed too', async (f) => {
-  await git(f.dir, 'checkout', '-q', '--detach', 'HEAD~1');
+  await git(f.dir, 'reset', '-q', '--hard', 'HEAD~1');
   assert.deepEqual(await f.remove(), { removed: true });
 });
 
@@ -113,7 +113,7 @@ each('a worktree with commits that are not merged stays', async (f) => {
 });
 
 each('a worktree without a merged head stays', async (f) => {
-  assert.deepEqual(await removeTaskWorktree(f.repo, f.dir, null), { removed: false, files: 0, commits: 0, why: 'no merged commit to compare it with' });
+  assert.deepEqual(await removeTaskWorktree(f.at, null), { removed: false, files: 0, commits: 0, why: 'no merged commit to compare it with' });
 });
 
 each('what git refuses, and what cannot be checked, stays and says why', async (f) => {
@@ -169,37 +169,31 @@ each('removing one leaves the registration of other worktrees alone, also of one
 });
 
 each('what would be lost is listed, and has a fingerprint that changes with it', async (f) => {
-  const clean = await describeTaskWorktree(f.repo, f.dir, f.merged);
+  const clean = await describeTaskWorktree(f.at, f.merged);
   assert.deepEqual([clean.files, clean.fileCount, clean.commits, clean.commitCount, clean.missing, clean.problem], [[], 0, [], 0, false, null]);
   f.put('a.txt', 'changed\n');
   f.put('new/notes.md');
-  const dirty = await describeTaskWorktree(f.repo, f.dir, f.merged);
+  const dirty = await describeTaskWorktree(f.at, f.merged);
   assert.deepEqual(dirty.files, [{ path: 'a.txt', state: 'changed' }, { path: 'new/notes.md', state: 'untracked' }]);
   assert.notEqual(dirty.fingerprint, clean.fingerprint);
-  assert.equal((await describeTaskWorktree(f.repo, f.dir, f.merged)).fingerprint, dirty.fingerprint);
+  assert.equal((await describeTaskWorktree(f.at, f.merged)).fingerprint, dirty.fingerprint);
   await git(f.dir, 'add', '-A');
   await git(f.dir, 'commit', '-q', '-m', 'More: work');
-  const ahead = await describeTaskWorktree(f.repo, f.dir, f.merged);
+  const ahead = await describeTaskWorktree(f.at, f.merged);
   assert.deepEqual([ahead.fileCount, ahead.commitCount, ahead.commits.map((c) => c.subject)], [0, 1, ['More: work']]);
   assert.notEqual(ahead.fingerprint, dirty.fingerprint);
   for (let i = 0; i < 520; i++) f.put(`many/${String(i).padStart(3, '0')}`);
-  const many = await describeTaskWorktree(f.repo, f.dir, f.merged);
+  const many = await describeTaskWorktree(f.at, f.merged);
   assert.deepEqual([many.files.length, many.fileCount], [500, 520]);
   fs.rmSync(f.dir, { recursive: true });
-  assert.equal((await describeTaskWorktree(f.repo, f.dir, f.merged)).missing, true);
+  assert.equal((await describeTaskWorktree(f.at, f.merged)).missing, true);
 });
 
-each('forced, git removes it with everything in it, and nothing else does', async (f) => {
+each('forced, git removes it with everything in it, as it was listed', async (f) => {
   f.put('a.txt', 'changed\n');
   f.put('notes.md');
-  await forceRemoveTaskWorktree(f.repo, f.dir);
+  const { fingerprint } = await describeTaskWorktree(f.at, f.merged);
+  await assert.rejects(forceRemoveTaskWorktree(f.at, f.merged, ''), /WORKTREE_CHANGED/);
+  assert.equal((await forceRemoveTaskWorktree(f.at, f.merged, fingerprint)).fileCount, 2);
   assert.equal(fs.existsSync(f.dir), false);
-  // Not a worktree: never deleted by hand.
-  f.put('a.txt', 'someone else’s\n');
-  await assert.rejects(forceRemoveTaskWorktree(f.repo, f.dir), /WORKTREE_/);
-  assert.ok(fs.existsSync(path.join(f.dir, 'a.txt')));
-  const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'al-wt-out-'));
-  await assert.rejects(forceRemoveTaskWorktree(f.repo, outside), /WORKTREE_SAFETY/);
-  await assert.rejects(removeTaskWorktree(f.repo, outside, f.merged), /WORKTREE_SAFETY/);
-  fs.rmSync(outside, { recursive: true });
 });

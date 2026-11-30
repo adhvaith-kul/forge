@@ -3,6 +3,7 @@ import path from 'node:path';
 import { assert, assertNonEmpty } from '#shared';
 import { execBin, type ExecResult } from './exec.ts';
 import { assertRealPathInside, assertSafeRelativeDir, isWithin } from './paths.ts';
+import { worktreeIdentity } from './worktree-identity.ts';
 
 /** Trusted git invocations (worktree, commit, push) keep git credentials; untrusted commands never do. */
 function git(args: string[], opts: { cwd: string; timeoutMs?: number }) {
@@ -160,7 +161,7 @@ export async function createTaskWorktree(
 }
 
 /** The directory is a registered worktree of this repo itself (not, say, a plain folder inside the main checkout). */
-export async function assertTaskWorktree(realRepo: string, worktreePath: string): Promise<void> {
+async function assertTaskWorktree(realRepo: string, worktreePath: string): Promise<void> {
   assert(fs.lstatSync(worktreePath).isDirectory(), 'WORKTREE_IN_THE_WAY', `${worktreePath} is not this task's worktree; move it, then run again`);
   const top = await git(['rev-parse', '--path-format=absolute', '--show-toplevel', '--git-common-dir'], { cwd: worktreePath });
   const own = await git(['rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd: realRepo });
@@ -191,8 +192,9 @@ export async function attachTaskWorktree(repoPath: string, taskId: string, branc
   const worktreePath = path.join(root, taskId.replace(/[^a-zA-Z0-9_-]/g, '-'));
   assert(isWithin(root, worktreePath), 'WORKTREE_SAFETY', `Worktree path escapes ${root}: ${worktreePath}`);
   assert(!fs.lstatSync(worktreePath, { throwIfNoEntry: false }), 'WORKTREE_IN_THE_WAY', `${worktreePath} is in the way; move it, then run again`);
-  // Clears the registration of the folder that is gone; only this one's (another worktree may just not be there now).
-  await git(['worktree', 'remove', worktreePath], { cwd: realRepo });
+  // Clears the registration of the folder that is gone, where it is this task's own (another worktree may just not be there now).
+  const identity = await worktreeIdentity({ repoPath: realRepo, worktreePath, branch });
+  if (identity.state === 'missing' && identity.registered) await git(['worktree', 'remove', worktreePath], { cwd: realRepo });
   const add = await git(['worktree', 'add', worktreePath, branch], { cwd: realRepo });
   assert(add.code === 0, 'GIT_WORKTREE_ADD', `git worktree add failed: ${add.stderr}`);
   return worktreePath;

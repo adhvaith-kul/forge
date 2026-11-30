@@ -50,6 +50,7 @@ const CONFLICT_CODES: ReadonlySet<string> = new Set([
   'TASK_NOT_MERGED',
   'TASK_NO_HEAD',
   'WORKTREE_CHANGED',
+  'WORKTREE_NOT_VERIFIED',
   'WORKTREE_MISSING',
 ]);
 
@@ -163,7 +164,7 @@ export function mountTaskRoutes(app: Hono, deps: TaskRoutesDeps): void {
   app.post('/api/tasks/:id/worktree/remove', async (c) => {
     if (!find(c.req.param('id'))) return c.json({ error: 'Task not found' }, 404);
     const { fingerprint } = RemoveWorktreeSchema.parse(await optionalJson(c));
-    return c.json({ task: await build.merger.removeWorktree(c.req.param('id'), fingerprint ?? null) });
+    return c.json({ task: await build.merger.removeWorktree(c.req.param('id'), fingerprint ?? '') });
   });
 
   app.post('/api/inbox/:id/resolve', async (c) => {

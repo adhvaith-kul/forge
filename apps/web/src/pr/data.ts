@@ -274,7 +274,7 @@ export function removeWorktree(taskId: string, fingerprint: string): Promise<boo
     try {
       await api.removeWorktree(taskId, fingerprint);
     } catch (e) {
-      if (hasCode(e, 'WORKTREE_CHANGED')) await worktrees.load(taskId);
+      if (hasCode(e, 'WORKTREE_CHANGED') || hasCode(e, 'WORKTREE_NOT_VERIFIED')) await worktrees.load(taskId);
       throw e;
     }
   });

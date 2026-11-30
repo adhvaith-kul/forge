@@ -192,13 +192,18 @@ test('Worktrees: a symlinked .assembly-line-worktrees or an outside worktreePath
   const outside = tmpDir('al-wt-outside-');
   try {
     fs.writeFileSync(path.join(outside, 'precious.txt'), 'keep me');
-    await assert.rejects(removeTaskWorktree(repo, outside, null), /WORKTREE_SAFETY/);
-    await assert.rejects(removeTaskWorktree(repo, path.join(repo, '.assembly-line-worktrees', '..', '..'), null), /WORKTREE_SAFETY/);
+    const refused = async (worktreePath: string) => {
+      const res = await removeTaskWorktree({ repoPath: repo, worktreePath, branch: 'al/tsk_1' }, null);
+      assert.equal(res.removed, false);
+      return (res as { why: string }).why;
+    };
+    assert.match(await refused(outside), /worktrees folder/);
+    assert.match(await refused(path.join(repo, '.assembly-line-worktrees', '..', '..')), /worktrees folder/);
     assert.ok(fs.existsSync(path.join(outside, 'precious.txt')));
 
     fs.symlinkSync(outside, path.join(repo, '.assembly-line-worktrees'));
     await assert.rejects(createTaskWorktree(repo, 'tsk_1', 'main'), /WORKTREE_SAFETY/);
-    await assert.rejects(removeTaskWorktree(repo, path.join(repo, '.assembly-line-worktrees', 'tsk_1'), null), /WORKTREE_SAFETY/);
+    assert.match(await refused(path.join(repo, '.assembly-line-worktrees', 'tsk_1')), /WORKTREE_SAFETY/);
     assert.ok(fs.existsSync(path.join(outside, 'precious.txt')));
     fs.unlinkSync(path.join(repo, '.assembly-line-worktrees'));
 
@@ -206,7 +211,7 @@ test('Worktrees: a symlinked .assembly-line-worktrees or an outside worktreePath
     const wt = await createTaskWorktree(repo, 'tsk_1', 'main');
     assert.ok(wt.worktreePath.startsWith(path.join(repo, '.assembly-line-worktrees') + path.sep));
     assert.equal((await execBin('git', ['status', '--porcelain'], { cwd: repo })).stdout.trim(), '');
-    await removeTaskWorktree(repo, wt.worktreePath, wt.headSha);
+    assert.deepEqual(await removeTaskWorktree({ repoPath: repo, worktreePath: wt.worktreePath, branch: wt.branch }, wt.headSha), { removed: true });
     assert.equal(fs.existsSync(wt.worktreePath), false);
   } finally {
     fs.rmSync(repo, { recursive: true, force: true });
