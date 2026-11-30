@@ -104,6 +104,7 @@ export default function SideChatSurface({ chat, ctx }: { chat: SideChat; ctx: Pa
           <MessageBox
             key={id}
             threadId={id}
+            initiativeId={chat.initiativeId}
             project={project}
             running={busy}
             onSend={send}

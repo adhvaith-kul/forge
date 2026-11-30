@@ -19,7 +19,7 @@ import {
 import { Store, openDatabase } from '#store';
 import WebSocket from 'ws';
 import { createApp } from '../apps/server/src/app.ts';
-import { COMPOSER_STORAGE_KEY, EMPTY_COMPOSER, dropComposerDraft, getComposerDraft, persistComposerDrafts, setComposerDraft } from '../apps/web/src/shell/composerDrafts.ts';
+import { COMPOSER_STORAGE_KEY, EMPTY_COMPOSER, composerDrafts, getComposerDraft, persistComposerDrafts, setComposerDraft } from '../apps/web/src/shell/composerDrafts.ts';
 import { createLiveStore } from '../apps/web/src/shell/liveTurns.ts';
 import { applySideChat } from '../apps/web/src/shell/sideChatRecords.ts';
 import { sideThreadEvent, sideThreadTurn } from '../apps/web/src/shell/sideLive.ts';
@@ -588,7 +588,7 @@ test('a side chat’s unsent message has its own empty state, and is dropped wit
   setComposerDraft('i1', { text: 'main', targets: ['pm'] });
   setComposerDraft('c1', { text: 'side', targets: ['designer'] });
   assert.equal(getComposerDraft('c1', empty).text, 'side');
-  dropComposerDraft('c1');
+  composerDrafts.drop('c1');
   assert.equal(getComposerDraft('c1', empty), empty);
   assert.ok(!saved.get(COMPOSER_STORAGE_KEY)!.includes('side'));
   assert.ok(saved.get(COMPOSER_STORAGE_KEY)!.includes('main'));

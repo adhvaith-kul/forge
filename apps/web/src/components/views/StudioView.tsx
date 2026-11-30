@@ -330,7 +330,7 @@ export function StudioView({
 
   function askWhy(text: string, target: AskTarget) {
     if (!selected) return;
-    setComposerDraft(selected.id, { text, targets: [target] });
+    setComposerDraft(selected.id, { text, targets: [target] }, { projectId: project.id, initiativeId: selected.id });
     setFocusComposer((n) => n + 1);
     // Below xl the panel is a sheet over the composer; maximized, it hides it.
     if (!isWide()) handle?.setOpen(false);
@@ -486,7 +486,7 @@ export function StudioView({
                     }
                   />
                 )}
-                <MessageBox key={selected.id} threadId={selected.id} project={project} running={busy} onSend={send} focusSeq={focusComposer} />
+                <MessageBox key={selected.id} threadId={selected.id} initiativeId={selected.id} project={project} running={busy} onSend={send} focusSeq={focusComposer} />
               </div>
             </div>
           </>

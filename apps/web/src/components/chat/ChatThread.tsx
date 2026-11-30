@@ -106,7 +106,7 @@ export function ChatThread({
                   key={e.clientId}
                   text={e.text}
                   retry={{
-                    off: busy ? 'Wait for the current reply' : (actions.blocked?.(e) ?? null),
+                    off: e.gone ? 'Its side chat was deleted' : busy ? 'Wait for the current reply' : (actions.blocked?.(e) ?? null),
                     run: () => {
                       actions.send(threadId, e);
                       actions.focusBox();

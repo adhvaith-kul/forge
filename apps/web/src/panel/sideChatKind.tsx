@@ -7,9 +7,10 @@ import { Modal, ModalFooter } from '../components/Modal.tsx';
 import { Button, Field, Input } from '../components/ui/index.ts';
 import { ErrorNotice, plural, relativeTime, useGuarded } from '../components/views/common.tsx';
 import { useLive, sideLiveStore } from '../live.ts';
-import { dropComposerDraft, getComposerDraft } from '../shell/composerDrafts.ts';
+import { getComposerDraft } from '../shell/composerDrafts.ts';
 import { outgoing } from '../shell/outgoing.ts';
 import { applySideChat } from '../shell/sideChatRecords.ts';
+import { unsentThreads } from '../shell/unsentThreads.ts';
 import { sideChatSurface } from './panelState.ts';
 import type { PanelKind } from './registry.tsx';
 import { createSideChat, sideThreads } from './sideChats.ts';
@@ -104,9 +105,7 @@ function DeleteDialog({ chat, ctx, close }: { chat: SideChat; ctx: PanelContext;
 
   function remove() {
     void run(async () => {
-      await api.deleteSideChat(chat.id);
-      dropComposerDraft(chat.id);
-      outgoing.dropThread(chat.id);
+      await unsentThreads.discard(chat.id, () => api.deleteSideChat(chat.id));
       sideThreads.drop(chat.id);
       close();
       // Its tabs close with it.
