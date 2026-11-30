@@ -56,7 +56,7 @@ export const diffs = createKeyedLoads<TaskDiff>((taskId) => api.getTaskDiff(task
   isNeeded: (taskId) => shownTasks.has(taskId) || isWriting(taskId),
 });
 /** Which files changed, and how much; no patches. */
-export const diffFiles = createKeyedLoads<TaskDiff>((taskId) => api.getTaskDiff(taskId, { patches: false }), { max: MAX_RECORDS });
+const diffFiles = createKeyedLoads<TaskDiff>((taskId) => api.getTaskDiff(taskId, { patches: false }), { max: MAX_RECORDS });
 export const comments = createKeyedLoads<ReviewComment[]>(async (taskId) => (await api.listComments(taskId)).comments, { max: MAX_RECORDS });
 export const previews = createKeyedLoads<PreviewInfo>(async (taskId) => (await api.getPreview(taskId)).preview, { max: MAX_RECORDS });
 /** By project id. */
@@ -171,7 +171,7 @@ export async function reloadDiff(taskId: string): Promise<void> {
   await Promise.all([loadDiff(taskId), diffFiles.load(taskId)]);
 }
 
-export interface TaskDiffs {
+interface TaskDiffs {
   /** With patches: loaded where they are shown. `stale`: not the task's any more, but text is being written on it. */
   readonly full: Loaded<TaskDiff> & { readonly stale: boolean };
   /** What is on screen: the full diff where there is one, else only which files changed. */

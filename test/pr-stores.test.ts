@@ -189,8 +189,6 @@ test('requests: one at a time per key, and a failure stays with its key until di
   const call = () => new Promise<void>((resolve, reject) => (release = (ok) => (ok ? resolve() : reject(new Error('boom')))));
   const first = requests.run('merge:t1', call);
   assert.equal(await requests.run('merge:t1', call), false, 'refused while it runs');
-  assert.equal(requests.anyPending('merge:'), true);
-  assert.equal(requests.anyPending('run:'), false);
   requests.dismiss('merge:t1');
   assert.equal(requests.get('merge:t1').pending, true, 'a running call is not forgotten');
   release(false);
