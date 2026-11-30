@@ -21,6 +21,7 @@ import type {
   StudioMessage,
   Task,
   TaskTrack,
+  Turn,
 } from '#shared';
 
 /** Mirrors `RepoInspection` from the git layer (the web app only imports `#shared`). */
@@ -96,7 +97,7 @@ export const api = {
     request<{ project: Project }>(`/api/projects/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }),
 
   listInitiatives: (projectId: string) =>
-    request<{ initiatives: Initiative[] }>(`/api/projects/${projectId}/initiatives`),
+    request<{ initiatives: Initiative[]; turns: Turn[] }>(`/api/projects/${projectId}/initiatives`),
   createInitiative: (projectId: string, input: { title: string; intent: string }) =>
     request<{ initiative: Initiative }>(`/api/projects/${projectId}/initiatives`, {
       method: 'POST',

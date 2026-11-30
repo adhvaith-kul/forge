@@ -1,4 +1,4 @@
-import type { BlueprintDoc, BlueprintKind, InboxItem, InboxKind, Task, TaskStatus } from '#shared';
+import type { BlueprintDoc, BlueprintKind, InboxItem, InboxKind, Initiative, Task, TaskStatus, Turn } from '#shared';
 
 // Pure ordering rules for the sidebar lists. The sidebar renders these groups and
 // `resolveSelection` picks defaults from them, so the highlight always matches list order.
@@ -34,6 +34,57 @@ const INBOX_GROUPS: Array<{ kind: InboxKind; label: string }> = [
 export function groupTasks(tasks: Task[]): Array<{ label: string; tasks: Task[] }> {
   return TASK_GROUPS.map((g) => ({ label: g.label, tasks: tasks.filter((t) => g.statuses.includes(t.status)) })).filter(
     (g) => g.tasks.length > 0,
+  );
+}
+
+export type InitiativeGroupId = 'needs_you' | 'working' | 'planning' | 'in_build' | 'done';
+
+/** Studio list groups, in display order. */
+const INITIATIVE_GROUPS: Array<{ id: InitiativeGroupId; label: string }> = [
+  { id: 'needs_you', label: 'Needs you' },
+  { id: 'working', label: 'Working' },
+  { id: 'planning', label: 'Planning' },
+  { id: 'in_build', label: 'In Build' },
+  { id: 'done', label: 'Done' },
+];
+
+const RUNNING: ReadonlySet<TaskStatus> = new Set<TaskStatus>(['building', 'verifying', 'reviewing']);
+
+/** The state an initiative is in: the first rule that matches. */
+function initiativeGroup(ini: Initiative, tasks: Task[], open: InboxItem[], turns: readonly Turn[], docs: BlueprintDoc[]): InitiativeGroupId {
+  if (turns.some((t) => t.initiativeId === ini.id) || tasks.some((t) => RUNNING.has(t.status))) return 'working';
+  const waiting = open.some((item) => {
+    switch (item.entityType) {
+      case 'initiative':
+        return item.entityId === ini.id;
+      case 'task':
+      case 'pr':
+        return tasks.some((t) => t.id === item.entityId);
+      case 'blueprint':
+        return docs.some((d) => d.id === item.entityId && d.initiativeId === ini.id);
+      case 'session':
+        return false;
+    }
+  });
+  if (waiting) return 'needs_you';
+  if (ini.phase !== 'build') return 'planning';
+  return tasks.length > 0 && (tasks.every((t) => t.status === 'merged') || ini.status === 'shipped') ? 'done' : 'in_build';
+}
+
+/** Non-empty initiative groups by state, in display order; initiatives keep their list order inside a group. */
+export function groupInitiatives(
+  initiatives: Initiative[],
+  tasks: Task[],
+  inbox: InboxItem[],
+  turns: readonly Turn[],
+  docs: BlueprintDoc[],
+): Array<{ id: InitiativeGroupId; label: string; initiatives: Initiative[] }> {
+  const open = openInbox(inbox);
+  const state = new Map(
+    initiatives.map((ini) => [ini.id, initiativeGroup(ini, tasks.filter((t) => t.initiativeId === ini.id), open, turns, docs)]),
+  );
+  return INITIATIVE_GROUPS.map((g) => ({ ...g, initiatives: initiatives.filter((ini) => state.get(ini.id) === g.id) })).filter(
+    (g) => g.initiatives.length > 0,
   );
 }
 

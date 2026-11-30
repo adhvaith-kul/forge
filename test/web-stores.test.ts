@@ -1,7 +1,16 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { Initiative, InitiativePlanPatch } from '#shared';
-import { EMPTY_COMPOSER, getComposerDraft, setComposerDraft } from '../apps/web/src/shell/composerDrafts.ts';
+import {
+  COMPOSER_STORAGE_KEY,
+  EMPTY_COMPOSER,
+  getComposerDraft,
+  parseComposerDrafts,
+  persistComposerDrafts,
+  serializeComposerDrafts,
+  setComposerDraft,
+  type ComposerDraft,
+} from '../apps/web/src/shell/composerDrafts.ts';
 import { LoadGuard } from '../apps/web/src/shell/loadGuard.ts';
 import { applyPlanPatch, createPlanEdits, withPlanEdits } from '../apps/web/src/shell/planEdits.ts';
 
@@ -133,6 +142,57 @@ test('unsent messages belong to their initiative', () => {
   for (let i = 0; i < 49; i++) setComposerDraft(`n${i}`, { text: 'x', targets: ['pm'] });
   assert.equal(getComposerDraft('a'), EMPTY_COMPOSER, 'the oldest of more than 50 is dropped');
   assert.equal(getComposerDraft('b').text, 'for B');
+});
+
+test('unsent messages are saved and come back, next to what another window saved', () => {
+  const items = new Map<string, string>();
+  const storage = { getItem: (k: string) => items.get(k) ?? null, setItem: (k: string, v: string) => void items.set(k, v) };
+  items.set(COMPOSER_STORAGE_KEY, serializeComposerDrafts(new Map([['saved', { text: 'from before', targets: ['designer'] }]])));
+  persistComposerDrafts(storage);
+  assert.deepEqual(getComposerDraft('saved'), { text: 'from before', targets: ['designer'] });
+
+  const elsewhere = parseComposerDrafts(storage.getItem(COMPOSER_STORAGE_KEY));
+  elsewhere.set('other window', { text: 'theirs', targets: ['pm'] });
+  items.set(COMPOSER_STORAGE_KEY, serializeComposerDrafts(elsewhere));
+  setComposerDraft('here', { text: 'mine', targets: ['architect', 'pm'] });
+  const saved = parseComposerDrafts(storage.getItem(COMPOSER_STORAGE_KEY));
+  assert.deepEqual([...saved], [
+    ['saved', { text: 'from before', targets: ['designer'] }],
+    ['other window', { text: 'theirs', targets: ['pm'] }],
+    ['here', { text: 'mine', targets: ['architect', 'pm'] }],
+  ]);
+
+  for (let i = 0; i < 60; i++) setComposerDraft(`m${i}`, { text: 'x', targets: ['pm'] });
+  const bounded = parseComposerDrafts(storage.getItem(COMPOSER_STORAGE_KEY));
+  assert.equal(bounded.size, 50);
+  assert.ok(bounded.has('m59') && !bounded.has('m9'));
+
+  persistComposerDrafts({
+    getItem: () => {
+      throw new Error('blocked');
+    },
+    setItem: () => {
+      throw new Error('blocked');
+    },
+  });
+  setComposerDraft('blocked', { text: 'kept', targets: ['pm'] });
+  assert.equal(getComposerDraft('blocked').text, 'kept', 'in memory');
+});
+
+test('saved drafts of another version or shape are dropped', () => {
+  const good: ComposerDraft = { text: 'x', targets: ['pm'] };
+  const parse = (value: unknown) => [...parseComposerDrafts(JSON.stringify(value)).keys()];
+  assert.deepEqual(parse({ version: 1, drafts: [['a', good]] }), ['a']);
+  for (const bad of [null, [], 'x', { version: 2, drafts: [['a', good]] }, { version: 1, drafts: { a: good } }]) assert.deepEqual(parse(bad), []);
+  assert.deepEqual(
+    parse({
+      version: 1,
+      drafts: [['a', { ...good, targets: [] }], ['b', { ...good, targets: ['boss'] }], ['c', { ...good, targets: ['pm', 'pm'] }], ['d', { targets: ['pm'] }], [1, good], 'x', ['ok', good]],
+    }),
+    ['ok'],
+  );
+  assert.equal(parseComposerDrafts('{').size, 0);
+  assert.equal(parseComposerDrafts(null).size, 0);
 });
 
 test('a load started in an earlier visit to the same project is dropped', () => {

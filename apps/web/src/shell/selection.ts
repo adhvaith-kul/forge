@@ -1,6 +1,6 @@
-import type { BlueprintDoc, ContextSnapshot, InboxItem, Initiative, MockupScreen, Task } from '#shared';
+import type { BlueprintDoc, ContextSnapshot, InboxItem, Initiative, MockupScreen, Task, Turn } from '#shared';
 import type { NavSpace } from './spaces.ts';
-import { groupDocs, groupInbox, groupTasks } from './lists.ts';
+import { groupDocs, groupInbox, groupInitiatives, groupTasks } from './lists.ts';
 
 /** The loaded project data the selection defaults are computed from. */
 export interface SelectionData {
@@ -10,6 +10,8 @@ export interface SelectionData {
   mockups: MockupScreen[];
   inbox: InboxItem[];
   sessions: ContextSnapshot[];
+  /** Studio turns in flight. */
+  turns: readonly Turn[];
 }
 
 /** Explicit selection per space. Blueprint ids are namespaced `doc:<id>` / `mockup:<id>`. */
@@ -22,7 +24,7 @@ export const mockupKey = (id: string) => `mockup:${id}`;
 function candidates(space: NavSpace, data: SelectionData): string[] {
   switch (space) {
     case 'studio':
-      return data.initiatives.map((i) => i.id);
+      return groupInitiatives(data.initiatives, data.tasks, data.inbox, data.turns, data.docs).flatMap((g) => g.initiatives.map((i) => i.id));
     case 'build':
       // Groups start with "Awaiting Merge" (pr_open), so the first task in list order is the
       // first pr_open task when one exists.
@@ -41,7 +43,7 @@ function candidates(space: NavSpace, data: SelectionData): string[] {
 
 /**
  * The id a space shows: the explicit id while it still exists in the data, otherwise the space's default
- * (studio: first initiative; build: first pr_open task, else first task; blueprint: first doc in DOC_KINDS
+ * (studio: first initiative in sidebar order; build: first pr_open task, else first task; blueprint: first doc in DOC_KINDS
  * group order, else first mockup; inbox: first item in sidebar order; context: first session; plan and
  * settings: null).
  */

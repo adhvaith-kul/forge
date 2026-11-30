@@ -7,6 +7,7 @@
   --sidebar: #111113;
   --surface: #141416;
   --surface-elevated: #18181b;
+  --bubble: var(--surface-elevated);
   --surface-hover: rgba(255, 255, 255, 0.045);
   --sel-bg: rgba(255, 255, 255, 0.08);
   --line: rgba(255, 255, 255, 0.08);
@@ -52,6 +53,8 @@
   --sidebar: #f8f8fa;
   --surface: #fafafa;
   --surface-elevated: #ffffff;
+  /* The elevated surface is the page's own white here; a borderless message needs a tint to be seen. */
+  --bubble: #f4f4f5;
   --surface-hover: rgba(0, 0, 0, 0.04);
   --sel-bg: rgba(0, 0, 0, 0.06);
   --line: rgba(0, 0, 0, 0.08);
@@ -296,6 +299,38 @@ pre,
   display: block;
   max-width: 100%;
   overflow-x: auto;
+}
+
+/* Studio messages: the size comes from the message. */
+.prose-al.prose-al-chat :is(p, li) {
+  line-height: inherit;
+}
+.prose-al.prose-al-chat :is(h1, h2, h3) {
+  font-size: 1em;
+  line-height: 1.4;
+}
+.prose-al.prose-al-chat h1 { font-size: 1.15em; }
+.prose-al.prose-al-chat h2 { font-size: 1.07em; }
+.prose-al.prose-al-chat :is(h1, h2, h3):first-child {
+  margin-top: 0;
+}
+.prose-al.prose-al-chat ul {
+  list-style: disc;
+}
+.prose-al.prose-al-chat ol {
+  list-style: decimal;
+}
+.prose-al.prose-al-chat pre code {
+  background: none;
+  padding: 0;
+}
+.prose-al.prose-al-chat table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+}
+.prose-al.prose-al-chat {
+  overflow-wrap: anywhere;
 }
 
 /* Mermaid output: let the SVG breathe at its natural width but never overflow its pane. */

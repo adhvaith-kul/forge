@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import type { BlueprintDoc, ContextSnapshot, InboxItem, Initiative, MockupScreen, Task, TaskStatus } from '#shared';
+import type { BlueprintDoc, ContextSnapshot, InboxItem, Initiative, MockupScreen, Task, TaskStatus, Turn } from '#shared';
 import { fillColor, fullestSession } from '../apps/web/src/shell/contextFill.ts';
-import { groupDocs, groupInbox, groupTasks, openInbox } from '../apps/web/src/shell/lists.ts';
+import { groupDocs, groupInbox, groupInitiatives, groupTasks, openInbox } from '../apps/web/src/shell/lists.ts';
 import { resolveSelection, type SelectionData } from '../apps/web/src/shell/selection.ts';
 
 const task = (id: string, status: TaskStatus) => ({ id, status }) as Task;
@@ -14,7 +14,7 @@ const session = (sessionId: string, fillRatio = 0.1, handoffThreshold = 0.65) =>
   ({ sessionId, fillRatio, handoffThreshold }) as ContextSnapshot;
 
 function data(partial: Partial<SelectionData> = {}): SelectionData {
-  return { initiatives: [], tasks: [], docs: [], mockups: [], inbox: [], sessions: [], ...partial };
+  return { initiatives: [], tasks: [], docs: [], mockups: [], inbox: [], sessions: [], turns: [], ...partial };
 }
 
 test('resolveSelection keeps an explicit id while it still exists', () => {
@@ -81,6 +81,73 @@ test('list grouping follows the explicit group orders and drops empty groups', (
     ['Decisions', 'Blockers'],
   );
   assert.deepEqual(openInbox([inboxItem('a', 'decision'), inboxItem('b', 'decision', 'resolved')]).map((i) => i.id), ['a']);
+});
+
+// ---- Studio list, grouped by state ----
+
+const ini = (id: string, over: Partial<Initiative> = {}) => ({ id, phase: 'scope', status: 'framing', ...over }) as Initiative;
+const taskOf = (initiativeId: string, id: string, status: TaskStatus) => ({ id, status, initiativeId }) as Task;
+const item = (entityType: InboxItem['entityType'], entityId: string, status: InboxItem['status'] = 'open') =>
+  ({ id: `${entityType}:${entityId}`, kind: 'decision', status, entityType, entityId }) as InboxItem;
+const inFlight = (initiativeId: string) => ({ turnId: `t:${initiativeId}`, initiativeId }) as Turn;
+const ownDoc = (id: string, initiativeId: string | null) => ({ id, kind: 'spec', initiativeId }) as BlueprintDoc;
+const group = (
+  initiatives: Initiative[],
+  over: { tasks?: Task[]; inbox?: InboxItem[]; turns?: Turn[]; docs?: BlueprintDoc[] } = {},
+) => groupInitiatives(initiatives, over.tasks ?? [], over.inbox ?? [], over.turns ?? [], over.docs ?? []).map((g) => [g.label, g.initiatives.map((i) => i.id)]);
+const building = { phase: 'build' as const };
+
+test('initiative groups: Working while a turn is in flight or a task runs', () => {
+  assert.deepEqual(group([ini('a'), ini('b')], { turns: [inFlight('b')] }), [['Working', ['b']], ['Planning', ['a']]]);
+  for (const status of ['building', 'verifying', 'reviewing'] as const) {
+    assert.deepEqual(group([ini('a', building)], { tasks: [taskOf('a', 't', status)] }), [['Working', ['a']]], status);
+  }
+  for (const status of ['backlog', 'ready', 'pr_open', 'blocked'] as const) {
+    assert.deepEqual(group([ini('a', building)], { tasks: [taskOf('a', 't', status)] }), [['In Build', ['a']]], status);
+  }
+  assert.deepEqual(group([ini('a')], { turns: [inFlight('a')], inbox: [item('initiative', 'a')] }), [['Working', ['a']]], 'before Needs you');
+});
+
+test('initiative groups: Needs you for an open item on it, its tasks or its documents', () => {
+  assert.deepEqual(group([ini('a')], { inbox: [item('initiative', 'a')] }), [['Needs you', ['a']]]);
+  for (const type of ['task', 'pr'] as const) {
+    assert.deepEqual(group([ini('a', building)], { tasks: [taskOf('a', 't', 'pr_open')], inbox: [item(type, 't')] }), [['Needs you', ['a']]], type);
+  }
+  assert.deepEqual(group([ini('a')], { docs: [ownDoc('d', 'a')], inbox: [item('blueprint', 'd')] }), [['Needs you', ['a']]]);
+  assert.deepEqual(group([ini('a')], { docs: [ownDoc('d', null)], inbox: [item('blueprint', 'd')] }), [['Planning', ['a']]], 'another document');
+  assert.deepEqual(group([ini('a')], { inbox: [item('initiative', 'a', 'resolved'), item('initiative', 'b'), item('session', 'a')] }), [['Planning', ['a']]]);
+  assert.deepEqual(
+    group([ini('a', building)], { tasks: [taskOf('a', 't', 'merged')], inbox: [item('task', 't')] }),
+    [['Needs you', ['a']]],
+    'before Done',
+  );
+});
+
+test('initiative groups: Done once every task is merged (or it shipped), In Build until then, Planning otherwise', () => {
+  const merged = [taskOf('a', 't1', 'merged'), taskOf('a', 't2', 'merged')];
+  assert.deepEqual(group([ini('a', building)], { tasks: merged }), [['Done', ['a']]]);
+  assert.deepEqual(group([ini('a', building)], { tasks: [...merged, taskOf('a', 't3', 'ready')] }), [['In Build', ['a']]]);
+  assert.deepEqual(group([ini('a', { ...building, status: 'shipped' })], { tasks: [taskOf('a', 't', 'backlog')] }), [['Done', ['a']]]);
+  assert.deepEqual(group([ini('a', { ...building, status: 'shipped' })]), [['In Build', ['a']]], 'no task');
+  assert.deepEqual(group([ini('a', building)]), [['In Build', ['a']]]);
+  for (const phase of ['scope', 'architecture', 'design'] as const) {
+    assert.deepEqual(group([ini('a', { phase })], { tasks: merged }), [['Planning', ['a']]], phase);
+  }
+});
+
+test('initiative groups: display order, list order inside a group, and Studio’s default follows them', () => {
+  const initiatives = [ini('done', building), ini('build', building), ini('plan1'), ini('plan2'), ini('work'), ini('you')];
+  const over = { tasks: [taskOf('done', 't', 'merged')], inbox: [item('initiative', 'you')], turns: [inFlight('work')] };
+  assert.deepEqual(group(initiatives, over), [
+    ['Needs you', ['you']],
+    ['Working', ['work']],
+    ['Planning', ['plan1', 'plan2']],
+    ['In Build', ['build']],
+    ['Done', ['done']],
+  ]);
+  assert.equal(resolveSelection('studio', null, data({ initiatives, ...over })), 'you');
+  assert.equal(resolveSelection('studio', 'done', data({ initiatives, ...over })), 'done');
+  assert.equal(resolveSelection('studio', null, data({ initiatives: [ini('done', building)], tasks: over.tasks })), 'done');
 });
 
 test('fullestSession picks the highest fillRatio; fillColor follows the handoff threshold', () => {

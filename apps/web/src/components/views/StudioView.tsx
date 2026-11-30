@@ -1,27 +1,31 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type FormEvent } from 'react';
-import { ArrowRight, ArrowUp, ArrowUpRight, AtSign, Check, ChevronDown, ChevronRight, CircleAlert, Lock, Plus, Sparkles } from 'lucide-react';
-import {
-  RailUpdateMetaSchema,
-  type InboxItem,
-  type Initiative,
-  type InitiativePhase,
-  type InitiativePlanPatch,
-  type InitiativeStatus,
-  type Project,
-  type ProviderKind,
-  type StudioMessage,
-  type TurnReceipt,
-  type RailUpdateMeta,
+import { ArrowDown, ArrowRight, Check, ChevronRight, CircleAlert, Lock, Plus, Sparkles } from 'lucide-react';
+import type {
+  InboxItem,
+  Initiative,
+  InitiativePhase,
+  InitiativePlanPatch,
+  InitiativeStatus,
+  ModelFamily,
+  Project,
+  ProviderKind,
+  StudioMessage,
 } from '#shared';
 import { api } from '../../api.ts';
-import { ActorIcon, FamilyIcon, PROVIDER_FAMILY, actorFamily, familyOfProvider, formatActor } from '../BrandIcons.tsx';
+import { liveStore, useLive, useServerEvents } from '../../live.ts';
+import { PROVIDER_FAMILY } from '../BrandIcons.tsx';
+import { MessageBox } from '../chat/MessageBox.tsx';
+import { AgentMessage, LiveTurnRow, UserMessage } from '../chat/Timeline.tsx';
+import { useFollow } from '../chat/useFollow.ts';
 import { Modal, ModalFooter } from '../Modal.tsx';
 import { PanelLayout, PanelToggle, SidePanel } from '../panel/SidePanel.tsx';
 import { planSurface, scopeSurface, sessionSurface, specSurface } from '../../panel/panelState.ts';
 import type { ArchitecturePatch, PanelHandle, PanelHost } from '../../panel/types.ts';
 import { isWide } from '../../panel/useWide.ts';
-import { getComposerDraft, setComposerDraft, subscribeComposerDrafts, type ComposerTarget } from '../../shell/composerDrafts.ts';
+import { setComposerDraft, type ComposerTarget } from '../../shell/composerDrafts.ts';
 import { createPlanEdits, withPlanEdits } from '../../shell/planEdits.ts';
+import { createStudioRequests } from '../../shell/studioRequests.ts';
+import { mergeMessages } from '../../shell/thread.ts';
 import { ViewHeader } from '../shell/ViewHeader.tsx';
 import {
   Badge,
@@ -40,11 +44,10 @@ import {
 import { ErrorNotice, Md, useGuarded } from './common.tsx';
 import type { AskTarget } from './StudioPlan.tsx';
 
-type Target = ComposerTarget;
-const TARGETS: Target[] = ['pm', 'architect', 'designer'];
-
-/** One queue for the whole app, so plan edits outlive this view. */
+/** One of each for the whole app, so plan edits and calls in flight outlive this view. */
 const planEdits = createPlanEdits(async (id, patch) => (await api.patchInitiative(id, patch)).initiative);
+const requests = createStudioRequests();
+liveStore.onEvent(requests.onEvent);
 
 export const INITIATIVE_STATUS: Record<InitiativeStatus, { label: string; tone: Tone }> = {
   framing: { label: 'Framing', tone: 'neutral' },
@@ -100,38 +103,10 @@ function secondOpinionCfg(project: Project): { cfg: RoleCfg | null; crossFamily:
   return { cfg: lead, crossFamily: false };
 }
 
-// ---------------------------------------------------------------------------
-// Receipts
-// ---------------------------------------------------------------------------
-
-function readReceipt(meta: Record<string, unknown>): TurnReceipt | null {
-  const r = meta.receipt as Partial<TurnReceipt> | undefined;
-  if (!r || typeof r !== 'object') return null;
-  if (typeof r.model !== 'string' || typeof r.provider !== 'string' || typeof r.sessionId !== 'string') return null;
-  const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
-  return {
-    provider: r.provider,
-    model: r.model,
-    tier: r.tier === 'owned' ? 'owned' : 'managed_cli',
-    sessionId: r.sessionId,
-    inputTokens: num(r.inputTokens),
-    outputTokens: num(r.outputTokens),
-    cacheReadTokens: num(r.cacheReadTokens),
-    costUsd: num(r.costUsd),
-    durationMs: num(r.durationMs),
-    toolsUsed: Array.isArray(r.toolsUsed) ? r.toolsUsed.filter((t): t is string => typeof t === 'string') : [],
-    ...(typeof r.note === 'string' && r.note ? { note: r.note } : {}),
-  };
-}
-
-function fmtTokens(n: number): string {
-  if (n < 1000) return String(Math.round(n));
-  const k = n / 1000;
-  return `${k >= 100 ? Math.round(k) : k.toFixed(1).replace(/\.0$/, '')}k`;
-}
-
-function fmtCost(usd: number): string {
-  return usd >= 0.01 ? `$${usd.toFixed(2)}` : `$${usd.toFixed(4)}`;
+/** The model an author's turn runs on, when one is configured. */
+function authorModel(project: Project, authorId: string): { family: ModelFamily; model: string } | null {
+  const cfg = authorId === 'agent:second_opinion' ? secondOpinionCfg(project).cfg : roleCfg(project, authorId.replace(/^agent:/, ''));
+  return cfg && { family: PROVIDER_FAMILY[cfg.provider], model: cfg.model };
 }
 
 // ---------------------------------------------------------------------------
@@ -163,16 +138,9 @@ export function StudioView({
   // Each carries the initiative it belongs to; anything for another initiative is never shown or written to.
   const [thread, setThread] = useState<{ initiativeId: string; messages: StudioMessage[] } | null>(null);
   const [decided, setDecided] = useState<{ initiativeId: string; items: InboxItem[] } | null>(null);
-  const [pending, setPending] = useState<{ initiativeId: string; text?: string; targets: Target[]; label: string } | null>(null);
   const [secondOpinion, setSecondOpinion] = useState(false);
   /** Bumped to move focus into the message box ("Ask why"). */
   const [focusComposer, setFocusComposer] = useState(0);
-  /** Approval in flight: the plan it approves is read-only until it answers. */
-  const [approving, setApproving] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  /** A failed call, shown only in the initiative it belongs to. */
-  const [failure, setFailure] = useState<{ initiativeId: string; message: string } | null>(null);
-  const scrollRef = useRef<HTMLDivElement>(null);
 
   const base = initiatives.find((i) => i.id === selectedId) ?? null;
   const edits = useSyncExternalStore(planEdits.subscribe, () => (base ? planEdits.get(base.id) : null));
@@ -180,7 +148,13 @@ export function StudioView({
   const inboxSignal = inbox.map((i) => i.id).join(',');
   const messages = thread !== null && thread.initiativeId === base?.id ? thread.messages : [];
   const decisions = decided !== null && decided.initiativeId === base?.id ? decided.items : [];
-  const pendingHere = pending !== null && pending.initiativeId === base?.id ? pending : null;
+  /** This client's call for this initiative, and why its last one failed. */
+  const { request, error: failure } = useSyncExternalStore(requests.subscribe, () => requests.get(base?.id ?? ''));
+  /** The plan being approved is read-only until that answers. */
+  const approving = request?.kind === 'approve';
+  const turns = useLive((s) => s.turns).filter((t) => t.initiativeId === base?.id);
+  const busy = request !== null || turns.length > 0;
+  const { scrollRef, contentRef, following, scrollToBottom, hold } = useFollow(base?.id ?? null);
   /** The initiative on screen; null once this view is gone. */
   const currentId = useRef<string | null>(null);
   useLayoutEffect(() => {
@@ -190,25 +164,10 @@ export function StudioView({
     };
   });
 
-  /** One call for one initiative: busy while it runs, and its failure stays with that initiative. */
-  async function run(initiativeId: string, action: () => Promise<void>): Promise<boolean> {
-    setBusy(true);
-    setFailure(null);
-    try {
-      await action();
-      return true;
-    } catch (e) {
-      setFailure({ initiativeId, message: (e as Error).message });
-      return false;
-    } finally {
-      setBusy(false);
-    }
-  }
-
   function appendMessages(initiativeId: string, added: StudioMessage[]) {
     setThread((t) =>
       t?.initiativeId === initiativeId
-        ? { ...t, messages: [...t.messages, ...added.filter((x) => !t.messages.some((y) => y.id === x.id))] }
+        ? { ...t, messages: mergeMessages(t.messages, added) }
         : t,
     );
   }
@@ -220,13 +179,18 @@ export function StudioView({
     api
       .getInitiative(initiativeId)
       .then((r) => {
-        if (live) setThread({ initiativeId, messages: r.messages });
+        // Messages that arrived while this was loading stay.
+        if (live) setThread((t) => ({ initiativeId, messages: t?.initiativeId === initiativeId ? mergeMessages(r.messages, t.messages) : r.messages }));
       })
       .catch(() => {});
     return () => {
       live = false;
     };
   }, [base?.id, base?.updatedAt]);
+
+  useServerEvents((event) => {
+    if (event.type === 'studio.message') appendMessages(event.initiativeId, [event.message]);
+  });
 
   useEffect(() => {
     if (!base) return;
@@ -271,47 +235,28 @@ export function StudioView({
     setSecondOpinion(false);
   }, [base?.id]);
 
-  useLayoutEffect(() => {
-    const el = scrollRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  }, [messages.length, pendingHere, selected?.id]);
-
   /** Resolves to whether the message was sent. */
-  function send(id: string, text: string, targets: Target[]): Promise<boolean> {
-    setPending({ initiativeId: id, text, targets, label: `${targets.map((t) => formatActor(`agent:${t}`).label).join(', ')} thinking…` });
-    return run(id, async () => {
-      try {
-        const res = await api.sendStudioMessage(id, text, targets);
-        appendMessages(id, [res.userMessage, ...res.replies]);
-        onRefresh();
-      } finally {
-        setPending(null);
-      }
+  function send(id: string, text: string, targets: ComposerTarget[]): Promise<boolean> {
+    return requests.run(id, { kind: 'chat', text, authorId: `agent:${targets[0]}` }, async () => {
+      const res = await api.sendStudioMessage(id, text, targets);
+      appendMessages(id, [res.userMessage, ...res.replies]);
+      onRefresh();
     });
   }
 
-  /** One pipeline call (Scope / Architecture / Second Opinion): show who is working, append its messages. */
-  function pipeline(
-    target: Target,
-    label: string,
-    call: (id: string) => Promise<{ initiative: Initiative; messages: StudioMessage[] }>,
-  ) {
+  /** One pipeline call (Scope / Architecture / Second Opinion): its turn shows who is working; then its messages. */
+  function pipeline(authorId: string, call: (id: string) => Promise<{ initiative: Initiative; messages: StudioMessage[] }>) {
     if (!selected) return;
     const { id, phase } = selected;
     const panelThen = handle && { handle, seq: handle.panel.userActionSeq };
-    setPending({ initiativeId: id, targets: [target], label });
-    void run(id, async () => {
-      try {
-        // The model reads the saved plan, so edits still on their way come first. A failed one is explained above the composer.
-        if (!(await planEdits.flush(id))) return;
-        const res = await call(id);
-        appendMessages(id, res.messages);
-        planEdits.noteLatest(res.initiative);
-        if (res.initiative.phase !== phase) followPhase(id, res.initiative.phase, panelThen);
-        onRefresh();
-      } finally {
-        setPending(null);
-      }
+    void requests.run(id, { kind: 'structured', text: null, authorId }, async () => {
+      // The model reads the saved plan, so edits still on their way come first. A failed one is explained above the composer.
+      if (!(await planEdits.flush(id))) return;
+      const res = await call(id);
+      appendMessages(id, res.messages);
+      planEdits.noteLatest(res.initiative);
+      if (res.initiative.phase !== phase) followPhase(id, res.initiative.phase, panelThen);
+      onRefresh();
     });
   }
 
@@ -344,7 +289,7 @@ export function StudioView({
       onRefresh();
       return true;
     } catch (e) {
-      if (initiativeId) setFailure({ initiativeId, message: (e as Error).message });
+      if (initiativeId) requests.fail(initiativeId, (e as Error).message);
       return false;
     }
   }
@@ -360,18 +305,13 @@ export function StudioView({
   function approve() {
     if (!selected) return;
     const id = selected.id;
-    setApproving(id);
-    void run(id, async () => {
-      try {
-        // Approval turns the saved plan into tasks: every edit must be saved first, or it stops here.
-        if (!(await planEdits.flush(id))) return;
-        await api.approveInitiative(id);
-        onRefresh();
-        // Only for someone still looking at this initiative.
-        if (currentId.current === id) onGoToPlan();
-      } finally {
-        setApproving(null);
-      }
+    void requests.run(id, { kind: 'approve', text: null, authorId: null }, async () => {
+      // Approval turns the saved plan into tasks: every edit must be saved first, or it stops here.
+      if (!(await planEdits.flush(id))) return;
+      await api.approveInitiative(id);
+      onRefresh();
+      // Only for someone still looking at this initiative.
+      if (currentId.current === id) onGoToPlan();
     });
   }
 
@@ -390,7 +330,7 @@ export function StudioView({
             host={panel}
             project={project}
             onRefresh={onRefresh}
-            plan={{ initiative: selected, decisions, onPatchDraft: approving === selected.id ? undefined : patchDraft, onResolveDecision: resolveDecision, onAskWhy: askWhy }}
+            plan={{ initiative: selected, decisions, onPatchDraft: approving ? undefined : patchDraft, onResolveDecision: resolveDecision, onAskWhy: askWhy }}
           />
         )
       }
@@ -431,82 +371,108 @@ export function StudioView({
 
             <PhaseBar initiative={selected} busy={busy} onPhase={setPhase} onHasUi={setHasUi} />
 
-            <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto">
-              <div className="mx-auto w-full max-w-[740px] space-y-7 px-5 pb-8 pt-8">
-                <IntentHeader initiative={selected} />
-                {messages.map((m) => (
-                  <MessageTurn
-                    key={m.id}
-                    message={m}
-                    project={project}
-                    canInspect={(sessionId) => handle !== null && sessionIds.has(sessionId)}
-                    onInspect={(sessionId) => handle?.open(sessionSurface(sessionId))}
-                    onOpenPlan={(tab) => handle?.open(tab === 'scope' ? scopeSurface(selected.id) : specSurface(selected.id))}
-                  />
-                ))}
-                {pendingHere && (
-                  <>
-                    {pendingHere.text && <UserBubble text={pendingHere.text} />}
-                    <ThinkingRow targets={pendingHere.targets} label={pendingHere.label} project={project} />
-                  </>
-                )}
+            <div className="relative min-h-0 flex-1">
+              <div ref={scrollRef} className="h-full overflow-y-auto px-5">
+                <div ref={contentRef} className="mx-auto w-full max-w-[46rem] space-y-7 pb-8 pt-8">
+                  <IntentHeader initiative={selected} />
+                  {messages.map((m) =>
+                    m.authorKind === 'human' ? (
+                      <UserMessage key={m.id} text={m.text} message={m} />
+                    ) : (
+                      <AgentMessage
+                        key={m.id}
+                        message={m}
+                        project={project}
+                        canInspect={(sessionId) => handle !== null && sessionIds.has(sessionId)}
+                        onInspect={(sessionId) => handle?.open(sessionSurface(sessionId))}
+                        onOpenPlan={(tab) => handle?.open(tab === 'scope' ? scopeSurface(selected.id) : specSurface(selected.id))}
+                        onFold={hold}
+                      />
+                    ),
+                  )}
+                  {request?.text != null && <UserMessage text={request.text} />}
+                  {turns.map((t) => (
+                    <LiveTurnRow key={t.turnId} {...t} project={project} model={authorModel(project, t.authorId)} />
+                  ))}
+                  {/* Sent, but no turn announced yet (or the event stream is down). */}
+                  {request !== null && request.kind !== 'approve' && request.authorId !== null && !request.turnSeen && turns.length === 0 && (
+                    <LiveTurnRow
+                      turnId={null}
+                      authorId={request.authorId}
+                      kind={request.kind}
+                      startedAt={request.startedAt}
+                      project={project}
+                      model={authorModel(project, request.authorId)}
+                    />
+                  )}
+                </div>
               </div>
+              {!following && (
+                <div className="pointer-events-none absolute inset-x-0 bottom-2 flex justify-center">
+                  <Tooltip label="Scroll to bottom" side="top">
+                    <Button
+                      size="icon"
+                      className="pointer-events-auto rounded-full shadow-[var(--shadow-pop)] [&_svg]:size-4"
+                      aria-label="Scroll to bottom"
+                      onClick={scrollToBottom}
+                    >
+                      <ArrowDown />
+                    </Button>
+                  </Tooltip>
+                </div>
+              )}
             </div>
 
-            <div className="shrink-0 px-4 pb-4">
-              {edits?.error != null && (
-                <Notice
-                  tone="danger"
-                  role="alert"
-                  className="mx-auto mb-2 w-full max-w-[740px]"
-                  action={
-                    <span className="flex gap-1">
-                      <Button variant="ghost" size="sm" className="-my-1 h-6" onClick={() => planEdits.retry(selected.id)}>
-                        Retry
-                      </Button>
-                      <Button variant="ghost" size="sm" className="-my-1 h-6" onClick={() => planEdits.discard(selected.id)}>
-                        Discard
-                      </Button>
-                    </span>
-                  }
-                >
-                  <CircleAlert className="mt-px" />
-                  <span>Plan edits not saved: {edits.error}</span>
-                </Notice>
-              )}
-              <ErrorNotice
-                className="mx-auto mb-2 w-full max-w-[740px]"
-                message={failure?.initiativeId === selected.id ? failure.message : null}
-                onDismiss={() => setFailure(null)}
-              />
-              {!inBuild && (
-                <PhaseActions
-                  initiative={selected}
-                  project={project}
-                  busy={busy}
-                  secondOpinion={secondOpinion}
-                  onSecondOpinionChange={setSecondOpinion}
-                  onDraftScope={() =>
-                    pipeline('pm', 'PM drafting the Scope Brief…', async (id) => {
-                      const r = await api.draftScope(id);
-                      return { initiative: r.initiative, messages: [r.message] };
-                    })
-                  }
-                  onDraftArchitecture={() => {
-                    const withSecond = secondOpinion;
-                    pipeline('architect', `Architect drafting the Architecture${withSecond ? ' + Second Opinion' : ''}…`, (id) =>
-                      api.draftArchitecture(id, withSecond ? { secondOpinion: true } : undefined),
-                    );
-                  }}
-                  onSecondOpinion={() =>
-                    pipeline('architect', 'Running the Second Opinion…', async (id) => {
-                      const r = await api.runSecondOpinion(id);
-                      return { initiative: r.initiative, messages: [r.message] };
-                    })
-                  }
-                />
-              )}
-              <Composer key={selected.id} initiativeId={selected.id} busy={busy} onSend={send} focusSeq={focusComposer} />
+            <div className="shrink-0 px-5 pb-4">
+              <div className="mx-auto w-full max-w-[46rem]">
+                {edits?.error != null && (
+                  <Notice
+                    tone="danger"
+                    role="alert"
+                    className="mb-2"
+                    action={
+                      <span className="flex gap-1">
+                        <Button variant="ghost" size="sm" className="-my-1 h-6" onClick={() => planEdits.retry(selected.id)}>
+                          Retry
+                        </Button>
+                        <Button variant="ghost" size="sm" className="-my-1 h-6" onClick={() => planEdits.discard(selected.id)}>
+                          Discard
+                        </Button>
+                      </span>
+                    }
+                  >
+                    <CircleAlert className="mt-px" />
+                    <span>Plan edits not saved: {edits.error}</span>
+                  </Notice>
+                )}
+                <ErrorNotice className="mb-2" message={failure} onDismiss={() => requests.dismiss(selected.id)} />
+                {!inBuild && (
+                  <PhaseActions
+                    initiative={selected}
+                    project={project}
+                    busy={busy}
+                    secondOpinion={secondOpinion}
+                    onSecondOpinionChange={setSecondOpinion}
+                    onDraftScope={() =>
+                      pipeline('agent:pm', async (id) => {
+                        const r = await api.draftScope(id);
+                        return { initiative: r.initiative, messages: [r.message] };
+                      })
+                    }
+                    onDraftArchitecture={() => {
+                      const withSecond = secondOpinion;
+                      pipeline('agent:architect', (id) => api.draftArchitecture(id, withSecond ? { secondOpinion: true } : undefined));
+                    }}
+                    onSecondOpinion={() =>
+                      pipeline('agent:second_opinion', async (id) => {
+                        const r = await api.runSecondOpinion(id);
+                        return { initiative: r.initiative, messages: [r.message] };
+                      })
+                    }
+                  />
+                )}
+                <MessageBox key={selected.id} initiativeId={selected.id} project={project} running={busy} onSend={send} focusSeq={focusComposer} />
+              </div>
             </div>
           </>
         ) : (
@@ -666,7 +632,7 @@ function PhaseActions({
   const archCalls = secondOpinion ? 2 : 1;
 
   return (
-    <div className="mx-auto mb-2 flex w-full max-w-[740px] flex-wrap items-center justify-end gap-1.5">
+    <div className="mb-2 flex flex-wrap items-center justify-end gap-1.5">
       {scoping && (
         <CallButton
           label={initiative.scopeBrief ? 'Redraft Scope' : 'Draft Scope'}
@@ -719,295 +685,9 @@ function PhaseActions({
 function IntentHeader({ initiative }: { initiative: Initiative }) {
   return (
     <header className="border-b border-[var(--line)] pb-6">
-      <div className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--ink-3)]">Intent</div>
-      <h1 className="mt-1.5 text-[19px] font-semibold leading-snug tracking-tight">{initiative.title}</h1>
-      <p className="mt-2 text-[14.5px] leading-[1.65] text-[var(--ink-2)]">{initiative.intent}</p>
+      <h1 className="text-[17px] font-semibold leading-snug tracking-tight">{initiative.title}</h1>
+      <p className="mt-1.5 text-[14px] leading-[22px] text-[var(--ink-2)]">{initiative.intent}</p>
     </header>
-  );
-}
-
-function UserBubble({ text }: { text: string }) {
-  return (
-    <div className="flex justify-end">
-      <div className="max-w-[85%] rounded-2xl rounded-br-md border border-[var(--line)] bg-[var(--surface-elevated)] px-4 py-2.5 text-[14.5px] leading-[1.65]">
-        <Md>{text}</Md>
-      </div>
-    </div>
-  );
-}
-
-function MessageTurn({
-  message: m,
-  project,
-  canInspect,
-  onInspect,
-  onOpenPlan,
-}: {
-  message: StudioMessage;
-  project: Project;
-  /** The receipt's session exists and can open in the panel. */
-  canInspect: (sessionId: string) => boolean;
-  onInspect: (sessionId: string) => void;
-  onOpenPlan: (tab: RailUpdateMeta['tab']) => void;
-}) {
-  if (m.authorKind === 'human') return <UserBubble text={m.text} />;
-  const actor = formatActor(m.authorId);
-  const family = familyOfProvider(m.provider) ?? actorFamily(actor, project.settings.roles);
-  const name = actor.kind === 'other' ? m.authorName : actor.label;
-  const receipt = readReceipt(m.meta);
-  const railUpdate = readRailUpdate(m.meta);
-  return (
-    <div className="space-y-2">
-      <div className="flex items-center gap-2 text-[13px]">
-        <span className="flex size-6 items-center justify-center rounded-md border border-[var(--line)] bg-[var(--surface)]">
-          <ActorIcon actor={actor} family={family} className="size-3.5" />
-        </span>
-        <span className="font-semibold text-[var(--ink)]">{name}</span>
-        {m.model && !receipt && <span className="truncate font-mono text-[11px] text-[var(--ink-3)]">{m.model}</span>}
-      </div>
-      <Md className="pl-8 text-[14.5px] leading-[1.65] text-[var(--ink)]">{m.text}</Md>
-      {railUpdate && <RailUpdateChip update={railUpdate} onOpen={() => onOpenPlan(railUpdate.tab)} />}
-      {receipt && <ReceiptRow receipt={receipt} onInspect={canInspect(receipt.sessionId) ? () => onInspect(receipt.sessionId) : null} />}
-    </div>
-  );
-}
-
-/** `meta.railUpdate`, or null when absent or malformed (the message then renders as plain prose). */
-function readRailUpdate(meta: Record<string, unknown>): RailUpdateMeta | null {
-  const parsed = RailUpdateMetaSchema.safeParse(meta.railUpdate);
-  return parsed.success ? parsed.data : null;
-}
-
-/** A structured phase call filled Scope or Spec; this chip opens that tab in the side panel. */
-function RailUpdateChip({ update, onOpen }: { update: RailUpdateMeta; onOpen: () => void }) {
-  const where = update.tab === 'scope' ? 'Scope' : 'Spec';
-  return (
-    <div className="pl-8">
-      <button
-        type="button"
-        onClick={onOpen}
-        title={`Open ${where} in the panel`}
-        className={cn(
-          '-ml-1 inline-flex max-w-full items-center gap-1.5 rounded-md border border-[var(--line)] bg-[var(--surface)] px-2 py-1 text-[12px] text-[var(--ink-2)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]',
-          focusRing,
-        )}
-      >
-        <ArrowUpRight className="size-3 shrink-0 text-[var(--ink-3)]" aria-hidden />
-        <span className="truncate">
-          <span className="font-medium text-[var(--ink)]">{update.label}</span>
-          {update.detail && <span className="text-[var(--ink-3)]"> · {update.detail}</span>}
-        </span>
-      </button>
-    </div>
-  );
-}
-
-/** One quiet line of usage under an agent turn; expands to tools, cost, context note and the session. */
-function ReceiptRow({ receipt: r, onInspect }: { receipt: TurnReceipt; onInspect: (() => void) | null }) {
-  const [open, setOpen] = useState(false);
-  const family = familyOfProvider(r.provider) ?? 'fake';
-  const totalIn = r.inputTokens + r.cacheReadTokens;
-  const cachedPct = totalIn > 0 ? Math.round((r.cacheReadTokens / totalIn) * 100) : 0;
-  const tools = r.toolsUsed.length;
-  const parts = [
-    `${fmtTokens(totalIn)} in${cachedPct > 0 ? ` (${cachedPct}% cached)` : ''}`,
-    `${fmtTokens(r.outputTokens)} out`,
-    `${(r.durationMs / 1000).toFixed(1)}s`,
-    `${tools} ${tools === 1 ? 'tool' : 'tools'}`,
-  ];
-  return (
-    <div className="pl-8">
-      <button
-        type="button"
-        aria-expanded={open}
-        onClick={() => setOpen((v) => !v)}
-        className={cn(
-          '-ml-1 flex max-w-full items-center gap-1.5 rounded px-1 py-0.5 font-mono text-[11px] text-[var(--ink-3)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--ink-2)]',
-          focusRing,
-        )}
-      >
-        <FamilyIcon family={family} className="size-3 shrink-0" />
-        <span className="truncate">
-          {r.model} · {parts.join(' · ')}
-        </span>
-        {open ? <ChevronDown className="size-3 shrink-0" /> : <ChevronRight className="size-3 shrink-0" />}
-      </button>
-      {open && (
-        <dl className="mt-1.5 grid grid-cols-[72px_minmax(0,1fr)] gap-x-3 gap-y-1.5 border-l border-[var(--line)] py-1 pl-3 text-[11.5px]">
-          <dt className="text-[var(--ink-3)]">Tools</dt>
-          <dd className="flex min-w-0 flex-wrap gap-1">
-            {tools === 0 ? (
-              <span className="text-[var(--ink-3)]">None</span>
-            ) : (
-              r.toolsUsed.map((t) => (
-                <Badge key={t} mono>
-                  {t}
-                </Badge>
-              ))
-            )}
-          </dd>
-          {r.costUsd > 0 && (
-            <>
-              <dt className="text-[var(--ink-3)]">Cost</dt>
-              <dd className="font-mono text-[var(--ink-2)]">{fmtCost(r.costUsd)}</dd>
-            </>
-          )}
-          <dt className="text-[var(--ink-3)]">Control</dt>
-          <dd className="text-[var(--ink-2)]">{r.tier === 'owned' ? 'API · Full Control' : 'CLI · Handoff Control'}</dd>
-          {r.note && (
-            <>
-              <dt className="text-[var(--ink-3)]">Context</dt>
-              <dd className="italic leading-snug text-[var(--ink-2)]">{r.note}</dd>
-            </>
-          )}
-          <dt className="text-[var(--ink-3)]">Session</dt>
-          <dd className="flex min-w-0 items-center gap-2">
-            <span className="truncate font-mono text-[var(--ink-3)]">{r.sessionId}</span>
-            {onInspect && (
-              <button
-                type="button"
-                onClick={onInspect}
-                className={cn('inline-flex shrink-0 items-center gap-1 rounded font-medium text-[var(--ink)] hover:underline', focusRing)}
-              >
-                Inspect
-                <ArrowRight className="size-3" />
-              </button>
-            )}
-          </dd>
-        </dl>
-      )}
-    </div>
-  );
-}
-
-function ThinkingRow({ targets, label, project }: { targets: Target[]; label: string; project: Project }) {
-  return (
-    <div role="status" className="flex items-center gap-2 text-[13px] text-[var(--ink-3)]">
-      <span className="flex -space-x-1">
-        {targets.map((t) => {
-          const actor = formatActor(`agent:${t}`);
-          return (
-            <span key={t} className="flex size-6 items-center justify-center rounded-md border border-[var(--line)] bg-[var(--surface)]">
-              <ActorIcon actor={actor} family={actorFamily(actor, project.settings.roles)} className="size-3.5" />
-            </span>
-          );
-        })}
-      </span>
-      <span className="animate-pulse">{label}</span>
-    </div>
-  );
-}
-
-/** Floating multi-line composer: textarea, @mention chips, send. The unsent message belongs to its initiative. */
-function Composer({
-  initiativeId,
-  busy,
-  onSend,
-  focusSeq,
-}: {
-  initiativeId: string;
-  busy: boolean;
-  onSend: (initiativeId: string, text: string, targets: Target[]) => Promise<boolean>;
-  /** Each new value focuses the message box. */
-  focusSeq: number;
-}) {
-  const draft = useSyncExternalStore(subscribeComposerDrafts, () => getComposerDraft(initiativeId));
-  const { text, targets } = draft;
-  const ref = useRef<HTMLTextAreaElement>(null);
-  const seenFocus = useRef(focusSeq);
-
-  useLayoutEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    el.style.height = 'auto';
-    el.style.height = `${Math.min(el.scrollHeight, 220)}px`;
-  }, [text]);
-
-  useEffect(() => {
-    if (focusSeq === seenFocus.current) return;
-    seenFocus.current = focusSeq;
-    requestAnimationFrame(() => {
-      const el = ref.current;
-      if (!el) return;
-      el.focus();
-      el.setSelectionRange(el.value.length, el.value.length);
-    });
-  }, [focusSeq]);
-
-  function toggle(role: Target) {
-    const next = targets.includes(role) ? targets.filter((x) => x !== role) : [...targets, role];
-    if (next.length > 0) setComposerDraft(initiativeId, { text, targets: next });
-  }
-
-  function submit(e?: FormEvent) {
-    e?.preventDefault();
-    if (busy || !text.trim()) return;
-    const sent = draft;
-    setComposerDraft(initiativeId, { text: '', targets });
-    void onSend(initiativeId, text.trim(), [...targets]).then((ok) => {
-      // Not sent: give the text back, unless something new was typed meanwhile.
-      if (!ok && getComposerDraft(initiativeId).text === '') setComposerDraft(initiativeId, sent);
-    });
-  }
-
-  return (
-    <form
-      onSubmit={submit}
-      className="mx-auto w-full max-w-[740px] rounded-2xl border border-[var(--line-strong)] bg-[var(--surface-elevated)] shadow-[var(--shadow-pop)] transition-[border-color] focus-within:border-[color-mix(in_oklab,var(--line-strong),var(--ink-3)_45%)]"
-    >
-      <textarea
-        ref={ref}
-        rows={1}
-        value={text}
-        onChange={(e) => setComposerDraft(initiativeId, { text: e.target.value, targets })}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-            e.preventDefault();
-            submit();
-          }
-        }}
-        placeholder="Ask anything… Probe intent, debate tradeoffs, or @mention a specialist"
-        aria-label="Message"
-        className="block max-h-[220px] min-h-[52px] w-full resize-none bg-transparent px-4 pb-1 pt-3.5 text-[14px] leading-relaxed text-[var(--ink)] placeholder:text-[var(--ink-3)] focus:outline-none"
-      />
-      <div className="flex items-center justify-between gap-2 px-2.5 pb-2.5 pt-1">
-        <div className="flex min-w-0 flex-wrap items-center gap-1">
-          {TARGETS.map((role) => {
-            const on = targets.includes(role);
-            return (
-              <button
-                key={role}
-                type="button"
-                aria-pressed={on}
-                onClick={() => toggle(role)}
-                title={`${on ? 'Stop asking' : 'Ask'} ${formatActor(`agent:${role}`).label}`}
-                className={cn(
-                  'inline-flex h-6 items-center gap-0.5 rounded-md px-1.5 font-mono text-[11.5px] transition-colors',
-                  focusRing,
-                  on
-                    ? 'bg-[var(--sel-bg)] text-[var(--ink)]'
-                    : 'text-[var(--ink-3)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink-2)]',
-                )}
-              >
-                <AtSign className="size-3" />
-                {role}
-              </button>
-            );
-          })}
-        </div>
-        <button
-          type="submit"
-          disabled={busy || !text.trim()}
-          aria-label="Send"
-          className={cn(
-            'flex size-8 shrink-0 items-center justify-center rounded-lg bg-[var(--ink)] text-[var(--canvas)] transition-opacity disabled:opacity-30',
-            focusRing,
-          )}
-        >
-          <ArrowUp className="size-4" />
-        </button>
-      </div>
-    </form>
   );
 }
 

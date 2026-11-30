@@ -128,8 +128,12 @@ export function createApp(opts: CreateAppOptions = {}) {
     getApiKeys,
     createMcpSession,
     hooks: {
-      onDelta: (projectId, initiativeId, authorId, delta) =>
-        broadcast({ type: 'studio.delta', projectId, initiativeId, authorId, delta }),
+      onDelta: (projectId, { initiativeId, authorId, turnId, kind }, delta) =>
+        broadcast({ type: 'studio.delta', projectId, initiativeId, authorId, turnId, kind, delta }),
+      onTurn: (projectId, turn, state) =>
+        broadcast({ type: 'studio.turn', projectId, initiativeId: turn.initiativeId, turn, state }),
+      onTool: (projectId, turn, phase, name) =>
+        broadcast({ type: 'studio.tool', projectId, initiativeId: turn.initiativeId, turnId: turn.turnId, phase, name }),
       onMessage: (projectId, initiativeId, message) =>
         broadcast({ type: 'studio.message', projectId, initiativeId, message }),
       onInitiativeUpdated: (projectId, initiativeId) =>
@@ -321,7 +325,8 @@ export function createApp(opts: CreateAppOptions = {}) {
   // Studio: Initiatives, Messages, Scope → Architecture (+ Second Opinion) → Approve
   // -------------------------------------------------------------------------
   app.get('/api/projects/:id/initiatives', (c) => {
-    return c.json({ initiatives: store.listInitiatives(c.req.param('id')) });
+    const projectId = c.req.param('id');
+    return c.json({ initiatives: store.listInitiatives(projectId), turns: studio.listTurns(projectId) });
   });
 
   app.post('/api/projects/:id/initiatives', async (c) => {
