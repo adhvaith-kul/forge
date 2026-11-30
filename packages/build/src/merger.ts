@@ -221,7 +221,7 @@ export class TaskMerger {
   }
 
   private async mergeLocally(project: Project, task: Task, intent: MergeIntent): Promise<void> {
-    const input = { repoPath: project.repoPath, baseBranch: intent.baseBranch, branch: task.branch, expectedHead: intent.headSha };
+    const input = { repoPath: project.repoPath, baseBranch: intent.baseBranch, branch: task.branch, expectedHead: intent.headSha, blueprintDir: project.settings.blueprintDir };
     const problem = await localMergeProblem(input);
     const failed = (why: string) => `Failed to merge ${task.branch ?? short(intent.headSha)} into ${intent.baseBranch}: ${why}`;
     assert(problem === null, 'LOCAL_MERGE_FAILED', failed(problem ?? ''));
