@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { assert, assertNonEmpty } from '#shared';
 import { execBin, type ExecResult } from './exec.ts';
-import { assertRealPathInside, isWithin } from './paths.ts';
+import { assertRealPathInside, assertSafeRelativeDir, isWithin } from './paths.ts';
 
 /** Trusted git invocations (worktree, commit, push) keep git credentials; untrusted commands never do. */
 function git(args: string[], opts: { cwd: string; timeoutMs?: number }) {
@@ -223,10 +223,15 @@ export interface LocalMerge {
   /** The task's branch, which has to be exactly at `expectedHead`; null when it has none. */
   branch: string | null;
   expectedHead: string;
+  /**
+   * The repo directory Assembly Line writes its Blueprint to. Its own changes there do not stand in the way of a
+   * merge; git still refuses one that would overwrite them.
+   */
+  blueprintDir: string;
 }
 
 /** Why a local merge cannot be made now; null when it can. */
-export async function localMergeProblem({ repoPath, baseBranch, branch, expectedHead }: LocalMerge): Promise<string | null> {
+export async function localMergeProblem({ repoPath, baseBranch, branch, expectedHead, blueprintDir }: LocalMerge): Promise<string | null> {
   const realRepo = fs.realpathSync(repoPath);
   const current = await git(['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: realRepo });
   if (current.stdout.trim() === 'HEAD') return 'Primary checkout is on no branch; check out the one to merge into.';
@@ -234,7 +239,8 @@ export async function localMergeProblem({ repoPath, baseBranch, branch, expected
     return `Primary checkout must be on "${baseBranch}" to merge (currently "${current.stdout.trim()}").`;
   }
   if (await revParse(realRepo, 'MERGE_HEAD')) return 'A merge is in progress in the primary checkout; finish or abort it first.';
-  const dirty = await git(['status', '--porcelain', '--untracked-files=no'], { cwd: realRepo });
+  assertSafeRelativeDir(blueprintDir, 'BLUEPRINT_PATH_ESCAPE', 'blueprintDir');
+  const dirty = await git(['status', '--porcelain', '--untracked-files=no', '--', ':/', `:(top,exclude,literal)${blueprintDir}`], { cwd: realRepo });
   if (dirty.code !== 0 || dirty.stdout.trim()) {
     return 'Primary checkout has uncommitted changes to tracked files; commit or stash them first.';
   }
@@ -280,9 +286,9 @@ const failureOf = (res: ExecResult): string => res.stderr.trim() || res.stdout.t
 
 /**
  * Commits everything in the worktree, if there is anything to commit. `sha` is its head right after that; whatever
- * git cannot do is an error, never "nothing changed".
+ * git cannot do is an error, never "nothing changed". With `branch`, only while that branch is checked out, before
+ * and after.
  */
-/** Commits everything in the worktree. With `branch`, only while that branch is checked out, before and after. */
 export async function commitWorktreeChanges(worktreePath: string, message: string, branch?: string): Promise<{ committed: boolean; sha: string }> {
   if (branch !== undefined) await assertOnBranch(worktreePath, branch);
   const add = await git(['add', '-A'], { cwd: worktreePath });
