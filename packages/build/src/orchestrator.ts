@@ -140,6 +140,8 @@ export interface InboxResolution {
   chosenOption?: string | null;
   note?: string | null;
   dismiss?: boolean;
+  /** The reviewed revision; required when the chosen option merges (see {@link BuildOrchestrator.mergeTask}). */
+  headSha?: string | null;
   resolvedBy?: string;
 }
 
@@ -1158,12 +1160,13 @@ export class BuildOrchestrator {
 
   /**
    * Merge a reviewed task. Preconditions (fail fast, nothing is deleted or marked merged on failure):
+   *  - `headSha` is the head recorded now (null: none is): what is merged is what the caller reviewed;
    *  - status is `pr_open`, or `blocked` with an explicit `override`;
    *  - GitHub-backed projects: a PR exists, `gh` is authenticated, the PR head equals the reviewed
    *    `headSha`, and `gh pr merge --match-head-commit <headSha>` succeeds;
    *  - local git projects: the reviewed branch head is merged into the default branch of a clean checkout.
    */
-  async mergeTask(taskId: string, opts: { override?: boolean; resolvingInboxId?: string } = {}): Promise<Task> {
+  async mergeTask(taskId: string, opts: { headSha: string | null; override?: boolean; resolvingInboxId?: string }): Promise<Task> {
     const task = this.store.getTask(taskId);
     assert(task, 'TASK_NOT_FOUND', `Task ${taskId} not found`);
     const project = this.store.getProject(task.projectId);
@@ -1175,6 +1178,8 @@ export class BuildOrchestrator {
       'TASK_NOT_MERGEABLE',
       `Task "${task.title}" is ${task.status}; only a pr_open task (or a blocked one with an explicit override) can be merged`,
     );
+    // In the same step as the lock: no run can record another head in between.
+    assert(opts.headSha === task.headSha, 'HEAD_CHANGED', 'This change has a new commit. Review it before merging.');
 
     this.mergingTasks.add(taskId);
     try {
@@ -1354,7 +1359,8 @@ export class BuildOrchestrator {
    * Resolve a Sacred Inbox item and execute its state transition. Explicit rules:
    *  - only `open` items resolve; the chosen option must be one of the item's own options;
    *  - dismissing never triggers an action;
-   *  - merges only from server-created `signoff` (`merge`) or `blocker` (`override_merge`) items;
+   *  - merges only from server-created `signoff` (`merge`) or `blocker` (`override_merge`) items, and only the
+   *    revision the caller names;
    *  - `retry` / `rework` / `request_changes` re-run the worker with the findings as feedback;
    *  - `add_memory` on a memory proposal appends its stored convention to memory.md.
    * Fallible actions (merge, memory apply) run BEFORE the item is resolved, so a failure leaves it open. A run
@@ -1403,7 +1409,9 @@ export class BuildOrchestrator {
     this.resolvingInbox.add(inboxId);
     try {
       if (action === 'merge' || action === 'override_merge') {
-        await this.mergeTask(item.entityId, { override: action === 'override_merge', resolvingInboxId: item.id });
+        const { headSha } = input;
+        assert(headSha !== undefined, 'HEAD_REQUIRED', 'Merging needs the commit that was reviewed (headSha)');
+        await this.mergeTask(item.entityId, { headSha, override: action === 'override_merge', resolvingInboxId: item.id });
       } else if (action === 'add_memory') {
         assert(item.payload?.type === 'memory_proposal', 'INBOX_BAD_PAYLOAD', 'Memory proposal payload missing');
         this.applyMemoryProposal(project, item.payload, resolvedBy);

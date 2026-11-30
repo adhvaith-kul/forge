@@ -1,4 +1,4 @@
-import { commitDiff } from '#build';
+import { commitDiff, commitDiffFiles, withoutPatches } from '#build';
 import { getMergeBase, inspectRepo, readBranchDiff, resolveTaskWorktreePath, revParse } from '#git';
 import { assert, type CommitDiff, type DiffPair, type Project, type Task } from '#shared';
 import type { Store } from '#store';
@@ -12,6 +12,8 @@ export interface TaskDiff extends CommitDiff {
   baseSha: string | null;
   headSha: string | null;
   commentable: boolean;
+  /** Every file's `patch` is empty because it was not asked for. */
+  patchesOmitted: boolean;
 }
 
 /**
@@ -45,11 +47,17 @@ async function branchDiff(project: Project, task: Task, headRef: string): Promis
   return readBranchDiff(cwd, project.settings.defaultBranch, headRef);
 }
 
-export async function readTaskDiff(store: Store, project: Project, task: Task): Promise<TaskDiff> {
+async function readFiles(store: Store, project: Project, task: Task, pair: DiffPair | null, headRef: string, patches: boolean): Promise<CommitDiff> {
+  if (pair) return patches ? commitDiff(store, project, pair) : commitDiffFiles(store, project, pair);
+  const diff = await branchDiff(project, task, headRef);
+  return patches ? diff : withoutPatches(diff);
+}
+
+export async function readTaskDiff(store: Store, project: Project, task: Task, patches: boolean): Promise<TaskDiff> {
   const pair = await taskDiffPair(store, project, task);
   const headSha = pair?.headSha ?? task.headSha;
   const headRef = headSha || task.branch || '';
-  const { files, truncated } = pair ? await commitDiff(store, project, pair) : await branchDiff(project, task, headRef);
+  const { files, truncated } = await readFiles(store, project, task, pair, headRef, patches);
   return {
     files,
     truncated,
@@ -60,5 +68,6 @@ export async function readTaskDiff(store: Store, project: Project, task: Task): 
     baseSha: pair?.baseSha ?? null,
     headSha,
     commentable: pair !== null,
+    patchesOmitted: !patches,
   };
 }

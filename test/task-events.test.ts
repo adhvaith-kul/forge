@@ -180,7 +180,7 @@ test('a run writes its whole history, in order, and the hook sees exactly what w
     assert.deepEqual(commit.data, { sha: store.getTask(task.id)!.headSha, committed: true, files: 1 });
     assert.ok(events.some((e) => e.kind === 'log' && e.text.startsWith('Running worker')));
 
-    await build.resolveInbox(signoff.id, { chosenOption: 'merge' });
+    await build.resolveInbox(signoff.id, { chosenOption: 'merge', headSha: store.getTask(task.id)!.headSha });
     const merged = store.taskEvents.page(task.id).events.at(-1)!;
     assert.equal(merged.kind, 'merged');
     assert.equal(merged.run, 1);
