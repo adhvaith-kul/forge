@@ -22,6 +22,7 @@ import { taskDiffPair } from './task-diff.ts';
 const CONFLICT_CODES: ReadonlySet<string> = new Set([
   'AUTHOR_BUSY',
   'BLUEPRINT_FILES_PENDING',
+  'BLUEPRINT_FILE_CHANGED',
   'CHANGES_NOT_ALLOWED',
   'COMMENT_LIMIT',
   'COMMENT_NOT_OPEN',

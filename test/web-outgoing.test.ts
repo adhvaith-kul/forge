@@ -497,7 +497,7 @@ test('a window closed between storing a draft and removing what it was made from
   assert.equal(b.savedDrafts().length, 1);
 });
 
-test('two windows that send at once lose neither message', () => {
+test('two windows that send at once lose neither message, also when both are closed before hearing of each other', () => {
   const b = browser({ processes: true });
   const [x, y] = [b.open(), b.open()];
   type(x, 'one', 'i1');
@@ -507,20 +507,129 @@ test('two windows that send at once lose neither message', () => {
   y.outgoing.send('i2', 't2');
   b.settle();
   for (const w of [x, y, b.open()]) assert.deepEqual(w.outgoing.get().map((e) => e.text), ['one', 'two']);
+
   // Two texts of one draft, under one id.
+  const at = (p: Win, q: Win) => [p.outgoing.send('i1', 't1')!, q.outgoing.send('i1', 't2')!] as const;
   const c = browser({ processes: true });
   const [p, q] = [c.open(), c.open()];
   type(p, 'hello');
   c.settle();
   type(q, 'hello q');
-  p.outgoing.send('i1', 't1');
-  q.outgoing.send('i1', 't2');
-  c.settle();
-  for (const w of [p, q, c.open()]) {
-    const texts = new Set(w.outgoing.get().map((e) => e.text));
-    assert.deepEqual([...texts].sort(), ['hello', 'hello q']);
-    assert.equal(new Set(w.outgoing.get().map((e) => e.clientId)).size, w.outgoing.get().length, 'each under its own id');
+  const [first, second] = at(p, q);
+  assert.equal(first.clientId, second.clientId);
+  c.close(p);
+  c.close(q);
+  const r = c.open();
+  const s = c.open();
+  assert.deepEqual(r.outgoing.get().map((e) => e.text), ['hello', 'hello q']);
+  assert.equal(r.outgoing.get()[0]!.clientId, first.clientId, 'the first one keeps the id');
+  assert.notEqual(r.outgoing.get()[1]!.clientId, first.clientId);
+  assert.deepEqual(s.outgoing.get(), r.outgoing.get(), 'the other one gets the same new one in every window');
+  assert.deepEqual(c.open().outgoing.get(), r.outgoing.get(), 'and keeps it');
+  assert.equal(r.drafts.get('i1').text, '');
+  assert.deepEqual(r.drafts.left(), []);
+
+  // Alive, they come to the same.
+  const d = browser({ processes: true });
+  const [u, v] = [d.open(), d.open()];
+  type(u, 'hello');
+  d.settle();
+  type(v, 'hello v');
+  const [one] = at(u, v);
+  d.settle();
+  for (const w of [u, v, d.open()]) {
+    assert.deepEqual(w.outgoing.get().map((e) => e.text), ['hello', 'hello v']);
+    assert.deepEqual(w.outgoing.get(), u.outgoing.get());
   }
+  assert.equal(d.savedOutgoing().length, 2);
+  // The server stored the first one: that says nothing about the other.
+  u.outgoing.noteStored(human(one.clientId, 'hello'));
+  d.settle();
+  for (const w of [u, v]) assert.deepEqual(w.outgoing.get().map((e) => e.text), ['hello v']);
+});
+
+test('of two messages under one id the server may store either: that one goes, the other stays', () => {
+  const b = browser({ processes: true });
+  const [x, y] = [b.open(), b.open()];
+  type(x, 'hello');
+  b.settle();
+  type(y, 'hello y');
+  const { clientId } = x.outgoing.send('i1', 't1')!;
+  y.outgoing.send('i1', 't2');
+  b.settle();
+  // Both were on their way under the one id; the later one was faster.
+  for (const w of [x, y]) w.outgoing.noteStored(human(clientId, 'hello y'));
+  b.settle();
+  for (const w of [x, y, b.open()]) {
+    assert.deepEqual(w.outgoing.get().map((e) => e.text), ['hello']);
+    assert.notEqual(w.outgoing.get()[0]!.clientId, clientId, 'the id is the other one’s now');
+    assert.deepEqual(w.outgoing.get(), x.outgoing.get());
+  }
+});
+
+test('the same text sent by two windows at once is one message', () => {
+  for (const closed of [false, true]) {
+    const b = browser({ processes: true });
+    const [x, y] = [b.open(), b.open()];
+    type(x, 'hello');
+    b.settle();
+    const { clientId } = x.outgoing.send('i1', 't1')!;
+    assert.equal(y.outgoing.send('i1', 't2')!.clientId, clientId);
+    if (closed) for (const w of [x, y]) b.close(w);
+    b.settle();
+    const z = b.open();
+    for (const w of closed ? [z] : [x, y, z]) assert.deepEqual(w.outgoing.get().map((e) => [e.clientId, e.text, e.at]), [[clientId, 'hello', 't1']]);
+    assert.equal(b.savedOutgoing().length, 1);
+    z.outgoing.discard(clientId);
+    b.settle();
+    assert.deepEqual([b.savedOutgoing(), b.open().outgoing.get()], [[], []]);
+  }
+});
+
+test('a message’s place in storage is its own, whatever its id is', () => {
+  const b = browser({ processes: true });
+  const [x, y] = [b.open(), b.open()];
+  type(x, 'hello');
+  b.settle();
+  x.outgoing.send('i1', 't1');
+  y.outgoing.send('i1', 't2');
+  const keys = [...b.items.keys()].filter((k) => k.startsWith(OUTGOING_PREFIX));
+  assert.equal(keys.length, 2);
+
+  // As an earlier build stored it: under its id.
+  const old = browser();
+  const message = { threadId: 'i1', clientId: 'abcdef1234567890', text: 'old', targets: ['pm'], at: 't1' };
+  old.items.set(`${OUTGOING_PREFIX}${message.clientId}`, JSON.stringify(message));
+  const w = old.open();
+  assert.deepEqual(w.outgoing.get(), [message]);
+  w.outgoing.noteStored(human(message.clientId, 'old'));
+  assert.deepEqual([w.outgoing.get(), old.savedOutgoing()], [[], []]);
+  // And where it is the later one of two.
+  old.items.set(`${OUTGOING_PREFIX}${message.clientId}`, JSON.stringify(message));
+  old.items.set(`${OUTGOING_PREFIX}11112222333344445555`, JSON.stringify({ ...message, text: 'earlier', at: 't0' }));
+  const [v, u] = [old.open(), old.open()];
+  assert.deepEqual(v.outgoing.get().map((e) => [e.text, e.clientId === message.clientId]), [['earlier', true], ['old', false]]);
+  assert.deepEqual(u.outgoing.get(), v.outgoing.get());
+  assert.equal(v.outgoing.edit(v.outgoing.get()[1]!.clientId), true);
+  assert.equal(v.drafts.get('i1').text, 'old');
+  assert.deepEqual(old.savedOutgoing().map((e) => e.text), ['earlier']);
+});
+
+test('no window writes a draft another one wrote', () => {
+  const b = browser({ processes: true });
+  b.items.set(OLD_DRAFTS_KEY, JSON.stringify({ version: 1, drafts: [['sdc_1', { text: 'side', targets: ['pm'] }]] }));
+  const x = b.open();
+  const y = b.open();
+  const [stored] = [...b.items].filter(([k]) => k.startsWith(DRAFT_PREFIX));
+  load(y, 'p1', ['i1'], [['sdc_1', 'i1']]);
+  assert.equal(b.items.get(stored![0]), stored![1], 'not even where it belongs');
+  assert.deepEqual(y.drafts.details('sdc_1').home, { projectId: 'p1', initiativeId: 'i1' }, 'which it knows');
+  load(x, 'p1', ['i1'], [['sdc_1', 'i1']]);
+  assert.deepEqual(b.savedDraft('sdc_1')!.home, { projectId: 'p1', initiativeId: 'i1' });
+  // Every key says which window wrote it.
+  for (const w of [x, y]) type(w, `from ${w === x ? 'x' : 'y'}`, 'i1');
+  const writers = [...b.items.keys()].filter((k) => k.startsWith(`${DRAFT_PREFIX}i1:`)).map((k) => k.slice(0, k.lastIndexOf('-')));
+  assert.equal(new Set(writers).size, 2);
 });
 
 test('a draft sent in one window is cleared in the other; the next one is followed again', () => {
@@ -834,7 +943,7 @@ test('with no room in the list the text stays where it is until there is', () =>
   w.outgoing.discard(w.outgoing.get()[0]!.clientId);
   load(w, 'p1', ['i1']);
   assert.equal(w.drafts.get('sdc_1').text, '');
-  assert.equal(w.outgoing.get().at(-1)!.text, 'kept');
+  assert.ok(w.outgoing.get().some((e) => e.threadId === 'i1' && e.text === 'kept'));
 });
 
 test('a side chat deleted here takes its text along, whatever is loaded meanwhile; a deletion that fails takes nothing', async () => {

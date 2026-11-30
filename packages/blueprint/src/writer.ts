@@ -1,4 +1,4 @@
-import { readRepoBlueprintFiles, removeStaleBlueprintTemps, stageBlueprintFile, type StagedBlueprintFile } from '#git';
+import { plainText, readBlueprintFile, readRepoBlueprintFiles, removeStaleBlueprintTemps, stageBlueprintFile, type StagedBlueprintFile } from '#git';
 import { InvariantError, assert, blueprintFileKey, blueprintFileOf, isSingleDocKind, type BlueprintDoc, type BlueprintKind, type Project } from '#shared';
 import type { Store } from '#store';
 import fs from 'node:fs';
@@ -33,6 +33,15 @@ interface Unit {
 function reason(err: unknown): string {
   const message = err instanceof Error ? err.message : String(err);
   return err instanceof InvariantError ? message.replace(`[Invariant:${err.code}] `, '') : message;
+}
+
+function failureOf(work: () => void): unknown {
+  try {
+    work();
+    return null;
+  } catch (err) {
+    return err;
+  }
 }
 
 /**
@@ -115,14 +124,16 @@ export class BlueprintWriter {
 
   /**
    * Brings the repo's Blueprint files in as approved versions. Approved files that are still to be written come
-   * first; while one cannot be, its old text must not come back as approved, so nothing is imported.
+   * first; while one cannot be, its old text must not come back as approved, so nothing is imported. Where such a file
+   * was changed in the repo, its text comes in as a version nobody approved, and what is approved is written.
    * A file goes into the doc that owns it, whatever that one is called, else into the one it is named like. `check` may
    * refuse a doc a file would change.
    */
   importRepo(projectId: string, check: (existing: BlueprintDoc) => void = () => {}): BlueprintDoc[] {
     const project = this.requireProject(projectId);
     removeStaleBlueprintTemps(project.repoPath, project.settings.blueprintDir);
-    const missing = this.replay(project);
+    const kept = new Set<string>();
+    const missing = this.replay(project, { check, kept });
     assert(missing.length === 0, 'BLUEPRINT_FILES_PENDING', `Nothing was imported: ${missing.join('; ')}`);
     const files = readRepoBlueprintFiles(project.repoPath, project.settings.blueprintDir);
     return this.unit(() => {
@@ -137,10 +148,13 @@ export class BlueprintWriter {
         if (owner) check(owner);
       }
       return files.map((f) => {
+        const owner = target.get(f.repoFilePath);
+        // Its file was written just now.
+        if (owner && kept.has(owner.id)) return owner;
         const doc = this.store.upsertBlueprintDoc({
           projectId,
           kind: f.kind,
-          slug: target.get(f.repoFilePath)?.slug ?? f.slug,
+          slug: owner?.slug ?? f.slug,
           title: f.title,
           content: f.content,
           summary: 'Imported from repository',
@@ -192,7 +206,8 @@ export class BlueprintWriter {
     assert(approved, 'DOC_NOT_APPROVED', `Blueprint doc ${docId} has no approved version`);
     const { doc, version, content } = approved;
     if (fs.statSync(project.repoPath, { throwIfNoEntry: false }) === undefined) return null;
-    return { docId, version, file: stageBlueprintFile(project.repoPath, project.settings.blueprintDir, { ...doc, version, content }) };
+    const isKnown = (text: string) => this.store.hasBlueprintText(docId, (stored) => plainText(stored) === text);
+    return { docId, version, file: stageBlueprintFile(project.repoPath, project.settings.blueprintDir, { ...doc, version, content }, isKnown) };
   }
 
   /** Puts committed files in place. One that cannot be keeps its outbox row; the change itself is kept either way. */
@@ -214,26 +229,52 @@ export class BlueprintWriter {
     }
   }
 
-  /** Writes the project's outstanding files from their approved snapshots, and announces them. Returns the ones that cannot be. */
-  private replay(project: Project): string[] {
+  /**
+   * Writes the project's outstanding files from their approved snapshots, and announces them. Returns why some cannot
+   * be. For an Import, one that was changed in the repo is written once its text is kept (see `keepRepoText`).
+   */
+  private replay(project: Project, importing?: { check: (existing: BlueprintDoc) => void; kept: Set<string> }): string[] {
     assert(this.current === null, 'BLUEPRINT_UNIT_NESTED', 'Outstanding files cannot be written inside a unit');
     const problems: string[] = [];
-    for (const { docId, version } of this.store.listQueuedBlueprintFiles(project.id)) {
-      const doc = this.store.getBlueprintDoc(docId)!;
-      let staged: Unit['files'][number] | null = null;
-      try {
-        staged = this.stage(project, docId);
-        assert(staged, 'REPO_MISSING', `the repo directory ${project.repoPath} does not exist`);
-        staged.file.put();
-        this.store.unqueueBlueprintFile(docId, version);
-        if (doc.repoFilePath !== staged.file.path) this.store.setBlueprintRepoFilePath(docId, staged.file.path);
-        this.onUpdated(project.id, docId);
-      } catch (err) {
-        if (staged) this.discard(staged.file);
-        problems.push(`${doc.repoFilePath ?? `${doc.kind} "${doc.slug}"`} is approved but could not be written: ${reason(err)}`);
+    for (const row of this.store.listQueuedBlueprintFiles(project.id)) {
+      const doc = this.store.getBlueprintDoc(row.docId)!;
+      let failure = failureOf(() => this.writeQueued(project, row));
+      if (importing && failure instanceof InvariantError && failure.code === 'BLUEPRINT_FILE_CHANGED') {
+        importing.check(doc);
+        failure = failureOf(() => {
+          this.keepRepoText(project, doc);
+          this.writeQueued(project, row);
+        });
+        importing.kept.add(doc.id);
       }
+      if (failure !== null) problems.push(`${doc.repoFilePath ?? `${doc.kind} "${doc.slug}"`} is approved but could not be written: ${reason(failure)}`);
     }
     return problems;
+  }
+
+  private writeQueued(project: Project, { docId, version }: { docId: string; version: number }): void {
+    const staged = this.stage(project, docId);
+    assert(staged, 'REPO_MISSING', `the repo directory ${project.repoPath} does not exist`);
+    try {
+      staged.file.put();
+    } catch (err) {
+      this.discard(staged.file);
+      throw err;
+    }
+    this.store.unqueueBlueprintFile(docId, version);
+    this.store.setBlueprintRepoFilePath(docId, staged.file.path);
+    this.onUpdated(project.id, docId);
+  }
+
+  /** What the repo says of a doc, as its newest version; what is approved stays what it was. */
+  private keepRepoText(project: Project, doc: BlueprintDoc): void {
+    const content = readBlueprintFile(project.repoPath, project.settings.blueprintDir, doc);
+    if (content === null) return;
+    const { projectId, kind, slug, title } = doc;
+    this.unit(() => {
+      const kept = this.store.upsertBlueprintDoc({ projectId, kind, slug, title, content, summary: 'Imported from repository', authorId: 'system' });
+      return this.changed(project, kept, false);
+    });
   }
 
   /** Best effort: what stays behind is removed as a stale temporary file. */

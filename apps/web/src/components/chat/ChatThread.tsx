@@ -4,7 +4,7 @@ import type { ModelFamily, Project, RailUpdateMeta, StudioMessage, Turn } from '
 import type { LiveStore } from '../../live.ts';
 import { announcer } from '../../shell/announcements.ts';
 import { composerDrafts, getComposerDraft, subscribeComposerDrafts } from '../../shell/composerDrafts.ts';
-import { outgoing } from '../../shell/outgoing.ts';
+import { isEntry, outgoing, type OutgoingEntry } from '../../shell/outgoing.ts';
 import type { OutgoingMessage, StudioRequest } from '../../shell/studioRequests.ts';
 import { Button, Notice, Tooltip } from '../ui/index.ts';
 import { ErrorNotice } from '../views/common.tsx';
@@ -72,6 +72,11 @@ export function ChatThread({
   const storedIds = new Set(thread.map((m) => m.meta.clientId));
   const repliedTurns = new Set(thread.map((m) => m.meta.turnId));
 
+  /** Also where it failed under the id it had. */
+  function settled({ clientId, was }: OutgoingEntry) {
+    for (const id of [clientId, was]) if (id !== undefined) actions.settled(id);
+  }
+
   useLayoutEffect(() => announcer.show(threadId), [threadId]);
   useEffect(
     () =>
@@ -99,7 +104,7 @@ export function ChatThread({
             ),
           )}
           {unsent.map((e) =>
-            storedIds.has(e.clientId) ? null : request?.message?.clientId === e.clientId ? (
+            storedIds.has(e.clientId) ? null : request?.message && isEntry(e, request.message) ? (
               <UserMessage key={e.clientId} text={e.text} />
             ) : (
               // Whether it is stored shows once the thread is loaded.
@@ -118,13 +123,13 @@ export function ChatThread({
                     off: boxEmpty ? null : 'The message box has text',
                     run: () => {
                       if (!outgoing.edit(e.clientId)) return;
-                      actions.settled(e.clientId);
+                      settled(e);
                       actions.focusBox();
                     },
                   }}
                   onDiscard={() => {
                     outgoing.discard(e.clientId);
-                    actions.settled(e.clientId);
+                    settled(e);
                     actions.focusBox();
                   }}
                 />
