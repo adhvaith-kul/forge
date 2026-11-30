@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createCommentDrafts, type CommentAnchor } from '../apps/web/src/shell/commentDrafts.ts';
-import { DRAFTS_KEY, DRAFT_LIMITS, utf8Bytes } from '../apps/web/src/shell/draftStorage.ts';
+import { DRAFTS_KEY, DRAFT_LIMITS } from '../apps/web/src/shell/draftStorage.ts';
+import { utf8Bytes } from '../apps/web/src/shell/utf8.ts';
 
 const at = (line: number, start = line, over: Partial<CommentAnchor> = {}): CommentAnchor => ({
   taskId: 't1',

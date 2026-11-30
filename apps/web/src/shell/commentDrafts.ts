@@ -6,7 +6,6 @@ import {
   newestRemoved,
   readStored,
   toStored,
-  utf8Bytes,
   writeStored,
   type CommentAnchor,
   type RemovedDraft,
@@ -14,6 +13,7 @@ import {
   type StoredDrafts,
 } from './draftStorage.ts';
 import { createEmitter } from './emitter.ts';
+import { utf8Bytes } from './utf8.ts';
 
 export type { CommentAnchor, CommentLines } from './draftStorage.ts';
 

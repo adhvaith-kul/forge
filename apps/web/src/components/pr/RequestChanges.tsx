@@ -1,7 +1,7 @@
 import { type KeyboardEvent } from 'react';
 import { REVIEW_COMMENT_LIMITS, type ReviewComment, type Task } from '#shared';
 import { includesOpen } from '../../pr/comments.ts';
-import { actionKey, noteKey, requestChanges, requests, textDrafts, useRequest, useTextDraft } from '../../pr/data.ts';
+import { noteKey, requestChanges, taskActions, textDrafts, useTaskAction, useTextDraft } from '../../pr/data.ts';
 import { Button, Popover, PopoverPopup, PopoverTrigger, Textarea } from '../ui/index.ts';
 import { ErrorNotice } from '../views/common.tsx';
 
@@ -9,26 +9,23 @@ import { ErrorNotice } from '../views/common.tsx';
 export function RequestChanges({
   task,
   comments,
-  disabled,
   open,
   onOpenChange,
   onSent,
 }: {
   task: Task;
   comments: readonly ReviewComment[] | null;
-  disabled: boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onSent: () => void;
 }) {
-  const key = actionKey('changes', task.id);
   const note = useTextDraft(noteKey(task.id)) ?? '';
-  const { pending, error } = useRequest(key);
+  const { pending, failed } = useTaskAction(task.id);
   const included = includesOpen(comments);
   const empty = note.trim() === '' && included === null;
 
   async function send() {
-    if (empty || pending) return;
+    if (empty || pending !== null) return;
     if (await requestChanges(task)) {
       onOpenChange(false);
       onSent();
@@ -44,7 +41,7 @@ export function RequestChanges({
 
   return (
     <Popover open={open} onOpenChange={onOpenChange}>
-      <PopoverTrigger render={<Button disabled={disabled}>Request Changes</Button>} />
+      <PopoverTrigger render={<Button disabled={pending !== null}>Request Changes</Button>} />
       <PopoverPopup align="end" className="w-[360px]">
         <div className="space-y-3">
           <Textarea
@@ -54,18 +51,18 @@ export function RequestChanges({
             aria-label="Requested changes"
             placeholder="What should change?"
             value={note}
-            readOnly={pending}
+            readOnly={pending === 'changes'}
             onChange={(e) => textDrafts.set(noteKey(task.id), e.target.value)}
             onKeyDown={onKeyDown}
           />
-          <ErrorNotice message={error} onDismiss={() => requests.dismiss(key)} />
+          <ErrorNotice message={failed?.action === 'changes' ? failed.message : null} onDismiss={() => taskActions.dismiss(task.id)} />
           <div className="flex items-center gap-2">
             <span className="min-w-0 flex-1 text-xs text-[var(--ink-3)]">{included}</span>
-            <Button variant="ghost" size="sm" disabled={pending} onClick={() => onOpenChange(false)}>
+            <Button variant="ghost" size="sm" disabled={pending === 'changes'} onClick={() => onOpenChange(false)}>
               Cancel
             </Button>
-            <Button size="sm" disabled={empty || disabled || pending} onClick={() => void send()}>
-              {pending ? 'Sending…' : 'Send Request'}
+            <Button size="sm" disabled={empty || pending !== null} onClick={() => void send()}>
+              {pending === 'changes' ? 'Sending…' : 'Send Request'}
             </Button>
           </div>
         </div>

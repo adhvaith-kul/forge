@@ -1,16 +1,19 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Check, GitMerge, MessageSquarePlus } from 'lucide-react';
 import type { InboxItem, InboxOption, Initiative, Project, Task } from '#shared';
 import { api } from '../../api.ts';
 import { includesOpen } from '../../pr/comments.ts';
-import { noteKey, textDrafts, useComments, useTextDraft } from '../../pr/data.ts';
+import { isHeadChanged, noteKey, taskAction, textDrafts, useComments, useTaskAction, useTextDraft } from '../../pr/data.ts';
+import { shortSha } from '../../pr/diff.ts';
+import { resolutionAction } from '../../pr/page.ts';
 import { ActorLabel } from '../BrandIcons.tsx';
+import { ActionError } from '../pr/ActionError.tsx';
 import { PanelLayout, PanelToggle, SidePanel } from '../panel/SidePanel.tsx';
 import { inboxEntitySurface, kindOf, surfaceTitle } from '../../panel/registry.tsx';
 import type { PanelHost } from '../../panel/types.ts';
 import { ViewHeader } from '../shell/ViewHeader.tsx';
 import { Badge, Button, EmptyState, Textarea, cn, focusRing } from '../ui/index.ts';
-import { ErrorNotice, INBOX_KIND, Md, relativeTime, useGuarded } from './common.tsx';
+import { INBOX_KIND, Md, relativeTime } from './common.tsx';
 import { MergeBox, taskChecks } from './MergeBox.tsx';
 
 export const ENTITY_LABEL: Record<InboxItem['entityType'], string> = {
@@ -105,12 +108,26 @@ function InboxDetail({
   const kind = INBOX_KIND[item.kind];
   const task = linkedTask(item, lookup);
   const entity = entityName(item, lookup);
-  const { busy, error, setError, run } = useGuarded();
+  const { reviewed, refused } = useReviewed(task);
+  // One action at a time per task, whichever of its views began it.
+  const subject = task?.id ?? item.id;
+  const { pending } = useTaskAction(subject);
+  const busy = pending !== null;
 
-  async function resolve(input: { chosenOption?: string; note?: string; dismiss?: boolean }) {
-    const ok = await run(() => api.resolveInbox(item.id, input));
-    if (ok) onResolved();
-    return ok;
+  async function resolve(input: { chosenOption?: string; note?: string; dismiss?: boolean }): Promise<boolean> {
+    const action = resolutionAction(input.dismiss ? null : (input.chosenOption ?? null));
+    const headSha = reviewed?.headSha ?? null;
+    const done = await taskAction(subject, action, async () => {
+      try {
+        await api.resolveInbox(item.id, action === 'merge' ? { ...input, headSha } : input);
+      } catch (e) {
+        if (isHeadChanged(e)) refused(headSha);
+        throw e;
+      }
+    });
+    // Refused because of a new commit, too: the item and its task are loaded again.
+    onResolved();
+    return done;
   }
 
   /** The note goes once it was sent; anything typed since stays. */
@@ -169,22 +186,24 @@ function InboxDetail({
 
           <Md className="mt-5 text-[14px] text-[var(--ink-2)]">{item.body}</Md>
 
-          <ErrorNotice className="mt-5" message={error} onDismiss={() => setError(null)} />
+          <ActionError subject={subject} className="mt-5" />
 
           <div className="mt-6">
             {mergeOption && changesOption ? (
               <SignoffBox
-                task={task}
+                task={reviewed}
                 changesKey={changesKey}
                 baseBranch={project.settings.defaultBranch}
                 mergeOption={mergeOption}
                 busy={busy}
+                merging={pending === 'merge'}
                 onMerge={() => void resolve({ chosenOption: mergeOption.id })}
                 onRequestChanges={(note) => void requestChanges(changesOption.id, note)}
               />
             ) : (
               <OptionPicker
                 options={item.options}
+                headSha={reviewed?.headSha ?? null}
                 busy={busy}
                 confirmLabel={item.kind === 'decision' ? 'Confirm Decision' : 'Resolve'}
                 onConfirm={(optionId, note) => void resolve({ chosenOption: optionId, note })}
@@ -197,14 +216,30 @@ function InboxDetail({
   );
 }
 
+/**
+ * The linked task as it was when the item was shown: what its checklist says, and what merging names. It follows the
+ * task while its commit stays the same, and once a merge of that commit was refused.
+ */
+function useReviewed(task: Task | null): { reviewed: Task | null; refused: (headSha: string | null) => void } {
+  const [shown, setShown] = useState(task);
+  const [refused, setRefused] = useState<{ headSha: string | null } | null>(null);
+  const follows = task !== null && (shown === null || task.headSha === shown.headSha || refused?.headSha === shown.headSha);
+  const reviewed = follows ? task : shown;
+  useEffect(() => setShown(reviewed), [reviewed]);
+  return { reviewed, refused: (headSha) => setRefused({ headSha }) };
+}
+
 /** Radio option rows + an optional note that is hidden until asked for. */
 function OptionPicker({
   options,
+  headSha,
   busy,
   confirmLabel,
   onConfirm,
 }: {
   options: InboxOption[];
+  /** The commit an option that merges is about. */
+  headSha: string | null;
   busy: boolean;
   confirmLabel: string;
   onConfirm: (optionId: string | undefined, note: string | undefined) => void;
@@ -249,6 +284,11 @@ function OptionPicker({
                   </span>
                   {opt.consequence && (
                     <span className="mt-0.5 block text-xs leading-snug text-[var(--ink-3)]">{opt.consequence}</span>
+                  )}
+                  {opt.id === 'override_merge' && headSha !== null && (
+                    <span className="mt-0.5 block text-xs leading-snug text-[var(--ink-3)]">
+                      Merges exactly <span className="font-mono">{shortSha(headSha)}</span>
+                    </span>
                   )}
                 </span>
               </button>
@@ -301,15 +341,18 @@ function SignoffBox({
   baseBranch,
   mergeOption,
   busy,
+  merging,
   onMerge,
   onRequestChanges,
 }: {
+  /** As it was reviewed. */
   task: Task | null;
   /** Which note Request Changes writes. */
   changesKey: string;
   baseBranch: string;
   mergeOption: InboxOption;
   busy: boolean;
+  merging: boolean;
   onMerge: () => void;
   onRequestChanges: (note: string) => void;
 }) {
@@ -356,7 +399,7 @@ function SignoffBox({
             </Button>
             <Button variant="positive" disabled={busy} onClick={onMerge}>
               <GitMerge />
-              {busy ? 'Merging…' : 'Approve & Merge'}
+              {merging ? 'Merging…' : 'Approve & Merge'}
             </Button>
           </>
         )

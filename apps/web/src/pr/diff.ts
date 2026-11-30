@@ -1,5 +1,6 @@
 import type { Task } from '#shared';
 import type { TaskDiff, TaskDiffFile } from '../api.ts';
+import { utf8Bytes } from '../shell/utf8.ts';
 
 /** Files with more changed lines than this start collapsed. */
 const COLLAPSE_LINES = 500;
@@ -39,6 +40,21 @@ export function diffStep(shown: TaskDiff | null, task: Pick<Task, 'headSha' | 'b
   if (shown === null) return 'load';
   if (isTaskDiff(shown, task)) return 'keep';
   return writing ? 'stale' : 'load';
+}
+
+/** What merging names: the commit that is shown. `blocked`: why it has to be reviewed first. */
+export function mergeTarget(
+  task: Pick<Task, 'headSha'>,
+  shown: Pick<TaskDiff, 'headSha' | 'commentable'> | null,
+): { headSha: string | null; blocked: string | null } {
+  // Without a recorded pair the diff is the branch as it is now, not a commit's: the header's commit counts.
+  if (shown === null || !shown.commentable) return { headSha: task.headSha, blocked: null };
+  return { headSha: shown.headSha, blocked: shown.headSha === task.headSha ? null : 'Reload the changes to review the new commit' };
+}
+
+/** What a diff's text takes. */
+export function patchBytes(diff: Pick<TaskDiff, 'files'>): number {
+  return diff.files.reduce((n, f) => n + utf8Bytes(f.patch), 0);
 }
 
 /** Comments can be written on this diff now. */

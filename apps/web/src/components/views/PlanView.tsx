@@ -4,6 +4,8 @@ import type { Project, Task, TaskTrack } from '#shared';
 import { api } from '../../api.ts';
 import { TASK_GROUPS } from '../../shell/lists.ts';
 import { ViewHeader } from '../shell/ViewHeader.tsx';
+import { useTaskAction } from '../../pr/data.ts';
+import { ActionError } from '../pr/ActionError.tsx';
 import { Badge, Button, EmptyState, Input, Select, cn, focusRing } from '../ui/index.ts';
 import { ErrorNotice, TaskStatusIcon, useGuarded } from './common.tsx';
 
@@ -21,7 +23,7 @@ export function PlanView({
 }: {
   project: Project;
   tasks: Task[];
-  onRunTask: (taskId: string) => Promise<void>;
+  onRunTask: (taskId: string) => void;
   onRefresh: () => void;
 }) {
   const [title, setTitle] = useState('');
@@ -143,12 +145,11 @@ export function PlanView({
                               <p className="mt-1 truncate font-mono text-[11px] text-[var(--ink-3)]">verify · {task.verificationOracle}</p>
                             )}
                           </div>
-                          {task.status === 'ready' ? (
-                            <Button size="sm" disabled={busy} onClick={() => void run(() => onRunTask(task.id))}>
-                              <Play /> Build
-                            </Button>
-                          ) : (
-                            <span />
+                          {task.status === 'ready' && (
+                            <>
+                              <BuildButton taskId={task.id} onRun={() => onRunTask(task.id)} />
+                              <ActionError subject={task.id} className="col-span-2 col-start-2 mt-2" />
+                            </>
                           )}
                         </li>
                       ))}
@@ -161,5 +162,14 @@ export function PlanView({
         )}
       </div>
     </div>
+  );
+}
+
+function BuildButton({ taskId, onRun }: { taskId: string; onRun: () => void }) {
+  const { pending } = useTaskAction(taskId);
+  return (
+    <Button size="sm" disabled={pending !== null} onClick={onRun}>
+      <Play /> {pending === 'run' ? 'Starting…' : 'Build'}
+    </Button>
   );
 }

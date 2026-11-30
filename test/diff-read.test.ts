@@ -79,7 +79,7 @@ test('the viewer shows every file with the lines the patch has, at the same numb
     },
     async (dir, pair) => {
       const diff = await renderCommitDiff(dir, pair);
-      const answer: TaskDiff = { ...diff, ...pair, totalAdditions: 0, totalDeletions: 0, baseRef: 'main', headRef: 'work', commentable: true };
+      const answer: TaskDiff = { ...diff, ...pair, totalAdditions: 0, totalDeletions: 0, baseRef: 'main', headRef: 'work', commentable: true, patchesOmitted: false };
       files = new Map(readDiff(answer).map((f) => [f.file.path, f]));
     },
   );
@@ -214,7 +214,7 @@ test('a file is read once, and only when its lines are asked for', () => {
       return 'diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -1 +1 @@\n-a\n+b\n';
     },
   };
-  const diff: TaskDiff = { files: [file], truncated: false, totalAdditions: 1, totalDeletions: 1, baseRef: 'main', headRef: 'wt', baseSha: null, headSha: null, commentable: false };
+  const diff: TaskDiff = { files: [file], truncated: false, totalAdditions: 1, totalDeletions: 1, baseRef: 'main', headRef: 'wt', baseSha: null, headSha: null, commentable: false, patchesOmitted: false };
   const [shown] = readDiff(diff);
   assert.equal(shown!.folded.hunks.length, 0);
   assert.equal(reads, 0);
