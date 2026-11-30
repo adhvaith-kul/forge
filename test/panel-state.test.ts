@@ -9,11 +9,14 @@ import {
   closeSurface,
   docSurface,
   ensureSubject,
+  logSurface,
   mockupSurface,
   openProactive,
   openSurface,
   parsePanelStore,
   planSurface,
+  prSurface,
+  previewSurface,
   pruneMissing,
   replaceSurface,
   scopeSurface,
@@ -153,6 +156,7 @@ test('surfaceExists checks the record behind each kind', () => {
     docIds: new Set(['d1']),
     mockupIds: new Set(['m1']),
     sessionIds: new Set(['s1']),
+    taskIds: new Set(['t1']),
     sideChatIds: new Set(['c1']),
   };
   assert.equal(surfaceExists(scopeSurface('i1'), records), true);
@@ -163,10 +167,14 @@ test('surfaceExists checks the record behind each kind', () => {
   assert.equal(surfaceExists(sideChatSurface('c1'), records), true);
   assert.equal(surfaceExists(sideChatSurface('s1'), records), false);
   assert.equal(surfaceExists(docSurface('i1'), records), false);
+  for (const surface of [logSurface, previewSurface, prSurface]) {
+    assert.equal(surfaceExists(surface('t1'), records), true);
+    assert.equal(surfaceExists(surface('s1'), records), false);
+  }
 });
 
 test('the store round-trips through storage', () => {
-  const store = { p1: { [K]: { open: true, activeId: 'spec:i1', surfaces: [scopeSurface('i1'), specSurface('i1'), sessionSurface('s1'), sideChatSurface('c1')], userActionSeq: 3 } } };
+  const store = { p1: { [K]: { open: true, activeId: 'spec:i1', surfaces: [scopeSurface('i1'), specSurface('i1'), sessionSurface('s1'), logSurface('t1'), previewSurface('t1'), prSurface('t1'), sideChatSurface('c1')], userActionSeq: 3 } } };
   assert.deepEqual(parsePanelStore(serializePanelStore(store)), store);
 });
 

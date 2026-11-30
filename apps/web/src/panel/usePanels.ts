@@ -112,7 +112,7 @@ export function usePanels({
   }, []);
 
   // On load and on every data refresh: drop tabs whose record is gone.
-  const { initiatives, docs, mockups, sessions, sideChats } = data;
+  const { initiatives, docs, mockups, sessions, tasks, sideChats } = data;
   useEffect(() => {
     if (projectId === null || !scoped) return;
     const records = {
@@ -120,10 +120,11 @@ export function usePanels({
       docIds: new Set(docs.map((d) => d.id)),
       mockupIds: new Set(mockups.map((m) => m.id)),
       sessionIds: new Set(sessions.map((s) => s.sessionId)),
+      taskIds: new Set(tasks.map((t) => t.id)),
       sideChatIds: new Set(sideChats.map((c) => c.id)),
     };
     update(projectId, (s) => pruneMissing(s, (surface) => surfaceExists(surface, records)));
-  }, [projectId, scoped, initiatives, docs, mockups, sessions, sideChats, update]);
+  }, [projectId, scoped, initiatives, docs, mockups, sessions, tasks, sideChats, update]);
 
   const current = scoped && projectId !== null ? subjectFor(projectId, space, selectedId, data, wide) : null;
   const saved = (projectId !== null && store[projectId]) || {};
@@ -143,7 +144,7 @@ export function usePanels({
     setMaximizedFor((cur) => (cur === shownKey && shownOpen ? cur : null));
   }, [shownKey, shownOpen]);
 
-  if (projectId === null || !current) return null;
+  if (project === null || projectId === null || !current) return null;
   const { subject, fallback } = current;
   const { key } = subject;
   const apply = (fn: (s: PanelState) => PanelState) => update(projectId, (s) => fn(ensureSubject(s, key, fallback)));
@@ -159,7 +160,7 @@ export function usePanels({
   };
   return {
     handle,
-    data,
+    data: { ...data, project },
     mainSelection: space === 'blueprint' ? selectedId : null,
     updateSideChats,
     maximized: maximizedFor !== null && maximizedFor === shownKey && shownOpen && wide,

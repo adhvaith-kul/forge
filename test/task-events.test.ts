@@ -86,7 +86,7 @@ test('a database from before this version gains the tables and keeps its data', 
     const old = new Store(openDatabase(file));
     const project = old.createProject({ name: 'Old', repoPath: '/tmp/al-old-nonexistent' });
     const task = old.createTask({ projectId: project.id, title: 'Kept', status: 'reviewing' });
-    old.db.exec('DROP TABLE task_events; DROP TABLE review_comments;');
+    old.db.exec('DROP TABLE task_events; DROP TABLE review_comments; DROP TABLE diff_files; DROP TABLE diff_pairs;');
     const { preview: _none, ...settings } = project.settings;
     old.db.prepare('UPDATE projects SET settings_json = ? WHERE id = ?').run(JSON.stringify(settings), project.id);
     old.db.exec(`
@@ -110,6 +110,9 @@ test('a database from before this version gains the tables and keeps its data', 
       assert.equal(again.getTask(task.id)!.baseSha, null);
       assert.deepEqual(again.comments.list(task.id).map((c) => [c.id, c.baseSha, c.sentRun, c.firstSentRun]), [['cmt_1', '', null, null], ['cmt_2', '', 2, 2]]);
       assert.equal(again.taskEvents.page(task.id).lastSeq, i);
+      const pair = { baseSha: 'a', headSha: 'b' };
+      assert.equal(again.diffs.get(project.id, pair) !== null, i > 0, 'the tables are there, and keep what is written');
+      again.diffs.save(project.id, pair, { files: [], truncated: false });
       if (i === 0) {
         const build = new BuildOrchestrator({ store: again, runtime: runtimeWith(), context: new ContextEngine(again) });
         build.recoverInterruptedTasks();
@@ -367,9 +370,9 @@ test('demo: the seeded history is consistent with its task, comments and Inbox',
   assert.deepEqual(feedback, [[2, { requestRun: asked.run, inboxId: asked.data.inboxId, hasNote: true, commentIds: [comments[0]!.id] }]]);
   assert.equal(comments[0]!.headSha, commits[0]);
   // Both comments are on lines that really are in their commit's diff.
-  const { getCommitDiffFiles, excerptOf } = await import('#git');
+  const { renderCommitDiff, excerptOf } = await import('#git');
   for (const c of comments) {
-    const file = (await getCommitDiffFiles(project.repoPath, c.baseSha, c.headSha)).find((f) => f.path === c.file)!;
+    const file = (await renderCommitDiff(project.repoPath, c)).files.find((f) => f.path === c.file)!;
     assert.equal(excerptOf(file.patch, c.side, c.lineStart, c.lineEnd), c.excerpt);
   }
 });

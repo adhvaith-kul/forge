@@ -1,14 +1,28 @@
 import {
+  OwedFeedbackSchema,
   REVIEW_COMMENT_LIMITS,
   assert,
+  type OwedFeedback,
   type ReviewComment,
   type ReviewCommentInput,
   type ReviewCommentPatch,
   type ReviewCommentStatus,
+  type SentComment,
 } from '#shared';
 import { newId, nowIso, tx, type Db } from './db.ts';
 
 type Row = Record<string, any>;
+
+/** Feedback the task's worker has not finished a turn with yet (`tasks.owed_feedback_json`). Unreadable reads as none. */
+export function readOwedFeedback(db: Db, taskId: string): OwedFeedback | null {
+  const row = db.prepare('SELECT owed_feedback_json AS json FROM tasks WHERE id = ?').get(taskId) as Row | undefined;
+  try {
+    const parsed = OwedFeedbackSchema.safeParse(JSON.parse(row?.json ?? 'null'));
+    return parsed.success ? parsed.data : null;
+  } catch {
+    return null;
+  }
+}
 
 /** Review comments (`review_comments`). Every status change is checked against the current row, in one transaction. */
 export class ReviewCommentStore {
@@ -107,10 +121,13 @@ export class ReviewCommentStore {
     });
   }
 
-  /** What a worker has read stays as it was: only an open comment that was never sent can be edited or deleted. */
+  /** What a worker has read, or may be reading, stays as it was: only an open comment that was never sent can be changed. */
   private assertChangeable(c: ReviewComment, verb: 'edited' | 'deleted'): void {
     assert(c.status === 'open', 'COMMENT_NOT_OPEN', `This comment is ${c.status}; only an open comment can be ${verb}`);
     assert(c.firstSentRun === null, 'COMMENT_NOT_OPEN', `This comment was sent to the worker with run ${c.firstSentRun}; it can no longer be ${verb}`);
+    const owed = readOwedFeedback(this.db, c.taskId);
+    const pending = owed?.pending?.comments.some((p) => p.id === c.id) === true;
+    assert(!pending, 'COMMENT_NOT_OPEN', `This comment is being sent to the worker with run ${owed?.run}; it cannot be ${verb} now`);
   }
 
   /** Body: only while open and never sent. Status: open ↔ resolved, sent → resolved. Setting the current status changes nothing. */
@@ -149,35 +166,38 @@ export class ReviewCommentStore {
     return this.list(taskId).filter((c) => c.status === 'open' || (c.status === 'sent' && againFrom !== null && c.sentRun === againFrom));
   }
 
-  /** Marks exactly these comments (see {@link toSend}) as sent with `run`. */
-  markSent(ids: readonly string[], run: number, againFrom: number | null = null): void {
-    tx(this.db, () => {
+  /**
+   * Marks exactly these comments (see {@link toSend}) as sent with `run`, and answers with what they were before:
+   * {@link confirmSent} or {@link returnSent} follows.
+   */
+  markSent(ids: readonly string[], run: number, againFrom: number | null = null): SentComment[] {
+    return tx(this.db, () => {
       const now = nowIso();
-      for (const id of ids) {
-        const res = this.db
-          .prepare(
-            `UPDATE review_comments SET status = 'sent', sent_run = ?, first_sent_run = COALESCE(first_sent_run, ?), updated_at = ?
-             WHERE id = ? AND (status = 'open' OR (status = 'sent' AND sent_run = ?))`,
-          )
-          .run(run, run, now, id, againFrom);
-        assert(Number(res.changes) === 1, 'COMMENT_NOT_OPEN', `Comment ${id} is not open`);
-      }
+      return ids.map((id) => {
+        const before = this.get(id);
+        const sendable = before?.status === 'open' || (before?.status === 'sent' && againFrom !== null && before.sentRun === againFrom);
+        assert(before && sendable, 'COMMENT_NOT_OPEN', `Comment ${id} is not open`);
+        this.db.prepare("UPDATE review_comments SET status = 'sent', sent_run = ?, updated_at = ? WHERE id = ?").run(run, now, id);
+        return { id, status: before.status, sentRun: before.sentRun };
+      });
     });
   }
 
-  /**
-   * Undoes {@link markSent} for a run whose worker never started. Comments resolved meanwhile stay resolved, and one
-   * that an earlier run really sent stays sent as far as `first_sent_run` goes.
-   */
-  unmarkSent(ids: readonly string[], run: number): void {
+  /** The worker of `run` got them, whatever was done with them since. */
+  confirmSent(ids: readonly string[], run: number): void {
     tx(this.db, () => {
-      const now = nowIso();
-      for (const id of ids) {
-        this.db.prepare('UPDATE review_comments SET first_sent_run = NULL WHERE id = ? AND first_sent_run = ?').run(id, run);
-        this.db
-          .prepare("UPDATE review_comments SET status = 'open', sent_run = NULL, updated_at = ? WHERE id = ? AND status = 'sent' AND sent_run = ?")
-          .run(now, id, run);
-      }
+      const update = this.db.prepare('UPDATE review_comments SET first_sent_run = ?, updated_at = ? WHERE id = ? AND first_sent_run IS NULL');
+      for (const id of ids) update.run(run, nowIso(), id);
+    });
+  }
+
+  /** The worker never got them: each is again what it was before that send, except that a resolved one stays resolved. */
+  returnSent(before: readonly SentComment[]): void {
+    tx(this.db, () => {
+      const update = this.db.prepare(
+        "UPDATE review_comments SET status = CASE status WHEN 'resolved' THEN 'resolved' ELSE ? END, sent_run = ?, updated_at = ? WHERE id = ?",
+      );
+      for (const c of before) update.run(c.status, c.sentRun, nowIso(), c.id);
     });
   }
 }
