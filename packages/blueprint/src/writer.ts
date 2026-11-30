@@ -1,10 +1,7 @@
 import { readRepoBlueprintFiles, removeStaleBlueprintTemps, stageBlueprintFile, type StagedBlueprintFile } from '#git';
-import { assert, type BlueprintDoc, type BlueprintKind, type Project } from '#shared';
+import { InvariantError, assert, blueprintFileKey, blueprintFileOf, isSingleDocKind, type BlueprintDoc, type BlueprintKind, type Project } from '#shared';
 import type { Store } from '#store';
 import fs from 'node:fs';
-
-/** Blueprint kinds that are written straight to git on save, so saving them IS the human's approval. */
-const SYNC_ON_SAVE_KINDS: ReadonlySet<BlueprintKind> = new Set<BlueprintKind>(['memory', 'map', 'decisions']);
 
 export interface SaveBlueprintInput {
   projectId: string;
@@ -34,7 +31,8 @@ interface Unit {
 }
 
 function reason(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
+  const message = err instanceof Error ? err.message : String(err);
+  return err instanceof InvariantError ? message.replace(`[Invariant:${err.code}] `, '') : message;
 }
 
 /**
@@ -92,7 +90,8 @@ export class BlueprintWriter {
   /** Saves a doc. Approving it, or saving one of the kinds that are approved by saving, also writes its repo file. */
   save({ base, ...input }: SaveBlueprintInput): BlueprintDoc {
     const project = this.requireProject(input.projectId);
-    const approve = input.approve === true || SYNC_ON_SAVE_KINDS.has(input.kind);
+    // The kinds a project has one of are written straight to git on save, so saving them IS the human's approval.
+    const approve = input.approve === true || isSingleDocKind(input.kind);
     return this.unit(() => {
       const current = base === undefined ? undefined : this.store.getBlueprintDocBySlug(input.projectId, input.kind, input.slug);
       assert(base !== 'new' || !current, 'DOC_EXISTS', `There already is a ${input.kind} document "${input.slug}"`);
@@ -117,7 +116,8 @@ export class BlueprintWriter {
   /**
    * Brings the repo's Blueprint files in as approved versions. Approved files that are still to be written come
    * first; while one cannot be, its old text must not come back as approved, so nothing is imported.
-   * `check` may refuse a doc a file would change.
+   * A file goes into the doc that owns it, whatever that one is called, else into the one it is named like. `check` may
+   * refuse a doc a file would change.
    */
   importRepo(projectId: string, check: (existing: BlueprintDoc) => void = () => {}): BlueprintDoc[] {
     const project = this.requireProject(projectId);
@@ -125,16 +125,22 @@ export class BlueprintWriter {
     const missing = this.replay(project);
     assert(missing.length === 0, 'BLUEPRINT_FILES_PENDING', `Nothing was imported: ${missing.join('; ')}`);
     const files = readRepoBlueprintFiles(project.repoPath, project.settings.blueprintDir);
-    for (const f of files) {
-      const existing = this.store.getBlueprintDocBySlug(projectId, f.kind, f.slug);
-      if (existing) check(existing);
-    }
-    return this.unit(() =>
-      files.map((f) => {
+    return this.unit(() => {
+      const sources = new Map<string, string>();
+      const target = new Map<string, BlueprintDoc>();
+      for (const f of files) {
+        const owner = this.store.getBlueprintDocByFile(projectId, blueprintFileOf(f)) ?? this.store.getBlueprintDocBySlug(projectId, f.kind, f.slug);
+        if (owner) target.set(f.repoFilePath, owner);
+        const one = owner?.id ?? blueprintFileKey(blueprintFileOf(f));
+        assert(!sources.has(one), 'DOC_PATH_TAKEN', `Nothing was imported: ${sources.get(one)} and ${f.repoFilePath} are one document. Keep one of them.`);
+        sources.set(one, f.repoFilePath);
+        if (owner) check(owner);
+      }
+      return files.map((f) => {
         const doc = this.store.upsertBlueprintDoc({
           projectId,
           kind: f.kind,
-          slug: f.slug,
+          slug: target.get(f.repoFilePath)?.slug ?? f.slug,
           title: f.title,
           content: f.content,
           summary: 'Imported from repository',
@@ -144,8 +150,14 @@ export class BlueprintWriter {
         });
         // The file is where it came from, so there is none to write.
         return this.changed(project, doc, false);
-      }),
-    );
+      });
+    });
+  }
+
+  /** Writes the project's outstanding files; refused while one of them cannot be. */
+  writeFiles(projectId: string): void {
+    const problems = this.replay(this.requireProject(projectId));
+    assert(problems.length === 0, 'BLUEPRINT_FILES_PENDING', problems.join('; '));
   }
 
   /** At server start: finishes what a stopped process had committed, and removes what it had only staged. */
@@ -160,23 +172,26 @@ export class BlueprintWriter {
     }
   }
 
-  /** Announces a changed doc and, when its approved version is new, stages its file and records that it is to be written. */
+  /**
+   * Announces a changed doc and, when its approved version is new, records that its file is to be written and stages
+   * it. With the repo directory missing (an unmounted disk) the approval is kept, and the file waits for it.
+   */
   private changed(project: Project, doc: BlueprintDoc, approved: boolean): BlueprintDoc {
     this.afterCommit(() => this.onUpdated(project.id, doc.id));
     if (!approved) return doc;
+    this.store.queueBlueprintFile(doc.id, doc.approvedVersion!);
     const staged = this.stage(project, doc.id);
     if (staged === null) return doc;
     this.current!.files.push(staged);
-    this.store.queueBlueprintFile(staged.docId, staged.version);
     return doc.repoFilePath === staged.file.path ? doc : this.store.setBlueprintRepoFilePath(doc.id, staged.file.path)!;
   }
 
-  /** Stages exactly the approved snapshot; null when the repo does not exist (yet), as in demo mode. */
+  /** Stages exactly the approved snapshot; null when the repo directory is missing. */
   private stage(project: Project, docId: string): Unit['files'][number] | null {
     const approved = this.store.getApprovedBlueprintContent(docId);
     assert(approved, 'DOC_NOT_APPROVED', `Blueprint doc ${docId} has no approved version`);
     const { doc, version, content } = approved;
-    if (!fs.existsSync(project.repoPath)) return null;
+    if (fs.statSync(project.repoPath, { throwIfNoEntry: false }) === undefined) return null;
     return { docId, version, file: stageBlueprintFile(project.repoPath, project.settings.blueprintDir, { ...doc, version, content }) };
   }
 
@@ -199,7 +214,7 @@ export class BlueprintWriter {
     }
   }
 
-  /** Writes the project's outstanding files again from their approved snapshots. Returns the ones that cannot be. */
+  /** Writes the project's outstanding files from their approved snapshots, and announces them. Returns the ones that cannot be. */
   private replay(project: Project): string[] {
     assert(this.current === null, 'BLUEPRINT_UNIT_NESTED', 'Outstanding files cannot be written inside a unit');
     const problems: string[] = [];
@@ -208,9 +223,11 @@ export class BlueprintWriter {
       let staged: Unit['files'][number] | null = null;
       try {
         staged = this.stage(project, docId);
-        assert(staged, 'REPO_MISSING', `${project.repoPath} does not exist`);
+        assert(staged, 'REPO_MISSING', `the repo directory ${project.repoPath} does not exist`);
         staged.file.put();
         this.store.unqueueBlueprintFile(docId, version);
+        if (doc.repoFilePath !== staged.file.path) this.store.setBlueprintRepoFilePath(docId, staged.file.path);
+        this.onUpdated(project.id, docId);
       } catch (err) {
         if (staged) this.discard(staged.file);
         problems.push(`${doc.repoFilePath ?? `${doc.kind} "${doc.slug}"`} is approved but could not be written: ${reason(err)}`);

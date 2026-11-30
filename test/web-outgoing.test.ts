@@ -3,8 +3,8 @@ import test from 'node:test';
 import type { Initiative, SideChat, StudioMessage, Turn } from '#shared';
 import { SILENT, announceReply, createAnnouncer } from '../apps/web/src/shell/announcements.ts';
 import { createCallSeqs } from '../apps/web/src/shell/callSeqs.ts';
-import { COMPOSER_STORAGE_KEY, createComposerDrafts, parseComposerDrafts } from '../apps/web/src/shell/composerDrafts.ts';
-import { OUTGOING_STORAGE_KEY, createOutgoing, parseOutgoing } from '../apps/web/src/shell/outgoing.ts';
+import { DRAFT_PREFIX, OLD_DRAFTS_KEY, createComposerDrafts, parseDraft, type SavedDraft } from '../apps/web/src/shell/composerDrafts.ts';
+import { OLD_OUTGOING_KEY, OUTGOING_PREFIX, createOutgoing, parseEntry, parseOldOutgoing, type OutgoingEntry } from '../apps/web/src/shell/outgoing.ts';
 import { createStudioRequests } from '../apps/web/src/shell/studioRequests.ts';
 import { createUnsentThreads } from '../apps/web/src/shell/unsentThreads.ts';
 import { createVerificationDrafts } from '../apps/web/src/shell/verificationDrafts.ts';
@@ -19,38 +19,60 @@ interface Win {
   threads: ReturnType<typeof createUnsentThreads>;
 }
 
-function browser() {
+/** `processes`: each window is its own, and reads what another one wrote only once it hears of it. */
+function browser({ processes = false } = {}) {
   const items = new Map<string, string>();
-  const windows: Win[] = [];
+  const windows: Array<{ self: Win; view: Map<string, string> }> = [];
   let events: Array<() => void> = [];
   let blocked = false;
+  let clock = 1_000;
 
   function open(): Win {
-    const drafts = createComposerDrafts();
+    const view = processes ? new Map(items) : items;
+    const drafts = createComposerDrafts(() => ++clock);
     const outgoing = createOutgoing(drafts);
     const self: Win = { drafts, outgoing, threads: createUnsentThreads(drafts, outgoing, () => 'now') };
+    const write = (k: string, v: string | null) => {
+      if (blocked) throw new Error('QuotaExceededError');
+      if (v === null && !view.has(k)) return;
+      for (const at of new Set([items, view])) {
+        if (v === null) at.delete(k);
+        else at.set(k, v);
+      }
+      for (const w of windows) {
+        if (w.self === self) continue;
+        events.push(() => {
+          if (processes) {
+            if (v === null) w.view.delete(k);
+            else w.view.set(k, v);
+          }
+          w.self.drafts.follow(k, v);
+          w.self.outgoing.follow(k, v);
+        });
+      }
+    };
     const storage = {
-      getItem: (k: string) => items.get(k) ?? null,
-      setItem: (k: string, v: string) => {
-        if (blocked) throw new Error('QuotaExceededError');
-        items.set(k, v);
-        for (const w of windows) {
-          if (w === self) continue;
-          events.push(() => {
-            if (k === COMPOSER_STORAGE_KEY) w.drafts.follow(v);
-            else if (k === OUTGOING_STORAGE_KEY) w.outgoing.follow();
-          });
-        }
+      get length() {
+        return view.size;
       },
+      key: (i: number) => [...view.keys()][i] ?? null,
+      getItem: (k: string) => view.get(k) ?? null,
+      setItem: (k: string, v: string) => write(k, v),
+      removeItem: (k: string) => write(k, null),
     };
     drafts.persist(storage);
-    self.outgoing.persist(storage);
-    windows.push(self);
+    outgoing.persist(storage);
+    windows.push({ self, view });
     return self;
   }
+  const stored = <T>(prefix: string, parse: (v: unknown) => T | null) =>
+    [...items].filter(([k]) => k.startsWith(prefix)).map(([, v]) => parse(JSON.parse(v))!);
+  const savedDrafts = (): SavedDraft[] => stored(DRAFT_PREFIX, parseDraft).sort((x, y) => x.at - y.at);
   return {
     items,
     open,
+    /** The window is closed: nothing reaches it any more. */
+    close: (w: Win) => void windows.splice(windows.findIndex((x) => x.self === w), 1),
     /** Delivers the storage events sent so far. */
     settle: () => {
       while (events.length > 0) {
@@ -62,8 +84,13 @@ function browser() {
     block: (on: boolean) => {
       blocked = on;
     },
-    savedDraft: (id: string) => parseComposerDrafts(items.get(COMPOSER_STORAGE_KEY) ?? null).get(id),
-    savedOutgoing: () => parseOutgoing(items.get(OUTGOING_STORAGE_KEY) ?? null),
+    savedDrafts,
+    /** What a window that opens now has in the box. */
+    savedDraft: (id: string) => {
+      const own = savedDrafts().filter((d) => d.threadId === id);
+      return own.filter((d) => d.text !== '').at(-1) ?? own.at(-1);
+    },
+    savedOutgoing: (): OutgoingEntry[] => stored(OUTGOING_PREFIX, parseEntry).sort((x, y) => (x.at < y.at ? -1 : 1)),
   };
 }
 
@@ -83,23 +110,47 @@ test('a draft has one id from its first character until it is sent or emptied', 
   w.drafts.set('i1', { text: 'hello', targets: ['pm', 'architect'] });
   assert.equal(w.drafts.get('i1').clientId, id);
   assert.equal(savedDraft('i1')!.clientId, id);
-  const again = browser();
-  again.items.set(COMPOSER_STORAGE_KEY, JSON.stringify({ version: 1, drafts: [['i1', { text: 'hello', targets: ['pm'], clientId: id }]] }));
-  assert.equal(again.open().drafts.get('i1').clientId, id, 'also after a reload');
+  assert.equal(open().drafts.get('i1').clientId, id, 'also after a reload');
   type(w, '');
   assert.equal(w.drafts.get('i1').clientId, undefined);
   type(w, 'x');
   assert.notEqual(w.drafts.get('i1').clientId, id);
 });
 
-test('a draft saved by an earlier build gets an id, and keeps it', () => {
-  const { items, open, savedDraft } = browser();
-  items.set(COMPOSER_STORAGE_KEY, JSON.stringify({ version: 1, drafts: [['i1', { text: 'old', targets: ['pm'] }], ['i2', { text: '', targets: ['pm'] }]] }));
+test('drafts and messages an earlier build saved are taken over, once', () => {
+  const b = browser();
+  const { items, open, savedDraft, savedDrafts } = b;
+  const message = { threadId: 'i1', clientId: 'abcdef12', text: 'sent', targets: ['pm'], at: 't' };
+  items.set(OLD_DRAFTS_KEY, JSON.stringify({ version: 1, drafts: [['i1', { text: 'old', targets: ['pm'] }], ['i2', { text: '', targets: ['designer'] }], ['i3', { text: 'has one', targets: ['pm'], clientId: 'abcdef34', rev: 'abcdef56' }]] }));
+  items.set(OLD_OUTGOING_KEY, JSON.stringify({ version: 1, messages: [message] }));
   const w = open();
   const { clientId } = w.drafts.get('i1');
-  assert.ok(clientId);
+  assert.ok(clientId, 'a draft of an even earlier build gets an id');
   assert.equal(savedDraft('i1')!.clientId, clientId);
-  assert.equal(w.drafts.get('i2').clientId, undefined);
+  assert.deepEqual(w.drafts.get('i2'), { text: '', targets: ['designer'] });
+  assert.equal(w.drafts.get('i3').clientId, 'abcdef34');
+  assert.deepEqual(w.outgoing.get(), [message]);
+  assert.deepEqual([items.has(OLD_DRAFTS_KEY), items.has(OLD_OUTGOING_KEY)], [false, false]);
+  const again = open();
+  assert.equal(again.drafts.get('i1').clientId, clientId);
+  assert.equal(savedDrafts().length, 3);
+  // Next to a draft written since: that one is the newer one.
+  type(w, 'newer', 'i1');
+  items.set(OLD_DRAFTS_KEY, JSON.stringify({ version: 1, drafts: [['i1', { text: 'from an old window', targets: ['pm'] }]] }));
+  const third = open();
+  assert.equal(third.drafts.get('i1').text, 'newer');
+  assert.deepEqual(third.drafts.left().map((d) => d.text), ['from an old window']);
+  // Nothing of it goes while there is no room.
+  const full = browser();
+  const f = full.open();
+  for (let i = 0; i < 50; i++) type(f, 'x', `n${i}`);
+  full.items.set(OLD_DRAFTS_KEY, JSON.stringify({ version: 1, drafts: [['i1', { text: 'old', targets: ['pm'] }]] }));
+  const g = full.open();
+  assert.deepEqual([g.drafts.get('i1').text, g.drafts.keptHere('i1')], ['old', 'full']);
+  assert.ok(full.items.get(OLD_DRAFTS_KEY)!.includes('old'));
+  type(f, '', 'n0');
+  assert.equal(full.open().drafts.keptHere('i1'), null);
+  assert.equal(full.items.has(OLD_DRAFTS_KEY), false);
 });
 
 test('sending moves the draft out of the box before anything else happens', () => {
@@ -124,9 +175,9 @@ test('an outgoing message stays until it is known to be stored, also across a re
   const b = browser();
   const w = b.open();
   type(w, 'one');
-  const one = w.outgoing.send('i1', 't')!;
+  const one = w.outgoing.send('i1', 't1')!;
   type(w, 'two', 'i2');
-  const two = w.outgoing.send('i2', 't')!;
+  const two = w.outgoing.send('i2', 't2')!;
   const reloaded = b.open();
   assert.deepEqual(reloaded.outgoing.get(), [one, two]);
   // The same text under another id, someone else’s reply, or a message without an id is not it.
@@ -219,17 +270,26 @@ test('without storage, outgoing messages and drafts live in memory', () => {
   assert.equal(a.outgoing.get().length, 2);
 });
 
-test('saved outgoing messages of another version or shape are dropped', () => {
+test('saved messages of another version or shape are dropped', () => {
   const good = { threadId: 'i', clientId: 'abcdef12', text: 'x', targets: ['pm'], at: 't' };
-  const parse = (value: unknown) => parseOutgoing(JSON.stringify(value)).map((e) => e.clientId);
+  const parse = (value: unknown) => parseOldOutgoing(JSON.stringify(value)).map((e) => e.clientId);
   assert.deepEqual(parse({ version: 1, messages: [good] }), ['abcdef12']);
   for (const bad of [null, [], 'x', { version: 2, messages: [good] }, { version: 1, messages: { a: good } }]) assert.deepEqual(parse(bad), []);
   for (const over of [{ threadId: '' }, { clientId: 'no' }, { text: '' }, { targets: [] }, { targets: ['boss'] }, { at: 1 }]) {
     assert.deepEqual(parse({ version: 1, messages: [{ ...good, ...over }] }), [], JSON.stringify(over));
+    assert.equal(parseEntry({ ...good, ...over }), null);
   }
+  assert.deepEqual(parseEntry(good), good);
   assert.deepEqual(parse({ version: 1, messages: [good, good] }), ['abcdef12'], 'each id once');
-  assert.deepEqual(parseOutgoing('{'), []);
-  assert.deepEqual(parseOutgoing(null), []);
+  assert.deepEqual(parseOldOutgoing('{'), []);
+  assert.deepEqual(parseOldOutgoing(null), []);
+  // One that is not a message does not hide the others.
+  const b = browser();
+  b.items.set(`${OUTGOING_PREFIX}abcdef12`, JSON.stringify(good));
+  b.items.set(`${OUTGOING_PREFIX}abcdef99`, '{');
+  b.items.set(`${OUTGOING_PREFIX}abcdef98`, JSON.stringify({ ...good, targets: [] }));
+  b.items.set('something else', 'x');
+  assert.deepEqual(b.open().outgoing.get(), [good]);
 });
 
 // ---------------------------------------------------------------------------
@@ -260,18 +320,207 @@ test('windows follow each other’s drafts, back and forth', () => {
   assert.equal(x.drafts.get('i1').text, 'next');
 });
 
-test('a draft edited in both windows at once: each keeps its own', () => {
+for (const processes of [false, true]) {
+  const how = processes ? ', also when neither window can read the other’s yet' : '';
+  test(`a draft edited in both windows at once: both copies are kept${how}`, () => {
+    const b = browser({ processes });
+    const [x, y] = [b.open(), b.open()];
+    type(x, 'base');
+    b.settle();
+    type(x, 'base from x');
+    type(y, 'base from y');
+    b.settle();
+    assert.equal(x.drafts.get('i1').text, 'base from x', 'each window goes on with its own');
+    assert.equal(y.drafts.get('i1').text, 'base from y');
+    assert.deepEqual([x.drafts.left(), y.drafts.left()], [[], []]);
+    type(x, 'base from x!');
+    b.settle();
+    type(y, 'base from y!');
+    b.settle();
+    assert.equal(x.drafts.get('i1').text, 'base from x!');
+    assert.deepEqual(b.savedDrafts().map((d) => d.text), ['base from x!', 'base from y!'], 'one of each');
+
+    // A reload: the newer one is in the box, the other one is listed.
+    const z = b.open();
+    assert.equal(z.drafts.get('i1').text, 'base from y!');
+    assert.deepEqual(z.drafts.left().map((d) => [d.threadId, d.text, d.targets]), [['i1', 'base from x!', ['pm']]]);
+    // The window that has it may still be writing.
+    type(x, 'base from x!!');
+    b.settle();
+    assert.deepEqual(z.drafts.left().map((d) => d.text), ['base from x!!']);
+    assert.equal(z.drafts.get('i1').text, 'base from y!');
+    type(z, 'base from y, in z');
+    b.settle();
+    assert.equal(x.drafts.get('i1').text, 'base from x!!');
+  });
+
+  test(`both windows closed before hearing of each other lose nothing${how}`, () => {
+    const b = browser({ processes });
+    const [x, y] = [b.open(), b.open()];
+    type(x, 'from x');
+    type(y, 'from y');
+    b.close(x);
+    b.close(y);
+    const z = b.open();
+    assert.deepEqual([z.drafts.get('i1').text, z.drafts.left().map((d) => d.text)], ['from y', ['from x']]);
+  });
+}
+
+test('a listed copy goes into the empty box with Edit, and away with Discard', () => {
   const b = browser();
   const [x, y] = [b.open(), b.open()];
-  type(x, 'base');
+  type(x, 'from x');
+  type(y, 'from y');
   b.settle();
-  type(x, 'base from x');
-  type(y, 'base from y');
+  b.close(x);
+  b.close(y);
+  const z = b.open();
+  const other = b.open();
+  const { rev, clientId } = z.drafts.left()[0]!;
+  assert.equal(z.drafts.editLeft(rev), false, 'the box has text');
+  assert.equal(z.drafts.editLeft('unknown-rev'), false);
+  type(z, '');
+  assert.equal(z.drafts.editLeft(rev), true);
+  assert.equal(z.drafts.get('i1').text, 'from x');
+  assert.notEqual(z.drafts.get('i1').clientId, clientId, 'a message of its own: the other copy may have been sent under that id');
+  assert.deepEqual(z.drafts.left(), []);
   b.settle();
-  assert.equal(x.drafts.get('i1').text, 'base from x');
-  assert.equal(y.drafts.get('i1').text, 'base from y');
-  // A third window, or a reload, gets what was saved last.
-  assert.equal(b.open().drafts.get('i1').text, 'base from y');
+  assert.deepEqual([other.drafts.get('i1').text, other.drafts.left()], ['from x', []]);
+  assert.deepEqual(b.savedDrafts().map((d) => d.text), ['from x']);
+
+  type(z, 'a');
+  const c = browser();
+  const [p, q] = [c.open(), c.open()];
+  type(p, 'from p');
+  type(q, 'from q');
+  c.close(p);
+  const r = c.open();
+  const s = c.open();
+  r.drafts.discardLeft(r.drafts.left()[0]!.rev);
+  r.drafts.discardLeft('unknown-rev');
+  c.settle();
+  assert.deepEqual([r.drafts.left(), s.drafts.left()], [[], []], 'in every window');
+  assert.deepEqual(c.savedDrafts().map((d) => d.text), ['from q']);
+  assert.equal(r.drafts.get('i1').text, 'from q');
+});
+
+test('the same text in both windows is one draft', () => {
+  const b = browser();
+  const [x, y] = [b.open(), b.open()];
+  type(x, 'same');
+  type(y, 'same');
+  const z = b.open();
+  assert.deepEqual([z.drafts.get('i1').text, z.drafts.left()], ['same', []]);
+  assert.equal(b.savedDrafts().length, 1);
+});
+
+test('a copy of a message that is sent goes with it; another text under its id stays', () => {
+  const b = browser();
+  const [x, y, v] = [b.open(), b.open(), b.open()];
+  type(x, 'hello');
+  b.settle();
+  type(x, 'hello x');
+  type(y, 'hello y');
+  type(v, 'hello v');
+  b.settle();
+  const z = b.open();
+  assert.deepEqual(z.drafts.left().map((d) => d.text), ['hello x', 'hello y']);
+  const sent = x.outgoing.send('i1', 't')!;
+  b.settle();
+  assert.deepEqual(z.drafts.left().map((d) => d.text), ['hello y']);
+  assert.deepEqual(z.outgoing.get().map((e) => e.clientId), [sent.clientId]);
+  assert.equal(y.drafts.get('i1').text, 'hello y');
+});
+
+test('at the limit a draft stays in its window, and is stored as soon as there is room', () => {
+  const b = browser();
+  const [w, other] = [b.open(), b.open()];
+  for (let i = 0; i < 50; i++) type(w, `m${i}`, `n${i}`);
+  type(w, '', 'emptied'); // nothing was there
+  w.drafts.set('emptied', { text: '', targets: ['designer'] });
+  b.settle();
+  assert.equal(w.drafts.keptHere('n49'), null, 'emptied ones do not count');
+  for (const id of ['over', 'over2']) {
+    type(w, `text of ${id}`, id);
+    type(w, `text of ${id}!`, id);
+    assert.equal(w.drafts.keptHere(id), 'full');
+  }
+  b.settle();
+  assert.equal(b.savedDrafts().filter((d) => d.text !== '').length, 50);
+  for (let i = 0; i < 50; i++) assert.equal(w.drafts.get(`n${i}`).text, `m${i}`, 'nothing is dropped for it');
+  assert.equal(w.drafts.get('over').text, 'text of over!');
+  assert.equal(other.drafts.get('over').text, '');
+  // Editing a stored one is no new one.
+  type(w, 'm0 edited', 'n0');
+  assert.equal(w.drafts.keptHere('n0'), null);
+  // Emptied in another window: the oldest that waited is stored.
+  type(other, '', 'n7');
+  b.settle();
+  assert.deepEqual([w.drafts.keptHere('over'), w.drafts.keptHere('over2')], [null, 'full']);
+  b.settle();
+  assert.equal(other.drafts.get('over').text, 'text of over!');
+  // Sent here: so is the other one.
+  assert.ok(w.outgoing.send('n1', 't'));
+  assert.equal(w.drafts.keptHere('over2'), null);
+  // One that is only here can be sent too.
+  type(w, 'last', 'over3');
+  assert.equal(w.drafts.keptHere('over3'), 'full');
+  assert.equal(w.outgoing.send('over3', 't')!.text, 'last');
+  assert.equal(w.drafts.keptHere('over3'), null);
+  assert.equal(b.open().outgoing.get().length, 2);
+});
+
+test('a draft storage cannot take stays in its window, next to what was stored of it', () => {
+  const b = browser();
+  const w = b.open();
+  type(w, 'stored');
+  b.block(true);
+  type(w, 'stored and more');
+  assert.deepEqual([w.drafts.get('i1').text, w.drafts.keptHere('i1')], ['stored and more', 'unavailable']);
+  b.block(false);
+  assert.equal(b.open().drafts.get('i1').text, 'stored');
+  type(w, 'stored and more!');
+  assert.equal(w.drafts.keptHere('i1'), null);
+  assert.deepEqual(b.savedDrafts().map((d) => d.text), ['stored and more!']);
+});
+
+test('a window closed between storing a draft and removing what it was made from leaves one draft', () => {
+  const b = browser();
+  const w = b.open();
+  type(w, 'one');
+  const before = [...b.items];
+  type(w, 'one two');
+  for (const [k, v] of before) b.items.set(k, v);
+  assert.equal(b.savedDrafts().length, 2);
+  const again = b.open();
+  assert.deepEqual([again.drafts.get('i1').text, again.drafts.left()], ['one two', []]);
+  assert.equal(b.savedDrafts().length, 1);
+});
+
+test('two windows that send at once lose neither message', () => {
+  const b = browser({ processes: true });
+  const [x, y] = [b.open(), b.open()];
+  type(x, 'one', 'i1');
+  type(y, 'two', 'i2');
+  b.settle();
+  x.outgoing.send('i1', 't1');
+  y.outgoing.send('i2', 't2');
+  b.settle();
+  for (const w of [x, y, b.open()]) assert.deepEqual(w.outgoing.get().map((e) => e.text), ['one', 'two']);
+  // Two texts of one draft, under one id.
+  const c = browser({ processes: true });
+  const [p, q] = [c.open(), c.open()];
+  type(p, 'hello');
+  c.settle();
+  type(q, 'hello q');
+  p.outgoing.send('i1', 't1');
+  q.outgoing.send('i1', 't2');
+  c.settle();
+  for (const w of [p, q, c.open()]) {
+    const texts = new Set(w.outgoing.get().map((e) => e.text));
+    assert.deepEqual([...texts].sort(), ['hello', 'hello q']);
+    assert.equal(new Set(w.outgoing.get().map((e) => e.clientId)).size, w.outgoing.get().length, 'each under its own id');
+  }
 });
 
 test('a draft sent in one window is cleared in the other; the next one is followed again', () => {
@@ -372,9 +621,10 @@ test('drafts and outgoing messages survive a crash between the two writes', () =
   const b = browser();
   const w = b.open();
   type(w, 'hello');
-  const draft = b.items.get(COMPOSER_STORAGE_KEY)!;
+  const draft = [...b.items];
   w.outgoing.send('i1', 't');
-  b.items.set(COMPOSER_STORAGE_KEY, draft); // the box was not cleared
+  for (const [k] of b.items) if (k.startsWith(DRAFT_PREFIX)) b.items.delete(k);
+  for (const [k, v] of draft) b.items.set(k, v); // the box was not cleared
   const again = b.open();
   assert.equal(again.outgoing.get().length, 1);
   assert.equal(again.drafts.get('i1').text, '', 'the message is there once');
@@ -452,8 +702,8 @@ test('drafts and outgoing messages carry where their thread belongs, also when s
   again.outgoing.edit(entry.clientId);
   assert.deepEqual(b.savedDraft('sdc_1')!.home, { projectId: 'p1', initiativeId: 'i1' });
   // A home that is not one drops the entry, like any other unknown shape.
-  const parse = (home: unknown) => parseOutgoing(JSON.stringify({ version: 1, messages: [{ ...entry, home }] })).length;
-  assert.deepEqual([parse(entry.home), parse(undefined), parse('p1'), parse({ projectId: 'p1' })], [1, 1, 0, 0]);
+  const parse = (home: unknown) => parseEntry(JSON.parse(JSON.stringify({ ...entry, home }))) !== null;
+  assert.deepEqual([parse(entry.home), parse(undefined), parse('p1'), parse({ projectId: 'p1' })], [true, true, false, false]);
 });
 
 test('what is unsent in a thread that is gone goes when its project was loaded, in every window, and nothing else', () => {
@@ -508,7 +758,7 @@ test('a load says nothing about a thread this window did not know when it was as
 
 test('a draft of an earlier build learns where it belongs from the first load that has its thread', () => {
   const b = browser();
-  b.items.set(COMPOSER_STORAGE_KEY, JSON.stringify({ version: 1, drafts: [['i1', { text: 'old', targets: ['pm'] }], ['sdc_1', { text: 'side', targets: ['pm'] }]] }));
+  b.items.set(OLD_DRAFTS_KEY, JSON.stringify({ version: 1, drafts: [['i1', { text: 'old', targets: ['pm'] }], ['sdc_1', { text: 'side', targets: ['pm'] }]] }));
   const w = b.open();
   load(w, 'p1', ['i1'], [['sdc_1', 'i1']]);
   assert.deepEqual(b.savedDraft('sdc_1')!.home, { projectId: 'p1', initiativeId: 'i1' });
@@ -622,7 +872,8 @@ test('emptied drafts of many side chats never push out one with text', () => {
   assert.equal(w.drafts.get('i1').text, 'mine');
   assert.equal(b.savedDraft('i1')!.text, 'mine');
   assert.equal(b.open().drafts.get('i1').text, 'mine');
-  assert.ok(parseComposerDrafts(b.items.get(COMPOSER_STORAGE_KEY)!).size <= 50);
+  assert.ok(b.savedDrafts().filter((d) => d.text === '').length <= 50);
+  assert.equal(w.drafts.get('sdc_79').targets[0], 'pm', 'the newest emptied ones keep their recipients');
 });
 
 test('emptying a side chat’s box in one window empties it in the other', () => {
@@ -679,6 +930,22 @@ test('an unsaved Verification belongs to its initiative and waits there', () => 
   assert.equal(drafts.unsaved('i1', 'saved'), null);
   assert.equal(drafts.shown('i1', 'redrafted'), 'redrafted');
   assert.equal(drafts.unsaved('i1', 'redrafted'), null);
+  // An edit stays one of the value it was begun on, and says when that was replaced.
+  drafts.drop('i3');
+  drafts.keep('i3', 'mine', 'one');
+  assert.equal(drafts.overtaken('i3', 'one'), false);
+  assert.equal(drafts.overtaken('i3', 'two'), true);
+  drafts.keep('i3', 'mine!', 'two');
+  assert.equal(drafts.overtaken('i3', 'two'), true, 'also after the next key');
+  assert.equal(drafts.overtaken('i3', ' mine! '), false, 'there is nothing to save any more');
+  drafts.drop('i3');
+  drafts.keep('i3', 'again', 'two');
+  assert.equal(drafts.overtaken('i3', 'two'), false);
+  drafts.keep('i3', 'two', 'two');
+  drafts.keep('i3', 'two.', 'three');
+  assert.equal(drafts.overtaken('i3', 'three'), false, 'typed back to what it was: the next edit is begun anew');
+  assert.equal(drafts.overtaken('none', 'x'), false);
+
   // Emptied: not something that can be saved, but still what was typed.
   drafts.keep('i1', '', 'redrafted');
   assert.equal(drafts.shown('i1', 'redrafted'), '');

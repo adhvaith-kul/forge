@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { BookOpen, History } from 'lucide-react';
-import type { BlueprintDoc, Project } from '#shared';
+import { blueprintFileOf, type BlueprintDoc, type Project } from '#shared';
 import { api } from '../../api.ts';
 import { docBlocked, runDocOp, subscribeBlueprintOps } from '../../shell/blueprintOps.ts';
 import { dropDocDraft, failDocDraft, getDocDraft, keepDocDraft, subscribeDocDrafts } from '../../shell/docDrafts.ts';
@@ -237,7 +237,7 @@ export function DocumentView({
           {/* File bar (GitHub's file view): the document's own heading is its title, the breadcrumb names it too. */}
           <header className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-[var(--line)] pb-3">
             <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[var(--ink-3)]">
-              <span className="min-w-0 break-all font-mono">{doc.repoFilePath ?? `${doc.kind}/${doc.slug}.md`}</span>
+              <span className="min-w-0 break-all font-mono">{doc.repoFilePath ?? blueprintFileOf(doc)}</span>
               <span aria-hidden>·</span>
               <ActorLabel raw={doc.updatedBy} roles={project.settings.roles} iconClassName="size-3" />
               <span aria-hidden>·</span>

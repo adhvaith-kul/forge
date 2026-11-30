@@ -65,7 +65,7 @@ export function Notice({
         className,
       )}
     >
-      <div className="flex min-w-0 items-start gap-2">{children}</div>
+      <div className="flex min-w-0 items-start gap-2 [overflow-wrap:anywhere]">{children}</div>
       {action}
     </div>
   );

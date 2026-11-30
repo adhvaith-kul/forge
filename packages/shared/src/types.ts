@@ -105,6 +105,29 @@ export interface Project {
 export const BlueprintKindSchema = z.enum(['spec', 'design', 'tech', 'decisions', 'memory', 'map']);
 export type BlueprintKind = z.infer<typeof BlueprintKindSchema>;
 
+/** The kinds a project has one document of, named after its kind. */
+export type SingleDocKind = 'memory' | 'map' | 'decisions';
+export function isSingleDocKind(kind: BlueprintKind): kind is SingleDocKind {
+  return kind === 'memory' || kind === 'map' || kind === 'decisions';
+}
+
+/** The file of a document made here, below the Blueprint directory. */
+export function blueprintFile(kind: BlueprintKind, slug: string): string {
+  return isSingleDocKind(kind) ? `${kind}.md` : `${kind}/${slug.replace(/[^a-z0-9-_]/gi, '-').toLowerCase()}.md`;
+}
+
+/** The file a document is written to, below the Blueprint directory: the one it came from or was written to, else its slug's. */
+export function blueprintFileOf({ kind, slug, repoFilePath }: Pick<BlueprintDoc, 'kind' | 'slug' | 'repoFilePath'>): string {
+  const [dir, name] = (repoFilePath ?? '').split(/[\\/]/).slice(-2);
+  const own = !isSingleDocKind(kind) && dir === kind && name !== undefined && /.\.md$/.test(name);
+  return own ? `${kind}/${name}` : blueprintFile(kind, slug);
+}
+
+/** Equal exactly when two files are the same one on a disk that ignores letter case. */
+export function blueprintFileKey(file: string): string {
+  return file.normalize('NFC').toLowerCase();
+}
+
 export interface BlueprintDoc {
   id: string;
   projectId: string;
@@ -206,6 +229,8 @@ export interface Initiative {
   /** Legacy (pre-pipeline) passes, kept readable so existing data never breaks. */
   deepen: DeepenAnalysis | null;
   challenge: ChallengeReport | null;
+  /** Changes with everything an approval acts on. An approval and a plan edit name the one they were made on. */
+  planRevision: string;
   createdBy: string;
   createdAt: string;
   updatedAt: string;
@@ -543,6 +568,12 @@ export const InitiativePlanPatchSchema = z
   .partial()
   .strict();
 export type InitiativePlanPatch = z.infer<typeof InitiativePlanPatchSchema>;
+
+export const PlanRevisionSchema = z.string().min(1).max(64);
+
+/** `PATCH /api/initiatives/:id`. `planRevision` is the plan the edit was made on; a patch that changes the plan needs it. */
+export const InitiativePatchInputSchema = InitiativePlanPatchSchema.extend({ planRevision: PlanRevisionSchema.optional() });
+export type InitiativePatchInput = z.infer<typeof InitiativePatchInputSchema>;
 
 export interface InboxItem {
   id: string;

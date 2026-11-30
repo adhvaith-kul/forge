@@ -22,6 +22,7 @@ import type {
   SimplicityCut,
   TaskTrack,
 } from '#shared';
+import { addTask, freeTaskId, removeTask, setCutApplied, setTaskEnabled, setVerification, type DraftEdit } from '../../shell/planEdits.ts';
 import { verificationDrafts } from '../../shell/verificationDrafts.ts';
 import { Badge, Button, EmptyState, Input, Select, cn, focusRing, type Tone } from '../ui/index.ts';
 import { relativeTime } from './common.tsx';
@@ -39,10 +40,10 @@ export interface PlanContentProps {
   /** Mockups whose Blueprint doc belongs to this initiative. */
   mockups: MockupScreen[];
   /**
-   * Persists a shallow Architecture draft patch (full arrays); the host applies it optimistically.
+   * Saves an edit of the Architecture draft; the host shows it at once.
    * Absent = read-only: proposed tasks, cuts and Verification cannot be edited.
    */
-  onPatchDraft?: (patch: Partial<Pick<ArchitectureDraft, 'verification' | 'proposedTasks' | 'simplicityCuts'>>) => void;
+  onEditDraft?: (edit: DraftEdit) => void;
   /** Where the plan is edited (Studio): text that is not saved yet shows here, also while the plan is read-only. */
   editsHere?: boolean;
   onResolveDecision: (id: string, optionId: string) => Promise<boolean>;
@@ -363,12 +364,12 @@ export function ScopeContent({ initiative, decisions, onResolveDecision, onAskWh
 // Spec tab: every control persists via PATCH and recomposes the Living Spec
 // ---------------------------------------------------------------------------
 
-/** Spec: every control persists via PATCH and recomposes the Living Spec; read-only without `onPatchDraft`. */
+/** Spec: every control persists via PATCH and recomposes the Living Spec; read-only without `onEditDraft`. */
 export function SpecContent({
   initiative,
   decisions,
   mockups,
-  onPatchDraft,
+  onEditDraft,
   editsHere = false,
   onResolveDecision,
   onAskWhy,
@@ -377,8 +378,8 @@ export function SpecContent({
 }: PlanContentProps) {
   const draft = initiative.architectureDraft;
   const inBuild = initiative.phase === 'build';
-  const locked = inBuild || !onPatchDraft;
-  const patch = onPatchDraft ?? (() => {});
+  const locked = inBuild || !onEditDraft;
+  const edit = onEditDraft ?? (() => {});
   const openDecisions = decisions.filter((d) => d.status === 'open' && d.kind === 'decision');
 
   return (
@@ -402,18 +403,18 @@ export function SpecContent({
               initiativeId={initiative.id}
               value={draft.verification}
               locked={locked}
-              onSave={(verification) => patch({ verification })}
+              onSave={(verification) => edit(setVerification(verification))}
             />
           ) : (
             <VerificationSection>
               <VerificationText value={draft.verification} />
             </VerificationSection>
           )}
-          <ProposedTasks tasks={draft.proposedTasks} locked={locked} onChange={(proposedTasks) => patch({ proposedTasks })} />
+          <ProposedTasks tasks={draft.proposedTasks} locked={locked} onEdit={edit} />
           <SimplicityCuts
             cuts={draft.simplicityCuts}
             locked={locked}
-            onChange={(simplicityCuts) => patch({ simplicityCuts })}
+            onEdit={edit}
             onAskWhy={onAskWhy}
           />
         </>
@@ -578,18 +579,23 @@ function VerificationField({
   const [focused, setFocused] = useState(false);
   const ref = useGrowing(text);
   const unsaved = verificationDrafts.unsaved(initiativeId, value);
+  /** Another value was saved since the edit was begun: only Save, next to that value, replaces it. */
+  const overtaken = verificationDrafts.overtaken(initiativeId, value);
 
   function save() {
     if (locked) return;
     if (unsaved !== null) onSave(unsaved);
     verificationDrafts.drop(initiativeId);
   }
+  function saveIfSeen() {
+    if (!overtaken) save();
+  }
 
   // Hiding the panel (⌘J) or leaving unmounts the field without a blur: save then too. Text left from while the plan
   // was being written waits for its Save.
   const flush = useRef(() => {});
   useLayoutEffect(() => {
-    flush.current = focused ? save : () => {};
+    flush.current = focused ? saveIfSeen : () => {};
   });
   useEffect(() => () => flush.current(), []);
 
@@ -623,7 +629,7 @@ function VerificationField({
         onFocus={() => setFocused(true)}
         onBlur={() => {
           setFocused(false);
-          save();
+          saveIfSeen();
         }}
         onKeyDown={(e) => {
           if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
@@ -639,25 +645,32 @@ function VerificationField({
           !locked && 'hover:border-[var(--line)] focus:border-[var(--line-strong)] focus:bg-[var(--surface)] focus:outline-none',
         )}
       />
-      {!locked && focused && <div className="mt-1 text-[10.5px] text-[var(--ink-3)]">Enter to save · Shift+Enter for a new line · Esc to cancel</div>}
+      {overtaken && (
+        <div role="status" className="mt-1.5 text-[11.5px] leading-snug text-[var(--draft)]">
+          Changed while you were editing. It is now: <span className="whitespace-pre-wrap break-words font-mono text-[11px]">{value}</span>
+        </div>
+      )}
+      {!locked && focused && (
+        <div className="mt-1 text-[10.5px] text-[var(--ink-3)]">
+          {overtaken ? 'Save replaces it · Esc drops your text' : 'Enter to save · Shift+Enter for a new line · Esc to cancel'}
+        </div>
+      )}
     </VerificationSection>
   );
 }
 
-function uniqueTaskId(title: string, taken: Set<string>): string {
-  const base =
+function taskIdOf(title: string): string {
+  return (
     title
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, '-')
       .replace(/^-+|-+$/g, '')
       .slice(0, 40)
-      .replace(/-+$/, '') || 'task';
-  let id = base;
-  for (let n = 2; taken.has(id); n++) id = `${base}-${n}`;
-  return id;
+      .replace(/-+$/, '') || 'task'
+  );
 }
 
-function ProposedTasks({ tasks, locked, onChange }: { tasks: ProposedTask[]; locked: boolean; onChange: (t: ProposedTask[]) => void }) {
+function ProposedTasks({ tasks, locked, onEdit }: { tasks: ProposedTask[]; locked: boolean; onEdit: (edit: DraftEdit) => void }) {
   const [expanded, setExpanded] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const [title, setTitle] = useState('');
@@ -665,18 +678,11 @@ function ProposedTasks({ tasks, locked, onChange }: { tasks: ProposedTask[]; loc
   const enabledCount = tasks.filter((t) => t.enabled).length;
   const byId = new Map(tasks.map((t) => [t.id, t]));
 
-  function toggle(id: string) {
-    onChange(tasks.map((t) => (t.id === id ? { ...t, enabled: !t.enabled } : t)));
-  }
-  function remove(id: string) {
-    onChange(tasks.filter((t) => t.id !== id).map((t) => ({ ...t, dependsOn: t.dependsOn.filter((d) => d !== id) })));
-  }
   function add(e: FormEvent) {
     e.preventDefault();
     const t = title.trim();
     if (!t) return;
-    const id = uniqueTaskId(t, new Set(tasks.map((x) => x.id)));
-    onChange([...tasks, { id, title: t, description: '', track, acceptanceCriteria: [], verification: '', enabled: true, dependsOn: [] }]);
+    onEdit(addTask({ id: freeTaskId(taskIdOf(t), tasks), title: t, track }));
     setTitle('');
     setAdding(false);
   }
@@ -701,7 +707,7 @@ function ProposedTasks({ tasks, locked, onChange }: { tasks: ProposedTask[]; loc
                   type="checkbox"
                   checked={t.enabled}
                   disabled={locked}
-                  onChange={() => toggle(t.id)}
+                  onChange={() => onEdit(setTaskEnabled(t.id, !t.enabled))}
                   aria-label={`Include "${t.title}" in Build`}
                   className="mt-[3px] size-3.5 shrink-0 cursor-pointer accent-[var(--ink)] disabled:cursor-default"
                 />
@@ -762,7 +768,7 @@ function ProposedTasks({ tasks, locked, onChange }: { tasks: ProposedTask[]; loc
                 {!locked && (
                   <button
                     type="button"
-                    onClick={() => remove(t.id)}
+                    onClick={() => onEdit(removeTask(t.id))}
                     disabled={tasks.length <= 1}
                     aria-label={`Remove "${t.title}"`}
                     title={tasks.length <= 1 ? 'A draft keeps at least one task' : 'Remove task'}
@@ -840,12 +846,12 @@ function cutState(c: SimplicityCut): { label: string; tone: Tone } {
 function SimplicityCuts({
   cuts,
   locked,
-  onChange,
+  onEdit,
   onAskWhy,
 }: {
   cuts: SimplicityCut[];
   locked: boolean;
-  onChange: (c: SimplicityCut[]) => void;
+  onEdit: (edit: DraftEdit) => void;
   onAskWhy?: (text: string, target: AskTarget) => void;
 }) {
   const applied = cuts.filter((c) => c.applied).length;
@@ -871,7 +877,7 @@ function SimplicityCuts({
                 <div className="-ml-1.5 mt-1 flex items-center gap-0.5">
                   {!locked && (
                     <RowAction
-                      onClick={() => onChange(cuts.map((x) => (x.id === c.id ? { ...x, applied: !x.applied } : x)))}
+                      onClick={() => onEdit(setCutApplied(c.id, !c.applied))}
                       aria-label={`${c.applied ? 'Restore' : 'Apply'} cut: ${c.text}`}
                       title={c.applied ? 'Put this back into v1 scope' : 'Cut this from v1 scope'}
                     >

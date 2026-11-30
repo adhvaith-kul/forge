@@ -7,6 +7,9 @@ import {
   assert,
   assertMemoryWithinCap,
   assertNonEmpty,
+  blueprintFileKey,
+  blueprintFileOf,
+  isSingleDocKind,
   validateMockupHtml,
   SCREEN_SLUG_RE,
   type ArchitectureDraft,
@@ -41,8 +44,9 @@ import {
   type TaskTrack,
   type VerificationResult,
 } from '#shared';
-import { newId, nowIso, tx, type Db } from './db.ts';
+import { laterThan, newId, nowIso, tx, type Db } from './db.ts';
 import { DiffStore } from './diffs.ts';
+import { planRevision } from './plan-revision.ts';
 import { ReviewCommentStore, readOwedFeedback } from './review-comments.ts';
 import { SideChatStore } from './side-chats.ts';
 import { TaskEventLog } from './task-events.ts';
@@ -292,6 +296,23 @@ export class Store {
     return row ? this.mapDoc(row) : undefined;
   }
 
+  /** The document that owns a file below the Blueprint directory. */
+  getBlueprintDocByFile(projectId: string, file: string): BlueprintDoc | undefined {
+    const row = this.db.prepare('SELECT * FROM blueprint_docs WHERE project_id = ? AND file_key = ?').get(projectId, blueprintFileKey(file)) as Row | undefined;
+    return row ? this.mapDoc(row) : undefined;
+  }
+
+  /** Gives a document the file it is written to, unless that is another one's: then only its text cannot be approved. */
+  private claimFile(doc: BlueprintDoc, approve: boolean): void {
+    const file = blueprintFileOf(doc);
+    const owner = this.getBlueprintDocByFile(doc.projectId, file);
+    if (owner === undefined || owner.id === doc.id) {
+      this.db.prepare('UPDATE blueprint_docs SET file_key = ? WHERE id = ?').run(blueprintFileKey(file), doc.id);
+    } else {
+      assert(!approve, 'DOC_PATH_TAKEN', `“${doc.title}” cannot be approved: its file ${file} belongs to “${owner.title}”`);
+    }
+  }
+
   upsertBlueprintDoc(input: {
     projectId: string;
     initiativeId?: string | null;
@@ -310,13 +331,17 @@ export class Store {
       const now = nowIso();
       const existing = this.getBlueprintDocBySlug(input.projectId, input.kind, input.slug);
       if (!existing) {
+        assert(!isSingleDocKind(input.kind) || input.slug === input.kind, 'DOC_SLUG_FIXED', `A project has one ${input.kind} document, and its name is "${input.kind}"`);
+        const file = blueprintFileOf({ kind: input.kind, slug: input.slug, repoFilePath: input.repoFilePath ?? null });
+        const owner = this.getBlueprintDocByFile(input.projectId, file);
+        assert(!owner, 'DOC_PATH_TAKEN', `Its file would be ${file}, which belongs to “${owner?.title}”. Choose another name.`);
         const id = newId('doc_');
         const approvedVersion = input.approve ? 1 : null;
         this.db
           .prepare(
             `INSERT INTO blueprint_docs
-             (id, project_id, initiative_id, kind, slug, title, content, version, approved_version, repo_file_path, updated_by, created_at, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?)`,
+             (id, project_id, initiative_id, kind, slug, title, content, version, approved_version, repo_file_path, updated_by, created_at, updated_at, file_key)
+             VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?)`,
           )
           .run(
             id,
@@ -331,6 +356,7 @@ export class Store {
             input.authorId,
             now,
             now,
+            blueprintFileKey(file),
           );
         this.db
           .prepare(
@@ -342,9 +368,12 @@ export class Store {
           .prepare('INSERT INTO blueprint_fts (doc_id, project_id, title, content) VALUES (?, ?, ?, ?)')
           .run(id, input.projectId, input.title.trim(), input.content);
         this.syncApprovedFts(id);
+        if (input.initiativeId) this.touchInitiative(input.initiativeId);
         return this.getBlueprintDoc(id)!;
       }
 
+      const repoFilePath = input.repoFilePath !== undefined ? input.repoFilePath : existing.repoFilePath;
+      this.claimFile({ ...existing, repoFilePath }, input.approve === true);
       const nextVersion = existing.version + 1;
       const approvedVersion = input.approve ? nextVersion : existing.approvedVersion;
       this.db
@@ -358,7 +387,7 @@ export class Store {
           input.content,
           nextVersion,
           approvedVersion,
-          input.repoFilePath !== undefined ? input.repoFilePath : existing.repoFilePath,
+          repoFilePath,
           input.authorId,
           now,
           existing.id,
@@ -383,6 +412,7 @@ export class Store {
         .prepare('INSERT INTO blueprint_fts (doc_id, project_id, title, content) VALUES (?, ?, ?, ?)')
         .run(existing.id, input.projectId, input.title.trim(), input.content);
       this.syncApprovedFts(existing.id);
+      if (existing.initiativeId) this.touchInitiative(existing.initiativeId);
       return this.getBlueprintDoc(existing.id)!;
     });
   }
@@ -391,6 +421,7 @@ export class Store {
     return tx(this.db, () => {
       const doc = this.getBlueprintDoc(docId);
       if (!doc) return undefined;
+      this.claimFile(doc, true);
       const target = version ?? doc.version;
       const exists = this.db.prepare('SELECT 1 FROM blueprint_versions WHERE doc_id = ? AND version = ?').get(docId, target);
       assert(exists, 'DOC_VERSION_NOT_FOUND', `Blueprint doc ${docId} has no version ${target}`);
@@ -475,9 +506,14 @@ export class Store {
   }
 
   /** Record where a doc lives in the repo without minting a new content version. */
-  setBlueprintRepoFilePath(docId: string, repoFilePath: string | null): BlueprintDoc | undefined {
-    this.db.prepare('UPDATE blueprint_docs SET repo_file_path = ? WHERE id = ?').run(repoFilePath, docId);
-    return this.getBlueprintDoc(docId);
+  setBlueprintRepoFilePath(docId: string, repoFilePath: string): BlueprintDoc | undefined {
+    return tx(this.db, () => {
+      const doc = this.getBlueprintDoc(docId);
+      if (!doc) return undefined;
+      this.claimFile({ ...doc, repoFilePath }, true);
+      this.db.prepare('UPDATE blueprint_docs SET repo_file_path = ? WHERE id = ?').run(repoFilePath, docId);
+      return this.getBlueprintDoc(docId);
+    });
   }
 
   /** Records that the repo file of an approved doc is to be written. */
@@ -638,7 +674,7 @@ export class Store {
   // Initiatives & Studio Messages
   // -------------------------------------------------------------------------
   private mapInitiative(r: Row): Initiative {
-    return {
+    const initiative = {
       id: r.id,
       projectId: r.project_id,
       title: r.title,
@@ -655,6 +691,15 @@ export class Store {
       createdAt: r.created_at,
       updatedAt: r.updated_at,
     };
+    return { ...initiative, planRevision: planRevision(initiative, this.listInitiativeDocs(initiative)) };
+  }
+
+  /** The documents an approval of the initiative approves. */
+  listInitiativeDocs({ id, projectId }: Pick<Initiative, 'id' | 'projectId'>): Array<Pick<BlueprintDoc, 'id' | 'version'>> {
+    const rows = this.db
+      .prepare('SELECT id, version FROM blueprint_docs WHERE project_id = ? AND initiative_id = ? ORDER BY id')
+      .all(projectId, id) as Row[];
+    return rows.map((r) => ({ id: r.id, version: r.version }));
   }
 
   listInitiatives(projectId: string): Initiative[] {
@@ -744,10 +789,16 @@ export class Store {
         ),
         JSON.stringify(patch.deepen !== undefined ? patch.deepen : existing.deepen),
         JSON.stringify(patch.challenge !== undefined ? patch.challenge : existing.challenge),
-        nowIso(),
+        laterThan(existing.updatedAt),
         id,
       );
     return this.getInitiative(id);
+  }
+
+  /** A document of the initiative has a new version: its plan is another one. */
+  private touchInitiative(id: string): void {
+    const existing = this.getInitiative(id);
+    if (existing) this.db.prepare('UPDATE initiatives SET updated_at = ? WHERE id = ?').run(laterThan(existing.updatedAt), id);
   }
 
   appendStudioMessage(input: {
