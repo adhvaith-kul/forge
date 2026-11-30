@@ -4,15 +4,26 @@ import { ClipboardList, FileText, Frame, Grid3x3, Target, type LucideIcon } from
 import type { ContextSnapshot, InboxItem } from '#shared';
 import { formatSessionRole } from '../components/BrandIcons.tsx';
 import { sessionTitle } from '../components/views/ContextView.tsx';
-import { docSurface, planSurface, scopeSurface, sessionSurface, specSurface, type Surface, type SurfaceKind } from './panelState.ts';
-import type { Availability, PanelContext, PanelData, PanelSpace, PanelSubject } from './types.ts';
+import { groupDocs } from '../shell/lists.ts';
+import { docSurface, mockupSurface, planSurface, scopeSurface, sessionSurface, specSurface, type Surface, type SurfaceKind } from './panelState.ts';
+import { sideChat } from './sideChatKind.tsx';
+import type { Availability, PanelContext, PanelData, PanelSpace, PanelSubject, UpdateSideChats } from './types.ts';
 
 const PlanSurface = lazy(() => import('./surfaces/PlanSurface.tsx'));
 const DocSurface = lazy(() => import('./surfaces/DocSurface.tsx'));
 const MockupSurface = lazy(() => import('./surfaces/MockupSurface.tsx'));
 const SessionSurface = lazy(() => import('./surfaces/SessionSurface.tsx'));
 
-type SurfaceOf<K extends SurfaceKind> = Extract<Surface, { kind: K }>;
+export type SurfaceOf<K extends SurfaceKind> = Extract<Surface, { kind: K }>;
+
+/** An entry of a tab's menu that opens a dialog. */
+export interface TabAction<K extends SurfaceKind = SurfaceKind> {
+  id: string;
+  label: string;
+  icon: LucideIcon;
+  danger?: boolean;
+  dialog(surface: SurfaceOf<K>, ctx: PanelContext, close: () => void): ReactNode;
+}
 
 /** One panel kind. Adding a viewer is one entry here; the panel components never switch on kind. */
 export interface PanelKind<K extends SurfaceKind = SurfaceKind> {
@@ -29,6 +40,12 @@ export interface PanelKind<K extends SurfaceKind = SurfaceKind> {
   choices?(subject: PanelSubject, data: PanelData): Surface[];
   /** Tells one choice from another in that menu (titles may be equal). */
   choiceDetail?(surface: SurfaceOf<K>, data: PanelData): string;
+  /** Heading the choice is listed under in that menu; choices come in heading order. */
+  choiceGroup?(surface: SurfaceOf<K>, data: PanelData): string;
+  /** Makes a new record and opens it; with choices, it is their menu's first entry. */
+  make?: { label: string; run(subject: PanelSubject, updateSideChats: UpdateSideChats): Promise<Surface> };
+  /** More entries of this kind's tab menu. */
+  tabActions?: TabAction<K>[];
   render(surface: SurfaceOf<K>, ctx: PanelContext): ReactNode;
 }
 
@@ -97,6 +114,8 @@ function subjectInitiativeId(subject: PanelSubject, data: PanelData): string | n
       const item = data.inbox.find((i) => i.id === subject.entityId);
       return item ? inboxInitiativeId(item, data) : null;
     }
+    case 'blueprint':
+      return null;
   }
 }
 
@@ -127,14 +146,31 @@ const spec: PanelKind<'spec'> = {
   render: (surface, ctx) => <PlanSurface view="spec" initiativeId={surface.initiativeId} ctx={ctx} />,
 };
 
+/** Documents and mockups open from links, and in Blueprint from the launcher. A kind with none is greyed while the other has some. */
+function blueprintAvailability(space: PanelSpace, count: number, others: number, disabledReason: string): Availability {
+  if (space !== 'blueprint' || count + others === 0) return 'hidden';
+  return count > 0 ? 'available' : { disabledReason };
+}
+
+/** Every document, in the sidebar's order. */
+const docChoices = (subject: PanelSubject, data: PanelData): Surface[] =>
+  subject.space === 'blueprint' ? groupDocs(data.docs).flatMap((g) => g.docs.map((d) => docSurface(d.id))) : [];
+
+const mockupChoices = (subject: PanelSubject, data: PanelData): Surface[] =>
+  subject.space === 'blueprint' ? data.mockups.map((m) => mockupSurface(m.id)) : [];
+
+const only = (choices: Surface[]): Surface | null => (choices.length === 1 ? choices[0]! : null);
+
 const doc: PanelKind<'doc'> = {
   kind: 'doc',
   label: 'Document',
   icon: FileText,
   shortcutKey: 'D',
   title: (surface, data) => data.docs.find((d) => d.id === surface.docId)?.title ?? 'Document',
-  availability: () => 'hidden',
-  create: () => null,
+  availability: (space, _subject, data) => blueprintAvailability(space, data.docs.length, data.mockups.length, 'No documents yet'),
+  create: (subject, data) => only(docChoices(subject, data)),
+  choices: docChoices,
+  choiceGroup: (surface, data) => groupDocs(data.docs.filter((d) => d.id === surface.docId))[0]?.kind.label ?? 'Document',
   render: (surface, ctx) => <DocSurface docId={surface.docId} ctx={ctx} />,
 };
 
@@ -144,8 +180,9 @@ const mockup: PanelKind<'mockup'> = {
   icon: Frame,
   shortcutKey: 'M',
   title: (surface, data) => data.mockups.find((m) => m.id === surface.mockupId)?.title ?? 'Mockup',
-  availability: () => 'hidden',
-  create: () => null,
+  availability: (space, _subject, data) => blueprintAvailability(space, data.mockups.length, data.docs.length, 'No mockups yet'),
+  create: (subject, data) => only(mockupChoices(subject, data)),
+  choices: mockupChoices,
   render: (surface, ctx) => <MockupSurface mockupId={surface.mockupId} ctx={ctx} />,
 };
 
@@ -182,7 +219,7 @@ const session: PanelKind<'session'> = {
  * Every kind, in launcher order. Widened to `PanelKind` for the generic panel code: an entry is only ever
  * handed surfaces of its own kind (see `kindOf`).
  */
-export const PANEL_KINDS = [scope, spec, session, doc, mockup] as unknown as PanelKind[];
+export const PANEL_KINDS = [scope, spec, sideChat, session, doc, mockup] as unknown as PanelKind[];
 
 const BY_KIND = Object.fromEntries(PANEL_KINDS.map((k) => [k.kind, k])) as Record<SurfaceKind, PanelKind>;
 
@@ -193,6 +230,10 @@ export function kindOf(surface: Surface): PanelKind {
 
 export function surfaceTitle(surface: Surface, data: PanelData): string {
   return kindOf(surface).title(surface, data);
+}
+
+export function choiceGroup(surface: Surface, data: PanelData): string | undefined {
+  return kindOf(surface).choiceGroup?.(surface, data);
 }
 
 export function choiceDetail(surface: Surface, data: PanelData): string | undefined {

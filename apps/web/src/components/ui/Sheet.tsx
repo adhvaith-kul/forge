@@ -13,7 +13,7 @@ export function Sheet({
   side,
   label,
   finalFocus,
-  className,
+  className = 'w-[calc(100%-3rem)] max-w-md',
   children,
 }: {
   open: boolean;
@@ -22,6 +22,7 @@ export function Sheet({
   label: string;
   /** Element that receives focus when the sheet closes (default: the element that opened it). */
   finalFocus?: RefObject<HTMLElement | null>;
+  /** Width and other overrides. */
   className?: string;
   children: ReactNode;
 }) {
@@ -34,7 +35,7 @@ export function Sheet({
             aria-label={label}
             finalFocus={finalFocus}
             className={cn(
-              'relative flex h-full min-h-0 w-[calc(100%-3rem)] max-w-md flex-col bg-[var(--sidebar)] text-[var(--ink)] shadow-[var(--shadow-pop)] outline-none',
+              'relative flex h-full min-h-0 flex-col bg-[var(--sidebar)] text-[var(--ink)] shadow-[var(--shadow-pop)] outline-none',
               'transition-[opacity,translate] duration-200 ease-in-out data-[starting-style]:opacity-0 data-[ending-style]:opacity-0',
               side === 'left'
                 ? 'border-r border-[var(--line)] data-[starting-style]:-translate-x-8 data-[ending-style]:-translate-x-8'
