@@ -46,7 +46,8 @@ export interface RepoInspection {
   exists: boolean;
   isGitRepo: boolean;
   currentBranch: string | null;
-  defaultBranch: string;
+  branches: string[];
+  defaultBranch: string | null;
   remoteUrl: string | null;
   githubRepo: string | null;
   dirty: boolean;
@@ -124,7 +125,7 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ repoPath }),
     }),
-  createProject: (input: { name: string; description?: string; repoPath: string; githubRepo?: string | null }) =>
+  createProject: (input: { name: string; description?: string; repoPath: string; githubRepo?: string | null; settings?: Partial<ProjectSettings> }) =>
     request<{ project: Project }>('/api/projects', { method: 'POST', body: JSON.stringify(input) }),
   updateProject: (id: string, patch: ProjectPatch) =>
     request<{ project: Project }>(`/api/projects/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }),

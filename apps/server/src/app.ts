@@ -9,7 +9,7 @@ import { z } from 'zod';
 import { BlueprintWriter } from '#blueprint';
 import { BuildOrchestrator, playwrightBrowserCheck, PreviewManager, type MergeLimits, type PreviewTimeLimits } from '#build';
 import { ContextEngine } from '#context';
-import { GitHubClient, inspectRepo } from '#git';
+import { GitHubClient, inspectRepo, type RepoInspection } from '#git';
 import { DefaultRuntimeRegistry, type RuntimeRegistry } from '#runtime';
 import {
   BlueprintKindSchema,
@@ -22,6 +22,7 @@ import {
   PlanRevisionSchema,
   StudioMessageInputSchema,
   TaskTrackSchema,
+  type ProjectSettings,
   type ServerEvent,
   type Task,
 } from '#shared';
@@ -104,6 +105,14 @@ const ApprovePlanSchema = z
 const DiffQuerySchema = z.object({ patches: z.enum(['0', '1']).default('1') });
 
 const ArchitectureRunSchema = z.object({ secondOpinion: z.boolean().optional() }).strict();
+
+/** A project's base branch is one of the repo's; nothing is taken for it when the repo does not say which. */
+function assertBaseBranch(repo: RepoInspection, branch: unknown): void {
+  assert(repo.isGitRepo, 'REPO_UNAVAILABLE', 'The repository cannot be read, so its branches are not known');
+  assert(typeof branch === 'string' && branch !== '', 'BASE_BRANCH_REQUIRED', 'Choose the branch tasks start from and merge into');
+  const there = repo.branches.length === 0 ? branch === repo.currentBranch : repo.branches.includes(branch);
+  assert(there, 'BASE_BRANCH_MISSING', `There is no branch "${branch}" in this repository`);
+}
 
 export interface CreateAppOptions {
   dbPath?: string;
@@ -347,16 +356,18 @@ export function createApp(opts: CreateAppOptions = {}) {
       githubRepo?: string | null;
       icon?: string;
       color?: string;
-      settings?: Record<string, unknown>;
+      settings?: Partial<ProjectSettings>;
     };
     assertProjectSettings(body.settings);
     const inspection = await inspectRepo(body.repoPath);
+    const defaultBranch = body.settings?.defaultBranch ?? inspection.defaultBranch;
+    if (inspection.isGitRepo) assertBaseBranch(inspection, defaultBranch);
     const project = store.createProject({
       ...body,
       githubRepo: body.githubRepo ?? inspection.githubRepo,
       settings: {
-        defaultBranch: inspection.defaultBranch,
         ...(body.settings ?? {}),
+        ...(defaultBranch === null ? {} : { defaultBranch }),
       },
     });
     try {
@@ -380,6 +391,11 @@ export function createApp(opts: CreateAppOptions = {}) {
   app.patch('/api/projects/:id', async (c) => {
     const patch = await c.req.json();
     assertProjectSettings(patch?.settings);
+    const now = store.getProject(c.req.param('id'));
+    const defaultBranch = patch?.settings?.defaultBranch;
+    if (now && defaultBranch !== undefined && defaultBranch !== now.settings.defaultBranch) {
+      assertBaseBranch(await inspectRepo(patch.repoPath ?? now.repoPath), defaultBranch);
+    }
     const project = store.updateProject(c.req.param('id'), patch);
     if (!project) return c.json({ error: 'Project not found' }, 404);
     broadcast({ type: 'project.updated', projectId: project.id });

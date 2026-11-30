@@ -59,7 +59,10 @@ export function Select<V extends string>({
           className,
         )}
       >
-        <BaseSelect.Value placeholder={placeholder} className="min-w-0 truncate data-[placeholder]:text-[var(--ink-3)]" />
+        {/* Base UI takes an empty value for none; here it can be an option of its own ("Default"). */}
+        <BaseSelect.Value className="min-w-0 truncate">
+          {(shown: V | null) => items.find((i) => i.value === shown)?.label ?? <span className="text-[var(--ink-3)]">{placeholder}</span>}
+        </BaseSelect.Value>
         <BaseSelect.Icon className="flex shrink-0 text-[var(--ink-3)] transition-transform duration-150 group-data-[popup-open]:rotate-180">
           <ChevronDown className="size-3.5" />
         </BaseSelect.Icon>
