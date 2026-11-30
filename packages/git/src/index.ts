@@ -11,12 +11,6 @@ export {
   revParse,
   mergeBranchLocally,
   WORKTREES_DIRNAME,
-  getChangedFiles,
-  getUnifiedDiff,
-  getBranchDiffFiles,
-  getCommitDiffFiles,
-  parseUnifiedDiff,
-  type DiffFileEntry,
   commitWorktreeChanges,
   pushBranch,
   detectFileOverlaps,
@@ -33,4 +27,5 @@ export {
   writeBlueprintFile,
 } from './blueprint-sync.ts';
 export { assertRealPathInside, assertSafeRelativeDir, isWithin, realpathOfPossiblyMissing } from './paths.ts';
+export { DiffReader, parseUnifiedDiff, readBranchDiff, renderCommitDiff } from './commit-diff.ts';
 export { excerptOf, patchLines, type PatchLines } from './diff-lines.ts';

@@ -9,8 +9,11 @@ import {
   TASK_EVENT_LIMITS,
   assertMemoryWithinCap,
   clipText,
+  commitDiffText,
   reviewCommentLine,
+  type CommitDiff,
   type ContextSnapshot,
+  type DiffPair,
   type Diffmap,
   type InboxItem,
   type InboxPayload,
@@ -30,13 +33,12 @@ import {
   commitWorktreeChanges,
   createTaskWorktree,
   detectFileOverlaps,
-  getChangedFiles,
   getMergeBase,
-  getUnifiedDiff,
   inspectRepo,
   mergeBranchLocally,
   pushBranch,
   removeTaskWorktree,
+  renderCommitDiff,
   resolveTaskWorktreePath,
   revParse,
   writeBlueprintToRepo,
@@ -66,6 +68,7 @@ const RUNNABLE_STATUSES: ReadonlySet<TaskStatus> = new Set<TaskStatus>(['ready',
 /** A task in one of these statuses has a build in flight. */
 const IN_FLIGHT_STATUSES: ReadonlySet<TaskStatus> = new Set<TaskStatus>(['building', 'verifying', 'reviewing']);
 const MAX_DECISION_OPTIONS = 6;
+const NOT_STARTED = 'The worker did not start; the feedback was not delivered';
 const DEFAULT_MEMORY_DOC = '# Project Memory & Conventions\n';
 
 export interface BuildHooks {
@@ -229,13 +232,16 @@ export class BuildOrchestrator {
 
   /**
    * In-memory build locks do not survive a restart. Any task persisted mid-build is moved to
-   * `blocked` with an explicit reason so it can be re-run instead of stranding forever.
+   * `blocked` with an explicit reason so it can be re-run instead of stranding forever. Feedback that was being
+   * sent to a worker is returned.
    */
   recoverInterruptedTasks(): string[] {
     const recovered: string[] = [];
     for (const project of this.store.listProjects()) {
       for (const task of this.store.listTasks(project.id)) {
-        if (!IN_FLIGHT_STATUSES.has(task.status) || this.activeRuns.has(task.id)) continue;
+        if (this.activeRuns.has(task.id)) continue;
+        this.returnFeedback(task.id, 'The server ended before the worker showed any activity; the feedback was not delivered');
+        if (!IN_FLIGHT_STATUSES.has(task.status)) continue;
         const reason = `Interrupted while ${task.status} (server restarted). Run the task again.`;
         this.store.updateTask(task.id, { status: 'blocked', blockedReason: reason });
         this.recordEvent(task.id, { kind: 'failed', level: 'error', text: reason, data: { phase: task.status } });
@@ -244,6 +250,35 @@ export class BuildOrchestrator {
       }
     }
     return recovered;
+  }
+
+  /** The worker of `run` shows that it has its feedback: what was sent with it stays sent. */
+  private confirmFeedback(taskId: string, run: number): void {
+    this.store.transaction(() => {
+      const owed = this.store.getOwedFeedback(taskId);
+      if (!owed?.pending || owed.run !== run) return;
+      this.store.comments.confirmSent(owed.pending.comments.map((c) => c.id), run);
+      this.store.setOwedFeedback(taskId, { ...owed, pending: null });
+    });
+  }
+
+  /** Takes back a send that no worker confirmed: everything is as it was before it, and the feedback is still owed. */
+  private returnFeedback(taskId: string, why: string): void {
+    const returned = this.store.transaction(() => {
+      const owed = this.store.getOwedFeedback(taskId);
+      if (!owed?.pending) return null;
+      this.store.comments.returnSent(owed.pending.comments);
+      this.store.setOwedFeedback(taskId, { ...owed, run: owed.pending.run, pending: null });
+      return this.store.taskEvents.append(taskId, owed.run, {
+        kind: 'feedback_returned',
+        level: 'warn',
+        text: why,
+        data: { requestRun: owed.requestRun },
+      });
+    });
+    if (!returned) return;
+    this.emitEvent(returned);
+    this.hooks.onTaskUpdated?.(returned.projectId, taskId);
   }
 
   isTaskRunning(taskId: string): boolean {
@@ -369,6 +404,8 @@ export class BuildOrchestrator {
   private beginRun(task: Task, project: Project, request: RunRequest, inTx?: () => void): StartedRun {
     const worker = this.resolveRole(project.id, 'worker');
     const inboxId = request.reason === 'run' ? null : (request.item?.id ?? null);
+    // Only when an earlier run's send could not be taken back when its turn failed.
+    this.returnFeedback(task.id, NOT_STARTED);
     const { run, events, started } = this.store.transaction(() => {
       inTx?.();
       const run = this.store.taskEvents.latestRun(task.id) + 1;
@@ -391,7 +428,7 @@ export class BuildOrchestrator {
         }),
       );
       if (request.reason !== 'run') {
-        this.store.setOwedFeedback(task.id, { run, requestRun: run, reason: request.reason, inboxId, note: request.note?.trim() || null });
+        this.store.setOwedFeedback(task.id, { run, requestRun: run, reason: request.reason, inboxId, note: request.note?.trim() || null, pending: null });
       }
       return { run, events, started: this.store.updateTask(task.id, { status: 'building', blockedReason: null })! };
     });
@@ -466,7 +503,9 @@ export class BuildOrchestrator {
     let workCwd = project.repoPath;
     let branch = task.branch;
     let worktreePath = task.worktreePath;
-    let baseSha = project.settings.defaultBranch;
+    /** What the run's diff is measured against, and the worktree's head before the worker. Set with a worktree. */
+    let baseSha = '';
+    let startSha = '';
 
     if (repoInfo.isGitRepo) {
       const reused = await this.reusableWorktree(project.repoPath, task, repoInfo.defaultBranch);
@@ -475,6 +514,7 @@ export class BuildOrchestrator {
         workCwd = reused.worktreePath;
         worktreePath = reused.worktreePath;
         baseSha = reused.baseSha;
+        startSha = reused.headSha;
       } else {
         log(`Creating isolated git worktree from ${repoInfo.defaultBranch}...`);
         const wt = await createTaskWorktree(project.repoPath, task.id, repoInfo.defaultBranch);
@@ -482,6 +522,7 @@ export class BuildOrchestrator {
         branch = wt.branch;
         worktreePath = wt.worktreePath;
         baseSha = wt.baseSha;
+        startSha = wt.baseSha;
       }
     }
 
@@ -555,21 +596,26 @@ export class BuildOrchestrator {
         ? this.createMcpSession({ projectId: project.id, taskId: task.id, actor: `agent:worker:${task.id}` })
         : undefined;
     const commentIds = comments.map((c) => c.id);
-    let sent = false;
-    let workerActive = false;
+    /** Until the worker shows activity, or completes its turn, the send is pending; the turn over, nothing confirms it. */
+    let awaitingActivity = false;
+    const onActivity = () => {
+      if (!awaitingActivity) return;
+      this.confirmFeedback(task.id, active.run);
+      awaitingActivity = false;
+    };
     let workerRes: RuntimeTurnResult;
     try {
       const sentEvent = this.store.transaction(() => {
-        this.store.comments.markSent(commentIds, active.run, againFrom);
         if (!owed) return null;
-        this.store.setOwedFeedback(task.id, { ...owed, run: active.run });
+        const before = this.store.comments.markSent(commentIds, active.run, againFrom);
+        this.store.setOwedFeedback(task.id, { ...owed, run: active.run, pending: { run: owed.run, comments: before } });
         return this.store.taskEvents.append(task.id, active.run, {
           kind: 'feedback_sent',
           text: 'Feedback sent to the worker',
           data: { requestRun: owed.requestRun, inboxId: owed.inboxId, hasNote: owed.note !== null, commentIds },
         });
       });
-      sent = true;
+      awaitingActivity = owed !== null;
       active.commentsTaken = true;
       if (sentEvent) this.emitEvent(sentEvent);
       if (commentIds.length > 0) {
@@ -594,28 +640,20 @@ export class BuildOrchestrator {
           ...(workerTier === 'owned' ? createWorkspaceTools(workCwd) : []),
         ],
         onTextDelta: (delta) => {
-          workerActive = true;
+          if (delta.length > 0) onActivity();
           runLog.text(delta);
         },
         onToolEvent: (ev) => {
-          workerActive = true;
+          onActivity();
           runLog.tool(ev);
         },
       });
+      onActivity(); // a completed turn has read its feedback
     } catch (err) {
-      // A turn that ended before the worker wrote or called anything never started: nothing was sent.
-      if (owed && sent && !workerActive) {
-        const returned = this.store.transaction(() => {
-          this.store.comments.unmarkSent(commentIds, active.run);
-          return this.store.taskEvents.append(task.id, active.run, {
-            kind: 'feedback_returned',
-            level: 'warn',
-            text: 'The worker did not start; the feedback was not delivered',
-            data: { requestRun: owed.requestRun },
-          });
-        });
+      if (awaitingActivity) {
+        awaitingActivity = false;
         active.commentsTaken = false;
-        if (returned) this.emitEvent(returned);
+        this.returnFeedback(task.id, NOT_STARTED);
       }
       throw err;
     } finally {
@@ -650,30 +688,36 @@ export class BuildOrchestrator {
       meta: { scope: 'build_worker', taskId: task.id },
     });
 
-    // 3. Commit worktree changes & capture changed files + diff + the exact head that gets reviewed
+    // 3. Commit, and record the one diff that everything after this reads: the pair `baseSha..headSha`
     phase.current = 'commit';
-    let changedFiles: string[] = [];
-    let unifiedDiff = '';
-    let headSha: string | null = null;
-    let reviewedBase: string | null = null;
-    if (repoInfo.isGitRepo && worktreePath) {
-      const commitRes = await commitWorktreeChanges(worktreePath, `feat(${task.track}): ${task.title}`);
-      changedFiles = await getChangedFiles(worktreePath, baseSha);
-      unifiedDiff = await getUnifiedDiff(worktreePath, baseSha);
-      headSha = commitRes.sha;
-      reviewedBase = headSha === null ? null : baseSha;
+    const worktree = repoInfo.isGitRepo ? worktreePath : null;
+    const pair: DiffPair | null =
+      worktree === null ? null : { baseSha, headSha: (await commitWorktreeChanges(worktree, `feat(${task.track}): ${task.title}`)).sha };
+    let diff: CommitDiff = { files: [], truncated: false };
+    if (pair) diff = this.store.diffs.get(project.id, pair) ?? (await renderCommitDiff(project.repoPath, pair));
+    const headSha = pair?.headSha ?? null;
+    const changedFiles = diff.files.map((f) => f.path);
+    task = this.store.transaction(() => {
+      if (pair) diff = this.store.diffs.save(project.id, pair, diff);
+      const updated = this.store.updateTask(task.id, { status: 'verifying', changedFiles, headSha, baseSha: pair?.baseSha ?? null })!;
+      this.store.diffs.prune(project.id);
+      return updated;
+    });
+    let unifiedDiff = commitDiffText(diff);
+    if (headSha !== null) {
+      const committed = headSha !== startSha;
+      if (!committed) unifiedDiff = `(The worker changed nothing in this run; this is what was there before.)\n${unifiedDiff}`;
       runLog.write({
         kind: 'commit',
-        text: commitRes.committed ? `Commit ${commitRes.sha?.slice(0, 7) ?? ''} · ${changedFiles.length} file(s)` : 'No new commit',
-        data: { sha: commitRes.sha, committed: commitRes.committed, files: changedFiles.length },
+        text: committed ? `Commit ${headSha.slice(0, 7)} · ${changedFiles.length} file(s)` : `No changes · still ${headSha.slice(0, 7)}`,
+        data: { sha: headSha, committed, files: changedFiles.length },
       });
-      log(commitRes.committed ? `Committed ${changedFiles.length} file(s) at ${commitRes.sha?.slice(0, 7)}` : 'No new file changes committed.');
+      log(committed ? `Committed ${changedFiles.length} file(s) at ${headSha.slice(0, 7)}` : 'No new file changes committed.');
     }
+    this.hooks.onTaskUpdated?.(project.id, task.id);
 
     // 4. Verification Runner (commands vaulted in ContextVault)
     phase.current = 'verification';
-    task = this.store.updateTask(task.id, { status: 'verifying', changedFiles, headSha, baseSha: reviewedBase })!;
-    this.hooks.onTaskUpdated?.(project.id, task.id);
 
     const verifications: VerificationResult[] = project.settings.checkCommands.length > 0 && repoInfo.exists
       ? await runVerificationSuite({
@@ -954,13 +998,17 @@ export class BuildOrchestrator {
    * Reuse the task's existing worktree on retry/rework so the worker builds on its previous commits
    * (and pushes fast-forward to an already-open PR). Returns null when there is nothing to reuse.
    */
-  private async reusableWorktree(repoPath: string, task: Task, defaultBranch: string): Promise<{ worktreePath: string; baseSha: string } | null> {
+  private async reusableWorktree(
+    repoPath: string,
+    task: Task,
+    defaultBranch: string,
+  ): Promise<{ worktreePath: string; baseSha: string; headSha: string } | null> {
     if (!task.worktreePath || !task.branch || !fs.existsSync(task.worktreePath)) return null;
     const real = resolveTaskWorktreePath(repoPath, task.worktreePath);
     const [head, branchHead] = await Promise.all([revParse(real, 'HEAD'), revParse(real, task.branch)]);
     if (!head || head !== branchHead) return null;
     const baseSha = await getMergeBase(real, defaultBranch);
-    return baseSha ? { worktreePath: real, baseSha } : null;
+    return baseSha ? { worktreePath: real, baseSha, headSha: head } : null;
   }
 
   /** Close stale sign-offs/blockers for a task whose state just moved on (new run or merge). */
