@@ -32,6 +32,8 @@ export interface PullRequestSnapshot {
 }
 
 const SHA = /^[0-9a-f]{40}$/i;
+/** `gh api` would ask the host that is configured first; PRs are only opened on this one (see `parseGitHubSlug`). */
+const API = ['api', '--hostname', 'github.com'];
 const PR_QUERY =
   'query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){id state merged headRefOid baseRefName baseRef{target{oid}} isInMergeQueue isMergeQueueEnabled autoMergeRequest{enabledAt}}}}';
 const ENQUEUE = 'mutation($id:ID!,$head:GitObjectID!){enqueuePullRequest(input:{pullRequestId:$id,expectedHeadOid:$head}){mergeQueueEntry{id}}}';
@@ -149,7 +151,7 @@ export class GitHubClient {
 
   /** The PR as it is now. */
   async getPullRequest(cwd: string, prNumber: number): Promise<{ ok: true; pr: PullRequestSnapshot } | { ok: false; error: string }> {
-    const res = await gh(['api', 'graphql', '-F', 'owner={owner}', '-F', 'name={repo}', '-F', `number=${prNumber}`, '-f', `query=${PR_QUERY}`], { cwd });
+    const res = await gh([...API, 'graphql', '-F', 'owner={owner}', '-F', 'name={repo}', '-F', `number=${prNumber}`, '-f', `query=${PR_QUERY}`], { cwd });
     if (res.code !== 0) return { ok: false, error: failureOf(res) };
     const answer = PrAnswerSchema.safeParse(parseJson(res.stdout));
     const pr = answer.success ? answer.data.data.repository.pullRequest : null;
@@ -171,7 +173,7 @@ export class GitHubClient {
 
   /** Whether `commit` has `sha` in its history, on GitHub. */
   async containsCommit(cwd: string, commit: string, sha: string): Promise<{ ok: true; contained: boolean } | { ok: false; error: string }> {
-    const res = await gh(['api', '--include', `repos/{owner}/{repo}/compare/${commit}...${sha}`, '--jq', '.status'], { cwd });
+    const res = await gh([...API, '--include', `repos/{owner}/{repo}/compare/${commit}...${sha}`, '--jq', '.status'], { cwd });
     const answer = answerIn(res.stdout);
     if (answer?.status === 404) return { ok: true, contained: false }; // it does not have one of the two
     if (answer?.status !== 200 || res.code !== 0) return { ok: false, error: failureOf(res) };
@@ -185,12 +187,12 @@ export class GitHubClient {
    */
   mergeCommand(cwd: string, prNumber: number, headSha: string): GitCommand {
     assert(SHA.test(headSha), 'GIT_HEAD', `Invalid head commit "${headSha}"`);
-    return { bin: 'gh', args: ['api', '--include', '--method', 'PUT', `repos/{owner}/{repo}/pulls/${prNumber}/merge`, '-f', `sha=${headSha}`, '-f', 'merge_method=squash'], cwd };
+    return { bin: 'gh', args: [...API, '--include', '--method', 'PUT', `repos/{owner}/{repo}/pulls/${prNumber}/merge`, '-f', `sha=${headSha}`, '-f', 'merge_method=squash'], cwd };
   }
 
   /** The command that puts a PR into the merge queue of its base branch, exactly at `headSha`. */
   enqueueCommand(cwd: string, id: string, headSha: string): GitCommand {
     assert(SHA.test(headSha), 'GIT_HEAD', `Invalid head commit "${headSha}"`);
-    return { bin: 'gh', args: ['api', '--include', 'graphql', '-f', `id=${id}`, '-f', `head=${headSha}`, '-f', `query=${ENQUEUE}`], cwd };
+    return { bin: 'gh', args: [...API, '--include', 'graphql', '-f', `id=${id}`, '-f', `head=${headSha}`, '-f', `query=${ENQUEUE}`], cwd };
   }
 }

@@ -59,7 +59,8 @@ export interface MergeOptions {
   resolution?: MergeResolution | null;
 }
 
-type Outcome = { state: 'merged' } | { state: 'not_merged' | 'unknown'; why: string };
+/** `elsewhere`: it was merged, but not as this merge would have: at another commit, or into another branch. */
+type Outcome = { state: 'merged' } | { state: 'unknown'; why: string } | { state: 'not_merged'; why: string; elsewhere?: true };
 
 export interface TaskMergerDeps {
   store: Store;
@@ -329,6 +330,11 @@ export class TaskMerger {
     // "Success" can also mean that GitHub will merge it later.
     const now = await this.outcomeOf(project, task, { ...intent, accepted: true });
     if (now.state === 'merged') return this.settleMerged(task.id, intent);
+    if (now.state === 'not_merged' && now.elsewhere) {
+      const message = `${now.why}. Undo it there.`;
+      this.drop(task, intent, message, 'error');
+      assert(false, 'PR_MERGE_FAILED', message);
+    }
     const why = now.state === 'unknown' ? now.why : `GitHub accepted it, but PR #${prNumber} is not merged yet`;
     this.unknown(task, { ...intent, accepted: true }, why);
     this.assertKnown({ state: 'unknown', why });
@@ -398,7 +404,8 @@ export class TaskMerger {
     } else if (outcome.state === 'unknown') {
       this.unknown(task, intent, outcome.why);
     } else {
-      this.drop(task, intent, failure ?? `The merge of ${short(intent.headSha)} did not happen: ${outcome.why}`, 'warn');
+      const { why, elsewhere = false } = outcome;
+      this.drop(task, intent, elsewhere ? why : (failure ?? `The merge of ${short(intent.headSha)} did not happen: ${why}`), elsewhere ? 'error' : 'warn');
     }
     return outcome;
   }
@@ -425,9 +432,9 @@ export class TaskMerger {
     if (!seen.ok) return { state: 'unknown', why: `PR #${prNumber} could not be read: ${seen.error}` };
     const { pr } = seen;
     if (pr.state === 'MERGED') {
-      return pr.headSha.toLowerCase() === intent.headSha.toLowerCase()
-        ? { state: 'merged' }
-        : { state: 'not_merged', why: `PR #${prNumber} was merged at ${short(pr.headSha)}, not at the reviewed commit` };
+      const elsewhere = (why: string): Outcome => ({ state: 'not_merged', why: `PR #${prNumber} was merged ${why}`, elsewhere: true });
+      if (pr.headSha.toLowerCase() !== intent.headSha.toLowerCase()) return elsewhere(`at ${short(pr.headSha)}, not at the reviewed commit`);
+      return pr.baseBranch === intent.baseBranch ? { state: 'merged' } : elsewhere(`into ${pr.baseBranch}, not into ${intent.baseBranch}`);
     }
     // GitHub may have taken it on, whether the command got to say so or not. An older build's intent has neither, and keeps its rule.
     const taken = intent.accepted || intent.runner !== null;
