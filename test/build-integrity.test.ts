@@ -73,16 +73,16 @@ function recordingRuntime(opts: {
 class FakeGitHub extends GitHubClient {
   authenticated = true;
   prHead = 'a'.repeat(40);
-  state = 'OPEN';
-  mergeCalls: Array<{ prNumber: number; matchHeadCommit: string }> = [];
+  state: 'OPEN' | 'MERGED' = 'OPEN';
+  mergeCalls: Array<{ prNumber: number; headSha: string }> = [];
   override async isAuthenticated() {
     return this.authenticated ? { available: true } : { available: false, reason: 'not logged in' };
   }
-  override async getPullRequestHead() {
-    return { ok: true, headSha: this.prHead, baseBranch: 'main', state: this.state };
+  override async getPullRequest() {
+    return { ok: true as const, pr: { id: 'PR_1', state: this.state, headSha: this.prHead, baseBranch: 'main', baseSha: 'f'.repeat(40), queued: false, hasQueue: false, autoMerge: false } };
   }
-  override mergeCommand(cwd: string, prNumber: number, _m: 'squash' | 'merge' | 'rebase', opts: { matchHeadCommit: string }): GitCommand {
-    this.mergeCalls.push({ prNumber, matchHeadCommit: opts.matchHeadCommit });
+  override mergeCommand(cwd: string, prNumber: number, headSha: string): GitCommand {
+    this.mergeCalls.push({ prNumber, headSha });
     this.state = 'MERGED';
     return { bin: 'git', args: ['--version'], cwd };
   }
@@ -333,11 +333,11 @@ test('mergeTask: status guard, gh auth/head-commit enforcement, never deletes th
     store.updateTask(noPr.id, { status: 'pr_open', headSha: reviewed });
     await assert.rejects(build.mergeTask(noPr.id, { headSha: reviewed }), /PR_MISSING/);
 
-    // Happy path pins --match-head-commit to the reviewed sha.
+    // Happy path names the reviewed sha to GitHub.
     github.prHead = reviewed;
     const merged = await build.mergeTask(task.id, { headSha: reviewed });
     assert.equal(merged.status, 'merged');
-    assert.deepEqual(github.mergeCalls, [{ prNumber: 7, matchHeadCommit: reviewed }]);
+    assert.deepEqual(github.mergeCalls, [{ prNumber: 7, headSha: reviewed }]);
     assert.equal(fs.existsSync(wt.worktreePath), false);
   } finally {
     fs.rmSync(repo, { recursive: true, force: true });

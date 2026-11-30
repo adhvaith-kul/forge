@@ -4,11 +4,11 @@
  *
  * Nothing runs before the server says "go": until then it ends when the channel closes. From then on the command is
  * finished even when the server is gone, and this process lives until it is the only one left in its group. So as long
- * as anything that can still merge is alive, so is something with this process's group id. It ends the group only when
- * it is told to ("end", or a signal): SIGTERM to the group, a grace period, then SIGKILL.
+ * as anything that can still merge is alive, so is something with this process's group id. It ends the group only past
+ * the time it was given, or on a signal: SIGTERM to the group, a grace period, then SIGKILL.
  */
 import { execFile, spawn } from 'node:child_process';
-import type { MergeCommand, RunnerCommand, RunnerReport } from './merge-process.ts';
+import type { MergeCheck, MergeCommand, MergeUnmet, RunnerCommand, RunnerReport } from './merge-process.ts';
 
 const POLL_MS = 50;
 const PS_TIMEOUT_MS = 5_000;
@@ -91,7 +91,23 @@ function report(message: RunnerReport): Promise<void> {
   });
 }
 
-async function go({ command, cleanup }: Extract<RunnerCommand, { type: 'go' }>): Promise<void> {
+async function firstUnmet(checks: MergeCheck[]): Promise<MergeUnmet | null> {
+  for (const [index, { command, equals }] of checks.entries()) {
+    const found = await exec(command);
+    const printed = found.stdout.trim();
+    if (found.code !== 0 || printed !== equals) return { index, code: found.code, said: found.stderr.trim() || printed };
+  }
+  return null;
+}
+
+async function go({ checks, command, cleanup, timeoutMs, graceMs }: RunnerCommand): Promise<void> {
+  setTimeout(() => end(graceMs), timeoutMs);
+  const unmet = await firstUnmet(checks);
+  if (unmet !== null || ending) {
+    await untilAlone();
+    await report({ type: 'done', code: null, stdout: '', stderr: '', ended: ending, unmet });
+    process.exit(0);
+  }
   const result = await exec(command);
   // Everything it started is gone: nothing can merge any more.
   await untilAlone();
@@ -101,7 +117,7 @@ async function go({ command, cleanup }: Extract<RunnerCommand, { type: 'go' }>):
     if (found.code === 0 && found.stdout.trim() === cleanup.equals) await exec(cleanup.command);
     await untilAlone();
   }
-  await report({ type: 'done', ...result, ended: ending });
+  await report({ type: 'done', ...result, ended: ending, unmet: null });
   process.exit(0);
 }
 
@@ -118,12 +134,9 @@ process.on('disconnect', () => {
   if (!going) process.exit(0);
 });
 process.on('message', (message) => {
-  const command = message as RunnerCommand;
-  if (command.type === 'end') end(command.graceMs);
-  else if (!going && !ending) {
-    going = true;
-    void go(command);
-  }
+  if (going || ending) return;
+  going = true;
+  void go(message as RunnerCommand);
 });
 // Not started by `MergeProcess`, or the server is already gone.
 if (!process.connected) process.exit(0);

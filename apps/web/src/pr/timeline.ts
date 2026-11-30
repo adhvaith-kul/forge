@@ -179,7 +179,7 @@ function eventRow(
         actor: 'system',
         sentence: 'did not merge the change',
         detail: event.data.headSha.slice(0, 7),
-        tone: 'warn',
+        tone: event.level === 'error' ? 'bad' : 'warn',
         body: event.text ? { type: 'text', text: event.text } : null,
       });
     case 'worktree_kept':
