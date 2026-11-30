@@ -6,8 +6,26 @@ const COLLAPSE_LINES = 500;
 /** Split view needs a diff at least this wide. */
 export const SPLIT_MIN_WIDTH = 900;
 
-export function startsCollapsed(file: Pick<TaskDiffFile, 'additions' | 'deletions'>): boolean {
-  return file.additions + file.deletions > COLLAPSE_LINES;
+export function startsCollapsed(file: TaskDiffFile): boolean {
+  return fileNote(file) === null && file.additions + file.deletions > COLLAPSE_LINES;
+}
+
+/** What stands in the place of a file's lines when there are none to show (or to comment on). */
+export function fileNote(file: Pick<TaskDiffFile, 'binary' | 'tooLarge' | 'additions' | 'deletions'>): string | null {
+  if (file.binary) return 'Binary file';
+  if (file.tooLarge) return 'Too large to show';
+  return file.additions + file.deletions === 0 ? 'No lines changed' : null;
+}
+
+/** `3 files`; `2000+ files` when more changed than are listed. */
+export function filesLabel(diff: Pick<TaskDiff, 'files' | 'truncated'>): string {
+  const n = diff.files.length;
+  return `${n}${diff.truncated ? '+' : ''} file${n === 1 && !diff.truncated ? '' : 's'}`;
+}
+
+/** A renamed or copied file as `old → new`. */
+export function pathLabel(file: Pick<TaskDiffFile, 'path' | 'oldPath'>): string {
+  return file.oldPath === null ? file.path : `${file.oldPath} → ${file.path}`;
 }
 
 /** Whether the shown diff is (still) the task's. A pair of commits never changes, so its diff is never loaded twice. */

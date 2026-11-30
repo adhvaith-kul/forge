@@ -18,7 +18,13 @@ export type TimelineBody =
   | { readonly type: 'text'; readonly text: string }
   | { readonly type: 'checks'; readonly checks: ReadonlyArray<{ command: string; state: CheckState; summary: string }> }
   | { readonly type: 'review'; readonly review: ReviewVerdict }
-  | { readonly type: 'changes'; readonly note: string | null; readonly comments: readonly ReviewComment[] }
+  | {
+      readonly type: 'changes';
+      readonly note: string | null;
+      readonly comments: readonly ReviewComment[];
+      /** Every time it was sent, the worker did not get it. */
+      readonly undelivered: boolean;
+    }
   | { readonly type: 'comment'; readonly comment: ReviewComment }
   | { readonly type: 'outcome'; readonly title: string; readonly outcome: Outcome | null };
 
@@ -106,7 +112,7 @@ function eventRow(
   event: TaskEvent,
   task: Task,
   items: ReadonlyMap<string, InboxItem>,
-  requested: (run: number) => ReviewComment[],
+  requested: (run: number) => { comments: ReviewComment[]; undelivered: boolean },
 ): TimelineRow | null {
   const base = { key: event.id, at: event.at };
   switch (event.kind) {
@@ -156,14 +162,14 @@ function eventRow(
       return itemRow(event.id, event.at, event.data.itemKind, event.text, items.get(event.data.inboxId));
     case 'changes_requested': {
       const item = event.data.inboxId === null ? undefined : items.get(event.data.inboxId);
-      const comments = requested(event.run);
+      const { comments, undelivered } = requested(event.run);
       return row({
         ...base,
         kind: 'changes',
         actor: item?.resolvedBy ?? 'human:local',
         sentence: `requested changes${comments.length > 0 ? ` · ${plural(comments.length, 'comment')}` : ''}`,
         tone: 'warn',
-        body: event.data.note !== null || comments.length > 0 ? { type: 'changes', note: event.data.note, comments } : null,
+        body: event.data.note !== null || comments.length > 0 || undelivered ? { type: 'changes', note: event.data.note, comments, undelivered } : null,
       });
     }
     case 'failed':
@@ -220,10 +226,14 @@ export function buildTimeline(
       .map((i) => [i.id, i]),
   );
   const byId = new Map(comments.map((c) => [c.id, c]));
-  /** The comments the request of `run` sent, also when a later run had to send them again. */
-  const requested = (run: number): ReviewComment[] => {
-    const ids = new Set(events.flatMap((e) => (e.kind === 'feedback_sent' && e.data.requestRun === run ? e.data.commentIds : [])));
-    return [...ids].map((id) => byId.get(id)).filter((c) => c !== undefined);
+  const returned = new Set(events.flatMap((e) => (e.kind === 'feedback_returned' ? [e.run] : [])));
+  /** The comments the request of `run` sent, also when a later run had to send them again; what it tried to send until one did. */
+  const requested = (run: number) => {
+    const sends = events.flatMap((e) => (e.kind === 'feedback_sent' && e.data.requestRun === run ? [{ run: e.run, ids: e.data.commentIds }] : []));
+    const delivered = sends.filter((s) => !returned.has(s.run));
+    const undelivered = sends.length > 0 && delivered.length === 0;
+    const ids = new Set((undelivered ? sends : delivered).flatMap((s) => s.ids));
+    return { comments: [...ids].map((id) => byId.get(id)).filter((c) => c !== undefined), undelivered };
   };
 
   for (let i = 0; i < events.length; i++) {

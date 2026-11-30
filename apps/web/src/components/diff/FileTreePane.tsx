@@ -1,10 +1,10 @@
 // Adapted from T3 Code (MIT, Copyright (c) 2026 T3 Tools Inc.): apps/web/src/components/diffs/DiffFileTree.tsx
 import { useEffect, useLayoutEffect, useMemo, useRef, type CSSProperties } from 'react';
 import { FileTree, useFileTree } from '@pierre/trees/react';
+import type { TaskDiffFile } from '../../api.ts';
 import { treePaths } from '../../pr/fileTree.ts';
-import { fileChange } from '../../pr/patch.ts';
 import { useColorMode } from '../useColorMode.ts';
-import type { DiffFile } from './DiffFiles.tsx';
+import type { ShownFile } from './readDiff.ts';
 
 const TREE_CSS = `
   :host {
@@ -23,11 +23,21 @@ const TREE_CSS = `
   button[data-type='item'], button[data-type='item']::before { border-radius: 6px; }
 `;
 
+/** What the tree marks a file with. */
+const TREE_STATUS = {
+  added: 'added',
+  deleted: 'deleted',
+  modified: 'modified',
+  renamed: 'renamed',
+  copied: 'added',
+  type_changed: 'modified',
+} as const satisfies Record<TaskDiffFile['status'], string>;
+
 /** The changed files as a tree; picking one goes to it. */
-export function FileTreePane({ files, onPick }: { files: readonly DiffFile[]; onPick: (path: string) => void }) {
+export function FileTreePane({ files, onPick }: { files: readonly ShownFile[]; onPick: (path: string) => void }) {
   const mode = useColorMode();
   const tree = useMemo(() => treePaths(files.map((f) => f.file.path)), [files]);
-  const status = useMemo(() => files.map((f) => ({ path: tree.toTree(f.file.path), status: fileChange(f.patch) })), [files, tree]);
+  const status = useMemo(() => files.map((f) => ({ path: tree.toTree(f.file.path), status: TREE_STATUS[f.file.status] })), [files, tree]);
   const latest = useRef({ tree, onPick });
   useLayoutEffect(() => {
     latest.current = { tree, onPick };

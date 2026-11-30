@@ -51,6 +51,7 @@ export default function LogSurface({ taskId }: { taskId: string }) {
       {log.error !== null && <LoadFailed className="m-3 mb-0" message={log.error} onRetry={() => void taskLogs.retry(taskId)} />}
       <div
         ref={scrollRef}
+        data-panel-scroll="end"
         role="log"
         aria-label="Run log"
         tabIndex={0}

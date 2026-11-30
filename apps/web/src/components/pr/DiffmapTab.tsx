@@ -4,7 +4,7 @@ import { ArrowRight, Boxes, Database, FlaskConical, Layout, Plug, Settings2, typ
 import type { Diffmap, Task } from '#shared';
 import type { TaskDiff, TaskDiffFile } from '../../api.ts';
 import { diffs, taskPages, useFold } from '../../pr/data.ts';
-import { startsCollapsed } from '../../pr/diff.ts';
+import { fileNote, pathLabel, startsCollapsed } from '../../pr/diff.ts';
 import { hunksIn, parseFilePatch } from '../../pr/patch.ts';
 import type { Loaded } from '../../shell/keyedLoads.ts';
 import type { PrTarget, TaskPage } from '../../shell/taskPages.ts';
@@ -79,7 +79,8 @@ function DiffmapTab({
     if (e.defaultPrevented || e.isComposing || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
     const key = e.key.toLowerCase();
     const here = scrollRef.current;
-    if ((key !== 'j' && key !== 'k') || !here || isTextEntry(document.activeElement) || overlayOpen(here)) return;
+    // Under a maximized panel it is still mounted, but not what is looked at.
+    if ((key !== 'j' && key !== 'k') || !here || here.closest('[inert]') || isTextEntry(document.activeElement) || overlayOpen(here)) return;
     e.preventDefault();
     select(stops[at + (key === 'j' ? 1 : -1)]);
   });
@@ -183,16 +184,17 @@ function StopFileBlock({
   const { path, startLine, endLine, reason } = stopFile;
   const range = startLine === undefined ? null : { start: startLine, end: endLine ?? startLine };
   const file = diff?.files.find((f) => f.path === path);
+  const label = file ? pathLabel(file) : path;
   return (
     <div className="overflow-clip rounded-lg border border-[var(--line)]">
       <div className="flex min-h-9 items-center gap-2 border-b border-[var(--line)] bg-[var(--surface)] px-3 py-1 text-xs">
         <FileIcon path={path} />
-        <span className="min-w-0 truncate font-mono text-[12px] text-[var(--ink)]" title={path}>
-          {path}
+        <span className="min-w-0 truncate font-mono text-[12px] text-[var(--ink)]" title={label}>
+          {label}
           {range && <span className="text-[var(--ink-3)]"> · L{range.start === range.end ? range.start : `${range.start}–${range.end}`}</span>}
         </span>
         <span className="ml-auto flex shrink-0 items-center gap-2">
-          {file && <DiffCounts additions={file.additions} deletions={file.deletions} className="text-[11px]" />}
+          {file && file.additions + file.deletions > 0 && <DiffCounts additions={file.additions} deletions={file.deletions} className="text-[11px]" />}
           {file && hasCode && (
             <Button variant="ghost" size="sm" onClick={() => onGoTo({ tab: 'code', file: path, side: 'additions', line: range?.start ?? null })}>
               Open in Code
@@ -205,20 +207,24 @@ function StopFileBlock({
       {file ? (
         <Hunks pageKey={pageKey} file={file} range={range} of={diff!} />
       ) : (
-        !failed && <p className="border-t border-[var(--line)] px-3 py-2 text-xs text-[var(--ink-3)]">{diff === null ? 'Loading the diff…' : 'Not changed in this branch'}</p>
+        !failed && <p className="border-t border-[var(--line)] px-3 py-2 text-xs text-[var(--ink-3)]">{diff === null ? 'Loading the diff…' : diff.truncated ? 'Not among the listed files' : 'Not changed in this branch'}</p>
       )}
     </div>
   );
 }
+
+/** Excerpts are not virtualized, as Code is. */
+const MAX_ROWS = 2_000;
 
 /** The file's hunks showing any line of `range`; the whole diff without one. A large one opens on request, as in Code. */
 function Hunks({ pageKey, file, range, of }: { pageKey: string; file: TaskDiffFile; range: { start: number; end: number } | null; of: TaskDiff }) {
   const [open, setOpen] = useFold(pageKey, `stop:${file.path}`, !startsCollapsed(file));
   const { start, end } = range ?? { start: 0, end: 0 };
   const patch = useMemo(() => (start === 0 ? file.patch : hunksIn(parseFilePatch(file.patch), start, end)), [file, start, end]);
-  if (patch === null) {
-    return <p className="border-t border-[var(--line)] px-3 py-2 text-xs text-[var(--ink-3)]">No change in {start === end ? `line ${start}` : `lines ${start}–${end}`}</p>;
-  }
+  const note =
+    fileNote(file) ??
+    (patch === null ? `No change in ${start === end ? `line ${start}` : `lines ${start}–${end}`}` : patch.split('\n').length > MAX_ROWS ? 'Too long to show here' : null);
+  if (patch === null || note !== null) return <p className="border-t border-[var(--line)] px-3 py-2 text-xs text-[var(--ink-3)]">{note}</p>;
   if (!open) {
     return (
       <div className="border-t border-[var(--line)] px-3 py-2">
@@ -231,7 +237,7 @@ function Hunks({ pageKey, file, range, of }: { pageKey: string; file: TaskDiffFi
   const version = of.commentable ? `${of.baseSha}..${of.headSha}` : `${file.patch.length}`;
   return (
     <div className="border-t border-[var(--line)]">
-      <DiffExcerpt path={file.path} patch={patch} cacheKey={`${version} ${file.path} ${start}-${end}`} />
+      <DiffExcerpt file={file} patch={patch} cacheKey={`${version} ${file.path} ${start}-${end}`} />
     </div>
   );
 }

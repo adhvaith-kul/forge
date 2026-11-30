@@ -192,6 +192,7 @@ function Body({ body, shown, hasCode, onGoTo }: { body: TimelineBody; shown: Sho
       return (
         <Quote>
           {body.note !== null && <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{body.note}</p>}
+          {body.undelivered && <p className="text-[var(--draft)]">Not delivered: the worker did not start</p>}
           {body.comments.map((c) => (
             <CommentLine key={c.id} comment={c} shown={shown} onGoTo={onGoTo} />
           ))}

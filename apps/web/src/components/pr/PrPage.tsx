@@ -1,7 +1,8 @@
 // Adapted from T3 Code (MIT, Copyright (c) 2026 T3 Tools Inc.): apps/web/src/components/pullRequest/PullRequestDetailPanel.tsx
-import { Suspense, lazy, useCallback, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { Suspense, lazy, useCallback, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import type { InboxItem, Project, Task } from '#shared';
 import { overlaps as overlapLoads, taskPages, useComments, useLoad, useTaskDiff, useTaskLog } from '../../pr/data.ts';
+import { filesLabel } from '../../pr/diff.ts';
 import { overlapsOf, tabStates } from '../../pr/page.ts';
 import { fileTree, usePref } from '../../pr/prefs.ts';
 import { logSurface, previewSurface, sessionSurface } from '../../panel/panelState.ts';
@@ -15,9 +16,13 @@ import { SummaryTab } from './SummaryTab.tsx';
 import { TabBoundary } from './TabBoundary.tsx';
 import { ChecksStatus, CodeTools, TimelineOrderToggle } from './TabTools.tsx';
 import { TimelineTab } from './TimelineTab.tsx';
+import { useElementWidth } from './useElementWidth.ts';
 
 const CodeTab = lazy(() => import('../diff/CodeTab.tsx'));
 const DiffmapTab = lazy(() => import('./DiffmapTab.tsx'));
+
+/** Below this a panel's diff would be too narrow beside its tree. */
+const PANEL_TREE_MIN_WIDTH = 768;
 
 const TAB_ORDER: readonly PrTab[] = ['summary', 'diffmap', 'timeline', 'code'];
 
@@ -61,8 +66,10 @@ export function PrPage({
   const overlaps = useMemo(() => overlapsOf(task.id, shared.value ?? []), [task.id, shared.value]);
   const closeTree = useCallback(() => setTreeSheet(false), []);
   const goTo = useCallback((to: PrTarget) => taskPages.goTo(pageKey, to), [pageKey]);
-  /** The file tree is beside the diff only on the page, where there is room for both. */
-  const treeInline = useLarge() && variant === 'page';
+  const pageRef = useRef<HTMLDivElement>(null);
+  const width = useElementWidth(pageRef);
+  /** Whether there is room for the file tree beside the diff; a panel has it when it is wide or maximized. */
+  const treeInline = useLarge() && (variant === 'page' || (width !== null && width >= PANEL_TREE_MIN_WIDTH));
 
   const tabs: Record<PrTab, () => ReactNode> = {
     summary: () => <SummaryTab task={task} pageKey={pageKey} active={active === 'summary'} page={page} comments={comments} shown={diff.value} overlaps={overlaps} onGoTo={goTo} />,
@@ -97,7 +104,7 @@ export function PrPage({
   };
 
   return (
-    <div className="flex h-full min-h-0 flex-1 flex-col">
+    <div ref={pageRef} className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
       <PrHeader
         task={task}
         project={project}
@@ -136,7 +143,7 @@ export function PrPage({
         {active === 'timeline' && <TimelineOrderToggle />}
         {active === 'code' && (
           <CodeTools
-            files={diff.value?.files.length ?? null}
+            files={diff.value && filesLabel(diff.value)}
             width={codeWidth}
             treeOpen={treeInline ? treeOpen : treeSheet}
             onToggleTree={() => (treeInline ? fileTree.set(treeOpen ? 'closed' : 'open') : setTreeSheet((o) => !o))}

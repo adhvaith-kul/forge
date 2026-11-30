@@ -1,11 +1,12 @@
 // Adapted from T3 Code (MIT, Copyright (c) 2026 T3 Tools Inc.): apps/web/src/components/diffs/AnnotatableCodeView.tsx
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type KeyboardEvent, type Ref } from 'react';
-import type { CodeViewDiffItem, DiffLineAnnotation, FileDiffMetadata, SelectedLineRange } from '@pierre/diffs';
+import type { CodeViewDiffItem, DiffLineAnnotation, SelectedLineRange } from '@pierre/diffs';
 import { CodeView, type CodeViewHandle } from '@pierre/diffs/react';
 import type { ReviewComment } from '#shared';
-import type { TaskDiff, TaskDiffFile } from '../../api.ts';
+import type { TaskDiff } from '../../api.ts';
 import { commentDrafts } from '../../pr/data.ts';
-import { commentLines, excerptOf, type LinePoint, type ParsedPatch } from '../../pr/patch.ts';
+import { fileNote } from '../../pr/diff.ts';
+import { commentLines, excerptOf, type LinePoint } from '../../pr/patch.ts';
 import { draftKey, type CommentDraft } from '../../shell/commentDrafts.ts';
 import { openEditor } from '../pr/editorFocus.ts';
 import { useKeptScroll } from '../pr/useKeptScroll.ts';
@@ -15,13 +16,7 @@ import { DIFF_METRICS, baseDiffOptions } from './diffOptions.ts';
 import { FileHeader } from './FileHeader.tsx';
 import { cellOf, findCell, leavePlusToPointer, nextCell, pointOf, prepareCells } from './lineCells.ts';
 import { LineThread } from './LineThread.tsx';
-
-/** One file of the shown diff, read once. */
-export interface DiffFile {
-  readonly file: TaskDiffFile;
-  readonly patch: ParsedPatch;
-  readonly meta: FileDiffMetadata;
-}
+import type { ShownFile } from './readDiff.ts';
 
 /** The comments and drafts under one line. */
 interface Thread {
@@ -44,6 +39,9 @@ interface Selection {
 
 /** How long a line someone was sent to stays marked. */
 const MARK_MS = 2_500;
+
+/** The annotation that says why a file has no lines. */
+const NOTE = 'note';
 
 const threadKey = (side: string, line: number) => `${side}:${line}`;
 
@@ -89,7 +87,7 @@ export function DiffFiles({
   /** Its tab is shown. */
   active: boolean;
   diff: TaskDiff;
-  files: readonly DiffFile[];
+  files: readonly ShownFile[];
   /** Comments on exactly this diff. */
   comments: readonly ReviewComment[];
   /** Drafts whose lines this diff has. */
@@ -116,8 +114,9 @@ export function DiffFiles({
   const byPath = useMemo(() => new Map(files.map((f) => [f.file.path, f])), [files]);
   const threads = useMemo(() => threadsOf(comments, drafts), [comments, drafts]);
 
-  const items: CodeViewDiffItem<ThreadRef>[] = files.map(({ file, meta }) => {
-    const id = file.path;
+  const items: CodeViewDiffItem<ThreadRef>[] = files.map((shown) => {
+    const id = shown.file.path;
+    const note = fileNote(shown.file) !== null;
     const order = (key: string) => {
       const of = `${id}\n${key}`;
       if (!counters.order.has(of)) counters.order.set(of, counters.order.size);
@@ -127,12 +126,14 @@ export function DiffFiles({
     const annotations: DiffLineAnnotation<ThreadRef>[] = [...(threads.get(id)?.entries() ?? [])]
       .sort(([a], [b]) => order(a) - order(b))
       .map(([key, t]) => ({ side: t.side, lineNumber: t.line, metadata: { key } }));
+    // Line 0 is above a file's first line; a split view has the old side on the left.
+    if (note) annotations.push({ side: 'deletions', lineNumber: 0, metadata: { key: NOTE } });
     const isCollapsed = collapsed(id);
     const of = `${isCollapsed} ${annotations.map((a) => a.metadata.key).join(' ')}`;
     const known = counters.versions.get(id);
     const version = known?.of === of ? known.n : (known?.n ?? 0) + 1;
     counters.versions.set(id, { of, n: version });
-    return { id, type: 'diff', fileDiff: meta, annotations, collapsed: isCollapsed, version };
+    return { id, type: 'diff', fileDiff: isCollapsed || note ? shown.folded : shown.lines, annotations, collapsed: isCollapsed, version };
   });
 
   /** Opens an editor under the last line of a selection (from its anchor to where it ended). */
@@ -281,7 +282,6 @@ export function DiffFiles({
             file && (
               <FileHeader
                 file={file.file}
-                patch={file.patch}
                 collapsed={item.collapsed === true}
                 comments={comments.filter((c) => c.file === item.id).length}
                 onToggle={() => onToggle(item.id)}
@@ -290,10 +290,19 @@ export function DiffFiles({
           );
         }}
         renderAnnotation={(...[annotation, , item]) => {
+          if (annotation.metadata.key === NOTE) return <FileNote file={byPath.get(item.id)} />;
           const thread = threads.get(item.id)?.get(annotation.metadata.key);
           return thread && <LineThread taskId={taskId} comments={thread.comments} drafts={thread.drafts} shown={diff} reloading={reloading} commentable={commentable} />;
         }}
       />
     </div>
+  );
+}
+
+function FileNote({ file }: { file: ShownFile | undefined }) {
+  return (
+    <p className="whitespace-normal px-4 py-3 text-xs text-[var(--ink-3)]" style={{ fontFamily: "'Geist Variable', sans-serif" }}>
+      {file && fileNote(file.file)}
+    </p>
   );
 }
