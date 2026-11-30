@@ -57,7 +57,14 @@ if (args[0] === 'api') {
 if (args[1] === 'view') { save(); process.stdout.write(JSON.stringify({ state: s.state, headRefOid: s.head, baseRefName: s.base, mergedAt: s.state === 'MERGED' ? '2026-11-30T00:00:00Z' : null })); process.exit(0); }
 if (args[1] === 'merge') {
   if (s.onMerge === 'refuse') fail('Pull request is not mergeable');
-  if (s.onMerge === 'queue') { s.pending = 'queued'; save(); process.exit(0); }
+  if (s.onMerge.startsWith('queue')) {
+    s.pending = 'queued';
+    if (s.onMerge === 'queue_then_fail') fail('unexpected EOF');
+    save();
+    if (s.onMerge === 'queue') process.exit(0);
+    setInterval(() => {}, 1000);
+    return;
+  }
   s.state = 'MERGED';
   if (s.onMerge === 'merge_then_unreachable') s.reachable = false;
   if (s.onMerge !== 'ok') fail('failed to run git: fatal: main is already checked out');
@@ -72,7 +79,7 @@ interface GitHubState {
   base: string;
   /** What GitHub is going to do with the open PR by itself. */
   pending: 'none' | 'queued' | 'auto' | 'broken';
-  onMerge: 'ok' | 'refuse' | 'queue' | 'merge_then_fail' | 'merge_then_unreachable';
+  onMerge: 'ok' | 'refuse' | 'queue' | 'queue_then_fail' | 'queue_then_hang' | 'merge_then_fail' | 'merge_then_unreachable';
   calls: string[];
 }
 
@@ -477,6 +484,18 @@ on('github', 'the server was killed right after GitHub put it in its queue', asy
   assert.equal((await f.send(`/api/tasks/${f.taskId}/merge/check`)).task?.status, 'merged');
   await f.assertMerged('in the end');
 });
+
+for (const onMerge of ['queue_then_fail', 'queue_then_hang'] as const) {
+  on('github', `queued by a command that did not say so (${onMerge}): still a begun merge`, async (f) => {
+    await f.limit({ githubMs: 1_500, graceMs: 300 });
+    f.gh({ onMerge });
+    const res = await f.merge();
+    assert.deepEqual([res.status, res.code], [409, 'MERGE_UNKNOWN'], res.error);
+    assert.match(f.task().mergeIntent!.problem!, /merge queue/);
+    f.gh({ state: 'MERGED', pending: 'none' });
+    assert.equal((await f.send(`/api/tasks/${f.taskId}/merge/check`)).task?.status, 'merged');
+  });
+}
 
 on('github', 'an intent of an older build keeps its rule: an open PR was not merged', async (f) => {
   f.store.db.prepare('UPDATE tasks SET merge_intent_json = ? WHERE id = ?').run(
