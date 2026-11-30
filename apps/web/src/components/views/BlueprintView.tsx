@@ -9,14 +9,29 @@ import type { PanelHost } from '../../panel/types.ts';
 import { ViewHeader } from '../shell/ViewHeader.tsx';
 import { DocumentView } from '../viewers/DocumentView.tsx';
 import { MockupView } from '../viewers/MockupView.tsx';
-import { Button, EmptyState } from '../ui/index.ts';
+import { Badge, Button, EmptyState } from '../ui/index.ts';
 import { ErrorNotice, useGuarded } from './common.tsx';
+
+/** Approved files that wait for the repo (its directory is missing, or a file could not be written). */
+function PendingFiles({ count, blocked, onRetry }: { count: number; blocked: boolean; onRetry: () => void }) {
+  return (
+    <span role="status" className="inline-flex items-center gap-1">
+      <Badge tone="draft">
+        {count} {count === 1 ? 'file' : 'files'} not yet written to the repo
+      </Badge>
+      <Button variant="ghost" size="sm" className="h-6 px-1.5" disabled={blocked} onClick={onRetry}>
+        Retry
+      </Button>
+    </span>
+  );
+}
 
 /** Blueprint: the selected document or mockup (the list is in the sidebar). */
 export function BlueprintView({
   project,
   docs,
   mockups,
+  pendingFiles,
   selectedId,
   panel,
   onNewDoc,
@@ -25,6 +40,7 @@ export function BlueprintView({
   project: Project;
   docs: BlueprintDoc[];
   mockups: MockupScreen[];
+  pendingFiles: number;
   /** Resolved selection, namespaced `doc:<id>` / `mockup:<id>` (see `resolveSelection`). */
   selectedId: string | null;
   panel: PanelHost | null;
@@ -38,10 +54,19 @@ export function BlueprintView({
   const doc = docs.find((d) => docKey(d.id) === selectedId) ?? null;
   const mockup = mockups.find((m) => mockupKey(m.id) === selectedId) ?? null;
 
+  const pending = pendingFiles > 0 && (
+    <PendingFiles
+      count={pendingFiles}
+      blocked={blocked}
+      onRetry={() => void run(() => runSync(project.id, () => api.writeBlueprintFiles(project.id)).finally(onRefresh))}
+    />
+  );
+
   return (
     <PanelLayout host={panel} panel={panel && <SidePanel key={panel.handle.subject.key} host={panel} project={project} onRefresh={onRefresh} />}>
       <ViewHeader
         breadcrumb={[project.name, doc?.title ?? mockup?.title ?? 'Blueprint']}
+        status={pending}
         actions={
           <>
             <Button
@@ -65,6 +90,9 @@ export function BlueprintView({
           </>
         }
       />
+
+      {/* The header has no room for it on a phone. */}
+      {pending && <div className="flex shrink-0 border-b border-[var(--line)] px-4 py-1.5 sm:hidden">{pending}</div>}
 
       <section aria-label="Blueprint" className="flex min-h-0 min-w-0 flex-1 flex-col">
         <ErrorNotice className="m-4 mb-0" message={error} onDismiss={() => setError(null)} />

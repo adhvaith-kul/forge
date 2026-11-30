@@ -19,7 +19,7 @@ import {
 import { Store, openDatabase } from '#store';
 import WebSocket from 'ws';
 import { createApp } from '../apps/server/src/app.ts';
-import { COMPOSER_STORAGE_KEY, EMPTY_COMPOSER, composerDrafts, getComposerDraft, persistComposerDrafts, setComposerDraft } from '../apps/web/src/shell/composerDrafts.ts';
+import { EMPTY_COMPOSER, composerDrafts, getComposerDraft, setComposerDraft } from '../apps/web/src/shell/composerDrafts.ts';
 import { createLiveStore } from '../apps/web/src/shell/liveTurns.ts';
 import { applySideChat } from '../apps/web/src/shell/sideChatRecords.ts';
 import { sideThreadEvent, sideThreadTurn } from '../apps/web/src/shell/sideLive.ts';
@@ -581,7 +581,15 @@ test('side threads: loads and live messages merge, unknown chats wait for their 
 
 test('a side chat’s unsent message has its own empty state, and is dropped with the chat', () => {
   const saved = new Map<string, string>();
-  persistComposerDrafts({ getItem: (k) => saved.get(k) ?? null, setItem: (k, v) => void saved.set(k, v) });
+  composerDrafts.persist({
+    get length() {
+      return saved.size;
+    },
+    key: (i) => [...saved.keys()][i] ?? null,
+    getItem: (k) => saved.get(k) ?? null,
+    setItem: (k, v) => void saved.set(k, v),
+    removeItem: (k) => void saved.delete(k),
+  });
   const empty = { text: '', targets: ['designer' as const] };
   assert.equal(getComposerDraft('c1', empty), empty);
   assert.equal(getComposerDraft('c1'), EMPTY_COMPOSER);
@@ -590,8 +598,7 @@ test('a side chat’s unsent message has its own empty state, and is dropped wit
   assert.equal(getComposerDraft('c1', empty).text, 'side');
   composerDrafts.drop('c1');
   assert.equal(getComposerDraft('c1', empty), empty);
-  assert.ok(!saved.get(COMPOSER_STORAGE_KEY)!.includes('side'));
-  assert.ok(saved.get(COMPOSER_STORAGE_KEY)!.includes('main'));
+  assert.deepEqual([...saved.values()].map((v) => (JSON.parse(v) as { text: string }).text), ['main']);
 });
 
 // ---------------------------------------------------------------------------

@@ -4,6 +4,8 @@ import { ArrowUp } from 'lucide-react';
 import type { Project } from '#shared';
 import {
   EMPTY_COMPOSER,
+  MAX_DRAFTS,
+  composerDrafts,
   getComposerDraft,
   setComposerDraft,
   subscribeComposerDrafts,
@@ -65,6 +67,8 @@ export function MessageBox({
   const targets = single?.fixed ? empty.targets : draft.targets;
   const home = { projectId: project.id, initiativeId };
   const full = useSyncExternalStore(outgoing.subscribe, outgoing.full);
+  /** Why the text would not survive this window. */
+  const keptHere = useSyncExternalStore(subscribeComposerDrafts, () => composerDrafts.keptHere(threadId));
   /** Why nothing can be sent now, whatever the box says. */
   const wait = running ? 'Wait for the current reply' : full ? 'Too many unsent messages: send or discard one first' : null;
   const formRef = useRef<HTMLFormElement>(null);
@@ -131,6 +135,11 @@ export function MessageBox({
         aria-label="Message"
         className="block max-h-[220px] w-full resize-none bg-transparent px-4 pb-1 pt-3 text-[14px] leading-[22px] text-[var(--ink)] placeholder:text-[var(--ink-3)] focus:outline-none"
       />
+      {keptHere !== null && (
+        <p role="status" className="px-4 pb-1.5 text-[11.5px] leading-snug text-[var(--draft)]">
+          Kept in this window only: {keptHere === 'full' ? `${MAX_DRAFTS} unsent messages. Send or discard one.` : 'this browser cannot store it.'}
+        </p>
+      )}
       <div className="flex h-10 items-center justify-between gap-2 px-2 pb-1.5">
         <div role="group" aria-label={single ? 'Recipient' : 'Recipients'} className="flex min-w-0 items-center gap-1">
           {RECIPIENTS.filter(({ role }) => !single?.fixed || role === single.role).map(({ role, label }) => {

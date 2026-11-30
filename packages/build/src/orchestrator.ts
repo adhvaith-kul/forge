@@ -548,8 +548,8 @@ export class BuildOrchestrator {
     // 2. Assemble authoritative Blueprint + Memory context — APPROVED snapshots only, never draft heads.
     phase.current = 'brief assembly';
     const docs = this.store.listApprovedBlueprintDocs(project.id);
-    const memoryDoc = docs.find((d) => d.kind === 'memory');
-    const mapDoc = docs.find((d) => d.kind === 'map');
+    const memoryDoc = docs.find((d) => d.kind === 'memory' && d.slug === 'memory');
+    const mapDoc = docs.find((d) => d.kind === 'map' && d.slug === 'map');
     const approvedDocs = docs.filter((d) => d.kind !== 'memory' && d.kind !== 'map');
 
     // From here to the worker's turn nothing is awaited: the comments read here are exactly the ones that are

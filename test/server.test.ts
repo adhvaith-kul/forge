@@ -221,11 +221,13 @@ test('HTTP API: approving a plan twice creates one task set, and a bad body appr
       ...(body === undefined ? {} : { body }),
     });
 
-  for (const body of ['{', '[]', 'null', '{"tasks":[{}]}', '{"task":[]}', '  ']) assert.equal((await approve(body)).status, 400, body);
+  const { planRevision } = initiative;
+  const seen = (rest: object = {}) => JSON.stringify({ planRevision, ...rest });
+  for (const body of [undefined, '{', '[]', 'null', '{}', seen({ tasks: [{}] }), seen({ task: [] }), '  ']) assert.equal((await approve(body)).status, 400, body);
   assert.equal(store.getInitiative(initiative.id)!.phase, initiative.phase);
   assert.equal(store.listTasks(project.id).length, before);
 
-  const [first, second] = await Promise.all([approve('{}'), approve()]);
+  const [first, second] = await Promise.all([approve(seen()), approve(seen())]);
   assert.equal(first.status, 200);
   assert.equal(second.status, 200);
   const ids = async (r: Response) => ((await r.json()) as { tasks: Array<{ id: string }> }).tasks.map((x) => x.id).sort();
@@ -236,7 +238,7 @@ test('HTTP API: approving a plan twice creates one task set, and a bad body appr
   assert.ok(created.every((id) => all.includes(id)));
   assert.equal(store.listTasks(project.id).length, before + created.length);
   // New tasks for an approved plan are refused rather than silently dropped.
-  assert.equal((await approve('{"tasks":[{"title":"Extra"}]}')).status, 400);
+  assert.equal((await approve(seen({ tasks: [{ title: 'Extra' }] }))).status, 400);
 });
 
 test('Store transactions: nested failure rolls back on its own, outer failure rolls back everything', () => {
