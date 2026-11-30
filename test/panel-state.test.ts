@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { clampPanelWidth, maxPanelWidth, panelWidthForKey, parsePanelWidth } from '../apps/web/src/panel/panelWidth.ts';
 import {
   EMPTY_PANEL,
   activate,
+  blueprintSurface,
   closeOthers,
   closeSurface,
   docSurface,
@@ -16,10 +18,12 @@ import {
   prSurface,
   previewSurface,
   pruneMissing,
+  replaceSurface,
   scopeSurface,
   serializePanelStore,
   sessionSurface,
   setOpen,
+  sideChatSurface,
   specSurface,
   surfaceExists,
   type PanelState,
@@ -153,12 +157,15 @@ test('surfaceExists checks the record behind each kind', () => {
     mockupIds: new Set(['m1']),
     sessionIds: new Set(['s1']),
     taskIds: new Set(['t1']),
+    sideChatIds: new Set(['c1']),
   };
   assert.equal(surfaceExists(scopeSurface('i1'), records), true);
   assert.equal(surfaceExists(specSurface('i2'), records), false);
   assert.equal(surfaceExists(docSurface('d1'), records), true);
   assert.equal(surfaceExists(mockupSurface('m2'), records), false);
   assert.equal(surfaceExists(sessionSurface('s1'), records), true);
+  assert.equal(surfaceExists(sideChatSurface('c1'), records), true);
+  assert.equal(surfaceExists(sideChatSurface('s1'), records), false);
   assert.equal(surfaceExists(docSurface('i1'), records), false);
   for (const surface of [logSurface, previewSurface, prSurface]) {
     assert.equal(surfaceExists(surface('t1'), records), true);
@@ -167,7 +174,7 @@ test('surfaceExists checks the record behind each kind', () => {
 });
 
 test('the store round-trips through storage', () => {
-  const store = { p1: { [K]: { open: true, activeId: 'spec:i1', surfaces: [scopeSurface('i1'), specSurface('i1'), sessionSurface('s1'), logSurface('t1'), previewSurface('t1'), prSurface('t1')], userActionSeq: 3 } } };
+  const store = { p1: { [K]: { open: true, activeId: 'spec:i1', surfaces: [scopeSurface('i1'), specSurface('i1'), sessionSurface('s1'), logSurface('t1'), previewSurface('t1'), prSurface('t1'), sideChatSurface('c1')], userActionSeq: 3 } } };
   assert.deepEqual(parsePanelStore(serializePanelStore(store)), store);
 });
 
@@ -192,4 +199,50 @@ test('unknown shapes are discarded', () => {
     },
   });
   assert.deepEqual(parsePanelStore(raw), { p1: { ok: good } });
+});
+
+test('replaceSurface puts another surface in a tab’s place and activates it, as a user action', () => {
+  const s = replaceSurface(withTabs([a, b], 'doc:b', 4), K, 'doc:a', c);
+  assert.deepEqual(s[K], { open: true, activeId: 'doc:c', surfaces: [c, b], userActionSeq: 5 });
+});
+
+test('replaceSurface with one that has a tab already: that tab is activated and the replaced one closes', () => {
+  const s = replaceSurface(withTabs([a, b, c], 'doc:b'), K, 'doc:b', c);
+  assert.deepEqual(ids(s), ['doc:a', 'doc:c']);
+  assert.equal(s[K]!.activeId, 'doc:c');
+});
+
+test('replaceSurface of a tab that is gone, or by itself, adds and drops nothing', () => {
+  const s = withTabs([a, b], 'doc:a');
+  assert.equal(replaceSurface(s, K, 'doc:x', c), s);
+  assert.deepEqual(ids(replaceSurface(s, K, 'doc:b', b)), ['doc:a', 'doc:b']);
+});
+
+test('a Blueprint selection is the surface of its record', () => {
+  assert.deepEqual(blueprintSurface('doc:d1'), docSurface('d1'));
+  assert.deepEqual(blueprintSurface('mockup:m1'), mockupSurface('m1'));
+});
+
+test('the panel width is clamped to 320 … what leaves the main column 480', () => {
+  const max = maxPanelWidth(1440 - 256);
+  assert.equal(max, 704);
+  assert.equal(maxPanelWidth(700), 320, 'never less than the minimum');
+  assert.equal(clampPanelWidth(100, max), 320);
+  assert.equal(clampPanelWidth(2000, max), 704);
+  assert.equal(clampPanelWidth(500.4, max), 500);
+});
+
+test('resize keys: 16px steps, Left widens (the handle is the left edge), Home and End go to the bounds', () => {
+  assert.equal(panelWidthForKey('ArrowLeft', 400, 704), 416);
+  assert.equal(panelWidthForKey('ArrowRight', 400, 704), 384);
+  assert.equal(panelWidthForKey('ArrowRight', 324, 704), 320);
+  assert.equal(panelWidthForKey('ArrowLeft', 700, 704), 704);
+  assert.equal(panelWidthForKey('Home', 400, 704), 320);
+  assert.equal(panelWidthForKey('End', 400, 704), 704);
+  assert.equal(panelWidthForKey('Escape', 400, 704), null);
+});
+
+test('a saved width that is not a number is the default', () => {
+  assert.equal(parsePanelWidth('512'), 512);
+  for (const raw of [null, '', ' ', 'wide', 'NaN', 'Infinity']) assert.equal(parsePanelWidth(raw), 400, String(raw));
 });

@@ -76,6 +76,7 @@ export function seedBuildHistory(
     at: minutesAgo(RUN_2_AGO_MIN + 12),
   });
   store.comments.markSent([outdated.id], 2);
+  store.comments.confirmSent([outdated.id], 2);
   seedComment(store, task, {
     baseSha: repo.baseSha,
     headSha: repo.headSha,

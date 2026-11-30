@@ -94,6 +94,7 @@ export function App() {
     loadError,
     retry,
     refresh: refreshAll,
+    updateSideChats,
   } = useProjectData(setToast);
   const { initiatives, tasks, inbox, docs, mockups, sessions, observability } = data;
   const projectId = project?.id ?? null;
@@ -173,6 +174,7 @@ export function App() {
     space,
     selectedId: resolved(space),
     goToBlueprint: (key) => select('blueprint', key),
+    updateSideChats,
   });
   /** What the keyboard handler and late completions need to know about the screen right now. */
   const screen = useRef<{ panel: PanelHost | null; space: NavSpace; projectId: string | null; buildTaskId: string | null }>({
@@ -198,7 +200,8 @@ export function App() {
 
   /** Shows the docked sidebar; focus moves to its collapse button if the Show sidebar button had it. */
   const showSidebar = useCallback(() => {
-    if (showSidebarButtonRef.current !== null && showSidebarButtonRef.current === document.activeElement) {
+    const at = document.activeElement;
+    if (at !== null && (at === showSidebarButtonRef.current || at.hasAttribute('data-panel-show-sidebar'))) {
       focusAfterToggle.current = 'collapse-button';
     }
     setSidebarOpen(true);
@@ -207,7 +210,8 @@ export function App() {
   useEffect(() => {
     const target = focusAfterToggle.current;
     focusAfterToggle.current = null;
-    if (target === 'show-button') showSidebarButtonRef.current?.focus();
+    // A maximized panel covers the header and has its own button.
+    if (target === 'show-button') (document.querySelector<HTMLElement>('[data-panel-show-sidebar]') ?? showSidebarButtonRef.current)?.focus();
     else if (target === 'collapse-button') collapseButtonRef.current?.focus();
   }, [sidebarOpen]);
 
@@ -490,6 +494,7 @@ export function App() {
                 docs={docs}
                 mockups={mockups}
                 selectedId={blueprintSelected}
+                panel={panelHost}
                 onNewDoc={() => docForm.show(project.id)}
                 onRefresh={refreshAll}
               />

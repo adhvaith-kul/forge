@@ -4,8 +4,10 @@ import type {
   BlueprintKind,
   BlueprintVersion,
   ChallengeReport,
+  CommitDiff,
   ContextSnapshot,
   DeepenAnalysis,
+  DiffFile,
   EditorInfo,
   HandoffPreview,
   InboxItem,
@@ -23,6 +25,11 @@ import type {
   ScopeBrief,
   SecondOpinion,
   ServerEvent,
+  SideChat,
+  SideChatMessage,
+  SideMessageInput,
+  SideMessageResult,
+  SideTurn,
   StudioMessage,
   StudioMessageInput,
   StudioMessageResult,
@@ -43,21 +50,14 @@ export interface RepoInspection {
   dirty: boolean;
 }
 
-/** One file of {@link TaskDiff}. */
-export interface TaskDiffFile {
-  path: string;
-  additions: number;
-  deletions: number;
-  /** Unified diff text for this file (hunks only or with headers). */
-  patch: string;
-}
+/** One file of {@link TaskDiff}. Lines of a `binary` or `tooLarge` file are not shown and cannot be commented on. */
+export type TaskDiffFile = DiffFile;
 
 /**
  * Mirrors `GET /api/tasks/:id/diff`. When `commentable`, `files` are exactly the diff of the recorded pair
  * `baseSha..headSha`, which a new comment has to name; otherwise it is the branch or working tree as it is now.
  */
-export interface TaskDiff {
-  files: TaskDiffFile[];
+export interface TaskDiff extends CommitDiff {
   totalAdditions: number;
   totalDeletions: number;
   baseRef: string;
@@ -125,7 +125,7 @@ export const api = {
     request<{ project: Project }>(`/api/projects/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }),
 
   listInitiatives: (projectId: string) =>
-    request<{ initiatives: Initiative[]; turns: Turn[] }>(`/api/projects/${projectId}/initiatives`),
+    request<{ initiatives: Initiative[]; turns: Turn[]; sideChats: SideChat[]; sideTurns: SideTurn[] }>(`/api/projects/${projectId}/initiatives`),
   createInitiative: (projectId: string, input: { title: string; intent: string }) =>
     request<{ initiative: Initiative }>(`/api/projects/${projectId}/initiatives`, {
       method: 'POST',
@@ -135,6 +135,14 @@ export const api = {
     request<{ initiative: Initiative; messages: StudioMessage[] }>(`/api/initiatives/${id}`),
   sendStudioMessage: (id: string, message: StudioMessageInput) =>
     request<StudioMessageResult>(`/api/initiatives/${id}/messages`, { method: 'POST', body: JSON.stringify(message) }),
+  createSideChat: (initiativeId: string) =>
+    request<{ sideChat: SideChat }>(`/api/initiatives/${initiativeId}/side-chats`, { method: 'POST' }),
+  renameSideChat: (id: string, title: string) =>
+    request<{ sideChat: SideChat }>(`/api/side-chats/${id}`, { method: 'PATCH', body: JSON.stringify({ title }) }),
+  deleteSideChat: (id: string) => request<{ ok: true }>(`/api/side-chats/${id}`, { method: 'DELETE' }),
+  listSideMessages: (id: string) => request<{ messages: SideChatMessage[] }>(`/api/side-chats/${id}/messages`),
+  sendSideMessage: (id: string, message: SideMessageInput) =>
+    request<SideMessageResult>(`/api/side-chats/${id}/messages`, { method: 'POST', body: JSON.stringify(message) }),
   /** Direct plan edits (phase, UI flag, Verification, brief / draft fields). Brief and draft patches are shallow-merged. */
   patchInitiative: (id: string, patch: InitiativePlanPatch) =>
     request<{ initiative: Initiative }>(`/api/initiatives/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }),

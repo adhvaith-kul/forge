@@ -30,6 +30,8 @@ export interface SupervisedAppOptions {
   env: NodeJS.ProcessEnv;
   /** Between SIGTERM and SIGKILL. */
   graceMs: number;
+  /** A supervisor that has not said within this time whether the app runs is ended. */
+  answerMs: number;
   /** The app exited (the rest of its group is being ended). */
   onExit: (code: number | null, signal: NodeJS.Signals | null) => void;
 }
@@ -54,6 +56,7 @@ export class SupervisedApp {
   private killed = false;
   private stopAsked = false;
   private lateTimer: NodeJS.Timeout | null = null;
+  private answerTimer: NodeJS.Timeout | null = null;
   private setStarted!: (reason: string | null) => void;
   private setEnded!: (trouble: string | null) => void;
 
@@ -73,12 +76,21 @@ export class SupervisedApp {
     this.child.on('message', (message) => this.onReport(message as SupervisorReport));
     this.child.on('error', (err) => {
       if (this.child.pid !== undefined) return; // e.g. a failed send; its exit is what counts
-      this.setStarted(err.message);
+      this.answered(err.message);
       this.setEnded(null); // nothing was started
     });
     this.child.once('exit', (code, signal) => this.onSupervisorExit(code, signal));
     const { bin, args, cwd, env, graceMs } = opts;
     this.send({ type: 'start', bin, args, cwd, env, graceMs });
+    this.answerTimer = setTimeout(() => {
+      this.answered(`The preview's supervisor did not answer within ${opts.answerMs / 1_000} s`);
+      this.stop();
+    }, opts.answerMs);
+  }
+
+  /** The id of the supervisor and of the process group it leads. */
+  get groupId(): number | undefined {
+    return this.child.pid;
   }
 
   get stdout(): NodeJS.ReadableStream | null {
@@ -125,12 +137,19 @@ export class SupervisedApp {
     this.lateTimer = setTimeout(() => this.setEnded("Some of the app's processes could not be ended"), AFTER_KILL_MS);
   }
 
+  /** Settles `started` (once) and the time it may take. */
+  private answered(reason: string | null): void {
+    if (this.answerTimer !== null) clearTimeout(this.answerTimer);
+    this.answerTimer = null;
+    this.setStarted(reason);
+  }
+
   private onReport(message: SupervisorReport): void {
     if (message.type === 'started') {
       this.alive = true;
-      this.setStarted(null);
+      this.answered(null);
     } else if (message.type === 'start_failed') {
-      this.setStarted(message.message);
+      this.answered(message.message);
     } else if (message.type === 'exited') {
       this.alive = false;
       this.opts.onExit(message.code, message.signal);
@@ -147,7 +166,7 @@ export class SupervisedApp {
       this.alive = false;
       const how = signal ?? `exit code ${code}`;
       const trouble = `The preview's supervisor ended unexpectedly (${how}). The app may still be running in process group ${this.child.pid}.`;
-      this.setStarted(trouble);
+      this.answered(trouble);
       this.setEnded(this.killed || (code === 0 && signal === null) ? null : trouble);
     };
     const timer = setTimeout(settle, LAST_REPORTS_MS);
