@@ -3,7 +3,7 @@ import { createEmitter } from './emitter.ts';
 
 export type ComposerTarget = 'pm' | 'architect' | 'designer';
 
-/** An unsent Studio message and who it is for. */
+/** An unsent message and who it is for. */
 export interface ComposerDraft {
   readonly text: string;
   readonly targets: readonly ComposerTarget[];
@@ -69,6 +69,11 @@ function parseDraft(value: unknown): SavedDraft | null {
   };
 }
 
+/** An emptied draft only keeps its recipients, so it goes before one with text. */
+function putSaved(saved: Map<string, SavedDraft>, threadId: string, draft: SavedDraft): void {
+  putBounded(saved, threadId, draft, MAX_DRAFTS, (d) => d.text === '');
+}
+
 /** Saved drafts; anything that is not exactly this version and shape is dropped. */
 export function parseComposerDrafts(raw: string | null): Map<string, SavedDraft> {
   const out = new Map<string, SavedDraft>();
@@ -85,7 +90,7 @@ export function parseComposerDrafts(raw: string | null): Map<string, SavedDraft>
   for (const entry of saved) {
     if (!Array.isArray(entry) || entry.length !== 2 || typeof entry[0] !== 'string') continue;
     const draft = parseDraft(entry[1]);
-    if (draft) putBounded(out, entry[0], draft, MAX_DRAFTS);
+    if (draft) putSaved(out, entry[0], draft);
   }
   return out;
 }
@@ -109,25 +114,24 @@ interface Copy {
 const contentOf = ({ text, targets, clientId }: ComposerDraft): ComposerDraft => ({ text, targets, ...(clientId === undefined ? {} : { clientId }) });
 
 /**
- * Unsent messages by initiative id, oldest edit first, saved as they are written and shared by all windows of a
- * browser: a window takes over what another one saves, unless both were edited at once. Pure (no React/DOM).
+ * Unsent messages by thread id (an initiative or a side chat), oldest edit first, saved as they are written and shared
+ * by all windows of a browser: a window takes over what another one saves, unless both were edited at once. Pure (no React/DOM).
  */
 export function createComposerDrafts() {
   const copies = new Map<string, Copy>();
   const { subscribe, emit } = createEmitter();
   let storage: DraftStorage | null = null;
 
-  function put(initiativeId: string, copy: Copy): void {
-    putBounded(copies, initiativeId, copy, MAX_DRAFTS);
+  function put(threadId: string, copy: Copy): void {
+    putBounded(copies, threadId, copy, MAX_DRAFTS, (c) => c.draft.text === '');
   }
 
-  /** Writes one draft into the saved ones, so drafts another window saved stay. */
-  function save(initiativeId: string, copy: Copy): void {
+  /** Applies one change to the saved drafts, so drafts another window saved stay. */
+  function store(apply: (saved: Map<string, SavedDraft>) => void): void {
     if (storage === null) return;
     try {
       const saved = parseComposerDrafts(storage.getItem(COMPOSER_STORAGE_KEY));
-      const { draft, rev, base, tried } = copy;
-      putBounded(saved, initiativeId, { ...draft, rev, base, ...(tried ? { tried } : {}) }, MAX_DRAFTS);
+      apply(saved);
       storage.setItem(COMPOSER_STORAGE_KEY, serializeComposerDrafts(saved));
     } catch {
       // storage unavailable or full: the draft stays in memory
@@ -135,45 +139,53 @@ export function createComposerDrafts() {
   }
 
   /** The next content of a draft, made from this window's copy. */
-  function change(initiativeId: string, draft: ComposerDraft, over: { edited: boolean; tried: boolean }): void {
-    const copy: Copy = { draft, rev: newClientId(), base: copies.get(initiativeId)?.rev, ...over };
-    put(initiativeId, copy);
-    save(initiativeId, copy);
+  function change(threadId: string, draft: ComposerDraft, over: { edited: boolean; tried: boolean }): void {
+    const copy: Copy = { draft, rev: newClientId(), base: copies.get(threadId)?.rev, ...over };
+    put(threadId, copy);
+    const { rev, base, tried } = copy;
+    store((saved) => putSaved(saved, threadId, { ...draft, rev, base, ...(tried ? { tried } : {}) }));
     emit();
   }
 
   /** Takes over a saved draft as it is. */
-  function adopt(initiativeId: string, saved: SavedDraft): void {
-    put(initiativeId, { draft: contentOf(saved), rev: saved.rev, base: saved.base, tried: saved.tried === true, edited: false });
+  function adopt(threadId: string, saved: SavedDraft): void {
+    put(threadId, { draft: contentOf(saved), rev: saved.rev, base: saved.base, tried: saved.tried === true, edited: false });
   }
 
-  const get = (initiativeId: string): ComposerDraft => copies.get(initiativeId)?.draft ?? EMPTY_COMPOSER;
+  /** The thread's unsent message; `empty` while nothing was written there. */
+  const get = (threadId: string, empty: ComposerDraft = EMPTY_COMPOSER): ComposerDraft => copies.get(threadId)?.draft ?? empty;
 
   return {
     subscribe,
     get,
     /** What the user wrote. The id follows from it (see `ComposerDraft`). */
-    set(initiativeId: string, { text, targets }: Pick<ComposerDraft, 'text' | 'targets'>): void {
-      const before = get(initiativeId);
+    set(threadId: string, { text, targets }: Pick<ComposerDraft, 'text' | 'targets'>): void {
+      const before = get(threadId);
       if (text === before.text && targets.length === before.targets.length && targets.every((t, i) => t === before.targets[i])) return;
       // A message that may have reached the server is never changed: what it becomes is another message.
-      const keep = before.text !== '' && before.clientId !== undefined && copies.get(initiativeId)?.tried !== true;
+      const keep = before.text !== '' && before.clientId !== undefined && copies.get(threadId)?.tried !== true;
       const clientId = text === '' ? undefined : keep ? before.clientId : newClientId();
-      change(initiativeId, contentOf({ text, targets, clientId }), { edited: true, tried: false });
+      change(threadId, contentOf({ text, targets, clientId }), { edited: true, tried: false });
     },
     /** Puts a message that was not sent back into an empty box; as it is, it is still that message. */
-    restore(initiativeId: string, { text, targets, clientId }: Required<ComposerDraft>): boolean {
-      if (get(initiativeId).text !== '') return false;
-      change(initiativeId, { text, targets, clientId }, { edited: true, tried: true });
+    restore(threadId: string, { text, targets, clientId }: Required<ComposerDraft>): boolean {
+      if (get(threadId).text !== '') return false;
+      change(threadId, { text, targets, clientId }, { edited: true, tried: true });
       return true;
+    },
+    /** Forgets a thread's unsent message (its side chat was deleted). */
+    drop(threadId: string): void {
+      if (!copies.delete(threadId)) return;
+      store((saved) => void saved.delete(threadId));
+      emit();
     },
     /** A message with this id is on its way or stored: a draft that is that message is gone, any other is another message. */
     sent(clientId: string, text: string, targets: readonly ComposerTarget[] | null): void {
-      for (const [initiativeId, { draft }] of copies) {
+      for (const [threadId, { draft }] of [...copies]) {
         if (draft.clientId !== clientId) continue;
         const same = draft.text.trim() === text && (targets === null || sameTargets(draft.targets, targets));
-        if (same) change(initiativeId, { text: '', targets: draft.targets }, { edited: false, tried: false });
-        else change(initiativeId, { ...draft, clientId: newClientId() }, { edited: true, tried: false });
+        if (same) change(threadId, { text: '', targets: draft.targets }, { edited: false, tried: false });
+        else change(threadId, { ...draft, clientId: newClientId() }, { edited: true, tried: false });
       }
     },
     /** Loads saved drafts and saves every later change. Called once, before the first render. */
@@ -191,8 +203,11 @@ export function createComposerDrafts() {
       emit();
     },
     /** Another window saved drafts (`raw`, in the order they were saved). */
-    follow(raw: string | null): void {
-      for (const [id, saved] of parseComposerDrafts(raw)) {
+    follow(raw: string): void {
+      const now = parseComposerDrafts(raw);
+      // Forgotten there (or one too many); an edit made here stays, as it does when a draft changes elsewhere.
+      for (const [id, copy] of [...copies]) if (!now.has(id) && !copy.edited) copies.delete(id);
+      for (const [id, saved] of now) {
         const copy = copies.get(id);
         if (copy && copy.rev === saved.rev) continue;
         // Made from this window's copy, or this window's copy came from there too. Otherwise both were edited.
@@ -211,4 +226,5 @@ export const composerDrafts = createComposerDrafts();
 export const subscribeComposerDrafts = composerDrafts.subscribe;
 export const getComposerDraft = composerDrafts.get;
 export const setComposerDraft = composerDrafts.set;
+export const dropComposerDraft = composerDrafts.drop;
 export const persistComposerDrafts = composerDrafts.persist;

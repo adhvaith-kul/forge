@@ -116,7 +116,7 @@ function InboxDetail({
   const EntityIcon = entitySurface ? kindOf(entitySurface).icon : null;
 
   return (
-    <PanelLayout panel={panel && <SidePanel key={panel.handle.subject.key} host={panel} project={project} onRefresh={onResolved} />}>
+    <PanelLayout host={panel} panel={panel && <SidePanel key={panel.handle.subject.key} host={panel} project={project} onRefresh={onResolved} />}>
       <ViewHeader
         breadcrumb={[project.name, 'Inbox']}
         status={

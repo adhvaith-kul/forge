@@ -14,7 +14,8 @@ import type { OutgoingMessage } from './studioRequests.ts';
 
 /** A message this browser is sending, or could not send. It stays here until it is known to be stored. */
 export interface OutgoingEntry extends OutgoingMessage {
-  readonly initiativeId: string;
+  /** An initiative or a side chat. */
+  readonly threadId: string;
   /** When it was sent (the first time). */
   readonly at: string;
 }
@@ -25,11 +26,11 @@ const VERSION = 1;
 
 function parseEntry(value: unknown): OutgoingEntry | null {
   if (typeof value !== 'object' || value === null) return null;
-  const { initiativeId, clientId, text, targets, at } = value as Record<string, unknown>;
+  const { threadId, clientId, text, targets, at } = value as Record<string, unknown>;
   const recipients = readTargets(targets);
-  if (typeof initiativeId !== 'string' || initiativeId === '' || !isClientId(clientId) || typeof at !== 'string') return null;
+  if (typeof threadId !== 'string' || threadId === '' || !isClientId(clientId) || typeof at !== 'string') return null;
   if (typeof text !== 'string' || text === '' || recipients === null) return null;
-  return { initiativeId, clientId, text, targets: recipients, at };
+  return { threadId, clientId, text, targets: recipients, at };
 }
 
 /** Saved outgoing messages; anything that is not exactly this version and shape is dropped. */
@@ -60,7 +61,7 @@ function sameMessage(entry: OutgoingMessage, text: string, targets: readonly Com
 }
 
 /**
- * Outgoing messages of every initiative, oldest first, shared by all windows of a browser. Nothing here is ever sent
+ * Outgoing messages of every thread, oldest first, shared by all windows of a browser. Nothing here is ever sent
  * by itself: a message leaves by being stored, or by what the user does with it. Pure (no React/DOM).
  */
 export function createOutgoing(drafts: ComposerDrafts) {
@@ -106,28 +107,32 @@ export function createOutgoing(drafts: ComposerDrafts) {
     get: () => entries,
     /** No more fit: nothing is sent until one of them is stored or dealt with. */
     full: () => entries.length >= MAX_OUTGOING,
-    /** Moves the initiative's draft here and empties its box. Null when there is nothing to send, or no room. */
-    send(initiativeId: string, at: string): OutgoingEntry | null {
-      const draft = drafts.get(initiativeId);
-      const text = draft.text.trim();
+    /** Moves the thread's draft here, for `targets`, and empties its box. Null when there is nothing to send, or no room. */
+    send(threadId: string, at: string, targets: readonly ComposerTarget[] = drafts.get(threadId).targets): OutgoingEntry | null {
+      const text = drafts.get(threadId).text.trim();
       const elsewhere = readSaved();
       if (text === '' || Math.max(entries.length, elsewhere.length) >= MAX_OUTGOING) return null;
-      const { targets } = draft;
+      drafts.set(threadId, { text: drafts.get(threadId).text, targets });
+      const draft = drafts.get(threadId);
       // Another window may be sending something else it made from the same draft.
       const taken = [...entries, ...elsewhere].some((e) => e.clientId === draft.clientId && !sameMessage(e, text, targets));
-      const entry = { initiativeId, clientId: draft.clientId === undefined || taken ? newClientId() : draft.clientId, text, targets, at };
+      const entry = { threadId, clientId: draft.clientId === undefined || taken ? newClientId() : draft.clientId, text, targets, at };
       // Saved here before it is gone there.
       change((list) => withEntry(list, entry));
-      drafts.set(initiativeId, { text: '', targets });
+      drafts.set(threadId, { text: '', targets });
       return entry;
     },
     discard: remove,
     /** Moves a message back into the message box; false when that has text. */
     edit(clientId: string): boolean {
       const entry = find(clientId);
-      if (!entry || !drafts.restore(entry.initiativeId, entry)) return false;
+      if (!entry || !drafts.restore(entry.threadId, entry)) return false;
       remove(clientId);
       return true;
+    },
+    /** Drops every message of a thread (its side chat was deleted). */
+    dropThread(threadId: string): void {
+      if (entries.some((e) => e.threadId === threadId)) change((list) => list.filter((e) => e.threadId !== threadId));
     },
     /** A stored message, however it was learned: it is not outgoing any more. */
     noteStored(message: StudioMessage): void {

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { Initiative, StudioMessage, Turn } from '#shared';
-import { announceReply, type Announcements } from '../apps/web/src/shell/announcements.ts';
+import { SILENT, announceReply, createAnnouncer } from '../apps/web/src/shell/announcements.ts';
 import { createCallSeqs } from '../apps/web/src/shell/callSeqs.ts';
 import { COMPOSER_STORAGE_KEY, createComposerDrafts, parseComposerDrafts } from '../apps/web/src/shell/composerDrafts.ts';
 import { OUTGOING_STORAGE_KEY, createOutgoing, parseOutgoing } from '../apps/web/src/shell/outgoing.ts';
@@ -105,7 +105,7 @@ test('sending moves the draft out of the box before anything else happens', () =
   w.drafts.set('i1', { text: '  hello ', targets: ['architect', 'pm'] });
   const { clientId } = w.drafts.get('i1');
   const entry = w.outgoing.send('i1', 'now')!;
-  assert.deepEqual(entry, { initiativeId: 'i1', clientId, text: 'hello', targets: ['architect', 'pm'], at: 'now' });
+  assert.deepEqual(entry, { threadId: 'i1', clientId, text: 'hello', targets: ['architect', 'pm'], at: 'now' });
   assert.equal(w.drafts.get('i1').text, '');
   assert.deepEqual(w.drafts.get('i1').targets, ['architect', 'pm'], 'the recipients stay for the next one');
   assert.deepEqual(w.outgoing.get(), [entry]);
@@ -217,11 +217,11 @@ test('without storage, outgoing messages and drafts live in memory', () => {
 });
 
 test('saved outgoing messages of another version or shape are dropped', () => {
-  const good = { initiativeId: 'i', clientId: 'abcdef12', text: 'x', targets: ['pm'], at: 't' };
+  const good = { threadId: 'i', clientId: 'abcdef12', text: 'x', targets: ['pm'], at: 't' };
   const parse = (value: unknown) => parseOutgoing(JSON.stringify(value)).map((e) => e.clientId);
   assert.deepEqual(parse({ version: 1, messages: [good] }), ['abcdef12']);
   for (const bad of [null, [], 'x', { version: 2, messages: [good] }, { version: 1, messages: { a: good } }]) assert.deepEqual(parse(bad), []);
-  for (const over of [{ initiativeId: '' }, { clientId: 'no' }, { text: '' }, { targets: [] }, { targets: ['boss'] }, { at: 1 }]) {
+  for (const over of [{ threadId: '' }, { clientId: 'no' }, { text: '' }, { targets: [] }, { targets: ['boss'] }, { at: 1 }]) {
     assert.deepEqual(parse({ version: 1, messages: [{ ...good, ...over }] }), [], JSON.stringify(over));
   }
   assert.deepEqual(parse({ version: 1, messages: [good, good] }), ['abcdef12'], 'each id once');
@@ -377,6 +377,77 @@ test('drafts and outgoing messages survive a crash between the two writes', () =
   assert.equal(again.drafts.get('i1').text, '', 'the message is there once');
 });
 
+// ---------------------------------------------------------------------------
+// Side chats: threads like any other
+// ---------------------------------------------------------------------------
+
+test('a side chat’s message goes to who its box shows', () => {
+  const { open } = browser();
+  const w = open();
+  // Nothing was written yet: the box shows the chat's role, and the draft has no say.
+  type(w, 'question', 'sdc_1');
+  const entry = w.outgoing.send('sdc_1', 't', ['architect'])!;
+  assert.deepEqual([entry.threadId, entry.targets], ['sdc_1', ['architect']]);
+  // Sent by mistake before the first question decided who answers: for another role it is another message.
+  w.outgoing.edit(entry.clientId);
+  assert.notEqual(w.outgoing.send('sdc_1', 't', ['designer'])!.clientId, entry.clientId);
+  const empty = { text: '', targets: ['designer' as const] };
+  assert.equal(w.drafts.get('sdc_2', empty), empty);
+  assert.equal(w.outgoing.send('sdc_2', 't', ['designer']), null);
+  assert.equal(w.drafts.get('sdc_2', empty), empty, 'an empty box leaves nothing behind');
+});
+
+test('deleting a side chat drops its draft and its messages, in every window, but not an edit made elsewhere', () => {
+  const b = browser();
+  const [x, y, z] = [b.open(), b.open(), b.open()];
+  type(x, 'main');
+  type(x, 'unsent question', 'sdc_1');
+  x.outgoing.send('sdc_1', 't');
+  type(x, 'another', 'sdc_2');
+  x.outgoing.send('sdc_2', 't');
+  type(x, 'draft', 'sdc_1');
+  b.settle();
+  type(z, 'draft, edited', 'sdc_1');
+  x.drafts.drop('sdc_1');
+  x.outgoing.dropThread('sdc_1');
+  b.settle();
+  for (const w of [x, y, z]) assert.deepEqual(w.outgoing.get().map((e) => e.threadId), ['sdc_2']);
+  assert.deepEqual(b.savedOutgoing().map((e) => e.threadId), ['sdc_2']);
+  assert.equal(y.drafts.get('sdc_1').text, '');
+  assert.equal(z.drafts.get('sdc_1').text, 'draft, edited');
+  assert.equal(b.savedDraft('sdc_1'), undefined);
+  for (const w of [x, y, z]) assert.equal(w.drafts.get('i1').text, 'main');
+  x.drafts.drop('sdc_1');
+  x.outgoing.dropThread('none');
+});
+
+test('emptied drafts of many side chats never push out one with text', () => {
+  const b = browser();
+  const w = b.open();
+  type(w, 'mine');
+  for (let i = 0; i < 80; i++) {
+    type(w, 'x', `sdc_${i}`);
+    type(w, '', `sdc_${i}`);
+  }
+  assert.equal(w.drafts.get('i1').text, 'mine');
+  assert.equal(b.savedDraft('i1')!.text, 'mine');
+  assert.equal(b.open().drafts.get('i1').text, 'mine');
+  assert.ok(parseComposerDrafts(b.items.get(COMPOSER_STORAGE_KEY)!).size <= 50);
+});
+
+test('emptying a side chat’s box in one window empties it in the other', () => {
+  const b = browser();
+  const [x, y] = [b.open(), b.open()];
+  type(x, 'hello', 'sdc_1');
+  b.settle();
+  type(y, '', 'sdc_1');
+  b.settle();
+  assert.equal(x.drafts.get('sdc_1').text, '');
+  type(x, 'next', 'sdc_1');
+  b.settle();
+  assert.equal(y.drafts.get('sdc_1').text, 'next');
+});
+
 test('the reason a message was not sent goes with the message', async () => {
   const requests = createStudioRequests();
   const message = { text: 'hi', targets: ['pm' as const], clientId: 'client-1' };
@@ -488,23 +559,45 @@ test('…or until a project load that shows its turn is over, also when the answ
   assert.equal(seqs.get('n0'), undefined, 'bounded');
 });
 
+const reply = (id: string, text: string, over: Partial<StudioMessage> = {}) => ({ id, text, authorKind: 'agent', initiativeId: 'i1', ...over }) as StudioMessage;
+
 test('each reply is announced once, with its author and at most 300 characters', () => {
-  const message = (id: string, text: string, over: Partial<StudioMessage> = {}) => ({ id, text, authorKind: 'agent', initiativeId: 'i1', ...over }) as StudioMessage;
-  let said: Announcements | null = announceReply(null, message('a', ' Hello '), 'PM');
-  assert.deepEqual(said!.items, [{ id: 'a', text: 'PM replied: Hello' }]);
+  let said = announceReply(SILENT, reply('a', ' Hello '), 'PM');
+  assert.deepEqual(said.items, [{ id: 'a', text: 'PM replied: Hello' }]);
   const same = said;
-  said = announceReply(said, message('a', 'Hello'), 'PM');
+  said = announceReply(said, reply('a', 'Hello'), 'PM');
   assert.equal(said, same);
-  said = announceReply(said, message('h', 'mine', { authorKind: 'human' }), 'You');
+  said = announceReply(said, reply('h', 'mine', { authorKind: 'human' }), 'You');
   assert.equal(said, same, 'only replies');
-  said = announceReply(said, message('b', 'x'.repeat(1000)), 'Architect');
-  const text = said!.items.at(-1)!.text;
+  said = announceReply(said, reply('b', 'x'.repeat(1000)), 'Architect');
+  const text = said.items.at(-1)!.text;
   assert.ok(text.startsWith('Architect replied: xxx') && text.endsWith('…'));
   assert.equal(text.length - 'Architect replied: '.length, 300);
-  for (let i = 0; i < 100; i++) said = announceReply(said, message(`m${i}`, 'x'), 'PM');
-  assert.ok(said!.items.length <= 3, 'what was said does not pile up');
-  // Another thread starts over.
-  said = announceReply(said, message('z', 'there', { initiativeId: 'i2' }), 'PM');
-  assert.equal(said!.initiativeId, 'i2');
-  assert.deepEqual(said!.items.map((i) => i.id), ['z']);
+  for (let i = 0; i < 100; i++) said = announceReply(said, reply(`m${i}`, 'x'), 'PM');
+  assert.ok(said.items.length <= 3 && said.heard.length <= 50, 'what was said does not pile up');
+});
+
+test('only threads on screen say anything, each its own, and start silent every time they are shown', () => {
+  const announcer = createAnnouncer();
+  const texts = (id: string) => announcer.get(id).items.map((i) => i.id);
+  let heard = 0;
+  announcer.subscribe(() => heard++);
+  announcer.announce('i1', reply('before', 'x'), 'PM');
+  assert.deepEqual(texts('i1'), []);
+  const hideMain = announcer.show('i1');
+  const hideSide = announcer.show('sdc_1');
+  // A side chat's messages carry its initiative's id: the thread is what counts.
+  announcer.announce('sdc_1', reply('s', 'side'), 'PM');
+  announcer.announce('i1', reply('m', 'main'), 'PM');
+  assert.deepEqual([texts('i1'), texts('sdc_1')], [['m'], ['s']]);
+  const changes = heard;
+  announcer.announce('i1', reply('m', 'main'), 'PM');
+  assert.equal(heard, changes);
+  assert.equal(announcer.get('i1'), announcer.get('i1'), 'the same value until it changes');
+  hideMain();
+  hideMain();
+  assert.deepEqual([texts('i1'), texts('sdc_1')], [[], ['s']]);
+  hideSide();
+  announcer.show('i1');
+  assert.deepEqual(texts('i1'), []);
 });

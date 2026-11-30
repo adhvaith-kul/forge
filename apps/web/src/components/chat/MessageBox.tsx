@@ -2,7 +2,14 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type FormEvent } from 'react';
 import { ArrowUp } from 'lucide-react';
 import type { Project } from '#shared';
-import { getComposerDraft, setComposerDraft, subscribeComposerDrafts, type ComposerTarget } from '../../shell/composerDrafts.ts';
+import {
+  EMPTY_COMPOSER,
+  getComposerDraft,
+  setComposerDraft,
+  subscribeComposerDrafts,
+  type ComposerDraft,
+  type ComposerTarget,
+} from '../../shell/composerDrafts.ts';
 import { outgoing } from '../../shell/outgoing.ts';
 import type { OutgoingMessage } from '../../shell/studioRequests.ts';
 import { FamilyIcon, PROVIDER_FAMILY } from '../BrandIcons.tsx';
@@ -14,6 +21,12 @@ const RECIPIENTS: Array<{ role: ComposerTarget; label: string }> = [
   { role: 'architect', label: 'Architect' },
   { role: 'designer', label: 'Designer' },
 ];
+/** A side chat's message box before anything was written in it. */
+const EMPTY_FOR: Record<ComposerTarget, ComposerDraft> = {
+  pm: { text: '', targets: ['pm'] },
+  architect: { text: '', targets: ['architect'] },
+  designer: { text: '', targets: ['designer'] },
+};
 /** Below this width the chips' models move to their tooltips (the `@max-[560px]` container rule). */
 const NARROW_PX = 560;
 const MAX_HEIGHT_PX = 220;
@@ -23,25 +36,30 @@ function nameList(names: string[]): string {
   return names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
 }
 
-/** The message box: text, recipients, send. The unsent message belongs to its initiative. */
+/** The message box: text, recipients, send. The unsent message belongs to its thread (an initiative or a side chat). */
 export function MessageBox({
-  initiativeId,
+  threadId,
   project,
   running,
   onSend,
   focusSeq,
+  single,
 }: {
-  initiativeId: string;
+  threadId: string;
   project: Project;
   /** A reply is on its way: nothing can be sent until it is there. */
   running: boolean;
   /** Sends a message that has just become outgoing (see `shell/outgoing.ts`); the box is empty by then. */
-  onSend: (initiativeId: string, message: OutgoingMessage) => void;
+  onSend: (threadId: string, message: OutgoingMessage) => void;
   /** Each new value focuses the message box. */
   focusSeq: number;
+  /** Exactly one recipient: `role`, or another one picked here while it is not `fixed`. */
+  single?: { role: ComposerTarget; fixed: boolean };
 }) {
-  const draft = useSyncExternalStore(subscribeComposerDrafts, () => getComposerDraft(initiativeId));
-  const { text, targets } = draft;
+  const empty = single ? EMPTY_FOR[single.role] : EMPTY_COMPOSER;
+  const draft = useSyncExternalStore(subscribeComposerDrafts, () => getComposerDraft(threadId, empty));
+  const { text } = draft;
+  const targets = single?.fixed ? empty.targets : draft.targets;
   const full = useSyncExternalStore(outgoing.subscribe, outgoing.full);
   /** Why nothing can be sent now, whatever the box says. */
   const wait = running ? 'Wait for the current reply' : full ? 'Too many unsent messages: send or discard one first' : null;
@@ -77,15 +95,15 @@ export function MessageBox({
   }, [focusSeq]);
 
   function toggle(role: ComposerTarget) {
-    const next = targets.includes(role) ? targets.filter((x) => x !== role) : [...targets, role];
-    if (next.length > 0) setComposerDraft(initiativeId, { text, targets: next });
+    const next = single ? [role] : targets.includes(role) ? targets.filter((x) => x !== role) : [...targets, role];
+    if (next.length > 0) setComposerDraft(threadId, { text, targets: next });
   }
 
   function submit(e?: FormEvent) {
     e?.preventDefault();
     if (wait !== null) return;
-    const message = outgoing.send(initiativeId, new Date().toISOString());
-    if (message) onSend(initiativeId, message);
+    const message = outgoing.send(threadId, new Date().toISOString(), targets);
+    if (message) onSend(threadId, message);
   }
 
   return (
@@ -98,7 +116,7 @@ export function MessageBox({
         ref={ref}
         rows={2}
         value={text}
-        onChange={(e) => setComposerDraft(initiativeId, { text: e.target.value, targets })}
+        onChange={(e) => setComposerDraft(threadId, { text: e.target.value, targets })}
         onKeyDown={(e) => {
           if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
             e.preventDefault();
@@ -110,8 +128,8 @@ export function MessageBox({
         className="block max-h-[220px] w-full resize-none bg-transparent px-4 pb-1 pt-3 text-[14px] leading-[22px] text-[var(--ink)] placeholder:text-[var(--ink-3)] focus:outline-none"
       />
       <div className="flex h-10 items-center justify-between gap-2 px-2 pb-1.5">
-        <div role="group" aria-label="Recipients" className="flex min-w-0 items-center gap-1">
-          {RECIPIENTS.map(({ role, label }) => {
+        <div role="group" aria-label={single ? 'Recipient' : 'Recipients'} className="flex min-w-0 items-center gap-1">
+          {RECIPIENTS.filter(({ role }) => !single?.fixed || role === single.role).map(({ role, label }) => {
             const on = targets.includes(role);
             const cfg = project.settings.roles?.[role];
             const model = cfg?.model ?? 'Model not set';
@@ -121,9 +139,11 @@ export function MessageBox({
                   type="button"
                   aria-pressed={on}
                   aria-label={`${label}, ${model}`}
-                  onClick={() => toggle(role)}
+                  // Fixed: says who answers, and (narrow) which model; there is nothing to switch.
+                  aria-disabled={single?.fixed || undefined}
+                  onClick={() => !single?.fixed && toggle(role)}
                   className={cn(
-                    'inline-flex h-7 min-w-0 items-center gap-1.5 rounded-full px-2 text-[12px] transition-colors',
+                    'inline-flex h-7 min-w-0 items-center gap-1.5 rounded-full px-2 text-[12px] transition-colors aria-disabled:cursor-default',
                     focusRing,
                     on ? 'bg-[var(--sel-bg)] text-[var(--ink)]' : 'text-[var(--ink-3)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink-2)]',
                   )}

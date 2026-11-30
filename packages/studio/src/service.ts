@@ -25,6 +25,10 @@ import {
   type RailUpdateMeta,
   type ScopeBrief,
   type SecondOpinion,
+  type SideChat,
+  type SideChatMessage,
+  type SideMessageResult,
+  type SideTurn,
   type SimplicityCut,
   type StudioMessage,
   type StudioMessageResult,
@@ -35,9 +39,8 @@ import {
 } from '#shared';
 import { BlueprintWriter, type SaveBlueprintInput } from '#blueprint';
 import { estimateTokens, type ContextEngine } from '#context';
-import type { RuntimeMessage, RuntimeRegistry, RuntimeTurnRequest, RuntimeTurnResult } from '#runtime';
+import type { RuntimeMessage, RuntimeRegistry, RuntimeToolSpec, RuntimeTurnRequest, RuntimeTurnResult } from '#runtime';
 import type { Store } from '#store';
-import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import {
   ARCHITECTURE_DRAFT_PROMPT,
@@ -47,18 +50,9 @@ import {
   SCOPE_BRIEF_PROMPT,
   SECOND_OPINION_PROMPT,
 } from './prompts.ts';
-
-type StudioRole = 'pm' | 'architect' | 'designer';
-
-const AUTHOR_NAMES: Record<StudioRole, string> = { pm: 'Product Lead', architect: 'Architect', designer: 'Designer' };
-
-/** Authors by id, as threads name them. */
-const AUTHOR_LABELS: Record<string, string> = {
-  ...Object.fromEntries(Object.entries(AUTHOR_NAMES).map(([role, name]) => [`agent:${role}`, name])),
-  'agent:second_opinion': 'Second Opinion',
-};
-
-const agentOf = (role: StudioRole) => `agent:${role}`;
+import { ROLE_NAMES, agentOf, earlierQuestion, endingWith, readTargets, unseenBy, type StudioRole } from './questions.ts';
+import { SideChats, type SideChatHooks, type SideReply } from './side-chat.ts';
+import { TurnsInFlight } from './turns.ts';
 
 /** Who answers an un-mentioned chat message in each phase. */
 const PHASE_LEAD: Record<InitiativePhase, StudioRole> = {
@@ -152,36 +146,6 @@ function plural(n: number, noun: string): string {
 function chatReplyOf(raw: Record<string, unknown>, fallback: string): string {
   const reply = typeof raw.chatReply === 'string' ? raw.chatReply.trim() : '';
   return (reply || fallback).slice(0, PIPELINE_LIMITS.maxLongText);
-}
-
-/** Who a stored message was for; null on messages written before that was kept. */
-function readTargets(message: StudioMessage | undefined): StudioRole[] | null {
-  const targets = message?.meta.targets;
-  return Array.isArray(targets) ? (targets as StudioRole[]) : null;
-}
-
-function toRuntimeMessage(m: StudioMessage): RuntimeMessage {
-  return { role: m.authorKind === 'human' ? 'user' : 'assistant', content: `[${m.authorName}${m.role ? ` (${m.role})` : ''}]: ${m.text}` };
-}
-
-/** Thread messages as a model call gets them, always ending with the message being answered. */
-function endingWith(messages: readonly StudioMessage[], question: StudioMessage): RuntimeMessage[] {
-  const given = messages.map(toRuntimeMessage);
-  if (messages.at(-1)?.id === question.id) return given;
-  const { role, content } = toRuntimeMessage(question);
-  return [...given, { role, content: `Reply to this message:\n${content}` }];
-}
-
-/**
- * What an author's own CLI session has not seen of the thread: everything since the last reply it gave, and what was
- * stored while it was giving it. A structured call's message in the same author's name came from another session.
- */
-function unseenBy(sessionId: string, authorId: string, thread: readonly StudioMessage[]): StudioMessage[] {
-  const own = (m: StudioMessage) => m.authorId === authorId && m.meta.sessionId === sessionId;
-  const last = thread.findLast(own);
-  if (!last) return [...thread];
-  const seen = typeof last.meta.seenSeq === 'number' ? last.meta.seenSeq : last.seq;
-  return thread.filter((m) => m.seq > seen && !own(m));
 }
 
 /** Builds the per-turn usage & activity receipt stored on every agent StudioMessage. */
@@ -283,7 +247,7 @@ const SecondOpinionOutputSchema = z.object({
     .default([]),
 });
 
-export interface StudioHooks {
+export interface StudioHooks extends SideChatHooks {
   /** Text of a `chat` turn as it is written; structured turns stream JSON and never call this. */
   onDelta?: (projectId: string, turn: Turn, delta: string) => void;
   onTurn?: (projectId: string, turn: Turn, state: 'start' | 'end') => void;
@@ -314,11 +278,8 @@ export class StudioService {
   private readonly planWriters = new Set<string>();
   /** Human messages whose replies are on their way. */
   private readonly answering = new Set<string>();
-  /**
-   * The authors at work, by initiative: at most one turn per (initiative, author). `turn` is null before and after
-   * the model call itself: a message's recipients answer one after the other, and all are taken until they have.
-   */
-  private readonly authors = new Map<string, Map<string, { projectId: string; turn: Turn | null }>>();
+  private readonly turns: TurnsInFlight<Turn>;
+  private readonly sideChats: SideChats;
 
   constructor(deps: {
     store: Store;
@@ -338,54 +299,45 @@ export class StudioService {
     this.blueprint = deps.blueprint ?? new BlueprintWriter({ store: deps.store, onUpdated: deps.hooks?.onBlueprintUpdated });
     this.getApiKeys = deps.getApiKeys ?? (() => ({}));
     this.createMcpSession = deps.createMcpSession;
+    this.turns = new TurnsInFlight((projectId, turn, state) => this.hooks.onTurn?.(projectId, turn, state));
+    this.sideChats = new SideChats({
+      store: this.store,
+      hooks: this.hooks,
+      answer: (initiative, chat, question, turn) => this.answerSideChat(initiative, chat, question, turn),
+    });
   }
 
-  /** The project's turns in flight. */
+  /** The project's turns in flight (not its side chats': see `listSideTurns`). */
   listTurns(projectId: string): Turn[] {
-    return [...this.authors.values()]
-      .flatMap((byAuthor) => [...byAuthor.values()])
-      .flatMap((entry) => (entry.projectId === projectId && entry.turn !== null ? [entry.turn] : []));
+    return this.turns.list(projectId);
   }
 
-  /** Takes these authors of an initiative, or none of them when one is at work there already. */
-  private takeAuthors(initiative: Initiative, authorIds: Iterable<string>): void {
-    const byAuthor = this.authors.get(initiative.id) ?? new Map<string, { projectId: string; turn: Turn | null }>();
-    for (const authorId of authorIds) {
-      assert(!byAuthor.has(authorId), 'AUTHOR_BUSY', `${AUTHOR_LABELS[authorId] ?? authorId} is still working in this initiative; wait for that reply`);
-    }
-    for (const authorId of authorIds) byAuthor.set(authorId, { projectId: initiative.projectId, turn: null });
-    if (byAuthor.size > 0) this.authors.set(initiative.id, byAuthor);
+  listSideTurns(projectId: string): SideTurn[] {
+    return this.sideChats.listTurns(projectId);
   }
 
-  private releaseAuthors(initiative: Initiative, authorIds: Iterable<string>): void {
-    const byAuthor = this.authors.get(initiative.id);
-    for (const authorId of authorIds) byAuthor?.delete(authorId);
-    if (byAuthor?.size === 0) this.authors.delete(initiative.id);
+  /** A new side chat; without a role, the lead of the initiative's phase answers until the first question says otherwise. */
+  createSideChat(initiativeId: string, role?: StudioRole): SideChat {
+    const initiative = this.store.getInitiative(initiativeId);
+    assert(initiative, 'INITIATIVE_NOT_FOUND', `Initiative ${initiativeId} not found`);
+    return this.sideChats.create(initiative, role ?? PHASE_LEAD[initiative.phase]);
   }
 
-  /** Runs one model call as its author's turn; refused while that author has another one in the initiative. */
-  private async inTurn<T>(initiative: Initiative, authorId: string, kind: Turn['kind'], run: (turn: Turn) => Promise<T>): Promise<T> {
-    this.takeAuthors(initiative, [authorId]);
-    try {
-      return await this.announceTurn(initiative, authorId, kind, run);
-    } finally {
-      this.releaseAuthors(initiative, [authorId]);
-    }
+  renameSideChat(sideChatId: string, title: string): SideChat {
+    return this.sideChats.rename(sideChatId, title);
   }
 
-  /** The turn of an author already taken: announced before the model call, ended once its message is stored or it failed. */
-  private async announceTurn<T>(initiative: Initiative, authorId: string, kind: Turn['kind'], run: (turn: Turn) => Promise<T>): Promise<T> {
-    const { projectId } = initiative;
-    const turn: Turn = { turnId: `turn_${randomUUID()}`, initiativeId: initiative.id, authorId, kind, startedAt: new Date().toISOString() };
-    const entry = this.authors.get(initiative.id)!.get(authorId)!;
-    entry.turn = turn;
-    this.hooks.onTurn?.(projectId, turn, 'start');
-    try {
-      return await run(turn);
-    } finally {
-      entry.turn = null;
-      this.hooks.onTurn?.(projectId, turn, 'end');
-    }
+  deleteSideChat(sideChatId: string): void {
+    this.sideChats.delete(sideChatId);
+  }
+
+  sendSideMessage(input: { sideChatId: string; text: string; role?: StudioRole; clientId?: string }): Promise<SideMessageResult> {
+    return this.sideChats.send(input);
+  }
+
+  /** Runs one model call for an initiative as a turn (see `TurnsInFlight.run`). */
+  private inTurn<T>(initiative: Initiative, authorId: string, kind: Turn['kind'], run: (turn: Turn) => Promise<T>): Promise<T> {
+    return this.turns.run(initiative.projectId, initiative.id, { initiativeId: initiative.id, authorId, kind }, run);
   }
 
   /** Reports a turn's tool calls by name. */
@@ -452,16 +404,14 @@ export class StudioService {
     const project = this.store.getProject(initiative.projectId);
     assert(project, 'PROJECT_NOT_FOUND', `Project ${initiative.projectId} not found`);
 
-    const earlier = this.earlierMessage(initiative, input);
+    const thread = this.store.listStudioMessages(initiative.id);
+    const earlier = earlierQuestion(thread, input);
     // Explicit targets, else @mentions, else the current phase's lead.
     const targets = readTargets(earlier) ?? [...new Set(input.targets?.length ? input.targets : this.parseMentions(input.text, PHASE_LEAD[initiative.phase]))];
     assert(!earlier || !this.answering.has(earlier.id), 'MESSAGE_IN_PROGRESS', 'This message is being answered');
-    const answered = new Map<string, StudioMessage>();
-    if (earlier) {
-      for (const m of this.store.listStudioMessages(initiative.id)) if (m.meta.replyTo === earlier.id) answered.set(m.authorId, m);
-    }
+    const answered = new Map(earlier ? thread.filter((m) => m.meta.replyTo === earlier.id).map((m) => [m.authorId, m]) : []);
     const taken = new Set(targets.map(agentOf).filter((authorId) => !answered.has(authorId)));
-    this.takeAuthors(initiative, taken);
+    this.turns.take(project.id, initiative.id, taken);
     const replies: StudioMessage[] = [];
     let userMessage = earlier;
     try {
@@ -476,32 +426,20 @@ export class StudioService {
           continue;
         }
         try {
-          replies.push(await this.announceTurn(initiative, authorId, 'chat', (turn) => this.runSpecialistTurn(project.id, initiative, role, turn, question)));
+          const start = { initiativeId: initiative.id, authorId, kind: 'chat' as const };
+          replies.push(await this.turns.answer(initiative.id, start, (turn) => this.runSpecialistTurn(project.id, initiative, role, turn, question)));
         } catch (err) {
           return { userMessage: question, replies, failed: { authorId, error: err instanceof Error ? err.message : String(err) } };
         }
         // Answered: free for other calls while the next recipient works.
         taken.delete(authorId);
-        this.releaseAuthors(initiative, [authorId]);
+        this.turns.release(initiative.id, [authorId]);
       }
       return { userMessage: question, replies, failed: null };
     } finally {
       if (userMessage) this.answering.delete(userMessage.id);
-      this.releaseAuthors(initiative, taken);
+      this.turns.release(initiative.id, taken);
     }
-  }
-
-  /** The message an earlier attempt with the same `clientId` stored; another message cannot have its id. */
-  private earlierMessage(initiative: Initiative, input: { text: string; targets?: StudioRole[]; clientId?: string }): StudioMessage | undefined {
-    const { clientId } = input;
-    if (clientId === undefined) return undefined;
-    const earlier = this.store.listStudioMessages(initiative.id).find((m) => m.authorKind === 'human' && m.meta.clientId === clientId);
-    if (!earlier) return undefined;
-    const kept = readTargets(earlier);
-    const same = new Set(input.targets?.length ? input.targets : kept);
-    const sameRecipients = !kept || (same.size === kept.length && kept.every((role) => same.has(role)));
-    assert(earlier.text === input.text.trim() && sameRecipients, 'MESSAGE_MISMATCH', 'Another message was already sent under this id');
-    return earlier;
   }
 
   private storeHumanMessage(
@@ -531,22 +469,34 @@ export class StudioService {
     return found.length > 0 ? found : [fallback];
   }
 
-  private async runSpecialistTurn(
-    projectId: string,
-    initiative: Initiative,
-    role: StudioRole,
-    turn: Turn,
-    question: StudioMessage,
-  ): Promise<StudioMessage> {
-    const project = this.store.getProject(projectId)!;
+  /**
+   * One conversational call of a role: its prompt over the initiative and the Blueprint, with its own session,
+   * context accounting and observability. The messages and what it may do are the caller's.
+   */
+  private async runRoleTurn(input: {
+    project: Project;
+    initiative: Initiative;
+    role: StudioRole;
+    session: { agentRole: string; scopeType: string; scopeId: string };
+    messages: RuntimeMessage[];
+    /** Continues the CLI's own session (Tier 2) with what that session has not seen; absent = always a new one. */
+    resumeMessages?: (sessionId: string) => RuntimeMessage[];
+    /** Besides `context_query`. */
+    moreTools?: RuntimeToolSpec[];
+    /** Opened for Tier 2 only, closed after the call. */
+    openMcp?: () => ReturnType<StudioMcpSessionFactory> | undefined;
+    onTextDelta: (delta: string) => void;
+    onToolEvent: RuntimeTurnRequest['onToolEvent'];
+    obsMeta: Record<string, unknown>;
+  }): Promise<{ result: RuntimeTurnResult; sessionId: string }> {
+    const { project, initiative, role } = input;
+    const projectId = project.id;
     const { provider, model } = this.resolveRole(projectId, role);
     const tier = this.runtime.tierOf(provider);
 
     let session = this.context.ensureSession({
       projectId,
-      agentRole: `studio:${role}`,
-      scopeType: 'initiative',
-      scopeId: initiative.id,
+      ...input.session,
       provider,
       model,
       tier,
@@ -560,7 +510,7 @@ export class StudioService {
       this.hooks.onContextUpdated?.(projectId, session.id);
     }
     // Tier 2: resume the CLI's own session if we have one (cleared by every handoff rotation).
-    const resumeExternal = tier === 'managed_cli' && session.externalSessionId ? session.externalSessionId : undefined;
+    const resumeExternal = input.resumeMessages && tier === 'managed_cli' && session.externalSessionId ? session.externalSessionId : undefined;
     // Otherwise feed the epoch's compiled handoff brief + working/pruned items (conversation comes from history).
     const epochContext = resumeExternal
       ? null
@@ -574,8 +524,6 @@ export class StudioService {
     const ownIds = new Set(ownDocs.map((d) => d.id));
     const visibleDocs = [...ownDocs, ...approvedDocs.filter((d) => d.kind !== 'memory' && !ownIds.has(d.id))];
 
-    const thread = this.store.listStudioMessages(initiative.id);
-    const carried = this.carryForward(initiative, thread);
     const systemPrompt = [
       ROLE_PROMPTS[role],
       `## Initiative: ${initiative.title} (phase: ${initiative.phase})\nIntent: ${initiative.intent}`,
@@ -592,96 +540,51 @@ export class StudioService {
       .filter(Boolean)
       .join('\n\n');
 
-    const { authorId } = turn;
-    const mcp =
-      this.createMcpSession && tier === 'managed_cli'
-        ? this.createMcpSession({ projectId, initiativeId: initiative.id, actor: authorId })
-        : undefined;
-    let result: Awaited<ReturnType<RuntimeRegistry['runTurn']>>;
+    const contextQuery: RuntimeToolSpec = {
+      name: 'context_query',
+      description: 'Query vaulted outputs or search stored context without bloating the window.',
+      parameters: {
+        type: 'object',
+        properties: {
+          handle: { type: 'string' },
+          query: { type: 'string' },
+          startLine: { type: 'number' },
+          endLine: { type: 'number' },
+        },
+      },
+      execute: (args) =>
+        this.context.vault.query(projectId, {
+          handle: typeof args.handle === 'string' ? args.handle : undefined,
+          query: typeof args.query === 'string' ? args.query : undefined,
+          startLine: typeof args.startLine === 'number' ? args.startLine : undefined,
+          endLine: typeof args.endLine === 'number' ? args.endLine : undefined,
+        }),
+    };
+
+    const mcp = tier === 'managed_cli' ? input.openMcp?.() : undefined;
+    let result: RuntimeTurnResult;
     try {
       result = await this.runtime.runTurn({
         provider,
         model,
         systemPrompt,
-        messages: endingWith(carried.messages.slice(-MAX_HISTORY_MESSAGES), question),
+        messages: input.messages,
         cwd: project.repoPath,
         // Studio specialists discuss; they never mutate the founder's checkout.
         permissionPolicy: 'read_only',
         externalSessionId: resumeExternal,
-        resumeMessages: resumeExternal ? endingWith(unseenBy(session.id, authorId, thread).slice(-MAX_UNSEEN_MESSAGES), question) : undefined,
+        resumeMessages: resumeExternal ? input.resumeMessages?.(session.id) : undefined,
         mcpServerUrl: mcp?.url,
         mcpBearerToken: mcp?.token,
         apiKeys: this.getApiKeys(),
-        tools: [
-          {
-            name: 'context_query',
-            description: 'Query vaulted outputs or search stored context without bloating the window.',
-            parameters: {
-              type: 'object',
-              properties: {
-                handle: { type: 'string' },
-                query: { type: 'string' },
-                startLine: { type: 'number' },
-                endLine: { type: 'number' },
-              },
-            },
-            execute: (args) =>
-              this.context.vault.query(projectId, {
-                handle: typeof args.handle === 'string' ? args.handle : undefined,
-                query: typeof args.query === 'string' ? args.query : undefined,
-                startLine: typeof args.startLine === 'number' ? args.startLine : undefined,
-                endLine: typeof args.endLine === 'number' ? args.endLine : undefined,
-              }),
-          },
-          {
-            name: 'request_decision',
-            description: 'Surface a genuine product/architecture fork to the Sacred Inbox instead of guessing silently.',
-            parameters: {
-              type: 'object',
-              properties: {
-                title: { type: 'string' },
-                body: { type: 'string' },
-                options: {
-                  type: 'array',
-                  items: {
-                    type: 'object',
-                    properties: {
-                      id: { type: 'string' },
-                      label: { type: 'string' },
-                      consequence: { type: 'string' },
-                      recommended: { type: 'boolean' },
-                    },
-                    required: ['id', 'label', 'consequence'],
-                  },
-                },
-              },
-              required: ['title', 'body', 'options'],
-            },
-            execute: (args) => {
-              const options = InboxOptionSchema.array().max(6).safeParse(args.options ?? []);
-              assert(options.success, 'DECISION_BAD_OPTIONS', 'options must be [{ id, label, consequence, recommended? }] (max 6)');
-              const item = this.store.createInboxItem({
-                projectId,
-                kind: 'decision',
-                title: String(args.title ?? 'Decision needed').slice(0, 200),
-                body: String(args.body ?? '').slice(0, 8_000),
-                entityType: 'initiative',
-                entityId: initiative.id,
-                options: options.data,
-                requestedBy: authorId,
-              });
-              this.hooks.onInboxUpdated?.(projectId);
-              return `Created Inbox decision ${item.id}: ${item.title}`;
-            },
-          },
-        ],
-        onTextDelta: (delta) => this.hooks.onDelta?.(projectId, turn, delta),
-        onToolEvent: this.toolEvents(projectId, turn),
+        tools: [contextQuery, ...(input.moreTools ?? [])],
+        onTextDelta: input.onTextDelta,
+        onToolEvent: input.onToolEvent,
       });
     } finally {
       mcp?.close();
     }
-    if (result.externalSessionId) {
+    if (input.resumeMessages && result.externalSessionId) {
       this.store.updateSession(session.id, { externalSessionId: result.externalSessionId });
     }
 
@@ -725,7 +628,76 @@ export class StudioService {
       cacheWriteTokens: result.usage.cacheWriteTokens,
       costUsd: result.usage.costUsd,
       durationMs: result.durationMs,
-      meta: { scope: 'studio', role, initiativeId: initiative.id },
+      meta: input.obsMeta,
+    });
+    return { result, sessionId: session.id };
+  }
+
+  private async runSpecialistTurn(
+    projectId: string,
+    initiative: Initiative,
+    role: StudioRole,
+    turn: Turn,
+    question: StudioMessage,
+  ): Promise<StudioMessage> {
+    const project = this.store.getProject(projectId)!;
+    const { authorId } = turn;
+    const thread = this.store.listStudioMessages(initiative.id);
+    const carried = this.carryForward(initiative, thread);
+    const { result, sessionId } = await this.runRoleTurn({
+      project,
+      initiative,
+      role,
+      session: { agentRole: `studio:${role}`, scopeType: 'initiative', scopeId: initiative.id },
+      messages: endingWith(carried.messages.slice(-MAX_HISTORY_MESSAGES), question),
+      resumeMessages: (sessionId) => endingWith(unseenBy(sessionId, authorId, thread).slice(-MAX_UNSEEN_MESSAGES), question),
+      openMcp: () => this.createMcpSession?.({ projectId, initiativeId: initiative.id, actor: authorId }),
+      moreTools: [
+        {
+          name: 'request_decision',
+          description: 'Surface a genuine product/architecture fork to the Sacred Inbox instead of guessing silently.',
+          parameters: {
+            type: 'object',
+            properties: {
+              title: { type: 'string' },
+              body: { type: 'string' },
+              options: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    id: { type: 'string' },
+                    label: { type: 'string' },
+                    consequence: { type: 'string' },
+                    recommended: { type: 'boolean' },
+                  },
+                  required: ['id', 'label', 'consequence'],
+                },
+              },
+            },
+            required: ['title', 'body', 'options'],
+          },
+          execute: (args) => {
+            const options = InboxOptionSchema.array().max(6).safeParse(args.options ?? []);
+            assert(options.success, 'DECISION_BAD_OPTIONS', 'options must be [{ id, label, consequence, recommended? }] (max 6)');
+            const item = this.store.createInboxItem({
+              projectId,
+              kind: 'decision',
+              title: String(args.title ?? 'Decision needed').slice(0, 200),
+              body: String(args.body ?? '').slice(0, 8_000),
+              entityType: 'initiative',
+              entityId: initiative.id,
+              options: options.data,
+              requestedBy: authorId,
+            });
+            this.hooks.onInboxUpdated?.(projectId);
+            return `Created Inbox decision ${item.id}: ${item.title}`;
+          },
+        },
+      ],
+      onTextDelta: (delta) => this.hooks.onDelta?.(projectId, turn, delta),
+      onToolEvent: this.toolEvents(projectId, turn),
+      obsMeta: { scope: 'studio', role, initiativeId: initiative.id },
     });
 
     const msg = this.store.appendStudioMessage({
@@ -733,7 +705,7 @@ export class StudioService {
       initiativeId: initiative.id,
       authorId,
       authorKind: 'agent',
-      authorName: AUTHOR_NAMES[role],
+      authorName: ROLE_NAMES[role],
       role,
       provider: result.provider,
       model: result.model,
@@ -744,13 +716,42 @@ export class StudioService {
         replyTo: question.id,
         /** The thread as far as this call was given it. */
         seenSeq: thread.at(-1)?.seq ?? 0,
-        sessionId: session.id,
+        sessionId,
         usage: result.usage,
-        receipt: buildTurnReceipt(result, session.id, carried.note),
+        receipt: buildTurnReceipt(result, sessionId, carried.note),
       },
     });
     this.hooks.onMessage?.(projectId, initiative.id, msg);
     return msg;
+  }
+
+  /**
+   * A side chat's reply: the role over the main thread as it is now, then the side chat, the question last. Every call
+   * is given all of that afresh (no resumed CLI session, which would miss what the main thread said since), and it can
+   * only look things up.
+   */
+  private async answerSideChat(initiative: Initiative, chat: SideChat, question: SideChatMessage, turn: SideTurn): Promise<SideReply> {
+    const { role } = chat;
+    const project = this.store.getProject(chat.projectId);
+    assert(project, 'PROJECT_NOT_FOUND', `Project ${chat.projectId} not found`);
+    const carried = this.carryForward(initiative, this.store.listStudioMessages(initiative.id));
+    const { result, sessionId } = await this.runRoleTurn({
+      project,
+      initiative,
+      role,
+      session: { agentRole: `side:${role}`, scopeType: 'side_chat', scopeId: chat.id },
+      messages: endingWith([...carried.messages.slice(-MAX_HISTORY_MESSAGES), ...this.store.sideChats.messages(chat.id)], question),
+      onTextDelta: (delta) => this.hooks.onSideDelta?.(project.id, turn, delta),
+      onToolEvent: (ev) => this.hooks.onSideTool?.(project.id, turn, ev.phase, ev.name.slice(0, MAX_TOOL_NAME)),
+      obsMeta: { scope: 'side_chat', role, initiativeId: initiative.id, sideChatId: chat.id },
+    });
+    return {
+      authorName: ROLE_NAMES[role],
+      provider: result.provider,
+      model: result.model,
+      text: result.text,
+      meta: { sessionId, usage: result.usage, receipt: buildTurnReceipt(result, sessionId, carried.note) },
+    };
   }
 
   // -------------------------------------------------------------------------

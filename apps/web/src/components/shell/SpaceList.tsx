@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import { ChevronDown, ChevronRight, FileText, Monitor, Play, Plus } from 'lucide-react';
-import type { BlueprintDoc, ContextSnapshot, InboxItem, Initiative, MockupScreen, Project, Task, Turn } from '#shared';
+import type { BlueprintDoc, ContextSnapshot, InboxItem, MockupScreen, Project, Task, Turn } from '#shared';
 import { groupDocs, groupInbox, groupTasks, type groupInitiatives } from '../../shell/lists.ts';
 import { fillColor } from '../../shell/contextFill.ts';
 import { docKey, mockupKey } from '../../shell/selection.ts';

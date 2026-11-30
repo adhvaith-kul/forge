@@ -5,6 +5,7 @@ import type { ArchitectureDraft, BlueprintDoc, RailUpdateMeta, ScopeBrief, TurnR
 import { composeSpecMarkdown, renderScopeBrief } from '#studio';
 import type { Store } from '#store';
 import { DEMO_REVIEW_TIMES, seedBuildHistory } from './demo-build.ts';
+import { seedSideChat } from './demo-side-chat.ts';
 import {
   BRANCH_FILES,
   DEMO_BRANCH,
@@ -544,6 +545,7 @@ function seed(store: Store, context: ContextEngine, repoPath: string): void {
   });
 
   seedOtherInitiatives(store, project.id);
+  seedSideChat(store, context, { projectId: project.id, initiativeId: initiative.id });
 
   // Local zero-telemetry observability seed
   store.recordObs({
