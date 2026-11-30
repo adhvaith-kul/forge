@@ -1,20 +1,11 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
-import { Collapsible } from '@base-ui/react/collapsible';
-import { Check, ChevronRight, CircleAlert, History } from 'lucide-react';
+import { Check, CircleAlert, History } from 'lucide-react';
 import type { BlueprintDoc, BlueprintKind, BlueprintVersion } from '#shared';
 import { api } from '../api.ts';
+import { DOC_KINDS } from '../shell/lists.ts';
 import { ActorLabel } from './BrandIcons.tsx';
 import { Modal, ModalFooter } from './Modal.tsx';
-import { Badge, Button, Field, Input, Notice, Select, Switch, Textarea, cn, focusRing } from './ui/index.ts';
-
-export const DOC_KINDS: Array<{ id: BlueprintKind; label: string; hint: string }> = [
-  { id: 'spec', label: 'Spec', hint: 'What we are building and why' },
-  { id: 'design', label: 'Design', hint: 'UX, flows and visual direction' },
-  { id: 'tech', label: 'Tech plan', hint: 'Architecture and module boundaries' },
-  { id: 'memory', label: 'Memory', hint: 'Facts every agent should always know' },
-  { id: 'decisions', label: 'Decisions', hint: 'Log of choices and their reasons' },
-  { id: 'map', label: 'Map', hint: 'Where things live in the repo' },
-];
+import { Badge, Button, Field, Input, Notice, Select, Switch, Textarea } from './ui/index.ts';
 
 /** Slugs become file names and URL keys: lowercase letters, digits and dashes, max 48 chars. */
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,47}$/;
@@ -312,16 +303,14 @@ function formatWhen(iso: string): string {
   return Number.isNaN(d.getTime()) ? iso : d.toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
 }
 
-/** Collapsible version list for one doc (`GET /api/blueprint/:docId/versions`). */
+/** Version list for one doc (`GET /api/blueprint/:docId/versions`); the caller decides when it is shown. */
 export function VersionHistory({ doc }: { doc: BlueprintDoc }) {
-  const [open, setOpen] = useState(false);
   const [versions, setVersions] = useState<BlueprintVersion[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<string | null>(null);
 
-  // Reload when the doc changes or gains a version / approval while the panel is open.
+  // Reload when the doc changes or gains a version / approval while it is shown.
   useEffect(() => {
-    if (!open) return;
     let active = true;
     setError(null);
     api
@@ -331,7 +320,7 @@ export function VersionHistory({ doc }: { doc: BlueprintDoc }) {
     return () => {
       active = false;
     };
-  }, [open, doc.id, doc.version, doc.approvedVersion]);
+  }, [doc.id, doc.version, doc.approvedVersion]);
 
   useEffect(() => {
     setVersions(null);
@@ -341,19 +330,13 @@ export function VersionHistory({ doc }: { doc: BlueprintDoc }) {
   const sorted = versions ? [...versions].sort((a, b) => b.version - a.version) : null;
 
   return (
-    <Collapsible.Root open={open} onOpenChange={setOpen} className="rounded-lg border border-[var(--line)] bg-[var(--canvas)]">
-      <Collapsible.Trigger
-        className={cn(
-          'group w-full h-9 flex items-center gap-2 px-3 text-xs font-medium rounded-lg transition-colors hover:bg-[var(--surface-hover)]',
-          focusRing,
-        )}
-      >
-        <ChevronRight className="size-3.5 text-[var(--ink-3)] transition-transform group-data-[panel-open]:rotate-90" />
+    <section aria-label="Version history" className="rounded-lg border border-[var(--line)] bg-[var(--canvas)]">
+      <h2 className="flex h-9 items-center gap-2 px-3 text-xs font-medium">
         <History className="size-3.5 text-[var(--ink-3)]" />
         Version history
         <span className="font-mono font-normal text-[var(--ink-3)]">v{doc.version}</span>
-      </Collapsible.Trigger>
-      <Collapsible.Panel className="border-t border-[var(--line)]">
+      </h2>
+      <div className="border-t border-[var(--line)]">
         {error && <div className="px-3 py-2 text-xs text-[var(--danger)]">{error}</div>}
         {!error && !sorted && <div className="px-3 py-2 text-xs text-[var(--ink-3)]">Loading…</div>}
         {sorted && sorted.length === 0 && <div className="px-3 py-2 text-xs text-[var(--ink-3)]">No versions yet.</div>}
@@ -396,7 +379,7 @@ export function VersionHistory({ doc }: { doc: BlueprintDoc }) {
             ))}
           </ul>
         )}
-      </Collapsible.Panel>
-    </Collapsible.Root>
+      </div>
+    </section>
   );
 }

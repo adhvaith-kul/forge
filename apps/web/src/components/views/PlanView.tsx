@@ -2,8 +2,10 @@ import { useState, type FormEvent } from 'react';
 import { ChevronDown, ChevronRight, ListTodo, Play, Plus } from 'lucide-react';
 import type { Project, Task, TaskTrack } from '#shared';
 import { api } from '../../api.ts';
-import { Badge, Breadcrumb, Button, EmptyState, Input, Select, cn, focusRing } from '../ui/index.ts';
-import { ErrorNotice, TASK_GROUPS, TaskStatusIcon, useGuarded } from './common.tsx';
+import { TASK_GROUPS } from '../../shell/lists.ts';
+import { ViewHeader } from '../shell/ViewHeader.tsx';
+import { Badge, Button, EmptyState, Input, Select, cn, focusRing } from '../ui/index.ts';
+import { ErrorNotice, TaskStatusIcon, useGuarded } from './common.tsx';
 
 const TRACK_OPTIONS: Array<{ value: TaskTrack; label: string; detail: string }> = [
   { value: 'quick', label: 'Quick track', detail: 'small fix' },
@@ -45,12 +47,14 @@ export function PlanView({
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex h-11 shrink-0 items-center justify-between gap-3 border-b border-[var(--line)] px-4 text-[13px]">
-        <Breadcrumb items={[project.name, 'Plan']} />
-        <span className="text-xs text-[var(--ink-3)]">
-          {tasks.length} task{tasks.length === 1 ? '' : 's'}
-        </span>
-      </div>
+      <ViewHeader
+        breadcrumb={[project.name, 'Plan']}
+        actions={
+          <span className="text-xs text-[var(--ink-3)]">
+            {tasks.length} task{tasks.length === 1 ? '' : 's'}
+          </span>
+        }
+      />
 
       {/* Quick add */}
       <form onSubmit={handleAdd} className="shrink-0 border-b border-[var(--line)] bg-[var(--sidebar)] px-4 py-3">

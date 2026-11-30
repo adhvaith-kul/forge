@@ -1,22 +1,17 @@
 import { useState } from 'react';
-import { Check, GitMerge, Inbox as InboxIcon, MessageSquarePlus } from 'lucide-react';
+import { Check, GitMerge, MessageSquarePlus } from 'lucide-react';
 import type { InboxItem, InboxOption, Initiative, Project, Task } from '#shared';
 import { api } from '../../api.ts';
 import { ActorLabel } from '../BrandIcons.tsx';
-import { BackButton, Badge, Button, EmptyState, Tabs, Textarea, cn, focusRing } from '../ui/index.ts';
-import { ErrorNotice, INBOX_KIND, Md, relativeTime, useGuarded, useNarrowDetail } from './common.tsx';
+import { PanelLayout, PanelToggle, SidePanel } from '../panel/SidePanel.tsx';
+import { inboxEntitySurface, kindOf, surfaceTitle } from '../../panel/registry.tsx';
+import type { PanelHost } from '../../panel/types.ts';
+import { ViewHeader } from '../shell/ViewHeader.tsx';
+import { Badge, Button, EmptyState, Textarea, cn, focusRing } from '../ui/index.ts';
+import { ErrorNotice, INBOX_KIND, Md, relativeTime, useGuarded } from './common.tsx';
 import { MergeBox, taskChecks } from './MergeBox.tsx';
 
-type Filter = 'all' | InboxItem['kind'];
-
-const FILTERS: Array<{ value: Filter; label: string }> = [
-  { value: 'all', label: 'All' },
-  { value: 'signoff', label: 'Sign-offs' },
-  { value: 'decision', label: 'Decisions' },
-  { value: 'blocker', label: 'Blockers' },
-];
-
-const ENTITY_LABEL: Record<InboxItem['entityType'], string> = {
+export const ENTITY_LABEL: Record<InboxItem['entityType'], string> = {
   initiative: 'Initiative',
   blueprint: 'Blueprint',
   task: 'Task',
@@ -24,7 +19,7 @@ const ENTITY_LABEL: Record<InboxItem['entityType'], string> = {
   session: 'Session',
 };
 
-interface Lookup {
+export interface Lookup {
   tasks: Task[];
   initiatives: Initiative[];
 }
@@ -34,7 +29,7 @@ function linkedTask(item: InboxItem, lookup: Lookup): Task | null {
   return lookup.tasks.find((t) => t.id === item.entityId) ?? null;
 }
 
-function entityName(item: InboxItem, lookup: Lookup): string | null {
+export function entityName(item: InboxItem, lookup: Lookup): string | null {
   if (item.entityType === 'initiative') return lookup.initiatives.find((i) => i.id === item.entityId)?.title ?? null;
   return linkedTask(item, lookup)?.title ?? null;
 }
@@ -45,7 +40,7 @@ function requesterFamily(item: InboxItem, lookup: Lookup) {
   return linkedTask(item, lookup)?.reviews.at(-1)?.reviewerFamily ?? null;
 }
 
-function RequesterLabel({ item, lookup, project, className }: { item: InboxItem; lookup: Lookup; project: Project; className?: string }) {
+export function RequesterLabel({ item, lookup, project, className }: { item: InboxItem; lookup: Lookup; project: Project; className?: string }) {
   const family = requesterFamily(item, lookup);
   const review = linkedTask(item, lookup)?.reviews.at(-1);
   if (family && review && item.kind !== 'decision') {
@@ -55,145 +50,54 @@ function RequesterLabel({ item, lookup, project, className }: { item: InboxItem;
   return <ActorLabel raw={item.requestedBy} roles={project.settings.roles} className={className} />;
 }
 
+/** Inbox: the selected item's detail (the item list is in the sidebar). */
 export function InboxView({
   project,
   items,
   tasks,
   initiatives,
+  selectedId,
+  panel,
   onResolved,
-  listOpen = true,
 }: {
   project: Project;
   items: InboxItem[];
   tasks: Task[];
   initiatives: Initiative[];
+  /** Resolved selection (see `resolveSelection`). */
+  selectedId: string | null;
+  /** The selected item's side panel. */
+  panel: PanelHost | null;
   onResolved: () => void;
-  /** Whether the item list shows beside the detail at `lg`+ (⌘B). */
-  listOpen?: boolean;
 }) {
-  const [filter, setFilter] = useState<Filter>('all');
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-  const narrow = useNarrowDetail(listOpen);
   const lookup: Lookup = { tasks, initiatives };
+  const selected = items.find((i) => i.id === selectedId) ?? null;
 
-  const visible = filter === 'all' ? items : items.filter((i) => i.kind === filter);
-  const selected = visible.find((i) => i.id === selectedId) ?? visible[0] ?? null;
-  const counts: Record<Filter, number> = {
-    all: items.length,
-    signoff: items.filter((i) => i.kind === 'signoff').length,
-    decision: items.filter((i) => i.kind === 'decision').length,
-    blocker: items.filter((i) => i.kind === 'blocker').length,
-  };
+  if (!selected) {
+    return (
+      <div className="flex h-full min-h-0 flex-col">
+        <ViewHeader breadcrumb={[project.name, 'Inbox']} />
+        <EmptyState className="flex-1" icon={<Check />} title="Inbox zero">
+          Only Decisions, Sign-offs and Blockers land here. Nothing is waiting on you.
+        </EmptyState>
+      </div>
+    );
+  }
 
-  return (
-    <div
-      className={cn(
-        'flex h-full min-h-0 flex-col lg:grid',
-        listOpen ? 'lg:grid-cols-[300px_minmax(0,1fr)]' : 'lg:grid-cols-[minmax(0,1fr)]',
-      )}
-    >
-      {/* Master list */}
-      <section
-        aria-label="Inbox items"
-        className={cn('min-h-0 flex-1 flex-col border-[var(--line)] bg-[var(--sidebar)] lg:border-r', narrow.masterClass)}
-      >
-        <div className="flex h-11 shrink-0 items-stretch justify-between border-b border-[var(--line)] px-1.5">
-          <Tabs
-            dense
-            aria-label="Filter inbox"
-            items={FILTERS.map((f) => ({ value: f.value, label: f.label, count: counts[f.value] }))}
-            value={filter}
-            onChange={setFilter}
-          />
-        </div>
-        <div className="min-h-0 flex-1 overflow-y-auto">
-          {visible.length === 0 ? (
-            <EmptyState icon={<Check />} title={items.length === 0 ? 'Inbox zero' : 'Nothing in this view'}>
-              {items.length === 0
-                ? 'Only Decisions, Sign-offs and Blockers land here. Nothing is waiting on you.'
-                : 'Switch filters to see the rest of your inbox.'}
-            </EmptyState>
-          ) : (
-            <ul className="divide-y divide-[var(--line)]">
-              {visible.map((item) => {
-                const kind = INBOX_KIND[item.kind];
-                const active = selected?.id === item.id;
-                const entity = entityName(item, lookup);
-                return (
-                  <li key={item.id}>
-                    <button
-                      type="button"
-                      aria-current={active ? 'true' : undefined}
-                      onClick={() => {
-                        setSelectedId(item.id);
-                        narrow.open();
-                      }}
-                      className={cn(
-                        'grid w-full grid-cols-[16px_minmax(0,1fr)] gap-x-2.5 px-4 py-3 text-left transition-colors duration-100',
-                        focusRing,
-                        active ? 'bg-[var(--sel-bg)]' : 'hover:bg-[var(--surface-hover)]',
-                      )}
-                    >
-                      <kind.Icon aria-label={kind.label} className="mt-0.5 size-4" style={{ color: kind.color }} />
-                      <div className="min-w-0">
-                        <div className="flex items-baseline justify-between gap-2">
-                          <span className="truncate text-[13px] font-medium text-[var(--ink)]">{item.title}</span>
-                          <span className="shrink-0 text-[11px] text-[var(--ink-3)]">{relativeTime(item.createdAt)}</span>
-                        </div>
-                        <div className="mt-1 flex min-w-0 items-center gap-1.5 text-[11.5px] text-[var(--ink-3)]">
-                          <RequesterLabel item={item} lookup={lookup} project={project} className="shrink-0 text-[var(--ink-2)]" />
-                          <span aria-hidden>·</span>
-                          <span className="truncate">
-                            {ENTITY_LABEL[item.entityType]}
-                            {entity ? ` · ${entity}` : ''}
-                          </span>
-                        </div>
-                      </div>
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-        </div>
-      </section>
-
-      {/* Detail */}
-      <section aria-label="Selected item" className={cn('min-h-0 min-w-0 flex-1 flex-col bg-[var(--canvas)]', narrow.detailClass)}>
-        {selected ? (
-          <InboxDetail
-            key={selected.id}
-            item={selected}
-            lookup={lookup}
-            project={project}
-            onBack={narrow.back}
-            onResolved={() => {
-              setSelectedId(null);
-              narrow.back();
-              onResolved();
-            }}
-          />
-        ) : (
-          <EmptyState className="flex-1" icon={<InboxIcon />} title="Select an item">
-            Decisions, sign-offs and blockers open here.
-          </EmptyState>
-        )}
-      </section>
-    </div>
-  );
+  return <InboxDetail key={selected.id} item={selected} lookup={lookup} project={project} panel={panel} onResolved={onResolved} />;
 }
 
 function InboxDetail({
   item,
   lookup,
   project,
-  onBack,
+  panel,
   onResolved,
 }: {
   item: InboxItem;
   lookup: Lookup;
   project: Project;
-  onBack: () => void;
+  panel: PanelHost | null;
   onResolved: () => void;
 }) {
   const kind = INBOX_KIND[item.kind];
@@ -208,33 +112,47 @@ function InboxDetail({
 
   const mergeOption = item.kind === 'signoff' ? item.options.find((o) => o.id === 'merge') : undefined;
   const changesOption = item.kind === 'signoff' ? item.options.find((o) => o.id === 'request_changes') : undefined;
+  const entitySurface = panel ? inboxEntitySurface(item, panel.data) : null;
+  const EntityIcon = entitySurface ? kindOf(entitySurface).icon : null;
 
   return (
-    <>
-      <div className="flex h-11 shrink-0 items-center justify-between gap-3 border-b border-[var(--line)] px-4">
-        <div className="flex min-w-0 items-center gap-2.5 text-[13px]">
-          <BackButton onClick={onBack} label="Inbox" />
+    <PanelLayout panel={panel && <SidePanel key={panel.handle.subject.key} host={panel} project={project} onRefresh={onResolved} />}>
+      <ViewHeader
+        breadcrumb={[project.name, 'Inbox']}
+        status={
           <Badge tone={kind.tone}>
             <kind.Icon />
             {kind.label}
           </Badge>
-          <RequesterLabel item={item} lookup={lookup} project={project} className="text-[var(--ink-2)]" />
-        </div>
-        <Button variant="ghost" size="sm" disabled={busy} onClick={() => void resolve({ dismiss: true })}>
-          Dismiss
-        </Button>
-      </div>
+        }
+        actions={
+          <>
+            <Button variant="ghost" size="sm" disabled={busy} onClick={() => void resolve({ dismiss: true })}>
+              Dismiss
+            </Button>
+            {panel && <PanelToggle host={panel} />}
+          </>
+        }
+      />
 
       <div className="min-h-0 flex-1 overflow-y-auto">
         <article className="mx-auto w-full max-w-[760px] px-6 py-7">
           <h1 className="text-[17px] font-semibold leading-snug tracking-tight text-[var(--ink)]">{item.title}</h1>
           <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[var(--ink-3)]">
+            <RequesterLabel item={item} lookup={lookup} project={project} className="text-[var(--ink-2)]" />
+            <span aria-hidden>·</span>
             <span>
               {ENTITY_LABEL[item.entityType]}
               {entity ? ` · ${entity}` : ''}
             </span>
             <span aria-hidden>·</span>
             <span>{relativeTime(item.createdAt)}</span>
+            {panel && entitySurface && EntityIcon && (
+              <Button size="sm" className="ml-auto" onClick={() => panel.handle.open(entitySurface)}>
+                <EntityIcon />
+                <span className="max-w-[200px] truncate">{surfaceTitle(entitySurface, panel.data)}</span>
+              </Button>
+            )}
           </div>
 
           <Md className="mt-5 text-[14px] text-[var(--ink-2)]">{item.body}</Md>
@@ -262,7 +180,7 @@ function InboxDetail({
           </div>
         </article>
       </div>
-    </>
+    </PanelLayout>
   );
 }
 

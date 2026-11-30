@@ -13,15 +13,17 @@ export function nowIso(): string {
   return new Date().toISOString();
 }
 
+/** Runs `fn` atomically. Inside another `tx` it becomes a savepoint, so it still rolls back on its own. */
 export function tx<T>(db: Db, fn: () => T): T {
-  db.exec('BEGIN IMMEDIATE');
+  const nested = db.isTransaction;
+  db.exec(nested ? 'SAVEPOINT al_nested' : 'BEGIN IMMEDIATE');
   try {
     const result = fn();
-    db.exec('COMMIT');
+    db.exec(nested ? 'RELEASE al_nested' : 'COMMIT');
     return result;
   } catch (err) {
     try {
-      db.exec('ROLLBACK');
+      db.exec(nested ? 'ROLLBACK TO al_nested; RELEASE al_nested' : 'ROLLBACK');
     } catch {
       // ignore rollback failure when already rolled back
     }

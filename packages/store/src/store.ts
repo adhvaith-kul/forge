@@ -104,6 +104,11 @@ export class Store {
     this.db = db;
   }
 
+  /** Runs several writes atomically: all of them are kept, or (when `fn` throws) none. */
+  transaction<T>(fn: () => T): T {
+    return tx(this.db, fn);
+  }
+
   // -------------------------------------------------------------------------
   // Global settings
   // -------------------------------------------------------------------------

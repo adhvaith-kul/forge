@@ -1,36 +1,37 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { FileText, FolderGit2, Moon, PanelLeft, Plus, Sparkles as StudioIcon, Sun, X } from 'lucide-react';
-import type {
-  BlueprintDoc,
-  ContextSnapshot,
-  InboxItem,
-  Initiative,
-  MockupScreen,
-  Project,
-  ProjectObservabilitySummary,
-  ProviderStatus,
-  Task,
-} from '#shared';
-import { api, connectEvents, type LiveStatus } from './api.ts';
-import { ActivityBar } from './components/ActivityBar.tsx';
-import { FamilyIcon, PROVIDER_FAMILY, formatSessionRole } from './components/BrandIcons.tsx';
-import { CommandPalette, type PaletteCommand } from './components/CommandPalette.tsx';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Plus, TriangleAlert, X } from 'lucide-react';
+import { api } from './api.ts';
+import { NewDocModal, NewMockupModal } from './components/BlueprintForms.tsx';
+import { CommandPalette } from './components/CommandPalette.tsx';
 import { NewProjectModal } from './components/NewProjectModal.tsx';
-import { StatusBar } from './components/StatusBar.tsx';
-import { TitleBar } from './components/TitleBar.tsx';
+import { Sidebar } from './components/shell/Sidebar.tsx';
+import { BlueprintList, BuildList, ContextList, InboxList, StudioList } from './components/shell/SpaceList.tsx';
+import { hidePanel, panelHasContent } from './components/panel/SidePanel.tsx';
+import { ShellChromeContext, ViewHeader, type ShellChrome } from './components/shell/ViewHeader.tsx';
 import { BlueprintView } from './components/views/BlueprintView.tsx';
 import { BuildView } from './components/views/BuildView.tsx';
 import { ContextView } from './components/views/ContextView.tsx';
 import { InboxView } from './components/views/InboxView.tsx';
 import { PlanView } from './components/views/PlanView.tsx';
 import { SettingsView } from './components/views/SettingsView.tsx';
-import { INITIATIVE_STATUS, StudioView } from './components/views/StudioView.tsx';
-import { TASK_STATUS, type Reveal } from './components/views/common.tsx';
-import { Button, EmptyState, TooltipProvider, cn, focusRing } from './components/ui/index.ts';
-import { RAIL_SPACES, SETTINGS_SPACE, SPACES, isTypingTarget, shortcut, type NavSpace } from './workbench.ts';
+import { NewInitiativeModal, StudioView } from './components/views/StudioView.tsx';
+import { Button, EmptyState, Sheet, TooltipProvider } from './components/ui/index.ts';
+import type { PanelHost } from './panel/types.ts';
+import { usePanels } from './panel/usePanels.ts';
+import { isWide } from './panel/useWide.ts';
+import { fullestSession } from './shell/contextFill.ts';
+import { openInbox } from './shell/lists.ts';
+import { paletteCommands } from './shell/paletteCommands.tsx';
+import { docKey, resolveSelection, type Selection } from './shell/selection.ts';
+import type { NavSpace } from './shell/spaces.ts';
+import { useFormDialog } from './shell/useFormDialog.ts';
+import { useProjectData } from './shell/useProjectData.ts';
+import { SPACES, isTypingTarget } from './workbench.ts';
 
 const THEME_KEY = 'al.theme';
-const LIST_KEY = 'al.listOpen';
+const SIDEBAR_KEY = 'al.sidebar';
+/** Tailwind's `md` breakpoint: the sidebar docks at and above it, and is a sheet below it. */
+const DESKTOP_QUERY = '(min-width: 768px)';
 
 function initialDark(): boolean {
   try {
@@ -43,12 +44,16 @@ function initialDark(): boolean {
   return true;
 }
 
-function initialListOpen(): boolean {
+function initialSidebarOpen(): boolean {
   try {
-    return localStorage.getItem(LIST_KEY) !== 'closed';
+    return localStorage.getItem(SIDEBAR_KEY) !== 'closed';
   } catch {
     return true;
   }
+}
+
+function isDesktop(): boolean {
+  return typeof window !== 'undefined' && window.matchMedia(DESKTOP_QUERY).matches;
 }
 
 /** Assembly Line mark: three stacked rails converging on a line. */
@@ -62,30 +67,41 @@ function BrandMark() {
   );
 }
 
-const MOBILE_SPACES = [...SPACES, { ...SETTINGS_SPACE, label: 'Settings' }];
-
 export function App() {
   const [space, setSpace] = useState<NavSpace>('inbox');
+  const [selection, setSelection] = useState<Selection>({});
   const [dark, setDark] = useState(initialDark);
-  const [listOpen, setListOpen] = useState(initialListOpen);
+  const [sidebarOpen, setSidebarOpen] = useState(initialSidebarOpen);
+  const [sheetOpen, setSheetOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
-  const [reveal, setReveal] = useState<(Reveal & { space: NavSpace }) | null>(null);
-  const [live, setLive] = useState<LiveStatus>('connecting');
-  const [projects, setProjects] = useState<Project[]>([]);
-  const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
-  const [initiatives, setInitiatives] = useState<Initiative[]>([]);
-  const [tasks, setTasks] = useState<Task[]>([]);
-  const [inbox, setInbox] = useState<InboxItem[]>([]);
-  const [docs, setDocs] = useState<BlueprintDoc[]>([]);
-  const [mockups, setMockups] = useState<MockupScreen[]>([]);
-  const [sessions, setSessions] = useState<ContextSnapshot[]>([]);
-  const [providers, setProviders] = useState<ProviderStatus[]>([]);
-  const [github, setGithub] = useState<{ available: boolean; reason?: string }>({ available: false });
-  const [observability, setObservability] = useState<ProjectObservabilitySummary | null>(null);
-  const [newProjectOpen, setNewProjectOpen] = useState(false);
+  const projectForm = useFormDialog();
+  const initiativeForm = useFormDialog();
+  const docForm = useFormDialog();
+  const mockupForm = useFormDialog();
+  const [running, setRunning] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
-
-  const project = projects.find((p) => p.id === activeProjectId) ?? projects[0] ?? null;
+  const {
+    projects,
+    project,
+    setActiveProjectId,
+    providers,
+    github,
+    live,
+    data,
+    scoped,
+    loadError,
+    retry,
+    refresh: refreshAll,
+  } = useProjectData(setToast);
+  const { initiatives, tasks, inbox, docs, mockups, sessions, observability } = data;
+  const projectId = project?.id ?? null;
+  const { show: showProjectForm } = projectForm;
+  const desktopSidebarRef = useRef<HTMLDivElement>(null);
+  const collapseButtonRef = useRef<HTMLButtonElement>(null);
+  const showSidebarButtonRef = useRef<HTMLButtonElement>(null);
+  const menuButtonRef = useRef<HTMLButtonElement>(null);
+  /** Where focus goes after the desktop sidebar toggles, when the toggle removed the focused control. */
+  const focusAfterToggle = useRef<'show-button' | 'collapse-button' | null>(null);
 
   useEffect(() => {
     document.documentElement.dataset.mode = dark ? 'dark' : 'light';
@@ -98,111 +114,126 @@ export function App() {
 
   useEffect(() => {
     try {
-      localStorage.setItem(LIST_KEY, listOpen ? 'open' : 'closed');
+      localStorage.setItem(SIDEBAR_KEY, sidebarOpen ? 'open' : 'closed');
     } catch {
-      // storage unavailable: pane state simply isn't remembered
+      // storage unavailable: sidebar state simply isn't remembered
     }
-  }, [listOpen]);
+  }, [sidebarOpen]);
 
-  const loadGlobal = useCallback(async () => {
-    const [projRes, provRes] = await Promise.all([api.listProjects(), api.providers()]);
-    setProjects(projRes.projects);
-    setProviders(provRes.providers);
-    setGithub(provRes.github);
-    setActiveProjectId((cur) => cur ?? projRes.projects[0]?.id ?? null);
+  // The sheet only exists below md; leaving that width closes it.
+  useEffect(() => {
+    const mq = window.matchMedia(DESKTOP_QUERY);
+    const onChange = () => {
+      if (mq.matches) setSheetOpen(false);
+    };
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
   }, []);
 
-  const loadProjectData = useCallback(async (projectId: string) => {
-    const [iniRes, taskRes, ibxRes, bpRes, sesRes, obsRes] = await Promise.all([
-      api.listInitiatives(projectId),
-      api.listTasks(projectId),
-      api.listInbox(projectId),
-      api.listBlueprint(projectId),
-      api.listSessions(projectId),
-      api.observability(projectId),
-    ]);
-    setInitiatives(iniRes.initiatives);
-    setTasks(taskRes.tasks);
-    setInbox(ibxRes.items);
-    setDocs(bpRes.docs);
-    setMockups(bpRes.mockups);
-    setSessions(sesRes.sessions);
-    setObservability(obsRes.summary);
-  }, []);
-
-  useEffect(() => {
-    loadGlobal().catch((e) => setToast((e as Error).message));
-  }, [loadGlobal]);
-
-  useEffect(() => {
-    if (project) {
-      loadProjectData(project.id).catch((e) => setToast((e as Error).message));
-    }
-  }, [project?.id, loadProjectData]);
-
-  useEffect(() => {
-    return connectEvents((ev) => {
-      if (project && ev.projectId === project.id) {
-        loadProjectData(project.id).catch(() => {});
-      }
-    }, setLive);
-  }, [project?.id, loadProjectData]);
-
-  const refreshAll = useCallback(() => {
-    loadGlobal().catch(() => {});
-    if (project) loadProjectData(project.id).catch(() => {});
-  }, [loadGlobal, loadProjectData, project]);
+  const resolved = (target: NavSpace) => resolveSelection(target, selection[target], data);
 
   // ---- Workbench navigation -------------------------------------------------
 
-  /** Go to a space and make sure its side bar is visible. Clears any pending palette reveal. */
+  /** Go to a space. Closes the sidebar sheet. */
   const goSpace = useCallback((next: NavSpace) => {
-    setReveal(null);
     setSpace(next);
-    setListOpen(true);
+    setSheetOpen(false);
   }, []);
 
-  /** Activity Bar click: the active space toggles its side bar; any other space switches to it. */
-  const selectFromActivityBar = useCallback(
-    (next: NavSpace) => {
-      if (next === space) {
-        if (RAIL_SPACES.has(next)) setListOpen((o) => !o);
-        return;
-      }
-      goSpace(next);
-    },
-    [space, goSpace],
-  );
-
-  const toggleList = useCallback(() => {
-    if (RAIL_SPACES.has(space)) setListOpen((o) => !o);
-  }, [space]);
-
-  /** Open one item in a space (Command Palette). */
-  const revealIn = useCallback((target: NavSpace, id: string) => {
+  /** Select one item in a space and go there (sidebar rows, palette jumps, cross-space links). */
+  const select = useCallback((target: NavSpace, id: string | null) => {
+    setSelection((cur) => {
+      const next = { ...cur };
+      if (id === null) delete next[target];
+      else next[target] = id;
+      return next;
+    });
     setSpace(target);
-    setListOpen(true);
-    setReveal((r) => ({ space: target, id, seq: (r?.seq ?? 0) + 1 }));
+    setSheetOpen(false);
   }, []);
 
-  /** Studio receipts: jump to the Context space with that agent session selected. */
-  const openContextSession = useCallback((sessionId: string) => revealIn('context', sessionId), [revealIn]);
+  const panelHost = usePanels({
+    project,
+    scoped,
+    data,
+    space,
+    selectedId: resolved(space),
+    goToBlueprint: (key) => select('blueprint', key),
+  });
+  /** What the keyboard handler and late completions need to know about the screen right now. */
+  const screen = useRef<{ panel: PanelHost | null; space: NavSpace; projectId: string | null }>({ panel: null, space, projectId: null });
+  useEffect(() => {
+    screen.current = { panel: panelHost !== null && panelHasContent(panelHost) ? panelHost : null, space, projectId };
+  });
 
-  const switchProject = useCallback((id: string) => {
-    setReveal(null);
-    setActiveProjectId(id);
+  /** Hides the docked sidebar; focus moves to the header's Show sidebar button if it was inside the sidebar. */
+  const collapseSidebar = useCallback(() => {
+    if (desktopSidebarRef.current?.contains(document.activeElement)) focusAfterToggle.current = 'show-button';
+    setSidebarOpen(false);
+  }, []);
+
+  /** Shows the docked sidebar; focus moves to its collapse button if the Show sidebar button had it. */
+  const showSidebar = useCallback(() => {
+    if (showSidebarButtonRef.current !== null && showSidebarButtonRef.current === document.activeElement) {
+      focusAfterToggle.current = 'collapse-button';
+    }
+    setSidebarOpen(true);
   }, []);
 
   useEffect(() => {
+    const target = focusAfterToggle.current;
+    focusAfterToggle.current = null;
+    if (target === 'show-button') showSidebarButtonRef.current?.focus();
+    else if (target === 'collapse-button') collapseButtonRef.current?.focus();
+  }, [sidebarOpen]);
+
+  /** ⌘B: the docked sidebar at md and up, the sheet below. */
+  const toggleSidebar = useCallback(() => {
+    if (isDesktop()) {
+      if (sidebarOpen) collapseSidebar();
+      else showSidebar();
+    } else setSheetOpen((o) => !o);
+  }, [sidebarOpen, collapseSidebar, showSidebar]);
+
+  const switchProject = useCallback((id: string) => {
+    setSelection({});
+    setActiveProjectId(id);
+    setSheetOpen(false);
+  }, [setActiveProjectId]);
+
+  const openPalette = useCallback(() => {
+    setSheetOpen(false);
+    setPaletteOpen(true);
+  }, []);
+
+  const openNewProject = useCallback(() => {
+    setSheetOpen(false);
+    showProjectForm(projectId);
+  }, [showProjectForm, projectId]);
+
+  useEffect(() => {
+    // One layer owns the shortcuts: a form takes none of them, and no shortcut stacks a second sheet on the first.
     function onKey(e: KeyboardEvent) {
       if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return;
       const key = e.key.toLowerCase();
+      // Ours even where they do nothing: the browser's own ⌘J / ⌘K would leave the app.
+      if (key === 'k' || key === 'b' || key === 'j') e.preventDefault();
+      if (document.querySelector('[data-modal]')) return;
       if (key === 'k') {
-        e.preventDefault();
-        setPaletteOpen((o) => !o);
-      } else if (key === 'b') {
-        e.preventDefault();
-        toggleList();
+        if (paletteOpen) setPaletteOpen(false);
+        else openPalette();
+        return;
+      }
+      if (paletteOpen) return;
+      const panel = screen.current.panel?.handle ?? null;
+      const panelSheetOpen = panel !== null && panel.panel.open && !isWide();
+      if (key === 'b') {
+        if (!panelSheetOpen) toggleSidebar();
+      } else if (key === 'j') {
+        // ⌘J: the current subject's panel; nothing where the view has no subject or nothing to show.
+        if (!panel || sheetOpen) return;
+        if (panel.panel.open) hidePanel(panel);
+        else panel.setOpen(true);
       } else if (/^[1-6]$/.test(key) && !isTypingTarget(e.target)) {
         const def = SPACES.find((d) => d.digit === Number(key));
         if (def) {
@@ -213,174 +244,190 @@ export function App() {
     }
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [toggleList, goSpace]);
+  }, [toggleSidebar, goSpace, openPalette, paletteOpen, sheetOpen]);
 
-  // ---- Command palette --------------------------------------------------------
+  /** This opening of the form is still on screen, over the project it belongs to. */
+  function stillOpen(form: ReturnType<typeof useFormDialog>): boolean {
+    const session = form.state?.session;
+    return session !== undefined && form.isOpen(session) && screen.current.projectId === session.projectId;
+  }
 
-  const commands = useMemo<PaletteCommand[]>(() => {
-    const out: PaletteCommand[] = [];
-    for (const def of [...SPACES, SETTINGS_SPACE]) {
-      out.push({
-        id: `space:${def.id}`,
-        group: 'Spaces',
-        label: def.label,
-        icon: <def.Icon />,
-        shortcut: def.digit ? shortcut(String(def.digit)) : undefined,
-        keywords: 'go to open space',
-        run: () => goSpace(def.id),
-      });
+  async function runTask(taskId: string) {
+    setRunning(true);
+    try {
+      await api.runTask(taskId);
+      refreshAll();
+    } catch (e) {
+      setToast((e as Error).message);
+    } finally {
+      setRunning(false);
     }
-    out.push(
-      {
-        id: 'cmd:toggle-sidebar',
-        group: 'Commands',
-        label: 'Toggle Side Bar',
-        icon: <PanelLeft />,
-        shortcut: shortcut('B'),
-        keywords: 'list pane rail collapse expand',
-        run: toggleList,
-      },
-      {
-        id: 'cmd:toggle-theme',
-        group: 'Commands',
-        label: 'Toggle Theme',
-        detail: dark ? 'Switch to light' : 'Switch to dark',
-        icon: dark ? <Sun /> : <Moon />,
-        keywords: 'dark light mode appearance',
-        run: () => setDark((d) => !d),
-      },
-      {
-        id: 'cmd:new-project',
-        group: 'Projects',
-        label: 'New Project…',
-        icon: <Plus />,
-        keywords: 'create add repository',
-        run: () => setNewProjectOpen(true),
-      },
-    );
-    for (const p of projects) {
-      out.push({
-        id: `project:${p.id}`,
-        group: 'Projects',
-        label: p.name,
-        detail: p.id === project?.id ? 'Current project' : p.githubRepo ?? undefined,
-        icon: <FolderGit2 />,
-        keywords: 'switch project',
-        run: () => switchProject(p.id),
-      });
+  }
+
+  const commands = useMemo(
+    () =>
+      paletteCommands({
+        projects,
+        project,
+        data,
+        dark,
+        goSpace,
+        select,
+        switchProject,
+        toggleSidebar,
+        toggleTheme: () => setDark((d) => !d),
+        newProject: openNewProject,
+      }),
+    [projects, project, data, dark, goSpace, select, switchProject, toggleSidebar, openNewProject],
+  );
+
+  // ---- Sidebar list for the current space --------------------------------------
+
+  let list: ReactNode = null;
+  if (project && scoped) {
+    const choose = (id: string) => select(space, id);
+    switch (space) {
+      case 'studio':
+        list = (
+          <StudioList
+            initiatives={initiatives}
+            selectedId={resolved('studio')}
+            onSelect={choose}
+            onNew={() => {
+              setSheetOpen(false);
+              initiativeForm.show(project.id);
+            }}
+          />
+        );
+        break;
+      case 'build':
+        list = <BuildList tasks={tasks} selectedId={resolved('build')} onSelect={choose} onRun={(id) => void runTask(id)} running={running} />;
+        break;
+      case 'blueprint':
+        list = (
+          <BlueprintList
+            docs={docs}
+            mockups={mockups}
+            selectedId={resolved('blueprint')}
+            onSelect={choose}
+            onNewDoc={() => {
+              setSheetOpen(false);
+              docForm.show(project.id);
+            }}
+            onNewMockup={() => {
+              setSheetOpen(false);
+              mockupForm.show(project.id);
+            }}
+          />
+        );
+        break;
+      case 'inbox':
+        list = <InboxList items={inbox} lookup={{ tasks, initiatives }} project={project} selectedId={resolved('inbox')} onSelect={choose} />;
+        break;
+      case 'context':
+        list = <ContextList sessions={sessions} tasks={tasks} selectedId={resolved('context')} onSelect={choose} />;
+        break;
+      case 'plan':
+      case 'settings':
+        break;
     }
-    if (project) {
-      for (const ini of initiatives) {
-        out.push({
-          id: `initiative:${ini.id}`,
-          group: 'Initiatives',
-          label: ini.title,
-          detail: INITIATIVE_STATUS[ini.status].label,
-          icon: <StudioIcon />,
-          keywords: 'initiative studio',
-          run: () => revealIn('studio', ini.id),
-        });
-      }
-      for (const t of tasks) {
-        const st = TASK_STATUS[t.status];
-        out.push({
-          id: `task:${t.id}`,
-          group: 'Tasks',
-          label: t.title,
-          detail: [st.label, t.prNumber ? `#${t.prNumber}` : null, t.branch].filter(Boolean).join(' · '),
-          icon: <st.Icon style={{ color: st.color }} />,
-          keywords: 'task build pr',
-          run: () => revealIn('build', t.id),
-        });
-      }
-      for (const d of docs) {
-        out.push({
-          id: `doc:${d.id}`,
-          group: 'Blueprint',
-          label: d.title,
-          detail: `${d.kind} · v${d.version}`,
-          icon: <FileText />,
-          keywords: 'blueprint doc document',
-          run: () => revealIn('blueprint', d.id),
-        });
-      }
-      for (const s of sessions) {
-        const f = formatSessionRole(s.agentRole);
-        out.push({
-          id: `session:${s.sessionId}`,
-          group: 'Agent Sessions',
-          label: f.label,
-          detail: `${s.model} · ${(s.fillRatio * 100).toFixed(1)}% full`,
-          icon: <FamilyIcon family={PROVIDER_FAMILY[s.provider]} />,
-          keywords: `context session ${s.agentRole} ${s.provider}`,
-          run: () => revealIn('context', s.sessionId),
-        });
-      }
-    }
-    return out;
-  }, [projects, project, initiatives, tasks, docs, sessions, dark, goSpace, toggleList, revealIn, switchProject]);
+  }
 
   const readyProviders = providers.filter((p) => p.available).length;
-  const revealFor = (target: NavSpace) => (reveal?.space === target ? reveal : null);
+  const blueprintSelected = resolved('blueprint');
+
+  const sidebarProps = {
+    projects,
+    project,
+    onProjectChange: switchProject,
+    onNewProject: openNewProject,
+    onOpenPalette: openPalette,
+    space,
+    onSpace: goSpace,
+    inboxCount: openInbox(inbox).length,
+    awaitingCount: tasks.filter((t) => t.status === 'pr_open').length,
+    fullest: fullestSession(sessions),
+    readyProviders,
+    totalProviders: providers.length,
+    live,
+    dark,
+    onToggleTheme: () => setDark((d) => !d),
+    list,
+  };
+
+  const chrome: ShellChrome = {
+    sidebarOpen,
+    onShowSidebar: showSidebar,
+    onOpenSidebarSheet: () => setSheetOpen(true),
+    showSidebarButtonRef,
+    menuButtonRef,
+  };
 
   return (
     <TooltipProvider>
-      <div className="flex h-full flex-col bg-[var(--canvas)] text-[var(--ink)]">
-        <TitleBar
-          projects={projects}
-          project={project}
-          onProjectChange={switchProject}
-          onNewProject={() => setNewProjectOpen(true)}
-          onOpenPalette={() => setPaletteOpen(true)}
-          listOpen={listOpen}
-          listToggleEnabled={RAIL_SPACES.has(space)}
-          onToggleList={toggleList}
-          dark={dark}
-          onToggleTheme={() => setDark((d) => !d)}
-        />
-
-        <div className="flex min-h-0 flex-1">
-          <ActivityBar
-            space={space}
-            onSelect={selectFromActivityBar}
-            inboxCount={project ? inbox.length : 0}
-            readyProviders={readyProviders}
-            totalProviders={providers.length}
-          />
+      <ShellChromeContext.Provider value={chrome}>
+        <div className="flex h-full bg-[var(--canvas)] text-[var(--ink)]">
+          {sidebarOpen && (
+            <div ref={desktopSidebarRef} className="hidden h-full md:flex">
+              <Sidebar {...sidebarProps} onCollapse={collapseSidebar} variant="docked" collapseButtonRef={collapseButtonRef} />
+            </div>
+          )}
 
           {/* Main content: each space owns its own scrolling panes */}
-          <main className="flex min-h-0 min-w-0 flex-1 flex-col pb-14 md:pb-0">
+          <main className="flex min-h-0 min-w-0 flex-1 flex-col">
             {space === 'settings' ? (
               <SettingsView project={project} providers={providers} github={github} observability={observability} onRefresh={refreshAll} />
+            ) : project && !scoped ? (
+              <>
+                <ViewHeader breadcrumb={[project.name]} />
+                {loadError !== null && (
+                  <EmptyState
+                    className="flex-1"
+                    icon={<TriangleAlert />}
+                    title="Couldn’t load this project"
+                    action={<Button onClick={retry}>Retry</Button>}
+                  >
+                    {loadError}
+                  </EmptyState>
+                )}
+              </>
             ) : !project ? (
-              <EmptyState
-                className="flex-1"
-                icon={<BrandMark />}
-                title="Welcome to Assembly Line"
-                action={
-                  <Button variant="primary" onClick={() => setNewProjectOpen(true)}>
-                    <Plus />
-                    Create Your First Project
-                  </Button>
-                }
-              >
-                Connect a local git repository to go from idea → challenged Blueprint → verified, merged PRs.
-              </EmptyState>
+              <>
+                <ViewHeader breadcrumb={['Assembly Line']} />
+                <EmptyState
+                  className="flex-1"
+                  icon={<BrandMark />}
+                  title="Welcome to Assembly Line"
+                  action={
+                    <Button variant="primary" onClick={openNewProject}>
+                      <Plus />
+                      Create Your First Project
+                    </Button>
+                  }
+                >
+                  Connect a local git repository to go from idea → challenged Blueprint → verified, merged PRs.
+                </EmptyState>
+              </>
             ) : space === 'inbox' ? (
-              <InboxView project={project} items={inbox} tasks={tasks} initiatives={initiatives} onResolved={refreshAll} listOpen={listOpen} />
+              <InboxView
+                project={project}
+                items={inbox}
+                tasks={tasks}
+                initiatives={initiatives}
+                selectedId={resolved('inbox')}
+                panel={panelHost}
+                onResolved={refreshAll}
+              />
             ) : space === 'studio' ? (
               <StudioView
                 project={project}
                 initiatives={initiatives}
                 inbox={inbox}
-                docs={docs}
-                mockups={mockups}
+                selectedId={resolved('studio')}
+                panel={panelHost}
+                onNewInitiative={() => initiativeForm.show(project.id)}
                 onRefresh={refreshAll}
                 onGoToPlan={() => goSpace('plan')}
-                onOpenContextSession={openContextSession}
-                onOpenBlueprint={(docId) => revealIn('blueprint', docId)}
-                listOpen={listOpen}
-                reveal={revealFor('studio')}
               />
             ) : space === 'plan' ? (
               <PlanView
@@ -388,7 +435,8 @@ export function App() {
                 tasks={tasks}
                 onRunTask={async (taskId) => {
                   await api.runTask(taskId);
-                  goSpace('build');
+                  // The run can take minutes: only someone still in Plan follows it to Build.
+                  if (screen.current.space === 'plan' && screen.current.projectId === project.id) select('build', taskId);
                   refreshAll();
                 }}
                 onRefresh={refreshAll}
@@ -397,95 +445,95 @@ export function App() {
               <BuildView
                 project={project}
                 tasks={tasks}
+                selectedId={resolved('build')}
+                panel={panelHost}
+                running={running}
+                onRunTask={(id) => void runTask(id)}
                 onRefresh={refreshAll}
                 onOpenContext={() => goSpace('context')}
-                listOpen={listOpen}
-                reveal={revealFor('build')}
               />
             ) : space === 'context' ? (
-              <ContextView
-                project={project}
-                sessions={sessions}
-                tasks={tasks}
-                onRefresh={refreshAll}
-                listOpen={listOpen}
-                reveal={revealFor('context')}
-              />
+              <ContextView project={project} sessions={sessions} selectedId={resolved('context')} onRefresh={refreshAll} />
             ) : (
               <BlueprintView
                 project={project}
                 docs={docs}
                 mockups={mockups}
+                selectedId={blueprintSelected}
+                onNewDoc={() => docForm.show(project.id)}
                 onRefresh={refreshAll}
-                listOpen={listOpen}
-                reveal={revealFor('blueprint')}
               />
             )}
           </main>
         </div>
 
-        <StatusBar
-          project={project}
-          tasks={tasks}
-          sessions={sessions}
-          providers={providers}
-          inboxCount={inbox.length}
-          live={live}
-          onGo={goSpace}
-        />
-
-        {/* Mobile bottom bar */}
-        <nav
-          aria-label="Spaces"
-          className="fixed inset-x-0 bottom-0 z-20 flex h-14 items-center justify-around border-t border-[var(--line)] bg-[var(--sidebar)] px-1 md:hidden"
+        {/* Below md the sidebar is a left sheet. */}
+        <Sheet
+          open={sheetOpen}
+          onOpenChange={setSheetOpen}
+          side="left"
+          label="Sidebar"
+          finalFocus={menuButtonRef}
+          className="w-64 max-w-[calc(100%-3rem)] border-r-0"
         >
-          {MOBILE_SPACES.map(({ id, label, Icon }) => {
-            const count = id === 'inbox' && project ? inbox.length : 0;
-            return (
-              <button
-                key={id}
-                type="button"
-                onClick={() => goSpace(id)}
-                aria-current={space === id ? 'page' : undefined}
-                aria-label={count > 0 ? `${label}, ${count} waiting` : label}
-                className={cn(
-                  'flex min-w-0 flex-1 flex-col items-center gap-0.5 rounded-md py-1 text-[10px]',
-                  focusRing,
-                  space === id ? 'font-medium text-[var(--ink)]' : 'text-[var(--ink-3)]',
-                )}
-              >
-                <span className="relative">
-                  <Icon aria-hidden className="size-4" />
-                  {count > 0 && (
-                    <span
-                      aria-hidden
-                      className="absolute -right-2 -top-1.5 min-w-[14px] rounded-full bg-[var(--badge)] px-1 text-center text-[9px] font-bold leading-[14px] text-[var(--on-badge)]"
-                    >
-                      {count}
-                    </span>
-                  )}
-                </span>
-                <span className="max-w-full truncate">{label}</span>
-              </button>
-            );
-          })}
-        </nav>
+          <Sidebar {...sidebarProps} className="w-full" onCollapse={() => setSheetOpen(false)} variant="sheet" />
+        </Sheet>
 
         <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} commands={commands} />
 
-        <NewProjectModal
-          open={newProjectOpen}
-          onClose={() => setNewProjectOpen(false)}
-          onCreated={(id) => {
-            switchProject(id);
-            refreshAll();
-          }}
-        />
+        {/* Each opening of a form is its own instance, bound to the project it was opened in. Its result only
+            navigates while that opening is still on screen; a form closed meanwhile just refreshes the lists. */}
+        {projectForm.state && (
+          <NewProjectModal
+            key={projectForm.state.session.seq}
+            open={projectForm.state.open}
+            onClose={() => projectForm.close(projectForm.state!.session)}
+            onCreated={(id) => {
+              if (stillOpen(projectForm)) switchProject(id);
+              refreshAll();
+            }}
+          />
+        )}
+        {initiativeForm.state?.session.projectId && (
+          <NewInitiativeModal
+            key={initiativeForm.state.session.seq}
+            open={initiativeForm.state.open}
+            projectId={initiativeForm.state.session.projectId}
+            onClose={() => initiativeForm.close(initiativeForm.state!.session)}
+            onCreated={(id) => {
+              if (stillOpen(initiativeForm)) select('studio', id);
+              refreshAll();
+            }}
+          />
+        )}
+        {docForm.state?.session.projectId && (
+          <NewDocModal
+            key={docForm.state.session.seq}
+            open={docForm.state.open}
+            projectId={docForm.state.session.projectId}
+            onClose={() => docForm.close(docForm.state!.session)}
+            onCreated={(doc) => {
+              if (stillOpen(docForm)) select('blueprint', docKey(doc.id));
+              refreshAll();
+            }}
+          />
+        )}
+        {mockupForm.state?.session.projectId && (
+          <NewMockupModal
+            key={mockupForm.state.session.seq}
+            open={mockupForm.state.open}
+            projectId={mockupForm.state.session.projectId}
+            docs={mockupForm.state.session.projectId === projectId ? docs : []}
+            defaultDocId={docs.find((d) => docKey(d.id) === blueprintSelected)?.id ?? null}
+            onClose={() => mockupForm.close(mockupForm.state!.session)}
+            onCreated={refreshAll}
+          />
+        )}
 
         {toast && (
           <div
             role="alert"
-            className="fixed bottom-16 right-4 z-50 flex max-w-sm items-start gap-2 rounded-lg border border-[var(--line-strong)] bg-[var(--surface-elevated)] py-2 pl-3 pr-1.5 text-xs shadow-[var(--shadow-pop)] md:bottom-9"
+            className="fixed bottom-4 right-4 z-50 flex max-w-sm items-start gap-2 rounded-lg border border-[var(--line-strong)] bg-[var(--surface-elevated)] py-2 pl-3 pr-1.5 text-xs shadow-[var(--shadow-pop)]"
           >
             <span className="mt-1.5 size-1.5 shrink-0 rounded-full bg-[var(--danger)]" />
             <span className="min-w-0 flex-1 py-0.5 leading-snug text-[var(--ink)]">{toast}</span>
@@ -494,7 +542,7 @@ export function App() {
             </Button>
           </div>
         )}
-      </div>
+      </ShellChromeContext.Provider>
     </TooltipProvider>
   );
 }

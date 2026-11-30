@@ -156,8 +156,12 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(input),
     }),
-  approveBlueprintDoc: (docId: string) =>
-    request<{ doc: BlueprintDoc }>(`/api/blueprint/${docId}/approve`, { method: 'POST' }),
+  /** `version` is the version on screen; the server refuses (409) if a newer one was saved since. */
+  approveBlueprintDoc: (docId: string, version?: number) =>
+    request<{ doc: BlueprintDoc }>(`/api/blueprint/${docId}/approve`, {
+      method: 'POST',
+      body: version === undefined ? undefined : JSON.stringify({ version }),
+    }),
   listBlueprintVersions: (docId: string) =>
     request<{ versions: BlueprintVersion[] }>(`/api/blueprint/${docId}/versions`),
   saveMockup: (

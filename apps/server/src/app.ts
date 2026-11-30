@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { serve } from '@hono/node-server';
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { z } from 'zod';
 import { BuildOrchestrator, playwrightBrowserCheck } from '#build';
@@ -17,6 +17,7 @@ import {
   assert,
   MOCKUP_FRAME_CSP,
   MockupValidationError,
+  PIPELINE_LIMITS,
   TaskTrackSchema,
   type ServerEvent,
   type Task,
@@ -51,6 +52,35 @@ const TaskPatchSchema = z
   })
   .partial()
   .strict();
+
+const ApproveDocSchema = z.object({ version: z.number().int().positive().optional() }).strict();
+
+const ApprovePlanSchema = z
+  .object({
+    tasks: z
+      .array(
+        z.object({
+          title: z.string().trim().min(1).max(300),
+          description: z.string().max(20_000).optional(),
+          track: TaskTrackSchema.optional(),
+          acceptanceCriteria: z.array(z.string().max(2_000)).max(50).optional(),
+        }),
+      )
+      .max(PIPELINE_LIMITS.maxProposedTasks)
+      .optional(),
+  })
+  .strict();
+
+/** A request body that may be absent (`{}`); a body that is not JSON is the client's error, never "absent". */
+async function optionalJson(c: Context): Promise<unknown> {
+  const raw = (await c.req.text()).trim();
+  if (!raw) return {};
+  try {
+    return JSON.parse(raw);
+  } catch {
+    throw new InvariantError('INVALID_INPUT', 'Body must be valid JSON');
+  }
+}
 
 const ArchitectureRunSchema = z.object({ secondOpinion: z.boolean().optional() }).strict();
 
@@ -335,14 +365,7 @@ export function createApp(opts: CreateAppOptions = {}) {
 
   app.post('/api/initiatives/:id/architecture', async (c) => {
     if (!store.getInitiative(c.req.param('id'))) return c.json({ error: 'Initiative not found' }, 404);
-    const raw = (await c.req.text()).trim();
-    let json: unknown = {};
-    try {
-      if (raw) json = JSON.parse(raw);
-    } catch {
-      return c.json({ error: 'Body must be valid JSON', code: 'INVALID_INPUT' }, 400);
-    }
-    const body = ArchitectureRunSchema.parse(json);
+    const body = ArchitectureRunSchema.parse(await optionalJson(c));
     return c.json(await studio.draftArchitecture(c.req.param('id'), body));
   });
 
@@ -361,9 +384,7 @@ export function createApp(opts: CreateAppOptions = {}) {
   });
 
   app.post('/api/initiatives/:id/approve', async (c) => {
-    const body = (await c.req.json().catch(() => ({}))) as {
-      tasks?: Array<{ title: string; description?: string; track?: 'quick' | 'feature' | 'full'; acceptanceCriteria?: string[] }>;
-    };
+    const body = ApprovePlanSchema.parse(await optionalJson(c));
     return c.json(studio.approveInitiative(c.req.param('id'), body.tasks));
   });
 
@@ -406,8 +427,18 @@ export function createApp(opts: CreateAppOptions = {}) {
     return c.json({ versions: store.listBlueprintVersions(c.req.param('docId')) });
   });
 
-  app.post('/api/blueprint/:docId/approve', (c) => {
-    return c.json({ doc: studio.approveBlueprintDoc(c.req.param('docId')) });
+  app.post('/api/blueprint/:docId/approve', async (c) => {
+    const docId = c.req.param('docId');
+    // Without a version (older clients) the current one is approved.
+    const { version } = ApproveDocSchema.parse(await optionalJson(c));
+    // `version` is the version the approver saw. Check and approve run in one synchronous step, so a newer
+    // version saved in the meantime is refused instead of being approved unseen.
+    const current = store.getBlueprintDoc(docId);
+    if (!current) return c.json({ error: 'Blueprint doc not found' }, 404);
+    if (version !== undefined && current.version !== version) {
+      return c.json({ error: `This document changed to v${current.version}. Review v${current.version} before approving.` }, 409);
+    }
+    return c.json({ doc: studio.approveBlueprintDoc(docId, version) });
   });
 
   app.post('/api/projects/:id/blueprint/import', (c) => {

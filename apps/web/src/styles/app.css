@@ -33,9 +33,6 @@
   --cyan: #39c5cf;
   --cyan-bg: rgba(57, 197, 207, 0.14);
   --yellow: #e3b341;
-  /* Solid count badge (Activity Bar): white text keeps ≥4.5:1 on it. */
-  --badge: #1f6feb;
-  --on-badge: #ffffff;
 
   /* Unified diff tints. */
   --diff-add-bg: rgba(46, 160, 67, 0.11);
@@ -80,8 +77,6 @@
   --cyan: #1b7c83;
   --cyan-bg: rgba(27, 124, 131, 0.1);
   --yellow: #7d6608;
-  --badge: #0969da;
-  --on-badge: #ffffff;
 
   --diff-add-bg: #e6ffec;
   --diff-add-gutter: #ccffd8;
@@ -251,6 +246,55 @@ pre,
   border: 1px solid var(--line);
   border-radius: 8px;
   padding: 12px;
+  overflow-x: auto;
+}
+
+/* Document viewers: reading sizes for the page column (16/26) and the side panel (14/22). */
+.prose-al.prose-al-page {
+  font-size: 16px;
+  line-height: 26px;
+}
+.prose-al.prose-al-panel {
+  font-size: 14px;
+  line-height: 22px;
+}
+.prose-al.prose-al-page :is(p, li),
+.prose-al.prose-al-panel :is(p, li) {
+  line-height: inherit;
+}
+.prose-al.prose-al-page :is(h1, h2, h3),
+.prose-al.prose-al-panel :is(h1, h2, h3) {
+  line-height: 1.3;
+  scroll-margin-top: 16px;
+}
+.prose-al.prose-al-page h1 { font-size: 1.375em; margin-top: 1.4em; }
+.prose-al.prose-al-page h2 { font-size: 1.1875em; margin-top: 1.6em; }
+.prose-al.prose-al-page h3 { font-size: 1.0625em; margin-top: 1.3em; }
+.prose-al.prose-al-panel h1 { font-size: 1.2em; }
+.prose-al.prose-al-panel h2 { font-size: 1.1em; }
+.prose-al.prose-al-panel h3 { font-size: 1em; }
+.prose-al.prose-al-page :is(h1, h2, h3):first-child,
+.prose-al.prose-al-panel :is(h1, h2, h3):first-child {
+  margin-top: 0;
+}
+.prose-al.prose-al-page ul,
+.prose-al.prose-al-panel ul {
+  list-style: disc;
+}
+.prose-al.prose-al-page ol,
+.prose-al.prose-al-panel ol {
+  list-style: decimal;
+}
+.prose-al.prose-al-page pre code,
+.prose-al.prose-al-panel pre code {
+  background: none;
+  padding: 0;
+  font-size: 0.875em;
+}
+.prose-al.prose-al-page table,
+.prose-al.prose-al-panel table {
+  display: block;
+  max-width: 100%;
   overflow-x: auto;
 }
 

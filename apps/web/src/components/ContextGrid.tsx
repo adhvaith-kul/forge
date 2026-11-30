@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import type { ContextCategory, ContextSnapshot, HandoffPreview } from '#shared';
 import { api } from '../api.ts';
+import { fillColor } from '../shell/contextFill.ts';
 import { FamilyIcon, PROVIDER_FAMILY } from './BrandIcons.tsx';
 import { Badge, Button, Field, Input, Notice, cn, focusRing } from './ui/index.ts';
 
@@ -36,13 +37,6 @@ function tint(color: string, pct: number): string {
 export function fmtTokens(n: number): string {
   if (n >= 1000) return `${(n / 1000).toFixed(1)}k`;
   return String(n);
-}
-
-/** Fill color for a session's usage relative to its auto-handoff threshold. */
-export function fillColor(snapshot: ContextSnapshot): string {
-  if (snapshot.fillRatio >= snapshot.handoffThreshold) return 'var(--danger)';
-  if (snapshot.fillRatio >= snapshot.handoffThreshold * 0.8) return 'var(--draft)';
-  return 'var(--approved)';
 }
 
 /**
@@ -178,12 +172,12 @@ function VaultInspector({
 export function ContextGrid({
   snapshot,
   onChange,
-  header,
+  renderHeader,
 }: {
   snapshot: ContextSnapshot;
   onChange: (next: ContextSnapshot) => void;
-  /** Leading content for the 44px top bar (breadcrumb). */
-  header: ReactNode;
+  /** Renders the header that holds this grid's actions (Prune Stale, Fresh Handoff): the view header, or the panel's bar. */
+  renderHeader: (actions: ReactNode) => ReactNode;
 }) {
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);
@@ -256,10 +250,9 @@ export function ContextGrid({
   const pct = snapshot.fillRatio * 100;
 
   return (
-    <div className="relative flex h-full min-h-0 flex-col">
-      <div className="flex h-11 shrink-0 items-center justify-between gap-3 border-b border-[var(--line)] px-4">
-        <div className="flex min-w-0 items-center gap-2 text-[13px]">{header}</div>
-        <div className="flex shrink-0 items-center gap-1.5">
+    <div className="@container relative flex h-full min-h-0 flex-col">
+      {renderHeader(
+        <>
           {snapshot.canSurgicalPrune && (
             <Button size="sm" disabled={busy} onClick={() => void handleEpochPrune()}>
               <Scissors />
@@ -270,10 +263,10 @@ export function ContextGrid({
             <RefreshCw />
             Fresh Handoff
           </Button>
-        </div>
-      </div>
+        </>,
+      )}
 
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <div data-panel-scroll className="min-h-0 flex-1 overflow-y-auto">
         {/* Session summary */}
         <section className="flex flex-wrap items-end justify-between gap-x-8 gap-y-3 border-b border-[var(--line)] px-6 py-5">
           <div>
@@ -357,7 +350,7 @@ export function ContextGrid({
         )}
 
         {/* 10×10 grid + legend */}
-        <section className="grid grid-cols-1 items-start gap-x-10 gap-y-6 border-b border-[var(--line)] px-6 py-6 md:grid-cols-[260px_minmax(0,1fr)]">
+        <section className="grid grid-cols-1 items-start gap-x-10 gap-y-6 border-b border-[var(--line)] px-6 py-6 @2xl:grid-cols-[260px_minmax(0,1fr)]">
           <div>
             <div className="grid grid-cols-10 gap-[3px]" role="img" aria-label={`Context window ${pct.toFixed(0)}% full`}>
               {cells.map((cat, idx) => {

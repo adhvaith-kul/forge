@@ -143,3 +143,125 @@ test('GET /api/tasks/:id/diff returns the real per-file unified diff of the demo
     instance.dispose();
   }
 });
+
+test('HTTP API: approving a Blueprint doc is bound to the version the approver saw', async (t) => {
+  const instance = createApp({ dbPath: ':memory:', demo: true });
+  t.after(() => instance.dispose());
+  const { app } = instance;
+  const { projects } = (await (await app.request('/api/projects')).json()) as { projects: Array<{ id: string }> };
+  const projectId = projects[0]!.id;
+  const { docs } = (await (await app.request(`/api/projects/${projectId}/blueprint`)).json()) as {
+    docs: Array<{ id: string; kind: string; slug: string; title: string; content: string; version: number }>;
+  };
+  const doc = docs[0]!;
+  const seen = doc.version;
+
+  // Someone saves a newer draft after the approver loaded `seen`.
+  const saved = await app.request(`/api/projects/${projectId}/blueprint`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ kind: doc.kind, slug: doc.slug, title: doc.title, content: `${doc.content}\n\nNewer draft.`, summary: 'newer' }),
+  });
+  assert.equal(saved.status, 201);
+
+  const stale = await app.request(`/api/blueprint/${doc.id}/approve`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ version: seen }),
+  });
+  assert.equal(stale.status, 409);
+  const after = (await (await app.request(`/api/projects/${projectId}/blueprint`)).json()) as {
+    docs: Array<{ id: string; version: number; approvedVersion: number | null }>;
+  };
+  const current = after.docs.find((d) => d.id === doc.id)!;
+  assert.equal(current.version, seen + 1);
+  assert.notEqual(current.approvedVersion, current.version);
+
+  const bad = await app.request(`/api/blueprint/${doc.id}/approve`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ version: 'latest' }),
+  });
+  assert.equal(bad.status, 400);
+
+  // Anything that is not `{ version? }` is refused and approves nothing.
+  for (const body of ['{"version":', '[]', 'null', '"2"', '{"version":0}', '{"version":1.5}', '{"v":1}']) {
+    const res = await app.request(`/api/blueprint/${doc.id}/approve`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body,
+    });
+    assert.equal(res.status, 400, body);
+  }
+  const unchanged = instance.store.getBlueprintDoc(doc.id)!;
+  assert.notEqual(unchanged.approvedVersion, unchanged.version);
+  assert.equal((await app.request('/api/blueprint/nope/approve', { method: 'POST' })).status, 404);
+
+  const ok = await app.request(`/api/blueprint/${doc.id}/approve`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ version: current.version }),
+  });
+  assert.equal(ok.status, 200);
+  const { doc: approved } = (await ok.json()) as { doc: { version: number; approvedVersion: number } };
+  assert.equal(approved.approvedVersion, approved.version);
+});
+
+test('HTTP API: approving a plan twice creates one task set, and a bad body approves nothing', async (t) => {
+  const instance = createApp({ dbPath: ':memory:', demo: true });
+  t.after(() => instance.dispose());
+  const { app, store } = instance;
+  const project = store.listProjects()[0]!;
+  const initiative = store.listInitiatives(project.id).find((i) => i.architectureDraft !== null && i.phase !== 'build')!;
+  const before = store.listTasks(project.id).length;
+  const approve = (body?: string) =>
+    app.request(`/api/initiatives/${initiative.id}/approve`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      ...(body === undefined ? {} : { body }),
+    });
+
+  for (const body of ['{', '[]', 'null', '{"tasks":[{}]}', '{"task":[]}']) assert.equal((await approve(body)).status, 400, body);
+  assert.equal(store.getInitiative(initiative.id)!.phase, initiative.phase);
+  assert.equal(store.listTasks(project.id).length, before);
+
+  const [first, second] = await Promise.all([approve('{}'), approve()]);
+  assert.equal(first.status, 200);
+  assert.equal(second.status, 200);
+  const ids = async (r: Response) => ((await r.json()) as { tasks: Array<{ id: string }> }).tasks.map((x) => x.id).sort();
+  // Whichever ran second answers with the initiative's tasks (the demo's had some before) and creates none.
+  const [created, all] = [await ids(first), await ids(second)].sort((a, b) => a.length - b.length) as [string[], string[]];
+  assert.ok(created.length > 0);
+  assert.deepEqual(all, store.listTasks(project.id).filter((x) => x.initiativeId === initiative.id).map((x) => x.id).sort());
+  assert.ok(created.every((id) => all.includes(id)));
+  assert.equal(store.listTasks(project.id).length, before + created.length);
+  // New tasks for an approved plan are refused rather than silently dropped.
+  assert.equal((await approve('{"tasks":[{"title":"Extra"}]}')).status, 400);
+});
+
+test('Store transactions: nested failure rolls back on its own, outer failure rolls back everything', () => {
+  const { store } = createApp({ dbPath: ':memory:' });
+  const project = store.createProject({ name: 'T', repoPath: '/tmp/al-tx-nonexistent' });
+  const titles = () => store.listTasks(project.id).map((x) => x.title).sort();
+  store.transaction(() => {
+    store.createTask({ projectId: project.id, title: 'kept' });
+    assert.throws(
+      () =>
+        store.transaction(() => {
+          store.createTask({ projectId: project.id, title: 'inner' });
+          throw new Error('inner failed');
+        }),
+      /inner failed/,
+    );
+  });
+  assert.deepEqual(titles(), ['kept']);
+  assert.throws(
+    () =>
+      store.transaction(() => {
+        store.transaction(() => store.createTask({ projectId: project.id, title: 'lost' }));
+        throw new Error('outer failed');
+      }),
+    /outer failed/,
+  );
+  assert.deepEqual(titles(), ['kept']);
+});

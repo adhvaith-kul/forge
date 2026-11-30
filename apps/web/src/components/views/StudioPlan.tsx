@@ -3,7 +3,7 @@ import {
   ChevronDown,
   ChevronRight,
   Eye,
-  ExternalLink,
+  FileText,
   FlaskConical,
   Frame,
   ListChecks,
@@ -17,71 +17,36 @@ import type {
   ArchitectureDraft,
   InboxItem,
   Initiative,
-  InitiativePhase,
   MockupScreen,
   ProposedTask,
   SimplicityCut,
   TaskTrack,
 } from '#shared';
-import { Badge, Button, EmptyState, Input, Select, Tabs, cn, focusRing, type Tone } from '../ui/index.ts';
+import { Badge, Button, EmptyState, Input, Select, cn, focusRing, type Tone } from '../ui/index.ts';
 import { relativeTime } from './common.tsx';
 
-export type RailTab = 'scope' | 'spec';
 export type AskTarget = 'pm' | 'architect';
-
-/** The rail tab each phase opens on. */
-export function railTabFor(phase: InitiativePhase): RailTab {
-  return phase === 'scope' ? 'scope' : 'spec';
-}
 
 const TRACK_TONE: Record<TaskTrack, Tone> = { quick: 'neutral', feature: 'info', full: 'merged' };
 const TRACKS: TaskTrack[] = ['quick', 'feature', 'full'];
 
-export interface StudioPlanRailProps {
+/** Studio's plan content (Scope and Spec), shown in the side panel. */
+export interface PlanContentProps {
   initiative: Initiative;
-  /** Inbox decisions raised for this initiative (any status). */
+  /** Inbox decisions raised for this initiative (Scope also shows resolved ones). */
   decisions: InboxItem[];
   /** Mockups whose Blueprint doc belongs to this initiative. */
   mockups: MockupScreen[];
-  tab: RailTab;
-  onTabChange: (tab: RailTab) => void;
-  /** Persists a shallow Architecture draft patch (full arrays). Parent applies it optimistically. */
-  onPatchDraft: (patch: Partial<Pick<ArchitectureDraft, 'verification' | 'proposedTasks' | 'simplicityCuts'>>) => void;
+  /**
+   * Persists a shallow Architecture draft patch (full arrays); the host applies it optimistically.
+   * Absent = read-only: proposed tasks, cuts and Verification cannot be edited.
+   */
+  onPatchDraft?: (patch: Partial<Pick<ArchitectureDraft, 'verification' | 'proposedTasks' | 'simplicityCuts'>>) => void;
   onResolveDecision: (id: string, optionId: string) => Promise<boolean>;
-  /** Prefills the Studio composer with a pushback question for one specialist. */
-  onAskWhy: (text: string, target: AskTarget) => void;
-  onPreviewMockup: (mockup: MockupScreen) => void;
-  onOpenBlueprint: (docId: string) => void;
-  onClose: () => void;
-}
-
-export function StudioPlanRail(props: StudioPlanRailProps) {
-  const { tab, onTabChange, onClose } = props;
-  const openDecisions = props.decisions.filter((d) => d.status === 'open' && d.kind === 'decision');
-  return (
-    <>
-      <div className="flex h-11 shrink-0 items-stretch justify-between border-b border-[var(--line)] pl-3 pr-2">
-        <Tabs<RailTab>
-          aria-label="Plan rail"
-          dense
-          value={tab}
-          onChange={onTabChange}
-          items={[
-            { value: 'scope', label: 'Scope' },
-            { value: 'spec', label: 'Spec', count: openDecisions.length || undefined },
-          ]}
-        />
-        <div className="flex items-center">
-          <Button variant="ghost" size="icon-sm" aria-label="Hide plan rail" title="Hide plan rail" onClick={onClose}>
-            <X />
-          </Button>
-        </div>
-      </div>
-      <div className="min-h-0 flex-1 overflow-y-auto text-xs">
-        {tab === 'scope' ? <ScopeTab {...props} /> : <SpecTab {...props} openDecisions={openDecisions} />}
-      </div>
-    </>
-  );
+  /** Prefills the Studio composer with a pushback question for one specialist (Studio only). */
+  onAskWhy?: (text: string, target: AskTarget) => void;
+  onOpenMockup: (mockup: MockupScreen) => void;
+  onOpenDoc: (docId: string) => void;
 }
 
 // ---------------------------------------------------------------------------
@@ -140,7 +105,7 @@ function Bullets({ items, empty, dot }: { items: string[]; empty: string; dot?: 
   );
 }
 
-/** Small text action used inside rail rows (Ask why, Restore / Apply). */
+/** Small text action used inside plan rows (Ask why, Restore / Apply). */
 function RowAction({
   children,
   onClick,
@@ -273,7 +238,8 @@ function DecisionCard({
 // Scope tab: the six ideation bases
 // ---------------------------------------------------------------------------
 
-function ScopeTab({ initiative, decisions, onResolveDecision, onAskWhy }: StudioPlanRailProps) {
+/** Scope: the six ideation bases of the Scope Brief. */
+export function ScopeContent({ initiative, decisions, onResolveDecision, onAskWhy }: PlanContentProps) {
   const brief = initiative.scopeBrief;
   if (!brief) {
     return (
@@ -306,7 +272,9 @@ function ScopeTab({ initiative, decisions, onResolveDecision, onAskWhy }: Studio
               <Bullet
                 key={i}
                 dot="var(--draft)"
-                aside={<AskWhy subject={f} onClick={() => onAskWhy(`Why is this a flaw: "${f}"? Here's where I disagree: `, 'pm')} />}
+                aside={
+                  onAskWhy && <AskWhy subject={f} onClick={() => onAskWhy(`Why is this a flaw: "${f}"? Here's where I disagree: `, 'pm')} />
+                }
               >
                 <span className="block pt-[3px]">{f}</span>
               </Bullet>
@@ -369,12 +337,14 @@ function ScopeTab({ initiative, decisions, onResolveDecision, onAskWhy }: Studio
                   {item ? (
                     <DecisionCard item={item} onResolve={onResolveDecision} showTitle={false} />
                   ) : (
-                    <div className="mt-1.5">
-                      <RowAction onClick={() => onAskWhy(`On "${q.question}": `, 'pm')} title="Answer in the thread">
-                        <MessageCircleQuestion />
-                        Answer in thread
-                      </RowAction>
-                    </div>
+                    onAskWhy && (
+                      <div className="mt-1.5">
+                        <RowAction onClick={() => onAskWhy(`On "${q.question}": `, 'pm')} title="Answer in the thread">
+                          <MessageCircleQuestion />
+                          Answer in thread
+                        </RowAction>
+                      </div>
+                    )
                   )}
                 </li>
               );
@@ -390,18 +360,22 @@ function ScopeTab({ initiative, decisions, onResolveDecision, onAskWhy }: Studio
 // Spec tab: every control persists via PATCH and recomposes the Living Spec
 // ---------------------------------------------------------------------------
 
-function SpecTab({
+/** Spec: every control persists via PATCH and recomposes the Living Spec; read-only without `onPatchDraft`. */
+export function SpecContent({
   initiative,
+  decisions,
   mockups,
   onPatchDraft,
   onResolveDecision,
   onAskWhy,
-  onPreviewMockup,
-  onOpenBlueprint,
-  openDecisions,
-}: StudioPlanRailProps & { openDecisions: InboxItem[] }) {
+  onOpenMockup,
+  onOpenDoc,
+}: PlanContentProps) {
   const draft = initiative.architectureDraft;
-  const locked = initiative.phase === 'build';
+  const inBuild = initiative.phase === 'build';
+  const locked = inBuild || !onPatchDraft;
+  const patch = onPatchDraft ?? (() => {});
+  const openDecisions = decisions.filter((d) => d.status === 'open' && d.kind === 'decision');
 
   return (
     <div>
@@ -412,18 +386,18 @@ function SpecTab({
         </EmptyState>
       ) : (
         <>
-          {locked && (
+          {inBuild && (
             <div className="border-b border-[var(--line)] px-4 py-2.5 text-[11.5px] text-[var(--ink-3)]">
               Approved and in Build · the plan is locked.
             </div>
           )}
           <ArchitectureCheck draft={draft} />
-          <VerificationField value={draft.verification} locked={locked} onSave={(verification) => onPatchDraft({ verification })} />
-          <ProposedTasks tasks={draft.proposedTasks} locked={locked} onChange={(proposedTasks) => onPatchDraft({ proposedTasks })} />
+          <VerificationField value={draft.verification} locked={locked} onSave={(verification) => patch({ verification })} />
+          <ProposedTasks tasks={draft.proposedTasks} locked={locked} onChange={(proposedTasks) => patch({ proposedTasks })} />
           <SimplicityCuts
             cuts={draft.simplicityCuts}
             locked={locked}
-            onChange={(simplicityCuts) => onPatchDraft({ simplicityCuts })}
+            onChange={(simplicityCuts) => patch({ simplicityCuts })}
             onAskWhy={onAskWhy}
           />
         </>
@@ -454,12 +428,12 @@ function SpecTab({
                       {m.approved && <span className="text-[var(--approved)]">· approved</span>}
                     </div>
                   </div>
-                  <RowAction onClick={() => onPreviewMockup(m)} aria-label={`Preview ${m.title}`}>
+                  <RowAction onClick={() => onOpenMockup(m)} aria-label={`Preview ${m.title}`}>
                     <Eye />
                     Preview
                   </RowAction>
-                  <RowAction onClick={() => onOpenBlueprint(m.docId)} aria-label={`Open ${m.title} in Blueprint`} title="Open in Blueprint">
-                    <ExternalLink />
+                  <RowAction onClick={() => onOpenDoc(m.docId)} aria-label={`Open the document of ${m.title}`} title="Open document">
+                    <FileText />
                   </RowAction>
                 </li>
               ))}
@@ -571,6 +545,15 @@ function VerificationField({ value, locked, onSave }: { value: string; locked: b
     }
     if (next !== value.trim()) onSave(next);
   }
+
+  // Hiding the panel (⌘J) or leaving unmounts the field without a blur: save then too.
+  const flush = useRef(() => {});
+  useLayoutEffect(() => {
+    flush.current = () => {
+      if (!locked && text.trim() && dirty) onSave(text.trim());
+    };
+  });
+  useEffect(() => () => flush.current(), []);
 
   return (
     <Section
@@ -827,7 +810,7 @@ function SimplicityCuts({
   cuts: SimplicityCut[];
   locked: boolean;
   onChange: (c: SimplicityCut[]) => void;
-  onAskWhy: (text: string, target: AskTarget) => void;
+  onAskWhy?: (text: string, target: AskTarget) => void;
 }) {
   const applied = cuts.filter((c) => c.applied).length;
   return (
@@ -859,12 +842,12 @@ function SimplicityCuts({
                       {c.applied ? 'Restore' : 'Apply'}
                     </RowAction>
                   )}
-                  <AskWhy
-                    subject={c.text}
-                    onClick={() =>
-                      onAskWhy(`Why cut "${c.text}" from v1? What breaks if we keep it? My concern: `, 'architect')
-                    }
-                  />
+                  {onAskWhy && (
+                    <AskWhy
+                      subject={c.text}
+                      onClick={() => onAskWhy(`Why cut "${c.text}" from v1? What breaks if we keep it? My concern: `, 'architect')}
+                    />
+                  )}
                 </div>
               </li>
             );
