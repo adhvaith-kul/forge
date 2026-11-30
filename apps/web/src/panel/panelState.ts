@@ -6,11 +6,12 @@ export type Surface =
   | { id: `spec:${string}`; kind: 'spec'; initiativeId: string }
   | { id: `doc:${string}`; kind: 'doc'; docId: string }
   | { id: `mockup:${string}`; kind: 'mockup'; mockupId: string }
-  | { id: `session:${string}`; kind: 'session'; sessionId: string };
+  | { id: `session:${string}`; kind: 'session'; sessionId: string }
+  | { id: `sidechat:${string}`; kind: 'sidechat'; sideChatId: string };
 
 export type SurfaceKind = Surface['kind'];
 
-/** The panel of one subject (an initiative in Studio, a task in Build, an item in Inbox). */
+/** The panel of one subject (an initiative in Studio, a task in Build, an item in Inbox, the whole Blueprint). */
 export interface SubjectPanel {
   open: boolean;
   activeId: string | null;
@@ -19,7 +20,7 @@ export interface SubjectPanel {
   userActionSeq: number;
 }
 
-/** Panels by subject key: `initiative:<id>` (Studio), `task:<id>` (Build), `inbox:<id>` (Inbox). */
+/** Panels by subject key: `initiative:<id>` (Studio), `task:<id>` (Build), `inbox:<id>` (Inbox), `blueprint` (one per project). */
 export type PanelState = Record<string, SubjectPanel>;
 
 /** Panel states by project id, as persisted. */
@@ -33,12 +34,20 @@ export const EMPTY_PANEL: SubjectPanel = { open: false, activeId: null, surfaces
 export const initiativeSubject = (id: string) => `initiative:${id}`;
 export const taskSubject = (id: string) => `task:${id}`;
 export const inboxSubject = (id: string) => `inbox:${id}`;
+export const BLUEPRINT_SUBJECT = 'blueprint';
 
 export const scopeSurface = (initiativeId: string): Surface => ({ id: `scope:${initiativeId}`, kind: 'scope', initiativeId });
 export const specSurface = (initiativeId: string): Surface => ({ id: `spec:${initiativeId}`, kind: 'spec', initiativeId });
 export const docSurface = (docId: string): Surface => ({ id: `doc:${docId}`, kind: 'doc', docId });
 export const mockupSurface = (mockupId: string): Surface => ({ id: `mockup:${mockupId}`, kind: 'mockup', mockupId });
 export const sessionSurface = (sessionId: string): Surface => ({ id: `session:${sessionId}`, kind: 'session', sessionId });
+export const sideChatSurface = (sideChatId: string): Surface => ({ id: `sidechat:${sideChatId}`, kind: 'sidechat', sideChatId });
+
+/** The surface of a Blueprint selection: `doc:<id>` or `mockup:<id>`. */
+export function blueprintSurface(selection: string): Surface {
+  const id = selection.slice(selection.indexOf(':') + 1);
+  return selection.startsWith('mockup:') ? mockupSurface(id) : docSurface(id);
+}
 
 /** Studio's plan surface for an initiative phase: Scope while scoping, Spec from Architecture on. */
 export function planSurface(initiativeId: string, phase: string): Surface {
@@ -88,6 +97,15 @@ export function closeSurface(state: PanelState, key: string, id: string): PanelS
   return withPanel(state, key, { ...panel, surfaces, activeId, userActionSeq: panel.userActionSeq + 1 });
 }
 
+/** Puts `next` in the place of tab `id` and activates it. When `next` already has a tab, that one is activated and `id` closes. */
+export function replaceSurface(state: PanelState, key: string, id: string, next: Surface): PanelState {
+  const panel = panelOf(state, key);
+  if (!panel.surfaces.some((s) => s.id === id)) return state;
+  const present = panel.surfaces.some((s) => s.id === next.id);
+  const surfaces = present && next.id !== id ? panel.surfaces.filter((s) => s.id !== id) : panel.surfaces.map((s) => (s.id === id ? next : s));
+  return withPanel(state, key, { ...panel, surfaces, activeId: next.id, userActionSeq: panel.userActionSeq + 1 });
+}
+
 /** Closes every tab except `id`, which becomes active. */
 export function closeOthers(state: PanelState, key: string, id: string): PanelState {
   const panel = panelOf(state, key);
@@ -135,6 +153,7 @@ export interface SurfaceRecords {
   docIds: ReadonlySet<string>;
   mockupIds: ReadonlySet<string>;
   sessionIds: ReadonlySet<string>;
+  sideChatIds: ReadonlySet<string>;
 }
 
 /** Whether the record behind a surface is in the loaded data. */
@@ -149,6 +168,8 @@ export function surfaceExists(surface: Surface, records: SurfaceRecords): boolea
       return records.mockupIds.has(surface.mockupId);
     case 'session':
       return records.sessionIds.has(surface.sessionId);
+    case 'sidechat':
+      return records.sideChatIds.has(surface.sideChatId);
   }
 }
 
@@ -180,6 +201,9 @@ function parseSurface(v: unknown): Surface | null {
       break;
     case 'session':
       surface = build('sessionId', sessionSurface);
+      break;
+    case 'sidechat':
+      surface = build('sideChatId', sideChatSurface);
       break;
   }
   // The id is derived from the record; a stored id that disagrees is an unknown shape.

@@ -53,6 +53,8 @@ const RELOADING: ReadonlySet<ServerEvent['type']> = new Set<ServerEvent['type']>
   'inbox.updated',
   'context.updated',
   'studio.message',
+  'sidechat.updated',
+  'sidechat.message',
 ]);
 
 export function reloadsProject(event: ServerEvent): boolean {

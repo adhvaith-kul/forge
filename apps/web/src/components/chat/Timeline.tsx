@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ArrowRight, ArrowUpRight, Check, ChevronDown, ChevronRight, Copy, TriangleAlert } from 'lucide-react';
 import type { ModelFamily, Project, RailUpdateMeta, StudioMessage, TurnReceipt } from '#shared';
-import { useLive } from '../../live.ts';
+import { useLive, type LiveStore } from '../../live.ts';
 import { formatDuration, formatMessageTime } from '../../shell/duration.ts';
 import type { TurnActivity } from '../../shell/liveTurns.ts';
 import { formatCost, formatTokens, readRailUpdate, readReceipt, receiptTokens, receiptTools } from '../../shell/receipt.ts';
@@ -93,7 +93,8 @@ export function AgentMessage({
   /** The receipt's session exists and can open in the panel. */
   canInspect: (sessionId: string) => boolean;
   onInspect: (sessionId: string) => void;
-  onOpenPlan: (tab: RailUpdateMeta['tab']) => void;
+  /** Absent where there is no plan to open. */
+  onOpenPlan?: (tab: RailUpdateMeta['tab']) => void;
   /** Called right before the receipt opens or closes. */
   onFold: () => void;
 }) {
@@ -110,7 +111,7 @@ export function AgentMessage({
       />
       {receipt && <ReceiptFold receipt={receipt} onInspect={canInspect(receipt.sessionId) ? onInspect : null} onFold={onFold} />}
       <Md className="prose-al-chat text-[14px] leading-6 text-[var(--ink)]">{m.text}</Md>
-      {railUpdate && <RailUpdateChip update={railUpdate} onOpen={() => onOpenPlan(railUpdate.tab)} />}
+      {railUpdate && onOpenPlan && <RailUpdateChip update={railUpdate} onOpen={() => onOpenPlan(railUpdate.tab)} />}
       <MessageMeta message={m} className="!mt-1" />
     </div>
   );
@@ -234,6 +235,7 @@ export function LiveTurnRow({
   startedAt,
   project,
   model,
+  store,
 }: {
   /** Null while its turn has not been announced yet. */
   turnId: string | null;
@@ -242,8 +244,10 @@ export function LiveTurnRow({
   startedAt: string;
   project: Project;
   model: { family: ModelFamily; model: string } | null;
+  /** Where its turn is live. */
+  store: LiveStore;
 }) {
-  const activity = useLive((s) => (turnId === null ? undefined : s.activity.get(turnId))) ?? QUIET;
+  const activity = useLive((s) => (turnId === null ? undefined : s.activity.get(turnId)), store) ?? QUIET;
   if (activity.replied) return null;
   const actor = formatActor(authorId);
   const family = model?.family ?? actorFamily(actor, project.settings.roles);

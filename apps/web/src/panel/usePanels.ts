@@ -3,10 +3,12 @@ import type { Project } from '#shared';
 import type { ProjectData } from '../shell/useProjectData.ts';
 import type { NavSpace } from '../shell/spaces.ts';
 import {
+  BLUEPRINT_SUBJECT,
   EMPTY_PANEL,
   PANEL_STORAGE_KEY,
   activate,
   closeOthers,
+  blueprintSurface,
   closeSurface,
   ensureSubject,
   inboxSubject,
@@ -16,6 +18,7 @@ import {
   parsePanelStore,
   planSurface,
   pruneMissing,
+  replaceSurface,
   serializePanelStore,
   setOpen,
   surfaceExists,
@@ -24,7 +27,7 @@ import {
   type PanelStore,
   type SubjectPanel,
 } from './panelState.ts';
-import type { PanelHandle, PanelHost, PanelSubject } from './types.ts';
+import type { PanelHandle, PanelHost, PanelSubject, UpdateSideChats } from './types.ts';
 import { isWide, useWide } from './useWide.ts';
 
 function loadPanelStore(): PanelStore {
@@ -36,7 +39,15 @@ function loadPanelStore(): PanelStore {
 }
 
 /** The current view's panel subject, and the panel it has before any saved state. */
-function subjectFor(space: NavSpace, id: string | null, data: ProjectData, wide: boolean): { subject: PanelSubject; fallback: SubjectPanel } | null {
+function subjectFor(
+  projectId: string,
+  space: NavSpace,
+  id: string | null,
+  data: ProjectData,
+  wide: boolean,
+): { subject: PanelSubject; fallback: SubjectPanel } | null {
+  // One panel for the whole Blueprint: it stays as it is while the main column goes from document to document.
+  if (space === 'blueprint') return { subject: { space, key: BLUEPRINT_SUBJECT, entityId: projectId }, fallback: EMPTY_PANEL };
   if (id === null) return null;
   switch (space) {
     case 'studio': {
@@ -66,6 +77,7 @@ export function usePanels({
   space,
   selectedId,
   goToBlueprint,
+  updateSideChats,
 }: {
   project: Project | null;
   /** The project's data has loaded. */
@@ -75,8 +87,11 @@ export function usePanels({
   /** The current space's resolved selection. */
   selectedId: string | null;
   goToBlueprint: (selection: string) => void;
+  updateSideChats: UpdateSideChats;
 }): PanelHost | null {
   const [store, setStore] = useState<PanelStore>(loadPanelStore);
+  /** Project and subject of the maximized panel. Not saved. */
+  const [maximizedFor, setMaximizedFor] = useState<string | null>(null);
   const wide = useWide();
   const projectId = project?.id ?? null;
 
@@ -97,7 +112,7 @@ export function usePanels({
   }, []);
 
   // On load and on every data refresh: drop tabs whose record is gone.
-  const { initiatives, docs, mockups, sessions } = data;
+  const { initiatives, docs, mockups, sessions, sideChats } = data;
   useEffect(() => {
     if (projectId === null || !scoped) return;
     const records = {
@@ -105,11 +120,12 @@ export function usePanels({
       docIds: new Set(docs.map((d) => d.id)),
       mockupIds: new Set(mockups.map((m) => m.id)),
       sessionIds: new Set(sessions.map((s) => s.sessionId)),
+      sideChatIds: new Set(sideChats.map((c) => c.id)),
     };
     update(projectId, (s) => pruneMissing(s, (surface) => surfaceExists(surface, records)));
-  }, [projectId, scoped, initiatives, docs, mockups, sessions, update]);
+  }, [projectId, scoped, initiatives, docs, mockups, sessions, sideChats, update]);
 
-  const current = scoped ? subjectFor(space, selectedId, data, wide) : null;
+  const current = scoped && projectId !== null ? subjectFor(projectId, space, selectedId, data, wide) : null;
   const saved = (projectId !== null && store[projectId]) || {};
   const studioDefaultMissing = current?.subject.space === 'studio' && !(current.subject.key in saved);
 
@@ -119,6 +135,13 @@ export function usePanels({
     const { subject, fallback } = current;
     update(projectId, (s) => ensureSubject(s, subject.key, fallback));
   }, [studioDefaultMissing, current?.subject.key]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Maximizing lasts until the subject changes or its panel closes.
+  const shownKey = projectId !== null && current ? `${projectId}/${current.subject.key}` : null;
+  const shownOpen = current !== null && (saved[current.subject.key] ?? current.fallback).open;
+  useEffect(() => {
+    setMaximizedFor((cur) => (cur === shownKey && shownOpen ? cur : null));
+  }, [shownKey, shownOpen]);
 
   if (projectId === null || !current) return null;
   const { subject, fallback } = current;
@@ -137,7 +160,15 @@ export function usePanels({
   return {
     handle,
     data,
+    mainSelection: space === 'blueprint' ? selectedId : null,
+    updateSideChats,
+    maximized: maximizedFor !== null && maximizedFor === shownKey && shownOpen && wide,
+    setMaximized: (maximized) => setMaximizedFor(maximized ? shownKey : null),
     openInBlueprint: (selection) => {
+      if (space === 'blueprint') {
+        if (selectedId !== null) apply((s) => replaceSurface(s, key, blueprintSurface(selection).id, blueprintSurface(selectedId)));
+        setMaximizedFor(null);
+      }
       // Below xl the panel is a sheet over the view being left; close it so it does not reopen on return.
       if (!isWide()) handle.setOpen(false);
       goToBlueprint(selection);

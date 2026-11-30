@@ -23,12 +23,15 @@ export function DocumentView({
   project,
   variant,
   onRefresh,
+  readOnly = false,
   onOpenFull,
 }: {
   doc: BlueprintDoc;
   project: Project;
   variant: 'page' | 'panel';
   onRefresh: () => void;
+  /** Shown elsewhere on screen with its actions: this one only reads. */
+  readOnly?: boolean;
   onOpenFull?: () => void;
 }) {
   const page = variant === 'page';
@@ -36,7 +39,7 @@ export function DocumentView({
   /** A save or approval of this document (from any view of it) or a Sync is running. */
   const blocked = useSyncExternalStore(subscribeBlueprintOps, () => docBlocked(project.id, doc.id));
   /** The unsaved edit, shared by every view of this document; it outlives this view. */
-  const draft = useSyncExternalStore(subscribeDocDrafts, () => getDocDraft(doc.id));
+  const draft = useSyncExternalStore(subscribeDocDrafts, () => (readOnly ? undefined : getDocDraft(doc.id)));
   const editing = draft !== undefined;
   /** Edit was clicked here, so the editor takes focus; a resumed edit leaves focus where the user put it. */
   const focusEditor = useRef(false);
@@ -50,7 +53,7 @@ export function DocumentView({
 
   const headings = useMemo(() => (page ? extractHeadings(doc.content) : []), [page, doc.content]);
   const headingIds = useMemo(() => headingIdsByLine(headings), [headings]);
-  // The outline needs 2+ headings. While editing, its slot stays reserved so the column does not jump.
+  // The outline needs 2+ headings, and room beside the column (a docked panel may take it). While editing, its slot stays reserved so the column does not jump.
   const hasOutline = page && headings.length >= 2;
 
   // Bring a freshly opened history section into view (it sits below the document).
@@ -121,7 +124,7 @@ export function DocumentView({
     </Button>
   );
 
-  const actions: ReactNode = editing ? (
+  const actions: ReactNode = readOnly ? null : editing ? (
     <>
       <Button size="sm" variant="ghost" disabled={blocked} onClick={() => dropDocDraft(doc.id)}>
         Cancel
@@ -214,8 +217,8 @@ export function DocumentView({
   }
 
   return (
-    <div ref={scrollRef} className="h-full min-h-0 overflow-y-auto">
-      <div className={cn('mx-auto flex w-full items-start gap-8 py-8', hasOutline ? 'max-w-[768px] xl:max-w-[1000px]' : 'max-w-[768px]')}>
+    <div ref={scrollRef} className="@container h-full min-h-0 overflow-y-auto">
+      <div className={cn('mx-auto flex w-full items-start gap-8 py-8', hasOutline ? 'max-w-[768px] xl:@min-[960px]:max-w-[1000px]' : 'max-w-[768px]')}>
         <article className="min-w-0 max-w-[768px] flex-1 px-6">
           {/* File bar (GitHub's file view): the document's own heading is its title, the breadcrumb names it too. */}
           <header className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-[var(--line)] pb-3">
@@ -243,9 +246,9 @@ export function DocumentView({
           )}
         </article>
 
-        {hasOutline && editing && <div aria-hidden className="hidden w-[200px] shrink-0 xl:block" />}
+        {hasOutline && editing && <div aria-hidden className="hidden w-[200px] shrink-0 xl:@min-[960px]:block" />}
         {hasOutline && !editing && (
-          <nav aria-label="Outline" className="sticky top-8 hidden w-[200px] shrink-0 xl:block">
+          <nav aria-label="Outline" className="sticky top-8 hidden w-[200px] shrink-0 xl:@min-[960px]:block">
             <ul className="max-h-[calc(100vh-8rem)] space-y-0.5 overflow-y-auto border-l border-[var(--line)] text-xs">
               {headings.map((h) => (
                 <li key={h.id}>

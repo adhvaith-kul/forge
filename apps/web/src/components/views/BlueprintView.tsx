@@ -4,6 +4,8 @@ import type { BlueprintDoc, MockupScreen, Project } from '#shared';
 import { api } from '../../api.ts';
 import { runSync, subscribeBlueprintOps, syncBlocked } from '../../shell/blueprintOps.ts';
 import { docKey, mockupKey } from '../../shell/selection.ts';
+import { PanelLayout, PanelToggle, SidePanel } from '../panel/SidePanel.tsx';
+import type { PanelHost } from '../../panel/types.ts';
 import { ViewHeader } from '../shell/ViewHeader.tsx';
 import { DocumentView } from '../viewers/DocumentView.tsx';
 import { MockupView } from '../viewers/MockupView.tsx';
@@ -16,6 +18,7 @@ export function BlueprintView({
   docs,
   mockups,
   selectedId,
+  panel,
   onNewDoc,
   onRefresh,
 }: {
@@ -24,6 +27,7 @@ export function BlueprintView({
   mockups: MockupScreen[];
   /** Resolved selection, namespaced `doc:<id>` / `mockup:<id>` (see `resolveSelection`). */
   selectedId: string | null;
+  panel: PanelHost | null;
   onNewDoc: () => void;
   onRefresh: () => void;
 }) {
@@ -35,27 +39,30 @@ export function BlueprintView({
   const mockup = mockups.find((m) => mockupKey(m.id) === selectedId) ?? null;
 
   return (
-    <div className="flex h-full min-h-0 flex-col">
+    <PanelLayout host={panel} panel={panel && <SidePanel key={panel.handle.subject.key} host={panel} project={project} onRefresh={onRefresh} />}>
       <ViewHeader
         breadcrumb={[project.name, doc?.title ?? mockup?.title ?? 'Blueprint']}
         actions={
-          <Button
-            variant="ghost"
-            size="sm"
-            disabled={blocked}
-            title="Sync from git repo"
-            onClick={() =>
-              void run(() =>
-                runSync(project.id, async () => {
-                  await api.importRepoBlueprints(project.id);
-                  onRefresh();
-                }),
-              )
-            }
-          >
-            <RefreshCw />
-            <span className="hidden sm:inline">Sync</span>
-          </Button>
+          <>
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={blocked}
+              title="Sync from git repo"
+              onClick={() =>
+                void run(() =>
+                  runSync(project.id, async () => {
+                    await api.importRepoBlueprints(project.id);
+                    onRefresh();
+                  }),
+                )
+              }
+            >
+              <RefreshCw />
+              <span className="hidden sm:inline">Sync</span>
+            </Button>
+            {panel && <PanelToggle host={panel} />}
+          </>
         }
       />
 
@@ -80,6 +87,6 @@ export function BlueprintView({
           </EmptyState>
         )}
       </section>
-    </div>
+    </PanelLayout>
   );
 }

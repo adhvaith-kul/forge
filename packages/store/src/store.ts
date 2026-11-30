@@ -44,6 +44,7 @@ import {
 } from '#shared';
 import { newId, nowIso, tx, type Db } from './db.ts';
 import { ReviewCommentStore } from './review-comments.ts';
+import { SideChatStore } from './side-chats.ts';
 import { TaskEventLog } from './task-events.ts';
 
 type Row = Record<string, any>;
@@ -105,11 +106,13 @@ export class Store {
   readonly db: Db;
   readonly taskEvents: TaskEventLog;
   readonly comments: ReviewCommentStore;
+  readonly sideChats: SideChatStore;
 
   constructor(db: Db) {
     this.db = db;
     this.taskEvents = new TaskEventLog(db);
     this.comments = new ReviewCommentStore(db);
+    this.sideChats = new SideChatStore(db);
   }
 
   /** Runs several writes atomically: all of them are kept, or (when `fn` throws) none. */
