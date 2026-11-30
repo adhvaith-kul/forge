@@ -126,7 +126,10 @@ function setup(events: string[] = []) {
   const project = instance.store.createProject({ name: 'P', repoPath: repo });
   const file = (...p: string[]) => path.join(repo, '.assembly-line', ...p);
   const save = (kind: BlueprintDoc['kind'], slug: string, content: string, approve = true) =>
-    instance.app.request(`/api/projects/${project.id}/blueprint`, json('POST', { kind, slug, title: slug, content, approve }));
+    instance.app.request(
+      `/api/projects/${project.id}/blueprint`,
+      json('POST', { kind, slug, title: slug, content, approve, baseVersion: instance.store.getBlueprintDocBySlug(project.id, kind, slug)?.version }),
+    );
   return { ...instance, repo, project, file, save, events, cleanup: () => fs.rmSync(repo, { recursive: true, force: true }) };
 }
 
@@ -375,7 +378,8 @@ test('While a model call writes a plan, its spec doc cannot be saved, approved o
     let release!: () => void;
     hold = new Promise((r) => (release = r));
     const call = studio.draftArchitecture(initiative.id);
-    const save = (body: object) => app.request(`/api/projects/${project.id}/blueprint`, json('POST', body));
+    const save = (body: { kind: BlueprintDoc['kind']; slug: string; title: string; content: string; initiativeId?: string }) =>
+      app.request(`/api/projects/${project.id}/blueprint`, json('POST', { ...body, baseVersion: store.getBlueprintDocBySlug(project.id, body.kind, body.slug)?.version }));
     const refused = async (res: Response) => {
       assert.equal(res.status, 409);
       assert.equal(((await res.json()) as { code: string }).code, 'PLAN_BUSY');

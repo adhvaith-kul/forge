@@ -8,6 +8,7 @@ import { MessageBox } from '../../components/chat/MessageBox.tsx';
 import { ErrorNotice } from '../../components/views/common.tsx';
 import { sideLiveStore, useLive } from '../../live.ts';
 import { outgoing } from '../../shell/outgoing.ts';
+import { applySideChat } from '../../shell/sideChatRecords.ts';
 import { ReplyFailed, type OutgoingMessage } from '../../shell/studioRequests.ts';
 import { sessionSurface } from '../panelState.ts';
 import { sideRequests, sideThreads, takeFocus } from '../sideChats.ts';
@@ -61,7 +62,7 @@ export default function SideChatSurface({ chat, ctx }: { chat: SideChat; ctx: Pa
       outgoing.noteStored(res.userMessage);
       announceNew(sideChatId, sideThreads.get(sideChatId), answered);
       sideThreads.add(sideChatId, answered);
-      ctx.updateSideChats(res.sideChat.projectId, (chats) => [res.sideChat, ...chats.filter((c) => c.id !== sideChatId)]);
+      ctx.updateSideChats(res.sideChat.projectId, (chats) => applySideChat(chats, res.sideChat));
       if (res.failed) throw new ReplyFailed(res.failed.error);
     });
   }

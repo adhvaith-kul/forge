@@ -66,9 +66,11 @@ export function DocumentView({
     keepDocDraft(doc.id, { content: doc.content, baseVersion: doc.version });
   }
 
-  /** "Discard my edit": reload the textarea from the doc. Never happens automatically. */
-  function discardEdit() {
-    keepDocDraft(doc.id, { content: doc.content, baseVersion: doc.version });
+  /** The document moved on: the edit continues on the version it has now, with this text. Never happens by itself. */
+  function continueOnCurrent(content: string) {
+    keepDocDraft(doc.id, { content, baseVersion: doc.version });
+    // The button that was clicked goes away.
+    scrollRef.current?.querySelector('textarea')?.focus();
   }
 
   function save(approve: boolean) {
@@ -81,11 +83,17 @@ export function DocumentView({
         content: draft.content,
         summary: approve ? 'Edited and approved in Blueprint' : 'Draft edit in Blueprint',
         approve,
+        // The server refuses to write over a version this edit has not seen.
+        baseVersion: draft.baseVersion,
       });
       // Exactly the text that was saved; also when this view has unmounted since.
       dropDocDraft(doc.id, draft);
       onRefresh();
-    }).catch((e) => failDocDraft(doc.id, draft, (e as Error).message));
+    }).catch((e) => {
+      failDocDraft(doc.id, draft, (e as Error).message);
+      // It may have been refused because of a newer version.
+      onRefresh();
+    });
   }
 
   function goTo(heading: OutlineHeading) {
@@ -129,10 +137,10 @@ export function DocumentView({
       <Button size="sm" variant="ghost" disabled={blocked} onClick={() => dropDocDraft(doc.id)}>
         Cancel
       </Button>
-      <Button size="sm" disabled={blocked} onClick={() => save(false)}>
+      <Button size="sm" disabled={blocked || updatedWhileEditing} onClick={() => save(false)}>
         Save draft
       </Button>
-      <Button size="sm" variant="primary" disabled={blocked} onClick={() => save(true)}>
+      <Button size="sm" variant="primary" disabled={blocked || updatedWhileEditing} onClick={() => save(true)}>
         Save & approve
       </Button>
     </>
@@ -153,16 +161,22 @@ export function DocumentView({
   const notices = (
     <>
       <ErrorNotice className={page ? 'mb-4' : 'mb-3'} message={error} onDismiss={() => setError(null)} />
-      <ErrorNotice className={page ? 'mb-4' : 'mb-3'} message={draft?.saveError ?? null} />
+      {/* That the document moved on is what the notice below is about. */}
+      <ErrorNotice className={page ? 'mb-4' : 'mb-3'} message={updatedWhileEditing ? null : (draft?.saveError ?? null)} />
       {updatedWhileEditing && (
         <Notice
           tone="draft"
           role="status"
           className={page ? 'mb-4' : 'mb-3'}
           action={
-            <Button variant="ghost" size="sm" className="-my-1 h-6" onClick={discardEdit}>
-              Discard my edit
-            </Button>
+            <span className="flex gap-1">
+              <Button variant="ghost" size="sm" className="-my-1 h-6" disabled={blocked} onClick={() => continueOnCurrent(doc.content)}>
+                Discard my edit
+              </Button>
+              <Button variant="ghost" size="sm" className="-my-1 h-6" disabled={blocked} onClick={() => continueOnCurrent(draft.content)}>
+                Keep my edit
+              </Button>
+            </span>
           }
         >
           <span>Updated to v{doc.version} while you were editing</span>

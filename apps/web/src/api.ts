@@ -166,6 +166,10 @@ export const api = {
 
   listBlueprint: (projectId: string) =>
     request<{ docs: BlueprintDoc[]; mockups: MockupScreen[] }>(`/api/projects/${projectId}/blueprint`),
+  /**
+   * `baseVersion` is the version the content was made from; the server refuses (409) when there is a newer one. Without
+   * it a new document is created, and refused (409) when there is one already.
+   */
   saveBlueprintDoc: (
     projectId: string,
     input: {
@@ -176,6 +180,7 @@ export const api = {
       summary?: string;
       approve?: boolean;
       initiativeId?: string | null;
+      baseVersion?: number;
     },
   ) =>
     request<{ doc: BlueprintDoc }>(`/api/projects/${projectId}/blueprint`, {
@@ -283,7 +288,8 @@ export const api = {
       method: 'POST',
     }),
 
-  queryVault: (projectId: string, input: { handle?: string; query?: string; startLine?: number; endLine?: number }) =>
+  /** With `sessionId`, as that session reads the vault. */
+  queryVault: (projectId: string, input: { handle?: string; query?: string; startLine?: number; endLine?: number; sessionId?: string }) =>
     request<{ result: string }>(`/api/projects/${projectId}/vault/query`, {
       method: 'POST',
       body: JSON.stringify(input),

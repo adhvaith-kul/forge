@@ -32,6 +32,7 @@ export class SideChats {
   private readonly store: Store;
   private readonly hooks: SideChatHooks;
   private readonly answer: (initiative: Initiative, chat: SideChat, question: SideChatMessage, turn: SideTurn) => Promise<SideReply>;
+  private readonly assertFits: (initiative: Initiative, chat: SideChat, role: SideChatRole, text: string) => void;
   private readonly turns: TurnsInFlight<SideTurn>;
   /** Questions whose reply is on its way. */
   private readonly answering = new Set<string>();
@@ -41,10 +42,13 @@ export class SideChats {
     hooks: SideChatHooks;
     /** One model call of the chat's role over the chat's messages, the question last. */
     answer: (initiative: Initiative, chat: SideChat, question: SideChatMessage, turn: SideTurn) => Promise<SideReply>;
+    /** Refuses a question that call could not hold. */
+    assertFits: (initiative: Initiative, chat: SideChat, role: SideChatRole, text: string) => void;
   }) {
     this.store = deps.store;
     this.hooks = deps.hooks;
     this.answer = deps.answer;
+    this.assertFits = deps.assertFits;
     this.turns = new TurnsInFlight((projectId, turn, state) => this.hooks.onSideTurn?.(projectId, turn, state));
   }
 
@@ -99,6 +103,7 @@ export class SideChats {
     // The first question decides who answers; a later one for another role is refused when it is stored.
     const answers = before.length === 0 ? (role ?? found.role) : found.role;
     const authorId = agentOf(answers);
+    this.assertFits(initiative, found, answers, input.text.trim());
     // No await between the checks above and this: two requests cannot both pass them.
     this.turns.take(projectId, sideChatId, [authorId]);
     let userMessage = earlier;

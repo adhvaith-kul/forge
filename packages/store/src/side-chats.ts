@@ -62,16 +62,23 @@ export class SideChatStore {
   }
 
   rename(id: string, title: string): SideChat | undefined {
-    this.db.prepare('UPDATE side_chats SET title = ?, updated_at = ? WHERE id = ?').run(title, nowIso(), id);
-    return this.get(id);
+    return tx(this.db, () => {
+      const chat = this.get(id);
+      if (!chat) return undefined;
+      this.db.prepare('UPDATE side_chats SET title = ?, updated_at = ? WHERE id = ?').run(title, this.changedAt(chat), id);
+      return this.get(id);
+    });
   }
 
-  /** Deletes the chat with its messages and the agent sessions that answered in it. */
+  /** Deletes the chat with its messages, the agent sessions that answered in it and what they captured. */
   delete(id: string): boolean {
-    return tx(this.db, () => {
-      this.db.prepare("DELETE FROM agent_sessions WHERE scope_type = 'side_chat' AND scope_id = ?").run(id);
-      return Number(this.db.prepare('DELETE FROM side_chats WHERE id = ?').run(id).changes) > 0;
-    });
+    return Number(this.db.prepare('DELETE FROM side_chats WHERE id = ?').run(id).changes) > 0;
+  }
+
+  /** When a chat changes now: always later than its last change, so any two of its records have an order. */
+  private changedAt(chat: SideChat): string {
+    const now = nowIso();
+    return now > chat.updatedAt ? now : new Date(Date.parse(chat.updatedAt) + 1).toISOString();
   }
 
   messages(id: string): SideChatMessage[] {
@@ -142,7 +149,7 @@ export class SideChatStore {
       const title = input.authorKind === 'human' ? Array.from(input.text).slice(0, SIDE_CHAT_LIMITS.maxTitle).join('') : '';
       this.db
         .prepare("UPDATE side_chats SET role = ?, title = CASE WHEN title = '' THEN ? ELSE title END, updated_at = ? WHERE id = ?")
-        .run(role, title, now, id);
+        .run(role, title, this.changedAt(chat), id);
       const row = this.db.prepare('SELECT * FROM side_chat_messages WHERE id = ?').get(messageId) as Row;
       return this.mapMessage({ ...chat, role }, row);
     });

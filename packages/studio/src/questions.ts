@@ -1,5 +1,4 @@
 import { assert, type SideChatRole, type StudioMessage } from '#shared';
-import type { RuntimeMessage } from '#runtime';
 
 // What the main thread and side chats share about a question and who answers it.
 
@@ -38,19 +37,6 @@ export function earlierQuestion<M extends StudioMessage>(
   const sameRecipients = !kept || (asked.size === kept.length && kept.every((role) => asked.has(role)));
   assert(earlier.text === input.text.trim() && sameRecipients, 'MESSAGE_MISMATCH', 'Another message was already sent under this id');
   return earlier;
-}
-
-/** A thread message as the model sees it: who wrote it, then the text. */
-function runtimeMessage(m: StudioMessage): RuntimeMessage {
-  return { role: m.authorKind === 'human' ? 'user' : 'assistant', content: `[${m.authorName}${m.role ? ` (${m.role})` : ''}]: ${m.text}` };
-}
-
-/** Messages as a model call gets them, always ending with the one being answered. */
-export function endingWith(messages: readonly StudioMessage[], question: StudioMessage): RuntimeMessage[] {
-  const given = messages.map(runtimeMessage);
-  if (messages.at(-1)?.id === question.id) return given;
-  const { role, content } = runtimeMessage(question);
-  return [...given, { role, content: `Reply to this message:\n${content}` }];
 }
 
 /**

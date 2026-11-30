@@ -16,6 +16,8 @@ export interface SaveBlueprintInput {
   summary?: string;
   authorId?: string;
   approve?: boolean;
+  /** What the author knows: the version the content was made from, or that there is no such doc yet. Absent: not checked. */
+  base?: number | 'new';
 }
 
 export interface BlueprintWriterDeps {
@@ -88,10 +90,16 @@ export class BlueprintWriter {
   }
 
   /** Saves a doc. Approving it, or saving one of the kinds that are approved by saving, also writes its repo file. */
-  save(input: SaveBlueprintInput): BlueprintDoc {
+  save({ base, ...input }: SaveBlueprintInput): BlueprintDoc {
     const project = this.requireProject(input.projectId);
     const approve = input.approve === true || SYNC_ON_SAVE_KINDS.has(input.kind);
     return this.unit(() => {
+      const current = base === undefined ? undefined : this.store.getBlueprintDocBySlug(input.projectId, input.kind, input.slug);
+      assert(base !== 'new' || !current, 'DOC_EXISTS', `There already is a ${input.kind} document "${input.slug}"`);
+      if (typeof base === 'number') {
+        assert(current, 'DOC_CHANGED', 'This document does not exist any more');
+        assert(current.version === base, 'DOC_CHANGED', `This document changed to v${current.version} since you started editing v${base}`);
+      }
       const doc = this.store.upsertBlueprintDoc({ ...input, approve, authorId: input.authorId ?? 'human:local' });
       return this.changed(project, doc, approve);
     });

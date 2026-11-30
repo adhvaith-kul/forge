@@ -426,7 +426,7 @@ export class ContextEngine {
           vaultHandles
             .slice(-12)
             .map((h) => {
-              const entry = this.store.getVaultEntry(h);
+              const entry = this.store.getVaultEntry(h, { projectId: project.id, sideChatId: this.store.sideChatOf(session.id) });
               return `- \`${h}\`: ${entry?.summary ?? 'stored tool output'}`;
             })
             .join('\n'),
