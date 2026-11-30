@@ -19,7 +19,7 @@ import { Button, EmptyState, Sheet, TooltipProvider } from './components/ui/inde
 import type { PanelHost } from './panel/types.ts';
 import { usePanels } from './panel/usePanels.ts';
 import { isWide } from './panel/useWide.ts';
-import { actionKey, requests, streamOpened, taskAction, useAnyRun } from './pr/data.ts';
+import { streamOpened, taskAction, taskActions } from './pr/data.ts';
 import { fullestSession } from './shell/contextFill.ts';
 import { groupInitiatives, openInbox } from './shell/lists.ts';
 import { paletteCommands } from './shell/paletteCommands.tsx';
@@ -80,7 +80,6 @@ export function App() {
   const initiativeForm = useFormDialog();
   const docForm = useFormDialog();
   const mockupForm = useFormDialog();
-  const running = useAnyRun();
   const [toast, setToast] = useState<string | null>(null);
   const {
     projects,
@@ -177,18 +176,18 @@ export function App() {
     updateSideChats,
   });
   /** What the keyboard handler and late completions need to know about the screen right now. */
-  const screen = useRef<{ panel: PanelHost | null; space: NavSpace; projectId: string | null; buildTaskId: string | null }>({
+  const screen = useRef<{ panel: PanelHost | null; space: NavSpace; projectId: string | null; itemId: string | null }>({
     panel: null,
     space,
     projectId: null,
-    buildTaskId: null,
+    itemId: null,
   });
   useEffect(() => {
     screen.current = {
       panel: panelHost !== null && panelHasContent(panelHost) ? panelHost : null,
       space,
       projectId,
-      buildTaskId: space === 'build' ? resolved('build') : null,
+      itemId: resolved(space),
     };
   });
 
@@ -283,14 +282,24 @@ export function App() {
     return session !== undefined && form.isOpen(session) && screen.current.projectId === session.projectId;
   }
 
-  /** Starts a task's build. A failure stays with the task; its page says so, and a toast where that is not on screen. */
-  async function runTask(taskId: string) {
+  /** What is on screen says itself why something asked of the task failed. */
+  function showsTask(taskId: string): boolean {
+    const at = screen.current;
+    if (at.space === 'build') return at.itemId === taskId;
+    if (at.space === 'inbox') return inbox.some((i) => i.id === at.itemId && i.entityId === taskId);
+    return at.space === 'plan' && at.projectId === projectId;
+  }
+
+  /** Starts a task's build. A failure stays with the task: what shows the task says so, and a toast elsewhere. */
+  async function runTask(taskId: string, started?: () => void) {
     const title = tasks.find((t) => t.id === taskId)?.title ?? 'Task';
-    if (await taskAction('run', taskId, () => api.runTask(taskId))) refreshAll();
-    else {
-      const { error } = requests.get(actionKey('run', taskId));
-      if (error !== null && screen.current.buildTaskId !== taskId) setToast(`${title}: ${error}`);
+    if (await taskAction(taskId, 'run', () => api.runTask(taskId))) {
+      started?.();
+      refreshAll();
+      return;
     }
+    const { failed } = taskActions.get(taskId);
+    if (failed?.action === 'run' && !showsTask(taskId)) setToast(`${title}: ${failed.message}`);
   }
 
   const commands = useMemo(
@@ -331,7 +340,7 @@ export function App() {
         );
         break;
       case 'build':
-        list = <BuildList tasks={tasks} selectedId={resolved('build')} onSelect={choose} onRun={(id) => void runTask(id)} running={running} />;
+        list = <BuildList tasks={tasks} selectedId={resolved('build')} onSelect={choose} onRun={(id) => void runTask(id)} />;
         break;
       case 'blueprint':
         list = (
@@ -468,12 +477,12 @@ export function App() {
               <PlanView
                 project={project}
                 tasks={tasks}
-                onRunTask={async (taskId) => {
-                  await api.runTask(taskId);
-                  // The run can take minutes: only someone still in Plan follows it to Build.
-                  if (screen.current.space === 'plan' && screen.current.projectId === project.id) select('build', taskId);
-                  refreshAll();
-                }}
+                onRunTask={(taskId) =>
+                  void runTask(taskId, () => {
+                    // Only someone still in Plan follows it to Build.
+                    if (screen.current.space === 'plan' && screen.current.projectId === project.id) select('build', taskId);
+                  })
+                }
                 onRefresh={refreshAll}
               />
             ) : space === 'build' ? (

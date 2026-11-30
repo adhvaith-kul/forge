@@ -163,9 +163,11 @@ function CommentList({
       <LoadFailed message={comments.error} onRetry={() => void commentLoads.load(taskId)} />
     );
   }
-  if (comments.value.length === 0) return <p className="text-xs text-[var(--ink-3)]">No comments yet.</p>;
+  const failed = comments.error !== null && <LoadFailed message={comments.error} onRetry={() => void commentLoads.load(taskId)} />;
+  if (comments.value.length === 0) return failed || <p className="text-xs text-[var(--ink-3)]">No comments yet.</p>;
   return (
     <div className="space-y-2">
+      {failed}
       {byStatus(comments.value).map((c) => {
         const place = commentPlace(c, shown);
         return (

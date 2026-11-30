@@ -1,4 +1,5 @@
 import type { InboxItem, ReviewComment, Task, TaskEvent, TaskStatus } from '#shared';
+import type { TaskAction } from '../shell/taskActions.ts';
 import type { TaskLog } from '../shell/taskEvents.ts';
 import type { PrTab } from '../shell/taskPages.ts';
 
@@ -35,6 +36,22 @@ export function canRequestChanges(task: Pick<Task, 'id' | 'status'>, inbox: read
       i.entityId === task.id &&
       i.options.some((o) => o.id === 'rework'),
   );
+}
+
+/** What settling an Inbox item asks of its task. The option ids are the server's. */
+export function resolutionAction(option: string | null): TaskAction {
+  switch (option) {
+    case 'merge':
+    case 'override_merge':
+      return 'merge';
+    case 'request_changes':
+    case 'rework':
+      return 'changes';
+    case 'retry':
+      return 'run';
+    default:
+      return 'resolve';
+  }
 }
 
 /** Available, disabled with a reason (it will apply later), or not for this task. */

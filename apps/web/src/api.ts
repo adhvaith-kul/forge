@@ -65,6 +65,8 @@ export interface TaskDiff extends CommitDiff {
   baseSha: string | null;
   headSha: string | null;
   commentable: boolean;
+  /** Every file's `patch` is empty because it was not asked for. */
+  patchesOmitted: boolean;
 }
 
 export type ProjectPatch = Partial<{
@@ -226,8 +228,10 @@ export const api = {
     request<{ task: Task }>(`/api/projects/${projectId}/tasks`, { method: 'POST', body: JSON.stringify(input) }),
   /** Returns once the run is accepted; what happens next arrives as task events. */
   runTask: (taskId: string) => request<{ task: Task; run: number }>(`/api/tasks/${taskId}/run`, { method: 'POST' }),
-  mergeTask: (taskId: string) => request<{ task: Task }>(`/api/tasks/${taskId}/merge`, { method: 'POST' }),
-  getTaskDiff: (taskId: string) => request<TaskDiff>(`/api/tasks/${taskId}/diff`),
+  /** Merges exactly the reviewed commit (null: the task has none); refused with `HEAD_CHANGED` when another one is recorded. */
+  mergeTask: (taskId: string, headSha: string | null) =>
+    request<{ task: Task }>(`/api/tasks/${taskId}/merge`, { method: 'POST', body: JSON.stringify({ headSha }) }),
+  getTaskDiff: (taskId: string, { patches = true }: { patches?: boolean } = {}) => request<TaskDiff>(`/api/tasks/${taskId}/diff${patches ? '' : '?patches=0'}`),
 
   /** The task's event log after `after` (a `seq`), oldest first, at most 1,000 per page. */
   listTaskEvents: (taskId: string, opts: { after?: number; limit?: number } = {}) => {
@@ -269,7 +273,8 @@ export const api = {
 
   listInbox: (projectId: string, all = false) =>
     request<{ items: InboxItem[] }>(`/api/projects/${projectId}/inbox${all ? '?all=1' : ''}`),
-  resolveInbox: (id: string, input: { chosenOption?: string; note?: string; dismiss?: boolean }) =>
+  /** `headSha`: the reviewed commit, where the chosen option merges. */
+  resolveInbox: (id: string, input: { chosenOption?: string; note?: string; dismiss?: boolean; headSha?: string | null }) =>
     request<{ item: InboxItem }>(`/api/inbox/${id}/resolve`, { method: 'POST', body: JSON.stringify(input) }),
 
   listSessions: (projectId: string) =>

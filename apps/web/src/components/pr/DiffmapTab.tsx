@@ -3,7 +3,7 @@ import { memo, useEffect, useEffectEvent, useMemo, useRef } from 'react';
 import { ArrowRight, Boxes, Database, FlaskConical, Layout, Plug, Settings2, type LucideIcon } from 'lucide-react';
 import type { Diffmap, Task } from '#shared';
 import type { TaskDiff, TaskDiffFile } from '../../api.ts';
-import { diffs, taskPages, useFold } from '../../pr/data.ts';
+import { reloadDiff, taskPages, useFold } from '../../pr/data.ts';
 import { fileNote, pathLabel, startsCollapsed } from '../../pr/diff.ts';
 import { hunksIn, parseFilePatch } from '../../pr/patch.ts';
 import type { Loaded } from '../../shell/keyedLoads.ts';
@@ -123,7 +123,7 @@ function DiffmapTab({
                   <span className="shrink-0 text-xs font-normal text-[var(--ink-3)]">{KIND[stop.kind].label}</span>
                 </h3>
                 <p className="mt-1 text-[13px] leading-relaxed text-[var(--ink-2)]">{stop.summary}</p>
-                {diff.error !== null && <LoadFailed className="mt-4" message={diff.error} onRetry={() => void diffs.load(task.id)} />}
+                {diff.error !== null && <LoadFailed className="mt-4" message={diff.error} onRetry={() => void reloadDiff(task.id)} />}
                 <ul className="mt-4 space-y-4">
                   {stop.files.map((f, i) => (
                     <li key={i}>

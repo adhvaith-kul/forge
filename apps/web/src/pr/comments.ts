@@ -1,5 +1,5 @@
 import type { ReviewComment } from '#shared';
-import type { CommentDraft } from '../shell/commentDrafts.ts';
+import { hasText, isOn, type CommentDraft } from '../shell/commentDrafts.ts';
 import { excerptOf, type ParsedPatch } from './patch.ts';
 
 /** The pair of commits the shown diff is made of. */
@@ -46,25 +46,29 @@ export function linesLabel(c: Pick<ReviewComment, 'lineStart' | 'lineEnd'>): str
   return c.lineStart === c.lineEnd ? `${c.lineStart}` : `${c.lineStart}–${c.lineEnd}`;
 }
 
-/** Adds a comment, or replaces the one with its id, keeping the order. */
-export function withComment(comments: readonly ReviewComment[], comment: ReviewComment): ReviewComment[] {
-  return comments.some((c) => c.id === comment.id) ? comments.map((c) => (c.id === comment.id ? comment : c)) : [...comments, comment];
+/** A draft that is not on the shown diff. */
+export interface UnplacedDraft {
+  readonly draft: CommentDraft;
+  /** The same text is on the same lines of the shown diff, and nothing is being written there. */
+  readonly placeable: boolean;
 }
 
 /**
- * Drafts whose lines the shown diff has, with exactly the text they were written on, and the rest. A draft is never
- * shown on (or sent for) other text than its own.
+ * The drafts on the shown diff, and those written on another one. A draft never moves by itself; untouched editors on
+ * another diff are nothing to keep.
  */
 export function placeDrafts(
   drafts: readonly CommentDraft[],
+  shown: ShownPair & { readonly commentable: boolean },
   patchOf: (file: string) => ParsedPatch | null,
-): { placed: CommentDraft[]; unplaced: CommentDraft[] } {
-  const placed: CommentDraft[] = [];
-  const unplaced: CommentDraft[] = [];
-  for (const draft of drafts) {
-    const patch = patchOf(draft.file);
-    const text = patch ? excerptOf(patch, draft.side, draft.lineStart, draft.lineEnd) : null;
-    (text !== null && text === draft.excerpt ? placed : unplaced).push(draft);
-  }
-  return { placed, unplaced };
+): { placed: CommentDraft[]; unplaced: UnplacedDraft[] } {
+  const placed = shown.commentable ? drafts.filter((d) => isOn(d, shown)) : [];
+  const others = drafts.filter((d) => !placed.includes(d) && (d.saving || hasText(d)));
+  const taken = (d: CommentDraft) =>
+    placed.some((p) => hasText(p) && p.file === d.file && p.side === d.side && p.lineStart === d.lineStart && p.lineEnd === d.lineEnd);
+  const isThere = (d: CommentDraft) => {
+    const patch = patchOf(d.file);
+    return patch !== null && excerptOf(patch, d.side, d.lineStart, d.lineEnd) === d.excerpt;
+  };
+  return { placed, unplaced: others.map((draft) => ({ draft, placeable: shown.commentable && !draft.saving && !taken(draft) && isThere(draft) })) };
 }

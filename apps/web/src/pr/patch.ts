@@ -127,3 +127,12 @@ export function hunksIn(patch: ParsedPatch, start: number, end: number): string 
   const hunks = patch.hunks.filter((h) => h.newCount > 0 && h.newStart <= end && h.newStart + h.newCount - 1 >= start);
   return hunks.length === 0 ? null : `${[patch.header, ...hunks.map((h) => h.source)].join('\n')}\n`;
 }
+
+/** Which of `rows` (ascending) is on `row`, or nearest to it; of two as near, the one above. Null when there is none. */
+export function nearestRow(rows: readonly number[], row: number): number | null {
+  let best: number | null = null;
+  rows.forEach((r, i) => {
+    if (best === null || Math.abs(r - row) < Math.abs(rows[best]! - row)) best = i;
+  });
+  return best;
+}

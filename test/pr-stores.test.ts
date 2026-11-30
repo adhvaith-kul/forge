@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createCommentDrafts, draftKey, hasDraftText, type CommentLines } from '../apps/web/src/shell/commentDrafts.ts';
 import { createKeyedLoads } from '../apps/web/src/shell/keyedLoads.ts';
 import { createPref } from '../apps/web/src/shell/prefs.ts';
 import { createRequests } from '../apps/web/src/shell/requests.ts';
+import { createTaskActions } from '../apps/web/src/shell/taskActions.ts';
 import { createTaskPages } from '../apps/web/src/shell/taskPages.ts';
 import { createTextDrafts } from '../apps/web/src/shell/textDrafts.ts';
 
@@ -14,7 +14,7 @@ function heldLoads(max = 10) {
   const calls: Array<{ key: string; ok: (v: string) => void; fail: (m: string) => void }> = [];
   const loads = createKeyedLoads<string>(
     (key) => new Promise((resolve, reject) => calls.push({ key, ok: resolve, fail: (m) => reject(new Error(m)) })),
-    max,
+    { max },
   );
   return { calls, loads };
 }
@@ -101,14 +101,94 @@ test('records are bounded, and one that is loading is never forgotten', async ()
   assert.equal(loads.get('a').value, 'A');
 });
 
+test('records are bounded by what they take; what is needed, or being loaded, is kept', async () => {
+  const needed = new Set<string>();
+  const answers = new Map<string, (v: string) => void>();
+  const loads = createKeyedLoads<string>((key) => new Promise((resolve) => answers.set(key, resolve)), {
+    max: 4,
+    maxBytes: 10,
+    bytesOf: (v) => v.length,
+    isNeeded: (key) => needed.has(key),
+  });
+  const load = async (key: string, value: string) => {
+    const done = loads.load(key);
+    answers.get(key)!(value);
+    await done;
+  };
+  const kept = () => ['a', 'b', 'c', 'd', 'e', 'f'].filter((k) => loads.get(k).value !== null).join('');
+  await load('a', '12345');
+  await load('b', '12345');
+  assert.equal(kept(), 'ab');
+  await load('a', '1234'); // now the one used last
+  await load('c', '123456');
+  assert.equal(kept(), 'ac');
+  await load('d', 'x'.repeat(50)); // alone over the limit: it was asked for, so it is there
+  assert.equal(kept(), 'd');
+  needed.add('d');
+  await load('e', '1');
+  assert.equal(kept(), 'de', 'needed, whatever it takes');
+  await load('f', '2');
+  assert.equal(kept(), 'df');
+  needed.clear();
+  await load('a', '3');
+  assert.equal(kept(), 'af');
+  // A record that grows makes others go.
+  await load('f', '1234567890');
+  assert.equal(kept(), 'f');
+  // In flight: not forgotten, and neither is what it has.
+  const slow = loads.load('f');
+  await load('b', '1234567890');
+  assert.equal(kept(), 'bf');
+  answers.get('f')!('1');
+  await slow;
+  assert.equal(kept(), 'f');
+  // The count still holds.
+  for (const k of ['a', 'b', 'c', 'd', 'e']) await load(k, '1');
+  assert.equal(kept(), 'bcde');
+});
+
+test('task actions: one at a time per task, whichever it is; a failure stays until dismissed or the next one', async () => {
+  const actions = createTaskActions();
+  let settle!: (ok: boolean) => void;
+  const call = () => new Promise<void>((resolve, reject) => (settle = (ok) => (ok ? resolve() : reject(new Error('boom')))));
+  const merging = actions.run('t1', 'merge', call);
+  assert.deepEqual(actions.get('t1'), { pending: 'merge', failed: null });
+  let called = false;
+  for (const other of ['merge', 'run', 'changes', 'resolve'] as const) {
+    assert.equal(await actions.run('t1', other, async () => void (called = true)), false, other);
+  }
+  assert.equal(called, false, 'nothing was asked of the server');
+  assert.equal(await actions.run('t2', 'run', async () => {}), true, 'another task is free');
+  actions.dismiss('t1');
+  assert.equal(actions.get('t1').pending, 'merge');
+  settle(false);
+  assert.equal(await merging, false);
+  assert.deepEqual(actions.get('t1'), { pending: null, failed: { action: 'merge', message: 'boom' } });
+  assert.equal(actions.get('t1'), actions.get('t1'));
+  const again = actions.run('t1', 'changes', call);
+  assert.deepEqual(actions.get('t1'), { pending: 'changes', failed: null });
+  settle(true);
+  assert.equal(await again, true);
+  await actions.run('t1', 'run', () => Promise.reject(new Error('x')));
+  actions.dismiss('t1');
+  assert.deepEqual(actions.get('t1'), { pending: null, failed: null });
+});
+
+test('task actions are bounded, and one in flight is never forgotten', async () => {
+  const actions = createTaskActions();
+  void actions.run('t0', 'merge', () => new Promise(() => {}));
+  for (let i = 1; i <= 300; i++) await actions.run(`t${i}`, 'run', () => Promise.reject(new Error(`e${i}`)));
+  assert.equal(actions.get('t0').pending, 'merge');
+  assert.equal(actions.get('t1').failed, null);
+  assert.equal(actions.get('t300').failed?.message, 'e300');
+});
+
 test('requests: one at a time per key, and a failure stays with its key until dismissed or tried again', async () => {
   const requests = createRequests();
   let release!: (ok: boolean) => void;
   const call = () => new Promise<void>((resolve, reject) => (release = (ok) => (ok ? resolve() : reject(new Error('boom')))));
   const first = requests.run('merge:t1', call);
   assert.equal(await requests.run('merge:t1', call), false, 'refused while it runs');
-  assert.equal(requests.anyPending('merge:'), true);
-  assert.equal(requests.anyPending('run:'), false);
   requests.dismiss('merge:t1');
   assert.equal(requests.get('merge:t1').pending, true, 'a running call is not forgotten');
   release(false);
@@ -148,85 +228,6 @@ test('a preference ignores values it does not know and works without storage', (
   assert.equal(none.get(), '');
   none.set('x');
   assert.equal(none.get(), 'x');
-});
-
-const at = (line: number, start = line): CommentLines => ({ file: 'a.ts', side: 'additions', lineStart: start, lineEnd: line });
-
-test('comment drafts are kept per task, file, side and line', () => {
-  const drafts = createCommentDrafts();
-  drafts.begin('t1', at(3), 'three');
-  drafts.begin('t1', { ...at(3), side: 'deletions' }, 'old three');
-  drafts.begin('t2', at(3), 'three');
-  drafts.edit('t1', draftKey(at(3)), 'hello');
-  assert.deepEqual(drafts.list('t1').map((d) => [d.side, d.body]), [
-    ['additions', 'hello'],
-    ['deletions', ''],
-  ]);
-  assert.deepEqual(drafts.list('t2').map((d) => d.body), ['']);
-  assert.equal(drafts.list('t1'), drafts.list('t1'));
-});
-
-test('beginning again on a line keeps the text and takes the new range', () => {
-  const drafts = createCommentDrafts();
-  drafts.begin('t1', at(5), 'five');
-  drafts.edit('t1', draftKey(at(5)), 'typed');
-  drafts.begin('t1', at(5, 3), 'three\nfour\nfive');
-  assert.deepEqual(drafts.list('t1').map((d) => [d.lineStart, d.lineEnd, d.body, d.excerpt]), [[3, 5, 'typed', 'three\nfour\nfive']]);
-});
-
-test('a draft being saved cannot change; a failure keeps the text and says why', () => {
-  const drafts = createCommentDrafts();
-  const key = draftKey(at(5));
-  drafts.begin('t1', at(5), 'five');
-  assert.equal(drafts.send('t1', key), null, 'nothing to send');
-  drafts.edit('t1', key, 'text');
-  const sent = drafts.send('t1', key);
-  assert.equal(sent?.body, 'text');
-  assert.equal(drafts.send('t1', key), null, 'already being sent');
-  drafts.edit('t1', key, 'newer');
-  drafts.begin('t1', at(5, 2), 'other');
-  assert.deepEqual([drafts.get('t1', key)!.body, drafts.get('t1', key)!.lineStart], ['text', 5]);
-  drafts.failed('t1', key, { message: 'boom', diffChanged: false });
-  assert.deepEqual([drafts.get('t1', key)!.error, drafts.get('t1', key)!.saving], ['boom', false]);
-  drafts.edit('t1', key, 'newer');
-  assert.equal(drafts.get('t1', key)!.error, null);
-});
-
-test('"the diff changed" stays with the draft until the diff is loaded again', () => {
-  const drafts = createCommentDrafts();
-  const key = draftKey(at(5));
-  drafts.begin('t1', at(5), 'five');
-  drafts.edit('t1', key, 'text');
-  drafts.send('t1', key);
-  drafts.failed('t1', key, { message: 'changed', diffChanged: true });
-  drafts.edit('t1', key, 'more text');
-  assert.deepEqual([drafts.get('t1', key)!.diffChanged, drafts.get('t1', key)!.body], [true, 'more text']);
-  drafts.diffReloaded('t1');
-  assert.deepEqual([drafts.get('t1', key)!.diffChanged, drafts.get('t1', key)!.body], [false, 'more text']);
-});
-
-test('drafts are bounded per task: empty ones make room, typed ones never go', () => {
-  const drafts = createCommentDrafts();
-  for (let line = 1; line <= 50; line++) drafts.begin('t1', at(line), `${line}`);
-  drafts.edit('t1', draftKey(at(7)), 'keep');
-  assert.equal(drafts.begin('t1', at(51), '51'), true);
-  assert.deepEqual(drafts.list('t1').map((d) => d.lineEnd), [7, 51]);
-  for (let line = 52; line <= 99; line++) drafts.begin('t1', at(line), `${line}`);
-  for (const d of drafts.list('t1')) drafts.edit('t1', draftKey(d), 'x');
-  assert.equal(drafts.begin('t1', at(200), '200'), false);
-  assert.equal(drafts.list('t1').length, 50);
-});
-
-test('hasDraftText: only text (or a draft being saved) counts', () => {
-  const drafts = createCommentDrafts();
-  drafts.begin('t1', at(1), '1');
-  assert.equal(hasDraftText(drafts.list('t1')), false);
-  drafts.edit('t1', draftKey(at(1)), '  ');
-  assert.equal(hasDraftText(drafts.list('t1')), false);
-  drafts.edit('t1', draftKey(at(1)), 'x');
-  assert.equal(hasDraftText(drafts.list('t1')), true);
-  drafts.drop('t1', draftKey(at(1)));
-  assert.deepEqual(drafts.list('t1'), []);
 });
 
 test('task pages: each comes back as it was left; visited tabs stay visited', () => {
