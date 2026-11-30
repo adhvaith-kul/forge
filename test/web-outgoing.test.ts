@@ -1,0 +1,510 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import type { Initiative, StudioMessage, Turn } from '#shared';
+import { announceReply, type Announcements } from '../apps/web/src/shell/announcements.ts';
+import { createCallSeqs } from '../apps/web/src/shell/callSeqs.ts';
+import { COMPOSER_STORAGE_KEY, createComposerDrafts, parseComposerDrafts } from '../apps/web/src/shell/composerDrafts.ts';
+import { OUTGOING_STORAGE_KEY, createOutgoing, parseOutgoing } from '../apps/web/src/shell/outgoing.ts';
+import { createStudioRequests } from '../apps/web/src/shell/studioRequests.ts';
+import { createVerificationDrafts } from '../apps/web/src/shell/verificationDrafts.ts';
+
+// ---------------------------------------------------------------------------
+// Windows of one browser profile: one storage, whose events reach the other windows (later)
+// ---------------------------------------------------------------------------
+
+interface Win {
+  drafts: ReturnType<typeof createComposerDrafts>;
+  outgoing: ReturnType<typeof createOutgoing>;
+}
+
+function browser() {
+  const items = new Map<string, string>();
+  const windows: Win[] = [];
+  let events: Array<() => void> = [];
+  let blocked = false;
+
+  function open(): Win {
+    const drafts = createComposerDrafts();
+    const self: Win = { drafts, outgoing: createOutgoing(drafts) };
+    const storage = {
+      getItem: (k: string) => items.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        if (blocked) throw new Error('QuotaExceededError');
+        items.set(k, v);
+        for (const w of windows) {
+          if (w === self) continue;
+          events.push(() => {
+            if (k === COMPOSER_STORAGE_KEY) w.drafts.follow(v);
+            else if (k === OUTGOING_STORAGE_KEY) w.outgoing.follow();
+          });
+        }
+      },
+    };
+    drafts.persist(storage);
+    self.outgoing.persist(storage);
+    windows.push(self);
+    return self;
+  }
+  return {
+    items,
+    open,
+    /** Delivers the storage events sent so far. */
+    settle: () => {
+      while (events.length > 0) {
+        const now = events;
+        events = [];
+        for (const deliver of now) deliver();
+      }
+    },
+    block: (on: boolean) => {
+      blocked = on;
+    },
+    savedDraft: (id: string) => parseComposerDrafts(items.get(COMPOSER_STORAGE_KEY) ?? null).get(id),
+    savedOutgoing: () => parseOutgoing(items.get(OUTGOING_STORAGE_KEY) ?? null),
+  };
+}
+
+const pm = ['pm'] as const;
+const type = (w: Win, text: string, id = 'i1') => w.drafts.set(id, { text, targets: [...pm] });
+const human = (clientId: string, text: string, over: Partial<StudioMessage> = {}) =>
+  ({ id: `m-${clientId}`, seq: 1, initiativeId: 'i1', authorId: 'human:local', authorKind: 'human', text, meta: { clientId, targets: ['pm'] }, ...over }) as StudioMessage;
+
+test('a draft has one id from its first character until it is sent or emptied', () => {
+  const { open, savedDraft } = browser();
+  const w = open();
+  assert.equal(w.drafts.get('i1').clientId, undefined);
+  type(w, 'h');
+  const id = w.drafts.get('i1').clientId!;
+  assert.match(id, /^[A-Za-z0-9-]{8,64}$/);
+  type(w, 'hello');
+  w.drafts.set('i1', { text: 'hello', targets: ['pm', 'architect'] });
+  assert.equal(w.drafts.get('i1').clientId, id);
+  assert.equal(savedDraft('i1')!.clientId, id);
+  const again = browser();
+  again.items.set(COMPOSER_STORAGE_KEY, JSON.stringify({ version: 1, drafts: [['i1', { text: 'hello', targets: ['pm'], clientId: id }]] }));
+  assert.equal(again.open().drafts.get('i1').clientId, id, 'also after a reload');
+  type(w, '');
+  assert.equal(w.drafts.get('i1').clientId, undefined);
+  type(w, 'x');
+  assert.notEqual(w.drafts.get('i1').clientId, id);
+});
+
+test('a draft saved by an earlier build gets an id, and keeps it', () => {
+  const { items, open, savedDraft } = browser();
+  items.set(COMPOSER_STORAGE_KEY, JSON.stringify({ version: 1, drafts: [['i1', { text: 'old', targets: ['pm'] }], ['i2', { text: '', targets: ['pm'] }]] }));
+  const w = open();
+  const { clientId } = w.drafts.get('i1');
+  assert.ok(clientId);
+  assert.equal(savedDraft('i1')!.clientId, clientId);
+  assert.equal(w.drafts.get('i2').clientId, undefined);
+});
+
+test('sending moves the draft out of the box before anything else happens', () => {
+  const { open, savedOutgoing, savedDraft } = browser();
+  const w = open();
+  w.drafts.set('i1', { text: '  hello ', targets: ['architect', 'pm'] });
+  const { clientId } = w.drafts.get('i1');
+  const entry = w.outgoing.send('i1', 'now')!;
+  assert.deepEqual(entry, { initiativeId: 'i1', clientId, text: 'hello', targets: ['architect', 'pm'], at: 'now' });
+  assert.equal(w.drafts.get('i1').text, '');
+  assert.deepEqual(w.drafts.get('i1').targets, ['architect', 'pm'], 'the recipients stay for the next one');
+  assert.deepEqual(w.outgoing.get(), [entry]);
+  assert.deepEqual(savedOutgoing(), [entry]);
+  assert.equal(savedDraft('i1')!.text, '');
+  assert.equal(w.outgoing.send('i1', 'now'), null, 'there is nothing to send now');
+  type(w, '   ');
+  assert.equal(w.outgoing.send('i1', 'now'), null);
+  assert.equal(w.drafts.get('i1').text, '   ');
+});
+
+test('an outgoing message stays until it is known to be stored, also across a reload', () => {
+  const b = browser();
+  const w = b.open();
+  type(w, 'one');
+  const one = w.outgoing.send('i1', 't')!;
+  type(w, 'two', 'i2');
+  const two = w.outgoing.send('i2', 't')!;
+  const reloaded = b.open();
+  assert.deepEqual(reloaded.outgoing.get(), [one, two]);
+  // The same text under another id, someone else’s reply, or a message without an id is not it.
+  reloaded.outgoing.noteStored(human('other', 'one'));
+  reloaded.outgoing.noteStored(human('x', 'one', { meta: {} }));
+  reloaded.outgoing.noteStored(human(one.clientId, 'one', { authorKind: 'agent' }));
+  assert.equal(reloaded.outgoing.get().length, 2);
+  reloaded.outgoing.noteStored(human(one.clientId, 'one'));
+  assert.deepEqual(reloaded.outgoing.get(), [two]);
+  b.settle();
+  assert.deepEqual(w.outgoing.get(), [two], 'in every window');
+  // An older server does not say who it was for.
+  w.outgoing.noteStored(human(two.clientId, 'two', { meta: { clientId: two.clientId } }));
+  assert.deepEqual(b.savedOutgoing(), []);
+});
+
+test('Edit moves it back into an empty box only; unchanged it is still the same message, changed it is another', () => {
+  const { open, savedDraft } = browser();
+  const w = open();
+  type(w, 'hello');
+  const entry = w.outgoing.send('i1', 't')!;
+  type(w, 'something new');
+  assert.equal(w.outgoing.edit(entry.clientId), false);
+  assert.equal(w.drafts.get('i1').text, 'something new');
+  type(w, '');
+  w.drafts.set('i1', { text: '', targets: ['designer'] });
+  assert.equal(w.outgoing.edit(entry.clientId), true);
+  assert.deepEqual(w.outgoing.get(), []);
+  assert.deepEqual(w.drafts.get('i1'), { text: 'hello', targets: ['pm'], clientId: entry.clientId });
+  assert.equal(w.outgoing.send('i1', 't2')!.clientId, entry.clientId, 'sent again as it was: never stored twice');
+
+  w.outgoing.edit(entry.clientId);
+  type(w, 'hello there');
+  const changed = w.drafts.get('i1').clientId;
+  assert.notEqual(changed, entry.clientId, 'the first one may be stored already');
+  type(w, 'hello there!');
+  assert.equal(w.drafts.get('i1').clientId, changed);
+  assert.equal(savedDraft('i1')!.clientId, changed);
+
+  type(w, '');
+  type(w, 'again');
+  const third = w.outgoing.send('i1', 't')!;
+  w.outgoing.edit(third.clientId);
+  w.outgoing.noteStored(human(third.clientId, 'again'));
+  assert.equal(w.drafts.get('i1').text, '', 'it turns out to be stored: nothing is left to send');
+});
+
+test('Discard drops it; nothing else does', () => {
+  const b = browser();
+  const w = b.open();
+  type(w, 'hello');
+  const entry = w.outgoing.send('i1', 't')!;
+  w.outgoing.discard('unknown');
+  assert.equal(w.outgoing.get().length, 1);
+  w.outgoing.discard(entry.clientId);
+  assert.deepEqual(w.outgoing.get(), []);
+  assert.deepEqual(b.savedOutgoing(), []);
+  assert.equal(w.drafts.get('i1').text, '');
+});
+
+test('outgoing messages are bounded, and a full list loses nothing', () => {
+  const { open } = browser();
+  const w = open();
+  for (let i = 0; i < 50; i++) {
+    type(w, `m${i}`, `i${i}`);
+    assert.ok(w.outgoing.send(`i${i}`, 't'));
+  }
+  assert.equal(w.outgoing.full(), true);
+  type(w, 'one more', 'x');
+  assert.equal(w.outgoing.send('x', 't'), null);
+  assert.equal(w.drafts.get('x').text, 'one more');
+  assert.equal(w.outgoing.get()[0]!.text, 'm0');
+  w.outgoing.discard(w.outgoing.get()[0]!.clientId);
+  assert.equal(w.outgoing.full(), false);
+  assert.ok(w.outgoing.send('x', 't'));
+});
+
+test('without storage, outgoing messages and drafts live in memory', () => {
+  const b = browser();
+  const a = b.open();
+  const other = b.open();
+  b.block(true);
+  type(a, 'hello');
+  const entry = a.outgoing.send('i1', 't')!;
+  b.block(false);
+  type(other, 'elsewhere', 'i2');
+  other.outgoing.send('i2', 't');
+  b.settle();
+  assert.ok(a.outgoing.get().some((e) => e.clientId === entry.clientId), 'what never reached storage is not taken as removed there');
+  assert.equal(a.outgoing.get().length, 2);
+});
+
+test('saved outgoing messages of another version or shape are dropped', () => {
+  const good = { initiativeId: 'i', clientId: 'abcdef12', text: 'x', targets: ['pm'], at: 't' };
+  const parse = (value: unknown) => parseOutgoing(JSON.stringify(value)).map((e) => e.clientId);
+  assert.deepEqual(parse({ version: 1, messages: [good] }), ['abcdef12']);
+  for (const bad of [null, [], 'x', { version: 2, messages: [good] }, { version: 1, messages: { a: good } }]) assert.deepEqual(parse(bad), []);
+  for (const over of [{ initiativeId: '' }, { clientId: 'no' }, { text: '' }, { targets: [] }, { targets: ['boss'] }, { at: 1 }]) {
+    assert.deepEqual(parse({ version: 1, messages: [{ ...good, ...over }] }), [], JSON.stringify(over));
+  }
+  assert.deepEqual(parse({ version: 1, messages: [good, good] }), ['abcdef12'], 'each id once');
+  assert.deepEqual(parseOutgoing('{'), []);
+  assert.deepEqual(parseOutgoing(null), []);
+});
+
+// ---------------------------------------------------------------------------
+// Two windows
+// ---------------------------------------------------------------------------
+
+test('windows follow each other’s drafts, back and forth', () => {
+  const b = browser();
+  const [x, y] = [b.open(), b.open()];
+  for (const text of ['h', 'he', 'hello']) type(x, text);
+  b.settle();
+  assert.deepEqual(y.drafts.get('i1'), x.drafts.get('i1'), 'the same message, with the same id');
+  type(y, 'hello w');
+  type(y, 'hello world');
+  b.settle();
+  assert.equal(x.drafts.get('i1').text, 'hello world');
+  type(x, 'hello world!');
+  b.settle();
+  assert.equal(y.drafts.get('i1').text, 'hello world!');
+  y.drafts.set('i1', { text: 'hello world!', targets: ['designer'] });
+  b.settle();
+  assert.deepEqual(x.drafts.get('i1').targets, ['designer']);
+  type(x, '');
+  b.settle();
+  assert.equal(y.drafts.get('i1').text, '');
+  type(y, 'next');
+  b.settle();
+  assert.equal(x.drafts.get('i1').text, 'next');
+});
+
+test('a draft edited in both windows at once: each keeps its own', () => {
+  const b = browser();
+  const [x, y] = [b.open(), b.open()];
+  type(x, 'base');
+  b.settle();
+  type(x, 'base from x');
+  type(y, 'base from y');
+  b.settle();
+  assert.equal(x.drafts.get('i1').text, 'base from x');
+  assert.equal(y.drafts.get('i1').text, 'base from y');
+  // A third window, or a reload, gets what was saved last.
+  assert.equal(b.open().drafts.get('i1').text, 'base from y');
+});
+
+test('a draft sent in one window is cleared in the other; the next one is followed again', () => {
+  const b = browser();
+  const [x, y] = [b.open(), b.open()];
+  type(x, 'hello');
+  b.settle();
+  const entry = x.outgoing.send('i1', 't')!;
+  b.settle();
+  assert.equal(y.drafts.get('i1').text, '');
+  assert.deepEqual(y.outgoing.get(), [entry], 'it is on its way there too');
+  x.outgoing.noteStored(human(entry.clientId, 'hello'));
+  b.settle();
+  assert.deepEqual(y.outgoing.get(), []);
+  type(x, 'again');
+  b.settle();
+  assert.equal(y.drafts.get('i1').text, 'again');
+  assert.notEqual(y.drafts.get('i1').clientId, entry.clientId);
+  type(y, 'again!');
+  b.settle();
+  assert.equal(x.drafts.get('i1').text, 'again!');
+});
+
+test('an edited copy of a draft sent elsewhere stays, as another message', () => {
+  const b = browser();
+  const [x, y] = [b.open(), b.open()];
+  type(x, 'hello');
+  b.settle();
+  const { clientId } = x.drafts.get('i1');
+  type(y, 'hello, edited');
+  const entry = x.outgoing.send('i1', 't')!;
+  b.settle();
+  assert.equal(entry.clientId, clientId);
+  assert.equal(y.drafts.get('i1').text, 'hello, edited');
+  assert.notEqual(y.drafts.get('i1').clientId, clientId);
+  assert.ok(y.drafts.get('i1').clientId);
+  assert.equal(x.drafts.get('i1').text, '', 'and does not come back where it was sent');
+
+  // Learned from the server instead (its event may come first).
+  const c = browser();
+  const [p, q] = [c.open(), c.open()];
+  type(p, 'hello');
+  c.settle();
+  type(q, 'other');
+  const sent = p.outgoing.send('i1', 't')!;
+  q.outgoing.noteStored(human(sent.clientId, 'hello'));
+  assert.equal(q.drafts.get('i1').text, 'other');
+  assert.notEqual(q.drafts.get('i1').clientId, sent.clientId);
+});
+
+test('two windows sending the same draft send one message', () => {
+  const b = browser();
+  const [x, y] = [b.open(), b.open()];
+  type(x, 'hello');
+  b.settle();
+  const first = x.outgoing.send('i1', 't1')!;
+  const second = y.outgoing.send('i1', 't2')!; // before it hears from the other window
+  assert.equal(second.clientId, first.clientId);
+  b.settle();
+  assert.deepEqual(b.savedOutgoing().map((e) => e.clientId), [first.clientId]);
+  x.outgoing.noteStored(human(first.clientId, 'hello'));
+  b.settle();
+  assert.deepEqual([x.outgoing.get(), y.outgoing.get(), b.savedOutgoing()], [[], [], []]);
+});
+
+test('two windows sending different texts of the same draft lose neither', () => {
+  const b = browser();
+  const [x, y] = [b.open(), b.open()];
+  type(x, 'hello');
+  b.settle();
+  type(y, 'hello from y');
+  const first = x.outgoing.send('i1', 't1')!;
+  const second = y.outgoing.send('i1', 't2')!;
+  assert.notEqual(second.clientId, first.clientId, 'the storage shows what the other window is sending');
+  b.settle();
+  x.outgoing.noteStored(human(first.clientId, 'hello'));
+  b.settle();
+  assert.deepEqual(y.outgoing.get().map((e) => e.text), ['hello from y']);
+  // Even when the first one was stored and gone before the second window sent under its id.
+  const c = browser();
+  const [p, q] = [c.open(), c.open()];
+  type(p, 'hello');
+  c.settle();
+  type(q, 'hello from q');
+  const one = p.outgoing.send('i1', 't')!;
+  p.outgoing.noteStored(human(one.clientId, 'hello'));
+  const two = q.outgoing.send('i1', 't')!;
+  assert.equal(two.clientId, one.clientId, 'nothing tells it yet (the server refuses it)');
+  q.outgoing.noteStored(human(one.clientId, 'hello'));
+  assert.deepEqual(q.outgoing.get().map((e) => e.text), ['hello from q']);
+  assert.notEqual(q.outgoing.get()[0]!.clientId, one.clientId, 'so it can be sent');
+  c.settle();
+  assert.deepEqual(q.outgoing.get().map((e) => e.text), ['hello from q']);
+  assert.deepEqual(p.outgoing.get().map((e) => e.text), ['hello from q']);
+});
+
+test('drafts and outgoing messages survive a crash between the two writes', () => {
+  const b = browser();
+  const w = b.open();
+  type(w, 'hello');
+  const draft = b.items.get(COMPOSER_STORAGE_KEY)!;
+  w.outgoing.send('i1', 't');
+  b.items.set(COMPOSER_STORAGE_KEY, draft); // the box was not cleared
+  const again = b.open();
+  assert.equal(again.outgoing.get().length, 1);
+  assert.equal(again.drafts.get('i1').text, '', 'the message is there once');
+});
+
+test('the reason a message was not sent goes with the message', async () => {
+  const requests = createStudioRequests();
+  const message = { text: 'hi', targets: ['pm' as const], clientId: 'client-1' };
+  const fail = async () => {
+    throw new Error('offline');
+  };
+  await requests.run('i1', { kind: 'chat', message, authorId: 'agent:pm' }, fail);
+  requests.dismissMessage('i1', 'another');
+  assert.equal(requests.get('i1').error, 'offline');
+  requests.dismissMessage('i1', 'client-1');
+  assert.equal(requests.get('i1').error, null);
+  await requests.run('i1', { kind: 'chat', message, authorId: 'agent:pm' }, fail);
+  await requests.run('i1', { kind: 'structured', message: null, authorId: 'agent:pm' }, fail);
+  requests.dismissMessage('i1', 'client-1');
+  assert.equal(requests.get('i1').error, 'offline', 'a newer failure of something else stays');
+});
+
+// ---------------------------------------------------------------------------
+// Verification, the panel's sequence of a call, announcements
+// ---------------------------------------------------------------------------
+
+test('an unsaved Verification belongs to its initiative and waits there', () => {
+  const drafts = createVerificationDrafts();
+  assert.equal(drafts.shown('i1', 'saved'), 'saved');
+  drafts.keep('i1', 'mine', 'saved');
+  assert.equal(drafts.shown('i1', 'saved'), 'mine');
+  assert.equal(drafts.unsaved('i1', 'saved'), 'mine');
+  assert.equal(drafts.shown('i2', 'saved'), 'saved');
+  // An agent rewrote it meanwhile: the edit stays an edit of the new one.
+  assert.equal(drafts.shown('i1', 'redrafted'), 'mine');
+  assert.equal(drafts.unsaved('i1', 'redrafted'), 'mine');
+  assert.equal(drafts.unsaved('i1', ' mine '), null, 'it is what is saved now');
+  drafts.drop('i1');
+  assert.equal(drafts.shown('i1', 'redrafted'), 'redrafted');
+
+  // Only whitespace was typed: that is no edit, so a new value shows.
+  drafts.keep('i1', 'saved ', 'saved');
+  assert.equal(drafts.shown('i1', 'saved'), 'saved ');
+  assert.equal(drafts.unsaved('i1', 'saved'), null);
+  assert.equal(drafts.shown('i1', 'redrafted'), 'redrafted');
+  assert.equal(drafts.unsaved('i1', 'redrafted'), null);
+  // Emptied: not something that can be saved, but still what was typed.
+  drafts.keep('i1', '', 'redrafted');
+  assert.equal(drafts.shown('i1', 'redrafted'), '');
+  assert.equal(drafts.unsaved('i1', 'redrafted'), null);
+
+  let heard = 0;
+  const off = drafts.subscribe(() => heard++);
+  drafts.keep('i1', 'a', 'x');
+  drafts.drop('i1');
+  drafts.drop('i1');
+  assert.equal(heard, 2);
+  off();
+  for (let i = 0; i < 60; i++) drafts.keep(`n${i}`, 'x', '');
+  assert.equal(drafts.shown('n0', ''), '', 'bounded');
+  assert.equal(drafts.shown('n59', ''), 'x');
+});
+
+const structured = (initiativeId: string): Turn => ({ turnId: 't', initiativeId, authorId: 'agent:architect', kind: 'structured', startedAt: 'now' });
+const initiatives = (...ids: string[]) => ids.map((id) => ({ id })) as Initiative[];
+
+test('a pipeline call’s panel sequence is kept until its answer', () => {
+  const seqs = createCallSeqs();
+  assert.equal(seqs.get('i1'), undefined);
+  seqs.start('i1', 4);
+  seqs.watch('i1'); // its turn starts
+  assert.equal(seqs.get('i1'), 4);
+  seqs.over('i1');
+  assert.equal(seqs.get('i1'), undefined);
+});
+
+test('…or until a project load that shows its turn is over, also when the answer was lost', () => {
+  const seqs = createCallSeqs();
+  const before = seqs.asking();
+  seqs.start('i1', 4);
+  seqs.loaded(seqs.asking(), initiatives('i1'), []);
+  assert.equal(seqs.get('i1'), 4, 'its turn has not started yet');
+  seqs.watch('i1');
+  seqs.loaded(before, initiatives('i1'), []);
+  assert.equal(seqs.get('i1'), 4, 'asked for before its turn started');
+  const during = seqs.asking();
+  const after = seqs.asking();
+  seqs.watch('i1'); // the Second Opinion’s turn, or the lost answer
+  seqs.loaded(during, initiatives('i1'), [structured('i1')]);
+  assert.equal(seqs.get('i1'), 4, 'still running');
+  seqs.loaded(after, initiatives('i2'), []);
+  assert.equal(seqs.get('i1'), 4, 'another project’s load');
+  seqs.loaded(after, initiatives('i1'), [{ ...structured('i1'), kind: 'chat' }, structured('i2')]);
+  assert.equal(seqs.get('i1'), undefined);
+
+  // A call the server never ran: over with the next load after it failed.
+  seqs.start('i1', 5);
+  const early = seqs.asking();
+  seqs.watch('i1');
+  seqs.loaded(early, initiatives('i1'), []);
+  assert.equal(seqs.get('i1'), 5);
+  seqs.loaded(seqs.asking(), initiatives('i1'), []);
+  assert.equal(seqs.get('i1'), undefined);
+
+  // A new call is not ended by a load that belongs to the one before it.
+  seqs.start('i1', 6);
+  seqs.watch('i1');
+  const old = seqs.asking();
+  seqs.start('i1', 7);
+  seqs.watch('i1');
+  seqs.loaded(old, initiatives('i1'), []);
+  assert.equal(seqs.get('i1'), 7);
+  for (let i = 0; i < 60; i++) seqs.start(`n${i}`, i);
+  assert.equal(seqs.get('n0'), undefined, 'bounded');
+});
+
+test('each reply is announced once, with its author and at most 300 characters', () => {
+  const message = (id: string, text: string, over: Partial<StudioMessage> = {}) => ({ id, text, authorKind: 'agent', initiativeId: 'i1', ...over }) as StudioMessage;
+  let said: Announcements | null = announceReply(null, message('a', ' Hello '), 'PM');
+  assert.deepEqual(said!.items, [{ id: 'a', text: 'PM replied: Hello' }]);
+  const same = said;
+  said = announceReply(said, message('a', 'Hello'), 'PM');
+  assert.equal(said, same);
+  said = announceReply(said, message('h', 'mine', { authorKind: 'human' }), 'You');
+  assert.equal(said, same, 'only replies');
+  said = announceReply(said, message('b', 'x'.repeat(1000)), 'Architect');
+  const text = said!.items.at(-1)!.text;
+  assert.ok(text.startsWith('Architect replied: xxx') && text.endsWith('…'));
+  assert.equal(text.length - 'Architect replied: '.length, 300);
+  for (let i = 0; i < 100; i++) said = announceReply(said, message(`m${i}`, 'x'), 'PM');
+  assert.ok(said!.items.length <= 3, 'what was said does not pile up');
+  // Another thread starts over.
+  said = announceReply(said, message('z', 'there', { initiativeId: 'i2' }), 'PM');
+  assert.equal(said!.initiativeId, 'i2');
+  assert.deepEqual(said!.items.map((i) => i.id), ['z']);
+});

@@ -2,7 +2,8 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type FormEvent } from 'react';
 import { ArrowUp } from 'lucide-react';
 import type { Project } from '#shared';
-import { getComposerDraft, newClientId, setComposerDraft, subscribeComposerDrafts, type ComposerTarget } from '../../shell/composerDrafts.ts';
+import { getComposerDraft, setComposerDraft, subscribeComposerDrafts, type ComposerTarget } from '../../shell/composerDrafts.ts';
+import { outgoing } from '../../shell/outgoing.ts';
 import type { OutgoingMessage } from '../../shell/studioRequests.ts';
 import { FamilyIcon, PROVIDER_FAMILY } from '../BrandIcons.tsx';
 import { Tooltip, cn, focusRing } from '../ui/index.ts';
@@ -34,13 +35,16 @@ export function MessageBox({
   project: Project;
   /** A reply is on its way: nothing can be sent until it is there. */
   running: boolean;
-  /** Resolves to whether the message is stored (its replies may still have failed). */
-  onSend: (initiativeId: string, message: OutgoingMessage) => Promise<boolean>;
+  /** Sends a message that has just become outgoing (see `shell/outgoing.ts`); the box is empty by then. */
+  onSend: (initiativeId: string, message: OutgoingMessage) => void;
   /** Each new value focuses the message box. */
   focusSeq: number;
 }) {
   const draft = useSyncExternalStore(subscribeComposerDrafts, () => getComposerDraft(initiativeId));
   const { text, targets } = draft;
+  const full = useSyncExternalStore(outgoing.subscribe, outgoing.full);
+  /** Why nothing can be sent now, whatever the box says. */
+  const wait = running ? 'Wait for the current reply' : full ? 'Too many unsent messages: send or discard one first' : null;
   const formRef = useRef<HTMLFormElement>(null);
   const ref = useRef<HTMLTextAreaElement>(null);
   const seenFocus = useRef(focusSeq);
@@ -79,14 +83,9 @@ export function MessageBox({
 
   function submit(e?: FormEvent) {
     e?.preventDefault();
-    if (running || !text.trim()) return;
-    const clientId = draft.clientId ?? newClientId();
-    setComposerDraft(initiativeId, { text: '', targets });
-    void onSend(initiativeId, { text: text.trim(), targets, clientId }).then((stored) => {
-      // Not sent as far as we know: give the text back, unless something new was typed meanwhile. Sent again
-      // unchanged it is the same message, so it is never stored twice.
-      if (!stored && getComposerDraft(initiativeId).text === '') setComposerDraft(initiativeId, { text, targets, clientId });
-    });
+    if (wait !== null) return;
+    const message = outgoing.send(initiativeId, new Date().toISOString());
+    if (message) onSend(initiativeId, message);
   }
 
   return (
@@ -137,12 +136,12 @@ export function MessageBox({
             );
           })}
         </div>
-        <Tooltip label="Wait for the current reply" side="top" disabled={!running}>
+        <Tooltip label={wait ?? ''} side="top" disabled={wait === null}>
           <button
             type="submit"
-            // Stays focusable while a reply is running, so its tooltip can say why it is off.
-            aria-disabled={running || undefined}
-            disabled={!running && !text.trim()}
+            // Stays focusable while nothing can be sent, so its tooltip can say why it is off.
+            aria-disabled={wait !== null || undefined}
+            disabled={wait === null && !text.trim()}
             aria-label="Send"
             className={cn(
               'flex size-8 shrink-0 items-center justify-center rounded-full bg-[var(--ink)] text-[var(--canvas)] transition-opacity disabled:opacity-30 aria-disabled:cursor-default aria-disabled:opacity-30',

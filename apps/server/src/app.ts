@@ -6,6 +6,7 @@ import { serve } from '@hono/node-server';
 import { Hono } from 'hono';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { z } from 'zod';
+import { BlueprintWriter } from '#blueprint';
 import { BuildOrchestrator, playwrightBrowserCheck, PreviewManager, type PreviewTimeLimits } from '#build';
 import { ContextEngine } from '#context';
 import { GitHubClient, inspectRepo } from '#git';
@@ -119,10 +120,18 @@ export function createApp(opts: CreateAppOptions = {}) {
   let mcpBaseUrl = opts.mcpBaseUrl ?? 'http://127.0.0.1:4317';
   const createMcpSession = createMcpSessionFactory(mcpRegistry, () => mcpBaseUrl);
 
+  const blueprint = new BlueprintWriter({
+    store,
+    onUpdated: (projectId, docId) => broadcast({ type: 'blueprint.updated', projectId, docId }),
+  });
+  // What a stopped process had approved but not yet written to the repo is written first.
+  blueprint.recover();
+
   const studio = new StudioService({
     store,
     runtime,
     context,
+    blueprint,
     getApiKeys,
     createMcpSession,
     hooks: {
@@ -157,6 +166,7 @@ export function createApp(opts: CreateAppOptions = {}) {
     runtime,
     context,
     github,
+    blueprint,
     getApiKeys,
     createMcpSession,
     browserCheck: playwrightBrowserCheck,

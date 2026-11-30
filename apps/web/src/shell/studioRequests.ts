@@ -41,15 +41,21 @@ const MAX_ENTRIES = 50;
 /** Studio calls by initiative, oldest first; at most one at a time each. Pure (no React/DOM). */
 export function createStudioRequests(now: () => string = () => new Date().toISOString()) {
   const entries = new Map<string, StudioRequestState>();
+  /** The message an initiative's error is about, when it is about one. */
+  const failedIds = new Map<string, string>();
   const { subscribe, emit } = createEmitter();
 
   function set(initiativeId: string, state: StudioRequestState): void {
     entries.delete(initiativeId);
+    if (state.error === null) failedIds.delete(initiativeId);
     if (state.request !== null || state.error !== null) entries.set(initiativeId, state);
     if (entries.size > MAX_ENTRIES) {
       // Oldest finished entry first: a call in flight is never forgotten.
       const oldest = [...entries].find(([, s]) => s.request === null)?.[0];
-      if (oldest !== undefined) entries.delete(oldest);
+      if (oldest !== undefined) {
+        entries.delete(oldest);
+        failedIds.delete(oldest);
+      }
     }
     emit();
   }
@@ -63,9 +69,14 @@ export function createStudioRequests(now: () => string = () => new Date().toISOS
      * Runs one call. False when it failed (the reason stays here) and nothing was stored, or when another one is
      * still running; a chat message that is stored counts as sent even when its replies failed.
      */
-    async run(initiativeId: string, what: Pick<StudioRequest, 'kind' | 'message' | 'authorId'>, call: () => Promise<void>): Promise<boolean> {
+    async run(
+      initiativeId: string,
+      /** `stored`: the message is stored already, and is to be answered again. */
+      what: Pick<StudioRequest, 'kind' | 'message' | 'authorId'> & { stored?: boolean },
+      call: () => Promise<void>,
+    ): Promise<boolean> {
       if (get(initiativeId).request !== null) return false;
-      set(initiativeId, { request: { ...what, stored: false, startedAt: now(), turnSeen: false }, error: null, unanswered: null });
+      set(initiativeId, { request: { stored: false, ...what, startedAt: now(), turnSeen: false }, error: null, unanswered: null });
       try {
         await call();
         set(initiativeId, { ...get(initiativeId), request: null });
@@ -73,6 +84,7 @@ export function createStudioRequests(now: () => string = () => new Date().toISOS
       } catch (e) {
         const stored = e instanceof ReplyFailed || get(initiativeId).request?.stored === true;
         set(initiativeId, { request: null, error: (e as Error).message, unanswered: stored ? what.message : null });
+        if (what.message) failedIds.set(initiativeId, what.message.clientId);
         return stored;
       }
     },
@@ -89,10 +101,15 @@ export function createStudioRequests(now: () => string = () => new Date().toISOS
       }
     },
     fail(initiativeId: string, message: string): void {
+      failedIds.delete(initiativeId);
       set(initiativeId, { ...get(initiativeId), error: message });
     },
     dismiss(initiativeId: string): void {
       set(initiativeId, { ...get(initiativeId), error: null, unanswered: null });
+    },
+    /** Dismisses the error if it is about this message. */
+    dismissMessage(initiativeId: string, clientId: string): void {
+      if (failedIds.get(initiativeId) === clientId) this.dismiss(initiativeId);
     },
   };
 }

@@ -4,17 +4,14 @@ import {
   CouplingStatusSchema,
   DeepenAnalysisSchema,
   InboxOptionSchema,
-  InvariantError,
   OpenQuestionSchema,
   PIPELINE_LIMITS,
   ScopeBriefSchema,
   SecondOpinionSchema,
   TaskTrackSchema,
   assert,
-  assertMemoryWithinCap,
   type ArchitectureDraft,
   type BlueprintDoc,
-  type BlueprintKind,
   type ChallengeReport,
   type DeepenAnalysis,
   type Initiative,
@@ -36,9 +33,9 @@ import {
   type Turn,
   type TurnReceipt,
 } from '#shared';
+import { BlueprintWriter, type SaveBlueprintInput } from '#blueprint';
 import { estimateTokens, type ContextEngine } from '#context';
-import { readRepoBlueprintFiles, writeBlueprintFile } from '#git';
-import type { RuntimeRegistry, RuntimeTurnRequest, RuntimeTurnResult } from '#runtime';
+import type { RuntimeMessage, RuntimeRegistry, RuntimeTurnRequest, RuntimeTurnResult } from '#runtime';
 import type { Store } from '#store';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
@@ -52,6 +49,16 @@ import {
 } from './prompts.ts';
 
 type StudioRole = 'pm' | 'architect' | 'designer';
+
+const AUTHOR_NAMES: Record<StudioRole, string> = { pm: 'Product Lead', architect: 'Architect', designer: 'Designer' };
+
+/** Authors by id, as threads name them. */
+const AUTHOR_LABELS: Record<string, string> = {
+  ...Object.fromEntries(Object.entries(AUTHOR_NAMES).map(([role, name]) => [`agent:${role}`, name])),
+  'agent:second_opinion': 'Second Opinion',
+};
+
+const agentOf = (role: StudioRole) => `agent:${role}`;
 
 /** Who answers an un-mentioned chat message in each phase. */
 const PHASE_LEAD: Record<InitiativePhase, StudioRole> = {
@@ -75,6 +82,8 @@ const MAX_SCOPE_DECISIONS = 4;
 const MAX_SECOND_OPINION_DECISIONS = 3;
 /** Most recent chat messages a specialist sees. */
 const MAX_HISTORY_MESSAGES = 16;
+/** Most recent messages a resumed session, which holds the rest, is sent of what it has not seen. */
+const MAX_UNSEEN_MESSAGES = 200;
 /** Distinct tool names one receipt lists, and the length of a tool name sent to clients. */
 const MAX_RECEIPT_TOOLS = 100;
 const MAX_TOOL_NAME = 200;
@@ -143,6 +152,36 @@ function plural(n: number, noun: string): string {
 function chatReplyOf(raw: Record<string, unknown>, fallback: string): string {
   const reply = typeof raw.chatReply === 'string' ? raw.chatReply.trim() : '';
   return (reply || fallback).slice(0, PIPELINE_LIMITS.maxLongText);
+}
+
+/** Who a stored message was for; null on messages written before that was kept. */
+function readTargets(message: StudioMessage | undefined): StudioRole[] | null {
+  const targets = message?.meta.targets;
+  return Array.isArray(targets) ? (targets as StudioRole[]) : null;
+}
+
+function toRuntimeMessage(m: StudioMessage): RuntimeMessage {
+  return { role: m.authorKind === 'human' ? 'user' : 'assistant', content: `[${m.authorName}${m.role ? ` (${m.role})` : ''}]: ${m.text}` };
+}
+
+/** Thread messages as a model call gets them, always ending with the message being answered. */
+function endingWith(messages: readonly StudioMessage[], question: StudioMessage): RuntimeMessage[] {
+  const given = messages.map(toRuntimeMessage);
+  if (messages.at(-1)?.id === question.id) return given;
+  const { role, content } = toRuntimeMessage(question);
+  return [...given, { role, content: `Reply to this message:\n${content}` }];
+}
+
+/**
+ * What an author's own CLI session has not seen of the thread: everything since the last reply it gave, and what was
+ * stored while it was giving it. A structured call's message in the same author's name came from another session.
+ */
+function unseenBy(sessionId: string, authorId: string, thread: readonly StudioMessage[]): StudioMessage[] {
+  const own = (m: StudioMessage) => m.authorId === authorId && m.meta.sessionId === sessionId;
+  const last = thread.findLast(own);
+  if (!last) return [...thread];
+  const seen = typeof last.meta.seenSeq === 'number' ? last.meta.seenSeq : last.seq;
+  return thread.filter((m) => m.seq > seen && !own(m));
 }
 
 /** Builds the per-turn usage & activity receipt stored on every agent StudioMessage. */
@@ -263,13 +302,11 @@ export type StudioMcpSessionFactory = (req: { projectId: string; initiativeId: s
   close: () => void;
 };
 
-/** Blueprint kinds that are written straight to git on save, so saving them IS the human's approval. */
-const SYNC_ON_SAVE_KINDS: ReadonlySet<BlueprintKind> = new Set<BlueprintKind>(['memory', 'map', 'decisions']);
-
 export class StudioService {
   private readonly store: Store;
   private readonly runtime: RuntimeRegistry;
   private readonly context: ContextEngine;
+  private readonly blueprint: BlueprintWriter;
   private readonly hooks: StudioHooks;
   private readonly getApiKeys: () => Partial<Record<string, string>>;
   private readonly createMcpSession?: StudioMcpSessionFactory;
@@ -277,15 +314,18 @@ export class StudioService {
   private readonly planWriters = new Set<string>();
   /** Human messages whose replies are on their way. */
   private readonly answering = new Set<string>();
-  /** What the running unit of work did outside SQLite (see `atomically`). */
-  private unit: { undo: Array<() => void>; events: Array<() => void> } | null = null;
-  /** Turns in flight by initiative, then author: at most one entry per (initiative, author). */
-  private readonly turns = new Map<string, Map<string, { projectId: string; turn: Turn }>>();
+  /**
+   * The authors at work, by initiative: at most one turn per (initiative, author). `turn` is null before and after
+   * the model call itself: a message's recipients answer one after the other, and all are taken until they have.
+   */
+  private readonly authors = new Map<string, Map<string, { projectId: string; turn: Turn | null }>>();
 
   constructor(deps: {
     store: Store;
     runtime: RuntimeRegistry;
     context: ContextEngine;
+    /** The server's one Blueprint writer; by default this service has its own. */
+    blueprint?: BlueprintWriter;
     hooks?: StudioHooks;
     getApiKeys?: () => Partial<Record<string, string>>;
     /** Provided by the server so Tier 2 ACP Studio agents get the Assembly Line MCP tools. */
@@ -295,41 +335,56 @@ export class StudioService {
     this.runtime = deps.runtime;
     this.context = deps.context;
     this.hooks = deps.hooks ?? {};
+    this.blueprint = deps.blueprint ?? new BlueprintWriter({ store: deps.store, onUpdated: deps.hooks?.onBlueprintUpdated });
     this.getApiKeys = deps.getApiKeys ?? (() => ({}));
     this.createMcpSession = deps.createMcpSession;
   }
 
   /** The project's turns in flight. */
   listTurns(projectId: string): Turn[] {
-    return [...this.turns.values()]
+    return [...this.authors.values()]
       .flatMap((byAuthor) => [...byAuthor.values()])
-      .filter((entry) => entry.projectId === projectId)
-      .map((entry) => entry.turn);
+      .flatMap((entry) => (entry.projectId === projectId && entry.turn !== null ? [entry.turn] : []));
   }
 
-  /**
-   * Runs one model call as a turn: announced before it starts, ended once its message is stored or it failed.
-   * A second turn of the same author on the same initiative takes the entry over, so the first one's end is
-   * announced then, not later.
-   */
+  /** Takes these authors of an initiative, or none of them when one is at work there already. */
+  private takeAuthors(initiative: Initiative, authorIds: Iterable<string>): void {
+    const byAuthor = this.authors.get(initiative.id) ?? new Map<string, { projectId: string; turn: Turn | null }>();
+    for (const authorId of authorIds) {
+      assert(!byAuthor.has(authorId), 'AUTHOR_BUSY', `${AUTHOR_LABELS[authorId] ?? authorId} is still working in this initiative; wait for that reply`);
+    }
+    for (const authorId of authorIds) byAuthor.set(authorId, { projectId: initiative.projectId, turn: null });
+    if (byAuthor.size > 0) this.authors.set(initiative.id, byAuthor);
+  }
+
+  private releaseAuthors(initiative: Initiative, authorIds: Iterable<string>): void {
+    const byAuthor = this.authors.get(initiative.id);
+    for (const authorId of authorIds) byAuthor?.delete(authorId);
+    if (byAuthor?.size === 0) this.authors.delete(initiative.id);
+  }
+
+  /** Runs one model call as its author's turn; refused while that author has another one in the initiative. */
   private async inTurn<T>(initiative: Initiative, authorId: string, kind: Turn['kind'], run: (turn: Turn) => Promise<T>): Promise<T> {
+    this.takeAuthors(initiative, [authorId]);
+    try {
+      return await this.announceTurn(initiative, authorId, kind, run);
+    } finally {
+      this.releaseAuthors(initiative, [authorId]);
+    }
+  }
+
+  /** The turn of an author already taken: announced before the model call, ended once its message is stored or it failed. */
+  private async announceTurn<T>(initiative: Initiative, authorId: string, kind: Turn['kind'], run: (turn: Turn) => Promise<T>): Promise<T> {
     const { projectId } = initiative;
     const turn: Turn = { turnId: `turn_${randomUUID()}`, initiativeId: initiative.id, authorId, kind, startedAt: new Date().toISOString() };
-    const byAuthor = this.turns.get(initiative.id) ?? new Map<string, { projectId: string; turn: Turn }>();
-    this.turns.set(initiative.id, byAuthor);
-    const replaced = byAuthor.get(authorId);
-    byAuthor.set(authorId, { projectId, turn });
-    if (replaced) this.hooks.onTurn?.(projectId, replaced.turn, 'end');
+    const entry = this.authors.get(initiative.id)!.get(authorId)!;
+    entry.turn = turn;
     this.hooks.onTurn?.(projectId, turn, 'start');
     try {
       return await run(turn);
     } finally {
-      const current = this.turns.get(initiative.id);
-      if (current?.get(authorId)?.turn.turnId === turn.turnId) {
-        current.delete(authorId);
-        if (current.size === 0) this.turns.delete(initiative.id);
-        this.hooks.onTurn?.(projectId, turn, 'end');
-      }
+      entry.turn = null;
+      this.hooks.onTurn?.(projectId, turn, 'end');
     }
   }
 
@@ -379,11 +434,14 @@ export class StudioService {
     return initiative;
   }
 
-  /** Post a message to an Initiative and run the targeted Studio specialist(s). */
+  /**
+   * Posts a message to an initiative and runs the specialists it is for. Sent again with the same `clientId` it is
+   * the same message, for the same recipients: only the replies it does not have yet are asked for.
+   */
   async sendMessage(input: {
     initiativeId: string;
     text: string;
-    targets?: Array<'pm' | 'architect' | 'designer'>;
+    targets?: StudioRole[];
     /** Identifies the message across retries. */
     clientId?: string;
     authorId?: string;
@@ -394,47 +452,63 @@ export class StudioService {
     const project = this.store.getProject(initiative.projectId);
     assert(project, 'PROJECT_NOT_FOUND', `Project ${initiative.projectId} not found`);
 
-    const userMessage = this.storeHumanMessage(initiative, input);
-    assert(!this.answering.has(userMessage.id), 'MESSAGE_IN_PROGRESS', 'This message is being answered');
-
+    const earlier = this.earlierMessage(initiative, input);
     // Explicit targets, else @mentions, else the current phase's lead.
-    const targets = new Set(input.targets?.length ? input.targets : this.parseMentions(input.text, PHASE_LEAD[initiative.phase]));
-    const answered = new Map(
-      this.store
-        .listStudioMessages(initiative.id)
-        .filter((m) => m.meta.replyTo === userMessage.id)
-        .map((m) => [m.authorId, m]),
-    );
-    const replies: StudioMessage[] = [];
-    this.answering.add(userMessage.id);
-    try {
-      for (const role of targets) {
-        const authorId = `agent:${role}`;
-        try {
-          replies.push(
-            answered.get(authorId) ??
-              (await this.inTurn(initiative, authorId, 'chat', (turn) => this.runSpecialistTurn(project.id, initiative, role, turn, userMessage.id))),
-          );
-        } catch (err) {
-          return { userMessage, replies, failed: { authorId, error: err instanceof Error ? err.message : String(err) } };
-        }
-      }
-    } finally {
-      this.answering.delete(userMessage.id);
+    const targets = readTargets(earlier) ?? [...new Set(input.targets?.length ? input.targets : this.parseMentions(input.text, PHASE_LEAD[initiative.phase]))];
+    assert(!earlier || !this.answering.has(earlier.id), 'MESSAGE_IN_PROGRESS', 'This message is being answered');
+    const answered = new Map<string, StudioMessage>();
+    if (earlier) {
+      for (const m of this.store.listStudioMessages(initiative.id)) if (m.meta.replyTo === earlier.id) answered.set(m.authorId, m);
     }
-    return { userMessage, replies, failed: null };
+    const taken = new Set(targets.map(agentOf).filter((authorId) => !answered.has(authorId)));
+    this.takeAuthors(initiative, taken);
+    const replies: StudioMessage[] = [];
+    let userMessage = earlier;
+    try {
+      userMessage ??= this.storeHumanMessage(initiative, input, targets);
+      const question = userMessage;
+      this.answering.add(question.id);
+      for (const role of targets) {
+        const authorId = agentOf(role);
+        const reply = answered.get(authorId);
+        if (reply) {
+          replies.push(reply);
+          continue;
+        }
+        try {
+          replies.push(await this.announceTurn(initiative, authorId, 'chat', (turn) => this.runSpecialistTurn(project.id, initiative, role, turn, question)));
+        } catch (err) {
+          return { userMessage: question, replies, failed: { authorId, error: err instanceof Error ? err.message : String(err) } };
+        }
+        // Answered: free for other calls while the next recipient works.
+        taken.delete(authorId);
+        this.releaseAuthors(initiative, [authorId]);
+      }
+      return { userMessage: question, replies, failed: null };
+    } finally {
+      if (userMessage) this.answering.delete(userMessage.id);
+      this.releaseAuthors(initiative, taken);
+    }
   }
 
-  /** Stores the founder's message, or finds the one an earlier attempt with the same `clientId` stored. */
+  /** The message an earlier attempt with the same `clientId` stored; another message cannot have its id. */
+  private earlierMessage(initiative: Initiative, input: { text: string; targets?: StudioRole[]; clientId?: string }): StudioMessage | undefined {
+    const { clientId } = input;
+    if (clientId === undefined) return undefined;
+    const earlier = this.store.listStudioMessages(initiative.id).find((m) => m.authorKind === 'human' && m.meta.clientId === clientId);
+    if (!earlier) return undefined;
+    const kept = readTargets(earlier);
+    const same = new Set(input.targets?.length ? input.targets : kept);
+    const sameRecipients = !kept || (same.size === kept.length && kept.every((role) => same.has(role)));
+    assert(earlier.text === input.text.trim() && sameRecipients, 'MESSAGE_MISMATCH', 'Another message was already sent under this id');
+    return earlier;
+  }
+
   private storeHumanMessage(
     initiative: Initiative,
     input: { text: string; clientId?: string; authorId?: string; authorName?: string },
+    targets: StudioRole[],
   ): StudioMessage {
-    const earlier =
-      input.clientId === undefined
-        ? undefined
-        : this.store.listStudioMessages(initiative.id).find((m) => m.authorKind === 'human' && m.meta.clientId === input.clientId);
-    if (earlier) return earlier;
     const message = this.store.appendStudioMessage({
       projectId: initiative.projectId,
       initiativeId: initiative.id,
@@ -442,14 +516,14 @@ export class StudioService {
       authorKind: 'human',
       authorName: input.authorName ?? 'Founder',
       text: input.text.trim(),
-      meta: { phase: initiative.phase, ...(input.clientId === undefined ? {} : { clientId: input.clientId }) },
+      meta: { phase: initiative.phase, targets, ...(input.clientId === undefined ? {} : { clientId: input.clientId }) },
     });
     this.hooks.onMessage?.(initiative.projectId, initiative.id, message);
     return message;
   }
 
   private parseMentions(text: string, fallback: StudioRole): StudioRole[] {
-    const found: Array<'pm' | 'architect' | 'designer'> = [];
+    const found: StudioRole[] = [];
     if (/@all\b/i.test(text)) return ['pm', 'architect', 'designer'];
     if (/@pm\b/i.test(text)) found.push('pm');
     if (/@(architect|arch|tl)\b/i.test(text)) found.push('architect');
@@ -460,9 +534,9 @@ export class StudioService {
   private async runSpecialistTurn(
     projectId: string,
     initiative: Initiative,
-    role: 'pm' | 'architect' | 'designer',
+    role: StudioRole,
     turn: Turn,
-    replyTo: string,
+    question: StudioMessage,
   ): Promise<StudioMessage> {
     const project = this.store.getProject(projectId)!;
     const { provider, model } = this.resolveRole(projectId, role);
@@ -500,7 +574,8 @@ export class StudioService {
     const ownIds = new Set(ownDocs.map((d) => d.id));
     const visibleDocs = [...ownDocs, ...approvedDocs.filter((d) => d.kind !== 'memory' && !ownIds.has(d.id))];
 
-    const carried = this.carryForward(initiative, this.store.listStudioMessages(initiative.id));
+    const thread = this.store.listStudioMessages(initiative.id);
+    const carried = this.carryForward(initiative, thread);
     const systemPrompt = [
       ROLE_PROMPTS[role],
       `## Initiative: ${initiative.title} (phase: ${initiative.phase})\nIntent: ${initiative.intent}`,
@@ -517,11 +592,6 @@ export class StudioService {
       .filter(Boolean)
       .join('\n\n');
 
-    const runtimeMessages = carried.messages.slice(-MAX_HISTORY_MESSAGES).map((m) => ({
-      role: (m.authorKind === 'human' ? 'user' : 'assistant') as 'user' | 'assistant',
-      content: `[${m.authorName}${m.role ? ` (${m.role})` : ''}]: ${m.text}`,
-    }));
-
     const { authorId } = turn;
     const mcp =
       this.createMcpSession && tier === 'managed_cli'
@@ -533,11 +603,12 @@ export class StudioService {
         provider,
         model,
         systemPrompt,
-        messages: runtimeMessages,
+        messages: endingWith(carried.messages.slice(-MAX_HISTORY_MESSAGES), question),
         cwd: project.repoPath,
         // Studio specialists discuss; they never mutate the founder's checkout.
         permissionPolicy: 'read_only',
         externalSessionId: resumeExternal,
+        resumeMessages: resumeExternal ? endingWith(unseenBy(session.id, authorId, thread).slice(-MAX_UNSEEN_MESSAGES), question) : undefined,
         mcpServerUrl: mcp?.url,
         mcpBearerToken: mcp?.token,
         apiKeys: this.getApiKeys(),
@@ -657,25 +728,22 @@ export class StudioService {
       meta: { scope: 'studio', role, initiativeId: initiative.id },
     });
 
-    const names: Record<StudioRole, string> = {
-      pm: 'Product Lead',
-      architect: 'Architect',
-      designer: 'Designer',
-    };
-
     const msg = this.store.appendStudioMessage({
       projectId,
       initiativeId: initiative.id,
       authorId,
       authorKind: 'agent',
-      authorName: names[role],
+      authorName: AUTHOR_NAMES[role],
       role,
       provider: result.provider,
       model: result.model,
       text: result.text,
       meta: {
         phase: initiative.phase,
-        replyTo,
+        turnId: turn.turnId,
+        replyTo: question.id,
+        /** The thread as far as this call was given it. */
+        seenSeq: thread.at(-1)?.seq ?? 0,
         sessionId: session.id,
         usage: result.usage,
         receipt: buildTurnReceipt(result, session.id, carried.note),
@@ -814,60 +882,9 @@ export class StudioService {
     }
   }
 
-  /**
-   * Runs a (synchronous) change as one unit: SQLite writes and Blueprint files are all kept or all taken back,
-   * and events go out only once they are kept.
-   */
-  private atomically<T>(work: () => T): T {
-    const outer = this.unit;
-    const unit: { undo: Array<() => void>; events: Array<() => void> } = { undo: [], events: [] };
-    this.unit = unit;
-    let result: T;
-    try {
-      result = this.store.transaction(work);
-    } catch (err) {
-      const unrestored: unknown[] = [];
-      for (const undo of unit.undo.reverse()) {
-        try {
-          undo();
-        } catch (e) {
-          unrestored.push(e);
-        }
-      }
-      if (unrestored.length === 0) throw err;
-      const reason = err instanceof Error ? err.message : String(err);
-      throw new AggregateError([err, ...unrestored], `${reason} (and ${plural(unrestored.length, 'Blueprint file')} could not be restored)`);
-    } finally {
-      this.unit = outer;
-    }
-    if (outer) {
-      outer.undo.push(...unit.undo);
-      outer.events.push(...unit.events);
-    } else {
-      for (const publish of unit.events) publish();
-    }
-    return result;
-  }
-
-  /** Publishes an event now, or once the running unit of work is kept. */
-  private afterCommit(publish: () => void): void {
-    if (this.unit) this.unit.events.push(publish);
-    else publish();
-  }
-
-  /**
-   * Writes an approved doc to the repo and returns its path (null when the repo dir does not exist yet, as in demo
-   * mode). Never hides an invariant violation.
-   */
-  private writeRepoDoc(project: Project, doc: BlueprintDoc): string | null {
-    try {
-      const file = writeBlueprintFile(project.repoPath, project.settings.blueprintDir, doc);
-      this.unit?.undo.push(file.undo);
-      return file.path;
-    } catch (err) {
-      if (!(err instanceof InvariantError) && (err as NodeJS.ErrnoException).code === 'ENOENT') return null;
-      throw err;
-    }
+  /** An initiative's spec doc is part of its plan: while a model call writes the plan, only that call writes the doc. */
+  private assertSpecFree(doc: { kind: BlueprintDoc['kind']; initiativeId?: string | null }): void {
+    if (doc.kind === 'spec' && doc.initiativeId) this.assertPlanFree(doc.initiativeId);
   }
 
   /** Approved memory + codebase map: the raw project ground truth every structured phase starts from. */
@@ -1002,7 +1019,7 @@ export class StudioService {
       provider: result.provider,
       model: result.model,
       text: chatReplyOf(raw, brief.summary),
-      meta: { phase: 'scope', scopeBrief: brief, railUpdate, receipt: buildTurnReceipt(result, sessionId) },
+      meta: { phase: 'scope', turnId: turn.turnId, scopeBrief: brief, railUpdate, receipt: buildTurnReceipt(result, sessionId) },
     });
     this.hooks.onMessage?.(project.id, initiative.id, message);
     this.hooks.onInitiativeUpdated?.(project.id, initiative.id);
@@ -1148,7 +1165,7 @@ export class StudioService {
       provider: result.provider,
       model: result.model,
       text: chatReplyOf(raw, draft.couplingSummary),
-      meta: { phase: 'architecture', architectureDraft: draft, railUpdate, receipt: buildTurnReceipt(result, sessionId, note) },
+      meta: { phase: 'architecture', turnId: turn.turnId, architectureDraft: draft, railUpdate, receipt: buildTurnReceipt(result, sessionId, note) },
     });
     this.hooks.onMessage?.(project.id, initiative.id, message);
     this.hooks.onInitiativeUpdated?.(project.id, initiative.id);
@@ -1307,6 +1324,7 @@ export class StudioService {
       text: [chatReplyOf(rawOpinion, secondOpinion.summary), ...warnings.map((w) => `> ${w}`)].join('\n\n'),
       meta: {
         phase: initiative.phase,
+        turnId: turn.turnId,
         secondOpinion,
         decisionIds,
         railUpdate,
@@ -1325,7 +1343,7 @@ export class StudioService {
    * decision links) are never taken from the client.
    */
   updateInitiativePlan(initiativeId: string, patch: InitiativePlanPatch): Initiative {
-    return this.atomically(() => this.updateInitiativePlanNow(initiativeId, patch));
+    return this.blueprint.unit(() => this.updateInitiativePlanNow(initiativeId, patch));
   }
 
   private updateInitiativePlanNow(initiativeId: string, patch: InitiativePlanPatch): Initiative {
@@ -1396,7 +1414,7 @@ export class StudioService {
       ...(draft !== undefined ? { architectureDraft: draft } : {}),
     })!;
     if (draft) this.syncLivingSpec(project, updated, draft);
-    this.afterCommit(() => this.hooks.onInitiativeUpdated?.(project.id, initiative.id));
+    this.blueprint.afterCommit(() => this.hooks.onInitiativeUpdated?.(project.id, initiative.id));
     return updated;
   }
 
@@ -1414,7 +1432,8 @@ export class StudioService {
     const content = composeSpecMarkdown(draft);
     const { slug, existing } = this.specDocTarget(project.id, initiative);
     if (existing && existing.content === content) return existing;
-    return this.saveBlueprintDoc({
+    // Not `saveBlueprintDoc`: whoever writes the plan (and holds its lock) writes the spec with it.
+    return this.blueprint.save({
       projectId: project.id,
       initiativeId: initiative.id,
       kind: 'spec',
@@ -1479,7 +1498,7 @@ export class StudioService {
         '',
         `**Sharpened Brief:** ${parsed.rewrittenBrief}`,
       ].join('\n'),
-      meta: { phase: initiative.phase, deepen: parsed, receipt: buildTurnReceipt(result, sessionId) },
+      meta: { phase: initiative.phase, turnId: turn.turnId, deepen: parsed, receipt: buildTurnReceipt(result, sessionId) },
     });
     this.hooks.onMessage?.(project.id, initiative.id, msg);
     this.hooks.onInitiativeUpdated?.(project.id, initiative.id);
@@ -1598,7 +1617,7 @@ export class StudioService {
     initiativeId: string,
     tasksInput?: Array<{ title: string; description?: string; track?: TaskTrack; acceptanceCriteria?: string[] }>,
   ): { initiative: Initiative; tasks: Task[] } {
-    return this.atomically(() => this.approveInitiativeOnce(initiativeId, tasksInput));
+    return this.blueprint.unit(() => this.approveInitiativeOnce(initiativeId, tasksInput));
   }
 
   private approveInitiativeOnce(
@@ -1629,7 +1648,7 @@ export class StudioService {
     // Approve & sync any Blueprint docs tied to this initiative
     const docs = this.store.listBlueprintDocs(project.id).filter((d) => d.initiativeId === initiative.id);
     for (const doc of docs) {
-      this.approveBlueprintDoc(doc.id);
+      this.blueprint.approve(doc.id);
     }
 
     if (useDraft) {
@@ -1650,7 +1669,7 @@ export class StudioService {
           }),
         );
       }
-      this.afterCommit(() => this.hooks.onInitiativeUpdated?.(project.id, initiative.id));
+      this.blueprint.afterCommit(() => this.hooks.onInitiativeUpdated?.(project.id, initiative.id));
       return { initiative: updated, tasks: [...created.values()] };
     }
 
@@ -1681,56 +1700,21 @@ export class StudioService {
       }),
     );
 
-    this.afterCommit(() => this.hooks.onInitiativeUpdated?.(project.id, initiative.id));
+    this.blueprint.afterCommit(() => this.hooks.onInitiativeUpdated?.(project.id, initiative.id));
     return { initiative: updated, tasks: createdTasks };
   }
 
-  saveBlueprintDoc(input: {
-    projectId: string;
-    initiativeId?: string | null;
-    kind: BlueprintKind;
-    slug: string;
-    title: string;
-    content: string;
-    summary?: string;
-    authorId?: string;
-    approve?: boolean;
-  }): BlueprintDoc {
-    const project = this.store.getProject(input.projectId);
-    assert(project, 'PROJECT_NOT_FOUND', `Project ${input.projectId} not found`);
-    // Fail fast BEFORE anything is written to SQLite or git.
-    if (input.kind === 'memory') assertMemoryWithinCap(input.content);
-
-    // memory/map/decisions go straight to git on save, so saving them is the approval.
-    const approve = input.approve === true || SYNC_ON_SAVE_KINDS.has(input.kind);
-    return this.atomically(() => {
-      const doc = this.store.upsertBlueprintDoc({
-        ...input,
-        approve,
-        authorId: input.authorId ?? 'human:local',
-      });
-      this.afterCommit(() => this.hooks.onBlueprintUpdated?.(project.id, doc.id));
-      if (!approve) return doc;
-      const relPath = this.writeRepoDoc(project, doc);
-      if (relPath === null || doc.repoFilePath === relPath) return doc;
-      return this.store.setBlueprintRepoFilePath(doc.id, relPath) ?? doc;
-    });
+  saveBlueprintDoc(input: SaveBlueprintInput): BlueprintDoc {
+    const existing = this.store.getBlueprintDocBySlug(input.projectId, input.kind, input.slug);
+    this.assertSpecFree(existing ?? input);
+    return this.blueprint.save(input);
   }
 
   /** Approves `version` when given (the version the approver saw), otherwise the current head. */
   approveBlueprintDoc(docId: string, version?: number): BlueprintDoc {
-    return this.atomically(() => {
-      const doc = this.store.approveBlueprintDoc(docId, version);
-      assert(doc, 'DOC_NOT_FOUND', `Blueprint doc ${docId} not found`);
-      const project = this.store.getProject(doc.projectId);
-      if (project) {
-        // Write exactly the approved snapshot (identical to the head right after approval).
-        const approved = this.store.getApprovedBlueprintContent(doc.id);
-        this.writeRepoDoc(project, { ...doc, content: approved?.content ?? doc.content });
-        this.afterCommit(() => this.hooks.onBlueprintUpdated?.(project.id, doc.id));
-      }
-      return doc;
-    });
+    const doc = this.store.getBlueprintDoc(docId);
+    if (doc) this.assertSpecFree(doc);
+    return this.blueprint.approve(docId, version);
   }
 
   saveMockup(input: {
@@ -1749,23 +1733,6 @@ export class StudioService {
   }
 
   importRepoBlueprints(projectId: string): BlueprintDoc[] {
-    const project = this.store.getProject(projectId);
-    assert(project, 'PROJECT_NOT_FOUND', `Project ${projectId} not found`);
-    const files = readRepoBlueprintFiles(project.repoPath, project.settings.blueprintDir);
-    return this.atomically(() =>
-      files.map((f) =>
-        this.store.upsertBlueprintDoc({
-          projectId,
-          kind: f.kind,
-          slug: f.slug,
-          title: f.title,
-          content: f.content,
-          summary: 'Imported from repository',
-          authorId: 'system',
-          approve: true,
-          repoFilePath: f.repoFilePath,
-        }),
-      ),
-    );
+    return this.blueprint.importRepo(projectId, (doc) => this.assertSpecFree(doc));
   }
 }

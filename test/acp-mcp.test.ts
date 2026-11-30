@@ -132,9 +132,10 @@ test('ACP: a tool call keeps its name when later updates leave out the title, an
   assert.deepEqual(out.toolCalls.map((t) => [t.name, t.result]), [['Read file', 'completed'], ['Search', 'failed'], ['List', 'completed']]);
 });
 
-test('ACP: externalSessionId resumes the session and sends only the newest message', async () => {
+test('ACP: externalSessionId resumes the session and sends only what it has not seen', async () => {
   const fake = makeFakeAcpAgent({ resume: true });
-  const out = await runAcpClientTurn(fake.app, turnRequest({ externalSessionId: 'sess-prev' }), '/tmp');
+  const request = turnRequest({ externalSessionId: 'sess-prev', resumeMessages: [{ role: 'user', content: 'second' }] });
+  const out = await runAcpClientTurn(fake.app, request, '/tmp');
 
   const methods = fake.calls.map((c) => c.method);
   assert.ok(methods.includes('session/resume'));

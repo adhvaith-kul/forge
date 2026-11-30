@@ -17,9 +17,10 @@ const ALLOWED_IMPORTS: Record<string, Set<string>> = {
   'packages/git': new Set(['#shared']),
   'packages/runtime': new Set(['#shared']),
   'packages/context': new Set(['#shared', '#store']),
-  'packages/studio': new Set(['#shared', '#store', '#git', '#runtime', '#context']),
-  'packages/build': new Set(['#shared', '#store', '#git', '#runtime', '#context']),
-  'apps/server': new Set(['#shared', '#store', '#git', '#runtime', '#context', '#studio', '#build']),
+  'packages/blueprint': new Set(['#shared', '#store', '#git']),
+  'packages/studio': new Set(['#shared', '#store', '#git', '#runtime', '#context', '#blueprint']),
+  'packages/build': new Set(['#shared', '#store', '#git', '#runtime', '#context', '#blueprint']),
+  'apps/server': new Set(['#shared', '#store', '#git', '#runtime', '#context', '#blueprint', '#studio', '#build']),
   'apps/web': new Set(['#shared']),
 };
 
@@ -59,4 +60,16 @@ test('Axiomatic Design Matrix: all module imports stay strictly lower-triangular
   }
 
   assert.deepEqual(violations, [], `Axiomatic coupling violations found:\n${violations.join('\n')}`);
+});
+
+/** Only packages/blueprint changes Blueprint content; the demo seeds an empty database before anything runs. */
+const BLUEPRINT_WRITES_RE = /\bstore\.(upsertBlueprintDoc|approveBlueprintDoc|setBlueprintRepoFilePath)\(|\b(stageBlueprintFile|writeBlueprintToRepo)\b/;
+
+test('Blueprint content has one writer', () => {
+  const others = ['packages/runtime', 'packages/context', 'packages/studio', 'packages/build', 'apps/server']
+    .flatMap((dir) => walkTs(path.join(ROOT, dir)))
+    .filter((file) => !path.basename(file).startsWith('demo'))
+    .filter((file) => BLUEPRINT_WRITES_RE.test(fs.readFileSync(file, 'utf8')))
+    .map((file) => path.relative(ROOT, file));
+  assert.deepEqual(others, []);
 });

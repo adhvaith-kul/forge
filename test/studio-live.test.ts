@@ -187,24 +187,79 @@ test('a failed reply keeps the message once; sending it again gives only the mis
   }
 });
 
-test('one entry per (initiative, author): a newer turn takes it over and the older one’s end does not clear it', async () => {
-  const { studio, runtime, project, initiative, log, cleanup } = setup();
+test('one turn per (initiative, author): a second call is refused before anything is stored', async () => {
+  const { store, studio, runtime, project, initiative, log, cleanup } = setup();
   try {
-    const first = studio.draftScope(initiative.id);
+    const other = studio.createInitiative({ projectId: project.id, title: 'B', intent: 'x' });
+    const stored = () => store.listStudioMessages(initiative.id).length;
+    const before = stored();
+    const scope = studio.draftScope(initiative.id);
     await tick();
-    const older = studio.listTurns(project.id)[0]!;
-    const second = studio.sendMessage({ initiativeId: initiative.id, text: 'hi', targets: ['pm'] });
+    const [running] = studio.listTurns(project.id);
+    await assert.rejects(studio.sendMessage({ initiativeId: initiative.id, text: 'hi', targets: ['architect', 'pm'] }), /AUTHOR_BUSY/);
+    assert.equal(stored(), before);
+    assert.deepEqual(studio.listTurns(project.id), [running], 'nothing takes the entry over');
+    // Another author, or the same one elsewhere, is free.
+    const architect = studio.sendMessage({ initiativeId: initiative.id, text: 'hi', targets: ['architect'] });
+    const elsewhere = studio.sendMessage({ initiativeId: other.id, text: 'hi', targets: ['pm'] });
     await tick();
-    const newer = studio.listTurns(project.id);
-    assert.equal(newer.length, 1);
-    assert.notEqual(newer[0]!.turnId, older.turnId);
+    assert.equal(studio.listTurns(project.id).length, 3);
+    for (const call of runtime.calls) call.go();
+    await Promise.all([scope, architect, elsewhere]);
+
+    // Every recipient of a message is taken until it has answered, also the one whose turn has not come yet.
+    runtime.calls.length = 0;
+    const both = studio.sendMessage({ initiativeId: initiative.id, text: 'both', targets: ['pm', 'architect'] });
+    await tick();
+    assert.deepEqual(studio.listTurns(project.id).map((t) => t.authorId), ['agent:pm']);
+    const now = stored();
+    await assert.rejects(studio.draftArchitecture(initiative.id), /AUTHOR_BUSY/);
+    await assert.rejects(studio.sendMessage({ initiativeId: initiative.id, text: 'me too', targets: ['architect'] }), /AUTHOR_BUSY/);
+    await assert.rejects(studio.draftScope(initiative.id), /AUTHOR_BUSY/);
+    assert.equal(stored(), now);
     runtime.calls[0]!.go();
-    await first;
-    assert.deepEqual(studio.listTurns(project.id), newer);
-    runtime.calls[1]!.go();
-    await second;
+    await tick();
+    // The PM has answered: it is free, and what it does next is not ended with the older message.
+    const pmOnly = studio.sendMessage({ initiativeId: initiative.id, text: 'and you?', targets: ['pm'] });
+    await tick();
+    assert.deepEqual(studio.listTurns(project.id).map((t) => t.authorId).sort(), ['agent:architect', 'agent:pm']);
+    runtime.calls[1]!.fail('provider down');
+    await both;
+    assert.deepEqual(studio.listTurns(project.id).map((t) => t.authorId), ['agent:pm']);
+    await assert.rejects(studio.draftScope(initiative.id), /AUTHOR_BUSY/);
+    runtime.calls[2]!.go();
+    await pmOnly;
+    // Free again, after a failure too; and a refused call left no plan lock behind.
+    const again = studio.draftArchitecture(initiative.id);
+    await tick();
+    runtime.calls[3]!.go();
+    await again;
     assert.deepEqual(studio.listTurns(project.id), []);
-    assert.equal(log.filter((l) => l.startsWith('end')).length, 2, 'every start has exactly one end');
+    assert.equal(log.filter((l) => l.startsWith('start')).length, log.filter((l) => l.startsWith('end')).length);
+  } finally {
+    cleanup();
+  }
+});
+
+test('every stored reply names the turn it came from', async () => {
+  const { store, studio, runtime, project, initiative, cleanup } = setup();
+  try {
+    const turnIds: string[] = [];
+    const run = async (call: Promise<unknown>, n: number) => {
+      for (let i = 0; i < n; i++) {
+        await tick();
+        turnIds.push(studio.listTurns(project.id)[0]!.turnId);
+        runtime.calls.at(-1)!.go();
+      }
+      await call;
+    };
+    await run(studio.sendMessage({ initiativeId: initiative.id, text: 'hi', targets: ['pm', 'designer'] }), 2);
+    await run(studio.draftScope(initiative.id), 1);
+    await run(studio.draftArchitecture(initiative.id, { secondOpinion: true }), 2);
+    await run(studio.runDeepenPass(initiative.id), 1);
+    const replies = store.listStudioMessages(initiative.id).filter((m) => m.authorKind === 'agent');
+    assert.deepEqual(replies.map((m) => m.meta.turnId), turnIds);
+    assert.equal(new Set(turnIds).size, 6);
   } finally {
     cleanup();
   }
@@ -272,6 +327,8 @@ test('HTTP and WebSocket: turns are listed while in flight and announced with th
     while (runtime.calls.length === 0) await tick();
     const [turn] = await listed();
     assert.equal(turn!.authorId, 'agent:pm');
+    const busy = await fetch(`http://${base}/api/initiatives/${initiative.id}/scope`, { method: 'POST' });
+    assert.deepEqual([busy.status, ((await busy.json()) as { code: string }).code], [409, 'AUTHOR_BUSY']);
     runtime.calls[0]!.go();
     assert.equal((await sent).status, 200);
     assert.deepEqual(await listed(), []);
@@ -308,7 +365,7 @@ const turn = (turnId: string, over: Partial<Turn> = {}): Turn => ({
   ...over,
 });
 const message = (id: string, seq: number, over: Partial<StudioMessage> = {}) =>
-  ({ id, seq, projectId: 'p1', initiativeId: 'i1', authorId: 'agent:pm', authorKind: 'agent', text: id, ...over }) as StudioMessage;
+  ({ id, seq, projectId: 'p1', initiativeId: 'i1', authorId: 'agent:pm', authorKind: 'agent', text: id, meta: {}, ...over }) as StudioMessage;
 const started = (t: Turn, projectId = 'p1'): ServerEvent => ({ type: 'studio.turn', projectId, initiativeId: t.initiativeId, turn: t, state: 'start' });
 const ended = (t: Turn, projectId = 'p1'): ServerEvent => ({ type: 'studio.turn', projectId, initiativeId: t.initiativeId, turn: t, state: 'end' });
 const delta = (t: Turn, text: string): ServerEvent => ({
@@ -344,7 +401,10 @@ test('live turns: text and tools belong to their turn, and the stored message re
 
   s = play(s, stored(message('h', 1, { authorId: 'human:local', authorKind: 'human' })));
   assert.equal(s.activity.get('a')!.text, 'Hello', 'someone else’s message changes nothing');
-  s = play(s, stored(message('m', 2)), delta(a, ' late'));
+  s = play(s, stored(message('o', 2)), stored(message('p', 3, { meta: { turnId: 'b' }, initiativeId: 'i2' })));
+  assert.equal(s.activity.get('a')!.text, 'Hello', 'nor does another turn’s reply, by the same author');
+  assert.equal(s.activity.get('b')!.replied, true);
+  s = play(s, stored(message('m', 4, { meta: { turnId: 'a' } })), delta(a, ' late'));
   assert.deepEqual(s.activity.get('a'), { text: '', tools: [], replied: true });
   assert.deepEqual(ids(s), ['a', 'b'], 'still in flight until its end');
   s = play(s, ended(a));
@@ -504,6 +564,9 @@ test('a stored message whose reply failed counts as sent and can be answered aga
   requests.onEvent(stored(message('z', 2, { authorKind: 'human', text: 'hi', meta: { clientId: 'client-1' } })));
   refuse(new Error('connection lost'));
   assert.equal(await run, true);
+  assert.deepEqual(requests.get('i1').unanswered, sent);
+  // Asked to answer it again, and that request is lost: it is still stored.
+  assert.equal(await requests.run('i1', { ...what, stored: true }, async () => { throw new Error('connection lost'); }), true);
   assert.deepEqual(requests.get('i1').unanswered, sent);
   // Nothing known to be stored: not sent.
   assert.equal(await requests.run('i1', what, async () => { throw new Error('connection refused'); }), false);

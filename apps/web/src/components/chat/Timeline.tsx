@@ -70,6 +70,41 @@ export function UserMessage({ text, message }: { text: string; message?: StudioM
   );
 }
 
+/** The owner's message that is not known to be stored and is not being sent. */
+export function UnsentMessage({
+  text,
+  retry,
+  edit,
+  onDiscard,
+}: {
+  text: string;
+  /** `off` says why it cannot be done now. */
+  retry: { off: string | null; run: () => void };
+  edit: { off: string | null; run: () => void };
+  onDiscard: () => void;
+}) {
+  const action = (label: string, off: string | null, run: () => void) => (
+    <Tooltip label={off ?? ''} side="top" disabled={off === null}>
+      <Button variant="ghost" size="sm" className="h-6 px-1.5 aria-disabled:opacity-45" aria-disabled={off !== null || undefined} onClick={() => off === null && run()}>
+        {label}
+      </Button>
+    </Tooltip>
+  );
+  return (
+    <div role="group" aria-label="Message not sent" className="flex flex-col items-end gap-1">
+      <div className="max-w-[80%] rounded-2xl bg-[var(--bubble)] px-3 py-2 text-[14px] leading-[22px]">
+        <Md className="prose-al-chat">{text}</Md>
+      </div>
+      <div className="flex h-6 items-center gap-0.5 text-[11px]">
+        <span className="mr-1 text-[var(--danger)]">Not sent</span>
+        {action('Retry', retry.off, retry.run)}
+        {action('Edit', edit.off, edit.run)}
+        {action('Discard', null, onDiscard)}
+      </div>
+    </div>
+  );
+}
+
 function AuthorLine({ icon, name, model }: { icon: ReactNode; name: string; model: string | null }) {
   return (
     <div className="flex min-w-0 items-center gap-2 text-[13px]">

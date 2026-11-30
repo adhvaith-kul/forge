@@ -13,6 +13,7 @@ import type {
 } from '#shared';
 import { api, connectEvents, type LiveStatus } from '../api.ts';
 import { liveStore } from '../live.ts';
+import { callSeqs } from './callSeqs.ts';
 import { reloadsProject } from './liveTurns.ts';
 import { LoadGuard, LoadOrder } from './loadGuard.ts';
 
@@ -60,7 +61,7 @@ export function useProjectData(onError: (message: string) => void) {
   const [github, setGithub] = useState<{ available: boolean; reason?: string }>({ available: false });
   const [live, setLive] = useState<LiveStatus>('connecting');
   /** Loaded data and the project it belongs to; null until the active project's first load. */
-  const [loaded, setLoaded] = useState<{ projectId: string; data: ProjectData } | null>(null);
+  const [loaded, setLoaded] = useState<{ projectId: string; data: ProjectData; turns: Turn[]; load: number } | null>(null);
   /** Why the active project's first load failed; offers a retry instead of a blank page. */
   const [loadError, setLoadError] = useState<string | null>(null);
   const guard = useRef(new LoadGuard()).current;
@@ -86,11 +87,12 @@ export function useProjectData(onError: (message: string) => void) {
       const ticket = guard.begin(id);
       if (!ticket) return;
       const since = liveStore.get().seq;
+      const callLoad = callSeqs.asking();
       fetchProjectData(id)
         .then(({ data, turns }) => {
           if (!guard.accept(ticket)) return;
           liveStore.dispatch({ type: 'loaded', projectId: id, turns, since });
-          setLoaded({ projectId: id, data });
+          setLoaded({ projectId: id, data, turns, load: callLoad });
           setLoadError(null);
         })
         .catch((e) => {
@@ -116,6 +118,11 @@ export function useProjectData(onError: (message: string) => void) {
     setLoaded(null);
     retry();
   }, [projectId, guard, retry]);
+
+  // After the views have drawn a load and followed what it brought (their effects run before this one).
+  useEffect(() => {
+    if (loaded) callSeqs.loaded(loaded.load, loaded.data.initiatives, loaded.turns);
+  }, [loaded]);
 
   // One event stream for the whole visit: turns of other projects stay current too.
   const activeId = useRef(projectId);
