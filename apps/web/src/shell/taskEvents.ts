@@ -25,19 +25,23 @@ interface TaskEventsOptions {
 
 interface Entry {
   log: TaskLog;
-  /** Live events that came before the ones between them and `log`. */
+  /** The seq that comes next, also after an empty log; null until the newest page is loaded. */
+  next: number | null;
+  /** Live events that came before the ones between them and `next`. */
   ahead: TaskEvent[];
   /** Counts resets: an answer from before one is dropped. */
   generation: number;
   opening: Promise<void> | null;
   older: Promise<void> | null;
   newer: Promise<void> | null;
-  /** More newer events were announced while some were being loaded. */
+  /** There may be newer events than the ones being loaded (also by `opening`). */
   newerAgain: boolean;
 }
 
 const EMPTY: TaskLog = { events: [], loaded: false, complete: false, loadingOlder: false, error: null };
 const MAX_AHEAD = 1_000;
+/** A log that starts over between two requests is asked for again, this often. */
+const MAX_OPEN_TRIES = 5;
 /** Enough pages for a whole log at any page size, so a loop over pages always ends. */
 const maxPages = (page: number) => Math.ceil(TASK_EVENT_LIMITS.maxPerTask / page) + 2;
 
@@ -50,7 +54,6 @@ export function createTaskEvents(fetch: FetchEvents, { page, maxTasks }: TaskEve
   const { subscribe, emit } = createEmitter();
 
   const firstSeq = (e: Entry) => e.log.events[0]?.seq ?? 0;
-  const lastSeq = (e: Entry) => e.log.events.at(-1)?.seq ?? 0;
 
   function change(entry: Entry, log: Partial<TaskLog>): void {
     entry.log = { ...entry.log, ...log };
@@ -61,26 +64,39 @@ export function createTaskEvents(fetch: FetchEvents, { page, maxTasks }: TaskEve
   function append(entry: Entry, added: readonly TaskEvent[]): void {
     const pending = new Map([...entry.ahead, ...added].map((e) => [e.seq, e]));
     const events = [...entry.log.events];
-    for (let seq = lastSeq(entry) + 1; events.length === 0 ? pending.size > 0 : pending.has(seq); seq++) {
-      if (events.length === 0) seq = Math.min(...pending.keys());
-      events.push(pending.get(seq)!);
-      pending.delete(seq);
+    if (entry.next !== null) {
+      for (let e = pending.get(entry.next); e; e = pending.get(entry.next)) {
+        events.push(e);
+        entry.next += 1;
+      }
     }
-    const last = events.at(-1)?.seq ?? 0;
-    entry.ahead = [...pending.values()].filter((e) => e.seq > last).sort((a, b) => a.seq - b.seq).slice(-MAX_AHEAD);
+    const { next } = entry;
+    entry.ahead = [...pending.values()].filter((e) => next === null || e.seq >= next).sort((a, b) => a.seq - b.seq).slice(-MAX_AHEAD);
     change(entry, { events: events.slice(-TASK_EVENT_LIMITS.maxPerTask) });
+  }
+
+  /** The log's newest page, and whether the log still was that long when it was read. */
+  async function newestPage(taskId: string): Promise<TaskEventPage> {
+    for (let i = 0; i < MAX_OPEN_TRIES; i++) {
+      const first = await fetch(taskId, { after: 0, limit: page });
+      if (!first.hasMore) return first;
+      // Longer than a page: what was wanted is its other end.
+      const last = await fetch(taskId, { after: Math.max(first.firstSeq - 1, first.lastSeq - page), limit: page });
+      if (last.events.length > 0) return last;
+    }
+    throw new Error('The log keeps starting over');
   }
 
   async function open(entry: Entry, taskId: string): Promise<void> {
     const { generation } = entry;
     try {
-      let got = await fetch(taskId, { after: 0, limit: page });
-      // A log longer than a page: what was wanted is its other end.
-      if (got.hasMore) got = await fetch(taskId, { after: Math.max(got.firstSeq - 1, got.lastSeq - page), limit: page });
+      const got = await newestPage(taskId);
       if (entry.generation !== generation) return;
+      const first = got.events[0]?.seq;
+      entry.next = first ?? got.lastSeq + 1;
       append(entry, got.events);
-      change(entry, { loaded: true, complete: entry.log.events.length === 0 || firstSeq(entry) <= Math.max(got.firstSeq, 1), error: null });
-      if (got.hasMore || entry.ahead.length > 0) void newer(entry, taskId);
+      change(entry, { loaded: true, complete: first === undefined || first <= got.firstSeq, error: null });
+      if (got.hasMore || entry.ahead.length > 0 || entry.newerAgain) void newer(entry, taskId);
     } catch (e) {
       if (entry.generation === generation) change(entry, { error: (e as Error).message });
     }
@@ -89,17 +105,16 @@ export function createTaskEvents(fetch: FetchEvents, { page, maxTasks }: TaskEve
   async function loadNewer(entry: Entry, taskId: string): Promise<void> {
     const { generation } = entry;
     try {
-      for (let i = 0; i < maxPages(page); i++) {
-        const after = lastSeq(entry);
+      for (let i = 0; i < maxPages(page) && entry.next !== null; i++) {
+        const after = entry.next - 1;
         const got = await fetch(taskId, { after, limit: page });
         if (entry.generation !== generation) return;
-        if (got.lastSeq < after) {
-          // Not the log these events came from (it starts over): begin again.
-          reset(entry);
-          return start(entry, taskId);
+        if (got.lastSeq < after) return startOver(entry, taskId);
+        // Not a gap: the server no longer keeps what is between. The log now begins later.
+        if (got.firstSeq > entry.next) {
+          entry.next = got.firstSeq;
+          change(entry, { events: [], complete: true });
         }
-        // Dropped on the server before they were seen here: the log now begins later.
-        if (got.firstSeq > after + 1 && after > 0) change(entry, { events: [], complete: true });
         append(entry, got.events);
         change(entry, { error: null });
         if (!got.hasMore) return;
@@ -131,8 +146,10 @@ export function createTaskEvents(fetch: FetchEvents, { page, maxTasks }: TaskEve
       if (entry.generation !== generation || firstSeq(entry) !== before) return;
       const added = got.events.filter((e) => e.seq < before);
       const contiguous = added.at(-1)?.seq === before - 1;
-      const events = contiguous ? [...added, ...entry.log.events] : entry.log.events;
-      change(entry, { events, complete: !contiguous || events[0]!.seq <= got.firstSeq, error: null });
+      // Nothing older is missing only where the server keeps nothing older.
+      if (!contiguous && (got.firstSeq === 0 || got.firstSeq < before)) return void startOver(entry, taskId);
+      const events = [...added, ...entry.log.events];
+      change(entry, { events, complete: events[0]!.seq <= got.firstSeq, error: null });
     } catch (e) {
       if (entry.generation === generation) change(entry, { error: (e as Error).message });
     } finally {
@@ -148,24 +165,29 @@ export function createTaskEvents(fetch: FetchEvents, { page, maxTasks }: TaskEve
     return entry.older;
   }
 
-  function reset(entry: Entry): void {
+  /** This is not the log these events came from (it started over): begin again. */
+  function startOver(entry: Entry, taskId: string): Promise<void> {
     entry.generation += 1;
+    entry.next = null;
     entry.ahead = [];
     entry.opening = null;
     entry.older = null;
     change(entry, EMPTY);
+    return start(entry, taskId);
   }
 
   function start(entry: Entry, taskId: string): Promise<void> {
-    entry.opening ??= open(entry, taskId).finally(() => {
-      entry.opening = null;
+    if (entry.opening) return entry.opening;
+    const opening = open(entry, taskId).finally(() => {
+      if (entry.opening === opening) entry.opening = null;
     });
-    return entry.opening;
+    entry.opening = opening;
+    return opening;
   }
 
   /** Loads a task's newest events, once; a failed load is tried again. */
   function openTask(taskId: string): Promise<void> {
-    const entry = entries.get(taskId) ?? { log: EMPTY, ahead: [], generation: 0, opening: null, older: null, newer: null, newerAgain: false };
+    const entry = entries.get(taskId) ?? { log: EMPTY, next: null, ahead: [], generation: 0, opening: null, older: null, newer: null, newerAgain: false };
     entries.delete(taskId);
     entries.set(taskId, entry);
     if (entries.size > maxTasks) {
@@ -205,19 +227,19 @@ export function createTaskEvents(fetch: FetchEvents, { page, maxTasks }: TaskEve
     /** A live event. Only tasks that were opened are followed. */
     onEvent(event: TaskEvent): void {
       const entry = entries.get(event.taskId);
-      if (!entry || event.seq <= lastSeq(entry)) return;
-      if (!entry.log.loaded) {
-        entry.ahead = [...entry.ahead, event].slice(-MAX_AHEAD);
-        return;
-      }
+      if (!entry || (entry.next !== null && event.seq < entry.next)) return;
       append(entry, [event]);
-      if (entry.ahead.length > 0) void newer(entry, event.taskId);
+      if (entry.log.loaded && entry.ahead.length > 0) void newer(entry, event.taskId);
     },
     /** The event stream opened again: whatever came meanwhile is missing. */
     reopened(): void {
       for (const [taskId, entry] of entries) {
         if (entry.log.loaded) void newer(entry, taskId);
-        else void start(entry, taskId);
+        else {
+          // What is being opened may have been read before.
+          entry.newerAgain = entry.opening !== null;
+          void start(entry, taskId);
+        }
       }
     },
   };

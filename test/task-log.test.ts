@@ -93,6 +93,43 @@ test('an empty log is complete, and its first live event is shown', async () => 
   assert.deepEqual(seqs(s), [1, 2]);
 });
 
+test('an empty log knows its first event: a later one waits for those before it', async () => {
+  const s = server(0);
+  await s.store.open('t1');
+  const added = s.add(3);
+  s.store.onEvent(added[2]!); // 3 first
+  assert.deepEqual(seqs(s), [], 'nothing is shown past the gap');
+  await tick();
+  assert.deepEqual(seqs(s), [1, 2, 3]);
+  assert.equal(s.store.get('t1').complete, true);
+});
+
+test('what was missed while the first page was on its way is loaded after it', async () => {
+  const s = server(2);
+  s.setHold(true);
+  const opening = s.store.open('t1'); // read with 1, 2
+  s.add(1); // announced to nobody: the stream was down
+  s.store.reopened();
+  s.setHold(false);
+  s.held.splice(0).forEach((r) => r());
+  await opening;
+  await tick();
+  assert.deepEqual(seqs(s), [1, 2, 3]);
+});
+
+test('an older page is complete only where the server keeps nothing older', async () => {
+  const s = server(35);
+  await s.store.open('t1'); // 26..35
+  s.trimTo(20);
+  await s.store.loadOlder('t1');
+  assert.deepEqual([seqs(s), s.store.get('t1').complete], [range(20, 35), true]);
+  const t = server(35);
+  await t.store.open('t1');
+  t.trimTo(30);
+  await t.store.loadOlder('t1');
+  assert.deepEqual([seqs(t), t.store.get('t1').complete], [range(26, 35), true], 'what was seen stays');
+});
+
 test('live events are merged by seq: repeated ones change nothing, and ones of tasks never opened are ignored', async () => {
   const s = server(3);
   await s.store.open('t1');

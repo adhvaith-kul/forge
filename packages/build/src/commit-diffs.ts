@@ -26,3 +26,12 @@ export function readPair(store: Store, project: Project, pair: DiffPair): Promis
 export async function commitDiff(store: Store, project: Project, pair: DiffPair): Promise<CommitDiff> {
   return store.diffs.saveReferenced(project.id, pair, await readPair(store, project, pair));
 }
+
+/** The same with every `patch` empty: which files changed, and how much. */
+export async function commitDiffFiles(store: Store, project: Project, pair: DiffPair): Promise<CommitDiff> {
+  return store.diffs.get(project.id, pair, { patches: false }) ?? withoutPatches(await commitDiff(store, project, pair));
+}
+
+export function withoutPatches(diff: CommitDiff): CommitDiff {
+  return { ...diff, files: diff.files.map((f) => ({ ...f, patch: '' })) };
+}

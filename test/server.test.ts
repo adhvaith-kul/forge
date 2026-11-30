@@ -94,7 +94,7 @@ test('Demo: seeds a real git repo whose reviewed branch merges into main for rea
     const res = await instance.app.request(`/api/inbox/${signoff.id}/resolve`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ chosenOption: 'merge' }),
+      body: JSON.stringify({ chosenOption: 'merge', headSha: task.headSha }),
     });
     assert.equal(res.status, 200, await res.clone().text());
     assert.equal(instance.store.getTask(task.id)!.status, 'merged');
