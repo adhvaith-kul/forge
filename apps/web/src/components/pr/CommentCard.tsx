@@ -1,4 +1,4 @@
-import type { KeyboardEvent, MouseEvent } from 'react';
+import { useRef, type KeyboardEvent, type MouseEvent } from 'react';
 import { Check, Pencil, RotateCcw, Trash2 } from 'lucide-react';
 import { REVIEW_COMMENT_LIMITS, type ReviewComment } from '#shared';
 import { commentRules, linesLabel, type CommentPlace } from '../../pr/comments.ts';
@@ -6,6 +6,7 @@ import { commentKey, deleteComment, requests, saveCommentEdit, setCommentStatus,
 import { ActorLabel } from '../BrandIcons.tsx';
 import { Badge, Button, Textarea, Tooltip, cn, focusRing, type Tone } from '../ui/index.ts';
 import { ErrorNotice, relativeTime } from '../views/common.tsx';
+import { openEditor, useEditorFocus } from './editorFocus.ts';
 
 const STATUS: Record<ReviewComment['status'], { label: string; tone: Tone }> = {
   open: { label: 'Open', tone: 'info' },
@@ -43,6 +44,11 @@ export function CommentCard({
   const status = STATUS[comment.status];
   const where = `${comment.file}:${linesLabel(comment)}${comment.side === 'deletions' ? ' (removed)' : ''}`;
 
+  function startEdit() {
+    openEditor(key);
+    textDrafts.set(key, comment.body);
+  }
+
   function onCardClick(e: MouseEvent) {
     if (!onGoTo || (e.target as Element).closest('button, a, textarea') || window.getSelection()?.isCollapsed === false) return;
     onGoTo();
@@ -77,7 +83,7 @@ export function CommentCard({
         <span className="ml-auto flex items-center">
           {rules.canEdit && draft === undefined && (
             <Tooltip label="Edit">
-              <Button variant="ghost" size="icon-sm" aria-label="Edit comment" disabled={pending} onClick={() => textDrafts.set(key, comment.body)}>
+              <Button variant="ghost" size="icon-sm" aria-label="Edit comment" disabled={pending} onClick={startEdit}>
                 <Pencil />
               </Button>
             </Tooltip>
@@ -118,6 +124,8 @@ export function CommentCard({
 
 function CommentEdit({ comment, draft, pending }: { comment: ReviewComment; draft: string; pending: boolean }) {
   const key = commentKey(comment.id);
+  const ref = useRef<HTMLTextAreaElement>(null);
+  const focus = useEditorFocus(key, ref, (el) => el.scrollIntoView({ block: 'nearest' }));
   const unchanged = draft.trim() === '' || draft.trim() === comment.body;
 
   function cancel() {
@@ -141,7 +149,8 @@ function CommentEdit({ comment, draft, pending }: { comment: ReviewComment; draf
   return (
     <div className="space-y-2">
       <Textarea
-        autoFocus
+        ref={ref}
+        {...focus}
         rows={3}
         maxLength={REVIEW_COMMENT_LIMITS.maxBody}
         aria-label="Edit comment text"

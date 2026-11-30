@@ -1,5 +1,5 @@
 // Adapted from T3 Code (MIT, Copyright (c) 2026 T3 Tools Inc.): apps/web/src/components/diffs/DiffCommentAnnotation.tsx
-import { useEffect, useRef, type KeyboardEvent } from 'react';
+import { useRef, type KeyboardEvent } from 'react';
 import { RotateCw } from 'lucide-react';
 import { REVIEW_COMMENT_LIMITS } from '#shared';
 import type { TaskDiff } from '../../api.ts';
@@ -9,8 +9,10 @@ import { draftKey, type CommentDraft } from '../../shell/commentDrafts.ts';
 import { IS_APPLE } from '../../workbench.ts';
 import { Button, Notice, Textarea } from '../ui/index.ts';
 import { ErrorNotice } from '../views/common.tsx';
-import { editorFocus } from './editorFocus.ts';
+import { closeEditor, useEditorFocus } from '../pr/editorFocus.ts';
 import { focusLineOf } from './lineCells.ts';
+
+export const draftEditorKey = (taskId: string, key: string) => `draft:${taskId}:${key}`;
 
 /** A comment being written, under its last line. */
 export function CommentEditor({
@@ -28,29 +30,19 @@ export function CommentEditor({
   commentable: boolean;
 }) {
   const key = draftKey(draft);
+  const editorKey = draftEditorKey(taskId, key);
   const ref = useRef<HTMLTextAreaElement>(null);
   const boxRef = useRef<HTMLDivElement>(null);
   const line = { line: draft.lineEnd, side: draft.side };
   const empty = draft.body.trim() === '';
   const lines = `line${draft.lineStart === draft.lineEnd ? '' : 's'} ${linesLabel(draft)}${draft.side === 'deletions' ? ' (removed)' : ''}`;
 
-  // Just opened, or put back while it was being written (the viewer mounts only what is near the screen).
-  useEffect(() => {
-    const turn = editorFocus.wants(taskId, key);
-    const el = ref.current;
-    if (!turn || !el) return;
-    const frame = requestAnimationFrame(() => {
-      el.focus({ preventScroll: true });
-      el.setSelectionRange(el.value.length, el.value.length);
-      if (turn.opened) el.closest('[data-line-thread]')?.scrollIntoView({ block: 'nearest' });
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [taskId, key]);
+  const focus = useEditorFocus(editorKey, ref, (el) => el.closest('[data-line-thread]')?.scrollIntoView({ block: 'nearest' }));
 
   function cancel() {
     if (draft.saving) return;
     focusLineOf(boxRef.current, line);
-    editorFocus.clear(taskId, key);
+    closeEditor(editorKey);
     commentDrafts.drop(taskId, key);
   }
 
@@ -85,8 +77,7 @@ export function CommentEditor({
         aria-label={`Comment on ${draft.file} ${lines}`}
         value={draft.body}
         readOnly={draft.saving}
-        onFocus={() => editorFocus.has(taskId, key)}
-        onBlur={() => editorFocus.clear(taskId, key)}
+        {...focus}
         onChange={(e) => commentDrafts.edit(taskId, key, e.target.value)}
         onKeyDown={onKeyDown}
       />

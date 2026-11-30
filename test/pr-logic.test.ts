@@ -234,12 +234,11 @@ const diff = (over: Partial<TaskDiff> = {}): TaskDiff => ({
 });
 
 test('a pair’s diff is kept; another pair is loaded, unless text is being written on the one shown', () => {
-  assert.equal(diffStep(null, task(), []), 'load');
-  assert.equal(diffStep(diff(), task(), []), 'keep');
-  assert.equal(diffStep(diff(), task({ headSha: 'h2' }), []), 'load');
-  assert.equal(diffStep(diff(), task({ headSha: 'h2' }), [draft({ body: ' ' })]), 'load');
-  assert.equal(diffStep(diff(), task({ headSha: 'h2' }), [draft()]), 'stale');
-  assert.equal(diffStep(diff({ commentable: false }), task(), []), 'load');
+  assert.equal(diffStep(null, task(), true), 'load');
+  assert.equal(diffStep(diff(), task(), true), 'keep');
+  assert.equal(diffStep(diff(), task({ headSha: 'h2' }), false), 'load');
+  assert.equal(diffStep(diff(), task({ headSha: 'h2' }), true), 'stale');
+  assert.equal(diffStep(diff({ commentable: false }), task(), false), 'load');
   // The server filled in the base of an older task after it was loaded here.
   assert.equal(isTaskDiff(diff(), task({ baseSha: null })), true);
   assert.equal(isTaskDiff(diff(), task({ baseSha: 'b2' })), false);

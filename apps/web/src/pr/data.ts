@@ -2,14 +2,14 @@ import { useEffect, useMemo, useSyncExternalStore } from 'react';
 import type { EditorInfo, InboxItem, PreviewInfo, ReviewComment, ServerEvent, Task } from '#shared';
 import { ApiError, api, type TaskDiff } from '../api.ts';
 import { liveStore } from '../live.ts';
-import { createCommentDrafts, type CommentDraft } from '../shell/commentDrafts.ts';
+import { createCommentDrafts, hasDraftText, type CommentDraft } from '../shell/commentDrafts.ts';
 import { createEmitter } from '../shell/emitter.ts';
 import { createKeyedLoads, type KeyedLoads, type Loaded } from '../shell/keyedLoads.ts';
 import { createRequests, type RequestState } from '../shell/requests.ts';
 import { createTaskEvents, type TaskLog } from '../shell/taskEvents.ts';
 import { createTaskPages } from '../shell/taskPages.ts';
 import { createTextDrafts } from '../shell/textDrafts.ts';
-import { withComment } from './comments.ts';
+import { commentPlace, withComment } from './comments.ts';
 import { diffStep } from './diff.ts';
 
 // One of each for the whole app, so what is loaded, typed and asked for outlives every view.
@@ -40,9 +40,9 @@ export const vaultOutput = createKeyedLoads<string>(async (key) => {
 const MAX_OUTPUT_LINES = 2_000;
 export const vaultKey = (projectId: string, handle: string) => JSON.stringify([projectId, handle]);
 
-/** Tasks whose comments some view has asked for: their changes are followed. */
-function followsComments(taskId: string): boolean {
-  const state = comments.get(taskId);
+/** Records some view has asked for: their changes are followed. */
+function isFollowed(loads: { get: (key: string) => Loaded<unknown> }, key: string): boolean {
+  const state = loads.get(key);
   return state.value !== null || state.loading;
 }
 
@@ -52,10 +52,10 @@ liveStore.onEvent((event: ServerEvent) => {
       taskLogs.onEvent(event.event);
       break;
     case 'task.updated':
-      if (followsComments(event.taskId)) void comments.load(event.taskId);
+      if (isFollowed(comments, event.taskId)) void comments.load(event.taskId);
       break;
     case 'preview.updated':
-      previews.set(event.taskId, () => event.preview);
+      if (isFollowed(previews, event.taskId)) previews.set(event.taskId, () => event.preview);
       break;
   }
 });
@@ -102,15 +102,30 @@ export function useCommentDrafts(taskId: string): readonly CommentDraft[] {
   return useSyncExternalStore(commentDrafts.subscribe, () => commentDrafts.list(taskId));
 }
 
+/** Text is being written on the task's shown diff: a new comment, or an edit of one that is on it. */
+function isWriting(taskId: string): boolean {
+  if (hasDraftText(commentDrafts.list(taskId))) return true;
+  const shown = diffs.get(taskId).value;
+  return (
+    comments.get(taskId).value?.some((c) => textDrafts.get(commentKey(c.id)) !== undefined && commentPlace(c, shown) === 'current') === true
+  );
+}
+
+function subscribeWriting(onChange: () => void): () => void {
+  const stops = [commentDrafts, comments, textDrafts, diffs].map((store) => store.subscribe(onChange));
+  return () => stops.forEach((stop) => stop());
+}
+
 /** The task's diff: loaded when it is not the task's (any more), but kept, as `stale`, while text is written on it. */
 export function useTaskDiff(task: Task): Loaded<TaskDiff> & { stale: boolean } {
   const key = task.branch === null ? null : task.id;
   const loaded = useLoaded(diffs, key);
-  const drafts = useCommentDrafts(task.id);
-  const step = key === null ? 'keep' : diffStep(loaded.value, task, drafts);
+  const writing = useSyncExternalStore(subscribeWriting, () => isWriting(task.id));
+  const step = key === null ? 'keep' : diffStep(loaded.value, task, writing);
   const load = step === 'load';
   useEffect(() => {
-    if (load) void diffs.load(task.id);
+    // Text may have been begun on the shown diff by the time the other one is here.
+    if (load) void diffs.load(task.id, (_next, shown) => shown === null || !isWriting(task.id));
   }, [load, task.id, task.branch, task.status, task.headSha, task.baseSha]);
   const stale = step === 'stale';
   return useMemo(() => ({ ...loaded, stale }), [loaded, stale]);

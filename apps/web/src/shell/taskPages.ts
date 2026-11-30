@@ -55,8 +55,9 @@ export function createTaskPages() {
     subscribe,
     /** Stable until it changes. */
     get,
+    /** Shows a tab. Someone on their way to another place has changed their mind. */
     showTab(key: string, tab: PrTab): void {
-      if (get(key).tab !== tab) set(key, show(get(key), tab));
+      if (get(key).tab !== tab) set(key, { ...show(get(key), tab), target: null });
     },
     /** Shows a place: its tab now, the place itself once that tab can. */
     goTo(key: string, to: PrTarget): void {

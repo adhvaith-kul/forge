@@ -7,10 +7,11 @@ import type { TaskDiff, TaskDiffFile } from '../../api.ts';
 import { commentDrafts } from '../../pr/data.ts';
 import { commentLines, excerptOf, type LinePoint, type ParsedPatch } from '../../pr/patch.ts';
 import { draftKey, type CommentDraft } from '../../shell/commentDrafts.ts';
+import { openEditor } from '../pr/editorFocus.ts';
 import { useKeptScroll } from '../pr/useKeptScroll.ts';
 import { useColorMode } from '../useColorMode.ts';
+import { draftEditorKey } from './CommentEditor.tsx';
 import { DIFF_METRICS, baseDiffOptions } from './diffOptions.ts';
-import { editorFocus } from './editorFocus.ts';
 import { FileHeader } from './FileHeader.tsx';
 import { cellOf, findCell, leavePlusToPointer, nextCell, pointOf, prepareCells } from './lineCells.ts';
 import { LineThread } from './LineThread.tsx';
@@ -145,7 +146,7 @@ export function DiffFiles({
     queueMicrotask(() => setSelection(null));
     anchor.current = null;
     focused.current = null;
-    if (commentDrafts.begin(taskId, lines, excerpt)) editorFocus.open(taskId, draftKey(lines));
+    if (commentDrafts.begin(taskId, lines, excerpt)) openEditor(draftEditorKey(taskId, draftKey(lines)));
   }
 
   const pointsOf = (range: SelectedLineRange): [LinePoint, LinePoint] => [

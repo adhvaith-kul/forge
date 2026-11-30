@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Check } from 'lucide-react';
 import { PREVIEW_PORT_TOKEN, PreviewSettingsSchema, type Project } from '#shared';
 import { ApiError, api } from '../api.ts';
@@ -51,11 +51,16 @@ export function PreviewSettings({ project, onRefresh }: { project: Project; onRe
       }
     });
     if (!ok) return;
-    textDrafts.drop(keys.command, command);
-    textDrafts.drop(keys.path, path);
     setDone(true);
     onRefresh();
   }
+
+  // Typed text that is what the project has is no draft (any more).
+  useEffect(() => {
+    if (!unchanged || next === null) return;
+    textDrafts.drop(keys.command);
+    textDrafts.drop(keys.path);
+  }, [unchanged, next === null, keys.command, keys.path]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
     <SettingsSection title="App preview" description="Runs your app from a task’s worktree, so you can try a change before merging it.">
