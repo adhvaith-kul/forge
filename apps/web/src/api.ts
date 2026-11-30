@@ -12,7 +12,7 @@ import type {
   HandoffPreview,
   InboxItem,
   Initiative,
-  InitiativePlanPatch,
+  InitiativePatchInput,
   MergeStepKind,
   MockupScreen,
   PreviewInfo,
@@ -101,7 +101,8 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     const { error, code } = data as { error?: string; code?: string };
-    throw new ApiError(error || `Request failed (${res.status})`, res.status, code ?? null);
+    // The code comes on its own; the text is for the user.
+    throw new ApiError(error?.replace(`[Invariant:${code}] `, '') || `Request failed (${res.status})`, res.status, code ?? null);
   }
   return data as T;
 }
@@ -147,8 +148,11 @@ export const api = {
   listSideMessages: (id: string) => request<{ messages: SideChatMessage[] }>(`/api/side-chats/${id}/messages`),
   sendSideMessage: (id: string, message: SideMessageInput) =>
     request<SideMessageResult>(`/api/side-chats/${id}/messages`, { method: 'POST', body: JSON.stringify(message) }),
-  /** Direct plan edits (phase, UI flag, Verification, brief / draft fields). Brief and draft patches are shallow-merged. */
-  patchInitiative: (id: string, patch: InitiativePlanPatch) =>
+  /**
+   * Direct plan edits (phase, UI flag, Verification, brief / draft fields). Brief and draft patches are shallow-merged.
+   * `planRevision` is the plan they were made on; the server refuses (409 `PLAN_CHANGED`) when it is another one now.
+   */
+  patchInitiative: (id: string, patch: InitiativePatchInput) =>
     request<{ initiative: Initiative }>(`/api/initiatives/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }),
   /** Phase 1: exactly one PM call. */
   draftScope: (id: string) =>
@@ -173,11 +177,12 @@ export const api = {
     request<{ initiative: Initiative; analysis: DeepenAnalysis }>(`/api/initiatives/${id}/deepen`, { method: 'POST' }),
   challengeInitiative: (id: string) =>
     request<{ initiative: Initiative; report: ChallengeReport }>(`/api/initiatives/${id}/challenge`, { method: 'POST' }),
-  approveInitiative: (id: string) =>
-    request<{ initiative: Initiative; tasks: Task[] }>(`/api/initiatives/${id}/approve`, { method: 'POST', body: '{}' }),
+  /** `planRevision` is the plan on screen; the server refuses (409 `PLAN_CHANGED`) when it is another one now. */
+  approveInitiative: (id: string, planRevision: string) =>
+    request<{ initiative: Initiative; tasks: Task[] }>(`/api/initiatives/${id}/approve`, { method: 'POST', body: JSON.stringify({ planRevision }) }),
 
   listBlueprint: (projectId: string) =>
-    request<{ docs: BlueprintDoc[]; mockups: MockupScreen[] }>(`/api/projects/${projectId}/blueprint`),
+    request<{ docs: BlueprintDoc[]; mockups: MockupScreen[]; pendingFiles: number }>(`/api/projects/${projectId}/blueprint`),
   /**
    * `baseVersion` is the version the content was made from; the server refuses (409) when there is a newer one. Without
    * it a new document is created, and refused (409) when there is one already.
@@ -219,6 +224,9 @@ export const api = {
     request<{ mockup: MockupScreen }>(`/api/mockups/${mockupId}/approve`, { method: 'POST' }),
   importRepoBlueprints: (projectId: string) =>
     request<{ docs: BlueprintDoc[] }>(`/api/projects/${projectId}/blueprint/import`, { method: 'POST' }),
+  /** Writes approved files that are not in the repo yet; refused (409 `BLUEPRINT_FILES_PENDING`) while one cannot be. */
+  writeBlueprintFiles: (projectId: string) =>
+    request<{ pendingFiles: number }>(`/api/projects/${projectId}/blueprint/write-files`, { method: 'POST' }),
   getMockupFrame: (mockupId: string) =>
     request<{ url: string }>(`/api/mockups/${mockupId}/frame`, { method: 'POST' }),
 

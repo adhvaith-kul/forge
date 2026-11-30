@@ -10,6 +10,7 @@ import {
   SecondOpinionSchema,
   TaskTrackSchema,
   assert,
+  blueprintFile,
   type ArchitectureDraft,
   type BlueprintDoc,
   type ChallengeReport,
@@ -252,6 +253,14 @@ const SecondOpinionOutputSchema = z.object({
     .max(PIPELINE_LIMITS.maxItems)
     .default([]),
 });
+
+/** A task an approval is told to create, instead of the draft's. */
+export interface ApprovedTaskInput {
+  title: string;
+  description?: string;
+  track?: TaskTrack;
+  acceptanceCriteria?: string[];
+}
 
 export interface StudioHooks extends SideChatHooks {
   /** Text of a `chat` turn as it is written; structured turns stream JSON and never call this. */
@@ -504,7 +513,7 @@ export class StudioService {
     // read from its APPROVED snapshot only.
     const ownDocs = this.store.listBlueprintDocs(projectId).filter((d) => d.initiativeId === initiative.id && d.kind !== 'memory');
     const approvedDocs = this.store.listApprovedBlueprintDocs(projectId);
-    const memoryDoc = approvedDocs.find((d) => d.kind === 'memory');
+    const memoryDoc = approvedDocs.find((d) => d.kind === 'memory' && d.slug === 'memory');
     const ownIds = new Set(ownDocs.map((d) => d.id));
     const visibleDocs = [...ownDocs, ...approvedDocs.filter((d) => d.kind !== 'memory' && !ownIds.has(d.id))];
 
@@ -666,20 +675,7 @@ export class StudioService {
     });
     this.hooks.onContextUpdated?.(projectId, session.id);
 
-    this.store.recordObs({
-      projectId,
-      sessionId: session.id,
-      kind: 'turn',
-      provider: result.provider,
-      model: result.model,
-      inputTokens: result.usage.inputTokens,
-      outputTokens: result.usage.outputTokens,
-      cacheReadTokens: result.usage.cacheReadTokens,
-      cacheWriteTokens: result.usage.cacheWriteTokens,
-      costUsd: result.usage.costUsd,
-      durationMs: result.durationMs,
-      meta: input.obsMeta,
-    });
+    this.recordCall(projectId, session.id, 'turn', result, input.obsMeta);
     return { result, sessionId: session.id };
   }
 
@@ -845,8 +841,9 @@ export class StudioService {
   }
 
   /**
-   * One structured, fresh-context call (no resumed CLI session, no tools): records /context accounting
-   * and observability, and returns the result plus the session id for the receipt.
+   * One structured, fresh-context call (no resumed CLI session, no tools). Its cost is recorded at once, whatever
+   * becomes of the answer; nothing of the answer is stored yet: `account` records its /context accounting, in the
+   * unit that applies it.
    */
   private async runStructuredTurn(input: {
     project: Project;
@@ -860,7 +857,7 @@ export class StudioService {
     inputLabel: string;
     obsKind: 'turn' | 'review';
     obsMeta: Record<string, unknown>;
-  }): Promise<{ result: RuntimeTurnResult; sessionId: string }> {
+  }): Promise<{ result: RuntimeTurnResult; sessionId: string; account: () => void }> {
     const { project, initiative } = input;
     const tier = this.runtime.tierOf(input.provider);
     let session = this.context.ensureSession({
@@ -888,18 +885,24 @@ export class StudioService {
       apiKeys: this.getApiKeys(),
       onToolEvent: this.toolEvents(project.id, input.turn),
     });
+    this.recordCall(project.id, session.id, input.obsKind, result, { scope: 'studio', initiativeId: initiative.id, ...input.obsMeta });
 
-    if (this.store.listContextItems(session.id, session.epoch).length === 0) {
-      this.context.recordItem({ sessionId: session.id, category: 'system', label: 'Phase prompt', content: input.systemPrompt, pinned: true });
-    }
-    this.context.recordItem({ sessionId: session.id, category: 'blueprint', label: input.inputLabel, content: input.userContent });
-    this.context.recordItem({ sessionId: session.id, category: 'conversation', label: `${input.agentRole} output`, content: result.text });
-    this.hooks.onContextUpdated?.(project.id, session.id);
+    const account = () => {
+      if (this.store.listContextItems(session.id, session.epoch).length === 0) {
+        this.context.recordItem({ sessionId: session.id, category: 'system', label: 'Phase prompt', content: input.systemPrompt, pinned: true });
+      }
+      this.context.recordItem({ sessionId: session.id, category: 'blueprint', label: input.inputLabel, content: input.userContent });
+      this.context.recordItem({ sessionId: session.id, category: 'conversation', label: `${input.agentRole} output`, content: result.text });
+      this.blueprint.afterCommit(() => this.hooks.onContextUpdated?.(project.id, session.id));
+    };
+    return { result, sessionId: session.id, account };
+  }
 
+  private recordCall(projectId: string, sessionId: string | null, kind: 'turn' | 'review', result: RuntimeTurnResult, meta: Record<string, unknown>): void {
     this.store.recordObs({
-      projectId: project.id,
-      sessionId: session.id,
-      kind: input.obsKind,
+      projectId,
+      sessionId,
+      kind,
       provider: result.provider,
       model: result.model,
       inputTokens: result.usage.inputTokens,
@@ -908,9 +911,27 @@ export class StudioService {
       cacheWriteTokens: result.usage.cacheWriteTokens,
       costUsd: result.usage.costUsd,
       durationMs: result.durationMs,
-      meta: { scope: 'studio', initiativeId: initiative.id, ...input.obsMeta },
+      meta,
     });
-    return { result, sessionId: session.id };
+  }
+
+  /**
+   * Applies a model's answer: everything it writes in one unit, so a failure leaves nothing of it. Returns the
+   * initiative as it is then.
+   */
+  private applyAnswer<T extends object>(initiative: Initiative, apply: () => T): T & { initiative: Initiative } {
+    return this.blueprint.unit(() => {
+      const applied = apply();
+      this.blueprint.afterCommit(() => this.hooks.onInitiativeUpdated?.(initiative.projectId, initiative.id));
+      return { ...applied, initiative: this.store.getInitiative(initiative.id)! };
+    });
+  }
+
+  /** A call's reply in the chat. */
+  private appendReply(initiative: Initiative, reply: Omit<Parameters<Store['appendStudioMessage']>[0], 'projectId' | 'initiativeId' | 'authorKind'>): StudioMessage {
+    const message = this.store.appendStudioMessage({ ...reply, projectId: initiative.projectId, initiativeId: initiative.id, authorKind: 'agent' });
+    this.blueprint.afterCommit(() => this.hooks.onMessage?.(initiative.projectId, initiative.id, message));
+    return message;
   }
 
   private requireOpenInitiative(initiativeId: string): { initiative: Initiative; project: Project } {
@@ -950,7 +971,7 @@ export class StudioService {
   private projectGroundTruth(projectId: string): string {
     return this.store
       .listApprovedBlueprintDocs(projectId)
-      .filter((d) => d.kind === 'memory' || d.kind === 'map')
+      .filter((d) => (d.kind === 'memory' || d.kind === 'map') && d.slug === d.kind)
       .map((d) => `## ${d.title} (.assembly-line/${d.kind}.md)\n${d.content.slice(0, 4_000)}`)
       .join('\n\n');
   }
@@ -976,14 +997,16 @@ export class StudioService {
     return item.id;
   }
 
-  /** Dismisses still-open Inbox decisions this initiative raised earlier (they are superseded by a redraft). */
-  private dismissSuperseded(decisionIds: ReadonlyArray<string | null>): void {
-    for (const id of decisionIds) {
-      if (!id) continue;
-      if (this.store.getInboxItem(id)?.status === 'open') {
-        this.store.resolveInboxItem(id, { status: 'dismissed', note: 'Superseded by a newer draft', resolvedBy: 'system' });
-      }
-    }
+  /** Announces that the running unit raised or dismissed decisions. */
+  private inboxChanged(projectId: string): void {
+    this.blueprint.afterCommit(() => this.hooks.onInboxUpdated?.(projectId));
+  }
+
+  /** Dismisses still-open Inbox decisions this initiative raised earlier (superseded by a redraft); how many there were. */
+  private dismissSuperseded(decisionIds: ReadonlyArray<string | null>): number {
+    const open = decisionIds.filter((id): id is string => id !== null && this.store.getInboxItem(id)?.status === 'open');
+    for (const id of open) this.store.resolveInboxItem(id, { status: 'dismissed', note: 'Superseded by a newer draft', resolvedBy: 'system' });
+    return open.length;
   }
 
   /** Phase 1: one call producing a Scope Brief that covers all six ideation bases. */
@@ -1015,7 +1038,7 @@ export class StudioService {
       .filter(Boolean)
       .join('\n\n');
 
-    const { result, sessionId } = await this.runStructuredTurn({
+    const { result, sessionId, account } = await this.runStructuredTurn({
       project,
       initiative,
       agentRole: 'studio:scope',
@@ -1041,48 +1064,46 @@ export class StudioService {
       model: result.model,
     });
 
-    // Questions that are real choices become clickable Inbox decisions (bounded); a redraft supersedes old ones.
-    this.dismissSuperseded(initiative.scopeBrief?.openQuestions.map((q) => q.decisionId) ?? []);
-    let raised = 0;
-    const brief: ScopeBrief = {
-      ...parsed,
-      openQuestions: parsed.openQuestions.map((q) => {
-        if (q.options.length < 2 || raised >= MAX_SCOPE_DECISIONS) return q;
-        raised++;
-        const decisionId = this.raiseDecision({
-          projectId: project.id,
-          initiativeId: initiative.id,
-          title: q.question,
-          body: q.why || `Raised by the Scope Brief for "${initiative.title}".`,
-          options: q.options,
-          requestedBy: 'agent:pm',
-        });
-        return { ...q, decisionId };
-      }),
-    };
-    if (raised > 0) this.hooks.onInboxUpdated?.(project.id);
+    return this.applyAnswer(initiative, () => {
+      account();
+      // Questions that are real choices become clickable Inbox decisions (bounded); a redraft supersedes old ones.
+      const dismissed = this.dismissSuperseded(initiative.scopeBrief?.openQuestions.map((q) => q.decisionId) ?? []);
+      let raised = 0;
+      const brief: ScopeBrief = {
+        ...parsed,
+        openQuestions: parsed.openQuestions.map((q) => {
+          if (q.options.length < 2 || raised >= MAX_SCOPE_DECISIONS) return q;
+          raised++;
+          const decisionId = this.raiseDecision({
+            projectId: project.id,
+            initiativeId: initiative.id,
+            title: q.question,
+            body: q.why || `Raised by the Scope Brief for "${initiative.title}".`,
+            options: q.options,
+            requestedBy: 'agent:pm',
+          });
+          return { ...q, decisionId };
+        }),
+      };
+      if (raised + dismissed > 0) this.inboxChanged(project.id);
 
-    const updated = this.store.updateInitiative(initiative.id, { scopeBrief: brief, phase: 'scope' })!;
-    const railUpdate: RailUpdateMeta = {
-      tab: 'scope',
-      label: 'Updated Scope',
-      detail: [`${SCOPE_BASES_COUNT} bases checked`, raised > 0 ? plural(raised, 'decision') : ''].filter(Boolean).join(' · '),
-    };
-    const message = this.store.appendStudioMessage({
-      projectId: project.id,
-      initiativeId: initiative.id,
-      authorId: 'agent:pm',
-      authorKind: 'agent',
-      authorName: 'Product Lead',
-      role: 'scope',
-      provider: result.provider,
-      model: result.model,
-      text: chatReplyOf(raw, brief.summary),
-      meta: { phase: 'scope', turnId: turn.turnId, scopeBrief: brief, railUpdate, receipt: buildTurnReceipt(result, sessionId) },
+      this.store.updateInitiative(initiative.id, { scopeBrief: brief, phase: 'scope' });
+      const railUpdate: RailUpdateMeta = {
+        tab: 'scope',
+        label: 'Updated Scope',
+        detail: [`${SCOPE_BASES_COUNT} bases checked`, raised > 0 ? plural(raised, 'decision') : ''].filter(Boolean).join(' · '),
+      };
+      const message = this.appendReply(initiative, {
+        authorId: 'agent:pm',
+        authorName: 'Product Lead',
+        role: 'scope',
+        provider: result.provider,
+        model: result.model,
+        text: chatReplyOf(raw, brief.summary),
+        meta: { phase: 'scope', turnId: turn.turnId, scopeBrief: brief, railUpdate, receipt: buildTurnReceipt(result, sessionId) },
+      });
+      return { brief, message };
     });
-    this.hooks.onMessage?.(project.id, initiative.id, message);
-    this.hooks.onInitiativeUpdated?.(project.id, initiative.id);
-    return { initiative: updated, brief, message };
   }
 
   /**
@@ -1150,7 +1171,7 @@ export class StudioService {
       ? `Carried forward locked Scope Brief (~${formatTokens(estimateTokens(briefText))} tokens) · dropped ${discovery.length} discovery messages (~${formatTokens(droppedTokens)} tokens)`
       : `No Scope Brief · carried title + intent only · dropped ${discovery.length} discovery messages (~${formatTokens(droppedTokens)} tokens)`;
 
-    const { result, sessionId } = await this.runStructuredTurn({
+    const { result, sessionId, account } = await this.runStructuredTurn({
       project,
       initiative,
       agentRole: 'studio:architecture',
@@ -1195,40 +1216,38 @@ export class StudioService {
     });
     assertProposedTaskOrder(draft.proposedTasks);
 
-    // A redraft supersedes the previous Second Opinion and its decisions.
-    if (previous?.secondOpinion) this.dismissSuperseded(this.secondOpinionDecisionIds(initiative.id));
+    return this.applyAnswer(initiative, () => {
+      account();
+      // A redraft supersedes the previous Second Opinion and its decisions.
+      if (previous?.secondOpinion && this.dismissSuperseded(this.secondOpinionDecisionIds(initiative.id)) > 0) this.inboxChanged(project.id);
 
-    const updated = this.store.updateInitiative(initiative.id, {
-      architectureDraft: draft,
-      verificationOracle: draft.verification,
-      phase: 'architecture',
-    })!;
-    this.syncLivingSpec(project, updated, draft);
+      const updated = this.store.updateInitiative(initiative.id, {
+        architectureDraft: draft,
+        verificationOracle: draft.verification,
+        phase: 'architecture',
+      })!;
+      this.syncLivingSpec(project, updated, draft);
 
-    const railUpdate: RailUpdateMeta = {
-      tab: 'spec',
-      label: 'Drafted Architecture',
-      detail: [
-        plural(draft.proposedTasks.length, 'task'),
-        `${plural(draft.simplicityCuts.length, 'cut')} applied`,
-        draft.couplingStatus === 'decoupled' ? 'Decoupled' : 'Coupled',
-      ].join(' · '),
-    };
-    const message = this.store.appendStudioMessage({
-      projectId: project.id,
-      initiativeId: initiative.id,
-      authorId: 'agent:architect',
-      authorKind: 'agent',
-      authorName: 'Architect',
-      role: 'architecture',
-      provider: result.provider,
-      model: result.model,
-      text: chatReplyOf(raw, draft.couplingSummary),
-      meta: { phase: 'architecture', turnId: turn.turnId, architectureDraft: draft, railUpdate, receipt: buildTurnReceipt(result, sessionId, note) },
+      const railUpdate: RailUpdateMeta = {
+        tab: 'spec',
+        label: 'Drafted Architecture',
+        detail: [
+          plural(draft.proposedTasks.length, 'task'),
+          `${plural(draft.simplicityCuts.length, 'cut')} applied`,
+          draft.couplingStatus === 'decoupled' ? 'Decoupled' : 'Coupled',
+        ].join(' · '),
+      };
+      const message = this.appendReply(initiative, {
+        authorId: 'agent:architect',
+        authorName: 'Architect',
+        role: 'architecture',
+        provider: result.provider,
+        model: result.model,
+        text: chatReplyOf(raw, draft.couplingSummary),
+        meta: { phase: 'architecture', turnId: turn.turnId, architectureDraft: draft, railUpdate, receipt: buildTurnReceipt(result, sessionId, note) },
+      });
+      return { draft, message };
     });
-    this.hooks.onMessage?.(project.id, initiative.id, message);
-    this.hooks.onInitiativeUpdated?.(project.id, initiative.id);
-    return { initiative: updated, draft, message };
   }
 
   private secondOpinionDecisionIds(initiativeId: string): string[] {
@@ -1275,7 +1294,7 @@ export class StudioService {
       .filter(Boolean)
       .join('\n\n');
 
-    const { result, sessionId } = await this.runStructuredTurn({
+    const { result, sessionId, account } = await this.runStructuredTurn({
       project,
       initiative,
       agentRole: 'studio:second-opinion',
@@ -1323,96 +1342,112 @@ export class StudioService {
       .map((c, i) => ({ id: normalizeId(c.id, 'so-cut', i, taken), text: c.text, rationale: c.rationale, applied: false, source: 'second_opinion' }));
     const nextDraft = ArchitectureDraftSchema.parse({ ...draft, simplicityCuts: [...keptCuts, ...newCuts], secondOpinion });
 
-    this.dismissSuperseded(this.secondOpinionDecisionIds(initiative.id));
-    const decisionIds: string[] = [];
-    if (secondOpinion.couplingStatus === 'coupled') {
-      decisionIds.push(
-        this.raiseDecision({
-          projectId: project.id,
-          initiativeId: initiative.id,
-          title: `Second Opinion: coupling in "${initiative.title}"`,
-          body: `${secondOpinion.summary}\n\nCoupling risks:\n${bullets(secondOpinion.couplingRisks)}`,
-          options: [
-            { id: 'redraft', label: 'Redraft the Architecture to decouple', consequence: 'One more Architecture call before Build', recommended: true },
-            { id: 'proceed', label: 'Accept the coupling and proceed', consequence: 'Recorded as an explicit exception' },
-          ],
-          requestedBy: 'agent:second_opinion',
-        }),
-      );
-    }
-    for (const d of out.decisions) {
-      if (d.options.length < 2 || decisionIds.length >= MAX_SECOND_OPINION_DECISIONS) continue;
-      decisionIds.push(
-        this.raiseDecision({
-          projectId: project.id,
-          initiativeId: initiative.id,
-          title: d.question,
-          body: `Raised by the Second Opinion on "${initiative.title}".`,
-          options: d.options,
-          requestedBy: 'agent:second_opinion',
-        }),
-      );
-    }
-    if (decisionIds.length) this.hooks.onInboxUpdated?.(project.id);
+    return this.applyAnswer(initiative, () => {
+      account();
+      const dismissed = this.dismissSuperseded(this.secondOpinionDecisionIds(initiative.id));
+      const decisionIds: string[] = [];
+      if (secondOpinion.couplingStatus === 'coupled') {
+        decisionIds.push(
+          this.raiseDecision({
+            projectId: project.id,
+            initiativeId: initiative.id,
+            title: `Second Opinion: coupling in "${initiative.title}"`,
+            body: `${secondOpinion.summary}\n\nCoupling risks:\n${bullets(secondOpinion.couplingRisks)}`,
+            options: [
+              { id: 'redraft', label: 'Redraft the Architecture to decouple', consequence: 'One more Architecture call before Build', recommended: true },
+              { id: 'proceed', label: 'Accept the coupling and proceed', consequence: 'Recorded as an explicit exception' },
+            ],
+            requestedBy: 'agent:second_opinion',
+          }),
+        );
+      }
+      for (const d of out.decisions) {
+        if (d.options.length < 2 || decisionIds.length >= MAX_SECOND_OPINION_DECISIONS) continue;
+        decisionIds.push(
+          this.raiseDecision({
+            projectId: project.id,
+            initiativeId: initiative.id,
+            title: d.question,
+            body: `Raised by the Second Opinion on "${initiative.title}".`,
+            options: d.options,
+            requestedBy: 'agent:second_opinion',
+          }),
+        );
+      }
+      if (decisionIds.length + dismissed > 0) this.inboxChanged(project.id);
 
-    const updated = this.store.updateInitiative(initiative.id, {
-      architectureDraft: nextDraft,
-      ...(initiative.status === 'framing' ? { status: 'challenged' as const } : {}),
-    })!;
-    const railUpdate: RailUpdateMeta = {
-      tab: 'spec',
-      label: 'Second Opinion',
-      detail: [
-        plural(secondOpinion.couplingRisks.length, 'risk'),
-        `${plural(newCuts.length, 'suggested cut')}`,
-        decisionIds.length ? plural(decisionIds.length, 'decision') : '',
-      ]
-        .filter(Boolean)
-        .join(' · '),
-    };
-    const message = this.store.appendStudioMessage({
-      projectId: project.id,
-      initiativeId: initiative.id,
-      authorId: 'agent:second_opinion',
-      authorKind: 'agent',
-      authorName: 'Second Opinion',
-      role: 'second_opinion',
-      provider: result.provider,
-      model: result.model,
-      // The audit's honesty warnings (same-family / simulated) stay visible in chat; everything else is in the rail.
-      text: [chatReplyOf(rawOpinion, secondOpinion.summary), ...warnings.map((w) => `> ${w}`)].join('\n\n'),
-      meta: {
-        phase: initiative.phase,
-        turnId: turn.turnId,
-        secondOpinion,
-        decisionIds,
-        railUpdate,
-        receipt: buildTurnReceipt(result, sessionId, `Audited the Architecture draft only (~${formatTokens(estimateTokens(userContent))} tokens)`),
-      },
+      this.store.updateInitiative(initiative.id, {
+        architectureDraft: nextDraft,
+        ...(initiative.status === 'framing' ? { status: 'challenged' as const } : {}),
+      });
+      const railUpdate: RailUpdateMeta = {
+        tab: 'spec',
+        label: 'Second Opinion',
+        detail: [
+          plural(secondOpinion.couplingRisks.length, 'risk'),
+          `${plural(newCuts.length, 'suggested cut')}`,
+          decisionIds.length ? plural(decisionIds.length, 'decision') : '',
+        ]
+          .filter(Boolean)
+          .join(' · '),
+      };
+      const message = this.appendReply(initiative, {
+        authorId: 'agent:second_opinion',
+        authorName: 'Second Opinion',
+        role: 'second_opinion',
+        provider: result.provider,
+        model: result.model,
+        // The audit's honesty warnings (same-family / simulated) stay visible in chat; everything else is in the rail.
+        text: [chatReplyOf(rawOpinion, secondOpinion.summary), ...warnings.map((w) => `> ${w}`)].join('\n\n'),
+        meta: {
+          phase: initiative.phase,
+          turnId: turn.turnId,
+          secondOpinion,
+          decisionIds,
+          railUpdate,
+          receipt: buildTurnReceipt(result, sessionId, `Audited the Architecture draft only (~${formatTokens(estimateTokens(userContent))} tokens)`),
+        },
+      });
+      return { secondOpinion, message };
     });
-    this.hooks.onMessage?.(project.id, initiative.id, message);
-    this.hooks.onInitiativeUpdated?.(project.id, initiative.id);
-    return { initiative: updated, secondOpinion, message };
   }
 
   /**
    * Direct human edits to the plan: phase, UI flag, Verification, Scope Brief, Architecture draft
    * (edit tasks, toggle `enabled`, Apply/Restore cuts). Brief/draft patches are shallow-merged and the
    * merged result validated whole; server-written fields (timestamps, model, Second Opinion,
-   * decision links) are never taken from the client.
+   * decision links) are never taken from the client. `revision` is the plan the edit was made on: with another one it
+   * is refused, and without one it may not change the plan.
    */
-  updateInitiativePlan(initiativeId: string, patch: InitiativePlanPatch): Initiative {
-    return this.blueprint.unit(() => this.updateInitiativePlanNow(initiativeId, patch));
+  updateInitiativePlan(initiativeId: string, patch: InitiativePlanPatch, revision?: string): Initiative {
+    return this.blueprint.unit(() => {
+      const before = this.store.getInitiative(initiativeId);
+      assert(before, 'INITIATIVE_NOT_FOUND', `Initiative ${initiativeId} not found`);
+      // The title is not part of the plan.
+      const ofPlan = Object.keys(patch).some((key) => key !== 'title');
+      if (ofPlan) {
+        assert(!isApproved(before), 'INITIATIVE_LOCKED', 'Initiative is approved and in Build; only its title can change');
+        this.assertPlanFree(initiativeId);
+        if (revision !== undefined) this.assertPlanSeen(before, revision);
+      }
+      this.applyPlanPatch(before, patch);
+      const after = this.store.getInitiative(initiativeId)!;
+      assert(
+        !ofPlan || revision !== undefined || after.planRevision === before.planRevision,
+        'PLAN_REVISION_REQUIRED',
+        'A plan edit names the plan revision it was made on',
+      );
+      return after;
+    });
   }
 
-  private updateInitiativePlanNow(initiativeId: string, patch: InitiativePlanPatch): Initiative {
-    const initiative = this.store.getInitiative(initiativeId);
-    assert(initiative, 'INITIATIVE_NOT_FOUND', `Initiative ${initiativeId} not found`);
+  private assertPlanSeen(initiative: Initiative, revision: string): void {
+    assert(initiative.planRevision === revision, 'PLAN_CHANGED', 'This plan changed since it was loaded');
+  }
+
+  private applyPlanPatch(initiative: Initiative, patch: InitiativePlanPatch): void {
     const project = this.store.getProject(initiative.projectId);
     assert(project, 'PROJECT_NOT_FOUND', `Project ${initiative.projectId} not found`);
-    const planKeys = Object.keys(patch).filter((k) => k !== 'title');
-    assert(!isApproved(initiative) || planKeys.length === 0, 'INITIATIVE_LOCKED', 'Initiative is approved and in Build; only its title can change');
-    if (planKeys.length > 0) this.assertPlanFree(initiativeId);
 
     const hasUi = patch.hasUi ?? initiative.hasUi;
     const phase = patch.phase ?? initiative.phase;
@@ -1474,7 +1509,6 @@ export class StudioService {
     })!;
     if (draft) this.syncLivingSpec(project, updated, draft);
     this.blueprint.afterCommit(() => this.hooks.onInitiativeUpdated?.(project.id, initiative.id));
-    return updated;
   }
 
   /** The initiative's own spec doc, or the slug a new one gets (never colliding with another initiative's). */
@@ -1482,7 +1516,7 @@ export class StudioService {
     const existing = this.store.listBlueprintDocs(projectId, 'spec').find((d) => d.initiativeId === initiative.id);
     if (existing) return { slug: existing.slug, existing };
     const base = slugify(initiative.title);
-    const clash = this.store.getBlueprintDocBySlug(projectId, 'spec', base);
+    const clash = this.store.getBlueprintDocBySlug(projectId, 'spec', base) ?? this.store.getBlueprintDocByFile(projectId, blueprintFile('spec', base));
     return { slug: clash ? `${base}-${initiative.id.replace(/^ini_/, '').slice(0, 6)}` : base, existing: undefined };
   }
 
@@ -1514,7 +1548,7 @@ export class StudioService {
   private async runDeepenTurn(initiative: Initiative, project: Project, turn: Turn): Promise<{ initiative: Initiative; analysis: DeepenAnalysis }> {
     const { provider, model } = this.resolveRole(project.id, 'pm');
 
-    const { result, sessionId } = await this.runStructuredTurn({
+    const { result, sessionId, account } = await this.runStructuredTurn({
       project,
       initiative,
       agentRole: 'studio:deepen',
@@ -1534,34 +1568,28 @@ export class StudioService {
       model: result.model,
     });
 
-    const updated = this.store.updateInitiative(initiative.id, {
-      deepen: parsed,
-      verificationOracle: parsed.externalOracle,
-    })!;
-
-    const msg = this.store.appendStudioMessage({
-      projectId: project.id,
-      initiativeId: initiative.id,
-      authorId: 'agent:pm',
-      authorKind: 'agent',
-      authorName: 'Deepen Pass',
-      role: 'deepen',
-      provider: result.provider,
-      model: result.model,
-      text: [
-        `### Deeper, Not Bigger`,
-        `- **What a top practitioner adds:** ${parsed.proInsight}`,
-        `- **Raw material:** ${parsed.rawestMaterial}`,
-        `- **Methods & tools:** ${parsed.methodsAndTools.join(', ')}`,
-        `- **Verification:** ${parsed.externalOracle}`,
-        '',
-        `**Sharpened Brief:** ${parsed.rewrittenBrief}`,
-      ].join('\n'),
-      meta: { phase: initiative.phase, turnId: turn.turnId, deepen: parsed, receipt: buildTurnReceipt(result, sessionId) },
+    return this.applyAnswer(initiative, () => {
+      account();
+      this.store.updateInitiative(initiative.id, { deepen: parsed, verificationOracle: parsed.externalOracle });
+      this.appendReply(initiative, {
+        authorId: 'agent:pm',
+        authorName: 'Deepen Pass',
+        role: 'deepen',
+        provider: result.provider,
+        model: result.model,
+        text: [
+          `### Deeper, Not Bigger`,
+          `- **What a top practitioner adds:** ${parsed.proInsight}`,
+          `- **Raw material:** ${parsed.rawestMaterial}`,
+          `- **Methods & tools:** ${parsed.methodsAndTools.join(', ')}`,
+          `- **Verification:** ${parsed.externalOracle}`,
+          '',
+          `**Sharpened Brief:** ${parsed.rewrittenBrief}`,
+        ].join('\n'),
+        meta: { phase: initiative.phase, turnId: turn.turnId, deepen: parsed, receipt: buildTurnReceipt(result, sessionId) },
+      });
+      return { analysis: parsed };
     });
-    this.hooks.onMessage?.(project.id, initiative.id, msg);
-    this.hooks.onInitiativeUpdated?.(project.id, initiative.id);
-    return { initiative: updated, analysis: parsed };
   }
 
   /** Run Cross-Family MIT Axiomatic Design Matrix + Simplicity Challenge Pass. */
@@ -1606,61 +1634,49 @@ export class StudioService {
             ? 'This challenge ran on the offline simulator, not a real model: it is NOT a cross-family gate.'
             : `Challenger fell back to the lead's own model family (${result.family}): this is NOT a cross-family gate. Configure a role from a different family.`,
         ];
-    const raw = extractJsonObject(result.text) as Record<string, unknown>;
-    const report = ChallengeReportSchema.parse({
-      ...raw,
-      warnings: [...warnings, ...(Array.isArray(raw.warnings) ? raw.warnings.filter((w): w is string => typeof w === 'string') : [])],
-      challengerProvider: result.provider,
-      challengerModel: result.model,
-      createdAt: new Date().toISOString(),
-    });
-
-    const updated = this.store.updateInitiative(initiative.id, {
-      status: 'challenged',
-      challenge: report,
-    })!;
-
-    // Surface serious coupling or assumptions straight to the Sacred Inbox
-    if (report.matrixType === 'coupled' || report.verdict === 'rethink') {
-      this.store.createInboxItem({
-        projectId: project.id,
-        kind: 'decision',
-        title: `Architecture Challenge: "${initiative.title}" (${report.matrixType})`,
-        body: `${report.summary}\n\nCoupling risks:\n${report.couplingRisks.map((c) => `- ${c}`).join('\n')}`,
-        entityType: 'initiative',
-        entityId: initiative.id,
-        options: [
-          { id: 'simplify', label: 'Apply recommended simplicity cuts', consequence: 'Revises spec to remove coupled modules before Build', recommended: true },
-          { id: 'proceed', label: 'Accept tradeoff & proceed anyway', consequence: 'Records explicit exception in Decision Log' },
-        ],
-        requestedBy: 'agent:architect',
+    const obsMeta = { kind: 'axiomatic_challenge', family: result.family, crossFamily };
+    let report: ChallengeReport;
+    try {
+      const raw = extractJsonObject(result.text) as Record<string, unknown>;
+      report = ChallengeReportSchema.parse({
+        ...raw,
+        warnings: [...warnings, ...(Array.isArray(raw.warnings) ? raw.warnings.filter((w): w is string => typeof w === 'string') : [])],
+        challengerProvider: result.provider,
+        challengerModel: result.model,
+        createdAt: new Date().toISOString(),
       });
-      this.hooks.onInboxUpdated?.(project.id);
+    } catch (err) {
+      this.recordCall(project.id, null, 'review', result, obsMeta); // it cost something all the same
+      throw err;
     }
-
-    this.store.recordObs({
-      projectId: project.id,
-      sessionId: null,
-      kind: 'review',
-      provider: result.provider,
-      model: result.model,
-      inputTokens: result.usage.inputTokens,
-      outputTokens: result.usage.outputTokens,
-      cacheReadTokens: result.usage.cacheReadTokens,
-      cacheWriteTokens: result.usage.cacheWriteTokens,
-      costUsd: result.usage.costUsd,
-      durationMs: result.durationMs,
-      meta: {
-        kind: 'axiomatic_challenge',
-        family: result.family,
-        crossFamily,
-        matrixType: report.matrixType,
-        findingsCount: report.couplingRisks.length + report.hiddenAssumptions.length + report.simplicityCuts.length,
-      },
+    this.recordCall(project.id, null, 'review', result, {
+      ...obsMeta,
+      matrixType: report.matrixType,
+      findingsCount: report.couplingRisks.length + report.hiddenAssumptions.length + report.simplicityCuts.length,
     });
 
-    this.hooks.onInitiativeUpdated?.(project.id, initiative.id);
-    return { initiative: updated, report };
+    return this.applyAnswer(initiative, () => {
+      this.store.updateInitiative(initiative.id, { status: 'challenged', challenge: report });
+
+      // Surface serious coupling or assumptions straight to the Sacred Inbox
+      if (report.matrixType === 'coupled' || report.verdict === 'rethink') {
+        this.store.createInboxItem({
+          projectId: project.id,
+          kind: 'decision',
+          title: `Architecture Challenge: "${initiative.title}" (${report.matrixType})`,
+          body: `${report.summary}\n\nCoupling risks:\n${report.couplingRisks.map((c) => `- ${c}`).join('\n')}`,
+          entityType: 'initiative',
+          entityId: initiative.id,
+          options: [
+            { id: 'simplify', label: 'Apply recommended simplicity cuts', consequence: 'Revises spec to remove coupled modules before Build', recommended: true },
+            { id: 'proceed', label: 'Accept tradeoff & proceed anyway', consequence: 'Records explicit exception in Decision Log' },
+          ],
+          requestedBy: 'agent:architect',
+        });
+        this.inboxChanged(project.id);
+      }
+      return { report };
+    });
   }
 
   /**
@@ -1668,29 +1684,27 @@ export class StudioService {
    * Build tasks (dependencies mapped, disabled ones dropped), the composed spec is locked and synced to
    * `.assembly-line/`, and the Verification is linked to every task. Explicit `tasksInput` still wins.
    *
-   * One initiative gets one task set: approving again (a retry, a second tab) returns the initiative's tasks
-   * and creates none. The whole transition is one unit of work, so a failed approval leaves nothing behind, in
-   * SQLite or in the repo.
+   * `revision` is the plan that was reviewed; any other is refused. One initiative gets one task set: approving
+   * again (a retry, a second tab) returns the initiative's tasks and creates none. The whole transition is one unit
+   * of work, so a failed approval leaves nothing behind, in SQLite or in the repo.
    */
-  approveInitiative(
-    initiativeId: string,
-    tasksInput?: Array<{ title: string; description?: string; track?: TaskTrack; acceptanceCriteria?: string[] }>,
-  ): { initiative: Initiative; tasks: Task[] } {
-    return this.blueprint.unit(() => this.approveInitiativeOnce(initiativeId, tasksInput));
+  approveInitiative(initiativeId: string, revision: string, tasksInput?: ApprovedTaskInput[]): { initiative: Initiative; tasks: Task[] } {
+    return this.blueprint.unit(() => {
+      const tasks = this.approveInitiativeOnce(initiativeId, revision, tasksInput);
+      return { initiative: this.store.getInitiative(initiativeId)!, tasks };
+    });
   }
 
-  private approveInitiativeOnce(
-    initiativeId: string,
-    tasksInput?: Array<{ title: string; description?: string; track?: TaskTrack; acceptanceCriteria?: string[] }>,
-  ): { initiative: Initiative; tasks: Task[] } {
+  private approveInitiativeOnce(initiativeId: string, revision: string, tasksInput?: ApprovedTaskInput[]): Task[] {
     const initiative = this.store.getInitiative(initiativeId);
     assert(initiative, 'INITIATIVE_NOT_FOUND', `Initiative ${initiativeId} not found`);
     const project = this.store.getProject(initiative.projectId)!;
     if (isApproved(initiative)) {
       assert(!tasksInput?.length, 'INITIATIVE_LOCKED', 'Initiative is already approved; add tasks in Plan instead');
-      return { initiative, tasks: this.store.listTasks(project.id).filter((t) => t.initiativeId === initiative.id) };
+      return this.store.listTasks(project.id).filter((t) => t.initiativeId === initiative.id);
     }
     this.assertPlanFree(initiativeId);
+    this.assertPlanSeen(initiative, revision);
     const draft = initiative.architectureDraft;
     const useDraft = !tasksInput?.length && draft !== null;
     const enabled = useDraft ? draft.proposedTasks.filter((t) => t.enabled) : [];
@@ -1698,17 +1712,12 @@ export class StudioService {
 
     // Lock the composed spec (current Verification, enabled modules, cut toggles) before syncing docs.
     if (useDraft) this.syncLivingSpec(project, initiative, draft);
-    const updated = this.store.updateInitiative(initiative.id, {
+    this.store.updateInitiative(initiative.id, {
       status: 'approved',
       phase: 'build',
       ...(useDraft ? { verificationOracle: draft.verification } : {}),
-    })!;
-
-    // Approve & sync any Blueprint docs tied to this initiative
-    const docs = this.store.listBlueprintDocs(project.id).filter((d) => d.initiativeId === initiative.id);
-    for (const doc of docs) {
-      this.blueprint.approve(doc.id);
-    }
+    });
+    for (const doc of this.store.listInitiativeDocs(initiative)) this.blueprint.approve(doc.id);
 
     if (useDraft) {
       const created = new Map<string, Task>();
@@ -1729,16 +1738,16 @@ export class StudioService {
         );
       }
       this.blueprint.afterCommit(() => this.hooks.onInitiativeUpdated?.(project.id, initiative.id));
-      return { initiative: updated, tasks: [...created.values()] };
+      return [...created.values()];
     }
 
-    const planned = tasksInput?.length
+    const planned: ApprovedTaskInput[] = tasksInput?.length
       ? tasksInput
       : [
           {
             title: initiative.title,
             description: initiative.scopeBrief?.summary || initiative.deepen?.rewrittenBrief || initiative.intent,
-            track: 'full' as TaskTrack,
+            track: 'full',
             acceptanceCriteria: [
               'Matches approved Blueprint intent with zero unrequested scope',
               initiative.verificationOracle || 'All project checks and tests pass',
@@ -1760,7 +1769,7 @@ export class StudioService {
     );
 
     this.blueprint.afterCommit(() => this.hooks.onInitiativeUpdated?.(project.id, initiative.id));
-    return { initiative: updated, tasks: createdTasks };
+    return createdTasks;
   }
 
   saveBlueprintDoc(input: SaveBlueprintInput): BlueprintDoc {
@@ -1793,5 +1802,9 @@ export class StudioService {
 
   importRepoBlueprints(projectId: string): BlueprintDoc[] {
     return this.blueprint.importRepo(projectId, (doc) => this.assertSpecFree(doc));
+  }
+
+  writeBlueprintFiles(projectId: string): void {
+    this.blueprint.writeFiles(projectId);
   }
 }

@@ -1,4 +1,5 @@
-import type { ArchitectureDraft, BlueprintDoc, ContextSnapshot, InboxItem, Initiative, MockupScreen, Project, SideChat, Task } from '#shared';
+import type { BlueprintDoc, ContextSnapshot, InboxItem, Initiative, MockupScreen, Project, SideChat, Task } from '#shared';
+import type { DraftEdit } from '../shell/planEdits.ts';
 import type { SubjectPanel, Surface } from './panelState.ts';
 
 /** The spaces that have a side panel. */
@@ -60,15 +61,13 @@ export interface PanelHost {
 
 export type UpdateSideChats = (projectId: string, change: (chats: SideChat[]) => SideChat[]) => void;
 
-export type ArchitecturePatch = Partial<Pick<ArchitectureDraft, 'verification' | 'proposedTasks' | 'simplicityCuts'>>;
-
 /** Studio's live plan state for its selected initiative: optimistic writes, decisions and the composer. */
 export interface StudioPlanHost {
   initiative: Initiative;
   /** This initiative's decisions, open and resolved. */
   decisions: InboxItem[];
   /** Absent while the plan must not change (its approval is in flight). */
-  onPatchDraft?: (patch: ArchitecturePatch) => void;
+  onEditDraft?: (edit: DraftEdit) => void;
   onResolveDecision: (id: string, optionId: string) => Promise<boolean>;
   onAskWhy: (text: string, target: 'pm' | 'architect') => void;
 }

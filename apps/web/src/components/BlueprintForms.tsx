@@ -1,11 +1,11 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { Check, CircleAlert, History } from 'lucide-react';
-import type { BlueprintDoc, BlueprintKind, BlueprintVersion } from '#shared';
+import { blueprintFile, isSingleDocKind, type BlueprintDoc, type BlueprintKind, type BlueprintVersion } from '#shared';
 import { api } from '../api.ts';
 import { DOC_KINDS } from '../shell/lists.ts';
 import { ActorLabel } from './BrandIcons.tsx';
 import { Modal, ModalFooter } from './Modal.tsx';
-import { Badge, Button, Field, Input, Notice, Select, Switch, Textarea } from './ui/index.ts';
+import { Badge, Button, Field, Input, Notice, Select, Switch, Textarea, cn, focusRing } from './ui/index.ts';
 
 /** Slugs become file names and URL keys: lowercase letters, digits and dashes, max 48 chars. */
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,47}$/;
@@ -56,12 +56,17 @@ function ErrorLine({ message }: { message: string | null }) {
 export function NewDocModal({
   open,
   projectId,
+  docs,
   onClose,
+  onOpenDoc,
   onCreated,
 }: {
   open: boolean;
   projectId: string;
+  /** The project's, to tell which of the kinds it has one of are there. */
+  docs: BlueprintDoc[];
   onClose: () => void;
+  onOpenDoc: (docId: string) => void;
   onCreated: (doc: BlueprintDoc) => void;
 }) {
   const [kind, setKind] = useState<BlueprintKind>('spec');
@@ -85,7 +90,14 @@ export function NewDocModal({
     }
   }, [open]);
 
-  const slugOk = SLUG_RE.test(slug);
+  /** The only document of its kind is named after it. */
+  const single = isSingleDocKind(kind);
+  const name = single ? kind : slug;
+  const slugOk = SLUG_RE.test(name);
+  const there = DOC_KINDS.flatMap((k) => {
+    const doc = isSingleDocKind(k.id) ? docs.find((d) => d.kind === k.id && d.slug === k.id) : undefined;
+    return doc ? [{ ...k, docId: doc.id }] : [];
+  });
 
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -97,7 +109,7 @@ export function NewDocModal({
     try {
       const res = await api.saveBlueprintDoc(projectId, {
         kind,
-        slug,
+        slug: name,
         title: title.trim(),
         content,
         summary: 'Created in Blueprint',
@@ -121,7 +133,10 @@ export function NewDocModal({
               aria-label="Kind"
               value={kind}
               onValueChange={setKind}
-              options={DOC_KINDS.map((k) => ({ value: k.id, label: k.label }))}
+              options={DOC_KINDS.map((k) => {
+                const exists = there.some((t) => t.id === k.id);
+                return { value: k.id, label: k.label, detail: exists ? 'Already exists' : undefined, disabled: exists };
+              })}
             />
           </Field>
           <Field label="Title">
@@ -136,17 +151,37 @@ export function NewDocModal({
             />
           </Field>
         </div>
-        <Field label="Slug" aside={`${kind}/${slug || '…'}.md`}>
-          <Input
-            mono
-            value={slug}
-            onChange={(e) => {
-              setSlug(e.target.value);
-              setSlugTouched(true);
-            }}
-            aria-invalid={(slug !== '' && !slugOk) || undefined}
-          />
-        </Field>
+        {there.length > 0 && (
+          <p className="flex flex-wrap items-baseline gap-x-2 gap-y-1 text-[11px] text-[var(--ink-3)]">
+            Already exists:
+            {there.map((k) => (
+              <button
+                key={k.id}
+                type="button"
+                className={cn('rounded-sm underline underline-offset-2 hover:text-[var(--ink)]', focusRing)}
+                onClick={() => {
+                  onClose();
+                  onOpenDoc(k.docId);
+                }}
+              >
+                {k.label}
+              </button>
+            ))}
+          </p>
+        )}
+        {!single && (
+          <Field label="Slug" aside={slug ? blueprintFile(kind, slug) : `${kind}/….md`}>
+            <Input
+              mono
+              value={slug}
+              onChange={(e) => {
+                setSlug(e.target.value);
+                setSlugTouched(true);
+              }}
+              aria-invalid={(slug !== '' && !slugOk) || undefined}
+            />
+          </Field>
+        )}
         <Field label="Content" aside="Markdown">
           <Textarea
             rows={10}

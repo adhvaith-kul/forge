@@ -52,8 +52,8 @@ export function UnsentMessage({
   onDiscard,
 }: {
   text: string;
-  /** `off` says why it cannot be done now. */
-  retry: { off: string | null; run: () => void };
+  /** `off` says why it cannot be done now; absent where there was no attempt. */
+  retry?: { off: string | null; run: () => void };
   edit: { off: string | null; run: () => void };
   onDiscard: () => void;
 }) {
@@ -71,7 +71,7 @@ export function UnsentMessage({
       </div>
       <div className="flex h-6 items-center gap-0.5 text-[11px]">
         <span className="mr-1 text-[var(--danger)]">Not sent</span>
-        {action('Retry', retry.off, retry.run)}
+        {retry && action('Retry', retry.off, retry.run)}
         {action('Edit', edit.off, edit.run)}
         {action('Discard', null, onDiscard)}
       </div>

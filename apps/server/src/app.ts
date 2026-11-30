@@ -13,12 +13,13 @@ import { GitHubClient, inspectRepo } from '#git';
 import { DefaultRuntimeRegistry, type RuntimeRegistry } from '#runtime';
 import {
   BlueprintKindSchema,
-  InitiativePlanPatchSchema,
+  InitiativePatchInputSchema,
   InvariantError,
   assert,
   MOCKUP_FRAME_CSP,
   MockupValidationError,
   PIPELINE_LIMITS,
+  PlanRevisionSchema,
   StudioMessageInputSchema,
   TaskTrackSchema,
   type ServerEvent,
@@ -83,6 +84,8 @@ const ApproveDocSchema = z.object({ version: z.number().int().positive().optiona
 
 const ApprovePlanSchema = z
   .object({
+    /** The plan that was reviewed. */
+    planRevision: PlanRevisionSchema,
     tasks: z
       .array(
         z.object({
@@ -353,8 +356,14 @@ export function createApp(opts: CreateAppOptions = {}) {
         ...(body.settings ?? {}),
       },
     });
-    // Auto-import existing .assembly-line/ Blueprint docs if present
-    studio.importRepoBlueprints(project.id);
+    try {
+      // Auto-import existing .assembly-line/ Blueprint docs if present
+      studio.importRepoBlueprints(project.id);
+    } catch (err) {
+      // Refused: there is no half-made project, so it can be asked for again.
+      store.deleteProject(project.id);
+      throw err;
+    }
     broadcast({ type: 'project.updated', projectId: project.id });
     return c.json({ project, inspection }, 201);
   });
@@ -420,8 +429,8 @@ export function createApp(opts: CreateAppOptions = {}) {
 
   app.patch('/api/initiatives/:id', async (c) => {
     if (!store.getInitiative(c.req.param('id'))) return c.json({ error: 'Initiative not found' }, 404);
-    const patch = InitiativePlanPatchSchema.parse(await c.req.json());
-    return c.json({ initiative: studio.updateInitiativePlan(c.req.param('id'), patch) });
+    const { planRevision, ...patch } = InitiativePatchInputSchema.parse(await c.req.json());
+    return c.json({ initiative: studio.updateInitiativePlan(c.req.param('id'), patch, planRevision) });
   });
 
   // Pipeline: each route is exactly one model call (Architecture: two only with secondOpinion: true).
@@ -452,18 +461,22 @@ export function createApp(opts: CreateAppOptions = {}) {
 
   app.post('/api/initiatives/:id/approve', async (c) => {
     const body = ApprovePlanSchema.parse(await optionalJson(c));
-    return c.json(studio.approveInitiative(c.req.param('id'), body.tasks));
+    return c.json(studio.approveInitiative(c.req.param('id'), body.planRevision, body.tasks));
   });
 
   // -------------------------------------------------------------------------
   // Blueprint Docs & Sandboxed Mockups
   // -------------------------------------------------------------------------
+  /** Approved files that are not in the repo yet. */
+  const pendingFiles = (projectId: string) => store.listQueuedBlueprintFiles(projectId).length;
+
   app.get('/api/projects/:id/blueprint', (c) => {
     const kindParam = c.req.query('kind');
     const kind = kindParam ? BlueprintKindSchema.parse(kindParam) : undefined;
     return c.json({
       docs: store.listBlueprintDocs(c.req.param('id'), kind),
       mockups: store.listMockups(c.req.param('id')),
+      pendingFiles: pendingFiles(c.req.param('id')),
     });
   });
 
@@ -493,6 +506,12 @@ export function createApp(opts: CreateAppOptions = {}) {
 
   app.post('/api/projects/:id/blueprint/import', (c) => {
     return c.json({ docs: studio.importRepoBlueprints(c.req.param('id')) });
+  });
+
+  app.post('/api/projects/:id/blueprint/write-files', (c) => {
+    const projectId = c.req.param('id');
+    studio.writeBlueprintFiles(projectId);
+    return c.json({ pendingFiles: pendingFiles(projectId) });
   });
 
   app.get('/api/projects/:id/blueprint/search', (c) => {

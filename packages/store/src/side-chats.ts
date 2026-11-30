@@ -1,5 +1,5 @@
 import { NEW_SIDE_CHAT_TITLE, SIDE_CHAT_LIMITS, assert, type SideChat, type SideChatMessage, type SideChatRole } from '#shared';
-import { newId, nowIso, tx, type Db } from './db.ts';
+import { laterThan, newId, nowIso, tx, type Db } from './db.ts';
 
 type Row = Record<string, any>;
 
@@ -77,8 +77,7 @@ export class SideChatStore {
 
   /** When a chat changes now: always later than its last change, so any two of its records have an order. */
   private changedAt(chat: SideChat): string {
-    const now = nowIso();
-    return now > chat.updatedAt ? now : new Date(Date.parse(chat.updatedAt) + 1).toISOString();
+    return laterThan(chat.updatedAt);
   }
 
   messages(id: string): SideChatMessage[] {
