@@ -2,14 +2,15 @@ import dns from 'node:dns/promises';
 import net from 'node:net';
 import type { ContextEngine } from '#context';
 import { execBin } from '#git';
-import type { VerificationResult } from '#shared';
+import { PREVIEW_PORT_TOKEN, type VerificationResult } from '#shared';
 
 /**
  * Parse a command string into argv without ever invoking a shell. Whitespace separates tokens;
  * '…' and "…" group a literal argument. Shell operators/grouping are rejected outside quotes, and
- * `$`, backticks and backslashes (interpolation/escapes) are rejected everywhere.
+ * `$`, backticks and backslashes (interpolation/escapes) are rejected everywhere. `allowPortToken` accepts the
+ * exact text `{port}` (and no other braces) outside quotes.
  */
-export function splitCommandSafe(command: string): string[] {
+export function splitCommandSafe(command: string, opts: { allowPortToken?: boolean } = {}): string[] {
   if (/[$`\\\n\r]/.test(command)) {
     throw new Error(`Command "${command}" contains interpolation, escapes or newlines. Use plain executable + arguments.`);
   }
@@ -17,7 +18,8 @@ export function splitCommandSafe(command: string): string[] {
   let current = '';
   let started = false;
   let quote: '"' | "'" | null = null;
-  for (const ch of command) {
+  for (let i = 0; i < command.length; i++) {
+    const ch = command[i]!;
     if (quote) {
       if (ch === quote) quote = null;
       else current += ch;
@@ -28,6 +30,10 @@ export function splitCommandSafe(command: string): string[] {
       if (started || current) argv.push(current);
       current = '';
       started = false;
+    } else if (opts.allowPortToken === true && command.startsWith(PREVIEW_PORT_TOKEN, i)) {
+      current += PREVIEW_PORT_TOKEN;
+      started = true;
+      i += PREVIEW_PORT_TOKEN.length - 1;
     } else if (/[;&|<>(){}]/.test(ch)) {
       throw new Error(`Command "${command}" contains shell metacharacters. Use plain executable + arguments.`);
     } else {

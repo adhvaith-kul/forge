@@ -6,6 +6,7 @@ export {
   createTaskWorktree,
   removeTaskWorktree,
   resolveTaskWorktreePath,
+  existingTaskWorktree,
   getMergeBase,
   revParse,
   mergeBranchLocally,
@@ -13,6 +14,7 @@ export {
   getChangedFiles,
   getUnifiedDiff,
   getBranchDiffFiles,
+  getCommitDiffFiles,
   parseUnifiedDiff,
   type DiffFileEntry,
   commitWorktreeChanges,
@@ -30,3 +32,4 @@ export {
   readRepoBlueprintFiles,
 } from './blueprint-sync.ts';
 export { assertRealPathInside, assertSafeRelativeDir, isWithin, realpathOfPossiblyMissing } from './paths.ts';
+export { excerptOf, patchLines, type PatchLines } from './diff-lines.ts';

@@ -38,6 +38,16 @@ export function resolveTaskWorktreePath(repoPath: string, worktreePath: string):
   return resolved;
 }
 
+/**
+ * The task's worktree when it is on disk, proved like {@link resolveTaskWorktreePath}; null when the task has
+ * none or it is gone. A path that fails the proof throws.
+ */
+export function existingTaskWorktree(repoPath: string, worktreePath: string | null): string | null {
+  if (worktreePath === null || !fs.existsSync(repoPath)) return null;
+  const resolved = resolveTaskWorktreePath(repoPath, worktreePath);
+  return fs.statSync(resolved, { throwIfNoEntry: false })?.isDirectory() ? resolved : null;
+}
+
 /** Keep task worktrees out of the founder's `git status` (they live inside the primary checkout). */
 async function excludeWorktreesDir(realRepo: string): Promise<void> {
   const res = await git(['rev-parse', '--git-path', 'info/exclude'], { cwd: realRepo });
@@ -241,8 +251,9 @@ export function parseUnifiedDiff(diff: string, maxBytes = MAX_DIFF_FILES_BYTES):
     const lines = chunk.split('\n');
     const header = /^diff --git a\/(.+?) b\/(.+)$/.exec(lines[0] ?? '');
     if (!header) continue;
-    const newPath = lines.find((l) => l.startsWith('+++ b/'))?.slice('+++ b/'.length);
-    const oldPath = lines.find((l) => l.startsWith('--- a/'))?.slice('--- a/'.length);
+    // git ends these lines with a tab when the path contains a space.
+    const newPath = lines.find((l) => l.startsWith('+++ b/'))?.slice('+++ b/'.length).replace(/\t$/, '');
+    const oldPath = lines.find((l) => l.startsWith('--- a/'))?.slice('--- a/'.length).replace(/\t$/, '');
     const filePath = newPath ?? oldPath ?? header[2]!;
     let additions = 0;
     let deletions = 0;
@@ -262,6 +273,29 @@ export function parseUnifiedDiff(diff: string, maxBytes = MAX_DIFF_FILES_BYTES):
   return entries;
 }
 
+/** Fixed options, so a user's git config (colours, prefixes, external diff tools) cannot change the output. */
+const DIFF_ARGS = [
+  '-c',
+  'core.quotePath=false',
+  'diff',
+  '--no-color',
+  '--no-ext-diff',
+  '--no-textconv',
+  '--src-prefix=a/',
+  '--dst-prefix=b/',
+  '--unified=3',
+] as const;
+
+/** Per-file diff of exactly `base...head` (what `head` adds since the merge base). Never the working tree. */
+export async function getCommitDiffFiles(repoPath: string, base: string, head: string): Promise<DiffFileEntry[]> {
+  assertNonEmpty(base, 'GIT_DIFF_REF', 'base is required');
+  assertNonEmpty(head, 'GIT_DIFF_REF', 'head is required');
+  assert(!base.startsWith('-') && !head.startsWith('-'), 'GIT_DIFF_REF', 'Refs may not start with "-"');
+  const res = await execBin('git', [...DIFF_ARGS, `${base}...${head}`, '--'], { cwd: repoPath });
+  assert(res.code === 0, 'GIT_DIFF_FAILED', `Cannot read the diff ${base}...${head.slice(0, 7)}: ${res.stderr.trim() || 'it is too large'}`);
+  return parseUnifiedDiff(res.stdout);
+}
+
 /**
  * Structured per-file diff of `headRef` against `baseBranch` (three-dot: changes on head since the merge base).
  * Falls back to the working tree's uncommitted changes when the committed range is empty.
@@ -270,9 +304,9 @@ export async function getBranchDiffFiles(repoPath: string, baseBranch: string, h
   assertNonEmpty(baseBranch, 'GIT_DIFF_REF', 'baseBranch is required');
   assertNonEmpty(headRef, 'GIT_DIFF_REF', 'headRef is required');
   assert(!baseBranch.startsWith('-') && !headRef.startsWith('-'), 'GIT_DIFF_REF', 'Refs may not start with "-"');
-  const committed = await execBin('git', ['diff', '--unified=3', `${baseBranch}...${headRef}`], { cwd: repoPath });
+  const committed = await execBin('git', [...DIFF_ARGS, `${baseBranch}...${headRef}`, '--'], { cwd: repoPath });
   if (committed.code === 0 && committed.stdout.trim()) return parseUnifiedDiff(committed.stdout);
-  const working = await execBin('git', ['diff', '--unified=3', 'HEAD'], { cwd: repoPath });
+  const working = await execBin('git', [...DIFF_ARGS, 'HEAD', '--'], { cwd: repoPath });
   return working.code === 0 ? parseUnifiedDiff(working.stdout) : [];
 }
 

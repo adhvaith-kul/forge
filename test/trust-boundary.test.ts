@@ -15,11 +15,49 @@ test('Trust boundary: pure Host/Origin rules', () => {
   for (const bad of [undefined, '', 'evil.com', 'evil.com:4317', '127.0.0.1.evil.com', 'localhost@evil.com', '10.0.0.5:4317', 'localhost/x']) {
     assert.equal(isAllowedHostHeader(bad, policy), false, String(bad));
   }
-  assert.equal(isAllowedOrigin(undefined, policy), true);
-  assert.equal(isAllowedOrigin('http://localhost:5173', policy), true);
-  assert.equal(isAllowedOrigin('http://studio.lan:4317', policy), true);
-  for (const bad of ['null', 'http://evil.com', 'https://localhost.evil.com', 'file:///etc/passwd', 'not a url']) {
-    assert.equal(isAllowedOrigin(bad, policy), false, bad);
+  // Absent Origin: a non-browser client.
+  assert.equal(isAllowedOrigin(undefined, 'localhost:4317', policy), true);
+  // Present: exactly the host and port the request was sent to.
+  for (const [origin, host] of [
+    ['http://localhost:5173', 'localhost:5173'],
+    ['http://127.0.0.1:4317', '127.0.0.1:4317'],
+    ['http://[::1]:4317', '[::1]:4317'],
+    ['http://studio.lan:4317', 'STUDIO.lan:4317'],
+    ['http://localhost', 'localhost:80'],
+    ['http://localhost:80', 'localhost'],
+    ['https://studio.lan', 'studio.lan:443'],
+  ] as const) {
+    assert.equal(isAllowedOrigin(origin, host, policy), true, `${origin} → ${host}`);
+  }
+  for (const [origin, host] of [
+    ['http://localhost:4318', 'localhost:4317'],
+    ['http://127.0.0.1:4318', '127.0.0.1:4317'],
+    ['http://localhost', 'localhost:4317'],
+    ['http://localhost:4317', 'localhost'],
+    // Same machine under another name is another origin.
+    ['http://localhost:4317', '127.0.0.1:4317'],
+    ['http://[::1]:4317', '127.0.0.1:4317'],
+    ['http://studio.lan:4318', 'studio.lan:4317'],
+    ['http://studio.lan:4317', 'localhost:4317'],
+    // Matching a Host that is itself not allowed proves nothing.
+    ['http://evil.com', 'evil.com'],
+    ['http://localhost:4317', undefined],
+    ['http://localhost:4317', ''],
+  ] as const) {
+    assert.equal(isAllowedOrigin(origin, host, policy), false, `${origin} → ${host}`);
+  }
+  for (const bad of ['null', 'http://evil.com', 'https://localhost.evil.com', 'file:///etc/passwd', 'not a url', '']) {
+    assert.equal(isAllowedOrigin(bad, 'localhost:4317', policy), false, bad);
+  }
+
+  // Extra origins are exact, scheme included.
+  const extra = createTrustPolicy([], ['http://localhost:5173/', ' https://tools.example ']);
+  assert.equal(isAllowedOrigin('http://localhost:5173', '127.0.0.1:4317', extra), true);
+  assert.equal(isAllowedOrigin('https://tools.example', '127.0.0.1:4317', extra), true);
+  assert.equal(isAllowedOrigin('http://tools.example', '127.0.0.1:4317', extra), false);
+  assert.equal(isAllowedOrigin('http://localhost:5174', '127.0.0.1:4317', extra), false);
+  for (const bad of ['localhost:5173', '*', 'http://x/path', 'ftp://x', 'null']) {
+    assert.throws(() => createTrustPolicy([], [bad]), /Allowed origin/, bad);
   }
 });
 
@@ -45,7 +83,24 @@ test('Trust boundary: HTTP rejects foreign Host and cross-origin requests, and n
   assert.equal((await app.request('/api/health', { headers: { Origin: 'null' } })).status, 403);
   assert.equal(store.listTasks(project.id).length, 0);
 
-  // Same-origin (and Vite dev-proxy) requests work.
+  // A page on another loopback port (e.g. an app preview) is another origin.
+  for (const [host, origin] of [
+    ['localhost:4317', 'http://localhost:49152'],
+    ['127.0.0.1:4317', 'http://127.0.0.1:49152'],
+    ['127.0.0.1:4317', 'http://localhost:4317'],
+  ] as const) {
+    for (const method of ['GET', 'POST']) {
+      const res = await app.request(`/api/projects/${project.id}/tasks`, {
+        method,
+        headers: { Host: host, Origin: origin, 'Content-Type': 'application/json' },
+        ...(method === 'POST' ? { body: JSON.stringify({ title: 'pwned' }) } : {}),
+      });
+      assert.equal(res.status, 403, `${method} ${origin} → ${host}`);
+    }
+  }
+  assert.equal(store.listTasks(project.id).length, 0);
+
+  // Same-origin requests work.
   const ok = await app.request(`/api/projects/${project.id}/tasks`, {
     method: 'POST',
     headers: { Host: 'localhost:5173', Origin: 'http://localhost:5173', 'Content-Type': 'application/json' },
@@ -91,6 +146,10 @@ test('Trust boundary: WebSocket upgrades require /ws, an allowed Host and a same
       });
 
     assert.equal(await connect('/ws', { Origin: `http://127.0.0.1:${port}` }), 'open');
+    // Another loopback port, and this port under another name, are other origins.
+    assert.equal(await connect('/ws', { Origin: `http://127.0.0.1:${port === 65535 ? port - 1 : port + 1}` }), 403);
+    assert.equal(await connect('/ws', { Origin: 'http://127.0.0.1' }), 403);
+    assert.equal(await connect('/ws', { Origin: `http://localhost:${port}` }), 403);
     assert.equal(await connect('/ws', {}), 'open'); // non-browser client, no Origin
     assert.equal(await connect('/ws', { Origin: 'https://evil.example' }), 403);
     assert.equal(await connect('/ws', { Origin: 'null' }), 403);
