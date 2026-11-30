@@ -152,6 +152,32 @@ CREATE VIRTUAL TABLE IF NOT EXISTS studio_messages_fts USING fts5(
   text
 );
 
+-- Questions to one role beside an initiative's thread. "title" is empty until the first question names it.
+CREATE TABLE IF NOT EXISTS side_chats (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  initiative_id TEXT NOT NULL REFERENCES initiatives(id) ON DELETE CASCADE,
+  role TEXT NOT NULL,
+  title TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS side_chat_messages (
+  id TEXT PRIMARY KEY,
+  side_chat_id TEXT NOT NULL REFERENCES side_chats(id) ON DELETE CASCADE,
+  seq INTEGER NOT NULL,
+  author_kind TEXT NOT NULL,
+  author_id TEXT NOT NULL,
+  author_name TEXT NOT NULL,
+  provider TEXT,
+  model TEXT,
+  text TEXT NOT NULL,
+  meta_json TEXT NOT NULL DEFAULT '{}',
+  created_at TEXT NOT NULL,
+  UNIQUE(side_chat_id, seq)
+);
+
 CREATE TABLE IF NOT EXISTS tasks (
   id TEXT PRIMARY KEY,
   project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
@@ -302,10 +328,36 @@ CREATE TABLE IF NOT EXISTS review_comments (
   updated_at TEXT NOT NULL
 );
 
+-- The diff of a commit pair, rendered once. Nothing ever changes a row.
+CREATE TABLE IF NOT EXISTS diff_pairs (
+  id INTEGER PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  base_sha TEXT NOT NULL,
+  head_sha TEXT NOT NULL,
+  truncated INTEGER NOT NULL,
+  created_at TEXT NOT NULL,
+  UNIQUE(project_id, base_sha, head_sha)
+);
+
+CREATE TABLE IF NOT EXISTS diff_files (
+  pair_id INTEGER NOT NULL REFERENCES diff_pairs(id) ON DELETE CASCADE,
+  position INTEGER NOT NULL,
+  path TEXT NOT NULL,
+  old_path TEXT,
+  status TEXT NOT NULL,
+  additions INTEGER NOT NULL,
+  deletions INTEGER NOT NULL,
+  is_binary INTEGER NOT NULL,
+  too_large INTEGER NOT NULL,
+  patch BLOB NOT NULL,
+  PRIMARY KEY (pair_id, position)
+);
+
 CREATE INDEX IF NOT EXISTS idx_review_comments_task ON review_comments(task_id, status);
 CREATE INDEX IF NOT EXISTS idx_blueprint_project ON blueprint_docs(project_id, kind);
 CREATE INDEX IF NOT EXISTS idx_initiatives_project ON initiatives(project_id, updated_at);
 CREATE INDEX IF NOT EXISTS idx_studio_messages_init ON studio_messages(initiative_id, seq);
+CREATE INDEX IF NOT EXISTS idx_side_chats_project ON side_chats(project_id, updated_at);
 CREATE INDEX IF NOT EXISTS idx_tasks_project ON tasks(project_id, status);
 CREATE INDEX IF NOT EXISTS idx_inbox_project ON inbox_items(project_id, status);
 CREATE INDEX IF NOT EXISTS idx_context_items_session ON context_items(session_id, epoch, pruned);

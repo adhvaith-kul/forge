@@ -1,15 +1,15 @@
-import type { ArchitectureDraft, BlueprintDoc, ContextSnapshot, InboxItem, Initiative, MockupScreen, Project, Task } from '#shared';
+import type { ArchitectureDraft, BlueprintDoc, ContextSnapshot, InboxItem, Initiative, MockupScreen, Project, SideChat, Task } from '#shared';
 import type { SubjectPanel, Surface } from './panelState.ts';
 
 /** The spaces that have a side panel. */
-export type PanelSpace = 'studio' | 'build' | 'inbox';
+export type PanelSpace = 'studio' | 'build' | 'inbox' | 'blueprint';
 
-/** What a panel belongs to: the selected initiative, task or Inbox item. */
+/** What a panel belongs to: the selected initiative, task or Inbox item, or the project's Blueprint. */
 export interface PanelSubject {
   space: PanelSpace;
-  /** `initiative:<id>`, `task:<id>` or `inbox:<id>`. */
+  /** `initiative:<id>`, `task:<id>`, `inbox:<id>` or `blueprint`. */
   key: string;
-  /** The initiative, task or Inbox item id. */
+  /** The initiative, task, Inbox item or (Blueprint) project id. */
   entityId: string;
 }
 
@@ -23,6 +23,8 @@ export interface PanelData {
   /** Open Inbox items. */
   inbox: InboxItem[];
   sessions: ContextSnapshot[];
+  /** Every initiative's side chats, last used first. */
+  sideChats: SideChat[];
 }
 
 /** The panel of the current subject plus its actions (each one applies a `panelState` function). */
@@ -42,9 +44,21 @@ export interface PanelHandle {
 export interface PanelHost {
   handle: PanelHandle;
   data: PanelData;
-  /** Goes to Blueprint with this selection (`doc:<id>` / `mockup:<id>`). */
+  /**
+   * Goes to Blueprint with this selection (`doc:<id>` / `mockup:<id>`). From Blueprint's own panel it swaps: what
+   * the main column showed takes the tab's place.
+   */
   openInBlueprint: (selection: string) => void;
+  /** Blueprint: what its main column shows (`doc:<id>` / `mockup:<id>`); null elsewhere. */
+  mainSelection: string | null;
+  /** A change this client made to a project's side chats, shown before the next load. */
+  updateSideChats: UpdateSideChats;
+  /** The panel fills the main column's place (xl and up). */
+  maximized: boolean;
+  setMaximized: (maximized: boolean) => void;
 }
+
+export type UpdateSideChats = (projectId: string, change: (chats: SideChat[]) => SideChat[]) => void;
 
 export type ArchitecturePatch = Partial<Pick<ArchitectureDraft, 'verification' | 'proposedTasks' | 'simplicityCuts'>>;
 
@@ -67,6 +81,8 @@ export interface PanelContext {
   /** Opens a surface in this panel (links inside surfaces). */
   open: (surface: Surface) => void;
   openInBlueprint: (selection: string) => void;
+  mainSelection: string | null;
+  updateSideChats: UpdateSideChats;
   /** Set in Studio: its plan surfaces edit through it. Elsewhere plan surfaces are read-only. */
   plan: StudioPlanHost | null;
 }

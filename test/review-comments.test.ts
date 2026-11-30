@@ -3,7 +3,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { createTaskWorktree, excerptOf, execBin, getChangedFiles, getCommitDiffFiles, initRepo, parseUnifiedDiff, patchLines } from '#git';
+import { BuildOrchestrator } from '#build';
+import { ContextEngine } from '#context';
+import { createTaskWorktree, excerptOf, execBin, initRepo, parseUnifiedDiff, patchLines, renderCommitDiff } from '#git';
 import { DefaultRuntimeRegistry, type RuntimeRegistry, type RuntimeTurnRequest } from '#runtime';
 import { REVIEW_COMMENT_LIMITS, TaskEventSchema, reviewCommentLine, type ReviewComment, type Task, type TaskEvent } from '#shared';
 import { createApp } from '../apps/server/src/app.ts';
@@ -94,7 +96,7 @@ async function fixture(worker?: (req: RuntimeTurnRequest) => Promise<void> | voi
   const feedbackOf = (i: number) => workerCalls[i]!.messages.at(-1)!.content.split('## Feedback From The Previous Attempt (address every point)\n')[1];
   const events = (kind: TaskEvent['kind']) => store.taskEvents.page(taskId).events.filter((e) => e.kind === kind);
   return {
-    repo, wt, headSha, instance, store, app, build, project, taskId, send, shown, comment, signoff, idle, workerCalls, feedbackOf, events, state,
+    repo, wt, headSha, instance, runtime, store, app, build, project, taskId, send, shown, comment, signoff, idle, workerCalls, feedbackOf, events, state,
     task: () => store.getTask(taskId) as Task,
     requestChanges: (body?: unknown) => send('POST', `/api/tasks/${taskId}/request-changes`, body),
     close: async () => {
@@ -150,7 +152,7 @@ test('patch lines: a hunk ends where its header says', () => {
 test('comments: lines are proved against the task commit\'s diff and their exact text is kept', async () => {
   const f = await fixture();
   try {
-    const files = await getCommitDiffFiles(f.repo, f.wt.baseSha, f.headSha);
+    const { files } = await renderCommitDiff(f.repo, { baseSha: f.wt.baseSha, headSha: f.headSha });
     assert.deepEqual(files.map((x) => x.path), ['a.txt', 'my file.txt']);
 
     const c = await f.comment({ lineStart: 19, lineEnd: 21 });
@@ -392,28 +394,28 @@ test('file names appear as they are, in the diff, in the changed files, and in c
     const expected = [...names, 'em"pty\n', 'bin\té', 'mo\tved é.txt', 'a.txt', '+++ b'].sort();
     const { files } = (await (await f.app.request(`/api/tasks/${f.taskId}/diff`)).json()) as Diff;
     assert.deepEqual(files.map((x) => x.path).sort(), expected);
-    assert.deepEqual(await getChangedFiles(worktreePath, baseSha), expected);
     // The user's own quoting preference changes nothing.
     for (const quote of ['true', 'false']) {
       await git(f.repo, 'config', 'core.quotePath', quote);
-      assert.deepEqual((await getCommitDiffFiles(f.repo, baseSha, headSha)).map((x) => x.path).sort(), expected, `core.quotePath=${quote}`);
-      assert.deepEqual(await getChangedFiles(worktreePath, baseSha), expected);
+      assert.deepEqual((await renderCommitDiff(f.repo, { baseSha, headSha })).files.map((x) => x.path).sort(), expected, `core.quotePath=${quote}`);
     }
     for (const name of names) {
       const c = await f.comment({ file: name, lineStart: 1, lineEnd: 1, body: name });
       assert.deepEqual([c.file, c.excerpt], [name, `in ${JSON.stringify(name)}\rdiff --git a/fake b/fake`]);
     }
     assert.equal((await f.comment({ file: 'a.txt', side: 'deletions', lineStart: 1, lineEnd: 1 })).excerpt, 'line 1');
-    // Untracked files have their real names too.
-    fs.writeFileSync(path.join(worktreePath, 'un\ttracked é'), '');
-    assert.ok((await getChangedFiles(worktreePath, baseSha)).includes('un\ttracked é'));
+    // The changed files of a run have their real names too.
+    f.state.worker = (req) => fs.writeFileSync(path.join(req.cwd!, 'un\ttracked é'), '');
+    f.store.updateTask(f.taskId, { status: 'ready' });
+    await f.build.runTask(f.taskId);
+    assert.ok(f.task().changedFiles.includes('un\ttracked é') && f.task().changedFiles.includes('new\nline'));
   } finally {
     await f.close();
   }
 });
 
 test('git\'s quoting is decoded byte by byte', () => {
-  const pathOf = (header: string) => parseUnifiedDiff(`${header}\n`).map((x) => x.path);
+  const pathOf = (header: string) => parseUnifiedDiff(`${header}\n`).files.map((x) => x.path);
   assert.deepEqual(pathOf('diff --git "a/\\303\\274\\t\\"\\\\.txt" "b/\\303\\274\\t\\"\\\\.txt"\nnew file mode 100644'), ['ü\t"\\.txt']);
   assert.deepEqual(pathOf('diff --git a/a b/b "b/z\\n"\nsimilarity index 100%\nrename from a b/b\nrename to "z\\n\\360\\237\\230\\200"'), ['z\n😀']);
   assert.deepEqual(pathOf('diff --git "a/q\\a\\b\\f\\v\\r\\177" "b/q\\a\\b\\f\\v\\r\\177"\n--- "a/q\\a\\b\\f\\v\\r\\177"\n+++ /dev/null\n@@ -1 +0,0 @@\n-x'), ['q\u0007\b\f\v\r\u007f']);
@@ -464,7 +466,9 @@ test('comments: edit, resolve, reopen and delete follow the status rules', async
     assert.equal((await patch({ status: 'open' })).status, 200);
 
     f.store.comments.markSent([c.id], 3);
-    assert.deepEqual([status().status, status().sentRun], ['sent', 3]);
+    assert.deepEqual([status().status, status().sentRun, status().firstSentRun], ['sent', 3, null], 'not confirmed yet');
+    f.store.comments.confirmSent([c.id], 3);
+    assert.equal(status().firstSentRun, 3);
     assert.equal((await patch({ body: 'x' })).status, 409);
     assert.equal((await patch({ status: 'open' })).status, 409);
     assert.equal((await f.send('DELETE', `/api/comments/${c.id}`)).status, 409);
@@ -480,10 +484,13 @@ test('comments: edit, resolve, reopen and delete follow the status rules', async
     }
     assert.equal((await patch({ status: 'resolved' })).status, 200);
     assert.equal((await patch({ status: 'open' })).status, 200);
-    f.store.comments.markSent([c.id], 7);
+    const before = f.store.comments.markSent([c.id], 7);
     assert.deepEqual([status().status, status().body, status().sentRun, status().firstSentRun], ['sent', 'edited', 7, 3]);
-    f.store.comments.unmarkSent([c.id], 7);
-    assert.deepEqual([status().status, status().firstSentRun], ['open', 3], 'a later un-send does not undo the first send');
+    f.store.comments.returnSent(before);
+    assert.deepEqual([status().status, status().sentRun, status().firstSentRun], ['open', null, 3], 'what run 3 sent stays sent');
+    f.store.comments.markSent([c.id], 8);
+    f.store.comments.confirmSent([c.id], 8);
+    assert.equal(status().firstSentRun, 3, 'the first run stays the first');
     f.store.comments.update(c.id, { status: 'resolved' });
 
     // One that was never sent can be deleted.
@@ -492,18 +499,17 @@ test('comments: edit, resolve, reopen and delete follow the status rules', async
     assert.equal((await f.send('DELETE', `/api/comments/${unsent.id}`)).status, 404);
     assert.equal((await patch({ body: 'x' }, unsent.id)).status, 404);
 
-    // Rolling back a send touches only what that run sent and is still sent.
+    // Returning a send gives every comment exactly the status and run it had; one resolved meanwhile stays resolved.
     const [x, y, z] = [await f.comment({ body: 'x' }), await f.comment({ body: 'y' }), await f.comment({ body: 'z' })];
+    const bodies = () => f.store.comments.list(f.taskId).slice(1).map((k) => [k.body, k.status, k.sentRun, k.firstSentRun]);
     f.store.comments.markSent([x.id, y.id], 5);
-    f.store.comments.markSent([z.id], 6);
+    f.store.comments.confirmSent([x.id, y.id], 5);
+    const sent = f.store.comments.markSent([x.id, y.id, z.id], 6, 5);
+    assert.deepEqual(sent, [{ id: x.id, status: 'sent', sentRun: 5 }, { id: y.id, status: 'sent', sentRun: 5 }, { id: z.id, status: 'open', sentRun: null }]);
     f.store.comments.update(y.id, { status: 'resolved' });
-    f.store.comments.unmarkSent([x.id, y.id, z.id], 5);
-    assert.deepEqual(f.store.comments.list(f.taskId).slice(1).map((k) => [k.body, k.status, k.sentRun, k.firstSentRun]), [
-      ['x', 'open', null, null],
-      ['y', 'resolved', 5, null],
-      ['z', 'sent', 6, 6],
-    ]);
-    assert.equal((await patch({ body: 'x, edited' }, x.id)).status, 200, 'what never reached a worker can be edited');
+    f.store.comments.returnSent(sent);
+    assert.deepEqual(bodies(), [['x', 'sent', 5, 5], ['y', 'resolved', 5, 5], ['z', 'open', null, null]]);
+    assert.equal((await patch({ body: 'z, edited' }, z.id)).status, 200, 'what never reached a worker can be edited');
   } finally {
     await f.close();
   }
@@ -803,7 +809,7 @@ test('feedback is owed until a worker finishes a turn with it: a plain run sends
     assert.equal((await f.send('POST', `/api/tasks/${f.taskId}/run`)).status, 202);
     await f.idle();
     assert.ok(f.feedbackOf(1)!.startsWith(first) && f.feedbackOf(1)!.includes('written later'));
-    assert.deepEqual(f.store.comments.list(f.taskId).map((x) => x.status), ['open', 'open'], 'that worker never started');
+    assert.deepEqual(f.store.comments.list(f.taskId).map((x) => [x.status, x.sentRun]), [['sent', 1], ['open', null]], 'that worker never started: as before');
 
     f.state.worker = undefined;
     assert.equal((await f.send('POST', `/api/tasks/${f.taskId}/run`)).status, 202);
@@ -866,7 +872,8 @@ test('feedback history: what was sent, for which request, and what came back is 
     const runThree = [...runTwo, [3, 'feedback_sent', sent([a.id, b.id])], [3, 'feedback_returned', { requestRun: 1 }]];
     assert.deepEqual(history(), runThree);
     for (const id of [a.id, b.id]) {
-      assert.deepEqual([f.store.comments.get(id)!.status, f.store.comments.get(id)!.firstSentRun], ['open', 2]);
+      const { status, sentRun, firstSentRun } = f.store.comments.get(id)!;
+      assert.deepEqual([status, sentRun, firstSentRun], ['sent', 2, 2]);
       assert.equal((await f.send('PATCH', `/api/comments/${id}`, { body: 'rewritten' })).status, 409);
       assert.equal((await f.send('DELETE', `/api/comments/${id}`)).status, 409);
     }
@@ -897,6 +904,196 @@ test('feedback history: what was sent, for which request, and what came back is 
     await f.idle();
     assert.deepEqual(history().at(-1), [7, 'feedback_sent', { requestRun: 7, inboxId: blocker.id, hasNote: false, commentIds: [] }]);
     for (const e of f.store.taskEvents.page(f.taskId).events) TaskEventSchema.parse(e);
+  } finally {
+    await f.close();
+  }
+});
+
+/** A worker that waits inside its turn: `entered` when it has its feedback, `end` lets the turn go on (or fail). */
+function heldWorker() {
+  let enter!: (req: RuntimeTurnRequest) => void;
+  let end!: (err?: Error) => void;
+  const entered = new Promise<RuntimeTurnRequest>((r) => (enter = r));
+  const gate = new Promise<void>((resolve, reject) => (end = (err) => (err ? reject(err) : resolve())));
+  gate.catch(() => {});
+  return { entered, end, worker: (req: RuntimeTurnRequest) => (enter(req), gate) };
+}
+
+for (const [what, act] of [
+  ['text', (req: RuntimeTurnRequest) => req.onTextDelta!('Looking')],
+  ['a tool event', (req: RuntimeTurnRequest) => req.onToolEvent!({ phase: 'start', name: 'read_file' })],
+] as const) {
+  test(`a send is pending until the worker shows activity (${what}); pending comments cannot be edited or deleted`, async () => {
+    const f = await fixture();
+    const held = heldWorker();
+    try {
+      f.signoff();
+      const c = await f.comment();
+      f.state.worker = held.worker;
+      await f.requestChanges({ note: 'n' });
+      const req = await held.entered;
+      const now = () => f.store.comments.get(c.id)!;
+      const refused = async (when: string) => {
+        for (const res of [await f.send('PATCH', `/api/comments/${c.id}`, { body: 'changed' }), await f.send('DELETE', `/api/comments/${c.id}`)]) {
+          assert.deepEqual([res.status, await codeOf(res)], [409, 'COMMENT_NOT_OPEN'], when);
+        }
+        assert.equal(now().body, 'fix');
+      };
+      assert.deepEqual([now().status, now().sentRun, now().firstSentRun], ['sent', 1, null]);
+      await refused('pending');
+      // Not by way of resolving and reopening it either.
+      for (const status of ['resolved', 'open']) assert.equal((await f.send('PATCH', `/api/comments/${c.id}`, { status })).status, 200);
+      assert.equal(now().status, 'open');
+      await refused('pending and reopened');
+      req.onTextDelta!('');
+      assert.equal(now().firstSentRun, null, 'an empty text is no activity');
+
+      act(req);
+      assert.equal(now().firstSentRun, 1);
+      assert.equal(f.store.getOwedFeedback(f.taskId)!.pending, null);
+      await refused('sent');
+      held.end(new Error('lost connection'));
+      await f.idle();
+      assert.equal(now().firstSentRun, 1);
+      assert.deepEqual(f.events('feedback_returned'), []);
+      assert.equal(f.store.getOwedFeedback(f.taskId)!.run, 1, 'still owed: the worker did not finish');
+    } finally {
+      held.end();
+      await f.close();
+    }
+  });
+}
+
+test('a turn that completes without showing any activity has delivered its feedback', async () => {
+  const f = await fixture((req) => {
+    req.onTextDelta = undefined;
+    req.onToolEvent = undefined;
+  });
+  try {
+    f.signoff();
+    const c = await f.comment();
+    await f.requestChanges({ note: 'n' });
+    await f.idle();
+    assert.deepEqual([f.store.comments.get(c.id)!.status, f.store.comments.get(c.id)!.firstSentRun], ['sent', 1]);
+    assert.equal(f.store.getOwedFeedback(f.taskId), null);
+    assert.deepEqual(f.events('feedback_returned'), []);
+  } finally {
+    await f.close();
+  }
+});
+
+/** Run 1 delivered comment `a` and broke; run 2 has `a`, `a2` (sent again) and `b` (new) pending when `fn` is called. */
+async function withPendingResend(fn: (f: Awaited<ReturnType<typeof fixture>>, held: ReturnType<typeof heldWorker>, c: Record<'a' | 'a2' | 'b', ReviewComment>) => Promise<void>) {
+  const f = await fixture();
+  const held = heldWorker();
+  try {
+    f.signoff();
+    const a = await f.comment({ body: 'a' });
+    const a2 = await f.comment({ body: 'a2' });
+    f.state.worker = (req) => {
+      req.onTextDelta!('Looking');
+      throw new Error('lost connection');
+    };
+    await f.requestChanges({ note: 'n' });
+    await f.idle();
+    const b = await f.comment({ body: 'b' });
+    f.state.worker = held.worker;
+    await f.send('POST', `/api/tasks/${f.taskId}/run`);
+    await held.entered;
+    const pending = f.store.comments.list(f.taskId).map((x) => [x.status, x.sentRun, x.firstSentRun]);
+    assert.deepEqual(pending, [['sent', 2, 1], ['sent', 2, 1], ['sent', 2, null]]);
+    await f.send('PATCH', `/api/comments/${a2.id}`, { status: 'resolved' });
+    await fn(f, held, { a, a2, b });
+  } finally {
+    held.end();
+    await f.close();
+  }
+}
+const AS_BEFORE_RUN_2 = [['a', 'sent', 1, 1], ['a2', 'resolved', 1, 1], ['b', 'open', null, null]];
+
+test('a turn that fails without activity returns its feedback: every comment exactly as before that send', async () => {
+  await withPendingResend(async (f, held, { b }) => {
+    const states = () => f.store.comments.list(f.taskId).map((x) => [x.body, x.status, x.sentRun, x.firstSentRun]);
+    const req = await held.entered;
+    held.end(new Error('CLI not found'));
+    await f.idle();
+    assert.deepEqual(states(), AS_BEFORE_RUN_2);
+    assert.deepEqual(f.events('feedback_returned').map((e) => [e.run, e.data]), [[2, { requestRun: 1 }]]);
+    const { pending, run } = f.store.getOwedFeedback(f.taskId)!;
+    assert.deepEqual([pending, run], [null, 1]);
+    // Nobody has read it, so it can be edited now.
+    assert.equal((await f.send('PATCH', `/api/comments/${b.id}`, { body: 'b, edited' })).status, 200);
+
+    // What still arrives from that turn confirms nothing, not even for the next run.
+    const next = heldWorker();
+    f.state.worker = next.worker;
+    await f.send('POST', `/api/tasks/${f.taskId}/run`);
+    await next.entered;
+    req.onTextDelta!('late');
+    req.onToolEvent!({ phase: 'end', name: 'late' });
+    assert.equal(f.store.comments.get(b.id)!.firstSentRun, null);
+    assert.ok(f.store.getOwedFeedback(f.taskId)!.pending);
+    next.end();
+    await f.idle();
+    assert.deepEqual(states(), [['a', 'sent', 3, 1], ['a2', 'resolved', 1, 1], ['b, edited', 'sent', 3, 3]]);
+    assert.ok(f.feedbackOf(2)!.includes('b, edited') && !f.feedbackOf(2)!.includes(': a2'));
+    assert.equal(f.store.getOwedFeedback(f.taskId), null);
+  });
+});
+
+test('a restart returns what was pending, and only that', async () => {
+  for (const active of [false, true]) {
+    await withPendingResend(async (f, held, { b }) => {
+      const req = await held.entered;
+      if (active) req.onTextDelta!('Looking again');
+      // The next server process, on the same data.
+      const { store } = f;
+      const updated: string[] = [];
+      const build = new BuildOrchestrator({ store, runtime: f.runtime, context: new ContextEngine(store), hooks: { onTaskUpdated: (_p, id) => updated.push(id) } });
+      assert.deepEqual(build.recoverInterruptedTasks(), [f.taskId]);
+      assert.deepEqual(build.recoverInterruptedTasks(), [], 'once');
+      assert.equal(f.task().status, 'blocked');
+      assert.ok(updated.includes(f.taskId));
+      const states = store.comments.list(f.taskId).map((x) => [x.body, x.status, x.sentRun, x.firstSentRun]);
+      assert.deepEqual(states, active ? [['a', 'sent', 2, 1], ['a2', 'resolved', 2, 1], ['b', 'sent', 2, 2]] : AS_BEFORE_RUN_2);
+      const tail = store.taskEvents.page(f.taskId).events.filter((e) => e.run === 2 && (e.kind === 'feedback_returned' || e.kind === 'failed'));
+      assert.deepEqual(tail.map((e) => e.kind), active ? ['failed'] : ['feedback_returned', 'failed']);
+      assert.equal(store.getOwedFeedback(f.taskId)!.run, active ? 2 : 1, 'owed either way: no worker finished with it');
+      assert.equal((await f.send('PATCH', `/api/comments/${b.id}`, { body: 'b, edited' })).status, active ? 409 : 200);
+    });
+  }
+});
+
+test('a restart also returns what is pending on a task that is not being built any more', async () => {
+  await withPendingResend(async (f) => {
+    const { store } = f;
+    store.updateTask(f.taskId, { status: 'blocked' });
+    const build = new BuildOrchestrator({ store, runtime: f.runtime, context: new ContextEngine(store) });
+    assert.deepEqual(build.recoverInterruptedTasks(), []);
+    assert.deepEqual(store.comments.list(f.taskId).map((x) => [x.body, x.status, x.sentRun, x.firstSentRun]), AS_BEFORE_RUN_2);
+    assert.equal(store.getOwedFeedback(f.taskId)!.pending, null);
+  });
+});
+
+test('a send that could not be taken back when its turn failed is taken back by the next run', async () => {
+  const f = await fixture();
+  try {
+    f.signoff();
+    const c = await f.comment();
+    f.state.worker = () => {
+      f.store.db.exec("CREATE TEMP TRIGGER full BEFORE UPDATE ON review_comments BEGIN SELECT RAISE(ABORT, 'disk full'); END");
+      throw new Error('CLI not found');
+    };
+    await f.requestChanges({ note: 'n' });
+    await f.idle();
+    f.store.db.exec('DROP TRIGGER full');
+    assert.deepEqual([f.task().status, f.store.comments.get(c.id)!.status], ['blocked', 'sent']);
+    f.state.worker = undefined;
+    await f.send('POST', `/api/tasks/${f.taskId}/run`);
+    await f.idle();
+    assert.deepEqual([f.store.comments.get(c.id)!.sentRun, f.store.comments.get(c.id)!.firstSentRun], [2, 2]);
+    const history = f.store.taskEvents.page(f.taskId).events.flatMap((e) => (e.kind === 'feedback_sent' || e.kind === 'feedback_returned' ? [[e.run, e.kind]] : []));
+    assert.deepEqual(history, [[1, 'feedback_sent'], [1, 'feedback_returned'], [2, 'feedback_sent']]);
   } finally {
     await f.close();
   }

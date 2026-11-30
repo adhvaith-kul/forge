@@ -29,7 +29,10 @@ export function BuildView({
 }) {
   const task = tasks.find((t) => t.id === selectedId) ?? null;
   return (
-    <PanelLayout panel={task && panel && <SidePanel key={panel.handle.subject.key} host={panel} project={project} onRefresh={onRefresh} />}>
+    <PanelLayout
+      host={task ? panel : null}
+      panel={task && panel && <SidePanel key={panel.handle.subject.key} host={panel} project={project} onRefresh={onRefresh} />}
+    >
       <ViewHeader breadcrumb={[project.name, task?.title ?? 'Build']} />
       <section aria-label="Task detail" className="flex min-h-0 min-w-0 flex-1 flex-col">
         {task && panel ? (

@@ -1,3 +1,4 @@
+export { commitDiff, readPair } from './commit-diffs.ts';
 export {
   BuildOrchestrator,
   type BuildHooks,

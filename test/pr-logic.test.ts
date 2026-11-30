@@ -223,6 +223,7 @@ test('a patch’s header says what happened to the file', () => {
 
 const diff = (over: Partial<TaskDiff> = {}): TaskDiff => ({
   files: [],
+  truncated: false,
   totalAdditions: 0,
   totalDeletions: 0,
   baseRef: 'main',

@@ -1,6 +1,6 @@
 import type { Context, Hono } from 'hono';
 import { z } from 'zod';
-import { parsePreviewCommand, type BuildOrchestrator, type PreviewManager } from '#build';
+import { commitDiff, parsePreviewCommand, type BuildOrchestrator, type PreviewManager } from '#build';
 import { excerptOf, existingTaskWorktree } from '#git';
 import {
   InvariantError,
@@ -15,7 +15,7 @@ import {
 } from '#shared';
 import type { Store } from '#store';
 import { availableEditors, openInEditor, type EditorLaunch } from './editors.ts';
-import { pairDiffFiles, taskDiffPair } from './task-diff.ts';
+import { taskDiffPair } from './task-diff.ts';
 
 /** Invariants that mean "not in the current state" rather than "bad request". */
 const CONFLICT_CODES: ReadonlySet<string> = new Set([
@@ -31,6 +31,10 @@ const CONFLICT_CODES: ReadonlySet<string> = new Set([
   'PREVIEW_STOPPING',
   'PREVIEW_TASK_BUSY',
   'PREVIEW_UNAVAILABLE',
+  'SIDE_CHAT_BUSY',
+  'SIDE_CHAT_FULL',
+  'SIDE_CHAT_LIMIT',
+  'SIDE_CHAT_ROLE',
   'TASK_BUSY',
   'TASK_NO_HEAD',
   'WORKTREE_MISSING',
@@ -138,8 +142,11 @@ export function mountTaskRoutes(app: Hono, deps: TaskRoutesDeps): void {
       throw new InvariantError('DIFF_CHANGED', `The diff of "${task.title}" has changed. Reload it before commenting.`);
     };
     assertShown(await taskDiffPair(store, project, task));
-    const files = await pairDiffFiles(project, input);
+    const { files } = await commitDiff(store, project, input);
     const file = files.find((f) => f.path === input.file);
+    if (file?.binary || file?.tooLarge) {
+      throw new InvariantError('COMMENT_LINES', `${input.file} is ${file.binary ? 'binary' : 'too large'}; its lines are not shown and cannot be commented on`);
+    }
     const excerpt = file ? excerptOf(file.patch, input.side, input.lineStart, input.lineEnd) : null;
     if (excerpt === null) {
       throw new InvariantError(

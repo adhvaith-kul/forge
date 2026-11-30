@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { REVIEW_COMMENT_LIMITS } from './reviewComments.ts';
+import { REVIEW_COMMENT_LIMITS, ReviewCommentStatusSchema } from './reviewComments.ts';
 
 /** Bounds for the persistent task event log (TigerStyle: nothing is unbounded). */
 export const TASK_EVENT_LIMITS = {
@@ -94,7 +94,7 @@ export const TaskEventSchema = z.discriminatedUnion('kind', [
   /** Written with the `run_started` of the run it asked for. The comments it sent carry that run in `sentRun`. */
   eventOf('changes_requested', z.object({ inboxId: z.string().nullable(), note: z.string().max(TASK_EVENT_LIMITS.maxText).nullable() })),
   /**
-   * The run handed feedback to its worker. `requestRun` is the run it was asked for with (of its `changes_requested`
+   * The run handed feedback to its worker (a `feedback_returned` of the same run takes that back). `requestRun` is the run it was asked for with (of its `changes_requested`
    * event; of its `run_started` event for a retry), also when a later run sends it again.
    */
   eventOf(
@@ -106,7 +106,7 @@ export const TaskEventSchema = z.discriminatedUnion('kind', [
       commentIds: z.array(z.string()).max(REVIEW_COMMENT_LIMITS.maxPerTask),
     }),
   ),
-  /** The worker never started, so the feedback this run had just sent did not reach it. */
+  /** The worker showed no activity before its turn failed or the server ended: what this run sent did not reach it. */
   eventOf('feedback_returned', z.object({ requestRun: z.number().int().positive() })),
   eventOf('merged', z.object({ mode: z.enum(['github', 'local', 'none']), headSha: z.string().nullable(), override: z.boolean() })),
   /** The run ended without a reviewed result; the task is blocked. `phase` is where it ended. */
@@ -127,6 +127,14 @@ export interface TaskEventPage {
   lastSeq: number;
 }
 
+/** A comment as it was before a send. */
+export const SentCommentSchema = z.object({
+  id: z.string(),
+  status: ReviewCommentStatusSchema,
+  sentRun: z.number().int().positive().nullable(),
+});
+export type SentComment = z.infer<typeof SentCommentSchema>;
+
 /**
  * Feedback a run was accepted with and whose worker has not finished its turn with it yet. The task's next run
  * sends it again, whatever starts that run, so an early failure or a restart never loses a request.
@@ -141,6 +149,14 @@ export const OwedFeedbackSchema = z
     /** The Inbox item it came from; null when the sign-off had been dismissed. */
     inboxId: z.string().nullable(),
     note: z.string().nullable(),
+    /**
+     * Set from the moment `run` sends it until the worker's turn shows activity or completes (then it was delivered),
+     * or fails without any (then everything goes back to this): `run` and the comments as they were before.
+     */
+    pending: z
+      .object({ run: z.number().int().positive(), comments: z.array(SentCommentSchema).max(REVIEW_COMMENT_LIMITS.maxPerTask) })
+      .nullable()
+      .default(null),
   })
   .transform((owed) => ({ ...owed, requestRun: owed.requestRun ?? owed.run }));
 export type OwedFeedback = z.infer<typeof OwedFeedbackSchema>;
