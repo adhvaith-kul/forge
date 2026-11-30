@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { GitHubClient, createTaskWorktree, execBin, initRepo } from '#git';
+import { GitHubClient, createTaskWorktree, execBin, initRepo, inspectRepo } from '#git';
 import { DefaultRuntimeRegistry, type RuntimeRegistry } from '#runtime';
 import { createApp } from '../apps/server/src/app.ts';
 
@@ -68,6 +68,12 @@ async function fixture(defaultBranch: string, { github = false } = {}) {
     update: instance.store.updateTask.bind(instance.store, id),
     run: () => instance.build.runTask(id).catch(() => instance.store.getTask(id)!),
     branches: () => git(repo, 'branch', '--list', 'al/*'),
+    projectId: project.id,
+    project: () => instance.store.getProject(project.id)!,
+    request: async (url: string, method: string, body: object) => {
+      const res = await instance.app.request(url, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      return { status: res.status, json: (await res.json()) as { code?: string; project: { settings: { defaultBranch: string } } } };
+    },
     close: async () => {
       await instance.dispose();
       fs.rmSync(dir, { recursive: true, force: true });
@@ -114,6 +120,78 @@ test('a worktree of an earlier run is not continued without the base branch eith
     assert.match(again.blockedReason!, /BASE_BRANCH_MISSING.*"main"/);
     assert.equal(await git(f.repo, 'rev-parse', first.branch!), first.headSha);
     await assert.rejects(createTaskWorktree(f.repo, 'tsk_other', 'main'), /BASE_BRANCH_MISSING/);
+  } finally {
+    await f.close();
+  }
+});
+
+test('a project is given a base branch that the repo has, and none is taken for it when the repo does not say which', async () => {
+  const f = await fixture('main');
+  try {
+    const create = async (settings?: object) => {
+      const res = await f.request('/api/projects', 'POST', { name: 'Q', repoPath: f.repo, ...(settings ? { settings } : {}) });
+      return [res.status, res.json.code ?? res.json.project.settings.defaultBranch];
+    };
+    assert.deepEqual(await create(), [400, 'BASE_BRANCH_REQUIRED']);
+    assert.deepEqual(await create({ defaultBranch: 'trunk' }), [409, 'BASE_BRANCH_MISSING']);
+    assert.deepEqual(await create({ defaultBranch: 'develop' }), [201, 'develop']);
+    assert.equal((await inspectRepo(f.repo)).defaultBranch, null);
+    // What the remote says, but only as a branch that is here.
+    await git(f.repo, 'update-ref', 'refs/remotes/origin/gone', f.main);
+    await git(f.repo, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/gone');
+    assert.equal((await inspectRepo(f.repo)).defaultBranch, null);
+    await git(f.repo, 'update-ref', 'refs/remotes/origin/main', f.main);
+    await git(f.repo, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main');
+    const seen = await inspectRepo(f.repo);
+    assert.deepEqual([seen.defaultBranch, seen.currentBranch, seen.branches], ['main', 'develop', ['develop', 'main']]);
+    assert.deepEqual(await create(), [201, 'main']);
+    await git(f.repo, 'symbolic-ref', '-d', 'refs/remotes/origin/HEAD');
+    await git(f.repo, 'checkout', '-q', '--detach', 'main');
+    await git(f.repo, 'branch', '-q', '-D', 'develop');
+    const one = await inspectRepo(f.repo);
+    assert.deepEqual([one.defaultBranch, one.currentBranch], ['main', null]);
+    const empty = path.join(path.dirname(f.repo), 'empty');
+    await initRepo(empty, 'first');
+    assert.deepEqual([(await inspectRepo(empty)).defaultBranch, (await inspectRepo(empty)).branches], ['first', []]);
+  } finally {
+    await f.close();
+  }
+});
+
+test('a project’s base branch can be changed only to a branch of its repo', async () => {
+  const f = await fixture('main');
+  try {
+    const patch = (settings: object) => f.request(`/api/projects/${f.projectId}`, 'PATCH', { settings });
+    const base = () => f.project().settings.defaultBranch;
+    assert.deepEqual([(await patch({ defaultBranch: 'trunk' })).json.code, base()], ['BASE_BRANCH_MISSING', 'main']);
+    assert.deepEqual([(await patch({ defaultBranch: '' })).json.code, base()], ['BASE_BRANCH_REQUIRED', 'main']);
+    assert.deepEqual([(await patch({ defaultBranch: 'develop' })).status, base()], [200, 'develop']);
+    // Other settings can be saved whatever became of the branch.
+    await git(f.repo, 'checkout', '-q', 'main');
+    await git(f.repo, 'branch', '-q', '-D', 'develop');
+    assert.deepEqual([(await patch({ defaultBranch: 'develop', verifyUrl: 'http://localhost:1' })).status, base()], [200, 'develop']);
+  } finally {
+    await f.close();
+  }
+});
+
+test('what was reviewed against one branch is not merged into another that lacks what it was reviewed against', async () => {
+  const f = await fixture('develop');
+  try {
+    f.update({ status: 'ready' });
+    const task = await f.run();
+    assert.equal(task.baseSha, f.develop, task.blockedReason ?? '');
+    f.update({ status: 'pr_open', blockedReason: null });
+    await git(f.repo, 'checkout', '-q', 'main');
+    await f.request(`/api/projects/${f.projectId}`, 'PATCH', { settings: { defaultBranch: 'main' } });
+    const merge = () => f.request(`/api/tasks/${f.id}/merge`, 'POST', { headSha: task.headSha });
+    const refused = await merge();
+    assert.deepEqual([refused.status, refused.json.code], [409, 'BASE_CHANGED']);
+    assert.deepEqual([await git(f.repo, 'rev-parse', 'main'), f.task().status, f.task().mergeIntent], [f.main, 'pr_open', null]);
+    // Once it has that commit, only the reviewed change goes in.
+    await git(f.repo, 'merge', '-q', '--ff-only', 'develop');
+    assert.equal((await merge()).status, 200);
+    assert.equal(f.task().status, 'merged');
   } finally {
     await f.close();
   }

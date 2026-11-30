@@ -63,7 +63,9 @@ export function RoleSettings({
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
 
-  // Re-seed whenever the project changes or is updated elsewhere (websocket refresh).
+  // Re-seed when the project changes, or when these settings were saved elsewhere (not when another one was).
+  const { checkCommands, verifyUrl: savedUrl, handoffThreshold, tigerStyleReview } = project.settings;
+  const saved = JSON.stringify([project.settings.roles, checkCommands, savedUrl, handoffThreshold, tigerStyleReview]);
   useEffect(() => {
     setRoles(fromProject());
     setChecks(project.settings.checkCommands.join('\n'));
@@ -72,7 +74,7 @@ export function RoleSettings({
     setTiger(project.settings.tigerStyleReview);
     setNotice(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [project.id, project.updatedAt]);
+  }, [project.id, saved]);
 
   const byId = useMemo(() => new Map(providers.map((p) => [p.id, p])), [providers]);
   const familyOf = (role: RoleId): ModelFamily | null => {

@@ -64,8 +64,12 @@ async function excludeWorktreesDir(realRepo: string): Promise<void> {
 export interface RepoInspection {
   exists: boolean;
   isGitRepo: boolean;
+  /** Null when HEAD is detached. */
   currentBranch: string | null;
-  defaultBranch: string;
+  /** The local branches, by name. */
+  branches: string[];
+  /** The branch tasks start from and merge into, where the repo says which: the remote's default, or the only one. */
+  defaultBranch: string | null;
   remoteUrl: string | null;
   githubRepo: string | null;
   dirty: boolean;
@@ -81,28 +85,37 @@ export function parseGitHubSlug(remoteUrl: string | null): string | null {
   return null;
 }
 
+const NO_REPO = { isGitRepo: false, currentBranch: null, branches: [], defaultBranch: null, remoteUrl: null, githubRepo: null, dirty: false };
+
+/** The name of a full ref below `prefix`; null for another one. */
+const nameBelow = (prefix: string, ref: string): string | null => (ref.startsWith(prefix) ? ref.slice(prefix.length) : null);
+
 export async function inspectRepo(repoPath: string): Promise<RepoInspection> {
   if (!fs.existsSync(repoPath)) {
-    return { exists: false, isGitRepo: false, currentBranch: null, defaultBranch: 'main', remoteUrl: null, githubRepo: null, dirty: false };
+    return { exists: false, ...NO_REPO };
   }
   const top = await execBin('git', ['rev-parse', '--is-inside-work-tree'], { cwd: repoPath });
   if (top.code !== 0 || top.stdout.trim() !== 'true') {
-    return { exists: true, isGitRepo: false, currentBranch: null, defaultBranch: 'main', remoteUrl: null, githubRepo: null, dirty: false };
+    return { exists: true, ...NO_REPO };
   }
-  const [branchRes, remoteRes, statusRes, symRes] = await Promise.all([
-    execBin('git', ['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: repoPath }),
+  const [headRes, refsRes, remoteRes, statusRes, symRes] = await Promise.all([
+    execBin('git', ['symbolic-ref', '--quiet', 'HEAD'], { cwd: repoPath }),
+    execBin('git', ['for-each-ref', '--format=%(refname)', 'refs/heads'], { cwd: repoPath }),
     execBin('git', ['remote', 'get-url', 'origin'], { cwd: repoPath }),
     execBin('git', ['status', '--porcelain'], { cwd: repoPath }),
-    execBin('git', ['symbolic-ref', 'refs/remotes/origin/HEAD', '--short'], { cwd: repoPath }),
+    execBin('git', ['symbolic-ref', '--quiet', 'refs/remotes/origin/HEAD'], { cwd: repoPath }),
   ]);
-  const currentBranch = branchRes.code === 0 ? branchRes.stdout.trim() : null;
+  const currentBranch = headRes.code === 0 ? nameBelow('refs/heads/', headRes.stdout.trim()) : null;
+  const branches = refsRes.code === 0 ? refsRes.stdout.split('\n').flatMap((ref) => nameBelow('refs/heads/', ref.trim()) ?? []) : [];
   const remoteUrl = remoteRes.code === 0 ? remoteRes.stdout.trim() : null;
-  const originDefault = symRes.code === 0 ? symRes.stdout.trim().replace(/^origin\//, '') : null;
-  const defaultBranch = originDefault || currentBranch || 'main';
+  const originDefault = symRes.code === 0 ? nameBelow('refs/remotes/origin/', symRes.stdout.trim()) : null;
+  const only = branches.length === 0 ? currentBranch : branches.length === 1 ? branches[0]! : null;
+  const defaultBranch = originDefault !== null && branches.includes(originDefault) ? originDefault : only;
   return {
     exists: true,
     isGitRepo: true,
     currentBranch,
+    branches,
     defaultBranch,
     remoteUrl,
     githubRepo: parseGitHubSlug(remoteUrl),

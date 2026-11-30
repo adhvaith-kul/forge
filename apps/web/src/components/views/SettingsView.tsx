@@ -3,6 +3,7 @@ import { Check, CircleAlert, GitBranch } from 'lucide-react';
 import type { Project, ProjectObservabilitySummary, ProviderStatus } from '#shared';
 import { api } from '../../api.ts';
 import { FamilyIcon, familyOfProvider } from '../BrandIcons.tsx';
+import { BaseBranchSettings } from '../BaseBranchSettings.tsx';
 import { PreviewSettings } from '../PreviewSettings.tsx';
 import { RoleSettings } from '../RoleSettings.tsx';
 import { ViewHeader } from '../shell/ViewHeader.tsx';
@@ -94,7 +95,8 @@ export function SettingsView({
             </SettingsSection>
           )}
 
-          {project && <PreviewSettings key={project.id} project={project} onRefresh={onRefresh} />}
+          {project && <BaseBranchSettings key={`base:${project.id}`} project={project} onRefresh={onRefresh} />}
+          {project && <PreviewSettings key={`preview:${project.id}`} project={project} onRefresh={onRefresh} />}
 
           <SettingsSection
             title="Agent runtimes"

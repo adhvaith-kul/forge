@@ -242,6 +242,12 @@ export class TaskMerger {
     assert(headSha, 'TASK_HEAD_UNKNOWN', `Task "${task.title}" has no reviewed commit recorded; run it again before merging`);
     const baseBranch = project.settings.defaultBranch;
     const baseHead = await requireBaseBranch(project.repoPath, baseBranch);
+    // Only what was reviewed goes in: what comes before it has to be in the base branch already.
+    if (task.baseSha !== null) {
+      const contained = await branchContains(project.repoPath, baseBranch, task.baseSha);
+      const why = contained === null ? 'it could not be read whether' : 'it is not true that';
+      assert(contained === true, 'BASE_CHANGED', `Nothing was merged: ${why} ${baseBranch} contains ${short(task.baseSha)}, which this change was reviewed against. Run the task again.`);
+    }
     const { override = false, resolution = null } = opts;
     const intent = { headSha, baseBranch, override, resolution, startedAt: new Date().toISOString(), runner: null, accepted: false, problem: null };
     if (githubBacked) await this.mergeOnGitHub(project, task, { ...intent, mode: 'github', baseHead: null });
