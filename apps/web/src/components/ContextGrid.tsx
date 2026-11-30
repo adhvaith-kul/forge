@@ -46,11 +46,14 @@ export function fmtTokens(n: number): string {
  */
 function VaultInspector({
   projectId,
+  sessionId,
   handle,
   label,
   onClose,
 }: {
   projectId: string;
+  /** Whose context this is: a side chat's output is only there for its own sessions. */
+  sessionId: string;
   handle: string;
   label: string;
   onClose: () => void;
@@ -66,7 +69,7 @@ function VaultInspector({
     setLoading(true);
     setError(null);
     try {
-      const res = await api.queryVault(projectId, { handle, ...input });
+      const res = await api.queryVault(projectId, { handle, sessionId, ...input });
       setResult(res.result);
     } catch (e) {
       setError((e as Error).message);
@@ -485,6 +488,7 @@ export function ContextGrid({
         <VaultInspector
           key={inspectedItem.vaultHandle}
           projectId={snapshot.projectId}
+          sessionId={snapshot.sessionId}
           handle={inspectedItem.vaultHandle}
           label={inspectedItem.label}
           onClose={() => setInspectedItemId(null)}

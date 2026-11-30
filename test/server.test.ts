@@ -160,7 +160,7 @@ test('HTTP API: approving a Blueprint doc is bound to the version the approver s
   const saved = await app.request(`/api/projects/${projectId}/blueprint`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ kind: doc.kind, slug: doc.slug, title: doc.title, content: `${doc.content}\n\nNewer draft.`, summary: 'newer' }),
+    body: JSON.stringify({ kind: doc.kind, slug: doc.slug, title: doc.title, content: `${doc.content}\n\nNewer draft.`, summary: 'newer', baseVersion: seen }),
   });
   assert.equal(saved.status, 201);
 

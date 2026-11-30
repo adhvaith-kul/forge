@@ -33,9 +33,17 @@ export class McpSessionRegistry {
   create(req: McpSessionRequest, ttlMs = MCP_TOKEN_TTL_MS): { token: string; revoke: () => void } {
     this.sweep();
     assert(
-      (req.taskId !== undefined) !== (req.initiativeId !== undefined),
+      [req.taskId, req.initiativeId, req.sideChatId].filter((id) => id !== undefined).length === 1,
       'MCP_BAD_SCOPE',
-      'An MCP session is scoped to exactly one of taskId or initiativeId',
+      'An MCP session is scoped to exactly one of taskId, initiativeId or sideChatId',
+    );
+    const unknown = req.tools?.find((name) => !TOOLS.some((t) => t.name === name));
+    assert(unknown === undefined, 'MCP_BAD_TOOLS', `Unknown tool "${unknown}"`);
+    // A side chat only looks things up; it cannot raise anything.
+    assert(
+      req.sideChatId === undefined || (req.tools?.length === 1 && req.tools[0] === 'context_query'),
+      'MCP_BAD_TOOLS',
+      'A side chat is offered context_query and nothing else',
     );
     assert(this.sessions.size < MCP_MAX_ACTIVE_SESSIONS, 'MCP_TOO_MANY_SESSIONS', 'Too many concurrent MCP sessions');
     assert(ttlMs > 0 && ttlMs <= MCP_TOKEN_TTL_MS, 'MCP_BAD_TTL', `MCP token ttl must be in (0, ${MCP_TOKEN_TTL_MS}]`);
@@ -121,7 +129,7 @@ const TOOLS: ToolDef[] = [
         endLine: { type: 'number' },
       },
     },
-    run: (args, session, deps) => clip(deps.context.vault.query(session.projectId, QueryArgs.parse(args))),
+    run: (args, session, deps) => clip(deps.context.vault.query(session.projectId, QueryArgs.parse(args), session.sideChatId ?? null)),
   },
   {
     name: 'blueprint_read',
@@ -236,6 +244,11 @@ const TOOLS: ToolDef[] = [
   },
 ];
 
+/** The tools this session is offered. */
+function toolsOf(session: McpSessionRequest): ToolDef[] {
+  return session.tools === undefined ? TOOLS : TOOLS.filter((t) => session.tools!.includes(t.name));
+}
+
 type JsonRpcId = string | number | null;
 const RpcRequestSchema = z.object({
   jsonrpc: z.literal('2.0'),
@@ -249,7 +262,7 @@ const rpcError = (id: JsonRpcId, code: number, message: string) => ({ jsonrpc: '
 
 function callTool(params: Record<string, unknown> | undefined, session: McpSessionRequest, deps: McpDeps) {
   const name = typeof params?.name === 'string' ? params.name : '';
-  const tool = TOOLS.find((t) => t.name === name);
+  const tool = toolsOf(session).find((t) => t.name === name);
   if (!tool) return null;
   const args = (params?.arguments ?? {}) as Record<string, unknown>;
   try {
@@ -275,7 +288,7 @@ function dispatch(rpc: z.infer<typeof RpcRequestSchema>, session: McpSessionRequ
     case 'ping':
       return rpcResult(id, {});
     case 'tools/list':
-      return rpcResult(id, { tools: TOOLS.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })) });
+      return rpcResult(id, { tools: toolsOf(session).map(({ name, description, inputSchema }) => ({ name, description, inputSchema })) });
     case 'tools/call': {
       const result = callTool(rpc.params, session, deps);
       return result ? rpcResult(id, result) : rpcError(id, -32602, `Unknown tool "${String(rpc.params?.name)}"`);

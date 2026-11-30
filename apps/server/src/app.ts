@@ -58,6 +58,27 @@ const TaskPatchSchema = z
   .partial()
   .strict();
 
+const SaveDocSchema = z.object({
+  initiativeId: z.string().nullish(),
+  kind: BlueprintKindSchema,
+  slug: z.string().min(1),
+  title: z.string().min(1),
+  content: z.string(),
+  summary: z.string().optional(),
+  approve: z.boolean().optional(),
+  /** The version the content was made from; absent = a new document. */
+  baseVersion: z.number().int().positive().optional(),
+});
+
+const VaultQuerySchema = z.object({
+  handle: z.string().optional(),
+  query: z.string().optional(),
+  startLine: z.number().optional(),
+  endLine: z.number().optional(),
+  /** The session whose context is being inspected: it decides which entries are there. */
+  sessionId: z.string().optional(),
+});
+
 const ApproveDocSchema = z.object({ version: z.number().int().positive().optional() }).strict();
 
 const ApprovePlanSchema = z
@@ -442,25 +463,8 @@ export function createApp(opts: CreateAppOptions = {}) {
   });
 
   app.post('/api/projects/:id/blueprint', async (c) => {
-    const body = (await c.req.json()) as {
-      initiativeId?: string | null;
-      kind: string;
-      slug: string;
-      title: string;
-      content: string;
-      summary?: string;
-      approve?: boolean;
-    };
-    const doc = studio.saveBlueprintDoc({
-      projectId: c.req.param('id'),
-      initiativeId: body.initiativeId,
-      kind: BlueprintKindSchema.parse(body.kind),
-      slug: body.slug,
-      title: body.title,
-      content: body.content,
-      summary: body.summary,
-      approve: body.approve,
-    });
+    const { baseVersion, ...input } = SaveDocSchema.parse(await optionalJson(c));
+    const doc = studio.saveBlueprintDoc({ projectId: c.req.param('id'), ...input, base: baseVersion ?? 'new' });
     return c.json({ doc }, 201);
   });
 
@@ -659,8 +663,10 @@ export function createApp(opts: CreateAppOptions = {}) {
   });
 
   app.post('/api/projects/:id/vault/query', async (c) => {
-    const body = (await c.req.json()) as { handle?: string; query?: string; startLine?: number; endLine?: number };
-    return c.json({ result: context.vault.query(c.req.param('id'), body) });
+    const { sessionId, ...params } = VaultQuerySchema.parse(await optionalJson(c));
+    const projectId = c.req.param('id');
+    assert(sessionId === undefined || store.getSession(sessionId)?.projectId === projectId, 'SESSION_NOT_FOUND', `Session ${sessionId} is not of this project`);
+    return c.json({ result: context.vault.query(projectId, params, sessionId === undefined ? null : store.sideChatOf(sessionId)) });
   });
 
   // -------------------------------------------------------------------------

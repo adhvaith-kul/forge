@@ -21,6 +21,7 @@ import WebSocket from 'ws';
 import { createApp } from '../apps/server/src/app.ts';
 import { COMPOSER_STORAGE_KEY, EMPTY_COMPOSER, dropComposerDraft, getComposerDraft, persistComposerDrafts, setComposerDraft } from '../apps/web/src/shell/composerDrafts.ts';
 import { createLiveStore } from '../apps/web/src/shell/liveTurns.ts';
+import { applySideChat } from '../apps/web/src/shell/sideChatRecords.ts';
 import { sideThreadEvent, sideThreadTurn } from '../apps/web/src/shell/sideLive.ts';
 import { createSideThreads } from '../apps/web/src/shell/sideThreads.ts';
 import { createStudioRequests } from '../apps/web/src/shell/studioRequests.ts';
@@ -591,4 +592,39 @@ test('a side chat’s unsent message has its own empty state, and is dropped wit
   assert.equal(getComposerDraft('c1', empty), empty);
   assert.ok(!saved.get(COMPOSER_STORAGE_KEY)!.includes('side'));
   assert.ok(saved.get(COMPOSER_STORAGE_KEY)!.includes('main'));
+});
+
+// ---------------------------------------------------------------------------
+// Late answers
+// ---------------------------------------------------------------------------
+
+const record = (id: string, at: number, title = id) => ({ id, title, updatedAt: new Date(at).toISOString() }) as SideChat;
+
+test('a chat record is shown only when it is newer than the one shown, and never brings a deleted chat back', () => {
+  const shown = [record('a', 5, 'Renamed'), record('b', 3)];
+  assert.equal(applySideChat(shown, record('a', 4, 'Old title')), shown, 'a late answer');
+  assert.equal(applySideChat(shown, record('a', 5, 'Same moment')), shown);
+  assert.equal(applySideChat(shown, record('gone', 9)), shown, 'deleted meanwhile');
+  const newer = applySideChat(shown, record('b', 7, 'Newer'));
+  assert.deepEqual(newer.map((c) => c.title), ['Newer', 'Renamed'], 'last used first');
+  assert.deepEqual(applySideChat(shown, record('a', 6, 'x')).map((c) => c.id), ['a', 'b']);
+  assert.deepEqual(applySideChat(shown, record('b', 4, 'y')).map((c) => c.title), ['Renamed', 'y'], 'where it belongs');
+  assert.deepEqual(applySideChat(shown, record('new', 9), true).map((c) => c.id), ['new', 'a', 'b']);
+  assert.equal(applySideChat(shown, record('a', 4), true), shown, 'created here, but a newer record of it was loaded already');
+});
+
+test('every change of a side chat has a later time than the one before, also within one millisecond', () => {
+  const store = new Store(openDatabase(':memory:'));
+  const project = store.createProject({ name: 'T', repoPath: '/tmp/al-side-nonexistent' });
+  const initiative = store.createInitiative({ projectId: project.id, title: 'A', intent: 'x' });
+  const chat = store.sideChats.create({ projectId: project.id, initiativeId: initiative.id, role: 'pm' });
+  const times = [chat.updatedAt];
+  for (let i = 0; i < 20; i++) {
+    store.sideChats.rename(chat.id, `t${i}`);
+    times.push(store.sideChats.get(chat.id)!.updatedAt);
+    store.sideChats.append(chat.id, { authorId: 'human:local', authorKind: 'human', authorName: 'Founder', text: 'x' });
+    times.push(store.sideChats.get(chat.id)!.updatedAt);
+  }
+  assert.equal(new Set(times).size, times.length);
+  assert.deepEqual([...times].sort(), times);
 });

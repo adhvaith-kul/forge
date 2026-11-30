@@ -90,6 +90,12 @@ export interface AgentSessionRow {
   updatedAt: string;
 }
 
+/** Who reads the vault: a project's session, in one of its side chats or not. */
+export interface VaultReader {
+  projectId: string;
+  sideChatId: string | null;
+}
+
 export interface VaultEntry {
   handle: string;
   projectId: string;
@@ -1311,8 +1317,8 @@ export class Store {
     tx(this.db, () => {
       this.db
         .prepare(
-          `INSERT INTO context_vault (handle, project_id, session_id, source_tool, label, summary, raw_content, byte_length, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO context_vault (handle, project_id, session_id, source_tool, label, summary, raw_content, byte_length, created_at, side_chat_id)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           handle,
@@ -1324,6 +1330,7 @@ export class Store {
           input.rawContent,
           byteLength,
           now,
+          input.sessionId ? this.sideChatOf(input.sessionId) : null,
         );
       this.db
         .prepare('INSERT INTO context_vault_fts (handle, project_id, label, raw_content) VALUES (?, ?, ?, ?)')
@@ -1342,8 +1349,17 @@ export class Store {
     };
   }
 
-  getVaultEntry(handle: string): VaultEntry | undefined {
-    const r = this.db.prepare('SELECT * FROM context_vault WHERE handle = ?').get(handle) as Row | undefined;
+  /** The side chat a session answers in; null for every other session. */
+  sideChatOf(sessionId: string): string | null {
+    const session = this.getSession(sessionId);
+    return session?.scopeType === 'side_chat' ? session.scopeId : null;
+  }
+
+  /** An entry the asking session may read: its project's, less those of (other) side chats. */
+  getVaultEntry(handle: string, asking: VaultReader): VaultEntry | undefined {
+    const r = this.db
+      .prepare('SELECT * FROM context_vault WHERE handle = ? AND project_id = ? AND (side_chat_id IS NULL OR side_chat_id = ?)')
+      .get(handle, asking.projectId, asking.sideChatId) as Row | undefined;
     if (!r) return undefined;
     return {
       handle: r.handle,
@@ -1358,17 +1374,18 @@ export class Store {
     };
   }
 
-  searchVault(projectId: string, query: string, limit = 8): Array<{ handle: string; label: string; snippet: string }> {
+  /** Full-text search over the entries the asking session may read (see `getVaultEntry`). */
+  searchVault(asking: VaultReader, query: string, limit = 8): Array<{ handle: string; label: string; snippet: string }> {
     const sanitized = query.replace(/["'*^]/g, ' ').trim();
     if (!sanitized) return [];
     const rows = this.db
       .prepare(
-        `SELECT handle, label, snippet(context_vault_fts, 3, '«', '»', '…', 24) AS snippet
-         FROM context_vault_fts
-         WHERE project_id = ? AND context_vault_fts MATCH ?
+        `SELECT v.handle, v.label, snippet(context_vault_fts, 3, '«', '»', '…', 24) AS snippet
+         FROM context_vault_fts JOIN context_vault v ON v.handle = context_vault_fts.handle
+         WHERE v.project_id = ? AND (v.side_chat_id IS NULL OR v.side_chat_id = ?) AND context_vault_fts MATCH ?
          LIMIT ?`,
       )
-      .all(projectId, sanitized, limit) as Row[];
+      .all(asking.projectId, asking.sideChatId, sanitized, limit) as Row[];
     return rows.map((r) => ({ handle: r.handle, label: r.label, snippet: r.snippet }));
   }
 

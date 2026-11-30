@@ -38,8 +38,8 @@ import {
   type TurnReceipt,
 } from '#shared';
 import { BlueprintWriter, type SaveBlueprintInput } from '#blueprint';
-import { estimateTokens, type ContextEngine } from '#context';
-import type { RuntimeMessage, RuntimeRegistry, RuntimeToolSpec, RuntimeTurnRequest, RuntimeTurnResult } from '#runtime';
+import { estimateTokens, modelContextWindow, type ContextEngine } from '#context';
+import type { RuntimeRegistry, RuntimeToolSpec, RuntimeTurnRequest, RuntimeTurnResult } from '#runtime';
 import type { Store } from '#store';
 import { z } from 'zod';
 import {
@@ -50,7 +50,8 @@ import {
   SCOPE_BRIEF_PROMPT,
   SECOND_OPINION_PROMPT,
 } from './prompts.ts';
-import { ROLE_NAMES, agentOf, earlierQuestion, endingWith, readTargets, unseenBy, type StudioRole } from './questions.ts';
+import { assemblePrompt, assertQuestionFits, promptBudget, type Prompt } from './prompt-budget.ts';
+import { ROLE_NAMES, agentOf, earlierQuestion, readTargets, unseenBy, type StudioRole } from './questions.ts';
 import { SideChats, type SideChatHooks, type SideReply } from './side-chat.ts';
 import { TurnsInFlight } from './turns.ts';
 
@@ -133,6 +134,11 @@ function slugify(text: string): string {
 
 function bullets(items: readonly string[]): string {
   return items.map((i) => `- ${i}`).join('\n');
+}
+
+/** How many messages the newest `max` leave out. */
+function beyond(messages: readonly unknown[], max: number): number {
+  return Math.max(0, messages.length - max);
 }
 
 function plural(n: number, noun: string): string {
@@ -260,11 +266,29 @@ export interface StudioHooks extends SideChatHooks {
 }
 
 /** Per-turn MCP endpoint for Tier 2 Studio agents (structurally the server's factory; studio never imports it). */
-export type StudioMcpSessionFactory = (req: { projectId: string; initiativeId: string; actor: string }) => {
+export type StudioMcpSessionFactory = (req: {
+  projectId: string;
+  actor: string;
+  /** Whose session it is: an initiative's, or a side chat's. */
+  initiativeId?: string;
+  sideChatId?: string;
+  /** The tools it is offered; all of them when absent. */
+  tools?: readonly string[];
+}) => {
   url: string;
   token: string;
   close: () => void;
 };
+
+/** Which agent session a role's calls belong to. */
+interface SessionScope {
+  agentRole: string;
+  scopeType: 'initiative' | 'side_chat';
+  scopeId: string;
+}
+
+const threadSession = (initiativeId: string, role: StudioRole): SessionScope => ({ agentRole: `studio:${role}`, scopeType: 'initiative', scopeId: initiativeId });
+const sideSession = (sideChatId: string, role: StudioRole): SessionScope => ({ agentRole: `side:${role}`, scopeType: 'side_chat', scopeId: sideChatId });
 
 export class StudioService {
   private readonly store: Store;
@@ -304,6 +328,7 @@ export class StudioService {
       store: this.store,
       hooks: this.hooks,
       answer: (initiative, chat, question, turn) => this.answerSideChat(initiative, chat, question, turn),
+      assertFits: (initiative, chat, role, text) => this.assertFits(initiative, role, sideSession(chat.id, role), text, false),
     });
   }
 
@@ -411,6 +436,9 @@ export class StudioService {
     assert(!earlier || !this.answering.has(earlier.id), 'MESSAGE_IN_PROGRESS', 'This message is being answered');
     const answered = new Map(earlier ? thread.filter((m) => m.meta.replyTo === earlier.id).map((m) => [m.authorId, m]) : []);
     const taken = new Set(targets.map(agentOf).filter((authorId) => !answered.has(authorId)));
+    for (const role of targets) {
+      if (taken.has(agentOf(role))) this.assertFits(initiative, role, threadSession(initiative.id, role), input.text.trim(), true);
+    }
     this.turns.take(project.id, initiative.id, taken);
     const replies: StudioMessage[] = [];
     let userMessage = earlier;
@@ -469,6 +497,49 @@ export class StudioService {
     return found.length > 0 ? found : [fallback];
   }
 
+  /** A role's instructions for an initiative: its prompt, the plan, the Blueprint, and what its session carried over. */
+  private roleSystemPrompt(initiative: Initiative, role: StudioRole, carriedOver: string): { systemPrompt: string; memoryDoc: BlueprintDoc | undefined } {
+    const { projectId } = initiative;
+    // The initiative's own docs are being co-authored here (drafts visible); every other doc is
+    // read from its APPROVED snapshot only.
+    const ownDocs = this.store.listBlueprintDocs(projectId).filter((d) => d.initiativeId === initiative.id && d.kind !== 'memory');
+    const approvedDocs = this.store.listApprovedBlueprintDocs(projectId);
+    const memoryDoc = approvedDocs.find((d) => d.kind === 'memory');
+    const ownIds = new Set(ownDocs.map((d) => d.id));
+    const visibleDocs = [...ownDocs, ...approvedDocs.filter((d) => d.kind !== 'memory' && !ownIds.has(d.id))];
+
+    const systemPrompt = [
+      ROLE_PROMPTS[role],
+      `## Initiative: ${initiative.title} (phase: ${initiative.phase})\nIntent: ${initiative.intent}`,
+      initiative.scopeBrief
+        ? `## ${initiative.phase === 'scope' ? 'Current' : 'Locked'} Scope Brief\n${renderScopeBrief(initiative.scopeBrief)}`
+        : '',
+      initiative.verificationOracle ? `## Verification\n${initiative.verificationOracle}` : '',
+      memoryDoc?.content ? `## Project Memory (.assembly-line/memory.md)\n${memoryDoc.content}` : '',
+      visibleDocs.length
+        ? `## Blueprint Documents\n${visibleDocs.map((d) => `### [${d.kind}] ${d.title} (v${d.version}${ownIds.has(d.id) ? ', this initiative' : ', approved'})\n${d.content.slice(0, 2000)}`).join('\n\n')}`
+        : '',
+      carriedOver ? `## Carried-Over Working Context\n${carriedOver}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+    return { systemPrompt, memoryDoc };
+  }
+
+  /** What a session brings into its next prompt besides the conversation (which comes from the thread). */
+  private carriedOver(sessionId: string): string {
+    return this.context.buildEpochContext(sessionId, { excludeCategories: ['system', 'conversation'] }).text;
+  }
+
+  /** Refuses a message this role's call could not hold, before anything is stored (and without creating its session). */
+  private assertFits(initiative: Initiative, role: StudioRole, scope: SessionScope, text: string, resumes: boolean): void {
+    const { provider, model } = this.resolveRole(initiative.projectId, role);
+    const session = this.store.findSession(initiative.projectId, scope.scopeType, scope.scopeId, scope.agentRole);
+    const resumed = resumes && this.runtime.tierOf(provider) === 'managed_cli' && Boolean(session?.externalSessionId);
+    const { systemPrompt } = this.roleSystemPrompt(initiative, role, session && !resumed ? this.carriedOver(session.id) : '');
+    assertQuestionFits(text, promptBudget(modelContextWindow(model), systemPrompt));
+  }
+
   /**
    * One conversational call of a role: its prompt over the initiative and the Blueprint, with its own session,
    * context accounting and observability. The messages and what it may do are the caller's.
@@ -477,10 +548,10 @@ export class StudioService {
     project: Project;
     initiative: Initiative;
     role: StudioRole;
-    session: { agentRole: string; scopeType: string; scopeId: string };
-    messages: RuntimeMessage[];
+    session: SessionScope;
+    prompt: Prompt;
     /** Continues the CLI's own session (Tier 2) with what that session has not seen; absent = always a new one. */
-    resumeMessages?: (sessionId: string) => RuntimeMessage[];
+    resumePrompt?: (sessionId: string) => Prompt;
     /** Besides `context_query`. */
     moreTools?: RuntimeToolSpec[];
     /** Opened for Tier 2 only, closed after the call. */
@@ -510,35 +581,10 @@ export class StudioService {
       this.hooks.onContextUpdated?.(projectId, session.id);
     }
     // Tier 2: resume the CLI's own session if we have one (cleared by every handoff rotation).
-    const resumeExternal = input.resumeMessages && tier === 'managed_cli' && session.externalSessionId ? session.externalSessionId : undefined;
+    const resumeExternal = input.resumePrompt && tier === 'managed_cli' && session.externalSessionId ? session.externalSessionId : undefined;
     // Otherwise feed the epoch's compiled handoff brief + working/pruned items (conversation comes from history).
-    const epochContext = resumeExternal
-      ? null
-      : this.context.buildEpochContext(session.id, { excludeCategories: ['system', 'conversation'] });
-
-    // The initiative's own docs are being co-authored here (drafts visible); every other doc is
-    // read from its APPROVED snapshot only.
-    const ownDocs = this.store.listBlueprintDocs(projectId).filter((d) => d.initiativeId === initiative.id && d.kind !== 'memory');
-    const approvedDocs = this.store.listApprovedBlueprintDocs(projectId);
-    const memoryDoc = approvedDocs.find((d) => d.kind === 'memory');
-    const ownIds = new Set(ownDocs.map((d) => d.id));
-    const visibleDocs = [...ownDocs, ...approvedDocs.filter((d) => d.kind !== 'memory' && !ownIds.has(d.id))];
-
-    const systemPrompt = [
-      ROLE_PROMPTS[role],
-      `## Initiative: ${initiative.title} (phase: ${initiative.phase})\nIntent: ${initiative.intent}`,
-      initiative.scopeBrief
-        ? `## ${initiative.phase === 'scope' ? 'Current' : 'Locked'} Scope Brief\n${renderScopeBrief(initiative.scopeBrief)}`
-        : '',
-      initiative.verificationOracle ? `## Verification\n${initiative.verificationOracle}` : '',
-      memoryDoc?.content ? `## Project Memory (.assembly-line/memory.md)\n${memoryDoc.content}` : '',
-      visibleDocs.length
-        ? `## Blueprint Documents\n${visibleDocs.map((d) => `### [${d.kind}] ${d.title} (v${d.version}${ownIds.has(d.id) ? ', this initiative' : ', approved'})\n${d.content.slice(0, 2000)}`).join('\n\n')}`
-        : '',
-      epochContext?.text ? `## Carried-Over Working Context\n${epochContext.text}` : '',
-    ]
-      .filter(Boolean)
-      .join('\n\n');
+    const { systemPrompt, memoryDoc } = this.roleSystemPrompt(initiative, role, resumeExternal ? '' : this.carriedOver(session.id));
+    const budget = promptBudget(session.modelWindow, systemPrompt);
 
     const contextQuery: RuntimeToolSpec = {
       name: 'context_query',
@@ -553,12 +599,16 @@ export class StudioService {
         },
       },
       execute: (args) =>
-        this.context.vault.query(projectId, {
-          handle: typeof args.handle === 'string' ? args.handle : undefined,
-          query: typeof args.query === 'string' ? args.query : undefined,
-          startLine: typeof args.startLine === 'number' ? args.startLine : undefined,
-          endLine: typeof args.endLine === 'number' ? args.endLine : undefined,
-        }),
+        this.context.vault.query(
+          projectId,
+          {
+            handle: typeof args.handle === 'string' ? args.handle : undefined,
+            query: typeof args.query === 'string' ? args.query : undefined,
+            startLine: typeof args.startLine === 'number' ? args.startLine : undefined,
+            endLine: typeof args.endLine === 'number' ? args.endLine : undefined,
+          },
+          input.session.scopeType === 'side_chat' ? input.session.scopeId : null,
+        ),
     };
 
     const mcp = tier === 'managed_cli' ? input.openMcp?.() : undefined;
@@ -568,12 +618,12 @@ export class StudioService {
         provider,
         model,
         systemPrompt,
-        messages: input.messages,
+        messages: assemblePrompt(input.prompt, budget),
         cwd: project.repoPath,
         // Studio specialists discuss; they never mutate the founder's checkout.
         permissionPolicy: 'read_only',
         externalSessionId: resumeExternal,
-        resumeMessages: resumeExternal ? input.resumeMessages?.(session.id) : undefined,
+        resumeMessages: resumeExternal && input.resumePrompt ? assemblePrompt(input.resumePrompt(session.id), budget) : undefined,
         mcpServerUrl: mcp?.url,
         mcpBearerToken: mcp?.token,
         apiKeys: this.getApiKeys(),
@@ -584,7 +634,7 @@ export class StudioService {
     } finally {
       mcp?.close();
     }
-    if (input.resumeMessages && result.externalSessionId) {
+    if (input.resumePrompt && result.externalSessionId) {
       this.store.updateSession(session.id, { externalSessionId: result.externalSessionId });
     }
 
@@ -648,9 +698,12 @@ export class StudioService {
       project,
       initiative,
       role,
-      session: { agentRole: `studio:${role}`, scopeType: 'initiative', scopeId: initiative.id },
-      messages: endingWith(carried.messages.slice(-MAX_HISTORY_MESSAGES), question),
-      resumeMessages: (sessionId) => endingWith(unseenBy(sessionId, authorId, thread).slice(-MAX_UNSEEN_MESSAGES), question),
+      session: threadSession(initiative.id, role),
+      prompt: { threads: [carried.messages.slice(-MAX_HISTORY_MESSAGES)], question, omitted: beyond(carried.messages, MAX_HISTORY_MESSAGES) },
+      resumePrompt: (sessionId) => {
+        const unseen = unseenBy(sessionId, authorId, thread);
+        return { threads: [unseen.slice(-MAX_UNSEEN_MESSAGES)], question, omitted: beyond(unseen, MAX_UNSEEN_MESSAGES) };
+      },
       openMcp: () => this.createMcpSession?.({ projectId, initiativeId: initiative.id, actor: authorId }),
       moreTools: [
         {
@@ -728,7 +781,7 @@ export class StudioService {
   /**
    * A side chat's reply: the role over the main thread as it is now, then the side chat, the question last. Every call
    * is given all of that afresh (no resumed CLI session, which would miss what the main thread said since), and it can
-   * only look things up.
+   * only look things up: what the project's sessions and this side chat's own ones captured.
    */
   private async answerSideChat(initiative: Initiative, chat: SideChat, question: SideChatMessage, turn: SideTurn): Promise<SideReply> {
     const { role } = chat;
@@ -739,8 +792,13 @@ export class StudioService {
       project,
       initiative,
       role,
-      session: { agentRole: `side:${role}`, scopeType: 'side_chat', scopeId: chat.id },
-      messages: endingWith([...carried.messages.slice(-MAX_HISTORY_MESSAGES), ...this.store.sideChats.messages(chat.id)], question),
+      session: sideSession(chat.id, role),
+      prompt: {
+        threads: [carried.messages.slice(-MAX_HISTORY_MESSAGES), this.store.sideChats.messages(chat.id)],
+        question,
+        omitted: beyond(carried.messages, MAX_HISTORY_MESSAGES),
+      },
+      openMcp: () => this.createMcpSession?.({ projectId: project.id, sideChatId: chat.id, actor: agentOf(role), tools: ['context_query'] }),
       onTextDelta: (delta) => this.hooks.onSideDelta?.(project.id, turn, delta),
       onToolEvent: (ev) => this.hooks.onSideTool?.(project.id, turn, ev.phase, ev.name.slice(0, MAX_TOOL_NAME)),
       obsMeta: { scope: 'side_chat', role, initiativeId: initiative.id, sideChatId: chat.id },

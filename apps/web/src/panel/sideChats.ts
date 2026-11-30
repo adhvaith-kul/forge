@@ -2,6 +2,7 @@ import type { SideChat } from '#shared';
 import { api } from '../api.ts';
 import { sideLiveStore } from '../live.ts';
 import { outgoing } from '../shell/outgoing.ts';
+import { applySideChat } from '../shell/sideChatRecords.ts';
 import { createSideThreads } from '../shell/sideThreads.ts';
 import { createStudioRequests } from '../shell/studioRequests.ts';
 import type { UpdateSideChats } from './types.ts';
@@ -31,7 +32,7 @@ export function createSideChat(initiativeId: string, update: UpdateSideChats): P
       // Nothing was said in it yet.
       sideThreads.loaded(sideChat.id, []);
       focusFor = sideChat.id;
-      update(sideChat.projectId, (chats) => [sideChat, ...chats.filter((c) => c.id !== sideChat.id)]);
+      update(sideChat.projectId, (chats) => applySideChat(chats, sideChat, true));
       return sideChat;
     })
     .finally(() => creating.delete(initiativeId));

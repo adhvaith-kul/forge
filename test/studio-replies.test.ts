@@ -101,7 +101,8 @@ test('owned loop: the message is there even when the carried history no longer h
     await ask('Q1', ['pm'], 'client-0001');
     const given = contents(runtime.calls.at(-1)!);
     assert.equal(given.at(-1), reply('Q1'));
-    assert.equal(given.length, 17, 'still bounded: 16 of history and the question');
+    assert.equal(given.length, 18, 'still bounded: 16 of history and the question, and a line that says so');
+    assert.match(given[0]!, /^\(\d+ earlier messages were left out\.\)$/);
 
     // Nor when a new phase dropped it.
     runtime.failNext = true;

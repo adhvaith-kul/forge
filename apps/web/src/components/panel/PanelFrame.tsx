@@ -1,5 +1,6 @@
 // Adapted from T3 Code (MIT, Copyright (c) 2026 T3 Tools Inc.): apps/web/src/components/preview/RightPanelResizeHandle.tsx
 import { useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import {
   DEFAULT_PANEL_WIDTH,
   MIN_PANEL_WIDTH,
@@ -51,16 +52,16 @@ export function PanelFrame({ maximized, children }: { maximized: boolean; childr
   }
 
   function onPointerDown(e: PointerEvent<HTMLDivElement>) {
-    if (e.button !== 0) return;
+    if (e.button !== 0 || drag) return;
     e.currentTarget.setPointerCapture(e.pointerId);
     setDrag({ pointerId: e.pointerId, x: e.clientX, from: width, width });
   }
 
-  function onPointerMove(e: PointerEvent<HTMLDivElement>) {
+  function onPointerMove(e: PointerEvent) {
     setDrag((d) => (d?.pointerId === e.pointerId ? { ...d, width: clampPanelWidth(d.from + d.x - e.clientX, max) } : d));
   }
 
-  function onPointerUp(e: PointerEvent<HTMLDivElement>) {
+  function onPointerUp(e: PointerEvent) {
     if (drag?.pointerId !== e.pointerId) return;
     if (drag.width !== drag.from) commit(drag.width);
     setDrag(null);
@@ -100,6 +101,7 @@ export function PanelFrame({ maximized, children }: { maximized: boolean; childr
             onPointerDown={onPointerDown}
             onPointerMove={onPointerMove}
             onPointerUp={onPointerUp}
+            onPointerCancel={() => setDrag(null)}
             onLostPointerCapture={() => setDrag(null)}
             onDoubleClick={() => commit(DEFAULT_PANEL_WIDTH)}
             onKeyDown={onKeyDown}
@@ -112,6 +114,9 @@ export function PanelFrame({ maximized, children }: { maximized: boolean; childr
                 drag && '!bg-[var(--ink)]',
               )}
             />
+            {/* Over an iframe its page would get the moves, captured or not: nothing but this is under the pointer now.
+                What reaches it goes on to the handle it belongs to. */}
+            {drag && createPortal(<div data-resize-shield aria-hidden className="fixed inset-0 z-50 cursor-col-resize touch-none select-none" />, document.body)}
           </div>
         )}
         {children}

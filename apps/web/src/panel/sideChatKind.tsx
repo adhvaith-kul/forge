@@ -9,6 +9,7 @@ import { ErrorNotice, plural, relativeTime, useGuarded } from '../components/vie
 import { useLive, sideLiveStore } from '../live.ts';
 import { dropComposerDraft, getComposerDraft } from '../shell/composerDrafts.ts';
 import { outgoing } from '../shell/outgoing.ts';
+import { applySideChat } from '../shell/sideChatRecords.ts';
 import { sideChatSurface } from './panelState.ts';
 import type { PanelKind } from './registry.tsx';
 import { createSideChat, sideThreads } from './sideChats.ts';
@@ -73,7 +74,7 @@ function RenameDialog({ chat, ctx, close }: { chat: SideChat; ctx: PanelContext;
     if (!title.trim()) return;
     void run(async () => {
       const res = await api.renameSideChat(chat.id, title.trim());
-      ctx.updateSideChats(chat.projectId, (chats) => chats.map((c) => (c.id === chat.id ? res.sideChat : c)));
+      ctx.updateSideChats(chat.projectId, (chats) => applySideChat(chats, res.sideChat));
       close();
     });
   }

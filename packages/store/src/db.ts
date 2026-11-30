@@ -274,7 +274,9 @@ CREATE TABLE IF NOT EXISTS context_vault (
   summary TEXT NOT NULL,
   raw_content TEXT NOT NULL,
   byte_length INTEGER NOT NULL,
-  created_at TEXT NOT NULL
+  created_at TEXT NOT NULL,
+  -- The side chat whose session captured it: only that side chat's sessions may read it.
+  side_chat_id TEXT
 );
 
 CREATE VIRTUAL TABLE IF NOT EXISTS context_vault_fts USING fts5(
@@ -335,6 +337,30 @@ CREATE TABLE IF NOT EXISTS review_comments (
   updated_at TEXT NOT NULL
 );
 
+-- What belongs to a deleted record goes with it, also when the record goes with its initiative or project. Index tables
+-- cannot have foreign keys. A project's index rows go first, so what cascades from it finds nothing left to look for.
+CREATE TRIGGER IF NOT EXISTS projects_deleted BEFORE DELETE ON projects BEGIN
+  DELETE FROM context_vault_fts WHERE project_id = OLD.id;
+  DELETE FROM blueprint_fts WHERE project_id = OLD.id;
+  DELETE FROM blueprint_approved_fts WHERE project_id = OLD.id;
+  DELETE FROM studio_messages_fts WHERE project_id = OLD.id;
+END;
+CREATE TRIGGER IF NOT EXISTS initiatives_deleted AFTER DELETE ON initiatives BEGIN
+  DELETE FROM agent_sessions WHERE scope_type = 'initiative' AND scope_id = OLD.id;
+  DELETE FROM studio_messages_fts WHERE initiative_id = OLD.id;
+END;
+CREATE TRIGGER IF NOT EXISTS side_chats_deleted AFTER DELETE ON side_chats BEGIN
+  DELETE FROM agent_sessions WHERE scope_type = 'side_chat' AND scope_id = OLD.id;
+END;
+CREATE TRIGGER IF NOT EXISTS agent_sessions_deleted AFTER DELETE ON agent_sessions BEGIN
+  DELETE FROM context_vault_fts WHERE handle IN (SELECT handle FROM context_vault WHERE session_id = OLD.id);
+  DELETE FROM context_vault WHERE session_id = OLD.id;
+END;
+CREATE TRIGGER IF NOT EXISTS blueprint_docs_deleted AFTER DELETE ON blueprint_docs BEGIN
+  DELETE FROM blueprint_fts WHERE doc_id = OLD.id;
+  DELETE FROM blueprint_approved_fts WHERE doc_id = OLD.id;
+END;
+
 CREATE INDEX IF NOT EXISTS idx_review_comments_task ON review_comments(task_id, status);
 CREATE INDEX IF NOT EXISTS idx_blueprint_project ON blueprint_docs(project_id, kind);
 CREATE INDEX IF NOT EXISTS idx_initiatives_project ON initiatives(project_id, updated_at);
@@ -342,6 +368,7 @@ CREATE INDEX IF NOT EXISTS idx_studio_messages_init ON studio_messages(initiativ
 CREATE INDEX IF NOT EXISTS idx_side_chats_project ON side_chats(project_id, updated_at);
 CREATE INDEX IF NOT EXISTS idx_tasks_project ON tasks(project_id, status);
 CREATE INDEX IF NOT EXISTS idx_inbox_project ON inbox_items(project_id, status);
+CREATE INDEX IF NOT EXISTS idx_context_vault_session ON context_vault(session_id);
 CREATE INDEX IF NOT EXISTS idx_context_items_session ON context_items(session_id, epoch, pruned);
 CREATE INDEX IF NOT EXISTS idx_obs_project ON obs_events(project_id, created_at);
 `;
@@ -390,6 +417,19 @@ function migrate(db: Db, opts: { backfillApprovedFts: boolean }): void {
   ensureColumn(db, 'initiatives', 'has_ui', 'has_ui INTEGER NOT NULL DEFAULT 0');
   ensureColumn(db, 'initiatives', 'scope_brief_json', 'scope_brief_json TEXT');
   ensureColumn(db, 'initiatives', 'architecture_draft_json', 'architecture_draft_json TEXT');
+  tx(db, () => {
+    if (!ensureColumn(db, 'context_vault', 'side_chat_id', 'side_chat_id TEXT')) return;
+    db.exec(`
+      UPDATE context_vault SET side_chat_id =
+        (SELECT s.scope_id FROM agent_sessions s WHERE s.id = context_vault.session_id AND s.scope_type = 'side_chat');
+      -- Only side chats were ever deleted with their sessions, and left their entries behind.
+      DELETE FROM context_vault WHERE session_id IS NOT NULL AND session_id NOT IN (SELECT id FROM agent_sessions);
+      DELETE FROM context_vault_fts WHERE handle NOT IN (SELECT handle FROM context_vault);
+      DELETE FROM blueprint_fts WHERE doc_id NOT IN (SELECT id FROM blueprint_docs);
+      DELETE FROM blueprint_approved_fts WHERE doc_id NOT IN (SELECT id FROM blueprint_docs);
+      DELETE FROM studio_messages_fts WHERE message_id NOT IN (SELECT id FROM studio_messages);
+    `);
+  });
   if (opts.backfillApprovedFts) {
     db.exec(`
       INSERT INTO blueprint_approved_fts (doc_id, project_id, title, content)

@@ -102,13 +102,17 @@ interface ActiveRun {
 }
 
 /**
- * What a Tier 2 agent session is allowed to act as through the local MCP endpoint. Exactly one of
- * `taskId` (Build) or `initiativeId` (Studio) scopes the Inbox items it may raise.
+ * What a Tier 2 agent session is allowed to act as through the local MCP endpoint. Exactly one of `taskId` (Build) or
+ * `initiativeId` (Studio), which scope the Inbox items it may raise, or `sideChatId`, which raises none.
  */
 export interface McpSessionRequest {
   projectId: string;
   taskId?: string;
   initiativeId?: string;
+  /** A side chat's session: it may read that side chat's vault entries. */
+  sideChatId?: string;
+  /** The tools it is offered; all of them when absent. */
+  tools?: readonly string[];
   /** Inbox `requestedBy` actor, e.g. `agent:worker:<taskId>`. */
   actor: string;
 }

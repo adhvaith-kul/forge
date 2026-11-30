@@ -1,5 +1,5 @@
 import { LIMITS } from '#shared';
-import type { Store, VaultEntry } from '#store';
+import type { Store, VaultReader } from '#store';
 
 export interface VaultCaptureResult {
   inlineText: string;
@@ -70,17 +70,16 @@ export class ContextVault {
     };
   }
 
-  get(handle: string): VaultEntry | undefined {
-    return this.store.getVaultEntry(handle);
-  }
-
+  /** Reads or searches the vault as a session of `sideChatId` (null: of no side chat), which decides what is there. */
   query(
     projectId: string,
     params: { handle?: string; query?: string; startLine?: number; endLine?: number },
+    sideChatId: string | null = null,
   ): string {
+    const asking: VaultReader = { projectId, sideChatId };
     if (params.handle) {
-      const entry = this.store.getVaultEntry(params.handle);
-      if (!entry || entry.projectId !== projectId) {
+      const entry = this.store.getVaultEntry(params.handle, asking);
+      if (!entry) {
         return `Vault handle "${params.handle}" not found in this project.`;
       }
       const lines = entry.rawContent.split('\n');
@@ -104,7 +103,7 @@ export class ContextVault {
     }
 
     if (params.query) {
-      const hits = this.store.searchVault(projectId, params.query, 8);
+      const hits = this.store.searchVault(asking, params.query, 8);
       if (!hits.length) return `No vaulted outputs matched "${params.query}".`;
       return hits.map((h) => `- ${h.handle} (${h.label}): ${h.snippet}`).join('\n');
     }
