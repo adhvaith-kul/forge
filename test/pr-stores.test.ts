@@ -76,6 +76,19 @@ test('something newer than a load in flight drops that load’s answer and its f
   assert.equal(loads.get('b').value, null);
 });
 
+test('an answer that is no longer wanted when it arrives changes nothing', async () => {
+  const { calls, loads } = heldLoads();
+  loads.set('a', () => 'shown');
+  const done = loads.load('a', (next, current) => `${current}→${next}` !== 'shown→other');
+  calls[0]!.ok('other');
+  assert.equal(await done, false);
+  assert.deepEqual(loads.get('a'), { value: 'shown', loading: false, error: null });
+  void loads.load('a');
+  calls[1]!.ok('other');
+  await tick();
+  assert.equal(loads.get('a').value, 'other');
+});
+
 test('records are bounded, and one that is loading is never forgotten', async () => {
   const { calls, loads } = heldLoads(2);
   void loads.load('a'); // stays in flight
@@ -251,4 +264,7 @@ test('a target shows its tab; only the newest one counts as reached', () => {
   assert.equal(pages.get('t1').tab, 'summary');
   pages.arrived('t1', pages.get('t1').target!);
   assert.equal(pages.get('t1').target, null);
+  pages.goTo('t1', { tab: 'code', file: 'a.ts', side: 'additions', line: 3 });
+  pages.showTab('t1', 'timeline');
+  assert.equal(pages.get('t1').target, null, 'picking another tab drops it');
 });

@@ -1,6 +1,5 @@
 import type { Task } from '#shared';
 import type { TaskDiff, TaskDiffFile } from '../api.ts';
-import { hasDraftText, type CommentDraft } from '../shell/commentDrafts.ts';
 
 /** Files with more changed lines than this start collapsed. */
 const COLLAPSE_LINES = 500;
@@ -18,10 +17,10 @@ export function isTaskDiff(shown: TaskDiff, task: Pick<Task, 'headSha' | 'baseSh
 }
 
 /** What to do about a task's diff: nothing, load it, or keep it on screen (text is being written on it) and say so. */
-export function diffStep(shown: TaskDiff | null, task: Pick<Task, 'headSha' | 'baseSha'>, drafts: readonly CommentDraft[]): 'keep' | 'load' | 'stale' {
+export function diffStep(shown: TaskDiff | null, task: Pick<Task, 'headSha' | 'baseSha'>, writing: boolean): 'keep' | 'load' | 'stale' {
   if (shown === null) return 'load';
   if (isTaskDiff(shown, task)) return 'keep';
-  return hasDraftText(drafts) ? 'stale' : 'load';
+  return writing ? 'stale' : 'load';
 }
 
 /** Comments can be written on this diff now. */

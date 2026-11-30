@@ -41,8 +41,11 @@ export function createKeyedLoads<T>(fetch: (key: string) => Promise<T>, max: num
     subscribe,
     /** Stable until it changes. */
     get: (key: string): Loaded<T> => entries.get(key)?.state ?? EMPTY,
-    /** Loads a record. Resolves to whether its answer was applied; never rejects. */
-    async load(key: string): Promise<boolean> {
+    /**
+     * Loads a record. Resolves to whether its answer was applied; never rejects. `wanted` decides, when the answer is
+     * there, whether it may replace what is shown.
+     */
+    async load(key: string, wanted: (value: T, current: T | null) => boolean = () => true): Promise<boolean> {
       const entry = touch(key);
       const seq = entry.order.begin();
       entry.newest = seq;
@@ -52,7 +55,7 @@ export function createKeyedLoads<T>(fetch: (key: string) => Promise<T>, max: num
       let applied = false;
       try {
         const value = await fetch(key);
-        if (entry.order.accept(seq)) {
+        if (entry.order.accept(seq) && wanted(value, entry.state.value)) {
           entry.state = { ...entry.state, value, error: seq === entry.newest ? null : entry.state.error };
           applied = true;
         }
