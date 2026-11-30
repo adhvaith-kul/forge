@@ -1,4 +1,4 @@
-import { plainText, readBlueprintFile, readRepoBlueprintFiles, removeStaleBlueprintTemps, stageBlueprintFile, type StagedBlueprintFile } from '#git';
+import { plainText, readRepoBlueprintFiles, removeStaleBlueprintTemps, stageBlueprintFile, type StagedBlueprintFile } from '#git';
 import { InvariantError, assert, blueprintFileKey, blueprintFileOf, isSingleDocKind, type BlueprintDoc, type BlueprintKind, type Project } from '#shared';
 import type { Store } from '#store';
 import fs from 'node:fs';
@@ -35,14 +35,8 @@ function reason(err: unknown): string {
   return err instanceof InvariantError ? message.replace(`[Invariant:${err.code}] `, '') : message;
 }
 
-function failureOf(work: () => void): unknown {
-  try {
-    work();
-    return null;
-  } catch (err) {
-    return err;
-  }
-}
+/** The summary of a version that came from the repo. */
+const IMPORTED = 'Imported from repository';
 
 /**
  * The only writer of Blueprint content, in SQLite and in the repo (`.assembly-line/`).
@@ -123,20 +117,19 @@ export class BlueprintWriter {
   }
 
   /**
-   * Brings the repo's Blueprint files in as approved versions. Approved files that are still to be written come
-   * first; while one cannot be, its old text must not come back as approved, so nothing is imported. Where such a file
-   * was changed in the repo, its text comes in as a version nobody approved, and what is approved is written.
-   * A file goes into the doc that owns it, whatever that one is called, else into the one it is named like. `check` may
-   * refuse a doc a file would change.
+   * Brings the repo's Blueprint files in as approved versions, all of them or none. Approved files that are still to be
+   * written come first; while one cannot be, its old text must not come back as approved, so nothing is imported. Where
+   * such a file was changed in the repo, its text comes in as a version nobody approved, and what is approved is
+   * written then. A file goes into the doc that owns it, whatever that one is called, else into the one it is named
+   * like. `check` may refuse a doc a file would change.
    */
   importRepo(projectId: string, check: (existing: BlueprintDoc) => void = () => {}): BlueprintDoc[] {
     const project = this.requireProject(projectId);
     removeStaleBlueprintTemps(project.repoPath, project.settings.blueprintDir);
-    const kept = new Set<string>();
-    const missing = this.replay(project, { check, kept });
-    assert(missing.length === 0, 'BLUEPRINT_FILES_PENDING', `Nothing was imported: ${missing.join('; ')}`);
+    const { changed, problems } = this.replay(project);
+    assert(problems.length === 0, 'BLUEPRINT_FILES_PENDING', `Nothing was imported: ${problems.join('; ')}`);
     const files = readRepoBlueprintFiles(project.repoPath, project.settings.blueprintDir);
-    return this.unit(() => {
+    const imported = this.unit(() => {
       const sources = new Map<string, string>();
       const target = new Map<string, BlueprintDoc>();
       for (const f of files) {
@@ -149,15 +142,18 @@ export class BlueprintWriter {
       }
       return files.map((f) => {
         const owner = target.get(f.repoFilePath);
-        // Its file was written just now.
-        if (owner && kept.has(owner.id)) return owner;
+        if (owner && changed.has(owner.id)) {
+          const { kind, slug, title } = owner;
+          const kept = this.store.upsertBlueprintDoc({ projectId, kind, slug, title, content: f.content, summary: IMPORTED, authorId: 'system' });
+          return this.changed(project, kept, false);
+        }
         const doc = this.store.upsertBlueprintDoc({
           projectId,
           kind: f.kind,
           slug: owner?.slug ?? f.slug,
           title: f.title,
           content: f.content,
-          summary: 'Imported from repository',
+          summary: IMPORTED,
           authorId: 'system',
           approve: true,
           repoFilePath: f.repoFilePath,
@@ -166,11 +162,14 @@ export class BlueprintWriter {
         return this.changed(project, doc, false);
       });
     });
+    const left = changed.size > 0 ? this.outstanding(project) : [];
+    assert(left.length === 0, 'BLUEPRINT_FILES_PENDING', `The files were imported, but ${left.join('; ')}`);
+    return imported.map((doc) => this.store.getBlueprintDoc(doc.id)!);
   }
 
   /** Writes the project's outstanding files; refused while one of them cannot be. */
   writeFiles(projectId: string): void {
-    const problems = this.replay(this.requireProject(projectId));
+    const problems = this.outstanding(this.requireProject(projectId));
     assert(problems.length === 0, 'BLUEPRINT_FILES_PENDING', problems.join('; '));
   }
 
@@ -182,7 +181,7 @@ export class BlueprintWriter {
       } catch (err) {
         this.log(`Blueprint: could not look for temporary files of "${project.name}": ${reason(err)}`);
       }
-      for (const problem of this.replay(project)) this.log(`Blueprint: ${problem}`);
+      for (const problem of this.outstanding(project)) this.log(`Blueprint: ${problem}`);
     }
   }
 
@@ -229,27 +228,31 @@ export class BlueprintWriter {
     }
   }
 
+  /** Writes the project's outstanding files. Returns why some cannot be. */
+  private outstanding(project: Project): string[] {
+    const { changed, problems } = this.replay(project);
+    return [...problems, ...changed.values()];
+  }
+
   /**
    * Writes the project's outstanding files from their approved snapshots, and announces them. Returns why some cannot
-   * be. For an Import, one that was changed in the repo is written once its text is kept (see `keepRepoText`).
+   * be; apart from the others, by doc, those that were changed in the repo.
    */
-  private replay(project: Project, importing?: { check: (existing: BlueprintDoc) => void; kept: Set<string> }): string[] {
+  private replay(project: Project): { changed: Map<string, string>; problems: string[] } {
     assert(this.current === null, 'BLUEPRINT_UNIT_NESTED', 'Outstanding files cannot be written inside a unit');
+    const changed = new Map<string, string>();
     const problems: string[] = [];
     for (const row of this.store.listQueuedBlueprintFiles(project.id)) {
       const doc = this.store.getBlueprintDoc(row.docId)!;
-      let failure = failureOf(() => this.writeQueued(project, row));
-      if (importing && failure instanceof InvariantError && failure.code === 'BLUEPRINT_FILE_CHANGED') {
-        importing.check(doc);
-        failure = failureOf(() => {
-          this.keepRepoText(project, doc);
-          this.writeQueued(project, row);
-        });
-        importing.kept.add(doc.id);
+      try {
+        this.writeQueued(project, row);
+      } catch (err) {
+        const problem = `${doc.repoFilePath ?? `${doc.kind} "${doc.slug}"`} is approved but could not be written: ${reason(err)}`;
+        if (err instanceof InvariantError && err.code === 'BLUEPRINT_FILE_CHANGED') changed.set(doc.id, problem);
+        else problems.push(problem);
       }
-      if (failure !== null) problems.push(`${doc.repoFilePath ?? `${doc.kind} "${doc.slug}"`} is approved but could not be written: ${reason(failure)}`);
     }
-    return problems;
+    return { changed, problems };
   }
 
   private writeQueued(project: Project, { docId, version }: { docId: string; version: number }): void {
@@ -264,17 +267,6 @@ export class BlueprintWriter {
     this.store.unqueueBlueprintFile(docId, version);
     this.store.setBlueprintRepoFilePath(docId, staged.file.path);
     this.onUpdated(project.id, docId);
-  }
-
-  /** What the repo says of a doc, as its newest version; what is approved stays what it was. */
-  private keepRepoText(project: Project, doc: BlueprintDoc): void {
-    const content = readBlueprintFile(project.repoPath, project.settings.blueprintDir, doc);
-    if (content === null) return;
-    const { projectId, kind, slug, title } = doc;
-    this.unit(() => {
-      const kept = this.store.upsertBlueprintDoc({ projectId, kind, slug, title, content, summary: 'Imported from repository', authorId: 'system' });
-      return this.changed(project, kept, false);
-    });
   }
 
   /** Best effort: what stays behind is removed as a stale temporary file. */

@@ -191,11 +191,37 @@ test('an Import that cannot keep the text of a changed file imports nothing and 
   put('memory.md', huge);
   put('spec/new.md', '# New\n');
   const before = snapshot();
-  refused(await importRepo(), 'BLUEPRINT_FILES_PENDING', 'Nothing was imported', 'memory.md');
+  const answer = await importRepo();
+  assert.deepEqual([answer.status, answer.code], [400, 'MEMORY_CAP_EXCEEDED'], answer.error);
   assert.equal(snapshot(), before);
   assert.equal(read('memory.md'), huge);
   assert.equal(queued().length, 1);
   assert.equal(store.listBlueprintDocs(project.id).length, 1);
+});
+
+test('an Import of several changed files brings in all of them or none, and says which of them stopped it', async (t) => {
+  const { save, importRepo, queued, store, repo, read, put, snapshot } = setup(t);
+  const map = (await save('map', 'map', '# Map')).doc;
+  await save('memory', 'memory', '# M1');
+  fs.renameSync(repo, `${repo}-away`);
+  await save('map', 'map', '# Map 2', { baseVersion: 1 });
+  await save('memory', 'memory', '# M2', { baseVersion: 1 });
+  fs.renameSync(`${repo}-away`, repo);
+  const edited = read('map.md').replace('# Map', '# Map by hand');
+  put('map.md', edited);
+  put('memory.md', `# ${'x'.repeat(20_000)}`);
+  const before = snapshot();
+  assert.equal((await importRepo()).code, 'MEMORY_CAP_EXCEEDED');
+  assert.equal(snapshot(), before, 'the map neither');
+  assert.equal(read('map.md'), edited);
+  // Without what stopped it, all of it comes in.
+  put('memory.md', '# M by hand\n');
+  assert.equal((await importRepo()).status, 200);
+  assert.deepEqual(queued(), []);
+  const now = store.getBlueprintDoc(map.id)!;
+  assert.deepEqual([now.version, now.approvedVersion, now.content], [3, 2, '# Map by hand']);
+  assert.match(read('map.md'), /# Map 2\n$/);
+  assert.match(read('memory.md'), /# M2\n$/);
 });
 
 test('while an agent writes a plan, the changed text of its spec is not brought in', async (t) => {

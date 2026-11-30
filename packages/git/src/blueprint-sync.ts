@@ -91,11 +91,6 @@ function textOf(at: BlueprintRoot, rel: string): string | null {
   return stripHeader(fs.readFileSync(target, 'utf8'));
 }
 
-/** What the file of a document says now, without our header; null when there is none. */
-export function readBlueprintFile(repoPath: string, blueprintDir: string, doc: Pick<BlueprintDoc, 'kind' | 'slug' | 'repoFilePath'>): string | null {
-  return textOf(resolveBlueprintRoot(repoPath, blueprintDir), blueprintFileOf(doc));
-}
-
 /** `<file>.md.tmp-<pid>-<n>`; builds before the outbox wrote `<file>.md.tmp-<pid>`. */
 const TEMP_FILE_RE = /\.md\.tmp-\d+(-\d+)?$/;
 let staged = 0;

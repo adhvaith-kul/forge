@@ -129,18 +129,20 @@ export function createOutgoing(drafts: ComposerDrafts) {
 
   /**
    * Windows that send one draft at once send under one id: the same message is there once, and of two messages the
-   * later one gets an id of its own.
+   * later one gets an id of its own. One that has its own by now still counts by the id it was begun under.
    */
   function settleIds(): void {
     const byId = new Map<string, Array<[string, OutgoingEntry]>>();
-    for (const [key, e] of keyed) byId.set(e.clientId, [...(byId.get(e.clientId) ?? []), [key, e]]);
+    for (const [key, e] of keyed) {
+      const begun = e.was ?? e.clientId;
+      byId.set(begun, [...(byId.get(begun) ?? []), [key, e]]);
+    }
     for (const sharing of byId.values()) {
-      if (sharing.length === 1) continue;
       const kept: OutgoingEntry[] = [];
       for (const [key, e] of sharing.sort(([k, a], [l, b]) => compare(a.at, b.at) || compare(k, l))) {
         if (kept.some((o) => o.threadId === e.threadId && sameMessage(o, e.text, e.targets))) drop(key);
         else {
-          if (kept.length > 0) rename(key, e);
+          if (kept.some((o) => o.clientId === e.clientId)) rename(key, e);
           kept.push(e);
         }
       }

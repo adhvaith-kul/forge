@@ -586,6 +586,27 @@ test('the same text sent by two windows at once is one message', () => {
   }
 });
 
+test('three windows that send one draft at once: the same text is one message, in whichever order they are heard of', () => {
+  const texts = ['one', 'two', 'two'];
+  for (const order of [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]]) {
+    const at = order.join();
+    const b = browser({ processes: true });
+    const reader = b.open();
+    const senders = texts.map(() => b.open());
+    type(senders[0]!, 'draft');
+    b.settle();
+    const { clientId } = reader.drafts.get('i1');
+    texts.forEach((text, i) => type(senders[i]!, text));
+    for (const i of order) assert.equal(senders[i]!.outgoing.send('i1', `t${i}`)!.clientId, clientId, at);
+    b.settle();
+    for (const w of [reader, ...senders, b.open()]) {
+      assert.deepEqual(w.outgoing.get().map((e) => [e.text, e.clientId === clientId]), [['one', true], ['two', false]], at);
+      assert.deepEqual(w.outgoing.get(), reader.outgoing.get(), at);
+    }
+    assert.equal(b.savedOutgoing().length, 2, at);
+  }
+});
+
 test('a message’s place in storage is its own, whatever its id is', () => {
   const b = browser({ processes: true });
   const [x, y] = [b.open(), b.open()];
