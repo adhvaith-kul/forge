@@ -27,7 +27,7 @@ import {
   type ServerEvent,
   type Task,
 } from '#shared';
-import { openDatabase, Store } from '#store';
+import { ATTACHMENT_DRAIN_MS, openDatabase, Store } from '#store';
 import { StudioService } from '#studio';
 import { DEFAULT_ATTACHMENT_LIMITS, mountAttachmentRoutes, type AttachmentLimits } from './attachment-routes.ts';
 import { seedDemoData } from './demo.ts';
@@ -142,7 +142,15 @@ export interface CreateAppOptions {
   attachmentsDir?: string;
   /** Upload limits, smaller in tests. */
   attachmentLimits?: Partial<AttachmentLimits>;
+  /**
+   * While another server holds the attachments folder's lock, how often this one tries to take it after its first five
+   * seconds (see `LockRetry`). Default `ATTACHMENT_LOCK_RETRY_MS`; shorter in tests.
+   */
+  attachmentLockRetryMs?: number;
 }
+
+/** How often a server that started while another held the attachments folder tries to take its lock (see `LockRetry`). */
+export const ATTACHMENT_LOCK_RETRY_MS = 30_000;
 
 /** How often uploads nobody sent, and attachments of deleted messages, are removed. */
 export const ATTACHMENT_SWEEP_INTERVAL_MS = 60 * 60 * 1000;
@@ -160,7 +168,7 @@ export function createApp(opts: CreateAppOptions = {}) {
   const besideDb = defaultAttachmentsDir(opts.dbPath);
   const tempAttachmentsDir = opts.attachmentsDir === undefined && besideDb === null ? fs.mkdtempSync(path.join(os.tmpdir(), 'al-attachments-')) : null;
   const attachmentsDir = opts.attachmentsDir ?? besideDb ?? tempAttachmentsDir!;
-  const store = new Store(db, { attachmentsDir });
+  const store = new Store(db, { attachmentsDir, attachmentsLockRetry: { everyMs: opts.attachmentLockRetryMs ?? ATTACHMENT_LOCK_RETRY_MS } });
   const attachmentLimits: AttachmentLimits = { ...DEFAULT_ATTACHMENT_LIMITS, ...opts.attachmentLimits };
   /** Never fails the request it follows: what is left is removed by the next sweep. */
   const sweepAttachments = () => {
@@ -173,6 +181,8 @@ export function createApp(opts: CreateAppOptions = {}) {
   sweepAttachments();
   const attachmentSweeper = setInterval(sweepAttachments, ATTACHMENT_SWEEP_INTERVAL_MS);
   attachmentSweeper.unref();
+  // A server that started read-only and has now taken the folder's lock sweeps at once, then on the schedule above.
+  store.attachments.onOwner(sweepAttachments);
   const context = new ContextEngine(store);
   const runtime = opts.runtime ?? new DefaultRuntimeRegistry();
   const github = opts.github ?? new GitHubClient();
@@ -801,17 +811,29 @@ export function createApp(opts: CreateAppOptions = {}) {
     demoRepoPath: demoSeed?.repoPath ?? null,
     /**
      * Release what outlives this instance otherwise: app previews (asked to end before this returns; the promise
-     * resolves once their processes are gone), then the temp demo repo they may be running in.
+     * resolves once their processes are gone), then the temp demo repo they may be running in. The attachments folder:
+     * new uploads, claims, `keep`s and removals are refused from the start; those already under way may finish (for up
+     * to `ATTACHMENT_DRAIN_MS`), and only then is the folder's lock given up. Where none is under way, before this
+     * returns.
      */
     dispose(): Promise<void> {
       clearInterval(attachmentSweeper);
-      store.attachments.release();
-      if (tempAttachmentsDir !== null) fs.rmSync(tempAttachmentsDir, { recursive: true, force: true });
+      store.attachments.stopAccepting();
+      const releaseAttachments = () => {
+        store.attachments.release();
+        if (tempAttachmentsDir !== null) fs.rmSync(tempAttachmentsDir, { recursive: true, force: true });
+      };
+      let attachmentsReleased: Promise<void>;
+      if (store.attachments.idleNow) {
+        releaseAttachments();
+        attachmentsReleased = Promise.resolve();
+      } else {
+        attachmentsReleased = store.attachments.drained(ATTACHMENT_DRAIN_MS).then(releaseAttachments);
+      }
       build.merger.close();
       const stopped = previews.dispose();
-      if (previews.activeCount > 0) return stopped.then(() => demoSeed?.dispose());
-      demoSeed?.dispose();
-      return stopped;
+      const previewsDone = previews.activeCount > 0 ? stopped.then(() => demoSeed?.dispose()) : (demoSeed?.dispose(), stopped);
+      return Promise.all([previewsDone, attachmentsReleased]).then(() => undefined);
     },
     listen(port = 4317, hostname = '127.0.0.1') {
       const server = serve({ fetch: app.fetch, port, hostname });
