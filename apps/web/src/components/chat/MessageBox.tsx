@@ -171,7 +171,7 @@ export function MessageBox({
         // The message box shows the thread's attachments; the thread around it takes drops (see `AttachmentDropZone`).
         attachments={attachments}
         onAddFiles={(files) => composerAttachments.addFiles(threadId, files, home)}
-        onAddPastedText={(pasted) => composerAttachments.addPastedText(threadId, pasted, home)}
+        onAddPastedText={(pasted) => composerAttachments.addPastedText(threadId, pasted, home, targets)}
         onRemoveAttachment={(id) => composerAttachments.remove(threadId, id)}
         onRetryAttachment={(id) => composerAttachments.retry(threadId, id)}
         attachmentNotice={attachmentNotice}
