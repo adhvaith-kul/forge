@@ -11,7 +11,7 @@ import {
 } from '@chassis/chat/attachments';
 import { ATTACHMENT_ACCEPT, ATTACHMENT_LIMITS, type AttachmentKind, type MessageAttachment } from '#shared';
 import { api } from '../api.ts';
-import type { AttachmentSources } from './attachmentSources.ts';
+import { leaseStart, SOURCE_LEASE_MS, type AttachmentSources } from './attachmentSources.ts';
 import { composerDrafts, EMPTY_COMPOSER, readHome, type ComposerTarget, type ThreadHome } from './composerDrafts.ts';
 import { createEmitter } from './emitter.ts';
 import { parseAttachment, toMessageAttachment } from './messageAttachments.ts';
@@ -228,12 +228,20 @@ interface Ready {
   legacy: boolean;
   /** The id it was added under, when it was uploaded in this build. */
   from?: string | undefined;
-  /** Its record from before it was uploaded, and its source, are still to go (once its own record is stored). */
-  leftover: boolean;
-  /** The key of a record it replaces (where it was moved from): removed once its own is stored, or when it is removed. */
-  replaces?: string | undefined;
+  /** Its record from before it was uploaded, of this generation, is still to go (once its own record is stored). */
+  leftover?: { readonly gen: Generation } | undefined;
+  /** A record it replaces (where it was moved from): removed once its own is stored, or when it is removed. */
+  replaces?: Replaced | undefined;
   /** The generation of its record (`Generation`). */
   gen: Generation;
+  /** A file whose bytes this window could not keep in the sources store: after a reload it cannot be uploaded again. */
+  uncopied?: boolean;
+}
+
+/** A record an item replaces: its key, and the generation it was when the item replaced it (only that one goes). */
+interface Replaced {
+  readonly key: string;
+  readonly gen: Generation;
 }
 
 /** Of an attachment that is not uploaded, in this window: when it was added, and where it is kept. */
@@ -247,7 +255,7 @@ interface Waiting {
    */
   source: 'stored' | 'saving' | 'none';
   /** See `Ready.replaces`. */
-  replaces?: string | undefined;
+  replaces?: Replaced | undefined;
   /** See `Ready.gen`. */
   gen: Generation;
 }
@@ -288,8 +296,10 @@ const isReady = (i: ComposerAttachment) => i.status === 'ready';
  * One that is not uploaded keeps what it is uploaded from (a pasted text in its record, a file in `sources`), so a
  * reload or another window shows it, stopped, to be retried; the window that uploads it keeps uploading. Where that
  * cannot be stored, it is in its window only, which says so. A file's bytes stay in `sources` after it is uploaded,
- * until the user removes it, or the message holding it is stored or discarded (`release`), so it can be uploaded again
- * if the server lets the upload expire.
+ * so it can be uploaded again if the server lets the upload expire. When the user removes it, or the message holding
+ * it is stored or discarded, they are only released (`release`): a collection deletes them once nothing references
+ * them and their lease is over (`collect`). Each removal of a record removes it only while it is of the generation
+ * the removal expects (`unstore`).
  *
  * The browser never deletes an upload on the server, not even one the user removed: another window may hold it in a
  * message that is in its memory only (its storage refused the write), which no window here can see. An upload nothing
@@ -299,14 +309,15 @@ const isReady = (i: ComposerAttachment) => i.status === 'ready';
 export function createComposerAttachments(deps: AttachmentDeps) {
   const threads = new Map<string, Thread>();
   const running = new Map<string, Running>();
-  /** Keys whose removal storage refused: removed as soon as it lets them. */
-  const unremoved = new Set<string>();
+  /**
+   * Removals storage refused, by key, with the generations they expect: each is tried again as soon as storage lets
+   * it, and removes the record only while it is still of that generation.
+   */
+  const unremoved = new Map<string, Set<Generation>>();
   /** Per thread, its earlier build's list, still in storage, as this window last wrote or read it. */
   const legacy = new Map<string, string>();
   /** What else holds the bytes of items (outgoing messages), by the id each item was added under. */
   const sourceHolders: Array<(from: string) => boolean> = [];
-  /** Items whose bytes go once they are saved (they were released while being saved). */
-  const released = new Set<string>();
   let storage: RecordStorage | null = null;
   let sources: AttachmentSources | null = null;
   const now = deps.now ?? Date.now;
@@ -348,11 +359,13 @@ export function createComposerAttachments(deps: AttachmentDeps) {
     if (item.revokeOnCleanup && item.url?.startsWith('blob:')) deps.urls?.revoke(item.url);
   }
 
-  function dropSource(id: string): void {
+  /** Calls the sources store; a call that fails changes nothing (what it was for stays as it was). */
+  function toSources(call: (store: AttachmentSources) => Promise<unknown>): void {
+    if (sources === null) return;
     try {
-      sources?.delete(id).catch(() => undefined);
+      call(sources).catch(() => undefined);
     } catch {
-      // IndexedDB unavailable: nothing to delete
+      // IndexedDB unavailable: nothing changes
     }
   }
 
@@ -379,14 +392,41 @@ export function createComposerAttachments(deps: AttachmentDeps) {
   }
 
   /**
-   * The bytes of the items added under these ids go: the user removed them, or the message holding them was stored or
-   * discarded. Bytes something this browser still keeps (another box, another message) stay.
+   * The bytes of the items added under these ids are released: the user removed them, or the message holding them was
+   * stored or discarded. Nothing is deleted here (another window may hold them in its memory only): they are marked
+   * released, and a collection deletes them once nothing references them and their lease is over (`collect`). Bytes
+   * something this browser still keeps (another box, another message) are not marked.
    */
   function release(froms: Iterable<string | undefined>): void {
     for (const from of froms) {
       if (from === undefined || sourceHeld(from)) continue;
-      released.add(from);
-      dropSource(from);
+      toSources((store) => store.release(from, now()));
+    }
+  }
+
+  /**
+   * Deletes the sources whose lease is over (released, or never released and stored, more than `SOURCE_LEASE_MS`
+   * ago) that nothing references: no record in storage, and nothing in this window's memory. A delete that fails is
+   * tried again by the next collection.
+   */
+  async function collect(): Promise<void> {
+    const store = sources;
+    if (store === null) return;
+    const at = now();
+    let list: Awaited<ReturnType<AttachmentSources['list']>>;
+    try {
+      list = await store.list(at);
+    } catch {
+      return;
+    }
+    const before = at - SOURCE_LEASE_MS;
+    for (const info of list) {
+      if (leaseStart(info) >= before || sourceHeld(info.id)) continue;
+      try {
+        await store.collect(info.id, before);
+      } catch {
+        // tried again by the next collection
+      }
     }
   }
 
@@ -404,20 +444,42 @@ export function createComposerAttachments(deps: AttachmentDeps) {
     } catch {
       return false;
     }
+    // What was under it is replaced: no removal of it is due any more.
     unremoved.delete(key);
     return true;
   }
 
-  function unstore(key: string): boolean {
+  /** The generation of the record stored under `key` (`raw`); null when it is not a record of this store. */
+  function genOf(key: string, raw: string): { gen: Generation } | null {
+    const parts = attachmentKeyParts(key);
+    if (parts === null) return null;
+    const record = parseStoredAttachment(raw, parts.id) ?? parseWaitingAttachment(raw, parts.id);
+    return record === null ? null : { gen: record.gen };
+  }
+
+  /**
+   * Removes the record under `key` only while it is of generation `gen`, as storage has it right before the removal:
+   * a record put back meanwhile (in any window: an Edit, a move) stays. True when that record is not there any more
+   * (removed now, or before, or replaced); false when storage refused, and then the removal, with its generation, is
+   * tried again (`storeKept`).
+   */
+  function unstore(key: string, gen: Generation): boolean {
     try {
       if (storage === null) throw new Error('no storage');
-      storage.removeItem(key);
-      unremoved.delete(key);
+      const raw = storage.getItem(key);
+      if (raw !== null && genOf(key, raw)?.gen === gen) storage.removeItem(key);
+      dequeue(key, gen);
       return true;
     } catch {
-      unremoved.add(key);
+      unremoved.set(key, (unremoved.get(key) ?? new Set()).add(gen));
       return false;
     }
+  }
+
+  function dequeue(key: string, gen: Generation): void {
+    const gens = unremoved.get(key);
+    gens?.delete(gen);
+    if (gens?.size === 0) unremoved.delete(key);
   }
 
   /** Writes one ready item's record; false when storage cannot take it. Then what it was uploaded from goes. */
@@ -437,19 +499,20 @@ export function createComposerAttachments(deps: AttachmentDeps) {
     ready.stored = true;
     ready.legacy = false;
     // The record from before it was uploaded goes; its bytes stay (see `release`).
-    if (ready.leftover && ready.from !== undefined) {
-      ready.leftover = false;
-      unstore(attachmentKey(threadId, ready.from));
+    if (ready.leftover !== undefined && ready.from !== undefined) {
+      const { gen } = ready.leftover;
+      ready.leftover = undefined;
+      unstore(attachmentKey(threadId, ready.from), gen);
     }
     unreplace(ready, attachmentKey(threadId, id));
     return true;
   }
 
-  /** The record an item replaces goes (its own is stored, or it was removed). */
-  function unreplace(entry: { replaces?: string | undefined }, own?: string): void {
-    const key = entry.replaces;
+  /** The record an item replaces goes, while it is still the one it replaced (its own is stored, or it was removed). */
+  function unreplace(entry: { replaces?: Replaced | undefined }, own?: string): void {
+    const replaced = entry.replaces;
     entry.replaces = undefined;
-    if (key !== undefined && key !== own) unstore(key);
+    if (replaced !== undefined && replaced.key !== own) unstore(replaced.key, replaced.gen);
   }
 
   /** Writes one item's record that is not uploaded; false when storage cannot take it, or its source is not stored. */
@@ -501,7 +564,7 @@ export function createComposerAttachments(deps: AttachmentDeps) {
 
   /** There may be room again: what could not be stored, or removed, is tried again. */
   function storeKept(): void {
-    for (const key of [...unremoved]) if (!unstore(key)) return;
+    for (const [key, gens] of [...unremoved]) for (const gen of [...gens]) if (!unstore(key, gen)) return;
     for (const [threadId, t] of threads) {
       for (const [id, ready] of t.ready) if (!ready.stored && !put(threadId, id)) return;
       for (const [id, waiting] of t.waiting) if (!waiting.stored && waiting.source === 'stored' && !putWaiting(threadId, id)) return;
@@ -515,22 +578,23 @@ export function createComposerAttachments(deps: AttachmentDeps) {
     if (item !== undefined && (isReady(item) ? put(threadId, id) : putWaiting(threadId, id))) storeKept();
   }
 
-  /** Forgets a ready item of the thread, here and in storage (and the record it replaces). */
-  function forget(threadId: string, id: string): void {
-    const ready = thread(threadId).ready.get(id);
+  /**
+   * Forgets a ready item of the thread, here and in storage (and the record it replaces). `ready`: what this window
+   * had of it (taken before the thread may have gone with its last item).
+   */
+  function forget(threadId: string, id: string, ready: Ready | undefined): void {
     thread(threadId).ready.delete(id);
     if (ready) unreplace(ready);
-    if (storage !== null && unstore(attachmentKey(threadId, id))) storeKept();
+    if (ready && storage !== null && unstore(attachmentKey(threadId, id), ready.gen)) storeKept();
     syncLegacy(threadId);
   }
 
-  /** Forgets an item of the thread that is not uploaded, here and in storage (and the record it replaces). */
-  function forgetWaiting(threadId: string, id: string): void {
-    const waiting = thread(threadId).waiting.get(id);
+  /** Forgets an item of the thread that is not uploaded, here and in storage (and the record it replaces). See `forget`. */
+  function forgetWaiting(threadId: string, id: string, waiting: Waiting | undefined): void {
     thread(threadId).waiting.delete(id);
     if (waiting) unreplace(waiting);
-    // Whether or not this window stored it (another one may have).
-    if (storage !== null && unstore(attachmentKey(threadId, id))) storeKept();
+    // Whether or not this window stored it (another one may have), while it is the record this window has.
+    if (waiting && storage !== null && unstore(attachmentKey(threadId, id), waiting.gen)) storeKept();
   }
 
   /** The generation of the uploaded item's record in storage; null when there is none, or it cannot be read. */
@@ -544,27 +608,29 @@ export function createComposerAttachments(deps: AttachmentDeps) {
     }
   }
 
-  /** A file's bytes go to the sources store; once they are there, its record is written. */
+  /**
+   * A file's bytes go to the sources store; once they are there, its record is written. Where they cannot be kept
+   * there, the item says so (`keptHere`), also once it is uploaded. (Removed, or sent and stored, meanwhile: nothing
+   * references them, and a collection deletes them once their lease is over.)
+   */
   function saveSource(id: string, file: File): void {
     const store = sources;
     if (store === null) return;
     const settled = (ok: boolean) => {
-      // Released meanwhile (removed, or its message stored or discarded): its bytes are not needed.
-      if (released.has(id)) {
-        if (ok) dropSource(id);
-        return;
-      }
       const where = threadOf(id);
       const waiting = where === undefined ? undefined : thread(where).waiting.get(id);
-      // Uploaded meanwhile: its bytes stay, for as long as what holds it does.
-      if (where === undefined || waiting === undefined || isReady(find(where, id)!)) return;
+      // Uploaded meanwhile: its bytes stay, for as long as what holds it does; where they could not be kept, it says so.
+      if (where === undefined || waiting === undefined || isReady(find(where, id)!)) {
+        if (!ok) uncopied(id);
+        return;
+      }
       waiting.source = ok ? 'stored' : 'none';
       if (ok) write(where, id);
       emit();
     };
     let saving: Promise<void>;
     try {
-      saving = store.put(id, file);
+      saving = store.put(id, file, now());
     } catch {
       saving = Promise.reject(new Error('IndexedDB unavailable'));
     }
@@ -574,16 +640,38 @@ export function createComposerAttachments(deps: AttachmentDeps) {
     );
   }
 
+  /** The uploaded items added under `from` have no copy of their bytes in the sources store: they say so. */
+  function uncopied(from: string): void {
+    let changed = false;
+    for (const t of threads.values()) {
+      for (const ready of t.ready.values()) {
+        if (ready.from === from && ready.uncopied !== true) {
+          ready.uncopied = true;
+          changed = true;
+        }
+      }
+    }
+    if (changed) emit();
+  }
+
   // ---- Changes ------------------------------------------------------------------
 
   /**
    * `at`: when items that are ready by now were added (by default: now); `from`: the ids they were added under (just
-   * uploaded: their records from before go, unless `restored`); `replaces`: the records they replace.
+   * uploaded: their records from before, of the generations in `was`, go, unless `restored`); `replaces`: the records
+   * they replace; `uncopied`: the ones whose bytes are not in the sources store.
    */
   function apply(
     threadId: string,
     action: AttachmentAction,
-    opts: { at?: ReadonlyMap<string, number>; from?: ReadonlyMap<string, string>; replaces?: ReadonlyMap<string, string>; restored?: boolean } = {},
+    opts: {
+      at?: ReadonlyMap<string, number>;
+      from?: ReadonlyMap<string, string>;
+      was?: ReadonlyMap<string, Generation>;
+      replaces?: ReadonlyMap<string, Replaced>;
+      restored?: boolean;
+      uncopied?: ReadonlySet<string>;
+    } = {},
   ): void {
     const t = thread(threadId);
     const before = new Set(t.items.filter(isReady).map((i) => i.id));
@@ -593,7 +681,9 @@ export function createComposerAttachments(deps: AttachmentDeps) {
     for (const item of added) {
       const from = opts.from?.get(item.id);
       const replaces = opts.replaces?.get(item.id);
-      t.ready.set(item.id, { at: opts.at?.get(item.id) ?? stamp(), stored: false, legacy: false, from, leftover: from !== undefined && opts.restored !== true, replaces, gen: newGen() });
+      const leftover = from !== undefined && opts.restored !== true ? { gen: opts.was?.get(item.id) } : undefined;
+      const uncopied = opts.uncopied?.has(item.id) === true;
+      t.ready.set(item.id, { at: opts.at?.get(item.id) ?? stamp(), stored: false, legacy: false, from, leftover, replaces, gen: newGen(), ...(uncopied ? { uncopied } : {}) });
     }
     set(threadId, { ...t, items: ordered(items, t) });
     for (const item of added) write(threadId, item.id);
@@ -687,10 +777,11 @@ export function createComposerAttachments(deps: AttachmentDeps) {
     const winner = storedFrom(id);
     const lost = winner !== null && winner.stored.attachment.id !== result.id;
     if (lost || recordGone(threadId, id)) {
+      const gen = thread(threadId).waiting.get(id)?.gen;
       const gone = unlist(threadId, id);
       if (gone) revoke(gone);
       if (lost) learn(winner.threadId, winner.stored);
-      unstore(attachmentKey(threadId, id));
+      unstore(attachmentKey(threadId, id), gen);
       emit();
       return;
     }
@@ -705,8 +796,11 @@ export function createComposerAttachments(deps: AttachmentDeps) {
       { type: 'upload_done', id, result },
       {
         from: new Map([[result.id, id]]),
+        was: new Map([[result.id, waiting?.gen]]),
         ...(waiting !== undefined ? { at: new Map([[result.id, waiting.at]]) } : {}),
         ...(waiting?.replaces !== undefined ? { replaces: new Map([[result.id, waiting.replaces]]) } : {}),
+        // A file whose bytes could not be kept (or that this browser has no store for).
+        ...(waiting?.source === 'none' && item.kind !== 'pasted-text' ? { uncopied: new Set([result.id]) } : {}),
       },
     );
   }
@@ -790,8 +884,8 @@ export function createComposerAttachments(deps: AttachmentDeps) {
     if (from !== undefined) supersede(from);
     const t = thread(threadId);
     const known = t.ready.get(attachment.id);
-    if (known) Object.assign(known, { at, stored: !legacyOnly, legacy: legacyOnly, from: from ?? known.from, leftover: false, gen });
-    else t.ready.set(attachment.id, { at, stored: !legacyOnly, legacy: legacyOnly, from, leftover: false, gen });
+    if (known) Object.assign(known, { at, stored: !legacyOnly, legacy: legacyOnly, from: from ?? known.from, leftover: undefined, gen });
+    else t.ready.set(attachment.id, { at, stored: !legacyOnly, legacy: legacyOnly, from, gen });
     const items = t.items.some((i) => i.id === attachment.id)
       ? t.items.map((i) => (i.id === attachment.id && isReady(i) ? { ...i, ...attachment } : i))
       : [...t.items, readyItem(attachment)];
@@ -860,7 +954,7 @@ export function createComposerAttachments(deps: AttachmentDeps) {
         const chip: ComposerAttachment = { ...what, id, status: 'error', error: ATTACHMENT_GONE };
         t.ready.delete(item.id);
         // Its record is replaced by the failed one's (where that cannot be written, it stays until it is removed).
-        const replaces = ready.stored ? attachmentKey(threadId, item.id) : undefined;
+        const replaces = ready.stored ? { key: attachmentKey(threadId, item.id), gen: ready.gen } : undefined;
         t.waiting.set(id, { at: ready.at, stored: false, source: 'stored', replaces, gen: newGen() });
         set(threadId, { ...thread(threadId), items: ordered(thread(threadId).items.map((i) => (i === item ? chip : i)), t) });
         putWaiting(threadId, id);
@@ -918,13 +1012,18 @@ export function createComposerAttachments(deps: AttachmentDeps) {
       notify(threadId, null);
       emit();
     },
-    /** Why the thread's attachments are in this window only; null when they are stored (or there are none). */
-    keptHere: (threadId: string): 'unavailable' | null => {
+    /**
+     * Why something of the thread's attachments is in this window only; null when it is all stored (or there is
+     * none). `unavailable`: an attachment's record cannot be stored; `copy`: a file's bytes could not be kept in the
+     * sources store (so after a reload it cannot be uploaded again, should the server let its upload expire).
+     */
+    keptHere: (threadId: string): 'unavailable' | 'copy' | null => {
       const t = threads.get(threadId);
       if (t === undefined) return null;
       const ready = [...t.ready.values()].some((r) => !r.stored && !r.legacy);
       const waiting = [...t.waiting.values()].some((w) => !w.stored && w.source !== 'saving');
-      return ready || waiting ? 'unavailable' : null;
+      if (ready || waiting) return 'unavailable';
+      return [...t.ready.values()].some((r) => r.uncopied === true) ? 'copy' : null;
     },
     /** Threads with attachments. */
     threads: (): string[] => [...threads].filter(([, t]) => t.items.length > 0).map(([id]) => id),
@@ -932,10 +1031,12 @@ export function createComposerAttachments(deps: AttachmentDeps) {
     holdSourcesBy(holds: (from: string) => boolean): void {
       sourceHolders.push(holds);
     },
-    /** The bytes of the items added under these ids go, unless something still holds them (see `release`). */
+    /** The bytes of the items added under these ids are released, unless something still holds them (see `release`). */
     release(froms: Iterable<string | undefined>): void {
       release(froms);
     },
+    /** Deletes the bytes whose lease is over and that nothing references (see `collect`). Each keeper run calls it. */
+    collect,
     /** Validates and attaches files (images with a local preview), and uploads them. `home`: where the thread belongs. */
     addFiles(threadId: string, files: readonly File[], home?: ThreadHome): void {
       if (files.length === 0) return;
@@ -982,18 +1083,21 @@ export function createComposerAttachments(deps: AttachmentDeps) {
       }
     },
     /**
-     * Takes it out of the box and out of storage: stops its upload, releases its preview and its bytes. Nothing is
-     * deleted on the server (see `createComposerAttachments`).
+     * Takes it out of the box and out of storage (its record, while it is of the generation this window has): stops
+     * its upload, releases its preview and its bytes (see `release`). Nothing is deleted on the server (see
+     * `createComposerAttachments`).
      */
     remove(threadId: string, id: string): void {
       const item = find(threadId, id);
       if (!item) return;
       stop(id);
       revoke(item);
-      const from = isReady(item) ? thread(threadId).ready.get(id)?.from : id;
+      const ready = thread(threadId).ready.get(id);
+      const waiting = thread(threadId).waiting.get(id);
+      const from = isReady(item) ? ready?.from : id;
       apply(threadId, { type: 'remove', id });
-      if (isReady(item)) forget(threadId, id);
-      else forgetWaiting(threadId, id);
+      if (isReady(item)) forget(threadId, id, ready);
+      else forgetWaiting(threadId, id, waiting);
       edited(threadId);
       release([from]);
     },
@@ -1030,8 +1134,7 @@ export function createComposerAttachments(deps: AttachmentDeps) {
         t.ready.delete(item.id);
         if (!durable) continue;
         unreplace(ready);
-        const there = storedGen(threadId, item.id);
-        if (there !== null && there.gen === ready.gen && storage !== null && unstore(attachmentKey(threadId, item.id))) storeKept();
+        if (storage !== null && unstore(attachmentKey(threadId, item.id), ready.gen)) storeKept();
       }
       // Not durable: an earlier build's list stays as it is.
       if (durable) syncLegacy(threadId);
@@ -1058,6 +1161,11 @@ export function createComposerAttachments(deps: AttachmentDeps) {
       });
       if (added.length === 0) return true;
       settle(threadId, home);
+      // Their bytes are referenced again: not released any more (another window may have released them meanwhile).
+      for (const a of added) {
+        const id = from.get(a.id);
+        if (id !== undefined) toSources((store) => store.hold(id, now()));
+      }
       const t = ensure(threadId);
       const first = stamp(added.length);
       const ready = added.filter((a) => !gone.has(a.id));
@@ -1101,9 +1209,9 @@ export function createComposerAttachments(deps: AttachmentDeps) {
             stored: false,
             legacy: false,
             from: before?.from,
-            leftover: false,
-            ...(before?.stored ? { replaces } : {}),
+            ...(before?.stored ? { replaces: { key: replaces, gen: before.gen } } : {}),
             gen: newGen(),
+            ...(before?.uncopied === true ? { uncopied: true } : {}),
           });
           set(toThread, { ...thread(toThread), items: ordered([...thread(toThread).items, item], to) });
           put(toThread, item.id);
@@ -1114,7 +1222,7 @@ export function createComposerAttachments(deps: AttachmentDeps) {
             at: before?.at ?? stamp(),
             stored: false,
             source: before?.source ?? 'none',
-            ...(before?.stored ? { replaces } : {}),
+            ...(before?.stored ? { replaces: { key: replaces, gen: before.gen } } : {}),
             gen: newGen(),
           });
           set(toThread, { ...thread(toThread), items: ordered([...thread(toThread).items, item], to) });
@@ -1144,13 +1252,13 @@ export function createComposerAttachments(deps: AttachmentDeps) {
         t.ready.delete(id);
         unreplace(ready);
         froms.push(ready.from);
-        if (storage !== null) unstore(attachmentKey(threadId, id));
+        if (storage !== null) unstore(attachmentKey(threadId, id), ready.gen);
       }
       for (const [id, waiting] of [...t.waiting]) {
         t.waiting.delete(id);
         unreplace(waiting);
         froms.push(id);
-        if (waiting.stored) unstore(attachmentKey(threadId, id));
+        if (waiting.stored) unstore(attachmentKey(threadId, id), waiting.gen);
       }
       syncLegacy(threadId);
       storeKept();
@@ -1213,7 +1321,7 @@ export function createComposerAttachments(deps: AttachmentDeps) {
           const waiting = parts === null ? null : parseWaitingAttachment(to.getItem(key), parts.id);
           if (parts === null || waiting === null) continue;
           // Left over: it goes, and its bytes stay with the uploaded one.
-          if (uploaded.has(parts.id)) unstore(key);
+          if (uploaded.has(parts.id)) unstore(key, waiting.gen);
           else learnWaiting(parts.threadId, parts.id, waiting);
         }
         migrate(
@@ -1228,12 +1336,19 @@ export function createComposerAttachments(deps: AttachmentDeps) {
     /**
      * Another window changed what is stored under `key`: `raw` is there now, or nothing. An attachment stored there is
      * one of the thread's; one removed there is gone here too (its upload here stops). What this window is uploading
-     * goes on, and moves with its record.
+     * goes on, and moves with its record. An event whose value is no longer what is stored under its key is passed
+     * over: its key changed again since, and that change is this window's own (known here) or another window's (whose
+     * event follows).
      */
     follow(key: string, raw: string | null): void {
       const parts = attachmentKeyParts(key);
       if (parts === null) return;
       const { threadId, id } = parts;
+      try {
+        if (storage !== null && storage.getItem(key) !== raw) return;
+      } catch {
+        // storage blocked: the event's value is all there is
+      }
       if (raw === null) {
         const t = threads.get(threadId);
         const item = t?.items.find((i) => i.id === id);
