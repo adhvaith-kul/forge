@@ -102,6 +102,8 @@ export interface MessageAttachment {
   text?: string;
   /** Lines of a `pasted-text` attachment (only those). */
   lineCount?: number;
+  /** Its bytes are gone from the server (e.g. a partial restore): it is listed, but cannot be opened or given to a model. */
+  unavailable?: true;
 }
 
 /** An attachment id as the server makes them (a UUID). */
