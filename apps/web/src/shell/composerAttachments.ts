@@ -12,7 +12,7 @@ import {
 import { ATTACHMENT_ACCEPT, ATTACHMENT_LIMITS, type AttachmentKind, type MessageAttachment } from '#shared';
 import { api } from '../api.ts';
 import type { AttachmentSources } from './attachmentSources.ts';
-import { composerDrafts, readHome, type ThreadHome } from './composerDrafts.ts';
+import { composerDrafts, EMPTY_COMPOSER, readHome, type ComposerTarget, type ThreadHome } from './composerDrafts.ts';
 import { createEmitter } from './emitter.ts';
 import { parseAttachment, toMessageAttachment } from './messageAttachments.ts';
 import type { RecordStorage } from './unsentRecords.ts';
@@ -28,6 +28,8 @@ export const OLD_ATTACHMENTS_PREFIX = 'al.attachments.v1:';
 export const UPLOAD_STOPPED = 'Upload stopped. Retry it.';
 /** What a file says whose bytes are nowhere any more. */
 export const SOURCE_GONE = 'This file is no longer here. Remove it and attach it again.';
+/** What an uploaded attachment says that the server no longer has (`POST /api/attachments/keep` did not keep it). */
+export const ATTACHMENT_GONE = 'This attachment is no longer on the server. Remove it and attach it again.';
 /** Refusals a notice names; the rest are counted. */
 const NOTICE_LIMIT = 2;
 const NONE: readonly ComposerAttachment[] = [];
@@ -41,6 +43,11 @@ export interface AttachmentDeps {
   readonly upload: (item: ComposerAttachment, signal: AbortSignal, onProgress: (progress: number) => void) => Promise<MessageAttachment>;
   /** Deletes an upload on the server. The server refuses one a message holds; failures are swallowed. */
   readonly discard: (id: string) => Promise<unknown>;
+  /**
+   * A paste that cannot be attached goes into the thread's message box, after its text (`composerDrafts.ts`); `targets`:
+   * who the box is for.
+   */
+  readonly keepPaste: (threadId: string, text: string, targets: readonly ComposerTarget[], home: ThreadHome | undefined) => void;
   /** Local previews of images until the server's url replaces them. Absent: images have none. */
   readonly urls?: { readonly create: (file: File) => string; readonly revoke: (url: string) => void } | undefined;
   /** A thread's attachments changed (one was added, removed or moved there): the draft is another message now. */
@@ -52,7 +59,10 @@ export interface AttachmentDeps {
 /** One uploaded attachment of a thread's box, as it is stored. */
 export interface StoredAttachment {
   readonly attachment: MessageAttachment;
-  /** When it was added (ms) in the window that stored it: a thread's attachments are in this order, then by id. */
+  /**
+   * When it was added (ms), in the window that added it: a thread's attachments are in this order, then by the id they
+   * were added under (`from`, or their own).
+   */
   readonly at: number;
   /** Where its thread belongs. */
   readonly home?: ThreadHome;
@@ -74,7 +84,7 @@ export interface WaitingAttachment {
   /** A pasted text's text and lines (only those, always both). */
   readonly text?: string;
   readonly lineCount?: number;
-  /** When it was added (ms): of what is not uploaded, the thread shows this order. */
+  /** When it was added (ms): with its id, its place in the thread (see `StoredAttachment.at`). */
   readonly at: number;
   readonly home?: ThreadHome;
   /** Why its upload failed. */
@@ -184,6 +194,8 @@ interface Ready {
   from?: string | undefined;
   /** Its record from before it was uploaded, and its source, are still to go (once its own record is stored). */
   leftover: boolean;
+  /** The key of a record it replaces (where it was moved from): removed once its own is stored, or when it is removed. */
+  replaces?: string | undefined;
 }
 
 /** Of an attachment that is not uploaded, in this window: when it was added, and where it is kept. */
@@ -191,8 +203,13 @@ interface Waiting {
   at: number;
   /** Its own record is in storage. */
   stored: boolean;
-  /** What it is uploaded from, outside this window: stored (a pasted text's is its record), being stored, or nowhere. */
+  /**
+   * What it is uploaded from, outside this window: stored (a pasted text's is its record; a file's is in the sources
+   * store, as far as this window knows), being stored, or nowhere.
+   */
   source: 'stored' | 'saving' | 'none';
+  /** See `Ready.replaces`. */
+  replaces?: string | undefined;
 }
 
 interface Thread {
@@ -229,8 +246,10 @@ const isReady = (i: ComposerAttachment) => i.status === 'ready';
  * One that is not uploaded keeps what it is uploaded from (a pasted text in its record, a file in `sources`), so a
  * reload or another window shows it, stopped, to be retried; the window that uploads it keeps uploading. Where that
  * cannot be stored, it is in its window only, which says so. Nothing here deletes an upload on the server unless the
- * user removed it (or another window's upload of the same item finished first), and never one that anything this
- * browser keeps still holds (`holdBy`). Pure (no React/DOM): the server, object URLs and the clock come in `deps`.
+ * user removed it from the box, or it is an extra copy nothing refers to (a late upload of an item that was removed,
+ * sent or uploaded elsewhere meanwhile), and never one that anything this browser keeps still holds (`holdBy`). What
+ * else is no longer wanted expires on the server. Pure (no React/DOM): the server, object URLs and the clock come in
+ * `deps`.
  */
 export function createComposerAttachments(deps: AttachmentDeps) {
   const threads = new Map<string, Thread>();
@@ -268,12 +287,14 @@ export function createComposerAttachments(deps: AttachmentDeps) {
   }
 
   /**
-   * A thread's order: by when each was added (an uploaded one keeps the time it was added under), then by id; what has
-   * no time keeps its place after the rest. Uploads that finish in another order do not reorder the box.
+   * A thread's order, fixed when each item was added: by when it was added, then by the id it was added under (an
+   * uploaded one keeps both); what has no time keeps its place after the rest. Uploads that finish in another order, or
+   * with server ids that sort another way, do not reorder the box.
    */
   function ordered(items: readonly ComposerAttachment[], t: Pick<Thread, 'ready' | 'waiting'>): ComposerAttachment[] {
     const added = (i: ComposerAttachment) => (isReady(i) ? t.ready.get(i.id)?.at : t.waiting.get(i.id)?.at) ?? Number.POSITIVE_INFINITY;
-    return [...items].sort((a, b) => added(a) - added(b) || (Number.isFinite(added(a)) ? compare(a.id, b.id) : 0));
+    const under = (i: ComposerAttachment) => (isReady(i) ? (t.ready.get(i.id)?.from ?? i.id) : i.id);
+    return [...items].sort((a, b) => added(a) - added(b) || (Number.isFinite(added(a)) ? compare(under(a), under(b)) : 0));
   }
 
   function revoke(item: ComposerAttachment): void {
@@ -363,7 +384,15 @@ export function createComposerAttachments(deps: AttachmentDeps) {
       unstore(attachmentKey(threadId, ready.from));
       dropSource(ready.from);
     }
+    unreplace(ready, attachmentKey(threadId, id));
     return true;
+  }
+
+  /** The record an item replaces goes (its own is stored, or it was removed). */
+  function unreplace(entry: { replaces?: string | undefined }, own?: string): void {
+    const key = entry.replaces;
+    entry.replaces = undefined;
+    if (key !== undefined && key !== own) unstore(key);
   }
 
   /** Writes one item's record that is not uploaded; false when storage cannot take it, or its source is not stored. */
@@ -387,6 +416,7 @@ export function createComposerAttachments(deps: AttachmentDeps) {
     };
     if (!setItem(attachmentKey(threadId, id), JSON.stringify(record))) return false;
     waiting.stored = true;
+    unreplace(waiting, attachmentKey(threadId, id));
     return true;
   }
 
@@ -427,16 +457,20 @@ export function createComposerAttachments(deps: AttachmentDeps) {
     if (item !== undefined && (isReady(item) ? put(threadId, id) : putWaiting(threadId, id))) storeKept();
   }
 
-  /** Forgets a ready item of the thread, here and in storage. */
+  /** Forgets a ready item of the thread, here and in storage (and the record it replaces). */
   function forget(threadId: string, id: string): void {
+    const ready = thread(threadId).ready.get(id);
     thread(threadId).ready.delete(id);
+    if (ready) unreplace(ready);
     if (storage !== null && unstore(attachmentKey(threadId, id))) storeKept();
     syncLegacy(threadId);
   }
 
-  /** Forgets an item of the thread that is not uploaded, here and in storage, and what it is uploaded from. */
+  /** Forgets an item of the thread that is not uploaded, here and in storage (and the record it replaces), and its source. */
   function forgetWaiting(threadId: string, id: string): void {
+    const waiting = thread(threadId).waiting.get(id);
     thread(threadId).waiting.delete(id);
+    if (waiting) unreplace(waiting);
     // Whether or not this window stored it (another one may have).
     if (storage !== null && unstore(attachmentKey(threadId, id))) storeKept();
     dropSource(id);
@@ -472,8 +506,15 @@ export function createComposerAttachments(deps: AttachmentDeps) {
 
   // ---- Changes ------------------------------------------------------------------
 
-  /** `at`: when items that are ready by now became so (by default: now); `from`: the ids they were added under. */
-  function apply(threadId: string, action: AttachmentAction, opts: { at?: ReadonlyMap<string, number>; from?: ReadonlyMap<string, string> } = {}): void {
+  /**
+   * `at`: when items that are ready by now were added (by default: now); `from`: the ids they were added under;
+   * `replaces`: the records they replace.
+   */
+  function apply(
+    threadId: string,
+    action: AttachmentAction,
+    opts: { at?: ReadonlyMap<string, number>; from?: ReadonlyMap<string, string>; replaces?: ReadonlyMap<string, string> } = {},
+  ): void {
     const t = thread(threadId);
     const before = new Set(t.items.filter(isReady).map((i) => i.id));
     const items = reduceAttachments(t.items, action);
@@ -481,7 +522,8 @@ export function createComposerAttachments(deps: AttachmentDeps) {
     const added = items.filter((i) => isReady(i) && !before.has(i.id));
     for (const item of added) {
       const from = opts.from?.get(item.id);
-      t.ready.set(item.id, { at: opts.at?.get(item.id) ?? stamp(), stored: false, legacy: false, from, leftover: from !== undefined });
+      const replaces = opts.replaces?.get(item.id);
+      t.ready.set(item.id, { at: opts.at?.get(item.id) ?? stamp(), stored: false, legacy: false, from, leftover: from !== undefined, replaces });
     }
     set(threadId, { ...t, items: ordered(items, t) });
     for (const item of added) write(threadId, item.id);
@@ -520,7 +562,8 @@ export function createComposerAttachments(deps: AttachmentDeps) {
     return { file: blob instanceof File ? blob : new File([blob], item.name, { type: item.mimeType }) };
   }
 
-  async function upload(threadId: string, id: string): Promise<void> {
+  /** `gone`: the server no longer had it (`ATTACHMENT_GONE`); without a source it still says so. */
+  async function upload(threadId: string, id: string, gone = false): Promise<void> {
     const item = find(threadId, id);
     if (!item) return;
     const run: Running = { threadId, controller: new AbortController(), unwanted: false };
@@ -540,12 +583,16 @@ export function createComposerAttachments(deps: AttachmentDeps) {
         if (run.unwanted) discard(result.id);
         return;
       }
+      // Its record moved to another thread meanwhile (a side chat that is gone, in a window not heard of yet): it follows.
+      const moved = recordGone(run.threadId, id) ? waitingRecordOf(id) : null;
+      if (moved !== null) learnWaiting(moved.threadId, id, moved.record);
       running.delete(id);
       finished(run.threadId, id, item, result);
     } catch (e) {
       if (!live()) return;
       running.delete(id);
-      apply(run.threadId, { type: 'upload_error', id, error: e instanceof Error && e.message ? e.message : 'Upload failed' });
+      const error = e instanceof Error && e.message ? e.message : 'Upload failed';
+      apply(run.threadId, { type: 'upload_error', id, error: gone && error === SOURCE_GONE ? ATTACHMENT_GONE : error });
       write(run.threadId, id);
       emit();
     }
@@ -567,14 +614,17 @@ export function createComposerAttachments(deps: AttachmentDeps) {
 
   /**
    * This window's upload of an item finished. The first finished upload of an item wins: when another window's is
-   * stored already, that one is the item, and this one is deleted again. Otherwise this one replaces the item's record.
+   * stored already, that one is the item, and this one is deleted again. When the item's own record was stored and is
+   * gone now, though this window did not remove it, another window sent or removed the item: this one is not wanted
+   * either. Otherwise this one replaces the item's record.
    */
   function finished(threadId: string, id: string, item: ComposerAttachment, result: MessageAttachment): void {
     const winner = storedFrom(id);
-    if (winner !== null && winner.stored.attachment.id !== result.id) {
+    const lost = winner !== null && winner.stored.attachment.id !== result.id;
+    if (lost || recordGone(threadId, id)) {
       const gone = unlist(threadId, id);
       if (gone) revoke(gone);
-      learn(winner.threadId, winner.stored);
+      if (lost) learn(winner.threadId, winner.stored);
       unstore(attachmentKey(threadId, id));
       dropSource(id);
       discard(result.id);
@@ -585,9 +635,47 @@ export function createComposerAttachments(deps: AttachmentDeps) {
     if (result.url !== item.url) revoke(item);
     const t = thread(threadId);
     // It keeps its place: an item is ordered by when it was added, not by when its upload finished.
-    const added = t.waiting.get(id)?.at;
+    const waiting = t.waiting.get(id);
     t.waiting.delete(id);
-    apply(threadId, { type: 'upload_done', id, result }, { from: new Map([[result.id, id]]), ...(added !== undefined ? { at: new Map([[result.id, added]]) } : {}) });
+    apply(
+      threadId,
+      { type: 'upload_done', id, result },
+      {
+        from: new Map([[result.id, id]]),
+        ...(waiting !== undefined ? { at: new Map([[result.id, waiting.at]]) } : {}),
+        ...(waiting?.replaces !== undefined ? { replaces: new Map([[result.id, waiting.replaces]]) } : {}),
+      },
+    );
+  }
+
+  /**
+   * The item's own record was stored, and is gone now: another window sent, removed or moved it (this window would have
+   * unlisted it, or moved it along).
+   */
+  function recordGone(threadId: string, id: string): boolean {
+    if (storage === null || thread(threadId).waiting.get(id)?.stored !== true) return false;
+    try {
+      return storage.getItem(attachmentKey(threadId, id)) === null;
+    } catch {
+      // storage blocked: nothing is known
+      return false;
+    }
+  }
+
+  /** The stored record of an item that is not uploaded, in whichever thread it is; null when there is none. */
+  function waitingRecordOf(id: string): { threadId: string; record: WaitingAttachment } | null {
+    if (storage === null) return null;
+    try {
+      for (let i = 0; i < storage.length; i++) {
+        const key = storage.key(i);
+        const parts = key === null ? null : attachmentKeyParts(key);
+        const record = parts?.id === id ? parseWaitingAttachment(storage.getItem(key!), id) : null;
+        if (record !== null) return { threadId: parts!.threadId, record };
+      }
+    } catch {
+      // storage blocked: nothing is known
+    }
+    return null;
   }
 
   /** The stored uploaded attachment that was added under `from`, and its thread; null when there is none. */
@@ -751,20 +839,25 @@ export function createComposerAttachments(deps: AttachmentDeps) {
         }),
       );
     },
-    /** Attaches a large paste as a "Pasted text", and uploads it. `home`: where the thread belongs. */
-    addPastedText(threadId: string, text: string, home?: ThreadHome): void {
+    /**
+     * Attaches a large paste as a "Pasted text", and uploads it. `home`: where the thread belongs. A paste that cannot be
+     * attached (too large, or the box is full) goes into the message box instead, for `targets`, and the notice says so.
+     */
+    addPastedText(threadId: string, text: string, home?: ThreadHome, targets: readonly ComposerTarget[] = EMPTY_COMPOSER.targets): void {
       if (text === '') return;
       settle(threadId, home);
       const size = new TextEncoder().encode(text).length;
       const max = ATTACHMENT_LIMITS.maxPastedTextBytes;
-      const { rejections } = validateAttachmentFiles(thread(threadId).items.length, [{ name: 'Pasted text', type: 'text/plain', size: 0 }], {
-        maxFiles: ATTACHMENT_LIMITS.maxPerMessage,
-      });
-      if (size > max) {
-        notify(threadId, `The pasted text is too large (${formatBytes(size)}; the limit is ${formatBytes(max)}).`);
-        emit();
-      } else if (rejections.length > 0) {
-        notify(threadId, rejections[0]!.message);
+      const most = ATTACHMENT_LIMITS.maxPerMessage;
+      const refused =
+        size > max
+          ? `The pasted text is too large to attach (${formatBytes(size)}; the limit is ${formatBytes(max)}), so it was put in the message box.`
+          : thread(threadId).items.length >= most
+            ? `At most ${most} attachments per message, so the pasted text was put in the message box.`
+            : null;
+      if (refused !== null) {
+        deps.keepPaste(threadId, text, targets, home ?? thread(threadId).home);
+        notify(threadId, refused);
         emit();
       } else {
         notify(threadId, null);
@@ -785,10 +878,11 @@ export function createComposerAttachments(deps: AttachmentDeps) {
     },
     /** Uploads a failed one again: from this window's copy, or from what was stored of it. */
     retry(threadId: string, id: string): void {
-      if (find(threadId, id)?.status !== 'error') return;
+      const item = find(threadId, id);
+      if (item?.status !== 'error') return;
       apply(threadId, { type: 'retry', id });
       write(threadId, id);
-      void upload(threadId, id);
+      void upload(threadId, id, item.error === ATTACHMENT_GONE);
     },
     /**
      * The thread's uploaded attachments, as a message carries them, out of the box: sending owns them now, so nothing is
@@ -823,57 +917,115 @@ export function createComposerAttachments(deps: AttachmentDeps) {
       return added.every((a) => thread(threadId).ready.get(a.id)?.stored === true);
     },
     /**
-     * Moves what is not uploaded in a thread (a side chat that is gone) into another thread's box (its main thread),
-     * after what that box holds: re-keyed in storage, and uploads in flight go on there. A record that cannot be
-     * written there stays where it was.
+     * Moves a thread's items (a side chat that is gone) into another thread's box (its main thread): what is not
+     * uploaded, and (`ready`) what is. Each keeps its place by when it was added, and uploads in flight go on there.
+     * Each record is written there first; the one it was moved from goes only once that is stored (or the item is
+     * removed), so a record that cannot be written there stays where it was. A box may hold more than a message takes
+     * this way: sending says how many to remove.
      */
-    moveWaiting(fromThread: string, toThread: string, home: ThreadHome): void {
-      const moving = thread(fromThread).items.filter((i) => !isReady(i));
+    move(fromThread: string, toThread: string, home: ThreadHome, { ready: andReady = false }: { ready?: boolean } = {}): void {
+      const source = thread(fromThread);
+      const moving = source.items.filter((i) => andReady || !isReady(i));
       if (moving.length === 0) return;
       settle(toThread, home);
       const to = ensure(toThread);
-      const first = stamp(moving.length);
-      moving.forEach((item, i) => {
-        const before = thread(fromThread).waiting.get(item.id);
-        unlist(fromThread, item.id);
-        to.waiting.set(item.id, { at: first + i, stored: false, source: before?.source ?? 'none' });
-        set(toThread, { ...thread(toThread), items: ordered([...thread(toThread).items, item], to) });
-        const run = running.get(item.id);
-        if (run) run.threadId = toThread;
-        if (putWaiting(toThread, item.id)) unstore(attachmentKey(fromThread, item.id));
-      });
+      for (const item of moving) {
+        const replaces = attachmentKey(fromThread, item.id);
+        if (isReady(item)) {
+          const before = source.ready.get(item.id);
+          source.ready.delete(item.id);
+          set(fromThread, { ...thread(fromThread), items: thread(fromThread).items.filter((i) => i !== item) });
+          to.ready.set(item.id, {
+            at: before?.at ?? stamp(),
+            stored: false,
+            legacy: false,
+            from: before?.from,
+            leftover: false,
+            ...(before?.stored ? { replaces } : {}),
+          });
+          set(toThread, { ...thread(toThread), items: ordered([...thread(toThread).items, item], to) });
+          put(toThread, item.id);
+        } else {
+          const before = source.waiting.get(item.id);
+          unlist(fromThread, item.id);
+          to.waiting.set(item.id, { at: before?.at ?? stamp(), stored: false, source: before?.source ?? 'none', ...(before?.stored ? { replaces } : {}) });
+          set(toThread, { ...thread(toThread), items: ordered([...thread(toThread).items, item], to) });
+          const run = running.get(item.id);
+          if (run) run.threadId = toThread;
+          putWaiting(toThread, item.id);
+        }
+      }
+      syncLegacy(fromThread);
       deps.edited?.(toThread);
       emit();
     },
-    /** Deletes attachments of a message the user discarded (unless something else holds them; a stored message does). */
-    discardSent(attachments: readonly MessageAttachment[] | undefined): void {
-      for (const a of attachments ?? []) discard(a.id);
-    },
-    /**
-     * Forgets a thread's attachments (its thread is gone). `discard`: the user deleted it here, so what was uploaded for
-     * it is deleted on the server too (unless something else holds it).
-     */
-    drop(threadId: string, { discard: andDelete }: { discard: boolean }): void {
+    /** Forgets a thread's attachments (its thread is gone). Nothing is deleted on the server: an upload no message took expires there. */
+    drop(threadId: string): void {
       const t = threads.get(threadId);
       if (!t) return;
       threads.delete(threadId);
       for (const item of t.items) {
-        stop(item.id, andDelete);
+        stop(item.id, false);
         revoke(item);
       }
-      for (const id of [...t.ready.keys()]) {
+      for (const [id, ready] of [...t.ready]) {
         t.ready.delete(id);
+        unreplace(ready);
         if (storage !== null) unstore(attachmentKey(threadId, id));
       }
       for (const [id, waiting] of [...t.waiting]) {
         t.waiting.delete(id);
+        unreplace(waiting);
         if (waiting.stored) unstore(attachmentKey(threadId, id));
         dropSource(id);
       }
       syncLegacy(threadId);
       storeKept();
-      if (andDelete) for (const item of t.items) if (isReady(item)) discard(item.id);
       emit();
+    },
+    /** The ids of every upload a box of this browser holds: here, and in storage. */
+    heldIds(): string[] {
+      const ids = new Set<string>();
+      for (const t of threads.values()) for (const item of t.items) if (isReady(item)) ids.add(item.id);
+      try {
+        for (let i = 0; storage !== null && i < storage.length; i++) {
+          const key = storage.key(i);
+          const parts = key === null ? null : attachmentKeyParts(key);
+          if (parts !== null && parseStoredAttachment(storage.getItem(key!), parts.id) !== null) ids.add(parts.id);
+          if (key?.startsWith(OLD_ATTACHMENTS_PREFIX)) for (const a of parseStoredAttachments(storage.getItem(key))) ids.add(a.id);
+        }
+      } catch {
+        // storage blocked: what is here is all there is
+      }
+      return [...ids];
+    },
+    /**
+     * Uploads the server no longer has (`POST /api/attachments/keep` did not keep them). Each one in a box becomes a
+     * failed item that says so (`ATTACHMENT_GONE`), under the id it was added under where it has one, so Retry uploads
+     * it again from what it was uploaded from (a pasted text's text, or a file's bytes, while they are still kept).
+     */
+    markGone(ids: ReadonlySet<string>): void {
+      let changed = false;
+      for (const [threadId, t] of [...threads]) {
+        for (const item of t.items) {
+          if (!isReady(item) || !ids.has(item.id)) continue;
+          const ready = t.ready.get(item.id);
+          const from = ready?.from;
+          const id = from !== undefined && !t.items.some((i) => i.id === from) ? from : item.id;
+          revoke(item);
+          const { url: _url, progress: _progress, revokeOnCleanup: _revoke, ...what } = item;
+          const chip: ComposerAttachment = { ...what, id, status: 'error', error: ATTACHMENT_GONE };
+          t.ready.delete(item.id);
+          // Its record is replaced by the failed one's (where that cannot be written, it stays until it is removed).
+          const replaces = ready?.stored === true ? attachmentKey(threadId, item.id) : undefined;
+          t.waiting.set(id, { at: ready?.at ?? stamp(), stored: false, source: 'stored', replaces });
+          set(threadId, { ...thread(threadId), items: ordered(thread(threadId).items.map((i) => (i === item ? chip : i)), t) });
+          putWaiting(threadId, id);
+          syncLegacy(threadId);
+          changed = true;
+        }
+      }
+      if (changed) emit();
     },
     /**
      * Loads the stored attachments and stores every later change. Called once, before the first render. An earlier
@@ -930,9 +1082,13 @@ export function createComposerAttachments(deps: AttachmentDeps) {
         const item = t?.items.find((i) => i.id === id);
         if (!t || !item) return;
         if (isReady(item)) {
+          const from = t.ready.get(id)?.from;
           t.ready.delete(id);
           set(threadId, { ...t, items: t.items.filter((i) => i !== item) });
           syncLegacy(threadId);
+          // The server no longer had it, and there it became the item it was added as again (see `markGone`).
+          const again = from === undefined ? null : waitingRecordOf(from);
+          if (again !== null) learnWaiting(again.threadId, from!, again.record);
         } else {
           // Removed, uploaded or dropped there: an upload of it here is not wanted.
           stop(id, true);
@@ -945,8 +1101,16 @@ export function createComposerAttachments(deps: AttachmentDeps) {
         if (stored !== null) {
           learn(threadId, stored);
           syncLegacy(threadId);
-        } else if (waiting !== null) learnWaiting(threadId, id, waiting);
-        else return;
+        } else if (waiting !== null) {
+          // An uploaded one the server no longer had, under its own id (see `markGone`): it is that failed item now.
+          const t = threads.get(threadId);
+          const uploaded = t?.items.find((i) => i.id === id && isReady(i));
+          if (t && uploaded) {
+            t.ready.delete(id);
+            set(threadId, { ...t, items: t.items.filter((i) => i !== uploaded) });
+          }
+          learnWaiting(threadId, id, waiting);
+        } else return;
       }
       emit();
     },
@@ -964,4 +1128,5 @@ export const composerAttachments = createComposerAttachments({
       ? { create: (file) => URL.createObjectURL(file), revoke: (url) => URL.revokeObjectURL(url) }
       : undefined,
   edited: (threadId) => composerDrafts.renewId(threadId),
+  keepPaste: (threadId, text, targets, home) => composerDrafts.set(threadId, { text: composerDrafts.get(threadId).text + text, targets }, home),
 });

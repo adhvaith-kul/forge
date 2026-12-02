@@ -4,7 +4,15 @@ import type { ComposerAttachment } from '@chassis/chat/attachments';
 import type { Initiative, MessageAttachment, SideChat, StudioMessage, Turn } from '#shared';
 import { SILENT, announceReply, createAnnouncer } from '../apps/web/src/shell/announcements.ts';
 import { createCallSeqs } from '../apps/web/src/shell/callSeqs.ts';
-import { ATTACHMENTS_PREFIX, attachmentKey, createComposerAttachments } from '../apps/web/src/shell/composerAttachments.ts';
+import { ATTACHMENT_LIMITS } from '#shared';
+import { createAttachmentKeeper } from '../apps/web/src/shell/attachmentKeeper.ts';
+import {
+  ATTACHMENT_GONE,
+  ATTACHMENTS_PREFIX,
+  attachmentKey,
+  attachmentSendBlock,
+  createComposerAttachments,
+} from '../apps/web/src/shell/composerAttachments.ts';
 import { DRAFT_PREFIX, OLD_DRAFTS_KEY, createComposerDrafts, parseDraft, type SavedDraft } from '../apps/web/src/shell/composerDrafts.ts';
 import { OLD_OUTGOING_KEY, OUTGOING_PREFIX, createOutgoing, orphanId, parseEntry, parseOldOutgoing, type OutgoingEntry } from '../apps/web/src/shell/outgoing.ts';
 import { createStudioRequests } from '../apps/web/src/shell/studioRequests.ts';
@@ -57,6 +65,7 @@ function browser({ processes = false } = {}) {
         }),
       discard: async (id) => void discarded.push(id),
       edited: (threadId) => drafts.renewId(threadId),
+      keepPaste: (threadId, text, targets, home) => drafts.set(threadId, { text: drafts.get(threadId).text + text, targets }, home),
     });
     const outgoing = createOutgoing(drafts, attachments);
     const self: Win = { drafts, outgoing, attachments, threads: createUnsentThreads(drafts, outgoing, () => 'now', attachments) };
@@ -1362,7 +1371,7 @@ test('Edit puts the text and the attachments back into an empty box; unchanged i
   assert.notEqual(w.outgoing.send('i2', 't')!.clientId, only.clientId);
 });
 
-test('Discard deletes the attachments of the message; a stored message that has them keeps them on the server', () => {
+test('Discard drops the message in every window; its attachments are not deleted on the server (they expire there)', () => {
   const b = browser();
   const w = b.open();
   attach(w, 'i1', file(1), file(2));
@@ -1370,7 +1379,7 @@ test('Discard deletes the attachments of the message; a stored message that has 
   const other = b.open();
   other.outgoing.discard(entry.clientId);
   b.settle();
-  assert.deepEqual(b.discarded, [uuid(1), uuid(2)], 'once, by the window where it was discarded');
+  assert.deepEqual(b.discarded, []);
   assert.deepEqual([w.outgoing.get(), b.savedOutgoing()], [[], []]);
 });
 
@@ -1407,7 +1416,7 @@ test('an Edit that turns out to be stored leaves an empty box, attachments too',
   assert.deepEqual(b.discarded, [], 'the stored message has it');
 });
 
-test('the attachments of a side chat deleted elsewhere move with its text; deleted here they are deleted', async () => {
+test('the attachments of a side chat deleted elsewhere move with its text; deleted here they go, not deleted on the server', async () => {
   const b = browser();
   const w = b.open();
   attach(w, 'sdc_1', file(1));
@@ -1424,8 +1433,8 @@ test('the attachments of a side chat deleted elsewhere move with its text; delet
   w.outgoing.send('sdc_2', 't');
   attach(w, 'sdc_2', file(4));
   await w.threads.discard('sdc_2', async () => undefined);
-  assert.deepEqual(b.discarded.sort(), [uuid(3), uuid(4)]);
-  assert.deepEqual(attached(w, 'sdc_2'), []);
+  assert.deepEqual(b.discarded, []);
+  assert.deepEqual([attached(w, 'sdc_2'), w.outgoing.get().filter((e) => e.threadId === 'sdc_2'), b.attachmentRecords()], [[], [], []]);
 });
 
 test('sending stores the message with its attachments before they leave the box', () => {
@@ -1542,10 +1551,11 @@ test('a side chat kept in its main thread where that cannot be stored stays stor
   const again = b.open();
   assert.deepEqual([again.drafts.get('sdc_1').text, attached(again, 'sdc_1')], ['side question', [uuid(2)]]);
   // The next load keeps it, stored this time.
+  const { rev } = b.savedDraft('sdc_1')!;
   load(again, 'p1', ['i1']);
   assert.deepEqual(
     b.savedOutgoing().map((e) => [e.threadId, e.text, e.attachments!.map((a) => a.id), e.clientId]),
-    [['i1', 'side question', [uuid(2)], orphanId('sdc_1')]],
+    [['i1', 'side question', [uuid(2)], orphanId('sdc_1', rev)]],
   );
   assert.deepEqual([b.savedDraft('sdc_1')?.text ?? '', b.attachmentRecords()], ['', []]);
 });
@@ -1677,13 +1687,14 @@ test('every window that finds a side chat gone keeps its content once', async ()
   write(x, 'sdc_1', 'the same');
   x.attachments.restore('sdc_1', [file(1)], home);
   b.settle();
+  const { rev } = b.savedDraft('sdc_1')!;
   load(x, 'p1', ['i1']);
   load(y, 'p1', ['i1']); // before it hears of the other
   b.settle();
   for (const win of [x, y, b.open()]) {
     assert.deepEqual(
       win.outgoing.get().map((e) => [e.clientId, e.text, e.attachments!.map((a) => a.id)]),
-      [[orphanId('sdc_1'), 'the same', [uuid(1)]]],
+      [[orphanId('sdc_1', rev), 'the same', [uuid(1)]]],
     );
   }
   assert.equal(b.savedOutgoing().length, 1);
@@ -1711,23 +1722,22 @@ test('more attachments than a message takes, kept from a side chat that is gone,
 // Uploads are deleted only when nothing else holds them
 // ---------------------------------------------------------------------------
 
-test('an upload two messages hold is deleted only when the last of them is discarded', () => {
+test('only removing an attachment from a box deletes it on the server, and not while a message or a box holds it', () => {
   const b = browser();
   const w = b.open();
   type(w, 'one', 'i1');
   attach(w, 'i1', file(1));
   const one = w.outgoing.send('i1', 't')!;
-  type(w, 'two', 'i2');
   attach(w, 'i2', file(1), file(2));
-  const two = w.outgoing.send('i2', 't')!;
+  w.attachments.remove('i2', uuid(1));
+  assert.deepEqual(b.discarded, [], 'a message holds it');
   w.outgoing.discard(one.clientId);
-  assert.deepEqual(b.discarded, [], 'the other message holds it');
-  // A box that holds it keeps it too.
+  assert.deepEqual(b.discarded, [], 'discarding deletes nothing');
   attach(w, 'i3', file(2));
-  w.outgoing.discard(two.clientId);
-  assert.deepEqual(b.discarded, [uuid(1)]);
+  w.attachments.remove('i2', uuid(2));
+  assert.deepEqual(b.discarded, [], 'another box holds it');
   w.attachments.remove('i3', uuid(2));
-  assert.deepEqual(b.discarded, [uuid(1), uuid(2)]);
+  assert.deepEqual(b.discarded, [uuid(2)]);
   // What another window's message holds (in storage only, here) is not deleted either.
   const [x, y] = [b.open(), b.open()];
   type(x, 'three', 'i4');
@@ -1735,7 +1745,7 @@ test('an upload two messages hold is deleted only when the last of them is disca
   x.outgoing.send('i4', 't');
   attach(y, 'i5', file(3));
   y.attachments.remove('i5', uuid(3));
-  assert.deepEqual(b.discarded, [uuid(1), uuid(2)]);
+  assert.deepEqual(b.discarded, [uuid(2)]);
 });
 
 // ---------------------------------------------------------------------------
@@ -1774,4 +1784,226 @@ test('windows that send the same box of attachments only send one message', () =
   const sent = id.outgoing.send('i7', 't')!;
   z.outgoing.noteStored(human(sent.clientId, '', { attachments: [file(4)], meta: { clientId: sent.clientId, targets: sent.targets } }));
   assert.deepEqual(attached(z, 'i7'), []);
+});
+
+// ---------------------------------------------------------------------------
+// The same message twice: the stored one stays
+// ---------------------------------------------------------------------------
+
+test('of the same message sent in two windows, the stored one stays when the other window’s could not be stored', () => {
+  const b = browser();
+  const [a, other] = [b.open(), b.open()];
+  type(a, 'hello');
+  attach(a, 'i1', file(1));
+  b.settle();
+  assert.deepEqual([other.drafts.get('i1').text, attached(other)], ['hello', [uuid(1)]]);
+  // A's write is refused; B sends the same draft before it hears of A, and B's is stored.
+  b.block(refuse(OUTGOING_PREFIX));
+  const one = a.outgoing.send('i1', 't1')!;
+  b.block(false);
+  const two = other.outgoing.send('i1', 't2')!;
+  assert.equal(two.clientId, one.clientId, 'the same message');
+  assert.equal(b.savedOutgoing().length, 1);
+  b.settle();
+  const fresh = b.open();
+  assert.deepEqual(
+    fresh.outgoing.get().map((e) => [e.clientId, e.text, e.attachments!.map((x) => x.id)]),
+    [[one.clientId, 'hello', [uuid(1)]]],
+  );
+  assert.deepEqual([fresh.drafts.get('i1').text, attached(fresh)], ['', []]);
+  for (const w of [a, other]) assert.deepEqual(w.outgoing.get().map((e) => e.clientId), [one.clientId]);
+  assert.equal(b.savedOutgoing().length, 1);
+});
+
+// ---------------------------------------------------------------------------
+// A side chat that is gone: every stored version of its text, and its attachments, are kept
+// ---------------------------------------------------------------------------
+
+test('a side chat deleted elsewhere keeps every stored version of its text, one this window has not heard of too', () => {
+  const b = browser();
+  const [a, other] = [b.open(), b.open()];
+  // Both edit it before hearing of each other: two stored versions.
+  write(a, 'sdc_1', 'from a');
+  write(other, 'sdc_1', 'from b');
+  assert.equal(b.savedDrafts().filter((d) => d.threadId === 'sdc_1').length, 2);
+  // A learns of the deletion before B's edit reaches it.
+  load(a, 'p1', ['i1']);
+  b.settle();
+  const texts = (w: Win) =>
+    w.outgoing
+      .get()
+      .map((e) => [e.threadId, e.text, e.gone])
+      .sort((x, y) => (x[1]! < y[1]! ? -1 : 1));
+  assert.deepEqual(texts(b.open()), [
+    ['i1', 'from a', true],
+    ['i1', 'from b', true],
+  ]);
+  assert.equal(b.savedDraft('sdc_1'), undefined);
+  // B learns of it too: each is there once.
+  load(other, 'p1', ['i1']);
+  b.settle();
+  for (const w of [a, other, b.open()]) assert.deepEqual(texts(w), texts(b.open()));
+  assert.equal(b.savedOutgoing().length, 2);
+  // A version whose message cannot be stored stays stored where it was.
+  const c = browser();
+  const [x, y] = [c.open(), c.open()];
+  write(x, 'sdc_2', 'one');
+  write(y, 'sdc_2', 'two');
+  let writes = 0;
+  c.block((k) => k.startsWith(OUTGOING_PREFIX) && ++writes === 2);
+  load(x, 'p1', ['i1']);
+  c.block(false);
+  assert.equal(x.outgoing.get().length, 2);
+  assert.deepEqual(
+    c.savedDrafts().filter((d) => d.threadId === 'sdc_2').map((d) => d.text),
+    ['one'],
+    'the newest went first; the other one stays',
+  );
+  const again = c.open();
+  load(again, 'p1', ['i1']);
+  assert.deepEqual(
+    c.savedOutgoing().map((e) => e.text),
+    ['two', 'one'],
+  );
+  assert.deepEqual(c.savedDrafts().filter((d) => d.threadId === 'sdc_2'), []);
+});
+
+test('an item moved from a side chat that is gone stays where it was until the main thread has it; removed, it is gone from both', async () => {
+  const b = browser();
+  const w = b.open();
+  const home = { projectId: 'p1', initiativeId: 'i1' };
+  w.attachments.addPastedText('sdc_1', 'q'.repeat(3000), home);
+  await b.uploads[0]!.fail('Upload failed');
+  w.attachments.addPastedText('sdc_1', 'r'.repeat(3000), home);
+  await b.uploads[1]!.fail('Upload failed');
+  const [one, two] = w.attachments.get('sdc_1').map((i) => i.id);
+  b.block(refuse(`${ATTACHMENTS_PREFIX}i1:`));
+  load(w, 'p1', ['i1']);
+  assert.deepEqual(attached(w, 'i1'), [one, two]);
+  assert.deepEqual(b.attachmentRecords().sort(), [attachmentKey('sdc_1', one!), attachmentKey('sdc_1', two!)].sort(), 'their records stay where they were');
+  // Removed there: its record where it was goes too, so a reload does not bring it back.
+  w.attachments.remove('i1', one!);
+  assert.deepEqual(b.attachmentRecords(), [attachmentKey('sdc_1', two!)]);
+  assert.deepEqual(attached(b.open(), 'sdc_1'), [two]);
+  // Once storage takes the other one's record there, the one where it was goes.
+  b.block(false);
+  w.attachments.retry('i1', two!);
+  assert.deepEqual(b.attachmentRecords(), [attachmentKey('i1', two!)]);
+  const again = b.open();
+  load(again, 'p1', ['i1']);
+  assert.deepEqual([attached(again, 'sdc_1'), attached(again, 'i1')], [[], [two]]);
+  assert.deepEqual(b.discarded, []);
+});
+
+test('where the list cannot take a gone side chat’s attachments they go into the main thread’s box; its text waits for room', () => {
+  const b = browser();
+  const w = b.open();
+  const home = { projectId: 'p1', initiativeId: 'i1' };
+  for (let i = 0; i < 50; i++) {
+    write(w, `i${i + 10}`, 'x', 'p2', `i${i + 10}`);
+    w.outgoing.send(`i${i + 10}`, 't');
+  }
+  type(w, 'main', 'i1');
+  w.attachments.restore('i1', [file(9)], home);
+  write(w, 'sdc_1', 'kept');
+  w.attachments.restore('sdc_1', [file(1), file(2)], home);
+  load(w, 'p1', ['i1']);
+  assert.deepEqual([attached(w, 'i1'), attached(w, 'sdc_1'), w.drafts.get('sdc_1').text], [[uuid(9), uuid(1), uuid(2)], [], 'kept']);
+  assert.deepEqual(b.attachmentRecords().sort(), [uuid(1), uuid(2), uuid(9)].map((id) => attachmentKey('i1', id)).sort());
+  assert.deepEqual(attached(b.open(), 'i1'), [uuid(9), uuid(1), uuid(2)], 'also after a reload');
+  // Once there is room, the text follows.
+  w.outgoing.discard(w.outgoing.get()[0]!.clientId);
+  load(w, 'p1', ['i1']);
+  assert.equal(w.drafts.get('sdc_1').text, '');
+  assert.deepEqual(
+    w.outgoing.get().filter((e) => e.gone).map((e) => [e.text, e.attachments]),
+    [['kept', undefined]],
+  );
+
+  // More than a kept message takes: they go into the box, which says how many to remove; the text moves now.
+  const c = browser();
+  const x = c.open();
+  write(x, 'sdc_2', 'many');
+  x.attachments.restore('sdc_2', Array.from({ length: 101 }, (_, i) => file(i + 1)), home);
+  load(x, 'p1', ['i1']);
+  assert.equal(attached(x, 'i1').length, 101);
+  assert.equal(attachmentSendBlock(x.attachments.get('i1')), 'At most 10 attachments per message. Remove 91.');
+  assert.deepEqual(
+    x.outgoing.get().map((e) => [e.text, e.attachments]),
+    [['many', undefined]],
+  );
+  assert.equal(attached(c.open(), 'i1').length, 101);
+  assert.deepEqual(c.discarded, []);
+});
+
+// ---------------------------------------------------------------------------
+// A paste that cannot be attached goes into the message box
+// ---------------------------------------------------------------------------
+
+test('a paste that cannot be attached is put into the message box, after its text, and says so', () => {
+  const b = browser();
+  const w = b.open();
+  const home = { projectId: 'p1', initiativeId: 'i1' };
+  w.drafts.set('i1', { text: 'see: ', targets: ['architect'] }, home);
+  const large = 'x'.repeat(ATTACHMENT_LIMITS.maxPastedTextBytes + 1);
+  w.attachments.addPastedText('i1', large, home, ['architect']);
+  assert.deepEqual([w.drafts.get('i1').text, w.drafts.get('i1').targets, attached(w)], [`see: ${large}`, ['architect'], []]);
+  assert.match(w.attachments.notice('i1')!, /^The pasted text is too large to attach \(.+; the limit is 512 KB\), so it was put in the message box\.$/);
+  assert.equal(b.open().drafts.get('i1').text, `see: ${large}`, 'stored like anything typed');
+  // A full box: the same.
+  attach(w, 'i2', ...Array.from({ length: 10 }, (_, i) => file(i + 1)));
+  w.attachments.addPastedText('i2', 'one more', home, ['pm']);
+  assert.deepEqual([w.drafts.get('i2').text, attached(w, 'i2').length], ['one more', 10]);
+  assert.equal(w.attachments.notice('i2'), 'At most 10 attachments per message, so the pasted text was put in the message box.');
+});
+
+// ---------------------------------------------------------------------------
+// What this browser holds is kept on the server
+// ---------------------------------------------------------------------------
+
+test('every upload a box or an outgoing message holds, here or in storage, is kept; one the server lost fails in its box only', async () => {
+  const b = browser();
+  const w = b.open();
+  attach(w, 'i1', file(1));
+  type(w, 'stored', 'i2');
+  attach(w, 'i2', file(2));
+  w.outgoing.send('i2', 't');
+  // An outgoing message in this window only, and another window's box, in storage only here.
+  b.block(refuse(OUTGOING_PREFIX));
+  type(w, 'here only', 'i3');
+  attach(w, 'i3', file(3));
+  w.outgoing.send('i3', 't');
+  b.block(false);
+  const there = b.open();
+  attach(there, 'i4', file(4), file(5));
+  const asked: string[][] = [];
+  const keeper = createAttachmentKeeper({
+    keep: async (ids) => {
+      asked.push([...ids]);
+      return { kept: [uuid(4)], claimed: [uuid(5)] };
+    },
+    held: () => [...w.attachments.heldIds(), ...w.outgoing.heldIds()],
+    gone: (ids) => w.attachments.markGone(ids),
+    every: () => undefined,
+  });
+  await keeper.run();
+  assert.deepEqual(asked.flat().sort(), [1, 2, 3, 4, 5].map(uuid));
+  // In a box: failed, saying why. A claimed one is left alone. Outgoing messages stay as they are.
+  assert.deepEqual(w.attachments.get('i1').map((i) => [i.status, i.error]), [['error', ATTACHMENT_GONE]]);
+  assert.deepEqual(attached(there, 'i4'), [uuid(4), uuid(5)]);
+  assert.ok([4, 5].every((n) => b.items.has(attachmentKey('i4', uuid(n)))));
+  assert.deepEqual(
+    w.outgoing.get().map((e) => e.attachments!.map((a) => a.id)),
+    [[uuid(2)], [uuid(3)]],
+  );
+  assert.equal(w.outgoing.send('i1', 't'), null, 'nothing is sent with it');
+  assert.deepEqual(b.discarded, []);
+  // A failed call changes nothing.
+  const offline = createAttachmentKeeper({
+    keep: () => Promise.reject(new Error('offline')),
+    held: () => w.outgoing.heldIds(),
+    gone: () => assert.fail('nothing is gone'),
+    every: () => undefined,
+  });
+  await offline.run();
 });
