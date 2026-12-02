@@ -14,6 +14,7 @@ import { ApiError, api } from '../../api.ts';
 import { liveStore, useLive, useServerEvents } from '../../live.ts';
 import { PROVIDER_FAMILY } from '../BrandIcons.tsx';
 import { announceNew } from '../chat/announce.ts';
+import { AttachmentDropZone } from '../chat/AttachmentDropZone.tsx';
 import { ChatThread, ThreadFailure } from '../chat/ChatThread.tsx';
 import { MessageBox } from '../chat/MessageBox.tsx';
 import { Modal, ModalFooter } from '../Modal.tsx';
@@ -272,8 +273,10 @@ export function StudioView({
   /** Sends an outgoing message, or a stored one whose replies failed. Under its own id it is never stored twice. */
   function send(id: string, message: OutgoingMessage, stored = false) {
     const { text, targets, clientId } = message;
+    // Its attachments go by id, in order; a message sent again (or answered again) has the same ones.
+    const attachments = message.attachments?.map((a) => a.id);
     void requests.run(id, { kind: 'chat', message, authorId: `agent:${targets[0]}`, stored }, async () => {
-      const res = await api.sendStudioMessage(id, { text, targets: [...targets], clientId });
+      const res = await api.sendStudioMessage(id, { text, targets: [...targets], clientId, ...(attachments?.length ? { attachments } : {}) });
       receiveMessages(id, [res.userMessage, ...res.replies]);
       onRefresh();
       if (res.failed) throw new ReplyFailed(res.failed.error);
@@ -430,112 +433,114 @@ export function StudioView({
 
             <PhaseBar initiative={selected} busy={busy} onPhase={setPhase} onHasUi={setHasUi} />
 
-            <ChatThread
-              threadId={selected.id}
-              header={<IntentHeader initiative={selected} />}
-              messages={messages}
-              turns={turns}
-              request={request}
-              unsent={{
-                send,
-                settled: (clientId) => requests.dismissMessage(selected.id, clientId),
-                focusBox: () => setFocusComposer((n) => n + 1),
-              }}
-              project={project}
-              store={liveStore}
-              modelOf={(authorId) => authorModel(project, authorId)}
-              canInspect={(sessionId) => handle !== null && sessionIds.has(sessionId)}
-              onInspect={(sessionId) => handle?.open(sessionSurface(sessionId))}
-              onOpenPlan={(tab) => handle?.open(tab === 'scope' ? scopeSurface(selected.id) : specSurface(selected.id))}
-            />
+            <AttachmentDropZone key={selected.id} threadId={selected.id} className="flex min-h-0 flex-1 flex-col">
+              <ChatThread
+                threadId={selected.id}
+                header={<IntentHeader initiative={selected} />}
+                messages={messages}
+                turns={turns}
+                request={request}
+                unsent={{
+                  send,
+                  settled: (clientId) => requests.dismissMessage(selected.id, clientId),
+                  focusBox: () => setFocusComposer((n) => n + 1),
+                }}
+                project={project}
+                store={liveStore}
+                modelOf={(authorId) => authorModel(project, authorId)}
+                canInspect={(sessionId) => handle !== null && sessionIds.has(sessionId)}
+                onInspect={(sessionId) => handle?.open(sessionSurface(sessionId))}
+                onOpenPlan={(tab) => handle?.open(tab === 'scope' ? scopeSurface(selected.id) : specSurface(selected.id))}
+              />
 
-            <div className="shrink-0 px-5 pb-4">
-              <div className="mx-auto w-full max-w-[46rem]">
-                {changed && edits && (
-                  <Notice
-                    tone="draft"
-                    role="alert"
-                    className="mb-2"
-                    action={
-                      <span className="flex gap-1">
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          className="-my-1 h-6"
-                          // The new plan is still loading: nothing is applied to a plan that is not on screen.
-                          disabled={!canApplyEdits(base!, edits)}
-                          onClick={() => planEdits.apply(selected.id, shown!)}
-                        >
-                          Apply my edits
-                        </Button>
-                        <Button variant="ghost" size="sm" className="-my-1 h-6" onClick={() => planEdits.discard(selected.id)}>
-                          Discard
-                        </Button>
+              <div className="shrink-0 px-5 pb-4">
+                <div className="mx-auto w-full max-w-[46rem]">
+                  {changed && edits && (
+                    <Notice
+                      tone="draft"
+                      role="alert"
+                      className="mb-2"
+                      action={
+                        <span className="flex gap-1">
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            className="-my-1 h-6"
+                            // The new plan is still loading: nothing is applied to a plan that is not on screen.
+                            disabled={!canApplyEdits(base!, edits)}
+                            onClick={() => planEdits.apply(selected.id, shown!)}
+                          >
+                            Apply my edits
+                          </Button>
+                          <Button variant="ghost" size="sm" className="-my-1 h-6" onClick={() => planEdits.discard(selected.id)}>
+                            Discard
+                          </Button>
+                        </span>
+                      }
+                    >
+                      <CircleAlert className="mt-px" />
+                      <span>
+                        This plan changed in another window
+                        {lost > 0 && ` · ${lost} of your edits ${lost === 1 ? 'changes something that is' : 'change things that are'} no longer in it`}
                       </span>
-                    }
-                  >
-                    <CircleAlert className="mt-px" />
-                    <span>
-                      This plan changed in another window
-                      {lost > 0 && ` · ${lost} of your edits ${lost === 1 ? 'changes something that is' : 'change things that are'} no longer in it`}
-                    </span>
-                  </Notice>
-                )}
-                {edits?.error != null && (
-                  <Notice
-                    tone="danger"
-                    role="alert"
-                    className="mb-2"
-                    action={
-                      <span className="flex gap-1">
-                        <Button variant="ghost" size="sm" className="-my-1 h-6" onClick={() => planEdits.retry(selected.id)}>
-                          Retry
-                        </Button>
-                        <Button variant="ghost" size="sm" className="-my-1 h-6" onClick={() => planEdits.discard(selected.id)}>
-                          Discard
-                        </Button>
-                      </span>
-                    }
-                  >
-                    <CircleAlert className="mt-px" />
-                    <span>Plan edits not saved: {edits.error}</span>
-                  </Notice>
-                )}
-                <ThreadFailure
-                  failure={failure}
-                  unanswered={unanswered}
-                  busy={busy}
-                  onRetry={(message) => send(selected.id, message, true)}
-                  onDismiss={() => requests.dismiss(selected.id)}
-                />
-                {!inBuild && (
-                  <PhaseActions
-                    initiative={selected}
-                    project={project}
+                    </Notice>
+                  )}
+                  {edits?.error != null && (
+                    <Notice
+                      tone="danger"
+                      role="alert"
+                      className="mb-2"
+                      action={
+                        <span className="flex gap-1">
+                          <Button variant="ghost" size="sm" className="-my-1 h-6" onClick={() => planEdits.retry(selected.id)}>
+                            Retry
+                          </Button>
+                          <Button variant="ghost" size="sm" className="-my-1 h-6" onClick={() => planEdits.discard(selected.id)}>
+                            Discard
+                          </Button>
+                        </span>
+                      }
+                    >
+                      <CircleAlert className="mt-px" />
+                      <span>Plan edits not saved: {edits.error}</span>
+                    </Notice>
+                  )}
+                  <ThreadFailure
+                    failure={failure}
+                    unanswered={unanswered}
                     busy={busy}
-                    secondOpinion={secondOpinion}
-                    onSecondOpinionChange={setSecondOpinion}
-                    onDraftScope={() =>
-                      pipeline('agent:pm', async (id) => {
-                        const r = await api.draftScope(id);
-                        return { initiative: r.initiative, messages: [r.message] };
-                      })
-                    }
-                    onDraftArchitecture={() => {
-                      const withSecond = secondOpinion;
-                      pipeline('agent:architect', (id) => api.draftArchitecture(id, withSecond ? { secondOpinion: true } : undefined));
-                    }}
-                    onSecondOpinion={() =>
-                      pipeline('agent:second_opinion', async (id) => {
-                        const r = await api.runSecondOpinion(id);
-                        return { initiative: r.initiative, messages: [r.message] };
-                      })
-                    }
+                    onRetry={(message) => send(selected.id, message, true)}
+                    onDismiss={() => requests.dismiss(selected.id)}
                   />
-                )}
-                <MessageBox key={selected.id} threadId={selected.id} initiativeId={selected.id} project={project} running={busy} onSend={send} focusSeq={focusComposer} />
+                  {!inBuild && (
+                    <PhaseActions
+                      initiative={selected}
+                      project={project}
+                      busy={busy}
+                      secondOpinion={secondOpinion}
+                      onSecondOpinionChange={setSecondOpinion}
+                      onDraftScope={() =>
+                        pipeline('agent:pm', async (id) => {
+                          const r = await api.draftScope(id);
+                          return { initiative: r.initiative, messages: [r.message] };
+                        })
+                      }
+                      onDraftArchitecture={() => {
+                        const withSecond = secondOpinion;
+                        pipeline('agent:architect', (id) => api.draftArchitecture(id, withSecond ? { secondOpinion: true } : undefined));
+                      }}
+                      onSecondOpinion={() =>
+                        pipeline('agent:second_opinion', async (id) => {
+                          const r = await api.runSecondOpinion(id);
+                          return { initiative: r.initiative, messages: [r.message] };
+                        })
+                      }
+                    />
+                  )}
+                  <MessageBox key={selected.id} threadId={selected.id} initiativeId={selected.id} project={project} running={busy} onSend={send} focusSeq={focusComposer} />
+                </div>
               </div>
-            </div>
+            </AttachmentDropZone>
           </>
         ) : (
           <>

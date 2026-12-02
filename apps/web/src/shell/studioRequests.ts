@@ -1,4 +1,4 @@
-import type { ServerEvent } from '#shared';
+import type { MessageAttachment, ServerEvent } from '#shared';
 import type { ComposerTarget } from './composerDrafts.ts';
 import { createEmitter } from './emitter.ts';
 
@@ -7,6 +7,8 @@ export interface OutgoingMessage {
   readonly text: string;
   readonly targets: readonly ComposerTarget[];
   readonly clientId: string;
+  /** What is sent with it, in order; present only when there is something. */
+  readonly attachments?: readonly MessageAttachment[];
 }
 
 /** A call this client made for one initiative that has not answered yet. */
