@@ -55,6 +55,7 @@ import { attachmentReference } from '#shared/attachment-text';
 import { attachmentLoader, type StoredAttachment } from './attachments.ts';
 import { assemblePrompt, assertQuestionFits, promptBudget, type Prompt } from './prompt-budget.ts';
 import { ROLE_NAMES, agentOf, earlierQuestion, readTargets, unseenBy, type StudioRole } from './questions.ts';
+import type { RoleCall } from './role-call.ts';
 import { SideChats, type SideChatHooks, type SideReply } from './side-chat.ts';
 import { TurnsInFlight } from './turns.ts';
 
@@ -331,10 +332,10 @@ export class StudioService {
     this.sideChats = new SideChats({
       store: this.store,
       hooks: this.hooks,
-      answer: (initiative, chat, question, turn) => this.answerSideChat(initiative, chat, question, turn),
+      answer: (initiative, chat, question, turn, call) => this.answerSideChat(initiative, chat, question, turn, call),
       prepare: (initiative, chat, role, text, attachments) => {
         const load = attachmentLoader(this.store);
-        this.prepareTurn(initiative, role, sideSession(chat.id, role), text, attachments.map(load));
+        return this.prepareTurn(initiative, role, sideSession(chat.id, role), text, attachments.map(load));
       },
     });
   }
@@ -451,13 +452,17 @@ export class StudioService {
     const attached: readonly StoredAttachment[] = earlier ? (earlier.attachments ?? []) : this.store.attachments.assertClaimable(input.attachments ?? []);
     const load = attachmentLoader(this.store);
     const given = attached.map(load);
-    for (const role of targets) {
-      if (taken.has(agentOf(role))) this.prepareTurn(initiative, role, threadSession(initiative.id, role), input.text.trim(), given);
-    }
+    // Taken before any session is changed or the message checked: a request refused as busy has changed nothing. No
+    // await between the checks above and this: two requests cannot both pass them.
     this.turns.take(project.id, initiative.id, taken);
     const replies: StudioMessage[] = [];
     let userMessage = earlier;
     try {
+      // Each recipient's model, as checked here, is the one its reply uses.
+      const calls = new Map<StudioRole, RoleCall>();
+      for (const role of targets) {
+        if (taken.has(agentOf(role))) calls.set(role, this.prepareTurn(initiative, role, threadSession(initiative.id, role), input.text.trim(), given));
+      }
       userMessage ??= this.storeHumanMessage(initiative, input, targets);
       const question = userMessage;
       this.answering.add(question.id);
@@ -470,7 +475,8 @@ export class StudioService {
         }
         try {
           const start = { initiativeId: initiative.id, authorId, kind: 'chat' as const };
-          replies.push(await this.turns.answer(initiative.id, start, (turn) => this.runSpecialistTurn(project.id, initiative, role, turn, question)));
+          const call = calls.get(role)!;
+          replies.push(await this.turns.answer(initiative.id, start, (turn) => this.runSpecialistTurn(project.id, initiative, role, turn, question, call)));
         } catch (err) {
           return { userMessage: question, replies, failed: { authorId, error: err instanceof Error ? err.message : String(err) } };
         }
@@ -557,17 +563,22 @@ export class StudioService {
     return this.runtime.modelInputOf?.(provider, model) ?? null;
   }
 
-  /** A role's session as its next call uses it (made if there is none), with its model and window up to date. */
-  private ensureRoleSession(project: Project, role: StudioRole, scope: SessionScope): AgentSessionRow {
-    const { provider, model } = this.resolveRole(project.id, role);
+  /** The model a role's call uses now, with its window and how it takes attachments. */
+  private roleCall(projectId: string, role: StudioRole): RoleCall {
+    const { provider, model } = this.resolveRole(projectId, role);
+    return { provider, model, window: this.windowOf(provider, model), modelInput: this.modelInputOf(provider, model) };
+  }
+
+  /** A role's session as a call with this model uses it (made if there is none), with its model and window up to date. */
+  private ensureRoleSession(project: Project, scope: SessionScope, call: RoleCall): AgentSessionRow {
     return this.context.ensureSession({
       projectId: project.id,
       ...scope,
-      provider,
-      model,
-      tier: this.runtime.tierOf(provider),
+      provider: call.provider,
+      model: call.model,
+      tier: this.runtime.tierOf(call.provider),
       handoffThreshold: project.settings.handoffThreshold,
-      modelWindow: this.windowOf(provider, model),
+      modelWindow: call.window,
     });
   }
 
@@ -576,16 +587,17 @@ export class StudioService {
    * hold. Run before the message is stored and its uploads claimed. A session that is due for handoff rotation is
    * rotated now, as the call would do first (`runRoleTurn` does not rotate again); a role without a session yet gets
    * none here. The check is against the prompt of a fresh session, with what the session carried over: that prompt is
-   * the larger one, and a resumed CLI session can fall back to a fresh one.
+   * the larger one, and a resumed CLI session can fall back to a fresh one. The caller has taken the role's author
+   * first. Returns the model the role was checked against, which its call then uses (`runRoleTurn`).
    */
-  private prepareTurn(initiative: Initiative, role: StudioRole, scope: SessionScope, text: string, attachments: readonly RuntimeAttachment[]): void {
+  private prepareTurn(initiative: Initiative, role: StudioRole, scope: SessionScope, text: string, attachments: readonly RuntimeAttachment[]): RoleCall {
     const project = this.store.getProject(initiative.projectId);
     assert(project, 'PROJECT_NOT_FOUND', `Project ${initiative.projectId} not found`);
-    const { provider, model } = this.resolveRole(project.id, role);
+    const call = this.roleCall(project.id, role);
     const found = this.store.findSession(project.id, scope.scopeType, scope.scopeId, scope.agentRole);
     let carriedOver = '';
     if (found) {
-      const session = this.ensureRoleSession(project, role, scope);
+      const session = this.ensureRoleSession(project, scope, call);
       if (this.context.shouldAutoRotate(session.id)) {
         this.context.rotateHandoff(session.id);
         this.hooks.onContextUpdated?.(project.id, session.id);
@@ -593,19 +605,23 @@ export class StudioService {
       carriedOver = this.carriedOver(session.id);
     }
     const { systemPrompt } = this.roleSystemPrompt(initiative, role, carriedOver);
-    assertQuestionFits(text, promptBudget(this.windowOf(provider, model), systemPrompt), attachments, this.modelInputOf(provider, model));
+    assertQuestionFits(text, promptBudget(call.window, systemPrompt), attachments, call.modelInput);
+    return call;
   }
 
   /**
    * One conversational call of a role: its prompt over the initiative and the Blueprint, with its own session,
    * context accounting and observability. The messages and what it may do are the caller's. The caller has run
-   * `prepareTurn` for this role and message first (which rotates a session that is due), so nothing is rotated here.
+   * `prepareTurn` for this role and message first (which rotates a session that is due), so nothing is rotated here,
+   * and the call uses the model `prepareTurn` checked the message against (`call`), whatever the settings say now.
    */
   private async runRoleTurn(input: {
     project: Project;
     initiative: Initiative;
     role: StudioRole;
     session: SessionScope;
+    /** The model, as `prepareTurn` resolved it. */
+    call: RoleCall;
     prompt: Prompt;
     /** Continues the CLI's own session (Tier 2) with what that session has not seen; absent = always a new one. */
     resumePrompt?: (sessionId: string) => Prompt;
@@ -619,16 +635,17 @@ export class StudioService {
   }): Promise<{ result: RuntimeTurnResult; sessionId: string }> {
     const { project, initiative, role } = input;
     const projectId = project.id;
-    const { provider, model } = this.resolveRole(projectId, role);
+    const { call } = input;
+    const { provider, model } = call;
     const tier = this.runtime.tierOf(provider);
     // Rotated, when it was due, by `prepareTurn` ("Compile, Don't Compact").
-    const session = this.ensureRoleSession(project, role, input.session);
+    const session = this.ensureRoleSession(project, input.session, call);
     // Tier 2: resume the CLI's own session if we have one (cleared by every handoff rotation).
     const resumeExternal = input.resumePrompt && tier === 'managed_cli' && session.externalSessionId ? session.externalSessionId : undefined;
     // Otherwise feed the epoch's compiled handoff brief + working/pruned items (conversation comes from history).
     const { systemPrompt, memoryDoc } = this.roleSystemPrompt(initiative, role, resumeExternal ? '' : this.carriedOver(session.id));
-    const budget = promptBudget(this.windowOf(provider, model), systemPrompt);
-    const modelInput = this.modelInputOf(provider, model);
+    const budget = promptBudget(call.window, systemPrompt);
+    const { modelInput } = call;
     // Each attachment of the question is read at most once, for the fresh and the resumed prompt alike.
     const load = attachmentLoader(this.store);
 
@@ -722,6 +739,7 @@ export class StudioService {
     role: StudioRole,
     turn: Turn,
     question: StudioMessage,
+    call: RoleCall,
   ): Promise<StudioMessage> {
     const project = this.store.getProject(projectId)!;
     const { authorId } = turn;
@@ -732,6 +750,7 @@ export class StudioService {
       initiative,
       role,
       session: threadSession(initiative.id, role),
+      call,
       prompt: { threads: [carried.messages.slice(-MAX_HISTORY_MESSAGES)], question, omitted: beyond(carried.messages, MAX_HISTORY_MESSAGES) },
       resumePrompt: (sessionId) => {
         const unseen = unseenBy(sessionId, authorId, thread);
@@ -816,7 +835,7 @@ export class StudioService {
    * is given all of that afresh (no resumed CLI session, which would miss what the main thread said since), and it can
    * only look things up: what the project's sessions and this side chat's own ones captured.
    */
-  private async answerSideChat(initiative: Initiative, chat: SideChat, question: SideChatMessage, turn: SideTurn): Promise<SideReply> {
+  private async answerSideChat(initiative: Initiative, chat: SideChat, question: SideChatMessage, turn: SideTurn, call: RoleCall): Promise<SideReply> {
     const { role } = chat;
     const project = this.store.getProject(chat.projectId);
     assert(project, 'PROJECT_NOT_FOUND', `Project ${chat.projectId} not found`);
@@ -826,6 +845,7 @@ export class StudioService {
       initiative,
       role,
       session: sideSession(chat.id, role),
+      call,
       prompt: {
         threads: [carried.messages.slice(-MAX_HISTORY_MESSAGES), this.store.sideChats.messages(chat.id, { pastedText: false })],
         question,
