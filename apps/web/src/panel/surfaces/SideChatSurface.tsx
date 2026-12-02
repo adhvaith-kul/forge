@@ -77,7 +77,7 @@ export default function SideChatSurface({ chat, ctx }: { chat: SideChat; ctx: Pa
 
   const sessionIds = new Set(ctx.data.sessions.map((s) => s.sessionId));
   return (
-    <AttachmentDropZone key={id} threadId={id} className="flex min-h-0 flex-1 flex-col">
+    <AttachmentDropZone key={id} threadId={id} home={{ projectId: project.id, initiativeId: chat.initiativeId }} className="flex min-h-0 flex-1 flex-col">
       <ErrorNotice className="m-4 mb-0" message={messages === null ? loadError : null} />
       <ChatThread
         threadId={id}

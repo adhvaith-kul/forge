@@ -433,7 +433,7 @@ export function StudioView({
 
             <PhaseBar initiative={selected} busy={busy} onPhase={setPhase} onHasUi={setHasUi} />
 
-            <AttachmentDropZone key={selected.id} threadId={selected.id} className="flex min-h-0 flex-1 flex-col">
+            <AttachmentDropZone key={selected.id} threadId={selected.id} home={{ projectId: project.id, initiativeId: selected.id }} className="flex min-h-0 flex-1 flex-col">
               <ChatThread
                 threadId={selected.id}
                 header={<IntentHeader initiative={selected} />}
