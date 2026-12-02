@@ -52,7 +52,7 @@ export interface AttachmentDeps {
 /** One uploaded attachment of a thread's box, as it is stored. */
 export interface StoredAttachment {
   readonly attachment: MessageAttachment;
-  /** When it became ready (ms) in the window that stored it: a thread's attachments are in this order, then by id. */
+  /** When it was added (ms) in the window that stored it: a thread's attachments are in this order, then by id. */
   readonly at: number;
   /** Where its thread belongs. */
   readonly home?: ThreadHome;
@@ -173,7 +173,7 @@ export function attachmentSendBlock(items: readonly ComposerAttachment[]): strin
   return attachmentBlockReason(items);
 }
 
-/** Of an uploaded attachment in this window: when it became ready, and where it is in storage. */
+/** Of an uploaded attachment in this window: when it was added, and where it is in storage. */
 interface Ready {
   at: number;
   /** Its own record is in storage. */
@@ -267,15 +267,13 @@ export function createComposerAttachments(deps: AttachmentDeps) {
     return first;
   }
 
-  /** A thread's order: the uploaded ones by when they became ready, then by id; then the others by when they were added. */
+  /**
+   * A thread's order: by when each was added (an uploaded one keeps the time it was added under), then by id; what has
+   * no time keeps its place after the rest. Uploads that finish in another order do not reorder the box.
+   */
   function ordered(items: readonly ComposerAttachment[], t: Pick<Thread, 'ready' | 'waiting'>): ComposerAttachment[] {
-    const done = items.filter((i) => isReady(i) && t.ready.has(i.id));
-    done.sort((a, b) => t.ready.get(a.id)!.at - t.ready.get(b.id)!.at || compare(a.id, b.id));
-    const added = (i: ComposerAttachment) => t.waiting.get(i.id)?.at ?? Number.POSITIVE_INFINITY;
-    const rest = items.filter((i) => !done.includes(i));
-    // Stable: what has no time keeps its place after the rest.
-    rest.sort((a, b) => added(a) - added(b));
-    return [...done, ...rest];
+    const added = (i: ComposerAttachment) => (isReady(i) ? t.ready.get(i.id)?.at : t.waiting.get(i.id)?.at) ?? Number.POSITIVE_INFINITY;
+    return [...items].sort((a, b) => added(a) - added(b) || (Number.isFinite(added(a)) ? compare(a.id, b.id) : 0));
   }
 
   function revoke(item: ComposerAttachment): void {
@@ -585,8 +583,11 @@ export function createComposerAttachments(deps: AttachmentDeps) {
     }
     // The server's url replaces the local preview.
     if (result.url !== item.url) revoke(item);
-    thread(threadId).waiting.delete(id);
-    apply(threadId, { type: 'upload_done', id, result }, { from: new Map([[result.id, id]]) });
+    const t = thread(threadId);
+    // It keeps its place: an item is ordered by when it was added, not by when its upload finished.
+    const added = t.waiting.get(id)?.at;
+    t.waiting.delete(id);
+    apply(threadId, { type: 'upload_done', id, result }, { from: new Map([[result.id, id]]), ...(added !== undefined ? { at: new Map([[result.id, added]]) } : {}) });
   }
 
   /** The stored uploaded attachment that was added under `from`, and its thread; null when there is none. */
