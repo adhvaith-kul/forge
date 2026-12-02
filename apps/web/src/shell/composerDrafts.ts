@@ -126,6 +126,15 @@ export function parseOldDrafts(raw: string | null): Array<Pick<SavedDraft, 'thre
 
 // ---- The store ----------------------------------------------------------------
 
+/** One version of a thread's draft: this window's copy, or a copy another window stored. */
+export interface DraftVersion extends Pick<ComposerDraft, 'text' | 'targets'> {
+  /** Which version it is (its `rev`; of the same text in several, the oldest one's). */
+  readonly rev: string;
+  /** Every stored record it stands for. */
+  readonly revs: readonly string[];
+  readonly at: number;
+}
+
 /** This window's copy of a draft: what its box shows. */
 interface Copy {
   readonly draft: ComposerDraft;
@@ -366,14 +375,40 @@ export function createComposerDrafts(now: () => number = Date.now) {
       emit();
     },
     /**
-     * Forgets a thread's unsent messages (its side chat was deleted). `keepStored`: in this window only; what is stored
-     * stays (where it went could not be stored).
+     * Every version of a thread's draft with text, oldest first: this window's copy, the copies it lists (`left`), and
+     * every other one that is stored, each once. The same text for the same people is one version.
      */
-    drop(threadId: string, { keepStored = false }: { keepStored?: boolean } = {}): void {
+    versions(threadId: string): DraftVersion[] {
+      const stored = [...records.all().values()].filter((d) => d.threadId === threadId);
+      // Made into another one (a window closed between the two writes): that one is the version.
+      const made = new Set(stored.flatMap((d) => d.over));
+      const copy = copies.get(threadId);
+      const all: DraftVersion[] = [];
+      // This window's copy stands for what it was made from too, while that is stored in its place.
+      if (copy) all.push({ text: copy.draft.text, targets: copy.draft.targets, rev: copy.rev, revs: [copy.rev, ...(copy.stored !== null && copy.stored !== copy.rev ? [copy.stored] : [])], at: copy.at });
+      for (const d of [...left.filter((l) => l.threadId === threadId), ...stored]) {
+        if (made.has(d.rev) || all.some((v) => v.revs.includes(d.rev))) continue;
+        all.push({ text: d.text, targets: d.targets, rev: d.rev, revs: [d.rev], at: d.at });
+      }
+      const out: DraftVersion[] = [];
+      for (const v of all.filter((a) => a.text.trim() !== '').sort((a, b) => a.at - b.at || (a.rev < b.rev ? -1 : 1))) {
+        const at = out.findIndex((o) => o.text.trim() === v.text.trim() && sameTargets(o.targets, v.targets));
+        if (at < 0) out.push(v);
+        else out[at] = { ...out[at]!, revs: [...out[at]!.revs, ...v.revs] };
+      }
+      return out;
+    },
+    /**
+     * Forgets a thread's unsent messages (its side chat or initiative is gone). `moved`: only the stored versions of
+     * these revs go from storage (where they went is stored), with those without text; the rest stays, so a reload finds
+     * it.
+     */
+    drop(threadId: string, { moved }: { moved?: ReadonlySet<string> } = {}): void {
       const had = copies.delete(threadId) || left.some((d) => d.threadId === threadId);
-      if (!had) return;
+      const stored = [...records.all()].filter(([, d]) => d.threadId === threadId);
+      if (!had && stored.length === 0) return;
       left = left.filter((d) => d.threadId !== threadId);
-      if (!keepStored) for (const [id, d] of records.all()) if (d.threadId === threadId) records.remove(id);
+      for (const [id, d] of stored) if (moved === undefined || moved.has(d.rev) || d.text.trim() === '') records.remove(id);
       storeKept();
       emit();
     },
