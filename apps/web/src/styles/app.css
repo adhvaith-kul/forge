@@ -1,4 +1,6 @@
 @import "tailwindcss";
+/* The chat surfaces (messages, composer, markdown, tool calls). Themed through the --sf-* tokens mapped below. */
+@import "@chassis/chat/styles.css";
 
 :root,
 :root[data-mode="dark"] {
@@ -91,6 +93,41 @@
   --scrollbar: rgba(0, 0, 0, 0.16);
   --scrollbar-hover: rgba(0, 0, 0, 0.3);
   color-scheme: light;
+}
+
+/*
+ * Studio Foundry Token Contract v1.0, for the chassis packages: the app's own palette under the names they read.
+ * The modes above change what these point at, so light and dark follow without a second set.
+ */
+:root {
+  --sf-surface-canvas: var(--canvas);
+  --sf-surface-rail: var(--surface);
+  --sf-surface-subtle: var(--bubble);
+  --sf-surface-inverse: var(--ink);
+  --sf-border-hairline: var(--line);
+  --sf-border-strong: var(--line-strong);
+  --sf-ink-primary: var(--ink);
+  --sf-ink-secondary: var(--ink-2);
+  --sf-ink-muted: var(--ink-3);
+  --sf-ink-inverse: var(--canvas);
+  --sf-accent: var(--accent);
+  --sf-accent-hover: var(--ink);
+  --sf-accent-soft: var(--surface-hover);
+  --sf-status-success: var(--approved);
+  --sf-status-success-soft: var(--approved-bg);
+  --sf-status-warning: var(--draft);
+  --sf-status-warning-soft: var(--draft-bg);
+  --sf-status-error: var(--danger);
+  --sf-status-error-soft: var(--danger-bg);
+  --sf-status-info: var(--info);
+  --sf-status-info-soft: var(--info-bg);
+  --sf-font-body: 'Geist Variable', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --sf-font-mono: 'Geist Mono Variable', ui-monospace, SFMono-Regular, Menlo, monospace;
+  --sf-radius-panel: 8px;
+  --sf-radius-control: 6px;
+  --sf-radius-cta: 999px;
+  --sf-shadow-float: var(--shadow-pop);
+  --sf-ring: var(--focus);
 }
 
 * {
@@ -301,36 +338,119 @@ pre,
   overflow-x: auto;
 }
 
-/* Studio messages: the size comes from the message. */
-.prose-al.prose-al-chat :is(p, li) {
-  line-height: inherit;
+/*
+ * The chat surfaces (`@chassis/chat`, inside `.cc-root.al-chat`): the library's markup at this app's sizes and
+ * shapes. Only what differs from its look is said here; colours come from the tokens above.
+ */
+.cc-root.al-chat {
+  --cc-size: 14px;
+  --cc-gap: 28px;
+  display: block;
+  height: auto;
+  background: transparent;
+  font-size: 14px;
+  line-height: 24px;
 }
-.prose-al.prose-al-chat :is(h1, h2, h3) {
+.al-chat .cc-message {
+  gap: 4px;
+}
+.al-chat .cc-message-header {
+  margin-bottom: 4px;
+}
+.al-chat .cc-parts {
+  gap: 8px;
+}
+.al-chat .cc-bubble {
+  max-width: 80%;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: 16px;
+  line-height: 22px;
+}
+.al-chat .cc-bubble .cc-md {
+  line-height: 22px;
+}
+.al-chat .cc-md {
+  line-height: 24px;
+}
+.al-chat .cc-md :is(h1, h2, h3, h4, h5, h6) {
+  margin-block: 0.9em 0.4em;
   font-size: 1em;
   line-height: 1.4;
 }
-.prose-al.prose-al-chat h1 { font-size: 1.15em; }
-.prose-al.prose-al-chat h2 { font-size: 1.07em; }
-.prose-al.prose-al-chat :is(h1, h2, h3):first-child {
+.al-chat .cc-md h1 {
+  font-size: 1.15em;
+}
+.al-chat .cc-md h2 {
+  font-size: 1.07em;
+}
+.al-chat .cc-md :is(h1, h2, h3, h4, h5, h6):first-child {
   margin-top: 0;
 }
-.prose-al.prose-al-chat ul {
-  list-style: disc;
+/* A turn that has said nothing yet has an empty text part: no room for it. */
+.al-chat .cc-md:empty {
+  display: none;
 }
-.prose-al.prose-al-chat ol {
-  list-style: decimal;
+.al-chat .cc-md a {
+  color: var(--info);
+  text-decoration: none;
 }
-.prose-al.prose-al-chat pre code {
-  background: none;
+.al-chat .cc-md a:hover {
+  text-decoration: underline;
+}
+.al-chat .cc-footer {
+  font-size: inherit;
+}
+/* A copy and a time, shown on hover and keyboard focus, and always on touch. */
+.al-on-demand {
+  opacity: 0;
+  transition: opacity 150ms;
+}
+.cc-message:hover .al-on-demand,
+.cc-message:focus-within .al-on-demand {
+  opacity: 1;
+}
+@media (hover: none) {
+  .al-on-demand {
+    opacity: 1;
+  }
+}
+/* The library draws its own focus ring; the app's controls inside it keep theirs. */
+.al-chat :is(button, a, textarea, [tabindex='0']):focus-visible {
+  outline: none;
+}
+.al-chat :is(.cc-send, .cc-tool-head, .cc-thinking-head, .cc-code-copy, .cc-md a, .cc-code-pre, .cc-tool-pre, .cc-md-table):focus-visible {
+  outline: 2px solid var(--cc-ring);
+  outline-offset: 2px;
+}
+
+/* The message box. */
+.al-chat .cc-composer {
+  gap: 0;
   padding: 0;
+  border-color: var(--line-strong);
+  border-radius: 20px;
+  background: var(--surface-elevated);
+  transition: border-color 150ms;
 }
-.prose-al.prose-al-chat table {
-  display: block;
-  max-width: 100%;
-  overflow-x: auto;
+.al-chat .cc-composer:focus-within {
+  outline: none;
+  border-color: color-mix(in oklab, var(--line-strong), var(--ink-3) 45%);
 }
-.prose-al.prose-al-chat {
-  overflow-wrap: anywhere;
+.al-chat .cc-input {
+  max-height: 220px;
+  min-height: 60px;
+  padding: 12px 16px 4px;
+  font-size: 14px;
+  line-height: 22px;
+}
+.al-chat .cc-composer-bar {
+  height: 40px;
+  padding: 0 8px 6px;
+}
+/* The hint stays the box's description for assistive technology. */
+.al-chat .cc-hint {
+  display: none;
 }
 
 /* Mermaid output: let the SVG breathe at its natural width but never overflow its pane. */
