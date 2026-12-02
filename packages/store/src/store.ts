@@ -48,7 +48,7 @@ import {
   type TaskTrack,
   type VerificationResult,
 } from '#shared';
-import { AttachmentStore, type FillOptions } from './attachments.ts';
+import { AttachmentStore, type FillOptions, type LockRetry } from './attachments.ts';
 import { laterThan, newId, nowIso, tx, type Db } from './db.ts';
 import { DiffStore } from './diffs.ts';
 import { planRevision } from './plan-revision.ts';
@@ -125,12 +125,15 @@ export class Store {
   readonly diffs: DiffStore;
   readonly attachments: AttachmentStore;
 
-  /** `attachmentsDir`: where uploaded bytes are kept; without it nothing can be uploaded. */
-  constructor(db: Db, opts: { attachmentsDir?: string } = {}) {
+  /**
+   * `attachmentsDir`: where uploaded bytes are kept; without it nothing can be uploaded. `attachmentsLockRetry`: a
+   * server's store, which keeps trying to take the folder's lock while another server holds it (see `LockRetry`).
+   */
+  constructor(db: Db, opts: { attachmentsDir?: string; attachmentsLockRetry?: LockRetry } = {}) {
     this.db = db;
     this.taskEvents = new TaskEventLog(db);
     this.comments = new ReviewCommentStore(db);
-    this.attachments = new AttachmentStore(db, opts.attachmentsDir);
+    this.attachments = new AttachmentStore(db, opts.attachmentsDir, opts.attachmentsLockRetry);
     this.sideChats = new SideChatStore(db, this.attachments);
     this.diffs = new DiffStore(db);
   }

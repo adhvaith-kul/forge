@@ -37,6 +37,9 @@ const shutdown = async () => {
   // App previews first: ending one takes up to its grace period, and what closing the connections takes must not add to
   // that. A server that ends without getting here (SIGKILL, a crash, SIGHUP when its terminal closes: it is not detached
   // from it) does not end them itself; each preview's supervisor does when it loses the server.
+  // The attachments folder in the same call, while previews end: new uploads, claims, keeps and removals are refused at
+  // once (503, though the listener still answers); those already under way finish (up to 10 s); only then is the
+  // folder's lock given up, so no write of this server lands after another server has taken the folder.
   await instance.dispose();
   await running.close();
   process.exit(0);
