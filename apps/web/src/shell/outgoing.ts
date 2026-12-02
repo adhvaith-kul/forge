@@ -258,11 +258,14 @@ export function createOutgoing(drafts: ComposerDrafts, attachments: ComposerAtta
   }
 
   /**
-   * A message with this id is on its way or stored. A box that is that message (its id, its text, its uploaded
-   * attachments) is emptied of it: of the records it took (`took`; not known: what this window has), and only while
-   * they are of the generation it took. Any other draft under its id is another message (see `drafts.sent`).
-   * `stored`: the message is stored, so what it was made from is done with (the bytes of its attachments go).
-   * `here`: only this window's box is emptied, and the records stay in storage (the window that sent it removes them).
+   * A message with this id is on its way or stored. The box records it took (`took`) are each taken out of their box
+   * on their own, by key and generation, whatever else the box holds: a send whose removals storage refused in part
+   * leaves only some of them, and each of those still goes. (`took` not known, a message of an earlier build: a box
+   * that is that message, its id, its text and its uploaded attachments, is emptied of what this window has.) The
+   * draft text goes only where the draft is that message (see `drafts.sent`); any other draft under its id is another
+   * message. `stored`: the message is stored, so what it was made from is done with (the bytes of its attachments are
+   * released). `here`: only this window's box is emptied, and the records stay in storage (the window that sent it
+   * removes them).
    */
   function sent(
     clientId: string,
@@ -277,13 +280,24 @@ export function createOutgoing(drafts: ComposerDrafts, attachments: ComposerAtta
       holds.set(threadId, box.every((i) => i.status === 'ready') && sameAttachmentIds(box, said.attachments));
     }
     const boxIs = (threadId: string) => holds.get(threadId) ?? sameAttachmentIds([], said.attachments);
-    for (const [threadId, same] of holds) {
-      const draft = drafts.get(threadId);
-      const isIt = boxId(threadId) === clientId && draft.text.trim() === said.text && (said.targets === null || sameTargets(draft.targets, said.targets));
-      if (!isIt || !same) continue;
+    const takeFrom = (threadId: string, records: readonly TookRecord[] | undefined) => {
       const before = attachments.took(threadId);
-      const taken = new Set(attachments.take(threadId, { took, durable: !here }).map((a) => attachmentKey(threadId, a.id)));
+      const taken = new Set(attachments.take(threadId, { took: records, durable: !here }).map((a) => attachmentKey(threadId, a.id)));
       if (stored) attachments.release(before.filter((t) => taken.has(t.key)).map((t) => t.from));
+    };
+    if (took !== undefined) {
+      const byThread = new Map<string, TookRecord[]>();
+      for (const record of took) {
+        const threadId = attachmentKeyParts(record.key)?.threadId;
+        if (threadId !== undefined) byThread.set(threadId, [...(byThread.get(threadId) ?? []), record]);
+      }
+      for (const [threadId, records] of byThread) takeFrom(threadId, records);
+    } else {
+      for (const [threadId, same] of holds) {
+        const draft = drafts.get(threadId);
+        const isIt = boxId(threadId) === clientId && draft.text.trim() === said.text && (said.targets === null || sameTargets(draft.targets, said.targets));
+        if (isIt && same) takeFrom(threadId, undefined);
+      }
     }
     drafts.sent(clientId, said.text, said.targets, boxIs);
   }
